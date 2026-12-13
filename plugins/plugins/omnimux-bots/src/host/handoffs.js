@@ -549,7 +549,11 @@ export function createHandoffsService(ctx, {
           ...(meta ?? {}),
         },
       })
-      db.parkWaiting(work.workId)
+      // The open ask already blocks the worker. A scheduler-owned delegation
+      // still needs its claim and original key until the tool turn actually ends.
+      if (work.status !== 'running' || work.originKind !== 'bot' || work.kind !== 'task' || !work.activeDeliveryKey) {
+        db.parkWaiting(work.workId)
+      }
       return {
         status: 'asked',
         id: work.workId,
@@ -770,7 +774,6 @@ export function createHandoffsService(ctx, {
 
   function answerText(workId, reply, botName) {
     const said = reply !== '' ? reply : (heldAnswers.get(workId) ?? '')
-    heldAnswers.delete(workId)
     if (!hasCoordDb()) return said || `${botName} finished without a reply.`
     const db = coordDb()
     const work = findDbWork(workId)
@@ -939,7 +942,10 @@ export function createHandoffsService(ctx, {
   }
 
   const offSettled = scheduler?.addWorkSettledListener?.(({ work } = {}) => {
-    if (work) void pruneOrphanResultFiles().catch(() => {})
+    if (work) {
+      heldAnswers.delete(work.workId)
+      void pruneOrphanResultFiles().catch(() => {})
+    }
     onStateChanged?.()
   })
 

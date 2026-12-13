@@ -37,6 +37,9 @@ const PERMISSION_SET = new Set(['default', 'full', 'plan', 'review'])
 const TERMINAL_STATUSES = new Set(['done', 'failed', 'stopped'])
 
 export const groupBook = roomId => `group-${roomId}`
+// Replayed input can acquire a new context without generating a new group row.
+// Keep these IDs out of history, sequence numbers and invitation recovery.
+const relayContextBook = roomId => `relay-context-${roomId}`
 
 function trimString(value) {
   return typeof value === 'string' ? value.trim() : ''
@@ -466,6 +469,48 @@ export function createGroupsService(ctx, {
     if (!room || !expectedRelaySessionId || room.sessionId !== expectedRelaySessionId) return
     const row = ledger?.findByPostKey(groupBook(roomId), roomPostKey(roomId, { requestId, expectedRelaySessionId }))
     if (row && row.seq <= room.seq) return postReceipt(row, true)
+  }
+
+  async function readRelayCoverage({ roomId, expectedRelaySessionId, messageIds, contextIds = new Set() }) {
+    const book = groupBook(roomId)
+    const checkRoom = room => {
+      if (!room || room.sessionId !== expectedRelaySessionId) {
+        throw new BotError('stale', 'This group has moved to a different session.')
+      }
+    }
+    const findRows = () => ledger.findRelayPosts(book, expectedRelaySessionId, messageIds, contextIds)
+    const room = getState().rooms?.[roomId]
+    checkRoom(room)
+    let rows = findRows()
+    if ((ledger.lastSeq(book) ?? 0) < room.seq || [...rows.values()].some(row => row.seq > room.seq)) {
+      // A durable append can survive a failed room checkpoint. Recover the
+      // original row and register its invitation before returning coverage.
+      rows = await mutateRoom(roomId, async target => {
+        checkRoom(target)
+        await reconcileLedger(target)
+        if ((ledger.lastSeq(book) ?? 0) < target.seq) {
+          throw new BotError('unknown-delivery', 'The group delivery history could not be verified.')
+        }
+        return findRows()
+      })
+    }
+    if (!rows) throw new BotError('stale', 'This group has moved to a different session.')
+    if (contextIds.size) {
+      const discarded = ledger.findRelayPosts(relayContextBook(roomId), expectedRelaySessionId, contextIds, contextIds)
+      for (const [id, row] of discarded) if (!rows.has(id)) rows.set(id, row)
+    }
+    return rows
+  }
+
+  async function discardRelayContexts({ roomId, expectedRelaySessionId, messageIds }) {
+    if (getState().rooms?.[roomId]?.sessionId !== expectedRelaySessionId) {
+      throw new BotError('stale', 'This group has moved to a different session.')
+    }
+    const book = relayContextBook(roomId)
+    return ledger.appendDurable(book, {
+      seq: ledger.lastSeq(book) + 1, event: 'discard-relay-context',
+      relaySessionId: expectedRelaySessionId, discardedRelayContextIds: messageIds,
+    })
   }
 
   async function logRoomRow(roomId, entry) {
@@ -1733,6 +1778,7 @@ export function createGroupsService(ctx, {
       if (sid) await extraFolders?.clearWritableRoots?.(sid)
     }
     ledger?.drop?.(groupBook(existing.id))
+    ledger?.drop?.(relayContextBook(existing.id))
 
     await mutateState((draft) => {
       if (draft.rooms) delete draft.rooms[existing.id]
@@ -1744,7 +1790,7 @@ export function createGroupsService(ctx, {
   }
 
   async function postUserMessage({
-    requestId, expectedRelaySessionId, relayMessageIds,
+    requestId, expectedRelaySessionId, relayMessageIds, discardedRelayContextIds,
     roomId,
     text,
     files,
@@ -1816,6 +1862,7 @@ export function createGroupsService(ctx, {
         ...(cleanExtras.length || cleanParts.length ? { contextDigest: digest([cleanParts, cleanExtras]) } : {}),
         relaySessionId: target.sessionId,
         ...(expectedRelaySessionId && relayMessageIds?.length ? { relayMessageIds } : {}),
+        ...(expectedRelaySessionId && discardedRelayContextIds?.length ? { discardedRelayContextIds } : {}),
         ...(reportId ? { reportId, reportOrigin, reportWorkId: 'room-report:' + reportId, scopedReport: explicit.length > 0 } : {}),
       })
       registerInvitations(coordDb(), target, row, roomReports())
@@ -2664,6 +2711,8 @@ export function createGroupsService(ctx, {
     deleteGroup,
     postUserMessage,
     readRelayReceipt,
+    readRelayCoverage,
+    discardRelayContexts,
     readRoomHistory,
     ensureMemberSession,
     ensureRoomSession,

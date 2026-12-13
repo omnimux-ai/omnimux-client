@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
-import { openCoordinationDb, requiresDeliveryProof } from '../vendor/coordination-db.js'
+import { openCoordinationDb, requiresDeliveryProof, requiresToolVerification } from '../vendor/coordination-db.js'
 import { foregroundAddress } from '../vendor/threads.js'
 import { BotError } from './state.js'
 import {
@@ -23,6 +23,7 @@ import {
   headOf,
   isContextOnlySource,
   isWakingMessage,
+  createTurnToolTracker,
   queryDeliveryStatus,
   readSessionEvidence,
   textOf,
@@ -252,6 +253,7 @@ export function createScheduler(ctx, {
   if (!readOnly) enforceSecureDbPermissions(dbPath)
 
   const workSettledListeners = new Set()
+  const workHeldListeners = new Set()
   if (typeof onWorkSettled === 'function') workSettledListeners.add(onWorkSettled)
   const activeClaims = new Map()
   const activeWorkClaims = new Map()
@@ -263,6 +265,7 @@ export function createScheduler(ctx, {
   const dispatchListeners = new Map()
   const recoveryControllers = new Set()
   const recoveryRetries = new Map()
+  const checkingReceipts = new Map()
   const recoveringSessions = new Set()
   const probe = sessionQueue(3)
   const activate = sessionQueue(2)
@@ -292,9 +295,16 @@ export function createScheduler(ctx, {
     }
   }
 
-  function enqueueWokenWorks(effect) {
+  function applyDeliveryEffects(effect) {
     for (const workId of effect.wokenParents ?? []) pendingWorkIds.add(workId)
     for (const workId of effect.wokenAskers ?? []) pendingWorkIds.add(workId)
+    // A hold is not a settlement. In particular, privacy and group listeners
+    // must not release the original call when its tool outcome is unknown.
+    if ((effect.paused && effect.work?.status === 'needs_verification') || effect.work?.status === 'waiting') {
+      for (const listener of workHeldListeners) {
+        try { listener(effect) } catch (err) { warn('omnimux-bots: work hold listener failed', err) }
+      }
+    }
   }
 
   function addWorkSettledListener(listener) {
@@ -569,7 +579,7 @@ export function createScheduler(ctx, {
         }
       } catch (statusError) {
         if (signal?.aborted || !isCurrentAttempt()) return 'stopped'
-        enqueueWokenWorks(coordDb.pauseWork(work.workId, {
+        applyDeliveryEffects(coordDb.pauseWork(work.workId, {
           status: 'needs_verification',
           reason: work.originKind === 'bot' ? 'delegate_delivery_unknown' : 'delivery_status_unreadable',
           detail: {
@@ -597,14 +607,14 @@ export function createScheduler(ctx, {
         const verificationHold = status.status === 'queued' && !status.claimReturned
           ? { reason: 'delegate_delivery_unknown', detail: { sessionId, queuedAfterSendError: true } }
           : undefined
-        const reconciled = coordDb.reconcileDeliveryStatus({
+        const reconciled = reconcileReceipt({
           workId: work.workId,
           deliveryStatus: status,
           autoSettle: true,
           resumePending: true,
           verificationHold,
         })
-        enqueueWokenWorks(reconciled)
+        applyDeliveryEffects(reconciled)
         if (reconciled.settled) emitWorkSettled({ outcome: reconciled.work.status, ...reconciled })
       }
       return 'reconciled'
@@ -656,7 +666,12 @@ export function createScheduler(ctx, {
             for (const work of candidates.values()) {
               // A new explicit answer can supersede a cold read. A broad pump cannot.
               if (!recoveringSessions.has(work.sessionId) || runWorkIds.includes(work.workId)) {
-                await recoverRunningWithNewInput(work)
+                if (work.originKind === 'bot' && work.kind === 'task' && work.activeDeliveryKey && work.sessionId
+                  && !recoveringSessions.has(work.sessionId)) {
+                  checkMissedEnd(work)
+                } else if (work.hasReply && !activeWorkClaims.has(work.workId)) {
+                  await recoverRunningWithNewInput(work)
+                }
               }
             }
 
@@ -878,6 +893,26 @@ export function createScheduler(ctx, {
     }
   }
 
+  function prepareAnswer(work, text) {
+    const senderName = botOf?.(work.botId)?.name ?? 'The other Bot'
+    const fullText = answerText?.(work.workId, text, senderName) ?? text
+    const parent = work.parentWorkId ? coordDb.getWork(work.parentWorkId) : undefined
+    const resultRef = parent && parent.kind !== 'foreground' ? keepResultFile?.(work.workId, fullText) : undefined
+    if (fullText.length > TEXT_KEPT) coordDb.updateApiMeta(work.workId, { resultLength: fullText.length })
+    return { summary: headOf(fullText, TEXT_KEPT), resultRef, resultMeta: buildResultMeta(work, 'done', fullText) }
+  }
+
+  function reconcileReceipt(options) {
+    return coordDb.reconcileDeliveryStatus({
+      ...options,
+      prepareResult(work, text, outcome, error) {
+        if (work.kind !== 'task' || work.originKind !== 'bot') return
+        if (outcome === 'failed') return { resultMeta: buildResultMeta(work, outcome, '', error) }
+        return prepareAnswer(work, text)
+      },
+    })
+  }
+
   function markStrippedEmptyTurn(sessionId, turn) {
     if (typeof sessionId !== 'string' || sessionId === '') return
     const entry = liveTurns.get(sessionId)
@@ -909,7 +944,7 @@ export function createScheduler(ctx, {
         since: existing?.since ?? Date.now(),
         texts: [],
         steps: 0,
-        toolCalls: 0,
+        tools: createTurnToolTracker(),
         info: existing?.info,
         strippedEmpty: false,
       })
@@ -932,9 +967,8 @@ export function createScheduler(ctx, {
       return
     }
 
-    if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
-      const turnEntry = liveTurns.get(sessionId)
-      if (turnEntry) turnEntry.toolCalls = (turnEntry.toolCalls ?? 0) + 1
+    if (event.type?.startsWith('tool/')) {
+      liveTurns.get(sessionId)?.tools.observe(event)
       return
     }
 
@@ -988,6 +1022,19 @@ export function createScheduler(ctx, {
 
     if (event.type === 'turn/end') {
       const turnEntry = liveTurns.get(sessionId)
+      const eventTurn = event.data?.turn
+      const currentSession = ctx.sessions?.get?.(sessionId)
+      if (currentSession && currentSession !== session) return
+      // Receipt recovery can already have dispatched a newer revision. Do
+      // not remove its claim, tool state or deferred acknowledgements.
+      if (Number.isInteger(eventTurn)) {
+        if (Number.isInteger(turnEntry?.turn) && eventTurn !== turnEntry.turn) return
+        const claim = activeClaims.get(sessionId)
+        if (!turnEntry && claim?.deliveryKey && !isStopped()) {
+          const claimed = coordDb.getWork(claim.workId)
+          if (claimed?.originKind === 'bot' && claimed.kind === 'task' && claimed.activeTurn !== eventTurn) return
+        }
+      }
       liveTurns.delete(sessionId)
       const fallbackYield = fallbackYieldedSessions.get(sessionId)
       if (fallbackYield !== undefined) fallbackYieldedSessions.delete(sessionId)
@@ -1021,7 +1068,6 @@ export function createScheduler(ctx, {
         return
       }
 
-      const eventTurn = event.data?.turn
       const matchesStrippedTurn = strippedMark !== undefined && (
         strippedMark.turn === undefined
         || (turnEntry?.turn ?? eventTurn) === undefined
@@ -1031,12 +1077,12 @@ export function createScheduler(ctx, {
         (matchesStrippedTurn || turnEntry?.strippedEmpty === true)
         && (turnEntry?.steps ?? 0) === 0
         && (turnEntry?.texts?.length ?? 0) === 0
-        && (turnEntry?.toolCalls ?? 0) === 0,
+        && (turnEntry?.tools.count ?? 0) === 0,
       )
       const ranForActive = Boolean(
         turnEntry?.info?.coordWorkId === active.workId
         || (active.deliveryKey && turnEntry?.info?.idempotencyKey === active.deliveryKey)
-        || (turnEntry?.info === undefined && ((turnEntry?.texts?.length ?? 0) > 0 || (turnEntry?.toolCalls ?? 0) > 0)),
+        || (turnEntry?.info === undefined && ((turnEntry?.texts?.length ?? 0) > 0 || (turnEntry?.tools.count ?? 0) > 0)),
       )
       const liveAgent = ctx.agents?.get?.(sessionId)
       const activeMsgPendingInInbox = Boolean(
@@ -1080,7 +1126,7 @@ export function createScheduler(ctx, {
       // A failure of that attempt does not terminate the still-queued job.
       if (activeMsgPendingInInbox && !ranForActive && work.kind !== 'foreground' && work.status !== 'stopping' &&
           ['error', 'blocked', 'aborted'].includes(reason?.kind)) {
-        enqueueWokenWorks(coordDb.pauseWork(work.workId, {
+        applyDeliveryEffects(coordDb.pauseWork(work.workId, {
           status: 'needs_verification', reason: 'native_claim_returned',
           detail: { sessionId, deliveryKey: active.deliveryKey },
         }))
@@ -1098,6 +1144,29 @@ export function createScheduler(ctx, {
           }
         }
         return undefined
+      }
+
+      const failed = reason?.kind === 'error' || reason?.kind === 'blocked'
+      const failure = failed ? reason.error ?? { code: 'turn/failed', message: 'Turn failed' } : undefined
+      const key = active.deliveryKey
+      const delegated = work.kind === 'task' && work.originKind === 'bot' && work.status === 'running'
+        && key && key === work.activeDeliveryKey && turnEntry?.info?.coordWorkId === work.workId
+        && (turnEntry.info.idempotencyKey ?? turnEntry.info.rpcId) === key
+      const interruptedTools = delegated ? turnEntry.tools.interrupted() : []
+      if (delegated && (failed || (interruptedTools.length && reason?.kind !== 'aborted'))) {
+        // A yield can requeue a revision. Check unknown tool effects before releasing the claim.
+        // Use the same verification policy for a live event and a recovered receipt.
+        const res = reconcileReceipt({
+          workId: work.workId, autoSettle: true, resumePending: true,
+          deliveryStatus: {
+            status: failed ? 'failed' : 'completed', consumed: true, idempotencyKey: key,
+            turn: turnEntry.turn, error: failure, toolCalls: turnEntry.tools.count, interruptedTools,
+          },
+        })
+        applyDeliveryEffects(res)
+        if (res.settled) emitWorkSettled({ outcome: res.work.status, ...res })
+        queueMicrotask(() => { void kickScheduler() })
+        return
       }
 
       if (isYielded || work.kind === 'foreground') {
@@ -1120,8 +1189,7 @@ export function createScheduler(ctx, {
         return
       }
 
-      if (reason?.kind === 'error' || reason?.kind === 'blocked') {
-        const failure = reason?.error ?? { code: 'turn/failed', message: 'Turn failed' }
+      if (failed) {
         const res = coordDb.settleWork({
           workId: active.workId,
           outcome: 'failed',
@@ -1175,14 +1243,6 @@ export function createScheduler(ctx, {
       }
 
       const rawText = (turnEntry?.texts ?? []).join('\n\n').trim()
-      const senderName = botOf?.(work.botId)?.name ?? 'The other Bot'
-      const fullText = answerText?.(active.workId, rawText, senderName) ?? rawText
-      const parentWork = work.parentWorkId ? coordDb.getWork(work.parentWorkId) : undefined
-      const needsResultFile = parentWork !== undefined && parentWork.kind !== 'foreground'
-      const resultRef = needsResultFile ? keepResultFile?.(active.workId, fullText) : undefined
-      if (fullText.length > TEXT_KEPT) {
-        try { coordDb.updateApiMeta?.(active.workId, { resultLength: fullText.length }) } catch {}
-      }
       const res = coordDb.settleWork({
         workId: active.workId,
         outcome: 'done',
@@ -1192,9 +1252,8 @@ export function createScheduler(ctx, {
           expectedInboxSeq: active.claimedInboxSeq,
         }),
         ackThroughSeq: ackDeliveredForActive(),
-        summary: headOf(fullText, TEXT_KEPT),
-        ...(resultRef ? { resultRef } : {}),
-        resultMeta: buildResultMeta(work, 'done', fullText),
+        summary: rawText,
+        prepareResult: prepareAnswer,
       })
       if (res.settled) emitWorkSettled({ outcome: 'done', ...res })
       queueMicrotask(() => { void kickScheduler() })
@@ -1370,7 +1429,7 @@ export function createScheduler(ctx, {
       if (activeWorkClaims.get(work.workId) === sessionId) activeWorkClaims.delete(work.workId)
       const rechecked = await queryDeliveryStatus(ctx, sessionId, { idempotencyKey: key }, { dshHome, signal })
       if (signal?.aborted || !isCurrentDelivery(work) || activeClaims.has(sessionId)) return { adopted: false, woken: false }
-      const reconciled = coordDb.reconcileDeliveryStatus({
+      const reconciled = reconcileReceipt({
         workId: work.workId,
         deliveryStatus: rechecked,
         autoSettle: true,
@@ -1400,6 +1459,11 @@ export function createScheduler(ctx, {
     }
   }
 
+  function hasUncertainTools(work, proof) {
+    return work.kind === 'task' && work.originKind === 'bot' && proof.consumed
+      && requiresToolVerification(proof, work.roomId == null)
+  }
+
   async function resumeReturnedWork(work) {
     const { activeDeliveryKey: key, activeTurn, workId } = work
     const sessionId = work.pauseDetail?.sessionId ?? work.sessionId
@@ -1410,15 +1474,19 @@ export function createScheduler(ctx, {
     if (!isCurrentDelivery(work) || !agent || agent !== ctx.agents?.get?.(sessionId) || agent.status !== 'idle' ||
         inputBlocked?.(sessionId) || hasLiveActivity(sessionId, workId, proof.status === 'queued' ? proof.messageId : undefined) ||
         hasCanonicalWorkspaceConflict(work)) throw unavailable()
-    const completed = proof.consumed && ['completed', 'max-tokens', 'error', 'blocked'].includes(proof.turnEndKind) && !proof.interruptedTools?.length
+    const completed = hasUncertainTools(work, proof) || (proof.consumed && !proof.interruptedTools?.length
+      && ['completed', 'max-tokens', 'error', 'blocked'].includes(proof.turnEndKind))
     if ((!key || proof.status !== 'queued') && !completed) throw unavailable()
     if (completed) {
       const result = coordDb.transaction(() => {
         if (!coordDb.resumeWork(workId, { resumeChain: false, reclaimDeliveryKey: key, reclaimTurn: activeTurn }).resumed) throw unavailable()
-        return coordDb.reconcileDeliveryStatus({ workId, deliveryStatus: proof, autoSettle: true, resumePending: true })
+        return reconcileReceipt({ workId, deliveryStatus: proof, autoSettle: true, resumePending: true })
       })
       if (result.settled) emitWorkSettled({ outcome: result.work.status, ...result })
       void kickScheduler()
+      if (result.action === 'needs_verification') {
+        return { resumed: false, resumedWorkIds: [], queuedWorkIds: [], work: result.work }
+      }
       return { resumed: true, resumedWorkIds: [workId], queuedWorkIds: result.action === 'requeue' ? [workId] : [], work: result.work }
     }
     const resumed = coordDb.resumeWork(workId, { resumeChain: false, reclaimDeliveryKey: key, wakeQueuedInput: true })
@@ -1436,6 +1504,10 @@ export function createScheduler(ctx, {
 
   function hasLiveActivity(sessionId, workId, expectedQueuedId) {
     if (activeWorkClaims.has(workId) || activeClaims.has(sessionId) || liveTurns.has(sessionId)) return true
+    return hasNativeActivity(sessionId, expectedQueuedId)
+  }
+
+  function hasNativeActivity(sessionId, expectedQueuedId) {
     const agent = ctx.agents?.get?.(sessionId)
     const pending = item => !expectedQueuedId || item?.id !== expectedQueuedId
     if (agent?.status === 'running' || agent?.inbox?.nextStep?.some(pending) || agent?.inbox?.nextTurn?.some(pending)
@@ -1449,7 +1521,109 @@ export function createScheduler(ctx, {
     }
   }
 
-  async function recoverRunningWithNewInput(work) {
+  // An idle driver may have persisted turn/end without notifying the scheduler.
+  // Check only the original delivery and never wait for disk on the dispatch pump.
+  function checkMissedEnd(work, retry = false) {
+    const { workId, sessionId, activeDeliveryKey: key } = work
+    if (!sessionId || !key || key.startsWith(TASK_FOLLOW_UP_DELIVERY_PREFIX)) return
+    const pending = checkingReceipts.get(workId)
+    if (pending) {
+      if (pending.timer === undefined) {
+        pending.requested = true
+        return
+      }
+      clearTimeout(pending.timer)
+      checkingReceipts.delete(workId)
+    }
+    const claim = activeClaims.get(sessionId)
+    const turn = liveTurns.get(sessionId)
+    const agent = ctx.agents?.get?.(sessionId)
+    const session = agent?.session ?? ctx.sessions?.get?.(sessionId)
+    if (claim && (claim.delivering || claim.workId !== workId || claim.deliveryKey !== key || claim.claimToken !== work.claimToken)) return
+    if (turn && (!claim || turn.info?.coordWorkId !== workId || turn.turn !== work.activeTurn
+      || (turn.info.idempotencyKey ?? turn.info.rpcId) !== key)) return
+    const detachedReply = work.hasReply && !claim && !turn
+    const canCheck = () => isCurrentDelivery(work) && !recoveringSessions.has(sessionId)
+      && activeClaims.get(sessionId) === claim && liveTurns.get(sessionId) === turn
+      && activeWorkClaims.get(workId) === (claim ? sessionId : undefined)
+      && ctx.agents?.get?.(sessionId) === agent && (!agent || agent.status === 'idle')
+      && (agent?.session ?? ctx.sessions?.get?.(sessionId)) === session
+      && !isTaskFinishing?.(sessionId) && !hasNativeActivity(sessionId)
+      && (detachedReply || (!inputBlocked?.(sessionId)
+        && (resolveLogicalSession?.(work.logicalAddress) ?? sessionId) === sessionId))
+    if (!canCheck()) return
+    const check = { requested: false }
+    let retryAfterTimeout = false
+    checkingReceipts.set(workId, check)
+    void probe(sessionId, () => withDeadline(async signal => {
+      if (!canCheck()) return
+      // An answer or result may need the original queue/hold policy. Share
+      // the same per-session slot and deadline with missing-end probes.
+      if (detachedReply) return recoverRunningWithNewInput(work, signal, canCheck)
+      const proof = await queryDeliveryStatus(ctx, sessionId, { idempotencyKey: key }, { dshHome, signal })
+      if (signal.aborted || !canCheck() || !proof.consumed || proof.idempotencyKey !== key
+        || (Number.isInteger(work.activeTurn) && proof.turn !== work.activeTurn)) return
+      // Required dependencies still block settlement. A verified tool interruption
+      // must hold this delivery even when the turn yielded for an open question.
+      if (!hasUncertainTools(work, proof)) {
+        if (!['completed', 'failed'].includes(proof.status)) return
+        if ((proof.yielded && !work.hasReply) || coordDb.hasBlockingWaits(workId)) {
+          // A question registered before turn/end can now transition to waiting.
+          // Reconciliation preserves open waits and dispatches an early answer once.
+          if (proof.status !== 'completed' || !coordDb.listWaits({ workId, kind: 'ask', status: 'open', limit: 1 }).length) return
+        }
+      }
+      const result = reconcileReceipt({ workId, deliveryStatus: proof, autoSettle: true, resumePending: true })
+      if (claim) {
+        activeClaims.delete(sessionId)
+        activeWorkClaims.delete(workId)
+        pendingDeliveryMeta.delete(key)
+      }
+      if (turn) {
+        liveTurns.delete(sessionId)
+        pendingFallbackNoteAcks.delete(sessionId)
+        strippedEmptyTurns.delete(sessionId)
+        fallbackYieldedSessions.delete(sessionId)
+      }
+      applyDeliveryEffects(result)
+      if (result.settled) emitWorkSettled({ outcome: result.work.status, ...result })
+      return true
+    }, () => {
+      if (!canCheck()) return
+      if (detachedReply) holdTimedOut(work, sessionId)
+      else retryAfterTimeout = !retry
+    })).catch(error => {
+      warn('omnimux-bots: recovery of missing turn end failed', error)
+    }).then(changed => {
+      checkingReceipts.delete(workId)
+      if (isStopped()) return
+      if (changed) return kickScheduler()
+      // The new idle driver can publish its only wakeup during the old read.
+      // Coalesce concurrent requests into one fresh check with new ownership.
+      const latest = coordDb.getWork(workId)
+      if (latest?.status !== 'running') return
+      if (check.requested || latest.revision !== work.revision || (!work.hasReply && coordDb.listRecoverableRunning({ workId })[0]?.hasReply)) {
+        return kickScheduler({ workId })
+      }
+      if (retryAfterTimeout) {
+        // The idle driver might never emit another event. Release the probe slot
+        // now and give this exact delivery one more read after its writer drains.
+        check.timer = setTimeout(() => {
+          if (checkingReceipts.get(workId) !== check) return
+          checkingReceipts.delete(workId)
+          try {
+            if (canCheck()) checkMissedEnd(work, true)
+          } catch (error) {
+            warn('omnimux-bots: retrying a missing turn end failed', error)
+          }
+        }, recoveryRetryMs)
+        check.timer.unref?.()
+        checkingReceipts.set(workId, check)
+      }
+    }).catch(error => warn('omnimux-bots: scheduling after receipt recovery failed', error))
+  }
+
+  async function recoverRunningWithNewInput(work, signal, canCheck) {
     if (isStopped()) return
     const sessionId = work.sessionId ?? resolveLogicalSession?.(work.logicalAddress)
     const routedSession = resolveLogicalSession?.(work.logicalAddress)
@@ -1465,17 +1639,18 @@ export function createScheduler(ctx, {
     // Direct task follow-ups already have separate receipt recovery. Retain their original owner.
     if (followUpKey) return
     const query = work.activeDeliveryKey ? { idempotencyKey: work.activeDeliveryKey } : { turn: work.activeTurn }
-    const isCurrent = () => canRecover() && isCurrentDelivery(work)
+    const isCurrent = () => !signal?.aborted && canRecover() && (canCheck ? canCheck() : isCurrentDelivery(work))
     let status
     try {
-      status = await queryDeliveryStatus(ctx, sessionId, query, { dshHome })
+      status = await queryDeliveryStatus(ctx, sessionId, query, { dshHome, signal })
     } catch (error) {
-      if (isCurrent()) enqueueWokenWorks(coordDb.pauseWork(work.workId, {
+      if (!isCurrent()) return
+      applyDeliveryEffects(coordDb.pauseWork(work.workId, {
         status: 'needs_verification',
         reason: work.originKind === 'bot' ? 'delegate_delivery_unknown' : 'delivery_status_unreadable',
         detail: { sessionId, query, code: error?.code ?? null },
       }))
-      return
+      return true
     }
     if (!isCurrent()) return
     if ((status.status === 'queued' && !status.claimReturned) || status.status === 'running') return
@@ -1484,11 +1659,12 @@ export function createScheduler(ctx, {
     const verificationHold = inputBlocked?.(sessionId) || !hasProof
       ? { reason: work.originKind === 'bot' ? 'delegate_delivery_unknown' : 'delivery_status_unverified', detail: { sessionId, query, status: status.status } }
       : undefined
-    const reconciled = coordDb.reconcileDeliveryStatus({
+    const reconciled = reconcileReceipt({
       workId: work.workId, deliveryStatus: status, autoSettle: true, resumePending: true, verificationHold,
     })
-    enqueueWokenWorks(reconciled)
+    applyDeliveryEffects(reconciled)
     if (reconciled.settled) emitWorkSettled({ outcome: reconciled.work?.status, ...reconciled })
+    return reconciled.work?.status !== 'running'
   }
 
   // D2 Cold Crash Recovery on startup.
@@ -1707,7 +1883,7 @@ export function createScheduler(ctx, {
       status: 'needs_verification', reason: 'delivery_probe_timeout',
       detail: { sessionId, recheckPending: identity != null && work.apiMeta?.lastRecheckedDelivery !== identity },
     })
-    enqueueWokenWorks(held)
+    applyDeliveryEffects(held)
     scheduleRecheck(held.work)
   }
 
@@ -1737,10 +1913,10 @@ export function createScheduler(ctx, {
     if (signal.aborted || !isCurrentDelivery(work) || inputBlocked?.(sessionId) || activeClaims.has(sessionId)) return
     // A background recheck can adopt or settle, never submit or wake input.
     const done = proof.consumed && ['completed', 'failed'].includes(proof.status) && !proof.interruptedTools?.length
-    if (!done && proof.status !== 'running') return
+    if (!done && proof.status !== 'running' && !hasUncertainTools(work, proof)) return
     const result = coordDb.transaction(() => {
       if (!coordDb.resumeWork(workId, { resumeChain: false, reclaimDeliveryKey: key, reclaimTurn: activeTurn }).resumed) return
-      return coordDb.reconcileDeliveryStatus({ workId, deliveryStatus: proof, autoSettle: true, resumePending: true })
+      return reconcileReceipt({ workId, deliveryStatus: proof, autoSettle: true, resumePending: true })
     })
     if (result?.action === 'adopt_live') bindActiveDelivery(result.work, sessionId)
     if (result?.settled) emitWorkSettled({ outcome: result.work.status, ...result })
@@ -1791,7 +1967,7 @@ export function createScheduler(ctx, {
     const verificationHold = followUpUnknown || receiptMissing || (blocked && ['queued', 'running', 'aborted'].includes(deliveryStatus.status))
       ? { reason, detail: { sessionId, query } }
       : undefined
-    const reconciled = coordDb.reconcileDeliveryStatus({
+    const reconciled = reconcileReceipt({
       workId: work.workId, deliveryStatus, autoSettle: true, resumePending: true, verificationHold,
     })
     if (reconciled.action === 'adopt_live') {
@@ -1885,6 +2061,9 @@ export function createScheduler(ctx, {
     pendingPumpAll = false
     dispatchListeners.clear()
     workSettledListeners.clear()
+    workHeldListeners.clear()
+    for (const check of checkingReceipts.values()) clearTimeout(check.timer)
+    checkingReceipts.clear()
     try { coordDb?.close?.() } catch {}
     if (!readOnly) enforceSecureDbPermissions(dbPath)
     lock.release()
@@ -1914,6 +2093,10 @@ export function createScheduler(ctx, {
     resumeReturnedWork,
     abortWorkExecution,
     addWorkSettledListener,
+    addWorkHeldListener(listener) {
+      workHeldListeners.add(listener)
+      return () => workHeldListeners.delete(listener)
+    },
     notifyWorkSettled: emitWorkSettled,
     close,
   }

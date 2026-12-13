@@ -9,7 +9,7 @@ import { createHandoffsService } from './handoffs.js'
 import { createScheduler } from './scheduler.js'
 import { indexSessions } from './state.js'
 
-function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeModel, beforeCommit } = {}) {
+function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeModel, beforeCommit, withStateLock } = {}) {
   const dshHome = join(root, 'dsh')
   const teamDir = join(root, 'team')
   const altDir = join(root, 'worktree-alt')
@@ -152,9 +152,16 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
     inputBlocked: () => false,
   })
 
+  const handoffs = {
+    resolveWorkForSession: () => undefined,
+    keepResultFile: () => undefined,
+    needsConfirmationOf: () => undefined,
+    resolveWork: () => undefined,
+  }
   const newBotTasksService = () => createBotTasksService(ctx, {
     dshHome,
     getState: () => state,
+    withStateLock,
     async commitState(next) {
       await beforeCommit?.(next)
       state = next
@@ -162,6 +169,7 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
     },
     ownerOf: sid => owned.get(sid),
     botOf: id => state.bots[id],
+    roomOf: id => Object.values(state.rooms).find(room => room.id === id),
     runtimeConfig: {
       applyBotModel: async (b, opts) => {
         await beforeModel?.()
@@ -175,12 +183,7 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
     },
     extraFolders: { approveFolder: async () => ({ allowed: true, added: [] }) },
     scheduler,
-    handoffs: {
-      resolveWorkForSession: () => undefined,
-      keepResultFile: () => undefined,
-      needsConfirmationOf: () => undefined,
-      resolveWork: () => undefined,
-    },
+    handoffs,
     approvals: { cancelApprovalsForSession: sid => { cancelledApprovals.push(sid); return 0 } },
     getTeamDir: () => teamDir,
     mintId: kind => `${kind}-${++seq}`,
@@ -195,6 +198,13 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
     altDir,
     privDir,
     getState: () => state,
+    updateState(mutate) {
+      const next = structuredClone(state)
+      mutate(next)
+      owned = indexSessions(next)
+      state = next
+    },
+    handoffs,
     tools,
     sessions,
     agents,
@@ -207,6 +217,11 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
     scheduler,
     botTasks,
     emitDispatch,
+    emitSessionEvent(sessionId, event) {
+      const session = sessions.get(sessionId)
+      session.events.push({ ...event, seq: session.events.length })
+      for (const handler of handlers.get('session/event') ?? []) handler(session, event)
+    },
     cleanup() {
       botTasks.close()
       scheduler.close()
@@ -2005,11 +2020,14 @@ test('ADV_cancel_during_handleTaskTurnEnd_waiting_work_race settles task to stop
   emitEvent(taskSess, 'turn/start', { turn: 1 })
   emitEvent(taskSess, 'user/message', { source: claimed[0].source })
   await askBackTool.execute({ question: 'Need info?' }, { agent: taskAgent, callId: 'c-adv-race-ask', concludeTurn() {} })
-  assert.equal(scheduler.coordDb.getWork(w1.workId).status, 'waiting')
+  assert.equal(scheduler.coordDb.listWaits({ workId: w1.workId, kind: 'ask', status: 'open' }).length, 1)
+  assert.ok(w1.activeDeliveryKey)
+  assert.equal(scheduler.coordDb.getWork(w1.workId).activeDeliveryKey, w1.activeDeliveryKey)
 
   // Suspend commitState inside handleTaskTurnEnd's setTaskStatus('waiting_work')
   pauseWaitingWorkCommit = true
   emitEvent(taskSess, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  assert.equal(scheduler.coordDb.getWork(w1.workId).status, 'waiting')
   await waitingWorkCommitEntered
 
   // Open a hidden approval on task.sessionId while commitState('waiting_work') is suspended
@@ -2409,8 +2427,395 @@ function createBindingFixture(t, options) {
   return fixture
 }
 
+async function startTaskWithReport(t, { inRoom = true, parent = 'none' } = {}) {
+  const h = createBindingFixture(t)
+  const botId = 'bot-1'
+  const roomId = 'room-1'
+  const from = inRoom ? 'member-1' : 'sess-fg'
+  if (inRoom) {
+    await h.ctx.sessionController.create({ sessionId: from })
+    h.updateState(state => {
+      state.rooms['room-1'] = { id: roomId, name: 'Team', members: [botId], sessions: { 'bot-1': from }, segments: {} }
+    })
+  }
+  const db = h.scheduler.coordDb
+  let parentWork
+  if (parent === 'missing') {
+    h.handoffs.resolveWorkForSession = () => ({ workId: 'missing-parent', kind: 'room_work' })
+  } else if (parent !== 'none') {
+    const foreign = parent === 'foreign'
+    parentWork = db.createWork({
+      workId: 'room-parent',
+      botId: foreign ? 'bot-priv' : botId,
+      kind: 'room_work',
+      originKind: 'group',
+      roomId,
+      logicalAddress: `room:${roomId}:${foreign ? 'bot-priv' : botId}`,
+      sessionId: foreign ? 'sess-priv' : from,
+      status: 'running',
+    }).work
+    h.handoffs.resolveWorkForSession = () => parentWork
+  }
+  const startTool = h.tools.get('omnimux_bot_start_task').def
+  await startTool.execute({ title: 'Check the draft', brief: 'Use the current revision' }, { agent: h.agents.get(from) })
+  const task = h.getState().bots['bot-1'].tasks[0]
+  const report = 'Reviewed the current revision'
+  if (parent === 'terminal') db.settleWork({ workId: parentWork.workId, outcome: 'done', force: true })
+  const finish = async () => {
+    h.emitSessionEvent(task.sessionId, { type: 'turn/start', data: { turn: 1 } })
+    h.emitSessionEvent(task.sessionId, {
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: report }] } },
+    })
+    h.emitSessionEvent(task.sessionId, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+    await h.botTasks.flushSettled()
+  }
+  const reportTargets = () => h.prompts.filter(p => p.content[0].text.includes(report)).map(p => p.sessionId)
+  const verifySaved = async () => {
+    const result = await h.botTasks.readTaskReportContent(task.id)
+    assert.equal(result.status, 'done')
+    assert.equal(result.content, report)
+  }
+  return { ...h, from, task, parentWork, db, finish, reportTargets, verifySaved }
+}
+
+test('background task reports follow only their original group membership', async t => {
+  const cases = [
+    { scenario: 'valid' },
+    { scenario: 'removed' },
+    { scenario: 'rejoined' },
+    { scenario: 'no-session' },
+    { scenario: 'missing-parent', parent: 'missing' },
+    { scenario: 'foreign-parent', parent: 'foreign' },
+    { scenario: 'rolled-over', parent: 'terminal' },
+    { scenario: 'active-parent', parent: 'active' },
+    { scenario: 'foreground' },
+  ]
+  for (const { scenario, parent } of cases) {
+    await t.test(scenario, async t => {
+      const h = await startTaskWithReport(t, { inRoom: scenario !== 'foreground', parent })
+      const next = 'replacement-member'
+      if (scenario === 'rejoined' || scenario === 'rolled-over' || scenario === 'foreground') {
+        await h.ctx.sessionController.create({ sessionId: next })
+      }
+      h.updateState(state => {
+        const room = state.rooms['room-1']
+        if (scenario === 'removed') room.members = []
+        if (scenario === 'no-session') delete room.sessions['bot-1']
+        if (scenario === 'rejoined' || scenario === 'rolled-over') room.sessions['bot-1'] = next
+        if (scenario === 'rolled-over') room.segments['bot-1'] = [{ sessionId: h.from }]
+        if (scenario === 'foreground') {
+          const bot = state.bots['bot-1']
+          bot.segments.push({ sessionId: h.from })
+          bot.sessionId = next
+        }
+      })
+      await h.finish()
+      await h.verifySaved()
+      const expected = scenario === 'valid' ? [h.from] : (scenario === 'rolled-over' || scenario === 'foreground' ? [next] : [])
+      assert.deepEqual(h.reportTargets(), expected)
+      if (h.parentWork && scenario !== 'rolled-over') {
+        const results = h.db.listInbox(h.parentWork.workId).filter(row => row.kind === 'result')
+        assert.equal(results.length, scenario === 'active-parent' ? 1 : 0)
+      }
+    })
+  }
+})
+
+test('background task reports recheck group ownership after a cold session lookup', async t => {
+  const h = await startTaskWithReport(t)
+  const original = h.agents.get(h.from)
+  h.agents.delete(h.from)
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const resolveAgent = h.ctx.sessionController.resolveAgent
+  h.ctx.sessionController.resolveAgent = async sessionId => {
+    if (sessionId !== h.from) return resolveAgent(sessionId)
+    entered.resolve()
+    await release.promise
+    return { agent: original }
+  }
+  const finishing = h.finish()
+  await entered.promise
+  h.updateState(state => { delete state.rooms['room-1'] })
+  release.resolve()
+  await finishing
+  await h.verifySaved()
+  assert.deepEqual(h.reportTargets(), [])
+})
+
+test('background delegation keeps the task open when an old failure follows a hold or a queued revision', async t => {
+  const cases = [
+    { reason: 'error', coordinated: 'needs_verification', displayed: 'waiting_work' },
+    { reason: 'blocked', coordinated: 'queued', displayed: 'running' },
+  ]
+  for (const { reason, coordinated, displayed } of cases) {
+    await t.test(`${reason} after ${coordinated}`, async t => {
+      const fixture = createBindingFixture(t)
+      const run = startBackgroundDelegation(t, fixture, 'Review the original draft')
+      await run.submission
+      const work = run.work()
+      const task = () => fixture.getState().bots['bot-1'].tasks.find(item => item.workId === work.workId)
+      assert.equal(task().status, 'running')
+      assert.equal(work.status, 'running')
+
+      // The scheduler applied the durable decision before the task listener saw the old turn.
+      fixture.scheduler.activeClaims.delete(work.sessionId)
+      fixture.agents.get(work.sessionId).status = 'running'
+      if (coordinated === 'needs_verification') {
+        run.db.pauseWork(work.workId, { status: coordinated, reason: 'interrupted_tools' })
+      } else {
+        run.db.receiveMessage({ workId: work.workId, kind: 'revise', bodyPreview: 'Use the latest draft' })
+        run.db.requeueInterruptedWork(work.workId)
+      }
+      fixture.emitSessionEvent(work.sessionId, {
+        type: 'turn/end',
+        data: { turn: 1, reason: { kind: reason, error: { code: 'TIMEOUT', message: 'Earlier turn timed out' } } },
+      })
+      await fixture.botTasks.flushSettled()
+
+      assert.equal(run.work().status, coordinated)
+      assert.equal(task().status, displayed)
+      assert.equal(task().endedAt, undefined)
+      assert.equal(task().error, undefined)
+      assert.equal(indexSessions(fixture.getState()).get(work.sessionId).blocked, false)
+      assert.equal(run.db.listCalls({ childWorkId: work.workId })[0].status, 'open')
+      assert.equal(run.db.listInbox(work.parentWorkId).filter(row => row.kind === 'result').length, 0)
+      assert.equal(fixture.prompts.filter(prompt => prompt.sessionId === work.sessionId).length, 1)
+      assert.deepEqual(fixture.cancelledApprovals, [])
+      if (coordinated === 'queued') {
+        assert.equal(run.db.listInbox(work.workId, { unreadOnly: true }).find(row => row.kind === 'revise').bodyPreview, 'Use the latest draft')
+      }
+    })
+  }
+})
+
+async function persistBackgroundToolFailure(t, h) {
+  const run = startBackgroundDelegation(t, h, 'Review the original draft')
+  await run.submission
+  const work = run.work()
+  const { sessionId, workId } = work
+  const task = h.getState().bots['bot-1'].tasks.find(item => item.workId === workId)
+  assert.equal(task.status, 'running')
+  assert.equal(work.status, 'running')
+
+  h.emitSessionEvent(sessionId, { type: 'turn/start', data: { turn: 1 } })
+  h.emitSessionEvent(sessionId, {
+    type: 'user/message',
+    data: { source: { coordWorkId: workId, idempotencyKey: work.activeDeliveryKey } },
+  })
+  h.emitSessionEvent(sessionId, { type: 'tool/call', data: { callId: 'save', name: 'save' } })
+  const events = h.sessions.get(sessionId).events
+  events.push({
+    seq: events.length,
+    type: 'turn/end',
+    data: { turn: 1, reason: { kind: 'error', error: { code: 'TIMEOUT', message: 'Tool effects unknown' } } },
+  })
+  return { run, sessionId, workId, task }
+}
+
+test('background delegation with a missed tool failure projects the saved verification hold into the task list', async t => {
+  const h = createBindingFixture(t)
+  const { run, sessionId, workId, task } = await persistBackgroundToolFailure(t, h)
+  await h.scheduler.kickScheduler({ workId })
+  await new Promise(resolve => setImmediate(resolve))
+  await h.botTasks.flushSettled()
+
+  assert.equal(run.work().status, 'needs_verification')
+  assert.equal(h.botTasks.tasksView().find(item => item.id === task.id).status, 'waiting_work')
+  const saved = h.getState().bots['bot-1'].tasks.find(item => item.id === task.id)
+  assert.equal(saved.status, 'waiting_work')
+  assert.equal(saved.endedAt, undefined)
+  assert.equal(run.db.listCalls({ childWorkId: workId })[0].status, 'open')
+  assert.equal(h.prompts.filter(prompt => prompt.sessionId === sessionId).length, 1)
+})
+
+test('a verification hold waiting for the task state lock cannot hide work that has resumed', async t => {
+  const release = Promise.withResolvers()
+  let blockLock = false
+  let lockWaiters = 0
+  const h = createBindingFixture(t, {
+    async withStateLock(fn) {
+      if (blockLock) {
+        lockWaiters++
+        await release.promise
+      }
+      return fn()
+    },
+  })
+  const { run, workId, task } = await persistBackgroundToolFailure(t, h)
+  blockLock = true
+  try {
+    await h.scheduler.kickScheduler({ workId })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(lockWaiters, 1)
+    assert.equal(run.work().status, 'needs_verification')
+    assert.equal(run.db.resumeWork(workId, { resumeChain: false }).resumed, true)
+  } finally {
+    release.resolve()
+  }
+  await h.botTasks.flushSettled()
+  assert.equal(h.botTasks.tasksView().find(item => item.id === task.id).status, 'running')
+})
+
+test('a native abort leaves returned delegation input waiting and a settled cancellation stopped', async t => {
+  for (const returned of [true, false]) {
+    await t.test(returned ? 'returned input' : 'settled cancellation', async t => {
+      const h = createBindingFixture(t)
+      const run = startBackgroundDelegation(t, h, 'Review the original draft')
+      await run.submission
+      const { sessionId, workId, activeDeliveryKey } = run.work()
+      h.emitSessionEvent(sessionId, { type: 'turn/start', data: { turn: 1 } })
+      if (returned) {
+        const original = { id: activeDeliveryKey, source: { coordWorkId: workId, idempotencyKey: activeDeliveryKey } }
+        h.agents.get(sessionId).inbox.nextTurn.push(original)
+        h.emitSessionEvent(sessionId, {
+          type: 'agent/inbox/spliced',
+          data: { target: 'next-turn', start: 0, inserted: [original] },
+        })
+      }
+      h.emitSessionEvent(sessionId, {
+        type: 'turn/end',
+        data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } },
+      })
+      await h.botTasks.flushSettled()
+
+      assert.equal(run.work().status, returned ? 'needs_verification' : 'stopped')
+      const task = h.botTasks.tasksView().find(item => item.sessionId === sessionId)
+      assert.equal(task.status, returned ? 'waiting_work' : 'stopped')
+      assert.equal(Boolean(task.endedAt), !returned)
+      const [call] = run.db.listCalls({ childWorkId: workId })
+      assert.equal(call.status === 'open', returned)
+      assert.equal(h.prompts.filter(prompt => prompt.sessionId === sessionId).length, 1)
+    })
+  }
+})
+
 test('background delegation is unclaimable while creating the native session', { timeout: 3000 }, t =>
   verifyBindingBarrier(t, 'creating the native session'))
+
+test('follow-ups to an executing delegation keep the original receipt until the turn settles', async t => {
+  const cases = [
+    { scenario: 'unknown tool effects', uncertain: true, steer: true },
+    { scenario: 'completed turn with queue', uncertain: false, steer: false },
+    { scenario: 'completed turn with steer', uncertain: false, steer: true },
+  ]
+  for (const { scenario, uncertain, steer } of cases) {
+    await t.test(scenario, async t => {
+      const h = createBindingFixture(t)
+      const run = startBackgroundDelegation(t, h, 'Review the original draft')
+      await run.submission
+      const work = run.work()
+      const { sessionId, workId, activeDeliveryKey } = work
+      const task = h.getState().bots['bot-1'].tasks.find(item => item.workId === workId)
+      const agent = h.agents.get(sessionId)
+      agent.status = 'running'
+      h.emitSessionEvent(sessionId, { type: 'turn/start', data: { turn: 1 } })
+      h.emitSessionEvent(sessionId, {
+        type: 'user/message',
+        data: { source: { coordWorkId: workId, idempotencyKey: activeDeliveryKey, coordThroughSeq: work.lastDeliveredSeq } },
+      })
+      if (uncertain) h.emitSessionEvent(sessionId, { type: 'tool/call', data: { callId: 'save', name: 'save' } })
+
+      const request = { text: 'Use the revised draft', requestId: 'revise-draft', steer }
+      const receipt = { botId: run.target.id, taskId: task.id, sessionId }
+      assert.deepEqual(await h.botTasks.deliverToTask(task.id, request), receipt)
+      assert.equal(run.work().activeDeliveryKey, activeDeliveryKey)
+      assert.equal(run.work().revision, work.revision + 1)
+      assert.deepEqual(await h.botTasks.deliverToTask(task.id, request), receipt)
+      await assert.rejects(h.botTasks.deliverToTask(task.id, { ...request, text: 'Wrong version' }), { code: 'conflict' })
+      assert.equal(h.prompts.filter(prompt => prompt.sessionId === sessionId).length, 1)
+
+      agent.status = 'idle'
+      h.emitSessionEvent(sessionId, {
+        type: 'turn/end',
+        data: { turn: 1, reason: uncertain
+          ? { kind: 'error', error: { code: 'TIMEOUT', message: 'Tool effects unknown' } }
+          : { kind: 'completed' } },
+      })
+      await h.scheduler.kickScheduler()
+      await h.botTasks.flushSettled()
+
+      const revisions = run.db.listInbox(workId).filter(entry => entry.kind === 'revise')
+      assert.equal(revisions.length, 1)
+      assert.equal(revisions[0].bodyPreview, request.text)
+      assert.equal(run.db.listCalls({ childWorkId: workId })[0].status, 'open')
+      assert.equal(run.work().status, uncertain ? 'needs_verification' : 'running')
+      assert.deepEqual(await h.botTasks.deliverToTask(task.id, request), receipt)
+      const sent = h.prompts.filter(prompt => prompt.sessionId === sessionId)
+      assert.equal(sent.length, uncertain ? 1 : 2)
+      if (!uncertain) {
+        assert.match(sent[1].content[0].text, /Use the revised draft/)
+        assert.equal(sent[1].mode, steer ? 'steer' : 'queue')
+      }
+    })
+  }
+})
+
+test('a reserved delegation follow-up recovers only a saved revision after the task changes parts', async t => {
+  for (const saved of [true, false]) {
+    await t.test(saved ? 'after ledger admission' : 'before ledger admission', async t => {
+      let interruptReceipt
+      const h = createBindingFixture(t, {
+        beforeCommit: next => interruptReceipt?.(Object.values(next.operations).find(operation => operation.action === 'sendTask')),
+      })
+      const run = startBackgroundDelegation(t, h, 'Review the original draft')
+      await run.submission
+      const { sessionId, workId } = run.work()
+      const task = h.getState().bots['bot-1'].tasks.find(item => item.workId === workId)
+      const nextSessionId = 'replacement-part'
+      await h.ctx.sessionController.create({ sessionId: nextSessionId })
+      const request = { text: 'Use the revised draft', requestId: 'interrupted-follow-up' }
+      interruptReceipt = operation => {
+        if (saved && operation?.stage === 'complete') throw new Error('Receipt commit unavailable')
+        if (!saved && operation?.stage === 'ready') run.db.rebindSession(workId, nextSessionId)
+      }
+      await assert.rejects(h.botTasks.deliverToTask(task.id, request),
+        saved ? { message: 'Receipt commit unavailable' } : { code: 'stale' })
+      const [reserved] = Object.values(h.getState().operations)
+      assert.equal(reserved.stage, 'ready')
+      assert.equal(run.db.listInbox(workId).filter(entry => entry.kind === 'revise').length, saved ? 1 : 0)
+
+      interruptReceipt = undefined
+      h.updateState(state => {
+        const currentTask = state.bots['bot-1'].tasks.find(item => item.id === task.id)
+        currentTask.segments.push({ sessionId })
+        currentTask.sessionId = nextSessionId
+      })
+      run.db.rebindSession(workId, nextSessionId)
+      h.botTasks.close()
+      const restartedTasks = h.newBotTasksService()
+      t.after(() => restartedTasks.close())
+      if (saved) {
+        assert.deepEqual(await restartedTasks.deliverToTask(task.id, request), {
+          botId: run.target.id, taskId: task.id, sessionId,
+        })
+      } else {
+        await assert.rejects(restartedTasks.deliverToTask(task.id, request), { code: 'stale' })
+      }
+      assert.equal(run.db.listInbox(workId).filter(entry => entry.kind === 'revise').length, saved ? 1 : 0)
+      assert.equal(h.prompts.filter(prompt => prompt.content[0].text.includes(request.text)).length, 0)
+    })
+  }
+})
+
+test('task send acknowledges a saved delegation revision before the next turn starts', async t => {
+  const h = createBindingFixture(t)
+  const run = startBackgroundDelegation(t, h, 'Review the original draft')
+  await run.submission
+  const work = run.work()
+  const task = h.getState().bots['bot-1'].tasks.find(item => item.workId === work.workId)
+  h.agents.get(task.sessionId).status = 'running'
+  const tool = h.tools.get('omnimux_bot_task_send').def
+  const input = { task: task.id, text: 'Use the revised draft' }
+  const exec = { agent: h.agents.get(run.target.sessionId), callId: 'follow-up', token: Symbol('follow-up') }
+  const result = await tool.execute(input, exec)
+  assert.match(result, /^Saved follow-up/)
+  assert.equal(await tool.execute(input, exec), result)
+  assert.equal(run.work().activeDeliveryKey, work.activeDeliveryKey)
+  assert.equal(run.db.listInbox(work.workId).filter(entry => entry.kind === 'revise').length, 1)
+  assert.equal(h.prompts.filter(prompt => prompt.sessionId === task.sessionId).length, 1)
+})
 
 test('background delegation is unclaimable while applying its configuration', { timeout: 3000 }, t =>
   verifyBindingBarrier(t, 'applying its configuration'))

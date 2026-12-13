@@ -214,6 +214,20 @@ export function createLedgerService({
     if (typeof record.postKey === 'string' && !view.posts.has(record.postKey)) {
       view.posts.set(record.postKey, record)
     }
+    const relayPost = record.openingPost === true && record.from === 'user'
+      && typeof record.postKey === 'string' && Array.isArray(record.relayMessageIds)
+    if (typeof record.relaySessionId === 'string' && (relayPost || record.event === 'discard-relay-context')) {
+      const index = view.relayPosts.get(record.relaySessionId) ?? { posted: new Map(), discardedContext: new Map() }
+      for (const id of relayPost ? record.relayMessageIds : []) {
+        if (typeof id === 'string' && !index.posted.has(id)) index.posted.set(id, record)
+      }
+      if (Array.isArray(record.discardedRelayContextIds)) {
+        for (const id of record.discardedRelayContextIds) {
+          if (typeof id === 'string' && !index.discardedContext.has(id)) index.discardedContext.set(id, record)
+        }
+      }
+      view.relayPosts.set(record.relaySessionId, index)
+    }
     if (record.event === 'anchor') {
       if (!view.anchors.has(record.id)) view.anchors.set(record.id, { at, index: view.anchorEntries.length })
       view.anchorEntries.push({ at, id: record.id, from: record.from })
@@ -222,7 +236,7 @@ export function createLedgerService({
 
   const viewOf = (entry) => {
     if (entry.view !== undefined) return entry.view
-    const view = { ascending: true, first: Infinity, last: -Infinity, anchors: new Map(), anchorEntries: [], posts: new Map() }
+    const view = { ascending: true, first: Infinity, last: -Infinity, anchors: new Map(), anchorEntries: [], posts: new Map(), relayPosts: new Map() }
     entry.records.forEach((record, at) => note(view, record, at))
     entry.view = view
     return view
@@ -257,7 +271,7 @@ export function createLedgerService({
   function open(book) {
     const known = books.get(book)
     const canWrite = writes()
-    if (known !== undefined && canWrite && !known.readOnly) {
+    if (known !== undefined && canWrite && !known.readOnly && !known.readError) {
       touch(book, known)
       evict(book)
       return known
@@ -403,6 +417,7 @@ export function createLedgerService({
     const entry = {
       records,
       bySeq: index(records),
+      readError,
       size,
       bytes: Math.max(size, 0),
       ino,
@@ -942,6 +957,18 @@ export function createLedgerService({
     findByPostKey: (book, postKey) => {
       if (uncertainBooks.has(book)) throw ledgerError('unknown-delivery', 'The last ledger write could not be verified.')
       return viewOf(open(book)).posts.get(postKey)
+    },
+    findRelayPosts: (book, sessionId, messageIds, contextIds) => {
+      if (uncertainBooks.has(book)) throw ledgerError('unknown-delivery', 'The last ledger write could not be verified.')
+      const entry = open(book)
+      if (entry.readError) throw ledgerError('unknown-delivery', 'The group relay ledger could not be verified.', entry.readError)
+      const index = viewOf(entry).relayPosts.get(sessionId)
+      const rows = new Map()
+      for (const id of messageIds) {
+        const row = index?.posted.get(id) ?? (contextIds.has(id) ? index?.discardedContext.get(id) : undefined)
+        if (row) rows.set(id, row)
+      }
+      return rows
     },
     prepend,
     mergeRecords,

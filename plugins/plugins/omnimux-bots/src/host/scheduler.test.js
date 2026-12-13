@@ -1451,3 +1451,550 @@ test('continuing a returned native input respects the other writer retained by a
   await h.scheduler.resumeReturnedWork(parked)
   assert.deepEqual(wakes, [original])
 })
+
+async function missedReceipt(t, { live = false, kind = 'completed', text = 'Verified output', ...options } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'omx-missed-receipt-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const settled = []
+  const h = createSchedulerHarness(root, { onWorkSettled: event => settled.push(event.workId), ...options })
+  t.after(() => h.cleanup())
+  const db = h.scheduler.coordDb
+  const parent = db.createWork({ botId: 'lead', kind: 'task', sessionId: 'lead-session' }).work
+  const child = db.createWork({ botId: 'worker', kind: 'task', originKind: 'bot', sessionId: 'worker-session',
+    parentWorkId: parent.workId }).work
+  db.receiveMessage({ workId: parent.workId, kind: 'request', bodyPreview: 'Collect outputs' })
+  const initial = db.claimReady({ workId: parent.workId })
+  db.createCall({ parentWorkId: parent.workId, childWorkId: child.workId, callerBotId: parent.botId, calleeBotId: child.botId })
+  db.yieldWork({ workId: parent.workId, claimToken: initial.claimToken, ackThroughSeq: initial.claimedInboxSeq })
+  const { workId, sessionId } = child
+  db.receiveMessage({ workId, kind: 'request', bodyPreview: 'Do this once' })
+  if (live) {
+    await h.scheduler.kickScheduler({ workId })
+    assert.equal(h.prompts.length, 1)
+  } else {
+    const claim = db.claimReady({ workId })
+    db.beginDeliveryAttempt({ workId, claimToken: claim.claimToken, throughSeq: claim.claimedInboxSeq })
+  }
+  const key = db.getWork(workId).activeDeliveryKey
+  const events = [
+    { seq: 1, type: 'turn/start', data: { turn: 4 } },
+    { seq: 2, type: 'user/message', data: { source: { idempotencyKey: key, coordWorkId: workId, coordThroughSeq: 1 } } },
+    { seq: 3, type: 'assistant/message', data: { message: { content: text } } },
+    { seq: 4, type: 'turn/end', data: { turn: 4, reason: { kind } } },
+  ]
+  if (live) {
+    const session = h.sessions.get(sessionId)
+    session.events = events
+    for (const event of events.slice(0, -1)) h.emitSessionEvent(session, event)
+  } else h.persisted.set(sessionId, { id: sessionId, events })
+  return { ...h, db, parent, workId, sessionId, events, key, settled }
+}
+
+test('idle after a missed delegation end delivers one result, clears the stale claim and never resends the request', async t => {
+  for (const kind of ['completed', 'error']) {
+    const h = await missedReceipt(t, { live: true, kind })
+    const agent = h.agents.get(h.sessionId)
+    for (const handler of h.handlers.get('agent/status')) handler({ agent, status: 'idle' })
+    await drain()
+    await h.scheduler.kickScheduler()
+    assert.equal(h.db.getWork(h.workId).status, kind === 'completed' ? 'done' : 'failed')
+    assert.deepEqual(h.settled, [h.workId])
+    assert.equal(h.scheduler.isWorkActive(h.workId), false)
+    assert.equal(h.scheduler.isLiveTurn(h.sessionId), false)
+    assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId, h.parent.sessionId])
+    const reply = h.prompts[1].content[0].text
+    assert.match(reply, kind === 'completed' ? /Verified output/ : /failed/i)
+    assert.equal(h.db.listWaits({ workId: h.parent.workId, status: 'open' }).length, 0)
+    h.emitSessionEvent(agent.session, h.events.at(-1))
+    await h.scheduler.kickScheduler()
+    assert.deepEqual(h.settled, [h.workId])
+    assert.equal(h.prompts.length, 2)
+  }
+})
+
+test('a missed end does not block a nested verification notice behind its still-open call', async t => {
+  for (const kind of ['error', 'completed']) {
+    const h = await missedReceipt(t, { live: true, kind })
+    const sub = h.db.createWork({ botId: 'sub', kind: 'task', originKind: 'bot',
+      parentWorkId: h.workId, sessionId: 'sub-session' }).work
+    const workId = sub.workId
+    h.db.createCall({ parentWorkId: h.workId, childWorkId: workId, callerBotId: 'worker', calleeBotId: sub.botId })
+    h.db.receiveMessage({ workId, kind: 'request', bodyPreview: 'Save once' })
+    const claim = h.db.claimReady({ workId })
+    const { deliveryKey } = h.db.beginDeliveryAttempt({ workId, claimToken: claim.claimToken, throughSeq: claim.claimedInboxSeq })
+    await h.scheduler.kickScheduler()
+    await drain()
+    assert.equal(h.prompts.length, 1)
+    assert.equal(h.scheduler.isWorkActive(h.workId), true)
+    h.db.reconcileDeliveryStatus({ workId, deliveryStatus: { status: 'failed', consumed: true,
+      toolCalls: 1, interruptedTools: ['save'], idempotencyKey: deliveryKey }, autoSettle: true, resumePending: true })
+    await h.scheduler.kickScheduler()
+    await drain()
+    await h.scheduler.kickScheduler()
+    assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId, h.sessionId])
+    assert.match(h.prompts[1].content[0].text, /verify/i)
+    assert.doesNotMatch(h.prompts[1].content[0].text, /Do this once/)
+    assert.equal(h.db.listWaits({ workId: h.workId, status: 'open' }).length, 1)
+    assert.equal(h.db.getWork(workId).status, 'needs_verification')
+    assert.deepEqual(h.settled, [])
+  }
+})
+
+test('a missed nested result uses the live answer formatter and retains the full report on restart or runtime recovery', async t => {
+  for (const restart of [true, false]) {
+    const full = 'details '.repeat(400) + 'end of report'
+    const saved = []
+    const h = await missedReceipt(t, { text: '', answerText: (_id, text) => text || full,
+      keepResultFile: (id, text) => { saved.push([id, text]); return 'report.txt' } })
+    if (restart) await h.scheduler.adoptLiveWork()
+    else await h.scheduler.kickScheduler()
+    await drain()
+    const work = h.db.getWork(h.workId)
+    assert.equal(work.status, 'done')
+    assert.deepEqual(saved, [[h.workId, full]])
+    assert.equal(work.resultRef, 'report.txt')
+    assert.equal(work.apiMeta.resultLength, full.length)
+    assert.equal(work.resultSummary, full.slice(0, 2000))
+    assert.equal(h.db.listCalls({ childWorkId: h.workId })[0].resultRef, 'report.txt')
+    assert.match(h.prompts[0].content[0].text, /end of report/)
+  }
+})
+
+test('receipt checks require a consumed terminal turn for this key and an idle owner with no remaining activity', async t => {
+  let waiting = true
+  const h = await missedReceipt(t, { live: true, waitsForApproval: () => waiting })
+  const agent = h.agents.get(h.sessionId)
+  const checkRunning = async () => {
+    await h.scheduler.kickScheduler()
+    await drain()
+    assert.equal(h.db.getWork(h.workId).status, 'running')
+    assert.equal(h.prompts.length, 1)
+    assert.equal(h.scheduler.isWorkActive(h.workId), true)
+  }
+  await checkRunning()
+  waiting = false
+  agent.status = 'running'
+  await checkRunning()
+  agent.status = 'idle'
+  agent.inbox.nextStep.push({ id: 'other' })
+  await checkRunning()
+  agent.inbox.nextStep.length = 0
+  h.setBlocked(h.sessionId)
+  await checkRunning()
+  h.setBlocked(h.sessionId, false)
+  h.events[1].data.source.idempotencyKey = 'unrelated'
+  await checkRunning()
+  h.events[1].data.source.idempotencyKey = h.key
+  const end = h.events.pop()
+  await checkRunning()
+  h.events.push(end)
+  await h.scheduler.kickScheduler()
+  await drain()
+  assert.deepEqual(h.settled, [h.workId])
+})
+
+test('a missed terminal receipt from live memory needs a confirmed session flush before settlement', async t => {
+  for (const source of ['events', 'snapshot', 'observation']) {
+    const h = await missedReceipt(t, { live: true, kind: source === 'observation' ? 'error' : 'completed' })
+    const session = h.sessions.get(h.sessionId)
+    if (source === 'snapshot') session.snapshotEvents = () => h.events
+    if (source === 'observation') h.agents.delete(h.sessionId)
+    let durable = false
+    let checks = 0
+    h.ctx.sessions.flush = async current => {
+      if (current !== session) return true
+      ++checks
+      if (!durable && source === 'snapshot') throw new Error('Could not persist the terminal event')
+      return durable
+    }
+    await h.scheduler.kickScheduler()
+    await drain()
+    assert.equal(h.db.getWork(h.workId).status, 'running')
+    assert.deepEqual(h.settled, [])
+    assert.equal(h.prompts.length, 1)
+    assert.equal(checks, 1)
+    durable = true
+    await h.scheduler.kickScheduler()
+    await drain()
+    assert.deepEqual(h.settled, [h.workId])
+    assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId, h.parent.sessionId])
+  }
+})
+
+test('an idle replacement during a slow missed receipt read gets one fresh check without unrelated input', async t => {
+  const gate = Promise.withResolvers()
+  const h = await missedReceipt(t, { beforeObserve: () => gate.promise, text: 'Stale report' })
+  t.after(() => gate.resolve())
+  await h.scheduler.kickScheduler()
+  await drain()
+  const { agent } = await h.ctx.sessionController.resolveAgent(h.sessionId)
+  agent.session.events[2].data.message.content = 'Current report'
+  for (const handler of h.handlers.get('agent/status')) handler({ agent, status: 'idle' })
+  await drain()
+  assert.deepEqual(h.settled, [])
+  gate.resolve()
+  await drain()
+  assert.deepEqual(h.settled, [h.workId])
+  assert.deepEqual(h.prompts.map(p => p.sessionId), [h.parent.sessionId])
+  assert.match(h.prompts[0].content[0].text, /Current report/)
+  assert.doesNotMatch(h.prompts[0].content[0].text, /Stale report/)
+})
+
+test('a timed-out missed terminal receipt gets one delayed recheck without a second kick', async t => {
+  for (const live of [true, false]) {
+    await t.test(live ? 'live flush' : 'cold read', async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      const first = Promise.withResolvers()
+      let reads = 0
+      const check = async () => {
+        if (++reads === 1) await first.promise
+        return true
+      }
+      const h = await missedReceipt(t, {
+        live, recoveryTimeoutMs: 30, recoveryRetryMs: 3, beforeObserve: live ? undefined : check,
+      })
+      t.after(() => first.resolve())
+      if (live) {
+        h.ctx.sessions.flush = session => (session.id === h.sessionId ? check() : Promise.resolve(true))
+        const agent = h.agents.get(h.sessionId)
+        for (const handler of h.handlers.get('agent/status')) handler({ agent, status: 'idle' })
+      } else {
+        await h.scheduler.kickScheduler()
+      }
+      await drain()
+      assert.equal(reads, 1)
+      t.mock.timers.tick(30)
+      await drain()
+      assert.equal(h.db.getWork(h.workId).status, 'running')
+      assert.equal(h.db.getWork(h.workId).activeDeliveryKey, h.key)
+      first.resolve()
+      await drain()
+      assert.deepEqual(h.settled, [])
+
+      t.mock.timers.tick(3)
+      await drain()
+      assert.equal(reads, 2)
+      assert.deepEqual(h.settled, [h.workId])
+      assert.equal(h.scheduler.isWorkActive(h.workId), false)
+      assert.deepEqual(h.prompts.map(p => p.sessionId), live ? [h.sessionId, h.parent.sessionId] : [h.parent.sessionId])
+    })
+  }
+})
+
+test('a missed terminal receipt retry stops after its deadline or if its original driver is replaced or closed', async t => {
+  for (const scenario of ['second timeout', 'replacement', 'closed']) {
+    await t.test(scenario, async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      const gate = Promise.withResolvers()
+      const h = await missedReceipt(t, { live: true, recoveryTimeoutMs: 30, recoveryRetryMs: 3 })
+      t.after(() => gate.resolve(true))
+      let flushes = 0
+      h.ctx.sessions.flush = () => {
+        ++flushes
+        return gate.promise
+      }
+      const agent = h.agents.get(h.sessionId)
+      for (const handler of h.handlers.get('agent/status')) handler({ agent, status: 'idle' })
+      await drain()
+      assert.equal(flushes, 1)
+
+      t.mock.timers.tick(30)
+      await drain()
+      if (scenario === 'replacement') {
+        const session = { ...agent.session, events: structuredClone(h.events) }
+        h.sessions.set(h.sessionId, session)
+        h.agents.set(h.sessionId, { ...agent, session })
+      }
+      if (scenario === 'closed') h.scheduler.close()
+      t.mock.timers.tick(3)
+      await drain()
+      assert.equal(flushes, scenario === 'second timeout' ? 2 : 1)
+      t.mock.timers.tick(30)
+      await drain()
+      t.mock.timers.tick(300)
+      gate.resolve(true)
+      await drain()
+
+      assert.equal(flushes, scenario === 'second timeout' ? 2 : 1)
+      assert.deepEqual(h.settled, [])
+      assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId])
+      if (scenario !== 'closed') {
+        assert.equal(h.db.getWork(h.workId).status, 'running')
+        assert.equal(h.db.getWork(h.workId).activeDeliveryKey, h.key)
+      }
+    })
+  }
+})
+
+test('a slow missed-end read does not block independent dispatch or overwrite cancellation', async t => {
+  const gate = Promise.withResolvers()
+  let reads = 0
+  const h = await missedReceipt(t, { beforeObserve: async () => { ++reads; await gate.promise } })
+  t.after(() => gate.resolve())
+  const peer = h.db.createWork({ botId: 'other', kind: 'task', sessionId: 'other-session' }).work
+  h.db.receiveMessage({ workId: peer.workId, kind: 'request', bodyPreview: 'Independent' })
+  const pending = h.scheduler.kickScheduler()
+  await drain()
+  assert.equal(reads, 1)
+  assert.deepEqual(h.prompts.map(p => p.sessionId), [peer.sessionId])
+  const second = h.scheduler.kickScheduler()
+  await drain()
+  assert.equal(reads, 1)
+  h.db.settleWork({ workId: h.workId, outcome: 'stopped', force: true })
+  gate.resolve()
+  await Promise.all([pending, second])
+  await drain()
+  assert.equal(h.db.getWork(h.workId).status, 'stopped')
+  assert.deepEqual(h.settled, [])
+})
+
+test('slow detached delegation receipts with saved answers or results do not stall other sessions or start duplicate reads', async t => {
+  for (const kind of ['result', 'answer']) {
+    for (const duringRead of [false, true]) {
+      const gate = Promise.withResolvers()
+      let reads = 0
+      const h = await missedReceipt(t, { beforeObserve: async () => { ++reads; await gate.promise } })
+      t.after(() => gate.resolve())
+      const reply = () => h.db.receiveMessage({ workId: h.workId, kind, bodyPreview: 'Saved input', wake: false })
+      if (!duringRead) reply()
+      const peer = h.db.createWork({ botId: 'other', kind: 'task', sessionId: 'other-session' }).work
+      h.db.receiveMessage({ workId: peer.workId, kind: 'request', bodyPreview: 'Independent' })
+      const pending = h.scheduler.kickScheduler()
+      await drain()
+      assert.equal(reads, 1)
+      assert.deepEqual(h.prompts.map(p => p.sessionId), [peer.sessionId])
+      if (duringRead) reply()
+      const second = h.scheduler.kickScheduler({ workId: h.workId })
+      await drain()
+      assert.equal(reads, 1)
+      gate.resolve()
+      await Promise.all([pending, second])
+      await drain()
+      assert.deepEqual(h.prompts.map(p => p.sessionId), [peer.sessionId, h.sessionId])
+      assert.match(h.prompts[1].content[0].text, /Saved input/)
+      assert.doesNotMatch(h.prompts[1].content[0].text, /Do this once/)
+      assert.deepEqual(h.settled, [])
+    }
+  }
+})
+
+test('a timed-out detached answer keeps the key and ignores a late receipt until the bounded recheck', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const gate = Promise.withResolvers()
+  let reads = 0
+  const h = await missedReceipt(t, { recoveryTimeoutMs: 30, recoveryRetryMs: 3,
+    beforeObserve: async () => { if (++reads === 1) await gate.promise } })
+  t.after(() => gate.resolve())
+  h.db.receiveMessage({ workId: h.workId, kind: 'answer', bodyPreview: 'Saved answer', wake: false })
+  await h.scheduler.kickScheduler()
+  await drain()
+  t.mock.timers.tick(30)
+  await drain()
+  const work = h.db.getWork(h.workId)
+  assert.equal(work.pauseReason, 'delivery_probe_timeout')
+  assert.equal(work.activeDeliveryKey, h.key)
+  gate.resolve()
+  await drain()
+  assert.equal(h.db.getWork(h.workId).status, 'needs_verification')
+  assert.equal(h.prompts.length, 0)
+  t.mock.timers.tick(3)
+  await drain()
+  assert.equal(reads, 2)
+  assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId])
+  assert.match(h.prompts[0].content[0].text, /Saved answer/)
+  assert.doesNotMatch(h.prompts[0].content[0].text, /Do this once/)
+})
+
+test('live and recovered tool failures hold the delegation and notify its caller once, even with a pending revision', async t => {
+  for (const liveEnd of [true, false]) {
+    for (const interrupted of [true, false]) {
+      const h = await missedReceipt(t, { live: true, kind: 'error' })
+      const session = h.sessions.get(h.sessionId)
+      const end = h.events.pop()
+      end.data.reason.error = { code: interrupted ? 'turn/failed' : 'TIMEOUT', message: 'internal diagnostic' }
+      const tool = { type: 'tool/call', data: { callId: 'one', name: 'save' } }
+      h.events.push(tool)
+      h.emitSessionEvent(session, tool)
+      if (!interrupted) {
+        const result = { type: 'tool/result', data: { message: { source: { callId: 'one' } } } }
+        h.events.push(result)
+        h.emitSessionEvent(session, result)
+      }
+      h.db.receiveMessage({ workId: h.workId, kind: 'revise', bodyPreview: 'Latest change', wake: false })
+      h.events.push(end)
+      if (liveEnd) h.emitSessionEvent(session, end)
+      await h.scheduler.kickScheduler()
+      await drain()
+      await h.scheduler.kickScheduler()
+      assert.equal(h.db.getWork(h.workId).status, 'needs_verification')
+      assert.equal(h.db.listCalls({ childWorkId: h.workId })[0].status, 'open')
+      assert.equal(h.scheduler.isWorkActive(h.workId), false)
+      assert.deepEqual(h.db.listInbox(h.workId, { unreadOnly: true }).map(row => row.bodyPreview), ['Latest change'])
+      assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId, h.parent.sessionId])
+      assert.doesNotMatch(h.prompts.at(-1).content[0].text, /internal diagnostic/)
+      assert.deepEqual(h.settled, [])
+    }
+  }
+})
+
+test('stale turn evidence cannot consume a revision, interfere with a new driver, or settle during a part switch', async t => {
+  for (const race of ['revision', 'driver', 'switch', 'wait', 'shutdown']) {
+    const gate = Promise.withResolvers()
+    const h = await missedReceipt(t, { beforeObserve: () => gate.promise })
+    t.after(() => gate.resolve())
+    await h.scheduler.kickScheduler()
+    await drain()
+    if (race === 'revision') {
+      h.db.receiveMessage({ workId: h.workId, kind: 'revise', bodyPreview: 'Revised scope' })
+      await h.scheduler.kickScheduler({ workId: h.workId })
+    } else if (race === 'driver') {
+      h.agents.set(h.sessionId, { id: h.sessionId, status: 'running' })
+    } else if (race === 'switch') {
+      h.setBlocked(h.sessionId)
+    } else if (race === 'wait') {
+      h.db.addWait({ workId: h.workId, kind: 'approval', targetId: 'approve', required: true })
+    } else h.cleanup()
+    gate.resolve()
+    await drain()
+    assert.deepEqual(h.settled, [])
+    if (race === 'revision') {
+      assert.equal(h.prompts.length, 1)
+      assert.equal(h.prompts[0].content[0].text, '[Revision #2]\nRevised scope')
+    } else {
+      assert.equal(h.prompts.length, 0)
+      if (race !== 'shutdown') assert.equal(h.db.getWork(h.workId).status, 'running')
+    }
+  }
+})
+
+test('a completed delegation with an unknown nested tool outcome cannot report success', async t => {
+  const h = await missedReceipt(t, { live: true })
+  const session = h.sessions.get(h.sessionId)
+  for (const event of [
+    { type: 'tool/ptc-dispatch-start', data: { parentCallId: 'p', subCallId: 'sub', name: 'save' } },
+    { type: 'tool/ptc-dispatch', data: { parentCallId: 'p', subCallId: 'sub', error: { code: 'TOOL_OUTCOME_UNKNOWN' } } },
+    h.events.at(-1),
+  ]) h.emitSessionEvent(session, event)
+  await h.scheduler.kickScheduler()
+  assert.equal(h.db.getWork(h.workId).status, 'needs_verification')
+  assert.deepEqual(h.settled, [])
+  assert.equal(h.db.getWork(h.workId).pauseDetail.interruptedTools[0], 'save')
+  assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId, h.parent.sessionId])
+  assert.doesNotMatch(h.prompts[1].content[0].text, /Verified output/)
+})
+
+test('an unknown tool result holds a delegation before native or fallback yield can dispatch a revision', async t => {
+  for (const path of ['yielded', 'fallback', 'missed', 'missed-ask', 'restart']) {
+    const live = path !== 'restart'
+    const h = await missedReceipt(t, { live, kind: path === 'fallback' ? 'completed' : 'yielded' })
+    const session = h.sessions.get(h.sessionId)
+    const end = h.events.pop()
+    for (const event of [
+      { type: 'tool/call', data: { callId: 'first', name: 'save' } },
+      { type: 'tool/result', data: { message: { source: { callId: 'first' } }, error: { code: 'TOOL_OUTCOME_UNKNOWN' } } },
+    ]) {
+      h.events.push(event)
+      if (live) h.emitSessionEvent(session, event)
+    }
+    h.events.push(end)
+    if (path !== 'missed') {
+      h.db.addWait({ workId: h.workId, kind: 'ask', targetId: 'question', targetWorkId: h.parent.workId })
+    }
+    h.db.receiveMessage({ workId: h.workId, kind: 'revise', bodyPreview: 'Latest change', wake: false })
+    if (path === 'fallback') h.scheduler.yieldToolTurn({ agent: h.agents.get(h.sessionId), concludeTurn() {} })
+    if (path === 'yielded' || path === 'fallback') h.emitSessionEvent(session, end)
+    if (path === 'restart') await h.scheduler.adoptLiveWork()
+    await h.scheduler.kickScheduler()
+    await drain()
+    await h.scheduler.kickScheduler()
+    assert.equal(h.db.getWork(h.workId).pauseReason, 'interrupted_tools', path)
+    assert.equal(h.db.getWork(h.workId).status, 'needs_verification')
+    assert.equal(h.db.listCalls({ childWorkId: h.workId })[0].status, 'open')
+    assert.deepEqual(h.db.listInbox(h.workId, { unreadOnly: true }).map(row => row.bodyPreview), ['Latest change'])
+    assert.deepEqual(h.prompts.map(p => p.sessionId), live ? [h.sessionId, h.parent.sessionId] : [h.parent.sessionId])
+    assert.match(h.prompts.at(-1).content[0].text, /needs verification/)
+    assert.deepEqual(h.settled, [])
+  }
+})
+
+test('a missed transient failure after a successful tool still needs verification behind a running child', async t => {
+  const h = await missedReceipt(t, { live: true, kind: 'error' })
+  const child = h.db.createWork({ botId: 'other', kind: 'task', parentWorkId: h.workId, status: 'running' }).work
+  h.db.createCall({ parentWorkId: h.workId, childWorkId: child.workId, callerBotId: 'worker', calleeBotId: 'other' })
+  h.events.at(-1).data.reason.error = { code: 'TIMEOUT' }
+  h.events.splice(-1, 0,
+    { type: 'tool/call', data: { callId: 'first', name: 'save' } },
+    { type: 'tool/result', data: { message: { source: { callId: 'first' } } } },
+  )
+  await h.scheduler.kickScheduler()
+  await drain()
+  const held = h.db.getWork(h.workId)
+  assert.equal(held.pauseReason, 'interrupted_tools')
+  assert.equal(held.pauseDetail.toolCalls, 1)
+  assert.equal(h.db.getWork(child.workId).status, 'running')
+  assert.equal(h.db.listCalls({ childWorkId: child.workId })[0].status, 'open')
+  assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId, h.parent.sessionId])
+  assert.match(h.prompts[1].content[0].text, /needs verification/)
+  assert.deepEqual(h.settled, [])
+})
+
+test('a late recovered turn end cannot close the next revision or erase its live turn', async t => {
+  for (const when of ['started', 'queued', 'replaced']) {
+    const h = await missedReceipt(t, { live: true })
+    const session = h.sessions.get(h.sessionId)
+    const oldEnd = h.events.at(-1)
+    h.db.receiveMessage({ workId: h.workId, kind: 'revise', bodyPreview: 'New scope' })
+    await h.scheduler.kickScheduler()
+    await drain()
+    assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId, h.sessionId])
+    const key = h.db.getWork(h.workId).activeDeliveryKey
+    assert.notEqual(key, h.key)
+    const start = () => {
+      h.emitSessionEvent(session, { type: 'turn/start', data: { turn: 5 } })
+      h.emitSessionEvent(session, { type: 'user/message', data: { source: {
+        idempotencyKey: key, coordWorkId: h.workId, coordThroughSeq: 2,
+      } } })
+      h.emitSessionEvent(session, { type: 'assistant/message', data: { message: { content: 'Latest output' } } })
+    }
+    if (when !== 'queued') start()
+    const end = { type: 'turn/end', data: { turn: 5, reason: { kind: 'completed' } } }
+    if (when === 'replaced') h.emitSessionEvent({ ...session }, end)
+    else h.emitSessionEvent(session, oldEnd)
+    assert.equal(h.db.getWork(h.workId).activeDeliveryKey, key, when)
+    assert.equal(h.scheduler.isLiveTurn(h.sessionId), when !== 'queued')
+    assert.deepEqual(h.settled, [])
+    if (when === 'queued') start()
+    h.emitSessionEvent(session, end)
+    await h.scheduler.kickScheduler()
+    assert.deepEqual(h.settled, [h.workId])
+    assert.equal(h.db.getWork(h.workId).resultSummary, 'Latest output')
+    assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId, h.sessionId, h.parent.sessionId])
+  }
+})
+
+test('manual and timed-out receipt checks preserve a consumed tool interruption without reporting a resume', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const path of ['manual', 'timeout']) {
+    const h = await missedReceipt(t, { kind: 'error', recoveryRetryMs: 3 })
+    h.events.splice(-1, 0, { type: 'tool/call', data: { callId: 'one', name: 'save' } })
+    const manual = path === 'manual'
+    const held = h.db.pauseWork(h.workId, {
+      status: 'needs_verification', reason: manual ? 'native_claim_returned' : 'delivery_probe_timeout',
+      detail: { sessionId: h.sessionId, recheckPending: !manual },
+    }).work
+    if (manual) {
+      const res = await h.scheduler.resumeReturnedWork(held)
+      assert.equal(res.resumed, false)
+      assert.deepEqual(res.resumedWorkIds, [])
+    } else {
+      await h.scheduler.adoptLiveWork()
+      t.mock.timers.tick(3)
+    }
+    await drain()
+    const work = h.db.getWork(h.workId)
+    assert.equal(work.pauseReason, 'interrupted_tools')
+    assert.equal(work.status, 'needs_verification')
+    assert.deepEqual(h.prompts.map(p => p.sessionId), [h.parent.sessionId])
+    assert.deepEqual(h.settled, [])
+  }
+})

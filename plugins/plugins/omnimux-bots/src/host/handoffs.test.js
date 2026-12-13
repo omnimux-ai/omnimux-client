@@ -100,6 +100,7 @@ function createHandoffsFixture(root, { promptError, flush = async () => true } =
     chatOf: id => state.bots[id]?.sessionId,
     teamDirOf: () => teamDir,
     resolveLogicalSession: resolveLogical,
+    answerText: (workId, reply, botName) => handoffs.answerText(workId, reply, botName),
     inputBlocked: () => false,
   })
 
@@ -842,4 +843,105 @@ test('answer_work records the answer once and reports when scheduling cannot res
   assert.doesNotMatch(receipt, /will resume/i)
   assert.equal(db.getWork(worker.workId).status, 'failed')
   assert.equal(db.listInbox(worker.workId).filter(row => row.kind === 'answer').length, 1)
+})
+
+test('delegate recovers a held reply once and leaves the original request receipt intact', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-held-reply-'))
+  const h = createHandoffsFixture(root)
+  t.after(() => {
+    h.cleanup()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const db = h.scheduler.coordDb
+  const delegate = h.tools.get('omnimux_bot_delegate').def
+  const args = { to: 'Dev', goal: 'Review this change', request_id: 'review-once' }
+  const exec = { agent: h.agents.get('sess-main'), callId: 'delegate-review' }
+  const receipt = await delegate.execute(args, exec)
+  const [work] = db.listWorks({ botId: 'bot-dev', kind: 'task' })
+  h.handoffs.holdWork(work.workId, 'Review complete')
+  const session = h.sessions.get(work.sessionId)
+  const key = work.activeDeliveryKey
+  session.events.push(
+    { type: 'turn/start', data: { turn: 3 } },
+    { type: 'user/message', data: { source: { idempotencyKey: key, coordWorkId: work.workId } } },
+    { type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } },
+  )
+  const settle = db.reconcileDeliveryStatus
+  db.reconcileDeliveryStatus = options => db.transaction(() => {
+    settle(options)
+    throw new Error('Rollback before commit')
+  })
+  await h.scheduler.kickScheduler()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(h.handoffs.hasHeldWork(work.workId), true)
+  assert.equal(db.getWork(work.workId).status, 'running')
+  db.reconcileDeliveryStatus = settle
+  await h.scheduler.kickScheduler({ botId: work.botId })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(db.getWork(work.workId).resultSummary, 'Review complete')
+  assert.equal(h.handoffs.hasHeldWork(work.workId), false)
+  assert.equal(await delegate.execute(args, exec), receipt)
+  assert.deepEqual(h.prompts.map(p => p.sessionId), ['sess-dev', 'sess-main'])
+  assert.match(h.prompts[1].content[0].text, /Review complete/)
+})
+
+test('ask_back keeps the original delivery until tool effects are known, even with an early answer', async t => {
+  for (const path of ['live', 'early', 'early-missed', 'fallback', 'missed', 'restart', 'clean', 'clean-missed']) {
+    await t.test(path, async t => {
+      const root = mkdtempSync(join(tmpdir(), 'omx-delegated-question-'))
+      t.after(() => rmSync(root, { recursive: true, force: true }))
+      let h = createHandoffsFixture(root)
+      t.after(() => h.cleanup())
+      const caller = { agent: h.agents.get('sess-main'), callId: 'delegate' }
+      await h.tools.get('omnimux_bot_delegate').def.execute({ to: 'Dev', goal: 'Check once' }, caller)
+      caller.agent.status = 'running'
+      const { workId, workRef, parentWorkId, activeDeliveryKey } = h.scheduler.coordDb.listWorks({ botId: 'bot-dev' })[0]
+      const agent = h.agents.get('sess-dev')
+      agent.status = 'running'
+      const record = (type, data, notify = true) => {
+        const event = { seq: agent.session.events.length, type, data }
+        agent.session.events.push(event)
+        if (notify) h.emitSessionEvent(agent.session, event)
+      }
+      const clean = path.startsWith('clean')
+      record('turn/start', { turn: 1 })
+      record('user/message', { source: { kind: BOTS_SOURCE_KIND, coordWorkId: workId, idempotencyKey: activeDeliveryKey } })
+      record('tool/call', { name: 'save', callId: 'save' })
+      record('tool/result', { message: { source: { callId: 'save' } }, ...(!clean ? { error: { code: 'TOOL_OUTCOME_UNKNOWN' } } : {}) })
+      record('tool/call', { name: 'omnimux_bot_ask_back', callId: 'ask' })
+      const yieldMethod = path === 'fallback' ? { concludeTurn() {} } : { yieldTurn() {} }
+      await h.tools.get('omnimux_bot_ask_back').def.execute({ question: 'Which version?' }, { agent, callId: 'ask', ...yieldMethod })
+      record('tool/result', { message: { source: { callId: 'ask' } } })
+      const answer = () => h.tools.get('omnimux_bot_answer_work').def.execute({ work_id: workRef, answer: 'Use v2' }, caller)
+      if (path.startsWith('early')) await answer()
+      const kind = path === 'fallback' ? 'completed' : 'yielded'
+      record('turn/end', { turn: 1, reason: { kind } }, ['live', 'clean', 'early', 'fallback'].includes(path))
+      agent.status = 'idle'
+      if (path === 'restart') {
+        h.cleanup()
+        h = createHandoffsFixture(root)
+        h.agents.get('sess-dev').session.events = agent.session.events
+        h.agents.get('sess-main').status = 'running'
+        await h.scheduler.adoptLiveWork()
+      }
+      await h.scheduler.kickScheduler()
+      await new Promise(resolve => setImmediate(resolve))
+      const db = h.scheduler.coordDb
+      const work = db.getWork(workId)
+      const sent = () => h.prompts.filter(p => p.sessionId === agent.id)
+      if (clean) {
+        assert.equal(work.status, 'waiting')
+        await answer()
+        assert.equal(sent().length, 2)
+        assert.match(sent()[1].content[0].text, /Use v2/)
+        return
+      }
+      assert.equal(work.status, 'needs_verification')
+      assert.equal(work.pauseReason, 'interrupted_tools')
+      assert.equal(db.listInbox(parentWorkId).filter(item => item.payload?.renderedText?.includes('needs verification')).length, 1)
+      assert.equal(db.listCalls({ childWorkId: workId })[0].status, 'open')
+      if (path.startsWith('early')) assert.equal(db.listInbox(workId, { unreadOnly: true }).find(item => item.kind === 'answer').bodyPreview, 'Use v2')
+      assert.equal(sent().length, path === 'restart' ? 0 : 1)
+    })
+  }
 })

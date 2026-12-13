@@ -362,14 +362,18 @@ async function mountRuntime(ctx, domain, options = {}) {
     getGroups: () => groups,
     getRoom: id => state.rooms?.[id],
     getPending: () => state.relayPending ?? {},
-    setPending: (record, keep) => serialize(async () => {
+    setPending: (record, keep, earlier = []) => serialize(async () => {
       if (closing || scheduler?.isReadOnly()) throw new BotError('readonly', 'The group relay is unavailable for writing.')
       if (state.rooms?.[record.roomId]?.sessionId !== record.sessionId || inputBlocked(record.sessionId)) {
         throw new BotError('stale', 'The group conversation has moved.')
       }
       const relayPending = { ...state.relayPending }
-      if (keep) relayPending[record.id] = record
-      else delete relayPending[record.id]
+      if (keep) {
+        // Publish the same-session prefix atomically. An older failed flush
+        // must not move behind the first newer intent that reaches storage.
+        for (const item of earlier) relayPending[item.id] = item
+        relayPending[record.id] = record
+      } else delete relayPending[record.id]
       await commitDirect({ ...state, relayPending })
     }),
     inputBlocked,
