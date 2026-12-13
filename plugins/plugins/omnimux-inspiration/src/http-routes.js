@@ -12,9 +12,9 @@ import {
   handleImportUrl,
   handleList,
   handlePatchItem,
-  handleShare,
   handleTranslate,
 } from './http-handlers.js'
+import { handleShare } from './share-handlers.js'
 import { handleCollectionRequest } from './collection-handlers.js'
 import { handleCapture } from './capture-handler.js'
 import {
