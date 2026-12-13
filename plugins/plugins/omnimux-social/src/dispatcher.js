@@ -4,7 +4,7 @@ import {
   assertProfilesAgentUsable,
   findBlockingAccountForProfile,
 } from './accounts/permission.js'
-import { probeAccountLogin } from './accounts/login-probe.js'
+import { probeAccountLogin, resetLoginProbeBackoff } from './accounts/login-probe.js'
 import { resolveAccountProfileUrl, validateNavigationUrl } from './accounts/profile-url.js'
 import { buildTransportMatrix } from './analytics/transport-matrix.js'
 import { SocialError } from './errors.js'
@@ -593,6 +593,7 @@ export function createSocialDispatcher(deps) {
           assertAccountAgentUsable(existing, caller)
         }
         const removed = await accountsStore.remove(targetId)
+        resetLoginProbeBackoff(targetId)
         await analyticsService?.deleteAccountData?.(targetId)?.catch?.((err) => {
           logger?.warn?.('omnimux-social: analytics deleteAccountData warning', {
             accountId: targetId,

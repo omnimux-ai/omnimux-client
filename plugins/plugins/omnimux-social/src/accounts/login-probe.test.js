@@ -26,7 +26,17 @@ describe('login-probe hardening (preserve logged_in, silent sessionPool probe, K
         return fn({
           cdp: {
             call: async () => ({}),
-            evalMain: async () => ({ url: 'https://cp.kuaishou.com/article/manage/video', text: '创作者中心' }),
+            evalMain: async (script) => {
+              if (String(script || '').includes('readyState')) {
+                return {
+                  href: 'https://cp.kuaishou.com/article/manage/video',
+                  readyState: 'complete',
+                  hasBody: true,
+                  wafMarker: false,
+                }
+              }
+              return { url: 'https://cp.kuaishou.com/article/manage/video', text: '创作者中心' }
+            },
             getCookies: async () => [{ name: 'kuaishou.server.webday7_st', value: 'ks_valid_token' }],
           },
           markStatus: (s) => poolCalls.push({ status: s }),
@@ -42,6 +52,9 @@ describe('login-probe hardening (preserve logged_in, silent sessionPool probe, K
       },
       sessionPool,
       silentProbe: true,
+      navTimeoutMs: 200,
+      navPollMs: 5,
+      navSettleMs: 0,
     })
     assert.equal(res.loginState, 'logged_in')
     assert.equal(poolCalls[0].headless, true)
@@ -99,5 +112,87 @@ describe('login-probe hardening (preserve logged_in, silent sessionPool probe, K
     assert.equal(forced.backoffApplied, true)
     assert.equal(forced.retryAfterMs, clockMs + 120_000)
     assert.equal(listCalls, 3)
+  })
+
+  it('waits for Page.navigate readiness in silentProbe, flags TikTok /about redirect with cookies, and enters backoff on navigate failure', async () => {
+    let readinessChecks = 0
+    const sessionPoolAbout = {
+      async withSession(_opts, fn) {
+        return fn({
+          cdp: {
+            call: async (method) => (method === 'Page.navigate' ? { frameId: 'f1' } : {}),
+            evalMain: async (script) => {
+              if (String(script || '').includes('readyState')) {
+                readinessChecks += 1
+                if (readinessChecks === 1) {
+                  return { href: 'about:blank', readyState: 'loading', hasBody: false, wafMarker: false }
+                }
+                return { href: 'https://www.tiktok.com/about?lang=en', readyState: 'complete', hasBody: true, wafMarker: false }
+              }
+              return { url: 'https://www.tiktok.com/about?lang=en', text: 'TikTok for You' }
+            },
+            getCookies: async () => [{ name: 'sessionid', value: 'expired_or_guest_session' }],
+          },
+          markStatus: () => {},
+        })
+      },
+    }
+
+    const aboutRes = await probeAccountLogin({
+      account: { id: 'acc_tt_silent_about', platform: 'tiktok', handle: '@tt_s', profileId: 'prof_tts', loginState: 'logged_in' },
+      driver: {
+        getRuntimeStatus: async () => ({ sidecar: { running: true } }),
+        listProfiles: async () => ({ profiles: [{ id: 'prof_tts', running: false }] }),
+      },
+      sessionPool: sessionPoolAbout,
+      silentProbe: true,
+      navTimeoutMs: 200,
+      navPollMs: 5,
+      navSettleMs: 0,
+    })
+    assert.ok(readinessChecks >= 2)
+    assert.equal(aboutRes.loginState, 'needs_login')
+
+    let navClock = 1_700_000_500_000
+    const navFailPool = {
+      async withSession(_opts, fn) {
+        return fn({
+          cdp: {
+            call: async (method) => {
+              if (method === 'Page.navigate') throw new Error('navigation timeout')
+              return {}
+            },
+            evalMain: async () => ({}),
+            getCookies: async () => [],
+          },
+          markStatus: () => {},
+        })
+      },
+    }
+    const navFail = await probeAccountLogin({
+      account: { id: 'acc_nav_fail', platform: 'douyin', handle: '@dy_fail', profileId: 'prof_fail', loginState: 'logged_in' },
+      driver: {
+        getRuntimeStatus: async () => ({ sidecar: { running: true } }),
+        listProfiles: async () => ({ profiles: [{ id: 'prof_fail', running: false }] }),
+      },
+      sessionPool: navFailPool,
+      silentProbe: true,
+      nowMs: () => navClock,
+    })
+    assert.equal(navFail.backoffApplied, true)
+    assert.equal(navFail.loginState, 'logged_in')
+    assert.equal(navFail.retryAfterMs, navClock + 30_000)
+
+    const navSkipped = await probeAccountLogin({
+      account: { id: 'acc_nav_fail', platform: 'douyin', handle: '@dy_fail', profileId: 'prof_fail', loginState: 'logged_in' },
+      driver: {
+        getRuntimeStatus: async () => ({ sidecar: { running: true } }),
+        listProfiles: async () => ({ profiles: [{ id: 'prof_fail', running: false }] }),
+      },
+      sessionPool: navFailPool,
+      silentProbe: true,
+      nowMs: () => navClock + 5_000,
+    })
+    assert.equal(navSkipped.backedOff, true)
   })
 })

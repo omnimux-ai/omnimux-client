@@ -1,4 +1,5 @@
 import { urlMatchesDomains } from 'dsh-ui-kit/social-platforms'
+import { waitForPageNavigationReady } from '../analytics/collectors/common.js'
 import { PLATFORM_MANAGE_URLS } from '../constants.js'
 import { PLATFORM_LOGIN_SPECS } from './login-flow.js'
 
@@ -81,6 +82,9 @@ export async function probeAccountLogin({
   sessionPool = null,
   silentProbe = false,
   force = false,
+  navTimeoutMs = 8_000,
+  navPollMs = 150,
+  navSettleMs = 300,
   now = () => new Date().toISOString(),
   nowMs = () => Date.now(),
   logger,
@@ -150,7 +154,14 @@ export async function probeAccountLogin({
               throw new Error(lease?.cdpError?.message || 'CDP session unavailable during silent probe')
             }
             if (homeUrl && typeof lease.cdp.call === 'function') {
-              await lease.cdp.call('Page.navigate', { url: homeUrl }).catch(() => {})
+              await lease.cdp.call('Page.navigate', { url: homeUrl })
+              await waitForPageNavigationReady(lease.cdp, {
+                timeoutMs: navTimeoutMs,
+                settleMs: navSettleMs,
+                pollMs: navPollMs,
+                previousHref: lease.previousHref || '',
+                targetUrl: homeUrl,
+              }).catch(() => null)
             }
             const pageState = typeof lease.cdp.evalMain === 'function'
               ? await lease.cdp.evalMain('({ url: String(location.href || ""), text: String(document.body && document.body.innerText || "").slice(0, 1200) })').catch(() => null)

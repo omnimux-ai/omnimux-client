@@ -1,5 +1,6 @@
 import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
 import { createLoginFlowManager } from './accounts/login-flow.js'
+import { resetLoginProbeBackoff } from './accounts/login-probe.js'
 import { createMcpBrowserPermissionGuard } from './accounts/permission.js'
 import { createAccountsStore } from './accounts/store.js'
 import { createAnalyticsCollectorRegistry } from './analytics/collectors/registry.js'
@@ -306,6 +307,7 @@ export function apply(ctx, config = {}) {
             })
           })
           .finally(() => {
+            resetLoginProbeBackoff()
             void teamClient.dispose().catch((err) => {
               ctx.logger?.warn?.('omnimux-social: teamClient dispose failed', {
                 error: redactLogLine(err instanceof Error ? err.message : String(err)),

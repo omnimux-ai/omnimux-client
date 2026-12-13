@@ -156,6 +156,7 @@ describe('Wave 2 UI E2E: PaginationBar, health filter, WorkCompareCard & WorkGro
       }
       let compareCalls = 0
       let historyCalls = 0
+      let resolveHistory = null
       let exportedFilename = ''
       let exportedBlob = null
       dom.window.Blob = Blob
@@ -189,14 +190,20 @@ describe('Wave 2 UI E2E: PaginationBar, health filter, WorkCompareCard & WorkGro
           }
         } else if (target.includes('/analytics/works/') && target.endsWith('/history')) {
           historyCalls += 1
-          payload = {
-            ok: true,
-            work: manyPosts[0],
-            history: [
-              { at: '2026-12-01T10:00:00.000Z', date: '2026-12-01', views: 6800, likes: 250, comments: 18, shares: 4, collects: 7 },
-              { at: '2026-12-02T10:00:00.000Z', date: '2026-12-02', views: 10000, likes: 400, comments: 20, shares: 5, collects: 8 },
-            ],
-          }
+          return new Promise((resolve) => {
+            resolveHistory = () => resolve({
+              ok: true,
+              status: 200,
+              text: async () => JSON.stringify({
+                ok: true,
+                work: manyPosts[0],
+                history: [
+                  { at: '2026-12-01T10:00:00.000Z', date: '2026-12-01', views: 6800, likes: 250, comments: 18, shares: 4, collects: 7 },
+                  { at: '2026-12-02T10:00:00.000Z', date: '2026-12-02', views: 10000, likes: 400, comments: 20, shares: 5, collects: 8 },
+                ],
+              }),
+            })
+          })
         }
         return { ok: true, status: 200, text: async () => JSON.stringify(payload) }
       }
@@ -240,6 +247,13 @@ describe('Wave 2 UI E2E: PaginationBar, health filter, WorkCompareCard & WorkGro
       await React.act(async () => { mount.querySelector('[data-work-trend-btn="acc_1::w_1"]').click() })
       await t.waitFor(() => assert.ok(dom.window.document.querySelector('[data-work-growth-drawer="true"]')))
       assert.equal(historyCalls, 1)
+      assert.ok(dom.window.document.querySelector('[data-drawer-history-loading="true"]'))
+      assert.equal(dom.window.document.querySelector('[data-drawer-empty-history="true"]'), null)
+      assert.equal(dom.window.document.querySelector('[data-work-history-export="true"]').disabled, true)
+
+      await React.act(async () => { resolveHistory?.() })
+      await t.waitFor(() => assert.equal(dom.window.document.querySelector('[data-drawer-history-loading="true"]'), null))
+      assert.equal(dom.window.document.querySelector('[data-work-history-export="true"]').disabled, false)
       await React.act(async () => { dom.window.document.querySelector('[data-work-history-export="true"]').click() })
       assert.ok(exportedFilename.startsWith('omnimux-social-work-'))
       const bomBytes = new Uint8Array(await exportedBlob.arrayBuffer()).slice(0, 3)
@@ -252,6 +266,13 @@ describe('Wave 2 UI E2E: PaginationBar, health filter, WorkCompareCard & WorkGro
       assert.equal(mount.querySelectorAll('[data-publish-record-id]').length, 20)
       await React.act(async () => { mount.querySelector('[data-pagination-scope="publish-records"] [data-page-action="next"]').click() })
       assert.equal(mount.querySelectorAll('[data-publish-record-id]').length, 4)
+      await React.act(async () => { mount.querySelector('[data-pagination-scope="publish-records"] [data-page-action="prev"]').click() })
+      assert.equal(mount.querySelectorAll('[data-publish-record-id]').length, 20)
+
+      await React.act(async () => { mount.querySelector('[data-pub-batch-enter="true"]').click() })
+      await React.act(async () => { mount.querySelector('[data-pub-select-all="true"]').click() })
+      const selectedCountLabel = mount.querySelector('[data-pub-selected-count="true"]')?.textContent || ''
+      assert.ok(selectedCountLabel.includes('20'), `expected page-scoped select-all to select 20 records, got ${selectedCountLabel}`)
 
       React.act(() => { root.unmount() })
     } finally {

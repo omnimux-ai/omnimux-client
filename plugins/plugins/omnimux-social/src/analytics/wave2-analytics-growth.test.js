@@ -141,6 +141,35 @@ describe('Wave 2 analytics: bounded work history, growth deltas, health diagnost
     assert.equal(dash.diagnostics.stalledCount, 1)
     assert.equal(dash.diagnostics.zeroViewsCount, 1)
 
+    // Multi-day contiguous view plateau across 3 snapshots (23h + 25h gaps) keeps stalledHours >= 24 and health === 'stalled'
+    const stalledPlateauDash = buildAnalyticsDashboard({
+      accounts: [accA],
+      works: [{
+        id: 'acc_a::w_plateau_3d',
+        accountId: accA.id,
+        platform: 'douyin',
+        itemId: 'w_plateau_3d',
+        title: 'Multi-day Plateau Work',
+        publishedAtMs: baseMs,
+        viewCount: 300,
+        likeCount: 12,
+        commentCount: 1,
+        shareCount: 0,
+        collectCount: 0,
+        collectedAtMs: baseMs + 48 * 3_600_000,
+        history: [
+          { at: new Date(baseMs).toISOString(), date: '2026-12-01', views: 300, likes: 12, comments: 1, shares: 0, collects: 0 },
+          { at: new Date(baseMs + 23 * 3_600_000).toISOString(), date: '2026-12-02', views: 300, likes: 12, comments: 1, shares: 0, collects: 0 },
+          { at: new Date(baseMs + 48 * 3_600_000).toISOString(), date: '2026-12-03', views: 300, likes: 12, comments: 1, shares: 0, collects: 0 },
+        ],
+      }],
+      snapshots: [],
+      accountStates: {},
+      now: () => baseMs + 48 * 3_600_000,
+    })
+    assert.equal(stalledPlateauDash.topPosts[0].growth.stalledHours, 48)
+    assert.equal(stalledPlateauDash.topPosts[0].health, 'stalled')
+
     assert.throws(
       () => compareWorks({ works: allData.works, accounts: [accA, accB], workIds: ['acc_a::w_surge'] }),
       (err) => err instanceof SocialError && err.code === 'invalid-input',

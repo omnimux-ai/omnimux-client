@@ -52,7 +52,7 @@ export function WorkGrowthDrawer({
               variant="primary"
               size="sm"
               data-work-history-export="true"
-              disabled={safeHistory.length === 0}
+              disabled={loading || safeHistory.length === 0}
               onClick={handleExport}
             >
               {t('anaDrawerExportCsv')}
@@ -61,9 +61,7 @@ export function WorkGrowthDrawer({
         ) : null
       }
     >
-      {loading && !work ? (
-        <div className="omnimux-social-subline">{t('anaSyncing')}</div>
-      ) : error ? (
+      {error ? (
         <div className="omnimux-social-banner" data-tone="error" role="alert">
           <div className="omnimux-social-banner-copy">
             <div className="omnimux-social-banner-title">{t('anaErrorTitle')}</div>
@@ -86,8 +84,10 @@ export function WorkGrowthDrawer({
           </div>
 
           <div className="omnimux-social-row">
-            <span className="omnimux-social-subline">
-              {t('anaDrawerPointsCount').replace('{n}', String(safeHistory.length))}
+            <span className="omnimux-social-subline" data-drawer-points-count="true">
+              {loading
+                ? t('anaSyncing')
+                : t('anaDrawerPointsCount').replace('{n}', String(safeHistory.length))}
             </span>
             {growth?.windowHours != null && (
               <span className="omnimux-social-muted-tag">
@@ -127,13 +127,17 @@ export function WorkGrowthDrawer({
             </div>
           </div>
 
-          {safeHistory.length < 2 && (
-            <div className="omnimux-social-notice" role="status">
+          {loading ? (
+            <div className="omnimux-social-subline" data-drawer-history-loading="true" role="status">
+              {t('anaSyncing')}
+            </div>
+          ) : safeHistory.length < 2 && (
+            <div className="omnimux-social-notice" data-drawer-empty-history="true" role="status">
               <span>{t('anaDrawerEmptyHistory')}</span>
             </div>
           )}
 
-          {sortedPoints.length > 0 && (
+          {!loading && sortedPoints.length > 0 && (
             <div className="omnimux-social-analytics-table-scroll">
               <Table dense>
                 <TableHeader>

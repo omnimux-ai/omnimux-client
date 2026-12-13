@@ -808,8 +808,8 @@ export function PublishHubTab({
   const isBatchDeleting = busyKey === 'batch-delete-records' || inflightKeys.has('batch-delete-records')
 
   const selectableRecords = useMemo(
-    () => filteredRecords.filter((rec) => !isRecordDeleteLocked(rec, inflightKeys, busyRecordIds)),
-    [filteredRecords, inflightKeys, busyRecordIds],
+    () => pagedRecords.filter((rec) => !isRecordDeleteLocked(rec, inflightKeys, busyRecordIds)),
+    [pagedRecords, inflightKeys, busyRecordIds],
   )
 
   const selectableRecordIdSet = useMemo(

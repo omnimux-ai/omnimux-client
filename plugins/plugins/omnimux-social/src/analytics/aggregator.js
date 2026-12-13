@@ -44,6 +44,7 @@ export function computeWorkGrowth(work) {
       collectsDelta: null,
       viewsRate: null,
       windowHours: null,
+      stalledHours: null,
       pointsCount: history.length,
     }
   }
@@ -62,6 +63,18 @@ export function computeWorkGrowth(work) {
   const windowHours = Number.isFinite(latestMs) && Number.isFinite(baseMs) && latestMs >= baseMs
     ? Number(((latestMs - baseMs) / 3_600_000).toFixed(2))
     : null
+  let plateauStart = latest
+  if (latest.views != null) {
+    for (let i = history.length - 2; i >= 0; i -= 1) {
+      const pt = history[i]
+      if (pt.views == null || Number(pt.views) !== Number(latest.views)) break
+      plateauStart = pt
+    }
+  }
+  const plateauMs = Date.parse(plateauStart.at)
+  const plateauHours = Number.isFinite(latestMs) && Number.isFinite(plateauMs) && latestMs > plateauMs
+    ? Number(((latestMs - plateauMs) / 3_600_000).toFixed(2))
+    : null
   const viewsDelta = metricDelta(latest.views, baseline.views)
   const viewsRate = baseline.views != null && baseline.views > 0 && viewsDelta != null
     ? Number((viewsDelta / baseline.views).toFixed(4))
@@ -74,6 +87,7 @@ export function computeWorkGrowth(work) {
     collectsDelta: metricDelta(latest.collects, baseline.collects),
     viewsRate,
     windowHours,
+    stalledHours: plateauHours != null && plateauHours >= 24 ? plateauHours : null,
     pointsCount: history.length,
   }
 }
@@ -92,9 +106,10 @@ export function classifyWorkHealth(work, growth = computeWorkGrowth(work)) {
     growth.pointsCount >= 2 &&
     work?.viewCount != null &&
     work.viewCount > 0 &&
-    growth.viewsDelta === 0 &&
-    growth.windowHours != null &&
-    growth.windowHours >= 24
+    (
+      (growth.stalledHours != null && growth.stalledHours >= 24) ||
+      (growth.viewsDelta === 0 && growth.windowHours != null && growth.windowHours >= 24)
+    )
   ) {
     return 'stalled'
   }
