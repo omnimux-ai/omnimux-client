@@ -63,6 +63,7 @@ export function useSocialData({ visible, t }) {
   const lastProgressSeqRef = useRef(0)
   const lastTerminalSeqRef = useRef(0)
   const lastHubEpochRef = useRef(null)
+  const retiredHubEpochsRef = useRef(new Set())
   const progressGenerationRef = useRef(0)
   const progressClientIdRef = useRef(`ui_${Math.random().toString(36).slice(2, 10)}`)
 
@@ -72,7 +73,19 @@ export function useSocialData({ visible, t }) {
     const rawTerminalSeq = parseNonNegSeq(meta?.terminalSeq)
     const rawEpoch = typeof meta?.hubEpoch === 'string' && meta.hubEpoch.length > 0 ? meta.hubEpoch : null
 
+    if (rawEpoch && retiredHubEpochsRef.current.has(rawEpoch)) {
+      return { stale: true, seqChanged: false }
+    }
+
     if (rawEpoch && lastHubEpochRef.current && rawEpoch !== lastHubEpochRef.current) {
+      if (requireStrictlyNewer) {
+        return { stale: true, seqChanged: false }
+      }
+      retiredHubEpochsRef.current.add(lastHubEpochRef.current)
+      if (retiredHubEpochsRef.current.size > 16) {
+        const oldest = retiredHubEpochsRef.current.values().next().value
+        if (oldest !== undefined) retiredHubEpochsRef.current.delete(oldest)
+      }
       lastHubEpochRef.current = rawEpoch
       lastProgressSeqRef.current = rawProgressSeq ?? 0
       lastTerminalSeqRef.current = rawTerminalSeq ?? 0
@@ -360,13 +373,9 @@ export function useSocialData({ visible, t }) {
 
   const fetchFallbackProgress = useCallback(async () => {
     const startGen = progressGenerationRef.current
-    const startEpoch = lastHubEpochRef.current
     try {
       const res = await api.listProgressTasks()
       if (unmountedRef.current || !Array.isArray(res?.tasks)) return
-      if (startEpoch && lastHubEpochRef.current && startEpoch !== lastHubEpochRef.current && res?.hubEpoch === startEpoch) {
-        return
-      }
       const order = evaluateProgressOrder(res, { requireStrictlyNewer: progressGenerationRef.current !== startGen })
       if (order.stale) return
       progressGenerationRef.current += 1
@@ -507,18 +516,15 @@ export function useSocialData({ visible, t }) {
 
   const clearCompletedProgressTasks = useCallback(async () => {
     const startGen = progressGenerationRef.current
-    const startEpoch = lastHubEpochRef.current
     try {
       const res = await api.clearProgressTasks()
       if (!unmountedRef.current && Array.isArray(res?.tasks)) {
-        if (!(startEpoch && lastHubEpochRef.current && startEpoch !== lastHubEpochRef.current && res?.hubEpoch === startEpoch)) {
-          const order = evaluateProgressOrder(res, { requireStrictlyNewer: progressGenerationRef.current !== startGen })
-          if (!order.stale) {
-            progressGenerationRef.current += 1
-            const tasksChanged = syncProgressTasksAndDetectTerminal(res.tasks)
-            if (order.seqChanged || tasksChanged) {
-              void reloadAll({ silent: true })
-            }
+        const order = evaluateProgressOrder(res, { requireStrictlyNewer: progressGenerationRef.current !== startGen })
+        if (!order.stale) {
+          progressGenerationRef.current += 1
+          const tasksChanged = syncProgressTasksAndDetectTerminal(res.tasks)
+          if (order.seqChanged || tasksChanged) {
+            void reloadAll({ silent: true })
           }
         }
       }
