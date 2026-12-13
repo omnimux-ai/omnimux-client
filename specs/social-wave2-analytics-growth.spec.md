@@ -10,9 +10,9 @@
 
 ## 证伪方式
 
-1. **存储、增量、交集粉丝与多作对比证伪**：在 `src/analytics/analytics-store-aggregator.test.js` 新增并验证：① 单作品连续写入 >60 个历史点时严格截断保留最新 60 条，单点作品的 `growth` 保持 `null`；② 首尾日账号集合不同时，`followerDiff` 仅取交集账号作差（无交集时返回 `null`）；③ 准确判定 `zero_views`（播放 0）、`surging`（增幅显著）与 `stalled`（>=24h 无新增播放）；④ `compareWorks` 对 <2 或 >5 条输入报错，对 2–5 条输出对齐的领先标记；⑤ `buildWorkHistoryCsv` 正确防公式注入。
+1. **存储、增量、交集粉丝与多作对比证伪**：在 `src/analytics/wave2-analytics-growth.test.js` 新增并验证：① 单作品连续写入 >60 个历史点时严格截断保留最新 60 条，同日无变化合并、同日增量追加，单点作品的 `growth` 保持 `null`；② 首尾日账号集合不同时，`followerDiff` 仅取交集账号作差（无交集时返回 `null`）；③ 准确判定 `zero_views`（播放 0）、`surging`（增幅显著）与 `stalled`（>=24h 无新增播放）；④ `compareWorks` 对 <2 或 >5 条输入报错，对 2–5 条输出对齐的领先标记；⑤ `GET /analytics/works/:workId/history`、`POST /analytics/compare` 与 `social_analytics`（`work_history`/`compare_works`）双面返回一致结果；⑥ `buildWorkHistoryCsv` 正确防公式注入。
 2. **采集器与静默探活证伪**：扩展 `src/analytics/collectors/collectors.test.js` 与新建 `src/accounts/login-probe.test.js`，验证：① `parseHumanCount` 解析 `1.5萬` / `2.3億`；② 连续 2 步零新增且页面高度无变化时滚动提前停止；③ TikTok `imagePost.title` / `originCover` 与 YouTube 繁体文本准确抽取；④ `probeAccountLogin` 对停止的 `logged_in` 容器保持 `logged_in`、支持 `silentProbe` 走 `sessionPool`、捕获快手 `webday7_st` 与 TikTok `/about`、并遵守 `30s -> 60s -> 120s -> 300s` 失败指数退避。
-3. **UI 交互、演示与全仓门禁证伪**：产出 `ui-demo/social-wave2-analytics-growth-demo.html` 在真实 `ego-browser` 下验证亮/暗双主题、窄屏 `390px`、多选对比卡片与滑出趋势抽屉打开态；补充 `src/client/analytics-tab.e2e.test.js` 端到端测试（健康筛选、2–5 条对比卡片、趋势抽屉 + CSV 导出、分析表与发布记录分页）；运行 `omnimux-social` 构建/单测及全套门禁与 `bundle-lock.mjs` / `workspace-check.mjs`。
+3. **UI 交互、演示与全仓门禁证伪**：产出 `ui-demo/social-wave2-analytics-growth-demo.html` 在真实 `ego-browser` 下验证亮/暗双主题、窄屏 `390px`、多选对比卡片与滑出趋势抽屉打开态；在 `src/client/wave2-analytics-ui.e2e.test.js` 验证健康筛选、2–5 条对比卡片、趋势抽屉 + 单作历史 CSV 导出、分析表与发布记录共用 `PaginationBar`；运行 `omnimux-social` 构建/单测及全套门禁与 `bundle-lock.mjs` / `workspace-check.mjs`。
 
 ## 验收范围与交付清单
 
