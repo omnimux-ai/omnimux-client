@@ -8,7 +8,7 @@ import { createBotTasksService } from './bot-tasks.js'
 import { createChatIndexService } from './chat-index.js'
 import { createContextRuntime } from './context-runtime.js'
 import { createCrossBoundaryGuard } from './cross-boundary-guard.js'
-import { BOTS_SOURCE_KIND, deliverPrompt, textOf } from './delivery.js'
+import { BOTS_SOURCE_KIND, deliverPrompt, readSessionEvidence, textOf } from './delivery.js'
 import { installExtraFolders } from './extra-folders.js'
 import { checkDirectoryOverlap, cleanWorkDir, dshHomeOf, realBeyond, within } from './folders.js'
 import { createGroupGoalsService } from './group-goals.js'
@@ -27,6 +27,7 @@ import { createRoomReportsService } from './room-reports.js'
 import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
 import { createScheduler } from './scheduler.js'
+import { createSideChatFailureAlerter, pruneTimestampMap } from './side-chat-failure-alert.js'
 import { deliver, flushNativeSession, hasPendingNativeInput, provisionSession, resolveWorkspace } from './sessions.js'
 import { BotError, botDomain, findBot, hash, indexSessions, migrateStateV1ToV2, parseInput } from './state.js'
 import { mountBotTeamTools } from './tools.js'
@@ -135,6 +136,7 @@ async function mountRuntime(ctx, domain, options = {}) {
   let scheduler
   let handoffs
   let botTasks
+  let sideChatFailureAlerter
   let approvals
   let ledger
   let roomReports
@@ -466,6 +468,65 @@ async function mountRuntime(ctx, domain, options = {}) {
     },
     answerText: (workId, reply, name) => handoffs?.answerText(workId, reply, name),
     keepResultFile: (id, text) => handoffs?.keepResultFile(id, text),
+    onUnrecoveredWorkFailure: (work) => {
+      if (!work?.botId || !work?.sessionId) return
+      const bot = state.bots?.[work.botId]
+      const task = bot?.tasks?.find(t => t.sessionId === work.sessionId || (t.workId ?? t.exchangeId ?? taskAddress(t.id)) === work.workId)
+      const failureId = `${work.workId}:${work.revision}:${work.pauseReason}:${work.activeDeliveryKey ?? work.updatedAt ?? ''}`
+      void sideChatFailureAlerter?.alertUnrecoveredFailure({
+        botId: work.botId,
+        sessionId: work.sessionId,
+        taskId: task?.id,
+        taskTitle: task?.title ?? work.title,
+        workId: work.workId,
+        workRef: work.workRef,
+        failureKind: work.pauseReason || work.status || 'needs_verification',
+        failureId,
+        reason: work.pauseDetail?.message || work.pauseDetail?.dispatchError || work.pauseReason || 'Work paused without recovery',
+        occurredAt: work.updatedAt ?? Date.now(),
+      })
+    },
+    runningJobsOfSession: sid => botTasks?.runningJobs?.(sid)?.length ?? 0,
+    hasActiveLocalCliActivity: sid => localAgents?.localAgentActivity?.(sid),
+    getStallNotified: () => state.stallNotified ?? {},
+    markStallNotified: (stallKey, ts) => serialize(async () => {
+      if (closing || quarantined || scheduler?.isReadOnly?.() === true) return
+      if (state.stallNotified?.[stallKey] !== undefined) return
+      const nextStallNotified = pruneTimestampMap({ ...(state.stallNotified ?? {}), [stallKey]: ts }, 400)
+      await commitDirect({ ...state, stallNotified: nextStallNotified })
+    }),
+    onSilentWorkStalled: async ({ work, silentMs, stallKey }) => {
+      if (closing || quarantined || scheduler?.isReadOnly?.() === true) return
+      const bot = state.bots?.[work?.botId]
+      if (!bot?.sessionId || bot.sessionId === work.sessionId || owned.get(bot.sessionId)?.blocked) return
+      const task = bot.tasks?.find(t => t.sessionId === work.sessionId || (t.workId ?? t.exchangeId ?? taskAddress(t.id)) === work.workId)
+      const label = task?.title ?? work.title ?? (work.workRef ? `#${work.workRef}` : work.workId)
+      const refSuffix = work.workRef ? ` (#${work.workRef})` : ''
+      const minutes = Math.max(1, Math.round(silentMs / 60_000))
+      const text = [
+        `[Silent check-in | "${label}"${refSuffix} has had no new activity for ${minutes} min]`,
+        'It is still running without open approvals or shell jobs. Open the task session if you want to inspect or interrupt it.',
+      ].join('\n')
+      await deliverPrompt(ctx, {
+        sessionId: bot.sessionId,
+        canSend: () => !closing && !quarantined && scheduler?.isReadOnly?.() !== true && state.bots?.[bot.id]?.sessionId === bot.sessionId,
+        requestId: `silent-checkin:${stallKey}`,
+        text,
+        mode: 'queue',
+        source: {
+          kind: BOTS_SOURCE_KIND,
+          form: 'relay',
+          role: 'silent-checkin',
+          botId: bot.id,
+          workId: work.workId,
+          ...(task?.id !== undefined ? { taskId: task.id } : {}),
+        },
+      }).catch(err => {
+        if (err?.delivered !== true) ctx.logger?.warn?.('omnimux-bots: silent check-in delivery failed', err)
+      })
+    },
+    ...(Number.isFinite(options?.silentCheckMs) ? { silentCheckMs: options.silentCheckMs } : {}),
+    ...(Number.isFinite(options?.silentSweepMs) ? { silentSweepMs: options.silentSweepMs } : {}),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
 
@@ -604,7 +665,22 @@ async function mountRuntime(ctx, domain, options = {}) {
     getTeamDir,
     getDataRoots,
     mintId: mint,
+    onSideChatFailureAlert: info => sideChatFailureAlerter?.alertUnrecoveredFailure(info),
     onStateChanged: () => notifySubscribers(),
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  })
+
+  sideChatFailureAlerter = createSideChatFailureAlerter(ctx, {
+    getState: () => state,
+    commitState: commitDirect,
+    runWithStateLock: serialize,
+    botOf: botId => state.bots?.[botId],
+    ownerOf: sessionId => owned.get(sessionId),
+    isSessionRunning: sid => ctx.agents?.get?.(sid)?.status === 'running',
+    readSessionEvidence: (c, sid) => readSessionEvidence(c, sid),
+    deliverPrompt,
+    isUnavailable: () => closing || quarantined,
+    isReadOnly: () => scheduler?.isReadOnly?.() === true,
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
 
@@ -984,6 +1060,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     localAgentOf: localAgents.localAgentOf,
     localAgentSupportsFork: localAgents.localAgentSupportsFork,
     localAgentContext: localAgents.localAgentContext,
+    localAgentActivity: localAgents.localAgentActivity,
     localAgentLaunchPreset: localAgents.localAgentLaunchPreset,
     localAgentCapability: localAgents.localAgentCapability,
     localAgentAsk: localAgents.localAgentAsk,
@@ -1288,15 +1365,96 @@ async function mountRuntime(ctx, domain, options = {}) {
     return post(key, operation, input.brief)
   }
 
+  function inspectTaskCloseBlockers(bot, task) {
+    const workId = task.workId ?? task.exchangeId ?? taskAddress(task.id)
+    const hasDb = Boolean(scheduler?.coordDb && !scheduler.coordDb.isClosed?.())
+    const openCalls = hasDb
+      ? scheduler.coordDb.listCalls({ parentWorkId: workId, status: 'open', limit: 200 })
+          .filter(call => {
+            const child = scheduler.coordDb.getWork(call.childWorkId)
+            return !child || !TERMINAL_WORK_STATUSES.has(child.status)
+          })
+          .map(call => ({
+            callId: call.callId,
+            childWorkId: call.childWorkId,
+            targetBotId: call.calleeBotId,
+            summary: call.title ?? call.goal ?? call.childWorkId,
+          }))
+      : []
+    const openWaits = hasDb
+      ? scheduler.coordDb.listWaits({ workId, status: 'open', limit: 200 })
+          .filter(w => w.required !== false)
+          .map(w => ({
+            waitId: w.waitId,
+            kind: w.kind,
+            targetId: w.targetId,
+            targetWorkId: w.targetWorkId,
+          }))
+      : []
+    const pendingApprovals = (approvals.approvalsView?.() ?? [])
+      .filter(a => a.taskId === task.id || a.sessionId === task.sessionId)
+      .map(a => ({
+        id: a.id,
+        toolName: a.toolName,
+        summary: a.summary,
+      }))
+    const activeChildTasks = (bot.tasks ?? [])
+      .filter(entry => entry.id !== task.id && entry.parentWorkId === workId && isActiveTask(entry))
+      .map(entry => ({
+        id: entry.id,
+        title: entry.title,
+        status: entry.status,
+      }))
+    const blocked = openCalls.length > 0 || openWaits.length > 0 || pendingApprovals.length > 0 || activeChildTasks.length > 0
+    return { blocked, openCalls, openWaits, pendingApprovals, activeChildTasks }
+  }
+
   async function completeFinishTask(key, operation) {
     if (scheduler.isReadOnly()) throw new BotError('readonly', 'The Bot runtime is read-only.')
-    const bot = findBot(state, operation.botId)
-    const task = findTask(bot, operation.taskId)
+    let bot = findBot(state, operation.botId)
+    let task = findTask(bot, operation.taskId)
     if (task.sessionId !== operation.sessionId) throw new BotError('stale', 'The Bot conversation has moved to a different session.')
 
     // Preserve a terminal result already committed by coordination. The ready
     // operation fences the session and lets recovery complete the other store.
     const workId = task.workId ?? task.exchangeId ?? taskAddress(task.id)
+    if (operation.force === true) {
+      approvals.cancelApprovalsForSession(operation.sessionId)
+      const hasDb = Boolean(scheduler?.coordDb && !scheduler.coordDb.isClosed?.())
+      if (hasDb) {
+        const openCalls = scheduler.coordDb.listCalls({ parentWorkId: workId, status: 'open', limit: 200 })
+        for (const call of openCalls) {
+          const snap = handoffs.cancelWork(call.childWorkId, {
+            reason: 'Parent task force-finished',
+            by: 'user',
+            cascadeChildren: true,
+          })
+          if (!snap) continue
+          await scheduler.abortWorkExecution(call.childWorkId, {
+            reason: 'Parent task force-finished',
+            by: 'user',
+            cascadeChildren: false,
+          }).catch(() => {})
+          for (const childId of snap?.stoppedChildren ?? []) {
+            await scheduler.abortWorkExecution(childId, {
+              reason: 'Parent task force-finished',
+              by: 'user',
+              cascadeChildren: false,
+            }).catch(() => {})
+          }
+        }
+      }
+      const childTasks = (bot.tasks ?? []).filter(entry => entry.id !== task.id && entry.parentWorkId === workId && isActiveTask(entry))
+      for (const childTask of childTasks) {
+        await botTasks.stopTask(bot.id, childTask.id, 'Parent task force-finished', {
+          stateLockHeld: true,
+          cascadeChildren: true,
+        }).catch(() => {})
+      }
+      bot = findBot(state, operation.botId)
+      task = findTask(bot, operation.taskId)
+    }
+
     const dbWork = scheduler.coordDb.getWork(workId)
     let outcome = isActiveTask(task) ? 'done' : task.status
     if (dbWork) {
@@ -1332,16 +1490,61 @@ async function mountRuntime(ctx, domain, options = {}) {
   async function finishTask(input, key, fingerprint, operation, signal) {
     if (operation?.stage === 'ready') return receipt(await completeFinishTask(key, operation))
     if (scheduler.isReadOnly()) throw new BotError('readonly', 'The Bot runtime is read-only.')
-    const bot = findBot(state, input.botId)
-    const task = findTask(bot, input.taskId)
-    const sessionId = currentSession(state, bot, taskAddress(task.id), input.expectedSessionId)
+    let bot = findBot(state, input.botId)
+    let task = findTask(bot, input.taskId)
+    let sessionId = currentSession(state, bot, taskAddress(task.id), input.expectedSessionId)
     if (owned.get(sessionId)?.pendingFinish) throw new BotError('busy', 'The Bot task is finishing.')
+    const blockers = inspectTaskCloseBlockers(bot, task)
+    if (blockers.blocked && input.force !== true) {
+      throw new BotError('busy', 'Task cannot be finished while delegated work, waits, or approvals remain open.', {
+        details: { kind: 'close_guard', ...blockers },
+      })
+    }
+    let forceClosingSid
+    if (input.force === true) {
+      forceClosingSid = sessionId
+      closingParts.set(forceClosingSid, input.action)
+      try {
+        approvals.cancelApprovalsForSession(sessionId)
+        const jobsSvc = ctx.get?.('jobs')
+        if (typeof jobsSvc?.list === 'function' && typeof jobsSvc?.kill === 'function') {
+          for (const job of jobsSvc.list(sessionId) ?? []) {
+            try { jobsSvc.kill(job.id, sessionId, 'Parent task force-finished') } catch {}
+          }
+        }
+        let liveAgent = ctx.agents.get(sessionId)
+        if (!liveAgent && typeof ctx.sessionController?.resolveAgent === 'function') {
+          const pending = await hasPendingNativeInput(ctx, sessionId, signal, { allowSeeded: true }).catch(() => false)
+          if (pending) {
+            liveAgent = (await ctx.sessionController.resolveAgent(sessionId, signal).catch(() => undefined))?.agent
+          }
+        }
+        if (typeof liveAgent?.cancel === 'function'
+          && (liveAgent.status === 'running' || liveAgent.inbox?.nextTurn?.length || liveAgent.inbox?.nextStep?.length)) {
+          await liveAgent.cancel({ kind: 'hook', reason: 'omnimux-bots/task-force-finished' }, { keepInbox: false })
+          await liveAgent.whenIdle?.().catch(() => {})
+        } else if (!liveAgent && await hasPendingNativeInput(ctx, sessionId, signal, { allowSeeded: true }).catch(() => false)) {
+          await ctx.sessionController?.cancel?.({ sessionId }).catch(() => {})
+        }
+        bot = findBot(state, input.botId)
+        task = findTask(bot, input.taskId)
+        sessionId = currentSession(state, bot, taskAddress(task.id), input.expectedSessionId)
+      } catch (err) {
+        closingParts.delete(forceClosingSid)
+        throw err
+      }
+    }
     operation = {
       action: input.action, fingerprint, stage: 'ready', botId: bot.id, taskId: task.id,
       logicalAddress: taskAddress(task.id), sessionId,
+      ...(input.force ? { force: true } : {}),
     }
-    signal?.throwIfAborted()
-    await saveClosingPart(key, operation, bot, sessionId, signal)
+    try {
+      signal?.throwIfAborted()
+      await saveClosingPart(key, operation, bot, sessionId, signal)
+    } finally {
+      if (forceClosingSid !== undefined) closingParts.delete(forceClosingSid)
+    }
     return receipt(await completeFinishTask(key, operation))
   }
 
@@ -1477,7 +1680,9 @@ async function mountRuntime(ctx, domain, options = {}) {
       if (cause instanceof BotError || (signal?.aborted && cause === signal.reason)) throw cause
       throw new BotError('unavailable', 'The Bot session operation failed.', { cause })
     } finally {
-      if (parsed.action === 'stopBot' || parsed.action === 'deleteBot') await botTasks?.flushSettled?.()
+      if (parsed.action === 'stopBot' || parsed.action === 'deleteBot' || (parsed.action === 'finishTask' && parsed.force)) {
+        await botTasks?.flushSettled?.()
+      }
     }
   }
 
@@ -1885,6 +2090,7 @@ async function mountRuntime(ctx, domain, options = {}) {
         groupTasks.close()
         roomReports.close()
         prompts.close()
+        sideChatFailureAlerter?.close?.()
         botTasks.close()
         handoffs.close()
         scheduler.close()

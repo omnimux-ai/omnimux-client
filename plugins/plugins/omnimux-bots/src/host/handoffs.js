@@ -7,7 +7,9 @@ import { registerBotTool } from './tool-admission.js'
 import { CoordinationError, requiresDeliveryProof } from '../vendor/coordination-db.js'
 import { truncateUtf8Bytes, utf8Bytes } from '../vendor/handoff-budget.js'
 import { foregroundAddress, ownChatSessions, returnAddress, roomMemberAddress, taskAddress } from '../vendor/threads.js'
-import { headOf } from './delivery.js'
+import { detectSupersededRevisionWarning, headOf, listWorkInbox } from './delivery.js'
+
+export { detectSupersededRevisionWarning }
 import { createRequestsService, REQUEST_NAME_MAX } from './requests.js'
 import { canonicalDir } from './scheduler.js'
 import { BotError } from './state.js'
@@ -545,6 +547,8 @@ export function createHandoffsService(ctx, {
         },
         meta: {
           question: boundedQuestion,
+          askedRevision: work.revision,
+          askedAtSeq: work.lastDeliveredSeq ?? 0,
           ...(call ? { callId: call.callId, callerBotId: call.callerBotId } : {}),
           ...(meta ?? {}),
         },
@@ -587,6 +591,15 @@ export function createHandoffsService(ctx, {
     const text = String(answer ?? '').trim()
     const callerName = (senderBotId ? nameOf(senderBotId) : undefined) ?? 'the caller'
     const tag = work.workRef ? ` #${work.workRef}` : ''
+    const inboxMessages = listWorkInbox(db, work.workId)
+    const supersededWarning = detectSupersededRevisionWarning({
+      work,
+      answeredSeq: askWait.meta?.askedAtSeq,
+      answeredRevision: askWait.meta?.askedRevision,
+      inboxMessages,
+      senderBotId,
+    })
+    const warningLine = supersededWarning ? `${supersededWarning}\n` : ''
     const res = db.resolveWait({
       waitId: askWait.waitId,
       status: 'resolved',
@@ -595,14 +608,16 @@ export function createHandoffsService(ctx, {
         kind: 'answer',
         senderBotId,
         senderAddress,
+        ...(Number.isInteger(askWait.meta?.askedRevision) ? { targetRevision: askWait.meta.askedRevision } : {}),
         bodyRef,
         bodyPreview: headOf(text, 400),
         payload: {
           role: 'answer',
           work: work.workId,
           ...(work.workRef ? { workRef: work.workRef } : {}),
+          ...(Number.isInteger(askWait.meta?.askedRevision) ? { askedRevision: askWait.meta.askedRevision } : {}),
           text,
-          renderedText: `[Work${tag} | ${callerName} answered your question | continue and reply when done]\n${text}`,
+          renderedText: `[Work${tag} | ${callerName} answered your question | continue and reply when done]\n${warningLine}${text}`,
           source: {
             work: work.workId,
             senderName: callerName,
@@ -620,6 +635,7 @@ export function createHandoffsService(ctx, {
       work: mapWorkCompat(res.work),
       wait: res.wait,
       workWoken: res.workWoken,
+      ...(supersededWarning ? { supersededWarning } : {}),
     }
   }
 
@@ -760,7 +776,13 @@ export function createHandoffsService(ctx, {
       pauseOnStagnation,
       reason,
     })
-    if (res?.paused) onStateChanged?.()
+    if (res?.paused) {
+      for (const pausedId of res.pausedWorkIds ?? []) {
+        const pausedWork = coordDb().getWork(pausedId)
+        if (pausedWork) scheduler?.notifyWorkHeld?.({ paused: true, work: pausedWork })
+      }
+      onStateChanged?.()
+    }
     return res
   }
 
@@ -1411,7 +1433,8 @@ export function createHandoffsService(ctx, {
       onStateChanged?.()
       const ref = resolved.work.ref ? `#${resolved.work.ref}` : resolved.id
       const current = coordDb()?.getWork(resolved.id)
-      const saved = `Answered ${worker.name} on work ${ref}. The answer was saved.`
+      const warningSuffix = outcome.supersededWarning ? ` ${outcome.supersededWarning}` : ''
+      const saved = `Answered ${worker.name} on work ${ref}. The answer was saved.${warningSuffix}`
       if (current?.status === 'failed') return `${saved} The work failed during dispatch.`
       if (current?.status === 'stopped' || current?.status === 'done') return `${saved} The work is ${current.status}.`
       if (current?.status === 'paused' || current?.status === 'needs_verification') return `${saved} The work needs review before it can continue.`

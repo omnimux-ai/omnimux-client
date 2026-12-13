@@ -2439,3 +2439,161 @@ test('manual and timed-out receipt checks preserve a consumed tool interruption 
     assert.deepEqual(h.settled, [])
   }
 })
+
+test('sweepSilentWorks sends one bounded check-in after threshold without mutating work and skips approvals/active jobs/local CLI', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-silent-sweep-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const stallNotified = new Map()
+  const alerts = []
+  let activeJobs = new Set()
+  let localActivity = new Map()
+  let approvalWaitSessions = new Set()
+
+  const h = createSchedulerHarness(root, {
+    bots: {
+      'bot-a': { id: 'bot-a', name: 'Alpha', sessionId: 'fg-a', tasks: [] },
+    },
+    silentCheckMs: 1_000,
+    silentSweepMs: 0,
+    waitsForApproval: sid => approvalWaitSessions.has(sid),
+    runningJobsOfSession: sid => (activeJobs.has(sid) ? 1 : 0),
+    hasActiveLocalCliActivity: sid => localActivity.get(sid),
+    getStallNotified: () => Object.fromEntries(stallNotified),
+    markStallNotified: (key, ts) => { stallNotified.set(key, ts) },
+    onSilentWorkStalled: async (info) => { alerts.push(info) },
+  })
+  t.after(() => h.scheduler.close())
+
+  const db = h.scheduler.coordDb
+  const t0 = Date.now()
+  // Create a running delegation work that has gone quiet
+  db.createWork({
+    workId: 'w_silent',
+    workRef: 'W1',
+    botId: 'bot-a',
+    kind: 'task',
+    originKind: 'bot',
+    logicalAddress: 'task:t_silent',
+    sessionId: 'sess-silent',
+    status: 'running',
+    title: 'Long compile',
+  })
+  // Foreground work must never trigger silent check-in
+  db.createWork({
+    workId: 'fg:bot-a',
+    botId: 'bot-a',
+    kind: 'foreground',
+    logicalAddress: 'foreground:bot-a',
+    sessionId: 'fg-a',
+    status: 'running',
+    title: 'Home',
+  })
+
+  // Before threshold: nothing sent
+  assert.equal((await h.scheduler.sweepSilentWorks(t0 + 500)).length, 0)
+
+  // Skip when approval is waiting
+  approvalWaitSessions.add('sess-silent')
+  assert.equal((await h.scheduler.sweepSilentWorks(t0 + 5_000)).length, 0)
+  approvalWaitSessions.delete('sess-silent')
+
+  // Skip when shell job is running
+  activeJobs.add('sess-silent')
+  assert.equal((await h.scheduler.sweepSilentWorks(t0 + 5_000)).length, 0)
+  activeJobs.delete('sess-silent')
+
+  // Skip when local CLI had recent streaming activity
+  localActivity.set('sess-silent', { active: true, lastActivityAt: t0 + 4_500 })
+  assert.equal((await h.scheduler.sweepSilentWorks(t0 + 5_000)).length, 0)
+  localActivity.clear()
+
+  // Eligible after threshold: notifies once, does NOT cancel/mutate work status
+  const firstRun = await h.scheduler.sweepSilentWorks(t0 + 5_000)
+  assert.equal(firstRun.length, 1)
+  assert.equal(alerts.length, 1)
+  assert.equal(alerts[0].work.workId, 'w_silent')
+  assert.equal(db.getWork('w_silent').status, 'running')
+  assert.ok(stallNotified.get(firstRun[0].stallKey) > 0)
+
+  // Subsequent sweep is deduplicated via persisted stallNotified
+  assert.equal((await h.scheduler.sweepSilentWorks(t0 + 20_000)).length, 0)
+  assert.equal(alerts.length, 1)
+})
+
+test('formatInboxBatch prepends superseded revision warning when dispatching stale-targeted unread message alongside newer revision from other actor', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-superseded-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createSchedulerHarness(root, {
+    bots: {
+      'bot-a': { id: 'bot-a', name: 'Alpha', sessionId: 'fg-a', tasks: [] },
+      'bot-b': { id: 'bot-b', name: 'Beta', sessionId: 'fg-b', tasks: [] },
+    },
+  })
+  t.after(() => h.scheduler.close())
+  const db = h.scheduler.coordDb
+  db.createWork({
+    workId: 'w_sup',
+    workRef: 'W9',
+    botId: 'bot-b',
+    kind: 'task',
+    originKind: 'bot',
+    logicalAddress: 'foreground:bot-b',
+    sessionId: 'fg-b',
+    status: 'idle',
+    title: 'Review',
+  })
+  db.receiveMessage({
+    workId: 'w_sup',
+    kind: 'request',
+    senderBotId: 'bot-a',
+    targetRevision: 1,
+    bodyPreview: 'Old instruction',
+    wake: false,
+  })
+  db.receiveMessage({
+    workId: 'w_sup',
+    kind: 'revise',
+    senderBotId: 'user-override',
+    bodyPreview: 'Newer instruction',
+    wake: true,
+  })
+  await h.scheduler.kickScheduler({ workId: 'w_sup' })
+  assert.equal(h.prompts.length, 1)
+  assert.match(h.prompts[0].content[0].text, /Warning: revision #2 arrived on work #W9/)
+})
+
+test('sweepSilentWorks hashes overly long stallKey so stallNotified passes state schema length limit', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-silent-longkey-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const stallNotified = new Map()
+  const t0 = Date.now()
+  const h = createSchedulerHarness(root, {
+    bots: {
+      'bot-a': { id: 'bot-a', name: 'Alpha', sessionId: 'fg-a', tasks: [] },
+    },
+    silentCheckMs: 1_000,
+    silentSweepMs: 0,
+    getStallNotified: () => Object.fromEntries(stallNotified),
+    markStallNotified: (key, ts) => { stallNotified.set(key, ts) },
+    onSilentWorkStalled: () => {},
+  })
+  t.after(() => h.scheduler.close())
+
+  const longWorkId = `w_${'x'.repeat(210)}`
+  h.scheduler.coordDb.createWork({
+    workId: longWorkId,
+    workRef: 'W2',
+    botId: 'bot-a',
+    kind: 'task',
+    originKind: 'bot',
+    logicalAddress: 'task:t_long',
+    sessionId: 'sess-long',
+    status: 'running',
+    title: 'Long ID task',
+  })
+  const res = await h.scheduler.sweepSilentWorks(t0 + 5_000)
+  assert.equal(res.length, 1)
+  assert.ok(res[0].stallKey.startsWith('stall_'))
+  assert.ok(res[0].stallKey.length <= 240)
+  assert.equal(typeof stallNotified.get(res[0].stallKey), 'number')
+})

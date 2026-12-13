@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -20,12 +20,15 @@ import {
   TASK_FOLLOW_UP_DELIVERY_PREFIX,
   createBotUserMessage,
   deliverPrompt,
+  detectSupersededRevisionWarning,
   headOf,
   isContextOnlySource,
   isWakingMessage,
+  listWorkInbox,
   createTurnToolTracker,
   queryDeliveryStatus,
   readSessionEvidence,
+  targetRevisionOf,
   textOf,
   wakeSingleQueuedInput,
 } from './delivery.js'
@@ -205,6 +208,14 @@ export function createScheduler(ctx, {
   waitsForApproval,
   onWorkSettled,
   onGroupWorkReady,
+  onUnrecoveredWorkFailure,
+  onSilentWorkStalled,
+  runningJobsOfSession,
+  hasActiveLocalCliActivity,
+  getStallNotified,
+  markStallNotified,
+  silentCheckMs = 30 * 60 * 1000,
+  silentSweepMs = 60_000,
   answerText,
   keepResultFile,
   buildTaskInfo,
@@ -267,9 +278,11 @@ export function createScheduler(ctx, {
   const recoveryRetries = new Map()
   const checkingReceipts = new Map()
   const recoveringSessions = new Set()
+  const stallAlertInFlight = new Set()
   const probe = sessionQueue(3)
   const activate = sessionQueue(2)
   let startupDispatch
+  let silentSweepTimer
 
   let disposed = false
   let pumping = null
@@ -295,15 +308,40 @@ export function createScheduler(ctx, {
     }
   }
 
+  const UNRECOVERED_HOLD_REASONS = new Set([
+    'delivery_probe_timeout',
+    'interrupted_tools',
+    'delegate_delivery_unknown',
+    'delivery_status_unreadable',
+    'session_bind_unknown',
+    'native_claim_returned',
+    'follow_up_delivery_unknown',
+    'delivery_status_unverified',
+    'idle_loop',
+    'ask_back_limit',
+    'rework_limit',
+    'no_progress',
+  ])
+
   function applyDeliveryEffects(effect) {
     for (const workId of effect.wokenParents ?? []) pendingWorkIds.add(workId)
     for (const workId of effect.wokenAskers ?? []) pendingWorkIds.add(workId)
     // A hold is not a settlement. In particular, privacy and group listeners
     // must not release the original call when its tool outcome is unknown.
-    if ((effect.paused && effect.work?.status === 'needs_verification') || effect.work?.status === 'waiting') {
+    if ((effect.paused && (effect.work?.status === 'needs_verification' || effect.work?.status === 'paused')) || effect.work?.status === 'waiting') {
       for (const listener of workHeldListeners) {
         try { listener(effect) } catch (err) { warn('omnimux-bots: work hold listener failed', err) }
       }
+    }
+    if (
+      effect?.paused === true
+      && effect.work
+      && effect.work.kind !== 'foreground'
+      && (effect.work.status === 'needs_verification' || effect.work.status === 'paused')
+      && UNRECOVERED_HOLD_REASONS.has(effect.work.pauseReason)
+      && typeof onUnrecoveredWorkFailure === 'function'
+    ) {
+      try { onUnrecoveredWorkFailure(effect.work) } catch (err) { warn('omnimux-bots: unrecovered failure alert callback failed', err) }
     }
   }
 
@@ -314,6 +352,18 @@ export function createScheduler(ctx, {
 
   function formatInboxBatch(work, unreadMessages) {
     const parts = []
+    const hasSupersededCandidate = Number.isInteger(work?.revision)
+      && unreadMessages.some((msg) => {
+        const rev = targetRevisionOf(msg)
+        return Number.isInteger(rev) && rev < work.revision
+      })
+    if (hasSupersededCandidate) {
+      const inboxMessages = coordDb && !coordDb.isClosed?.()
+        ? listWorkInbox(coordDb, work.workId)
+        : []
+      const warning = detectSupersededRevisionWarning({ work, unreadMessages, inboxMessages })
+      if (warning) parts.push(warning)
+    }
     for (const msg of unreadMessages) {
       const payloadText = typeof msg.payload?.text === 'string' && msg.payload.text !== '' ? msg.payload.text : undefined
       const fallbackText = payloadText ?? msg.bodyPreview ?? msg.bodyRef ?? ''
@@ -930,6 +980,10 @@ export function createScheduler(ctx, {
     if (!session || !event) return
     const sessionId = session.id ?? session.header?.id
     if (typeof sessionId !== 'string' || sessionId === '') return
+    const existingTurn = liveTurns.get(sessionId)
+    if (existingTurn && event.type !== 'turn/end') {
+      existingTurn.lastActivityAt = Date.now()
+    }
 
     if (event.type === 'turn/start') {
       fallbackYieldedSessions.delete(sessionId)
@@ -942,6 +996,7 @@ export function createScheduler(ctx, {
       liveTurns.set(sessionId, {
         turn: turnNum,
         since: existing?.since ?? Date.now(),
+        lastActivityAt: Date.now(),
         texts: [],
         steps: 0,
         tools: createTurnToolTracker(),
@@ -1126,6 +1181,7 @@ export function createScheduler(ctx, {
       // A failure of that attempt does not terminate the still-queued job.
       if (activeMsgPendingInInbox && !ranForActive && work.kind !== 'foreground' && work.status !== 'stopping' &&
           ['error', 'blocked', 'aborted'].includes(reason?.kind)) {
+        if (reason?.kind === 'aborted' && isTaskFinishing?.(sessionId)) return
         applyDeliveryEffects(coordDb.pauseWork(work.workId, {
           status: 'needs_verification', reason: 'native_claim_returned',
           detail: { sessionId, deliveryKey: active.deliveryKey },
@@ -1203,6 +1259,7 @@ export function createScheduler(ctx, {
       }
 
       if (reason?.kind === 'aborted') {
+        if (isTaskFinishing?.(sessionId)) return
         const res = coordDb.settleWork({
           workId: active.workId,
           outcome: 'stopped',
@@ -1879,7 +1936,7 @@ export function createScheduler(ctx, {
               if (!recoverBinding) return
               await withDeadline(signal => recoverBinding(work, { signal }), () => {
                 if (isCurrentDelivery(work) && coordDb.getWork(work.workId).meta?.pendingSessionBind) {
-                  coordDb.pauseWork(work.workId, { status: 'needs_verification', reason: 'session_bind_unknown' })
+                  applyDeliveryEffects(coordDb.pauseWork(work.workId, { status: 'needs_verification', reason: 'session_bind_unknown' }))
                 }
               })
               return
@@ -2052,10 +2109,10 @@ export function createScheduler(ctx, {
     try {
       deliveryStatus = await queryDeliveryStatus(ctx, sessionId, query, { dshHome, signal })
     } catch (error) {
-      if (canReconcile(true)) coordDb.pauseWork(work.workId, {
+      if (canReconcile(true)) applyDeliveryEffects(coordDb.pauseWork(work.workId, {
         status: 'needs_verification', reason: work.originKind === 'bot' ? 'delegate_delivery_unknown' : 'delivery_status_unreadable',
         detail: { sessionId, query, code: error?.code ?? null, message: String(error?.message ?? error) },
-      })
+      }))
       return
     }
     const unconfirmedWake = needsNativeQueueHold(coordDb.getWork(work.workId), deliveryStatus)
@@ -2147,9 +2204,78 @@ export function createScheduler(ctx, {
     return { stopped: Boolean(settledResult?.settled || sessionId), work: settledResult?.work }
   }
 
+  async function sweepSilentWorks(now = Date.now()) {
+    if (
+      isStopped()
+      || !Number.isFinite(silentCheckMs)
+      || silentCheckMs <= 0
+      || typeof onSilentWorkStalled !== 'function'
+    ) {
+      return []
+    }
+    const notified = []
+    const runningWorks = coordDb.listWorks({ status: 'running', limit: 200 })
+    for (const work of runningWorks) {
+      if (isStopped()) break
+      if (!work || (work.kind !== 'task' && work.originKind !== 'bot')) continue
+      if (typeof work.sessionId !== 'string' || work.sessionId === '') continue
+      if (waitsForApproval?.(work.sessionId) === true) continue
+      const openWaits = coordDb.listWaits({ workId: work.workId, status: 'open', limit: 20 })
+      if (openWaits.some(w => w.required !== false)) continue
+      const activeJobs = typeof runningJobsOfSession === 'function'
+        ? (runningJobsOfSession(work.sessionId) ?? 0)
+        : runningJobsCount(work.sessionId)
+      if (activeJobs > 0) continue
+
+      const turnLastAt = liveTurns.get(work.sessionId)?.lastActivityAt ?? 0
+      const localCli = typeof hasActiveLocalCliActivity === 'function'
+        ? hasActiveLocalCliActivity(work.sessionId)
+        : undefined
+      const lastActivityAt = Math.max(
+        Number(work.updatedAt ?? 0) || 0,
+        turnLastAt,
+        Number(localCli?.lastActivityAt ?? 0) || 0,
+      )
+      const silentMs = now - lastActivityAt
+      if (silentMs < silentCheckMs) continue
+
+      const rawStallKey = `${work.workId}:r${work.revision ?? 0}:${work.activeDeliveryKey ?? work.updatedAt ?? 0}`
+      const stallKey = rawStallKey.length <= 200
+        ? rawStallKey
+        : `stall_${createHash('sha256').update(rawStallKey).digest('hex').slice(0, 32)}`
+      if (getStallNotified?.()?.[stallKey] !== undefined || stallAlertInFlight.has(stallKey)) continue
+
+      stallAlertInFlight.add(stallKey)
+      try {
+        if (typeof markStallNotified === 'function') {
+          await markStallNotified(stallKey, now)
+        }
+        await onSilentWorkStalled({ work, silentMs, stallKey })
+        notified.push({ workId: work.workId, stallKey, silentMs })
+      } catch (err) {
+        warn('omnimux-bots: silent work check-in failed', err)
+      } finally {
+        stallAlertInFlight.delete(stallKey)
+      }
+    }
+    return notified
+  }
+
+  if (!isStopped() && typeof onSilentWorkStalled === 'function' && Number.isFinite(silentSweepMs) && silentSweepMs > 0) {
+    silentSweepTimer = setInterval(() => {
+      void sweepSilentWorks().catch(err => warn('omnimux-bots: silent work sweep failed', err))
+    }, silentSweepMs)
+    silentSweepTimer.unref?.()
+  }
+
   function close() {
     if (disposed) return
     disposed = true
+    if (silentSweepTimer !== undefined) {
+      clearInterval(silentSweepTimer)
+      silentSweepTimer = undefined
+    }
+    stallAlertInFlight.clear()
     for (const controller of recoveryControllers) controller.abort()
     for (const timer of recoveryRetries.values()) clearTimeout(timer)
     recoveryRetries.clear()
@@ -2199,11 +2325,13 @@ export function createScheduler(ctx, {
     adoptLiveWork,
     resumeReturnedWork,
     abortWorkExecution,
+    sweepSilentWorks,
     addWorkSettledListener,
     addWorkHeldListener(listener) {
       workHeldListeners.add(listener)
       return () => workHeldListeners.delete(listener)
     },
+    notifyWorkHeld: applyDeliveryEffects,
     notifyWorkSettled: emitWorkSettled,
     close,
   }

@@ -436,6 +436,7 @@ export function createLocalAgentAdapter(deps = {}) {
       }
       const ev = awaited.value
       if (!ev) continue
+      live.lastActivityAt = Date.now()
 
       if (ev.type === 'init') {
         if (ev.sessionId) {
@@ -787,6 +788,7 @@ export function createLocalAgentAdapter(deps = {}) {
           pendingContext: [],
           latestTools: undefined,
           turnInFlight: false,
+          lastActivityAt: Date.now(),
           resumeChecked: false,
           contextState: { used: undefined, size: undefined, compactions: 0, stale: false },
         }
@@ -944,6 +946,7 @@ export function createLocalAgentAdapter(deps = {}) {
           live.promptHash = nextHash
           live.pendingContext = []
           live.turnInFlight = true
+          live.lastActivityAt = Date.now()
 
           if (live.kind === 'claude') {
             if (live.handle.resumeMissing || live.handle.closed) {
@@ -1071,6 +1074,15 @@ export function createLocalAgentAdapter(deps = {}) {
     contextOf(sessionId) {
       const live = liveSessions.get(sessionId)
       return live ? { ...live.contextState } : undefined
+    },
+
+    activityOf(sessionId) {
+      const live = liveSessions.get(sessionId)
+      if (!live) return undefined
+      return {
+        active: Boolean(live.turnInFlight),
+        lastActivityAt: live.lastActivityAt ?? 0,
+      }
     },
 
     forgetSession(sessionId) {
