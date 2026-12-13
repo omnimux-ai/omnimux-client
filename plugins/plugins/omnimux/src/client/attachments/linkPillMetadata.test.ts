@@ -65,6 +65,15 @@ test('linkPillMetadata: inferLinkMetadata resolves multiple video platforms accu
   assert.equal(webMeta.platform, 'github.com');
   assert.equal(webMeta.title, 'github.com');
   assert.equal(webMeta.iconSvg, GENERIC_WEB_ICON_SVG);
+
+  // Domain boundary regression: netflix.com / box.com / omnimux.com must never misclassify as X
+  assert.equal(inferLinkMetadata('https://www.netflix.com/watch/1').platform, 'netflix.com');
+  assert.equal(inferLinkMetadata('https://box.com/s/1').platform, 'box.com');
+  assert.equal(inferLinkMetadata('https://omnimux.com/docs').platform, 'omnimux.com');
+
+  // Douyin must resolve as Douyin (never TikTok)
+  assert.equal(inferLinkMetadata('https://www.douyin.com/video/7123456789012345678').platform, '抖音');
+  assert.equal(inferLinkMetadata('https://www.iesdouyin.com/share/video/7123456789012345678/').platform, '抖音');
 });
 
 test('linkPillMetadata: detectMessageLinks handles trailing punctuation gracefully', () => {

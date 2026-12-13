@@ -1,3 +1,4 @@
+import { synthesizedPostUrl as synthesizeCanonicalPostUrl } from "../social-platforms.js";
 import { extractHostname, normalizeSocialPlatform, resolveOutlierBadges, resolveSocialCardArchetype } from "./archetype.ts";
 import type { OutlierVelocityInput } from "./archetype.ts";
 import type { SocialCardPlatform, SocialPostCardItem, SocialPostCardMetrics } from "./types.ts";
@@ -368,15 +369,7 @@ function urlListFirst(value: unknown): string | undefined {
 }
 
 function synthesizedPostUrl(platform: SocialCardPlatform, rawId: string): string | undefined {
-  const id = rawId.trim();
-  if (!id) return undefined;
-  if (platform === "x" && /^\d{5,}$/.test(id)) return `https://x.com/i/status/${id}`;
-  if (platform === "tiktok" && /^\d{15,25}$/.test(id)) return `https://www.tiktok.com/video/${id}`;
-  if (platform === "youtube" && /^[\w-]{11}$/.test(id)) return `https://www.youtube.com/watch?v=${id}`;
-  if (platform === "instagram" && /^[A-Za-z0-9_-]{5,}$/.test(id) && !/^\d+$/.test(id)) {
-    return `https://www.instagram.com/p/${id}`;
-  }
-  return undefined;
+  return synthesizeCanonicalPostUrl(platform, rawId) || undefined;
 }
 
 function unwrapRendererEntry(entry: unknown): Record<string, unknown> | null {

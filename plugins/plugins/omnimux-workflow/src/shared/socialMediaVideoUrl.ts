@@ -3,6 +3,8 @@
  * 纯函数、无 React 依赖，供组件、工具栏与 node:test 共用。
  */
 
+import { detectPlatformFromUrl } from 'dsh-ui-kit/social-platforms';
+
 export interface SupportedSocialPlatform {
   key: string;
   name: string;
@@ -14,66 +16,71 @@ export const SUPPORTED_SOCIAL_PLATFORMS: readonly SupportedSocialPlatform[] = Ob
     key: 'tiktok',
     name: 'TikTok',
     patterns: [
-      /(?:https?:\/\/)?(?:www\.|vt\.|vm\.)?tiktok\.com\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
+      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:www\.|vt\.|vm\.|m\.)?tiktok\.com\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
     ],
   },
   {
     key: 'douyin',
     name: '抖音',
     patterns: [
-      /(?:https?:\/\/)?(?:www\.|v\.|ies\.)?douyin\.com\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
+      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:www\.|v\.|ies\.|m\.)?(?:douyin|iesdouyin)\.com\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
     ],
   },
   {
     key: 'kuaishou',
     name: '快手',
     patterns: [
-      /(?:https?:\/\/)?(?:www\.|v\.)?(?:kuaishou|kwai)\.com\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
+      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:www\.|v\.|m\.)?(?:kuaishou|kwai)\.com\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
     ],
   },
   {
     key: 'xiaohongshu',
     name: '小红书',
     patterns: [
-      /(?:https?:\/\/)?(?:www\.)?(?:xiaohongshu\.com|xhslink\.com)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
+      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:www\.)?(?:xiaohongshu\.com|xhslink\.com)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
     ],
   },
   {
     key: 'bilibili',
     name: '哔哩哔哩',
     patterns: [
-      /(?:https?:\/\/)?(?:www\.)?(?:bilibili\.com|b23\.tv)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
+      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:www\.|m\.)?(?:bilibili\.com|b23\.tv)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
     ],
   },
   {
     key: 'youtube',
     name: 'YouTube',
     patterns: [
-      /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com|youtu\.be)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
+      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
     ],
   },
   {
     key: 'x',
     name: 'X (Twitter)',
     patterns: [
-      /(?:https?:\/\/)?(?:www\.)?(?:x\.com|twitter\.com)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
+      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
     ],
   },
   {
     key: 'instagram',
     name: 'Instagram',
     patterns: [
-      /(?:https?:\/\/)?(?:www\.)?instagram\.com\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
+      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:www\.|m\.)?instagram\.com\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
     ],
   },
   {
     key: 'wechat_channels',
     name: '视频号',
     patterns: [
-      /(?:https?:\/\/)?(?:channels\.weixin\.qq\.com|weixin\.qq\.com)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
+      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:channels\.weixin\.qq\.com|weixin\.qq\.com)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
     ],
   },
 ]);
+
+const WORKFLOW_PLATFORM_BY_KEY = new Map(
+  SUPPORTED_SOCIAL_PLATFORMS.map((platform) => [platform.key, platform]),
+);
+const WORKFLOW_PLATFORM_SET = new Set(WORKFLOW_PLATFORM_BY_KEY.keys());
 
 /** 通用 HTTP(S) URL 匹配正则（过滤中文与常见包裹字符） */
 const HTTP_URL_REGEX = /https?:\/\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i;
@@ -118,20 +125,27 @@ export function extractSocialVideoUrl(text: unknown): ExtractedSocialVideoUrl | 
 
   if (!candidateUrl) return null;
 
-  // 3. 校验该 URL 是否属于支持的社交媒体平台
-  for (const p of SUPPORTED_SOCIAL_PLATFORMS) {
-    for (const pattern of p.patterns) {
-      if (pattern.test(candidateUrl)) {
-        return {
-          url: candidateUrl,
-          platform: p.key,
-          platformName: p.name,
-        };
-      }
+  // 3. 点边界域名识别校验（防止 netflix.com 误匹配 x.com）并补充兼容 iesdouyin/m.douyin
+  const platformKey = detectPlatformFromUrl(candidateUrl, {
+    dialect: 'workflow',
+    allowedPlatforms: WORKFLOW_PLATFORM_SET,
+  });
+  if (!platformKey) return null;
+  const matchedPlatform = WORKFLOW_PLATFORM_BY_KEY.get(platformKey);
+  if (!matchedPlatform) return null;
+  if (platformKey === 'wechat_channels') {
+    try {
+      const host = new URL(candidateUrl).hostname.toLowerCase();
+      if (host !== 'channels.weixin.qq.com' && host !== 'weixin.qq.com') return null;
+    } catch {
+      return null;
     }
   }
-
-  return null;
+  return {
+    url: candidateUrl,
+    platform: matchedPlatform.key,
+    platformName: matchedPlatform.name,
+  };
 }
 
 /** 快捷判定文本中是否包含支持的社媒视频链接 */

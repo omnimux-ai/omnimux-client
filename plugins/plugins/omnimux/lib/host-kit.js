@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: 6ef73845c76a37af047a2e371909182256f5838b15e671e826b9ad0ab6a9a32d
+// Generated from @omnimux/host-kit; source-sha256: d32b497c23cd728c0e48507ea5050d696b58ef3d7699d943381245e58c004484
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -860,6 +860,96 @@ function requireConfirm(confirm, actionLabel, opts = {}) {
     message: custom || `Destructive operation "${label}" requires explicit confirm: true`
   };
 }
+
+// src/social-cdn.js
+import { isIP as isIP2 } from "node:net";
+var REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES = Object.freeze([
+  "tiktokcdn.com",
+  "tiktokcdn-us.com",
+  "tiktokcdn-eu.com",
+  "ttcdn-us.com",
+  "tiktokv.com",
+  "tiktokv.us",
+  "ibyteimg.com",
+  "byteimg.com",
+  "ibytedtos.com",
+  "muscdn.com",
+  "cdninstagram.com",
+  "fbcdn.net",
+  "twimg.com",
+  "googlevideo.com",
+  "ytimg.com",
+  "ggpht.com",
+  "douyinpic.com",
+  "douyinvod.com",
+  "douyincdn.com",
+  "xhscdn.com",
+  "omnimux.ai"
+]);
+var TIKTOK_SHOP_CDN_SUFFIXES = Object.freeze([
+  "ttcdn-us.com",
+  "tiktokcdn.com",
+  "tiktokcdn-us.com",
+  "tiktokcdn-eu.com",
+  "ibyteimg.com",
+  "byteimg.com",
+  "ibytedtos.com"
+]);
+var SHOP_HOST_RE = /(?:^|\.)shop\.tiktok\.com$/i;
+var SHOP_PRODUCT_PATH_RE = /\/(?:pdp|product)(?:\/[^/?#]+)?\/(\d{5,})/i;
+function matchesReviewedCdnSuffixes(hostname, suffixes) {
+  if (typeof hostname !== "string") return false;
+  const raw = hostname.trim().toLowerCase();
+  if (!raw || raw.startsWith(".") || raw.includes("..") || /\.{2,}$/.test(raw)) return false;
+  const host = normalizeHostname(raw);
+  if (!host || isIP2(host) !== 0 || isPrivateHostname(host, { allowPublicIpv6Literal: true })) {
+    return false;
+  }
+  return suffixes.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+}
+function isReviewedSocialMediaCdnHost(hostname) {
+  return matchesReviewedCdnSuffixes(hostname, REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES);
+}
+function isTikTokShopCdnHost(hostname) {
+  return matchesReviewedCdnSuffixes(hostname, TIKTOK_SHOP_CDN_SUFFIXES);
+}
+function isTikTokShopProductUrl(url) {
+  const raw = String(url ?? "").trim();
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw.includes("://") ? raw : `https://${raw}`);
+    if (!SHOP_HOST_RE.test(parsed.hostname)) return false;
+    return SHOP_PRODUCT_PATH_RE.test(parsed.pathname) || /\/view\/product\//i.test(parsed.pathname);
+  } catch {
+    return SHOP_HOST_RE.test(raw) && SHOP_PRODUCT_PATH_RE.test(raw);
+  }
+}
+function extractTikTokShopProductId(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  if (/^\d{5,}$/.test(raw)) return raw;
+  const match = raw.match(SHOP_PRODUCT_PATH_RE);
+  return match?.[1] || "";
+}
+function extractTikTokShopRegion(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw.includes("://") ? raw : `https://${raw}`);
+    const q = parsed.searchParams.get("region");
+    if (q && /^[a-zA-Z]{2}$/.test(q)) return q.toUpperCase();
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    if (parts[0] && /^[a-z]{2}$/i.test(parts[0]) && (parts[1] === "pdp" || parts[1] === "view")) {
+      return parts[0].toUpperCase();
+    }
+  } catch {
+    const qMatch = raw.match(/[?&]region=([a-zA-Z]{2})\b/);
+    if (qMatch) return qMatch[1].toUpperCase();
+    const pMatch = raw.match(/shop\.tiktok\.com\/([a-z]{2})\//i);
+    if (pMatch) return pMatch[1].toUpperCase();
+  }
+  return "";
+}
 export {
   ALLOWED_PUBLIC_PORTS,
   BLOCKED_HOSTNAMES,
@@ -868,12 +958,16 @@ export {
   HttpBodyError,
   JSON_TOOL_OUTPUT,
   REDIRECT_STATUSES,
+  REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES,
+  TIKTOK_SHOP_CDN_SUFFIXES,
   atomicWriteFile,
   atomicWriteFileSync,
   atomicWriteJson,
   atomicWriteJsonSync,
   createPinnedLookup,
   expandIpv6Words,
+  extractTikTokShopProductId,
+  extractTikTokShopRegion,
   hostRequestRejection,
   isAllowedConnectPort,
   isAllowedPublicPort,
@@ -884,7 +978,10 @@ export {
   isBlockedIpv6,
   isLosslessJson,
   isPrivateHostname,
+  isReviewedSocialMediaCdnHost,
   isSyntheticProxyIpv4,
+  isTikTokShopCdnHost,
+  isTikTokShopProductUrl,
   loadBundledSkills,
   normalizeHostname,
   objectParams,

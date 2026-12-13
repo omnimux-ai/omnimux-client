@@ -4,6 +4,8 @@
  * SVG icons, and smart human-readable titles (matching the pill design in Figure 2).
  */
 
+import { detectPlatformFromUrl } from 'dsh-ui-kit/social-platforms';
+
 export interface DetectedLinkItem {
   readonly raw: string;
   readonly url: string;
@@ -69,13 +71,16 @@ export interface PlatformConfig {
   readonly iconSvg: string;
 }
 
-const PLATFORM_RULES: readonly {
-  readonly pattern: RegExp;
-  readonly config: PlatformConfig;
-  readonly extractTitle?: (url: string) => string | null;
-}[] = [
-  {
-    pattern: /(?:tiktok\.com|douyin\.com)/i,
+const PLATFORM_RULES_BY_ID: Readonly<
+  Record<
+    string,
+    {
+      readonly config: PlatformConfig;
+      readonly extractTitle?: (url: string) => string | null;
+    }
+  >
+> = {
+  tiktok: {
     config: {
       platform: 'TikTok',
       defaultTitle: 'TikTok - Make Your Day',
@@ -90,62 +95,62 @@ const PLATFORM_RULES: readonly {
       return 'TikTok - Make Your Day';
     },
   },
-  {
-    pattern: /(?:youtube\.com|youtu\.be)/i,
+  douyin: {
+    config: {
+      platform: '抖音',
+      defaultTitle: '抖音 视频',
+      iconSvg: TIKTOK_ICON_SVG,
+    },
+  },
+  youtube: {
     config: {
       platform: 'YouTube',
       defaultTitle: 'YouTube 视频',
       iconSvg: YOUTUBE_ICON_SVG,
     },
   },
-  {
-    pattern: /(?:bilibili\.com|b23\.tv)/i,
+  bilibili: {
     config: {
       platform: 'B站',
       defaultTitle: '哔哩哔哩 视频',
       iconSvg: BILIBILI_ICON_SVG,
     },
   },
-  {
-    pattern: /(?:xiaohongshu\.com|xhslink\.com)/i,
+  xiaohongshu: {
     config: {
       platform: '小红书',
       defaultTitle: '小红书 笔记',
       iconSvg: XIAOHONGSHU_ICON_SVG,
     },
   },
-  {
-    pattern: /instagram\.com/i,
+  instagram: {
     config: {
       platform: 'Instagram',
       defaultTitle: 'Instagram',
       iconSvg: INSTAGRAM_ICON_SVG,
     },
   },
-  {
-    pattern: /(?:twitter\.com|x\.com)/i,
+  x: {
     config: {
       platform: 'X',
       defaultTitle: 'X (Twitter)',
       iconSvg: X_TWITTER_ICON_SVG,
     },
   },
-];
+};
 
 /**
  * Infer human-friendly title and branding from URL and optional explicit markdown title
  */
 export function inferLinkMetadata(url: string, explicitTitle?: string): { title: string; platform: string; iconSvg: string } {
   const trimmedUrl = url.trim();
-
-  // Find matching platform
-  for (const rule of PLATFORM_RULES) {
-    if (rule.pattern.test(trimmedUrl)) {
-      const platform = rule.config.platform;
-      const iconSvg = rule.config.iconSvg;
-      let title = explicitTitle?.trim() || (rule.extractTitle ? rule.extractTitle(trimmedUrl) : null) || rule.config.defaultTitle;
-      return { title, platform, iconSvg };
-    }
+  const matchedPlatform = detectPlatformFromUrl(trimmedUrl, { dialect: 'content', allowSchemeless: true });
+  const rule = matchedPlatform ? PLATFORM_RULES_BY_ID[matchedPlatform] : undefined;
+  if (rule) {
+    const platform = rule.config.platform;
+    const iconSvg = rule.config.iconSvg;
+    const title = explicitTitle?.trim() || (rule.extractTitle ? rule.extractTitle(trimmedUrl) : null) || rule.config.defaultTitle;
+    return { title, platform, iconSvg };
   }
 
   // Fallback for generic websites

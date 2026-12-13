@@ -432,6 +432,11 @@ describe('social data catalog', () => {
     assert.equal(link.field, 'share_link')
     assert.match(link.value, /view\/product\/1733226176534972037/)
     assert.equal(extractTikTokShopProductId('https://shop.tiktok.com/view/product/1733226176534972037'), '1733226176534972037')
+    assert.equal(extractTikTokShopProductId('https://shop.tiktok.com/sg/pdp/mini-perfume-bottle/1733226176534972037'), '1733226176534972037')
+    assert.equal(
+      normalizeShopShareLink('https://shop.tiktok.com/sg/pdp/mini-perfume-bottle/1733226176534972037'),
+      'https://shop.tiktok.com/view/product/1733226176534972037?region=sg&locale=en',
+    )
     assert.match(
       normalizeShopShareLink('https://shop.tiktok.com/sg/pdp/1733226176534972037'),
       /view\/product\/1733226176534972037/,

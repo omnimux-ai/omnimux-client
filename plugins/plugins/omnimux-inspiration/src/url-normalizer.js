@@ -3,6 +3,21 @@
  * to prevent duplicate social media inspirations.
  */
 
+import {
+  PLATFORM_HOST_DOMAINS,
+  detectPlatformFromHost,
+  extractDouyinVideoId,
+  extractInstagramShortcode,
+  extractTikTokPost,
+  extractTweetId,
+  extractXhsNoteId,
+  extractYouTubeVideoId,
+  hostMatchesDomain,
+  urlMatchesDomains,
+} from 'dsh-ui-kit/social-platforms'
+
+export { hostMatchesDomain }
+
 const TRACKING_PARAMS = new Set([
   'utm_source',
   'utm_medium',
@@ -26,29 +41,23 @@ const TRACKING_PARAMS = new Set([
   'share_link_id',
 ])
 
+const INSPIRATION_KNOWN_PLATFORMS = Object.freeze(
+  new Set(['tiktok', 'instagram', 'youtube', 'x', 'douyin', 'xiaohongshu', 'facebook', 'threads']),
+)
+
 /**
- * Host substring -> platform mapping. Host-based (not full-URL) matching keeps
- * `fb.watch` and `threads.com` distinct from unrelated query strings.
- * Single source of truth: both `detectPlatformFromUrl` and the HTTP route layer
- * import from here.
+ * Host -> platform table exported for callers that inspect known inspiration hosts.
  */
-export const PLATFORM_PATTERNS = [
-  { test: 'tiktok.com', platform: 'tiktok' },
-  { test: 'instagram.com', platform: 'instagram' },
-  { test: 'youtube.com', platform: 'youtube' },
-  { test: 'youtu.be', platform: 'youtube' },
-  { test: 'x.com', platform: 'x' },
-  { test: 'twitter.com', platform: 'x' },
-  { test: 'douyin.com', platform: 'douyin' },
-  { test: 'iesdouyin.com', platform: 'douyin' },
-  { test: 'xiaohongshu.com', platform: 'xiaohongshu' },
-  { test: 'xhslink.com', platform: 'xiaohongshu' },
-  { test: 'facebook.com', platform: 'facebook' },
-  { test: 'fb.watch', platform: 'facebook' },
-  { test: 'fb.com', platform: 'facebook' },
-  { test: 'threads.net', platform: 'threads' },
-  { test: 'threads.com', platform: 'threads' },
-]
+export const PLATFORM_PATTERNS = Object.freeze([
+  ...PLATFORM_HOST_DOMAINS.tiktok.map((test) => ({ test, platform: 'tiktok' })),
+  ...PLATFORM_HOST_DOMAINS.instagram.map((test) => ({ test, platform: 'instagram' })),
+  ...PLATFORM_HOST_DOMAINS.youtube.map((test) => ({ test, platform: 'youtube' })),
+  ...PLATFORM_HOST_DOMAINS.x.map((test) => ({ test, platform: 'x' })),
+  ...PLATFORM_HOST_DOMAINS.douyin.map((test) => ({ test, platform: 'douyin' })),
+  ...PLATFORM_HOST_DOMAINS.xhs.map((test) => ({ test, platform: 'xiaohongshu' })),
+  ...PLATFORM_HOST_DOMAINS.facebook.map((test) => ({ test, platform: 'facebook' })),
+  ...PLATFORM_HOST_DOMAINS.threads.map((test) => ({ test, platform: 'threads' })),
+])
 
 /** Backwards-compatible alias for the shared pattern table. */
 export const KNOWN_PLATFORM_PATTERNS = PLATFORM_PATTERNS
@@ -167,22 +176,6 @@ export function extractDomainSlug(hostname) {
 }
 
 /**
- * Whether a hostname belongs to a pattern domain: the exact domain or one of its
- * subdomains. Substring matching would read `netflix.com` as `x.com`,
- * `box.com` as `x.com`, `myfb.com` as `facebook` and `tiktok.com.evil.com` as
- * `tiktok`, which both mislabels items and pollutes the platform filter.
- * @param {string} hostname lowercased hostname
- * @param {string} domain pattern domain, e.g. `tiktok.com`
- * @returns {boolean}
- */
-export function hostMatchesDomain(hostname, domain) {
-  const host = typeof hostname === 'string' ? hostname.trim().toLowerCase() : ''
-  const target = typeof domain === 'string' ? domain.trim().toLowerCase() : ''
-  if (!host || !target) return false
-  return host === target || host.endsWith(`.${target}`)
-}
-
-/**
  * Detect social platform from URL. Known platforms take precedence,
  * and unknown valid URLs are dynamically self-registered by domain slug.
  * Fallback to 'unknown' for invalid or unparseable URLs.
@@ -205,8 +198,11 @@ export function detectPlatformFromUrl(url) {
   }
   const hostname = parsed.hostname.toLowerCase()
 
-  const hit = PLATFORM_PATTERNS.find((entry) => hostMatchesDomain(hostname, entry.test))
-  if (hit) return hit.platform
+  const hit = detectPlatformFromHost(hostname, {
+    dialect: 'content',
+    allowedPlatforms: INSPIRATION_KNOWN_PLATFORMS,
+  })
+  if (hit) return hit
 
   if (!hostname || !hostname.includes('.')) {
     return 'unknown'
@@ -228,59 +224,49 @@ export function getCanonicalItemKey(rawUrl) {
   const clean = normalizeUrl(rawUrl)
   if (!clean) return { platform: 'unknown', key: '', canonicalUrl: '' }
 
-  // 1. TikTok video/photo post: /@user/video/(\d+), /user/video/(\d+), /@user/photo/(\d+), /video/(\d+), /photo/(\d+), /v/(\d+), /player/v1/(\d+), or ?share_item_id=
-  if (detectPlatformFromUrl(clean) === 'tiktok') {
-    const tiktokMatch = clean.match(/tiktok\.com\/(?:(?:@?[^/]+\/)?(video|photo)|v|player\/v1)\/(\d{15,25})/i)
-    if (tiktokMatch && tiktokMatch[2]) {
-      const kind = tiktokMatch[1]?.toLowerCase() === 'photo' ? 'photo' : 'video'
-      return {
-        platform: 'tiktok',
-        key: `tiktok:video:${tiktokMatch[2]}`,
-        canonicalUrl: `https://www.tiktok.com/@creator/${kind}/${tiktokMatch[2]}`,
-      }
-    }
-    const shareMatch = rawUrl.match(/[?&]share_item_id=(\d{15,25})/i)
-    if (shareMatch && shareMatch[1]) {
-      return {
-        platform: 'tiktok',
-        key: `tiktok:video:${shareMatch[1]}`,
-        canonicalUrl: `https://www.tiktok.com/@creator/video/${shareMatch[1]}`,
-      }
+  // 1. TikTok video/photo post
+  const tiktokPost = extractTikTokPost(clean, { minDigits: 15, maxDigits: 25 })
+    || extractTikTokPost(rawUrl, { minDigits: 15, maxDigits: 25 })
+  if (tiktokPost) {
+    return {
+      platform: 'tiktok',
+      key: `tiktok:video:${tiktokPost.id}`,
+      canonicalUrl: `https://www.tiktok.com/@creator/${tiktokPost.kind}/${tiktokPost.id}`,
     }
   }
 
-  // 2. Instagram: /reel/([a-zA-Z0-9_-]+) or /p/([a-zA-Z0-9_-]+) or /reels/([a-zA-Z0-9_-]+)
-  const igMatch = clean.match(/instagram\.com\/(?:reel|reels|p)\/([a-zA-Z0-9_-]+)/i)
-  if (igMatch && igMatch[1]) {
+  // 2. Instagram: /reel/, /reels/, /p/, or /tv/
+  const igCode = extractInstagramShortcode(clean)
+  if (igCode) {
     return {
       platform: 'instagram',
-      key: `instagram:media:${igMatch[1]}`,
-      canonicalUrl: `https://www.instagram.com/p/${igMatch[1]}`,
+      key: `instagram:media:${igCode}`,
+      canonicalUrl: `https://www.instagram.com/p/${igCode}`,
     }
   }
 
-  // 3. YouTube: /watch?v=(ID) or youtu.be/(ID) or /shorts/(ID)
-  const ytMatch = clean.match(/(?:youtube\.com\/(?:watch\?.*v=|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i)
-  if (ytMatch && ytMatch[1]) {
+  // 3. YouTube: 11-char ID across watch?v=, youtu.be/, /shorts/, /embed/, /live/
+  const ytId = extractYouTubeVideoId(clean, { exactLength: 11 })
+  if (ytId) {
     return {
       platform: 'youtube',
-      key: `youtube:video:${ytMatch[1]}`,
-      canonicalUrl: `https://www.youtube.com/watch?v=${ytMatch[1]}`,
+      key: `youtube:video:${ytId}`,
+      canonicalUrl: `https://www.youtube.com/watch?v=${ytId}`,
     }
   }
 
   // 4. X / Twitter: /user/status/(\d+)
-  const xMatch = clean.match(/(?:x\.com|twitter\.com)\/[^/]+\/status\/(\d+)/i)
-  if (xMatch && xMatch[1]) {
+  const tweetId = extractTweetId(clean)
+  if (tweetId) {
     return {
       platform: 'x',
-      key: `x:tweet:${xMatch[1]}`,
-      canonicalUrl: `https://x.com/i/status/${xMatch[1]}`,
+      key: `x:tweet:${tweetId}`,
+      canonicalUrl: `https://x.com/i/status/${tweetId}`,
     }
   }
 
   // 5. Facebook: /videos/<id>, /watch/?v=<id>, /reel/<id>, fb.watch/<code>
-  if (/facebook\.com|fb\.watch|fb\.com/i.test(clean)) {
+  if (urlMatchesDomains(clean, PLATFORM_HOST_DOMAINS.facebook)) {
     const facebook = facebookVideoKey(clean)
     if (facebook) {
       return {
@@ -292,8 +278,10 @@ export function getCanonicalItemKey(rawUrl) {
   }
 
   // 6. Threads: /@user/post/<code> or /t/<code>
-  const threadsMatch = clean.match(/threads\.(?:net|com)\/(?:@[^/?#]+\/post|t)\/([A-Za-z0-9_-]+)/i)
-  if (threadsMatch && threadsMatch[1]) {
+  const threadsMatch = urlMatchesDomains(clean, PLATFORM_HOST_DOMAINS.threads)
+    ? clean.match(/threads\.(?:net|com)\/(?:@[^/?#]+\/post|t)\/([A-Za-z0-9_-]+)/i)
+    : null
+  if (threadsMatch?.[1]) {
     return {
       platform: 'threads',
       key: `threads:post:${threadsMatch[1]}`,
@@ -303,23 +291,23 @@ export function getCanonicalItemKey(rawUrl) {
 
   // 7. Douyin: /video/<aweme_id>, /note/<id>, /share/video/<id>
   // 短链（v.douyin.com、iesdouyin share 之外的短码）没有作品 id，保留下面的 url key。
-  const douyinMatch = clean.match(/(?:^|[./])(?:iesdouyin|douyin)\.com\/(?:share\/)?(?:video|note)\/(\d{5,})/i)
-  if (douyinMatch && douyinMatch[1]) {
+  const douyinId = extractDouyinVideoId(clean, { minDigits: 5 })
+  if (douyinId) {
     return {
       platform: 'douyin',
-      key: `douyin:video:${douyinMatch[1]}`,
-      canonicalUrl: `https://www.douyin.com/video/${douyinMatch[1]}`,
+      key: `douyin:video:${douyinId}`,
+      canonicalUrl: `https://www.douyin.com/video/${douyinId}`,
     }
   }
 
   // 8. Xiaohongshu: /explore/<note_id>, /discovery/item/<id>, /item/<id>
   // query 里的 xsec_token / xsec_source 只用于签名，不进 canonical key。
-  const xhsMatch = clean.match(/(?:^|[./])xiaohongshu\.com\/(?:explore|discovery\/item|item)\/([A-Za-z0-9]+)/i)
-  if (xhsMatch && xhsMatch[1]) {
+  const xhsId = extractXhsNoteId(clean)
+  if (xhsId) {
     return {
       platform: 'xiaohongshu',
-      key: `xiaohongshu:note:${xhsMatch[1]}`,
-      canonicalUrl: `https://www.xiaohongshu.com/explore/${xhsMatch[1]}`,
+      key: `xiaohongshu:note:${xhsId}`,
+      canonicalUrl: `https://www.xiaohongshu.com/explore/${xhsId}`,
     }
   }
 

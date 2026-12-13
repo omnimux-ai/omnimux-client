@@ -223,3 +223,28 @@ test('rejects duplicate resolveDshHome and tool helpers inside consumer src file
   assert.ok(res.problems.some((p) => p.includes('duplicate host-kit tool helper in src/json-dup.ts')))
   assert.equal(res.problems.some((p) => p.includes('src/reexport.ts')), false)
 })
+
+test('rejects duplicate social CDN/Shop/URL helpers inside consumer src files while allowing re-exports', async (t) => {
+  const root = makeFixtureWorkspace(t, {
+    'packages/host-kit/package.json': JSON.stringify({ name: '@omnimux/host-kit', version: '0.1.0', type: 'module' }),
+    'packages/host-kit/src/index.js': 'export const ok = true\n',
+    'packages/host-kit/types/index.d.ts': 'export declare const ok: boolean\n',
+    'plugins/demo/package.json': JSON.stringify({
+      name: 'demo',
+      version: '0.1.0',
+      files: ['src', 'lib/host-kit.js'],
+      scripts: { build: 'node ../../packages/host-kit/scripts/bundle.mjs .' },
+    }),
+    'plugins/demo/src/reexport.js': "export { REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES, isReviewedSocialMediaCdnHost, extractTikTokShopProductId } from '../lib/host-kit.js'\nexport { hostMatchesDomain, synthesizedPostUrl } from 'dsh-ui-kit/social-platforms'\n",
+    'plugins/demo/src/cdn-dup.ts': 'export const REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES: readonly string[] = []\nexport function isReviewedSocialMediaCdnHost(h: unknown): boolean { return false }\n',
+    'plugins/demo/src/url-dup.js': 'function hostMatchesDomain(h, d) { return h === d }\nexport function synthesizedPostUrl(p, id) { return "" }\n',
+  })
+  const hostKitRoot = join(root, 'packages', 'host-kit')
+  await writePluginHostKitBundle(join(root, 'plugins', 'demo'), { hostKitRoot, quiet: true })
+
+  const res = await verifyHostKitBundles({ pluginsWorkspaceRoot: root, hostKitRoot })
+  assert.equal(res.ok, false)
+  assert.ok(res.problems.some((p) => p.includes('duplicate social CDN/Shop helper in src/cdn-dup.ts')))
+  assert.ok(res.problems.some((p) => p.includes('duplicate social URL helper in src/url-dup.js')))
+  assert.equal(res.problems.some((p) => p.includes('src/reexport.js')), false)
+})

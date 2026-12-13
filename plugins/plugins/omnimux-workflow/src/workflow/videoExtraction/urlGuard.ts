@@ -4,14 +4,21 @@ import * as https from 'node:https';
 import { isIP } from 'node:net';
 import { Readable, type Transform } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
+import { hostMatchesDomain } from 'dsh-ui-kit/social-platforms';
 import { VideoExtractionError } from './errors.ts';
 import {
+  REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES,
   isBlockedIp,
   isPrivateHostname,
+  isReviewedSocialMediaCdnHost,
   isSyntheticProxyIpv4,
 } from '../../../lib/host-kit.js';
 
-export { isSyntheticProxyIpv4 };
+export {
+  REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES,
+  isReviewedSocialMediaCdnHost,
+  isSyntheticProxyIpv4,
+};
 
 export type VideoUrlLookup = (
   hostname: string,
@@ -79,35 +86,7 @@ export const DEFAULT_MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 export const DEFAULT_MAX_AUDIO_BYTES = 50 * 1024 * 1024;
 export const DEFAULT_MAX_CAROUSEL_IMAGES = 35;
 
-/**
- * Reviewed static media CDN host suffixes eligible for RFC 2544 fake-IP
- * (`198.18.0.0/15`) exemption during media downloads when a transparent TUN
- * proxy is active on the user's machine. Multi-tenant hosting suffixes are
- * deliberately excluded.
- */
-export const REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES = Object.freeze([
-  'tiktokcdn.com',
-  'tiktokcdn-us.com',
-  'tiktokcdn-eu.com',
-  'ttcdn-us.com',
-  'tiktokv.com',
-  'tiktokv.us',
-  'ibyteimg.com',
-  'byteimg.com',
-  'ibytedtos.com',
-  'muscdn.com',
-  'cdninstagram.com',
-  'fbcdn.net',
-  'twimg.com',
-  'googlevideo.com',
-  'ytimg.com',
-  'ggpht.com',
-  'douyinpic.com',
-  'douyinvod.com',
-  'douyincdn.com',
-  'xhscdn.com',
-  'omnimux.ai',
-]);
+// `REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES` re-exported from `@omnimux/host-kit` above.
 
 export function isBlockedIpAddress(rawIp: string): boolean {
   const cleaned = rawIp.trim().replace(/^\[|\]$/g, '');
@@ -127,21 +106,7 @@ export function isBlockedHostname(rawHost: string): boolean {
 
 export function isTikTokHostname(rawHost: string): boolean {
   const host = normalizeHostname(rawHost);
-  return (
-    host === 'tiktok.com'
-    || host.endsWith('.tiktok.com')
-    || host === 'tiktokv.com'
-    || host.endsWith('.tiktokv.com')
-  );
-}
-
-export function isReviewedSocialMediaCdnHost(hostname: unknown): boolean {
-  if (typeof hostname !== 'string') return false;
-  const raw = hostname.trim().toLowerCase();
-  if (!raw || raw.startsWith('.') || raw.includes('..') || /\.{2,}$/.test(raw)) return false;
-  const host = raw.replace(/\.$/, '');
-  if (!host || isIP(host) !== 0 || isBlockedHostname(host)) return false;
-  return REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+  return hostMatchesDomain(host, 'tiktok.com') || hostMatchesDomain(host, 'tiktokv.com');
 }
 
 export function isTikWmApiHost(hostname: unknown): boolean {

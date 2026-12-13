@@ -20,6 +20,7 @@
  * `OmnimuxError` and sometimes only inside the message, so both are inspected.
  */
 
+import { toSocialPlatformId } from 'dsh-ui-kit/social-platforms'
 import { mapRivalPosts, mapRivalUser, isEmptyPayload, isNoContentSentinel, isPlainObject, isEmptyValue, asNumber, asText, normalizeRivalPost, pickCoverUrl } from './rival-parsers.js'
 import {
   CLOUD_CAPABILITY_POSTS,
@@ -176,13 +177,6 @@ export function createCostGuard(opts = {}) {
   }
 }
 
-function toSocialPlatformSlug(platform) {
-  const slug = typeof platform === 'string' ? platform.trim().toLowerCase() : ''
-  if (slug === 'xiaohongshu') return 'xhs'
-  if (slug === 'twitter') return 'x'
-  return slug
-}
-
 function mapSocialFailure(res, err) {
   const candidates = [
     res?.status,
@@ -265,7 +259,7 @@ export function createRivalRemote(opts = {}) {
         caps = null
       }
       if (caps && typeof caps.then !== 'function' && Array.isArray(caps.platforms)) {
-        const socialSlug = toSocialPlatformSlug(slug)
+        const socialSlug = toSocialPlatformId(slug)
         return caps.platforms.includes(slug) || caps.platforms.includes(socialSlug)
       }
     }
@@ -314,7 +308,7 @@ export function createRivalRemote(opts = {}) {
               let res
               try {
                 res = await socialOps.collectProfile({
-                  platform: toSocialPlatformSlug(platform),
+                  platform: toSocialPlatformId(platform),
                   handle: asText(handle) || asText(cycleAccount?.handle) || undefined,
                   externalId: asText(value) || asText(cycleAccount?.external_id) || undefined,
                   profileUrl: asText(profileUrl) || asText(cycleAccount?.profile_url) || undefined,

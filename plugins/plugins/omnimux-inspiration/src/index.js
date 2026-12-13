@@ -1,3 +1,4 @@
+import { toSocialPlatformId } from 'dsh-ui-kit/social-platforms'
 import { resolveDshHome, resolveInspirationPaths } from './paths.js'
 import { createLocalStore } from './local-store.js'
 import {
@@ -106,13 +107,6 @@ async function runFallback(fallback, params) {
   }
 }
 
-function toSocialCollectPlatform(platform) {
-  const slug = typeof platform === 'string' ? platform.trim().toLowerCase() : ''
-  if (slug === 'xiaohongshu') return 'xhs'
-  if (slug === 'twitter') return 'x'
-  return slug
-}
-
 function socialFailureMessage({ platform, cloudUnsupported, cloudError, toolReady, socialOpsMessage }) {
   if (!platform || platform === 'unknown') {
     return `未能识别该链接所属平台，请确认链接来自 ${SUPPORTED_PLATFORM_HINT}、Facebook 或 Threads`
@@ -150,7 +144,7 @@ export function createSocialFetcher({ resolveSocialData, resolveSocialOps, fallb
     let socialOpsMessage = ''
 
     if (socialOps && typeof socialOps.collectPost === 'function' && platform && platform !== 'unknown') {
-      const socialSlug = toSocialCollectPlatform(platform)
+      const socialSlug = toSocialPlatformId(platform)
       let platformSupported = true
       if (typeof socialOps.getDataCollectionCapabilities === 'function') {
         let caps = null

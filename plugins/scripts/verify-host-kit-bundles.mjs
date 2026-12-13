@@ -38,6 +38,12 @@ const DUPLICATE_DSH_HOME_HELPER_RE = buildDuplicateHelperRegex('(?:resolveDshHom
 const DUPLICATE_TOOL_HELPER_RE = buildDuplicateHelperRegex(
   '(?:objectParams|sanitizeLosslessJson|toLosslessJson|safeJsonOutput|requireConfirm)',
 )
+const DUPLICATE_SOCIAL_CDN_CONST_RE =
+  /\b(?:export\s+)?(?:const|let|var)\s+(?:REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES|TIKTOK_SHOP_CDN_SUFFIXES)\s*(?::[^=]+)?=/
+const DUPLICATE_SOCIAL_CDN_HELPER_RE = buildDuplicateHelperRegex(
+  '(?:isReviewedSocialMediaCdnHost|isTikTokShopCdnHost|extractTikTokShopProductId|extractTikTokShopRegion)',
+)
+const DUPLICATE_SOCIAL_URL_HELPER_RE = buildDuplicateHelperRegex('(?:hostMatchesDomain|synthesizedPostUrl)')
 
 function scriptInvokesHostKit(pluginDir, relScript) {
   const scriptPath = join(pluginDir, relScript)
@@ -84,7 +90,7 @@ function collectPluginSourceFiles(dir, out = []) {
   if (!existsSync(dir)) return out
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.isDirectory()) {
-      if (entry.name === 'node_modules' || entry.name === 'openreel' || entry.name === 'dist' || entry.name === 'lib') continue
+      if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'openreel' || entry.name === 'dist' || entry.name === 'lib') continue
       collectPluginSourceFiles(join(dir, entry.name), out)
       continue
     }
@@ -122,6 +128,12 @@ function verifyNoDuplicateHostKitHelpers(pluginsRoot, consumerNames, problems) {
       }
       if (isConsumer && DUPLICATE_TOOL_HELPER_RE.test(content)) {
         problems.push(`[${entry.name}] duplicate host-kit tool helper in ${relPath}: import from lib/host-kit.js (@omnimux/host-kit) instead`)
+      }
+      if (DUPLICATE_SOCIAL_CDN_CONST_RE.test(content) || DUPLICATE_SOCIAL_CDN_HELPER_RE.test(content)) {
+        problems.push(`[${entry.name}] duplicate social CDN/Shop helper in ${relPath}: import from lib/host-kit.js (@omnimux/host-kit) instead`)
+      }
+      if (isConsumer && DUPLICATE_SOCIAL_URL_HELPER_RE.test(content)) {
+        problems.push(`[${entry.name}] duplicate social URL helper in ${relPath}: import from dsh-ui-kit/social-platforms instead`)
       }
     }
   }
