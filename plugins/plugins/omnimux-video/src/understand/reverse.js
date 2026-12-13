@@ -1,6 +1,6 @@
 import { basename } from 'node:path'
 import { VideoError } from '../errors.js'
-import { sanitizeLosslessJson } from '../lossless-json.js'
+import { sanitizeLosslessJson } from '../../lib/host-kit.js'
 import { mapHubError } from './hub-errors.js'
 import { assertLocalVideo } from './pack-video.js'
 import { renderReversePromptParts, VIDEO_REVERSE_PROMPT_SCHEMA } from './schemas.js'

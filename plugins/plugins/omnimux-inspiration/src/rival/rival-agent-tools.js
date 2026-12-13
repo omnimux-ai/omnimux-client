@@ -12,6 +12,7 @@
  * able to tell "nothing happened" from "it failed".
  */
 
+import { JSON_TOOL_OUTPUT as jsonOut, objectParams, sanitizeLosslessJson } from '../../lib/host-kit.js'
 import { RIVAL_ERROR_CODES, RIVAL_LOCALE_KEYS } from './constants.js'
 import { RivalRemoteError, TOOL_MISSING_MESSAGE } from './rival-remote.js'
 import { RivalServiceError } from './rival-accounts-service.js'
@@ -69,34 +70,6 @@ function extractId(message) {
   return index === -1 ? message : message.slice(index + 1).trim()
 }
 
-/** @param {unknown} value */
-function safeJsonOutput(value) {
-  if (value === undefined || value === null) return {}
-  return JSON.parse(JSON.stringify(value, (_key, item) => (item === undefined ? null : item)))
-}
-
-/** @param {Record<string, unknown>} fields */
-function objectParams(fields) {
-  const properties = {}
-  const required = []
-  for (const [key, spec] of Object.entries(fields)) {
-    const { required: isRequired, ...rest } = /** @type {any} */ (spec)
-    properties[key] = rest
-    if (isRequired) required.push(key)
-  }
-  return {
-    type: 'object',
-    properties,
-    ...(required.length > 0 ? { required } : {}),
-    additionalProperties: false,
-  }
-}
-
-const jsonOut = {
-  schema: { type: 'object', additionalProperties: true },
-  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-}
-
 /**
  * Register the six tools on a DSH tools service.
  * @param {{ register: (tool: object) => unknown }} tools
@@ -129,7 +102,7 @@ export function registerRivalTools(tools, service) {
           latest_post_at: account.latest_post_at,
           potential_post_count: account.potential_post_count,
         }))
-        return safeJsonOutput({ count: accounts.length, accounts })
+        return sanitizeLosslessJson({ count: accounts.length, accounts }, { undefinedProperty: 'null', nullishFallback: {} })
       } catch (err) {
         throw toToolError(err)
       }
@@ -177,7 +150,7 @@ export function registerRivalTools(tools, service) {
             reason_keys: post.potential?.reason_keys || [],
           },
         }))
-        return safeJsonOutput({
+        return sanitizeLosslessJson({
           count: posts.length,
           carry_over: page.carry_over,
           account: account
@@ -190,7 +163,7 @@ export function registerRivalTools(tools, service) {
               }
             : null,
           posts,
-        })
+        }, { undefinedProperty: 'null', nullishFallback: {} })
       } catch (err) {
         throw toToolError(err)
       }
@@ -211,7 +184,7 @@ export function registerRivalTools(tools, service) {
         const postId = String(args.post_id || '')
         const post = service.requirePost(accountId, postId)
         const account = service.requireAccount(accountId)
-        return safeJsonOutput({
+        return sanitizeLosslessJson({
           post: {
             ...post,
             cover_url: post.cover_http_url || post.cover_url || null,
@@ -224,7 +197,7 @@ export function registerRivalTools(tools, service) {
             avatar_url: account.avatar_http_url || account.avatar_url || null,
             followers: account.followers,
           },
-        })
+        }, { undefinedProperty: 'null', nullishFallback: {} })
       } catch (err) {
         throw toToolError(err)
       }
@@ -247,11 +220,11 @@ export function registerRivalTools(tools, service) {
           String(args.post_id || ''),
           { preferVideo: args.prefer_video === true },
         )
-        return safeJsonOutput({
+        return sanitizeLosslessJson({
           ok: true,
           attachment,
           note: 'server-side payload only; the workbench button performs the mount',
-        })
+        }, { undefinedProperty: 'null', nullishFallback: {} })
       } catch (err) {
         throw toToolError(err)
       }
@@ -275,11 +248,11 @@ export function registerRivalTools(tools, service) {
           String(args.post_id || ''),
           { tags: args.tags, auto_analyze: args.auto_analyze !== false },
         )
-        return safeJsonOutput({
+        return sanitizeLosslessJson({
           inspiration_id: result.inspiration_id,
           import_status: result.import_status,
           job: result.job,
-        })
+        }, { undefinedProperty: 'null', nullishFallback: {} })
       } catch (err) {
         throw toToolError(err)
       }
@@ -317,7 +290,7 @@ export function registerRivalTools(tools, service) {
           0,
           (limits.cloud_calls_global_per_day || 0) - (snapshot.budget_used?.global_calls || 0),
         )
-        return safeJsonOutput({ queued, skipped, budget_remaining: remaining })
+        return sanitizeLosslessJson({ queued, skipped, budget_remaining: remaining }, { undefinedProperty: 'null', nullishFallback: {} })
       } catch (err) {
         throw toToolError(err)
       }

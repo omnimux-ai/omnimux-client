@@ -29,6 +29,10 @@
     "./http": {
       "types": "./types/index.d.ts",
       "import": "./src/http.js"
+    },
+    "./tools": {
+      "types": "./types/index.d.ts",
+      "import": "./src/tools.js"
     }
   },
   "files": [
@@ -37,7 +41,7 @@
     "scripts"
   ],
   "scripts": {
-    "test": "node --test test/ssrf.test.mjs test/atomic-write.test.mjs test/skills.test.mjs test/dsh-home.test.mjs test/http.test.mjs"
+    "test": "node --test test/ssrf.test.mjs test/atomic-write.test.mjs test/skills.test.mjs test/dsh-home.test.mjs test/http.test.mjs test/tools.test.mjs"
   },
   "license": "MIT"
 }

@@ -1,6 +1,6 @@
 import { parseVideoConfig, Config } from './config.js'
 import { VideoError } from './errors.js'
-import { sanitizeLosslessJson } from './lossless-json.js'
+import { JSON_TOOL_OUTPUT as jsonOut, objectParams, sanitizeLosslessJson } from '../lib/host-kit.js'
 import { resolveBinAsync, inspectEnvFfmpegPath, readEnvFfmpegPath, normalizeConfiguredPath, killAll } from './engine/ffmpeg.js'
 import { createSemaphore } from './engine/queue.js'
 import { executeVideoProcess } from './engine/job.js'
@@ -13,38 +13,6 @@ import { readSeat } from './host-seat.js'
 export const name = 'omnimux-video'
 export const inject = ['tools']
 export { Config }
-
-/**
- * Compile a flat field table into a JSON Schema object. Raw `register`
- * does not run defineTool, so the wire schema must already be type:object.
- * `additionalProperties` defaults to false (OmniMux plugin convention); the
- * `input` field of video_process opts into `true` because each capability
- * carries its own field set (11 different shapes, not one flattened table).
- *
- * @param {Record<string, Record<string, unknown> & { required?: boolean }>} fields
- * @param {{ additionalProperties?: boolean }} [opts]
- */
-function objectParams(fields, { additionalProperties = false } = {}) {
-  /** @type {Record<string, unknown>} */
-  const properties = {}
-  const required = []
-  for (const [key, spec] of Object.entries(fields)) {
-    const { required: isRequired, ...rest } = spec
-    properties[key] = rest
-    if (isRequired) required.push(key)
-  }
-  return {
-    type: 'object',
-    properties,
-    ...(required.length > 0 ? { required } : {}),
-    additionalProperties,
-  }
-}
-
-const jsonOut = {
-  schema: { type: 'object', additionalProperties: true },
-  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-}
 
 const PROCESS_DESCRIPTION =
   'Local ffmpeg video processing. capability selects one of 12 operations; input carries that capability\'s fields; dest is the output file (single) or directory (multi). ' +

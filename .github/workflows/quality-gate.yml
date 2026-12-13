@@ -143,7 +143,7 @@ jobs:
           node --test scripts/verify-license-consistency.test.mjs
           node scripts/verify-no-cycles.mjs
           node --test scripts/verify-no-cycles.test.mjs
-          node --test packages/host-kit/test/ssrf.test.mjs packages/host-kit/test/atomic-write.test.mjs packages/host-kit/test/skills.test.mjs packages/host-kit/test/dsh-home.test.mjs packages/host-kit/test/http.test.mjs
+          node --test packages/host-kit/test/ssrf.test.mjs packages/host-kit/test/atomic-write.test.mjs packages/host-kit/test/skills.test.mjs packages/host-kit/test/dsh-home.test.mjs packages/host-kit/test/http.test.mjs packages/host-kit/test/tools.test.mjs
           node --test packages/client-shared/test/media-viewer-store.test.mjs packages/client-shared/test/composer-prefill.test.mjs packages/dsh-ui-kit/src/masonry-layout.test.js
           node scripts/verify-host-kit-bundles.mjs
           node --test scripts/verify-host-kit-bundles.test.mjs
@@ -283,6 +283,9 @@ jobs:
       # 模态双向对账在 verify:model-contracts 内（Issue #3236）；本地与 CI 走同一条命令。
       - name: Verify model contracts (admission + dispositions strict + modality matrix)
         run: corepack pnpm verify:model-contracts
+
+      - name: Verify agent presets & anti-slop contracts
+        run: corepack pnpm presets:verify
 
       # build-all.mjs 对带 build-client.mjs 的插件只跑 build-client，director 包
       # 必须显式构建；bundleCache.test.mjs 断言 lib/director.js 存在（缓存语义）。

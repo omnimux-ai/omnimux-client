@@ -10,6 +10,7 @@ import { buildTransportMatrix } from './analytics/transport-matrix.js'
 import { SocialError } from './errors.js'
 import { redactAny } from './redact.js'
 import { resolveExitKey } from './risk/controller.js'
+import { requireConfirm } from '../lib/host-kit.js'
 
 const MAX_BATCH_ACCOUNTS = 100
 const NETWORK_PROBE_CONCURRENCY = 4
@@ -23,17 +24,6 @@ const BATCH_ACCOUNT_ACTIONS = new Set([
   'restore',
   'delete',
 ])
-
-function requireConfirm(confirm, actionLabel) {
-  if (confirm !== true) {
-    return {
-      ok: false,
-      error: 'confirmation-required',
-      message: `Destructive operation "${actionLabel}" requires explicit confirm: true`,
-    }
-  }
-  return null
-}
 
 function resolveAccountProxyId(acc, profiles = []) {
   if (acc?.proxyId) return acc.proxyId

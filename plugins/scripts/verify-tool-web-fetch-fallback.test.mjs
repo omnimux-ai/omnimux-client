@@ -37,6 +37,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
+import { createHostKitEsbuildPlugin } from '../packages/host-kit/scripts/bundle.mjs'
 import { parsePresetDocuments } from './lib/preset-yaml.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -100,13 +101,40 @@ function materializeOfficialToolWeb() {
   return { tmp, nodeModules }
 }
 
-/** Minimal host surface: tool/prompt registries plus the web retrieval seam. */
-function fakeHostContext(registered) {
+/** Minimal host surface: tool/prompt/agent/effect registries plus the web retrieval seam. */
+function fakeHostContext(state, agent) {
   return {
+    effect: (fn) => {
+      fn()
+      return () => {}
+    },
+    on: (event, listener) => {
+      const existing = state.listeners.get(event) ?? []
+      existing.push(listener)
+      state.listeners.set(event, existing)
+      return () => {}
+    },
+    agents: {
+      list: () => [],
+      get: (id) => (id === agent.id ? agent : undefined),
+    },
+    logger: { warn: () => {}, error: () => {}, info: () => {} },
     systemPrompt: { getSectionOrder: () => 10, section: () => {} },
     tools: {
-      register: (tool, opts) => registered.push({ tool, opts }),
-      get: () => undefined,
+      register: (tool, opts) => state.direct.push({ tool, opts }),
+      include: (registry) => {
+        state.included.push(registry)
+        return () => {}
+      },
+      get: (toolName, scope) => {
+        const directMatch = state.direct.find((entry) => entry.tool.name === toolName)?.tool
+        if (directMatch) return directMatch
+        for (const registry of state.included) {
+          const found = registry.get?.(toolName, scope)
+          if (found) return found
+        }
+        return undefined
+      },
     },
     web: {
       searchReady: () => true,
@@ -144,6 +172,7 @@ test('web_fetch is registered and really fetches a loopback page without omnimux
     platform: 'node',
     format: 'esm',
     write: false,
+    plugins: [createHostKitEsbuildPlugin({ importerDir: join(root, 'plugins/omnimux-market/src') })],
   })
   const { buildMarketExpertPluginRows } = await import(
     `data:text/javascript;base64,${Buffer.from(expertBundle.outputFiles[0].text).toString('base64')}`
@@ -164,17 +193,30 @@ test('web_fetch is registered and really fetches a loopback page without omnimux
   t.after(() => server.close())
   const url = `http://127.0.0.1:${server.address().port}/article.txt`
 
+  const agent = { id: 'loopback-agent', model: { current: () => ({ provider: 'loopback' }) } }
+
+  async function mountAndCollectTools(config) {
+    const state = { direct: [], included: [], listeners: new Map() }
+    toolWeb.apply(fakeHostContext(state, agent), toolWeb.Config(config))
+    for (const listener of state.listeners.get('agent/created') ?? []) {
+      await listener({ agent })
+    }
+    return [
+      ...state.direct.map((entry) => entry.tool),
+      ...state.included.flatMap((registry) => registry.getAll(agent)),
+    ]
+  }
+
   for (const [label, config] of [
     ['omni-agent preset', presetRow.config],
     ['market expert preset', expertRow.config],
   ]) {
-    const registered = []
-    toolWeb.apply(fakeHostContext(registered), toolWeb.Config(config))
-    const names = registered.map((entry) => entry.tool.name)
+    const tools = await mountAndCollectTools(config)
+    const names = tools.map((tool) => tool.name)
     ok(!names.includes('omnimux_page_fetch'), `${label}: this harness mounts no Hub page reader on purpose`)
-    const webFetch = registered.find((entry) => entry.tool.name === 'web_fetch')
+    const webFetch = tools.find((tool) => tool.name === 'web_fetch')
     ok(webFetch, `${label}: fetch: true must register web_fetch`)
-    const result = await webFetch.tool.execute({ url }, { signal: undefined })
+    const result = await webFetch.execute({ url }, { agent, signal: undefined })
     equal(result.statusCode, 200, `${label}: loopback response status`)
     equal(result.url, url, `${label}: loopback URL is preserved`)
     ok(result.body.content.includes(LOOPBACK_MARKER), `${label}: must return the real loopback body`)
@@ -182,8 +224,7 @@ test('web_fetch is registered and really fetches a loopback page without omnimux
 
   // Revert control: the old `fetch: false` row drops web_fetch entirely. This is
   // the red state reproduced in the spec's bidirectional falsification.
-  const disabled = []
-  toolWeb.apply(fakeHostContext(disabled), toolWeb.Config({ ...presetRow.config, fetch: false }))
-  ok(!disabled.some((entry) => entry.tool.name === 'web_fetch'), 'fetch: false must not register web_fetch')
-  ok(disabled.some((entry) => entry.tool.name === 'web_search'), 'search registration is independent of fetch')
+  const disabled = await mountAndCollectTools({ ...presetRow.config, fetch: false })
+  ok(!disabled.some((tool) => tool.name === 'web_fetch'), 'fetch: false must not register web_fetch')
+  ok(disabled.some((tool) => tool.name === 'web_search'), 'search registration is independent of fetch')
 })

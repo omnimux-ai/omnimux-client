@@ -5,6 +5,7 @@ import { resolveProductsPaths } from './paths.js'
 import { persistProductImages } from './product-images.js'
 import { registerProductsSkills } from './products-skills.js'
 import { captureSiteScreenshots } from './site-shots.js'
+import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
 
 export const name = 'omnimux-products'
 export const inject = ['tools', 'systemPrompt']
@@ -16,33 +17,6 @@ products_create requires a legal name. Physical goods also need selling_points o
 products_update may patch fields; rename uses the same handle rule and 409s on duplicates. Omit brand_strategy to keep the stored strategy; send null to clear it.
 products_delete deletes a record (requires confirm=true); neither it nor page deletion unlinks real_path files.
 Never modify, move, or delete a file under a product real_path. Do not treat the library as a workspace cwd. After creating or updating, tell the user they can see the row on the 产品库 page.`
-
-/**
- * Compile a flat field table into a JSON Schema object. Raw `register`
- * does not run defineTool, so the wire schema must already be type:object.
- * @param {Record<string, Record<string, unknown> & { required?: boolean }>} fields
- */
-function objectParams(fields) {
-  /** @type {Record<string, unknown>} */
-  const properties = {}
-  const required = []
-  for (const [key, spec] of Object.entries(fields)) {
-    const { required: isRequired, ...rest } = spec
-    properties[key] = rest
-    if (isRequired) required.push(key)
-  }
-  return {
-    type: 'object',
-    properties,
-    ...(required.length > 0 ? { required } : {}),
-    additionalProperties: false,
-  }
-}
-
-const jsonOut = {
-  schema: { type: 'object', additionalProperties: true },
-  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-}
 
 const COPY_FIELDS = {
   kind: {
