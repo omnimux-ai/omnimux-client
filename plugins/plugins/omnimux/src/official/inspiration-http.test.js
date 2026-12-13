@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { createCategoryCache } from './inspiration.js'
 import { createInspirationDispatcher, registerInspirationRoutes } from './inspiration-http.js'
 
@@ -236,6 +236,28 @@ describe('inspiration dispatcher', () => {
     })
     assert.equal(resForeverAdmin.status, 200)
     assert.equal(resForeverAdmin.body.data.expire, 'forever')
+  })
+
+  it('propagates upstream errors from inspiration share creation instead of returning fake share data', async () => {
+    const dispatcher = createInspirationDispatcher({
+      official: { mount: true },
+      identity: {
+        require: async () => ({ id: 'u1', role: 1, is_admin: false }),
+      },
+      client: clientWith(async () => {
+        throw new OmnimuxError('official-failed', 'upstream share unavailable', { status: 502 })
+      }),
+    })
+
+    const res = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/inspiration/insp-1/share',
+      body: { expire: '3days' },
+      origin: LOCAL_ORIGIN,
+    })
+    assert.equal(res.status, 502)
+    assert.equal(res.body.error, 'upstream share unavailable')
+    assert.equal(res.body.data, undefined)
   })
 })
 

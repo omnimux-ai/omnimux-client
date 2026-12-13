@@ -1,5 +1,5 @@
 import { searchProjectSessions } from './bot-project-search.js'
-import { requestRejection } from './request-authorization.js'
+import { requestRejection, sendJson } from '../http/server.js'
 
 const BOTS_ROUTE = '/omnimux/bots'
 const MAX_BODY_BYTES = 32 * 1024
@@ -16,14 +16,13 @@ const STATUS = new Map([
   ['timeout', 504],
 ])
 
+const BOT_RESPONSE_HEADERS = Object.freeze({
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+})
+
 function json(res, status, data) {
-  if (res.destroyed || res.writableEnded) return
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff',
-  })
-  res.end(JSON.stringify(data))
+  sendJson(res, status, data, { skipIfEnded: true, headers: BOT_RESPONSE_HEADERS })
 }
 
 function requestError(res, error, onError) {

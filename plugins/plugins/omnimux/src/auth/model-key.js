@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { createOfficialClient } from '../official/client.js'
 
 const text = (value) => typeof value === 'string' ? value.trim() : ''

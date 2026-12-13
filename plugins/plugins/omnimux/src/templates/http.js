@@ -1,5 +1,4 @@
-import { sendJson } from '../auth/http-routes.js'
-import { requestRejection } from '../host/request-authorization.js'
+import { requestRejection, sendJson } from '../http/server.js'
 import { getCreativeTemplatesSnapshot, TemplatesDataUnavailableError } from './snapshot.js'
 
 const TEMPLATES_ROUTE_PREFIX = '/omnimux/templates'

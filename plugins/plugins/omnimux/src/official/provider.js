@@ -1,4 +1,4 @@
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 /** @typedef {'tiktok_direct' | 'zernio'} SocialProvider */
 

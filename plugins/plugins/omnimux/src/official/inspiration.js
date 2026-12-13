@@ -3,7 +3,7 @@
  * Verticals must not import this file; they hit Host `/omnimux/inspiration`.
  */
 
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 const API = '/api/inspiration/v1'
 const HOST_MEDIA = '/omnimux/inspiration/media/'

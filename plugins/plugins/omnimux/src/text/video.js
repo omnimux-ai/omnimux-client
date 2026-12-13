@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { basename, isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
 import { createFfmpegResolver } from '../ffmpeg/resolver.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 const execFileAsync = promisify(execFile)
 const FFPROBE_TIMEOUT_MS = 5000

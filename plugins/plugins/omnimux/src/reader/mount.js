@@ -1,5 +1,5 @@
 import { assertCapabilityEnabled, isToolEnabled } from '../gate/guard.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { fetchPage } from './fetch.js'
 
 /**

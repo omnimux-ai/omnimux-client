@@ -234,7 +234,7 @@ check_assert_local() {
     bad "$rel 无 assertLocalWrite( 调用"
   fi
 }
-check_assert_local "omnimux/src/apps/origin.js" 1
+check_assert_local "omnimux/src/http/local-origin.js" 1
 check_assert_local "omnimux-products/src/http-routes.js"
 check_assert_local "omnimux-assets/src/http-routes.js"
 check_assert_local "omnimux-workflow/src/http/helpers.ts" 1

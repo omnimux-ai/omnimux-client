@@ -1,8 +1,12 @@
-import { sendJson, readJsonBody } from '../auth/http-routes.js'
-import { requestRejection } from '../host/request-authorization.js'
+import {
+  assertLocalWrite,
+  readHeader as header,
+  readJsonBody,
+  requestRejection,
+  sendJson,
+} from '../http/server.js'
 import { DEFAULT_SITE, resolveSiteBaseUrl } from '../auth/omnimux-auth.js'
-import { assertLocalWrite } from '../apps/origin.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { connectAccount, disconnectAccount, getSeats, listAccounts, renewAccountSeat } from './accounts.js'
 import {
   ANALYTICS_VALIDATION_ERROR_CODES,
@@ -581,13 +585,4 @@ export function registerOfficialRoutes(webServer, dispatcher, deps = {}) {
     disposeAccounts()
     disposeAnalytics()
   }
-}
-
-/**
- * @param {{ headers?: Record<string, string | string[] | undefined> }} req
- * @param {string} name
- */
-function header(req, name) {
-  const value = req.headers?.[name] ?? req.headers?.[name.toLowerCase()]
-  return Array.isArray(value) ? value[0] : value
 }

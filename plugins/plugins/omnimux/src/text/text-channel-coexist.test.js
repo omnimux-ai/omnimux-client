@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { executeOmnimuxText } from './execute.js'
 import { mountTextComplete } from './mount.js'
 import { parseTextConfig } from './catalog.js'

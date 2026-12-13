@@ -1,5 +1,4 @@
-import { readJsonBody, sendJson } from '../auth/http-routes.js'
-import { requestRejection } from '../host/request-authorization.js'
+import { readJsonBody, requestRejection, sendJson } from '../http/server.js'
 import { readReferenceStorage, saveReferenceStorage } from './config.js'
 
 /** Private same-origin settings face. Values cross into credentials only, never out. */

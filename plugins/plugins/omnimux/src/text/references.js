@@ -1,5 +1,5 @@
 import { normalizeLogicalRequest } from '../catalog/contract/submit-guard/normalize.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 /** @typedef {import('../catalog/contract/submit-guard/normalize.js').LogicalAsset} TextReference */
 

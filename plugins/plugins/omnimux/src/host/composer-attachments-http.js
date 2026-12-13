@@ -1,6 +1,11 @@
-import { assertLocalWrite, readOriginHeaders } from '../apps/origin.js'
-import { readJsonBody, sendJson } from '../auth/http-routes.js'
-import { requestRejection } from './request-authorization.js'
+import {
+  assertLocalWrite,
+  readHeader as header,
+  readJsonBody,
+  readOriginHeaders,
+  requestRejection,
+  sendJson,
+} from '../http/server.js'
 import {
   ComposerAttachmentError,
   instantiateAssets,
@@ -19,12 +24,6 @@ function requestOrigin(req) {
   const host = header(req, 'host')
   if (host) return `${req.socket?.encrypted ? 'https' : 'http'}://${host}`
   return 'http://127.0.0.1'
-}
-
-function header(req, name) {
-  const headers = req?.headers ?? {}
-  const value = headers[name] ?? headers[name.toLowerCase()]
-  return Array.isArray(value) ? value[0] : value
 }
 
 /**

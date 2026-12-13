@@ -12,8 +12,9 @@
  */
 
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { atomicWriteJsonSync } from '../../../lib/host-kit.js'
 
 import {
   CLOUD_SNAPSHOT_SCHEMA_VERSION,
@@ -86,9 +87,7 @@ export function createCloudCatalogStore(home, opts = {}) {
 
   /** @param {string} path @param {unknown} value */
   function writeJson(path, value) {
-    const temporary = `${path}.tmp-${process.pid}`
-    writeFileSync(temporary, `${JSON.stringify(value, undefined, 2)}\n`, { mode: 0o600 })
-    renameSync(temporary, path)
+    atomicWriteJsonSync(path, value, { mode: 0o600, dirMode: 0o700 })
   }
 
   return {

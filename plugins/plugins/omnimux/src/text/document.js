@@ -1,5 +1,5 @@
 import { extname } from 'node:path'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 const DOCUMENT_MIME_BY_EXTENSION = Object.freeze({
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

@@ -8,7 +8,7 @@ import { getContractIndex, loadAdapterProfiles } from '../index.js'
 import { executeOmnimuxVideo } from '../../../media/video.js'
 import { executeOmnimuxImage } from '../../../media/image.js'
 import { executeOmnimuxText } from '../../../text/execute.js'
-import { OmnimuxError } from '../../../media/errors.js'
+import { OmnimuxError } from '../../../errors/omnimux-error.js'
 
 const index = getContractIndex()
 const profiles = loadAdapterProfiles()

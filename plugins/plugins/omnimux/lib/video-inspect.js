@@ -10864,7 +10864,7 @@ var GROUP_SWITCH_PATTERNS = [
   /model[_\s-]*not[_\s-]*found/i
 ];
 
-// src/media/errors.js
+// src/errors/omnimux-error.js
 var OmnimuxError = class extends Error {
   /**
    * @param {string} code

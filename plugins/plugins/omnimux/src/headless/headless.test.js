@@ -7,7 +7,7 @@ import { mountHeadlessSkill } from './mount.js'
 import { HEADLESS_SKILL_EVENT_TYPE } from './queue.js'
 import { extractJsonPayload, validateAgainstSchema } from './schema.js'
 import { INLINE_REQUEST_BYTES, prepareHeadlessTransport } from './transport.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 const BREAKDOWN_SCHEMA = {
   type: 'object',

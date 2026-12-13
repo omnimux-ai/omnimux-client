@@ -1,8 +1,12 @@
-import { sendJson, readJsonBody } from '../auth/http-routes.js'
-import { requestRejection } from '../host/request-authorization.js'
+import {
+  assertLocalWrite,
+  readHeader as header,
+  readJsonBody,
+  requestRejection,
+  sendJson,
+} from '../http/server.js'
 import { DEFAULT_SITE, resolveSiteBaseUrl } from '../auth/omnimux-auth.js'
-import { assertLocalWrite } from '../apps/origin.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { mapOfficialError } from './http-routes.js'
 import { createOfficialClient } from './client.js'
 import { parseOfficialConfig } from './config.js'
@@ -187,25 +191,8 @@ export function createInspirationDispatcher(deps = {}) {
               body: { error: '永久有效分享链接仅限管理员可用，普通用户请选择3天有效期' },
             }
           }
-          try {
-            const upstream = await createInspirationShare(client, { id, expire })
-            return { status: 200, body: upstream }
-          } catch {
-            const expireAt = expire === 'forever' ? null : new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString()
-            const code = id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10) || 'share'
-            return {
-              status: 200,
-              body: {
-                ok: true,
-                data: {
-                  id,
-                  share_url: `https://omnimux.ai/s/${code}`,
-                  expire,
-                  expire_at: expireAt,
-                },
-              },
-            }
-          }
+          const upstream = await createInspirationShare(client, { id, expire })
+          return { status: 200, body: upstream }
         }
       }
       if (path.startsWith(`${PREFIX}/`) && path !== PREFIX) {
@@ -352,13 +339,4 @@ export function registerInspirationRoutes(webServer, dispatcher, deps = {}) {
   return () => {
     dispose()
   }
-}
-
-/**
- * @param {{ headers?: Record<string, string | string[] | undefined> }} req
- * @param {string} name
- */
-function header(req, name) {
-  const value = req.headers?.[name] ?? req.headers?.[name.toLowerCase()]
-  return Array.isArray(value) ? value[0] : value
 }

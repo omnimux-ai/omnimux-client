@@ -1,25 +1,11 @@
 /** HTTP surface for the profile avatar: read the current avatar, change overrides. */
 
-import { readJsonBody } from '../auth/http-routes.js'
-import { requestRejection } from '../host/request-authorization.js'
-
-/**
- * Avatar payloads carry data URIs. The auth sender refuses any `sk-` substring,
- * which a base64 or SVG fragment can contain without being a secret.
- * @param {import('node:http').ServerResponse} res
- * @param {number} status
- * @param {unknown} body
- */
-export function sendAvatarJson(res, status, body) {
-  const text = JSON.stringify(body)
-  if (/"access_token"\s*:/.test(text)) {
-    res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify({ error: 'refused to emit a secret' }))
-    return
-  }
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-  res.end(text)
-}
+import {
+  AVATAR_SECRET_PATTERN,
+  readJsonBody,
+  requestRejection,
+  sendJson,
+} from '../http/server.js'
 import {
   AvatarOptionsError,
   avatarSeed,
@@ -30,6 +16,19 @@ import {
   parseAvatarUpload,
   renderAvatarUri,
 } from './avatar.js'
+
+/**
+ * Avatar payloads carry data URIs. The auth sender refuses any `sk-` substring,
+ * which a base64 or SVG fragment can contain without being a secret.
+ * @param {import('node:http').ServerResponse} res
+ * @param {number} status
+ * @param {unknown} body
+ */
+export function sendAvatarJson(res, status, body) {
+  sendJson(res, status, body, {
+    secretGuard: (text) => AVATAR_SECRET_PATTERN.test(text),
+  })
+}
 
 /**
  * Pure request handler used by tests and the webServer adapter.
