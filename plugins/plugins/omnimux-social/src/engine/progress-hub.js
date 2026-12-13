@@ -69,7 +69,7 @@ export function createProgressHub({
   let disposed = false
 
   function formatSnapshotFrame() {
-    return `event: snapshot\ndata: ${JSON.stringify({ tasks: list(), terminalSeq, hubEpoch })}\n\n`
+    return `event: snapshot\ndata: ${JSON.stringify({ tasks: list(), progressSeq: seqCounter, terminalSeq, hubEpoch })}\n\n`
   }
 
   function sortEntries(list) {
@@ -230,7 +230,7 @@ export function createProgressHub({
       terminalSeq += 1
     }
     const pub = toPublicTask(next)
-    writeChunk(`event: task_update\ndata: ${JSON.stringify({ task: pub, terminalSeq, hubEpoch })}\n\n`, {
+    writeChunk(`event: task_update\ndata: ${JSON.stringify({ task: pub, progressSeq: seqCounter, terminalSeq, hubEpoch })}\n\n`, {
       markSnapshotOnBackpressure: true,
     })
     return pub
@@ -246,11 +246,12 @@ export function createProgressHub({
     }
     const snapshot = list()
     if (clearedCount > 0) {
+      seqCounter += 1
       writeChunk(formatSnapshotFrame(), {
         markSnapshotOnBackpressure: true,
       })
     }
-    return { clearedCount, tasks: snapshot, terminalSeq, hubEpoch }
+    return { clearedCount, tasks: snapshot, progressSeq: seqCounter, terminalSeq, hubEpoch }
   }
 
   function subscribe(res, { clientId = 'default' } = {}) {
@@ -334,6 +335,7 @@ export function createProgressHub({
       subscriberCount: subscribers.size,
       maxTasks: safeMaxTasks,
       maxStreamsPerClient: safeMaxStreamsPerClient,
+      progressSeq: seqCounter,
       terminalSeq,
       hubEpoch,
     }

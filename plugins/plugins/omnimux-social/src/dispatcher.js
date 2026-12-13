@@ -314,10 +314,11 @@ export function createSocialDispatcher(deps) {
     const tasks = progressHub ? progressHub.list({ activeOnly }) : []
     const stats = progressHub
       ? progressHub.getStats()
-      : { totalTasks: 0, activeTasks: 0, subscriberCount: 0, terminalSeq: 0, hubEpoch: null }
+      : { totalTasks: 0, activeTasks: 0, subscriberCount: 0, progressSeq: 0, terminalSeq: 0, hubEpoch: null }
     return {
       ok: true,
       tasks,
+      progressSeq: stats.progressSeq ?? 0,
       terminalSeq: stats.terminalSeq ?? 0,
       hubEpoch: stats.hubEpoch ?? null,
       stats,
@@ -326,7 +327,7 @@ export function createSocialDispatcher(deps) {
 
   function clearProgressTasks() {
     if (!progressHub) {
-      return { ok: true, clearedCount: 0, tasks: [], terminalSeq: 0, hubEpoch: null }
+      return { ok: true, clearedCount: 0, tasks: [], progressSeq: 0, terminalSeq: 0, hubEpoch: null }
     }
     return { ok: true, ...progressHub.clearCompleted() }
   }

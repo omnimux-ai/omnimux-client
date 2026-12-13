@@ -701,4 +701,149 @@ describe('Wave 3 UI E2E: SSE ActivityCenterPopover, polling fallback, RuntimeEnv
       dom.window.close()
     }
   })
+
+  it('discards delayed out-of-order /progress/tasks fallback responses so completed tasks never revert to running', async (t) => {
+    const dom = createTestDom()
+    const instances = []
+    class MockEventSource {
+      constructor(url, opts) {
+        this.url = url
+        this.opts = opts
+        this.listeners = new Map()
+        this.closed = false
+        instances.push(this)
+      }
+      addEventListener(type, fn) {
+        const list = this.listeners.get(type) || []
+        list.push(fn)
+        this.listeners.set(type, list)
+      }
+      removeEventListener(type, fn) {
+        const list = this.listeners.get(type) || []
+        this.listeners.set(type, list.filter((item) => item !== fn))
+      }
+      emit(type, data) {
+        const event = data !== undefined ? { data: JSON.stringify(data) } : {}
+        for (const fn of this.listeners.get(type) || []) fn(event)
+      }
+      close() {
+        this.closed = true
+      }
+    }
+    dom.window.EventSource = MockEventSource
+
+    try {
+      let resolvePollStarted
+      const pollStarted = new Promise((resolve) => {
+        resolvePollStarted = resolve
+      })
+      let releaseStalePoll
+      const stalePollGate = new Promise((resolve) => {
+        releaseStalePoll = resolve
+      })
+      let progressPollCalls = 0
+
+      dom.window.fetch = async (url) => {
+        const target = String(url)
+        if (target.includes('/progress/tasks')) {
+          progressPollCalls += 1
+          if (progressPollCalls === 1) {
+            resolvePollStarted()
+            const staleBody = await stalePollGate
+            return { ok: true, status: 200, text: async () => JSON.stringify(staleBody) }
+          }
+          return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, tasks: [], terminalSeq: 3, hubEpoch: 'ep_race' }) }
+        }
+        let payload = { ok: true }
+        if (target.includes('/risk/overview')) {
+          payload = { ok: true, activePreset: 'balanced', presets: [], accounts: [], activeBreakers: [], activeLocks: [], auditLog: [], summary: {} }
+        } else if (target.includes('/overview')) {
+          payload = { driver: 'pibrowse', sidecar: { running: false }, platform: { prebuiltSupported: true }, agent: { installed: true }, core: { installed: true } }
+        } else if (target.includes('/accounts')) {
+          payload = { ok: true, accounts: [], groups: [] }
+        } else if (target.includes('/publish/records')) {
+          payload = { ok: true, records: [] }
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify(payload) }
+      }
+
+      const scriptEl = dom.window.document.createElement('script')
+      scriptEl.textContent = STAGE_BUNDLE
+      dom.window.document.body.appendChild(scriptEl)
+      const { React, ReactDOMClient, SocialStage, zh: dictZh } = dom.window.__OMX_SOCIAL_W3_TEST
+      const mount = dom.window.document.getElementById('mount')
+      const root = ReactDOMClient.createRoot(mount)
+
+      await React.act(async () => {
+        root.render(React.createElement(SocialStage, { t: (k) => dictZh[k] || k, visible: true }))
+      })
+
+      // Switch to polling mode so /progress/tasks starts in-flight and holds at terminalSeq=2
+      await React.act(async () => {
+        instances[0].emit('error')
+      })
+      await pollStarted
+
+      // Meanwhile SSE recovers and delivers terminalSeq=3 marking pub_race completed
+      await React.act(async () => {
+        instances[0].emit('open')
+        instances[0].emit('snapshot', {
+          hubEpoch: 'ep_race',
+          terminalSeq: 3,
+          tasks: [
+            {
+              id: 'pub_race',
+              kind: 'publish',
+              label: '@demo - Race Task',
+              status: 'completed',
+              percent: 100,
+              updatedAt: '2026-12-13T14:55:00.000Z',
+            },
+          ],
+        })
+      })
+
+      await React.act(async () => {
+        mount.querySelector('[data-activity-trigger="true"]').click()
+      })
+      const raceRowBefore = await t.waitFor(() => {
+        const el = mount.querySelector('[data-activity-task-id="pub_race"]')
+        assert.ok(el)
+        assert.ok(el.textContent.includes(dictZh.activityStatusDone))
+        return el
+      })
+      assert.ok(raceRowBefore)
+
+      // Now release the delayed in-flight HTTP response at stale terminalSeq=2 with status='running'
+      await React.act(async () => {
+        releaseStalePoll({
+          ok: true,
+          hubEpoch: 'ep_race',
+          terminalSeq: 2,
+          tasks: [
+            {
+              id: 'pub_race',
+              kind: 'publish',
+              label: '@demo - Race Task',
+              status: 'running',
+              percent: 40,
+              updatedAt: '2026-12-13T14:54:00.000Z',
+            },
+          ],
+        })
+        await Promise.resolve()
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      })
+
+      const raceRowAfter = mount.querySelector('[data-activity-task-id="pub_race"]')
+      assert.ok(raceRowAfter)
+      assert.ok(raceRowAfter.textContent.includes(dictZh.activityStatusDone))
+      assert.equal(raceRowAfter.textContent.includes(dictZh.activityStatusRunning), false)
+      assert.equal(raceRowAfter.textContent.includes('40%'), false)
+
+      React.act(() => { root.unmount() })
+    } finally {
+      dom.window.close()
+    }
+  })
 })
