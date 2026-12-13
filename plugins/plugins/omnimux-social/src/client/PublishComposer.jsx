@@ -363,7 +363,11 @@ export function PublishComposer({
   const invalidConstraintAccount = useMemo(
     () => selectedAccounts.find((acc) => {
       const entry = accountValidations.get(acc.id)
-      return entry && (entry.validation.issues.includes('mode_incompatible') || entry.validation.issues.includes('title_over_limit'))
+      return entry && (
+        entry.validation.issues.includes('mode_incompatible') ||
+        entry.validation.issues.includes('platform_draft_unsupported') ||
+        entry.validation.issues.includes('title_over_limit')
+      )
     }) || null,
     [selectedAccounts, accountValidations],
   )
@@ -652,6 +656,9 @@ export function PublishComposer({
               if (entry?.validation.issues.includes('mode_incompatible')) {
                 dotTone = 'error'
                 dotLabel = t('pubIssueModeIncompatible')
+              } else if (entry?.validation.issues.includes('platform_draft_unsupported')) {
+                dotTone = 'error'
+                dotLabel = t('pubIssueDraftUnsupported')
               } else if (entry?.validation.issues.includes('title_over_limit')) {
                 dotTone = 'error'
                 dotLabel = t('pubIssueTitleTooLong')
@@ -1389,15 +1396,44 @@ export function PublishComposer({
                   </Button>
                 ))}
               </div>
-              {unsupportedDraftPlatforms.length > 0 && (
+              {!activeAccount && unsupportedDraftPlatforms.length > 0 && (
                 <span className="omnimux-social-pub-field-hint" data-draft-unsupported-hint="true">
-                  {activeAccount
-                    ? t('pubDraftUnsupportedAccountHint').replace('{platform}', resolvePlatformInfo(activeAccount.platform).label)
-                    : t('pubDraftUnsupportedBatchHint').replace(
-                        '{platforms}',
-                        unsupportedDraftPlatforms.map((p) => resolvePlatformInfo(p).label).join('、'),
-                      )}
+                  {t('pubDraftUnsupportedBatchHint').replace(
+                    '{platforms}',
+                    unsupportedDraftPlatforms.map((p) => resolvePlatformInfo(p).label).join('、'),
+                  )}
                 </span>
+              )}
+              {activeAccount && unsupportedDraftPlatforms.length > 0 && (
+                <div
+                  className="omnimux-social-notice"
+                  data-tone="error"
+                  role="status"
+                  data-draft-incompatible-notice="true"
+                >
+                  <span>
+                    {t('pubDraftUnsupportedAccountHint').replace('{platform}', resolvePlatformInfo(activeAccount.platform).label)}
+                  </span>
+                  <div className="omnimux-social-row">
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      data-switch-account-action="publish"
+                      onClick={() => onUpdateActiveDraft({ publishAction: 'publish' }, targetScope)}
+                    >
+                      {t('pubSwitchAccountPublishAction')}
+                    </Button>
+                    {typeof onRemoveAccount === 'function' && (
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        onClick={() => onRemoveAccount(activeAccount.id)}
+                      >
+                        {t('pubRemoveIncompatibleAccount')}
+                      </Button>
+                    )}
+                  </div>
+                </div>
               )}
             </div>
 

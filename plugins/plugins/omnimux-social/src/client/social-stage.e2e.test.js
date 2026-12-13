@@ -1234,11 +1234,9 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       await act(async () => { document.querySelector('[data-drawer-confirm-accounts="true"]').click() })
       await flushUi()
 
-      // Switch Composer to save-to-platform-draft mode -> warns ONLY Facebook unsupported, stage video from library, submit!
+      // Switch Composer to save-to-platform-draft mode -> strictly blocks submit while Facebook is incompatible, then allows submit after per-account switch to direct publish
       await act(async () => { host.querySelector('[data-publish-action-option="platform_draft"]').click() })
       await flushUi()
-      const draftHint = host.querySelector('[data-draft-unsupported-hint="true"]')
-      assert.ok(draftHint?.textContent.includes('Facebook'))
 
       await act(async () => { host.querySelector('[data-add-media-trigger="true"]').click() })
       const localLibMenu = [...host.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === '本地资产库')
@@ -1253,8 +1251,21 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
 
       await act(async () => { setInput(host.querySelector('#omx-pub-title'), 'Wave1 Draft E2E') })
       const saveDraftBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubSubmitCreate)
-      assert.equal(saveDraftBtn.disabled, false)
-      await act(async () => { saveDraftBtn.click() })
+      assert.equal(saveDraftBtn.disabled, true)
+
+      const fbRailItem = host.querySelector('[data-rail-account-id="acc_fb_ok"]')
+      assert.ok(fbRailItem?.textContent.includes(zh.pubIssueDraftUnsupported))
+      await act(async () => { fbRailItem.querySelector('.omnimux-social-pub-rail-select').click() })
+      await flushUi()
+
+      const incompatibleNotice = host.querySelector('[data-draft-incompatible-notice="true"]')
+      assert.ok(incompatibleNotice?.textContent.includes('Facebook'))
+      await act(async () => { host.querySelector('[data-switch-account-action="publish"]').click() })
+      await flushUi()
+
+      const unlockedSubmitBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubSubmitCreate)
+      assert.equal(unlockedSubmitBtn.disabled, false)
+      await act(async () => { unlockedSubmitBtn.click() })
       await flushUi()
 
       const dyCall = calls.create.find((c) => c.platform === 'douyin')

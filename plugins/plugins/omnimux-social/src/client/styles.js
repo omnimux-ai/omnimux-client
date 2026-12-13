@@ -2967,24 +2967,21 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   font-size: 12px;
   color: var(--dsw-alias-label-secondary);
 }
+.omnimux-social-account-check-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  cursor: inherit;
+}
 .omnimux-social-account-check[data-disabled="true"] {
   opacity: 0.72;
   cursor: not-allowed;
 }
 .omnimux-social-account-quick-btn {
   margin-left: auto;
-  padding: 2px 8px;
-  border-radius: var(--dsw-radius-sm);
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-primary);
-  font-size: 12px;
-  line-height: 1.4;
-  cursor: pointer;
   flex-shrink: 0;
-}
-.omnimux-social-account-quick-btn:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
 }
 @media (max-width: 720px) {
   .omnimux-social-cover-actions {

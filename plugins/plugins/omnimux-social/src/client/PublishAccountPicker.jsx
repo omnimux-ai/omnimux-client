@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { IconCheckOutline16 } from 'dsh-ui-kit'
+import { Button, IconCheckOutline16 } from 'dsh-ui-kit'
 import { PlatformGlyph, resolvePlatformBadgeGlyphSize, resolvePlatformBadgeStyle, resolvePlatformInfo } from './platforms.js'
 
 function isValidAvatarSrc(raw) {
@@ -159,54 +159,57 @@ export function PublishAccountPicker({ accounts = [], selectedAccountIds = [], o
         const displayLabel = resolveAccountDisplayName(acc, t)
         const statusMeta = resolveAccountHealth(acc, t)
         return (
-          <label
+          <div
             key={acc.id}
             className="omnimux-social-account-check"
             data-selected={checked ? 'true' : 'false'}
             data-disabled={statusMeta.disabled ? 'true' : undefined}
             data-account-id={acc.id}
           >
-            <input
-              type="checkbox"
-              className="omnimux-social-account-input"
-              checked={checked}
-              disabled={statusMeta.disabled}
-              aria-label={displayLabel}
-              onChange={() => {
-                if (!statusMeta.disabled) onToggleAccount?.(acc.id)
-              }}
-            />
-            <span className="omnimux-social-account-check-box" aria-hidden="true">
-              {checked ? <IconCheckOutline16 size={11} /> : null}
-            </span>
-            <PublishAccountAvatar account={acc} label={displayLabel} />
-            <span className="omnimux-social-account-info">
-              <span className="omnimux-social-account-name" title={displayLabel}>
-                {displayLabel}
+            <label className="omnimux-social-account-check-main">
+              <input
+                type="checkbox"
+                className="omnimux-social-account-input"
+                checked={checked}
+                disabled={statusMeta.disabled}
+                aria-label={displayLabel}
+                onChange={() => {
+                  if (!statusMeta.disabled) onToggleAccount?.(acc.id)
+                }}
+              />
+              <span className="omnimux-social-account-check-box" aria-hidden="true">
+                {checked ? <IconCheckOutline16 size={11} /> : null}
               </span>
-              <span
-                className="omnimux-social-status-dot omnimux-social-account-status"
-                data-tone={statusMeta.tone}
-              >
-                <span className="omnimux-social-dot" aria-hidden="true" />
-                <span>{statusMeta.label}</span>
+              <PublishAccountAvatar account={acc} label={displayLabel} />
+              <span className="omnimux-social-account-info">
+                <span className="omnimux-social-account-name" title={displayLabel}>
+                  {displayLabel}
+                </span>
+                <span
+                  className="omnimux-social-status-dot omnimux-social-account-status"
+                  data-tone={statusMeta.tone}
+                >
+                  <span className="omnimux-social-dot" aria-hidden="true" />
+                  <span>{statusMeta.label}</span>
+                </span>
               </span>
-            </span>
+            </label>
             {statusMeta.quickAction && typeof onQuickAction === 'function' && (
-              <button
-                type="button"
+              <Button
+                variant="outline"
+                size="xs"
+                staticScale
                 className="omnimux-social-account-quick-btn"
                 data-account-quick-action={statusMeta.quickAction}
                 onClick={(e) => {
-                  e.preventDefault()
                   e.stopPropagation()
                   onQuickAction(acc, statusMeta.quickAction)
                 }}
               >
                 {t(statusMeta.quickAction === 'resume' ? 'pubAccountActionResume' : 'pubAccountActionLogin')}
-              </button>
+              </Button>
             )}
-          </label>
+          </div>
         )
       })}
     </div>

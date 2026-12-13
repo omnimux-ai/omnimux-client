@@ -70,6 +70,7 @@ export function createPublishOrchestrator(deps) {
   const activeJobs = new Set()
   const activeTaskControllers = new Map()
   const cancelledTaskIds = new Set()
+  const cancelledDuringSubmitTaskIds = new Set()
   const externalWindowTaskIds = new Set()
   let disposed = false
 
@@ -335,7 +336,7 @@ export function createPublishOrchestrator(deps) {
     })
   }
 
-  async function executeTaskPreflight({ recordId, record, task, adapter, ctxData, caller, surfaceOnAuth = true, passStatus = 'preflight' }) {
+  async function executeTaskPreflight({ recordId, record, task, adapter, ctxData, caller, surfaceOnAuth = true, passStatus = 'preflight', probeExternalWindow = false }) {
     const account = ctxData.accountsById.get(task.accountId)
     if (!account) {
       const res = await recordsStore.updateTask(recordId, task.id, {
@@ -404,6 +405,10 @@ export function createPublishOrchestrator(deps) {
       return { passed: false, record: res.record, account, profile, exitKey }
     }
 
+    if (probeExternalWindow) {
+      await probeExternalWindowReuse({ taskId: task.id, profile, headless: record.headless })
+    }
+
     let sessionRes
     try {
       sessionRes = await adapter.inspectSession({ driver, account, profile, record })
@@ -457,6 +462,39 @@ export function createPublishOrchestrator(deps) {
       message: outcome.message || null,
     })
     return { record: updated.record, nextStatus }
+  }
+
+  async function resolveCancelledSubmitOutcome({ recordId, taskId, outcome, adapter }) {
+    if (cancelledDuringSubmitTaskIds.has(taskId)) {
+      return {
+        ok: false,
+        status: 'uncertain',
+        reasonCode: 'cancelled_during_submit',
+        studioUrl: outcome?.studioUrl || adapter.studioUrl,
+        ambiguousAfterSubmit: true,
+        message: 'Publish task cancelled during submit; inspect Creator Studio before retrying.',
+      }
+    }
+    const persisted = await recordsStore.getById(recordId).catch(() => null)
+    const persistedTask = persisted?.tasks?.find((t) => t.id === taskId)
+    if (persistedTask?.status === 'uncertain' || persistedTask?.ambiguousAfterSubmit) {
+      return {
+        ok: false,
+        status: 'uncertain',
+        reasonCode: persistedTask.reasonCode || 'cancelled_during_submit',
+        studioUrl: outcome?.studioUrl || adapter.studioUrl,
+        ambiguousAfterSubmit: true,
+        message: persistedTask.message || 'Publish task cancelled during submit; inspect Creator Studio before retrying.',
+      }
+    }
+    return {
+      ok: false,
+      status: 'cancelled',
+      reasonCode: 'cancelled_by_user',
+      studioUrl: outcome?.studioUrl || adapter.studioUrl,
+      ambiguousAfterSubmit: false,
+      message: 'Publish task cancelled by user.',
+    }
   }
 
   async function runPreflight({ recordId, taskId, caller = 'agent' } = {}) {
@@ -622,6 +660,24 @@ export function createPublishOrchestrator(deps) {
       }
       assertAccountAgentUsable(effectiveAccount, caller)
     }
+    if (effectiveAccount.status === 'paused') {
+      const res = await recordsStore.updateTask(recordId, task.id, {
+        status: 'failed',
+        reasonCode: 'account_paused',
+        progress: null,
+        message: `Account "${effectiveAccount.handle}" is paused and cannot run publish tasks.`,
+      })
+      return res.record
+    }
+    if (isAccountLoginConfirmedInvalid(effectiveAccount)) {
+      const res = await recordsStore.updateTask(recordId, task.id, {
+        status: 'needs_human_auth',
+        reasonCode: 'account_login_invalid',
+        progress: null,
+        message: `Account "${effectiveAccount.handle}" login state is "${effectiveAccount.loginState}"; re-authenticate before publishing.`,
+      })
+      return res.record
+    }
     const isPlatformDraft = effectiveRecord.publishAction === 'platform_draft'
     const controller = new AbortController()
     activeTaskControllers.set(task.id, controller)
@@ -631,13 +687,39 @@ export function createPublishOrchestrator(deps) {
     try {
       const slot = await riskController.acquireWriteSlot({ account: effectiveAccount, taskId: task.id, exitKey })
       try {
+        if (cancelledTaskIds.has(task.id) || controller.signal.aborted) {
+          const canceledRes = await recordsStore.updateTask(recordId, task.id, {
+            status: 'cancelled',
+            reasonCode: 'cancelled_by_user',
+            progress: null,
+            message: 'Publish task cancelled by user.',
+          })
+          finalStatus = 'cancelled'
+          return canceledRes.record
+        }
+        let abortedBeforeSubmit = false
+        const enterSubmittingRes = await recordsStore.updateTask(recordId, task.id, (prev) => {
+          if (prev.status === 'cancelled' || cancelledTaskIds.has(task.id) || controller.signal.aborted) {
+            abortedBeforeSubmit = true
+            return {
+              status: 'cancelled',
+              reasonCode: prev.reasonCode || 'cancelled_by_user',
+              progress: null,
+              message: prev.message || 'Publish task cancelled by user.',
+            }
+          }
+          return {
+            status: 'submitting',
+            historyDetail: isPlatformDraft ? 'single_click_save_draft' : 'single_click_submit',
+            progress: { phase: 'uploading', percent: null, detail: '', updatedAt: new Date().toISOString() },
+          }
+        })
+        if (abortedBeforeSubmit) {
+          finalStatus = 'cancelled'
+          return enterSubmittingRes.record
+        }
         submitAttempted = true
         finalStatus = 'uncertain'
-        await recordsStore.updateTask(recordId, task.id, {
-          status: 'submitting',
-          historyDetail: isPlatformDraft ? 'single_click_save_draft' : 'single_click_submit',
-          progress: { phase: 'uploading', percent: null, detail: '', updatedAt: new Date().toISOString() },
-        })
         try {
           outcome = await withOptionalProfileLock(profile?.id, async () => {
             await probeExternalWindowReuse({ taskId: task.id, profile, headless: effectiveRecord.headless })
@@ -681,15 +763,14 @@ export function createPublishOrchestrator(deps) {
         slot.release()
       }
 
-      if ((cancelledTaskIds.has(task.id) || controller.signal.aborted) && outcome?.status !== 'uncertain' && !outcome?.ambiguousAfterSubmit) {
-        outcome = {
-          ok: false,
-          status: 'cancelled',
-          reasonCode: 'cancelled_by_user',
-          studioUrl: outcome?.studioUrl || adapter.studioUrl,
-          ambiguousAfterSubmit: false,
-          message: 'Publish task cancelled by user.',
-        }
+      const isTerminalSuccessOrUncertain = (
+        outcome?.status === 'published' ||
+        outcome?.status === 'saved_to_platform_draft' ||
+        outcome?.status === 'uncertain' ||
+        outcome?.ambiguousAfterSubmit === true
+      )
+      if ((cancelledTaskIds.has(task.id) || controller.signal.aborted) && !isTerminalSuccessOrUncertain) {
+        outcome = await resolveCancelledSubmitOutcome({ recordId, taskId: task.id, outcome, adapter })
       }
 
       const finalized = await finalizeTaskSubmitOutcome({
@@ -709,6 +790,7 @@ export function createPublishOrchestrator(deps) {
       activeTaskControllers.delete(task.id)
       const reusedExternalWindow = externalWindowTaskIds.delete(task.id)
       cancelledTaskIds.delete(task.id)
+      cancelledDuringSubmitTaskIds.delete(task.id)
       if (submitAttempted) {
         if (
           shouldAutoClose &&
@@ -902,6 +984,7 @@ export function createPublishOrchestrator(deps) {
           caller,
           surfaceOnAuth: false,
           passStatus: 'queued',
+          probeExternalWindow: true,
         })
         let latestRecord = pre.record
         profile = pre.profile
@@ -918,8 +1001,6 @@ export function createPublishOrchestrator(deps) {
           lastStatus = 'cancelled'
           return canceledRes.record
         }
-
-        await probeExternalWindowReuse({ taskId: task.id, profile, headless: effectiveRecord.headless })
 
         if (typeof driver?.openCdpPage === 'function' && profile?.id) {
           cdpSession = await driver.openCdpPage({
@@ -986,49 +1067,75 @@ export function createPublishOrchestrator(deps) {
         const exitKey = pre.exitKey !== 'direct:local' ? pre.exitKey : (task.exitKey || pre.exitKey)
         const slot = await riskController.acquireWriteSlot({ account: pre.account, taskId: task.id, exitKey })
         let submitOutcome
+        let abortedBeforeSubmit = false
         try {
-          await recordsStore.updateTask(baseRecord.id, task.id, {
-            status: 'submitting',
-            historyDetail: isPlatformDraft ? 'publish_now_save_draft' : 'publish_now_submit',
-            progress: { phase: 'uploading', percent: null, detail: '', updatedAt: new Date().toISOString() },
-          })
-          try {
-            const actionArgs = {
-              driver,
-              account: pre.account,
-              profile,
-              record: effectiveRecord,
-              task,
-              cdpSession,
-              signal: controller.signal,
-              uploadTimeoutMs,
-              onProgress,
+          if (cancelledTaskIds.has(task.id) || controller.signal.aborted) {
+            abortedBeforeSubmit = true
+          } else {
+            await recordsStore.updateTask(baseRecord.id, task.id, (prev) => {
+              if (prev.status === 'cancelled' || cancelledTaskIds.has(task.id) || controller.signal.aborted) {
+                abortedBeforeSubmit = true
+                return {
+                  status: 'cancelled',
+                  reasonCode: prev.reasonCode || 'cancelled_by_user',
+                  progress: null,
+                  message: prev.message || 'Publish task cancelled by user.',
+                }
+              }
+              return {
+                status: 'submitting',
+                historyDetail: isPlatformDraft ? 'publish_now_save_draft' : 'publish_now_submit',
+                progress: { phase: 'uploading', percent: null, detail: '', updatedAt: new Date().toISOString() },
+              }
+            })
+          }
+          if (abortedBeforeSubmit) {
+            submitOutcome = {
+              ok: false,
+              status: 'cancelled',
+              reasonCode: 'cancelled_by_user',
+              studioUrl: adapter.studioUrl,
+              ambiguousAfterSubmit: false,
+              message: 'Publish task cancelled by user.',
             }
-            submitOutcome = isPlatformDraft
-              ? await adapter.savePlatformDraft(actionArgs)
-              : await adapter.submitDraft(actionArgs)
-          } catch (err) {
-            const clicked = Boolean(
-              err && typeof err === 'object' && ('clickDispatched' in err ? err.clickDispatched : 'ambiguousAfterSubmit' in err ? err.ambiguousAfterSubmit : false),
-            )
-            const msg = err instanceof Error ? err.message : String(err)
-            submitOutcome = clicked
-              ? { ok: false, status: 'uncertain', reasonCode: 'post_submit_error', studioUrl: adapter.studioUrl, ambiguousAfterSubmit: true, message: `Publish state became uncertain after click: ${msg}` }
-              : { ok: false, status: 'failed', reasonCode: 'submit-failed', studioUrl: adapter.studioUrl, ambiguousAfterSubmit: false, message: msg }
+          } else {
+            try {
+              const actionArgs = {
+                driver,
+                account: pre.account,
+                profile,
+                record: effectiveRecord,
+                task,
+                cdpSession,
+                signal: controller.signal,
+                uploadTimeoutMs,
+                onProgress,
+              }
+              submitOutcome = isPlatformDraft
+                ? await adapter.savePlatformDraft(actionArgs)
+                : await adapter.submitDraft(actionArgs)
+            } catch (err) {
+              const clicked = Boolean(
+                err && typeof err === 'object' && ('clickDispatched' in err ? err.clickDispatched : 'ambiguousAfterSubmit' in err ? err.ambiguousAfterSubmit : false),
+              )
+              const msg = err instanceof Error ? err.message : String(err)
+              submitOutcome = clicked
+                ? { ok: false, status: 'uncertain', reasonCode: 'post_submit_error', studioUrl: adapter.studioUrl, ambiguousAfterSubmit: true, message: `Publish state became uncertain after click: ${msg}` }
+                : { ok: false, status: 'failed', reasonCode: 'submit-failed', studioUrl: adapter.studioUrl, ambiguousAfterSubmit: false, message: msg }
+            }
           }
         } finally {
           slot.release()
         }
 
-        if ((cancelledTaskIds.has(task.id) || controller.signal.aborted) && submitOutcome?.status !== 'uncertain' && !submitOutcome?.ambiguousAfterSubmit) {
-          submitOutcome = {
-            ok: false,
-            status: 'cancelled',
-            reasonCode: 'cancelled_by_user',
-            studioUrl: submitOutcome?.studioUrl || adapter.studioUrl,
-            ambiguousAfterSubmit: false,
-            message: 'Publish task cancelled by user.',
-          }
+        const isTerminalSuccessOrUncertain = (
+          submitOutcome?.status === 'published' ||
+          submitOutcome?.status === 'saved_to_platform_draft' ||
+          submitOutcome?.status === 'uncertain' ||
+          submitOutcome?.ambiguousAfterSubmit === true
+        )
+        if ((cancelledTaskIds.has(task.id) || controller.signal.aborted) && !isTerminalSuccessOrUncertain) {
+          submitOutcome = await resolveCancelledSubmitOutcome({ recordId: baseRecord.id, taskId: task.id, outcome: submitOutcome, adapter })
         }
 
         reasonCode = submitOutcome.reasonCode || null
@@ -1047,6 +1154,7 @@ export function createPublishOrchestrator(deps) {
         activeTaskControllers.delete(task.id)
         const reusedExternalWindow = externalWindowTaskIds.delete(task.id)
         cancelledTaskIds.delete(task.id)
+        cancelledDuringSubmitTaskIds.delete(task.id)
         if (lastStatus === 'needs_human_auth') {
           await surfaceBrowserForHumanAuth(profile, cdpSession)
         }
@@ -1312,35 +1420,52 @@ export function createPublishOrchestrator(deps) {
       : null
     let latestRecord = record
     for (const task of targets) {
-      if (task.status === 'uncertain' || task.ambiguousAfterSubmit) {
-        if (explicitSingle) {
-          throw new SocialError('uncertain-locked', `Task "${task.id}" is uncertain and locked against cancellation`)
-        }
-        continue
-      }
-      if (task.status === 'published' || task.status === 'saved_to_platform_draft') {
-        if (explicitSingle) {
-          throw new SocialError('conflict', `Task "${task.id}" is already completed (${task.status}) and cannot be cancelled`)
-        }
-        continue
-      }
       if (caller === 'agent' && accountsById) {
         const acc = accountsById.get(task.accountId)
         if (acc) assertAccountAgentUsable(acc, caller)
       }
-      if (task.status === 'cancelled') continue
-      cancelledTaskIds.add(task.id)
-      const controller = activeTaskControllers.get(task.id)
-      if (controller && !controller.signal.aborted) {
-        controller.abort()
-      }
-      const res = await recordsStore.updateTask(recordId, task.id, {
-        status: 'cancelled',
-        reasonCode: 'cancelled_by_user',
-        progress: null,
-        message: 'Publish task cancelled by user.',
-        historyDetail: 'cancelled_by_user',
+      let didCancel = false
+      const res = await recordsStore.updateTask(recordId, task.id, (prev) => {
+        if (prev.status === 'uncertain' || prev.ambiguousAfterSubmit) {
+          if (explicitSingle) {
+            throw new SocialError('uncertain-locked', `Task "${prev.id}" is uncertain and locked against cancellation`)
+          }
+          return {}
+        }
+        if (prev.status === 'published' || prev.status === 'saved_to_platform_draft') {
+          if (explicitSingle) {
+            throw new SocialError('conflict', `Task "${prev.id}" is already completed (${prev.status}) and cannot be cancelled`)
+          }
+          return {}
+        }
+        if (prev.status === 'cancelled') return {}
+        didCancel = true
+        cancelledTaskIds.add(task.id)
+        if (prev.status === 'submitting') {
+          cancelledDuringSubmitTaskIds.add(task.id)
+          return {
+            status: 'uncertain',
+            ambiguousAfterSubmit: true,
+            reasonCode: 'cancelled_during_submit',
+            progress: null,
+            message: 'Publish task cancelled during submit; inspect Creator Studio before retrying.',
+            historyDetail: 'cancelled_during_submit',
+          }
+        }
+        return {
+          status: 'cancelled',
+          reasonCode: 'cancelled_by_user',
+          progress: null,
+          message: 'Publish task cancelled by user.',
+          historyDetail: 'cancelled_by_user',
+        }
       })
+      if (didCancel) {
+        const controller = activeTaskControllers.get(task.id)
+        if (controller && !controller.signal.aborted) {
+          controller.abort()
+        }
+      }
       latestRecord = res.record
     }
     return latestRecord

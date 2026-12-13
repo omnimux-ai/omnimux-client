@@ -577,24 +577,6 @@ export function createSocialDispatcher(deps) {
         const [enriched] = await enrichAccounts([updated])
         return { ok: true, account: enriched }
       }
-      case 'cancel_task': {
-        const record = await publishOrchestrator.cancelTask({
-          recordId: params.recordId,
-          taskId: params.taskId,
-          accountId: params.accountId,
-          caller,
-        })
-        return { ok: true, record }
-      }
-      case 'clear_stats': {
-        const stats = await publishOrchestrator.getClearStats()
-        return { ok: true, stats }
-      }
-      case 'clear_records': {
-        const guard = requireConfirm(params.confirm, 'publish_clear_records')
-        if (guard) return guard
-        return publishOrchestrator.clearRecords({ scope: params.scope })
-      }
       case 'delete': {
         const guard = requireConfirm(params.confirm, 'delete_account')
         if (guard) return guard

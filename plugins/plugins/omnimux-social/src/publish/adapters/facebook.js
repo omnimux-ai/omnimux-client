@@ -114,19 +114,12 @@ export function createFacebookAdapter() {
 
       const waitRes = await waitForUploadAndSubmitReady(cdp, {
         selectors: ['[role="dialog"] [aria-label="Post"]', '[role="dialog"] [aria-label="發佈"]', '[role="dialog"] button'],
-        patternSource: '^(post|发布)$',
+        patternSource: '^(post|发布)$|^(發佈)$',
         maxTotalMs: uploadTimeoutMs,
         signal,
         onProgress,
       })
-      const btn = waitRes.ok
-        ? waitRes.button
-        : await findVisibleElementInFrames(cdp, {
-            selectors: ['[role="dialog"] [aria-label="發佈"]', '[role="dialog"] button'],
-            patternSource: '^(發佈)$',
-            requireEnabled: true,
-          })
-      if (!btn) {
+      if (!waitRes.ok) {
         return {
           ok: false,
           status: waitRes.status || 'failed',
@@ -134,6 +127,7 @@ export function createFacebookAdapter() {
           message: waitRes.message || 'Facebook Post button unavailable.',
         }
       }
+      const btn = waitRes.button
       tracker.clickDispatched = true
       await cdp.clickPoint(btn.x, btn.y)
 
@@ -147,7 +141,7 @@ export function createFacebookAdapter() {
         }
         const dialogBtn = await findVisibleElementInFrames(cdp, {
           selectors: ['[role="dialog"] [aria-label="Post"]', '[role="dialog"] [aria-label="發佈"]', '[role="dialog"] button'],
-          patternSource: '^(post|发布)$',
+          patternSource: '^(post|发布)$|^(發佈)$',
         })
         if (!dialogBtn) {
           return { published: true, publishedUrl: PLATFORM_MANAGE_URLS.facebook }

@@ -93,19 +93,28 @@ describe('Wave 1 Orchestrator recovery, cancel, scoped clear, preflight block & 
     assert.equal(untouchedDone.status, 'published')
   })
 
-  it('aborts active publish task via cancel_task, rejects cancelling uncertain/published, and protects active/uncertain during scoped clear', async () => {
+  it('aborts inject -> cancelled, marks submitting cancel -> uncertain, preserves confirmed published on race, and protects active/uncertain during scoped clear', async () => {
     let abortObserved = false
-    let notifyWaitStarted
-    const waitStarted = new Promise((r) => { notifyWaitStarted = r })
-    let releaseWait
+    let notifyInjectStarted
+    const injectStarted = new Promise((r) => { notifyInjectStarted = r })
+    let releaseInject
+
+    let notifySubmitStarted
+    const submitStarted = new Promise((r) => { notifySubmitStarted = r })
+    let releaseSubmit
 
     const fx = await setupOrchestratorFixture()
+    const dispatcher = createSocialDispatcher({
+      accountsStore: fx.accountsStore,
+      publishOrchestrator: fx.orchestrator,
+    })
+    const http = createHttpHandler(dispatcher)
+
     const adapter = fx.orchestrator.adapters.get('douyin')
-    adapter.injectDraft = async () => ({ ok: true, status: 'awaiting_confirm', studioUrl: adapter.studioUrl })
-    adapter.submitDraft = async ({ signal }) => {
-      notifyWaitStarted()
+    adapter.injectDraft = async ({ signal }) => {
+      notifyInjectStarted()
       await new Promise((resolve) => {
-        releaseWait = resolve
+        releaseInject = resolve
         if (signal?.aborted) {
           abortObserved = true
           resolve()
@@ -120,48 +129,116 @@ describe('Wave 1 Orchestrator recovery, cancel, scoped clear, preflight block & 
     }
 
     const acc = await fx.accountsStore.create({ platform: 'douyin', handle: '@dy_cancel', profileId: 'prof_1', loginState: 'logged_in' })
-    const rec = await fx.orchestrator.createDraft({
+    const recInject = await fx.orchestrator.createDraft({
       platform: 'douyin',
-      caption: 'Cancelable post',
+      caption: 'Cancel during inject',
       accountIds: [acc.id],
     }, { caller: 'ui' })
 
-    const runningPromise = fx.orchestrator.publishNow({
-      recordId: rec.id,
+    const injectRun = fx.orchestrator.publishNow({
+      recordId: recInject.id,
       confirm: true,
       async: false,
       caller: 'ui',
     })
-    await waitStarted
+    await injectStarted
 
-    const dispatcher = createSocialDispatcher({
-      accountsStore: fx.accountsStore,
-      publishOrchestrator: fx.orchestrator,
-    })
-    const http = createHttpHandler(dispatcher)
-
-    const cancelRes = await http.dispatch({
+    const cancelInjectRes = await http.dispatch({
       method: 'POST',
-      url: `${ROUTE_PREFIX}/publish/records/${rec.id}/cancel`,
-      body: { taskId: rec.tasks[0].id },
+      url: `${ROUTE_PREFIX}/publish/records/${recInject.id}/cancel`,
+      body: { taskId: recInject.tasks[0].id },
     })
-    assert.equal(cancelRes.status, 200)
+    assert.equal(cancelInjectRes.status, 200)
+    assert.equal(cancelInjectRes.body.record.tasks[0].status, 'cancelled')
     assert.equal(abortObserved, true)
-    releaseWait?.()
-    await runningPromise
+    releaseInject?.()
+    await injectRun
 
-    const cancelledRec = await fx.orchestrator.getRecord(rec.id)
+    const cancelledRec = await fx.orchestrator.getRecord(recInject.id)
     assert.equal(cancelledRec.status, 'cancelled')
 
-    // Scoped clear preserves active and uncertain records
-    const recUncertain = await fx.recordsStore.create({ platform: 'douyin', caption: 'Uncertain keep', accounts: [acc] })
-    await fx.recordsStore.updateTask(recUncertain.id, recUncertain.tasks[0].id, { status: 'uncertain', ambiguousAfterSubmit: true })
+    // Cancelling during submitting must mark uncertain (cancelled_during_submit) rather than optimistic cancelled
+    adapter.injectDraft = async () => ({ ok: true, status: 'awaiting_confirm', studioUrl: adapter.studioUrl })
+    adapter.submitDraft = async ({ signal }) => {
+      notifySubmitStarted()
+      await new Promise((resolve) => {
+        releaseSubmit = resolve
+        if (signal?.aborted) {
+          resolve()
+          return
+        }
+        signal?.addEventListener('abort', resolve, { once: true })
+      })
+      return { ok: false, status: 'cancelled', reasonCode: 'cancelled_by_user' }
+    }
+
+    const recSubmitting = await fx.orchestrator.createDraft({
+      platform: 'douyin',
+      caption: 'Cancel during submit',
+      accountIds: [acc.id],
+    }, { caller: 'ui' })
+    const submitRun = fx.orchestrator.publishNow({
+      recordId: recSubmitting.id,
+      confirm: true,
+      async: false,
+      caller: 'ui',
+    })
+    await submitStarted
+
+    const cancelSubmitRes = await http.dispatch({
+      method: 'POST',
+      url: `${ROUTE_PREFIX}/publish/records/${recSubmitting.id}/cancel`,
+      body: { taskId: recSubmitting.tasks[0].id },
+    })
+    assert.equal(cancelSubmitRes.status, 200)
+    assert.equal(cancelSubmitRes.body.record.tasks[0].status, 'uncertain')
+    assert.equal(cancelSubmitRes.body.record.tasks[0].ambiguousAfterSubmit, true)
+    assert.equal(cancelSubmitRes.body.record.tasks[0].reasonCode, 'cancelled_during_submit')
+    releaseSubmit?.()
+    await submitRun
+
+    const uncertainRec = await fx.orchestrator.getRecord(recSubmitting.id)
+    assert.equal(uncertainRec.status, 'uncertain')
+    assert.equal(uncertainRec.tasks[0].reasonCode, 'cancelled_during_submit')
+
+    // Race check: if submitDraft returns confirmed published right after abort signal fires, keep published!
+    let notifyRaceStarted
+    const raceStarted = new Promise((r) => { notifyRaceStarted = r })
+    let releaseRace
+    adapter.submitDraft = async () => {
+      notifyRaceStarted()
+      await new Promise((resolve) => { releaseRace = resolve })
+      return { ok: true, status: 'published', studioUrl: adapter.studioUrl }
+    }
+    const recRace = await fx.orchestrator.createDraft({
+      platform: 'douyin',
+      caption: 'Confirmed published beats late abort',
+      accountIds: [acc.id],
+    }, { caller: 'ui' })
+    const raceRun = fx.orchestrator.publishNow({
+      recordId: recRace.id,
+      confirm: true,
+      async: false,
+      caller: 'ui',
+    })
+    await raceStarted
+    await http.dispatch({
+      method: 'POST',
+      url: `${ROUTE_PREFIX}/publish/records/${recRace.id}/cancel`,
+      body: { taskId: recRace.tasks[0].id },
+    })
+    releaseRace?.()
+    await raceRun
+    const resolvedRace = await fx.orchestrator.getRecord(recRace.id)
+    assert.equal(resolvedRace.status, 'published')
+
+    // Scoped clear preserves active and uncertain records while removing cancelled/published/failed
     const recFailed = await fx.recordsStore.create({ platform: 'douyin', caption: 'Failed drop', accounts: [acc] })
     await fx.recordsStore.updateTask(recFailed.id, recFailed.tasks[0].id, { status: 'failed' })
 
     const statsRes = await http.dispatch({ method: 'GET', url: `${ROUTE_PREFIX}/publish/records/clear-stats` })
     assert.equal(statsRes.status, 200)
-    assert.equal(statsRes.body.stats.finished, 1)
+    assert.equal(statsRes.body.stats.finished, 2) // cancelled + published
     assert.equal(statsRes.body.stats.failed, 1)
     assert.equal(statsRes.body.stats.protectedUncertain, 1)
 
@@ -171,14 +248,14 @@ describe('Wave 1 Orchestrator recovery, cancel, scoped clear, preflight block & 
       body: { scope: 'all_removable', confirm: true },
     })
     assert.equal(clearRes.status, 200)
-    assert.equal(clearRes.body.removedCount, 2)
+    assert.equal(clearRes.body.removedCount, 3)
     assert.equal(clearRes.body.remainingCount, 1)
     const remaining = await fx.orchestrator.listRecords()
-    assert.deepEqual(remaining.map((r) => r.id), [recUncertain.id])
+    assert.deepEqual(remaining.map((r) => r.id), [recSubmitting.id])
 
     // Cancelling uncertain record rejects cleanly
     await assert.rejects(
-      () => fx.orchestrator.cancelTask({ recordId: recUncertain.id, taskId: recUncertain.tasks[0].id }),
+      () => fx.orchestrator.cancelTask({ recordId: recSubmitting.id, taskId: recSubmitting.tasks[0].id }),
       (err) => err instanceof SocialError && err.code === 'uncertain-locked',
     )
   })
@@ -257,5 +334,70 @@ describe('Wave 1 Orchestrator recovery, cancel, scoped clear, preflight block & 
     assert.equal(doneDraft.status, 'saved_to_platform_draft')
     assert.deepEqual(lockOrder, ['pool_first', 'publish'])
     assert.deepEqual(stopCalls, [])
+
+    // Cold-start publishNow (not running before preflight) must still autoClose cleanly even when inspectSession starts the profile
+    let coldRunning = false
+    const coldStopCalls = []
+    let coldSubmitCalls = 0
+    const coldFx = await setupOrchestratorFixture({
+      withPool: true,
+      driverOverrides: {
+        listProfiles: async () => ({
+          profiles: [{ id: 'prof_cold', name: 'P_cold', running: coldRunning }],
+        }),
+        launchProfile: async () => ({ ok: true, id: 'prof_cold', profileId: 'prof_cold', reused: coldRunning }),
+        stopProfile: async ({ id }) => {
+          coldStopCalls.push(id)
+          coldRunning = false
+          return { ok: true }
+        },
+      },
+    })
+    const coldAdapter = coldFx.orchestrator.adapters.get('douyin')
+    coldAdapter.inspectSession = async () => {
+      coldRunning = true
+      return { ok: true, status: 'preflight', studioUrl: coldAdapter.studioUrl }
+    }
+    coldAdapter.injectDraft = async () => ({ ok: true, status: 'awaiting_confirm', studioUrl: coldAdapter.studioUrl })
+    coldAdapter.savePlatformDraft = async () => ({ ok: true, status: 'saved_to_platform_draft', studioUrl: coldAdapter.studioUrl })
+    coldAdapter.submitDraft = async () => {
+      coldSubmitCalls += 1
+      return { ok: true, status: 'published', studioUrl: coldAdapter.studioUrl }
+    }
+
+    const coldAcc = await coldFx.accountsStore.create({ platform: 'douyin', handle: '@cold_u', profileId: 'prof_cold', loginState: 'logged_in' })
+    const coldRec = await coldFx.orchestrator.createDraft({
+      platform: 'douyin',
+      caption: 'Cold start autoclose',
+      publishAction: 'platform_draft',
+      accountIds: [coldAcc.id],
+    }, { caller: 'ui' })
+    const doneCold = await coldFx.orchestrator.publishNow({
+      recordId: coldRec.id,
+      confirm: true,
+      autoClose: true,
+      headless: true,
+      async: false,
+      caller: 'ui',
+    })
+    assert.equal(doneCold.status, 'saved_to_platform_draft')
+    assert.deepEqual(coldStopCalls, ['prof_cold'])
+
+    // Confirm step must also block paused/expired accounts if status changed after awaiting_confirm
+    const confirmRec = await coldFx.orchestrator.createDraft({
+      platform: 'douyin',
+      caption: 'Pause before confirm',
+      accountIds: [coldAcc.id],
+    }, { caller: 'ui' })
+    await coldFx.recordsStore.updateTask(confirmRec.id, confirmRec.tasks[0].id, { status: 'awaiting_confirm' })
+    await coldFx.accountsStore.update(coldAcc.id, { status: 'paused' })
+    const blockedConfirm = await coldFx.orchestrator.confirmPublish({
+      recordId: confirmRec.id,
+      confirm: true,
+      caller: 'ui',
+    })
+    assert.equal(coldSubmitCalls, 0)
+    assert.equal(blockedConfirm.tasks[0].status, 'failed')
+    assert.equal(blockedConfirm.tasks[0].reasonCode, 'account_paused')
   })
 })

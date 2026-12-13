@@ -360,30 +360,6 @@ function TaskStageButtons({
       </>
     )
   }
-  if (task.status === 'preflight') {
-    return (
-      <>
-        <Button
-          variant="secondary"
-          size={size}
-          disabled={isTaskPublishing}
-          loading={inflightKeys.has(`${keyPrefix}:inject`)}
-          onClick={() => onInject?.(rec.id, { taskId: task.id }, `${keyPrefix}:inject`)}
-        >
-          {t('pubInjectStudio')}
-        </Button>
-        <Button
-          variant="primary"
-          size={size}
-          disabled={isTaskPublishing}
-          loading={inflightKeys.has(`publish-now:${keyPrefix}`)}
-          onClick={() => onPublishNow?.(rec, task)}
-        >
-          {t('pubNowBtn')}
-        </Button>
-      </>
-    )
-  }
   if (task.status === 'awaiting_confirm') {
     return (
       <Button

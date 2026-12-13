@@ -101,8 +101,14 @@ export function validateAccountDraft(account, effectiveDraft) {
   const missingImage = requiresImage && compatibleMedia.length === 0
   const hasRequiredMedia = !missingVideo && !missingImage
 
+  const draftUnsupported = effectiveDraft?.publishAction === 'platform_draft' && (
+    capability.supportsPlatformDraft !== true ||
+    (canonicalPlatform === 'bilibili' && effectiveMode !== 'video')
+  )
+
   const issues = []
   if (!modeSupported) issues.push('mode_incompatible')
+  if (draftUnsupported) issues.push('platform_draft_unsupported')
   if (titleOverLimit) issues.push('title_over_limit')
   if (missingVideo) issues.push('missing_video')
   if (missingImage) issues.push('missing_image')
@@ -365,17 +371,10 @@ export function buildSubmissionGroups(selectedAccounts = [], batchDraft, account
   for (const acc of selectedAccounts) {
     if (!acc?.id) continue
     const platform = normalizePlatformId(acc.platform || '') || 'tiktok'
-    const cap = getPlatformPublishCapability(platform)
     const effective = resolveAccountEffectiveDraft(acc, batchDraft, accountOverrides)
     const validation = validateAccountDraft(acc, effective)
     const isVideoMode = validation.effectiveMode === 'video'
-    const effectivePublishAction = (
-      effective.publishAction === 'platform_draft' &&
-      cap.supportsPlatformDraft === true &&
-      !(platform === 'bilibili' && !isVideoMode)
-    )
-      ? 'platform_draft'
-      : 'publish'
+    const effectivePublishAction = effective.publishAction === 'platform_draft' ? 'platform_draft' : 'publish'
     const effectiveCoverMode = isVideoMode && effective.coverMode === 'custom' ? 'custom' : 'default'
     const effectiveCover = !isVideoMode
       ? null

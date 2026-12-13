@@ -138,7 +138,7 @@
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      font-size: 11px;
+      font-size: 12px;
       padding: 2px 7px;
       border-radius: 999px;
       font-weight: 500;
@@ -190,7 +190,7 @@
     <div class="btn-row">
       <button id="toggle-theme" type="button">切换亮/暗主题</button>
       <button id="toggle-width" type="button">切换窄屏 (390px)</button>
-      <button id="open-clear-modal" type="button" class="primary">预览「一键清理」弹窗</button>
+      <button id="open-clear-modal" type="button" class="primary">预览「清理记录」弹窗</button>
     </div>
   </div>
 
@@ -211,7 +211,7 @@
         <div class="row">
           <div>
             <div><strong>4K 长视频素材.mp4</strong></div>
-            <div class="sub">TikTok · 40s 固定超时后误报失败</div>
+            <div class="sub">TikTok 40s 固定超时后误报失败</div>
           </div>
           <span class="badge danger">提交失败</span>
         </div>
@@ -256,13 +256,13 @@
       <div class="card">
         <div class="row">
           <strong>发布记录</strong>
-          <button type="button" class="xs" id="inline-open-clear">一键清理</button>
+          <button type="button" class="xs" id="inline-open-clear">清理记录</button>
         </div>
         <div class="card" style="background: var(--bg-surface);">
           <div class="row">
             <div>
               <strong>4K 长视频素材.mp4</strong>
-              <div class="sub">TikTok · 进度活跃续期中（上限 600s）</div>
+              <div class="sub">TikTok 进度活跃续期中（上限 600s）</div>
             </div>
             <div class="btn-row">
               <span class="badge info">上传中 68%</span>
@@ -276,7 +276,7 @@
         <div class="row">
           <div>
             <strong>产品开箱图文</strong>
-            <div class="sub">小红书 · Fail-Closed 草稿确认</div>
+            <div class="sub">小红书 Fail-Closed 草稿确认</div>
           </div>
           <span class="badge success">已存草稿</span>
         </div>
@@ -302,10 +302,10 @@
     </section>
   </div>
 
-  <div id="clear-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="一键清理发布记录" data-open="false">
+  <div id="clear-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="清理历史发布记录" data-open="false">
     <div class="modal">
       <div class="row">
-        <strong>一键清理发布记录</strong>
+        <strong>清理历史发布记录</strong>
         <button type="button" class="xs" id="close-clear-modal">关闭</button>
       </div>
       <div class="sub">自动保护进行中（1 条）与存疑待核验（1 条）记录不被清理</div>
