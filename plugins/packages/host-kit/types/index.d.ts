@@ -218,3 +218,42 @@ export function parseByteRange(
 export function sendJson(res: unknown, status: number, body: unknown, opts?: SendJsonOptions): boolean
 export function readRawBody(req: unknown, opts?: ReadBodyOptions): Promise<Buffer>
 export function readJsonBody(req: unknown, opts?: ReadJsonBodyOptions): Promise<unknown>
+
+export type ToolFieldSpec = Record<string, unknown> & { required?: boolean | string[] }
+
+export interface ObjectParamsOptions {
+  additionalProperties?: boolean
+}
+
+export interface JsonToolOutput {
+  schema: { type: 'object'; additionalProperties: true }
+  render: (_args: unknown, value: unknown) => Array<{ type: 'text'; text: string }>
+}
+
+export interface SanitizeLosslessJsonOptions {
+  undefinedProperty?: 'omit' | 'null'
+  nullishFallback?: unknown
+}
+
+export interface RequireConfirmOptions {
+  message?: string
+}
+
+export interface ConfirmRequiredResult {
+  ok: false
+  error: 'confirmation-required'
+  message: string
+}
+
+export function objectParams(
+  fields: Record<string, ToolFieldSpec>,
+  opts?: ObjectParamsOptions,
+): Record<string, unknown>
+export const JSON_TOOL_OUTPUT: JsonToolOutput
+export function isLosslessJson(value: unknown, seen?: WeakSet<object>): boolean
+export function sanitizeLosslessJson<T = unknown>(value: T, opts?: SanitizeLosslessJsonOptions): T
+export function requireConfirm(
+  confirm: unknown,
+  actionLabel: string,
+  opts?: RequireConfirmOptions,
+): ConfirmRequiredResult | null

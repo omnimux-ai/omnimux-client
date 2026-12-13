@@ -133,36 +133,7 @@ export function sanitizeSafeHttpUrl(value, { maxLength = 2048 } = {}) {
   return trimmed
 }
 
-/**
- * Recursively convert any value into lossless JSON (zero `undefined` properties,
- * zero sparse array holes, no NaN/Infinity).
- */
-export function toLosslessJson(value) {
-  if (value === null || value === undefined) return null
-  if (typeof value === 'boolean' || typeof value === 'string') return value
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : null
-  }
-  if (typeof value === 'bigint') return value.toString()
-  if (value instanceof Date) return value.toISOString()
-  if (Array.isArray(value)) {
-    const out = []
-    for (let i = 0; i < value.length; i += 1) {
-      const item = value[i]
-      out.push(item === undefined ? null : toLosslessJson(item))
-    }
-    return out
-  }
-  if (typeof value === 'object') {
-    const out = {}
-    for (const [k, v] of Object.entries(value)) {
-      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue
-      out[k] = toLosslessJson(v)
-    }
-    return out
-  }
-  return String(value)
-}
+export { sanitizeLosslessJson as toLosslessJson } from '../lib/host-kit.js'
 
 /**
  * Strip inline credentials from proxy URLs such as `socks5://user:pass@host:port`,

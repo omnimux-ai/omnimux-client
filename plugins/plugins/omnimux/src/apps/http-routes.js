@@ -1,6 +1,6 @@
 import { sendJson, readJsonBody } from '../auth/http-routes.js'
 import { requestRejection } from '../host/request-authorization.js'
-import { resolveDshHome } from '../auth/store.js'
+import { resolveDshHome } from '../../lib/host-kit.js'
 import { DEFAULT_SITE, resolveSiteBaseUrl } from '../auth/omnimux-auth.js'
 import { parseAppsConfig } from './config.js'
 import { assertLocalWrite } from './origin.js'
@@ -24,7 +24,7 @@ const WRITE_METHODS = new Set(['POST', 'PATCH', 'DELETE'])
  */
 export function createAppsDispatcher(deps = {}) {
   const env = deps.env ?? process.env
-  const home = resolveDshHome(deps.homeDir || env.DSH_HOME)
+  const home = resolveDshHome(deps.homeDir, env)
   const profile = deps.profile
     || (env.OMNIMUX_PLUGIN_PROFILE && env.OMNIMUX_PLUGIN_PROFILE.trim() !== ''
       ? env.OMNIMUX_PLUGIN_PROFILE

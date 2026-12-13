@@ -29,7 +29,7 @@ import { RIVAL_MEDIA_DIR_NAME } from './rival/constants.js'
 import { registerInspirationSkills } from './inspiration-skills.js'
 import { createTextCompleteAdapter, createVideoAnalyzeAdapter } from './hub-tools.js'
 import { resolveInspirationLocalVideo } from './resolve-local-video.js'
-import { requestRejection } from '../lib/host-kit.js'
+import { JSON_TOOL_OUTPUT as jsonOut, objectParams, requestRejection, sanitizeLosslessJson } from '../lib/host-kit.js'
 
 export const name = 'omnimux-inspiration'
 export const inject = ['tools']
@@ -45,32 +45,6 @@ export const INSPIRATION_TOOL_NAMES = [
 ]
 
 export { RIVAL_TOOL_NAMES }
-
-function objectParams(fields) {
-  const properties = {}
-  const required = []
-  for (const [key, spec] of Object.entries(fields)) {
-    const { required: isRequired, ...rest } = spec
-    properties[key] = rest
-    if (isRequired) required.push(key)
-  }
-  return {
-    type: 'object',
-    properties,
-    ...(required.length > 0 ? { required } : {}),
-    additionalProperties: false,
-  }
-}
-
-function safeJsonOutput(val) {
-  if (val === undefined || val === null) return {}
-  return JSON.parse(JSON.stringify(val, (_k, v) => (v === undefined ? null : v)))
-}
-
-const jsonOut = {
-  schema: { type: 'object', additionalProperties: true },
-  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-}
 
 /**
  * Platforms the OmniMux cloud catalog serves. Everything else (Facebook,
@@ -645,11 +619,11 @@ export function apply(ctx) {
           ? item.media_items.length
           : (Array.isArray(item.media_urls) ? item.media_urls.length : 0),
       }))
-      return safeJsonOutput({
+      return sanitizeLosslessJson({
         count: mapped.length,
         items: mapped,
         inspirations: mapped,
-      })
+      }, { undefinedProperty: 'null', nullishFallback: {} })
     },
   })
 
@@ -663,7 +637,7 @@ export function apply(ctx) {
     async execute(args) {
       const item = store.get(args.id)
       if (!item) throw new Error(`Inspiration not found: ${args.id}`)
-      return safeJsonOutput({ item })
+      return sanitizeLosslessJson({ item }, { undefinedProperty: 'null', nullishFallback: {} })
     },
   })
 
@@ -692,12 +666,12 @@ export function apply(ctx) {
       }
       if (result.status >= 400) throw new Error(result.body?.error || `HTTP ${result.status}`)
       const payload = result.body?.data || {}
-      if (!result.body?.media_degraded) return safeJsonOutput(payload)
-      return safeJsonOutput({
+      if (!result.body?.media_degraded) return sanitizeLosslessJson(payload, { undefinedProperty: 'null', nullishFallback: {} })
+      return sanitizeLosslessJson({
         ...payload,
         media_degraded: true,
         degrade_reason: result.body.degrade_reason,
-      })
+      }, { undefinedProperty: 'null', nullishFallback: {} })
     },
   })
 
@@ -720,7 +694,7 @@ export function apply(ctx) {
       if (Array.isArray(args.tags)) patch.tags = args.tags
       if (typeof args.is_favorite === 'boolean') patch.is_favorite = args.is_favorite
       const item = store.update(id, patch)
-      return safeJsonOutput({ ok: true, item })
+      return sanitizeLosslessJson({ ok: true, item }, { undefinedProperty: 'null', nullishFallback: {} })
     },
   })
 
@@ -742,7 +716,7 @@ export function apply(ctx) {
       }
       const id = String(args.id)
       const removed = await store.delete(id)
-      return safeJsonOutput({ ok: true, id: removed.id, deleted: true })
+      return sanitizeLosslessJson({ ok: true, id: removed.id, deleted: true }, { undefinedProperty: 'null', nullishFallback: {} })
     },
   })
 
@@ -750,7 +724,7 @@ export function apply(ctx) {
     name: 'inspiration_favorite',
     description: 'Toggle or set the favorite status of an inspiration item.',
     parameters: objectParams({
-      id: { type: 'string', required: true, description: 'Favorite status to set (true or false)' },
+      id: { type: 'string', required: true, description: 'Inspiration item ID' },
       is_favorite: { type: 'boolean', required: true, description: 'Favorite status to set (true or false)' },
     }),
     output: jsonOut,
@@ -758,7 +732,7 @@ export function apply(ctx) {
       const id = String(args.id)
       const is_favorite = Boolean(args.is_favorite)
       const item = store.update(id, { is_favorite })
-      return safeJsonOutput({ ok: true, id: item.id, is_favorite: item.is_favorite })
+      return sanitizeLosslessJson({ ok: true, id: item.id, is_favorite: item.is_favorite }, { undefinedProperty: 'null', nullishFallback: {} })
     },
   })
 

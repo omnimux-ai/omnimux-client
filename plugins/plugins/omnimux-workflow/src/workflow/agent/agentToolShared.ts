@@ -97,37 +97,11 @@ export interface WorkflowAgentDeps {
   getGenerationPreferences?: () => import('../../shared/generationPreferences').GenerationPreferences;
 }
 
-type FieldSpec = Record<string, unknown> & { required?: boolean | string[] };
-
-/** Compile a flat field table into a JSON Schema object. */
-export function objectParams(fields: Record<string, FieldSpec>): Record<string, unknown> {
-  const properties: Record<string, unknown> = {};
-  const required: string[] = [];
-  for (const [key, spec] of Object.entries(fields)) {
-    const { required: isRequired, ...rest } = spec;
-    if (Array.isArray(isRequired)) {
-      properties[key] = { ...rest, required: isRequired };
-    } else {
-      properties[key] = rest;
-      // Only a boolean `true` marks the TOP-LEVEL field required; a string[]
-      // belongs to a nested object schema and passes through untouched.
-      if (isRequired === true) required.push(key);
-    }
-  }
-  return {
-    type: 'object',
-    properties,
-    ...(required.length > 0 ? { required } : {}),
-    additionalProperties: false,
-  };
-}
-
-export const jsonOut = {
-  schema: { type: 'object', additionalProperties: true },
-  render: (_args: unknown, value: unknown): Array<{ type: string; text: string }> => [
-    { type: 'text', text: JSON.stringify(value, null, 2) },
-  ],
-};
+export {
+  objectParams,
+  JSON_TOOL_OUTPUT as jsonOut,
+  sanitizeLosslessJson,
+} from '../../../lib/host-kit.js';
 
 export const TERMINAL_STATUSES = new Set<string>(['completed', 'error', 'cancelled']);
 
@@ -144,12 +118,6 @@ export const MATERIAL_TYPE_ENUM = ['text', 'image', 'video', 'audio'];
 
 export function errorBody(error: string, message: string): { error: string; message: string } {
   return { error, message };
-}
-
-/** Ensure an agent tool output is 100% strictly lossless JSON (strips undefined fields). */
-export function sanitizeLosslessJson(val: unknown): unknown {
-  if (val === undefined) return null;
-  return JSON.parse(JSON.stringify(val));
 }
 
 export function sleep(ms: number): Promise<void> {

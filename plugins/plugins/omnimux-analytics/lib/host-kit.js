@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: 16719ef5d767e142069cb33b9801200f40f2c5ca7758fd51354b3acf095f56bf
+// Generated from @omnimux/host-kit; source-sha256: 6ef73845c76a37af047a2e371909182256f5838b15e671e826b9ad0ab6a9a32d
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -706,12 +706,167 @@ async function readJsonBody(req, opts = {}) {
     return null;
   }
 }
+
+// src/tools.js
+function hasPlainObjectPrototype(value) {
+  const proto = Object.getPrototypeOf(value);
+  return proto === null || proto === Object.prototype;
+}
+function hasPlainArrayPrototype(value) {
+  return Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
+}
+function objectParams(fields, { additionalProperties = false } = {}) {
+  const properties = {};
+  const required = [];
+  for (const [key, spec] of Object.entries(fields ?? {})) {
+    const { required: isRequired, ...rest } = spec ?? {};
+    if (Array.isArray(isRequired)) {
+      properties[key] = { ...rest, required: isRequired };
+    } else {
+      properties[key] = rest;
+      if (isRequired === true) required.push(key);
+    }
+  }
+  return {
+    type: "object",
+    properties,
+    ...required.length > 0 ? { required } : {},
+    additionalProperties
+  };
+}
+var JSON_TOOL_OUTPUT = Object.freeze({
+  schema: Object.freeze({ type: "object", additionalProperties: true }),
+  render: (_args, value) => [{ type: "text", text: JSON.stringify(value, null, 2) }]
+});
+function isLosslessJson(value, seen = /* @__PURE__ */ new WeakSet()) {
+  if (value === null || typeof value === "boolean" || typeof value === "string") return true;
+  if (typeof value === "number") return Number.isFinite(value) && !Object.is(value, -0);
+  if (typeof value !== "object") return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      if (!hasPlainArrayPrototype(value)) return false;
+      if (Reflect.ownKeys(value).length !== value.length + 1) return false;
+      for (let i = 0; i < value.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(value, i)) return false;
+        if (!isLosslessJson(value[i], seen)) return false;
+      }
+      return true;
+    }
+    if (!hasPlainObjectPrototype(value)) return false;
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(value, key)) {
+        return false;
+      }
+      if (!isLosslessJson(value[key], seen)) return false;
+    }
+    return true;
+  } finally {
+    seen.delete(value);
+  }
+}
+function sanitizeArray(arr, seen, undefinedProperty) {
+  const plainProto = hasPlainArrayPrototype(arr);
+  const ownKeysClean = plainProto && Reflect.ownKeys(arr).length === arr.length + 1;
+  let changed = !ownKeysClean;
+  const out = new Array(arr.length);
+  for (let i = 0; i < arr.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(arr, i)) {
+      changed = true;
+      out[i] = null;
+      continue;
+    }
+    const raw = arr[i];
+    const next = sanitizeValue(raw, seen, undefinedProperty);
+    const normalized = next === void 0 ? null : next;
+    if (!Object.is(normalized, raw)) changed = true;
+    out[i] = normalized;
+  }
+  return changed ? out : arr;
+}
+function sanitizeObject(obj, seen, undefinedProperty) {
+  const plainProto = hasPlainObjectPrototype(obj);
+  const rawOwnKeys = Reflect.ownKeys(obj);
+  const hasBadOwnKey = rawOwnKeys.some(
+    (key) => typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(obj, key)
+  );
+  let changed = !plainProto || hasBadOwnKey;
+  const out = {};
+  for (const key of Object.keys(obj)) {
+    const raw = obj[key];
+    let next = sanitizeValue(raw, seen, undefinedProperty);
+    if (next === void 0) {
+      if (undefinedProperty === "null") {
+        next = null;
+        changed = true;
+      } else {
+        changed = true;
+        continue;
+      }
+    } else if (!Object.is(next, raw)) {
+      changed = true;
+    }
+    Object.defineProperty(out, key, {
+      value: next,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  return changed ? out : obj;
+}
+function sanitizeValue(value, seen, undefinedProperty) {
+  if (value === null || typeof value === "boolean" || typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number") {
+    if (Object.is(value, -0)) return 0;
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+  if (typeof value !== "object") {
+    return void 0;
+  }
+  if (seen.has(value)) {
+    return null;
+  }
+  seen.add(value);
+  try {
+    if (value instanceof Date) {
+      return Number.isNaN(value.getTime()) ? null : value.toISOString();
+    }
+    return Array.isArray(value) ? sanitizeArray(value, seen, undefinedProperty) : sanitizeObject(value, seen, undefinedProperty);
+  } finally {
+    seen.delete(value);
+  }
+}
+function sanitizeLosslessJson(value, opts = {}) {
+  const fallback = Object.hasOwn(opts, "nullishFallback") ? opts.nullishFallback : null;
+  if (value === void 0 || value === null) return fallback;
+  const undefinedProperty = opts.undefinedProperty === "null" ? "null" : "omit";
+  const result = sanitizeValue(value, /* @__PURE__ */ new WeakSet(), undefinedProperty);
+  return result === void 0 ? fallback : result;
+}
+function requireConfirm(confirm, actionLabel, opts = {}) {
+  if (confirm === true) return null;
+  const custom = typeof opts?.message === "string" ? opts.message.trim() : "";
+  const label = typeof actionLabel === "string" && actionLabel.trim() ? actionLabel.trim() : "operation";
+  return {
+    ok: false,
+    error: "confirmation-required",
+    message: custom || `Destructive operation "${label}" requires explicit confirm: true`
+  };
+}
 export {
   ALLOWED_PUBLIC_PORTS,
   BLOCKED_HOSTNAMES,
   BLOCKED_HOST_SUFFIXES,
   BUNDLED_SKILL_RANK,
   HttpBodyError,
+  JSON_TOOL_OUTPUT,
   REDIRECT_STATUSES,
   atomicWriteFile,
   atomicWriteFileSync,
@@ -727,10 +882,12 @@ export {
   isBlockedIpv4,
   isBlockedIpv4Bytes,
   isBlockedIpv6,
+  isLosslessJson,
   isPrivateHostname,
   isSyntheticProxyIpv4,
   loadBundledSkills,
   normalizeHostname,
+  objectParams,
   parseByteRange,
   parseFrontmatterBoolean,
   parseInvocationPolicy,
@@ -740,8 +897,10 @@ export {
   readRawBody,
   registerBundledSkills,
   requestRejection,
+  requireConfirm,
   resolveDshHome,
   resolvePhysicalDir,
   resolvePublicHost,
+  sanitizeLosslessJson,
   sendJson
 };

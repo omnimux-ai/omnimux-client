@@ -6,6 +6,7 @@ import { build } from 'esbuild'
 import { spawnSync } from 'node:child_process'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createHostKitEsbuildPlugin } from '../packages/host-kit/scripts/bundle.mjs'
 // 本机 `python3` 缺 PyYAML 时改用仓库内解析（见 specs/local-gates-repair.spec.md「旧标准变更」）。
 import { parsePresetDocuments, pythonYamlAvailable, personaConfigFromText, rowsFromText } from './lib/preset-yaml.mjs'
 
@@ -236,6 +237,7 @@ test('preset generators emit the persona `prefix` key, never `text`', async (t) 
   const result = await build({
     entryPoints: [join(root, 'plugins/omnimux-market/src/expert-market.ts')],
     bundle: true, platform: 'node', format: 'esm', write: false,
+    plugins: [createHostKitEsbuildPlugin({ importerDir: join(root, 'plugins/omnimux-market/src') })],
   })
   const { installMarketExpertPreset } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
   const expert = { id: 'contract-expert', name: '契约专家', description: '第一行\n第二行', order: 1 }

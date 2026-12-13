@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { isLosslessJson, sanitizeLosslessJson } from './lossless-json.js'
+import { isLosslessJson, sanitizeLosslessJson } from '../lib/host-kit.js'
 
 describe('sanitizeLosslessJson', () => {
   it('preserves clean subtrees by reference and strips undefined, -0, non-finite, sparse arrays, and cycles', () => {

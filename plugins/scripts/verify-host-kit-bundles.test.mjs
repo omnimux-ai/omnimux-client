@@ -196,3 +196,30 @@ test('rejects duplicate host-kit HTTP auth helpers inside consumer src files whi
   assert.ok(res.problems.some((p) => p.includes('duplicate HTTP auth helper in src/auth-dup.js')))
   assert.equal(res.problems.some((p) => p.includes('src/reexport.js')), false)
 })
+
+test('rejects duplicate resolveDshHome and tool helpers inside consumer src files while allowing re-exports', async (t) => {
+  const root = makeFixtureWorkspace(t, {
+    'packages/host-kit/package.json': JSON.stringify({ name: '@omnimux/host-kit', version: '0.1.0', type: 'module' }),
+    'packages/host-kit/src/index.js': 'export const ok = true\n',
+    'packages/host-kit/types/index.d.ts': 'export declare const ok: boolean\n',
+    'plugins/demo/package.json': JSON.stringify({
+      name: 'demo',
+      version: '0.1.0',
+      files: ['src', 'lib/host-kit.js'],
+      scripts: { build: 'node ../../packages/host-kit/scripts/bundle.mjs .' },
+    }),
+    'plugins/demo/src/reexport.ts': "export { resolveDshHome, objectParams, JSON_TOOL_OUTPUT as jsonOut, sanitizeLosslessJson } from '../lib/host-kit.js'\n",
+    'plugins/demo/src/dsh-home-dup.js': 'export function resolveDshHome(homeDir) { return homeDir || "/tmp/.dsh" }\n',
+    'plugins/demo/src/tools-dup.js': 'function objectParams(fields) { return fields }\nconst requireConfirm = (c, l) => null\n',
+    'plugins/demo/src/json-dup.ts': 'export function sanitizeLosslessJson(v: unknown): unknown { return v }\n',
+  })
+  const hostKitRoot = join(root, 'packages', 'host-kit')
+  await writePluginHostKitBundle(join(root, 'plugins', 'demo'), { hostKitRoot, quiet: true })
+
+  const res = await verifyHostKitBundles({ pluginsWorkspaceRoot: root, hostKitRoot })
+  assert.equal(res.ok, false)
+  assert.ok(res.problems.some((p) => p.includes('duplicate resolveDshHome helper in src/dsh-home-dup.js')))
+  assert.ok(res.problems.some((p) => p.includes('duplicate host-kit tool helper in src/tools-dup.js')))
+  assert.ok(res.problems.some((p) => p.includes('duplicate host-kit tool helper in src/json-dup.ts')))
+  assert.equal(res.problems.some((p) => p.includes('src/reexport.ts')), false)
+})

@@ -34,6 +34,10 @@ const DUPLICATE_SKILL_HELPER_RE = buildDuplicateHelperRegex(
   '(?:resolvePhysicalDir|parseFrontmatterBoolean|parseInvocationPolicy|loadBundledSkills|registerBundledSkills)',
 )
 const DUPLICATE_HTTP_AUTH_HELPER_RE = buildDuplicateHelperRegex('(?:hostRequestRejection|requestRejection)')
+const DUPLICATE_DSH_HOME_HELPER_RE = buildDuplicateHelperRegex('(?:resolveDshHome)')
+const DUPLICATE_TOOL_HELPER_RE = buildDuplicateHelperRegex(
+  '(?:objectParams|sanitizeLosslessJson|toLosslessJson|safeJsonOutput|requireConfirm)',
+)
 
 function scriptInvokesHostKit(pluginDir, relScript) {
   const scriptPath = join(pluginDir, relScript)
@@ -112,6 +116,12 @@ function verifyNoDuplicateHostKitHelpers(pluginsRoot, consumerNames, problems) {
       }
       if (isConsumer && DUPLICATE_HTTP_AUTH_HELPER_RE.test(content)) {
         problems.push(`[${entry.name}] duplicate HTTP auth helper in ${relPath}: import from lib/host-kit.js (@omnimux/host-kit) instead`)
+      }
+      if (isConsumer && DUPLICATE_DSH_HOME_HELPER_RE.test(content)) {
+        problems.push(`[${entry.name}] duplicate resolveDshHome helper in ${relPath}: import from lib/host-kit.js (@omnimux/host-kit) instead`)
+      }
+      if (isConsumer && DUPLICATE_TOOL_HELPER_RE.test(content)) {
+        problems.push(`[${entry.name}] duplicate host-kit tool helper in ${relPath}: import from lib/host-kit.js (@omnimux/host-kit) instead`)
       }
     }
   }
