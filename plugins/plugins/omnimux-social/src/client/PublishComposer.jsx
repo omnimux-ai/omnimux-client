@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   Button,
@@ -233,6 +233,7 @@ export function PublishComposer({
   const addMediaTriggerRef = useRef(null)
   const tagInputRef = useRef(null)
   const composingRef = useRef(false)
+  const dragDepthRef = useRef(0)
   const [dragging, setDragging] = useState(false)
   const [mediaMenuOpen, setMediaMenuOpen] = useState(false)
   const [tagDraft, setTagDraft] = useState('')
@@ -372,6 +373,17 @@ export function PublishComposer({
   const acceptAttr = effectiveEditorMode === 'video'
     ? 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v'
     : 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp'
+
+  useEffect(() => {
+    dragDepthRef.current = 0
+    setDragging(false)
+  }, [effectiveEditorMode, targetScope])
+
+  const isFileDragEvent = (e) => {
+    const types = e?.dataTransfer?.types
+    if (!types || types.length === 0) return true
+    return Array.from(types).includes('Files')
+  }
 
   const coverMode = activeDraft.coverMode === 'custom' ? 'custom' : 'default'
   const activeVideo = effectiveEditorMode === 'video' ? (compatibleMediaForActive[0] || null) : null
@@ -769,63 +781,77 @@ export function PublishComposer({
             </div>
           )}
 
-          {/* Media Upload Dropzone & Thumbnail Strip */}
+          {/* Media Upload Tray & Thumbnail Grid */}
           {effectiveEditorMode !== 'text' && (
             <div className="omnimux-social-field-group">
               <div className="omnimux-social-field-head">
                 <span className="omnimux-social-field-label">{t('pubFieldMedia')}</span>
-                <Menu
-                  open={mediaMenuOpen}
-                  portal
-                  dense
-                  align="end"
-                  anchorRef={addMediaTriggerRef}
-                  returnFocus={() => addMediaTriggerRef.current}
-                  items={mediaSourceMenuItems}
-                  onSelect={handleMediaMenuSelect}
-                  onClose={() => setMediaMenuOpen(false)}
-                  anchor={(
-                    <Button
-                      ref={addMediaTriggerRef}
-                      variant="outline"
-                      size="xs"
-                      data-add-media-trigger="true"
-                      aria-haspopup="menu"
-                      aria-expanded={mediaMenuOpen}
-                      trailingIcon={<IconChevronDownOutline14 size={12} />}
-                      onClick={() => setMediaMenuOpen((prev) => !prev)}
-                      onKeyDown={(e) => {
-                        if (!mediaMenuOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-                          e.preventDefault()
-                          setMediaMenuOpen(true)
-                        }
-                      }}
-                    >
-                      {t('pubPickMedia')}
-                    </Button>
-                  )}
-                />
+                <div className="omnimux-social-media-head-actions">
+                  <span className="omnimux-social-char-count" data-media-count="true">
+                    {t(effectiveEditorMode === 'video' ? 'pubMediaCountVideo' : 'pubMediaCountImage').replace(
+                      '{n}',
+                      String(displayedMediaList.length),
+                    )}
+                  </span>
+                  <Menu
+                    open={mediaMenuOpen}
+                    portal
+                    dense
+                    align="end"
+                    anchorRef={addMediaTriggerRef}
+                    returnFocus={() => addMediaTriggerRef.current}
+                    items={mediaSourceMenuItems}
+                    onSelect={handleMediaMenuSelect}
+                    onClose={() => setMediaMenuOpen(false)}
+                    anchor={(
+                      <Button
+                        ref={addMediaTriggerRef}
+                        variant={displayedMediaList.length === 0 ? 'primary' : 'outline'}
+                        size="sm"
+                        loading={uploadingMedia}
+                        data-add-media-trigger="true"
+                        aria-haspopup="menu"
+                        aria-expanded={mediaMenuOpen}
+                        trailingIcon={<IconChevronDownOutline14 size={12} />}
+                        onClick={() => setMediaMenuOpen((prev) => !prev)}
+                        onKeyDown={(e) => {
+                          if (!mediaMenuOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                            e.preventDefault()
+                            setMediaMenuOpen(true)
+                          }
+                        }}
+                      >
+                        {t('pubPickMedia')}
+                      </Button>
+                    )}
+                  />
+                </div>
               </div>
               <div
                 className="omnimux-social-dropzone"
                 data-dragging={dragging ? 'true' : 'false'}
-                role="button"
-                tabIndex={0}
-                aria-label={t('pubDropTitle')}
-                onClick={() => void triggerMediaPicker()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    void triggerMediaPicker()
-                  }
-                }}
-                onDragOver={(e) => {
+                data-filled={displayedMediaList.length > 0 ? 'true' : 'false'}
+                data-uploading={uploadingMedia ? 'true' : 'false'}
+                aria-label={t('pubFieldMedia')}
+                onDragEnter={(e) => {
+                  if (!isFileDragEvent(e)) return
                   e.preventDefault()
+                  dragDepthRef.current += 1
                   setDragging(true)
                 }}
-                onDragLeave={() => setDragging(false)}
+                onDragOver={(e) => {
+                  if (!isFileDragEvent(e)) return
+                  e.preventDefault()
+                  if (!dragging) setDragging(true)
+                }}
+                onDragLeave={(e) => {
+                  if (!isFileDragEvent(e)) return
+                  dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+                  if (dragDepthRef.current === 0) setDragging(false)
+                }}
                 onDrop={(e) => {
                   e.preventDefault()
+                  dragDepthRef.current = 0
                   setDragging(false)
                   if (e.dataTransfer?.files?.length && typeof onUploadWebFiles === 'function') {
                     if (isActiveAccountModeIncompatible) {
@@ -854,88 +880,96 @@ export function PublishComposer({
                     e.target.value = ''
                   }}
                 />
-                <div className="omnimux-social-dropzone-icon">
-                  <UploadCloudGlyph />
-                </div>
-                <div className="omnimux-social-dropzone-copy">
-                  <div className="omnimux-social-dropzone-title">
-                    {uploadingMedia ? t('pubUploadingMedia') : t('pubDropTitle')}
+                {displayedMediaList.length === 0 ? (
+                  <div className="omnimux-social-dropzone-empty">
+                    <div className="omnimux-social-dropzone-title">
+                      {uploadingMedia
+                        ? t('pubUploadingMedia')
+                        : dragging
+                          ? t(effectiveEditorMode === 'video' ? 'pubDropActiveAddVideo' : 'pubDropActiveAddImage')
+                          : t('pubDropTitle')}
+                    </div>
+                    <div className="omnimux-social-subline">
+                      {effectiveEditorMode === 'video' ? t('pubDropHintVideo') : t('pubDropHintImage')}
+                    </div>
                   </div>
-                  <div className="omnimux-social-subline">
-                    {effectiveEditorMode === 'video' ? t('pubDropHintVideo') : t('pubDropHintImage')}
-                  </div>
-                </div>
-              </div>
-
-              {displayedMediaList.length > 0 && (
-                <div className="omnimux-social-media-strip">
-                  {displayedMediaList.map((item, idx) => {
-                    const rawIdx = mediaList.indexOf(item)
-                    const mediaIndex = rawIdx >= 0 ? rawIdx : idx
-                    const thumbUrl = item.previewUrl || (item.sha256 ? api.publishMediaUrl(item.sha256) : '')
-                    return (
-                      <div key={item.sha256 || `${item.fileName}-${idx}`} className="omnimux-social-media-thumb">
-                        <div className="omnimux-social-media-thumb-stage">
-                          {item.kind === 'video' ? (
-                            <video src={withVideoThumbnailTimeHint(thumbUrl)} muted preload="metadata" className="omnimux-social-media-thumb-el" />
-                          ) : (
-                            <img src={thumbUrl} alt={item.fileName || item.sha256} className="omnimux-social-media-thumb-el" />
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            staticScale
-                            className="omnimux-social-media-thumb-remove"
-                            aria-label={t('pubRemoveMedia')}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              onRemoveMediaItem?.(mediaIndex, targetScope)
-                            }}
-                          >
-                            <IconCloseOutline16 size={10} />
-                          </Button>
-                        </div>
-                        <div className="omnimux-social-media-thumb-meta">
-                          <span className="omnimux-social-media-thumb-name" title={item.fileName || item.sha256}>
-                            {item.fileName || item.sha256?.slice(0, 12)}
-                          </span>
-                          <div className="omnimux-social-media-thumb-sub">
-                            <span>{formatFileSize(item.bytes)}</span>
-                            {displayedMediaList.length > 1 && (
-                              <span className="omnimux-social-media-arrows">
-                                <Button
-                                  variant="ghost"
-                                  size="xs"
-                                  staticScale
-                                  className="omnimux-social-mini-arrow"
-                                  disabled={idx === 0}
-                                  aria-label={t('pubMoveMediaLeft')}
-                                  onClick={() => onMoveMediaItem?.(mediaIndex, -1, targetScope)}
-                                >
-                                  <ArrowGlyph direction="left" />
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="xs"
-                                  staticScale
-                                  className="omnimux-social-mini-arrow"
-                                  disabled={idx === displayedMediaList.length - 1}
-                                  aria-label={t('pubMoveMediaRight')}
-                                  onClick={() => onMoveMediaItem?.(mediaIndex, 1, targetScope)}
-                                >
-                                  <ArrowGlyph direction="right" />
-                                </Button>
-                              </span>
+                ) : (
+                  <div className="omnimux-social-media-strip">
+                    {displayedMediaList.map((item, idx) => {
+                      const rawIdx = mediaList.indexOf(item)
+                      const mediaIndex = rawIdx >= 0 ? rawIdx : idx
+                      const thumbUrl = item.previewUrl || (item.sha256 ? api.publishMediaUrl(item.sha256) : '')
+                      return (
+                        <div key={item.sha256 || `${item.fileName}-${idx}`} className="omnimux-social-media-thumb">
+                          <div className="omnimux-social-media-thumb-stage">
+                            {item.kind === 'video' ? (
+                              <video src={withVideoThumbnailTimeHint(thumbUrl)} muted preload="metadata" className="omnimux-social-media-thumb-el" />
+                            ) : (
+                              <img src={thumbUrl} alt={item.fileName || item.sha256} className="omnimux-social-media-thumb-el" />
                             )}
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              staticScale
+                              className="omnimux-social-media-thumb-remove"
+                              aria-label={t('pubRemoveMedia')}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onRemoveMediaItem?.(mediaIndex, targetScope)
+                              }}
+                            >
+                              <IconCloseOutline16 size={10} />
+                            </Button>
+                          </div>
+                          <div className="omnimux-social-media-thumb-meta">
+                            <span className="omnimux-social-media-thumb-name" title={item.fileName || item.sha256}>
+                              {item.fileName || item.sha256?.slice(0, 12)}
+                            </span>
+                            <div className="omnimux-social-media-thumb-sub">
+                              <span>{formatFileSize(item.bytes)}</span>
+                              {displayedMediaList.length > 1 && (
+                                <span className="omnimux-social-media-arrows">
+                                  <Button
+                                    variant="ghost"
+                                    size="xs"
+                                    staticScale
+                                    className="omnimux-social-mini-arrow"
+                                    disabled={idx === 0}
+                                    aria-label={t('pubMoveMediaLeft')}
+                                    onClick={() => onMoveMediaItem?.(mediaIndex, -1, targetScope)}
+                                  >
+                                    <ArrowGlyph direction="left" />
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="xs"
+                                    staticScale
+                                    className="omnimux-social-mini-arrow"
+                                    disabled={idx === displayedMediaList.length - 1}
+                                    aria-label={t('pubMoveMediaRight')}
+                                    onClick={() => onMoveMediaItem?.(mediaIndex, 1, targetScope)}
+                                  >
+                                    <ArrowGlyph direction="right" />
+                                  </Button>
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
+                      )
+                    })}
+                  </div>
+                )}
+                {dragging && displayedMediaList.length > 0 && (
+                  <div className="omnimux-social-dropzone-drag-overlay" data-media-drag-overlay="true">
+                    <span className="omnimux-social-dropzone-drag-pill">
+                      {t(effectiveEditorMode === 'video' ? 'pubDropActiveReplaceVideo' : 'pubDropActiveAddImage')}
+                    </span>
+                  </div>
+                )}
+              </div>
 
-              {activeMediaRequirementHint && !uploadingMedia && (
+              {selectedAccounts.length > 0 && activeMediaRequirementHint && !uploadingMedia && (
                 <span className="omnimux-social-pub-field-hint" data-media-requirement="true">
                   {activeMediaRequirementHint}
                 </span>
