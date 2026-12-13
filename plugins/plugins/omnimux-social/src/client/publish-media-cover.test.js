@@ -649,11 +649,92 @@ describe('PublishComposer & PublishHubTab media menu + video cover integration',
         }))
       })
       assert.equal(host.querySelector('[data-media-count="true"]')?.textContent.trim(), '已添加 2 张图片')
-      assert.equal(mediaSlot.querySelectorAll('.omnimux-social-media-thumb').length, 2)
+      assert.equal(mediaSlot.querySelectorAll('.omnimux-social-media-thumb[data-media-kind="image"]').length, 2)
       await act(async () => {
         fireDrag(mediaSlot, 'dragenter', { types: ['Files'] })
       })
       assert.ok(mediaSlot.querySelector('[data-media-drag-overlay="true"]')?.textContent.includes(zh.pubDropActiveAddImage))
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
+
+  it('renders 136x176 video twin card with Play preview modal, auto-closes when removed, and simplifies default cover metadata', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const removedIndices = []
+    const sampleVideo = { sha256: 'v'.repeat(64), kind: 'video', fileName: 'portrait_demo.mp4', bytes: 2048 * 1024 }
+    const sampleAutoCover = { sha256: 'c'.repeat(64), kind: 'image', fileName: 'first.jpg', width: 1280, height: 720, bytes: 1024 }
+
+    const baseProps = {
+      selectedAccounts: [{ id: 'a1', platform: 'douyin', handle: '@dy', status: 'active', loginState: 'logged_in' }],
+      activeEditorTarget: 'batch',
+      onSelectEditorTarget: () => {},
+      onOpenAccountDrawer: () => {},
+      batchDraft: {
+        ...draftState.createEmptyBatchDraft('douyin'),
+        mode: 'video',
+        mediaItems: [sampleVideo],
+        coverMode: 'default',
+        autoCover: sampleAutoCover,
+      },
+      accountOverrides: {},
+      onUpdateActiveDraft: () => {},
+      onRemoveMediaItem: (idx) => { removedIndices.push(idx) },
+      t: tZh,
+    }
+
+    try {
+      await act(async () => { root.render(h(PublishComposer, baseProps)) })
+
+      // Video card uses data-media-kind="video" + centered Play trigger
+      const videoCard = host.querySelector('.omnimux-social-media-thumb[data-media-kind="video"]')
+      assert.ok(videoCard)
+      assert.equal(videoCard.querySelector('.omnimux-social-media-thumb-meta'), null)
+      assert.ok(videoCard.textContent.includes('portrait_demo.mp4'))
+
+      // Cover panel simplifies metadata (no redundant '已提取视频首帧' line) & keeps dimensions + crop button + badge
+      const coverPanel = host.querySelector('[data-cover-auto-panel="true"]')
+      assert.ok(coverPanel)
+      assert.equal(coverPanel.textContent.includes('已提取视频首帧'), false)
+      assert.ok(coverPanel.textContent.includes('1280 x 720'))
+      assert.ok(coverPanel.querySelector('[data-cover-action="crop-auto"]'))
+      assert.equal(coverPanel.querySelector('.omnimux-social-cover-badge')?.textContent.trim(), zh.pubCoverAutoBadge)
+
+      // Clicking remove button calls onRemoveMediaItem without opening video preview modal
+      const removeBtn = videoCard.querySelector('.omnimux-social-media-thumb-remove')
+      await act(async () => { removeBtn.click() })
+      assert.deepEqual(removedIndices, [0])
+      assert.equal(document.querySelector('[data-video-preview-modal="true"]'), null)
+
+      // Clicking centered Play button opens video preview modal with <video controls>
+      const playBtn = videoCard.querySelector('[data-video-preview-trigger="true"]')
+      assert.ok(playBtn)
+      await act(async () => { playBtn.click() })
+      const previewWrap = document.querySelector('[data-video-preview-modal="true"]')
+      assert.ok(previewWrap)
+      const player = previewWrap.querySelector('video[data-video-preview-player="true"]')
+      assert.ok(player)
+      assert.equal(player.hasAttribute('controls'), true)
+
+      // Close modal via close button
+      const closeBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim() === zh.close)
+      assert.ok(closeBtn)
+      await act(async () => { closeBtn.click() })
+      assert.equal(document.querySelector('[data-video-preview-modal="true"]'), null)
+
+      // Removing video while preview modal is open auto-closes modal
+      await act(async () => { playBtn.click() })
+      assert.ok(document.querySelector('[data-video-preview-modal="true"]'))
+      await act(async () => {
+        root.render(h(PublishComposer, {
+          ...baseProps,
+          batchDraft: { ...baseProps.batchDraft, mediaItems: [], autoCover: null },
+        }))
+      })
+      assert.equal(document.querySelector('[data-video-preview-modal="true"]'), null)
     } finally {
       await act(async () => { root.unmount() })
       host.remove()

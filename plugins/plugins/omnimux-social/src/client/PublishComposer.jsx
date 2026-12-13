@@ -5,8 +5,10 @@ import {
   DropdownSelect,
   IconChevronDownOutline14,
   IconCloseOutline16,
+  IconPlayOutline16,
   IconPlusOutline16,
   InputField,
+  ModalDialog,
   SearchField,
 } from 'dsh-ui-kit'
 import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-picker'
@@ -236,6 +238,7 @@ export function PublishComposer({
   const dragDepthRef = useRef(0)
   const [dragging, setDragging] = useState(false)
   const [mediaMenuOpen, setMediaMenuOpen] = useState(false)
+  const [previewVideo, setPreviewVideo] = useState(null)
   const [tagDraft, setTagDraft] = useState('')
   const [railQuery, setRailQuery] = useState('')
 
@@ -378,6 +381,18 @@ export function PublishComposer({
     dragDepthRef.current = 0
     setDragging(false)
   }, [effectiveEditorMode, targetScope])
+
+  useEffect(() => {
+    setPreviewVideo((prev) => {
+      if (!prev) return null
+      if (effectiveEditorMode !== 'video') return null
+      const stillPresent = displayedMediaList.some((item) => {
+        const u = item.previewUrl || (item.sha256 ? api.publishMediaUrl(item.sha256) : '')
+        return item.kind === 'video' && u === prev.url
+      })
+      return stillPresent ? prev : null
+    })
+  }, [effectiveEditorMode, targetScope, displayedMediaList])
 
   const isFileDragEvent = (e) => {
     const types = e?.dataTransfer?.types
@@ -899,11 +914,42 @@ export function PublishComposer({
                       const rawIdx = mediaList.indexOf(item)
                       const mediaIndex = rawIdx >= 0 ? rawIdx : idx
                       const thumbUrl = item.previewUrl || (item.sha256 ? api.publishMediaUrl(item.sha256) : '')
+                      const isVideoItem = item.kind === 'video'
+                      const displayFileName = item.fileName || item.sha256?.slice(0, 12)
                       return (
-                        <div key={item.sha256 || `${item.fileName}-${idx}`} className="omnimux-social-media-thumb">
+                        <div
+                          key={item.sha256 || `${item.fileName}-${idx}`}
+                          className="omnimux-social-media-thumb"
+                          data-media-kind={isVideoItem ? 'video' : 'image'}
+                        >
                           <div className="omnimux-social-media-thumb-stage">
-                            {item.kind === 'video' ? (
-                              <video src={withVideoThumbnailTimeHint(thumbUrl)} muted preload="metadata" className="omnimux-social-media-thumb-el" />
+                            {isVideoItem ? (
+                              <>
+                                <video
+                                  src={withVideoThumbnailTimeHint(thumbUrl)}
+                                  muted
+                                  playsInline
+                                  preload="metadata"
+                                  className="omnimux-social-media-thumb-el"
+                                />
+                                <Button
+                                  variant="ghost"
+                                  size="xs"
+                                  staticScale
+                                  className="omnimux-social-media-play-btn"
+                                  data-video-preview-trigger="true"
+                                  aria-label={t('pubPreviewVideo')}
+                                  onClick={() => setPreviewVideo({ url: thumbUrl, fileName: displayFileName, bytes: item.bytes })}
+                                >
+                                  <IconPlayOutline16 size={18} />
+                                </Button>
+                                <div className="omnimux-social-media-video-caption">
+                                  <span className="omnimux-social-media-thumb-name" title={item.fileName || item.sha256}>
+                                    {displayFileName}
+                                  </span>
+                                  <span className="omnimux-social-media-video-size">{formatFileSize(item.bytes)}</span>
+                                </div>
+                              </>
                             ) : (
                               <img src={thumbUrl} alt={item.fileName || item.sha256} className="omnimux-social-media-thumb-el" />
                             )}
@@ -921,40 +967,42 @@ export function PublishComposer({
                               <IconCloseOutline16 size={10} />
                             </Button>
                           </div>
-                          <div className="omnimux-social-media-thumb-meta">
-                            <span className="omnimux-social-media-thumb-name" title={item.fileName || item.sha256}>
-                              {item.fileName || item.sha256?.slice(0, 12)}
-                            </span>
-                            <div className="omnimux-social-media-thumb-sub">
-                              <span>{formatFileSize(item.bytes)}</span>
-                              {displayedMediaList.length > 1 && (
-                                <span className="omnimux-social-media-arrows">
-                                  <Button
-                                    variant="ghost"
-                                    size="xs"
-                                    staticScale
-                                    className="omnimux-social-mini-arrow"
-                                    disabled={idx === 0}
-                                    aria-label={t('pubMoveMediaLeft')}
-                                    onClick={() => onMoveMediaItem?.(mediaIndex, -1, targetScope)}
-                                  >
-                                    <ArrowGlyph direction="left" />
-                                  </Button>
-                                  <Button
-                                    variant="ghost"
-                                    size="xs"
-                                    staticScale
-                                    className="omnimux-social-mini-arrow"
-                                    disabled={idx === displayedMediaList.length - 1}
-                                    aria-label={t('pubMoveMediaRight')}
-                                    onClick={() => onMoveMediaItem?.(mediaIndex, 1, targetScope)}
-                                  >
-                                    <ArrowGlyph direction="right" />
-                                  </Button>
-                                </span>
-                              )}
+                          {!isVideoItem && (
+                            <div className="omnimux-social-media-thumb-meta">
+                              <span className="omnimux-social-media-thumb-name" title={item.fileName || item.sha256}>
+                                {displayFileName}
+                              </span>
+                              <div className="omnimux-social-media-thumb-sub">
+                                <span>{formatFileSize(item.bytes)}</span>
+                                {displayedMediaList.length > 1 && (
+                                  <span className="omnimux-social-media-arrows">
+                                    <Button
+                                      variant="ghost"
+                                      size="xs"
+                                      staticScale
+                                      className="omnimux-social-mini-arrow"
+                                      disabled={idx === 0}
+                                      aria-label={t('pubMoveMediaLeft')}
+                                      onClick={() => onMoveMediaItem?.(mediaIndex, -1, targetScope)}
+                                    >
+                                      <ArrowGlyph direction="left" />
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="xs"
+                                      staticScale
+                                      className="omnimux-social-mini-arrow"
+                                      disabled={idx === displayedMediaList.length - 1}
+                                      aria-label={t('pubMoveMediaRight')}
+                                      onClick={() => onMoveMediaItem?.(mediaIndex, 1, targetScope)}
+                                    >
+                                      <ArrowGlyph direction="right" />
+                                    </Button>
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                          </div>
+                          )}
                         </div>
                       )
                     })}
@@ -1039,7 +1087,6 @@ export function PublishComposer({
                     <div className="omnimux-social-cover-meta-col">
                       {autoCover ? (
                         <>
-                          <span className="omnimux-social-cover-status">{t('pubCoverAutoReady')}</span>
                           {(autoCover.width > 0 && autoCover.height > 0) || autoCover.bytes > 0 ? (
                             <span className="omnimux-social-subline">
                               {autoCover.width > 0 && autoCover.height > 0
@@ -1354,6 +1401,32 @@ export function PublishComposer({
           </div>
         </div>
       </div>
+
+      <ModalDialog
+        open={Boolean(previewVideo)}
+        onClose={() => setPreviewVideo(null)}
+        title={previewVideo?.fileName || t('pubPreviewVideo')}
+        size="md"
+        footer={(
+          <Button variant="outline" size="sm" onClick={() => setPreviewVideo(null)}>
+            {t('close')}
+          </Button>
+        )}
+      >
+        {previewVideo && (
+          <div className="omnimux-social-video-preview-wrap" data-video-preview-modal="true">
+            <video
+              key={previewVideo.url}
+              src={previewVideo.url}
+              controls
+              autoPlay
+              playsInline
+              className="omnimux-social-video-preview-player"
+              data-video-preview-player="true"
+            />
+          </div>
+        )}
+      </ModalDialog>
     </div>
   )
 }
