@@ -37,7 +37,7 @@ const TERMINAL_WORK_STATUSES = new Set(['done', 'failed', 'stopped'])
 const TEXT_KEPT = 2000
 
 // Keep work within a session ordered while letting independent sessions progress.
-function sessionQueue(limit) {
+export function sessionQueue(limit) {
   const active = new Set()
   const pending = []
   function drain() {

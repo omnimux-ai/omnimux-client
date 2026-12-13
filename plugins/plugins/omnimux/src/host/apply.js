@@ -483,6 +483,9 @@ export function apply(ctx, config = {}) {
           })
         }
       }), 'omnimux: Bot invalidation')
+      // A connected client may have requested its snapshot while Bot
+      // recovery was still running and neither HTTP route existed.
+      hubEvents.emit({ type: 'omnimux:bots-changed' })
     })
     ctx.inject(['webServer', 'connection'], (streamCtx) => {
       streamCtx.effect(() => registerHubEventStream(streamCtx.webServer, {

@@ -114,6 +114,7 @@ export function createBotTasksService(ctx, {
   getState,
   commitState,
   withStateLock,
+  deliveryTimeoutMs,
   isUnavailable = () => false,
   ownerOf,
   botOf,
@@ -779,7 +780,7 @@ export function createBotTasksService(ctx, {
     return { ...task, sessionId, forked }
   }
 
-  function admitTaskFollowUp(task, { text, steer, deliveryKey }) {
+  function admitTaskFollowUp(task, { text, steer, deliveryKey, signal }) {
     const role = 'task-followup'
     const workId = taskWorkIdOf(task)
     let reviseSeq
@@ -801,7 +802,7 @@ export function createBotTasksService(ctx, {
     // Preserve steer vs. queue and the coordination metadata. `deliver` checks
     // the matching native event and flushes its original writer before success.
     return deliverPrompt(ctx, {
-      sessionId: task.sessionId, requestId: deliveryKey, text, mode: steer ? 'steer' : 'queue', flush: false,
+      sessionId: task.sessionId, requestId: deliveryKey, text, mode: steer ? 'steer' : 'queue', flush: false, signal,
       source: {
         kind: BOTS_SOURCE_KIND, form: 'relay', role, taskId: task.id, idempotencyKey: deliveryKey,
         coordWorkId: workId,
@@ -908,7 +909,8 @@ export function createBotTasksService(ctx, {
         await deliver(ctx, {
           sessionId: operation.sessionId, requestId: deliveryKey, text: cleanText, recover,
           allowSeeded: true, sourceKinds: ['user', BOTS_SOURCE_KIND],
-          admit: () => admitTaskFollowUp(task, { text: cleanText, steer, deliveryKey }),
+          admit: signal => admitTaskFollowUp(task, { text: cleanText, steer, deliveryKey, signal }),
+          timeoutMs: deliveryTimeoutMs,
         })
         const latest = getState()
         const tasks = bot.tasks.map(entry => entry === task && ACTIVE_TASK_STATUSES.has(entry.status) && entry.sessionId === operation.sessionId

@@ -557,7 +557,11 @@ async function mountRuntime(ctx, domain, options = {}) {
     getTeamDir,
     getDataRoots,
     provisionSession,
-    deliverMessage: ({ sessionId, requestId, text }) => deliver(ctx, { sessionId, requestId, text, recover: false }, runnerSignal),
+    // The roster commits creation before sending its optional welcome brief.
+    // It has no dispatching receipt to reconcile a timeout against.
+    deliverMessage: ({ sessionId, requestId, text }) => deliver(ctx, {
+      sessionId, requestId, text, recover: false, timeoutMs: null,
+    }),
     stopTask: (botId, taskId, reason, opts) => botTasks.stopTask(botId, taskId, reason, {
       ...opts, stateLockHeld: true, cascadeChildren: true,
     }),
@@ -653,6 +657,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     getState: () => state,
     commitState: commitDirect,
     withStateLock: serialize,
+    deliveryTimeoutMs: options.deliveryTimeoutMs,
     isUnavailable: () => closing || quarantined,
     ownerOf: sessionId => owned.get(sessionId),
     botOf: botId => state.bots?.[botId],
@@ -840,6 +845,7 @@ async function mountRuntime(ctx, domain, options = {}) {
       await memory?.archiveGroupMemory?.(room)
       parts?.forgetGroupParts?.(room)
     },
+    recoveryTimeoutMs: options?.groupRecoveryTimeoutMs,
     ...(Number.isFinite(options?.groupGraceMs) ? { graceMs: options.groupGraceMs } : {}),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
@@ -1157,7 +1163,10 @@ async function mountRuntime(ctx, domain, options = {}) {
       operation = { ...operation, stage: 'dispatching' }
       await save(key, operation)
     }
-    await deliver(ctx, { sessionId: operation.sessionId, requestId: `omnimux-bot:${key}`, text, recover, allowSeeded: true }, runnerSignal)
+    await deliver(ctx, {
+      sessionId: operation.sessionId, requestId: `omnimux-bot:${key}`, text, recover, allowSeeded: true,
+      timeoutMs: options.deliveryTimeoutMs,
+    })
     const complete = { ...operation, stage: 'complete' }
     await save(key, complete)
     return receipt(complete)
