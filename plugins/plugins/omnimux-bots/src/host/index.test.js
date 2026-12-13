@@ -2222,3 +2222,102 @@ test('native relay retires a new reference seen only on an already posted user m
     })
   }
 })
+
+test('native relay shares a failed in-flight send without replacing its original references', async t => {
+  for (const path of ['live', 'restart', 'same text', 'interleaved']) {
+    await t.test(path, async t => {
+      const { runtime, room, state, ctx, model, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
+      ctx.logger.warn = () => {}
+      const a = native('a', 'First')
+      const x = native('x', 'Original', 'session-reference')
+      const y = native('y', path === 'same text' ? 'Original' : 'Replacement', 'session-reference')
+      const interleaved = path === 'interleaved'
+      model.append(state.live.get(room.sessionId), 'agent/inbox/spliced', {
+        target: 'next-turn', start: 0, inserted: [a, x],
+      })
+      const post = runtime.groups.postUserMessage
+      const attempts = []
+      runtime.groups.postUserMessage = input => {
+        attempts.push(input.relayMessageIds)
+        if (attempts.length === 1) throw new Error('group write failed after intent')
+        return post(input)
+      }
+      const first = submit(a, x)
+      const other = interleaved && submit(native('b', 'Independent'))
+      const second = submit(a, y)
+      assert.deepEqual((await Promise.all([first, second])).map(step => step.kind), ['reject', 'reject'])
+      if (other) assert.equal((await other).kind, 'enter')
+      assert.deepEqual(attempts, interleaved ? [['a', 'x'], ['b']] : [['a', 'x']])
+      assert.deepEqual(userRows(runtime).map(row => row.text), interleaved ? ['Independent'] : [])
+      const [{ id }] = runtime.snapshot().relayFailures
+      assert.deepEqual(Object.values(state.saved.relayPending).map(item => [item.id, item.messageIds]), [[id, [a.id, x.id]]])
+      const host = path === 'restart' ? await restart() : runtime
+      const receipt = await host.handleHttpRequest({
+        method: 'POST', subpath: `groups/${room.id}/relay-retry`, body: { id },
+      })
+      assert.deepEqual(receipt.row.relayMessageIds, [a.id, x.id])
+      assert.deepEqual(userRows(host).map(row => row.text), interleaved ? ['Independent', 'First'] : ['First'])
+      assert.deepEqual(echoIds(), interleaved ? ['b', 'a'] : ['a'])
+      assert.deepEqual(host.snapshot().relayFailures, [])
+    })
+  }
+})
+
+test('native relay isolates failed reference writes before the pending intent can be saved', async t => {
+  for (const path of ['flush', 'state', 'ledger and flush', 'ledger and state', 'original flush']) {
+    await t.test(path, async t => {
+      const { runtime, ctx, state, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
+      ctx.logger.warn = () => {}
+      const a = native('a', 'First')
+      const b = native('b', 'Next')
+      const x = native('x', 'Only for first', 'session-reference')
+      const original = path === 'original flush'
+      const ledgerDown = path.startsWith('ledger')
+      if (!original) assert.equal((await submit(a)).kind, 'enter')
+      const discard = runtime.groups.discardRelayContexts
+      if (ledgerDown) runtime.groups.discardRelayContexts = () => { throw new Error('marker write failed') }
+      state.flushFailure = path.endsWith('flush')
+      if (path.endsWith('state')) state.beforeSave = () => { throw new Error('intent write failed') }
+      const step = await submit(a, x)
+      state.flushFailure = false
+      state.beforeSave = undefined
+      runtime.groups.discardRelayContexts = discard
+
+      const blocked = ledgerDown || original
+      const host = path === 'ledger and state' || original ? runtime : await restart()
+      if (blocked) {
+        assert.equal(step.kind, 'reject')
+        assert.equal(host.snapshot().relayFailures.length, 1)
+        assert.equal((await submit(b, x)).kind, 'reject')
+        assert.equal((await submit(a, x)).kind, 'enter')
+      } else {
+        assert.equal(step.kind, 'enter')
+      }
+      assert.equal((await submit(b, x)).kind, 'enter')
+      assert.deepEqual(userRows(host).map(row => row.relayMessageIds), [original ? ['a', 'x'] : ['a'], ['b']])
+      assert.deepEqual(echoIds(), ['a', 'b'])
+      assert.deepEqual(host.snapshot().relayFailures, [])
+    })
+  }
+})
+
+test('replaying a larger receipt cannot clear a memory-only reference failure', async t => {
+  const { runtime, ctx, state, native, submit, userRows } = await relayRestartFixture(t)
+  ctx.logger.warn = () => {}
+  const a = native('a', 'First')
+  const b = native('b', 'Next')
+  const x = native('x', 'Only for first', 'session-reference')
+  assert.equal((await submit(a, b)).kind, 'enter')
+  const discard = runtime.groups.discardRelayContexts
+  runtime.groups.discardRelayContexts = () => { throw new Error('marker write failed') }
+  state.beforeSave = () => { throw new Error('intent write failed') }
+  assert.equal((await submit(a, x)).kind, 'reject')
+  state.beforeSave = undefined
+  runtime.groups.discardRelayContexts = discard
+  assert.equal((await submit(a, b)).kind, 'enter')
+  assert.equal(runtime.snapshot().relayFailures.length, 1)
+  assert.equal((await submit(a, x)).kind, 'enter')
+  assert.equal((await submit(native('c', 'Other'), x)).kind, 'enter')
+  assert.deepEqual(userRows(runtime).map(row => row.relayMessageIds), [['a', 'b'], ['c']])
+  assert.deepEqual(runtime.snapshot().relayFailures, [])
+})

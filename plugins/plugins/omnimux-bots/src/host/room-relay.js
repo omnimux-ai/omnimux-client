@@ -150,15 +150,28 @@ export function createRoomRelayService(ctx, {
     }
   }
 
+  // A failed flush or state write can leave the only copy of an intent in
+  // memory. It has the same ownership rules as a persisted retry.
+  function pendingRecords() {
+    const records = { ...getPending() }
+    for (const { record } of failures.values()) records[record.id] = record
+    return records
+  }
+
   async function deliver(record, session, batch, signal, proposed = record) {
     // Two simultaneous preparations of one user input can have different references.
     // Serialize those preparations even though the post receipt is shared.
     const references = new Set([...contextIds(record), ...contextIds(proposed)])
-    if (active.has(record.id) && !references.size) return active.get(record.id)
+    const inFlight = active.get(record.id)
+    if (inFlight && !references.size) return inFlight
     const existingFailure = failures.get(record.id)
     const previous = sessionTails.get(record.sessionId) ?? Promise.resolve()
     const run = previous.catch(() => undefined).then(async () => {
+      // An overlapping preparation may retire new references only after the
+      // original succeeds. Propagate its failure without replacing its retry data.
+      if (inFlight) await inFlight
       let subsumedByPending = false
+      let retryRecord = record
       try {
         signal?.throwIfAborted()
         const assertOriginal = () => {
@@ -169,7 +182,7 @@ export function createRoomRelayService(ctx, {
         }
         assertOriginal()
         const target = { roomId: record.roomId, expectedRelaySessionId: record.sessionId }
-        const pending = Object.values(getPending()).filter(item =>
+        const pending = Object.values(pendingRecords()).filter(item =>
           item.roomId === record.roomId && item.sessionId === record.sessionId)
         const sourceIds = new Set(record.messageIds)
         const siblings = pending.filter(item => item.id !== record.id && ownedIds(item).some(id => sourceIds.has(id)))
@@ -191,13 +204,10 @@ export function createRoomRelayService(ctx, {
         const stored = readReceipt(record) ?? (posted ? postReceipt(posted, true) : undefined)
         const recovering = Boolean(stored || pending.some(item => item.id === record.id) || own.some(id => covered.has(id)))
         const persistIntent = async (intent = record) => {
-          const saved = getPending()[record.id]
-          if (saved && intent.messageIds.every(id => saved.messageIds.includes(id))) return
+          if (getPending()[record.id]) return
           // Keep the source durable before publishing its IDs for manual retry.
           await flushNativeSession(ctx, session)
-          await setPending(saved
-            ? { ...saved, messageIds: [...new Set([...saved.messageIds, ...intent.messageIds])] }
-            : intent, true)
+          await setPending(intent, true)
         }
 
         let result = stored
@@ -206,10 +216,16 @@ export function createRoomRelayService(ctx, {
           const discarded = [...references].filter(id => !covered.has(id) && !directIds.has(id)
             && !pending.some(item => item.id !== record.id && item.messageIds.includes(id)))
           if (discarded.length) {
-            await persistIntent({ ...record, messageIds: [...new Set([...record.messageIds, ...discarded])] })
-            assertOriginal()
-            const marker = await getGroups().discardRelayContexts({ ...target, messageIds: discarded })
-            for (const id of discarded) covered.set(id, marker)
+            // The post already exists. Retiring IDs needs no new transcript
+            // or payload. Keep a retry only if the marker write fails.
+            try {
+              const marker = await getGroups().discardRelayContexts({ ...target, messageIds: discarded })
+              for (const id of discarded) covered.set(id, marker)
+            } catch (error) {
+              retryRecord = { ...record, messageIds: [...new Set([...record.messageIds, ...discarded])] }
+              await setPending(retryRecord, true)
+              throw error
+            }
           }
         }
         if (!result && !allCovered) {
@@ -303,7 +319,7 @@ export function createRoomRelayService(ctx, {
           throw new BotError('unknown-delivery', 'The native group transcript is missing original messages.')
         }
         const confirmed = related.filter(item => {
-          const saved = getPending()[item.id]
+          const saved = failures.get(item.id)?.record ?? getPending()[item.id]
           return item.userIds.every(id => ids.has(id))
             && (!saved || saved.messageIds.every(id => covered.has(id)))
         })
@@ -316,7 +332,7 @@ export function createRoomRelayService(ctx, {
       } catch (error) {
         if (!subsumedByPending) {
           const code = error?.code === 'unknown-delivery' ? 'unknown-delivery' : 'unavailable'
-          recordFailure(record, code, batch?.fingerprint === record.fingerprint ? batch : existingFailure?.batch)
+          recordFailure(retryRecord, code, batch?.fingerprint === record.fingerprint ? batch : existingFailure?.batch)
         }
         throw error
       }
@@ -351,7 +367,7 @@ export function createRoomRelayService(ctx, {
     if (!batch) return undefined
     const proposed = relayRecord(room, batch)
     const failure = failures.get(proposed.id)
-    const record = getPending()[proposed.id] ?? failure?.record ?? proposed
+    const record = failure?.record ?? getPending()[proposed.id] ?? proposed
     const exactBatch = batch.fingerprint === record.fingerprint ? batch : (failure?.batch ?? batch)
     return deliver(record, agent.session, exactBatch, signal, proposed)
   }
@@ -362,7 +378,7 @@ export function createRoomRelayService(ctx, {
     }
     const failure = failures.get(id)
     signal?.throwIfAborted()
-    const record = getPending()[id] ?? failure?.record
+    const record = failure?.record ?? getPending()[id]
     if (!record) {
       const sessionId = getRoom(roomId)?.sessionId
       const receipt = sessionId ? readReceipt({ roomId, id, sessionId }) : undefined
