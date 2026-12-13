@@ -8,9 +8,10 @@ import {
   sendJson as sendHostKitJson,
 } from '../../lib/host-kit.js'
 import { AVATAR_SECRET_PATTERN, SECRET_PATTERN } from '../errors/redact.js'
+import { assertLocalWrite, isLocalRequest, readOriginHeaders } from './local-origin.js'
 
 export { hostRequestRejection, requestRejection } from '../../lib/host-kit.js'
-export { assertLocalWrite, isLocalRequest, readOriginHeaders } from './local-origin.js'
+export { assertLocalWrite, isLocalRequest, readOriginHeaders }
 export { AVATAR_SECRET_PATTERN, SECRET_PATTERN }
 
 export const DEFAULT_JSON_BODY_MAX_BYTES = 16 * 1024 * 1024
@@ -80,4 +81,47 @@ export async function readJsonBody(req, maxBytes = DEFAULT_JSON_BODY_MAX_BYTES) 
     }
     throw error
   }
+}
+
+/**
+ * Enforce strict same-origin/local write admission and send `403 { error: 'not-local' }` on failure.
+ * @param {import('node:http').IncomingMessage | { headers?: Record<string, string | string[] | undefined>, socket?: { encrypted?: boolean } }} req
+ * @param {import('node:http').ServerResponse | { writeHead: Function, end: Function }} res
+ * @returns {boolean}
+ */
+export function requireLocalWrite(req, res) {
+  try {
+    assertLocalWrite({
+      ...readOriginHeaders(req),
+      host: req.headers?.host,
+      secure: Boolean(req.socket?.encrypted),
+    }, { rejectSameSite: true })
+    return true
+  } catch {
+    sendJson(res, 403, { error: 'not-local' })
+    return false
+  }
+}
+
+/**
+ * Handle CORS preflight (`OPTIONS` -> 204) and reject unexpected HTTP methods.
+ * Returns `true` when a response was already sent.
+ * @param {{ method?: string }} req
+ * @param {import('node:http').ServerResponse | { writeHead: Function, end: Function }} res
+ * @param {string | string[]} expected
+ * @param {{ status?: number, error?: string }} [options]
+ * @returns {boolean}
+ */
+export function rejectDisallowedMethod(req, res, expected, { status = 404, error = 'not found' } = {}) {
+  const method = (req?.method || 'GET').toUpperCase()
+  if (method === 'OPTIONS') {
+    sendJson(res, 204, {})
+    return true
+  }
+  const allowed = Array.isArray(expected) ? expected : [expected]
+  if (!allowed.includes(method)) {
+    sendJson(res, status, { error })
+    return true
+  }
+  return false
 }
