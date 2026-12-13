@@ -1,5 +1,6 @@
 import manifest from '../contract/auto-serving-manifest.json' with { type: 'json' }
 import dispositions from '../contract/dispositions.json' with { type: 'json' }
+import { parseModelAndGroup as parseRawModelAndGroup } from '../../../lib/model-contracts.js'
 
 /** Documented aliases only; gateway IDs are case-sensitive. */
 export const PRODUCT_ID_ALIASES = Object.freeze({
@@ -38,6 +39,15 @@ export function toProductId(modelId) {
   const atIndex = trimmed.indexOf('@')
   const baseId = atIndex > 0 ? trimmed.slice(0, atIndex).trim() : trimmed
   return Object.hasOwn(PRODUCT_ID_ALIASES, baseId) ? PRODUCT_ID_ALIASES[baseId] : baseId
+}
+
+/**
+ * Split a model reference like "seedance-2-0@standard" into model and group.
+ * @param {unknown} input
+ * @returns {{ modelId: string, group: string | null }}
+ */
+export function parseModelAndGroup(input) {
+  return parseRawModelAndGroup(input, { strictSingleAt: true, normalizeModelId: toProductId })
 }
 
 /**
