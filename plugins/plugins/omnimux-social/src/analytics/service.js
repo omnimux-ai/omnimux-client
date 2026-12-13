@@ -3,7 +3,7 @@ import { assertAccountAgentUsable, isAccountAgentUsable } from '../accounts/perm
 import { SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { resolveExitKey } from '../risk/controller.js'
-import { buildAnalyticsDashboard } from './aggregator.js'
+import { buildAnalyticsDashboard, classifyWorkHealth, compareWorks as compareWorksAggregator, computeWorkGrowth } from './aggregator.js'
 import { computeProxySignature } from './transport-matrix.js'
 
 const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
@@ -320,11 +320,43 @@ export function createAnalyticsService({
       })
   }
 
+  async function getWorkHistory(workId) {
+    const res = await analyticsStore.getWorkHistory(workId)
+    if (!res) throw new SocialError('not-found', `Analytics work "${workId}" not found`)
+    const accounts = await accountsStore.list({})
+    const acc = accounts.find((a) => a.id === res.work.accountId)
+    const growth = computeWorkGrowth(res.work)
+    const health = classifyWorkHealth(res.work, growth)
+    return {
+      work: {
+        ...res.work,
+        handle: acc?.handle || res.work.accountId,
+        growth,
+        health,
+      },
+      history: res.history,
+    }
+  }
+
+  async function compareWorks(workIds = []) {
+    const [accounts, stored] = await Promise.all([
+      accountsStore.list({}),
+      analyticsStore.readAll(),
+    ])
+    return compareWorksAggregator({
+      works: stored.works,
+      accounts,
+      workIds,
+    })
+  }
+
   return {
     getDashboard,
     syncAccounts,
     schedulePostPublishRefresh,
     listWorks: (filter) => analyticsStore.listWorks(filter),
+    getWorkHistory,
+    compareWorks,
     listSnapshots: (filter) => analyticsStore.listSnapshots(filter),
     deleteAccountData: (id) => analyticsStore.deleteAccountData(id),
   }

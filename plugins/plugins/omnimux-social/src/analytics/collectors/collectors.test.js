@@ -679,4 +679,106 @@ describe('Target profile URL routing and rich profile/media normalization across
     assert.equal(poolCalls[0].proxySignature, 'px:1')
     assert.equal(poolCalls[1].markedStatus, 'ok')
   })
+
+  it('Wave 2 collector hardening: Traditional Chinese counts, early-stop jittered scroll, TikTok imagePost.title/originCover & YouTube TC lockups', async () => {
+    assert.equal(parseHumanCount('1.5萬'), 15_000)
+    assert.equal(parseHumanCount('2.3億'), 230_000_000)
+
+    const ttOut = parseTikTokPayloads([
+      {
+        json: {
+          itemList: [
+            {
+              id: '741999999999999999',
+              imagePost: { title: 'Photo Slide Caption', images: [{ displayImage: { url_list: ['https://p16-sign-va.tiktokcdn.com/img1.jpg'] } }] },
+              video: { originCover: { url_list: ['https://p16-sign-va.tiktokcdn.com/origin.jpg'] } },
+              stats: { playCount: 4100 },
+            },
+          ],
+        },
+      },
+    ])
+    assert.equal(ttOut.items[0].title, 'Photo Slide Caption')
+    assert.equal(ttOut.items[0].coverUrl, 'https://p16-sign-va.tiktokcdn.com/origin.jpg')
+
+    const ytOut = parseYouTubePayloads([
+      {
+        json: {
+          header: {
+            pageHeaderRenderer: {
+              content: {
+                pageHeaderViewModel: {
+                  metadata: {
+                    contentMetadataViewModel: {
+                      metadataRows: [
+                        { metadataParts: [{ text: '2.5萬 位訂閱者' }, { text: '18 部影片' }] },
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          contents: [
+            {
+              lockupViewModel: {
+                contentId: 'yt_tc_001',
+                metadata: {
+                  lockupMetadataViewModel: {
+                    title: { content: '繁體鎖定影片' },
+                    metadata: {
+                      contentMetadataViewModel: {
+                        metadataRows: [{ metadataParts: [{ text: '4.2萬 次觀看' }] }],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    ])
+    assert.equal(ytOut.profileStats.followerCount, 25_000)
+    assert.equal(ytOut.profileStats.worksCount, 18)
+    assert.equal(ytOut.items[0].viewCount, 42_000)
+
+    // Scroll early stop: 2 consecutive zero-growth steps stops early out of maxScrolls=6
+    const scrollDeltas = []
+    let capLen = 1
+    const earlyCollector = createPlatformAnalyticsCollector({
+      platform: 'douyin',
+      waitAfterNavMs: 0,
+      scrollSteps: 6,
+      parseNetworkResponses: () => ({ items: [], profileStats: { followerCount: 100 } }),
+    })
+    await earlyCollector.collect({
+      driver: { stopProfile: async () => ({ ok: true }) },
+      account: { id: 'a1', platform: 'douyin', handle: '@dy', profileId: 'p1' },
+      maxScrolls: 6,
+      scrollDelayRangeMs: [1, 2],
+      scrollDeltaRange: [650, 750],
+      navTimeoutMs: 500,
+      navPollMs: 5,
+      cdpSession: {
+        createNetworkCapture: () => ({
+          start: async () => {},
+          getCaptured: async () => Array.from({ length: capLen }, () => ({})),
+          stop: async () => [],
+        }),
+        call: async () => ({}),
+        scrollWindow: async ({ deltaY }) => {
+          scrollDeltas.push(deltaY)
+          capLen += 0
+        },
+        evalMain: async (script) => {
+          if (script.includes('readyState')) return { href: 'https://creator.douyin.com/manage', readyState: 'complete', hasBody: true, wafMarker: false }
+          if (script.includes('scrollHeight')) return 2400
+          return { url: 'https://creator.douyin.com/manage', title: 'Studio', text: 'works' }
+        },
+      },
+    })
+    assert.equal(scrollDeltas.length, 2, 'must stop after 2 consecutive zero-growth scrolls instead of burning maxScrolls=6')
+    assert.ok(scrollDeltas.every((d) => d >= 650 && d <= 750))
+  })
 })

@@ -84,7 +84,7 @@
       },
       {
         "name": "social_analytics",
-        "summary": "按本地采集数据查询 10 平台数据分析看板/作品/日快照，或在隔离浏览器账号内采集最新作品与粉丝指标（零外部 API）",
+        "summary": "按本地采集数据查询 10 平台数据分析看板（含交集粉丝净增与作品诊断）/作品明细/单作增长轨迹/2–5 作对比/日快照，或在隔离浏览器账号内采集最新作品与粉丝指标（零外部 API）",
         "category": "analytics",
         "isWriteOperation": false,
         "requiresAuth": false

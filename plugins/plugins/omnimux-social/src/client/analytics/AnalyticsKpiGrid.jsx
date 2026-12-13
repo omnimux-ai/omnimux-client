@@ -29,7 +29,14 @@ export function AnalyticsKpiGrid({ kpi = {}, t }) {
         <div className="omnimux-social-card-head">
           <span className="omnimux-social-subline">{t('anaKpiFollowers')}</span>
           {hasFollowerDiff ? (
-            <span className="omnimux-social-muted-tag">{formatSignedNumber(followerDiffVal)}</span>
+            <span
+              className="omnimux-social-muted-tag"
+              title={Number(safeKpi?.followerDiff?.comparedAccountCount || 0) > 0
+                ? t('anaFollowerCompared').replace('{n}', String(safeKpi.followerDiff.comparedAccountCount))
+                : undefined}
+            >
+              {formatSignedNumber(followerDiffVal)}
+            </span>
           ) : (
             <span className="omnimux-social-muted-tag">{t('anaDay1Tag')}</span>
           )}
