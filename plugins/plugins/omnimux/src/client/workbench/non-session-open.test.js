@@ -17,6 +17,7 @@ import {
   bindWorkbenchDeps,
   currentSessionId,
   getLastMountedSessionId,
+  getWorkbenchPluginNavigation,
   getWorkbenchUiWorkspace,
   getWorkbenchWorkspaces,
   navigateToWorkbenchSession,
@@ -487,6 +488,7 @@ test('installHubChrome 通过可选 inject 与懒 ctx.get 绑定 workspaces/uiWo
         || prop === 'sessions'
         || prop === 'betterSidebar'
         || prop === 'sidebarRight'
+        || prop === 'pluginNavigation'
       ) {
         throw new Error(`cannot get property "${String(prop)}" without inject`)
       }
@@ -512,6 +514,17 @@ test('installHubChrome 通过可选 inject 与懒 ctx.get 绑定 workspaces/uiWo
     bindWorkbenchDeps({ uiWorkspace: null })
     assert.equal(navigateToWorkbenchSession('s-lazy'), true)
     assert.deepEqual(navigated, ['s-second', 's-lazy'])
+
+    // pluginNavigation 同理走懒 ctx.get('pluginNavigation')，受限 Peer 未提供时安全返回 undefined
+    const pluginNavGetter = getWorkbenchPluginNavigation()
+    assert.equal(typeof pluginNavGetter, 'function')
+    assert.equal(pluginNavGetter(), undefined)
+    const openedBundles = []
+    const pluginNavSvc = { openBundle: (name) => openedBundles.push(name) }
+    services.set('pluginNavigation', pluginNavSvc)
+    assert.equal(pluginNavGetter(), pluginNavSvc)
+    pluginNavGetter().openBundle('@agents-anywhere/dsh-bridge-next')
+    assert.deepEqual(openedBundles, ['@agents-anywhere/dsh-bridge-next'])
   } finally {
     for (const dispose of disposers.reverse()) dispose()
     resetSidebarCoordinatorForTests()
@@ -519,6 +532,7 @@ test('installHubChrome 通过可选 inject 与懒 ctx.get 绑定 workspaces/uiWo
   }
   assert.equal(getWorkbenchWorkspaces(), null)
   assert.equal(getWorkbenchUiWorkspace(), null)
+  assert.equal(getWorkbenchPluginNavigation(), null)
   assert.equal(WORKBENCH_FOCUS.gui, 'gui')
 })
 

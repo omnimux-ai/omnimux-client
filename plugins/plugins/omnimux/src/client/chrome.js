@@ -24,6 +24,7 @@ import { registerBotWorkspace } from './bot-workspace/index.js'
 import { NS, en, zh } from './locales.js'
 import {
   bindWorkbenchDeps,
+  getWorkbenchPluginNavigation,
   getWorkbenchService,
   getWorkbenchSessionNavigation,
   getWorkbenchUiWorkspace,
@@ -69,6 +70,25 @@ export function installHubChrome(ctx) {
       }
     }
   }, 'omnimux: session navigation lookup')
+  // 插件导航懒解析：ui-plugin-manager 仅在当前 Peer 具备 pluginManager/listBundles 权限时提供；
+  // 绝不能写进顶层 inject，避免受限 Peer 卡在 waiting for activation。
+  const getPluginNavigation = () => {
+    if (typeof ctx.get !== 'function') return undefined
+    try {
+      return ctx.get('pluginNavigation')
+    } catch (error) {
+      console.debug('[omnimux-workbench] lazy pluginNavigation lookup failed', error)
+      return undefined
+    }
+  }
+  ctx.effect(() => {
+    bindWorkbenchDeps({ getPluginNavigation })
+    return () => {
+      if (getWorkbenchPluginNavigation() === getPluginNavigation) {
+        bindWorkbenchDeps({ getPluginNavigation: null })
+      }
+    }
+  }, 'omnimux: plugin navigation lookup')
   // Optional services: layout/sessions ship with the web client; betterSidebar
   // is a community plugin. Never read them on the top-level inject list.
   if (typeof ctx.inject === 'function') {
