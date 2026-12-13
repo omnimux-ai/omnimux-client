@@ -3,7 +3,7 @@ import { Badge, Button, Drawer, IconButton, IconTrashOutline16 } from 'dsh-ui-ki
 import { SelectionCheckbox } from './AccountCard.jsx'
 import { formatDateTime } from './analytics/format.js'
 import { api } from './api.js'
-import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
+import { PlatformBadge, resolvePlatformInfo } from './platforms.js'
 import { formatFileSize, withVideoThumbnailTimeHint } from './publish-capabilities.js'
 
 const VISIBILITY_LABEL_KEY = {
@@ -511,7 +511,7 @@ export function PublishRecordList({
                   </div>
                   <div className="omnimux-social-pub-work-meta">
                     <span className="omnimux-social-inline-val">
-                      <PlatformGlyph platform={pInfo.id} size={12} />
+                      <PlatformBadge platform={pInfo.id} size={16} shape="rounded" />
                       <span>{pInfo.label}</span>
                     </span>
                     {rec.visibility && rec.visibility !== 'public' && (
@@ -767,7 +767,7 @@ export function PublishRecordDrawer({
           <div className="omnimux-social-drawer-section">
             <div className="omnimux-social-card-head">
               <div className="omnimux-social-card-title">
-                <PlatformGlyph platform={plat.id} size={16} />
+                <PlatformBadge platform={plat.id} size={20} shape="rounded" />
                 <span>{record.title || record.caption || t('pubModeText')}</span>
               </div>
               {taskStatusIndicator(tasks.length === 1 ? tasks[0].status : record.status, t)}

@@ -501,3 +501,49 @@ test('M5 SM2 private-archives subroutes enforce owner auth, sameOrigin, confirme
   }
   qa.dispose()
 })
+
+test('requestError forwards structured details on known Bot errors but omits them on internal errors', async () => {
+  const routes = new Map()
+  let nextErr
+  const dispose = registerBotRoutes({
+    register(value) {
+      routes.set(`${value.kind}:${value.path}`, value)
+      return () => { routes.delete(`${value.kind}:${value.path}`) }
+    },
+  }, {
+    snapshot: () => ({ bots: [], ownedSessionIds: [], blockedSessionIds: [] }),
+    run() { throw nextErr },
+  })
+  const route = routes.get('exact:/omnimux/bots')
+  const send = async (err) => {
+    nextErr = err
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify({ action: 'finishTask' }))]), {
+      method: 'POST', url: '/omnimux/bots', headers: { host: HOST, origin: ORIGIN, 'content-type': 'application/json' }, socket: { encrypted: false },
+    })
+    const res = Object.assign(new EventEmitter(), {
+      writeHead(status, fields) { this.status = status; this.headers = fields },
+      end(body) { this.writableEnded = true; this.body = JSON.parse(body) },
+    })
+    await route.handler(req, res, OWNER)
+    return res
+  }
+
+  const busyRes = await send(Object.assign(new Error('Task blocked'), {
+    code: 'busy',
+    details: { kind: 'close_guard', openCalls: [{ callId: 'c1' }] },
+  }))
+  assert.equal(busyRes.status, 409)
+  assert.deepEqual(busyRes.body, {
+    ok: false,
+    code: 'busy',
+    details: { kind: 'close_guard', openCalls: [{ callId: 'c1' }] },
+  })
+
+  const internalRes = await send(Object.assign(new Error('db exploded'), {
+    details: { secretPath: '/internal/only' },
+  }))
+  assert.equal(internalRes.status, 500)
+  assert.deepEqual(internalRes.body, { ok: false, code: 'internal' })
+
+  dispose()
+})

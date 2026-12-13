@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { IconCheckOutline16 } from 'dsh-ui-kit'
-import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
+import { PlatformGlyph, resolvePlatformBadgeGlyphSize, resolvePlatformBadgeStyle, resolvePlatformInfo } from './platforms.js'
 
 function isValidAvatarSrc(raw) {
   const val = typeof raw === 'string' ? raw.trim() : ''
@@ -87,10 +87,8 @@ export function PublishAccountAvatar({ account, label }) {
 
   const plat = resolvePlatformInfo(account?.platform)
   const initial = resolveAvatarInitial(account, label)
-  const hasBrandHex = typeof plat.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(plat.color)
-  const knownPlatform = Boolean(plat.id && plat.id !== 'unknown' && hasBrandHex)
-  const badgeStyle = knownPlatform ? { '--stage-social-plat-bg': plat.color } : undefined
-  const badgeId = knownPlatform ? plat.id : 'unknown'
+  const { badgeId, surface, spec, style: badgeStyle } = resolvePlatformBadgeStyle(account?.platform)
+  const badgeGlyphSize = resolvePlatformBadgeGlyphSize(spec, 16, 'circle')
 
   return (
     <span className="omnimux-social-account-avatar-wrap">
@@ -113,10 +111,11 @@ export function PublishAccountAvatar({ account, label }) {
         className="omnimux-social-account-plat-badge"
         style={badgeStyle}
         data-platform-badge={badgeId}
+        data-platform-surface={surface}
         title={plat.label}
         aria-hidden="true"
       >
-        <PlatformGlyph platform={plat.id} size={10} />
+        <PlatformGlyph platform={badgeId} size={badgeGlyphSize} variant="badge" />
       </span>
     </span>
   )

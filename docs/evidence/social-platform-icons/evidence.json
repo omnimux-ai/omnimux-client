@@ -1,0 +1,211 @@
+{
+  "issue": "#912",
+  "harness": "ego-browser Real Chromium + esbuild SocialStage bundle",
+  "viewports": [
+    "1440x900",
+    "390x844"
+  ],
+  "themes": [
+    "dark",
+    "light"
+  ],
+  "assertions": {
+    "darkMetrics": {
+      "cardCount": 12,
+      "badgeCount": 12,
+      "overflowPx": 0,
+      "byPlatform": {
+        "tiktok": {
+          "surface": "light",
+          "shape": "rounded",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "hasGradient": false,
+          "width": 20,
+          "height": 20,
+          "svgWidth": 14,
+          "svgHeight": 14
+        },
+        "wechat-channels": {
+          "surface": "brand",
+          "shape": "rounded",
+          "backgroundColor": "rgb(250, 157, 59)",
+          "hasGradient": false,
+          "width": 20,
+          "height": 20,
+          "svgWidth": 17,
+          "svgHeight": 17
+        },
+        "douyin": {
+          "surface": "dark",
+          "shape": "rounded",
+          "backgroundColor": "rgb(22, 24, 35)",
+          "hasGradient": false,
+          "width": 20,
+          "height": 20,
+          "svgWidth": 14,
+          "svgHeight": 14
+        },
+        "xhs": {
+          "surface": "brand",
+          "shape": "rounded",
+          "backgroundColor": "rgb(255, 36, 66)",
+          "hasGradient": false,
+          "width": 20,
+          "height": 20,
+          "svgWidth": 19,
+          "svgHeight": 19
+        },
+        "youtube": {
+          "surface": "brand",
+          "shape": "rounded",
+          "backgroundColor": "rgb(255, 0, 0)",
+          "hasGradient": false,
+          "width": 20,
+          "height": 20,
+          "svgWidth": 14,
+          "svgHeight": 14
+        },
+        "instagram": {
+          "surface": "brand",
+          "shape": "rounded",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "hasGradient": true,
+          "width": 20,
+          "height": 20,
+          "svgWidth": 13,
+          "svgHeight": 13
+        },
+        "x": {
+          "surface": "dark",
+          "shape": "rounded",
+          "backgroundColor": "rgb(15, 20, 25)",
+          "hasGradient": false,
+          "width": 20,
+          "height": 20,
+          "svgWidth": 13,
+          "svgHeight": 13
+        },
+        "facebook": {
+          "surface": "brand",
+          "shape": "rounded",
+          "backgroundColor": "rgb(24, 119, 242)",
+          "hasGradient": false,
+          "width": 20,
+          "height": 20,
+          "svgWidth": 17,
+          "svgHeight": 17
+        },
+        "kuaishou": {
+          "surface": "brand",
+          "shape": "rounded",
+          "backgroundColor": "rgb(255, 73, 6)",
+          "hasGradient": false,
+          "width": 20,
+          "height": 20,
+          "svgWidth": 14,
+          "svgHeight": 14
+        },
+        "bilibili": {
+          "surface": "brand",
+          "shape": "rounded",
+          "backgroundColor": "rgb(0, 161, 214)",
+          "hasGradient": false,
+          "width": 20,
+          "height": 20,
+          "svgWidth": 15,
+          "svgHeight": 15
+        },
+        "unknown": {
+          "surface": "neutral",
+          "shape": "rounded",
+          "backgroundColor": "rgb(53, 54, 56)",
+          "hasGradient": false,
+          "width": 20,
+          "height": 20,
+          "svgWidth": 14,
+          "svgHeight": 14
+        }
+      }
+    },
+    "lightMetrics": {
+      "darkTheme": false,
+      "bodyBg": "rgb(255, 255, 255)",
+      "tiktokBg": "rgb(255, 255, 255)",
+      "tiktokShadow": "rgba(0, 0, 0, 0.1) 0px 0px 0px 1px inset",
+      "douyinBg": "rgb(22, 24, 35)",
+      "unknownBg": "rgb(255, 255, 255)"
+    },
+    "tableMetrics": {
+      "rows": 12,
+      "menuOptions": 11,
+      "menuBadges": 10,
+      "tableBadges": 12
+    },
+    "inspectorMetrics": {
+      "totalBadgesNow": 13,
+      "drawerBadgePlatforms": [
+        "wechat-channels"
+      ]
+    },
+    "recordsMetrics": {
+      "recordBadges": 4,
+      "platforms": [
+        "tiktok",
+        "douyin",
+        "xhs",
+        "wechat-channels"
+      ]
+    },
+    "publishDrawerMetrics": {
+      "totalBadges": 4,
+      "pickerBadges": 4
+    },
+    "analyticsMetrics": {
+      "badgeCount": 14,
+      "platforms": [
+        "tiktok",
+        "douyin",
+        "xhs",
+        "wechat-channels",
+        "youtube",
+        "bilibili",
+        "instagram",
+        "x",
+        "kuaishou",
+        "facebook"
+      ]
+    },
+    "riskMetrics": {
+      "badgeCount": 4,
+      "platforms": [
+        "tiktok",
+        "douyin",
+        "xhs",
+        "wechat-channels"
+      ]
+    },
+    "mobileMetrics": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflowPx": 0,
+      "badgeCount": 16
+    },
+    "cornerBadgeMetrics": {
+      "cornerBox": 20,
+      "xGlyph": 8,
+      "xhsGlyph": 12,
+      "railXhsGlyph": 18
+    }
+  },
+  "screenshots": [
+    "01-cards-dark-1440.png",
+    "02-cards-light-1440.png",
+    "03-table-dropdown-dark-1440.png",
+    "04-inspector-drawer-dark-1440.png",
+    "05-publish-drawer-dark-1440.png",
+    "06-publish-drawer-light-1440.png",
+    "07-cards-mobile-390.png",
+    "08-publish-records-dark-1440.png",
+    "09-analytics-dark-1440.png"
+  ]
+}

@@ -13,7 +13,7 @@ import {
 } from 'dsh-ui-kit'
 import { formatDateTime } from './analytics/format.js'
 import { api } from './api.js'
-import { PlatformGlyph, resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
+import { buildPlatformSelectOptions, PlatformBadge, resolvePlatformInfo } from './platforms.js'
 
 function riskStageBadge(stage, t) {
   switch (stage) {
@@ -208,10 +208,7 @@ export function RiskGuardTab({
   const restrictedCount = summary.restricted ?? 0
   const openBreakersCount = summary.openBreakers ?? activeBreakers.length
 
-  const platformFilterOptions = useMemo(() => ([
-    { value: 'all', label: t('filterAll') },
-    ...SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label })),
-  ]), [t])
+  const platformFilterOptions = useMemo(() => buildPlatformSelectOptions(t('filterAll')), [t])
 
   const stageFilterOptions = [
     { value: 'all', label: t('filterAll') },
@@ -423,7 +420,7 @@ export function RiskGuardTab({
                 <div key={item.accountId} className="omnimux-social-card">
                   <div className="omnimux-social-card-head">
                     <span className="omnimux-social-card-title">
-                      <PlatformGlyph platform={item.platform} size={14} />
+                      <PlatformBadge platform={item.platform} size={18} shape="rounded" />
                       <span>{item.handle}</span>
                       <span className="omnimux-social-muted-tag">{pInfo.label}</span>
                     </span>

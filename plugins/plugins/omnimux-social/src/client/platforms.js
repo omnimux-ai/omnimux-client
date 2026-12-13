@@ -1,5 +1,9 @@
 import { createElement } from 'react'
-import { EXTENDED_SOCIAL_PLATFORMS, getPlatformMeta } from 'dsh-ui-kit/social-platforms'
+import {
+  EXTENDED_SOCIAL_PLATFORMS,
+  getPlatformIconSpec,
+  getPlatformMeta,
+} from 'dsh-ui-kit/social-platforms'
 
 export const SOCIAL_PLATFORMS = Object.freeze(
   EXTENDED_SOCIAL_PLATFORMS.map((id) => {
@@ -15,6 +19,22 @@ export function resolvePlatformInfo(platformId) {
     label: meta.label,
     tone: meta.tone,
     color: meta.color,
+  }
+}
+
+/**
+ * Resolve shared badge surface metadata and CSS custom properties for a platform.
+ * Unrecognized platforms return `badgeId: 'unknown'` and `style: undefined`
+ * so no inline brand color is injected.
+ */
+export function resolvePlatformBadgeStyle(platformId) {
+  const spec = getPlatformIconSpec(platformId)
+  const known = spec.id !== 'unknown' && typeof spec.badgeBackground === 'string' && spec.badgeBackground.length > 0
+  return {
+    badgeId: known ? spec.id : 'unknown',
+    surface: known ? spec.badgeSurface : 'neutral',
+    spec: known ? spec : getPlatformIconSpec('unknown'),
+    style: known ? { '--stage-social-plat-bg': spec.badgeBackground } : undefined,
   }
 }
 
@@ -36,86 +56,98 @@ export function formatGroupLabel(group, t) {
   return raw
 }
 
+function renderPlatformVectorSvg(vector, size) {
+  return createElement(
+    'svg',
+    {
+      width: size,
+      height: size,
+      viewBox: vector.viewBox,
+      fill: 'none',
+      'aria-hidden': 'true',
+    },
+    vector.elements.map((el, idx) => createElement(el.tag, { key: idx, ...el.attrs })),
+  )
+}
+
 /**
- * Geometric original vector glyphs keyed cleanly to canonical platform IDs.
+ * Structured vector glyphs sourced from `dsh-ui-kit/social-platforms`.
  */
-export function PlatformGlyph({ platform, size = 14 }) {
+export function PlatformGlyph({ platform, size = 14, variant = 'mono' }) {
   const id = resolvePlatformInfo(platform).id
-  const base = {
-    width: size,
-    height: size,
-    viewBox: '0 0 16 16',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: '1.6',
-    strokeLinecap: 'round',
-    strokeLinejoin: 'round',
-    'aria-hidden': 'true',
-  }
+  const mode = variant === 'badge' ? 'badge' : 'mono'
   switch (id) {
     case 'tiktok':
-      return createElement('svg', base, [
-        createElement('path', { key: 't1', d: 'M9.5 2.5v7.2a2.7 2.7 0 1 1-2.2-2.6' }),
-        createElement('path', { key: 't2', d: 'M9.5 3.2c1 1.4 2.2 2.2 3.8 2.3' }),
-      ])
     case 'x':
-      return createElement('svg', base, [
-        createElement('path', { key: 'x1', d: 'M3 2.5 13 13.5' }),
-        createElement('path', { key: 'x2', d: 'M13 2.5 3 13.5' }),
-      ])
     case 'youtube':
-      return createElement('svg', base, [
-        createElement('rect', { key: 'y1', x: '1.8', y: '3.5', width: '12.4', height: '9', rx: '2.4' }),
-        createElement('path', { key: 'y2', d: 'M6.8 6.1v3.8L10.3 8 6.8 6.1Z', fill: 'currentColor', stroke: 'none' }),
-      ])
-    case 'facebook':
-      return createElement('svg', base, [
-        createElement('rect', { key: 'f1', x: '2.2', y: '2.2', width: '11.6', height: '11.6', rx: '2.8' }),
-        createElement('path', { key: 'f2', d: 'M9.6 13.6V8.6h1.6l.3-1.9H9.6V5.6c0-.5.2-.9.9-.9h1.1V3h-1.6c-1.5 0-2.3.9-2.3 2.3v1.4H6.4v1.9h1.3v5' }),
-      ])
-    case 'douyin':
-      return createElement('svg', base, [
-        createElement('path', { key: 'd1', d: 'M9.2 2.4v7.4a2.8 2.8 0 1 1-2.5-2.8' }),
-        createElement('path', { key: 'd2', d: 'M9.2 2.4c.7 1.6 2 2.7 3.8 2.9' }),
-        createElement('circle', { key: 'd3', cx: '6.5', cy: '9.8', r: '0.9', fill: 'currentColor', stroke: 'none' }),
-      ])
-    case 'xhs':
-      return createElement('svg', base, [
-        createElement('rect', { key: 'r1', x: '2.2', y: '3.2', width: '11.6', height: '9.6', rx: '2.4' }),
-        createElement('path', { key: 'r2', d: 'M5.1 8h5.8' }),
-        createElement('path', { key: 'r3', d: 'M8 5.4v5.2' }),
-      ])
-    case 'kuaishou':
-      return createElement('svg', base, [
-        createElement('circle', { key: 'k1', cx: '6.3', cy: '5.5', r: '1.8' }),
-        createElement('circle', { key: 'k2', cx: '10.3', cy: '5.5', r: '1.8' }),
-        createElement('rect', { key: 'k3', x: '2.6', y: '7.5', width: '8.8', height: '5.3', rx: '1.6' }),
-        createElement('path', { key: 'k4', d: 'M11.4 9.1 13.6 7.9v4.4l-2.2-1.2' }),
-      ])
-    case 'wechat-channels':
-      return createElement('svg', base, [
-        createElement('circle', { key: 'w1', cx: '8', cy: '8', r: '5.6' }),
-        createElement('path', { key: 'w2', d: 'M6.4 5.9v4.2L10.3 8 6.4 5.9Z' }),
-      ])
-    case 'bilibili':
-      return createElement('svg', base, [
-        createElement('path', { key: 'b1', d: 'M5.2 2.4 7 4.2' }),
-        createElement('path', { key: 'b2', d: 'M10.8 2.4 9 4.2' }),
-        createElement('rect', { key: 'b3', x: '2.2', y: '4.4', width: '11.6', height: '8.6', rx: '2.2' }),
-        createElement('path', { key: 'b4', d: 'M5.6 8v1.3M10.4 8v1.3' }),
-      ])
     case 'instagram':
-      return createElement('svg', base, [
-        createElement('rect', { key: 'i1', x: '2.2', y: '2.2', width: '11.6', height: '11.6', rx: '3.2' }),
-        createElement('circle', { key: 'i2', cx: '8', cy: '8', r: '2.6' }),
-        createElement('circle', { key: 'i3', cx: '11.3', cy: '4.7', r: '0.6', fill: 'currentColor', stroke: 'none' }),
-      ])
+    case 'facebook':
+    case 'douyin':
+    case 'xhs':
+    case 'kuaishou':
+    case 'wechat-channels':
+    case 'bilibili':
+      return renderPlatformVectorSvg(getPlatformIconSpec(id)[mode], size)
     default:
-      return createElement('svg', base, [
-        createElement('circle', { key: 'g1', cx: '8', cy: '8', r: '5.5' }),
-        createElement('path', { key: 'g2', d: 'M2.7 8h10.6' }),
-        createElement('path', { key: 'g3', d: 'M8 2.5c1.7 1.5 1.7 9.5 0 11' }),
-        createElement('path', { key: 'g4', d: 'M8 2.5c-1.7 1.5-1.7 9.5 0 11' }),
-      ])
+      return renderPlatformVectorSvg(getPlatformIconSpec('unknown')[mode], size)
   }
+}
+
+/**
+ * Compute pixel size for a platform glyph inside a rounded or circular container
+ * so wide wordmarks (xhs) and full-diagonal marks (x) stay clear of circular clips.
+ */
+export function resolvePlatformBadgeGlyphSize(spec, innerSize, shape = 'rounded') {
+  const safeInner = Math.max(10, Number(innerSize) || 20)
+  const scale = typeof spec?.badgeGlyphScale === 'number' ? spec.badgeGlyphScale : 0.68
+  const shapeFactor = shape === 'circle' ? 0.82 : 1
+  return Math.max(8, Math.round(safeInner * scale * shapeFactor))
+}
+
+/**
+ * Framed platform brand badge with automatic light/dark contrast border handling.
+ * Uses phrasing `<span>` so it can safely render inside dsh-ui-kit `<Button>` triggers.
+ */
+export function PlatformBadge({
+  platform,
+  size = 20,
+  shape = 'rounded',
+  className = '',
+  showTitle = false,
+}) {
+  const info = resolvePlatformInfo(platform)
+  const { badgeId, surface, spec, style } = resolvePlatformBadgeStyle(platform)
+  const glyphSize = resolvePlatformBadgeGlyphSize(spec, size, shape)
+  const mergedClassName = className
+    ? `omnimux-social-plat-badge ${className}`
+    : 'omnimux-social-plat-badge'
+  const mergedStyle = style
+    ? { '--stage-social-plat-size': `${size}px`, ...style }
+    : { '--stage-social-plat-size': `${size}px` }
+
+  return createElement(
+    'span',
+    {
+      className: mergedClassName,
+      'data-platform-badge': badgeId,
+      'data-platform-shape': shape,
+      'data-platform-surface': surface,
+      style: mergedStyle,
+      title: showTitle ? info.label : undefined,
+      'aria-hidden': 'true',
+    },
+    createElement(PlatformGlyph, { platform: badgeId, size: glyphSize, variant: 'badge' }),
+  )
+}
+
+/**
+ * Build DropdownSelect options across all canonical platforms with brand badge icons.
+ */
+export function buildPlatformSelectOptions(allLabel = null, iconSize = 16) {
+  const items = SOCIAL_PLATFORMS.map((p) => ({
+    value: p.id,
+    label: p.label,
+    icon: createElement(PlatformBadge, { platform: p.id, size: iconSize, shape: 'rounded' }),
+  }))
+  return allLabel != null ? [{ value: 'all', label: allLabel }, ...items] : items
 }

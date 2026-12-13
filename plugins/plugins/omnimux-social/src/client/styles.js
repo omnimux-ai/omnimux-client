@@ -1097,12 +1097,41 @@ export const STYLES = `
   align-items: center;
   justify-content: center;
 }
+.omnimux-social-plat-badge {
+  width: var(--stage-social-plat-size, 20px);
+  height: var(--stage-social-plat-size, 20px);
+  border-radius: var(--dsw-radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--stage-social-plat-bg, var(--dsw-alias-bg-layer-3));
+  background-clip: padding-box;
+  color: var(--dsw-alias-label-on-color);
+  overflow: hidden;
+}
+.omnimux-social-plat-badge[data-platform-shape="circle"] {
+  border-radius: 999px;
+}
+.omnimux-social-plat-badge[data-platform-surface="light"] {
+  color: var(--dsw-static-neutral-bluish-1000);
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2);
+}
+.omnimux-social-plat-badge[data-platform-surface="dark"] {
+  color: var(--dsw-alias-label-on-color);
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l3);
+}
+.omnimux-social-plat-badge[data-platform-badge="unknown"] {
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-secondary);
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2);
+}
 .omnimux-social-account-plat-badge {
   position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 18px;
-  height: 18px;
+  right: -3px;
+  bottom: -3px;
+  width: 20px;
+  height: 20px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
@@ -1111,11 +1140,17 @@ export const STYLES = `
   background-clip: padding-box;
   color: var(--dsw-alias-label-on-color);
   border: 2px solid var(--dsw-alias-bg-layer-1);
+  overflow: hidden;
   transition: border-color 120ms ease;
 }
-.omnimux-social-account-plat-badge[data-platform-badge="wechat-channels"],
-.omnimux-social-account-plat-badge[data-platform-badge="bilibili"] {
+.omnimux-social-account-plat-badge[data-platform-surface="light"],
+.omnimux-social-account-plat-badge[data-platform-badge="tiktok"] {
   color: var(--dsw-static-neutral-bluish-1000);
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2);
+}
+.omnimux-social-account-plat-badge[data-platform-surface="dark"] {
+  color: var(--dsw-alias-label-on-color);
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l3);
 }
 .omnimux-social-account-plat-badge[data-platform-badge="unknown"] {
   background: var(--dsw-alias-bg-layer-3);
@@ -1569,15 +1604,22 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   justify-content: center;
   flex-shrink: 0;
   background: var(--stage-social-plat-bg, var(--dsw-alias-bg-layer-3));
+  background-clip: padding-box;
   color: var(--dsw-alias-label-on-color);
+  overflow: hidden;
 }
 .omnimux-social-acc-drawer-plat-icon[data-platform-badge="all"] {
   background: var(--dsw-alias-bg-layer-3);
   color: var(--dsw-alias-label-primary);
 }
-.omnimux-social-acc-drawer-plat-icon[data-platform-badge="wechat-channels"],
-.omnimux-social-acc-drawer-plat-icon[data-platform-badge="bilibili"] {
+.omnimux-social-acc-drawer-plat-icon[data-platform-surface="light"],
+.omnimux-social-acc-drawer-plat-icon[data-platform-badge="tiktok"] {
   color: var(--dsw-static-neutral-bluish-1000);
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2);
+}
+.omnimux-social-acc-drawer-plat-icon[data-platform-surface="dark"] {
+  color: var(--dsw-alias-label-on-color);
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l3);
 }
 .omnimux-social-acc-drawer-right {
   display: flex;
@@ -1722,8 +1764,8 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   flex-shrink: 0;
 }
 .omnimux-social-acc-lead-glyph {

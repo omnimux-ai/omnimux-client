@@ -16,7 +16,7 @@
 
 ## 回归验证
 
-保持测试和输入一致，用 Node 模块加载钩子只将七个 Bot Host 文件和 Hub 的 apply.js 换回 `e5cf1a3b` 的实现。执行 `node --test --test-name-pattern='^(group startup |explicit delivery |late Bot registration)' plugins/plugins/omnimux-bots/src/host/{groups,index}.test.js plugins/plugins/omnimux/src/host/bot-llm-bridge.test.js`。基线 25 项失败，正常唤醒对照 1 项通过。换回首版修复 `127a17c3` 后仍有 4 项失败，最终实现 26 项均通过。
+保持测试和输入一致，用 Node 模块加载钩子只将七个 Bot Host 文件和 Hub 的 apply.js 分别换回 `e5cf1a3b` 和同步 #921 后的 `f7984e44` 实现。执行 `node --test --test-name-pattern='^(group startup |explicit delivery |late Bot registration)' plugins/plugins/omnimux-bots/src/host/{groups,index}.test.js plugins/plugins/omnimux/src/host/bot-llm-bridge.test.js`。两次基线均为 25 项失败，正常唤醒对照 1 项通过。同步 #921 前换回首版修复 `127a17c3` 后仍有 4 项失败，最终实现 26 项均通过。
 
 ### 独立群恢复与同群保序
 

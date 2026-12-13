@@ -824,6 +824,7 @@ export function installLocalAgents(rt, opts = {}) {
     localAgentOf,
     localAgentSupportsFork: _route => false,
     localAgentContext: sessionId => adapter.contextOf(sessionId),
+    localAgentActivity: sessionId => adapter.activityOf(sessionId),
     localAgentLaunchPreset: (route) => {
       const meta = resolveRouteMeta(route)
       return meta ? { id: route, kind: meta.spec.kind, available: Boolean(meta.executable) } : undefined
