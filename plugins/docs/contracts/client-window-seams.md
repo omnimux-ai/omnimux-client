@@ -56,12 +56,12 @@ OmniMux 客户端插件分别独立打包为单文件 `lib/client.js`（由宿�
 | `__omnimuxComposerPrefill` | `plugins/packages/client-shared/src/composer-prefill.js` (`STORE_KEY`) | `omnimux`（`promptFenceGenerate.ts`）与 `omnimux-viewer`（`MediaViewerComposer.jsx`、`prefill-claim.js`） | 媒体预览器回填聊天输入栏的跨包单例 Store | `active` |
 | `__omnimuxReference` | `plugins/plugins/omnimux/src/client/reference/index.ts` | `omnimux-assets` (`add-to-chat.js`)、`omnimux-products` (`reference.js`)、`omnimux-workflow` (`useAddToConversation.ts`) | 统一实体引用分发接口（资产、商品、画布节点统一送入对话） | `active` |
 | `__omnimuxShadowContext` | `plugins/plugins/omnimux/src/client/reference/shadow-context.ts` | `omnimux` (`reference/shadow-context.ts`) | 引用上下文影子表单例（防止重复实例化） | `internal-guard` |
-| `__omnimuxActivePreset` | `plugins/plugins/omnimux/src/client/agent-preset-enhancer.js` | `omnimux` (`isTikTokAgentPreset.js`、`expertBootstrapCatalog.js`)、`omnimux-market` (`skill-picker-logic.js`) | 当前会话激活的 Agent 预设标识，供快捷技能栏、专家首启引导条与预设绑定过滤读取 | `active` |
+| `__omnimuxActivePreset` | `plugins/plugins/omnimux/src/client/agent-preset-dom.js`（由 `agent-preset-enhancer.js` 桶重导出） | `omnimux` (`isTikTokAgentPreset.js`、`expertBootstrapCatalog.js`)、`omnimux-market` (`skill-picker-logic.js`) | 当前会话激活的 Agent 预设标识，供快捷技能栏、专家首启引导条与预设绑定过滤读取 | `active` |
 | `__omnimuxActiveSkill` | `plugins/packages/client-shared/src/skill-event.js`、`omnimux-market` (`session-create.js`, `skill-picker.js`) | `omnimux`、`omnimux-market` | 当前输入栏选中的 Skill 状态与同步缓存 | `active` |
 | `__omnimuxSkillLibrary` | `plugins/plugins/omnimux-market/src/client/apply.js` | `omnimux` (`ComposerQuickShortcuts.jsx`、`catalog.js`、`index.js`) | 出厂预设技能只读解析通道：`{ resolvePresetSkill(slug) }`（无会话态，严格只读） | `active` |
 | `__omnimuxExpertStarters` | `plugins/plugins/omnimux-market/src/client/apply.js`（由 `skill-plaza.js` 经 `.update()` 原地刷新） | `omnimux` (`expertBootstrapCatalog.js`、`ExpertBootstrapBar.jsx`) | 专家市场 SOP 专家空白会话起手式只读通道：`{ resolveStarters(presetId), listExpertIds(), update(items) }`，卸载时由 `apply.js` 按对象身份清理 | `active` |
 | `__omnimuxInstalledSkills` | 宿主/运行态按需注入（未注入时安全降级） | `omnimux` (`composer-commands-i18n.js`) | 已安装技能列表只读快照，供斜杠命令补全过滤 | `legacy-compat` |
-| `__omnimuxPresetAvatars` | 宿主可选注入（`PRESET_AVATAR_HOST_KEY`） | `omnimux` (`agent-preset-enhancer.js`) | 预设头像覆盖映射表（缺失时回落确定性生成头像） | `active` |
+| `__omnimuxPresetAvatars` | 宿主可选注入（`PRESET_AVATAR_HOST_KEY`） | `omnimux` (`agent-preset-catalog.js`、`agent-preset-enhancer.js`) | 预设头像覆盖映射表（缺失时回落确定性生成头像） | `active` |
 | `__omnimuxSessionPrefill` | `plugins/plugins/omnimux/src/client/session-prefill/mount.js` | `omnimux-inspiration` (`session-prefill.js`) | 新建或跳转会话时的一次性预填文本通道 | `active` |
 | `__omnimuxLocale` | `plugins/plugins/omnimux/src/client/chrome.js` (`LOCALE_GLOBAL_KEY`) | `omnimux` (`promptFenceGenerate.ts`、`welcome-greeting.js`、`focus-store.js`、`ModelPicker.jsx`、`ExpertBootstrapBar.jsx`)、`omnimux-market` (`i18n.js` 兜底) | 当前宿主 `locale` 服务引用缓存 | `active` |
 
