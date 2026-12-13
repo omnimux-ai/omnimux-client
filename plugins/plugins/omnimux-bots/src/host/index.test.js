@@ -1868,6 +1868,57 @@ test('native relay never transfers ambiguous context to a new message from a mix
   assert.deepEqual(runtime.groups.readRoomHistory(other.id).rows.filter(row => row.from === 'user').map(row => row.text), ['One'])
 })
 
+test('native relay does not transfer the same pending reference after a second split or restart', async t => {
+  for (const cold of [false, true]) {
+    const { runtime, ctx, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
+    const first = native('a', 'First')
+    const next = native('b', 'Next')
+    const other = native('c', 'Other')
+    const ambiguous = native('x', 'Unknown owner', 'session-reference')
+    ctx.logger.warn = () => {}
+    assert.equal((await submit(first)).kind, 'enter')
+    assert.equal((await submit(first, next, ambiguous)).kind, 'reject')
+    const host = cold ? await restart() : runtime
+    const posts = []
+    const post = host.groups.postUserMessage
+    host.groups.postUserMessage = input => {
+      posts.push(input)
+      return post(input)
+    }
+    const pending = host.snapshot().relayFailures.map(entry => entry.id)
+    assert.equal(pending.length, 1)
+    assert.equal((await submit(next, ambiguous)).kind, 'reject')
+    assert.equal((await submit(other, ambiguous)).kind, 'reject')
+    assert.equal((await submit(ambiguous)).kind, 'reject')
+    assert.deepEqual(host.snapshot().relayFailures.map(entry => entry.id), pending)
+    assert.deepEqual(posts, [])
+    assert.deepEqual(echoIds(), [first.id])
+    assert.equal((await submit(other)).kind, 'enter')
+    assert.equal((await submit(next, native('fresh', 'For next', 'session-reference'))).kind, 'enter')
+    assert.deepEqual(posts.map(input => input.extraContextTexts), [[], ['For next']])
+    assert.deepEqual(userRows(host).map(row => row.text), ['First', 'Other', 'Next'])
+    assert.deepEqual(host.snapshot().relayFailures, [])
+  }
+})
+
+test('native relay filters an already posted reference even when the next step has only new user IDs', async t => {
+  const { runtime, native, submit } = await relayRestartFixture(t)
+  const original = native('original', 'First')
+  const posted = native('known', 'Prior context', 'session-reference')
+  assert.equal((await submit(original, posted)).kind, 'enter')
+  const posts = []
+  const post = runtime.groups.postUserMessage
+  runtime.groups.postUserMessage = input => {
+    posts.push(input)
+    return post(input)
+  }
+  const fresh = native('fresh', 'New context', 'session-reference')
+  const next = native('next', 'Next')
+  assert.equal((await submit(next, posted, fresh)).kind, 'enter')
+  assert.deepEqual(posts.map(input => input.extraContextTexts), [['New context']])
+  assert.deepEqual(posts[0].relayMessageIds, [next.id, fresh.id])
+})
+
 test('native relay cold retry recovers the original message identity after a group write failure', async t => {
   const model = fixture()
   const { state, ctx } = model

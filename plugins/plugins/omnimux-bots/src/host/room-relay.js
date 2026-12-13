@@ -197,6 +197,13 @@ export function createRoomRelayService(ctx, {
           // later, once the earlier intent no longer owns the overlap.
           const at = pending.findIndex(item => item.id === record.id)
           const earlier = at === -1 ? pending : pending.slice(0, at)
+          // Splitting a pending batch does not establish who owns its prepared
+          // context. Keep one recovery record and require a freshly prepared input.
+          if (batch.sourceMessages.some(message => isContext(message) && !covered.has(message.id)
+            && earlier.some(item => item.messageIds.includes(message.id)))) {
+            subsumedByPending = true
+            throw new BotError('unknown-delivery', 'Recover the original group delivery before reusing its context.')
+          }
           const earlierIds = new Set(earlier.flatMap(item => {
             const originalIds = ownedIds(item)
             const outstanding = originalIds.filter(id => !covered.has(id))
@@ -214,9 +221,9 @@ export function createRoomRelayService(ctx, {
           }
 
           let postBatch = batch
-          if (unconfirmed.length < own.length) {
+          if (batch.sourceMessages.some(message => covered.has(message.id))) {
             const remaining = batch.sourceMessages.filter(message => !covered.has(message.id))
-            if (record.userIds.length && remaining.some(isContext)) {
+            if (record.userIds.length && unconfirmed.length < own.length && remaining.some(isContext)) {
               // A prepared context without a proved owner cannot be attached
               // to a different user message.
               await persistIntent()

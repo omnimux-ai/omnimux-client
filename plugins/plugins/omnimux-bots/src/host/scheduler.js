@@ -658,10 +658,11 @@ export function createScheduler(ctx, {
             for (const work of candidates.values()) {
               // A new explicit answer can supersede a cold read. A broad pump cannot.
               if (!recoveringSessions.has(work.sessionId) || runWorkIds.includes(work.workId)) {
-                if (work.hasReply && !activeWorkClaims.has(work.workId)) {
-                  await recoverRunningWithNewInput(work)
-                } else if (work.originKind === 'bot' && work.kind === 'task') {
+                if (work.originKind === 'bot' && work.kind === 'task' && work.activeDeliveryKey && work.sessionId
+                  && !recoveringSessions.has(work.sessionId)) {
                   checkMissedEnd(work)
+                } else if (work.hasReply && !activeWorkClaims.has(work.workId)) {
+                  await recoverRunningWithNewInput(work)
                 }
               }
             }
@@ -1511,17 +1512,21 @@ export function createScheduler(ctx, {
     if (claim && (claim.delivering || claim.workId !== workId || claim.deliveryKey !== key || claim.claimToken !== work.claimToken)) return
     if (turn && (!claim || turn.info?.coordWorkId !== workId || turn.turn !== work.activeTurn
       || (turn.info.idempotencyKey ?? turn.info.rpcId) !== key)) return
+    const detachedReply = work.hasReply && !claim && !turn
     const canCheck = () => isCurrentDelivery(work) && !recoveringSessions.has(sessionId)
       && activeClaims.get(sessionId) === claim && liveTurns.get(sessionId) === turn
       && activeWorkClaims.get(workId) === (claim ? sessionId : undefined)
       && ctx.agents?.get?.(sessionId) === agent && (!agent || agent.status === 'idle')
-      && !inputBlocked?.(sessionId) && !isTaskFinishing?.(sessionId) && !hasNativeActivity(sessionId)
-      && (resolveLogicalSession?.(work.logicalAddress) ?? sessionId) === sessionId
-      && !coordDb.hasBlockingWaits(workId)
+      && !isTaskFinishing?.(sessionId) && !hasNativeActivity(sessionId)
+      && (detachedReply || (!inputBlocked?.(sessionId) && !coordDb.hasBlockingWaits(workId)
+        && (resolveLogicalSession?.(work.logicalAddress) ?? sessionId) === sessionId))
     if (!canCheck()) return
     checkingReceipts.add(workId)
     void probe(sessionId, () => withDeadline(async signal => {
       if (!canCheck()) return
+      // An answer or result may need the original queue/hold policy. Share
+      // the same per-session slot and deadline with missing-end probes.
+      if (detachedReply) return recoverRunningWithNewInput(work, signal, canCheck)
       const proof = await queryDeliveryStatus(ctx, sessionId, { idempotencyKey: key }, { dshHome, signal })
       if (signal.aborted || !canCheck() || !proof.consumed || proof.idempotencyKey !== key
         || (Number.isInteger(work.activeTurn) && proof.turn !== work.activeTurn)
@@ -1541,19 +1546,22 @@ export function createScheduler(ctx, {
       enqueueWokenWorks(result)
       if (result.settled) emitWorkSettled({ outcome: result.work.status, ...result })
       return true
+    }, () => {
+      if (detachedReply && canCheck()) holdTimedOut(work, sessionId)
     })).finally(() => checkingReceipts.delete(workId)).then(changed => {
       if (isStopped()) return
-      // A revision's own kick can arrive during the read. Recheck that specific
-      // delivery once with the new revision instead of accepting a stale proof.
+      // A revision or the first reply can arrive during the read. Recheck
+      // that delivery once if the new input's own kick was coalesced.
       const latest = coordDb.getWork(workId)
       if (changed) return kickScheduler()
-      if (latest?.status === 'running' && latest.activeDeliveryKey === key && latest.revision !== work.revision) {
+      if (latest?.status !== 'running' || latest.activeDeliveryKey !== key) return
+      if (latest.revision !== work.revision || (!work.hasReply && coordDb.listRecoverableRunning({ workId })[0]?.hasReply)) {
         return kickScheduler({ workId })
       }
     }).catch(error => warn('omnimux-bots: recovery of missing turn end failed', error))
   }
 
-  async function recoverRunningWithNewInput(work) {
+  async function recoverRunningWithNewInput(work, signal, canCheck) {
     if (isStopped()) return
     const sessionId = work.sessionId ?? resolveLogicalSession?.(work.logicalAddress)
     const routedSession = resolveLogicalSession?.(work.logicalAddress)
@@ -1569,17 +1577,18 @@ export function createScheduler(ctx, {
     // Direct task follow-ups already have separate receipt recovery. Retain their original owner.
     if (followUpKey) return
     const query = work.activeDeliveryKey ? { idempotencyKey: work.activeDeliveryKey } : { turn: work.activeTurn }
-    const isCurrent = () => canRecover() && isCurrentDelivery(work)
+    const isCurrent = () => !signal?.aborted && canRecover() && (canCheck ? canCheck() : isCurrentDelivery(work))
     let status
     try {
-      status = await queryDeliveryStatus(ctx, sessionId, query, { dshHome })
+      status = await queryDeliveryStatus(ctx, sessionId, query, { dshHome, signal })
     } catch (error) {
-      if (isCurrent()) enqueueWokenWorks(coordDb.pauseWork(work.workId, {
+      if (!isCurrent()) return
+      enqueueWokenWorks(coordDb.pauseWork(work.workId, {
         status: 'needs_verification',
         reason: work.originKind === 'bot' ? 'delegate_delivery_unknown' : 'delivery_status_unreadable',
         detail: { sessionId, query, code: error?.code ?? null },
       }))
-      return
+      return true
     }
     if (!isCurrent()) return
     if ((status.status === 'queued' && !status.claimReturned) || status.status === 'running') return
@@ -1593,6 +1602,7 @@ export function createScheduler(ctx, {
     })
     enqueueWokenWorks(reconciled)
     if (reconciled.settled) emitWorkSettled({ outcome: reconciled.work?.status, ...reconciled })
+    return reconciled.work?.status !== 'running'
   }
 
   // D2 Cold Crash Recovery on startup.

@@ -1615,6 +1615,63 @@ test('a slow missed-end read does not block independent dispatch or overwrite ca
   assert.deepEqual(h.settled, [])
 })
 
+test('slow detached delegation receipts with saved answers or results do not stall other sessions or start duplicate reads', async t => {
+  for (const kind of ['result', 'answer']) {
+    for (const duringRead of [false, true]) {
+      const gate = Promise.withResolvers()
+      let reads = 0
+      const h = await missedReceipt(t, { beforeObserve: async () => { ++reads; await gate.promise } })
+      t.after(() => gate.resolve())
+      const reply = () => h.db.receiveMessage({ workId: h.workId, kind, bodyPreview: 'Saved input', wake: false })
+      if (!duringRead) reply()
+      const peer = h.db.createWork({ botId: 'other', kind: 'task', sessionId: 'other-session' }).work
+      h.db.receiveMessage({ workId: peer.workId, kind: 'request', bodyPreview: 'Independent' })
+      const pending = h.scheduler.kickScheduler()
+      await drain()
+      assert.equal(reads, 1)
+      assert.deepEqual(h.prompts.map(p => p.sessionId), [peer.sessionId])
+      if (duringRead) reply()
+      const second = h.scheduler.kickScheduler({ workId: h.workId })
+      await drain()
+      assert.equal(reads, 1)
+      gate.resolve()
+      await Promise.all([pending, second])
+      await drain()
+      assert.deepEqual(h.prompts.map(p => p.sessionId), [peer.sessionId, h.sessionId])
+      assert.match(h.prompts[1].content[0].text, /Saved input/)
+      assert.doesNotMatch(h.prompts[1].content[0].text, /Do this once/)
+      assert.deepEqual(h.settled, [])
+    }
+  }
+})
+
+test('a timed-out detached answer keeps the key and ignores a late receipt until the bounded recheck', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const gate = Promise.withResolvers()
+  let reads = 0
+  const h = await missedReceipt(t, { recoveryTimeoutMs: 30, recoveryRetryMs: 3,
+    beforeObserve: async () => { if (++reads === 1) await gate.promise } })
+  t.after(() => gate.resolve())
+  h.db.receiveMessage({ workId: h.workId, kind: 'answer', bodyPreview: 'Saved answer', wake: false })
+  await h.scheduler.kickScheduler()
+  await drain()
+  t.mock.timers.tick(30)
+  await drain()
+  const work = h.db.getWork(h.workId)
+  assert.equal(work.pauseReason, 'delivery_probe_timeout')
+  assert.equal(work.activeDeliveryKey, h.key)
+  gate.resolve()
+  await drain()
+  assert.equal(h.db.getWork(h.workId).status, 'needs_verification')
+  assert.equal(h.prompts.length, 0)
+  t.mock.timers.tick(3)
+  await drain()
+  assert.equal(reads, 2)
+  assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId])
+  assert.match(h.prompts[0].content[0].text, /Saved answer/)
+  assert.doesNotMatch(h.prompts[0].content[0].text, /Do this once/)
+})
+
 test('live and recovered tool failures hold the delegation and notify its caller once, even with a pending revision', async t => {
   for (const liveEnd of [true, false]) {
     for (const interrupted of [true, false]) {
