@@ -25,12 +25,14 @@ describe('Wave 3 Redacted Diagnostics', () => {
     const sampleAuth = ['Bearer', 'eyJ_fake_jwt_token_987654'].join(' ')
     const sampleBasicAuth = ['Authorization:', 'Basic', 'dXNlcjpwYXNz'].join(' ')
     const sampleCookie = ['Cookie:', 'sid=1;', 'SESSDATA=secret_val_999'].join(' ')
+    const sampleQuotedCookieHeader = ['Cookie:', 'sid="a=1";', 'SESSDATA=quoted_cookie_tail'].join(' ')
     const sampleQuotedApiKey = ['api_key', '"my_api_key_123"'].join('=')
+    const sampleQuotedPwdSpaces = ['password', '"hello secret_spaces_val"'].join('=')
     const sampleJsonTok = JSON.stringify({ token: 'my_secret_123' })
     const sampleSk = ['sk', '1234567890abcdef1234'].join('-')
 
     const scrubbed = sanitizeDiagnosticText(
-      `spawn ${sampleUserPath} (${sampleFileUri}) (${sampleLocalhostFileUri}) win ${sampleWinForward} fallback ${sampleHomePath} via ${sampleProxyUrl} ${sampleAuth} ${sampleBasicAuth} ${sampleCookie} ${sampleQuotedApiKey} ${sampleJsonTok} ${sampleSk}`,
+      `spawn ${sampleUserPath} (${sampleFileUri}) (${sampleLocalhostFileUri}) win ${sampleWinForward} fallback ${sampleHomePath} via ${sampleProxyUrl} ${sampleAuth} ${sampleBasicAuth} ${sampleCookie} ${sampleQuotedApiKey} ${sampleQuotedPwdSpaces} ${sampleJsonTok} ${sampleSk}`,
     )
     assert.equal(scrubbed.includes('demo-op'), false)
     assert.equal(scrubbed.includes('worker'), false)
@@ -40,12 +42,21 @@ describe('Wave 3 Redacted Diagnostics', () => {
     assert.equal(scrubbed.includes('dXNlcjpwYXNz'), false)
     assert.equal(scrubbed.includes('secret_val_999'), false)
     assert.equal(scrubbed.includes('my_api_key_123'), false)
+    assert.equal(scrubbed.includes('secret_spaces_val'), false)
     assert.equal(scrubbed.includes('my_secret_123'), false)
     assert.equal(scrubbed.includes('1234567890abcdef1234'), false)
     assert.equal(scrubbed.includes('file://localhost'), false)
     assert.equal(scrubbed.includes('C:'), false)
     assert.equal(containsLeakedSecret(scrubbed), false)
     assert.ok(scrubbed.includes('<local-path>'))
+
+    const scrubbedCookieHeader = sanitizeDiagnosticText(sampleQuotedCookieHeader)
+    assert.equal(scrubbedCookieHeader.includes('quoted_cookie_tail'), false)
+    assert.equal(containsLeakedSecret(scrubbedCookieHeader), false)
+    const scrubbedQuotedPwd = sanitizeDiagnosticText(sampleQuotedPwdSpaces)
+    assert.equal(scrubbedQuotedPwd.includes('hello'), false)
+    assert.equal(scrubbedQuotedPwd.includes('secret_spaces_val'), false)
+    assert.equal(containsLeakedSecret(scrubbedQuotedPwd), false)
 
     const diag = buildRedactedDiagnostics({
       overview: {

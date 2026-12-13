@@ -118,6 +118,7 @@ describe('Wave 3 UI E2E: SSE ActivityCenterPopover, polling fallback, RuntimeEnv
       let currentTimeoutSec = 600
       let clearCalls = 0
       let diagCalls = 0
+      let publishRecordsFetchCount = 0
       let copiedText = ''
 
       Object.defineProperty(dom.window, 'isSecureContext', { value: true, configurable: true })
@@ -190,6 +191,7 @@ describe('Wave 3 UI E2E: SSE ActivityCenterPopover, polling fallback, RuntimeEnv
         } else if (target.includes('/accounts')) {
           payload = { ok: true, accounts: [], groups: [] }
         } else if (target.includes('/publish/records')) {
+          publishRecordsFetchCount += 1
           payload = { ok: true, records: [{ id: 'rec_active', status: 'submitting', tasks: [{ id: 'tk_1', status: 'submitting' }] }] }
         } else if (target.includes('/proxies') || target.includes('/profiles') || target.includes('/blocklists') || target.includes('/extensions')) {
           payload = { ok: true, profiles: [], proxies: [], blocklists: [], extensions: [] }
@@ -273,6 +275,20 @@ describe('Wave 3 UI E2E: SSE ActivityCenterPopover, polling fallback, RuntimeEnv
       await React.act(async () => { mount.querySelector('[data-risk-preset-btn="high_volume"]').click() })
       assert.equal(currentPreset, 'high_volume')
       await t.waitFor(() => assert.ok(mount.querySelector('[data-risk-preset="high_volume"][data-active="true"]')))
+
+      // Snapshot transition from active -> terminal (e.g. post-drain recovery) must refresh /publish/records
+      const beforeRecoveryFetches = publishRecordsFetchCount
+      await React.act(async () => {
+        instances[0].emit('task_update', {
+          task: { id: 'pub_drain_repro', kind: 'publish', label: '@demo - Drain Repro', status: 'running', percent: 45 },
+        })
+      })
+      await React.act(async () => {
+        instances[0].emit('snapshot', {
+          tasks: [{ id: 'pub_drain_repro', kind: 'publish', label: '@demo - Drain Repro', status: 'completed', percent: 100 }],
+        })
+      })
+      await t.waitFor(() => assert.ok(publishRecordsFetchCount > beforeRecoveryFetches))
 
       React.act(() => { root.unmount() })
       assert.equal(instances[0].closed, true)

@@ -7,11 +7,11 @@ const SK_TOKEN_RE = /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/g
 const INLINE_URL_USERINFO_RE = /(\b(?:https?|socks5h?|socks4a?):\/\/)[^/\s@"'`<>]+@/gi
 const SENSITIVE_FIELD_NAME_RE =
   /^(?:cookie|set-cookie|apikey|api_key|token|secret|password|passwd|pass|authorization|proxy_pass|session_id|sessionid|dek|ork|private_key|profile_key|cookie_key|org_key|org_root_key|credentials)$/i
-const QUOTED_SECRET_KV_RE =
-  /(["']?(?:password|passwd|pass|secret|token|access_token|refresh_token|session_token|lock_token|challenge_token|rotate_url|api[_-]?key|apikey|client_secret|authorization|profile_key|cookie_key|org_root_key|org_key|private_key|proxy_pass|session_id|sessionid|cookie|set-cookie|dek|ork)["']?\s*[:=]\s*)(["'])(?!\[REDACTED\])[^"']*\2/gi
-const COOKIE_HEADER_RE = /\b(cookie|set-cookie)\s*[:=]\s*(?!\[REDACTED\])[^\r\n"'`}]+/gi
+const COOKIE_HEADER_RE = /\b(cookie|set-cookie)\s*[:=]\s*(?!\[REDACTED\])[^\r\n}]+/gi
 const AUTH_HEADER_RE =
   /\b(authorization)\s*[:=]\s*["']?(?!\[REDACTED\])(?:(?:bearer|basic|token|digest|hmac)\s+)?[A-Za-z0-9._~+/=-]{6,}["']?/gi
+const QUOTED_SECRET_KV_RE =
+  /(["']?(?:password|passwd|pass|secret|token|access_token|refresh_token|session_token|lock_token|challenge_token|rotate_url|api[_-]?key|apikey|client_secret|authorization|profile_key|cookie_key|org_root_key|org_key|private_key|proxy_pass|session_id|sessionid|cookie|set-cookie|dek|ork)["']?\s*[:=]\s*)(["'])(?!\[REDACTED\])(?:\\[\s\S]|(?!\2)[^\\])*\2/gi
 const UNQUOTED_SECRET_KV_RE =
   /(\b(?:password|passwd|pass|secret|token|access_token|refresh_token|session_token|lock_token|challenge_token|rotate_url|api[_-]?key|apikey|client_secret|authorization|profile_key|cookie_key|org_root_key|org_key|private_key|proxy_pass|session_id|sessionid|cookie|set-cookie|dek|ork)\s*[:=]\s*)(?!\[REDACTED\])[^\s"'`,;)\]}]+/gi
 
@@ -24,14 +24,14 @@ export function sanitizeDiagnosticText(raw) {
   if (raw === null || raw === undefined) return ''
   const str = typeof raw === 'string' ? raw : String(raw)
   if (!str) return ''
-  let out = redactLogLine(str)
+  let out = str.replace(QUOTED_SECRET_KV_RE, '$1$2[REDACTED]$2')
+  out = out.replace(COOKIE_HEADER_RE, '$1=[REDACTED]')
+  out = out.replace(AUTH_HEADER_RE, '$1=[REDACTED]')
+  out = redactLogLine(out)
   out = out.replace(INLINE_URL_USERINFO_RE, '$1[REDACTED]@')
   out = out.replace(LOCAL_FILE_URI_RE, '<local-path>')
   out = out.replace(WIN_USER_PATH_RE, '<local-path>')
   out = out.replace(UNIX_HOME_PATH_RE, '<local-path>')
-  out = out.replace(QUOTED_SECRET_KV_RE, '$1$2[REDACTED]$2')
-  out = out.replace(COOKIE_HEADER_RE, '$1=[REDACTED]')
-  out = out.replace(AUTH_HEADER_RE, '$1=[REDACTED]')
   out = out.replace(UNQUOTED_SECRET_KV_RE, '$1[REDACTED]')
   out = out.replace(SK_TOKEN_RE, '[REDACTED]')
   return out

@@ -97,6 +97,52 @@ describe('Wave 3 ProgressHub, SSE stream cap, producer wiring & routes', () => {
     capHub.dispose()
   })
 
+  it('marks snapshot dirty on clearCompleted while SSE subscriber is backpressured by heartbeat', async () => {
+    const hbHub = createProgressHub({ maxTasks: 50, heartbeatMs: 15 })
+    hbHub.upsert({ id: 'hb_done', kind: 'publish', label: 'Done Before Clear', status: 'completed', percent: 100 })
+
+    const slowRes = createMockSseRes()
+    let allowWrite = true
+    let resolveHeartbeat
+    const heartbeatBackpressured = new Promise((resolve) => {
+      resolveHeartbeat = resolve
+    })
+    slowRes.write = (chunk) => {
+      const text = String(chunk)
+      slowRes.chunks.push(text)
+      if (text.startsWith(': keepalive')) {
+        allowWrite = false
+        resolveHeartbeat()
+      }
+      return allowWrite
+    }
+
+    hbHub.subscribe(slowRes, { clientId: 'hb_slow' })
+    let timeoutId
+    try {
+      await Promise.race([
+        heartbeatBackpressured,
+        new Promise((_, reject) => {
+          timeoutId = setTimeout(() => reject(new Error('heartbeat did not fire')), 1000)
+        }),
+      ])
+    } finally {
+      clearTimeout(timeoutId)
+    }
+
+    const cleared = hbHub.clearCompleted()
+    assert.equal(cleared.clearedCount, 1)
+    const beforeDrainChunks = slowRes.chunks.length
+
+    allowWrite = true
+    slowRes.emit('drain')
+    assert.equal(slowRes.chunks.length, beforeDrainChunks + 1)
+    const snapshotFrame = slowRes.chunks.at(-1)
+    assert.ok(snapshotFrame.includes('event: snapshot'))
+    assert.equal(snapshotFrame.includes('hb_done'), false)
+    hbHub.dispose()
+  })
+
   it('caps SSE streams per client (<=2), writes snapshots/updates/heartbeats, and cleans up on dispose', async () => {
     const hub = createProgressHub({ maxTasks: 50, maxStreamsPerClient: 2, heartbeatMs: 25 })
     hub.upsert({ id: 'pub_1', kind: 'publish', label: 'Task 1', status: 'running', percent: 30 })
