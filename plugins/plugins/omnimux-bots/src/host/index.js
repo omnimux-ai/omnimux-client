@@ -846,6 +846,8 @@ async function mountRuntime(ctx, domain, options = {}) {
       parts?.forgetGroupParts?.(room)
     },
     recoveryTimeoutMs: options?.groupRecoveryTimeoutMs,
+    jobNoticeMs: options?.groupJobNoticeMs,
+    jobTimeoutMs: options?.groupJobTimeoutMs,
     ...(Number.isFinite(options?.groupGraceMs) ? { graceMs: options.groupGraceMs } : {}),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })

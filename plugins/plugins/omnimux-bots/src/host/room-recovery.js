@@ -1,4 +1,5 @@
 import { inspectDeliveryStatusFromEvents } from './delivery.js'
+import { createRoomJobTracker } from './room-jobs.js'
 import { digest, invitationId } from './room-posts.js'
 import { readRelayContext } from './room-relay.js'
 import { assertSession, observe, resolveSessionAgent } from './sessions.js'
@@ -9,7 +10,7 @@ export function isExplicitRoomStop(cause) {
 
 // A cold observation can include synthetic end events. Only the persisted
 // prefix of the original session can prove consumption or completion.
-export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent, signal) {
+export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent, signal, trackJobs) {
   if (!sessionId || !idempotencyKey || !isCurrent()) return
   const agent = ctx.agents?.get?.(sessionId)
   let observed
@@ -24,7 +25,8 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent
     const end = session || observed.source === 'live' ? events?.length : observed.persistedEventCount
     if (!Array.isArray(events) || !Number.isSafeInteger(end) || end > events.length ||
         !Number.isSafeInteger(inherited) || inherited < 0 || end < inherited) return
-    const result = inspectDeliveryStatusFromEvents(events.slice(inherited, end), { idempotencyKey }, {
+    const own = events.slice(inherited, end)
+    const result = inspectDeliveryStatusFromEvents(own, { idempotencyKey }, {
       liveStatus: agent?.status, liveInbox: agent?.inbox,
     })
     // A returned pre-step input can still execute. Do not override an
@@ -32,6 +34,22 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent
     if (result.interruptedTools?.length || result.claimReturned) return
     const liveHeader = session || observed.source === 'live' ? source.header : undefined
     if (result.status === 'completed' && result.consumed && ['completed', 'max-tokens'].includes(result.turnEndKind)) {
+      if (trackJobs) {
+        const jobs = createRoomJobTracker(sessionId, idempotencyKey)
+        for (const event of own) jobs.observe(event)
+        const reply = jobs.result()
+        if (reply) {
+          // Native jobs are process-local. A plugin reload may still have
+          // the owner, but after a cold start never relaunch the original.
+          if (reply.status === 'running') {
+            const current = agent && ctx.get?.('jobs')?.list?.(sessionId)
+            const attached = reply.phase === 'answer' ? agent?.status === 'running'
+              : jobs.jobIds().every(id => current?.some(job => job.owner === sessionId && job.id === id))
+            if (!attached) return { status: 'stopped', stoppedByJob: true, liveHeader, error: 'Background job reply interrupted' }
+          }
+          return { ...reply, liveHeader }
+        }
+      }
       return { status: 'done', liveHeader, text: result.assistantText ?? '' }
     }
     // Match live settlement for explicit endings. A synthetic interruption,
@@ -56,7 +74,7 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent
       observed = undefined
       const resolved = await resolveSessionAgent(ctx, sessionId, isCurrent)
       if (!resolved?.agent || ctx.agents?.get?.(sessionId) !== resolved.agent) return
-      return roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent, signal)
+      return roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent, signal, trackJobs)
     }
     if (result.status === 'queued') return { status: 'queued' }
   } finally {

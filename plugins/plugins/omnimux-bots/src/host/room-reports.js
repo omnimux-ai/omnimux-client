@@ -306,6 +306,7 @@ export function createRoomReportsService({
   function recordRoundOnReports(room, round, { aborted = false } = {}) {
     for (const report of listActiveReports(room.id)) {
       if (report.status !== 'tracking') continue
+      if (round.replyForReportId && round.replyForReportId !== report.id) continue
       const toName = ref => botOf?.(ref)?.name ?? ref
       const names = Array.isArray(report.ids) ? report.ids.map(id => botOf?.(id)?.name).filter(Boolean) : undefined
       const rawPassed = (round.passed ?? []).map(toName).filter(Boolean)
@@ -402,6 +403,8 @@ export function createRoomReportsService({
       const allRows = (ledger?.range?.(bookId, from, room.seq) ?? []).filter((record) => {
         if (!record || record.event !== undefined || record.openingPost === true) return false
         if (record.reportId && record.reportId === report.id) return false
+        // Two posts can both be open while a member waits for a native job.
+        if (record.replyForReportId && record.replyForReportId !== report.id) return false
         const senderId = record.botId ?? record.from
         if (!senderId || senderId === 'user' || senderId === 'system') return false
         if (record.session === true && record.botId === undefined && record.from === undefined) return false

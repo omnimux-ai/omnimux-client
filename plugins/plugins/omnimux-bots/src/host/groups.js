@@ -21,6 +21,7 @@ import { canonicalDir, sessionQueue } from './scheduler.js'
 import { cancelNativeSession, provisionSession, observe, waitForSignal } from './sessions.js'
 import { BotError } from './state.js'
 import { ROOM_LOG_CACHE_MAX } from './ledger.js'
+import { createRoomJobTracker } from './room-jobs.js'
 import { isExplicitRoomStop, recoverInvitation, roomTurnEvidence } from './room-recovery.js'
 import { digest, invitationId, postReceipt, registerInvitations, roomPostKey } from './room-posts.js'
 
@@ -163,6 +164,8 @@ export function createGroupsService(ctx, {
   onGroupDeleted,
   graceMs = ROOM_WORK_GRACE_MS,
   recoveryTimeoutMs = 3_000,
+  jobNoticeMs = 15_000,
+  jobTimeoutMs = 600_000,
   warn = () => {},
 } = {}) {
   const activeSpeakers = new Map() // `${roomId}:${botId}` -> state
@@ -266,9 +269,9 @@ export function createGroupsService(ctx, {
     }
   }
 
-  function readTurn(key, sessionId, deliveryKey, isCurrent) {
+  function readTurn(key, sessionId, deliveryKey, isCurrent, trackJobs) {
     return awaitRecovery(key, signal => roomTurnEvidence(ctx, sessionId, deliveryKey,
-      () => !signal.aborted && isCurrent(), signal), true)
+      () => !signal.aborted && isCurrent(), signal, trackJobs), true)
   }
 
   async function withStoppingMembers(roomId, botIds, stop, { all = false } = {}) {
@@ -923,8 +926,17 @@ export function createGroupsService(ctx, {
         if (!waiter) return
         const kind = event.type ?? event.kind
         if (waiter.recheck) {
-          if (kind === 'turn/end' || kind === 'turn/error' || kind === 'turn/cancelled') await waiter.recheck()
+          if (kind === 'turn/end' || kind === 'turn/error' || kind === 'turn/cancelled' ||
+              (waiter.jobs && (kind === 'job/settled' || (kind === 'user/message' && event.data?.source?.kind === 'tool-jobs')))) await waiter.recheck()
           return
+        }
+        if (waiter.jobs) {
+          waiter.jobs.observe(event)
+          const result = waiter.jobs.result()
+          if (result) {
+            if (result.status === 'running') return waiter.waitForJob(result.phase)
+            return await waiter.settle(result)
+          }
         }
         if (kind === 'turn/start') {
           waiter.bound = false
@@ -1098,6 +1110,11 @@ export function createGroupsService(ctx, {
         return { status: 'stopped', text: '' }
       }
     }
+    const postKey = providedWorkId && coordDb()?.getWork(providedWorkId)?.meta?.postKey
+    const opening = postKey && ledger?.findByPostKey(groupBook(roomId), postKey)
+    const report = opening?.reportId && roomReports()?.getReportById(opening.reportId)
+    const trackJobs = report?.status === 'tracking' && report.roomId === roomId &&
+      opening.route?.to?.includes(botId) && (!report.ids || report.ids.includes(botId))
     const abortController = new AbortController()
     let activeMemberSessionId = recovery?.sessionId
     if (!activeMemberSessionId) {
@@ -1234,16 +1251,46 @@ export function createGroupsService(ctx, {
       dispatchMemberPrompt({ mediaMode: 'none', targetSessionId: nextSid, reqKey: deliveryKey })
     }
 
+    // Bound both a silent producer and the gap between job/settled and
+    // delivery of its notice. A slow answer is subject only to the total cap.
+    let jobTimer
+    let noticeTimer
+    const clearJobTimers = () => {
+      clearTimeout(jobTimer)
+      clearTimeout(noticeTimer)
+    }
+    const waitForJob = phase => {
+      const expire = () => {
+        if (!disposed && !turnState.settled && sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) {
+          void finalizeTurn({ status: 'stopped', stoppedByJob: true, error: 'Background job reply timed out' })
+        }
+      }
+      if (!jobTimer) {
+        jobTimer = setTimeout(expire, jobTimeoutMs)
+        jobTimer.unref?.()
+        abortController.signal.addEventListener('abort', clearJobTimers, { once: true })
+      }
+      if (phase === 'notice' && !noticeTimer) {
+        noticeTimer = setTimeout(expire, jobNoticeMs)
+        noticeTimer.unref?.()
+      } else if (phase !== 'notice' && noticeTimer) {
+        clearTimeout(noticeTimer)
+        noticeTimer = undefined
+      }
+    }
+
     const replyKey = () => digest(['room-reply', workId, deliveryKey])
     const logReply = (entry, stoppedByRequest = false) => mutateRoom(roomId, async target => {
       if (!isCurrent() && !stoppedByRequest) return { __skipSave: true }
       const postKey = replyKey()
       const existing = ledger?.findByPostKey(groupBook(roomId), postKey)
       if (existing && existing.seq > (target.seq ?? 0)) await reconcileLedger(target)
-      return existing ?? appendRoomRow(target, { ...entry, postKey })
+      return existing ?? appendRoomRow(target, {
+        ...entry, postKey, ...(trackJobs ? { replyForReportId: report.id } : {}),
+      })
     })
 
-    const commitTurn = async ({ status = 'done', text = '', error, stoppedByRequest = false } = {}) => {
+    const commitTurn = async ({ status = 'done', text = '', error, stoppedByRequest = false, stoppedByJob = false } = {}) => {
       if (turnState.settled || disposed) return
       if (!isCurrent() && status !== 'stopped') {
         status = 'stopped'
@@ -1253,6 +1300,7 @@ export function createGroupsService(ctx, {
         await retryTextOnlyFallback()
         return
       }
+      clearJobTimers()
       turnState.settled = true
       if (activeSpeakers.get(activeKey) === turnState) activeSpeakers.delete(activeKey)
       if (sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) sessionWaiters.delete(activeMemberSessionId)
@@ -1342,7 +1390,7 @@ export function createGroupsService(ctx, {
         const db = coordDb()
         try {
           if (status === 'stopped') {
-            const res = db.stopWork(workId, { reason: errorTextOf(error, 'Stopped'), by: 'user' })
+            const res = db.stopWork(workId, { reason: errorTextOf(error, 'Stopped'), by: stoppedByJob ? 'system' : 'user' })
             for (const pId of res?.wokenParents ?? []) {
               const pw = db.getWork(pId)
               if (pw?.kind === 'room_work' && pw.originKind === 'group') wokenGroupParents.push(pId)
@@ -1404,6 +1452,7 @@ export function createGroupsService(ctx, {
       if (refreshed) {
         const worked = status === 'done' && !parsed.passed && Boolean(parsed.text)
         roomReports()?.recordRoundOnReports?.(refreshed, {
+          replyForReportId: trackJobs ? report.id : undefined,
           worked,
           slots: [{ id: bot.id, worked }],
           passed: status === 'done' && parsed.passed ? [bot.name] : [],
@@ -1437,6 +1486,7 @@ export function createGroupsService(ctx, {
     }
 
     const holdTurn = () => {
+      clearJobTimers()
       turnState.settled = true
       if (activeSpeakers.get(activeKey) === turnState) activeSpeakers.delete(activeKey)
       if (sessionWaiters.get(activeMemberSessionId)?.workId === workId) sessionWaiters.delete(activeMemberSessionId)
@@ -1501,6 +1551,8 @@ export function createGroupsService(ctx, {
         workId,
         callId,
         key: deliveryKey,
+        jobs: trackJobs ? createRoomJobTracker(targetSessionId, deliveryKey) : undefined,
+        waitForJob,
         bound: false,
         chunks: [],
         wake: recovery ? () => roomProbes(roomId, wake) : wake,
@@ -1538,7 +1590,7 @@ export function createGroupsService(ctx, {
         }))
         .then(async (res) => {
           if (turnState.settled) return
-          if (res && res.deferred === true) return
+          if (res?.deferred === true || sessionWaiters.get(targetSessionId)?.jobs?.result()) return
           if (res && (typeof res.text === 'string' || res.status || res.ok !== undefined)) {
             const textOut = typeof res.text === 'string'
               ? res.text
@@ -1567,10 +1619,11 @@ export function createGroupsService(ctx, {
       const recheck = async () => {
         const isCurrentTurn = () => isCurrent() && !turnState.settled
         if (!isCurrentTurn()) return
-        const proof = await readTurn(activeKey, activeMemberSessionId, deliveryKey, isCurrentTurn).catch(() => undefined)
+        const proof = await readTurn(activeKey, activeMemberSessionId, deliveryKey, isCurrentTurn, trackJobs).catch(() => undefined)
         if (!isCurrentTurn()) return
         if (!proof) return holdTurn()
         if (proof.status === 'queued') return wake()
+        if (proof.phase) return waitForJob(proof.phase)
         if (!TERMINAL_STATUSES.has(proof.status)) return
         // A previously issued wake can still be running during adoption.
         // Confirm its writer at the final read, including later turn events.
