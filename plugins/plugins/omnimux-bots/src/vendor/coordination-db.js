@@ -77,6 +77,14 @@ const TRANSIENT_DELIVERY_FAILURES = new Set([
 ])
 const isDirectDelegation = work => work.kind === 'task' && work.origin_kind === 'bot' && work.room_id == null
 
+// The scheduler must recognize the same hold before applying dependency barriers.
+export function requiresToolVerification(proof, directDelegation) {
+  return (Array.isArray(proof.interruptedTools) && proof.interruptedTools.length > 0
+      && ['aborted', 'completed', 'failed'].includes(proof.status))
+    || (directDelegation && proof.status === 'failed' && proof.consumed === true
+      && TRANSIENT_DELIVERY_FAILURES.has(proof.error?.code) && proof.toolCalls !== 0)
+}
+
 export class CoordinationError extends Error {
   constructor(code, message, details) {
     super(message)
@@ -2093,10 +2101,7 @@ export function openCoordinationDb({
       // A pre-step failure or keepInbox cancellation put this input back
       // into the native queue. A recovery pass must not start it again.
       if (deliveryStatus.claimReturned) verificationHold = { ...verificationHold, reason: 'native_claim_returned' }
-      const interruptedOutcome = interruptedTools.length > 0 && ['aborted', 'completed', 'failed'].includes(status)
-      const possibleToolEffects = status === 'failed' && consumed && isDirectDelegation(work)
-        && TRANSIENT_DELIVERY_FAILURES.has(deliveryStatus.error?.code) && deliveryStatus.toolCalls !== 0
-      const needsToolVerification = interruptedOutcome || possibleToolEffects
+      const needsToolVerification = requiresToolVerification(deliveryStatus, isDirectDelegation(work))
       if (verificationHold || needsToolVerification) {
         if (consumed) recordConsumedBeforePause()
         const paused = pauseWork(workId, {
@@ -2106,7 +2111,7 @@ export function openCoordinationDb({
           detail: {
             ...verificationHold?.detail,
             interruptedTools,
-            ...(possibleToolEffects ? { toolCalls: deliveryStatus.toolCalls ?? null } : {}),
+            ...(needsToolVerification && status === 'failed' ? { toolCalls: deliveryStatus.toolCalls ?? null } : {}),
             turn: deliveryStatus.turn ?? work.active_turn ?? null,
             deliveryKey,
             cancelCause: deliveryStatus.cancelCause ?? null,

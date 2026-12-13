@@ -41,7 +41,8 @@ function collectBatch(messages) {
       userMessages.push(message)
     } else if (isContext(message)) {
       const context = textOf(message.content).trim()
-      if (context && !extraContextTexts.has(context)) {
+      // Deduplicate the payload text, never the identities needed for replay checks.
+      if (context) {
         extraContextTexts.add(context)
         sourceMessages.push(message)
       }

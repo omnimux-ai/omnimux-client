@@ -1979,6 +1979,26 @@ test('native relay filters an already posted reference even when the next step h
   assert.deepEqual(posts[0].relayMessageIds, [next.id, fresh.id])
 })
 
+test('native relay preserves a fresh context ID with the same text as a replayed reference', async t => {
+  const { runtime, native, submit } = await relayRestartFixture(t)
+  const first = native('first', 'First')
+  const old = native('old', 'Context', 'session-reference')
+  const next = native('next', 'Next')
+  const fresh = native('fresh', 'Context', 'session-reference')
+  assert.equal((await submit(first, old)).kind, 'enter')
+  const posts = []
+  const post = runtime.groups.postUserMessage
+  runtime.groups.postUserMessage = input => {
+    posts.push(input)
+    return post(input)
+  }
+  assert.equal((await submit(next, old, fresh)).kind, 'enter')
+  assert.deepEqual(posts[0].extraContextTexts, ['Context'])
+  assert.deepEqual(posts[0].relayMessageIds, [next.id, fresh.id])
+  assert.equal((await submit(next, fresh, old)).kind, 'enter')
+  assert.equal(posts.length, 1)
+})
+
 test('native relay cold retry recovers the original message identity after a group write failure', async t => {
   const model = fixture()
   const { state, ctx } = model

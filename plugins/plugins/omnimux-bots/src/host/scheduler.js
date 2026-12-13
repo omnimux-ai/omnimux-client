@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
-import { openCoordinationDb, requiresDeliveryProof } from '../vendor/coordination-db.js'
+import { openCoordinationDb, requiresDeliveryProof, requiresToolVerification } from '../vendor/coordination-db.js'
 import { foregroundAddress } from '../vendor/threads.js'
 import { BotError } from './state.js'
 import {
@@ -1014,6 +1014,19 @@ export function createScheduler(ctx, {
 
     if (event.type === 'turn/end') {
       const turnEntry = liveTurns.get(sessionId)
+      const eventTurn = event.data?.turn
+      const currentSession = ctx.sessions?.get?.(sessionId)
+      if (currentSession && currentSession !== session) return
+      // Receipt recovery can already have dispatched a newer revision. Do
+      // not remove its claim, tool state or deferred acknowledgements.
+      if (Number.isInteger(eventTurn)) {
+        if (Number.isInteger(turnEntry?.turn) && eventTurn !== turnEntry.turn) return
+        const claim = activeClaims.get(sessionId)
+        if (!turnEntry && claim?.deliveryKey && !isStopped()) {
+          const claimed = coordDb.getWork(claim.workId)
+          if (claimed?.originKind === 'bot' && claimed.kind === 'task' && claimed.activeTurn !== eventTurn) return
+        }
+      }
       liveTurns.delete(sessionId)
       const fallbackYield = fallbackYieldedSessions.get(sessionId)
       if (fallbackYield !== undefined) fallbackYieldedSessions.delete(sessionId)
@@ -1047,7 +1060,6 @@ export function createScheduler(ctx, {
         return
       }
 
-      const eventTurn = event.data?.turn
       const matchesStrippedTurn = strippedMark !== undefined && (
         strippedMark.turn === undefined
         || (turnEntry?.turn ?? eventTurn) === undefined
@@ -1441,7 +1453,7 @@ export function createScheduler(ctx, {
 
   function hasUncertainTools(work, proof) {
     return work.kind === 'task' && work.originKind === 'bot' && proof.consumed
-      && proof.interruptedTools?.length > 0 && ['completed', 'failed', 'aborted'].includes(proof.status)
+      && requiresToolVerification(proof, work.roomId == null)
   }
 
   async function resumeReturnedWork(work) {

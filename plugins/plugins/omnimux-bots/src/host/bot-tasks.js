@@ -1559,6 +1559,10 @@ export function createBotTasksService(ctx, {
         return
       }
       if (event?.type !== 'turn/end') return
+      const currentSession = ctx.sessions?.get?.(id)
+      const currentTurn = scheduler?.liveTurnEntry?.(id)?.turn
+      if ((currentSession && currentSession !== session)
+          || (Number.isInteger(currentTurn) && Number.isInteger(event.data?.turn) && currentTurn !== event.data.turn)) return
       pendingStripAutoHandoffMsgs.delete(id)
       const strippedMark = strippedEmptyTurnSessions.get(id)
       if (strippedMark !== undefined) strippedEmptyTurnSessions.delete(id)

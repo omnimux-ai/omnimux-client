@@ -1784,6 +1784,61 @@ test('an unknown tool result holds a delegation before native or fallback yield 
   }
 })
 
+test('a missed transient failure after a successful tool still needs verification behind a running child', async t => {
+  const h = await missedReceipt(t, { live: true, kind: 'error' })
+  const child = h.db.createWork({ botId: 'other', kind: 'task', parentWorkId: h.workId, status: 'running' }).work
+  h.db.createCall({ parentWorkId: h.workId, childWorkId: child.workId, callerBotId: 'worker', calleeBotId: 'other' })
+  h.events.at(-1).data.reason.error = { code: 'TIMEOUT' }
+  h.events.splice(-1, 0,
+    { type: 'tool/call', data: { callId: 'first', name: 'save' } },
+    { type: 'tool/result', data: { message: { source: { callId: 'first' } } } },
+  )
+  await h.scheduler.kickScheduler()
+  await drain()
+  const held = h.db.getWork(h.workId)
+  assert.equal(held.pauseReason, 'interrupted_tools')
+  assert.equal(held.pauseDetail.toolCalls, 1)
+  assert.equal(h.db.getWork(child.workId).status, 'running')
+  assert.equal(h.db.listCalls({ childWorkId: child.workId })[0].status, 'open')
+  assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId, h.parent.sessionId])
+  assert.match(h.prompts[1].content[0].text, /needs verification/)
+  assert.deepEqual(h.settled, [])
+})
+
+test('a late recovered turn end cannot close the next revision or erase its live turn', async t => {
+  for (const when of ['started', 'queued', 'replaced']) {
+    const h = await missedReceipt(t, { live: true })
+    const session = h.sessions.get(h.sessionId)
+    const oldEnd = h.events.at(-1)
+    h.db.receiveMessage({ workId: h.workId, kind: 'revise', bodyPreview: 'New scope' })
+    await h.scheduler.kickScheduler()
+    await drain()
+    assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId, h.sessionId])
+    const key = h.db.getWork(h.workId).activeDeliveryKey
+    assert.notEqual(key, h.key)
+    const start = () => {
+      h.emitSessionEvent(session, { type: 'turn/start', data: { turn: 5 } })
+      h.emitSessionEvent(session, { type: 'user/message', data: { source: {
+        idempotencyKey: key, coordWorkId: h.workId, coordThroughSeq: 2,
+      } } })
+      h.emitSessionEvent(session, { type: 'assistant/message', data: { message: { content: 'Latest output' } } })
+    }
+    if (when !== 'queued') start()
+    const end = { type: 'turn/end', data: { turn: 5, reason: { kind: 'completed' } } }
+    if (when === 'replaced') h.emitSessionEvent({ ...session }, end)
+    else h.emitSessionEvent(session, oldEnd)
+    assert.equal(h.db.getWork(h.workId).activeDeliveryKey, key, when)
+    assert.equal(h.scheduler.isLiveTurn(h.sessionId), when !== 'queued')
+    assert.deepEqual(h.settled, [])
+    if (when === 'queued') start()
+    h.emitSessionEvent(session, end)
+    await h.scheduler.kickScheduler()
+    assert.deepEqual(h.settled, [h.workId])
+    assert.equal(h.db.getWork(h.workId).resultSummary, 'Latest output')
+    assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId, h.sessionId, h.parent.sessionId])
+  }
+})
+
 test('manual and timed-out receipt checks preserve a consumed tool interruption without reporting a resume', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   for (const path of ['manual', 'timeout']) {
