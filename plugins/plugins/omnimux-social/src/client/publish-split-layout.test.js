@@ -565,6 +565,19 @@ describe('Left-Right Split Publish Page & Slide-Over Account Selector Drawer', (
       const segActiveMatch = STYLES.match(/\.omnimux-social-crop-presets \.omnimux-social-seg-btn\[aria-pressed="true"\][^{]*\{([^}]*)\}/)
       assert.ok(segActiveMatch)
       assert.ok(segActiveMatch[1].includes('box-shadow: none;'))
+
+      const railHeaderMatch = STYLES.match(/\.omnimux-social-pub-rail-head\s*\{([^}]*)\}/)
+      assert.ok(railHeaderMatch, 'expected .omnimux-social-pub-rail-head rule')
+      assert.ok(railHeaderMatch[1].includes('flex-wrap: wrap;'), 'rail header must wrap gracefully on narrow viewports or long locale copy')
+
+      const railTitleMatch = STYLES.match(/\.omnimux-social-pub-rail-title\s*\{([^}]*)\}/)
+      assert.ok(railTitleMatch, 'expected .omnimux-social-pub-rail-title rule')
+      assert.ok(railTitleMatch[1].includes('white-space: nowrap;'), 'rail title must stay single-line')
+
+      const activeCustomTagMatch = STYLES.match(/\.omnimux-social-pub-rail-item\[data-active="true"\]\s+\.omnimux-social-pub-custom-tag\s*\{([^}]*)\}/)
+      assert.ok(activeCustomTagMatch, 'expected active custom tag contrast override rule')
+      assert.ok(activeCustomTagMatch[1].includes('background: var(--dsw-alias-bg-layer-1);'), 'active custom tag must use layer-1 background for contrast')
+      assert.ok(activeCustomTagMatch[1].includes('color: var(--dsw-alias-label-primary);'), 'active custom tag must use primary label color for contrast')
     } finally {
       globalThis.fetch = prevFetch
       act(() => { root.unmount() })

@@ -35,7 +35,7 @@
 - 既有测试选择器与回归约定：`publish-split-layout.test.js`（保留 `.omnimux-social-stage .omnimux-social-pub-batch-btn`、`SearchField` 在选中账号后渲染）、`ui-simplify.test.js`（保留 `.omnimux-social-seg-btn[data-active="true"]:hover:not(:disabled):not([aria-disabled="true"])`）、`ui-audit-p0.test.js`（字号 `>= 12px`、零 `·` 中点、零裸色）。
 
 ## 验证与验收计划
-1. **高保真 HTML 对比演示与浏览器检查**：编写包含改前/改后、亮/暗主题、0 账号/多账号/单号微调/搜索空态的独立 HTML 演示，通过 `ui-gate.mjs` 在 `1440x900` 与 `390x844` 亮暗双主题截图并人工审视。
+1. **高保真 HTML 对比演示与浏览器检查**：编写包含改前/改后、亮/暗主题、0 账号/多账号/单号微调/搜索空态的独立 HTML 演示，通过真实 Chromium 浏览器在 `1440x900` 与 `390x844` 亮暗双主题截图并审视。
 2. **构建后产物浏览器验收**：构建插件后在真实 Chromium 中渲染 `omnimux-social` 真实样式与组件，校验亮暗双主题与桌面/窄屏下 `[data-open-account-drawer="true"]` 唯一性、`getComputedStyle` 无 `box-shadow` 与非纯白选中边框、零横向溢出与对比度达标，并审视截图。
 3. **单元、端到端与仓内门禁**：新增 `publish-split-layout.test.js` 与 `social-stage.e2e.test.js` 回归用例，运行 `build:all`、`omnimux-social test`、`verify:dsw-tokens`、`verify:stages`、`test:ui`、`guard:popover`、`lint:i18n`、`verify-anti-slop`、`bundle-lock` 与 `workspace-check`。
 
@@ -46,3 +46,13 @@
 ## 证伪方式
 - 在真实 Chromium 中检查 `getComputedStyle(batchBtn).boxShadow`、`getComputedStyle(segBtn).boxShadow` 及边框色：若仍存在非 `none` 内阴影或高饱和纯白边框，即证伪样式覆盖假设。
 - 运行 `omnimux-social` 全部单测、E2E 与全仓静态门禁：若任一既有测试因文案/选择器调整失败，或新回归测试未能捕获重复按钮/样式退化，即证伪兼容性与回归覆盖假设。
+
+## 回归验证
+
+### 左栏标题换行与选中态「已自定义」标签对比度
+
+- 输入范围：`omnimux-social` 内容发布页左栏样式表 `STYLES`，覆盖窄列宽与长文案下的 `.omnimux-social-pub-rail-head` / `.omnimux-social-pub-rail-title` 布局，以及亮暗双主题选中账号项 `.omnimux-social-pub-rail-item[data-active="true"] .omnimux-social-pub-custom-tag` 的表面与文字对比度。
+- 性质：左栏头部须声明 `flex-wrap: wrap;` 且标题保持 `white-space: nowrap;` 避免单字折行；选中账号项内的「已自定义」标签须使用 `var(--dsw-alias-bg-layer-1)` 背景与 `var(--dsw-alias-label-primary)` 主字色，避免在 `interactive-bg-active` 选中底上与相邻底色混融。
+- 属性用例：`plugins/plugins/omnimux-social/src/client/publish-split-layout.test.js`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux-social/src/client/publish-split-layout.test.js`，4 项测试 3 通过 1 失败，报错 `AssertionError [ERR_ASSERTION]: rail header must wrap gracefully on narrow viewports or long locale copy`，退出码 1。
+- 恢复后通过：恢复 `plugins/plugins/omnimux-social/src/client/styles.js` 后重跑同一命令，4 项测试全部通过（`pass 4, fail 0`），退出码 0。
