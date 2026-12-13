@@ -365,10 +365,26 @@ describe('Multi-platform account icon badges end-to-end across dsh-ui-kit SSOT a
     })
     await flushUi()
 
-    // 1. Account cards cover all 10 platforms + unknown fallback without <svg><title>
+    // 1. Account cards cover all 10 platforms + unknown fallback without <svg><title> or redundant card header text
     const cards = [...host.querySelectorAll('.omnimux-social-acc-card')]
     assert.equal(cards.length, 11)
     assert.equal(host.querySelectorAll('svg title').length, 0)
+    assert.equal(host.querySelectorAll('.omnimux-social-acc-card .omnimux-social-acc-identity .omnimux-social-muted-tag').length, 0)
+
+    const cardLeadGlyphs = [...host.querySelectorAll('.omnimux-social-acc-card .omnimux-social-acc-lead-glyph[role="img"]')]
+    assert.equal(cardLeadGlyphs.length, 11)
+    const wcLeadGlyph = host.querySelector('.omnimux-social-acc-card[data-account-id="acc_wechat_channels"] .omnimux-social-acc-lead-glyph')
+    const ttLeadGlyph = host.querySelector('.omnimux-social-acc-card[data-account-id="acc_tiktok"] .omnimux-social-acc-lead-glyph')
+    const dyLeadGlyph = host.querySelector('.omnimux-social-acc-card[data-account-id="acc_douyin"] .omnimux-social-acc-lead-glyph')
+    const xhsLeadGlyph = host.querySelector('.omnimux-social-acc-card[data-account-id="acc_xhs"] .omnimux-social-acc-lead-glyph')
+    assert.equal(ttLeadGlyph.getAttribute('aria-label'), 'TikTok')
+    assert.equal(ttLeadGlyph.getAttribute('title'), 'TikTok')
+    assert.equal(wcLeadGlyph.getAttribute('aria-label'), '视频号')
+    assert.equal(wcLeadGlyph.getAttribute('title'), '视频号')
+    assert.equal(dyLeadGlyph.getAttribute('aria-label'), '抖音')
+    assert.equal(dyLeadGlyph.getAttribute('title'), '抖音')
+    assert.equal(xhsLeadGlyph.getAttribute('aria-label'), '小红书')
+    assert.equal(xhsLeadGlyph.getAttribute('title'), '小红书')
 
     const cardBadges = [...host.querySelectorAll('.omnimux-social-acc-card .omnimux-social-plat-badge')]
     assert.deepEqual(

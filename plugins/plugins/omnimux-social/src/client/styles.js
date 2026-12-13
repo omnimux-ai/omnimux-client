@@ -1854,10 +1854,6 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   outline-offset: 2px;
   border-radius: var(--dsw-radius-xs);
 }
-.omnimux-social-acc-identity .omnimux-social-muted-tag {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
 .omnimux-social-acc-identity .omnimux-social-acc-meta-val-muted {
   flex: 0 1 92px;
 }
