@@ -1358,8 +1358,8 @@ async function checkRevisedActivation(t, stage) {
   const h = coldParkedDelegation(t, { resolveError: stage === 'attachment' ? wait : undefined })
   if (stage === 'cold probe') {
     const observe = h.ctx.sessionQuery.observeSession
-    h.ctx.sessionQuery.observeSession = async (...args) => {
-      const cut = await observe(...args)
+    h.ctx.sessionQuery.observeSession = async (sessionId, options) => {
+      const cut = await observe(sessionId, options)
       await wait()
       return cut
     }
