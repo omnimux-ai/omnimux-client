@@ -2171,7 +2171,8 @@ export function createGroupsService(ctx, {
         activeSpeakers.delete(key)
       }
     }
-    stopGroupWorks(roomId, [botId], reason, by)
+    // A rejected ledger write must not leave an already delivered turn running.
+    const stopWorks = async () => stopGroupWorks(roomId, [botId], reason, by)
 
     const current = findRoom(getState(), roomId)?.sessions?.[botId]
     const sessions = new Set([active?.sessionId, current].filter(Boolean))
@@ -2184,7 +2185,7 @@ export function createGroupsService(ctx, {
         await cancelNativeSession(ctx, sessionId)
       }
     }
-    const results = await Promise.allSettled([settlement, ...Array.from(sessions, cancel)])
+    const results = await Promise.allSettled([settlement, stopWorks(), ...Array.from(sessions, cancel)])
     const failures = results.filter(result => result.status === 'rejected').map(result => result.reason)
     if (failures.length) throw new AggregateError(failures, 'Could not cancel the group member session.')
   }
@@ -2193,9 +2194,15 @@ export function createGroupsService(ctx, {
     const failures = []
     try {
       await stopPendingInvitations(roomId, botIds, reason)
-      if (all) roomReports()?.stopRoomReports?.(roomId)
     } catch (error) {
       failures.push(error)
+    }
+    if (all) {
+      try {
+        roomReports()?.stopRoomReports?.(roomId)
+      } catch (error) {
+        failures.push(error)
+      }
     }
     const results = await Promise.allSettled(botIds.map(botId => stopMemberExecution(roomId, botId, reason, by)))
     for (const result of results) {

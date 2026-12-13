@@ -1529,7 +1529,16 @@ export function createScheduler(ctx, {
       holdParkedDelivery(work, sessionId, { nativeQueue: true })
       return
     }
-    const adopted = claimQueuedWake(work)
+    let adopted
+    try {
+      adopted = claimQueuedWake(work)
+    } catch (error) {
+      // The transaction rolled back before the native inbox was touched.
+      // Hold this delivery without aborting recovery of unrelated sessions.
+      warn('omnimux-bots: queued wake registration failed', error)
+      if (current()) holdParkedDelivery(work, sessionId, { nativeQueue: true, code: error?.code })
+      return
+    }
     if (!adopted) return
     const claim = bindActiveDelivery(adopted, sessionId)
     onWake(adopted)

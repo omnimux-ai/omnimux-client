@@ -1298,12 +1298,20 @@ async function checkRejectedWakeRecord(t, path) {
   } finally {
     db.close()
   }
-  if (path === 'manual') h.db.pauseWork(h.workId, { status: 'needs_verification', reason: 'native_claim_returned' })
-  const statusBefore = h.db.getWork(h.workId).status
-  await assert.rejects(path === 'manual'
-    ? h.scheduler.resumeReturnedWork(h.db.getWork(h.workId))
-    : h.scheduler.adoptLiveWork(), /wake record rejected/)
-  assert.equal(h.db.getWork(h.workId).status, statusBefore)
+  if (path === 'manual') {
+    h.db.pauseWork(h.workId, { status: 'needs_verification', reason: 'native_claim_returned' })
+    await assert.rejects(h.scheduler.resumeReturnedWork(h.db.getWork(h.workId)), /wake record rejected/)
+  } else {
+    let reconciled = false
+    const result = await h.scheduler.adoptLiveWork({ reconcileTasks: () => { reconciled = true } })
+    assert.equal(result.skipped, false)
+    assert.equal(reconciled, true)
+    assert.equal(h.db.getWork(h.workId).pauseDetail.code, 'ERR_SQLITE_ERROR')
+    assert.equal(h.db.getWork('later').status, 'queued')
+  }
+  assert.equal(h.db.getWork(h.workId).status, 'needs_verification')
+  assert.equal(h.db.getWork(h.workId).pauseReason, 'native_claim_returned')
+  assert.equal(h.db.getWork(h.workId).apiMeta?.issuedQueueWakeKey, undefined)
   assert.equal(h.scheduler.isWorkActive(h.workId), false)
   assert.equal(h.db.getWork(h.workId).activeDeliveryKey, h.key)
   assert.deepEqual(h.wakes, [])

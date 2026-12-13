@@ -2056,6 +2056,32 @@ test('group stop settles every member and surfaces a real native cancel failure'
   assert.equal(peerCancelled, 1)
 })
 
+test('group stop cancels a live member even if its work cannot be marked stopped', async t => {
+  const { runtime, room, agent, db, workId } = await coldGroup(t)
+  const stopWork = db.stopWork
+  let rejected = 0
+  let cancelled = 0
+  db.stopWork = (id, options) => {
+    if (id !== workId) return stopWork(id, options)
+    rejected++
+    throw new Error('Stop record rejected')
+  }
+  agent.cancel = () => { cancelled++ }
+  try {
+    await assert.rejects(
+      runtime.handleHttpRequest({ method: 'POST', subpath: 'groups/' + room.id + '/stop', body: {} }),
+      { code: 'unavailable' },
+    )
+    assert.ok(rejected > 0)
+    assert.equal(cancelled, 1)
+  } finally {
+    db.stopWork = stopWork
+  }
+  const result = await runtime.groups.stopRoomWork(room.id)
+  assert.equal(result.stopped, true)
+  assert.equal(db.getWork(workId).status, 'stopped')
+})
+
 test('group stop excludes a stopped cold input when a new post wakes that member after restart', async t => {
   const { h, workId, agent, room, peer, prompt, reopen } = await coldGroup(t)
   const sessionId = prompt.sessionId
