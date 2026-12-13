@@ -1288,6 +1288,49 @@ test('cold parked delegation reopens SQLite after an unconfirmed manual wake', t
 test('cold parked delegation reopens SQLite after an unconfirmed automatic wake with a saved result', t =>
   checkReopenedWake(t, 'automatic', true))
 
+async function interruptedNativeClaim(t, { issued, withEnd, newAnswer = false }) {
+  const h = coldParkedDelegation(t)
+  if (issued) h.db.updateApiMeta(h.workId, { issuedQueueWakeKey: h.key })
+  const take = { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] } }
+  const insert = h.session.events[0]
+  if (issued) h.session.events.push(take, insert)
+  h.session.events.push({ type: 'turn/start', data: { turn: 1 } }, take)
+  const interrupted = { type: 'turn/end', data: { turn: 1, reason: { kind: 'interrupted' } } }
+  if (withEnd) h.session.events.push(interrupted)
+  const proof = await queryDeliveryStatus(h.ctx, h.sessionId, { idempotencyKey: h.key }, { dshHome: h.dshHome })
+  assert.equal(proof.status, 'aborted')
+  assert.equal(proof.consumed, false)
+  assert.equal(proof.messageId, h.original.id)
+  if (newAnswer) {
+    h.db.receiveMessage({ workId: h.workId, kind: 'answer', bodyPreview: 'Follow-up', wake: false })
+    await h.scheduler.kickScheduler({ workId: h.workId })
+    await drain()
+  } else {
+    await h.scheduler.adoptLiveWork()
+  }
+  const held = h.db.getWork(h.workId)
+  assert.equal(held.status, 'needs_verification')
+  assert.equal(held.pauseReason, 'native_claim_returned')
+  assert.equal(held.activeDeliveryKey, h.key)
+  assert.deepEqual(h.wakes, [])
+  assert.deepEqual(h.prompts, [])
+  assert.equal(h.db.getWork('later').status, 'queued')
+  // On attach DSH restores unopened claims to the front of the inbox.
+  if (!withEnd) h.session.events.push(interrupted)
+  h.session.events.push(insert)
+  assert.equal((await h.scheduler.resumeReturnedWork(held)).resumed, true)
+  assert.deepEqual(h.wakes, [h.original])
+}
+
+test('cold parked delegation preserves an interrupted wake before the first message', t =>
+  interruptedNativeClaim(t, { issued: true, withEnd: true }))
+test('cold parked delegation preserves an open claim before a synthetic turn end', t =>
+  interruptedNativeClaim(t, { issued: true, withEnd: false }))
+test('cold parked delegation preserves an interrupted original claim before any wake', t =>
+  interruptedNativeClaim(t, { issued: false, withEnd: true }))
+test('cold parked delegation preserves an interrupted wake when an answer arrives', t =>
+  interruptedNativeClaim(t, { issued: true, withEnd: false, newAnswer: true }))
+
 async function checkRejectedWakeRecord(t, path) {
   const h = coldParkedDelegation(t)
   const db = new DatabaseSync(h.scheduler.dbPath)

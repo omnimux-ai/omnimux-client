@@ -1430,6 +1430,15 @@ export function createScheduler(ctx, {
     return Boolean(work?.activeDeliveryKey && work.apiMeta?.issuedQueueWakeKey === work.activeDeliveryKey)
   }
 
+  function needsNativeQueueHold(work, proof) {
+    if (!work?.activeDeliveryKey || proof.consumed) return false
+    // DSH restores an interrupted, unopened claim on attachment. Cold
+    // observation sees an aborted turn until the inbox is restored.
+    if (proof.status === 'aborted' && proof.messageId &&
+        (proof.turnEndKind === 'interrupted' || proof.cancelCause === 'interrupted')) return true
+    return queueWakeWasIssued(work) && ['queued', 'aborted', 'not_found'].includes(proof.status)
+  }
+
   function claimQueuedWake(work) {
     return coordDb.transaction(() => {
       const adopted = reclaimForAdoption(work, true)
@@ -1738,6 +1747,10 @@ export function createScheduler(ctx, {
       return true
     }
     if (!isCurrent()) return
+    if (needsNativeQueueHold(work, status)) {
+      holdParkedDelivery(work, sessionId, { nativeQueue: true })
+      return true
+    }
     if ((status.status === 'queued' && !status.claimReturned) || status.status === 'running') return
     const interrupted = status.status === 'aborted' && ['interrupted', 'disposed'].includes(status.cancelCause)
     const hasProof = status.status !== 'not_found' && (status.status === 'aborted' ? interrupted : status.consumed === true)
@@ -2045,16 +2058,16 @@ export function createScheduler(ctx, {
       })
       return
     }
-    const parked = deliveryStatus.status === 'queued'
-    if (!canReconcile(parked)) return
+    const unconfirmedWake = needsNativeQueueHold(coordDb.getWork(work.workId), deliveryStatus)
+    const allowRevisionAdvance = deliveryStatus.status === 'queued' || unconfirmedWake
+    if (!canReconcile(allowRevisionAdvance)) return
     const blocked = inputBlocked?.(sessionId) === true
     const followUpUnknown = followUpKey !== undefined
       && (deliveryStatus.status === 'not_found' || deliveryStatus.status === 'aborted'
         || (blocked && ['running', 'queued'].includes(deliveryStatus.status)))
     const receiptMissing = deliveryStatus.status === 'not_found'
       && (blocked || work.originKind === 'bot' || (await readSessionEvidence(ctx, sessionId, signal)).status !== 'ok')
-    if (!canReconcile(parked)) return
-    const unconfirmedWake = parked && queueWakeWasIssued(coordDb.getWork(work.workId))
+    if (!canReconcile(allowRevisionAdvance)) return
     const reason = unconfirmedWake ? 'native_claim_returned' : followUpUnknown ? 'follow_up_delivery_unknown'
       : work.originKind === 'bot' ? 'delegate_delivery_unknown' : 'delivery_status_unverified'
     const verificationHold = unconfirmedWake || followUpUnknown || receiptMissing || (blocked && ['queued', 'running', 'aborted'].includes(deliveryStatus.status))

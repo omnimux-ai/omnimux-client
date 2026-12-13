@@ -8,7 +8,7 @@
 
 ## 回归验证
 
-固定同一批测试与输入，通过 Node 模块加载钩子只把七份 Host 实现切回 `54777427`，保留候选测试。运行 `node --test --test-name-pattern='^(group stop |task stop verifies native|cold parked delegation)' plugins/plugins/omnimux-bots/src/host/{groups,index,scheduler}.test.js`。基线共 40 项失败、6 项对照通过。候选 46 项全部通过，无跳过。
+固定同一批测试与输入，通过 Node 模块加载钩子只把七份 Host 实现切回 `54777427`，保留候选测试。运行 `node --test --test-name-pattern='^(group stop |task stop verifies native|cold parked delegation)' plugins/plugins/omnimux-bots/src/host/{groups,index,scheduler}.test.js`。基线共 44 项失败、6 项对照通过。候选 50 项全部通过，无跳过。
 
 ### 群聊取消与目标停止回执
 
@@ -73,6 +73,14 @@
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/scheduler.test.js`
 - 撤回后失败：在 54777427 上，26 项中 21 项失败，包含未唤醒仍显示运行、重开后再次唤醒、写盘未确认时新修订导致领取丢失等断言。
 - 恢复后通过：相同 26 项全部通过。针对登记写入拒绝的自动路径，在 122af6d3 上复现启动抛错，修复后保留待核验并执行后续协调，手动继续仍反馈失败。持久化的确定结果可以补回，旧标记不影响新投递，同会话后续任务正常运行。
+
+### 原生领取后尚未打开首步就中断
+
+- 输入范围：原生收件箱已移出原输入，尚无对应的 user/message。覆盖冷读补出 interrupted 结束、尚无结束、新回复到达及首次领取前未曾唤醒。
+- 性质：宿主挂载会恢复尚未打开的领取。核验前保持原投递标识，不能再生成另一份投递。挂载恢复原消息并明确继续后只唤醒一条。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/scheduler.test.js`
+- 撤回后失败：在 54777427 与 16f3693c 上均有 4 项失败，未消费的领取被重新排队，没有进入待核验。
+- 恢复后通过：4 项均保留原投递并待核验。未发送新的提示，恢复到原收件箱并显式继续后只有原消息被唤醒一次。
 
 ### 实际重启与群停止
 
