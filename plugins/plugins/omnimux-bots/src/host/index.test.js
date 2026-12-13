@@ -2137,3 +2137,48 @@ test('group POST accepts only the public send arguments', async t => {
     fromBotId: null, authorName: 'User', report_back: false,
   })
 })
+
+test('a task panel revision survives a lost HTTP receipt and a missed tool failure without waking the worker on restart', async t => {
+  const model = fixture()
+  const { state, ctx, runtime, append } = await makeRuntime(t, model)
+  const caller = await runtime.run(newBot)
+  const worker = await runtime.run({ ...newBot, requestId: 'worker', name: 'Reviewer' })
+  state.allowDirectProvision = true
+  state.controllers.get(worker.sessionId).status = 'running'
+  await state.rootTools.get('omnimux_bot_delegate').definition.execute(
+    { to: 'Reviewer', goal: 'Check this draft' }, { agent: state.controllers.get(caller.sessionId), callId: 'review' },
+  )
+  const task = runtime.snapshot().tasks.find(item => item.origin === 'bot-handoff')
+  const { sessionId, botId, id: taskId } = task
+  const target = { botId, taskId, sessionId }
+  const { workId, activeDeliveryKey, revision } = runtime.scheduler.coordDb.listWorks({ botId })[0]
+  const agent = state.controllers.get(sessionId)
+  agent.status = 'running'
+  const session = agent.session
+  append(session, 'turn/start', { turn: 1 })
+  append(session, 'user/message', { source: { kind: 'user', rpcId: activeDeliveryKey } })
+  append(session, 'tool/call', { callId: 'save', name: 'save' })
+  const body = { requestId: 'draft-update', text: 'Use version two', steer: true }
+  const interruption = new Error('Receipt storage interrupted')
+  state.beforeSave = next => {
+    if (Object.values(next.operations).some(op => op.action === 'sendTask' && op.stage === 'complete')) {
+      throw interruption
+    }
+  }
+  await assert.rejects(followUp(runtime, target, body), { code: 'unavailable', cause: interruption })
+  state.beforeSave = undefined
+  assert.equal(runtime.scheduler.coordDb.getWork(workId).activeDeliveryKey, activeDeliveryKey)
+  append(session, 'turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'TIMEOUT' } } })
+  await ctx.sessions.flush(session)
+  await runtime.close()
+  model.evict()
+  const { runtime: restarted } = await makeRuntime(t, model)
+  const db = restarted.scheduler.coordDb
+  assert.equal(db.getWork(workId).status, 'needs_verification')
+  assert.deepEqual(await followUp(restarted, target, body), target)
+  assert.equal(db.getWork(workId).revision, revision + 1)
+  assert.deepEqual(db.listInbox(workId, { unreadOnly: true }).map(row => row.bodyPreview), [body.text])
+  const { tasks } = await restarted.handleHttpRequest({ method: 'GET', subpath: 'tasks' })
+  assert.equal(tasks.find(item => item.id === taskId).status, 'waiting_work')
+  assert.equal(state.calls.filter(([kind, request]) => kind === 'prompt' && request.sessionId === sessionId).length, 1)
+})

@@ -3621,6 +3621,10 @@ export function openCoordinationDb({
     args.push(limit)
     return db.prepare(sql).all(...args).map(mapCall)
   }
+  function getInboxByDedupKey(workId, dedupKey) {
+    ensureOpen()
+    return mapInbox(stmt.getInboxByDedup.get(workId, dedupKey))
+  }
   function listInbox(workId, { afterSeq = 0, unreadOnly = false, includeNotes = true, limit = 200 } = {}) {
     ensureOpen()
     const where = ['work_id = ?', 'seq > ?']
@@ -3722,6 +3726,7 @@ export function openCoordinationDb({
     getCall,
     listCalls,
     listInbox,
+    getInboxByDedupKey,
     listWaits,
     getSnapshot,
   }

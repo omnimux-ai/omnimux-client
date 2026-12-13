@@ -549,7 +549,11 @@ export function createHandoffsService(ctx, {
           ...(meta ?? {}),
         },
       })
-      db.parkWaiting(work.workId)
+      // The open ask already blocks the worker. A scheduler-owned delegation
+      // still needs its claim and original key until the tool turn actually ends.
+      if (work.status !== 'running' || work.originKind !== 'bot' || work.kind !== 'task' || !work.activeDeliveryKey) {
+        db.parkWaiting(work.workId)
+      }
       return {
         status: 'asked',
         id: work.workId,

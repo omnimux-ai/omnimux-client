@@ -799,6 +799,37 @@ export function createBotTasksService(ctx, {
     })
   }
 
+  function isOrdinaryDelegation(work) {
+    return work?.kind === 'task' && work.originKind === 'bot' && work.roomId == null
+  }
+
+  function saveDelegatedTaskFollowUp(task, operation, { text, steer, deliveryKey }) {
+    if (disposed || isUnavailable() || !writableCoordDb()) {
+      throw new BotError('unavailable', 'Bot coordination is unavailable.')
+    }
+    const db = coordDb()
+    const workId = taskWorkIdOf(task)
+    const work = db.getWork(workId)
+    if (!isOrdinaryDelegation(work) || work.botId !== operation.botId) {
+      throw new BotError('stale', 'This Bot delegation is no longer assigned to the original task.')
+    }
+    // Recover the original admission even if the task has since closed or
+    // changed parts. A reserved request without a ledger row cannot reroute.
+    if (!db.getInboxByDedupKey(workId, deliveryKey)) {
+      if (task.sessionId !== operation.sessionId || work.sessionId !== operation.sessionId
+        || ownerOf?.(task.sessionId)?.blocked || work.meta?.pendingSessionBind) {
+        throw new BotError('stale', 'This Bot task session has changed.')
+      }
+      const received = db.receiveMessage({
+        workId, kind: 'revise', bodyPreview: oneLine(text, 200), payload: { text, steer, role: 'task-followup' },
+        dedupKey: deliveryKey,
+      })
+      if (!received.accepted) throw new BotError('stale', 'This Bot work has already ended.')
+    }
+    void scheduler.kickScheduler({ workId })
+      .catch(error => warn('omnimux-bots: saved task follow-up could not be scheduled', error))
+  }
+
   async function deliverToTask(taskId, { text, steer = true, requestId = randomUUID(), sourceAgent, signal } = {}) {
     const cleanText = String(text ?? '').trim()
     if (!cleanText) throw new BotError('invalid', 'Message text cannot be empty.')
@@ -841,11 +872,22 @@ export function createBotTasksService(ctx, {
         }
         operation = {
           action: 'sendTask', fingerprint, botId: bot.id, taskId, sessionId: task.sessionId,
-          logicalAddress: taskAddress(taskId), stage: 'dispatching',
+          logicalAddress: taskAddress(taskId), stage: isOrdinaryDelegation(work) ? 'ready' : 'dispatching',
         }
       }
       const result = { botId: operation.botId, taskId, sessionId: operation.sessionId }
       if (operation.stage === 'complete') return result
+      if (operation.stage === 'ready') {
+        // Persist the receipt policy before admission. Older dispatching
+        // operations still recover only their original native delivery.
+        if (!recover) {
+          await commitState({ ...state, operations: { ...state.operations, [key]: operation } })
+        }
+        saveDelegatedTaskFollowUp(task, operation, { text: cleanText, steer, deliveryKey })
+        const latest = getState()
+        await commitState({ ...latest, operations: { ...latest.operations, [key]: { ...operation, stage: 'complete' } } })
+        return result
+      }
 
       delivering.add(taskId)
       try {
@@ -1675,7 +1717,8 @@ export function createBotTasksService(ctx, {
     await runWithStateLock(async () => {
       if (disposed || isUnavailable() || !hasCoordDb()) return
       const held = coordDb().getWork(work.workId)
-      if (held?.status !== 'needs_verification' || held.sessionId !== work.sessionId || held.botId !== work.botId) return
+      if (!['needs_verification', 'waiting'].includes(held?.status)
+        || held.sessionId !== work.sessionId || held.botId !== work.botId) return
 
       const state = getState()
       const bot = state.bots?.[held.botId]
@@ -2020,7 +2063,7 @@ export function createBotTasksService(ctx, {
 
   const taskSendTool = defineTool({
     name: 'omnimux_bot_task_send',
-    description: 'Send a follow-up instruction or correction to an active background task without interrupting running shell jobs.',
+    description: 'Send a follow-up to an active background task without interrupting running shell jobs. For a Bot delegation, save it as a revision for the next available turn.',
     parameters: {
       task: { type: 'string', required: true, description: 'Task id or exact title from omnimux_bot_task_list.' },
       text: { type: 'string', required: true, description: 'Follow-up instruction for the running background task.' },
@@ -2041,8 +2084,10 @@ export function createBotTasksService(ctx, {
         requestId = followUpToolRequests.get(exec.token) ?? randomUUID()
         followUpToolRequests.set(exec.token, requestId)
       }
+      const work = hasCoordDb() ? coordDb().getWork(taskWorkIdOf(task)) : undefined
       await deliverToTask(task.id, { text: args?.text, sourceAgent: exec.agent, requestId, signal: exec.signal })
-      return `Sent follow-up to task "${task.title}" (${task.id}).`
+      const acknowledgement = isOrdinaryDelegation(work) ? 'Saved follow-up for' : 'Sent follow-up to'
+      return `${acknowledgement} task "${task.title}" (${task.id}).`
     },
   })
 

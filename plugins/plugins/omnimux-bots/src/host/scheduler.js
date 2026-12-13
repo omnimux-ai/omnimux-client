@@ -300,7 +300,7 @@ export function createScheduler(ctx, {
     for (const workId of effect.wokenAskers ?? []) pendingWorkIds.add(workId)
     // A hold is not a settlement. In particular, privacy and group listeners
     // must not release the original call when its tool outcome is unknown.
-    if (effect.paused && effect.work?.status === 'needs_verification') {
+    if ((effect.paused && effect.work?.status === 'needs_verification') || effect.work?.status === 'waiting') {
       for (const listener of workHeldListeners) {
         try { listener(effect) } catch (err) { warn('omnimux-bots: work hold listener failed', err) }
       }
@@ -1560,8 +1560,14 @@ export function createScheduler(ctx, {
         || (Number.isInteger(work.activeTurn) && proof.turn !== work.activeTurn)) return
       // Required dependencies still block settlement. A verified tool interruption
       // must hold this delivery even when the turn yielded for an open question.
-      if (!hasUncertainTools(work, proof) && (!['completed', 'failed'].includes(proof.status)
-        || (proof.yielded && !work.hasReply) || coordDb.hasBlockingWaits(workId))) return
+      if (!hasUncertainTools(work, proof)) {
+        if (!['completed', 'failed'].includes(proof.status)) return
+        if ((proof.yielded && !work.hasReply) || coordDb.hasBlockingWaits(workId)) {
+          // A question registered before turn/end can now transition to waiting.
+          // Reconciliation preserves open waits and dispatches an early answer once.
+          if (proof.status !== 'completed' || !coordDb.listWaits({ workId, kind: 'ask', status: 'open', limit: 1 }).length) return
+        }
+      }
       const result = reconcileReceipt({ workId, deliveryStatus: proof, autoSettle: true, resumePending: true })
       if (claim) {
         activeClaims.delete(sessionId)
