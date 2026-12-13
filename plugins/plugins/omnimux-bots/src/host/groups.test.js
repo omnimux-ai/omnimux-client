@@ -2064,13 +2064,14 @@ async function checkStoppedMemberPreparation(t, stage) {
   const observe = h.ctx.sessionQuery.observeSession
   const resolve = h.ctx.sessionController.resolveAgent
   let entered = false
-  let disposed = 0
+  let dispose
   h.ctx.sessionQuery.observeSession = async (id, options) => {
     const observation = await observe(id, options)
     if (stage !== 'read' || id !== sid || entered) return observation
     entered = true
     await release.promise
-    return { ...observation, [Symbol.dispose]() { disposed++; observation[Symbol.dispose]() } }
+    dispose = t.mock.method(observation, Symbol.dispose)
+    return observation
   }
   h.ctx.sessionController.resolveAgent = async id => {
     if (stage === 'attach' && id === sid && !entered) {
@@ -2090,7 +2091,7 @@ async function checkStoppedMemberPreparation(t, stage) {
     h.ctx.sessionQuery.observeSession = observe
     h.ctx.sessionController.resolveAgent = resolve
   }
-  await waitForGroup(() => disposed === (stage === 'read' ? 1 : 0) && !runtime.groups.listActiveRoomSpeakers(room.id).length)
+  await waitForGroup(() => (stage !== 'read' || dispose?.mock.callCount() === 1) && !runtime.groups.listActiveRoomSpeakers(room.id).length)
   assert.deepEqual(h.promptsDelivered.map(msg => msg.source.botId), [peer.botId, lead.botId])
   for (const msg of h.promptsDelivered) assert.match(msg.content[0].text, /after stalled session/)
 }
