@@ -24,403 +24,131 @@
 import { openCollapsedNewMenuAt } from './sidebar-coordinator.js'
 import { safeDom, triggerClick } from './dom-click.js'
 export { triggerClick } from './dom-click.js'
-import {
-  CONVERSATION_MIN_CHAT_PX,
-  CONVERSATION_RATIO_DEFAULT,
-  conversationStageWidthPx,
-  conversationWidthFromRatio,
-  ratioFromConversationWidth,
-} from './conversation-ratio.js'
-import { getWorkbenchLayout } from './workbench/host-adapter.js'
+import { CONVERSATION_MIN_CHAT_PX } from './conversation-ratio.js'
 import { isHostRightSidebarFullscreen } from './workbench/host-fullscreen.js'
 import {
-  getChatRatioWriteRevision,
-  migrateChatRatioFromAuthoredGeometry,
-  persistChatRatioNow,
-  readChatRatio,
-  schedulePersistChatRatio,
-} from './workbench/workspace-layout-store.js'
+  COLLAPSE_ICON_SVG,
+  CONVERSATION_COLLAPSED_MARKER,
+  CONVERSATION_RAIL_BASELINE_FALLBACK_PX,
+  CONVERSATION_WIDTH_FALLBACK_PX,
+  EXPAND_ICON_SVG,
+  LEFT_COLLAPSED_HTML_ATTR,
+  LEFT_RAIL_MIN_PX,
+  NAV_RAIL_WIDTH_FALLBACK_PX,
+  NEW_SESSION_ICON_SVG,
+  PLUGIN_RIGHTBAR_DRAGGING_ATTR,
+  PROJECTS_NEW_SESSION_ATTR,
+  RIGHT_EXPAND_ICON_SVG,
+  SIDEBAR_ORIGINAL_TOGGLE_ATTR,
+  SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR,
+  TOPBAR_DARWIN_WINDOWED_SIZE_PX,
+  TOPBAR_DARWIN_WINDOWED_TOP_PX,
+  TOPBAR_MACOS_INSET_PX,
+  TOPBAR_RIGHT_EXPAND_ATTR,
+  TOPBAR_TOGGLE_GAP_PX,
+  TOPBAR_TOGGLE_LEFT_PX,
+  TOPBAR_TOGGLE_RIGHT_MARGIN_PX,
+  TOPBAR_TOGGLE_SIZE_PX,
+  TOPBAR_TOGGLE_TOP_PX,
+  TOPBAR_TOGGLE_Z_INDEX,
+} from './sidebar-topbar-constants.js'
+import {
+  collapsedHostNode,
+  findOfficialNewSessionButton,
+  findOfficialSidebarToggle,
+  findSidebarCollapsedHost,
+  findVisibleOfficialSidebarToggle,
+  findVisibleWorkbenchPanel,
+  getBusinessForcedLeftCollapse,
+  getExplicitLeftCollapseIntent,
+  isEffectivelyLeftCollapsed,
+  isLeftSidebarCollapsed,
+  isNativeControlVisible,
+  isTopbarElementVisible,
+  readNavRailWidthPx,
+  setBusinessForcedLeftCollapse,
+  setExplicitLeftCollapseIntent,
+  syncLeftCollapsedHtmlAttr,
+} from './sidebar-collapse-state.js'
+import {
+  authoredConversationWidthPx,
+  deriveConversationWidthPx as deriveRatioConversationWidthPx,
+  getExpandedLeftRailBaselinePx,
+  getLastGoodLeftRailW,
+  getShellSplitDragObservationCount,
+  isPluginRightbarDragging,
+  isSamePxValue,
+  isShellSplitDragging,
+  notePluginPanelWidthWrite,
+  noteShellSplitDragObserved,
+  readFrame,
+  readFrameWidthPx,
+  readShellRailWidthPx,
+  readShellSplitPx,
+  recordDraggingConversationRatio,
+  recordGoodLeftRailW,
+  resetConversationRatioAuthorityForTests,
+  resolveConversationRatio,
+  settleConversationRatioForLayout,
+  syncResolvedConversationRatio,
+} from './conversation-ratio-authority.js'
 
+export {
+  CONVERSATION_RAIL_BASELINE_FALLBACK_PX,
+  CONVERSATION_WIDTH_FALLBACK_PX,
+  LEFT_COLLAPSED_HTML_ATTR,
+  LEFT_RAIL_MIN_PX,
+  NAV_RAIL_WIDTH_FALLBACK_PX,
+  PLUGIN_RIGHTBAR_DRAGGING_ATTR,
+  PROJECTS_NEW_SESSION_ATTR,
+  RIGHT_EXPAND_ICON_SVG,
+  SIDEBAR_ORIGINAL_TOGGLE_ATTR,
+  SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR,
+  TOPBAR_DARWIN_WINDOWED_SIZE_PX,
+  TOPBAR_DARWIN_WINDOWED_TOP_PX,
+  TOPBAR_MACOS_INSET_PX,
+  TOPBAR_RIGHT_EXPAND_ATTR,
+  TOPBAR_TOGGLE_GAP_PX,
+  TOPBAR_TOGGLE_LEFT_PX,
+  TOPBAR_TOGGLE_RIGHT_MARGIN_PX,
+  TOPBAR_TOGGLE_SIZE_PX,
+  TOPBAR_TOGGLE_TOP_PX,
+  TOPBAR_TOGGLE_Z_INDEX,
+  authoredConversationWidthPx,
+  collapsedHostNode,
+  findOfficialNewSessionButton,
+  findOfficialSidebarToggle,
+  findSidebarCollapsedHost,
+  findVisibleOfficialSidebarToggle,
+  findVisibleWorkbenchPanel,
+  getBusinessForcedLeftCollapse,
+  getExpandedLeftRailBaselinePx,
+  getExplicitLeftCollapseIntent,
+  getShellSplitDragObservationCount,
+  isLeftSidebarCollapsed,
+  isNativeControlVisible,
+  isPluginRightbarDragging,
+  isSamePxValue,
+  isShellSplitDragging,
+  isTopbarElementVisible,
+  notePluginPanelWidthWrite,
+  noteShellSplitDragObserved,
+  readFrame,
+  readFrameWidthPx,
+  readNavRailWidthPx,
+  readShellRailWidthPx,
+  readShellSplitPx,
+  resetConversationRatioAuthorityForTests,
+  resolveConversationRatio,
+  setBusinessForcedLeftCollapse,
+  setExplicitLeftCollapseIntent,
+  syncLeftCollapsedHtmlAttr,
+  syncResolvedConversationRatio,
+}
+
+// desktop-patch:DP-004 anchors: literal export declarations audited by desktop-patch-audit.mjs
 export const SIDEBAR_TOGGLE_TOPBAR_ATTR = 'data-omnimux-sidebar-toggle-topbar'
-export const SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR = 'data-omnimux-sidebar-toggle-topbar'
-export const LEFT_COLLAPSED_HTML_ATTR = 'data-omnimux-left-collapsed'
-/** Marks the hidden official AppFrame toggle used as the programmatic trigger. */
-export const SIDEBAR_ORIGINAL_TOGGLE_ATTR = 'data-omnimux-original-sidebar-toggle'
-/** Injected topbar "new session" control (collapsed rail only). */
 export const TOPBAR_NEW_SESSION_ATTR = 'data-omnimux-topbar-new-session'
-/** Injected projects section header "new session" control. */
-export const PROJECTS_NEW_SESSION_ATTR = 'data-omnimux-projects-new-session'
-/** Injected topbar right sidebar expand button (shown when right panel is closed). */
-export const TOPBAR_RIGHT_EXPAND_ATTR = 'data-omnimux-topbar-right-expand'
-
-/** Web gutter; the macOS desktop marker reserves its native window controls. */
-export const TOPBAR_TOGGLE_LEFT_PX = 8
-export const TOPBAR_MACOS_INSET_PX = 84
-export const TOPBAR_TOGGLE_SIZE_PX = 32
-export const TOPBAR_TOGGLE_GAP_PX = 8
-export const TOPBAR_TOGGLE_RIGHT_MARGIN_PX = 8
-export const TOPBAR_TOGGLE_TOP_PX = 4
-export const TOPBAR_DARWIN_WINDOWED_SIZE_PX = 28
-export const TOPBAR_DARWIN_WINDOWED_TOP_PX = 10
-export const TOPBAR_TOGGLE_Z_INDEX = 310
-export const NAV_RAIL_WIDTH_FALLBACK_PX = 52
-
-/**
- * 当前生效的最左侧固定导航轨宽度（未安装或引导态隐藏时为 0）。
- * @param {Document | null | undefined} doc
- * @returns {number}
- */
-export function readNavRailWidthPx(doc) {
-  const root = doc?.documentElement
-  if (!root || typeof root.hasAttribute !== 'function' || !root.hasAttribute('data-omnimux-nav-rail-active')) {
-    return 0
-  }
-  const parsed = Number.parseFloat(root.style?.getPropertyValue?.('--omnimux-nav-rail-width') || '')
-  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : NAV_RAIL_WIDTH_FALLBACK_PX
-}
-
-const TOGGLE_ARIA_LABELS = Object.freeze([
-  '打开侧边栏',
-  '展开侧边栏',
-  '收起侧边栏',
-  'Open sidebar',
-  'Expand sidebar',
-  'Collapse sidebar',
-])
-
-const NEW_SESSION_ARIA_LABELS = Object.freeze([
-  '新建会话',
-  '新会话',
-  '新对话',
-  '新建对话',
-  'New session',
-  'New Session',
-  'New chat',
-  'New Chat',
-])
-
-/** Shown while the sidebar is expanded (action = collapse). */
-const COLLAPSE_ICON_SVG = `<svg data-omnimux-sidebar-toggle-icon="collapse" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><line x1="6.8" y1="2.5" x2="6.8" y2="13.5"/><path d="M11.5 8h-1.3"/><path d="M11.4 6.9l-1.2 1.1 1.2 1.1"/></svg>`
-
-/** Shown while the sidebar is collapsed (action = expand). */
-const EXPAND_ICON_SVG = `<svg data-omnimux-sidebar-toggle-icon="expand" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><line x1="9.8" y1="2.5" x2="9.8" y2="13.5"/><path d="M9.8 8h1.3"/><path d="M9.9 6.9l1.2 1.1-1.2 1.1"/></svg>`
-
-/** Official ic_ds_new_chat_outline_16 path (ui-primitives IconNewChatOutline16). */
-const NEW_SESSION_ICON_SVG = `<svg data-omnimux-topbar-new-session-icon width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M8.00003 0.3237C3.76075 0.3237 0.32373 3.76072 0.32373 8C0.32373 9.17603 0.589121 10.2922 1.0632 11.2901L1.35291 11.8989L2.5705 11.3205L2.28079 10.7117C1.89079 9.89074 1.67301 8.97167 1.67301 8C1.67301 4.50546 4.50549 1.67298 8.00003 1.67298C11.4946 1.67298 14.3271 4.50546 14.3271 8C14.3271 11.4945 11.4946 14.327 8.00003 14.327C7.28473 14.327 6.76077 14.277 6.29621 14.1487C5.83857 14.0224 5.40441 13.8109 4.88514 13.4488C4.12569 12.919 3.03778 12.7316 2.141 13.2978L2.12682 13.307L2.11264 13.3171L1.34886 13.854L1.79659 15.188L2.86122 14.4384C3.19068 14.2305 3.68325 14.2542 4.11326 14.5539C4.72789 14.9826 5.30042 15.2724 5.93762 15.4484C6.56803 15.6224 7.22776 15.6763 8.00003 15.6763C12.2393 15.6763 15.6763 12.2393 15.6763 8C15.6763 3.76072 12.2393 0.3237 8.00003 0.3237ZM7.32033 4.82535V7.32536H4.82538V8.67464H7.32033V11.1747H8.6696V8.67464H11.1747V7.32536H8.6696V4.82535H7.32033Z" fill="currentColor"/></svg>`
-
-/** Right sidebar expand icon (the "展开右侧侧边栏" glyph). */
-export const RIGHT_EXPAND_ICON_SVG = `<svg data-omnimux-right-expand-icon width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="1.5" y="2" width="13" height="12" rx="2.5" stroke="currentColor" stroke-width="1.5"/><rect x="10.5" y="3.25" width="2.75" height="9.5" rx="1" fill="currentColor" stroke="none"/></svg>`
-
-/**
- * @param {Document | null | undefined} doc
- * @returns {HTMLElement | null}
- */
-function collectOfficialSidebarToggleCandidates(doc) {
-  if (!doc || typeof doc.querySelector !== 'function') return []
-  // Never match our own injected topbar toggle (would cause click recursion).
-  const notInjected = `:not([${SIDEBAR_TOGGLE_TOPBAR_ATTR}])`
-  const seen = new Set()
-  const out = []
-  const push = (el) => {
-    if (el instanceof HTMLElement && !seen.has(el)) {
-      seen.add(el)
-      out.push(el)
-    }
-  }
-  for (const label of TOGGLE_ARIA_LABELS) {
-    for (const el of doc.querySelectorAll(`button[aria-label="${label}"]${notInjected}`)) push(el)
-  }
-  for (const el of doc.querySelectorAll(`button[data-sidebar-toggle]${notInjected}, button[data-sidebar-opener]${notInjected}`)) push(el)
-  for (const el of doc.querySelectorAll(`button.x-Wl6W_toggle${notInjected}, .x-Wl6W_toggle${notInjected}`)) push(el)
-  for (const el of doc.querySelectorAll(
-    `[class*="sidebarCol"] [class*="topStrip"] [class*="toggle"]${notInjected}, [class*="sidebarCol"] [class*="topStrip"] button[class*="toggle"]${notInjected}, [class*="sidebarCol"] [class*="logoRow"] [class*="toggle"]${notInjected}, [class*="sidebarCol"] [class*="logoRow"] button[class*="toggle"]${notInjected}, [data-shell-leading] [class*="toggle"]${notInjected}, [data-shell-leading] button[class*="toggle"]${notInjected}`,
-  )) push(el)
-  return out
-}
-
-export function findOfficialSidebarToggle(doc) {
-  return collectOfficialSidebarToggleCandidates(doc)[0] ?? null
-}
-
-/**
- * Visible native toggle only (#67 AC-4)：隐藏 bottomPanel 里的同标签按钮可能在
- * 文档序更前，只隐藏第一个会隐藏错对象，留下可见原生按钮与注入按钮双显。
- * @param {Document | null | undefined} doc
- * @returns {HTMLElement | null}
- */
-export function findVisibleOfficialSidebarToggle(doc) {
-  for (const el of collectOfficialSidebarToggleCandidates(doc)) {
-    if (isNativeControlVisible(el, doc)) return el
-  }
-  return null
-}
-
-/**
- * Official sidebar "New session" control (expanded row or collapsed rail icon).
- * Never returns our injected topbar new-session button.
- * @param {Document | null | undefined} doc
- * @returns {HTMLElement | null}
- */
-export function findOfficialNewSessionButton(doc) {
-  if (!doc || typeof doc.querySelector !== 'function') return null
-  const notInjected = `:not([${TOPBAR_NEW_SESSION_ATTR}]):not([${PROJECTS_NEW_SESSION_ATTR}])`
-  for (const label of NEW_SESSION_ARIA_LABELS) {
-    const byAria = doc.querySelector(`button[aria-label="${label}"]${notInjected}`)
-    if (byAria instanceof HTMLElement) return byAria
-  }
-  const byClass = doc.querySelector(
-    `[class*="sidebarCol"] button[class*="newSession"]${notInjected}, [data-pane="sidebar"] button[class*="newSession"]${notInjected}, .dshDesktopSidebarSurface button[class*="newSession"]${notInjected}`,
-  )
-  if (byClass instanceof HTMLElement) return byClass
-  // Text fallback for localized labels without exact aria match.
-  return safeDom(() => {
-    for (const btn of doc.querySelectorAll(`button${notInjected}`)) {
-      if (!(btn instanceof HTMLElement)) continue
-      const text = `${btn.getAttribute('aria-label') || ''} ${btn.textContent || ''}`
-      if (/新会话|新建会话|新对话|新建对话|new session/i.test(text)) return btn
-    }
-    return null
-  }, null)
-}
-
-/**
- * @param {Document | null | undefined} doc
- * @returns {Element | null}
- */
-export function findSidebarCollapsedHost(doc) {
-  if (!doc || typeof doc.querySelector !== 'function') return null
-  const column = doc.querySelector(
-    '[data-pane="sidebar"], [class*="sidebarCol"], .dshDesktopSidebarSurface, [class*="dshDesktopSidebarSurface"]',
-  )
-  if (column && typeof column.closest === 'function') {
-    const marked = safeDom(() => column.closest('[data-sidebar-collapsed]'), null)
-    if (marked) return marked
-  }
-  return doc.querySelector(
-    '[class*="frame"][data-sidebar-collapsed], .dshDesktopFrame[data-sidebar-collapsed], [data-sidebar-collapsed]',
-  )
-}
-
-/**
- * 官方 AppFrame 把 `data-sidebar-collapsed` 写在 frame 根节点，不是 `<html>`。
- * 监听必须覆盖真正带该属性的节点。优先绑 sidebar 列祖先里「已经带属性」
- * 的节点，展开时属性不在则绑列的 parent（即 AppFrame）。不要对 html/body
- * 做全树 attributes 或 childList subtree。
- * @param {Document | null | undefined} doc
- * @returns {Element | null}
- */
-export function collapsedHostNode(doc = typeof document !== 'undefined' ? document : undefined) {
-  if (!doc || typeof doc.querySelector !== 'function') return null
-  const column = doc.querySelector(
-    '[data-pane="sidebar"], [class*="sidebarCol"], .dshDesktopSidebarSurface, [class*="dshDesktopSidebarSurface"]',
-  )
-  if (column instanceof HTMLElement) {
-    const marked = column.closest('[data-sidebar-collapsed]')
-    if (marked instanceof HTMLElement) return marked
-    if (column.parentElement instanceof HTMLElement) return column.parentElement
-    const slot = column.closest('[data-slot="root"]')
-    if (slot instanceof HTMLElement) return slot
-  }
-  const marked = doc.querySelector(
-    '[class*="frame"][data-sidebar-collapsed], .dshDesktopFrame[data-sidebar-collapsed], [data-sidebar-collapsed]',
-  )
-  if (marked instanceof HTMLElement) return marked
-  const slot = doc.querySelector('[data-slot="root"]')
-  if (slot instanceof HTMLElement) return slot
-  return null
-}
-
-/**
- * @param {Document | null | undefined} doc
- * @returns {boolean}
- */
-export function isLeftSidebarCollapsed(doc) {
-  if (!doc || typeof doc.querySelector !== 'function') return false
-  const column = doc.querySelector(
-    '[data-pane="sidebar"], [class*="sidebarCol"], .dshDesktopSidebarSurface, [class*="dshDesktopSidebarSurface"]',
-  )
-  if (column && typeof column.closest === 'function') {
-    if (safeDom(() => column.closest('[data-sidebar-collapsed]'), null)) return true
-  }
-  // Next/rc.3 新壳不再写 data-sidebar-collapsed：折叠态只写在侧栏根 class 上
-  // （实测 `x-Wl6W_root x-Wl6W_collapsed x-Wl6W_railIn x-Wl6W_quietBars`，宽 20px）。
-  // 只看 attribute 会把折叠一直判成展开，new-session 永远不注入。
-  const isShellCollapsed = (el) => {
-    if (!el || el.nodeType !== 1) return false
-    const cls = typeof el.className === 'string' ? el.className : ''
-    if (!/collapsed/i.test(cls)) return false
-    if (/railIn/i.test(cls)) return true
-    const box = safeDom(() => el.getBoundingClientRect?.(), null)
-    return Boolean(box && Number(box.width) > 0 && Number(box.width) <= 24)
-  }
-  const scanAll = (selector) => (typeof doc.querySelectorAll === 'function' ? doc.querySelectorAll(selector) : [])
-  if (column) {
-    if (isShellCollapsed(column)) return true
-    if (typeof column.querySelectorAll === 'function') {
-      for (const el of column.querySelectorAll('[class*="railIn"], [class*="collapsed"]')) {
-        if (isShellCollapsed(el)) return true
-      }
-    }
-  }
-  // 侧栏根可能不在 sidebarCol 之下：railIn + collapsed 同时出现即认定为 rail 折叠。
-  for (const el of scanAll('[class*="railIn"]')) {
-    if (/collapsed/i.test(String(el.className || ''))) return true
-  }
-  // 兜底：任何宽 <=24px 且 class 含 collapsed 的根节点都视为折叠 rail。
-  for (const el of scanAll('[class*="collapsed"]')) {
-    const box = safeDom(() => el.getBoundingClientRect?.(), null)
-    if (box && Number(box.width) > 0 && Number(box.width) <= 24) return true
-  }
-  return Boolean(
-    doc.querySelector(
-      '[class*="frame"][data-sidebar-collapsed], .dshDesktopFrame[data-sidebar-collapsed]',
-    ),
-  )
-}
-
-/**
- * Explicit user collapse intent. Protects against official AppFrame's
- * SIDEBAR_AUTO_COLLAPSE (1024px) heuristic from flipping the left sidebar
- * open when dragging the right workbench divider.
- * @type {boolean | null}
- */
-let explicitLeftCollapseIntent = null
-let businessForcedLeftCollapse = false
-
-export function setExplicitLeftCollapseIntent(val) {
-  explicitLeftCollapseIntent = typeof val === 'boolean' ? val : null
-}
-
-export function getExplicitLeftCollapseIntent() {
-  return explicitLeftCollapseIntent
-}
-
-export function setBusinessForcedLeftCollapse(val) {
-  businessForcedLeftCollapse = Boolean(val)
-}
-
-export function getBusinessForcedLeftCollapse() {
-  return businessForcedLeftCollapse
-}
-
-/**
- * Mirror frame `data-sidebar-collapsed` onto html for icon + blue-dot CSS.
- * @param {Document | null | undefined} doc
- * @returns {boolean}
- */
-export function syncLeftCollapsedHtmlAttr(doc) {
-  const root = doc?.documentElement
-  if (!root || typeof root.setAttribute !== 'function') return false
-  const isDragging = Boolean(
-    doc.body?.hasAttribute?.('data-dsh-sidebar-dragging') ||
-    doc.querySelector?.('[data-dragging]')
-  )
-  const effectiveIntent = businessForcedLeftCollapse ? true : explicitLeftCollapseIntent
-  let collapsed = isLeftSidebarCollapsed(doc)
-  if (effectiveIntent === true) {
-    if (isDragging || !collapsed) collapsed = true
-  } else if (effectiveIntent === false) {
-    if (isDragging && collapsed) collapsed = false
-  }
-  if (collapsed) {
-    if (!root.hasAttribute(LEFT_COLLAPSED_HTML_ATTR)) {
-      root.setAttribute(LEFT_COLLAPSED_HTML_ATTR, '')
-    }
-  } else if (root.hasAttribute(LEFT_COLLAPSED_HTML_ATTR)) {
-    root.removeAttribute(LEFT_COLLAPSED_HTML_ATTR)
-  }
-  return collapsed
-}
-
-/**
- * True when the left sidebar is effectively collapsed — either natively by the
- * shell or held collapsed via `explicitLeftCollapseIntent` (`html[data-omnimux-left-collapsed]`).
- * @param {Document | null | undefined} doc
- * @returns {boolean}
- */
-function isEffectivelyLeftCollapsed(doc) {
-  return Boolean(
-    isLeftSidebarCollapsed(doc)
-    || doc?.documentElement?.hasAttribute?.(LEFT_COLLAPSED_HTML_ATTR),
-  )
-}
-
-/**
- * Visible right workbench panel (not the hidden off-screen clone, not the
- * bottom drawer, not panelBody/Resize). Used to dock tab labels to overlap
- * with the topbar toggle instead of a collapsed-boolean padding hack.
- * @param {Document | null | undefined} doc
- * @returns {Element | null}
- */
-export function findVisibleWorkbenchPanel(doc) {
-  if (!doc || typeof doc.querySelectorAll !== 'function') return null
-  const vw = (() => {
-    try {
-      const w = doc.defaultView?.innerWidth
-      return typeof w === 'number' && w > 0 ? w : 1e9
-    } catch {
-      return 1e9
-    }
-  })()
-  const nodes = doc.querySelectorAll(
-    '[data-dsh-better-sidebar] [data-dsh-panel-host] > [class*="_panel"]',
-  )
-  for (const el of nodes) {
-    const cls = typeof el.className === 'string' ? el.className : String(el.className || '')
-    // Official right panel class fragment is `_panel` (CSS-module hashed).
-    if (!/(^|[\s_])panel($|[\s_])/i.test(cls)) continue
-    if (/panelHidden|bottomPanel|panelResize|panelBody|panelHost/i.test(cls)) continue
-    const visible = safeDom(() => {
-      const box = el.getBoundingClientRect?.()
-      if (!box) return false
-      return box.width > 40 && box.height > 40 && box.left < vw - 8
-    }, false)
-    if (visible) return el
-  }
-  return null
-}
-
-/**
- * 顶栏控件/锚点是否真的可见（#67 AC-4）。
- *
- * 只看 `querySelector` 会被文档序坑：隐藏 bottomPanel 的 tabBar 在 DOM 里更靠前，
- * 结果按钮被注入到视口下方、`visibility:hidden` 的底栏里（实测 anchor rect
- * `{x:280,y:845,w:1000,h:34}`，viewport 840 高）。这里统一按「祖先无
- * display:none / visibility:hidden + rect 与视口相交」判定。
- *
- * 无布局信息的环境（jsdom 或刚插入尚未布局）rect 全 0，此时交给显隐样式判定，
- * 避免把「还没量到」误判成隐藏；真实浏览器里被隐藏祖先裁掉的节点会拿到 0 尺寸，
- * 而它的祖先样式已经先被上面拦掉。
- *
- * @param {Element | null | undefined} el
- * @param {Document | null | undefined} doc
- * @returns {boolean}
- */
-export function isTopbarElementVisible(el, doc) {
-  if (!el || typeof el.getBoundingClientRect !== 'function') return false
-  const win = doc?.defaultView
-  let cur = el
-  while (cur && cur.nodeType === 1) {
-    const style = safeDom(() => win?.getComputedStyle?.(cur), null)
-    if (style && (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse')) return false
-    cur = cur.parentElement
-  }
-  const rect = safeDom(() => el.getBoundingClientRect(), null)
-  if (!rect) return false
-  const left = Number(rect.left) || 0
-  const top = Number(rect.top) || 0
-  const width = Number(rect.width) || 0
-  const height = Number(rect.height) || 0
-  // 零尺寸一律不可见：实测 `[data-dsh-better-sidebar]` 是 0 高 portal 宿主
-  // （rect y=840 h=0），把它当锚点会把按钮插进隐藏层。
-  if (width <= 0 || height <= 0) return false
-  const vw = Number(win?.innerWidth) || 0
-  const vh = Number(win?.innerHeight) || 0
-  if (!vw || !vh) return true
-  const right = typeof rect.right === 'number' ? rect.right : left + width
-  const bottom = typeof rect.bottom === 'number' ? rect.bottom : top + height
-  return right > 0 && bottom > 0 && left < vw && top < vh
-}
 
 /**
  * 注入控件是否算「可见」。刚插入尚未布局（rect 全 0）时按锚点判定，避免把
@@ -444,612 +172,21 @@ export function isInjectedControlVisible(el, doc, fallbackAnchor = null) {
   return false
 }
 
-/**
- * 原生控件是否可见。真实浏览器按自身 rect + 祖先显隐判定；jsdom / 尚未布局
- * （rect 全 0）时按最近容器判定，但自身 display:none / visibility:hidden 仍必须
- * 先被拦掉——否则会把隐藏面板里的同标签按钮误当成可见。
- * @param {Element | null | undefined} el
- * @param {Document | null | undefined} doc
- * @returns {boolean}
- */
-export function isNativeControlVisible(el, doc) {
-  if (!el) return false
-  const style = safeDom(() => doc?.defaultView?.getComputedStyle?.(el), null)
-  if (style && (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse')) return false
-  const box = safeDom(() => el.getBoundingClientRect?.(), null)
-  const hasBox = box && (Number(box.width) > 0 || Number(box.height) > 0)
-  if (hasBox) return isTopbarElementVisible(el, doc)
-  return isTopbarElementVisible(el.parentElement, doc)
-}
-
-/** Rail narrower than this while expanded is a poisoned reading, never a layout. */
-export const LEFT_RAIL_MIN_PX = 64
-
-/**
- * `<html>` marker owned by `conversation-collapse.js` (the middle-pane collapse).
- * Read-only here: this file must not import that module, which owns the state —
- * the coupling the module's hard-constraint test forbids.
- */
-const CONVERSATION_COLLAPSED_MARKER = 'data-omnimux-conversation-collapsed'
-
-/** Published before the shell exposes an authored split; also the CSS fallback. */
-export const CONVERSATION_WIDTH_FALLBACK_PX = 380
-/**
- * 展开态左栏基线兜底（外壳 `SIDEBAR_DEFAULT`）。
- *
- * 分母在收起态要锁「展开态左栏」，而外壳在收起态 authored 的第一轨是**收起**宽度
- * （macOS advanced 90px），不能当基线用。正常路径下 `computeChromeLayout` 会把
- * `lastGoodLeftRailW`（最后一次展开态宽度）传进来，只有「冷启动即处于收起态」才走到本兜底。
- * 数值与 `workbench/geometry.js` 的 `WORKBENCH_LEFT_RAIL_EXPANDED_FALLBACK_PX` 一致；
- * 本模块按硬约束不得依赖 workbench 几何模块（其传递依赖 conversation-collapse.js）。
- */
-export const CONVERSATION_RAIL_BASELINE_FALLBACK_PX = 280
-
-/** Last plausible expanded rail width; repairs a poisoned reading (see below). */
-let lastGoodLeftRailW = 0
-
-/**
- * 本会话是否观察到外壳分隔线拖拽（`data-dragging` 或 `body[data-dsh-sidebar-dragging]` 出现过）。
- *
- * 这两个标记只有用户手势会写，插件的协调写不会产生它们，因此它是「用户亲手定过版式」的
- * 可用信号之一（另一个是首次读到的 `panels.rightbar`，见 {@link hasUserAuthoredPanelWidth}）。
- */
-let shellSplitDragObserved = false
-
-/**
- * 观察到拖拽的累计次数（每次几何同步命中拖拽标记即自增）。
- *
- * 与布尔标记的区别：布尔只回答「本会话拖过没有」（迁移判据），计数供**消费方**取下降沿——
- * 结算必须只发生在「一次真实拖拽结束」之后，而不是任意一次指针释放（H-5）。
- */
-let shellSplitDragObservations = 0
-
-/**
- * 本插件写外壳 `panels.rightbar` 的次数。
- *
- * 协调写（`reconcileRightbarFromRatio`）与健康宽度兜底（`ensureHealthySplitWidth`）都会
- * 写这个字段，写出去的数字会在下一帧被读回来——若不登记，迁移探针会把**自己写出的几何**
- * 当成「用户亲手定过的版式」反推（H-1 的自证读数）。>0 即视为该字段已被污染。
- */
-let pluginPanelWidthWrites = 0
-
-/**
- * 首次读到的外壳面板宽基线（`null` = 外壳尚未就绪，不判定、留给下一帧）。
- * 取值时机必须在**本插件第一次写**之前，否则读到的是自己的写值。
- * @type {{ userAuthored: boolean } | null}
- */
-let shellPanelWidthBaseline = null
-
-/**
- * 解析结果缓存。几何同步每帧都会问一次比例，而真源是 localStorage（读盘）+ 一次性迁移探针；
- * 缓存按存储的写入版本号失效——任何一次真实落盘（本模块结算、迁移、或别处的写）都会让
- * 下一次解析重新读盘（M-3 / H-4）。
- * @type {number | null}
- */
-let cachedConversationRatio = null
-/** 缓存对应的落盘版本号；`-1` 表示尚无缓存。 */
-let cachedConversationRatioRevision = -1
-
-/**
- * 记住解析结果，并绑定当前的落盘版本号。
- * @param {number} ratio
- */
-function rememberResolvedRatio(ratio) {
-  cachedConversationRatio = ratio
-  cachedConversationRatioRevision = getChatRatioWriteRevision()
-}
-
-/**
- * 登记「本插件写了外壳面板宽」。协调写与健康宽度兜底在真正调用 `setRightbar` 后必须调用它，
- * 否则迁移探针会把自证读数当成老用户版式（H-1）。
- */
-export function notePluginPanelWidthWrite() {
-  pluginPanelWidthWrites += 1
-}
-
-/**
- * 登记「观察到外壳分隔线拖拽」。仅由用户手势触发的标记，供结算与迁移判据消费（H-5 / H-1）。
- */
-export function noteShellSplitDragObserved() {
-  shellSplitDragObserved = true
-  shellSplitDragObservations += 1
-}
-
-/** Marker on <html> while plugin-owned capture drag of the rightbar divider is active. */
-export const PLUGIN_RIGHTBAR_DRAGGING_ATTR = 'data-omnimux-rightbar-dragging'
-
-/**
- * Whether plugin-owned capture drag of `[data-side="rightbar"]` is active.
- * @param {Document | null | undefined} doc
- * @returns {boolean}
- */
-export function isPluginRightbarDragging(doc) {
-  return Boolean(doc?.documentElement?.hasAttribute?.(PLUGIN_RIGHTBAR_DRAGGING_ATTR))
-}
-
-/**
- * Update the in-memory ratio cache directly after a plugin-owned drag commits.
- * @param {number} ratio
- */
-export function syncResolvedConversationRatio(ratio) {
-  if (typeof ratio === 'number' && Number.isFinite(ratio)) {
-    rememberResolvedRatio(ratio)
-  }
-}
-
-/**
- * Last remembered expanded left-rail baseline width (or product default fallback).
- * @returns {number}
- */
-export function getExpandedLeftRailBaselinePx() {
-  return lastGoodLeftRailW || CONVERSATION_RAIL_BASELINE_FALLBACK_PX
-}
-
-/**
- * 观察到拖拽的累计次数。消费方（`split-layout` 的结算入口）用「计数是否前进」取下降沿：
- * 只有前进过才说明本次指针释放结束了一次真实拖拽（H-5）。
- * @returns {number}
- */
-export function getShellSplitDragObservationCount() {
-  return shellSplitDragObservations
-}
-
-/**
- * 外壳分隔线是否正在被拖动。
- *
- * 拖拽期是「authored 几何权威」的判据（方案 D3）：此时宽度必须由外壳当帧写出的内联栅格
- * 派生，比例不得参与任何写入路径——否则等价于把「记忆式基准」重新钉回轨道，#2097 原样复发。
- * @param {Document | null | undefined} doc
- * @returns {boolean}
- */
-export function isShellSplitDragging(doc) {
-  if (!doc) return false
-  if (isPluginRightbarDragging(doc)) return true
-  if (doc.body?.hasAttribute?.('data-dsh-sidebar-dragging')) return true
-  const frame = readFrame(doc)
-  if (!frame) return false
-  if (frame.querySelector?.('[data-side="rightbar"][data-dragging]')) return true
-  // Left-sidebar divider drags set [data-dragging] on [data-side="sidebar"] and on
-  // the frame itself; do not mistake left-rail resizing for rightbar split dragging.
-  if (frame.querySelector?.('[data-side="sidebar"][data-dragging]')) return false
-  return Boolean(
-    frame.hasAttribute?.('data-dragging') ||
-    frame.querySelector?.('[data-dragging]'),
-  )
-}
-
-/**
- * 幂等写判据：几何不变时不得重复 `setProperty`。
- *
- * 外壳 frame 的 `style` 是每次 render 重建的新对象，插件又用 `style` MutationObserver 盯它，
- * 非幂等写会形成「外壳写 → 观察者 → 插件写 → 再触发观察者」的自激回路（契约 E-2 / 禁改清单 §5）。
- * @param {string} current 变量当前值（如 `"492px"`）
- * @param {number} nextPx 期望的像素值
- * @returns {boolean} true 表示差异小于 1px，可跳过写入
- */
-export function isSamePxValue(current, nextPx) {
-  const parsed = Number.parseFloat(current)
-  return Number.isFinite(parsed) && Math.abs(parsed - nextPx) < 1
-}
-
-/**
- * The desktop shell's frame element — the grid host both of us write to.
- * @param {Document | null | undefined} doc
- * @returns {Element | null}
- */
-export function readFrame(doc) {
-  return doc?.querySelector?.('.dshDesktopFrame:has([data-sidebar-right-panel]), [class*="frame"]:has([data-sidebar-right-panel])')
-    || doc?.querySelector?.('.dshDesktopFrame')
-    || doc?.querySelector?.('[class*="frame"]')
-    || null
-}
-
-/**
- * Split a CSS `grid-template-columns` track list at top-level whitespace
- * (preserving spaces inside `minmax(...)` / `calc(...)`).
- * @param {string} grid
- * @returns {string[]}
- */
-function splitGridTrackTokens(grid) {
-  const tracks = []
-  let depth = 0
-  let current = ''
-  for (let i = 0; i < grid.length; i += 1) {
-    const ch = grid[i]
-    if (ch === '(') {
-      depth += 1
-      current += ch
-    } else if (ch === ')') {
-      depth = Math.max(0, depth - 1)
-      current += ch
-    } else if (/\s/.test(ch) && depth === 0) {
-      if (current) {
-        tracks.push(current)
-        current = ''
-      }
-    } else {
-      current += ch
-    }
-  }
-  if (current) tracks.push(current)
-  return tracks
-}
-
-/**
- * The split the shell authored, as `{ rail, right }` px (null when absent).
- *
- * `conversation-box.js` pins the frame's rails with `!important`, so a *measured*
- * column width is a function of the value we are about to write — a
- * self-confirming reading. The inline `grid-template-columns` is authored by the
- * shell and survives that override, which makes it the authoritative split
- * input. Supports both Legacy (`280px minmax(0px, 1fr) 778px`) and Next
- * (`280px minmax(400px, 1fr) minmax(0px, 778px)`) track formats.
- * @param {Document | null | undefined} doc
- * @returns {{ rail: number | null, right: number | null }}
- */
-export function readShellSplitPx(doc) {
-  const grid = String(readFrame(doc)?.style?.gridTemplateColumns || '').trim()
-  if (!grid) return { rail: null, right: null }
-  const tracks = splitGridTrackTokens(grid)
-  /** @param {string | undefined} token */
-  const parseTrackPx = (token) => {
-    const raw = String(token || '').trim()
-    const bare = /^(\d+(?:\.\d+)?)px$/.exec(raw)
-    if (bare) {
-      const px = Math.round(Number(bare[1]))
-      return Number.isFinite(px) ? px : null
-    }
-    const minmax = /^minmax\(\s*0(?:px)?\s*,\s*(\d+(?:\.\d+)?)px\s*\)$/.exec(raw)
-    if (minmax) {
-      const px = Math.round(Number(minmax[1]))
-      return Number.isFinite(px) ? px : null
-    }
-    return null
-  }
-  return {
-    rail: parseTrackPx(tracks[0]),
-    right: tracks.length >= 3 ? parseTrackPx(tracks[tracks.length - 1]) : null,
-  }
-}
-
-/**
- * Conversation-column width for the current shell state.
- *
- * 两个状态，两条权威链（方案 D3，唯一硬约束）：
- *
- * - **稳态（默认）**：比例权威。宽度 = `conversationWidthFromRatio(舞台, 比例)`，
- *   舞台 = 窗口内容宽 − 左栏（收起态锁展开态基线）。窗口缩放按同一比例重算，
- *   多出来的宽度不再全部落进中栏（#2316 的荒原）。
- * - **拖拽期**（`body[data-dsh-sidebar-dragging]` 或外壳 `[data-dragging]`）：外壳
- *   authored 内联栅格是唯一权威，与 #2097 修复后的实现逐字一致。本函数是**纯派生**，不产生
- *   任何写入副作用；拖拽期的「比例只记录」由装配层
- *   （`applyTopbarToggleCssVars` → `recordDraggingConversationRatio`）在同一帧完成，
- *   且记录值绝不回流到本函数的宽度算式——用测量值或比例反推宽度再写回就是自证读数，
- *   会让渲染被钉住、整段拖拽零写入，松手后再展开跳变（#2097）。
- *
- * 收起左栏的保宽（契约 INV-1/INV-2）在两条链上都成立：稳态靠基线分母，拖拽期靠
- * `releasedRailW` 把释放宽度还给中栏，同一表达式在两种状态下给出同一数值。
- * @param {Document | null | undefined} doc
- * @param {boolean} collapsed
- * @param {number} leftRailW visible rail width (0 while collapsed)
- * @param {number} [expandedRailW] last trustworthy expanded rail width
- * @param {{ chatRatio?: number }} [env] 显式比例（单测 / 诊断用）；缺省走持久化真源
- * @returns {number}
- */
 export function deriveConversationWidthPx(doc, collapsed, leftRailW, expandedRailW = 0, env = {}) {
-  const { rail, right } = readShellSplitPx(doc)
-  const railW = collapsed ? 0 : (rail ?? leftRailW ?? 0)
-  const dragging = isShellSplitDragging(doc)
-
-  // 口径与外壳同源：外壳 `computeDesktopColumns` 与右分隔把手 `left = viewport − rightbar`
-  // 用的都是 frame 实测宽（`AdvancedFrame` 的 ResizeObserver 读的就是 frame），不是
-  // `innerWidth`。两者混用会让「拖拽期派生」与「稳态比例」各算一套（M-5）。
-  const viewportW = readFrameWidthPx(doc)
-
-  // 拖拽期：authored 权威（与 #2097 修复后的实现逐字一致）。本分支必须排在视口守卫之前，
-  // 否则视口不可测（宿主未挂载 / 边缘帧）时会把拖拽期退化成固定常量（M-4）。
-  if (dragging) {
-    const authored = viewportW > 0
-      ? authoredConversationWidthPx({
-        viewportWidth: viewportW,
-        railVisiblePx: railW,
-        rightTrackPx: right,
-        releasedRailPx: collapsed ? (expandedRailW || 0) : 0,
-      })
-      : null
-    return authored ?? CONVERSATION_WIDTH_FALLBACK_PX
-  }
-
-  if (viewportW <= 0) return CONVERSATION_WIDTH_FALLBACK_PX
-
-  // 稳态：比例权威。分母在收起态锁定展开态左栏基线，使收起动作对中栏宽度成为恒等变换。
-  const stage = conversationStageWidthPx({
-    viewportWidth: viewportW,
-    railVisiblePx: railW,
-    railBaselinePx: expandedRailW || CONVERSATION_RAIL_BASELINE_FALLBACK_PX,
-    collapsed,
-  })
-  return conversationWidthFromRatio(stage, resolveConversationRatio(doc, env))
-}
-
-/**
- * 视口内容宽（外壳把手的 `viewport` 口径为 frame 实测宽，此处保留窗口口径供几何推导；
- * 需要与外壳完全同口径时用 {@link readFrameWidthPx}）。
- * @param {Document | null | undefined} doc
- * @returns {number} 整数像素；不可测时为 0
- */
-function readViewportWidthPx(doc) {
-  return Math.round(doc?.defaultView?.innerWidth || doc?.documentElement?.clientWidth || 0)
-}
-
-/**
- * 外壳 frame 的实测宽度 —— 外壳 `computeDesktopColumns(viewport, …)` 与把手
- * `left = viewport − normal.rightbar` 用的就是这个口径（`AdvancedFrame.tsx`）。
- * 回写 `panels.rightbar` 时必须与外壳同口径，否则夹紧结果与把手位置各算一套。
- * @param {Document | null | undefined} doc
- * @returns {number} 整数像素；测不到时退回窗口内容宽
- */
-export function readFrameWidthPx(doc) {
-  const frame = readFrame(doc)
-  const measured = safeDom(() => {
-    const width = frame?.getBoundingClientRect?.().width
-    return typeof width === 'number' && Number.isFinite(width) && width > 0 ? Math.round(width) : null
-  }, null)
-  if (measured !== null) return measured
-  return readViewportWidthPx(doc)
-}
-
-/**
- * 拖拽期宽度算式（纯函数）：`视口 − 可见左栏 − 外壳 authored 第三轨 − 收起释放宽`。
- *
- * 抽成纯函数是为了让「拖拽期发布什么值」与「松手后反推什么比例」共用同一个表达式：
- * 两处若各写一遍，结算出的比例就会与用户实际拖到的宽度差一截（AC-7 比例记忆 ±0.005）。
- *
- * 地板与稳态同源（`CONVERSATION_MIN_CHAT_PX` = 360）：拖到 `[320, 360)` 时若这里用 320，
- * 结算得 `ratio = chatWidth / stage`，稳态重算 `clamp(round(stage × ratio), 360, …)` 会
- * 跳回 360 —— 松手瞬间中栏跳 30–40px，与「重算对可见宽度是恒等变换」相矛盾（H-3）。
- * @param {{ viewportWidth?: number, railVisiblePx?: number, rightTrackPx?: number | null, releasedRailPx?: number }} geometry
- * @returns {number | null} 无可用第三轨（右栏收起 / 外壳未 authored）时返回 `null`
- */
-export function authoredConversationWidthPx(geometry = {}) {
-  const viewportW = Number(geometry.viewportWidth)
-  const right = Number(geometry.rightTrackPx)
-  if (!Number.isFinite(viewportW)) return null
-  if (!Number.isFinite(right) || right <= 0) return null
-  const railW = Math.max(0, Number(geometry.railVisiblePx) || 0)
-  const releasedRailW = Math.max(0, Number(geometry.releasedRailPx) || 0)
-  return Math.max(CONVERSATION_MIN_CHAT_PX, Math.round(viewportW) - railW - Math.round(right) - releasedRailW)
-}
-
-/**
- * 当前生效的比例：存储 → 老用户迁移 → 产品默认。
- *
- * 显式注入的 `env.chatRatio` 优先（单测与诊断用），其余走持久化真源，并按
- * {@link cachedConversationRatio} 缓存：几何同步每帧都会问一次，而真源是 localStorage
- * 读盘 + 一次性迁移探针（M-3）。只有「外壳尚未就绪」时不缓存，留给下一帧重试。
- *
- * 本函数是**唯一**的比例解析真源：`workbench/geometry.js` 必须调它，不得自己实现一套
- * （两侧一个算中栏、一个算右栏，比例不同源则「三栏之和 = 视口」当场破裂，H-4）。
- * @param {Document | null | undefined} doc
- * @param {{ chatRatio?: number }} [env]
- * @returns {number}
- */
-export function resolveConversationRatio(doc, env = {}) {
-  if (typeof env.chatRatio === 'number' && Number.isFinite(env.chatRatio)) return env.chatRatio
-  if (cachedConversationRatio !== null && cachedConversationRatioRevision === getChatRatioWriteRevision()) {
-    return cachedConversationRatio
-  }
-  const stored = readChatRatio()
-  if (stored !== null) {
-    rememberResolvedRatio(stored)
-    return stored
-  }
-  const migrated = migrateConversationRatioOnce(doc)
-  if (migrated !== null) {
-    rememberResolvedRatio(migrated)
-    return migrated
-  }
-  // 迁移判定已完成（本会话无可迁移版式）才缓存默认值；外壳未就绪时不得缓存，否则
-  // 迁移探针被一个「还没轮到它说话」的帧永久跳过。
-  if (ratioMigrationSettled) {
-    rememberResolvedRatio(CONVERSATION_RATIO_DEFAULT)
-    return CONVERSATION_RATIO_DEFAULT
-  }
-  return CONVERSATION_RATIO_DEFAULT
-}
-
-/** 迁移只允许发生一次；失败（外壳几何尚未就绪）不置位，留给下一帧重试。 */
-let ratioMigrationSettled = false
-
-/**
- * 老用户首跑迁移：只在**外壳已持有用户自己写出的面板宽**时反推。
- *
- * 判据见 {@link hasUserAuthoredPanelWidth}：外壳 `panels.rightbar` 的初值是 `null`，
- * 用户手势（拖分隔线）与**本插件的协调写**都会把它写成数字，因此单看「它是数字」会把
- * 插件自己刚写出去的几何当成用户版式反推（H-1 的自证读数）——全新用户于是拿不到产品
- * 默认 30%（规格 §10），还会被外壳 `CENTER_MIN` 的夹紧值持久化成非默认版式。
- *
- * 判定一旦作出即置位 `ratioMigrationSettled`：本会话没有可迁移版式时不再每帧重入探针（M-3）。
- * @param {Document | null | undefined} doc
- * @returns {number | null} 落盘的比例；不满足迁移前提时为 `null`
- */
-function migrateConversationRatioOnce(doc) {
-  if (ratioMigrationSettled) return null
-  const snapshot = getWorkbenchLayout()?.getSnapshot?.()
-  if (!snapshot) return null
-  if (!hasUserAuthoredPanelWidth(snapshot)) {
-    ratioMigrationSettled = true
-    return null
-  }
-  const viewportW = readFrameWidthPx(doc)
-  const collapsed = isLeftSidebarCollapsed(doc)
-  const { rail, right } = readShellSplitPx(doc)
-  const migrated = migrateChatRatioFromAuthoredGeometry({
-    viewportWidth: viewportW,
-    railVisiblePx: collapsed ? 0 : (rail ?? lastGoodLeftRailW ?? 0),
-    railBaselinePx: lastGoodLeftRailW || CONVERSATION_RAIL_BASELINE_FALLBACK_PX,
-    collapsed,
-    rightTrackPx: right,
-  })
-  if (migrated !== null) ratioMigrationSettled = true
-  return migrated
-}
-
-/**
- * 「外壳面板宽是用户自己写出的」判据（H-1）。两个独立信号，任一成立即放行：
- *
- * 1. 本会话观察到外壳分隔线拖拽（`data-dragging` 只有用户手势会写）；
- * 2. 首次读到的 `panels.rightbar` 已是数字，**且那一刻本插件尚未写过该字段**
- *    （{@link notePluginPanelWidthWrite}）。
- *
- * 信号 2 的基线只在第一次取到时锁定：插件随后的协调写不会把它改写成「用户版式」，
- * 因此全新用户在任何帧序下都不会被自证读数反推。
- * @param {{ rightbar?: number | null }} snapshot
- * @returns {boolean}
- */
-function hasUserAuthoredPanelWidth(snapshot) {
-  if (shellSplitDragObserved) return true
-  // Next 壳（DSH 0.2.2-rc.5 + DP-007）在 openRightbar 首开时会把 layoutInfo.rightbar
-  // 种子化为 45% 并标 rightbarAuthored: false；该默认种子绝不能当成老用户版式迁移（H-1）。
-  if (snapshot?.rightbarAuthored === false) return false
-  // 若首帧外壳尚未 authored 出数字宽度（rightbar 为 null/undefined），不提前锁定基线，
-  // 留给后续就绪帧；仅当首次观察到数字宽度时锁定基线（M-4）。
-  if (typeof snapshot?.rightbar === 'number') {
-    if (shellPanelWidthBaseline === null) {
-      shellPanelWidthBaseline = {
-        userAuthored: pluginPanelWidthWrites === 0,
-      }
-    }
-    return shellPanelWidthBaseline.userAuthored
-  }
-  return shellPanelWidthBaseline?.userAuthored ?? false
-}
-
-/**
- * 拖拽期「比例只记录」的采样（契约第八节 `dragging` 行：250ms 防抖写，M-1）。
- *
- * 放在装配层而不是 `deriveConversationWidthPx` 里：后者是纯派生，被每帧同步与单测调用，
- * 不应产生定时器副作用。算式与拖拽分支逐字一致（同一个 `authoredConversationWidthPx` +
- * `conversationStageWidthPx`），保证「拖拽中记录的比例」与「松手结算的比例」同源。
- *
- * 单栏态（中栏收起 / gui）不记录：那时中栏列宽被 `!important` 钉成 0，反推出来的比例
- * 不代表任何可见版式（H-5 的同类守卫）。
- * @param {Document | null | undefined} doc
- * @param {{ collapsed?: boolean, leftRailW?: number }} [layout]
- * @returns {number | null} 记录的比例；无可用 authored 第三轨时为 `null`
- */
-function recordDraggingConversationRatio(doc, layout = {}) {
-  if (!isShellSplitDragging(doc)) return null
-  noteShellSplitDragObserved()
-  if (doc?.documentElement?.hasAttribute?.(CONVERSATION_COLLAPSED_MARKER) === true) return null
-  const viewportW = readFrameWidthPx(doc)
-  if (!(viewportW > 0)) return null
-  const { rail, right } = readShellSplitPx(doc)
-  const collapsed = layout.collapsed === true
-  const railW = collapsed ? 0 : (rail ?? layout.leftRailW ?? 0)
-  const chatWidth = authoredConversationWidthPx({
-    viewportWidth: viewportW,
-    railVisiblePx: railW,
-    rightTrackPx: right,
-    releasedRailPx: collapsed ? (lastGoodLeftRailW || 0) : 0,
-  })
-  if (chatWidth === null) return null
-  const stage = conversationStageWidthPx({
-    viewportWidth: viewportW,
-    railVisiblePx: railW,
-    railBaselinePx: lastGoodLeftRailW || CONVERSATION_RAIL_BASELINE_FALLBACK_PX,
-    collapsed,
-  })
-  if (!(stage > 0)) return null
-  const ratio = ratioFromConversationWidth(stage, chatWidth)
-  schedulePersistChatRatio(ratio)
-  return ratio
+  return deriveRatioConversationWidthPx(doc, collapsed, leftRailW, expandedRailW, env)
 }
 
 /**
  * 拖拽结算：把用户刚拖到的宽度反推成比例并**立即落盘**（跳过防抖），随后按稳态重算一次。
- *
- * 结算读的是外壳 authored 栅格而不是我们刚写出去的 CSS 变量：读自己的写值等于自证读数
- * （INV-4），一旦外壳当帧的几何与我们的写入不同步，落盘的比例就会悄悄偏掉。
- *
- * 中栏收起（含 gui 单栏态）一律不结算：那时中栏列宽被 `!important` 钉成 0，反推出来的
- * 比例不代表任何可见版式，落盘会覆盖用户既有比例（H-5）。
  * @param {Document | null | undefined} doc
  * @returns {number | null} 落盘的比例；无可用 authored 第三轨时为 `null`
  */
 export function settleConversationRatioFromAuthoredGeometry(doc) {
-  if (doc?.documentElement?.hasAttribute?.(CONVERSATION_COLLAPSED_MARKER) === true) return null
-  const frame = readFrame(doc)
-  if (!frame) return null
-  // 分栏显示态自守卫（M-5）：右栏收起或全屏等非三栏分栏态严禁结算反推落盘
-  if (frame.getAttribute?.('data-rightbar-collapsed') === 'true'
-    || doc?.querySelector?.('.dshDesktopFrame[data-rightbar-collapsed="true"], [class*="frame"][data-rightbar-collapsed="true"]')) {
-    return null
-  }
-  if (frame.getAttribute?.('data-rightbar-fullscreen') === 'true'
-    || doc?.querySelector?.('.dshDesktopFrame[data-rightbar-fullscreen="true"], [class*="frame"][data-rightbar-fullscreen="true"]')
-    || isHostRightSidebarFullscreen(doc)) {
-    return null
-  }
-  const viewportW = readFrameWidthPx(doc)
-  if (viewportW <= 0) return null
-  const layout = computeChromeLayout(doc)
-  const { rail, right } = readShellSplitPx(doc)
-  const collapsed = layout.collapsed
-  const railW = collapsed ? 0 : (rail ?? layout.leftRailW ?? 0)
-  const chatWidth = authoredConversationWidthPx({
-    viewportWidth: viewportW,
-    railVisiblePx: railW,
-    rightTrackPx: right,
-    releasedRailPx: collapsed ? (lastGoodLeftRailW || 0) : 0,
-  })
-  if (chatWidth === null) return null
-  const stage = conversationStageWidthPx({
-    viewportWidth: viewportW,
-    railVisiblePx: railW,
-    railBaselinePx: lastGoodLeftRailW || CONVERSATION_RAIL_BASELINE_FALLBACK_PX,
-    collapsed,
-  })
-  if (!(stage > 0)) return null
-  const ratio = ratioFromConversationWidth(stage, chatWidth)
-  persistChatRatioNow(ratio)
-  // 结算即真源：缓存立刻跟上，否则下一次几何同步还会用旧比例（M-3）。
-  rememberResolvedRatio(ratio)
-  // 结算即回到稳态：比例已等于拖拽结果，重算对可见宽度是恒等变换（无跳变）。
-  // 重算失败不吞掉已落盘的比例：下一帧的观察者同步会补上。
-  safeDom(() => applyTopbarToggleCssVars(doc))
-  return ratio
-}
-
-/**
- * 测试专用：复位「迁移已结算」记忆与缓存/基线，避免用例之间互相污染。
- */
-export function resetConversationRatioAuthorityForTests() {
-  ratioMigrationSettled = false
-  shellSplitDragObserved = false
-  shellSplitDragObservations = 0
-  pluginPanelWidthWrites = 0
-  shellPanelWidthBaseline = null
-  cachedConversationRatio = null
-  cachedConversationRatioRevision = -1
-}
-
-/**
- * The rail width the shell itself asked for, read from a source our own
- * stylesheet cannot rewrite.
- *
- * `conversation-box.js` pins the frame's first grid track to
- * `var(--omnimux-sidebar-width)` while the middle column is collapsed, so the
- * sidebar column's measured width is a function of the value we are about to
- * write — a poisoned reading would confirm itself every frame. The frame's
- * inline `grid-template-columns` is authored by the desktop shell and survives
- * our `!important` override (inline style is the declaration, not the computed
- * value), which makes it the authoritative rail width.
- * @param {Document | null | undefined} doc
- * @returns {number | null} rounded px, or null when the shell exposes none.
- */
-export function readShellRailWidthPx(doc) {
-  return readShellSplitPx(doc).rail
+  return settleConversationRatioForLayout(
+    doc,
+    () => computeChromeLayout(doc),
+    () => safeDom(() => applyTopbarToggleCssVars(doc)),
+  )
 }
 
 /**
@@ -1069,7 +206,7 @@ export function readShellRailWidthPx(doc) {
  */
 export function computeChromeLayout(doc) {
   const isDragging = isShellSplitDragging(doc)
-  const effectiveIntent = businessForcedLeftCollapse ? true : explicitLeftCollapseIntent
+  const effectiveIntent = getBusinessForcedLeftCollapse() ? true : getExplicitLeftCollapseIntent()
   let collapsed = isLeftSidebarCollapsed(doc)
   if (effectiveIntent === true && (isDragging || !collapsed)) {
     collapsed = true
@@ -1094,8 +231,8 @@ export function computeChromeLayout(doc) {
       Boolean(doc?.querySelector?.('.dshDesktopFrame[data-rightbar-collapsed="true"], [class*="frame"][data-rightbar-collapsed="true"]'))
     leftRailW = !railWidthForced && measured >= LEFT_RAIL_MIN_PX
       ? measured
-      : (readShellRailWidthPx(doc) ?? (lastGoodLeftRailW || 0))
-    if (leftRailW >= LEFT_RAIL_MIN_PX) lastGoodLeftRailW = leftRailW
+      : (readShellRailWidthPx(doc) ?? (getLastGoodLeftRailW() || 0))
+    recordGoodLeftRailW(leftRailW)
   }
   // Recognize both Next shell (`html[data-platform="darwin"]` set by preload-platform.ts)
   // and legacy shell (`body[data-dsh-desktop-mode][data-dsh-desktop-platform="darwin"]`).
@@ -1149,7 +286,7 @@ export function computeChromeLayout(doc) {
   const tabPadLeft = inBusinessView
     ? (isDarwinWindowed ? Math.max(0, 86 - navRailW) : 0)
     : (panelLeft == null ? 0 : Math.max(0, toggleEnd - panelLeft))
-  const derivedConversationWidth = deriveConversationWidthPx(doc, collapsed, leftRailW, lastGoodLeftRailW)
+  const derivedConversationWidth = deriveConversationWidthPx(doc, collapsed, leftRailW, getLastGoodLeftRailW())
   // A host-fullscreen right panel reserves the minimum conversation rail by
   // design. The split ratio can still say ~670px from the last split gesture;
   // using it here would put a 610px composer under the right-anchored panel,
