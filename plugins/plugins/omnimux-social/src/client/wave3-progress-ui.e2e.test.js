@@ -459,4 +459,139 @@ describe('Wave 3 UI E2E: SSE ActivityCenterPopover, polling fallback, RuntimeEnv
       dom.window.close()
     }
   })
+
+  it('refreshes Publish via terminalSeq across saturated 50-task snapshots and bounds client dedupe map across 500 completions', async (t) => {
+    const dom = createTestDom()
+    const instances = []
+    class MockEventSource {
+      constructor(url, opts) {
+        this.url = url
+        this.opts = opts
+        this.listeners = new Map()
+        this.closed = false
+        instances.push(this)
+      }
+      addEventListener(type, fn) {
+        const list = this.listeners.get(type) || []
+        list.push(fn)
+        this.listeners.set(type, list)
+      }
+      removeEventListener(type, fn) {
+        const list = this.listeners.get(type) || []
+        this.listeners.set(type, list.filter((item) => item !== fn))
+      }
+      emit(type, data) {
+        const event = data !== undefined ? { data: JSON.stringify(data) } : {}
+        for (const fn of this.listeners.get(type) || []) fn(event)
+      }
+      close() {
+        this.closed = true
+      }
+    }
+    dom.window.EventSource = MockEventSource
+
+    try {
+      let publishRecordsFetchCount = 0
+      dom.window.fetch = async (url) => {
+        const target = String(url)
+        let payload = { ok: true }
+        if (target.includes('/risk/overview')) {
+          payload = { ok: true, activePreset: 'balanced', presets: [], accounts: [], activeBreakers: [], activeLocks: [], auditLog: [], summary: {} }
+        } else if (target.includes('/overview')) {
+          payload = { driver: 'pibrowse', sidecar: { running: false }, platform: { prebuiltSupported: true }, agent: { installed: true }, core: { installed: true } }
+        } else if (target.includes('/accounts')) {
+          payload = { ok: true, accounts: [], groups: [] }
+        } else if (target.includes('/publish/records')) {
+          publishRecordsFetchCount += 1
+          payload = { ok: true, records: [] }
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify(payload) }
+      }
+
+      const scriptEl = dom.window.document.createElement('script')
+      scriptEl.textContent = STAGE_BUNDLE
+      dom.window.document.body.appendChild(scriptEl)
+      const { React, ReactDOMClient, SocialStage, zh: dictZh } = dom.window.__OMX_SOCIAL_W3_TEST
+      const mount = dom.window.document.getElementById('mount')
+      const root = ReactDOMClient.createRoot(mount)
+
+      await React.act(async () => {
+        root.render(React.createElement(SocialStage, { t: (k) => dictZh[k] || k, visible: true }))
+      })
+      await t.waitFor(() => assert.ok(publishRecordsFetchCount >= 1))
+
+      // 1) Saturated 50-task list: overflow terminal task increments terminalSeq without changing the 50 tasks
+      const activeTasks50 = Array.from({ length: 50 }, (_, i) => ({
+        id: `sat_${i}`,
+        kind: 'publish',
+        label: `@demo - Active ${i}`,
+        status: 'running',
+        percent: 50,
+        updatedAt: `2026-12-13T14:00:${String(i).padStart(2, '0')}.000Z`,
+      }))
+      await React.act(async () => {
+        instances[0].emit('snapshot', { tasks: activeTasks50, terminalSeq: 0 })
+      })
+      const beforeOverflowRefresh = publishRecordsFetchCount
+      await React.act(async () => {
+        instances[0].emit('snapshot', { tasks: activeTasks50, terminalSeq: 1 })
+      })
+      await t.waitFor(() => assert.ok(publishRecordsFetchCount > beforeOverflowRefresh))
+
+      // Repeating terminalSeq=1 must be idempotent
+      const afterOverflowRefresh = publishRecordsFetchCount
+      await React.act(async () => {
+        instances[0].emit('snapshot', { tasks: activeTasks50, terminalSeq: 1 })
+      })
+      await new Promise((resolve) => setTimeout(resolve, 160))
+      assert.equal(publishRecordsFetchCount, afterOverflowRefresh)
+
+      // 2) Uninterrupted 500 terminal task_update frames must stay bounded <= 50 in seenTerminalTasksRef
+      await React.act(async () => {
+        instances[0].emit('snapshot', { tasks: [], terminalSeq: 1 })
+      })
+      let maxSeenMapSize = 0
+      const origMapSet = dom.window.Map.prototype.set
+      dom.window.Map.prototype.set = function wrappedSet(k, v) {
+        const res = origMapSet.call(this, k, v)
+        if (typeof v === 'string' && v.startsWith('completed|') && this.size > maxSeenMapSize) {
+          maxSeenMapSize = this.size
+        }
+        return res
+      }
+      try {
+        for (let batch = 0; batch < 10; batch += 1) {
+          await React.act(async () => {
+            for (let k = 0; k < 50; k += 1) {
+              const i = batch * 50 + k
+              instances[0].emit('task_update', {
+                terminalSeq: i + 2,
+                task: {
+                  id: `bulk_${i}`,
+                  kind: 'publish',
+                  label: `@demo - Bulk ${i}`,
+                  status: 'completed',
+                  percent: 100,
+                  updatedAt: `2026-12-13T15:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.000Z`,
+                },
+              })
+            }
+          })
+        }
+      } finally {
+        dom.window.Map.prototype.set = origMapSet
+      }
+      assert.ok(maxSeenMapSize > 0 && maxSeenMapSize <= 50, `seenTerminalTasks map must stay <= 50, got ${maxSeenMapSize}`)
+
+      await React.act(async () => {
+        mount.querySelector('[data-activity-trigger="true"]').click()
+      })
+      await t.waitFor(() => assert.ok(mount.querySelector('[data-activity-popover="true"]')))
+      assert.equal(mount.querySelectorAll('[data-activity-task-id]').length, 50)
+
+      React.act(() => { root.unmount() })
+    } finally {
+      dom.window.close()
+    }
+  })
 })

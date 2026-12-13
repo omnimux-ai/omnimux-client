@@ -63,8 +63,13 @@ export function createProgressHub({
   const tasks = new Map()
   const subscribers = new Set()
   let seqCounter = 0
+  let terminalSeq = 0
   let heartbeatTimer = null
   let disposed = false
+
+  function formatSnapshotFrame() {
+    return `event: snapshot\ndata: ${JSON.stringify({ tasks: list(), terminalSeq })}\n\n`
+  }
 
   function sortEntries(list) {
     return [...list].sort((a, b) => {
@@ -134,7 +139,7 @@ export function createProgressHub({
       if (!subscribers.has(sub) || sub.res.writableEnded || sub.res.destroyed) return
       if (sub.needsSnapshot) {
         sub.needsSnapshot = false
-        writeToSubscriber(sub, `event: snapshot\ndata: ${JSON.stringify({ tasks: list() })}\n\n`)
+        writeToSubscriber(sub, formatSnapshotFrame())
       }
     }
     sub.res.once('drain', onDrain)
@@ -216,11 +221,17 @@ export function createProgressHub({
       updatedAt: nowIso,
       _seq: seqCounter,
     }
-    if (prev || makeSpaceForNewTask(TERMINAL_STATUSES.has(status))) {
+    const isTerminal = TERMINAL_STATUSES.has(status)
+    if (prev || makeSpaceForNewTask(isTerminal)) {
       tasks.set(id, next)
     }
+    if (isTerminal) {
+      terminalSeq += 1
+    }
     const pub = toPublicTask(next)
-    writeChunk(`event: task_update\ndata: ${JSON.stringify({ task: pub })}\n\n`, { markSnapshotOnBackpressure: true })
+    writeChunk(`event: task_update\ndata: ${JSON.stringify({ task: pub, terminalSeq })}\n\n`, {
+      markSnapshotOnBackpressure: true,
+    })
     return pub
   }
 
@@ -234,11 +245,11 @@ export function createProgressHub({
     }
     const snapshot = list()
     if (clearedCount > 0) {
-      writeChunk(`event: snapshot\ndata: ${JSON.stringify({ tasks: snapshot })}\n\n`, {
+      writeChunk(formatSnapshotFrame(), {
         markSnapshotOnBackpressure: true,
       })
     }
-    return { clearedCount, tasks: snapshot }
+    return { clearedCount, tasks: snapshot, terminalSeq }
   }
 
   function subscribe(res, { clientId = 'default' } = {}) {
@@ -297,7 +308,7 @@ export function createProgressHub({
       })
       const wroteRetry = writeToSubscriber(sub, 'retry: 3000\n\n')
       if (wroteRetry && !sub.draining) {
-        writeToSubscriber(sub, `event: snapshot\ndata: ${JSON.stringify({ tasks: list() })}\n\n`)
+        writeToSubscriber(sub, formatSnapshotFrame())
       } else if (subscribers.has(sub)) {
         sub.needsSnapshot = true
       }
@@ -322,6 +333,7 @@ export function createProgressHub({
       subscriberCount: subscribers.size,
       maxTasks: safeMaxTasks,
       maxStreamsPerClient: safeMaxStreamsPerClient,
+      terminalSeq,
     }
   }
 

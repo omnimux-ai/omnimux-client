@@ -190,6 +190,55 @@ describe('Wave 3 ProgressHub, SSE stream cap, producer wiring & routes', () => {
     bigHub.dispose()
   })
 
+  it('signals terminalSeq in drain recovery snapshots even when 50 active tasks saturate retention', () => {
+    const satHub = createProgressHub({ maxTasks: 50, heartbeatMs: 0 })
+    for (let i = 0; i < 50; i += 1) {
+      satHub.upsert({ id: `sat_${i}`, kind: 'publish', label: `Active ${i}`, status: 'running', percent: 35 })
+    }
+
+    const healthyRes = createMockSseRes()
+    const slowRes = createMockSseRes()
+    let allowSlow = true
+    slowRes.write = (chunk) => {
+      slowRes.chunks.push(String(chunk))
+      return allowSlow
+    }
+
+    satHub.subscribe(healthyRes, { clientId: 'sat_healthy' })
+    satHub.subscribe(slowRes, { clientId: 'sat_slow' })
+
+    const initSnapLine = slowRes.chunks.find((c) => c.startsWith('event: snapshot'))
+    assert.ok(initSnapLine)
+    const initPayload = JSON.parse(initSnapLine.split('data: ')[1].trim())
+    assert.equal(initPayload.tasks.length, 50)
+    assert.equal(initPayload.terminalSeq, 0)
+
+    // Slow client hits backpressure on a subsequent active update
+    allowSlow = false
+    satHub.upsert({ id: 'sat_0', kind: 'publish', label: 'Active 0', status: 'running', percent: 45 })
+    const slowChunksWhileDraining = slowRes.chunks.length
+
+    // New 51st terminal task cannot displace the 50 active tasks, yet terminalSeq still increments
+    satHub.upsert({ id: 'term_overflow', kind: 'publish', label: 'Overflow Failed', status: 'failed', detail: 'rate limit' })
+    assert.equal(satHub.getStats().activeTasks, 50)
+    assert.equal(satHub.getStats().terminalSeq, 1)
+    assert.equal(satHub.list().some((t) => t.id === 'term_overflow'), false)
+
+    const healthyUpdate = JSON.parse(healthyRes.chunks.at(-1).split('data: ')[1].trim())
+    assert.equal(healthyUpdate.task.id, 'term_overflow')
+    assert.equal(healthyUpdate.terminalSeq, 1)
+    assert.equal(slowRes.chunks.length, slowChunksWhileDraining)
+
+    allowSlow = true
+    slowRes.emit('drain')
+    const recSnapLine = slowRes.chunks.at(-1)
+    assert.ok(recSnapLine.startsWith('event: snapshot'))
+    const recPayload = JSON.parse(recSnapLine.split('data: ')[1].trim())
+    assert.equal(recPayload.tasks.length, 50)
+    assert.equal(recPayload.terminalSeq, 1)
+    satHub.dispose()
+  })
+
   it('caps SSE streams per client (<=2), writes snapshots/updates/heartbeats, and cleans up on dispose', async () => {
     const hub = createProgressHub({ maxTasks: 50, maxStreamsPerClient: 2, heartbeatMs: 25 })
     hub.upsert({ id: 'pub_1', kind: 'publish', label: 'Task 1', status: 'running', percent: 30 })
