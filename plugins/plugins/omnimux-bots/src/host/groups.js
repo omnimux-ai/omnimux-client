@@ -166,7 +166,7 @@ export function createGroupsService(ctx, {
 } = {}) {
   const activeSpeakers = new Map() // `${roomId}:${botId}` -> state
   const roomQueues = new Map() // roomId -> Promise
-  const invitationReads = new Map() // One transcript read per reserved member slot.
+  const memberReads = new Map() // One cancellable preparation per reserved member slot.
   const memberStops = new Map() // roomId or roomId:botId -> current stop record
   const roomSessionInflight = new Map() // roomId -> Promise
   const sessionWaiters = new Map() // sessionId -> { roomId, botId, workId, callId, chunks, settle }
@@ -237,7 +237,7 @@ export function createGroupsService(ctx, {
       memberStops.set(key, { pending: (previous?.pending ?? 0) + 1 })
       // An active recovery can await more evidence even after its waiter was
       // stopped. Leave session provisioning serialized for the next turn.
-      invitationReads.get(key)?.()
+      memberReads.get(key)?.()
       if (activeSpeakers.has(key)) roomQueues.delete('turn:' + key)
     }
     try {
@@ -630,7 +630,7 @@ export function createGroupsService(ctx, {
     }
   }
 
-  async function ensureMemberSession(room, bot, { forceRotateFrom } = {}) {
+  async function ensureMemberSession(room, bot, { forceRotateFrom, signal } = {}) {
     if (!room || !bot) throw new BotError('invalid', 'Room and Bot are required.')
     let sessionId = room.sessions?.[bot.id]
     let rotatedFrom
@@ -672,7 +672,7 @@ export function createGroupsService(ctx, {
       ...(workDir ? { cwd: workDir } : { workspaceId: bot.workspaceId }),
       title: `${latestRoom.name} (${bot.name})`,
       agentPreset: bot.agentPreset,
-    })
+    }, signal)
 
     await runtimeConfig?.applyBotModel?.(bot, { sessions: [sessionId] })
     await runtimeConfig?.applyBotAgentPreset?.(bot, sessionId)
@@ -950,14 +950,14 @@ export function createGroupsService(ctx, {
         cancelled.resolve()
         controller.abort()
       }
-      invitationReads.set(key, cancel)
+      memberReads.set(key, cancel)
       let restored
       try {
         restored = room && await Promise.race([
           recoverInvitation(ctx, room, work, input.restoreRow, controller.signal), cancelled.promise,
         ])
       } finally {
-        if (invitationReads.get(key) === cancel) invitationReads.delete(key)
+        if (memberReads.get(key) === cancel) memberReads.delete(key)
       }
       if (!isCurrent()) return stopped()
       if (coordDb().getWork(input.workId)?.status !== 'idle') return
@@ -1043,7 +1043,20 @@ export function createGroupsService(ctx, {
         return { status: 'stopped', text: '' }
       }
     }
-    let activeMemberSessionId = recovery?.sessionId ?? await ensureMemberSession(room, bot)
+    const abortController = new AbortController()
+    let activeMemberSessionId = recovery?.sessionId
+    if (!activeMemberSessionId) {
+      const cancel = () => abortController.abort()
+      memberReads.set(activeKey, cancel)
+      try {
+        activeMemberSessionId = await ensureMemberSession(room, bot, { signal: abortController.signal })
+      } catch (error) {
+        if (!isCurrent()) return { status: 'stopped', text: '' }
+        throw error
+      } finally {
+        if (memberReads.get(activeKey) === cancel) memberReads.delete(activeKey)
+      }
+    }
     if (!isCurrent()) return { status: 'stopped', text: '' }
 
     let workId = providedWorkId
@@ -1064,7 +1077,6 @@ export function createGroupsService(ctx, {
       workId = created.work.workId
     }
 
-    const abortController = new AbortController()
     let deliveryKey = recovery?.activeDeliveryKey ?? `room-turn-${roomId}-${botId}-${randomUUID()}`
     const latestRoomSnap = findRoom(getState(), roomId) ?? room
     const { text: promptText, latestSeq } = recovery ? {} : buildMemberPrompt(latestRoomSnap, bot, {
@@ -2908,8 +2920,8 @@ export function createGroupsService(ctx, {
       for (const active of activeSpeakers.values()) {
         active.abortController?.abort?.()
       }
-      for (const cancel of invitationReads.values()) cancel()
-      invitationReads.clear()
+      for (const cancel of memberReads.values()) cancel()
+      memberReads.clear()
       activeSpeakers.clear()
       sessionWaiters.clear()
       for (const off of disposers.splice(0)) {

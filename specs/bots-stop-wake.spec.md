@@ -8,7 +8,7 @@
 
 ## 回归验证
 
-固定同一批测试与输入，通过 Node 模块加载钩子只把七份 Host 实现切回 `54777427`，保留候选测试。运行 `node --test --test-name-pattern='^(group stop |task stop verifies native|cold parked delegation)' plugins/plugins/omnimux-bots/src/host/{groups,index,scheduler}.test.js`。基线共 44 项失败、6 项对照通过。候选 50 项全部通过，无跳过。
+固定同一批测试与输入，通过 Node 模块加载钩子只把七份 Host 实现切回 `54777427`，保留候选测试。运行 `node --test --test-name-pattern='^(group stop |task stop verifies native|cold parked delegation)' plugins/plugins/omnimux-bots/src/host/{groups,index,scheduler}.test.js`。基线共 46 项失败、6 项对照通过。候选 52 项全部通过，无跳过。
 
 ### 群聊取消与目标停止回执
 
@@ -17,6 +17,14 @@
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/groups.test.js`
 - 撤回后失败：在 54777427 上，冷成员的同步异常中断整组清理，异步失败和两个目标停止入口未按预期拒绝，合计 4 项失败。
 - 恢复后通过：相同 4 项验证其余成员仍收到取消、工单停止，真实错误返回 unavailable，全部通过。
+
+### 已保存的群目标停止结果
+
+- 输入范围：工具或 HTTP 停止目标，目标已经保存为 stopped，成员取消报错，主 Bot 没有正在等待的群回执。
+- 性质：停止向调用方报错，同时把已经持久化的目标状态和取消未确认信息回报主 Bot 一次，不带底层异常内容。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/groups.test.js`
+- 撤回后失败：沿用上述目标停止的两项输入，7687c27e 在取消报错后跳过了既有通知，两个入口都等不到目标结果。
+- 恢复后通过：两个入口各报告一次目标终态并标明成员取消未确认，对调用者仍返回 unavailable。
 
 ### 群工单停止写入异常
 
@@ -41,6 +49,14 @@
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/groups.test.js`
 - 撤回后失败：在 54777427 和 e7c7028f 上，新帖等待两位成员执行超时。
 - 恢复后通过：旧工单都已停止，旧查询仍挂起时新帖按序到达两名成员，释放查询后没有额外投递。
+
+### 有序群帖正在准备成员会话
+
+- 输入范围：全员依次回复，第一位成员的会话读取或挂载忽略取消信号。执行全部停止，再发普通消息。
+- 性质：新帖子不等待已停止的会话读或挂载。迟到的读取结果应释放，旧帖不能投递。实际创建和写入仍按原顺序串行。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/groups.test.js`
+- 撤回后失败：54777427 和 7687c27e 两项均等待新帖投递超时，旧读取或挂载仍然占用队列。
+- 恢复后通过：旧操作尚未返回时，新帖按序到达两名成员。随后旧观察结果只释放一次，没有旧投递。
 
 ### 停止期间的成员范围
 

@@ -218,7 +218,7 @@ export function createGroupGoalsService(ctx, {
     })
   }
 
-  function notifyMainGoalOutcome(room, goal, { by, fromOwnChat = false, skip = false } = {}) {
+  function notifyMainGoalOutcome(room, goal, { by, fromOwnChat = false, skip = false, cancellationFailed = false } = {}) {
     if (skip || (goal?.status !== 'complete' && goal?.status !== 'stopped')) return
     const state = getState?.()
     const mainBotId = state?.mainBotIds?.[0]
@@ -228,10 +228,13 @@ export function createGroupGoalsService(ctx, {
     const text = goal.status === 'complete'
       ? `Goal "${goal.title}" in "${room.name}" is complete.\nSummary: ${goal.summary}\nEvidence: ${goal.evidence}\nTell the user the outcome if it matters to them.`
       : `Goal "${goal.title}" in "${room.name}" was stopped${goal.reason ? `: ${goal.reason}` : ''}.\nTell the user if it matters to them.`
+    const report = cancellationFailed
+      ? text + '\nMember session cancellation was not confirmed. Check for active turns before continuing.'
+      : text
     void deliverGoalOutcome?.({
       botId: mainBotId,
       roomId: room.id,
-      text,
+      text: report,
       note: goal.status === 'complete' ? 'goal complete' : 'goal stopped',
     })?.catch(err => warn('omnimux-bots: goal outcome report failed', err))
   }
@@ -345,16 +348,23 @@ export function createGroupGoalsService(ctx, {
       return { room, goal: undefined, text: `Cleared goal for "${room.name}".` }
     }
 
-    if (postStopKind === 'others') {
-      await getGroups?.()?.stopOtherRoomWork?.(roomId, actor, { reason: args.reason ?? 'Goal stopped' })
-    } else if (postStopKind === 'all') {
-      await getGroups?.()?.stopRoomWork?.(roomId, { reason: args.reason ?? 'Goal stopped' })
+    // The goal is already durable. Finish its report and event even when
+    // member cancellation fails, then surface the failure to the caller.
+    let stopFailure
+    try {
+      if (postStopKind === 'others') {
+        await getGroups?.()?.stopOtherRoomWork?.(roomId, actor, { reason: args.reason ?? 'Goal stopped' })
+      } else if (postStopKind === 'all') {
+        await getGroups?.()?.stopRoomWork?.(roomId, { reason: args.reason ?? 'Goal stopped' })
+      }
+    } catch (error) {
+      stopFailure = error instanceof Error ? error : new BotError('unavailable', 'Group cancellation could not be confirmed.')
     }
 
     if (action === 'complete' || action === 'stop') {
       const mainBotId = getState?.()?.mainBotIds?.[0]
       const mainWaiting = mainBotId !== undefined && getRoomReports?.()?.hasRoomReportFor?.(roomId, mainBotId) === true
-      notifyMainGoalOutcome(room, resultRef?.goal, { by: actor, fromOwnChat, skip: mainWaiting })
+      notifyMainGoalOutcome(room, resultRef?.goal, { by: actor, fromOwnChat, skip: mainWaiting, cancellationFailed: Boolean(stopFailure) })
     }
     if (action === 'complete' || action === 'stop' || action === 'pause' || resultRef?.autoPaused === true) {
       void getRoomReports?.()?.settleRoomReports?.(roomId)?.catch?.(() => {})
@@ -370,6 +380,7 @@ export function createGroupGoalsService(ctx, {
 
     emitRoomEvent?.({ kind: 'goal', roomId, goal: room.goal })
 
+    if (stopFailure) throw stopFailure
     const viewer = isUser ? { id: 'user' } : (botOf?.(actor) ?? { id: actor })
     const summaryText = isUser
       ? (room.goal ? ledgerLines(room.goal).join('\n') : noGoal(room))

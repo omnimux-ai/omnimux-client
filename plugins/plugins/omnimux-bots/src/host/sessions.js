@@ -56,14 +56,34 @@ export async function flushNativeSession(ctx, session) {
   }
 }
 
+// Only reads and attachment are interruptible. Never release a native create
+// to another caller that might provision the same reservation a second time.
+async function readForProvision(signal, read, disposeLate) {
+  if (!signal) return read()
+  signal.throwIfAborted()
+  const interrupted = Promise.withResolvers()
+  const abort = () => interrupted.reject(signal.reason)
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    const pending = Promise.resolve(read()).then(result => {
+      signal.removeEventListener('abort', abort)
+      if (signal.aborted) disposeLate?.(result)
+      return result
+    })
+    return await Promise.race([pending, interrupted.promise])
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
+
 export async function provisionSession(ctx, { sessionId, workspaceId, cwd: explicitCwd, title, agentPreset, allowSeeded = false }, signal) {
   let targetPath = explicitCwd
   let workspace
   if (workspaceId !== undefined) {
-    workspace = await resolveWorkspace(ctx, workspaceId)
+    workspace = await readForProvision(signal, () => resolveWorkspace(ctx, workspaceId))
     targetPath ??= workspace.path
   } else if (targetPath !== undefined) {
-    if (!(await isFolder(targetPath))) {
+    if (!(await readForProvision(signal, () => isFolder(targetPath)))) {
       throw new BotError('workspace-not-found', `The selected working directory (${targetPath}) is unavailable.`)
     }
   } else {
@@ -72,9 +92,13 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
   let alreadyTitled = false
   // The reservation predates the native write. A cold exact-ID read lets a retry
   // recover a partial create without asking create() to reuse a blank Session.
-  const existing = await observe(ctx, sessionId, signal)
+  const existing = await readForProvision(signal,
+    () => observe(ctx, sessionId, signal),
+    result => result?.[Symbol.dispose]?.(),
+  )
   if (existing) {
     try {
+      signal?.throwIfAborted()
       assertSession(existing.header, sessionId, { allowSeeded })
       if (existing.header.cwd !== targetPath) {
         throw new BotError('conflict', 'The reserved Bot session belongs to a different directory.')
@@ -83,12 +107,14 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
     } finally {
       existing[Symbol.dispose]()
     }
-    const resolution = await ctx.sessionController.resolveAgent(sessionId)
+    const resolution = await readForProvision(signal, () => ctx.sessionController.resolveAgent(sessionId))
+    signal?.throwIfAborted()
     if (resolution.error) throw resolution.error
     if (resolution.agent?.id !== sessionId) {
       throw new BotError('unavailable', 'The native Bot agent identity could not be verified.')
     }
   } else {
+    signal?.throwIfAborted()
     // A working directory gives the Agent its project context without enrolling
     // it as a candidate for native Workspace blank-session reuse.
     if (workspaceId !== undefined && ctx.workspaceRegistry.get(workspaceId) !== workspace) {

@@ -2056,6 +2056,48 @@ test('group stop settles every member and surfaces a real native cancel failure'
   assert.equal(peerCancelled, 1)
 })
 
+async function checkStoppedMemberPreparation(t, stage) {
+  const { h, runtime, room, peer, lead, post } = await deliveryRoom(t)
+  await runtime.groups.updateGroup(room.id, { reply_mode: 'everyone' })
+  const sid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(bot => bot.id === peer.botId))
+  const release = Promise.withResolvers()
+  const observe = h.ctx.sessionQuery.observeSession
+  const resolve = h.ctx.sessionController.resolveAgent
+  let entered = false
+  let disposed = 0
+  h.ctx.sessionQuery.observeSession = async (id, options) => {
+    const observation = await observe(id, options)
+    if (stage !== 'read' || id !== sid || entered) return observation
+    entered = true
+    await release.promise
+    return { ...observation, [Symbol.dispose]() { disposed++; observation[Symbol.dispose]() } }
+  }
+  h.ctx.sessionController.resolveAgent = async id => {
+    if (stage === 'attach' && id === sid && !entered) {
+      entered = true
+      await release.promise
+    }
+    return resolve(id)
+  }
+  try {
+    await post({ text: 'waiting on storage', requestId: 'blocked-member' })
+    await waitForGroup(() => entered)
+    assert.equal((await runtime.groups.stopRoomWork(room.id)).stopped, true)
+    await post({ text: 'after stalled session', requestId: 'after-stalled-member' })
+    await waitForGroup(() => h.promptsDelivered.length === 2)
+  } finally {
+    release.resolve()
+    h.ctx.sessionQuery.observeSession = observe
+    h.ctx.sessionController.resolveAgent = resolve
+  }
+  await waitForGroup(() => disposed === (stage === 'read' ? 1 : 0) && !runtime.groups.listActiveRoomSpeakers(room.id).length)
+  assert.deepEqual(h.promptsDelivered.map(msg => msg.source.botId), [peer.botId, lead.botId])
+  for (const msg of h.promptsDelivered) assert.match(msg.content[0].text, /after stalled session/)
+}
+
+test('group stop releases ordered posts during a stalled member session read', t => checkStoppedMemberPreparation(t, 'read'))
+test('group stop releases ordered posts during a stalled member attachment', t => checkStoppedMemberPreparation(t, 'attach'))
+
 test('group stop frees the ordered group while image capability lookup is pending', async t => {
   const { h, runtime, room, peer, lead, post, db } = await deliveryRoom(t)
   await runtime.groups.updateGroup(room.id, { reply_mode: 'everyone' })
@@ -3031,6 +3073,12 @@ async function checkGoalStopFailure(t, fromRoom) {
   await assert.rejects(attempt, { code: 'unavailable' })
   assert.equal(cancelled, 1)
   assert.equal(runtime.snapshot().rooms.find(r => r.id === room.id).goal.status, 'stopped')
+  const outcomes = () => h.promptsDelivered.filter(prompt => prompt.sessionId === lead.sessionId &&
+    prompt.content.some(part => part.text?.includes(body.reason)))
+  await waitForGroup(() => outcomes().length > 0)
+  assert.equal(outcomes().length, 1)
+  assert.match(outcomes()[0].content[0].text, /cancellation.*not confirmed/i)
+  assert.doesNotMatch(outcomes()[0].content[0].text, /Driver could not cancel/)
 }
 
 test('group stop reports a cancellation error through the goal tool', t => checkGoalStopFailure(t, true))
