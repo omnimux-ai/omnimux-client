@@ -1,0 +1,335 @@
+import assert from 'node:assert/strict'
+import { dirname } from 'node:path'
+import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { JSDOM } from 'jsdom'
+
+const here = dirname(fileURLToPath(import.meta.url))
+
+const PRIMITIVES_STUB_SOURCE = `
+import React from 'react'
+const h = React.createElement
+export const Tooltip = ({ children }) => children
+export const Input = (props) => h('input', props)
+export const Modal = ({ open, title, description, children, footer }) => (
+  open ? h('div', { role: 'dialog', 'aria-label': title || '' }, title, description, children, footer) : null
+)
+export const Menu = ({ open, items = [], onSelect, anchor, children }) => h(
+  'div',
+  null,
+  anchor,
+  children,
+  open ? h('div', { role: 'menu' }, items.map((item) => h('button', {
+    key: item.id,
+    type: 'button',
+    role: 'menuitem',
+    onClick: () => onSelect?.(item.id),
+  }, item.label))) : null,
+)
+`
+
+const STAGE_BUNDLE = (await build({
+  absWorkingDir: here,
+  stdin: {
+    contents: `
+      import React from 'react'
+      import * as ReactDOMClient from 'react-dom/client'
+      import { SocialStage } from './SocialStage.jsx'
+      import { zh, en } from './locales.js'
+      window.__OMX_SOCIAL_W3_TEST = { React, ReactDOMClient, SocialStage, zh, en }
+    `,
+    resolveDir: here,
+    loader: 'jsx',
+  },
+  bundle: true,
+  write: false,
+  format: 'iife',
+  platform: 'browser',
+  jsx: 'automatic',
+  loader: { '.css': 'empty' },
+  plugins: [
+    {
+      name: 'primitives-stub',
+      setup(pluginBuild) {
+        pluginBuild.onResolve({ filter: /^@deepseek-ai\/dsh-client-ui-primitives$/ }, () => ({
+          path: 'primitives-stub',
+          namespace: 'primitives-stub',
+        }))
+        pluginBuild.onLoad({ filter: /.*/, namespace: 'primitives-stub' }, () => ({
+          contents: PRIMITIVES_STUB_SOURCE,
+          loader: 'jsx',
+          resolveDir: here,
+        }))
+      },
+    },
+  ],
+  logLevel: 'warning',
+})).outputFiles[0].text
+
+function createTestDom() {
+  const dom = new JSDOM('<!doctype html><html><body><div id="mount"></div></body></html>', {
+    url: 'http://127.0.0.1/',
+    runScripts: 'dangerously',
+  })
+  dom.window.requestAnimationFrame = (fn) => setTimeout(() => fn(Date.now()), 0)
+  dom.window.cancelAnimationFrame = (id) => clearTimeout(id)
+  dom.window.IS_REACT_ACT_ENVIRONMENT = true
+  dom.window.MessageChannel = class {
+    port1 = { onmessage: null }
+    port2 = { postMessage: () => setImmediate(() => this.port1.onmessage?.()) }
+  }
+  return dom
+}
+
+describe('Wave 3 UI E2E: SSE ActivityCenterPopover, polling fallback, RuntimeEnvTab timeout/diagnostics & RiskGuardTab presets', () => {
+  it('streams SSE events into ActivityCenterPopover, copies redacted diagnostics, changes upload timeout, and switches risk presets', async (t) => {
+    const dom = createTestDom()
+    const instances = []
+    class MockEventSource {
+      constructor(url, opts) {
+        this.url = url
+        this.opts = opts
+        this.listeners = new Map()
+        this.closed = false
+        instances.push(this)
+      }
+      addEventListener(type, fn) {
+        const list = this.listeners.get(type) || []
+        list.push(fn)
+        this.listeners.set(type, list)
+      }
+      removeEventListener(type, fn) {
+        const list = this.listeners.get(type) || []
+        this.listeners.set(type, list.filter((item) => item !== fn))
+      }
+      emit(type, data) {
+        const event = data !== undefined ? { data: JSON.stringify(data) } : {}
+        for (const fn of this.listeners.get(type) || []) fn(event)
+      }
+      close() {
+        this.closed = true
+      }
+    }
+    dom.window.EventSource = MockEventSource
+
+    try {
+      let currentPreset = 'balanced'
+      let currentTimeoutSec = 600
+      let clearCalls = 0
+      let diagCalls = 0
+      let copiedText = ''
+
+      Object.defineProperty(dom.window, 'isSecureContext', { value: true, configurable: true })
+      Object.defineProperty(dom.window.navigator, 'clipboard', {
+        value: {
+          writeText: async (text) => {
+            copiedText = String(text)
+          },
+        },
+        configurable: true,
+      })
+
+      dom.window.fetch = async (url, init = {}) => {
+        const target = String(url)
+        const body = init.body ? JSON.parse(init.body) : {}
+        let payload = { ok: true }
+        if (target.includes('/risk/overview')) {
+          payload = {
+            ok: true,
+            activePreset: currentPreset,
+            presets: [
+              { id: 'conservative', activeQuota: { maxWritesPerHour: 4, maxWritesPerDay: 12 } },
+              { id: 'balanced', activeQuota: { maxWritesPerHour: 8, maxWritesPerDay: 24 } },
+              { id: 'high_volume', activeQuota: { maxWritesPerHour: 15, maxWritesPerDay: 50 } },
+            ],
+            accounts: [],
+            activeBreakers: [],
+            activeLocks: [],
+            auditLog: [],
+            summary: {},
+          }
+        } else if (target.includes('/risk/preset')) {
+          currentPreset = body.preset || currentPreset
+          payload = { ok: true, activePreset: currentPreset }
+        } else if (target.includes('/overview')) {
+          payload = {
+            driver: 'pibrowse',
+            sidecar: { running: true },
+            platform: { prebuiltSupported: true },
+            agent: { installed: true },
+            core: { installed: true },
+            config: {
+              residentSessions: true,
+              sessionIdleSeconds: 1800,
+              maxLiveProfiles: 4,
+              publishUploadTimeoutSeconds: currentTimeoutSec,
+            },
+          }
+        } else if (target.includes('/runtime/paths')) {
+          if (body.publishUploadTimeoutSeconds) currentTimeoutSec = body.publishUploadTimeoutSeconds
+          payload = { ok: true, config: { publishUploadTimeoutSeconds: currentTimeoutSec } }
+        } else if (target.includes('/runtime/diagnostics')) {
+          diagCalls += 1
+          payload = {
+            ok: true,
+            diagnostics: {
+              generatedAt: '2026-12-13T13:20:00.000Z',
+              sidecar: { running: true, lastError: 'ok <local-path>' },
+              config: { publishUploadTimeoutSeconds: currentTimeoutSec },
+              risk: { activePreset: currentPreset },
+            },
+          }
+        } else if (target.includes('/progress/clear')) {
+          clearCalls += 1
+          payload = {
+            ok: true,
+            clearedCount: 1,
+            tasks: [{ id: 'pub_live', kind: 'publish', label: '@demo - Live Upload', status: 'running', percent: 72 }],
+          }
+        } else if (target.includes('/accounts')) {
+          payload = { ok: true, accounts: [], groups: [] }
+        } else if (target.includes('/publish/records')) {
+          payload = { ok: true, records: [{ id: 'rec_active', status: 'submitting', tasks: [{ id: 'tk_1', status: 'submitting' }] }] }
+        } else if (target.includes('/proxies') || target.includes('/profiles') || target.includes('/blocklists') || target.includes('/extensions')) {
+          payload = { ok: true, profiles: [], proxies: [], blocklists: [], extensions: [] }
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify(payload) }
+      }
+
+      const scriptEl = dom.window.document.createElement('script')
+      scriptEl.textContent = STAGE_BUNDLE
+      dom.window.document.body.appendChild(scriptEl)
+      const { React, ReactDOMClient, SocialStage, zh: dictZh } = dom.window.__OMX_SOCIAL_W3_TEST
+      const mount = dom.window.document.getElementById('mount')
+      const root = ReactDOMClient.createRoot(mount)
+
+      await React.act(async () => {
+        root.render(React.createElement(SocialStage, { t: (k) => dictZh[k] || k, visible: true }))
+      })
+
+      assert.equal(instances.length, 1)
+      assert.ok(instances[0].url.startsWith('/omnimux/social/progress/stream?clientId='))
+
+      await React.act(async () => {
+        instances[0].emit('snapshot', {
+          tasks: [{ id: 'pub_done', kind: 'publish', label: '@demo - Done Post', status: 'completed', percent: 100 }],
+        })
+        instances[0].emit('task_update', {
+          task: { id: 'pub_live', kind: 'publish', label: '@demo - Live Upload', status: 'running', percent: 72 },
+        })
+      })
+
+      await React.act(async () => {
+        mount.querySelector('[data-activity-trigger="true"]').click()
+      })
+      await t.waitFor(() => assert.ok(mount.querySelector('[data-activity-popover="true"]')))
+      assert.ok(mount.querySelector('[data-activity-transport="sse"]'))
+      assert.ok(mount.querySelector('[data-activity-task-id="pub_live"]'))
+      assert.ok(mount.querySelector('[data-activity-task-id="pub_done"]'))
+
+      await React.act(async () => {
+        mount.querySelector('[data-activity-clear="true"]').click()
+      })
+      assert.equal(clearCalls, 1)
+      assert.equal(mount.querySelector('[data-activity-task-id="pub_done"]'), null)
+      assert.ok(mount.querySelector('[data-activity-task-id="pub_live"]'))
+
+      // Switch to Runtime Env tab -> change upload timeout + copy redacted diagnostics
+      const tabs = [...mount.querySelectorAll('[role="tab"]')]
+      const envTabBtn = tabs.find((btn) => btn.textContent.includes(dictZh.tabEnv))
+      await React.act(async () => { envTabBtn.click() })
+      const timeoutTrigger = mount.querySelector(`button[aria-label="${dictZh.envUploadTimeoutLabel}"]`)
+      assert.ok(timeoutTrigger)
+      await React.act(async () => { timeoutTrigger.click() })
+      const opt20m = [...mount.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.includes('20'))
+      assert.ok(opt20m)
+      await React.act(async () => { opt20m.click() })
+      assert.equal(currentTimeoutSec, 1200)
+
+      await React.act(async () => { mount.querySelector('[data-runtime-copy-diag="true"]').click() })
+      assert.equal(diagCalls, 1)
+      assert.ok(copiedText.includes('"publishUploadTimeoutSeconds": 1200'))
+      assert.equal(copiedText.includes(['', 'Users', ''].join('/')), false)
+
+      // Verify outside mousedown closes popover, then reopen and verify SSE error -> polling -> SSE open transition
+      await React.act(async () => {
+        dom.window.document.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }))
+      })
+      assert.equal(mount.querySelector('[data-activity-popover="true"]'), null)
+      await React.act(async () => { mount.querySelector('[data-activity-trigger="true"]').click() })
+      await t.waitFor(() => assert.ok(mount.querySelector('[data-activity-popover="true"]')))
+      await React.act(async () => { instances[0].emit('error') })
+      assert.ok(mount.querySelector('[data-activity-transport="polling"]'))
+      await React.act(async () => { instances[0].emit('open') })
+      assert.ok(mount.querySelector('[data-activity-transport="sse"]'))
+      await React.act(async () => { mount.querySelector('[data-activity-trigger="true"]').click() })
+
+      // Switch to Risk Guard tab -> apply high_volume preset
+      const riskTabBtn = tabs.find((btn) => btn.textContent.includes(dictZh.tabRisk))
+      await React.act(async () => { riskTabBtn.click() })
+      assert.ok(mount.querySelector('[data-risk-presets="true"]'))
+      assert.ok(mount.querySelector('[data-risk-preset="balanced"][data-active="true"]'))
+      await React.act(async () => { mount.querySelector('[data-risk-preset-btn="high_volume"]').click() })
+      assert.equal(currentPreset, 'high_volume')
+      await t.waitFor(() => assert.ok(mount.querySelector('[data-risk-preset="high_volume"][data-active="true"]')))
+
+      React.act(() => { root.unmount() })
+      assert.equal(instances[0].closed, true)
+    } finally {
+      dom.window.close()
+    }
+  })
+
+  it('falls back to lightweight /progress/tasks polling when EventSource is unavailable', async (t) => {
+    const dom = createTestDom()
+    dom.window.EventSource = undefined
+
+    try {
+      let progressTasksFetchCount = 0
+      dom.window.fetch = async (url) => {
+        const target = String(url)
+        let payload = { ok: true }
+        if (target.includes('/risk/overview')) {
+          payload = { ok: true, activePreset: 'balanced', presets: [], accounts: [], activeBreakers: [], activeLocks: [], auditLog: [], summary: {} }
+        } else if (target.includes('/overview')) {
+          payload = { driver: 'pibrowse', sidecar: { running: false }, platform: { prebuiltSupported: true }, agent: { installed: true }, core: { installed: true } }
+        } else if (target.includes('/progress/tasks')) {
+          progressTasksFetchCount += 1
+          payload = {
+            ok: true,
+            tasks: [{ id: 'ana_1', kind: 'analytics', label: '@fallback (tiktok)', status: 'running', percent: 40 }],
+          }
+        } else if (target.includes('/accounts')) {
+          payload = { ok: true, accounts: [], groups: [] }
+        } else if (target.includes('/publish/records')) {
+          payload = { ok: true, records: [] }
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify(payload) }
+      }
+
+      const scriptEl = dom.window.document.createElement('script')
+      scriptEl.textContent = STAGE_BUNDLE
+      dom.window.document.body.appendChild(scriptEl)
+      const { React, ReactDOMClient, SocialStage, zh: dictZh } = dom.window.__OMX_SOCIAL_W3_TEST
+      const mount = dom.window.document.getElementById('mount')
+      const root = ReactDOMClient.createRoot(mount)
+
+      await React.act(async () => {
+        root.render(React.createElement(SocialStage, { t: (k) => dictZh[k] || k, visible: true }))
+      })
+      await t.waitFor(() => assert.ok(progressTasksFetchCount >= 1))
+
+      await React.act(async () => {
+        mount.querySelector('[data-activity-trigger="true"]').click()
+      })
+      await t.waitFor(() => assert.ok(mount.querySelector('[data-activity-popover="true"]')))
+      assert.ok(mount.querySelector('[data-activity-transport="polling"]'))
+      assert.ok(mount.querySelector('[data-activity-task-id="ana_1"]'))
+
+      React.act(() => { root.unmount() })
+    } finally {
+      dom.window.close()
+    }
+  })
+})

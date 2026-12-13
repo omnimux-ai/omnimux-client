@@ -1,3 +1,4 @@
+import { buildRedactedDiagnostics } from './engine/diagnostics.js'
 import { evaluateAccountConsistency, evaluateMatrixConsistency } from './engine/consistency.js'
 import {
   assertAccountAgentUsable,
@@ -71,7 +72,7 @@ function isProfileNotFoundError(err) {
  * and `ctx.tools` (`social_*` tools).
  */
 export function createSocialDispatcher(deps) {
-  const { driver, accountsStore, loginFlow, teamClient, configStore, riskController, publishOrchestrator, analyticsService, targetCollector, sessionPool, directRegistry, logger } = deps
+  const { driver, accountsStore, loginFlow, teamClient, configStore, riskController, publishOrchestrator, analyticsService, targetCollector, sessionPool, directRegistry, progressHub = null, logger } = deps
 
   async function isDriverSidecarRunning() {
     if (typeof driver.isSidecarRunning === 'function') {
@@ -292,6 +293,61 @@ export function createSocialDispatcher(deps) {
         consistency,
       }
     })
+  }
+
+  function openProgressStream(res, { clientId = 'default' } = {}) {
+    if (!progressHub || typeof progressHub.subscribe !== 'function') {
+      res?.writeHead?.(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      })
+      res?.write?.('event: snapshot\ndata: {"tasks":[]}\n\n')
+      res?.end?.()
+      return () => {}
+    }
+    return progressHub.subscribe(res, { clientId })
+  }
+
+  function listProgressTasks(query = {}) {
+    const activeOnly = query?.activeOnly === 'true' || query?.activeOnly === true
+    const tasks = progressHub ? progressHub.list({ activeOnly }) : []
+    return {
+      ok: true,
+      tasks,
+      stats: progressHub ? progressHub.getStats() : { totalTasks: 0, activeTasks: 0, subscriberCount: 0 },
+    }
+  }
+
+  function clearProgressTasks() {
+    if (!progressHub) {
+      return { ok: true, clearedCount: 0, tasks: [] }
+    }
+    return { ok: true, ...progressHub.clearCompleted() }
+  }
+
+  async function getDiagnostics() {
+    const [overview, riskOverview, accountsList, driverCtx, loadedConfig] = await Promise.all([
+      getOverview().catch(() => null),
+      getRiskOverview().catch(() => null),
+      accountsStore.list().catch(() => []),
+      safeLoadDriverContext(),
+      configStore && typeof configStore.load === 'function' ? configStore.load().catch(() => null) : Promise.resolve(null),
+    ])
+    const effectiveOverview = overview
+      ? { ...overview, config: overview.config || loadedConfig || {} }
+      : { config: loadedConfig || {}, residentSessions: getResidentSessions() }
+    return {
+      ok: true,
+      diagnostics: buildRedactedDiagnostics({
+        overview: effectiveOverview,
+        riskOverview,
+        accounts: accountsList,
+        profilesCount: Array.isArray(driverCtx?.profiles) ? driverCtx.profiles.length : null,
+        proxiesCount: Array.isArray(driverCtx?.proxies) ? driverCtx.proxies.length : null,
+        progressStats: progressHub ? progressHub.getStats() : null,
+      }),
+    }
   }
 
   function getResidentSessions() {
@@ -824,6 +880,8 @@ export function createSocialDispatcher(deps) {
     switch (action) {
       case 'status':
         return getOverview()
+      case 'diagnostics':
+        return getDiagnostics()
       case 'ensure_ready':
         return typeof driver.ensureReady === 'function'
           ? driver.ensureReady({
@@ -1366,6 +1424,11 @@ export function createSocialDispatcher(deps) {
         })
         return res
       }
+      case 'apply_preset':
+        return riskController.applyPreset({
+          preset: params.preset,
+          caller,
+        })
       case 'clear_lock': {
         const guard = requireConfirm(params.confirm, 'risk_clear_lock')
         if (guard) return guard
@@ -1527,6 +1590,10 @@ export function createSocialDispatcher(deps) {
     manageAnalytics,
     getDataCollectionCapabilities,
     getResidentSessions,
+    openProgressStream,
+    listProgressTasks,
+    clearProgressTasks,
+    getDiagnostics,
     getTransportMatrix,
     collectProfile,
     collectPost,

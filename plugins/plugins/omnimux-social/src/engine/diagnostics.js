@@ -1,0 +1,132 @@
+import { redactAny, redactLogLine } from '../redact.js'
+
+const LOCAL_FILE_URI_RE = /file:\/\/\/[^\s"'`<>)\]]+/gi
+const UNIX_HOME_PATH_RE = /(?<![A-Za-z0-9_])\/(?:Users|home)\/[^\s"'`<>)\]:,;]+/g
+const WIN_USER_PATH_RE = /\b[A-Za-z]:\\(?:Users|Documents and Settings)\\[^\s"'`<>)\]:,;]+/gi
+const COOKIE_OR_CRED_KV_RE =
+  /(cookie|set-cookie|apikey|api_key|token|secret|password|passwd|authorization|proxy_pass|session_id|sessionid)\s*[:=]\s*(?!\[REDACTED\])[^\s"'`,;)\]}]+/gi
+
+/**
+ * Scrub secrets, proxy credentials, and host-local filesystem paths from diagnostic strings.
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function sanitizeDiagnosticText(raw) {
+  if (raw === null || raw === undefined) return ''
+  const str = typeof raw === 'string' ? raw : String(raw)
+  if (!str) return ''
+  let out = redactLogLine(str)
+  out = out.replace(LOCAL_FILE_URI_RE, '<local-path>')
+  out = out.replace(UNIX_HOME_PATH_RE, '<local-path>')
+  out = out.replace(WIN_USER_PATH_RE, '<local-path>')
+  out = out.replace(COOKIE_OR_CRED_KV_RE, '$1=[REDACTED]')
+  return out
+}
+
+function scrubDeep(value) {
+  const base = redactAny(value)
+  if (typeof base === 'string') return sanitizeDiagnosticText(base)
+  if (Array.isArray(base)) return base.map(scrubDeep)
+  if (base && typeof base === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(base)) {
+      if (v === undefined) continue
+      if (/(path|file|dir|url|host|endpoint|cookie|token|secret|password|passwd|auth)/i.test(k)) {
+        if (typeof v === 'string') {
+          out[k] = sanitizeDiagnosticText(v)
+          continue
+        }
+      }
+      out[k] = scrubDeep(v)
+    }
+    return out
+  }
+  return base
+}
+
+/**
+ * Build a safe, shareable diagnostic summary without exposing tokens, cookies,
+ * proxy credentials, or host filesystem paths.
+ */
+export function buildRedactedDiagnostics({
+  overview = null,
+  riskOverview = null,
+  accounts = [],
+  profilesCount = null,
+  proxiesCount = null,
+  progressStats = null,
+  now = () => Date.now(),
+} = {}) {
+  const safeAccounts = Array.isArray(accounts) ? accounts : []
+  const byPlatform = {}
+  const byLoginState = {}
+  let agentUsableCount = 0
+  for (const acc of safeAccounts) {
+    if (!acc || typeof acc !== 'object') continue
+    const plat = String(acc.platform || 'unknown')
+    const state = String(acc.loginState || 'unknown')
+    byPlatform[plat] = (byPlatform[plat] || 0) + 1
+    byLoginState[state] = (byLoginState[state] || 0) + 1
+    if (acc.agent_usable === true) agentUsableCount += 1
+  }
+
+  const cfg = overview?.config && typeof overview.config === 'object' ? overview.config : {}
+  const sidecar = overview?.sidecar && typeof overview.sidecar === 'object' ? overview.sidecar : {}
+  const agent = overview?.agent && typeof overview.agent === 'object' ? overview.agent : {}
+  const core = overview?.core && typeof overview.core === 'object' ? overview.core : {}
+  const mcp = overview?.mcp && typeof overview.mcp === 'object' ? overview.mcp : {}
+  const risk = riskOverview && typeof riskOverview === 'object' ? riskOverview : {}
+
+  const payload = {
+    generatedAt: new Date(now()).toISOString(),
+    platform: process.platform,
+    arch: process.arch,
+    sidecar: {
+      running: Boolean(sidecar.running),
+      state: sidecar.state || null,
+      version: sidecar.version || null,
+      lastError: sidecar.lastError ? sanitizeDiagnosticText(sidecar.lastError) : null,
+    },
+    runtime: {
+      agentInstalled: Boolean(agent.installed),
+      agentSource: agent.source || null,
+      agentProblem: agent.problem ? sanitizeDiagnosticText(agent.problem) : null,
+      coreInstalled: Boolean(core.installed),
+      coreSource: core.source || null,
+      coreProblem: core.problem ? sanitizeDiagnosticText(core.problem) : null,
+      mcpState: mcp.state || null,
+      mcpLiveToolsCount: Number.isInteger(mcp.liveToolsCount) ? mcp.liveToolsCount : null,
+      mcpExpectedToolsCount: Number.isInteger(mcp.expectedToolsCount) ? mcp.expectedToolsCount : null,
+    },
+    config: {
+      autoStartSidecar: Boolean(cfg.autoStartSidecar),
+      residentSessions: cfg.residentSessions !== false,
+      sessionIdleSeconds: Number(cfg.sessionIdleSeconds ?? 1800) || 1800,
+      maxLiveProfiles: Number(cfg.maxLiveProfiles ?? 4) || 4,
+      publishUploadTimeoutSeconds: Number(cfg.publishUploadTimeoutSeconds ?? 600) || 600,
+      backgroundWindowStrategy: cfg.backgroundWindowStrategy || 'auto',
+      hasCustomAgentPath: Boolean(cfg.agentPath),
+      hasCustomCorePath: Boolean(cfg.corePath),
+      hasCustomGeoipPath: Boolean(cfg.geoipPath),
+      teamConfigured: Boolean(overview?.team?.configuredServerUrl || overview?.team?.connected),
+    },
+    counts: {
+      accountsTotal: safeAccounts.length,
+      agentUsableAccounts: agentUsableCount,
+      byPlatform,
+      byLoginState,
+      profilesTotal: typeof profilesCount === 'number' ? profilesCount : (overview?.profilesCount ?? null),
+      proxiesTotal: typeof proxiesCount === 'number' ? proxiesCount : (overview?.proxiesCount ?? null),
+      residentSessionsCount: Number(overview?.residentSessions?.count ?? 0) || 0,
+    },
+    risk: {
+      activePreset: risk.activePreset || 'balanced',
+      summary: risk.summary || overview?.riskSummary || {},
+      openBreakersCount: Array.isArray(risk.activeBreakers) ? risk.activeBreakers.length : (risk.summary?.openBreakers ?? 0),
+    },
+    publishSummary: overview?.publishSummary || null,
+    progress: progressStats || null,
+  }
+
+  return scrubDeep(payload)
+}

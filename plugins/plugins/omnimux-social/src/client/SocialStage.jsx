@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Badge, Button, PageHeader, Tabs } from 'dsh-ui-kit'
 import { AccountsMatrixTab } from './AccountsMatrixTab.jsx'
+import { ActivityCenterPopover } from './ActivityCenterPopover.jsx'
 import { AnalyticsTab } from './analytics/AnalyticsTab.jsx'
 import { PublishHubTab } from './PublishHubTab.jsx'
 import { RiskGuardTab } from './RiskGuardTab.jsx'
@@ -108,6 +109,9 @@ export function SocialStage({ t, store, visible = true }) {
     proxies,
     blocklists,
     extensions,
+    progressTasks,
+    progressTransport,
+    clearCompletedProgressTasks,
     loading,
     overviewLoading,
     overviewError,
@@ -177,6 +181,15 @@ export function SocialStage({ t, store, visible = true }) {
         <PageHeader
           title={t('title')}
           badge={resolveHeaderBadge(overview, t, bootstrapping)}
+          actions={
+            <ActivityCenterPopover
+              tasks={progressTasks}
+              transport={progressTransport}
+              onClearCompleted={clearCompletedProgressTasks}
+              visible={visible}
+              t={t}
+            />
+          }
         />
 
         <div className="omnimux-social-tabs-wrap omx-stage-sticky">

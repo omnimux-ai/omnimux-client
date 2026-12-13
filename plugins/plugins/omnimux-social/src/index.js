@@ -8,7 +8,7 @@ import { createDirectTransportRegistry } from './analytics/direct-http.js'
 import { createAnalyticsService } from './analytics/service.js'
 import { createAnalyticsStore } from './analytics/store.js'
 import { createTargetDataCollector } from './analytics/target-collector.js'
-import { PLUGIN_ID, PUBLISH_ACTIONS, PUBLISH_VISIBILITIES, SOCIAL_TOOL_NAMES, SUPPORTED_PLATFORMS } from './constants.js'
+import { PLUGIN_ID, PUBLISH_ACTIONS, PUBLISH_VISIBILITIES, RISK_PRESET_IDS, SOCIAL_TOOL_NAMES, SUPPORTED_PLATFORMS } from './constants.js'
 import { createSocialDispatcher } from './dispatcher.js'
 import { createConfigStore } from './engine/config-store.js'
 import { createInstaller } from './engine/installer.js'
@@ -16,6 +16,7 @@ import { createIpcClient } from './engine/ipc-client.js'
 import { createMcpBridge } from './engine/mcp-bridge.js'
 import { createPiBrowseDriver } from './engine/pibrowse-driver.js'
 import { resolveAgentBinary } from './engine/platform.js'
+import { createProgressHub } from './engine/progress-hub.js'
 import { createResidentSessionPool } from './engine/resident-session-pool.js'
 import { createSidecarSupervisor } from './engine/sidecar.js'
 import { createTeamClient } from './engine/team-client.js'
@@ -150,6 +151,7 @@ export function apply(ctx, config = {}) {
     fetchImpl: config.fetchImpl,
     logger: ctx.logger,
   })
+  const progressHub = config.progressHub ?? createProgressHub({ logger: ctx.logger })
   const sessionPool = config.sessionPool ?? createResidentSessionPool({
     driver,
     configStore,
@@ -165,6 +167,7 @@ export function apply(ctx, config = {}) {
     sessionPool,
     directRegistry,
     configStore,
+    progressHub,
     logger: ctx.logger,
   })
   const targetCollector = config.targetCollector ?? createTargetDataCollector({
@@ -187,6 +190,7 @@ export function apply(ctx, config = {}) {
     riskController,
     sessionPool,
     configStore,
+    progressHub,
     getAssetLibraryService: () => ctx.get?.('assetLibrary') ?? null,
     onPublishedAccount: ({ accountId }) => analyticsService.schedulePostPublishRefresh({ accountId }),
     logger: ctx.logger,
@@ -210,6 +214,7 @@ export function apply(ctx, config = {}) {
     targetCollector,
     sessionPool,
     directRegistry,
+    progressHub,
     logger: ctx.logger,
   })
 
@@ -308,6 +313,7 @@ export function apply(ctx, config = {}) {
           })
           .finally(() => {
             resetLoginProbeBackoff()
+            progressHub.dispose()
             void teamClient.dispose().catch((err) => {
               ctx.logger?.warn?.('omnimux-social: teamClient dispose failed', {
                 error: redactLogLine(err instanceof Error ? err.message : String(err)),
@@ -498,13 +504,13 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_runtime_manage',
-    description: 'Control sidecar lifecycle, install Core/binaries, manage fingerprint profiles, proxies, blocklists, or extensions/mirror (confirm: true for deletes/purge/clear_cache).',
+    description: 'Control sidecar lifecycle, generate redacted diagnostics, install Core/binaries, manage fingerprint profiles, proxies, blocklists, or extensions/mirror (confirm: true for deletes/purge/clear_cache).',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
         enum: [
-          'ensure_ready', 'start', 'stop', 'restart', 'install_agent', 'install_core', 'cancel_install', 'reuse_standalone', 'clear_cache',
+          'ensure_ready', 'start', 'stop', 'restart', 'diagnostics', 'install_agent', 'install_core', 'cancel_install', 'reuse_standalone', 'clear_cache',
           'probe_mcp', 'reconnect_mcp', 'list_profiles', 'upsert_profile', 'batch_profiles', 'launch_profile', 'stop_profile',
           'clone_profile', 'rerandomize', 'reset_fingerprint', 'trash_profile', 'trash_list', 'restore_profile', 'purge',
           'detect_suite', 'list_proxies', 'upsert_proxy', 'import_proxies', 'check_proxy', 'diagnose_proxy', 'rotate_proxy',
@@ -512,7 +518,7 @@ export function apply(ctx, config = {}) {
           'list_extensions', 'install_extension', 'remove_extension', 'mirror_status', 'mirror_start', 'mirror_stop',
           'release_sessions',
         ],
-        description: 'Runtime, profile, proxy, blocklist, or extension action',
+        description: 'Runtime, diagnostics, profile, proxy, blocklist, or extension action',
       },
       autoInstall: { type: 'boolean', description: 'Automatically download and install missing fury-agent / Chromium Core during ensure_ready' },
       force: { type: 'boolean', description: 'Override manual stop guard when running ensure_ready' },
@@ -636,14 +642,15 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_risk_manage',
-    description: 'Inspect cross-account risk overview, exit-IP breakers and audit logs, adjust non-restricted/non-cooling maturity stage, run read-only 0/3->3/3 recovery probes, or clear stale IP write locks (confirm: true). manualOverride is strictly UI-Only.',
+    description: 'Inspect cross-account risk overview, exit-IP breakers and audit logs, switch risk presets (conservative/balanced/high_volume), adjust non-restricted/non-cooling maturity stage, run read-only 0/3->3/3 recovery probes, or clear stale IP write locks (confirm: true). manualOverride is strictly UI-Only.',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
-        enum: ['overview', 'set_stage', 'run_probe', 'clear_lock'],
+        enum: ['overview', 'apply_preset', 'set_stage', 'run_probe', 'clear_lock'],
         description: 'Risk controller action (manualOverride is excluded and UI-Only)',
       },
+      preset: { type: 'string', enum: [...RISK_PRESET_IDS], description: 'Target risk quota preset for action=apply_preset' },
       accountId: { type: 'string', description: 'Target account ID' },
       stage: { type: 'string', enum: ['new', 'warming', 'active', 'cooling', 'restricted'], description: 'Target maturity stage for set_stage' },
       exitKey: { type: 'string', description: 'Exit IP or proxy key for clear_lock' },

@@ -57,6 +57,7 @@ export function createPublishOrchestrator(deps) {
     riskController,
     sessionPool = null,
     configStore = null,
+    progressHub = null,
     getAssetLibraryService,
     onPublishedAccount,
     logger,
@@ -121,7 +122,35 @@ export function createPublishOrchestrator(deps) {
     return false
   }
 
-  function createTaskProgressReporter(recordId, taskId) {
+  function buildTaskLabel(record, task) {
+    const platform = record?.platform || task?.platform || ''
+    const handle = task?.handle || task?.accountId || ''
+    if (record?.title) {
+      return `${handle ? `${handle} - ` : ''}${record.title}`
+    }
+    return `${platform} ${handle}`.trim() || String(task?.id || 'publish')
+  }
+
+  function emitProgress({ record, task, status, phase = '', percent = null, detail = '' }) {
+    if (!progressHub || !task?.id) return
+    const recId = record?.id || task.recordId || ''
+    const id = recId ? `publish:${recId}:${task.id}` : `publish:${task.id}`
+    progressHub.upsert({
+      id,
+      kind: 'publish',
+      label: buildTaskLabel(record, task),
+      status,
+      phase,
+      percent,
+      detail,
+      platform: record?.platform || task.platform || null,
+      accountId: task.accountId || null,
+      recordId: recId || null,
+      taskId: task.id,
+    })
+  }
+
+  function createTaskProgressReporter(recordId, taskId, meta = {}) {
     let lastWriteAt = 0
     let lastPhase = ''
     let pending = Promise.resolve()
@@ -136,6 +165,21 @@ export function createPublishOrchestrator(deps) {
         percent: typeof progress.percent === 'number' ? Math.max(0, Math.min(100, Math.round(progress.percent))) : null,
         detail: typeof progress.detail === 'string' ? progress.detail : '',
         updatedAt: new Date(nowMs).toISOString(),
+      }
+      if (progressHub) {
+        progressHub.upsert({
+          id: `publish:${recordId}:${taskId}`,
+          kind: 'publish',
+          label: meta.label || taskId,
+          status: 'running',
+          phase: payload.phase,
+          percent: payload.percent,
+          detail: payload.detail,
+          platform: meta.platform || null,
+          accountId: meta.accountId || null,
+          recordId,
+          taskId,
+        })
       }
       pending = pending
         .then(() =>
@@ -430,6 +474,15 @@ export function createPublishOrchestrator(deps) {
       message: sessionRes.message || 'Preflight passed',
       ...(status === 'queued' && rawStatus === 'preflight' ? { historyDetail: 'publish_now_preflight_passed' } : {}),
     })
+    if (status === 'failed' || status === 'needs_human_auth' || status === 'queued') {
+      emitProgress({
+        record: res.record,
+        task: { ...task, status },
+        status,
+        phase: status === 'queued' ? 'queued' : 'preflight',
+        detail: sessionRes.message || '',
+      })
+    }
     return { passed: rawStatus === 'preflight', status, record: res.record, account, profile, exitKey }
   }
 
@@ -460,6 +513,14 @@ export function createPublishOrchestrator(deps) {
       studioUrl: outcome.studioUrl || task.studioUrl || adapter.studioUrl,
       progress: null,
       message: outcome.message || null,
+    })
+    emitProgress({
+      record: updated.record,
+      task,
+      status: nextStatus,
+      phase: nextStatus,
+      percent: nextStatus === 'published' || nextStatus === 'saved_to_platform_draft' ? 100 : null,
+      detail: outcome.message || '',
     })
     return { record: updated.record, nextStatus }
   }
@@ -578,8 +639,13 @@ export function createPublishOrchestrator(deps) {
       const controller = new AbortController()
       activeTaskControllers.set(task.id, controller)
       const uploadTimeoutMs = await resolveUploadTimeoutMs()
-      const onProgress = createTaskProgressReporter(recordId, task.id)
+      const onProgress = createTaskProgressReporter(recordId, task.id, {
+        label: buildTaskLabel(record, task),
+        platform: record.platform,
+        accountId: task.accountId,
+      })
       await recordsStore.updateTask(recordId, task.id, { status: 'inject', historyDetail: 'inject_started', progress: { phase: 'inject', percent: null, detail: '', updatedAt: new Date().toISOString() } })
+      emitProgress({ record, task, status: 'inject', phase: 'inject' })
       let outcome
       try {
         outcome = await withOptionalProfileLock(profile.id, async () => {
@@ -613,6 +679,14 @@ export function createPublishOrchestrator(deps) {
         studioUrl: outcome.studioUrl || adapter.studioUrl,
         progress: null,
         message: outcome.message || 'Draft prepared in Creator Studio; awaiting single-click confirmation.',
+      })
+      emitProgress({
+        record: res.record,
+        task,
+        status: outcome.ok ? 'completed' : (outcome.status || 'failed'),
+        phase: outcome.ok ? 'awaiting_confirm' : (outcome.status || 'failed'),
+        percent: outcome.ok ? 100 : null,
+        detail: outcome.message || '',
       })
       if (res.task?.status === 'needs_human_auth') {
         await surfaceBrowserForHumanAuth(profile)
@@ -682,7 +756,11 @@ export function createPublishOrchestrator(deps) {
     const controller = new AbortController()
     activeTaskControllers.set(task.id, controller)
     const uploadTimeoutMs = await resolveUploadTimeoutMs()
-    const onProgress = createTaskProgressReporter(recordId, task.id)
+    const onProgress = createTaskProgressReporter(recordId, task.id, {
+      label: buildTaskLabel(effectiveRecord, task),
+      platform: effectiveRecord.platform,
+      accountId: task.accountId,
+    })
     let finalStatus = freshTask.status
     try {
       const slot = await riskController.acquireWriteSlot({ account: effectiveAccount, taskId: task.id, exitKey })
@@ -889,6 +967,12 @@ export function createPublishOrchestrator(deps) {
         })
         claimed.push({ item, prevStatus: item.task.status, done: false })
         latestRecord = res.record
+        emitProgress({
+          record: latestRecord,
+          task: item.task,
+          status: async === true ? 'queued' : 'submitting',
+          phase: async === true ? 'queued' : 'uploading',
+        })
       }
     } catch (claimErr) {
       await rollbackUnfinishedClaims(recordId, claimed, 'rollback_confirm_claim')
@@ -971,7 +1055,11 @@ export function createPublishOrchestrator(deps) {
       const controller = new AbortController()
       activeTaskControllers.set(task.id, controller)
       const uploadTimeoutMs = await resolveUploadTimeoutMs()
-      const onProgress = createTaskProgressReporter(baseRecord.id, task.id)
+      const onProgress = createTaskProgressReporter(baseRecord.id, task.id, {
+        label: buildTaskLabel(effectiveRecord, task),
+        platform: effectiveRecord.platform,
+        accountId: task.accountId,
+      })
       const isPlatformDraft = effectiveRecord.publishAction === 'platform_draft'
 
       try {
@@ -1018,6 +1106,7 @@ export function createPublishOrchestrator(deps) {
           historyDetail: 'publish_now_inject',
           progress: { phase: 'inject', percent: null, detail: '', updatedAt: new Date().toISOString() },
         })
+        emitProgress({ record: effectiveRecord, task, status: 'inject', phase: 'inject' })
         let injectOutcome
         try {
           injectOutcome = await adapter.injectDraft({
@@ -1050,7 +1139,17 @@ export function createPublishOrchestrator(deps) {
         latestRecord = injectedStep.record
         lastStatus = injectNextStatus
         reasonCode = injectOutcome.reasonCode || null
-        if (injectNextStatus !== 'awaiting_confirm') return latestRecord
+        if (injectNextStatus !== 'awaiting_confirm') {
+          emitProgress({
+            record: latestRecord,
+            task,
+            status: injectNextStatus,
+            phase: injectNextStatus,
+            percent: injectNextStatus === 'published' || injectNextStatus === 'saved_to_platform_draft' ? 100 : null,
+            detail: injectOutcome.message || '',
+          })
+          return latestRecord
+        }
         if (injectOutcome?.injected === false || handoffMode === 'browser_assisted') return latestRecord
 
         if (cancelledTaskIds.has(task.id) || controller.signal.aborted) {
@@ -1465,6 +1564,13 @@ export function createPublishOrchestrator(deps) {
         if (controller && !controller.signal.aborted) {
           controller.abort()
         }
+        emitProgress({
+          record: res.record,
+          task,
+          status: res.task?.status === 'uncertain' ? 'uncertain' : 'cancelled',
+          phase: res.task?.status === 'uncertain' ? 'uncertain' : 'cancelled',
+          detail: res.task?.message || '',
+        })
       }
       latestRecord = res.record
     }

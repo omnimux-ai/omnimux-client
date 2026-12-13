@@ -1,6 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 
+const TERMINAL_PROGRESS_STATUSES = new Set([
+  'completed',
+  'failed',
+  'cancelled',
+  'uncertain',
+  'needs_human_auth',
+])
+
+function mergeProgressTask(list, incoming) {
+  if (!incoming || !incoming.id) return list
+  const idx = list.findIndex((item) => item.id === incoming.id)
+  const next = idx >= 0
+    ? [...list.slice(0, idx), incoming, ...list.slice(idx + 1)]
+    : [incoming, ...list]
+  return [...next]
+    .sort((a, b) => {
+      const aDone = TERMINAL_PROGRESS_STATUSES.has(a.status) ? 1 : 0
+      const bDone = TERMINAL_PROGRESS_STATUSES.has(b.status) ? 1 : 0
+      if (aDone !== bDone) return aDone - bDone
+      return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+    })
+    .slice(0, 50)
+}
+
 export function useSocialData({ visible, t }) {
   const [overview, setOverview] = useState(null)
   const [accounts, setAccounts] = useState([])
@@ -11,6 +35,8 @@ export function useSocialData({ visible, t }) {
   const [proxies, setProxies] = useState([])
   const [blocklists, setBlocklists] = useState([])
   const [extensions, setExtensions] = useState([])
+  const [progressTasks, setProgressTasks] = useState([])
+  const [progressTransport, setProgressTransport] = useState('idle')
   const [hasSettled, setHasSettled] = useState(false)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState(null)
@@ -21,6 +47,8 @@ export function useSocialData({ visible, t }) {
   const [bootstrapping, setBootstrapping] = useState(false)
   const [startingSidecar, setStartingSidecar] = useState(false)
   const timerRef = useRef(null)
+  const sseReloadTimerRef = useRef(null)
+  const progressClientIdRef = useRef(`ui_${Math.random().toString(36).slice(2, 10)}`)
   const inFlightRef = useRef(false)
   const pendingReloadRef = useRef(false)
   const pendingReloadSilentRef = useRef(true)
@@ -34,6 +62,7 @@ export function useSocialData({ visible, t }) {
     return () => {
       unmountedRef.current = true
       if (timerRef.current) clearTimeout(timerRef.current)
+      if (sseReloadTimerRef.current) clearTimeout(sseReloadTimerRef.current)
       const resolvers = pendingResolversRef.current.splice(0)
       for (const resolve of resolvers) resolve(null)
     }
@@ -227,7 +256,122 @@ export function useSocialData({ visible, t }) {
         rec.tasks.some((tk) => tk.status === 'queued' || tk.status === 'inject' || tk.status === 'submitting')),
   )
 
-  const pollIntervalMs = isRuntimeActive ? 800 : isPublishActive ? 1500 : 0
+  const fetchFallbackProgress = useCallback(async () => {
+    try {
+      const res = await api.listProgressTasks()
+      if (!unmountedRef.current && Array.isArray(res?.tasks)) {
+        setProgressTasks(res.tasks)
+      }
+    } catch {
+      // Secondary progress fallback should not pollute primary overview pollError
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!visible) {
+      setProgressTransport('idle')
+      return undefined
+    }
+    let closed = false
+    let es = null
+    let onOpen = null
+    let onSnapshot = null
+    let onTaskUpdate = null
+    let onError = null
+
+    const scheduleTerminalRefresh = () => {
+      if (sseReloadTimerRef.current) clearTimeout(sseReloadTimerRef.current)
+      sseReloadTimerRef.current = setTimeout(() => {
+        sseReloadTimerRef.current = null
+        if (!closed && !unmountedRef.current) {
+          void reloadAll({ silent: true, fromPoll: true })
+        }
+      }, 120)
+    }
+
+    const EventSourceCtor = typeof globalThis.EventSource === 'function' ? globalThis.EventSource : null
+    if (EventSourceCtor) {
+      try {
+        es = new EventSourceCtor(api.progressStreamUrl(progressClientIdRef.current), { withCredentials: true })
+        onOpen = () => {
+          if (closed) return
+          setProgressTransport('sse')
+        }
+        onSnapshot = (event) => {
+          if (closed || !event?.data) return
+          try {
+            const payload = JSON.parse(event.data)
+            if (Array.isArray(payload?.tasks)) {
+              setProgressTasks(payload.tasks)
+            }
+            setProgressTransport('sse')
+          } catch {
+            // Ignore malformed snapshot frame
+          }
+        }
+        onTaskUpdate = (event) => {
+          if (closed || !event?.data) return
+          try {
+            const payload = JSON.parse(event.data)
+            const nextTask = payload?.task
+            if (nextTask && nextTask.id) {
+              setProgressTasks((prev) => mergeProgressTask(prev, nextTask))
+              if (TERMINAL_PROGRESS_STATUSES.has(nextTask.status)) {
+                scheduleTerminalRefresh()
+              }
+            }
+            setProgressTransport('sse')
+          } catch {
+            // Ignore malformed task frame
+          }
+        }
+        onError = () => {
+          if (closed) return
+          setProgressTransport('polling')
+        }
+        es.addEventListener('open', onOpen)
+        es.addEventListener('snapshot', onSnapshot)
+        es.addEventListener('task_update', onTaskUpdate)
+        es.addEventListener('error', onError)
+        setProgressTransport('sse')
+      } catch {
+        setProgressTransport('polling')
+      }
+    } else {
+      setProgressTransport('polling')
+    }
+
+    return () => {
+      closed = true
+      if (sseReloadTimerRef.current) {
+        clearTimeout(sseReloadTimerRef.current)
+        sseReloadTimerRef.current = null
+      }
+      if (es) {
+        if (onOpen) es.removeEventListener?.('open', onOpen)
+        if (onSnapshot) es.removeEventListener?.('snapshot', onSnapshot)
+        if (onTaskUpdate) es.removeEventListener?.('task_update', onTaskUpdate)
+        if (onError) es.removeEventListener?.('error', onError)
+        es.close?.()
+      }
+    }
+  }, [visible, reloadAll])
+
+  const hasActiveProgressTasks = progressTasks.some((item) => !TERMINAL_PROGRESS_STATUSES.has(item.status))
+
+  useEffect(() => {
+    if (!visible || progressTransport !== 'polling') return undefined
+    void fetchFallbackProgress()
+    if (!isPublishActive && !hasActiveProgressTasks) return undefined
+    const timer = setInterval(() => {
+      void fetchFallbackProgress()
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [visible, progressTransport, isPublishActive, hasActiveProgressTasks, fetchFallbackProgress])
+
+  const pollIntervalMs = isRuntimeActive
+    ? 800
+    : (progressTransport !== 'sse' && isPublishActive ? 1500 : 0)
 
   useEffect(() => {
     if (!visible || !pollIntervalMs) return undefined
@@ -236,6 +380,19 @@ export function useSocialData({ visible, t }) {
     }, pollIntervalMs)
     return () => clearInterval(timer)
   }, [visible, pollIntervalMs, reloadAll])
+
+  const clearCompletedProgressTasks = useCallback(async () => {
+    try {
+      const res = await api.clearProgressTasks()
+      if (!unmountedRef.current && Array.isArray(res?.tasks)) {
+        setProgressTasks(res.tasks)
+      }
+      return res
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      return null
+    }
+  }, [notify, t])
 
   const triggerAutoSetup = useCallback(async () => {
     setBootstrapping(true)
@@ -290,6 +447,9 @@ export function useSocialData({ visible, t }) {
     proxies,
     blocklists,
     extensions,
+    progressTasks,
+    progressTransport,
+    clearCompletedProgressTasks,
     loading,
     overviewLoading,
     loadError,

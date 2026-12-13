@@ -75,6 +75,26 @@ export const RISK_STAGE_QUOTAS = Object.freeze({
   restricted: Object.freeze({ maxWritesPerHour: 0, maxWritesPerDay: 0, minIntervalMs: Number.POSITIVE_INFINITY }),
 })
 
+export const RISK_PRESET_IDS = Object.freeze(['conservative', 'balanced', 'high_volume'])
+
+export const RISK_PRESETS = Object.freeze({
+  conservative: Object.freeze({
+    new: Object.freeze({ maxWritesPerHour: 1, maxWritesPerDay: 1, minIntervalMs: 600_000 }),
+    warming: Object.freeze({ maxWritesPerHour: 2, maxWritesPerDay: 4, minIntervalMs: 180_000 }),
+    active: Object.freeze({ maxWritesPerHour: 4, maxWritesPerDay: 12, minIntervalMs: 60_000 }),
+    cooling: RISK_STAGE_QUOTAS.cooling,
+    restricted: RISK_STAGE_QUOTAS.restricted,
+  }),
+  balanced: RISK_STAGE_QUOTAS,
+  high_volume: Object.freeze({
+    new: Object.freeze({ maxWritesPerHour: 2, maxWritesPerDay: 4, minIntervalMs: 180_000 }),
+    warming: Object.freeze({ maxWritesPerHour: 5, maxWritesPerDay: 12, minIntervalMs: 30_000 }),
+    active: Object.freeze({ maxWritesPerHour: 15, maxWritesPerDay: 50, minIntervalMs: 0 }),
+    cooling: RISK_STAGE_QUOTAS.cooling,
+    restricted: RISK_STAGE_QUOTAS.restricted,
+  }),
+})
+
 export const EXIT_IP_CIRCUIT_BREAKER_MS = 900_000
 
 export const STEPPED_BACKOFF_MS = Object.freeze([60_000, 300_000, 900_000, 3_600_000])

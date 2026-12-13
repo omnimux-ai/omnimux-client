@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wave 3 Demo — 活动中心浮层、脱敏诊断与风控预设对照</title>
+  <style>
+    :root {
+      --bg-base: #111215;
+      --bg-surface: #181a1f;
+      --bg-elevated: #20232a;
+      --bg-popover: #1c1f26;
+      --border-l1: rgba(255, 255, 255, 0.08);
+      --border-l2: rgba(255, 255, 255, 0.14);
+      --label-primary: #f4f5f7;
+      --label-secondary: #9aa0aa;
+      --brand: #3b82f6;
+      --brand-soft: rgba(59, 130, 246, 0.16);
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.14);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.15);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.14);
+      --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.48);
+    }
+    html[data-theme="light"] {
+      --bg-base: #f5f6f8;
+      --bg-surface: #ffffff;
+      --bg-elevated: #f0f2f5;
+      --bg-popover: #ffffff;
+      --border-l1: rgba(17, 24, 39, 0.09);
+      --border-l2: rgba(17, 24, 39, 0.16);
+      --label-primary: #111827;
+      --label-secondary: #5b6370;
+      --brand: #2563eb;
+      --brand-soft: rgba(37, 99, 235, 0.1);
+      --success: #16a34a;
+      --success-soft: rgba(22, 163, 74, 0.12);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.1);
+      --shadow-pop: 0 12px 28px rgba(15, 23, 42, 0.16);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg-base);
+      color: var(--label-primary);
+      font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 20px;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding: 12px 16px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-l1);
+      border-radius: 12px;
+    }
+    .toolbar h1 { font-size: 15px; margin: 0; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, select {
+      font: inherit;
+      font-size: 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-l2);
+      background: var(--bg-elevated);
+      color: var(--label-primary);
+      padding: 5px 11px;
+      cursor: pointer;
+    }
+    button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+    button.pill[data-active="true"] { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); font-weight: 600; }
+    .stage-shell {
+      position: relative;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-l1);
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    .stage-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border-l1);
+      margin-bottom: 14px;
+    }
+    .header-left { display: flex; align-items: center; gap: 10px; }
+    .header-title { font-size: 18px; font-weight: 600; margin: 0; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--bg-elevated);
+      color: var(--label-secondary);
+      border: 1px solid var(--border-l1);
+    }
+    .badge.ok { background: var(--success-soft); color: var(--success); border-color: transparent; }
+    .badge.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+    .badge.brand { background: var(--brand-soft); color: var(--brand); border-color: transparent; }
+    .activity-anchor { position: relative; display: inline-flex; align-items: center; gap: 8px; }
+    .activity-popover {
+      position: absolute;
+      top: calc(100% + 8px);
+      right: 0;
+      width: min(360px, calc(100vw - 48px));
+      background: var(--bg-popover);
+      border: 1px solid var(--border-l2);
+      border-radius: 12px;
+      box-shadow: var(--shadow-pop);
+      padding: 12px;
+      z-index: 30;
+    }
+    .popover-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .popover-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+    .task-list { display: flex; flex-direction: column; gap: 8px; }
+    .task-row {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-l1);
+      border-radius: 9px;
+      padding: 9px 10px;
+    }
+    .task-top { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 500; }
+    .task-detail { color: var(--label-secondary); font-size: 12px; margin-top: 3px; }
+    .track {
+      height: 5px;
+      background: var(--border-l1);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 7px;
+    }
+    .fill { height: 100%; background: var(--brand); border-radius: 999px; transition: width .2s ease; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-l1);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .card-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
+    .subline { color: var(--label-secondary); font-size: 12px; }
+    .preset-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+    .preset-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-l1);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      justify-content: space-between;
+    }
+    .preset-card[data-active="true"] {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
+    .preset-title-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 600; font-size: 13px; }
+    .preset-quota { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--label-secondary); }
+    .setting-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-l1);
+      border-radius: 10px;
+      margin-bottom: 10px;
+    }
+    pre.diag-preview {
+      margin: 10px 0 0;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-l1);
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--label-primary);
+      overflow-x: auto;
+      white-space: pre-wrap;
+    }
+    .compare-box {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .hidden { display: none !important; }
+    @media (max-width: 820px) {
+      .grid-2, .preset-grid, .compare-box { grid-template-columns: minmax(0, 1fr); }
+      .activity-popover {
+        left: 0;
+        right: auto;
+        width: min(350px, calc(100vw - 40px));
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <h1>Wave 3 演示对照 — 实时活动中心、脱敏诊断与风控预设</h1>
+    <div class="btn-row">
+      <button type="button" id="themeBtn" onclick="toggleTheme()">切换亮色/暗色主题</button>
+      <button type="button" class="pill" data-active="true" id="afterModeBtn" onclick="setMode('after')">改造后</button>
+      <button type="button" class="pill" data-active="false" id="beforeModeBtn" onclick="setMode('before')">改造前</button>
+      <button type="button" id="popToggleBtn" onclick="togglePopover()">开关活动浮层</button>
+      <button type="button" id="transportToggleBtn" onclick="toggleTransport()">切换 SSE / 轮询降级</button>
+    </div>
+  </div>
+
+  <div class="stage-shell" id="afterStage">
+    <div class="stage-header">
+      <div class="header-left">
+        <h2 class="header-title">社媒运营矩阵</h2>
+        <span class="badge ok">运行中</span>
+        <span class="badge brand" id="transportBadge">SSE 实时流连接</span>
+      </div>
+      <div class="activity-anchor">
+        <button type="button" class="primary" id="activityTrigger" onclick="togglePopover()">
+          活动中心 (<span id="activeCount">2</span>)
+        </button>
+        <div class="activity-popover" id="activityPopover" role="dialog" aria-label="活动中心">
+          <div class="popover-head">
+            <h3>实时任务活动</h3>
+            <button type="button" onclick="clearDoneTasks()">清理已结束</button>
+          </div>
+          <div class="task-list" id="taskList"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>运行环境设定与脱敏诊断</h2>
+          <button type="button" class="primary" id="copyDiagBtn" onclick="copyDiagnostics()">复制脱敏诊断</button>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div><strong>发布上传超时</strong></div>
+            <div class="subline">大视频上传页面等待上限（120s 至 1800s）</div>
+          </div>
+          <select id="uploadTimeoutSelect" aria-label="发布上传超时" onchange="onTimeoutChange(this.value)">
+            <option value="120">2 分钟 (120s)</option>
+            <option value="300">5 分钟 (300s)</option>
+            <option value="600" selected>10 分钟 (600s)</option>
+            <option value="900">15 分钟 (900s)</option>
+            <option value="1200">20 分钟 (1200s)</option>
+            <option value="1800">30 分钟 (1800s)</option>
+          </select>
+        </div>
+        <div class="subline" id="diagStatusLine">最近诊断生成快照（敏感信息与本机路径已自动清洗）：</div>
+        <pre class="diag-preview" id="diagPreview"></pre>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>风控预设档位</h2>
+          <span class="badge brand" id="activePresetBadge">当前预设：均衡模式</span>
+        </div>
+        <div class="subline">仅调节阶段发布配额速率，保留 900s 出口熔断、阶梯退避、3/3 恢复探针与人工覆盖防线。</div>
+        <div class="preset-grid" id="presetGrid"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage-shell hidden" id="beforeStage">
+    <div class="card-head">
+      <h2>改造前行为基线</h2>
+      <span class="badge warn">待升级</span>
+    </div>
+    <div class="compare-box">
+      <div class="card">
+        <h3>Header 与进度同步</h3>
+        <div class="subline">任务活跃时每 1500ms 轮询全部 8 个接口；Header 仅显示静态状态标签，无法一眼查看多账号上传/同步进度。</div>
+      </div>
+      <div class="card">
+        <h3>排障与风控操作</h3>
+        <div class="subline">上传超时需手动调接口无界面入口；缺一键脱敏诊断快照；风控配额仅展示表头无法快速切换预设策略。</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let popoverOpen = true
+    let transport = 'sse'
+    let activePreset = 'balanced'
+    let uploadTimeoutSec = '600'
+
+    let tasks = [
+      {
+        id: 'publish:rec_1:tk_1',
+        kind: 'publish',
+        label: '抖音 @brand_cn — 春季新品开箱',
+        status: 'running',
+        phase: 'uploading',
+        percent: 68,
+        detail: '正在等待视频处理与封面确认',
+      },
+      {
+        id: 'analytics:acc_2',
+        kind: 'analytics',
+        label: 'TikTok @global_shop — 作品数据同步',
+        status: 'running',
+        phase: 'collecting',
+        percent: 45,
+        detail: '已读取 14 条作品指标',
+      },
+      {
+        id: 'publish:rec_0:tk_0',
+        kind: 'publish',
+        label: '小红书 @studio_lab — 灵感清单草稿',
+        status: 'completed',
+        phase: 'saved_to_platform_draft',
+        percent: 100,
+        detail: '已存至创作者草稿箱',
+      },
+    ]
+
+    const PRESETS = [
+      { id: 'conservative', label: '保守模式', quota: 'Active 4/h 12/d', note: '新号与高压养号优先降频' },
+      { id: 'balanced', label: '均衡模式', quota: 'Active 8/h 24/d', note: '默认安全配额均衡速率' },
+      { id: 'high_volume', label: '高频发布', quota: 'Active 15/h 50/d', note: '成熟矩阵高频发稿场景' },
+    ]
+
+    function renderTasks() {
+      const activeCount = tasks.filter((t) => t.status === 'running').length
+      document.getElementById('activeCount').textContent = String(activeCount)
+      document.getElementById('activityPopover').classList.toggle('hidden', !popoverOpen)
+      const list = document.getElementById('taskList')
+      list.innerHTML = tasks.length
+        ? tasks.map((t) => `
+          <div class="task-row">
+            <div class="task-top">
+              <span>${t.label}</span>
+              <span class="badge ${t.status === 'completed' ? 'ok' : 'brand'}">${t.status === 'completed' ? '已完成' : `${t.percent}%`}</span>
+            </div>
+            <div class="task-detail">${t.detail}</div>
+            <div class="track"><div class="fill" style="width:${t.percent}%"></div></div>
+          </div>
+        `).join('')
+        : '<div class="subline">暂无进行中的任务</div>'
+    }
+
+    function renderPresets() {
+      const current = PRESETS.find((p) => p.id === activePreset) || PRESETS[1]
+      document.getElementById('activePresetBadge').textContent = `当前预设：${current.label}`
+      document.getElementById('presetGrid').innerHTML = PRESETS.map((p) => `
+        <div class="preset-card" data-active="${p.id === activePreset}">
+          <div>
+            <div class="preset-title-row">
+              <span>${p.label}</span>
+              ${p.id === activePreset ? '<span class="badge ok">已启用</span>' : ''}
+            </div>
+            <div class="preset-quota">${p.quota}</div>
+            <div class="subline">${p.note}</div>
+          </div>
+          <button type="button" class="${p.id === activePreset ? '' : 'primary'}" onclick="switchPreset('${p.id}')" ${p.id === activePreset ? 'disabled' : ''}>
+            ${p.id === activePreset ? '当前生效' : '应用预设'}
+          </button>
+        </div>
+      `).join('')
+    }
+
+    function renderDiagnostics() {
+      const sample = {
+        generatedAt: '2026-12-13T13:15:00.000Z',
+        sidecar: { running: true, lastError: 'spawn <local-path> ok (token=[REDACTED])' },
+        config: { publishUploadTimeoutSeconds: Number(uploadTimeoutSec), residentSessions: true },
+        counts: { accountsTotal: 6, loggedInAccounts: 5, profilesTotal: 6, proxiesTotal: 2 },
+        risk: { activePreset, openBreakersCount: 0 },
+        progress: { activeTasks: tasks.filter((t) => t.status === 'running').length },
+      }
+      document.getElementById('diagPreview').textContent = JSON.stringify(sample, null, 2)
+    }
+
+    function toggleTheme() {
+      const html = document.documentElement
+      html.setAttribute('data-theme', html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark')
+    }
+    function setMode(mode) {
+      document.getElementById('afterStage').classList.toggle('hidden', mode !== 'after')
+      document.getElementById('beforeStage').classList.toggle('hidden', mode !== 'before')
+      document.getElementById('afterModeBtn').setAttribute('data-active', String(mode === 'after'))
+      document.getElementById('beforeModeBtn').setAttribute('data-active', String(mode === 'before'))
+    }
+    function togglePopover() { popoverOpen = !popoverOpen; renderTasks() }
+    function clearDoneTasks() { tasks = tasks.filter((t) => t.status === 'running'); renderTasks(); renderDiagnostics() }
+    function toggleTransport() {
+      transport = transport === 'sse' ? 'polling' : 'sse'
+      const badge = document.getElementById('transportBadge')
+      badge.textContent = transport === 'sse' ? 'SSE 实时流连接' : '轻量轮询降级 (3s)'
+      badge.className = `badge ${transport === 'sse' ? 'brand' : 'warn'}`
+    }
+    function switchPreset(id) { activePreset = id; renderPresets(); renderDiagnostics() }
+    function onTimeoutChange(val) { uploadTimeoutSec = val; renderDiagnostics() }
+    function copyDiagnostics() {
+      document.getElementById('diagStatusLine').textContent = '已复制到剪贴板（脱敏 JSON 快照）：'
+      renderDiagnostics()
+    }
+
+    renderTasks()
+    renderPresets()
+    renderDiagnostics()
+  </script>
+</body>
+</html>

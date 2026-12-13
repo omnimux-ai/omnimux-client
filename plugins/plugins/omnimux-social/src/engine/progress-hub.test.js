@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import { ROUTE_PREFIX } from '../constants.js'
+import { createSocialDispatcher } from '../dispatcher.js'
+import { createHttpHandler, registerSocialRoutes } from '../http-routes.js'
+import { resolveSocialPaths } from '../paths.js'
+import { createAccountsStore } from '../accounts/store.js'
+import { createAnalyticsService } from '../analytics/service.js'
+import { createAnalyticsStore } from '../analytics/store.js'
+import { createMediaStore } from '../publish/media-store.js'
+import { createPublishOrchestrator } from '../publish/orchestrator.js'
+import { createPublishRecordsStore } from '../publish/records-store.js'
+import { createRiskController } from '../risk/controller.js'
+import { createProgressHub } from './progress-hub.js'
+
+function createMockSseRes() {
+  const res = new EventEmitter()
+  res.status = 0
+  res.headers = {}
+  res.chunks = []
+  res.writableEnded = false
+  res.destroyed = false
+  res.writeHead = (status, headers = {}) => {
+    res.status = status
+    res.headers = headers
+  }
+  res.write = (chunk) => {
+    if (res.writableEnded) throw new Error('stream ended')
+    res.chunks.push(String(chunk))
+    return true
+  }
+  res.end = () => {
+    res.writableEnded = true
+    res.emit('close')
+  }
+  return res
+}
+
+describe('Wave 3 ProgressHub, SSE stream cap, producer wiring & routes', () => {
+  it('caps tasks to maxTasks evicting completed items first and redacts sensitive details', () => {
+    let clockMs = 1_700_000_000_000
+    const hub = createProgressHub({ maxTasks: 3, now: () => (clockMs += 1000) })
+
+    hub.upsert({ id: 't_done_1', kind: 'publish', label: 'Done 1', status: 'completed', percent: 100 })
+    hub.upsert({ id: 't_run_1', kind: 'publish', label: 'Running 1', status: 'running', percent: 25 })
+    hub.upsert({ id: 't_done_2', kind: 'analytics', label: 'Done 2', status: 'failed', detail: 'Bearer secret_demo_value_123456' })
+    hub.upsert({ id: 't_run_2', kind: 'analytics', label: 'Running 2', status: 'running', percent: 50 })
+
+    const tasks = hub.list()
+    assert.equal(tasks.length, 3)
+    const ids = tasks.map((t) => t.id)
+    assert.equal(ids.includes('t_done_1'), false, 'oldest completed task must be evicted first')
+    assert.equal(ids.includes('t_run_1'), true)
+    assert.equal(ids.includes('t_run_2'), true)
+    const done2 = tasks.find((t) => t.id === 't_done_2')
+    assert.ok(done2)
+    assert.equal(done2.detail.includes('secret_demo_value_123456'), false)
+    hub.dispose()
+  })
+
+  it('caps SSE streams per client (<=2), writes snapshots/updates/heartbeats, and cleans up on dispose', async () => {
+    const hub = createProgressHub({ maxTasks: 50, maxStreamsPerClient: 2, heartbeatMs: 25 })
+    hub.upsert({ id: 'pub_1', kind: 'publish', label: 'Task 1', status: 'running', percent: 30 })
+
+    const s1 = createMockSseRes()
+    const s2 = createMockSseRes()
+    const s3 = createMockSseRes()
+    const otherClient = createMockSseRes()
+
+    hub.subscribe(s1, { clientId: 'ui_a' })
+    hub.subscribe(s2, { clientId: 'ui_a' })
+    hub.subscribe(otherClient, { clientId: 'ui_b' })
+    assert.equal(hub.getStats().subscriberCount, 3)
+
+    // 3rd stream for ui_a supersedes oldest stream (s1) while keeping s2 and ui_b open
+    hub.subscribe(s3, { clientId: 'ui_a' })
+    assert.equal(s1.writableEnded, true)
+    assert.equal(s2.writableEnded, false)
+    assert.equal(s3.writableEnded, false)
+    assert.equal(otherClient.writableEnded, false)
+    assert.equal(hub.getStats().subscriberCount, 3)
+    assert.equal(s3.status, 200)
+    assert.match(String(s3.headers['Content-Type']), /text\/event-stream/)
+    assert.ok(s3.chunks.join('').includes('event: snapshot'))
+
+    hub.upsert({ id: 'pub_1', kind: 'publish', label: 'Task 1', status: 'completed' })
+    assert.ok(s2.chunks.join('').includes('event: task_update'))
+    assert.ok(s3.chunks.join('').includes('"status":"completed"'))
+
+    await new Promise((r) => setTimeout(r, 40))
+    assert.ok(s3.chunks.join('').includes(': keepalive\n\n'))
+
+    const cleared = hub.clearCompleted()
+    assert.equal(cleared.clearedCount, 1)
+    assert.equal(hub.list().length, 0)
+
+    hub.dispose()
+    assert.equal(s2.writableEnded, true)
+    assert.equal(s3.writableEnded, true)
+    assert.equal(otherClient.writableEnded, true)
+    assert.equal(hub.getStats().subscriberCount, 0)
+  })
+
+  it('wires publishOrchestrator & analyticsService progress and enforces auth on /progress/stream', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'omx-w3-hub-'))
+    try {
+      const paths = resolveSocialPaths({ dshHome: root })
+      const progressHub = createProgressHub()
+      const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile })
+      const riskController = createRiskController({ paths })
+      const analyticsStore = createAnalyticsStore({ paths })
+      const recordsStore = createPublishRecordsStore({ paths })
+      const mediaStore = createMediaStore({ paths })
+      const acc = await accountsStore.create({ platform: 'douyin', handle: '@w3_acc', profileId: 'prof_w3', loginState: 'logged_in' })
+
+      const mockDriver = {
+        getRuntimeStatus: async () => ({ sidecar: { running: true }, config: {} }),
+        listProfiles: async () => ({ profiles: [{ id: 'prof_w3', running: false }] }),
+        listProxies: async () => ({ proxies: [] }),
+        stopProfile: async () => ({ ok: true }),
+      }
+
+      const collectors = {
+        get: () => ({
+          collect: async () => ({
+            ok: true,
+            status: 'ok',
+            source: 'local_browser',
+            profileStats: { followerCount: 100 },
+            items: [{ itemId: 'w1', title: 'Clip 1', viewCount: 200, likeCount: 10 }],
+          }),
+        }),
+      }
+
+      const analyticsService = createAnalyticsService({
+        accountsStore,
+        driver: mockDriver,
+        riskController,
+        analyticsStore,
+        collectors,
+        progressHub,
+      })
+
+      const syncRes = await analyticsService.syncAccounts({ accountId: acc.id, caller: 'ui' })
+      assert.equal(syncRes.ok, true)
+      const anaTask = progressHub.list().find((t) => t.id === `analytics:${acc.id}`)
+      assert.ok(anaTask)
+      assert.equal(anaTask.status, 'completed')
+
+      const fakeAdapters = {
+        get: () => ({
+          platform: 'douyin',
+          studioUrl: 'https://creator.douyin.com/',
+          supports: () => true,
+          prepareSession: async () => ({ ok: true, status: 'preflight', studioUrl: 'https://creator.douyin.com/', message: 'ok' }),
+          inspectSession: async () => ({ ok: true, status: 'preflight', studioUrl: 'https://creator.douyin.com/', message: 'ok' }),
+          injectDraft: async ({ onProgress }) => {
+            onProgress?.({ phase: 'uploading', percent: 60, detail: 'Uploading video' })
+            return { ok: true, status: 'awaiting_confirm', studioUrl: 'https://creator.douyin.com/', message: 'Ready' }
+          },
+          submitDraft: async () => ({ ok: true, status: 'published', studioUrl: 'https://creator.douyin.com/', message: 'Done' }),
+        }),
+      }
+      const orch = createPublishOrchestrator({
+        accountsStore,
+        driver: mockDriver,
+        mediaStore,
+        recordsStore,
+        riskController,
+        adapters: fakeAdapters,
+        progressHub,
+      })
+      const rec = await orch.createDraft({
+        platform: 'douyin',
+        accountIds: [acc.id],
+        mode: 'text',
+        title: 'Wave 3 Progress Post',
+        caption: 'Hello',
+      }, { caller: 'ui' })
+      await orch.publishNow({ recordId: rec.id, confirm: true, caller: 'ui' })
+      const pubTask = progressHub.list().find((t) => t.kind === 'publish' && t.recordId === rec.id)
+      assert.ok(pubTask)
+      assert.equal(pubTask.status, 'completed')
+
+      const dispatcher = createSocialDispatcher({
+        driver: mockDriver,
+        accountsStore,
+        loginFlow: {},
+        teamClient: { getStatus: async () => ({ connected: false }) },
+        riskController,
+        publishOrchestrator: orch,
+        analyticsService,
+        progressHub,
+      })
+
+      let regRoute = null
+      registerSocialRoutes(
+        { register(r) { regRoute = r; return () => {} } },
+        dispatcher,
+        undefined,
+        { getConnection: () => ({ requestRejection: () => 401 }) },
+      )
+      const deniedRes = createMockSseRes()
+      await regRoute.handler({ method: 'GET', url: `${ROUTE_PREFIX}/progress/stream`, headers: {} }, deniedRes)
+      assert.equal(deniedRes.status, 401)
+
+      let openRoute = null
+      registerSocialRoutes({ register(r) { openRoute = r; return () => {} } }, dispatcher)
+      const streamRes = createMockSseRes()
+      await openRoute.handler({ method: 'GET', url: `${ROUTE_PREFIX}/progress/stream?clientId=c1`, headers: {} }, streamRes, { principal: { kind: 'owner' } })
+      assert.equal(streamRes.status, 200)
+      assert.ok(streamRes.chunks.join('').includes(rec.id))
+
+      const http = createHttpHandler(dispatcher)
+      const tasksRes = await http.dispatch({ method: 'GET', url: `${ROUTE_PREFIX}/progress/tasks?activeOnly=false` })
+      assert.equal(tasksRes.status, 200)
+      assert.equal(tasksRes.body.tasks.length, 2)
+
+      const clearRes = await http.dispatch({ method: 'POST', url: `${ROUTE_PREFIX}/progress/clear`, host: '127.0.0.1' })
+      assert.equal(clearRes.status, 200)
+      assert.equal(clearRes.body.clearedCount, 2)
+
+      progressHub.dispose()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
