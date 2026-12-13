@@ -2099,8 +2099,10 @@ async function checkStoppedMemberPreparation(t, stage) {
 test('group stop releases ordered posts during a stalled member session read', t => checkStoppedMemberPreparation(t, 'read'))
 test('group stop releases ordered posts during a stalled member attachment', t => checkStoppedMemberPreparation(t, 'attach'))
 
-async function checkSharedAttachmentAfterStop(t, recovering) {
-  const setup = recovering ? await coldGroup(t) : await deliveryRoom(t)
+async function checkSharedAttachmentAfterStop(t, origin) {
+  const recovering = origin === 'recovery'
+  const configuring = origin === 'settings'
+  const setup = recovering ? await coldGroup(t) : await deliveryRoom(t, configuring ? { groupGraceMs: 150 } : undefined)
   const { h, room, peer, lead } = setup
   const runtime = recovering ? await setup.reopen() : setup.runtime
   const db = runtime.scheduler.coordDb
@@ -2115,6 +2117,7 @@ async function checkSharedAttachmentAfterStop(t, recovering) {
   const resolve = h.ctx.sessionController.resolveAgent
   const release = Promise.withResolvers()
   let shared
+  let joins = 0
   let retry
   h.ctx.sessionQuery.observeSession = async (id, options) => {
     const observation = await observe(id, options)
@@ -2130,31 +2133,51 @@ async function checkSharedAttachmentAfterStop(t, recovering) {
   // The pinned controller joins the same unpublished resume for every waiter.
   h.ctx.sessionController.resolveAgent = id => {
     if (id !== sid || h.agents.has(id)) return resolve(id)
+    joins += 1
     return shared ??= release.promise.then(() => {
       h.agents.set(id, agent)
       return { agent }
     })
   }
   let held
+  let settings
+  let calls
   try {
     if (recovering) {
       retry = runtime.handleHttpRequest({ method: 'POST', subpath: 'works/' + setup.workId + '/resume', body: {} })
+    } else if (configuring) {
+      settings = runtime.groups.updateGroup(room.id, { permission: 'plan' }, { actor: 'user' })
+    } else if (origin === 'delegation') {
+      const member = id => runtime.snapshot().bots.find(bot => bot.id === id)
+      calls = Promise.allSettled(['first call', 'second call'].map(text => runtime.groups.callInGroup({
+        roomId: room.id, callerBot: member(lead.botId), targetBot: member(peer.botId), text,
+      })))
     } else {
       await post({ text: 'old post', requestId: 'before-shared' })
     }
-    await waitForGroup(() => shared)
+    await waitForGroup(() => shared && joins >= (calls ? 2 : 1))
     assert.equal((await runtime.groups.stopRoomWork(room.id)).stopped, true)
     await post({ text: 'new post', requestId: 'after-shared' })
     await waitForGroup(() => h.promptsDelivered.length === before + 1)
     assert.equal(h.promptsDelivered.at(-1).source.botId, lead.botId)
+    if (calls) {
+      for (const result of await calls) {
+        assert.equal(result.status, 'rejected')
+        assert.equal(result.reason.code, 'stale')
+      }
+    }
+    if (!configuring) assert.equal(joins, calls ? 2 : 1)
     const works = db.listWorks({ roomId: room.id, botId: peer.botId, kind: 'room_work' })
-    assert.equal(works.filter(work => work.status === 'stopped').length, 1)
+    assert.equal(works.filter(work => work.status === 'stopped').length, calls || configuring ? 0 : 1)
+    assert.equal(works.filter(work => work.meta?.callId).length, 0)
     held = works.find(work => work.status === 'needs_verification')
     assert.equal(held?.pauseReason, 'room_delivery_unknown')
     assert.ok(!held.activeDeliveryKey)
   } finally {
     release.resolve()
     await shared
+    await settings
+    await calls
     h.ctx.sessionQuery.observeSession = observe
     h.ctx.sessionController.resolveAgent = resolve
     if (retry) assert.equal((await retry).resumed, false)
@@ -2168,8 +2191,10 @@ async function checkSharedAttachmentAfterStop(t, recovering) {
   for (const msg of delivered) assert.match(msg.content[0].text, /new post/)
 }
 
-test('group stop isolates an unpublished shared attachment during an ordered post', t => checkSharedAttachmentAfterStop(t, false))
-test('group stop isolates an unpublished shared attachment during inbox recovery', t => checkSharedAttachmentAfterStop(t, true))
+test('group stop isolates an unpublished shared attachment during an ordered post', t => checkSharedAttachmentAfterStop(t, 'post'))
+test('group stop isolates an unpublished shared attachment during inbox recovery', t => checkSharedAttachmentAfterStop(t, 'recovery'))
+test('group stop isolates an unpublished shared attachment during concurrent group delegation', t => checkSharedAttachmentAfterStop(t, 'delegation'))
+test('group stop bounds an unpublished attachment started by group permission settings', t => checkSharedAttachmentAfterStop(t, 'settings'))
 
 test('group stop frees the ordered group while image capability lookup is pending', async t => {
   const { h, runtime, room, peer, lead, post, db } = await deliveryRoom(t)

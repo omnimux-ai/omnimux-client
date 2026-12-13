@@ -166,7 +166,7 @@ export function createGroupsService(ctx, {
 } = {}) {
   const activeSpeakers = new Map() // `${roomId}:${botId}` -> state
   const roomQueues = new Map() // roomId -> Promise
-  const memberReads = new Map() // One cancellable preparation per reserved member slot.
+  const memberReads = new Map() // Member key -> pending reads, including concurrent calls.
   const memberStops = new Map() // roomId or roomId:botId -> current stop record
   const roomSessionInflight = new Map() // roomId -> Promise
   const sessionWaiters = new Map() // sessionId -> { roomId, botId, workId, callId, chunks, settle }
@@ -228,6 +228,16 @@ export function createGroupsService(ctx, {
     return () => available && !disposed && memberStops.get(roomId) === roomStop && memberStops.get(key) === memberStop
   }
 
+  function watchMemberRead(key, cancel) {
+    const pending = memberReads.get(key) ?? new Set()
+    memberReads.set(key, pending)
+    pending.add(cancel)
+    return () => {
+      pending.delete(cancel)
+      if (!pending.size) memberReads.delete(key)
+    }
+  }
+
   async function withStoppingMembers(roomId, botIds, stop, { all = false } = {}) {
     const keys = [...new Set(botIds)].map(botId => `${roomId}:${botId}`)
     if (all) keys.push(roomId) // Members may join during an outstanding cancellation.
@@ -237,7 +247,7 @@ export function createGroupsService(ctx, {
       memberStops.set(key, { pending: (previous?.pending ?? 0) + 1 })
       // An active recovery can await more evidence even after its waiter was
       // stopped. Leave session provisioning serialized for the next turn.
-      memberReads.get(key)?.()
+      for (const cancel of memberReads.get(key) ?? []) cancel()
       if (activeSpeakers.has(key)) roomQueues.delete('turn:' + key)
     }
     try {
@@ -630,8 +640,34 @@ export function createGroupsService(ctx, {
     }
   }
 
-  async function ensureMemberSession(room, bot, { forceRotateFrom, signal } = {}) {
+  async function ensureMemberSession(room, bot, { forceRotateFrom, callerBotId } = {}) {
     if (!room || !bot) throw new BotError('invalid', 'Room and Bot are required.')
+    // Delegation prepares the target before reserving its turn. Track it here
+    // alongside ordered invitations and media fallback, even for concurrent calls.
+    const controller = new AbortController()
+    const cancel = () => controller.abort(new BotError('stale', 'The group or member stopped during preparation.'))
+    const key = room.id + ':' + bot.id
+    const releaseTarget = watchMemberRead(key, cancel)
+    const releaseCaller = callerBotId && watchMemberRead(room.id + ':' + callerBotId, cancel)
+    // Settings or another native caller can also start the shared resume.
+    // After a stop, bound unknown reads by the room grace period. Neither
+    // this deadline nor an explicit stop can interrupt a create or write.
+    let timer
+    if (memberStops.has(key) || memberStops.has(room.id)) {
+      timer = setTimeout(() => controller.abort(new BotError('unavailable', 'Group session preparation timed out.')),
+        graceMs > 0 ? graceMs : ROOM_WORK_GRACE_MS)
+      timer.unref?.()
+    }
+    try {
+      return await prepareMemberSession(room, bot, forceRotateFrom, controller.signal)
+    } finally {
+      clearTimeout(timer)
+      releaseTarget()
+      releaseCaller?.()
+    }
+  }
+
+  async function prepareMemberSession(room, bot, forceRotateFrom, signal) {
     let sessionId = room.sessions?.[bot.id]
     let rotatedFrom
     if (!sessionId || (forceRotateFrom && sessionId === forceRotateFrom)) {
@@ -950,14 +986,14 @@ export function createGroupsService(ctx, {
         cancelled.resolve()
         controller.abort()
       }
-      memberReads.set(key, cancel)
+      const release = watchMemberRead(key, cancel)
       let restored
       try {
         restored = room && await Promise.race([
           recoverInvitation(ctx, room, work, input.restoreRow, controller.signal), cancelled.promise,
         ])
       } finally {
-        if (memberReads.get(key) === cancel) memberReads.delete(key)
+        release()
       }
       if (!isCurrent()) return stopped()
       if (coordDb().getWork(input.workId)?.status !== 'idle') return
@@ -1046,15 +1082,11 @@ export function createGroupsService(ctx, {
     const abortController = new AbortController()
     let activeMemberSessionId = recovery?.sessionId
     if (!activeMemberSessionId) {
-      const cancel = () => abortController.abort()
-      memberReads.set(activeKey, cancel)
       try {
-        activeMemberSessionId = await ensureMemberSession(room, bot, { signal: abortController.signal })
+        activeMemberSessionId = await ensureMemberSession(room, bot)
       } catch (error) {
         if (!isCurrent()) return { status: 'stopped', text: '' }
         throw error
-      } finally {
-        if (memberReads.get(activeKey) === cancel) memberReads.delete(activeKey)
       }
     }
     if (!isCurrent()) return { status: 'stopped', text: '' }
@@ -2062,7 +2094,7 @@ export function createGroupsService(ctx, {
     const targetIsCurrent = memberStopGuard(room.id, targetBot.id)
     const canCall = () => callerIsCurrent() && targetIsCurrent()
     if (!canCall()) throw new BotError('stale', 'The group or member is stopping.')
-    const targetSessionId = await ensureMemberSession(room, targetBot)
+    const targetSessionId = await ensureMemberSession(room, targetBot, { callerBotId: callerBot.id })
     let childWorkId
     const callId = `gcall-${randomUUID()}`
     const route = roomCall([targetBot.id], { expectsResult: true, follows, callId, parentWorkId })
@@ -2920,7 +2952,9 @@ export function createGroupsService(ctx, {
       for (const active of activeSpeakers.values()) {
         active.abortController?.abort?.()
       }
-      for (const cancel of memberReads.values()) cancel()
+      for (const pending of memberReads.values()) {
+        for (const cancel of pending) cancel()
+      }
       memberReads.clear()
       activeSpeakers.clear()
       sessionWaiters.clear()
