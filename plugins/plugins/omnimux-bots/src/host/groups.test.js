@@ -2100,7 +2100,7 @@ test('group stop excludes a stopped cold input when a new post wakes that member
   assert.equal(restarted.scheduler.coordDb.getWork(workId).status, 'stopped')
 })
 
-for (const blockedStage of ['read', 'attach']) test(`group stop blocks the original inbox wake during cold ${blockedStage}`, async t => {
+async function checkStoppedInboxRecovery(t, blockedStage) {
   const { h, workId, agent, room, prompt, reopen } = await coldGroup(t)
   const sessionId = prompt.sessionId
   const restarted = await reopen()
@@ -2156,7 +2156,10 @@ for (const blockedStage of ['read', 'attach']) test(`group stop blocks the origi
     assert.equal((await stop).stopped, true)
   }
   assert.equal(db.getWork(workId).status, 'stopped')
-})
+}
+
+test('group stop blocks the original inbox wake during cold read', t => checkStoppedInboxRecovery(t, 'read'))
+test('group stop blocks the original inbox wake during cold attach', t => checkStoppedInboxRecovery(t, 'attach'))
 
 test('group delegation rejects a failed ledger or call registration without stranding the parent', async t => {
   for (const failure of ['ledger', 'call']) {
@@ -2951,70 +2954,72 @@ test('the room ledger rejects native text recovery when the stored work points t
   assert.equal(oldWork().status, 'needs_verification')
 })
 
-for (const fromRoom of [true, false]) {
-  test('group stop reports a cancellation error through the goal ' + (fromRoom ? 'tool' : 'route'), async t => {
-    const { runtime, room, h, peer, lead } = await deliveryRoom(t)
-    const tool = h.tools.get('omnimux_bot_group_goal').def
-    const session = async bot => runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === bot.botId))
-    const admin = h.agents.get(await session(peer))
-    const member = h.agents.get(await session(lead))
-    await tool.execute({ group: room.id, action: 'draft', title: 'Plan', brief: 'Prepare' }, { agent: admin, callId: 'draft' })
-    let cancelled = 0
-    member.cancel = () => { cancelled++; throw new Error('Driver could not cancel') }
-    const body = { action: 'stop', reason: 'Stop the plan' }
-    const attempt = fromRoom
-      ? tool.execute({ ...body, group: room.id }, { agent: admin, callId: 'stop' })
-      : runtime.handleHttpRequest({ method: 'POST', subpath: 'groups/' + room.id + '/goal', body })
-    await assert.rejects(attempt, { code: 'unavailable' })
-    assert.equal(cancelled, 1)
-    assert.equal(runtime.snapshot().rooms.find(r => r.id === room.id).goal.status, 'stopped')
-  })
+async function checkGoalStopFailure(t, fromRoom) {
+  const { runtime, room, h, peer, lead } = await deliveryRoom(t)
+  const tool = h.tools.get('omnimux_bot_group_goal').def
+  const session = async bot => runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === bot.botId))
+  const admin = h.agents.get(await session(peer))
+  const member = h.agents.get(await session(lead))
+  await tool.execute({ group: room.id, action: 'draft', title: 'Plan', brief: 'Prepare' }, { agent: admin, callId: 'draft' })
+  let cancelled = 0
+  member.cancel = () => { cancelled++; throw new Error('Driver could not cancel') }
+  const body = { action: 'stop', reason: 'Stop the plan' }
+  const attempt = fromRoom
+    ? tool.execute({ ...body, group: room.id }, { agent: admin, callId: 'stop' })
+    : runtime.handleHttpRequest({ method: 'POST', subpath: 'groups/' + room.id + '/goal', body })
+  await assert.rejects(attempt, { code: 'unavailable' })
+  assert.equal(cancelled, 1)
+  assert.equal(runtime.snapshot().rooms.find(r => r.id === room.id).goal.status, 'stopped')
 }
 
-for (const action of ['member', 'remove']) {
-  test('group stop rejects routed posts until the target is available again: ' + action, async t => {
-    const { runtime, h, lead, peer, room, post, book } = await deliveryRoom(t)
-    const members = [lead.botId, peer.botId]
-    const memberSession = bot => runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === bot.botId))
-    const leadSession = await memberSession(lead)
-    const peerSession = await memberSession(peer)
-    const removing = action === 'remove'
-    if (removing) {
-      for (const name of ['Alpha', 'Beta']) {
-        const bot = await runtime.run({ requestId: 'new-' + name, action: 'createBot', name, workspaceId: 'ws-1', role: 'Member', instructions: 'Team' })
-        members.push(bot.botId)
-      }
-      await runtime.groups.updateGroup(room.id, { members })
+test('group stop reports a cancellation error through the goal tool', t => checkGoalStopFailure(t, true))
+test('group stop reports a cancellation error through the goal route', t => checkGoalStopFailure(t, false))
+
+async function checkPostsDuringStop(t, action) {
+  const { runtime, h, lead, peer, room, post, book } = await deliveryRoom(t)
+  const members = [lead.botId, peer.botId]
+  const memberSession = bot => runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === bot.botId))
+  const leadSession = await memberSession(lead)
+  const peerSession = await memberSession(peer)
+  const removing = action === 'remove'
+  if (removing) {
+    for (const name of ['Alpha', 'Beta']) {
+      const bot = await runtime.run({ requestId: 'new-' + name, action: 'createBot', name, workspaceId: 'ws-1', role: 'Member', instructions: 'Team' })
+      members.push(bot.botId)
     }
-    const entered = Promise.withResolvers()
-    const release = Promise.withResolvers()
-    h.agents.get(removing ? peerSession : leadSession).cancel = async () => {
-      entered.resolve()
-      await release.promise
+    await runtime.groups.updateGroup(room.id, { members })
+  }
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  h.agents.get(removing ? peerSession : leadSession).cancel = async () => {
+    entered.resolve()
+    await release.promise
+  }
+  const stopping = removing
+    ? runtime.groups.updateGroup(room.id, { members: members.slice(2) })
+    : runtime.groups.stopRoomMember(room.id, lead.botId)
+  const req = { to: [lead.botId], requestId: 'after-stop', text: 'fresh question' }
+  await entered.promise
+  try {
+    await assert.rejects(post(req), { code: 'conflict' })
+    assert.equal(runtime.ledger.records(book).some(row => row.text === req.text), false)
+    if (!removing) {
+      await post({ to: [peer.botId], text: 'unrelated work', requestId: 'other-member' })
+      await waitForGroup(() => h.promptsDelivered.some(p => p.sessionId === peerSession))
     }
-    const stopping = removing
-      ? runtime.groups.updateGroup(room.id, { members: members.slice(2) })
-      : runtime.groups.stopRoomMember(room.id, lead.botId)
-    const req = { to: [lead.botId], requestId: 'after-stop', text: 'fresh question' }
-    await entered.promise
-    try {
-      await assert.rejects(post(req), { code: 'conflict' })
-      assert.equal(runtime.ledger.records(book).some(row => row.text === req.text), false)
-      if (!removing) {
-        await post({ to: [peer.botId], text: 'unrelated work', requestId: 'other-member' })
-        await waitForGroup(() => h.promptsDelivered.some(p => p.sessionId === peerSession))
-      }
-    } finally {
-      release.resolve()
-      await stopping
-    }
-    if (removing) await runtime.groups.updateGroup(room.id, { members })
-    const accepted = await post(req)
-    assert.ok(!accepted.replay)
-    await waitForGroup(() => h.promptsDelivered.some(p => p.source.botId === lead.botId))
-    assert.equal(h.promptsDelivered.filter(p => p.source.botId === lead.botId).length, 1)
-  })
+  } finally {
+    release.resolve()
+    await stopping
+  }
+  if (removing) await runtime.groups.updateGroup(room.id, { members })
+  const accepted = await post(req)
+  assert.ok(!accepted.replay)
+  await waitForGroup(() => h.promptsDelivered.some(p => p.source.botId === lead.botId))
+  assert.equal(h.promptsDelivered.filter(p => p.source.botId === lead.botId).length, 1)
 }
+
+test('group stop rejects routed posts until the target is available again: member', t => checkPostsDuringStop(t, 'member'))
+test('group stop rejects routed posts until the target is available again: remove', t => checkPostsDuringStop(t, 'remove'))
 
 test('group stop covers members added while another member cancels', async t => {
   const { runtime, h, room, post, lead, peer } = await deliveryRoom(t)
