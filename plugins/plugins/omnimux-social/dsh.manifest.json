@@ -70,7 +70,7 @@
       },
       {
         "name": "social_publish_manage",
-        "summary": "创建社媒发布草稿、按 SHA-256 暂存素材、执行预检/注入/单点确认发布及存疑态人工核验",
+        "summary": "创建 10 平台发布草稿（直接发布或 6 平台存草稿箱）、按 SHA-256 暂存素材、执行预检/注入/单点确认或取消任务、分域清理历史及存疑态人工核验",
         "category": "publish",
         "isWriteOperation": true,
         "requiresAuth": false

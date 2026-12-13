@@ -123,6 +123,10 @@ export function PublishHubTab({
   const [batchMode, setBatchMode] = useState(false)
   const [batchSelectedIds, setBatchSelectedIds] = useState(() => new Set())
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
+  const [clearModalOpen, setClearModalOpen] = useState(false)
+  const [clearStats, setClearStats] = useState(null)
+  const [clearScope, setClearScope] = useState('finished')
+  const [clearLoading, setClearLoading] = useState(false)
   const lastCheckedRecordIdRef = useRef(null)
 
   const activeAccounts = useMemo(
@@ -167,6 +171,7 @@ export function PublishHubTab({
     setVerifyTarget(null)
     setDeleteTargetId(null)
     setBatchDeleteOpen(false)
+    setClearModalOpen(false)
     setDiscardConfirmAction(null)
     setSyncAllConfirmOpen(false)
   }, [effectiveActive])
@@ -773,6 +778,7 @@ export function PublishHubTab({
     { value: 'needs_human_auth', label: t('pubStageAuth') },
     { value: 'uncertain', label: t('pubStageUncertain') },
     { value: 'published', label: t('pubStagePublished') },
+    { value: 'saved_to_platform_draft', label: t('pubStagePlatformDraft') },
     { value: 'failed', label: t('pubStageFailed') },
   ]
 
@@ -1134,6 +1140,7 @@ export function PublishHubTab({
     const firstVideoSha = mediaItems.find((m) => isMediaCompatibleWithMode(m, 'video'))?.sha256 || null
     const rawDraft = {
       mode: inferredMode,
+      publishAction: rec.publishAction === 'platform_draft' ? 'platform_draft' : 'publish',
       title: String(rec.title || ''),
       caption: String(rec.caption || ''),
       tags: Array.isArray(rec.tags) ? [...rec.tags] : [],
@@ -1267,6 +1274,36 @@ export function PublishHubTab({
     if (overriddenAccountCount === 0) return
     setSyncAllConfirmOpen(true)
   }
+
+  const handleOpenClearModal = async () => {
+    setClearScope('finished')
+    setClearModalOpen(true)
+    setClearLoading(true)
+    try {
+      const res = await api.getPublishClearStats()
+      setClearStats(res?.stats || null)
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setClearLoading(false)
+    }
+  }
+
+  const handleConfirmClearRecords = () => {
+    void runOp(
+      'clear-publish-records',
+      async () => {
+        const res = await api.clearPublishRecords({ scope: clearScope, confirm: true })
+        setSelectedRecordId(null)
+        setBatchSelectedIds(new Set())
+        setBatchMode(false)
+        setClearModalOpen(false)
+        notify(t('pubClearDoneMsg').replace('{n}', String(res?.removedCount ?? 0)))
+      },
+    )
+  }
+
+  const isClearingRecords = busyKey === 'clear-publish-records' || inflightKeys.has('clear-publish-records')
 
   const isConfirmPublishLoading = Boolean(
     confirmPublishTarget &&
@@ -1485,6 +1522,15 @@ export function PublishHubTab({
               actions={
                 <div className="omnimux-social-row">
                   <Button
+                    variant="outline"
+                    size="sm"
+                    data-pub-clear-open="true"
+                    disabled={publishRecords.length === 0}
+                    onClick={() => void handleOpenClearModal()}
+                  >
+                    {t('pubClearBtn')}
+                  </Button>
+                  <Button
                     variant="secondary"
                     size="sm"
                     data-pub-batch-enter="true"
@@ -1542,6 +1588,7 @@ export function PublishHubTab({
               onInject={(recId, body, opKey) => runOp(opKey, () => api.injectPublish(recId, body), { recordId: recId, taskId: body?.taskId })}
               onConfirmPublish={(recordId, task) => setConfirmPublishTarget({ recordId, task })}
               onPublishNow={(rec, task) => setConfirmNowTarget({ mode: 'record', recordId: rec.id, record: rec, task })}
+              onCancelTask={(recId, task) => runOp(`cancel:${recId}:${task.id}`, () => api.cancelPublishTask(recId, { taskId: task.id }))}
               onOpenWindow={(accountId, opKey, recId, taskId) => runOp(opKey, () => api.launchAccountBrowser(accountId), { recordId: recId, taskId })}
               onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, body), { recordId: recId, taskId: body?.taskId })}
               onVerifyUncertain={(recordId, task) => {
@@ -1562,6 +1609,13 @@ export function PublishHubTab({
         onClose={() => setAccountDrawerOpen(false)}
         onConfirm={handleConfirmAccountSelection}
         onOpenAccounts={onOpenAccounts ? () => requestGuardedAction({ type: 'open_accounts' }) : undefined}
+        onQuickAction={(acc, kind) => {
+          if (kind === 'resume') {
+            void runOp(`resume-acc:${acc.id}`, () => api.updateAccount(acc.id, { status: 'active' }))
+          } else {
+            void runOp(`launch-acc:${acc.id}`, () => api.launchAccountBrowser(acc.id))
+          }
+        }}
         t={t}
       />
 
@@ -1642,6 +1696,7 @@ export function PublishHubTab({
         onInject={(recId, body, opKey) => runOp(opKey, () => api.injectPublish(recId, body), { recordId: recId, taskId: body?.taskId })}
         onConfirmPublish={(recordId, task) => setConfirmPublishTarget({ recordId, task })}
         onPublishNow={(rec, task) => setConfirmNowTarget({ mode: 'record', recordId: rec.id, record: rec, task })}
+        onCancelTask={(recId, task) => runOp(`cancel:${recId}:${task.id}`, () => api.cancelPublishTask(recId, { taskId: task.id }))}
         onOpenWindow={(accountId, opKey, recId, taskId) => runOp(opKey, () => api.launchAccountBrowser(accountId), { recordId: recId, taskId })}
         onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, body), { recordId: recId, taskId: body?.taskId })}
         onVerifyUncertain={(recordId, task) => {
@@ -1865,6 +1920,63 @@ export function PublishHubTab({
           )
         }}
       />
+
+      <ModalDialog
+        open={clearModalOpen}
+        onClose={() => { if (!isClearingRecords) setClearModalOpen(false) }}
+        title={t('pubClearModalTitle')}
+        footer={
+          <div className="omnimux-social-row">
+            <Button variant="secondary" disabled={isClearingRecords} onClick={() => setClearModalOpen(false)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              data-pub-clear-confirm="true"
+              disabled={isClearingRecords || clearLoading || Number(clearStats?.[clearScope] ?? 0) === 0}
+              loading={isClearingRecords}
+              onClick={handleConfirmClearRecords}
+            >
+              {t('pubClearConfirmBtn')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="omnimux-social-subline">{t('pubClearModalDesc')}</div>
+        <div className="omnimux-social-clear-scope-list" data-pub-clear-modal="true" role="radiogroup" aria-label={t('pubClearModalTitle')}>
+          {[
+            { id: 'finished', label: t('pubClearScopeFinished'), count: clearStats?.finished ?? 0 },
+            { id: 'failed', label: t('pubClearScopeFailed'), count: clearStats?.failed ?? 0 },
+            { id: 'all_removable', label: t('pubClearScopeAll'), count: clearStats?.all_removable ?? 0 },
+          ].map((opt) => (
+            <label
+              key={opt.id}
+              className="omnimux-social-clear-scope-item"
+              data-active={clearScope === opt.id ? 'true' : 'false'}
+              data-clear-scope={opt.id}
+            >
+              <span className="omnimux-social-clear-scope-main">
+                <input
+                  type="radio"
+                  name="omx-pub-clear-scope"
+                  value={opt.id}
+                  checked={clearScope === opt.id}
+                  onChange={() => setClearScope(opt.id)}
+                />
+                <span>{opt.label}</span>
+              </span>
+              <Badge variant="neutral">{clearLoading ? '...' : opt.count}</Badge>
+            </label>
+          ))}
+        </div>
+        {clearStats && (
+          <div className="omnimux-social-clear-protected-note">
+            {t('pubClearProtectedNote')
+              .replace('{active}', String(clearStats.protectedActive ?? 0))
+              .replace('{uncertain}', String(clearStats.protectedUncertain ?? 0))}
+          </div>
+        )}
+      </ModalDialog>
 
       <ModalDialog
         open={batchDeleteOpen}

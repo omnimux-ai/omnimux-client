@@ -19,6 +19,7 @@ import {
   resolveAccountEffectiveDraft,
   resolveBatchCapabilities,
   resolveUnsupportedCoverPlatforms,
+  resolveUnsupportedDraftPlatforms,
   validateAccountDraft,
 } from './publish-draft-state.js'
 
@@ -448,6 +449,11 @@ export function PublishComposer({
   const unsupportedCoverPlatforms = useMemo(
     () => resolveUnsupportedCoverPlatforms(selectedAccounts, activeAccount, effectiveEditorMode, coverMode),
     [selectedAccounts, activeAccount, effectiveEditorMode, coverMode],
+  )
+  const publishAction = activeDraft.publishAction === 'platform_draft' ? 'platform_draft' : 'publish'
+  const unsupportedDraftPlatforms = useMemo(
+    () => resolveUnsupportedDraftPlatforms(selectedAccounts, activeAccount, publishAction, effectiveEditorMode),
+    [selectedAccounts, activeAccount, publishAction, effectiveEditorMode],
   )
 
   const triggerMediaPicker = async () => {
@@ -1365,6 +1371,37 @@ export function PublishComposer({
             </div>
 
             <div className="omnimux-social-field-group">
+              <span className="omnimux-social-field-label">{t('pubFieldDeliveryAction')}</span>
+              <div className="omnimux-social-seg-group" role="group" aria-label={t('pubFieldDeliveryAction')}>
+                {['publish', 'platform_draft'].map((actionId) => (
+                  <Button
+                    key={actionId}
+                    variant="ghost"
+                    size="xs"
+                    staticScale
+                    className="omnimux-social-seg-btn"
+                    data-publish-action-option={actionId}
+                    data-active={publishAction === actionId ? 'true' : 'false'}
+                    aria-pressed={publishAction === actionId}
+                    onClick={() => onUpdateActiveDraft({ publishAction: actionId }, targetScope)}
+                  >
+                    {t(actionId === 'platform_draft' ? 'pubActionPlatformDraft' : 'pubActionDirect')}
+                  </Button>
+                ))}
+              </div>
+              {unsupportedDraftPlatforms.length > 0 && (
+                <span className="omnimux-social-pub-field-hint" data-draft-unsupported-hint="true">
+                  {activeAccount
+                    ? t('pubDraftUnsupportedAccountHint').replace('{platform}', resolvePlatformInfo(activeAccount.platform).label)
+                    : t('pubDraftUnsupportedBatchHint').replace(
+                        '{platforms}',
+                        unsupportedDraftPlatforms.map((p) => resolvePlatformInfo(p).label).join('、'),
+                      )}
+                </span>
+              )}
+            </div>
+
+            <div className="omnimux-social-field-group">
               <span className="omnimux-social-field-label">{t('pubFieldHeadless')}</span>
               <div className="omnimux-social-switch-row">
                 <span className="omnimux-social-switch-label">
@@ -1407,7 +1444,7 @@ export function PublishComposer({
                 disabled={!canSubmit || isSavingDraft}
                 onClick={onPublishNow}
               >
-                {t('pubNowBtn')}
+                {publishAction === 'platform_draft' ? t('pubActionPlatformDraft') : t('pubNowBtn')}
               </Button>
             </div>
           </div>

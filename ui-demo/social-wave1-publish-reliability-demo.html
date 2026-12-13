@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wave 1 Demo — 社媒发布可靠性、草稿箱与队列自愈对照</title>
+  <style>
+    :root {
+      --bg-base: #111215;
+      --bg-surface: #181a1f;
+      --bg-elevated: #20232a;
+      --border-l1: rgba(255, 255, 255, 0.08);
+      --border-l2: rgba(255, 255, 255, 0.14);
+      --label-primary: #f4f5f7;
+      --label-secondary: #9aa0aa;
+      --brand: #3b82f6;
+      --brand-soft: rgba(59, 130, 246, 0.16);
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.14);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.15);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.14);
+      --shadow-modal: 0 20px 44px rgba(0, 0, 0, 0.48);
+    }
+    html[data-theme="light"] {
+      --bg-base: #f5f6f8;
+      --bg-surface: #ffffff;
+      --bg-elevated: #f0f2f5;
+      --border-l1: rgba(17, 24, 39, 0.09);
+      --border-l2: rgba(17, 24, 39, 0.16);
+      --label-primary: #111827;
+      --label-secondary: #5b6370;
+      --brand: #2563eb;
+      --brand-soft: rgba(37, 99, 235, 0.1);
+      --success: #16a34a;
+      --success-soft: rgba(22, 163, 74, 0.12);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.1);
+      --shadow-modal: 0 18px 40px rgba(15, 23, 42, 0.18);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg-base);
+      color: var(--label-primary);
+      font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 20px;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding: 12px 16px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-l1);
+      border-radius: 12px;
+    }
+    .toolbar h1 { font-size: 15px; margin: 0; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button {
+      font: inherit;
+      border-radius: 8px;
+      border: 1px solid var(--border-l2);
+      background: var(--bg-elevated);
+      color: var(--label-primary);
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+    button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+    button.danger { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
+    button.xs { padding: 3px 8px; font-size: 12px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-l1);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+    .panel-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      width: fit-content;
+    }
+    .panel-tag.before { background: var(--danger-soft); color: var(--danger); }
+    .panel-tag.after { background: var(--success-soft); color: var(--success); }
+    .card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-l1);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .seg {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--bg-base);
+      border: 1px solid var(--border-l1);
+      gap: 2px;
+    }
+    .seg button {
+      border: none;
+      background: transparent;
+      padding: 4px 10px;
+      border-radius: 6px;
+      color: var(--label-secondary);
+    }
+    .seg button[data-active="true"] {
+      background: var(--bg-surface);
+      color: var(--label-primary);
+      font-weight: 600;
+    }
+    .seg button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-weight: 500;
+    }
+    .badge.info { background: var(--brand-soft); color: var(--brand); }
+    .badge.warn { background: var(--warn-soft); color: var(--warn); }
+    .badge.danger { background: var(--danger-soft); color: var(--danger); }
+    .badge.success { background: var(--success-soft); color: var(--success); }
+    .progress-wrap { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+    .progress-bar { height: 5px; border-radius: 999px; background: var(--bg-base); overflow: hidden; }
+    .progress-fill { height: 100%; background: var(--brand); width: 68%; border-radius: 999px; }
+    .sub { color: var(--label-secondary); font-size: 12px; }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.56);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 40;
+    }
+    .modal-backdrop[data-open="true"] { display: flex; }
+    .modal {
+      width: min(440px, 100%);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-l2);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: var(--shadow-modal);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border: 1px solid var(--border-l1);
+      border-radius: 8px;
+      background: var(--bg-elevated);
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <h1>Wave 1 前后对照演示 — 大视频上传、平台草稿箱、队列自愈与失效号拦截</h1>
+    <div class="btn-row">
+      <button id="toggle-theme" type="button">切换亮/暗主题</button>
+      <button id="toggle-width" type="button">切换窄屏 (390px)</button>
+      <button id="open-clear-modal" type="button" class="primary">预览「一键清理」弹窗</button>
+    </div>
+  </div>
+
+  <div id="demo-root" class="grid">
+    <section class="panel" aria-label="Before">
+      <span class="panel-tag before">改前（Before）</span>
+
+      <div class="card">
+        <div class="row"><strong>撰写发布</strong><span class="sub">无发布方式开关</span></div>
+        <div class="row">
+          <span class="sub">TikTok 自定义封面：提示不支持</span>
+          <span class="sub">仅可「存本地草稿」或「立即发布」</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row"><strong>发布记录</strong><span class="sub">仅「多选」删除</span></div>
+        <div class="row">
+          <div>
+            <div><strong>4K 长视频素材.mp4</strong></div>
+            <div class="sub">TikTok · 40s 固定超时后误报失败</div>
+          </div>
+          <span class="badge danger">提交失败</span>
+        </div>
+        <div class="row">
+          <div>
+            <div><strong>重启前未完成任务</strong></div>
+            <div class="sub">Host 重启后永久卡在 submitting</div>
+          </div>
+          <div>
+            <span class="badge info">提交中</span>
+            <button type="button" class="xs" disabled>不可删/无停止</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row"><strong>选号抽屉</strong></div>
+        <div class="row">
+          <span>@main_creator（登录已过期）</span>
+          <span class="sub">未拦阻，提交后才拉起窗口并计入风控失败</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="After">
+      <span class="panel-tag after">改后（After）</span>
+
+      <div class="card">
+        <div class="row">
+          <strong>撰写发布</strong>
+          <div class="seg" role="group" aria-label="发布方式">
+            <button type="button" id="act-pub" data-active="true">直接发布</button>
+            <button type="button" id="act-draft" data-active="false">存草稿箱</button>
+          </div>
+        </div>
+        <div class="row">
+          <span class="sub" id="draft-hint">6 平台（抖音/小红书/TikTok/视频号/B站/快手）支持安全存至创作者草稿箱</span>
+          <span class="badge success">TikTok 自定义封面已启用</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row">
+          <strong>发布记录</strong>
+          <button type="button" class="xs" id="inline-open-clear">一键清理</button>
+        </div>
+        <div class="card" style="background: var(--bg-surface);">
+          <div class="row">
+            <div>
+              <strong>4K 长视频素材.mp4</strong>
+              <div class="sub">TikTok · 进度活跃续期中（上限 600s）</div>
+            </div>
+            <div class="btn-row">
+              <span class="badge info">上传中 68%</span>
+              <button type="button" class="xs danger" id="stop-demo-btn">停止</button>
+            </div>
+          </div>
+          <div class="progress-wrap">
+            <div class="progress-bar"><div class="progress-fill"></div></div>
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <strong>产品开箱图文</strong>
+            <div class="sub">小红书 · Fail-Closed 草稿确认</div>
+          </div>
+          <span class="badge success">已存草稿</span>
+        </div>
+        <div class="row">
+          <div>
+            <strong>历史重启任务</strong>
+            <div class="sub">重启自愈：inject 中断 → failed（可重试/删除）</div>
+          </div>
+          <span class="badge warn">已中断（可恢复）</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row"><strong>选号抽屉（失效前置拦截）</strong></div>
+        <div class="row">
+          <span>@main_creator</span>
+          <div class="btn-row">
+            <span class="badge warn">已过期</span>
+            <button type="button" class="xs">去重登</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="clear-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="一键清理发布记录" data-open="false">
+    <div class="modal">
+      <div class="row">
+        <strong>一键清理发布记录</strong>
+        <button type="button" class="xs" id="close-clear-modal">关闭</button>
+      </div>
+      <div class="sub">自动保护进行中（1 条）与存疑待核验（1 条）记录不被清理</div>
+      <label class="check-row"><span><input type="checkbox" checked /> 失败记录</span><span>4 条</span></label>
+      <label class="check-row"><span><input type="checkbox" checked /> 已取消记录</span><span>2 条</span></label>
+      <label class="check-row"><span><input type="checkbox" /> 已发布 / 已存草稿记录</span><span>9 条</span></label>
+      <div class="row" style="justify-content: flex-end;">
+        <button type="button" id="cancel-clear-modal">取消</button>
+        <button type="button" class="danger" id="confirm-clear-modal">清理所选 (6)</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const rootHtml = document.documentElement
+    document.getElementById('toggle-theme').addEventListener('click', () => {
+      rootHtml.setAttribute('data-theme', rootHtml.getAttribute('data-theme') === 'dark' ? 'light' : 'dark')
+    })
+    let narrow = false
+    document.getElementById('toggle-width').addEventListener('click', () => {
+      narrow = !narrow
+      document.body.style.maxWidth = narrow ? '390px' : 'none'
+      document.body.style.margin = narrow ? '0 auto' : '0'
+    })
+    const pubBtn = document.getElementById('act-pub')
+    const draftBtn = document.getElementById('act-draft')
+    const draftHint = document.getElementById('draft-hint')
+    pubBtn.addEventListener('click', () => {
+      pubBtn.dataset.active = 'true'
+      draftBtn.dataset.active = 'false'
+      draftHint.textContent = '直接执行预检、内容注入并按选定可见范围提交发布'
+    })
+    draftBtn.addEventListener('click', () => {
+      pubBtn.dataset.active = 'false'
+      draftBtn.dataset.active = 'true'
+      draftHint.textContent = '仅保存至目标平台创作者草稿箱（6 平台支持，绝不点击发布按钮）'
+    })
+    const modal = document.getElementById('clear-modal')
+    const openModal = () => { modal.dataset.open = 'true' }
+    const closeModal = () => { modal.dataset.open = 'false' }
+    document.getElementById('open-clear-modal').addEventListener('click', openModal)
+    document.getElementById('inline-open-clear').addEventListener('click', openModal)
+    document.getElementById('close-clear-modal').addEventListener('click', closeModal)
+    document.getElementById('cancel-clear-modal').addEventListener('click', closeModal)
+    document.getElementById('confirm-clear-modal').addEventListener('click', closeModal)
+    document.getElementById('stop-demo-btn').addEventListener('click', (e) => {
+      e.currentTarget.textContent = '已取消'
+      e.currentTarget.disabled = true
+    })
+  </script>
+</body>
+</html>

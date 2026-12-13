@@ -285,6 +285,28 @@ export async function fillEditableField(cdp, selectors, text) {
   return true
 }
 
+export const PUBLISH_BUTTON_EXCLUDE_SOURCE = '^(?:发布|立即发布|确认发布|发表|立即投稿|发布笔记|发送|發佈|post|publish|share|submit|post now|continue to post)$'
+
+/**
+ * Search across frames for an explicit creator-studio draft button, strictly
+ * excluding any publish/post/submit button labels (Fail-Closed).
+ */
+export async function findPlatformDraftButton(cdp, {
+  selectors = ['button', '[role="button"]', 'a', 'div'],
+  patternSource = '^(?:存草稿|保存草稿|暂存离开|save draft|save as draft)$',
+  patternFlags = 'i',
+  excludeSource = PUBLISH_BUTTON_EXCLUDE_SOURCE,
+  requireEnabled = true,
+} = {}) {
+  return findVisibleElementInFrames(cdp, {
+    selectors,
+    patternSource,
+    patternFlags,
+    excludeSource,
+    requireEnabled,
+  })
+}
+
 /**
  * Shared clean-room lifecycle builder for all 10 creator platform adapters.
  */
@@ -294,10 +316,12 @@ export function createPlatformPublishAdapter({
   studioUrl,
   urlHint = '',
   supportedModes = ['video', 'image'],
+  supportsPlatformDraft = false,
   legacyInjectHook = null,
   legacySubmitHook = null,
   injectCdp,
   submitCdp,
+  saveDraftCdp = null,
 }) {
   return {
     platform,
@@ -307,6 +331,7 @@ export function createPlatformPublishAdapter({
     capabilities: Object.freeze({
       automationTier: 'cdp_isolated_world',
       supportedModes,
+      supportsPlatformDraft: Boolean(supportsPlatformDraft && typeof saveDraftCdp === 'function'),
     }),
 
     async inspectSession({ driver, account, profile, record } = {}) {
@@ -340,7 +365,7 @@ export function createPlatformPublishAdapter({
       return { ok: true, status: 'preflight', studioUrl, snapshot }
     },
 
-    async injectDraft({ driver, account, profile, record, task, cdpSession } = {}) {
+    async injectDraft({ driver, account, profile, record, task, cdpSession, signal, uploadTimeoutMs, onProgress } = {}) {
       const profileId = profile?.id || account?.profileId
       const background = record?.headless !== false
       if (!cdpSession && typeof driver?.openUrl === 'function') {
@@ -429,7 +454,7 @@ export function createPlatformPublishAdapter({
             message: cdpChallenge.message,
           }
         }
-        const out = await injectCdp({ cdp, driver, account, profile, record, task })
+        const out = await injectCdp({ cdp, driver, account, profile, record, task, signal, uploadTimeoutMs, onProgress })
         if (out?.status === 'needs_human_auth' || out?.status === 'failed') {
           await captureDebugShot(driver, cdp, profileId, `${platform}-inject-${out.status}`)
           return {
@@ -464,7 +489,7 @@ export function createPlatformPublishAdapter({
       }
     },
 
-    async submitDraft({ driver, account, profile, record, task, cdpSession } = {}) {
+    async submitDraft({ driver, account, profile, record, task, cdpSession, signal, uploadTimeoutMs, onProgress } = {}) {
       const profileId = profile?.id || account?.profileId
       const background = record?.headless !== false
       let snapshotBefore = null
@@ -592,7 +617,7 @@ export function createPlatformPublishAdapter({
 
       const tracker = { clickDispatched: false }
       try {
-        const res = await submitCdp({ cdp, driver, account, profile, record, task, tracker })
+        const res = await submitCdp({ cdp, driver, account, profile, record, task, tracker, signal, uploadTimeoutMs, onProgress })
         if (tracker.clickDispatched && res?.status !== 'published') {
           await captureDebugShot(driver, cdp, profileId, `${platform}-submit-uncertain`)
           return {
@@ -626,6 +651,110 @@ export function createPlatformPublishAdapter({
           ok: false,
           status: 'failed',
           reasonCode: 'submit-failed',
+          studioUrl,
+          ambiguousAfterSubmit: false,
+          message: errText,
+        }
+      } finally {
+        if (ownsCdp) {
+          await cdp.dispose().catch(() => {})
+        }
+      }
+    },
+
+    async savePlatformDraft({ driver, account, profile, record, task, cdpSession, signal, uploadTimeoutMs, onProgress } = {}) {
+      if (!supportsPlatformDraft || typeof saveDraftCdp !== 'function') {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'platform_draft_unsupported',
+          studioUrl,
+          ambiguousAfterSubmit: false,
+          message: `${displayName} does not support saving directly to creator platform drafts.`,
+        }
+      }
+
+      const profileId = profile?.id || account?.profileId
+      const background = record?.headless !== false
+      let snapshotBefore = null
+      try {
+        snapshotBefore = typeof driver?.readPage === 'function'
+          ? await driver.readPage({ profileId, url: studioUrl })
+          : null
+      } catch (err) {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'read-page-failed',
+          studioUrl,
+          ambiguousAfterSubmit: false,
+          message: err instanceof Error ? err.message : String(err),
+        }
+      }
+      const challengeBefore = detectHumanAuthChallenge(snapshotBefore || {})
+      if (challengeBefore.detected) {
+        return {
+          ok: false,
+          status: 'needs_human_auth',
+          reasonCode: 'needs_human_auth',
+          studioUrl,
+          ambiguousAfterSubmit: false,
+          message: challengeBefore.message,
+        }
+      }
+
+      const ownsCdp = cdpSession === undefined && typeof driver?.openCdpPage === 'function'
+      const cdp = cdpSession || (ownsCdp
+        ? await driver.openCdpPage({ profileId, background, urlHint: urlHint || platform })
+        : null)
+
+      if (!cdp) {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'cdp_unavailable',
+          studioUrl,
+          ambiguousAfterSubmit: false,
+          message: `Saving to ${displayName} drafts requires an active isolated CDP session.`,
+        }
+      }
+
+      const tracker = { clickDispatched: false }
+      try {
+        const res = await saveDraftCdp({ cdp, driver, account, profile, record, task, tracker, signal, uploadTimeoutMs, onProgress })
+        if (tracker.clickDispatched && res?.status !== 'saved_to_platform_draft') {
+          await captureDebugShot(driver, cdp, profileId, `${platform}-draft-uncertain`)
+          return {
+            ok: false,
+            status: 'uncertain',
+            reasonCode: res?.reasonCode || 'draft_save_ambiguous',
+            studioUrl,
+            ambiguousAfterSubmit: true,
+            message: res?.message || `Save-draft click dispatched on ${displayName} without confirmation.`,
+          }
+        }
+        return {
+          studioUrl,
+          ambiguousAfterSubmit: false,
+          ...res,
+        }
+      } catch (err) {
+        await captureDebugShot(driver, cdp, profileId, `${platform}-draft-err`)
+        const errText = err instanceof Error ? err.message : String(err)
+        if (tracker.clickDispatched || (err && typeof err === 'object' && err.clickDispatched)) {
+          return {
+            ok: false,
+            status: 'uncertain',
+            reasonCode: 'draft_save_error',
+            studioUrl,
+            ambiguousAfterSubmit: true,
+            message: `Draft save became uncertain after click: ${errText}`,
+          }
+        }
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'draft-save-failed',
           studioUrl,
           ambiguousAfterSubmit: false,
           message: errText,

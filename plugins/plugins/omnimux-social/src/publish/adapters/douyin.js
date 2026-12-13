@@ -5,13 +5,15 @@ import {
   createPlatformPublishAdapter,
   dismissOptionalModals,
   fillEditableField,
-  findVisibleElementInFrames,
+  findPlatformDraftButton,
+  PUBLISH_BUTTON_EXCLUDE_SOURCE,
   readCdpPageSnapshot,
   sleep,
   uploadStagedCover,
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
+import { waitForUploadAndSubmitReady } from './upload-wait.js'
 
 const DOUYIN_VISIBILITY_RE = {
   public: /^(公开|所有人可见)/i,
@@ -50,6 +52,7 @@ export function createDouyinAdapter() {
     studioUrl: PLATFORM_STUDIO_URLS.douyin,
     urlHint: 'creator.douyin.com',
     supportedModes: ['video', 'image'],
+    supportsPlatformDraft: true,
 
     async injectCdp({ cdp, record }) {
       await dismissOptionalModals(cdp)
@@ -98,7 +101,7 @@ export function createDouyinAdapter() {
       return { message: 'Douyin creator form uploaded and configured cleanly.' }
     },
 
-    async submitCdp({ cdp, record, tracker }) {
+    async submitCdp({ cdp, record, tracker, signal, uploadTimeoutMs, onProgress }) {
       const visibility = record.visibility || 'public'
       if (visibility !== 'public') {
         const ok = await selectDouyinVisibility(cdp, visibility)
@@ -107,17 +110,23 @@ export function createDouyinAdapter() {
         }
       }
 
-      const btn = await waitUntil(
-        () => findVisibleElementInFrames(cdp, {
-          selectors: ['button', '[role="button"]'],
-          patternSource: '^(发布|立即发布)$',
-          requireEnabled: true,
-        }),
-        { timeoutMs: 30_000, intervalMs: 600 },
-      )
-      if (!btn) {
-        return { ok: false, status: 'failed', reasonCode: 'publish_button_unavailable', message: 'Douyin Publish button unavailable or still uploading.' }
+      const waitRes = await waitForUploadAndSubmitReady(cdp, {
+        selectors: ['button', '[role="button"]'],
+        patternSource: '^(发布|立即发布)$',
+        maxTotalMs: uploadTimeoutMs,
+        signal,
+        dismissOverlays: dismissOptionalModals,
+        onProgress,
+      })
+      if (!waitRes.ok) {
+        return {
+          ok: false,
+          status: waitRes.status || 'failed',
+          reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'publish_button_unavailable' : waitRes.reasonCode,
+          message: waitRes.message || 'Douyin Publish button unavailable or still uploading.',
+        }
       }
+      const btn = waitRes.button
       tracker.clickDispatched = true
       await cdp.clickPoint(btn.x, btn.y)
 
@@ -133,6 +142,49 @@ export function createDouyinAdapter() {
         return { ok: true, status: 'published', publishedUrl: confirmed.publishedUrl, message: 'Douyin work published and confirmed.' }
       }
       return { ok: false, status: 'uncertain', reasonCode: 'post_submit_ambiguous', message: 'Douyin publish click dispatched without manage-page confirmation.' }
+    },
+
+    async saveDraftCdp({ cdp, tracker, signal, uploadTimeoutMs, onProgress }) {
+      const waitRes = await waitForUploadAndSubmitReady(cdp, {
+        selectors: ['button', '[role="button"]', 'div', 'span'],
+        patternSource: '^(存草稿|保存草稿|暂存离开)$',
+        excludeSource: PUBLISH_BUTTON_EXCLUDE_SOURCE,
+        maxTotalMs: uploadTimeoutMs,
+        signal,
+        dismissOverlays: dismissOptionalModals,
+        onProgress,
+      })
+      if (!waitRes.ok) {
+        return {
+          ok: false,
+          status: waitRes.status || 'failed',
+          reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'draft_button_unavailable' : waitRes.reasonCode,
+          message: waitRes.message || 'Douyin Save draft button unavailable.',
+        }
+      }
+      const draftBtn = await findPlatformDraftButton(cdp, {
+        selectors: ['button', '[role="button"]', 'div', 'span'],
+        patternSource: '^(存草稿|保存草稿|暂存离开)$',
+      })
+      const targetBtn = draftBtn || waitRes.button
+      if (!targetBtn) {
+        return { ok: false, status: 'failed', reasonCode: 'draft_button_unavailable', message: 'Douyin Save draft button missing.' }
+      }
+      tracker.clickDispatched = true
+      await cdp.clickPoint(targetBtn.x, targetBtn.y)
+
+      const confirmed = await waitUntil(async () => {
+        const snap = await readCdpPageSnapshot(cdp)
+        if (String(snap.url || '').includes('/content/manage') || /(已存草稿|保存草稿成功|草稿箱)/.test(snap.text || '')) {
+          return { saved: true, publishedUrl: snap.url || PLATFORM_MANAGE_URLS.douyin }
+        }
+        return null
+      }, { timeoutMs: 25_000, intervalMs: 600 })
+
+      if (confirmed?.saved) {
+        return { ok: true, status: 'saved_to_platform_draft', publishedUrl: confirmed.publishedUrl, message: 'Saved to Douyin creator drafts.' }
+      }
+      return { ok: false, status: 'uncertain', reasonCode: 'draft_save_ambiguous', message: 'Douyin Save draft clicked without confirmation.' }
     },
   })
 }

@@ -577,6 +577,24 @@ export function createSocialDispatcher(deps) {
         const [enriched] = await enrichAccounts([updated])
         return { ok: true, account: enriched }
       }
+      case 'cancel_task': {
+        const record = await publishOrchestrator.cancelTask({
+          recordId: params.recordId,
+          taskId: params.taskId,
+          accountId: params.accountId,
+          caller,
+        })
+        return { ok: true, record }
+      }
+      case 'clear_stats': {
+        const stats = await publishOrchestrator.getClearStats()
+        return { ok: true, stats }
+      }
+      case 'clear_records': {
+        const guard = requireConfirm(params.confirm, 'publish_clear_records')
+        if (guard) return guard
+        return publishOrchestrator.clearRecords({ scope: params.scope })
+      }
       case 'delete': {
         const guard = requireConfirm(params.confirm, 'delete_account')
         if (guard) return guard
@@ -876,6 +894,7 @@ export function createSocialDispatcher(deps) {
           maxLiveProfiles: params.maxLiveProfiles,
           backgroundWindowStrategy: params.backgroundWindowStrategy,
           collectionTransportModes: params.collectionTransportModes,
+          publishUploadTimeoutSeconds: params.publishUploadTimeoutSeconds,
         })
         if (params.residentSessions === false) {
           await sessionPool?.releaseAll?.('resident-disabled')
@@ -1133,7 +1152,7 @@ export function createSocialDispatcher(deps) {
 
   async function listPublishRecords(query = {}) {
     if (!publishOrchestrator) {
-      return { ok: true, records: [], summary: { recordsTotal: 0, awaitingConfirm: 0, uncertain: 0, needsHumanAuth: 0, published: 0 } }
+      return { ok: true, records: [], summary: { recordsTotal: 0, awaitingConfirm: 0, uncertain: 0, needsHumanAuth: 0, published: 0, savedToPlatformDraft: 0 } }
     }
     const records = await publishOrchestrator.listRecords(query)
     return {
@@ -1262,6 +1281,24 @@ export function createSocialDispatcher(deps) {
           caller,
         })
         return { ok: true, record }
+      }
+      case 'cancel_task': {
+        const record = await publishOrchestrator.cancelTask({
+          recordId: params.recordId,
+          taskId: params.taskId,
+          accountId: params.accountId,
+          caller,
+        })
+        return { ok: true, record }
+      }
+      case 'clear_stats': {
+        const stats = await publishOrchestrator.getClearStats()
+        return { ok: true, stats }
+      }
+      case 'clear_records': {
+        const guard = requireConfirm(params.confirm, 'publish_clear_records')
+        if (guard) return guard
+        return publishOrchestrator.clearRecords({ scope: params.scope })
       }
       case 'delete': {
         const guard = requireConfirm(params.confirm, 'publish_delete')

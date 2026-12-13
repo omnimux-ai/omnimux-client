@@ -44,6 +44,32 @@ export function resolveAccountLoginStatus(loginState, t) {
   }
 }
 
+export function resolveAccountHealth(account, t) {
+  if (!account) return { disabled: false, tone: 'neutral', label: t('loginUnknown'), quickAction: null }
+  if (account.status === 'archived') {
+    return { disabled: true, tone: 'neutral', label: t('statusArchived'), quickAction: null }
+  }
+  if (account.status === 'paused') {
+    return { disabled: true, tone: 'neutral', label: t('statusPaused'), quickAction: 'resume' }
+  }
+  if (account.loginState === 'expired') {
+    return { disabled: false, tone: 'error', label: t('loginExpired'), quickAction: 'login' }
+  }
+  if (account.loginState === 'suspended') {
+    return { disabled: false, tone: 'error', label: t('loginSuspended'), quickAction: 'login' }
+  }
+  if (account.loginState === 'needs_login') {
+    return {
+      disabled: false,
+      tone: 'warn',
+      label: t('loginNeedsLogin'),
+      quickAction: 'login',
+    }
+  }
+  const base = resolveAccountLoginStatus(account.loginState, t)
+  return { ...base, disabled: false, quickAction: null }
+}
+
 function UserSilhouetteGlyph() {
   return (
     <svg
@@ -125,26 +151,30 @@ export function PublishAccountAvatar({ account, label }) {
  * Streamlined selectable account grid for the publish composer:
  * checkbox, avatar + platform badge, display name, and login status.
  */
-export function PublishAccountPicker({ accounts = [], selectedAccountIds = [], onToggleAccount, t }) {
+export function PublishAccountPicker({ accounts = [], selectedAccountIds = [], onToggleAccount, onQuickAction, t }) {
   return (
     <div className="omnimux-social-pub-account-grid">
       {accounts.map((acc) => {
         const checked = selectedAccountIds.includes(acc.id)
         const displayLabel = resolveAccountDisplayName(acc, t)
-        const statusMeta = resolveAccountLoginStatus(acc.loginState, t)
+        const statusMeta = resolveAccountHealth(acc, t)
         return (
           <label
             key={acc.id}
             className="omnimux-social-account-check"
             data-selected={checked ? 'true' : 'false'}
+            data-disabled={statusMeta.disabled ? 'true' : undefined}
             data-account-id={acc.id}
           >
             <input
               type="checkbox"
               className="omnimux-social-account-input"
               checked={checked}
+              disabled={statusMeta.disabled}
               aria-label={displayLabel}
-              onChange={() => onToggleAccount?.(acc.id)}
+              onChange={() => {
+                if (!statusMeta.disabled) onToggleAccount?.(acc.id)
+              }}
             />
             <span className="omnimux-social-account-check-box" aria-hidden="true">
               {checked ? <IconCheckOutline16 size={11} /> : null}
@@ -162,6 +192,20 @@ export function PublishAccountPicker({ accounts = [], selectedAccountIds = [], o
                 <span>{statusMeta.label}</span>
               </span>
             </span>
+            {statusMeta.quickAction && typeof onQuickAction === 'function' && (
+              <button
+                type="button"
+                className="omnimux-social-account-quick-btn"
+                data-account-quick-action={statusMeta.quickAction}
+                onClick={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  onQuickAction(acc, statusMeta.quickAction)
+                }}
+              >
+                {t(statusMeta.quickAction === 'resume' ? 'pubAccountActionResume' : 'pubAccountActionLogin')}
+              </button>
+            )}
           </label>
         )
       })}

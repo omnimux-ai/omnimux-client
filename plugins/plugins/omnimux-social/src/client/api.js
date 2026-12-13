@@ -123,8 +123,11 @@ export const api = {
   injectPublish: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/inject`, { method: 'POST', body }),
   confirmPublish: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/confirm`, { method: 'POST', body }),
   publishRecordNow: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/publish-now`, { method: 'POST', body }),
+  cancelPublishTask: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/cancel`, { method: 'POST', body }),
   retryPublishTask: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/retry`, { method: 'POST', body }),
   resolveUncertainPublish: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/resolve-uncertain`, { method: 'POST', body }),
+  getPublishClearStats: () => request('/publish/records/clear-stats'),
+  clearPublishRecords: (body = {}) => request('/publish/records/clear', { method: 'POST', body }),
   deletePublishRecord: (id, confirm = true) => request(`/publish/records/${encodeURIComponent(id)}`, { method: 'DELETE', body: { confirm } }),
 
   getRiskOverview: () => request('/risk/overview'),

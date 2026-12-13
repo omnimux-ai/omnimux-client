@@ -487,6 +487,14 @@ export function createHttpHandler(dispatcher, logger) {
           await dispatcher.managePublish({ ...body, async: body.async !== false, action: 'publish_now' }, { caller: 'ui' }),
         )
       }
+      if (method === 'GET' && pathname === '/publish/records/clear-stats') {
+        return { status: 200, body: await dispatcher.managePublish({ action: 'clear_stats' }, { caller: 'ui' }) }
+      }
+      if (method === 'POST' && pathname === '/publish/records/clear') {
+        return withConfirmStatus(
+          await dispatcher.managePublish({ ...body, action: 'clear_records' }, { caller: 'ui' }),
+        )
+      }
       const pubGetMatch = /^\/publish\/records\/([^/]+)$/.exec(pathname)
       if (pubGetMatch) {
         const recordId = decodeURIComponent(pubGetMatch[1])
@@ -502,7 +510,7 @@ export function createHttpHandler(dispatcher, logger) {
           )
         }
       }
-      const pubActionMatch = /^\/publish\/records\/([^/]+)\/(preflight|inject|confirm|publish-now|retry|resolve-uncertain)$/.exec(pathname)
+      const pubActionMatch = /^\/publish\/records\/([^/]+)\/(preflight|inject|confirm|publish-now|retry|cancel|resolve-uncertain)$/.exec(pathname)
       if (method === 'POST' && pubActionMatch) {
         const recordId = decodeURIComponent(pubActionMatch[1])
         const op = pubActionMatch[2]
@@ -512,6 +520,7 @@ export function createHttpHandler(dispatcher, logger) {
           confirm: 'confirm_publish',
           'publish-now': 'publish_now',
           retry: 'retry_task',
+          cancel: 'cancel_task',
           'resolve-uncertain': 'resolve_uncertain',
         }
         const asyncDefault = op === 'confirm' || op === 'publish-now' ? { async: body.async !== false } : {}

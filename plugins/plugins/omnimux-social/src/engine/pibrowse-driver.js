@@ -747,6 +747,7 @@ export function createPiBrowseDriver(deps) {
       maxLiveProfiles,
       backgroundWindowStrategy,
       collectionTransportModes,
+      publishUploadTimeoutSeconds,
     } = {}) {
       const patch = {}
       if (agentPath !== undefined) {
@@ -789,6 +790,13 @@ export function createPiBrowseDriver(deps) {
       }
       if (collectionTransportModes !== undefined && collectionTransportModes && typeof collectionTransportModes === 'object') {
         patch.collectionTransportModes = collectionTransportModes
+      }
+      if (publishUploadTimeoutSeconds !== undefined) {
+        const parsedTimeout = Number(publishUploadTimeoutSeconds)
+        if (!Number.isFinite(parsedTimeout)) {
+          throw new SocialError('invalid-input', 'publishUploadTimeoutSeconds must be a finite number (120..1800)')
+        }
+        patch.publishUploadTimeoutSeconds = Math.max(120, Math.min(1800, Math.round(parsedTimeout)))
       }
       const next = await configStore.update(patch)
       if (

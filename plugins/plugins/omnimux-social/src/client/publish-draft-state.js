@@ -26,6 +26,7 @@ export function createEmptyBatchDraft(defaultPlatform = 'tiktok') {
   const cap = getPlatformPublishCapability(defaultPlatform)
   return {
     mode: cap.defaultMode,
+    publishAction: 'publish',
     title: '',
     caption: '',
     tags: [],
@@ -56,6 +57,9 @@ export function resolveAccountEffectiveDraft(account, batchDraft, accountOverrid
     : null
   return {
     mode: ov?.mode !== undefined ? ov.mode : base.mode,
+    publishAction: ov?.publishAction !== undefined
+      ? (ov.publishAction === 'platform_draft' ? 'platform_draft' : 'publish')
+      : (base.publishAction === 'platform_draft' ? 'platform_draft' : 'publish'),
     title: ov?.title !== undefined ? ov.title : (base.title || ''),
     caption: ov?.caption !== undefined ? ov.caption : (base.caption || ''),
     tags: Array.isArray(ov?.tags) ? ov.tags : (Array.isArray(base.tags) ? base.tags : []),
@@ -133,6 +137,7 @@ export function resolveBatchCapabilities(selectedAccounts = [], batchMode = 'vid
       strictestTitleMax: cap.titleMax,
       strictestTitlePlatform: cap.titleMax ? 'tiktok' : null,
       incompatibleModeAccounts: [],
+      anySupportsPlatformDraft: Boolean(cap.supportsPlatformDraft),
     }
   }
 
@@ -142,8 +147,10 @@ export function resolveBatchCapabilities(selectedAccounts = [], batchMode = 'vid
   let strictestTitlePlatform = null
   const incompatibleModeAccounts = []
 
+  let anySupportsPlatformDraft = false
   for (const acc of selectedAccounts) {
     const base = getPlatformPublishCapability(acc.platform)
+    if (base.supportsPlatformDraft) anySupportsPlatformDraft = true
     for (const m of base.modes) modeSet.add(m)
 
     const overrideMode = acc?.id && accountOverrides ? accountOverrides[acc.id]?.mode : undefined
@@ -172,6 +179,7 @@ export function resolveBatchCapabilities(selectedAccounts = [], batchMode = 'vid
     strictestTitleMax,
     strictestTitlePlatform,
     incompatibleModeAccounts,
+    anySupportsPlatformDraft,
   }
 }
 
@@ -270,6 +278,7 @@ function serializeMediaSignature(items = []) {
 function serializeDraftSnapshot({ batchDraft, accountOverrides, selectedAccountIds }) {
   return JSON.stringify({
     mode: batchDraft?.mode || 'video',
+    publishAction: batchDraft?.publishAction === 'platform_draft' ? 'platform_draft' : 'publish',
     title: String(batchDraft?.title || ''),
     caption: String(batchDraft?.caption || ''),
     tags: Array.isArray(batchDraft?.tags) ? batchDraft.tags : [],
@@ -329,6 +338,25 @@ export function resolveUnsupportedCoverPlatforms(selectedAccounts = [], activeAc
 }
 
 /**
+ * Returns deduplicated platform IDs among active target account(s) that do not support saving to platform drafts.
+ */
+export function resolveUnsupportedDraftPlatforms(selectedAccounts = [], activeAccount = null, publishAction = 'publish', effectiveMode = 'video') {
+  if (publishAction !== 'platform_draft') return []
+  const targets = activeAccount ? [activeAccount] : (Array.isArray(selectedAccounts) ? selectedAccounts : [])
+  const out = []
+  const seen = new Set()
+  for (const acc of targets) {
+    const cap = getPlatformPublishCapability(acc?.platform)
+    const draftUnsupported = cap.supportsPlatformDraft !== true || (cap.id === 'bilibili' && effectiveMode !== 'video')
+    if (draftUnsupported && !seen.has(cap.id)) {
+      seen.add(cap.id)
+      out.push(cap.id)
+    }
+  }
+  return out
+}
+
+/**
  * Groups selected accounts into API submission payloads keyed by (platform, resolved payload signature)
  * so same-platform shared accounts batch cleanly while cross-platform or customized accounts submit separately.
  */
@@ -337,9 +365,17 @@ export function buildSubmissionGroups(selectedAccounts = [], batchDraft, account
   for (const acc of selectedAccounts) {
     if (!acc?.id) continue
     const platform = normalizePlatformId(acc.platform || '') || 'tiktok'
+    const cap = getPlatformPublishCapability(platform)
     const effective = resolveAccountEffectiveDraft(acc, batchDraft, accountOverrides)
     const validation = validateAccountDraft(acc, effective)
     const isVideoMode = validation.effectiveMode === 'video'
+    const effectivePublishAction = (
+      effective.publishAction === 'platform_draft' &&
+      cap.supportsPlatformDraft === true &&
+      !(platform === 'bilibili' && !isVideoMode)
+    )
+      ? 'platform_draft'
+      : 'publish'
     const effectiveCoverMode = isVideoMode && effective.coverMode === 'custom' ? 'custom' : 'default'
     const effectiveCover = !isVideoMode
       ? null
@@ -347,6 +383,7 @@ export function buildSubmissionGroups(selectedAccounts = [], batchDraft, account
     const payload = {
       platform,
       mode: validation.effectiveMode,
+      publishAction: effectivePublishAction,
       title: String(effective.title || '').trim(),
       caption: String(effective.caption || '').trim(),
       tags: (effective.tags || []).map((tag) => String(tag).trim()).filter(Boolean),

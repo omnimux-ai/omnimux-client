@@ -7,7 +7,7 @@ import { createDirectTransportRegistry } from './analytics/direct-http.js'
 import { createAnalyticsService } from './analytics/service.js'
 import { createAnalyticsStore } from './analytics/store.js'
 import { createTargetDataCollector } from './analytics/target-collector.js'
-import { PLUGIN_ID, PUBLISH_VISIBILITIES, SOCIAL_TOOL_NAMES, SUPPORTED_PLATFORMS } from './constants.js'
+import { PLUGIN_ID, PUBLISH_ACTIONS, PUBLISH_VISIBILITIES, SOCIAL_TOOL_NAMES, SUPPORTED_PLATFORMS } from './constants.js'
 import { createSocialDispatcher } from './dispatcher.js'
 import { createConfigStore } from './engine/config-store.js'
 import { createInstaller } from './engine/installer.js'
@@ -184,10 +184,19 @@ export function apply(ctx, config = {}) {
     mediaStore,
     recordsStore: publishRecordsStore,
     riskController,
+    sessionPool,
+    configStore,
     getAssetLibraryService: () => ctx.get?.('assetLibrary') ?? null,
     onPublishedAccount: ({ accountId }) => analyticsService.schedulePostPublishRefresh({ accountId }),
     logger: ctx.logger,
   })
+  Promise.resolve()
+    .then(() => publishOrchestrator.reconcileOrphanedTasks())
+    .catch((err) => {
+      ctx.logger?.warn?.('omnimux-social: reconcileOrphanedTasks startup warning', {
+        error: redactLogLine(err instanceof Error ? err.message : String(err)),
+      })
+    })
   const dispatcher = createSocialDispatcher({
     driver,
     accountsStore,
@@ -580,12 +589,12 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_publish_manage',
-    description: 'Create social publish drafts across 10 platforms, stage media by SHA-256, run 4-stage or one-shot background CDP publish_now (confirm: true), retry eligible failures (never uncertain), or resolve uncertain records manually.',
+    description: 'Create social publish drafts across 10 platforms (direct publish or 6-platform creator draft box), stage media by SHA-256, run 4-stage or one-shot background CDP publish_now (confirm: true), cancel queued/running tasks, inspect/clear completed or failed history, retry eligible failures (never uncertain), or resolve uncertain records manually.',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
-        enum: ['list', 'get', 'stage_media', 'create_draft', 'preflight', 'inject', 'confirm_publish', 'publish_now', 'retry_task', 'resolve_uncertain', 'delete'],
+        enum: ['list', 'get', 'stage_media', 'create_draft', 'preflight', 'inject', 'confirm_publish', 'publish_now', 'cancel_task', 'retry_task', 'resolve_uncertain', 'clear_stats', 'clear_records', 'delete'],
         description: 'Publish orchestrator action',
       },
       recordId: { type: 'string', description: 'Publish record ID' },
@@ -596,6 +605,8 @@ export function apply(ctx, config = {}) {
       caption: { type: 'string', description: 'Post caption or description' },
       tags: { type: 'array', items: { type: 'string' }, description: 'Optional hashtag strings' },
       mode: { type: 'string', enum: ['video', 'image', 'text'], description: 'Content mode' },
+      publishAction: { type: 'string', enum: [...PUBLISH_ACTIONS], description: 'Target delivery mode: publish directly or save to creator platform drafts (douyin, xhs, tiktok, wechat-channels, bilibili, kuaishou)' },
+      scope: { type: 'string', enum: ['finished', 'failed', 'all_removable'], description: 'Scoped cleanup target for clear_records (active and uncertain records are preserved)' },
       visibility: { type: 'string', enum: [...PUBLISH_VISIBILITIES], description: 'Target post visibility (public, friends, private, unlisted)' },
       headless: { type: 'boolean', description: 'Launch isolated browser in silent background focus-emulated mode (default true)' },
       autoClose: { type: 'boolean', description: 'Gracefully stop isolated browser after submission settles (default true)' },
@@ -613,7 +624,7 @@ export function apply(ctx, config = {}) {
       coverPath: { type: 'string', description: 'Local image file path to stage as video cover during create_draft or publish_now' },
       resolution: { type: 'string', enum: ['confirmed_published', 'confirmed_not_published'], description: 'Human verification outcome for resolve_uncertain' },
       reason: { type: 'string', description: 'Verification note when resolving uncertain tasks' },
-      confirm: { type: 'boolean', description: 'Required true for confirm_publish, publish_now, resolve_uncertain, and delete' },
+      confirm: { type: 'boolean', description: 'Required true for confirm_publish, publish_now, resolve_uncertain, clear_records, and delete' },
     }),
     output: jsonOut,
     execute: (args) => safeTool((a) => dispatcher.managePublish(a, { caller: 'agent' }), args),
