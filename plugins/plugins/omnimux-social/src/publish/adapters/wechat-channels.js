@@ -6,6 +6,7 @@ import {
   fillEditableField,
   findVisibleElementInFrames,
   readCdpPageSnapshot,
+  uploadStagedCover,
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
@@ -49,6 +50,12 @@ export function createWechatChannelsAdapter() {
       const text = buildPublishText(record)
       if (text) {
         await fillEditableField(cdp, ['.input-editor', '[contenteditable="true"]'], text)
+      }
+
+      if (record.mode === 'video' && record.coverMode === 'custom' && record.cover?.objectPath) {
+        await uploadStagedCover(cdp, record.cover, {
+          triggerPattern: '^(更换封面|设置封面|上传封面)$',
+        })
       }
       return { message: 'WeChat Channels media and caption staged inside isolated studio tab.' }
     },

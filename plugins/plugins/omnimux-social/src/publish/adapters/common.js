@@ -208,6 +208,71 @@ export async function uploadStagedMedia(cdp, media = [], { timeoutMs = 20_000 } 
 }
 
 /**
+ * Only attach a cover image to a dedicated image-accepting file input so a video/mixed uploader is never overwritten.
+ */
+export function isDedicatedImageFileInput(inputNode) {
+  if (!inputNode?.nodeId) return false
+  const accept = String(inputNode.accept || '').toLowerCase()
+  if (!accept) return false
+  const hasImage = /\bimage\/|png|jpe?g|webp/i.test(accept)
+  const hasVideo = /\bvideo\/|mp4|mov|webm|m4v/i.test(accept)
+  return hasImage && !hasVideo
+}
+
+/**
+ * Best-effort safe cover image upload for video-cover-capable creator studios.
+ * Never overwrites a video/mixed file input and never fails the parent draft injection when studio DOM differs.
+ */
+export async function uploadStagedCover(cdp, cover, {
+  triggerSelectors = ['button', '[role="button"]', 'div', 'span'],
+  triggerPattern = '',
+  confirmSelectors = ['[role="dialog"] button', 'button', '[role="button"]'],
+  confirmPattern = '^(完成|确定|保存|done|save)$',
+  timeoutMs = 8_000,
+} = {}) {
+  if (!cover?.objectPath) return { uploaded: false, skipped: true }
+
+  const probeDedicatedImageInput = async () => {
+    const strictHit = await cdp.findFileInput({ preferImageOnly: true }).catch(() => null)
+    if (strictHit && isDedicatedImageFileInput(strictHit)) return strictHit
+    const candidate = await cdp.findFileInput({ preferImage: true }).catch(() => null)
+    return isDedicatedImageFileInput(candidate) ? candidate : null
+  }
+
+  let inputNode = await waitUntil(probeDedicatedImageInput, {
+    timeoutMs: triggerPattern ? 1_200 : timeoutMs,
+    intervalMs: 300,
+  })
+
+  if (!inputNode && triggerPattern) {
+    const clicked = await clickMatchingElement(cdp, {
+      selectors: triggerSelectors,
+      patternSource: triggerPattern,
+      requireEnabled: true,
+    }).catch(() => null)
+    if (clicked) {
+      await sleep(350)
+      inputNode = await waitUntil(probeDedicatedImageInput, { timeoutMs, intervalMs: 400 })
+    }
+  }
+
+  if (!isDedicatedImageFileInput(inputNode)) {
+    return { uploaded: false, skipped: true, reason: 'image_cover_input_not_found' }
+  }
+
+  await cdp.setFileInputFiles(inputNode.nodeId, [cover.objectPath])
+  if (confirmPattern) {
+    await sleep(500)
+    await clickMatchingElement(cdp, {
+      selectors: confirmSelectors,
+      patternSource: confirmPattern,
+      requireEnabled: true,
+    }).catch(() => null)
+  }
+  return { uploaded: true, nodeId: inputNode.nodeId }
+}
+
+/**
  * Locate first visible editable field across frames and clear+insert text reliably via CDP Input APIs.
  */
 export async function fillEditableField(cdp, selectors, text) {
@@ -303,6 +368,8 @@ export function createPlatformPublishAdapter({
           caption: record.caption,
           tags: record.tags,
           media: record.media,
+          cover: record.cover || null,
+          coverMode: record.coverMode || 'default',
           visibility: record.visibility,
         })
         if (res?.needsHumanAuth) {

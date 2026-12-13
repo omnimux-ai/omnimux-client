@@ -8,6 +8,7 @@ import {
   findVisibleElementInFrames,
   readCdpPageSnapshot,
   sleep,
+  uploadStagedCover,
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
@@ -78,6 +79,12 @@ export function createXhsAdapter() {
       const text = buildPublishText(record)
       if (text) {
         await fillEditableField(cdp, ['#post-textarea', '.ql-editor', '[contenteditable="true"]'], text)
+      }
+
+      if (record.mode === 'video' && record.coverMode === 'custom' && record.cover?.objectPath) {
+        await uploadStagedCover(cdp, record.cover, {
+          triggerPattern: '^(设置封面|选择封面|修改封面|上传封面)$',
+        })
       }
 
       const visibility = record.visibility || 'public'

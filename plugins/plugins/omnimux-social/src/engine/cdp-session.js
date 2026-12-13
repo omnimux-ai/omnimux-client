@@ -373,10 +373,13 @@ export async function createCdpPageSession({
     return results
   }
 
-  async function findFileInput({ preferVideo = false, preferImage = false } = {}) {
+  async function findFileInput({ preferVideo = false, preferImage = false, preferImageOnly = false } = {}) {
     const doc = await client.call('DOM.getDocument', { depth: -1, pierce: true }, sessionId)
     const inputs = findFileInputsInDomTree(doc?.root, [])
     if (inputs.length === 0) return null
+    if (preferImageOnly) {
+      return inputs.find((i) => /\bimage\/|png|jpe?g|webp/i.test(i.accept) && !/\bvideo\/|mp4|mov|webm|m4v/i.test(i.accept)) || null
+    }
     if (preferVideo) {
       const hit = inputs.find((i) => /video|mp4|mov/i.test(i.accept))
       if (hit) return hit

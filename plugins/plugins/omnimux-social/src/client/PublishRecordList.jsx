@@ -119,20 +119,42 @@ function TextFallbackGlyph() {
 export function PublishWorkThumb({ record, t }) {
   const media = Array.isArray(record?.media) ? record.media : []
   const firstMedia = media[0] || null
+  const cover = record?.cover && typeof record.cover === 'object' ? record.cover : null
+  const coverSrc = cover
+    ? (cover.previewUrl || (cover.sha256 ? api.publishMediaUrl(cover.sha256) : ''))
+    : ''
   const mediaSrc = firstMedia
     ? (firstMedia.previewUrl || (firstMedia.sha256 ? api.publishMediaUrl(firstMedia.sha256) : ''))
     : ''
   const [mediaError, setMediaError] = useState(false)
+  const [coverError, setCoverError] = useState(false)
 
   useEffect(() => {
     setMediaError(false)
   }, [firstMedia?.sha256, firstMedia?.previewUrl])
 
+  useEffect(() => {
+    setCoverError(false)
+  }, [cover?.sha256, cover?.previewUrl])
+
   const effectiveKind = firstMedia?.kind || record?.mode || 'text'
 
   return (
     <div className="omnimux-social-pub-thumb">
-      {firstMedia?.kind === 'video' && mediaSrc && !mediaError ? (
+      {effectiveKind === 'video' && coverSrc && !coverError ? (
+        <>
+          <img
+            className="omnimux-social-pub-thumb-media"
+            src={coverSrc}
+            alt={cover?.fileName || record?.title || t('pubModeVideo')}
+            loading="lazy"
+            onError={() => setCoverError(true)}
+          />
+          <span className="omnimux-social-pub-thumb-badge" aria-hidden="true">
+            <PlayThumbGlyph />
+          </span>
+        </>
+      ) : firstMedia?.kind === 'video' && mediaSrc && !mediaError ? (
         <>
           <video
             className="omnimux-social-pub-thumb-media"
@@ -779,6 +801,27 @@ export function PublishRecordDrawer({
               </div>
             )}
           </div>
+
+          {record.cover && typeof record.cover === 'object' && (
+            <div className="omnimux-social-drawer-section">
+              <h3 className="omnimux-social-section-title">{t('pubDetailCoverTitle')}</h3>
+              <div className="omnimux-social-pub-drawer-media">
+                <div className="omnimux-social-pub-drawer-media-item">
+                  <img
+                    src={record.cover.previewUrl || (record.cover.sha256 ? api.publishMediaUrl(record.cover.sha256) : '')}
+                    alt={record.cover.fileName || t('pubFieldCover')}
+                    className="omnimux-social-preview-img"
+                  />
+                  <div className="omnimux-social-row">
+                    <span className="omnimux-social-subline">{record.cover.fileName || record.cover.sha256?.slice(0, 12)}</span>
+                    {record.cover.bytes > 0 && (
+                      <span className="omnimux-social-muted-tag">{formatFileSize(record.cover.bytes)}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {media.length > 0 && (
             <div className="omnimux-social-drawer-section">
