@@ -171,6 +171,7 @@ function fixture() {
           start: 0,
           inserted: [message],
         })
+        if (state.afterPrompt) await state.afterPrompt(input)
         if (state.promptFailure) throw new Error('Native response lost after enqueue')
         return { accepted: true }
       },
@@ -207,9 +208,9 @@ function persistedTask(state, botId, taskId) {
   return Object.values(state.bots).find(bot => bot.id === botId)?.tasks.find(task => task.id === taskId)
 }
 
-async function makeRuntime(t, model = fixture()) {
+async function makeRuntime(t, model = fixture(), options) {
   t.after(() => rmSync(model.state.dshHome, { recursive: true, force: true }))
-  const runtime = await createBotRuntime(model.ctx)
+  const runtime = await createBotRuntime(model.ctx, options)
   t.after(() => runtime.close())
   return { ...model, runtime }
 }
@@ -943,6 +944,249 @@ test('native queue and steer refuse input during close and on cold historical se
   await makeRuntime(t, model)
   await assert.rejects(prompt(task.sessionId, 'native-cold-history'), { code: 'stale' })
   assert.deepEqual(splices(task.sessionId).map(event => event.data.inserted[0].source.rpcId), ['native-before-close'])
+})
+
+const EXPLICIT_SEND_TIMEOUT_MS = 85
+
+async function withSendTestDeadline(promise) {
+  let timeout
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Explicit send or independent Bot write remained blocked on native I/O')), 1800)
+      }),
+    ])
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+function sendOperation(saved, requestId, panel = false) {
+  const key = panel ? hash(JSON.stringify(['sendTask', undefined, requestId])) : hash(requestId)
+  return Object.entries(saved.operations).find(([id]) => id === key)?.[1]
+}
+
+async function checkHeldWriter(t, mode) {
+  const model = fixture()
+  const options = { deliveryTimeoutMs: EXPLICIT_SEND_TIMEOUT_MS }
+  const { state, runtime, append } = await makeRuntime(t, model, options)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const sessionId = mode === 'foreground' ? bot.sessionId : task.sessionId
+  const agent = state.controllers.get(sessionId)
+  const requestId = 'held-writer'
+  const body = mode === 'panel' ? { requestId, text: 'Check the result.' } : {
+    ...message(task, requestId),
+    ...(mode === 'foreground' ? { expectedSessionId: sessionId, logicalAddress: 'foreground:' + bot.botId } : {}),
+  }
+  const send = (target, requestSignal) => target.handleHttpRequest({
+    method: 'POST', subpath: mode === 'panel' ? 'tasks/' + task.taskId + '/send' : 'actions',
+    body, signal: requestSignal,
+  })
+  let steers = 0
+  if (mode === 'panel') {
+    agent.steer = msg => {
+      steers++
+      append(agent.session, 'agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [msg] })
+    }
+  }
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const drained = Promise.withResolvers()
+  state.beforeFlush = async session => {
+    if (session !== agent.session) return
+    entered.resolve()
+    await release.promise
+    drained.resolve()
+  }
+  const client = new AbortController()
+  const sending = send(runtime, client.signal).then(result => ({ result }), error => ({ error }))
+  let independent, repeated
+  try {
+    await withSendTestDeadline(entered.promise)
+    client.abort()
+    independent = runtime.run({ ...newBot, requestId: 'independent-write', name: 'Independent' })
+    repeated = send(runtime).then(result => ({ result }), error => ({ error }))
+    assert.equal((await withSendTestDeadline(sending)).error?.code, 'unknown-delivery')
+    assert.ok((await withSendTestDeadline(independent)).botId)
+    assert.equal((await withSendTestDeadline(repeated)).error?.code, 'unknown-delivery')
+    assert.equal(sendOperation(state.saved, requestId, mode === 'panel').stage, 'dispatching')
+    assert.equal(state.leases, 0)
+    assert.equal(state.persisted.get(sessionId).events.filter(event => event.type === 'agent/inbox/spliced').length, 0)
+    assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length + steers, 1)
+  } finally {
+    release.resolve()
+    await Promise.allSettled([sending, independent, repeated])
+    state.beforeFlush = undefined
+  }
+  await drained.promise
+  await new Promise(setImmediate)
+  assert.equal(state.persisted.get(sessionId).events.filter(event => event.type === 'agent/inbox/spliced').length, 1)
+  assert.equal(sendOperation(state.saved, requestId, mode === 'panel').stage, 'dispatching', 'a late flush cannot complete the timed-out request')
+  const next = mode === 'foreground' ? undefined : await runtime.run(taskAction('nextPart', task))
+  await runtime.close()
+  model.evict()
+  const { runtime: restarted } = await makeRuntime(t, model, options)
+  const expected = mode === 'panel' ? task : { sessionId }
+  assert.deepEqual(await send(restarted), expected)
+  assert.deepEqual(await send(restarted), expected)
+  assert.equal(sendOperation(state.saved, requestId, mode === 'panel').stage, 'complete')
+  if (next) assert.equal(restarted.snapshot().bots.find(item => item.id === bot.botId).tasks[0].sessionId, next.sessionId)
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length + steers, 1)
+  assert.equal(state.leases, 0)
+}
+
+test('explicit delivery deadline releases a held writer for foreground', { timeout: 6000 }, t => checkHeldWriter(t, 'foreground'))
+test('explicit delivery deadline releases a held writer for task', { timeout: 6000 }, t => checkHeldWriter(t, 'task'))
+test('explicit delivery deadline releases a held writer for panel', { timeout: 6000 }, t => checkHeldWriter(t, 'panel'))
+
+async function checkLateResult(t, phase) {
+  const { state, runtime } = await makeRuntime(t, fixture(), { deliveryTimeoutMs: EXPLICIT_SEND_TIMEOUT_MS })
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const request = message(task, 'stalled-' + phase)
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const stall = async sid => {
+    if (sid !== task.sessionId) return
+    entered.resolve()
+    await release.promise
+  }
+  if (phase === 'prompt') state.afterPrompt = input => stall(input.sessionId)
+  else state.afterObservation = stall
+  let originalFlushes = 0
+  state.beforeFlush = session => {
+    if (session.header.id === task.sessionId) originalFlushes++
+  }
+  const sending = runtime.run(request).then(result => ({ result }), error => ({ error }))
+  try {
+    await withSendTestDeadline(entered.promise)
+    assert.equal((await withSendTestDeadline(sending)).error?.code, 'unknown-delivery')
+    assert.equal(sendOperation(state.saved, request.requestId).stage, 'dispatching')
+    // The original prompt was already admitted. Only its reply is late.
+    assert.equal(state.live.get(task.sessionId).events.filter(event => event.type === 'agent/inbox/spliced').length, 1)
+  } finally {
+    release.resolve()
+    await sending
+    state.afterPrompt = undefined
+    state.afterObservation = undefined
+  }
+  await new Promise(setImmediate)
+  assert.equal(state.leases, 0)
+  assert.equal(originalFlushes, 0, 'expired proof cannot start a new writer flush')
+  assert.equal(sendOperation(state.saved, request.requestId).stage, 'dispatching')
+  assert.deepEqual(await runtime.run(request), { sessionId: task.sessionId })
+  assert.equal(originalFlushes, 1)
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
+}
+
+test('explicit delivery deadline ignores a late prompt result', { timeout: 5000 }, t => checkLateResult(t, 'prompt'))
+test('explicit delivery deadline ignores a late observation result', { timeout: 5000 }, t => checkLateResult(t, 'observation'))
+
+test('explicit delivery cannot start a late foreground prompt after stopping the Bot', { timeout: 5_000 }, async t => {
+  const { runtime, state } = await makeRuntime(t, fixture(), { deliveryTimeoutMs: EXPLICIT_SEND_TIMEOUT_MS })
+  const bot = await runtime.run(newBot)
+  const agent = state.controllers.get(bot.sessionId)
+  agent.cancel = t.mock.fn()
+  const request = {
+    action: 'send', requestId: 'late-foreground', botId: bot.botId, text: 'Check status.',
+    logicalAddress: 'foreground:' + bot.botId, expectedSessionId: bot.sessionId,
+  }
+  const release = Promise.withResolvers()
+  const entered = Promise.withResolvers()
+  state.beforePrompt = () => {
+    entered.resolve()
+    return release.promise
+  }
+  const sending = runtime.run(request).catch(error => error)
+  try {
+    await withSendTestDeadline(entered.promise)
+    assert.equal((await withSendTestDeadline(sending)).code, 'unknown-delivery')
+    await assert.rejects(runtime.run(request), { code: 'unknown-delivery' })
+    await runtime.handleHttpRequest({ method: 'POST', subpath: 'bots/' + bot.botId + '/stop', body: {} })
+    assert.equal(agent.cancel.mock.callCount(), 1)
+  } finally {
+    state.beforePrompt = undefined
+    release.resolve()
+    await sending
+  }
+  await new Promise(setImmediate)
+  const inserts = () => agent.session.events.filter(event => event.type === 'agent/inbox/spliced')
+  assert.equal(inserts().length, 0)
+  await assert.rejects(runtime.run(request), { code: 'unknown-delivery' })
+  await runtime.run({ ...request, requestId: 'new-foreground' })
+  assert.equal(inserts().length, 1)
+})
+
+test('explicit delivery deadline fences a task panel admission after a late attach', { timeout: 5_000 }, async t => {
+  const model = fixture()
+  const { ctx, state, runtime, evict } = await makeRuntime(t, model, { deliveryTimeoutMs: EXPLICIT_SEND_TIMEOUT_MS })
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  evict()
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const resolve = ctx.sessionController.resolveAgent
+  ctx.sessionController.resolveAgent = async id => {
+    if (id === task.sessionId) {
+      entered.resolve()
+      await release.promise
+    }
+    return resolve(id)
+  }
+  const body = { requestId: 'late-attach', text: 'Review the latest draft.' }
+  const sending = followUp(runtime, task, body).then(result => ({ result }), error => ({ error }))
+  try {
+    await withSendTestDeadline(entered.promise)
+    assert.equal((await withSendTestDeadline(sending)).error?.code, 'unknown-delivery')
+  } finally {
+    release.resolve()
+    await sending
+    ctx.sessionController.resolveAgent = resolve
+  }
+  await new Promise(setImmediate)
+  assert.equal(state.controllers.get(task.sessionId).session.events.filter(event => event.type === 'agent/inbox/spliced').length, 0)
+  assert.equal((await followUp(runtime, task, body).catch(error => error)).code, 'unknown-delivery')
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 0)
+})
+
+test('explicit delivery uses one deadline across prompt, observation and flush', { timeout: 3_000 }, async t => {
+  const { state, runtime } = await makeRuntime(t, fixture(), { deliveryTimeoutMs: 100 })
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const phases = Array.from({ length: 3 }, () => ({ entered: Promise.withResolvers(), release: Promise.withResolvers() }))
+  const waitForRelease = phase => {
+    phase.entered.resolve()
+    return phase.release.promise
+  }
+  state.beforePrompt = () => waitForRelease(phases[0])
+  state.afterObservation = () => waitForRelease(phases[1])
+  state.beforeFlush = () => waitForRelease(phases[2])
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let outcome
+  const request = message(task, 'combined-deadline')
+  const sending = runtime.run(request).then(result => { outcome = { result } }, error => { outcome = { error } })
+  try {
+    for (const phase of phases.slice(0, 2)) {
+      await phase.entered.promise
+      t.mock.timers.tick(40)
+      phase.release.resolve()
+    }
+    await phases[2].entered.promise
+    t.mock.timers.tick(19)
+    await new Promise(setImmediate)
+    assert.equal(outcome, undefined)
+    t.mock.timers.tick(1)
+    await new Promise(setImmediate)
+    assert.equal(outcome?.error?.code, 'unknown-delivery')
+    assert.equal(outcome.error.cause?.name, 'TimeoutError')
+    assert.equal(sendOperation(state.saved, request.requestId).stage, 'dispatching')
+    assert.equal(state.leases, 0)
+  } finally {
+    for (const phase of phases) phase.release.resolve()
+    await sending
+  }
 })
 
 test('an unflushed delivery keeps its original route and returns a receipt from the cold log', async t => {

@@ -2438,6 +2438,283 @@ test('group delegation interrupted in the member queue reports a failure to its 
   assert.match(h.promptsDelivered[1].content[0].text, /interrupted before dispatch/)
 })
 
+// A slow storage driver may ignore cancellation. Always release the fake in
+// teardown so a regression fails an assertion instead of hanging the suite.
+async function restartWithSlowRoom(t, h, release, options = {}) {
+  let ready
+  const pending = createBotRuntime(h.ctx, { groupRecoveryTimeoutMs: 40, ...options }).then(next => {
+    ready = next
+    return next
+  })
+  t.after(async () => {
+    release.resolve()
+    await (await pending).close()
+  })
+  await waitForGroup(() => ready)
+  return ready
+}
+
+test('group startup isolates independent rooms and limits simultaneous probes', async t => {
+  const { h, runtime, db, room, peer, lead } = await coldGroup(t)
+  for (let i = 1; i < 5; i++) {
+    const created = await runtime.groups.createGroup({
+      name: 'Independent ' + i, members: room.members, admin: peer.botId, reply_mode: 'admin',
+    })
+    await runtime.groups.postUserMessage({ roomId: created.id, text: 'independent ' + i, requestId: 'request-' + i })
+    await waitForGroup(() => h.promptsDelivered.length === i + 1)
+  }
+  const works = db.listWorks({ kind: 'room_work', activeOnly: true, limit: -1 })
+  assert.equal(works.length, 5)
+  assert.ok(works.every(w => w.botId === peer.botId && w.botId !== lead.botId))
+  for (const prompt of h.promptsDelivered) {
+    for (const event of completedEvidence(prompt)) h.agents.get(prompt.sessionId).session.events.push(event)
+    h.agents.delete(prompt.sessionId)
+  }
+  await runtime.close()
+  const gate = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const original = h.ctx.sessionQuery.observeSession
+  const started = new Set()
+  const [slow] = works
+  const signals = []
+  let disposed = 0
+  h.ctx.sessionQuery.observeSession = async (sid, options) => {
+    const lease = await original(sid, options)
+    if (works.some(w => w.sessionId === sid)) {
+      started.add(sid)
+      await gate.promise
+      if (sid === slow.sessionId) {
+        signals.push(options?.signal)
+        await release.promise
+        t.mock.method(lease, Symbol.dispose, () => { disposed++ })
+      }
+    }
+    return { ...lease, source: 'cold', persistedEventCount: lease.events.length }
+  }
+  const pending = createBotRuntime(h.ctx, { groupRecoveryTimeoutMs: 180 })
+  t.after(async () => { gate.resolve(); release.resolve(); await (await pending).close() })
+  await waitForGroup(() => started.size >= 3)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(started.size, 3)
+  gate.resolve()
+  let next
+  void pending.then(value => { next = value })
+  await waitForGroup(() => next)
+  for (const item of works) {
+    const current = next.scheduler.coordDb.getWork(item.workId)
+    if (item === slow) {
+      assert.equal(current.status, 'needs_verification')
+      assert.equal(current.activeDeliveryKey, item.activeDeliveryKey)
+      assert.equal(current.sessionId, item.sessionId)
+    } else {
+      assert.equal(current.status, 'done')
+      assert.equal(next.ledger.records('group-' + item.roomId).at(-1).text, 'recovered result')
+    }
+  }
+  assert.equal(signals.length, 2)
+  assert.ok(signals.every(signal => signal.aborted))
+  await next.groups.stopRoomWork(slow.roomId)
+  release.resolve()
+  await waitForGroup(() => disposed === 2)
+  assert.equal(next.scheduler.coordDb.getWork(slow.workId).status, 'stopped')
+  assert.equal(next.ledger.records('group-' + slow.roomId).filter(row => row.text === 'recovered result').length, 0)
+  assert.equal(h.promptsDelivered.length, 5)
+})
+
+test('group startup shares one recovery budget across ordered posts in a single room', async t => {
+  const { runtime, db, h, room, peer, lead, post } = await deliveryRoom(t)
+  const members = [peer.botId, lead.botId]
+  for (const name of ['Third', 'Fourth', 'Fifth']) {
+    const bot = await runtime.run({ requestId: name, action: 'createBot', name, workspaceId: 'ws-1', role: 'Member', instructions: 'Team' })
+    members.push(bot.botId)
+  }
+  await runtime.groups.updateGroup(room.id, { members })
+  h.setResponder(async () => ({ deferred: true }))
+  for (const [i, member] of members.entries()) {
+    await post({ requestId: 'ordered-' + i, text: 'post ' + i, to: [member] })
+    await waitForGroup(() => h.promptsDelivered.length === i + 1)
+  }
+  const work = h.promptsDelivered.map(p => db.getWork(p.source.coordWorkId))
+  await runtime.close()
+  const reads = []
+  const release = Promise.withResolvers()
+  const observe = h.ctx.sessionQuery.observeSession
+  for (const w of work) h.agents.delete(w.sessionId)
+  h.ctx.sessionQuery.observeSession = async (id, options) => {
+    if (work.some(w => w.sessionId === id)) {
+      reads.push(id)
+      await release.promise
+    }
+    return observe(id, options)
+  }
+  const next = await restartWithSlowRoom(t, h, release, { groupRecoveryTimeoutMs: 100 })
+  assert.deepEqual(reads.slice(0, 2), [work[0].sessionId, work[0].sessionId])
+  assert.ok(reads.length < members.length, 'the shared budget must stop new probes')
+  for (const w of work) {
+    const pending = next.scheduler.coordDb.getWork(w.workId)
+    assert.equal(pending.status, 'needs_verification')
+    assert.equal(pending.activeDeliveryKey, w.activeDeliveryKey)
+  }
+  assert.equal(h.promptsDelivered.length, 5)
+  release.resolve()
+})
+
+async function checkRoomReadTimeout(t, mode) {
+  const { runtime, h, agent, prompt, room, workId, db, book } = await coldGroup(t)
+  const sid = prompt.sessionId
+  const key = db.getWork(workId).activeDeliveryKey
+  for (const event of completedEvidence(prompt, 'original recovery')) agent.session.events.push(event)
+  await runtime.close()
+  h.agents.delete(sid)
+  const release = Promise.withResolvers()
+  const original = h.ctx.sessionQuery.observeSession
+  let reads = 0
+  let disposed = 0
+  h.ctx.sessionQuery.observeSession = async (id, options) => {
+    const lease = await original(id, options)
+    if (id === sid) {
+      const read = ++reads
+      if (mode === 'retry' ? read === 1 : mode !== 'second' || read > 1) {
+        await release.promise
+        t.mock.method(lease, Symbol.dispose, () => { disposed++ })
+      }
+    }
+    return { ...lease, source: 'cold', persistedEventCount: lease.events.length }
+  }
+  const next = await restartWithSlowRoom(t, h, release)
+  const work = () => next.scheduler.coordDb.getWork(workId)
+  h.ctx.sessionQuery.observeSession = async (id, options) => {
+    const lease = await original(id, options)
+    return { ...lease, source: 'cold', persistedEventCount: lease.events.length }
+  }
+  if (mode === 'retry') {
+    assert.equal(work().status, 'done')
+    assert.equal(reads, 3)
+  } else {
+    assert.equal(work().status, 'needs_verification')
+    assert.equal(work().activeDeliveryKey, key)
+    assert.equal(work().sessionId, sid)
+    assert.equal(next.groups.listActiveRoomSpeakers(room.id).length, 0)
+    if (mode === 'second') {
+      h.setResponder(async () => 'new response')
+      await next.groups.postUserMessage({ roomId: room.id, text: 'new input', requestId: 'new-input' })
+      await waitForGroup(() => next.ledger.records(book).some(row => row.text === 'new response'))
+    } else if (mode === 'close') {
+      await next.close()
+    } else {
+      await next.handleHttpRequest({ method: 'POST', subpath: 'works/' + workId + '/resume', body: {} })
+      assert.equal(work().status, 'done')
+    }
+  }
+  release.resolve()
+  await waitForGroup(() => disposed === (mode === 'retry' ? 1 : 2))
+  const verify = mode === 'close' ? await createBotRuntime(h.ctx) : next
+  if (verify !== next) t.after(() => verify.close())
+  const rows = verify.ledger.records(book).filter(row => row.text === 'original recovery')
+  assert.equal(rows.length, mode === 'second' ? 0 : 1)
+  if (mode === 'second') assert.equal(work().status, 'needs_verification')
+  assert.equal(h.promptsDelivered.length, mode === 'second' ? 2 : 1)
+}
+
+test('group startup rechecks one timed out read and records one completion', t => checkRoomReadTimeout(t, 'retry'))
+test('group startup releases a timed out waiter before new input and ignores late proof', t => checkRoomReadTimeout(t, 'second'))
+test('group startup bounds reads and allows a manual check of the original session', t => checkRoomReadTimeout(t, 'manual'))
+test('group startup ignores late evidence after close and recovers on the next open', t => checkRoomReadTimeout(t, 'close'))
+
+test('group startup releases the cold lease before a stalled attachment and ignores a late driver', async t => {
+  const { runtime, h, agent, prompt, workId } = await coldGroup(t)
+  const sid = prompt.sessionId
+  agent.session.events.push({ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [prompt] } })
+  await runtime.close()
+  h.agents.delete(sid)
+  const original = h.ctx.sessionQuery.observeSession
+  const release = Promise.withResolvers()
+  let leases = 0
+  let wakes = 0
+  let attachments = 0
+  let heldDuringAttach
+  h.ctx.sessionQuery.observeSession = async (id, options) => {
+    const obs = await original(id, options)
+    if (id !== sid) return obs
+    leases++
+    t.mock.method(obs, Symbol.dispose, () => { leases-- })
+    return { ...obs, source: 'cold', persistedEventCount: obs.events.length }
+  }
+  const resolve = h.ctx.sessionController.resolveAgent
+  h.ctx.sessionController.resolveAgent = async id => {
+    if (id !== sid) return resolve(id)
+    attachments++
+    heldDuringAttach = leases
+    await release.promise
+    h.agents.set(id, agent)
+    return { agent }
+  }
+  agent.inbox.nextTurn.push(prompt)
+  agent.inbox.remove = id => id === prompt.id && Boolean(agent.inbox.nextTurn.shift())
+  agent.followup = () => { wakes++ }
+  const next = await restartWithSlowRoom(t, h, release)
+  assert.equal(heldDuringAttach, 0)
+  assert.equal(attachments, 1)
+  assert.equal(leases, 0)
+  assert.equal(next.scheduler.coordDb.getWork(workId).status, 'needs_verification')
+  release.resolve()
+  await waitForGroup(() => h.agents.has(sid))
+  assert.equal(wakes, 0)
+  assert.equal(agent.inbox.nextTurn.length, 1)
+})
+
+test('group startup leaves the inbox intact if the wake cannot be registered', async t => {
+  const { agent, workId, prompt, reopen } = await coldGroup(t)
+  const next = await reopen()
+  const db = next.scheduler.coordDb
+  assert.equal(db.getWork(workId).status, 'needs_verification')
+  agent.inbox.nextTurn.push(prompt)
+  const remove = t.mock.fn(id => id === prompt.id && Boolean(agent.inbox.nextTurn.shift()))
+  agent.inbox.remove = remove
+  agent.followup = t.mock.fn()
+  const resume = () => next.handleHttpRequest({ method: 'POST', subpath: 'works/' + workId + '/resume', body: {} })
+  const blocked = t.mock.method(db, 'updateApiMeta', () => { throw new Error('Registration failed') })
+  await assert.rejects(resume(), { code: 'unknown-delivery' })
+  assert.equal(remove.mock.callCount(), 0)
+  assert.equal(agent.followup.mock.callCount(), 0)
+  assert.deepEqual(agent.inbox.nextTurn, [prompt])
+  assert.equal(db.getWork(workId).status, 'needs_verification')
+  blocked.mock.restore()
+  await resume()
+  assert.equal(remove.mock.callCount(), 1)
+  assert.equal(agent.followup.mock.callCount(), 1)
+  assert.equal(db.getWork(workId).apiMeta.issuedQueueWakeKey, prompt.source.idempotencyKey)
+})
+
+test('group startup does not rearm again after a stalled wake flush and another restart', async t => {
+  const { runtime, h, agent, prompt, workId, db } = await coldGroup(t)
+  const originalKey = db.getWork(workId).activeDeliveryKey
+  const release = Promise.withResolvers()
+  await runtime.close()
+  agent.inbox.nextTurn.push(prompt)
+  let wakes = 0
+  agent.inbox.remove = id => id === prompt.id && Boolean(agent.inbox.nextTurn.shift())
+  agent.followup = msg => { wakes++; agent.inbox.nextTurn.push(msg) }
+  const flush = h.ctx.sessions.flush
+  h.ctx.sessions.flush = session => session === agent.session ? release.promise : flush(session)
+  const next = await restartWithSlowRoom(t, h, release)
+  assert.equal(wakes, 1)
+  assert.equal(next.scheduler.coordDb.getWork(workId).status, 'needs_verification')
+  assert.equal(next.scheduler.coordDb.getWork(workId).activeDeliveryKey, originalKey)
+  await next.close()
+  release.resolve(true)
+  h.ctx.sessions.flush = flush
+  const again = await createBotRuntime(h.ctx)
+  t.after(() => again.close())
+  assert.equal(wakes, 1)
+  assert.equal(again.scheduler.coordDb.getWork(workId).status, 'needs_verification')
+  agent.inbox.nextTurn.length = 0
+  for (const event of completedEvidence(prompt)) agent.session.events.push(event)
+  await again.handleHttpRequest({ method: 'POST', subpath: 'works/' + workId + '/resume', body: {} })
+  assert.equal(again.scheduler.coordDb.getWork(workId).status, 'done')
+})
+
+
 test('cold group recovers a completed turn exactly once, even if the reply was durable before settlement', async t => {
   for (const logged of [false, true]) {
     const { agent, h, prompt, db, runtime, book, reopen, workId } = await coldGroup(t)
@@ -2851,8 +3128,8 @@ test('group redelivery honors a member or room stop before repairing missing rec
   }
 })
 
-async function blockAttachmentRecovery(t) {
-  const { runtime, h, book, room, peer, post } = await deliveryRoom(t)
+async function blockAttachmentRecovery(t, options) {
+  const { runtime, h, book, room, peer, post } = await deliveryRoom(t, options)
   const { sessionId } = await runtime.groups.ensureRoomSession(room.id)
   const media = { type: 'image', name: 'demo.png', attachment: { id: 'image-1' } }
   const content = [{ type: 'text', text: 'first' }, media]
@@ -2877,6 +3154,19 @@ async function blockAttachmentRecovery(t) {
   await post({ requestId: 'later', text: 'second' })
   return { runtime, h, book, room, peer, gate, media, post, signal: await entered.promise }
 }
+
+test('group startup releases a blocked relay attachment without replaying it behind the next post', async t => {
+  const { h, runtime, gate, signal, room } = await blockAttachmentRecovery(t, { groupRecoveryTimeoutMs: 50 })
+  await waitForGroup(() => h.promptsDelivered.length === 1)
+  assert.match(h.promptsDelivered[0].content[0].text, /invited you to respond:\nsecond/)
+  assert.equal(signal.aborted, true)
+  const pending = runtime.scheduler.coordDb.listWorks({ roomId: room.id, status: 'needs_verification' })
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0].meta.postKey, 'image')
+  gate.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(h.promptsDelivered.length, 1)
+})
 
 test('group stop releases a pending attachment read without waiting for its result', async t => {
   const { runtime, h, room, peer, gate, post, signal } = await blockAttachmentRecovery(t)

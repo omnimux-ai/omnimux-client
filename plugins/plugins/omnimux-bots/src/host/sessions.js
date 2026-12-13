@@ -1,5 +1,8 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { isFolder } from './folders.js'
 import { BotError } from './state.js'
+
+const NATIVE_DELIVERY_TIMEOUT_MS = 15_000
 
 export function assertSession(header, sessionId, { allowSeeded = false } = {}) {
   if (header?.id !== sessionId || header.origin === 'subagent' || (!allowSeeded && header.isSeeded)) {
@@ -82,17 +85,18 @@ export async function resolveSessionAgent(ctx, sessionId, isCurrent) {
   }
 }
 
-// Only reads and attachment are interruptible. Never release a native create
-// to another caller that might provision the same reservation a second time.
-async function readForProvision(signal, read, disposeLate) {
-  if (!signal) return read()
+// Native I/O can ignore abort. Release the caller and dispose any late lease.
+export async function waitForSignal(signal, run, disposeLate) {
+  if (!signal) return run()
   signal.throwIfAborted()
   const interrupted = Promise.withResolvers()
   const abort = () => interrupted.reject(signal.reason)
   signal.addEventListener('abort', abort, { once: true })
   try {
-    const pending = Promise.resolve(read()).then(result => {
-      signal.removeEventListener('abort', abort)
+    const pending = Promise.resolve().then(() => {
+      signal.throwIfAborted()
+      return run()
+    }).then(result => {
       if (signal.aborted) disposeLate?.(result)
       return result
     })
@@ -103,13 +107,15 @@ async function readForProvision(signal, read, disposeLate) {
 }
 
 export async function provisionSession(ctx, { sessionId, workspaceId, cwd: explicitCwd, title, agentPreset, allowSeeded = false }, signal) {
+  // Only reads and attachment are interruptible here. Keep native creation
+  // serialized so a retry cannot provision the same reservation twice.
   let targetPath = explicitCwd
   let workspace
   if (workspaceId !== undefined) {
-    workspace = await readForProvision(signal, () => resolveWorkspace(ctx, workspaceId))
+    workspace = await waitForSignal(signal, () => resolveWorkspace(ctx, workspaceId))
     targetPath ??= workspace.path
   } else if (targetPath !== undefined) {
-    if (!(await readForProvision(signal, () => isFolder(targetPath)))) {
+    if (!(await waitForSignal(signal, () => isFolder(targetPath)))) {
       throw new BotError('workspace-not-found', `The selected working directory (${targetPath}) is unavailable.`)
     }
   } else {
@@ -118,7 +124,7 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
   let alreadyTitled = false
   // The reservation predates the native write. A cold exact-ID read lets a retry
   // recover a partial create without asking create() to reuse a blank Session.
-  const existing = await readForProvision(signal,
+  const existing = await waitForSignal(signal,
     () => observe(ctx, sessionId, signal),
     result => result?.[Symbol.dispose]?.(),
   )
@@ -133,7 +139,7 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
     } finally {
       existing[Symbol.dispose]()
     }
-    const resolution = await readForProvision(signal,
+    const resolution = await waitForSignal(signal,
       () => resolveSessionAgent(ctx, sessionId, signal ? () => !signal.aborted : undefined),
     )
     signal?.throwIfAborted()
@@ -166,49 +172,79 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
   await flushNativeSession(ctx, session)
 }
 
+function hasMatchingAdmission(observed, cutoff, requestId, text, sourceKinds) {
+  const seen = new Set()
+  for (let i = 0; i < cutoff; i++) {
+    const event = observed.events[i]
+    const messages = event.type === 'agent/inbox/spliced' ? event.data.inserted
+      : event.type === 'user/message' ? [event.data] : []
+    for (const message of messages) {
+      if (seen.has(message.id)) continue
+      seen.add(message.id)
+      if (i < observed.inheritedEventCount || !sourceKinds.includes(message?.source?.kind) || message?.source?.rpcId !== requestId) continue
+      const [part] = message.content
+      return message.content.length === 1 && part.type === 'text' && part.text === text
+    }
+  }
+  return false
+}
+
 /** Recover first acceptance of one operation from its original native Session. */
 async function findAdmission(ctx, sessionId, requestId, text, signal, { allowSeeded, sourceKinds }) {
-  const observed = await observe(ctx, sessionId, signal)
+  const observed = await waitForSignal(signal, () => observe(ctx, sessionId, signal), result => result?.[Symbol.dispose]())
   if (!observed) return false
+  let session
   try {
+    signal.throwIfAborted()
     assertSession(observed.header, sessionId, { allowSeeded })
     const live = observed.source === 'live'
-    const session = live ? ctx.sessions.get(sessionId) : undefined
+    session = live ? ctx.sessions.get(sessionId) : undefined
     // Do not flush a replacement instance for proof read from the old writer.
     if (live && session?.header !== observed.header) return false
     const cutoff = live ? observed.events.length : observed.persistedEventCount
-    if (!Number.isSafeInteger(cutoff)) return false
-    const seen = new Set()
-    for (let i = 0; i < cutoff; i++) {
-      const event = observed.events[i]
-      const messages = event.type === 'agent/inbox/spliced' ? event.data.inserted
-        : event.type === 'user/message' ? [event.data] : []
-      for (const message of messages) {
-        if (seen.has(message.id)) continue
-        seen.add(message.id)
-        if (i < observed.inheritedEventCount || !sourceKinds.includes(message?.source?.kind) || message?.source?.rpcId !== requestId) continue
-        const [part] = message.content
-        if (message.content.length !== 1 || part.type !== 'text' || part.text !== text) return false
-        if (session) await flushNativeSession(ctx, session)
-        return true
-      }
-    }
-    return false
+    if (!Number.isSafeInteger(cutoff) || !hasMatchingAdmission(observed, cutoff, requestId, text, sourceKinds)) return false
   } finally {
     observed[Symbol.dispose]()
   }
+  if (session) await waitForSignal(signal, () => flushNativeSession(ctx, session))
+  return true
+}
+
+// The controller checks cancellation on entry, before asynchronous attachment.
+// Fence just the first insert from this call, not a later return of a claim.
+// Async scope avoids retaining an entry in a global map for a stalled prompt.
+const admission = new AsyncLocalStorage()
+
+export function checkAdmission(sessionId, inserted) {
+  const current = admission.getStore()
+  if (!current?.signal || current.sessionId !== sessionId ||
+      !inserted.some(message => message.source?.rpcId === current.requestId)) return
+  current.signal.throwIfAborted()
+  current.signal = undefined
 }
 
 /** Native acceptance and durable acknowledgement are separate operations. */
-export async function deliver(ctx, { sessionId, requestId, text, recover, allowSeeded = false, sourceKinds = ['user'], admit }, signal) {
+export async function deliver(ctx, {
+  sessionId, requestId, text, recover, allowSeeded = false, sourceKinds = ['user'], admit,
+  timeoutMs = NATIVE_DELIVERY_TIMEOUT_MS,
+}) {
+  // A client disconnect cannot cancel a reserved delivery. Bound the native
+  // waiting stages together, leaving a timed-out request for receipt recovery.
+  const controller = new AbortController()
+  const { signal } = controller
+  const timeout = setTimeout(() => controller.abort(
+    new DOMException('The native Bot delivery was not confirmed before the deadline.', 'TimeoutError'),
+  ), timeoutMs)
   const evidence = { allowSeeded, sourceKinds }
   try {
     if (!recover) {
       try {
-        if (admit) await admit()
-        else await ctx.sessionController.prompt({
-          sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }],
-        }, signal)
+        await waitForSignal(signal, () => admission.run({ sessionId, requestId, signal }, () => {
+          if (admit) return admit(signal)
+          return ctx.sessionController.prompt({
+            sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }],
+          }, signal)
+        }))
       } catch (cause) {
         // Native admission can throw after accepting the prompt.
         if (await findAdmission(ctx, sessionId, requestId, text, signal, evidence)) return
@@ -218,6 +254,8 @@ export async function deliver(ctx, { sessionId, requestId, text, recover, allowS
     if (await findAdmission(ctx, sessionId, requestId, text, signal, evidence)) return
   } catch (cause) {
     throw new BotError('unknown-delivery', 'The original Bot session has no verified delivery acknowledgement.', { cause })
+  } finally {
+    clearTimeout(timeout)
   }
   throw new BotError('unknown-delivery', 'The original Bot session has no verified delivery acknowledgement.')
 }

@@ -17,8 +17,8 @@ import { roomMemberAddress } from '../vendor/threads.js'
 import { BOTS_SOURCE_KIND, deliverPrompt, headOf, textOf, wakeSingleQueuedInput } from './delivery.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir } from './folders.js'
 import { searchGroupBook } from './group-search.js'
-import { canonicalDir } from './scheduler.js'
-import { cancelNativeSession, provisionSession, observe } from './sessions.js'
+import { canonicalDir, sessionQueue } from './scheduler.js'
+import { cancelNativeSession, provisionSession, observe, waitForSignal } from './sessions.js'
 import { BotError } from './state.js'
 import { ROOM_LOG_CACHE_MAX } from './ledger.js'
 import { isExplicitRoomStop, recoverInvitation, roomTurnEvidence } from './room-recovery.js'
@@ -162,6 +162,7 @@ export function createGroupsService(ctx, {
   onRoomRowsChanged = () => {},
   onGroupDeleted,
   graceMs = ROOM_WORK_GRACE_MS,
+  recoveryTimeoutMs = 3_000,
   warn = () => {},
 } = {}) {
   const activeSpeakers = new Map() // `${roomId}:${botId}` -> state
@@ -174,6 +175,7 @@ export function createGroupsService(ctx, {
   let localLock = Promise.resolve()
   let disposed = false
   let adopting = true
+  let startupDeadline
   const startupWakes = new Set()
 
   const runLocked = typeof withStateLock === 'function'
@@ -236,6 +238,34 @@ export function createGroupsService(ctx, {
       pending.delete(cancel)
       if (!pending.size) memberReads.delete(key)
     }
+  }
+
+  // Bound native waits even for an observer that ignores cancellation. Only
+  // evidence reads may retry, once during startup, never an inbox mutation.
+  async function awaitRecovery(key, run, retryRead = false) {
+    const attempts = retryRead && startupDeadline ? 2 : 1
+    for (let i = 0; i < attempts && !disposed; i++) {
+      const remaining = startupDeadline ? startupDeadline - performance.now() : recoveryTimeoutMs
+      if (remaining <= 0) return
+      const controller = new AbortController()
+      const release = watchMemberRead(key, () => controller.abort())
+      const expired = new DOMException('Group recovery timed out.', 'TimeoutError')
+      const timer = setTimeout(() => controller.abort(expired), Math.min(remaining, recoveryTimeoutMs))
+      try {
+        return await waitForSignal(controller.signal, () => run(controller.signal))
+      } catch (error) {
+        if (!controller.signal.aborted) throw error
+        if (controller.signal.reason !== expired) return
+      } finally {
+        clearTimeout(timer)
+        release()
+      }
+    }
+  }
+
+  function readTurn(key, sessionId, deliveryKey, isCurrent) {
+    return awaitRecovery(key, signal => roomTurnEvidence(ctx, sessionId, deliveryKey,
+      () => !signal.aborted && isCurrent(), signal), true)
   }
 
   async function withStoppingMembers(roomId, botIds, stop, { all = false } = {}) {
@@ -979,22 +1009,8 @@ export function createGroupsService(ctx, {
       const work = coordDb().getWork(input.workId)
       if (work?.status !== 'idle') return
       const room = findRoom(getState(), input.roomId)
-      // Stopping a member must free its slot even if storage ignores abort.
-      const controller = new AbortController()
-      const cancelled = Promise.withResolvers()
-      const cancel = () => {
-        cancelled.resolve()
-        controller.abort()
-      }
-      const release = watchMemberRead(key, cancel)
-      let restored
-      try {
-        restored = room && await Promise.race([
-          recoverInvitation(ctx, room, work, input.restoreRow, controller.signal), cancelled.promise,
-        ])
-      } finally {
-        release()
-      }
+      const restored = room && await awaitRecovery(key,
+        signal => recoverInvitation(ctx, room, work, input.restoreRow, signal))
       if (!isCurrent()) return stopped()
       if (coordDb().getWork(input.workId)?.status !== 'idle') return
       if (!restored) return suspendDelivery(input.workId)
@@ -1442,7 +1458,20 @@ export function createGroupsService(ctx, {
       let woken = false
       try {
         discardStoppedMemberInput(roomId, botId, activeMemberSessionId)
-        woken = await wakeSingleQueuedInput(ctx, activeMemberSessionId, deliveryKey)
+        // A restart can find the original item still queued after a wake.
+        // Record the exact key before touching the native inbox, as for delegates.
+        const claimWake = () => {
+          if (!isCurrent() || turnState.settled) return false
+          if (!workId) return true
+          const db = coordDb()
+          const work = db.getWork(workId)
+          if (work?.sessionId !== activeMemberSessionId || work.activeDeliveryKey !== deliveryKey ||
+              work.apiMeta?.issuedQueueWakeKey === deliveryKey || !canDispatch(work, getState().rooms?.[roomId])) return false
+          db.updateApiMeta(workId, { issuedQueueWakeKey: deliveryKey })
+          return true
+        }
+        woken = await awaitRecovery(activeKey,
+          () => wakeSingleQueuedInput(ctx, activeMemberSessionId, deliveryKey, undefined, claimWake))
       } catch (error) {
         warn('Could not resume the native group inbox', error)
       }
@@ -1522,7 +1551,7 @@ export function createGroupsService(ctx, {
       const recheck = async () => {
         const isCurrentTurn = () => isCurrent() && !turnState.settled
         if (!isCurrentTurn()) return
-        const proof = await roomTurnEvidence(ctx, activeMemberSessionId, deliveryKey, isCurrentTurn).catch(() => undefined)
+        const proof = await readTurn(activeKey, activeMemberSessionId, deliveryKey, isCurrentTurn).catch(() => undefined)
         if (!isCurrentTurn()) return
         if (TERMINAL_STATUSES.has(proof?.status)) await finalizeTurn(proof)
         else if (!proof) holdTurn()
@@ -2467,7 +2496,7 @@ export function createGroupsService(ctx, {
         const row = ledger.findByPostKey(groupBook(roomId), work.meta.postKey)
         if (!manual && work.status === 'idle' && row?.openingPost && row.route?.to?.includes(botId)) return row
         if (manual && row?.seq <= room.seq) {
-          const input = await recoverInvitation(ctx, room, work, row)
+          const input = await awaitRecovery(roomId + ':' + botId, signal => recoverInvitation(ctx, room, work, row, signal))
           if (!input || !isCurrentDelivery()) return
           db.transaction(() => {
             db.resumeWork(workId, { resumeChain: false, resetProgress: false })
@@ -2479,7 +2508,7 @@ export function createGroupsService(ctx, {
       }
       return suspendDelivery(workId)
     }
-    const proof = await roomTurnEvidence(ctx, sessionId, activeDeliveryKey, isCurrentDelivery)
+    const proof = await readTurn(roomId + ':' + botId, sessionId, activeDeliveryKey, isCurrentDelivery)
     if (!isCurrentDelivery()) return
     // An open wait proves a dependency, not that the parent turn finished.
     // Parking it would erase the only key capable of verifying that turn.
@@ -2551,13 +2580,17 @@ export function createGroupsService(ctx, {
         (w.pauseReason === 'room_delivery_unknown' && w.activeDeliveryKey)))
       .sort((a, b) => (a.meta?.postSeq ?? 0) - (b.meta?.postSeq ?? 0))
     const invitations = new Map()
-    for (const candidate of works) {
+    // Ledger repair stays serialized. After it commits, independent room
+    // probes share one startup budget and each room keeps its post order.
+    const probe = sessionQueue(3)
+    startupDeadline = performance.now() + 3 * recoveryTimeoutMs
+    await Promise.all(works.map(candidate => probe(candidate.roomId, async () => {
       const work = db.getWork(candidate.workId)
-      if (!work || TERMINAL_STATUSES.has(work.status)) continue
+      if (!work || TERMINAL_STATUSES.has(work.status)) return
       try {
         if (blocked.has(work.roomId)) {
           suspendDelivery(work.workId)
-          continue
+          return
         }
         const recovered = await recoverWork(work, work.pauseReason === 'room_delivery_unknown')
         if (recovered?.openingPost) invitations.set(recovered.postKey, recovered)
@@ -2566,7 +2599,8 @@ export function createGroupsService(ctx, {
         warn('Interrupted group work requires verification', error)
         suspendDelivery(work.workId)
       }
-    }
+    })))
+    startupDeadline = undefined
     adopting = false
     for (const id of startupWakes) void scheduleGroupParentWake(id)
     startupWakes.clear()

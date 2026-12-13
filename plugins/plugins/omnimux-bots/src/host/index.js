@@ -27,7 +27,7 @@ import { createRoomReportsService } from './room-reports.js'
 import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
 import { createScheduler } from './scheduler.js'
-import { deliver, flushNativeSession, hasPendingNativeInput, provisionSession, resolveWorkspace } from './sessions.js'
+import { checkAdmission, deliver, flushNativeSession, hasPendingNativeInput, provisionSession, resolveWorkspace } from './sessions.js'
 import { BotError, botDomain, findBot, hash, indexSessions, migrateStateV1ToV2, parseInput } from './state.js'
 import { mountBotTeamTools } from './tools.js'
 
@@ -350,8 +350,9 @@ async function mountRuntime(ctx, domain, options = {}) {
   const offInput = ctx.on('internal/dispatch', (mode, name, args) => {
     if (mode !== 'emit' || name !== 'session/event') return
     const [session, event] = args
-    if (event.type === 'agent/inbox/spliced' && event.data.inserted.length > 0
-      && inputBlocked(session.id) && ctx.sessions.get(session.id) === session) {
+    if (event.type !== 'agent/inbox/spliced' || !event.data.inserted.length) return
+    checkAdmission(session.id, event.data.inserted)
+    if (inputBlocked(session.id) && ctx.sessions.get(session.id) === session) {
       throw new BotError('stale', 'This Bot conversation has closed or moved to a different session.')
     }
   }, { global: true })
@@ -496,7 +497,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     getTeamDir,
     getDataRoots,
     provisionSession,
-    deliverMessage: ({ sessionId, requestId, text }) => deliver(ctx, { sessionId, requestId, text, recover: false }, runnerSignal),
+    deliverMessage: ({ sessionId, requestId, text }) => deliver(ctx, { sessionId, requestId, text, recover: false }),
     stopTask: (botId, taskId, reason, opts) => botTasks.stopTask(botId, taskId, reason, {
       ...opts, stateLockHeld: true, cascadeChildren: true,
     }),
@@ -592,6 +593,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     getState: () => state,
     commitState: commitDirect,
     withStateLock: serialize,
+    deliveryTimeoutMs: options.deliveryTimeoutMs,
     isUnavailable: () => closing || quarantined,
     ownerOf: sessionId => owned.get(sessionId),
     botOf: botId => state.bots?.[botId],
@@ -764,6 +766,7 @@ async function mountRuntime(ctx, domain, options = {}) {
       await memory?.archiveGroupMemory?.(room)
       parts?.forgetGroupParts?.(room)
     },
+    recoveryTimeoutMs: options?.groupRecoveryTimeoutMs,
     ...(Number.isFinite(options?.groupGraceMs) ? { graceMs: options.groupGraceMs } : {}),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
@@ -1080,7 +1083,10 @@ async function mountRuntime(ctx, domain, options = {}) {
       operation = { ...operation, stage: 'dispatching' }
       await save(key, operation)
     }
-    await deliver(ctx, { sessionId: operation.sessionId, requestId: `omnimux-bot:${key}`, text, recover, allowSeeded: true }, runnerSignal)
+    await deliver(ctx, {
+      sessionId: operation.sessionId, requestId: `omnimux-bot:${key}`, text, recover, allowSeeded: true,
+      timeoutMs: options.deliveryTimeoutMs,
+    })
     const complete = { ...operation, stage: 'complete' }
     await save(key, complete)
     return receipt(complete)

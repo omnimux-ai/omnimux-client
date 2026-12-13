@@ -9,13 +9,13 @@ export function isExplicitRoomStop(cause) {
 
 // A cold observation can include synthetic end events. Only the persisted
 // prefix of the original session can prove consumption or completion.
-export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent) {
+export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent, signal) {
   if (!sessionId || !idempotencyKey || !isCurrent()) return
   const agent = ctx.agents?.get?.(sessionId)
   let observed
   try {
     const session = agent?.session
-    if (!session) observed = await observe(ctx, sessionId)
+    if (!session) observed = await observe(ctx, sessionId, signal)
     if (!isCurrent()) return
     const source = session ?? observed
     assertSession(source?.header, sessionId, { allowSeeded: true })
@@ -50,9 +50,12 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent
     if (!agent && (interruptedClaim || result.status === 'queued')) {
       // Attachment lets the native driver restore unstarted claims. Only
       // a subsequent observation of the original item can authorize a wake.
+      // Release the transcript before an attachment that may never return.
+      observed?.[Symbol.dispose]?.()
+      observed = undefined
       const resolved = await resolveSessionAgent(ctx, sessionId, isCurrent)
       if (!resolved?.agent || ctx.agents?.get?.(sessionId) !== resolved.agent) return
-      return roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent)
+      return roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent, signal)
     }
     if (result.status === 'queued') return { status: 'queued' }
   } finally {
