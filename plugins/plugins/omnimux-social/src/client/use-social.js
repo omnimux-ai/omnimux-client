@@ -61,14 +61,29 @@ export function useSocialData({ visible, t }) {
   const progressTasksRef = useRef([])
   const seenTerminalTasksRef = useRef(new Map())
   const lastTerminalSeqRef = useRef(0)
+  const lastHubEpochRef = useRef(null)
   const progressClientIdRef = useRef(`ui_${Math.random().toString(36).slice(2, 10)}`)
 
-  const advanceTerminalSeq = useCallback((rawSeq) => {
+  const advanceTerminalSeq = useCallback((rawSeq, rawEpoch) => {
     if (typeof rawSeq !== 'number' || !Number.isFinite(rawSeq) || rawSeq < 0) return false
+    const hasEpoch = typeof rawEpoch === 'string' && rawEpoch.length > 0
+    if (hasEpoch && lastHubEpochRef.current && rawEpoch !== lastHubEpochRef.current) {
+      lastHubEpochRef.current = rawEpoch
+      lastTerminalSeqRef.current = rawSeq
+      return rawSeq > 0
+    }
+    if (hasEpoch && !lastHubEpochRef.current) {
+      lastHubEpochRef.current = rawEpoch
+    }
     const prev = lastTerminalSeqRef.current
-    lastTerminalSeqRef.current = rawSeq
-    if (rawSeq > prev) return true
-    if (rawSeq < prev && rawSeq > 0) return true
+    if (rawSeq > prev) {
+      lastTerminalSeqRef.current = rawSeq
+      return true
+    }
+    if (rawSeq === 0 && !hasEpoch) {
+      lastTerminalSeqRef.current = 0
+      return false
+    }
     return false
   }, [])
 
@@ -327,7 +342,7 @@ export function useSocialData({ visible, t }) {
     try {
       const res = await api.listProgressTasks()
       if (!unmountedRef.current && Array.isArray(res?.tasks)) {
-        const seqChanged = advanceTerminalSeq(res?.terminalSeq)
+        const seqChanged = advanceTerminalSeq(res?.terminalSeq, res?.hubEpoch)
         const tasksChanged = syncProgressTasksAndDetectTerminal(res.tasks)
         if (seqChanged || tasksChanged) {
           void reloadAll({ silent: true })
@@ -373,7 +388,7 @@ export function useSocialData({ visible, t }) {
           try {
             const payload = JSON.parse(event.data)
             if (Array.isArray(payload?.tasks)) {
-              const seqChanged = advanceTerminalSeq(payload?.terminalSeq)
+              const seqChanged = advanceTerminalSeq(payload?.terminalSeq, payload?.hubEpoch)
               const tasksChanged = syncProgressTasksAndDetectTerminal(payload.tasks)
               if (seqChanged || tasksChanged) {
                 scheduleTerminalRefresh()
@@ -390,10 +405,10 @@ export function useSocialData({ visible, t }) {
             const payload = JSON.parse(event.data)
             const nextTask = payload?.task
             if (nextTask && nextTask.id) {
-              advanceTerminalSeq(payload?.terminalSeq)
+              const seqChanged = advanceTerminalSeq(payload?.terminalSeq, payload?.hubEpoch)
               const nextList = replaceProgressTasks((prev) => mergeProgressTask(prev, nextTask))
               seenTerminalTasksRef.current = buildSeenTerminalMap(nextList)
-              if (TERMINAL_PROGRESS_STATUSES.has(nextTask.status)) {
+              if (seqChanged || TERMINAL_PROGRESS_STATUSES.has(nextTask.status)) {
                 scheduleTerminalRefresh()
               }
             }
@@ -462,15 +477,18 @@ export function useSocialData({ visible, t }) {
     try {
       const res = await api.clearProgressTasks()
       if (!unmountedRef.current && Array.isArray(res?.tasks)) {
-        advanceTerminalSeq(res?.terminalSeq)
-        syncProgressTasksAndDetectTerminal(res.tasks)
+        const seqChanged = advanceTerminalSeq(res?.terminalSeq, res?.hubEpoch)
+        const tasksChanged = syncProgressTasksAndDetectTerminal(res.tasks)
+        if (seqChanged || tasksChanged) {
+          void reloadAll({ silent: true })
+        }
       }
       return res
     } catch (err) {
       notify(err instanceof Error ? err.message : t('errorOperation'), true)
       return null
     }
-  }, [advanceTerminalSeq, notify, syncProgressTasksAndDetectTerminal, t])
+  }, [advanceTerminalSeq, notify, reloadAll, syncProgressTasksAndDetectTerminal, t])
 
   const triggerAutoSetup = useCallback(async () => {
     setBootstrapping(true)

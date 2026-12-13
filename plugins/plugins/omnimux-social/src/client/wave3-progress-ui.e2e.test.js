@@ -594,4 +594,111 @@ describe('Wave 3 UI E2E: SSE ActivityCenterPopover, polling fallback, RuntimeEnv
       dom.window.close()
     }
   })
+
+  it('refreshes Publish when Clear Completed consumes a newer terminalSeq before recovery snapshot arrives', async (t) => {
+    const dom = createTestDom()
+    const instances = []
+    class MockEventSource {
+      constructor(url, opts) {
+        this.url = url
+        this.opts = opts
+        this.listeners = new Map()
+        this.closed = false
+        instances.push(this)
+      }
+      addEventListener(type, fn) {
+        const list = this.listeners.get(type) || []
+        list.push(fn)
+        this.listeners.set(type, list)
+      }
+      removeEventListener(type, fn) {
+        const list = this.listeners.get(type) || []
+        this.listeners.set(type, list.filter((item) => item !== fn))
+      }
+      emit(type, data) {
+        const event = data !== undefined ? { data: JSON.stringify(data) } : {}
+        for (const fn of this.listeners.get(type) || []) fn(event)
+      }
+      close() {
+        this.closed = true
+      }
+    }
+    dom.window.EventSource = MockEventSource
+
+    try {
+      let publishRecordsFetchCount = 0
+      dom.window.fetch = async (url) => {
+        const target = String(url)
+        let payload = { ok: true }
+        if (target.includes('/risk/overview')) {
+          payload = { ok: true, activePreset: 'balanced', presets: [], accounts: [], activeBreakers: [], activeLocks: [], auditLog: [], summary: {} }
+        } else if (target.includes('/overview')) {
+          payload = { driver: 'pibrowse', sidecar: { running: false }, platform: { prebuiltSupported: true }, agent: { installed: true }, core: { installed: true } }
+        } else if (target.includes('/progress/clear')) {
+          payload = { ok: true, clearedCount: 2, tasks: [], terminalSeq: 2, hubEpoch: 'ep_1' }
+        } else if (target.includes('/accounts')) {
+          payload = { ok: true, accounts: [], groups: [] }
+        } else if (target.includes('/publish/records')) {
+          publishRecordsFetchCount += 1
+          payload = { ok: true, records: [] }
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify(payload) }
+      }
+
+      const scriptEl = dom.window.document.createElement('script')
+      scriptEl.textContent = STAGE_BUNDLE
+      dom.window.document.body.appendChild(scriptEl)
+      const { React, ReactDOMClient, SocialStage, zh: dictZh } = dom.window.__OMX_SOCIAL_W3_TEST
+      const mount = dom.window.document.getElementById('mount')
+      const root = ReactDOMClient.createRoot(mount)
+
+      await React.act(async () => {
+        root.render(React.createElement(SocialStage, { t: (k) => dictZh[k] || k, visible: true }))
+      })
+      await React.act(async () => {
+        instances[0].emit('snapshot', {
+          terminalSeq: 1,
+          hubEpoch: 'ep_1',
+          tasks: [
+            {
+              id: 'pub_old',
+              kind: 'publish',
+              label: '@demo - Older Done',
+              status: 'completed',
+              percent: 100,
+              updatedAt: '2026-12-13T14:40:00.000Z',
+            },
+          ],
+        })
+      })
+      await t.waitFor(() => assert.ok(publishRecordsFetchCount >= 2))
+
+      await React.act(async () => {
+        mount.querySelector('[data-activity-trigger="true"]').click()
+      })
+      await t.waitFor(() => assert.ok(mount.querySelector('[data-activity-task-id="pub_old"]')))
+
+      const beforeClearFetches = publishRecordsFetchCount
+      // Click Clear Completed while a new completion has incremented terminalSeq=2 before recovery snapshot arrives
+      await React.act(async () => {
+        mount.querySelector('[data-activity-clear="true"]').click()
+      })
+      await React.act(async () => {
+        instances[0].emit('snapshot', { tasks: [], terminalSeq: 2, hubEpoch: 'ep_1' })
+      })
+      await t.waitFor(() => assert.ok(publishRecordsFetchCount > beforeClearFetches))
+
+      // Repeating recovery snapshot at terminalSeq=2 must stay idempotent
+      const afterClearRefresh = publishRecordsFetchCount
+      await React.act(async () => {
+        instances[0].emit('snapshot', { tasks: [], terminalSeq: 2, hubEpoch: 'ep_1' })
+      })
+      await new Promise((resolve) => setTimeout(resolve, 160))
+      assert.equal(publishRecordsFetchCount, afterClearRefresh)
+
+      React.act(() => { root.unmount() })
+    } finally {
+      dom.window.close()
+    }
+  })
 })
