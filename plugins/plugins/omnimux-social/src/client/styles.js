@@ -1122,7 +1122,8 @@ export const STYLES = `
   background: var(--dsw-alias-bg-layer-1);
   border: 1px solid var(--dsw-alias-border-l2);
 }
-.omnimux-social-stage .omnimux-social-seg-btn {
+.omnimux-social-stage .omnimux-social-seg-btn,
+.omnimux-social-seg-group .omnimux-social-seg-btn {
   border: none;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
@@ -1135,12 +1136,15 @@ export const STYLES = `
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
 }
-.omnimux-social-stage .omnimux-social-seg-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+.omnimux-social-stage .omnimux-social-seg-btn:hover:not(:disabled):not([aria-disabled="true"]),
+.omnimux-social-seg-group .omnimux-social-seg-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-interactive-bg-hover);
 }
 .omnimux-social-stage .omnimux-social-seg-btn[data-active="true"],
-.omnimux-social-stage .omnimux-social-seg-btn[data-active="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
+.omnimux-social-stage .omnimux-social-seg-btn[data-active="true"]:hover:not(:disabled):not([aria-disabled="true"]),
+.omnimux-social-seg-group .omnimux-social-seg-btn[data-active="true"],
+.omnimux-social-seg-group .omnimux-social-seg-btn[data-active="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--dsw-alias-interactive-bg-active);
   color: var(--dsw-alias-label-primary);
   font-weight: 600;
@@ -2464,10 +2468,13 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-.omnimux-social-provider-pill {
+.omnimux-social-runtime-provider-row .omnimux-social-provider-pill {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
   gap: 8px;
   padding: 9px 12px;
   border-radius: var(--dsw-radius-md);
@@ -2478,14 +2485,16 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   cursor: pointer;
   transition: border-color 120ms ease, background-color 120ms ease;
 }
-.omnimux-social-provider-pill:hover:not(:disabled) {
+.omnimux-social-runtime-provider-row .omnimux-social-provider-pill:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.omnimux-social-provider-pill[data-active="true"] {
+.omnimux-social-runtime-provider-row .omnimux-social-provider-pill[data-active="true"],
+.omnimux-social-runtime-provider-row .omnimux-social-provider-pill[data-active="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--dsw-alias-brand-primary);
   background: var(--dsw-alias-interactive-bg-active);
 }
-.omnimux-social-provider-pill:disabled {
+.omnimux-social-runtime-provider-row .omnimux-social-provider-pill:disabled,
+.omnimux-social-runtime-provider-row .omnimux-social-provider-pill[aria-disabled="true"] {
   opacity: 0.55;
   cursor: not-allowed;
 }

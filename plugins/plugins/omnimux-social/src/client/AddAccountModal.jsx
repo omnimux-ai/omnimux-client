@@ -286,10 +286,13 @@ export function AddAccountModal({
           <div className="omnimux-social-field-group">
             <span className="omnimux-social-field-label">{t('fieldRuntimeEnv')}</span>
             <div className="omnimux-social-seg-group" role="group" aria-label={t('fieldRuntimeEnv')}>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="xs"
+                staticScale
                 className="omnimux-social-seg-btn"
                 data-active={runtimeKind === 'browser' ? 'true' : 'false'}
+                aria-pressed={runtimeKind === 'browser'}
                 disabled={loginBusy || submitting}
                 onClick={() => {
                   setRuntimeKind('browser')
@@ -297,11 +300,14 @@ export function AddAccountModal({
                 }}
               >
                 {t('runtimeBrowser')}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                staticScale
                 className="omnimux-social-seg-btn"
                 data-active={runtimeKind === 'device' ? 'true' : 'false'}
+                aria-pressed={runtimeKind === 'device'}
                 disabled={loginBusy || submitting}
                 onClick={() => {
                   setRuntimeKind('device')
@@ -309,26 +315,31 @@ export function AddAccountModal({
                 }}
               >
                 {t('runtimeDevice')}
-              </button>
+              </Button>
             </div>
           </div>
 
           {runtimeKind === 'device' && (
             <>
               <div className="omnimux-social-runtime-provider-row">
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  staticScale
                   className="omnimux-social-provider-pill"
                   data-active="true"
+                  aria-pressed="true"
                   disabled={loginBusy || submitting}
                 >
                   <span className="omnimux-social-provider-pill-main">
                     <PhoneDeviceIcon size={14} />
                     <span>{t('deviceProviderLocal')}</span>
                   </span>
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  staticScale
                   className="omnimux-social-provider-pill"
                   disabled
                   aria-disabled="true"
@@ -337,7 +348,7 @@ export function AddAccountModal({
                     <CloudIcon size={14} />
                     <span>{t('deviceProviderCloud')}</span>
                   </span>
-                </button>
+                </Button>
               </div>
 
               <div className="omnimux-social-field-group">
