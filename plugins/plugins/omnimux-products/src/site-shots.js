@@ -34,7 +34,7 @@ import {
   outcomeOf,
   reportOf,
 } from './screenshot-contract.js'
-import { normalizeImportUrl } from './link-importer.js'
+import { normalizeImportUrl } from './page-source-fetcher.js'
 
 /**
  * @typedef {{ outcomes: object[], report: { status: string, viewports: object[], reason: string | null } }} CaptureResult
