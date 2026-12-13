@@ -636,8 +636,84 @@ class ArchiveGuard:
             raise
 
     @staticmethod
+    def _upgrade_home_for_profile(profile_path: str) -> pathlib.Path:
+        resolved = pathlib.Path(os.path.realpath(profile_path))
+        return resolved.parent.parent if resolved.parent.name == "profiles" else resolved.parent
+
+    @staticmethod
+    def assert_no_active_upgrade_lock(profile_path: str) -> None:
+        """Fail closed if the profile's home has an active or unsafe Dev upgrade lock."""
+        home_dir = ArchiveGuard._upgrade_home_for_profile(profile_path)
+        control_dir = home_dir.parent / f"{home_dir.name}-upgrade-control"
+        try:
+            control_info = os.lstat(control_dir)
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(control_info.st_mode) or not stat.S_ISDIR(control_info.st_mode):
+            raise ValueError(f"Dev upgrade control directory is unsafe: {control_dir}")
+
+        data_dir = control_dir / "data-directory"
+        try:
+            data_info = os.lstat(data_dir)
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(data_info.st_mode) or not stat.S_ISDIR(data_info.st_mode):
+            raise ValueError(f"Dev upgrade lock directory is unsafe: {data_dir}")
+
+        lock_path = data_dir / "operation.lock"
+        try:
+            lock_info = os.lstat(lock_path)
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(lock_info.st_mode) or not stat.S_ISREG(lock_info.st_mode) or lock_info.st_size > 8192:
+            raise ValueError(f"Dev upgrade lock file is unsafe or oversized: {lock_path}")
+
+        fd = os.open(lock_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            opened_info = os.fstat(fd)
+            if not stat.S_ISREG(opened_info.st_mode) or opened_info.st_size > 8192:
+                raise ValueError(f"Dev upgrade lock file changed or oversized: {lock_path}")
+            chunks = []
+            total = 0
+            while total <= 8192:
+                chunk = os.read(fd, 8193 - total)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+            if total > 8192:
+                raise ValueError(f"Dev upgrade lock file exceeds 8192 bytes: {lock_path}")
+            raw = b"".join(chunks)
+        finally:
+            os.close(fd)
+
+        record = strict_json(raw)
+        if not isinstance(record, dict) or sorted(record.keys()) != ["createdAt", "id", "operation", "pid"]:
+            raise ValueError(f"Dev upgrade lock record schema is invalid: {lock_path}")
+        if (
+            not isinstance(record["id"], str) or not record["id"]
+            or not isinstance(record["operation"], str) or not record["operation"]
+            or not isinstance(record["createdAt"], str) or not record["createdAt"]
+            or type(record["pid"]) is not int or record["pid"] <= 0
+        ):
+            raise ValueError(f"Dev upgrade lock record values are invalid: {lock_path}")
+
+        pid = record["pid"]
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            pass
+        raise ValueError(
+            f"共享 Dev 正在执行升级事务 \"{record['operation']}\" (PID {pid}，锁文件 {lock_path})，禁止并发写入或重建 profile"
+        )
+
+    @staticmethod
     def withProfileLocks(profiles: list, command: list) -> int:
         """Exec a continuation with validated inherited flock descriptors."""
+        for profile in sorted(set(os.path.realpath(p) for p in profiles)):
+            ArchiveGuard.assert_no_active_upgrade_lock(profile)
         inherited = json.loads(os.environ.get("OMNIMUX_PROFILE_LOCKS", "{}"))
         locks = {}
         for profile in sorted(set(os.path.realpath(p) for p in profiles)):
@@ -679,6 +755,8 @@ def main() -> int:
     if action == "check-locks":
         inherited = json.loads(os.environ.get("OMNIMUX_PROFILE_LOCKS", "{}"))
         profiles = [os.path.realpath(p) for p in sys.argv[2:]]
+        for profile in profiles:
+            ArchiveGuard.assert_no_active_upgrade_lock(profile)
         if any(profile not in inherited for profile in profiles):
             return 10
         for profile in profiles:

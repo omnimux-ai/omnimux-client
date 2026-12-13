@@ -5,11 +5,14 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import fc from 'fast-check'
+import { acquireDesktopDataOperationLock } from '../dsh-desktop-next/src/desktop-data-operation-lock.ts'
+import { inspectDevUpgradeLock } from '../../plugins/scripts/dev-upgrade-lock.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const appDir = resolve(scriptDir, '..')
@@ -398,4 +401,219 @@ test('legacy dsh-plugin-desktop shell and 0.2.1-rc.3 runtime artifacts are physi
     patches.filter(name => name.endsWith('@0.2.1-rc.3.patch') || name === 'pi-ai@1.1.0.patch'),
     [],
   )
+})
+
+function writeUpgradeControlLock(homeDir, payload) {
+  const dataDir = join(homeDir, '.omnimux-dev-upgrade-control', 'data-directory')
+  mkdirSync(dataDir, { recursive: true })
+  const lockPath = join(dataDir, 'operation.lock')
+  writeFileSync(
+    lockPath,
+    typeof payload === 'string' ? payload : `${JSON.stringify(payload)}\n`,
+  )
+  return lockPath
+}
+
+function deadPidFixture() {
+  const exited = spawnSync(process.execPath, ['-e', 'process.exit(0)'], { encoding: 'utf8' })
+  assert.equal(exited.status, 0)
+  assert.ok(Number.isSafeInteger(exited.pid) && exited.pid > 0)
+  return exited.pid
+}
+
+test('omnimux.mjs restart dev blocks active/unsafe/invalid upgrade locks while allowing dead pids, active.json-only, and restart prod', () => {
+  const exitedPid = deadPidFixture()
+  fc.assert(
+    fc.property(
+      fc.record({
+        mode: fc.constantFrom('active', 'corrupt-json', 'symlink', 'oversized', 'dead-pid', 'active-json-only'),
+        operation: fc.string({ minLength: 1, maxLength: 32 }).filter(s => !s.includes('\0')),
+      }),
+      ({ mode, operation }) => {
+        const scratch = mkdtempSync(join(tmpdir(), 'omnimux-restart-lock-'))
+        try {
+          const fakeBin = join(scratch, 'bin')
+          const traceFile = join(scratch, 'trace')
+          const homeDir = join(scratch, 'home')
+          mkdirSync(fakeBin, { recursive: true })
+          mkdirSync(homeDir, { recursive: true })
+          for (const cmd of ['pkill', 'sleep', 'open']) {
+            const bin = join(fakeBin, cmd)
+            writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' '${cmd}' "$@" >> "$OMNIMUX_LOCK_TRACE"\n`)
+            chmodSync(bin, 0o700)
+          }
+
+          if (mode === 'active') {
+            writeUpgradeControlLock(homeDir, {
+              id: '11111111-1111-4111-8111-111111111111',
+              pid: process.pid,
+              operation,
+              createdAt: new Date().toISOString(),
+            })
+          } else if (mode === 'corrupt-json') {
+            writeUpgradeControlLock(homeDir, '{not-valid-json')
+          } else if (mode === 'symlink') {
+            const dataDir = join(homeDir, '.omnimux-dev-upgrade-control', 'data-directory')
+            const target = join(scratch, 'real.json')
+            mkdirSync(dataDir, { recursive: true })
+            writeFileSync(target, '{"id":"x","pid":1,"operation":"op","createdAt":"now"}\n')
+            symlinkSync(target, join(dataDir, 'operation.lock'))
+          } else if (mode === 'oversized') {
+            writeUpgradeControlLock(homeDir, 'x'.repeat(9000))
+          } else if (mode === 'dead-pid') {
+            writeUpgradeControlLock(homeDir, {
+              id: '22222222-2222-4222-8222-222222222222',
+              pid: exitedPid,
+              operation,
+              createdAt: new Date().toISOString(),
+            })
+          } else if (mode === 'active-json-only') {
+            const controlDir = join(homeDir, '.omnimux-dev-upgrade-control')
+            mkdirSync(controlDir, { recursive: true })
+            writeFileSync(join(controlDir, 'active.json'), '{"id":"sw","recoveryDir":"/nas/r4"}\n')
+          }
+
+          const env = {
+            ...cleanEnv(),
+            HOME: homeDir,
+            PATH: `${fakeBin}:/usr/bin:/bin`,
+            OMNIMUX_LOCK_TRACE: traceFile,
+          }
+          delete env.DSH_AGENT_SESSION
+          delete env.AGENT_ROLE
+          delete env.CI
+
+          const devRes = spawnSync(process.execPath, [join('scripts', 'omnimux.mjs'), 'restart', 'dev'], {
+            cwd: appDir,
+            env,
+            encoding: 'utf8',
+          })
+
+          if (mode === 'dead-pid' || mode === 'active-json-only') {
+            assert.equal(devRes.status, 0, `${mode}: ${devRes.stderr}`)
+            assert.equal(existsSync(traceFile), true)
+          } else {
+            assert.equal(devRes.status, 1, `${mode} should fail: ${devRes.stdout}`)
+            assert.match(devRes.stderr, /升级|operation\.lock/u)
+            assert.equal(existsSync(traceFile), false, `${mode} must not invoke pkill/open`)
+          }
+
+          if (mode === 'active') {
+            const prodRes = spawnSync(process.execPath, [join('scripts', 'omnimux.mjs'), 'restart', 'prod'], {
+              cwd: appDir,
+              env,
+              encoding: 'utf8',
+            })
+            assert.equal(prodRes.status, 0, `prod must remain unblocked: ${prodRes.stderr}`)
+          }
+        } finally {
+          rmSync(scratch, { recursive: true, force: true })
+        }
+      },
+    ),
+    { numRuns: 18 },
+  )
+})
+
+test('omnimux-dev-reset.sh refuses mutations during an active Dev upgrade lock while allowing --help', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'omnimux-dev-reset-lock-'))
+  try {
+    const homeDir = join(scratch, 'home')
+    const profileDir = join(homeDir, '.omnimux-dev', 'profiles', 'omnimux')
+    mkdirSync(profileDir, { recursive: true })
+    const patchPath = join(profileDir, 'cordis.patch.yml')
+    const original = '- id: omnimux\n  config:\n    runtimeMode: local\n'
+    writeFileSync(patchPath, original)
+    writeUpgradeControlLock(homeDir, {
+      id: '33333333-3333-4333-8333-333333333333',
+      pid: process.pid,
+      operation: 'Dev profile upgrade',
+      createdAt: new Date().toISOString(),
+    })
+
+    const env = { ...cleanEnv(), HOME: homeDir }
+    const helpRes = spawnSync('bash', [join(appDir, 'scripts', 'omnimux-dev-reset.sh'), '--help'], {
+      cwd: appDir,
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(helpRes.status, 0, helpRes.stderr)
+
+    const blockedRes = spawnSync('bash', [join(appDir, 'scripts', 'omnimux-dev-reset.sh')], {
+      cwd: appDir,
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(blockedRes.status, 3, blockedRes.stdout + blockedRes.stderr)
+    assert.match(blockedRes.stderr, /升级|operation\.lock/u)
+    assert.equal(readFileSync(patchPath, 'utf8'), original)
+    assert.deepEqual(readdirSync(profileDir), ['cordis.patch.yml'])
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+test('real acquireDesktopDataOperationLock interoperates end-to-end with dev-upgrade-lock, omnimux.mjs restart dev, and omnimux-dev-reset.sh', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'dev-upgrade-lock-interop-'))
+  try {
+    const homeDir = join(scratch, 'home')
+    const devHome = join(homeDir, '.omnimux-dev')
+    const userDataDir = join(homeDir, '.omnimux-dev-upgrade-control')
+    const profileDir = join(devHome, 'profiles', 'omnimux')
+    const fakeBin = join(scratch, 'bin')
+    const traceFile = join(scratch, 'trace')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(fakeBin, { recursive: true })
+    writeFileSync(join(profileDir, 'cordis.patch.yml'), '- id: omnimux\n  config: {}\n')
+    for (const cmd of ['pkill', 'sleep', 'open']) {
+      const bin = join(fakeBin, cmd)
+      writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' '${cmd}' "$@" >> "$OMNIMUX_LOCK_TRACE"\n`)
+      chmodSync(bin, 0o700)
+    }
+
+    const lease = acquireDesktopDataOperationLock(userDataDir, 'Dev profile upgrade')
+    try {
+      const inspected = inspectDevUpgradeLock({ devHome })
+      assert.equal(inspected.busy, true)
+      assert.equal(inspected.reason, 'active-lock')
+      assert.equal(inspected.owner?.pid, process.pid)
+
+      const env = { ...cleanEnv(), HOME: homeDir, PATH: `${fakeBin}:${dirname(process.execPath)}:/usr/bin:/bin`, OMNIMUX_LOCK_TRACE: traceFile }
+      delete env.DSH_AGENT_SESSION
+      delete env.AGENT_ROLE
+      delete env.CI
+      const blockedRestart = spawnSync(process.execPath, [join('scripts', 'omnimux.mjs'), 'restart', 'dev'], {
+        cwd: appDir,
+        env,
+        encoding: 'utf8',
+      })
+      assert.equal(blockedRestart.status, 1)
+      assert.match(blockedRestart.stderr, /Dev profile upgrade/)
+      assert.equal(existsSync(traceFile), false)
+
+      const blockedReset = spawnSync('bash', [join(appDir, 'scripts', 'omnimux-dev-reset.sh')], {
+        cwd: appDir,
+        env,
+        encoding: 'utf8',
+      })
+      assert.equal(blockedReset.status, 3)
+      assert.match(blockedReset.stderr, /Dev profile upgrade/)
+    } finally {
+      lease.release()
+    }
+
+    assert.equal(inspectDevUpgradeLock({ devHome }).busy, false)
+    const envAfter = { ...cleanEnv(), HOME: homeDir, PATH: `${fakeBin}:${dirname(process.execPath)}:/usr/bin:/bin`, OMNIMUX_LOCK_TRACE: traceFile }
+    delete envAfter.DSH_AGENT_SESSION
+    delete envAfter.AGENT_ROLE
+    delete envAfter.CI
+    const allowedRestart = spawnSync(process.execPath, [join('scripts', 'omnimux.mjs'), 'restart', 'dev'], {
+      cwd: appDir,
+      env: envAfter,
+      encoding: 'utf8',
+    })
+    assert.equal(allowedRestart.status, 0, allowedRestart.stderr)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
 })
