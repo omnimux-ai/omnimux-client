@@ -1759,6 +1759,22 @@ test('native relay crash can re-batch committed user IDs without re-posting or r
   }
 })
 
+test('native relay clears temporary echo repair after an exact receipt without pending intent', async t => {
+  const { runtime, room, state, native, submit, userRows, echoIds } = await relayRestartFixture(t)
+  const original = native('user', 'First')
+  const reference = native('ref', 'First context', 'session-reference')
+  assert.equal((await submit(original, reference)).kind, 'enter')
+  assert.deepEqual(Object.values(state.saved.relayPending ?? {}), [])
+  const session = state.live.get(room.sessionId)
+  session.events = session.events.filter(event => event.type !== 'user/message')
+  const recreated = { ...reference, id: 'ref-recreated' }
+  assert.equal((await submit(original, recreated)).kind, 'enter')
+  assert.deepEqual(userRows(runtime).map(row => row.text), ['First'])
+  assert.deepEqual(echoIds(), [original.id])
+  assert.deepEqual(Object.values(state.saved.relayPending ?? {}), [])
+  assert.deepEqual(runtime.snapshot().relayFailures, [])
+})
+
 test('native relay keeps an unresolved original batch and retries it once after overlap', async t => {
   const { runtime, room, state, ctx, model, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
   ctx.logger.warn = () => {}
@@ -1898,6 +1914,50 @@ test('native relay does not transfer the same pending reference after a second s
     assert.deepEqual(posts.map(input => input.extraContextTexts), [[], ['For next']])
     assert.deepEqual(userRows(host).map(row => row.text), ['First', 'Other', 'Next'])
     assert.deepEqual(host.snapshot().relayFailures, [])
+  }
+})
+
+test('native relay does not reuse rejected context after replacement admission and restart', async t => {
+  for (const checkpointFailed of [false, true]) {
+    const { runtime, room, state, ctx, native, submit, userRows, roomSeq, echoIds, restart } = await relayRestartFixture(t)
+    const a = native('a', 'First')
+    const b = native('b', 'Next')
+    const c = native('c', 'Other')
+    const rejected = native('x', 'Unknown owner', 'session-reference')
+    const forB = native('y', 'For next', 'session-reference')
+    const forC = native('z', 'For other', 'session-reference')
+    ctx.logger.warn = () => {}
+    assert.equal((await submit(a)).kind, 'enter')
+    assert.equal((await submit(a, b, rejected)).kind, 'reject')
+    if (checkpointFailed) {
+      state.beforeSave = next => {
+        if (roomSeq(next) > 1) throw new Error('room checkpoint failed')
+      }
+    }
+    assert.equal((await submit(b, forB)).kind, checkpointFailed ? 'reject' : 'enter')
+    state.beforeSave = undefined
+    assert.deepEqual(userRows(runtime).map(row => row.text), ['First', 'Next'])
+    const restarted = await restart()
+    assert.equal((await submit(b, forB)).kind, 'enter')
+    assert.deepEqual(restarted.snapshot().relayFailures, [])
+    const posts = []
+    const original = restarted.groups.postUserMessage
+    restarted.groups.postUserMessage = input => {
+      posts.push(input)
+      return original(input)
+    }
+    assert.equal((await submit(c, rejected, forC)).kind, 'enter')
+    assert.deepEqual(posts.map(input => input.extraContextTexts), [['For other']])
+    assert.deepEqual(posts[0].relayMessageIds, [c.id, forC.id])
+    assert.deepEqual(userRows(restarted).map(row => row.text), ['First', 'Next', 'Other'])
+    assert.deepEqual(echoIds(), [a.id, b.id, c.id])
+    const replacement = userRows(restarted).find(row => row.text === 'Next')
+    assert.deepEqual(replacement.relayMessageIds, [b.id, forB.id])
+    assert.deepEqual(replacement.discardedRelayContextIds, [rejected.id])
+
+    const other = await restarted.groups.createGroup({ name: 'Independent group', members: room.members })
+    assert.equal((await runRelayStep({ state }, state.controllers.get(other.sessionId), [c, rejected])).kind, 'enter')
+    assert.deepEqual(posts.at(-1).extraContextTexts, ['Unknown owner'])
   }
 })
 

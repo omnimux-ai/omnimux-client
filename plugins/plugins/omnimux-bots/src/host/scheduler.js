@@ -1126,6 +1126,29 @@ export function createScheduler(ctx, {
         return undefined
       }
 
+      const failed = reason?.kind === 'error' || reason?.kind === 'blocked'
+      const failure = failed ? reason.error ?? { code: 'turn/failed', message: 'Turn failed' } : undefined
+      const key = active.deliveryKey
+      const delegated = work.kind === 'task' && work.originKind === 'bot' && work.status === 'running'
+        && key && key === work.activeDeliveryKey && turnEntry?.info?.coordWorkId === work.workId
+        && (turnEntry.info.idempotencyKey ?? turnEntry.info.rpcId) === key
+      const interruptedTools = delegated ? turnEntry.tools.interrupted() : []
+      if (delegated && (failed || (interruptedTools.length && reason?.kind !== 'aborted'))) {
+        // A yield can requeue a revision. Check unknown tool effects before releasing the claim.
+        // Use the same verification policy for a live event and a recovered receipt.
+        const res = reconcileReceipt({
+          workId: work.workId, autoSettle: true, resumePending: true,
+          deliveryStatus: {
+            status: failed ? 'failed' : 'completed', consumed: true, idempotencyKey: key,
+            turn: turnEntry.turn, error: failure, toolCalls: turnEntry.tools.count, interruptedTools,
+          },
+        })
+        enqueueWokenWorks(res)
+        if (res.settled) emitWorkSettled({ outcome: res.work.status, ...res })
+        queueMicrotask(() => { void kickScheduler() })
+        return
+      }
+
       if (isYielded || work.kind === 'foreground') {
         if (active.claimToken) {
           coordDb.yieldWork({
@@ -1142,29 +1165,6 @@ export function createScheduler(ctx, {
             try { coordDb.parkWaiting(active.workId) } catch {}
           }
         }
-        queueMicrotask(() => { void kickScheduler() })
-        return
-      }
-
-      const failed = reason?.kind === 'error' || reason?.kind === 'blocked'
-      const failure = failed ? reason.error ?? { code: 'turn/failed', message: 'Turn failed' } : undefined
-      const key = active.deliveryKey
-      const delegated = work.kind === 'task' && work.originKind === 'bot' && work.status === 'running'
-        && key && key === work.activeDeliveryKey && turnEntry?.info?.coordWorkId === work.workId
-        && (turnEntry.info.idempotencyKey ?? turnEntry.info.rpcId) === key
-      const interruptedTools = delegated ? turnEntry.tools.interrupted() : []
-      if (delegated && (failed || (interruptedTools.length && reason?.kind !== 'aborted'))) {
-        // The model can finish even though the outcome of a nested tool is unknown.
-        // Use the same verification policy for a live event and a recovered receipt.
-        const res = reconcileReceipt({
-          workId: work.workId, autoSettle: true, resumePending: true,
-          deliveryStatus: {
-            status: failed ? 'failed' : 'completed', consumed: true, idempotencyKey: key,
-            turn: turnEntry.turn, error: failure, toolCalls: turnEntry.tools.count, interruptedTools,
-          },
-        })
-        enqueueWokenWorks(res)
-        if (res.settled) emitWorkSettled({ outcome: res.work.status, ...res })
         queueMicrotask(() => { void kickScheduler() })
         return
       }
@@ -1518,7 +1518,7 @@ export function createScheduler(ctx, {
       && activeWorkClaims.get(workId) === (claim ? sessionId : undefined)
       && ctx.agents?.get?.(sessionId) === agent && (!agent || agent.status === 'idle')
       && !isTaskFinishing?.(sessionId) && !hasNativeActivity(sessionId)
-      && (detachedReply || (!inputBlocked?.(sessionId) && !coordDb.hasBlockingWaits(workId)
+      && (detachedReply || (!inputBlocked?.(sessionId)
         && (resolveLogicalSession?.(work.logicalAddress) ?? sessionId) === sessionId))
     if (!canCheck()) return
     checkingReceipts.add(workId)
@@ -1529,8 +1529,11 @@ export function createScheduler(ctx, {
       if (detachedReply) return recoverRunningWithNewInput(work, signal, canCheck)
       const proof = await queryDeliveryStatus(ctx, sessionId, { idempotencyKey: key }, { dshHome, signal })
       if (signal.aborted || !canCheck() || !proof.consumed || proof.idempotencyKey !== key
-        || (Number.isInteger(work.activeTurn) && proof.turn !== work.activeTurn)
-        || !['completed', 'failed'].includes(proof.status) || (proof.yielded && !work.hasReply)) return
+        || (Number.isInteger(work.activeTurn) && proof.turn !== work.activeTurn)) return
+      // Required dependencies still block settlement. A verified tool interruption
+      // must hold this delivery even when the turn yielded for an open question.
+      if (!hasUncertainTools(work, proof) && (!['completed', 'failed'].includes(proof.status)
+        || (proof.yielded && !work.hasReply) || coordDb.hasBlockingWaits(workId))) return
       const result = reconcileReceipt({ workId, deliveryStatus: proof, autoSettle: true, resumePending: true })
       if (claim) {
         activeClaims.delete(sessionId)

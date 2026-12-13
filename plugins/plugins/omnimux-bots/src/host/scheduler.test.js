@@ -1750,6 +1750,40 @@ test('a completed delegation with an unknown nested tool outcome cannot report s
   assert.doesNotMatch(h.prompts[1].content[0].text, /Verified output/)
 })
 
+test('an unknown tool result holds a delegation before native or fallback yield can dispatch a revision', async t => {
+  for (const path of ['yielded', 'fallback', 'missed', 'missed-ask', 'restart']) {
+    const live = path !== 'restart'
+    const h = await missedReceipt(t, { live, kind: path === 'fallback' ? 'completed' : 'yielded' })
+    const session = h.sessions.get(h.sessionId)
+    const end = h.events.pop()
+    for (const event of [
+      { type: 'tool/call', data: { callId: 'first', name: 'save' } },
+      { type: 'tool/result', data: { message: { source: { callId: 'first' } }, error: { code: 'TOOL_OUTCOME_UNKNOWN' } } },
+    ]) {
+      h.events.push(event)
+      if (live) h.emitSessionEvent(session, event)
+    }
+    h.events.push(end)
+    if (path !== 'missed') {
+      h.db.addWait({ workId: h.workId, kind: 'ask', targetId: 'question', targetWorkId: h.parent.workId })
+    }
+    h.db.receiveMessage({ workId: h.workId, kind: 'revise', bodyPreview: 'Latest change', wake: false })
+    if (path === 'fallback') h.scheduler.yieldToolTurn({ agent: h.agents.get(h.sessionId), concludeTurn() {} })
+    if (path === 'yielded' || path === 'fallback') h.emitSessionEvent(session, end)
+    if (path === 'restart') await h.scheduler.adoptLiveWork()
+    await h.scheduler.kickScheduler()
+    await drain()
+    await h.scheduler.kickScheduler()
+    assert.equal(h.db.getWork(h.workId).pauseReason, 'interrupted_tools', path)
+    assert.equal(h.db.getWork(h.workId).status, 'needs_verification')
+    assert.equal(h.db.listCalls({ childWorkId: h.workId })[0].status, 'open')
+    assert.deepEqual(h.db.listInbox(h.workId, { unreadOnly: true }).map(row => row.bodyPreview), ['Latest change'])
+    assert.deepEqual(h.prompts.map(p => p.sessionId), live ? [h.sessionId, h.parent.sessionId] : [h.parent.sessionId])
+    assert.match(h.prompts.at(-1).content[0].text, /needs verification/)
+    assert.deepEqual(h.settled, [])
+  }
+})
+
 test('manual and timed-out receipt checks preserve a consumed tool interruption without reporting a resume', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   for (const path of ['manual', 'timeout']) {

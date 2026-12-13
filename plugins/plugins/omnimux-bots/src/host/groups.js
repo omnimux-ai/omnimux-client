@@ -468,14 +468,14 @@ export function createGroupsService(ctx, {
     if (row && row.seq <= room.seq) return postReceipt(row, true)
   }
 
-  async function readRelayCoverage({ roomId, expectedRelaySessionId, messageIds }) {
+  async function readRelayCoverage({ roomId, expectedRelaySessionId, messageIds, contextIds = new Set() }) {
     const book = groupBook(roomId)
     const checkRoom = room => {
       if (!room || room.sessionId !== expectedRelaySessionId) {
         throw new BotError('stale', 'This group has moved to a different session.')
       }
     }
-    const findRows = () => ledger.findRelayPosts(book, expectedRelaySessionId, messageIds)
+    const findRows = () => ledger.findRelayPosts(book, expectedRelaySessionId, messageIds, contextIds)
     const room = getState().rooms?.[roomId]
     checkRoom(room)
     let rows = findRows()
@@ -1771,7 +1771,7 @@ export function createGroupsService(ctx, {
   }
 
   async function postUserMessage({
-    requestId, expectedRelaySessionId, relayMessageIds,
+    requestId, expectedRelaySessionId, relayMessageIds, discardedRelayContextIds,
     roomId,
     text,
     files,
@@ -1843,6 +1843,7 @@ export function createGroupsService(ctx, {
         ...(cleanExtras.length || cleanParts.length ? { contextDigest: digest([cleanParts, cleanExtras]) } : {}),
         relaySessionId: target.sessionId,
         ...(expectedRelaySessionId && relayMessageIds?.length ? { relayMessageIds } : {}),
+        ...(expectedRelaySessionId && discardedRelayContextIds?.length ? { discardedRelayContextIds } : {}),
         ...(reportId ? { reportId, reportOrigin, reportWorkId: 'room-report:' + reportId, scopedReport: explicit.length > 0 } : {}),
       })
       registerInvitations(coordDb(), target, row, roomReports())

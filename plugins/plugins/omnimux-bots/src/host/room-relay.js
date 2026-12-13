@@ -5,6 +5,7 @@ import { postReceipt } from './room-posts.js'
 
 const CONTEXT_KINDS = new Set(['omnimux-workbench', 'skill-invocation', 'session-reference'])
 const ownedIds = record => record.userIds.length ? record.userIds : record.messageIds
+const contextIds = record => record.messageIds.filter(id => !record.userIds.includes(id))
 const isDirect = message => message?.source?.kind === 'user' || message?.source?.kind === 'retry'
 const isContext = message => {
   const kind = message?.source?.kind
@@ -169,26 +170,31 @@ export function createRoomRelayService(ctx, {
         const sourceIds = new Set(record.messageIds)
         const siblings = pending.filter(item => item.id !== record.id && ownedIds(item).some(id => sourceIds.has(id)))
         const own = ownedIds(record)
-        const exact = readReceipt(record)
-        const covered = !exact || siblings.length
-          ? await getGroups().readRelayCoverage({
-              ...target, messageIds: [...sourceIds, ...siblings.flatMap(ownedIds)],
-            })
-          : new Map()
+        const related = [record, ...siblings]
+        const directIds = new Set(related.flatMap(item => item.userIds))
+        const covered = await getGroups().readRelayCoverage({
+          ...target,
+          messageIds: [...new Set(related.flatMap(item => item.messageIds))],
+          contextIds: new Set(related.flatMap(contextIds).filter(id => !directIds.has(id))),
+        })
         assertOriginal()
         signal?.throwIfAborted()
-        const stored = exact ?? readReceipt(record)
-          ?? (own.every(id => covered.has(id)) ? postReceipt(covered.get(own[0]), true) : undefined)
+        const allCovered = own.every(id => covered.has(id))
+        // A discarded reference is covered for filtering but carries no receipt
+        // for a context-only step.
+        const posted = allCovered && own.map(id => covered.get(id)).find(row =>
+          row.relayMessageIds?.some(id => own.includes(id)))
+        const stored = readReceipt(record) ?? (posted ? postReceipt(posted, true) : undefined)
         const recovering = Boolean(stored || pending.some(item => item.id === record.id) || own.some(id => covered.has(id)))
-        const persistIntent = async () => {
+        const persistIntent = async (intent = record) => {
           if (getPending()[record.id]) return
           // Keep the source durable before publishing its IDs for manual retry.
           await flushNativeSession(ctx, session)
-          await setPending(record, true)
+          await setPending(intent, true)
         }
 
         let result = stored
-        if (!result) {
+        if (!result && !allCovered) {
           if (!batch?.input || batch.fingerprint !== record.fingerprint) {
             throw new BotError('unknown-delivery', 'The original group input could not be reconstructed.')
           }
@@ -236,12 +242,21 @@ export function createRoomRelayService(ctx, {
           signal?.throwIfAborted()
           assertOriginal()
           const messageIds = postBatch.sourceMessages.map(message => message.id)
+          const postedIds = new Set(messageIds)
+          // When a freshly prepared step finishes a split intent, remember any
+          // rejected context IDs in the same durable row as the replacement.
+          // Recovery only reconstructs and forwards relayMessageIds.
+          const discardedRelayContextIds = [...new Set(related
+            .filter(item => item.userIds.length > 0 && item.userIds.every(id => covered.has(id) || postedIds.has(id)))
+            .flatMap(contextIds)
+            .filter(id => !directIds.has(id) && !covered.has(id) && !postedIds.has(id)))]
           result = await getGroups().postUserMessage({
             ...target, requestId: record.id, ...postBatch.input, relayMessageIds: messageIds,
+            ...(discardedRelayContextIds.length ? { discardedRelayContextIds } : {}),
             fromBotId: null, authorName: 'User', intent: 'chat',
           })
           if (result?.ok !== true) throw new BotError('unknown-delivery', 'The group write could not be confirmed.')
-          for (const id of messageIds) covered.set(id, result.row)
+          for (const id of [...messageIds, ...(result.row?.discardedRelayContextIds ?? [])]) covered.set(id, result.row)
         }
 
         const ids = new Set()
@@ -256,7 +271,9 @@ export function createRoomRelayService(ctx, {
         assertOriginal()
         const missingEchoes = (batch?.userMessages ?? []).filter(message => !ids.has(message.id))
         if (missingEchoes.length && recovering && !getPending()[record.id]) {
-          await persistIntent()
+          // This marker is only for user echoes. A recreated context message
+          // is not content left to post once there is a durable receipt.
+          await persistIntent({ ...record, messageIds: record.userIds })
           assertOriginal()
         }
         for (const message of missingEchoes) {
@@ -267,10 +284,13 @@ export function createRoomRelayService(ctx, {
         if (record.userIds.some(id => !ids.has(id))) {
           throw new BotError('unknown-delivery', 'The native group transcript is missing original messages.')
         }
-        const confirmed = siblings.filter(item => item.userIds.length
-          && item.userIds.every(id => ids.has(id) && covered.has(id)))
-        if (missingEchoes.length || getPending()[record.id] || confirmed.length) await flushNativeSession(ctx, session)
-        for (const item of [record, ...confirmed]) {
+        const confirmed = related.filter(item => {
+          const saved = getPending()[item.id]
+          return item.userIds.every(id => ids.has(id))
+            && (!saved || saved.messageIds.every(id => covered.has(id)))
+        })
+        if (missingEchoes.length || confirmed.some(item => getPending()[item.id])) await flushNativeSession(ctx, session)
+        for (const item of confirmed) {
           if (getPending()[item.id]) await setPending(item, false)
           if (failures.delete(item.id)) onChanged()
         }
@@ -354,6 +374,7 @@ export function createRoomRelayService(ctx, {
     if (!batch.input && !readReceipt(record)) {
       const coverage = await getGroups().readRelayCoverage({
         roomId: record.roomId, expectedRelaySessionId: record.sessionId, messageIds: ownedIds(record),
+        contextIds: new Set(contextIds(record)),
       })
       if (!ownedIds(record).every(messageId => coverage.has(messageId))) {
         recordFailure(record, 'unknown-delivery')

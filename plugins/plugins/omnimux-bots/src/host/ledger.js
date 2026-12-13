@@ -216,11 +216,16 @@ export function createLedgerService({
     }
     if (record.openingPost === true && record.from === 'user' && typeof record.postKey === 'string'
         && typeof record.relaySessionId === 'string' && Array.isArray(record.relayMessageIds)) {
-      const ids = view.relayPosts.get(record.relaySessionId) ?? new Map()
+      const index = view.relayPosts.get(record.relaySessionId) ?? { posted: new Map(), discardedContext: new Map() }
       for (const id of record.relayMessageIds) {
-        if (typeof id === 'string' && !ids.has(id)) ids.set(id, record)
+        if (typeof id === 'string' && !index.posted.has(id)) index.posted.set(id, record)
       }
-      view.relayPosts.set(record.relaySessionId, ids)
+      if (Array.isArray(record.discardedRelayContextIds)) {
+        for (const id of record.discardedRelayContextIds) {
+          if (typeof id === 'string' && !index.discardedContext.has(id)) index.discardedContext.set(id, record)
+        }
+      }
+      view.relayPosts.set(record.relaySessionId, index)
     }
     if (record.event === 'anchor') {
       if (!view.anchors.has(record.id)) view.anchors.set(record.id, { at, index: view.anchorEntries.length })
@@ -951,12 +956,12 @@ export function createLedgerService({
       if (uncertainBooks.has(book)) throw ledgerError('unknown-delivery', 'The last ledger write could not be verified.')
       return viewOf(open(book)).posts.get(postKey)
     },
-    findRelayPosts: (book, sessionId, messageIds) => {
+    findRelayPosts: (book, sessionId, messageIds, contextIds) => {
       if (uncertainBooks.has(book)) throw ledgerError('unknown-delivery', 'The last ledger write could not be verified.')
       const index = viewOf(open(book)).relayPosts.get(sessionId)
       const rows = new Map()
       for (const id of messageIds) {
-        const row = index?.get(id)
+        const row = index?.posted.get(id) ?? (contextIds.has(id) ? index?.discardedContext.get(id) : undefined)
         if (row) rows.set(id, row)
       }
       return rows
