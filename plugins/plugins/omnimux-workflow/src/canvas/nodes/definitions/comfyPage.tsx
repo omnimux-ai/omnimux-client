@@ -14,12 +14,13 @@
 
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { NodeProps } from '@xyflow/react';
-import { NodeResizer, useViewport } from '@xyflow/react';
+import { NodeResizer, useStore, useStoreApi } from '@xyflow/react';
 import { Globe, Maximize2, MessageSquarePlus } from 'lucide-react';
 import CanvasNodeShell from '../../editor/components/CanvasNodeShell';
 import { ComfyPagePanel } from '../../editor/components/ComfyPagePanel';
 import FloatingTopPill, { type FloatingPillAction } from '../../editor/components/FloatingTopPill';
 import NodeHeader from '../../editor/components/MaterialNode/NodeHeader';
+import { useCanvasZoom } from '../../editor/hooks/useCanvasZoom';
 import { useT } from '../../i18n';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useComfyFrameSlots } from '../../store/comfyFrameSlots';
@@ -73,6 +74,50 @@ function useViewportSize(): { width: number; height: number } {
   return size;
 }
 
+function useComfyCardVisible(
+  nodeX: number,
+  nodeY: number,
+  width: number,
+  height: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): boolean {
+  const store = useStoreApi();
+  const compute = useCallback(() => {
+    const state = typeof store?.getState === 'function' ? store.getState() : undefined;
+    const [vx = 0, vy = 0, vzoom = 1] = state?.transform ?? [];
+    const viewport = { x: vx, y: vy, zoom: vzoom };
+    const viewportRect = {
+      x: viewport.x,
+      y: viewport.y,
+      zoom: viewport.zoom,
+      width: viewportWidth,
+      height: viewportHeight,
+    };
+    return isComfyCardVisible({
+      nodeX,
+      nodeY,
+      width,
+      height,
+      viewport: viewportRect,
+    });
+  }, [store, nodeX, nodeY, width, height, viewportWidth, viewportHeight]);
+
+  const [visible, setVisible] = useState<boolean>(compute);
+
+  useEffect(() => {
+    const sync = () => {
+      const next = compute();
+      setVisible((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    if (typeof store?.subscribe !== 'function') return undefined;
+    return store.subscribe(sync);
+  }, [store, compute]);
+
+  return visible;
+}
+
 function ComfyPageNode({
   id,
   data,
@@ -83,9 +128,10 @@ function ComfyPageNode({
   positionAbsoluteY,
 }: NodeProps) {
   const t = useT();
-  const viewport = useViewport();
+  const zoom = useCanvasZoom();
   const viewportSize = useViewportSize();
   const [fullscreen, setFullscreen] = useState(false);
+  const fullscreenTransform = useStore((s) => (fullscreen ? s.transform : null));
   const [ready, setReady] = useState(false);
   const [hovered, setHovered] = useState(false);
   const { addToConversation } = useAddToConversation();
@@ -103,21 +149,15 @@ function ComfyPageNode({
 
   const nodeX = typeof positionAbsoluteX === 'number' ? positionAbsoluteX : 0;
   const nodeY = typeof positionAbsoluteY === 'number' ? positionAbsoluteY : 0;
-  const viewportRect = {
-    x: viewport.x,
-    y: viewport.y,
-    zoom: viewport.zoom,
-    width: viewportSize.width,
-    height: viewportSize.height,
-  };
 
-  const visible = isComfyCardVisible({
+  const visible = useComfyCardVisible(
     nodeX,
     nodeY,
-    width: size.width,
-    height: size.height,
-    viewport: viewportRect,
-  });
+    size.width,
+    size.height,
+    viewportSize.width,
+    viewportSize.height,
+  );
 
   // 「想挂」不看名额（否则会和名额申请互相等待）：先判断意愿，再申请名额。
   const wantsFrame = wantsComfyFrame({
@@ -126,7 +166,7 @@ function ComfyPageNode({
     visible,
     width: size.width,
     height: size.height,
-    zoom: viewport.zoom,
+    zoom,
     hasSlot,
     fullscreen,
   });
@@ -144,16 +184,29 @@ function ComfyPageNode({
     visible,
     width: size.width,
     height: size.height,
-    zoom: viewport.zoom,
+    zoom,
     hasSlot,
     fullscreen,
   });
 
   // 整屏几何：画布坐标里反向抵消平移与缩放（DOM 不移动，iframe 不重建）。
-  const geometry = useMemo(
-    () => comfyFullscreenGeometry({ nodeX, nodeY, viewport: viewportRect }),
-    [nodeX, nodeY, viewportRect.x, viewportRect.y, viewportRect.zoom, viewportRect.width, viewportRect.height],
-  );
+  const geometry = useMemo(() => {
+    if (!fullscreen || !fullscreenTransform) {
+      return { offsetX: 0, offsetY: 0, width: size.width, height: size.height, inverseScale: 1 };
+    }
+    const [vx = 0, vy = 0, vzoom = 1] = fullscreenTransform;
+    return comfyFullscreenGeometry({
+      nodeX,
+      nodeY,
+      viewport: {
+        x: vx,
+        y: vy,
+        zoom: vzoom,
+        width: viewportSize.width,
+        height: viewportSize.height,
+      },
+    });
+  }, [fullscreen, fullscreenTransform, nodeX, nodeY, size.width, size.height, viewportSize.width, viewportSize.height]);
 
   // 整屏时抬层级：React Flow 容器自带 z-index 形成层叠上下文，所以除了给节点抬
   // z-index，还要让画布根节点知道「现在有整屏卡片」（`.react-flow` 被抬到页头之上）。

@@ -14,17 +14,31 @@
  *    6 段微元非线性指数衰减（progress ** 1.35），104px/s 恒定流速，双主题非蓝配色。
  */
 
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import {
   BaseEdge,
   getBezierPath,
   type EdgeProps,
+  type Node,
 } from '@xyflow/react';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useExecutionStore } from '../../store/executionStore';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import AnimatedBeam from './AnimatedBeam';
 import EdgeDisconnectControl from './EdgeDisconnectControl';
+
+const selectedNodeIdsCache = new WeakMap<readonly Node[], ReadonlySet<string>>();
+function getSelectedNodeIds(nodes: readonly Node[]): ReadonlySet<string> {
+  let cached = selectedNodeIdsCache.get(nodes);
+  if (cached) return cached;
+  const ids = new Set<string>();
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node?.selected) ids.add(node.id);
+  }
+  selectedNodeIdsCache.set(nodes, ids);
+  return ids;
+}
 
 const AnimatedEdge = ({
   id,
@@ -56,7 +70,8 @@ const AnimatedEdge = ({
     if (activeSelectedId && (activeSelectedId === source || activeSelectedId === target)) {
       return true;
     }
-    return state.nodes.some((node) => node.selected && (node.id === source || node.id === target));
+    const selectedIds = getSelectedNodeIds(state.nodes);
+    return selectedIds.has(source) || selectedIds.has(target);
   });
 
   // 2. 下游节点 running 状态激活流光
@@ -66,23 +81,35 @@ const AnimatedEdge = ({
   const isEdgeSelected = selected === true;
   const isExplicitFlowing = animated === true || (data && typeof data === 'object' && (data as Record<string, unknown>).flowing === true);
 
-  // 4. 连线全局隐藏与悬停透出判定
+  // 4. 连线全局隐藏与悬停透出判定（仅在 edgesHidden 开启时订阅悬停节点）
   const edgesHidden = useCanvasStore((state) => state.edgesHidden);
   const isHoveredNodeConnected = useCanvasStore((state) =>
-    Boolean(state.hoveredNodeId && (state.hoveredNodeId === source || state.hoveredNodeId === target)),
+    Boolean(state.edgesHidden && state.hoveredNodeId && (state.hoveredNodeId === source || state.hoveredNodeId === target)),
   );
+
+  const [isEdgeHovered, setIsEdgeHovered] = useState(false);
 
   // 综合激活判定：仅在选中相关节点、选中本边、或执行时激活流光
   const isBeamActive = isConnectedNodeSelected || isEdgeSelected || isTargetRunning || isExplicitFlowing;
   const isEdgeVisible = !edgesHidden || isBeamActive || isHoveredNodeConnected;
-  const edgeGroupClassName = isEdgeVisible
-    ? 'wf-edge-with-disconnect'
-    : 'wf-edge-with-disconnect wf-edge-with-disconnect--hidden';
+  const showDisconnectControl = isEdgeHovered || isEdgeSelected;
+  const edgeGroupClassName = [
+    'wf-edge-with-disconnect',
+    !isEdgeVisible ? 'wf-edge-with-disconnect--hidden' : '',
+    isEdgeHovered ? 'wf-edge-with-disconnect--hovered' : '',
+    isEdgeSelected ? 'wf-edge-with-disconnect--selected' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   const reducedMotion = usePrefersReducedMotion();
 
   return (
-    <g className={edgeGroupClassName}>
+    <g
+      className={edgeGroupClassName}
+      onMouseEnter={() => setIsEdgeHovered(true)}
+      onMouseLeave={() => setIsEdgeHovered(false)}
+    >
       {/* 1. 底层原版连线：100% 保持深浅色原本的连线颜色与样式 */}
       <BaseEdge
         id={id}
@@ -100,8 +127,8 @@ const AnimatedEdge = ({
         />
       )}
 
-      {/* 3. 悬停断开微控制器 */}
-      <EdgeDisconnectControl edgeId={id} x={labelX} y={labelY} />
+      {/* 3. 悬停/选中按需挂载断开微控制器 */}
+      {showDisconnectControl && <EdgeDisconnectControl edgeId={id} x={labelX} y={labelY} />}
     </g>
   );
 };

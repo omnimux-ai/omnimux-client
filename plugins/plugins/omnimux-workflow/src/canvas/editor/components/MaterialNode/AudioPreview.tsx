@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Download, ExternalLink, FolderOpen, Pause, Play, RefreshCw } from 'lucide-react';
 import { useT, type DictKey } from '../../../i18n';
 import { audioTime, loadAudioPeaks, projectAudioTarget } from '../../utils/audioWaveform';
@@ -12,7 +12,7 @@ export interface AudioPreviewProps {
 }
 
 /** The media element owns transport state; SVG only visualizes decoded samples. */
-export default function AudioPreview({ source, workspaceId, label, onSave, onReplace }: AudioPreviewProps): React.ReactElement {
+function AudioPreview({ source, workspaceId, label, onSave, onReplace }: AudioPreviewProps): React.ReactElement {
   const t = useT();
   const audio = useRef<HTMLAudioElement>(null);
   const alive = useRef(true);
@@ -322,3 +322,6 @@ export default function AudioPreview({ source, workspaceId, label, onSave, onRep
     </div>
   );
 }
+
+const MemoAudioPreview = memo(AudioPreview);
+export default MemoAudioPreview;

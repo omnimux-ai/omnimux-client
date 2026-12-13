@@ -1,8 +1,8 @@
 /**
  * NodeHeader — 节点外置标题栏组件。
  *
- * 节点标题显示在卡片外部顶端，双击编辑；useViewport 反向缩放使标题在
- * 画布缩放时保持固定视觉尺寸（scale(1/zoom)，计划 §9 坑#5）。
+ * 节点标题显示在卡片外部顶端，双击编辑；通过 CanvasZoomSync 同步的 `--wf-inv-scale`
+ * CSS 变量实现反向缩放，使标题在画布缩放时保持固定视觉尺寸且不触发 React 重渲染。
  *
  * 增强能力：
  * 1. 扩展支持 `customIcon`（React 组件或 ReactNode 自定义图标）；
@@ -11,12 +11,10 @@
  * 4. 内置双击编辑、StatusBadge 挂载插槽与非破坏性降级/警示徽标。
  */
 
-import React, { memo, useMemo, useState, useRef, useEffect, useCallback } from 'react';
-import { useViewport } from '@xyflow/react';
+import React, { memo, useState, useRef, useEffect, useCallback } from 'react';
 import { FileText, FileJson, ImagePlus, Video, Music, Table, Film, UploadCloud } from 'lucide-react';
 import type { MaterialType } from '../../../types/materialNode';
 import { useT } from '../../../i18n';
-import { inverseScaleForZoom } from '../../utils/nodeVisualMath';
 
 /** 标题行高度（用于计算反向缩放后的位置） */
 const HEADER_HEIGHT = 24;
@@ -82,15 +80,11 @@ const NodeHeader: React.FC<NodeHeaderProps> = ({
   const t = useT();
   const fallbackLabel = materialType ? t(`node.type.${materialType}`) : '节点';
   const displayLabel = label || fallbackLabel;
-  const { zoom } = useViewport();
 
   // 编辑状态
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState(displayLabel);
   const inputRef = useRef<HTMLInputElement>(null);
-
-  // 反向缩放：zoom=1 → scale=1, zoom=0.5 → scale=2
-  const inverseScale = useMemo(() => inverseScaleForZoom(zoom), [zoom]);
 
   // 进入编辑模式时自动聚焦并选中文本
   useEffect(() => {
@@ -179,10 +173,10 @@ const NodeHeader: React.FC<NodeHeaderProps> = ({
     <div
       className="wf-node-header"
       style={{
-        // 标题高度是布局值（不随缩放变化），间距需转换到画布坐标系
-        top: -(HEADER_HEIGHT + visualGap * inverseScale),
+        // 标题高度是布局值（不随缩放变化），间距与反向缩放由 CanvasZoomSync 的 --wf-inv-scale 驱动
+        top: `calc(-${HEADER_HEIGHT}px - ${visualGap}px * var(--wf-inv-scale, 1))`,
         height: HEADER_HEIGHT,
-        transform: `scale(${inverseScale})`,
+        transform: 'scale(var(--wf-inv-scale, 1))',
         transformOrigin: 'bottom left',
         // transform 缩放后仍能正确接收点击事件
         pointerEvents: 'auto',

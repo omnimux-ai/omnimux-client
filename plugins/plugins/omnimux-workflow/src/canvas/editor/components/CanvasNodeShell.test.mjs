@@ -24,7 +24,8 @@ test('CanvasNodeShell 契约：统一包裹类名、反缩放、四角标与连�
   assert.match(shellSrc, /wf-node-shell wf-material-node/);
   assert.match(shellSrc, /wf-material-node--selected/);
   assert.match(shellSrc, /wf-material-node__card--dragover/);
-  assert.match(shellSrc, /useViewport/);
+  assert.match(shellSrc, /useCanvasZoom/);
+  assert.doesNotMatch(shellSrc, /\buseViewport\b/);
   assert.match(shellSrc, /inverseScaleForZoom/);
   assert.match(shellSrc, /wf-node-corner--tl/);
   assert.match(shellSrc, /wf-node-corner--tr/);
@@ -40,7 +41,8 @@ test('FloatingTopPill 契约：支持声明式 actions 数组与反向缩放', (
   assert.match(pillSrc, /export interface FloatingPillAction/);
   assert.match(pillSrc, /wf-floating-top-pill nodrag nowheel/);
   assert.match(pillSrc, /wf-floating-top-pill__btn--primary/);
-  assert.match(pillSrc, /useViewport/);
+  assert.match(pillSrc, /useCanvasZoom/);
+  assert.doesNotMatch(pillSrc, /\buseViewport\b/);
   assert.match(pillSrc, /inverseScaleForZoom/);
   assert.match(pillSrc, /section\?: ToolbarSection/);
   assert.match(pillSrc, /partitionToolbarActions/);
