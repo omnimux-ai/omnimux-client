@@ -8,7 +8,7 @@ import { ACTIVE_TASK_STATUSES, foregroundAddress, pushThreadPart, roomMemberAddr
 import { BOTS_SOURCE_KIND, HANDOFF_ACK, TASK_FOLLOW_UP_DELIVERY_PREFIX, deliverPrompt, headOf, isWakingMessage, readSessionEvidence, textOf } from './delivery.js'
 import { checkDirectoryOverlap, cleanWorkDir, within } from './folders.js'
 import { canonicalDir } from './scheduler.js'
-import { assertSession, deliver, flushNativeSession, observe, provisionSession } from './sessions.js'
+import { assertSession, cancelNativeSession, deliver, flushNativeSession, observe, provisionSession } from './sessions.js'
 import { BotError, findBot, hash } from './state.js'
 
 const TITLE_MAX = 80
@@ -949,12 +949,16 @@ export function createBotTasksService(ctx, {
         ?? (typeof ctx.sessionController?.resolveAgent === 'function'
           ? (await ctx.sessionController.resolveAgent(sessionId).catch(() => undefined))?.agent
           : undefined)
-      if (typeof agent?.cancel === 'function') {
-        if (agent.status === 'running' || agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length) {
-          try { agent.cancel({ kind: 'hook', reason: 'omnimux-bots/task-stopped' }, { keepInbox: false }) } catch {}
+      try {
+        if (typeof agent?.cancel === 'function') {
+          if (agent.status === 'running' || agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length) {
+            await agent.cancel({ kind: 'hook', reason: 'omnimux-bots/task-stopped' }, { keepInbox: false })
+          }
+        } else {
+          await cancelNativeSession(ctx, sessionId)
         }
-      } else if (typeof ctx.sessionController?.cancel === 'function') {
-        await ctx.sessionController.cancel({ sessionId }).catch(() => {})
+      } catch (cause) {
+        throw new BotError('unavailable', 'The task was marked stopped, but cancellation of its session could not be confirmed.', { cause })
       }
     }
     const stopped = await settleTask(bot, task, 'stopped', {

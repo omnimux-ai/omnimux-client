@@ -7,6 +7,16 @@ export function assertSession(header, sessionId, { allowSeeded = false } = {}) {
   }
 }
 
+// The pinned controller returns synchronously. An unattached session has
+// no running turn to cancel, even when its inbox still exists on disk.
+export async function cancelNativeSession(ctx, sessionId) {
+  try {
+    await ctx.sessionController.cancel({ sessionId })
+  } catch (error) {
+    if (error?.code !== 'session/not-found') throw error
+  }
+}
+
 export async function observe(ctx, sessionId, signal, projectionMode = 'none') {
   try {
     return await ctx.sessionQuery.observeSession(sessionId, { projectionMode, signal })

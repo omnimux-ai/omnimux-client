@@ -346,9 +346,9 @@ export function createGroupGoalsService(ctx, {
     }
 
     if (postStopKind === 'others') {
-      await getGroups?.()?.stopOtherRoomWork?.(roomId, actor, { reason: args.reason ?? 'Goal stopped' })?.catch?.(() => {})
+      await getGroups?.()?.stopOtherRoomWork?.(roomId, actor, { reason: args.reason ?? 'Goal stopped' })
     } else if (postStopKind === 'all') {
-      await getGroups?.()?.stopRoomWork?.(roomId, { reason: args.reason ?? 'Goal stopped' })?.catch?.(() => {})
+      await getGroups?.()?.stopRoomWork?.(roomId, { reason: args.reason ?? 'Goal stopped' })
     }
 
     if (action === 'complete' || action === 'stop') {

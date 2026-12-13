@@ -2419,3 +2419,36 @@ test('concurrent old references use a recovered marker writer while the state wr
     })
   }
 })
+
+for (const mode of ['cold', 'rejected', 'accepted', 'failed', 'live failure']) {
+  test('task stop verifies native cancellation: ' + mode, async t => {
+    const { state, ctx, runtime, evict } = await makeRuntime(t)
+    const bot = await runtime.run(newBot)
+    const task = await runtime.run(newTask(bot.botId))
+    const calls = []
+    const cancel = ({ sessionId }) => {
+      calls.push(sessionId)
+      if (mode === 'accepted') return { accepted: true }
+      const missing = Object.assign(new Error('Not attached'), { code: 'session/not-found' })
+      if (mode === 'cold') throw missing
+      if (mode === 'rejected') return Promise.reject(missing)
+      throw new Error('Driver failed to cancel')
+    }
+    if (mode === 'live failure') {
+      const agent = ctx.agents.get(task.sessionId)
+      agent.status = 'running'
+      agent.cancel = () => cancel({ sessionId: task.sessionId })
+    } else {
+      evict()
+      ctx.sessionController.resolveAgent = async () => ({ error: new Error('Unable to attach') })
+      ctx.sessionController.cancel = cancel
+    }
+    if (mode === 'failed' || mode === 'live failure') {
+      await assert.rejects(stop(runtime, task), { code: 'unavailable' })
+    } else {
+      assert.deepEqual(await stop(runtime, task), { stopped: true, taskId: task.taskId, sessionId: task.sessionId })
+    }
+    assert.deepEqual(calls, [task.sessionId])
+    assert.equal(persistedTask(state.saved, bot.botId, task.taskId).status, 'stopped')
+  })
+}

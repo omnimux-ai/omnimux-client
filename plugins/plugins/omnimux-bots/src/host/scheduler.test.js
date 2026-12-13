@@ -1026,6 +1026,384 @@ function coldHarness(t, beforeObserve) {
   return { ...h, db, interrupted, ready }
 }
 
+function coldParkedDelegation(t, { resolveError, inputs, flush, status = 'idle' } = {}) {
+  const h = coldHarness(t)
+  const workId = 'parked'
+  const sessionId = 'delegate-session'
+  const key = 'original-delivery'
+  h.db.createWork({ workId, botId: 'worker', sessionId, kind: 'task', status: 'running', originKind: 'bot' })
+  h.scheduler.recordDirectDeliveryAttempt({ workId, idempotencyKey: key, sessionId })
+  const original = createBotUserMessage({ text: 'Already queued', source: { kind: BOTS_SOURCE_KIND, idempotencyKey: key, coordWorkId: workId } })
+  const unrelated = createBotUserMessage({ text: 'Different input', source: { kind: BOTS_SOURCE_KIND, idempotencyKey: 'different-delivery' } })
+  const session = {
+    header: { id: sessionId, cwd: h.dshHome },
+    events: [{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [original] } }],
+  }
+  h.persisted.set(sessionId, session)
+  h.ready('later', sessionId)
+  const wakes = []
+  const agent = {
+    id: sessionId, session, status,
+    inbox: {
+      nextStep: [],
+      nextTurn: inputs === 'missing' ? [unrelated] : inputs === 'multiple' ? [unrelated, original] : [original],
+      remove(id) {
+        const index = this.nextTurn.findIndex(item => item.id === id)
+        if (index < 0) return false
+        this.nextTurn.splice(index, 1)
+        return true
+      },
+    },
+    followup(message) {
+      wakes.push(message)
+      this.status = 'running'
+    },
+  }
+  let resolutions = 0
+  h.ctx.sessionController.resolveAgent = async id => {
+    assert.equal(id, sessionId)
+    resolutions += 1
+    const code = await resolveError?.(resolutions)
+    if (code) return { error: Object.assign(new Error('Unable to activate the original session'), { code }) }
+    h.sessions.set(id, session)
+    h.agents.set(id, agent)
+    return { agent }
+  }
+  if (flush) h.ctx.sessions.flush = flush
+  return { ...h, workId, sessionId, key, session, original, unrelated, agent, wakes, resolutions: () => resolutions }
+}
+
+test('cold parked delegation retries a transient activation error once and wakes only the original input', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = coldParkedDelegation(t, { resolveError: attempt => attempt === 1 ? 'gateway/internal' : undefined })
+  await h.scheduler.adoptLiveWork()
+  assert.equal(h.db.getWork(h.workId).status, 'needs_verification')
+  assert.equal(h.scheduler.isWorkActive(h.workId), false)
+  assert.equal(h.resolutions(), 1)
+  assert.deepEqual(h.wakes, [])
+  t.mock.timers.tick(3)
+  await drain()
+  await h.scheduler.kickScheduler()
+  assert.equal(h.resolutions(), 2)
+  assert.equal(h.db.getWork(h.workId).status, 'running')
+  assert.equal(h.db.getWork(h.workId).activeDeliveryKey, h.key)
+  assert.equal(h.scheduler.isWorkActive(h.workId), true)
+  assert.deepEqual(h.wakes, [h.original])
+  assert.equal(h.db.getWork('later').status, 'queued')
+  assert.deepEqual(h.prompts, [])
+
+  h.emitSessionEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+  h.emitSessionEvent(h.session, { type: 'user/message', data: h.original })
+  h.agent.status = 'idle'
+  // The normal dispatch method must receive only the later work once the
+  // original native input ends. Record it separately from the adopted wake.
+  h.agent.followup = message => h.prompts.push(message)
+  h.emitSessionEvent(h.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  await h.scheduler.kickScheduler()
+  assert.equal(h.db.getWork(h.workId).status, 'done')
+  assert.deepEqual(h.wakes, [h.original])
+  assert.equal(h.prompts.length, 1)
+  assert.equal(h.prompts[0].source.coordWorkId, 'later')
+})
+
+for (const [label, options, attempts] of [
+  ['persistent activation error', { resolveError: () => 'session/writer-held' }, 2],
+  ['missing original session', { resolveError: () => 'session/not-found' }, 1],
+  ['API-owned agent', { resolveError: () => 'session/agent-busy' }, 1],
+  ['stale queue receipt', { inputs: 'missing' }, 1],
+  ['unrelated running turn', { inputs: 'missing', status: 'running' }, 1],
+  ['queue order conflict', { inputs: 'multiple' }, 1],
+  ['flush not confirmed after wake', { flush: async () => false }, 1],
+  ['flush missing acknowledgement after wake', { flush: async () => undefined }, 1],
+  ['flush rejected after wake', { flush: async () => { throw new Error('Writer error after wake') } }, 1],
+]) {
+  test('cold parked delegation holds the original delivery after ' + label, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const h = coldParkedDelegation(t, options)
+    const queue = h.agent.inbox.nextTurn.slice()
+    await h.scheduler.adoptLiveWork()
+    t.mock.timers.tick(3)
+    await drain()
+    await h.scheduler.adoptLiveWork()
+    t.mock.timers.tick(100)
+    await drain()
+    await h.scheduler.kickScheduler()
+    const held = h.db.getWork(h.workId)
+    assert.equal(held.status, 'needs_verification')
+    assert.equal(held.activeDeliveryKey, h.key)
+    assert.equal(h.scheduler.isWorkActive(h.workId), false)
+    assert.equal(h.resolutions(), attempts)
+    assert.deepEqual(h.wakes, options.flush ? [h.original] : [])
+    assert.deepEqual(h.agent.inbox.nextTurn, options.flush ? [] : queue)
+    assert.equal(h.db.getWork('later').status, 'queued')
+    assert.deepEqual(h.prompts, [])
+  })
+}
+
+test('cold parked delegation adopts a running driver with the original input queued without a wake', async t => {
+  const h = coldParkedDelegation(t, { status: 'running', inputs: 'multiple' })
+  await h.scheduler.adoptLiveWork()
+  assert.equal(h.db.getWork(h.workId).status, 'running')
+  assert.equal(h.scheduler.isWorkActive(h.workId), true)
+  assert.equal(h.resolutions(), 1)
+  assert.deepEqual(h.wakes, [])
+  assert.deepEqual(h.agent.inbox.nextTurn, [h.unrelated, h.original])
+  assert.equal(h.db.getWork('later').status, 'queued')
+})
+
+test('cold parked delegation does not restore a spent retry when reopening the database', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = coldParkedDelegation(t, { resolveError: () => 'session/writer-held' })
+  await h.scheduler.adoptLiveWork()
+  t.mock.timers.tick(3)
+  await drain()
+  assert.equal(h.resolutions(), 2)
+  assert.equal(h.db.getWork(h.workId).apiMeta.lastRecheckedDelivery, h.key)
+  h.cleanup()
+
+  const restarted = createScheduler(h.ctx, { dshHome: h.dshHome, recoveryTimeoutMs: 30, recoveryRetryMs: 3 })
+  try {
+    await restarted.adoptLiveWork()
+    t.mock.timers.tick(100)
+    await drain()
+    assert.equal(h.resolutions(), 2)
+    assert.equal(restarted.coordDb.getWork(h.workId).status, 'needs_verification')
+    assert.equal(restarted.coordDb.getWork(h.workId).activeDeliveryKey, h.key)
+    assert.equal(restarted.coordDb.getWork('later').status, 'queued')
+    assert.deepEqual(h.wakes, [])
+    assert.deepEqual(h.prompts, [])
+  } finally {
+    restarted.close()
+  }
+})
+
+for (const startsTurn of [false, true]) {
+  test('cold parked delegation cancels the auto retry after an ambiguous manual wake' + (startsTurn ? ' with a first turn' : ''), async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const h = coldParkedDelegation(t, {
+      resolveError: attempt => attempt === 1 ? 'gateway/internal' : undefined,
+      flush: async () => false,
+    })
+    if (startsTurn) {
+      const followup = h.agent.followup.bind(h.agent)
+      h.agent.followup = input => {
+        followup(input)
+        h.emitSessionEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+      }
+    }
+    await h.scheduler.adoptLiveWork()
+    await assert.rejects(h.scheduler.resumeReturnedWork(h.db.getWork(h.workId)), { code: 'unknown-delivery' })
+    assert.equal(h.db.getWork(h.workId).status, 'needs_verification')
+    assert.deepEqual(h.wakes, [h.original])
+    h.cleanup()
+
+    // The old disk queue can still contain the input when the manual wake
+    // and its turn start never reached stable storage.
+    h.agents.delete(h.sessionId)
+    h.sessions.delete(h.sessionId)
+    h.agent.status = 'idle'
+    h.agent.inbox.nextTurn.push(h.original)
+    const restarted = createScheduler(h.ctx, { dshHome: h.dshHome, recoveryTimeoutMs: 30, recoveryRetryMs: 3 })
+    try {
+      await restarted.adoptLiveWork()
+      t.mock.timers.tick(100)
+      await drain()
+      assert.equal(h.resolutions(), 2)
+      assert.deepEqual(h.wakes, [h.original])
+      assert.equal(restarted.coordDb.getWork(h.workId).status, 'needs_verification')
+      assert.equal(restarted.coordDb.getWork(h.workId).activeDeliveryKey, h.key)
+    } finally {
+      restarted.close()
+    }
+  })
+}
+
+for (const [path, savedReceipt] of [['automatic', false], ['manual', false], ['automatic', true]]) {
+  test('cold parked delegation reopens SQLite after an unconfirmed ' + path + ' wake' + (savedReceipt ? ' with a saved result' : ''), async t => {
+    const enteredFlush = Promise.withResolvers()
+    const releaseFlush = Promise.withResolvers()
+    let firstHost = true
+    const h = coldParkedDelegation(t, { flush: async () => {
+      if (!firstHost) return true
+      enteredFlush.resolve()
+      return releaseFlush.promise
+    } })
+    if (path === 'manual') h.db.pauseWork(h.workId, { status: 'needs_verification', reason: 'native_claim_returned' })
+    const operation = path === 'manual'
+      ? h.scheduler.resumeReturnedWork(h.db.getWork(h.workId))
+      : h.scheduler.adoptLiveWork()
+    await enteredFlush.promise
+    assert.deepEqual(h.wakes, [h.original])
+    assert.equal(h.db.getWork(h.workId).status, 'running')
+    h.cleanup()
+
+    // Reopen the coordination file with the original persisted inbox, which
+    // may still be present when the first Host exits before confirming flush.
+    firstHost = false
+    h.agents.delete(h.sessionId)
+    h.sessions.delete(h.sessionId)
+    h.agent.status = 'idle'
+    if (savedReceipt) {
+      h.session.events.push(
+        { type: 'turn/start', data: { turn: 1 } },
+        { type: 'user/message', data: h.original },
+        { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Saved result' }] } } },
+        { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+      )
+    } else {
+      h.agent.inbox.nextTurn.push(h.original)
+    }
+    const restarted = createScheduler(h.ctx, { dshHome: h.dshHome })
+    try {
+      await restarted.adoptLiveWork()
+      const found = restarted.coordDb.getWork(h.workId)
+      if (savedReceipt) {
+        assert.equal(found.status, 'done')
+        assert.equal(found.resultSummary, 'Saved result')
+        assert.equal(h.wakes.filter(input => input.id === h.original.id).length, 1)
+      } else {
+        assert.equal(found.status, 'needs_verification')
+        assert.equal(found.activeDeliveryKey, h.key)
+        assert.deepEqual(h.wakes, [h.original])
+        assert.equal(restarted.coordDb.getWork('later').status, 'queued')
+        assert.equal((await restarted.resumeReturnedWork(found)).resumed, true)
+        assert.deepEqual(h.wakes, [h.original, h.original])
+      }
+    } finally {
+      restarted.close()
+      releaseFlush.resolve(false)
+      if (path === 'manual') {
+        await assert.rejects(operation, error => ['coordination/closed', 'unknown-delivery'].includes(error.code))
+      } else {
+        await operation
+      }
+    }
+  })
+}
+
+for (const path of ['automatic', 'manual']) {
+  test('cold parked delegation cannot wake if SQLite rejects the ' + path + ' wake record', async t => {
+    const h = coldParkedDelegation(t)
+    const db = new DatabaseSync(h.scheduler.dbPath)
+    try {
+      db.exec(`CREATE TRIGGER test_reject_wake_record BEFORE UPDATE OF api_meta_json ON works
+        WHEN NEW.work_id = 'parked' AND json_extract(NEW.api_meta_json, '$.issuedQueueWakeKey') IS NOT NULL
+        BEGIN SELECT RAISE(ABORT, 'wake record rejected'); END`)
+    } finally {
+      db.close()
+    }
+    if (path === 'manual') h.db.pauseWork(h.workId, { status: 'needs_verification', reason: 'native_claim_returned' })
+    const statusBefore = h.db.getWork(h.workId).status
+    await assert.rejects(path === 'manual'
+      ? h.scheduler.resumeReturnedWork(h.db.getWork(h.workId))
+      : h.scheduler.adoptLiveWork(), /wake record rejected/)
+    assert.equal(h.db.getWork(h.workId).status, statusBefore)
+    assert.equal(h.scheduler.isWorkActive(h.workId), false)
+    assert.equal(h.db.getWork(h.workId).activeDeliveryKey, h.key)
+    assert.deepEqual(h.wakes, [])
+    assert.deepEqual(h.agent.inbox.nextTurn, [h.original])
+  })
+}
+
+test('cold parked delegation wakes a new key even when the work has an older wake record', async t => {
+  const h = coldParkedDelegation(t)
+  h.db.updateApiMeta(h.workId, { issuedQueueWakeKey: 'older-delivery' })
+  await h.scheduler.adoptLiveWork()
+  assert.deepEqual(h.wakes, [h.original])
+  assert.equal(h.db.getWork(h.workId).status, 'running')
+  assert.equal(h.db.getWork(h.workId).apiMeta.issuedQueueWakeKey, h.key)
+})
+
+for (const path of ['automatic', 'manual']) {
+  test('cold parked delegation holds an unconfirmed ' + path + ' wake with a newer revision', async t => {
+    const entered = Promise.withResolvers()
+    const flush = Promise.withResolvers()
+    const h = coldParkedDelegation(t, { flush: async () => {
+      entered.resolve()
+      return flush.promise
+    } })
+    if (path === 'manual') h.db.pauseWork(h.workId, { status: 'needs_verification', reason: 'native_claim_returned' })
+    const operation = path === 'manual'
+      ? h.scheduler.resumeReturnedWork(h.db.getWork(h.workId))
+      : h.scheduler.adoptLiveWork()
+    await entered.promise
+    const revised = h.db.receiveMessage({ workId: h.workId, kind: 'revise', bodyPreview: 'Keep this revision' })
+    flush.resolve(false)
+    if (path === 'manual') await assert.rejects(operation, { code: 'unknown-delivery' })
+    else await operation
+    const held = h.db.getWork(h.workId)
+    assert.equal(held.status, 'needs_verification')
+    assert.equal(held.activeDeliveryKey, h.key)
+    assert.equal(held.revision, revised.work.revision)
+    assert.equal(h.scheduler.isWorkActive(h.workId), false)
+    assert.deepEqual(h.db.listInbox(h.workId, { unreadOnly: true }).map(row => row.seq), [revised.message.seq])
+    assert.deepEqual(h.wakes, [h.original])
+    assert.deepEqual(h.prompts, [])
+  })
+}
+
+for (const stage of ['cold probe', 'attachment']) {
+  test('cold parked delegation keeps the original input and the newer revision during ' + stage, async t => {
+    const entered = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const wait = async () => { entered.resolve(); await release.promise }
+    const h = coldParkedDelegation(t, { resolveError: stage === 'attachment' ? wait : undefined })
+    if (stage === 'cold probe') {
+      const observe = h.ctx.sessionQuery.observeSession
+      h.ctx.sessionQuery.observeSession = async (...args) => {
+        const cut = await observe(...args)
+        await wait()
+        return cut
+      }
+    }
+    const startup = h.scheduler.adoptLiveWork()
+    await entered.promise
+    const revised = h.db.receiveMessage({ workId: h.workId, kind: 'revise', bodyPreview: 'Keep this revision' })
+    release.resolve()
+    await startup
+    assert.equal(h.db.getWork(h.workId).activeDeliveryKey, h.key)
+    assert.equal(h.db.getWork(h.workId).revision, revised.work.revision)
+    assert.equal(h.scheduler.isWorkActive(h.workId), true)
+    assert.deepEqual(h.db.listInbox(h.workId, { unreadOnly: true }).map(row => row.seq), [revised.message.seq])
+    assert.deepEqual(h.wakes, [h.original])
+    assert.deepEqual(h.prompts, [])
+  })
+}
+
+test('cold parked delegation rechecks the message identity before a retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = coldParkedDelegation(t, { resolveError: attempt => attempt === 1 ? 'gateway/internal' : undefined })
+  await h.scheduler.adoptLiveWork()
+  const replacement = { ...h.original, id: h.original.id + '-different' }
+  h.session.events[0].data.inserted = [replacement]
+  h.agent.inbox.nextTurn[0] = replacement
+  t.mock.timers.tick(3)
+  await drain()
+  assert.equal(h.resolutions(), 1)
+  assert.equal(h.db.getWork(h.workId).status, 'needs_verification')
+  assert.deepEqual(h.wakes, [])
+  assert.deepEqual(h.prompts, [])
+})
+
+test('cold parked delegation never wakes after stop during a retry activation', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const gate = Promise.withResolvers()
+  const h = coldParkedDelegation(t, { resolveError: attempt => attempt === 1 ? 'gateway/internal' : gate.promise })
+  t.after(() => gate.resolve())
+  await h.scheduler.adoptLiveWork()
+  t.mock.timers.tick(3)
+  await drain()
+  assert.equal(h.resolutions(), 2)
+  h.db.stopWork(h.workId)
+  gate.resolve()
+  await drain()
+  assert.equal(h.db.getWork(h.workId).status, 'stopped')
+  assert.equal(h.scheduler.isWorkActive(h.workId), false)
+  assert.deepEqual(h.wakes, [])
+  assert.deepEqual(h.agent.inbox.nextTurn, [h.original])
+  assert.deepEqual(h.prompts, [])
+})
+
 test('cold startup isolates an unresponsive session, keeps locks and rechecks the original delivery once', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const stalled = Promise.withResolvers()

@@ -18,7 +18,7 @@ import { BOTS_SOURCE_KIND, deliverPrompt, headOf, textOf, wakeSingleQueuedInput 
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir } from './folders.js'
 import { searchGroupBook } from './group-search.js'
 import { canonicalDir } from './scheduler.js'
-import { provisionSession, observe } from './sessions.js'
+import { cancelNativeSession, provisionSession, observe } from './sessions.js'
 import { BotError } from './state.js'
 import { ROOM_LOG_CACHE_MAX } from './ledger.js'
 import { isExplicitRoomStop, recoverInvitation, roomTurnEvidence } from './room-recovery.js'
@@ -166,6 +166,8 @@ export function createGroupsService(ctx, {
 } = {}) {
   const activeSpeakers = new Map() // `${roomId}:${botId}` -> state
   const roomQueues = new Map() // roomId -> Promise
+  const invitationReads = new Map() // One transcript read per reserved member slot.
+  const memberStops = new Map() // roomId or roomId:botId -> current stop record
   const roomSessionInflight = new Map() // roomId -> Promise
   const sessionWaiters = new Map() // sessionId -> { roomId, botId, workId, callId, chunks, settle }
   const wakingParents = new Set()
@@ -216,6 +218,55 @@ export function createGroupsService(ctx, {
   function isSpeakingInRoom(botId, roomId) {
     if (!botId || !roomId) return false
     return activeSpeakers.has(`${roomId}:${botId}`)
+  }
+
+  function memberStopGuard(roomId, botId) {
+    const key = `${roomId}:${botId}`
+    const roomStop = memberStops.get(roomId)
+    const memberStop = memberStops.get(key)
+    const available = !roomStop?.pending && !memberStop?.pending
+    return () => available && !disposed && memberStops.get(roomId) === roomStop && memberStops.get(key) === memberStop
+  }
+
+  async function withStoppingMembers(roomId, botIds, stop, { all = false } = {}) {
+    const keys = [...new Set(botIds)].map(botId => `${roomId}:${botId}`)
+    if (all) keys.push(roomId) // Members may join during an outstanding cancellation.
+    for (const key of keys) {
+      const previous = memberStops.get(key)
+      // Replace the record to invalidate work that started before this stop.
+      memberStops.set(key, { pending: (previous?.pending ?? 0) + 1 })
+      // An active recovery can await more evidence even after its waiter was
+      // stopped. Leave session provisioning serialized for the next turn.
+      invitationReads.get(key)?.()
+      if (activeSpeakers.has(key)) roomQueues.delete('turn:' + key)
+    }
+    try {
+      return await stop()
+    } finally {
+      for (const key of keys) memberStops.get(key).pending -= 1
+    }
+  }
+
+  function isMemberStopping(roomId, botId) {
+    return Boolean(memberStops.get(roomId)?.pending || memberStops.get(`${roomId}:${botId}`)?.pending)
+  }
+
+  function discardStoppedMemberInput(roomId, botId, sessionId) {
+    const agent = ctx.agents?.get?.(sessionId)
+    if (agent?.session?.header?.id !== sessionId || !hasCoordDb()) return
+    const db = coordDb()
+    // A cold Session can still hold an input from before the stop. Remove only
+    // this member's definitively stopped work before an enqueue wakes the driver.
+    for (const message of [...(agent.inbox?.nextStep ?? []), ...(agent.inbox?.nextTurn ?? [])]) {
+      const source = message.source
+      if (source?.kind !== BOTS_SOURCE_KIND || source.roomId !== roomId || source.botId !== botId || !source.coordWorkId) continue
+      const work = db.getWork(source.coordWorkId)
+      if (work?.status !== 'stopped' || work.kind !== 'room_work' || work.originKind !== 'group' ||
+          work.roomId !== roomId || work.botId !== botId || work.sessionId !== sessionId) continue
+      if (!agent.inbox.remove?.(message.id)) {
+        throw new BotError('unknown-delivery', 'A stopped group message is still in the native inbox.')
+      }
+    }
   }
 
   function listActiveRoomSpeakers(roomId) {
@@ -880,17 +931,38 @@ export function createGroupsService(ctx, {
     const queueKey = 'turn:' + key
     const ready = roomQueues.get(queueKey) ?? Promise.resolve()
     const progress = { yielded: false, workId: input.workId }
+    const isCurrent = memberStopGuard(input.roomId, input.botId)
+    const stopped = () => {
+      if (!disposed && input.workId) stopGroupWorks(input.roomId, [input.botId], 'Group member stopped', 'user', input.workId)
+      return { status: 'stopped', text: '' }
+    }
     const started = ready.then(async () => {
-      if (disposed) return { status: 'stopped', text: '' }
-      if (!input.restoreRow) return startMemberTurn(input, progress)
+      if (!isCurrent()) return stopped()
+      if (!input.restoreRow) return startMemberTurn(input, progress, isCurrent)
       // Reserve the member slot before reading a potentially slow transcript.
       const work = coordDb().getWork(input.workId)
       if (work?.status !== 'idle') return
       const room = findRoom(getState(), input.roomId)
-      const restored = room && await recoverInvitation(ctx, room, work, input.restoreRow)
-      if (disposed || coordDb().getWork(input.workId)?.status !== 'idle') return
+      // Stopping a member must free its slot even if storage ignores abort.
+      const controller = new AbortController()
+      const cancelled = Promise.withResolvers()
+      const cancel = () => {
+        cancelled.resolve()
+        controller.abort()
+      }
+      invitationReads.set(key, cancel)
+      let restored
+      try {
+        restored = room && await Promise.race([
+          recoverInvitation(ctx, room, work, input.restoreRow, controller.signal), cancelled.promise,
+        ])
+      } finally {
+        if (invitationReads.get(key) === cancel) invitationReads.delete(key)
+      }
+      if (!isCurrent()) return stopped()
+      if (coordDb().getWork(input.workId)?.status !== 'idle') return
       if (!restored) return suspendDelivery(input.workId)
-      return startMemberTurn(restored, progress)
+      return startMemberTurn(restored, progress, isCurrent)
     }).catch(error => {
       if (!disposed && input.routeKind === 'call' && input.workId && !input.recovery && writableCoordDb()) {
         const work = coordDb().getWork(input.workId)
@@ -914,6 +986,10 @@ export function createGroupsService(ctx, {
     let timer
     const grace = new Promise(resolve => {
       timer = setTimeout(() => {
+        if (!isCurrent()) {
+          resolve({ status: 'stopped', text: '' })
+          return
+        }
         progress.yielded = true
         const { roomId, botId, callId } = input
         const { workId, sessionId } = progress
@@ -940,8 +1016,8 @@ export function createGroupsService(ctx, {
     files,
     contentParts,
     extraContextTexts,
-  }, progress) {
-    if (disposed) return { status: 'stopped', text: '' }
+  }, progress, isCurrent) {
+    if (!isCurrent()) return { status: 'stopped', text: '' }
     const stateObj = getState()
     const room = findRoom(stateObj, roomId)
     const bot = stateObj.bots?.[botId]
@@ -968,7 +1044,7 @@ export function createGroupsService(ctx, {
       }
     }
     let activeMemberSessionId = recovery?.sessionId ?? await ensureMemberSession(room, bot)
-    if (disposed) return { status: 'stopped', text: '' }
+    if (!isCurrent()) return { status: 'stopped', text: '' }
 
     let workId = providedWorkId
     if (!workId && writableCoordDb()) {
@@ -1007,7 +1083,7 @@ export function createGroupsService(ctx, {
       target.seen[botId] = Math.max(target.seen[botId] ?? 0, latestSeq ?? 0)
     })
 
-    if (disposed || getState().rooms?.[roomId]?.sessions?.[botId] !== activeMemberSessionId ||
+    if (!isCurrent() || getState().rooms?.[roomId]?.sessions?.[botId] !== activeMemberSessionId ||
         (workId && !canDispatch(coordDb().getWork(workId), getState().rooms?.[roomId]))) {
       return { status: 'stopped', text: '' }
     }
@@ -1039,7 +1115,7 @@ export function createGroupsService(ctx, {
     activeSpeakers.set(activeKey, turnState)
     emitRoomEvent({ type: 'room-speaker', roomId, botId, status: 'working', callId, workId })
     if (!recovery) await groupGoals()?.goalTaskWorking?.(roomId, botId)?.catch?.(() => {})
-    if (disposed || abortController.signal.aborted) return { status: 'stopped', text: '' }
+    if (!isCurrent() || abortController.signal.aborted) return { status: 'stopped', text: '' }
 
     const mediaParts = Array.isArray(contentParts) ? contentParts.filter(p => p && typeof p === 'object') : []
     const nonImageParts = mediaParts.filter(p => p.type !== 'image')
@@ -1059,7 +1135,7 @@ export function createGroupsService(ctx, {
       }
     }
 
-    if (disposed || abortController.signal.aborted) return { status: 'stopped', text: '' }
+    if (!isCurrent() || abortController.signal.aborted) return { status: 'stopped', text: '' }
     let settleTurnPromise
     const settledPromise = new Promise((resolve) => {
       settleTurnPromise = resolve
@@ -1074,7 +1150,7 @@ export function createGroupsService(ctx, {
       sessionWaiters.delete(poisonedSid)
       const freshRoom = findRoom(getState(), roomId) ?? latestRoomSnap
       const nextSid = await ensureMemberSession(freshRoom, bot, { forceRotateFrom: poisonedSid })
-      if (disposed || turnState.settled || abortController.signal.aborted) return
+      if (!isCurrent() || turnState.settled || abortController.signal.aborted) return
       activeMemberSessionId = nextSid
       turnState.sessionId = nextSid
       deliveryKey += '-fallback'
@@ -1083,22 +1159,27 @@ export function createGroupsService(ctx, {
     }
 
     const replyKey = () => digest(['room-reply', workId, deliveryKey])
-    const logReply = entry => mutateRoom(roomId, async target => {
+    const logReply = (entry, stoppedByRequest = false) => mutateRoom(roomId, async target => {
+      if (!isCurrent() && !stoppedByRequest) return { __skipSave: true }
       const postKey = replyKey()
       const existing = ledger?.findByPostKey(groupBook(roomId), postKey)
       if (existing && existing.seq > (target.seq ?? 0)) await reconcileLedger(target)
       return existing ?? appendRoomRow(target, { ...entry, postKey })
     })
 
-    const commitTurn = async ({ status = 'done', text = '', error } = {}) => {
+    const commitTurn = async ({ status = 'done', text = '', error, stoppedByRequest = false } = {}) => {
       if (turnState.settled || disposed) return
+      if (!isCurrent() && status !== 'stopped') {
+        status = 'stopped'
+        text = ''
+      }
       if (status === 'failed' && mediaParts.length > 0 && !turnState.mediaFallbackTried && isUnsupportedMediaError(error)) {
         await retryTextOnlyFallback()
         return
       }
       turnState.settled = true
-      activeSpeakers.delete(activeKey)
-      sessionWaiters.delete(activeMemberSessionId)
+      if (activeSpeakers.get(activeKey) === turnState) activeSpeakers.delete(activeKey)
+      if (sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) sessionWaiters.delete(activeMemberSessionId)
 
       const parsed = parseBotText(text)
       const currentRoom = findRoom(getState(), roomId)
@@ -1136,7 +1217,7 @@ export function createGroupsService(ctx, {
           ...(mentions.found.length ? { mentions: mentions.found.map(m => m.id) } : {}),
           ...(progress.yielded ? { lateReply: true } : {}),
         })
-        if (!willParkOrSynthesize) {
+        if (!willParkOrSynthesize && isCurrent()) {
           await groupGoals()?.goalTaskReported?.(roomId, botId)?.catch?.(() => {})
         }
       } else if (status === 'done' && parsed.passed && currentRoom && !willParkOrSynthesize) {
@@ -1160,8 +1241,8 @@ export function createGroupsService(ctx, {
           route: roomVisible(),
           ...(callId ? { callId } : {}),
         })
-        await groupGoals()?.goalTaskReset?.(roomId, botId, errText)?.catch?.(() => {})
-      } else if (status === 'stopped' && currentRoom && !currentRoom.stoppedAt) {
+        if (isCurrent()) await groupGoals()?.goalTaskReset?.(roomId, botId, errText)?.catch?.(() => {})
+      } else if (status === 'stopped' && currentRoom && !currentRoom.stoppedAt && (isCurrent() || stoppedByRequest)) {
         loggedRow = await logReply({
           from: bot.id,
           fromName: bot.name,
@@ -1169,7 +1250,12 @@ export function createGroupsService(ctx, {
           kind: 'stopped',
           route: roomVisible(),
           ...(callId ? { callId } : {}),
-        })
+        }, stoppedByRequest)
+      }
+
+      if (status !== 'stopped' && !isCurrent()) {
+        settleTurnPromise({ status: 'stopped', text: '', workId, callId })
+        return
       }
 
       const wokenGroupParents = []
@@ -1279,7 +1365,7 @@ export function createGroupsService(ctx, {
       if (activeSpeakers.get(activeKey) === turnState) activeSpeakers.delete(activeKey)
       if (sessionWaiters.get(activeMemberSessionId)?.workId === workId) sessionWaiters.delete(activeMemberSessionId)
       settleTurnPromise({ status: 'needs_verification', workId, callId })
-      if (workId && !disposed) suspendDelivery(workId)
+      if (workId && isCurrent()) suspendDelivery(workId)
     }
 
     const finalizeTurn = async result => {
@@ -1290,13 +1376,20 @@ export function createGroupsService(ctx, {
         warn('The group reply requires verification', error)
       }
     }
+    turnState.settle = finalizeTurn
 
     const wake = async () => {
-      if (disposed || turnState.settled || turnState.rearmed) return
+      if (!isCurrent() || turnState.settled || turnState.rearmed) return
       if (ctx.agents?.get?.(activeMemberSessionId)?.status === 'running') return
       turnState.rearmed = true
-      const woken = await wakeSingleQueuedInput(ctx, activeMemberSessionId, deliveryKey).catch(() => false)
-      if (!woken && !turnState.settled && !disposed) holdTurn()
+      let woken = false
+      try {
+        discardStoppedMemberInput(roomId, botId, activeMemberSessionId)
+        woken = await wakeSingleQueuedInput(ctx, activeMemberSessionId, deliveryKey)
+      } catch (error) {
+        warn('Could not resume the native group inbox', error)
+      }
+      if (!woken && !turnState.settled && isCurrent()) holdTurn()
     }
 
     const registerWaiter = (targetSessionId) => {
@@ -1335,6 +1428,11 @@ export function createGroupsService(ctx, {
             ...(workId ? { coordWorkId: workId } : {}),
           },
           signal: abortController.signal,
+          canSend: () => {
+            if (!isCurrent()) return false
+            discardStoppedMemberInput(roomId, botId, targetSessionId)
+            return true
+          },
         }))
         .then(async (res) => {
           if (turnState.settled) return
@@ -1365,9 +1463,10 @@ export function createGroupsService(ctx, {
     if (recovery) {
       // Install before the final read so completion during startup is not missed.
       const recheck = async () => {
-        if (turnState.settled || disposed) return
-        const proof = await roomTurnEvidence(ctx, activeMemberSessionId, deliveryKey).catch(() => undefined)
-        if (turnState.settled || disposed) return
+        const isCurrentTurn = () => isCurrent() && !turnState.settled
+        if (!isCurrentTurn()) return
+        const proof = await roomTurnEvidence(ctx, activeMemberSessionId, deliveryKey, isCurrentTurn).catch(() => undefined)
+        if (!isCurrentTurn()) return
         if (TERMINAL_STATUSES.has(proof?.status)) await finalizeTurn(proof)
         else if (!proof) holdTurn()
         else if (proof.status === 'queued') await wake()
@@ -1403,6 +1502,7 @@ export function createGroupsService(ctx, {
     const parentWork = db.getWork(parentWorkId)
     if (!parentWork || !['running', 'idle', 'queued', 'waiting'].includes(parentWork.status)) return
     if (parentWork.kind !== 'room_work' || parentWork.originKind !== 'group') return
+    if (isMemberStopping(parentWork.roomId, parentWork.botId)) return
     const openWaits = db.listWaits({ workId: parentWorkId, status: 'open' }).filter(w => w.required)
     if (openWaits.length > 0) {
       if (!parentWork.activeDeliveryKey && (parentWork.status === 'running' || parentWork.status === 'queued')) {
@@ -1496,7 +1596,7 @@ export function createGroupsService(ctx, {
       await enqueueRoomWork(room.id, async () => {
         for (const bot of recipients) {
           const latestRoom = findRoom(getState(), room.id)
-          if (!latestRoom || (latestRoom.stoppedAt && latestRoom.stoppedAt > Date.now() - 5)) break
+          if (!latestRoom || latestRoom.stoppedAt) break
           results.push(await runOne(bot))
         }
       })
@@ -1680,15 +1780,7 @@ export function createGroupsService(ctx, {
     const sectionsChanged = Boolean(hasSectionPatch && workingSections && workingSections.length !== (stateObj.sections ?? []).length)
 
     const removedMembers = (existing.members ?? []).filter(id => !nextMembers.includes(id))
-    for (const removedId of removedMembers) {
-      await stopRoomMember(existing.id, removedId, { reason: 'Removed from group', quiet: true })
-      const sid = existing.sessions?.[removedId]
-      if (sid) {
-        await extraFolders?.clearWritableRoots?.(sid)
-      }
-    }
-
-    const updatedRoom = await mutateState((draft) => {
+    const saveMembership = () => mutateState((draft) => {
       if (sectionsChanged) draft.sections = workingSections
       const target = draft.rooms?.[existing.id]
       if (!target) return undefined
@@ -1718,6 +1810,19 @@ export function createGroupsService(ctx, {
         if (target.memberDirs) delete target.memberDirs[removedId]
       }
       return structuredClone(target)
+    })
+
+    // Keep every departing member fenced through the roster commit, including
+    // while a different member's native cancellation is still pending.
+    const updatedRoom = await withStoppingMembers(existing.id, removedMembers, async () => {
+      if (removedMembers.length) {
+        assertStopped(await stopMembers(existing.id, removedMembers, 'Removed from group'))
+        for (const id of removedMembers) {
+          const sid = existing.sessions?.[id]
+          if (sid) extraFolders?.clearWritableRoots?.(sid)
+        }
+      }
+      return saveMembership()
     })
 
     for (const removedId of removedMembers) {
@@ -1769,20 +1874,22 @@ export function createGroupsService(ctx, {
     const existing = pickRoom(roomRef, stateObj)
     if (!existing) throw new BotError('not-found', `Group "${String(roomRef ?? '')}" does not exist.`)
 
-    await stopRoomWork(existing.id, { reason: 'Group deleted', quiet: true })
-    await roomReports()?.forgetRoomReports?.(existing)
-    if (existing.sessionId) {
-      await extraFolders?.clearWritableRoots?.(existing.sessionId)
-    }
-    for (const sid of Object.values(existing.sessions ?? {})) {
-      if (sid) await extraFolders?.clearWritableRoots?.(sid)
-    }
-    ledger?.drop?.(groupBook(existing.id))
-    ledger?.drop?.(relayContextBook(existing.id))
+    await withStoppingMembers(existing.id, existing.members, async () => {
+      await stopRoomWork(existing.id, { reason: 'Group deleted', quiet: true })
+      await roomReports()?.forgetRoomReports?.(existing)
+      if (existing.sessionId) {
+        await extraFolders?.clearWritableRoots?.(existing.sessionId)
+      }
+      for (const sid of Object.values(existing.sessions ?? {})) {
+        if (sid) await extraFolders?.clearWritableRoots?.(sid)
+      }
+      ledger?.drop?.(groupBook(existing.id))
+      ledger?.drop?.(relayContextBook(existing.id))
 
-    await mutateState((draft) => {
-      if (draft.rooms) delete draft.rooms[existing.id]
-    })
+      await mutateState((draft) => {
+        if (draft.rooms) delete draft.rooms[existing.id]
+      })
+    }, { all: true })
     await onGroupDeleted?.(existing)
     onStateChanged()
     emitRoomEvent({ type: 'room-deleted', roomId: existing.id })
@@ -1846,6 +1953,9 @@ export function createGroupsService(ctx, {
         members, adminId: target.admin, mode: target.mode ?? 'admin',
         mentions: explicit.length ? { all: false, found: explicit } : parseMentions(cleanText, members),
       })
+      if (memberStops.get(target.id)?.pending || route.to?.some(id => isMemberStopping(target.id, id))) {
+        throw new BotError('conflict', 'The group or recipient is stopping. Try sending again after it has stopped.')
+      }
       const reportId = intent === 'request' && report_back === true ? randomUUID() : undefined
       if (reportId && !fromBotId) throw new BotError('invalid', 'report_back requires a calling Bot session.')
       delete target.stoppedAt
@@ -1923,12 +2033,16 @@ export function createGroupsService(ctx, {
     const cleanText = trimString(text)
     if (!cleanText) throw new BotError('invalid', 'Delegation text is required.')
 
+    const callerIsCurrent = memberStopGuard(room.id, callerBot.id)
+    const targetIsCurrent = memberStopGuard(room.id, targetBot.id)
+    const canCall = () => callerIsCurrent() && targetIsCurrent()
+    if (!canCall()) throw new BotError('stale', 'The group or member is stopping.')
     const targetSessionId = await ensureMemberSession(room, targetBot)
     let childWorkId
     const callId = `gcall-${randomUUID()}`
     const route = roomCall([targetBot.id], { expectsResult: true, follows, callId, parentWorkId })
     const row = await mutateRoom(room.id, target => {
-      if (target.sessionId !== room.sessionId || target.sessions?.[targetBot.id] !== targetSessionId ||
+      if (!canCall() || target.sessionId !== room.sessionId || target.sessions?.[targetBot.id] !== targetSessionId ||
           !target.members.includes(callerBot.id) || !target.members.includes(targetBot.id) || target.stoppedAt) {
         throw new BotError('stale', 'The group changed before delegation.')
       }
@@ -1937,6 +2051,7 @@ export function createGroupsService(ctx, {
       })
     })
     if (!row) throw new BotError('not-found', 'Group no longer exists.')
+    if (!canCall()) throw new BotError('stale', 'The group or member stopped before delegation.')
 
     // Persist the intent before creating any required dependency. A failed
     // write or registration must never leave a child the caller waits on.
@@ -2025,62 +2140,105 @@ export function createGroupsService(ctx, {
     })
   }
 
+  function stopGroupWorks(roomId, botIds, reason, by, workId) {
+    if (!writableCoordDb()) return
+    const db = coordDb()
+    const works = workId
+      ? [db.getWork(workId)]
+      : db.listWorks({ roomId, kind: 'room_work', activeOnly: true, limit: -1 })
+    for (const work of works) {
+      if (work?.kind !== 'room_work' || work.originKind !== 'group' || work.roomId !== roomId || !botIds.includes(work.botId) ||
+          TERMINAL_STATUSES.has(work.status)) continue
+      const result = db.stopWork(work.workId, { reason, by })
+      for (const id of result.wokenParents) {
+        const parent = db.getWork(id)
+        if (parent?.originKind === 'group') void scheduleGroupParentWake(id)
+        else void scheduler?.kickScheduler?.({ workId: id })?.catch(error => warn('Could not wake the caller of stopped group work', error))
+      }
+    }
+  }
+
+  async function stopMemberExecution(roomId, botId, reason, by) {
+    const key = `${roomId}:${botId}`
+    const active = activeSpeakers.get(key)
+    let settlement
+    if (active) {
+      active.abortController?.abort?.()
+      sessionWaiters.delete(active.sessionId)
+      if (active.settle) {
+        settlement = active.settle({ status: 'stopped', error: reason, stoppedByRequest: true })
+      } else {
+        activeSpeakers.delete(key)
+      }
+    }
+    stopGroupWorks(roomId, [botId], reason, by)
+
+    const current = findRoom(getState(), roomId)?.sessions?.[botId]
+    const sessions = new Set([active?.sessionId, current].filter(Boolean))
+    const cancel = async sessionId => {
+      approvals?.cancelApprovalsForSession?.(sessionId)
+      const agent = ctx.agents?.get?.(sessionId)
+      if (typeof agent?.cancel === 'function') {
+        await agent.cancel({ kind: 'hook', reason }, { keepInbox: false })
+      } else {
+        await cancelNativeSession(ctx, sessionId)
+      }
+    }
+    const results = await Promise.allSettled([settlement, ...Array.from(sessions, cancel)])
+    const failures = results.filter(result => result.status === 'rejected').map(result => result.reason)
+    if (failures.length) throw new AggregateError(failures, 'Could not cancel the group member session.')
+  }
+
+  async function stopMembers(roomId, botIds, reason, { by = 'user', all = false } = {}) {
+    const failures = []
+    try {
+      await stopPendingInvitations(roomId, botIds, reason)
+      if (all) roomReports()?.stopRoomReports?.(roomId)
+    } catch (error) {
+      failures.push(error)
+    }
+    const results = await Promise.allSettled(botIds.map(botId => stopMemberExecution(roomId, botId, reason, by)))
+    for (const result of results) {
+      if (result.status === 'rejected') failures.push(result.reason)
+    }
+    return failures
+  }
+
+  function assertStopped(failures) {
+    if (failures.length) {
+      throw new BotError('unavailable', 'Some group work could not be stopped. Try stopping the group again.', {
+        cause: new AggregateError(failures),
+      })
+    }
+  }
+
   async function stopRoomMember(roomRef, botRef, { reason = 'Stopped by user', quiet = false } = {}) {
     const stateObj = getState()
     const room = pickRoom(roomRef, stateObj)
     if (!room) throw new BotError('not-found', `Group "${String(roomRef ?? '')}" does not exist.`)
     const bot = resolveMemberBot(stateObj, botRef)
-    if (!bot) throw new BotError('not-found', `Bot "${String(botRef ?? '')}" does not exist.`)
+    if (!bot || !room.members.includes(bot.id)) throw new BotError('not-found', `Bot "${String(botRef ?? '')}" is not a group member.`)
 
-    await stopPendingInvitations(room.id, [bot.id], reason)
-    const key = `${room.id}:${bot.id}`
-    const sessionId = room.sessions?.[bot.id]
-    if (sessionId) {
-      approvals?.cancelApprovalsForSession?.(sessionId)
-      const liveAgent = ctx.agents?.get?.(sessionId)
-      if (typeof liveAgent?.cancel === 'function') {
-        try { liveAgent.cancel({ kind: 'hook', reason }) } catch { /* ignore */ }
-      } else if (typeof ctx.sessionController?.cancel === 'function') {
-        await ctx.sessionController.cancel({ sessionId }).catch(() => {})
+    return withStoppingMembers(room.id, [bot.id], async () => {
+      const failures = await stopMembers(room.id, [bot.id], reason)
+      if (!quiet) {
+        if (!failures.length) {
+          await mutateRoom(room.id, (target) => appendRoomRow(target, {
+            from: 'system',
+            fromName: 'System',
+            text: `${bot.name} stopped (${reason}).`,
+            route: roomVisible(),
+          }))
+        }
+        await groupGoals()?.goalTaskReset?.(room.id, bot.id, reason)?.catch?.(() => {})
+        await groupTasks()?.blockTasks?.(room.id, bot.id, { cause: 'stopped' })?.catch?.(() => {})
+        onStateChanged()
+        if (!failures.length) emitRoomEvent({ type: 'room-stopped', roomId: room.id, botId: bot.id, reason })
+        void roomReports()?.settleRoomReports?.(room.id)?.catch?.(err => warn('omnimux-bots: settling room reports failed', err))
       }
-    }
-
-    const active = activeSpeakers.get(key)
-    if (active) {
-      active.abortController?.abort?.()
-      const waiter = sessionWaiters.get(active.sessionId)
-      sessionWaiters.delete(active.sessionId)
-      if (waiter) {
-        await waiter.settle({ status: 'stopped', text: waiter.chunks.join(''), error: reason })
-      } else {
-        activeSpeakers.delete(key)
-      }
-    }
-
-    if (writableCoordDb()) {
-      const works = coordDb().listWorks({ botId: bot.id, kind: 'room_work', roomId: room.id, activeOnly: true })
-        .filter(w => w.originKind === 'group')
-      for (const work of works) {
-        try {
-          coordDb().stopWork(work.workId, { reason, by: 'user' })
-        } catch { /* already terminal */ }
-      }
-    }
-
-    if (!quiet) {
-      await mutateRoom(room.id, (target) => appendRoomRow(target, {
-        from: 'system',
-        fromName: 'System',
-        text: `${bot.name} stopped (${reason}).`,
-        route: roomVisible(),
-      }))
-      await groupGoals()?.goalTaskReset?.(room.id, bot.id, reason)?.catch?.(() => {})
-      await groupTasks()?.blockTasks?.(room.id, bot.id, { cause: 'stopped' })?.catch?.(() => {})
-      onStateChanged()
-      emitRoomEvent({ type: 'room-stopped', roomId: room.id, botId: bot.id, reason })
-      void roomReports()?.settleRoomReports?.(room.id)?.catch?.(err => warn('omnimux-bots: settling room reports failed', err))
-    }
-    return { stopped: true, roomId: room.id, botId: bot.id }
+      assertStopped(failures)
+      return { stopped: true, roomId: room.id, botId: bot.id }
+    })
   }
 
   async function stopRoomWork(roomRef, { reason = 'Stopped all group work', quiet = false } = {}) {
@@ -2088,44 +2246,30 @@ export function createGroupsService(ctx, {
     const room = pickRoom(roomRef, stateObj)
     if (!room) throw new BotError('not-found', `Group "${String(roomRef ?? '')}" does not exist.`)
 
-    const now = Date.now()
-    await stopPendingInvitations(room.id, room.members, reason)
-    roomReports()?.stopRoomReports?.(room.id)
-    for (const botId of room.members ?? []) {
-      await stopRoomMember(room.id, botId, { reason, quiet: true })
-    }
-
-    if (writableCoordDb()) {
-      const works = coordDb().listWorks({ kind: 'room_work', roomId: room.id, activeOnly: true })
-        .filter(w => w.originKind === 'group')
-      for (const work of works) {
-        try {
-          coordDb().stopWork(work.workId, { reason, by: 'user' })
-        } catch { /* ignore */ }
-      }
-    }
-
-    await mutateRoom(room.id, async (target) => {
-      target.stoppedAt = now
+    return withStoppingMembers(room.id, room.members, async () => {
+      const now = Date.now()
+      const failures = await stopMembers(room.id, room.members, reason, { all: true })
+      await mutateRoom(room.id, async target => {
+        target.stoppedAt = now
+        if (!quiet && !failures.length) {
+          await appendRoomRow(target, {
+            from: 'system',
+            fromName: 'System',
+            text: `Group work stopped (${reason}).`,
+            route: roomVisible(),
+          })
+        }
+      })
+      await groupGoals()?.goalUserStopped?.(room.id)?.catch?.(() => {})
+      await groupTasks()?.blockTasks?.(room.id, undefined, { cause: 'stopped' })?.catch?.(() => {})
       if (!quiet) {
-        await appendRoomRow(target, {
-          from: 'system',
-          fromName: 'System',
-          text: `Group work stopped (${reason}).`,
-          route: roomVisible(),
-        })
+        onStateChanged()
+        if (!failures.length) emitRoomEvent({ type: 'room-stopped', roomId: room.id, all: true, reason })
+        void roomReports()?.settleRoomReports?.(room.id)?.catch?.(err => warn('omnimux-bots: settling room reports failed', err))
       }
-    })
-
-    await groupGoals()?.goalUserStopped?.(room.id)?.catch?.(() => {})
-    await groupTasks()?.blockTasks?.(room.id, undefined, { cause: 'stopped' })?.catch?.(() => {})
-
-    if (!quiet) {
-      onStateChanged()
-      emitRoomEvent({ type: 'room-stopped', roomId: room.id, all: true, reason })
-      void roomReports()?.settleRoomReports?.(room.id)?.catch?.(err => warn('omnimux-bots: settling room reports failed', err))
-    }
-    return { stopped: true, roomId: room.id }
+      assertStopped(failures)
+      return { stopped: true, roomId: room.id }
+    }, { all: true })
   }
 
   async function stopOtherRoomWork(roomRef, keepBotId, { reason = 'Goal stopped' } = {}) {
@@ -2133,25 +2277,16 @@ export function createGroupsService(ctx, {
     const room = pickRoom(roomRef, stateObj)
     if (!room) return { stopped: false }
     const others = (room.members ?? []).filter(id => id !== keepBotId)
-    await stopPendingInvitations(room.id, others, reason)
-    for (const otherId of others) {
-      await stopRoomMember(room.id, otherId, { reason, quiet: true })
-    }
-    if (writableCoordDb()) {
-      const works = coordDb().listWorks({ kind: 'room_work', roomId: room.id, activeOnly: true })
-        .filter(w => w.originKind === 'group' && w.botId !== keepBotId)
-      for (const work of works) {
-        try {
-          coordDb().stopWork(work.workId, { reason, by: keepBotId ?? 'user' })
-        } catch { /* ignore */ }
+    return withStoppingMembers(room.id, others, async () => {
+      const failures = await stopMembers(room.id, others, reason, { by: keepBotId })
+      for (const otherId of others) {
+        await groupTasks()?.blockTasks?.(room.id, otherId, { cause: 'stopped' })?.catch?.(() => {})
       }
-    }
-    for (const otherId of others) {
-      await groupTasks()?.blockTasks?.(room.id, otherId, { cause: 'stopped' })?.catch?.(() => {})
-    }
-    onStateChanged()
-    emitRoomEvent({ type: 'room-stopped', roomId: room.id, keepBotId, reason })
-    return { stopped: true, roomId: room.id, keepBotId }
+      onStateChanged()
+      if (!failures.length) emitRoomEvent({ type: 'room-stopped', roomId: room.id, keepBotId, reason })
+      assertStopped(failures)
+      return { stopped: true, roomId: room.id, keepBotId }
+    })
   }
 
   async function triggerGoalTurn(roomId, kindOrOpts, promptArg) {
@@ -2201,6 +2336,7 @@ export function createGroupsService(ctx, {
   function canDispatch(work, room) {
     return work && ['idle', 'running', 'queued', 'waiting'].includes(work.status) &&
       room?.members?.includes(work.botId) && !room.stoppedAt && !botOf(work.botId)?.private &&
+      !isMemberStopping(room.id, work.botId) &&
       (!work.meta?.relay || work.meta.relay === room.sessionId)
   }
 
@@ -2237,9 +2373,15 @@ export function createGroupsService(ctx, {
     })
   }
 
-  async function recoverWork(work, manual = false) {
+  async function recoverWork(work, manual = false, isCurrent = memberStopGuard(work.roomId, work.botId)) {
     const db = coordDb()
     const { workId, roomId, botId, activeDeliveryKey, sessionId } = work
+    const isCurrentDelivery = () => {
+      if (!isCurrent()) return false
+      const latest = db.getWork(workId)
+      return latest?.status === work.status && latest.activeDeliveryKey === activeDeliveryKey && latest.sessionId === sessionId
+    }
+    if (!isCurrentDelivery()) return
     const room = findRoom(getState(), roomId)
     if (!room || !room.members.includes(botId) || !botOf(botId) || botOf(botId).private || room.stoppedAt ||
         (work.meta?.relay && work.meta.relay !== room.sessionId) ||
@@ -2262,7 +2404,7 @@ export function createGroupsService(ctx, {
         if (!manual && work.status === 'idle' && row?.openingPost && row.route?.to?.includes(botId)) return row
         if (manual && row?.seq <= room.seq) {
           const input = await recoverInvitation(ctx, room, work, row)
-          if (!input || disposed || db.getWork(workId)?.status !== work.status) return
+          if (!input || !isCurrentDelivery()) return
           db.transaction(() => {
             db.resumeWork(workId, { resumeChain: false, resetProgress: false })
             if (!db.claimReady({ workId, owner: 'groups:verify' })) throw new BotError('conflict', 'Invitation is no longer pending.')
@@ -2273,8 +2415,8 @@ export function createGroupsService(ctx, {
       }
       return suspendDelivery(workId)
     }
-    const proof = await roomTurnEvidence(ctx, sessionId, activeDeliveryKey)
-    if (disposed || db.getWork(workId)?.status !== work.status) return
+    const proof = await roomTurnEvidence(ctx, sessionId, activeDeliveryKey, isCurrentDelivery)
+    if (!isCurrentDelivery()) return
     // An open wait proves a dependency, not that the parent turn finished.
     // Parking it would erase the only key capable of verifying that turn.
     if (!proof || isSpeakingInRoom(botId, roomId)) return suspendDelivery(workId)
@@ -2293,9 +2435,10 @@ export function createGroupsService(ctx, {
     if (work?.originKind !== 'group' || work.pauseReason !== 'room_delivery_unknown') {
       throw new BotError('conflict', 'This group delivery is no longer pending verification.')
     }
+    const isCurrent = memberStopGuard(work.roomId, work.botId)
     try {
-      const recovered = await recoverWork(work, true)
-      if (recovered === 'synthesize') {
+      const recovered = await recoverWork(work, true, isCurrent)
+      if (recovered === 'synthesize' && isCurrent()) {
         const db = coordDb()
         const current = db.getWork(work.workId)
         if (current.status === 'needs_verification' && !current.activeDeliveryKey &&
@@ -2309,14 +2452,17 @@ export function createGroupsService(ctx, {
       }
     } catch (error) {
       warn('Group delivery evidence unavailable', error)
-      suspendDelivery(work.workId)
+      if (isCurrent()) suspendDelivery(work.workId)
     }
     const current = coordDb().getWork(work.workId)
+    if (!isCurrent() || current.status === 'stopped') {
+      return { resumed: false, work: current, resumedWorkIds: [], queuedWorkIds: [] }
+    }
     if (current.status === 'needs_verification') {
       throw new BotError('unknown-delivery', 'The original group delivery still cannot be verified.')
     }
     onStateChanged()
-    return { resumed: current.status !== 'stopped', work: current, resumedWorkIds: [work.workId], queuedWorkIds: [] }
+    return { resumed: true, work: current, resumedWorkIds: [work.workId], queuedWorkIds: [] }
   }
 
   async function adoptRoomWorks() {
@@ -2742,6 +2888,8 @@ export function createGroupsService(ctx, {
       for (const active of activeSpeakers.values()) {
         active.abortController?.abort?.()
       }
+      for (const cancel of invitationReads.values()) cancel()
+      invitationReads.clear()
       activeSpeakers.clear()
       sessionWaiters.clear()
       for (const off of disposers.splice(0)) {
