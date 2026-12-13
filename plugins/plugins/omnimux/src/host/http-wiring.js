@@ -21,7 +21,8 @@ export const BOT_EVENT_TYPES = Object.freeze({
  * @param {{ type?: string, payload?: unknown } | null | undefined} event
  */
 export function mapBotEventToHubEvent(event) {
-  const spec = BOT_EVENT_TYPES[event?.type]
+  const eventType = typeof event?.type === 'string' ? event.type : ''
+  const spec = Object.hasOwn(BOT_EVENT_TYPES, eventType) ? BOT_EVENT_TYPES[eventType] : undefined
   if (spec) {
     return spec.alwaysIncludePayload || event?.payload !== undefined
       ? { type: spec.type, payload: event?.payload }

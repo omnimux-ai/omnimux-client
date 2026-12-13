@@ -167,4 +167,14 @@ describe('host/model-sync-coordinator & http-wiring lifecycle (#875)', () => {
     for (const cleanup of sessionCleanups) cleanup()
     assert.equal(httpDeps.sessionQuery, null)
   })
+
+  it('ignores inherited Object.prototype property names in mapBotEventToHubEvent', () => {
+    assert.deepEqual(mapBotEventToHubEvent({ type: 'toString' }), {
+      type: 'omnimux:bots-changed',
+    })
+    assert.deepEqual(mapBotEventToHubEvent({ type: 'constructor', payload: { a: 1 } }), {
+      type: 'omnimux:bots-changed',
+      payload: { a: 1 },
+    })
+  })
 })
