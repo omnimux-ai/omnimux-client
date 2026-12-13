@@ -164,13 +164,18 @@ export function createRoomRelayService(ctx, {
     const references = new Set([...contextIds(record), ...contextIds(proposed)])
     const inFlight = active.get(record.id)
     if (inFlight && !references.size) return inFlight
-    const existingFailure = failures.get(record.id)
     const previous = sessionTails.get(record.sessionId) ?? Promise.resolve()
     const run = previous.catch(() => undefined).then(async () => {
-      // An overlapping preparation may retire new references only after the
-      // original succeeds. Propagate its failure without replacing its retry data.
-      if (inFlight) await inFlight
-      let subsumedByPending = false
+      // Keep the original request and failure. If the post already exists,
+      // a concurrent preparation can still add references to the pending check.
+      const priorFailed = inFlight && await inFlight.then(() => false, () => true)
+      const existingFailure = failures.get(record.id)
+      if (priorFailed) {
+        if (!existingFailure) return inFlight
+        record = existingFailure.record
+        batch = existingFailure.batch
+      }
+      let subsumedByPending = priorFailed
       let retryRecord = record
       try {
         signal?.throwIfAborted()
@@ -184,6 +189,8 @@ export function createRoomRelayService(ctx, {
         const target = { roomId: record.roomId, expectedRelaySessionId: record.sessionId }
         const pending = Object.values(pendingRecords()).filter(item =>
           item.roomId === record.roomId && item.sessionId === record.sessionId)
+        const at = pending.findIndex(item => item.id === record.id)
+        const earlier = at === -1 ? pending : pending.slice(0, at)
         const sourceIds = new Set(record.messageIds)
         const siblings = pending.filter(item => item.id !== record.id && ownedIds(item).some(id => sourceIds.has(id)))
         const own = ownedIds(record)
@@ -207,7 +214,7 @@ export function createRoomRelayService(ctx, {
           if (getPending()[record.id]) return
           // Keep the source durable before publishing its IDs for manual retry.
           await flushNativeSession(ctx, session)
-          await setPending(intent, true)
+          await setPending(intent, true, earlier)
         }
 
         let result = stored
@@ -218,16 +225,26 @@ export function createRoomRelayService(ctx, {
           if (discarded.length) {
             // The post already exists. Retiring IDs needs no new transcript
             // or payload. Keep a retry only if the marker write fails.
+            const holdReferences = async () => {
+              subsumedByPending = false
+              retryRecord = { ...record, messageIds: [...new Set([...record.messageIds, ...discarded])] }
+              await setPending(retryRecord, true, earlier)
+            }
+            if (priorFailed) {
+              await holdReferences()
+              recordFailure(retryRecord, existingFailure.code, batch)
+              return inFlight
+            }
             try {
               const marker = await getGroups().discardRelayContexts({ ...target, messageIds: discarded })
               for (const id of discarded) covered.set(id, marker)
             } catch (error) {
-              retryRecord = { ...record, messageIds: [...new Set([...record.messageIds, ...discarded])] }
-              await setPending(retryRecord, true)
+              await holdReferences()
               throw error
             }
           }
         }
+        if (priorFailed) return inFlight
         if (!result && !allCovered) {
           if (!batch?.input || batch.fingerprint !== record.fingerprint) {
             throw new BotError('unknown-delivery', 'The original group input could not be reconstructed.')
@@ -235,8 +252,6 @@ export function createRoomRelayService(ctx, {
           // An earlier durable intent owns any of its unconfirmed messages. A
           // re-batched delivery with additional input can itself be recovered
           // later, once the earlier intent no longer owns the overlap.
-          const at = pending.findIndex(item => item.id === record.id)
-          const earlier = at === -1 ? pending : pending.slice(0, at)
           // Splitting a pending batch does not establish who owns its prepared
           // context. Keep one recovery record and require a freshly prepared input.
           if (batch.sourceMessages.some(message => isContext(message) && !covered.has(message.id)
