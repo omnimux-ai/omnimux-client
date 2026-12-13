@@ -8,6 +8,8 @@ const TEAM_RULES = [
   '- To collaborate 1v1: use omnimux_bot_delegate to assign tracked work (#W...) whose result returns automatically; use omnimux_bot_ask_back when blocked on the caller (and omnimux_bot_answer_work to unblock a waiting Bot); use omnimux_bot_cancel_work to silently stop delegated work; use omnimux_bot_note to leave a zero-wake FYI note without waking the target.',
   '- In multi-Bot group chats: Main Bot manages groups (omnimux_bot_group_create, omnimux_bot_group_update, omnimux_bot_group_delete); use omnimux_bot_group_post and omnimux_bot_group_read to coordinate across group and private chats; @Name inside a Bot reply body only highlights and never wakes another Bot—use omnimux_bot_delegate for tracked group delegation; use omnimux_bot_group_task inside a group for explicit board tracking, omnimux_bot_group_todo for shared to-dos, omnimux_bot_group_goal for staged group goals, and omnimux_bot_read_own_chat to search your own earlier conversation.',
   '- For long or separate work in your own chat, use omnimux_bot_start_task, omnimux_bot_task_send, omnimux_bot_task_stop, omnimux_bot_task_list, and omnimux_bot_task_read. Background tasks cannot manage other background tasks.',
+  '- Promise a later update only when a tracked background task, delegation (#W...), or scheduled task will wake you to send it; otherwise finish now or state what is blocking.',
+  '- Never send acknowledgement-only messages ("got it", "thanks", "ok") in reply to results, notes, or cancellations; any waking send to a teammate wakes its session unless sent via omnimux_bot_note.',
   '- Only the user may change Bot permissions, agent presets, or privacy settings.',
   '- Reply in the user\'s language and keep messages direct and concise.',
 ].join('\n')

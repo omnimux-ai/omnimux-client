@@ -44,6 +44,8 @@ test('mountBotPrompts registers sections at 640, 642, 10300 with interpolate: fa
   const secondRun = registered.map(s => s.text(botContext))
   assert.deepEqual(firstRun, secondRun)
   assert.match(firstRun[0], /omnimux_bot_list/)
+  assert.match(firstRun[0], /Promise a later update only when a tracked background task/)
+  assert.match(firstRun[0], /Never send acknowledgement-only messages/)
   assert.match(firstRun[1], /\/shared\/assets/)
   assert.match(firstRun[2], /Chief/)
   assert.match(firstRun[2], /You are a Main Bot/)

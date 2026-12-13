@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { BOTS_SOURCE_KIND } from './delivery.js'
-import { createHandoffsService } from './handoffs.js'
+import { createHandoffsService, detectSupersededRevisionWarning } from './handoffs.js'
 import { createScheduler } from './scheduler.js'
 
 function createHandoffsFixture(root, { promptError, flush = async () => true } = {}) {
@@ -944,4 +944,106 @@ test('ask_back keeps the original delivery until tool effects are known, even wi
       assert.equal(sent().length, path === 'restart' ? 0 : 1)
     })
   }
+})
+
+test('answerWork and detectSupersededRevisionWarning flag revisions from other actors and skip self/unrelated work', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-superseded-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createHandoffsFixture(root)
+  t.after(() => h.cleanup())
+
+  const caller = { agent: h.agents.get('sess-main'), callId: 'delegate-sup' }
+  await h.tools.get('omnimux_bot_delegate').def.execute({ to: 'Dev', goal: 'Initial task' }, caller)
+  const work = h.scheduler.coordDb.listWorks({ botId: 'bot-dev' })[0]
+
+  // Ask back at revision 1
+  const workerAgent = h.agents.get('sess-dev')
+  await h.tools.get('omnimux_bot_ask_back').def.execute({ question: 'Proceed?' }, { agent: workerAgent, callId: 'ask-sup', yieldTurn() {} })
+
+  // A self-sent revision from caller does NOT warn caller
+  h.scheduler.coordDb.receiveMessage({
+    workId: work.workId,
+    kind: 'revise',
+    senderBotId: 'bot-main',
+    bodyPreview: 'Self revision',
+    wake: false,
+  })
+  const dbWorkAfterSelf = h.scheduler.coordDb.getWork(work.workId)
+  const selfWarn = detectSupersededRevisionWarning({
+    work: dbWorkAfterSelf,
+    answeredRevision: 1,
+    inboxMessages: h.scheduler.coordDb.listInbox(work.workId, { limit: 50 }),
+    senderBotId: 'bot-main',
+  })
+  assert.equal(selfWarn, undefined)
+
+  // A revision from a different actor (e.g. user / another Bot) DOES trigger the superseded warning
+  h.scheduler.coordDb.receiveMessage({
+    workId: work.workId,
+    kind: 'revise',
+    senderBotId: 'user-override',
+    bodyPreview: 'External scope update',
+    wake: false,
+  })
+  const reply = await h.tools.get('omnimux_bot_answer_work').def.execute({
+    work_id: work.workRef,
+    answer: 'Continue on v1',
+  }, caller)
+  assert.match(reply, /Warning: revision #3 arrived on work #/)
+  const answerMsg = h.scheduler.coordDb.listInbox(work.workId, { limit: 50 }).find(m => m.kind === 'answer')
+  assert.match(answerMsg.payload.renderedText, /Warning: revision #3 arrived on work #/)
+})
+
+test('deferred revision arriving after answerWork still triggers superseded warning in scheduler formatInboxBatch via real coordination-db', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-deferred-sup-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createHandoffsFixture(root)
+  t.after(() => h.cleanup())
+
+  const caller = { agent: h.agents.get('sess-main'), callId: 'delegate-def' }
+  await h.tools.get('omnimux_bot_delegate').def.execute({ to: 'Dev', goal: 'Initial task' }, caller)
+  const db = h.scheduler.coordDb
+  const work = db.listWorks({ botId: 'bot-dev' })[0]
+  const workerAgent = h.agents.get('sess-dev')
+  const record = (type, data) => {
+    const event = { seq: workerAgent.session.events.length, type, data }
+    workerAgent.session.events.push(event)
+    h.emitSessionEvent(workerAgent.session, event)
+  }
+  record('turn/start', { turn: 1 })
+  record('user/message', { source: { kind: BOTS_SOURCE_KIND, coordWorkId: work.workId, idempotencyKey: work.activeDeliveryKey } })
+  record('tool/call', { name: 'omnimux_bot_ask_back', callId: 'ask-def' })
+  await h.tools.get('omnimux_bot_ask_back').def.execute({ question: 'Confirm scope?' }, {
+    agent: workerAgent,
+    callId: 'ask-def',
+    yieldTurn() {},
+  })
+  record('tool/result', { message: { source: { callId: 'ask-def' } } })
+  record('turn/end', { turn: 1, reason: { kind: 'yielded' } })
+  workerAgent.status = 'idle'
+  await h.scheduler.kickScheduler({ workId: work.workId })
+  await new Promise(resolve => setImmediate(resolve))
+
+  // Pause while ask is open so answerWork saves answer into inbox without immediate wake
+  db.pauseWork(work.workId, { status: 'paused', reason: 'test-hold' })
+  const res = h.handoffs.answerWork(work.workRef, 'Proceed on v1', { senderBotId: 'bot-main', senderAddress: 'fg:bot-main' })
+  assert.equal(res.status, 'answered')
+  assert.equal(res.supersededWarning, undefined)
+  const savedAnswer = db.listInbox(work.workId, { limit: 50 }).find(m => m.kind === 'answer')
+  assert.equal(savedAnswer.payload.askedRevision, 1)
+
+  // Now another actor revises AFTER answerWork while the answer is still unread
+  db.receiveMessage({
+    workId: work.workId,
+    kind: 'revise',
+    senderBotId: 'user-override',
+    bodyPreview: 'Newer v2 scope',
+    wake: false,
+  })
+  db.resumeWork(work.workId, { wakeQueuedInput: true })
+  await h.scheduler.kickScheduler({ workId: work.workId })
+  await new Promise(resolve => setImmediate(resolve))
+  const devPrompts = h.prompts.filter(p => p.sessionId === 'sess-dev')
+  const latestPrompt = devPrompts.at(-1)?.content?.[0]?.text ?? ''
+  assert.match(latestPrompt, /Warning: revision #2 arrived on work #/)
 })

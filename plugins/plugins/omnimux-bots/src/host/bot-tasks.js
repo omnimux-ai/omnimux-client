@@ -126,6 +126,7 @@ export function createBotTasksService(ctx, {
   getTeamDir,
   getDataRoots,
   mintId,
+  onSideChatFailureAlert,
   onStateChanged,
   warn = () => {},
 } = {}) {
@@ -481,18 +482,22 @@ export function createBotTasksService(ctx, {
   }
 
   async function deliverTaskResultToParent(bot, task, status, { text = '', error } = {}) {
+    const DELEGATED_TO_PARENT = 'delegated_to_parent'
     const target = () => {
       if (disposed || isUnavailable()) return undefined
       const thread = taskReportThread(bot.id, task)
       if (task.parentWorkId) {
         const parent = hasCoordDb() ? coordDb().getWork(task.parentWorkId) : undefined
         // Live parents receive the result through their existing coordination call.
-        if (!matchesReportParent(parent, bot.id, task, thread) || !TERMINAL_TASK_STATUSES.has(parent.status)) return undefined
+        if (!matchesReportParent(parent, bot.id, task, thread)) return undefined
+        if (!TERMINAL_TASK_STATUSES.has(parent.status)) return DELEGATED_TO_PARENT
       }
       return thread?.sessionId
     }
-    const targetSessionId = target()
-    if (!targetSessionId) return
+    const resolvedTarget = target()
+    if (resolvedTarget === DELEGATED_TO_PARENT) return 'delegated_to_parent'
+    const targetSessionId = resolvedTarget
+    if (!targetSessionId) return false
 
     const tag = status === 'done' ? 'completed' : status
     const body = text
@@ -514,13 +519,16 @@ export function createBotTasksService(ctx, {
           botId: bot.id,
         },
       })
+      return true
     } catch (err) {
+      if (err?.delivered === true) return true
       warn('omnimux-bots: delivering task report to parent failed', err)
+      return false
     }
   }
 
   async function settleTask(bot, task, nextStatus, {
-    text = '', error, notifyForeground = true, settleWork = true, stateLockHeld = false, stopCoordinatedWork, onDurableStop,
+    text = '', error, notifyForeground = true, settleWork = true, stateLockHeld = false, stopCoordinatedWork, onDurableStop, onDeliveryResult,
   } = {}) {
     if (!bot || !task) return
     const ownsSettlement = !settling.has(task.id)
@@ -587,8 +595,11 @@ export function createBotTasksService(ctx, {
       if (hasWokenParents || (settled?.wokenAskers?.length ?? 0) > 0 || alreadyTerminal) {
         void scheduler?.kickScheduler?.().catch(() => {})
       }
-      if (notifyForeground && !hasWokenParents) {
-        await deliverTaskResultToParent(result.bot, result.task, status, { text, error })
+      if (hasWokenParents) {
+        onDeliveryResult?.(true)
+      } else if (notifyForeground) {
+        const delivered = await deliverTaskResultToParent(result.bot, result.task, status, { text, error })
+        onDeliveryResult?.(delivered === true || delivered === 'delegated_to_parent')
       }
       onStateChanged?.()
       return status
@@ -1128,11 +1139,12 @@ export function createBotTasksService(ctx, {
   function holdHandoffBind(work, error, signal) {
     if (!currentSessionBind(work, signal)) return
     warn('omnimux-bots: background task session binding is unverified', { code: error?.code })
-    coordDb().pauseWork(work.workId, {
+    const held = coordDb().pauseWork(work.workId, {
       status: 'needs_verification',
       reason: 'session_bind_unknown',
       detail: { message: 'The original background session needs verification.' },
     })
+    if (held?.paused) scheduler?.notifyWorkHeld?.(held)
   }
 
   async function recoverPendingSessionBind(work, { signal } = {}) {
@@ -1823,10 +1835,25 @@ export function createBotTasksService(ctx, {
     const failedTurn = reason?.kind === 'error' || reason?.kind === 'blocked'
     if (failedTurn && !isPeerWork) {
       const msg = reason.error?.message ?? reason.error?.code ?? (reason.kind === 'blocked' ? 'Turn blocked' : 'model call failed')
-      await settleTask(currentBot, currentTask, 'failed', {
+      let deliveredToParent = false
+      const settledStatus = await settleTask(currentBot, currentTask, 'failed', {
         text: said,
         error: msg,
+        onDeliveryResult: (ok) => { deliveredToParent = Boolean(ok) },
       })
+      if (settledStatus === 'failed' && !deliveredToParent && typeof onSideChatFailureAlert === 'function') {
+        void onSideChatFailureAlert({
+          botId: currentBot.id,
+          sessionId: currentTask.sessionId,
+          taskId: currentTask.id,
+          taskTitle: currentTask.title,
+          workId: effectiveWorkId,
+          failureKind: reason?.kind === 'blocked' ? 'turn_blocked' : 'turn_failed',
+          failureId: `turn:${currentTask.sessionId}:${reason?.turn ?? currentTask.updatedAt ?? 'err'}`,
+          failureTurn: reason?.turn,
+          reason: msg,
+        })
+      }
       return
     }
     const interruptedPeerTurn = isPeerWork && (failedTurn || abortedTurn)
@@ -1878,6 +1905,29 @@ export function createBotTasksService(ctx, {
         if (['waiting', 'paused', 'needs_verification'].includes(work?.status)) return 'waiting_work'
         if (work?.status === 'queued' || work?.status === 'running') return 'running'
       })
+      if (failedTurn && typeof onSideChatFailureAlert === 'function') {
+        const afterWork = effectiveWorkId && hasCoordDb() ? coordDb().getWork(effectiveWorkId) : undefined
+        const afterStatus = afterWork?.status
+        const movedSession = Boolean(afterWork?.sessionId && afterWork.sessionId !== currentTask.sessionId)
+        const handledByCoordState = ['queued', 'running', 'paused', 'needs_verification', 'done', 'stopped'].includes(afterStatus)
+        const reportedToCaller = afterStatus === 'failed'
+          && (afterWork?.originKind === 'bot' || (hasCoordDb() && coordDb().listCalls({ childWorkId: afterWork.workId, limit: 1 }).length > 0))
+        if (!movedSession && !handledByCoordState && !reportedToCaller) {
+          const msg = reason.error?.message ?? reason.error?.code ?? (reason.kind === 'blocked' ? 'Turn blocked' : 'model call failed')
+          void onSideChatFailureAlert({
+            botId: currentBot.id,
+            sessionId: currentTask.sessionId,
+            taskId: currentTask.id,
+            taskTitle: currentTask.title,
+            workId: effectiveWorkId,
+            workRef: afterWork?.workRef ?? dbWork?.workRef,
+            failureKind: reason?.kind === 'blocked' ? 'turn_blocked' : 'turn_failed',
+            failureId: `turn:${currentTask.sessionId}:${reason?.turn ?? currentTask.updatedAt ?? 'err'}`,
+            failureTurn: reason?.turn,
+            reason: msg,
+          })
+        }
+      }
       return
     }
 

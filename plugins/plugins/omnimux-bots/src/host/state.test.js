@@ -144,3 +144,27 @@ test('migrateStateV1ToV2 handles mainBotIds: null without throwing TypeError', (
   })
   assert.deepEqual(migrated.mainBotIds, ['bot-1'])
 })
+
+test('BotError preserves structured details and schema accepts finishTask.force + Wave 1 alert maps', () => {
+  const err = new BotError('busy', 'Task blocked', { details: { kind: 'close_guard', openCalls: [{ callId: 'c1' }] } })
+  assert.equal(err.code, 'busy')
+  assert.deepEqual(err.details, { kind: 'close_guard', openCalls: [{ callId: 'c1' }] })
+
+  const parsedInput = parseInput({
+    action: 'finishTask',
+    requestId: 'finish-1',
+    botId: 'bot-1',
+    taskId: 'task-1',
+    expectedSessionId: 'sess-1',
+    force: true,
+  })
+  assert.equal(parsedInput.force, true)
+
+  const parsedState = botDomain.global.schema.parse({
+    ...INITIAL_STATE,
+    sideChatAlerts: { sidechatfail_abc: 1700000000 },
+    stallNotified: { 'w_1:r0:k1': 1700000100 },
+  })
+  assert.deepEqual(parsedState.sideChatAlerts, { sidechatfail_abc: 1700000000 })
+  assert.deepEqual(parsedState.stallNotified, { 'w_1:r0:k1': 1700000100 })
+})

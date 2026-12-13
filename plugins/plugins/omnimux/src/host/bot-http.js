@@ -29,7 +29,11 @@ function json(res, status, data) {
 function requestError(res, error, onError) {
   const code = STATUS.has(error?.code) ? error.code : 'internal'
   if (code === 'internal') onError?.()
-  return json(res, STATUS.get(code) ?? 500, { ok: false, code })
+  const payload = { ok: false, code }
+  if (code !== 'internal' && error?.details && typeof error.details === 'object' && !Array.isArray(error.details)) {
+    payload.details = error.details
+  }
+  return json(res, STATUS.get(code) ?? 500, payload)
 }
 
 function sameOrigin(req) {
