@@ -1026,7 +1026,7 @@ function coldHarness(t, beforeObserve) {
   return { ...h, db, interrupted, ready }
 }
 
-function coldParkedDelegation(t, { resolveError, inputs, flush, status = 'idle' } = {}) {
+function coldParkedDelegation(t, { resolveError, inputs, flush, startsTurn, status = 'idle' } = {}) {
   const h = coldHarness(t)
   const workId = 'parked'
   const sessionId = 'delegate-session'
@@ -1057,6 +1057,7 @@ function coldParkedDelegation(t, { resolveError, inputs, flush, status = 'idle' 
     followup(message) {
       wakes.push(message)
       this.status = 'running'
+      if (startsTurn) h.emitSessionEvent(session, { type: 'turn/start', data: { turn: 1 } })
     },
   }
   let resolutions = 0
@@ -1128,15 +1129,24 @@ async function checkHeldDelivery(t, options, attempts) {
   assert.deepEqual(h.prompts, [])
 }
 
-test('cold parked delegation holds the original delivery after persistent activation error', t => checkHeldDelivery(t, { resolveError: () => 'session/writer-held' }, 2))
-test('cold parked delegation holds the original delivery after missing original session', t => checkHeldDelivery(t, { resolveError: () => 'session/not-found' }, 1))
-test('cold parked delegation holds the original delivery after API-owned agent', t => checkHeldDelivery(t, { resolveError: () => 'session/agent-busy' }, 1))
-test('cold parked delegation holds the original delivery after stale queue receipt', t => checkHeldDelivery(t, { inputs: 'missing' }, 1))
-test('cold parked delegation holds the original delivery after unrelated running turn', t => checkHeldDelivery(t, { inputs: 'missing', status: 'running' }, 1))
-test('cold parked delegation holds the original delivery after queue order conflict', t => checkHeldDelivery(t, { inputs: 'multiple' }, 1))
-test('cold parked delegation holds the original delivery after flush not confirmed after wake', t => checkHeldDelivery(t, { flush: async () => false }, 1))
-test('cold parked delegation holds the original delivery after flush missing acknowledgement after wake', t => checkHeldDelivery(t, { flush: async () => undefined }, 1))
-test('cold parked delegation holds the original delivery after flush rejected after wake', t => checkHeldDelivery(t, { flush: async () => { throw new Error('Writer error after wake') } }, 1))
+test('cold parked delegation holds the original delivery after persistent activation error', t =>
+  checkHeldDelivery(t, { resolveError: () => 'session/writer-held' }, 2))
+test('cold parked delegation holds the original delivery after missing original session', t =>
+  checkHeldDelivery(t, { resolveError: () => 'session/not-found' }, 1))
+test('cold parked delegation holds the original delivery after API-owned agent', t =>
+  checkHeldDelivery(t, { resolveError: () => 'session/agent-busy' }, 1))
+test('cold parked delegation holds the original delivery after stale queue receipt', t =>
+  checkHeldDelivery(t, { inputs: 'missing' }, 1))
+test('cold parked delegation holds the original delivery after unrelated running turn', t =>
+  checkHeldDelivery(t, { inputs: 'missing', status: 'running' }, 1))
+test('cold parked delegation holds the original delivery after queue order conflict', t =>
+  checkHeldDelivery(t, { inputs: 'multiple' }, 1))
+test('cold parked delegation holds the original delivery after flush not confirmed after wake', t =>
+  checkHeldDelivery(t, { flush: async () => false }, 1))
+test('cold parked delegation holds the original delivery after flush missing acknowledgement after wake', t =>
+  checkHeldDelivery(t, { flush: async () => undefined }, 1))
+test('cold parked delegation holds the original delivery after flush rejected after wake', t =>
+  checkHeldDelivery(t, { flush: async () => { throw new Error('Writer error after wake') } }, 1))
 
 test('cold parked delegation adopts a running driver with the original input queued without a wake', async t => {
   const h = coldParkedDelegation(t, { status: 'running', inputs: 'multiple' })
@@ -1180,14 +1190,8 @@ async function checkManualWakeRetry(t, startsTurn) {
   const h = coldParkedDelegation(t, {
     resolveError: attempt => attempt === 1 ? 'gateway/internal' : undefined,
     flush: async () => false,
+    startsTurn,
   })
-  if (startsTurn) {
-    const followup = h.agent.followup.bind(h.agent)
-    h.agent.followup = input => {
-      followup(input)
-      h.emitSessionEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
-    }
-  }
   await h.scheduler.adoptLiveWork()
   await assert.rejects(h.scheduler.resumeReturnedWork(h.db.getWork(h.workId)), { code: 'unknown-delivery' })
   assert.equal(h.db.getWork(h.workId).status, 'needs_verification')
@@ -1215,7 +1219,8 @@ async function checkManualWakeRetry(t, startsTurn) {
 }
 
 test('cold parked delegation cancels the auto retry after an ambiguous manual wake', t => checkManualWakeRetry(t, false))
-test('cold parked delegation cancels the auto retry after an ambiguous manual wake with a first turn', t => checkManualWakeRetry(t, true))
+test('cold parked delegation cancels the auto retry after an ambiguous manual wake with a first turn', t =>
+  checkManualWakeRetry(t, true))
 
 async function checkReopenedWake(t, path, savedReceipt) {
   const enteredFlush = Promise.withResolvers()
@@ -1280,7 +1285,8 @@ async function checkReopenedWake(t, path, savedReceipt) {
 
 test('cold parked delegation reopens SQLite after an unconfirmed automatic wake', t => checkReopenedWake(t, 'automatic', false))
 test('cold parked delegation reopens SQLite after an unconfirmed manual wake', t => checkReopenedWake(t, 'manual', false))
-test('cold parked delegation reopens SQLite after an unconfirmed automatic wake with a saved result', t => checkReopenedWake(t, 'automatic', true))
+test('cold parked delegation reopens SQLite after an unconfirmed automatic wake with a saved result', t =>
+  checkReopenedWake(t, 'automatic', true))
 
 async function checkRejectedWakeRecord(t, path) {
   const h = coldParkedDelegation(t)
@@ -1371,8 +1377,10 @@ async function checkRevisedActivation(t, stage) {
   assert.deepEqual(h.prompts, [])
 }
 
-test('cold parked delegation keeps the original input and the newer revision during cold probe', t => checkRevisedActivation(t, 'cold probe'))
-test('cold parked delegation keeps the original input and the newer revision during attachment', t => checkRevisedActivation(t, 'attachment'))
+test('cold parked delegation keeps the original input and the newer revision during cold probe', t =>
+  checkRevisedActivation(t, 'cold probe'))
+test('cold parked delegation keeps the original input and the newer revision during attachment', t =>
+  checkRevisedActivation(t, 'attachment'))
 
 test('cold parked delegation rechecks the message identity before a retry', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
