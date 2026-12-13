@@ -188,6 +188,26 @@ function ImageEmptyGlyph() {
   )
 }
 
+function AccountsEmptyGlyph() {
+  return (
+    <svg
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 19.5c.9-3.2 3.3-4.8 6.5-4.8s5.6 1.6 6.5 4.8" />
+      <path d="M18.5 8v5M16 10.5h5" />
+    </svg>
+  )
+}
+
 /**
  * Left-right split publish workspace:
  * - Left: publish account rail with `+ 选择账号`, `批量设置`, search, and per-account selection/status.
@@ -522,19 +542,26 @@ export function PublishComposer({
         <div className="omnimux-social-pub-rail-head">
           <div className="omnimux-social-pub-rail-meta">
             <h2 className="omnimux-social-pub-rail-title">{t('pubRailTitle')}</h2>
-            <span className="omnimux-social-char-count">
-              {t('pubRailCount').replace('{n}', String(selectedAccounts.length))}
-            </span>
+            {selectedAccounts.length > 0 && (
+              <span
+                className="omnimux-social-pub-rail-count"
+                aria-label={t('pubRailCount').replace('{n}', String(selectedAccounts.length))}
+              >
+                {selectedAccounts.length}
+              </span>
+            )}
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            leadingIcon={<IconPlusOutline16 size={14} />}
-            data-open-account-drawer="true"
-            onClick={onOpenAccountDrawer}
-          >
-            {t('pubOpenAccountDrawer')}
-          </Button>
+          {selectedAccounts.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              leadingIcon={<IconPlusOutline16 size={14} />}
+              data-open-account-drawer="true"
+              onClick={onOpenAccountDrawer}
+            >
+              {t('pubOpenAccountDrawer')}
+            </Button>
+          )}
         </div>
 
         <Button
@@ -550,6 +577,8 @@ export function PublishComposer({
           <span>{t('pubBatchSetup')}</span>
         </Button>
 
+        <div className="omnimux-social-pub-rail-divider" aria-hidden="true" />
+
         {selectedAccounts.length > 0 && (
           <SearchField
             value={railQuery}
@@ -563,11 +592,16 @@ export function PublishComposer({
         <div className="omnimux-social-pub-rail-list">
           {selectedAccounts.length === 0 ? (
             <div className="omnimux-social-pub-rail-empty">
-              <div className="omnimux-social-card-title">{t('pubRailEmptyTitle')}</div>
-              <div className="omnimux-social-subline">{t('pubRailEmptyDesc')}</div>
+              <span className="omnimux-social-pub-rail-empty-icon" aria-hidden="true">
+                <AccountsEmptyGlyph />
+              </span>
+              <div className="omnimux-social-pub-rail-empty-title">{t('pubRailEmptyTitle')}</div>
+              <div className="omnimux-social-pub-rail-empty-desc">{t('pubRailEmptyDesc')}</div>
               <Button
                 variant="primary"
                 size="sm"
+                leadingIcon={<IconPlusOutline16 size={14} />}
+                className="omnimux-social-pub-rail-empty-action"
                 data-open-account-drawer="true"
                 onClick={onOpenAccountDrawer}
               >
@@ -576,7 +610,7 @@ export function PublishComposer({
             </div>
           ) : filteredRailAccounts.length === 0 ? (
             <div className="omnimux-social-pub-rail-empty">
-              <div className="omnimux-social-subline">{t('pubDrawerEmptyTitle')}</div>
+              <div className="omnimux-social-pub-rail-empty-desc">{t('pubDrawerEmptyTitle')}</div>
               <Button variant="ghost" size="xs" onClick={() => setRailQuery('')}>
                 {t('pubDrawerClearFilter')}
               </Button>
@@ -687,11 +721,15 @@ export function PublishComposer({
                   ? t('pubContextAccountTitle').replace('{name}', resolveAccountDisplayName(activeAccount, t))
                   : t('pubBatchSetup')}
               </span>
-              <span className="omnimux-social-subline">
-                {activeAccount
-                  ? resolvePlatformInfo(activeAccount.platform).label
-                  : t('pubContextBatchDesc').replace('{n}', String(selectedAccounts.length))}
-              </span>
+              {activeAccount ? (
+                <span className="omnimux-social-subline">
+                  {resolvePlatformInfo(activeAccount.platform).label}
+                </span>
+              ) : selectedAccounts.length > 0 ? (
+                <span className="omnimux-social-subline">
+                  {t('pubContextBatchDesc').replace('{n}', String(selectedAccounts.length))}
+                </span>
+              ) : null}
             </div>
             <div className="omnimux-social-row">
               {!activeAccount && hasAnyOverrides && (

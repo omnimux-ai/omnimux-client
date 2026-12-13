@@ -722,4 +722,89 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       host.remove()
     }
   })
+
+  it('cycles publish rail between empty state, drawer selection, per-account focus, and removal back to empty with unique CTA', async () => {
+    const prevFetch = globalThis.fetch
+    const accounts = [
+      { id: 'acc_a', platform: 'tiktok', displayName: 'Alpha TT', handle: '@alpha', status: 'active', loginState: 'logged_in', agent_usable: true, consistency: { level: 'pass', score: 100 } },
+      { id: 'acc_b', platform: 'xhs', displayName: 'Beta XHS', handle: '@beta', status: 'active', loginState: 'logged_in', agent_usable: true, consistency: { level: 'pass', score: 100 } },
+    ]
+    globalThis.fetch = async (rawUrl) => {
+      const url = String(rawUrl)
+      if (url.endsWith('/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            driver: 'pibrowse',
+            platform: { targetKey: 'darwin-arm64', prebuiltSupported: true },
+            agent: { installed: true, path: '/mock/fury-agent' },
+            core: { installed: true, path: '/mock/chrome' },
+            widevine: { available: false },
+            sidecar: { running: true, state: 'running' },
+            mcp: { registered: true, liveToolsCount: 19, expectedToolsCount: 19 },
+            accountStats: { accountsTotal: 2, loggedInAccounts: 2, agentUsableAccounts: 2, highRiskAccounts: 0, warnAccounts: 0 },
+          }),
+        }
+      }
+      if (url.includes('/accounts')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, groups: [], accounts }) }
+      if (url.includes('/publish/records')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, records: [] }) }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
+      await act(async () => { pubTab.click() })
+      await flushUi()
+
+      // Dismiss initial drawer -> 0-account empty state with single CTA
+      const initialDrawer = document.querySelector('[data-account-drawer="true"]')
+      const cancelBtn = [...initialDrawer.closest('[role="dialog"]').querySelectorAll('button')].find((b) => b.textContent.trim() === zh.cancel)
+      await act(async () => { cancelBtn.click() })
+      await flushUi()
+      assert.strictEqual(host.querySelectorAll('[data-open-account-drawer="true"]').length, 1)
+      assert.strictEqual(host.querySelector('.omnimux-social-pub-batch-btn')?.getAttribute('data-active'), 'true')
+
+      // Select both accounts -> count pill = 2, single CTA in header
+      await act(async () => { host.querySelector('[data-open-account-drawer="true"]').click() })
+      await flushUi()
+      const drawer = document.querySelector('[data-account-drawer="true"]')
+      await act(async () => {
+        drawer.querySelector('[data-account-id="acc_a"] input[type="checkbox"]').click()
+        drawer.querySelector('[data-account-id="acc_b"] input[type="checkbox"]').click()
+      })
+      await flushUi()
+      await act(async () => { document.querySelector('[data-drawer-confirm-accounts="true"]').click() })
+      await flushUi()
+      assert.strictEqual(host.querySelectorAll('[data-open-account-drawer="true"]').length, 1)
+      assert.strictEqual(host.querySelector('.omnimux-social-pub-rail-count')?.textContent?.trim(), '2')
+
+      // Switch focus to acc_b -> batch button deactivates, acc_b activates
+      await act(async () => { host.querySelector('[data-rail-account-id="acc_b"] .omnimux-social-pub-rail-select').click() })
+      await flushUi()
+      assert.strictEqual(host.querySelector('.omnimux-social-pub-batch-btn')?.getAttribute('data-active'), 'false')
+      assert.strictEqual(host.querySelector('[data-rail-account-id="acc_b"]')?.getAttribute('data-active'), 'true')
+
+      // Remove both accounts -> returns cleanly to batch + centered single-CTA empty state
+      await act(async () => { host.querySelector('[data-remove-rail-account="acc_b"]').click() })
+      await flushUi()
+      assert.strictEqual(host.querySelector('.omnimux-social-pub-rail-count')?.textContent?.trim(), '1')
+      assert.strictEqual(host.querySelector('.omnimux-social-pub-batch-btn')?.getAttribute('data-active'), 'true')
+      await act(async () => { host.querySelector('[data-remove-rail-account="acc_a"]').click() })
+      await flushUi()
+      assert.strictEqual(host.querySelector('.omnimux-social-pub-rail-count'), null)
+      assert.strictEqual(host.querySelectorAll('[data-open-account-drawer="true"]').length, 1)
+      assert.ok(host.querySelector('.omnimux-social-pub-rail-empty-title'))
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
 })
