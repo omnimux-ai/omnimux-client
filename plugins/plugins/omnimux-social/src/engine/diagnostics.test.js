@@ -34,6 +34,7 @@ describe('Wave 3 Redacted Diagnostics', () => {
     )
     assert.equal(scrubbed.includes('demo-op'), false)
     assert.equal(scrubbed.includes('worker'), false)
+    assert.equal(scrubbed.includes('admin'), false)
     assert.equal(scrubbed.includes('super_secret_pw'), false)
     assert.equal(scrubbed.includes('eyJ_fake_jwt_token_987654'), false)
     assert.equal(scrubbed.includes('dXNlcjpwYXNz'), false)

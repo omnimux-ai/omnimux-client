@@ -358,16 +358,16 @@ export function useSocialData({ visible, t }) {
   }, [visible, reloadAll])
 
   const hasActiveProgressTasks = progressTasks.some((item) => !TERMINAL_PROGRESS_STATUSES.has(item.status))
+  const fallbackPollMs = isPublishActive || hasActiveProgressTasks ? 2500 : 8000
 
   useEffect(() => {
     if (!visible || progressTransport !== 'polling') return undefined
     void fetchFallbackProgress()
-    if (!isPublishActive && !hasActiveProgressTasks) return undefined
     const timer = setInterval(() => {
       void fetchFallbackProgress()
-    }, 3000)
+    }, fallbackPollMs)
     return () => clearInterval(timer)
-  }, [visible, progressTransport, isPublishActive, hasActiveProgressTasks, fetchFallbackProgress])
+  }, [visible, progressTransport, fallbackPollMs, fetchFallbackProgress])
 
   const pollIntervalMs = isRuntimeActive
     ? 800

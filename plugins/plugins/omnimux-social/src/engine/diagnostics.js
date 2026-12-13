@@ -4,6 +4,9 @@ const LOCAL_FILE_URI_RE = /file:\/\/[^\s"'`<>)\]]+/gi
 const UNIX_HOME_PATH_RE = /(?<![A-Za-z0-9_])\/(?:Users|home)\/[^\s"'`<>)\]:,;]+/g
 const WIN_USER_PATH_RE = /\b[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\s"'`<>)\]:,;]+/gi
 const SK_TOKEN_RE = /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/g
+const INLINE_URL_USERINFO_RE = /(\b(?:https?|socks5h?|socks4a?):\/\/)[^/\s@"'`<>]+@/gi
+const SENSITIVE_FIELD_NAME_RE =
+  /^(?:cookie|set-cookie|apikey|api_key|token|secret|password|passwd|pass|authorization|proxy_pass|session_id|sessionid|dek|ork|private_key|profile_key|cookie_key|org_key|org_root_key|credentials)$/i
 const QUOTED_SECRET_KV_RE =
   /(["']?(?:password|passwd|pass|secret|token|access_token|refresh_token|session_token|lock_token|challenge_token|rotate_url|api[_-]?key|apikey|client_secret|authorization|profile_key|cookie_key|org_root_key|org_key|private_key|proxy_pass|session_id|sessionid|cookie|set-cookie|dek|ork)["']?\s*[:=]\s*)(["'])(?!\[REDACTED\])[^"']*\2/gi
 const COOKIE_HEADER_RE = /\b(cookie|set-cookie)\s*[:=]\s*(?!\[REDACTED\])[^\r\n"'`}]+/gi
@@ -22,6 +25,7 @@ export function sanitizeDiagnosticText(raw) {
   const str = typeof raw === 'string' ? raw : String(raw)
   if (!str) return ''
   let out = redactLogLine(str)
+  out = out.replace(INLINE_URL_USERINFO_RE, '$1[REDACTED]@')
   out = out.replace(LOCAL_FILE_URI_RE, '<local-path>')
   out = out.replace(WIN_USER_PATH_RE, '<local-path>')
   out = out.replace(UNIX_HOME_PATH_RE, '<local-path>')
@@ -41,7 +45,11 @@ function scrubDeep(value) {
     const out = {}
     for (const [k, v] of Object.entries(base)) {
       if (v === undefined) continue
-      if (/(path|file|dir|url|host|endpoint|cookie|token|secret|password|passwd|auth)/i.test(k)) {
+      if (SENSITIVE_FIELD_NAME_RE.test(k)) {
+        out[k] = '[REDACTED]'
+        continue
+      }
+      if (/(path|file|dir|url|host|endpoint|auth)/i.test(k)) {
         if (typeof v === 'string') {
           out[k] = sanitizeDiagnosticText(v)
           continue

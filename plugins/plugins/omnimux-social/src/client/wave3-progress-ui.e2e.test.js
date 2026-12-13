@@ -287,6 +287,17 @@ describe('Wave 3 UI E2E: SSE ActivityCenterPopover, polling fallback, RuntimeEnv
 
     try {
       let progressTasksFetchCount = 0
+      let mockTasks = []
+      const intervalCallbacks = []
+      const origSetInterval = dom.window.setInterval
+      const origClearInterval = dom.window.clearInterval
+      dom.window.setInterval = (fn, ms, ...args) => {
+        const entry = { fn, ms, cleared: false }
+        intervalCallbacks.push(entry)
+        return origSetInterval.call(dom.window, fn, ms, ...args)
+      }
+      dom.window.clearInterval = (id) => origClearInterval.call(dom.window, id)
+
       dom.window.fetch = async (url) => {
         const target = String(url)
         let payload = { ok: true }
@@ -296,10 +307,7 @@ describe('Wave 3 UI E2E: SSE ActivityCenterPopover, polling fallback, RuntimeEnv
           payload = { driver: 'pibrowse', sidecar: { running: false }, platform: { prebuiltSupported: true }, agent: { installed: true }, core: { installed: true } }
         } else if (target.includes('/progress/tasks')) {
           progressTasksFetchCount += 1
-          payload = {
-            ok: true,
-            tasks: [{ id: 'ana_1', kind: 'analytics', label: '@fallback (tiktok)', status: 'running', percent: 40 }],
-          }
+          payload = { ok: true, tasks: mockTasks }
         } else if (target.includes('/accounts')) {
           payload = { ok: true, accounts: [], groups: [] }
         } else if (target.includes('/publish/records')) {
@@ -319,13 +327,20 @@ describe('Wave 3 UI E2E: SSE ActivityCenterPopover, polling fallback, RuntimeEnv
         root.render(React.createElement(SocialStage, { t: (k) => dictZh[k] || k, visible: true }))
       })
       await t.waitFor(() => assert.ok(progressTasksFetchCount >= 1))
+      assert.ok(intervalCallbacks.some((c) => c.ms === 8000), 'fallback mode must keep idle discovery polling active')
 
       await React.act(async () => {
         mount.querySelector('[data-activity-trigger="true"]').click()
       })
       await t.waitFor(() => assert.ok(mount.querySelector('[data-activity-popover="true"]')))
       assert.ok(mount.querySelector('[data-activity-transport="polling"]'))
-      assert.ok(mount.querySelector('[data-activity-task-id="ana_1"]'))
+      assert.ok(mount.querySelector('[data-activity-empty="true"]'))
+
+      // Simulate backend task started externally while UI was idle -> idle fallback poll discovers it
+      mockTasks = [{ id: 'ana_1', kind: 'analytics', label: '@fallback (tiktok)', status: 'running', percent: 40 }]
+      const idleCb = intervalCallbacks.find((c) => c.ms === 8000)?.fn
+      await React.act(async () => { await idleCb?.() })
+      await t.waitFor(() => assert.ok(mount.querySelector('[data-activity-task-id="ana_1"]')))
 
       React.act(() => { root.unmount() })
     } finally {

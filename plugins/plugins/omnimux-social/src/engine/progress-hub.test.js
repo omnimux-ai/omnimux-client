@@ -62,6 +62,41 @@ describe('Wave 3 ProgressHub, SSE stream cap, producer wiring & routes', () => {
     hub.dispose()
   })
 
+  it('preserves full maxTasks of active tasks when a new terminal task arrives and prevents unbounded SSE write queuing under backpressure', () => {
+    const capHub = createProgressHub({ maxTasks: 50, heartbeatMs: 0 })
+    for (let i = 0; i < 50; i += 1) {
+      capHub.upsert({ id: `run_${i}`, kind: 'publish', label: `Run ${i}`, status: 'running', percent: 50 })
+    }
+    assert.equal(capHub.getStats().activeTasks, 50)
+    // Inserting a new terminal task must not evict any of the 50 active running tasks
+    capHub.upsert({ id: 'term_extra', kind: 'publish', label: 'Failed Extra', status: 'failed', detail: 'nope' })
+    assert.equal(capHub.list().length, 50)
+    assert.equal(capHub.getStats().activeTasks, 50)
+    assert.equal(capHub.list().some((t) => t.id === 'run_0'), true)
+
+    // Backpressure test: write returning false must suppress queued writes until drain
+    const slowRes = createMockSseRes()
+    let allowDrain = false
+    slowRes.write = (chunk) => {
+      slowRes.chunks.push(String(chunk))
+      return allowDrain
+    }
+    capHub.subscribe(slowRes, { clientId: 'slow_ui' })
+    const initialWrites = slowRes.chunks.length
+    assert.ok(initialWrites <= 2)
+
+    for (let j = 0; j < 60; j += 1) {
+      capHub.upsert({ id: 'run_0', kind: 'publish', label: 'Run 0', status: 'running', percent: j % 100 })
+    }
+    assert.equal(slowRes.chunks.length, initialWrites, 'must not stack writes while SSE socket is backpressured')
+
+    allowDrain = true
+    slowRes.emit('drain')
+    assert.equal(slowRes.chunks.length, initialWrites + 1)
+    assert.ok(slowRes.chunks.at(-1).includes('event: snapshot'))
+    capHub.dispose()
+  })
+
   it('caps SSE streams per client (<=2), writes snapshots/updates/heartbeats, and cleans up on dispose', async () => {
     const hub = createProgressHub({ maxTasks: 50, maxStreamsPerClient: 2, heartbeatMs: 25 })
     hub.upsert({ id: 'pub_1', kind: 'publish', label: 'Task 1', status: 'running', percent: 30 })
