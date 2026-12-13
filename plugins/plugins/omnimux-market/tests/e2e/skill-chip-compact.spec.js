@@ -43,7 +43,7 @@ test('E2E icon 档悬停手感优化：图标切换为移除叉号并提供直�
   assert.match(cssSrc, /html\[data-omnimux-composer-density='icon'\] \.sh-active-skill-chip:hover \.sh-chip-icon-hover\{display:block !important\}/)
 
   // 悬停反馈使用规范 Token，不使用未定义裸色
-  assert.match(cssSrc, /html\[data-omnimux-composer-density='icon'\] \.sh-active-skill-chip:hover\{[^}]*var\(--dsw-alias-label-danger/)
+  assert.match(cssSrc, /html\[data-omnimux-composer-density='icon'\] \.sh-active-skill-chip:hover\{[^}]*var\(--dsw-alias-state-error-primary/)
 })
 
 test('E2E 组件结构具备双图标与紧凑模式一键移除逻辑', () => {

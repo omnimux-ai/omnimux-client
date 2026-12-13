@@ -188,7 +188,7 @@ describe('方案 B 会话模型选择器 E2E (Issue #2626)', () => {
       // 验证开启态开关样式为成功绿，滑块具备立体阴影
       assert.match(
         QUICK_SHORTCUTS_CSS,
-        /\.sh-model-switch\.on\s*\{[^}]*background:\s*var\(--dsw-alias-state-success,\s*#10b981\)/,
+        /\.sh-model-switch\.on\s*\{[^}]*background:\s*var\(--dsw-alias-state-success-primary,\s*#10b981\)/,
         '开启态背景必须为成功绿 token，杜绝纯白',
       );
       assert.match(

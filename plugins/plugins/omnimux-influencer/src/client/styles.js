@@ -11,7 +11,7 @@ export const STYLES = `
   position: sticky;
   top: 0;
   z-index: 20;
-  background: var(--dsw-alias-bg-base, var(--dsw-bg, #111215));
+  background: var(--dsw-alias-bg-base, #111215);
 }
 .omx-stage-scroll {
   flex: 1 1 auto;
@@ -21,7 +21,6 @@ export const STYLES = `
 }
 .omnimux-influencer-stage,
 .inf-modal-scope {
-  --dsw-bg: var(--dsw-alias-bg-base);
   --inf-bg: var(--dsw-alias-bg-base);
   --inf-surface: var(--dsw-alias-bg-layer-1);
   --inf-surface-2: var(--dsw-alias-bg-layer-2);

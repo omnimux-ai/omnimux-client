@@ -588,7 +588,7 @@ export const ASSET_HUB_CSS = `
   z-index: 50;
   padding: 8px 16px;
   border-radius: 8px;
-  background: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2, #24252a)); /* exempt-ui03: toast background fallback */
+  background: var(--dsw-alias-bg-layer-2, #24252a); /* exempt-ui03: toast background fallback */
   color: var(--dsw-alias-label-primary);
   border: 1px solid var(--dsw-alias-border-l2);
   box-shadow: 0 4px 16px var(--dsw-alias-bg-mask-2);

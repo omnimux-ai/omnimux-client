@@ -92,7 +92,7 @@ export const COLLECTION_CSS = `
   overflow: hidden;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 10px;
-  background: var(--dsw-alias-bg-elevated);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
 }
 .omnimux-inspiration-collection-drag-ghost img { width: 100%; height: 76px; object-fit: cover; display: block; }

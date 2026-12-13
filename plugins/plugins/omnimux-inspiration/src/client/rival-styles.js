@@ -200,11 +200,11 @@ export const RIVAL_CSS = `
   color: var(--dsw-alias-label-tertiary);
 }
 .omnimux-rival-filter-warning.is-cooling {
-  color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-warning));
+  color: var(--dsw-alias-state-warn-primary);
 }
 .omnimux-rival-filter-warning.is-reimport,
 .omnimux-rival-filter-warning.is-stopped {
-  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-label-danger));
+  color: var(--dsw-alias-state-error-primary);
 }
 .omnimux-rival-filter-warning:hover,
 .omnimux-rival-filter-warning:focus-visible {
@@ -233,14 +233,14 @@ export const RIVAL_CSS = `
   padding: 6px 8px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 6px;
-  background: var(--dsw-alias-bg-elevated);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
   line-height: 1.45;
   white-space: normal;
   pointer-events: none;
   transform: translate(-50%, -100%);
-  box-shadow: var(--dsw-specific-shadow-pop);
+  box-shadow: var(--dsw-shadow-lv2);
   animation: omnimux-rival-tip-enter var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
 @keyframes omnimux-rival-tip-enter {
@@ -325,7 +325,7 @@ export const RIVAL_CSS = `
   margin: 0;
 }
 .omnimux-rival-notice.is-error {
-  color: var(--dsw-alias-state-error-text);
+  color: var(--dsw-alias-state-error-primary);
 }
 
 /* ── 详情弹窗 ───────────────────────────────────────────────────────── */
@@ -465,9 +465,9 @@ export const RIVAL_CSS = `
   z-index: 110;
   padding: 10px 12px;
   border-radius: 10px;
-  background: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2));
+  background: var(--dsw-alias-bg-layer-2);
   border: 1px solid var(--dsw-alias-border-l2);
-  box-shadow: var(--dsw-specific-shadow-pop, 0 10px 28px rgba(0, 0, 0, 0.5));
+  box-shadow: var(--dsw-shadow-lv2, 0 10px 28px rgba(0, 0, 0, 0.5));
   font-size: 12px;
   line-height: 1.6;
   color: var(--dsw-alias-label-secondary);
@@ -790,7 +790,7 @@ export const RIVAL_CSS = `
   background: var(--dsw-specific-media-overlay);
 }
 .omnimux-rival-card-overlay.on-surface {
-  background: var(--dsw-alias-bg-elevated);
+  background: var(--dsw-alias-bg-layer-2);
   border-top: 0;
 }
 .omnimux-rival-card-overlay.on-surface::before {
@@ -800,7 +800,7 @@ export const RIVAL_CSS = `
   right: 0;
   bottom: 100%;
   height: 20px;
-  background: linear-gradient(180deg, transparent 0%, var(--dsw-alias-bg-elevated) 100%);
+  background: linear-gradient(180deg, transparent 0%, var(--dsw-alias-bg-layer-2) 100%);
   pointer-events: none;
 }
 
@@ -1100,8 +1100,8 @@ export const RIVAL_CSS = `
   padding: 4px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 8px;
-  background: var(--dsw-alias-bg-elevated, var(--dsw-specific-media-pill-bg));
-  box-shadow: var(--dsw-specific-shadow-pop, 0 8px 24px rgba(0, 0, 0, .35));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-specific-media-pill-bg));
+  box-shadow: var(--dsw-shadow-lv2, 0 8px 24px rgba(0, 0, 0, .35));
   animation: omnimux-rival-popover-enter var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
 .omnimux-rival-menu-item {
@@ -1109,7 +1109,7 @@ export const RIVAL_CSS = `
   justify-content: flex-start;
 }
 .omnimux-rival-menu-item.is-danger {
-  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-label-danger));
+  color: var(--dsw-alias-state-error-primary);
 }
 .omnimux-rival-accounts-list {
   display: flex;
