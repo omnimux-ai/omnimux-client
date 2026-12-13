@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-12T16:11:46.711Z",
+  "updatedAt": "2026-12-13T06:19:40.264Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 174,
+      "totalTools": 229,
       "totalSeams": 17
     }
   },
@@ -75,6 +75,370 @@
             "category": "decision",
             "isWriteOperation": false,
             "requiresAuth": true
+          },
+          {
+            "name": "omnimux_video_submit",
+            "summary": "提交官方视频生成任务并轮询下载结果",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_image_submit",
+            "summary": "提交官方图像生成任务并轮询下载结果",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_audio_submit",
+            "summary": "提交官方音频与语音合成任务并保存结果",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_speech_to_text",
+            "summary": "使用官方语音识别模型转录音频为文本与字幕",
+            "category": "media",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_audio_voices",
+            "summary": "查询官方语音合成模型的可用音色目录",
+            "category": "media",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "omnimux_social_data",
+            "summary": "按平台与能力查询社媒公开帖子、主页或商品数据",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_tiktok_video",
+            "summary": "按链接或作品 ID 获取 TikTok 视频元数据与媒体地址",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_tiktok_user",
+            "summary": "获取 TikTok 创作者公开主页信息",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_tiktok_posts",
+            "summary": "获取 TikTok 创作者历史作品列表",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_tiktok_search",
+            "summary": "按关键词搜索 TikTok 公开视频",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_tiktok_shop_search",
+            "summary": "按关键词与站点搜索 TikTok Shop 商品",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_tiktok_shop_product",
+            "summary": "按商品 ID 或链接获取 TikTok Shop 商品详情与价格",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_instagram_post",
+            "summary": "按帖子链接或媒体 ID 获取 Instagram 作品详情",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_instagram_user",
+            "summary": "获取 Instagram 创作者公开主页信息",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_instagram_posts",
+            "summary": "获取 Instagram 创作者近期发布列表",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_instagram_search",
+            "summary": "按关键词搜索 Instagram 账号、标签与地点",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_x_tweet",
+            "summary": "按链接或推文 ID 获取 X 帖文详情与媒体附件",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "omnimux_x_user",
+            "summary": "获取 X 用户资料与粉丝统计",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_x_posts",
+            "summary": "获取 X 用户近期推文时间线",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_x_search",
+            "summary": "按关键词搜索 X 公开帖文",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_youtube_video",
+            "summary": "获取 YouTube 视频元数据、指标与媒体流信息",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_youtube_channel",
+            "summary": "获取 YouTube 频道主页与订阅统计",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_youtube_posts",
+            "summary": "获取 YouTube 频道公开视频列表",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_youtube_search",
+            "summary": "按关键词搜索 YouTube 公开视频",
+            "category": "social",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_accounts_list",
+            "summary": "列出已授权的云端社媒账号",
+            "category": "publish",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_accounts_connect",
+            "summary": "发起社媒账号 OAuth 授权连接",
+            "category": "publish",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_accounts_disconnect",
+            "summary": "解除已授权的云端社媒账号绑定",
+            "category": "publish",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_accounts_creator_info",
+            "summary": "查询 TikTok 账号发布隐私选项与互动能力限制",
+            "category": "publish",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_publish_presign",
+            "summary": "预签名社媒发布所需媒体上传地址",
+            "category": "publish",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_publish_create",
+            "summary": "向官方发布服务创建社媒发帖或草稿上传任务",
+            "category": "publish",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_publish_get",
+            "summary": "查询官方社媒发布任务状态与送达流水",
+            "category": "publish",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_inspiration_list",
+            "summary": "多维检索云端官方灵感库列表",
+            "category": "inspiration",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_inspiration_get",
+            "summary": "获取单条云端灵感详情",
+            "category": "inspiration",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_inspiration_create",
+            "summary": "采集并创建云端官方灵感条目",
+            "category": "inspiration",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_inspiration_update",
+            "summary": "更新云端官方灵感条目元数据",
+            "category": "inspiration",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_inspiration_delete",
+            "summary": "删除指定云端官方灵感条目",
+            "category": "inspiration",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_inspiration_upload_media",
+            "summary": "上传封面或媒体素材到云端灵感存储",
+            "category": "inspiration",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_inspiration_tags",
+            "summary": "查询云端灵感标签列表及计数",
+            "category": "inspiration",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_inspiration_status",
+            "summary": "探测云端灵感服务启用与就绪状态",
+            "category": "inspiration",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_analytics_daily_metrics",
+            "summary": "获取官方社媒日常聚合分析指标",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_analytics_best_time",
+            "summary": "获取最佳发帖时间热力分析数据",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_analytics_frequency",
+            "summary": "分析发帖频次与互动表现相关性",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_analytics_content_decay",
+            "summary": "获取发帖后互动生命周期衰减曲线",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_analytics_follower_stats",
+            "summary": "获取已连接账号粉丝数量与增长历史",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_analytics_posts",
+            "summary": "查询发帖分析列表或单条帖子数据详情",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_analytics_sync_external",
+            "summary": "触发外部平台直发帖子的按需数据同步",
+            "category": "analytics",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_analytics_inbox",
+            "summary": "查询收件箱会话量、响应时长与分布指标",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_marketing_presets_search",
+            "summary": "检索官方营销广告格式、开场钩子与视觉风格预设",
+            "category": "presets",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "omnimux_creative_templates_search",
+            "summary": "检索全量短视频创意灵感模板",
+            "category": "templates",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "omnimux_creative_template_get",
+            "summary": "读取指定短视频创意模板的提示词、分镜与工作流结构",
+            "category": "templates",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "workbench_get_active_view",
+            "summary": "读取当前右侧工作台激活标签、视图与选中实体",
+            "category": "workbench",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "workbench_open_tab",
+            "summary": "打开或切换右侧工作台指定功能选项卡",
+            "category": "workbench",
+            "isWriteOperation": true,
+            "requiresAuth": false
           }
         ],
         "seamsProvided": [
@@ -234,6 +598,27 @@
           {
             "name": "assets_upload",
             "summary": "导入或注册新的资产至资产库",
+            "category": "library",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "assets_create",
+            "summary": "创建新资产实体或由生成产物幂等升格为资产",
+            "category": "library",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "assets_update",
+            "summary": "更新已有资产的名称、分类、描述、标签或托管文件",
+            "category": "library",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "assets_delete",
+            "summary": "删除指定资产并清理其托管文件副本",
             "category": "library",
             "isWriteOperation": true,
             "requiresAuth": false

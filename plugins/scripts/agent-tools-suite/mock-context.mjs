@@ -21,6 +21,8 @@ export function createMockToolContext(options = {}) {
 
   const logs = [];
   const registeredTools = new Map();
+  const providedServices = new Map();
+  const disposers = [];
   // 插件注册的系统提示词贡献（section 与 context），供第 5 层上下文预算度量
   const promptContributions = [];
 
@@ -41,6 +43,7 @@ export function createMockToolContext(options = {}) {
       register(tool) {
         if (!tool || !tool.name) return;
         registeredTools.set(tool.name, tool);
+        return () => registeredTools.delete(tool.name);
       },
       get(name) {
         return registeredTools.get(name);
@@ -56,19 +59,50 @@ export function createMockToolContext(options = {}) {
       section: recordPrompt('section'),
       context: recordPrompt('context'),
     },
+    fs: {
+      resolve: async (requestedPath) => ({ displayPath: String(requestedPath || '') }),
+      stat: async () => undefined,
+    },
+    provide(name, api) {
+      if (typeof name === 'string') providedServices.set(name, api);
+      return () => providedServices.delete(name);
+    },
+    inject(deps, callback) {
+      const wanted = Array.isArray(deps) ? deps : [];
+      if (typeof callback === 'function' && wanted.every((dep) => dep === 'systemPrompt' || dep === 'tools' || dep === 'fs')) {
+        callback(ctx);
+      }
+      return () => {};
+    },
+    effect(fn) {
+      if (typeof fn !== 'function') return () => {};
+      const dispose = fn();
+      if (typeof dispose === 'function') {
+        disposers.push(dispose);
+        return dispose;
+      }
+      return () => {};
+    },
+    on() {
+      return () => {};
+    },
+    get(name) {
+      return typeof name === 'string' ? providedServices.get(name) : undefined;
+    },
+    emit() {},
     logger: {
       info: (...args) => logs.push({ level: 'info', args }),
       warn: (...args) => logs.push({ level: 'warn', args }),
       error: (...args) => logs.push({ level: 'error', args }),
     },
     // DSH ToolRunContext 标准契约接口
-    signal: {
-      aborted: false,
-      throwIfAborted() {},
-    },
+    signal: new AbortController().signal,
     agent: {
       session: {
         id: sessionId,
+        header: {
+          cwd: tempDir,
+        },
       },
       workspace: {
         dir: tempDir,
@@ -76,6 +110,13 @@ export function createMockToolContext(options = {}) {
       },
     },
     cleanup() {
+      for (const dispose of disposers.splice(0).reverse()) {
+        try {
+          dispose();
+        } catch {
+          // ignore cleanup errors from mock plugins
+        }
+      }
       try {
         rmSync(tempDir, { recursive: true, force: true });
       } catch {

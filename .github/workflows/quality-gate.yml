@@ -147,6 +147,7 @@ jobs:
           node --test packages/client-shared/test/media-viewer-store.test.mjs packages/client-shared/test/composer-prefill.test.mjs packages/dsh-ui-kit/src/masonry-layout.test.js
           node scripts/verify-host-kit-bundles.mjs
           node --test scripts/verify-host-kit-bundles.test.mjs
+          node --test scripts/verify-plugin-agent-tools.test.mjs scripts/agent-tools-suite/security-guard.test.mjs
           node scripts/i18n-lint.mjs
           node --test scripts/i18n-lint.test.mjs scripts/scan-ui-gates.test.mjs
 

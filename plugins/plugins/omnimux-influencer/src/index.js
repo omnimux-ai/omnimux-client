@@ -1,4 +1,5 @@
 import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
+import { InfluencerError } from './errors.js'
 import { createInfluencerService } from './service.js'
 import { registerInfluencerRoutes } from './http-routes.js'
 import { registerInfluencerSkills } from './skills-registry.js'
@@ -224,10 +225,14 @@ export function apply(ctx, config = {}) {
         selection: { type: 'object' },
         brief: { type: 'string' },
         tags: { type: 'array', items: { type: 'string' } },
+        confirm: { type: 'boolean', description: 'Required (must be true) when target is delete_local_preset' },
       }),
       output: jsonOut,
       execute: async (args) => {
         if (args?.target === 'delete_local_preset') {
+          if (args?.confirm !== true) {
+            throw new InfluencerError('confirm-required', 'Deleting a local preset requires confirm: true', 400)
+          }
           return { deleted: service.deleteLocalPreset(args.presetId) }
         }
         if (args?.target === 'local_preset') {
