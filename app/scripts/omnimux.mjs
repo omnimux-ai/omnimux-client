@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { inspectDevUpgradeLock } from '../../plugins/scripts/dev-upgrade-lock.mjs'
 
 const forkRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // `app/scripts` → two levels up is the repository root; the plugin workspace lives in `<repo>/plugins`.
@@ -92,6 +93,10 @@ function restartApp(target = 'prod') {
   }
 
   if (target === 'dev') {
+    const upgradeLock = inspectDevUpgradeLock()
+    if (upgradeLock.busy) {
+      die(`共享 Dev 正在执行升级事务，禁止重启 Dev：${upgradeLock.detail}`)
+    }
     const devApp = '/Applications/OmniMux Dev.app'
     const devProcess = `^${devApp.replaceAll('.', '[.]')}/Contents/MacOS/OmniMux([[:space:]]|$)`
     spawnSync('pkill', ['-f', devProcess], { stdio: 'ignore' })
