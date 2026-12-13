@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 import { JSDOM } from 'jsdom'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const styles = readFileSync(join(here, '../../../omnimux/src/client/session-guide/styles.js'), 'utf8')
+const styles = readFileSync(join(here, '../../../../packages/client-shared/src/session-guide/styles.js'), 'utf8')
 const exploreSource = readFileSync(join(here, './templates/ExploreTemplatesSection.jsx'), 'utf8')
 
 function ruleOf(selector) {

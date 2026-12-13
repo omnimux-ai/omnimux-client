@@ -9,7 +9,7 @@ import {
   CREATIVE_HOOKS,
   CREATIVE_VISUAL_STYLES,
   CREATIVE_VIDEO_FORMATS,
-} from '../client/presets/catalog.js'
+} from '../../lib/presets-catalog.js'
 import { JSON_TOOL_OUTPUT } from '../tools/schema.js'
 
 export const PRESET_DIMENSIONS = {

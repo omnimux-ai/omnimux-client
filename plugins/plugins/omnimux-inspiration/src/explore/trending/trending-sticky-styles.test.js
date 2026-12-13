@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { GUIDE_CSS } from '../../../../omnimux/src/client/session-guide/styles.js'
+import { GUIDE_CSS } from '@omnimux/client-shared/session-guide-styles'
 
 /**
  * 吸顶栏的回归护栏。
@@ -146,7 +146,7 @@ test('styles: 卡片双按钮遵循跨主题 token/state 合同并保留紧凑�
   assert.match(btnBase, /transition:background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out, transform 120ms cubic-bezier\(0\.16, 1, 0\.3, 1\)/)
 
   const secBtn = ruleBody(GUIDE_CSS, '.omnimux-trending-overlay-btn.is-secondary {')
-  assert.match(secBtn, /background:var\(--dsw-alias-bg-elevated, var\(--dsw-alias-bg-layer-2\)\)/)
+  assert.match(secBtn, /background:var\(--dsw-alias-bg-layer-2\)/)
   assert.match(secBtn, /color:var\(--dsw-alias-label-primary\)/)
   assert.match(secBtn, /border:1px solid var\(--dsw-alias-border-l3\)/)
 
@@ -155,7 +155,7 @@ test('styles: 卡片双按钮遵循跨主题 token/state 合同并保留紧凑�
   assert.match(priBtn, /color:var\(--dsw-alias-bg-base\)/)
 
   for (const [variant, background, foreground] of [
-    ['secondary', 'bg-elevated, var(--dsw-alias-bg-layer-2)', 'label-primary'],
+    ['secondary', 'bg-layer-2', 'label-primary'],
     ['primary', 'label-primary', 'bg-base'],
   ]) {
     for (const [state, basePercent, mixPercent] of [['hover', 92, 8], ['active', 86, 14]]) {

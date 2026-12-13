@@ -4,10 +4,10 @@
  * 遵循 specs/asset-hub-shared-tabs.spec.md、specs/asset-hub-shared-tabs-architecture.md 与 design.md 规范。
  */
 
-import { inferExtension } from '@omnimux/client-shared/attachments-store'
-import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js'
-import { loadCreativeTemplates } from '../session-guide/templates/creative-templates-client.js'
-import FEATURED_SKILLS_JSON from '@omnimux/client-shared/featured-skills'
+import { inferExtension } from './attachments-store.js'
+import { resolveProductPreview } from './product-attachment-sync.js'
+import { loadCreativeTemplates } from './templates/creative-templates-client.js'
+import FEATURED_SKILLS_JSON from './skills/featured-skills.js'
 
 /**
  * 安全加载精选技能数据代理（对齐 library-stage-model.js 使用标准 ESM 静态导入，严禁动态执行）

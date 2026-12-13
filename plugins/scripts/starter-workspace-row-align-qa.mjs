@@ -3,7 +3,7 @@
  * 新会话引导页工作区行对齐门禁（Issue #3868）。
  *
  * 真实浏览器内核、动态端口、临时配置、用完即焚；两份样式整段取自生产源码：
- *   - plugins/omnimux/src/client/session-guide/styles.js        （GUIDE_CSS，starter 引导页）
+ *   - packages/client-shared/src/session-guide/styles.js          （GUIDE_CSS，starter 引导页）
  *   - plugins/omnimux/src/client/composer-compact.js            （COMPOSER_COMPACT_CSS，通用 Hero）
  *
  * 两份样式由不同插件注入（omnimux-inspiration / omnimux hub），跨包注入顺序无保证，
@@ -25,7 +25,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { PNG } from 'pngjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const GUIDE_PATH = 'plugins/omnimux/src/client/session-guide/styles.js'
+const GUIDE_PATH = 'packages/client-shared/src/session-guide/styles.js'
 const COMPACT_PATH = 'plugins/omnimux/src/client/composer-compact.js'
 const STARTER_COMPOUND = '[data-phase][data-omnimux-starter-host]'
 const PLAIN_STARTER = '[data-omnimux-starter-host]'

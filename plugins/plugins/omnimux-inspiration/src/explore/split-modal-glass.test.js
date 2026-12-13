@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
-import { GUIDE_CSS } from '../../../omnimux/src/client/session-guide/styles.js'
+import { GUIDE_CSS } from '@omnimux/client-shared/session-guide-styles'
 
 /**
  * 分栏弹窗（SplitModalDialog）右侧雾面毛玻璃契约。

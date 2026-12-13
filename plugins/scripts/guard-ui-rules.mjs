@@ -82,7 +82,7 @@ export function splitStyleProps(body) {
 }
 
 // 判定目标路径是否属于 UI 客户端需要管制的代码范围
-// 范围要求：plugins/<name>/src/client/** 下的 .tsx, .jsx, .ts, .js
+// 范围要求：plugins/<name>/src/client/** 或 packages/client-shared/src/** 下的 .tsx, .jsx, .ts, .js
 // 豁免排除：node_modules, dist, dist-harness, tests, fixtures, .test., .spec., openreel, src/canvas/ 等
 export function isTargetUIFile(filePath, repoRoot = process.cwd()) {
   if (!filePath || typeof filePath !== 'string') return false
@@ -95,8 +95,8 @@ export function isTargetUIFile(filePath, repoRoot = process.cwd()) {
     return false
   }
 
-  // 2. 必须包含 plugins/<name>/src/client/
-  if (!/(?:^|\/)plugins\/[^/]+\/src\/client\//.test(rel)) {
+  // 2. 必须包含 plugins/<name>/src/client/ 或 packages/client-shared/src/
+  if (!/(?:^|\/)(?:plugins\/[^/]+\/src\/client|packages\/client-shared\/src)\//.test(rel)) {
     return false
   }
 

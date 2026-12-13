@@ -8,12 +8,12 @@ import {
   getFeaturedAppsList,
   loadCreativeTemplates,
   resetCreativeTemplates,
-} from '../../../../omnimux/src/client/session-guide/templates/creative-templates-client.js';
+} from '@omnimux/client-shared/templates/client';
 import {
   FEATURED_APPS_LIST,
   SHELVES_CONFIG,
   selectShelfItemsFrom,
-} from '../../../../omnimux/src/client/session-guide/templates/templates-data.js';
+} from '@omnimux/client-shared/templates/data';
 import {
   ALL_CREATIVE_TEMPLATES,
   selectShelfItems,
@@ -68,7 +68,7 @@ test('适配器合并列表与迁移前 ALL_CREATIVE_TEMPLATES 逐项等价', as
     'featured 应用记录必须原样置顶'
   );
   // 规范化合同：快照记录补 isApp:false 与 type 默认值
-  const firstTemplate = merged[FEATURED_APPS_LIST.length];
+  const firstTemplate = merged.at(FEATURED_APPS_LIST.length);
   assert.equal(firstTemplate.isApp, false);
   assert.equal(firstTemplate.type, RAW_ITEMS[0].type || 'template');
 });

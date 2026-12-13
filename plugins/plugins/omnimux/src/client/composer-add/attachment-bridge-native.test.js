@@ -8,7 +8,7 @@ import { createRoot } from 'react-dom/client'
 
 // Bundle the real component and stores together so tests exercise the same singleton.
 const output = await build({
-  stdin: { contents: `export { AttachmentSubmitBridge } from './AttachmentSubmitBridge.jsx'; export { getCreativePresetsStore } from '../presets/presets-store.js'; export { getComposerModeStore } from '../composer-mode/composer-mode-store.js';`, resolveDir: new URL('.', import.meta.url).pathname, loader: 'js' },
+  stdin: { contents: `export { AttachmentSubmitBridge } from './AttachmentSubmitBridge.jsx'; export { getCreativePresetsStore } from '@omnimux/client-shared/presets/store'; export { getComposerModeStore } from '../composer-mode/composer-mode-store.js';`, resolveDir: new URL('.', import.meta.url).pathname, loader: 'js' },
   bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react'],
 })
 const module = { exports: {} }

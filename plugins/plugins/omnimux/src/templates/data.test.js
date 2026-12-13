@@ -10,7 +10,7 @@ import {
   selectShelfItems,
 } from './data.js';
 import { getCreativeTemplatesSnapshot } from './snapshot.js';
-import { FEATURED_APPS_CARDS } from './featured-apps-data.js';
+import { FEATURED_APPS_CARDS } from '../../lib/featured-apps-data.js';
 import { queryCreativeTemplates, getCreativeTemplateDetail } from './tools.js';
 
 const RAW_URL = new URL('./creative-templates.json', import.meta.url);

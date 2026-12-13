@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { isValidLanguageCode, resolveTemplateLocale } from '../../../../omnimux/src/client/session-guide/templates/template-locale.js'
+import { isValidLanguageCode, resolveTemplateLocale } from '@omnimux/client-shared/templates/locale'
 
 /**
  * 订阅宿主语言。只读，不改写页面语言标记。

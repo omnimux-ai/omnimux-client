@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 test('卡片样式验证：横版 16:10 比例与滚动轨道上下防截断留白', () => {
-  const stylesPath = fileURLToPath(new URL('../../../../omnimux/src/client/session-guide/styles.js', import.meta.url));
+  const stylesPath = fileURLToPath(new URL('../../../../../packages/client-shared/src/session-guide/styles.js', import.meta.url));
   assert.ok(fs.existsSync(stylesPath));
   const code = fs.readFileSync(stylesPath, 'utf8');
 

@@ -6,23 +6,23 @@ import {
   SHELVES_CONFIG,
   FEATURED_APPS_LIST,
   selectShelfItemsFrom,
-} from '../../../../omnimux/src/client/session-guide/templates/templates-data.js';
-import { loadCreativeTemplates } from '../../../../omnimux/src/client/session-guide/templates/creative-templates-client.js';
-import { resolveTemplateCopy } from '../../../../omnimux/src/client/session-guide/templates/template-locale.js';
+} from '@omnimux/client-shared/templates/data';
+import { loadCreativeTemplates } from '@omnimux/client-shared/templates/client';
+import { resolveTemplateCopy } from '@omnimux/client-shared/templates/locale';
 import { useTemplateLocale } from './use-template-locale.js';
 import { TemplatesShelfRow } from './TemplatesShelfRow.jsx';
 import { TemplatesGridView } from './TemplatesGridView.jsx';
 import { TemplateDetailDrawer } from './TemplateDetailDrawer.jsx';
 import FEATURED_SKILLS_JSON from '@omnimux/client-shared/featured-skills';
 const openWorkbench=(opts)=>window.__omnimuxWorkbench?.open?.(opts)
-import { loadLibraryCards } from '../../../../omnimux/src/client/composer-add/library-stage-model.js';
+import { loadLibraryCards } from '@omnimux/client-shared/library-stage-model';
 import { promptForCard } from '@omnimux/client-shared/library-prompt';
-import { FILTER_PILL_ENUM_MAP, adaptCardToAttachmentPayload } from '../../../../omnimux/src/client/workbench/asset-hub-data.js';
+import { FILTER_PILL_ENUM_MAP, adaptCardToAttachmentPayload } from '@omnimux/client-shared/asset-hub-data';
 import { ensureAssetCardStyles } from '@omnimux/client-shared/picker-cards/asset-card';
 import { ensureProductCardStyles } from '@omnimux/client-shared/picker-cards/product-card';
 import { ensureInspirationCardStyles } from '@omnimux/client-shared/picker-cards/inspiration-card';
 const LibraryCard = () => null
-import { UnifiedLibraryGrid } from '../../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx';
+import { UnifiedLibraryGrid } from '@omnimux/client-shared/library-flow';
 import { SharedTabIcon } from '@omnimux/client-shared/asset-hub-tabs/icons';
 
 /**

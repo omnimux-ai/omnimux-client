@@ -1,10 +1,10 @@
 import React, { useEffect } from 'react'
-import { AssetPickerCard, ensureAssetCardStyles } from '@omnimux/client-shared/picker-cards/asset-card'
-import { ProductPickerCard, ensureProductCardStyles } from '@omnimux/client-shared/picker-cards/product-card'
-import { InspirationPickerCard, ensureInspirationCardStyles } from '@omnimux/client-shared/picker-cards/inspiration-card'
-import { TrendingVideoCard } from '@omnimux/client-shared/trending-video-card'
-import { SkillCard, CATEGORY_NAMES } from '@omnimux/client-shared/skill-card'
-import { ensureGuideStyles } from '../../session-guide/styles.js'
+import { AssetPickerCard, ensureAssetCardStyles } from '../picker-cards/AssetPickerCard.jsx'
+import { ProductPickerCard, ensureProductCardStyles } from '../picker-cards/ProductPickerCard.jsx'
+import { InspirationPickerCard, ensureInspirationCardStyles } from '../picker-cards/InspirationPickerCard.jsx'
+import { TrendingVideoCard } from '../trending/TrendingVideoCard.jsx'
+import { SkillCard, CATEGORY_NAMES } from '../skills/SkillCard.jsx'
+import { ensureGuideStyles } from '../session-guide/styles.js'
 
 /**
  * 通用卡片分发器 (UniversalLibraryCard)

@@ -31,7 +31,7 @@ import { getGlobalQuickShortcutStore } from '../composer-quick-shortcuts/store.j
 import { buildQuickLinkSlots, quickLinkLabels, quickLinkEntryLabels } from '../composer-quick-shortcuts/links.js';
 import { resolveComposerSessionId } from '../composer-quick-shortcuts/session.js';
 import { AttachmentPreviewModal, type PreviewTarget } from './AttachmentPreviewModal.tsx';
-import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js';
+import { resolveProductPreview } from '@omnimux/client-shared/product-attachment-sync';
 import {
   NativeAttachmentCard,
   resolveNativeTitle,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { GUIDE_CSS } from '../../../omnimux/src/client/session-guide/styles.js'
+import { GUIDE_CSS } from '@omnimux/client-shared/session-guide-styles'
 
 describe('session-guide split native geometry preservation', () => {
   it('resets starter-host composer padding-bottom and margins in split-compact and rightbar modes', () => {

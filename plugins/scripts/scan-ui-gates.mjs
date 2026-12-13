@@ -159,6 +159,12 @@ try {
       clientFiles.push(...walkFiles(clientDir))
     }
   }
+  if (!process.env.OMNIMUX_PLUGINS_DIR) {
+    const sharedClientDir = join(REPO_ROOT, 'packages', 'client-shared', 'src')
+    if (statSync(sharedClientDir, { throwIfNoEntry: false })?.isDirectory()) {
+      clientFiles.push(...walkFiles(sharedClientDir))
+    }
+  }
 } catch {}
 
 for (const file of clientFiles) {

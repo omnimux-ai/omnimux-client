@@ -1,41 +1,5 @@
 {
   "schemaVersion": 1,
   "description": "Ratchet allowlist for pre-existing cross-plugin private imports (../omnimux/(src|lib)/ and re-exported cross-plugin private paths). Only removals are permitted; any new file or specifier fails verify-plugin-boundaries.",
-  "entries": {
-    "plugins/omnimux-assets/src/asset-hub/AssetHubGrid.jsx": [
-      "../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx"
-    ],
-    "plugins/omnimux-assets/src/asset-hub/AssetHubPanel.jsx": [
-      "../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx",
-      "../../../omnimux/src/client/workbench/asset-hub-data.js"
-    ],
-    "plugins/omnimux-inspiration/src/explore/SessionGuide.jsx": [
-      "../../../omnimux/src/client/presets/CreativePresetsModal.jsx"
-    ],
-    "plugins/omnimux-inspiration/src/explore/mount.js": [
-      "../../../omnimux/src/client/session-guide/styles.js",
-      "../../../omnimux/src/client/session-guide/templates/creative-templates-client.js"
-    ],
-    "plugins/omnimux-inspiration/src/explore/templates/ExploreTemplatesSection.jsx": [
-      "../../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx",
-      "../../../../omnimux/src/client/composer-add/library-stage-model.js",
-      "../../../../omnimux/src/client/session-guide/templates/creative-templates-client.js",
-      "../../../../omnimux/src/client/session-guide/templates/template-locale.js",
-      "../../../../omnimux/src/client/session-guide/templates/templates-data.js",
-      "../../../../omnimux/src/client/workbench/asset-hub-data.js"
-    ],
-    "plugins/omnimux-inspiration/src/explore/templates/TemplateCardItem.jsx": [
-      "../../../../omnimux/src/client/session-guide/styles.js",
-      "../../../../omnimux/src/client/session-guide/templates/template-locale.js"
-    ],
-    "plugins/omnimux-inspiration/src/explore/templates/TemplateDetailDrawer.jsx": [
-      "../../../../omnimux/src/client/session-guide/templates/template-locale.js"
-    ],
-    "plugins/omnimux-inspiration/src/explore/templates/featured-apps-data.js": [
-      "../../../../omnimux/src/templates/featured-apps-data.js"
-    ],
-    "plugins/omnimux-inspiration/src/explore/templates/use-template-locale.js": [
-      "../../../../omnimux/src/client/session-guide/templates/template-locale.js"
-    ]
-  }
+  "entries": {}
 }

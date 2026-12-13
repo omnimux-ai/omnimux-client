@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getCreativePresetsStore } from '../../../omnimux/src/client/presets/presets-store.js'
-import { compileCreativePrompt } from '../../../omnimux/src/client/presets/compiler.js'
-import { CREATIVE_VIDEO_FORMATS, CREATIVE_HOOKS, CREATIVE_VISUAL_STYLES } from '../../../omnimux/src/client/presets/catalog.js'
+import { getCreativePresetsStore } from '../../../../packages/client-shared/src/presets/presets-store.js'
+import { compileCreativePrompt } from '../../../../packages/client-shared/src/presets/compiler.js'
+import { CREATIVE_VIDEO_FORMATS, CREATIVE_HOOKS, CREATIVE_VISUAL_STYLES } from '../../../../packages/client-shared/src/presets/catalog.js'
 
 test('PresetsStore: handles multi-session isolated state, subscription, and reset', () => {
   const store = getCreativePresetsStore()

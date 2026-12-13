@@ -21,7 +21,7 @@
  * 可安全进入浏览器包（不得引入 src/templates/data.js —— 它依赖 node:fs）。
  */
 
-import { FEATURED_APPS_LIST } from '../../../templates/featured-apps-data.js';
+import { FEATURED_APPS_LIST } from './featured-apps-data.js';
 
 /** Host 快照端点（协议标识，同域相对路径）。 */
 export const CREATIVE_TEMPLATES_SNAPSHOT_PATH = '/omnimux/templates/creative';
@@ -111,22 +111,36 @@ function buildMergedList(items) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 单实例适配器状态（一次成功缓存 + 一个共享 in-flight + 代次计数）        */
+/* 单实例适配器状态（经 Symbol.for 跨插件客户端打包实例共享）             */
 /* ------------------------------------------------------------------ */
 
-let generation = 0;
-/** @type {ReadonlyArray<Record<string, unknown>> | null} */
-let cachedList = null;
+const CREATIVE_TEMPLATES_STATE_KEY = Symbol.for('omnimux.creativeTemplatesClientState');
+
 /**
- * @type {null | {
- *   gen: number,
- *   controller: AbortController,
- *   promise: Promise<ReadonlyArray<Record<string, unknown>>>,
- *   waiters: Set<() => void>,
- *   closed: boolean,
+ * 获取跨 bundle 共享的适配器单例状态。
+ * @returns {{
+ *   generation: number,
+ *   cachedList: ReadonlyArray<Record<string, unknown>> | null,
+ *   inFlight: null | {
+ *     gen: number,
+ *     controller: AbortController,
+ *     promise: Promise<ReadonlyArray<Record<string, unknown>>>,
+ *     waiters: Set<() => void>,
+ *     closed: boolean,
+ *   },
  * }}
  */
-let inFlight = null;
+function getClientState() {
+  const host = /** @type {Record<symbol, any>} */ (globalThis);
+  if (!host[CREATIVE_TEMPLATES_STATE_KEY]) {
+    host[CREATIVE_TEMPLATES_STATE_KEY] = {
+      generation: 0,
+      cachedList: null,
+      inFlight: null,
+    };
+  }
+  return host[CREATIVE_TEMPLATES_STATE_KEY];
+}
 
 function resolveFetch(fetchImpl) {
   const fetchFn = fetchImpl ||
@@ -138,9 +152,10 @@ function resolveFetch(fetchImpl) {
 }
 
 function startFlight(fetchImpl) {
+  const state = getClientState();
   const controller = new AbortController();
   const flight = {
-    gen: generation,
+    gen: state.generation,
     controller,
     promise: null,
     waiters: new Set(),
@@ -174,14 +189,14 @@ function startFlight(fetchImpl) {
     const envelope = assertSnapshotEnvelope(body);
     const merged = buildMergedList(envelope.items);
     // 卸载/代次切换后到达的旧响应不得写回缓存。
-    if (!flight.closed && flight.gen === generation && inFlight === flight) {
-      cachedList = merged;
+    if (!flight.closed && flight.gen === state.generation && state.inFlight === flight) {
+      state.cachedList = merged;
     }
     return merged;
   })();
   flight.promise.finally(() => {
     // 仅清理属于自己的进行中状态；新代次的 flight 不受影响。
-    if (inFlight === flight) inFlight = null;
+    if (state.inFlight === flight) state.inFlight = null;
   }).catch(() => {});
   return flight;
 }
@@ -192,9 +207,10 @@ function startFlight(fetchImpl) {
  */
 function closeFlight(flight) {
   if (!flight || flight.closed) return;
+  const state = getClientState();
   flight.closed = true;
   flight.gen = -1;
-  if (inFlight === flight) inFlight = null;
+  if (state.inFlight === flight) state.inFlight = null;
   try {
     flight.controller.abort();
   } catch {
@@ -247,13 +263,15 @@ function joinFlight(flight, signal) {
  */
 export function loadCreativeTemplates(options = {}) {
   const { signal, fetchImpl } = options;
+  const state = getClientState();
 
   // 预取消：立即以 AbortError 拒绝，不发请求也不占用缓存。
   if (isSignalAborted(signal)) {
     return Promise.reject(createAbortError());
   }
   // 命中成功缓存：本次调用直接复用，不发请求。
-  if (cachedList) {
+  if (state.cachedList) {
+    const cached = state.cachedList;
     return new Promise((resolve, reject) => {
       const onAbort = () => {
         if (signal && typeof signal.removeEventListener === 'function') {
@@ -264,14 +282,14 @@ export function loadCreativeTemplates(options = {}) {
       if (signal && typeof signal.addEventListener === 'function') {
         signal.addEventListener('abort', onAbort, { once: true });
       }
-      resolve(cachedList);
+      resolve(cached);
     });
   }
   // 并发共享：已有进行中请求时直接加入该代次（首个调用者的 fetchImpl 生效）。
-  if (!inFlight) {
-    inFlight = startFlight(fetchImpl);
+  if (!state.inFlight) {
+    state.inFlight = startFlight(fetchImpl);
   }
-  return joinFlight(inFlight, signal);
+  return joinFlight(state.inFlight, signal);
 }
 
 /**
@@ -279,7 +297,8 @@ export function loadCreativeTemplates(options = {}) {
  * 代次 +1。供插件卸载钩子和测试使用；重置后仍可正常发起新请求。
  */
 export function resetCreativeTemplates() {
-  generation += 1;
-  cachedList = null;
-  if (inFlight) closeFlight(inFlight);
+  const state = getClientState();
+  state.generation += 1;
+  state.cachedList = null;
+  if (state.inFlight) closeFlight(state.inFlight);
 }

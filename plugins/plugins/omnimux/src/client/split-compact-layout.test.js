@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, describe, test } from 'node:test'
 import { JSDOM } from 'jsdom'
 import { COMPOSER_COMPACT_ATTR } from './composer-compact.js'
-import { GUIDE_CSS } from './session-guide/styles.js'
+import { GUIDE_CSS } from '@omnimux/client-shared/session-guide-styles'
 import {
   RIGHT_SIDEBAR_MIN_VISIBLE_PX,
   SPLIT_COMPACT_ATTR,

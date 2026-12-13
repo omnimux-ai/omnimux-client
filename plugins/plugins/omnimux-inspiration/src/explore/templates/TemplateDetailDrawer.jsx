@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { TemplateVideo } from './TemplateVideo.jsx'
 import { resolveTemplateVideoUrl } from './template-media.js'
-import { resolveTemplateCopy } from '../../../../omnimux/src/client/session-guide/templates/template-locale.js'
+import { resolveTemplateCopy } from '@omnimux/client-shared/templates/locale'
 import { useTemplateLocale } from './use-template-locale.js'
 
 const ICON_CLOSE = (

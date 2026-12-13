@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GUIDE_CSS } from '../../../omnimux/src/client/session-guide/styles.js'
+import { GUIDE_CSS } from '@omnimux/client-shared/session-guide-styles'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -62,7 +62,7 @@ describe('UrlToVideoModal 苹果极简全画幅卡片 E2E 几何与样式规范�
   })
 
   it('验证客户端打包产物：已包含苹果极简卡片与文本微阴影', () => {
-    const bundlePath = resolve(__dirname, '../../../omnimux/src/client/session-guide/styles.js')
+    const bundlePath = resolve(__dirname, '../../../../packages/client-shared/src/session-guide/styles.js')
     const bundleSrc = readFileSync(bundlePath, 'utf-8')
     // 样式源（运行时经 installGuideStyles 注入，非打包产物）
 

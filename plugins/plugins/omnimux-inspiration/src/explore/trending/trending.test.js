@@ -269,7 +269,7 @@ test('trending: 无数据源维度不得回到 UI（营收 / ROAS 下线护栏�
 test('trending: 工具栏不得显示命中计数，档位文案不得带「不限」', () => {
   const catalog = read('../catalog.js')
   const bar = read('./TrendingFilterBar.jsx')
-  const styles = read('../../../../omnimux/src/client/session-guide/styles.js')
+  const styles = read('../../../../../packages/client-shared/src/session-guide/styles.js')
 
   for (const key of ['trending.views.all', 'trending.engagement.all', 'trending.region.all', 'trending.industry.all']) {
     const line = catalog.split('\n').find((entry) => entry.includes(`"${key}":`))
@@ -286,7 +286,7 @@ test('trending: 工具栏不得显示命中计数，档位文案不得带「不�
 test('trending: 复刻接管契约（搬迁原生输入框 / 只预填不代发）', () => {
   const section = read('./TrendingReplicateSection.jsx')
   const sessionGuide = read('../SessionGuide.jsx')
-  const styles = read('../../../../omnimux/src/client/session-guide/styles.js')
+  const styles = read('../../../../../packages/client-shared/src/session-guide/styles.js')
 
   // 1. 板块必须落在 Hero 会话宿主内并标记接管态
   assert.ok(section.includes("closest?.('[data-phase]')"), '板块必须探测 Hero 宿主根节点')
@@ -333,26 +333,22 @@ test('trending: 复刻接管契约（搬迁原生输入框 / 只预填不代发�
 })
 
 test('trending: 下拉浮层底色不得依赖未定义 Token（透明菜单回归护栏）', () => {
-  const styles = read('../../../../omnimux/src/client/session-guide/styles.js')
+  const styles = read('../../../../../packages/client-shared/src/session-guide/styles.js')
   const menu = styles.match(/\.omnimux-trending-select-menu \{[\s\S]*?\n\}/)
   assert.ok(menu, '必须存在下拉菜单样式块')
 
   assert.ok(
-    !/background:var\(--dsw-alias-bg-elevated\);/.test(menu[0]),
-    '浮层底色不得裸用 var(--dsw-alias-bg-elevated)：该 Token 在本 Host 主题未定义，会退化成全透明',
+    !/var\(--dsw-alias-bg-elevated\b/.test(styles),
+    'session-guide 内不得引用宿主未定义的 --dsw-alias-bg-elevated',
   )
   assert.ok(menu[0].includes('--omnimux-trending-menu-bg'), '浮层底色必须走带兜底的 Token 链')
   assert.ok(
-    styles.includes('--omnimux-trending-menu-bg:var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-3'),
-    '浮层底色必须有不透明兜底 Token',
+    styles.includes('--omnimux-trending-menu-bg:var(--dsw-alias-bg-layer-3'),
+    '浮层底色必须使用上游已定义的实体层 Token 兜底',
   )
   assert.ok(
-    !/background:\s*var\(--dsw-alias-bg-elevated\)/.test(styles),
-    'session-guide 内任何 background 都不得裸用 --dsw-alias-bg-elevated（计算值会退化成 transparent）',
-  )
-  assert.ok(
-    styles.includes('--omnimux-surface-dialog:var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2'),
-    '弹窗/浮层底色必须有不透明兜底 Token',
+    styles.includes('--omnimux-surface-dialog:var(--dsw-alias-bg-layer-2'),
+    '弹窗/浮层底色必须使用上游已定义的实体层 Token 兜底',
   )
 })
 

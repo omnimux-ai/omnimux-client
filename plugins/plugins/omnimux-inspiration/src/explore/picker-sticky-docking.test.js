@@ -137,7 +137,7 @@ test('全屏与分栏自适应：宽栏大屏就地滚动跳转 Tab，窄栏分�
 })
 
 test('Tab 栏吸顶固定样式契约验证：.omnimux-explore-filter-bar 包含 position: sticky 与 top: 0 并采用页面同色实心纯色背景（零透明度、零死黑）', () => {
-  const stylesSource = readFileSync(new URL('../../../omnimux/src/client/session-guide/styles.js', import.meta.url), 'utf8')
+  const stylesSource = readFileSync(new URL('../../../../packages/client-shared/src/session-guide/styles.js', import.meta.url), 'utf8')
   assert.match(stylesSource, /\.omnimux-explore-filter-bar\s*\{[^}]*position:\s*sticky/i, '必须设置 position: sticky')
   assert.match(stylesSource, /\.omnimux-explore-filter-bar\s*\{[^}]*top:\s*0/i, '必须设置 top: 0 吸顶固定')
   assert.match(stylesSource, /\.omnimux-explore-filter-bar\s*\{[^}]*z-index:\s*80/i, '必须具备合适的 z-index 保证吸顶层级')
@@ -199,7 +199,7 @@ test('抗竞态与意图防御测试：无真实实体载荷的外部 dock-inten
 })
 
 test('样式契约验证：.omnimux-explore-grid-view-wrap 视口上限内滚，.omnimux-explore-shelves-view 视口撑开', () => {
-  const stylesSource = readFileSync(new URL('../../../omnimux/src/client/session-guide/styles.js', import.meta.url), 'utf8')
+  const stylesSource = readFileSync(new URL('../../../../packages/client-shared/src/session-guide/styles.js', import.meta.url), 'utf8')
 
   // 卡片网格容器：严禁硬 min-height，采用 max-height + 内部滚动（卡片少则内容撑开不进 Tab 背后，多则内部滚动）
   assert.match(stylesSource, /\.omnimux-explore-grid-view-wrap\s*\{[^}]*max-height:\s*calc\(100vh\s*-\s*120px\)[^}]*overflow-y:\s*auto/i, '网格容器必须配置 max-height: calc(100vh - 120px) 与 overflow-y: auto')
@@ -274,7 +274,7 @@ test('视口几何仿真断言：网格容器上限 100vh-120px 内部滚动，�
 })
 
 test('单一滚动归属契约（Issue 3628）：网格容器必须带 flow 修饰类，修饰类必须解除历史视口上限', () => {
-  const stylesSource = readFileSync(new URL('../../../omnimux/src/client/session-guide/styles.js', import.meta.url), 'utf8')
+  const stylesSource = readFileSync(new URL('../../../../packages/client-shared/src/session-guide/styles.js', import.meta.url), 'utf8')
   const exploreSource = readFileSync(new URL('./templates/ExploreTemplatesSection.jsx', import.meta.url), 'utf8')
 
   // 历史类名的视口上限 + 内部滚动由上面的样式契约断言锁定（旧标准变更须独立审查）；

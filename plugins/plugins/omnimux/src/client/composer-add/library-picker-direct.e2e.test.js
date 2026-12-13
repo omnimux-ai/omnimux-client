@@ -5,7 +5,9 @@ import { createAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import { zh } from '../locales.js'
 import { createComposerAddController } from './controller.js'
 import { installComposerAddCommands, LIBRARY_COMMAND } from './commands.js'
-import { LIBRARY_TABS } from './library-stage-model.js'
+import { LIBRARY_TABS } from '@omnimux/client-shared/library-stage-model'
+
+const zhMap = new Map(Object.entries(zh))
 
 function mountJourney(current = 'session-a') {
   const dom = new JSDOM('<!doctype html><html><body><textarea id="composer"></textarea></body></html>')
@@ -21,7 +23,7 @@ function mountJourney(current = 'session-a') {
   }
   const controller = createComposerAddController({
     store,
-    t: (key) => zh[key] || key,
+    t: (key) => zhMap.get(key) || key,
     getCurrentSessionId: () => current,
     subscribeCurrentSession() { return () => {} },
     notify(message) { notices.push(message) },
@@ -96,7 +98,7 @@ describe('e2e: 从资产库选择点击即打开整页浏览', () => {
     const f = mountJourney('default')
     f.commandUi.spec.ui.run({ sessionId: 'default' })
     assert.equal(f.doc.querySelector('[data-omnimux-library-stage]'), null)
-    assert.equal(f.notices.at(-1), zh['composerAdd.needSession'])
+    assert.equal(f.notices.at(-1), zhMap.get('composerAdd.needSession'))
     f.dispose()
   })
 })

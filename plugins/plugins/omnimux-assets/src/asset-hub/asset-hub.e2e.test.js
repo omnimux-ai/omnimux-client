@@ -22,7 +22,7 @@ import {
   normalizeInspirationItem,
   filterAssetHubItems,
   adaptCardToAttachmentPayload,
-} from '../../../omnimux/src/client/workbench/asset-hub-data.js'
+} from '@omnimux/client-shared/asset-hub-data'
 import { createAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import { createComposerAddController } from '../../../omnimux/src/client/composer-add/controller.js'
 import { zh } from '../client/locales.js'

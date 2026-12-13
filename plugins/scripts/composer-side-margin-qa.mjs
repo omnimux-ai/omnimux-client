@@ -100,7 +100,7 @@ async function main() {
   const evidenceDir = join(ROOT, '.workbuddy/evidence/composer-side-margin', runId)
   mkdirSync(evidenceDir, { recursive: true })
   const report = { runId, pass: false, assertions: [], errors: [], evidence: {} }
-  const { GUIDE_CSS } = await import(pathToFileURL(join(ROOT, 'plugins/omnimux/src/client/session-guide/styles.js')).href)
+  const { GUIDE_CSS } = await import(pathToFileURL(join(ROOT, 'packages/client-shared/src/session-guide/styles.js')).href)
   const htmlDir = join(ROOT, 'tmp', `composer-margin-html-${process.pid}`)
   mkdirSync(htmlDir, { recursive: true })
   try {

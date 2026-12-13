@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, it, afterEach } from 'node:test'
 import { JSDOM } from 'jsdom'
 
-const MODULE = '../../src/client/presets/media-resolver.js'
+const MODULE = '../../../../packages/client-shared/src/presets/media-resolver.js'
 
 /** 每个用例都在真实 DOM 全局下导入生产解析器（与浏览器里同一份代码）。 */
 async function withBrowserWindow(config) {

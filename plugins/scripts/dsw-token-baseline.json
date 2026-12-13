@@ -44,26 +44,6 @@
         "bare": 0,
         "fallback": 2
       },
-      "src/client/presets/styles.js": {
-        "count": 3,
-        "tokens": [
-          "--dsw-alias-shadow-lg",
-          "--dsw-alias-shadow-md"
-        ],
-        "bare": 0,
-        "fallback": 3
-      },
-      "src/client/session-guide/styles.js": {
-        "count": 14,
-        "tokens": [
-          "--dsw-alias-bg-elevated",
-          "--dsw-alias-border",
-          "--dsw-alias-button-primary-text",
-          "--dsw-alias-interactive-bg-subtle"
-        ],
-        "bare": 7,
-        "fallback": 7
-      },
       "src/client/styles.js": {
         "count": 39,
         "tokens": [

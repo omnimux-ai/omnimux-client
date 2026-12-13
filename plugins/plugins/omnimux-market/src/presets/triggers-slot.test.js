@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { getCreativePresetsStore } from '../../../omnimux/src/client/presets/presets-store.js'
+import { getCreativePresetsStore } from '../../../../packages/client-shared/src/presets/presets-store.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const clientIndex = fs.readFileSync(path.resolve(__dirname, '../../../omnimux/src/client/index.js'), 'utf8')

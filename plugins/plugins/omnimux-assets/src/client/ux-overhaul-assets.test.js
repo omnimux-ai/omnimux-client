@@ -1493,7 +1493,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
         }
         export function getGlobalAssetHubNavStore() { return STORE }
       `,
-      '../../../omnimux/src/client/workbench/asset-hub-data.js': `
+      '@omnimux/client-shared/asset-hub-data': `
         export async function loadAssetHubData() { return [] }
         export function filterAssetHubItems(items) { return items || [] }
         export function adaptCardToAttachmentPayload(x) { return x }
@@ -1528,7 +1528,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
       '@omnimux/client-shared/picker-cards/asset-card': 'export function ensureAssetCardStyles() {}',
       '@omnimux/client-shared/picker-cards/product-card': 'export function ensureProductCardStyles() {}',
       '@omnimux/client-shared/picker-cards/inspiration-card': 'export function ensureInspirationCardStyles() {}',
-      '../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx': 'export function ensureLibraryFlowStyles() {}',
+      '@omnimux/client-shared/library-flow': 'export function ensureLibraryFlowStyles() {}',
     })
 
     const container = dom.window.document.getElementById('root')

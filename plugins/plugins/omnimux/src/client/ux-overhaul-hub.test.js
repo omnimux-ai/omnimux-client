@@ -381,7 +381,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
     const catalogSrc = readFileSync(join(here, '../../../omnimux-inspiration/src/explore/catalog.js'), 'utf8')
     assert.ok(!catalogSrc.includes('BGGG Amazon Data · Review Scraper'))
 
-    const presetsSrc = readFileSync(join(here, 'presets/CreativePresetsModal.jsx'), 'utf8')
+    const presetsSrc = readFileSync(join(here, '../../../../packages/client-shared/src/presets/CreativePresetsModal.jsx'), 'utf8')
     assert.match(presetsSrc, /if \(!isOpen\)\s*\{\s*setSearchQuery\(''\)\s*setSelectedSubCategory\('all'\)/)
     assert.match(presetsSrc, /黄金钩子/)
     assert.ok(!presetsSrc.includes('黄金亮点 / Hook'))

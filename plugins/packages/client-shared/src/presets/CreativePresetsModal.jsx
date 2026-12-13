@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { SplitModalDialog } from '@omnimux/client-shared/split-modal-dialog'
+import { SplitModalDialog } from '../split-modal-dialog.jsx'
 import { CREATIVE_HOOKS, CREATIVE_VISUAL_STYLES, CREATIVE_VIDEO_FORMATS } from './catalog.js'
 import { PresetCard } from './PresetCard.jsx'
 import { compileCreativePrompt } from './compiler.js'

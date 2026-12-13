@@ -3,12 +3,12 @@
  * 只走公开地址，不引用其他插件的内部模块。
  * 严格对齐 specs/asset-hub-shared-tabs.spec.md 与 specs/asset-hub-shared-tabs-architecture.md
  */
-import { mapInspirationRow } from '../components/inspiration-picker/picker-model.js'
-import { mapSourceItem } from '@omnimux/client-shared/trending-source'
-import { SHARED_PRIMARY_TABS, resolveCloudCategory } from '@omnimux/client-shared/asset-hub-tabs/catalog'
-import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js'
-import { loadCreativeTemplates } from '../session-guide/templates/creative-templates-client.js'
-import FEATURED_SKILLS_JSON from '@omnimux/client-shared/featured-skills'
+import { mapInspirationRow } from './inspiration-row.js'
+import { mapSourceItem } from './trending/trending-source.js'
+import { SHARED_PRIMARY_TABS, resolveCloudCategory } from './asset-hub-tabs/catalog.js'
+import { resolveProductPreview } from './product-attachment-sync.js'
+import { loadCreativeTemplates } from './templates/creative-templates-client.js'
+import FEATURED_SKILLS_JSON from './skills/featured-skills.js'
 import {
   COMPOSER_DRAFT_CHANGED_EVENT,
   LIBRARY_STAGE_PROMPT_EVENT,
@@ -16,13 +16,13 @@ import {
   mergeLibraryPrompt,
   promptForCard,
   removeLibraryPrompt,
-} from '@omnimux/client-shared/library-prompt'
+} from './library-prompt.js'
 import {
   publishActiveSkill,
   readActiveSkill,
   requestSkillAttach,
   subscribeSkillChanged,
-} from '@omnimux/client-shared/skill-event'
+} from './skill-event.js'
 
 export const LIBRARY_STAGE_EVENT = 'omnimux:library-stage'
 export const LIBRARY_STAGE_DOCK_ID = 'omnimux-library-stage'

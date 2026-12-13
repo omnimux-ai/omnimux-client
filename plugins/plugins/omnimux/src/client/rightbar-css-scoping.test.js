@@ -7,7 +7,7 @@ import { test } from 'node:test'
 const here = dirname(fileURLToPath(import.meta.url))
 const files = [
   'composer-compact.js',
-  'session-guide/styles.js',
+  '../../../../packages/client-shared/src/session-guide/styles.js',
   'composer-quick-shortcuts/styles.js',
   'conversation-box.js',
 ]

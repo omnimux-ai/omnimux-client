@@ -2,7 +2,7 @@
  * 产品槽位辅助逻辑：最近选择记录与快速排序
  */
 
-import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js';
+import { resolveProductPreview } from '@omnimux/client-shared/product-attachment-sync';
 
 export const RECENT_PRODUCT_KEY = 'omx_recent_product_ids';
 

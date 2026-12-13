@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { compileCreativePrompt } from './compiler.js'
+import { compileCreativePrompt } from '../src/presets/compiler.js'
 
 test('compileCreativePrompt: compiles all presets with user query', () => {
   const result = compileCreativePrompt({

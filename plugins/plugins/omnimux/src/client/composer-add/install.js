@@ -1,5 +1,5 @@
 import { createComposerAddController } from './controller.js'
-import { LIBRARY_STAGE_PROMPT_EVENT } from './library-stage-model.js'
+import { LIBRARY_STAGE_PROMPT_EVENT } from '@omnimux/client-shared/library-stage-model'
 import { currentSessionId } from '../workbench/host-adapter.js'
 
 function createToast(doc) {

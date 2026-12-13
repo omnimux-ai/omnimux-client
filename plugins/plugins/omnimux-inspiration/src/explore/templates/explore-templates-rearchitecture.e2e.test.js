@@ -4,10 +4,10 @@ import { readFileSync } from 'node:fs';
 import {
   EXPLORE_PRIMARY_TABS,
   EXPLORE_SUB_CATEGORIES,
-} from '../../../../omnimux/src/client/session-guide/templates/templates-data.js';
+} from '@omnimux/client-shared/templates/data';
 
 const sectionSource = readFileSync(new URL('./ExploreTemplatesSection.jsx', import.meta.url), 'utf8');
-const stylesSource = readFileSync(new URL('../../../../omnimux/src/client/session-guide/styles.js', import.meta.url), 'utf8');
+const stylesSource = readFileSync(new URL('../../../../../packages/client-shared/src/session-guide/styles.js', import.meta.url), 'utf8');
 
 test('探索模板架构契约：一级大库、专属图标与真实二级分类映射', () => {
   // 1. 验证 6 大一级核心库命名与顺序

@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useState, useRef } from 'react'
 import { TemplateVideo } from './TemplateVideo.jsx'
 import { resolveTemplateVideoUrl } from './template-media.js'
 import { SkillCard } from '@omnimux/client-shared/skill-card'
-import { ensureGuideStyles } from '../../../../omnimux/src/client/session-guide/styles.js'
-import { resolveTemplateCopy } from '../../../../omnimux/src/client/session-guide/templates/template-locale.js'
+import { ensureGuideStyles } from '@omnimux/client-shared/session-guide-styles'
+import { resolveTemplateCopy } from '@omnimux/client-shared/templates/locale'
 import { useTemplateLocale } from './use-template-locale.js'
 
 const ICON_REPLICATE = (

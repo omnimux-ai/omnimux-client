@@ -26,7 +26,7 @@ import {
   resolveSkillCover,
   FILTER_PILL_ENUM_MAP,
   loadAssetHubData,
-} from '../../../omnimux/src/client/workbench/asset-hub-data.js'
+} from '@omnimux/client-shared/asset-hub-data'
 import { SHARED_SUB_CATEGORIES } from '@omnimux/client-shared/asset-hub-tabs/catalog'
 import { createAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import { createComposerAddController } from '../../../omnimux/src/client/composer-add/controller.js'
@@ -737,7 +737,7 @@ describe('Asset Hub (三栏状态右侧素材工作台) 前端架构与规格测
     assert.equal(navStore.getSnapshot().secondaryFilters.products, '数码影音')
 
     // 10. asset-hub-data.js 兼容安全读取 featured-skills.json（彻底杜绝 new Function 动态执行）
-    const assetHubDataSrc = fs.readFileSync(new URL('../../../omnimux/src/client/workbench/asset-hub-data.js', import.meta.url), 'utf8')
+    const assetHubDataSrc = fs.readFileSync(new URL('../../../../packages/client-shared/src/asset-hub-data.js', import.meta.url), 'utf8')
     assert.ok(!assetHubDataSrc.includes('new Function'), '严禁使用 new Function 违规动态执行')
     const skillsList = await loadAssetHubData('skills')
     assert.ok(Array.isArray(skillsList))

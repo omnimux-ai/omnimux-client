@@ -50,7 +50,7 @@ describe('composer inner attachment slot', () => {
   })
 
   it('does not pull the inner tray back outside when the composer docks', () => {
-    const guideStyles = readFileSync(join(here, '../session-guide/styles.js'), 'utf8')
+    const guideStyles = readFileSync(join(here, '../../../../../packages/client-shared/src/session-guide/styles.js'), 'utf8')
     assert.doesNotMatch(
       guideStyles,
       /\[data-omnimux-starter-host\]\[data-omnimux-dock-open\] \.omx-attachment-dock/,

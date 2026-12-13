@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto'
 import { readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { resolve, relative, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { FEATURED_APPS_CARDS } from '../plugins/omnimux/src/client/session-guide/templates/featured-apps-data.js'
+import { FEATURED_APPS_CARDS } from '../packages/client-shared/src/templates/featured-apps-data.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const targetFile = 'plugins/omnimux/src/client/session-guide/templates/creative-templates.json'
+const targetFile = 'plugins/omnimux/src/templates/creative-templates.json'
 const sourceFile = 'inspiration-library/video/pippit-marketing-agent.json'
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const APPROVED_SCOPE = { templates: 395, pippitTemplates: 96, pippitVideos: 291, applications: 7 }
