@@ -2,22 +2,22 @@
  * MediaViewerComposerData
  * 真实中枢模型目录投影与品牌映射（对齐中枢 serving/channel-groups.js 与 catalog/list.js）
  */
+import { getCanonicalBrandName, isValidBrandId } from 'dsh-ui-kit/model-brands';
+import {
+  formatBillingLabel,
+  formatOptionLabel,
+  formatPriceLabel,
+  mapLegacyOperation,
+} from '@omnimux/client-shared/model-contracts';
+import { checkParameterMember } from '../../lib/generation-core.js';
 
-export const BRAND_NAME_MAP = {
-  openai: 'OpenAI',
-  bytedance: 'Seedance',
+const MEDIA_SUBFAMILY_LABELS = Object.freeze({
   seedance: 'Seedance',
   seedream: 'Seedream',
-  minimax: 'MiniMax',
-  kling: 'Kling',
-  google: 'Google',
-  midjourney: 'Midjourney',
+  wan: 'Wan',
   bfl: 'Black Forest Labs',
   anthropic: 'Claude',
-  muse: 'Muse',
-  wan: 'Wan',
-  alibaba: 'Wan',
-};
+});
 
 /** Client-side image task counts. This is not a gateway `n` parameter. */
 export const IMAGE_BATCH_COUNTS = Object.freeze([1, 2, 4]);
@@ -33,10 +33,18 @@ export function parseCatalogToCascade(rawList = []) {
 
   for (const item of rawList || []) {
     if (!item || !item.id) continue;
-    let fam = (item.family || 'common').toLowerCase();
+    let fam = (item.family || (isValidBrandId(item.brandId) ? item.brandId : 'common')).toLowerCase();
     if (fam === 'bytedance') fam = 'seedance';
     if (fam === 'alibaba') fam = 'wan';
-    const brandName = item.familyLabel || BRAND_NAME_MAP[fam] || item.family || '通用';
+    const brandName =
+      item.familyLabel
+      || item.brandName
+      || MEDIA_SUBFAMILY_LABELS[fam]
+      || getCanonicalBrandName(fam)
+      || (isValidBrandId(item.brandId) ? getCanonicalBrandName(item.brandId) : null)
+      || item.family
+      || item.brandId
+      || '通用';
 
     if (!brandMap.has(fam)) {
       brandMap.set(fam, {
@@ -54,7 +62,7 @@ export function parseCatalogToCascade(rawList = []) {
       enabled: ch.enabled !== false,
       default: ch.default === true,
       name: ch.label || ch.id,
-      price: ch.pricing?.pointsEstimate ? `≈${ch.pricing.pointsEstimate} 积分` : '按量计费',
+      price: formatPriceLabel(ch.pricing, { emptyLabel: '按量计费' }),
       points: (() => {
         const raw = ch.pricing?.pointsEstimate;
         if (raw === null || raw === undefined || raw === '') return null;
@@ -62,7 +70,7 @@ export function parseCatalogToCascade(rawList = []) {
         return Number.isFinite(numeric) && numeric >= 0 ? numeric : null;
       })(),
       tag: ch.badge || (ch.pricing?.billingMode === 'per_second' ? '按秒计费' : '按次专线'),
-      billing: ch.pricing?.billingMode === 'per_second' ? '按秒计费' : '按条计费',
+      billing: formatBillingLabel(ch.pricing?.billingMode) || '按条计费',
       ratio: ch.pricing?.discountRate && ch.pricing.discountRate > 1 ? `×${ch.pricing.discountRate.toFixed(2)}` : '',
       discount: ch.pricing?.discountRate && ch.pricing.discountRate < 1 ? `${Math.round(ch.pricing.discountRate * 10)} 折` : '',
     }));
@@ -112,7 +120,7 @@ export function imageParameterOptions(model, channel) {
       .map((option) => {
         const value = String(option && typeof option === 'object' ? option.value : option);
         const label = option && typeof option === 'object' ? option.label : undefined;
-        return { value, label: label || (value === 'auto' ? '自适应' : value) };
+        return { value, label: label || formatOptionLabel(field, value) };
       })
       .filter(({ value }) => (
         (constraint.fixed === undefined || value === String(constraint.fixed))
@@ -142,7 +150,6 @@ const VIDEO_OP_LABELS = Object.freeze({
   first_last_frame: '首尾帧',
   video_multi_ref: '全能参考',
   omnipotent_reference: '全能参考',
-  reference: '全能参考',
   video_edit: '视频编辑',
   edit: '视频编辑',
 });
@@ -171,8 +178,8 @@ export function normalizeVideoDuration(value, domain) {
   if (domain.allowAuto && numeric === -1) return -1;
   if (!Number.isFinite(numeric)) return domain.defaultValue ?? min;
   const clamped = Math.min(max, Math.max(min, numeric));
+  if (checkParameterMember({ range: { min, max, step } }, clamped).status === 'member') return clamped;
   const steps = (clamped - min) / step;
-  if (Math.abs(steps - Math.round(steps)) < 1e-9) return clamped;
   const snapped = min + Math.round(steps) * step;
   return Math.min(max, Math.max(min, snapped));
 }
@@ -264,8 +271,7 @@ export function videoParameterOptions(model, channel) {
 
   const matchesRangeStep = (n) => {
     if (!hasModelMin || !(stepDur > 0)) return true;
-    const steps = (n - modelMin) / stepDur;
-    return Math.abs(steps - Math.round(steps)) < 1e-9;
+    return checkParameterMember({ range: { min: modelMin, step: stepDur } }, n).status === 'member';
   };
   const inModelRange = (n) => (
     hasDeclaredRange
@@ -374,7 +380,13 @@ export function videoParameterOptions(model, channel) {
   }
 
   const rawOps = Array.isArray(model?.raw?.operations) && model.raw.operations.length > 0
-    ? model.raw.operations.map((op) => VIDEO_OP_LABELS[op?.id || op] || op?.label || String(op?.id || op)).filter(Boolean)
+    ? model.raw.operations
+        .map((op) => {
+          const rawOpId = op?.id || op;
+          const canonicalId = typeof rawOpId === 'string' ? (mapLegacyOperation(rawOpId) || rawOpId) : '';
+          return VIDEO_OP_LABELS[canonicalId] || VIDEO_OP_LABELS[rawOpId] || op?.label || String(rawOpId || '');
+        })
+        .filter(Boolean)
     : [];
   const operations = rawOps.length > 0 ? [...new Set(rawOps)] : DEFAULT_VIDEO_OPERATIONS;
 

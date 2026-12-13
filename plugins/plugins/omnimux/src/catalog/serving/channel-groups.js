@@ -22,49 +22,19 @@ import {
   snapshotGroupRatio,
 } from '../cloud/view.js'
 
-export const ROUTING_STRATEGIES = Object.freeze(['auto', 'stability_first', 'cost_first'])
+import {
+  BYOK_DEFAULT_BADGE,
+  BYOK_PROVIDER_DISPLAY_MAP,
+  parseModelAndGroup as parseRawModelAndGroup,
+} from '../../../lib/model-contracts.js'
 
-export const BYOK_PROVIDER_DISPLAY_MAP = Object.freeze({
-  fal: {
-    id: 'byok-fal',
-    label: '我的 fal.ai',
-    badge: '自备 API Key · 直连专线',
-    chipLabel: '按需自付',
-    provider: 'fal-ai',
-  },
-  openai: {
-    id: 'byok-openai',
-    label: '我的 OpenAI',
-    badge: '自备 API Key · 直连专线',
-    chipLabel: '按需自付',
-    provider: 'openai',
-  },
-  openrouter: {
-    id: 'byok-openrouter',
-    label: '我的 OpenRouter',
-    badge: '自备 API Key · 直连专线',
-    chipLabel: '按需自付',
-    provider: 'custom-http',
-  },
-  siliconflow: {
-    id: 'byok-siliconflow',
-    label: '我的 SiliconFlow',
-    badge: '自备 API Key · 直连专线',
-    chipLabel: '按需自付',
-    provider: 'custom-http',
-  },
-  custom: {
-    id: 'byok-custom',
-    label: '我的 自建端点',
-    badge: '自备 API Key · 直连专线',
-    chipLabel: '内部专线',
-    provider: 'custom-http',
-  },
-})
+export { BYOK_PROVIDER_DISPLAY_MAP }
+
+export const ROUTING_STRATEGIES = Object.freeze(['auto', 'stability_first', 'cost_first'])
 
 /**
  * Per-model labels, badges, SLA and compatibility constraints for gateway lines.
- * The historical `pricing` entries are ignored by `snapshotChannelGroups`.
+ * Membership and pricing always come from the gateway snapshot via `snapshotChannelGroups`.
  */
 export const MODEL_CHANNEL_GROUPS = Object.freeze({
   "seedance-2-0": [
@@ -72,11 +42,6 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
       "id": "standard",
       "label": "标准版",
       "badge": "官方原生专线 · 按秒计费",
-      "pricing": {
-        "pointsEstimate": 4.9,
-        "discountRate": 1,
-        "billingMode": "per_second"
-      },
       "sla": {
         "stability24h": 98,
         "avgWaitTimeSec": 90
@@ -90,11 +55,6 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
       "id": "standard",
       "label": "标准版",
       "badge": "极速出片 · 官方专线",
-      "pricing": {
-        "pointsEstimate": 3,
-        "discountRate": 1,
-        "billingMode": "per_second"
-      },
       "sla": {
         "stability24h": 100,
         "avgWaitTimeSec": 30
@@ -108,11 +68,6 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
       "id": "standard",
       "label": "标准版",
       "badge": "轻量视频官方专线",
-      "pricing": {
-        "pointsEstimate": 0.8,
-        "discountRate": 1,
-        "billingMode": "per_second"
-      },
       "sla": {
         "stability24h": 100,
         "avgWaitTimeSec": 45
@@ -152,11 +107,6 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
       "id": "standard",
       "label": "标准版",
       "badge": "基础清晰度 · 异步出图",
-      "pricing": {
-        "pointsEstimate": 0.13,
-        "discountRate": 1,
-        "billingMode": "per_task"
-      },
       "wireGroup": "default",
       "constraints": {
         "parameters": {
@@ -177,11 +127,6 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
       "id": "economy",
       "label": "经济版",
       "badge": "经济走量 · 独立线路",
-      "pricing": {
-        "pointsEstimate": 0.01,
-        "discountRate": 0.112455,
-        "billingMode": "per_task"
-      },
       "wireGroup": "gpt-image-2.5-economy",
       "enabled": true
     }
@@ -191,11 +136,6 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
       "id": "standard",
       "label": "标准版",
       "badge": "Google 官方专线",
-      "pricing": {
-        "pointsEstimate": 100,
-        "discountRate": 1,
-        "billingMode": "per_token"
-      },
       "sla": {
         "stability24h": 99,
         "avgWaitTimeSec": 8
@@ -209,11 +149,6 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
       "id": "standard",
       "label": "标准版",
       "badge": "Seedream 官方专线",
-      "pricing": {
-        "pointsEstimate": 0.64,
-        "discountRate": 1,
-        "billingMode": "per_task"
-      },
       "wireGroup": "default",
       "enabled": true
     }
@@ -223,11 +158,6 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
       "id": "standard",
       "label": "标准版",
       "badge": "Suno 音乐生成官方专线",
-      "pricing": {
-        "pointsEstimate": 0.76,
-        "discountRate": 1,
-        "billingMode": "per_task"
-      },
       "wireGroup": "default",
       "enabled": true
     }
@@ -307,26 +237,7 @@ export function isOfficialChannelId(id, snapshot) {
  * @returns {{ modelId: string, group: string | null }}
  */
 export function parseModelAndGroup(input) {
-  if (typeof input !== 'string') return { modelId: '', group: null }
-  const trimmed = input.trim()
-  if (!trimmed) return { modelId: '', group: null }
-  const atIndex = trimmed.indexOf('@')
-  if (atIndex < 0) {
-    return { modelId: toProductId(trimmed), group: null }
-  }
-  // 健壮解析：遇到包含多于一个 @ 的模型名称时 Fail-Closed
-  if (atIndex !== trimmed.lastIndexOf('@')) {
-    return { modelId: '', group: null }
-  }
-  const rawModel = trimmed.slice(0, atIndex).trim()
-  const rawGroup = trimmed.slice(atIndex + 1).trim()
-  const modelId = toProductId(rawModel)
-  if (!modelId) return { modelId: '', group: null }
-  const group = rawGroup || null
-  return {
-    modelId,
-    group,
-  }
+  return parseRawModelAndGroup(input, { strictSingleAt: true, normalizeModelId: toProductId })
 }
 
 /** A grouped video task carries one explicit line, including through the canvas seam. */
@@ -556,7 +467,7 @@ export function buildByokChannelGroup(provider, constraints, capability) {
   const meta = hasMeta ? BYOK_PROVIDER_DISPLAY_MAP[norm] : {
     id: `byok-${norm}`,
     label: `我的 ${norm}`,
-    badge: '自备 API Key · 直连专线',
+    badge: BYOK_DEFAULT_BADGE,
     chipLabel: norm === 'custom' ? '内部专线' : '按需自付',
     provider: 'custom-http',
   }

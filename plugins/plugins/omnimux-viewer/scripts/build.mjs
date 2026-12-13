@@ -14,6 +14,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { writePluginGenerationCoreBundle } from '../../../packages/generation-capabilities/scripts/bundle.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const tscBin = fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url))
@@ -56,9 +57,12 @@ const shared = {
   logLevel: 'info',
   logOverride: { 'empty-import-meta': 'silent' },
   alias: {
+    'dsh-ui-kit/model-brands': fileURLToPath(new URL('../../../packages/dsh-ui-kit/src/model-brands.js', import.meta.url)),
     'dsh-ui-kit': fileURLToPath(new URL('../../../packages/dsh-ui-kit/lib/index.js', import.meta.url)),
   },
 }
+
+await writePluginGenerationCoreBundle(root, { fallbackEsbuild: { build } })
 
 // Declarations first: `package.json` points `types` at lib/types, so a build
 // that emitted only the bundles would publish a package with no types at all.

@@ -106,9 +106,11 @@ export function resolveEffectiveImageParams(
     ? opsState.effectiveOps.find((option) => option.id === preferredOperation)
     : opsState.effectiveOps.find((option) => option.id === selectedId);
   const operation = preferredOperation ?? operationOption?.id ?? '';
-  const schema: ModelParameterSchema = model === 'gpt-image-2.5'
-    ? narrowModelByLineConstraints({ id: model, parameters: args.schema ?? {} }, model,
-      resolveLineConstraints(model, params?.routing, directoryChannelGroups(args.catalog, model))).parameters
+  const lineConstraints = model
+    ? resolveLineConstraints(model, params?.routing, directoryChannelGroups(args.catalog, model))
+    : undefined;
+  const schema: ModelParameterSchema = lineConstraints?.parameters && Object.keys(lineConstraints.parameters).length > 0
+    ? narrowModelByLineConstraints({ id: model, parameters: args.schema ?? {} }, model, lineConstraints).parameters ?? (args.schema ?? {})
     : args.schema ?? {};
 
   const ratioOptions = schema.aspectRatio?.options ?? [];

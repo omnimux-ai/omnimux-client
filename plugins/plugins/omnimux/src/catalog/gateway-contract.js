@@ -11,6 +11,7 @@
 import { isValidBrandId, sanitizeBrandIconPath } from './brand-contract.js'
 import { mapLegacyOperation } from './contract/legacy-operation-map.js'
 import { approvedOperationLabel, approvedVideoModeLabels } from './contract/operation-label.js'
+import { formatOptionLabel } from '../../lib/model-contracts.js'
 import { executionProfileFromContract, isExecutionProfileComplete, mergeExecutionProfiles } from './execution-profile.js'
 
 export const GATEWAY_CONTRACT_SCHEMA_VERSION = '2.0'
@@ -158,19 +159,6 @@ function toMime(format) {
 /** @param {unknown} value */
 function stringList(value) {
   return array(value).map(text).filter(Boolean)
-}
-
-function formatOptionLabel(name, value) {
-  if (name === 'aspectRatio') {
-    return value === 'adaptive' || value === 'auto' ? '自适应' : String(value)
-  }
-  if (name === 'duration') {
-    if (value === -1 || value === '-1' || value === 'auto') return '自动'
-    const raw = String(value).trim()
-    return /s$/i.test(raw) ? raw : `${raw}s`
-  }
-  if (typeof value === 'boolean') return value ? '开启' : '关闭'
-  return String(value)
 }
 
 /** Default numeric enum/range parameters to their positive minimum when undeclared (never guess seed). */

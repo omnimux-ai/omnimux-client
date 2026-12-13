@@ -1,4 +1,4 @@
-// Generated from @omnimux/generation-capabilities; source-sha256: 9d645cf8f4f393acd51454fa50066988a9ad6ad4218b1fb25d834d94eae49490
+// Generated from @omnimux/generation-capabilities; source-sha256: ed4b52ba2e24cb25975515bf1de019b19ca6c37ccc2b78e8e67eb3b769347b95
 
 // src/units.js
 var BYTES_PER_MB = 1024 * 1024;
@@ -80,7 +80,11 @@ var MIME_ALIASES = Object.freeze({
   "audio/x-wav": "audio/wav",
   "audio/x-m4a": "audio/m4a",
   "image/jpg": "image/jpeg",
-  "video/mov": "video/quicktime"
+  "image/pjpeg": "image/jpeg",
+  "image/tif": "image/tiff",
+  "video/mov": "video/quicktime",
+  "video/x-quicktime": "video/quicktime",
+  "video/m4v": "video/mp4"
 });
 function canonicalMime(mime) {
   const lower = mime.toLowerCase();
@@ -1185,7 +1189,9 @@ function evaluateCandidateRequest(candidate, snapshot, policy) {
 export {
   BYTES_PER_MB,
   GUARD_CODES,
+  MIME_ALIASES,
   SLOT_ALIASES,
+  canonicalMime,
   checkParameterMember,
   evaluateCandidateRequest,
   evaluateDeclaredParameters,

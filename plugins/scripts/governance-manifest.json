@@ -159,6 +159,8 @@
     "verify-license-consistency.mjs",
     "verify-license-consistency.test.mjs",
     "verify-modality-matrix.mjs",
+    "verify-model-contract-bundles.mjs",
+    "verify-model-contract-bundles.test.mjs",
     "verify-model-contracts.mjs",
     "verify-models.mjs",
     "verify-multimodal-contract-completeness.mjs",

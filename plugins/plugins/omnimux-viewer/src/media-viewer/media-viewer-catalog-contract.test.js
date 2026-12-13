@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import {
   defaultMediaChannel,
   imageParameterOptions,
+  normalizeVideoDuration,
   parseCatalogToCascade,
+  videoParameterOptions,
 } from './MediaViewerComposerData.js';
 
 const row = (overrides) => ({
@@ -71,4 +73,54 @@ test('defaultMediaChannel ignores disabled lines', () => {
   };
   assert.equal(defaultMediaChannel(model).id, 'enabled');
   assert.equal(defaultMediaChannel({ channels: [{ id: 'disabled', enabled: false }] }), undefined);
+});
+
+test('cascade projection resolves canonical and unknown gateway brands plus rich pricing labels', () => {
+  const cascade = parseCatalogToCascade([
+    row({
+      id: 'acme-model',
+      label: 'Acme Model',
+      family: '',
+      familyLabel: '',
+      brandId: 'acme-labs',
+      brandName: 'Acme Labs',
+      channelGroups: [
+        { id: 'free', label: '免费版', enabled: true, pricing: { pointsEstimate: 0, billingMode: 'per_task' } },
+        { id: 'tiered', label: '阶梯版', enabled: true, pricing: { pointsRange: { min: 2, max: 5 }, billingMode: 'per_token' } },
+        { id: 'expr', label: '动态版', enabled: true, pricing: { pointsNote: '按表达式计价' } },
+        { id: 'ratio', label: '倍率版', enabled: true, pricing: { priceRatio: 0.5 } },
+      ],
+    }),
+    row({
+      id: 'ds-chat',
+      label: 'DeepSeek',
+      family: 'deepseek',
+      familyLabel: '',
+    }),
+  ]);
+  assert.equal(cascade[0].brandId, 'acme-labs');
+  assert.equal(cascade[0].brandName, 'Acme Labs');
+  assert.deepEqual(cascade[0].models[0].channels.map((ch) => ch.price), [
+    '≈0 积分',
+    '≈2–5 积分',
+    '按表达式计价',
+    '×0.5 倍率',
+  ]);
+  assert.equal(cascade[0].models[0].channels[1].billing, '按量计费');
+  assert.equal(cascade[1].brandId, 'deepseek');
+  assert.equal(cascade[1].brandName, 'DeepSeek');
+});
+
+test('fractional decimal duration steps use exact shortest-decimal membership', () => {
+  assert.equal(normalizeVideoDuration(0.7, { min: 0.1, max: 1, step: 0.1 }), 0.7);
+  const opts = videoParameterOptions({
+    raw: {
+      operations: [{ id: 'reference' }],
+      parameters: {
+        duration: { defaultValue: 0.7, range: { min: 0.1, max: 1, step: 0.1 }, options: [0.3, 0.7] },
+      },
+    },
+  });
+  assert.deepEqual(opts.operations, ['全能参考']);
+  assert.equal(opts.duration.defaultValue, 0.7);
 });

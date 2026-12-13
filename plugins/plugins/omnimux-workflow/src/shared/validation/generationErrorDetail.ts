@@ -8,15 +8,27 @@ import type {
   GenerationErrorSuggestedGroupDto,
   OperationContractDto,
 } from '../api.ts';
+import {
+  IGNORED_GENERATION_WRAPPER_CODES,
+  MAX_GENERATION_ERROR_DEPTH,
+  MAX_GENERATION_ERROR_OPERATIONS,
+  MAX_GENERATION_ERROR_SUGGESTED_GROUPS,
+  extractGenerationErrorRecord,
+  parseGenerationOperationsList,
+  parseJsonEnvelope,
+  sanitizeGenerationPricing as sanitizeErrorPricing,
+} from '../../../lib/model-contracts.js';
 import { mapLegacyOperation } from './compatKernel.ts';
 import { isByokGroup, isChannelGroupAvailable, parseModelAndGroup } from './channelRouting.ts';
 import { evaluateGroupOperationCompat } from './groupOperationCompat.ts';
 import { resolveOperationLabel } from './operationLabels.ts';
 
-const MAX_OPERATIONS = 20;
-const MAX_SUGGESTED_GROUPS = 12;
-const MAX_EXTRACT_DEPTH = 3;
-const IGNORED_WRAPPER_CODES = new Set(['ADAPTER_FAILED', 'adapter-failed']);
+const MAX_OPERATIONS = MAX_GENERATION_ERROR_OPERATIONS;
+const MAX_SUGGESTED_GROUPS = MAX_GENERATION_ERROR_SUGGESTED_GROUPS;
+const MAX_EXTRACT_DEPTH = MAX_GENERATION_ERROR_DEPTH;
+const IGNORED_WRAPPER_CODES = IGNORED_GENERATION_WRAPPER_CODES;
+
+export { sanitizeErrorPricing };
 
 function readText(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -30,239 +42,17 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function parseJsonIfString(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  const trimmed = value.trim();
-  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) return value;
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return value;
-  }
-}
-
-const ALLOWED_QUOTE_KINDS = new Set<NonNullable<CatalogChannelGroupPricingDto['quoteKind']>>([
-  'fixed',
-  'linear',
-  'tiered',
-  'token',
-  'dynamic',
-]);
-
-function sanitizeNumericRange(raw: unknown): { min: number; max: number } | undefined {
-  const row = asRecord(raw);
-  if (!row) return undefined;
-  if (typeof row.min === 'number' && Number.isFinite(row.min)
-    && typeof row.max === 'number' && Number.isFinite(row.max)) {
-    return { min: row.min, max: row.max };
-  }
-  return undefined;
-}
-
-function sanitizePricingTiers(
-  raw: unknown,
-): CatalogChannelGroupPricingDto['tiers'] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const out: NonNullable<CatalogChannelGroupPricingDto['tiers']> = [];
-  for (const item of raw) {
-    if (out.length >= 16) break;
-    const rec = asRecord(item);
-    const unitUsd = rec?.unitUsd ?? rec?.unit_usd;
-    const points = rec?.points;
-    if (!rec || typeof unitUsd !== 'number' || !Number.isFinite(unitUsd)
-      || typeof points !== 'number' || !Number.isFinite(points)) continue;
-    const whenRow = asRecord(rec.when);
-    const when: Record<string, string> = {};
-    if (whenRow) {
-      for (const [k, v] of Object.entries(whenRow)) {
-        if (typeof v === 'string' && v.trim()) when[k] = v.trim();
-      }
-    }
-    const tier = readText(rec.tier);
-    out.push({ ...(tier ? { tier } : {}), when, unitUsd, points });
-  }
-  return out.length > 0 ? out : undefined;
-}
-
-function sanitizeNumberMap(raw: unknown): Record<string, number> | undefined {
-  const row = asRecord(raw);
-  if (!row) return undefined;
-  const out: Record<string, number> = {};
-  for (const [key, val] of Object.entries(row)) {
-    if (Object.keys(out).length >= 16) break;
-    if (typeof val === 'number' && Number.isFinite(val)) out[key] = val;
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
-}
-
-/**
- * Sanitize a gateway pricing block without fabricating missing numbers.
- */
-export function sanitizeErrorPricing(raw: unknown): CatalogChannelGroupPricingDto | undefined {
-  const row = asRecord(raw);
-  if (!row) return undefined;
-  const out: CatalogChannelGroupPricingDto = {};
-  const billingMode = readText(row.billingMode ?? row.billing_mode);
-  if (billingMode) out.billingMode = billingMode;
-
-  const numericKeys: Array<[keyof CatalogChannelGroupPricingDto, string]> = [
-    ['unitPriceUsd', 'unit_price_usd'],
-    ['groupRatio', 'group_ratio'],
-    ['pointsEstimate', 'points_estimate'],
-    ['effectiveUnitPriceUsd', 'effective_unit_price_usd'],
-    ['discountRate', 'discount_rate'],
-    ['priceRatio', 'price_ratio'],
-    ['sortWeight', 'sort_weight'],
-  ];
-  for (const [camel, snake] of numericKeys) {
-    const val = (camel as string) in row ? row[camel as string] : row[snake];
-    if (val === null) {
-      (out as Record<string, unknown>)[camel as string] = null;
-    } else if (typeof val === 'number' && Number.isFinite(val)) {
-      (out as Record<string, unknown>)[camel as string] = val;
-    }
-  }
-
-  const pointsNote = readText(row.pointsNote ?? row.points_note);
-  if (pointsNote) out.pointsNote = pointsNote;
-
-  const quoteKind = readText(row.quoteKind ?? row.quote_kind);
-  if (quoteKind && ALLOWED_QUOTE_KINDS.has(quoteKind as NonNullable<CatalogChannelGroupPricingDto['quoteKind']>)) {
-    out.quoteKind = quoteKind as CatalogChannelGroupPricingDto['quoteKind'];
-  }
-
-  const quoteUnit = readText(row.quoteUnit ?? row.quote_unit);
-  if (quoteUnit) out.quoteUnit = quoteUnit;
-
-  const pointsRange = sanitizeNumericRange(row.pointsRange ?? row.points_range);
-  if (pointsRange) out.pointsRange = pointsRange;
-
-  const unitPriceRangeUsd = sanitizeNumericRange(row.unitPriceRangeUsd ?? row.unit_price_range_usd);
-  if (unitPriceRangeUsd) out.unitPriceRangeUsd = unitPriceRangeUsd;
-
-  const tiers = sanitizePricingTiers(row.tiers);
-  if (tiers) out.tiers = tiers;
-
-  const tokenRates = sanitizeNumberMap(row.tokenRates ?? row.token_rates);
-  if (tokenRates) out.tokenRates = tokenRates;
-
-  return Object.keys(out).length > 0 ? out : undefined;
-}
-
-function normalizeOperationEntry(
-  id: string,
-  rawLabel?: string,
-  rawLabelEn?: string,
-): GenerationErrorOperationDto {
-  const label = rawLabel || resolveOperationLabel(id, 'zh') || id;
-  const resolvedEn = rawLabelEn || resolveOperationLabel({ id, label }, 'en');
-  return {
-    id,
-    label,
-    ...(resolvedEn && resolvedEn !== label ? { labelEn: resolvedEn } : {}),
-  };
-}
-
-function normalizeOperationList(raw: unknown): GenerationErrorOperationDto[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const seen = new Set<string>();
-  const out: GenerationErrorOperationDto[] = [];
-  for (const item of raw) {
-    if (out.length >= MAX_OPERATIONS) break;
-    if (typeof item === 'string') {
-      const id = readText(item);
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      out.push(normalizeOperationEntry(id));
-      continue;
-    }
-    const rec = asRecord(item);
-    if (!rec) continue;
-    const id = readText(rec.id ?? rec.operation ?? rec.operation_id);
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    out.push(normalizeOperationEntry(id, readText(rec.label), readText(rec.labelEn ?? rec.label_en)));
-  }
-  return out.length > 0 ? out : undefined;
-}
-
-function normalizeSuggestedGroups(raw: unknown): GenerationErrorSuggestedGroupDto[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const seen = new Set<string>();
-  const out: GenerationErrorSuggestedGroupDto[] = [];
-  for (const item of raw) {
-    if (out.length >= MAX_SUGGESTED_GROUPS) break;
-    if (typeof item === 'string') {
-      const id = readText(item);
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      out.push({ id, label: id });
-      continue;
-    }
-    const rec = asRecord(item);
-    if (!rec) continue;
-    const id = readText(rec.id ?? rec.group ?? rec.groupId ?? rec.group_id ?? rec.wireGroup ?? rec.wire_group);
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    const label = readText(rec.label ?? rec.groupLabel ?? rec.group_label) || id;
-    const wireGroup = readText(rec.wireGroup ?? rec.wire_group);
-    const badge = readText(rec.badge);
-    const pricing = sanitizeErrorPricing(rec.pricing);
-    const supportedOperations = normalizeOperationList(rec.supportedOperations ?? rec.supported_operations);
-    out.push({
-      id,
-      label,
-      ...(wireGroup ? { wireGroup } : {}),
-      ...(badge ? { badge } : {}),
-      ...(rec.default === true ? { default: true } : {}),
-      ...(pricing ? { pricing } : {}),
-      ...(supportedOperations ? { supportedOperations } : {}),
-    });
-  }
-  return out.length > 0 ? out : undefined;
-}
+const ERROR_LABEL_OPTIONS = {
+  resolveLabel: (id: string) => resolveOperationLabel(id, 'zh'),
+  resolveLabelEn: (id: string, label: string) => resolveOperationLabel({ id, label }, 'en'),
+  resolveOperationLabel: (id: string) => resolveOperationLabel(id, 'zh'),
+};
 
 /**
  * Normalize raw structured generation error metadata via strict field whitelist.
  */
 export function normalizeGenerationErrorDetail(raw: unknown): GenerationErrorDetail | undefined {
-  const parsed = parseJsonIfString(raw);
-  const src = asRecord(parsed);
-  if (!src || src instanceof Error) return undefined;
-
-  const rawCode = readText(src.code ?? src.errorCode ?? src.error_code);
-  const code = rawCode && !IGNORED_WRAPPER_CODES.has(rawCode) && !/\s/.test(rawCode)
-    ? rawCode.slice(0, 80)
-    : undefined;
-  const model = readText(src.model ?? src.modelId ?? src.model_id);
-  const group = readText(src.group ?? src.groupId ?? src.group_id ?? src.channelGroup ?? src.channel_group);
-  const groupLabel = readText(src.groupLabel ?? src.group_label);
-  const rawOp = readText(src.operation ?? src.operationId ?? src.operation_id);
-  const operation = rawOp ? (mapLegacyOperation(rawOp) || rawOp) : undefined;
-  const operationLabel = readText(src.operationLabel ?? src.operation_label)
-    ?? (operation ? resolveOperationLabel(operation, 'zh') : undefined);
-  const supportedOperations = normalizeOperationList(src.supportedOperations ?? src.supported_operations);
-  const suggestedGroups = normalizeSuggestedGroups(src.suggestedGroups ?? src.suggested_groups);
-  const pricing = sanitizeErrorPricing(src.pricing);
-
-  if (
-    !model && !group && !groupLabel && !operation && !operationLabel
-    && !supportedOperations && !suggestedGroups && !pricing
-  ) {
-    return undefined;
-  }
-
-  return {
-    ...(code ? { code } : {}),
-    ...(model ? { model } : {}),
-    ...(group ? { group } : {}),
-    ...(groupLabel ? { groupLabel } : {}),
-    ...(operation ? { operation } : {}),
-    ...(operationLabel ? { operationLabel } : {}),
-    ...(supportedOperations ? { supportedOperations } : {}),
-    ...(suggestedGroups ? { suggestedGroups } : {}),
-    ...(pricing ? { pricing } : {}),
-  };
+  return extractGenerationErrorRecord(raw, ERROR_LABEL_OPTIONS);
 }
 
 /**
@@ -274,7 +64,7 @@ export function extractGenerationErrorDetail(
   depth = 0,
 ): GenerationErrorDetail | undefined {
   if (error == null || depth > MAX_EXTRACT_DEPTH) return undefined;
-  const value = parseJsonIfString(error);
+  const value = parseJsonEnvelope(error);
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   if (seen.has(value)) return undefined;
   seen.add(value);
@@ -285,7 +75,7 @@ export function extractGenerationErrorDetail(
     if (direct) return direct;
   }
   if (!(value instanceof Error)) {
-    const errRec = asRecord(parseJsonIfString(rec.error));
+    const errRec = asRecord(parseJsonEnvelope(rec.error));
     const nested = normalizeGenerationErrorDetail(errRec?.details ?? rec);
     if (nested) return nested;
   }
@@ -316,14 +106,7 @@ function groupOperationsFor(
         || (Array.isArray(op.aliases) && op.aliases.some((alias) => allowedFilter.has(mapLegacyOperation(alias) || alias))))
     : typedOps;
 
-  const seen = new Set<string>();
-  const entries: GenerationErrorOperationDto[] = [];
-  for (const op of raw) {
-    if (!op.id || seen.has(op.id)) continue;
-    seen.add(op.id);
-    entries.push(normalizeOperationEntry(op.id, readText(op.label), readText(op.labelEn)));
-    if (entries.length >= MAX_OPERATIONS) break;
-  }
+  const entries = parseGenerationOperationsList(raw, ERROR_LABEL_OPTIONS) ?? [];
   return { entries, raw };
 }
 

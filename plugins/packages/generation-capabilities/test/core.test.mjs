@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   BYTES_PER_MB, mbToBytes, isWithinSizeLimit, isWithinDurationLimit,
-  GUARD_CODES, SLOT_ALIASES, getSlotAliases, validateAssetAgainstSlot,
+  GUARD_CODES, SLOT_ALIASES, MIME_ALIASES, canonicalMime, getSlotAliases, validateAssetAgainstSlot,
 } from '../src/index.js'
 
 const image = { type: 'image', role: 'reference', mime: 'image/png', sizeBytes: 1048576 }
@@ -81,4 +81,20 @@ test('invalid numeric metadata and malformed known MIME preserve existing except
   }
   assert.throws(() => validateAssetAgainstSlot({ ...image, mime: 42 }, slot), TypeError)
   assert.throws(() => validateAssetAgainstSlot(null, slot), TypeError)
+})
+
+test('MIME_ALIASES and canonicalMime normalize legacy spellings without trimming', () => {
+  assert.ok(Object.isFrozen(MIME_ALIASES))
+  assert.equal(canonicalMime('IMAGE/JPG'), 'image/jpeg')
+  assert.equal(canonicalMime('image/pjpeg'), 'image/jpeg')
+  assert.equal(canonicalMime('image/tif'), 'image/tiff')
+  assert.equal(canonicalMime('VIDEO/MOV'), 'video/quicktime')
+  assert.equal(canonicalMime('video/x-quicktime'), 'video/quicktime')
+  assert.equal(canonicalMime('video/m4v'), 'video/mp4')
+  assert.equal(canonicalMime('audio/mp3'), 'audio/mpeg')
+  assert.equal(canonicalMime('audio/x-wav'), 'audio/wav')
+  assert.equal(canonicalMime('audio/x-m4a'), 'audio/m4a')
+  assert.equal(canonicalMime('IMAGE/PNG'), 'image/png')
+  assert.equal(canonicalMime(' image/png '), ' image/png ')
+  assert.throws(() => canonicalMime(/** @type {any} */ (42)), TypeError)
 })
