@@ -248,3 +248,28 @@ test('rejects duplicate social CDN/Shop/URL helpers inside consumer src files wh
   assert.ok(res.problems.some((p) => p.includes('duplicate social URL helper in src/url-dup.js')))
   assert.equal(res.problems.some((p) => p.includes('src/reexport.js')), false)
 })
+
+test('rejects duplicate Chrome/CDP helpers inside plugin src files while allowing re-exports', async (t) => {
+  const root = makeFixtureWorkspace(t, {
+    'packages/host-kit/package.json': JSON.stringify({ name: '@omnimux/host-kit', version: '0.1.0', type: 'module' }),
+    'packages/host-kit/src/index.js': 'export const ok = true\n',
+    'packages/host-kit/types/index.d.ts': 'export declare const ok: boolean\n',
+    'plugins/demo/package.json': JSON.stringify({
+      name: 'demo',
+      version: '0.1.0',
+      files: ['src', 'lib/host-kit.js'],
+      scripts: { build: 'node ../../packages/host-kit/scripts/bundle.mjs .' },
+    }),
+    'plugins/demo/src/reexport.js': "export { locateChromeBrowser, createLoopbackCdpClient } from '../lib/host-kit.js'\n",
+    'plugins/demo/src/chrome-dup.js': 'function cacheCandidates(root) { return [] }\nexport function waitForDevToolsActivePort(file) { return null }\n',
+    'plugins/demo/src/cdp-dup.js': 'const createLoopbackCdpClient = (ws) => ({ ws })\n',
+  })
+  const hostKitRoot = join(root, 'packages', 'host-kit')
+  await writePluginHostKitBundle(join(root, 'plugins', 'demo'), { hostKitRoot, quiet: true })
+
+  const res = await verifyHostKitBundles({ pluginsWorkspaceRoot: root, hostKitRoot })
+  assert.equal(res.ok, false)
+  assert.ok(res.problems.some((p) => p.includes('duplicate host-kit Chrome/CDP helper in src/chrome-dup.js')))
+  assert.ok(res.problems.some((p) => p.includes('duplicate host-kit Chrome/CDP helper in src/cdp-dup.js')))
+  assert.equal(res.problems.some((p) => p.includes('src/reexport.js')), false)
+})

@@ -55,7 +55,7 @@ const SHOP_PRODUCT_PATH_RE = /\/(?:pdp|product)(?:\/[^/?#]+)?\/(\d{5,})/i
 function matchesReviewedCdnSuffixes(hostname, suffixes) {
   if (typeof hostname !== 'string') return false
   const raw = hostname.trim().toLowerCase()
-  if (!raw || raw.startsWith('.') || raw.includes('..') || /\.{2,}$/.test(raw)) return false
+  if (!raw || /[\[\]%]/.test(raw) || raw.startsWith('.') || raw.includes('..') || /\.{2,}$/.test(raw)) return false
   const host = normalizeHostname(raw)
   if (!host || isIP(host) !== 0 || isPrivateHostname(host, { allowPublicIpv6Literal: true })) {
     return false

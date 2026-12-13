@@ -1,5 +1,5 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { readDevToolsActivePort as readDevToolsActivePortFile } from '../../lib/host-kit.js'
 import { PINNED_UPSTREAM, UPSTREAM_MCP_TOOL_NAMES } from '../constants.js'
 import { SocialError, isSidecarOfflineError, normalizeCoreLaunchError } from '../errors.js'
 import { validateUserPath } from '../paths.js'
@@ -254,27 +254,17 @@ export function createPiBrowseDriver(deps) {
     return info
   }
 
-  async function readDevToolsActivePort(profileId) {
+  async function readProfileDevToolsActivePort(profileId) {
     if (!paths?.dataDir || !profileId) return null
     const portFile = join(paths.dataDir, 'profiles', profileId, 'DevToolsActivePort')
-    try {
-      const raw = await readFile(portFile, 'utf8')
-      const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-      const port = Number(lines[0])
-      const wsPath = lines[1]
-      if (!Number.isInteger(port) || port < 1 || port > 65535 || !wsPath?.startsWith('/')) {
-        return null
-      }
-      return `ws://127.0.0.1:${port}${wsPath}`
-    } catch {
-      return null
-    }
+    const parsed = await readDevToolsActivePortFile(portFile, { requireWsPath: true })
+    return parsed?.wsUrl ?? null
   }
 
   async function resolveWsEndpoint(profileId) {
     const cached = liveEndpoints.get(profileId)?.wsEndpoint
     if (cached) return cached
-    const fromPortFile = await readDevToolsActivePort(profileId)
+    const fromPortFile = await readProfileDevToolsActivePort(profileId)
     if (fromPortFile) {
       const prev = liveEndpoints.get(profileId) || {}
       liveEndpoints.set(profileId, { ...prev, wsEndpoint: fromPortFile })

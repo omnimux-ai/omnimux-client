@@ -1,8 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { assertLoopbackWsUrl as assertLoopbackWsUrlCore, createLoopbackCdpClient } from '../../lib/host-kit.js'
 import { SocialError } from '../errors.js'
-
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
 
 /**
  * Enforce strict loopback-only CDP WebSocket URLs (SSRF / remote target guard).
@@ -10,24 +9,9 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
  * @returns {string}
  */
 export function assertLoopbackWsUrl(rawUrl) {
-  let parsed
-  try {
-    parsed = new URL(String(rawUrl || '').trim())
-  } catch {
-    throw new SocialError('invalid-input', 'CDP ws_endpoint must be a valid ws:// loopback URL')
-  }
-  if (parsed.protocol !== 'ws:') {
-    throw new SocialError('insecure-endpoint', `Refusing non-ws CDP protocol "${parsed.protocol}"`)
-  }
-  const host = parsed.hostname.toLowerCase()
-  if (!LOOPBACK_HOSTS.has(host)) {
-    throw new SocialError('insecure-endpoint', `Refusing non-loopback CDP host "${host}"`)
-  }
-  const port = Number(parsed.port)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new SocialError('invalid-input', 'CDP ws_endpoint must include an explicit TCP port')
-  }
-  return parsed.toString()
+  return assertLoopbackWsUrlCore(rawUrl, {
+    createError: (code, message) => new SocialError(code, message),
+  })
 }
 
 export function collectFrameEntries(frameTree, out = []) {
@@ -127,158 +111,58 @@ export function findShadowButtonInDomTree(root, hostTagName, labelRe = /./) {
  * Never enables `Runtime.enable` to preserve anti-detect stealth properties.
  */
 export function createRawCdpClient(wsUrl, { WebSocketImpl = globalThis.WebSocket, logger } = {}) {
-  const safeUrl = assertLoopbackWsUrl(wsUrl)
-  if (typeof WebSocketImpl !== 'function') {
-    throw new SocialError('runtime-unavailable', 'WebSocket client is unavailable in this runtime')
-  }
-  const ws = new WebSocketImpl(safeUrl)
-  let nextId = 1
-  const pending = new Map()
-  const eventListeners = new Map()
-  let closed = false
-
-  const rejectAll = (err) => {
-    for (const [, entry] of pending) {
-      clearTimeout(entry.timer)
-      entry.reject(err)
-    }
-    pending.clear()
-  }
-
-  // Register message/close listeners immediately before open() checks readyState === 1
-  // so synchronously opened WebSocket stubs never miss registering listeners.
-  ws.addEventListener('message', (ev) => {
-    let msg
-    try {
-      msg = JSON.parse(String(ev.data))
-    } catch {
-      return
-    }
-    if (msg?.id && pending.has(msg.id)) {
-      const entry = pending.get(msg.id)
-      pending.delete(msg.id)
-      clearTimeout(entry.timer)
-      if (msg.error) {
-        entry.reject(new SocialError('runtime-unavailable', `${msg.error.message || 'CDP error'} (${msg.error.code ?? ''})`))
-      } else {
-        entry.resolve(msg.result)
-      }
-      return
-    }
-    if (msg?.method && eventListeners.has(msg.method)) {
-      const listeners = [...eventListeners.get(msg.method)]
-      for (const listener of listeners) {
-        try {
-          listener(msg.params || {}, msg)
-        } catch {
-          // Listener isolation: never break subsequent CDP message dispatch
-        }
-      }
-    }
-  })
-
-  ws.addEventListener('close', () => {
-    closed = true
-    eventListeners.clear()
-    rejectAll(new SocialError('runtime-unavailable', 'CDP WebSocket closed'))
-  })
-
-  return {
-    wsUrl: safeUrl,
-
-    async open(timeoutMs = 10_000) {
-      if (ws.readyState === 1) return
-      if (closed || ws.readyState === 3) {
-        throw new SocialError('runtime-unavailable', 'CDP WebSocket is already closed')
-      }
-      await new Promise((resolve, reject) => {
-        let settled = false
-        const cleanup = () => {
-          clearTimeout(timer)
-          ws.removeEventListener?.('open', onOpen)
-          ws.removeEventListener?.('error', onErr)
-          ws.removeEventListener?.('close', onCloseBeforeOpen)
-        }
-        const timer = setTimeout(() => {
-          if (settled) return
-          settled = true
-          cleanup()
-          reject(new SocialError('ipc-timeout', 'Timed out connecting to loopback CDP WebSocket'))
-        }, timeoutMs)
-        const onOpen = () => {
-          if (settled) return
-          settled = true
-          cleanup()
-          resolve()
-        }
-        const onErr = (ev) => {
-          if (settled) return
-          settled = true
-          cleanup()
-          reject(new SocialError('runtime-unavailable', ev?.message || 'CDP WebSocket connection failed'))
-        }
-        const onCloseBeforeOpen = () => {
-          if (settled) return
-          settled = true
-          cleanup()
-          reject(new SocialError('runtime-unavailable', 'CDP WebSocket closed before open'))
-        }
-        ws.addEventListener('open', onOpen, { once: true })
-        ws.addEventListener('error', onErr, { once: true })
-        ws.addEventListener('close', onCloseBeforeOpen, { once: true })
-      })
-    },
-
-    call(method, params = {}, sessionId = undefined, timeoutMs = 20_000) {
-      if (method === 'Runtime.enable') {
-        return Promise.reject(new SocialError('permission-denied', 'Runtime.enable is intentionally forbidden for stealth safety'))
-      }
-      if (closed) {
-        return Promise.reject(new SocialError('runtime-unavailable', 'CDP WebSocket is already closed'))
-      }
-      return new Promise((resolve, reject) => {
-        const id = nextId++
-        const timer = setTimeout(() => {
-          pending.delete(id)
-          reject(new SocialError('ipc-timeout', `CDP method "${method}" timed out after ${timeoutMs}ms`))
-        }, timeoutMs)
-        pending.set(id, { resolve, reject, timer })
-        try {
-          ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
-        } catch (err) {
-          clearTimeout(timer)
-          pending.delete(id)
-          reject(new SocialError('runtime-unavailable', err instanceof Error ? err.message : String(err)))
-        }
-      })
-    },
-
-    onEvent(method, handler) {
-      if (!method || typeof handler !== 'function') return () => {}
-      let set = eventListeners.get(method)
-      if (!set) {
-        set = new Set()
-        eventListeners.set(method, set)
-      }
-      set.add(handler)
-      return () => {
-        set.delete(handler)
-        if (set.size === 0) eventListeners.delete(method)
-      }
-    },
-
-    close() {
-      closed = true
-      eventListeners.clear()
-      rejectAll(new SocialError('runtime-unavailable', 'CDP WebSocket closed'))
-      try {
-        ws.close()
-      } catch (err) {
+  const client = createLoopbackCdpClient(wsUrl, {
+    WebSocketImpl,
+    defaultTimeoutMs: 20_000,
+    forbiddenMethods: ['Runtime.enable'],
+    onWarning: (stage, err) => {
+      if (stage === 'close') {
         logger?.warn?.('omnimux-social: CDP WebSocket close warning', {
           error: err instanceof Error ? err.message : String(err),
         })
       }
     },
+    createError: (kind, message, detail) => {
+      if (kind === 'invalid-input') return new SocialError('invalid-input', message)
+      if (kind === 'insecure-endpoint') return new SocialError('insecure-endpoint', message)
+      if (kind === 'forbidden-method') {
+        return new SocialError('permission-denied', 'Runtime.enable is intentionally forbidden for stealth safety')
+      }
+      if (kind === 'open-timeout') {
+        return new SocialError('ipc-timeout', 'Timed out connecting to loopback CDP WebSocket')
+      }
+      if (kind === 'timeout') {
+        return new SocialError('ipc-timeout', `CDP method "${detail?.method}" timed out after ${detail?.timeoutMs}ms`)
+      }
+      if (kind === 'protocol-error') {
+        return new SocialError('runtime-unavailable', `${detail?.protocolMessage || 'CDP error'} (${detail?.protocolCode ?? ''})`)
+      }
+      if (kind === 'closed' || kind === 'closed-by-caller') {
+        if (detail?.method || message === 'CDP WebSocket is already closed') {
+          return new SocialError('runtime-unavailable', 'CDP WebSocket is already closed')
+        }
+        return new SocialError(
+          'runtime-unavailable',
+          message === 'CDP WebSocket closed before open' ? message : 'CDP WebSocket closed',
+        )
+      }
+      if (kind === 'socket-error') {
+        return new SocialError('runtime-unavailable', 'CDP WebSocket closed (connection error)')
+      }
+      return new SocialError('runtime-unavailable', message)
+    },
+  })
+
+  return {
+    wsUrl: client.wsUrl,
+    open: (timeoutMs = 10_000) => client.open(timeoutMs),
+    call: (method, params = {}, sessionId = undefined, timeoutMs = 20_000) =>
+      client.send(method, params, sessionId, timeoutMs),
+    onEvent: (method, handler) =>
+      !method || typeof handler !== 'function'
+        ? () => {}
+        : client.on(method, (payload) => handler(payload.params || {}, payload)),
+    close: () => client.close('CDP WebSocket closed'),
   }
 }
 

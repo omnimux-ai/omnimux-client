@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { candidatePaths, locateBrowser } from './chrome-locator.js'
 
@@ -41,6 +44,34 @@ describe('chrome locator · candidate paths', () => {
     const paths = candidatePaths({ PATH: ':/usr/bin::/usr/bin' }, 'linux')
     assert.equal(new Set(paths).size, paths.length)
     assert.deepEqual(candidatePaths({}, 'freebsd').length >= 0, true)
+  })
+
+  it('includes Intel macOS chrome-mac-x64 bundles and win32 PATH .exe commands', (t) => {
+    const home = mkdtempSync(join(tmpdir(), 'products-chrome-'))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    const x64Chrome = join(
+      home,
+      'Library',
+      'Caches',
+      'puppeteer',
+      'chrome',
+      'mac_x64-131.0.0.0',
+      'chrome-mac-x64',
+      'chrome-mac-x64',
+      'Google Chrome for Testing.app',
+      'Contents',
+      'MacOS',
+      'Google Chrome for Testing',
+    )
+    mkdirSync(join(x64Chrome, '..'), { recursive: true })
+    writeFileSync(x64Chrome, '')
+
+    const macPaths = candidatePaths({}, 'darwin', { homeDir: home, arch: 'x64' })
+    assert.ok(macPaths.includes(x64Chrome), 'Intel macOS cache scan must discover chrome-mac-x64 bundles')
+
+    const winPaths = candidatePaths({ PATH: 'C:\\bin;D:\\chrome' }, 'win32')
+    assert.ok(winPaths.includes(join('C:\\bin', 'chrome.exe')))
+    assert.ok(winPaths.includes(join('D:\\chrome', 'google-chrome.exe')))
   })
 })
 
