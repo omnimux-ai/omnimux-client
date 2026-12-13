@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+import { normalizePlatformId, urlMatchesDomains } from 'dsh-ui-kit/social-platforms'
 import { PLATFORM_LOGIN_URLS, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { assertAccountAgentUsable } from './permission.js'
@@ -206,7 +206,7 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
   const cmap = cookieMap(cookies)
   const hasAuthCookie = spec.authCookies.some((name) => cmap.has(name))
   const lowerUrl = activeUrl.toLowerCase()
-  const onHost = spec.hosts.some((host) => lowerUrl.includes(host))
+  const onHost = urlMatchesDomains(activeUrl, spec.hosts, { allowSchemeless: true })
   const onLoginGate = spec.loginUrlRe.test(activeUrl)
 
   let handle = null

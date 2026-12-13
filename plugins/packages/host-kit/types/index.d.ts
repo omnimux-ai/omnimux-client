@@ -257,3 +257,11 @@ export function requireConfirm(
   actionLabel: string,
   opts?: RequireConfirmOptions,
 ): ConfirmRequiredResult | null
+
+export declare const REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES: readonly string[]
+export declare const TIKTOK_SHOP_CDN_SUFFIXES: readonly string[]
+export function isReviewedSocialMediaCdnHost(hostname: unknown): boolean
+export function isTikTokShopCdnHost(hostname: unknown): boolean
+export function isTikTokShopProductUrl(url: unknown): boolean
+export function extractTikTokShopProductId(value: unknown): string
+export function extractTikTokShopRegion(value: unknown): string

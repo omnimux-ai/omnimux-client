@@ -57,3 +57,13 @@ export {
   requireConfirm,
   sanitizeLosslessJson,
 } from './tools.js'
+
+export {
+  REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES,
+  TIKTOK_SHOP_CDN_SUFFIXES,
+  extractTikTokShopProductId,
+  extractTikTokShopRegion,
+  isReviewedSocialMediaCdnHost,
+  isTikTokShopCdnHost,
+  isTikTokShopProductUrl,
+} from './social-cdn.js'

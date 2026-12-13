@@ -1,4 +1,15 @@
-import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+import {
+  PLATFORM_HOST_DOMAINS,
+  detectPlatformFromUrl,
+  extractDouyinVideoId,
+  extractInstagramShortcode,
+  extractTikTokVideoId,
+  extractTweetId,
+  extractXhsNoteId,
+  extractYouTubeVideoId,
+  hostMatchesDomain,
+  normalizePlatformId,
+} from 'dsh-ui-kit/social-platforms'
 import { isPrivateHostname } from '../../lib/host-kit.js'
 import { SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
@@ -27,19 +38,6 @@ const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
 const COLLECTOR_PROFILE_TAG = 'omnimux-data-collector'
 const COLLECTOR_PROFILE_NAME = 'OmniMux 数据采集'
 
-const PLATFORM_HOST_ALLOWLIST = Object.freeze({
-  tiktok: Object.freeze(['tiktok.com']),
-  x: Object.freeze(['x.com', 'twitter.com']),
-  youtube: Object.freeze(['youtube.com', 'youtu.be']),
-  instagram: Object.freeze(['instagram.com']),
-  facebook: Object.freeze(['facebook.com', 'fb.watch', 'fb.com']),
-  douyin: Object.freeze(['douyin.com', 'iesdouyin.com']),
-  xhs: Object.freeze(['xiaohongshu.com', 'xhslink.com']),
-  kuaishou: Object.freeze(['kuaishou.com', 'kwai.com']),
-  'wechat-channels': Object.freeze(['weixin.qq.com', 'channels.weixin.qq.com']),
-  bilibili: Object.freeze(['bilibili.com', 'b23.tv']),
-})
-
 const POST_NETWORK_PATTERNS = Object.freeze({
   tiktok: [/\/api\/item\/detail/i, /\/api\/post\/item_list/i, /item\/detail/i],
   x: [/\/graphql\/.*TweetResultByRestId/i, /\/graphql\/.*TweetDetail/i, /\/graphql\/.*UserTweets/i],
@@ -57,10 +55,6 @@ const PLATFORM_PAYLOAD_PARSERS = Object.freeze({
   douyin: parseDouyinPayloads,
   xhs: parseXhsPayloads,
 })
-
-function hostMatchesDomain(host, domain) {
-  return host === domain || host.endsWith(`.${domain}`)
-}
 
 function normalizePlatform(rawPlatform) {
   const canonical = normalizePlatformId(rawPlatform)
@@ -136,15 +130,7 @@ function resolveValidatedTargetUrl(canonicalPlatform, { profileUrl, handle, exte
 }
 
 function inferPlatformFromUrl(rawUrl) {
-  try {
-    const host = new URL(String(rawUrl || '').trim()).hostname.toLowerCase()
-    for (const [platform, domains] of Object.entries(PLATFORM_HOST_ALLOWLIST)) {
-      if (domains.some((d) => hostMatchesDomain(host, d))) return platform
-    }
-  } catch {
-    return ''
-  }
-  return ''
+  return detectPlatformFromUrl(rawUrl, { dialect: 'social', allowedPlatforms: PLATFORM_SET })
 }
 
 /**
@@ -175,7 +161,7 @@ export function assertPlatformTargetUrl(platform, rawUrl) {
   if (isPrivateHostname(host, { allowPublicIpv6Literal: true })) {
     throw new SocialError('invalid-input', 'Refusing private or loopback target URL')
   }
-  const allowed = PLATFORM_HOST_ALLOWLIST[canonical] || []
+  const allowed = PLATFORM_HOST_DOMAINS[canonical] || []
   if (!allowed.some((domain) => hostMatchesDomain(host, domain))) {
     throw new SocialError('invalid-input', `Target host "${host}" does not match platform "${canonical}"`)
   }
@@ -189,29 +175,23 @@ function clampInt(value, min, max, fallback) {
 }
 
 function extractPostIdFromUrl(platform, url) {
-  try {
-    const u = new URL(url)
-    const path = u.pathname
-    if (platform === 'tiktok' || platform === 'douyin') {
-      return path.match(/\/(?:video|photo|note)\/(\d{6,25})/i)?.[1] || ''
-    }
-    if (platform === 'x') {
-      return path.match(/\/status\/(\d{5,25})/i)?.[1] || ''
-    }
-    if (platform === 'youtube') {
-      return u.searchParams.get('v')
-        || path.match(/\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{6,})/i)?.[1]
-        || (u.hostname.toLowerCase() === 'youtu.be' ? path.replace(/^\//, '').split('/')[0] : '')
-        || ''
-    }
-    if (platform === 'instagram') {
-      return path.match(/\/(?:p|reel|tv)\/([A-Za-z0-9_-]+)/i)?.[1] || ''
-    }
-    if (platform === 'xhs') {
-      return path.match(/\/(?:explore|discovery\/item)\/([a-f0-9]{16,32})/i)?.[1] || ''
-    }
-  } catch {
-    return ''
+  if (platform === 'tiktok') {
+    return extractTikTokVideoId(url, { minDigits: 6, maxDigits: 25, allowShareParam: false })
+  }
+  if (platform === 'douyin') {
+    return extractDouyinVideoId(url, { minDigits: 6, maxDigits: 25 })
+  }
+  if (platform === 'x') {
+    return extractTweetId(url, { minDigits: 5, maxDigits: 25 })
+  }
+  if (platform === 'youtube') {
+    return extractYouTubeVideoId(url, { minLength: 6, maxLength: 32 })
+  }
+  if (platform === 'instagram') {
+    return extractInstagramShortcode(url)
+  }
+  if (platform === 'xhs') {
+    return extractXhsNoteId(url, { pattern: /^[a-f0-9]{16,32}$/i })
   }
   return ''
 }

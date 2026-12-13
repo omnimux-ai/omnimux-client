@@ -1,3 +1,4 @@
+import { toContentPlatformId } from 'dsh-ui-kit/social-platforms'
 import { existsSync, mkdirSync, readFileSync, renameSync, realpathSync, lstatSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, relative, isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -244,14 +245,8 @@ function filterRows(source, query) {
   }
 
   if (query.platform) {
-    const targetPlat = String(query.platform).toLowerCase().trim()
-    items = items.filter((row) => {
-      const rowPlat = (row.source_platform || row.platform || '').toLowerCase().trim()
-      if (targetPlat === 'x' || targetPlat === 'twitter') {
-        return rowPlat === 'x' || rowPlat === 'twitter'
-      }
-      return rowPlat === targetPlat
-    })
+    const targetPlat = toContentPlatformId(String(query.platform))
+    items = items.filter((row) => toContentPlatformId(row.source_platform || row.platform) === targetPlat)
   }
 
   const matchTag = query.tag || query.tags
@@ -574,8 +569,7 @@ export function createLocalStore(opts = {}) {
       const items = readAll()
       const counts = {}
       for (const item of items) {
-        let plat = (item.source_platform || item.platform || '').trim().toLowerCase()
-        if (plat === 'twitter') plat = 'x'
+        const plat = toContentPlatformId(item.source_platform || item.platform)
         if (!plat || plat === 'unknown') continue
         counts[plat] = (counts[plat] || 0) + 1
       }

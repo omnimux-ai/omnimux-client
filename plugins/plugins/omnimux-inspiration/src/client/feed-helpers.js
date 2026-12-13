@@ -1,3 +1,4 @@
+import { toContentPlatformId } from 'dsh-ui-kit/social-platforms'
 import { OFFICIAL_CATEGORIES } from '../gxgen-category-map.js'
 import {
   batchDeleteLocalInspirations,
@@ -116,12 +117,6 @@ export function extractLocalItemIds(items) {
   return (items || []).filter((it) => it.is_local).map((it) => it.id)
 }
 
-/** Canonical locale key for a platform slug; `twitter` is an alias of `x`. */
-const PLATFORM_LOCALE_KEYS = {
-  x: 'x',
-  twitter: 'x',
-}
-
 /**
  * Human-readable platform label.
  *
@@ -135,7 +130,7 @@ const PLATFORM_LOCALE_KEYS = {
 export function formatPlatformName(platform, translate) {
   const raw = typeof platform === 'string' ? platform.trim() : ''
   if (!raw) return ''
-  const localeKey = PLATFORM_LOCALE_KEYS[raw.toLowerCase()] || raw.toLowerCase()
+  const localeKey = toContentPlatformId(raw)
   if (typeof translate === 'function') {
     const messageKey = `platform.${localeKey}`
     const localized = translate(messageKey)

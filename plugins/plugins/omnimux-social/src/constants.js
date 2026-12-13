@@ -1,3 +1,5 @@
+import { EXTENDED_SOCIAL_PLATFORMS } from 'dsh-ui-kit/social-platforms'
+
 export const PLUGIN_ID = 'omnimux-social'
 export const ROUTE_PREFIX = '/omnimux/social'
 export const MCP_SERVER_NAME = 'omnimux-social-browser'
@@ -44,18 +46,7 @@ export const PINNED_UPSTREAM = Object.freeze({
   }),
 })
 
-export const SUPPORTED_PLATFORMS = Object.freeze([
-  'tiktok',
-  'x',
-  'youtube',
-  'instagram',
-  'facebook',
-  'douyin',
-  'xhs',
-  'kuaishou',
-  'wechat-channels',
-  'bilibili',
-])
+export const SUPPORTED_PLATFORMS = EXTENDED_SOCIAL_PLATFORMS
 export const ACCOUNT_STATUSES = Object.freeze(['active', 'paused', 'archived'])
 export const LOGIN_STATES = Object.freeze(['logged_in', 'expired', 'needs_login', 'unknown', 'suspended'])
 export const CONSISTENCY_LEVELS = Object.freeze(['pass', 'warn', 'high'])

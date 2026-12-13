@@ -7,6 +7,7 @@
  * 这里只做两件事：把云端行**如实**映射成卡片行（缺字段就是缺，不补默认值），
  * 以及从真实数据推导「哪些筛选维度真的有数据」。没有数据的维度不得出现在工具栏里。
  */
+import { extractTikTokVideoId } from 'dsh-ui-kit/social-platforms'
 import { TRENDING_VIEW_BUCKETS } from './trending-format.js'
 
 /** 灵感库本地库列表接口：本板块不再拉取，仅保留常量供历史调用方解析。 */
@@ -237,9 +238,9 @@ export function getInspirationFingerprints(row) {
 
   // 1. 真实数字 TikTok ID
   const sourceUrl = typeof row.source_url === 'string' ? row.source_url.trim() : ''
-  const urlMatch = sourceUrl.match(/\/(?:video|photo)\/(\d{15,22})/)
-  if (urlMatch) {
-    fingerprints.push(`tt:${urlMatch[1]}`)
+  const extractedTiktokId = extractTikTokVideoId(sourceUrl, { minDigits: 15, maxDigits: 22, allowShareParam: false })
+  if (extractedTiktokId) {
+    fingerprints.push(`tt:${extractedTiktokId}`)
   }
   const analysisTiktokId = String(row.analysis?.tiktok_video_id || '').trim()
   if (/^\d{15,22}$/.test(analysisTiktokId)) {

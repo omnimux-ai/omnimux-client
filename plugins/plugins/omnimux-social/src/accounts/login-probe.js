@@ -1,15 +1,5 @@
-const PLATFORM_HOST_HINTS = Object.freeze({
-  tiktok: ['tiktok.com'],
-  x: ['x.com', 'twitter.com'],
-  youtube: ['youtube.com', 'studio.youtube.com'],
-  instagram: ['instagram.com'],
-  facebook: ['facebook.com'],
-  douyin: ['douyin.com', 'creator.douyin.com'],
-  xhs: ['xiaohongshu.com'],
-  kuaishou: ['kuaishou.com', 'cp.kuaishou.com'],
-  'wechat-channels': ['channels.weixin.qq.com'],
-  bilibili: ['bilibili.com', 'member.bilibili.com'],
-})
+import { urlMatchesDomains } from 'dsh-ui-kit/social-platforms'
+import { PLATFORM_LOGIN_SPECS } from './login-flow.js'
 
 const LOGIN_GATE_RE = /\/(?:login|signin|i\/flow\/login|accounts\/login|servicelogin|challenge|verify|checkpoint|passport)\b/i
 const AUTH_TEXT_RE = /(?:verify you are human|two-factor verification|security verification|扫码登录|安全验证|滑块验证)/i
@@ -62,8 +52,8 @@ export async function probeAccountLogin({ account, driver, now = () => new Date(
     const pages = snapshot?.pages?.length
       ? snapshot.pages
       : await driver.listOpenPages({ profileId: profile.id })
-    const hosts = PLATFORM_HOST_HINTS[account.platform] || []
-    const matchedPage = pages.find((page) => hosts.some((h) => String(page?.url || '').toLowerCase().includes(h)))
+    const hosts = PLATFORM_LOGIN_SPECS[account.platform]?.hosts || []
+    const matchedPage = pages.find((page) => urlMatchesDomains(String(page?.url || ''), hosts, { allowSchemeless: true }))
     if (!matchedPage) {
       return {
         loginState: account.loginState || 'unknown',
