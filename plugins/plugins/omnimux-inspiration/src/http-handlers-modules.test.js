@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import * as httpHandlers from './http-handlers.js'
+import { handleCancelAnalysis } from './scoped-analysis.js'
 import {
   CAPABILITY,
   capabilityOf,
@@ -22,6 +23,24 @@ import {
   shareMetaOf,
   sharePromptOf,
 } from './share-handlers.js'
+import {
+  activeJobs,
+  handleFetchMedia,
+  handleImportUrl,
+  importLocks,
+  sweepStaleImports,
+} from './import-handlers.js'
+import {
+  buildImportRecord,
+  createAbortError,
+  duplicateBody,
+  needsVideoUpgrade,
+} from './import-persistence.js'
+import {
+  isCloudCatalogMediaPath,
+  normalizeCloudMediaAddress,
+  resolveCloudMediaAssets,
+} from './cloud-catalog-import.js'
 
 const tempDirs = []
 
@@ -68,13 +87,23 @@ describe('http-handlers module extraction parity', () => {
       'sweepStaleImports',
     ]
     assert.deepEqual(Object.keys(httpHandlers).sort(), expected)
+    assert.equal(httpHandlers.handleCancelAnalysis, handleCancelAnalysis)
+    assert.equal(httpHandlers.CAPABILITY, CAPABILITY)
+    assert.equal(httpHandlers.capabilityOf, capabilityOf)
+    assert.equal(httpHandlers.parseSocialMeta, parseSocialMeta)
+    assert.equal(httpHandlers.socialPayloadLayers, socialPayloadLayers)
+    assert.equal(httpHandlers.maybeEnsureVideoCover, maybeEnsureVideoCover)
+    assert.equal(httpHandlers.resolveContainedMediaFile, resolveContainedMediaFile)
     assert.equal(httpHandlers.activeShares, activeShares)
     assert.equal(httpHandlers.cloudShareJobs, cloudShareJobs)
-    assert.equal(httpHandlers.CAPABILITY, CAPABILITY)
     assert.equal(httpHandlers.handleShare, handleShare)
-    assert.equal(httpHandlers.parseSocialMeta, parseSocialMeta)
-    assert.equal(httpHandlers.resolveContainedMediaFile, resolveContainedMediaFile)
-    assert.equal(httpHandlers.maybeEnsureVideoCover, maybeEnsureVideoCover)
+    assert.equal(httpHandlers.shareMetaOf, shareMetaOf)
+    assert.equal(httpHandlers.sharePromptOf, sharePromptOf)
+    assert.equal(httpHandlers.activeJobs, activeJobs)
+    assert.equal(httpHandlers.handleFetchMedia, handleFetchMedia)
+    assert.equal(httpHandlers.handleImportUrl, handleImportUrl)
+    assert.equal(httpHandlers.importLocks, importLocks)
+    assert.equal(httpHandlers.sweepStaleImports, sweepStaleImports)
   })
 })
 
@@ -169,5 +198,109 @@ describe('share-handlers', () => {
     const localStore = { get: (id) => ({ id, title: 'Local clip', content: 'Body', local_paths: {} }) }
     const localUnavailable = await handleShare({ id: 'insp_local1', store: localStore, req: { body: {} } })
     assert.equal(localUnavailable.status, 503)
+  })
+})
+
+describe('import-persistence', () => {
+  it('constructs standard AbortError instances and evaluates duplicate upgrade eligibility', () => {
+    const cause = new Error('upstream cancel')
+    const abortErr = createAbortError('cancelled by caller', cause)
+    assert.equal(abortErr.name, 'AbortError')
+    assert.equal(abortErr.code, 'ABORT_ERR')
+    assert.equal(abortErr.cause, cause)
+
+    assert.equal(needsVideoUpgrade(null), false)
+    assert.equal(needsVideoUpgrade({ type: 'video', media_items: [] }), false)
+    assert.equal(needsVideoUpgrade({ type: 'image', media_items: [] }), true)
+    assert.equal(needsVideoUpgrade({ type: 'image', media_items: [{ type: 'image', url: 'a' }], import_status: 'ready' }), false)
+
+    assert.equal(duplicateBody({ id: 'insp_1', type: 'video' }, true).status, 200)
+    const conflict = duplicateBody({ id: 'insp_2', type: 'image', media_items: [] }, false)
+    assert.equal(conflict.status, 409)
+    assert.equal(conflict.body.upgradable, true)
+  })
+
+  it('builds settled import records and suppresses remote cover fallback for non-renderable covers', () => {
+    const record = buildImportRecord(
+      { rawUrl: 'https://example.com/post', platform: 'tiktok', autoAnalyze: false, customTags: ['tag1'] },
+      {
+        title: 'Clip',
+        text: 'Body',
+        cover_url: 'https://cdn.example.com/bad.heic',
+        images: ['https://cdn.example.com/a.jpg', 'https://cdn.example.com/b.jpg'],
+        content_shape: '',
+      },
+      {
+        localPaths: { image_1: '/tmp/a.jpg', image_2: '/tmp/b.jpg' },
+        mediaItems: [
+          { type: 'image', url: '/omnimux/inspiration/local/media/images/a.jpg' },
+          { type: 'image', url: '/omnimux/inspiration/local/media/images/b.jpg' },
+        ],
+        localVideoPath: '',
+        localCoverPath: '',
+        coverRenderable: false,
+      },
+    )
+    assert.equal(record.cover_url, '')
+    assert.equal(record.type, 'image')
+    assert.equal(record.content_shape, 'gallery')
+    assert.equal(record.import_status, 'ready')
+    assert.equal(record.auto_analyze, false)
+  })
+})
+
+describe('cloud-catalog-import', () => {
+  it('validates catalog media paths and blocks traversal or private URLs', () => {
+    assert.equal(isCloudCatalogMediaPath('/omnimux/inspiration/media/abc/clip.mp4'), true)
+    assert.equal(isCloudCatalogMediaPath('https://omnimux.ai/api/inspiration/v1/media/item/clip.mp4'), true)
+    assert.equal(isCloudCatalogMediaPath('https://evil.example/api/inspiration/v1/media/item/clip.mp4'), false)
+
+    assert.equal(normalizeCloudMediaAddress('items/clip.mp4'), '/omnimux/inspiration/media/items/clip.mp4')
+    assert.equal(normalizeCloudMediaAddress('/api/inspiration/v1/media/items/clip.mp4'), '/omnimux/inspiration/media/items/clip.mp4')
+    assert.equal(normalizeCloudMediaAddress('items/../secret.mp4'), '')
+    assert.equal(normalizeCloudMediaAddress('http://127.0.0.1/internal.mp4'), '')
+    assert.equal(normalizeCloudMediaAddress('https://omnimux.ai/api/inspiration/v1/media/a/b.mp4?token=1'), '')
+  })
+
+  it('rejects items with invalid declared media addresses and resolves valid fallback keys', () => {
+    assert.deepEqual(
+      resolveCloudMediaAssets({ media_urls: ['http://169.254.169.254/meta'] }),
+      { assets: [], invalidDeclared: true },
+    )
+    assert.deepEqual(
+      resolveCloudMediaAssets({ type: 'video', video_key: 'videos/clip.mp4' }),
+      { assets: [{ type: 'video', url: '/omnimux/inspiration/media/videos/clip.mp4' }], invalidDeclared: false },
+    )
+  })
+})
+
+describe('import-handlers', () => {
+  it('sweeps expired importing rows while skipping live ids and vanished rows', () => {
+    const expiredAt = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+    const rows = [
+      { id: 'insp_live', import_status: 'importing', import_started_at: expiredAt },
+      { id: 'insp_vanished', import_status: 'importing', import_started_at: expiredAt },
+      { id: 'insp_stale', import_status: 'importing', import_started_at: expiredAt },
+    ]
+    const updated = []
+    const store = {
+      readAll: () => rows,
+      update: (id, patch) => {
+        if (id === 'insp_vanished') throw new Error('missing row')
+        updated.push({ id, patch })
+      },
+    }
+    const failed = sweepStaleImports(store, new Set(['insp_live']))
+    assert.equal(failed?.size, 1)
+    assert.equal(failed?.has('insp_stale'), true)
+    assert.equal(updated.length, 1)
+    assert.equal(updated.at(0)?.id, 'insp_stale')
+  })
+
+  it('validates handleFetchMedia and handleImportUrl request payloads before network access', async () => {
+    assert.equal((await handleFetchMedia({ req: { body: {} } })).status, 400)
+    assert.equal((await handleFetchMedia({ req: { body: { url: 'https://example.com', kind: 'gif' } } })).status, 400)
+    assert.equal((await handleFetchMedia({ req: { body: { url: 'http://127.0.0.1/x', kind: 'video' } } })).status, 400)
+    assert.equal((await handleImportUrl({ req: { body: {} }, detectPlatformFromUrl: () => '' })).status, 400)
   })
 })
