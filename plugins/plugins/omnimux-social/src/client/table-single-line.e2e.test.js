@@ -337,10 +337,14 @@ test('omnimux-social 表格单行字段真机渲染：超长中英文标题、�
           const titleNode = titleCell.querySelector('a, span') || titleCell
           const titleStyle = getComputedStyle(titleNode)
           const titleRect = titleNode.getBoundingClientRect()
+          const titleCellRect = titleCell.getBoundingClientRect()
           const platCell = tr.cells[1]
+          const platCellRect = platCell.getBoundingClientRect()
           const platStyle = getComputedStyle(platCell)
           const handleCell = tr.cells[2]
           const handleNode = handleCell.querySelector('span') || handleCell
+          const handleRect = handleNode.getBoundingClientRect()
+          const handleCellRect = handleCell.getBoundingClientRect()
           const handleStyle = getComputedStyle(handleNode)
           const timeCell = tr.cells[9]
           const timeStyle = getComputedStyle(timeCell)
@@ -350,16 +354,21 @@ test('omnimux-social 表格单行字段真机渲染：超长中英文标题、�
             titleAttr: titleNode.getAttribute('title'),
             titleW: Math.round(titleRect.width),
             titleH: Math.round(titleRect.height),
+            titleRight: Math.round(titleRect.right),
+            titleCellRight: Math.round(titleCellRect.right),
+            nextCellLeft: Math.round(platCellRect.left),
             titleScrollW: titleNode.scrollWidth,
             titleClientW: titleNode.clientWidth,
             titleWhiteSpace: titleStyle.whiteSpace,
             titleOverflowX: titleStyle.overflowX,
             titleTextOverflow: titleStyle.textOverflow,
             platText: platCell.textContent,
-            platH: Math.round(platCell.getBoundingClientRect().height),
+            platH: Math.round(platCellRect.height),
             platWhiteSpace: platStyle.whiteSpace,
             handleAttr: handleNode.getAttribute('title'),
-            handleH: Math.round(handleNode.getBoundingClientRect().height),
+            handleH: Math.round(handleRect.height),
+            handleRight: Math.round(handleRect.right),
+            handleCellRight: Math.round(handleCellRect.right),
             handleScrollW: handleNode.scrollWidth,
             handleClientW: handleNode.clientWidth,
             handleWhiteSpace: handleStyle.whiteSpace,
@@ -427,11 +436,19 @@ test('omnimux-social 表格单行字段真机渲染：超长中英文标题、�
           const darkDesktop = snapshotLayout()
 
           const host = document.getElementById('probe-host')
-          host.style.width = '720px'
+          host.style.width = '900px'
           setTimeout(() => {
             try {
-              const darkNarrow = snapshotLayout()
-              finish({ done: true, lightDesktop, darkDesktop, darkNarrow })
+              const darkMid = snapshotLayout()
+              host.style.width = '720px'
+              setTimeout(() => {
+                try {
+                  const darkNarrow = snapshotLayout()
+                  finish({ done: true, lightDesktop, darkDesktop, darkMid, darkNarrow })
+                } catch (err) {
+                  finish({ done: false, error: String(err) })
+                }
+              }, 40)
             } catch (err) {
               finish({ done: false, error: String(err) })
             }
@@ -453,10 +470,11 @@ test('omnimux-social 表格单行字段真机渲染：超长中英文标题、�
     FIXTURE_DATA.shortTitle,
   ]
 
-  for (const [modeName, snap, maxTitleWidth] of [
-    ['lightDesktop', result.lightDesktop, 282],
-    ['darkDesktop', result.darkDesktop, 282],
-    ['darkNarrow', result.darkNarrow, 202],
+  for (const [modeName, snap, maxTitleWidth, maxMdWidth, maxSmWidth] of [
+    ['lightDesktop', result.lightDesktop, 282, 182, 142],
+    ['darkDesktop', result.darkDesktop, 282, 182, 142],
+    ['darkMid', result.darkMid, 282, 182, 142],
+    ['darkNarrow', result.darkNarrow, 202, 142, 112],
   ]) {
     const shortPost = snap.postRows[3]
     for (let i = 0; i < snap.postRows.length; i += 1) {
@@ -472,6 +490,10 @@ test('omnimux-social 表格单行字段真机渲染：超长中英文标题、�
       assert.equal(row.titleTextOverflow, 'ellipsis', `${modeName}: post row ${i} title must use ellipsis`)
       assert.ok(row.titleH <= 24, `${modeName}: post row ${i} title element height ${row.titleH}px`)
       assert.ok(row.titleW <= maxTitleWidth, `${modeName}: post row ${i} title width ${row.titleW}px exceeds ${maxTitleWidth}px`)
+      assert.ok(
+        row.titleRight <= row.titleCellRight - 7 && row.titleRight <= row.nextCellLeft,
+        `${modeName}: post row ${i} title overflows cell boundary (titleRight=${row.titleRight}, cellRight=${row.titleCellRight}, nextCellLeft=${row.nextCellLeft})`,
+      )
       if (i < 3) {
         assert.ok(
           row.titleScrollW > row.titleClientW,
@@ -494,22 +516,27 @@ test('omnimux-social 表格单行字段真机渲染：超长中英文标题、�
     assert.equal(cjkRow.handleTextOverflow, 'ellipsis', `${modeName}: long handle must use ellipsis`)
     assert.ok(cjkRow.handleH <= 24, `${modeName}: long handle height ${cjkRow.handleH}px`)
     assert.ok(
+      cjkRow.handleRight <= cjkRow.handleCellRight - 7,
+      `${modeName}: long handle overflows cell padding (right=${cjkRow.handleRight}, cellRight=${cjkRow.handleCellRight})`,
+    )
+    assert.ok(
       cjkRow.handleScrollW > cjkRow.handleClientW,
       `${modeName}: long handle must truncate (scroll=${cjkRow.handleScrollW}, client=${cjkRow.handleClientW})`,
     )
 
     const longAcc = snap.accRows[0]
     const shortAcc = snap.accRows[1]
+    assert.ok(longAcc.rowH <= 52, `${modeName}: AccountTable long row height ${longAcc.rowH}px exceeds single-line cap`)
     assert.ok(
       Math.abs(longAcc.rowH - shortAcc.rowH) <= 2,
       `${modeName}: AccountTable long row height ${longAcc.rowH}px drifted from baseline ${shortAcc.rowH}px`,
     )
-    for (const [fieldName, expectedVal] of [
-      ['primary', FIXTURE_DATA.accDisplayName],
-      ['handle', FIXTURE_DATA.accHandle],
-      ['group', FIXTURE_DATA.accGroup],
-      ['profile', FIXTURE_DATA.accProfile],
-      ['proxy', FIXTURE_DATA.accProxy],
+    for (const [fieldName, expectedVal, maxFieldWidth] of [
+      ['primary', FIXTURE_DATA.accDisplayName, maxMdWidth],
+      ['handle', FIXTURE_DATA.accHandle, maxSmWidth],
+      ['group', FIXTURE_DATA.accGroup, maxSmWidth],
+      ['profile', FIXTURE_DATA.accProfile, maxMdWidth],
+      ['proxy', FIXTURE_DATA.accProxy, maxMdWidth],
     ]) {
       const box = longAcc[fieldName]
       assert.ok(box, `${modeName}: AccountTable ${fieldName} box must exist`)
@@ -517,6 +544,7 @@ test('omnimux-social 表格单行字段真机渲染：超长中英文标题、�
       assert.equal(box.textOverflow, 'ellipsis', `${modeName}: AccountTable ${fieldName} must use ellipsis`)
       assert.equal(box.title, expectedVal, `${modeName}: AccountTable ${fieldName} title mismatch`)
       assert.ok(box.h <= 24, `${modeName}: AccountTable ${fieldName} height ${box.h}px`)
+      assert.ok(box.w <= maxFieldWidth, `${modeName}: AccountTable ${fieldName} width ${box.w}px exceeds ${maxFieldWidth}px`)
       assert.ok(
         box.scrollW > box.clientW,
         `${modeName}: AccountTable ${fieldName} must truncate (scroll=${box.scrollW}, client=${box.clientW})`,

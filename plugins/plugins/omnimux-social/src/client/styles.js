@@ -644,7 +644,6 @@ export const STYLES = `
   overflow-x: auto;
 }
 .omnimux-social-analytics-title-cell {
-  max-width: 280px;
   white-space: nowrap;
 }
 .omnimux-social-analytics-title-text {
@@ -2506,7 +2505,6 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   max-width: 180px;
 }
 @media (max-width: 820px) {
-  .omnimux-social-analytics-title-cell,
   .omnimux-social-analytics-title-text {
     max-width: 200px;
   }
@@ -2521,7 +2519,6 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   }
 }
 @container (max-width: 820px) {
-  .omnimux-social-analytics-title-cell,
   .omnimux-social-analytics-title-text {
     max-width: 200px;
   }

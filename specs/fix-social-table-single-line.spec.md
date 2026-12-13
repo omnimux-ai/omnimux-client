@@ -24,10 +24,9 @@
 
 ### 高成效作品排行与账号列表长字段单行折行
 
-- 输入范围：包含 230+ 字符英文含 Emoji 标题、无空格连续中文标题、无空格长 ASCII 串、长 `@handle`、`WeChat Channels` 多词平台、时间戳，以及 `AccountTable` 长显示名/分组/环境名/代理标签与延迟徽标；覆盖亮/暗双主题与 1280px 桌面/720px 窄容器。
-- 性质：所有表格单行字段严格维持单行行高（与短标题基线误差 ≤ 1–2px），超长文本内层水平截断并显示省略号且保留完整 DOM 原文与 `title` 悬停提示，行内标签/图标与操作按钮不折行。
+- 输入范围：包含 230+ 字符英文含 Emoji 标题、无空格连续中文标题、无空格长 ASCII 串、长 `@handle`、`WeChat Channels` 多词平台、时间戳，以及 `AccountTable` 长显示名/分组/环境名/代理标签与延迟徽标；覆盖亮/暗双主题与 1280px 桌面/900px/720px 窄容器。
+- 性质：所有表格单行字段严格维持单行行高（与短标题基线误差 ≤ 1–2px），超长文本内层水平截断并显示省略号且不溢出单元格右内边距（保留焦点环空间），同时保留完整 DOM 原文与 `title` 悬停提示，行内标签/图标与操作按钮不折行。
 - 属性用例：`plugins/plugins/omnimux-social/src/client/table-single-line.e2e.test.js`
 - 撤回后失败：暂存 `styles.js`、`AnalyticsTablesSection.jsx` 与 `AccountTable.jsx` 修复改动后构建并运行 `node --test plugins/plugins/omnimux-social/src/client/table-single-line.e2e.test.js`，真实无头 Chromium 断言失败：`lightDesktop: post row 0 height 157px drifted from single-line baseline 49px`（退出码 1）。
-- 恢复后通过：恢复上述 3 个文件修改并重跑同一命令，亮色桌面、暗色桌面与 720px 暗色窄容器下全部断言通过（1 pass / 0 fail，退出码 0）。
+- 恢复后通过：恢复上述 3 个文件修改并重跑同一命令，亮色桌面、暗色桌面、900px 中屏与 720px 暗色窄容器下全部断言通过（1 pass / 0 fail，退出码 0）。
 - 兄弟路径：同步排查并修复 `平台数据明细` 平台列 `.omnimux-social-table-inline-row` 防折行、`高成效作品排行` 指标与发布时间列 `.omnimux-social-table-num` 防折行，以及 `账号环境` 列表视图 `AccountTable.jsx` 的主名称、handle、分组、环境、代理与操作列；`PublishRecordList.jsx`、`AccountCard.jsx` 与 `AnalyticsKpiGrid.jsx` 经核对已具备单行省略与 `title` 提示。
-
