@@ -3,8 +3,13 @@
 # from repository language statistics.
 
 plugins/plugins/omnimux/lib/video-inspect.js linguist-vendored
+plugins/plugins/omnimux/lib/featured-apps-data.js text eol=lf linguist-generated
 plugins/plugins/omnimux/lib/generation-core.js linguist-generated
+plugins/plugins/omnimux/lib/presets-catalog.js text eol=lf linguist-generated
 plugins/packages/dsh-ui-kit/lib/** linguist-generated
 plugins/plugins/omnimux-market/lib/** linguist-generated
 plugins/plugins/omnimux-market/src/client/plaza/cardCoversData.js linguist-generated
 plugins/plugins/omnimux-inspiration/src/explore/starter-covers.js linguist-generated
+plugins/packages/host-kit/** text eol=lf
+plugins/plugins/*/lib/host-kit.js text eol=lf linguist-generated
+plugins/plugins/*/lib/host-kit.d.ts text eol=lf

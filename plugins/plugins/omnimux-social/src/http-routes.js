@@ -4,6 +4,13 @@ import { ROUTE_PREFIX } from './constants.js'
 import { SocialError, httpStatusForError } from './errors.js'
 import { MAX_UPLOAD_BYTES } from './publish/media-store.js'
 import { containsLeakedSecret, redactAny, redactLogLine } from './redact.js'
+import {
+  hostRequestRejection as hostKitRequestRejection,
+  HttpBodyError,
+  parseByteRange as hostKitParseByteRange,
+  readJsonBody as hostKitReadJsonBody,
+  sendJson as hostKitSendJson,
+} from '../lib/host-kit.js'
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024
@@ -37,36 +44,24 @@ export function assertLocalWrite(req) {
 }
 
 export function sendJson(res, status, body, meta = {}) {
-  const text = JSON.stringify(body)
-  if (containsLeakedSecret(text)) {
-    meta.logger?.warn?.('omnimux-social: secret-redaction-guard blocked HTTP response', {
+  hostKitSendJson(res, status, body, {
+    secretGuard: containsLeakedSecret,
+    secretErrorBody: { ok: false, error: 'secret-redaction-guard', message: 'Refused to emit secret material' },
+    onSecretBlocked: () => meta.logger?.warn?.('omnimux-social: secret-redaction-guard blocked HTTP response', {
       route: meta.route || 'unknown',
       status,
-    })
-    res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify({ ok: false, error: 'secret-redaction-guard', message: 'Refused to emit secret material' }))
-    return
-  }
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-  res.end(text)
+    }),
+  })
 }
 
 export async function readJsonBody(req) {
-  const chunks = []
-  let totalBytes = 0
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    totalBytes += buf.length
-    if (totalBytes > MAX_JSON_BODY_BYTES) {
+  try {
+    return await hostKitReadJsonBody(req, { maxBytes: MAX_JSON_BODY_BYTES, onInvalidJson: 'throw' })
+  } catch (err) {
+    if (err instanceof HttpBodyError && err.code === 'payload-too-large') {
       throw new SocialError('invalid-input', 'Request body exceeds 2 MiB limit')
     }
-    chunks.push(buf)
-  }
-  if (chunks.length === 0) return {}
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
-  } catch (err) {
-    throw new SocialError('invalid-json', `Malformed JSON request body: ${err instanceof Error ? err.message : String(err)}`)
+    throw new SocialError('invalid-json', err instanceof Error ? err.message : String(err))
   }
 }
 
@@ -109,26 +104,7 @@ function decodeHeaderFileName(rawHeader, logger) {
 
 function parseByteRange(rangeHeader, totalSize) {
   if (!rangeHeader || !Number.isFinite(totalSize) || totalSize <= 0) return null
-  const match = /^bytes=(\d*)-(\d*)$/i.exec(String(rangeHeader).trim())
-  if (!match) return { invalid: true }
-  const [, rawStart, rawEnd] = match
-  if (!rawStart && !rawEnd) return { invalid: true }
-  let start
-  let end
-  if (!rawStart) {
-    const suffix = Number(rawEnd)
-    if (!Number.isInteger(suffix) || suffix <= 0) return { invalid: true }
-    start = Math.max(0, totalSize - suffix)
-    end = totalSize - 1
-  } else {
-    start = Number(rawStart)
-    end = rawEnd ? Number(rawEnd) : totalSize - 1
-    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= totalSize || end < start) {
-      return { invalid: true }
-    }
-    end = Math.min(end, totalSize - 1)
-  }
-  return { start, end }
+  return hostKitParseByteRange(rangeHeader, totalSize, { strict: true })
 }
 
 function pipePreviewStream(res, absolutePath, range, logger) {
@@ -536,19 +512,19 @@ export function createHttpHandler(dispatcher, logger) {
 
       // Team Sync
       if (method === 'GET' && pathname === '/team/status') {
-        return { status: 200, body: await dispatcher.manageTeamSync({ action: 'status' }) }
+        return { status: 200, body: await dispatcher.manageTeamSync({ action: 'status' }, { caller: 'ui' }) }
       }
       if (method === 'POST' && pathname === '/team/login') {
-        return { status: 200, body: await dispatcher.manageTeamSync({ ...body, action: 'login' }) }
+        return { status: 200, body: await dispatcher.manageTeamSync({ ...body, action: 'login' }, { caller: 'ui' }) }
       }
       if (method === 'POST' && pathname === '/team/signup') {
-        return { status: 200, body: await dispatcher.manageTeamSync({ ...body, action: 'signup' }) }
+        return { status: 200, body: await dispatcher.manageTeamSync({ ...body, action: 'signup' }, { caller: 'ui' }) }
       }
       if (method === 'POST' && pathname === '/team/unlock') {
-        return { status: 200, body: await dispatcher.manageTeamSync({ password: body.password, action: 'unlock' }) }
+        return { status: 200, body: await dispatcher.manageTeamSync({ password: body.password, action: 'unlock' }, { caller: 'ui' }) }
       }
       if (method === 'POST' && pathname === '/team/sync') {
-        return withConfirmStatus(await dispatcher.manageTeamSync(body))
+        return withConfirmStatus(await dispatcher.manageTeamSync(body, { caller: 'ui' }))
       }
 
       // Publish Hub
@@ -687,21 +663,6 @@ function headerOf(req, name) {
   return Array.isArray(val) ? val[0] : val
 }
 
-function hostRequestRejection(req, getConnection, peer) {
-  if (peer !== undefined && peer !== null && typeof peer === 'object') return undefined
-  try {
-    const connection = getConnection?.()
-    if (typeof connection?.requestRejection !== 'function') return 503
-    const rejection = connection.requestRejection(req)
-    return rejection === undefined
-      ? undefined
-      : (Number.isInteger(rejection) && rejection >= 400 && rejection <= 599 ? rejection : 403)
-  } catch (err) {
-    console.warn('omnimux-social: hostRequestRejection failed', err instanceof Error ? err.message : String(err))
-    return 503
-  }
-}
-
 export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
   const handler = createHttpHandler(dispatcher, logger)
   const dispose = webServer.register({
@@ -713,7 +674,9 @@ export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
       const rawUrl = req.url || `${ROUTE_PREFIX}/overview`
       let routeLabel = `${method} ${ROUTE_PREFIX}`
       try {
-        const rejection = hostRequestRejection(req, deps.getConnection, peer)
+        const rejection = hostKitRequestRejection(req, deps.getConnection, peer, {
+          onError: (err) => console.warn('omnimux-social: hostRequestRejection failed', err instanceof Error ? err.message : String(err)),
+        })
         if (rejection !== undefined) {
           sendJson(res, rejection, { ok: false, error: 'request-denied', message: 'Host authentication required' }, {
             logger,

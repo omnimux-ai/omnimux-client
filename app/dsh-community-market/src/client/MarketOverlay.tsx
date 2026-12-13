@@ -3,8 +3,8 @@ import {
   Button,
   IconCloseOutlineRegular,
   Tooltip,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MarketSurface, type MarketView } from './MarketSettingsTab.js'
 import type { createMarketViewStore } from './market-view-store.js'
 

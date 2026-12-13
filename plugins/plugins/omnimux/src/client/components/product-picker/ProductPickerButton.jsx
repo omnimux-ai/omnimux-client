@@ -4,7 +4,7 @@ import {
   syncProductAttachment,
   removeProductAttachment,
   resolveProductPreview,
-} from './product-attachment-sync.js';
+} from '@omnimux/client-shared/product-attachment-sync';
 
 /**
  * 契约注记（对齐单测特征串检查）：
@@ -287,7 +287,7 @@ export function ProductPickerButton(props) {
       chip.className = 'omnimux-product-chip';
       chip.contentEditable = 'false';
       chip.dataset.productId = product.id;
-      chip.style.cssText = 'display:inline-flex;align-items:center;gap:4px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-hover);border-radius:9999px;padding:2px 8px;font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary);margin:0 4px 0 1px;user-select:all;vertical-align:baseline;';
+      chip.style.cssText = 'display:inline-flex;align-items:center;gap:4px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l3);border-radius:9999px;padding:2px 8px;font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary);margin:0 4px 0 1px;user-select:all;vertical-align:baseline;';
 
       const name = String(product.name || 'Product').trim();
       const shortName = name.length > 12 ? name.slice(0, 10) + '...' : name;

@@ -8,6 +8,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { dshPrimitivesForTest, installPrimitiveDom } from '../../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { build } from 'esbuild'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
@@ -31,7 +32,7 @@ async function loadCard() {
     jsx: 'automatic',
     external: ['react', 'react-dom', 'react-dom/client'],
     logLevel: 'silent',
-    plugins: [{
+    plugins: [dshPrimitivesForTest(), {
       name: 'css-stub',
       setup(builder) {
         builder.onLoad({ filter: /\.css$/ }, () => ({ contents: CSS_STUB, loader: 'js' }))
@@ -53,6 +54,7 @@ const APP = Object.freeze({
 async function mountCard(overrides = {}) {
   const { JSDOM } = require('jsdom')
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { pretendToBeVisual: true })
+  const restoreDom = installPrimitiveDom(dom.window)
   for (const [name, value] of [['window', dom.window], ['document', dom.window.document], ['navigator', dom.window.navigator]]) {
     Object.defineProperty(global, name, { value, writable: true, configurable: true })
   }
@@ -77,14 +79,14 @@ async function mountCard(overrides = {}) {
       ...overrides,
     }))
   })
-  return { dom, act, container, root, calls }
+  return { dom, restoreDom, act, container, root, calls }
 }
 
 /** `Menu` 走 portal，列表挂在 document.body 上，卡片容器里查不到。 */
 const menuItems = () => [...document.querySelectorAll('[role="menuitem"]')]
 
 test('「更多」按钮是 IconButton + aria-haspopup="menu"，开合同步 aria-expanded', async () => {
-  const { dom, act, container, root } = await mountCard()
+  const { dom, restoreDom, act, container, root } = await mountCard()
   try {
     const trigger = container.querySelector('[aria-haspopup="menu"]')
     assert.ok(trigger, '缺少「更多」触发器')
@@ -95,11 +97,11 @@ test('「更多」按钮是 IconButton + aria-haspopup="menu"，开合同步 ari
     await act(async () => trigger.click())
     assert.equal(trigger.getAttribute('aria-expanded'), 'true')
     assert.equal(container.querySelectorAll('[aria-haspopup="menu"]').length, 1, '卡片上只应有一个「更多」入口')
-  } finally { await act(async () => root.unmount()); dom.window.close() }
+  } finally { await act(async () => root.unmount()); restoreDom(); dom.window.close() }
 })
 
 test('菜单恰好两项：「编辑」与「删除」，且删除项为危险态', async () => {
-  const { dom, act, container, root } = await mountCard()
+  const { dom, restoreDom, act, container, root } = await mountCard()
   try {
     await act(async () => container.querySelector('[aria-haspopup="menu"]').click())
     const items = menuItems()
@@ -114,11 +116,11 @@ test('菜单恰好两项：「编辑」与「删除」，且删除项为危险�
     )
     const safeClasses = items[0].className.split(/\s+/)
     assert.equal(safeClasses.some(isDangerClass), false, '编辑项不得是危险态')
-  } finally { await act(async () => root.unmount()); dom.window.close() }
+  } finally { await act(async () => root.unmount()); restoreDom(); dom.window.close() }
 })
 
 test('点「更多」只开菜单，不触发卡片打开；点菜单项走编辑/删除而不是打开应用', async () => {
-  const { dom, act, container, root, calls } = await mountCard()
+  const { dom, restoreDom, act, container, root, calls } = await mountCard()
   try {
     await act(async () => container.querySelector('[aria-haspopup="menu"]').click())
     assert.equal(calls.open.length, 0, '点「更多」不得打开应用标签页')
@@ -132,11 +134,11 @@ test('点「更多」只开菜单，不触发卡片打开；点菜单项走编�
     await act(async () => menuItems()[1].click())
     assert.deepEqual(calls.delete, [APP], '「删除」必须回调 onDelete 并带上原应用')
     assert.equal(calls.open.length, 0, '「删除」不得顺带打开应用')
-  } finally { await act(async () => root.unmount()); dom.window.close() }
+  } finally { await act(async () => root.unmount()); restoreDom(); dom.window.close() }
 })
 
 test('整卡点击打开应用，且卡片展示应用名与分类文案键', async () => {
-  const { dom, act, container, root, calls } = await mountCard()
+  const { dom, restoreDom, act, container, root, calls } = await mountCard()
   try {
     assert.match(container.textContent, /营销短片/)
     assert.match(container.textContent, /projects\.appCategoryVideo/)
@@ -146,11 +148,11 @@ test('整卡点击打开应用，且卡片展示应用名与分类文案键', as
     await act(async () => card.click())
     assert.deepEqual(calls.open, [APP])
     assert.equal(calls.edit.length + calls.delete.length, 0)
-  } finally { await act(async () => root.unmount()); dom.window.close() }
+  } finally { await act(async () => root.unmount()); restoreDom(); dom.window.close() }
 })
 
 test('卡片不新增自造皮肤与裸色：类名走既有卡片契约，无内联颜色', async () => {
-  const { dom, act, container, root } = await mountCard()
+  const { dom, restoreDom, act, container, root } = await mountCard()
   try {
     const card = container.firstElementChild
     assert.ok(
@@ -159,11 +161,11 @@ test('卡片不新增自造皮肤与裸色：类名走既有卡片契约，无�
     )
     assert.equal(card.getAttribute('style'), null, '卡片不得用内联样式表达外观')
     assert.doesNotMatch(container.innerHTML, /#[0-9a-fA-F]{3,8}\b/, '卡片不得出现裸色硬编码')
-  } finally { await act(async () => root.unmount()); dom.window.close() }
+  } finally { await act(async () => root.unmount()); restoreDom(); dom.window.close() }
 })
 
 test('「更多」按钮位于标题行 titleActions 槽而非封面浮层，且键盘 Enter/Space 不误触发打开卡片', async () => {
-  const { dom, act, container, root, calls } = await mountCard()
+  const { dom, restoreDom, act, container, root, calls } = await mountCard()
   try {
     const card = container.firstElementChild
     const coverWrapper = card.querySelector('.dshUk-MediaCard-coverWrapper')
@@ -185,11 +187,11 @@ test('「更多」按钮位于标题行 titleActions 槽而非封面浮层，且
       })
     }
     assert.equal(calls.open.length, 0, '在「更多」按钮上按 Enter/Space 不得误触发打开应用')
-  } finally { await act(async () => root.unmount()); dom.window.close() }
+  } finally { await act(async () => root.unmount()); restoreDom(); dom.window.close() }
 })
 
 test('菜单展开态保持卡片 data-menu-open="true" 与悬停显隐样式规则完备', async () => {
-  const { dom, act, container, root } = await mountCard()
+  const { dom, restoreDom, act, container, root } = await mountCard()
   try {
     const card = container.firstElementChild
     const trigger = card.querySelector('[aria-haspopup="menu"]')
@@ -210,5 +212,5 @@ test('菜单展开态保持卡片 data-menu-open="true" 与悬停显隐样式规
     assert.match(css, /\.omnimux-workflow-app-card:focus-within\s+\.omnimux-workflow-app-card-more/, '聚焦时应显示更多按钮')
     assert.match(css, /\.omnimux-workflow-app-card\[data-menu-open="true"\]\s+\.omnimux-workflow-app-card-more/, 'Portal 菜单展开时应保持更多按钮可见')
     assert.match(css, /@media\s*\(hover:\s*none\)[\s\S]*\.omnimux-workflow-app-card\s+\.omnimux-workflow-app-card-more[\s\S]*opacity:\s*1/, '无悬停能力设备应保持可见')
-  } finally { await act(async () => root.unmount()); dom.window.close() }
+  } finally { await act(async () => root.unmount()); restoreDom(); dom.window.close() }
 })

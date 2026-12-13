@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import { AlertTriangle, ArrowLeft, RotateCcw } from 'lucide-react'
 import { Alert, AlertDescription } from '../components/ui/alert.tsx'
 import { ScrollArea } from '../components/ui/scroll-area.tsx'

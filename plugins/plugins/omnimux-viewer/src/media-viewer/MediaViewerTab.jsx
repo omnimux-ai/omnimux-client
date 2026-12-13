@@ -1,14 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, ConfirmModal, Tabs } from 'dsh-ui-kit';
-import { getGlobalMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
+import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 import { OrganicShimmerOverlay } from './OrganicShimmerOverlay.jsx';
 import { GeneratingStateCard } from './GeneratingStateCard.jsx';
 import { GenerationTasks } from './GenerationTasks.jsx';
 import { MediaViewerComposer } from './MediaViewerComposer.jsx';
-import { currentSessionId } from '../../../omnimux/src/client/workbench/host-adapter.js';
-import { injectMediaViewerStyles } from '../../../omnimux/src/client/media-viewer/styles.js';
-import { syncImageCanvasStage } from '../../../omnimux/src/client/media-viewer/image-canvas-stage.js';
-import { registerContextContributor } from '../../../omnimux/src/client/workbench/context.js';
+import { injectMediaViewerStyles } from './styles.js';
+import { syncImageCanvasStage } from './image-canvas-stage.js';
 
 import { serializeReferenceAssets, isAllowedReferenceUrl } from './media-slot.js';
 import { runGenerationTask, resumePendingGenerations, canRetryGeneration } from './generation-runner.js';
@@ -173,8 +171,6 @@ export async function materializeAssetFile(asset) {
   return asset;
 }
 
-const noSubscription = () => () => {};
-
 /**
  * 失败任务卡（Issue #3011 文案白名单）：
  * 仅含一行原因（≤2 行省略，title 全文）+ 可选「重试」按钮；
@@ -204,8 +200,30 @@ function FailureCard({ item, retryingIds, onRetry }) {
 }
 
 export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
-  const getSessionSnapshot = () => sessions?.list?.getSnapshot().current || currentSessionId();
-  const sessionId = useSyncExternalStore(sessions?.list?.subscribe || noSubscription, getSessionSnapshot, getSessionSnapshot);
+  const workbench = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined;
+  const readWorkbenchSessionId = () => {
+    try {
+      return workbench?.getCurrentSessionId?.() || undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const workbenchSessionId = useSyncExternalStore(
+    useCallback((listener) => (
+      typeof workbench?.subscribe === 'function' ? workbench.subscribe(listener) : () => {}
+    ), [workbench]),
+    readWorkbenchSessionId,
+    readWorkbenchSessionId,
+  );
+  const readListSessionId = () => sessions?.list?.getSnapshot?.()?.current;
+  const listSessionId = useSyncExternalStore(
+    useCallback((listener) => (
+      typeof sessions?.list?.subscribe === 'function' ? sessions.list.subscribe(listener) : () => {}
+    ), [sessions?.list]),
+    readListSessionId,
+    readListSessionId,
+  );
+  const sessionId = workbenchSessionId || listSessionId;
   useEffect(() => {
     injectMediaViewerStyles();
     injectFlowAlignmentStyles();
@@ -594,7 +612,9 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
 
   // Register workbench Agent UI context for canvas and active annotations
   useEffect(() => {
-    return registerContextContributor(MEDIA_VIEWER_TAB_ID, () => {
+    const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined;
+    if (!wb || typeof wb.registerContextContributor !== 'function') return undefined;
+    return wb.registerContextContributor(MEDIA_VIEWER_TAB_ID, () => {
       const currentAnnotations = store.getAnnotations(activeItem?.id);
       const saved = currentAnnotations.filter((a) => a.status === 'saved');
       return {

@@ -12,10 +12,10 @@ function fixture(nativeBridge = true, lastVisible: unknown = null, apiKeyBridge?
   const jsx = (type: any, props: any) => ({ type, props })
   const require = (id: string) => {
     if (id === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'fragment' }
-    if (id === 'react') return { useState: () => [lastVisible, vi.fn()], useEffect() {}, useLayoutEffect() {}, useRef: () => ({ current: null }) }
+    if (id === 'react') return { useState: () => [lastVisible, vi.fn()], useCallback: (fn: unknown) => fn, useEffect() {}, useLayoutEffect() {}, useRef: () => ({ current: null }) }
     if (id === 'react-dom') return { createPortal: (value: any) => value }
     if (id === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: (value: any) => ({ getSnapshot: () => value }) }
-    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Button: 'button' }
+    if (id === '@deepseek-ai/dsh-client-ui-primitives/client') return { Button: 'button' }
     throw new Error(`Unexpected dependency ${id}`)
   }
   // Official artwork resolves through the module loader's asset table.
@@ -29,7 +29,9 @@ function fixture(nativeBridge = true, lastVisible: unknown = null, apiKeyBridge?
   return { openDesktopLogin, readKeys: (ctx: any) => readKeys(ctx), renderSlot, useOnboarding, render: (step = 'welcome', status = 'ready', account = 'signed-out', visible = false) => {
     useOnboarding.mockImplementation((select: any) => select({ visible, status, progress: { step }, error: null }))
     useAccount.mockImplementation((select: any) => select({ view: { status: account } }))
-    return entry!({ useOnboarding, useAccount, t: () => 'en', renderSlot, openDesktopLogin })
+    return entry!({ useOnboarding, useAccount, useDocumentPortal: () => 'document-portal', useMediaQuery: () => false,
+      useTheme: (select: (snapshot: { active: { colorScheme: string } }) => unknown) => select({ active: { colorScheme: 'dark' } }),
+      t: () => 'en', renderSlot, openDesktopLogin })
   } }
 }
 
@@ -47,9 +49,12 @@ it.each([
   expect(view.useOnboarding).not.toHaveBeenCalled()
   const fallback = result.fallback.type.name === 'DesktopOnboardingContinuationPage'
     ? result.fallback.type(result.fallback.props) : result.fallback
-  expect(fallback.type.name).toBe('OnboardingSurface')
+  expect(fallback.type).toBe('document-portal')
+  expect(fallback.props.children.type.name).toBe('OnboardingSurface')
   const page = result.renderSurface('Existing Desktop wizard')
-  expect(page.type(page.props).type.name).toBe('OnboardingSurface')
+  const mounted = page.type(page.props)
+  expect(mounted.type).toBe('document-portal')
+  expect(mounted.props.children.type.name).toBe('OnboardingSurface')
 })
 
 it.each([
@@ -65,7 +70,10 @@ it.each([
   const official = result.renderNext()
   const page = official.type(official.props)
   expect(view.useOnboarding).toHaveBeenCalledOnce()
-  if (expectedSurface) expect(page.type.name).toBe(status === 'loading' ? 'OnboardingSurface' : 'DesktopOnboarding')
+  if (expectedSurface) {
+    expect(page.type).toBe('document-portal')
+    expect(page.props.children.type.name).toBe(status === 'loading' ? 'OnboardingSurface' : 'DesktopOnboarding')
+  }
   else expect(page).toBeNull()
 })
 
@@ -102,8 +110,9 @@ it('retains the official exit animation after its own completion', () => {
   const view = fixture(true, { visible: true, progress: { step: 'process' } })
   const official = view.render('done', 'ready', 'credential-stored').renderNext()
   const page = official.type(official.props)
-  expect(page.type.name).toBe('DesktopOnboarding')
-  expect(page.props.exiting).toBe(true)
+  expect(page.type).toBe('document-portal')
+  expect(page.props.children.type.name).toBe('DesktopOnboarding')
+  expect(page.props.children.props.exiting).toBe(true)
 })
 
 
@@ -149,13 +158,14 @@ it.each([false, true])('preserves loginVisible unless OmniMux ensureLogin interc
     if (id === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'fragment' }
     if (id === 'react') return {
       useState: (initial: any) => [typeof initial === 'function' ? initial() : initial, vi.fn()],
+      useCallback: (fn: unknown) => fn,
       useEffect: (fn: () => void) => { effects.push(fn) },
       useLayoutEffect() {},
       useRef: (initial: any) => ({ current: initial ?? null }),
     }
     if (id === 'react-dom') return { createPortal: (value: any) => value }
     if (id === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: (value: any) => ({ getSnapshot: () => value }) }
-    if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitives
+    if (id === '@deepseek-ai/dsh-client-ui-primitives/client') return primitives
     throw new Error(`Unexpected dependency ${id}`)
   }
   require.asset = (path: string) => `asset:${path}`

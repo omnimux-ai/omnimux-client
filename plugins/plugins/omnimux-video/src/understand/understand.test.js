@@ -10,7 +10,7 @@ import { executeVideoAnalyze } from './analyze.js'
 import { assertLocalVideo } from './pack-video.js'
 import { executeVideoReversePrompt, resolveIdentityMode } from './reverse.js'
 import { renderAnalyzeMarkdown } from './schemas.js'
-import { isLosslessJson } from '../lossless-json.js'
+import { isLosslessJson } from '../../lib/host-kit.js'
 
 const UNDERSTAND = { ...parseVideoConfig(undefined).understand, defaultModel: 'gemini-3.8-flash' }
 

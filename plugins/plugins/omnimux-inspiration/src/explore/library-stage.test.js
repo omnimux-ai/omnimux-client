@@ -5,7 +5,7 @@ import test from 'node:test'
 const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
 
 test('彻底废除全屏遮罩：DOM 中绝对不存在 .omnimux-library-stage 与 fixed 覆盖层', () => {
-  const styles = read('../../../omnimux/src/client/session-guide/styles.js')
+  const styles = read('../../../../packages/client-shared/src/session-guide/styles.js')
   const guide = read('./SessionGuide.jsx')
 
   // 1. styles.js 绝对不包含 .omnimux-library-stage 的 position:fixed 规则

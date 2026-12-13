@@ -4,6 +4,10 @@
 
 DSH Desktop 是一个薄的 Electron 宿主。它在 Electron main 进程中启动官方 DSH Host，Host 再通过 HTTP/WebSocket Web carrier 提供普通 Web UI；carrier 默认只监听回环地址，也可在用户明确确认风险后向局域网开放。Desktop 没有另造一条 renderer IPC 插件系统，也不把 Electron API 暴露给页面。
 
+普通退出时，桌面在五秒上限内为 Host 留出 4.5 秒。先等待配置重载和插件清理 3.9 秒，必要时依次发送 SIGTERM 和 SIGKILL，各等待 300 毫秒。更新交接保持独立的十秒清理期限，必须收到清理确认且进程成功退出。
+
+项目草稿仍由 DSH 按会话写入 localStorage。产品主页面的 preload 每 1.5 秒最多合并发送一次可信输入通知，空闲时不轮询。主进程核对主窗口、顶层页面和当前文档标识后，请求 Electron 提前写入该会话分区的待存数据。通知不含输入内容。写盘是异步的，刚输入就强制终止进程时，最后一次修改仍可能丢失。
+
 ```mermaid
 flowchart LR
   User[用户] --> Native[Electron main / tray / window]
@@ -65,9 +69,15 @@ Launcher 私有的 `desktopRuntime`、`desktopPnpmBootstrap`、`desktopPermissio
 
 发布包使用 Electron Builder 和 `app.asar`，但需要物理 unpack 的依赖（例如 pnpm、node-pty、Windows ACL/native 文件）会放在 `app.asar.unpacked`。Packaged runtime gate 会检查 ASAR 入口和物理运行时入口，profile fallback 不能把符号链接指向无法被 Node 解析的虚拟 ASAR 路径。
 
-根 workspace 使用 Yarn；固定的 `deepseek-harness/` 子模块保持上游自己的 pnpm workspace。活跃桌面壳 `dsh-desktop-next` 绑定 DSH `0.2.3-alpha.2`（由 `dsh-version.json` 与 `upstream.json` 的 `next` 通道锁定）；原旧壳 `dsh-plugin-desktop`（曾冻结在 DSH `0.2.1-rc.3` 的 `stable` 通道）已正式退役并物理移除。
+Windows 的电脑操作助手使用固定的 DSH 子模块源码，由 .NET 10 SDK 按目标 CPU 编译并锁定 NuGet 依赖。助手的目标运行时为 Windows 的 .NET Framework 4.8。完整发布目录放在 `app.asar.unpacked`，打包校验核对目标 CPU、启动所需程序集和归档内容，并在 Windows 上实际启动助手检查其参数校验。
+
+根 workspace 使用 Yarn；固定的 `deepseek-harness/` 子模块保持上游自己的 pnpm workspace。活跃桌面壳 `dsh-desktop-next` 绑定 DSH `0.3.0-alpha.1`（由 `dsh-version.json` 与 `upstream.json` 的 `next` 通道锁定）；原旧壳 `dsh-plugin-desktop`（曾冻结在 DSH `0.2.1-rc.3` 的 `stable` 通道）已正式退役并物理移除。
 
 物理运行时包含 `lib`、`node_modules`、包元数据和产品 preset；CLI 与 Worker 共用这套路径。Unsigned directory build 禁止签名和发布；最终产物校验检查 Electron Fuse，并执行包内 CLI 和诊断 Worker。
+
+DSH 0.3 上游的远程 Office 预览、朗读、自动恢复会话、连接器设置和执行端界面这五个可选包暂不随桌面端分发。打包时从运行时闭包以及桌面端和内置 CLI 的安装清单中移除这五项，插件设置中不会出现无法启用的条目。[运行时文件策略](../dsh-desktop-next/scripts/runtime-file-policy.ts)
+
+上游推荐卡片仍可安装官方连接器。如果安装失败后卡片提示前往「连接器」标签，可在原卡片重试，或从「插件 → Beta 插件 → 更多」进入对应连接器的安装页。
 
 ### 内置 Office 技能分发边界
 
@@ -75,7 +85,7 @@ Launcher 私有的 `desktopRuntime`、`desktopPnpmBootstrap`、`desktopPermissio
 
 | 桌面壳 | DSH 基线 | 上游 Office 技能（`@deepseek-ai/dsh-skill-office` 7 项：`office`、`office-docx`、`office-pptx`、`office-xlsx`、`office-export-pdf`、`office-render`、`office-recalculate`） | 原因与配置位置 |
 |---|---|---|---|
-| `app/dsh-desktop-next`（唯一活跃发布壳） | `0.2.3-alpha.2` | **不随包分发**（默认禁用） | 出于安装包体积权衡：Office 预览依赖 `@deepseek-ai/libreoffice-kit-*`（双架构原生二进制约 305 MB）。在 [`cordis.patch.yml`](../dsh-desktop-next/cordis.patch.yml) 中显式禁用 `office-kit` 与 `skill-office`，并由 [`runtime-file-policy.ts`](../dsh-desktop-next/scripts/runtime-file-policy.ts) 在打包阶段排除 `@deepseek-ai/dsh-skill-office`、`@deepseek-ai/dsh-office-kit`、`@deepseek-ai/dsh-tool-office` 与 `@deepseek-ai/libreoffice-kit-*`（由 `dsh-desktop-next/tests/payload-exclusions.spec.ts` 锁定配对）。 |
+| `app/dsh-desktop-next`（唯一活跃发布壳） | `0.3.0-alpha.1` | **不随包分发**（默认禁用） | 出于安装包体积权衡：Office 预览依赖 `@deepseek-ai/libreoffice-kit-*`（双架构原生二进制约 305 MB）。在 [`cordis.patch.yml`](../dsh-desktop-next/cordis.patch.yml) 中显式禁用 `office-kit` 与 `skill-office`，并由 [`runtime-file-policy.ts`](../dsh-desktop-next/scripts/runtime-file-policy.ts) 在打包阶段排除 `@deepseek-ai/dsh-skill-office`、`@deepseek-ai/dsh-office-kit`、`@deepseek-ai/dsh-tool-office` 与 `@deepseek-ai/libreoffice-kit-*`（由 `dsh-desktop-next/tests/payload-exclusions.spec.ts` 锁定配对）。 |
 
 所有产品插件严禁自行复制上述 7 个上游 Office 技能 slug（由 `plugins/scripts/verify-skill-hygiene.mjs` 强制拦截）。在 `dsh-desktop-next` 中如需处理 `.docx` / `.xlsx` / `.pptx`，用户可使用内置 Python/Node 依赖或通过 DSH Terminal 按需安装社区/个人技能。
 
@@ -88,6 +98,8 @@ OmniMux 使用 `ai.omnimux.desktop`，通过 `app/dsh-desktop-next/src/omnimux-u
 版本检查根据 `minSupportedVersion`、确定性灰度分桶（按安装 UUID 哈希）和系统版本门槛判定可用更新，直接下载版本固化路径 `releases/v<ver>/...`（支持 Range 分片并发、空闲超时、退避重试与 SHA-256 强制校验），并在安装前检查 macOS App Translocation、安装目录写入权限、磁盘余量与 Host 活跃任务（`host/update-tasks.ts` 锁准入并优雅停止 Host）。打包生产环境中，捆绑的 OmniMux 产品插件不会被同版本或更旧的 Profile 本地副本覆盖；Dev 版、源码运行与显式设置 `OMNIMUX_ALLOW_LOCAL_PLUGIN_OVERRIDE=1` 保留本地开发同步行为。
 
 支持 Range 的包在首段读取出现瞬时传输错误时也按分段策略重试。更新确认检查整个 Host 的已启用定时任务，安装准备后再次核对活跃任务与定时任务。出现此前尚未确认的类型时，继续前需要确认。安装与普通退出分别取得确认。HTTP 准入锁排空已进入的请求，Host 计时器仍可运行，更新确认会说明相应的中断风险。
+
+Host 收到桌面关停请求时，在配置热重载队列里等待已提交的操作，然后在同一事务内执行 DSH 清理。若主进程在排队时断开，立即启动有时限的清理。更新仍要求进程正常退出并明确返回清理完成确认。
 
 普通启动会 seed `omnimux` Profile。Dev 使用 `~/.omnimux-dev` 和端口 `45120`；正式环境使用 `~/.omnimux` 和端口 `44120`。Safe Mode 使用临时 Home 和桌面状态目录，跳过产品 seed。退出后恢复普通 Profile 选择；下一次普通启动清理临时环境。
 

@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const CATALOG_PATH = join(ROOT, 'plugins/omnimux-market/catalog/index.json')
-export const SNAPSHOT_PATH = join(ROOT, 'plugins/omnimux/src/client/session-guide/skills/featured-skills.json')
+export const SNAPSHOT_PATH = join(ROOT, 'packages/client-shared/src/skills/featured-skills.json')
 export const SNAPSHOT_SCHEMA = 'omnimux.session-guide.featured-skills/v1'
 
 /**

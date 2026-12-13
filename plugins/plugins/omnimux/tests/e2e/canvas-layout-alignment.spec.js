@@ -55,7 +55,7 @@ test('e2e: full canvas mode layout alignment and conversation collapse contracts
   // 5. Verify unimplemented placeholder buttons are purged from source
   import('node:fs').then(({ readFileSync }) => {
     import('node:url').then(({ fileURLToPath }) => {
-      const src = readFileSync(fileURLToPath(new URL('../../src/client/media-viewer/MediaViewerTab.jsx', import.meta.url)), 'utf8');
+      const src = readFileSync(fileURLToPath(new URL('../../../omnimux-viewer/src/media-viewer/MediaViewerTab.jsx', import.meta.url)), 'utf8');
       assert.doesNotMatch(src, /移除背景/);
       assert.doesNotMatch(src, /调整大小/);
     });
@@ -64,7 +64,7 @@ test('e2e: full canvas mode layout alignment and conversation collapse contracts
   // 7. Verify preview cards and display images have no border
   import('node:fs').then(({ readFileSync }) => {
     import('node:url').then(({ fileURLToPath }) => {
-      const stylesSrc = readFileSync(fileURLToPath(new URL('../../src/client/media-viewer/styles.js', import.meta.url)), 'utf8');
+      const stylesSrc = `${readFileSync(fileURLToPath(new URL('../../src/client/attachments/chat-media-tail-styles.js', import.meta.url)), 'utf8')}\n${readFileSync(fileURLToPath(new URL('../../../omnimux-viewer/src/media-viewer/styles.js', import.meta.url)), 'utf8')}`;
       assert.match(stylesSrc, /\.omx-chat-media-tail__card\s*\{[^}]*border:\s*none\s*!important/);
       assert.match(stylesSrc, /\.omx-mv-display\s*\{[^}]*border:\s*none\s*!important/);
       // 8. Verify right thumbnails rail for multi-image switching

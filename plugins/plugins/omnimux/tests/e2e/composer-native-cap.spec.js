@@ -4,10 +4,10 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { JSDOM } from 'jsdom'
-import { GUIDE_CSS } from '../../src/client/session-guide/styles.js'
+import { GUIDE_CSS } from '@omnimux/client-shared/session-guide-styles'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const STYLES_SOURCE = readFileSync(join(here, '..', '..', 'src', 'client', 'session-guide', 'styles.js'), 'utf8')
+const STYLES_SOURCE = readFileSync(join(here, '..', '..', '..', '..', 'packages', 'client-shared', 'src', 'session-guide', 'styles.js'), 'utf8')
 
 /** 原生输入框卡片的宽度上限 token。 */
 const NATIVE_CAP_TOKEN = 'var(--dsh-composer-card-max-width'

@@ -579,7 +579,7 @@ export function buildHubGenerationErrorDetail(args) {
  * @param {Record<string, unknown> | undefined} detail
  * @returns {T}
  */
-const PRESERVED_ADMISSION_DETAIL_KEYS = ['guardCode', 'modelId', 'operationId', 'field', 'slot', 'diagnostics', 'reason']
+const PRESERVED_ADMISSION_DETAIL_KEYS = ['guardCode', 'modelId', 'operationId', 'field', 'slot', 'diagnostics', 'reason', 'suggestedAction', 'suggestedModels']
 
 export function attachGenerationErrorDetail(error, detail) {
   if (!detail || !error || typeof error !== 'object') return error

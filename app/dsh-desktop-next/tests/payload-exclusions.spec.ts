@@ -24,9 +24,8 @@ function disabledRowIds(text: string): string[] {
 
 describe('payload exclusions', () => {
   it('excludes the heavy native runtimes this line does not ship', () => {
-    // Each of these is a whole feature, not a size tweak: the matching cordis row
-    // is disabled below, and shipping the package without its row (or vice versa)
-    // is the failure this pair exists to prevent.
+    // Direct composition rows are disabled below. The payload's manifest
+    // pruning and the profile's optional selections cover the other bundles.
     for (const name of [
       '@deepseek-ai/libreoffice-kit',
       '@deepseek-ai/libreoffice-kit-darwin-arm64',
@@ -59,15 +58,15 @@ describe('payload exclusions', () => {
     }
   })
 
-  it('disables a cordis row for every excluded feature that registers one', () => {
+  it('disables excluded base rows and leaves optional bundles to profile selection', () => {
     const disabled = disabledRowIds(cordisPatch)
 
-    // Without these the profile still lists a bundle whose package the payload
-    // dropped, and the Host refuses to start.
     expect(disabled).toContain('office-kit')
     expect(disabled).toContain('skill-office')
-    expect(disabled).toContain('voice-input')
-    expect(disabled).toContain('agents-anywhere-bridge')
+    expect(cordisPatch).not.toMatch(/^- id: (?:voice-input|agents-anywhere-bridge(?:-next)?)$/mu)
+    const { dependencies, dsh: { optionalBundles } } = JSON.parse(readFileSync(join(desktopRoot, 'package.json'), 'utf8'))
+    expect(dependencies).toHaveProperty('@deepseek-ai/dsh-experimental-voice-input-bundle')
+    expect(optionalBundles).toContain('@agents-anywhere/dsh-bridge-next')
   })
 
   it('keeps the exclusions that predate this change', () => {

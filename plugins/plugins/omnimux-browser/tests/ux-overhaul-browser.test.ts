@@ -11,6 +11,17 @@ import { createBridgeStatusRoute, createPairingRoutes } from '../src/pairing-rou
 import { BridgeServer, isLoopbackAddress } from '../src/server.ts'
 import { BRIDGE_CONFIG_PATH, BRIDGE_PAIR_PATH, BRIDGE_STATUS_PATH, type BridgeStatus } from '../src/protocol.ts'
 
+async function commitReact(react: typeof import('react'), action: () => void): Promise<void> {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  const previous = env.IS_REACT_ACT_ENVIRONMENT
+  env.IS_REACT_ACT_ENVIRONMENT = true
+  try {
+    await react.act(async () => { action() })
+  } finally {
+    env.IS_REACT_ACT_ENVIRONMENT = previous
+  }
+}
+
 describe('omnimux-browser UX overhaul regressions', () => {
   const servers: Array<ReturnType<typeof createHttpServer>> = []
 
@@ -373,14 +384,14 @@ describe('omnimux-browser UX overhaul regressions', () => {
       return new Response(JSON.stringify({ wsUrl: 'ws://127.0.0.1:39123/ext/bridge', connected: true }), { status: 200 })
     }) as typeof globalThis.fetch
 
+    let root: ReturnType<typeof createRoot> | undefined
     try {
       new Function('window', 'document', clientSrc)(dom.window, dom.window.document)
       assert.ok(registered.comp)
       const dictZh = registered.dict?.zh ?? {}
       const container = dom.window.document.getElementById('root')!
-      const root = createRoot(container)
-      root.render(React.createElement(registered.comp, { t: (k) => dictZh[k] ?? k }))
-      await new Promise((r) => setTimeout(r, 30))
+      root = createRoot(container)
+      await commitReact(React, () => root!.render(React.createElement(registered.comp!, { t: (k) => dictZh[k] ?? k })))
       assert.equal(pollDelayMs, 5000, 'BridgeAddressRow must register 5000ms periodic status poll')
       assert.ok(pollCallback)
 
@@ -395,27 +406,23 @@ describe('omnimux-browser UX overhaul regressions', () => {
       assert.ok(container.querySelector('.dshBridgeAddressBody'))
       const copyBtnBlocked = container.querySelector('.dshBridgeAddressCopy') as HTMLButtonElement | null
       assert.ok(copyBtnBlocked && copyBtnBlocked.disabled, 'Copy button must be disabled when neither /ext/bridge-status nor /ext/bridge-config provides a verified wsUrl')
-      advToggle?.click()
-      await new Promise((r) => setTimeout(r, 10))
+      await commitReact(React, () => { advToggle?.click() })
       assert.equal(advToggle?.getAttribute('aria-expanded'), 'false')
       assert.equal(container.querySelector('.dshBridgeAddressBody'), null)
-      advToggle?.click()
-      await new Promise((r) => setTimeout(r, 10))
+      await commitReact(React, () => { advToggle?.click() })
       assert.equal(advToggle?.getAttribute('aria-expanded'), 'true')
 
       // Retry button recovers from error state, populates verified wsUrl, and clipboard denial falls back cleanly
       responseMode = 'unknown'
       const retryBtn = container.querySelector('.dshBridgeRetry') as HTMLButtonElement | null
       assert.ok(retryBtn, 'expected Retry button in error state')
-      retryBtn?.click()
-      await new Promise((r) => setTimeout(r, 30))
+      await commitReact(React, () => { retryBtn?.click() })
       const denyClipboard = { writeText: () => Promise.reject(new Error('clipboard denied')) }
       if (globalThis.navigator) (globalThis.navigator as { clipboard?: unknown }).clipboard = denyClipboard
       if (dom.window.navigator) Object.assign(dom.window.navigator, { clipboard: denyClipboard })
       const copyBtn = container.querySelector('.dshBridgeAddressCopy') as HTMLButtonElement | null
       assert.ok(copyBtn && !copyBtn.disabled)
-      copyBtn.click()
-      await new Promise((r) => setTimeout(r, 20))
+      await commitReact(React, () => { copyBtn.click() })
       const fallbackEl = container.querySelector('.dshBridgeCopyFallback')
       assert.equal(fallbackEl?.textContent, dictZh['bridgeAddress.copyFallback'])
       const unknownBadge = container.querySelector('.dshBridgeStatusBadge')
@@ -424,12 +431,10 @@ describe('omnimux-browser UX overhaul regressions', () => {
 
       // Focus and visibilitychange both refresh live status
       responseMode = 'connected'
-      dom.window.dispatchEvent(new dom.window.Event('focus'))
-      await new Promise((r) => setTimeout(r, 30))
+      await commitReact(React, () => { dom.window.dispatchEvent(new dom.window.Event('focus')) })
       const countAfterFocus = fetchCalls
       Object.defineProperty(dom.window.document, 'visibilityState', { configurable: true, get: () => 'visible' })
-      dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange'))
-      await new Promise((r) => setTimeout(r, 30))
+      await commitReact(React, () => { dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange')) })
       assert.ok(fetchCalls > countAfterFocus, 'visibilitychange must refresh bridge status when visible')
       assert.ok(seenUrls.some((u) => u === `http://127.0.0.1:39123${BRIDGE_STATUS_PATH}`))
       assert.ok(seenUrls.every((u) => (
@@ -444,8 +449,7 @@ describe('omnimux-browser UX overhaul regressions', () => {
       // Periodic visibility-gated poll detects extension disconnect even while Settings stays visible and focused
       responseMode = 'disconnected'
       const callsBeforePoll = fetchCalls
-      pollCallback!()
-      await new Promise((r) => setTimeout(r, 30))
+      await commitReact(React, () => { pollCallback!() })
       assert.equal(fetchCalls, callsBeforePoll + 1, 'visible poll tick must refresh /ext/bridge-status')
       const disconnectedBadge = container.querySelector('.dshBridgeStatusBadge')
       assert.ok(disconnectedBadge?.classList.contains('is-disconnected'))
@@ -453,19 +457,21 @@ describe('omnimux-browser UX overhaul regressions', () => {
 
       // Hidden document skips polling tick
       Object.defineProperty(dom.window.document, 'visibilityState', { configurable: true, get: () => 'hidden' })
-      pollCallback!()
-      await new Promise((r) => setTimeout(r, 20))
+      await commitReact(React, () => { pollCallback!() })
       assert.equal(fetchCalls, callsBeforePoll + 1, 'hidden document must skip periodic poll tick')
 
-      root.unmount()
+      await commitReact(React, () => root?.unmount())
+      root = undefined
       assert.equal(clearedIntervalIds.length, 1, 'unmount must clearInterval periodic poll timer')
     } finally {
+      await commitReact(React, () => root?.unmount())
       globalThis.window = prevWindow
       globalThis.document = prevDocument
       globalThis.HTMLElement = prevHTMLElement
       globalThis.fetch = prevFetch
       if (globalThis.navigator) (globalThis.navigator as { clipboard?: unknown }).clipboard = prevClipboard
       if (dom.window.navigator) Object.assign(dom.window.navigator, { clipboard: prevDomClipboard })
+      dom.window.close()
     }
   })
 
@@ -526,20 +532,20 @@ describe('omnimux-browser UX overhaul regressions', () => {
     }) as typeof globalThis.fetch
     globalThis.fetch = dom.window.fetch
 
+    let root: ReturnType<typeof createRoot> | undefined
+    let root2: ReturnType<typeof createRoot> | undefined
     try {
       new Function('window', 'document', clientSrc)(dom.window, dom.window.document)
       assert.ok(registered.comp)
       const dictZh = registered.dict?.zh ?? {}
       const container = dom.window.document.getElementById('root')!
-      const root = createRoot(container)
-      root.render(React.createElement(registered.comp, { t: (k) => dictZh[k] ?? k }))
-      await new Promise((r) => setTimeout(r, 35))
+      root = createRoot(container)
+      await commitReact(React, () => root!.render(React.createElement(registered.comp!, { t: (k) => dictZh[k] ?? k })))
 
       // Open Advanced panel while /ext/bridge-status omitted wsUrl and /ext/bridge-config failed -> empty address & disabled Copy.
       const advToggle = container.querySelector('.dshBridgeAdvToggle') as HTMLButtonElement | null
       assert.ok(advToggle)
-      advToggle.click()
-      await new Promise((r) => setTimeout(r, 20))
+      await commitReact(React, () => { advToggle.click() })
       const copyBtnDisabled = container.querySelector('.dshBridgeAddressCopy') as HTMLButtonElement | null
       assert.ok(copyBtnDisabled)
       assert.equal(copyBtnDisabled.disabled, true, 'Copy button must remain disabled when wsUrl is unverified and config fails')
@@ -549,36 +555,35 @@ describe('omnimux-browser UX overhaul regressions', () => {
       configMode = 'ok'
       const root2Container = dom.window.document.createElement('div')
       dom.window.document.body.appendChild(root2Container)
-      const root2 = createRoot(root2Container)
-      root2.render(React.createElement(registered.comp, { t: (k) => dictZh[k] ?? k }))
-      await new Promise((r) => setTimeout(r, 35))
+      root2 = createRoot(root2Container)
+      await commitReact(React, () => root2!.render(React.createElement(registered.comp!, { t: (k) => dictZh[k] ?? k })))
       const adv2 = root2Container.querySelector('.dshBridgeAdvToggle') as HTMLButtonElement | null
-      adv2?.click()
-      await new Promise((r) => setTimeout(r, 20))
+      await commitReact(React, () => { adv2?.click() })
       const addr2 = (root2Container.querySelector('.dshBridgeAddressValue')?.textContent ?? '').trim()
       assert.equal(addr2, 'ws://127.0.0.1:39123/ext/bridge')
       const copyBtn2 = root2Container.querySelector('.dshBridgeAddressCopy') as HTMLButtonElement | null
       assert.ok(copyBtn2 && !copyBtn2.disabled)
 
       // Click Copy, collapse and immediately re-expand Advanced before clipboard rejection settles -> stale rejection must stay cancelled.
-      copyBtn2.click()
+      await commitReact(React, () => copyBtn2.click())
       assert.equal(typeof rejectClipboard, 'function')
-      adv2!.click()
-      adv2!.click()
-      await new Promise((r) => setTimeout(r, 15))
-      rejectClipboard(new Error('clipboard blocked'))
-      await new Promise((r) => setTimeout(r, 25))
+      await commitReact(React, () => adv2!.click())
+      await commitReact(React, () => adv2!.click())
+      await commitReact(React, () => rejectClipboard(new Error('clipboard blocked')))
       assert.equal(root2Container.querySelector('.dshBridgeCopyFallback'), null, 'collapse+re-expand must cancel in-flight clipboard copyFallback')
 
-      root.unmount()
-      root2.unmount()
     } finally {
+      await commitReact(React, () => {
+        root?.unmount()
+        root2?.unmount()
+      })
       globalThis.window = prevWindow
       globalThis.document = prevDocument
       globalThis.HTMLElement = prevHTMLElement
       globalThis.fetch = prevFetch
       if (globalThis.navigator) (globalThis.navigator as { clipboard?: unknown }).clipboard = prevClipboard
       if (dom.window.navigator) Object.assign(dom.window.navigator, { clipboard: prevDomClipboard })
+      dom.window.close()
     }
   })
 
@@ -700,14 +705,7 @@ describe('omnimux-browser UX overhaul regressions', () => {
     const { JSDOM } = await import('jsdom')
     const React = await import('react')
     const { createRoot } = await import('react-dom/client')
-    const reactEnv = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
-    const commit = async (action: () => void) => {
-      const previous = reactEnv.IS_REACT_ACT_ENVIRONMENT
-      reactEnv.IS_REACT_ACT_ENVIRONMENT = true
-      try { await React.act(async () => { action() }) }
-      finally { reactEnv.IS_REACT_ACT_ENVIRONMENT = previous }
-    }
-
+    const commit = (action: () => void) => commitReact(React, action)
     for (const badBody of [
       [],
       {},
@@ -770,7 +768,7 @@ describe('omnimux-browser UX overhaul regressions', () => {
         assert.equal((container.querySelector('.dshBridgeAddressCopy') as HTMLButtonElement | null)?.disabled, true)
         assert.ok(container.querySelector('.dshBridgeRetry'))
       } finally {
-        root?.unmount()
+        await commitReact(React, () => root?.unmount())
         dom.window.close()
         globalThis.window = prevWindow
         globalThis.document = prevDocument
@@ -1030,7 +1028,7 @@ describe('omnimux-browser UX overhaul regressions', () => {
         holdStatus = false
         releaseDelayedStatus?.(new Response(JSON.stringify(statusPayload), { status: 200 }))
       }
-      refreshRoot?.unmount()
+      await commit(() => refreshRoot?.unmount())
       refreshDom.window.close()
       globalThis.window = prevWin2
       globalThis.document = prevDoc2

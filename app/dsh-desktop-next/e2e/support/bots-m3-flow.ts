@@ -221,25 +221,42 @@ async function assertIconSpriteHealthy(page: Page, scopeSelector: string): Promi
     const sprite = document.querySelector('svg[data-dsh-icon-sprite]')
     if (!sprite) return { ok: false, reason: 'missing svg[data-dsh-icon-sprite]', checked: 0 }
     const symbolIds = new Set(Array.from(sprite.querySelectorAll('symbol[id]')).map(el => el.id))
-    const containers = Array.from(document.querySelectorAll(selector))
+    const icons = document.querySelectorAll(`:is(${selector}) svg`)
     const broken: string[] = []
     let checked = 0
-    for (const root of containers) {
-      const svgs = Array.from(root.querySelectorAll('svg'))
-      for (const svg of svgs) {
-        const useEl = svg.querySelector('use')
-        if (!useEl) continue
-        checked += 1
-        const href = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || ''
-        const id = href.startsWith('#') ? href.slice(1) : href
-        if (!id || !symbolIds.has(id)) {
-          broken.push(`missing-symbol:${href}`)
-          continue
+    for (const svg of icons) {
+      const useEl = svg.querySelector('use')
+      if (!useEl) continue
+      const href = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || ''
+      const id = href.startsWith('#') ? href.slice(1) : href
+      if (!id || !symbolIds.has(id)) {
+        broken.push(`missing-symbol:${href}`)
+        continue
+      }
+      // A collapsed control can retain its SVG. When the control still has a
+      // layout, the compact composer's intentionally hidden model chevron is
+      // the only glyph allowed to disappear on its own.
+      if (!svg.checkVisibility({ visibilityProperty: true })) {
+        let hiddenByContainer = false
+        for (let ancestor = svg.parentElement; ancestor; ancestor = ancestor.parentElement) {
+          const style = getComputedStyle(ancestor)
+          if (style.display === 'none' || style.visibility === 'hidden' || style.contentVisibility === 'hidden') {
+            hiddenByContainer = true
+            break
+          }
         }
-        const rect = svg.getBoundingClientRect()
-        if (rect.width <= 0 || rect.height <= 0) {
-          broken.push(`zero-box:${href}:${String(rect.width)}x${String(rect.height)}`)
-        }
+        const compactModelChevron = id === 'dsw-icon-chevron-down-outline-regular'
+          && svg.matches('[data-composer-card] [class*="trailing"] button[aria-haspopup="menu"]:has([class*="triggerLabel"]) svg[class*="chevron"]')
+          && getComputedStyle(svg).display === 'none'
+        if (hiddenByContainer || compactModelChevron) continue
+        broken.push(`hidden-icon:${href}`)
+        continue
+      }
+      checked += 1
+      const rect = svg.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) {
+        const control = svg.closest('button')?.getAttribute('aria-label') ?? svg.getAttribute('class') ?? ''
+        broken.push(`zero-box:${href}:${String(rect.width)}x${String(rect.height)}:${control}`)
       }
     }
     return { ok: broken.length === 0 && checked > 0, broken, checked }
@@ -281,6 +298,9 @@ export async function runBotsM3ParityFlow(
   const outsideRoomAllowFile = join(outsideDir, 'room-allow.md')
   const groupName = '内容制作群'
   const tempGroupName = '临时测试群'
+  const interruptedPost = 'M3_SIGKILL_ACTIVE_HOLD'
+  const isInterruptedPostRequest = (req: RecordedChatRequest) =>
+    isGroupMemberReq(req) && groupTriggerText(req).includes(interruptedPost)
 
   // Register deterministic ScriptedGateway rules upfront.
   // Specific rules first; group [PASS] fallback LAST.
@@ -614,9 +634,25 @@ export async function runBotsM3ParityFlow(
   })
   gateway.addChatRule({
     id: 'm3-sigkill-active-hold',
-    match: req => isGroupMemberReq(req, '策划编辑') && groupTriggerText(req).includes('M3_SIGKILL_ACTIVE_HOLD'),
+    match: req => isGroupMemberReq(req, '策划编辑') && groupTriggerText(req).includes(interruptedPost),
     chunks: ['M3_SIGKILL_PART1 ', 'M3_SIGKILL_UNREACHED'],
     holdKey: 'm3SigkillHold',
+    finishReason: 'stop',
+  })
+
+  gateway.addChatRule({
+    id: 'm3-stop-after-restart',
+    match: req => isGroupMemberReq(req, '视觉导演') && groupTriggerText(req).includes('M3_COLD_STOP_HOLD'),
+    chunks: ['M3_COLD_STOP_PENDING ', 'M3_COLD_STOP_UNREACHED'],
+    holdKey: 'm3ColdStopHold',
+    finishReason: 'stop',
+  })
+  const isFreshPost = (req: RecordedChatRequest) =>
+    isGroupMemberReq(req, '策划编辑') && groupTriggerText(req).includes('M3_FRESH_AFTER_STOP')
+  gateway.addChatRule({
+    id: 'm3-fresh-after-stop',
+    match: isFreshPost,
+    chunks: ['M3_FRESH_REPLY_OK'],
     finishReason: 'stop',
   })
 
@@ -909,9 +945,12 @@ export async function runBotsM3ParityFlow(
   await clickGroupRow(session.page, new RegExp(groupName, 'u'))
   await gateway.waitForChatHold('m3DelegateHold', 25_000)
 
-  // Verify working chip & Stop all button while 视觉导演 is held
+  // Verify working chip & the native composer Stop all button while 视觉导演 is held.
   await session.page.locator('.omx-room-strip .omx-room-member-chip[data-busy="true"]', { hasText: '视觉导演' }).waitFor({ state: 'visible', timeout: 10_000 })
-  await session.page.locator('.omx-room-stage button', { hasText: /^(?:全部停止|Stop all)$/u }).waitFor({ state: 'visible', timeout: 10_000 })
+  const composerStopAll = session.page.locator('[data-omx-room-stop="true"]').and(
+    session.page.getByRole('button', { name: /^(?:全部停止|Stop all)$/u }),
+  )
+  await composerStopAll.waitFor({ state: 'visible', timeout: 10_000 })
 
   // Wait past ROOM_WORK_GRACE_MS (15,000 ms) so callInGroup yields { status: 'working', yielded: true }
   await session.page.waitForTimeout(15_800)
@@ -1072,9 +1111,8 @@ export async function runBotsM3ParityFlow(
   await sendGroupMessage(session.page, '@策划编辑 M3_STOP_ALL_HOLD')
   await gateway.waitForChatHold('m3StopAllHold', 25_000)
 
-  const stopAllBtn = session.page.locator('.omx-room-stage button', { hasText: /^(?:全部停止|Stop all)$/u }).first()
-  await stopAllBtn.waitFor({ state: 'visible', timeout: 10_000 })
-  await stopAllBtn.click()
+  await composerStopAll.waitFor({ state: 'visible', timeout: 10_000 })
+  await composerStopAll.click()
   await waitForRoomMessageText(session.page, 'Group work stopped', 20_000)
   await waitForM3Snapshot(
     session.page,
@@ -1092,12 +1130,10 @@ export async function runBotsM3ParityFlow(
     assert.equal(snapForIsolation.ownedSessionIds.includes(sid), true, `Group member session ${sid} missing from ownedSessionIds`)
   }
 
-  const leakedInProjects = await session.page.evaluate(
-    ({ forbiddenNames, ownedIds }) => {
-      const sidebar =
-        document.querySelector('[data-slot="sidebar.workspaces"]')
-        ?? document.querySelector('[data-pane="sidebar"]')
-        ?? document.body
+  const projectsSidebar = session.page.locator('[data-slot="sidebar.workspaces"]')
+  await projectsSidebar.locator('[data-row-key^="workspace:"]').first().waitFor({ state: 'visible', timeout: 10_000 })
+  const leakedInProjects = await projectsSidebar.evaluate(
+    (sidebar, { forbiddenNames, ownedIds }) => {
       const nonBotRows = Array.from(sidebar.querySelectorAll('[data-row-key], [role="treeitem"]')).filter(
         el => !el.closest('.omx-bots-tree'),
       )
@@ -1124,8 +1160,9 @@ export async function runBotsM3ParityFlow(
   assert.deepEqual(groupFtsLeak.items, [], 'searchProjects must exclude group member sessions')
 
   // AC-3 SIGKILL recovery of torn group ledger JSONL + active room_work
-  await sendGroupMessage(session.page, '@策划编辑 M3_SIGKILL_ACTIVE_HOLD')
+  await sendGroupMessage(session.page, `@策划编辑 ${interruptedPost}`)
   await gateway.waitForChatHold('m3SigkillHold', 25_000)
+  assert.equal(gateway.getChatRequests().filter(isInterruptedPostRequest).length, 1)
 
   const ledgerCandidates = [
     join(session.sandbox.desktopNextHome, 'omnimux', 'bots', 'ledger', `group-${roomId}.jsonl`),
@@ -1147,14 +1184,25 @@ export async function runBotsM3ParityFlow(
   await clickGroupRow(session.page, new RegExp(groupName, 'u'))
   await waitForRoomMessageText(session.page, 'M3_ZERO_ECHO_BODY', 25_000)
   await waitForRoomMessageText(session.page, 'M3_ROOM_SYNTHESIS_COMPLETE', 25_000)
+  await waitForRoomMessageText(session.page, interruptedPost, 25_000)
 
   const healedLedgerText = readFileSync(ledgerFile, 'utf8')
   assert.equal(healedLedgerText.includes('"seq":9999'), false, 'Torn trailing ledger bytes must be truncated on recovery')
-  for (const line of healedLedgerText.split('\n').filter(Boolean)) {
-    JSON.parse(line)
-  }
+  const healedRows = healedLedgerText.split('\n').filter(Boolean).map(line => JSON.parse(line))
+  assert.equal(
+    healedRows.filter(row => row.from === 'user' && typeof row.text === 'string' && row.text.includes(interruptedPost)).length,
+    1,
+    'The interrupted group post must still appear exactly once in the ledger after restart',
+  )
   const snapPostSigkill = await fetchBotsM3Snapshot(session.page)
   assert.equal(snapPostSigkill.roomSpeakers?.[roomId]?.length ?? 0, 0, 'Interrupted room_work must be reconciled on startup')
+  assert.ok(snapPostSigkill.pausedWorks?.some(work =>
+    work.reason === 'room_delivery_unknown' && work.to === planner.id && 'roomId' in work && work.roomId === roomId
+  ), 'The interrupted delivery must remain available for verification in the originating group')
+  await session.page.locator('.omx-room-stage .omx-pause-card')
+    .getByRole('button', { name: /^(?:核对投递|Check delivery)$/u })
+    .waitFor({ state: 'visible', timeout: 10_000 })
+  assert.equal(gateway.getChatRequests().filter(isInterruptedPostRequest).length, 0, 'Startup must not replay a partially executed group post')
 
   // ── Clause 7: Dual themes (light/dark), open overlays, 390px narrow drawer & mention popover, ICON_SYMBOLS sprite ──
   const iconScope = '.omx-bots-tree, .omx-room-stage, .omx-room-drawer, .omx-room-drawer-sheet, [data-trigger-menu]'
@@ -1321,6 +1369,48 @@ export async function runBotsM3ParityFlow(
   // Restore 1440x900 light mode cleanly
   await inspectOverlayAndLayout(session.page, false, { width: 1440, height: 900 })
   await session.page.emulateMedia({ colorScheme: 'light' })
+
+  // Gateway logs were cleared at SIGKILL. Include all requests made while reopening
+  // the room, recovering state and exercising its controls.
+  const replayedRequests = gateway.getChatRequests().filter(isInterruptedPostRequest)
+  assert.equal(replayedRequests.length, 0, 'Restart must not replay a partially executed group post')
+  await recordStep(
+    'AC-3',
+    'room-crash-does-not-repeat-post',
+    'Kill Electron during a room response, append a torn ledger line and reopen the room',
+    'The ledger retained one copy of the user post. Its delivery verification card appeared and no member received another model request.',
+  )
+
+  // Stop a live speaker while another member still has an interrupted cold delivery.
+  await sendGroupMessage(session.page, '@视觉导演 M3_COLD_STOP_HOLD')
+  await gateway.waitForChatHold('m3ColdStopHold', 25_000)
+  const hasInterruptedWork = (snap: BotsM3Snapshot) => snap.pausedWorks?.some(work =>
+    work.reason === 'room_delivery_unknown' && work.to === planner.id && 'roomId' in work && work.roomId === roomId
+  )
+  assert.ok(hasInterruptedWork(await fetchBotsM3Snapshot(session.page)))
+  const [stopResponse] = await Promise.all([
+    session.page.waitForResponse(response =>
+      response.request().method() === 'POST' && response.url().endsWith('/groups/' + roomId + '/stop'),
+    ),
+    session.page.locator('[data-omx-room-stop="true"]').click(),
+  ])
+  assert.equal(stopResponse.ok(), true, 'Stop All must succeed for a mix of live and cold members')
+  assert.equal((await stopResponse.json()).result?.stopped, true)
+  await waitForM3Snapshot(
+    session.page,
+    snap => !hasInterruptedWork(snap) && (snap.roomSpeakers?.[roomId]?.length ?? 0) === 0,
+    'Stop All settled the cold work and the live speaker',
+  )
+  await sendGroupMessage(session.page, '@策划编辑 M3_FRESH_AFTER_STOP')
+  await waitForRoomMessageText(session.page, 'M3_FRESH_REPLY_OK', 25_000)
+  assert.equal(gateway.getChatRequests().filter(isFreshPost).length, 1)
+  assert.equal(gateway.getChatRequests().filter(isInterruptedPostRequest).length, 0)
+  await recordStep(
+    'AC-3',
+    'room-stop-after-restart',
+    'Stop a live speaker and a cold pending delivery, then address the previously interrupted member',
+    'The pending work cleared and only the fresh post ran once.',
+  )
 
   return {
     finalSession: session,

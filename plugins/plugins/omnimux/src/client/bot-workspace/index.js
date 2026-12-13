@@ -5,9 +5,9 @@ import { SidebarBotsProjectsSplit } from './sidebar-split.js'
 const WORKSPACE_SLOT = 'sidebar.workspaces'
 const NATIVE_MODULE = '@deepseek-ai/dsh-client-ui-workspace'
 const MANAGED_PRIORITY = -10
-const DSH_VERSION = '0.2.3-alpha.2'
+const DSH_VERSION = '0.3.0-alpha.1'
 // The packaged Client publishes the seven-character form in its boot manifest.
-const DSH_COMMIT = '4b399c39a6d1479cd84ca591b4d7c88e24d38a96'
+const DSH_COMMIT = '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90'
 
 export const BOT_TREE_SLOT = 'omnimux.bots.tree'
 

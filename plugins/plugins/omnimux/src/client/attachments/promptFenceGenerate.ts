@@ -7,8 +7,8 @@
  * It does not submit a generation.
  */
 
-import { queueComposerPrefill } from '../media-viewer/composer-prefill.js'
-import { MEDIA_VIEWER_TAB_ID } from '../media-viewer/media-viewer-store.js'
+import { queueComposerPrefill } from '@omnimux/client-shared/composer-prefill'
+import { MEDIA_VIEWER_TAB_ID } from '@omnimux/client-shared/media-viewer-store'
 
 export const PROMPT_FENCE_ATTR = 'data-omx-prompt-fence'
 export const PROMPT_FENCE_STYLE_ID = 'omx-prompt-fence-styles'

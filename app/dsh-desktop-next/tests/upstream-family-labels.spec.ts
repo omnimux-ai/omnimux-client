@@ -46,7 +46,9 @@ it.runIf(OFFICIAL_CONNECTORS !== undefined)('offers the official connectors on d
   // The connectors follow the official entries, and an update removes them from a Profile as it removes those.
   expect(official.ON_DEMAND_BUNDLES.slice(-connectors.length)).toEqual(connectors)
   expect(catalog.map(entry => entry.packageName)).toEqual(official.ON_DEMAND_BUNDLES)
+  expect(new Set(official.ON_DEMAND_BUNDLES).size).toBe(official.ON_DEMAND_BUNDLES.length)
   for (const entry of catalog.slice(-connectors.length)) {
+    expect(official.OFFICIAL_CONNECTOR_CATALOG.find(candidate => candidate.packageName === entry.packageName)).toBe(entry)
     // The manager installs each one at the running DSH version on any platform; Desktop ships none of them.
     expect(entry.platforms, entry.packageName).toBeUndefined()
     for (const text of [entry.meta.title, entry.meta.description]) {

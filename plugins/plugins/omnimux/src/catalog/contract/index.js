@@ -122,7 +122,8 @@ export {
   assignAndValidateSlots,
 } from './submit-guard/index.js';
 
-import { loadAll, DEFAULT_SPECS_DIR, resetContractCache } from './load.js';
+import { loadAll, getContractIndex, DEFAULT_SPECS_DIR, resetContractCache } from './load.js';
+export { getContractIndex } from './load.js';
 import {
   loadOperationRegistry,
   loadAdapterProfiles,
@@ -144,15 +145,6 @@ import {
   verifiedEvidenceIssues,
   forbiddenListedIds,
 } from './dispositions.js';
-
-/**
- * @param {string} [specsDir]
- * @param {object} [opts]
- * @returns {ContractIndex}
- */
-export function getContractIndex(specsDir = DEFAULT_SPECS_DIR, opts = {}) {
-  return loadAll(specsDir, opts);
-}
 
 /**
  * @param {string} id

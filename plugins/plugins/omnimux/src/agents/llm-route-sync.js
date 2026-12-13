@@ -69,19 +69,27 @@ function profileFromDescriptor(descriptor, routeId) {
 }
 
 /**
- * Read the effective `llm-pi-ai` provider profile for one route id without
- * throwing when the settings service is unavailable.
+ * Read the effective or un-materialized stored `llm-pi-ai` provider profile
+ * for one route id without throwing when the settings service is unavailable.
  * @param {any} settings
  * @param {any} configEditor
  * @param {string} routeId
+ * @param {{ layer?: 'effective' | 'stored' }} [options]
  * @returns {Record<string, unknown> | null}
  */
-export function readPiAiProviderProfile(settings, configEditor, routeId) {
+export function readPiAiProviderProfile(settings, configEditor, routeId, { layer = 'effective' } = {}) {
   if (!routeId) return null
   if (settings && typeof settings.describe === 'function') {
     try {
       const descriptor = findDescriptor(settings.describe(), PI_AI_NAMESPACE)
-      if (descriptor) return profileFromDescriptor(descriptor, routeId)
+      if (descriptor) {
+        if (layer === 'stored') {
+          if (isPlainObject(descriptor.user?.providers?.[routeId])) return descriptor.user.providers[routeId]
+          if (isPlainObject(descriptor.base?.providers?.[routeId])) return descriptor.base.providers[routeId]
+          return null
+        }
+        return profileFromDescriptor(descriptor, routeId)
+      }
     } catch (error) {
       if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] llm-route-sync describe failed:', error?.message || 'error')
     }

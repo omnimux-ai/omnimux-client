@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { MEDIA_VIEWER_CSS } from '../../../omnimux/src/client/media-viewer/styles.js';
+import { MEDIA_VIEWER_CSS } from './styles.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -51,7 +51,7 @@ describe('MediaViewer UI Polish & Spec Compliance', () => {
     assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill\s*\{[^}]*padding:\s*0 10px;/);
     assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill\s*\{[^}]*border-radius:\s*999px;/);
     assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill\s*\{[^}]*font-size:\s*12px;/);
-    assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill\.is-active\s*\{[^}]*background:\s*var\(--dsw-alias-bg-elevated,\s*#1c1c1f\);/);
+    assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill\.is-active\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,\s*#1c1c1f\);/);
     assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill\.is-active\s*\{[^}]*color:\s*var\(--dsw-alias-label-primary\);/);
   });
 

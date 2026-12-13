@@ -16,8 +16,11 @@ import {
   formatEngagementPercent,
   selectTrendingVideos,
   sortTrendingVideos,
-} from '../../../../omnimux/src/client/session-guide/trending/trending-data.js'
-import { guideEn, guideZh } from '../../../../omnimux/src/client/session-guide/catalog.js'
+} from './trending-data.js'
+import { guideEn, guideZh } from '../catalog.js'
+
+const guideZhMap = new Map(Object.entries(guideZh))
+const guideEnMap = new Map(Object.entries(guideEn))
 
 /** 纯函数测试用的卡片行（形态与 trending-source 的映射结果一致）。 */
 const ITEMS = [
@@ -179,14 +182,15 @@ function read(rel) {
 }
 
 test('trending: 数据只来自真源，代码里不得再有编造样本', () => {
-  const data = read('../../../../omnimux/src/client/session-guide/trending/trending-data.js')
+  const data = read('./trending-data.js')
+  const format = read('../../../../../packages/client-shared/src/trending/trending-format.js')
   const section = read('./TrendingReplicateSection.jsx')
-  const source = read('../../../../omnimux/src/client/session-guide/trending/trending-source.js')
+  const source = read('../../../../../packages/client-shared/src/trending/trending-source.js')
 
   assert.equal(TRENDING_DATA_VERSION, 3, '样本库下线属于破坏性契约变更，必须升版本')
   // 手写样本库必须彻底消失，而不是「留在代码里当兜底」
-  assert.ok(!data.includes('TRENDING_VIDEOS'), '样本库不得复活')
-  assert.ok(!data.includes('tr-us-'), '样本数据不得残留')
+  assert.ok(!data.includes('TRENDING_VIDEOS') && !format.includes('TRENDING_VIDEOS'), '样本库不得复活')
+  assert.ok(!data.includes('tr-us-') && !format.includes('tr-us-'), '样本数据不得残留')
   assert.ok(!section.includes('TRENDING_VIDEOS'), '板块不得引用任何样本库')
   // 板块不再直接调真源，而是经 use-trending-feed 单页取数（无限滚动要按页累积）
   const feed = read('./use-trending-feed.js')
@@ -201,7 +205,7 @@ test('trending: 数据只来自真源，代码里不得再有编造样本', () =
 test('trending: 工具栏只渲染数据支持的维度（假控件护栏）', () => {
   const bar = read('./TrendingFilterBar.jsx')
   const section = read('./TrendingReplicateSection.jsx')
-  const source = read('../../../../omnimux/src/client/session-guide/trending/trending-source.js')
+  const source = read('../../../../../packages/client-shared/src/trending/trending-source.js')
 
   // 地区与类目不再是硬编码枚举，而是从真源数据推导
   assert.ok(!bar.includes('TRENDING_REGIONS'), '地区档位不得再用硬编码枚举')
@@ -228,11 +232,12 @@ test('trending: 工具栏只渲染数据支持的维度（假控件护栏）', (
 })
 
 test('trending: 无数据源维度不得回到 UI（营收 / ROAS 下线护栏）', () => {
-  const catalog = read('../../../../omnimux/src/client/session-guide/catalog.js')
+  const catalog = read('../catalog.js')
   const bar = read('./TrendingFilterBar.jsx')
-  const card = read('../../../../omnimux/src/client/session-guide/trending/TrendingVideoCard.jsx')
-  const data = read('../../../../omnimux/src/client/session-guide/trending/trending-data.js')
-  const source = read('../../../../omnimux/src/client/session-guide/trending/trending-source.js')
+  const card = read('../../../../../packages/client-shared/src/trending/TrendingVideoCard.jsx')
+  const data = read('./trending-data.js')
+  const format = read('../../../../../packages/client-shared/src/trending/trending-format.js')
+  const source = read('../../../../../packages/client-shared/src/trending/trending-source.js')
 
   for (const key of [
     'trending.revenue.',
@@ -257,14 +262,14 @@ test('trending: 无数据源维度不得回到 UI（营收 / ROAS 下线护栏�
   )
   // 只拦「真的读写了这两个字段」，放过版本说明里的历史注解
   const fabricatedField = (text) => /(^|[^A-Za-z_$])revenue\s*[:=]/.test(text) || /(^|[^A-Za-z_$])roas\s*[:=]/.test(text)
-  assert.ok(!fabricatedField(data), '派生层不得读写营收 / ROAS 字段')
+  assert.ok(!fabricatedField(data) && !fabricatedField(format), '派生层不得读写营收 / ROAS 字段')
   assert.ok(!fabricatedField(source), '真源层不得读写营收 / ROAS 字段')
 })
 
 test('trending: 工具栏不得显示命中计数，档位文案不得带「不限」', () => {
-  const catalog = read('../../../../omnimux/src/client/session-guide/catalog.js')
+  const catalog = read('../catalog.js')
   const bar = read('./TrendingFilterBar.jsx')
-  const styles = read('../../../../omnimux/src/client/session-guide/styles.js')
+  const styles = read('../../../../../packages/client-shared/src/session-guide/styles.js')
 
   for (const key of ['trending.views.all', 'trending.engagement.all', 'trending.region.all', 'trending.industry.all']) {
     const line = catalog.split('\n').find((entry) => entry.includes(`"${key}":`))
@@ -281,7 +286,7 @@ test('trending: 工具栏不得显示命中计数，档位文案不得带「不�
 test('trending: 复刻接管契约（搬迁原生输入框 / 只预填不代发）', () => {
   const section = read('./TrendingReplicateSection.jsx')
   const sessionGuide = read('../SessionGuide.jsx')
-  const styles = read('../../../../omnimux/src/client/session-guide/styles.js')
+  const styles = read('../../../../../packages/client-shared/src/session-guide/styles.js')
 
   // 1. 板块必须落在 Hero 会话宿主内并标记接管态
   assert.ok(section.includes("closest?.('[data-phase]')"), '板块必须探测 Hero 宿主根节点')
@@ -328,26 +333,22 @@ test('trending: 复刻接管契约（搬迁原生输入框 / 只预填不代发�
 })
 
 test('trending: 下拉浮层底色不得依赖未定义 Token（透明菜单回归护栏）', () => {
-  const styles = read('../../../../omnimux/src/client/session-guide/styles.js')
+  const styles = read('../../../../../packages/client-shared/src/session-guide/styles.js')
   const menu = styles.match(/\.omnimux-trending-select-menu \{[\s\S]*?\n\}/)
   assert.ok(menu, '必须存在下拉菜单样式块')
 
   assert.ok(
-    !/background:var\(--dsw-alias-bg-elevated\);/.test(menu[0]),
-    '浮层底色不得裸用 var(--dsw-alias-bg-elevated)：该 Token 在本 Host 主题未定义，会退化成全透明',
+    !/var\(--dsw-alias-bg-elevated\b/.test(styles),
+    'session-guide 内不得引用宿主未定义的 --dsw-alias-bg-elevated',
   )
   assert.ok(menu[0].includes('--omnimux-trending-menu-bg'), '浮层底色必须走带兜底的 Token 链')
   assert.ok(
-    styles.includes('--omnimux-trending-menu-bg:var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-3'),
-    '浮层底色必须有不透明兜底 Token',
+    styles.includes('--omnimux-trending-menu-bg:var(--dsw-alias-bg-layer-3'),
+    '浮层底色必须使用上游已定义的实体层 Token 兜底',
   )
   assert.ok(
-    !/background:\s*var\(--dsw-alias-bg-elevated\)/.test(styles),
-    'session-guide 内任何 background 都不得裸用 --dsw-alias-bg-elevated（计算值会退化成 transparent）',
-  )
-  assert.ok(
-    styles.includes('--omnimux-surface-dialog:var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2'),
-    '弹窗/浮层底色必须有不透明兜底 Token',
+    styles.includes('--omnimux-surface-dialog:var(--dsw-alias-bg-layer-2'),
+    '弹窗/浮层底色必须使用上游已定义的实体层 Token 兜底',
   )
 })
 
@@ -372,9 +373,9 @@ test('trending: i18n 双语键位齐全', () => {
     'trending.filter.reset',
   ]
   for (const key of keys) {
-    assert.equal(typeof guideZh[key], 'string', `中文缺少键位 ${key}`)
-    assert.equal(typeof guideEn[key], 'string', `英文缺少键位 ${key}`)
-    assert.ok(String(guideZh[key]).trim() && String(guideEn[key]).trim(), `键位 ${key} 不得为空`)
+    assert.equal(typeof guideZhMap.get(key), 'string', `中文缺少键位 ${key}`)
+    assert.equal(typeof guideEnMap.get(key), 'string', `英文缺少键位 ${key}`)
+    assert.ok(String(guideZhMap.get(key)).trim() && String(guideEnMap.get(key)).trim(), `键位 ${key} 不得为空`)
   }
 
   // trending 命名空间必须整体中英一一对应。
@@ -393,8 +394,8 @@ test('trending: i18n 双语键位齐全', () => {
   ].map((b) => b.labelKey).filter(Boolean))
 
   for (const key of catalogue) {
-    assert.equal(typeof guideZh[key], 'string', `档位键位中文缺失 ${key}`)
-    assert.equal(typeof guideEn[key], 'string', `档位键位英文缺失 ${key}`)
+    assert.equal(typeof guideZhMap.get(key), 'string', `档位键位中文缺失 ${key}`)
+    assert.equal(typeof guideEnMap.get(key), 'string', `档位键位英文缺失 ${key}`)
   }
 })
 

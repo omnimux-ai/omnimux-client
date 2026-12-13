@@ -12,7 +12,7 @@
  * MCP servers) are also scoped cleanly, using a sorted signature guard +
  * re-entrancy lock to prevent recursive `tools/change` loops.
  */
-import { ALL_EXPERT_TOOL_DOMAINS, computeDeniedTools, } from './expert-tool-domains.js';
+import { ALL_EXPERT_TOOL_DOMAINS, computeDeniedTools, resolveManagedToolDomain, } from './expert-tool-domains.js';
 export const name = 'omnimux-market-expert-tool-scope';
 export const inject = ['tools'];
 const VALID_DOMAIN_SET = new Set(ALL_EXPERT_TOOL_DOMAINS);
@@ -43,14 +43,16 @@ export function apply(ctx, config = {}) {
         console.warn('[omnimux-market] expert-tool-scope ctx.tools unavailable:', err instanceof Error ? err.message : String(err));
         return () => { };
     }
-    if (!tools || typeof tools.definitions !== 'function' || typeof tools.restrict !== 'function') {
-        console.warn(`[omnimux-market] expert-tool-scope(${config.presetId || 'preset'}): ctx.tools.restrict/definitions unavailable; skipping tool scoping`);
+    const readGlobalTools = tools?.definitions ?? tools?.getAll;
+    if (!tools || typeof readGlobalTools !== 'function' || typeof tools.restrict !== 'function') {
+        console.warn(`[omnimux-market] expert-tool-scope(${config.presetId || 'preset'}): tool registry or restrict unavailable; skipping tool scoping`);
         return () => { };
     }
     let disposed = false;
     let reconciling = false;
     let appliedKey = '';
     let releaseRestriction = null;
+    let releaseGuard;
     const clearRestriction = () => {
         const prev = releaseRestriction;
         releaseRestriction = null;
@@ -69,12 +71,17 @@ export function apply(ctx, config = {}) {
             return;
         reconciling = true;
         try {
-            // Calling definitions() with no scope returns the global (Host-plane)
-            // tool definitions only, matching `restrictableNames` for this preset scope.
-            const globalDefs = tools.definitions();
-            const globalNames = Array.isArray(globalDefs)
-                ? globalDefs.map((def) => (def && typeof def.name === 'string' ? def.name : '')).filter(Boolean)
-                : [];
+            // Read the unscoped entries. The native registry lists Host tools;
+            // a program registry lists its entry point, so execution is also guarded.
+            let globalNames;
+            try {
+                globalNames = readGlobalTools.call(tools).map(({ name }) => name);
+            }
+            catch (error) {
+                if (error && typeof error === 'object' && 'code' in error && error.code === 'TOOL_REGISTRY_UNAVAILABLE')
+                    return;
+                throw error;
+            }
             const deny = computeDeniedTools(globalNames, allowedDomains);
             const nextKey = deny.join('\0');
             if (nextKey === appliedKey)
@@ -96,6 +103,12 @@ export function apply(ctx, config = {}) {
             reconciling = false;
         }
     };
+    if (typeof tools.guard === 'function') {
+        releaseGuard = tools.guard(({ name }) => {
+            const domain = resolveManagedToolDomain(name);
+            return domain && !allowedDomains.includes(domain) ? `Tool "${name}" is outside this expert's configured domains.` : undefined;
+        });
+    }
     reconcile();
     let unsubscribe = null;
     if (typeof scopedCtx.on === 'function') {
@@ -123,6 +136,8 @@ export function apply(ctx, config = {}) {
             unsubscribe = null;
         }
         clearRestriction();
+        releaseGuard?.();
+        releaseGuard = undefined;
     };
     if (typeof scopedCtx.effect === 'function') {
         try {

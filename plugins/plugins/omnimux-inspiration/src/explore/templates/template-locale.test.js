@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import {
   resolveTemplateCopy,
   resolveTemplateLocale,
-} from '../../../../omnimux/src/client/session-guide/templates/template-locale.js'
+} from '@omnimux/client-shared/templates/locale'
 
 const comic = {
   title: '美式漫画广告',

@@ -11,7 +11,6 @@ export function ClipAiEditButton() {
     <Button
       variant="secondary"
       className="omnimux-clip-ai-edit"
-      style={{ WebkitAppRegion: 'no-drag' }}
       aria-label={label}
       title={label}
       disabled={!canCompose}

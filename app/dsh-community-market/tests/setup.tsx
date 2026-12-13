@@ -27,7 +27,7 @@ vi.mock('@deepseek-ai/dsh-client-store', () => ({
   }),
 }))
 
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({
   Button: ({ children, icon, size: _size, variant: _variant, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
     icon?: ReactNode
     size?: string

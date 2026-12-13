@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { measureInlineComposerDemand, releaseInlineComposerGeometry } from '../../../omnimux/src/client/composer-compact.js'
+import { measureInlineComposerDemand, releaseInlineComposerGeometry } from '@omnimux/client-shared/composer-geometry'
 
 /**
  * 精准探测当前会话工作台（栏目页面）的视口几何范围。

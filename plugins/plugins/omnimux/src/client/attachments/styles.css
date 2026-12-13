@@ -212,7 +212,7 @@
   height: 16px;
   border-radius: 50%;
   font-size: 9px;
-  background: var(--dsw-alias-bg-elevated);
+  background: var(--dsw-alias-bg-layer-2);
   border: 1px solid var(--dsw-alias-border-l2);
   color: var(--dsw-alias-label-secondary);
   display: flex;

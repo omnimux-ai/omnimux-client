@@ -54,8 +54,8 @@ export const FOLDER_STYLES = `
 .omnimux-cover-content--has-media::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 22%, transparent) 0%, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 10%, transparent) 55%, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 28%, transparent) 100%); }
 .omnimux-cover-content--loading { background: linear-gradient(90deg, var(--dsw-alias-bg-layer-1) 0%, var(--dsw-alias-bg-skeleton) 50%, var(--dsw-alias-bg-layer-1) 100%); background-size: 200% 100%; animation: omnimux-cover-shimmer 1.4s ease-in-out infinite; }
 @keyframes omnimux-cover-shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
-.omnimux-cover-content--audio { background: var(--dsw-specific-media-bg, #080808); } /* exempt-ui03 fixed darkroom media surface */
-.omnimux-cover-audio { width: 100%; height: 100%; color: var(--dsw-specific-ai-accent, #9460ef); } /* exempt-ui03 reference waveform is media artwork, not interactive brand color */
+.omnimux-cover-content--audio { background: var(--dsw-alias-bg-presentation-stage, #080808); } /* exempt-ui03 fixed darkroom media surface */
+.omnimux-cover-audio { width: 100%; height: 100%; color: var(--dsw-static-violet-400, #9460ef); } /* exempt-ui03 reference waveform is media artwork, not interactive brand color */
 .omnimux-cover-content--empty { background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 92%, var(--dsw-alias-brand-primary)); }
 @media (prefers-reduced-motion: reduce) {
   .omnimux-folder .omnimux-folder-open, .omnimux-folder-sheet, .omnimux-folder-back, .omnimux-folder-more, .omnimux-page-card .omnimux-page-more, .omnimux-folder-menu, .omnimux-folder-menu [role=menuitem] { transition: none !important; animation: none !important; }

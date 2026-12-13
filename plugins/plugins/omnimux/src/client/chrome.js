@@ -24,6 +24,7 @@ import { registerBotWorkspace } from './bot-workspace/index.js'
 import { NS, en, zh } from './locales.js'
 import {
   bindWorkbenchDeps,
+  getWorkbenchPluginNavigation,
   getWorkbenchService,
   getWorkbenchSessionNavigation,
   getWorkbenchUiWorkspace,
@@ -34,6 +35,25 @@ import {
 // x.ai 全壳 overrideTokens 已临时关闭：发送钮在暗色下变成白底白箭头。
 // 恢复时：重新 import applyXaiShellTheme，并把 'theme' 加回 inject + package.json dsh.client.inject。
 // import { applyXaiShellTheme } from './xai-theme.js'
+
+export const LOCALE_GLOBAL_KEY = '__omnimuxLocale'
+
+/**
+ * Publish the active Host `locale` service on `window.__omnimuxLocale` as the single
+ * Hub-owned producer so vertical and Hub UI consumers share consistent language detection.
+ * @param {unknown} locale
+ * @param {Record<string, any> | undefined} [target]
+ * @returns {() => void}
+ */
+export function installLocaleGlobal(locale, target = typeof window !== 'undefined' ? window : undefined) {
+  if (!target || !locale) return () => {}
+  target[LOCALE_GLOBAL_KEY] = locale
+  return () => {
+    if (target[LOCALE_GLOBAL_KEY] === locale) {
+      delete target[LOCALE_GLOBAL_KEY]
+    }
+  }
+}
 
 /**
  * Install hub-owned client globals (stage, sidebar, auth, brand overlay).
@@ -69,6 +89,25 @@ export function installHubChrome(ctx) {
       }
     }
   }, 'omnimux: session navigation lookup')
+  // 插件导航懒解析：ui-plugin-manager 仅在当前 Peer 具备 pluginManager/listBundles 权限时提供；
+  // 绝不能写进顶层 inject，避免受限 Peer 卡在 waiting for activation。
+  const getPluginNavigation = () => {
+    if (typeof ctx.get !== 'function') return undefined
+    try {
+      return ctx.get('pluginNavigation')
+    } catch (error) {
+      console.debug('[omnimux-workbench] lazy pluginNavigation lookup failed', error)
+      return undefined
+    }
+  }
+  ctx.effect(() => {
+    bindWorkbenchDeps({ getPluginNavigation })
+    return () => {
+      if (getWorkbenchPluginNavigation() === getPluginNavigation) {
+        bindWorkbenchDeps({ getPluginNavigation: null })
+      }
+    }
+  }, 'omnimux: plugin navigation lookup')
   // Optional services: layout/sessions ship with the web client; betterSidebar
   // is a community plugin. Never read them on the top-level inject list.
   if (typeof ctx.inject === 'function') {
@@ -197,6 +236,7 @@ export function installHubChrome(ctx) {
     }
   }, 'omnimux: product-stage chrome, chat toggle, topbar sidebar toggle & workbench left-rail sync')
   // 临时关闭：ctx.effect(() => applyXaiShellTheme(ctx), 'omnimux: xai shell theme')
+  ctx.effect(() => installLocaleGlobal(ctx.locale), 'omnimux: locale global seam')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'omnimux: dictionaries')
   return ctx.locale.bind(NS)
 }

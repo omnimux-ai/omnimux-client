@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { JSDOM } from 'jsdom'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const styles = readFileSync(join(here, '../../../omnimux/src/client/session-guide/styles.js'), 'utf8')
+const styles = readFileSync(join(here, '../../../../packages/client-shared/src/session-guide/styles.js'), 'utf8')
 
 function mountInsideCard() {
   const start = styles.indexOf('[data-omnimux-starter-host][data-omnimux-dock-open] [data-composer-card]')

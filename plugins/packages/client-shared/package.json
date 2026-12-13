@@ -1,0 +1,247 @@
+{
+  "name": "@omnimux/client-shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "exports": {
+    "./media-viewer-store": {
+      "types": "./types/media-viewer-store.d.ts",
+      "import": "./src/media-viewer-store.js",
+      "default": "./src/media-viewer-store.js"
+    },
+    "./composer-prefill": {
+      "types": "./types/composer-prefill.d.ts",
+      "import": "./src/composer-prefill.js",
+      "default": "./src/composer-prefill.js"
+    },
+    "./asset-hub-tabs/catalog": {
+      "types": "./types/asset-hub-tabs/catalog.d.ts",
+      "import": "./src/asset-hub-tabs/catalog.js",
+      "default": "./src/asset-hub-tabs/catalog.js"
+    },
+    "./asset-hub-tabs/icons": {
+      "types": "./types/asset-hub-tabs/icons.d.ts",
+      "import": "./src/asset-hub-tabs/icons.jsx",
+      "default": "./src/asset-hub-tabs/icons.jsx"
+    },
+    "./asset-hub-tabs/primary": {
+      "types": "./types/asset-hub-tabs/primary.d.ts",
+      "import": "./src/asset-hub-tabs/primary.jsx",
+      "default": "./src/asset-hub-tabs/primary.jsx"
+    },
+    "./asset-hub-tabs/sub": {
+      "types": "./types/asset-hub-tabs/sub.d.ts",
+      "import": "./src/asset-hub-tabs/sub.jsx",
+      "default": "./src/asset-hub-tabs/sub.jsx"
+    },
+    "./asset-hub-store": {
+      "types": "./types/asset-hub-store.d.ts",
+      "import": "./src/asset-hub-store.js",
+      "default": "./src/asset-hub-store.js"
+    },
+    "./skill-event": {
+      "types": "./types/skill-event.d.ts",
+      "import": "./src/skill-event.js",
+      "default": "./src/skill-event.js"
+    },
+    "./library-prompt": {
+      "types": "./types/library-prompt.d.ts",
+      "import": "./src/library-prompt.js",
+      "default": "./src/library-prompt.js"
+    },
+    "./focus-editor": {
+      "types": "./types/focus-editor.d.ts",
+      "import": "./src/focus-editor.js",
+      "default": "./src/focus-editor.js"
+    },
+    "./attachments-store": {
+      "types": "./types/attachments-store.d.ts",
+      "import": "./src/attachments-store.js",
+      "default": "./src/attachments-store.js"
+    },
+    "./picker-cards/product-thumbnails": {
+      "types": "./types/picker-cards/product-thumbnails.d.ts",
+      "import": "./src/picker-cards/product-thumbnails.js",
+      "default": "./src/picker-cards/product-thumbnails.js"
+    },
+    "./picker-cards/product-card": {
+      "types": "./types/picker-cards/product-card.d.ts",
+      "import": "./src/picker-cards/ProductPickerCard.jsx",
+      "default": "./src/picker-cards/ProductPickerCard.jsx"
+    },
+    "./picker-cards/asset-card": {
+      "types": "./types/picker-cards/asset-card.d.ts",
+      "import": "./src/picker-cards/AssetPickerCard.jsx",
+      "default": "./src/picker-cards/AssetPickerCard.jsx"
+    },
+    "./picker-cards/inspiration-card": {
+      "types": "./types/picker-cards/inspiration-card.d.ts",
+      "import": "./src/picker-cards/InspirationPickerCard.jsx",
+      "default": "./src/picker-cards/InspirationPickerCard.jsx"
+    },
+    "./split-modal-dialog": {
+      "types": "./types/split-modal-dialog.d.ts",
+      "import": "./src/split-modal-dialog.jsx",
+      "default": "./src/split-modal-dialog.jsx"
+    },
+    "./composer-geometry": {
+      "types": "./types/composer-geometry.d.ts",
+      "import": "./src/composer-geometry.js",
+      "default": "./src/composer-geometry.js"
+    },
+    "./split-compact-layout": {
+      "types": "./types/split-compact-layout.d.ts",
+      "import": "./src/split-compact-layout.js",
+      "default": "./src/split-compact-layout.js"
+    },
+    "./session-guide-state": {
+      "types": "./types/session-guide-state.d.ts",
+      "import": "./src/session-guide-state.js",
+      "default": "./src/session-guide-state.js"
+    },
+    "./trending-format": {
+      "types": "./types/trending/trending-format.d.ts",
+      "import": "./src/trending/trending-format.js",
+      "default": "./src/trending/trending-format.js"
+    },
+    "./replicate-linkage": {
+      "types": "./types/trending/replicate-linkage.d.ts",
+      "import": "./src/trending/replicate-linkage.js",
+      "default": "./src/trending/replicate-linkage.js"
+    },
+    "./trending-source": {
+      "types": "./types/trending/trending-source.d.ts",
+      "import": "./src/trending/trending-source.js",
+      "default": "./src/trending/trending-source.js"
+    },
+    "./trending-video-card": {
+      "types": "./types/trending/trending-video-card.d.ts",
+      "import": "./src/trending/TrendingVideoCard.jsx",
+      "default": "./src/trending/TrendingVideoCard.jsx"
+    },
+    "./featured-skills": {
+      "types": "./types/skills/featured-skills.d.ts",
+      "import": "./src/skills/featured-skills.js",
+      "default": "./src/skills/featured-skills.js"
+    },
+    "./featured-skills.json": "./src/skills/featured-skills.json",
+    "./featured-skills-data": {
+      "types": "./types/skills/featured-skills-data.d.ts",
+      "import": "./src/skills/featured-skills-data.js",
+      "default": "./src/skills/featured-skills-data.js"
+    },
+    "./aurora-gradients": {
+      "types": "./types/skills/aurora-gradients.d.ts",
+      "import": "./src/skills/auroraGradients.js",
+      "default": "./src/skills/auroraGradients.js"
+    },
+    "./skill-card": {
+      "types": "./types/skills/skill-card.d.ts",
+      "import": "./src/skills/SkillCard.jsx",
+      "default": "./src/skills/SkillCard.jsx"
+    },
+    "./inspiration-row": {
+      "types": "./types/inspiration-row.d.ts",
+      "import": "./src/inspiration-row.js",
+      "default": "./src/inspiration-row.js"
+    },
+    "./product-attachment-sync": {
+      "types": "./types/product-attachment-sync.d.ts",
+      "import": "./src/product-attachment-sync.js",
+      "default": "./src/product-attachment-sync.js"
+    },
+    "./featured-apps-data": {
+      "types": "./types/templates/featured-apps-data.d.ts",
+      "import": "./src/templates/featured-apps-data.js",
+      "default": "./src/templates/featured-apps-data.js"
+    },
+    "./templates/locale": {
+      "types": "./types/templates/template-locale.d.ts",
+      "import": "./src/templates/template-locale.js",
+      "default": "./src/templates/template-locale.js"
+    },
+    "./templates/client": {
+      "types": "./types/templates/creative-templates-client.d.ts",
+      "import": "./src/templates/creative-templates-client.js",
+      "default": "./src/templates/creative-templates-client.js"
+    },
+    "./templates/data": {
+      "types": "./types/templates/templates-data.d.ts",
+      "import": "./src/templates/templates-data.js",
+      "default": "./src/templates/templates-data.js"
+    },
+    "./asset-hub-data": {
+      "types": "./types/asset-hub-data.d.ts",
+      "import": "./src/asset-hub-data.js",
+      "default": "./src/asset-hub-data.js"
+    },
+    "./library-stage-model": {
+      "types": "./types/library-stage-model.d.ts",
+      "import": "./src/library-stage-model.js",
+      "default": "./src/library-stage-model.js"
+    },
+    "./session-guide-styles": {
+      "types": "./types/session-guide/styles.d.ts",
+      "import": "./src/session-guide/styles.js",
+      "default": "./src/session-guide/styles.js"
+    },
+    "./library-flow": {
+      "types": "./types/library-flow/unified-library-grid.d.ts",
+      "import": "./src/library-flow/UnifiedLibraryGrid.jsx",
+      "default": "./src/library-flow/UnifiedLibraryGrid.jsx"
+    },
+    "./library-flow/card": {
+      "types": "./types/library-flow/universal-library-card.d.ts",
+      "import": "./src/library-flow/UniversalLibraryCard.jsx",
+      "default": "./src/library-flow/UniversalLibraryCard.jsx"
+    },
+    "./library-flow/columns": {
+      "types": "./types/library-flow/use-flow-columns.d.ts",
+      "import": "./src/library-flow/useFlowColumns.js",
+      "default": "./src/library-flow/useFlowColumns.js"
+    },
+    "./presets": {
+      "types": "./types/presets/creative-presets-modal.d.ts",
+      "import": "./src/presets/CreativePresetsModal.jsx",
+      "default": "./src/presets/CreativePresetsModal.jsx"
+    },
+    "./presets/catalog": {
+      "types": "./types/presets/catalog.d.ts",
+      "import": "./src/presets/catalog.js",
+      "default": "./src/presets/catalog.js"
+    },
+    "./presets/compiler": {
+      "types": "./types/presets/compiler.d.ts",
+      "import": "./src/presets/compiler.js",
+      "default": "./src/presets/compiler.js"
+    },
+    "./presets/store": {
+      "types": "./types/presets/presets-store.d.ts",
+      "import": "./src/presets/presets-store.js",
+      "default": "./src/presets/presets-store.js"
+    },
+    "./presets/media-resolver": {
+      "types": "./types/presets/media-resolver.d.ts",
+      "import": "./src/presets/media-resolver.js",
+      "default": "./src/presets/media-resolver.js"
+    }
+  },
+  "files": [
+    "src",
+    "types"
+  ],
+  "devDependencies": {
+    "@types/react": "~19.3.2",
+    "@types/react-dom": "~19.3.0",
+    "dsh-ui-kit": "^0.1.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "^5.9.3"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/*.test.mjs"
+  }
+}

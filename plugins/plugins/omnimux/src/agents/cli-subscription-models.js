@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import { KIMI_MANAGED_PROVIDER, KIMI_OAUTH_KEY } from './cli-credential-import.js'
+import { normalizePiAiReasoningEfforts, positiveInt } from './reasoning-efforts.js'
 
 const execFileAsync = promisify(execFile)
 const PROBE_TIMEOUT_MS = 5000
@@ -17,10 +18,21 @@ function validModelId(value) {
   return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(value)
 }
 
-function addModel(models, id, displayName) {
+function addModel(models, id, displayName, extras = {}) {
   if (!validModelId(id) || models.has(id)) return
   const name = typeof displayName === 'string' ? displayName.trim() : ''
-  models.set(id, name && name.length <= 128 && !/[\x00-\x1f\x7f]/.test(name) ? { id, name } : { id })
+  const contextWindow = positiveInt(extras.contextWindow)
+  const input = Array.isArray(extras.input) && extras.input.length > 0 ? extras.input : undefined
+  const reasoningEfforts = extras.reasoningEfforts === false
+    ? false
+    : normalizePiAiReasoningEfforts(extras.reasoningEfforts)
+  models.set(id, {
+    id,
+    ...(name && name.length <= 128 && !/[\x00-\x1f\x7f]/.test(name) ? { name } : {}),
+    ...(contextWindow ? { contextWindow } : {}),
+    ...(input ? { input } : {}),
+    ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
+  })
 }
 
 function parseJson(text) {
@@ -38,7 +50,14 @@ function claudeModels(response) {
     // CLI aliases such as `sonnet` are valid locally, but the Messages route
     // needs the exact API model ID reported by the CLI.
     if (typeof id === 'string' && id.startsWith('claude-')) {
-      addModel(models, id, row.value === 'default' ? undefined : row.displayName)
+      const reasoningEfforts = row?.supportsEffort === false
+        ? false
+        : (Array.isArray(row?.supportedEffortLevels)
+            ? (normalizePiAiReasoningEfforts(row.supportedEffortLevels) ?? false)
+            : undefined)
+      addModel(models, id, row.value === 'default' ? undefined : row.displayName, {
+        ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
+      })
     }
   }
   return [...models.values()]
@@ -139,7 +158,19 @@ export async function probeKimiCliModels({ bin, env }, run = execFileAsync) {
 
   const models = new Map()
   for (const row of Object.values(payload.models ?? {})) {
-    if (row?.provider === KIMI_MANAGED_PROVIDER) addModel(models, row.model, row.displayName)
+    if (row?.provider !== KIMI_MANAGED_PROVIDER) continue
+    const reasoningEfforts = Array.isArray(row.supportEfforts)
+      ? (normalizePiAiReasoningEfforts(row.supportEfforts) ?? false)
+      : undefined
+    const contextWindow = positiveInt(row.maxContextSize)
+    const input = Array.isArray(row.capabilities) && row.capabilities.includes('image_in')
+      ? ['text', 'image']
+      : undefined
+    addModel(models, row.model, row.displayName, {
+      ...(contextWindow ? { contextWindow } : {}),
+      ...(input ? { input } : {}),
+      ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
+    })
   }
   return [...models.values()]
 }

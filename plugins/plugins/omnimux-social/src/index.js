@@ -1,5 +1,6 @@
 import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
 import { createLoginFlowManager } from './accounts/login-flow.js'
+import { createMcpBrowserPermissionGuard } from './accounts/permission.js'
 import { createAccountsStore } from './accounts/store.js'
 import { createAnalyticsCollectorRegistry } from './analytics/collectors/registry.js'
 import { createDirectTransportRegistry } from './analytics/direct-http.js'
@@ -27,33 +28,13 @@ import { createPublishOrchestrator } from './publish/orchestrator.js'
 import { createPublishRecordsStore } from './publish/records-store.js'
 import { redactAny, redactLogLine, toLosslessJson } from './redact.js'
 import { createRiskController } from './risk/controller.js'
+import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
 
 export const name = PLUGIN_ID
 export const inject = ['tools']
 export { SOCIAL_TOOL_NAMES }
 
-const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts across isolated fingerprint browsers and local iOS devices (USB/Wi-Fi WDA), static anti-association checks, dynamic risk controls, browser-safe and device-assisted publishing, 10-platform local in-browser analytics collection (social_analytics), read-only external target profile/post collection (social_data_collect), and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Use social_* tools for accounts, local iOS devices (social_devices_manage), consistency checks, staged publishing workflows, local browser analytics/sync, read-only target profile/post collection, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never blindly retry uncertain publish tasks, and never expose secrets.`
-
-function objectParams(fields) {
-  const properties = {}
-  const required = []
-  for (const [key, spec] of Object.entries(fields)) {
-    const { required: isRequired, ...rest } = spec
-    properties[key] = rest
-    if (isRequired) required.push(key)
-  }
-  return {
-    type: 'object',
-    properties,
-    ...(required.length > 0 ? { required } : {}),
-    additionalProperties: false,
-  }
-}
-
-const jsonOut = {
-  schema: { type: 'object', additionalProperties: true },
-  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-}
+const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts across isolated fingerprint browsers and local iOS devices (USB/Wi-Fi WDA), static anti-association checks, dynamic risk controls, browser-safe and device-assisted publishing, 10-platform local in-browser analytics collection (social_analytics), read-only external target profile/post collection (social_data_collect), and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Newly created accounts default to AI-enabled (agent_usable: true); when the owner disables agent_usable in the UI, all social_* and mcp__omnimux-social-browser__fury_* operations on that account, its bound browser profile, or bound device are denied until re-enabled in the UI. Use social_* tools for accounts, local iOS devices (social_devices_manage), consistency checks, staged publishing workflows, local browser analytics/sync, read-only target profile/post collection, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never blindly retry uncertain publish tasks, and never expose secrets.`
 
 export function apply(ctx, config = {}) {
   if (isProductionReleaseChannel({ moduleUrl: import.meta.url, config })) {
@@ -260,6 +241,23 @@ export function apply(ctx, config = {}) {
 
   let disposed = false
 
+  const mcpPermissionGuard = createMcpBrowserPermissionGuard({
+    accountsStore,
+    driver,
+    logger: ctx.logger,
+  })
+  const offMcpPreExecute = typeof ctx.on === 'function'
+    ? ctx.on(
+        'tools/pre-execute',
+        async (exec, next) => {
+          const decision = await mcpPermissionGuard.evaluatePreExecute(exec)
+          if (decision) return decision
+          return next()
+        },
+        { prepend: true },
+      )
+    : () => {}
+
   // Fix #1: honor config.autoStartSidecar asynchronously with dispose guard and sync MCP
   const autoStartPromise = Promise.resolve().then(async () => {
     const cfg = await configStore.load()
@@ -294,6 +292,7 @@ export function apply(ctx, config = {}) {
     ctx.effect(
       () => () => {
         disposed = true
+        try { offMcpPreExecute?.() } catch {}
         void Promise.resolve(publishOrchestrator.dispose({ waitMs: 1000 }))
           .catch((err) => {
             ctx.logger?.warn?.('omnimux-social: publishOrchestrator dispose failed', {
@@ -679,7 +678,7 @@ export function apply(ctx, config = {}) {
       confirm: { type: 'boolean', description: 'Required true when action=disconnect' },
     }),
     output: jsonOut,
-    execute: (args) => safeTool((a) => dispatcher.manageTeamSync(a), args),
+    execute: (args) => safeTool((a) => dispatcher.manageTeamSync(a, { caller: 'agent' }), args),
   })
 
   ctx.tools.register({
@@ -711,6 +710,9 @@ export function apply(ctx, config = {}) {
       kind: { type: 'string', enum: ['video', 'image'], description: 'Media kind for stage_media' },
       mediaPaths: { type: 'array', items: { type: 'string' }, description: 'Local media file paths to stage during create_draft or publish_now' },
       mediaHashes: { type: 'array', items: { type: 'string' }, description: 'Already staged SHA-256 media digests' },
+      coverMode: { type: 'string', enum: ['default', 'custom'], description: 'Video cover mode (default auto first frame or custom cover image)' },
+      coverHash: { type: 'string', description: 'Already staged SHA-256 image digest for video cover' },
+      coverPath: { type: 'string', description: 'Local image file path to stage as video cover during create_draft or publish_now' },
       resolution: { type: 'string', enum: ['confirmed_published', 'confirmed_not_published'], description: 'Human verification outcome for resolve_uncertain' },
       reason: { type: 'string', description: 'Verification note when resolving uncertain tasks' },
       publishedUrl: { type: 'string', description: 'Optional verified http(s) post URL when confirming device publish' },

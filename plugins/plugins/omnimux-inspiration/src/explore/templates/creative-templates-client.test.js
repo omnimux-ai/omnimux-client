@@ -6,8 +6,8 @@ import {
   getFeaturedAppsList,
   loadCreativeTemplates,
   resetCreativeTemplates,
-} from '../../../../omnimux/src/client/session-guide/templates/creative-templates-client.js';
-import { FEATURED_APPS_CARDS } from './featured-apps-data.js';
+} from '@omnimux/client-shared/templates/client';
+import { FEATURED_APPS_CARDS } from '@omnimux/client-shared/featured-apps-data';
 
 /* ---------------- 测试工具 ---------------- */
 
@@ -117,19 +117,19 @@ test('首次请求：同域相对路径、featured-first 合并、记录规范�
   const featured = getFeaturedAppsList();
   assert.equal(featured.length, FEATURED_APPS_CARDS.length);
   for (let i = 0; i < featured.length; i += 1) {
-    assert.equal(list[i].isApp, true);
-    assert.equal(list[i].type, 'app');
-    assert.equal(list[i].id, FEATURED_APPS_CARDS[i].appId);
-    assert.equal(list[i].title, FEATURED_APPS_CARDS[i].titleZh);
-    assert.equal(list[i].categorySlug, FEATURED_APPS_CARDS[i].categoryKey);
+    assert.equal(list.at(i).isApp, true);
+    assert.equal(list.at(i).type, 'app');
+    assert.equal(list.at(i).id, FEATURED_APPS_CARDS.at(i).appId);
+    assert.equal(list.at(i).title, FEATURED_APPS_CARDS.at(i).titleZh);
+    assert.equal(list.at(i).categorySlug, FEATURED_APPS_CARDS.at(i).categoryKey);
   }
 
   // 快照记录规范化：未知业务字段原样保留，type 缺省回退 'template'
-  const tpl1 = list[FEATURED_APPS_CARDS.length];
+  const tpl1 = list.at(FEATURED_APPS_CARDS.length);
   assert.equal(tpl1.id, 'tpl-1');
   assert.equal(tpl1.isApp, false);
   assert.equal(tpl1.type, 'template');
-  const tpl2 = list[FEATURED_APPS_CARDS.length + 1];
+  const tpl2 = list.at(FEATURED_APPS_CARDS.length + 1);
   assert.equal(tpl2.type, 'app', '原始 type 保留，不覆盖');
   assert.equal(tpl2.isApp, false);
   assert.deepEqual(tpl2.customField, { nested: 1 }, '未知业务字段原样保留');
@@ -172,7 +172,7 @@ test('失败不缓存：显式再次调用发起新请求并可成功', async ()
   assert.equal(calls.length, 2, '失败后显式调用必须允许重试');
   calls[1].deferred.resolve(okEnvelope([templateRecord('retry-ok')]));
   const list = await p2;
-  assert.equal(list[FEATURED_APPS_CARDS.length].id, 'retry-ok');
+  assert.equal(list.at(FEATURED_APPS_CARDS.length).id, 'retry-ok');
 });
 
 /* ---------------- 取消语义 ---------------- */
@@ -192,11 +192,11 @@ test('单调用者取消：仅自身 AbortError，不取消其他调用者与底
 
   calls[0].deferred.resolve(okEnvelope([templateRecord('shared')]));
   const list = await p2;
-  assert.equal(list[FEATURED_APPS_CARDS.length].id, 'shared');
+  assert.equal(list.at(FEATURED_APPS_CARDS.length).id, 'shared');
   // 底层请求最终成功：成功结果仍可写缓存（旧调用者已取消但请求未中止）
   const cached = await loadCreativeTemplates({ fetchImpl });
   assert.equal(calls.length, 1, '共享请求成功后应写入缓存');
-  assert.equal(cached[FEATURED_APPS_CARDS.length].id, 'shared');
+  assert.equal(cached.at(FEATURED_APPS_CARDS.length).id, 'shared');
 });
 
 test('预取消 signal：立即 AbortError 且不发请求', async () => {
@@ -262,12 +262,12 @@ test('代次交错：取消后重入是新请求，旧响应/失败/finally 不�
   calls[1].deferred.resolve(okEnvelope([templateRecord('fresh')], { dataVersion: VALID_VERSION_B }));
 
   const list = await p2;
-  assert.equal(list[FEATURED_APPS_CARDS.length].id, 'fresh');
+  assert.equal(list.at(FEATURED_APPS_CARDS.length).id, 'fresh');
 
   // 旧请求的迟到失败也不污染新代次缓存
   const cached = await loadCreativeTemplates({ fetchImpl });
   assert.equal(calls.length, 2, '新代次成功后应命中缓存');
-  assert.equal(cached[FEATURED_APPS_CARDS.length].id, 'fresh');
+  assert.equal(cached.at(FEATURED_APPS_CARDS.length).id, 'fresh');
 });
 
 test('旧代次迟到失败不变成新调用者的错误', async () => {
@@ -284,7 +284,7 @@ test('旧代次迟到失败不变成新调用者的错误', async () => {
   await flush();
   calls[1].deferred.resolve(okEnvelope([templateRecord('ok2')]));
   const list = await p2;
-  assert.equal(list[FEATURED_APPS_CARDS.length].id, 'ok2');
+  assert.equal(list.at(FEATURED_APPS_CARDS.length).id, 'ok2');
 });
 
 /* ---------------- 卸载 / 重置 ---------------- */
@@ -306,7 +306,7 @@ test('卸载：中止 in-flight、清空缓存、旧响应不写回', async () =
   assert.equal(calls.length, 2, '重置后不得复用旧缓存或旧请求');
   calls[1].deferred.resolve(okEnvelope([templateRecord('after-reset')]));
   const list = await p2;
-  assert.equal(list[FEATURED_APPS_CARDS.length].id, 'after-reset');
+  assert.equal(list.at(FEATURED_APPS_CARDS.length).id, 'after-reset');
 });
 
 test('卸载清空已建立的成功缓存', async () => {
@@ -321,7 +321,7 @@ test('卸载清空已建立的成功缓存', async () => {
   assert.equal(calls.length, 2, '卸载后必须重新请求');
   calls[1].deferred.resolve(okEnvelope([templateRecord('new-cache')]));
   const list = await p2;
-  assert.equal(list[FEATURED_APPS_CARDS.length].id, 'new-cache');
+  assert.equal(list.at(FEATURED_APPS_CARDS.length).id, 'new-cache');
 });
 
 test('取消只呈现 AbortError，不产生业务错误状态', async () => {

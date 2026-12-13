@@ -817,3 +817,13 @@ export function loadAll(specsDir = DEFAULT_SPECS_DIR, opts = {}) {
   }
   return index;
 }
+
+/**
+ * Load or retrieve the cached contract index for a specs directory.
+ * @param {string} [specsDir]
+ * @param {object} [opts]
+ * @returns {import('./index.js').ContractIndex}
+ */
+export function getContractIndex(specsDir = DEFAULT_SPECS_DIR, opts = {}) {
+  return loadAll(specsDir, opts);
+}

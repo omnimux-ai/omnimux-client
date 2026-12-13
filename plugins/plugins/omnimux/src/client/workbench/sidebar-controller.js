@@ -160,7 +160,7 @@ function createToastElement(doc) {
     'border-radius:10px',
     'font:var(--dsw-font-s-14, 13px/18px system-ui)',
     'color:var(--dsw-alias-label-primary, #f8fafc)',
-    'background:var(--dsw-alias-bg-elevated, #1c1c1f)',
+    'background:var(--dsw-alias-bg-layer-2, #1c1c1f)',
     'border:1px solid var(--dsw-alias-border-l1, #334155)',
     'box-shadow:var(--dsw-shadow-lv2, 0 8px 24px rgba(0,0,0,.35))',
     'pointer-events:none',
@@ -508,6 +508,9 @@ const RETIRED_WORKBENCH_TAB_TYPES = Object.freeze([
   'omnimux-products:library',
   'omnimux-forms:tasks',
   'omnimux-social-harvest:library',
+  'omnimux-accounts:library',
+  'omnimux-publish:library',
+  'omnimux-pibrowse:workbench',
 ])
 
 /**

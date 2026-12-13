@@ -11,7 +11,7 @@ import {
   DEFAULT_VIDEO_FALLBACK_RATIO,
   createMediaTailElement,
 } from './assistantMessageMediaEnhancer.ts';
-import { MEDIA_VIEWER_CSS } from '../media-viewer/styles.js';
+import { CHAT_MEDIA_TAIL_CSS as MEDIA_VIEWER_CSS } from './chat-media-tail-styles.js';
 
 test('QA-2661 场景 1：9:16 竖版立绘（0.5625）缩略图自适应纵向长矩形，头脚不截断', async () => {
   // 1. 算法计算精确性

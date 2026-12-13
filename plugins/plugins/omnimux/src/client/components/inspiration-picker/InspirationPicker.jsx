@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ModalDialog } from 'dsh-ui-kit'
-import { InspirationPickerCard, INSPIRATION_CARD_CSS } from './InspirationPickerCard.jsx'
+import { InspirationPickerCard, INSPIRATION_CARD_CSS } from '@omnimux/client-shared/picker-cards/inspiration-card'
 import {
   INSPIRATION_TABS,
   defaultFetchCategories,

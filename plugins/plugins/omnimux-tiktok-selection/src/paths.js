@@ -1,7 +1,7 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs'
-import { dirname, join, resolve, sep } from 'node:path'
+import { mkdirSync, readFileSync, existsSync } from 'node:fs'
+import { join, resolve, sep } from 'node:path'
 import { homedir } from 'node:os'
-import { randomBytes } from 'node:crypto'
+import { atomicWriteJsonSync } from '../lib/host-kit.js'
 import { SelectionError } from './errors.js'
 
 /**
@@ -81,8 +81,5 @@ export function readJsonFile(filePath, fallback) {
 }
 
 export function writeJsonAtomic(filePath, data) {
-  ensureDir(dirname(filePath))
-  const tmpPath = `${filePath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-  writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8')
-  renameSync(tmpPath, filePath)
+  atomicWriteJsonSync(filePath, data, { trailingNewline: false, fsync: false })
 }

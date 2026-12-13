@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
-import SessionStore from '@deepseek-ai/dsh-session'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
@@ -18,10 +19,11 @@ async function fixture() {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) })
   await ctx.plugin(LocalFileSystem, { cwd: root })
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionStore)
   ctx.provide('sandboxPolicy', { workspaceRoot: root } as never)
   const id = SessionId('file-drag-test')
-  ctx.sessions.create(id, { meta: { cwd: root, origin: 'subagent' } })
+  await createLiveSession(ctx, { id, meta: { cwd: root, origin: 'subagent' } })
   const path = join(root, '报告.pdf')
   const bytes = Buffer.from('%PDF-1.4\n原始内容\n%%EOF')
   await writeFile(path, bytes)

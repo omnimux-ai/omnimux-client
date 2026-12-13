@@ -1,6 +1,6 @@
 /**
  * Provide the helper of the official Computer Use bundle's Windows provider in the Windows packages that ship the bundle.
- * dsh 0.2.3 publishes `@deepseek-ai/dsh-cua-windows` without it, and the provider compiles one only inside an upstream
+ * DSH publishes `@deepseek-ai/dsh-cua-windows` without it, and the provider compiles one only inside an upstream
  * source checkout. Desktop publishes it from the pinned upstream checkout with the provider's own `dotnet publish`
  * arguments, keeps the output under `.desktop-build/cua-windows/<cpu>/` until those sources change, and copies it to
  * `native/bin/win-<cpu>/` below the installed provider, where the provider starts it.
@@ -20,10 +20,14 @@ export const CUA_WINDOWS_SOURCE = resolve(import.meta.dirname, '..', '..', '..',
 const NATIVE_INPUTS = ['Directory.Build.props', 'protocol.schema.json', 'entry', 'protocol'] as const
 /** Build outputs and editor state that the provider's `native/.gitignore` keeps out of those inputs. */
 const BUILD_OUTPUTS = new Set(['.build', 'bin', 'obj', '.vs'])
-/** Changes whenever the build below produces something else from the same sources, so earlier output is not reused. */
-const BUILD_FORMAT = 'dsh-desktop-cua-windows-1'
-/** The executable and the files the self-contained .NET host reads beside it. */
-const HELPER_FILES = [OFFICIAL_CUA_WINDOWS_EXECUTABLE, 'dsh-cua-windows.runtimeconfig.json', 'dsh-cua-windows.deps.json'] as const
+/** Changes when the publish inputs or validation contract change so earlier output is not reused. */
+const BUILD_FORMAT = 'dsh-desktop-cua-windows-2'
+/** The .NET Framework executable and the assemblies it loads at startup. */
+const HELPER_FILES = [OFFICIAL_CUA_WINDOWS_EXECUTABLE, 'CuaProtocol.dll', 'System.CommandLine.dll'] as const
+
+function missingHelperFiles(directory: string): readonly string[] {
+  return HELPER_FILES.filter(file => statSync(join(directory, file), { throwIfNoEntry: false })?.isFile() !== true)
+}
 
 /** Runs `dotnet` with these arguments and throws when it cannot start or fails. */
 export type RunDotnet = (args: readonly string[]) => void
@@ -35,7 +39,7 @@ export type StartHelper = (executable: string) => { status: number | null; stder
  * plus a restore that must match the projects' lock files.
  * @param project - The helper project, `entry/CuaWindows.csproj`.
  * @param arch - CPU of the helper.
- * @param output - Directory that receives the self-contained helper.
+ * @param output - Directory that receives the .NET Framework helper and its assemblies.
  * @returns Arguments after `dotnet`.
  */
 export function cuaWindowsPublishArgs(project: string, arch: WindowsArchitecture, output: string): string[] {
@@ -133,7 +137,7 @@ export function prepareCuaWindowsNative(desktopRoot: string, archs: readonly Win
     const output = join(scratch, 'publish')
     const record = join(scratch, 'inputs.sha256')
     const digest = inputDigest(nativeRoot, arch)
-    const reusable = existsSync(record) && readFileSync(record, 'utf8') === digest && HELPER_FILES.every(file => existsSync(join(output, file)))
+    const reusable = existsSync(record) && readFileSync(record, 'utf8') === digest && missingHelperFiles(output).length === 0
     if (!reusable) {
       rmSync(scratch, { recursive: true, force: true })
       // The project writes its intermediate files next to Directory.Build.props, so it builds from a copy, not the checkout.
@@ -142,7 +146,7 @@ export function prepareCuaWindowsNative(desktopRoot: string, archs: readonly Win
         cpSync(join(nativeRoot, input), join(sources, input), { recursive: true, filter: path => !BUILD_OUTPUTS.has(basename(path)) })
       }
       run(cuaWindowsPublishArgs(join(sources, 'entry', 'CuaWindows.csproj'), arch, output))
-      const missing = HELPER_FILES.filter(file => !existsSync(join(output, file)))
+      const missing = missingHelperFiles(output)
       if (missing.length > 0) throw new Error(`dotnet publish produced no ${missing.join(', ')} for win-${arch}`)
       rmSync(sources, { recursive: true, force: true })
       writeFileSync(record, digest)
@@ -246,7 +250,7 @@ export function verifyCuaWindowsHelper(unpackedRoot: string, arch: WindowsArchit
     throw new Error(`A Windows ${arch} package must carry the official Computer Use helper for win-${arch} alone beside its archive; found ${carried.length === 0 ? 'none' : carried.join(', ')}`)
   }
   const directory = join(root, `win-${arch}`)
-  const missing = HELPER_FILES.filter(file => !existsSync(join(directory, file)))
+  const missing = missingHelperFiles(directory)
   if (missing.length > 0) throw new Error(`The official Computer Use helper beside the archive lacks ${missing.join(', ')}`)
   let checked = 0
   for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {

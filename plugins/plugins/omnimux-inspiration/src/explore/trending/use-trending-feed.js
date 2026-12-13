@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { loadTrendingPage, peekTrendingCache, TRENDING_SOURCE_STATUS } from '../../../../omnimux/src/client/session-guide/trending/trending-source.js'
+import { loadTrendingPage, peekTrendingCache, TRENDING_SOURCE_STATUS } from '@omnimux/client-shared/trending-source'
 import { appendTrendingItems, seedFeedState } from './trending-feed.js'
 
 /** 哨兵提前量：距容器底边还有这么多像素就开始取下一批，滚到底时数据已经就位。 */

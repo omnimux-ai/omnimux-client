@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { JSDOM } from 'jsdom'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const styles = readFileSync(join(here, '../../../omnimux/src/client/session-guide/styles.js'), 'utf8')
+const styles = readFileSync(join(here, '../../../../packages/client-shared/src/session-guide/styles.js'), 'utf8')
 
 test('e2e: 新会话欢迎页顶部输入框、工作区行与吸底态严格收敛为 680px 紧凑黄金宽度', () => {
   // 1. 顶部输入框卡片：只保留 680px 上限，左右留白交给宿主 --dsh-composer-side-clearance（16px/边）

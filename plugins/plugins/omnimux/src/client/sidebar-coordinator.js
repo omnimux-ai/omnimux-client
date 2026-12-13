@@ -30,7 +30,7 @@
 
 import pluginLifecycle from '../plugin-lifecycle.json' with { type: 'json' }
 import releaseChannel from '../release-channel.json' with { type: 'json' }
-import { triggerClick } from './sidebar-toggle-topbar.js'
+import { triggerClick } from './dom-click.js'
 import { getForcedWorkbenchFocus } from './workbench/forced-focus.js'
 
 /** Alpha 内测说明：侧栏行与官方「更多」菜单行共用同一份文案真源。 */

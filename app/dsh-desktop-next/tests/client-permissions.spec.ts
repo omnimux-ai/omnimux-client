@@ -15,7 +15,7 @@ vi.mock('react', async importOriginal => ({
     }]
   },
 }))
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({ Button: 'button', Modal: 'dialog', StateDot: 'span', IconSettingsOutlineRegular: 'svg' }))
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({ Button: 'button', Modal: 'dialog', StateDot: 'span', IconSettingsOutlineRegular: 'svg' }))
 import { DesktopPermissionsButton, DesktopPermissionsDialog, PermissionDetails } from '../src/client/permissions.tsx'
 
 type Element = ReactElement<Record<string, any>>

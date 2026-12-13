@@ -42,11 +42,13 @@ export const CLIP_CSS = `
   height: 30px;
   padding-inline: 9px;
   font-size: 12px;
+  -webkit-app-region: no-drag;
 }
 .omnimux-clip-stage .omnimux-clip-export-recipe {
   height: 30px;
   padding-inline: 9px;
   font-size: 12px;
+  -webkit-app-region: no-drag;
 }
 /* Keep the Button ring above the host's important global focus outline. */
 .omnimux-clip-stage .omnimux-clip-ai-edit:focus-visible,

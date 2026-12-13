@@ -53,7 +53,17 @@ export function pauseReasonLabelKey(reason) {
   if (reason === 'ask_back_limit') return 'pauseReasonAskBackLimit'
   if (reason === 'rework_limit') return 'pauseReasonReworkLimit'
   if (reason === 'interrupted_tools') return 'pauseReasonInterruptedTools'
+  if (reason === 'room_delivery_unknown') return 'roomDeliveryUnconfirmed'
   return 'pauseReasonPaused'
+}
+
+export function PausedWorkHeading({ workRef, from, to }) {
+  const participants = [from, to].filter(Boolean).join(' -> ')
+  if (!workRef && !participants) return null
+  return <div className="omx-task-meta">
+    {workRef && <Badge size="sm" variant="warning">{`#${workRef}`}</Badge>}
+    {participants && <span className="omx-task-name">{participants}</span>}
+  </div>
 }
 
 export function taskStatusBadgeVariant(status) {
@@ -334,13 +344,12 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
         ))}
 
         {paused.map(work => (
-          <div key={work.id} className="omx-pause-card">
-            <div className="omx-task-meta">
-              <Badge size="sm" variant="warning">{`#${work.ref ?? work.id}`}</Badge>
-              <span className="omx-task-name">
-                {[work.fromName ?? botNameById.get(work.from) ?? work.from, work.toName ?? botNameById.get(work.to) ?? work.to].filter(Boolean).join(' -> ')}
-              </span>
-            </div>
+          <div key={work.id} className="omx-pause-card" role="group" aria-label={t(pauseReasonLabelKey(work.reason))}>
+            <PausedWorkHeading
+              workRef={work.ref}
+              from={work.fromName ?? botNameById.get(work.from)}
+              to={work.toName ?? botNameById.get(work.to)}
+            />
             <p className="omx-task-desc">{t(pauseReasonLabelKey(work.reason))}</p>
             {(work.question || work.goal) && <p className="omx-task-sub">{work.question || work.goal}</p>}
             <div className="omx-task-actions">
@@ -371,7 +380,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
           {works.map(work => (
             <div key={work.workId} className="omx-work-card">
               <div className="omx-task-meta">
-                <Badge size="sm" variant="neutral">{`#${work.ref ?? work.workId}`}</Badge>
+                {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
                 <span className="omx-task-name">
                   {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
                 </span>
@@ -578,13 +587,12 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
     ))}
 
     {paused.map(work => (
-      <div key={work.id} className="omx-pause-card">
-        <div className="omx-task-meta">
-          <Badge size="sm" variant="warning">{`#${work.ref ?? work.id}`}</Badge>
-          <span className="omx-task-name">
-            {[work.fromName ?? botNameById.get(work.from) ?? work.from, work.toName ?? botNameById.get(work.to) ?? work.to].filter(Boolean).join(' -> ')}
-          </span>
-        </div>
+      <div key={work.id} className="omx-pause-card" role="group" aria-label={t(pauseReasonLabelKey(work.reason))}>
+        <PausedWorkHeading
+          workRef={work.ref}
+          from={work.fromName ?? botNameById.get(work.from)}
+          to={work.toName ?? botNameById.get(work.to)}
+        />
         <p className="omx-task-desc">{t(pauseReasonLabelKey(work.reason))}</p>
         {(work.question || work.goal) && <p className="omx-task-sub">{work.question || work.goal}</p>}
         <div className="omx-task-actions">

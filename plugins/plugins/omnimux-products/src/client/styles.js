@@ -6,7 +6,7 @@ export const PRODUCTS_CSS = `
   position: sticky;
   top: 0;
   z-index: 20;
-  background: var(--dsw-alias-bg-base, var(--dsw-bg, #111215));
+  background: var(--dsw-alias-bg-base, #111215);
 }
 .omx-stage-scroll {
   flex: 1 1 auto;
@@ -22,7 +22,7 @@ export const PRODUCTS_CSS = `
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--dsw-alias-bg-base, var(--dsw-bg));
+  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary, inherit);
   overflow-y: auto;
   overflow-x: hidden;
@@ -209,7 +209,7 @@ export const PRODUCTS_CSS = `
   z-index: 300;
   display: flex;
   flex-direction: column;
-  background: var(--dsw-alias-bg-base, var(--dsw-bg));
+  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary, inherit);
   pointer-events: auto;
   -webkit-app-region: no-drag;
@@ -313,7 +313,7 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   gap: 12px;
   padding: 12px 20px;
   border-top: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-base, var(--dsw-bg));
+  background: var(--dsw-alias-bg-base);
 }
 .omnimux-products-form-footer-hint {
   flex: 1;
@@ -530,11 +530,11 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   visibility: hidden;
   display: flex;
   flex-direction: column;
-  background: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2));
+  background: var(--dsw-alias-bg-layer-2);
   border: 1px solid var(--dsw-alias-border-l3);
   border-radius: 12px;
   padding: 8px;
-  box-shadow: 0 16px 36px var(--dsw-alias-shadow-elevated, rgba(0, 0, 0, 0.45));
+  box-shadow: var(--dsw-shadow-lv2, 0 16px 36px rgba(0, 0, 0, 0.45));
   transition: opacity var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
               transform var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
               visibility var(--omnimux-motion-dur-base, 200ms);
@@ -592,7 +592,7 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   object-fit: contain;
   border-radius: 12px;
   border: 1px solid var(--dsw-alias-border-l3);
-  box-shadow: 0 24px 64px var(--dsw-alias-shadow-elevated, rgba(0, 0, 0, 0.75));
+  box-shadow: var(--dsw-shadow-lv3, 0 24px 64px rgba(0, 0, 0, 0.75));
   display: block;
 }
 .omnimux-products-lightbox-caption {
@@ -612,7 +612,7 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   position: absolute !important;
   top: 20px;
   right: 20px;
-  background: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2)) !important;
+  background: var(--dsw-alias-bg-layer-2) !important;
   border: 1px solid var(--dsw-alias-border-l2) !important;
   color: var(--dsw-alias-label-primary) !important;
   border-radius: 50% !important;

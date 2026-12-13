@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { DESKTOP_APPS, inspectMainPids, listMainPids, restartDesktopApp } from './app-restart.mjs';
+
+const UNLOCKED_DEV_HOME = join(tmpdir(), 'app-restart-unlocked-probe', '.omnimux-dev');
 
 /**
  * Fake process table + runner.
@@ -80,7 +85,7 @@ test('app-restart rejects an unknown target without touching processes', () => {
 
 test('app-restart reports inspection failure instead of assuming not running', () => {
   const fake = probe({ quitEffect: 'inspect-fail' });
-  const result = restartDesktopApp('dev', { run: fake.run, sleep: fake.sleep });
+  const result = restartDesktopApp('dev', { run: fake.run, sleep: fake.sleep, devHome: UNLOCKED_DEV_HOME });
   assert.equal(result.ok, false);
   assert.equal(result.status, 'inspect-failed');
   assert.match(result.detail, /pgrep 退出码 2/);
@@ -90,7 +95,7 @@ test('app-restart reports inspection failure instead of assuming not running', (
 
 test('app-restart reports ps failure as inspection failure', () => {
   const fake = probe({ pids: ['4242'], psStatus: 1 });
-  const result = restartDesktopApp('dev', { run: fake.run, sleep: fake.sleep });
+  const result = restartDesktopApp('dev', { run: fake.run, sleep: fake.sleep, devHome: UNLOCKED_DEV_HOME });
   assert.equal(result.ok, false);
   assert.equal(result.status, 'inspect-failed');
   assert.match(result.detail, /ps -p 4242 退出码 1/);
@@ -104,6 +109,7 @@ test('app-restart launches when the app is not running and confirms the new pid'
     launch: fake.launch,
     waitMs: 0,
     launchWaitMs: 0,
+    devHome: UNLOCKED_DEV_HOME,
   });
   assert.deepEqual(result, { ok: true, status: 'launched', pid: '777' });
   assert.deepEqual(fake.osascriptCalls(), []);
@@ -116,6 +122,7 @@ test('app-restart refuses concurrent instances without quitting or launching', (
     run: fake.run,
     sleep: fake.sleep,
     launch: fake.launch,
+    devHome: UNLOCKED_DEV_HOME,
   });
   assert.equal(result.ok, false);
   assert.equal(result.status, 'shared-instance');
@@ -131,6 +138,7 @@ test('app-restart reports a rejected quit request with its stderr and never laun
     sleep: fake.sleep,
     launch: fake.launch,
     waitMs: 0,
+    devHome: UNLOCKED_DEV_HOME,
   });
   assert.equal(result.ok, false);
   assert.equal(result.status, 'quit-request-failed');
@@ -149,6 +157,7 @@ test('app-restart quits the exact app target and waits until it disappears', () 
     waitMs: 5_000,
     launchWaitMs: 0,
     pollMs: 10,
+    devHome: UNLOCKED_DEV_HOME,
   });
   assert.equal(result.ok, true);
   assert.equal(result.status, 'restarted');
@@ -166,6 +175,7 @@ test('app-restart reports quit-timeout when the app stays alive', () => {
     sleep: fake.sleep,
     launch: fake.launch,
     waitMs: 0,
+    devHome: UNLOCKED_DEV_HOME,
   });
   assert.equal(result.ok, false);
   assert.equal(result.status, 'quit-timeout');
@@ -181,6 +191,7 @@ test('app-restart reports launch-failed after a successful quit', () => {
     sleep: fake.sleep,
     launch: fake.launch,
     waitMs: 0,
+    devHome: UNLOCKED_DEV_HOME,
   });
   assert.equal(result.ok, false);
   assert.equal(result.status, 'launch-failed');
@@ -195,6 +206,7 @@ test('app-restart reports launch-unconfirmed when open succeeds but no pid appea
     launch: (name) => { assert.equal(name, DESKTOP_APPS.dev.name); return { status: 0 }; },
     waitMs: 0,
     launchWaitMs: 0,
+    devHome: UNLOCKED_DEV_HOME,
   });
   assert.equal(result.ok, false);
   assert.equal(result.status, 'launch-unconfirmed');
@@ -213,4 +225,98 @@ test('inspectMainPids filters shell and helper processes that only mention the p
   };
   assert.deepEqual(inspectMainPids(run, bundle), { status: 'ok', pids: ['10'] });
   assert.deepEqual(listMainPids(run, bundle), ['10']);
+});
+
+test('app-restart blocks dev target during an active upgrade lock without touching osascript or open', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'app-restart-lock-'));
+  try {
+    const devHome = join(scratch, '.omnimux-dev');
+    const dataDir = join(scratch, '.omnimux-dev-upgrade-control', 'data-directory');
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(
+      join(dataDir, 'operation.lock'),
+      `${JSON.stringify({
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        pid: process.pid,
+        operation: 'Dev profile upgrade',
+        createdAt: new Date().toISOString(),
+      })}\n`,
+    );
+
+    const fake = probe({ launchPid: '777' });
+    const devResult = restartDesktopApp('dev', {
+      run: fake.run,
+      sleep: fake.sleep,
+      launch: fake.launch,
+      devHome,
+    });
+    assert.equal(devResult.ok, false);
+    assert.equal(devResult.status, 'dev-upgrade-in-progress');
+    assert.match(devResult.detail, /Dev profile upgrade/);
+    assert.deepEqual(fake.calls, []);
+    assert.deepEqual(fake.osascriptCalls(), []);
+
+    const prodFake = probe({ pids: [] });
+    const prodResult = restartDesktopApp('prod', {
+      run: (cmd, args) => {
+        if (cmd === 'pgrep' && args[1]?.startsWith(DESKTOP_APPS.prod.bundle)) {
+          return prodFake.calls.some((c) => c.command === 'launched-prod')
+            ? { status: 0, stdout: '778\n' }
+            : { status: 1, stdout: '' };
+        }
+        if (cmd === 'ps' && args[1] === '778') {
+          return { status: 0, stdout: `${DESKTOP_APPS.prod.bundle}/Contents/MacOS/OmniMux\n` };
+        }
+        return prodFake.run(cmd, args);
+      },
+      sleep: prodFake.sleep,
+      launch: () => {
+        prodFake.calls.push({ command: 'launched-prod', args: [], options: {}, text: 'launched-prod' });
+        return { status: 0 };
+      },
+      waitMs: 0,
+      launchWaitMs: 0,
+      devHome,
+    });
+    assert.equal(prodResult.ok, true);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test('app-restart allows dev target when upgrade control only contains active.json or a symlink/dead check resolves safely', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'app-restart-active-json-'));
+  try {
+    const devHome = join(scratch, '.omnimux-dev');
+    const controlDir = join(scratch, '.omnimux-dev-upgrade-control');
+    mkdirSync(controlDir, { recursive: true });
+    writeFileSync(join(controlDir, 'active.json'), '{"id":"done","recoveryDir":"/nas/r4"}\n');
+
+    const fake = probe({ launchPid: '888' });
+    const result = restartDesktopApp('dev', {
+      run: fake.run,
+      sleep: fake.sleep,
+      launch: fake.launch,
+      waitMs: 0,
+      launchWaitMs: 0,
+      devHome,
+    });
+    assert.deepEqual(result, { ok: true, status: 'launched', pid: '888' });
+
+    const dataDir = join(controlDir, 'data-directory');
+    mkdirSync(dataDir, { recursive: true });
+    const decoy = join(scratch, 'decoy.json');
+    writeFileSync(decoy, '{"id":"x","pid":9999999,"operation":"op","createdAt":"now"}\n');
+    symlinkSync(decoy, join(dataDir, 'operation.lock'));
+    const unsafeResult = restartDesktopApp('dev', {
+      run: fake.run,
+      sleep: fake.sleep,
+      launch: fake.launch,
+      devHome,
+    });
+    assert.equal(unsafeResult.ok, false);
+    assert.equal(unsafeResult.status, 'dev-upgrade-in-progress');
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });

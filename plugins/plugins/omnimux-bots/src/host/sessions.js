@@ -7,6 +7,16 @@ export function assertSession(header, sessionId, { allowSeeded = false } = {}) {
   }
 }
 
+// The pinned controller returns synchronously. An unattached session has
+// no running turn to cancel, even when its inbox still exists on disk.
+export async function cancelNativeSession(ctx, sessionId) {
+  try {
+    await ctx.sessionController.cancel({ sessionId })
+  } catch (error) {
+    if (error?.code !== 'session/not-found') throw error
+  }
+}
+
 export async function observe(ctx, sessionId, signal, projectionMode = 'none') {
   try {
     return await ctx.sessionQuery.observeSession(sessionId, { projectionMode, signal })
@@ -46,14 +56,60 @@ export async function flushNativeSession(ctx, session) {
   }
 }
 
+// DSH shares a cold resume by session ID. Aborting our wait does not abort
+// that resume. Keep its guard until the native promise settles so the next
+// invitation can pause just this member instead of blocking the whole room.
+const pendingAttachments = new WeakMap()
+
+export async function resolveSessionAgent(ctx, sessionId, isCurrent) {
+  const controller = ctx.sessionController
+  if (ctx.agents?.get?.(sessionId)) return controller.resolveAgent(sessionId)
+  let pending = pendingAttachments.get(ctx)
+  const previous = pending?.get(sessionId)
+  if (previous && !previous()) {
+    throw new BotError('unavailable', 'The stopped session is still attaching.')
+  }
+  if (!isCurrent || previous) return controller.resolveAgent(sessionId)
+  if (!pending) {
+    pending = new Map()
+    pendingAttachments.set(ctx, pending)
+  }
+  pending.set(sessionId, isCurrent)
+  try {
+    return await controller.resolveAgent(sessionId)
+  } finally {
+    pending.delete(sessionId)
+  }
+}
+
+// Only reads and attachment are interruptible. Never release a native create
+// to another caller that might provision the same reservation a second time.
+async function readForProvision(signal, read, disposeLate) {
+  if (!signal) return read()
+  signal.throwIfAborted()
+  const interrupted = Promise.withResolvers()
+  const abort = () => interrupted.reject(signal.reason)
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    const pending = Promise.resolve(read()).then(result => {
+      signal.removeEventListener('abort', abort)
+      if (signal.aborted) disposeLate?.(result)
+      return result
+    })
+    return await Promise.race([pending, interrupted.promise])
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
+
 export async function provisionSession(ctx, { sessionId, workspaceId, cwd: explicitCwd, title, agentPreset, allowSeeded = false }, signal) {
   let targetPath = explicitCwd
   let workspace
   if (workspaceId !== undefined) {
-    workspace = await resolveWorkspace(ctx, workspaceId)
+    workspace = await readForProvision(signal, () => resolveWorkspace(ctx, workspaceId))
     targetPath ??= workspace.path
   } else if (targetPath !== undefined) {
-    if (!(await isFolder(targetPath))) {
+    if (!(await readForProvision(signal, () => isFolder(targetPath)))) {
       throw new BotError('workspace-not-found', `The selected working directory (${targetPath}) is unavailable.`)
     }
   } else {
@@ -62,9 +118,13 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
   let alreadyTitled = false
   // The reservation predates the native write. A cold exact-ID read lets a retry
   // recover a partial create without asking create() to reuse a blank Session.
-  const existing = await observe(ctx, sessionId, signal)
+  const existing = await readForProvision(signal,
+    () => observe(ctx, sessionId, signal),
+    result => result?.[Symbol.dispose]?.(),
+  )
   if (existing) {
     try {
+      signal?.throwIfAborted()
       assertSession(existing.header, sessionId, { allowSeeded })
       if (existing.header.cwd !== targetPath) {
         throw new BotError('conflict', 'The reserved Bot session belongs to a different directory.')
@@ -73,12 +133,16 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
     } finally {
       existing[Symbol.dispose]()
     }
-    const resolution = await ctx.sessionController.resolveAgent(sessionId)
+    const resolution = await readForProvision(signal,
+      () => resolveSessionAgent(ctx, sessionId, signal ? () => !signal.aborted : undefined),
+    )
+    signal?.throwIfAborted()
     if (resolution.error) throw resolution.error
     if (resolution.agent?.id !== sessionId) {
       throw new BotError('unavailable', 'The native Bot agent identity could not be verified.')
     }
   } else {
+    signal?.throwIfAborted()
     // A working directory gives the Agent its project context without enrolling
     // it as a candidate for native Workspace blank-session reuse.
     if (workspaceId !== undefined && ctx.workspaceRegistry.get(workspaceId) !== workspace) {

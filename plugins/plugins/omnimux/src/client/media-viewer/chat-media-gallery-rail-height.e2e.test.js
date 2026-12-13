@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createMediaTailElement } from '../attachments/assistantMessageMediaEnhancer.ts';
-import { MEDIA_VIEWER_CSS } from './styles.js';
+import { CHAT_MEDIA_TAIL_CSS as MEDIA_VIEWER_CSS } from '../attachments/chat-media-tail-styles.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../../../../..');

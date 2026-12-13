@@ -14,7 +14,7 @@ vi.mock('react', async importOriginal => ({
     }]
   },
 }))
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({ Button: 'button', Tag: 'span' }))
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({ Button: 'button', Tag: 'span' }))
 import { LAUNCH_PRESETS_ROUTE, matchLaunchPreset, type LaunchPresetBundle } from '../src/launch-presets.ts'
 import { installLaunchPresets } from '../src/host/launch-presets.ts'
 import { registerLaunchPresets } from '../src/client/launch-presets.tsx'

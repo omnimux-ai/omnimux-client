@@ -1,11 +1,11 @@
 import React from 'react'
-import { ASSET_HUB_I18N_SPEC } from '../../../omnimux/src/client/workbench/asset-hub-store.js'
-import { SharedPrimaryTabs } from '../../../omnimux/src/client/shared/asset-hub-tabs/SharedPrimaryTabs.jsx'
+import { ASSET_HUB_I18N_SPEC } from '@omnimux/client-shared/asset-hub-store'
+import { SharedPrimaryTabs } from '@omnimux/client-shared/asset-hub-tabs/primary'
 import {
   FullscreenEnterIcon,
   FullscreenExitIcon,
   CollapseIcon,
-} from '../../../omnimux/src/client/shared/asset-hub-tabs/SharedTabIcons.jsx'
+} from '@omnimux/client-shared/asset-hub-tabs/icons'
 
 /**
  * 右栏顶栏（AssetHubHeader）

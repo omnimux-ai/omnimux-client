@@ -10,7 +10,7 @@ import {
   TEMPLATE_CATEGORIES,
   SHELVES_CONFIG,
   resolveLocalizedTemplate,
-} from '../../../../omnimux/src/client/session-guide/templates/templates-data.js';
+} from '@omnimux/client-shared/templates/data';
 
 test('全量灵感模板与置顶 AI 应用规模与数据完整性验证', () => {
   assert.equal(FEATURED_APPS_LIST.length, 7, '置顶官方精选 AI 应用应恰好为 7 套');

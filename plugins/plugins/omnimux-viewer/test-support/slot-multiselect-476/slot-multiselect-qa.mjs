@@ -82,9 +82,9 @@ async function buildBundleHtml(tmpDir) {
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { MediaViewerComposer } from './plugins/omnimux-viewer/src/media-viewer/MediaViewerComposer.jsx';
-import { injectMediaViewerStyles } from './plugins/omnimux/src/client/media-viewer/styles.js';
+import { injectMediaViewerStyles } from './plugins/omnimux-viewer/src/media-viewer/styles.js';
 import { injectFlowAlignmentStyles } from './plugins/omnimux-viewer/src/media-viewer/flow-alignment-styles.js';
-import { getGlobalMediaViewerStore } from './plugins/omnimux/src/client/media-viewer/media-viewer-store.js';
+import { getGlobalMediaViewerStore } from './packages/client-shared/src/media-viewer-store.js';
 
 const CATALOG = ${JSON.stringify(catalogPayload)};
 const ORIG_FETCH = window.fetch.bind(window);

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { clearTrendingCache } from '@omnimux/client-shared/trending-source'
 
 const require = createRequire(import.meta.url)
 
@@ -739,7 +740,6 @@ test('TrendingReplicateSection：复刻意图只在输入框吸底就位之后�
 
 test('TrendingReplicateSection：加载态呈现现代极简骨架屏与微光扫描，数据就绪后平滑过渡至真实网格', async () => {
   const { TrendingReplicateSection } = await loadComponent('./TrendingReplicateSection.jsx')
-  const { clearTrendingCache } = await import('../../../../omnimux/src/client/session-guide/trending/trending-source.js')
   clearTrendingCache()
 
   const env = withDom(SECTION_FIXTURE)
@@ -783,7 +783,7 @@ test('TrendingReplicateSection：加载态呈现现代极简骨架屏与微光�
     assert.ok(realGrid.classList.contains('omnimux-trending-grid-enter'), '真实网格必须携带淡入平滑过渡动画类')
     assert.equal(host.querySelectorAll('.omnimux-trending-card').length, 3, '真实卡片数正确渲染')
   } finally {
-    root.unmount()
+    await act(async () => root.unmount())
     stub.restore()
     env.restore()
     clearTrendingCache()

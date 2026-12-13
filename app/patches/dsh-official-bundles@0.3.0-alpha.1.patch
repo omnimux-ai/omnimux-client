@@ -1,0 +1,17 @@
+diff --git a/lib/index.js b/lib/index.js
+index d875d59..1a27fbc 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -419,4 +419,12 @@ const OFFICIAL_CONNECTOR_CATALOG = [
+ 	}
+ ];
+ //#endregion
++for (const name of ["@deepseek-ai/dsh-linear","@deepseek-ai/dsh-notion","@deepseek-ai/dsh-tencent-docs","@deepseek-ai/dsh-feishu","@deepseek-ai/dsh-wecom","@deepseek-ai/dsh-tencent-meeting","@deepseek-ai/dsh-dingtalk"]) {
++  const entry = OFFICIAL_CONNECTOR_CATALOG.find(candidate => candidate.packageName === name);
++  if (!CONNECTOR_BUNDLES.includes(name) || entry === undefined || ON_DEMAND_BUNDLES.includes(name)) {
++    throw new Error(`Unexpected catalog entry for Desktop connector ${name}`);
++  }
++  OFFICIAL_ON_DEMAND_CATALOG.push(entry);
++  ON_DEMAND_BUNDLES.push(name);
++}
+ export { CONNECTOR_BUNDLES, DEFAULT_PROFILE_BUNDLES, DESKTOP_ONLY_BUNDLES, EXPERIMENTAL_BUNDLES, EXTENSION_BUNDLES, HIDDEN_BUNDLES, INSTALLATION_OWNED_PROFILE_TUPLES, MORE_BUNDLES, OFFICIAL_CONNECTOR_CATALOG, OFFICIAL_ON_DEMAND_CATALOG, ON_DEMAND_BUNDLES, OPTIONAL_BUNDLES, PROFILE_TEMPLATES, PROTECTED_PLUGINS, RETIRED_BUNDLES };

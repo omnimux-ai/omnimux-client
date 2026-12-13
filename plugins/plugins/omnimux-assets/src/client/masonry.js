@@ -12,7 +12,7 @@ import { coverRatioCache } from './ratio-cache.js'
 import {
   DEFAULT_ASPECT_RATIO,
   distributeColumns as distributeColumnsCore,
-} from '../../../omnimux/src/client/components/library-flow/masonry-layout.js'
+} from 'dsh-ui-kit/masonry-layout'
 
 /** 目录没有宽高字段、图片也还没到达时的兜底：角色立绘主流是 9:16。 */
 export const MASONRY_DEFAULT_RATIO = DEFAULT_ASPECT_RATIO

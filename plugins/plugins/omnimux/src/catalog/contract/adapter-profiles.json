@@ -81,12 +81,12 @@
       "status": "live",
       "operations": ["text_to_speech", "voice_clone", "text_to_music", "sound_effect_generation"],
       "outputTypes": ["audio"],
-      "logicalFields": ["prompt", "input", "model", "voice", "style", "instrumental", "speed", "speech", "audio", "references", "audioTrack", "duration", "format", "response_format", "title", "tags", "prompt_text", "prompt_simple", "emo_control_method", "emo_happy", "emo_sad", "emo_angry"],
-      "vendorFields": ["model", "prompt", "input", "voice", "speed", "response_format", "format", "duration", "image", "images", "references", "audioTrack", "metadata", "title", "tags", "style", "instrumental", "prompt_text", "prompt_simple", "emo_control_method", "emo_happy", "emo_sad", "emo_angry"],
+      "logicalFields": ["prompt", "input", "model", "voice", "style", "instrumental", "speed", "speech", "audio", "references", "reference_audio", "audioTrack", "duration", "format", "response_format", "title", "tags", "prompt_text", "prompt_simple", "emo_control_method", "emo_happy", "emo_sad", "emo_angry"],
+      "vendorFields": ["model", "prompt", "input", "voice", "speed", "response_format", "format", "duration", "image", "images", "references", "reference_audio", "audioTrack", "metadata", "title", "tags", "style", "instrumental", "prompt_text", "prompt_simple", "emo_control_method", "emo_happy", "emo_sad", "emo_angry"],
       "unknownFieldPolicy": "reject",
       "operationVendorShapes": {
         "text_to_speech": {
-          "allow": ["model", "input", "voice", "speed", "response_format", "format", "references"],
+          "allow": ["model", "input", "voice", "speed", "response_format", "format", "references", "reference_audio"],
           "require": ["input"]
         },
         "text_to_music": {

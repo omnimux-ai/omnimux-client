@@ -6,7 +6,7 @@ import {
   IconRightUpOutlineRegular,
   Modal,
   StateDot,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MarketInstallationView, MarketOperationPreviewResponse } from '../../api-types.js'
 import {
   DSH_DESKTOP_ISSUES_URL,

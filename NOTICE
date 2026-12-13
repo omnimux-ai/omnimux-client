@@ -13,6 +13,16 @@ original licenses and copyright notices. See `app/LICENSE`,
 `plugins/ACKNOWLEDGEMENTS.md`, and per-package license files for exact scope.
 
 
+The desktop integrates the following upstream components with local changes.
+DeepSeek Harness 0.3.0-alpha.1, DeepSeek AI contributors (MIT)
+https://github.com/deepseek-ai/deepseek-harness
+DSH Better Sidebar 0.34.0-alpha.4, omdsh-dev contributors (MIT)
+https://github.com/omdsh-dev/DSH-better-sidebar
+dshmarket 1.88.0, dsh-market contributors (MIT)
+https://github.com/dsh-market/dsh-market
+Agents Anywhere bridge, anywhere-labs contributors (Apache-2.0)
+https://github.com/anywhere-labs/Agents-Anywhere
+
 ==== Additional Terms under AGPLv3 Section 7 (OmniMux) ====
 
 These terms apply only to material authored by the OmniMux project and

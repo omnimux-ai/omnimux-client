@@ -1,3 +1,4 @@
+import { toContentPlatformId } from 'dsh-ui-kit/social-platforms'
 import { existsSync, mkdirSync, readFileSync, renameSync, realpathSync, lstatSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, relative, isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -199,19 +200,23 @@ export function localMediaPaths(paths) {
   return [...new Set(Object.values(paths || {}).filter((value) => typeof value === 'string' && value.length > 0))]
 }
 
-/** A read view derives membership solely from the authoritative collection store.
- * @typedef {LocalInspirationRecord & {readonly collection_id?: string}} LocalInspirationView
+/** A local row presented to library readers, with membership from the collection store.
+ * @typedef {LocalInspirationRecord & {readonly is_local: true, readonly collection_id?: string}} LocalInspirationView
  */
 
 /** @param {LocalInspirationRecord[]} items
  * @param {import('./local-collections.js').InspirationCollection[]} collections
  * @returns {LocalInspirationView[]}
  */
-function membershipViews(items, collections) {
+function localInspirationViews(items, collections) {
   /** @type {Map<string, string>} */
   const ownerById = new Map()
   for (const collection of collections) for (const id of collection.item_ids) ownerById.set(id, collection.id)
-  return items.map((item) => ownerById.has(item.id) ? { ...item, collection_id: ownerById.get(item.id) } : item)
+  return items.map(({ collection_id: _collectionId, ...item }) => ({
+    ...item,
+    is_local: true,
+    ...(ownerById.has(item.id) ? { collection_id: ownerById.get(item.id) } : {}),
+  }))
 }
 
 /** Apply the same predicates to loose rows and collection members.
@@ -240,14 +245,8 @@ function filterRows(source, query) {
   }
 
   if (query.platform) {
-    const targetPlat = String(query.platform).toLowerCase().trim()
-    items = items.filter((row) => {
-      const rowPlat = (row.source_platform || row.platform || '').toLowerCase().trim()
-      if (targetPlat === 'x' || targetPlat === 'twitter') {
-        return rowPlat === 'x' || rowPlat === 'twitter'
-      }
-      return rowPlat === targetPlat
-    })
+    const targetPlat = toContentPlatformId(String(query.platform))
+    items = items.filter((row) => toContentPlatformId(row.source_platform || row.platform) === targetPlat)
   }
 
   const matchTag = query.tag || query.tags
@@ -442,7 +441,7 @@ export function createLocalStore(opts = {}) {
    */
   function snapshotForRead() {
     const library = readLibrary()
-    return { items: membershipViews(library.items, library.collections), stat: statOf() }
+    return { items: localInspirationViews(library.items, library.collections), stat: statOf() }
   }
 
   /**
@@ -570,8 +569,7 @@ export function createLocalStore(opts = {}) {
       const items = readAll()
       const counts = {}
       for (const item of items) {
-        let plat = (item.source_platform || item.platform || '').trim().toLowerCase()
-        if (plat === 'twitter') plat = 'x'
+        const plat = toContentPlatformId(item.source_platform || item.platform)
         if (!plat || plat === 'unknown') continue
         counts[plat] = (counts[plat] || 0) + 1
       }
@@ -663,7 +661,7 @@ export function createLocalStore(opts = {}) {
       const paginated = items.slice(start, start + pageSize)
 
       return {
-        items: membershipViews(paginated, library.collections),
+        items: localInspirationViews(paginated, library.collections),
         total,
         page,
         page_size: pageSize,
@@ -684,7 +682,7 @@ export function createLocalStore(opts = {}) {
       if (cached) return cached.find((item) => item.id === id) || null
       const library = readLibrary()
       const item = library.items.find((row) => row.id === id)
-      return item ? membershipViews([item], library.collections)[0] : null
+      return item ? localInspirationViews([item], library.collections)[0] : null
     },
 
     /**
@@ -801,17 +799,19 @@ export function createLocalStore(opts = {}) {
 
     /**
      * @param {string} id
-     * @param {Partial<LocalInspirationRecord> & {collection_id?: unknown}} patch
+     * @param {Partial<LocalInspirationRecord> & {collection_id?: unknown, is_local?: unknown}} patch
+     * @returns {LocalInspirationView}
      */
     update(id, patch) {
-      const items = readAll()
+      const library = readLibrary()
+      const { items } = library
       const index = items.findIndex((item) => item.id === id)
       if (index === -1) throw new InspirationError('not-found', `inspiration ${id} not found`, 404)
       const current = items[index]
       const now = new Date().toISOString()
       const nextFavorite = patch.is_favorite !== undefined ? Boolean(patch.is_favorite) : current.is_favorite
-      // Membership is a read projection, never an editable item field.
-      const { collection_id: _collectionId, ...writablePatch } = patch
+      // The caller can reuse the updated row in the feed. Persist only record fields.
+      const { collection_id: _collectionId, is_local: _isLocal, ...writablePatch } = patch
       const updated = {
         ...current,
         ...writablePatch,
@@ -823,8 +823,8 @@ export function createLocalStore(opts = {}) {
         updated_at: now,
       }
       items[index] = updated
-      writeAll(items)
-      return updated
+      writeLibrary(library)
+      return localInspirationViews([updated], library.collections)[0]
     },
 
     /**

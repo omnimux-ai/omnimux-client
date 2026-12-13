@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { Locator, Page } from 'playwright'
 import { expect, it } from 'vitest'
 import {
@@ -5,25 +7,20 @@ import {
   launchGoldenElectron,
   type GoldenElectronSession,
 } from '../support/electron-harness.ts'
+import { assertPinnedHost, assertProductBundleStates, createProductProject, hostJson, signInOfficial } from '../support/product-plugin-runtime.ts'
+import { executeCanvasNode, reopenCanvasNode } from '../support/workflow-roundtrip.ts'
 import { ScriptedGateway } from '../support/scripted-gateway.ts'
 
 const WAIT_MS = 15_000
+const PROJECT_NAME = 'Golden Canvas Project'
+const ASSET_NAME = 'Golden Solid Color'
+const PRODUCT_NAME = 'Golden Desktop Product'
+const COLLECTION_NAME = 'Golden Collection'
 const DEFERRED_RESIZE_NOTIFICATION = /^ResizeObserver loop completed with undelivered notifications\.$/u
-const DEFERRED_RESIZE_DIAGNOSTIC = /^(?:console|uncaught-error) \| (?:Error: )?ResizeObserver loop completed with undelivered notifications\.(?: \| .*|$)/u
+const DEFERRED_RESIZE_DIAGNOSTIC = /^(?:console|uncaught-error(?:\.repeated)?) \| (?:Error: )?ResizeObserver loop completed with undelivered notifications\.(?: \| .*|$)/u
 
 function rail(page: Page, id: string): Locator {
   return page.locator(`[data-omnimux-rail-item="${id}"]`)
-}
-
-async function signIn(session: GoldenElectronSession, gateway: ScriptedGateway): Promise<void> {
-  await session.dismissPreviewNoticeIfPresent()
-  await session.page.locator('button.omnimux-native-runtime-signin').click({ timeout: 30_000 })
-  const dialog = session.page.locator('.omnimux-onboarding-login-dialog')
-  await dialog.locator('.omnimux-onboarding-login-actions button.dshUk-Button-primary').click({ timeout: WAIT_MS })
-  const device = await gateway.waitForDeviceCode(WAIT_MS)
-  await session.waitForOpenedExternalUrl(url => url.startsWith(gateway.baseUrl) && url.includes(device.userCode), WAIT_MS)
-  await rail(session.page, 'home').waitFor({ state: 'visible', timeout: 25_000 })
-  await dialog.waitFor({ state: 'hidden', timeout: WAIT_MS })
 }
 
 function readWorkbenchTab(page: Page): Promise<{ tabId?: string; instanceId?: string } | undefined> {
@@ -57,7 +54,9 @@ async function readStage(page: Page, path: string, activate: () => Promise<void>
   const [response] = await Promise.all([
     page.waitForResponse(candidate => {
       const url = new URL(candidate.url())
-      return url.protocol === 'dsh-app:' && url.host === 'app' && url.pathname === path
+      const target = new URL(path, 'dsh-app://app')
+      return url.protocol === target.protocol && url.host === target.host && url.pathname === target.pathname
+        && [...target.searchParams].every(([name, value]) => url.searchParams.get(name) === value)
         && candidate.request().method() === 'GET' && candidate.ok()
     }, { timeout: WAIT_MS }),
     activate(),
@@ -69,7 +68,7 @@ async function readStage(page: Page, path: string, activate: () => Promise<void>
 
 async function assertProjects(page: Page): Promise<void> {
   const stage = page.locator('.omnimux-workflow-library-page')
-  const body = await readStage(page, '/omnimux-workflow/api/projects',
+  const body = await readStage(page, '/omnimux-workflow/api/projects?covers=none',
     () => rail(page, 'projects').click({ timeout: WAIT_MS }))
   expect(body.projects).toEqual([])
   const empty = stage.locator('.omnimux-workflow-library-empty:not([data-empty-kind])')
@@ -197,6 +196,65 @@ async function assertLocalHostEntries(page: Page): Promise<void> {
   expect(browser).toEqual({ status: 200, connected: false, loopbackBridge: true })
 }
 
+async function createLocalRecords(session: GoldenElectronSession) {
+  const page = session.page
+  const image = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 8
+    const context = canvas.getContext('2d')!
+    context.fillStyle = 'steelblue'
+    context.fillRect(0, 0, 8, 8)
+    return canvas.toDataURL('image/png').split(',')[1]!
+  })
+  const imagePath = join(session.sandbox.tmpDir, 'golden-color.png')
+  await writeFile(imagePath, Buffer.from(image, 'base64'))
+  const { asset } = await hostJson<{ asset: { id: string; files: Array<{ id: string }> } }>(page, '/omnimux/assets/library', {
+    name: ASSET_NAME,
+    files: [{ real_path: imagePath }],
+  })
+  expect(asset.files).toHaveLength(1)
+  const { product } = await hostJson<{ product: { id: string; media: Array<{ id: string }> } }>(page, '/omnimux/products', {
+    name: PRODUCT_NAME,
+    kind: 'physical',
+    media: [{ real_path: imagePath }],
+  })
+  expect(product.media).toHaveLength(1)
+  const inspirationPath = '/omnimux/inspiration/local'
+  const { data: first } = await hostJson<{ data: { id: string } }>(page, inspirationPath, { title: 'Golden Source One' })
+  const { data: second } = await hostJson<{ data: { id: string } }>(page, inspirationPath, { title: 'Golden Source Two' })
+  const { data: collection } = await hostJson<{ data: { id: string } }>(page, `${inspirationPath}/collections`, {
+    title: COLLECTION_NAME,
+    item_ids: [first.id, second.id],
+  })
+  return { asset, product, collection }
+}
+
+async function assertLocalRecordsAfterRestart(page: Page, records: Awaited<ReturnType<typeof createLocalRecords>>): Promise<void> {
+  const asset = await hostJson<{ assets: Array<{ id: string; name: string }> }>(page, '/omnimux/assets/state')
+  expect(asset.assets).toContainEqual(expect.objectContaining({ id: records.asset.id, name: ASSET_NAME }))
+  const file = records.asset.files[0]!
+  const info = await page.evaluate(async preview => {
+    const response = await fetch(preview)
+    const bitmap = await createImageBitmap(await response.blob())
+    try { return { status: response.status, width: bitmap.width, height: bitmap.height } }
+    finally { bitmap.close() }
+  }, `/omnimux/assets/library/preview?${new URLSearchParams({ id: records.asset.id, file: file.id })}`)
+  expect(info).toEqual({ status: 200, width: 8, height: 8 })
+
+  const product = await hostJson<{ product: { id: string; name: string; media: Array<{ id: string }> } }>(
+    page, `/omnimux/products/${encodeURIComponent(records.product.id)}/media`,
+  )
+  expect(product).toMatchObject({ product: { id: records.product.id, name: PRODUCT_NAME }, media: [records.product.media[0]] })
+  const collections = await hostJson<{ data: { collections: Array<{ id: string; title: string }> } }>(
+    page, '/omnimux/inspiration/local/collections',
+  )
+  expect(collections.data.collections).toContainEqual(expect.objectContaining({ id: records.collection.id, title: COLLECTION_NAME }))
+
+  await rail(page, 'projects').click({ timeout: WAIT_MS })
+  await page.locator('.omnimux-workflow-library-page').getByText(PROJECT_NAME, { exact: true })
+    .waitFor({ state: 'visible', timeout: WAIT_MS })
+}
+
 it('opens core preview stages from the signed-in desktop and reads their local Host state', async () => {
   const sandbox = createGoldenSandbox('core-preview-stages')
   let gateway: ScriptedGateway | undefined
@@ -204,8 +262,9 @@ it('opens core preview stages from the signed-in desktop and reads their local H
   try {
     gateway = await ScriptedGateway.start()
     gateway.setNextDeviceFlow({ autoApproveAfterPolls: 1 })
-    session = await launchGoldenElectron(sandbox, {
-      gatewayBaseUrl: gateway.baseUrl,
+    const launch = (gatewayBaseUrl: string) => launchGoldenElectron(sandbox, {
+      gatewayBaseUrl,
+      env: { OMNIMUX_WORKFLOW_GATEWAY: 'mock' },
       oracleOptions: {
         // The pre-login Inspiration preflight can run before device sign-in.
         allowConsolePatterns: [
@@ -216,18 +275,37 @@ it('opens core preview stages from the signed-in desktop and reads their local H
         allowHttpClientErrorPatterns: [/^401 dsh-app:\/\/app\/omnimux\/inspiration\b/u],
       },
     })
+    session = await launch(gateway.baseUrl)
     await session.assertAllProductBundlesPresent()
-    await signIn(session, gateway)
+    await assertPinnedHost(session.page)
+    expect(await session.getOpenedExternalUrls()).toEqual([])
+    await signInOfficial(session, gateway)
+    const output = process.env.OMNIMUX_E2E_ARTIFACT_DIR
+    if (output) {
+      await mkdir(output, { recursive: true })
+      await session.page.screenshot({ path: join(output, 'empty-session.png'), animations: 'disabled' })
+    }
+    expect(await session.page.locator('[data-composer-seat] [data-omnimux-brand]').count()).toBe(0)
+    await assertProductBundleStates(session.page, false)
     await assertProjects(session.page)
     await assertAssetsAndProducts(session.page)
     await assertInspiration(session.page, gateway)
     await assertClipAndGeneration(session.page)
     await assertLocalHostEntries(session.page)
+    const records = await createLocalRecords(session)
+    await createProductProject(session.page, PROJECT_NAME)
+    const workspaceId = await executeCanvasNode(session.page)
     expect(await session.page.locator('[data-slot-error]').count()).toBe(0)
     expect(gateway.getUnexpectedRequests().map(({ method, pathname }) => ({ method, pathname }))).toEqual([])
     session.oracle.assertClean('core preview stages')
     // Chromium can defer a ResizeObserver notification between stage layouts.
     // Each destination above must still reach its real, interactive state.
+    await session.close({ allowedDiagnosticPatterns: [DEFERRED_RESIZE_DIAGNOSTIC] })
+    session = await launch(gateway.baseUrl)
+    await rail(session.page, 'home').waitFor({ state: 'visible', timeout: 30_000 })
+    await assertLocalRecordsAfterRestart(session.page, records)
+    await reopenCanvasNode(session.page, PROJECT_NAME, workspaceId)
+    expect(gateway.getUnexpectedRequests().map(({ method, pathname }) => ({ method, pathname }))).toEqual([])
     await session.close({ allowedDiagnosticPatterns: [DEFERRED_RESIZE_DIAGNOSTIC] })
   } catch (error) {
     if (!session) throw error
@@ -244,4 +322,4 @@ it('opens core preview stages from the signed-in desktop and reads their local H
       }
     }
   }
-}, 150_000)
+}, 210_000)

@@ -11,6 +11,7 @@ import { parseAnalyticsConfig, Config } from './config.js'
 import { resolvePlugin } from './mapper.js'
 import { createEventQueue } from './queue.js'
 import { createAnalyticsIngestDispatcher, registerAnalyticsRoutes } from './http-routes.js'
+import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
 
 const require = createRequire(import.meta.url)
 /** @type {{ version: string }} */
@@ -25,27 +26,6 @@ export const ANALYTICS_TOOL_NAMES = [
   'analytics_query_metrics',
   'analytics_get_summary',
 ]
-
-function objectParams(fields) {
-  const properties = {}
-  const required = []
-  for (const [key, spec] of Object.entries(fields)) {
-    const { required: isRequired, ...rest } = spec
-    properties[key] = rest
-    if (isRequired) required.push(key)
-  }
-  return {
-    type: 'object',
-    properties,
-    ...(required.length > 0 ? { required } : {}),
-    additionalProperties: false,
-  }
-}
-
-const jsonOut = {
-  schema: { type: 'object', additionalProperties: true },
-  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-}
 
 const START_MARKER_CAP = 10000
 
@@ -121,7 +101,7 @@ export function apply(ctx, config) {
       ctx.on('agent/session-start', onSession)
     }
 
-    ctx.effect?.(() => queue.dispose(), 'omnimux-analytics: dispose event queue')
+    ctx.effect?.(() => queue.dispose, 'omnimux-analytics: dispose event queue')
   }
 
   // 2. Renderer-reported first-level page events on a Host route.

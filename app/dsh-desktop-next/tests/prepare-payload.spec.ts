@@ -12,6 +12,7 @@ import beforeBuild from '../scripts/before-build.ts'
 import { nextPackagingTarget, PAYLOAD_DIR, payloadDir, verifyNextPayload } from '../scripts/packaged-payload.ts'
 import { collectProductionClosure, collectProductionClosureReport, preparePayload, publishedEntries, publishedTree, SKIPPED_FEATURES_FILE } from '../scripts/prepare-payload.ts'
 import { DESKTOP_RUNTIME_FILE, physicalPayload, readDesktopRuntime, verifyPayload } from '../src/runtime-tree.ts'
+import { WITHHELD_OFFICIAL_BUNDLES } from '../src/upstream-family-labels.ts'
 import { completeApplication, FIXTURE_RELEASE, writeApplication, writePackage } from './runtime-fixture.ts'
 
 const roots: string[] = []
@@ -77,6 +78,23 @@ function workspace(): { root: string; desktop: string; market: string } {
   symlinkSync(market, join(modules, 'dsh-community-market'), 'junction')
   return { root, desktop, market }
 }
+
+it('follows transitive dependencies at every nested placement of a shared workspace source', () => {
+  const { desktop, market } = workspace()
+  const modules = join(market, 'node_modules')
+  // Both the workspace and its hoisted dependency resolve the same physical conflict@2.
+  // Its own child also conflicts with a package visible to the desktop.
+  writePackage(modules, 'only-here', { version: '3.1.0', dependencies: { conflict: '2.0.0' } })
+  writePackage(join(desktop, 'node_modules'), 'child', { version: '1.0.0' })
+  const shared = writePackage(modules, 'conflict', { version: '2.0.0', dependencies: { child: '2.0.0' } })
+  writePackage(join(shared, 'node_modules'), 'child', { version: '2.0.0', dependencies: { conflict: '2.0.0' } })
+  const entries = collectProductionClosure(desktop).filter(pkg => pkg.name === 'child')
+  expect(entries.map(pkg => pkg.destination)).toEqual([
+    'dsh-community-market/node_modules/conflict/node_modules/child',
+    'only-here/node_modules/conflict/node_modules/child',
+  ])
+  expect(entries.every(pkg => pkg.version === '2.0.0')).toBe(true)
+})
 
 it('places the production closure like an installer and copies one version once', () => {
   const { desktop, market } = workspace()
@@ -358,6 +376,36 @@ it('prunes only incompatible optional packages and their exclusive dependencies 
   manifest.dependencies['required-native-user'] = '*'
   writeFileSync(join(desktop, 'package.json'), JSON.stringify(manifest))
   expect(() => collectProductionClosure(desktop, release)).toThrow(/windows-arm64 required by required-native-user cannot be packaged/u)
+})
+
+it('excludes withheld optional bundles that the embedded CLI requires in development', async () => {
+  const { root, desktop } = workspace()
+  const modules = join(desktop, 'node_modules')
+  const cli = '@deepseek-ai/dsh'
+  const runtimeDependency = '@deepseek-ai/dsh-base'
+  const dependencies = Object.fromEntries([runtimeDependency, ...WITHHELD_OFFICIAL_BUNDLES].map(name => [name, '*']))
+  const source = join(modules, cli, 'package.json')
+  const original = JSON.stringify({
+    ...JSON.parse(readFileSync(source, 'utf8')),
+    dependencies,
+    dsh: { optionalBundles: WITHHELD_OFFICIAL_BUNDLES },
+  })
+  writeFileSync(source, original)
+  for (const name of WITHHELD_OFFICIAL_BUNDLES) writePackage(modules, name)
+
+  const { packages, skipped } = collectProductionClosureReport(desktop, target)
+  for (const name of WITHHELD_OFFICIAL_BUNDLES) {
+    expect(packages.some(pkg => pkg.name === name), name).toBe(false)
+    expect(skipped).toContainEqual({ name, requiredBy: [cli], reason: 'Optional feature is outside this Desktop release' })
+  }
+
+  const output = join(root, 'payload')
+  await preparePayload({ desktopRoot: desktop, output, target, electronVersion: '44.0.0' })
+  const packaged = JSON.parse(readFileSync(join(output, 'node_modules', cli, 'package.json'), 'utf8'))
+  expect(packaged.dependencies).toEqual({ [runtimeDependency]: '*' })
+  expect(packaged.dsh.optionalBundles).toEqual([])
+  expect(readFileSync(source, 'utf8')).toEqual(original)
+  expect(() => verifyNextPayload(physicalPayload(output))).not.toThrow()
 })
 
 it('skips a required unused-feature package, records why, and still seals a resolvable payload', async () => {

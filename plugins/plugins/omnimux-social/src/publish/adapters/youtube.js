@@ -7,6 +7,7 @@ import {
   fillEditableField,
   readCdpPageSnapshot,
   sleep,
+  uploadStagedCover,
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
@@ -84,6 +85,14 @@ export function createYouTubeAdapter() {
       const descText = buildPublishText(record)
       if (descText) {
         await fillEditableField(cdp, ['ytcp-video-description #textbox', '#description-textarea #textbox'], descText.slice(0, 5000))
+      }
+
+      if (record.mode === 'video' && record.coverMode === 'custom' && record.cover?.objectPath) {
+        await uploadStagedCover(cdp, record.cover, {
+          triggerSelectors: ['button', '[role="button"]', 'ytcp-thumbnail-uploader'],
+          triggerPattern: '^(upload thumbnail|upload file|上传缩略图|上传图片)$',
+          confirmPattern: '',
+        })
       }
 
       // Mark not made for kids if present

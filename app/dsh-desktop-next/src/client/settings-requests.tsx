@@ -1,6 +1,6 @@
 /** Native settings actions reuse the official sidebar trigger and permission dialog. */
 import { useEffect, useState } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { DesktopPermissionsDialog } from './permissions.tsx'
 
 export function SettingsRequests({ t }: PropsLocale<'desktop-next'>) {

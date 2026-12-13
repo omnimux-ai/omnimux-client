@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createExploreMediaPlan } from './explore-template-media.mjs'
 
-const templates = JSON.parse(await readFile(new URL('../plugins/omnimux/src/client/session-guide/templates/creative-templates.json', import.meta.url)))
+const templates = JSON.parse(await readFile(new URL('../plugins/omnimux/src/templates/creative-templates.json', import.meta.url)))
 
 test('offline plan validates source inputs, scope, containment and deterministic ordering', async () => {
   const sandbox = await mkdtemp(join(tmpdir(), 'omnimux-explore-media-'))

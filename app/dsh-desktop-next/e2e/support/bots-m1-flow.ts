@@ -274,8 +274,9 @@ export async function navigateHome(page: Page): Promise<void> {
   )
 }
 
-async function readComposerText(page: Page): Promise<string> {
-  const editor = page.locator('[data-composer-card] [contenteditable="true"]').first()
+async function readComposerText(page: Page, sessionId?: string): Promise<string> {
+  const scope = sessionId ? page.locator(`[data-conversation-session="${sessionId}"][data-content-phase="active"]`) : page
+  const editor = scope.locator('[data-composer-card] [contenteditable="true"]').first()
   await editor.waitFor({ state: 'visible', timeout: 20_000 })
   return (await editor.innerText()).trim()
 }
@@ -359,6 +360,24 @@ export async function ensureBotInspectorOpen(page: Page, expectedTitle?: string 
   return inspector
 }
 
+export async function assertBotInspectorTabs(inspector: Locator, hasMultipleParts: boolean): Promise<void> {
+  const expectedLabels = [
+    /^(?:概览|Overview)$/u,
+    /^(?:任务|Tasks)$/u,
+    /^(?:记忆|Memory)$/u,
+    ...(hasMultipleParts ? [/^(?:分段|Parts)$/u] : []),
+    /^(?:设置|Settings)$/u,
+  ]
+  const tabs = inspector.locator('.omx-bot-tabs').getByRole('tab', { includeHidden: true })
+  await tabs.last().waitFor({ state: 'visible', timeout: 10_000 })
+  assert.equal(await tabs.count(), expectedLabels.length, 'Bot Inspector tab count must match the conversation parts')
+  for (const [index, expected] of expectedLabels.entries()) {
+    const tab = tabs.nth(index)
+    await tab.waitFor({ state: 'visible', timeout: 10_000 })
+    assert.match(await tab.locator('[data-label]').innerText(), expected, 'Bot Inspector tabs must appear in order')
+  }
+}
+
 export async function selectDropdownOption(
   page: Page,
   trigger: Locator,
@@ -417,41 +436,29 @@ export async function callBotsPost<T = unknown>(page: Page, body: Record<string,
   return (payload.json as { result: T }).result
 }
 
-async function clickProjectSessionRow(page: Page, pattern: RegExp): Promise<void> {
+async function assertStoredProjectDraft(page: Page, sessionId: string, expected: string, step: string): Promise<void> {
+  const matches = await page.evaluate(({ sessionId, expected }) => {
+    const raw = localStorage.getItem(`dsh.conversation.${sessionId}`)
+    if (!raw) return false
+    const { draft } = JSON.parse(raw)
+    return (typeof draft === 'string' ? draft : draft?.text) === expected
+  }, { sessionId, expected })
+  assert.equal(matches, true, `Project draft mismatch ${step}`)
+}
+
+async function clickProjectSessionRow(page: Page, sessionId: string): Promise<void> {
   await ensureLeftSidebarVisible(page)
-  // First ensure any collapsed workspace rows in the Projects tree are expanded so child session rows exist.
   await page.evaluate(() => {
-    const workspaces = Array.from(document.querySelectorAll('[data-row-key^="workspace:"][aria-expanded="false"]'))
+    const workspaces = document.querySelectorAll('[data-row-key^="workspace:"][aria-expanded="false"]')
     for (const ws of workspaces) {
-      if (!ws.closest('.omx-bots-tree') && ws instanceof HTMLElement) {
-        ws.click()
-      }
+      if (!ws.closest('.omx-bots-tree') && ws instanceof HTMLElement) ws.click()
     }
   })
-
-  await page.waitForFunction(
-    regexSource => {
-      const regex = new RegExp(regexSource, 'iu')
-      const rows = Array.from(document.querySelectorAll('[data-row-key^="session:"], [role="tree"] [role="treeitem"]'))
-      return rows.some(el => !el.closest('.omx-bots-tree') && regex.test(el.textContent ?? ''))
-    },
-    pattern.source,
-    { timeout: 10_000 },
-  )
-
-  const clicked = await page.evaluate(regexSource => {
-    const regex = new RegExp(regexSource, 'iu')
-    const rows = Array.from(document.querySelectorAll('[data-row-key^="session:"], [role="tree"] [role="treeitem"]'))
-    const match = rows.find(el => {
-      if (el.closest('.omx-bots-tree')) return false
-      if (el.getAttribute('data-row-key')?.startsWith('workspace:')) return false
-      return regex.test(el.textContent ?? '')
-    })
-    if (!(match instanceof HTMLElement)) return false
-    match.click()
-    return true
-  }, pattern.source)
-  assert.equal(clicked, true, `Project session row matching ${String(pattern)} was not found in Projects tree`)
+  const row = page.locator(`[data-row-key="session:${sessionId}"]`)
+  await row.click({ timeout: 10_000 })
+  await page.locator(`[data-conversation-session="${sessionId}"][data-content-phase="active"] [contenteditable="true"]`)
+    .first().waitFor({ state: 'visible', timeout: 10_000 })
+  assert.equal(await row.getAttribute('aria-selected'), 'true')
 }
 
 export async function inspectOverlayAndLayout(page: Page, expectedDark: boolean, viewport: { width: number; height: number }): Promise<void> {
@@ -574,10 +581,14 @@ export async function runBotsM1ParityFlow(
   assert.equal(projectSeedReq.model, 'gpt-6.1-sol')
   await waitForResponseText(session.page, 'PROJECT_SEED_OK', 20_000)
 
+  const projectSessionId = await session.page.locator('[data-conversation-session][data-content-phase="active"]')
+    .getAttribute('data-conversation-session')
+  assert.ok(projectSessionId, 'Project session must have an identity before editing')
   const projectDraft = 'DRAFT_PROJECT_ISOLATION_AC1'
   await setComposerText(session.page, projectDraft)
   await session.page.waitForTimeout(300)
 
+  await assertStoredProjectDraft(session.page, projectSessionId, projectDraft, 'after input')
   const onboardCard = session.page.locator('.omx-bot-onboard-card')
   await onboardCard.waitFor({ state: 'visible', timeout: 15_000 })
   const createDefaultMainBtn = onboardCard.locator('button', { hasText: /^(?:创建默认主 Bot|Create default Main Bot)$/u })
@@ -603,9 +614,10 @@ export async function runBotsM1ParityFlow(
   await setComposerText(session.page, mainBotDraft)
   await session.page.waitForTimeout(300)
 
-  await clickProjectSessionRow(session.page, /(?:Golden E2E Session|PROJECT_SEED_01|PROJECT_SEED_OK)/iu)
+  await clickProjectSessionRow(session.page, projectSessionId)
   await session.page.waitForTimeout(200)
-  assert.equal(await readComposerText(session.page), projectDraft, 'Project session draft must remain intact after switching to Main Bot')
+  assert.equal(await readComposerText(session.page, projectSessionId), projectDraft, 'Project session draft must remain intact after switching to Main Bot')
+  await assertStoredProjectDraft(session.page, projectSessionId, projectDraft, 'after switching back')
   await recordStep(
     'AC-1',
     'draft-switch-isolated',
@@ -618,21 +630,12 @@ export async function runBotsM1ParityFlow(
   assert.equal(await readComposerText(session.page), mainBotDraft, 'Main Bot draft must remain intact across switch')
 
   const mainInspector = await ensureBotInspectorOpen(session.page, /(?:主助理|Coordinator)/u)
-  const expectedTabs = [
-    /^(?:概览|Overview)/u,
-    /^(?:任务|Tasks)/u,
-    /^(?:记忆|Memory)/u,
-    /^(?:分段|Parts)/u,
-    /^(?:设置|Settings)/u,
-  ]
-  for (const label of expectedTabs) {
-    await mainInspector.locator('[role="tab"]', { hasText: label }).waitFor({ state: 'visible', timeout: 10_000 })
-  }
+  await assertBotInspectorTabs(mainInspector, false)
   await recordStep(
     'AC-5',
     'default-main-bot-inspector',
-    'Create default Main Bot and inspect 5-tab BotInspector',
-    'Main Bot created with 主 Bot badge and 5 tabs (概览/任务/记忆/分段/设置)',
+    'Create default Main Bot and inspect its single-part Bot Inspector',
+    'Main Bot created with 主 Bot badge and exactly four tabs (概览/任务/记忆/设置)',
   )
 
   // Phase 3 (AC-5): Main Bot builds 4 specialists via omnimux_bot_create tool calls under collapsible section
@@ -988,7 +991,9 @@ export async function runBotsM1ParityFlow(
     'Single Bot created for duplicate requestId and section collapsed cleanly',
   )
 
+  await assertStoredProjectDraft(session.page, projectSessionId, projectDraft, 'before SIGKILL')
   session = await session.killAndRelaunch({ clearGatewayLogs: true })
+  await assertStoredProjectDraft(session.page, projectSessionId, projectDraft, 'after cold restart before opening the project')
   await session.dismissPreviewNoticeIfPresent()
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
@@ -1011,9 +1016,9 @@ export async function runBotsM1ParityFlow(
   await waitForResponseText(session.page, 'EXTRA_DIR_WRITE_DONE', 20_000)
 
   // Verify AC-1 project draft recovered after SIGKILL
-  await clickProjectSessionRow(session.page, /(?:Golden E2E Session|PROJECT_SEED_01|PROJECT_SEED_OK)/iu)
+  await clickProjectSessionRow(session.page, projectSessionId)
   await session.page.waitForTimeout(250)
-  assert.equal(await readComposerText(session.page), projectDraft, 'AC-1/AC-3: Unsent project draft must survive SIGKILL cold recovery')
+  assert.equal(await readComposerText(session.page, projectSessionId), projectDraft, 'AC-1/AC-3: Unsent project draft must survive SIGKILL cold recovery')
   await recordStep(
     'AC-3',
     'sigkill-cold-recovery',

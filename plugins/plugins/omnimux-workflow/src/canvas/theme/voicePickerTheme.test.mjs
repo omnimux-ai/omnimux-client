@@ -14,7 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const componentsCss = readFileSync(join(here, 'components.css'), 'utf8');
 
 const SURFACE_CHAIN = 'var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, Canvas))';
-const BORDER_CHAIN = 'var(--dsw-alias-border, var(--dsw-alias-border-l2))';
+const BORDER_CHAIN = 'var(--dsw-alias-border-l2)';
 
 function extractRule(src, selector) {
   const needle = `${selector} {`;
@@ -50,7 +50,7 @@ describe('Voice Picker Modal Theme Restoration (Issue #3058, PM92 APPROVED)', ()
     assert.match(
       modal,
       new RegExp(`border-color:\\s*${BORDER_CHAIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')};`),
-      '弹窗外框必须是 border→border-l2 回退链',
+      '弹窗外框必须是 border-l2 宿主语义 token',
     );
     assert.match(modal, /color:\s*var\(--dsw-alias-label-primary\);/, '弹窗默认正文色为 label-primary');
     assert.doesNotMatch(modal, /#[0-9a-fA-F]{3,8}\b|rgba?\(/, '弹窗本体禁止裸色值');

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { runStyleDomProbe } from '../../../../../../scripts/test-fixtures/style-dom-probe.mjs'
 
 const source = readFileSync(new URL('./InspirationPicker.jsx', import.meta.url), 'utf8')
-const cardSource = readFileSync(new URL('./InspirationPickerCard.jsx', import.meta.url), 'utf8')
+const cardSource = readFileSync(new URL('../../../../../../packages/client-shared/src/picker-cards/InspirationPickerCard.jsx', import.meta.url), 'utf8')
 const start = source.indexOf('const CSS = `') + 'const CSS = `'.length
 const dialogStyles = source.slice(start, source.indexOf('`', start)).replace('${INSPIRATION_CARD_CSS}', '')
 const cardCssStart = cardSource.indexOf('export const INSPIRATION_CARD_CSS = `') + 'export const INSPIRATION_CARD_CSS = `'.length

@@ -27,6 +27,7 @@ export function createLiveChannel({ session, storage, native, execute, window, p
   let detachViewport
   const activeSessionId = () => window.__omnimuxWorkbench?.getCurrentSessionId?.()
   let renewTask = null
+  let leaseRegistration
   let registeredViewport
   let recoveryKey
   let recovering
@@ -61,6 +62,7 @@ export function createLiveChannel({ session, storage, native, execute, window, p
   }
 
   async function release(owner) {
+    if (leaseRegistration && leaseRegistration.owner === owner) leaseRegistration.cancelled = true
     presence.clear()
     native.clearShadowDrafts?.(owner?.record?.project?.id)
     catalogRegistration?.detach()
@@ -68,8 +70,12 @@ export function createLiveChannel({ session, storage, native, execute, window, p
     const lease = owner?.lease
     if (!lease) return
     owner.lease = null
+    await releaseLease(lease)
+  }
+
+  async function releaseLease({ leaseId, windowId }) {
     try {
-      await post('release', { leaseId: lease.leaseId }, lease.windowId)
+      await post('release', { leaseId }, windowId)
     } catch (error) {
       if (!['EDITOR_OFFLINE', 'WINDOW_UNAUTHORIZED', 'LEASE_INVALID'].includes(error.code)) {
         console.warn('[Clip] Could not release the editor lease.', error.code)
@@ -223,14 +229,26 @@ export function createLiveChannel({ session, storage, native, execute, window, p
   async function receive({ requestId } = {}) {
     if (!active || !TOKEN.test(requestId ?? '') || inFlight.has(requestId)) return
     const owner = session.getOwner()
-    const lease = owner?.lease
-    if (!lease || !session.owns(owner)) return
+    if (!session.owns(owner)) return
+    let lease = owner.lease
+    const registration = leaseRegistration
+    if (!lease && (!registration || registration.owner !== owner || registration.cancelled)) return
     const token = owner.token
+    const hub = events
     inFlight.add(requestId)
     recovering?.add(requestId)
     let command
     let tracksPresence = false
     try {
+      if (!lease) {
+        // The Host can publish a command as soon as it registers the lease, before the response arrives.
+        lease = await registration.promise.catch(() => undefined)
+        if (!lease || !editorReady(owner) || owner.conflict || owner.lease?.expiresAt <= Date.now()) return
+      }
+      const canClaim = () => active && events === hub && window.__omnimuxHubEvents === hub
+        && hub?.getWindowId?.() === lease.windowId && session.owns(owner)
+        && owner.token === token && owner.lease?.leaseId === lease.leaseId
+      if (!canClaim()) return
       const previous = pending.get(requestId) ?? await storage.readReceipt(requestId)
       if (previous) {
         if (!previous.delivered && !receiptExpired(previous)) {
@@ -239,7 +257,7 @@ export function createLiveChannel({ session, storage, native, execute, window, p
         }
         return
       }
-      if (!session.owns(owner) || owner.token !== token || owner.lease?.leaseId !== lease.leaseId) return
+      if (!canClaim()) return
       const response = await post('claim', { requestId, leaseId: lease.leaseId }, lease.windowId)
       command = response.command
       if (!command) return
@@ -346,6 +364,7 @@ export function createLiveChannel({ session, storage, native, execute, window, p
     for (const stop of detachEvents) stop()
     detachViewport?.()
     events = candidate
+    leaseRegistration = undefined
     registeredViewport = recoveryKey = undefined
     detachViewport = events?.registerViewportContributor?.('clip', ({ sessionId }) => {
       const binding = session.retainedCanvasBinding(sessionId)
@@ -362,6 +381,7 @@ export function createLiveChannel({ session, storage, native, execute, window, p
       }),
       events.subscribe('omnimux:disconnected', () => {
         presence.clear()
+        leaseRegistration = undefined
         registeredViewport = recoveryKey = undefined
         const owner = session.getOwner()
         if (owner?.lease) owner.lease = null
@@ -421,15 +441,28 @@ export function createLiveChannel({ session, storage, native, execute, window, p
           }
           return
         }
-        if (!await registerViewport() || !editorReady(owner) || owner.conflict) return
-        const lease = await post('lease', {
+        if (!await registerViewport() || !stillConnected() || !editorReady(owner) || owner.conflict) return
+        const token = owner.token
+        const registration = { owner, cancelled: false }
+        registration.promise = post('lease', {
           mode: owner.site.mode, editorInstanceId: owner.site.entry.id, tabInstanceId: owner.site.tabInstanceId,
           projectId: owner.record.project.id, title: owner.record.project.name, revision: owner.record.revision,
           revisionEpoch: owner.revisionEpoch, ...owner.site.binding,
-        }, windowId)
-        if (hub.getWindowId() !== windowId || window.__omnimuxHubEvents !== hub) return
-        owner.lease = { ...lease, windowId }
-        if (!active || session.getOwner() !== owner) await release(owner)
+        }, windowId).then(async lease => {
+          if (leaseRegistration !== registration || hub.getWindowId() !== windowId || window.__omnimuxHubEvents !== hub) return
+          if (registration.cancelled || !stillConnected() || !editorReady(owner) || owner.conflict || owner.token !== token) {
+            await releaseLease({ leaseId: lease.leaseId, windowId })
+            return
+          }
+          owner.lease = { ...lease, windowId }
+          return owner.lease
+        })
+        leaseRegistration = registration
+        try {
+          await registration.promise
+        } finally {
+          if (leaseRegistration === registration) leaseRegistration = undefined
+        }
       } catch (error) {
         if (owner.lease === previous) owner.lease = null
         if (!['EDITOR_OFFLINE', 'EDITOR_NOT_VISIBLE', 'WINDOW_UNAUTHORIZED', 'LEASE_INVALID', 'EDITOR_LEASE_CONFLICT'].includes(error.code)) {

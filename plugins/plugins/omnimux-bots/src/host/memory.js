@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { registerBotTool } from './tool-admission.js'
 import {
   EMPTY_MAIN,
   MAIN,
@@ -814,7 +815,7 @@ export function install(rt) {
   const whenMemory = ({ agent }) => Boolean(resolveCaller({ agent }))
   if (typeof ctx?.tools?.register === 'function') {
     for (const def of definitions) {
-      const release = ctx.tools.register(def, { when: whenMemory })
+      const release = registerBotTool(ctx.tools, def, whenMemory)
       if (typeof release === 'function') disposers.push(release)
     }
   }

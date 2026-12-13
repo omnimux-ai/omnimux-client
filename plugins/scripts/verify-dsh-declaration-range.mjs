@@ -18,14 +18,14 @@
  *  4. 预发布陷阱本身：单分支 `>=0.1.5-rc.3 <0.3.0-0` 必须判为不满足 `0.2.1-rc.3`
  *     （npm/pnpm 解析范围不开 `includePrerelease`，预发布只在范围内存在同
  *     `major.minor.patch` 且自身带预发布标签的比较符时才被满足）。
- *  5. **可选**：设置 `OMNIMUX_VENDOR_MANIFEST` 指向某底座 pin 的 `manifest.json` 时，
- *     上面所有 `@deepseek-ai/*` 引用名都必须在底座清单里存在——这条不写死包名，随底座升级自动生效；
- *     未设置时显式跳过并打印原因（不静默通过）。
+ *  5. 默认使用 `dsh-version.json` 选择的 vendored runtime 清单，校验清单的版本、
+ *     提交与扫描到的 DSH 包。无出货元数据的合成夹具可传入独立清单。
+ *  6. 插件通过 peer 声明宿主包，并兼容桌面提供的 React 和 React DOM。
  *
  * 退出码非零即失败；由 `pnpm test:gates` 与 CI quality-gate 调用。
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { dirname, join, resolve, extname } from 'node:path'
+import { dirname, join, resolve, extname, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import semver from 'semver'
 import { readPluginTiers } from '../../app/scripts/plugin-tiers.mjs'
@@ -34,7 +34,7 @@ import { readPluginTiers } from '../../app/scripts/plugin-tiers.mjs'
  * 合成夹具（临时目录、只有 plugins/ 与 packages/）没有出货元数据，用这一代宿主做回落。
  * 真实仓库永远带 `dsh-version.json`，因此回落只在夹具里生效。
  */
-const FALLBACK_TARGETS = Object.freeze({ host: '0.2.1-rc.3', cordis: '4.0.5', schemastery: '3.18.5' })
+const FALLBACK_TARGETS = Object.freeze({ host: '0.2.1-rc.3', cordis: '4.0.5', schemastery: '3.18.5', react: '18.3.1', reactDom: '18.3.1' })
 
 /** 取声明里的最低版本：`"4.1.0"`、`"^3.19.0"` 都归一成一个可比版本。 */
 function declaredVersion(range) {
@@ -59,7 +59,7 @@ export function resolveTargets(root) {
     try {
       const json = JSON.parse(readFileSync(file, 'utf8'))
       const value = json?.dsh?.runtimePackageVersion ?? json?.dsh?.sourceVersion
-      if (typeof value === 'string' && semver.valid(value) !== null) return value
+      if (typeof value === 'string' && semver.valid(value) !== null) return json.dsh
       notes.push(`dsh-version.json 的 dsh.runtimePackageVersion 不是精确版本：${String(value)}`)
       return null
     } catch (error) {
@@ -77,34 +77,40 @@ export function resolveTargets(root) {
       return null
     }
   })()
-  const fromDesktop = (name) => {
+  const fromDesktop = (name, optional = false) => {
     if (!desktop) return null
     for (const field of DEPENDENCY_FIELDS) {
       const range = desktop[field]?.[name]
       const version = declaredVersion(range)
       if (version !== null) return version
     }
-    notes.push(`app/dsh-desktop-next/package.json 未声明 ${name}`)
+    if (!optional) notes.push(`app/dsh-desktop-next/package.json 未声明 ${name}`)
     return null
   }
   const targets = {
-    host: host ?? FALLBACK_TARGETS.host,
+    host: host?.runtimePackageVersion ?? host?.sourceVersion ?? FALLBACK_TARGETS.host,
     cordis: fromDesktop('@deepseek-ai/cordis') ?? FALLBACK_TARGETS.cordis,
     schemastery: fromDesktop('@deepseek-ai/schemastery') ?? FALLBACK_TARGETS.schemastery,
+    react: fromDesktop('react', true) ?? FALLBACK_TARGETS.react,
+    reactDom: fromDesktop('react-dom', true) ?? FALLBACK_TARGETS.reactDom,
   }
+  const manifestPath = typeof host?.runtimeSource === 'string' ? resolve(metaRoot, 'app', host.runtimeSource) : null
   const pinned = host !== null && targets.cordis !== FALLBACK_TARGETS.cordis && targets.schemastery !== FALLBACK_TARGETS.schemastery
-  return { ...targets, source: pinned ? 'pinned' : 'fallback', notes }
+  return { ...targets, source: pinned ? 'pinned' : 'fallback', notes, manifestPath, commit: host?.commit, sourceVersion: host?.sourceVersion }
 }
 
 /** 底座已整体删除的包。新增删除项时在此登记（`since` 记录出处）。 */
 export const REMOVED_PACKAGES = [
   { name: '@deepseek-ai/dsh-client-runtime', since: '0.2.1-rc.3' },
+  { name: '@deepseek-ai/dsh-tool-executor-native', since: '0.3.0-alpha.1' },
+  { name: '@deepseek-ai/dsh-tool-executor-ptc', since: '0.3.0-alpha.1' },
 ]
 
 /** 旧世代代表版本：任一被容纳即说明旧宿主没被踢出范围。 */
 const OLD_GENERATION_PROBES = [
   '0.1.0', '0.1.1', '0.1.5', '0.2.0',
   '0.1.0-rc.8', '0.1.1-rc.2', '0.1.2-rc.1', '0.1.5-rc.3',
+  '0.2.3-alpha.2',
 ]
 
 // Bots 是新增的显式启用内测包，没有旧宿主兼容承诺。DSH 装载时检查宿主版本，侧栏适配器还核对发行版本和提交。
@@ -115,7 +121,8 @@ const BOTS_PINNED_PEERS = new Set([
 ])
 
 const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'])
-const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies']
+const DEPENDENCY_FIELDS = ['dependencies', 'optionalDependencies', 'devDependencies', 'peerDependencies']
+const isDshPackage = name => name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-')
 
 function packageFiles(root) {
   const files = []
@@ -140,6 +147,7 @@ function sourceFiles(root) {
         const target = join(base, name, sub)
         if (!existsSync(target)) continue
         for (const entry of readdirSync(target, { recursive: true })) {
+          if (entry.split(sep).some(part => part.startsWith('.'))) continue
           const file = join(target, entry)
           if (!SOURCE_EXTENSIONS.has(extname(file))) continue
           if (!statSync(file).isFile()) continue
@@ -172,19 +180,16 @@ function buildClientFiles(root) {
   return files
 }
 
-function readManifestPackages(manifestPath) {
+function readManifestPackages(manifestPath, targets) {
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  const names = new Set()
-  const visit = (value) => {
-    if (typeof value === 'string') {
-      for (const match of value.matchAll(/@deepseek-ai\/[a-z0-9.-]+/g)) names.add(match[0])
-      return
-    }
-    if (Array.isArray(value)) { for (const item of value) visit(item); return }
-    if (value && typeof value === 'object') { for (const item of Object.values(value)) visit(item) }
+  if (targets.commit && manifest.commit !== targets.commit) throw new Error(`commit ${manifest.commit} != ${targets.commit}`)
+  if (targets.sourceVersion && manifest.version !== targets.sourceVersion) {
+    throw new Error(`version ${manifest.version} != ${targets.sourceVersion}`)
   }
-  visit(manifest)
-  return names
+  if (!Array.isArray(manifest.packages) || !manifest.packages.length || manifest.packages.some(pkg => typeof pkg?.name !== 'string')) {
+    throw new Error('packages 清单缺失或无效')
+  }
+  return new Set(manifest.packages.map(pkg => pkg.name))
 }
 
 /**
@@ -224,9 +229,11 @@ export function collectFailures(root, options = {}) {
 
     for (const [name, range] of Object.entries(pkg.peerDependencies ?? {})) {
       let target = null
-      if (name.startsWith('@deepseek-ai/dsh-')) target = targets.host
+      if (isDshPackage(name)) target = targets.host
       else if (name === '@deepseek-ai/cordis') target = targets.cordis
       else if (name === '@deepseek-ai/schemastery') target = targets.schemastery
+      else if (name === 'react') target = targets.react
+      else if (name === 'react-dom') target = targets.reactDom
       if (!target) continue
       peersChecked += 1
       if (!semver.satisfies(target, range)) {
@@ -254,8 +261,10 @@ export function collectFailures(root, options = {}) {
     // #3737：依赖声明面（dependencies / devDependencies / peerDependencies）同样不得引用已删包。
     for (const field of DEPENDENCY_FIELDS) {
       for (const name of Object.keys(pkg[field] ?? {})) {
-        // 依赖声明面只对「已删包登记表」负责；底座清单差集看的是客户端装配面
-        // （inject / external / 源码导入），peer 里的宿主包不属清单范围。
+        if (isDshPackage(name)) referencedNames.add(name)
+        if ((field === 'dependencies' || field === 'optionalDependencies') && name.startsWith('@deepseek-ai/')) {
+          failures.push(`${rel} ${field} 直接安装宿主包 ${name}；请通过 peerDependencies 声明`)
+        }
         if (removedNames.includes(name)) {
           const entry = REMOVED_PACKAGES.find((candidate) => candidate.name === name)
           failures.push(`${rel} ${field} 仍指向 ${entry.since} 已删除的 ${name}`)
@@ -266,7 +275,7 @@ export function collectFailures(root, options = {}) {
 
   const externalFiles = new Set(buildClientFiles(root).map((file) => resolve(file)))
   for (const file of buildClientFiles(root)) {
-    const text = readFileSync(file, 'utf8')
+    const text = stripComments(readFileSync(file, 'utf8'))
     const rel = file.replace(`${root}/`, '')
     for (const entry of REMOVED_PACKAGES) {
       if (text.includes(`'${entry.name}'`) || text.includes(`"${entry.name}"`)) {
@@ -274,10 +283,8 @@ export function collectFailures(root, options = {}) {
       }
     }
     // 外部名同样进底座清单差集（客户端装配面之一）。
-    for (const entry of REMOVED_PACKAGES) {
-      if (text.includes(`'${entry.name}'`) || text.includes(`"${entry.name}"`)) {
-        referencedNames.add(entry.name)
-      }
+    for (const match of text.matchAll(/['"](@deepseek-ai\/dsh-[a-z0-9-]+)(?:\/[a-z0-9-]+)*['"]/g)) {
+      referencedNames.add(match[1])
     }
   }
 
@@ -303,26 +310,31 @@ export function collectFailures(root, options = {}) {
   let manifestStatus = 'skipped'
   let manifestMissing = []
   let manifestChecked = 0
-  const manifestPath = options.manifestPath ?? process.env.OMNIMUX_VENDOR_MANIFEST ?? null
+  const manifestPath = options.manifestPath ?? process.env.OMNIMUX_VENDOR_MANIFEST ?? targets.manifestPath
   if (manifestPath && existsSync(manifestPath)) {
-    const provided = readManifestPackages(manifestPath)
-    // 底座清单（vendor/dsh-runtime）只覆盖 dsh-* 客户端包；@deepseek-ai/cordis、
-    // @deepseek-ai/schemastery 这类随底座一起安装的依赖不在清单里，属正常。
-    const inScope = [...referencedNames].filter((name) => name.startsWith('@deepseek-ai/dsh-'))
-    manifestMissing = inScope.filter((name) => !provided.has(name)).sort()
-    for (const name of manifestMissing) {
-      failures.push(`引用名 ${name} 不在底座清单 ${manifestPath} 中（该底座未提供此包）`)
+    try {
+      const provided = readManifestPackages(manifestPath, targets)
+      // 非 DSH 工具链包（Cordis、Schemastery 等）由宿主依赖另行引入。
+      const inScope = [...referencedNames].filter(isDshPackage)
+      manifestMissing = inScope.filter(name => !provided.has(name)).sort()
+      for (const name of manifestMissing) {
+        failures.push(`引用名 ${name} 不在底座清单 ${manifestPath} 中（该底座未提供此包）`)
+      }
+      manifestChecked = inScope.length
+      manifestStatus = 'checked'
+    } catch (error) {
+      manifestStatus = 'invalid'
+      failures.push(`底座清单 ${manifestPath} 无效：${error.message}`)
     }
-    manifestChecked = inScope.length
-    manifestStatus = 'checked'
   } else if (manifestPath) {
     manifestStatus = 'missing'
+    failures.push(`底座清单缺失：${manifestPath}`)
   }
 
-  // 预发布陷阱本身也要钉住：单分支范围必须判为不满足目标宿主，
+  // 固定同区间的预发布样例，避免目标版本落在区间外时失去判别力，
   // 否则本校验赖以成立的前提（npm 不开 includePrerelease）已经不成立。
-  if (semver.satisfies(targets.host, '>=0.1.5-rc.3 <0.3.0-0')) {
-    failures.push(`semver 语义异常：单分支范围意外容纳了 ${targets.host}，本校验的前提不再成立`)
+  if (semver.satisfies('0.2.1-rc.3', '>=0.1.5-rc.3 <0.3.0-0')) {
+    failures.push('semver 语义异常：单分支范围意外容纳了 0.2.1-rc.3，本校验的前提不再成立')
   }
 
   if (peersChecked === 0 || injectChecked === 0) {
@@ -340,8 +352,8 @@ function main() {
 
   if (result.manifestStatus === 'skipped') {
     console.log('⏭ 底座清单差集未运行：未设置 OMNIMUX_VENDOR_MANIFEST（只跑已删包登记表与静态扫描面）')
-  } else if (result.manifestStatus === 'missing') {
-    console.log(`⏭ 底座清单差集未运行：OMNIMUX_VENDOR_MANIFEST 指向的文件不存在（${process.env.OMNIMUX_VENDOR_MANIFEST}）`)
+  } else if (result.manifestStatus === 'missing' || result.manifestStatus === 'invalid') {
+    console.log('⚠️ 底座清单差集未运行（见下方失败项）')
   } else if (result.manifestMissing.length > 0) {
     console.log(`⚠️ 底座清单差集已运行：${result.manifestChecked} 个 dsh-* 引用名中 ${result.manifestMissing.length} 个不在清单内（见下方失败项）`)
   } else if (result.manifestChecked === 0) {

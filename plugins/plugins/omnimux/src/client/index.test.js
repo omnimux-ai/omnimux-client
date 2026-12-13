@@ -65,7 +65,7 @@ function createHarness(source) {
         return { dispose() { spies.feedbackDisposed += 1 } }
       },
     }],
-    ['./media-viewer/media-viewer-store.js', {
+    ['@omnimux/client-shared/media-viewer-store', {
       getGlobalMediaViewerStore() {
         spies.getGlobalMediaViewerStore += 1
         return store
@@ -75,7 +75,7 @@ function createHarness(source) {
     ['./api.js', { getStatusCached: () => Promise.resolve({}) }],
     ['./chrome.js', { installHubChrome: () => (key) => key }],
     ['./workbench.js', { installWorkbenchGlobal: () => ({ bind() {} }) }],
-    ['./attachments/store.ts', {
+    ['@omnimux/client-shared/attachments-store', {
       getGlobalAttachmentStore: () => ({
         installGlobalEvents: () => () => {},
         getActiveSessionId: () => null,
@@ -217,7 +217,7 @@ test('client entry regression fails without the createGenerationFeedback import'
 })
 
 test('client entry regression fails without the getGlobalMediaViewerStore import', () => {
-  const broken = withoutImport(ENTRY_SOURCE, 'getGlobalMediaViewerStore', './media-viewer/media-viewer-store.js')
+  const broken = withoutImport(ENTRY_SOURCE, 'getGlobalMediaViewerStore', '@omnimux/client-shared/media-viewer-store')
   const harness = createHarness(broken)
   assert.throws(
     () => harness.apply(),

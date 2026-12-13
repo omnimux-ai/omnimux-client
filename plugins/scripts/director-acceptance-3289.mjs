@@ -326,7 +326,7 @@ async function browserJourney({ loginUrl, evidence, origin, projectTitle, palett
         };
         const panelChrome = collect();
         const probe = document.createElement('span');
-        probe.style.color = getComputedStyle(root).getPropertyValue('--dsw-alias-border').trim();
+        probe.style.color = getComputedStyle(root).getPropertyValue('--dsw-alias-border-l2').trim();
         root.appendChild(probe);
         const aliasBorder = getComputedStyle(probe).color;
         probe.remove();
@@ -375,7 +375,7 @@ async function browserJourney({ loginUrl, evidence, origin, projectTitle, palett
       const outsideRadii = measured.radii.filter(sample => !allowedRadii.includes(sample.value));
       if (outsideRadii.length) failures.push(`radii outside ${JSON.stringify(allowedRadii)}: ${JSON.stringify(outsideRadii)}`);
       const outsideBorders = measured.borderColors.filter(sample => sample.value !== measured.aliasBorder);
-      if (outsideBorders.length) failures.push(`border colors outside --dsw-alias-border (${measured.aliasBorder}): ${JSON.stringify(outsideBorders)}`);
+      if (outsideBorders.length) failures.push(`border colors outside --dsw-alias-border-l2 (${measured.aliasBorder}): ${JSON.stringify(outsideBorders)}`);
       if (measured.inspector.overflowY !== 'auto') failures.push(`inspector overflow-y: ${measured.inspector.overflowY} vs auto`);
       if (measured.inspector.scrollHeight < measured.inspector.clientHeight) failures.push(`inspector scrollHeight ${measured.inspector.scrollHeight} < clientHeight ${measured.inspector.clientHeight}`);
       write('layout-thresholds.json', { thresholds, measured, failures });

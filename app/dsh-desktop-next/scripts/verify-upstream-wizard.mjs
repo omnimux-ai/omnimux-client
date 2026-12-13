@@ -33,7 +33,7 @@ writeFileSync(join(profiles.directory('desktop'), 'cordis.patch.yml'), JSON.stri
 ]), { mode: 0o600 })
 const { OMNIMUX_API_KEY: _k, OMNIMUX_TOKEN: _t, ...cleanEnv } = process.env
 const host = new DesktopHostProcess(process.execPath, root, profiles.directory('desktop'), undefined,
-  { ...cleanEnv, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1' }, undefined, undefined, undefined, join(root, 'lib/host.js'))
+  { ...cleanEnv, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1', DSH_NEXT_PREFERENCES: JSON.stringify({ port: 0 }) }, undefined, undefined, undefined, join(root, 'lib/host.js'))
 const screenshots = join(root, '.desktop-next/verification')
 mkdirSync(screenshots, { recursive: true })
 let browser, page
@@ -103,13 +103,7 @@ try {
   })
   const shell = page.locator('.next-onboarding')
   const surface = page.locator('[data-desktop-onboarding="desktop-extension"]')
-  const captureAccount = async name => {
-    await page.evaluate(async () => {
-      await Promise.all(document.getAnimations().filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity)
-        .map(animation => animation.finished.catch(() => {})))
-    })
-    await page.screenshot({ path: join(screenshots, name) })
-  }
+  const captureAccount = name => page.screenshot({ path: join(screenshots, name), animations: 'disabled' })
   const navigate = async (name, delta) => {
     const current = Number(await shell.locator('[data-page]').getAttribute('data-page'))
     await shell.getByRole('button', { name }).click()
@@ -218,7 +212,24 @@ try {
   // After standalone setup finishes, the main window opens and runs the account continuation.
   await page.goto(origin); await surface.waitFor()
   await surface.getByRole('alert').filter({ hasText: 'setup state unavailable' }).waitFor()
-  await surface.getByRole('button', { name: /^(重试|Retry)$/ }).first().click()
+  const retry = surface.getByRole('button', { name: /^(重试|Retry)$/ }).first()
+  try {
+    await retry.click()
+  } catch (error) {
+    console.error(await retry.evaluate(button => {
+      const box = button.getBoundingClientRect()
+      const describe = element => {
+        const styles = getComputedStyle(element)
+        return { tag: element.tagName, className: element.className, inert: element.inert === true,
+          zIndex: styles.zIndex, pointerEvents: styles.pointerEvents, position: styles.position }
+      }
+      const parents = []
+      for (let element = button; element; element = element.parentElement) parents.push(describe(element))
+      const hits = document.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2).map(describe)
+      return { parents, hits }
+    }, undefined, { timeout: 2_000 }).catch(() => 'Onboarding Retry button unavailable for pointer hit inspection'))
+    throw error
+  }
   await surface.getByRole('heading', { name: '桌面设置已完成' }).waitFor()
   assert.equal(await page.locator('#root').evaluate(element => element.inert), true)
   // The onboarding-only sheet follows the Desktop surface through a root mark. A :root:has() scope

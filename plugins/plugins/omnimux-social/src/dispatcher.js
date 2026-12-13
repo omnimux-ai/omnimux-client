@@ -1,11 +1,17 @@
 import { IOS_PLATFORM_BUNDLE_IDS } from './constants.js'
 import { evaluateAccountConsistency, evaluateMatrixConsistency } from './engine/consistency.js'
+import {
+  assertAccountAgentUsable,
+  assertProfilesAgentUsable,
+  findBlockingAccountForProfile,
+} from './accounts/permission.js'
 import { probeAccountLogin } from './accounts/login-probe.js'
 import { resolveAccountProfileUrl, validateNavigationUrl } from './accounts/profile-url.js'
 import { buildTransportMatrix } from './analytics/transport-matrix.js'
 import { SocialError } from './errors.js'
 import { redactAny } from './redact.js'
 import { resolveExitKey } from './risk/controller.js'
+import { requireConfirm } from '../lib/host-kit.js'
 
 const MAX_BATCH_ACCOUNTS = 100
 const NETWORK_PROBE_CONCURRENCY = 4
@@ -19,17 +25,6 @@ const BATCH_ACCOUNT_ACTIONS = new Set([
   'restore',
   'delete',
 ])
-
-function requireConfirm(confirm, actionLabel) {
-  if (confirm !== true) {
-    return {
-      ok: false,
-      error: 'confirmation-required',
-      message: `Destructive operation "${actionLabel}" requires explicit confirm: true`,
-    }
-  }
-  return null
-}
 
 function resolveAccountProxyId(acc, profiles = []) {
   if (acc?.proxyId) return acc.proxyId
@@ -236,6 +231,37 @@ export function createSocialDispatcher(deps) {
     return res
   }
 
+  function normalizeExplicitProfileIds(rawList) {
+    const out = []
+    const seen = new Set()
+    for (const raw of Array.isArray(rawList) ? rawList : [rawList]) {
+      if (raw === null || raw === undefined) continue
+      const pid = String(raw).trim()
+      if (!pid || seen.has(pid)) continue
+      seen.add(pid)
+      out.push(pid)
+    }
+    return out
+  }
+
+  async function assertProfileIdsUsableForCaller(profileIds, caller) {
+    if (caller !== 'agent') return
+    const cleaned = normalizeExplicitProfileIds(profileIds)
+    if (cleaned.length === 0) return
+    const allAccounts = await accountsStore.list()
+    assertProfilesAgentUsable(allAccounts, cleaned, caller)
+  }
+
+  async function assertNoDisabledProfilesForWildcard(caller) {
+    if (caller !== 'agent') return
+    const allAccounts = await accountsStore.list()
+    for (const acc of Array.isArray(allAccounts) ? allAccounts : []) {
+      if (!acc?.profileId) continue
+      const blocker = findBlockingAccountForProfile(allAccounts, acc.profileId)
+      if (blocker) assertAccountAgentUsable(blocker, caller)
+    }
+  }
+
   async function safeLoadDriverContext() {
     const [{ profiles }, { proxies }, devices] = await Promise.all([
       driver.listProfiles().catch((err) => {
@@ -408,6 +434,9 @@ export function createSocialDispatcher(deps) {
 
     switch (action) {
       case 'create': {
+        if (caller === 'agent' && params.profileId) {
+          await assertProfileIdsUsableForCaller([params.profileId], caller)
+        }
         const wantsDevice = params.runtimeKind === 'device' || Boolean(params.deviceId)
         if (wantsDevice) {
           if (params.deviceProvider === 'cloud') {
@@ -450,10 +479,18 @@ export function createSocialDispatcher(deps) {
         return { ok: true, account: enriched }
       }
       case 'update': {
+        const targetId = params.accountId || params.id
+        if (caller === 'agent') {
+          const existing = await accountsStore.getById(targetId)
+          assertAccountAgentUsable(existing, caller)
+          if (params.profileId) {
+            await assertProfileIdsUsableForCaller([params.profileId], caller)
+          }
+        }
         if (params.deviceId && devicesStore) {
           await devicesStore.getById(params.deviceId)
         }
-        const updated = await accountsStore.update(params.accountId || params.id, params, { caller })
+        const updated = await accountsStore.update(targetId, params, { caller })
         if (
           updated.runtimeKind !== 'device' &&
           params.proxyId !== undefined &&
@@ -475,6 +512,10 @@ export function createSocialDispatcher(deps) {
       case 'bind_profile': {
         const accountId = params.accountId || params.id
         const acc = await accountsStore.getById(accountId)
+        assertAccountAgentUsable(acc, caller)
+        if (params.profileId) {
+          await assertProfileIdsUsableForCaller([params.profileId], caller)
+        }
         let profileId = params.profileId || acc.profileId || null
         if (!profileId && params.createProfile !== false) {
           const createdProf = await driver.upsertProfile({
@@ -498,6 +539,7 @@ export function createSocialDispatcher(deps) {
       case 'launch_environment':
       case 'launch_browser': {
         const acc = await accountsStore.getById(params.accountId || params.id)
+        assertAccountAgentUsable(acc, caller)
         if (acc.runtimeKind === 'device') {
           if (!acc.deviceId) {
             throw new SocialError('invalid-input', '该手机账号尚未绑定本地 iOS 设备，请先在详情中绑定设备')
@@ -571,6 +613,7 @@ export function createSocialDispatcher(deps) {
       case 'stop_environment':
       case 'stop_browser': {
         const acc = await accountsStore.getById(params.accountId || params.id)
+        assertAccountAgentUsable(acc, caller)
         if (acc.runtimeKind === 'device') {
           const released = acc.deviceId
             ? deviceDriver?.releaseLease?.({ deviceId: acc.deviceId, accountId: acc.id }) || { released: false }
@@ -586,6 +629,7 @@ export function createSocialDispatcher(deps) {
       }
       case 'probe_login': {
         const acc = await accountsStore.getById(params.accountId || params.id)
+        assertAccountAgentUsable(acc, caller)
         if (acc.runtimeKind === 'device') {
           if (!acc.deviceId || !deviceDriver) {
             const [enriched] = await enrichAccounts([acc])
@@ -623,6 +667,15 @@ export function createSocialDispatcher(deps) {
       }
       case 'start_login': {
         if (!loginFlow) throw new SocialError('runtime-unavailable', 'Interactive login flow manager is not configured')
+        if (caller === 'agent') {
+          if (params.accountId) {
+            const acc = await accountsStore.getById(params.accountId)
+            assertAccountAgentUsable(acc, caller)
+          }
+          if (params.profileId) {
+            await assertProfileIdsUsableForCaller([params.profileId], caller)
+          }
+        }
         return loginFlow.startLogin(params, { caller })
       }
       case 'confirm_device_login': {
@@ -658,15 +711,35 @@ export function createSocialDispatcher(deps) {
       }
       case 'cancel_login': {
         if (!loginFlow) throw new SocialError('runtime-unavailable', 'Interactive login flow manager is not configured')
+        if (caller === 'agent' && params.sessionId) {
+          const session = loginFlow.getSession(params.sessionId)
+          if (session?.accountId) {
+            const acc = await accountsStore.getById(session.accountId)
+            assertAccountAgentUsable(acc, caller)
+          }
+          if (session?.profileId) {
+            await assertProfileIdsUsableForCaller([session.profileId], caller)
+          }
+        }
         return loginFlow.cancelSession(params.sessionId)
       }
       case 'archive': {
-        const updated = await accountsStore.update(params.accountId || params.id, { status: 'archived' }, { caller })
+        const targetId = params.accountId || params.id
+        if (caller === 'agent') {
+          const existing = await accountsStore.getById(targetId)
+          assertAccountAgentUsable(existing, caller)
+        }
+        const updated = await accountsStore.update(targetId, { status: 'archived' }, { caller })
         const [enriched] = await enrichAccounts([updated])
         return { ok: true, account: enriched }
       }
       case 'restore': {
-        const updated = await accountsStore.update(params.accountId || params.id, { status: 'active' }, { caller })
+        const targetId = params.accountId || params.id
+        if (caller === 'agent') {
+          const existing = await accountsStore.getById(targetId)
+          assertAccountAgentUsable(existing, caller)
+        }
+        const updated = await accountsStore.update(targetId, { status: 'active' }, { caller })
         const [enriched] = await enrichAccounts([updated])
         return { ok: true, account: enriched }
       }
@@ -674,6 +747,10 @@ export function createSocialDispatcher(deps) {
         const guard = requireConfirm(params.confirm, 'delete_account')
         if (guard) return guard
         const targetId = params.accountId || params.id
+        if (caller === 'agent') {
+          const existing = await accountsStore.getById(targetId)
+          assertAccountAgentUsable(existing, caller)
+        }
         const removed = await accountsStore.remove(targetId)
         await analyticsService?.deleteAccountData?.(targetId)?.catch?.((err) => {
           logger?.warn?.('omnimux-social: analytics deleteAccountData warning', {
@@ -696,6 +773,7 @@ export function createSocialDispatcher(deps) {
       }
       case 'check_network': {
         const acc = await accountsStore.getById(params.accountId || params.id)
+        assertAccountAgentUsable(acc, caller)
         if (acc.runtimeKind === 'device') {
           const device = acc.deviceId && devicesStore ? await devicesStore.getById(acc.deviceId).catch(() => null) : null
           return {
@@ -781,6 +859,7 @@ export function createSocialDispatcher(deps) {
             accountIds.map(async (accountId) => {
               try {
                 const acc = await accountsStore.getById(accountId)
+                assertAccountAgentUsable(acc, caller)
                 return { accountId, acc, proxyId: resolveAccountProxyId(acc, profiles), error: null }
               } catch (err) {
                 return { accountId, acc: null, proxyId: null, error: err instanceof Error ? err.message : String(err) }
@@ -829,6 +908,9 @@ export function createSocialDispatcher(deps) {
             let acc = null
             try {
               acc = await accountsStore.getById(accountId)
+              if (batchAction !== 'check_consistency') {
+                assertAccountAgentUsable(acc, caller)
+              }
               if (batchAction === 'launch_browser' || batchAction === 'probe_login') {
                 const isDevice = acc.runtimeKind === 'device'
                 if ((!isDevice && !acc.profileId) || (isDevice && !acc.deviceId)) {
@@ -1107,6 +1189,9 @@ export function createSocialDispatcher(deps) {
         if (!sessionPool) {
           return { ok: true, released: false, releasedCount: 0, residentSessions: { count: 0, sessions: [] } }
         }
+        if (params.profileId) {
+          await assertProfileIdsUsableForCaller([params.profileId], caller)
+        }
         const res = params.profileId
           ? await sessionPool.releaseProfile(params.profileId, 'manual-release')
           : await sessionPool.releaseAll('manual-release')
@@ -1165,12 +1250,18 @@ export function createSocialDispatcher(deps) {
       }
       case 'list_personas':
         return { ok: true, ...(await driver.listPersonas()) }
-      case 'upsert_profile':
-        return driver.upsertProfile(params.profile || params)
+      case 'upsert_profile': {
+        const profileInput = params.profile || params
+        if (typeof profileInput?.id === 'string' && profileInput.id.trim()) {
+          await assertProfileIdsUsableForCaller([profileInput.id], caller)
+        }
+        return driver.upsertProfile(profileInput)
+      }
       case 'batch_profiles':
         return driver.batchCreateProfiles(params)
       case 'launch_profile': {
         const profileId = params.profileId || params.id
+        await assertProfileIdsUsableForCaller([profileId], caller)
         const cdp = params.cdp !== false
         let targetUrl = validateNavigationUrl(params.url)
         if (!targetUrl && profileId) {
@@ -1202,34 +1293,42 @@ export function createSocialDispatcher(deps) {
       }
       case 'stop_profile': {
         const targetProfileId = params.profileId || params.id
+        await assertProfileIdsUsableForCaller([targetProfileId], caller)
         sessionPool?.dropProfile?.(targetProfileId)
         return driver.stopProfile({ id: targetProfileId })
       }
       case 'clone':
       case 'clone_profile':
+        await assertProfileIdsUsableForCaller([params.profileId], caller)
         return driver.cloneProfile({ profileId: params.profileId, name: params.name, count: params.count })
       case 'rerandomize':
+        await assertProfileIdsUsableForCaller([params.profileId], caller)
         return driver.randomizeFingerprint({
           profileId: params.profileId,
           persona: params.persona,
           personaId: params.personaId || params.persona_id,
         })
       case 'reset_fingerprint':
+        await assertProfileIdsUsableForCaller([params.profileId], caller)
         return driver.resetFingerprint({ profileId: params.profileId })
       case 'trash':
       case 'trash_profile':
+        await assertProfileIdsUsableForCaller([params.profileId], caller)
         sessionPool?.dropProfile?.(params.profileId)
         return driver.trashProfile({ profileId: params.profileId })
       case 'trash_list':
         return { ok: true, ...(await driver.listTrash()) }
       case 'restore_profile':
+        await assertProfileIdsUsableForCaller([params.profileId], caller)
         return driver.restoreTrash({ profileId: params.profileId })
       case 'purge': {
         const guard = requireConfirm(params.confirm, 'purge_profile')
         if (guard) return guard
+        await assertProfileIdsUsableForCaller([params.profileId], caller)
         return driver.purgeTrash({ profileId: params.profileId })
       }
       case 'detect_suite':
+        await assertProfileIdsUsableForCaller([params.profileId], caller)
         return driver.checkFingerprint({ profileId: params.profileId, detectUrl: params.detectUrl })
 
       // Proxies
@@ -1259,6 +1358,7 @@ export function createSocialDispatcher(deps) {
       case 'save_blocklist':
         return driver.saveBlocklist({ name: params.name, content: params.content, text: params.text })
       case 'bind_blocklist':
+        await assertProfileIdsUsableForCaller([params.profileId], caller)
         return driver.bindBlocklist({ profileId: params.profileId, blocklists: params.blocklists })
       case 'delete_blocklist': {
         const guard = requireConfirm(params.confirm, 'delete_blocklist')
@@ -1269,17 +1369,54 @@ export function createSocialDispatcher(deps) {
       // Extensions & Mirror
       case 'list_extensions':
         return { ok: true, ...(await driver.listExtensions({ profileId: params.profileId })) }
-      case 'install_extension':
+      case 'install_extension': {
+        const explicitIds = normalizeExplicitProfileIds([
+          params.profileId,
+          ...(Array.isArray(params.profileIds) ? params.profileIds : []),
+        ])
+        if (caller === 'agent') {
+          if (explicitIds.length === 0) {
+            await assertNoDisabledProfilesForWildcard(caller)
+          } else {
+            await assertProfileIdsUsableForCaller(explicitIds, caller)
+          }
+          return driver.installExtension({
+            ...params,
+            ...(explicitIds.length > 0
+              ? { profileId: explicitIds.length === 1 ? explicitIds[0] : undefined, profileIds: explicitIds }
+              : { profileId: undefined, profileIds: undefined }),
+          })
+        }
         return driver.installExtension(params)
+      }
       case 'remove_extension': {
         const guard = requireConfirm(params.confirm, 'remove_extension')
         if (guard) return guard
+        const explicitIds = normalizeExplicitProfileIds([params.profileId])
+        if (caller === 'agent') {
+          if (explicitIds.length === 0) {
+            await assertNoDisabledProfilesForWildcard(caller)
+          } else {
+            await assertProfileIdsUsableForCaller(explicitIds, caller)
+          }
+          return driver.removeExtension({
+            extensionId: params.extensionId,
+            ...(explicitIds[0] ? { profileId: explicitIds[0] } : {}),
+          })
+        }
         return driver.removeExtension({ extensionId: params.extensionId, profileId: params.profileId })
       }
       case 'mirror_status':
         return { ok: true, mirror: await driver.getMirrorStatus() }
-      case 'mirror_start':
+      case 'mirror_start': {
+        const mirrorCandidates = [
+          ...(Array.isArray(params.profileIds) ? params.profileIds : []),
+          params.sourceProfileId,
+          ...(Array.isArray(params.targetProfileIds) ? params.targetProfileIds : []),
+        ]
+        await assertProfileIdsUsableForCaller(mirrorCandidates, caller)
         return { ok: true, mirror: await driver.startMirror(params) }
+      }
       case 'mirror_stop':
         return { ok: true, mirror: await driver.stopMirror() }
 
@@ -1288,7 +1425,8 @@ export function createSocialDispatcher(deps) {
     }
   }
 
-  async function manageTeamSync(params = {}) {
+  async function manageTeamSync(params = {}, opts = {}) {
+    const caller = opts.caller === 'ui' ? 'ui' : 'agent'
     const action = String(params.action || 'status').trim()
     switch (action) {
       case 'status':
@@ -1318,10 +1456,13 @@ export function createSocialDispatcher(deps) {
         return teamClient.rotateOrgKey()
       }
       case 'launch_profile':
+        await assertProfileIdsUsableForCaller([params.profileId], caller)
         return teamClient.launchTeamProfile(params)
       case 'stop_profile':
+        await assertProfileIdsUsableForCaller([params.profileId], caller)
         return teamClient.stopTeamProfile(params)
       case 'share_local_profile':
+        await assertProfileIdsUsableForCaller([params.localProfileId, params.profileId], caller)
         return teamClient.shareLocalProfile(params)
       case 'audit_logs':
         return teamClient.listAuditLogs(params)
@@ -1463,6 +1604,7 @@ export function createSocialDispatcher(deps) {
         return publishOrchestrator.deleteRecord({
           recordId: params.recordId,
           confirm: params.confirm,
+          caller,
         })
       }
       default:
@@ -1498,6 +1640,10 @@ export function createSocialDispatcher(deps) {
       case 'overview':
         return getRiskOverview()
       case 'set_stage': {
+        if (caller === 'agent' && params.accountId) {
+          const acc = await accountsStore.getById(params.accountId)
+          assertAccountAgentUsable(acc, caller)
+        }
         const risk = await riskController.setStage({
           accountId: params.accountId,
           stage: params.stage,
@@ -1507,6 +1653,7 @@ export function createSocialDispatcher(deps) {
       }
       case 'run_probe': {
         const acc = await accountsStore.getById(params.accountId)
+        assertAccountAgentUsable(acc, caller)
         const res = await riskController.runRecoveryProbe({
           accountId: acc.id,
           caller,
@@ -1628,18 +1775,20 @@ export function createSocialDispatcher(deps) {
     return targetCollector.getCapabilities()
   }
 
-  async function collectProfile(params = {}, _opts = {}) {
+  async function collectProfile(params = {}, opts = {}) {
     if (!targetCollector) {
       throw new SocialError('runtime-unavailable', 'TargetDataCollector is not configured')
     }
-    return targetCollector.collectProfile(params)
+    const caller = opts.caller === 'ui' ? 'ui' : 'agent'
+    return targetCollector.collectProfile({ ...params, caller })
   }
 
-  async function collectPost(params = {}, _opts = {}) {
+  async function collectPost(params = {}, opts = {}) {
     if (!targetCollector) {
       throw new SocialError('runtime-unavailable', 'TargetDataCollector is not configured')
     }
-    return targetCollector.collectPost(params)
+    const caller = opts.caller === 'ui' ? 'ui' : 'agent'
+    return targetCollector.collectPost({ ...params, caller })
   }
 
   async function manageDataCollection(params = {}, opts = {}) {

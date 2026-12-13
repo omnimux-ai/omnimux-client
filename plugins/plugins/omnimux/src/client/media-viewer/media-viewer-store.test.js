@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMediaViewerStore, clearPersistedMediaViewerStore } from './media-viewer-store.js';
+import { createMediaViewerStore, clearPersistedMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 
 test('media-viewer-store: addMedia and activeId tracking', () => {
   const store = createMediaViewerStore();

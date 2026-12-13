@@ -2,14 +2,10 @@ import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync } fr
 import { join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { atomicWriteFileSync } from './atomic-write.js'
+import { resolveDshHome } from '../../lib/host-kit.js'
 import { CREDENTIAL_REF } from './omnimux-auth.js'
 
-/**
- * @param {string | undefined} homeDir
- */
-export function resolveDshHome(homeDir) {
-  return homeDir || process.env.DSH_HOME || join(homedir(), '.dsh')
-}
+export { resolveDshHome }
 
 /**
  * Scans and cleans up stale login flow files in ~/.config/omnimux/login-flows/
@@ -111,7 +107,7 @@ export function createTokenStore(opts = {}) {
   const env = opts.env || process.env
   const underTest = runningUnderNodeTest()
   const now = opts.now || Date.now
-  const home = resolveDshHome(opts.homeDir)
+  const home = resolveDshHome(opts.homeDir, env)
   const realDshHome = join(homedir(), '.dsh')
   const realConfigDir = join(homedir(), '.config', 'omnimux')
   const sandboxRoot = join(tmpdir(), `omnimux-node-test-${process.pid}`)

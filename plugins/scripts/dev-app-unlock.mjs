@@ -15,6 +15,7 @@
  * - 仅在用户明确授权后由脚本/命令执行。
  */
 import http from 'node:http';
+import { inspectDevUpgradeLock } from './dev-upgrade-lock.mjs';
 import {
   verifiedDevMainPids,
   verifiedDevAppPids,
@@ -167,9 +168,18 @@ export async function probeDevStatus(port = CDP_PORT) {
  * @param {{
  *   spawn?: (command: string, args: string[], options: { stdio: string, env: NodeJS.ProcessEnv }) => { status: number | null },
  *   probe?: typeof probeDevStatus,
+ *   devHome?: string,
+ *   inspectUpgradeLock?: () => { busy: boolean, detail?: string },
  * }} [deps]
  */
 export async function unlockDevApp(port = CDP_PORT, deps = {}) {
+  const checkLock = deps.inspectUpgradeLock ?? (() => inspectDevUpgradeLock({ devHome: deps.devHome }));
+  const lock = checkLock();
+  if (lock.busy) {
+    const detail = `共享 Dev 正在执行升级事务，禁止解锁或重启：${lock.detail}`;
+    console.error(`✗ ${detail}`);
+    return { ok: false, error: 'dev-upgrade-in-progress', detail };
+  }
   const probe = deps.probe ?? probeDevStatus;
   const launch = () => launchApp('OmniMux Dev', deps.spawn ? { spawn: deps.spawn } : {});
   console.log('== 启动 OmniMux Dev 深度更新一键解锁 ==');

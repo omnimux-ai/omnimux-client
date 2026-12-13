@@ -355,6 +355,44 @@ it.each(['desktop', 'work', 'default'])('offers the Browser in %s without enabli
   }
 })
 
+it('respects Computer Use platform support without advertising App Cast previews', () => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const manifestPath = join(dir, 'package.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  manifest.dsh.profile.bundles.push('@deepseek-ai/dsh-cua-bundle')
+  writeFileSync(manifestPath, JSON.stringify(manifest))
+
+  const profile = loadNextProfile(dir, manager.home)
+  const officialLayer = profile.layers.find(layer => layer.packageName === '@deepseek-ai/dsh-cua-bundle')
+  const initial = composeEntries(profile.layers.map(layer => layer.patches))
+  const reloaded = composeEntries([readNextProfilePatches(dir, manager.home, [])])
+  if (process.platform !== 'darwin' && process.platform !== 'win32') {
+    expect(officialLayer).toBeUndefined()
+    expect(profile.skippedBundles).toContainEqual(expect.objectContaining({
+      packageName: '@deepseek-ai/dsh-cua-bundle',
+      reason: expect.stringContaining('UnsupportedBundlePlatformError'),
+    }))
+    for (const rows of [initial, reloaded]) {
+      expect(rows.some(row => ['app-cast', 'ui-cua', 'cua-provider-registry'].includes(row.id))).toBe(false)
+    }
+    return
+  }
+  expect(officialLayer, JSON.stringify(profile.skippedBundles)).toBeDefined()
+  const upstream = composeEntries([officialLayer!.patches])
+  for (const rows of [initial, reloaded]) {
+    expect(rows.find(row => row.id === 'app-cast')).toMatchObject({ name: '@deepseek-ai/dsh-app-cast', disabled: true })
+    expect(rows.find(row => row.id === 'cua-provider-registry')).toMatchObject({ name: '@deepseek-ai/dsh-computer-use' })
+    expect(rows.find(row => row.id === 'ui-cua')).toMatchObject({ name: '@deepseek-ai/dsh-cua' })
+    expect(rows.find(row => row.id === 'cua-provider-registry')?.disabled).not.toBe(true)
+    expect(rows.find(row => row.id === 'ui-cua')?.disabled).not.toBe(true)
+    expect(rows.find(row => row.id === 'cua-animations')).toMatchObject({ name: '@deepseek-ai/dsh-cua-animations' })
+    for (const id of ['cua-macos', 'cua-windows', 'cua-animations']) {
+      expect(rows.find(row => row.id === id)).toEqual(upstream.find(row => row.id === id))
+    }
+  }
+})
+
 it('composes optional AA and Market while retaining the official Web layout', () => {
   const manager = profiles()
   const dir = manager.ensure('desktop')

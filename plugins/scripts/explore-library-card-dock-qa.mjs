@@ -60,9 +60,9 @@ async function bundleGuide(mutateSource) {
         import React from 'react'
         import { createRoot } from 'react-dom/client'
         import { SessionGuide } from '${entry}'
-        import { createGuideStore } from '${resolve(ROOT, 'plugins/omnimux/src/client/session-guide/state.js')}'
-        import { guideZh } from '${resolve(ROOT, 'plugins/omnimux/src/client/session-guide/catalog.js')}'
-        import { getGlobalAttachmentStore } from '${resolve(ROOT, 'plugins/omnimux/src/client/attachments/store.ts')}'
+        import { createGuideStore } from '${resolve(ROOT, 'packages/client-shared/src/session-guide-state.js')}'
+        import { guideZh } from '${resolve(ROOT, 'plugins/omnimux-inspiration/src/explore/catalog.js')}'
+        import { getGlobalAttachmentStore } from '${resolve(ROOT, 'packages/client-shared/src/attachments-store.js')}'
         window.__qa = { React, createRoot, SessionGuide, createGuideStore, guideZh, getGlobalAttachmentStore }
       `,
       resolveDir: ROOT,

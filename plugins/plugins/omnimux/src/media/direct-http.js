@@ -18,6 +18,78 @@ import { appendMediaTaskLog } from './task-log.js'
 export const DIRECT_MEDIA_GENERATE_ROUTE = '/omnimux/api/media/generate'
 
 /**
+ * Resolve and confine a direct-media output path under the managed output root,
+ * rejecting path traversal, outside absolute paths, directories, and symlinks.
+ *
+ * @param {unknown} rawDest
+ * @param {string | undefined} baseDir
+ * @param {'image' | 'video'} kind
+ * @returns {{ ok: true, dest: string } | { ok: false, error: 'invalid-dest' }}
+ */
+export function resolveDirectMediaDest(rawDest, baseDir, kind) {
+  const ext = kind === 'video' ? 'mp4' : 'png'
+  const rootInput = path.resolve(baseDir || path.join(os.tmpdir(), 'omnimux-generations'))
+  fs.mkdirSync(rootInput, { recursive: true })
+  const canonicalRoot = fs.realpathSync(rootInput)
+
+  if (rawDest === undefined || rawDest === null || rawDest === '') {
+    return {
+      ok: true,
+      dest: path.join(canonicalRoot, `direct_${kind}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`),
+    }
+  }
+  if (typeof rawDest !== 'string' || rawDest.includes('\0') || !rawDest.trim()) {
+    return { ok: false, error: 'invalid-dest' }
+  }
+
+  const unresolved = path.resolve(canonicalRoot, rawDest)
+  let ancestor = unresolved
+  const tail = []
+  while (!fs.existsSync(ancestor)) {
+    const parent = path.dirname(ancestor)
+    if (parent === ancestor) return { ok: false, error: 'invalid-dest' }
+    tail.unshift(path.basename(ancestor))
+    ancestor = parent
+  }
+
+  let realAncestor
+  try {
+    realAncestor = fs.realpathSync(ancestor)
+  } catch {
+    return { ok: false, error: 'invalid-dest' }
+  }
+
+  const resolvedCandidate = tail.length > 0 ? path.join(realAncestor, ...tail) : realAncestor
+  const rel = path.relative(canonicalRoot, resolvedCandidate)
+  if (!rel || rel === '.' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return { ok: false, error: 'invalid-dest' }
+  }
+
+  let cursor = canonicalRoot
+  for (const segment of rel.split(path.sep)) {
+    cursor = path.join(cursor, segment)
+    try {
+      const stat = fs.lstatSync(cursor)
+      if (stat.isSymbolicLink()) return { ok: false, error: 'invalid-dest' }
+    } catch (err) {
+      if (err?.code === 'ENOENT') break
+      return { ok: false, error: 'invalid-dest' }
+    }
+  }
+
+  try {
+    const leafStat = fs.lstatSync(resolvedCandidate)
+    if (leafStat.isSymbolicLink() || leafStat.isDirectory()) {
+      return { ok: false, error: 'invalid-dest' }
+    }
+  } catch (err) {
+    if (err?.code !== 'ENOENT') return { ok: false, error: 'invalid-dest' }
+  }
+
+  return { ok: true, dest: resolvedCandidate }
+}
+
+/**
  * Direct Media Generation HTTP Route.
  * Bypasses LLM Agent conversation loops, directly dispatching to the hub's media execution engines.
  *
@@ -27,6 +99,8 @@ export const DIRECT_MEDIA_GENERATE_ROUTE = '/omnimux/api/media/generate'
  *   executeVideo: (req: object) => Promise<any>,
  *   runtimeSettings?: object,
  *   storageDir?: string,
+ *   outputDir?: string,
+ *   getConnection?: () => { requestRejection: (req: import('node:http').IncomingMessage) => number | undefined } | undefined,
  * }} deps
  */
 export function registerDirectMediaRoutes(webServer, deps) {
@@ -44,10 +118,8 @@ export function registerDirectMediaRoutes(webServer, deps) {
         return
       }
 
-      if (deps.getConnection || peer !== undefined) {
-        const rejected = requestRejection(req, deps.getConnection, peer)
-        if (rejected) { sendJson(res, rejected, { ok: false, error: 'request-not-authorized' }); return }
-      }
+      const rejected = requestRejection(req, deps?.getConnection, peer)
+      if (rejected !== undefined) { sendJson(res, rejected, { ok: false, error: 'request-not-authorized' }); return }
       let body
       try {
         body = await readJsonBody(req)
@@ -78,18 +150,12 @@ export function registerDirectMediaRoutes(webServer, deps) {
         return
       }
 
-      // 准备可写临时输出路径
-      const destDir = path.join(os.tmpdir(), 'omnimux-generations')
-      try {
-        if (!fs.existsSync(destDir)) {
-          fs.mkdirSync(destDir, { recursive: true })
-        }
-      } catch {
-        // ignore mkdir error if already exists
+      const resolvedDest = resolveDirectMediaDest(body.dest, deps?.outputDir, kind)
+      if (!resolvedDest.ok) {
+        sendJson(res, 400, { ok: false, error: resolvedDest.error, code: resolvedDest.error })
+        return
       }
-
-      const ext = kind === 'video' ? 'mp4' : 'png'
-      const dest = body.dest || path.join(destDir, `direct_${kind}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`)
+      const dest = resolvedDest.dest
 
       // 账本引用需提升到 try 外：catch 分支要按记录回写 failed 状态（#3011, #3062）
       const ledgerOpts = deps?.storageDir ? { storageDir: deps.storageDir } : {}

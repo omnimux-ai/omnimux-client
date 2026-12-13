@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -9,13 +10,14 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { createAttachmentStore } from './attachments/store.ts'
+import { createAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import { createLinkReference, normalizeUserLinkInput, validLinkUrl } from './attachments/linkReference.ts'
 import { createComposerAddController } from './composer-add/controller.js'
 import { en, zh } from './locales.js'
+import { createWelcomeHeaderElement, resolveGreetingUserName, syncWelcomeGreeting } from './welcome-greeting.js'
 
 const zhLookup = new Map(Object.entries(zh))
-import { createWelcomeHeaderElement, resolveGreetingUserName, syncWelcomeGreeting } from './welcome-greeting.js'
+const translateZh = (k) => zhLookup.get(k) || k
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, '../../../..')
@@ -117,7 +119,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
     let model1 = null
     const controller = createComposerAddController({
       store,
-      t: (k) => zh[k] || k,
+      t: translateZh,
       getCurrentSessionId: () => 's1',
       subscribeCurrentSession: () => () => {},
       renderLibrary: (next) => { model1 = next },
@@ -135,7 +137,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
     let model2 = null
     const mixedController = createComposerAddController({
       store: createAttachmentStore(),
-      t: (k) => zh[k] || k,
+      t: translateZh,
       getCurrentSessionId: () => 's2',
       subscribeCurrentSession: () => () => {},
       renderLibrary: (next) => { model2 = next },
@@ -160,7 +162,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
   it('H-11: ScenarioSelection omits single-option scenarios and separates provider/model with slash', async () => {
     const { ScenarioSelection } = await loadJsxModule('ScenarioSelection.jsx')
     const singleHtml = renderToStaticMarkup(React.createElement(ScenarioSelection, {
-      t: (k) => zh[k] || k,
+      t: translateZh,
       scope: { getSnapshot: () => ({ value: {} }) },
       value: { byokProviders: [] },
       busy: false,
@@ -187,7 +189,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
     assert.equal(nonMediaOnlyHtml, '')
 
     const multiHtml = renderToStaticMarkup(React.createElement(ScenarioSelection, {
-      t: (k) => zh[k] || k,
+      t: translateZh,
       scope: { getSnapshot: () => ({ value: {} }) },
       value: {
         byokProviders: [
@@ -228,7 +230,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       const container = dom.window.document.getElementById('root')
       root = createRoot(container)
       await act(async () => {
-        root.render(React.createElement(ReferenceStorageSection, { t: (k) => zh[k] || k }))
+        root.render(React.createElement(ReferenceStorageSection, { t: translateZh }))
       })
       await act(async () => {
         await new Promise((r) => setTimeout(r, 10))
@@ -292,7 +294,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       const container = dom.window.document.getElementById('root')
       root = createRoot(container)
       await act(async () => {
-        root.render(React.createElement(ClipContextChip, { bridge, sessionId: 's1', t: (k) => zh[k] || k }))
+        root.render(React.createElement(ClipContextChip, { bridge, sessionId: 's1', t: translateZh }))
       })
       const text = container.textContent || ''
       assert.match(text, /Demo Cut/)
@@ -376,10 +378,10 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
     const bridgeSrc = readFileSync(join(here, 'composer-add/AttachmentSubmitBridge.jsx'), 'utf8')
     assert.match(bridgeSrc, /blockedPointerRef\.current = false\s+const before = armedCountRef\.current\s+btn\.click\(\)\s+return armedCountRef\.current > before/)
     assert.match(profileSrc, /phase !== 'saved'/)
-    const catalogSrc = readFileSync(join(here, 'session-guide/catalog.js'), 'utf8')
+    const catalogSrc = readFileSync(join(here, '../../../omnimux-inspiration/src/explore/catalog.js'), 'utf8')
     assert.ok(!catalogSrc.includes('BGGG Amazon Data · Review Scraper'))
 
-    const presetsSrc = readFileSync(join(here, 'presets/CreativePresetsModal.jsx'), 'utf8')
+    const presetsSrc = readFileSync(join(here, '../../../../packages/client-shared/src/presets/CreativePresetsModal.jsx'), 'utf8')
     assert.match(presetsSrc, /if \(!isOpen\)\s*\{\s*setSearchQuery\(''\)\s*setSelectedSubCategory\('all'\)/)
     assert.match(presetsSrc, /黄金钩子/)
     assert.ok(!presetsSrc.includes('黄金亮点 / Hook'))
@@ -460,21 +462,17 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       platform: 'node',
       jsx: 'automatic',
       nodePaths: [resolve(repo, 'packages/dsh-ui-kit/node_modules'), resolve(repo, '../node_modules')],
-      external: ['react', 'react-dom'],
-      plugins: [{
-        name: 'css-module-stub',
-        setup(b) {
-          b.onLoad({ filter: /\.css$/ }, () => ({ contents: 'export default new Proxy({}, { get: (_, k) => String(k) })', loader: 'js' }))
+      external: ['react', 'react-dom', 'react/jsx-runtime'],
+      plugins: [
+        dshPrimitivesForTest(),
+        {
+          name: 'css-module-stub',
+          setup(b) {
+            b.onLoad({ filter: /\.css$/ }, () => ({ contents: 'export default new Proxy({}, { get: (_, k) => String(k) })', loader: 'js' }))
+          },
         },
-      }],
+      ],
     })
-    const kitMod = { exports: {} }
-    new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => {
-      if (id === 'react') return React
-      if (id === 'react-dom') return require('react-dom')
-      return require(id)
-    }, kitMod, kitMod.exports)
-    const { Drawer, ConfirmModal } = kitMod.exports
 
     const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' })
     const saved = {
@@ -490,6 +488,13 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
     }
     Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element, Node: dom.window.Node, KeyboardEvent: dom.window.KeyboardEvent, IS_REACT_ACT_ENVIRONMENT: true })
+    const kitMod = { exports: {} }
+    new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => {
+      if (id === 'react') return React
+      if (id === 'react-dom') return require('react-dom')
+      return require(id)
+    }, kitMod, kitMod.exports)
+    const { Drawer, ConfirmModal } = kitMod.exports
     const root = createRoot(dom.window.document.getElementById('root'))
     let drawerCloses = 0
     let confirmCloses = 0
@@ -579,21 +584,17 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       platform: 'node',
       jsx: 'automatic',
       nodePaths: [resolve(repo, 'packages/dsh-ui-kit/node_modules'), resolve(repo, '../node_modules')],
-      external: ['react', 'react-dom'],
-      plugins: [{
-        name: 'css-module-stub',
-        setup(b) {
-          b.onLoad({ filter: /\.css$/ }, () => ({ contents: 'export default new Proxy({}, { get: (_, k) => String(k) })', loader: 'js' }))
+      external: ['react', 'react-dom', 'react/jsx-runtime'],
+      plugins: [
+        dshPrimitivesForTest(),
+        {
+          name: 'css-module-stub',
+          setup(b) {
+            b.onLoad({ filter: /\.css$/ }, () => ({ contents: 'export default new Proxy({}, { get: (_, k) => String(k) })', loader: 'js' }))
+          },
         },
-      }],
+      ],
     })
-    const kitMod = { exports: {} }
-    new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => {
-      if (id === 'react') return React
-      if (id === 'react-dom') return require('react-dom')
-      return require(id)
-    }, kitMod, kitMod.exports)
-    const { Drawer } = kitMod.exports
 
     const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' })
     const saved = {
@@ -609,6 +610,13 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
     }
     Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element, Node: dom.window.Node, KeyboardEvent: dom.window.KeyboardEvent, IS_REACT_ACT_ENVIRONMENT: true })
+    const kitMod = { exports: {} }
+    new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => {
+      if (id === 'react') return React
+      if (id === 'react-dom') return require('react-dom')
+      return require(id)
+    }, kitMod, kitMod.exports)
+    const { Drawer } = kitMod.exports
     const root = createRoot(dom.window.document.getElementById('root'))
     let lowerCloses = 0
     let upperCloses = 0

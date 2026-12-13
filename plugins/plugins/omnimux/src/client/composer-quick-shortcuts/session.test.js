@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
 import { resolveComposerSessionId } from './session.js'
-import { isBlankConversation, isBotRoomRelaySession } from '../session-guide/state.js'
+import { isBlankConversation, isBotRoomRelaySession } from '@omnimux/client-shared/session-guide-state'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 

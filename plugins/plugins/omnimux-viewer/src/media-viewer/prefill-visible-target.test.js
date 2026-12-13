@@ -5,7 +5,7 @@ import {
   peekComposerPrefill,
   queueComposerPrefill,
   resetComposerPrefill,
-} from '../../../omnimux/src/client/media-viewer/composer-prefill.js';
+} from '@omnimux/client-shared/composer-prefill';
 
 function fakeFrames() {
   const queue = [];

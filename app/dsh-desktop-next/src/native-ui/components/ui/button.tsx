@@ -1,6 +1,6 @@
 import { Button as ButtonPrimitive } from '@base-ui/react/button'
 import { cva, type VariantProps } from 'class-variance-authority'
-import type { ComponentProps } from 'react'
+import type { JSX, ComponentProps } from 'react'
 import { cn } from '../../lib/utils.ts'
 
 const buttonVariants = cva(

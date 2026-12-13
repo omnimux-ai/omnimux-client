@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs'
 import { createRequire, registerHooks, type ModuleHooks } from 'node:module'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL, fileURLToPath } from 'node:url'
 import {
   assertBundlePlatform,
   bundlePatchPaths,
@@ -32,30 +32,28 @@ import { removeLinkProjectionsSafely } from './link-projections.ts'
 import { reclaimLegacyManagedPluginSkills } from './legacy-skill-reclaim.ts'
 import { insideArchive, unpackedPath } from './asar-archive-policy.ts'
 import { compareSemVer } from './omnimux-updater/semver.ts'
-import PLUGIN_TIERS from '../../config/plugin-tiers.json' with { type: 'json' }
 import { ON_DEMAND_BUNDLES, OPTIONAL_BUNDLES, PROFILE_TEMPLATES, RETIRED_PROFILE_BUNDLES, profileOverlays } from './upstream-family.ts'
+import {
+  NEXT_PACKAGE,
+  LEGACY_OMNIMUX_PROFILE,
+  OMNIMUX_PRODUCT_BUNDLES,
+  OMNIMUX_RETIRED_BUNDLES,
+  OMNIMUX_WITHHELD_BUNDLES,
+  WEB_BUNDLES,
+  profileName,
+} from './profile-identity.ts'
 
-export const NEXT_PACKAGE = fileURLToPath(new URL('../package.json', import.meta.url))
-/** Legacy OmniMux Profile name used by the previous desktop shell (`<home>/profiles/omnimux`). */
-export const LEGACY_OMNIMUX_PROFILE = 'omnimux'
-const TIERS = PLUGIN_TIERS as {
-  tiers: { infrastructure: string[]; preview: string[]; beta: string[]; alpha: string[]; retired: string[] }
-}
+export {
+  NEXT_PACKAGE,
+  LEGACY_OMNIMUX_PROFILE,
+  OMNIMUX_PRODUCT_BUNDLES,
+  OMNIMUX_WITHHELD_BUNDLES,
+  WEB_BUNDLES,
+  profileName,
+} from './profile-identity.ts'
 
-export const OMNIMUX_PRODUCT_BUNDLES: readonly string[] = [
-  ...TIERS.tiers.infrastructure,
-  ...TIERS.tiers.preview,
-]
-
-/** Plugins that must never be preinstalled: beta, local-dev alpha, and retired builds. */
-export const OMNIMUX_WITHHELD_BUNDLES: readonly string[] = [
-  ...TIERS.tiers.beta,
-  ...TIERS.tiers.alpha,
-  ...TIERS.tiers.retired,
-]
-
-export const WEB_BUNDLES = [...new Set([...PROFILE_TEMPLATES.web!.bundles, ...OMNIMUX_PRODUCT_BUNDLES])]
 const NEXT_BUNDLE_PATCH = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url))
+const OFFICIAL_CUA_BUNDLE = '@deepseek-ai/dsh-cua-bundle'
 /** How long removing on-demand bundles of another DSH release may hold up a Host start; pnpm runs offline. */
 const ON_DEMAND_REMOVAL_TIMEOUT_MS = 30_000
 export const AA_PACKAGE = '@agents-anywhere/dsh-bridge-next'
@@ -87,16 +85,6 @@ function applyFeatures(manifest: ProfileManifest, features: Features): void {
     ...(features.market ? [COMMUNITY_MARKET_PACKAGE] : []), ...(features.dshMarket ? [DSH_MARKET_PACKAGE] : []),
     ...(features.officialMarket ? [OFFICIAL_MARKET_PACKAGE] : []), ...(features.remoteControl ? [AA_PACKAGE] : [])]
   manifest.dsh.desktopNextPlugins = 1
-}
-
-export function profileName(value: unknown, locale: 'zh' | 'en' = 'zh'): string {
-  if (typeof value !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u.test(value)
-    || /^(?:node_modules|con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu.test(value)) {
-    throw new Error(locale === 'zh'
-      ? 'Profile 名称需为 1–64 个英文字母、数字、下划线或连字符，需以字母或数字开头，且不能是系统保留名称。'
-      : 'Profile names must use 1–64 letters, numbers, underscores, or hyphens, start with a letter or number, and avoid reserved system names.')
-  }
-  return value
 }
 
 export function parseFeatures(value: unknown): Features {
@@ -241,7 +229,7 @@ export class NextProfiles {
       }
     }
     const desktopManagedRetiredDeps: string[] = []
-    for (const bundle of TIERS.tiers.retired) {
+    for (const bundle of OMNIMUX_RETIRED_BUNDLES) {
       if (installationDeps?.has(bundle)) continue
       const depSpec = profileDeps[bundle]
       if (typeof depSpec === 'string' && depSpec.startsWith('file:.materialize-snapshots/')) {
@@ -659,10 +647,18 @@ export function loadNextProfile(
   if (linkTarget !== undefined && !lstatSync(link, { throwIfNoEntry: false })) symlinkSync(linkTarget, link, 'junction')
   const profile = loadProfileDirectory('dsh-desktop-next', projectDir, installAnchor)
   applyProfileLocalBundleOverrides(profile, projectDir, installAnchor, releaseChannel)
-  profile.layers.push({ packageName: 'dsh-desktop-next', packageDir: target,
-    patchPaths: [NEXT_BUNDLE_PATCH], patches: loadOverlayPatches('dsh-desktop-next', NEXT_BUNDLE_PATCH) })
+  appendNextBundleLayer(profile, target)
   syncAgentsAnywhereOverlay(profile, home, installAnchor)
   return profile
+}
+
+function appendNextBundleLayer(profile: Profile, packageDir: string): void {
+  const patches = loadOverlayPatches('dsh-desktop-next', NEXT_BUNDLE_PATCH)
+  if (profile.layers.some(layer => layer.packageName === OFFICIAL_CUA_BUNDLE)) {
+    // App Cast registers a preview preference when mounted. OmniMux has no Desktop GPU frame receiver.
+    patches.push({ id: 'app-cast', name: '@deepseek-ai/dsh-app-cast', disabled: true })
+  }
+  profile.layers.push({ packageName: 'dsh-desktop-next', packageDir, patchPaths: [NEXT_BUNDLE_PATCH], patches })
 }
 
 function syncAgentsAnywhereOverlay(profile: Profile, home: string, installAnchor: string): void {
@@ -709,8 +705,7 @@ export function readNextProfilePatches(
 ) {
   const profile = loadProfileDirectory('dsh-desktop-next', projectDir, NEXT_PACKAGE, { userLayer: false })
   applyProfileLocalBundleOverrides(profile, projectDir, NEXT_PACKAGE, releaseChannel)
-  profile.layers.push({ packageName: 'dsh-desktop-next', packageDir: dirname(NEXT_PACKAGE),
-    patchPaths: [NEXT_BUNDLE_PATCH], patches: loadOverlayPatches('dsh-desktop-next', NEXT_BUNDLE_PATCH) })
+  appendNextBundleLayer(profile, dirname(NEXT_PACKAGE))
   profile.patches = profilePatches === undefined
     ? existsSync(profile.patchPath) ? loadOverlayPatches('dsh-desktop-next', profile.patchPath) : []
     : [...profilePatches]

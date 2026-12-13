@@ -5,7 +5,7 @@ import { Button } from 'dsh-ui-kit';
 import * as jsxRuntime from 'react/jsx-runtime';
 import * as ReactDOM from 'react-dom';
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives';
-import { getGlobalMediaViewerStore } from '../../src/client/media-viewer/media-viewer-store.js';
+import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 import { createGenerationFeedback } from '../../src/client/media-viewer/generation-feedback.js';
 import { bindWorkbenchDeps } from '../../src/client/workbench/host-adapter.js';
 

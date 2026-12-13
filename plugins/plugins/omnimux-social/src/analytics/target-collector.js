@@ -1,5 +1,16 @@
-import { isIP } from 'node:net'
-import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+import {
+  PLATFORM_HOST_DOMAINS,
+  detectPlatformFromUrl,
+  extractDouyinVideoId,
+  extractInstagramShortcode,
+  extractTikTokVideoId,
+  extractTweetId,
+  extractXhsNoteId,
+  extractYouTubeVideoId,
+  hostMatchesDomain,
+  normalizePlatformId,
+} from 'dsh-ui-kit/social-platforms'
+import { isPrivateHostname } from '../../lib/host-kit.js'
 import { SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { ANTI_BOT_CHALLENGE_SELECTOR, detectHumanAuthChallenge, sleep } from '../publish/adapters/common.js'
@@ -27,19 +38,6 @@ const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
 const COLLECTOR_PROFILE_TAG = 'omnimux-data-collector'
 const COLLECTOR_PROFILE_NAME = 'OmniMux 数据采集'
 
-const PLATFORM_HOST_ALLOWLIST = Object.freeze({
-  tiktok: Object.freeze(['tiktok.com']),
-  x: Object.freeze(['x.com', 'twitter.com']),
-  youtube: Object.freeze(['youtube.com', 'youtu.be']),
-  instagram: Object.freeze(['instagram.com']),
-  facebook: Object.freeze(['facebook.com', 'fb.watch', 'fb.com']),
-  douyin: Object.freeze(['douyin.com', 'iesdouyin.com']),
-  xhs: Object.freeze(['xiaohongshu.com', 'xhslink.com']),
-  kuaishou: Object.freeze(['kuaishou.com', 'kwai.com']),
-  'wechat-channels': Object.freeze(['weixin.qq.com', 'channels.weixin.qq.com']),
-  bilibili: Object.freeze(['bilibili.com', 'b23.tv']),
-})
-
 const POST_NETWORK_PATTERNS = Object.freeze({
   tiktok: [/\/api\/item\/detail/i, /\/api\/post\/item_list/i, /item\/detail/i],
   x: [/\/graphql\/.*TweetResultByRestId/i, /\/graphql\/.*TweetDetail/i, /\/graphql\/.*UserTweets/i],
@@ -57,35 +55,6 @@ const PLATFORM_PAYLOAD_PARSERS = Object.freeze({
   douyin: parseDouyinPayloads,
   xhs: parseXhsPayloads,
 })
-
-function isPrivateOrLoopbackHost(hostname) {
-  const host = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase()
-  if (!host) return true
-  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return true
-  const ipVer = isIP(host)
-  if (ipVer === 4) {
-    const octets = host.split('.').map(Number)
-    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n))) return true
-    const [a, b] = octets
-    if (a === 0 || a === 10 || a === 127) return true
-    if (a === 169 && b === 254) return true
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-    if (a === 100 && b >= 64 && b <= 127) return true
-    return false
-  }
-  if (ipVer === 6) {
-    if (host === '::' || host === '::1' || host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('::ffff:')) {
-      return true
-    }
-    return false
-  }
-  return false
-}
-
-function hostMatchesDomain(host, domain) {
-  return host === domain || host.endsWith(`.${domain}`)
-}
 
 function normalizePlatform(rawPlatform) {
   const canonical = normalizePlatformId(rawPlatform)
@@ -161,15 +130,7 @@ function resolveValidatedTargetUrl(canonicalPlatform, { profileUrl, handle, exte
 }
 
 function inferPlatformFromUrl(rawUrl) {
-  try {
-    const host = new URL(String(rawUrl || '').trim()).hostname.toLowerCase()
-    for (const [platform, domains] of Object.entries(PLATFORM_HOST_ALLOWLIST)) {
-      if (domains.some((d) => hostMatchesDomain(host, d))) return platform
-    }
-  } catch {
-    return ''
-  }
-  return ''
+  return detectPlatformFromUrl(rawUrl, { dialect: 'social', allowedPlatforms: PLATFORM_SET })
 }
 
 /**
@@ -197,10 +158,10 @@ export function assertPlatformTargetUrl(platform, rawUrl) {
     throw new SocialError('invalid-input', 'Target URL must not embed credentials')
   }
   const host = parsed.hostname.toLowerCase()
-  if (isPrivateOrLoopbackHost(host)) {
+  if (isPrivateHostname(host, { allowPublicIpv6Literal: true })) {
     throw new SocialError('invalid-input', 'Refusing private or loopback target URL')
   }
-  const allowed = PLATFORM_HOST_ALLOWLIST[canonical] || []
+  const allowed = PLATFORM_HOST_DOMAINS[canonical] || []
   if (!allowed.some((domain) => hostMatchesDomain(host, domain))) {
     throw new SocialError('invalid-input', `Target host "${host}" does not match platform "${canonical}"`)
   }
@@ -214,29 +175,23 @@ function clampInt(value, min, max, fallback) {
 }
 
 function extractPostIdFromUrl(platform, url) {
-  try {
-    const u = new URL(url)
-    const path = u.pathname
-    if (platform === 'tiktok' || platform === 'douyin') {
-      return path.match(/\/(?:video|photo|note)\/(\d{6,25})/i)?.[1] || ''
-    }
-    if (platform === 'x') {
-      return path.match(/\/status\/(\d{5,25})/i)?.[1] || ''
-    }
-    if (platform === 'youtube') {
-      return u.searchParams.get('v')
-        || path.match(/\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{6,})/i)?.[1]
-        || (u.hostname.toLowerCase() === 'youtu.be' ? path.replace(/^\//, '').split('/')[0] : '')
-        || ''
-    }
-    if (platform === 'instagram') {
-      return path.match(/\/(?:p|reel|tv)\/([A-Za-z0-9_-]+)/i)?.[1] || ''
-    }
-    if (platform === 'xhs') {
-      return path.match(/\/(?:explore|discovery\/item)\/([a-f0-9]{16,32})/i)?.[1] || ''
-    }
-  } catch {
-    return ''
+  if (platform === 'tiktok') {
+    return extractTikTokVideoId(url, { minDigits: 6, maxDigits: 25, allowShareParam: false })
+  }
+  if (platform === 'douyin') {
+    return extractDouyinVideoId(url, { minDigits: 6, maxDigits: 25 })
+  }
+  if (platform === 'x') {
+    return extractTweetId(url, { minDigits: 5, maxDigits: 25 })
+  }
+  if (platform === 'youtube') {
+    return extractYouTubeVideoId(url, { minLength: 6, maxLength: 32 })
+  }
+  if (platform === 'instagram') {
+    return extractInstagramShortcode(url)
+  }
+  if (platform === 'xhs') {
+    return extractXhsNoteId(url, { pattern: /^[a-f0-9]{16,32}$/i })
   }
   return ''
 }
@@ -455,7 +410,33 @@ export function createTargetDataCollector({
     return anonymousProfilePromise
   }
 
-  async function resolveCarrier({ platform, accountId, allowAnonymousProfile = true }) {
+  function buildAccountNotUsableResult(platform, acc) {
+    return {
+      ok: false,
+      status: 'failed',
+      reasonCode: 'account-not-usable',
+      channel: 'omnimux_social',
+      platform,
+      message: `账号 ${acc?.handle || acc?.id || 'unknown'} 已关闭「允许 AI 调用」，请先在「社媒运营」中开启后重试。`,
+    }
+  }
+
+  async function checkExplicitAgentAccountUsable(platform, accountId, caller) {
+    if (caller !== 'agent' || !accountId) return null
+    let acc = null
+    try {
+      acc = await accountsStore.getById(accountId)
+    } catch (err) {
+      if (err instanceof SocialError && err.code === 'not-found') return null
+      throw err
+    }
+    if (acc && acc.agent_usable !== true) {
+      return buildAccountNotUsableResult(platform, acc)
+    }
+    return null
+  }
+
+  async function resolveCarrier({ platform, accountId, allowAnonymousProfile = true, caller = 'ui' }) {
     const ctxData = await loadDriverContext()
 
     const checkAccountRisk = async (accounts) => {
@@ -477,6 +458,9 @@ export function createTargetDataCollector({
 
     if (accountId) {
       const acc = await accountsStore.getById(accountId)
+      if (caller === 'agent' && acc.agent_usable !== true) {
+        return buildAccountNotUsableResult(platform, acc)
+      }
       if (acc.status === 'archived') {
         return {
           ok: false,
@@ -541,7 +525,10 @@ export function createTargetDataCollector({
     }
 
     const platformAccounts = await accountsStore.list({ platform })
-    const candidates = platformAccounts.filter((acc) => (
+    const agentPermittedAccounts = caller === 'agent'
+      ? platformAccounts.filter((acc) => acc && acc.agent_usable === true)
+      : platformAccounts
+    const candidates = agentPermittedAccounts.filter((acc) => (
       acc && acc.status !== 'archived' && acc.profileId && acc.loginState !== 'suspended'
     ))
     const riskMap = await checkAccountRisk(candidates)
@@ -584,6 +571,28 @@ export function createTargetDataCollector({
     }
 
     if (allowAnonymousProfile === false) {
+      if (
+        caller === 'agent' &&
+        platformAccounts.some(
+          (acc) =>
+            acc &&
+            acc.agent_usable !== true &&
+            acc.status !== 'archived' &&
+            acc.profileId &&
+            acc.loginState !== 'suspended' &&
+            acc.loginState !== 'needs_login' &&
+            acc.loginState !== 'expired',
+        )
+      ) {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'account-not-usable',
+          channel: 'omnimux_social',
+          platform,
+          message: '该平台可用账号均已关闭「允许 AI 调用」，请先在「社媒运营」中开启对应账号权限后重试。',
+        }
+      }
       return {
         ok: false,
         status: 'needs_human_auth',
@@ -729,6 +738,7 @@ export function createTargetDataCollector({
     headless = true,
     autoClose = 'pool',
     allowAnonymousProfile = true,
+    caller = 'ui',
     cdpSession = undefined,
   } = {}) {
     const canonicalPlatform = normalizeTargetPlatform(platform)
@@ -737,6 +747,9 @@ export function createTargetDataCollector({
     const safeHandle = rawHandleProvided ? assertSafeSegment(handle, 'handle', { stripLeadingAt: true }) : ''
     const safeExternalId = rawExternalIdProvided ? assertSafeSegment(externalId, 'externalId') : ''
     const hasProfileUrl = profileUrl !== undefined && profileUrl !== null && String(profileUrl).trim() !== ''
+
+    const preBlocked = await checkExplicitAgentAccountUsable(canonicalPlatform, accountId, caller)
+    if (preBlocked) return preBlocked
 
     if (!hasProfileUrl && !safeHandle && !safeExternalId) {
       throw new SocialError('invalid-input', 'At least one of profileUrl, handle, or externalId is required')
@@ -825,6 +838,7 @@ export function createTargetDataCollector({
       platform: canonicalPlatform,
       accountId,
       allowAnonymousProfile,
+      caller,
     })
     if (!carrierRes.ok) return carrierRes
 
@@ -1325,10 +1339,14 @@ export function createTargetDataCollector({
     headless = true,
     autoClose = 'pool',
     allowAnonymousProfile = true,
+    caller = 'ui',
     cdpSession = undefined,
   } = {}) {
     const rawPlatform = platform || inferPlatformFromUrl(url)
     const canonicalPlatform = normalizeTargetPlatform(rawPlatform)
+    const preBlocked = await checkExplicitAgentAccountUsable(canonicalPlatform, accountId, caller)
+    if (preBlocked) return preBlocked
+
     const safeUrl = assertPlatformTargetUrl(canonicalPlatform, url)
 
     if (!cdpSession) {
@@ -1400,6 +1418,7 @@ export function createTargetDataCollector({
       platform: canonicalPlatform,
       accountId,
       allowAnonymousProfile,
+      caller,
     })
     if (!carrierRes.ok) return carrierRes
 

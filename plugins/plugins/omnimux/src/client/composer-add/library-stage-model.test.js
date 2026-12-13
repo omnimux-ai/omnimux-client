@@ -8,8 +8,8 @@ import {
   promptForCard,
   sourcesForTab,
   tabForKind,
-} from './library-stage-model.js'
-import { resetCreativeTemplates } from '../session-guide/templates/creative-templates-client.js'
+} from '@omnimux/client-shared/library-stage-model'
+import { resetCreativeTemplates } from '@omnimux/client-shared/templates/client'
 
 const SNAPSHOT_VERSION = 'a'.repeat(64)
 

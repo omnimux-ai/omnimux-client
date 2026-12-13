@@ -28,7 +28,8 @@ disable-model-invocation: true
 
 ### 3. 盘点模板并补齐缺口素材
 - 调用 `clip_templates` 检索内置与受管资产库模板，只使用真实返回的 `templateId` 与参数 `id`。
-- 配音与画面遵循协同制片规范：口播优先经 `omnimux_audio_submit` 一次生成统一母带音频，并用 `omnimux_speech_to_text` 提取词级时间戳反锁镜头时长；出镜对口型镜头路由 `minimax-h3-video` 等数字人模型（锁定人物参考图 + 对应时间窗音频切片），无声 B-roll 先用 `video_reverse_prompt` 逆向提示词并显式禁止人物张嘴口播后再调 `omnimux_video_submit` 生成。
+- 配音与画面遵循协同制片规范：口播优先经 `omnimux_audio_submit` 一次生成统一母带音频，并用 `omnimux_speech_to_text` 提取词级时间戳反锁镜头时长；出镜对口型镜头路由 `minimax-h3-video` 等数字人模型（不确定现役型号或线路时先调 `omnimux_models_list` 核查，锁定人物参考图 + 对应时间窗音频切片），无声 B-roll 先用 `video_reverse_prompt` 逆向提示词并显式禁止人物张嘴口播后再调 `omnimux_video_submit` 生成。
+- 需把参考视频片段送入支持视频参考的模型生成时，先用 `video_process`（`media_metadata`）确认时长，若超过目标模型 `totalMaxDurationSec` 上限先走 `video_trim` 裁切，再在 `omnimux_video_submit` 传 `operation: "video_multi_ref"` 与 `references: [{ type: "video", role: "reference", pathOrUrl }]`。
 - 生成素材落盘后先经 `video_process`（`video_thumbnail_extract` / `media_metadata`）完成关键帧抽检与外观一致性质检（必要时有上限重拍），拿到有效句柄再进 Clip，不拿未完成任务 ID 占位。
 
 ### 4. 在 omnimux-clip 原子装配

@@ -6,6 +6,7 @@
  * DOM the user actually sees. Also counts first-page requests so the
  * active-effect / auth-ready double fire cannot come back.
  */
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -34,7 +35,7 @@ async function bundleSection() {
     write: false,
     logLevel: 'silent',
     external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
-    plugins: [{
+    plugins: [dshPrimitivesForTest(), {
       name: 'ui-kit-shim',
       setup(build) {
         build.onResolve({ filter: /^dsh-ui-kit$/ }, () => ({ path: join(here, '../../tests/fixtures', 'ui-kit-shim.mjs') }))

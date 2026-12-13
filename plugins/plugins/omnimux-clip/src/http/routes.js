@@ -22,6 +22,12 @@ import { builtinTemplateIds, createDefaultRecipeStore, runRecipeRead, runRecipeS
 import { runRecipeExportFromProject } from '../recipes/extract.js'
 import { createRecipeBatchService, runRecipeBatch } from '../recipes/batch.js'
 import { createMotionClipService, runMotionClipAction } from '../motion/service.js'
+import {
+  HttpBodyError,
+  parseByteRange as hostKitParseByteRange,
+  readJsonBody as hostKitReadJsonBody,
+  sendJson as hostKitSendJson,
+} from '../../lib/host-kit.js'
 import { requestRejection } from './request-authorization.js'
 
 export const CLIP_API_PREFIX = '/omnimux-clip/api'
@@ -51,24 +57,10 @@ const MOTION_PREVIEW_PATH = /^\/motion-clips\/([^/]+)\/preview\/(0|mid|end)$/
 
 function parseByteRange(header, size) {
   if (!header || typeof header !== 'string') return { kind: 'full', start: 0, end: Math.max(0, size - 1) }
-  const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim())
-  if (!match || (match[1] === '' && match[2] === '')) return { kind: 'unsatisfiable' }
-  if (size <= 0) return { kind: 'unsatisfiable' }
-  let start
-  let end
-  if (match[1] === '') {
-    const suffix = Number(match[2])
-    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { kind: 'unsatisfiable' }
-    start = Math.max(0, size - suffix)
-    end = size - 1
-  } else {
-    start = Number(match[1])
-    end = match[2] === '' ? size - 1 : Math.min(Number(match[2]), size - 1)
-  }
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= size || end < start) {
-    return { kind: 'unsatisfiable' }
-  }
-  return { kind: 'partial', start, end }
+  const range = hostKitParseByteRange(header, size, { strict: true })
+  if (range === null) return { kind: 'full', start: 0, end: Math.max(0, size - 1) }
+  if ('invalid' in range) return { kind: 'unsatisfiable' }
+  return { kind: 'partial', start: range.start, end: range.end }
 }
 
 function etagMatches(ifNoneMatch, sha256) {
@@ -99,32 +91,21 @@ function errorResponse(error) {
 }
 
 export function sendJson(res, status, body) {
-  const text = status === 204 ? '' : JSON.stringify(body)
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'Content-Length': Buffer.byteLength(text),
+  hostKitSendJson(res, status, body, {
+    headers: { 'Cache-Control': 'no-store' },
+    contentLength: true,
+    omitBodyOn204: true,
   })
-  res.end(text)
 }
 
 export async function readJsonBody(req, { maxBytes = 8 * 1024 * 1024 } = {}) {
-  const chunks = []
-  let size = 0
-  const input = req.iterator?.({ destroyOnReturn: false }) ?? req
-  for await (const chunk of input) {
-    size += chunk.length
-    if (size > maxBytes) {
-      req.resume?.()
+  try {
+    return await hostKitReadJsonBody(req, { maxBytes, keepOpen: true })
+  } catch (err) {
+    if (err instanceof HttpBodyError && err.code === 'payload-too-large') {
       throw new ClipDomainError('schema-too-large', 'The Clip request exceeds its size limit.')
     }
-    chunks.push(chunk)
-  }
-  if (!chunks.length) return {}
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  } catch {
-    return null
+    throw err
   }
 }
 

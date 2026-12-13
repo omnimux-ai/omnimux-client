@@ -32,6 +32,7 @@ export const RETIRED_PRESET_IDS = Object.freeze([
   'ptc',
   'minimal',
   'code',
+  'chat',
 ])
 
 const RETIRED_PRESET_SET = new Set(RETIRED_PRESET_IDS)

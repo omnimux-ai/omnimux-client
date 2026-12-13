@@ -1,8 +1,8 @@
 /** Desktop-owned settings section registered into the official Settings shell. */
 
 import { useEffect, useRef, type ReactNode } from 'react'
-import { type SegmentedTab, SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { type SegmentedTab, SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DesktopSettingsSectionInjected, DesktopSettingsTab } from './desktop-settings/model.ts'
 import { useDesktopSettingsSection } from './desktop-settings/use-desktop-settings-section.ts'
 import { DesktopSettingsGeneralTab } from './desktop-settings/general-tab.tsx'

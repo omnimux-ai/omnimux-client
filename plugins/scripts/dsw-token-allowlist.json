@@ -3,7 +3,7 @@
   "description": "Runtime --dsw-* token truth extracted from the 8 ui-theme stylesheets the desktop shell injects (#264).",
   "source": {
     "package": "@deepseek-ai/dsh-client-ui-theme",
-    "harnessCommit": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+    "harnessCommit": "741a7ae1a55f760398cf93ae3fd9dbd97cb07e90",
     "styleFiles": [
       "base.css",
       "corner-shape.css",
@@ -14,8 +14,10 @@
       "gradient-shadow-text.css",
       "shiki.css"
     ],
-    "tokenCount": 450,
+    "tokenCount": 453,
     "tokens": [
+      "--dsw-alias-appearance-selected-border",
+      "--dsw-alias-appearance-selected-fill",
       "--dsw-alias-bg-base",
       "--dsw-alias-bg-document-preview",
       "--dsw-alias-bg-document-selection",
@@ -30,6 +32,7 @@
       "--dsw-alias-bg-module-platform",
       "--dsw-alias-bg-multi-select",
       "--dsw-alias-bg-overlay",
+      "--dsw-alias-bg-presentation-stage",
       "--dsw-alias-bg-skeleton",
       "--dsw-alias-border-inverted",
       "--dsw-alias-border-inverted2",

@@ -6,15 +6,27 @@ import { fileURLToPath } from 'node:url'
 import { OPTIONAL_BUNDLES } from '../src/upstream-family.ts'
 import { PACKAGED_RUNTIME_DIR } from '../scripts/mac-runtime.ts'
 import { expect, it } from 'vitest'
+import { WITHHELD_OFFICIAL_BUNDLES } from '../src/upstream-family-labels.ts'
+
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
-it('declares every official optional bundle as a discoverable, version-aligned installation dependency', () => {
+it('declares the in-scope official optional bundles as discoverable, version-aligned installation dependencies', () => {
   const next = read('../package.json')
   const require = createRequire(new URL('../package.json', import.meta.url))
   for (const name of OPTIONAL_BUNDLES) {
+    if (WITHHELD_OFFICIAL_BUNDLES.some(withheld => withheld === name)) continue
     expect(next.dependencies[name], name).toBe(next.dependencies['@deepseek-ai/dsh-app-boot'])
     const installed = JSON.parse(readFileSync(require.resolve(`${name}/package.json`), 'utf8'))
     expect(installed.version, name).toBe(next.dependencies[name])
     expect(installed.dsh?.bundle?.patch, name).toBeTruthy()
+  }
+})
+
+it('keeps new upstream optional bundles out of this Desktop release and its official offers', () => {
+  const next = read('../package.json')
+  for (const name of WITHHELD_OFFICIAL_BUNDLES) {
+    expect(next.dependencies, name).not.toHaveProperty(name)
+    expect(next.dsh.optionalBundles, name).not.toContain(name)
+    expect(OPTIONAL_BUNDLES, name).toContain(name)
   }
 })
 

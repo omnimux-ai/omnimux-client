@@ -14,7 +14,7 @@ const MAX_PROBED_DOCUMENT_BYTES = 100 * 1024 * 1024
  * bytes. A reference with an unknown type deliberately reaches the guard
  * without MIME/size metadata, where any restricted slot rejects it.
  * @param {Record<string, unknown>} input
- * @param {{ capability?: string, seam?: string }} [context]
+ * @param {{ capability?: string, seam?: string, ffmpegResolver?: { resolveAsync?: Function } | null, execFileFn?: Function }} [context]
  */
 export async function probeMediaAssets(input, context = {}) {
   const capability = typeof context.capability === 'string' ? context.capability : undefined
@@ -65,6 +65,8 @@ export async function probeMediaAssets(input, context = {}) {
         maxVideoBytes: MAX_PROBED_VIDEO_BYTES,
         fetcher: input.fetcher,
         signal: input.signal,
+        ffmpegResolver: context.ffmpegResolver !== undefined ? context.ffmpegResolver : input.ffmpegResolver,
+        execFileFn: context.execFileFn ?? input.execFileFn,
       })
       return {
         ...identity,

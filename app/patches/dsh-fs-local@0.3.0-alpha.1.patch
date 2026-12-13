@@ -1,0 +1,66 @@
+diff --git a/lib/index.js b/lib/index.js
+index d453430..4fa815f 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -149,10 +149,21 @@ async function localFileOperation(request, signal, hooks = {}) {
+ * @returns the path with its home prefix replaced, or `requested` unchanged.
+ */
+ function expandHomePrefix(requested) {
++	requested = windowsDrivePath(requested);
+ 	/* v8 ignore next -- Native Windows tests cover the `~\` prefix; POSIX keeps it literal. */
+ 	if (requested === "~" || requested.startsWith("~/") || process.platform === "win32" && requested.startsWith("~\\")) return `${homedir()}${requested.slice(1)}`;
+ 	return requested;
+ }
++/**
++* DSH Desktop (#1419): drop the slash a file-URL pathname leaves before a Windows
++* drive (`/C:/a` -> `C:/a`). Win32 resolves `/C:/a` against the current drive
++* root as `C:\C:\a`, which no Windows filesystem can name; POSIX keeps it literal.
++* @param path - requested path or provider base directory.
++* @returns the native drive spelling on Windows, otherwise `path` unchanged.
++*/
++function windowsDrivePath(path) {
++	return process.platform === "win32" ? path.replace(/^[\\/](?=[A-Za-z]:[\\/])/u, "") : path;
++}
+ function throwIfAborted(signal, verb) {
+ 	if (signal?.aborted) throw new FsError(`${verb} aborted`, "FS_ABORTED");
+ }
+@@ -307,7 +318,7 @@ var LocalFileSystem = class extends FileSystem {
+ 		this.files = fileOperations((request, signal) => localFileOperation(request, signal, this.internals), {
+ 			keyOf: (real) => real,
+ 			pathOf: (target) => target.targetKey,
+-			cwd: resolved.cwd,
++			cwd: resolved.cwd === void 0 ? void 0 : windowsDrivePath(resolved.cwd),
+ 			expandPath: expandHomePrefix,
+ 			basisMaxBytes: resolved.diffBasisMaxBytes
+ 		});
+@@ -340,6 +351,7 @@ var LocalFileSystem = class extends FileSystem {
+ 		return String(target.targetKey);
+ 	}
+ 	processPathFromHostPath(hostPath) {
++		hostPath = windowsDrivePath(hostPath);
+ 		return isAbsolute(hostPath) ? resolve(hostPath) : void 0;
+ 	}
+ 	fileUrl(target) {
+@@ -376,6 +388,9 @@ var LocalFileSystem = class extends FileSystem {
+ 	listDir(target, signal) {
+ 		return this.files.listDir(target, signal);
+ 	}
++	listDirForSkillDiscovery(target, signal) {
++		return this.files.listDir(target, signal, { reportPermissionDenied: true });
++	}
+ 	writeText(target, content, expected, signal) {
+ 		return this.withLock(target.targetKey, () => this.files.writeText(target, content, expected, signal));
+ 	}
+diff --git a/lib/types/index.d.ts b/lib/types/index.d.ts
+index 825f730..8ff5d01 100644
+--- a/lib/types/index.d.ts
++++ b/lib/types/index.d.ts
+@@ -65,6 +65,8 @@ export declare class LocalFileSystem extends FileSystem {
+         length: number;
+     }, signal?: AbortSignal): Promise<Uint8Array>;
+     listDir(target: FsTarget, signal?: AbortSignal): Promise<FsDirEntry[]>;
++    /** Local skill scans can keep siblings of an OS-permission-denied entry. */
++    listDirForSkillDiscovery(target: FsTarget, signal?: AbortSignal): Promise<Array<FsDirEntry & { permissionDenied?: true }>>;
+     writeText(target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal): Promise<FsWriteOutcome>;
+     writeBytes(target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal): Promise<FsWriteBytesOutcome>;
+     editText(target: FsTarget, edit: FsEditRequest, expected?: {

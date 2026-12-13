@@ -8,7 +8,7 @@ import { SidebarUpdatePillView, UpdateShellOverlayView, shouldShowSidebarUpdateP
 import { DEFAULT_PREFERENCES, type DesktopState } from '../../src/desktop-contract.ts'
 import type { NextUpdateState } from '../../src/update-state.ts'
 
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({
   Button: ({ children, ...props }: Record<string, unknown>) => createElement('button', props, children as never),
   useModalLayer: () => {},
 }))

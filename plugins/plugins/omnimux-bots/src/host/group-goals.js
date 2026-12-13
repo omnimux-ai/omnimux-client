@@ -1,4 +1,5 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { registerBotTool } from './tool-admission.js'
 import { BOTS_ROOM_EVENT } from '../protocol.js'
 import {
   archiveGoal,
@@ -202,10 +203,10 @@ export function createGroupGoalsService(ctx, {
     }
   }
 
-  function announce(room, reply) {
+  async function announce(room, reply) {
     if (!reply) return
     const text = formatGoalNotice(reply)
-    logRoom?.(room, {
+    await logRoom?.(room, {
       from: 'system',
       fromName: 'OmniMux Bots',
       who: 'OmniMux Bots',
@@ -217,7 +218,7 @@ export function createGroupGoalsService(ctx, {
     })
   }
 
-  function notifyMainGoalOutcome(room, goal, { by, fromOwnChat = false, skip = false } = {}) {
+  function notifyMainGoalOutcome(room, goal, { by, fromOwnChat = false, skip = false, cancellationFailed = false } = {}) {
     if (skip || (goal?.status !== 'complete' && goal?.status !== 'stopped')) return
     const state = getState?.()
     const mainBotId = state?.mainBotIds?.[0]
@@ -227,10 +228,13 @@ export function createGroupGoalsService(ctx, {
     const text = goal.status === 'complete'
       ? `Goal "${goal.title}" in "${room.name}" is complete.\nSummary: ${goal.summary}\nEvidence: ${goal.evidence}\nTell the user the outcome if it matters to them.`
       : `Goal "${goal.title}" in "${room.name}" was stopped${goal.reason ? `: ${goal.reason}` : ''}.\nTell the user if it matters to them.`
+    const report = cancellationFailed
+      ? text + '\nMember session cancellation was not confirmed. Check for active turns before continuing.'
+      : text
     void deliverGoalOutcome?.({
       botId: mainBotId,
       roomId: room.id,
-      text,
+      text: report,
       note: goal.status === 'complete' ? 'goal complete' : 'goal stopped',
     })?.catch(err => warn('omnimux-bots: goal outcome report failed', err))
   }
@@ -242,7 +246,7 @@ export function createGroupGoalsService(ctx, {
     let resultRef
     let nextPrompt = ''
 
-    const { room } = await mutateRoom(roomId, (nextRoom, state) => {
+    const { room } = await mutateRoom(roomId, async (nextRoom, state) => {
       const admin = (nextRoom.members ?? []).map(id => state.bots?.[id]).filter(Boolean).find(b => isAdminOf?.(nextRoom, b.id))
       if (action === 'show') {
         if (isUser) {
@@ -331,7 +335,7 @@ export function createGroupGoalsService(ctx, {
         throw new BotError('invalid', res.error)
       }
       resultRef = res
-      if (res?.reply) announce(nextRoom, res.reply)
+      if (res?.reply) await announce(nextRoom, res.reply)
       return { res }
     })
 
@@ -344,16 +348,23 @@ export function createGroupGoalsService(ctx, {
       return { room, goal: undefined, text: `Cleared goal for "${room.name}".` }
     }
 
-    if (postStopKind === 'others') {
-      await getGroups?.()?.stopOtherRoomWork?.(roomId, actor, { reason: args.reason ?? 'Goal stopped' })?.catch?.(() => {})
-    } else if (postStopKind === 'all') {
-      await getGroups?.()?.stopRoomWork?.(roomId, { reason: args.reason ?? 'Goal stopped' })?.catch?.(() => {})
+    // The goal is already durable. Finish its report and event even when
+    // member cancellation fails, then surface the failure to the caller.
+    let stopFailure
+    try {
+      if (postStopKind === 'others') {
+        await getGroups?.()?.stopOtherRoomWork?.(roomId, actor, { reason: args.reason ?? 'Goal stopped' })
+      } else if (postStopKind === 'all') {
+        await getGroups?.()?.stopRoomWork?.(roomId, { reason: args.reason ?? 'Goal stopped' })
+      }
+    } catch (error) {
+      stopFailure = error instanceof Error ? error : new BotError('unavailable', 'Group cancellation could not be confirmed.')
     }
 
     if (action === 'complete' || action === 'stop') {
       const mainBotId = getState?.()?.mainBotIds?.[0]
       const mainWaiting = mainBotId !== undefined && getRoomReports?.()?.hasRoomReportFor?.(roomId, mainBotId) === true
-      notifyMainGoalOutcome(room, resultRef?.goal, { by: actor, fromOwnChat, skip: mainWaiting })
+      notifyMainGoalOutcome(room, resultRef?.goal, { by: actor, fromOwnChat, skip: mainWaiting, cancellationFailed: Boolean(stopFailure) })
     }
     if (action === 'complete' || action === 'stop' || action === 'pause' || resultRef?.autoPaused === true) {
       void getRoomReports?.()?.settleRoomReports?.(roomId)?.catch?.(() => {})
@@ -369,6 +380,7 @@ export function createGroupGoalsService(ctx, {
 
     emitRoomEvent?.({ kind: 'goal', roomId, goal: room.goal })
 
+    if (stopFailure) throw stopFailure
     const viewer = isUser ? { id: 'user' } : (botOf?.(actor) ?? { id: actor })
     const summaryText = isUser
       ? (room.goal ? ledgerLines(room.goal).join('\n') : noGoal(room))
@@ -441,7 +453,7 @@ export function createGroupGoalsService(ctx, {
   async function markGoalIdleOnStartup(roomId) {
     const room = roomOf?.(roomId)
     if (room?.goal?.status !== 'active' || room.goal.idle === true) return false
-    const res = await mutateRoom(roomId, (nextRoom) => {
+    const res = await mutateRoom(roomId, async (nextRoom) => {
       if (nextRoom.goal?.status !== 'active' || nextRoom.goal.idle === true) {
         return { noSave: true, changed: false }
       }
@@ -476,11 +488,11 @@ export function createGroupGoalsService(ctx, {
   async function goalAdminCleared(roomId, reason = 'no admin is assigned') {
     const room = roomOf?.(roomId)
     if (room?.goal?.status !== 'active') return false
-    const res = await mutateRoom(roomId, (nextRoom) => {
+    const res = await mutateRoom(roomId, async (nextRoom) => {
       if (nextRoom.goal?.status !== 'active') return { noSave: true }
       const paused = pauseGoal(nextRoom, 'system', Date.now(), reason)
       if (paused.error) return { noSave: true }
-      announce(nextRoom, paused.reply)
+      await announce(nextRoom, paused.reply)
       return { paused }
     })
     if (res.paused) {
@@ -608,7 +620,7 @@ export function createGroupGoalsService(ctx, {
 
   const definitions = entries.map(e => e.def)
   const disposers = typeof ctx.tools?.register === 'function'
-    ? entries.map(e => ctx.tools.register(e.def, { when: e.when }))
+    ? entries.map(e => registerBotTool(ctx.tools, e.def, e.when))
     : []
 
   return {

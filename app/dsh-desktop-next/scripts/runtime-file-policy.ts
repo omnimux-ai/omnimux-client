@@ -1,4 +1,5 @@
 /** Desktop-only omissions from the production dependency tree Electron Builder copies into the payload. */
+import { WITHHELD_OFFICIAL_BUNDLES } from '../src/upstream-family-labels.ts'
 import { cuaNativeExclusion, cuaWindowsNativeExclusion } from './upstream-family.ts'
 
 /** Platform and every CPU architecture whose native dependencies one Next package carries. */
@@ -133,9 +134,9 @@ export function nextRuntimeFileExclusion(path: string, target: NextPackagingTarg
  *  - `@dataiku/uv` is the Python runtime the Agents Anywhere bridge uses; that
  *    bridge is an optional profile bundle this line does not enable.
  *
- * Excluding a package here is only half the change: the matching `cordis.patch.yml`
- * row must be disabled too, or the Host fails to resolve a bundle that the profile
- * still lists. `dsh-desktop-next/tests/payload-exclusions.spec.ts` pins that pairing.
+ * For excluded base plugins, disable their `cordis.patch.yml` rows so the Host
+ * never resolves their missing packages. The payload prunes excluded optional
+ * bundles from its installation manifests.
  */
 const UNUSED_FEATURE_PACKAGES: readonly (readonly [RegExp, string])[] = [
   [/^@deepseek-ai\/dsh-office-kit$/u, 'Office preview is not shipped'],
@@ -155,6 +156,7 @@ const UNUSED_FEATURE_PACKAGES: readonly (readonly [RegExp, string])[] = [
  * @returns Omission reason, or undefined when the package may ship.
  */
 export function nextRuntimeUnusedFeatureExclusion(name: string): string | undefined {
+  if (WITHHELD_OFFICIAL_BUNDLES.some(bundle => bundle === name)) return 'Optional feature is outside this Desktop release'
   for (const [pattern, reason] of UNUSED_FEATURE_PACKAGES) {
     if (pattern.test(name)) return reason
   }

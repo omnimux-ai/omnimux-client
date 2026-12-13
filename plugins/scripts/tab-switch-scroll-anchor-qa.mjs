@@ -26,7 +26,7 @@ import { PNG } from 'pngjs'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SECTION = 'plugins/omnimux-inspiration/src/explore/templates/ExploreTemplatesSection.jsx'
 const HOOK = 'plugins/omnimux-inspiration/src/explore/useComposerDocking.js'
-const STYLES = 'plugins/omnimux/src/client/session-guide/styles.js'
+const STYLES = 'packages/client-shared/src/session-guide/styles.js'
 
 function findChromePath() {
   if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH
@@ -110,10 +110,10 @@ async function bundle({ mutate }) {
         import React from 'react'
         import { createRoot } from 'react-dom/client'
         import { SessionGuide } from '${resolve(ROOT, 'plugins/omnimux-inspiration/src/explore/SessionGuide.jsx')}'
-        import { createGuideStore } from '${resolve(ROOT, 'plugins/omnimux/src/client/session-guide/state.js')}'
-        import { guideZh } from '${resolve(ROOT, 'plugins/omnimux/src/client/session-guide/catalog.js')}'
-        import { getGlobalAttachmentStore } from '${resolve(ROOT, 'plugins/omnimux/src/client/attachments/store.ts')}'
-        import { installGuideStyles } from '${resolve(ROOT, 'plugins/omnimux/src/client/session-guide/styles.js')}'
+        import { createGuideStore } from '${resolve(ROOT, 'packages/client-shared/src/session-guide-state.js')}'
+        import { guideZh } from '${resolve(ROOT, 'plugins/omnimux-inspiration/src/explore/catalog.js')}'
+        import { getGlobalAttachmentStore } from '${resolve(ROOT, 'packages/client-shared/src/attachments-store.js')}'
+        import { installGuideStyles } from '${resolve(ROOT, 'packages/client-shared/src/session-guide/styles.js')}'
         window.__qa = { React, createRoot, SessionGuide, createGuideStore, guideZh, getGlobalAttachmentStore, installGuideStyles }
       `,
       resolveDir: ROOT,

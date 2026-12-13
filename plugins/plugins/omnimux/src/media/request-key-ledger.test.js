@@ -39,6 +39,7 @@ function makeRoute({ calls, executeImage, storageDir }) {
   const webServer = { register: (definition) => { route = definition; return () => { route = null } } }
   registerDirectMediaRoutes(webServer, {
     storageDir,
+    getConnection: () => ({ requestRejection: () => undefined }),
     executeImage: executeImage || (async (req) => {
       calls.push({ kind: 'image', req })
       return { mode: 'live', taskId: 'task_img_123', url: 'https://example.com/x.png' }

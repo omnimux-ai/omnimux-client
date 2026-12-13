@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFile
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { assertSafeIconUrlSyntax } from './icon-guard.js'
+import { resolveDshHome } from './host-kit.js'
 import type { PluginConfig, SkillChannel, SortBy } from './types.js'
 
 const SORTS: SortBy[] = ['score', 'downloads', 'stars', 'installs', 'updated_at']
@@ -163,7 +164,7 @@ export function validateConfigPatchInput(raw: Record<string, unknown>, home: str
 }
 
 export function dshHome(): string {
-  return process.env.DSH_HOME || join(homedir(), '.dsh')
+  return resolveDshHome()
 }
 
 export function defaultSkillsDir(): string {

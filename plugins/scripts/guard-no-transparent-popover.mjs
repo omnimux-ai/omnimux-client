@@ -501,9 +501,17 @@ export function checkContentForTransparencyViolations(content, filePath = 'snipp
  */
 export function scanPopoverOpacity(options = {}) {
   const rootDir = options.dir || DEFAULT_PLUGINS_DIR
-  const files = collectSourceFiles(rootDir).filter((file) => {
+  const rawFiles = collectSourceFiles(rootDir)
+  if (!options.dir) {
+    rawFiles.push(...collectSourceFiles(join(REPO_ROOT, 'packages', 'client-shared', 'src')))
+  }
+  const files = rawFiles.filter((file) => {
     const path = normalizePath(file)
-    return path.includes('/src/client/') || CANVAS_SOURCE.test(path)
+    return (
+      path.includes('/src/client/') ||
+      path.includes('/packages/client-shared/src/') ||
+      CANVAS_SOURCE.test(path)
+    )
   })
   const allViolations = []
 

@@ -2,13 +2,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { BundleInfo } from '@deepseek-ai/dsh-api-remotes/client'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-plugin-market/types'
 import {
   Button, IconWarningOutlineRegular, Modal, PluginArtworkDefault, StateDot, Switch, Tag,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { readMarketState } from '../../../dsh-community-market/src/client/api.ts'
 import { Choice, MARKET_OPTIONS, marketBody, marketTitle } from './DesktopSettingsSection.tsx'
 import { en as desktopEn, zh as desktopZh, type DesktopSettingsLocaleKey } from './desktop-settings-locales.ts'
@@ -149,7 +149,7 @@ function PluginControls({ context, t: translate, onOpenBundle, onOpenItem }: Pro
   useEffect(() => {
     let disposed = false
     if (!cache.loaded) setLoading(true)
-    void context.remote.pluginManager.listBundles().then(result => {
+    void context.remote.pluginManager.listBundles({}).then(result => {
       if (disposed) return
       if (!result.ok) throw new Error(result.error.message)
       cache.bundles = result.value

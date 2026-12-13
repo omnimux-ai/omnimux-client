@@ -1,0 +1,177 @@
+diff --git a/lib/index.js b/lib/index.js
+index 55bc2b0..0c080b1 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -69,6 +69,10 @@ async function scanSkillRoots(request, host) {
+ 		const code = codeOf(error);
+ 		return code === "ENOENT" || code === "ENOTDIR" || code === "FS_NOT_FOUND" || code === "FS_NOT_DIRECTORY";
+ 	};
++	const isPermissionDenied = (error) => {
++		const code = codeOf(error);
++		return code === "EPERM" || code === "EACCES" || code === "FS_PERMISSION_DENIED";
++	};
+ 	const messageOf = (error) => {
+ 		if (typeof error === "object" && error !== null && "message" in error && typeof error.message === "string") return error.message;
+ 		return String(error);
+@@ -134,11 +138,17 @@ async function scanSkillRoots(request, host) {
+ 			entries.push(entry);
+ 			return true;
+ 		};
++		const admitWarning = (locatorPath, message) => admitEntry({
++			kind: "warning",
++			locatorPath,
++			message
++		}, locatorPath.length + message.length + ENTRY_OVERHEAD_UNITS);
+ 		try {
+ 			let listed;
+ 			try {
+ 				const rootTarget = await host.files.resolve(spec.path, resolveOptions);
+-				listed = await host.files.listDir(rootTarget, host.signal);
++				listed = await (host.files.listDirForSkillDiscovery?.(rootTarget, host.signal)
++					?? host.files.listDir(rootTarget, host.signal));
+ 			} catch (error) {
+ 				if (isAbsent(error)) {
+ 					roots.push({
+@@ -154,6 +164,10 @@ async function scanSkillRoots(request, host) {
+ 			for (const entry of sorted) {
+ 				host.signal?.throwIfAborted();
+ 				if (spec.skipSystem === true && entry.name === ".system") continue;
++				if (entry.permissionDenied === true) {
++					if (!admitWarning(entry.target.displayPath, "permission denied: cannot inspect entry")) break;
++					continue;
++				}
+ 				let locator;
+ 				if (entry.type === "directory") locator = {
+ 					path: host.path.join(entry.target.displayPath, "SKILL.md"),
+@@ -171,6 +185,10 @@ async function scanSkillRoots(request, host) {
+ 				} catch (error) {
+ 					host.signal?.throwIfAborted();
+ 					if (isAbsent(error)) continue;
++					if (isPermissionDenied(error)) {
++						if (!admitWarning(locatorPath, `permission denied: ${messageOf(error)}`)) break;
++						continue;
++					}
+ 					throw error;
+ 				}
+ 				host.signal?.throwIfAborted();
+@@ -180,6 +198,10 @@ async function scanSkillRoots(request, host) {
+ 				} catch (error) {
+ 					host.signal?.throwIfAborted();
+ 					if (isAbsent(error)) continue;
++					if (isPermissionDenied(error)) {
++						if (!admitWarning(locatorPath, `permission denied: ${messageOf(error)}`)) break;
++						continue;
++					}
+ 					throw error;
+ 				}
+ 				if (info === void 0 || info.type !== "file") continue;
+@@ -197,14 +219,12 @@ async function scanSkillRoots(request, host) {
+ 				} catch (error) {
+ 					host.signal?.throwIfAborted();
+ 					if (isAbsent(error)) continue;
++					if (isPermissionDenied(error)) {
++						if (!admitWarning(locatorPath, `permission denied: ${messageOf(error)}`)) break;
++						continue;
++					}
+ 					if (codeOf(error) === "FS_NOT_TEXT") {
+-						const warningMessage = `failed to read text file at ${target.displayPath}: ${messageOf(error)}`;
+-						const warningUnits = locatorPath.length + warningMessage.length + ENTRY_OVERHEAD_UNITS;
+-						if (!admitEntry({
+-							kind: "warning",
+-							locatorPath,
+-							message: warningMessage
+-						}, warningUnits)) break;
++						if (!admitWarning(locatorPath, `failed to read text file at ${target.displayPath}: ${messageOf(error)}`)) break;
+ 						continue;
+ 					}
+ 					throw error;
+@@ -917,11 +937,15 @@ function isAbsentPathError(error) {
+ function isAbsentSkillPathError(error) {
+ 	return isAbsentPathError(error) || hasErrorCode(error, "FS_NOT_FOUND") || hasErrorCode(error, "FS_NOT_DIRECTORY");
+ }
++// desktop-patch:DP-005
++function isPermissionSkillPathError(error) {
++	return hasErrorCode(error, "EPERM") || hasErrorCode(error, "EACCES") || hasErrorCode(error, "FS_PERMISSION_DENIED");
++}
+ function hasErrorCode(error, code) {
+ 	return typeof error === "object" && error !== null && "code" in error && error.code === code;
+ }
+ function createLocalDiscoveryFiles() {
+-	return fileOperations(async (request, signal) => {
++	const files = fileOperations(async (request, signal) => {
+ 		try {
+ 			return await fileOperation(request, {
+ 				fs: nodeFs,
+@@ -939,6 +963,10 @@ function createLocalDiscoveryFiles() {
+ 		cwd: void 0,
+ 		basisMaxBytes: 0
+ 	});
++	return {
++		...files,
++		listDirForSkillDiscovery: (target, signal) => files.listDir(target, signal, { reportPermissionDenied: true })
++	};
+ }
+ function unavailableExecHostMessage(host) {
+ 	return `execution host "${host}" is unavailable: no execution host registry is loaded`;
+@@ -1105,6 +1133,10 @@ async function readSkillText(ctx, path, files, signal) {
+ 	} catch (error) {
+ 		signal?.throwIfAborted();
+ 		if (isAbsentSkillPathError(error)) return void 0;
++		if (isPermissionSkillPathError(error)) {
++			ctx.logger.warn(`skill file ${path} ignored: permission denied: ${errorMessage(error)}`);
++			return void 0;
++		}
+ 		throw new SkillError(`failed to read skill file ${path}: ${errorMessage(error)}`, "SKILL_READ_FAILED", { cause: error });
+ 	}
+ }
+@@ -1114,7 +1146,12 @@ async function readSkillTextFromFileSystem(ctx, fs, path, signal) {
+ 	try {
+ 		target = await fs.resolve(path, signal === void 0 ? void 0 : { signal });
+ 	} catch (error) {
++		signal?.throwIfAborted();
+ 		if (isAbsentSkillPathError(error)) return void 0;
++		if (isPermissionSkillPathError(error)) {
++			ctx.logger.warn(`skill file ${path} ignored: permission denied: ${errorMessage(error)}`);
++			return void 0;
++		}
+ 		throw error;
+ 	}
+ 	signal?.throwIfAborted();
+@@ -1124,6 +1161,10 @@ async function readSkillTextFromFileSystem(ctx, fs, path, signal) {
+ 	} catch (error) {
+ 		signal?.throwIfAborted();
+ 		if (isAbsentSkillPathError(error)) return void 0;
++		if (isPermissionSkillPathError(error)) {
++			ctx.logger.warn(`skill file ${path} ignored: permission denied: ${errorMessage(error)}`);
++			return void 0;
++		}
+ 		throw error;
+ 	}
+ 	if (info === void 0 || info.type !== "file") return void 0;
+@@ -1135,6 +1176,10 @@ async function readSkillTextFromFileSystem(ctx, fs, path, signal) {
+ 	} catch (error) {
+ 		signal?.throwIfAborted();
+ 		if (isAbsentSkillPathError(error)) return void 0;
++		if (isPermissionSkillPathError(error)) {
++			ctx.logger.warn(`skill file ${path} ignored: permission denied: ${errorMessage(error)}`);
++			return void 0;
++		}
+ 		if (!hasErrorCode(error, "FS_NOT_TEXT")) throw error;
+ 		ctx.logger.warn(`skill file ${path} ignored: ${fsReadErrorMessage(target, error)}`);
+ 		return;
+diff --git a/lib/types/discover.d.ts b/lib/types/discover.d.ts
+index 34e3364..57ad1c2 100644
+--- a/lib/types/discover.d.ts
++++ b/lib/types/discover.d.ts
+@@ -14,7 +14,10 @@ import { z } from 'zod';
+ /** Skill sources produced by filesystem root discovery. */
+ export type FileSystemSkillSource = 'project-dsh' | 'project-agents' | 'custom' | 'user-dsh' | 'user-agents' | 'bundled';
+ /** Filesystem operations required by {@link scanSkillRoots}; satisfied by `ctx.fs` and `ExecHostContext.files`. */
+-export type SkillDiscoveryFiles = Pick<FileSystem, 'resolve' | 'processPath' | 'stat' | 'listDir' | 'readText'>;
++export type SkillDiscoveryFiles = Pick<FileSystem, 'resolve' | 'processPath' | 'stat' | 'listDir' | 'readText'> & {
++    /** Available on local backends. Other execution worlds keep their own listing policy. */
++    listDirForSkillDiscovery?(target: Parameters<FileSystem['listDir']>[0], signal?: AbortSignal): Promise<Array<Awaited<ReturnType<FileSystem['listDir']>>[number] & { permissionDenied?: true }>>;
++};
+ /** One explicit skill root to scan. */
+ export interface SkillDiscoveryRootSpec {
+     /** Skill source label for candidates discovered in this root. */

@@ -1333,56 +1333,58 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
       </form>
     </div>}
 
-    <div className="omx-mem-ask-bar">
-      {askError && <p className="omx-task-error" role="alert">{t(errorKey(askError))}</p>}
-      {askResult && <div className="omx-mem-ask-card" role="status">
-        <div className="omx-mem-ask-head">
-          <span className="omx-task-section-title">{t('memAskResultTitle')}</span>
-          <IconButton
-            size="xs"
-            variant="ghost"
-            aria-label={t('close')}
-            onClick={() => setAskResult(null)}
-          >
-            <IconCloseOutline16 size={12} />
-          </IconButton>
-        </div>
-        {askResult.reply && <p className="omx-mem-ask-reply">{askResult.reply}</p>}
-        {askResult.changes.length > 0 && <ul className="omx-mem-ask-changes">
-          {askResult.changes.map((ch, idx) => (
-            <li key={idx} className="omx-mem-ask-change" data-ok={ch.ok ? '1' : '0'}>
-              <span className="omx-mem-ask-icon">
-                {ch.ok ? <IconCheckOutline16 size={12} /> : <IconCloseOutline16 size={12} />}
-              </span>
-              <span className="omx-mem-ask-change-text">{ch.text || ch.error || ch.op}</span>
-            </li>
-          ))}
-        </ul>}
-      </div>}
+    {(subView === 'summary' || subView === 'entries') && (
+      <div className="omx-mem-ask-bar">
+        {askError && <p className="omx-task-error" role="alert">{t(errorKey(askError))}</p>}
+        {askResult && <div className="omx-mem-ask-card" role="status">
+          <div className="omx-mem-ask-head">
+            <span className="omx-task-section-title">{t('memAskResultTitle')}</span>
+            <IconButton
+              size="xs"
+              variant="ghost"
+              aria-label={t('close')}
+              onClick={() => setAskResult(null)}
+            >
+              <IconCloseOutline16 size={12} />
+            </IconButton>
+          </div>
+          {askResult.reply && <p className="omx-mem-ask-reply">{askResult.reply}</p>}
+          {askResult.changes.length > 0 && <ul className="omx-mem-ask-changes">
+            {askResult.changes.map((ch, idx) => (
+              <li key={idx} className="omx-mem-ask-change" data-ok={ch.ok ? '1' : '0'}>
+                <span className="omx-mem-ask-icon">
+                  {ch.ok ? <IconCheckOutline16 size={12} /> : <IconCloseOutline16 size={12} />}
+                </span>
+                <span className="omx-mem-ask-change-text">{ch.text || ch.error || ch.op}</span>
+              </li>
+            ))}
+          </ul>}
+        </div>}
 
-      <form className="omx-mem-ask-form" onSubmit={handleAskSubmit}>
-        <div className="omx-mem-ask-input">
-          <InputField
-            aria-label={t(isGroup ? 'memAskGroupPlaceholder' : 'memAskPlaceholder')}
-            placeholder={t(isGroup ? 'memAskGroupPlaceholder' : 'memAskPlaceholder')}
-            value={askDraft}
-            maxLength={ASK_MAX_LENGTH}
-            disabled={readOnly || askBusy || !view}
-            onChange={e => setAskDraft(e.target.value)}
-          />
-        </div>
-        <Button
-          type="submit"
-          size="sm"
-          variant="outline"
-          leadingIcon={<IconPaperPlaneOutlineRegular size={13} />}
-          disabled={readOnly || askBusy || !view || !askDraft.trim()}
-          loading={askBusy}
-        >
-          {t('memAskSend')}
-        </Button>
-      </form>
-    </div>
+        <form className="omx-mem-ask-form" onSubmit={handleAskSubmit}>
+          <div className="omx-mem-ask-input">
+            <InputField
+              aria-label={t(isGroup ? 'memAskGroupPlaceholder' : 'memAskPlaceholder')}
+              placeholder={t(isGroup ? 'memAskGroupPlaceholder' : 'memAskPlaceholder')}
+              value={askDraft}
+              maxLength={ASK_MAX_LENGTH}
+              disabled={readOnly || askBusy || !view}
+              onChange={e => setAskDraft(e.target.value)}
+            />
+          </div>
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            leadingIcon={<IconPaperPlaneOutlineRegular size={13} />}
+            disabled={readOnly || askBusy || !view || !askDraft.trim()}
+            loading={askBusy}
+          >
+            {t('memAskSend')}
+          </Button>
+        </form>
+      </div>
+    )}
 
     {moveMenu && createPortalSafe(
       <div

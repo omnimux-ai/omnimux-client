@@ -8,7 +8,9 @@ import CommandRuntime from '@deepseek-ai/dsh-commands'
 import ComputerUseRegistry from '@deepseek-ai/dsh-computer-use'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -80,7 +82,7 @@ async function createAgentInTest(
   id: string,
   options?: { parentSession?: SessionId },
 ): Promise<{ agent: Agent; scope: Scope; steer: ReturnType<typeof vi.fn> }> {
-  const session = ctx.sessions.create(SessionId(id), {
+  const session = await createLiveSession(ctx, { id: SessionId(id),
     ...(options?.parentSession ? { meta: { parentSession: options.parentSession } } : {}),
   })
   const steer = vi.fn()
@@ -129,6 +131,7 @@ describe('installComputerUseCommand', () => {
         },
       },
     })
+    await ctx.plugin(MemorySessionDataService)
     await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(AgentRegistry)
@@ -275,7 +278,8 @@ describe('installComputerUseCommand', () => {
 
     // Simulate a fresh session seeded with the prior session's events
     const seedEvents = agentA.session.snapshotEvents()
-    const resumedSession = ctx.sessions.create(SessionId('session-resumed-copy'), {
+    const resumedSession = await createLiveSession(ctx, {
+      id: SessionId('session-resumed-copy'),
       seed: seedEvents,
     })
     expect(foldSessionComputerUseEnabled(resumedSession)).toBe(true)

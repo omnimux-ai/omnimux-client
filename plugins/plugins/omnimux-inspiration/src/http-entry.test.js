@@ -24,6 +24,7 @@ import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, truncateSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { apply } from './index.js'
+import { confirmCreationDraftBasis, createEmptyCreationDraft } from './creation-draft.js'
 import { LOCAL_PREFIX } from './http-routes.js'
 import { createLocalStore } from './local-store.js'
 import { resolveInspirationPaths } from './paths.js'
@@ -563,6 +564,27 @@ describe('HTTP entry: the existing inspiration endpoints are unchanged', () => {
     assert.equal(missing.body.error, 'not found')
   })
 
+  it('returns a local library row when starring and unstarring through the HTTP entry', async () => {
+    const world = bootPlugin()
+    const id = await createLocalItem(world, { title: '可收藏素材', type: 'link' })
+    const url = `${LOCAL_PREFIX}/${id}`
+
+    for (const isFavorite of [true, false]) {
+      const response = await httpCall(world.route, { method: 'PATCH', url, body: { is_favorite: isFavorite } })
+      assert.equal(response.status, 200)
+      assert.equal(response.body.data.is_favorite, isFavorite)
+      assert.equal(response.body.data.is_local, true, 'the PATCH result must still render as a local card')
+      const detail = await httpCall(world.route, { url })
+      const list = await httpCall(world.route, { url: LOCAL_PREFIX })
+      assert.deepEqual(detail.body.data, response.body.data)
+      assert.deepEqual(list.body.data.items, [response.body.data])
+    }
+
+    const stored = createLocalStore({ paths: resolveInspirationPaths() }).readAll()[0]
+    assert.equal(Object.hasOwn(stored, 'is_local'), false, 'the local marker belongs to the view')
+    assert.equal(stored.is_favorite, false)
+  })
+
   it('keeps the media stream route answering its own 404 for an absent file', async () => {
     const world = bootPlugin()
     const response = await httpCall(world.route, { url: `${LOCAL_PREFIX}/media/covers/missing.jpg` })
@@ -863,6 +885,36 @@ describe('HTTP entry: local inspiration collections', () => {
     const call = (method, suffix, body) => httpCall(world.route, { method, url: `${LOCAL_PREFIX}${suffix}`, body })
     return { ...world, call }
   }
+
+  it('keeps the same local collection membership in favorite and draft mutation responses', async () => {
+    const world = await collectionWorld()
+    const made = await httpCall(world.route, {
+      method: 'POST', url: `${LOCAL_PREFIX}/collections`, body: { title: '参考合集', item_ids: ['local-1', 'local-2'] },
+    })
+    assert.equal(made.status, 201)
+    const collectionId = made.body.data.id
+    const itemUrl = `${LOCAL_PREFIX}/local-2`
+
+    const favorite = await httpCall(world.route, { method: 'PATCH', url: itemUrl, body: { is_favorite: true } })
+    assert.equal(favorite.status, 200)
+    assert.equal(favorite.body.data.collection_id, collectionId, 'favoriting must not remove membership from the returned row')
+    assert.equal(favorite.body.data.is_local, true)
+
+    const row = favorite.body.data
+    const draft = confirmCreationDraftBasis(row, {
+      ...createEmptyCreationDraft(row), references: [{ kind: 'body' }], text: '原地保存参考草稿', manual: true,
+    })
+    const saved = await httpCall(world.route, { method: 'POST', url: `${itemUrl}/creation-draft`, body: { draft } })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.body.data.collection_id, collectionId)
+    assert.equal(saved.body.data.is_local, true)
+    assert.equal(saved.body.data.is_favorite, true)
+    assert.equal(saved.body.data.creation_draft.text, '原地保存参考草稿')
+    const inside = await httpCall(world.route, { url: `${LOCAL_PREFIX}?collection_id=${collectionId}` })
+    assert.deepEqual(inside.body.data.items.find(item => item.id === 'local-2'), saved.body.data)
+    const stored = createLocalStore({ paths: resolveInspirationPaths() }).readAll().find(item => item.id === 'local-2')
+    assert.equal(Object.hasOwn(stored, 'collection_id'), false, 'membership is recorded in the collection, never in the row')
+  })
 
   it('creates, lists, searches, renames, appends and removes through the actual registered prefix', async () => {
     const world = await collectionWorld()

@@ -12,8 +12,8 @@
  *    `design-platform.css`（会误杀 `--dsw-radius-*` / `--dsw-elevation-*` / `--dsw-font-*`）。
  *
  * 2. 活跃桌面壳口径：产品仓仅保留单一活跃桌面壳 `app/dsh-desktop-next`（依赖通过 `dsh-version.json`
- *    锁定的 `@deepseek-ai/dsh-client-ui-theme` 与 `@deepseek-ai/dsh-web-app`，共 450 个 Token），
- *    运行时真源即上述 8 张运行时样式表（以 450 Token 快照为白名单）。桌面壳自身的 native-ui
+ *    锁定的 `@deepseek-ai/dsh-client-ui-theme` 与 `@deepseek-ai/dsh-web-app`），运行时真源为
+ *    上述 8 张样式表，白名单由当前固定版本生成。桌面壳自身的 native-ui
  *    样式（`dsh-desktop-next/src/native-ui/theme.css`）与 `dsh-desktop-next/src/web-document.ts`
  *    启动态样式里出现的全部 `--dsw-*` 定义，经核对都是上游 8 张表的子集（新增于本地时只会被计入
  *    「插件作用域内本地定义」）。非运行时测试夹具/快照里的定义从不算真源。

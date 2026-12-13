@@ -71,7 +71,7 @@
   --bg-elev: var(--dsw-alias-bg-layer-1, var(--bg));
   --border: var(--dsw-alias-border-l2, oklch(0.26 0.008 240));
   --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--bg-1));
-  --selected: var(--dsw-alias-interactive-bg-selected, var(--accent-soft));
+  --selected: var(--dsw-alias-interactive-bg-active, var(--accent-soft));
   --track-bg: var(--bg);
   --tl-bg: var(--bg-1);
   --control-bg: var(--bg-2);
@@ -92,8 +92,8 @@
   gap: 8px;
   height: 32px;
   padding: 0 12px;
-  border-bottom: 1px solid var(--dsw-alias-border, rgba(255, 255, 255, 0.12));
-  background: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-base, #161618));
+  border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, #161618));
   color: var(--dsw-alias-label-secondary, inherit);
   font-size: 12px;
   line-height: 16px;

@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from 'class-variance-authority'
-import type { HTMLAttributes } from 'react'
+import type { JSX, HTMLAttributes } from 'react'
 import { cn } from '../../lib/utils.ts'
 
 const alertVariants = cva('relative w-full rounded-lg border px-4 py-3 text-sm', {

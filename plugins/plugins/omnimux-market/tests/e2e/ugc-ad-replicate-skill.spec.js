@@ -13,7 +13,7 @@ describe('ugc-ad-replicate native skill & clip-recreate alignment (#551)', () =>
   const clipRecreatePath = join(pluginsRoot, 'omnimux-clip/skills/clip-recreate/SKILL.md')
   const catalogPath = join(marketRoot, 'catalog/index.json')
   const recsPath = join(marketRoot, 'catalog/skill-recommendations.json')
-  const snapshotPath = join(pluginsRoot, 'omnimux/src/client/session-guide/skills/featured-skills.json')
+  const snapshotPath = join(pluginsRoot, '../packages/client-shared/src/skills/featured-skills.json')
 
   it('ships non-empty ugc-ad-replicate SKILL.md covering 3-round gates, unified voiceover, routed gen, QC retakes, and Clip assembly', () => {
     const body = readFileSync(skillPath, 'utf8')

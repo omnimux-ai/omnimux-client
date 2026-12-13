@@ -9,8 +9,8 @@ const active = (ctx: Context): boolean => ctx.fiber?.state !== 4 && ctx.fiber?.s
 
 /**
  * The official inventory's entries (effective enablement, named lifecycle phase and a failed entry's diagnostic),
- * without the parts the Desktop's records never use. `readPluginInventory` adds each plugin's display metadata when
- * the context provides `pluginPackages`, and preset compositions when it provides `agentPresets`. The metadata is read
+ * without the parts the Desktop's records never use. `readPluginInventory` accepts a display metadata reader
+ * and adds preset compositions when the context provides `agentPresets`. The metadata is read
  * from disk on every call (manifest, every locale file and the icon, synchronously and uncached): about 36 ms of the
  * Host's event loop for 210 entries. Given a context that provides only the Loader, the same reader answers in well
  * under a millisecond. Only ever call this once per occasion, never per Loader event (#1463).
@@ -21,7 +21,7 @@ export async function readLoaderInventory(ctx: Context): Promise<readonly Plugin
   const loader = ctx.get('loader')
   if (loader === undefined) throw new Error('The Loader is unavailable')
   const loaderOnly = { loader, get: (name: string) => name === 'loader' ? loader : undefined }
-  return (await readPluginInventory(loaderOnly as unknown as Context)).entries
+  return (await readPluginInventory(loaderOnly as unknown as Context, () => undefined)).entries
 }
 
 /** Keep the official inventory's enablement and named phases, including ancestor enablement. */

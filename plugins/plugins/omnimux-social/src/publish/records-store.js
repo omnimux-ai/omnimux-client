@@ -86,6 +86,10 @@ export function createPublishRecordsStore(opts) {
     if (!VISIBILITY_SET.has(visibility)) {
       throw new SocialError('invalid-input', `Unsupported visibility "${input.visibility}". Allowed: ${PUBLISH_VISIBILITIES.join(', ')}`)
     }
+    const coverModeRaw = input.coverMode === undefined ? 'default' : String(input.coverMode).trim().toLowerCase()
+    if (coverModeRaw !== 'default' && coverModeRaw !== 'custom') {
+      throw new SocialError('invalid-input', `Unsupported coverMode "${input.coverMode}". Allowed: default, custom`)
+    }
     const title = String(input.title || '').trim()
     const caption = String(input.caption || '').trim()
     if (!title && !caption) {
@@ -119,6 +123,8 @@ export function createPublishRecordsStore(opts) {
       updatedAt: ts,
     }))
 
+    const effectiveMode = input.mode || (Array.isArray(input.media) && input.media.some((m) => m.kind === 'video') ? 'video' : Array.isArray(input.media) && input.media.length > 0 ? 'image' : 'text')
+
     const record = {
       id: `pub_${randomUUID().slice(0, 12)}`,
       title: title || caption.slice(0, 48),
@@ -128,8 +134,10 @@ export function createPublishRecordsStore(opts) {
       visibility,
       headless: input.headless !== false,
       autoClose: input.autoClose !== false,
-      mode: input.mode || (Array.isArray(input.media) && input.media.some((m) => m.kind === 'video') ? 'video' : Array.isArray(input.media) && input.media.length > 0 ? 'image' : 'text'),
+      mode: effectiveMode,
       media: Array.isArray(input.media) ? input.media : [],
+      coverMode: effectiveMode === 'video' ? coverModeRaw : 'default',
+      cover: effectiveMode === 'video' && input.cover ? input.cover : null,
       status: 'draft',
       tasks,
       createdAt: ts,

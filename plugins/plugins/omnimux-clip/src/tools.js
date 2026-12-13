@@ -33,23 +33,11 @@ import {
   sanitizeDraftSummary,
   validateDraftOption,
 } from './timeline/shadowDraft.js'
+import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
+
+export { objectParams }
 
 const DIMENSIONS = { landscape: [1920, 1080, '16:9'], portrait: [1080, 1920, '9:16'], square: [1080, 1080, '1:1'] }
-
-const jsonOut = {
-  schema: { type: 'object', additionalProperties: true },
-  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-}
-
-export function objectParams(fields) {
-  const properties = {}
-  const required = []
-  for (const [key, { required: requirement, ...spec }] of Object.entries(fields)) {
-    properties[key] = Array.isArray(requirement) ? { ...spec, required: requirement } : spec
-    if (requirement === true) required.push(key)
-  }
-  return { type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false }
-}
 
 const string = (maxLength = 160) => ({ type: 'string', minLength: 1, maxLength })
 const boolean = { type: 'boolean' }

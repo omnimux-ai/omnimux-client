@@ -1,13 +1,14 @@
 /** Provide the macOS helper of the official Computer Use bundle where its provider starts it, compiling it when the release ships none. */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { OFFICIAL_CUA_PROVIDER_PACKAGE } from '../../src/upstream-family/official-cua.ts'
 
 /** The official Computer Use bundle; a Desktop package that depends on it ships the bundle's macOS provider. */
 export const OFFICIAL_COMPUTER_USE_BUNDLE = '@deepseek-ai/dsh-cua-bundle'
+const APP_CAST_PACKAGE = '@deepseek-ai/dsh-app-cast'
 
 /** CPUs as the provider names its helper directories. */
 export type CuaNativeArch = 'arm64' | 'x64'
@@ -92,10 +93,23 @@ export function prepareCuaNative(desktopRoot: string, archs: readonly CuaNativeA
       // Published signed bundles are authoritative. Only rebuild a helper this workspace produced.
       if (!existsSync(record) || sha256(readFileSync(existing)) !== readFileSync(record, 'utf8')) return existing
     }
-    run(['python3', join(packageDir, 'native', 'build_app.py'), '--scratch-path', scratch,
-      '--output-directory', directory, '--arch', arch === 'x64' ? 'x86_64' : 'arm64', '--variant', 'release', '--identity', '-'])
-    const executable = join(packageDir, cuaNativeExecutable(arch, packageDir))
+    const companion = officialProviderPackageDir(desktopRoot, APP_CAST_PACKAGE)!
+    accessSync(join(companion, 'native', 'build.mjs'), constants.R_OK)
     mkdirSync(scratch, { recursive: true })
+    const sources = mkdtempSync(join(scratch, 'source-'))
+    try {
+      // The published Python builder expects its upstream checkout's relative sibling name.
+      // Stage that layout beside the build products while Node resolves the real companion and its SDK.
+      const installed = join(packageDir, 'native')
+      const staged = join(sources, 'cua-macos', 'native')
+      cpSync(installed, staged, { recursive: true, filter: path => path !== join(installed, 'bin') })
+      symlinkSync(companion, join(sources, 'app-cast'), 'junction')
+      run(['python3', join(staged, 'build_app.py'), '--scratch-path', scratch,
+        '--output-directory', directory, '--arch', arch === 'x64' ? 'x86_64' : 'arm64', '--variant', 'release', '--identity', '-'])
+    } finally {
+      rmSync(sources, { recursive: true, force: true })
+    }
+    const executable = join(packageDir, cuaNativeExecutable(arch, packageDir))
     writeFileSync(record, sha256(readFileSync(executable)))
     return executable
   })

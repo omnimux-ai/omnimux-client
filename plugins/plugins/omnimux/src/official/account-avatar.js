@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { isPrivateHostname } from '../../lib/host-kit.js'
 import { DEFAULT_ACCOUNT_AVATARS } from './config.js'
 import { localAvatarUrl } from './public-account.js'
 
@@ -63,22 +64,7 @@ function fileStem(id) {
  * @param {string} hostname
  */
 export function isBlockedAvatarHost(hostname) {
-  const host = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '')
-  if (!host) return true
-  if (host === 'localhost' || host === '::1' || host === '0.0.0.0' || host === '::') return true
-  if (host === '169.254.169.254' || host === 'metadata.google.internal') return true
-  if (host.endsWith('.local') || host.endsWith('.localhost') || host.endsWith('.internal')) return true
-  if (/^127\.\d+\.\d+\.\d+$/.test(host) || /^0\.\d+\.\d+\.\d+$/.test(host)) return true
-  if (/^10\.\d+\.\d+\.\d+$/.test(host)) return true
-  if (/^192\.168\.\d+\.\d+$/.test(host)) return true
-  if (/^169\.254\.\d+\.\d+$/.test(host)) return true
-  const rfc1918_172 = host.match(/^172\.(\d+)\.\d+\.\d+$/)
-  if (rfc1918_172 && Number(rfc1918_172[1]) >= 16 && Number(rfc1918_172[1]) <= 31) return true
-  if (host.includes(':')) {
-    if (host === '::1' || host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) return true
-    if (host.startsWith('::ffff:')) return isBlockedAvatarHost(host.slice('::ffff:'.length))
-  }
-  return false
+  return isPrivateHostname(hostname)
 }
 
 /**

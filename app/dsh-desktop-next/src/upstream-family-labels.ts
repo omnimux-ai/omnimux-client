@@ -5,9 +5,8 @@
  */
 
 /**
- * Official connector plugins this release publishes on npm without listing them anywhere. Desktop adds them to the
- * official on-demand catalog (`patches/dsh-official-bundles@<version>.patch`), so they install at the running DSH
- * version, and lists them among the Beta plugins in this order.
+ * Official connectors shown in the Desktop Beta section, in display order. The official-bundles patch includes
+ * the upstream connector metadata in the on-demand catalog so those entries install at the running DSH version.
  */
 export const OFFICIAL_CONNECTORS: readonly string[] | undefined = [
   '@deepseek-ai/dsh-linear',
@@ -18,6 +17,15 @@ export const OFFICIAL_CONNECTORS: readonly string[] | undefined = [
   '@deepseek-ai/dsh-tencent-meeting',
   '@deepseek-ai/dsh-dingtalk',
 ]
+
+/** New upstream optional features outside the current desktop release scope. */
+export const WITHHELD_OFFICIAL_BUNDLES = [
+  '@deepseek-ai/dsh-office-frame-forwarding-bundle',
+  '@deepseek-ai/dsh-read-aloud-bundle',
+  '@deepseek-ai/dsh-session-auto-resume',
+  '@deepseek-ai/dsh-client-ui-connectors',
+  '@deepseek-ai/dsh-client-ui-exec-host',
+] as const
 
 /** How the official `@deepseek-ai/dsh-experimental-plugin-market-bundle` presents itself in its locale files. */
 export const OFFICIAL_PLUGIN_INDEX = {

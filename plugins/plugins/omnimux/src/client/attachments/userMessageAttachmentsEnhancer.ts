@@ -4,7 +4,7 @@
  */
 import { currentSessionId } from '../workbench/host-adapter.js';
 import { submittedAttachmentStore } from './submittedAttachmentStore.ts';
-import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js';
+import { resolveProductPreview } from '@omnimux/client-shared/product-attachment-sync';
 import {
   hasExplicitVideoExtension,
   isVideoAttachment,
@@ -99,7 +99,7 @@ ${NATIVE_ATTACHMENTS_SELECTOR}[${HIDDEN_NATIVE_ATTR}="true"] {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: var(--dsw-alias-backdrop-overlay, rgba(0, 0, 0, 0.6)); /* exempt-ui03 半透明视频蒙层 */
+  background: var(--dsw-alias-bg-mask-3, rgba(0, 0, 0, 0.6)); /* exempt-ui03 半透明视频蒙层 */
   display: flex;
   align-items: center;
   justify-content: center;
@@ -122,7 +122,7 @@ ${NATIVE_ATTACHMENTS_SELECTOR}[${HIDDEN_NATIVE_ATTR}="true"] {
   line-height: 1;
   padding: 2px 3px;
   border-radius: 3px;
-  background: var(--dsw-alias-backdrop-overlay, rgba(0, 0, 0, 0.7)); /* exempt-ui03 半透明时长角标底色 */
+  background: var(--dsw-alias-bg-mask-3, rgba(0, 0, 0, 0.7)); /* exempt-ui03 半透明时长角标底色 */
   color: var(--dsw-alias-label-primary-foreground, #ffffff); /* exempt-ui03 高反差文字色 */
   font-family: ui-monospace, monospace;
 }

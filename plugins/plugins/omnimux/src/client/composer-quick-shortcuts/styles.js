@@ -337,7 +337,7 @@ export const QUICK_SHORTCUTS_CSS = `
   outline: none;
 }
 .sh-model-switch.on {
-  background: var(--dsw-alias-state-success, #10b981);
+  background: var(--dsw-alias-state-success-primary, #10b981);
 }
 .sh-model-switch-thumb {
   position: absolute;
@@ -346,7 +346,7 @@ export const QUICK_SHORTCUTS_CSS = `
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: var(--dsw-alias-bg-elevated, #ffffff);
+  background: var(--dsw-alias-bg-layer-2, #ffffff);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); /* exempt-ui03: 开关滑块立体阴影 */
   transition: transform var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-spatial, cubic-bezier(0.32, 0.72, 0, 1));
 }

@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { hostname } from 'node:os'
-import { dirname } from 'node:path'
+import { atomicWriteJson } from '../../lib/host-kit.js'
 import { SocialError, isSidecarOfflineError, normalizeCoreLaunchError } from '../errors.js'
 import { redactAny, redactLogLine, redactUrlCredentials } from '../redact.js'
 import {
@@ -20,18 +19,8 @@ import {
 
 const LOCK_TTL_SECONDS = 300
 
-async function writeJsonAtomic(filePath, doc, logger) {
-  await mkdir(dirname(filePath), { recursive: true, mode: 0o700 })
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}.tmp`
-  await writeFile(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 })
-  try {
-    await rename(tmp, filePath)
-  } catch (err) {
-    await rm(tmp, { force: true }).catch((rmErr) => {
-      logger?.warn?.('omnimux-social: temp file cleanup failed', { error: rmErr?.message })
-    })
-    throw err
-  }
+async function writeJsonAtomic(filePath, doc) {
+  await atomicWriteJson(filePath, doc, { mode: 0o600, dirMode: 0o700, fsync: false })
 }
 
 function normaliseServerUrl(raw) {
@@ -151,7 +140,7 @@ export function createTeamClient(opts) {
         serverUrl: info.serverUrl || null,
       }
     }
-    await writeJsonAtomic(opts.paths.teamLocksFile, { version: 1, locks: entries }, logger)
+    await writeJsonAtomic(opts.paths.teamLocksFile, { version: 1, locks: entries })
   }
 
   async function hydrateFromDisk() {
@@ -240,7 +229,7 @@ export function createTeamClient(opts) {
       wrappedOrkB64: session.wrappedOrkB64,
       ...(rememberOrgKey && session.orgKey ? { orgKeyB64: session.orgKey.toString('base64') } : {}),
     }
-    await writeJsonAtomic(opts.paths.teamSessionFile, payload, logger)
+    await writeJsonAtomic(opts.paths.teamSessionFile, payload)
   }
 
   async function apiRequest(serverUrl, method, path, body, authToken) {

@@ -15,6 +15,7 @@ describe('直连媒体生成路由与官方独立用途', () => {
   it('直连路由透传明确选择的渠道，不把文字渠道当成媒体渠道', async () => {
     let route, capturedReq, responseData, status
     registerDirectMediaRoutes({ register(value) { route = value; return () => {} } }, {
+      getConnection: () => ({ requestRejection: () => undefined }),
       executeImage: async (req) => { capturedReq = req; return { mode: 'live', url: 'https://cdn.test/cat.png' } }, executeVideo: async () => {},
     })
     assert.equal(route.path, DIRECT_MEDIA_GENERATE_ROUTE)

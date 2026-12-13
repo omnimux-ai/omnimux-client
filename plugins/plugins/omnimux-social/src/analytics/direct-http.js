@@ -3,10 +3,16 @@ import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
 import { createBrotliDecompress, createUnzip } from 'node:zlib'
-import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+import {
+  PLATFORM_HOST_DOMAINS,
+  extractYouTubeVideoId,
+  hostMatchesDomain,
+  normalizePlatformId,
+} from 'dsh-ui-kit/social-platforms'
 import { SocialError } from '../errors.js'
 import { ANTI_BOT_CHALLENGE_SELECTOR, detectHumanAuthChallenge } from '../publish/adapters/common.js'
 import { redactLogLine, sanitizeSafeHttpUrl } from '../redact.js'
+import { isBlockedIp, isPrivateHostname, isSyntheticProxyIpv4, normalizeHostname } from '../../lib/host-kit.js'
 import { cleanHandleSegment, parseHumanCount } from './collectors/common.js'
 import { parseYouTubePayloads } from './collectors/youtube.js'
 
@@ -15,10 +21,8 @@ const DEFAULT_FETCH_TIMEOUT_MS = 15_000
 const DNS_TIMEOUT_MS = 5_000
 const MAX_REDIRECTS = 5
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
-const YOUTUBE_HOSTS = Object.freeze(['youtube.com', 'youtu.be'])
+const YOUTUBE_HOSTS = PLATFORM_HOST_DOMAINS.youtube
 const YOUTUBE_AUTH_GATE_HOSTS = Object.freeze(['accounts.google.com', 'consent.google.com'])
-const PRIVATE_HOSTNAMES = new Set(['localhost', 'localhost.localdomain', 'instance-data', 'metadata', 'metadata.google.internal', 'metadata.goog'])
-const PRIVATE_HOST_SUFFIXES = ['.local', '.localhost', '.internal', '.home.arpa']
 const SENSITIVE_REDIRECT_HEADERS = new Set(['cookie', 'cookie2', 'authorization', 'proxy-authorization', 'x-api-key'])
 
 const DEFAULT_HEADERS = Object.freeze({
@@ -27,117 +31,13 @@ const DEFAULT_HEADERS = Object.freeze({
   'accept-language': 'en-US,en;q=0.9',
 })
 
-function hostMatchesDomain(host, domain) {
-  return host === domain || host.endsWith(`.${domain}`)
-}
-
-function isPrivateIpv4(host) {
-  const parts = host.split('.')
-  if (parts.length !== 4 || !parts.every((p) => /^\d{1,3}$/.test(p))) return false
-  const octets = parts.map(Number)
-  if (octets.some((v) => v > 255)) return false
-  const [a, b, c] = octets
-  if (a === 0 || a === 127) return true
-  if (a === 10) return true
-  if (a === 172 && b >= 16 && b <= 31) return true
-  if (a === 192 && b === 168) return true
-  if (a === 169 && b === 254) return true
-  if (a === 100 && b >= 64 && b <= 127) return true
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true
-  if (a === 192 && b === 88 && c === 99) return true
-  if (a === 198 && (b === 18 || b === 19)) return true
-  if (a === 198 && b === 51 && c === 100) return true
-  if (a === 203 && b === 0 && c === 113) return true
-  return a >= 224
-}
-
-function isSyntheticProxyIpv4(address) {
-  if (typeof address !== 'string' || isIP(address) !== 4) return false
-  const parts = address.split('.')
-  if (parts.length !== 4 || !parts.every((p) => /^(?:0|[1-9]\d{0,2})$/.test(p))) return false
-  const octets = parts.map(Number)
-  return octets.every((v) => v >= 0 && v <= 255) && octets[0] === 198 && (octets[1] === 18 || octets[1] === 19)
-}
-
-function isAlternativeNumericIpv4(host) {
-  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true
-  const parts = host.split('.')
-  if (parts.length >= 2 && parts.length <= 4 && parts.every((p) => /^(0x[0-9a-f]+|0[0-7]*|[1-9]\d*)$/i.test(p))) {
-    const canonical = parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && !/^0\d/.test(p))
-    return !canonical
-  }
-  return false
-}
-
-function expandIpv6Words(raw) {
-  const withoutZone = raw.includes('%') ? raw.slice(0, raw.indexOf('%')) : raw
-  let text = withoutZone.trim().toLowerCase()
-  if (!text || !text.includes(':')) return null
-  const lastColon = text.lastIndexOf(':')
-  const tail = lastColon >= 0 ? text.slice(lastColon + 1) : ''
-  if (tail.includes('.')) {
-    const octets = tail.split('.').map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : Number.NaN))
-    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null
-    const hi = ((octets[0] << 8) | octets[1]).toString(16)
-    const lo = ((octets[2] << 8) | octets[3]).toString(16)
-    text = `${text.slice(0, lastColon + 1)}${hi}:${lo}`
-  }
-  const halves = text.split('::')
-  if (halves.length > 2) return null
-  const parseSide = (side) => {
-    if (!side) return []
-    const out = []
-    for (const token of side.split(':')) {
-      if (!/^[0-9a-f]{1,4}$/.test(token)) return null
-      out.push(Number.parseInt(token, 16))
-    }
-    return out
-  }
-  if (halves.length === 1) {
-    const words = parseSide(halves[0])
-    return words && words.length === 8 ? words : null
-  }
-  const left = parseSide(halves[0])
-  const right = parseSide(halves[1])
-  if (!left || !right) return null
-  const missing = 8 - (left.length + right.length)
-  if (missing < 1) return null
-  return [...left, ...new Array(missing).fill(0), ...right]
-}
-
-function isPrivateIpv6(value) {
-  const words = expandIpv6Words(value)
-  if (!words) return true
-  const [w0, w1, , , , w5, w6, w7] = words
-  const zeroPrefix = w0 === 0 && w1 === 0 && words[2] === 0 && words[3] === 0 && words[4] === 0
-  if (zeroPrefix && w5 === 0xffff) {
-    const embedded = `${(w6 >> 8) & 0xff}.${w6 & 0xff}.${(w7 >> 8) & 0xff}.${w7 & 0xff}`
-    return isPrivateIpv4(embedded)
-  }
-  if ((w0 & 0xe000) !== 0x2000) return true
-  if (w0 === 0x2001 && w1 < 0x0200) return true
-  if (w0 === 0x2001 && w1 === 0x0db8) return true
-  if (w0 === 0x2002) return true
-  if (w0 === 0x3fff && w1 < 0x1000) return true
-  return false
-}
-
-function isPrivateAddress(address) {
-  const clean = typeof address === 'string' ? address.trim().toLowerCase().replace(/^\[|\]$/g, '') : ''
-  if (!clean) return true
-  return clean.includes(':') ? isPrivateIpv6(clean) : isPrivateIpv4(clean)
-}
-
 function isDisallowedHostnameLiteral(hostname) {
   const raw = typeof hostname === 'string' ? hostname.trim().toLowerCase() : ''
   if (!raw || raw.includes('..')) return true
-  const clean = raw.replace(/\.+$/, '')
-  if (!clean) return true
-  if (clean.startsWith('[') || clean.includes(':') || isIP(clean) !== 0) return true
-  if (PRIVATE_HOSTNAMES.has(clean)) return true
-  if (PRIVATE_HOST_SUFFIXES.some((s) => clean.endsWith(s))) return true
-  if (isAlternativeNumericIpv4(clean)) return true
-  return isPrivateIpv4(clean)
+  if (raw.startsWith('[') || raw.includes(':') || raw.includes('%')) return true
+  const clean = normalizeHostname(raw)
+  if (!clean || isIP(clean) !== 0) return true
+  return isPrivateHostname(clean)
 }
 
 function stripCrossOriginHeaders(headers) {
@@ -182,7 +82,7 @@ async function resolvePublicAddresses(cleanHost, { resolver, allowSyntheticProxy
       return { ok: false, reasonCode: 'invalid-input', message: `拒绝非法解析地址：${cleanHost}` }
     }
     const synthAllowed = allowSyntheticProxy && family === 4 && isSyntheticProxyIpv4(clean)
-    if (isPrivateAddress(clean) && !synthAllowed) {
+    if (isBlockedIp(clean) && !synthAllowed) {
       return { ok: false, reasonCode: 'invalid-input', message: `拒绝访问内网或保留解析地址：${cleanHost}` }
     }
     pinned.push({ address: clean, family })
@@ -508,23 +408,6 @@ function normalizeYouTubeChannelUrl(rawUrl) {
   } catch {
     return safe
   }
-}
-
-function extractYouTubeVideoId(url) {
-  try {
-    const u = new URL(url)
-    const v = u.searchParams.get('v')
-    if (v && /^[A-Za-z0-9_-]{6,32}$/.test(v)) return v
-    const m = u.pathname.match(/\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{6,32})/)
-    if (m) return m[1]
-    if (u.hostname.toLowerCase().includes('youtu.be')) {
-      const seg = u.pathname.split('/').filter(Boolean)[0]
-      if (seg && /^[A-Za-z0-9_-]{6,32}$/.test(seg)) return seg
-    }
-  } catch {
-    return ''
-  }
-  return ''
 }
 
 async function fetchPublicHtml(fetchImpl, targetUrl, timeoutMs, { resolver = null, requestImpl = undefined } = {}) {

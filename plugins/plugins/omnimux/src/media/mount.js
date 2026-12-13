@@ -175,6 +175,7 @@ export function mountMedia(ctx, opts) {
         media,
         store: opts.store,
         credentials: ctx.get?.('credentials'),
+        ffmpegResolver: opts.ffmpegResolver ?? ctx.get?.('ffmpegResolver'),
         runtimeSettings: current,
         requireListed: plan.requireListed,
       })
@@ -196,6 +197,13 @@ export function mountMedia(ctx, opts) {
       ? 'Absolute file path for the audio'
       : 'Absolute file path for the image'
 
+  const operationDescription = kind === 'video'
+    ? 'Contract operation id (e.g. text_to_video, first_frame, first_last_frame, video_multi_ref, digital_human). Required when the model has multiple listed ops or inputs are ambiguous; optional when uniquely inferable.'
+    : 'Contract operation id (e.g. text_to_video, first_frame, text_to_image). Required when the model has multiple listed ops or inputs are ambiguous; optional when uniquely inferable.'
+  const referencesDescription = kind === 'video'
+    ? 'Additional typed media references. For reference-video generation (e.g. operation "video_multi_ref"), pass video entries as { type: "video", role: "reference", pathOrUrl } (local file path or URL; local files are hosted automatically). Check the model totalMaxDurationSec limit first and trim overlong clips via video_process(capability="video_trim") before submit.'
+    : 'Additional typed media references.'
+
   ctx.tools.register({
     name: toolName,
     description:
@@ -206,8 +214,7 @@ export function mountMedia(ctx, opts) {
       model: { type: 'string', description: 'Optional model ID. Omit to use the configured default or live gateway recommendation. Call omnimux_models_list to inspect available models and channel groups.' },
       operation: {
         type: 'string',
-        description:
-          'Contract operation id (e.g. text_to_video, first_frame, text_to_image). Required when the model has multiple listed ops or inputs are ambiguous; optional when uniquely inferable.',
+        description: operationDescription,
       },
       duration: { type: 'number' },
       image: { type: 'string', description: 'Reference image URL or data URI' },
@@ -225,7 +232,7 @@ export function mountMedia(ctx, opts) {
           required: ['type', 'pathOrUrl'],
           additionalProperties: false,
         },
-        description: 'Additional typed media references.',
+        description: referencesDescription,
       },
       audioTrack: {
         type: 'object',

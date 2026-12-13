@@ -10,12 +10,14 @@
  * - Tools registered in the Agent's own scope (`read`, `write`, `bash`, `skill`,
  *   `subagent`, `ask_user_question`, `web_fetch`, etc.) are automatically exempt
  *   by `@deepseek-ai/dsh-tools`.
- * - Shared Hub core utilities (`omnimux_text_complete`, `omnimux_page_fetch`,
- *   `omnimux_jev_decision`, `omnimux_speech_to_text`) are intentionally unmanaged
- *   so every expert retains multimodal inspection, web reading, and transcription.
+ * - Shared Hub core utilities (`omnimux_models_list`, `omnimux_text_complete`,
+ *   `omnimux_page_fetch`, `omnimux_jev_decision`, `omnimux_speech_to_text`) are
+ *   intentionally unmanaged so every expert retains catalog discovery,
+ *   multimodal inspection, web reading, and transcription.
  * - External / user-installed third-party MCP tools (`mcp__*` other than
- *   `mcp__pibrowse__*`) and third-party Cordis plugins are passed through untouched;
- *   generic non-`omnimux_*` domains use explicit exact tool lists to avoid false positives.
+ *   `mcp__pibrowse__*` and `mcp__omnimux-social-browser__*`) and third-party
+ *   Cordis plugins are passed through untouched; generic non-`omnimux_*` domains
+ *   use explicit exact tool lists to avoid false positives.
  */
 export const ALL_EXPERT_TOOL_DOMAINS = Object.freeze([
     'products',
@@ -31,6 +33,8 @@ export const ALL_EXPERT_TOOL_DOMAINS = Object.freeze([
     'analytics',
     'browser',
     'pibrowse',
+    'bots',
+    'influencer',
     'viewer',
     'market',
     'workbench',
@@ -95,6 +99,15 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
             'clip_snapshot',
             'clip_diagnostics',
             'clip_export',
+            'clip_templates',
+            'clip_recipes',
+            'clip_recipe_save',
+            'clip_recipe_export',
+            'clip_recipe_batch',
+            'clip_motion_clip',
+            'clip_look_media',
+            'clip_note_media',
+            'clip_analyze',
         ]),
     }),
     media_gen: Object.freeze({
@@ -156,10 +169,40 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
             'browser_back',
             'browser_forward',
             'browser_reload',
+            'browser_screenshot',
+            'browser_clipboard',
+            'browser_upload',
+            'browser_devtools_elements',
+            'browser_devtools_set_element_style',
+            'browser_devtools_set_element_attribute',
+            'browser_console_eval',
+            'browser_console_logs',
+            'browser_devtools_network',
+            'browser_devtools_list_requests',
+            'browser_devtools_get_request',
+            'browser_devtools_request_body',
         ]),
     }),
+    // Isolated from `social_ops` so scoped social experts retain controlled `social_*` tools while raw browser automation stays denied.
     pibrowse: Object.freeze({
         prefixes: Object.freeze(['pibrowse_', 'mcp__pibrowse__', 'mcp__omnimux-social-browser__']),
+    }),
+    bots: Object.freeze({
+        prefixes: Object.freeze(['omnimux_bot_']),
+    }),
+    influencer: Object.freeze({
+        exact: Object.freeze([
+            'influencer_get_overview',
+            'influencer_set_model_config',
+            'influencer_generate_character',
+            'influencer_generate_multiview',
+            'influencer_plan_motion_prompt',
+            'influencer_plan_recreate',
+            'influencer_generate_motion',
+            'influencer_list_tasks',
+            'influencer_save_asset',
+            'influencer_delete_task',
+        ]),
     }),
     viewer: Object.freeze({
         exact: Object.freeze(['display_file']),

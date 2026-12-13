@@ -9,6 +9,7 @@
  * decline to score it.
  */
 
+import { synthesizedPostUrl } from 'dsh-ui-kit/social-platforms'
 import {
   CLOUD_CAPABILITY_POSTS,
   CLOUD_CAPABILITY_USER,
@@ -682,35 +683,7 @@ export function normalizeRivalPost(row, ctx) {
   }
 }
 
-/**
- * Canonical post URL of a platform, from the platform's own id shape.
- *
- * Deliberately limited to the four catalog platforms whose permalink format is
- * unambiguous; anything else answers `''` so the caller reports "this post has
- * no link" instead of inventing one that would 404 in the user's browser.
- * @param {string} platform
- * @param {string} id
- * @returns {string}
- */
-export function synthesizedPostUrl(platform, id) {
-  const value = asText(id)
-  const slug = String(platform || '').toLowerCase()
-  if (!value) return ''
-  if (slug === 'youtube') {
-    // YouTube video ids are 11 URL-safe characters.
-    return /^[\w-]{11}$/.test(value) ? `https://www.youtube.com/watch?v=${value}` : ''
-  }
-  if (slug === 'tiktok') {
-    return /^\d{15,25}$/.test(value) ? `https://www.tiktok.com/video/${value}` : ''
-  }
-  if (slug === 'instagram') {
-    return /^[A-Za-z0-9_-]{5,}$/.test(value) ? `https://www.instagram.com/p/${value}` : ''
-  }
-  if (slug === 'x') {
-    return /^\d{5,}$/.test(value) ? `https://x.com/i/status/${value}` : ''
-  }
-  return ''
-}
+export { synthesizedPostUrl }
 
 /**
  * The observed TikTok wrapper separates profile text from its sibling stats.

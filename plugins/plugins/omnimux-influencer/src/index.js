@@ -1,7 +1,9 @@
 import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
+import { InfluencerError } from './errors.js'
 import { createInfluencerService } from './service.js'
 import { registerInfluencerRoutes } from './http-routes.js'
 import { registerInfluencerSkills } from './skills-registry.js'
+import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
 
 export const name = 'omnimux-influencer'
 export const inject = ['tools', 'systemPrompt']
@@ -22,27 +24,6 @@ export const INFLUENCER_TOOL_NAMES = Object.freeze([
 const INFLUENCER_SYSTEM_PROMPT = `This workspace includes OmniMux Character Studio (omnimux-influencer).
 Use influencer_* tools to inspect character taxonomy & Hub model eligibility, configure per-role models/channel groups, generate character sheets (auto-saved to Asset Library type: character) and 16:9 multi-view turnarounds (auto-attached to the character asset), plan motion/replace/recreate prompts via Hub headlessSkill, render motion videos, idempotently sync or save local presets, and manage task history.
 Deleting history tasks with influencer_delete_task requires confirm: true.`
-
-function objectParams(fields) {
-  const properties = {}
-  const required = []
-  for (const [key, spec] of Object.entries(fields)) {
-    const { required: isRequired, ...rest } = spec
-    properties[key] = rest
-    if (isRequired) required.push(key)
-  }
-  return {
-    type: 'object',
-    properties,
-    ...(required.length > 0 ? { required } : {}),
-    additionalProperties: false,
-  }
-}
-
-const jsonOut = {
-  schema: { type: 'object', additionalProperties: true },
-  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-}
 
 export function apply(ctx, config = {}) {
   if (isProductionReleaseChannel({ moduleUrl: import.meta.url, config })) {
@@ -244,10 +225,14 @@ export function apply(ctx, config = {}) {
         selection: { type: 'object' },
         brief: { type: 'string' },
         tags: { type: 'array', items: { type: 'string' } },
+        confirm: { type: 'boolean', description: 'Required (must be true) when target is delete_local_preset' },
       }),
       output: jsonOut,
       execute: async (args) => {
         if (args?.target === 'delete_local_preset') {
+          if (args?.confirm !== true) {
+            throw new InfluencerError('confirm-required', 'Deleting a local preset requires confirm: true', 400)
+          }
           return { deleted: service.deleteLocalPreset(args.presetId) }
         }
         if (args?.target === 'local_preset') {

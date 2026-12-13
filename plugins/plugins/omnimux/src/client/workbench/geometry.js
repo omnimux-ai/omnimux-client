@@ -12,9 +12,10 @@ import {
   conversationStageWidthPx,
   resolveConversationPixelBudget,
 } from '../conversation-ratio.js'
+import { ASSET_HUB_TAB_ID } from '@omnimux/client-shared/asset-hub-store'
 import { WORKBENCH_FOCUS } from '../../workbench/contract.js'
 import { activeTabId, hostDocument, hostWindow, liveSnapshot } from './host-adapter.js'
-import { focusRecordForTab } from './focus-state.js'
+import { focusRecordForTab } from './focus-store.js'
 import { currentRightbarPanel } from './current-panel.js'
 // 比例解析的唯一真源在顶栏模块（存储 → 老用户迁移 → 默认 + 缓存）。本模块只消费它的结果，
 // 不得自己实现一套（H-4）。依赖方向：workbench/geometry → client/sidebar-toggle-topbar，
@@ -22,7 +23,7 @@ import { currentRightbarPanel } from './current-panel.js'
 import { readShellRailWidthPx, resolveConversationRatio } from '../sidebar-toggle-topbar.js'
 
 export const WORKBENCH_PANEL_MIN_PX = 280
-export const ASSET_HUB_TAB_ID = 'omnimux:asset-hub'
+export { ASSET_HUB_TAB_ID }
 export const ASSET_HUB_CHAT_PX = 380
 
 /**

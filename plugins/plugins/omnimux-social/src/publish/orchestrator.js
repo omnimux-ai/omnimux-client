@@ -1,4 +1,5 @@
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+import { assertAccountAgentUsable } from '../accounts/permission.js'
 import { SocialError } from '../errors.js'
 import { evaluateAccountConsistency } from '../engine/consistency.js'
 import { resolveExitKey } from '../risk/controller.js'
@@ -131,15 +132,6 @@ export function createPublishOrchestrator(deps) {
     }
   }
 
-  function assertAccountAgentUsable(account, caller) {
-    if (caller === 'agent' && account.agent_usable !== true) {
-      throw new SocialError(
-        'account-not-usable',
-        `Account "${account.handle}" (${account.id}) has agent_usable=false; owner must enable AI permission in the UI first`,
-      )
-    }
-  }
-
   function selectTargetTasks(record, taskId) {
     if (taskId) {
       const found = record.tasks.find((t) => t.id === taskId)
@@ -215,6 +207,19 @@ export function createPublishOrchestrator(deps) {
       mediaPaths: input.mediaPaths,
     })
 
+    const hasCoverInput = Boolean(input.coverHash || input.coverPath)
+    let cover = null
+    if (hasCoverInput) {
+      const resolvedCoverList = await mediaStore.resolveMediaItems({
+        mediaHashes: input.coverHash ? [input.coverHash] : [],
+        mediaPaths: input.coverPath ? [input.coverPath] : [],
+      })
+      cover = resolvedCoverList[0] || null
+      if (cover && cover.kind !== 'image') {
+        throw new SocialError('media-invalid', 'Video cover must be an image file (JPG, PNG, or WebP)')
+      }
+    }
+
     return recordsStore.create({
       platform,
       title: input.title,
@@ -225,6 +230,8 @@ export function createPublishOrchestrator(deps) {
       autoClose: input.autoClose,
       mode: input.mode,
       media,
+      coverMode: input.coverMode,
+      cover,
       accounts: selectedAccounts,
     })
   }
@@ -462,7 +469,7 @@ export function createPublishOrchestrator(deps) {
     }
   }
 
-  async function executeSingleConfirmTask({ recordId, task, account, profile, device, exitKey, adapter, effectiveRecord, shouldAutoClose, publishedUrl }) {
+  async function executeSingleConfirmTask({ recordId, task, account, profile, device, exitKey, adapter, effectiveRecord, shouldAutoClose, publishedUrl, caller = 'agent' }) {
     let outcome = null
     let submitAttempted = false
     const isDevice = account?.runtimeKind === 'device'
@@ -474,17 +481,30 @@ export function createPublishOrchestrator(deps) {
     if (freshTask.status === 'published' || freshTask.status === 'cancelled') {
       return currentRec || null
     }
+    let effectiveAccount = account
+    if (caller === 'agent') {
+      try {
+        effectiveAccount = await accountsStore.getById(task.accountId)
+      } catch (err) {
+        if (!(err instanceof SocialError && err.code === 'not-found')) throw err
+        effectiveAccount = null
+      }
+      if (!effectiveAccount) {
+        throw new SocialError('not-found', `Account "${task.accountId}" not found`)
+      }
+      assertAccountAgentUsable(effectiveAccount, caller)
+    }
     let finalStatus = freshTask.status
     try {
-      const slot = await riskController.acquireWriteSlot({ account, taskId: task.id, exitKey })
+      const slot = await riskController.acquireWriteSlot({ account: effectiveAccount, taskId: task.id, exitKey })
       try {
         submitAttempted = true
         finalStatus = 'uncertain'
         await recordsStore.updateTask(recordId, task.id, { status: 'submitting', historyDetail: 'single_click_submit' })
         try {
           outcome = isDevice
-            ? await confirmDevicePublish({ account, device, deviceDriver, adapter, publishedUrl })
-            : await adapter.submitDraft({ driver, account, profile, record: effectiveRecord, task })
+            ? await confirmDevicePublish({ account: effectiveAccount, device, deviceDriver, adapter, publishedUrl })
+            : await adapter.submitDraft({ driver, account: effectiveAccount, profile, record: effectiveRecord, task })
         } catch (err) {
           const clicked = Boolean(
             err && typeof err === 'object' && ('clickDispatched' in err ? err.clickDispatched : 'ambiguousAfterSubmit' in err ? err.ambiguousAfterSubmit : false),
@@ -516,7 +536,7 @@ export function createPublishOrchestrator(deps) {
       const finalized = await finalizeTaskSubmitOutcome({
         recordId,
         task,
-        account,
+        account: effectiveAccount,
         exitKey,
         adapter,
         outcome,
@@ -540,7 +560,7 @@ export function createPublishOrchestrator(deps) {
             logger?.warn?.('omnimux-social: confirmPublish autoClose warning', { profileId: profile.id, error: err?.message })
           })
         }
-        notifyPublishedAccount({ status: finalStatus, account, recordId, taskId: task.id })
+        notifyPublishedAccount({ status: finalStatus, account: effectiveAccount, recordId, taskId: task.id })
       }
     }
   }
@@ -652,6 +672,7 @@ export function createPublishOrchestrator(deps) {
                 effectiveRecord,
                 shouldAutoClose,
                 publishedUrl,
+                caller,
               }),
           }),
         )
@@ -673,6 +694,7 @@ export function createPublishOrchestrator(deps) {
           effectiveRecord,
           shouldAutoClose,
           publishedUrl,
+          caller,
         })
         entry.done = true
       }
@@ -972,7 +994,7 @@ export function createPublishOrchestrator(deps) {
     return runPreflight({ recordId, taskId, caller })
   }
 
-  async function resolveUncertain({ recordId, taskId, resolution, reason, confirm } = {}) {
+  async function resolveUncertain({ recordId, taskId, resolution, reason, confirm, caller = 'agent' } = {}) {
     if (confirm !== true) {
       throw new SocialError('confirmation-required', 'Resolving an uncertain task requires explicit confirm: true')
     }
@@ -985,6 +1007,15 @@ export function createPublishOrchestrator(deps) {
     if (!task) throw new SocialError('not-found', `Publish task "${taskId}" not found`)
     if (task.status !== 'uncertain') {
       throw new SocialError('conflict', `Task "${taskId}" is "${task.status}", not uncertain`)
+    }
+    if (caller === 'agent') {
+      let account = null
+      try {
+        account = await accountsStore.getById(task.accountId)
+      } catch (err) {
+        if (!(err instanceof SocialError && err.code === 'not-found')) throw err
+      }
+      if (account) assertAccountAgentUsable(account, caller)
     }
 
     const nextStatus = resolution === 'confirmed_published' ? 'published' : 'failed'
@@ -1020,7 +1051,7 @@ export function createPublishOrchestrator(deps) {
     return rec
   }
 
-  async function deleteRecord({ recordId, confirm } = {}) {
+  async function deleteRecord({ recordId, confirm, caller = 'agent' } = {}) {
     if (confirm !== true) {
       throw new SocialError('confirmation-required', 'Deleting a publish record requires explicit confirm: true')
     }
@@ -1028,6 +1059,13 @@ export function createPublishOrchestrator(deps) {
     if (!existing) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
     if ((existing.tasks || []).some((t) => ACTIVE_PUBLISH_STATUSES.has(t.status))) {
       throw new SocialError('conflict', 'Cannot delete publish record while tasks are queued or active')
+    }
+    if (caller === 'agent') {
+      const accountsById = new Map((await accountsStore.list()).map((a) => [a.id, a]))
+      for (const task of existing.tasks || []) {
+        const account = accountsById.get(task.accountId)
+        if (account) assertAccountAgentUsable(account, caller)
+      }
     }
     const removed = await recordsStore.remove(recordId)
     return { ok: true, deleted: recordId, record: removed }

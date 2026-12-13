@@ -2,7 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useSyncExternalStore, type ReactNode } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MarketStateResponse } from '../src/api-types.js'
 import type { MarketCatalogResponse, MarketSourceView } from '../src/api-types.js'
@@ -11,7 +11,7 @@ import { MarketLauncher, type MarketLauncherProps } from '../src/client/MarketLa
 import { MarketOverlay, type MarketOverlayProps } from '../src/client/MarketOverlay.js'
 import { createMarketViewStore } from '../src/client/market-view-store.js'
 
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => {
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => {
   const passthrough = ({ children }: { children?: ReactNode }) => <>{children}</>
   const Button = ({
     children,
@@ -245,6 +245,7 @@ describe('community market overlay', () => {
     expect(await screen.findByRole('heading', { name: 'catalogError' })).toBeTruthy()
     expect(screen.getByText('catalogFailureSource: DSH 1024Store. catalogFailureUnavailable')).toBeTruthy()
     expect(screen.queryByText('market offline')).toBeNull()
+    expect(catalogCalls).toBe(1)
     fireEvent.click(screen.getByRole('button', { name: 'retry' }))
 
     expect(await screen.findByText('Better Sidebar')).toBeTruthy()
@@ -474,6 +475,8 @@ describe('community market launcher', () => {
       actions: instance.actions,
       useStore,
       t,
+      useDocumentPortal: () => ({ children }) => <>{children}</>,
+      useDocumentViewport: () => ({ width: 980, height: 720 }),
       useSessions: (() => undefined) as MarketLauncherProps['useSessions'],
       useSessionAccess: (() => true) as MarketLauncherProps['useSessionAccess'],
       useSessionRetainInfo: (() => undefined) as MarketLauncherProps['useSessionRetainInfo'],

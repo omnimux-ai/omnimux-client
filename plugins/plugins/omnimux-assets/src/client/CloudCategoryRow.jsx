@@ -5,7 +5,7 @@ import { cloudPage } from './api.js'
 import { cloudCardKind, normalizeCloudAsset } from './cloud-feed-helpers.js'
 import { fetchCategoryRandomSample, fetchScopesRandomSample, globalShuffleCache } from './category-shuffle-cache.js'
 import { ChevronLeftIcon, ChevronRightIcon } from './icons.jsx'
-import { CloudAssetCard } from './CloudAssetsView.jsx'
+import { CloudAssetCard } from './CloudAssetCard.jsx'
 
 /**
  * 缺省读面：没有控制器注入时两张卡都按「未保存」渲染（只读空集）。

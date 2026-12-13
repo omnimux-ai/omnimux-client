@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { SHELVES_CONFIG, selectShelfItemsFrom } from '../../../../omnimux/src/client/session-guide/templates/templates-data.js'
+import { SHELVES_CONFIG, selectShelfItemsFrom } from '@omnimux/client-shared/templates/data'
 import { ALL_CREATIVE_TEMPLATES } from '../../../../omnimux/src/templates/data.js'
 
 test('explore grid layout: shelf items restricted to top 5 and styles define 5 columns', () => {
@@ -14,7 +14,7 @@ test('explore grid layout: shelf items restricted to top 5 and styles define 5 c
   }
 
   // 2. CSS grid definitions
-  const styles = readFileSync(new URL('../../../../omnimux/src/client/session-guide/styles.js', import.meta.url), 'utf8')
+  const styles = readFileSync(new URL('../../../../../packages/client-shared/src/session-guide/styles.js', import.meta.url), 'utf8')
   assert.ok(styles.includes('.omnimux-shelf-grid'), 'styles must contain .omnimux-shelf-grid')
   assert.ok(styles.includes('repeat(5, minmax(0, 1fr))'), 'styles must define 5 columns repeat(5, minmax(0, 1fr))')
   assert.ok(styles.includes('max-width: 640px'), 'styles must include 640px responsive breakpoint')

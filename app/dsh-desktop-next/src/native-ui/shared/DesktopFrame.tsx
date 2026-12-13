@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 type NativePlatform = 'darwin' | 'win32' | 'linux'
 
 function nativePlatform(): NativePlatform {

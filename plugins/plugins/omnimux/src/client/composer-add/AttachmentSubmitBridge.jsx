@@ -1,9 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { focusEditorElement } from '../attachments/focusEditorElement.ts'
+import { focusEditorElement } from '@omnimux/client-shared/focus-editor'
 import { detectOffset } from '../attachments/linkReference.ts'
-import { getCreativePresetsStore } from '../presets/presets-store.js'
+import { getCreativePresetsStore } from '@omnimux/client-shared/presets/store'
 import { getComposerModeStore } from '../composer-mode/composer-mode-store.js'
-import { compileCreativePrompt } from '../presets/compiler.js'
+import { compileCreativePrompt } from '@omnimux/client-shared/presets/compiler'
 import { getGlobalShadowContextStore } from '../reference/shadow-context.ts'
 import { submittedAttachmentStore } from '../attachments/submittedAttachmentStore.ts'
 import {
@@ -12,7 +12,7 @@ import {
   quickLinkChipSelectorFor,
 } from '../composer-quick-shortcuts/linkChip.js'
 import { notifyQuickLinkChipChange, resolveComposerCard } from '../composer-quick-shortcuts/dom.js'
-import { publishActiveSkill, readActiveSkill, subscribeSkillChanged } from './skill-event.ts'
+import { publishActiveSkill, readActiveSkill, subscribeSkillChanged } from '@omnimux/client-shared/skill-event'
 import { draftHasSkillToken, findSkillTokenRange, removeSkillTokenFromDraft } from './skill-token.ts'
 import {
   COMPOSER_DRAFT_CHANGED_EVENT,
@@ -20,7 +20,7 @@ import {
   draftContainsLibraryPrompt,
   mergeLibraryPrompt,
   removeLibraryPrompt,
-} from './library-prompt.js'
+} from '@omnimux/client-shared/library-prompt'
 
 /**
  * 立即把本会话的 viewport 信封推给宿主，不等 2s 心跳。

@@ -4,14 +4,20 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, normalize, resolve } from 'node:path'
 import { SOCKET_PREFIX, STORAGE_REL_DIR } from './constants.js'
 import { SocialError } from './errors.js'
+import { resolveDshHome as resolveHostKitDshHome } from '../lib/host-kit.js'
 
 /**
  * Resolve DSH home directory following OmniMux storage convention.
  */
-export function resolveDshHome(opts = {}) {
+function resolveSocialDshHome(opts = {}) {
   const env = opts.env ?? process.env
   const home = String(opts.home || env.HOME || homedir() || '.')
-  const raw = opts.dshHome || env.DSH_HOME || join(home, '.dsh')
+  const hasExplicitDshHome =
+    (typeof opts.dshHome === 'string' && opts.dshHome.trim() !== '') ||
+    (typeof env?.DSH_HOME === 'string' && env.DSH_HOME.trim() !== '')
+  const raw = hasExplicitDshHome
+    ? resolveHostKitDshHome(opts.dshHome, env)
+    : join(home, '.dsh')
   return resolve(String(raw))
 }
 
@@ -265,7 +271,7 @@ export function validateUserPath(rawPath, opts = {}) {
 export function resolveSocialPaths(opts = {}) {
   const platform = opts.platform ?? process.platform
   const home = String(opts.home || (opts.env ?? process.env).HOME || homedir() || '.')
-  const dshHome = resolveDshHome(opts)
+  const dshHome = resolveSocialDshHome(opts)
   const rootDir = opts.rootDir
     ? resolve(String(opts.rootDir))
     : join(dshHome, STORAGE_REL_DIR)

@@ -4,9 +4,11 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertPreparedTaskArchives, assertSidebarSupportIdentity, assertTaskPeerSearchBoundary, applySupportPeerExemptions, exemptionKey, isReviewFresh, matchesTaskPeerVersion, preparePrivateTaskPackages, readHostRuntimeVersion, readSidebarSupportIdentity, readSupportPeerExemptions, SUPPORT_EXEMPTION_REVIEW_WINDOW_DAYS, supportPeerExemptionDecision, taskPackagePayload, unmetHostRequirements } from './task-runtime-install.mjs';
+import { assertPreparedTaskArchives, assertSidebarSupportIdentity, assertTaskPeerSearchBoundary, applySupportPeerExemptions, exemptionKey, isReviewFresh, matchesTaskPeerVersion, preparePrivateTaskPackages, readHostRuntimeVersion, readSidebarSupportIdentity, readSupportPeerExemptions, resolveTaskSidebarPackage, SUPPORT_EXEMPTION_REVIEW_WINDOW_DAYS, supportPeerExemptionDecision, taskPackagePayload, unmetHostRequirements } from './task-runtime-install.mjs';
 import { runPnpm, privatePnpmEnvironment, hashFile } from './isolated-pnpm.mjs';
 import { spawnSync } from 'node:child_process';
+
+const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 function fixture(t) {
   const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'omnimux-task-install-')));
@@ -117,19 +119,24 @@ test('an ancestor fake peer is refused before the packaged runtime can resolve i
 });
 
 test('fixed react-dom support stays private, preserves its own React peer and never becomes a bundle', t => {
-  const f = fixture(t); f.pkg('omnimux', { peers: { 'react-dom': '>=18.2.0', react: '^18.2.0' } });
+  const f = fixture(t); f.pkg('omnimux', { peers: { 'react-dom': '>=18.2.0', react: '^19.3.1' } });
+  const workspace = join(f.root, 'plugins');
+  fs.mkdirSync(join(workspace, 'node_modules'), { recursive: true });
+  fs.writeFileSync(join(workspace, 'package.json'), JSON.stringify({ devDependencies: { 'react-dom': '19.3.1' } }));
   const source = f.installed('react-dom', { helper: '^1.0.0' }); f.installed('helper');
-  fs.writeFileSync(join(source, 'package.json'), JSON.stringify({ name: 'react-dom', version: '18.3.1', dependencies: { helper: '^1.0.0' }, peerDependencies: { react: '^18.3.1' } }));
+  fs.symlinkSync(source, join(workspace, 'node_modules', 'react-dom'), 'junction');
+  fs.writeFileSync(join(source, 'package.json'), JSON.stringify({ name: 'react-dom', version: '19.3.1', dependencies: { helper: '^1.0.0' }, peerDependencies: { react: '^19.3.1' } }));
   const graph = f.run();
-  assert.deepEqual(graph.peerSupport.map(item => [item.name, item.version]), [['react-dom', '18.3.1']]);
+  assert.deepEqual(graph.peerSupport.map(item => [item.name, item.version]), [['react-dom', '19.3.1']]);
   assert.equal(graph.support.length, 0); assert.equal(graph.targets.length, 1);
   assert.equal(graph.records.some(item => item.name === 'react'), false, 'React remains a packaged host peer');
   const copy = JSON.parse(fs.readFileSync(join(graph.peerSupport[0].target, 'package.json')));
-  assert.equal(copy.peerDependencies.react, '^18.3.1'); assert.match(copy.dependencies.helper, /^file:/);
+  assert.equal(copy.peerDependencies.react, '^19.3.1'); assert.match(copy.dependencies.helper, /^file:/);
 });
 
 test('local peer support refuses an unreviewed react-dom version', t => {
   const f = fixture(t); f.pkg('omnimux', { peers: { 'react-dom': '>=18.2.0' } }); f.installed('react-dom');
+  fs.writeFileSync(join(f.root, 'package.json'), JSON.stringify({ devDependencies: { 'react-dom': '19.3.1' } }));
   assert.throws(f.run, { code: 'TEST_ENV_INSTALL_PEER_SUPPORT_REQUIRED' });
 });
 
@@ -185,14 +192,32 @@ test('installation supervision terminates an owned SIGTERM-resistant grandchild 
   assert.ok(!state || /^Z/.test(state), 'pnpm grandchild must have terminated before owned directory cleanup');
 });
 
-test('sidebar support identity is the single source the studio peer must agree with', () => {
-  const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+test('the desktop uses the exact vendored sidebar from the support identity', () => {
   const identity = readSidebarSupportIdentity();
   assert.equal(identity.name, 'dsh-better-sidebar');
-  assert.match(identity.version, /^\d+\.\d+\.\d+$/);
-  const studio = JSON.parse(fs.readFileSync(join(repositoryRoot, 'plugins/omnimux-studio/package.json'), 'utf8'));
-  assert.equal(studio.peerDependencies['dsh-better-sidebar'], identity.version,
-    'omnimux-studio must declare the identity version; a version literal anywhere else drifts silently');
+  assert.equal(exemptionKey(identity.name, identity.version), `${identity.name}@${identity.version}`);
+  const desktop = JSON.parse(fs.readFileSync(join(repositoryRoot, 'app/dsh-desktop-next/package.json'), 'utf8'));
+  assert.equal(desktop.dependencies['dsh-better-sidebar'], `file:../vendor/better-sidebar/${identity.name}-${identity.version}.tgz`);
+});
+
+test('a same-version upstream sidebar is refused when the candidate lacks the patched build', t => {
+  const f = fixture(t);
+  f.pkg('omnimux-assets');
+  const identity = readSidebarSupportIdentity();
+  const modules = join(f.root, 'app', 'node_modules');
+  const sidebar = join(modules, identity.name);
+  fs.mkdirSync(sidebar, { recursive: true });
+  fs.writeFileSync(join(sidebar, 'package.json'), JSON.stringify({ name: identity.name, version: identity.version }));
+  assert.throws(() => resolveTaskSidebarPackage(f.root), { code: 'TEST_ENV_INSTALL_SUPPORT_REQUIRED' });
+  fs.writeFileSync(join(sidebar, 'omnimux-build.json'), JSON.stringify({
+    package: identity.name,
+    version: identity.version,
+    commit: identity.commit,
+    packageManager: identity.packageManager,
+    lockfileSha256: identity.upstreamLockSha256,
+  }));
+  assert.equal(resolveTaskSidebarPackage(f.root).source, sidebar);
+  assert.equal(f.run().support[0].name, identity.name);
 });
 
 test('sidebar support gate rejects any package that drifts from the identity', () => {
@@ -214,14 +239,14 @@ test('sidebar support gate reads the identity file when no identity argument is 
 
 /** The support package the installer actually admits: the identity is checked against this manifest. */
 function installedSupportManifest() {
-  const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  const path = join(repositoryRoot, 'plugins/omnimux-studio/node_modules/dsh-better-sidebar/package.json');
-  if (!fs.existsSync(path)) assert.fail(`run pnpm install first: ${path} is the installer input`);
+  const { source } = resolveTaskSidebarPackage(repositoryRoot);
+  const path = join(source, 'package.json');
+  if (!fs.lstatSync(path, { throwIfNoEntry: false })?.isFile()) assert.fail(`expected a physical sidebar manifest at ${path}`);
   return JSON.parse(fs.readFileSync(path, 'utf8'));
 }
 
 /**
- * 合成豁免声明：`peerExemptions` 已从真身份里移除（0.28.x 不再需要豁免），
+ * 合成豁免声明：当前受管支持包适配了目标宿主，
  * 但豁免**机制**本身仍要能被验证，所以用一份刻意构造的声明当夹具。
  * 宿主世代取一个旧世代，让声明的 peer 需求在该世代下确实不满足。
  */
@@ -251,12 +276,10 @@ test('the shipped support package needs no peer exemption on the running host', 
   const identity = readSidebarSupportIdentity();
   const manifest = assertSidebarSupportIdentity(installedSupportManifest(), identity);
   const rows = readSupportPeerExemptions(identity);
-  // 0.28.x 的 peer 已放宽到 ^0.2.1-rc.1，宿主 0.2.1-rc.3 直接满足；豁免机制保留给将来真不兼容时用。
   assert.deepEqual(rows, [], 'the current support package must not need an exemption');
-  // 仓库钉住的宿主世代（package.json 的 @deepseek-ai/* 版本），不需要起真实宿主。
-  const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  const hostVersion = JSON.parse(fs.readFileSync(join(repositoryRoot, 'package.json'), 'utf8')).devDependencies['@deepseek-ai/dsh-util-code-language'];
-  assert.deepEqual(unmetHostRequirements(manifest, hostVersion), {}, '0.28.1 satisfies the pinned host without an exemption');
+  const { dsh } = JSON.parse(fs.readFileSync(join(repositoryRoot, 'dsh-version.json'), 'utf8'));
+  const hostVersion = dsh.runtimePackageVersion;
+  assert.deepEqual(unmetHostRequirements(manifest, hostVersion), {}, 'the vendored sidebar satisfies the pinned host without an exemption');
   assert.equal(supportPeerExemptionDecision({ manifest, hostVersion, exemptions: rows }).status, 'not-needed');
 });
 
@@ -410,7 +433,7 @@ test('a bundle whose build record disagrees with the launcher fails instead of m
 test('a peer exemption never touches the admitted package payload or archive checks', t => {
   const profile = tempProfile(t);
   const identity = readSidebarSupportIdentity();
-  const support = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugins/omnimux-studio/node_modules/dsh-better-sidebar');
+  const { source: support } = resolveTaskSidebarPackage(repositoryRoot);
   const before = taskPackagePayload(support);
   assert.ok(before.length > 0, 'the admitted support payload is what the installer hashes');
   applySupportPeerExemptions({ profile, manifests: [installedSupportManifest()], hostVersion: declaredExemptionFixture(identity).peerExemptions[0].hostSpec, identity: declaredExemptionFixture(identity) });

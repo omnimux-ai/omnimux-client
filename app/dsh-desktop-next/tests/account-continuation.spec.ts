@@ -15,7 +15,7 @@ vi.mock('react', async importOriginal => ({
   useEffect: (effect: () => unknown) => { hooks.effects.push(effect) },
   useLayoutEffect: (effect: () => unknown) => { hooks.layoutEffects.push(effect) },
 }))
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({ Button: 'button', Toast: 'official-toast' }))
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({ Button: 'button', Toast: 'official-toast' }))
 afterEach(() => { vi.unstubAllGlobals() })
 
 function fixture(signedIn: boolean, required = false, failDismiss = false, overrides = {}) {

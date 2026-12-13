@@ -433,7 +433,11 @@ export function createRoomReportsService({
               : goal.status === 'drafting' || (goal.status === 'active' && goal.idle === true)
                 ? `Goal "${goal.title}" is waiting for input from the user in "${room.name}".`
                 : ''
-      const pausedLine = report.paused === true || (!Array.isArray(report.ids) && hasPausedRoomWork(room.id))
+      const unverified = handle?.listWorks({ roomId: room.id, kind: 'room_work', status: 'needs_verification', limit: -1 })
+        .some(w => w.pauseReason === 'room_delivery_unknown' && (!report.ids || report.ids.includes(w.botId)))
+      const pausedLine = unverified
+        ? 'A member delivery is unconfirmed. Check the original group before retrying.'
+        : report.paused === true || (!Array.isArray(report.ids) && hasPausedRoomWork(room.id))
         ? `Paused in "${room.name}": members made no measurable progress; waiting for the user there.`
         : ''
       const goalStopped = goal?.status === 'stopped' && (goal.endedAt ?? 0) >= report.at

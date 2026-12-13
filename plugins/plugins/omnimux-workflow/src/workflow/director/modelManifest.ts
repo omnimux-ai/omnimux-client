@@ -1,31 +1,36 @@
-import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync } from 'node:fs';
 import { basename } from 'node:path';
 import { resolveProjectPaths, resolveProjectRelPath } from '../../projects/paths.ts';
-import { DirectorHostError } from './directorHost.ts';
-import { validateDirectorModelBundle, type DirectorModelResource } from './modelImport.ts';
+import { DirectorHostError } from './directorErrors.ts';
+import {
+  DIRECTOR_MODEL_BUDGETS,
+  directorModelSha256,
+  validateDirectorModelBundle,
+  type BundleFile,
+  type DirectorModelCosts,
+  type DirectorModelDecodedImage,
+} from './modelValidation.ts';
 
-export const DIRECTOR_MODEL_BUDGETS = Object.freeze({ bundleBytes: 64 * 1024 * 1024, files: 32,
-  images: 32, textures: 64, materials: 128, imageEdge: 8192, imagePixels: 16_000_000, texturePixels: 32_000_000,
-  primitiveDefinitions: 2048, primitives: 8192, instances: 1024, triangleDefinitions: 1_000_000,
-  triangles: 2_000_000, vertices: 8_000_000, components: 8_000_000 });
-export interface DirectorModelCosts {
-  images: number; textures: number; materials: number; texturePixels: number; primitiveDefinitions: number;
-  primitives: number; instances: number; triangleDefinitions: number; triangles: number; vertices: number; components: number;
-}
-export interface DirectorModelDecodedImage { sha256: string; bytes: number; mimeType: string; width: number; height: number }
-interface BundleFile { name: string; bytes: Buffer }
+export {
+  DIRECTOR_MODEL_BUDGETS,
+  directorModelSha256,
+  type DirectorModelCosts,
+  type DirectorModelDecodedImage,
+} from './modelValidation.ts';
 export interface DirectorModelManifest {
   schemaVersion: 1; validationVersion: 1; commitState: 'committed'; assetId: string; mainPath: string;
   mimeType: string; bundleBytes: number; files: Array<{ path: string; bytes: number; sha256: string }>;
   dependencies: Array<{ uri: string; path: string }>; embeddedUris: string[];
   costs: DirectorModelCosts; budgets: typeof DIRECTOR_MODEL_BUDGETS; decodedImages: DirectorModelDecodedImage[]; hash: string;
 }
+export interface DirectorModelResource {
+  storageKey: string; url: string; mimeType: string; bytes: number; fileName: string; assetId: string;
+  bundleBytes: number; manifestPath: string; manifest: DirectorModelManifest; confirmed: true;
+}
 const BASE = 'assets/imported/director-models';
 const UUID = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
 const REFERENCE = new RegExp(`^${BASE}/(${UUID})/(.+)$`);
 function fail(code = 'director-model-unconfirmed'): never { throw new DirectorHostError(code); }
-export function directorModelSha256(bytes: Uint8Array | string): string { return createHash('sha256').update(bytes).digest('hex'); }
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
   if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical((value as Record<string, unknown>)[key])).join(',') + '}';

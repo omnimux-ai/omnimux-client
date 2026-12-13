@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { registerBotTool } from './tool-admission.js'
 import { buildFallbackContext } from '../vendor/context-pack.js'
-import { ACTIVE_TASK_STATUSES, foregroundAddress, pushThreadPart, taskAddress } from '../vendor/threads.js'
+import { ACTIVE_TASK_STATUSES, foregroundAddress, pushThreadPart, roomMemberAddress, taskAddress } from '../vendor/threads.js'
 import { BOTS_SOURCE_KIND, HANDOFF_ACK, TASK_FOLLOW_UP_DELIVERY_PREFIX, deliverPrompt, headOf, isWakingMessage, readSessionEvidence, textOf } from './delivery.js'
 import { checkDirectoryOverlap, cleanWorkDir, within } from './folders.js'
 import { canonicalDir } from './scheduler.js'
-import { deliver, provisionSession } from './sessions.js'
+import { assertSession, cancelNativeSession, deliver, flushNativeSession, observe, provisionSession } from './sessions.js'
 import { BotError, findBot, hash } from './state.js'
 
 const TITLE_MAX = 80
@@ -347,8 +348,7 @@ export function createBotTasksService(ctx, {
     return { fork: withinBudget, events }
   }
 
-  async function openTaskSession(bot, fromSessionId, baseTask, { workDir, fork } = {}) {
-    const effectiveCwd = workDir ?? bot.workDir ?? (bot.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : undefined) ?? getTeamDir?.()
+  async function openTaskSession(bot, fromSessionId, baseTask, { workDir, fork, binding } = {}) {
     let sessionId
     let forked = false
 
@@ -368,12 +368,13 @@ export function createBotTasksService(ctx, {
     }
 
     if (!sessionId) {
-      sessionId = mintId('session-bot')
-      const useExplicitCwd = workDir !== undefined || bot.workDir !== undefined
+      sessionId = binding?.meta.pendingSessionId ?? mintId('session-bot')
+      // Match foreground provisioning. Never substitute the team folder for a missing assigned workspace.
+      const cwd = workDir ?? bot.workDir ?? (bot.workspaceId === undefined && !bot.private ? getTeamDir?.() : undefined)
       await provisionSession(ctx, {
         sessionId,
-        workspaceId: useExplicitCwd ? undefined : bot.workspaceId,
-        cwd: useExplicitCwd ? effectiveCwd : undefined,
+        workspaceId: cwd === undefined ? bot.workspaceId : undefined,
+        cwd,
         title: baseTask.title,
         agentPreset: bot.agentPreset,
       })
@@ -392,6 +393,9 @@ export function createBotTasksService(ctx, {
     const nextBot = await runWithStateLock(async () => {
       const state = getState()
       const latestBot = findBot(state, bot.id)
+      if (binding && !currentSessionBind(binding)) {
+        throw new BotError('stale', 'The background delegation is no longer awaiting its session.')
+      }
       const updatedBot = {
         ...latestBot,
         tasks: [...(latestBot.tasks ?? []), nextTask],
@@ -403,27 +407,91 @@ export function createBotTasksService(ctx, {
       return updatedBot
     })
 
-    // Re-apply Bot model (C16-safe), permissions, and writable roots on forked or fresh task session.
-    if (bot.model || bot.appliedModel) {
-      await runtimeConfig?.applyBotModel?.(nextBot, { sessions: [sessionId] }).catch(err => warn('omnimux-bots: applyBotModel on task failed', err))
+    if (binding) {
+      // A stop notification may have run before this task became visible to the listener.
+      const current = hasCoordDb() ? coordDb().getWork(binding.workId) : undefined
+      if (TERMINAL_TASK_STATUSES.has(current?.status)) {
+        await reconcileSettledWork({ work: current })
+        throw new BotError('stale', 'The background delegation ended while saving its task.')
+      }
+    } else {
+      await applyTaskConfig(nextBot, sessionId, { forked })
     }
-    if (bot.permission || forked || bot.private === true) {
-      await runtimeConfig?.applyPermission?.(nextBot, sessionId).catch(err => warn('omnimux-bots: applyPermission on task failed', err))
-    }
-    const extraDirs = extraFolders?.extraDirsOfSession?.(sessionId) ?? bot.extraDirs ?? []
-    if (extraDirs.length > 0 && bot.private !== true) {
-      const session = ctx.sessions?.get?.(sessionId) ?? ctx.agents?.get?.(sessionId)?.session
-      extraFolders?.syncWritableRoots?.(session, extraDirs)
-    }
-
     return { sessionId, forked, task: nextTask, bot: nextBot }
   }
 
+  async function applyTaskConfig(bot, sessionId, { forked = false, guard } = {}) {
+    async function apply(operation, label) {
+      guard?.()
+      try {
+        await operation()
+      } catch (error) {
+        if (guard) throw error
+        warn(label, error)
+      }
+    }
+    if (bot.model || bot.appliedModel) {
+      await apply(async () => {
+        const result = await runtimeConfig?.applyBotModel?.(bot, { sessions: [sessionId] })
+        if (guard && bot.model && result?.appliedModel !== bot.model) {
+          throw new BotError('unavailable', 'The selected model could not be applied to the background session.')
+        }
+      }, 'omnimux-bots: applyBotModel on task failed')
+    }
+    if (bot.permission || forked || bot.private === true) {
+      await apply(async () => {
+        const result = await runtimeConfig?.applyPermission?.(bot, sessionId)
+        if (guard && (bot.private === true || (bot.permission && bot.permission !== 'auto')) && !result) {
+          throw new BotError('unavailable', 'The permissions could not be applied to the background session.')
+        }
+      }, 'omnimux-bots: applyPermission on task failed')
+    }
+    guard?.()
+    const extraDirs = extraFolders?.extraDirsOfSession?.(sessionId) ?? bot.extraDirs ?? []
+    if (extraDirs.length > 0 && bot.private !== true) {
+      const session = ctx.sessions?.get?.(sessionId) ?? ctx.agents?.get?.(sessionId)?.session
+      const roots = extraFolders?.syncWritableRoots?.(session, extraDirs)
+      if (guard && !isLocalCliBot(bot) && roots?.length !== extraDirs.length) {
+        throw new BotError('unavailable', 'The writable roots could not be applied to the background session.')
+      }
+    }
+  }
+
+  function taskReportThread(botId, task) {
+    const bot = botOf?.(botId)
+    if (!bot) return undefined
+    const room = task.roomId ? roomOf?.(task.roomId) : undefined
+    if (task.roomId && !room?.members?.includes(botId)) return undefined
+    const sessionId = room ? room.sessions?.[botId] : bot.sessionId
+    if (!sessionId) return undefined
+    const owner = ownerOf?.(sessionId)
+    if (owner?.bot?.id !== botId || owner.blocked) return undefined
+    if (room ? !owner.groupMember || owner.room?.id !== task.roomId : !owner.foreground) return undefined
+    const segments = room ? room.segments?.[botId] : bot.segments
+    const hasPart = id => Boolean(id && (id === sessionId || segments?.some(part => part.sessionId === id)))
+    // A new membership cannot inherit reports from a session removed from the group.
+    if (room && !hasPart(task.from)) return undefined
+    return { sessionId, hasPart }
+  }
+
+  function matchesReportParent(parent, botId, task, thread) {
+    return Boolean(thread && parent && parent.botId === botId
+      && (parent.roomId ?? undefined) === task.roomId && thread.hasPart(parent.sessionId)
+      && (!task.roomId || parent.logicalAddress === roomMemberAddress(task.roomId, botId)))
+  }
+
   async function deliverTaskResultToParent(bot, task, status, { text = '', error } = {}) {
-    const parentTarget = task.parentWorkId
-      ? handoffs?.resolveWork?.(task.parentWorkId)?.dbWork?.sessionId
-      : (task.roomId ? roomOf?.(task.roomId)?.sessions?.[bot.id] : bot.sessionId)
-    const targetSessionId = parentTarget ?? bot.sessionId
+    const target = () => {
+      if (disposed || isUnavailable()) return undefined
+      const thread = taskReportThread(bot.id, task)
+      if (task.parentWorkId) {
+        const parent = hasCoordDb() ? coordDb().getWork(task.parentWorkId) : undefined
+        // Live parents receive the result through their existing coordination call.
+        if (!matchesReportParent(parent, bot.id, task, thread) || !TERMINAL_TASK_STATUSES.has(parent.status)) return undefined
+      }
+      return thread?.sessionId
+    }
+    const targetSessionId = target()
     if (!targetSessionId) return
 
     const tag = status === 'done' ? 'completed' : status
@@ -431,17 +499,10 @@ export function createBotTasksService(ctx, {
       ? `[Background task "${task.title}" (${task.id}) ${tag}]\n${text}`
       : `[Background task "${task.title}" (${task.id}) ${tag}${error ? `: ${error}` : ''}]`
 
-    if (task.parentWorkId && writableCoordDb()) {
-      const parentWork = coordDb().getWork(task.parentWorkId)
-      if (parentWork && !TERMINAL_TASK_STATUSES.has(parentWork.status)) {
-        // If parent work is waiting on this child work, settleWork handles waking parent via coordDb.
-        return
-      }
-    }
-
     try {
       await deliverPrompt(ctx, {
         sessionId: targetSessionId,
+        canSend: () => target() === targetSessionId,
         requestId: `task-report:${task.id}:${Date.now()}`,
         text: headOf(body, 20_000),
         mode: 'queue',
@@ -625,6 +686,9 @@ export function createBotTasksService(ctx, {
       try {
         db.transaction(() => {
           if (db.getWork(taskWorkId) === undefined) {
+            const candidateParent = parentWorkId ? db.getWork(parentWorkId) : undefined
+            const linkedParent = matchesReportParent(candidateParent, bot.id, task, taskReportThread(bot.id, task))
+              && !TERMINAL_TASK_STATUSES.has(candidateParent.status) ? candidateParent : undefined
             db.createWork({
               workId: taskWorkId,
               botId: bot.id,
@@ -632,7 +696,7 @@ export function createBotTasksService(ctx, {
               logicalAddress: taskAddress(id),
               status: 'running',
               priority: 'background',
-              ...(parentWorkId && db.getWork(parentWorkId) ? { parentWorkId } : {}),
+              ...(linkedParent ? { parentWorkId: linkedParent.workId } : {}),
               ...(owner.room ? { roomId: owner.room.id } : {}),
               title: name,
               originKind: 'task',
@@ -642,7 +706,7 @@ export function createBotTasksService(ctx, {
               workspaceDir: canonicalDir(resolvedDir ?? bot.workDir ?? getTeamDir?.()),
               apiMeta: { taskId: id, origin: baseTask.origin },
             })
-            if (parentWorkId && db.getWork(parentWorkId)) {
+            if (linkedParent) {
               db.createCall({
                 callId: `c_${id}`,
                 parentWorkId,
@@ -735,6 +799,37 @@ export function createBotTasksService(ctx, {
     })
   }
 
+  function isOrdinaryDelegation(work) {
+    return work?.kind === 'task' && work.originKind === 'bot' && work.roomId == null
+  }
+
+  function saveDelegatedTaskFollowUp(task, operation, { text, steer, deliveryKey }) {
+    if (disposed || isUnavailable() || !writableCoordDb()) {
+      throw new BotError('unavailable', 'Bot coordination is unavailable.')
+    }
+    const db = coordDb()
+    const workId = taskWorkIdOf(task)
+    const work = db.getWork(workId)
+    if (!isOrdinaryDelegation(work) || work.botId !== operation.botId) {
+      throw new BotError('stale', 'This Bot delegation is no longer assigned to the original task.')
+    }
+    // Recover the original admission even if the task has since closed or
+    // changed parts. A reserved request without a ledger row cannot reroute.
+    if (!db.getInboxByDedupKey(workId, deliveryKey)) {
+      if (task.sessionId !== operation.sessionId || work.sessionId !== operation.sessionId
+        || ownerOf?.(task.sessionId)?.blocked || work.meta?.pendingSessionBind) {
+        throw new BotError('stale', 'This Bot task session has changed.')
+      }
+      const received = db.receiveMessage({
+        workId, kind: 'revise', bodyPreview: oneLine(text, 200), payload: { text, steer, role: 'task-followup' },
+        dedupKey: deliveryKey,
+      })
+      if (!received.accepted) throw new BotError('stale', 'This Bot work has already ended.')
+    }
+    void scheduler.kickScheduler({ workId })
+      .catch(error => warn('omnimux-bots: saved task follow-up could not be scheduled', error))
+  }
+
   async function deliverToTask(taskId, { text, steer = true, requestId = randomUUID(), sourceAgent, signal } = {}) {
     const cleanText = String(text ?? '').trim()
     if (!cleanText) throw new BotError('invalid', 'Message text cannot be empty.')
@@ -771,16 +866,28 @@ export function createBotTasksService(ctx, {
         }
         const work = hasCoordDb() ? coordDb().getWork(taskWorkIdOf(task)) : undefined
         if (work && TERMINAL_TASK_STATUSES.has(work.status)) throw new BotError('stale', 'This Bot work has already ended.')
+        if (work?.meta?.pendingSessionBind) throw new BotError('busy', 'This Bot task is still waiting for its background session.')
         if (work?.status === 'paused' || work?.status === 'needs_verification' || work?.status === 'stopping') {
           throw new BotError('busy', 'This Bot work must resume before receiving another follow-up.')
         }
         operation = {
           action: 'sendTask', fingerprint, botId: bot.id, taskId, sessionId: task.sessionId,
-          logicalAddress: taskAddress(taskId), stage: 'dispatching',
+          logicalAddress: taskAddress(taskId), stage: isOrdinaryDelegation(work) ? 'ready' : 'dispatching',
         }
       }
       const result = { botId: operation.botId, taskId, sessionId: operation.sessionId }
       if (operation.stage === 'complete') return result
+      if (operation.stage === 'ready') {
+        // Persist the receipt policy before admission. Older dispatching
+        // operations still recover only their original native delivery.
+        if (!recover) {
+          await commitState({ ...state, operations: { ...state.operations, [key]: operation } })
+        }
+        saveDelegatedTaskFollowUp(task, operation, { text: cleanText, steer, deliveryKey })
+        const latest = getState()
+        await commitState({ ...latest, operations: { ...latest.operations, [key]: { ...operation, stage: 'complete' } } })
+        return result
+      }
 
       delivering.add(taskId)
       try {
@@ -806,6 +913,28 @@ export function createBotTasksService(ctx, {
         delivering.delete(taskId)
       }
     })
+  }
+
+  function pendingNativeStop(task) {
+    return task.status === 'stopped' && stopPendingSessions.has(task.sessionId)
+  }
+
+  async function cancelTaskSession(sessionId) {
+    try {
+      const agent = ctx.agents?.get?.(sessionId)
+        ?? (await ctx.sessionController?.resolveAgent?.(sessionId).catch(() => undefined))?.agent
+      if (typeof agent?.cancel === 'function') {
+        if (agent.status === 'running' || agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length) {
+          await agent.cancel({ kind: 'hook', reason: 'omnimux-bots/task-stopped' }, { keepInbox: false })
+        }
+      } else {
+        await cancelNativeSession(ctx, sessionId)
+      }
+    } catch (cause) {
+      stopPendingSessions.add(sessionId)
+      onStateChanged?.()
+      throw new BotError('unavailable', 'The task was marked stopped, but session cancellation failed. Retry stopping this task.', { cause })
+    }
   }
 
   async function stopTask(botOrId, taskOrId, reason = 'Stopped by request', {
@@ -838,16 +967,25 @@ export function createBotTasksService(ctx, {
           try { jobsSvc.kill(job.id, sessionId, reason) } catch {}
         }
       }
-      const agent = ctx.agents?.get?.(sessionId)
-        ?? (typeof ctx.sessionController?.resolveAgent === 'function'
-          ? (await ctx.sessionController.resolveAgent(sessionId).catch(() => undefined))?.agent
-          : undefined)
-      if (typeof agent?.cancel === 'function') {
-        if (agent.status === 'running' || agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length) {
-          try { agent.cancel({ kind: 'hook', reason: 'omnimux-bots/task-stopped' }, { keepInbox: false }) } catch {}
-        }
-      } else if (typeof ctx.sessionController?.cancel === 'function') {
-        await ctx.sessionController.cancel({ sessionId }).catch(() => {})
+      await cancelTaskSession(sessionId)
+    }
+
+    // The terminal state won the first stop. Only repeat the unconfirmed
+    // native cancellation, never settlement, child cleanup or reporting.
+    if (pendingNativeStop(task)) {
+      const owner = taskBySession(sessionId)
+      if (disposed || isUnavailable() || owner?.bot.id !== bot.id || owner.task.id !== task.id || !pendingNativeStop(owner.task)) {
+        throw new BotError('stale', 'The stopped task no longer owns this session.')
+      }
+      if (settling.has(task.id)) throw new BotError('busy', 'Task cancellation is in progress.')
+      settling.add(task.id)
+      try {
+        await cancelTaskSession(sessionId)
+        stopPendingSessions.delete(sessionId)
+        onStateChanged?.()
+        return { stopped: true, taskId: task.id, sessionId }
+      } finally {
+        settling.delete(task.id)
       }
     }
     const stopped = await settleTask(bot, task, 'stopped', {
@@ -899,6 +1037,145 @@ export function createBotTasksService(ctx, {
     return false
   }
 
+  function isPendingSessionBind(sessionId) {
+    const task = ownerOf?.(sessionId)?.task
+    return task?.origin === 'bot-handoff' && hasCoordDb()
+      && coordDb().getWork(taskWorkIdOf(task))?.meta?.pendingSessionBind === true
+  }
+
+  function reserveHandoffTask(target) {
+    return {
+      pendingSessionBind: true,
+      pendingAgentPreset: target.agentPreset ?? null,
+      pendingTaskId: mintId('task'),
+      pendingSessionId: mintId('session-bot'),
+    }
+  }
+
+  function currentSessionBind(work, signal) {
+    if (disposed || isUnavailable() || signal?.aborted || !writableCoordDb()) return undefined
+    const current = coordDb().getWork(work.workId)
+    if (!current?.meta?.pendingSessionBind || current.botId !== work.botId
+      || current.meta.pendingTaskId !== work.meta.pendingTaskId
+      || current.meta.pendingSessionId !== work.meta.pendingSessionId
+      || (current.status !== 'idle' && (current.status !== 'needs_verification' || current.pauseReason !== 'session_bind_unknown'))) {
+      return undefined
+    }
+    return current
+  }
+
+  function handoffTaskCandidates(work) {
+    return Object.values(getState().bots).flatMap(bot => (bot.tasks ?? [])
+      .filter(task => task.id === work.meta.pendingTaskId || task.sessionId === work.meta.pendingSessionId
+        || task.workId === work.workId || task.exchangeId === work.workId)
+      .map(task => ({ bot, task })))
+  }
+
+  function requireHandoffTask(work, signal) {
+    if (!currentSessionBind(work, signal)) {
+      throw new BotError('stale', 'The background delegation is no longer awaiting its session.')
+    }
+    const candidates = handoffTaskCandidates(work)
+    const { bot, task } = candidates[0] ?? {}
+    const owner = ownerOf?.(work.meta.pendingSessionId)
+    if (candidates.length !== 1 || bot?.id !== work.botId || bot.sessionId === work.meta.pendingSessionId || bot.private === true
+      || (bot.agentPreset ?? null) !== work.meta.pendingAgentPreset
+      || task.id !== work.meta.pendingTaskId || task.sessionId !== work.meta.pendingSessionId
+      || task.origin !== 'bot-handoff' || task.workId !== work.workId || task.exchangeId !== work.workId
+      || !ACTIVE_TASK_STATUSES.has(task.status) || owner?.bot?.id !== bot.id || owner?.task?.id !== task.id || owner.blocked) {
+      throw new BotError('conflict', 'The background delegation does not have a unique active task session.')
+    }
+    return { bot, task }
+  }
+
+  async function completeHandoffBind(work, { signal } = {}) {
+    const { task } = requireHandoffTask(work, signal)
+    const { sessionId } = task
+    // Resolve only this reserved session. The recovery path never provisions a replacement.
+    const resolved = ctx.agents?.get?.(sessionId) ?? (await ctx.sessionController?.resolveAgent?.(sessionId))?.agent
+    const session = ctx.sessions?.get?.(sessionId)
+    assertSession(session?.header, sessionId)
+    if (resolved?.id !== sessionId || resolved.session !== session) {
+      throw new BotError('unavailable', 'The native background agent identity could not be verified.')
+    }
+    const { bot } = requireHandoffTask(work, signal)
+    const expectedCwd = entry => entry.workDir
+      ?? (entry.workspaceId ? ctx.workspaceRegistry?.get?.(entry.workspaceId)?.path : getTeamDir?.())
+    const workspaceDir = session.header.cwd
+    if (!workspaceDir || workspaceDir !== expectedCwd(bot)) {
+      throw new BotError('conflict', 'The background session directory no longer matches the Bot workspace.')
+    }
+    const runtimeInputs = entry => JSON.stringify([
+      entry.model, entry.effort, entry.permission, entry.private, entry.extraDirs, entry.agentPreset, entry.workDir, entry.workspaceId, expectedCwd(entry),
+    ])
+    const inputs = runtimeInputs(bot)
+    const guard = () => {
+      const current = requireHandoffTask(work, signal)
+      if (ctx.sessions?.get?.(sessionId) !== session || session.header.cwd !== workspaceDir || runtimeInputs(current.bot) !== inputs) {
+        throw new BotError('stale', 'The native background session or its setup changed.')
+      }
+    }
+    await applyTaskConfig({ ...bot }, sessionId, { guard })
+    guard()
+    await flushNativeSession(ctx, session)
+    guard()
+    if (!coordDb().bindPendingSession(work.workId, { botId: bot.id, taskId: task.id, sessionId, workspaceDir })) {
+      throw new BotError('conflict', 'The delegation no longer matches its reserved session.')
+    }
+    return task
+  }
+
+  function holdHandoffBind(work, error, signal) {
+    if (!currentSessionBind(work, signal)) return
+    warn('omnimux-bots: background task session binding is unverified', { code: error?.code })
+    coordDb().pauseWork(work.workId, {
+      status: 'needs_verification',
+      reason: 'session_bind_unknown',
+      detail: { message: 'The original background session needs verification.' },
+    })
+  }
+
+  async function recoverPendingSessionBind(work, { signal } = {}) {
+    if (!currentSessionBind(work, signal)) return
+    const { pendingSessionId, pendingTaskId } = work.meta
+    try {
+      if (!pendingSessionId || !pendingTaskId) {
+        throw new BotError('conflict', 'The background delegation is missing its reservation.')
+      }
+      if (handoffTaskCandidates(work).length > 0) {
+        return await completeHandoffBind(work, { signal })
+      }
+      if (ownerOf?.(pendingSessionId)) {
+        throw new BotError('conflict', 'The reserved background session has another owner.')
+      }
+      const observed = await observe(ctx, pendingSessionId, signal)
+      if (observed) {
+        observed[Symbol.dispose]()
+        throw new BotError('conflict', 'The reserved background session has no persisted task owner.')
+      }
+      if (!currentSessionBind(work, signal)) return
+      const settled = coordDb().settleWork({
+        workId: work.workId,
+        outcome: 'failed',
+        force: true,
+        error: { code: 'coordination/session_bind_failed', message: 'The background task session was not created.' },
+      })
+      if (settled.settled) {
+        scheduler?.notifyWorkSettled?.({ outcome: 'failed', ...settled })
+        // During startup the bounded activation pass owns newly ready parents.
+        if (!signal) {
+          for (const workId of settled.wokenParents) {
+            await scheduler.kickScheduler({ workId }).catch(error => {
+              warn('omnimux-bots: could not dispatch the failed delegation result', { code: error?.code })
+            })
+          }
+        }
+      }
+    } catch (error) {
+      holdHandoffBind(work, error, signal)
+    }
+  }
+
   async function spawnBotHandoffTask(target, fromSessionId, {
     fromBot,
     fromPart,
@@ -906,12 +1183,12 @@ export function createBotTasksService(ctx, {
     text,
     exchangeId,
   } = {}) {
-    const id = mintId('task')
+    const work = hasCoordDb() ? coordDb().getWork(exchangeId) : undefined
+    if (!work?.meta?.pendingSessionBind || !currentSessionBind(work) || work.botId !== target.id) return undefined
     const now = Date.now()
-    const title = oneLine(`From ${fromBot?.name ?? 'teammate'}: ${text}`, TITLE_MAX)
     const baseTask = {
-      id,
-      title,
+      id: work.meta.pendingTaskId,
+      title: oneLine(`From ${fromBot?.name ?? 'teammate'}: ${text}`, TITLE_MAX),
       brief: headOf(text, BRIEF_KEPT),
       from: fromSessionId,
       origin: 'bot-handoff',
@@ -923,18 +1200,23 @@ export function createBotTasksService(ctx, {
       startedAt: now,
       updatedAt: now,
     }
-    // Non-forked fresh session so target's foreground chat stays clean and isolated.
-    const { sessionId, task } = await openTaskSession(target, fromSessionId, baseTask, { fork: false })
-    if (writableCoordDb() && exchangeId && coordDb().getWork(exchangeId) !== undefined) {
-      try {
-        coordDb().transaction(() => {
-          coordDb().rebindSession(exchangeId, sessionId)
-          coordDb().updateApiMeta?.(exchangeId, { taskId: task.id, origin: 'bot-handoff' })
-        })
-      } catch {}
+    try {
+      if (ownerOf?.(work.meta.pendingSessionId) || handoffTaskCandidates(work).length > 0) {
+        throw new BotError('conflict', 'The reserved background session already has an owner.')
+      }
+      // A new session keeps the delegate's foreground history isolated.
+      await openTaskSession(target, fromSessionId, baseTask, { fork: false, binding: work })
+    } catch (error) {
+      warn('omnimux-bots: preparing background task session failed', { code: error?.code })
+      return await recoverPendingSessionBind(work)
     }
-    onStateChanged?.()
-    return { ...task, sessionId }
+    try {
+      return await completeHandoffBind(work)
+    } catch (error) {
+      holdHandoffBind(work, error)
+    } finally {
+      onStateChanged?.()
+    }
   }
 
   function markStrippedEmptySession(sessionId, turn) {
@@ -1350,6 +1632,10 @@ export function createBotTasksService(ctx, {
         return
       }
       if (event?.type !== 'turn/end') return
+      const currentSession = ctx.sessions?.get?.(id)
+      const currentTurn = scheduler?.liveTurnEntry?.(id)?.turn
+      if ((currentSession && currentSession !== session)
+          || (Number.isInteger(currentTurn) && Number.isInteger(event.data?.turn) && currentTurn !== event.data.turn)) return
       pendingStripAutoHandoffMsgs.delete(id)
       const strippedMark = strippedEmptyTurnSessions.get(id)
       if (strippedMark !== undefined) strippedEmptyTurnSessions.delete(id)
@@ -1457,16 +1743,44 @@ export function createBotTasksService(ctx, {
     }
   }
 
-  function enqueueReconcile(event = {}) {
+  async function reconcileHeldWork({ work } = {}) {
+    if (!work?.sessionId) return
+    await runWithStateLock(async () => {
+      if (disposed || isUnavailable() || !hasCoordDb()) return
+      const held = coordDb().getWork(work.workId)
+      if (!['needs_verification', 'waiting'].includes(held?.status)
+        || held.sessionId !== work.sessionId || held.botId !== work.botId) return
+
+      const state = getState()
+      const bot = state.bots?.[held.botId]
+      const task = bot?.tasks?.find(item => item.sessionId === held.sessionId && taskWorkIdOf(item) === held.workId)
+      if (!task || !ACTIVE_TASK_STATUSES.has(task.status) || task.status === 'waiting_work'
+        || ownerOf?.(task.sessionId)?.pendingFinish) return
+
+      await commitState({
+        ...state,
+        bots: {
+          ...state.bots,
+          [bot.id]: {
+            ...bot,
+            tasks: bot.tasks.map(item => (item.id === task.id ? { ...item, status: 'waiting_work', updatedAt: Date.now() } : item)),
+          },
+        },
+      })
+    })
+  }
+
+  function enqueueReconcile(event = {}, reconcile = reconcileSettledWork) {
     if (disposed) return
     const p = Promise.resolve()
-      .then(() => reconcileSettledWork(event))
-      .catch(err => warn('omnimux-bots: reconcileSettledWork failed', err))
+      .then(() => reconcile(event))
+      .catch(err => warn('omnimux-bots: coordinated task update failed', err))
       .finally(() => { pendingReconciles.delete(p) })
     pendingReconciles.add(p)
   }
 
   const offWorkSettled = scheduler?.addWorkSettledListener?.(enqueueReconcile)
+  const offWorkHeld = scheduler?.addWorkHeldListener?.(event => enqueueReconcile(event, reconcileHeldWork))
 
   async function flushSettled() {
     while (pendingReconciles.size > 0 || activeTurnEndPromises.size > 0) {
@@ -1484,7 +1798,7 @@ export function createBotTasksService(ctx, {
     const initialState = getState()
     const currentBot = initialState?.bots?.[bot.id] ?? bot
     const currentTask = currentBot?.tasks?.find(t => t.id === task.id) ?? task
-    if (!ACTIVE_TASK_STATUSES.has(currentTask.status)) return
+    if (currentTask.sessionId !== task.sessionId || !ACTIVE_TASK_STATUSES.has(currentTask.status)) return
 
     const coordWorkId = taskWorkIdOf(currentTask)
     const fallbackPeerWork = !currentTask.workId && currentTask.origin === 'fg-handoff' && hasCoordDb()
@@ -1495,45 +1809,45 @@ export function createBotTasksService(ctx, {
     const isPeerWork = currentTask.origin === 'bot-handoff'
       || (currentTask.origin === 'fg-handoff' && Boolean(currentTask.workId || fallbackPeerWork) && dbWork?.originKind !== 'task')
 
-    if (reason?.kind === 'aborted') {
+    const abortedTurn = reason?.kind === 'aborted'
+    if (abortedTurn && !isPeerWork) {
       await settleTask(currentBot, currentTask, 'stopped', {
         error: String(reason.reason?.reason ?? reason.reason?.kind ?? 'cancelled'),
-        notifyForeground: !isPeerWork,
-        settleWork: !isPeerWork,
       })
       return
     }
 
-    const evidence = await readSessionEvidence(ctx, currentTask.sessionId)
-    const said = evidence.status === 'ok' ? extractLastReply(evidence.events) : ''
+    const evidence = abortedTurn ? undefined : await readSessionEvidence(ctx, currentTask.sessionId)
+    const said = evidence?.status === 'ok' ? extractLastReply(evidence.events) : ''
 
-    if (reason?.kind === 'error' || reason?.kind === 'blocked') {
+    const failedTurn = reason?.kind === 'error' || reason?.kind === 'blocked'
+    if (failedTurn && !isPeerWork) {
       const msg = reason.error?.message ?? reason.error?.code ?? (reason.kind === 'blocked' ? 'Turn blocked' : 'model call failed')
       await settleTask(currentBot, currentTask, 'failed', {
         text: said,
         error: msg,
-        notifyForeground: !isPeerWork,
-        settleWork: !isPeerWork,
       })
       return
     }
+    const interruptedPeerTurn = isPeerWork && (failedTurn || abortedTurn)
 
-    if (runningJobs(currentTask.sessionId).length > 0) return
-
-    const setTaskStatus = async (status) => {
+    const setTaskStatus = async (pickStatus) => {
       let settledTerminalWork
       await runWithStateLock(async () => {
         const state = getState()
         const latestBot = state.bots?.[currentBot.id]
         const latestTask = latestBot?.tasks?.find(t => t.id === currentTask.id)
-        if (!latestBot || !latestTask || !ACTIVE_TASK_STATUSES.has(latestTask.status)) return
+        if (latestTask?.sessionId !== currentTask.sessionId || !ACTIVE_TASK_STATUSES.has(latestTask.status)
+          || ownerOf?.(latestTask.sessionId)?.pendingFinish) return
         const checkWorkId = latestTask.workId ?? effectiveWorkId
         const latestWork = checkWorkId && hasCoordDb() ? coordDb().getWork(checkWorkId) : undefined
+        if (interruptedPeerTurn && latestWork?.sessionId !== latestTask.sessionId) return
         if (latestWork && TERMINAL_TASK_STATUSES.has(latestWork.status)) {
           settledTerminalWork = latestWork
           return
         }
-        if (latestTask.status === status) return
+        const status = pickStatus(latestWork)
+        if (status === undefined || latestTask.status === status) return
         await commitState({
           ...state,
           bots: {
@@ -1558,8 +1872,19 @@ export function createBotTasksService(ctx, {
       }
     }
 
+    if (interruptedPeerTurn) {
+      // The scheduler decides whether the input was returned, resumed or ended.
+      await setTaskStatus(work => {
+        if (['waiting', 'paused', 'needs_verification'].includes(work?.status)) return 'waiting_work'
+        if (work?.status === 'queued' || work?.status === 'running') return 'running'
+      })
+      return
+    }
+
+    if (runningJobs(currentTask.sessionId).length > 0) return
+
     if (approvals?.waitsForApproval?.(currentTask.sessionId)) {
-      await setTaskStatus('waiting_approval')
+      await setTaskStatus(() => 'waiting_approval')
       return
     }
 
@@ -1571,13 +1896,13 @@ export function createBotTasksService(ctx, {
       if (openWaits.length > 0 && writableCoordDb() && effectiveWorkId && !isPeerWork) {
         try { coordDb().parkWaiting(effectiveWorkId) } catch {}
       }
-      await setTaskStatus('waiting_work')
+      await setTaskStatus(() => 'waiting_work')
       return
     }
 
     if ((isPeerWork || strippedEmptyTurn) && latestDbWork && (latestDbWork.status === 'queued' || latestDbWork.status === 'running')) {
       if (currentTask.status === 'waiting_work') {
-        await setTaskStatus('running')
+        await setTaskStatus(() => 'running')
       }
       return
     }
@@ -1590,9 +1915,9 @@ export function createBotTasksService(ctx, {
           || liveWorkOnSession.status === 'paused'
           || liveWorkOnSession.status === 'needs_verification'
         ) {
-          await setTaskStatus('waiting_work')
+          await setTaskStatus(() => 'waiting_work')
         } else if (currentTask.status === 'waiting_work') {
-          await setTaskStatus('running')
+          await setTaskStatus(() => 'running')
         }
         return
       }
@@ -1648,6 +1973,7 @@ export function createBotTasksService(ctx, {
             }
             continue
           }
+          if (dbWork.meta?.pendingSessionBind && !TERMINAL_TASK_STATUSES.has(dbWork.status)) continue
           if (dbWork.status === 'queued' && coordDb().listInbox(coordWorkId, { unreadOnly: true, includeNotes: false, limit: 1 }).length > 0) {
             continue
           }
@@ -1768,7 +2094,7 @@ export function createBotTasksService(ctx, {
 
   const taskSendTool = defineTool({
     name: 'omnimux_bot_task_send',
-    description: 'Send a follow-up instruction or correction to an active background task without interrupting running shell jobs.',
+    description: 'Send a follow-up to an active background task without interrupting running shell jobs. For a Bot delegation, save it as a revision for the next available turn.',
     parameters: {
       task: { type: 'string', required: true, description: 'Task id or exact title from omnimux_bot_task_list.' },
       text: { type: 'string', required: true, description: 'Follow-up instruction for the running background task.' },
@@ -1789,8 +2115,10 @@ export function createBotTasksService(ctx, {
         requestId = followUpToolRequests.get(exec.token) ?? randomUUID()
         followUpToolRequests.set(exec.token, requestId)
       }
+      const work = hasCoordDb() ? coordDb().getWork(taskWorkIdOf(task)) : undefined
       await deliverToTask(task.id, { text: args?.text, sourceAgent: exec.agent, requestId, signal: exec.signal })
-      return `Sent follow-up to task "${task.title}" (${task.id}).`
+      const acknowledgement = isOrdinaryDelegation(work) ? 'Saved follow-up for' : 'Sent follow-up to'
+      return `${acknowledgement} task "${task.title}" (${task.id}).`
     },
   })
 
@@ -1809,7 +2137,7 @@ export function createBotTasksService(ctx, {
       if (!scope) throw new BotError('stale', 'Only active Bot chats can stop background tasks.')
       const task = findTaskScoped(scope.bot, args?.task, scope.roomId)
       if (!task) throw new BotError('not-found', 'Task not found in this chat. Check omnimux_bot_task_list.')
-      if (!ACTIVE_TASK_STATUSES.has(task.status)) {
+      if (!ACTIVE_TASK_STATUSES.has(task.status) && !pendingNativeStop(task)) {
         return `Task "${task.title}" (${task.id}) is already ${task.status}.`
       }
       const result = await stopTask(scope.bot, task, 'Stopped by the Bot', { notifyForeground: false })
@@ -1882,13 +2210,14 @@ export function createBotTasksService(ctx, {
 
   const definitions = toolEntries.map(e => e.def)
   const disposers = typeof ctx.tools?.register === 'function'
-    ? toolEntries.map(e => ctx.tools.register(e.def, { when: e.when }))
+    ? toolEntries.map(e => registerBotTool(ctx.tools, e.def, e.when))
     : []
 
   function close() {
     if (disposed) return
     disposed = true
     offWorkSettled?.()
+    offWorkHeld?.()
     offInboxInserted()
     offInboxClaimed()
     offAutoHandoffPreStep()
@@ -1918,7 +2247,10 @@ export function createBotTasksService(ctx, {
     stopAllTasksOfBot,
     forgetBotTasks,
     shouldSpawnPeerTask,
+    isPendingSessionBind,
+    reserveHandoffTask,
     spawnBotHandoffTask,
+    recoverPendingSessionBind,
     mustIsolateHiddenWork,
     moveForegroundToBackground,
     reconcileTasksAfterRestart,

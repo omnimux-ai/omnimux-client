@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { getGlobalMediaViewerStore } from '../media-viewer/media-viewer-store.js';
+import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 import { COMMENT_FILE_PREFIX, COMMENT_SCHEMA, MAX_COMMENT_BYTES, parseCommentSnapshot } from '../../workbench/comment-snapshot.js';
 import type { AttachmentTrayProps } from './AttachmentTray.tsx';
 

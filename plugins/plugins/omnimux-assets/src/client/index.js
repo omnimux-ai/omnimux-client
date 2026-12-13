@@ -6,11 +6,13 @@ import { NS as PRODUCTS_NS, en as productsEn, zh as productsZh } from 'omnimux-p
 import { mountSidebarEntry } from './sidebar-entry.js'
 import { AssetsStage } from './AssetsStage.jsx'
 import { AssetHubPanel } from '../asset-hub/AssetHubPanel.jsx'
-import { ASSET_HUB_TAB_ID } from '../../../omnimux/src/client/workbench/geometry.js'
 
 export const name = 'omnimux-assets'
 export const inject = ['slots', 'locale']
 
+import { ASSET_HUB_TAB_ID } from '@omnimux/client-shared/asset-hub-store'
+
+export { ASSET_HUB_TAB_ID }
 export const ASSETS_TAB_ID = 'omnimux-assets:library'
 // 素材工作台：领域页归属本插件（hub 拆分，Issue 2933）
 

@@ -1408,3 +1408,162 @@ test('Chromium E2E：1440px 展开态三栏分屏切会话保持左栏可见，�
   assert.equal(probe.rightWidth, 500)
   assert.equal(probe.overflowX, false)
 })
+
+test('Chromium E2E：远程控制未启用时点击固定轨跳转插件详情页且不误弹账号菜单，启用后直接拉起远程控制弹窗', () => {
+  const html = buildE2eHtml({ withUpdatePill: false })
+  const metrics = runStyleDomProbe({
+    name: 'nav-rail-remote-control-routing-e2e',
+    styles: HOST_CSS,
+    html,
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    measure: () => {
+      const nextFrames = () => new Promise((r) => setTimeout(r, 60))
+      const e2e = window.__NAV_RAIL_E2E
+      const root = document.getElementById('root')
+      const footArea = document.querySelector('.SidebarRoot_footArea__e2e')
+      const footerSlot = document.querySelector('[data-slot="sidebar.footer.action"]')
+      const rightPanel = document.getElementById('e2e-right-panel')
+
+      // 替换官方直开设置钮为 DSH 0.3 settings.launcher（账号菜单按钮）
+      footArea.querySelector('[data-slot="sidebar.settings"]')?.remove()
+      const launcherWrap = document.createElement('div')
+      launcherWrap.setAttribute('data-slot', 'settings.launcher')
+      const launcherBtn = document.createElement('button')
+      launcherBtn.type = 'button'
+      launcherBtn.id = 'e2e-account-launcher'
+      launcherBtn.setAttribute('aria-haspopup', 'menu')
+      launcherBtn.setAttribute('aria-expanded', 'false')
+      launcherBtn.textContent = '账号'
+      let accountMenuOpens = 0
+      launcherBtn.addEventListener('click', () => {
+        accountMenuOpens += 1
+        const menu = document.createElement('div')
+        menu.id = 'e2e-account-menu'
+        menu.setAttribute('role', 'menu')
+        menu.textContent = '账号菜单'
+        document.body.append(menu)
+      })
+      launcherWrap.append(launcherBtn)
+      footArea.append(launcherWrap)
+
+      const openedBundles = []
+      const selectedPanels = []
+      let activePanelId = null
+      const listeners = new Set()
+      e2e.bindWorkbenchDeps({
+        getPluginNavigation: () => ({
+          openBundle: (pkgName) => {
+            openedBundles.push(pkgName)
+            activePanelId = 'plugins'
+            rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+            rightPanel.removeAttribute('data-sidebar-right-open')
+            for (const fn of listeners) fn({ activePanelId })
+          },
+        }),
+        layout: {
+          panelInfo: {
+            getSnapshot: () => ({ activePanelId }),
+            subscribe: (fn) => {
+              listeners.add(fn)
+              return () => listeners.delete(fn)
+            },
+          },
+          selectPanel: (id) => {
+            selectedPanels.push(id)
+            activePanelId = id
+            for (const fn of listeners) fn({ activePanelId })
+          },
+        },
+      })
+
+      ;(async () => {
+        await nextFrames()
+
+        // 场景 A：停留在全屏业务页且远程控制未启用 → 点击固定轨「远程控制」应直达插件详情，0 次账号菜单
+        rightPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+        rightPanel.setAttribute('data-sidebar-right-open', 'true')
+        document.getElementById('e2e-session-1')?.setAttribute('aria-selected', 'false')
+        await nextFrames()
+
+        const remoteRailBtn = document.querySelector('[data-omnimux-rail-item="remote-control"]')
+        remoteRailBtn.click()
+        await nextFrames()
+
+        const disabledState = {
+          openedBundles: [...openedBundles],
+          selectedPanels: [...selectedPanels],
+          accountMenuOpens,
+          menuCount: document.querySelectorAll('[role="menu"]').length,
+          dialogCount: document.querySelectorAll('[role="dialog"]').length,
+          rightPanelMode: rightPanel.getAttribute('data-sidebar-right-panel'),
+          railExpanded: remoteRailBtn.getAttribute('aria-expanded'),
+          navView: document.documentElement.getAttribute('data-omnimux-nav-view'),
+        }
+
+        // 场景 B：远程控制启用并挂载到 sidebar.footer.action（使用 DSH 0.3 data-plugin 属性）→ 点击直开远程控制弹窗
+        const pluginItem = document.createElement('div')
+        pluginItem.setAttribute('data-slot-item', '')
+        pluginItem.setAttribute('data-plugin', '@agents-anywhere/dsh-bridge-next')
+        const officialRemoteBtn = document.createElement('button')
+        officialRemoteBtn.type = 'button'
+        officialRemoteBtn.id = 'e2e-aa-btn'
+        officialRemoteBtn.setAttribute('aria-haspopup', 'dialog')
+        officialRemoteBtn.setAttribute('aria-expanded', 'false')
+        officialRemoteBtn.setAttribute('aria-label', 'Remote Control')
+        let remoteDialogOpens = 0
+        officialRemoteBtn.addEventListener('click', () => {
+          remoteDialogOpens += 1
+          officialRemoteBtn.setAttribute('aria-expanded', 'true')
+          root.setAttribute('inert', '')
+          const dialog = document.createElement('div')
+          dialog.id = 'e2e-aa-dialog'
+          dialog.setAttribute('role', 'dialog')
+          dialog.setAttribute('aria-modal', 'true')
+          dialog.setAttribute('aria-label', '远程控制')
+          dialog.textContent = 'Agents Anywhere'
+          document.body.append(dialog)
+        })
+        pluginItem.append(officialRemoteBtn)
+        footerSlot.append(pluginItem)
+        await nextFrames()
+
+        remoteRailBtn.click()
+        await nextFrames()
+
+        const enabledState = {
+          openedBundlesAfter: [...openedBundles],
+          accountMenuOpensAfter: accountMenuOpens,
+          remoteDialogOpens,
+          railExpandedAfter: remoteRailBtn.getAttribute('aria-expanded'),
+          aaDialogVisible: Boolean(document.getElementById('e2e-aa-dialog')),
+          navRailVisible: document.getElementById('omnimux-nav-rail')?.hidden === false,
+        }
+
+        document.title = 'RESULT:' + JSON.stringify({
+          done: true,
+          disabledState,
+          enabledState,
+        })
+      })()
+      return { done: false }
+    },
+    waitForCompletion: true,
+  })
+
+  assert.equal(metrics.done, true)
+  assert.deepEqual(metrics.disabledState.openedBundles, ['@agents-anywhere/dsh-bridge-next'])
+  assert.deepEqual(metrics.disabledState.selectedPanels, [])
+  assert.equal(metrics.disabledState.accountMenuOpens, 0, '未启用远程控制时绝不得误点账号菜单 launcher')
+  assert.equal(metrics.disabledState.menuCount, 0)
+  assert.equal(metrics.disabledState.dialogCount, 0)
+  assert.equal(metrics.disabledState.rightPanelMode, 'push')
+  assert.equal(metrics.disabledState.railExpanded, 'false')
+
+  assert.deepEqual(metrics.enabledState.openedBundlesAfter, ['@agents-anywhere/dsh-bridge-next'])
+  assert.equal(metrics.enabledState.accountMenuOpensAfter, 0)
+  assert.equal(metrics.enabledState.remoteDialogOpens, 1)
+  assert.equal(metrics.enabledState.railExpandedAfter, 'true')
+  assert.equal(metrics.enabledState.aaDialogVisible, true)
+  assert.equal(metrics.enabledState.navRailVisible, true)
+})

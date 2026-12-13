@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import * as nodeFs from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, join } from 'node:path'
 import { ClipDomainError } from '../errors.js'
+import { atomicWriteJsonSync } from '../../lib/host-kit.js'
 import { inspectStagedMedia, persistToClipVault } from '../media/clipVault.js'
 import { assertProjectId, ensureClipDirs } from '../paths.js'
 import { createNativeProject, nativeTransform } from '../store/nativeProject.js'
@@ -420,20 +421,11 @@ export function createRecipeBatchService({
   let disposed = false
 
   function writeAtomicJson(data) {
-    const tmp = join(dirname(persistFile), `.batch-${randomUUID()}.tmp`)
-    const bytes = Buffer.from(`${JSON.stringify(data, null, 2)}\n`, 'utf8')
-    const fd = fs.openSync(tmp, 'wx', 0o600)
-    try {
-      try {
-        fs.writeFileSync(fd, bytes)
-        fs.fsyncSync(fd)
-      } finally {
-        fs.closeSync(fd)
-      }
-      fs.renameSync(tmp, persistFile)
-    } finally {
-      fs.rmSync(tmp, { force: true })
-    }
+    atomicWriteJsonSync(persistFile, data, {
+      ...(fs !== nodeFs ? { fs } : {}),
+      mode: 0o600,
+      fsync: true,
+    })
   }
 
   function loadAndRecover() {

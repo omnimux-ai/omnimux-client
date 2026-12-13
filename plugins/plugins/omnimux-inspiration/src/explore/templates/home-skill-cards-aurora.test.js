@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { createRequire } from 'node:module';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { resolveSkillAuroraStyle, AURORA_PRESETS } from '../../../../omnimux/src/client/session-guide/skills/auroraGradients.js';
+import { resolveSkillAuroraStyle, AURORA_PRESETS } from '@omnimux/client-shared/aurora-gradients';
 
 // 使用 esbuild 即时编译 ExploreTemplatesSection.jsx
 const output = await build({

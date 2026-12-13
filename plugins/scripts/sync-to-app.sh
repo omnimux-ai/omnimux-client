@@ -726,6 +726,9 @@ build_one() {
       if [ -f "$dir/scripts/build-client.mjs" ]; then
         echo "→ build $name (client)"
         (cd "$dir" && node scripts/build-client.mjs)
+      elif node --input-type=commonjs -e "const p=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); process.exit(typeof p.scripts?.build === 'string' && p.scripts.build.trim() ? 0 : 1)" "$dir/package.json" 2>/dev/null; then
+        echo "→ build $name (package)"
+        (cd "$dir" && npm run build --silent)
       else
         echo "· $name 无客户端构建脚本，跳过 build"
       fi

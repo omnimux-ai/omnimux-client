@@ -244,6 +244,60 @@ describe('#3272 current generation transport composition', () => {
   })
 })
 
+describe('model adapter changes during hub activation and disposal', () => {
+  function adapterFixture() {
+    const listeners = []
+    const disposers = []
+    const observed = []
+    let revision = 0
+    const llm = {
+      listProviders() { observed.push(revision); return [] },
+      listModels() { return [] },
+    }
+    apply({
+      tools: { register() {} },
+      provide() {},
+      get(name) { if (name === 'llm') return llm },
+      on(name, listener) {
+        if (name === 'llm/adapters-updated') listeners.push(listener)
+      },
+      effect(factory) {
+        const dispose = factory()
+        if (typeof dispose === 'function') disposers.push(dispose)
+      },
+    }, { official: { mount: false }, catalog: { remote: false } })
+    assert.ok(listeners.length > 0)
+    observed.length = 0
+    return {
+      observed,
+      update() { revision++; for (const listener of listeners) listener() },
+      dispose() { for (const dispose of disposers.splice(0).reverse()) dispose() },
+    }
+  }
+
+  it('coalesces adapter notifications and reads the latest provider state on each turn', async () => {
+    const fixture = adapterFixture()
+    try {
+      for (const count of [1, 8, 3]) {
+        for (let i = 0; i < count; i++) fixture.update()
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      assert.deepEqual(fixture.observed, [1, 9, 12])
+    } finally {
+      fixture.dispose()
+    }
+  })
+
+  it('cancels an adapter refresh scheduled by providers unloading before the hub', async () => {
+    const fixture = adapterFixture()
+    fixture.update()
+    fixture.update()
+    fixture.dispose()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(fixture.observed, [])
+  })
+})
+
 describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => {
   it('syncs composerHiddenModels and cloud chat apiKeyEnv across startup, login, explicit override, and logout', async () => {
     const tempHome = mkdtempSync(join(tmpdir(), 'omnimux-apply-dsh-'))

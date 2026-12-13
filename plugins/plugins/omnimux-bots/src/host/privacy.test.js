@@ -1,27 +1,47 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { ToolsService, defineTool } from '@deepseek-ai/dsh-tools'
+import { ApprovalService, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
+import { createCrossBoundaryGuard } from './cross-boundary-guard.js'
 import { realBeyond } from './folders.js'
 import { createBotRuntime } from './index.js'
 import { createPrivacyService, extractCdActionFromSegment, parseShellSegments } from './privacy.js'
 import { createRuntimeConfig } from './runtime-config.js'
 import { BotError, INITIAL_STATE, botDomain, indexSessions } from './state.js'
 
-const require = createRequire(import.meta.url)
-const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools/package.json'))
-const promptRequire = createRequire(toolsRequire.resolve('@deepseek-ai/dsh-system-prompt/package.json'))
-const { Context } = toolsRequire('@deepseek-ai/cordis')
-const { SystemPrompt } = promptRequire('@deepseek-ai/dsh-system-prompt')
-const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection')
-const { ApprovalService, setApprovalPolicy } = toolsRequire('@deepseek-ai/dsh-user-approval')
-const { ToolsService, defineTool } = toolsRequire('@deepseek-ai/dsh-tools')
-const { ToolExecutionPipeline, executeToolBatch } = toolsRequire('@deepseek-ai/dsh-tools/pipeline')
-
 function makeTempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix))
+}
+
+// Use the real SessionData state projection for approval while the test controls
+// the lightweight Bot and Agent lifecycles.
+async function createApprovalSessionFixture(ctx, id, cwd, parentSession) {
+  const log = await ctx.sessionData.create(id, { cwd, parentSession })
+  const session = {
+    id,
+    header: log.header,
+    inheritedEventCount: log.inheritedEventCount,
+    get events() { return log.snapshotEvents() },
+    get seq() { return log.seq },
+    eventAt: seq => log.eventAt(seq),
+    append(type, data) {
+      const event = { seq: log.seq, type, data }
+      log.append([event])
+      ctx.emit('session/event', session, event)
+    },
+    snapshotEvents: (start, end) => log.snapshotEvents(start, end),
+    readonlyView: () => log.readonlyView(),
+    snapshot: () => ({ header: session.header, events: [...log.snapshotEvents()] }),
+  }
+  return session
 }
 
 function makeRuntimeHarness(t, opts = {}) {
@@ -246,7 +266,7 @@ function makeRuntimeHarness(t, opts = {}) {
       async prompt() { return { accepted: true } },
     },
     systemPrompt: { section: () => () => {} },
-    clientModules: { graph: () => ({ release: { version: '0.2.3-alpha.2', commit: '4b399c39a6d1479cd84ca591b4d7c88e24d38a96' } }) },
+    clientModules: { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90' } }) },
   }
 
   return {
@@ -618,18 +638,21 @@ test('callerOf walks parentSession chain with cycle protection for subagent attr
   assert.equal(await runtime.privacy.callerOf({ agent: cycA }), undefined)
 })
 
-test('DSH 0.2.3-alpha.2 non-never approval policy guard rejects never presets and forces ask on real ApprovalService', async t => {
+test('DSH 0.3.0-alpha.1 non-never approval policy guard rejects never presets and forces ask on real ApprovalService', async t => {
   const rootDir = makeTempDir('omx-dsh-real-')
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
 
   const dshRoot = new Context()
+  const dataFiber = dshRoot.plugin(PersistedSessionDataService)
   const projFiber = dshRoot.plugin(SessionProjectionRegistry)
   const approvalFiber = dshRoot.plugin(ApprovalService, { policy: 'never' })
+  await dataFiber
   await projFiber
   await approvalFiber
   t.after(async () => {
     await approvalFiber.dispose()
-    await projFiber.dispose()
+    await dataFiber
+  await projFiber.dispose()
   })
 
   const liveSessions = new Map()
@@ -639,23 +662,8 @@ test('DSH 0.2.3-alpha.2 non-never approval policy guard rejects never presets an
     'workspace-write': { sandbox: 'workspace-write', approval: 'ask' },
     'danger-full-access': { sandbox: 'danger-full-access', approval: 'never' },
   }
-  const makeSession = (id, parentSession) => {
-    const events = []
-    const session = {
-      id,
-      header: { id, cwd: rootDir, ...(parentSession ? { parentSession } : {}) },
-      inheritedEventCount: 0,
-      events,
-      get seq() { return events.length },
-      eventAt: idx => events[idx],
-      append(type, data) {
-        const event = { seq: events.length, type, data }
-        events.push(event)
-        dshRoot.emit('session/event', session, event)
-      },
-      snapshotEvents: (start = 0, end = events.length) => events.slice(start, end),
-      snapshot: () => ({ header: session.header, events: [...events] }),
-    }
+  const makeSession = async (id, parentSession) => {
+    const session = await createApprovalSessionFixture(dshRoot, id, rootDir, parentSession)
     liveSessions.set(id, session)
     const agent = {
       id,
@@ -667,8 +675,8 @@ test('DSH 0.2.3-alpha.2 non-never approval policy guard rejects never presets an
     return { session, agent }
   }
 
-  // Confirm DSH 0.2.3-alpha.2 rejects 'always' with TypeError
-  const { session: probeSess, agent: probeAgent } = makeSession('probe-always')
+  // Confirm DSH 0.3.0-alpha.1 rejects 'always' with TypeError
+  const { session: probeSess, agent: probeAgent } = await makeSession('probe-always')
   assert.throws(() => dshRoot.approval.setPolicy(probeAgent, 'always'), TypeError)
 
   // Confirm DSH short-circuits 'never' before 'approval/request' waterfall
@@ -699,8 +707,8 @@ test('DSH 0.2.3-alpha.2 non-never approval policy guard rejects never presets an
     },
   }
   const owned = indexSessions(state)
-  const { session: privSess, agent: privAgent } = makeSession('sess-priv-real')
-  const { session: subSess, agent: subAgent } = makeSession('sess-priv-child', 'sess-priv-real')
+  const { session: privSess, agent: privAgent } = await makeSession('sess-priv-real')
+  const { session: subSess, agent: subAgent } = await makeSession('sess-priv-child', 'sess-priv-real')
 
   const hostCtx = {
     get(name) {
@@ -985,13 +993,16 @@ test('BUG2: runtime.run createTask & nextPart and bot-tasks startTask force ask 
   mkdirSync(privDir, { recursive: true })
 
   const dshRoot = new Context()
+  const dataFiber = dshRoot.plugin(PersistedSessionDataService)
   const projFiber = dshRoot.plugin(SessionProjectionRegistry)
   const approvalFiber = dshRoot.plugin(ApprovalService, { policy: 'never' })
+  await dataFiber
   await projFiber
   await approvalFiber
   t.after(async () => {
     await approvalFiber.dispose()
-    await projFiber.dispose()
+    await dataFiber
+  await projFiber.dispose()
   })
 
   let approvalCardSeen = false
@@ -1014,23 +1025,8 @@ test('BUG2: runtime.run createTask & nextPart and bot-tasks startTask force ask 
     'workspace-write': { sandbox: 'workspace-write', approval: 'ask' },
     'danger-full-access': { sandbox: 'danger-full-access', approval: 'never' },
   }
-  const makeSessionAndAgent = (sessionId, cwd) => {
-    const events = []
-    const session = {
-      id: sessionId,
-      header: { id: sessionId, cwd, isSeeded: false },
-      inheritedEventCount: 0,
-      events,
-      get seq() { return events.length },
-      eventAt: idx => events[idx],
-      append(type, data) {
-        const event = { seq: events.length, type, data }
-        events.push(event)
-        dshRoot.emit('session/event', session, event)
-      },
-      snapshotEvents: (start = 0, end = events.length) => events.slice(start, end),
-      snapshot: () => ({ header: session.header, events: [...events] }),
-    }
+  const makeSessionAndAgent = async (sessionId, cwd) => {
+    const session = await createApprovalSessionFixture(dshRoot, sessionId, cwd)
     liveSessions.set(sessionId, session)
     const agent = {
       id: sessionId,
@@ -1127,7 +1123,7 @@ test('BUG2: runtime.run createTask & nextPart and bot-tasks startTask force ask 
     },
     sessionController: {
       async create({ sessionId, cwd }) {
-        makeSessionAndAgent(sessionId, cwd)
+        await makeSessionAndAgent(sessionId, cwd)
         return { sessionId }
       },
       async resolveAgent(id) { return { agent: agents.get(id) } },
@@ -1136,7 +1132,7 @@ test('BUG2: runtime.run createTask & nextPart and bot-tasks startTask force ask 
       async prompt() { return { accepted: true } },
     },
     systemPrompt: { section: () => () => {} },
-    clientModules: { graph: () => ({ release: { version: '0.2.3-alpha.2', commit: '4b399c39a6d1479cd84ca591b4d7c88e24d38a96' } }) },
+    clientModules: { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90' } }) },
   }
 
   const runtime = await createBotRuntime(hostCtx)
@@ -1300,7 +1296,7 @@ test('SM2: crossBoundaryGuard blocks FILE_TOOLS, SEARCH_TOOLS, SHELL_TOOLS, PTC,
     arguments: args,
   }, body)
 
-  // 1. FILE_TOOLS & DSH 0.2.3-alpha.2 office_* / lsp / str_replace_editor / apply_patch / present
+  // 1. FILE_TOOLS & DSH 0.3.0-alpha.1 office_* / lsp / str_replace_editor / apply_patch / present
   for (const [name, args] of [
     ['read', { file_path: join(privDir, 'secret.txt') }],
     ['read', { file_path: join(linkToPriv, 'secret.txt') }],
@@ -1851,7 +1847,6 @@ test('SM2 remediation: rewriteArrayResult fails closed when filter throws or ret
     ...runtime.privacy,
     ownerOfPath: async () => { throw new Error('privacy filter boom') },
   }
-  const { createCrossBoundaryGuard } = await import('./cross-boundary-guard.js')
   const brokenGuard = createCrossBoundaryGuard(h.ctx, {
     privacy: brokenPrivacy,
     getState: () => runtime.snapshot(),
@@ -1866,7 +1861,7 @@ test('SM2 remediation: rewriteArrayResult fails closed when filter throws or ret
   assert.equal(typeof origOwnerOfPath, 'function')
 })
 
-test('SM2 remediation: real DSH ToolExecutionPipeline + ApprovalService allow bash({ workdir }) & terminal_send external cwd and enforce privacyScoped non-never policy with restore', async t => {
+test('SM2 remediation: real DSH native tool registry and ApprovalService allow bash({ workdir }) & terminal_send external cwd and enforce privacyScoped non-never policy with restore', async t => {
   const rootDir = makeTempDir('omx-sm2-pipeline-')
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
   const dshHome = join(rootDir, 'dsh-home')
@@ -1887,15 +1882,21 @@ test('SM2 remediation: real DSH ToolExecutionPipeline + ApprovalService allow ba
   const dshRoot = new Context()
   const sysFiber = dshRoot.plugin(SystemPrompt)
   const toolsFiber = dshRoot.plugin(ToolsService)
+  const nativeToolsFiber = dshRoot.plugin(NativeToolRegistry)
+  const dataFiber = dshRoot.plugin(PersistedSessionDataService)
   const projFiber = dshRoot.plugin(SessionProjectionRegistry)
   const approvalFiber = dshRoot.plugin(ApprovalService, { policy: 'never' })
   await sysFiber
   await toolsFiber
+  await nativeToolsFiber
+  await dataFiber
   await projFiber
   await approvalFiber
   t.after(async () => {
     await approvalFiber.dispose()
-    await projFiber.dispose()
+    await dataFiber
+  await projFiber.dispose()
+    await nativeToolsFiber.dispose()
     await toolsFiber.dispose()
     await sysFiber.dispose()
   })
@@ -1919,23 +1920,8 @@ test('SM2 remediation: real DSH ToolExecutionPipeline + ApprovalService allow ba
     'danger-full-access': { sandbox: 'danger-full-access', approval: 'never' },
   }
 
-  const makeSessionAndAgent = (sessionId, cwd, parentSession) => {
-    const events = []
-    const session = {
-      id: sessionId,
-      header: { id: sessionId, cwd, isSeeded: false, ...(parentSession ? { parentSession } : {}) },
-      inheritedEventCount: 0,
-      events,
-      get seq() { return events.length },
-      eventAt: idx => events[idx],
-      append(type, data) {
-        const event = { seq: events.length, type, data }
-        events.push(event)
-        dshRoot.emit('session/event', session, event)
-      },
-      snapshotEvents: (start = 0, end = events.length) => events.slice(start, end),
-      snapshot: () => ({ header: session.header, events: [...events] }),
-    }
+  const makeSessionAndAgent = async (sessionId, cwd, parentSession) => {
+    const session = await createApprovalSessionFixture(dshRoot, sessionId, cwd, parentSession)
     liveSessions.set(sessionId, session)
     const agent = {
       id: sessionId,
@@ -2032,7 +2018,7 @@ test('SM2 remediation: real DSH ToolExecutionPipeline + ApprovalService allow ba
     },
     sessionController: {
       async create({ sessionId, cwd }) {
-        makeSessionAndAgent(sessionId, cwd)
+        await makeSessionAndAgent(sessionId, cwd)
         return { sessionId }
       },
       async resolveAgent(id) { return { agent: agents.get(id) } },
@@ -2041,7 +2027,7 @@ test('SM2 remediation: real DSH ToolExecutionPipeline + ApprovalService allow ba
       async prompt() { return { accepted: true } },
     },
     systemPrompt: dshRoot.systemPrompt,
-    clientModules: { graph: () => ({ release: { version: '0.2.3-alpha.2', commit: '4b399c39a6d1479cd84ca591b4d7c88e24d38a96' } }) },
+    clientModules: { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90' } }) },
   }
 
   // Register stub bash / terminal_open / terminal_send / terminal_close tools on real ToolsService
@@ -2127,24 +2113,16 @@ test('SM2 remediation: real DSH ToolExecutionPipeline + ApprovalService allow ba
   })
   await runtime.groups.createGroup({ name: 'TeamRoom', members: [mainBot.botId, devBot.botId] }, { actor: 'user' })
 
-  const pipeline = new ToolExecutionPipeline(dshRoot)
   const runBatch = async (agent, name, args) => {
     const sess = agent.session
     if (sess.events.at(-1)?.type !== 'turn/start') sess.append('turn/start', {})
     const signal = new AbortController().signal
-    const toolSet = await dshRoot.tools.resolve({ agent, signal })
-    try {
-      const res = await executeToolBatch({
-        agent,
-        toolSet,
-        signal,
-        calls: [{ type: 'tool_call', id: `call-${name}-${Math.random()}`, name, arguments: JSON.stringify(args) }],
-      }, pipeline, () => 4)
-      return res.results[0].result
-    } finally {
-      toolSet?.[Symbol.dispose]?.()
-      toolSet?.dispose?.()
-    }
+    const result = await dshRoot.tools.execute({
+      agent,
+      signal,
+      calls: [{ type: 'tool-call', id: `call-${name}-${Math.random()}`, name, arguments: JSON.stringify(args) }],
+    })
+    return result.results[0].result
   }
 
   const privAgent = agents.get(privBot.sessionId)
@@ -2238,7 +2216,7 @@ test('SM2 remediation: real DSH ToolExecutionPipeline + ApprovalService allow ba
   // Also test privacyScoped non-private subagent inherits 'ask'
   const qaWorkDb = runtime.scheduler.coordDb.getWork(qaWork.workId)
   assert.equal(qaWorkDb.privacyScoped, true)
-  const qaSub = makeSessionAndAgent('sub-qa-1', teamDir, qaBot.sessionId)
+  const qaSub = await makeSessionAndAgent('sub-qa-1', teamDir, qaBot.sessionId)
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(dshRoot.approval.effectivePolicy(qaSub.session), 'ask')
 

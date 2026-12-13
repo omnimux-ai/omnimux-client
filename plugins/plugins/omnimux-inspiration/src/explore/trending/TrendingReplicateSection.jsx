@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { TrendingFilterBar } from './TrendingFilterBar.jsx'
-import { TrendingVideoCard } from '../../../../omnimux/src/client/session-guide/trending/TrendingVideoCard.jsx'
+import { TrendingVideoCard } from '@omnimux/client-shared/trending-video-card'
 import { TrendingCarousel } from './TrendingCarousel.jsx'
 import { TrendingSkeletonGrid } from './TrendingSkeleton.jsx'
 import { TrendingSentinel } from './TrendingSentinel.jsx'
-import { defaultTrendingFilters, selectTrendingVideos } from '../../../../omnimux/src/client/session-guide/trending/trending-data.js'
+import { defaultTrendingFilters, selectTrendingVideos } from './trending-data.js'
 import { useTrendingFeed } from './use-trending-feed.js'
-import { SkillsPanel } from '../../../../omnimux/src/client/session-guide/skills/SkillsPanel.jsx'
-import { isLocaleEn, resolveSkillTitle } from '../../../../omnimux/src/client/session-guide/skills/featured-skills-data.js'
-import { EMPTY_CAPABILITIES, TRENDING_SOURCE_STATUS, mergeCapabilities } from '../../../../omnimux/src/client/session-guide/trending/trending-source.js'
+import { SkillsPanel } from '../skills/SkillsPanel.jsx'
+import { isLocaleEn, resolveSkillTitle } from '@omnimux/client-shared/featured-skills-data'
+import { EMPTY_CAPABILITIES, TRENDING_SOURCE_STATUS, mergeCapabilities } from '@omnimux/client-shared/trending-source'
 import {
   getComposerScrollThresholds,
   dockGeometry,
@@ -20,7 +20,7 @@ import {
   cancelFrame,
   readPageScrollTop,
 } from '../useComposerDocking.js'
-import { getGlobalAttachmentStore } from '../../../../omnimux/src/client/attachments/store.ts'
+import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import {
   RECREATE_PROMPT,
   RECREATE_SKILL,
@@ -29,8 +29,8 @@ import {
   findReplicateAttachment,
   isRecreateSkill,
   readReplicateEntityId,
-} from '../../../../omnimux/src/client/session-guide/trending/replicate-linkage.js'
-import { publishActiveSkill, readActiveSkill, requestSkillAttach, subscribeSkillChanged } from '../../../../omnimux/src/client/composer-add/skill-event.ts'
+} from '@omnimux/client-shared/replicate-linkage'
+import { publishActiveSkill, readActiveSkill, requestSkillAttach, subscribeSkillChanged } from '@omnimux/client-shared/skill-event'
 
 /** 宿主上标记「原生输入框已停靠到会话视口底部」。 */
 export const DOCK_OPEN_ATTR = 'data-omnimux-dock-open'

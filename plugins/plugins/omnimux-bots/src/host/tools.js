@@ -1,4 +1,5 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { registerBotTool } from './tool-admission.js'
 import { AVATAR_ACCESSORIES, AVATAR_EYES, AVATAR_OUTFITS, AVATAR_VARIANTS } from '../avatar.js'
 import { cleanExtraDirs, cleanWorkDir } from './folders.js'
 import { BotError } from './state.js'
@@ -317,7 +318,7 @@ export function mountBotTeamTools(ctx, {
     { def: listModelsTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
   ]
   const definitions = entries.map(entry => entry.def)
-  const disposers = entries.map(entry => ctx.tools.register(entry.def, { when: entry.when }))
+  const disposers = entries.map(entry => registerBotTool(ctx.tools, entry.def, entry.when))
 
   return {
     definitions,

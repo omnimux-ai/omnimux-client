@@ -33,6 +33,7 @@ import {
   subscribeIdentity,
   getStatus,
   getStatusCached,
+  logout,
   peekStatusCache,
   rememberLoggedInStatus,
   resetStatusCache,
@@ -414,6 +415,7 @@ export function installAuthGlobal(target, overrides = {}) {
     getIdentitySnapshot,
     subscribeIdentity,
     getStatus: (verify) => impl.getStatus(verify),
+    logout,
     isLoggedIn: () => {
       const peeked = impl.peekCache()
       return Boolean(peeked && peeked.body && peeked.body.logged_in === true)

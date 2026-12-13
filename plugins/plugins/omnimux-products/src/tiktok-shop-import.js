@@ -6,87 +6,27 @@
  * only hub.socialData (omnimux_social_data) with OMNIMUX_API_KEY.
  */
 
-import { isIP } from 'node:net'
-import { normalizeHostname } from './public-host.js'
+import {
+  TIKTOK_SHOP_CDN_SUFFIXES,
+  extractTikTokShopProductId as extractShopProductId,
+  extractTikTokShopRegion as extractShopRegion,
+  isTikTokShopCdnHost,
+  isTikTokShopProductUrl,
+} from '../lib/host-kit.js'
 
-const SHOP_HOST_RE = /(?:^|\.)shop\.tiktok\.com$/i
-const PRODUCT_PATH_RE = /\/(?:pdp|product)(?:\/[^/?#]+)?\/(\d{5,})/i
+export {
+  TIKTOK_SHOP_CDN_SUFFIXES,
+  extractShopProductId,
+  extractShopRegion,
+  isTikTokShopCdnHost,
+  isTikTokShopProductUrl,
+}
+
 const RECOMMENDATION_BLOCK_RE =
   /(?:you_may_like|top_reviewed|more_from|feed_list|recommend|related_link|video_list)/i
 const RECOMMENDATION_TITLE_RE =
   /^(?:you may also like|explore more|top reviewed|more from this shop|related products|similar products|customers also viewed)$/i
 const TERMINAL_HUB_ERROR_CODES = new Set(['needs-omnimux', 'quota-exceeded'])
-
-export const TIKTOK_SHOP_CDN_SUFFIXES = Object.freeze([
-  'ttcdn-us.com',
-  'tiktokcdn.com',
-  'tiktokcdn-us.com',
-  'tiktokcdn-eu.com',
-  'ibyteimg.com',
-  'byteimg.com',
-  'ibytedtos.com',
-])
-
-/**
- * Compiled-in official TikTok Shop static media CDN hosts, eligible for
- * transparent TUN fake-IP (198.18.0.0/15) DNS exemption during image download.
- * @param {unknown} hostname
- * @returns {boolean}
- */
-export function isTikTokShopCdnHost(hostname) {
-  const host = normalizeHostname(hostname)
-  if (!host || host.startsWith('.') || host.includes('..') || isIP(host)) return false
-  return TIKTOK_SHOP_CDN_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`))
-}
-
-/**
- * @param {string} url
- */
-export function isTikTokShopProductUrl(url) {
-  const raw = String(url || '').trim()
-  if (!raw) return false
-  try {
-    const u = new URL(raw.includes('://') ? raw : `https://${raw}`)
-    if (!SHOP_HOST_RE.test(u.hostname)) return false
-    return PRODUCT_PATH_RE.test(u.pathname) || /\/view\/product\//i.test(u.pathname)
-  } catch {
-    return SHOP_HOST_RE.test(raw) && PRODUCT_PATH_RE.test(raw)
-  }
-}
-
-/**
- * @param {string} url
- */
-export function extractShopProductId(url) {
-  const raw = String(url || '').trim()
-  if (!raw) return ''
-  if (/^\d{5,}$/.test(raw)) return raw
-  const m = raw.match(PRODUCT_PATH_RE)
-  return m?.[1] || ''
-}
-
-/**
- * @param {string} url
- */
-export function extractShopRegion(url) {
-  const raw = String(url || '').trim()
-  if (!raw) return ''
-  try {
-    const u = new URL(raw.includes('://') ? raw : `https://${raw}`)
-    const q = u.searchParams.get('region')
-    if (q && /^[a-zA-Z]{2}$/.test(q)) return q.toUpperCase()
-    const parts = u.pathname.split('/').filter(Boolean)
-    if (parts[0] && /^[a-z]{2}$/i.test(parts[0]) && (parts[1] === 'pdp' || parts[1] === 'view')) {
-      return parts[0].toUpperCase()
-    }
-  } catch {
-    const m = raw.match(/[?&]region=([a-zA-Z]{2})\b/)
-    if (m) return m[1].toUpperCase()
-    const p = raw.match(/shop\.tiktok\.com\/([a-z]{2})\//i)
-    if (p) return p[1].toUpperCase()
-  }
-  return ''
-}
 
 /**
  * @param {unknown} value

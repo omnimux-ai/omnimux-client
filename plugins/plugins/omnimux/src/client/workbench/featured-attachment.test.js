@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fc from 'fast-check'
-import { FEATURED_APPS_LIST } from '../../templates/featured-apps-data.js'
-import { adaptCardToAttachmentPayload, normalizeFeaturedItem, normalizeSkillItem } from './asset-hub-data.js'
-import { createAttachmentStore } from '../attachments/store.ts'
+import { FEATURED_APPS_LIST } from '@omnimux/client-shared/featured-apps-data'
+import { adaptCardToAttachmentPayload, normalizeFeaturedItem, normalizeSkillItem } from '@omnimux/client-shared/asset-hub-data'
+import { createAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import { isMediaAttachment, isVideoAttachment, resolveAttachmentPreviewTarget } from '../attachments/media-detector.ts'
 import { createComposerAddController } from '../composer-add/controller.js'
 
@@ -21,7 +21,7 @@ test('property: adaptCardToAttachmentPayload maps featured cards to media/templa
         hasVideo: fc.boolean(),
       }),
       ({ appIndex, isTemplate, slug, customTitle, customPrompt, hasVideo }) => {
-        const seedApp = FEATURED_APPS_LIST[appIndex]
+        const seedApp = FEATURED_APPS_LIST.at(appIndex)
         const rawFeatured = isTemplate
           ? {
               id: `tpl-${slug}`,

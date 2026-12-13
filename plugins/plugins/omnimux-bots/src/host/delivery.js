@@ -108,6 +108,41 @@ export const isCorruptSessionError = (error) => (
   || error?.name === 'SessionPersistenceCorruptionError'
 )
 
+// Count native and nested calls the same way for a live failure and a saved receipt.
+export function createTurnToolTracker() {
+  let currentToolCalls = 0
+  const openTools = new Map()
+  const explicitInterruptedTools = []
+
+  const collectInterruptedTools = () => [...explicitInterruptedTools, ...openTools.values()]
+  const directKey = id => id == null ? undefined : JSON.stringify([id])
+  const dispatchKey = data => data?.parentCallId && data.subCallId
+    ? JSON.stringify([data.parentCallId, data.subCallId])
+    : undefined
+
+  function observe(event) {
+    if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
+      currentToolCalls += 1
+      const callId = event.type === 'tool/ptc-dispatch-start' ? dispatchKey(event.data) : directKey(event.data?.callId)
+      openTools.set(callId ?? Symbol(), String(event.data?.name ?? 'tool'))
+    } else if (event.type === 'tool/result' || event.type === 'tool/ptc-dispatch') {
+      const callId = event.type === 'tool/ptc-dispatch'
+        ? dispatchKey(event.data)
+        : directKey(event.data?.message?.source?.callId ?? event.data?.callId)
+      const toolName = (callId !== undefined ? openTools.get(callId) : undefined)
+        ?? event.data?.message?.source?.toolName
+        ?? event.data?.name
+        ?? 'tool'
+      if (callId !== undefined) openTools.delete(callId)
+      const errCode = event.data?.error?.code
+      if (typeof errCode === 'string' && INTERRUPTED_TOOL_ERROR_CODES.has(errCode)) {
+        explicitInterruptedTools.push(String(toolName))
+      }
+    }
+  }
+  return { observe, get count() { return currentToolCalls }, interrupted: collectInterruptedTools }
+}
+
 /**
  * Pure D2 delivery status inspector over a session's event log (+ optional live inbox).
  * Matches DSH 0.2.3-alpha.2 event schema:
@@ -148,16 +183,12 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
   let currentTurn
   let currentTurnStartSeq
   let currentAssistantTexts = []
-  let currentToolCalls = 0
-  let openTools = new Map()
-  let explicitInterruptedTools = []
+  let tools = createTurnToolTracker()
   let boundTurnSummary
-
-  const collectInterruptedTools = () => [...explicitInterruptedTools, ...openTools.values()]
 
   const finalizeBoundTurn = (reason, endSeq) => {
     const kind = reason?.kind
-    const interruptedTools = collectInterruptedTools()
+    const interruptedTools = tools.interrupted()
     const assistantText = currentAssistantTexts.join('\n\n').trim() || undefined
     if (kind === 'completed' || kind === 'yielded' || kind === 'max-tokens') {
       boundTurnSummary = {
@@ -172,7 +203,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
         yielded: kind === 'yielded',
         ...(kind === 'yielded' && reason?.reason ? { yieldReason: reason.reason } : {}),
         ...(assistantText !== undefined ? { assistantText } : {}),
-        toolCalls: currentToolCalls,
+        toolCalls: tools.count,
         interruptedTools,
       }
     } else if (kind === 'error' || kind === 'blocked') {
@@ -187,7 +218,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
         turnEndKind: kind,
         ...(reason?.error !== undefined ? { error: reason.error } : {}),
         ...(assistantText !== undefined ? { assistantText } : {}),
-        toolCalls: currentToolCalls,
+        toolCalls: tools.count,
         interruptedTools,
       }
     } else {
@@ -202,7 +233,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
         turnEndKind: kind,
         ...(reason?.reason?.kind ? { cancelCause: reason.reason.kind } : {}),
         ...(assistantText !== undefined ? { assistantText } : {}),
-        toolCalls: currentToolCalls,
+        toolCalls: tools.count,
         interruptedTools,
       }
     }
@@ -244,8 +275,14 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
         }
         for (const msg of inserted) {
           if (matchesIdempotency(msg?.source, wantedKey)) {
+            // DSH can return an unopened claim before an error/cancellation,
+            // or restore it after persisting an interruption on attachment.
+            const sameClaim = !consumed && msg.id && matchedMessageId === msg.id
+            const returned = sameClaim && currentTurn !== undefined && targetTurn === currentTurn
+            if (returned) targetTurn = undefined
+            if (sameClaim && boundTurnSummary?.turnEndKind === 'interrupted') boundTurnSummary = undefined
             matchedMessageId = msg.id
-            if (!consumed) state = 'queued'
+            if (!consumed) state = returned ? 'returned' : 'queued'
           }
         }
       }
@@ -258,9 +295,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
       currentTurn = event.data?.turn
       currentTurnStartSeq = event.seq
       currentAssistantTexts = []
-      currentToolCalls = 0
-      openTools = new Map()
-      explicitInterruptedTools = []
+      tools = createTurnToolTracker()
       if (wantedTurn !== undefined && currentTurn === wantedTurn) {
         state = 'running'
         consumed = true
@@ -279,22 +314,8 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
     }
 
     if (currentTurn !== undefined && (targetTurn === currentTurn || wantedTurn === currentTurn)) {
-      if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
-        currentToolCalls += 1
-        const callId = event.data?.callId ?? `call_${currentToolCalls}`
-        openTools.set(callId, String(event.data?.name ?? 'tool'))
-      } else if (event.type === 'tool/result') {
-        const callId = event.data?.message?.source?.callId ?? event.data?.callId
-        const toolName = (callId !== undefined ? openTools.get(callId) : undefined)
-          ?? event.data?.message?.source?.toolName
-          ?? event.data?.name
-          ?? 'tool'
-        if (callId !== undefined) openTools.delete(callId)
-        const errCode = event.data?.error?.code
-        if (typeof errCode === 'string' && INTERRUPTED_TOOL_ERROR_CODES.has(errCode)) {
-          explicitInterruptedTools.push(String(toolName))
-        }
-      } else if (event.type === 'assistant/message') {
+      tools.observe(event)
+      if (event.type === 'assistant/message') {
         const text = textOf(event.data?.message?.content).trim()
         if (text !== '') currentAssistantTexts.push(text)
       }
@@ -303,6 +324,9 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
     if (event.type === 'turn/end') {
       if (targetTurn !== undefined && currentTurn === targetTurn) {
         finalizeBoundTurn(event.data?.reason, event.seq)
+        // Turn numbers can repeat across driver lifetimes. A later turn
+        // must present the same delivery key to replace this receipt.
+        if (wantedKey !== undefined) targetTurn = undefined
       }
       currentTurn = undefined
     }
@@ -322,8 +346,8 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
         turnStartSeq: currentTurnStartSeq,
         cancelCause: 'interrupted',
         ...(assistantText !== undefined ? { assistantText } : {}),
-        toolCalls: currentToolCalls,
-        interruptedTools: collectInterruptedTools(),
+        toolCalls: tools.count,
+        interruptedTools: tools.interrupted(),
       }
     }
     return {
@@ -334,7 +358,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
       turn: currentTurn,
       turnStartSeq: currentTurnStartSeq,
       ...(assistantText !== undefined ? { assistantText } : {}),
-      toolCalls: currentToolCalls,
+      toolCalls: tools.count,
       interruptedTools: [],
     }
   }
@@ -343,6 +367,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
   if (liveMsg !== undefined) {
     return {
       status: 'queued',
+      ...(state === 'returned' ? { claimReturned: true } : {}),
       consumed: false,
       messageId: liveMsg.id,
       ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),
@@ -351,9 +376,10 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
     }
   }
 
-  if (state === 'queued' || state === 'aborted') {
+  if (state === 'queued' || state === 'returned' || state === 'aborted') {
     return {
-      status: state,
+      status: state === 'returned' ? 'queued' : state,
+      ...(state === 'returned' ? { claimReturned: true } : {}),
       consumed: false,
       ...(matchedMessageId !== undefined ? { messageId: matchedMessageId } : {}),
       ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),
@@ -445,19 +471,26 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
 
   const liveAgent = ctx.agents?.get?.(sessionId) ?? ctx.get?.('agents')?.get?.(sessionId)
   const effectiveLiveStatus = liveStatus ?? (liveAgent ? liveAgent.status : 'idle')
-  if (liveAgent && typeof liveAgent.session?.snapshotEvents === 'function') {
-    return inspectDeliveryStatusFromEvents(liveAgent.session.snapshotEvents(), query, {
-      inheritedEventCount: liveAgent.session.inheritedEventCount ?? 0,
-      liveStatus: effectiveLiveStatus,
-      liveInbox: liveAgent.inbox,
+  const liveSession = liveAgent?.session ?? ctx.sessions?.get?.(sessionId)
+  const inspect = async (events, inheritedEventCount, live) => {
+    const receipt = inspectDeliveryStatusFromEvents(events, query, {
+      inheritedEventCount, liveStatus: effectiveLiveStatus, liveInbox: liveAgent?.inbox,
     })
+    // The live cut can include turn/end before the JSONL writer drains it.
+    // Flush the exact session after taking the cut, never a replacement.
+    if (live && receipt.consumed && ['completed', 'failed'].includes(receipt.status)) {
+      if (!liveSession || await ctx.sessions?.flush?.(liveSession) !== true) {
+        throw Object.assign(new Error('Could not confirm persistence of the original turn.'), { code: 'session/flush_unconfirmed' })
+      }
+      signal?.throwIfAborted?.()
+    }
+    return receipt
   }
-  if (liveAgent?.session && Array.isArray(liveAgent.session.events)) {
-    return inspectDeliveryStatusFromEvents(liveAgent.session.events, query, {
-      inheritedEventCount: liveAgent.session.inheritedEventCount ?? 0,
-      liveStatus: effectiveLiveStatus,
-      liveInbox: liveAgent.inbox,
-    })
+  if (typeof liveAgent?.session?.snapshotEvents === 'function') {
+    return inspect(liveSession.snapshotEvents(), liveSession.inheritedEventCount ?? 0, true)
+  }
+  if (Array.isArray(liveAgent?.session?.events)) {
+    return inspect(liveSession.events, liveSession.inheritedEventCount ?? 0, true)
   }
 
   const sessionQuery = ctx.sessionQuery ?? ctx.get?.('sessionQuery')
@@ -465,14 +498,11 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
     let obs
     try {
       obs = await sessionQuery.observeSession(sessionId, { projectionMode: 'none', signal })
+      signal?.throwIfAborted?.()
       const events = Array.isArray(obs?.events)
         ? obs.events
         : (Array.isArray(obs?.records) ? obs.records.map(r => r.event) : [])
-      return inspectDeliveryStatusFromEvents(events, query, {
-        inheritedEventCount: obs?.inheritedEventCount ?? 0,
-        liveStatus: effectiveLiveStatus,
-        liveInbox: liveAgent?.inbox,
-      })
+      return inspect(events, obs?.inheritedEventCount ?? 0, obs?.source === 'live')
     } catch (error) {
       if (isCorruptSessionError(error)) failUnreadable(error)
       if (isNotFoundSessionError(error)) return handleNotFound(error)
@@ -494,6 +524,7 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
           limit: 200,
           maxMessages: 200,
         }, signal)
+        signal?.throwIfAborted?.()
         const events = (page.records ?? []).map(r => r.event ?? r).filter(Boolean)
         if (events.length > 0) pages.push(events)
         if (!page.hasMore || events.length === 0) break
@@ -504,7 +535,7 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
       if (isNotFoundSessionError(error)) return handleNotFound(error)
       throw error
     }
-    return inspectDeliveryStatusFromEvents(pages.reverse().flat(), query, { liveStatus: effectiveLiveStatus })
+    return inspect(pages.reverse().flat(), 0, Boolean(liveSession))
   }
 
   return handleNotFound(new Error('No sessionQuery available'))
@@ -524,6 +555,7 @@ export async function readSessionEvidence(ctx, sessionId, signal) {
     let obs
     try {
       obs = await sessionQuery.observeSession(sessionId, { projectionMode: 'none', signal })
+      signal?.throwIfAborted?.()
       const events = Array.isArray(obs?.events)
         ? obs.events
         : (Array.isArray(obs?.records) ? obs.records.map(r => r.event) : [])
@@ -550,6 +582,7 @@ export async function deliverPrompt(ctx, {
   mode = 'queue',
   source,
   signal,
+  canSend,
   flush = true,
 } = {}) {
   signal?.throwIfAborted?.()
@@ -562,10 +595,14 @@ export async function deliverPrompt(ctx, {
     : await ctx.sessionController?.resolveAgent?.(sessionId)
   const agent = resolved?.agent
 
+  // Resolving a cold driver may outlive the claim or the startup deadline.
+  signal?.throwIfAborted?.()
+  if (canSend && !canSend()) throw new Error('Delivery claim is no longer active')
   const canDirectInbox = agent && (mode === 'steer'
     ? typeof agent.steer === 'function'
     : typeof agent.followup === 'function')
 
+  let receipt
   if (canDirectInbox) {
     const msg = createBotUserMessage({
       content: parts,
@@ -576,33 +613,45 @@ export async function deliverPrompt(ctx, {
         rpcId: requestId,
       },
     })
-    let enqueued = false
-    try {
-      if (mode === 'steer') agent.steer(msg, { idempotencyKey: requestId })
-      else agent.followup(msg, { idempotencyKey: requestId })
-      enqueued = true
-      if (flush) await ctx.sessions?.flush?.(agent.session)
-      return { accepted: true, messageId: msg.id, mode, via: 'agent' }
-    } catch (error) {
-      if (enqueued && error && typeof error === 'object') error.delivered = true
-      throw error
-    }
+    if (mode === 'steer') agent.steer(msg, { idempotencyKey: requestId })
+    else agent.followup(msg, { idempotencyKey: requestId })
+    receipt = { accepted: true, messageId: msg.id, mode, via: 'agent' }
+  } else {
+    await ctx.sessionController.prompt({ sessionId, requestId, mode, content: parts }, signal)
+    receipt = { accepted: true, mode, via: 'controller' }
   }
 
-  let enqueued = false
+  if (!flush) return receipt
   try {
-    await ctx.sessionController.prompt({
-      sessionId,
-      requestId,
-      mode,
-      content: parts,
-    }, signal)
-    enqueued = true
-    const session = ctx.sessions?.get?.(sessionId)
-    if (flush && session) await ctx.sessions?.flush?.(session)
-    return { accepted: true, mode, via: 'controller' }
-  } catch (error) {
-    if (enqueued && error && typeof error === 'object') error.delivered = true
-    throw error
+    const session = canDirectInbox ? agent.session : ctx.sessions?.get?.(sessionId)
+    // The pinned SessionStore returns false when no durability listener ran.
+    const confirmed = session && await ctx.sessions?.flush?.(session) === true
+    return confirmed ? receipt : { ...receipt, durabilityUnconfirmed: true }
+  } catch (cause) {
+    // The inbox may already be executing this input. Preserve its acceptance
+    // even when a flush listener rejects with a non-Error or frozen value.
+    throw Object.assign(new Error('Could not confirm persistence of the accepted Bot delivery.', { cause }), {
+      delivered: true,
+      code: cause?.code,
+    })
   }
+}
+
+// resolveAgent attaches an idle driver without waking its restored inbox.
+// Re-arm only that exact queued item, with its original identity and key.
+export async function wakeSingleQueuedInput(ctx, sessionId, key, expectedId) {
+  const agent = ctx.agents?.get?.(sessionId)
+  if (agent?.status !== 'idle' || agent.session?.header?.id !== sessionId) return false
+  const { inbox } = agent
+  // A wake appends the message, then consumes all steering plus the first
+  // queued turn. Removing and re-adding one of several items changes order.
+  if (!Array.isArray(inbox?.nextStep) || !Array.isArray(inbox.nextTurn) ||
+      inbox.nextStep.length + inbox.nextTurn.length !== 1) return false
+  const matches = m => m?.source?.idempotencyKey === key || m?.source?.rpcId === key
+  const step = inbox?.nextStep?.find(matches)
+  const item = step ?? inbox?.nextTurn?.find(matches)
+  const send = step ? agent.steer : agent.followup
+  if (!item?.id || (expectedId && item.id !== expectedId) || typeof send !== 'function' || !inbox.remove?.(item.id)) return false
+  send.call(agent, item)
+  return await ctx.sessions?.flush?.(agent.session) === true
 }

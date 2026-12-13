@@ -1755,6 +1755,11 @@ async function main(): Promise<void> {
     rendererRecovery?.report(status)
     reportDesktopLaunch(mainWindow)
   })
+  ipcMain.on(IPC.flushStorage, (event, documentId: unknown) => {
+    try { assertSender(event, mainWindow, APP_URL) } catch { return }
+    if (!documentId || documentId !== rendererDocumentId) return
+    event.sender.session.flushStorageData()
+  })
   // Sent without an answer, so a rejected sender or report is dropped here rather than thrown.
   ipcMain.on(IPC.rendererDiagnostic, (event, documentId: unknown, value: unknown) => {
     try { assertSender(event, mainWindow, APP_URL) } catch { return }

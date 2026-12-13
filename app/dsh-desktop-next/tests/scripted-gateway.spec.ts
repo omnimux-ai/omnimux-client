@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { firstChatPrompt, firstChatRule } from '../e2e/support/first-chat.ts'
 import { ScriptedGateway } from '../e2e/support/scripted-gateway.ts'
 
 describe('ScriptedGateway', () => {
@@ -119,6 +120,34 @@ describe('ScriptedGateway', () => {
     const unknown = await fetch(`${gateway.baseUrl}/unexpected-endpoint`)
     expect(unknown.status).toBe(404)
     expect(gateway.getUnexpectedRequests().map(r => r.pathname)).toEqual(['/unexpected-endpoint'])
+  })
+
+  it.each(['title', 'chat'])('holds only the first chat stream when %s arrives first', async first => {
+    const gateway = await ScriptedGateway.start()
+    gateways.push(gateway)
+    gateway.addChatRule(firstChatRule)
+    const controller = new AbortController()
+    const send = (content: string) => fetch(`${gateway.baseUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stream: true, model: 'gpt-6.1-sol', messages: [{ role: 'user', content }] }),
+      signal: controller.signal,
+    })
+    const title = `Generate the session title from this JSON array: ${JSON.stringify([firstChatPrompt])}`
+    try {
+      const a = await send(first === 'title' ? title : firstChatPrompt)
+      const b = await send(first === 'title' ? firstChatPrompt : title)
+      const [chatResponse, titleResponse] = first === 'title' ? [b, a] : [a, b]
+      expect(gateway.getChatRequests().filter(firstChatRule.match)).toHaveLength(1)
+      await gateway.waitForChatHold(firstChatRule.holdKey)
+      expect(await titleResponse.text()).toContain('Golden E2E Session')
+      expect(gateway.releaseChatHold(firstChatRule.holdKey)).toBe(true)
+      const reply = await chatResponse.text()
+      for (const chunk of firstChatRule.chunks) expect(reply).toContain(chunk)
+      expect(reply).toContain('[DONE]')
+    } finally {
+      controller.abort()
+    }
   })
 
   it('streams OpenAI-compatible SSE chunks with deterministic hold gate and records requests', async () => {

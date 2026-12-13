@@ -67,7 +67,7 @@ function failingLedgerFs(shouldFail) {
     ...fs,
     writeFileSync(file, data, options) {
       attempts += 1
-      if (String(file).endsWith('library.json.tmp') && shouldFail(attempts)) {
+      if (/(?:^|[\\/])\.?library\.json(?:\.[^\\/]+)?\.tmp$/.test(String(file)) && shouldFail(attempts)) {
         const error = new Error('simulated ledger write failure')
         error.code = 'ENOSPC'
         throw error

@@ -333,3 +333,67 @@ it('exposes read-only seats() on omnimuxAccounts seam gated by omnimux_accounts_
   mountOfficial(disabled.ctx, disabled.deps)
   assert.equal(disabled.provided.get('omnimuxAccounts'), undefined)
 })
+
+it('enforces capability gate, allowPublicTweet switch, and caller AbortSignal across youtube/tiktok/instagram/x seams and dedicated tools', async () => {
+  const cases = [
+    ['youtube', 'getVideo', 'omnimux_youtube_video', { omnimux_youtube_video: false }, (api) => api.getVideo('dQw4w9WgXcQ')],
+    ['youtube', 'getChannel', 'omnimux_youtube_channel', { omnimux_youtube_channel: false }, (api) => api.getChannel('UC123')],
+    ['youtube', 'getPosts', 'omnimux_youtube_posts', { omnimux_youtube_posts: false }, (api) => api.getPosts('UC123')],
+    ['youtube', 'search', 'omnimux_youtube_search', { omnimux_youtube_search: false }, (api) => api.search('ai')],
+    ['tiktok', 'getVideo', 'omnimux_tiktok_video', { omnimux_tiktok_video: false }, (api) => api.getVideo('7123456')],
+    ['tiktok', 'getUser', 'omnimux_tiktok_user', { omnimux_tiktok_user: false }, (api) => api.getUser('creator')],
+    ['tiktok', 'getPosts', 'omnimux_tiktok_posts', { omnimux_tiktok_posts: false }, (api) => api.getPosts('creator')],
+    ['tiktok', 'search', 'omnimux_tiktok_search', { omnimux_tiktok_search: false }, (api) => api.search('ai')],
+    ['tiktok', 'searchShop', 'omnimux_tiktok_shop_search', { omnimux_tiktok_shop_search: false }, (api) => api.searchShop('shoe')],
+    ['tiktok', 'getProduct', 'omnimux_tiktok_shop_product', { omnimux_tiktok_shop_product: false }, (api) => api.getProduct('999')],
+    ['instagram', 'getPost', 'omnimux_instagram_post', { omnimux_instagram_post: false }, (api) => api.getPost('https://www.instagram.com/p/abc/')],
+    ['instagram', 'getUser', 'omnimux_instagram_user', { omnimux_instagram_user: false }, (api) => api.getUser('user1')],
+    ['instagram', 'getPosts', 'omnimux_instagram_posts', { omnimux_instagram_posts: false }, (api) => api.getPosts('user1')],
+    ['instagram', 'search', 'omnimux_instagram_search', { omnimux_instagram_search: false }, (api) => api.search('design')],
+    ['x', 'getTweet', 'omnimux_x_tweet', { omnimux_x_tweet: false }, (api) => api.getTweet('123456')],
+    ['x', 'getUser', 'omnimux_x_user', { omnimux_x_user: false }, (api) => api.getUser('elonmusk')],
+    ['x', 'getPosts', 'omnimux_x_posts', { omnimux_x_posts: false }, (api) => api.getPosts('elonmusk')],
+    ['x', 'search', 'omnimux_x_search', { omnimux_x_search: false }, (api) => api.search('ai')],
+  ]
+
+  for (const [seamName, methodName, toolName, disabledTools, invoke] of cases) {
+    let calls = 0
+    const capture = registerCapture({ tools: disabledTools })
+    capture.deps.fetcher = async () => { calls += 1; throw new Error('must not fetch when disabled') }
+    mountOfficial(capture.ctx, capture.deps)
+    const api = capture.provided.get(seamName)
+    assert.ok(api, `missing seam ${seamName}`)
+    await assert.rejects(
+      async () => invoke(api),
+      (err) => err instanceof OmnimuxError && err.code === 'capability-disabled',
+      `${seamName}.${methodName} must block when ${toolName} gate is disabled`,
+    )
+    assert.equal(calls, 0, `${seamName}.${methodName} must reject before HTTP`)
+  }
+
+  // Verify OMNIMUX_INSPIRATION_SOCIAL_FALLBACK=off disables public tweet fallback on x.getTweet seam
+  let tweetCalls = 0
+  const xCapture = registerCapture()
+  xCapture.deps.env = { OMNIMUX_API_KEY: 'tok', OMNIMUX_INSPIRATION_SOCIAL_FALLBACK: 'off' }
+  xCapture.deps.fetcher = async (url) => {
+    tweetCalls += 1
+    assert.equal(String(url).includes('cdn.syndication.twimg.com'), false, 'must skip public tweet embed when fallback is off')
+    return new Response(JSON.stringify({ code: 200, data: { text: 'paid-only' } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }
+  mountOfficial(xCapture.ctx, xCapture.deps)
+  const tweetRes = await xCapture.provided.get('x').getTweet('https://x.com/u/status/9999')
+  assert.equal(tweetRes.data.text, 'paid-only')
+  assert.equal(tweetCalls, 1)
+
+  // Verify exec.signal abort propagates to seam calls and dedicated tools
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(
+    () => xCapture.provided.get('youtube').search('ai', { signal: controller.signal }),
+    { name: 'AbortError' },
+  )
+  await assert.rejects(
+    () => xCapture.registeredTools.omnimux_youtube_search.execute({ query: 'ai' }, { signal: controller.signal }),
+    { name: 'AbortError' },
+  )
+})

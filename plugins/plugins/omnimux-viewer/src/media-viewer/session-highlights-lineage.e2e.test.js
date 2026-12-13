@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import fc from 'fast-check';
 import { findChromePath } from '../../../../scripts/worktree-web-qa.mjs';
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '../../../../..');
@@ -87,7 +88,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { ICON_SYMBOLS } from '@deepseek-ai/dsh-client-ui-primitives';
 import { MediaViewerTab } from './plugins/omnimux-viewer/src/media-viewer/MediaViewerTab.jsx';
-import { getGlobalMediaViewerStore } from './plugins/omnimux/src/client/media-viewer/media-viewer-store.js';
+import { getGlobalMediaViewerStore } from './packages/client-shared/src/media-viewer-store.js';
 import { scanAndEnhanceTurns } from './plugins/omnimux/src/client/attachments/assistantMessageMediaEnhancer.ts';
 
 if (!document.getElementById('e2e-dsw-icon-sprite')) {
@@ -320,6 +321,7 @@ window.__e2eReady = true;
   await esbuild.build({
     stdin: { contents: entrySource, resolveDir: pluginsRoot, loader: 'jsx' },
     bundle: true,
+    plugins: [dshPrimitivesForTest()],
     format: 'iife',
     outfile: bundleOut,
     alias: {

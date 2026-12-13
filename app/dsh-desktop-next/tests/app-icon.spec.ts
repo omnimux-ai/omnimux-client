@@ -25,7 +25,7 @@ vi.mock('react', async importOriginal => {
       actual.useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot ?? getSnapshot),
   }
 })
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({
   Button: 'button',
   SegmentedTabs: ({ items }: { items?: { value: string; label?: unknown }[] }) =>
     createElement('div', { role: 'tablist' }, items?.map(item => createElement('span', { key: item.value }, item.label as never))),

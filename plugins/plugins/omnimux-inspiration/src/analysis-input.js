@@ -25,6 +25,100 @@ function legacyImageUrl(value) {
   return `/omnimux/inspiration/media/${value.replace(/^\/+/, '')}`
 }
 
+const IMAGE_MEDIA_EXT_RE = /\.(?:jpe?g|png|gif|webp|avif|bmp|svg|heic|heif)(?:[?#].*)?$/i
+
+/** Reject empty segments, traversal segments, backslashes, or malformed percent-encoding. */
+function isSafeRelativeMediaPath(rel) {
+  if (!rel || rel.startsWith('/') || /[\u0000-\u001f\u007f\\]/.test(rel)) return false
+  const cleanPath = rel.split(/[?#]/)[0]
+  if (!cleanPath || cleanPath.endsWith('/')) return false
+  const segments = cleanPath.split('/')
+  if (segments.some((segment) => !segment || segment === '.' || segment === '..')) return false
+  try {
+    const decoded = decodeURIComponent(cleanPath)
+    if (/[\u0000-\u001f\u007f\\]/.test(decoded)) return false
+    if (decoded.split('/').some((segment) => !segment || segment === '.' || segment === '..')) return false
+  } catch {
+    return false
+  }
+  return true
+}
+
+/** Normalize cloud catalog video media_keys while rejecting image assets and unsafe paths. */
+export function normalizeLegacyVideoKeyUrl(value) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  if (
+    !trimmed
+    || /[\u0000-\u001f\u007f\\]/.test(trimmed)
+    || trimmed.includes('..')
+    || /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(trimmed)
+  ) {
+    return ''
+  }
+  if (IMAGE_MEDIA_EXT_RE.test(trimmed)) return ''
+  if (/^[a-z][a-z\d+.-]*:/i.test(trimmed)) {
+    if (!/^https?:\/\//i.test(trimmed) || !URL.canParse(trimmed)) return ''
+    try {
+      const parsed = new URL(trimmed)
+      const decodedPath = decodeURIComponent(parsed.pathname || '')
+      if (/[\u0000-\u001f\u007f\\]/.test(decodedPath)) return ''
+      if (decodedPath.split('/').some((segment) => segment === '.' || segment === '..')) return ''
+    } catch {
+      return ''
+    }
+    return trimmed
+  }
+  const localPrefix = '/omnimux/inspiration/local/media/'
+  const cloudPrefix = '/omnimux/inspiration/media/'
+  const apiPrefix = '/api/inspiration/v1/media/'
+  if (trimmed.startsWith(localPrefix)) {
+    return isSafeRelativeMediaPath(trimmed.slice(localPrefix.length)) ? trimmed : ''
+  }
+  if (trimmed.startsWith(cloudPrefix)) {
+    return isSafeRelativeMediaPath(trimmed.slice(cloudPrefix.length)) ? trimmed : ''
+  }
+  if (trimmed.startsWith(apiPrefix)) {
+    const rel = trimmed.slice(apiPrefix.length)
+    return isSafeRelativeMediaPath(rel) ? `${cloudPrefix}${rel}` : ''
+  }
+  if (trimmed.startsWith('/')) return ''
+  return isSafeRelativeMediaPath(trimmed) ? `${cloudPrefix}${trimmed}` : ''
+}
+
+/** Whether a legacy `deconstruction` or cloud `analysis` payload carries renderable breakdown content. */
+export function hasRenderableLegacyAnalysis(value) {
+  if (typeof value === 'string') return value.trim().length > 0
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const textFields = [
+    value.summary,
+    value.hook_highlight,
+    value.hook,
+    value['3s_hook'],
+    value.target_goal,
+    value.goal,
+    value.narrative_strategy,
+    value.narrative,
+    value.visual_breakdown,
+    value.breakdown,
+    value.content_breakdown,
+    value.replication_action,
+    value.replication_guide,
+    value.markdown,
+    value.raw_markdown,
+  ]
+  if (textFields.some((entry) => typeof entry === 'string' && entry.trim().length > 0)) return true
+  if (Array.isArray(value.sections) && value.sections.some((row) => (
+    row && typeof row === 'object'
+    && [row.title, row.analysis, row.quote].some((s) => typeof s === 'string' && s.trim().length > 0)
+  ))) return true
+  if (Array.isArray(value.shots) && value.shots.length > 0) return true
+  if (Array.isArray(value.segments) && value.segments.some((row) => (
+    row && typeof row === 'object' && typeof row.text === 'string' && row.text.trim().length > 0
+  ))) return true
+  return false
+}
+
 /** Typed posts keep original indexes; legacy rows follow their photo or video shape. */
 export function analysisMediaItems(item) {
   if (Array.isArray(item?.media_items) && item.media_items.length) return item.media_items
@@ -46,6 +140,10 @@ export function analysisMediaItems(item) {
   const videos = urls.filter((url) => typeof url === 'string' && (/^https?:\/\//i.test(url)
     || url.startsWith('/omnimux/inspiration/local/media/') || url.startsWith('/omnimux/inspiration/media/')))
   if (videos.length) return videos.map((url) => ({ type: 'video', url }))
+  const videoKeys = Array.isArray(item?.media_keys)
+    ? item.media_keys.map(normalizeLegacyVideoKeyUrl).filter(Boolean)
+    : []
+  if (videoKeys.length) return [...new Set(videoKeys)].map((url) => ({ type: 'video', url }))
   if (item?.local_paths?.video) {
     const name = String(item.local_paths.video).split(/[\\/]/).pop()
     return [{ type: 'video', url: `/omnimux/inspiration/local/media/videos/${name}` }]

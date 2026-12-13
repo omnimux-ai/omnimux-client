@@ -1,0 +1,59 @@
+{
+  "name": "@omnimux/host-kit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./ssrf": {
+      "types": "./types/index.d.ts",
+      "import": "./src/ssrf.js"
+    },
+    "./atomic-write": {
+      "types": "./types/index.d.ts",
+      "import": "./src/atomic-write.js"
+    },
+    "./skills": {
+      "types": "./types/index.d.ts",
+      "import": "./src/skills.js"
+    },
+    "./dsh-home": {
+      "types": "./types/index.d.ts",
+      "import": "./src/dsh-home.js"
+    },
+    "./http": {
+      "types": "./types/index.d.ts",
+      "import": "./src/http.js"
+    },
+    "./tools": {
+      "types": "./types/index.d.ts",
+      "import": "./src/tools.js"
+    },
+    "./social-cdn": {
+      "types": "./types/index.d.ts",
+      "import": "./src/social-cdn.js"
+    },
+    "./chrome": {
+      "types": "./types/index.d.ts",
+      "import": "./src/chrome.js"
+    },
+    "./cdp": {
+      "types": "./types/index.d.ts",
+      "import": "./src/cdp.js"
+    }
+  },
+  "files": [
+    "src",
+    "types",
+    "scripts"
+  ],
+  "scripts": {
+    "test": "node --test test/ssrf.test.mjs test/atomic-write.test.mjs test/skills.test.mjs test/dsh-home.test.mjs test/http.test.mjs test/tools.test.mjs test/social-cdn.test.mjs test/chrome.test.mjs test/cdp.test.mjs"
+  },
+  "license": "MIT"
+}

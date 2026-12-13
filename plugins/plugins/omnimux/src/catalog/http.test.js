@@ -100,7 +100,10 @@ test('mounted POST reports fixed public invalid, stale and unavailable outcomes 
   }
 })
 test('legacy catalog exact body and failure behavior remain unchanged', async () => {
-  const routes = []; registerCatalogRoutes({ register(r) { routes.push(r); return () => {} } }, { list: () => ({ source: 'legacy', defaults: {}, text: [], image: [], video: [], audio: [] }) })
+  const routes = []; registerCatalogRoutes({ register(r) { routes.push(r); return () => {} } }, {
+    list: () => ({ source: 'legacy', defaults: {}, text: [], image: [], video: [], audio: [] }),
+    getConnection: () => ({ requestRejection: () => undefined }),
+  })
   const m = { routes }; const result = await dispatch(m, '/omnimux/model-catalog')
   assert.equal(result.status, 200); assert.deepEqual(result.body, { source: 'legacy', defaults: {}, text: [], image: [], video: [], audio: [] })
 })
@@ -174,7 +177,10 @@ test('repair repeated mounted guarded labels yield fixed catalog unavailable on 
   const result = await dispatch(guarded, '/omnimux/generation-products/preview', { method: 'POST', body: '{}' })
   assert.equal(result.status, 503); assert.deepEqual(result.body.issues, [{ code: 'catalog_unavailable' }])
   const oldRoutes = []
-  registerCatalogRoutes({ register(route) { oldRoutes.push(route); return () => {} } }, { list: () => ({ label: 'access_token' }) })
+  registerCatalogRoutes({ register(route) { oldRoutes.push(route); return () => {} } }, {
+    list: () => ({ label: 'access_token' }),
+    getConnection: () => ({ requestRejection: () => undefined }),
+  })
   assert.deepEqual((await dispatch({ routes: oldRoutes }, '/omnimux/model-catalog')).body, { error: 'refused to emit a secret' })
 })
 
@@ -199,4 +205,34 @@ test('account catalog denies foreign requests and marks authorized member prices
     if (expected === 200) assert.equal(cacheControl, 'private, no-store')
   }
   assert.equal(reads, 1)
+})
+
+test('model-catalog enforces unconditional Host auth & origin check even when isAccountScoped is false or omitted', async () => {
+  for (const view of ['', '?view=diagnostics']) {
+    for (const [opts, headers, expected] of [
+      [{ list: () => ({ source: 'global' }), diagnostics: () => ({ drift: {} }) }, {}, 503],
+      [{ list: () => ({ source: 'global' }), isAccountScoped: () => false, getConnection: () => ({ requestRejection: () => 401 }) }, {}, 401],
+      [{ list: () => ({ source: 'global' }), getConnection: () => ({ requestRejection: () => undefined }) }, { origin: 'https://evil.invalid' }, 403],
+      [{ list: () => ({ source: 'global' }), getConnection: () => ({ requestRejection: () => undefined }) }, { 'sec-fetch-site': 'cross-site' }, 403],
+    ]) {
+      const routes = []
+      let invoked = 0
+      registerCatalogRoutes({ register(r) { routes.push(r); return () => {} } }, {
+        ...opts,
+        list: () => { invoked++; return { source: 'global' } },
+        diagnostics: () => { invoked++; return { drift: {} } },
+      })
+      const route = routes.find(r => r.path === '/omnimux/model-catalog')
+      let status
+      let bodyText
+      await route.handler({ method: 'GET', url: `/omnimux/model-catalog${view}`, headers: { host: '127.0.0.1:12345', ...headers }, socket: {} }, {
+        setHeader() {},
+        writeHead(value) { status = value },
+        end(text) { bodyText = text },
+      })
+      assert.equal(status, expected)
+      assert.deepEqual(JSON.parse(bodyText), { error: 'request-denied' })
+      assert.equal(invoked, 0)
+    }
+  }
 })

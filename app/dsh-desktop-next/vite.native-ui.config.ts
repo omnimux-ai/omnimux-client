@@ -7,8 +7,11 @@ export default defineConfig({
   root: fileURLToPath(new URL('./src/native-ui', import.meta.url)),
   base: './',
   plugins: [react(), tailwindcss()],
-  // Shared components live in another workspace; hooks must use this renderer's React.
-  resolve: { dedupe: ['react', 'react-dom'] },
+  resolve: {
+    // The official browser entry is a DSH Loader registration, so this standalone document compiles the primitives' sources.
+    alias: { '@deepseek-ai/dsh-client-ui-primitives/client': fileURLToPath(new URL('./src/native-ui/primitives.ts', import.meta.url)) },
+    dedupe: ['react', 'react-dom'],
+  },
   // Native documents allow only same-origin assets, including fonts from official UI atoms.
   build: { outDir: fileURLToPath(new URL('./lib/native-ui', import.meta.url)), emptyOutDir: true, assetsInlineLimit: 0 },
 })

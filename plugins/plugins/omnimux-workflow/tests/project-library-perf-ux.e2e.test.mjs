@@ -10,6 +10,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { dshPrimitivesForTest, installPrimitiveDom } from '../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { build } from 'esbuild'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
@@ -59,7 +60,7 @@ async function loadPageModule() {
     jsx: 'automatic',
     external: ['react', 'react-dom', 'react-dom/client'],
     logLevel: 'silent',
-    plugins: [{
+    plugins: [dshPrimitivesForTest(), {
       name: 'perf-e2e-seams',
       setup(builder) {
         builder.onLoad({ filter: /\.css$/ }, () => ({ contents: CSS_STUB, loader: 'js' }))
@@ -86,6 +87,7 @@ async function mountLibrary(apiOverrides) {
     pretendToBeVisual: true,
     url: 'http://localhost/',
   })
+  const restoreDom = installPrimitiveDom(dom.window)
   const defineGlobal = (name, value) => Object.defineProperty(globalThis, name, { value, writable: true, configurable: true })
   defineGlobal('window', dom.window)
   defineGlobal('document', dom.window.document)
@@ -138,6 +140,7 @@ async function mountLibrary(apiOverrides) {
     renderPage,
     async teardown() {
       await act(async () => root.unmount())
+      restoreDom()
       dom.window.close()
       delete globalThis.window
       delete globalThis.document

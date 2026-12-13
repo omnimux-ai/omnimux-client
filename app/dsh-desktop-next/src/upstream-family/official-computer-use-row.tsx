@@ -10,7 +10,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { BundleInfo } from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-import { IconChevronRightOutlineRegular, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronRightOutlineRegular, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ComputerUsePluginArtwork } from '../client/computer-use-command-ui.tsx'
 import { readOfficialBundles } from '../client/official-plugin-snapshot.ts'
 
@@ -144,7 +144,7 @@ export function useOfficialComputerUse({ context, t, page, revision, onError, on
   useEffect(() => {
     if (!page) return
     let disposed = false
-    void Promise.all([context.remote.pluginManager.listBundles(), context.remote.pluginManager.listPlugins()]).then(([bundles, plugins]) => {
+    void Promise.all([context.remote.pluginManager.listBundles({}), context.remote.pluginManager.listPlugins()]).then(([bundles, plugins]) => {
       if (disposed) return
       if (!bundles.ok) throw new Error(bundles.error.message)
       if (!plugins.ok) throw new Error(plugins.error.message)

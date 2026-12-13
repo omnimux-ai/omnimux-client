@@ -7,6 +7,7 @@ import {
   readTranscriptSampler,
   resetOnboardingLeakSampler,
 } from '../support/runtime-oracle.ts'
+import { firstChatPrompt, firstChatRule } from '../support/first-chat.ts'
 import { ScriptedGateway } from '../support/scripted-gateway.ts'
 
 describe('02 First BYOK streaming chat and persistence across restart (Golden E2E)', () => {
@@ -35,17 +36,8 @@ describe('02 First BYOK streaming chat and persistence across restart (Golden E2
     const gateway = await ScriptedGateway.start()
     gateways.push(gateway)
 
-    const promptMarker = 'E2E_GOLDEN_PROMPT_02'
-    const replyChunks = ['Alpha-chunk-1 ', 'Beta-chunk-2 ', 'E2E_GOLDEN_REPLY_DONE'] as const
-    const fullExpectedReply = replyChunks.join('')
-
-    gateway.addChatRule({
-      id: 'golden-02-chat',
-      match: promptMarker,
-      chunks: replyChunks,
-      chunkDelayMs: 30,
-      holdAfterFirstChunk: true,
-    })
+    const fullExpectedReply = firstChatRule.chunks.join('')
+    gateway.addChatRule(firstChatRule)
 
     const sandbox = createGoldenSandbox('byok-first-chat')
     sandboxes.push(sandbox)
@@ -114,7 +106,7 @@ describe('02 First BYOK streaming chat and persistence across restart (Golden E2
       const composerEditor = session1.page.locator('[data-composer-card] [contenteditable="true"]').first()
       await composerEditor.waitFor({ state: 'visible', timeout: 25_000 })
       await composerEditor.click()
-      await composerEditor.type(`Hello from golden test: ${promptMarker}`, { delay: 5 })
+      await composerEditor.type(firstChatPrompt, { delay: 5 })
 
       const assistantSelector = '[data-chat-group-part="response"]'
       await installTranscriptSampler(session1.page, assistantSelector)
@@ -126,7 +118,7 @@ describe('02 First BYOK streaming chat and persistence across restart (Golden E2
         await session1.page.keyboard.press('Enter')
       }
 
-      const recordedChat = await gateway.waitForChatRequest(req => req.lastUserText.includes(promptMarker), 20_000)
+      const recordedChat = await gateway.waitForChatRequest(firstChatRule.match, 20_000)
       expect(recordedChat.stream).toBe(true)
 
       await session1.page.waitForFunction(
@@ -150,7 +142,8 @@ describe('02 First BYOK streaming chat and persistence across restart (Golden E2
       expect(partialCheck.hasFirstChunk).toBe(true)
       expect(partialCheck.hasDoneMarker).toBe(false)
 
-      expect(gateway.releaseNextChatHold()).toBe(true)
+      await gateway.waitForChatHold(firstChatRule.holdKey, 20_000)
+      expect(gateway.releaseChatHold(firstChatRule.holdKey)).toBe(true)
 
       await session1.page.waitForFunction(
         expected => {
@@ -210,11 +203,8 @@ describe('02 First BYOK streaming chat and persistence across restart (Golden E2
       const leakAfterRestart = await readOnboardingLeakReport(session2.page)
       expect(leakAfterRestart.visibleSampleCount).toBe(0)
 
-      const alreadyVisible = await session2.page.evaluate(expected => {
-        return (document.body.innerText ?? '').includes(expected)
-      }, fullExpectedReply)
-
-      if (!alreadyVisible) {
+      const restoredReply = session2.page.locator('[data-chat-group-part="response"]').filter({ hasText: fullExpectedReply })
+      if (!await restoredReply.first().isVisible()) {
         const sessionCandidate = session2.page
           .locator('[data-slot="sidebar"] a, [data-slot="sidebar"] button, nav a, nav button')
           .filter({ hasText: /(?:Golden E2E Session|E2E_GOLDEN_PROMPT_02|Hello from golden test)/iu })
@@ -223,14 +213,11 @@ describe('02 First BYOK streaming chat and persistence across restart (Golden E2
         await sessionCandidate.click()
       }
 
-      await session2.page.waitForFunction(
-        ([promptText, replyText]) => {
-          const bodyText = document.body.innerText ?? ''
-          return bodyText.includes(promptText!) && bodyText.includes(replyText!)
-        },
-        [promptMarker, fullExpectedReply],
-        { timeout: 20_000 },
-      )
+      const restoredPrompt = session2.page.locator('[data-chat-flow-kind="user"]').filter({ hasText: firstChatPrompt })
+      await Promise.all([
+        restoredPrompt.first().waitFor({ state: 'visible', timeout: 20_000 }),
+        restoredReply.first().waitFor({ state: 'visible', timeout: 20_000 }),
+      ])
 
       expect(gateway.getChatRequests()).toHaveLength(0)
       expect(gateway.getUnexpectedRequests()).toEqual([])

@@ -15,7 +15,7 @@ vi.mock('react', async importOriginal => ({
     }]
   },
 }))
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({
   Button: 'button', PluginArtworkDefault: 'svg', PluginArtworkSubagent: 'svg', Switch: 'input', StateDot: 'span',
   Toast: 'aside', Modal: 'dialog', IconSettingsOutlineRegular: 'svg',
   IconWarningOutlineRegular: 'svg', IconChevronRightOutlineRegular: 'svg', Tag: 'span',
@@ -249,7 +249,7 @@ it('opens the page with the official row from the Plugins panel listing and the 
   expect(view.count).toBe('共 2 个，2 运行中')
   // The page then reads for itself, and its answer replaces the listing.
   await app.settle()
-  expect(app.pluginManager.listBundles).toHaveBeenCalledOnce()
+  expect(app.pluginManager.listBundles).toHaveBeenCalledExactlyOnceWith({})
   expect(app.view().state).toContain('已关闭')
 })
 

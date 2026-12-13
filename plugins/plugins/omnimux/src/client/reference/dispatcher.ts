@@ -1,5 +1,5 @@
-import { getGlobalAttachmentStore } from '../attachments/store.ts';
-import { focusEditorElement } from '../attachments/focusEditorElement.ts';
+import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store';
+import { focusEditorElement } from '@omnimux/client-shared/focus-editor';
 import { getGlobalShadowContextStore } from './shadow-context.ts';
 import type {
   UnifiedReference,

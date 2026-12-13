@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { toContentPlatformId } from 'dsh-ui-kit/social-platforms'
 import { getLocalInspiration, invalidateInspirationCache, whenAuthReady } from './api.js'
 import { CONTENT_LANDING_TABS, LANDED_PIN_MS, tabAfterContentImport, withLandedItem } from './import-landing.js'
 import { createImportPoller } from './import-poller.js'
@@ -611,10 +612,9 @@ export function useInspirationFeed({ active, collectionId = '' }) {
     } else if (newItem.id != null) {
       backgroundImportingRef.current.delete(String(newItem.id))
     }
-    const plat = (newItem?.source_platform || newItem?.platform || '').trim().toLowerCase()
+    const plat = toContentPlatformId(newItem?.source_platform || newItem?.platform)
     if (plat && plat !== 'unknown') {
-      const canonical = plat === 'twitter' ? 'x' : plat
-      setImportedPlatforms((prev) => (prev.includes(canonical) ? prev : [...prev, canonical]))
+      setImportedPlatforms((prev) => (prev.includes(plat) ? prev : [...prev, plat]))
     }
   }, [setTab, tabRef, watch.pollerRef])
 
@@ -645,8 +645,7 @@ export function useInspirationFeed({ active, collectionId = '' }) {
       const set = new Set(prev)
       let changed = false
       for (const item of items) {
-        let plat = (item?.source_platform || item?.platform || '').trim().toLowerCase()
-        if (plat === 'twitter') plat = 'x'
+        const plat = toContentPlatformId(item?.source_platform || item?.platform)
         if (plat && plat !== 'unknown' && !set.has(plat)) {
           set.add(plat)
           changed = true
@@ -658,27 +657,14 @@ export function useInspirationFeed({ active, collectionId = '' }) {
 
   const availablePlatforms = useMemo(() => {
     const set = new Set()
-    for (const item of items) {
-      let plat = (item?.source_platform || item?.platform || '').trim().toLowerCase()
-      if (plat === 'twitter') plat = 'x'
+    const addPlat = (raw) => {
+      const plat = toContentPlatformId(raw)
       if (plat && plat !== 'unknown') set.add(plat)
     }
-    for (const p of discoveredPlatforms) {
-      let plat = String(p || '').trim().toLowerCase()
-      if (plat === 'twitter') plat = 'x'
-      if (plat && plat !== 'unknown') set.add(plat)
-    }
-    for (const p of backendPlatforms || []) {
-      const name = typeof p === 'object' && p !== null ? p.name : p
-      let plat = String(name || '').trim().toLowerCase()
-      if (plat === 'twitter') plat = 'x'
-      if (plat && plat !== 'unknown') set.add(plat)
-    }
-    for (const p of importedPlatforms) {
-      let plat = String(p || '').trim().toLowerCase()
-      if (plat === 'twitter') plat = 'x'
-      if (plat && plat !== 'unknown') set.add(plat)
-    }
+    for (const item of items) addPlat(item?.source_platform || item?.platform)
+    for (const p of discoveredPlatforms) addPlat(p)
+    for (const p of backendPlatforms || []) addPlat(typeof p === 'object' && p !== null ? p.name : p)
+    for (const p of importedPlatforms) addPlat(p)
     return Array.from(set)
   }, [items, discoveredPlatforms, backendPlatforms, importedPlatforms])
 

@@ -5,9 +5,11 @@ import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import SessionProjection from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { expect, it } from 'vitest'
 import * as desktopWorkspaceDependencies from '../src/host/workspace-dependencies.ts'
@@ -23,7 +25,8 @@ it('mounts only the workspace dependency tool, and removes it on disposal', asyn
     expect('default' in desktopWorkspaceDependencies).toBe(false)
     expect(ctx.loader.unwrapExports(desktopWorkspaceDependencies)).toBe(desktopWorkspaceDependencies)
     const modules = new Map<string, unknown>([
-      ['agents', AgentRegistry], ['sessionProjections', SessionProjection], ['systemPrompt', SystemPrompt], ['tools', ToolRuntime], ['dependencies', desktopWorkspaceDependencies],
+      ['sessionData', MemorySessionDataService], ['agents', AgentRegistry], ['sessionProjections', SessionProjection], ['systemPrompt', SystemPrompt], ['tools', ToolRuntime], ['nativeToolRegistry', NativeToolRegistry],
+      ['dependencies', desktopWorkspaceDependencies],
     ])
     ctx.loader.internal = {
       version: 'v2',
@@ -34,18 +37,18 @@ it('mounts only the workspace dependency tool, and removes it on disposal', asyn
     } as unknown as NonNullable<typeof ctx.loader.internal>
     const config = join(root, 'cordis.yml')
     await writeFile(config, [
-      '- name: agents', '- name: sessionProjections', '- name: systemPrompt', '- name: tools', '- name: dependencies',
+      '- name: sessionData', '- name: agents', '- name: sessionProjections', '- name: systemPrompt', '- name: tools', '- name: nativeToolRegistry', '- name: dependencies',
       '  config:', `    source: ${JSON.stringify(join(root, 'runtime', 'arm64', 'primary-runtime'))}`,
       `    root: ${JSON.stringify(join(root, 'installed'))}`, '',
     ].join('\n'))
     await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(config).href } })
     await ctx.loader.await()
     for (const entry of ctx.loader.entries()) await entry.fiber?.await()
-    expect(ctx.tools.schemas().map(tool => tool.name)).toEqual(['load_workspace_dependencies'])
+    expect(ctx.tools.getAll().map(tool => tool.name)).toEqual(['load_workspace_dependencies'])
     const entry = [...ctx.loader.entries()].find(entry => entry.options.name === 'dependencies')
     expect(entry).toBeDefined()
     await entry?.fiber?.dispose()
-    expect(ctx.tools.schemas()).toEqual([])
+    expect(ctx.tools.getAll()).toEqual([])
   } finally {
     try { await ctx.fiber.dispose() }
     finally { await rm(root, { recursive: true, force: true }) }

@@ -31,6 +31,34 @@ import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { readStartupEntries } from './startup-entries.ts'
 import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 
+type ReloadQueue = { runExclusive(operation: () => Promise<void>): Promise<void> }
+
+export async function shutdownProfile(
+  reload: ReloadQueue | undefined, dispose: () => Promise<void>, disconnected: AbortSignal,
+): Promise<void> {
+  if (!reload || disconnected.aborted) return dispose()
+  // Let the current config write/reload settle before starting DSH's bounded
+  // disposal. The HMR service supports disposing itself inside a transaction.
+  const detached = Promise.withResolvers<void>()
+  let orphaned = false
+  const detach = () => {
+    // A dead parent can no longer enforce the IPC deadline. Start DSH's own
+    // shutdown timer even if the queue stalls, and let a late entry drain.
+    orphaned = true
+    detached.resolve()
+  }
+  disconnected.addEventListener('abort', detach, { once: true })
+  try {
+    await Promise.race([reload.runExclusive(async () => {
+      disconnected.removeEventListener('abort', detach)
+      if (!orphaned) await dispose()
+    }), detached.promise])
+    if (orphaned) await dispose()
+  } finally {
+    disconnected.removeEventListener('abort', detach)
+  }
+}
+
 export async function main(): Promise<void> {
   // The Host lists and reads user workspaces; see asar-archive-policy.ts.
   disableAsarArchiveView(import.meta.url)
@@ -110,6 +138,7 @@ export async function main(): Promise<void> {
   memory.unref()
   let stopping: Promise<void> | undefined
   const accountWatch = new AbortController()
+  const disconnected = new AbortController()
   const stop = (): Promise<void> => stopping ??= (async () => {
     const end = hostOperation('host', 'shutdown')
     clearInterval(memory)
@@ -117,7 +146,10 @@ export async function main(): Promise<void> {
     accountWatch.abort()
     await dragResources?.stop()
     const running = await application.catch(() => undefined)
-    try { await running?.shutdown.shutdown(0); end() } catch (error) { end(error); throw error }
+    try {
+      if (running) await shutdownProfile(running.ctx.get('hmr'), () => running.shutdown.shutdown(0), disconnected.signal)
+      end()
+    } catch (error) { end(error); throw error }
     await send({ type: 'shutdown-complete' })
     if (process.connected) process.disconnect()
     // A handle a disposed plugin left open would otherwise keep the Host alive past the shell's graceful deadline.
@@ -198,7 +230,10 @@ export async function main(): Promise<void> {
       await send({ type: 'browser-access', requestId: request.requestId })
     }).catch(async () => { await send({ type: 'browser-access', requestId: request.requestId, error: 'Could not update browser access' }) }).catch(fatal)
   })
-  process.once('disconnect', () => { void stop().catch(fatal) })
+  process.once('disconnect', () => {
+    disconnected.abort()
+    void stop().catch(fatal)
+  })
   const { ctx } = await application
   operations?.observe(ctx)
   if (!stopping) quitInspection = installDesktopQuitInspection(ctx)

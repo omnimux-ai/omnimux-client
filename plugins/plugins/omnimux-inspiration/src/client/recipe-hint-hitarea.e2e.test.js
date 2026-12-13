@@ -1,3 +1,4 @@
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -6,6 +7,7 @@ import { runStyleDomProbe } from '../../../../scripts/test-fixtures/style-dom-pr
 
 test('recipe hint property: icon, label, and trailing space target the tooltip on either disabled menu row (#507)', async () => {
   const bundle = await build({
+    plugins: [dshPrimitivesForTest()],
     stdin: {
       contents: `
           import React from 'react'

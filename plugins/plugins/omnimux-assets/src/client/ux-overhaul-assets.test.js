@@ -1481,7 +1481,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
         }
       `,
       './styles/asset-hub-styles.js': 'export function installAssetHubStyles() {}',
-      '../../../omnimux/src/client/workbench/asset-hub-store.js': `
+      '@omnimux/client-shared/asset-hub-store': `
         const SNAP = { activeTab: 'assets', secondaryFilters: { assets: '全部' }, searchQuery: '' }
         const STORE = {
           subscribe: () => () => {},
@@ -1493,13 +1493,13 @@ describe('UX overhaul regression: omnimux-assets', () => {
         }
         export function getGlobalAssetHubNavStore() { return STORE }
       `,
-      '../../../omnimux/src/client/workbench/asset-hub-data.js': `
+      '@omnimux/client-shared/asset-hub-data': `
         export async function loadAssetHubData() { return [] }
         export function filterAssetHubItems(items) { return items || [] }
         export function adaptCardToAttachmentPayload(x) { return x }
         export function getAssetHubCardPrompt() { return '' }
       `,
-      '../../../omnimux/src/client/attachments/store.ts': `
+      '@omnimux/client-shared/attachments-store': `
         const EMPTY = []
         const ATT_STORE = {
           subscribe: () => () => {},
@@ -1511,28 +1511,24 @@ describe('UX overhaul regression: omnimux-assets', () => {
         }
         export function getGlobalAttachmentStore() { return ATT_STORE }
       `,
-      '../../../omnimux/src/client/composer-add/library-stage-model.js': `
+      '@omnimux/client-shared/library-prompt': `
         export const LIBRARY_STAGE_PROMPT_EVENT = 'omx-prompt'
         export const COMPOSER_DRAFT_CHANGED_EVENT = 'omx-draft-changed'
         export function promptForCard() { return '' }
         export function mergeLibraryPrompt(draft, prompt) { return draft ? draft + '\\n' + prompt : prompt }
         export function removeLibraryPrompt(draft) { return String(draft || '') }
         export function draftContainsLibraryPrompt() { return false }
+      `,
+      '@omnimux/client-shared/skill-event': `
         export function publishActiveSkill() { return null }
         export function readActiveSkill() { return null }
         export function requestSkillAttach() {}
         export function subscribeSkillChanged() { return () => {} }
       `,
-      '../../../omnimux/src/client/workbench/host-fullscreen.js': `
-        export function isHostRightSidebarFullscreen() { return false }
-        export function enterHostRightSidebarFullscreen() {}
-        export function exitHostRightSidebarFullscreen() {}
-      `,
-      '../../../omnimux/src/client/workbench/host-adapter.js': 'export function hostDocument() { return globalThis.document }',
-      '../../../omnimux/src/client/components/asset-picker/AssetPickerCard.jsx': 'export function ensureAssetCardStyles() {}',
-      '../../../omnimux/src/client/components/product-picker/ProductPickerCard.jsx': 'export function ensureProductCardStyles() {}',
-      '../../../omnimux/src/client/components/inspiration-picker/InspirationPickerCard.jsx': 'export function ensureInspirationCardStyles() {}',
-      '../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx': 'export function ensureLibraryFlowStyles() {}',
+      '@omnimux/client-shared/picker-cards/asset-card': 'export function ensureAssetCardStyles() {}',
+      '@omnimux/client-shared/picker-cards/product-card': 'export function ensureProductCardStyles() {}',
+      '@omnimux/client-shared/picker-cards/inspiration-card': 'export function ensureInspirationCardStyles() {}',
+      '@omnimux/client-shared/library-flow': 'export function ensureLibraryFlowStyles() {}',
     })
 
     const container = dom.window.document.getElementById('root')

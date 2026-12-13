@@ -460,6 +460,34 @@ test('M3 group HTTP helpers hit expected methods, paths, and include botId on ta
   assert.equal(taskPatch.body.action, 'complete')
 })
 
+test('group posts carry explicit request IDs and identical direct sends get their own IDs', async t => {
+  const posted = []
+  const storage = new Map()
+  const client = createBotClient({
+    events,
+    readStorage: () => ({ getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) }),
+    async fetcher(path, options) {
+      if (path === '/omnimux/bots/groups/r1/post') {
+        posted.push(JSON.parse(options.body))
+        return Response.json({ ok: true, result: { seq: posted.length } })
+      }
+      return Response.json({ ok: true, snapshot })
+    },
+  })
+  t.after(() => client.dispose())
+
+  const text = '同一条样本文字'
+  await client.postGroupMessage('r1', { text, requestId: 'explicit-send-id' })
+  await client.postGroupMessage('r1', { text, requestId: 'explicit-send-id' })
+  await client.postGroupMessage('r1', { text })
+  await client.postGroupMessage('r1', { text })
+  const ids = posted.map(post => post.requestId)
+  assert.deepEqual(ids.slice(0, 2), ['explicit-send-id', 'explicit-send-id'])
+  assert.ok(ids.slice(2).every(id => /^[a-f0-9-]{36}$/.test(id)))
+  assert.equal(new Set(ids).size, 3)
+  assert.ok([...storage.values()].every(value => !String(value).includes(text)))
+})
+
 test('M3 selectors filter room approvals, pausedWorks, and activeSpeakers accurately', () => {
   const snap = {
     rooms: [

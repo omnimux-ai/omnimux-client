@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { SUPPORTED_PLATFORMS } from '../../constants.js'
+import { isDedicatedImageFileInput, uploadStagedCover } from './common.js'
 import { createAdapterRegistry } from './registry.js'
 
 function makeCdpHarness({
@@ -283,5 +284,50 @@ describe('10-Platform Publish Adapters & Isolated CDP Safety Guards', () => {
     assert.equal(fbRes.status, 'uncertain')
     assert.equal(fbRes.reasonCode, 'post_submit_error')
     assert.equal(fbRes.ambiguousAfterSubmit, true)
+  })
+
+  it('isDedicatedImageFileInput & uploadStagedCover only upload to dedicated image inputs and never overwrite video/mixed inputs', async () => {
+    assert.equal(isDedicatedImageFileInput(null), false)
+    assert.equal(isDedicatedImageFileInput({ nodeId: 1, accept: '' }), false)
+    assert.equal(isDedicatedImageFileInput({ nodeId: 2, accept: 'video/mp4,.mp4' }), false)
+    assert.equal(isDedicatedImageFileInput({ nodeId: 3, accept: 'video/mp4,image/png' }), false)
+    assert.equal(isDedicatedImageFileInput({ nodeId: 4, accept: 'image/jpeg,image/png' }), true)
+    assert.equal(isDedicatedImageFileInput({ nodeId: 5, accept: '.jpg,.png,.webp' }), true)
+
+    const mockCover = { objectPath: '/mock/staged/cover.jpg', kind: 'image' }
+
+    // 1. Unsafe inputs (video-only, mixed video+image, or missing accept) MUST be skipped safely without calling setFileInputFiles
+    for (const unsafeInput of [
+      { nodeId: 11, accept: 'video/*' },
+      { nodeId: 12, accept: 'video/mp4,image/jpeg' },
+      { nodeId: 13, accept: '' },
+    ]) {
+      const setCalls = []
+      const res = await uploadStagedCover({
+        async findFileInput() { return unsafeInput },
+        async setFileInputFiles(nodeId, files) { setCalls.push({ nodeId, files }) },
+        async evalAllFrames() { return [] },
+        async clickPoint() {},
+      }, mockCover, { timeoutMs: 250 })
+      assert.equal(res.uploaded, false)
+      assert.equal(res.skipped, true)
+      assert.equal(setCalls.length, 0)
+    }
+
+    // 2. Dedicated image-only input succeeds even when preferImage without strictImageOnly would match an earlier mixed input
+    const dedicatedCalls = []
+    const okRes = await uploadStagedCover({
+      async findFileInput({ preferImageOnly }) {
+        return preferImageOnly
+          ? { nodeId: 42, accept: 'image/jpeg,image/png,.webp' }
+          : { nodeId: 12, accept: 'video/mp4,image/jpeg' }
+      },
+      async setFileInputFiles(nodeId, files) { dedicatedCalls.push({ nodeId, files }) },
+      async evalAllFrames() { return [] },
+      async clickPoint() {},
+    }, mockCover, { confirmPattern: '', timeoutMs: 250 })
+    assert.equal(okRes.uploaded, true)
+    assert.equal(okRes.nodeId, 42)
+    assert.deepEqual(dedicatedCalls, [{ nodeId: 42, files: ['/mock/staged/cover.jpg'] }])
   })
 })

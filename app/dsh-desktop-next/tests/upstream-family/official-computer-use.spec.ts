@@ -13,7 +13,9 @@ import ComputerUseRegistry from '@deepseek-ai/dsh-computer-use'
 import type * as OfficialCua from '@deepseek-ai/dsh-cua'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createScope, scopeOf, type Scope, type ScopeKey } from '@deepseek-ai/dsh-scope'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -79,7 +81,7 @@ async function createAgentInTest(
   id: string,
   options?: { preset?: string },
 ): Promise<{ agent: Agent; steer: ReturnType<typeof vi.fn> }> {
-  const session = ctx.sessions.create(SessionId(id))
+  const session = await createLiveSession(ctx, { id: SessionId(id) })
   const steer = vi.fn()
   let scope!: Scope
   const agent = {
@@ -156,6 +158,7 @@ describe('installComputerUseCommand beside the official Computer Use', () => {
     // The official provider runs `cua_run_code` on a private Node PTC runtime for the Agents off its preset. No test
     // runs a program, so these services only let that runtime and its tool register.
     for (const name of ['fs', 'subprocess', 'sandbox', 'sandboxPolicy', 'workingDirectory']) ctx.provide(name, {})
+    await ctx.plugin(MemorySessionDataService)
     await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(AgentRegistry)

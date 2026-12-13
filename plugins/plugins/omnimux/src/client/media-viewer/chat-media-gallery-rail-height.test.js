@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { MEDIA_VIEWER_CSS } from './styles.js';
+import { CHAT_MEDIA_TAIL_CSS as MEDIA_VIEWER_CSS } from '../attachments/chat-media-tail-styles.js';
 
 function galleryBlock(css) {
   const match = css.match(/\.omx-chat-media-tail--gallery\s*\{[^}]*\}/s);

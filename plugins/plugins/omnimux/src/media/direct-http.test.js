@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, existsSync, mkdirSync, symlinkSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { describe, it, beforeEach, afterEach } from 'node:test'
-import { DIRECT_MEDIA_GENERATE_ROUTE, registerDirectMediaRoutes } from './direct-http.js'
+import { DIRECT_MEDIA_GENERATE_ROUTE, registerDirectMediaRoutes, resolveDirectMediaDest } from './direct-http.js'
 import { executeOmnimuxImage } from './image.js'
 import {
   createMediaTaskRecord,
@@ -17,6 +17,7 @@ function fixture(overrides = {}) {
   const webServer = { register: (definition) => { route = definition; return () => { route = null } } }
   const calls = []
   const deps = {
+    getConnection: () => ({ requestRejection: () => undefined }),
     executeImage: async (req) => {
       calls.push({ kind: 'image', req })
       return { mode: 'live', taskId: 'task_img_123', url: 'https://example.com/test.png' }
@@ -604,5 +605,100 @@ describe('Direct Media Generate · requestKey/taskRef 账本契约（Issue #3011
 
     assert.equal(res.status, 200)
     assert.equal(res.json().taskRef, record.taskRef)
+  })
+
+  it('鉴权 fail-closed：未提供 getConnection/peer 拒 503，拒绝 401 与跨站 Origin 403，放行合法 peer/connection', async () => {
+    const unconfigured = fixture({ getConnection: undefined })
+    const res503 = response()
+    await unconfigured.route.handler(post({ kind: 'image', prompt: 'cat' }), res503)
+    assert.equal(res503.status, 503)
+    assert.equal(res503.json().error, 'request-not-authorized')
+    assert.equal(unconfigured.calls.length, 0)
+
+    const unauth = fixture({ getConnection: () => ({ requestRejection: () => 401 }) })
+    const res401 = response()
+    await unauth.route.handler(post({ kind: 'image', prompt: 'cat' }), res401)
+    assert.equal(res401.status, 401)
+    assert.equal(unauth.calls.length, 0)
+
+    const crossSite = fixture()
+    const reqForeign = post({ kind: 'image', prompt: 'cat' })
+    reqForeign.headers = { host: '127.0.0.1:12345', origin: 'https://evil.example' }
+    const res403 = response()
+    await crossSite.route.handler(reqForeign, res403)
+    assert.equal(res403.status, 403)
+    assert.equal(crossSite.calls.length, 0)
+
+    const reqCrossFetch = post({ kind: 'image', prompt: 'cat' })
+    reqCrossFetch.headers = { host: '127.0.0.1:12345', 'sec-fetch-site': 'cross-site' }
+    const resFetch403 = response()
+    await crossSite.route.handler(reqCrossFetch, resFetch403)
+    assert.equal(resFetch403.status, 403)
+    assert.equal(crossSite.calls.length, 0)
+
+    const resPeer = response()
+    await unconfigured.route.handler(post({ kind: 'image', prompt: 'cat' }), resPeer, { id: 'admitted-peer' })
+    assert.equal(resPeer.status, 200)
+    assert.equal(unconfigured.calls.length, 1)
+  })
+
+  it('body.dest 路径收口：放行受管目录内相对/绝对路径，拦截 ../ 越狱、外部绝对路径、空字节、目录与符号链接逃逸', async (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'omx-dest-root-'))
+    const outside = mkdtempSync(join(tmpdir(), 'omx-dest-out-'))
+    t.after(() => {
+      rmSync(root, { recursive: true, force: true })
+      rmSync(outside, { recursive: true, force: true })
+    })
+    const realRoot = realpathSync(root)
+    mkdirSync(join(root, 'nested'), { recursive: true })
+    symlinkSync(outside, join(root, 'linked-dir'))
+    symlinkSync(join(outside, 'target.png'), join(root, 'leaf-link.png'))
+    symlinkSync(join(outside, 'nonexistent-dir'), join(root, 'dangling-dir'))
+
+    const { route, calls } = fixture({ outputDir: root })
+
+    // 允许受管根目录下的相对路径与真实子路径
+    const okRel = response()
+    await route.handler(post({ kind: 'image', prompt: 'ok', dest: 'nested/out.png' }), okRel)
+    assert.equal(okRel.status, 200)
+    assert.equal(okRel.json().dest, join(realRoot, 'nested', 'out.png'))
+    assert.equal(calls.length, 1)
+
+    // 允许省略 dest 自动分配到受管根目录
+    const okAuto = response()
+    await route.handler(post({ kind: 'image', prompt: 'ok auto' }), okAuto)
+    assert.equal(okAuto.status, 200)
+    assert.equal(okAuto.json().dest.startsWith(realRoot + '/'), true)
+    assert.equal(calls.length, 2)
+
+    const maliciousDests = [
+      '..',
+      '../outside.png',
+      'nested/../../outside.png',
+      join(outside, 'escape.png'),
+      '/etc/passwd',
+      'bad\0name.png',
+      '   ',
+      12345,
+      'nested',
+      'linked-dir/escape.png',
+      'leaf-link.png',
+      'dangling-dir/escape.png',
+    ]
+    for (const badDest of maliciousDests) {
+      const res = response()
+      await route.handler(post({ kind: 'image', prompt: 'bad', dest: badDest }), res)
+      assert.equal(res.status, 400, `Expected 400 invalid-dest for ${String(badDest)}`)
+      assert.equal(res.json().code, 'invalid-dest')
+    }
+    assert.equal(calls.length, 2, '任何非法 dest 都不得触发执行器')
+    assert.equal(resolveDirectMediaDest('.', root, 'image').ok, false)
+
+    // 允许受管目录内以 .. 开头的合法文件名，不与父目录遍历混淆
+    const okLeadingDots = response()
+    await route.handler(post({ kind: 'image', prompt: 'ok dots', dest: '..leading-dots.png' }), okLeadingDots)
+    assert.equal(okLeadingDots.status, 200)
+    assert.equal(okLeadingDots.json().dest, join(realRoot, '..leading-dots.png'))
+    assert.equal(calls.length, 3)
   })
 })

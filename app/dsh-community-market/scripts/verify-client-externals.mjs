@@ -21,10 +21,10 @@ const ALLOWED_EXTERNALS = new Set([
   '@deepseek-ai/dsh-client-locale/client',
   '@deepseek-ai/dsh-client-store',
   '@deepseek-ai/dsh-client-ui-layout/client',
-  '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
   '@deepseek-ai/dsh-client-ui-settings/client',
   '@deepseek-ai/dsh-client-ui-sidebar/client',
-  '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-ui-slots/client',
 ])
 
 function requireSpecifiers(source) {

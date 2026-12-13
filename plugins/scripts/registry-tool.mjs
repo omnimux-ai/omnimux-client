@@ -26,10 +26,10 @@ const SEARCH_DIRS = [
 /**
  * 递归收集所有插件的 dsh.manifest.json
  */
-export function collectManifests() {
+export function collectManifests(rootDir = ROOT_DIR) {
   const manifests = [];
   for (const baseRel of SEARCH_DIRS) {
-    const fullBase = path.join(ROOT_DIR, baseRel);
+    const fullBase = path.join(rootDir, baseRel);
     if (!fs.existsSync(fullBase)) continue;
 
     const entries = fs.readdirSync(fullBase, { withFileTypes: true });
@@ -41,7 +41,7 @@ export function collectManifests() {
           try {
             const raw = fs.readFileSync(manifestPath, 'utf8');
             const data = JSON.parse(raw);
-            data.path = path.relative(ROOT_DIR, pluginDir);
+            data.path = path.relative(rootDir, pluginDir).split(path.sep).join('/');
             manifests.push(data);
           } catch (e) {
             console.error(`[Error] Failed to parse manifest at: ${manifestPath}: ${e.message}`);
@@ -53,9 +53,9 @@ export function collectManifests() {
   return manifests;
 }
 
-function readPreviousRegistry() {
+function readPreviousRegistry(registryFile = REGISTRY_FILE) {
   try {
-    return JSON.parse(fs.readFileSync(REGISTRY_FILE, 'utf8'));
+    return JSON.parse(fs.readFileSync(registryFile, 'utf8'));
   } catch {
     return null;
   }
@@ -66,13 +66,7 @@ function withoutUpdatedAt(registry) {
   return rest;
 }
 
-/**
- * 编译并生成全局 plugins.registry.json
- */
-export function buildRegistry() {
-  const manifests = collectManifests();
-  
-  // 统计指标
+export function compileRegistryContent(manifests) {
   let totalTools = 0;
   let totalSeams = 0;
   for (const m of manifests) {
@@ -80,7 +74,6 @@ export function buildRegistry() {
     totalSeams += m.capabilities?.seamsProvided?.length || 0;
   }
 
-  // 排序：按 Tier 顺序，再按 ID
   const tierOrder = {
     'tier-0-hub': 0,
     'tier-1-app': 1,
@@ -89,14 +82,14 @@ export function buildRegistry() {
     'tier-4-archived': 4
   };
 
-  manifests.sort((a, b) => {
+  const sorted = [...manifests].sort((a, b) => {
     const ta = tierOrder[a.tier] ?? 99;
     const tb = tierOrder[b.tier] ?? 99;
     if (ta !== tb) return ta - tb;
-    return a.id.localeCompare(b.id);
+    return String(a.id || '').localeCompare(String(b.id || ''));
   });
 
-  const content = {
+  return {
     schemaVersion: '1.0.0',
     topology: {
       tiers: [
@@ -120,17 +113,25 @@ export function buildRegistry() {
         }
       ],
       summary: {
-        totalPlugins: manifests.length,
+        totalPlugins: sorted.length,
         totalTools,
         totalSeams
       }
     },
-    plugins: manifests
+    plugins: sorted
   };
+}
+
+/**
+ * 编译并生成全局 plugins.registry.json
+ */
+export function buildRegistry({ rootDir = ROOT_DIR, registryFile = REGISTRY_FILE } = {}) {
+  const manifests = collectManifests(rootDir);
+  const content = compileRegistryContent(manifests);
 
   // 生成物要可重复：内容没变时保留原 updatedAt，只让真实内容变化推进时间。
   // 需要固定时间戳的构建可以显式传 OMNIMUX_REGISTRY_UPDATED_AT。
-  const previous = readPreviousRegistry();
+  const previous = readPreviousRegistry(registryFile);
   const unchanged = previous && JSON.stringify(withoutUpdatedAt(previous)) === JSON.stringify(content);
   const updatedAt = unchanged && typeof previous.updatedAt === 'string'
     ? previous.updatedAt
@@ -142,12 +143,13 @@ export function buildRegistry() {
     plugins: content.plugins
   };
 
-  fs.writeFileSync(REGISTRY_FILE, JSON.stringify(registry, null, 2), 'utf8');
-  console.log(`✅ [Registry Build] Compiled ${manifests.length} plugins (${totalTools} tools, ${totalSeams} seams) into plugins.registry.json`);
+  fs.writeFileSync(registryFile, JSON.stringify(registry, null, 2), 'utf8');
+  console.log(`✅ [Registry Build] Compiled ${content.plugins.length} plugins (${content.topology.summary.totalTools} tools, ${content.topology.summary.totalSeams} seams) into ${path.basename(registryFile)}`);
+  return registry;
 }
 
 /**
- * 递归获取目录下所有源码文本
+ * 递归获取目录下所有真实源码与文档文本（排除 dsh.manifest.json 自身与构建产物，防止自循环匹配）
  */
 function getSourceText(dir) {
   let combined = '';
@@ -156,10 +158,15 @@ function getSourceText(dir) {
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name !== 'node_modules' && entry.name !== 'dist' && entry.name !== '.git') {
+      if (!['node_modules', 'dist', 'lib', '.git'].includes(entry.name)) {
         combined += '\n' + getSourceText(full);
       }
-    } else if (entry.isFile() && /\.(js|ts|jsx|tsx|json|yml|yaml|md)$/.test(entry.name)) {
+    } else if (
+      entry.isFile()
+      && entry.name !== 'dsh.manifest.json'
+      && entry.name !== 'plugins.registry.json'
+      && /\.(js|ts|jsx|tsx|json|yml|yaml|md)$/.test(entry.name)
+    ) {
       try {
         combined += '\n' + fs.readFileSync(full, 'utf8');
       } catch {}
@@ -171,14 +178,13 @@ function getSourceText(dir) {
 /**
  * 静态反查代码防漂移校验
  */
-export function verifyAntiDrift() {
-  console.log('🔍 [Registry Verify] Starting code-to-manifest anti-drift audit...');
-  const manifests = collectManifests();
+export function verifyAntiDrift({ rootDir = ROOT_DIR, registryFile = REGISTRY_FILE } = {}) {
+  const manifests = collectManifests(rootDir);
   const errors = [];
   const warnings = [];
 
   for (const m of manifests) {
-    const pluginDir = path.join(ROOT_DIR, m.path);
+    const pluginDir = path.join(rootDir, m.path);
 
     // 1. 校验必填字段
     if (!m.id || !m.name || !m.tier || !m.path || !m.entrypoint || !m.status) {
@@ -192,7 +198,7 @@ export function verifyAntiDrift() {
       errors.push(`[${m.id}] Missing entrypoint file: ${m.entrypoint} (at ${entryFile})`);
     }
 
-    // 3. 校验 package.json 一致性
+    // 3. 校验 package.json 一致性（名称与版本）
     const pkgPath = path.join(pluginDir, 'package.json');
     if (fs.existsSync(pkgPath)) {
       try {
@@ -200,10 +206,13 @@ export function verifyAntiDrift() {
         if (pkg.name && pkg.name !== m.name) {
           warnings.push(`[${m.id}] Name mismatch: manifest has '${m.name}', package.json has '${pkg.name}'`);
         }
+        if (pkg.version && m.version && pkg.version !== m.version) {
+          errors.push(`[${m.id}] Version mismatch: manifest has '${m.version}', package.json has '${pkg.version}'`);
+        }
       } catch {}
     }
 
-    // 4. 静态扫描检查声明的 tools 是否在代码或文档中存在
+    // 4. 静态扫描检查声明的 tools 是否在真实源码或文档中存在（不自匹配 dsh.manifest.json）
     if (m.capabilities?.tools && m.capabilities.tools.length > 0) {
       const codeText = getSourceText(pluginDir);
       for (const tool of m.capabilities.tools) {
@@ -214,18 +223,16 @@ export function verifyAntiDrift() {
     }
   }
 
-  if (warnings.length > 0) {
-    console.warn('⚠️  Warnings:');
-    warnings.forEach(w => console.warn(`  - ${w}`));
+  // 5. 校验 plugins.registry.json 与当前 manifests 一致
+  const previous = readPreviousRegistry(registryFile);
+  const expected = compileRegistryContent(manifests);
+  if (!previous) {
+    errors.push(`Missing compiled registry file: ${path.relative(rootDir, registryFile)}`);
+  } else if (JSON.stringify(withoutUpdatedAt(previous)) !== JSON.stringify(expected)) {
+    errors.push(`${path.basename(registryFile)} is out of sync with plugin dsh.manifest.json files; run registry:build`);
   }
 
-  if (errors.length > 0) {
-    console.error('❌ Anti-drift validation failed:');
-    errors.forEach(e => console.error(`  - ${e}`));
-    process.exit(1);
-  } else {
-    console.log(`✅ Anti-drift verification passed! All ${manifests.length} plugins are consistent.`);
-  }
+  return { ok: errors.length === 0, errors, warnings, checked: manifests.length };
 }
 
 /**
@@ -307,18 +314,29 @@ export function queryRegistry(query) {
   console.log(JSON.stringify(results, null, 2));
 }
 
-// 命令路由
-const command = process.argv[2] || 'build';
-const arg = process.argv[3];
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  const command = process.argv[2] || 'build';
+  const arg = process.argv[3];
 
-if (command === 'build') {
-  buildRegistry();
-} else if (command === 'verify') {
-  verifyAntiDrift();
-} else if (command === 'query') {
-  queryRegistry(arg);
-} else {
-  console.log(`
+  if (command === 'build') {
+    buildRegistry();
+  } else if (command === 'verify') {
+    console.log('🔍 [Registry Verify] Starting code-to-manifest anti-drift audit...');
+    const result = verifyAntiDrift();
+    if (result.warnings.length > 0) {
+      console.warn('⚠️  Warnings:');
+      result.warnings.forEach(w => console.warn(`  - ${w}`));
+    }
+    if (!result.ok) {
+      console.error('❌ Anti-drift validation failed:');
+      result.errors.forEach(e => console.error(`  - ${e}`));
+      process.exit(1);
+    }
+    console.log(`✅ Anti-drift verification passed! All ${result.checked} plugins are consistent.`);
+  } else if (command === 'query') {
+    queryRegistry(arg);
+  } else {
+    console.log(`
 OmniMux DSH Plugin Registry Tool
 
 Commands:
@@ -326,4 +344,5 @@ Commands:
   verify            Run anti-drift verification on all plugins
   query <keyword>   Fast match plugins/tools by keyword for AI Agents
   `);
+  }
 }

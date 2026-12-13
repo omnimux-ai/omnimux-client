@@ -2,6 +2,12 @@ import { existsSync, createReadStream, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { InfluencerError, httpStatusForError } from './errors.js'
+import {
+  hostRequestRejection,
+  HttpBodyError,
+  readJsonBody as hostKitReadJsonBody,
+  sendJson as hostKitSendJson,
+} from '../lib/host-kit.js'
 
 export const ROUTE_PREFIX = '/omnimux/influencer'
 
@@ -89,14 +95,10 @@ export function assertLocalWrite(req) {
 }
 
 export function sendJson(res, status, body) {
-  const text = JSON.stringify(body)
-  if (SECRET_PATTERNS.some((pattern) => pattern.test(text))) {
-    res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify({ error: 'refused-secret', message: 'Refused to emit sensitive value' }))
-    return
-  }
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-  res.end(text)
+  hostKitSendJson(res, status, body, {
+    secretGuard: (text) => SECRET_PATTERNS.some((pattern) => pattern.test(text)),
+    secretErrorBody: { error: 'refused-secret', message: 'Refused to emit sensitive value' },
+  })
 }
 
 function sendStream(res, status, stream) {
@@ -136,51 +138,28 @@ function sendStream(res, status, stream) {
 }
 
 export async function readJsonBody(req, maxBytes = DEFAULT_JSON_BODY_MAX_BYTES) {
-  const rawLen = headerOf(req, 'content-length')
-  if (rawLen !== undefined) {
-    const declared = Number.parseInt(String(rawLen), 10)
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      req.resume?.()
-      throw new InfluencerError('payload-too-large', 'Request body exceeds allowed size limit', 413)
-    }
-  }
-  const chunks = []
-  let total = 0
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    total += buf.length
-    if (total > maxBytes) {
-      req.destroy?.()
-      throw new InfluencerError('payload-too-large', 'Request body exceeds allowed size limit', 413)
-    }
-    chunks.push(buf)
-  }
-  if (chunks.length === 0) return {}
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+    return await hostKitReadJsonBody(req, {
+      maxBytes,
+      checkContentLength: true,
+      keepOpen: true,
+      destroyOnOverflow: true,
+      onInvalidJson: 'throw',
+    })
   } catch (err) {
-    throw new InfluencerError('invalid-json', `Malformed JSON request body: ${err.message}`, 400)
+    if (err instanceof HttpBodyError) {
+      if (err.code === 'payload-too-large') {
+        throw new InfluencerError('payload-too-large', 'Request body exceeds allowed size limit', 413)
+      }
+      throw new InfluencerError('invalid-json', err.message, 400)
+    }
+    throw err
   }
 }
 
 function headerOf(req, name) {
   const val = req.headers?.[name]
   return Array.isArray(val) ? val[0] : val
-}
-
-function hostRequestRejection(req, getConnection, peer) {
-  if (peer !== undefined && peer !== null && typeof peer === 'object') return undefined
-  try {
-    const connection = getConnection?.()
-    if (typeof connection?.requestRejection !== 'function') return 503
-    const rejection = connection.requestRejection(req)
-    return rejection === undefined
-      ? undefined
-      : (Number.isInteger(rejection) && rejection >= 400 && rejection <= 599 ? rejection : 403)
-  } catch (err) {
-    console.warn('omnimux-influencer: requestRejection threw', err?.message)
-    return 503
-  }
 }
 
 export function createHttpHandler(service, logger) {

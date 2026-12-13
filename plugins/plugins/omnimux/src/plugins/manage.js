@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { resolveDshHome } from '../../lib/host-kit.js'
 
 /** Bundles that Settings must not uninstall. */
 export const PROTECTED_BUNDLES = Object.freeze([
@@ -63,7 +63,7 @@ export function resolvePluginCli(env = process.env) {
  * @param {NodeJS.ProcessEnv} [env]
  */
 export function resolveProfileDir(profile, env = process.env) {
-  const home = env.DSH_HOME && env.DSH_HOME.trim() !== '' ? env.DSH_HOME : join(homedir(), '.dsh')
+  const home = resolveDshHome(undefined, env)
   return join(home, 'profiles', profile)
 }
 

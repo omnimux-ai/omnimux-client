@@ -1,6 +1,18 @@
+import {
+  extractTikTokShopProductId,
+  extractTikTokShopRegion as extractShopRegion,
+} from '../../lib/host-kit.js'
+import {
+  extractTikTokVideoId,
+  extractTweetId as extractTweetIdCore,
+  extractYouTubeChannelId as extractYouTubeChannelIdCore,
+  extractYouTubeVideoId as extractYouTubeVideoIdCore,
+} from 'dsh-ui-kit/social-platforms'
 import { fetchPublicTweet } from './public-tweet.js'
 import { OmnimuxError } from '../media/errors.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
+
+export { extractShopRegion, extractTikTokShopProductId }
 
 /** Complete catalog. Model ids match OmniMux social-data L3 pages. */
 export const SOCIAL_DATA_CATALOG = Object.freeze({
@@ -254,100 +266,28 @@ export function normalizeShopShareLink(value) {
 /**
  * @param {string} value
  */
-export function extractTikTokShopProductId(value) {
-  const raw = String(value || '').trim()
-  if (!raw) return ''
-  if (/^\d{5,}$/.test(raw)) return raw
-  const match = raw.match(/\/(?:pdp|product)\/(\d{5,})/i)
-  return match?.[1] || ''
-}
-
-/**
- * @param {string} value
- */
-export function extractShopRegion(value) {
-  const raw = String(value || '').trim()
-  if (!raw) return ''
-  try {
-    const u = new URL(raw.includes('://') ? raw : `https://${raw}`)
-    const q = u.searchParams.get('region')
-    if (q && /^[a-zA-Z]{2}$/.test(q)) return q.toUpperCase()
-    const hostPath = u.pathname
-    const m = hostPath.match(/^\/([a-z]{2})\//i)
-    if (m) return m[1].toUpperCase()
-    // shop.tiktok.com/sg/pdp/...
-    const hostSeg = u.hostname
-    if (/shop\.tiktok\.com$/i.test(hostSeg)) {
-      const parts = u.pathname.split('/').filter(Boolean)
-      if (parts[0] && /^[a-z]{2}$/i.test(parts[0]) && (parts[1] === 'pdp' || parts[1] === 'view')) {
-        return parts[0].toUpperCase()
-      }
-    }
-  } catch {
-    const m = raw.match(/[?&]region=([a-zA-Z]{2})\b/)
-    if (m) return m[1].toUpperCase()
-    const p = raw.match(/shop\.tiktok\.com\/([a-z]{2})\//i)
-    if (p) return p[1].toUpperCase()
-  }
-  return ''
-}
-
-/**
- * @param {string} value
- */
 export function extractTweetId(value) {
-  const raw = String(value || '').trim()
-  if (!raw) return ''
-  if (/^\d{5,}$/.test(raw)) return raw
-  const match = raw.match(/(?:x\.com|twitter\.com)\/[^/]+\/status\/(\d+)/i)
-  return match?.[1] || ''
+  return extractTweetIdCore(value, { allowBareId: true, bareMinDigits: 5, minDigits: 1, maxDigits: 64 })
 }
 
 /**
  * @param {string} value
  */
 export function extractTikTokAwemeId(value) {
-  const raw = String(value || '').trim()
-  if (!raw) return ''
-  if (/^\d{5,}$/.test(raw)) return raw
-  if (raw.includes('://') || /^(?:[a-z0-9-]+\.)*tiktok\.com(?:\/|\?|$)/i.test(raw)) {
-    try {
-      const parsed = new URL(raw.includes('://') ? raw : `https://${raw}`)
-      const pathMatch = parsed.pathname.match(/(?:^|\/)(?:video|photo|v|player\/v1)\/(\d+)(?:\.html)?(?:\/|$)/i)
-      if (pathMatch?.[1]) return pathMatch[1]
-      const shareItemId = String(parsed.searchParams.get('share_item_id') || '').trim()
-      if (/^\d{5,}$/.test(shareItemId)) return shareItemId
-      return ''
-    } catch (err) {
-      console.debug?.('[omnimux] extractTikTokAwemeId URL parse fallback:', err?.message || err)
-    }
-  }
-  const match = raw.match(/\/(?:video|photo|v|player\/v1)\/(\d+)/i)
-    || raw.match(/[?&]share_item_id=(\d{5,})/i)
-  return match?.[1] || ''
+  return extractTikTokVideoId(value, {
+    allowBareId: true,
+    bareMinDigits: 5,
+    minDigits: 1,
+    maxDigits: 64,
+    allowShareParam: true,
+  })
 }
 
 /**
  * @param {string} value
  */
 export function extractYouTubeVideoId(value) {
-  const raw = String(value || '').trim()
-  if (!raw) return ''
-  if (/^[\w-]{6,}$/.test(raw) && !raw.includes('://')) return raw
-  try {
-    const u = new URL(raw)
-    if (u.hostname.includes('youtu.be')) {
-      return u.pathname.replace(/^\//, '').split('/')[0] || ''
-    }
-    const v = u.searchParams.get('v')
-    if (v) return v
-    const parts = u.pathname.split('/').filter(Boolean)
-    const embedIdx = parts.findIndex((p) => p === 'embed' || p === 'shorts' || p === 'live')
-    if (embedIdx >= 0 && parts[embedIdx + 1]) return parts[embedIdx + 1]
-  } catch {
-    return ''
-  }
-  return ''
+  return extractYouTubeVideoIdCore(value, { allowBareId: true, minLength: 1, bareMinLength: 6, maxLength: 128 })
 }
 
 /**
@@ -355,24 +295,7 @@ export function extractYouTubeVideoId(value) {
  * @param {string} value
  */
 export function extractYouTubeChannelId(value) {
-  const raw = String(value || '').trim()
-  if (!raw) return ''
-  if (/^(UC[\w-]{20,}|@[\w.-]+)$/.test(raw) && !raw.includes('://')) return raw
-  try {
-    const u = new URL(raw.includes('://') ? raw : `https://${raw}`)
-    const segments = u.pathname.split('/').filter(Boolean)
-    if (segments[0] === 'channel' && segments[1]) return segments[1]
-    if (segments[0]?.startsWith('@')) return segments[0]
-    if ((segments[0] === 'c' || segments[0] === 'user') && segments[1]) return `@${segments[1]}`
-    if (
-      segments.length === 1 &&
-      u.hostname.toLowerCase().endsWith('youtube.com') &&
-      !['feed', 'watch', 'shorts', 'live', 'results', 'playlist'].includes(segments[0])
-    ) {
-      return `@${segments[0]}`
-    }
-  } catch {}
-  return raw
+  return extractYouTubeChannelIdCore(value, { allowBareId: true, fallbackToRaw: true })
 }
 
 /**

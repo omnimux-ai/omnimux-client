@@ -4,14 +4,11 @@
  *      （OmniMux.app 的 directoryPicker 是 native，没有 workspaces.createDirectory）
  *   2. workspaces.create({ path: projectRoot })
  *   3. sessions.create({ workspaceId }) 禁止 cwd
- *   4. bind → 关一级页 overlay → 切会话 → activateProjectCanvas 15:85
+ *   4. 关一级页 overlay → 切会话 → activateProjectCanvas 15:85
  *
  * 禁止 connectWorkspace、sessions.create({ cwd })、resolveCurrentCwd 当库作用域。
  */
-import {
-  bindProjectSession,
-  createProject,
-} from '../api.js'
+import { createProject } from '../api.js'
 import { normalizeWorkspacePath, resolveCurrentCwd, resolveWorkspaceForCwd } from './cwd.js'
 import { validateProjectTitle } from './folderName.js'
 import { activateProjectCanvas, focusSessionForCanvas } from './projectCanvas.js'
@@ -188,7 +185,6 @@ export async function runNewProject(ctx, opts = {}) {
       if (!session.ok) return { ok: false, error: friendlyCreateError(session.error, ctx.t) }
       sessionId = session.sessionId
     }
-    await bindProjectSession(project.id, sessionId)
     const canvasId = activeCanvasId(project)
     const canvasOpened = await openOnSession(ctx, sessionId, projectRoot, {
       workspaceId: canvasId,

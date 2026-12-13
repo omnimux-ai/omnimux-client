@@ -28,7 +28,7 @@ import {
   readViews,
   setTrendingCache,
   unionOptions,
-} from '../../../../omnimux/src/client/session-guide/trending/trending-source.js'
+} from '@omnimux/client-shared/trending-source'
 
 /** 一条接近真实形态的灵感库行。 */
 function makeRow(overrides = {}) {

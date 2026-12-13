@@ -8,6 +8,7 @@ import {
   findVisibleElementInFrames,
   readCdpPageSnapshot,
   sleep,
+  uploadStagedCover,
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
@@ -105,6 +106,12 @@ export function createBilibiliAdapter() {
       const desc = buildPublishText(record)
       if (desc) {
         await fillEditableField(cdp, ['.ql-editor', '[contenteditable="true"]', 'textarea'], desc)
+      }
+
+      if (record.mode === 'video' && record.coverMode === 'custom' && record.cover?.objectPath) {
+        await uploadStagedCover(cdp, record.cover, {
+          triggerPattern: '^(更换封面|上传封面|设置封面)$',
+        })
       }
 
       if (visibility !== 'public') {

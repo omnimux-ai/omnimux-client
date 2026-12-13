@@ -1,7 +1,7 @@
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { atomicWriteJson } from '../../lib/host-kit.js'
 import { ACCOUNT_STATUSES, DEVICE_OS_LIST, DEVICE_PROVIDERS, LOGIN_STATES, RUNTIME_KINDS, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { sanitizeSafeHttpUrl } from '../redact.js'
@@ -106,17 +106,7 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
   }
 
   async function writeAll(accounts) {
-    await mkdir(dirname(accountsFile), { recursive: true, mode: 0o700 })
-    const tmp = `${accountsFile}.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}.tmp`
-    await writeFile(tmp, `${JSON.stringify({ version: 1, accounts }, null, 2)}\n`, { mode: 0o600 })
-    try {
-      await rename(tmp, accountsFile)
-    } catch (err) {
-      await rm(tmp, { force: true }).catch((rmErr) => {
-        logger?.warn?.('omnimux-social: accounts temp cleanup warning', { error: rmErr?.message })
-      })
-      throw err
-    }
+    await atomicWriteJson(accountsFile, { version: 1, accounts }, { mode: 0o600, dirMode: 0o700, fsync: false })
   }
 
   async function list(filter = {}) {
@@ -191,7 +181,7 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
           : typeof input.agentUsable === 'boolean'
             ? input.agentUsable
             : true)
-        : false,
+        : true,
       notes: typeof input.notes === 'string' ? input.notes : '',
       lastProbedAt: input.lastProbedAt || null,
       lastUsedAt: input.lastUsedAt || null,

@@ -1,7 +1,7 @@
 /**
  * Build the chrome bundle: src/client/index.js -> lib/client.js.
  *
- * React stays external (host React 18 via ModuleLoader), matching the
+ * React stays external (host runtime via ModuleLoader), matching the
  * omnimux-assets plugin convention. The chrome never mounts the
  * canvas island itself — CanvasBridge only passes a DOM container and
  * plain-data props to window.__omnimuxWorkflowCanvas.

@@ -2,40 +2,10 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { packageRoot } from './expert/paths.js';
-/** Standard precedence rank matching DSH `@deepseek-ai/dsh-skill` `BUNDLED_SKILL_RANK`. */
-export const BUNDLED_SKILL_RANK = 600;
+import { BUNDLED_SKILL_RANK, parseInvocationPolicy, resolvePhysicalDir, } from './host-kit.js';
 /** Provider identity for bundled plugin skills (distinct from `omnimux-catalog` at rank 900). */
 export const MARKET_BUNDLED_PROVIDER_NAME = 'omnimux-market';
-/**
- * Resolve a directory to its physical `app.asar.unpacked` sibling when running
- * inside an Electron ASAR archive so external scripts and `dsh-fs-local` can
- * read skill files and helper scripts directly on disk.
- */
-export function resolvePhysicalDir(dir) {
-    const unpacked = dir.replace(/(^|[\\/])([^\\/]*\.asar)(?=[\\/]|$)/iu, '$1$2.unpacked');
-    return unpacked !== dir && existsSync(unpacked) ? unpacked : dir;
-}
-function parseFrontmatterBoolean(raw) {
-    if (typeof raw === 'boolean')
-        return raw;
-    if (raw === 1 || raw === '1')
-        return true;
-    if (raw === 0 || raw === '0')
-        return false;
-    if (typeof raw === 'string') {
-        switch (raw.trim().toLowerCase()) {
-            case 'true':
-            case 'yes':
-            case 'on':
-                return true;
-            case 'false':
-            case 'no':
-            case 'off':
-                return false;
-        }
-    }
-    return undefined;
-}
+export { BUNDLED_SKILL_RANK, parseInvocationPolicy, resolvePhysicalDir };
 export function parseSkillFrontmatter(raw) {
     const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
     if (!match)
@@ -61,14 +31,6 @@ export function parseSkillFrontmatter(raw) {
             metadata[key] = value;
     }
     return { metadata, body };
-}
-export function parseInvocationPolicy(metadata) {
-    const disableModelInvocation = parseFrontmatterBoolean(metadata['disable-model-invocation']);
-    const userInvocable = parseFrontmatterBoolean(metadata['user-invocable']);
-    return {
-        modelInvocable: disableModelInvocation !== true,
-        userInvocable: userInvocable !== false,
-    };
 }
 function declaredSkillDirs(pkgRoot) {
     const manifestPath = join(pkgRoot, 'dsh.manifest.json');

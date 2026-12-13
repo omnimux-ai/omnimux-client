@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { Context } from '@deepseek-ai/cordis'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { ToolsService } from '@deepseek-ai/dsh-tools'
 import { BUDGET_LIMITS, findDuplicatePairs, toolDefinitionChars } from '../../../../scripts/agent-tools-suite/budget.mjs'
 import { createBotTasksService } from './bot-tasks.js'
@@ -23,14 +28,6 @@ import { createScheduler } from './scheduler.js'
 import { INITIAL_STATE } from './state.js'
 import { mountBotTeamTools } from './tools.js'
 
-const require = createRequire(import.meta.url)
-const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools/package.json'))
-const promptRequire = createRequire(toolsRequire.resolve('@deepseek-ai/dsh-system-prompt/package.json'))
-const { Context } = toolsRequire('@deepseek-ai/cordis')
-const { SystemPrompt } = toolsRequire('@deepseek-ai/dsh-system-prompt')
-const { createScope } = toolsRequire('@deepseek-ai/dsh-scope')
-const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection')
-
 test('5 M1 tools enforce when gating, execute double-checks, approval requests, and output.render', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-'))
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
@@ -41,19 +38,25 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
   for (const d of [teamDir, extDir, privDir, dshHome]) mkdirSync(d, { recursive: true })
 
   const root = new Context()
+  const dataFiber = root.plugin(PersistedSessionDataService)
   const projFiber = root.plugin(SessionProjectionRegistry)
   const promptFiber = root.plugin(SystemPrompt)
   const toolsFiber = root.plugin(ToolsService)
+  await dataFiber
   await projFiber
   await promptFiber
   await toolsFiber
+  const nativeToolsFiber = root.plugin(NativeToolRegistry)
+  await nativeToolsFiber
   const loopFiber = root.plugin({ name: 'test-loop', inject: ['systemPrompt', 'tools'], apply() {} })
   await loopFiber
   t.after(async () => {
     await loopFiber.dispose()
+    await nativeToolsFiber.dispose()
     await toolsFiber.dispose()
     await promptFiber.dispose()
     await projFiber.dispose()
+    await dataFiber.dispose()
   })
 
   let state = structuredClone(INITIAL_STATE)
@@ -159,26 +162,15 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
   })
   t.after(() => toolsMount.close())
 
-  const toolNamesFor = async (agent) => {
-    const toolSet = await root.tools.resolve({
-      agent,
-      modelSelection: { provider: 'fixture', model: 'fixture' },
-      signal: new AbortController().signal,
-    })
-    try {
-      return root.tools.schemas(agent, toolSet).map(s => s.name).sort()
-    } finally {
-      toolSet.dispose()
-    }
-  }
+  const toolNamesFor = (agent) => root.tools.getAll(agent).map(tool => tool.name).sort()
 
   const mainAgent = agentsMap.get(mainBot.sessionId)
   const memberAgent = agentsMap.get(memberBot.sessionId)
 
   // Verify `when` gating across Main Bot, Member Bot, and Project session
-  assert.deepEqual(await toolNamesFor(projectAgent), [])
-  assert.deepEqual(await toolNamesFor(memberAgent), ['omnimux_bot_list', 'omnimux_bot_list_models', 'omnimux_bot_update'])
-  assert.deepEqual(await toolNamesFor(mainAgent), [
+  assert.deepEqual(toolNamesFor(projectAgent), [])
+  assert.deepEqual(toolNamesFor(memberAgent), ['omnimux_bot_list', 'omnimux_bot_list_models', 'omnimux_bot_update'])
+  assert.deepEqual(toolNamesFor(mainAgent), [
     'omnimux_bot_create', 'omnimux_bot_list', 'omnimux_bot_list_models', 'omnimux_bot_stop', 'omnimux_bot_update',
   ])
 
@@ -430,19 +422,25 @@ test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Membe
   for (const d of [dshHome, wsDir]) mkdirSync(d, { recursive: true })
 
   const root = new Context()
+  const dataFiber = root.plugin(PersistedSessionDataService)
   const projFiber = root.plugin(SessionProjectionRegistry)
   const promptFiber = root.plugin(SystemPrompt)
   const toolsFiber = root.plugin(ToolsService)
+  await dataFiber
   await projFiber
   await promptFiber
   await toolsFiber
+  const nativeToolsFiber = root.plugin(NativeToolRegistry)
+  await nativeToolsFiber
   const loopFiber = root.plugin({ name: 'test-loop-when', inject: ['systemPrompt', 'tools'], apply() {} })
   await loopFiber
   t.after(async () => {
     await loopFiber.dispose()
+    await nativeToolsFiber.dispose()
     await toolsFiber.dispose()
     await promptFiber.dispose()
     await projFiber.dispose()
+    await dataFiber.dispose()
   })
 
   const agentsMap = new Map()
@@ -506,18 +504,7 @@ test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Membe
   const runtime = await createBotRuntime(fakeCtx)
   t.after(() => runtime.close())
 
-  const toolNamesFor = async (agent) => {
-    const toolSet = await root.tools.resolve({
-      agent,
-      modelSelection: { provider: 'fixture', model: 'fixture' },
-      signal: new AbortController().signal,
-    })
-    try {
-      return root.tools.schemas(agent, toolSet).map(s => s.name).sort()
-    } finally {
-      toolSet.dispose()
-    }
-  }
+  const toolNamesFor = (agent) => root.tools.getAll(agent).map(tool => tool.name).sort()
 
   const projectAgent = makeAgent('project-1')
   const mainBot = await runtime.run({ requestId: 'r1', action: 'createBot', name: 'Main', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
@@ -530,10 +517,10 @@ test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Membe
   const outsiderFg = agentsMap.get(outsider.sessionId)
 
   // 1. Project session sees ZERO omnimux_bot_* tools
-  assert.deepEqual(await toolNamesFor(projectAgent), [])
+  assert.deepEqual(toolNamesFor(projectAgent), [])
 
   // 2. Non-Main Bot foreground (0 groups) sees NO group_* tools, sees memory tools
-  const alphaToolsBefore = await toolNamesFor(alphaFg)
+  const alphaToolsBefore = toolNamesFor(alphaFg)
   assert.equal(alphaToolsBefore.some(n => n.startsWith('omnimux_bot_group_')), false)
   assert.ok(alphaToolsBefore.includes('omnimux_bot_read_own_chat'))
   assert.ok(alphaToolsBefore.includes('omnimux_bot_remember'))
@@ -541,7 +528,7 @@ test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Membe
   assert.ok(alphaToolsBefore.includes('omnimux_bot_recall'))
 
   // 3. Main Bot foreground (0 groups) sees ONLY omnimux_bot_group_create among group_* tools
-  const mainToolsBefore = await toolNamesFor(mainAgent)
+  const mainToolsBefore = toolNamesFor(mainAgent)
   assert.deepEqual(mainToolsBefore.filter(n => n.startsWith('omnimux_bot_group_')), ['omnimux_bot_group_create'])
 
   // Create a group with Alpha (admin) and Beta (member); Outsider is NOT a member
@@ -557,11 +544,11 @@ test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Membe
   const betaRoomAgent = agentsMap.get(betaRoomSid)
 
   // 4. Project session still sees ZERO tools; Outsider sees NO group_* tools
-  assert.deepEqual(await toolNamesFor(projectAgent), [])
-  assert.equal((await toolNamesFor(outsiderFg)).some(n => n.startsWith('omnimux_bot_group_')), false)
+  assert.deepEqual(toolNamesFor(projectAgent), [])
+  assert.equal((toolNamesFor(outsiderFg)).some(n => n.startsWith('omnimux_bot_group_')), false)
 
   // 5. Non-Main Group Member inside group session sees group_{post,read,task,todo,goal} + read_own_chat, NOT create/update/delete/note
-  const betaRoomTools = await toolNamesFor(betaRoomAgent)
+  const betaRoomTools = toolNamesFor(betaRoomAgent)
   assert.deepEqual(betaRoomTools.filter(n => n.startsWith('omnimux_bot_group_')), [
     'omnimux_bot_group_goal',
     'omnimux_bot_group_post',
@@ -573,7 +560,7 @@ test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Membe
   assert.equal(betaRoomTools.includes('omnimux_bot_note'), false)
 
   // 6. Non-Main Group Admin inside group session also sees group_update (still not create/delete)
-  const alphaRoomTools = await toolNamesFor(alphaRoomAgent)
+  const alphaRoomTools = toolNamesFor(alphaRoomAgent)
   assert.deepEqual(alphaRoomTools.filter(n => n.startsWith('omnimux_bot_group_')), [
     'omnimux_bot_group_goal',
     'omnimux_bot_group_post',
@@ -584,7 +571,7 @@ test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Membe
   ])
 
   // 7. Main Bot (>= 1 group) sees all group tools except group_task (since Main is not inside a group session)
-  const mainToolsAfter = await toolNamesFor(mainAgent)
+  const mainToolsAfter = toolNamesFor(mainAgent)
   assert.deepEqual(mainToolsAfter.filter(n => n.startsWith('omnimux_bot_group_')), [
     'omnimux_bot_group_create',
     'omnimux_bot_group_delete',
@@ -596,13 +583,7 @@ test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Membe
   ])
 
   // 8. read_own_chat.execute refuses projectAgent even if args.botId is spoofed
-  const readOwnReg = await root.tools.resolve({
-    agent: mainAgent,
-    modelSelection: { provider: 'fixture', model: 'fixture' },
-    signal: new AbortController().signal,
-  })
-  const readOwnDef = root.tools.get('omnimux_bot_read_own_chat', mainAgent, readOwnReg)
-  readOwnReg.dispose()
+  const readOwnDef = root.tools.get('omnimux_bot_read_own_chat', mainAgent)
   await assert.rejects(
     () => readOwnDef.execute({ botId: mainBot.botId }, { agent: projectAgent, callId: 'spoof' }),
     { code: 'forbidden' },
@@ -617,6 +598,6 @@ test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Membe
   await runtime.run({ requestId: 'r-local', action: 'updateBot', botId: alpha.botId, model: 'local-claude-code/sonnet' })
   const localAlphaBot = runtime.snapshot().bots.find(b => b.id === alpha.botId)
   const localAlphaAgent = makeAgent(localAlphaBot.sessionId)
-  const localTools = await toolNamesFor(localAlphaAgent)
+  const localTools = toolNamesFor(localAlphaAgent)
   assert.equal(localTools.includes('omnimux_bot_approve_cli_action'), true)
 })

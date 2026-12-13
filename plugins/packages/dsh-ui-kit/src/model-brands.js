@@ -318,7 +318,7 @@ export const BRAND_CATALOG = Object.freeze({
     company: 'MiniMax',
     series: Object.freeze({ zh: '海螺', en: 'Hailuo' }),
     primaryColor: '#10B981',
-    models: Object.freeze(['minimax-h3', 'minimax-video', 'hailuo-01', 'minimax-chat']),
+    models: Object.freeze(['minimax-h3', 'minimax-h3-video', 'minimax-video', 'hailuo-01', 'minimax-chat']),
     color: Object.freeze({
       viewBox: '0 0 24 24',
       fill: 'currentColor',

@@ -274,4 +274,68 @@ describe('Loopback CDP isolated-world session engine', () => {
     await guard.stop()
     await session.dispose()
   })
+
+  it('rejects in-flight and subsequent calls on socket close/error with STALE_CDP-compatible WebSocket closed messages', async () => {
+    const stalePattern = /WebSocket(?:\s+is\s+already)?\s+closed/i
+    const sockets = []
+    class HangingWs extends makeFakeWebSocket({ openSync: true, responder: () => ({}) }) {
+      constructor(url) {
+        super(url)
+        sockets.push(this)
+      }
+      send(raw) {
+        const req = JSON.parse(raw)
+        this.sent.push(req)
+        if (req.method === 'Page.getFrameTree') return
+        const result = req.method === 'Target.getTargets'
+          ? { targetInfos: [{ targetId: 't-drop', type: 'page', url: 'https://www.tiktok.com/' }] }
+          : req.method === 'Target.attachToTarget'
+            ? { sessionId: 's-drop' }
+            : {}
+        setTimeout(() => {
+          this.emit('message', { data: JSON.stringify({ id: req.id, result }) })
+        }, 0)
+      }
+    }
+
+    const sessionClose = await createCdpPageSession({
+      wsEndpoint: 'ws://127.0.0.1:9558/devtools/browser/drop',
+      background: false,
+      WebSocketImpl: HangingWs,
+    })
+    const pendingCloseCall = sessionClose.evalMain('1')
+    sockets[0].close()
+    await assert.rejects(
+      pendingCloseCall,
+      (err) => err instanceof SocialError && err.code === 'runtime-unavailable' && stalePattern.test(err.message),
+    )
+    await assert.rejects(
+      () => sessionClose.evalMain('1'),
+      (err) => err instanceof SocialError && err.code === 'runtime-unavailable' && stalePattern.test(err.message),
+    )
+
+    const closedRaw = createRawCdpClient('ws://127.0.0.1:9558/devtools/browser/raw-drop', { WebSocketImpl: HangingWs })
+    await closedRaw.open()
+    sockets[1].close()
+    await assert.rejects(
+      () => closedRaw.open(),
+      (err) => err instanceof SocialError && err.code === 'runtime-unavailable' && stalePattern.test(err.message),
+    )
+
+    const sessionError = await createCdpPageSession({
+      wsEndpoint: 'ws://127.0.0.1:9559/devtools/browser/err',
+      background: false,
+      WebSocketImpl: HangingWs,
+    })
+    const pendingErrCall = sessionError.evalMain('1')
+    sockets[2].emit('error', { message: 'ECONNRESET' })
+    await assert.rejects(
+      pendingErrCall,
+      (err) => err instanceof SocialError && err.code === 'runtime-unavailable' && stalePattern.test(err.message),
+    )
+    await assert.rejects(
+      () => sessionError.evalMain('1'),
+      (err) => err instanceof SocialError && err.code === 'runtime-unavailable' && stalePattern.test(err.message),
+    )
+  })
 })

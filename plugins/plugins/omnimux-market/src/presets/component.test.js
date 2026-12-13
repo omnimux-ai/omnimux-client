@@ -6,22 +6,22 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
-const modalPath = new URL('../../../omnimux/src/client/presets/CreativePresetsModal.jsx', import.meta.url).pathname
+const modalPath = new URL('../../../../packages/client-shared/src/presets/CreativePresetsModal.jsx', import.meta.url).pathname
 const output = await build({
   entryPoints: [modalPath],
   bundle: true,
   write: false,
   format: 'cjs',
   platform: 'node',
-  absWorkingDir: new URL('../../../omnimux/src/client/presets', import.meta.url).pathname,
-  external: ['react', 'react-dom', '../components/SplitModalDialog.jsx']
+  absWorkingDir: new URL('../../../../packages/client-shared/src/presets', import.meta.url).pathname,
+  external: ['react', 'react-dom', '../split-modal-dialog.jsx']
 })
 
 const module = { exports: {} }
 // 模拟 SplitModalDialog 避免依赖完整客户端外壳
 const req = createRequire(import.meta.url)
 const customReq = (id) => {
-  if (id.includes('SplitModalDialog.jsx')) {
+  if (id.includes('split-modal-dialog')) {
     return {
       SplitModalDialog: ({ isOpen, onClose, leftContent, children, footer, leftTitle }) => {
         if (!isOpen) return null

@@ -22,7 +22,7 @@ const require = createRequire(import.meta.url)
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://127.0.0.1/' })
 for (const key of [
   'window', 'document', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement',
-  'Element', 'Node', 'navigator', 'Event', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle',
+  'Element', 'Node', 'navigator', 'Event', 'KeyboardEvent', 'MouseEvent', 'File', 'Blob', 'getComputedStyle',
 ]) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
 }
@@ -474,6 +474,10 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     )
     assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
     assert.equal(zh.tabAccounts.length, 4)
+    assert.equal(zh.tabAccounts, '账号环境')
+    assert.equal(zh.pubGoAccounts, '前往账号环境')
+    assert.equal(zh.anaGoAccounts, '前往账号环境')
+    assert.ok(zh.anaEmptyNoAccountsDesc.includes('账号环境'))
     assert.equal(zh.tabPublish.length, 4)
     assert.equal(zh.tabAnalytics.length, 4)
     assert.equal(zh.tabRisk.length, 4)
@@ -487,5 +491,236 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     const clientBundle = await readFile(join(here, '../../lib/client.js'), 'utf8')
     assert.ok(clientBundle.includes('id: "omnimux-social"'))
     assert.ok(clientBundle.includes('omnimux-social:workbench'))
+    assert.ok(clientBundle.includes('账号环境') || clientBundle.includes('\\u8D26\\u53F7\\u73AF\\u5883'))
+    assert.equal(clientBundle.includes('账号矩阵') || clientBundle.includes('\\u8D26\\u53F7\\u77E9\\u9635'), false)
+  })
+
+  it('completes 添加素材 -> 资产库 picking, custom video cover persistence round-trip, and draft edit restoration in SocialStage + HTTP', async () => {
+    const dir = await makeDir()
+    const registeredTools = new Map()
+    const mockCtx = {
+      tools: {
+        register: (def) => { registeredTools.set(def.name, def); return () => {} },
+        list: () => [...registeredTools.values()],
+      },
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+      effect: () => {},
+      provide: () => {},
+    }
+    const handle = apply(mockCtx, {
+      releaseChannel: 'development',
+      home: dir,
+      dshHome: join(dir, 'dsh'),
+    })
+    const http = createHttpHandler(handle.dispatcher, mockCtx.logger)
+    const accRes = await http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/accounts',
+      host: '127.0.0.1:45120',
+      origin: 'http://127.0.0.1:45120',
+      body: { platform: 'douyin', handle: '@dy_e2e_cover', profileId: 'p_dy_1' },
+    })
+    assert.equal(accRes.status, 200)
+    const accId = accRes.body.account.id
+
+    const vidUpload = await http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/publish/media/upload',
+      host: '127.0.0.1:45120',
+      origin: 'http://127.0.0.1:45120',
+      headers: { 'x-file-name': 'clip.mp4' },
+      rawBody: Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 0x00, 0x00, 0x00, 0x00]),
+    })
+    const covUpload = await http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/publish/media/upload',
+      host: '127.0.0.1:45120',
+      origin: 'http://127.0.0.1:45120',
+      headers: { 'x-file-name': 'cover.png' },
+      rawBody: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    })
+    assert.equal(vidUpload.status, 200)
+    assert.equal(covUpload.status, 200)
+
+    const httpDraftRes = await http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/publish/records',
+      host: '127.0.0.1:45120',
+      origin: 'http://127.0.0.1:45120',
+      body: {
+        platform: 'douyin',
+        mode: 'video',
+        title: 'HTTP Cover Draft',
+        caption: 'Round-trip body',
+        accountIds: [accId],
+        mediaHashes: [vidUpload.body.media.sha256],
+        coverMode: 'custom',
+        coverHash: covUpload.body.media.sha256,
+      },
+    })
+    assert.equal(httpDraftRes.status, 200)
+    assert.strictEqual(httpDraftRes.body.record.coverMode, 'custom')
+    assert.strictEqual(httpDraftRes.body.record.cover?.sha256, covUpload.body.media.sha256)
+    const getRec = await http.dispatch({ method: 'GET', url: `/omnimux/social/publish/records/${httpDraftRes.body.record.id}` })
+    assert.strictEqual(getRec.body.record.cover?.sha256, covUpload.body.media.sha256)
+
+    // UI E2E flow with stateful mock API + Asset Library
+    const prevFetch = globalThis.fetch
+    const savedRecords = []
+    let nextUploadIdx = 0
+    const videoSha = '1'.repeat(64)
+    const coverSha = '2'.repeat(64)
+    const stagedMap = new Map([
+      [videoSha, { sha256: videoSha, kind: 'video', fileName: 'studio.mp4', bytes: 2048 }],
+      [coverSha, { sha256: coverSha, kind: 'image', fileName: 'hero-cover.png', bytes: 1024 }],
+    ])
+    const setInput = (el, val) => {
+      delete el.value
+      el.value = val
+      el.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    }
+
+    globalThis.fetch = async (rawUrl, init = {}) => {
+      const url = String(rawUrl)
+      if (url.endsWith('/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            driver: 'pibrowse',
+            agent: { installed: true },
+            core: { installed: true },
+            sidecar: { running: true, state: 'running' },
+            mcp: { registered: true, liveToolsCount: 19, expectedToolsCount: 19 },
+            team: { signedIn: false },
+            accountStats: { accountsTotal: 1, loggedInAccounts: 1, agentUsableAccounts: 1 },
+          }),
+        }
+      }
+      if (url.includes('/accounts')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            groups: [],
+            accounts: [{ id: 'acc_dy_e2e', platform: 'douyin', handle: '@dy_e2e', status: 'active', loginState: 'logged_in', agent_usable: true, consistency: { level: 'pass', score: 100, checks: [] } }],
+          }),
+        }
+      }
+      if (url.includes('/omnimux/assets/library/preview')) {
+        const isVid = url.includes('f_vid')
+        return {
+          ok: true,
+          status: 200,
+          blob: async () => new dom.window.Blob([isVid ? 'mp4' : 'png'], { type: isVid ? 'video/mp4' : 'image/png' }),
+        }
+      }
+      if (url.includes('/omnimux/assets/library')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            assets: [
+              { id: 'ast_v', name: 'E2E Video', type: 'scene', tags: ['Cut'], files: [{ id: 'f_vid', original_name: 'studio.mp4', real_path: '', kind: 'file', size: 2048, visible: true }] },
+              { id: 'ast_i', name: 'E2E Cover', type: 'prop', tags: ['Poster'], files: [{ id: 'f_img', original_name: 'hero-cover.png', real_path: '', kind: 'file', size: 1024, visible: true }] },
+            ],
+          }),
+        }
+      }
+      if (url.includes('/publish/media/upload')) {
+        nextUploadIdx += 1
+        const media = nextUploadIdx === 1 ? stagedMap.get(videoSha) : stagedMap.get(coverSha)
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, media }) }
+      }
+      if (url.includes('/publish/records') && String(init.method || 'GET').toUpperCase() === 'POST') {
+        const body = JSON.parse(init.body)
+        const rec = {
+          id: 'pub_e2e_cover',
+          platform: body.platform,
+          mode: body.mode,
+          title: body.title,
+          caption: body.caption || '',
+          visibility: body.visibility,
+          media: (body.mediaHashes || []).map((sha) => stagedMap.get(sha)).filter(Boolean),
+          coverMode: body.coverMode,
+          cover: body.coverHash ? stagedMap.get(body.coverHash) : null,
+          status: 'draft',
+          tasks: [{ id: 'pt_e2e', accountId: 'acc_dy_e2e', handle: '@dy_e2e', platform: 'douyin', status: 'draft' }],
+        }
+        savedRecords.unshift(rec)
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, record: rec }) }
+      }
+      if (url.includes('/publish/records')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, records: savedRecords }) }
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('内容发布'))
+      await act(async () => { pubTab.click() })
+      await flushUi()
+
+      // Open 添加素材 -> 资产库 and confirm E2E Video
+      const addTrigger = host.querySelector('[data-add-media-trigger="true"]')
+      assert.strictEqual(addTrigger?.textContent?.trim(), '添加素材')
+      await act(async () => { addTrigger.click() })
+      const libMenu = [...host.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.includes('资产库'))
+      await act(async () => { libMenu.click() })
+      await flushUi()
+
+      const vidCard = [...host.querySelectorAll('.omx-asset-pick-card, [role="checkbox"]')].find((el) => el.textContent.includes('E2E Video'))
+      await act(async () => { vidCard.click() })
+      const confirmVidBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes('确认添加'))
+      await act(async () => { confirmVidBtn.click() })
+      await flushUi()
+
+      // Switch to 自定义封面 -> pick E2E Cover from Asset Library
+      const customModeBtn = host.querySelector('[data-cover-mode-option="custom"]')
+      await act(async () => { customModeBtn.click() })
+      const covLibBtn = host.querySelector('[data-cover-action="library"]')
+      await act(async () => { covLibBtn.click() })
+      await flushUi()
+
+      const imgCard = [...host.querySelectorAll('.omx-asset-pick-card, [role="checkbox"]')].find((el) => el.textContent.includes('E2E Cover'))
+      await act(async () => { imgCard.click() })
+      const confirmCovBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes('确认添加'))
+      await act(async () => { confirmCovBtn.click() })
+      await flushUi()
+      assert.strictEqual(host.querySelector('[data-cover-custom-preview="true"]')?.getAttribute('data-filled'), 'true')
+
+      // Enter title and save draft -> verify persisted coverMode/coverHash -> inspect & edit draft back
+      const titleInput = host.querySelector('#omx-pub-title')
+      await act(async () => { setInput(titleInput, 'E2E Cover Title') })
+      const saveBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubSubmitCreate)
+      assert.ok(saveBtn)
+      await act(async () => { saveBtn.click() })
+      await flushUi()
+
+      assert.strictEqual(savedRecords.length, 1)
+      assert.strictEqual(savedRecords[0].coverMode, 'custom')
+      assert.strictEqual(savedRecords[0].cover?.sha256, coverSha)
+      const listThumb = host.querySelector('img.omnimux-social-pub-thumb-media')
+      assert.match(listThumb?.getAttribute('src') || '', new RegExp(coverSha))
+
+      const editBtn = host.querySelector('[data-pub-edit-record]')
+      assert.ok(editBtn)
+      await act(async () => { editBtn.click() })
+      await flushUi()
+      assert.strictEqual(host.querySelector('[data-cover-mode-option="custom"]')?.getAttribute('data-active'), 'true')
+      assert.strictEqual(host.querySelector('[data-cover-custom-preview="true"]')?.getAttribute('data-filled'), 'true')
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
   })
 })

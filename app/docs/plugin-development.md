@@ -237,9 +237,9 @@ OmniMux 插件遵循双面交付铁律：面向用户的 **UI 交互面**（`dsh
     "dsh-ui-kit": "^0.1.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-client-ui-primitives": ">=0.2.3-alpha.2 <0.3.0-0",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0"
+    "@deepseek-ai/dsh-client-ui-primitives": ">=0.3.0-alpha.1 <0.4.0-0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }
 ```

@@ -35,7 +35,7 @@ function extractTemplate(source, anchor) {
 }
 
 const stylesSource = readFileSync(
-  new URL('../../src/client/session-guide/styles.js', import.meta.url),
+  new URL('../../../../packages/client-shared/src/session-guide/styles.js', import.meta.url),
   'utf8'
 )
 const GUIDE_CSS = extractTemplate(stylesSource, 'export const GUIDE_CSS = `').replace(

@@ -8,7 +8,8 @@
  */
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, extname, isAbsolute } from 'node:path'
+import { basename, extname, isAbsolute } from 'node:path'
+import { atomicWriteFileSync } from '../lib/host-kit.js'
 import { emptyBrandStrategy, isDigitalProduct, isPlainStrategy, normalizeBrandStrategy } from './brand-strategy.js'
 import { ProductsError } from './errors.js'
 
@@ -98,18 +99,6 @@ export function newRecordId(prefix) {
  */
 function str(value) {
   return typeof value === 'string' ? value : ''
-}
-
-/**
- * @param {typeof DEFAULT_FS} fs
- * @param {string} file
- * @param {string} text
- */
-function atomicWrite(fs, file, text) {
-  fs.mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-  const tmp = `${file}.tmp`
-  fs.writeFileSync(tmp, text, { mode: 0o600 })
-  fs.renameSync(tmp, file)
 }
 
 /**
@@ -461,11 +450,11 @@ export function createLibraryStore(opts = {}) {
   let state = loadState()
 
   function persist() {
-    atomicWrite(fs, paths.libraryFile, `${JSON.stringify({
+    atomicWriteFileSync(paths.libraryFile, `${JSON.stringify({
       schema: 1,
       revision: state.revision,
       products: state.products,
-    }, null, 2)}\n`)
+    }, null, 2)}\n`, { fs, mode: 0o600, dirMode: 0o700, fsync: false })
   }
 
   function fieldsFrom(input) {

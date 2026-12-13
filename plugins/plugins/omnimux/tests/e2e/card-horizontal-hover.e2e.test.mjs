@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 test('E2E: 模板与技能卡片横版化(16:10)及货架轨道防截断配置', () => {
-  const stylesPath = path.resolve('plugins/omnimux/src/client/session-guide/styles.js');
+  const stylesPath = path.resolve('packages/client-shared/src/session-guide/styles.js');
   assert.ok(fs.existsSync(stylesPath), '必须存在 styles.js');
   const code = fs.readFileSync(stylesPath, 'utf8');
 

@@ -43,7 +43,7 @@ manager.setFeatures('desktop', { market: true, remoteControl: false })
 // platform: the picker under test is Next's own Desktop occupant over the injected
 // `__DSH_DIRECTORY_PICKER__`, not the official native flow a trust-free Host would mount.
 const host = new DesktopHostProcess(process.execPath, root, manager.directory('desktop'), undefined,
-  { ...process.env, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1', DSH_NEXT_TRUSTED_HOSTS: JSON.stringify(['192.0.2.10']) },
+  { ...process.env, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1', DSH_NEXT_PREFERENCES: JSON.stringify({ port: 0 }), DSH_NEXT_TRUSTED_HOSTS: JSON.stringify(['192.0.2.10']) },
   undefined, undefined, undefined, join(root, 'lib', 'host.js'))
 const shortcutPreferences = desktopKeybindings(home, 'macos', () => {})
 let browser
@@ -55,8 +55,11 @@ try {
   // The trusted authority above made the Host compose the browse interaction; the Desktop
   // document below must still adopt the injected path through Next's own occupant.
   const roster = JSON.stringify(ready.injections)
-  assert.ok(roster.includes('@deepseek-ai/dsh-client-ui-directory-picker-browse'), 'the Host mounted the browse directory flow')
-  assert.ok(!roster.includes('@deepseek-ai/dsh-client-ui-directory-picker-native'), 'the Host left the native directory flow unmounted')
+  for (const surface of ['browse', 'native']) {
+    assert.ok(roster.includes(`@deepseek-ai/dsh-client-ui-directory-picker-${surface}`), `Web registers the ${surface} directory factory`)
+  }
+  const pickerBackend = ready.injections.find(injection => injection.kind === 'global' && injection.name === '__DSH_DIRECTORY_PICKER_BACKEND__')
+  assert.deepEqual(pickerBackend?.value, { kind: 'browse' }, 'The LAN authority selects the browse backend')
   const streamBaseUrl = new URL(ready.url).origin
   const cookie = await authenticateWebHost(ready.url)
   const cookieSeparator = cookie.indexOf('=')
@@ -484,10 +487,23 @@ try {
   await communityChoice.getByText('DSH Desktop 内置的开放插件市场，支持添加和选择自定义插件数据源。').waitFor()
   assert.equal(await dshChoice.getByRole('link', { name: 'awesome-dsh-plugin', exact: true }).count(), 1)
   const waitSelected = async choice => {
-    await page.waitForFunction(selector => {
-      const choice = document.querySelector(selector)
-      return choice?.getAttribute('aria-checked') === 'true' && choice.getAttribute('aria-disabled') !== 'true'
-    }, choice)
+    try {
+      await page.waitForFunction(selector => {
+        const choice = document.querySelector(selector)
+        return choice?.getAttribute('aria-checked') === 'true' && choice.getAttribute('aria-disabled') !== 'true'
+      }, choice)
+    } catch (error) {
+      if (choice.startsWith('[data-next-markets]')) {
+        console.error(await page.evaluate(() => ({
+          markets: Array.from(document.querySelectorAll('[data-next-markets] [role="radio"]'), row => ({
+            checked: row.getAttribute('aria-checked'), disabled: row.getAttribute('aria-disabled'),
+          })),
+          hasError: document.querySelector('[data-next-plugin-controls] [role="alert"]') !== null,
+          hasStatus: document.querySelector('[data-next-markets] [role="status"]') !== null,
+        })))
+      }
+      throw error
+    }
   }
   await communityChoice.click({ position: { x: 10, y: 10 } })
   await waitSelected('[data-next-markets] [role="radio"]:first-child')
@@ -496,7 +512,14 @@ try {
   await marketFooter.waitFor()
   // Exercise pointer selection and optional-plugin teardown before AA can load
   // and accidentally claim an untagged settings sheet for its own lifetime.
-  await dshChoice.click({ position: { x: 10, y: 10 } })
+  const [marketSwitch] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/pluginManager/setBundleEnabled'
+      && response.request().method() === 'POST'),
+    dshChoice.click({ position: { x: 10, y: 10 } }),
+  ])
+  const switchResult = await marketSwitch.json()
+  assert.equal(switchResult.result.ok, true, switchResult.result.error?.code)
+  assert.equal(switchResult.result.value.application, 'applied', switchResult.result.value.error?.code)
   await waitSelected('[data-next-markets] [role="radio"]:last-child')
   await assertMarketStyles('after the first pointer switch')
   await communityChoice.click({ position: { x: 10, y: 10 } })

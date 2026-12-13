@@ -238,4 +238,14 @@ describe('dsh-ui-kit/model-brands resolution', () => {
     assert.equal(visual.kind, 'svg')
     assert.equal(visual.brandId, 'alibaba')
   })
+
+  it('registers minimax-h3-video in BRAND_CATALOG.minimax.models without removing legacy minimax-h3', () => {
+    const models = BRAND_CATALOG.minimax.models
+    assert.ok(models.includes('minimax-h3-video'))
+    assert.ok(models.includes('minimax-h3'))
+    assert.equal(resolveModelBrand('minimax-h3-video'), 'minimax')
+    const info = getBrandInfo('minimax-h3-video')
+    assert.equal(info.id, 'minimax')
+    assert.ok(info.models.includes('minimax-h3-video'))
+  })
 })

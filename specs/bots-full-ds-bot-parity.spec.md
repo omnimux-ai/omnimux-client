@@ -8,7 +8,7 @@
 
 ### 1.1 六大核心支柱
 
-1. **建队与 Main Bot 体系（Pillar 1 · M0+M1）**：Main Bot 分级角色权限、状态模型 `botDomain` v2、Bot 与分组侧栏（`sections`）、个体运行配置（名称/角色/指令/独立模型与思考强度/Agent 预设/权限预设/最多 8 个 `extraDirs`/颜色与头像）、五个基础团队工具，以及五标签右侧 `BotInspector` 骨架。
+1. **建队与 Main Bot 体系（Pillar 1 · M0+M1）**：Main Bot 分级角色权限、状态模型 `botDomain` v2、Bot 与分组侧栏（`sections`）、个体运行配置（名称/角色/指令/独立模型与思考强度/Agent 预设/权限预设/最多 8 个 `extraDirs`/颜色与头像）、五个基础团队工具，以及右侧 `BotInspector` 的概览、任务、记忆和设置页签。对话有历史分段时，在记忆和设置之间显示「分段」。[桌面验收](bots-inspector-golden.spec.md)
 2. **1v1 跨 Bot 协作与后台任务闭环（Pillar 2 · M2）**：基于 `node:sqlite` 的 5 表协调真相库（`works` / `calls` / `inbox` / `waits` / `ready`）、Call & Return 工单派活（`#W…`）、阻塞反问（`ask_back`）与回复（`answer_work`）、零唤醒静默便签（`note`）、等待图 BFS 判环、硬信号停滞暂停、忙态前台 `bot-handoff` 自动分流、`fg-handoff` 前台转后台，以及后台任务 5 工具闭环与 `TaskHeaderBar`。
 3. **多 Bot 群聊协作与主视图（Pillar 3 · M3）**：群聊实体（2–12 名非隐私成员、`admin` / `everyone` 回复模式）、只追加 JSONL 账本（`ledger/group-<roomId>.jsonl` 与 1v1 `pair-*.jsonl`，32 MiB LRU + 尾行截断自愈）、三态零回声协议（`visible` / `invite` / `call`，Bot 正文 `@Name` 仅高亮不唤醒）、成员隐藏原生 Session、SQLite 持久化 `room-reports`、群任务板（`group_task`）、群共享待办（`group_todo`）、群 Goal 分阶段验收（`group_goal`），以及挂载在 DSH 原生 `main` keyed slot（`omnimux-bots:room`）的群聊主视图与 `@` 补全输入。
 4. **分层记忆、上下文管家与跨段检索（Pillar 4 · M4）**：Bot / 群 / 团队三作用域 Markdown 记忆（`pending.json` 原子发布 WAL + `journal.jsonl` 单条撤销）、`agent/pre-step` 四层读取机制（2% 常驻快照、增量水位更新、BM25 自动召回最多 5 条、按需读写工具）、空闲审查（过滤 `im:` / `api:` 等外部不可信注入）与每日整理（支持整批撤销，均经 Hub `omnimuxBotLlmBridge.completeAuxiliary`）、SQLite FTS5 trigram 跨段与脱敏工具输出索引（`chat-index.sqlite`）及全量升级后的 `omnimux_bot_read_own_chat`、上下文管家自动压缩检查点 `[Checkpoint N]` 与原子换段 `[Handoff]` 交接包（复用 `ctx.compaction` 与 `omnimuxBotLlmBridge.registerZeroLlmInterceptor` 零 LLM 确认）、3 个 M4 记忆工具（累计 27 个），以及集成至 `BotInspector`「记忆」标签页与 `GroupDrawer` 第 4 标签页「群记忆」的 `MemoryPanel.jsx`。

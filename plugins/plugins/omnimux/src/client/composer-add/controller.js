@@ -1,12 +1,11 @@
 import { inferKindFromName, MAX_ATTACHMENTS } from './kind.js'
-import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js'
-import { promptForCard, tabForKind } from './library-stage-model.js'
-import { adaptCardToAttachmentPayload } from '../workbench/asset-hub-data.js'
-import { getGlobalAssetHubNavStore } from '../workbench/asset-hub-store.js'
-import { ASSET_HUB_TAB_ID } from '../workbench/geometry.js'
+import { resolveProductPreview } from '@omnimux/client-shared/product-attachment-sync'
+import { promptForCard, tabForKind } from '@omnimux/client-shared/library-stage-model'
+import { adaptCardToAttachmentPayload } from '@omnimux/client-shared/asset-hub-data'
+import { getGlobalAssetHubNavStore, ASSET_HUB_TAB_ID } from '@omnimux/client-shared/asset-hub-store'
 
 /**
- * @typedef {import('../attachments/store.ts').AttachmentStore} AttachmentStore
+ * @typedef {import('@omnimux/client-shared/attachments-store').AttachmentStore} AttachmentStore
  * @typedef {{ ok: boolean, status: number, body: object }} JsonResponse
  * @typedef {{ id: number, sessionId: string, kind: 'library' | 'product' | 'inspiration', importing: boolean, selection: AbortController }} Operation
  */

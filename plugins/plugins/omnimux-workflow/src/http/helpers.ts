@@ -6,6 +6,11 @@
  * is the original canvasRoutes / projects/routes copy, not a new protocol.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  HttpBodyError,
+  readJsonBody as hostKitReadJsonBody,
+  sendJson as hostKitSendJson,
+} from '../../lib/host-kit.js';
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
@@ -16,14 +21,9 @@ export const MAX_JSON_BODY_BYTES = 1024 * 1024;
 export const SECRET_PATTERN = /(?:^|[^A-Za-z0-9])sk-(?:proj-)?[A-Za-z0-9]{8,}|access_token/;
 
 export function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body);
-  if (SECRET_PATTERN.test(text)) {
-    res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ error: 'refused to emit a secret' }));
-    return;
-  }
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  res.end(text);
+  hostKitSendJson(res, status, body, {
+    secretGuard: (text) => SECRET_PATTERN.test(text),
+  });
 }
 
 /** Thrown by readJsonBody when the incoming body exceeds the byte cap. */
@@ -41,21 +41,13 @@ export async function readJsonBody(
   req: IncomingMessage,
   maxBytes: number = MAX_JSON_BODY_BYTES,
 ): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buffer = chunk as Buffer;
-    total += buffer.length;
-    if (total > maxBytes) {
+  try {
+    return await hostKitReadJsonBody(req, { maxBytes });
+  } catch (err) {
+    if (err instanceof HttpBodyError && err.code === 'payload-too-large') {
       throw new JsonBodyLimitError(maxBytes);
     }
-    chunks.push(buffer);
-  }
-  if (chunks.length === 0) return {};
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
-  } catch {
-    return null;
+    throw err;
   }
 }
 

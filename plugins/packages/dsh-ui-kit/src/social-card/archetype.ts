@@ -1,3 +1,4 @@
+import { detectPlatformFromHost, toContentPlatformId } from "../social-platforms.js";
 import type {
   SocialCardArchetype,
   SocialCardOutlierBadge,
@@ -46,24 +47,15 @@ export function normalizeSocialPlatform(
   rawPlatform: string | undefined,
   sourceUrl?: string | undefined,
 ): SocialCardPlatform {
-  const slug = String(rawPlatform ?? "").trim().toLowerCase();
-  if (slug === "twitter") return "x";
-  if (slug === "xhs") return "xiaohongshu";
+  const slug = toContentPlatformId(rawPlatform);
   if (KNOWN_PLATFORMS.has(slug as SocialCardPlatform)) {
     return slug as SocialCardPlatform;
   }
-  const host = extractHostname(sourceUrl);
-  if (host === "x.com" || host.endsWith(".x.com") || host === "twitter.com" || host.endsWith(".twitter.com")) return "x";
-  if (host.includes("tiktok.com")) return "tiktok";
-  if (host.includes("instagram.com")) return "instagram";
-  if (host.includes("youtube.com") || host === "youtu.be") return "youtube";
-  if (host.includes("bilibili.com") || host === "b23.tv") return "bilibili";
-  if (host.includes("xiaohongshu.com") || host === "xhslink.com") return "xiaohongshu";
-  if (host.includes("douyin.com")) return "douyin";
-  if (host.includes("threads.net") || host.includes("threads.com")) return "threads";
-  if (host.includes("linkedin.com")) return "linkedin";
-  if (host.includes("substack.com")) return "substack";
-  return "web";
+  const detected = detectPlatformFromHost(extractHostname(sourceUrl), {
+    dialect: "content",
+    allowedPlatforms: KNOWN_PLATFORMS,
+  });
+  return (detected as SocialCardPlatform) || "web";
 }
 
 function isVerticalVideoRatio(ratio: number | undefined): boolean {

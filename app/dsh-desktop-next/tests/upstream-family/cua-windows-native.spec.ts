@@ -16,7 +16,7 @@ afterEach(() => {
 
 const BUNDLE = '@deepseek-ai/dsh-cua-bundle'
 const PROVIDER = '@deepseek-ai/dsh-cua-windows'
-const HELPER_FILES = ['dsh-cua-windows.exe', 'dsh-cua-windows.runtimeconfig.json', 'dsh-cua-windows.deps.json']
+const HELPER_FILES = ['dsh-cua-windows.exe', 'CuaProtocol.dll', 'System.CommandLine.dll']
 
 function temporary(prefix: string): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
@@ -33,10 +33,10 @@ function write(path: string, content: string | Buffer): void {
 function desktop(options: { bundle?: boolean; provider?: boolean } = {}): string {
   const root = temporary('desktop-cua-windows-')
   const bundle = options.bundle ?? true
-  write(join(root, 'package.json'), JSON.stringify({ name: 'dsh-desktop-next', dependencies: bundle ? { [BUNDLE]: '0.2.3-alpha.2' } : {} }))
-  if (bundle) write(join(root, 'node_modules', BUNDLE, 'package.json'), JSON.stringify({ name: BUNDLE, version: '0.2.3-alpha.2' }))
+  write(join(root, 'package.json'), JSON.stringify({ name: 'dsh-desktop-next', dependencies: bundle ? { [BUNDLE]: '0.3.0-alpha.1' } : {} }))
+  if (bundle) write(join(root, 'node_modules', BUNDLE, 'package.json'), JSON.stringify({ name: BUNDLE, version: '0.3.0-alpha.1' }))
   if (bundle && (options.provider ?? true)) {
-    write(join(root, 'node_modules', PROVIDER, 'package.json'), JSON.stringify({ name: PROVIDER, version: '0.2.3-alpha.2' }))
+    write(join(root, 'node_modules', PROVIDER, 'package.json'), JSON.stringify({ name: PROVIDER, version: '0.3.0-alpha.1' }))
     write(join(root, 'node_modules', PROVIDER, 'src', 'index.ts'), 'export const name = "cua-windows"\n')
   }
   return root
@@ -45,7 +45,7 @@ function desktop(options: { bundle?: boolean; provider?: boolean } = {}): string
 /** The provider's copy in an upstream checkout: the same release, plus the helper sources the package omits. */
 function checkout(options: { version?: string; index?: string } = {}): string {
   const root = temporary('upstream-cua-windows-')
-  write(join(root, 'package.json'), JSON.stringify({ name: PROVIDER, version: options.version ?? '0.2.3-alpha.2' }))
+  write(join(root, 'package.json'), JSON.stringify({ name: PROVIDER, version: options.version ?? '0.3.0-alpha.1' }))
   write(join(root, 'src', 'index.ts'), options.index ?? 'export const name = "cua-windows"\n')
   write(join(root, 'native', 'Directory.Build.props'), '<Project />\n')
   write(join(root, 'native', 'protocol.schema.json'), '{}\n')
@@ -58,7 +58,7 @@ function checkout(options: { version?: string; index?: string } = {}): string {
   return root
 }
 
-/** Model `dotnet publish`: check the copied sources and write a self-contained helper into the output directory. */
+/** Model `dotnet publish`: check the copied sources and write a .NET Framework helper into the output directory. */
 function publisher(product: (arch: string) => string = arch => `helper ${arch}`) {
   return vi.fn<RunDotnet>((args) => {
     const project = args[1]!
@@ -70,6 +70,7 @@ function publisher(product: (arch: string) => string = arch => `helper ${arch}`)
     const output = args[args.indexOf('--output') + 1]!
     const arch = args[args.indexOf('--runtime') + 1]!.slice('win-'.length)
     for (const file of HELPER_FILES) write(join(output, file), file.endsWith('.exe') ? product(arch) : '{}')
+    write(join(output, 'dsh-cua-windows.exe.config'), '<configuration />')
     write(join(output, 'cs', 'System.CommandLine.resources.dll'), 'satellite')
   })
 }
@@ -84,6 +85,7 @@ it('publishes the helper from a copy of the pinned sources with the provider\'s 
     '--runtime', 'win-x64', '--self-contained', 'true', '--output', join(scratch, 'publish'), '-p:EnableWindowsTargeting=true', '-p:RestoreLockedMode=true'])
   expect(helper).toBe(join(root, 'node_modules', PROVIDER, 'native', 'bin', 'win-x64', 'dsh-cua-windows.exe'))
   expect(readFileSync(helper!, 'utf8')).toBe('helper x64')
+  expect(readFileSync(join(dirname(helper!), 'dsh-cua-windows.exe.config'), 'utf8')).toBe('<configuration />')
   expect(existsSync(join(dirname(helper!), 'cs', 'System.CommandLine.resources.dll'))).toBe(true)
   // The copied sources and their intermediate files go once the helper is published.
   expect(existsSync(join(scratch, 'src'))).toBe(false)
@@ -110,6 +112,11 @@ it('reuses the earlier publish until an input of the helper changes', () => {
   prepareCuaWindowsNative(root, ['arm64'], run, source)
   expect(run).toHaveBeenCalledTimes(2)
   expect(readFileSync(helper!, 'utf8')).toBe('second')
+  // A cache missing a required assembly is rebuilt even with matching source inputs.
+  rmSync(join(root, '.desktop-build', 'cua-windows', 'arm64', 'publish', 'CuaProtocol.dll'))
+  prepareCuaWindowsNative(root, ['arm64'], run, source)
+  expect(run).toHaveBeenCalledTimes(3)
+  expect(existsSync(join(dirname(helper!), 'CuaProtocol.dll'))).toBe(true)
 })
 
 it('builds nothing for a package that does not ship the official bundle', () => {
@@ -125,7 +132,7 @@ it('fails when the package ships the bundle but its Windows provider is not inst
 })
 
 it.each([
-  ['another release', { version: '0.2.3-alpha.3' }],
+  ['another release', { version: '0.3.0-alpha.2' }],
   ['other provider sources', { index: 'export const name = "cua-windows-next"\n' }],
 ])('refuses an upstream checkout that holds %s of the provider', (_case, options) => {
   const run = publisher()
@@ -138,11 +145,11 @@ it('asks for the submodule when the upstream checkout lacks the provider', () =>
     .toThrow('git submodule update --init --recursive')
 })
 
-it('fails when the publish leaves out a file the self-contained helper needs, and publishes again next time', () => {
+it('fails when publish omits a required assembly and publishes again next time', () => {
   const root = desktop()
   const source = checkout()
   const incomplete = vi.fn<RunDotnet>((args) => { write(join(args[args.indexOf('--output') + 1]!, 'dsh-cua-windows.exe'), 'helper') })
-  expect(() => prepareCuaWindowsNative(root, ['x64'], incomplete, source)).toThrow('dsh-cua-windows.runtimeconfig.json, dsh-cua-windows.deps.json')
+  expect(() => prepareCuaWindowsNative(root, ['x64'], incomplete, source)).toThrow('CuaProtocol.dll, System.CommandLine.dll')
   const run = publisher()
   prepareCuaWindowsNative(root, ['x64'], run, source)
   expect(run).toHaveBeenCalledOnce()
@@ -194,8 +201,8 @@ function unpacked(files: Record<string, Buffer | string>): string {
   const root = temporary('app-asar-unpacked-')
   const helper = join(cuaWindowsHelperRoot(root), 'win-x64')
   write(join(helper, 'dsh-cua-windows.exe'), pe(0x8664, { pe32Plus: true }))
-  write(join(helper, 'dsh-cua-windows.runtimeconfig.json'), '{}')
-  write(join(helper, 'dsh-cua-windows.deps.json'), '{}')
+  write(join(helper, 'CuaProtocol.dll'), pe(0x14c, { clrFlags: 0x1 }))
+  write(join(helper, 'System.CommandLine.dll'), pe(0x14c, { clrFlags: 0x9 }))
   for (const [path, content] of Object.entries(files)) write(join(root, path), content)
   return root
 }
@@ -205,14 +212,11 @@ const HELPER = 'node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64'
 
 it('accepts helper code for the package CPU and architecture-neutral IL, and starts the helper once', () => {
   const root = unpacked({
-    [`${HELPER}/coreclr.dll`]: pe(0x8664, { pe32Plus: true }),
-    [`${HELPER}/System.Private.CoreLib.dll`]: pe(0x8664, { pe32Plus: true, clrFlags: 0xc }),
-    [`${HELPER}/dsh-cua-windows.dll`]: pe(0x8664, { pe32Plus: true, clrFlags: 0x1 }),
-    [`${HELPER}/System.CommandLine.dll`]: pe(0x14c, { clrFlags: 0x9 }),
+    [`${HELPER}/dsh-cua-windows.exe.config`]: '<configuration />',
     [`${HELPER}/cs/System.CommandLine.resources.dll`]: pe(0x14c, { clrFlags: 0x1 }),
   })
   const start = vi.fn<StartHelper>(refusing)
-  expect(verifyCuaWindowsHelper(root, 'x64', desktop(), start)).toBe(6)
+  expect(verifyCuaWindowsHelper(root, 'x64', desktop(), start)).toBe(4)
   expect(start).toHaveBeenCalledExactlyOnceWith(join(root, HELPER, 'dsh-cua-windows.exe'))
   // Electron's own check skips the helper, which runs as a process of its own; it still covers everything else.
   write(join(root, 'node_modules', 'addon', 'addon.node'), pe(0x8664, { pe32Plus: true }))
@@ -229,13 +233,17 @@ it.each([
   expect(() => verifyCuaWindowsHelper(root, 'x64', desktop(), refusing)).toThrow('architecture mismatch')
 })
 
-it('requires the helper of the package CPU alone, with the files its runtime reads', () => {
+it('requires the helper of the package CPU alone, with its required executable and assemblies', () => {
   expect(() => verifyCuaWindowsHelper(temporary('app-asar-unpacked-'), 'x64', desktop(), refusing)).toThrow('found none')
   const other = unpacked({ 'node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-arm64/dsh-cua-windows.exe': pe(0xaa64, { pe32Plus: true }) })
   expect(() => verifyCuaWindowsHelper(other, 'x64', desktop(), refusing)).toThrow('found win-arm64, win-x64')
-  const incomplete = unpacked({})
-  rmSync(join(incomplete, HELPER, 'dsh-cua-windows.deps.json'))
-  expect(() => verifyCuaWindowsHelper(incomplete, 'x64', desktop(), refusing)).toThrow('lacks dsh-cua-windows.deps.json')
+  const start = vi.fn<StartHelper>(refusing)
+  for (const file of HELPER_FILES) {
+    const incomplete = unpacked({})
+    rmSync(join(incomplete, HELPER, file))
+    expect(() => verifyCuaWindowsHelper(incomplete, 'x64', desktop(), start)).toThrow(`lacks ${file}`)
+  }
+  expect(start).not.toHaveBeenCalled()
 })
 
 it('rejects a packaged helper that does not start its runtime', () => {

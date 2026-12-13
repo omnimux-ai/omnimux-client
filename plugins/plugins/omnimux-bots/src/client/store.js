@@ -2,6 +2,7 @@ import { BOTS_APPROVAL, BOTS_CHANGED, BOTS_LOCAL_AGENTS_CHANGED, BOTS_MEMORY_CHA
 
 const empty = Object.freeze([])
 const emptyObject = Object.freeze({})
+export const EMPTY_ROOM_COMPOSER = Object.freeze({ draft: '', sending: false, failures: empty })
 const emptyLocalAgents = Object.freeze({ builtIn: empty, custom: empty, profiles: empty, retiredProfiles: empty, dirs: empty, refreshedAt: null })
 const ACTION_ROUTE_THRESHOLD_BYTES = 24 * 1024
 const ACTIVE_ROOM_STORAGE_KEY = 'omnimux:bots:activeRoomId'
@@ -24,6 +25,7 @@ const loading = {
   tasks: empty,
   works: empty,
   pausedWorks: empty,
+  relayFailures: empty,
   waiting: emptyObject,
   approvals: empty,
   botActivity: emptyObject,
@@ -51,6 +53,10 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
   const pending = new Map()
   const inFlightCatalogs = new Map()
   const liveSpeakersByRoom = new Map()
+  // Room drafts and unsent message bodies stay in this tab's client instance,
+  // including when the group stage is temporarily unmounted.
+  const roomComposers = new Map()
+  const roomComposerListeners = new Set()
   const lifetime = new AbortController()
   let activeRoomId = withSessionStorage(readStorage, storage => storage.getItem(ACTIVE_ROOM_STORAGE_KEY)) || undefined
   let snapshot = { ...loading, activeRoomId }
@@ -131,6 +137,12 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
         throw failure('unavailable')
       }
       const nextRooms = Array.isArray(next.rooms) ? next.rooms : empty
+      if (roomComposers.size > 0) {
+        const roomIds = new Set(nextRooms.map(room => room.id))
+        for (const roomId of roomComposers.keys()) {
+          if (!roomIds.has(roomId)) clearRoomComposer(roomId)
+        }
+      }
       const nextRoomRows = mergeRoomRowsSpeakers(Array.isArray(next.roomRows) ? next.roomRows : empty)
       publish({
         ...next,
@@ -147,6 +159,7 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
         tasks: Array.isArray(next.tasks) ? next.tasks : empty,
         works: Array.isArray(next.works) ? next.works : empty,
         pausedWorks: Array.isArray(next.pausedWorks) ? next.pausedWorks : empty,
+        relayFailures: Array.isArray(next.relayFailures) ? next.relayFailures : empty,
         waiting: next.waiting && typeof next.waiting === 'object' ? next.waiting : emptyObject,
         approvals: Array.isArray(next.approvals) ? next.approvals : empty,
         botActivity: next.botActivity && typeof next.botActivity === 'object' ? next.botActivity : emptyObject,
@@ -220,6 +233,72 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     }
   }
 
+  function getRoomComposer(roomId) {
+    return roomComposers.get(roomId) ?? EMPTY_ROOM_COMPOSER
+  }
+
+  function updateRoomComposer(roomId, composer) {
+    if (!composer.draft && !composer.sending && composer.failures.length === 0) {
+      roomComposers.delete(roomId)
+    } else {
+      roomComposers.set(roomId, composer)
+    }
+    for (const listener of roomComposerListeners) listener()
+  }
+
+  function clearRoomComposer(roomId) {
+    if (!roomComposers.delete(roomId)) return
+    for (const listener of roomComposerListeners) listener()
+  }
+
+  function postGroupMessage(roomId, { text, to, intent = 'chat', requestId = crypto.randomUUID() } = {}) {
+    return mutateSubroute(`groups/${encodeURIComponent(roomId)}/post`, {
+      text,
+      ...(to !== undefined ? { to } : {}),
+      intent,
+      requestId,
+    }, 'POST')
+  }
+
+  async function sendRoomDraft(roomId, retryId) {
+    if (lifetime.signal.aborted || snapshot.readOnly || !snapshot.rooms.some(room => room.id === roomId)) return undefined
+    const before = getRoomComposer(roomId)
+    if (before.sending) return undefined
+    const retry = before.failures.find(item => item.requestId === retryId)
+    const text = retryId === undefined ? before.draft.trim() : retry?.text
+    if (!text) return undefined
+    const requestId = retry?.requestId ?? crypto.randomUUID()
+    updateRoomComposer(roomId, {
+      ...before,
+      draft: retry ? before.draft : '',
+      sending: true,
+      activeRequestId: requestId,
+    })
+
+    function finish(code) {
+      const current = getRoomComposer(roomId)
+      if (current.activeRequestId !== requestId) return
+      let failures
+      if (code === undefined) {
+        failures = current.failures.filter(item => item.requestId !== requestId)
+      } else if (retry) {
+        failures = current.failures.map(item => item.requestId === requestId ? { ...item, code } : item)
+      } else {
+        failures = [...current.failures, { text, requestId, code }]
+      }
+      updateRoomComposer(roomId, { draft: current.draft, sending: false, failures })
+    }
+
+    try {
+      const result = await postGroupMessage(roomId, { text, requestId })
+      finish()
+      return result
+    } catch (error) {
+      finish(error?.code ?? 'internal')
+      return undefined
+    }
+  }
+
   function handleRoomEvent(raw) {
     const ev = raw?.payload ?? raw
     if (!ev || typeof ev !== 'object') {
@@ -278,6 +357,7 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
       void refresh()
     } else if (ev.type === 'room-deleted' && roomId) {
       liveSpeakersByRoom.delete(roomId)
+      clearRoomComposer(roomId)
       if (activeRoomId === roomId) {
         const fallback = (snapshot.rooms ?? empty).find(r => r.id !== roomId)?.id
         persistActiveRoomId(fallback)
@@ -432,6 +512,7 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     },
     async deleteGroup(roomId) {
       const res = await mutateSubroute(`groups/${encodeURIComponent(roomId)}`, undefined, 'DELETE')
+      clearRoomComposer(roomId)
       if (activeRoomId === roomId) {
         const fallback = (snapshot.rooms ?? empty).find(r => r.id !== roomId)?.id
         persistActiveRoomId(fallback)
@@ -453,12 +534,26 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
       }
       return result
     },
-    postGroupMessage(roomId, { text, to, intent = 'chat' } = {}) {
-      return mutateSubroute(`groups/${encodeURIComponent(roomId)}/post`, {
-        text,
-        ...(to !== undefined ? { to } : {}),
-        intent,
-      }, 'POST')
+    postGroupMessage,
+    getRoomComposer,
+    subscribeRoomComposer(listener) {
+      roomComposerListeners.add(listener)
+      return () => roomComposerListeners.delete(listener)
+    },
+    setRoomDraft(roomId, draft) {
+      const composer = getRoomComposer(roomId)
+      if (draft === composer.draft) return
+      updateRoomComposer(roomId, { ...composer, draft })
+    },
+    sendRoomDraft,
+    dismissRoomSendFailure(roomId, requestId) {
+      const composer = getRoomComposer(roomId)
+      if (composer.activeRequestId === requestId) return
+      const failures = composer.failures.filter(item => item.requestId !== requestId)
+      if (failures.length !== composer.failures.length) updateRoomComposer(roomId, { ...composer, failures })
+    },
+    retryGroupRelay(roomId, id) {
+      return mutateSubroute(`groups/${encodeURIComponent(roomId)}/relay-retry`, { id }, 'POST')
     },
     stopGroup(roomId, { botId, reason } = {}) {
       return mutateSubroute(`groups/${encodeURIComponent(roomId)}/stop`, {
@@ -608,6 +703,8 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
       lifetime.abort()
       currentRead?.abort()
       inFlightCatalogs.clear()
+      roomComposers.clear()
+      roomComposerListeners.clear()
       liveSpeakersByRoom.clear()
       unsubscribeChanges()
       unsubscribeApprovals()

@@ -8,7 +8,7 @@ import {
   serializeMaterialMention,
   parseMaterialMention,
 } from './materialMentionSource.ts';
-import { createAttachmentStore } from './store.ts';
+import { createAttachmentStore } from '@omnimux/client-shared/attachments-store';
 import {
   placeMentionMenu,
   resetComposerCompactForTests,

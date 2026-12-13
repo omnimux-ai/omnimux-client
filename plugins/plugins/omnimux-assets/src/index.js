@@ -11,6 +11,7 @@ import { mountGenerationIngest } from './generation-ingest.js'
 import { createImageIngest } from './image-ingest.js'
 import { createLibraryMediaProvider } from './media-provider.js'
 import { resolveAssetLocalVideo } from './resolve-local-video.js'
+import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
 
 export { formatAssetUri, isAssetUri, parseAssetUri, resolveAssetUri, toAssetUri, createFallbackDefineTool }
 
@@ -23,28 +24,6 @@ For cloud/public assets added to conversation or referenced by cloud id, use ass
 Each asset is a reusable creative object (name + type + description + materialized files under the assets store). Cite it as @类型/名称 (example: @角色/林晓). Missing managed copies are omitted from files — do not invent them.
 assets_upload still reports produced files; it does not create a typed asset.
 Never modify, move, or delete the user's original desktop file; deleting an asset drops the library record and may remove the managed copy under omnimux/assets/data/files/.`
-
-/**
- * Compile a flat field table into a JSON Schema object. Raw `register`
- * does not run defineTool, so the wire schema must already be type:object.
- * @param {Record<string, Record<string, unknown> & { required?: boolean }>} fields
- */
-function objectParams(fields) {
-  /** @type {Record<string, unknown>} */
-  const properties = {}
-  const required = []
-  for (const [key, spec] of Object.entries(fields)) {
-    const { required: isRequired, ...rest } = spec
-    properties[key] = rest
-    if (isRequired) required.push(key)
-  }
-  return {
-    type: 'object',
-    properties,
-    ...(required.length > 0 ? { required } : {}),
-    additionalProperties: false,
-  }
-}
 
 /**
  * Lightweight fallback for defineTool when @deepseek-ai/dsh-tools is not available
@@ -62,21 +41,7 @@ function createFallbackDefineTool() {
 
   return function fallbackDefineTool(options) {
     const { name, description, parameters: rawParams, output, execute } = options
-    const properties = {}
-    const required = []
-    if (rawParams && typeof rawParams === 'object') {
-      for (const [key, spec] of Object.entries(rawParams)) {
-        const { required: isRequired, ...rest } = spec
-        properties[key] = rest
-        if (isRequired) required.push(key)
-      }
-    }
-    const parameters = {
-      type: 'object',
-      properties,
-      ...(required.length > 0 ? { required } : {}),
-      additionalProperties: false,
-    }
+    const parameters = objectParams(rawParams)
 
     return {
       name,
@@ -120,26 +85,22 @@ function createFallbackDefineTool() {
 }
 
 let loadedDefineTool = null
+const hostToolsPath = typeof process.env.DSH_TOOLS_PATH === 'string' ? process.env.DSH_TOOLS_PATH.trim() : ''
 try {
   const dshTools = await import('@deepseek-ai/dsh-tools')
   loadedDefineTool = dshTools.defineTool
 } catch {
-  const hostToolsPath = process.env.DSH_TOOLS_PATH ||
-    '/Applications/DSH Desktop.app/Contents/Resources/app/node_modules/@deepseek-ai/dsh-tools/lib/index.js'
-  try {
-    const dshTools = await import(hostToolsPath)
-    loadedDefineTool = dshTools.defineTool
-  } catch {
-    // Isolated environment fallback
+  if (hostToolsPath) {
+    try {
+      const dshTools = await import(hostToolsPath)
+      loadedDefineTool = dshTools.defineTool
+    } catch {
+      // Isolated environment fallback
+    }
   }
 }
 
 const defaultDefineTool = loadedDefineTool ?? createFallbackDefineTool()
-
-const jsonOut = {
-  schema: { type: 'object', additionalProperties: true },
-  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-}
 
 /**
  * @param {{
@@ -148,12 +109,12 @@ const jsonOut = {
  *   effect?: (fn: () => unknown, label?: string) => unknown,
  *   inject?: (deps: string[], callback: (inner: object) => void) => void,
  * }} ctx
- * @param {{ catalogDir?: string }} [config] `catalogDir` points the cloud
+ * @param {{ catalogDir?: string, defineTool?: (spec: object) => object }} [config] `catalogDir` points the cloud
  *   catalog at another directory (tests stage in a private copy); unset keeps
  *   the shipped `cloud-catalog/` path.
  */
 export function apply(ctx, config) {
-  const defineTool = defaultDefineTool
+  const defineTool = typeof config?.defineTool === 'function' ? config.defineTool : defaultDefineTool
   const paths = resolveAssetsPaths()
   const mappings = createMappingStore({ paths })
   const artifacts = createArtifactStore({ paths })
@@ -559,6 +520,7 @@ export function apply(ctx, config) {
       const existing = library.get(id)
       if (!existing) throw new AssetsError('asset-not-found', `no asset ${id}`)
       library.remove(existing.id)
+      promoter.notifyAssetDeleted(existing.id)
       const hubEvents = ctx.get?.('hubEvents')
       hubEvents?.emit({
         type: 'omnimux:assets:changed',

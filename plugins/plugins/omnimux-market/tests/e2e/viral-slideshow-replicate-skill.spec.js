@@ -216,7 +216,7 @@ test('viral-slideshow-replicate: SKILL.md 引用工具全部在 OmniMux 注册�
 test('viral-slideshow-replicate: 目录、推荐列表、精选快照同步更新且与电商轮播复刻边界清晰', () => {
   const catalog = JSON.parse(readFileSync(join(MARKET_ROOT, 'catalog/index.json'), 'utf8'))
   const rec = JSON.parse(readFileSync(join(MARKET_ROOT, 'catalog/skill-recommendations.json'), 'utf8'))
-  const snapshot = JSON.parse(readFileSync(join(PLUGINS_DIR, 'omnimux/src/client/session-guide/skills/featured-skills.json'), 'utf8'))
+  const snapshot = JSON.parse(readFileSync(join(REPO_ROOT, 'packages/client-shared/src/skills/featured-skills.json'), 'utf8'))
   const presetSkills = JSON.parse(readFileSync(join(MARKET_ROOT, 'catalog/preset-skills.json'), 'utf8'))
   const omniAgentPreset = JSON.parse(readFileSync(join(REPO_ROOT, 'presets/omni-agent/skills.json'), 'utf8'))
 

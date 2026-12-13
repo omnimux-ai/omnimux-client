@@ -36,7 +36,7 @@ describe('Canvas Selection & Multi-select Theme Alignment (Issue #1229)', () => 
     // 浅色模式声明品牌紫色边框与背景 Token
     assert.match(
       themeCss,
-      /--wb-selection-marquee-border:\s*var\(--dsw-alias-brand-purple,\s*#7961f2\);/,
+      /--wb-selection-marquee-border:\s*var\(--dsw-alias-state-done-primary,\s*#7961f2\);/,
       '默认浅色模式应使用品牌电紫 #7961f2',
     );
     assert.match(
@@ -48,7 +48,7 @@ describe('Canvas Selection & Multi-select Theme Alignment (Issue #1229)', () => 
     // 深色模式声明香芋浅紫 / 极光紫 #978fd8 翻转
     assert.match(
       themeCss,
-      /body\[data-ds-dark-theme\]\s+\.wf-canvas-root[\s\S]*?--wb-selection-marquee-border:\s*var\(--dsw-alias-brand-purple,\s*#978fd8\);/,
+      /body\[data-ds-dark-theme\]\s+\.wf-canvas-root[\s\S]*?--wb-selection-marquee-border:\s*var\(--dsw-alias-state-done-primary,\s*#978fd8\);/,
       '深色模式应自适应翻转至参考图实测香芋紫 #978fd8',
     );
   });

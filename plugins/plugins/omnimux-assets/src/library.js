@@ -5,15 +5,16 @@
  * vault-relative `relative_path`. User originals are never unlinked.
  * Deleting a record recycles the managed copy only.
  */
-import { createHash, randomBytes } from 'node:crypto'
-import { accessSync, constants, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { accessSync, chmodSync, constants, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { bucketOf, extOf, previewMimeOf, scanDir, scanFile, statStatus } from './scanner.js'
 import { AssetsError, newRecordId } from './mappings.js'
 import { formatAssetUri, isAssetUri, parseAssetUri, toAssetUri } from './protocol.js'
 import { copyIntoVault, copyIntoVaultSync, isInsideDir, resolveVaultRelPath } from './ingest.js'
-import { clampUtf16Safe } from './client/format.js'
+import { clampUtf16Safe } from './utf16.js'
+import { atomicWriteFile, atomicWriteFileSync } from '../lib/host-kit.js'
 import {
   TEXT_FILE_MAX_BYTES,
   isEditableTextExt,
@@ -22,7 +23,7 @@ import {
   textExtOf,
 } from './text-files.js'
 
-const DEFAULT_FS = { accessSync, constants, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync }
+const DEFAULT_FS = { accessSync, chmodSync, constants, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync }
 
 export const ASSET_TYPES = Object.freeze(['character', 'scene', 'style', 'prop', 'knowledge', 'custom'])
 
@@ -72,10 +73,12 @@ function str(value) {
  * @param {string} text
  */
 function atomicWrite(fs, file, text) {
-  fs.mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-  const tmp = `${file}.tmp`
-  fs.writeFileSync(tmp, text, { mode: 0o600 })
-  fs.renameSync(tmp, file)
+  atomicWriteFileSync(file, text, {
+    ...(fs !== DEFAULT_FS ? { fs } : {}),
+    mode: 0o600,
+    dirMode: 0o700,
+    fsync: false,
+  })
 }
 
 /**
@@ -290,7 +293,7 @@ function normalizeFiles(files, fs, opts = {}) {
  * }} [opts]
  */
 export function createLibraryStore(opts = {}) {
-  const fs = { ...DEFAULT_FS, ...(opts.fs ?? {}) }
+  const fs = opts.fs ? { ...DEFAULT_FS, ...opts.fs } : DEFAULT_FS
   const paths = opts.paths ?? {}
   const trustedRoot = paths.trustedRoot || ''
   const vaultRoot = paths.dir || (paths.libraryFile ? dirname(paths.libraryFile) : '')
@@ -1194,16 +1197,7 @@ export function createLibraryStore(opts = {}) {
         }
       }
 
-      const tmp = `${target.absolutePath}.tmp-${process.pid}-${Date.now()}-${randomBytes(4).toString('hex')}`
-      try {
-        await writeFile(tmp, bytes, { mode: 0o600 })
-        await rename(tmp, target.absolutePath)
-      } catch (error) {
-        await unlink(tmp).catch((cleanupErr) => {
-          console.warn('[omnimux-assets] failed to remove temp text file:', cleanupErr?.message || cleanupErr)
-        })
-        throw error
-      }
+      await atomicWriteFile(target.absolutePath, bytes, { mode: 0o600, fsync: false })
 
       const updatedInfo = await stat(target.absolutePath)
       const etag = createHash('sha256').update(bytes).digest('hex')

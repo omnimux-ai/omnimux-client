@@ -16,6 +16,7 @@ function fixture(overrides = {}) {
   const webServer = { register: (definition) => { route = definition; return () => { route = null } } }
   const calls = []
   const deps = {
+    getConnection: () => ({ requestRejection: () => undefined }),
     executeImage: async (req) => {
       calls.push({ kind: 'image', req })
       return { mode: 'live', taskId: 'task_img_123', url: 'https://example.com/test.png' }

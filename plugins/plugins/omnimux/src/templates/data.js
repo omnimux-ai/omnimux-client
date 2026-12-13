@@ -6,7 +6,7 @@
  */
 
 import CREATIVE_TEMPLATES_RAW from './creative-templates.json' with { type: 'json' };
-import { FEATURED_APPS_LIST } from './featured-apps-data.js';
+import { FEATURED_APPS_LIST } from '../../lib/featured-apps-data.js';
 
 /**
  * 7 大精选应用卡片（包含对应 ApplicationManifest 与直通跳转参数）

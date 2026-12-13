@@ -15,7 +15,7 @@ import { collectFailures } from './verify-dsh-declaration-range.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REMOVED = '@deepseek-ai/dsh-client-runtime'
-const BOTS_HOST = '0.2.3-alpha.2'
+const BOTS_HOST = '0.3.0-alpha.1'
 const BOTS_PEERS = {
   '@deepseek-ai/dsh-client-ui-primitives': BOTS_HOST,
   '@deepseek-ai/dsh-storage-domain': BOTS_HOST,
@@ -93,20 +93,21 @@ test('esbuild external 指向已删包时失败', () => {
 test('底座清单缺该引用名时失败；设置清单后生效', () => {
   withFixture({ inject: ['@deepseek-ai/dsh-client-ui-locale'] }, (root) => {
     const manifestPath = join(root, 'manifest.json')
-    writeFileSync(manifestPath, JSON.stringify({ modules: [{ name: '@deepseek-ai/dsh-client-ui-chat' }] }))
+    writeFileSync(manifestPath, JSON.stringify({ packages: [{ name: '@deepseek-ai/dsh-base' }, { name: '@deepseek-ai/dsh-client-ui-chat' }] }))
     const missing = collectFailures(root, { manifestPath })
     assert.equal(missing.manifestStatus, 'checked')
     assert.equal(missing.failures.length, 1)
     assert.match(missing.failures[0], /不在底座清单/)
 
-    writeFileSync(manifestPath, JSON.stringify({ modules: [{ name: '@deepseek-ai/dsh-client-ui-locale' }] }))
+    writeFileSync(manifestPath, JSON.stringify({ packages: [{ name: '@deepseek-ai/dsh-base' }, { name: '@deepseek-ai/dsh-client-ui-locale' }] }))
     const ok = collectFailures(root, { manifestPath })
     assert.deepEqual(ok.failures, [])
     assert.deepEqual(ok.manifestMissing, [])
 
     const skipped = collectFailures(root, { manifestPath: join(root, 'absent.json') })
     assert.equal(skipped.manifestStatus, 'missing')
-    assert.deepEqual(skipped.failures, [])
+    assert.equal(skipped.failures.length, 1)
+    assert.match(skipped.failures[0], /底座清单缺失/)
   })
 })
 
@@ -120,7 +121,7 @@ function pinnedHostFixture(t, { beta = ['omnimux-bots'], alpha = [], preview = [
   mkdirSync(config, { recursive: true })
   writeFileSync(join(repo, 'dsh-version.json'), JSON.stringify({ dsh: { runtimePackageVersion: BOTS_HOST } }))
   writeFileSync(join(desktop, 'package.json'), JSON.stringify({
-    dependencies: { '@deepseek-ai/cordis': '4.2.0-alpha.1', '@deepseek-ai/schemastery': '3.20.0-alpha.1' },
+    dependencies: { '@deepseek-ai/cordis': '4.2.0-alpha.4', '@deepseek-ai/schemastery': '3.20.0-alpha.4', react: '19.3.1', 'react-dom': '19.3.1' },
   }))
   writeFileSync(join(config, 'plugin-tiers.json'), JSON.stringify({
     tiers: { infrastructure: [], preview, beta, alpha, retired: [] },
@@ -176,18 +177,18 @@ test('其他 Beta、Preview 和 Bots 的其他 peer 仍须兼容旧宿主', (t) 
 
 test('Bots 的精确 peer 必须等于当前桌面宿主版本', (t) => {
   const { pluginsRoot, writePlugin } = pinnedHostFixture(t)
-  writePlugin('omnimux-bots', { ...BOTS_PEERS, '@deepseek-ai/dsh-tools': '0.2.3-alpha.1' })
+  writePlugin('omnimux-bots', { ...BOTS_PEERS, '@deepseek-ai/dsh-tools': '0.3.0-alpha.0' })
   const { failures, pinnedBotsPeers } = collectFailures(pluginsRoot)
   assert.equal(pinnedBotsPeers, 2)
   assert.equal(failures.length, 2)
-  assert.match(failures[0], /dsh-tools 0\.2\.3-alpha\.1 不满足新宿主 0\.2\.3-alpha\.2/)
-  assert.match(failures[1], /dsh-tools 0\.2\.3-alpha\.1 收窄了旧世代/)
+  assert.match(failures[0], /dsh-tools 0\.3\.0-alpha\.0 不满足新宿主 0\.3\.0-alpha\.1/)
+  assert.match(failures[1], /dsh-tools 0\.3\.0-alpha\.0 收窄了旧世代/)
 
-  writePlugin('omnimux-bots', { ...BOTS_PEERS, '@deepseek-ai/dsh-tools': '^0.2.3-alpha.2' })
+  writePlugin('omnimux-bots', { ...BOTS_PEERS, '@deepseek-ai/dsh-tools': '^0.3.0-alpha.1' })
   const inexact = collectFailures(pluginsRoot)
   assert.equal(inexact.pinnedBotsPeers, 2)
   assert.equal(inexact.failures.length, 1)
-  assert.match(inexact.failures[0], /dsh-tools \^0\.2\.3-alpha\.2 收窄了旧世代/)
+  assert.match(inexact.failures[0], /dsh-tools \^0\.3\.0-alpha\.1 收窄了旧世代/)
 })
 
 test('Bots 默认列出、离开 Beta 或放宽宿主声明时保留旧世代检查', (t) => {
@@ -212,9 +213,49 @@ test('Bots 默认列出、离开 Beta 或放宽宿主声明时保留旧世代检
   assert.ok(defaultListed.failures.every(failure => failure.includes('收窄了旧世代')))
 })
 
+test('仓库清单提交与当前 pin 不一致时失败', (t) => {
+  const { pluginsRoot, writePlugin } = pinnedHostFixture(t)
+  writePlugin('omnimux-bots', BOTS_PEERS)
+  const repo = dirname(pluginsRoot)
+  const commit = 'a'.repeat(40)
+  const runtimeSource = 'vendor/dsh-runtime/manifest.json'
+  writeFileSync(join(repo, 'dsh-version.json'), JSON.stringify({
+    dsh: { sourceVersion: BOTS_HOST, runtimePackageVersion: BOTS_HOST, runtimeSource, commit },
+  }))
+  const manifestPath = join(repo, 'app', runtimeSource)
+  mkdirSync(dirname(manifestPath), { recursive: true })
+  const packages = Object.keys(BOTS_PEERS).map(name => ({ name }))
+  writeFileSync(manifestPath, JSON.stringify({ version: BOTS_HOST, commit: 'b'.repeat(40), packages }))
+  const wrong = collectFailures(pluginsRoot)
+  assert.equal(wrong.manifestStatus, 'invalid')
+  assert.equal(wrong.failures.length, 1)
+  assert.match(wrong.failures[0], /底座清单 .* 无效：commit/)
+  writeFileSync(manifestPath, JSON.stringify({ version: BOTS_HOST, commit, packages }))
+  const pinned = collectFailures(pluginsRoot)
+  assert.equal(pinned.manifestStatus, 'checked')
+  assert.deepEqual(pinned.failures, [])
+})
+
+test('同一插件安装宿主库或只声明 React 18 时失败', (t) => {
+  const { pluginsRoot, writePlugin } = pinnedHostFixture(t)
+  writePlugin('omnimux-bots', { ...BOTS_PEERS, react: '^18.3.1' })
+  const browser = join(pluginsRoot, 'plugins', 'browser')
+  mkdirSync(browser, { recursive: true })
+  writeFileSync(join(browser, 'package.json'), JSON.stringify({
+    name: 'browser',
+    optionalDependencies: { '@deepseek-ai/schemastery': '3.20.0-alpha.4' },
+  }))
+  const { failures } = collectFailures(pluginsRoot)
+  assert.equal(failures.length, 2)
+  assert.ok(failures.some(failure => failure.includes('peerDependencies react ^18.3.1 不满足新宿主 19.3.1')))
+  assert.ok(failures.some(failure => failure.includes('optionalDependencies 直接安装宿主包 @deepseek-ai/schemastery')))
+})
+
 test('真实仓库当前通过（无已删包残留、peer 容纳新宿主）', () => {
   const result = collectFailures(repoRoot)
   assert.deepEqual(result.failures, [])
+  assert.equal(result.manifestStatus, 'checked')
+  assert.ok(result.manifestChecked > 0)
   // [client-port] The client ships 12 plugin packages; 10 declare dsh.client.inject.
   // The legacy single-repo threshold was >10 over the full 21-package monorepo.
   assert.ok(result.injectChecked >= 10, `injectChecked=${result.injectChecked}`)

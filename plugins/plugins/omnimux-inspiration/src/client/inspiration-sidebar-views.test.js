@@ -1,3 +1,4 @@
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -37,7 +38,7 @@ async function bundleEntry(entryPath, prefix) {
     write: false,
     logLevel: 'silent',
     external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
-    plugins: [{
+    plugins: [dshPrimitivesForTest(), {
       name: 'ui-kit-shim',
       setup(build) {
         build.onResolve({ filter: /^dsh-ui-kit$/ }, () => ({ path: shimEntry }))

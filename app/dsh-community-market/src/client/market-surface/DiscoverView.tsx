@@ -10,7 +10,7 @@ import {
   Pill,
   StateDot,
   Tooltip,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MarketCatalogResponse, MarketStateResponse } from '../../api-types.js'
 import type { MarketSettingsTabProps, VisibleItem } from './model.js'
 import { PluginCard } from './PluginCard.js'

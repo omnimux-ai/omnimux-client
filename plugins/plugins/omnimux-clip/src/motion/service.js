@@ -6,8 +6,9 @@
  */
 import { randomUUID } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
-import { mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
+import { atomicWriteFile } from '../../lib/host-kit.js'
 import { ClipDomainError } from '../errors.js'
 import { inspectStagedMedia, persistToClipVault, vaultBlobPath } from '../media/clipVault.js'
 import { assertInsideClipRoot, assertMotionClipId, motionClipDir, motionLedgerPath } from '../paths.js'
@@ -112,16 +113,7 @@ function createSemaphore(limit) {
 }
 
 async function writeAtomicFile(filePath, data, mode = 0o600) {
-  const tempPath = `${filePath}.tmp.${randomUUID()}`
-  try {
-    await writeFile(tempPath, data, { mode })
-    await rename(tempPath, filePath)
-  } catch (err) {
-    await rm(tempPath, { force: true }).catch((rmErr) => {
-      console.warn('[omnimux-clip] Cleanup warning after failed atomic write:', rmErr?.message ?? rmErr)
-    })
-    throw err
-  }
+  await atomicWriteFile(filePath, data, { mode, fsync: false })
 }
 
 function previewUrlMap(motionClipId, version) {

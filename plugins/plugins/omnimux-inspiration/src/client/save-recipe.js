@@ -6,6 +6,7 @@
  * and a failure surfaces through the shared CTA status keys. Pure helpers here, DOM work stays in
  * `replicate-to-chat.js`.
  */
+import { hasRenderableLegacyAnalysis } from '../analysis-input.js'
 import { oneClickReplicate } from './replicate-to-chat.js'
 
 export const RECIPE_SKILL = 'clip-recreate'
@@ -16,7 +17,7 @@ export function hasCompletedAnalysis(row) {
   if (row.analysis_results && typeof row.analysis_results === 'object') {
     if (Object.values(row.analysis_results).some((entry) => entry?.status === 'done' && entry?.result)) return true
   }
-  return Boolean(row.deconstruction || row.analysis)
+  return hasRenderableLegacyAnalysis(row.deconstruction) || hasRenderableLegacyAnalysis(row.analysis)
 }
 
 function isVideoRow(row) {

@@ -14,7 +14,10 @@ import {
   Tabs,
 } from 'dsh-ui-kit'
 import { api } from './api.js'
+import { CoverCropModal } from './CoverCropModal.jsx'
 import { resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
+import { PublishAssetLibraryModal } from './PublishAssetLibraryModal.jsx'
+import { stagePickedLibraryItems } from './publish-asset-library.js'
 import { filterMediaForMode, getPlatformPublishCapability, isMediaCompatibleWithMode, resolvePlatformCapabilitiesForMode } from './publish-capabilities.js'
 import { SelectionCheckbox } from './AccountCard.jsx'
 import { resolveAccountDisplayName } from './PublishAccountPicker.jsx'
@@ -30,6 +33,8 @@ import {
   validateAccountDraft,
 } from './publish-draft-state.js'
 import { isRecordDeleteLocked, PublishRecordDrawer, PublishRecordList } from './PublishRecordList.jsx'
+import { extractFirstFrameFromVideoUrl } from './video-frame-capture.js'
+import { VideoFrameCaptureModal } from './VideoFrameCaptureModal.jsx'
 
 const VISIBILITY_LABEL_KEY = {
   public: 'pubVisPublic',
@@ -43,6 +48,17 @@ const MODE_LABEL_KEY = {
   image: 'pubModeImage',
   text: 'pubModeText',
 }
+
+const INITIAL_AUTO_COVER_STATE = {
+  status: 'idle',
+  videoSha256: null,
+  scope: 'batch',
+  error: '',
+  retryNonce: 0,
+}
+
+const ALLOWED_COVER_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp'])
+const ALLOWED_COVER_EXT_RE = /\.(?:jpe?g|png|webp)$/i
 
 function resolveInitialPlatform(accounts = []) {
   const active = accounts.filter((a) => a.status !== 'archived')
@@ -62,6 +78,7 @@ export function PublishHubTab({
   active = true,
   stageVisible = true,
   onDirtyChange,
+  extractVideoFirstFrame = extractFirstFrameFromVideoUrl,
 }) {
   const effectiveActive = Boolean(active && stageVisible)
   const [subTab, setSubTab] = useState(() => (publishRecords.length > 0 ? 'records' : 'compose'))
@@ -78,6 +95,12 @@ export function PublishHubTab({
   const [initialEditSnapshot, setInitialEditSnapshot] = useState(null)
 
   const [uploadingMedia, setUploadingMedia] = useState(false)
+  const [uploadingCover, setUploadingCover] = useState(false)
+  const [assetPickerRequest, setAssetPickerRequest] = useState(null)
+  const [coverCropTarget, setCoverCropTarget] = useState(null)
+  const [frameCaptureTarget, setFrameCaptureTarget] = useState(null)
+  const [autoCoverState, setAutoCoverState] = useState(INITIAL_AUTO_COVER_STATE)
+  const [autoCoverRetryNonce, setAutoCoverRetryNonce] = useState(0)
   const [busyKey, setBusyKey] = useState(null)
   const [inflightKeys, setInflightKeys] = useState(() => new Set())
   const [busyRecordIds, setBusyRecordIds] = useState(() => new Set())
@@ -138,6 +161,9 @@ export function PublishHubTab({
   useEffect(() => {
     if (effectiveActive) return
     setAccountDrawerOpen(false)
+    setAssetPickerRequest(null)
+    setCoverCropTarget(null)
+    setFrameCaptureTarget(null)
     setSelectedRecordId(null)
     setConfirmPublishTarget(null)
     setConfirmNowTarget(null)
@@ -236,6 +262,10 @@ export function PublishHubTab({
   const handleRemoveAccount = (accountId) => {
     draftEpochRef.current += 1
     setUploadingMedia(false)
+    setUploadingCover(false)
+    setAssetPickerRequest(null)
+    setCoverCropTarget(null)
+    setFrameCaptureTarget(null)
     const nextIds = selectedAccountIds.filter((id) => id !== accountId)
     const byId = new Map(activeAccounts.map((a) => [a.id, a]))
     const remainingAccounts = nextIds.map((id) => byId.get(id)).filter(Boolean)
@@ -252,6 +282,10 @@ export function PublishHubTab({
   const handleSelectEditorTarget = (target) => {
     draftEpochRef.current += 1
     setUploadingMedia(false)
+    setUploadingCover(false)
+    setAssetPickerRequest(null)
+    setCoverCropTarget(null)
+    setFrameCaptureTarget(null)
     setActiveEditorTarget(target)
   }
 
@@ -259,6 +293,7 @@ export function PublishHubTab({
     if (patch.mode !== undefined) {
       draftEpochRef.current += 1
       setUploadingMedia(false)
+      setUploadingCover(false)
     }
 
     if (targetScope === 'batch') {
@@ -276,9 +311,13 @@ export function PublishHubTab({
           : nextBatchCap.visibilities.includes(candidateVisibility)
             ? candidateVisibility
             : (nextBatchCap.visibilities[0] || 'public')
+        const coverPatch = nextMode !== 'video'
+          ? { coverMode: 'default', autoCover: null, customCover: null }
+          : {}
         return {
           ...prev,
           ...patch,
+          ...coverPatch,
           mode: nextMode,
           visibility: nextVisibility,
           mediaItems: nextMedia,
@@ -303,11 +342,15 @@ export function PublishHubTab({
         : patch.mediaItems !== undefined
           ? patch.mediaItems
           : prev[targetScope]?.mediaItems
+      const coverPatch = nextMode !== 'video'
+        ? { coverMode: 'default', autoCover: null, customCover: null }
+        : {}
       return {
         ...prev,
         [targetScope]: {
           ...(prev[targetScope] || {}),
           ...patch,
+          ...coverPatch,
           ...(patch.mode !== undefined ? { mode: nextMode, visibility: nextVisibility } : {}),
           ...(nextMedia !== undefined ? { mediaItems: nextMedia } : {}),
         },
@@ -316,22 +359,57 @@ export function PublishHubTab({
   }
 
   const mutateTargetMedia = (targetScope, updater) => {
+    const resolveAutoCoverReset = (nextMedia, currentAutoCover) => {
+      const nextVideo = filterMediaForMode(nextMedia, 'video')[0] || null
+      if (!currentAutoCover) return undefined
+      if (!nextVideo?.sha256 || (currentAutoCover.videoSha256 && currentAutoCover.videoSha256 !== nextVideo.sha256)) {
+        return null
+      }
+      return undefined
+    }
+
     if (targetScope === 'batch') {
-      setBatchDraft((prev) => ({
-        ...prev,
-        mediaItems: updater(prev.mediaItems || []),
-      }))
+      let nextBatchVideoSha = null
+      setBatchDraft((prev) => {
+        const nextMedia = updater(prev.mediaItems || [])
+        nextBatchVideoSha = filterMediaForMode(nextMedia, 'video')[0]?.sha256 || null
+        const autoCoverNext = resolveAutoCoverReset(nextMedia, prev.autoCover)
+        return {
+          ...prev,
+          mediaItems: nextMedia,
+          ...(autoCoverNext === null ? { autoCover: null } : {}),
+        }
+      })
+      setAccountOverrides((prev) => {
+        let changed = false
+        const next = { ...prev }
+        for (const [id, ov] of Object.entries(prev)) {
+          if (!ov || typeof ov !== 'object') continue
+          if (Array.isArray(ov.mediaItems)) continue
+          if (ov.autoCover && (!nextBatchVideoSha || (ov.autoCover.videoSha256 && ov.autoCover.videoSha256 !== nextBatchVideoSha))) {
+            const copy = { ...ov }
+            delete copy.autoCover
+            if (Object.keys(copy).length === 0) delete next[id]
+            else next[id] = copy
+            changed = true
+          }
+        }
+        return changed ? next : prev
+      })
       return
     }
     const account = selectedAccounts.find((a) => a.id === targetScope)
     if (!account) return
     setAccountOverrides((prev) => {
       const eff = resolveAccountEffectiveDraft(account, batchDraft, prev)
+      const nextMedia = updater(eff.mediaItems || [])
+      const autoCoverNext = resolveAutoCoverReset(nextMedia, eff.autoCover)
       return {
         ...prev,
         [targetScope]: {
           ...(prev[targetScope] || {}),
-          mediaItems: updater(eff.mediaItems || []),
+          mediaItems: nextMedia,
+          ...(autoCoverNext === null ? { autoCover: null } : {}),
         },
       }
     })
@@ -445,6 +523,227 @@ export function PublishHubTab({
       return copy
     })
   }
+
+  const applyCustomCoverToScope = (coverItem, targetScope = activeEditorTarget) => {
+    handleUpdateActiveDraft({ coverMode: 'custom', customCover: coverItem }, targetScope)
+  }
+
+  const handleStageCoverLocalPath = async (sourcePath, targetScope = activeEditorTarget) => {
+    if (!sourcePath) return
+    const epoch = draftEpochRef.current
+    setUploadingCover(true)
+    try {
+      const res = await api.stagePublishMedia({ sourcePath })
+      if (draftEpochRef.current !== epoch) return
+      const staged = res?.media
+      if (!staged || staged.kind !== 'image') {
+        notify(t('pubCoverImageOnlyError'), true)
+        return
+      }
+      applyCustomCoverToScope({
+        ...staged,
+        previewUrl: api.publishMediaUrl(staged.sha256),
+      }, targetScope)
+    } catch (err) {
+      if (draftEpochRef.current === epoch) {
+        notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      }
+    } finally {
+      if (draftEpochRef.current === epoch) {
+        setUploadingCover(false)
+      }
+    }
+  }
+
+  const handleUploadCoverFile = async (file, targetScope = activeEditorTarget, meta = {}) => {
+    if (!file) return false
+    const fileName = String(file.name || '')
+    const mime = String(file.type || '').toLowerCase()
+    const validMime = mime ? ALLOWED_COVER_MIMES.has(mime) : true
+    const hasExtension = /\.[a-z0-9]+$/i.test(fileName)
+    const validExt = ALLOWED_COVER_EXT_RE.test(fileName)
+    if (!validMime || (!mime && !validExt) || (hasExtension && !validExt)) {
+      notify(t('pubCoverImageOnlyError'), true)
+      return false
+    }
+    const epoch = draftEpochRef.current
+    setUploadingCover(true)
+    try {
+      const res = await api.uploadPublishMedia(file)
+      if (draftEpochRef.current !== epoch) return false
+      const uploaded = res?.media
+      if (!uploaded || uploaded.kind !== 'image') {
+        notify(t('pubCoverImageOnlyError'), true)
+        return false
+      }
+      applyCustomCoverToScope({
+        ...uploaded,
+        fileName: uploaded.fileName || file.name,
+        previewUrl: api.publishMediaUrl(uploaded.sha256),
+        ...(meta.width > 0 ? { width: meta.width } : {}),
+        ...(meta.height > 0 ? { height: meta.height } : {}),
+      }, targetScope)
+      return true
+    } catch (err) {
+      if (draftEpochRef.current === epoch) {
+        notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      }
+      return false
+    } finally {
+      if (draftEpochRef.current === epoch) {
+        setUploadingCover(false)
+      }
+    }
+  }
+
+  const handleConfirmAssetLibraryItems = async (pickedItems) => {
+    const req = assetPickerRequest
+    if (!req || !Array.isArray(pickedItems) || pickedItems.length === 0) return
+    const epoch = draftEpochRef.current
+    const isCover = req.purpose === 'cover'
+    if (isCover) setUploadingCover(true)
+    else setUploadingMedia(true)
+    try {
+      const staged = await stagePickedLibraryItems(pickedItems, {
+        stageLocalPath: async (sourcePath) => {
+          const res = await api.stagePublishMedia({ sourcePath })
+          return res?.media ? { ...res.media, previewUrl: api.publishMediaUrl(res.media.sha256) } : null
+        },
+        uploadWebFile: async (file) => {
+          const res = await api.uploadPublishMedia(file)
+          return res?.media
+            ? { ...res.media, fileName: res.media.fileName || file.name, previewUrl: api.publishMediaUrl(res.media.sha256) }
+            : null
+        },
+      })
+      if (draftEpochRef.current !== epoch) return
+      if (isCover) {
+        const firstImage = staged.find((item) => item?.kind === 'image')
+        if (!firstImage) {
+          notify(t('pubCoverImageOnlyError'), true)
+          return
+        }
+        applyCustomCoverToScope(firstImage, req.targetScope)
+      } else {
+        appendCompatibleStagedItems(staged, req.mediaKind, req.targetScope)
+      }
+    } catch (err) {
+      if (draftEpochRef.current === epoch) {
+        notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      }
+    } finally {
+      if (draftEpochRef.current === epoch) {
+        if (isCover) setUploadingCover(false)
+        else setUploadingMedia(false)
+      }
+    }
+  }
+
+  const activeScopeAccount = activeEditorTarget && activeEditorTarget !== 'batch'
+    ? selectedAccounts.find((a) => a.id === activeEditorTarget) || null
+    : null
+  const activeScopeTarget = activeScopeAccount ? activeScopeAccount.id : 'batch'
+  const activeScopeDraft = activeScopeAccount
+    ? resolveAccountEffectiveDraft(activeScopeAccount, batchDraft, accountOverrides)
+    : batchDraft
+  const activeScopeCaps = activeScopeAccount
+    ? resolvePlatformCapabilitiesForMode(activeScopeAccount.platform, activeScopeDraft.mode)
+    : null
+  const activeScopeMode = activeScopeCaps && !activeScopeCaps.modes.includes(activeScopeDraft.mode)
+    ? activeScopeCaps.modes[0]
+    : activeScopeDraft.mode
+  const activeScopeVideo = activeScopeMode === 'video'
+    ? (filterMediaForMode(activeScopeDraft.mediaItems, 'video')[0] || null)
+    : null
+  const activeScopeVideoSha = activeScopeVideo?.sha256 || ''
+  const activeScopeVideoUrl = activeScopeVideo
+    ? (activeScopeVideo.previewUrl || (activeScopeVideoSha ? api.publishMediaUrl(activeScopeVideoSha) : ''))
+    : ''
+  const activeScopeCoverMode = activeScopeDraft.coverMode === 'custom' ? 'custom' : 'default'
+  const activeScopeAutoCoverSha = activeScopeDraft.autoCover?.videoSha256 || activeScopeDraft.autoCover?.sha256 || ''
+
+  useEffect(() => {
+    if (!effectiveActive || subTab !== 'compose' || activeScopeMode !== 'video' || activeScopeCoverMode !== 'default') {
+      return undefined
+    }
+    if (!activeScopeVideoSha || !activeScopeVideoUrl) {
+      return undefined
+    }
+    if (activeScopeDraft.autoCover?.videoSha256 === activeScopeVideoSha && activeScopeDraft.autoCover?.sha256) {
+      return undefined
+    }
+    if (
+      autoCoverState.status === 'failed'
+      && autoCoverState.videoSha256 === activeScopeVideoSha
+      && autoCoverState.scope === activeScopeTarget
+      && autoCoverState.retryNonce === autoCoverRetryNonce
+    ) {
+      return undefined
+    }
+
+    const epoch = draftEpochRef.current
+    const ac = new AbortController()
+    setAutoCoverState({
+      status: 'extracting',
+      videoSha256: activeScopeVideoSha,
+      scope: activeScopeTarget,
+      error: '',
+      retryNonce: autoCoverRetryNonce,
+    })
+
+    Promise.resolve()
+      .then(() => extractVideoFirstFrame(activeScopeVideoUrl, { signal: ac.signal }))
+      .then(async (captured) => {
+        if (ac.signal.aborted || draftEpochRef.current !== epoch) return
+        const uploadedRes = await api.uploadPublishMedia(captured.file)
+        if (ac.signal.aborted || draftEpochRef.current !== epoch) return
+        const media = uploadedRes?.media
+        if (!media || media.kind !== 'image') {
+          throw new Error('Extracted video cover is not a valid image')
+        }
+        const autoCoverItem = {
+          ...media,
+          fileName: media.fileName || captured.file?.name || 'video-first-frame.jpg',
+          previewUrl: api.publishMediaUrl(media.sha256),
+          width: captured.width,
+          height: captured.height,
+          videoSha256: activeScopeVideoSha,
+        }
+        handleUpdateActiveDraft({ autoCover: autoCoverItem }, activeScopeTarget)
+        setAutoCoverState({
+          status: 'idle',
+          videoSha256: null,
+          scope: activeScopeTarget,
+          error: '',
+          retryNonce: autoCoverRetryNonce,
+        })
+      })
+      .catch((err) => {
+        if (ac.signal.aborted || err?.name === 'AbortError' || draftEpochRef.current !== epoch) return
+        setAutoCoverState({
+          status: 'failed',
+          videoSha256: activeScopeVideoSha,
+          scope: activeScopeTarget,
+          error: err instanceof Error ? err.message : String(err),
+          retryNonce: autoCoverRetryNonce,
+        })
+      })
+
+    return () => {
+      ac.abort()
+    }
+  }, [
+    effectiveActive,
+    subTab,
+    activeScopeMode,
+    activeScopeCoverMode,
+    activeScopeVideoSha,
+    activeScopeVideoUrl,
+    activeScopeTarget,
+    activeScopeAutoCoverSha,
+    autoCoverRetryNonce,
+    extractVideoFirstFrame,
+  ])
 
   const filteredRecords = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -800,6 +1099,11 @@ export function PublishHubTab({
   const resetDraftForm = ({ toRecords = true } = {}) => {
     draftEpochRef.current += 1
     setUploadingMedia(false)
+    setUploadingCover(false)
+    setAssetPickerRequest(null)
+    setCoverCropTarget(null)
+    setFrameCaptureTarget(null)
+    setAutoCoverState(INITIAL_AUTO_COVER_STATE)
     setBatchDraft(createEmptyBatchDraft(resolveInitialPlatform(accounts)))
     setAccountOverrides({})
     setActiveEditorTarget('batch')
@@ -849,6 +1153,11 @@ export function PublishHubTab({
     if (!rec) return
     draftEpochRef.current += 1
     setUploadingMedia(false)
+    setUploadingCover(false)
+    setAssetPickerRequest(null)
+    setCoverCropTarget(null)
+    setFrameCaptureTarget(null)
+    setAutoCoverState(INITIAL_AUTO_COVER_STATE)
     const validIds = new Set(activeAccounts.map((a) => a.id))
     let taskAccountIds = [...new Set((rec.tasks || []).map((tk) => tk.accountId).filter((id) => validIds.has(id)))]
     if (taskAccountIds.length === 0 && activeAccounts.length === 1) {
@@ -868,6 +1177,14 @@ export function PublishHubTab({
           ? 'image'
           : 'text'
     )
+    const restoredCover = rec.cover && typeof rec.cover === 'object'
+      ? {
+          ...rec.cover,
+          previewUrl: rec.cover.previewUrl || (rec.cover.sha256 ? api.publishMediaUrl(rec.cover.sha256) : ''),
+        }
+      : null
+    const restoredCoverMode = inferredMode === 'video' && rec.coverMode === 'custom' ? 'custom' : 'default'
+    const firstVideoSha = mediaItems.find((m) => isMediaCompatibleWithMode(m, 'video'))?.sha256 || null
     const rawDraft = {
       mode: inferredMode,
       title: String(rec.title || ''),
@@ -877,6 +1194,9 @@ export function PublishHubTab({
       headless: rec.headless !== false,
       scheduledAt: rec.scheduledAt || null,
       mediaItems,
+      coverMode: restoredCoverMode,
+      autoCover: restoredCover && restoredCoverMode === 'default' ? { ...restoredCover, videoSha256: firstVideoSha } : null,
+      customCover: restoredCover && restoredCoverMode === 'custom' ? restoredCover : null,
     }
     const rawOverrides = {}
     if (rec.accountOverrides && typeof rec.accountOverrides === 'object') {
@@ -940,12 +1260,12 @@ export function PublishHubTab({
   }
 
   const canCreate = useMemo(() => {
-    if (uploadingMedia || selectedAccounts.length === 0) return false
+    if (uploadingMedia || uploadingCover || selectedAccounts.length === 0) return false
     return selectedAccounts.every((acc) => {
       const eff = resolveAccountEffectiveDraft(acc, batchDraft, accountOverrides)
       return validateAccountDraft(acc, eff).valid
     })
-  }, [uploadingMedia, selectedAccounts, batchDraft, accountOverrides])
+  }, [uploadingMedia, uploadingCover, selectedAccounts, batchDraft, accountOverrides])
 
   const handleCreateDraft = async () => {
     const groups = buildSubmissionGroups(selectedAccounts, batchDraft, accountOverrides)
@@ -1048,6 +1368,7 @@ export function PublishHubTab({
           onResetAccountOverride={(id) => {
             draftEpochRef.current += 1
             setUploadingMedia(false)
+            setUploadingCover(false)
             setAccountOverrides((prev) => {
               if (!(id in prev)) return prev
               const next = { ...prev }
@@ -1057,9 +1378,44 @@ export function PublishHubTab({
           }}
           onStageLocalPaths={handleStageLocalPaths}
           onUploadWebFiles={handleUploadWebFiles}
+          onOpenAssetLibrary={(purpose, mediaKind, targetScope) => {
+            setAssetPickerRequest({ purpose, mediaKind, targetScope })
+          }}
+          onStageCoverLocalPath={handleStageCoverLocalPath}
+          onUploadCoverFile={handleUploadCoverFile}
+          onRemoveCover={(targetScope) => {
+            handleUpdateActiveDraft({ customCover: null }, targetScope)
+          }}
+          onOpenCoverCrop={(payload, targetScope) => {
+            if (!payload?.cover) return
+            const imageSrc = payload.cover.previewUrl || (payload.cover.sha256 ? api.publishMediaUrl(payload.cover.sha256) : '')
+            if (!imageSrc) return
+            setCoverCropTarget({
+              imageSrc,
+              fileName: payload.cover.fileName || 'cover-cropped.jpg',
+              targetScope,
+            })
+          }}
+          onOpenVideoFrameCapture={(videoItem, targetScope) => {
+            if (!videoItem) return
+            const videoUrl = videoItem.previewUrl || (videoItem.sha256 ? api.publishMediaUrl(videoItem.sha256) : '')
+            if (!videoUrl) return
+            setFrameCaptureTarget({
+              videoUrl,
+              fileName: videoItem.fileName ? `${videoItem.fileName.replace(/\.[^.]+$/, '')}-cover.jpg` : 'video-frame-cover.jpg',
+              targetScope,
+            })
+          }}
+          onRetryAutoCover={(videoItem, targetScope) => {
+            if (!videoItem?.sha256) return
+            handleUpdateActiveDraft({ autoCover: null }, targetScope)
+            setAutoCoverRetryNonce((n) => n + 1)
+          }}
           onRemoveMediaItem={handleRemoveMediaItem}
           onMoveMediaItem={handleMoveMediaItem}
           uploadingMedia={uploadingMedia}
+          uploadingCover={uploadingCover}
+          autoCoverState={autoCoverState}
           onNotify={notify}
           onOpenAccounts={onOpenAccounts ? () => requestGuardedAction({ type: 'open_accounts' }) : undefined}
           onLaunchAccount={(accountId) => void handleOpenPublishTarget(accountId, `launch-acc:${accountId}`)}
@@ -1254,6 +1610,60 @@ export function PublishHubTab({
         onClose={() => setAccountDrawerOpen(false)}
         onConfirm={handleConfirmAccountSelection}
         onOpenAccounts={onOpenAccounts ? () => requestGuardedAction({ type: 'open_accounts' }) : undefined}
+        t={t}
+      />
+
+      <PublishAssetLibraryModal
+        open={Boolean(assetPickerRequest)}
+        mediaKind={assetPickerRequest?.mediaKind || 'image'}
+        purpose={assetPickerRequest?.purpose || 'media'}
+        alreadyKeys={(() => {
+          if (!assetPickerRequest) return []
+          const acc = assetPickerRequest.targetScope !== 'batch'
+            ? selectedAccounts.find((a) => a.id === assetPickerRequest.targetScope)
+            : null
+          const eff = acc ? resolveAccountEffectiveDraft(acc, batchDraft, accountOverrides) : batchDraft
+          if (assetPickerRequest.purpose === 'cover') {
+            return eff.customCover?.fileName ? [eff.customCover.fileName] : []
+          }
+          return (eff.mediaItems || []).map((m) => m.fileName).filter(Boolean)
+        })()}
+        onClose={() => setAssetPickerRequest(null)}
+        onConfirmItems={handleConfirmAssetLibraryItems}
+        t={t}
+      />
+
+      <CoverCropModal
+        open={Boolean(coverCropTarget)}
+        imageSrc={coverCropTarget?.imageSrc || ''}
+        fileName={coverCropTarget?.fileName || 'cover-cropped.jpg'}
+        busy={uploadingCover}
+        onClose={() => setCoverCropTarget(null)}
+        onApplyCrop={async (result) => {
+          if (!result?.file || !coverCropTarget) return false
+          return handleUploadCoverFile(result.file, coverCropTarget.targetScope, {
+            width: result.width,
+            height: result.height,
+          })
+        }}
+        onError={(msg) => notify(msg, true)}
+        t={t}
+      />
+
+      <VideoFrameCaptureModal
+        open={Boolean(frameCaptureTarget)}
+        videoUrl={frameCaptureTarget?.videoUrl || ''}
+        fileName={frameCaptureTarget?.fileName || 'video-frame-cover.jpg'}
+        busy={uploadingCover}
+        onClose={() => setFrameCaptureTarget(null)}
+        onConfirmFrame={async (result) => {
+          if (!result?.file || !frameCaptureTarget) return false
+          return handleUploadCoverFile(result.file, frameCaptureTarget.targetScope, {
+            width: result.width,
+            height: result.height,
+          })
+        }}
+        onError={(msg) => notify(msg, true)}
         t={t}
       />
 
@@ -1569,6 +1979,7 @@ export function PublishHubTab({
         onConfirm={() => {
           draftEpochRef.current += 1
           setUploadingMedia(false)
+          setUploadingCover(false)
           setAccountOverrides({})
           setSyncAllConfirmOpen(false)
         }}

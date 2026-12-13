@@ -10,6 +10,7 @@
  * 确定性刷新完毕——不依赖 setTimeout(0) 抢调度窗口（CI 慢机上会抢不到）。
  */
 
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { join, dirname } from 'node:path'
@@ -50,6 +51,7 @@ async function loadCard() {
     logLevel: 'silent',
     external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
     plugins: [
+      dshPrimitivesForTest(),
       {
         name: 'stub-assets',
         setup(b) {

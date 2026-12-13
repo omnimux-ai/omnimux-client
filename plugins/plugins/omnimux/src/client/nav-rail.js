@@ -52,6 +52,7 @@ import { subscribeWorkbench } from './workbench/event-bus.js'
 import {
   currentSessionId,
   getWorkbenchLayout,
+  getWorkbenchPluginNavigation,
   hostDocument,
   hostWindow,
 } from './workbench/host-adapter.js'
@@ -77,7 +78,9 @@ export const NAV_RAIL_PIN_CONTEXT_MENU_ID = 'omnimux-nav-rail-pin-context-menu'
 
 const OFFICIAL_PANEL_IDS = Object.freeze(['plugins', 'schedules'])
 const DESKTOP_SETTINGS_TAB_RE = /^(桌面设置|Desktop settings)$/u
+const REMOTE_CONTROL_BUNDLE_NAME = '@agents-anywhere/dsh-bridge-next'
 const REMOTE_CONTROL_BUTTON_SELECTOR = [
+  `[data-slot="sidebar.footer.action"] [data-plugin="${REMOTE_CONTROL_BUNDLE_NAME}"] button[aria-haspopup="dialog"]`,
   '[data-slot="sidebar.footer.action"] button[aria-haspopup="dialog"][aria-label="远程控制"]',
   '[data-slot="sidebar.footer.action"] button[aria-haspopup="dialog"][aria-label="Remote Control"]',
   '[data-slot="sidebar.footer.action"] button[aria-haspopup="dialog"][aria-label="Mobile connection"]',
@@ -878,26 +881,30 @@ export function setSecondarySidebarCollapsed(doc, collapsed, options = {}) {
 }
 
 const HOME_EXIT_TRANSITION_MS = 400
-const homeExitTransitionUntil = new WeakMap()
-const homeExitTimers = new WeakMap()
+const homeExitTransitions = new WeakMap()
 const homeExitSyncHandlers = new WeakMap()
 
-function clearHomeExitTimer(doc) {
-  if (!doc || typeof doc !== 'object') return
-  const timer = homeExitTimers.get(doc)
-  if (timer !== undefined) {
-    clearTimeout(timer)
-    homeExitTimers.delete(doc)
-  }
+function clearHomeExitTransition(doc) {
+  const transition = homeExitTransitions.get(doc)
+  if (!transition) return
+  homeExitTransitions.delete(doc)
+  if (transition.timer !== undefined) clearTimeout(transition.timer)
 }
 
-function markHomeExitTransition(doc) {
-  if (!doc || typeof doc !== 'object') return
-  clearHomeExitTimer(doc)
-  homeExitTransitionUntil.set(doc, Date.now() + HOME_EXIT_TRANSITION_MS)
-  const timer = setTimeout(() => {
-    if (homeExitTimers.get(doc) === timer) homeExitTimers.delete(doc)
-    homeExitTransitionUntil.delete(doc)
+function beginHomeExitTransition(doc) {
+  clearHomeExitTransition(doc)
+  // Synchronous native handlers can re-enter rail sync before Home finishes.
+  const transition = { timer: undefined }
+  homeExitTransitions.set(doc, transition)
+  return transition
+}
+
+function armHomeExitTransition(doc, transition) {
+  if (homeExitTransitions.get(doc) !== transition) return
+  // Let native commits already queued ahead of the watchdog resolve the transition.
+  transition.timer = setTimeout(() => {
+    if (homeExitTransitions.get(doc) !== transition) return
+    homeExitTransitions.delete(doc)
     const onExpire = homeExitSyncHandlers.get(doc)
     if (typeof onExpire === 'function') {
       try {
@@ -907,26 +914,7 @@ function markHomeExitTransition(doc) {
       }
     }
   }, HOME_EXIT_TRANSITION_MS + 20)
-  timer?.unref?.()
-  homeExitTimers.set(doc, timer)
-}
-
-function clearHomeExitTransition(doc) {
-  if (doc && typeof doc === 'object') {
-    clearHomeExitTimer(doc)
-    homeExitTransitionUntil.delete(doc)
-  }
-}
-
-function isHomeExitTransitionActive(doc) {
-  if (!doc || typeof doc !== 'object') return false
-  const until = homeExitTransitionUntil.get(doc) || 0
-  if (until > Date.now()) return true
-  if (until) {
-    clearHomeExitTimer(doc)
-    homeExitTransitionUntil.delete(doc)
-  }
-  return false
+  transition.timer?.unref?.()
 }
 
 /**
@@ -962,42 +950,46 @@ export function activateHomeView(doc = resolveDoc()) {
 
   const currentState = computeCurrentNavRailState(doc)
   const leavingFullscreen = currentState.view === 'business' || isHostRightSidebarFullscreen(doc)
+  const transition = leavingFullscreen ? beginHomeExitTransition(doc) : null
   let exitedFullscreen = false
-  if (leavingFullscreen) {
-    markHomeExitTransition(doc)
-    try {
-      const convResult = ensureConversationVisible(doc, win?.__omnimuxWorkbench, {
-        sessionId: currentSessionId(),
-        forceCloseRightSidebar: true,
-      })
-      exitedFullscreen = Boolean(convResult?.hostFullscreenExited || convResult?.rightSidebarCollapsed)
-    } catch (error) {
-      console.debug('[omnimux-nav-rail] ensureConversationVisible on Home click failed', error)
+  try {
+    if (transition) {
+      try {
+        const convResult = ensureConversationVisible(doc, win?.__omnimuxWorkbench, {
+          sessionId: currentSessionId(),
+          forceCloseRightSidebar: true,
+        })
+        exitedFullscreen = Boolean(convResult?.hostFullscreenExited || convResult?.rightSidebarCollapsed)
+      } catch (error) {
+        console.debug('[omnimux-nav-rail] ensureConversationVisible on Home click failed', error)
+      }
     }
-  }
 
-  const expandedSidebar = setSecondarySidebarCollapsed(doc, false, { source: 'home' })
-  requestRailActivationSync()
-  return { closedGlobalPanel, releasedStage, exitedFullscreen, expandedSidebar }
+    const expandedSidebar = setSecondarySidebarCollapsed(doc, false, { source: 'home' })
+    requestRailActivationSync()
+    return { closedGlobalPanel, releasedStage, exitedFullscreen, expandedSidebar }
+  } finally {
+    if (transition) armHomeExitTransition(doc, transition)
+  }
+}
+
+function isSettingsTrigger(button) {
+  // Narrow layouts render the same sidebar settings slots inside a navigation dialog.
+  return button && !button.closest('[role="dialog"]:not([data-shortcut-modal="sidebar"])')
 }
 
 function findDirectSettingsTrigger(doc) {
-  const insideTrigger = doc.querySelector('[data-slot="settings.trigger"]')
-  const btn = insideTrigger?.closest?.('button')
-  if (btn && !btn.closest?.('[role="dialog"]')) return btn
-  const slotBtn = Array.from(doc.querySelectorAll?.('[data-slot="sidebar.settings"] button') || [])
-    .find((el) => !el.closest?.('[role="dialog"]') && !el.closest?.('[data-slot="settings.launcher"]'))
-  return slotBtn || null
+  for (const slot of doc.querySelectorAll('[data-slot="settings.trigger"]')) {
+    const button = slot.closest('button')
+    if (isSettingsTrigger(button)) return button
+  }
+  return Array.from(doc.querySelectorAll('[data-slot="sidebar.settings"] button'))
+    .find((button) => isSettingsTrigger(button) && !button.closest('[data-slot="settings.launcher"]')) ?? null
 }
 
 function findSettingsLauncherTrigger(doc) {
-  const launcherBtn = doc.querySelector('[data-slot="settings.launcher"] button')
-  if (launcherBtn && !launcherBtn.closest?.('[role="dialog"]')) return launcherBtn
-  return null
-}
-
-function findSettingsTrigger(doc) {
-  return findDirectSettingsTrigger(doc) || findSettingsLauncherTrigger(doc)
+  return Array.from(doc.querySelectorAll('[data-slot="settings.launcher"] button'))
+    .find(isSettingsTrigger) ?? null
 }
 
 function findAccountMenuElement(doc) {
@@ -1012,11 +1004,20 @@ function findAccountMenuElement(doc) {
 }
 
 function findRemoteControlTrigger(doc) {
-  return doc.querySelector(REMOTE_CONTROL_BUTTON_SELECTOR)
-    || Array.from(doc.querySelectorAll?.('[data-slot="sidebar.footer.action"] button') || [])
-      .find((btn) => /远程控制|Remote Control|Mobile connection|手机连接|Agents Anywhere/i.test(
-        `${btn.getAttribute?.('aria-label') || ''} ${btn.textContent || ''}`,
-      ))
+  const candidates = doc?.querySelectorAll?.(REMOTE_CONTROL_BUTTON_SELECTOR) || []
+  for (const btn of candidates) {
+    if (isSettingsTrigger(btn)) return btn
+  }
+  const byPlugin = doc?.querySelectorAll?.(
+    `[data-slot="sidebar.footer.action"] [data-plugin="${REMOTE_CONTROL_BUNDLE_NAME}"] button`,
+  ) || []
+  for (const btn of byPlugin) {
+    if (isSettingsTrigger(btn)) return btn
+  }
+  return Array.from(doc?.querySelectorAll?.('[data-slot="sidebar.footer.action"] button') || [])
+    .find((btn) => isSettingsTrigger(btn) && /远程控制|Remote Control|Mobile connection|手机连接|Agents Anywhere/i.test(
+      `${btn.getAttribute?.('aria-label') || ''} ${btn.textContent || ''}`,
+    ))
     || null
 }
 
@@ -1446,7 +1447,7 @@ export function installNavRail(doc = resolveDoc()) {
     }
 
     // 仅对 business 全屏视图做临时强制隐藏并隔离保存首页偏好；首页切会话或进/切分屏不再自动折叠次级栏
-    const wasHomeExit = isHomeExitTransitionActive(doc)
+    const wasHomeExit = homeExitTransitions.has(doc)
     const oldView = prevView
     prevView = state.view
     if (state.view !== 'business') {
@@ -1636,6 +1637,39 @@ export function installNavRail(doc = resolveDoc()) {
     }
   }
 
+  const openRemoteControlPluginsEntry = () => {
+    try {
+      const pluginNav = getWorkbenchPluginNavigation()?.()
+      if (typeof pluginNav?.openBundle === 'function') {
+        pluginNav.openBundle(REMOTE_CONTROL_BUNDLE_NAME)
+        clearHomeExitTransition(doc)
+        releaseCurrentProductStage()
+        return true
+      }
+    } catch (error) {
+      console.debug('[omnimux-nav-rail] pluginNavigation.openBundle failed for remote control', error)
+    }
+    const layout = getWorkbenchLayout()
+    if (typeof layout?.selectPanel === 'function') {
+      try {
+        layout.selectPanel('plugins')
+        clearHomeExitTransition(doc)
+        releaseCurrentProductStage()
+        return true
+      } catch (error) {
+        console.debug('[omnimux-nav-rail] layout.selectPanel("plugins") failed for remote control', error)
+      }
+    }
+    const pluginsRow = findOfficialPanelTrigger(doc, 'plugins')
+    if (pluginsRow) {
+      clearHomeExitTransition(doc)
+      releaseCurrentProductStage()
+      triggerClick(pluginsRow)
+      return true
+    }
+    return false
+  }
+
   const handleRemoteControlClick = () => {
     const remoteBtn = findRemoteControlTrigger(doc)
     if (remoteBtn) {
@@ -1643,8 +1677,10 @@ export function installNavRail(doc = resolveDoc()) {
       syncAll()
       return
     }
-    const settingsBtn = findSettingsTrigger(doc)
-    if (settingsBtn) triggerClick(settingsBtn)
+    if (openRemoteControlPluginsEntry()) {
+      requestRailActivationSync()
+      syncAll()
+    }
   }
 
   const stampAccountSettingsMenuAnchor = () => {

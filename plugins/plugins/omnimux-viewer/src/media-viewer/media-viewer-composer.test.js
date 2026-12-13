@@ -6,7 +6,7 @@ import { defaultMediaChannel, parseCatalogToCascade } from './MediaViewerCompose
 import { projectChannelGroups } from '../../../omnimux/src/catalog/project.js';
 import { cleanAnnotationPrefix, inferMimeType, isAllowedReferenceUrl, makeBucketKey, rejectionOf, serializeReferenceAssets } from './media-slot.js';
 import { PRESET_REFERENCE_ASSETS } from './reference-constants.js';
-import { MEDIA_VIEWER_CSS } from '../../../omnimux/src/client/media-viewer/styles.js';
+import { MEDIA_VIEWER_CSS } from './styles.js';
 
 describe('MediaViewerComposer Component Contract', () => {
   it('supplies structured cascade models with brand -> model -> channel', () => {

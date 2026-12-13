@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { registerBotTool } from './tool-admission.js'
 import { BOTS_ROOM_EVENT } from '../protocol.js'
 import { BotError, findRoom } from './state.js'
 
@@ -513,7 +514,7 @@ export function createGroupTasksService(ctx, {
 
   const definitions = entries.map(e => e.def)
   const disposers = typeof ctx.tools?.register === 'function'
-    ? entries.map(e => ctx.tools.register(e.def, { when: e.when }))
+    ? entries.map(e => registerBotTool(ctx.tools, e.def, e.when))
     : []
 
   return {

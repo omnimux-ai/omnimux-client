@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, describe, test } from 'node:test'
 import { JSDOM } from 'jsdom'
 import { COMPOSER_COMPACT_ATTR } from './composer-compact.js'
-import { GUIDE_CSS } from './session-guide/styles.js'
+import { GUIDE_CSS } from '@omnimux/client-shared/session-guide-styles'
 import {
   RIGHT_SIDEBAR_MIN_VISIBLE_PX,
   SPLIT_COMPACT_ATTR,
@@ -18,7 +18,7 @@ import {
   readSplitCompactSignals,
   resetSplitCompactLayoutForTests,
   subscribeSplitCompactLayout,
-} from './split-compact-layout.js'
+} from '@omnimux/client-shared/split-compact-layout'
 
 test('native presentation releases only closed or same-session fullscreen exits', async () => {
   dom = new JSDOM('<html><body><div class="dshDesktopFrame" data-rightbar-collapsed="true"><div data-sidebar-right-panel="push" data-sidebar-right-open></div></div></body></html>')

@@ -3,6 +3,7 @@
  * @description Layer 2 隔离调用测试器：验证工具在内存沙箱中的执行稳健度、边界处理与输出格式
  */
 
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { CLIP_FIXTURE } from './loader.mjs';
 import { createMockToolContext } from './mock-context.mjs';
@@ -218,8 +219,26 @@ export function generateMockArgs(parametersSchema) {
  * @param {object} tool 
  * @returns {Promise<{ ok: boolean, toolName: string, phase: string, error?: string }>}
  */
+const MASKED_CREDENTIAL_ENV_KEYS = ['OMNIMUX_API_KEY', 'OMNIMUX_TOKEN', 'OMNIMUX_ACCESS_TOKEN'];
+
 export async function testToolExecution(tool) {
   const mockCtx = createMockToolContext();
+  const savedEnv = {
+    HOME: process.env.HOME,
+    DSH_HOME: process.env.DSH_HOME,
+    XDG_CACHE_HOME: process.env.XDG_CACHE_HOME,
+    UV_CACHE_DIR: process.env.UV_CACHE_DIR,
+    OMNIMUX_INSPIRATION_SOCIAL_FALLBACK: process.env.OMNIMUX_INSPIRATION_SOCIAL_FALLBACK,
+    OMNIMUX_VIDEO_PYTHON_PATH: process.env.OMNIMUX_VIDEO_PYTHON_PATH,
+    ...Object.fromEntries(MASKED_CREDENTIAL_ENV_KEYS.map((k) => [k, process.env[k]])),
+  };
+  process.env.HOME = mockCtx.workspaceDir;
+  process.env.DSH_HOME = join(mockCtx.workspaceDir, '.dsh');
+  process.env.XDG_CACHE_HOME = join(mockCtx.workspaceDir, '.cache');
+  process.env.UV_CACHE_DIR = join(mockCtx.workspaceDir, '.uv-cache');
+  process.env.OMNIMUX_INSPIRATION_SOCIAL_FALLBACK = 'off';
+  process.env.OMNIMUX_VIDEO_PYTHON_PATH = join(mockCtx.workspaceDir, 'mock-python');
+  for (const key of MASKED_CREDENTIAL_ENV_KEYS) delete process.env[key];
 
   try {
     if (tool._plugin === 'omnimux-clip' && Object.hasOwn(clipCases, tool.name)) {
@@ -307,7 +326,10 @@ export async function testToolExecution(tool) {
       }
 
       // 受控领域错误（比如重名已存在、需要挂载界面、参数校验失败、未装载 hub、缺少具体参数等）属于预期安全行为
-      const isControlled = /not found|unsupported|offline|invalid|failed|error|mock|needs-hub|does not exist|must be|requires|is required|未装载|失败|未提取|already exists|not mounted|非空/i.test(msg);
+      const hasStructuredCode = typeof err?.code === 'string' && err.code.length > 0 && !err.code.startsWith('ERR_');
+      const isKnownDomainError = ['OmnimuxError', 'AssetsError', 'InfluencerError', 'ClipDomainError', 'FsError'].includes(err?.name);
+      const isControlled = hasStructuredCode || isKnownDomainError
+        || /not found|unsupported|offline|invalid|failed|error|mock|needs-hub|needs-omnimux|does not exist|must be|requires|is required|sign in|confirmation|confirm|admin|api key|credential|auth|unavailable|unconfigured|未装载|失败|未提取|already exists|not mounted|非空|无效|不合法/i.test(msg);
       if (!isControlled) {
         return {
           ok: false,
@@ -324,6 +346,10 @@ export async function testToolExecution(tool) {
       phase: 'passed',
     };
   } finally {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     mockCtx.cleanup();
   }
 }

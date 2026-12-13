@@ -7,6 +7,7 @@ import { probeClaudeCliModels, probeKimiCliModels } from './cli-subscription-mod
 import { getAcpAgent, getKnownAgent, KNOWN_AGENTS } from './cli-registry.js'
 import { probeAcpCliSession, runAcpCliText } from './acp-cli.js'
 import { readLocalCliOAuthGrant } from './cli-credential-import.js'
+import { normalizePiAiInputModalities, normalizePiAiReasoningEfforts, positiveInt } from './reasoning-efforts.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -162,8 +163,20 @@ function codexVisibleModels(payload) {
   for (const row of payload.models) {
     const id = row?.slug || row?.id
     if (row?.visibility !== 'list' || !isSafeAgentModel(id) || models.has(id.trim())) continue
+    const cleanId = id.trim()
     const name = typeof row.display_name === 'string' ? row.display_name.trim() : ''
-    models.set(id.trim(), { id: id.trim(), ...(name ? { name } : {}) })
+    const contextWindow = positiveInt(row.context_window)
+    const input = normalizePiAiInputModalities(row.input_modalities)
+    const reasoningEfforts = Array.isArray(row.supported_reasoning_levels)
+      ? (normalizePiAiReasoningEfforts(row.supported_reasoning_levels) ?? false)
+      : undefined
+    models.set(cleanId, {
+      id: cleanId,
+      ...(name ? { name } : {}),
+      ...(contextWindow ? { contextWindow } : {}),
+      ...(input ? { input } : {}),
+      ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
+    })
   }
   return [...models.values()]
 }

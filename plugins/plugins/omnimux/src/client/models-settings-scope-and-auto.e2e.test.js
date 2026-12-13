@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -357,6 +358,7 @@ describe('ModelsSettingsCard scope wording, Auto preview, and delisted recovery 
       const entryFile = join(dir, 'entry.jsx')
       await writeFile(entryFile, harnessEntrySource(), 'utf8')
       const bundle = await esbuild.build({
+        plugins: [dshPrimitivesForTest()],
         absWorkingDir: dir,
         entryPoints: [entryFile],
         outdir: dir,

@@ -2,10 +2,10 @@
 // slot id / order / locale 与 hub 旧注册完全一致；workbench 走官方全局缝
 // （window.__omnimuxWorkbench，hub 已安装），数据层仍在 hub。
 import { SessionGuide } from './SessionGuide.jsx'
-import { createGuideStore } from '../../../omnimux/src/client/session-guide/state.js'
-import { guideZh, guideEn } from '../../../omnimux/src/client/session-guide/catalog.js'
-import { installGuideStyles } from '../../../omnimux/src/client/session-guide/styles.js'
-import { resetCreativeTemplates } from '../../../omnimux/src/client/session-guide/templates/creative-templates-client.js'
+import { createGuideStore } from '@omnimux/client-shared/session-guide-state'
+import { guideZh, guideEn } from './catalog.js'
+import { installGuideStyles } from '@omnimux/client-shared/session-guide-styles'
+import { resetCreativeTemplates } from '@omnimux/client-shared/templates/client'
 
 /**
  * @param {{ slots?: { inject?: Function }, locale?: { register?: Function }, inject?: Function, effect?: Function }} ctx

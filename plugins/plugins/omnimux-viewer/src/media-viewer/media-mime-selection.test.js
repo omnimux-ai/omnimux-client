@@ -18,7 +18,7 @@ before(async () => {
   scratch = mkdtempSync(join(rootDir, '.tmp', 'mime-selection-dom-3278-'));
   const output = join(scratch, 'production.mjs');
   await build({
-    stdin: { contents: `export { MediaViewerComposer } from './MediaViewerComposer.jsx'; export { ensureReferenceTab, resetReferenceAssetCache } from './reference-asset-cache.js'; export { createMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';`, resolveDir: here },
+    stdin: { contents: `export { MediaViewerComposer } from './MediaViewerComposer.jsx'; export { ensureReferenceTab, resetReferenceAssetCache } from './reference-asset-cache.js'; export { createMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';`, resolveDir: here },
     bundle: true, format: 'esm', platform: 'node', outfile: output,
     plugins: [{ name: 'same-react', setup(builder) {
       builder.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve('react'), external: true }));
@@ -158,7 +158,7 @@ test('#3278 known type mismatches and size limits still refuse selection without
 });
 
 test('#3278 readable unknown-format notice uses paired native theme layers without a fixed dark fallback', () => {
-  const source = readFileSync(new URL('../../../omnimux/src/client/media-viewer/styles.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('./styles.js', import.meta.url), 'utf8');
   const rule = source.match(/\.omx-slot-notice\s*\{([^}]+)\}/)?.[1];
   assert.ok(rule, 'Production notice rule must exist');
   assert.match(rule, /background:\s*var\(--dsw-alias-bg-layer-1,\s*var\(--dsw-alias-bg-base\)\)/);

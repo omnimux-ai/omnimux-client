@@ -378,7 +378,7 @@ export async function runBotsM6ParityFlow(
     instructions: '处理本地敏感仓库任务',
     private: true,
     workDir: privWorkDir,
-    model: 'local-codex-cli/default',
+    model: 'local-codex-cli/gpt-5-codex',
     permission: 'workspace-write',
   })
 

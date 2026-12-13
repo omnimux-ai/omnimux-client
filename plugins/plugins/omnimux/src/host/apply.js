@@ -420,10 +420,8 @@ export function apply(ctx, config = {}) {
   const sessionModelPreference = createSessionModelPreference()
   const mountHttp = (httpCtx) => mountHubHttp(httpCtx, httpDeps)
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['clientModules', 'webServer', 'loader', 'connection'], async hmrCtx => {
-      const { apply: applyWatcher } = await hmrCtx.loader.import('@deepseek-ai/dsh-client-hmr')
-      mountWebSocketHmr(hmrCtx, hubEvents, applyWatcher)
-    })
+    ctx.inject(['clientModules', 'webServer', 'loader', 'connection'], hmrCtx =>
+      mountWebSocketHmr(hmrCtx, hubEvents))
     ctx.inject(['webServer'], (httpCtx) => {
       mountHttp(httpCtx)
       const server = httpCtx.webServer ?? httpCtx.get?.('webServer')
@@ -451,7 +449,7 @@ export function apply(ctx, config = {}) {
         }), 'omnimux: session model HTTP')
         httpCtx.effect(() => registerDirectMediaRoutes(server, {
           executeImage: (req) => executeOmnimuxImage({ ...req, media: hub.media, store, credentials: ctx.get?.('credentials'), runtimeSettings: Object.assign({}, readScenarioSettings(ctx.get?.('settings')), { referenceStorage: readReferenceStorageConfig() }) }),
-          executeVideo: (req) => executeOmnimuxVideo({ ...req, media: hub.media, store, credentials: ctx.get?.('credentials'), runtimeSettings: Object.assign({}, readScenarioSettings(ctx.get?.('settings')), { referenceStorage: readReferenceStorageConfig() }) }),
+          executeVideo: (req) => executeOmnimuxVideo({ ...req, media: hub.media, store, credentials: ctx.get?.('credentials'), ffmpegResolver, runtimeSettings: Object.assign({}, readScenarioSettings(ctx.get?.('settings')), { referenceStorage: readReferenceStorageConfig() }) }),
           getRuntimeSettings: () => Object.assign({}, readScenarioSettings(ctx.get?.('settings')), { referenceStorage: readReferenceStorageConfig() }),
           media: hub.media,
           getConnection: () => ctx.get?.('connection'),
@@ -523,6 +521,7 @@ export function apply(ctx, config = {}) {
     getAgentDefaultModel: () => (typeof ctx.get === 'function' ? ctx.get('agentDefaultModel') : undefined),
     log: logHubSync,
   })
+  let adapterRefresh = null
   let composerRetryTimer = null
   const syncComposerList = async (retryStep = 0) => {
     if (composerRetryTimer) {
@@ -582,6 +581,7 @@ export function apply(ctx, config = {}) {
   }
   if (typeof ctx.effect === 'function') {
     ctx.effect(() => () => {
+      if (adapterRefresh) clearImmediate(adapterRefresh)
       if (composerRetryTimer) {
         clearTimeout(composerRetryTimer)
         composerRetryTimer = null
@@ -615,9 +615,15 @@ export function apply(ctx, config = {}) {
   }
   if (typeof ctx.on === 'function') {
     ctx.on('llm/adapters-updated', () => {
-      void syncComposerList(0)
-      void refreshLiveLlmSnapshot()
-      void runCloudChatSync({ mode: 'pending' })
+      // Cordis emits once per provider, including while tearing down the app.
+      // Read the settled registry once, or cancel the work if the hub also unloads.
+      if (adapterRefresh) return
+      adapterRefresh = setImmediate(() => {
+        adapterRefresh = null
+        void syncComposerList(0)
+        void refreshLiveLlmSnapshot()
+        void runCloudChatSync({ mode: 'pending' })
+      })
     })
     ctx.on('llm/models-updated', () => {
       void refreshLiveLlmSnapshot()
@@ -668,7 +674,7 @@ export function apply(ctx, config = {}) {
   }
 
   const jsonOut = JSON_TOOL_OUTPUT
-  const mediaDeps = { media: hub.media, gate: hub.gate, store, jsonOut, sessionModel: sessionModelPreference, readReferenceStorageConfig }
+  const mediaDeps = { media: hub.media, gate: hub.gate, store, jsonOut, sessionModel: sessionModelPreference, readReferenceStorageConfig, ffmpegResolver }
   mountMedia(ctx, { kind: 'video', execute: executeOmnimuxVideo, ...mediaDeps })
   mountMedia(ctx, { kind: 'image', execute: executeOmnimuxImage, ...mediaDeps })
   mountMedia(ctx, { kind: 'audio', execute: executeOmnimuxAudio, ...mediaDeps })

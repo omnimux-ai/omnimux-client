@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { type JSX, useEffect, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { buttonVariants } from '../components/ui/button.tsx'
 import { Toaster } from '../components/ui/sonner.tsx'

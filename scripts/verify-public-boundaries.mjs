@@ -77,7 +77,7 @@ const LEGACY_FIXTURE_USERS = new Map([
   ['app/dsh-desktop-next/tests/sandbox-launch.spec.ts', ['8ece232c']],
   ['app/dsh-desktop-next/tests/system-proxy.spec.ts', ['e9cbb022']],
   ['app/dsh-desktop-next/tests/windows-elevation.spec.ts', ['8ece232c']],
-  ['app/patches/dsh-client-ui-plugin-manager@0.2.3-alpha.2.patch', ['82a3537f']],
+  ['app/patches/dsh-client-ui-plugin-manager@0.3.0-alpha.1.patch', ['82a3537f']],
   ['plugins/plugins/omnimux-inspiration/src/client/rival-add-to-chat.test.js', ['0bfe935e']],
   ['plugins/plugins/omnimux/src/plugins/http-routes.test.js', ['d52fd337']],
 ])

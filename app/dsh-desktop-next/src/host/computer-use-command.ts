@@ -185,12 +185,19 @@ export function installComputerUseCommand(ctx: Context, profileDir: string): Com
     const registerCommand = officialComputerUse?.commandRegistrar(runtimeCtx)
       ?? ((definition: CommandDefinition): (() => void) => runtimeCtx.commands.register(definition))
 
-    const getGlobalCuaToolNames = (): string[] =>
-      runtimeCtx.tools
-        .schemas()
-        .map(schema => schema.name)
-        .filter(name => name.startsWith(CUA_TOOL_PREFIX))
-        .sort()
+    const getGlobalCuaToolNames = (): string[] => {
+      try {
+        return runtimeCtx.tools.getAll()
+          .map(tool => tool.name)
+          .filter(name => name.startsWith(CUA_TOOL_PREFIX))
+          .sort()
+      } catch (error) {
+        // Composition and reload may offer the Tools service before a native root is active.
+        // The root's tools/change event reconciles the toggle once the root mounts.
+        if (error instanceof Error && 'code' in error && error.code === 'TOOL_REGISTRY_UNAVAILABLE') return []
+        throw error
+      }
+    }
 
     const clearAgentGate = (agent: Agent): void => {
       const gate = agentGates.get(agent)

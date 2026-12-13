@@ -1,9 +1,10 @@
-import { build } from 'esbuild'
+import * as esbuild from 'esbuild'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { writePluginHostKitBundle } from '../../../packages/host-kit/scripts/bundle.mjs'
 
 const root = new URL('../', import.meta.url)
-const { outputFiles } = await build({
+const { outputFiles } = await esbuild.build({
   absWorkingDir: fileURLToPath(root),
   entryPoints: ['src/client/index.js'],
   outfile: 'lib/client.js',
@@ -26,3 +27,5 @@ ${client.text}
     return module.exports;
   }
 });\n`)
+
+await writePluginHostKitBundle(fileURLToPath(root), { fallbackEsbuild: esbuild })

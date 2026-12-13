@@ -14,6 +14,7 @@ afterEach(() => {
 
 const BUNDLE = '@deepseek-ai/dsh-cua-bundle'
 const PROVIDER = '@deepseek-ai/dsh-cua-macos'
+const COMPANION = '@deepseek-ai/dsh-app-cast'
 
 /** A Desktop package root, with the official bundle as a dependency and its provider installed unless omitted. */
 function desktop(options: { bundle?: boolean; provider?: boolean } = {}): string {
@@ -25,6 +26,15 @@ function desktop(options: { bundle?: boolean; provider?: boolean } = {}): string
     if (!installed) continue
     mkdirSync(join(root, 'node_modules', name), { recursive: true })
     writeFileSync(join(root, 'node_modules', name, 'package.json'), JSON.stringify({ name }))
+  }
+  if (bundle && (options.provider ?? true)) {
+    const native = join(root, 'node_modules', PROVIDER, 'native')
+    mkdirSync(native)
+    writeFileSync(join(native, 'build_app.py'), 'upstream CUA builder')
+    const companion = join(root, 'node_modules', BUNDLE, 'node_modules', COMPANION)
+    mkdirSync(join(companion, 'native'), { recursive: true })
+    writeFileSync(join(companion, 'package.json'), JSON.stringify({ name: COMPANION }))
+    writeFileSync(join(companion, 'native', 'build.mjs'), 'upstream app-cast builder')
   }
   return root
 }
@@ -46,12 +56,18 @@ function applicationBuilder(product: (arch: string) => string) {
 
 it('uses the official application builder for both CPUs and inventories the receipt-selected executable', () => {
   const root = desktop()
-  const run = applicationBuilder(arch => `helper ${arch}`)
+  const publish = applicationBuilder(arch => `helper ${arch}`)
+  const run = vi.fn<RunXcrun>((args) => {
+    const builder = args[1]!
+    expect(readFileSync(builder, 'utf8')).toBe('upstream CUA builder')
+    expect(realpathSync(join(dirname(builder), '..', '..', 'app-cast', 'native', 'build.mjs')))
+      .toBe(join(root, 'node_modules', BUNDLE, 'node_modules', COMPANION, 'native', 'build.mjs'))
+    publish(args)
+  })
   const helpers = prepareCuaNative(root, ['arm64', 'x64'], run)
   expect(helpers.map(path => readFileSync(path, 'utf8'))).toEqual(['helper arm64', 'helper x86_64'])
   for (const [args] of run.mock.calls) {
     expect(args[0]).toBe('python3')
-    expect(args[1]).toBe(join(root, 'node_modules', PROVIDER, 'native', 'build_app.py'))
     expect(args.slice(-4)).toEqual(['--variant', 'release', '--identity', '-'])
   }
 })

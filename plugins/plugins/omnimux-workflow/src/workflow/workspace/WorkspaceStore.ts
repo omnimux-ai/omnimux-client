@@ -13,11 +13,10 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  renameSync,
   rmSync,
-  writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { atomicWriteJsonSync } from '../../../lib/host-kit.js';
 import { resolveProjectPaths, assertProjectWriteSafe } from '../../projects/paths.ts';
 import {
   DEFAULT_CANVAS_SETTINGS,
@@ -69,10 +68,7 @@ function newWorkspaceId(): string {
 }
 
 function atomicWriteJson(filePath: string, value: unknown): void {
-  mkdirSync(join(filePath, '..'), { recursive: true });
-  const tmp = `${filePath}.tmp-${randomUUID()}`;
-  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
-  renameSync(tmp, filePath);
+  atomicWriteJsonSync(filePath, value, { fsync: false });
 }
 
 function readSnapshotFile(filePath: string): CanvasWorkspaceSnapshot | null {

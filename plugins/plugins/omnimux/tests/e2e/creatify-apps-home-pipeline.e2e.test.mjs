@@ -9,12 +9,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   ALL_CREATIVE_TEMPLATES,
+  selectShelfItems,
+  selectTemplatesByCategory,
+} from '../../src/templates/data.js';
+import {
   FEATURED_APPS_LIST,
   SHELVES_CONFIG,
   TEMPLATE_CATEGORIES,
-  selectShelfItems,
-  selectTemplatesByCategory,
-} from '../../src/client/session-guide/templates/templates-data.js';
+} from '@omnimux/client-shared/templates/data';
 import {
   queryCreativeTemplates,
   getCreativeTemplateDetail,

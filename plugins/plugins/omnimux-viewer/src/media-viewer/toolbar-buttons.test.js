@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const tabSource = readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf8');
 const stylesSource = readFileSync(
-  new URL('../../../omnimux/src/client/media-viewer/styles.js', import.meta.url),
+  new URL('./styles.js', import.meta.url),
   'utf8',
 );
 

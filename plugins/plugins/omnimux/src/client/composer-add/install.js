@@ -1,5 +1,5 @@
 import { createComposerAddController } from './controller.js'
-import { LIBRARY_STAGE_PROMPT_EVENT } from './library-stage-model.js'
+import { LIBRARY_STAGE_PROMPT_EVENT } from '@omnimux/client-shared/library-stage-model'
 import { currentSessionId } from '../workbench/host-adapter.js'
 
 function createToast(doc) {
@@ -35,7 +35,7 @@ function createToast(doc) {
  * @param {Document} doc
  * @param {{
  *   t: (key: string, vars?: object) => string,
- *   store: import('../attachments/store.ts').AttachmentStore,
+ *   store: import('@omnimux/client-shared/attachments-store').AttachmentStore,
  *   sessions: { list: { getSnapshot: () => { current?: string }, subscribe: (listener: () => void) => () => void } },
  * }} options
  */

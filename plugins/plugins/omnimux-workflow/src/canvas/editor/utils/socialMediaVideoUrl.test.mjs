@@ -116,5 +116,17 @@ test('extractSocialVideoUrl: 过滤非社媒网址与纯文本，安全返回 nu
   assert.equal(extractSocialVideoUrl('这是一篇关于AI视频生成的剧本文案，没有URL'), null);
   assert.equal(extractSocialVideoUrl('https://example.com/test.html'), null);
   assert.equal(extractSocialVideoUrl('https://github.com/deepseek-ai/deepseek-harness'), null);
+  assert.equal(extractSocialVideoUrl('https://www.netflix.com/watch/1'), null);
+  assert.equal(extractSocialVideoUrl('netflix.com/watch/1'), null);
+  assert.equal(extractSocialVideoUrl('https://box.com/s/1'), null);
+  assert.equal(extractSocialVideoUrl('https://evil-tiktok.com/video/1'), null);
   assert.equal(isSupportedSocialVideoUrl('https://google.com'), false);
+
+  const iesDouyin = extractSocialVideoUrl('https://www.iesdouyin.com/share/video/7123456789012345678/');
+  assert.ok(iesDouyin);
+  assert.equal(iesDouyin.platform, 'douyin');
+
+  const mDouyin = extractSocialVideoUrl('https://m.douyin.com/share/video/7123456789012345678/');
+  assert.ok(mDouyin);
+  assert.equal(mDouyin.platform, 'douyin');
 });

@@ -4,9 +4,9 @@
  *   GET    /omnimux-workflow/api/projects/library         默认库路径（host 解析 videos）
  *   GET    /omnimux-workflow/api/projects                 list（扫描默认库）
  *   GET    /omnimux-workflow/api/projects/session-binding 会话所属工作区 → 项目（缺失即登记，Issue #2104）
- *   POST   /omnimux-workflow/api/projects                 seed { title, projectRoot, sessionId? }
+ *   POST   /omnimux-workflow/api/projects                 seed { title, projectRoot? }
  *   GET    /omnimux-workflow/api/projects/:id             get
- *   PATCH  /omnimux-workflow/api/projects/:id             rename/bindSession { title?, sessionId? }
+ *   PATCH  /omnimux-workflow/api/projects/:id             rename { title }
  *   DELETE /omnimux-workflow/api/projects/:id             摘元数据，不 rm 用户文件夹
  *
  * 项目库作用域 = 默认库，不再接收 cwd。写操作先过 assertLocalWrite。

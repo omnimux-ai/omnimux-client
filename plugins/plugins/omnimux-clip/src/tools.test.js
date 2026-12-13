@@ -8,7 +8,7 @@ import { describe, it, test } from 'node:test'
 import { crc32, deflateSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolRuntime, assertObjectJsonSchema, assertSupportedJsonSchema, projectToolSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
-import { ToolExecutionPipeline, executeToolBatch } from '@deepseek-ai/dsh-tools/pipeline'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { ClipDomainError } from './errors.js'
 import { createExportJobs } from './export-jobs.js'
 import { createClipDispatcher, registerClipRoutes } from './http/routes.js'
@@ -1111,16 +1111,7 @@ async function mountClipToolRuntime(t, home) {
   t.after(() => context.fiber.dispose())
   await context.plugin({ apply(ctx) { ctx.provide('systemPrompt', { tools() {}, section() {} }) } })
   await context.plugin(ToolRuntime)
-  await context.plugin({
-    inject: ['tools'],
-    apply(ctx) {
-      const pipeline = new ToolExecutionPipeline(ctx)
-      ctx.tools.setExecutor({
-        describe: (tools) => ({ schemas: tools.map(definition => projectToolSchema(definition, false)) }),
-        execute: (input) => executeToolBatch(input, pipeline, () => 10),
-      })
-    },
-  })
+  await context.plugin(NativeToolRegistry)
   await context.plugin({ inject: moduleInject, apply })
   return context.get('tools')
 }
@@ -1128,7 +1119,7 @@ async function mountClipToolRuntime(t, home) {
 test('Clip activates with the pinned DSH tool runtime and exposes supported schemas', async t => {
   const { home, specs, store } = fixture(t)
   const runtime = await mountClipToolRuntime(t, home)
-  assert.deepEqual(runtime.schemas().map(({ name }) => name).sort(), specs.map(({ name }) => name).sort())
+  assert.deepEqual(runtime.getAll().map(definition => projectToolSchema(definition, false).name).sort(), specs.map(({ name }) => name).sort())
   for (const { name } of specs) {
     const definition = runtime.get(name)
     assert.doesNotThrow(() => assertObjectJsonSchema(definition.parameters), `${name} input schema`)
