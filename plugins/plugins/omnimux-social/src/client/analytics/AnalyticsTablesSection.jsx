@@ -106,8 +106,8 @@ export function AnalyticsTablesSection({
                 const meta = getPlatformMeta(row.platform)
                 return (
                   <TableRow key={row.platform}>
-                    <TableCell>
-                      <span className="omnimux-social-row">
+                    <TableCell className="omnimux-social-table-nowrap">
+                      <span className="omnimux-social-table-inline-row">
                         <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
                           <circle cx="4" cy="4" r="4" fill={resolveChartPlatformColor(row.platform)} />
                         </svg>
@@ -151,28 +151,40 @@ export function AnalyticsTablesSection({
             <Table stickyHeader dense>
               {renderHeader(POST_COLS, postSort, setPostSort)}
               <TableBody>
-                {postRows.map((post) => (
-                  <TableRow key={post.id || `${post.accountId}:${post.itemId}`}>
-                    <TableCell className="omnimux-social-analytics-title-cell">
-                      {post.url && /^https?:\/\//i.test(post.url) ? (
-                        <a
-                          href={post.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="omnimux-social-analytics-link"
-                        >
-                          {post.title || post.itemId}
-                        </a>
-                      ) : (
-                        <span>{post.title || post.itemId}</span>
-                      )}
-                    </TableCell>
-                    <TableCell>{post.platformLabel || post.platform}</TableCell>
-                    <TableCell>{post.handle}</TableCell>
-                    {metricCells(post)}
-                    <TableCell align="right" className="omnimux-social-table-num">{formatDateTime(post.publishedAt || post.publishedAtMs)}</TableCell>
-                  </TableRow>
-                ))}
+                {postRows.map((post) => {
+                  const titleText = post.title || post.itemId || ''
+                  const platformText = post.platformLabel || post.platform || ''
+                  const handleText = post.handle || ''
+                  return (
+                    <TableRow key={post.id || `${post.accountId}:${post.itemId}`}>
+                      <TableCell className="omnimux-social-analytics-title-cell">
+                        {post.url && /^https?:\/\//i.test(post.url) ? (
+                          <a
+                            href={post.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="omnimux-social-analytics-link omnimux-social-analytics-title-text"
+                            title={titleText}
+                          >
+                            {titleText}
+                          </a>
+                        ) : (
+                          <span className="omnimux-social-analytics-title-text" title={titleText}>
+                            {titleText}
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="omnimux-social-table-nowrap">{platformText}</TableCell>
+                      <TableCell className="omnimux-social-table-nowrap">
+                        <span className="omnimux-social-analytics-handle-text" title={handleText}>
+                          {handleText}
+                        </span>
+                      </TableCell>
+                      {metricCells(post)}
+                      <TableCell align="right" className="omnimux-social-table-num">{formatDateTime(post.publishedAt || post.publishedAtMs)}</TableCell>
+                    </TableRow>
+                  )
+                })}
               </TableBody>
             </Table>
           </div>
