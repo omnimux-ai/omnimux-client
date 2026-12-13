@@ -44,6 +44,9 @@ const DUPLICATE_SOCIAL_CDN_HELPER_RE = buildDuplicateHelperRegex(
   '(?:isReviewedSocialMediaCdnHost|isTikTokShopCdnHost|extractTikTokShopProductId|extractTikTokShopRegion)',
 )
 const DUPLICATE_SOCIAL_URL_HELPER_RE = buildDuplicateHelperRegex('(?:hostMatchesDomain|synthesizedPostUrl)')
+const DUPLICATE_CHROME_CDP_HELPER_RE = buildDuplicateHelperRegex(
+  '(?:cacheCandidates|cacheCandidatesAsync|bundleBinary|bundleBinaryPaths|candidateChromePaths|locateChromeBrowser|locateChromeBrowserAsync|buildHeadlessChromeArgs|parseDevToolsActivePort|readDevToolsActivePort|waitForDevToolsActivePort|createLoopbackCdpClient)',
+)
 
 function scriptInvokesHostKit(pluginDir, relScript) {
   const scriptPath = join(pluginDir, relScript)
@@ -134,6 +137,9 @@ function verifyNoDuplicateHostKitHelpers(pluginsRoot, consumerNames, problems) {
       }
       if (isConsumer && DUPLICATE_SOCIAL_URL_HELPER_RE.test(content)) {
         problems.push(`[${entry.name}] duplicate social URL helper in ${relPath}: import from dsh-ui-kit/social-platforms instead`)
+      }
+      if (DUPLICATE_CHROME_CDP_HELPER_RE.test(content)) {
+        problems.push(`[${entry.name}] duplicate host-kit Chrome/CDP helper in ${relPath}: import from lib/host-kit.js (@omnimux/host-kit) instead`)
       }
     }
   }

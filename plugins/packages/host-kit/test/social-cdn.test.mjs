@@ -56,6 +56,8 @@ describe('@omnimux/host-kit social-cdn', () => {
       '198.18.52.164',
       '127.0.0.1',
       '[::1]',
+      '[tiktokcdn.com]',
+      'cdn%25.tiktokcdn.com',
       'localhost',
       'example.com',
       '',

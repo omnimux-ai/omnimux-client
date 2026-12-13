@@ -67,3 +67,24 @@ export {
   isTikTokShopCdnHost,
   isTikTokShopProductUrl,
 } from './social-cdn.js'
+
+export {
+  CHROME_OVERRIDE_ENV_VARS,
+  CHROME_PATH_COMMANDS,
+  LINUX_CHROME_BINARIES,
+  MAC_CHROME_BINARIES,
+  WINDOWS_CHROME_RELATIVE,
+  buildHeadlessChromeArgs,
+  candidateChromePaths,
+  locateChromeBrowser,
+  locateChromeBrowserAsync,
+} from './chrome.js'
+
+export {
+  LOOPBACK_CDP_HOSTS,
+  assertLoopbackWsUrl,
+  createLoopbackCdpClient,
+  parseDevToolsActivePort,
+  readDevToolsActivePort,
+  waitForDevToolsActivePort,
+} from './cdp.js'

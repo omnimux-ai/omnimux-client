@@ -7,308 +7,110 @@
  */
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  buildHeadlessChromeArgs,
+  createLoopbackCdpClient,
+  locateChromeBrowserAsync,
+  waitForDevToolsActivePort,
+} from '../../lib/host-kit.js'
 import { ClipDomainError } from '../errors.js'
 import { defaultFfmpegPool, openFfmpegPngEncoder, probeRenderedMp4, resolveFfmpegBinAsync } from './ffmpegPipe.js'
 import { buildMotionRuntimeScript } from './motionRuntimeScript.js'
 import { createAirgapGuardProxy, createSceneServer } from './sandboxServer.js'
 
-const OVERRIDE_ENV_VARS = ['OMNIMUX_CHROME_PATH', 'CHROME_PATH', 'CHROME_BIN']
 const PORT_DISCOVERY_TIMEOUT_MS = 15_000
 const NAV_TIMEOUT_MS = 20_000
 const STEP_TIMEOUT_MS = 6_000
 const STOP_GRACE_MS = 1000
-
-const MAC_BINARIES = [
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary',
-  '/Applications/Chromium.app/Contents/MacOS/Chromium',
-  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-  '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
-]
-
-const LINUX_BINARIES = [
-  '/usr/bin/google-chrome',
-  '/usr/bin/google-chrome-stable',
-  '/usr/bin/chromium',
-  '/usr/bin/chromium-browser',
-  '/snap/bin/chromium',
-  '/opt/google/chrome/chrome',
-]
-
-const PATH_COMMANDS = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome']
-
-const WINDOWS_RELATIVE = [
-  'Google/Chrome/Application/chrome.exe',
-  'Google/Chrome Beta/Application/chrome.exe',
-  'Chromium/Application/chrome.exe',
-  'Microsoft/Edge/Application/msedge.exe',
-]
-
-async function listDirSafe(dir) {
-  try {
-    const entries = await readdir(dir, { withFileTypes: true })
-    return entries
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
-  } catch (err) {
-    if (err?.code !== 'ENOENT') console.warn('[omnimux-clip] readdir warning while locating Chrome:', err?.code ?? err)
-    return []
-  }
-}
-
-function bundleBinaryPaths(base, product, platform) {
-  if (platform === 'darwin') {
-    const app = product === 'chrome' ? 'Google Chrome for Testing' : 'chrome-headless-shell'
-    return [join(base, `${product}-mac-arm64`, `${app}.app`, 'Contents', 'MacOS', app)]
-  }
-  if (platform === 'win32') {
-    return [join(base, `${product}-win64`, product === 'chrome' ? 'chrome.exe' : 'chrome-headless-shell.exe')]
-  }
-  return [join(base, `${product}-linux64`, product)]
-}
-
-async function cacheCandidatesAsync(cacheRoot, platform) {
-  const out = []
-  const puppeteerRoot = join(cacheRoot, 'puppeteer', 'chrome')
-  for (const version of await listDirSafe(puppeteerRoot)) {
-    const dir = join(puppeteerRoot, version)
-    for (const arch of await listDirSafe(dir)) {
-      out.push(...bundleBinaryPaths(join(dir, arch), 'chrome', platform))
-      out.push(...bundleBinaryPaths(join(dir, arch), 'chrome-headless-shell', platform))
-    }
-  }
-  const playwrightRoot = join(cacheRoot, 'ms-playwright')
-  for (const build of await listDirSafe(playwrightRoot)) {
-    if (!build.startsWith('chromium')) continue
-    for (const arch of await listDirSafe(join(playwrightRoot, build))) {
-      out.push(...bundleBinaryPaths(join(playwrightRoot, build, arch), 'chrome', platform))
-      out.push(...bundleBinaryPaths(join(playwrightRoot, build, arch), 'chrome-headless-shell', platform))
-    }
-  }
-  return out
-}
 
 /**
  * Locate an installed Chromium-family executable asynchronously.
  * Never downloads binaries and never executes synchronous filesystem scans.
  */
 export async function locateChromiumBrowserAsync(env = process.env, deps = {}) {
-  const platform = deps.platform ?? process.platform
-  const root = deps.homeDir ?? homedir()
-  const isFile = deps.isFile ?? (async (candidate) => {
-    try {
-      return (await stat(candidate)).isFile()
-    } catch (err) {
-      if (err?.code !== 'ENOENT') console.warn('[omnimux-clip] Chrome probe warning:', err?.code ?? err)
-      return false
-    }
+  return locateChromeBrowserAsync(env, {
+    ...deps,
+    strictOverride: true,
+    onWarning: deps.onWarning ?? ((err) => console.warn('[omnimux-clip] Chrome probe warning:', err?.code ?? err)),
   })
-
-  const rawCandidates = []
-  for (const key of OVERRIDE_ENV_VARS) {
-    const value = String(env?.[key] ?? '').trim()
-    if (value) rawCandidates.push(value)
-  }
-
-  // Respect explicit override variables without falling back silently.
-  if (rawCandidates.length > 0) {
-    for (const candidate of rawCandidates) {
-      if (await isFile(candidate)) return candidate
-    }
-    return null
-  }
-
-  if (platform === 'darwin') {
-    rawCandidates.push(...MAC_BINARIES)
-    rawCandidates.push(...await cacheCandidatesAsync(join(root, 'Library', 'Caches'), 'darwin'))
-    rawCandidates.push(...await cacheCandidatesAsync(join(root, '.cache'), 'darwin'))
-  } else if (platform === 'win32') {
-    for (const base of [env?.PROGRAMFILES, env?.['PROGRAMFILES(X86)'], env?.LOCALAPPDATA]) {
-      const value = String(base ?? '').trim()
-      if (!value) continue
-      for (const rel of WINDOWS_RELATIVE) rawCandidates.push(join(value, ...rel.split('/')))
-    }
-  } else {
-    rawCandidates.push(...LINUX_BINARIES)
-    rawCandidates.push(...await cacheCandidatesAsync(join(root, '.cache'), 'linux'))
-  }
-
-  for (const cmd of PATH_COMMANDS) {
-    for (const dir of String(env?.PATH ?? '').split(delimiter)) {
-      if (dir) rawCandidates.push(join(dir, platform === 'win32' ? `${cmd}.exe` : cmd))
-    }
-  }
-
-  const seen = new Set()
-  for (const candidate of rawCandidates) {
-    if (!candidate || seen.has(candidate)) continue
-    seen.add(candidate)
-    if (await isFile(candidate)) return candidate
-  }
-  return null
 }
 
 /**
  * Build isolated Chromium switches binding traffic strictly to our airgap proxy.
  */
 export function buildAirgapBrowserArgs(userDataDir, { proxyUrl, webgl = false, width = 1080, height = 1920 }) {
-  const gpuArgs = webgl
-    ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
-    : ['--disable-gpu']
-  return [
-    '--headless=new',
-    '--remote-debugging-port=0',
-    `--user-data-dir=${userDataDir}`,
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-extensions',
-    '--disable-sync',
-    '--disable-background-networking',
-    '--disable-component-update',
-    '--disable-client-side-phishing-detection',
-    '--disable-default-apps',
-    '--disable-dev-shm-usage',
-    '--hide-scrollbars',
-    '--mute-audio',
-    `--window-size=${width},${height}`,
-    `--proxy-server=${proxyUrl}`,
-    '--proxy-bypass-list=<-loopback>',
-    '--disable-quic',
-    '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
-    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-    ...gpuArgs,
-    'about:blank',
-  ]
+  return buildHeadlessChromeArgs(userDataDir, {
+    proxyServer: proxyUrl,
+    webgl,
+    width,
+    height,
+    disableDevShmUsage: true,
+    disableNonProxiedUdp: true,
+  })
 }
 
 async function discoverDevToolsEndpoint(userDataDir, { signal, browserChild, budgetMs = PORT_DISCOVERY_TIMEOUT_MS } = {}) {
-  const portFile = join(userDataDir, 'DevToolsActivePort')
-  const deadline = Date.now() + budgetMs
-  while (Date.now() < deadline) {
-    if (signal?.aborted) {
-      throw signal.reason instanceof ClipDomainError
-        ? signal.reason
-        : new ClipDomainError('motion-canceled', 'Motion rendering canceled.')
-    }
-    if (browserChild && browserChild.exitCode !== null) {
-      throw new ClipDomainError('motion-render-failed', `Headless Chromium exited unexpectedly (code=${browserChild.exitCode}).`)
-    }
-    try {
-      const text = await readFile(portFile, 'utf8')
-      const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
-      const port = Number(lines[0])
-      if (Number.isInteger(port) && port > 0 && lines[1]) {
-        return { port, wsPath: lines[1] }
+  const { port, wsPath } = await waitForDevToolsActivePort(join(userDataDir, 'DevToolsActivePort'), {
+    budgetMs,
+    pollMs: 40,
+    requireWsPath: true,
+    signal,
+    child: browserChild,
+    onReadWarning: (err) => console.warn('[omnimux-clip] DevToolsActivePort read warning:', err?.code ?? err),
+    createError: (kind, message, detail) => {
+      if (kind === 'aborted') {
+        return detail?.signal?.reason instanceof ClipDomainError
+          ? detail.signal.reason
+          : new ClipDomainError('motion-canceled', 'Motion rendering canceled.')
       }
-    } catch (err) {
-      if (err?.code !== 'ENOENT') console.warn('[omnimux-clip] DevToolsActivePort read warning:', err?.code ?? err)
-    }
-    await new Promise((resolve) => setTimeout(resolve, 40))
-  }
-  throw new ClipDomainError('motion-render-timeout', 'Headless Chromium did not report a DevTools debugging port in time.')
+      if (kind === 'timeout') {
+        return new ClipDomainError('motion-render-timeout', 'Headless Chromium did not report a DevTools debugging port in time.')
+      }
+      return new ClipDomainError('motion-render-failed', message)
+    },
+  })
+  return { port, wsPath }
 }
 
 function createCdpClient(wsUrl) {
-  const ws = new WebSocket(wsUrl)
-  let nextId = 1
-  const pending = new Map()
-  const listeners = new Map()
-
-  const rejectAllPending = (err) => {
-    for (const waiter of pending.values()) waiter.reject(err)
-    pending.clear()
-  }
-
-  ws.addEventListener('message', (event) => {
-    let payload
-    try {
-      payload = JSON.parse(String(event?.data ?? ''))
-    } catch (err) {
-      console.warn('[omnimux-clip] Malformed CDP frame:', err?.message ?? err)
-      return
-    }
-    if (payload?.id != null && pending.has(payload.id)) {
-      const waiter = pending.get(payload.id)
-      pending.delete(payload.id)
-      if (payload.error) {
-        waiter.reject(new ClipDomainError('motion-render-failed', String(payload.error.message || 'CDP error')))
-      } else {
-        waiter.resolve(payload.result)
+  const client = createLoopbackCdpClient(wsUrl, {
+    defaultTimeoutMs: 15_000,
+    onWarning: (stage, err) => {
+      console.warn(`[omnimux-clip] CDP ${stage} warning:`, err?.message ?? err)
+    },
+    createError: (kind, message, detail) => {
+      if (kind === 'open-failed') {
+        return new ClipDomainError('motion-render-failed', `Failed to open Chromium DevTools socket: ${detail?.event?.message || 'error'}`)
       }
-      return
-    }
-    if (payload?.method) {
-      const handlers = listeners.get(payload.method)
-      if (!handlers) return
-      for (const handler of [...handlers]) {
-        try {
-          handler(payload)
-        } catch (err) {
-          console.warn('[omnimux-clip] CDP event listener error:', err?.message ?? err)
-        }
+      if (kind === 'closed' || kind === 'socket-error') {
+        return new ClipDomainError('motion-render-failed', 'Headless Chromium DevTools connection closed unexpectedly.')
       }
-    }
+      if (kind === 'closed-by-caller') {
+        return new ClipDomainError('motion-canceled', 'CDP client closed.')
+      }
+      if (kind === 'timeout') {
+        return new ClipDomainError('motion-render-timeout', `CDP command ${detail?.method} timed out after ${detail?.timeoutMs}ms.`)
+      }
+      if (kind === 'open-timeout') {
+        return new ClipDomainError('motion-render-timeout', message)
+      }
+      if (kind === 'protocol-error') {
+        return new ClipDomainError('motion-render-failed', String(detail?.protocolMessage || 'CDP error'))
+      }
+      if (kind === 'send-failed') {
+        return new ClipDomainError('motion-render-failed', `Failed to send CDP command ${detail?.method}: ${message}`)
+      }
+      return new ClipDomainError('motion-render-failed', message)
+    },
   })
-
-  ws.addEventListener('close', () => {
-    rejectAllPending(new ClipDomainError('motion-render-failed', 'Headless Chromium DevTools connection closed unexpectedly.'))
-  })
-
-  const openPromise = new Promise((resolve, reject) => {
-    ws.addEventListener('open', () => resolve(), { once: true })
-    ws.addEventListener('error', (err) => {
-      reject(new ClipDomainError('motion-render-failed', `Failed to open Chromium DevTools socket: ${err?.message || 'error'}`))
-    }, { once: true })
-  })
-
   return {
-    ready: () => openPromise,
-    send(method, params = {}, sessionId, timeoutMs = 15_000) {
-      const id = nextId++
-      const msg = { id, method, params, ...(sessionId ? { sessionId } : {}) }
-      return new Promise((resolve, reject) => {
-        const timer = timeoutMs > 0
-          ? setTimeout(() => {
-              pending.delete(id)
-              reject(new ClipDomainError('motion-render-timeout', `CDP command ${method} timed out after ${timeoutMs}ms.`))
-            }, timeoutMs)
-          : null
-        pending.set(id, {
-          resolve: (val) => {
-            if (timer) clearTimeout(timer)
-            resolve(val)
-          },
-          reject: (err) => {
-            if (timer) clearTimeout(timer)
-            reject(err)
-          },
-        })
-        try {
-          ws.send(JSON.stringify(msg))
-        } catch (err) {
-          if (timer) clearTimeout(timer)
-          pending.delete(id)
-          reject(new ClipDomainError('motion-render-failed', `Failed to send CDP command ${method}: ${err?.message ?? err}`))
-        }
-      })
-    },
-    on(method, handler) {
-      if (!listeners.has(method)) listeners.set(method, new Set())
-      listeners.get(method).add(handler)
-      return () => listeners.get(method)?.delete(handler)
-    },
-    close() {
-      rejectAllPending(new ClipDomainError('motion-canceled', 'CDP client closed.'))
-      try {
-        ws.close()
-      } catch (err) {
-        console.warn('[omnimux-clip] CDP WebSocket close warning:', err?.message ?? err)
-      }
-    },
+    ready: () => client.open(0),
+    send: (method, params = {}, sessionId, timeoutMs = 15_000) => client.send(method, params, sessionId, timeoutMs),
+    on: client.on,
+    close: () => client.close('CDP client closed.'),
   }
 }
 
