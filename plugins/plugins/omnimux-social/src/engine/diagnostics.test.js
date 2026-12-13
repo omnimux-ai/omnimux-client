@@ -96,7 +96,7 @@ describe('Wave 3 Redacted Diagnostics', () => {
             version: '0.5.5',
             lastError: `prev err ${root} ${['api_key', '"my_api_key_123"'].join('=')} ${['Authorization:', 'Basic', 'dXNlcjpwYXNz'].join(' ')} ${['sk', '1234567890abcdef1234'].join('-')}`,
           },
-          agent: { installed: true, source: 'managed', problem: 'file://localhost/Users/demo_op/a' },
+          agent: { installed: true, source: 'managed', problem: `file://localhost${['', 'Users', 'demo_op', 'a'].join('/')}` },
           core: { installed: true, source: 'managed' },
           mcp: { state: 'ready', liveToolsCount: 19, expectedToolsCount: 19 },
         }),
