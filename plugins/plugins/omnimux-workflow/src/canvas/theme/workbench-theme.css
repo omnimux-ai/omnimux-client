@@ -41,7 +41,7 @@
   /* 品牌色只做品牌强调，不做状态色（DESIGN 2.0 极光紫替换旧荧光绿） */
   --wb-brand-indigo: #6757e7; /* OmniMux indigo */
   /* boot 加载态细弧：与宿主 CanvasBridge 同一视觉契约 */
-  --wb-loader-arc: var(--dsw-alias-brand-purple, #cfc7ff);
+  --wb-loader-arc: var(--dsw-alias-state-done-primary, #cfc7ff);
   /* 语义状态色：AA 达标（白底 ≥ 4.5:1） */
   --wb-success: #2e9e5b;
   --wb-success-soft: color-mix(in srgb, var(--wb-success) 12%, transparent);
@@ -49,15 +49,15 @@
   --wb-danger: #ef4444;
 
   /* surfaces */
-  --wb-bg: var(--dsw-alias-bg-primary, #F7F8FA);
-  --wb-bg-canvas: var(--dsw-alias-bg-secondary, #F3F4F7);
-  --wb-surface: var(--dsw-alias-bg-primary, #ffffff);
-  --wb-surface-raised: var(--dsw-alias-bg-secondary, #fbfbfc);
+  --wb-bg: var(--dsw-alias-bg-base, #F7F8FA);
+  --wb-bg-canvas: var(--dsw-alias-bg-module-platform, #F3F4F7);
+  --wb-surface: var(--dsw-alias-bg-base, #ffffff);
+  --wb-surface-raised: var(--dsw-alias-card-fill, #fbfbfc);
   --wb-surface-elevated: #ffffff;
   --dsw-alias-bg-elevated: var(--wb-surface-elevated);
   --dsw-alias-brand-primary: var(--wb-accent);
-  --wb-border: var(--dsw-alias-border, rgba(15, 20, 32, 0.08));
-  --wb-border-strong: var(--dsw-alias-border-strong, rgba(15, 20, 32, 0.16));
+  --wb-border: var(--dsw-alias-border-l2, rgba(15, 20, 32, 0.08));
+  --wb-border-strong: var(--dsw-alias-border-l4, rgba(15, 20, 32, 0.16));
 
   /* text */
   --wb-text-primary: var(--dsw-alias-label-primary, #1a1d26);
@@ -82,7 +82,7 @@
   --wb-beam-track: rgba(0, 0, 0, 0.08);
 
   /* 鼠标框选（全选）品牌视觉紫色 token：双主题自适应（参考设计，无描边虚线） */
-  --wb-selection-marquee-border: var(--dsw-alias-brand-purple, #7961f2);
+  --wb-selection-marquee-border: var(--dsw-alias-state-done-primary, #7961f2);
   --wb-selection-marquee-bg: color-mix(in srgb, var(--wb-selection-marquee-border) 8%, transparent);
   /* React Flow 节点多选包裹框：DSH 黑白主题色 */
   --xy-selection-background-color: color-mix(in srgb, var(--wb-node-ring) 4%, transparent);
@@ -99,14 +99,14 @@
   --wb-header-capsule-shadow: 0 8px 24px -2px rgba(15, 20, 32, 0.08), 0 0 0 1px rgba(15, 20, 32, 0.05);
   --wb-header-radius: 18px;
 
-  --wb-pill-bg: var(--dsw-alias-bg-secondary, #F4F5F8);
-  --wb-pill-hover: var(--dsw-alias-bg-tertiary, #E8EAEE);
+  --wb-pill-bg: var(--dsw-alias-bg-module-platform, #F4F5F8);
+  --wb-pill-hover: var(--dsw-alias-interactive-bg-hover-solid, #E8EAEE);
   --wb-pill-radius: 12px;
   --wb-pill-text: var(--wb-text-secondary);
 
   /* config panel shell tokens (W2; 来源 Gxgen ConfigPanelShell.tsx:19-22,45-46) */
-  --wb-panel-outer: var(--dsw-alias-bg-secondary, #f5f5f5);
-  --wb-panel-inner: var(--dsw-alias-bg-primary, #ffffff);
+  --wb-panel-outer: var(--dsw-alias-card-fill, #f5f5f5);
+  --wb-panel-inner: var(--dsw-alias-bg-base, #ffffff);
   --wb-panel-shadow:
     rgba(0, 0, 0, 0.05) 0 0 0 1px,
     rgba(0, 0, 0, 0.04) 0 10px 10px -5px,
@@ -235,8 +235,8 @@ body[data-ds-dark-theme] .wf-canvas-root {
   --wb-pill-bg: #232328;
   --wb-pill-hover: #2c2c33;
   /* panel shell dark fallbacks（宿主 --dsw-alias-* 自身翻转是主路径） */
-  --wb-panel-outer: var(--dsw-alias-bg-secondary, #1a1a24);
-  --wb-panel-inner: var(--dsw-alias-bg-primary, #1f1f2b);
+  --wb-panel-outer: var(--dsw-alias-bg-layer-1, #1a1a24);
+  --wb-panel-inner: var(--dsw-alias-bg-layer-2, #1f1f2b);
   --wb-panel-shadow:
     rgba(255, 255, 255, 0.05) 0 0 0 1px,
     rgba(0, 0, 0, 0.3) 0 10px 10px -5px,
@@ -251,7 +251,7 @@ body[data-ds-dark-theme] .wf-canvas-root {
   /* 节点选中/高亮边框线暗色自适应：白色边框 */
   --wb-node-ring: var(--dsw-alias-label-primary, #ffffff);
   /* 鼠标框选（全选）品牌视觉紫色暗色翻转：香芋浅紫/极光紫 (#978fd8) */
-  --wb-selection-marquee-border: var(--dsw-alias-brand-purple, #978fd8);
+  --wb-selection-marquee-border: var(--dsw-alias-state-done-primary, #978fd8);
   --wb-selection-marquee-bg: color-mix(in srgb, var(--wb-selection-marquee-border) 10%, transparent);
 
   /* Organic Shimmer dark cascade */

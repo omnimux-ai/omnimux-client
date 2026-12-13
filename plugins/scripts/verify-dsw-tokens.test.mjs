@@ -378,5 +378,7 @@ test('the real files hit by the previous regex/template over-strip keep their co
 test('the real repository state passes the gate', () => {
   const result = verifyDswTokens({ repoRoot: REPO_ROOT, allowlistPath: join(scriptDir, 'dsw-token-allowlist.json'), baselinePath: join(scriptDir, 'dsw-token-baseline.json') })
   assert.deepEqual(result.issues, [])
+  assert.equal(result.summary.totalUndefined, 0)
+  assert.equal(result.summary.packagesWithBaselineUsage, 0)
   assert.equal(result.summary.uiKitUndefined, 0)
 })

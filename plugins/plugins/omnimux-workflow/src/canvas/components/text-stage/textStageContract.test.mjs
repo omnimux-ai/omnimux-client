@@ -38,7 +38,7 @@ test('TextStage CSS 设计系统契约: 100% 消费 --dsw-* Token, 0 裸色硬�
   assert.ok(css.includes('--dsw-alias-bg-base'), '应使用 --dsw-alias-bg-base');
   assert.ok(css.includes('--dsw-alias-label-primary'), '应使用 --dsw-alias-label-primary');
   assert.ok(css.includes('--dsw-alias-border-l1'), '应使用 --dsw-alias-border-l1');
-  assert.ok(css.includes('--dsw-alias-primary'), '应使用 --dsw-alias-primary');
+  assert.ok(css.includes('--dsw-alias-brand-primary'), '应使用 --dsw-alias-brand-primary');
 
   // 严禁私有非法的 --omx-* 岛屿命名
   assert.equal(css.includes('--omx-'), false, '不得包含 --omx-* 废弃变量');

@@ -86,7 +86,7 @@ const Chip: React.FC<{ tone?: 'danger' | 'muted'; children: React.ReactNode }> =
       padding: '1px 5px',
       borderRadius: 4,
       background: tone === 'danger'
-        ? 'color-mix(in srgb, var(--wb-danger, var(--dsw-alias-label-danger)) 12%, transparent)'
+        ? 'color-mix(in srgb, var(--wb-danger, var(--dsw-alias-state-error-primary)) 12%, transparent)'
         : 'var(--wf-cascade-hover)',
       color: 'var(--wf-cascade-foreground)',
       fontWeight: tone === 'danger' ? 600 : 400,
