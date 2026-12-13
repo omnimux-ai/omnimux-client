@@ -31,7 +31,6 @@ export function createRoomReportsService({
   scheduler,
   hasActiveRoomTurns,
   hasActiveRoomCalls,
-  activeInRoom,
   exitMemberRoomCalls,
   markGoalIdleOnStartup,
   warn = () => {},
@@ -50,13 +49,14 @@ export function createRoomReportsService({
   const stoppedRelays = new Set()
   let disposed = false
 
-  const enterLate = (roomId) => {
-    inFlightLate.set(roomId, (inFlightLate.get(roomId) ?? 0) + 1)
+  // Keyed by report ID for targeted invitations, otherwise by room ID.
+  const enterLate = (key) => {
+    inFlightLate.set(key, (inFlightLate.get(key) ?? 0) + 1)
   }
-  const leaveLate = (roomId) => {
-    const next = (inFlightLate.get(roomId) ?? 1) - 1
-    if (next <= 0) inFlightLate.delete(roomId)
-    else inFlightLate.set(roomId, next)
+  const leaveLate = (key) => {
+    const next = (inFlightLate.get(key) ?? 1) - 1
+    if (next <= 0) inFlightLate.delete(key)
+    else inFlightLate.set(key, next)
   }
 
   const rememberStoppedRelay = (id) => {
@@ -306,6 +306,7 @@ export function createRoomReportsService({
   function recordRoundOnReports(room, round, { aborted = false } = {}) {
     for (const report of listActiveReports(room.id)) {
       if (report.status !== 'tracking') continue
+      if (round.replyForReportId && round.replyForReportId !== report.id) continue
       const toName = ref => botOf?.(ref)?.name ?? ref
       const names = Array.isArray(report.ids) ? report.ids.map(id => botOf?.(id)?.name).filter(Boolean) : undefined
       const rawPassed = (round.passed ?? []).map(toName).filter(Boolean)
@@ -358,14 +359,14 @@ export function createRoomReportsService({
       if (hasActiveRoomTurns?.(room.id)) return true
       return false
     }
-    if ((inFlightLate.get(room.id) ?? 0) > 0) return true
-    if (hasActiveRoomTurns?.(room.id)) return true
-
-    const memberIds = Array.isArray(report.ids) ? report.ids : (room.members ?? [])
+    // Keep ordinary room activity as a shared barrier. Another post's
+    // targeted invitation cannot hold this report after its own replies.
+    if (inFlightLate.has(room.id) || inFlightLate.has(report.id)) return true
+    if (hasActiveRoomTurns?.(room.id, report.id)) return true
     if (hasOpenApprovalsInRoom(room.id, Array.isArray(report.ids) ? report.ids : undefined)) return true
     if (hasActiveRoomBgTasks(room.id, Array.isArray(report.ids) ? report.ids : undefined, report.fromTaskId)) return true
-    if (memberIds.some(id => (room.members ?? []).includes(id) && activeInRoom?.(room, id, report.fromTaskId) === true)) return true
     if (hasActiveRoomCalls?.(room.id, {
+      reportId: report.id,
       ...(Array.isArray(report.ids) ? { memberIds: report.ids } : {}),
       ignoreTaskId: report.fromTaskId,
       ignoreBotId: report.botId,
@@ -402,6 +403,8 @@ export function createRoomReportsService({
       const allRows = (ledger?.range?.(bookId, from, room.seq) ?? []).filter((record) => {
         if (!record || record.event !== undefined || record.openingPost === true) return false
         if (record.reportId && record.reportId === report.id) return false
+        // Two posts can both be open while a member waits for a native job.
+        if (record.replyForReportId && record.replyForReportId !== report.id) return false
         const senderId = record.botId ?? record.from
         if (!senderId || senderId === 'user' || senderId === 'system') return false
         if (record.session === true && record.botId === undefined && record.from === undefined) return false

@@ -37,7 +37,6 @@ export function createHandoffsService(ctx, {
 } = {}) {
   const botsDir = join(dshHome, 'omnimux', 'bots')
   const resultsDir = join(botsDir, 'handoff-results')
-  const whole = new Map()
   const heldAnswers = new Map()
   const activePrunes = new Set()
   let workRefSeq = null
@@ -106,7 +105,6 @@ export function createHandoffsService(ctx, {
       try { chmodSync(temp, 0o600) } catch {}
       renameSync(temp, path)
       try { chmodSync(path, 0o600) } catch {}
-      whole.set(id, body)
       return name
     } catch (error) {
       warn('omnimux-bots: result file write failed', error)
@@ -163,19 +161,28 @@ export function createHandoffsService(ctx, {
     }
   }
 
-  function resultText(result) {
-    if (result == null) return { text: '', whole: true }
-    if (result.id !== undefined && whole.has(result.id)) return { text: whole.get(result.id), whole: true }
-    const ref = result.file ?? result.resultRef ?? result.bodyRef
-    const fromDisk = readResultFile(ref)
-    if (fromDisk !== undefined && (result.length === undefined || fromDisk.length === result.length)) {
-      return { text: fromDisk, whole: true }
-    }
-    const fallback = result.text ?? result.resultSummary ?? result.bodyPreview ?? ''
-    if (result.length === undefined || fallback.length >= result.length) {
-      return { text: fallback, whole: true }
-    }
-    return { text: fallback, whole: false }
+  function readResultReceipt(db, parent, call, child, length) {
+    if (!Number.isSafeInteger(length) || length <= TEXT_KEPT || TERMINAL_STATUSES.has(parent.status)) return undefined
+    if (call.status !== 'done' || call.deliveryStatus !== 'delivered' || call.parentWorkId !== parent.workId
+      || child?.status !== 'done' || call.childWorkId !== child.workId || call.calleeBotId !== child.botId
+      || call.targetRevision !== child.revision) return undefined
+
+    // Settlement writes this key and the receipt in the same transaction as the call result.
+    const receipt = db.getInboxByDedupKey(parent.workId, `call:${call.callId}:result`)
+    if (receipt?.kind !== 'result' || receipt.workId !== parent.workId || receipt.callId !== call.callId
+      || receipt.senderBotId !== child.botId || receipt.targetRevision !== call.targetRevision
+      || receipt.createdAt !== call.settledAt || receipt.bodyPreview !== call.resultSummary) return undefined
+
+    const { payload } = receipt
+    if (payload?.outcome !== 'done' || payload.role !== 'reply' || payload.replyTo !== child.workId
+      || payload.source?.replyTo !== child.workId || typeof payload.renderedText !== 'string') return undefined
+
+    const headerEnd = payload.renderedText.indexOf('\n')
+    if (headerEnd < 0) return undefined
+    const text = payload.renderedText.slice(headerEnd + 1)
+    // SQLite stores the preview as UTF-8, replacing any surrogate split by headOf.
+    if (text.length === length && headOf(text, TEXT_KEPT).toWellFormed() === call.resultSummary) return text
+    return undefined
   }
 
   function pruneOrphanResultFiles() {
@@ -667,7 +674,6 @@ export function createHandoffsService(ctx, {
         },
       },
     })
-    whole.delete(work.workId)
     if (res.settled) {
       scheduler?.notifyWorkSettled?.({ outcome: 'stopped', ...res })
       for (const childId of res.stoppedChildren ?? []) {
@@ -800,25 +806,25 @@ export function createHandoffsService(ctx, {
     const db = coordDb()
     const work = findDbWork(workId)
     if (work === undefined) return said || `${botName} finished without a reply.`
-    const formatEntry = (label, resObj) => {
-      const { text, whole: isWhole } = resultText(resObj)
-      const body = isWhole || resObj.length === undefined
-        ? text
-        : `${text}\n[cut; ${resObj.length} characters in all, the rest was not kept]`
-      return `${label}:\n${body}`
-    }
     const settledChildren = db.listCalls({ parentWorkId: work.workId, limit: 50 })
       .filter(call => call.status !== 'open' && !String(call.childWorkId ?? '').startsWith('room-report:'))
     const results = settledChildren.map((call) => {
       const childWork = db.getWork(call.childWorkId)
       const childName = nameOf(call.calleeBotId) ?? childWork?.title ?? 'teammate'
-      const origLength = childWork?.apiMeta?.resultLength ?? call.meta?.resultLength
-      return formatEntry(childName, {
-        id: call.childWorkId,
-        resultRef: call.resultRef,
-        resultSummary: call.resultSummary,
-        ...(origLength !== undefined ? { length: origLength } : {}),
-      })
+      const length = childWork?.apiMeta?.resultLength ?? call.meta?.resultLength
+      const fromDisk = keptName(call.resultRef) === resultName(call.childWorkId)
+        ? readResultFile(call.resultRef) : undefined
+      let body = call.resultSummary ?? ''
+      if (fromDisk !== undefined && (length === undefined ||
+          (fromDisk.length === length && headOf(fromDisk, TEXT_KEPT).toWellFormed() === body))) {
+        body = fromDisk
+      } else if (length !== undefined && (!Number.isSafeInteger(length) || length < body.length)) {
+        body += '\n[cut; the full result length could not be verified]'
+      } else if (length !== undefined && body.length < length) {
+        body = readResultReceipt(db, work, call, childWork, length)
+          ?? `${body}\n[cut; ${length} characters in all, the rest was not kept]`
+      }
+      return `${childName}:\n${body}`
     })
     return results.length === 0
       ? (said || `${botName} finished without a reply.`)
@@ -1634,7 +1640,6 @@ export function createHandoffsService(ctx, {
     for (const release of disposers.reverse()) {
       try { release?.() } catch {}
     }
-    whole.clear()
     heldAnswers.clear()
     requests.clearCache()
   }

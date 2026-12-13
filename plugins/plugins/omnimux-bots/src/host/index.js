@@ -705,9 +705,8 @@ async function mountRuntime(ctx, domain, options = {}) {
     botTasks,
     handoffs,
     scheduler,
-    hasActiveRoomTurns: roomId => groups?.hasActiveRoomTurns?.(roomId) ?? false,
+    hasActiveRoomTurns: (roomId, reportId) => groups?.hasActiveRoomTurns?.(roomId, reportId) ?? false,
     hasActiveRoomCalls: (roomId, opts) => groups?.hasActiveRoomCalls?.(roomId, opts) ?? false,
-    activeInRoom: (room, botId, ignoreTaskId) => groups?.activeInRoom?.(room, botId, ignoreTaskId) ?? false,
     markGoalIdleOnStartup: roomId => groupGoals?.markGoalIdleOnStartup?.(roomId),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
@@ -846,6 +845,8 @@ async function mountRuntime(ctx, domain, options = {}) {
       parts?.forgetGroupParts?.(room)
     },
     recoveryTimeoutMs: options?.groupRecoveryTimeoutMs,
+    jobNoticeMs: options?.groupJobNoticeMs,
+    jobTimeoutMs: options?.groupJobTimeoutMs,
     ...(Number.isFinite(options?.groupGraceMs) ? { graceMs: options.groupGraceMs } : {}),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
