@@ -1523,13 +1523,17 @@ export function createScheduler(ctx, {
 
   // An idle driver may have persisted turn/end without notifying the scheduler.
   // Check only the original delivery and never wait for disk on the dispatch pump.
-  function checkMissedEnd(work) {
+  function checkMissedEnd(work, retry = false) {
     const { workId, sessionId, activeDeliveryKey: key } = work
     if (!sessionId || !key || key.startsWith(TASK_FOLLOW_UP_DELIVERY_PREFIX)) return
     const pending = checkingReceipts.get(workId)
     if (pending) {
-      pending.requested = true
-      return
+      if (pending.timer === undefined) {
+        pending.requested = true
+        return
+      }
+      clearTimeout(pending.timer)
+      checkingReceipts.delete(workId)
     }
     const claim = activeClaims.get(sessionId)
     const turn = liveTurns.get(sessionId)
@@ -1549,6 +1553,7 @@ export function createScheduler(ctx, {
         && (resolveLogicalSession?.(work.logicalAddress) ?? sessionId) === sessionId))
     if (!canCheck()) return
     const check = { requested: false }
+    let retryAfterTimeout = false
     checkingReceipts.set(workId, check)
     void probe(sessionId, () => withDeadline(async signal => {
       if (!canCheck()) return
@@ -1584,7 +1589,9 @@ export function createScheduler(ctx, {
       if (result.settled) emitWorkSettled({ outcome: result.work.status, ...result })
       return true
     }, () => {
-      if (detachedReply && canCheck()) holdTimedOut(work, sessionId)
+      if (!canCheck()) return
+      if (detachedReply) holdTimedOut(work, sessionId)
+      else retryAfterTimeout = !retry
     })).catch(error => {
       warn('omnimux-bots: recovery of missing turn end failed', error)
     }).then(changed => {
@@ -1597,6 +1604,21 @@ export function createScheduler(ctx, {
       if (latest?.status !== 'running') return
       if (check.requested || latest.revision !== work.revision || (!work.hasReply && coordDb.listRecoverableRunning({ workId })[0]?.hasReply)) {
         return kickScheduler({ workId })
+      }
+      if (retryAfterTimeout) {
+        // The idle driver might never emit another event. Release the probe slot
+        // now and give this exact delivery one more read after its writer drains.
+        check.timer = setTimeout(() => {
+          if (checkingReceipts.get(workId) !== check) return
+          checkingReceipts.delete(workId)
+          try {
+            if (canCheck()) checkMissedEnd(work, true)
+          } catch (error) {
+            warn('omnimux-bots: retrying a missing turn end failed', error)
+          }
+        }, recoveryRetryMs)
+        check.timer.unref?.()
+        checkingReceipts.set(workId, check)
       }
     }).catch(error => warn('omnimux-bots: scheduling after receipt recovery failed', error))
   }
@@ -2040,6 +2062,7 @@ export function createScheduler(ctx, {
     dispatchListeners.clear()
     workSettledListeners.clear()
     workHeldListeners.clear()
+    for (const check of checkingReceipts.values()) clearTimeout(check.timer)
     checkingReceipts.clear()
     try { coordDb?.close?.() } catch {}
     if (!readOnly) enforceSecureDbPermissions(dbPath)

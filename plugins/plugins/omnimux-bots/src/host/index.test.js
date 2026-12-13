@@ -2182,3 +2182,43 @@ test('a task panel revision survives a lost HTTP receipt and a missed tool failu
   assert.equal(tasks.find(item => item.id === taskId).status, 'waiting_work')
   assert.equal(state.calls.filter(([kind, request]) => kind === 'prompt' && request.sessionId === sessionId).length, 1)
 })
+
+test('native relay retires a new reference seen only on an already posted user message', async t => {
+  for (const path of ['live', 'restart', 'concurrent', 'pending-echo', 'interrupted']) {
+    await t.test(path, async t => {
+      const { runtime, room, state, ctx, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
+      const a = native('a', 'First')
+      const b = native('b', 'Next')
+      const x = native('x', 'For first', 'session-reference')
+      const y = native('y', 'For next', 'session-reference')
+      ctx.logger.warn = () => {}
+      if (path === 'pending-echo') state.failedEcho = state.live.get(room.sessionId)
+      const first = submit(a)
+      const replay = path === 'concurrent' ? submit(a, x) : undefined
+      assert.equal((await first).kind, path === 'pending-echo' ? 'reject' : 'enter')
+      state.failedEcho = undefined
+      if (path === 'interrupted') {
+        const persist = runtime.groups.discardRelayContexts
+        runtime.groups.discardRelayContexts = () => { throw new Error('Reference ledger unavailable') }
+        assert.equal((await submit(a, x)).kind, 'reject')
+        assert.equal((await submit(b, x)).kind, 'reject')
+        runtime.groups.discardRelayContexts = persist
+      }
+      assert.equal((await (replay ?? submit(a, x))).kind, 'enter')
+      assert.deepEqual(runtime.snapshot().relayFailures, [])
+      const host = path === 'live' ? runtime : await restart()
+      const posts = []
+      const post = host.groups.postUserMessage
+      host.groups.postUserMessage = input => {
+        posts.push(input)
+        return post(input)
+      }
+      assert.equal((await submit(b, x, y)).kind, 'enter')
+      assert.deepEqual(posts.map(input => input.extraContextTexts), [['For next']])
+      assert.deepEqual(posts[0].relayMessageIds, [b.id, y.id])
+      assert.deepEqual(userRows(host).map(row => row.text), ['First', 'Next'])
+      assert.deepEqual(echoIds(), [a.id, b.id])
+      assert.deepEqual(host.snapshot().relayFailures, [])
+    })
+  }
+})

@@ -37,6 +37,9 @@ const PERMISSION_SET = new Set(['default', 'full', 'plan', 'review'])
 const TERMINAL_STATUSES = new Set(['done', 'failed', 'stopped'])
 
 export const groupBook = roomId => `group-${roomId}`
+// Replayed input can acquire a new context without generating a new group row.
+// Keep these IDs out of history, sequence numbers and invitation recovery.
+const relayContextBook = roomId => `relay-context-${roomId}`
 
 function trimString(value) {
   return typeof value === 'string' ? value.trim() : ''
@@ -492,7 +495,22 @@ export function createGroupsService(ctx, {
       })
     }
     if (!rows) throw new BotError('stale', 'This group has moved to a different session.')
+    if (contextIds.size) {
+      const discarded = ledger.findRelayPosts(relayContextBook(roomId), expectedRelaySessionId, contextIds, contextIds)
+      for (const [id, row] of discarded) if (!rows.has(id)) rows.set(id, row)
+    }
     return rows
+  }
+
+  async function discardRelayContexts({ roomId, expectedRelaySessionId, messageIds }) {
+    if (getState().rooms?.[roomId]?.sessionId !== expectedRelaySessionId) {
+      throw new BotError('stale', 'This group has moved to a different session.')
+    }
+    const book = relayContextBook(roomId)
+    return ledger.appendDurable(book, {
+      seq: ledger.lastSeq(book) + 1, event: 'discard-relay-context',
+      relaySessionId: expectedRelaySessionId, discardedRelayContextIds: messageIds,
+    })
   }
 
   async function logRoomRow(roomId, entry) {
@@ -1760,6 +1778,7 @@ export function createGroupsService(ctx, {
       if (sid) await extraFolders?.clearWritableRoots?.(sid)
     }
     ledger?.drop?.(groupBook(existing.id))
+    ledger?.drop?.(relayContextBook(existing.id))
 
     await mutateState((draft) => {
       if (draft.rooms) delete draft.rooms[existing.id]
@@ -2693,6 +2712,7 @@ export function createGroupsService(ctx, {
     postUserMessage,
     readRelayReceipt,
     readRelayCoverage,
+    discardRelayContexts,
     readRoomHistory,
     ensureMemberSession,
     ensureRoomSession,

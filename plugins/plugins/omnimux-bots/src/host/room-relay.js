@@ -150,8 +150,11 @@ export function createRoomRelayService(ctx, {
     }
   }
 
-  async function deliver(record, session, batch, signal) {
-    if (active.has(record.id)) return active.get(record.id)
+  async function deliver(record, session, batch, signal, proposed = record) {
+    // Two simultaneous preparations of one user input can have different references.
+    // Serialize those preparations even though the post receipt is shared.
+    const references = new Set([...contextIds(record), ...contextIds(proposed)])
+    if (active.has(record.id) && !references.size) return active.get(record.id)
     const existingFailure = failures.get(record.id)
     const previous = sessionTails.get(record.sessionId) ?? Promise.resolve()
     const run = previous.catch(() => undefined).then(async () => {
@@ -175,8 +178,8 @@ export function createRoomRelayService(ctx, {
         const directIds = new Set(related.flatMap(item => item.userIds))
         const covered = await getGroups().readRelayCoverage({
           ...target,
-          messageIds: [...new Set(related.flatMap(item => item.messageIds))],
-          contextIds: new Set(related.flatMap(contextIds).filter(id => !directIds.has(id))),
+          messageIds: [...new Set([...related.flatMap(item => item.messageIds), ...references])],
+          contextIds: new Set([...related.flatMap(contextIds), ...references].filter(id => !directIds.has(id))),
         })
         assertOriginal()
         signal?.throwIfAborted()
@@ -188,13 +191,27 @@ export function createRoomRelayService(ctx, {
         const stored = readReceipt(record) ?? (posted ? postReceipt(posted, true) : undefined)
         const recovering = Boolean(stored || pending.some(item => item.id === record.id) || own.some(id => covered.has(id)))
         const persistIntent = async (intent = record) => {
-          if (getPending()[record.id]) return
+          const saved = getPending()[record.id]
+          if (saved && intent.messageIds.every(id => saved.messageIds.includes(id))) return
           // Keep the source durable before publishing its IDs for manual retry.
           await flushNativeSession(ctx, session)
-          await setPending(intent, true)
+          await setPending(saved
+            ? { ...saved, messageIds: [...new Set([...saved.messageIds, ...intent.messageIds])] }
+            : intent, true)
         }
 
         let result = stored
+        if (stored && record.userIds.length && references.size) {
+          // Do not detach a context still owned by an earlier unconfirmed batch.
+          const discarded = [...references].filter(id => !covered.has(id) && !directIds.has(id)
+            && !pending.some(item => item.id !== record.id && item.messageIds.includes(id)))
+          if (discarded.length) {
+            await persistIntent({ ...record, messageIds: [...new Set([...record.messageIds, ...discarded])] })
+            assertOriginal()
+            const marker = await getGroups().discardRelayContexts({ ...target, messageIds: discarded })
+            for (const id of discarded) covered.set(id, marker)
+          }
+        }
         if (!result && !allCovered) {
           if (!batch?.input || batch.fingerprint !== record.fingerprint) {
             throw new BotError('unknown-delivery', 'The original group input could not be reconstructed.')
@@ -247,7 +264,7 @@ export function createRoomRelayService(ctx, {
           // When a freshly prepared step finishes a split intent, remember any
           // rejected context IDs in the same durable row as the replacement.
           // Recovery only reconstructs and forwards relayMessageIds.
-          const discardedRelayContextIds = [...new Set(related
+          const discardedRelayContextIds = [...new Set([...related, proposed]
             .filter(item => item.userIds.length > 0 && item.userIds.every(id => covered.has(id) || postedIds.has(id)))
             .flatMap(contextIds)
             .filter(id => !directIds.has(id) && !covered.has(id) && !postedIds.has(id)))]
@@ -309,7 +326,7 @@ export function createRoomRelayService(ctx, {
     try {
       return await run
     } finally {
-      active.delete(record.id)
+      if (active.get(record.id) === run) active.delete(record.id)
       if (sessionTails.get(record.sessionId) === run) sessionTails.delete(record.sessionId)
     }
   }
@@ -336,7 +353,7 @@ export function createRoomRelayService(ctx, {
     const failure = failures.get(proposed.id)
     const record = getPending()[proposed.id] ?? failure?.record ?? proposed
     const exactBatch = batch.fingerprint === record.fingerprint ? batch : (failure?.batch ?? batch)
-    return deliver(record, agent.session, exactBatch, signal)
+    return deliver(record, agent.session, exactBatch, signal, proposed)
   }
 
   async function retry(roomId, id, signal) {

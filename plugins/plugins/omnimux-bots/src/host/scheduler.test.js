@@ -1640,6 +1640,92 @@ test('an idle replacement during a slow missed receipt read gets one fresh check
   assert.doesNotMatch(h.prompts[0].content[0].text, /Stale report/)
 })
 
+test('a timed-out missed terminal receipt gets one delayed recheck without a second kick', async t => {
+  for (const live of [true, false]) {
+    await t.test(live ? 'live flush' : 'cold read', async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      const first = Promise.withResolvers()
+      let reads = 0
+      const check = async () => {
+        if (++reads === 1) await first.promise
+        return true
+      }
+      const h = await missedReceipt(t, {
+        live, recoveryTimeoutMs: 30, recoveryRetryMs: 3, beforeObserve: live ? undefined : check,
+      })
+      t.after(() => first.resolve())
+      if (live) {
+        h.ctx.sessions.flush = session => (session.id === h.sessionId ? check() : Promise.resolve(true))
+        const agent = h.agents.get(h.sessionId)
+        for (const handler of h.handlers.get('agent/status')) handler({ agent, status: 'idle' })
+      } else {
+        await h.scheduler.kickScheduler()
+      }
+      await drain()
+      assert.equal(reads, 1)
+      t.mock.timers.tick(30)
+      await drain()
+      assert.equal(h.db.getWork(h.workId).status, 'running')
+      assert.equal(h.db.getWork(h.workId).activeDeliveryKey, h.key)
+      first.resolve()
+      await drain()
+      assert.deepEqual(h.settled, [])
+
+      t.mock.timers.tick(3)
+      await drain()
+      assert.equal(reads, 2)
+      assert.deepEqual(h.settled, [h.workId])
+      assert.equal(h.scheduler.isWorkActive(h.workId), false)
+      assert.deepEqual(h.prompts.map(p => p.sessionId), live ? [h.sessionId, h.parent.sessionId] : [h.parent.sessionId])
+    })
+  }
+})
+
+test('a missed terminal receipt retry stops after its deadline or if its original driver is replaced or closed', async t => {
+  for (const scenario of ['second timeout', 'replacement', 'closed']) {
+    await t.test(scenario, async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      const gate = Promise.withResolvers()
+      const h = await missedReceipt(t, { live: true, recoveryTimeoutMs: 30, recoveryRetryMs: 3 })
+      t.after(() => gate.resolve(true))
+      let flushes = 0
+      h.ctx.sessions.flush = () => {
+        ++flushes
+        return gate.promise
+      }
+      const agent = h.agents.get(h.sessionId)
+      for (const handler of h.handlers.get('agent/status')) handler({ agent, status: 'idle' })
+      await drain()
+      assert.equal(flushes, 1)
+
+      t.mock.timers.tick(30)
+      await drain()
+      if (scenario === 'replacement') {
+        const session = { ...agent.session, events: structuredClone(h.events) }
+        h.sessions.set(h.sessionId, session)
+        h.agents.set(h.sessionId, { ...agent, session })
+      }
+      if (scenario === 'closed') h.scheduler.close()
+      t.mock.timers.tick(3)
+      await drain()
+      assert.equal(flushes, scenario === 'second timeout' ? 2 : 1)
+      t.mock.timers.tick(30)
+      await drain()
+      t.mock.timers.tick(300)
+      gate.resolve(true)
+      await drain()
+
+      assert.equal(flushes, scenario === 'second timeout' ? 2 : 1)
+      assert.deepEqual(h.settled, [])
+      assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId])
+      if (scenario !== 'closed') {
+        assert.equal(h.db.getWork(h.workId).status, 'running')
+        assert.equal(h.db.getWork(h.workId).activeDeliveryKey, h.key)
+      }
+    })
+  }
+})
+
 test('a slow missed-end read does not block independent dispatch or overwrite cancellation', async t => {
   const gate = Promise.withResolvers()
   let reads = 0

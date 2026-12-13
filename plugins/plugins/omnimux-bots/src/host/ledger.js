@@ -214,10 +214,11 @@ export function createLedgerService({
     if (typeof record.postKey === 'string' && !view.posts.has(record.postKey)) {
       view.posts.set(record.postKey, record)
     }
-    if (record.openingPost === true && record.from === 'user' && typeof record.postKey === 'string'
-        && typeof record.relaySessionId === 'string' && Array.isArray(record.relayMessageIds)) {
+    const relayPost = record.openingPost === true && record.from === 'user'
+      && typeof record.postKey === 'string' && Array.isArray(record.relayMessageIds)
+    if (typeof record.relaySessionId === 'string' && (relayPost || record.event === 'discard-relay-context')) {
       const index = view.relayPosts.get(record.relaySessionId) ?? { posted: new Map(), discardedContext: new Map() }
-      for (const id of record.relayMessageIds) {
+      for (const id of relayPost ? record.relayMessageIds : []) {
         if (typeof id === 'string' && !index.posted.has(id)) index.posted.set(id, record)
       }
       if (Array.isArray(record.discardedRelayContextIds)) {
@@ -270,7 +271,7 @@ export function createLedgerService({
   function open(book) {
     const known = books.get(book)
     const canWrite = writes()
-    if (known !== undefined && canWrite && !known.readOnly) {
+    if (known !== undefined && canWrite && !known.readOnly && !known.readError) {
       touch(book, known)
       evict(book)
       return known
@@ -416,6 +417,7 @@ export function createLedgerService({
     const entry = {
       records,
       bySeq: index(records),
+      readError,
       size,
       bytes: Math.max(size, 0),
       ino,
@@ -958,7 +960,9 @@ export function createLedgerService({
     },
     findRelayPosts: (book, sessionId, messageIds, contextIds) => {
       if (uncertainBooks.has(book)) throw ledgerError('unknown-delivery', 'The last ledger write could not be verified.')
-      const index = viewOf(open(book)).relayPosts.get(sessionId)
+      const entry = open(book)
+      if (entry.readError) throw ledgerError('unknown-delivery', 'The group relay ledger could not be verified.', entry.readError)
+      const index = viewOf(entry).relayPosts.get(sessionId)
       const rows = new Map()
       for (const id of messageIds) {
         const row = index?.posted.get(id) ?? (contextIds.has(id) ? index?.discardedContext.get(id) : undefined)
