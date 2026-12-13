@@ -306,3 +306,170 @@ describe('videoParamAdapter - document URL validation', () => {
     }), ['不支持该文档格式：支持 docx、doc、xlsx、xls、pptx、ppt、pdf、txt、key、pages、numbers、md']);
   });
 });
+
+describe('videoParamAdapter - multi-variant effectiveVideoChoices duration merging', () => {
+  function resolveMergedDuration(durationDefs, params = {}) {
+    const modelId = 'h3-choice-test';
+    const opId = 'video_multi_ref';
+    const effectiveOperations = durationDefs.map((duration, index) => ({
+      id: opId,
+      modeKind: index === 0 ? 'image_reference' : 'multimodal_reference',
+      label: index === 0 ? '图片参考' : '全能参考',
+      listed: true,
+      output: { type: 'video' },
+      inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', source: 'node_field', min: 1, max: 1 }],
+      parameters: {
+        duration,
+        resolution: {
+          options: [{ value: `${480 + index * 288}p`, label: `${480 + index * 288}p` }],
+          defaultValue: `${480 + index * 288}p`,
+        },
+        aspectRatio: {
+          options: [{ value: '16:9', label: '16:9' }],
+          defaultValue: '16:9',
+        },
+      },
+    }));
+    const group = {
+      id: 'default',
+      label: '标准版',
+      effectiveOperations,
+    };
+    const testCatalog = {
+      models: [{
+        id: modelId,
+        label: 'Test Video',
+        managementGroup: 'video',
+        listed: true,
+        effectiveVideoVersion: 'v1',
+        channelGroups: [group],
+        operations: [effectiveOperations[0]],
+        parameters: {},
+      }],
+      video: [{
+        id: modelId,
+        label: 'Test Video',
+        managementGroup: 'video',
+        listed: true,
+        effectiveVideoVersion: 'v1',
+        channelGroups: [group],
+        operations: [effectiveOperations[0]],
+        parameters: {},
+      }],
+    };
+    return resolveEffectiveVideoParams({
+      params: { model: modelId, operation: opId, ...params },
+      schema: effectiveOperations[0].parameters,
+      modelItem: testCatalog.video[0],
+      catalog: testCatalog,
+      effectiveVideoGroup: group,
+    }).choiceSchema?.duration;
+  }
+
+  it('merges minimax-h3-video style overlapping ranges (1-12s and 1-15s) into one continuous slider range', () => {
+    const merged = resolveMergedDuration([
+      { range: { min: 1, max: 12, step: 1 } },
+      { range: { min: 1, max: 15, step: 1 } },
+    ]);
+    assert.deepEqual(merged?.range, { min: 1, max: 15, step: 1 });
+    assert.equal(merged?.options, undefined);
+  });
+
+  it('merges adjacent same-step ranges and large (>120 step) contiguous ranges into one range', () => {
+    const adjacentUnit = resolveMergedDuration([
+      { range: { min: 1, max: 5, step: 1 } },
+      { range: { min: 6, max: 10, step: 1 } },
+    ]);
+    assert.deepEqual(adjacentUnit?.range, { min: 1, max: 10, step: 1 });
+    assert.equal(adjacentUnit?.options, undefined);
+
+    const adjacentEven = resolveMergedDuration([
+      { range: { min: 2, max: 6, step: 2 } },
+      { range: { min: 8, max: 12, step: 2 } },
+    ]);
+    assert.deepEqual(adjacentEven?.range, { min: 2, max: 12, step: 2 });
+    assert.equal(adjacentEven?.options, undefined);
+
+    const wideRange = resolveMergedDuration([
+      { range: { min: 1, max: 180, step: 1 } },
+      { range: { min: 1, max: 300, step: 1 } },
+    ]);
+    assert.deepEqual(wideRange?.range, { min: 1, max: 300, step: 1 });
+    assert.equal(wideRange?.options, undefined);
+  });
+
+  it('treats omitted step as 1 when merging with explicit step: 1', () => {
+    const merged = resolveMergedDuration([
+      { range: { min: 1, max: 15 } },
+      { range: { min: 1, max: 12, step: 1 } },
+    ]);
+    assert.deepEqual(merged?.range, { min: 1, max: 15, step: 1 });
+    assert.equal(merged?.options, undefined);
+  });
+
+  it('merges interleaved phases and range + adjacent discrete option into continuous range', () => {
+    const interleaved = resolveMergedDuration([
+      { range: { min: 2, max: 6, step: 2 } },
+      { range: { min: 3, max: 7, step: 2 } },
+    ]);
+    assert.deepEqual(interleaved?.range, { min: 2, max: 7, step: 1 });
+    assert.equal(interleaved?.options, undefined);
+
+    const rangePlusAdjacentOption = resolveMergedDuration([
+      { range: { min: 4, max: 10, step: 1 } },
+      { options: [{ value: 11, label: '11s' }] },
+    ]);
+    assert.deepEqual(rangePlusAdjacentOption?.range, { min: 4, max: 11, step: 1 });
+    assert.equal(rangePlusAdjacentOption?.options, undefined);
+  });
+
+  it('keeps discrete options when union has genuine gaps or two singletons would coarsen step', () => {
+    const gapped = resolveMergedDuration([
+      { range: { min: 4, max: 6, step: 1 } },
+      { range: { min: 10, max: 12, step: 1 } },
+    ]);
+    assert.equal(gapped?.range, undefined);
+    assert.deepEqual(gapped?.options?.map(opt => opt.value), [4, 5, 6, 10, 11, 12]);
+
+    const mixedStepGap = resolveMergedDuration([
+      { range: { min: 4, max: 10, step: 1 } },
+      { range: { min: 6, max: 12, step: 2 } },
+    ]);
+    assert.equal(mixedStepGap?.range, undefined);
+    assert.deepEqual(mixedStepGap?.options?.map(opt => opt.value), [4, 5, 6, 7, 8, 9, 10, 12]);
+
+    const twoSingletons = resolveMergedDuration([
+      { range: { min: 5, max: 5, step: 1 } },
+      { range: { min: 10, max: 10, step: 1 } },
+    ]);
+    assert.equal(twoSingletons?.range, undefined);
+    assert.deepEqual(twoSingletons?.options?.map(opt => opt.value), [5, 10]);
+  });
+
+  it('preserves discrete-only variants without converting them into a range', () => {
+    const discreteOnly = resolveMergedDuration([
+      { options: [{ value: 5, label: '5s' }, { value: 10, label: '10s' }] },
+      { options: [{ value: 15, label: '15s' }] },
+    ]);
+    assert.equal(discreteOnly?.range, undefined);
+    assert.deepEqual(discreteOnly?.options?.map(opt => opt.value), [5, 10, 15]);
+  });
+
+  it('preserves allowAuto (-1) alongside merged positive continuous range without polluting options', () => {
+    const withAllowAutoFlag = resolveMergedDuration([
+      { range: { min: 4, max: 12, step: 1 } },
+      { range: { min: 4, max: 15, step: 1 }, allowAuto: true },
+    ]);
+    assert.deepEqual(withAllowAutoFlag?.range, { min: 4, max: 15, step: 1 });
+    assert.equal(withAllowAutoFlag?.allowAuto, true);
+    assert.equal(withAllowAutoFlag?.options, undefined);
+
+    const withAutoRangeSentinel = resolveMergedDuration([
+      { range: { min: 4, max: 12, step: 1 } },
+      { range: { min: -1, max: -1 } },
+    ]);
+    assert.deepEqual(withAutoRangeSentinel?.range, { min: 4, max: 12, step: 1 });
+    assert.equal(withAutoRangeSentinel?.allowAuto, true);
+    assert.equal(withAutoRangeSentinel?.options, undefined);
+  });
+});

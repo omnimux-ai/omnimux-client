@@ -95,6 +95,208 @@ function buildOpsState(args: ResolveEffectiveVideoParamsArgs): EffectiveOpsUiSta
   });
 }
 
+type DurationDefinition = NonNullable<ModelParameterSchema['duration']>;
+type DurationRange = NonNullable<DurationDefinition['range']>;
+type NormalizedDurationRange = { min: number; max: number; step: number };
+
+const RANGE_STEP_EPS = 1e-9;
+const MAX_RANGE_EXPANSION_STEPS = 120;
+
+function roundDurationValue(value: number): number {
+  return Number(value.toFixed(6));
+}
+
+function isStepAligned(delta: number, step: number): boolean {
+  const ratio = delta / step;
+  return Math.abs(ratio - Math.round(ratio)) <= RANGE_STEP_EPS;
+}
+
+function effectiveRangeMax(min: number, max: number, step: number): number {
+  const steps = Math.floor((max - min + RANGE_STEP_EPS) / step);
+  return roundDurationValue(min + Math.max(0, steps) * step);
+}
+
+function tryMergeContinuousRange(
+  positiveRanges: readonly NormalizedDurationRange[],
+  positiveOptionValues: readonly number[],
+): DurationRange | null {
+  if (positiveRanges.length === 0) return null;
+
+  const firstStep = positiveRanges[0]!.step;
+  if (positiveRanges.every(range => Math.abs(range.step - firstStep) <= RANGE_STEP_EPS)) {
+    const sorted = [...positiveRanges].sort((left, right) => (left.min - right.min) || (left.max - right.max));
+    let mergedMin = sorted[0]!.min;
+    let mergedMax = sorted[0]!.max;
+    let sameStepContiguous = true;
+
+    for (let index = 1; index < sorted.length; index += 1) {
+      const current = sorted[index]!;
+      if (!isStepAligned(current.min - mergedMin, firstStep)
+        || current.min > mergedMax + firstStep + RANGE_STEP_EPS) {
+        sameStepContiguous = false;
+        break;
+      }
+      mergedMax = Math.max(mergedMax, current.max);
+    }
+
+    if (sameStepContiguous) {
+      let remaining = [...positiveOptionValues];
+      let absorbed = true;
+      while (absorbed && remaining.length > 0) {
+        absorbed = false;
+        const nextRemaining: number[] = [];
+        for (const value of remaining) {
+          if (value >= mergedMin - RANGE_STEP_EPS
+            && value <= mergedMax + RANGE_STEP_EPS
+            && isStepAligned(value - mergedMin, firstStep)) {
+            absorbed = true;
+          } else if (Math.abs((mergedMin - firstStep) - value) <= RANGE_STEP_EPS) {
+            mergedMin = value;
+            absorbed = true;
+          } else if (Math.abs((mergedMax + firstStep) - value) <= RANGE_STEP_EPS) {
+            mergedMax = value;
+            absorbed = true;
+          } else {
+            nextRemaining.push(value);
+          }
+        }
+        remaining = nextRemaining;
+      }
+      if (remaining.length === 0 && mergedMax > mergedMin + RANGE_STEP_EPS) {
+        return { min: mergedMin, max: mergedMax, step: firstStep };
+      }
+    }
+  }
+
+  let minDeclaredStep = Infinity;
+  const values = new Set<number>();
+  for (const range of positiveRanges) {
+    minDeclaredStep = Math.min(minDeclaredStep, range.step);
+    const steps = Math.floor((range.max - range.min + RANGE_STEP_EPS) / range.step);
+    if (!Number.isFinite(steps) || steps > MAX_RANGE_EXPANSION_STEPS) return null;
+    for (let index = 0; index <= steps; index += 1) {
+      values.add(roundDurationValue(range.min + index * range.step));
+    }
+  }
+  for (const value of positiveOptionValues) {
+    values.add(roundDurationValue(value));
+  }
+
+  const sortedValues = [...values].sort((left, right) => left - right);
+  if (sortedValues.length < 2) return null;
+  const step = roundDurationValue(sortedValues[1]! - sortedValues[0]!);
+  if (step <= RANGE_STEP_EPS || step > minDeclaredStep + RANGE_STEP_EPS) return null;
+
+  for (let index = 2; index < sortedValues.length; index += 1) {
+    const diff = sortedValues[index]! - sortedValues[index - 1]!;
+    if (Math.abs(diff - step) > RANGE_STEP_EPS) return null;
+  }
+
+  return {
+    min: sortedValues[0]!,
+    max: sortedValues[sortedValues.length - 1]!,
+    step,
+  };
+}
+
+function mergeEffectiveDuration(
+  durations: readonly DurationDefinition[],
+  fallback: DurationDefinition,
+): DurationDefinition {
+  const base: DurationDefinition = { ...fallback };
+  delete base.range;
+  delete base.options;
+  delete base.allowAuto;
+
+  let hasAuto = false;
+  let autoOption: NonNullable<DurationDefinition['options']>[number] | undefined;
+  const positiveRanges: NormalizedDurationRange[] = [];
+  const positiveOptions = new Map<number, NonNullable<DurationDefinition['options']>[number]>();
+
+  for (const definition of durations) {
+    if (definition.allowAuto === true) hasAuto = true;
+    for (const option of definition.options ?? []) {
+      if (typeof option?.value !== 'number' || !Number.isFinite(option.value)) continue;
+      if (option.value === -1) {
+        hasAuto = true;
+        autoOption ??= option;
+      } else if (option.value > 0 && !positiveOptions.has(option.value)) {
+        positiveOptions.set(option.value, option);
+      }
+    }
+    const range = definition.range;
+    if (!range) continue;
+    if (range.min === -1 && range.max === -1) {
+      hasAuto = true;
+      autoOption ??= { value: -1, label: '自动' };
+      continue;
+    }
+    const step = range.step ?? 1;
+    if (Number.isFinite(range.min)
+      && range.min > 0
+      && Number.isFinite(step)
+      && step > 0
+      && Number.isFinite(range.max)
+      && range.max >= range.min) {
+      positiveRanges.push({
+        min: range.min,
+        max: effectiveRangeMax(range.min, range.max, step),
+        step,
+      });
+    }
+  }
+
+  const sortedPositiveOptions = () => [...positiveOptions.values()].sort((left, right) => left.value - right.value);
+
+  if (positiveRanges.length === 0) {
+    const options = sortedPositiveOptions();
+    if (options.length > 0) {
+      return {
+        ...base,
+        options,
+        ...(hasAuto ? { allowAuto: true } : {}),
+      };
+    }
+    if (hasAuto) {
+      return {
+        ...base,
+        options: [autoOption ?? { value: -1, label: '自动' }],
+      };
+    }
+    return fallback;
+  }
+
+  const mergedRange = tryMergeContinuousRange(positiveRanges, [...positiveOptions.keys()]);
+  if (mergedRange) {
+    return {
+      ...base,
+      range: mergedRange,
+      ...(hasAuto ? { allowAuto: true } : {}),
+    };
+  }
+
+  for (const range of positiveRanges) {
+    const steps = Math.floor((range.max - range.min + RANGE_STEP_EPS) / range.step);
+    if (!Number.isFinite(steps) || steps > MAX_RANGE_EXPANSION_STEPS) continue;
+    for (let index = 0; index <= steps; index += 1) {
+      const value = roundDurationValue(range.min + index * range.step);
+      if (!positiveOptions.has(value)) {
+        positiveOptions.set(value, { value, label: `${value}s` });
+      }
+    }
+  }
+
+  const expandedOptions = sortedPositiveOptions();
+  if (expandedOptions.length > 0) {
+    return {
+      ...base,
+      options: expandedOptions,
+      ...(hasAuto ? { allowAuto: true } : {}),
+    };
+  }
+  return fallback;
+}
+
 function effectiveVideoChoices(group: CatalogChannelGroupDto, operationId: string, schema: ModelParameterSchema): ModelParameterSchema {
   const variants = effectiveVideoOperations(group).filter(variant => variant.id === operationId);
   if (variants.length < 2) return schema;
@@ -104,24 +306,11 @@ function effectiveVideoChoices(group: CatalogChannelGroupDto, operationId: strin
     const options = [...new Map(definitions.flatMap(definition => (definition?.options ?? []).map(option => [option.value, option]))).values()];
     if (options.length) choices[key] = { ...(schema[key] ?? definitions[0]), options };
   }
-  const durations = variants.map(item => item.parameters?.duration as ModelParameterSchema['duration']).filter(Boolean);
+  const durations = variants
+    .map(item => item.parameters?.duration as ModelParameterSchema['duration'])
+    .filter((definition): definition is DurationDefinition => Boolean(definition));
   if (!durations.length) return choices;
-  const ranges = durations.map(definition => definition?.range);
-  const options = new Map<number, NonNullable<NonNullable<ModelParameterSchema['duration']>['options']>[number]>();
-  for (const definition of durations) for (const option of definition?.options ?? []) options.set(option.value, option);
-  if (ranges.some(range => JSON.stringify(range) !== JSON.stringify(ranges[0]))) {
-    for (const range of ranges) {
-      const step = range?.step ?? 1;
-      if (!range || !Number.isFinite(step) || step <= 0 || (range.max - range.min) / step > 120) continue;
-      for (let index = 0; index <= 120 && range.min + index * step <= range.max; index++) {
-        const value = range.min + index * step;
-        options.set(value, { value, label: `${value}s` });
-      }
-    }
-    if (options.size) choices.duration = { ...(schema.duration ?? durations[0]), range: undefined, options: [...options.values()] };
-  } else if (options.size) {
-    choices.duration = { ...(schema.duration ?? durations[0]), options: [...options.values()] };
-  }
+  choices.duration = mergeEffectiveDuration(durations, schema.duration ?? durations[0]!);
   return choices;
 }
 

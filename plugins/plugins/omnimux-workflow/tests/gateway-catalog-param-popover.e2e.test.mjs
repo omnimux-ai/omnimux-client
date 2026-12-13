@@ -830,3 +830,220 @@ test('single-option resolution is read-only without disabled greying and seed ne
     dom.cleanup();
   }
 });
+
+test('minimax-h3-video default video_multi_ref merges 1-12s and 1-15s variants into slider and transitions smoothly across 12s boundary', () => {
+  const payload = {
+    data: [
+      {
+        model_name: 'minimax-h3-video',
+        billing_mode: 'per_second',
+        model_price: 0.025,
+        enable_groups: ['default'],
+        contract: {
+          family: 'video',
+          schemaVersion: '2.0',
+          operations: [{
+            id: 'video_multi_ref',
+            modeKind: 'multimodal_reference',
+            gateway_protocol: 'openai_video',
+            executable: true,
+            inputs: [
+              { slot: 'prompt', type: 'text', required: true },
+              { slot: 'reference_images', type: 'image', role: 'reference', min: 0, max: 9 },
+              { slot: 'reference_audios', type: 'audio', role: 'reference', min: 0, max: 3 },
+            ],
+            parameters: [
+              { name: 'duration', type: 'integer', minimum: 1, maximum: 15, step: 1 },
+              { name: 'resolution', type: 'enum', enum: ['480p', '736p', '768p', '1088p', '1440p'] },
+              { name: 'aspect_ratio', type: 'enum', enum: ['16:9', '9:16', '1:1'] },
+            ],
+            output: { type: 'video', formats: ['mp4'] },
+          }],
+        },
+        effective_video: {
+          version: 'e2e-h3-merge-v1',
+          groups: {
+            default: [
+              {
+                id: 'video_multi_ref',
+                modeKind: 'image_reference',
+                gateway_protocol: 'openai_video',
+                executable: true,
+                inputs: [
+                  { slot: 'prompt', type: 'text', required: true },
+                  { slot: 'reference_images', type: 'image', role: 'reference', required: true, min: 1, max: 9 },
+                ],
+                parameters: [
+                  { name: 'duration', type: 'integer', required: true, minimum: 1, maximum: 12, step: 1 },
+                  { name: 'resolution', type: 'enum', enum: ['736p'], default: '736p' },
+                  { name: 'aspect_ratio', type: 'enum', enum: ['16:9', '9:16', '1:1'] },
+                ],
+                output: { type: 'video' },
+              },
+              {
+                id: 'video_multi_ref',
+                modeKind: 'multimodal_reference',
+                gateway_protocol: 'openai_video',
+                executable: true,
+                inputs: [
+                  { slot: 'prompt', type: 'text', required: true },
+                  { slot: 'reference_images', type: 'image', role: 'reference', required: false, min: 0, max: 9 },
+                  { slot: 'reference_audios', type: 'audio', role: 'reference', required: false, min: 0, max: 3 },
+                ],
+                inputGroups: [{ slots: ['reference_images', 'reference_audios'], minTotal: 1 }],
+                parameters: [
+                  { name: 'duration', type: 'integer', minimum: 1, maximum: 15, step: 1 },
+                  { name: 'resolution', type: 'enum', enum: ['480p', '768p', '1088p', '1440p'], default: '768p' },
+                  { name: 'aspect_ratio', type: 'enum', enum: ['16:9', '9:16', '1:1'] },
+                ],
+                output: { type: 'video' },
+              },
+            ],
+          },
+        },
+      },
+    ],
+    usable_group: { default: '标准版' },
+    group_ratio: { default: 1 },
+  };
+  const { snapshot } = normalizePricingPayload(payload);
+  const catalog = buildModelCatalog({ snapshot, env: {} });
+  const routing = { channelGroupId: 'default', allowedGroups: ['default'], sourceType: 'official', effectiveVideoVersion: 'e2e-h3-merge-v1' };
+
+  const initial = renderVideoPopover(catalog, 'minimax-h3-video', routing, 'video_multi_ref', { resolution: '736p', duration: 1 });
+  assert.deepEqual(initial.schema.duration?.range, { min: 1, max: 15, step: 1 });
+  assert.equal(initial.schema.duration?.options, undefined);
+  const initialDom = parseHtml(initial.html);
+  try {
+    const durationSection = initialDom.document.querySelector('[data-testid="wf-video-duration-section"]');
+    assert.ok(durationSection, 'duration section must render');
+    const slider = durationSection.querySelector('input[type="range"][min="1"][max="15"][step="1"]');
+    assert.ok(slider, 'merged contiguous 1-12s + 1-15s variants must render a 1..15 slider');
+    assert.equal(slider.getAttribute('value'), '1');
+    assert.equal(durationSection.querySelectorAll('.wf-cfg-duration-pill').length, 0, 'must not flatten contiguous ranges into pill buttons');
+  } finally {
+    initialDom.cleanup();
+  }
+
+  const selection = ui.resolveEffectiveVideoGroup(catalog, 'minimax-h3-video', routing);
+  const movedAcrossVariant = ui.transitionEffectiveVideoParams(
+    catalog,
+    selection,
+    { model: 'minimax-h3-video', routing, operation: 'video_multi_ref', resolution: '736p', duration: 1 },
+    routing,
+    { parameter: { key: 'duration', value: 13 } },
+  );
+  assert.equal(movedAcrossVariant.duration, 13);
+  assert.equal(movedAcrossVariant.resolution, '768p');
+
+  const movedRender = renderVideoPopover(catalog, 'minimax-h3-video', routing, 'video_multi_ref', movedAcrossVariant);
+  const movedDom = parseHtml(movedRender.html);
+  try {
+    const durationSection = movedDom.document.querySelector('[data-testid="wf-video-duration-section"]');
+    const slider = durationSection?.querySelector('input[type="range"][min="1"][max="15"][step="1"]');
+    assert.ok(slider && slider.getAttribute('value') === '13', 'slider value 13s must remain active after crossing 12s variant boundary');
+    assert.equal(durationSection.querySelectorAll('.wf-cfg-duration-pill').length, 0);
+  } finally {
+    movedDom.cleanup();
+  }
+});
+
+test('property: multi-variant duration pairs render slider iff exact value union is a uniform progression without step coarsening', () => {
+  const buildTwoVariantCatalog = (r1, r2) => {
+    const makeVariant = (range, res) => ({
+      id: 'video_multi_ref',
+      modeKind: 'image_reference',
+      gateway_protocol: 'openai_video',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }],
+      parameters: [
+        { name: 'duration', type: 'integer', minimum: range.min, maximum: range.max, step: range.step },
+        { name: 'resolution', type: 'enum', enum: [res], default: res },
+        { name: 'aspect_ratio', type: 'enum', enum: ['16:9'], default: '16:9' },
+      ],
+      output: { type: 'video' },
+    });
+    const payload = {
+      data: [{
+        model_name: 'prop-duration-merge',
+        billing_mode: 'per_second',
+        model_price: 0.05,
+        enable_groups: ['default'],
+        contract: {
+          family: 'video',
+          schemaVersion: '2.0',
+          operations: [makeVariant(r1, '480p')],
+        },
+        effective_video: {
+          version: 'prop-v1',
+          groups: {
+            default: [makeVariant(r1, '480p'), makeVariant(r2, '768p')],
+          },
+        },
+      }],
+      usable_group: { default: '标准版' },
+      group_ratio: { default: 1 },
+    };
+    const { snapshot } = normalizePricingPayload(payload);
+    return buildModelCatalog({ snapshot, env: {} });
+  };
+
+  const rangeArb = fc.record({
+    min: fc.integer({ min: 1, max: 12 }),
+    steps: fc.integer({ min: 0, max: 15 }),
+    step: fc.constantFrom(1, 2, 3),
+  }).map(({ min, steps, step }) => ({
+    min,
+    max: min + steps * step,
+    step,
+  }));
+
+  fc.assert(
+    fc.property(rangeArb, rangeArb, (r1, r2) => {
+      const valueSet = new Set();
+      for (let v = r1.min; v <= r1.max; v += r1.step) valueSet.add(v);
+      for (let v = r2.min; v <= r2.max; v += r2.step) valueSet.add(v);
+      const union = [...valueSet].sort((a, b) => a - b);
+      const minDeclaredStep = Math.min(r1.step, r2.step);
+      let expectedRange = null;
+      if (union.length >= 2) {
+        const diff = union[1] - union[0];
+        let uniform = diff > 0 && diff <= minDeclaredStep;
+        let prev = union[0];
+        for (const val of union.slice(1)) {
+          if ((val - prev) !== diff) {
+            uniform = false;
+            break;
+          }
+          prev = val;
+        }
+        const maxVal = union.at(-1);
+        if (uniform && maxVal !== undefined) expectedRange = { min: union[0], max: maxVal, step: diff };
+      }
+
+      const catalog = buildTwoVariantCatalog(r1, r2);
+      const routing = { channelGroupId: 'default', allowedGroups: ['default'], sourceType: 'official', effectiveVideoVersion: 'prop-v1' };
+      const rendered = renderVideoPopover(catalog, 'prop-duration-merge', routing, 'video_multi_ref');
+      const dom = parseHtml(rendered.html);
+      try {
+        const section = dom.document.querySelector('[data-testid="wf-video-duration-section"]');
+        assert.ok(section, 'duration section must render');
+        const slider = section.querySelector('input[type="range"]');
+        const pills = [...section.querySelectorAll('.wf-cfg-duration-pill')];
+        if (expectedRange) {
+          assert.ok(slider, `expected slider for (${JSON.stringify(r1)}, ${JSON.stringify(r2)})`);
+          assert.equal(Number(slider.getAttribute('min')), expectedRange.min);
+          assert.equal(Number(slider.getAttribute('max')), expectedRange.max);
+          assert.equal(Number(slider.getAttribute('step')), expectedRange.step);
+          assert.equal(pills.length, 0);
+        } else {
+          assert.equal(slider, null, `expected discrete grid for (${JSON.stringify(r1)}, ${JSON.stringify(r2)})`);
+          assert.deepEqual(pills.map(el => el.textContent?.trim()), union.map(v => `${v}s`));
+        }
+      } finally {
+        dom.cleanup();
+      }
+    }),
+    { seed: 20261213, numRuns: 60 },
+  );
+});
