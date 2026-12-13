@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { resolveExplicitOfficialApiKey } from './api-key.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { createOfficialClient } from '../official/client.js'
 
@@ -140,17 +141,13 @@ export function createAccountModelKeyService(deps) {
   }
 
   async function explicit(env = deps.env ?? process.env) {
-    const fromEnv = text(env.OMNIMUX_API_KEY || env.OMNIMUX_TOKEN)
-    if (fromEnv) return fromEnv
-    const service = credentials()
-    if (typeof service?.resolve !== 'function') return undefined
-    for (const ref of ['OMNIMUX_API_KEY', 'OMNIMUX_TOKEN']) {
-      let hit
-      try { hit = await service.resolve(ref) }
-      catch { fail('official-credential-unavailable', '无法读取 OmniMux 调用凭据，请检查凭据服务') }
-      if (text(hit?.value)) return text(hit.value)
-    }
-    return undefined
+    return await resolveExplicitOfficialApiKey({
+      env,
+      credentials: credentials(),
+      onCredentialError: () => {
+        fail('official-credential-unavailable', '无法读取 OmniMux 调用凭据，请检查凭据服务')
+      },
+    })
   }
 
   async function read(account) {

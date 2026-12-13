@@ -13,6 +13,7 @@ import { executeOmnimuxImage } from '../media/image.js'
 import { executeOmnimuxVideo } from '../media/video.js'
 import { DEFAULT_MEDIA } from '../media/route.js'
 import { CLIENT_NAME, DEFAULT_SITE, resolveSiteBaseUrl } from '../auth/omnimux-auth.js'
+import { resolveExplicitOfficialApiKey } from '../auth/api-key.js'
 import { createAppsStore } from '../apps/store.js'
 import { createTabsStore } from '../apps/tabs.js'
 import { createIdentity } from '../auth/identity.js'
@@ -21,6 +22,7 @@ import { createTokenStore } from '../auth/store.js'
 import { parseHubConfig } from '../config.js'
 import { createAccountAvatarStore } from '../official/account-avatar.js'
 import { createAccountMetaStore } from '../official/account-meta.js'
+import { createHubOfficialClient } from '../official/client.js'
 import { mountOfficial } from '../official/mount.js'
 import { mountReader } from '../reader/mount.js'
 import { createAvatarStore } from '../avatar/store.js'
@@ -47,7 +49,8 @@ import { createCatalogDiagnostics } from '../catalog/cloud/diagnostics.js'
 import { createGenerationProducts } from '../catalog/generation-products.js'
 import { createGenerationMapping } from '../media/generation-mapping.js'
 import { listSessionModels } from '../catalog/session-models.js'
-import { createComposerListSync, findDescriptor, PI_AI_NAMESPACE } from '../catalog/composer-sync.js'
+import { createComposerListSync } from '../catalog/composer-sync.js'
+import { findDescriptor, PI_AI_NAMESPACE } from '../settings/pi-ai-store.js'
 import { createCloudChatRouteSync, OMNIMUX_CLOUD_API_KEY_REF, OMNIMUX_EXPLICIT_API_KEY_REF } from '../auth/cloud-chat-sync.js'
 import { reconcileSubscriptionRoutes } from '../agents/llm-route-sync.js'
 import { getAgentCliCatalog, resolveVerifiedAgentCliCommand } from '../agents/local.js'
@@ -345,11 +348,35 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  /**
+   * Chat (`llm-pi-ai`) resolves `OMNIMUX_API_KEY` from `$DSH_HOME/.credentials.yaml`.
+   * Official tools historically only read `process.env`. Prefer env, then the
+   * credentials store, so L2 / App sessions with a yaml key can fetch pages.
+   */
+  const resolveOfficialApiKey = () => resolveExplicitOfficialApiKey({
+    env: process.env,
+    credentials: ctx.get?.('credentials'),
+    onCredentialError: (ref, error) => {
+      ctx.logger?.warn?.('omnimux: credential resolve failed', {
+        ref,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    },
+  })
+  const officialClient = createHubOfficialClient({
+    siteBaseUrl,
+    identity,
+    store,
+    resolveApiKey: resolveOfficialApiKey,
+  })
+
   const generationProducts = createGenerationProducts({ readMapping: createGenerationMapping(hub.media) })
   const httpDeps = {
     products: generationProducts,
     store,
     identity,
+    officialClient,
+    resolveOfficialApiKey,
     modelKeys,
     siteBaseUrl,
     clientName,
@@ -692,6 +719,7 @@ export function apply(ctx, config = {}) {
     hub,
     identity,
     store,
+    client: officialClient,
     siteBaseUrl,
     objectParams,
     jsonOut,
@@ -752,29 +780,4 @@ export function apply(ctx, config = {}) {
     siteBaseUrl,
     resolveApiKey: () => modelKeys.resolve(),
   })
-
-  /**
-   * Chat (`llm-pi-ai`) resolves `OMNIMUX_API_KEY` from `$DSH_HOME/.credentials.yaml`.
-   * Official tools historically only read `process.env`. Prefer env, then the
-   * credentials store, so L2 / App sessions with a yaml key can fetch pages.
-   */
-  async function resolveOfficialApiKey() {
-    const fromEnv = String(process.env.OMNIMUX_API_KEY || process.env.OMNIMUX_TOKEN || '').trim()
-    if (fromEnv) return fromEnv
-    const credentials = ctx.get?.('credentials')
-    if (!credentials || typeof credentials.resolve !== 'function') return undefined
-    for (const ref of ['OMNIMUX_API_KEY', 'OMNIMUX_TOKEN']) {
-      try {
-        const hit = await credentials.resolve(ref)
-        const value = hit && typeof hit.value === 'string' ? hit.value.trim() : ''
-        if (value) return value
-      } catch (error) {
-        ctx.logger?.warn?.('omnimux: credential resolve failed', {
-          ref,
-          message: error instanceof Error ? error.message : String(error),
-        })
-      }
-    }
-    return undefined
-  }
 }

@@ -5,7 +5,6 @@ import {
   requestRejection,
   sendJson,
 } from '../http/server.js'
-import { DEFAULT_SITE, resolveSiteBaseUrl } from '../auth/omnimux-auth.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { connectAccount, disconnectAccount, getSeats, listAccounts, renewAccountSeat } from './accounts.js'
 import {
@@ -26,7 +25,7 @@ import {
   aggregatePosts,
   aggregateSync,
 } from './analytics-aggregate.js'
-import { createOfficialClient } from './client.js'
+import { createHubOfficialClient } from './client.js'
 import { DEFAULT_ACCOUNT_AVATARS, parseOfficialConfig } from './config.js'
 import { computeStatus, filterRows, localAvatarUrl, pickAccountsView, pickConnectView } from './public-account.js'
 import { mergeMeta } from './account-meta.js'
@@ -213,26 +212,17 @@ function parseMetaPatch(body) {
 export function createOfficialDispatcher(deps = {}) {
   const env = deps.env ?? process.env
   const official = deps.official ?? parseOfficialConfig(undefined)
-  const siteBaseUrl = resolveSiteBaseUrl(deps.siteBaseUrl || env.OMNIMUX_SITE_URL || DEFAULT_SITE)
   const metaStore = deps.metaStore ?? emptyMetaStore()
   const avatarStore = deps.avatarStore ?? emptyAvatarStore()
   const avatarCfg = resolveAvatarConfig(official.accountAvatars)
-  const client = deps.client ?? createOfficialClient({
+  const client = deps.client ?? createHubOfficialClient({
+    env,
     fetcher: deps.fetcher,
-    siteBaseUrl,
-    apiBaseUrl: (env.OMNIMUX_BASE_URL || 'https://api.omnimux.ai/v1').replace(/\/v1\/?$/, ''),
-    resolveApiKey: () => env.OMNIMUX_API_KEY || env.OMNIMUX_TOKEN,
-    async resolveAccess() {
-      if (!deps.identity || typeof deps.identity.require !== 'function') {
-        throw new OmnimuxError('needs-omnimux', 'sign in to OmniMux or set OMNIMUX_ACCESS_TOKEN')
-      }
-      const profile = await deps.identity.require()
-      const token = await deps.store?.resolve()
-      if (!token) {
-        throw new OmnimuxError('needs-omnimux', 'sign in to OmniMux or set OMNIMUX_ACCESS_TOKEN')
-      }
-      return { token, userId: profile.id }
-    },
+    siteBaseUrl: deps.siteBaseUrl,
+    resolveApiKey: deps.resolveApiKey,
+    credentials: deps.credentials,
+    identity: deps.identity,
+    store: deps.store,
   })
 
   /** @type {Set<string>} */

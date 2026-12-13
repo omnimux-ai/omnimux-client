@@ -7,7 +7,7 @@ import {
   requestRejection,
   sendJson,
 } from '../http/server.js'
-import { findDescriptor } from '../catalog/composer-sync.js'
+import { findDescriptor, readPiAiProviderProfile } from '../settings/pi-ai-store.js'
 import { resolveScenarioBindings } from '../settings/runtime-mode.js'
 import { getAgentCliCatalog, isSafeAgentModel, scanLocalAgents, probeLocalAgent, resolveBinPath } from './local.js'
 import { probeAgentAuth, launchAgentLogin } from './auth.js'
@@ -26,7 +26,6 @@ import {
   hasStoredSubscriptionRecord,
   listLiveProviderModels,
   pickSubscriptionModel,
-  readPiAiProviderProfile,
   saveSubscriptionDefault,
 } from './llm-route-sync.js'
 import { createAgentOAuthManager } from './oauth-session.js'

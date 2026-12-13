@@ -1,3 +1,4 @@
+import { resolveExplicitOfficialApiKey } from '../auth/api-key.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { hasChannelEvidence, hasGroupFailoverEvidence } from '../errors/channel-classifier.js'
 
@@ -49,20 +50,15 @@ export async function completeTextViaChat(input) {
     baseUrl = String(env.OMNIMUX_BASE_URL).trim()
   }
 
-  // Resolve hub key from credentials store only (never CPA / local providers).
-  if (!apiKey && input.credentials && typeof input.credentials.resolve === 'function') {
-    for (const ref of ['OMNIMUX_API_KEY', 'OMNIMUX_TOKEN']) {
-      try {
-        const hit = await input.credentials.resolve(ref)
-        const val = hit && typeof hit.value === 'string' ? hit.value.trim() : ''
-        if (val) {
-          apiKey = val
-          break
-        }
-      } catch {
+  // Resolve explicit env or hub credentials store only (never CPA / local providers).
+  if (!apiKey) {
+    apiKey = (await resolveExplicitOfficialApiKey({
+      env,
+      credentials: input.credentials,
+      onCredentialError: () => {
         throw new OmnimuxError('official-credential-unavailable', '无法读取 OmniMux 调用凭据，请检查凭据服务')
-      }
-    }
+      },
+    })) ?? ''
   }
 
   if (!apiKey && typeof input.resolveOfficialApiKey === 'function') {

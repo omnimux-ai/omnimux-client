@@ -11,7 +11,9 @@ import {
   syncExternalPosts,
   getInboxAnalytics,
 } from './analytics.js'
-import { createOfficialClient } from './client.js'
+import { resolveExplicitOfficialApiKey } from '../auth/api-key.js'
+import { isAdminProfile } from '../auth/omnimux-auth.js'
+import { createHubOfficialClient } from './client.js'
 import { formatSocialSeatToolError, requireSocialProvider } from './provider.js'
 import {
   createInspiration,
@@ -50,19 +52,14 @@ export function mountOfficial(ctx, deps) {
   if (!deps.hub?.official?.mount) return
   const gate = deps.gate ?? deps.hub?.gate ?? ctx.get?.('gate')
   const env = deps.env ?? process.env
-  const client = createOfficialClient({
+  const client = deps.client ?? createHubOfficialClient({
+    env,
     fetcher: deps.fetcher,
     siteBaseUrl: deps.siteBaseUrl,
-    apiBaseUrl: (env.OMNIMUX_BASE_URL || 'https://api.omnimux.ai/v1').replace(/\/v1\/?$/, ''),
-    resolveApiKey: deps.resolveApiKey ?? (() => env.OMNIMUX_API_KEY || env.OMNIMUX_TOKEN),
-    async resolveAccess() {
-      const profile = await deps.identity.require()
-      const token = await deps.store.resolve()
-      if (!token) {
-        throw new OmnimuxError('needs-omnimux', 'sign in to OmniMux or set OMNIMUX_ACCESS_TOKEN')
-      }
-      return { token, userId: profile.id }
-    },
+    resolveApiKey: deps.resolveApiKey,
+    credentials: deps.credentials,
+    identity: deps.identity,
+    store: deps.store,
   })
 
   const fetchSocial = (args, exec) => fetchSocialData(client, args, {
@@ -86,7 +83,7 @@ export function mountOfficial(ctx, deps) {
     ctx.provide('inspirationShare', createInspirationShareApi({
       client,
       siteBaseUrl: deps.siteBaseUrl,
-      resolveApiKey: deps.resolveApiKey ?? (() => env.OMNIMUX_API_KEY || env.OMNIMUX_TOKEN),
+      resolveApiKey: deps.resolveApiKey ?? (() => resolveExplicitOfficialApiKey({ env, credentials: deps.credentials })),
     }))
     ctx.provide('inspirationCatalog', createInspirationCatalogApi({ client }))
     ctx.provide('socialData', {
@@ -684,8 +681,7 @@ export function mountOfficial(ctx, deps) {
   const assertInspirationAdmin = async () => {
     if (!deps.identity || typeof deps.identity.require !== 'function') return
     const profile = await deps.identity.require()
-    const isAdmin = Boolean(profile?.is_admin || (typeof profile?.role === 'number' && profile.role >= 10))
-    if (!isAdmin) {
+    if (!isAdminProfile(profile)) {
       throw new OmnimuxError(
         'admin-required',
         '云端公共灵感库仅限官方管理员录入与管理。收录素材请使用本地灵感库工具 (inspiration_create)。'

@@ -22,10 +22,9 @@ import {
   hasStoredSubscriptionRecord,
   listLiveProviderModels,
   pickSubscriptionModel,
-  readPiAiProviderProfile,
 } from '../agents/llm-route-sync.js'
 import { buildModelCatalog } from '../catalog/list.js'
-import { findDescriptor, PI_AI_NAMESPACE } from '../catalog/composer-sync.js'
+import { findDescriptor, PI_AI_NAMESPACE, readPiAiProviderProfile } from '../settings/pi-ai-store.js'
 import { getGatewayTextRows, getRuntimeContractIndex } from '../catalog/runtime-index.js'
 
 /** 识别已知思考通道引导词/纯思考断言的前缀特征 */
@@ -118,12 +117,6 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-function ownPlainEntry(map, key) {
-  if (!isPlainObject(map) || !Object.hasOwn(map, key)) return null
-  const entry = map[key]
-  return isPlainObject(entry) ? entry : null
-}
-
 function readAgentModel(agent) {
   if (!agent?.model || typeof agent.model.current !== 'function') return null
   try {
@@ -184,36 +177,13 @@ function resolveSessionModel(input) {
  * @returns {Record<string, unknown> | null}
  */
 function resolvePiAiProviderProfile(settingsService, providerId) {
-  if (!settingsService || typeof settingsService !== 'object' || !providerId) return null
-  const service = /** @type {{ describe?: Function, get?: Function }} */ (settingsService)
-  if (typeof service.describe === 'function') {
-    let descriptor = null
-    try {
-      descriptor = findDescriptor(service.describe(), PI_AI_NAMESPACE)
-    } catch (cause) {
-      console.debug('omnimux:text settings.describe failed', cause instanceof Error ? cause.message : String(cause))
-    }
-    if (descriptor) {
-      if (isPlainObject(descriptor.value) && isPlainObject(descriptor.value.providers)) {
-        return ownPlainEntry(descriptor.value.providers, providerId)
-      }
-      const base = ownPlainEntry(descriptor.base?.providers, providerId)
-      const user = ownPlainEntry(descriptor.user?.providers, providerId)
-      if (base || user) {
-        return { ...(base ?? {}), ...(user ?? {}) }
-      }
-    }
-  }
-  if (typeof service.get === 'function') {
-    try {
-      const raw = service.get(PI_AI_NAMESPACE)
-      return ownPlainEntry(raw?.providers, providerId)
-    } catch (cause) {
-      console.debug('omnimux:text settings.get failed', cause instanceof Error ? cause.message : String(cause))
-      return null
-    }
-  }
-  return null
+  return readPiAiProviderProfile(settingsService, null, providerId, {
+    layer: 'effective',
+    allowGet: true,
+    onError: (stage, cause) => {
+      console.debug(`omnimux:text settings.${stage} failed`, cause instanceof Error ? cause.message : String(cause))
+    },
+  })
 }
 
 /**
