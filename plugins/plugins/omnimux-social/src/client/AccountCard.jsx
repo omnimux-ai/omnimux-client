@@ -291,7 +291,7 @@ export function AccountCard({
       <div className="omnimux-social-acc-head">
         <div className="omnimux-social-acc-identity">
           <span className="omnimux-social-acc-lead" data-selectable={onToggleSelect ? 'true' : undefined}>
-            <span className="omnimux-social-acc-lead-glyph" aria-hidden="true">
+            <span className="omnimux-social-acc-lead-glyph" role="img" aria-label={plat.label} title={plat.label}>
               <PlatformBadge platform={account.platform} size={20} shape="rounded" />
             </span>
             {onToggleSelect && (
@@ -319,7 +319,6 @@ export function AccountCard({
               {account.handle}
             </span>
           )}
-          <span className="omnimux-social-muted-tag">{plat.label}</span>
         </div>
         <div className="omnimux-social-acc-status-wrap">
           {account.profileRunning && (

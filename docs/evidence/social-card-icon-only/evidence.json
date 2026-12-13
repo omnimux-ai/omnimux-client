@@ -1,0 +1,60 @@
+{
+  "harness": "ego-browser Real Chromium + esbuild SocialStage bundle",
+  "viewports": [
+    "1440x900",
+    "390x844"
+  ],
+  "themes": [
+    "dark",
+    "light"
+  ],
+  "assertions": {
+    "darkMetrics": {
+      "cardCount": 12,
+      "mutedPlatTagCount": 0,
+      "glyphImgCount": 12,
+      "badgeCount": 12,
+      "overflowPx": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "wcRole": "img",
+      "wcAriaLabel": "视频号",
+      "wcTitle": "视频号",
+      "wcIdentityText": "@wechat-channels_42",
+      "wcHeadHeight": 20
+    },
+    "lightMetrics": {
+      "cardCount": 12,
+      "mutedPlatTagCount": 0,
+      "glyphImgCount": 12,
+      "badgeCount": 12,
+      "overflowPx": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "wcRole": "img",
+      "wcAriaLabel": "视频号",
+      "wcTitle": "视频号",
+      "wcIdentityText": "@wechat-channels_42",
+      "wcHeadHeight": 20
+    },
+    "mobileMetrics": {
+      "cardCount": 12,
+      "mutedPlatTagCount": 0,
+      "glyphImgCount": 12,
+      "badgeCount": 12,
+      "overflowPx": 0,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "wcRole": "img",
+      "wcAriaLabel": "视频号",
+      "wcTitle": "视频号",
+      "wcIdentityText": "@wechat-channels_42",
+      "wcHeadHeight": 20
+    }
+  },
+  "screenshots": [
+    "01-cards-dark-1440.png",
+    "02-cards-light-1440.png",
+    "03-cards-mobile-390.png"
+  ]
+}
