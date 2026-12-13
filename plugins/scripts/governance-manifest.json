@@ -48,6 +48,8 @@
     "dev-app-unlock.mjs",
     "dev-doctor.sh",
     "dev-launch-env.mjs",
+    "dev-upgrade-lock.mjs",
+    "dev-upgrade-lock.test.mjs",
     "docs-impact.mjs",
     "ego-browser-page.mjs",
     "ego-browser-page.test.mjs",
