@@ -4,6 +4,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseInventoryTools } from '../verify-plugin-agent-tools.mjs';
 import { generateMockArgs } from './execution-guard.mjs';
@@ -105,9 +106,17 @@ export async function testToolSecurity(tool, options = {}) {
 
     const readOnlyCtx = createMockToolContext({ isReadOnly: true });
     const savedEnv = {
+      HOME: process.env.HOME,
+      DSH_HOME: process.env.DSH_HOME,
+      XDG_CACHE_HOME: process.env.XDG_CACHE_HOME,
+      UV_CACHE_DIR: process.env.UV_CACHE_DIR,
       OMNIMUX_INSPIRATION_SOCIAL_FALLBACK: process.env.OMNIMUX_INSPIRATION_SOCIAL_FALLBACK,
       ...Object.fromEntries(MASKED_CREDENTIAL_ENV_KEYS.map((k) => [k, process.env[k]])),
     };
+    process.env.HOME = readOnlyCtx.workspaceDir;
+    process.env.DSH_HOME = join(readOnlyCtx.workspaceDir, '.dsh');
+    process.env.XDG_CACHE_HOME = join(readOnlyCtx.workspaceDir, '.cache');
+    process.env.UV_CACHE_DIR = join(readOnlyCtx.workspaceDir, '.uv-cache');
     process.env.OMNIMUX_INSPIRATION_SOCIAL_FALLBACK = 'off';
     for (const key of MASKED_CREDENTIAL_ENV_KEYS) delete process.env[key];
 

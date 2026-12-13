@@ -145,6 +145,7 @@ export async function loadAllPluginSurfaces(rootDir = DEFAULT_PLUGINS_WORKSPACE)
   const cleanup = () => {
     if (cleanedUp) return;
     cleanedUp = true;
+    process.removeListener('exit', cleanup);
     for (const ctx of activeContexts.splice(0).reverse()) {
       ctx.cleanup();
     }
