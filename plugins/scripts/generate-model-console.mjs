@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { formatModelBrandLabel } from './lib/model-brand-display.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -29,31 +30,6 @@ const GROUP_NAMES = {
   audio: '音频与语音',
   reader: '网页提取',
 };
-
-/** 展示用文案常量（非数据真源）：品牌 key → 中文名。 */
-const BRAND_NAMES = {
-  openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google', deepseek: 'DeepSeek',
-  xai: 'xAI', alibaba: '阿里通义', bytedance: '字节跳动', kuaishou: '快手',
-  minimax: 'MiniMax', zhipu: '智谱 AI', moonshot: '月之暗面', elevenlabs: 'ElevenLabs',
-};
-
-/** 品牌细化归类（与模型契约家族对齐，纯展示用）。 */
-function brandOf(model, resolveModelBrand) {
-  const id = model.id;
-  const key = resolveModelBrand(id) || 'other';
-  if (key === 'grok' || id.startsWith('grok-')) return 'xAI (Grok)';
-  if (key === 'kling' || id.startsWith('kling-')) return '快手 (Kling)';
-  if (key === 'veo' || id.startsWith('veo-')) return 'Google (Veo)';
-  if (id.startsWith('wan')) return '阿里通义 (Wan)';
-  if (/^nano[-_]?banana/.test(id)) return 'Google (NanoBanana)';
-  if (/^(seedance|seedream|seed-|doubao)/.test(id)) return '字节跳动 (Seed)';
-  if (/^minimax/.test(id) || id.startsWith('h3-')) return 'MiniMax (海螺)';
-  if (id === 'glm-5.3') return '智谱 AI (GLM)';
-  if (id === 'kimi-k3') return '月之暗面 (Kimi)';
-  if (id === 'jina-reader-v1') return 'Jina AI';
-  if (id === 'whisper-1') return 'OpenAI (Whisper)';
-  return BRAND_NAMES[key] || key;
-}
 
 /** 线路分组 → 展示用精简结构（字段名与真源保持一致，避免二次发明）。 */
 function simplifyGroup(group) {
@@ -100,7 +76,6 @@ export async function collectConsoleData() {
 
   const { loadAll, DEFAULT_SPECS_DIR } = await import(fresh('plugins/omnimux/src/catalog/contract/load.js'));
   const { MODEL_CHANNEL_GROUPS } = await import(fresh('plugins/omnimux/src/catalog/serving/channel-groups.js'));
-  const { resolveModelBrand } = await import(fresh('plugins/omnimux/src/brand/model-brands.js'));
   const { deriveTestSample } = await import(fresh('scripts/model-test-sample.mjs'));
 
   const index = loadAll(DEFAULT_SPECS_DIR, { useCache: false });
@@ -134,7 +109,7 @@ export async function collectConsoleData() {
       subtitle: m.subtitle || '',
       badge: m.badge || '',
       family: m.family || '',
-      brand: brandOf(m, resolveModelBrand),
+      brand: formatModelBrandLabel(m.id, m.brand),
       groupKey: m.managementGroup || 'other',
       groupName: GROUP_NAMES[m.managementGroup] || m.managementGroup || '未分类',
       aliases: m.aliases || [],

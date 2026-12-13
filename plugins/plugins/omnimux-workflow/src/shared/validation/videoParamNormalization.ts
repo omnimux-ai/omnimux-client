@@ -146,13 +146,17 @@ function isRequired(definition: unknown): boolean {
 }
 
 export function integerIsValid(value: unknown, schema: ModelParameterSchema['seed']): value is number {
-  if (!schema || !Number.isInteger(value)) return false;
+  if (!schema || !Number.isSafeInteger(value)) return false;
   if (!schema.range) return true;
   const min = schema.range.min;
   const max = schema.range.max;
-  const step = typeof schema.range.step === 'number' && Number.isFinite(schema.range.step) && schema.range.step > 0
+  const rawStep = typeof schema.range.step === 'number' && Number.isFinite(schema.range.step) && schema.range.step > 0
     ? schema.range.step
-    : (min === undefined || Number.isInteger(min) ? undefined : 1);
+    : undefined;
+  const intAlignedMin = min === undefined || Number.isInteger(min);
+  const step = rawStep !== undefined
+    ? (rawStep === 1 && intAlignedMin ? undefined : rawStep)
+    : (intAlignedMin ? undefined : 1);
   return checkParameterMember(
     {
       range: {

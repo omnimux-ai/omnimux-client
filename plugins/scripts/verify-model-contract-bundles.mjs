@@ -12,6 +12,7 @@
  *    maps/helpers or re-introduce middle-dot BYOK badges.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -24,20 +25,64 @@ import {
   buildModelContractsBundle,
   discoverModelContractsConsumers,
 } from '../packages/client-shared/scripts/bundle-model-contracts.mjs'
+import { stripJsComments } from './verify-dsw-tokens.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const defaultPluginsWorkspaceRoot = resolve(here, '..')
 
 const BUILD_WIRING_SCRIPTS = ['scripts/build-client.mjs', 'scripts/build.mjs', 'scripts/build-host.mjs']
 
+const TARGET_MODEL_CONTRACT_IDENTIFIERS =
+  'LEGACY_OPERATION_MAP|BYOK_PROVIDER_DISPLAY_MAP|BRAND_NAME_MAP|MIME_ALIAS_MAP|sanitizePricing|sanitizeErrorPricing|formatPriceLabel|formatBillingLabel|formatPointsLabel|formatPriceChip|formatOptionLabel|formatConstraintOptionLabel|durationIsValid'
+const CANDIDATE_PREFILTER_RE = new RegExp(`(?:${TARGET_MODEL_CONTRACT_IDENTIFIERS}|自备|\\\\u)`)
+
+function resolveTransformEsbuild(workspaceRoot, injected) {
+  if (injected && typeof injected.transformSync === 'function') return injected
+  for (const manifest of [
+    join(workspaceRoot, 'package.json'),
+    resolve(here, '..', 'package.json'),
+  ]) {
+    if (!existsSync(manifest)) continue
+    try {
+      const mod = createRequire(manifest)('esbuild')
+      if (mod && typeof mod.transformSync === 'function') return mod
+    } catch {
+      // try next root candidate
+    }
+  }
+  return null
+}
+
+function loaderForPath(filePath) {
+  if (filePath.endsWith('.tsx')) return 'tsx'
+  if (filePath.endsWith('.ts')) return 'ts'
+  if (filePath.endsWith('.jsx') || filePath.endsWith('.js')) return 'jsx'
+  return 'js'
+}
+
+function normalizeSourceForScan(raw, filePath, esbuild) {
+  if (!esbuild) return stripJsComments(raw)
+  try {
+    return esbuild.transformSync(raw, {
+      loader: loaderForPath(filePath),
+      format: 'esm',
+      jsx: 'preserve',
+      legalComments: 'none',
+      charset: 'utf8',
+    }).code
+  } catch {
+    return stripJsComments(raw)
+  }
+}
+
 function buildDuplicateHelperRegex(namesPattern) {
   return new RegExp(
-    `(?:\\bfunction\\s+${namesPattern}\\s*(?:<[^>]*>)?\\s*\\(|\\b(?:const|let|var)\\s+${namesPattern}\\s*(?::[^=]+)?=\\s*(?:async\\s*)?(?:<[^>]*>\\s*)?(?:function\\b|\\([^)]*\\)\\s*(?::[^=>{}\\n]+)?=>|[A-Za-z_$][\\w$]*\\s*=>))`,
+    `(?:\\bfunction\\s+${namesPattern}\\s*(?:<[^>]*>)?\\s*\\(|\\b(?:const|let|var)\\s+${namesPattern}\\s*(?::[^=\\n]*(?:=>[^=\\n]*)*)?=\\s*(?:async\\s*)?(?:<[^>]*>\\s*)?(?:function\\b|\\([^)]*\\)\\s*(?::[^=>{\\n]*(?:=>[^=>{\\n]*)*)?=>|[A-Za-z_$][\\w$]*\\s*=>))`,
   )
 }
 
 const DUPLICATE_MODEL_CONTRACT_CONST_RE =
-  /\b(?:export\s+)?(?:const|let|var)\s+(?:LEGACY_OPERATION_MAP|BYOK_PROVIDER_DISPLAY_MAP|BRAND_NAME_MAP|MIME_ALIAS_MAP)\s*(?::[^=]+)?=/
+  /\b(?:export\s+)?(?:const|let|var)\s+(?:LEGACY_OPERATION_MAP|BYOK_PROVIDER_DISPLAY_MAP|BRAND_NAME_MAP|MIME_ALIAS_MAP)\s*(?::[^=\n]*(?:=>[^=\n]*)*)?=/
 const DUPLICATE_MODEL_CONTRACT_HELPER_RE = buildDuplicateHelperRegex(
   '(?:sanitizePricing|sanitizeErrorPricing|formatPriceLabel|formatBillingLabel|formatPointsLabel|formatPriceChip|formatOptionLabel|formatConstraintOptionLabel)',
 )
@@ -123,7 +168,7 @@ function collectSourceFiles(dir, out = []) {
   return out
 }
 
-function verifyNoDuplicateModelContracts(pluginsWorkspaceRoot, problems) {
+function verifyNoDuplicateModelContracts(pluginsWorkspaceRoot, problems, esbuild) {
   const pluginsRoot = join(pluginsWorkspaceRoot, 'plugins')
   const packagesRoot = join(pluginsWorkspaceRoot, 'packages')
 
@@ -133,7 +178,9 @@ function verifyNoDuplicateModelContracts(pluginsWorkspaceRoot, problems) {
       const pluginDir = join(pluginsRoot, entry.name)
       const srcDir = join(pluginDir, 'src')
       for (const filePath of collectSourceFiles(srcDir)) {
-        const content = readFileSync(filePath, 'utf8')
+        const raw = readFileSync(filePath, 'utf8')
+        if (!CANDIDATE_PREFILTER_RE.test(raw)) continue
+        const content = normalizeSourceForScan(raw, filePath, esbuild)
         const relPath = relative(pluginDir, filePath).split(sep).join('/')
         const repoRel = `${entry.name}/${relPath}`
 
@@ -162,7 +209,9 @@ function verifyNoDuplicateModelContracts(pluginsWorkspaceRoot, problems) {
       const pkgDir = join(packagesRoot, entry.name)
       const srcDir = join(pkgDir, 'src')
       for (const filePath of collectSourceFiles(srcDir)) {
-        const content = readFileSync(filePath, 'utf8')
+        const raw = readFileSync(filePath, 'utf8')
+        if (!/(?:自备|\\u)/.test(raw)) continue
+        const content = normalizeSourceForScan(raw, filePath, esbuild)
         const relPath = relative(pkgDir, filePath).split(sep).join('/')
         if (FORBIDDEN_BYOK_DOT_BADGE_RE.test(content)) {
           problems.push(`[packages/${entry.name}] forbidden middle-dot BYOK badge in ${relPath}: use slash separator`)
@@ -242,7 +291,7 @@ export async function verifyModelContractBundles(opts = {}) {
   const generationCoreConsumers = discoverGenerationCoreConsumers(pluginsRoot)
   const modelContractsConsumers = discoverModelContractsConsumers(pluginsRoot)
 
-  verifyNoDuplicateModelContracts(workspaceRoot, problems)
+  verifyNoDuplicateModelContracts(workspaceRoot, problems, resolveTransformEsbuild(workspaceRoot, opts.esbuild))
 
   verifyConsumers({
     pluginsRoot,

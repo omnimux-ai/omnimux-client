@@ -149,6 +149,15 @@ describe('Cross-plugin hybrid model-brand contract (Hub -> Workflow seam)', () =
     assert.equal(seedreamGroup.name, 'Seedream')
     assert.equal(seedreamGroup.brandId, 'bytedance')
     assert.deepEqual(seedreamGroup.rows.map((r) => r.id), ['seedream-9-9'])
+
+    const mediaImageGroups = parseCatalogToCascade(hubCatalog.image)
+    const mediaAcme = mediaImageGroups.find((g) => g.brandId === 'acme-labs')
+    const mediaOpenai = mediaImageGroups.find((g) => g.brandId === 'openai')
+    assert.ok(mediaAcme, 'MediaViewer cascade must keep unknown gateway brand acme-labs separate')
+    assert.equal(mediaAcme.brandName, 'Acme Labs')
+    assert.deepEqual(mediaAcme.models.map((m) => m.id), ['gpt-acme-vision'])
+    assert.ok(mediaOpenai)
+    assert.deepEqual(mediaOpenai.models.map((m) => m.id), ['gpt-image-2.5'])
   })
 
   it('groups happywan and wan-3.0 under single Wan family across Hub projection and Workflow picker', () => {

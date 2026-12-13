@@ -123,6 +123,62 @@ test('rejects stale bundles, duplicate helper declarations, and middle-dot BYOK 
   assert.ok(res.problems.some((p) => p.includes('banner does not match live @omnimux/client-shared/model-contracts digest')))
 })
 
+test('ignores commented duplicate declarations while catching TS arrow-typed helper duplicates', async (t) => {
+  const root = makeFixtureWorkspace(t, {
+    ...minimalPackages(),
+    'plugins/comments-only/package.json': JSON.stringify({
+      name: 'comments-only',
+      version: '0.1.0',
+      files: ['src'],
+    }),
+    'plugins/comments-only/src/safe.tsx': [
+      'export const View = () => <p>don\'t wait</p>;',
+      '// export function formatPriceLabel() { return "" }',
+      '/* export const BRAND_NAME_MAP = { openai: "OpenAI" } */',
+      'export const note = "/* not a duplicate */";',
+    ].join('\n'),
+    'plugins/ts-typed/package.json': JSON.stringify({
+      name: 'ts-typed',
+      version: '0.1.0',
+      files: ['src'],
+    }),
+    'plugins/ts-typed/src/dup.ts': [
+      'export const formatPriceLabel: (p: unknown) => string = (p) => "";',
+    ].join('\n'),
+    'plugins/regex-and-inline/package.json': JSON.stringify({
+      name: 'regex-and-inline',
+      version: '0.1.0',
+      files: ['src'],
+    }),
+    'plugins/regex-and-inline/src/dup.ts': [
+      'const splitter = /[/*]/;',
+      'export const formatPriceLabel = (p: string): { label: string } => ({ label: p });',
+      'void splitter;',
+    ].join('\n'),
+    'plugins/multiline-type/package.json': JSON.stringify({
+      name: 'multiline-type',
+      version: '0.1.0',
+      files: ['src'],
+    }),
+    'plugins/multiline-type/src/dup.ts': [
+      'export const formatBillingLabel:',
+      '  (p: string) => { label: string } =',
+      '  (p) => ({ label: p });',
+    ].join('\n'),
+  })
+
+  const res = await verifyModelContractBundles({
+    pluginsWorkspaceRoot: root,
+    generationCoreRoot: join(root, 'packages', 'generation-capabilities'),
+    clientSharedRoot: join(root, 'packages', 'client-shared'),
+  })
+  assert.equal(res.ok, false)
+  assert.equal(res.problems.some((p) => p.includes('[comments-only]')), false)
+  assert.ok(res.problems.some((p) => p.includes('[ts-typed] duplicate model-contract helper')))
+  assert.ok(res.problems.some((p) => p.includes('[regex-and-inline] duplicate model-contract helper')))
+  assert.ok(res.problems.some((p) => p.includes('[multiline-type] duplicate model-contract helper')))
+})
+
 test('live repository passes model-contract bundle and anti-duplication verification', async () => {
   const pluginsWorkspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
   const res = await verifyModelContractBundles({ pluginsWorkspaceRoot })
