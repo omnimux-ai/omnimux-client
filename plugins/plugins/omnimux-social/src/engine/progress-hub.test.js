@@ -224,6 +224,58 @@ describe('Wave 3 ProgressHub, SSE stream cap, producer wiring & routes', () => {
       assert.equal(clearRes.status, 200)
       assert.equal(clearRes.body.clearedCount, 2)
 
+      // Edge cases: publishNow browser_assisted handoff -> completed, analytics skipped_risk -> failed, async confirm fail guard -> failed
+      const handoffOrch = createPublishOrchestrator({
+        accountsStore,
+        driver: mockDriver,
+        mediaStore,
+        recordsStore,
+        riskController,
+        adapters: {
+          get: () => ({
+            platform: 'douyin',
+            studioUrl: 'https://creator.douyin.com/',
+            supports: () => true,
+            inspectSession: async () => ({ ok: true, status: 'preflight', studioUrl: 'https://creator.douyin.com/', message: 'ok' }),
+            injectDraft: async () => ({ ok: true, status: 'awaiting_confirm', handoffMode: 'browser_assisted', message: 'Manual review' }),
+            submitDraft: async () => ({ ok: true, status: 'published', message: 'Done' }),
+          }),
+        },
+        progressHub,
+      })
+      const recHandoff = await handoffOrch.createDraft({
+        platform: 'douyin',
+        accountIds: [acc.id],
+        mode: 'text',
+        title: 'Handoff Post',
+        caption: 'Handoff',
+      }, { caller: 'ui' })
+      await handoffOrch.publishNow({ recordId: recHandoff.id, confirm: true, caller: 'ui' })
+      const handoffTask = progressHub.list().find((t) => t.kind === 'publish' && t.recordId === recHandoff.id)
+      assert.equal(handoffTask.status, 'completed')
+      assert.equal(handoffTask.phase, 'awaiting_confirm')
+
+      const restrictedAcc = await accountsStore.create({ platform: 'douyin', handle: '@w3_rest', profileId: 'prof_w3', loginState: 'logged_in' })
+      await riskController.recordWriteFailure({ accountId: restrictedAcc.id, exitKey: 'ip:9.9.9.9', reason: 'risk', severe: true })
+      const skipRiskRes = await analyticsService.syncAccounts({ accountId: restrictedAcc.id, caller: 'ui' })
+      assert.equal(skipRiskRes.results[0].status, 'skipped_risk')
+      const restAnaTask = progressHub.list().find((t) => t.id === `analytics:${restrictedAcc.id}`)
+      assert.equal(restAnaTask.status, 'failed')
+
+      // Async confirmPublish failing write slot must transition hub task from running -> failed
+      const recAsyncFail = await handoffOrch.createDraft({
+        platform: 'douyin',
+        accountIds: [restrictedAcc.id],
+        mode: 'text',
+        title: 'Blocked Confirm',
+        caption: 'Fail',
+      }, { caller: 'ui' })
+      await recordsStore.updateTask(recAsyncFail.id, recAsyncFail.tasks[0].id, { status: 'awaiting_confirm' })
+      await handoffOrch.confirmPublish({ recordId: recAsyncFail.id, confirm: true, async: true, caller: 'ui' })
+      await new Promise((r) => setTimeout(r, 40))
+      const failConfirmTask = progressHub.list().find((t) => t.kind === 'publish' && t.recordId === recAsyncFail.id)
+      assert.equal(failConfirmTask.status, 'failed')
+
       progressHub.dispose()
     } finally {
       rmSync(root, { recursive: true, force: true })

@@ -162,6 +162,7 @@ export function createAnalyticsService({
           const msg = row.exitBreakerOpen
             ? `Exit IP circuit breaker (${exitKey}) is open; deferring browser analytics sync.`
             : `Account "${acc.handle}" is in restricted stage; deferring browser analytics sync.`
+          emitSyncProgress('failed', msg, null)
           return {
             accountId: acc.id,
             platform: acc.platform,

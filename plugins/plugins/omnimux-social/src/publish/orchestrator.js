@@ -388,6 +388,7 @@ export function createPublishOrchestrator(deps) {
         reasonCode: 'not-found',
         message: 'Account record no longer exists',
       })
+      emitProgress({ record: res.record, task, status: 'failed', phase: 'preflight', detail: 'Account record no longer exists' })
       return { passed: false, record: res.record, account: null, profile: null, exitKey: task.exitKey }
     }
     assertAccountAgentUsable(account, caller)
@@ -397,6 +398,7 @@ export function createPublishOrchestrator(deps) {
         reasonCode: 'account_paused',
         message: `Account "${account.handle}" is paused and cannot run publish tasks.`,
       })
+      emitProgress({ record: res.record, task, status: 'failed', phase: 'preflight', detail: res.task?.message || '' })
       return { passed: false, status: 'failed', record: res.record, account, profile: null, exitKey: task.exitKey }
     }
     if (isAccountLoginConfirmedInvalid(account)) {
@@ -405,6 +407,7 @@ export function createPublishOrchestrator(deps) {
         reasonCode: 'account_login_invalid',
         message: `Account "${account.handle}" login state is "${account.loginState}"; re-authenticate before publishing.`,
       })
+      emitProgress({ record: res.record, task, status: 'needs_human_auth', phase: 'preflight', detail: res.task?.message || '' })
       return { passed: false, status: 'needs_human_auth', record: res.record, account, profile: null, exitKey: task.exitKey }
     }
 
@@ -418,6 +421,7 @@ export function createPublishOrchestrator(deps) {
         exitKey,
         message: 'Bind an isolated fingerprint browser profile before publishing.',
       })
+      emitProgress({ record: res.record, task, status: 'failed', phase: 'preflight', detail: res.task?.message || '' })
       return { passed: false, record: res.record, account, profile: null, exitKey }
     }
 
@@ -435,6 +439,7 @@ export function createPublishOrchestrator(deps) {
         exitKey,
         message: consistency.warnings.join('; ') || 'High anti-association consistency risk blocked preflight.',
       })
+      emitProgress({ record: res.record, task, status: 'failed', phase: 'preflight', detail: res.task?.message || '' })
       return { passed: false, record: res.record, account, profile, exitKey }
     }
 
@@ -446,6 +451,7 @@ export function createPublishOrchestrator(deps) {
         exitKey,
         message: riskGate.reason,
       })
+      emitProgress({ record: res.record, task, status: 'failed', phase: 'preflight', detail: res.task?.message || '' })
       return { passed: false, record: res.record, account, profile, exitKey }
     }
 
@@ -701,11 +707,20 @@ export function createPublishOrchestrator(deps) {
       if (entry.done) continue
       const tId = entry.taskId || entry.task?.id || entry.item?.task?.id
       if (!tId) continue
-      await recordsStore.updateTask(recordId, tId, (prev) => (
+      const rolled = await recordsStore.updateTask(recordId, tId, (prev) => (
         prev.status === 'queued' || prev.status === 'submitting'
           ? { status: entry.prevStatus, historyDetail }
           : {}
-      )).catch(() => {})
+      )).catch(() => null)
+      if (progressHub) {
+        emitProgress({
+          record: rolled?.record || { id: recordId },
+          task: entry.item?.task || entry.task || { id: tId },
+          status: 'cancelled',
+          phase: historyDetail || 'rollback',
+          detail: 'Queued claim reverted before dispatch.',
+        })
+      }
     }
   }
 
@@ -741,6 +756,7 @@ export function createPublishOrchestrator(deps) {
         progress: null,
         message: `Account "${effectiveAccount.handle}" is paused and cannot run publish tasks.`,
       })
+      emitProgress({ record: res.record, task, status: 'failed', phase: 'preflight', detail: res.task?.message || '' })
       return res.record
     }
     if (isAccountLoginConfirmedInvalid(effectiveAccount)) {
@@ -750,6 +766,7 @@ export function createPublishOrchestrator(deps) {
         progress: null,
         message: `Account "${effectiveAccount.handle}" login state is "${effectiveAccount.loginState}"; re-authenticate before publishing.`,
       })
+      emitProgress({ record: res.record, task, status: 'needs_human_auth', phase: 'preflight', detail: res.task?.message || '' })
       return res.record
     }
     const isPlatformDraft = effectiveRecord.publishAction === 'platform_draft'
@@ -772,6 +789,7 @@ export function createPublishOrchestrator(deps) {
             progress: null,
             message: 'Publish task cancelled by user.',
           })
+          emitProgress({ record: canceledRes.record, task, status: 'cancelled', phase: 'cancelled', detail: 'Publish task cancelled by user.' })
           finalStatus = 'cancelled'
           return canceledRes.record
         }
@@ -891,10 +909,11 @@ export function createPublishOrchestrator(deps) {
     return runner().catch(async (err) => {
       const msg = err instanceof Error ? err.message : String(err)
       const code = err instanceof SocialError ? err.code : fallbackCode
-      await recordsStore.updateTask(recordId, taskId, {
+      const failedRes = await recordsStore.updateTask(recordId, taskId, {
         status: 'failed',
         reasonCode: code,
         studioUrl,
+        progress: null,
         message: msg,
       }).catch((persistErr) => {
         logger?.warn?.('omnimux-social: failed to persist queued task error', {
@@ -902,7 +921,17 @@ export function createPublishOrchestrator(deps) {
           taskId,
           error: persistErr instanceof Error ? persistErr.message : String(persistErr),
         })
+        return null
       })
+      if (progressHub) {
+        emitProgress({
+          record: failedRes?.record || { id: recordId },
+          task: failedRes?.task || { id: taskId },
+          status: 'failed',
+          phase: 'failed',
+          detail: msg,
+        })
+      }
       return null
     })
   }
@@ -1086,6 +1115,7 @@ export function createPublishOrchestrator(deps) {
             progress: null,
             message: 'Publish task cancelled by user.',
           })
+          emitProgress({ record: canceledRes.record, task, status: 'cancelled', phase: 'cancelled', detail: 'Publish task cancelled by user.' })
           lastStatus = 'cancelled'
           return canceledRes.record
         }
@@ -1150,7 +1180,17 @@ export function createPublishOrchestrator(deps) {
           })
           return latestRecord
         }
-        if (injectOutcome?.injected === false || handoffMode === 'browser_assisted') return latestRecord
+        if (injectOutcome?.injected === false || handoffMode === 'browser_assisted') {
+          emitProgress({
+            record: latestRecord,
+            task,
+            status: 'completed',
+            phase: 'awaiting_confirm',
+            percent: 100,
+            detail: injectOutcome.message || '',
+          })
+          return latestRecord
+        }
 
         if (cancelledTaskIds.has(task.id) || controller.signal.aborted) {
           const canceledRes = await recordsStore.updateTask(baseRecord.id, task.id, {
@@ -1159,6 +1199,7 @@ export function createPublishOrchestrator(deps) {
             progress: null,
             message: 'Publish task cancelled by user.',
           })
+          emitProgress({ record: canceledRes.record, task, status: 'cancelled', phase: 'cancelled', detail: 'Publish task cancelled by user.' })
           lastStatus = 'cancelled'
           return canceledRes.record
         }

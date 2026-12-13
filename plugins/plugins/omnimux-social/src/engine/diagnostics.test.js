@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { ROUTE_PREFIX } from '../constants.js'
 import { createSocialDispatcher } from '../dispatcher.js'
-import { createHttpHandler } from '../http-routes.js'
+import { createHttpHandler, registerSocialRoutes } from '../http-routes.js'
 import { resolveSocialPaths } from '../paths.js'
+import { containsLeakedSecret } from '../redact.js'
 import { createAccountsStore } from '../accounts/store.js'
 import { createConfigStore } from './config-store.js'
 import { buildRedactedDiagnostics, sanitizeDiagnosticText } from './diagnostics.js'
@@ -18,18 +19,31 @@ describe('Wave 3 Redacted Diagnostics', () => {
     const sampleUserPath = ['', 'Users', 'demo-op', 'Library', 'cfg.json'].join('/')
     const sampleHomePath = ['', 'home', 'worker', '.config', 'token.txt'].join('/')
     const sampleFileUri = `file://${sampleUserPath}`
+    const sampleLocalhostFileUri = `file://localhost${sampleUserPath}`
+    const sampleWinForward = ['C:', 'Users', 'demo-op', 'file.txt'].join('/')
     const sampleProxyUrl = 'socks5://admin:super_secret_pw@10.20.30.40:1080'
     const sampleAuth = ['Bearer', 'eyJ_fake_jwt_token_987654'].join(' ')
-    const sampleCookie = ['sessionid', 'abc12345secretcookie'].join('=')
+    const sampleBasicAuth = ['Authorization:', 'Basic', 'dXNlcjpwYXNz'].join(' ')
+    const sampleCookie = ['Cookie:', 'sid=1;', 'SESSDATA=secret_val_999'].join(' ')
+    const sampleQuotedApiKey = ['api_key', '"my_api_key_123"'].join('=')
+    const sampleJsonTok = JSON.stringify({ token: 'my_secret_123' })
+    const sampleSk = ['sk', '1234567890abcdef1234'].join('-')
 
     const scrubbed = sanitizeDiagnosticText(
-      `spawn ${sampleUserPath} (${sampleFileUri}) fallback ${sampleHomePath} via ${sampleProxyUrl} ${sampleAuth} ${sampleCookie}`,
+      `spawn ${sampleUserPath} (${sampleFileUri}) (${sampleLocalhostFileUri}) win ${sampleWinForward} fallback ${sampleHomePath} via ${sampleProxyUrl} ${sampleAuth} ${sampleBasicAuth} ${sampleCookie} ${sampleQuotedApiKey} ${sampleJsonTok} ${sampleSk}`,
     )
     assert.equal(scrubbed.includes('demo-op'), false)
     assert.equal(scrubbed.includes('worker'), false)
     assert.equal(scrubbed.includes('super_secret_pw'), false)
     assert.equal(scrubbed.includes('eyJ_fake_jwt_token_987654'), false)
-    assert.equal(scrubbed.includes('abc12345secretcookie'), false)
+    assert.equal(scrubbed.includes('dXNlcjpwYXNz'), false)
+    assert.equal(scrubbed.includes('secret_val_999'), false)
+    assert.equal(scrubbed.includes('my_api_key_123'), false)
+    assert.equal(scrubbed.includes('my_secret_123'), false)
+    assert.equal(scrubbed.includes('1234567890abcdef1234'), false)
+    assert.equal(scrubbed.includes('file://localhost'), false)
+    assert.equal(scrubbed.includes('C:'), false)
+    assert.equal(containsLeakedSecret(scrubbed), false)
     assert.ok(scrubbed.includes('<local-path>'))
 
     const diag = buildRedactedDiagnostics({
@@ -76,8 +90,13 @@ describe('Wave 3 Redacted Diagnostics', () => {
 
       const fakeDriver = {
         getRuntimeStatus: async () => ({
-          sidecar: { running: true, state: 'running', version: '0.5.5', lastError: `prev err ${root}` },
-          agent: { installed: true, source: 'managed' },
+          sidecar: {
+            running: true,
+            state: 'running',
+            version: '0.5.5',
+            lastError: `prev err ${root} ${['api_key', '"my_api_key_123"'].join('=')} ${['Authorization:', 'Basic', 'dXNlcjpwYXNz'].join(' ')} ${['sk', '1234567890abcdef1234'].join('-')}`,
+          },
+          agent: { installed: true, source: 'managed', problem: 'file://localhost/Users/demo_op/a' },
           core: { installed: true, source: 'managed' },
           mcp: { state: 'ready', liveToolsCount: 19, expectedToolsCount: 19 },
         }),
@@ -106,6 +125,25 @@ describe('Wave 3 Redacted Diagnostics', () => {
       assert.equal(toolRes.diagnostics.counts.profilesTotal, 1)
       assert.equal(toolRes.diagnostics.counts.proxiesTotal, 1)
       assert.equal(JSON.stringify(toolRes).includes('pw_secret_value'), false)
+      assert.equal(JSON.stringify(toolRes).includes('my_api_key_123'), false)
+      assert.equal(JSON.stringify(toolRes).includes('demo_op'), false)
+      assert.equal(containsLeakedSecret(httpRes.body), false)
+
+      let diagRoute = null
+      registerSocialRoutes({ register(r) { diagRoute = r; return () => {} } }, dispatcher)
+      const fullHttpRes = {
+        status: 0,
+        body: '',
+        writeHead(s) { this.status = s },
+        end(txt = '') { this.body = String(txt) },
+      }
+      await diagRoute.handler(
+        { method: 'GET', url: `${ROUTE_PREFIX}/runtime/diagnostics`, headers: {} },
+        fullHttpRes,
+        { principal: { kind: 'owner' } },
+      )
+      assert.equal(fullHttpRes.status, 200)
+      assert.equal(JSON.parse(fullHttpRes.body).diagnostics.config.publishUploadTimeoutSeconds, 1200)
       progressHub.dispose()
     } finally {
       rmSync(root, { recursive: true, force: true })

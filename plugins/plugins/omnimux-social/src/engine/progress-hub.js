@@ -205,8 +205,10 @@ export function createProgressHub({
     if (disposed) {
       try {
         if (!res.writableEnded) res.end()
-      } catch {
-        // Ignore close failures during shutdown
+      } catch (err) {
+        logger?.warn?.('omnimux-social: progress stream close during shutdown failed', {
+          error: redactLogLine(err instanceof Error ? err.message : String(err)),
+        })
       }
       return () => {}
     }

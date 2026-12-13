@@ -262,8 +262,8 @@ export function useSocialData({ visible, t }) {
       if (!unmountedRef.current && Array.isArray(res?.tasks)) {
         setProgressTasks(res.tasks)
       }
-    } catch {
-      // Secondary progress fallback should not pollute primary overview pollError
+    } catch (err) {
+      console.warn('omnimux-social: progress fallback fetch failed', err instanceof Error ? err.message : String(err))
     }
   }, [])
 
@@ -305,8 +305,8 @@ export function useSocialData({ visible, t }) {
               setProgressTasks(payload.tasks)
             }
             setProgressTransport('sse')
-          } catch {
-            // Ignore malformed snapshot frame
+          } catch (err) {
+            console.warn('omnimux-social: invalid SSE snapshot frame', err instanceof Error ? err.message : String(err))
           }
         }
         onTaskUpdate = (event) => {
@@ -321,8 +321,8 @@ export function useSocialData({ visible, t }) {
               }
             }
             setProgressTransport('sse')
-          } catch {
-            // Ignore malformed task frame
+          } catch (err) {
+            console.warn('omnimux-social: invalid SSE task frame', err instanceof Error ? err.message : String(err))
           }
         }
         onError = () => {

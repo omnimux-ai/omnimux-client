@@ -1,10 +1,16 @@
 import { redactAny, redactLogLine } from '../redact.js'
 
-const LOCAL_FILE_URI_RE = /file:\/\/\/[^\s"'`<>)\]]+/gi
+const LOCAL_FILE_URI_RE = /file:\/\/[^\s"'`<>)\]]+/gi
 const UNIX_HOME_PATH_RE = /(?<![A-Za-z0-9_])\/(?:Users|home)\/[^\s"'`<>)\]:,;]+/g
-const WIN_USER_PATH_RE = /\b[A-Za-z]:\\(?:Users|Documents and Settings)\\[^\s"'`<>)\]:,;]+/gi
-const COOKIE_OR_CRED_KV_RE =
-  /(cookie|set-cookie|apikey|api_key|token|secret|password|passwd|authorization|proxy_pass|session_id|sessionid)\s*[:=]\s*(?!\[REDACTED\])[^\s"'`,;)\]}]+/gi
+const WIN_USER_PATH_RE = /\b[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\s"'`<>)\]:,;]+/gi
+const SK_TOKEN_RE = /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/g
+const QUOTED_SECRET_KV_RE =
+  /(["']?(?:password|passwd|pass|secret|token|access_token|refresh_token|session_token|lock_token|challenge_token|rotate_url|api[_-]?key|apikey|client_secret|authorization|profile_key|cookie_key|org_root_key|org_key|private_key|proxy_pass|session_id|sessionid|cookie|set-cookie|dek|ork)["']?\s*[:=]\s*)(["'])(?!\[REDACTED\])[^"']*\2/gi
+const COOKIE_HEADER_RE = /\b(cookie|set-cookie)\s*[:=]\s*(?!\[REDACTED\])[^\r\n"'`}]+/gi
+const AUTH_HEADER_RE =
+  /\b(authorization)\s*[:=]\s*["']?(?!\[REDACTED\])(?:(?:bearer|basic|token|digest|hmac)\s+)?[A-Za-z0-9._~+/=-]{6,}["']?/gi
+const UNQUOTED_SECRET_KV_RE =
+  /(\b(?:password|passwd|pass|secret|token|access_token|refresh_token|session_token|lock_token|challenge_token|rotate_url|api[_-]?key|apikey|client_secret|authorization|profile_key|cookie_key|org_root_key|org_key|private_key|proxy_pass|session_id|sessionid|cookie|set-cookie|dek|ork)\s*[:=]\s*)(?!\[REDACTED\])[^\s"'`,;)\]}]+/gi
 
 /**
  * Scrub secrets, proxy credentials, and host-local filesystem paths from diagnostic strings.
@@ -17,9 +23,13 @@ export function sanitizeDiagnosticText(raw) {
   if (!str) return ''
   let out = redactLogLine(str)
   out = out.replace(LOCAL_FILE_URI_RE, '<local-path>')
-  out = out.replace(UNIX_HOME_PATH_RE, '<local-path>')
   out = out.replace(WIN_USER_PATH_RE, '<local-path>')
-  out = out.replace(COOKIE_OR_CRED_KV_RE, '$1=[REDACTED]')
+  out = out.replace(UNIX_HOME_PATH_RE, '<local-path>')
+  out = out.replace(QUOTED_SECRET_KV_RE, '$1$2[REDACTED]$2')
+  out = out.replace(COOKIE_HEADER_RE, '$1=[REDACTED]')
+  out = out.replace(AUTH_HEADER_RE, '$1=[REDACTED]')
+  out = out.replace(UNQUOTED_SECRET_KV_RE, '$1[REDACTED]')
+  out = out.replace(SK_TOKEN_RE, '[REDACTED]')
   return out
 }
 
