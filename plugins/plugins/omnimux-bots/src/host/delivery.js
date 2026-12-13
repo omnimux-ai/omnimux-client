@@ -108,6 +108,41 @@ export const isCorruptSessionError = (error) => (
   || error?.name === 'SessionPersistenceCorruptionError'
 )
 
+// Count native and nested calls the same way for a live failure and a saved receipt.
+export function createTurnToolTracker() {
+  let currentToolCalls = 0
+  const openTools = new Map()
+  const explicitInterruptedTools = []
+
+  const collectInterruptedTools = () => [...explicitInterruptedTools, ...openTools.values()]
+  const directKey = id => id == null ? undefined : JSON.stringify([id])
+  const dispatchKey = data => data?.parentCallId && data.subCallId
+    ? JSON.stringify([data.parentCallId, data.subCallId])
+    : undefined
+
+  function observe(event) {
+    if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
+      currentToolCalls += 1
+      const callId = event.type === 'tool/ptc-dispatch-start' ? dispatchKey(event.data) : directKey(event.data?.callId)
+      openTools.set(callId ?? Symbol(), String(event.data?.name ?? 'tool'))
+    } else if (event.type === 'tool/result' || event.type === 'tool/ptc-dispatch') {
+      const callId = event.type === 'tool/ptc-dispatch'
+        ? dispatchKey(event.data)
+        : directKey(event.data?.message?.source?.callId ?? event.data?.callId)
+      const toolName = (callId !== undefined ? openTools.get(callId) : undefined)
+        ?? event.data?.message?.source?.toolName
+        ?? event.data?.name
+        ?? 'tool'
+      if (callId !== undefined) openTools.delete(callId)
+      const errCode = event.data?.error?.code
+      if (typeof errCode === 'string' && INTERRUPTED_TOOL_ERROR_CODES.has(errCode)) {
+        explicitInterruptedTools.push(String(toolName))
+      }
+    }
+  }
+  return { observe, get count() { return currentToolCalls }, interrupted: collectInterruptedTools }
+}
+
 /**
  * Pure D2 delivery status inspector over a session's event log (+ optional live inbox).
  * Matches DSH 0.2.3-alpha.2 event schema:
@@ -148,20 +183,12 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
   let currentTurn
   let currentTurnStartSeq
   let currentAssistantTexts = []
-  let currentToolCalls = 0
-  let openTools = new Map()
-  let explicitInterruptedTools = []
+  let tools = createTurnToolTracker()
   let boundTurnSummary
-
-  const collectInterruptedTools = () => [...explicitInterruptedTools, ...openTools.values()]
-  const directKey = id => id == null ? undefined : JSON.stringify([id])
-  const dispatchKey = data => data?.parentCallId && data.subCallId
-    ? JSON.stringify([data.parentCallId, data.subCallId])
-    : undefined
 
   const finalizeBoundTurn = (reason, endSeq) => {
     const kind = reason?.kind
-    const interruptedTools = collectInterruptedTools()
+    const interruptedTools = tools.interrupted()
     const assistantText = currentAssistantTexts.join('\n\n').trim() || undefined
     if (kind === 'completed' || kind === 'yielded' || kind === 'max-tokens') {
       boundTurnSummary = {
@@ -176,7 +203,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
         yielded: kind === 'yielded',
         ...(kind === 'yielded' && reason?.reason ? { yieldReason: reason.reason } : {}),
         ...(assistantText !== undefined ? { assistantText } : {}),
-        toolCalls: currentToolCalls,
+        toolCalls: tools.count,
         interruptedTools,
       }
     } else if (kind === 'error' || kind === 'blocked') {
@@ -191,7 +218,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
         turnEndKind: kind,
         ...(reason?.error !== undefined ? { error: reason.error } : {}),
         ...(assistantText !== undefined ? { assistantText } : {}),
-        toolCalls: currentToolCalls,
+        toolCalls: tools.count,
         interruptedTools,
       }
     } else {
@@ -206,7 +233,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
         turnEndKind: kind,
         ...(reason?.reason?.kind ? { cancelCause: reason.reason.kind } : {}),
         ...(assistantText !== undefined ? { assistantText } : {}),
-        toolCalls: currentToolCalls,
+        toolCalls: tools.count,
         interruptedTools,
       }
     }
@@ -268,9 +295,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
       currentTurn = event.data?.turn
       currentTurnStartSeq = event.seq
       currentAssistantTexts = []
-      currentToolCalls = 0
-      openTools = new Map()
-      explicitInterruptedTools = []
+      tools = createTurnToolTracker()
       if (wantedTurn !== undefined && currentTurn === wantedTurn) {
         state = 'running'
         consumed = true
@@ -289,24 +314,8 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
     }
 
     if (currentTurn !== undefined && (targetTurn === currentTurn || wantedTurn === currentTurn)) {
-      if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
-        currentToolCalls += 1
-        const callId = event.type === 'tool/ptc-dispatch-start' ? dispatchKey(event.data) : directKey(event.data?.callId)
-        openTools.set(callId ?? Symbol(), String(event.data?.name ?? 'tool'))
-      } else if (event.type === 'tool/result' || event.type === 'tool/ptc-dispatch') {
-        const callId = event.type === 'tool/ptc-dispatch'
-          ? dispatchKey(event.data)
-          : directKey(event.data?.message?.source?.callId ?? event.data?.callId)
-        const toolName = (callId !== undefined ? openTools.get(callId) : undefined)
-          ?? event.data?.message?.source?.toolName
-          ?? event.data?.name
-          ?? 'tool'
-        if (callId !== undefined) openTools.delete(callId)
-        const errCode = event.data?.error?.code
-        if (typeof errCode === 'string' && INTERRUPTED_TOOL_ERROR_CODES.has(errCode)) {
-          explicitInterruptedTools.push(String(toolName))
-        }
-      } else if (event.type === 'assistant/message') {
+      tools.observe(event)
+      if (event.type === 'assistant/message') {
         const text = textOf(event.data?.message?.content).trim()
         if (text !== '') currentAssistantTexts.push(text)
       }
@@ -337,8 +346,8 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
         turnStartSeq: currentTurnStartSeq,
         cancelCause: 'interrupted',
         ...(assistantText !== undefined ? { assistantText } : {}),
-        toolCalls: currentToolCalls,
-        interruptedTools: collectInterruptedTools(),
+        toolCalls: tools.count,
+        interruptedTools: tools.interrupted(),
       }
     }
     return {
@@ -349,7 +358,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
       turn: currentTurn,
       turnStartSeq: currentTurnStartSeq,
       ...(assistantText !== undefined ? { assistantText } : {}),
-      toolCalls: currentToolCalls,
+      toolCalls: tools.count,
       interruptedTools: [],
     }
   }

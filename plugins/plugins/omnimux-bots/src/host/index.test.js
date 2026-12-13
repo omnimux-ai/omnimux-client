@@ -1697,6 +1697,177 @@ test('relay session POST /groups/:id/session + zero-LLM agent/pre-step forwards 
   assert.equal(appendedEvents.length, 2)
 })
 
+async function relayRestartFixture(t) {
+  const model = fixture()
+  const { state, ctx } = model
+  const { runtime } = await makeRuntime(t, model)
+  for (const name of ['Lead', 'Review']) {
+    await runtime.run({ action: 'createBot', requestId: 'relay-' + name, name, workspaceId: 'workspace-fixture' })
+  }
+  state.allowDirectProvision = true
+  const room = await runtime.groups.createGroup({
+    name: 'Group', members: runtime.snapshot().bots.map(bot => bot.id), reply_mode: 'everyone',
+  })
+  const native = (id, text, kind = 'user') => ({ id, role: 'user', source: { kind }, content: [{ type: 'text', text }] })
+  const submit = (...messages) => runRelayStep(model, state.controllers.get(room.sessionId), messages)
+  const userRows = runtime => runtime.groups.readRoomHistory(room.id).rows.filter(row => row.from === 'user')
+  const roomSeq = snapshot => Object.values(snapshot.rooms).find(entry => entry.id === room.id).seq
+  const echoIds = () => state.live.get(room.sessionId).events.filter(event => event.type === 'user/message').map(event => event.data.id)
+  const restart = async () => {
+    await runtime.close()
+    model.evict()
+    const { runtime: restarted } = await makeRuntime(t, model)
+    await ctx.sessionController.resolveAgent(room.sessionId)
+    return restarted
+  }
+  return { runtime, room, state, ctx, native, submit, userRows, roomSeq, echoIds, restart, model }
+}
+
+test('native relay crash can re-batch committed user IDs without re-posting or re-inviting', async t => {
+  for (const missingEcho of [false, true]) {
+    await t.test(missingEcho ? 'crash before echo' : 'crash after echo', async t => {
+      const { runtime, room, state, ctx, model, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
+      const a = native('steered', 'One')
+      const b = native('queued', 'Two')
+      const session = state.live.get(room.sessionId)
+      model.append(session, 'agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [a] })
+      model.append(session, 'agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [b] })
+      ctx.logger.warn = () => {}
+      if (missingEcho) state.failedEcho = session
+      const decision = await submit(a, b)
+      assert.equal(decision.kind, missingEcho ? 'reject' : 'enter')
+      const original = userRows(runtime).map(row => row.text)
+      assert.deepEqual(original, ['One\nTwo'])
+      const invitations = host => host.scheduler.coordDb.listWorks({ roomId: room.id, kind: 'room_work' }).map(work => work.workId).sort()
+      const originalInvites = invitations(runtime)
+      const restarted = await restart()
+
+      for (const input of [a, b]) {
+        assert.equal((await submit(input)).kind, 'enter')
+      }
+      assert.deepEqual(userRows(restarted).map(row => row.text), original)
+      assert.deepEqual(echoIds(), [a.id, b.id])
+      assert.deepEqual(invitations(restarted), originalInvites)
+      assert.deepEqual(restarted.snapshot().relayFailures, [])
+
+      // The comparison uses native identities. Same text under a new ID is still new.
+      assert.equal((await submit(a, native('different-id', a.content[0].text))).kind, 'enter')
+      assert.deepEqual(userRows(restarted).map(row => row.text), [original[0], 'One'])
+      assert.deepEqual(echoIds(), [a.id, b.id, 'different-id'])
+      assert.ok(invitations(restarted).length > originalInvites.length)
+    })
+  }
+})
+
+test('native relay keeps an unresolved original batch and retries it once after overlap', async t => {
+  const { runtime, room, state, ctx, model, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
+  ctx.logger.warn = () => {}
+  const a = native('steered', 'One')
+  const b = native('queued', 'Two')
+  const session = state.live.get(room.sessionId)
+  model.append(session, 'agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [a] })
+  model.append(session, 'agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [b] })
+  runtime.groups.postUserMessage = () => { throw new Error('first write failed') }
+  assert.equal((await submit(a, b)).kind, 'reject')
+  const [pending] = runtime.snapshot().relayFailures
+  const restarted = await restart()
+
+  assert.equal((await submit(a)).kind, 'reject')
+  assert.deepEqual(userRows(restarted), [])
+  const receipt = await restarted.handleHttpRequest({
+    method: 'POST', subpath: `groups/${room.id}/relay-retry`, body: { id: pending.id },
+  })
+  assert.equal(receipt.row.text, 'One\nTwo')
+  assert.equal((await submit(b)).kind, 'enter')
+  assert.deepEqual(userRows(restarted).map(row => row.text), ['One\nTwo'])
+  assert.deepEqual(echoIds(), [a.id, b.id])
+})
+
+test('native relay serializes overlapping batches while the first checkpoint is pending', async t => {
+  const { runtime, state, native, submit, userRows, roomSeq, echoIds } = await relayRestartFixture(t)
+  const a = native('steered', 'One')
+  const b = native('queued', 'Two')
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const original = runtime.groups.postUserMessage
+  let submissions = 0
+  runtime.groups.postUserMessage = async input => {
+    if (++submissions === 1) {
+      entered.resolve()
+      await release.promise
+    }
+    return original(input)
+  }
+  t.after(() => release.resolve())
+  const first = submit(a, b)
+  await entered.promise
+  const second = submit(a)
+  release.resolve()
+  for (const result of await Promise.all([first, second])) assert.equal(result.kind, 'enter')
+  assert.equal(roomSeq(state.saved), 1)
+  assert.deepEqual(userRows(runtime).map(row => row.text), ['One\nTwo'])
+  assert.deepEqual(echoIds(), [a.id, b.id])
+  assert.equal(submissions, 1)
+})
+
+test('native relay reuses a ledger row that outlived its room checkpoint', async t => {
+  const { runtime, state, ctx, native, submit, userRows, roomSeq, echoIds } = await relayRestartFixture(t)
+  const a = native('steered', 'One')
+  const b = native('queued', 'Two')
+  ctx.logger.warn = () => {}
+  state.beforeSave = next => {
+    if (roomSeq(next) > 0) throw new Error('room checkpoint failed')
+  }
+  assert.equal((await submit(a, b)).kind, 'reject')
+  assert.equal(roomSeq(state.saved), 0)
+  assert.deepEqual(userRows(runtime).map(row => row.text), ['One\nTwo'])
+  state.beforeSave = undefined
+
+  assert.equal((await submit(a)).kind, 'enter')
+  assert.equal((await submit(b)).kind, 'enter')
+  assert.equal(roomSeq(state.saved), 1)
+  assert.deepEqual(userRows(runtime).map(row => row.text), ['One\nTwo'])
+  assert.deepEqual(echoIds(), [a.id, b.id])
+  assert.deepEqual(runtime.snapshot().relayFailures, [])
+})
+
+test('native relay never transfers ambiguous context to a new message from a mixed batch', async t => {
+  const { runtime, room, state, ctx, native, submit, userRows, echoIds } = await relayRestartFixture(t)
+  const a = native('first', 'One')
+  const b = native('next', 'Two')
+  const c = native('later', 'Three')
+  const originalContext = native('reference', 'Original reference', 'session-reference')
+  const unownedContext = native('reference-recreated', 'Unverifiable reference', 'session-reference')
+  const confirmedContext = native('reference-new', 'New reference', 'session-reference')
+  ctx.logger.warn = () => {}
+  const posts = []
+  const original = runtime.groups.postUserMessage
+  runtime.groups.postUserMessage = async input => {
+    posts.push(input)
+    return original(input)
+  }
+  assert.equal((await submit(a, originalContext)).kind, 'enter')
+  assert.equal((await submit(a, b, originalContext)).kind, 'enter', 'a known old context is excluded from the new item')
+  assert.equal((await submit(b, c, unownedContext)).kind, 'reject')
+  assert.deepEqual(userRows(runtime).map(row => row.text), ['One', 'Two'])
+  assert.deepEqual(echoIds(), [a.id, b.id])
+  assert.equal(runtime.snapshot().relayFailures.length, 1)
+  assert.ok(Object.values(state.saved.relayPending).some(record => record.messageIds.includes(c.id)))
+
+  assert.equal((await submit(c, confirmedContext)).kind, 'enter')
+  assert.deepEqual(userRows(runtime).map(row => row.text), ['One', 'Two', 'Three'])
+  assert.deepEqual(echoIds(), [a.id, b.id, c.id])
+  assert.deepEqual(posts.map(post => [post.text, post.extraContextTexts]), [
+    ['One', ['Original reference']], ['Two', []], ['Three', ['New reference']],
+  ])
+  assert.deepEqual(runtime.snapshot().relayFailures, [])
+
+  const other = await runtime.groups.createGroup({ name: 'Other group', members: room.members })
+  const independent = await runRelayStep({ state }, state.controllers.get(other.sessionId), [a])
+  assert.equal(independent.kind, 'enter')
+  assert.deepEqual(runtime.groups.readRoomHistory(other.id).rows.filter(row => row.from === 'user').map(row => row.text), ['One'])
+})
+
 test('native relay cold retry recovers the original message identity after a group write failure', async t => {
   const model = fixture()
   const { state, ctx } = model

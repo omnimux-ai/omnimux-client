@@ -214,6 +214,14 @@ export function createLedgerService({
     if (typeof record.postKey === 'string' && !view.posts.has(record.postKey)) {
       view.posts.set(record.postKey, record)
     }
+    if (record.openingPost === true && record.from === 'user' && typeof record.postKey === 'string'
+        && typeof record.relaySessionId === 'string' && Array.isArray(record.relayMessageIds)) {
+      const ids = view.relayPosts.get(record.relaySessionId) ?? new Map()
+      for (const id of record.relayMessageIds) {
+        if (typeof id === 'string' && !ids.has(id)) ids.set(id, record)
+      }
+      view.relayPosts.set(record.relaySessionId, ids)
+    }
     if (record.event === 'anchor') {
       if (!view.anchors.has(record.id)) view.anchors.set(record.id, { at, index: view.anchorEntries.length })
       view.anchorEntries.push({ at, id: record.id, from: record.from })
@@ -222,7 +230,7 @@ export function createLedgerService({
 
   const viewOf = (entry) => {
     if (entry.view !== undefined) return entry.view
-    const view = { ascending: true, first: Infinity, last: -Infinity, anchors: new Map(), anchorEntries: [], posts: new Map() }
+    const view = { ascending: true, first: Infinity, last: -Infinity, anchors: new Map(), anchorEntries: [], posts: new Map(), relayPosts: new Map() }
     entry.records.forEach((record, at) => note(view, record, at))
     entry.view = view
     return view
@@ -942,6 +950,16 @@ export function createLedgerService({
     findByPostKey: (book, postKey) => {
       if (uncertainBooks.has(book)) throw ledgerError('unknown-delivery', 'The last ledger write could not be verified.')
       return viewOf(open(book)).posts.get(postKey)
+    },
+    findRelayPosts: (book, sessionId, messageIds) => {
+      if (uncertainBooks.has(book)) throw ledgerError('unknown-delivery', 'The last ledger write could not be verified.')
+      const index = viewOf(open(book)).relayPosts.get(sessionId)
+      const rows = new Map()
+      for (const id of messageIds) {
+        const row = index?.get(id)
+        if (row) rows.set(id, row)
+      }
+      return rows
     },
     prepend,
     mergeRecords,

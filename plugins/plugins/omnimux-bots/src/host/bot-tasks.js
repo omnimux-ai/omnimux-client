@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerBotTool } from './tool-admission.js'
 import { buildFallbackContext } from '../vendor/context-pack.js'
-import { ACTIVE_TASK_STATUSES, foregroundAddress, pushThreadPart, taskAddress } from '../vendor/threads.js'
+import { ACTIVE_TASK_STATUSES, foregroundAddress, pushThreadPart, roomMemberAddress, taskAddress } from '../vendor/threads.js'
 import { BOTS_SOURCE_KIND, HANDOFF_ACK, TASK_FOLLOW_UP_DELIVERY_PREFIX, deliverPrompt, headOf, isWakingMessage, readSessionEvidence, textOf } from './delivery.js'
 import { checkDirectoryOverlap, cleanWorkDir, within } from './folders.js'
 import { canonicalDir } from './scheduler.js'
@@ -457,11 +457,41 @@ export function createBotTasksService(ctx, {
     }
   }
 
+  function taskReportThread(botId, task) {
+    const bot = botOf?.(botId)
+    if (!bot) return undefined
+    const room = task.roomId ? roomOf?.(task.roomId) : undefined
+    if (task.roomId && !room?.members?.includes(botId)) return undefined
+    const sessionId = room ? room.sessions?.[botId] : bot.sessionId
+    if (!sessionId) return undefined
+    const owner = ownerOf?.(sessionId)
+    if (owner?.bot?.id !== botId || owner.blocked) return undefined
+    if (room ? !owner.groupMember || owner.room?.id !== task.roomId : !owner.foreground) return undefined
+    const segments = room ? room.segments?.[botId] : bot.segments
+    const hasPart = id => Boolean(id && (id === sessionId || segments?.some(part => part.sessionId === id)))
+    // A new membership cannot inherit reports from a session removed from the group.
+    if (room && !hasPart(task.from)) return undefined
+    return { sessionId, hasPart }
+  }
+
+  function matchesReportParent(parent, botId, task, thread) {
+    return Boolean(thread && parent && parent.botId === botId
+      && (parent.roomId ?? undefined) === task.roomId && thread.hasPart(parent.sessionId)
+      && (!task.roomId || parent.logicalAddress === roomMemberAddress(task.roomId, botId)))
+  }
+
   async function deliverTaskResultToParent(bot, task, status, { text = '', error } = {}) {
-    const parentTarget = task.parentWorkId
-      ? handoffs?.resolveWork?.(task.parentWorkId)?.dbWork?.sessionId
-      : (task.roomId ? roomOf?.(task.roomId)?.sessions?.[bot.id] : bot.sessionId)
-    const targetSessionId = parentTarget ?? bot.sessionId
+    const target = () => {
+      if (disposed || isUnavailable()) return undefined
+      const thread = taskReportThread(bot.id, task)
+      if (task.parentWorkId) {
+        const parent = hasCoordDb() ? coordDb().getWork(task.parentWorkId) : undefined
+        // Live parents receive the result through their existing coordination call.
+        if (!matchesReportParent(parent, bot.id, task, thread) || !TERMINAL_TASK_STATUSES.has(parent.status)) return undefined
+      }
+      return thread?.sessionId
+    }
+    const targetSessionId = target()
     if (!targetSessionId) return
 
     const tag = status === 'done' ? 'completed' : status
@@ -469,17 +499,10 @@ export function createBotTasksService(ctx, {
       ? `[Background task "${task.title}" (${task.id}) ${tag}]\n${text}`
       : `[Background task "${task.title}" (${task.id}) ${tag}${error ? `: ${error}` : ''}]`
 
-    if (task.parentWorkId && writableCoordDb()) {
-      const parentWork = coordDb().getWork(task.parentWorkId)
-      if (parentWork && !TERMINAL_TASK_STATUSES.has(parentWork.status)) {
-        // If parent work is waiting on this child work, settleWork handles waking parent via coordDb.
-        return
-      }
-    }
-
     try {
       await deliverPrompt(ctx, {
         sessionId: targetSessionId,
+        canSend: () => target() === targetSessionId,
         requestId: `task-report:${task.id}:${Date.now()}`,
         text: headOf(body, 20_000),
         mode: 'queue',
@@ -663,6 +686,9 @@ export function createBotTasksService(ctx, {
       try {
         db.transaction(() => {
           if (db.getWork(taskWorkId) === undefined) {
+            const candidateParent = parentWorkId ? db.getWork(parentWorkId) : undefined
+            const linkedParent = matchesReportParent(candidateParent, bot.id, task, taskReportThread(bot.id, task))
+              && !TERMINAL_TASK_STATUSES.has(candidateParent.status) ? candidateParent : undefined
             db.createWork({
               workId: taskWorkId,
               botId: bot.id,
@@ -670,7 +696,7 @@ export function createBotTasksService(ctx, {
               logicalAddress: taskAddress(id),
               status: 'running',
               priority: 'background',
-              ...(parentWorkId && db.getWork(parentWorkId) ? { parentWorkId } : {}),
+              ...(linkedParent ? { parentWorkId: linkedParent.workId } : {}),
               ...(owner.room ? { roomId: owner.room.id } : {}),
               title: name,
               originKind: 'task',
@@ -680,7 +706,7 @@ export function createBotTasksService(ctx, {
               workspaceDir: canonicalDir(resolvedDir ?? bot.workDir ?? getTeamDir?.()),
               apiMeta: { taskId: id, origin: baseTask.origin },
             })
-            if (parentWorkId && db.getWork(parentWorkId)) {
+            if (linkedParent) {
               db.createCall({
                 callId: `c_${id}`,
                 parentWorkId,
@@ -1667,7 +1693,7 @@ export function createBotTasksService(ctx, {
     const initialState = getState()
     const currentBot = initialState?.bots?.[bot.id] ?? bot
     const currentTask = currentBot?.tasks?.find(t => t.id === task.id) ?? task
-    if (!ACTIVE_TASK_STATUSES.has(currentTask.status)) return
+    if (currentTask.sessionId !== task.sessionId || !ACTIVE_TASK_STATUSES.has(currentTask.status)) return
 
     const coordWorkId = taskWorkIdOf(currentTask)
     const fallbackPeerWork = !currentTask.workId && currentTask.origin === 'fg-handoff' && hasCoordDb()
@@ -1690,33 +1716,33 @@ export function createBotTasksService(ctx, {
     const evidence = await readSessionEvidence(ctx, currentTask.sessionId)
     const said = evidence.status === 'ok' ? extractLastReply(evidence.events) : ''
 
-    if (reason?.kind === 'error' || reason?.kind === 'blocked') {
+    const failedTurn = reason?.kind === 'error' || reason?.kind === 'blocked'
+    if (failedTurn && !isPeerWork) {
       const msg = reason.error?.message ?? reason.error?.code ?? (reason.kind === 'blocked' ? 'Turn blocked' : 'model call failed')
       await settleTask(currentBot, currentTask, 'failed', {
         text: said,
         error: msg,
-        notifyForeground: !isPeerWork,
-        settleWork: !isPeerWork,
       })
       return
     }
 
-    if (runningJobs(currentTask.sessionId).length > 0) return
-
-    const setTaskStatus = async (status) => {
+    const setTaskStatus = async (pickStatus) => {
       let settledTerminalWork
       await runWithStateLock(async () => {
         const state = getState()
         const latestBot = state.bots?.[currentBot.id]
         const latestTask = latestBot?.tasks?.find(t => t.id === currentTask.id)
-        if (!latestBot || !latestTask || !ACTIVE_TASK_STATUSES.has(latestTask.status)) return
+        if (latestTask?.sessionId !== currentTask.sessionId || !ACTIVE_TASK_STATUSES.has(latestTask.status)
+          || ownerOf?.(latestTask.sessionId)?.pendingFinish) return
         const checkWorkId = latestTask.workId ?? effectiveWorkId
         const latestWork = checkWorkId && hasCoordDb() ? coordDb().getWork(checkWorkId) : undefined
+        if (failedTurn && isPeerWork && latestWork?.sessionId !== latestTask.sessionId) return
         if (latestWork && TERMINAL_TASK_STATUSES.has(latestWork.status)) {
           settledTerminalWork = latestWork
           return
         }
-        if (latestTask.status === status) return
+        const status = pickStatus(latestWork)
+        if (status === undefined || latestTask.status === status) return
         await commitState({
           ...state,
           bots: {
@@ -1741,8 +1767,19 @@ export function createBotTasksService(ctx, {
       }
     }
 
+    if (failedTurn) {
+      // A late native failure can follow a scheduler hold or a newer accepted revision.
+      await setTaskStatus(work => {
+        if (['waiting', 'paused', 'needs_verification'].includes(work?.status)) return 'waiting_work'
+        if (work?.status === 'queued' || work?.status === 'running') return 'running'
+      })
+      return
+    }
+
+    if (runningJobs(currentTask.sessionId).length > 0) return
+
     if (approvals?.waitsForApproval?.(currentTask.sessionId)) {
-      await setTaskStatus('waiting_approval')
+      await setTaskStatus(() => 'waiting_approval')
       return
     }
 
@@ -1754,13 +1791,13 @@ export function createBotTasksService(ctx, {
       if (openWaits.length > 0 && writableCoordDb() && effectiveWorkId && !isPeerWork) {
         try { coordDb().parkWaiting(effectiveWorkId) } catch {}
       }
-      await setTaskStatus('waiting_work')
+      await setTaskStatus(() => 'waiting_work')
       return
     }
 
     if ((isPeerWork || strippedEmptyTurn) && latestDbWork && (latestDbWork.status === 'queued' || latestDbWork.status === 'running')) {
       if (currentTask.status === 'waiting_work') {
-        await setTaskStatus('running')
+        await setTaskStatus(() => 'running')
       }
       return
     }
@@ -1773,9 +1810,9 @@ export function createBotTasksService(ctx, {
           || liveWorkOnSession.status === 'paused'
           || liveWorkOnSession.status === 'needs_verification'
         ) {
-          await setTaskStatus('waiting_work')
+          await setTaskStatus(() => 'waiting_work')
         } else if (currentTask.status === 'waiting_work') {
-          await setTaskStatus('running')
+          await setTaskStatus(() => 'running')
         }
         return
       }

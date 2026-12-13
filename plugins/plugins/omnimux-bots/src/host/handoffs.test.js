@@ -100,6 +100,7 @@ function createHandoffsFixture(root, { promptError, flush = async () => true } =
     chatOf: id => state.bots[id]?.sessionId,
     teamDirOf: () => teamDir,
     resolveLogicalSession: resolveLogical,
+    answerText: (workId, reply, botName) => handoffs.answerText(workId, reply, botName),
     inputBlocked: () => false,
   })
 
@@ -842,4 +843,44 @@ test('answer_work records the answer once and reports when scheduling cannot res
   assert.doesNotMatch(receipt, /will resume/i)
   assert.equal(db.getWork(worker.workId).status, 'failed')
   assert.equal(db.listInbox(worker.workId).filter(row => row.kind === 'answer').length, 1)
+})
+
+test('delegate recovers a held reply once and leaves the original request receipt intact', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-held-reply-'))
+  const h = createHandoffsFixture(root)
+  t.after(() => {
+    h.cleanup()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const db = h.scheduler.coordDb
+  const delegate = h.tools.get('omnimux_bot_delegate').def
+  const args = { to: 'Dev', goal: 'Review this change', request_id: 'review-once' }
+  const exec = { agent: h.agents.get('sess-main'), callId: 'delegate-review' }
+  const receipt = await delegate.execute(args, exec)
+  const [work] = db.listWorks({ botId: 'bot-dev', kind: 'task' })
+  h.handoffs.holdWork(work.workId, 'Review complete')
+  const session = h.sessions.get(work.sessionId)
+  const key = work.activeDeliveryKey
+  session.events.push(
+    { type: 'turn/start', data: { turn: 3 } },
+    { type: 'user/message', data: { source: { idempotencyKey: key, coordWorkId: work.workId } } },
+    { type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } },
+  )
+  const settle = db.reconcileDeliveryStatus
+  db.reconcileDeliveryStatus = options => db.transaction(() => {
+    settle(options)
+    throw new Error('Rollback before commit')
+  })
+  await h.scheduler.kickScheduler()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(h.handoffs.hasHeldWork(work.workId), true)
+  assert.equal(db.getWork(work.workId).status, 'running')
+  db.reconcileDeliveryStatus = settle
+  await h.scheduler.kickScheduler({ botId: work.botId })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(db.getWork(work.workId).resultSummary, 'Review complete')
+  assert.equal(h.handoffs.hasHeldWork(work.workId), false)
+  assert.equal(await delegate.execute(args, exec), receipt)
+  assert.deepEqual(h.prompts.map(p => p.sessionId), ['sess-dev', 'sess-main'])
+  assert.match(h.prompts[1].content[0].text, /Review complete/)
 })

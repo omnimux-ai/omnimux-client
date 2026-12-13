@@ -668,6 +668,16 @@ export async function runBotsM2ParityFlow(
     ],
     finishReason: 'tool_calls',
   })
+  // Memory reviews quote the transcript, including this notice and its reply.
+  const noticeHeader = /^\[Work #W\d+ needs verification\]/u
+  const verificationNotice = (req: RecordedChatRequest) =>
+    noticeHeader.test(req.lastUserText) && req.lastUserText.includes('omnimux_bot_cancel_work')
+  gateway.addChatRule({
+    id: 'm2-crash-verification-notice',
+    match: verificationNotice,
+    chunks: ['M2_CRASH_VERIFICATION_ACK'],
+    finishReason: 'stop',
+  })
   gateway.addChatRule({
     id: 'm2-crash-resume-turn',
     match: req => req.lastUserText.includes('(continue work)'),
@@ -950,6 +960,9 @@ export async function runBotsM2ParityFlow(
   )
   assert.ok(snapPostSigkill.pausedWorks?.some(w => w.reason === 'interrupted_tools'))
 
+  await waitForResponseText(session.page, 'M2_CRASH_VERIFICATION_ACK', 25_000)
+  assert.equal(gateway.getChatRequests().some(r => r.lastUserText.includes('(continue work)')), false)
+
   const pauseCard = session.page.locator('section.omx-task-dock .omx-pause-card').first()
   await pauseCard.waitFor({ state: 'visible', timeout: 15_000 })
   await recordStep(
@@ -965,6 +978,14 @@ export async function runBotsM2ParityFlow(
   await waitForResponseText(session.page, 'M2_CRASH_RECOVERY_SUMMARY: W_CRASH delivered once.', 30_000)
 
   const postCrashReqs = gateway.getChatRequests()
+  assert.equal(postCrashReqs.filter(verificationNotice).length, 1, 'Notify the caller once per interrupted delivery')
+  const finalTurn = postCrashReqs.find(r => r.lastUserText.includes('M2_CRASH_WORK_FINAL_RESULT'))
+  assert.equal(
+    finalTurn?.messages.filter(m => m.role === 'user' && extractMessageText(m.content).includes('needs verification]')).length,
+    1,
+    'The caller history must contain one verification notice',
+  )
+  assert.equal(postCrashReqs.filter(r => r.lastUserText.includes('M2_CRASH_WORK_GOAL')).length, 0, 'Do not replay the interrupted request')
   assert.equal(
     postCrashReqs.filter(r => r.lastUserText.includes('(continue work)')).length,
     1,

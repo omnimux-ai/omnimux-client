@@ -152,6 +152,12 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
     inputBlocked: () => false,
   })
 
+  const handoffs = {
+    resolveWorkForSession: () => undefined,
+    keepResultFile: () => undefined,
+    needsConfirmationOf: () => undefined,
+    resolveWork: () => undefined,
+  }
   const newBotTasksService = () => createBotTasksService(ctx, {
     dshHome,
     getState: () => state,
@@ -162,6 +168,7 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
     },
     ownerOf: sid => owned.get(sid),
     botOf: id => state.bots[id],
+    roomOf: id => Object.values(state.rooms).find(room => room.id === id),
     runtimeConfig: {
       applyBotModel: async (b, opts) => {
         await beforeModel?.()
@@ -175,12 +182,7 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
     },
     extraFolders: { approveFolder: async () => ({ allowed: true, added: [] }) },
     scheduler,
-    handoffs: {
-      resolveWorkForSession: () => undefined,
-      keepResultFile: () => undefined,
-      needsConfirmationOf: () => undefined,
-      resolveWork: () => undefined,
-    },
+    handoffs,
     approvals: { cancelApprovalsForSession: sid => { cancelledApprovals.push(sid); return 0 } },
     getTeamDir: () => teamDir,
     mintId: kind => `${kind}-${++seq}`,
@@ -195,6 +197,13 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
     altDir,
     privDir,
     getState: () => state,
+    updateState(mutate) {
+      const next = structuredClone(state)
+      mutate(next)
+      owned = indexSessions(next)
+      state = next
+    },
+    handoffs,
     tools,
     sessions,
     agents,
@@ -207,6 +216,11 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
     scheduler,
     botTasks,
     emitDispatch,
+    emitSessionEvent(sessionId, event) {
+      const session = sessions.get(sessionId)
+      session.events.push({ ...event, seq: session.events.length })
+      for (const handler of handlers.get('session/event') ?? []) handler(session, event)
+    },
     cleanup() {
       botTasks.close()
       scheduler.close()
@@ -2408,6 +2422,169 @@ function createBindingFixture(t, options) {
   })
   return fixture
 }
+
+async function startTaskWithReport(t, { inRoom = true, parent = 'none' } = {}) {
+  const h = createBindingFixture(t)
+  const botId = 'bot-1'
+  const roomId = 'room-1'
+  const from = inRoom ? 'member-1' : 'sess-fg'
+  if (inRoom) {
+    await h.ctx.sessionController.create({ sessionId: from })
+    h.updateState(state => {
+      state.rooms['room-1'] = { id: roomId, name: 'Team', members: [botId], sessions: { 'bot-1': from }, segments: {} }
+    })
+  }
+  const db = h.scheduler.coordDb
+  let parentWork
+  if (parent === 'missing') {
+    h.handoffs.resolveWorkForSession = () => ({ workId: 'missing-parent', kind: 'room_work' })
+  } else if (parent !== 'none') {
+    const foreign = parent === 'foreign'
+    parentWork = db.createWork({
+      workId: 'room-parent',
+      botId: foreign ? 'bot-priv' : botId,
+      kind: 'room_work',
+      originKind: 'group',
+      roomId,
+      logicalAddress: `room:${roomId}:${foreign ? 'bot-priv' : botId}`,
+      sessionId: foreign ? 'sess-priv' : from,
+      status: 'running',
+    }).work
+    h.handoffs.resolveWorkForSession = () => parentWork
+  }
+  const startTool = h.tools.get('omnimux_bot_start_task').def
+  await startTool.execute({ title: 'Check the draft', brief: 'Use the current revision' }, { agent: h.agents.get(from) })
+  const task = h.getState().bots['bot-1'].tasks[0]
+  const report = 'Reviewed the current revision'
+  if (parent === 'terminal') db.settleWork({ workId: parentWork.workId, outcome: 'done', force: true })
+  const finish = async () => {
+    h.emitSessionEvent(task.sessionId, { type: 'turn/start', data: { turn: 1 } })
+    h.emitSessionEvent(task.sessionId, {
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: report }] } },
+    })
+    h.emitSessionEvent(task.sessionId, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+    await h.botTasks.flushSettled()
+  }
+  const reportTargets = () => h.prompts.filter(p => p.content[0].text.includes(report)).map(p => p.sessionId)
+  const verifySaved = async () => {
+    const result = await h.botTasks.readTaskReportContent(task.id)
+    assert.equal(result.status, 'done')
+    assert.equal(result.content, report)
+  }
+  return { ...h, from, task, parentWork, db, finish, reportTargets, verifySaved }
+}
+
+test('background task reports follow only their original group membership', async t => {
+  const cases = [
+    { scenario: 'valid' },
+    { scenario: 'removed' },
+    { scenario: 'rejoined' },
+    { scenario: 'no-session' },
+    { scenario: 'missing-parent', parent: 'missing' },
+    { scenario: 'foreign-parent', parent: 'foreign' },
+    { scenario: 'rolled-over', parent: 'terminal' },
+    { scenario: 'active-parent', parent: 'active' },
+    { scenario: 'foreground' },
+  ]
+  for (const { scenario, parent } of cases) {
+    await t.test(scenario, async t => {
+      const h = await startTaskWithReport(t, { inRoom: scenario !== 'foreground', parent })
+      const next = 'replacement-member'
+      if (scenario === 'rejoined' || scenario === 'rolled-over' || scenario === 'foreground') {
+        await h.ctx.sessionController.create({ sessionId: next })
+      }
+      h.updateState(state => {
+        const room = state.rooms['room-1']
+        if (scenario === 'removed') room.members = []
+        if (scenario === 'no-session') delete room.sessions['bot-1']
+        if (scenario === 'rejoined' || scenario === 'rolled-over') room.sessions['bot-1'] = next
+        if (scenario === 'rolled-over') room.segments['bot-1'] = [{ sessionId: h.from }]
+        if (scenario === 'foreground') {
+          const bot = state.bots['bot-1']
+          bot.segments.push({ sessionId: h.from })
+          bot.sessionId = next
+        }
+      })
+      await h.finish()
+      await h.verifySaved()
+      const expected = scenario === 'valid' ? [h.from] : (scenario === 'rolled-over' || scenario === 'foreground' ? [next] : [])
+      assert.deepEqual(h.reportTargets(), expected)
+      if (h.parentWork && scenario !== 'rolled-over') {
+        const results = h.db.listInbox(h.parentWork.workId).filter(row => row.kind === 'result')
+        assert.equal(results.length, scenario === 'active-parent' ? 1 : 0)
+      }
+    })
+  }
+})
+
+test('background task reports recheck group ownership after a cold session lookup', async t => {
+  const h = await startTaskWithReport(t)
+  const original = h.agents.get(h.from)
+  h.agents.delete(h.from)
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const resolveAgent = h.ctx.sessionController.resolveAgent
+  h.ctx.sessionController.resolveAgent = async sessionId => {
+    if (sessionId !== h.from) return resolveAgent(sessionId)
+    entered.resolve()
+    await release.promise
+    return { agent: original }
+  }
+  const finishing = h.finish()
+  await entered.promise
+  h.updateState(state => { delete state.rooms['room-1'] })
+  release.resolve()
+  await finishing
+  await h.verifySaved()
+  assert.deepEqual(h.reportTargets(), [])
+})
+
+test('background delegation keeps the task open when an old failure follows a hold or a queued revision', async t => {
+  const cases = [
+    { reason: 'error', coordinated: 'needs_verification', displayed: 'waiting_work' },
+    { reason: 'blocked', coordinated: 'queued', displayed: 'running' },
+  ]
+  for (const { reason, coordinated, displayed } of cases) {
+    await t.test(`${reason} after ${coordinated}`, async t => {
+      const fixture = createBindingFixture(t)
+      const run = startBackgroundDelegation(t, fixture, 'Review the original draft')
+      await run.submission
+      const work = run.work()
+      const task = () => fixture.getState().bots['bot-1'].tasks.find(item => item.workId === work.workId)
+      assert.equal(task().status, 'running')
+      assert.equal(work.status, 'running')
+
+      // The scheduler applied the durable decision before the task listener saw the old turn.
+      fixture.scheduler.activeClaims.delete(work.sessionId)
+      fixture.agents.get(work.sessionId).status = 'running'
+      if (coordinated === 'needs_verification') {
+        run.db.pauseWork(work.workId, { status: coordinated, reason: 'interrupted_tools' })
+      } else {
+        run.db.receiveMessage({ workId: work.workId, kind: 'revise', bodyPreview: 'Use the latest draft' })
+        run.db.requeueInterruptedWork(work.workId)
+      }
+      fixture.emitSessionEvent(work.sessionId, {
+        type: 'turn/end',
+        data: { turn: 1, reason: { kind: reason, error: { code: 'TIMEOUT', message: 'Earlier turn timed out' } } },
+      })
+      await fixture.botTasks.flushSettled()
+
+      assert.equal(run.work().status, coordinated)
+      assert.equal(task().status, displayed)
+      assert.equal(task().endedAt, undefined)
+      assert.equal(task().error, undefined)
+      assert.equal(indexSessions(fixture.getState()).get(work.sessionId).blocked, false)
+      assert.equal(run.db.listCalls({ childWorkId: work.workId })[0].status, 'open')
+      assert.equal(run.db.listInbox(work.parentWorkId).filter(row => row.kind === 'result').length, 0)
+      assert.equal(fixture.prompts.filter(prompt => prompt.sessionId === work.sessionId).length, 1)
+      assert.deepEqual(fixture.cancelledApprovals, [])
+      if (coordinated === 'queued') {
+        assert.equal(run.db.listInbox(work.workId, { unreadOnly: true }).find(row => row.kind === 'revise').bodyPreview, 'Use the latest draft')
+      }
+    })
+  }
+})
 
 test('background delegation is unclaimable while creating the native session', { timeout: 3000 }, t =>
   verifyBindingBarrier(t, 'creating the native session'))

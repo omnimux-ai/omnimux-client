@@ -468,6 +468,33 @@ export function createGroupsService(ctx, {
     if (row && row.seq <= room.seq) return postReceipt(row, true)
   }
 
+  async function readRelayCoverage({ roomId, expectedRelaySessionId, messageIds }) {
+    const book = groupBook(roomId)
+    const checkRoom = room => {
+      if (!room || room.sessionId !== expectedRelaySessionId) {
+        throw new BotError('stale', 'This group has moved to a different session.')
+      }
+    }
+    const findRows = () => ledger.findRelayPosts(book, expectedRelaySessionId, messageIds)
+    const room = getState().rooms?.[roomId]
+    checkRoom(room)
+    let rows = findRows()
+    if ((ledger.lastSeq(book) ?? 0) < room.seq || [...rows.values()].some(row => row.seq > room.seq)) {
+      // A durable append can survive a failed room checkpoint. Recover the
+      // original row and register its invitation before returning coverage.
+      rows = await mutateRoom(roomId, async target => {
+        checkRoom(target)
+        await reconcileLedger(target)
+        if ((ledger.lastSeq(book) ?? 0) < target.seq) {
+          throw new BotError('unknown-delivery', 'The group delivery history could not be verified.')
+        }
+        return findRows()
+      })
+    }
+    if (!rows) throw new BotError('stale', 'This group has moved to a different session.')
+    return rows
+  }
+
   async function logRoomRow(roomId, entry) {
     return mutateRoom(roomId, (target) => appendRoomRow(target, {
       from: entry?.from ?? 'system',
@@ -2664,6 +2691,7 @@ export function createGroupsService(ctx, {
     deleteGroup,
     postUserMessage,
     readRelayReceipt,
+    readRelayCoverage,
     readRoomHistory,
     ensureMemberSession,
     ensureRoomSession,
