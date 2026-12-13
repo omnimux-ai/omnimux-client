@@ -705,7 +705,8 @@ export const STYLES = `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   min-height: 28px;
 }
 .omnimux-social-pub-rail-meta {
@@ -720,6 +721,7 @@ export const STYLES = `
   font-weight: 600;
   line-height: 20px;
   color: var(--dsw-alias-label-primary);
+  white-space: nowrap;
 }
 .omnimux-social-pub-rail-count {
   display: inline-flex;
@@ -849,6 +851,10 @@ export const STYLES = `
   font-size: 12px;
   font-weight: 500;
   flex-shrink: 0;
+}
+.omnimux-social-pub-rail-item[data-active="true"] .omnimux-social-pub-custom-tag {
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
 }
 .omnimux-social-stage .omnimux-social-pub-rail-remove,
 .omnimux-social-stage .omnimux-social-pub-rail-remove:active:not(:disabled):not([aria-disabled="true"]) {
