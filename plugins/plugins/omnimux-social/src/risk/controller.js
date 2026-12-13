@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import {
   EXIT_IP_CIRCUIT_BREAKER_MS,
   RECOVERY_PROBE_TARGET,
+  RISK_PRESETS,
+  RISK_PRESET_IDS,
   RISK_STAGES,
   RISK_STAGE_QUOTAS,
   STEPPED_BACKOFF_MS,
@@ -10,6 +12,7 @@ import { SocialError } from '../errors.js'
 import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
 
 const STAGE_SET = new Set(RISK_STAGES)
+const PRESET_SET = new Set(RISK_PRESET_IDS)
 const HOUR_MS = 3_600_000
 const DAY_MS = 86_400_000
 const MAX_AUDIT_LOG = 200
@@ -17,10 +20,20 @@ const MAX_AUDIT_LOG = 200
 function defaultState() {
   return {
     version: 1,
+    activePreset: 'balanced',
     accounts: {},
     exitIpBreakers: {},
     auditLog: [],
   }
+}
+
+function normalizePresetId(raw) {
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+  return PRESET_SET.has(s) ? s : 'balanced'
+}
+
+function getQuotasForPreset(presetId) {
+  return RISK_PRESETS[normalizePresetId(presetId)] || RISK_STAGE_QUOTAS
 }
 
 function defaultAccountRisk(stage = 'active', nowMs = Date.now()) {
@@ -90,6 +103,7 @@ export function createRiskController(opts) {
           if (raw && typeof raw === 'object') {
             stateCache = {
               version: 1,
+              activePreset: normalizePresetId(raw.activePreset),
               accounts: raw.accounts && typeof raw.accounts === 'object' ? { ...raw.accounts } : {},
               exitIpBreakers: raw.exitIpBreakers && typeof raw.exitIpBreakers === 'object' ? { ...raw.exitIpBreakers } : {},
               auditLog: Array.isArray(raw.auditLog) ? [...raw.auditLog] : [],
@@ -166,7 +180,8 @@ export function createRiskController(opts) {
     const nowMs = now()
     pruneExpiredState(state, nowMs)
     const entry = ensureAccountEntry(state, accountId, defaultStage)
-    const quota = RISK_STAGE_QUOTAS[entry.stage] || RISK_STAGE_QUOTAS.active
+    const stageQuotas = getQuotasForPreset(state.activePreset)
+    const quota = stageQuotas[entry.stage] || stageQuotas.active
     const writesLastHour = entry.writesTimestamps.filter((ts) => nowMs - ts < HOUR_MS).length
     const writesLastDay = entry.writesTimestamps.length
 
@@ -559,10 +574,39 @@ export function createRiskController(opts) {
     return { ok: true, exitKey, released: existed }
   }
 
+  async function applyPreset({ preset, caller = 'ui' } = {}) {
+    const clean = typeof preset === 'string' ? preset.trim().toLowerCase() : ''
+    if (!PRESET_SET.has(clean)) {
+      throw new SocialError('invalid-input', `Unknown risk preset "${preset}". Expected one of: ${RISK_PRESET_IDS.join(', ')}`)
+    }
+    const state = await loadState()
+    const previousPreset = normalizePresetId(state.activePreset)
+    state.activePreset = clean
+    appendAudit(state, {
+      type: 'preset_changed',
+      caller,
+      reason: `${previousPreset} -> ${clean}`,
+      detail: { previousPreset, preset: clean },
+    })
+    await saveState(state)
+    const quotas = getQuotasForPreset(clean)
+    return {
+      ok: true,
+      activePreset: clean,
+      activeQuota: {
+        maxWritesPerHour: quotas.active.maxWritesPerHour,
+        maxWritesPerDay: quotas.active.maxWritesPerDay,
+        minIntervalMs: quotas.active.minIntervalMs,
+      },
+    }
+  }
+
   async function getOverview({ accounts = [], proxies = [], profiles = [] } = {}) {
     const state = await loadState()
     const nowMs = now()
     pruneExpiredState(state, nowMs)
+    const activePreset = normalizePresetId(state.activePreset)
+    const stageQuotas = getQuotasForPreset(activePreset)
     const proxyById = new Map(proxies.map((p) => [p.id, p]))
     const profileById = new Map(profiles.map((pr) => [pr.id, pr]))
 
@@ -572,7 +616,7 @@ export function createRiskController(opts) {
       const proxy = effectiveProxyId ? proxyById.get(effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
       const exitKey = resolveExitKey({ account: acc, proxy, profile })
       const entry = state.accounts[acc.id] || defaultAccountRisk(acc.riskStage || 'active', nowMs)
-      const quota = RISK_STAGE_QUOTAS[entry.stage] || RISK_STAGE_QUOTAS.active
+      const quota = stageQuotas[entry.stage] || stageQuotas.active
       const writesLastHour = entry.writesTimestamps.filter((ts) => nowMs - ts < HOUR_MS).length
       const writesLastDay = entry.writesTimestamps.length
       const breaker = state.exitIpBreakers[exitKey] || null
@@ -616,6 +660,18 @@ export function createRiskController(opts) {
 
     const locks = [...activeLocks.values()].map((lock) => ({ ...lock }))
     return {
+      activePreset,
+      presets: RISK_PRESET_IDS.map((id) => {
+        const q = getQuotasForPreset(id)
+        return {
+          id,
+          activeQuota: {
+            maxWritesPerHour: q.active.maxWritesPerHour,
+            maxWritesPerDay: q.active.maxWritesPerDay,
+            minIntervalMs: Number.isFinite(q.active.minIntervalMs) ? q.active.minIntervalMs : null,
+          },
+        }
+      }),
       accounts: accountRisks,
       activeBreakers,
       activeLocks: locks,
@@ -638,6 +694,7 @@ export function createRiskController(opts) {
     recordWriteFailure,
     runRecoveryProbe,
     setStage,
+    applyPreset,
     manualOverride,
     clearExitLock,
     getOverview,

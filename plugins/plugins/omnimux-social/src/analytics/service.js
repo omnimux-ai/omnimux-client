@@ -21,6 +21,7 @@ export function createAnalyticsService({
   sessionPool = null,
   directRegistry = null,
   configStore = null,
+  progressHub = null,
   now = () => Date.now(),
   logger,
 } = {}) {
@@ -86,6 +87,20 @@ export function createAnalyticsService({
       }
     }
     inflightAccounts.add(acc.id)
+    const emitSyncProgress = (status, detail = '', percent = null) => {
+      progressHub?.upsert?.({
+        id: `analytics:${acc.id}`,
+        kind: 'analytics',
+        label: `${acc.handle || acc.id} (${acc.platform})`,
+        status,
+        phase: status === 'running' ? 'collecting' : status,
+        percent,
+        detail,
+        platform: acc.platform,
+        accountId: acc.id,
+      })
+    }
+    emitSyncProgress('running', '', null)
     try {
       if (!acc.profileId) {
         const res = await analyticsStore.recordAccountSync({
@@ -96,6 +111,7 @@ export function createAnalyticsService({
           message: `Account "${acc.handle}" has no bound fingerprint browser profile.`,
           items: [],
         })
+        emitSyncProgress('failed', res.accountState?.lastError || 'no_profile_bound', null)
         return {
           accountId: acc.id,
           platform: acc.platform,
@@ -117,6 +133,7 @@ export function createAnalyticsService({
           message: msg,
           items: [],
         })
+        emitSyncProgress('needs_human_auth', msg, null)
         return {
           accountId: acc.id,
           platform: acc.platform,
@@ -145,6 +162,7 @@ export function createAnalyticsService({
           const msg = row.exitBreakerOpen
             ? `Exit IP circuit breaker (${exitKey}) is open; deferring browser analytics sync.`
             : `Account "${acc.handle}" is in restricted stage; deferring browser analytics sync.`
+          emitSyncProgress('failed', msg, null)
           return {
             accountId: acc.id,
             platform: acc.platform,
@@ -197,6 +215,11 @@ export function createAnalyticsService({
         })
       }
 
+      emitSyncProgress(
+        outcome.status === 'needs_human_auth' ? 'needs_human_auth' : (outcome.ok ? 'completed' : 'failed'),
+        outcome.message || '',
+        outcome.ok ? 100 : null,
+      )
       return {
         accountId: acc.id,
         platform: acc.platform,
@@ -214,6 +237,7 @@ export function createAnalyticsService({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       const code = err instanceof SocialError ? err.code : 'sync-failed'
+      emitSyncProgress('failed', msg, null)
       await analyticsStore.recordAccountSync({
         account: acc,
         status: 'failed',

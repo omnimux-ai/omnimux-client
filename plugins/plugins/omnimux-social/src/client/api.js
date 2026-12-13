@@ -43,6 +43,10 @@ export const api = {
   runtime: (body) => request('/runtime', { method: 'POST', body }),
   configurePaths: (body) => request('/runtime/paths', { method: 'POST', body }),
   getResidentSessions: () => request('/runtime/sessions'),
+  getRuntimeDiagnostics: () => request('/runtime/diagnostics'),
+  progressStreamUrl: (clientId = 'default') => `${BASE}/progress/stream${buildQuery({ clientId })}`,
+  listProgressTasks: (query) => request(`/progress/tasks${buildQuery(query)}`),
+  clearProgressTasks: () => request('/progress/clear', { method: 'POST', body: {} }),
   releaseResidentSessions: (body = {}) => request('/runtime/sessions/release', { method: 'POST', body }),
   getTransportMatrix: () => request('/data/transport-matrix'),
 
@@ -131,6 +135,7 @@ export const api = {
   deletePublishRecord: (id, confirm = true) => request(`/publish/records/${encodeURIComponent(id)}`, { method: 'DELETE', body: { confirm } }),
 
   getRiskOverview: () => request('/risk/overview'),
+  applyRiskPreset: (body) => request('/risk/preset', { method: 'POST', body }),
   setRiskStage: (body) => request('/risk/stage', { method: 'POST', body }),
   runRiskProbe: (body) => request('/risk/probe', { method: 'POST', body }),
   clearRiskLock: (body) => request('/risk/clear-lock', { method: 'POST', body }),

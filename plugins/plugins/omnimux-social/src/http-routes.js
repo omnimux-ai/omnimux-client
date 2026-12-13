@@ -229,6 +229,15 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/runtime/sessions/release') {
         return { status: 200, body: await dispatcher.manageRuntime({ ...body, action: 'release_sessions' }, { caller: 'ui' }) }
       }
+      if (method === 'GET' && pathname === '/runtime/diagnostics') {
+        return { status: 200, body: await dispatcher.getDiagnostics() }
+      }
+      if (method === 'GET' && pathname === '/progress/tasks') {
+        return { status: 200, body: await dispatcher.listProgressTasks(query) }
+      }
+      if (method === 'POST' && pathname === '/progress/clear') {
+        return { status: 200, body: await dispatcher.clearProgressTasks() }
+      }
 
       // Accounts Matrix & Consistency
       if (method === 'GET' && pathname === '/accounts') {
@@ -536,6 +545,9 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/risk/stage') {
         return { status: 200, body: await dispatcher.manageRisk({ ...body, action: 'set_stage' }, { caller: 'ui' }) }
       }
+      if (method === 'POST' && pathname === '/risk/preset') {
+        return { status: 200, body: await dispatcher.manageRisk({ ...body, action: 'apply_preset' }, { caller: 'ui' }) }
+      }
       if (method === 'POST' && pathname === '/risk/probe') {
         return { status: 200, body: await dispatcher.manageRisk({ ...body, action: 'run_probe' }, { caller: 'ui' }) }
       }
@@ -639,6 +651,12 @@ export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
           ? parsedUrl.pathname.slice(ROUTE_PREFIX.length) || '/'
           : parsedUrl.pathname
         routeLabel = `${method} ${pathname}`
+
+        if (method === 'GET' && pathname === '/progress/stream') {
+          const clientId = parsedUrl.searchParams.get('clientId') || headerOf(req, 'x-client-id') || 'default'
+          dispatcher.openProgressStream(res, { clientId })
+          return
+        }
 
         const writeContext = {
           host: headerOf(req, 'host'),
