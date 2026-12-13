@@ -8,7 +8,7 @@
 import React, { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Ellipsis } from 'lucide-react';
-import { useViewport } from '@xyflow/react';
+import { useCanvasZoom } from '../hooks/useCanvasZoom';
 import { useT } from '../../i18n';
 import { inverseScaleForZoom } from '../utils/nodeVisualMath';
 import {
@@ -92,7 +92,7 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
   style,
 }) => {
   const t = useT();
-  const { zoom } = useViewport();
+  const zoom = useCanvasZoom();
   const calculatedInverseScale = useMemo(() => inverseScaleForZoom(zoom), [zoom]);
   const inverseScale = externalInverseScale ?? calculatedInverseScale;
 

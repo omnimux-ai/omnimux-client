@@ -1,5 +1,4 @@
 import React, { memo, useState, useMemo, useRef } from 'react';
-import { useViewport } from '@xyflow/react';
 import {
   Play,
   Save,
@@ -12,7 +11,6 @@ import { useT } from '../../../i18n';
 import { useCanvasDismissLayer } from '../../utils/canvasDismissLayer.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
 import {
-  inverseScaleForZoom,
   isCustomGroupAccent,
   resolveGroupAccentStyle,
   resolveGroupTopBarLayout,
@@ -56,11 +54,9 @@ export const GroupTopBar: React.FC<GroupTopBarProps> = memo(({
   onColorChange,
 }) => {
   const t = useT();
-  const { zoom } = useViewport();
-  const inverseScale = useMemo(() => inverseScaleForZoom(zoom), [zoom]);
   const layout = useMemo(
-    () => resolveGroupTopBarLayout({ isCollapsed, inverseScale }),
-    [isCollapsed, inverseScale],
+    () => resolveGroupTopBarLayout({ isCollapsed, inverseScale: 1 }),
+    [isCollapsed],
   );
   const accentStyle = useMemo(() => resolveGroupAccentStyle(groupColor), [groupColor]);
   const isNeutral = !isCustomGroupAccent(groupColor);

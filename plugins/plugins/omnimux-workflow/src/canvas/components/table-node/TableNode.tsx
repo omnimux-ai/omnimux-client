@@ -16,6 +16,7 @@ import CanvasNodeHandle from '../../editor/components/CanvasNodeHandle.tsx';
 import FloatingTopPill, { type FloatingPillAction } from '../../editor/components/FloatingTopPill.tsx';
 import GenerationStateContainer from '../../editor/components/GenerationStateContainer.tsx';
 import { retryDerivedTableNode } from '../../editor/components/MaterialNode/nodeMediaOperations.ts';
+import { useCanvasRuntime } from '../../editor/CanvasRuntimeContext.tsx';
 import type { GenerationStatus } from '../../editor/utils/nodeVisualMath.ts';
 import type { NodeExecutionApiStatus, ApiUpstream } from '../../../shared/api.ts';
 import { useAddToConversation } from '../../hooks/useAddToConversation';
@@ -45,7 +46,9 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
   const l1RowCount = typeof (data as any)?.rowCount === 'number' ? (data as any)?.rowCount : 0;
   const l1PreviewRows = (data as any)?.previewRows as string[] | undefined;
 
+  const { workspaceId: runtimeWorkspaceId } = useCanvasRuntime();
   const workspaceId =
+    runtimeWorkspaceId ||
     (typeof (data as any)?.__workspaceId === 'string' && (data as any).__workspaceId) ||
     (typeof (data as any)?.workspaceId === 'string' && (data as any).workspaceId) ||
     (useCanvasStore.getState().nodes.find((n) => n.id === id)?.data as any)?.__workspaceId ||
@@ -120,9 +123,9 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
   const handleRetryDerived = useCallback(
     (e?: React.MouseEvent) => {
       e?.stopPropagation();
-      retryDerivedTableNode(id, t);
+      retryDerivedTableNode(id, t, workspaceId);
     },
-    [id, t],
+    [id, t, workspaceId],
   );
 
   const handleAddToConversation = useCallback((e: React.MouseEvent) => {

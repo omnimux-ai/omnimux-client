@@ -41,6 +41,7 @@
     "test": "node --import ./test-setup.mjs --test \"src/**/*.test.mjs\" \"src/**/*.test.js\" $(ls tests/*.test.mjs | grep -v director-layout-contract.e2e.test.mjs)",
     "verify:m5": "node scripts/m5-self-verify.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
+    "perf:canvas": "node scripts/canvas-perf-bench.mjs",
     "prepublishOnly": "node ../../scripts/verify-publish-source.mjs ."
   },
   "dsh": {

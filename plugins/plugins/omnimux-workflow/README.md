@@ -152,7 +152,20 @@ hub 错误（`OmnimuxError`，带 `code`）映射为节点执行错误，格式 
 
 `GET /omnimux-workflow/api/capabilities` 在 seam 可达时返回 hub `modelCatalog.list()`（`source: "omnimux"`，含 `fingerprint` / `defaults` / 四类模型行，按显示名 A–Z）。目录由中枢构建，官方模型信息来自网关快照。账号目录仅对授权的本机 Host 视图返回，鉴权响应和缓存规则见下方契约。模型是否可选以及如何消费分组和操作，见[目录和协议](../../docs/contracts/canvas-generation.md#目录和协议)。`OMNIMUX_*_MODEL` env 与 Settings 默认模型字段只覆盖 **defaults**，不收缩列表。画布 ConfigPanel 无生产假回退；已保存但不在目录中的 `params.model` 保留并标 deprecated。hub 不可达 / mock 模式返回 `source: "static-stub"` 夹具。
 
-## 性能基线（M5）
+## 性能基线与渲染热路径优化
+
+画布热路径默认遵循视口隔离与按需挂载原则（已实现）：
+- **视口变换隔离**：`CanvasZoomSync` 命令式向容器同步 `--wf-zoom` / `--wf-inv-scale` CSS 变量，热路径节点改用 `useCanvasZoom()`，根组件仅在多选态（`≥ 2` 节点）挂载 `MultiSelectOverlay` 订阅 `s.transform`，`onlyRenderVisibleElements` 在 `nodes.length > 80` 时开启。
+- **引用保活与窄订阅**：`CanvasRuntimeContext` 传递 `catalog`/`workspaceId`，`flowNodes` 通过缓存保持未变节点引用，`useUpstreamMedia` / `GroupNode` / `ConfigPanel` / `AnimatedEdge` 按依赖字段窄订阅并避免全图扫描，`pushHistory` 与 `useWorkspacePersistence` 在连续拖拽帧与非隐藏边悬停时跳过全图序列化。
+- **媒体与连线减负**：`MediaPreview` 为图片开启 `decoding="async"`，视频卡静止态仅展示首帧与居中播放徽标、悬停/选中/点击后再挂载原生 `<video controls>`；`AnimatedEdge` 仅在悬停或选中边时挂载断开 `<foreignObject>`；`AnimatedBeam` 已移除每边 `<style>` 与 `feGaussianBlur`。
+
+运行真 Chrome 画布交互性能基准（输出 W1/W2/W3 三组负载下的 FPS、P50/P95/P99、掉帧率、LoAF 与 CDP 耗时）：
+
+```bash
+corepack pnpm --filter omnimux-workflow run perf:canvas
+```
+
+### 后端执行性能基线（M5）
 
 运行 `npm run perf:baseline` 测量 200 节点、380 条边的分层 DAG。脚本使用 Host 的模拟模型目录，生成延迟设为 0，保留模拟产物落盘。输出包括拓扑分层、子图计算、调度、快照保存、执行创建、SSE 完成事件和状态轮询。比较耗时请使用相同环境和相同版本的测试脚本。
 
@@ -198,6 +211,7 @@ Host 与客户端共用 `src/shared/` 的纯模块。客户端通过 ModuleLoade
 | `npm run typecheck` | 检查画布、Host 和导演台的 TypeScript 项目 |
 | `npm run dev` | esbuild watch，改码 1-2s 重建，刷新 dsh web 生效 |
 | `npm test` | 运行 Host、客户端、画布、执行引擎、路由和 Agent 工具测试 |
+| `npm run perf:canvas` | 运行真实 headless Chrome 画布平移/缩放/拖拽/悬停性能基准 |
 | `npm run verify:m5` | 将实际注册的工具逐项与清单核对，离线验证列表、快照、执行和性能基线 |
 | `npm run perf:baseline` | 使用模拟网关测试 200 节点 DAG，输出本次运行数据 |
 | `node scripts/m3-self-verify.mjs` | 验证 SSE、暂停、恢复和取消。重挂载 Host 时，独立的模拟上游保留任务供恢复 |

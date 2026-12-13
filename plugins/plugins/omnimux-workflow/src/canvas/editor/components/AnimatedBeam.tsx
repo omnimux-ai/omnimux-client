@@ -14,7 +14,7 @@
  * - 纯流光叠加层：不侵入底层静态连线颜色，100% 保持深浅色底轨。
  */
 
-import { useId, useRef, useState, useEffect, useMemo, memo } from 'react';
+import { useRef, useState, useEffect, useMemo, memo, type CSSProperties } from 'react';
 
 export interface AnimatedBeamProps {
   /** SVG path d 值 */
@@ -53,11 +53,6 @@ export const AnimatedBeam: React.FC<AnimatedBeamProps> = ({
   reverse = false,
   className,
 }) => {
-  const id = useId();
-  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '');
-  const filterId = `beam-comet-glow-${safeId}`;
-  const flowAnimationName = `beam-flow-${safeId}`;
-  const breatheAnimationName = `beam-breathe-${safeId}`;
 
   // 第 0 帧默认估算弧长
   const initialEstimate = useMemo(() => {
@@ -100,7 +95,7 @@ export const AnimatedBeam: React.FC<AnimatedBeamProps> = ({
       const progress = index / (EDGE_FLOW_SEGMENT_COUNT - 1); // 0 (tail tip) -> 1 (head spark)
       const taperedProgress = progress ** 1.4; // 彗星长拖尾非线性指数
       const coreWidth = EDGE_FLOW_TAIL_WIDTH + (EDGE_FLOW_HEAD_WIDTH - EDGE_FLOW_TAIL_WIDTH) * taperedProgress;
-      const haloWidth = coreWidth + 1.4;
+      const haloWidth = coreWidth + 2.0;
       const opacity = EDGE_FLOW_TAIL_OPACITY + (EDGE_FLOW_HEAD_OPACITY - EDGE_FLOW_TAIL_OPACITY) * taperedProgress;
 
       // 负向延迟对齐，8 段严密拼接成 64px 长拖尾彗星
@@ -125,34 +120,11 @@ export const AnimatedBeam: React.FC<AnimatedBeamProps> = ({
     };
   }, [pathLength, initialEstimate, duration, delay]);
 
-  // CSS 关键帧：流光位移 + 1600ms 正弦呼吸
-  const styleContent = `
-    @keyframes ${flowAnimationName} {
-      from { stroke-dashoffset: ${reverse ? -periodPx : 0}px; }
-      to { stroke-dashoffset: ${reverse ? 0 : -periodPx}px; }
-    }
-    @keyframes ${breatheAnimationName} {
-      0%, 100% { opacity: 0.88; }
-      50% { opacity: 1.0; }
-    }
-  `;
+  const fromOffset = `${reverse ? -periodPx : 0}px`;
+  const toOffset = `${reverse ? 0 : -periodPx}px`;
 
   return (
     <g className={className} pointerEvents="none">
-      <defs>
-        {/* CSS GPU 加速关键帧 */}
-        <style>{styleContent}</style>
-
-        {/* 彗星头部高能量电晕发光滤镜 */}
-        <filter id={filterId} x="-30%" y="-30%" width="160%" height="160%">
-          <feGaussianBlur in="SourceGraphic" stdDeviation="2.8" result="blur" />
-          <feMerge>
-            <feMergeNode in="blur" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-
       {/* 隐藏测量辅助路径 */}
       <path
         ref={pathRef}
@@ -164,14 +136,20 @@ export const AnimatedBeam: React.FC<AnimatedBeamProps> = ({
       {/* 8 段长拖尾彗星流光图层 */}
       <g
         style={{
-          animation: `${breatheAnimationName} 1.6s ease-in-out infinite`,
+          animation: 'wf-beam-breathe 1.6s ease-in-out infinite',
         }}
       >
         {segments.map((seg) => {
           const isHead = seg.index >= 5;
+          const segStyle = {
+            '--wf-beam-from': fromOffset,
+            '--wf-beam-to': toOffset,
+            animation: `wf-beam-flow ${calculatedDuration}s linear ${seg.timeDelay}s infinite`,
+            willChange: 'stroke-dashoffset',
+          } as CSSProperties;
           return (
             <g key={seg.index}>
-              {/* 外层 Halo 辉光（头部高能微元） */}
+              {/* 外层 Halo 辉光（头部高能微元，免 SVG Blur 滤镜保持 GPU 合批） */}
               {isHead && (
                 <path
                   d={pathD}
@@ -180,12 +158,8 @@ export const AnimatedBeam: React.FC<AnimatedBeamProps> = ({
                   strokeLinecap="round"
                   strokeDasharray={seg.dashArray}
                   fill="none"
-                  filter={`url(#${filterId})`}
-                  opacity={seg.opacity * 0.75}
-                  style={{
-                    animation: `${flowAnimationName} ${calculatedDuration}s linear ${seg.timeDelay}s infinite`,
-                    willChange: 'stroke-dashoffset',
-                  }}
+                  opacity={seg.opacity * 0.45}
+                  style={segStyle}
                 />
               )}
 
@@ -198,11 +172,7 @@ export const AnimatedBeam: React.FC<AnimatedBeamProps> = ({
                 strokeDasharray={seg.dashArray}
                 fill="none"
                 opacity={seg.opacity}
-                filter={seg.index === 7 ? `url(#${filterId})` : undefined}
-                style={{
-                  animation: `${flowAnimationName} ${calculatedDuration}s linear ${seg.timeDelay}s infinite`,
-                  willChange: 'stroke-dashoffset',
-                }}
+                style={segStyle}
               />
             </g>
           );

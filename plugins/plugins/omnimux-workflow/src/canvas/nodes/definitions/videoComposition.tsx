@@ -39,6 +39,7 @@ import {
   projectFileName,
 } from '../../../shared/clip/videoCompositionStatus';
 import { useCanvasStore } from '../../store/canvasStore';
+import { useCanvasRuntime } from '../../editor/CanvasRuntimeContext';
 import { useT } from '../../i18n';
 import type { NodeDefinition } from '../registry';
 import { type VideoCompositionNodeData, type VideoCompositionStatus } from '../../../shared/clip/clipEvents';
@@ -52,8 +53,9 @@ function asString(value: unknown): string | undefined {
 }
 
 const VideoCompositionNode: React.FC<NodeProps> = ({ id, data, selected }) => {
+  const { workspaceId: runtimeWorkspaceId } = useCanvasRuntime();
   const nodeData = data as VideoCompositionNodeData;
-  const workspaceId = asString(nodeData.__workspaceId);
+  const workspaceId = asString(runtimeWorkspaceId) ?? asString(nodeData.__workspaceId);
   const launchClip = useContext(CanvasClipLauncher);
   const applyCanvasInputMutation = useCanvasStore((state) => state.applyCanvasInputMutation);
   const t = useT();
