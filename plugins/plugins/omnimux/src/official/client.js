@@ -1,3 +1,5 @@
+import { resolveExplicitOfficialApiKey } from '../auth/api-key.js'
+import { DEFAULT_SITE, resolveSiteBaseUrl } from '../auth/omnimux-auth.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 import {
@@ -171,6 +173,47 @@ export function createOfficialClient(deps) {
   }
 
   return { withSk, withSkSite, withPat, withPatRaw }
+}
+
+/**
+ * Construct the canonical Hub official client with default gateway API key
+ * resolution (`env` -> `credentials`) and PAT access checks.
+ *
+ * @param {{
+ *   fetcher?: typeof fetch,
+ *   siteBaseUrl?: string,
+ *   apiBaseUrl?: string,
+ *   env?: Record<string, string | undefined>,
+ *   credentials?: { resolve?: (ref: string) => Promise<{ value?: unknown } | undefined> },
+ *   resolveApiKey?: () => Promise<string | undefined> | string | undefined,
+ *   identity?: { require?: Function },
+ *   store?: { resolve?: () => Promise<string | undefined> },
+ * }} [deps]
+ */
+export function createHubOfficialClient(deps = {}) {
+  const env = deps.env ?? process.env
+  const siteBaseUrl = resolveSiteBaseUrl(deps.siteBaseUrl || env.OMNIMUX_SITE_URL || DEFAULT_SITE)
+  const apiBaseUrl = (deps.apiBaseUrl || env.OMNIMUX_BASE_URL || 'https://api.omnimux.ai/v1').replace(/\/v1\/?$/, '')
+  const resolveApiKey = typeof deps.resolveApiKey === 'function'
+    ? deps.resolveApiKey
+    : () => resolveExplicitOfficialApiKey({ env, credentials: deps.credentials })
+  return createOfficialClient({
+    fetcher: deps.fetcher,
+    siteBaseUrl,
+    apiBaseUrl,
+    resolveApiKey,
+    async resolveAccess() {
+      if (!deps.identity || typeof deps.identity.require !== 'function') {
+        throw new OmnimuxError('needs-omnimux', 'sign in to OmniMux or set OMNIMUX_ACCESS_TOKEN')
+      }
+      const profile = await deps.identity.require()
+      const token = await deps.store?.resolve?.()
+      if (!token) {
+        throw new OmnimuxError('needs-omnimux', 'sign in to OmniMux or set OMNIMUX_ACCESS_TOKEN')
+      }
+      return { token, userId: profile.id }
+    },
+  })
 }
 
 /**

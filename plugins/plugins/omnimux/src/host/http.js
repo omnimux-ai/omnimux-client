@@ -99,6 +99,9 @@ export function mountHubHttp(httpCtx, deps) {
       identity: deps.identity,
       store: deps.store,
       siteBaseUrl: deps.siteBaseUrl,
+      ...(deps.officialClient ? { client: deps.officialClient } : {}),
+      ...(deps.resolveOfficialApiKey ? { resolveApiKey: deps.resolveOfficialApiKey } : {}),
+      ...(deps.credentials ? { credentials: deps.credentials } : {}),
     }
     const stopOfficial = registerOfficialRoutes(webServer, createOfficialDispatcher({
       ...officialDeps,

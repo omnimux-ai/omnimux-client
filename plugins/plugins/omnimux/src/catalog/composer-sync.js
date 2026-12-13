@@ -21,23 +21,15 @@ import {
   sameModelList,
 } from './composer-list.js';
 
-/** Settings namespace the pi-ai adapter registers its configurable providers under. */
-export const PI_AI_NAMESPACE = 'llm-pi-ai';
-/** Provider route whose model list the composer renders. */
-export const OMNIMUX_PROVIDER = 'omnimux';
+import {
+  findDescriptor,
+  findPiAiConfigEntry,
+  OMNIMUX_PROVIDER,
+  PI_AI_NAMESPACE,
+  withPiAiDescriptorRetry,
+} from '../settings/pi-ai-store.js';
 
-/**
- * The settings descriptor for one namespace, or null.
- * @param {unknown} descriptors
- * @param {string} ns
- * @returns {any}
- */
-export function findDescriptor(descriptors, ns) {
-  for (const descriptor of Array.isArray(descriptors) ? descriptors : []) {
-    if (descriptor && typeof descriptor === 'object' && descriptor.ns === ns) return descriptor;
-  }
-  return null;
-}
+export { findDescriptor, OMNIMUX_PROVIDER, PI_AI_NAMESPACE };
 
 /**
  * One layer's model rows for a provider route.
@@ -140,17 +132,11 @@ export function createComposerListSync(deps) {
   }
 
   function configEntry() {
-    const configEditor = getConfigEditor();
-    if (!configEditor || typeof configEditor.entries !== 'function') return null;
-    try {
-      const rows = configEditor.entries();
-      return Array.isArray(rows)
-        ? rows.find((row) => row && row.options && row.options.id === PI_AI_NAMESPACE) ?? null
-        : null;
-    } catch (error) {
-      log('composer-list-config-entries-failed', { message: error instanceof Error ? error.message : String(error) });
-      return null;
-    }
+    return findPiAiConfigEntry(getConfigEditor(), {
+      onError: (error) => {
+        log('composer-list-config-entries-failed', { message: error instanceof Error ? error.message : String(error) });
+      },
+    });
   }
 
   /**
@@ -255,15 +241,7 @@ export function createComposerListSync(deps) {
 
     // A concurrent writer moves the revision; re-read and recompose once rather
     // than overwrite a change this sync never saw.
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      let descriptor;
-      try {
-        descriptor = findDescriptor(settings.describe(), PI_AI_NAMESPACE);
-      } catch (error) {
-        return { written: false, reason: 'describe-failed', error };
-      }
-      if (!descriptor) return syncViaConfigEditor(input);
-
+    const result = await withPiAiDescriptorRetry(settings, async (descriptor) => {
       const target = composeComposerModels({
         hubText: eligibleHub,
         shippedModels: providerModels(descriptor.base),
@@ -289,75 +267,72 @@ export function createComposerListSync(deps) {
         return { written: false, reason: 'unchanged', modelIds: target.map((row) => String(row.id)) };
       }
 
-      try {
-        let clearedReasoning = false;
-        if (clearReasoning) {
-          if (baseReasoningIncompatible) {
-            if (configEditor && typeof configEditor.edit === 'function') {
-              return syncViaConfigEditor(input);
-            }
-            // SettingsForms.mutate restores inherited `base` values on `unset`;
-            // calling `mutate` without `configEditor` would re-trigger
-            // `settings/document-updated` in a loop without removing `base.reasoning`.
-            if (modelsChanged) {
-              await settings.update(
-                PI_AI_NAMESPACE,
-                { providers: { [OMNIMUX_PROVIDER]: { models: target } } },
-                descriptor.revision,
-              );
-            } else {
-              log('composer-reasoning-unset-unsupported', { effectiveReasoning: baseReasoning });
-              await reconcileAgentDefaultReasoning(target);
-              return { written: false, reason: 'reasoning-unset-unsupported', modelIds: target.map((row) => String(row.id)) };
-            }
-          } else if (typeof settings.mutate === 'function') {
-            const ops = [];
-            if (modelsChanged) {
-              ops.push({ op: 'set', path: ['providers', OMNIMUX_PROVIDER, 'models'], value: target });
-            }
-            ops.push({ op: 'unset', path: ['providers', OMNIMUX_PROVIDER, 'reasoning'] });
-            await settings.mutate(PI_AI_NAMESPACE, ops, descriptor.revision);
-            clearedReasoning = true;
-          } else if (configEditor && typeof configEditor.edit === 'function') {
+      let clearedReasoning = false;
+      if (clearReasoning) {
+        if (baseReasoningIncompatible) {
+          if (configEditor && typeof configEditor.edit === 'function') {
             return syncViaConfigEditor(input);
-          } else if (modelsChanged) {
+          }
+          // SettingsForms.mutate restores inherited `base` values on `unset`;
+          // calling `mutate` without `configEditor` would re-trigger
+          // `settings/document-updated` in a loop without removing `base.reasoning`.
+          if (modelsChanged) {
             await settings.update(
               PI_AI_NAMESPACE,
               { providers: { [OMNIMUX_PROVIDER]: { models: target } } },
               descriptor.revision,
             );
           } else {
-            log('composer-reasoning-unset-unsupported', { effectiveReasoning: userReasoning });
+            log('composer-reasoning-unset-unsupported', { effectiveReasoning: baseReasoning });
             await reconcileAgentDefaultReasoning(target);
             return { written: false, reason: 'reasoning-unset-unsupported', modelIds: target.map((row) => String(row.id)) };
           }
-        } else {
+        } else if (typeof settings.mutate === 'function') {
+          const ops = [];
+          if (modelsChanged) {
+            ops.push({ op: 'set', path: ['providers', OMNIMUX_PROVIDER, 'models'], value: target });
+          }
+          ops.push({ op: 'unset', path: ['providers', OMNIMUX_PROVIDER, 'reasoning'] });
+          await settings.mutate(PI_AI_NAMESPACE, ops, descriptor.revision);
+          clearedReasoning = true;
+        } else if (configEditor && typeof configEditor.edit === 'function') {
+          return syncViaConfigEditor(input);
+        } else if (modelsChanged) {
           await settings.update(
             PI_AI_NAMESPACE,
             { providers: { [OMNIMUX_PROVIDER]: { models: target } } },
             descriptor.revision,
           );
+        } else {
+          log('composer-reasoning-unset-unsupported', { effectiveReasoning: userReasoning });
+          await reconcileAgentDefaultReasoning(target);
+          return { written: false, reason: 'reasoning-unset-unsupported', modelIds: target.map((row) => String(row.id)) };
         }
-        await reconcileAgentDefaultReasoning(target);
-        log('composer-list-written', { count: target.length, clearedReasoning });
-        return { written: true, reason: 'written', modelIds: target.map((row) => String(row.id)) };
-      } catch (error) {
-        const stale = Boolean(error && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT');
-        if (stale && attempt === 0) continue;
-        // A host may report the namespace in describe() but still refuse the
-        // form write. Fall back to the official profile editor before giving up.
-        const fallback = await syncViaConfigEditor(input);
-        if (fallback.written || fallback.reason === 'unchanged') return fallback;
-        // A refused write leaves the previous list serving. Report it; never
-        // retry with a smaller list and never clear the list to "recover".
-        log('composer-list-write-failed', { message: error instanceof Error ? error.message : String(error) });
-        return { written: false, reason: stale ? 'conflict' : 'write-failed', error };
+      } else {
+        await settings.update(
+          PI_AI_NAMESPACE,
+          { providers: { [OMNIMUX_PROVIDER]: { models: target } } },
+          descriptor.revision,
+        );
       }
-    }
+      await reconcileAgentDefaultReasoning(target);
+      log('composer-list-written', { count: target.length, clearedReasoning });
+      return { written: true, reason: 'written', modelIds: target.map((row) => String(row.id)) };
+    });
 
-    // Unreachable: attempt 0 either returns or continues, and attempt 1 returns
-    // on every branch. Kept as a total function for the type checker.
-    return { written: false, reason: 'conflict' };
+    if (result.status === 'ok') return result.value;
+    if (result.status === 'describe-failed') return { written: false, reason: 'describe-failed', error: result.error };
+    if (result.status === 'absent') return syncViaConfigEditor(input);
+
+    // A host may report the namespace in describe() but still refuse the
+    // form write. Fall back to the official profile editor before giving up.
+    const fallback = await syncViaConfigEditor(input);
+    if (fallback.written || fallback.reason === 'unchanged') return fallback;
+    // A refused write leaves the previous list serving. Report it; never
+    // retry with a smaller list and never clear the list to "recover".
+    const stale = Boolean(result.error && typeof result.error === 'object' && result.error.code === 'SETTINGS_CONFLICT');
+    log('composer-list-write-failed', { message: result.error instanceof Error ? result.error.message : String(result.error) });
+    return { written: false, reason: stale ? 'conflict' : 'write-failed', error: result.error };
   }
 
   return { sync };

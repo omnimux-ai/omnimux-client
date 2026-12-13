@@ -1,3 +1,4 @@
+import { OFFICIAL_API_KEY_REFS, resolveExplicitOfficialApiKey } from '../auth/api-key.js'
 import { OmnimuxError } from './errors.js'
 import { attachGenerationErrorDetail, buildHubGenerationErrorDetail } from './generation-error-detail.js'
 import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
@@ -317,7 +318,7 @@ export async function resolveMediaAuth(route, deps = {}) {
     && (route.providerId !== 'omnimux' || value.trim().startsWith('sk-'))
   const envKeys = [
     route.apiKeyEnv ? env?.[route.apiKeyEnv] : undefined,
-    ...(route.providerId === 'omnimux' ? [env?.OMNIMUX_API_KEY, env?.OMNIMUX_TOKEN] : []),
+    ...(route.providerId === 'omnimux' ? OFFICIAL_API_KEY_REFS.map((ref) => env?.[ref]) : []),
   ]
   const envKey = envKeys.find(isUsableKey)
   if (envKey) {
@@ -339,15 +340,16 @@ export async function resolveMediaAuth(route, deps = {}) {
   // Login PATs and account stores are not media API credentials.
   if (route.providerId === 'omnimux' && deps.credentials && typeof deps.credentials.resolve === 'function') {
     let resolutionError
-    for (const ref of ['OMNIMUX_API_KEY', 'OMNIMUX_TOKEN']) {
-      try {
-        const hit = await deps.credentials.resolve(ref)
-        if (isUsableKey(hit?.value)) {
-          return { apiKey: hit.value.trim(), authType: 'api-key' }
-        }
-      } catch (cause) {
+    const credKey = await resolveExplicitOfficialApiKey({
+      env: {},
+      credentials: deps.credentials,
+      accept: isUsableKey,
+      onCredentialError: (_ref, cause) => {
         resolutionError ??= cause
-      }
+      },
+    })
+    if (credKey) {
+      return { apiKey: credKey, authType: 'api-key' }
     }
     if (resolutionError) {
       throw new OmnimuxError('needs-omnimux', '读取生成服务 API 密钥失败，请检查当前凭证配置', { cause: resolutionError })
