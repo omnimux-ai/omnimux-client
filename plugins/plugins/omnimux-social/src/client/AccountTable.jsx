@@ -47,6 +47,8 @@ export function AccountTable({
         const hasDistinctDisplayName = Boolean(
           row.displayName && row.displayName.trim() && row.displayName.trim() !== row.handle,
         )
+        const primaryName = hasDistinctDisplayName ? row.displayName : row.handle
+        const platformLabel = resolvePlatformInfo(row.platform).label
         return (
           <div className="omnimux-social-table-acc-cell">
             {onToggleSelect && (
@@ -59,11 +61,15 @@ export function AccountTable({
             )}
             <Button variant="ghost" size="sm" onClick={() => onSelect(row)}>
               <PlatformGlyph platform={row.platform} size={14} />
-              <span>{hasDistinctDisplayName ? row.displayName : row.handle}</span>
+              <span className="omnimux-social-table-ellipsis omnimux-social-table-cell-md" title={primaryName}>
+                {primaryName}
+              </span>
               {hasDistinctDisplayName && (
-                <span className="omnimux-social-muted-tag">{row.handle}</span>
+                <span className="omnimux-social-muted-tag omnimux-social-table-ellipsis omnimux-social-table-cell-sm" title={row.handle}>
+                  {row.handle}
+                </span>
               )}
-              <span className="omnimux-social-muted-tag">{resolvePlatformInfo(row.platform).label}</span>
+              <span className="omnimux-social-muted-tag omnimux-social-table-nowrap">{platformLabel}</span>
             </Button>
           </div>
         )
@@ -72,40 +78,64 @@ export function AccountTable({
     {
       id: 'group',
       header: t('colGroup'),
-      cell: ({ row }) => <span>{formatGroupLabel(row.group ?? row.groupName, t)}</span>,
+      cell: ({ row }) => {
+        const groupLabel = formatGroupLabel(row.group ?? row.groupName, t)
+        return (
+          <span className="omnimux-social-table-ellipsis omnimux-social-table-cell-sm" title={groupLabel}>
+            {groupLabel}
+          </span>
+        )
+      },
     },
     {
       id: 'profile',
       header: t('colProfile'),
-      cell: ({ row }) => (
-        row.runtimeKind === 'device' ? (
-          <span className="omnimux-social-row">
-            <PhoneDeviceIcon size={13} />
-            <span>{row.deviceName || row.deviceId || t('deviceUnboundLabel')}</span>
-            {row.deviceTransport && (
-              <span className="omnimux-social-muted-tag">
-                {row.deviceTransport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}
+      cell: ({ row }) => {
+        if (row.runtimeKind === 'device') {
+          const deviceLabel = row.deviceName || row.deviceId || t('deviceUnboundLabel')
+          return (
+            <span className="omnimux-social-table-inline-row">
+              <PhoneDeviceIcon size={13} />
+              <span className="omnimux-social-table-ellipsis omnimux-social-table-cell-md" title={deviceLabel}>
+                {deviceLabel}
               </span>
-            )}
+              {row.deviceTransport && (
+                <span className="omnimux-social-muted-tag omnimux-social-table-nowrap">
+                  {row.deviceTransport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}
+                </span>
+              )}
+            </span>
+          )
+        }
+        const profileLabel = row.profileName || row.profileId || t('unassigned')
+        return (
+          <span className="omnimux-social-table-ellipsis omnimux-social-table-cell-md" title={profileLabel}>
+            {profileLabel}
           </span>
-        ) : (
-          <span>{row.profileName || row.profileId || t('unassigned')}</span>
         )
-      ),
+      },
     },
     {
       id: 'proxy',
       header: t('colProxy'),
       cell: ({ row }) => {
         if (row.runtimeKind === 'device') {
-          return <span>{row.deviceNetworkNote || row.deviceExitTag || '—'}</span>
+          const deviceNet = row.deviceNetworkNote || row.deviceExitTag || '—'
+          return (
+            <span className="omnimux-social-table-ellipsis omnimux-social-table-cell-md" title={deviceNet}>
+              {deviceNet}
+            </span>
+          )
         }
         const currentProxyId = row.resolvedProxyId || row.proxyId || null
         const netStatus = resolveAccountNetStatus(row, networkResults[row.id] || null)
         const netLabel = formatNetStatusLabel(netStatus, t)
+        const proxyLabel = row.proxyLabel || t('directProxyShort')
         return (
-          <div className="omnimux-social-row">
-            <span>{row.proxyLabel || t('directProxyShort')}</span>
+          <div className="omnimux-social-table-inline-row">
+            <span className="omnimux-social-table-ellipsis omnimux-social-table-cell-md" title={proxyLabel}>
+              {proxyLabel}
+            </span>
             {(row.proxyLabel || currentProxyId) && netLabel && (
               <span
                 className="omnimux-social-net-pill"
@@ -142,7 +172,7 @@ export function AccountTable({
       cell: ({ row }) => {
         const cons = row.consistency || { level: 'warn', score: 0 }
         return cons.level === 'pass' ? (
-          <span className="omnimux-social-muted-tag">{`${consistencyLabel(cons.level, t)} ${cons.score}`}</span>
+          <span className="omnimux-social-muted-tag omnimux-social-table-nowrap">{`${consistencyLabel(cons.level, t)} ${cons.score}`}</span>
         ) : (
           <Badge variant={consistencyBadgeVariant(cons.level)}>
             {`${consistencyLabel(cons.level, t)} ${cons.score}`}
@@ -180,7 +210,7 @@ export function AccountTable({
       header: t('colActions'),
       align: 'right',
       cell: ({ row }) => (
-        <div className="omnimux-social-row">
+        <div className="omnimux-social-table-inline-row">
           <Button variant="ghost" size="xs" onClick={() => onSelect(row)}>
             {t('inspectAction')}
           </Button>
