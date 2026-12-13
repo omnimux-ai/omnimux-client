@@ -62,7 +62,17 @@
   - 真实浏览器渲染检查演示与编译后客户端（亮/暗双主题、`390px` 窄屏、打开态浮层）；
   - 全仓静态门禁：`build:all`、`bundle-lock`、`workspace-check`、`verify:dsw-tokens`、`verify:tools`、`test:agent-tools`、`verify:stages`、`verify:stage-scroll`、`verify:slots`、`guard:popover`、`check:boundaries`、`verify:product-baseline`、`verify:silent-catch`、`check:package-files`、`verify:licenses`、`verify:plugin-load`、`lint:i18n`、`verify-test-standard-declarations`、`verify-anti-slop`。
 
-## 五、旧标准变更
+## 假设
+
+- 同一本地物理 iPhone 允许绑定多个社媒账号（跨平台或同平台），但同一时刻只能有一个前台 App / 登录上下文活动，因此通过设备级独占租约（`Device Lease`）与按 `device:<deviceId>` 串行队列可防止多任务抢屏与串号误发。
+- 本地未越狱 iPhone 经 USB (`iproxy`) 或局域网 Wi-Fi 与 WebDriverAgent (WDA) 通信即可完成相册推入、剪贴板预填、应用唤起与投屏反控，无需越狱伪造 Socks5 代理。
+
+## 证伪方式
+
+- 通过单元与集成测试验证 `Device Lease` 并发抢占返回 `device-busy`、非对称释放拒绝、串行发布队列顺序执行、`validateLanHost` 拒绝非私有 IPv4/公网/元数据地址、`WDA` 不支持 `/wda/import-media` 时降级为 `needs_human_auth`，以及 `agent_usable=false` 时阻断所有 AI 调用。
+- 通过真实无头浏览器渲染编译后客户端，对照亮/暗双主题、桌面与 `390px` 窄屏、添加账号双环境切换与云设备禁用占位、USB/Wi-Fi 连接向导及投屏弹窗并核查零控制台报错。
+
+## 旧标准变更
 
 - `plugins/plugins/omnimux-social/src/client/social-stage.e2e.test.js` :: `runs complete account lifecycle through HTTP routes backed by plugin apply dispatcher`
   - 原断言：`assert.equal(SOCIAL_TOOL_NAMES.length, 10)`。
