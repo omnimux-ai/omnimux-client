@@ -4,7 +4,7 @@
 
 整树有差异时，在实际合入提交第一父提交上无冲突重放最终 PR head，比较重放与合入的树 ID。沿共同基线至该第一父提交的第一父链，对每笔提交查询关联 PR，核对其已合入状态、实际合入 SHA、目标仓库及目标分支。核对使用实际 Git 对象，存在本地 grafts 时保留任务。[GitHub 提交关联 PR 接口](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit)
 
-清理核对失败时保留工作树和分支。批量 `clean` 和未指定 PR 的 `remove` 先查找与本地任务分支和最终 head 唯一匹配的已合入 PR，再复用同一套合入核对。实际删除使用 Git 的普通命令，Git 拒绝时报告仍保留的资源。
+清理核对失败时保留工作树和分支。批量 `clean` 和未指定 PR 的 `remove` 先查找与本地任务分支和最终 head 唯一匹配的已合入 PR，再复用同一套合入核对。实际删除默认使用 Git 的普通非强制命令；当任务工作树包含 `.gitmodules` 已声明子模块且经核对子模块洁净、无在途 Git 操作、匹配 `HEAD` gitlink、无隐藏索引改动、无兄弟 `alternates` 依赖且工作树未锁定时，允许使用单次 `--force` 清理并保持主检出子模块配置完整；同时清理流程仅把 `rebase-merge`/`rebase-apply` 视作进行中变基，不因孤立的 `REBASE_HEAD` 伪引用误判保留。Git 拒绝时报告仍保留的资源。
 
 ## 回归验证
 
@@ -160,6 +160,22 @@
 - 撤回后失败：在 `34df8df4` 运行 `SAG index of an unavailable detached worktree`。`clean` 回收了已登记的工作树索引，触发索引存在性断言失败。
 - 恢复后通过：目录离线时命令报告未完成，索引保留。恢复目录后命令通过，仅回收孤儿索引。使用临时 SAG 数据和空服务桩验证，未操作真实用户索引或运行 SAG 服务。
 
+### 孤立 REBASE_HEAD 误拦已合入工作树清理
+
+- 输入范围：临时 Git 仓库中已通过压缩合并核验且工作区干净的任务工作树，分别注入孤立 `<gitdir>/REBASE_HEAD`（无 `rebase-merge`/`rebase-apply` 目录）以及真实进行中的 `rebase-merge` / `rebase-apply` 目录。
+- 性质：仅有孤立 `REBASE_HEAD` 伪引用时，`remove`、`ship` 与 `clean` 都应正常清理工作树并删除已合入分支；存在 `rebase-merge` 或 `rebase-apply` 目录时，应继续以 `in-progress git operation` 拒绝清理并保留全部状态。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：仅撤回 `worktree_git_operation` 对 `REBASE_HEAD` 的剔除后，运行 `node --test --test-name-pattern=REBASE_HEAD plugins/scripts/worktree-primary-cleanliness.test.mjs` 失败（1 fail / exit 1），输出 `has an in-progress git operation (REBASE_HEAD); worktree and branch retained` 触发 `1 !== 0` 断言失败。
+- 恢复后通过：恢复修复后重跑同一命令全部通过（1 pass / 0 fail / exit 0），`remove`、`ship`、`clean` 均清理工作树与分支；`retains worktree with active rebase-merge or rebase-apply` 用例同样通过。
+
+### 已声明干净子模块被误判为嵌套仓库并被无 --force 拒删
+
+- 输入范围：包含真实 `.gitmodules` 声明子模块的临时 Git 仓库，覆盖已初始化干净子模块（`remove`/`ship`/`clean`）、空子模块目录配 `<gitdir>/modules/*` 元数据，以及脏子模块、子模块 `HEAD` 漂移、子模块在途 `MERGE_HEAD`、子模块 `assume-unchanged` 隐藏改动、锁定工作树、未声明嵌套仓库及兄弟工作树 `alternates` 依赖等边界样本。
+- 性质：仅当所有嵌套 `.git` 与 `modules/` 元数据均来自 `HEAD:.gitmodules` 已声明子模块、工作区与子模块均洁净且匹配 `HEAD` gitlink、无隐藏索引改动、无在途 Git 操作、无兄弟 `alternates` 依赖且工作树未锁定时，允许单次 `git worktree remove --force` 清理且主检出子模块配置保持完整；任一异常边界都必须退出非零并保留工作树与现场。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：仅撤回 `inspect_nested_git_and_submodules` 与受保护 `--force` 路径后，运行 `node --test --test-name-pattern="removes worktree with clean declared submodule|removes worktree when declared submodule dir is empty" plugins/scripts/worktree-primary-cleanliness.test.mjs` 失败（2 fail / exit 1），报 `contains a nested Git checkout` 触发 `1 !== 0` 断言失败。
+- 恢复后通过：恢复修复后重跑同一命令全部通过（2 pass / 0 fail / exit 0），且全部 7 个对抗性边界用例与主仓子模块配置保持完整校验全部通过。
+
 ## 旧标准变更
 
 原收尾用例要求强制删除或覆盖未跟踪的规格草稿，与新规则冲突。更新后的源码门禁要求使用 Git 的普通删除，实跑用例断言锁定、脏数据与证明不足时的保留结果。
@@ -180,3 +196,7 @@ SAG 索引断言从各自的强制删除命令迁到共用清理入口，继续�
 
 - `plugins/scripts/worktree-sag-index.test.mjs` :: `ship 删除工作树之后清理该索引`
 - `plugins/scripts/worktree-sag-index.test.mjs` :: `remove 与 batch clean 同样清理索引`
+
+单次受保护 `--force` 仅豁免经过完整洁净与声明核验的子模块工作树，其余路径仍强制保持非强制 `git worktree remove`、无双 `--force`、无 `git branch -D` 与无 `rm -rf`：
+
+- `plugins/scripts/worktree-cleanup-3820.test.mjs` :: `交付和失败回收都服从 Git 的普通删除检查`

@@ -934,3 +934,230 @@ function assertDestructiveFlagRejected(t, flag) {
 test('verified squash cleanup: rejects destructive --force', (t) => assertDestructiveFlagRejected(t, '--force'))
 test('verified squash cleanup: rejects destructive --discard', (t) => assertDestructiveFlagRejected(t, '--discard'))
 test('verified squash cleanup: rejects destructive --abandon', (t) => assertDestructiveFlagRejected(t, '--abandon'))
+
+test('verified squash cleanup: ignores stale REBASE_HEAD when no rebase directory exists', (t) => {
+  for (const action of ['remove', 'ship', 'clean']) {
+    const { git, worktree, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+    const rebaseHead = git('-C', worktree, 'rev-parse', '--path-format=absolute', '--git-path', 'REBASE_HEAD')
+    writeFileSync(rebaseHead, `${git('-C', worktree, 'rev-parse', 'HEAD')}\n`)
+    assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+
+    const flags = action === 'clean' ? [] : ['--pr', '82']
+    const result = run(action, flags)
+    assert.equal(result.status, 0, `${action}: ${result.stdout}\n${result.stderr}`)
+    assert.equal(existsSync(worktree), false, `${action} must remove worktree with stale REBASE_HEAD`)
+    assert.equal(git('branch', '--list', cleanupBranch), '')
+  }
+})
+
+test('verified squash cleanup: retains worktree with active rebase-merge or rebase-apply', (t) => {
+  for (const rebaseDirName of ['rebase-merge', 'rebase-apply']) {
+    const { git, worktree, head, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+    const rebaseDir = git('-C', worktree, 'rev-parse', '--path-format=absolute', '--git-path', rebaseDirName)
+    mkdirSync(rebaseDir, { recursive: true })
+    writeFileSync(join(rebaseDir, 'head-name'), `refs/heads/${cleanupBranch}\n`)
+
+    const result = run('remove')
+    assert.equal(result.status, 1, `${rebaseDirName}: ${result.stdout}\n${result.stderr}`)
+    assert.match(result.stderr, new RegExp(`in-progress git operation \\(${rebaseDirName}\\)`))
+    assert.equal(existsSync(worktree), true)
+    assert.equal(existsSync(rebaseDir), true)
+    assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+  }
+})
+
+function declaredSubmoduleFixture(t, { initInWorktree = true } = {}) {
+  const f = createFixture(t, { withContract: false })
+  const { fixture, repo, bin, git, gitAt } = f
+  const subsrc = join(fixture, 'subsrc')
+  mkdirSync(subsrc)
+  gitAt(subsrc, 'init', '-b', 'main')
+  gitAt(subsrc, 'config', 'user.name', 'sub-fixture')
+  gitAt(subsrc, 'config', 'user.email', 'sub@example.test')
+  writeFileSync(join(subsrc, 'README.md'), 'sub v1\n')
+  writeFileSync(join(subsrc, '.gitignore'), 'ignored/\n')
+  gitAt(subsrc, 'add', 'README.md', '.gitignore')
+  gitAt(subsrc, 'commit', '-m', 'sub v1')
+  const subInitialOid = gitAt(subsrc, 'rev-parse', 'HEAD')
+
+  writeFileSync(join(subsrc, 'README.md'), 'sub v2\n')
+  gitAt(subsrc, 'add', 'README.md')
+  gitAt(subsrc, 'commit', '-m', 'sub v2')
+  const subSecondOid = gitAt(subsrc, 'rev-parse', 'HEAD')
+
+  git('-c', 'protocol.file.allow=always', 'submodule', 'add', subsrc, 'app/deepseek-harness')
+  const primarySub = join(repo, 'app/deepseek-harness')
+  gitAt(primarySub, 'checkout', subInitialOid)
+  git('add', 'app/deepseek-harness')
+  git('commit', '-m', 'add declared submodule')
+  git('push', 'origin', 'main')
+
+  const worktree = join(repo, '.worktrees/submodule-feature')
+  const branch = 'agent/submodule-feature'
+  git('worktree', 'add', '-b', branch, worktree)
+  if (initInWorktree) {
+    git('-C', worktree, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
+  }
+  writeFileSync(join(worktree, 'feature.txt'), 'task with submodule\n')
+  git('-C', worktree, 'add', 'feature.txt')
+  git('-C', worktree, 'commit', '-m', 'task PR head')
+  git('-C', worktree, 'push', '-u', 'origin', branch)
+  const head = git('-C', worktree, 'rev-parse', 'HEAD')
+
+  git('merge', '--squash', branch)
+  git('commit', '-m', 'squashed submodule PR')
+  const merge = git('rev-parse', 'HEAD')
+  git('push', 'origin', 'main')
+
+  mockCleanupPr(bin, { branch, head, merge, number: 91 })
+
+  const run = (action, flags = ['--pr', '91'], extraEnv = {}) => {
+    const args = ['scripts/worktree.sh', action]
+    if (action !== 'clean') args.push('submodule-feature')
+    return spawnSync('/bin/bash', args.concat(flags), {
+      cwd: repo,
+      encoding: 'utf8',
+      env: Object.assign({}, process.env, {
+        PATH: `${bin}:${process.env.PATH}`,
+        OMNIMUX_SAG_INDEX: '0',
+        OMNIMUX_DEV_SNAPSHOT: join(fixture, 'absent-dev'),
+      }, extraEnv),
+    })
+  }
+
+  return { fixture, repo, bin, git, gitAt, subsrc, subInitialOid, subSecondOid, worktree, branch, head, merge, run }
+}
+
+test('verified squash cleanup: removes worktree with clean declared submodule across remove, ship, and clean', (t) => {
+  for (const action of ['remove', 'ship', 'clean']) {
+    const { repo, git, subInitialOid, worktree, branch, run } = declaredSubmoduleFixture(t)
+    const primarySubConfig = git('config', '--get-regexp', '^submodule\\.')
+    assert.match(primarySubConfig, /submodule\.app\/deepseek-harness\.active true/)
+
+    const flags = action === 'clean' ? [] : ['--pr', '91']
+    const result = run(action, flags)
+    assert.equal(result.status, 0, `${action}: ${result.stdout}\n${result.stderr}`)
+    assert.equal(existsSync(worktree), false, `${action} must remove clean declared submodule worktree`)
+    assert.equal(git('branch', '--list', branch), '')
+    assert.doesNotMatch(git('worktree', 'list', '--porcelain'), /submodule-feature/)
+    assert.equal(git('config', '--get-regexp', '^submodule\\.'), primarySubConfig, 'primary submodule config must stay intact')
+    assert.equal(git('-C', join(repo, 'app/deepseek-harness'), 'rev-parse', 'HEAD'), subInitialOid)
+  }
+})
+
+test('verified squash cleanup: removes worktree when declared submodule dir is empty with module metadata', (t) => {
+  const { git, worktree, branch, run } = declaredSubmoduleFixture(t)
+  const subDir = join(worktree, 'app/deepseek-harness')
+  rmSync(subDir, { recursive: true, force: true })
+  mkdirSync(subDir)
+  const gitdir = git('-C', worktree, 'rev-parse', '--absolute-git-dir')
+  assert.equal(existsSync(join(gitdir, 'modules/app/deepseek-harness/HEAD')), true)
+  assert.equal(git('-C', worktree, 'status', '--porcelain', '--ignore-submodules=none'), '')
+
+  const result = run('remove')
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.equal(existsSync(worktree), false)
+  assert.equal(git('branch', '--list', branch), '')
+})
+
+test('verified squash cleanup: retains worktree when declared submodule is dirty', (t) => {
+  for (const kind of ['untracked', 'modified']) {
+    const { git, worktree, branch, head, run } = declaredSubmoduleFixture(t)
+    const subDir = join(worktree, 'app/deepseek-harness')
+    const dirtyFile = kind === 'untracked' ? join(subDir, 'scratch.txt') : join(subDir, 'README.md')
+    writeFileSync(dirtyFile, `unsaved ${kind}\n`)
+
+    const result = run('remove')
+    assert.equal(result.status, 1, `${kind}: ${result.stdout}\n${result.stderr}`)
+    assert.equal(existsSync(worktree), true)
+    assert.equal(readFileSync(dirtyFile, 'utf8'), `unsaved ${kind}\n`)
+    assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
+  }
+})
+
+test('verified squash cleanup: retains worktree when declared submodule HEAD drifts from committed gitlink', (t) => {
+  const { git, gitAt, subSecondOid, worktree, branch, head, run } = declaredSubmoduleFixture(t)
+  const subDir = join(worktree, 'app/deepseek-harness')
+  gitAt(subDir, 'checkout', subSecondOid)
+
+  const result = run('remove')
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.equal(existsSync(worktree), true)
+  assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
+})
+
+test('verified squash cleanup: retains worktree when declared submodule has an active git operation', (t) => {
+  const { git, worktree, branch, head, run } = declaredSubmoduleFixture(t)
+  const subDir = join(worktree, 'app/deepseek-harness')
+  const subGitDir = git('-C', subDir, 'rev-parse', '--absolute-git-dir')
+  writeFileSync(join(subGitDir, 'MERGE_HEAD'), `${git('-C', subDir, 'rev-parse', 'HEAD')}\n`)
+
+  const result = run('remove')
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /in-progress git operation \(MERGE_HEAD\)/)
+  assert.equal(existsSync(worktree), true)
+  assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
+})
+
+test('verified squash cleanup: retains worktree when declared submodule hides edits with assume-unchanged', (t) => {
+  const { git, gitAt, worktree, branch, head, run } = declaredSubmoduleFixture(t)
+  const subDir = join(worktree, 'app/deepseek-harness')
+  gitAt(subDir, 'update-index', '--assume-unchanged', 'README.md')
+  writeFileSync(join(subDir, 'README.md'), 'hidden submodule edit\n')
+  assert.equal(git('-C', worktree, 'status', '--porcelain', '--ignore-submodules=none'), '')
+
+  const result = run('remove')
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /cannot verify the Git index for submodule/)
+  assert.equal(readFileSync(join(subDir, 'README.md'), 'utf8'), 'hidden submodule edit\n')
+  assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
+})
+
+test('verified squash cleanup: retains locked worktree containing a clean declared submodule', (t) => {
+  const { git, worktree, branch, head, run } = declaredSubmoduleFixture(t)
+  git('worktree', 'lock', worktree)
+
+  const result = run('remove')
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /Git could not remove/)
+  assert.equal(existsSync(worktree), true)
+  assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
+})
+
+test('verified squash cleanup: retains undeclared nested Git checkout alongside or inside a declared submodule', (t) => {
+  for (const location of ['sibling', 'inside-submodule']) {
+    const { git, gitAt, worktree, branch, head, run } = declaredSubmoduleFixture(t)
+    const rogue = location === 'sibling'
+      ? join(worktree, '.worktrees/rogue-checkout')
+      : join(worktree, 'app/deepseek-harness/ignored/nested-rogue')
+    mkdirSync(rogue, { recursive: true })
+    gitAt(rogue, 'init', '-b', 'main')
+    writeFileSync(join(rogue, 'draft.txt'), 'unsaved rogue\n')
+    assert.equal(git('-C', worktree, 'status', '--porcelain', '--ignore-submodules=none'), '')
+
+    const result = run('remove')
+    assert.equal(result.status, 1, `${location}: ${result.stdout}\n${result.stderr}`)
+    assert.match(result.stderr, /contains a nested Git checkout/)
+    assert.equal(readFileSync(join(rogue, 'draft.txt'), 'utf8'), 'unsaved rogue\n')
+    assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
+  }
+})
+
+test('verified squash cleanup: retains worktree when sibling submodule alternates depends on it', (t) => {
+  const { repo, git, worktree, branch, head, run } = declaredSubmoduleFixture(t)
+  const targetGitDir = git('-C', worktree, 'rev-parse', '--absolute-git-dir')
+  const targetObjects = join(targetGitDir, 'modules/app/deepseek-harness/objects')
+
+  const siblingWt = join(repo, '.worktrees/sibling-dependent')
+  git('worktree', 'add', '-b', 'agent/sibling-dependent', siblingWt, 'origin/main')
+  git('-C', siblingWt, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
+  const sibSubGitDir = git('-C', join(siblingWt, 'app/deepseek-harness'), 'rev-parse', '--absolute-git-dir')
+  writeFileSync(join(sibSubGitDir, 'objects/info/alternates'), `${targetObjects}\n`)
+
+  const result = run('remove')
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /alternates depends on/)
+  assert.equal(existsSync(worktree), true)
+  assert.equal(existsSync(targetObjects), true)
+  assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
+})

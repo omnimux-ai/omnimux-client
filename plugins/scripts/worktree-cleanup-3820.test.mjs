@@ -10,7 +10,18 @@ describe('worktree.sh 清理路径 (#3820)', () => {
   it('交付和失败回收都服从 Git 的普通删除检查', () => {
     assert.match(source, /worktree remove -- "\$\{wt\}"/)
     assert.match(source, /branch -d -- "\$\{branch\}"/)
-    assert.doesNotMatch(source, /worktree remove[^\n]*--force|branch -D\b|rm -rf/)
+    assert.doesNotMatch(source, /branch -D\b|rm -rf|--force[^\n]*--force/)
+
+    const start = source.indexOf('\nremove_verified_task_worktree() {')
+    const end = source.indexOf('\ncmd_ship() {', start)
+    assert.notEqual(start, -1, '必须能定位 remove_verified_task_worktree')
+    assert.notEqual(end, -1, '必须能定位 cmd_ship')
+    const verifiedRemove = source.slice(start, end)
+    const outsideRemove = source.slice(0, start) + source.slice(end)
+    assert.doesNotMatch(outsideRemove, /worktree remove[^\n]*--force/)
+    assert.match(verifiedRemove, /CLEANUP_SUBMODULE_FORCE/)
+    assert.match(verifiedRemove, /worktree_is_locked "\$\{wt\}"/)
+    assert.match(verifiedRemove, /worktree remove --force -- "\$\{wt\}"/)
   })
 })
 
