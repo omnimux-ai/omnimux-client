@@ -33,6 +33,7 @@
     "!src/host/bot-tasks-modules.test.js",
     "!src/host/chat-index.test.js",
     "!src/host/close-guard.test.js",
+    "!src/host/cross-boundary-guard-modules.test.js",
     "!src/host/delivery.test.js",
     "!src/host/extra-folders.test.js",
     "!src/host/folders.test.js",
