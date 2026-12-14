@@ -462,3 +462,90 @@ test('A10 数据源是静态分析：扫描器自身不读取任何界面黑名�
     assert.ok(!self.includes(banned), `扫描器不得依赖黑名单常量 ${banned}`)
   }
 })
+
+/* ------------------------------------------------------------------ --diff 与单仓根 CLI 测试 */
+
+import { withFixtureRepo } from './lib/git-fixture-repo.mjs'
+
+test('单仓根调用 findRepoRoot 也能定位 plugins/ 而不扫描 0 文件', () => {
+  withFixtureRepo((repo) => {
+    repo.write('package.json', JSON.stringify({ name: 'monorepo-root' }))
+    repo.write('plugins/package.json', JSON.stringify({ name: 'omnimux-dsh' }))
+    repo.write('plugins/plugins/omnimux-demo/src/a.js', 'export function f() {\n  try { x() } catch {}\n}\n')
+    const res = runScanner(repo.root, ['--json'])
+    assert.equal(res.status, 0, res.stderr)
+    const doc = JSON.parse(res.stdout)
+    assert.equal(doc.scanned, 1)
+    assert.equal(doc.total, 1)
+    assert.equal(doc.violations[0].path, 'plugins/omnimux-demo/src/a.js')
+  }, 'silent-catch-monorepo-cli-')
+})
+
+test('--diff --base/--head：阻断净新增 SC1 与 SC2，放行仅新增 SC3 或行号漂移，支持 --json 与僵尸豁免校验', () => {
+  withFixtureRepo((repo) => {
+    repo.git(['config', 'core.autocrlf', 'false'])
+    repo.write('package.json', JSON.stringify({ name: 'monorepo-root' }))
+    repo.write('plugins/package.json', JSON.stringify({ name: 'omnimux-dsh' }))
+    repo.write('plugins/plugins/omnimux-demo/src/a.js', 'export function f() {\n  try { existing() } catch {}\n}\n')
+    const baseSha = repo.commit('base')
+    const workspaceRoot = join(repo.root, 'plugins')
+
+    // Commit 1: add SC1 -> exit 1 (blocking)
+    repo.write('plugins/plugins/omnimux-demo/src/a.js', 'export function f() {\n  try { existing() } catch {}\n  try { added() } catch {}\n}\n')
+    const sc1Sha = repo.commit('add sc1')
+    const rSc1 = runScanner(workspaceRoot, ['--diff', '--base', baseSha, '--head', sc1Sha])
+    assert.equal(rSc1.status, 1, rSc1.stdout + rSc1.stderr)
+    assert.match(rSc1.stdout, /SC1/)
+
+    const rJson = runScanner(workspaceRoot, ['--diff', '--base', baseSha, '--head', sc1Sha, '--json'])
+    assert.equal(rJson.status, 1)
+    const parsed = JSON.parse(rJson.stdout)
+    assert.equal(parsed.mode, 'diff')
+    assert.equal(parsed.hits.length, 1)
+    assert.equal(parsed.hits[0].rule, 'SC1')
+    assert.deepEqual(parsed.staleEntries, [])
+    assert.equal(parsed.error, null)
+
+    // Commit 2 vs base: replace added SC1 with SC2 -> exit 1 (blocking)
+    repo.write('plugins/plugins/omnimux-demo/src/a.js', 'export function f() {\n  try { existing() } catch {}\n  try { added() } catch { /* only comment */ }\n}\n')
+    const sc2Sha = repo.commit('add sc2')
+    const rSc2 = runScanner(workspaceRoot, ['--diff', '--base', baseSha, '--head', sc2Sha])
+    assert.equal(rSc2.status, 1, rSc2.stdout + rSc2.stderr)
+    assert.match(rSc2.stdout, /SC2/)
+
+    // Commit 3 vs base: shift existing SC1 down and add SC3 -> exit 0 (non-blocking)
+    repo.write('plugins/plugins/omnimux-demo/src/a.js', [
+      '',
+      '',
+      'export function f() {',
+      '  try { existing() } catch {}',
+      '  try { third() } catch { return null }',
+      '}',
+      '',
+    ].join('\n'))
+    const sc3Sha = repo.commit('shift sc1 and add sc3')
+    const rSc3 = runScanner(workspaceRoot, ['--diff', '--base', baseSha, '--head', sc3Sha])
+    assert.equal(rSc3.status, 0, rSc3.stdout + rSc3.stderr)
+    assert.match(rSc3.stdout, /SC3/)
+
+    // Also test stale allowlist in --diff mode -> exit 1
+    repo.write('plugins/scripts/silent-catch-allowlist.json', JSON.stringify({
+      entries: [{ rule: 'SC1', path: 'plugins/omnimux-demo/src/a.js', line: 99, reason: 'Stale allowlist line should fail' }],
+    }))
+    const rStale = runScanner(workspaceRoot, ['--diff', '--base', baseSha, '--head', sc3Sha])
+    assert.equal(rStale.status, 1, rStale.stdout + rStale.stderr)
+    assert.match(rStale.stdout, /僵尸豁免/)
+  }, 'silent-catch-diff-cli-')
+})
+
+test('--diff 参数错误与失效基线严格 fail-closed（退出码 2）', () => {
+  withFixtureRepo((repo) => {
+    repo.write('plugins/package.json', JSON.stringify({ name: 'omnimux-dsh' }))
+    repo.write('plugins/plugins/omnimux-demo/src/a.js', 'export const ok = 1\n')
+    repo.commit('init')
+    const workspaceRoot = join(repo.root, 'plugins')
+
+    assert.equal(runScanner(workspaceRoot, ['--diff']).status, 2)
+    assert.equal(runScanner(workspaceRoot, ['--diff', '--base', 'nonexistent-ref-xyz']).status, 2)
+  }, 'silent-catch-diff-err-')
+})

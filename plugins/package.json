@@ -55,6 +55,7 @@
     "check:boundaries": "node scripts/verify-plugin-boundaries.mjs",
     "verify:product-baseline": "node scripts/verify-product-baseline.mjs",
     "verify:silent-catch": "node scripts/verify-silent-catch.mjs",
+    "verify:silent-catch:diff": "node scripts/verify-silent-catch.mjs --diff --base origin/main",
     "verify:no-cycles": "node scripts/verify-no-cycles.mjs",
     "test:no-cycles": "node --test scripts/verify-no-cycles.test.mjs",
     "build:host-kit": "node packages/host-kit/scripts/bundle.mjs --all",

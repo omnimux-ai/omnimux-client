@@ -101,6 +101,7 @@ jobs:
           node --check scripts/verify-next-shell-selectors.mjs
           node --check scripts/generate-featured-skills.mjs
           node --check scripts/report-blocker.mjs
+          node --check scripts/lib/silent-catch-core.mjs
           node --check scripts/lib/silent-catch-delta.mjs
           node --check scripts/verify-fix-regression-test.mjs
           node --check scripts/analyze-lessons-signals.mjs
@@ -189,6 +190,16 @@ jobs:
             regression_base="${QA_HEAD}^1"
           fi
           node scripts/verify-fix-regression-test.mjs . "$regression_base" --head "$QA_HEAD"
+
+      # 静默吞错增量门禁（零新增棘轮）：仅拦截本 PR 新增的未豁免 SC1（空 catch）与 SC2（仅注释 catch），
+      # 存量不阻断、SC3 仅告警；豁免清单出现僵尸条目一并失败。
+      - name: Silent catch zero-net-increase gate
+        run: |
+          silent_catch_base="$QA_BASE"
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            silent_catch_base="${QA_HEAD}^1"
+          fi
+          node scripts/verify-silent-catch.mjs --diff --base "$silent_catch_base" --head "$QA_HEAD"
 
       # 侧栏契约门禁：真实装配 8 个 Stage + market 全生命周期（JSDOM + 真实
       # dsh-ui-kit 缝位）。file: 依赖在全仓 install 下可解析、kit lib 产物已
