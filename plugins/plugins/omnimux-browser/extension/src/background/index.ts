@@ -36,6 +36,7 @@ import { createMediaGrants, isOwnFloatingPanel } from './media-grants.ts'
  */
 
 import {
+  BRIDGE_COMPLETE_TEXT_METHOD,
   BRIDGE_INJECT_BROWSER_SNAPSHOT_METHOD,
   DEFAULT_SNAPSHOT_MAX_CHARS,
   isRespondResult,
@@ -44,22 +45,26 @@ import {
   type ToolErrorCode,
 } from 'omnimux-browser/src/protocol.ts'
 import type { ServerFrame } from 'omnimux-browser/src/protocol.ts'
+import { BRIDGE_PATH } from 'omnimux-browser/src/protocol.ts'
 import {
-  BRIDGE_CONFIG_PATH,
-  BRIDGE_PATH,
-  BRIDGE_COMPLETE_TEXT_METHOD,
-  BRIDGE_TWEET_WRITER_METHOD,
-  BRIDGE_EVALUATE_DECISION_METHOD,
-  BRIDGE_APPEND_COPILOT_LOG_METHOD,
-  BRIDGE_TEXT_GENERATION_METHOD,
-  parseTweetWriterOutcome,
-  parseTweetWriterRequest,
-} from 'omnimux-browser/src/protocol.ts'
+  canonicalLoopbackUrl,
+  discoverBridge,
+  LEGACY_LOCAL_URL,
+  normalizeSettings,
+  probeBridge,
+  SETTINGS_DEFAULTS,
+  type Settings,
+} from './bridge-discovery.ts'
+import { createPairingController } from './pairing.ts'
+import { createNotificationController } from './notifications.ts'
+import { createTextGenerationController, TextGenerationPinError } from './text-generation.ts'
+import {
+  createHostSaveClient,
+  readHoveredMedia,
+  readTiktokShortcut,
+} from './host-save-client.ts'
 import { BridgeClient, type BridgeState } from './bridge.ts'
 import { createRpc } from './rpc.ts'
-import { SessionTextCollector } from './session-completion.ts'
-import { providerForModelId } from '../shared/model-catalog.ts'
-import { DISCOVERY_PORTS } from '../shared/discovery-ports.ts'
 import {
   clearAllInputStates,
   dispatchOpenTab,
@@ -81,15 +86,11 @@ import {
   isApprovalDecision,
   type ApprovalAuthorization,
   type ApprovalPrompt,
-  type ApprovalRequest,
 } from '../security/approval.ts'
 import { getUiLocale, loadUiLocalePreference, watchUiLocalePreference } from '../i18n.ts'
 import { bindOpenedTabAffinity } from './open-tab-binding.ts'
 import { InteractionResponseRouter } from './responses.ts'
-import {
-  actionCoveredByTrustedOrigins,
-  normalizeTrustedOrigin,
-} from '../security/trusted-origins.ts'
+import { actionCoveredByTrustedOrigins } from '../security/trusted-origins.ts'
 import { TransientEventCache } from './transient-events.ts'
 import {
   TabAffinityController,
@@ -113,7 +114,7 @@ import {
   saveTargetFromClassification,
   type SaveTargetClassification,
 } from './save-target.ts'
-import { loopbackFetch, readStoredBridgeToken, setLoopbackBridgeToken } from '../shared/loopback-fetch.ts'
+import { loopbackFetch, setLoopbackBridgeToken } from '../shared/loopback-fetch.ts'
 import {
   claimAccountRefresh,
   closeRefreshedTab,
@@ -135,16 +136,12 @@ import { PanelPresence } from './panel-presence.ts'
 import { normalizeSaveRequestId, saveImageAssetRpc } from './save-image-assets.ts'
 import type { HoveredMedia } from '../content/media-hover/types.ts'
 import { TIKTOK_RUNTIME_MESSAGE } from '../content/tiktok-scene/messages.ts'
-import {
-  discoverHostBase,
-  httpBaseFromBridgeUrl,
-  requestInspirationSave,
-  requestMediaExport,
-  type ExportKind,
-  type ExportOutcome,
-} from './media-export.ts'
+import { httpBaseFromBridgeUrl } from './media-export.ts'
 import { startMediaDownload } from './media-download.ts'
 import { createXVariantLookup } from './x-video-variants.ts'
+
+export type { Settings }
+export { TextGenerationPinError }
 
 /**
  * Cached reader for one X post's public video variants.
@@ -153,156 +150,6 @@ import { createXVariantLookup } from './x-video-variants.ts'
  * so no credential or page cookie is involved.
  */
 const lookupXVariant = createXVariantLookup({ fetch: (input, init) => fetch(input, init) })
-
-/** User settings persisted in chrome.storage.local. */
-export interface Settings {
-  bridgeUrl: string
-  token: string
-  sharePageContent: 'ask' | 'auto' | 'off'
-  /** Allow every browser operation without an approval prompt. */
-  unrestrictedBrowserAccess: boolean
-  /** Origins whose state-changing actions may run without another prompt. */
-  trustedActionOrigins: string[]
-  /** Show an OS notification when no side panel can display an approval. */
-  approvalNotifications: boolean
-  /** Restore the current tab and page path's conversation when the panel reopens. */
-  autoResumeSession: boolean
-  /** Explicitly opt in to high-privilege Chrome DevTools tools (default OFF). */
-  devtoolsEnabled: boolean
-  /**
-   * Model the one-shot text generation (page Copilot bodies) is pinned to.
-   *
-   * An empty string is the documented "follow the chat model" choice: the
-   * temporary session then inherits the host default exactly as it did before
-   * this setting existed. It is never inferred from the chat model here —
-   * the two consumption scenarios stay independently configurable (#3629).
-   */
-  textModel: string
-  /** Provider that owns {@link textModel}; empty when the model id is enough. */
-  textProvider: string
-  /** Reasoning effort for {@link textModel}; empty when it has no reasoning. */
-  textEffort: string
-}
-
-const SETTINGS_DEFAULTS: Settings = {
-  // 空地址 = 自动探测本机 dsh（零配置）；手动填地址时优先手动。
-  bridgeUrl: '',
-  token: '',
-  sharePageContent: 'auto',
-  unrestrictedBrowserAccess: false,
-  trustedActionOrigins: [],
-  approvalNotifications: true,
-  autoResumeSession: true,
-  devtoolsEnabled: false,
-  // 空串 = 跟随对话模型 / 宿主默认；文本生成用途独立于对话模型配置。
-  textModel: '',
-  textProvider: '',
-  textEffort: '',
-}
-
-const LEGACY_LOCAL_URL = 'ws://127.0.0.1:3080'
-
-/** 探测本机 dsh 的桥地址：fetch /ext/bridge-config 直到成功。优先匹配 OmniMux Dev (45120) 及用户指定端口。 */
-async function discoverBridge(shouldContinue: () => boolean = () => true): Promise<string | undefined> {
-  let prioritizedPorts = [...DISCOVERY_PORTS]
-  try {
-    const saved = (await chrome.storage.local.get('omnimux_target_port'))?.omnimux_target_port
-    const p = saved ? parseInt(saved, 10) : undefined
-    if (p && !isNaN(p)) {
-      prioritizedPorts = [p, ...DISCOVERY_PORTS.filter((x) => x !== p)]
-    }
-  } catch {
-    // Ignore storage failure
-  }
-
-  // Start every probe at once but read the answers in priority order, so a
-  // 30-port bounded sweep still costs one timeout instead of 30. Later probes
-  // may resolve after the winner; their rejections are all handled below.
-  const probes = prioritizedPorts.map(async (port): Promise<string | undefined> => {
-    if (!shouldContinue()) return undefined
-    try {
-      const response = await loopbackFetch(`http://127.0.0.1:${port}/ext/bridge-config`, {
-        signal: AbortSignal.timeout(1_000),
-      })
-      if (!shouldContinue()) return undefined
-      if (response.ok) {
-        const body = await response.json().catch(() => ({})) as { wsUrl?: unknown }
-        if (typeof body.wsUrl === 'string' && body.wsUrl.startsWith('ws://')) return body.wsUrl
-      }
-    } catch {
-      // 该端口没有 dsh 或未挂桥：试下一个。
-    }
-    return undefined
-  })
-  for (const probe of probes) {
-    const url = await probe
-    if (url !== undefined) return url
-    if (!shouldContinue()) return undefined
-  }
-
-  // 兜底：如果所有端口都没返回 /ext/bridge-config，寻找第一个活跃的 DSH / OmniMux 实例端口
-  const rootProbes = prioritizedPorts.map(async (port): Promise<string | undefined> => {
-    if (!shouldContinue()) return undefined
-    try {
-      const response = await loopbackFetch(`http://127.0.0.1:${port}/`, {
-        signal: AbortSignal.timeout(600),
-      })
-      if (response.status > 0) return `ws://127.0.0.1:${port}/ext/bridge`
-    } catch {
-      // 端口未运行
-    }
-    return undefined
-  })
-  for (const probe of rootProbes) {
-    const url = await probe
-    if (url !== undefined) return url
-    if (!shouldContinue()) return undefined
-  }
-  return undefined
-}
-
-/** Whether a bridge WebSocket URL points at a local loopback instance. */
-function isLocalBridgeAddress(url: string): boolean {
-  try {
-    const parsed = new URL(url)
-    return parsed.hostname === '127.0.0.1'
-      || parsed.hostname === 'localhost'
-      || parsed.hostname === '::1'
-      || parsed.hostname === '[::1]'
-  } catch {
-    return false
-  }
-}
-
-/** Normalize loopback aliases (`localhost`, `[::1]`) to the extension CSP's `127.0.0.1`. */
-function canonicalLoopbackUrl(raw: string): string {
-  if (!isLocalBridgeAddress(raw)) return raw
-  try {
-    const parsed = new URL(raw)
-    parsed.hostname = '127.0.0.1'
-    return parsed.toString()
-  } catch {
-    return raw
-  }
-}
-
-/** Avoid opening a noisy loopback WebSocket until the local bridge responds cleanly on /ext/bridge-config. */
-async function probeBridge(url: string): Promise<boolean> {
-  try {
-    if (!isLocalBridgeAddress(url)) return true
-    const target = new URL(canonicalLoopbackUrl(url))
-    target.protocol = target.protocol === 'wss:' ? 'https:' : 'http:'
-    target.pathname = BRIDGE_CONFIG_PATH
-    target.search = ''
-    target.hash = ''
-    const response = await loopbackFetch(target, { signal: AbortSignal.timeout(1_200) }).catch(() => null)
-    if (response === null || !response.ok) return false
-    const body = await response.json().catch(() => null) as { wsUrl?: unknown } | null
-    return typeof body?.wsUrl === 'string' && /^wss?:\/\//i.test(body.wsUrl)
-  } catch {
-    return false
-  }
-}
 
 /**
  * The bridge address automatic discovery last found.
@@ -337,15 +184,13 @@ let settingsPersistence = Promise.resolve()
 let caps: BridgeCaps | null = null
 let bridge: BridgeClient | null = null
 let rpc: ReturnType<typeof createRpc> | null = null
-interface PendingSessionCompletion {
-  collector: SessionTextCollector
-  resolve: (text: string) => void
-  reject: (error: Error) => void
-  timer: ReturnType<typeof setTimeout>
-}
-/** Poster opinions waiting on a temporary session turn, keyed by session id. */
-const pendingSessionCompletions = new Map<string, PendingSessionCompletion>()
 const panelPorts = new Set<chrome.runtime.Port>()
+const hostSave = createHostSaveClient({
+  getSettings: () => settings,
+  getDiscoveredBridgeUrl: () => discoveredBridgeUrl,
+  getDiscoveredHostBase: () => discoveredHostBase,
+  setDiscoveredHostBase: (base) => { discoveredHostBase = base },
+})
 const BRIDGE_KEEPALIVE_ALARM = 'bridge-keepalive'
 /** Invalidates an asynchronous discovery attempt when its panel lease ends. */
 let bridgeStartRevision = 0
@@ -493,32 +338,6 @@ async function persistSettings(next: Partial<Settings>): Promise<void> {
     && unrestrictedRevocation === undefined) {
     unrestrictedAccessActive = true
     syncSelectionWatch()
-  }
-}
-
-function normalizeSettings(candidate: Settings): Settings {
-  const trusted = Array.isArray(candidate.trustedActionOrigins)
-    ? [...new Set(candidate.trustedActionOrigins.map(normalizeTrustedOrigin).filter((entry): entry is string => entry !== undefined))].sort()
-    : []
-  const sharePageContent = candidate.sharePageContent === 'auto' || candidate.sharePageContent === 'off'
-    ? candidate.sharePageContent
-    : candidate.sharePageContent === 'ask' ? 'ask' : 'auto'
-  // The text-generation trio is part of the persisted settings object: a
-  // normalizer that dropped them would silently reset the user's choice on
-  // every worker restart, so a non-string (corrupt store) becomes the
-  // documented "follow the chat model" empty value instead.
-  const textString = (value: unknown): string => (typeof value === 'string' ? value : '')
-  return {
-    ...candidate,
-    sharePageContent,
-    unrestrictedBrowserAccess: candidate.unrestrictedBrowserAccess === true,
-    trustedActionOrigins: trusted,
-    approvalNotifications: candidate.approvalNotifications !== false,
-    autoResumeSession: candidate.autoResumeSession !== false,
-    devtoolsEnabled: candidate.devtoolsEnabled === true,
-    textModel: textString(candidate.textModel),
-    textProvider: textString(candidate.textProvider),
-    textEffort: textString(candidate.textEffort),
   }
 }
 
@@ -739,173 +558,18 @@ function broadcastEvent(frame: ServerFrame): void {
 
 // ---- Task completion notifications (F3) ----
 
-const TASK_NOTIFICATION_PREFIX = 'dsh-browser-task:'
-/** sessionId → last user prompt + current turn; bounded so stale entries die. */
-const taskPrompts = new Map<string, { prompt: string; turn: number }>()
-/** Session + turn waiting for a panel to consume after a notification click. */
-let pendingTaskLocate: { sessionId: string; turn: number } | null = null
-
-function taskNotificationId(sessionId: string, turn: number): string {
-  return `${TASK_NOTIFICATION_PREFIX}${sessionId}:${turn}`
-}
-
-function eventMessageText(event: { data?: unknown }): string {
-  const data = event.data
-  if (typeof data !== 'object' || data === null) return ''
-  const message = (data as { message?: unknown }).message ?? data
-  if (typeof message !== 'object' || message === null) return ''
-  const source = (message as { source?: { kind?: unknown } }).source
-  if (source?.kind !== 'user') return ''
-  const content = (message as { content?: unknown }).content
-  if (!Array.isArray(content)) return ''
-  return content
-    .filter((block): block is { type: string; text: string } =>
-      typeof block === 'object' && block !== null
-      && (block as { type?: unknown }).type === 'text'
-      && typeof (block as { text?: unknown }).text === 'string')
-    .map((block) => block.text)
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-function clipText(text: string, limit: number): string {
-  const normalized = text.replace(/\s+/g, ' ').trim()
-  return normalized.length <= limit ? normalized : `${normalized.slice(0, limit - 1).trimEnd()}…`
-}
-
-/**
- * Resolve a temporary poster-opinion session from its event stream.
- * Returns after the first matching collector reaches a final outcome.
- */
-function observeSessionCompletion(frame: ServerFrame): void {
-  for (const [sessionId, entry] of pendingSessionCompletions) {
-    if (!entry.collector.push(frame)) continue
-    if (entry.collector.outcome === null) return
-    clearTimeout(entry.timer)
-    pendingSessionCompletions.delete(sessionId)
-    const outcome = entry.collector.outcome
-    if (!outcome.ok) {
-      entry.reject(new Error(outcome.error || '会话没有完成'))
-      return
-    }
-    if (entry.collector.text.trim() === '') {
-      entry.reject(new Error('会话没有返回正文'))
-      return
-    }
-    entry.resolve(entry.collector.text)
-    return
-  }
-}
-
-/**
- * Watch session events for task lifecycle facts the panel cannot see with no
- * window open: user prompts seed the notification copy, turn/end fires it.
- */
-function observeSessionEvent(frame: ServerFrame): void {
-  const payload = (frame as { frame?: { method?: string; payload?: unknown } }).frame
-  if (payload?.method !== 'session/event' || typeof payload.payload !== 'object' || payload.payload === null) return
-  const record = payload.payload as { sessionId?: unknown; event?: { type?: string; seq?: number; data?: unknown } }
-  const sessionId = record.sessionId
-  const event = record.event
-  if (typeof sessionId !== 'string' || event === undefined || event.type === undefined) return
-  if (event.type === 'user/message') {
-    const text = eventMessageText(event)
-    if (text !== '') taskPrompts.set(sessionId, { prompt: text, turn: taskPrompts.get(sessionId)?.turn ?? 0 })
-    // Bound unbounded session churn: keep the newest 64 prompt records.
-    if (taskPrompts.size > 64) {
-      const oldest = taskPrompts.keys().next().value
-      if (oldest !== undefined) taskPrompts.delete(oldest)
-    }
-    return
-  }
-  if (event.type === 'turn/start') {
-    const turn = (event.data as { turn?: unknown } | undefined)?.turn
-    const current = taskPrompts.get(sessionId)
-    taskPrompts.set(sessionId, {
-      prompt: current?.prompt ?? '',
-      turn: typeof turn === 'number' ? turn : (current?.turn ?? 0) + 1,
-    })
-    return
-  }
-  if (event.type === 'turn/end') {
-    // A panel showing the conversation already sees the row land; the system
-    // notification exists only for the no-panel case.
-    if (panelPorts.size > 0) return
-    const info = taskPrompts.get(sessionId)
-    const turn = info?.turn ?? 0
-    const reason = (event.data as { reason?: { kind?: unknown } } | undefined)?.reason
-    const failed = reason?.kind === 'error' || reason?.kind === 'canceled'
-    const zh = getUiLocale() === 'zh'
-    const title = failed
-      ? (zh ? '任务未完成' : 'Task failed')
-      : (zh ? '任务完成' : 'Task completed')
-    const preview = info !== undefined && info.prompt !== ''
-      ? clipText(info.prompt, 60)
-      : (zh ? `第 ${turn} 个任务` : `Task ${turn}`)
-    pendingTaskLocate = { sessionId, turn }
-    void Promise.resolve(chrome.notifications.create(taskNotificationId(sessionId, turn), {
-      type: 'basic',
-      iconUrl: chrome.runtime.getURL('assets/icons/icon128.png'),
-      title,
-      message: preview,
-      requireInteraction: true,
-    })).catch(() => {})
-  }
-}
-
-function broadcastApprovalResolved(id: string): void {
-  for (const port of panelPorts) {
-    try { port.postMessage({ type: 'approval.resolved', id }) } catch { /* port already closed */ }
-  }
-}
-
-const APPROVAL_NOTIFICATION_PREFIX = 'dsh-browser-approval:'
-
-function approvalNotificationId(id: string): string {
-  return `${APPROVAL_NOTIFICATION_PREFIX}${id}`
-}
-
-function deliverApproval(request: ApprovalRequest): boolean {
-  let delivered = false
-  for (const port of panelPorts) {
-    try {
-      port.postMessage({ type: 'approval.request', request })
-      delivered = true
-    } catch { /* port already closed */ }
-  }
-  return delivered
-}
-
-function notifyApproval(request: ApprovalRequest, _windowId: number): void {
-  if (!settings.approvalNotifications) return
-  const copy = getUiLocale() === 'zh'
-    ? {
-        title: '浏览器操作等待确认',
-        message: '点击通知打开 dsh 浏览器助手，并在 60 秒内确认或拒绝。',
-      }
-    : {
-        title: 'Browser action awaiting approval',
-        message: 'Click to open dsh Browser Assistant, then allow or deny within 60 seconds.',
-      }
-  void Promise.resolve(chrome.notifications.create(approvalNotificationId(request.id), {
-    type: 'basic',
-    iconUrl: chrome.runtime.getURL('assets/icons/icon128.png'),
-    title: copy.title,
-    message: copy.message,
-    requireInteraction: true,
-  })).catch(() => {})
-}
-
-function clearApprovalNotification(id: string): void {
-  void Promise.resolve(chrome.notifications.clear(approvalNotificationId(id))).catch(() => {})
-}
+const notifications = createNotificationController({
+  panelPorts,
+  getSettings: () => settings,
+  getApprovalWindowId: (id) => approvals.windowId(id),
+  openAssistantPanel: (windowId) => openAssistantPanel(windowId),
+})
 
 const approvals = new ApprovalCoordinator({
-  deliver: deliverApproval,
-  notify: notifyApproval,
-  clearNotification: clearApprovalNotification,
-  resolved: broadcastApprovalResolved,
+  deliver: notifications.deliverApproval,
+  notify: notifications.notifyApproval,
+  clearNotification: notifications.clearApprovalNotification,
+  resolved: notifications.broadcastApprovalResolved,
 })
 
 const debuggerBroker = createDebuggerBroker({
@@ -1773,7 +1437,7 @@ async function startBridge(): Promise<void> {
       onStateChange: (state) => {
         if (state !== 'connected') {
           cancelAllToolCalls()
-          failPendingImageAssetSaves()
+          hostSave.failPendingImageAssetSaves()
           interactionResponses.failAll(responseMessages().disconnected)
           transientEvents.clear()
           clearAllInputStates()
@@ -1789,8 +1453,8 @@ async function startBridge(): Promise<void> {
         if (frame.t === 'event') {
           transientEvents.ingest(frame)
           broadcastEvent(frame)
-          observeSessionEvent(frame)
-          observeSessionCompletion(frame)
+          notifications.observeSessionEvent(frame)
+          textGeneration.observeSessionCompletion(frame)
         }
         else if (frame.t === 'tool.call') routeToolCall(frame)
         else if (frame.t === 'tool.cancel') cancelToolCall(frame.id)
@@ -1815,153 +1479,6 @@ async function startBridge(): Promise<void> {
     void Promise.resolve(chrome.storage?.session?.set?.({ omnimux_bridge_claimed: true })).catch(() => {})
   }
   bridge.start(url, settings.token)
-}
-
-/** Twitter-copilot generation log ring buffer (Issue #3100). */
-const TWITTER_COPILOT_LOG_KEY = 'omnimux_twitter_copilot_log'
-const TWITTER_COPILOT_LOG_LIMIT = 100
-
-/** Gateway RPC with a helpful error when the bridge is down. */
-function unwrapHostValue(raw: unknown): unknown {
-  const response = (raw as { result?: { ok?: boolean; value?: unknown; error?: { message?: string } } } | null)?.result
-  if (response === undefined) return raw
-  if (response.ok === false) {
-    throw new Error(response.error?.message || 'host rpc failed')
-  }
-  return response.value
-}
-
-/**
- * A failed pin is the user's explicit text model being unusable.
- *
- * It is a distinct error type because the caller must NOT paper over it with
- * the `bridge.completeText` fallback: that would silently generate the body
- * with a different model than the user chose.
- */
-export class TextGenerationPinError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'TextGenerationPinError'
-  }
-}
-
-/**
- * Resolve the provider the pin frame must carry (#3629).
- *
- * The host's `session/selectModel` strict codec lists `provider` as required, so
- * a pin without one is rejected before any model selection happens. The saved
- * value wins; an empty one is looked up in the live catalog by model id — the
- * same group/provider/id/name rules the settings panel uses. An unresolvable
- * provider is a user-visible failure, never a pin frame with an empty provider.
- */
-async function resolveTextProvider(modelId: string, savedProvider: string): Promise<string> {
-  if (savedProvider !== '') return savedProvider
-  let catalog: unknown
-  try {
-    catalog = unwrapHostValue(await gatewayRpc('session.modelCatalog', {}))
-  } catch {
-    // An unreachable catalog cannot prove the model has a provider: fall through
-    // to the explicit failure below instead of pinning with an empty provider.
-    catalog = undefined
-  }
-  const provider = providerForModelId(catalog, modelId)
-  if (provider !== undefined && provider !== '') return provider
-  const zh = getUiLocale() === 'zh'
-  throw new TextGenerationPinError(zh
-    ? `无法解析模型「${modelId}」的提供方：请在设置 → 文本生成模型与推理等级中选择模型目录里的模型`
-    : `Cannot resolve a provider for model "${modelId}": pick a model from the catalog in Settings → Text Generation Model & Reasoning`)
-}
-
-/** Pin the temporary generation session to the configured text model. */
-async function pinTextGeneration(sessionId: string, provider: string, model: string, effort: string): Promise<void> {
-  const payload: Record<string, unknown> = { sessionId, model, provider }
-  if (effort !== '') payload.reasoningEffort = effort
-  try {
-    await gatewayRpc(BRIDGE_TEXT_GENERATION_METHOD, payload)
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error)
-    const zh = getUiLocale() === 'zh'
-    throw new TextGenerationPinError(zh
-      ? `文本生成模型不可用（${model}）：${reason}`
-      : `Text generation model unavailable (${model}): ${reason}`)
-  }
-}
-
-/**
- * Fallback completion RPC (#3629).
- *
- * A configured text model rides along, so the fallback cannot quietly answer
- * with the host default or the chat model. With no text model configured the
- * payload is byte-for-byte the historical one — the "unset means today's
- * behavior" half of the contract, kept as its own call site on purpose.
- */
-function completeTextFallbackRpc(systemPrompt: string, userMessage: string, model: string): Promise<unknown> {
-  if (model === '') {
-    return gatewayRpc(BRIDGE_COMPLETE_TEXT_METHOD, { prompt: userMessage, system: systemPrompt })
-  }
-  return gatewayRpc(BRIDGE_COMPLETE_TEXT_METHOD, {
-    prompt: userMessage,
-    system: systemPrompt,
-    model,
-  })
-}
-
-/**
- * Generate one opinion through a temporary chat session.
- *
- * The host creates the session lazily on the first prompt; the turn is then
- * read from assistant/message and turn/end events. Purge runs in `finally` so
- * a failed turn never leaves the temporary session behind.
- *
- * When a text model is configured the session is pinned to it before the
- * prompt is forwarded (#3629): the provider is resolved first (the host rejects
- * a pin without one), then the pin is awaited on purpose — the host applies
- * frames in order, and a body generated by an unpinned session would be the
- * exact silent fallback this setting exists to prevent.
- */
-async function completeTextWithSession(
-  system: string,
-  user: string,
-  selection: Pick<Settings, 'textModel' | 'textProvider' | 'textEffort'>,
-): Promise<string> {
-  const created = unwrapHostValue(await gatewayRpc('session.create', {})) as { sessionId?: unknown } | undefined
-  const sessionId = typeof created?.sessionId === 'string' ? created.sessionId : ''
-  if (sessionId === '') throw new Error('会话创建失败')
-
-  try {
-    if (selection.textModel !== '') {
-      // provider 必须先解析出来：宿主的 strict codec 拒绝缺 provider 的 selectModel，
-      // 解析不到就直接报错，绝不发一帧注定被拒的钉定。
-      const provider = await resolveTextProvider(selection.textModel, selection.textProvider)
-      await pinTextGeneration(sessionId, provider, selection.textModel, selection.textEffort)
-    }
-
-    const prompt = [system.trim(), user.trim()].filter((part) => part !== '').join('\n\n')
-    const collector = new SessionTextCollector(sessionId)
-    const textPromise = new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pendingSessionCompletions.delete(sessionId)
-        reject(new Error('会话生成超时'))
-      }, 90_000)
-      pendingSessionCompletions.set(sessionId, { collector, resolve, reject, timer })
-    })
-    const submitted = gatewayRpc('session.prompt', {
-      sessionId,
-      mode: 'queue',
-      content: [{ type: 'text', text: prompt }],
-    }).then(unwrapHostValue)
-    const [, text] = await Promise.all([submitted, textPromise])
-    return text
-  } finally {
-    // A session created for generation is purged whatever happened — including
-    // a pin that failed before any prompt was sent.
-    const pending = pendingSessionCompletions.get(sessionId)
-    if (pending !== undefined) {
-      clearTimeout(pending.timer)
-      pendingSessionCompletions.delete(sessionId)
-    }
-    void gatewayRpc('bridge.session.purge', { sessionId }).catch(() => {})
-  }
 }
 
 /** Wait for settings + an already configured bridge, starting it on demand. */
@@ -1989,8 +1506,6 @@ async function ensureBridgeForGeneration(timeoutMs = 5000): Promise<void> {
     ? '连接 dsh 超时，请确认 OmniMux 已启动后重试'
     : 'Timed out connecting to dsh — make sure OmniMux is running and retry')
 }
-
-const TWEET_WRITER_RPC_TIMEOUT_MS = 95_000
 
 async function waitForBridgeCaps(timeoutMs = 2_000): Promise<BridgeCaps | null> {
   if (caps !== null) return caps
@@ -2021,6 +1536,16 @@ async function gatewayRpc(method: string, payload: unknown, options?: { timeoutM
   return rpc.request(method, payload, options)
 }
 
+const textGeneration = createTextGenerationController({
+  getSettings: () => settings,
+  ensureBridgeForGeneration,
+  waitForBridgeCaps,
+  gatewayRpc,
+  completeTextFallback: (systemPrompt, userMessage, model) => model === ''
+    ? gatewayRpc(BRIDGE_COMPLETE_TEXT_METHOD, { prompt: userMessage, system: systemPrompt })
+    : gatewayRpc(BRIDGE_COMPLETE_TEXT_METHOD, { prompt: userMessage, system: systemPrompt, model }),
+})
+
 // ---- DSH instance / port switch listener ----
 
 /**
@@ -2037,135 +1562,20 @@ function currentHostPort(): number {
   return 45120
 }
 
-/** In-flight one-click pairing: the host's approval page and its poll. */
-let pairingAttempt: { requestId: string; tabId: number | null; timer: ReturnType<typeof setInterval> } | null = null
-
-/** Stop waiting for an approval that is no longer live. */
-function stopPairing(): void {
-  if (pairingAttempt !== null) clearInterval(pairingAttempt.timer)
-  pairingAttempt = null
-}
-
-/**
- * Open the host's approval page and pick the token up once it is approved.
- *
- * The user clicks exactly one button — on the host's own page, which is the
- * only surface allowed to approve — and this side closes that tab again the
- * moment the token arrives.
- *
- * @returns the opened approval URL, or the user-facing reason it failed.
- */
-async function startPairing(): Promise<{ ok: true; approveUrl: string; code: string } | { ok: false; message: string }> {
-  const zh = getUiLocale() === 'zh'
-  const port = currentHostPort()
-  stopPairing()
-
-  let requestId = ''
-  let approveUrl = ''
-  let code = ''
-  try {
-    const response = await loopbackFetch(`http://127.0.0.1:${port}/ext/pair/request`, { method: 'POST' })
-    if (!response.ok) throw new Error(String(response.status))
-    const body = await response.json() as { requestId?: unknown; approveUrl?: unknown; code?: unknown }
-    requestId = typeof body.requestId === 'string' ? body.requestId : ''
-    approveUrl = typeof body.approveUrl === 'string' ? body.approveUrl : ''
-    code = typeof body.code === 'string' ? body.code : ''
-  } catch {
-    return {
-      ok: false,
-      message: zh
-        ? `连不上本机实例（端口 ${port}），请确认应用正在运行`
-        : `Cannot reach the local instance on port ${port} — is the app running?`,
-    }
-  }
-  if (requestId === '' || approveUrl === '') {
-    return { ok: false, message: zh ? '本机没有返回授权地址' : 'The host returned no approval page' }
-  }
-
-  // The approval page is a detour: remember where the user was so the pairing
-  // ends by putting them back there instead of on a neighbouring tab.
-  let originTabId: number | null = null
-  try {
-    const [active] = await chrome.tabs.query({ active: true, currentWindow: true })
-    originTabId = typeof active?.id === 'number' ? active.id : null
-  } catch {
-    originTabId = null
-  }
-
-  let tabId: number | null = null
-  try {
-    const tab = await chrome.tabs.create({ url: approveUrl })
-    tabId = typeof tab?.id === 'number' ? tab.id : null
-  } catch {
-    return { ok: false, message: zh ? '无法打开授权页' : 'The approval page could not be opened' }
-  }
-
-  const deadline = Date.now() + 120_000
-  pairingAttempt = {
-    requestId,
-    tabId,
-    timer: setInterval(() => {
-      void (async () => {
-        const attempt = pairingAttempt
-        if (attempt === null) return
-        if (Date.now() > deadline) {
-          broadcastStatus(undefined, { state: 'expired' })
-          stopPairing()
-          return
-        }
-        try {
-          const status = await loopbackFetch(
-            `http://127.0.0.1:${port}/ext/pair/status?request=${encodeURIComponent(attempt.requestId)}`,
-          )
-          const body = await status.json() as { state?: unknown; token?: unknown }
-          if (body.state === 'cancelled') {
-            broadcastStatus(undefined, { state: 'cancelled' })
-            stopPairing()
-            return
-          }
-          if (body.state !== 'approved') {
-            // Nothing to wait for once the request is gone.
-            if (body.state === 'unknown' || body.state === 'expired') {
-              broadcastStatus(undefined, { state: 'expired' })
-              stopPairing()
-            }
-            return
-          }
-          const token = typeof body.token === 'string' ? body.token.trim() : ''
-          if (token === '') {
-            stopPairing()
-            return
-          }
-          // Pairing binds the extension to the instance the user approved:
-          // the persisted pair is the approved address AND its token, not a
-          // token that later reconnects may drift to another discovered host.
-          const approvedBridgeUrl = `ws://127.0.0.1:${port}/ext/bridge`
-          await persistSettings({ bridgeUrl: approvedBridgeUrl, token }).catch(() => {})
-          // Approving the page is the user re-binding this browser on purpose:
-          // a client another browser evicted earlier (close 4000) must have
-          // that flag cleared, or startBridge() returns without connecting and
-          // the panel stays on "not connected" forever.
-          resetEvictedBridge()
-          await startBridge()
-          broadcastStatus({ bridgeUrl: approvedBridgeUrl, token })
-          // Go back first, then close the detour.
-          if (originTabId !== null) await chrome.tabs.update(originTabId, { active: true }).catch(() => {})
-          if (attempt.tabId !== null) await chrome.tabs.remove(attempt.tabId).catch(() => {})
-          stopPairing()
-        } catch {
-          // Keep waiting: the host may still be starting up.
-        }
-      })()
-    }, 1_000),
-  }
-  return { ok: true, approveUrl, code }
-}
+const pairing = createPairingController({
+  currentHostPort,
+  persistSettings,
+  resetEvictedBridge,
+  startBridge,
+  removeTab: async (tabId) => { await chrome.tabs.remove(tabId) },
+  broadcastStatus,
+})
 
 chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
   if (typeof message !== 'object' || message === null) return
   const msg = message as { type?: unknown }
   if (msg.type !== 'PAIR_START') return
-  void startPairing().then(sendResponse, () => sendResponse({ ok: false, message: 'pairing failed' }))
+  void pairing.startPairing().then(sendResponse, () => sendResponse({ ok: false, message: 'pairing failed' }))
   return true
 })
 
@@ -2203,164 +1613,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
   }
 })
 
-// ---- Content script messages ----
-
-/**
- * The post and export kind a TikTok shortcut asked for.
- *
- * A malformed payload answers `null` rather than a defaulted request: acting on a
- * guessed post would download the wrong video, which is worse than refusing.
- */
-function readTiktokShortcut(message: unknown): { url: string; kind: ExportKind } | null {
-  const payload = (message as { payload?: unknown }).payload
-  if (typeof payload !== 'object' || payload === null) return null
-  const url = (payload as { url?: unknown }).url
-  if (typeof url !== 'string' || url.trim() === '') return null
-  const kind = (payload as { kind?: unknown }).kind
-  if (kind !== undefined && kind !== 'video' && kind !== 'audio') return null
-  return { url, kind: kind === 'audio' ? 'audio' : 'video' }
-}
-
-/**
- * The OmniMux HTTP base to call, discovering the local host when it is not known.
- *
- * `null` means no DSH process answered on any candidate port, which the menu
- * renders as "OmniMux is not running" instead of a content error.
- */
-async function hostHttpBase(): Promise<string | null> {
-  const known = settings.bridgeUrl !== '' ? settings.bridgeUrl : discoveredBridgeUrl
-  if (known !== '') {
-    const base = httpBaseFromBridgeUrl(known)
-    if (base !== null) return base
-  }
-  // Nothing known yet. Unlike the bridge sweep, this one asks every candidate
-  // port at once: the user is watching a menu row that says it is working, and
-  // nine serial timeouts is not an acceptable wait for one download.
-  if (discoveredHostBase !== '') return discoveredHostBase
-  const found = await discoverHostBase(DISCOVERY_PORTS)
-  if (found !== null) discoveredHostBase = found
-  return found
-}
-
-/**
- * Run one TikTok shortcut against the host.
- *
- * Network failures are folded into the `unreachable` outcome here so the message
- * handler never rejects: the menu has to render something for every press.
- */
-async function runTiktokShortcut(
-  type: string,
-  request: { url: string; kind: ExportKind },
-): Promise<ExportOutcome> {
-  const base = await hostHttpBase()
-  if (base === null) return { ok: false, code: 'unreachable' }
-  const bridgeToken = settings.token.trim() || (await readStoredBridgeToken())
-  try {
-    if (type === TIKTOK_RUNTIME_MESSAGE.saveToInspiration) {
-      return await requestInspirationSave({ base, url: request.url, bridgeToken, fetchImpl: loopbackFetch })
-    }
-    return await requestMediaExport({ base, url: request.url, kind: request.kind, bridgeToken, fetchImpl: loopbackFetch })
-  } catch {
-    return { ok: false, code: 'unreachable' }
-  }
-}
-
-// ---- 保存目标分流（账号监控 / 灵感库） ----
-//
-// 分类是 host 的能力（`…/rival-accounts/classify`），service worker 只是唯一决策点：
-// 保存消息先用同一份候选端口向 host 分类，account 走账号导入，其余（含分类失败）
-// 走原有灵感库保存。分类失败不得阻断保存。
-
-/** host 的 URL 分类路由（已存在，扩展只消费）。 */
-const RIVAL_CLASSIFY_PATH = '/omnimux/inspiration/local/rival-accounts/classify'
-/** host 的账号导入路由（已存在，扩展只消费）。 */
-const RIVAL_ACCOUNTS_PATH = '/omnimux/inspiration/local/rival-accounts'
-
-/**
- * 本机候选端口：面板指定端口 → 用户保存的端口 → 产品默认端口。
- *
- * 分类与保存共用这一份顺序，两个请求才不会落在不同实例上；顺序与既有保存路径一致。
- */
-async function resolveHostCandidatePorts(targetPort?: number): Promise<number[]> {
-  const candidatePorts: number[] = []
-  if (typeof targetPort === 'number' && !isNaN(targetPort)) candidatePorts.push(targetPort)
-  try {
-    const saved = (await chrome.storage.local.get('omnimux_target_port'))?.omnimux_target_port
-    const port = saved ? parseInt(String(saved), 10) : undefined
-    if (port && !isNaN(port) && !candidatePorts.includes(port)) candidatePorts.push(port)
-  } catch {
-    // storage 不可用：只靠默认端口
-  }
-  for (const port of DISCOVERY_PORTS) {
-    if (!candidatePorts.includes(port)) candidatePorts.push(port)
-  }
-  return candidatePorts
-}
-
-/**
- * 询问 host 这个 URL 该保存到哪里。
- *
- * 2xx 且响应结构合法时返回 host 的分类；host 不可达、非 2xx 或响应不可解析都返回
- * `{ ok: false }`，调用方按灵感库处理（spec J4/J6）。
- */
-async function classifySaveTargetOnHost(
-  url: string,
-  candidatePorts: number[],
-): Promise<{ ok: true; classification: SaveTargetClassification } | { ok: false }> {
-  for (const port of candidatePorts) {
-    try {
-      const res = await loopbackFetch(`http://127.0.0.1:${port}${RIVAL_CLASSIFY_PATH}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url }),
-        // 分类只决定按钮文案与保存去路，host 慢时必须尽快回退，不能拖住保存本身。
-        signal: AbortSignal.timeout(1_500),
-      })
-      if (!res.ok) continue
-      const classification = readSaveTargetClassification(await res.json().catch(() => null))
-      if (classification !== null) return { ok: true, classification }
-    } catch {
-      // 该端口没有本机 host：试下一个
-    }
-  }
-  return { ok: false }
-}
-
-/**
- * 把账号主页导入「账号监控」。
- *
- * 只有 2xx 才是成功证据；失败时调用方回退灵感库保存，并如实返回最终落库位置。
- */
-async function importRivalAccountOnHost(
-  url: string,
-  candidatePorts: number[],
-): Promise<{ ok: true; handle?: string; existing: boolean } | { ok: false }> {
-  for (const port of candidatePorts) {
-    try {
-      const res = await loopbackFetch(`http://127.0.0.1:${port}${RIVAL_ACCOUNTS_PATH}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        // background: true 让 host 把首次采集排队而不是阻塞这次保存请求。
-        body: JSON.stringify({ url, background: true }),
-        signal: AbortSignal.timeout(3_500),
-      })
-      if (!res.ok) continue
-      return { ok: true, ...readAccountImportOutcome(await res.json().catch(() => null)) }
-    } catch {
-      // 该端口没有本机 host：试下一个
-    }
-  }
-  return { ok: false }
-}
-
-/** 分类消息的 URL 既接受顶层 `url`（spec 契约），也接受 `payload.url`。 */
-function readSaveTargetProbeUrl(message: { url?: unknown; payload?: Record<string, unknown> }): string {
-  if (typeof message.url === 'string' && message.url.trim() !== '') return message.url.trim()
-  const payloadUrl = message.payload?.url
-  return typeof payloadUrl === 'string' ? payloadUrl.trim() : ''
-}
-
-// ---- 页面内作品直传（不走云端采集） ----
+// ---- Content script messages & 页面内作品直传（不走云端采集） ----
 //
 // 保存作品时先在当前标签页里提取，成功即把作品与媒体直链交给 host 落盘；
 // 提取不到（或 host 拒绝）就回退旧的 import-url 链路，绝不假成功。
@@ -2507,7 +1760,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
       sendResponse({ ok: false, error: { code: 'invalid-request', message: 'shortcut payload is malformed' } })
       return
     }
-    void runTiktokShortcut(type, request).then(
+    void hostSave.runTiktokShortcut(type, request).then(
       (result) => { sendResponse({ ok: true, result }) },
       () => { sendResponse({ ok: false, error: { code: 'shortcut-failed', message: 'shortcut failed' } }) },
     )
@@ -2537,7 +1790,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
       return
     }
     void Promise.allSettled([
-      saveMediaToHostInspiration(payload),
+      hostSave.saveMediaToHostInspiration(payload),
       appendMediaInspiration(payload),
     ]).then(
       ([hostRes, localRes]) => {
@@ -2565,7 +1818,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
       return
     }
     const requestId = normalizeSaveRequestId((message as { requestId?: unknown }).requestId)
-    pendingImageAssetSaves.set(requestId, sendResponse)
+    hostSave.registerImageAssetSave(requestId, sendResponse)
     const localTarget = bridge?.localTarget ?? null
     void saveImageAssetRpc(
       {
@@ -2579,18 +1832,8 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
       payload,
       requestId,
     ).then(
-      (answer) => {
-        const respond = pendingImageAssetSaves.get(requestId)
-        if (respond === undefined) return
-        pendingImageAssetSaves.delete(requestId)
-        respond(answer)
-      },
-      () => {
-        const respond = pendingImageAssetSaves.get(requestId)
-        if (respond === undefined) return
-        pendingImageAssetSaves.delete(requestId)
-        respond({ ok: false, error: { code: 'save-unconfirmed' } })
-      },
+      (answer) => { hostSave.settleImageAssetSave(requestId, answer) },
+      () => { hostSave.settleImageAssetSave(requestId, { ok: false, error: { code: 'save-unconfirmed' } }) },
     )
     return true
   }
@@ -2648,7 +1891,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
       sendResponse({ ok: true, result: { channel: 'side-panel', tabId: sender.tab.id, active: true } })
       return
     }
-    stashPendingMedia(windowId, payload)
+    hostSave.stashPendingMedia(windowId, payload)
     openAssistantPanel(windowId)
     sendResponse({ ok: true, result: { channel: 'side-panel', tabId: sender.tab.id, active: false } })
     return
@@ -2662,7 +1905,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
       ? (wanted as { id?: unknown }).id
       : undefined
     const winId = typeof msgObj?.windowId === 'number' ? msgObj.windowId : sender.tab?.windowId
-    const payload = takePendingMedia(winId, typeof requestedId === 'string' ? requestedId : undefined)
+    const payload = hostSave.takePendingMedia(winId, typeof requestedId === 'string' ? requestedId : undefined)
     sendResponse({ ok: true, result: payload === null ? { pending: false } : { pending: true, media: payload } })
     return
   }
@@ -2670,107 +1913,6 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
   if (type !== 'DSH_SELECTION' || sender.tab === undefined) return
   recordSelection(sender.tab, sender.frameId ?? 0, (message as { selection?: unknown }).selection)
 })
-
-/**
- * Image saves waiting for their host receipt, keyed by requestId.
- *
- * A save whose carrying socket dies before the receipt answers promptly with
- * `save-unconfirmed`: the request may or may not have committed on the host,
- * so the honest verdict is "unknown" rather than "sent to another host" —
- * the reconnect generation must never re-target the write.
- */
-const pendingImageAssetSaves = new Map<string, (response: unknown) => void>()
-
-function failPendingImageAssetSaves(): void {
-  for (const respond of pendingImageAssetSaves.values()) {
-    respond({ ok: false, error: { code: 'save-unconfirmed' } })
-  }
-  pendingImageAssetSaves.clear()
-}
-
-/** Pending page media per window, waiting for a side panel to collect it. */
-const pendingMediaByWindow = new Map<number, HoveredMedia>()
-let latestPendingMedia: HoveredMedia | null = null
-
-function readHoveredMedia(message: unknown): HoveredMedia | null {
-  const payload = (message as { payload?: unknown }).payload
-  if (typeof payload !== 'object' || payload === null) return null
-  const media = payload as Partial<HoveredMedia>
-  if (typeof media.id !== 'string' || typeof media.src !== 'string') return null
-  if (media.type !== 'image' && media.type !== 'video') return null
-  return media as HoveredMedia
-}
-
-function stashPendingMedia(windowId: number | undefined, payload: HoveredMedia): void {
-  latestPendingMedia = payload
-  if (typeof windowId === 'number') {
-    pendingMediaByWindow.set(windowId, payload)
-  }
-}
-
-/** Takes the stashed payload, optionally filtered by media id. */
-function takePendingMedia(windowId?: number, mediaId?: string): HoveredMedia | null {
-  if (typeof windowId === 'number' && pendingMediaByWindow.has(windowId)) {
-    const pending = pendingMediaByWindow.get(windowId)!
-    if (mediaId === undefined || pending.id === mediaId) {
-      pendingMediaByWindow.delete(windowId)
-      if (latestPendingMedia?.id === pending.id) latestPendingMedia = null
-      return pending
-    }
-  }
-  if (latestPendingMedia !== null && (mediaId === undefined || latestPendingMedia.id === mediaId)) {
-    const pending = latestPendingMedia
-    latestPendingMedia = null
-    return pending
-  }
-  return null
-}
-
-async function saveMediaToHostInspiration(payload: HoveredMedia): Promise<boolean> {
-  const candidatePorts = [...DISCOVERY_PORTS]
-  try {
-    const saved = (await chrome.storage.local.get('omnimux_target_port'))?.omnimux_target_port
-    const p = saved ? parseInt(saved, 10) : undefined
-    if (p && !isNaN(p) && !candidatePorts.includes(p)) {
-      candidatePorts.unshift(p)
-    }
-  } catch {
-    // Ignore storage failure
-  }
-
-  const title = (payload.alt || payload.pageTitle || '网页灵感素材').trim().slice(0, 120)
-  const itemBody = {
-    title: title || '未命名素材',
-    type: payload.type === 'video' ? 'video' : 'image',
-    source_platform: payload.pageUrl.includes('x.com') || payload.pageUrl.includes('twitter.com')
-      ? 'twitter'
-      : (payload.pageUrl.includes('tiktok.com') ? 'tiktok' : 'web'),
-    source_url: payload.pageUrl,
-    cover_url: payload.previewSrc || payload.src,
-    media_urls: [payload.src],
-    content: (payload.alt || payload.pageTitle || '').trim().slice(0, 2000),
-    // Saving is not analysing; the host would otherwise run its breakdown.
-    auto_analyze: false,
-    tags: ['网页采集', payload.type === 'video' ? '视频' : '图片'],
-  }
-
-  for (const port of candidatePorts) {
-    try {
-      const res = await loopbackFetch(`http://127.0.0.1:${port}/omnimux/inspiration/local`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(itemBody),
-        signal: AbortSignal.timeout(2000),
-      })
-      if (res.ok || res.status === 201 || res.status === 200) {
-        return true
-      }
-    } catch {
-      // try next port
-    }
-  }
-  return false
-}
 
 /**
  * Make sure one session has a live tab binding, binding it to the active tab
@@ -2820,9 +1962,7 @@ chrome.runtime.onConnect.addListener((port) => {
     if (bridge === null || bridge.state === 'stopped') return startBridge()
   })
   // Deliver a locate queued while no panel was open (notification click path).
-  if (pendingTaskLocate !== null) {
-    try { port.postMessage({ type: 'task.locate', ...pendingTaskLocate }) } catch { /* port closed */ }
-  }
+  notifications.deliverPendingTaskLocate(port)
   try { port.postMessage(panelStatus()) } catch { /* port closed */ }
   void affinityReady.then(async () => {
     await syncActiveTab()
@@ -3090,9 +2230,7 @@ chrome.runtime.onConnect.addListener((port) => {
           if (resumeWindowId !== undefined) void postResumeHint(port, resumeWindowId)
           // A task-completion notification click while no panel was open
           // queues a locate: deliver it once this panel asks for its state.
-          if (pendingTaskLocate !== null) {
-            try { port.postMessage({ type: 'task.locate', ...pendingTaskLocate }) } catch { /* port closed */ }
-          }
+          notifications.deliverPendingTaskLocate(port)
         } catch { /* port closed */ }
         break
     }
@@ -3128,35 +2266,7 @@ chrome.runtime.onConnect.addListener((port) => {
 })
 
 chrome.notifications.onClicked.addListener((notificationId) => {
-  if (notificationId.startsWith(TASK_NOTIFICATION_PREFIX)) {
-    const rest = notificationId.slice(TASK_NOTIFICATION_PREFIX.length)
-    const splitAt = rest.lastIndexOf(':')
-    const sessionId = splitAt === -1 ? rest : rest.slice(0, splitAt)
-    const turn = splitAt === -1 ? (pendingTaskLocate?.turn ?? 0) : (Number(rest.slice(splitAt + 1)) || 0)
-    void Promise.resolve(chrome.notifications.clear(notificationId)).catch(() => {})
-    // Notification clicks are extension user gestures; the panel APIs require
-    // the call to remain inside this handler. The panel consumes
-    // pendingTaskLocate on connect (or immediately if one is already open).
-    pendingTaskLocate = { sessionId, turn }
-    void Promise.resolve(chrome.windows.getLastFocused()).then((win) => {
-      openAssistantPanel(win?.id)
-      for (const port of panelPorts) {
-        try {
-          port.postMessage({ type: 'task.locate', sessionId, turn })
-        } catch { /* port already closed */ }
-      }
-      if (panelPorts.size > 0) pendingTaskLocate = null
-    }).catch(() => {})
-    return
-  }
-  if (!notificationId.startsWith(APPROVAL_NOTIFICATION_PREFIX)) return
-  const id = notificationId.slice(APPROVAL_NOTIFICATION_PREFIX.length)
-  const windowId = approvals.windowId(id)
-  if (windowId === undefined) return
-  clearApprovalNotification(id)
-  // Notification clicks are extension user gestures; both panel APIs require
-  // the call to remain inside this handler.
-  openAssistantPanel(windowId)
+  notifications.handleNotificationClick(notificationId)
 })
 
 // ---- Tab affinity ----
@@ -3323,6 +2433,58 @@ chrome.runtime.onInstalled?.addListener((details) => {
 // still run on the host finds its way back to the bridge without a panel.
 armBridgeKeepalive()
 
+const RIVAL_CLASSIFY_PATH = '/omnimux/inspiration/local/rival-accounts/classify'
+const RIVAL_ACCOUNTS_PATH = '/omnimux/inspiration/local/rival-accounts'
+
+async function classifySaveTargetOnHost(
+  url: string,
+  candidatePorts: number[],
+): Promise<{ ok: true; classification: SaveTargetClassification } | { ok: false }> {
+  for (const port of candidatePorts) {
+    try {
+      const res = await loopbackFetch(`http://127.0.0.1:${port}${RIVAL_CLASSIFY_PATH}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+        signal: AbortSignal.timeout(1_500),
+      })
+      if (!res.ok) continue
+      const classification = readSaveTargetClassification(await res.json().catch(() => null))
+      if (classification !== null) return { ok: true, classification }
+    } catch {
+      // 该端口没有本机 host：试下一个
+    }
+  }
+  return { ok: false }
+}
+
+async function importRivalAccountOnHost(
+  url: string,
+  candidatePorts: number[],
+): Promise<{ ok: true; handle?: string; existing: boolean } | { ok: false }> {
+  for (const port of candidatePorts) {
+    try {
+      const res = await loopbackFetch(`http://127.0.0.1:${port}${RIVAL_ACCOUNTS_PATH}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url, background: true }),
+        signal: AbortSignal.timeout(3_500),
+      })
+      if (!res.ok) continue
+      return { ok: true, ...readAccountImportOutcome(await res.json().catch(() => null)) }
+    } catch {
+      // 该端口没有本机 host：试下一个
+    }
+  }
+  return { ok: false }
+}
+
+function readSaveTargetProbeUrl(message: { url?: unknown; payload?: Record<string, unknown> }): string {
+  if (typeof message.url === 'string' && message.url.trim() !== '') return message.url.trim()
+  const payloadUrl = message.payload?.url
+  return typeof payloadUrl === 'string' ? payloadUrl.trim() : ''
+}
+
 // 监听来自前台面板的实例切换与设置更新消息，彻底打通连接业务逻辑
 chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
   const m = msg as { type?: string; payload?: Record<string, unknown> } | null
@@ -3337,7 +2499,7 @@ chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
   if (m?.type === 'ACCOUNT_REFRESH_CLAIM' || m?.type === 'ACCOUNT_REFRESH_COMPLETE') {
     // 账号主页的手动更新：内容脚本采集前/后各一次，只走本机 host。
     void (async () => {
-      const ports = await resolveHostCandidatePorts()
+      const ports = await hostSave.resolveHostCandidatePorts()
       if (m.type === 'ACCOUNT_REFRESH_CLAIM') {
         const token = typeof m.payload?.token === 'string' ? m.payload.token : ''
         const pageUrl = typeof m.payload?.pageUrl === 'string' ? m.payload.pageUrl : ''
@@ -3418,167 +2580,7 @@ chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
       sendResponse({ ok: false, message: err instanceof Error ? err.message : String(err) })
     })
     return true
-  } else if (m?.type === 'DSH_FETCH_IMAGE_DATA_URL') {
-    // Poster avatars are drawn into a canvas, and a page-origin content script
-    // cannot read a pbs.twimg.com image back out of it (CORS taints the canvas,
-    // so `toDataURL` throws). The worker has the host permission, so it fetches
-    // the bytes and returns a data URL the page can draw and export.
-    const url = String((m as { url?: unknown }).url || '')
-    void (async () => {
-      try {
-        const parsed = new URL(url)
-        if (parsed.protocol !== 'https:' || parsed.hostname !== 'pbs.twimg.com') {
-          throw new Error('不支持的图片地址')
-        }
-        const response = await fetch(parsed.href, { credentials: 'omit', signal: AbortSignal.timeout(8000) })
-        if (!response.ok) throw new Error(`图片读取失败（${response.status}）`)
-        const bytes = new Uint8Array(await response.arrayBuffer())
-        if (bytes.byteLength > 6 * 1024 * 1024) throw new Error('图片过大')
-        const contentType = response.headers.get('content-type') || 'image/jpeg'
-        let binary = ''
-        for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-          binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
-        }
-        sendResponse({ ok: true, dataUrl: `data:${contentType};base64,${btoa(binary)}` })
-      } catch (error) {
-        sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) })
-      }
-    })()
-    return true
-  } else if (m?.type === 'DSH_TWITTER_COPILOT_GENERATE') {
-    // Twitter In-Page Copilot Live LLM generation via local DSH/OmniMux host
-    const payload = m as { systemPrompt?: string; userMessage?: string }
-    const systemPrompt = payload.systemPrompt || ''
-    const userMessage = payload.userMessage || ''
-
-    void (async () => {
-      try {
-        await ensureBridgeForGeneration()
-      } catch (error) {
-        sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) })
-        return
-      }
-      // persistSettings replaces this object. A single generation keeps its
-      // selected route even if the user changes settings while it is running.
-      const selection = settings
-      let sessionError: unknown = null
-      try {
-        const text = await completeTextWithSession(systemPrompt, userMessage, selection)
-        sendResponse({ ok: true, text: text.trim() })
-        return
-      } catch (error) {
-        sessionError = error
-      }
-      // completeText takes a model ID only. A provider-qualified choice can
-      // only run through the session path which accepts the exact route.
-      if (sessionError instanceof TextGenerationPinError || (selection.textModel !== '' && selection.textProvider !== '')) {
-        sendResponse({ ok: false, message: sessionError instanceof Error ? sessionError.message : String(sessionError) })
-        return
-      }
-      try {
-        const result = await completeTextFallbackRpc(systemPrompt, userMessage, selection.textModel) as { text?: unknown }
-        if (typeof result?.text !== 'string' || !result.text.trim()) throw new Error('模型没有返回正文')
-        sendResponse({ ok: true, text: result.text.trim() })
-      } catch (fallbackError) {
-        const first = sessionError instanceof Error ? sessionError.message : String(sessionError)
-        const second = fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
-        sendResponse({ ok: false, message: first === second ? first : `${first}；回退失败：${second}` })
-      }
-    })()
-    return true
-  } else if (m?.type === 'DSH_TWITTER_COPILOT_TWEET_WRITER') {
-    const rawPayload = (m as { payload?: unknown }).payload
-    void (async () => {
-      const zh = getUiLocale() === 'zh'
-      try {
-        await ensureBridgeForGeneration()
-      } catch (error) {
-        sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) })
-        return
-      }
-      const negotiated = await waitForBridgeCaps()
-      if (negotiated === null) {
-        sendResponse({
-          ok: true,
-          outcome: {
-            status: 'unavailable',
-            message: zh ? '桌面桥接握手尚未完成，请稍后重试。' : 'Desktop bridge handshake did not finish — please retry.',
-          },
-        })
-        return
-      }
-      if (negotiated.tweetWriter !== true) {
-        sendResponse({
-          ok: true,
-          outcome: {
-            status: 'unavailable',
-            message: zh
-              ? '当前桌面端版本不支持推文专用接口，请升级桌面应用后重试。'
-              : 'This OmniMux desktop version does not support Tweet AI yet — update the app and retry.',
-          },
-        })
-        return
-      }
-      const validRequest = parseTweetWriterRequest(rawPayload)
-      if (validRequest === undefined) {
-        sendResponse({
-          ok: false,
-          message: zh ? '推文专用接口请求参数无效' : 'Invalid Tweet AI request payload',
-        })
-        return
-      }
-      try {
-        const rawOutcome = await gatewayRpc(BRIDGE_TWEET_WRITER_METHOD, validRequest, {
-          timeoutMs: TWEET_WRITER_RPC_TIMEOUT_MS,
-        })
-        const outcome = parseTweetWriterOutcome(rawOutcome)
-        if (outcome === null) {
-          sendResponse({
-            ok: false,
-            message: zh ? '推文专用接口返回格式异常' : 'Invalid response from Tweet AI service',
-          })
-          return
-        }
-        sendResponse({ ok: true, outcome })
-      } catch (error) {
-        sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) })
-      }
-    })()
-    return true
-  } else if (m?.type === 'DSH_TWITTER_COPILOT_DECIDE') {
-    // Perspective decision via the hub Jev seam; the content script falls back to rules on any failure.
-    void (async () => {
-      try {
-        const result = await gatewayRpc(BRIDGE_EVALUATE_DECISION_METHOD, (m as { args?: unknown }).args) as {
-          decision?: unknown
-          confidence?: unknown
-        }
-        sendResponse({ ok: true, decision: result?.decision, confidence: result?.confidence })
-      } catch (error) {
-        sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) })
-      }
-    })()
-    return true
-  } else if (m?.type === 'DSH_TWITTER_COPILOT_LOG') {
-    const entry = (m as { entry?: unknown }).entry
-    void (async () => {
-      try {
-        const got = await chrome.storage.local.get(TWITTER_COPILOT_LOG_KEY)
-        const list = Array.isArray(got?.[TWITTER_COPILOT_LOG_KEY]) ? got[TWITTER_COPILOT_LOG_KEY] : []
-        let persisted = false
-        try {
-          await gatewayRpc(BRIDGE_APPEND_COPILOT_LOG_METHOD, entry)
-          persisted = true
-        } catch (error) {
-          console.warn('[twitter-copilot] log not persisted to host:', error)
-        }
-        const next = [...list, { ...(entry as Record<string, unknown>), persisted }].slice(-TWITTER_COPILOT_LOG_LIMIT)
-        await chrome.storage.local.set({ [TWITTER_COPILOT_LOG_KEY]: next })
-        sendResponse({ ok: true, persisted })
-      } catch (error) {
-        sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) })
-      }
-    })()
+  } else if (textGeneration.handleCopilotMessage(m, sendResponse)) {
     return true
   } else if (m?.type === 'DSH_CLASSIFY_SAVE_TARGET') {
     // 面板在页面 URL 变化时询问保存去向，只用来切换按钮文案；真正的分流仍在
@@ -3589,7 +2591,7 @@ chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
       return true
     }
     void (async () => {
-      const candidatePorts = await resolveHostCandidatePorts()
+      const candidatePorts = await hostSave.resolveHostCandidatePorts()
       const classified = await classifySaveTargetOnHost(url, candidatePorts)
       sendResponse(classified.ok
         ? {
@@ -3636,7 +2638,7 @@ chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
     }
 
     void (async () => {
-      const candidatePorts = await resolveHostCandidatePorts(payload?.targetPort)
+      const candidatePorts = await hostSave.resolveHostCandidatePorts(payload?.targetPort)
 
       // 1. host 分类先行：账号主页写账号监控，其余（content/unknown/分类失败）走灵感库。
       //    分类失败不是保存失败——它只是把这次保存留在原来的灵感库路径上。
