@@ -118,3 +118,145 @@ test('complex working-directory changes stay unknown rather than becoming CI roo
   assert.deepEqual(result.reachability.ci, [])
   assert.equal(result.unknowns.some(item => item.code === 'shell-context-or-heredoc'), true)
 })
+
+test('monorepo packageDir and scriptRoots align plugin working-directories without cross-root false matches', () => {
+  const files = {
+    'plugins/scripts/a.mjs': 'export const value = 1;',
+    'plugins/scripts/build.mjs': 'export const value = 2;',
+    'plugins/scripts/local.mjs': 'export const value = 3;',
+    'scripts/root.mjs': 'export const value = 4;',
+  }
+  const manifests = {
+    version: 2,
+    ciRequired: ['a.mjs', 'build.mjs', 'root.mjs'],
+    localRequired: ['local.mjs'],
+    manual: [],
+    deprecated: [],
+  }
+  const pkg = {
+    scripts: {
+      build: 'node scripts/build.mjs',
+      localOnly: 'node scripts/local.mjs',
+    },
+  }
+  const monorepoWorkflows = {
+    '.github/workflows/gate.yml': {
+      jobs: {
+        plugins: {
+          defaults: { run: { 'working-directory': 'plugins' } },
+          steps: [
+            { run: 'node scripts/a.mjs' },
+            { run: 'pnpm run build' },
+          ],
+        },
+        root: {
+          steps: [
+            { run: 'node scripts/root.mjs' },
+            { run: 'corepack pnpm --dir plugins run build' },
+          ],
+        },
+        app: {
+          steps: [
+            { 'working-directory': 'app', run: 'pnpm run other' },
+            { 'working-directory': 'app', run: 'node scripts/verify-version.mjs' },
+          ],
+        },
+      },
+    },
+  }
+  const res = inspectGovernance(manifests, files, pkg, monorepoWorkflows, {
+    packageDir: 'plugins',
+    scriptRoots: ['plugins/scripts', 'scripts'],
+  })
+  assert.deepEqual(res.diagnostics, [])
+  assert.deepEqual(res.reachability.ci, ['plugins/scripts/a.mjs', 'plugins/scripts/build.mjs', 'scripts/root.mjs'])
+  assert.deepEqual(res.reachability.local, ['plugins/scripts/build.mjs', 'plugins/scripts/local.mjs'])
+  assert.equal(res.reachability.classification['plugins/scripts/build.mjs'].expected, 'ciRequired')
+  assert.equal(res.unknowns.some(item => item.code === 'package-cwd-unsupported' && item.cwd === 'app'), true)
+  assert.equal(res.unknowns.some(item => item.code === 'target-not-supplied' && item.target === 'app/scripts/verify-version.mjs'), true)
+
+  const crossRootMiss = inspectGovernance(manifests, files, pkg, {
+    '.github/workflows/miss.yml': { jobs: { root: { steps: [{ run: 'node scripts/a.mjs' }] } } },
+  }, { packageDir: 'plugins', scriptRoots: ['plugins/scripts', 'scripts'] })
+  assert.equal(crossRootMiss.diagnostics.some(item => item.code === 'target-missing' && item.target === 'scripts/a.mjs'), true)
+})
+
+test('monorepo inspection fails closed on cross-root inventory collisions', () => {
+  const files = {
+    'plugins/scripts/dup.mjs': 'export const a = 1;',
+    'scripts/dup.mjs': 'export const b = 2;',
+  }
+  const result = inspectGovernance(registry(['dup.mjs'], [], []), files, { scripts: {} }, workflow('node scripts/dup.mjs'), {
+    packageDir: 'plugins',
+    scriptRoots: ['plugins/scripts', 'scripts'],
+  })
+  assert.equal(result.diagnostics.some(item => item.code === 'inventory-collision' && item.path === 'dup.mjs'), true)
+})
+
+test('unsafe or dynamic pnpm --dir arguments stay unproven and never become CI roots', () => {
+  const files = { 'plugins/scripts/build.mjs': 'export const value = 1;' }
+  const pkg = { scripts: { build: 'node scripts/build.mjs' } }
+  const opts = { packageDir: 'plugins', scriptRoots: ['plugins/scripts', 'scripts'] }
+  const traversal = inspectGovernance(registry([], ['build.mjs'], []), files, pkg, workflow('pnpm --dir ../plugins run build'), opts)
+  assert.deepEqual(traversal.reachability.ci, [])
+  assert.equal(traversal.unknowns.some(item => item.code === 'package-cwd-unsupported'), true)
+
+  const repeated = inspectGovernance(registry([], ['build.mjs'], []), files, pkg, workflow('pnpm --dir sub --dir ../plugins run build'), opts)
+  assert.deepEqual(repeated.reachability.ci, [])
+  assert.equal(repeated.unknowns.some(item => item.code === 'package-cwd-unsupported'), true)
+
+  const dynamicDir = inspectGovernance(registry([], ['build.mjs'], []), files, pkg, workflow('pnpm --dir "$DIR" run build'), opts)
+  assert.deepEqual(dynamicDir.reachability.ci, [])
+  assert.equal(dynamicDir.unknowns.some(item => item.code === 'command-dynamic-arguments'), true)
+})
+
+test('package.json and pnpm --dir expansions preserve packageDir cwd for manifest.invocations', () => {
+  const opts = { packageDir: 'plugins', scriptRoots: ['plugins/scripts', 'scripts'] }
+
+  // 1. Valid invocation inside plugins/scripts/ reached via pnpm --dir plugins from '.' and local package.json
+  const validFiles = {
+    'plugins/scripts/run.sh': 'bash scripts/target.sh',
+    'plugins/scripts/target.sh': 'echo ok',
+  }
+  const validManifest = {
+    version: 2,
+    ciRequired: ['run.sh', 'target.sh'],
+    localRequired: [],
+    manual: [],
+    deprecated: [],
+    invocations: [{
+      from: 'run.sh',
+      to: 'target.sh',
+      kind: 'bash',
+      source: { line: 1, callee: 'bash', argument: 0 },
+      reason: 'Synthetic literal bash wrapper.',
+    }],
+  }
+  const validRes = inspectGovernance(validManifest, validFiles, { scripts: { go: 'bash scripts/run.sh' } }, workflow('corepack pnpm --dir plugins run go'), opts)
+  assert.deepEqual(validRes.diagnostics, [])
+  assert.deepEqual(validRes.reachability.ci, ['plugins/scripts/run.sh', 'plugins/scripts/target.sh'])
+
+  // 2. Cross-root ../scripts/ invocation from plugins/package.json must NOT promote scripts/root-target.mjs
+  const crossFiles = {
+    'scripts/root-helper.sh': 'node scripts/root-target.mjs',
+    'scripts/root-target.mjs': 'export const v = 1;',
+  }
+  const crossManifest = {
+    version: 2,
+    ciRequired: ['root-helper.sh'],
+    localRequired: [],
+    manual: ['root-target.mjs'],
+    deprecated: [],
+    invocations: [{
+      from: 'root-helper.sh',
+      to: 'root-target.mjs',
+      kind: 'node',
+      source: { line: 1, callee: 'node', argument: 0 },
+      reason: 'Synthetic root shell wrapper.',
+    }],
+  }
+  const crossRes = inspectGovernance(crossManifest, crossFiles, { scripts: { bad: 'bash ../scripts/root-helper.sh' } }, workflow('corepack pnpm --dir plugins run bad'), opts)
+  assert.deepEqual(crossRes.reachability.ci, ['scripts/root-helper.sh'])
+  assert.equal(crossRes.unknowns.some(item => item.code === 'invocation-cwd-not-proven'), true)
+  assert.equal(crossRes.diagnostics.some(item => item.code === 'invocation-unreachable'), true)
+})
