@@ -174,7 +174,7 @@
 - 性质：仅当所有嵌套 `.git` 与 `modules/` 元数据均来自 `HEAD:.gitmodules` 已声明子模块、工作区与子模块均洁净且匹配 `HEAD` gitlink、无隐藏索引改动、无在途 Git 操作、无兄弟 `alternates` 依赖且工作树未锁定时，允许单次 `git worktree remove --force` 清理且主检出子模块配置保持完整；任一异常边界都必须退出非零并保留工作树与现场。
 - 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
 - 撤回后失败：仅撤回 `inspect_nested_git_and_submodules` 与受保护 `--force` 路径后，运行 `node --test --test-name-pattern="removes worktree with clean declared submodule|removes worktree when declared submodule dir is empty" plugins/scripts/worktree-primary-cleanliness.test.mjs` 失败（2 fail / exit 1），报 `contains a nested Git checkout` 触发 `1 !== 0` 断言失败。
-- 恢复后通过：恢复修复后重跑同一命令全部通过（2 pass / 0 fail / exit 0），且全部 7 个对抗性边界用例与主仓子模块配置保持完整校验全部通过。
+- 恢复后通过：恢复修复后重跑同一命令全部通过（2 pass / 0 fail / exit 0），且全部 10 个对抗性边界用例（含绝对/相对 `alternates` 依赖、`.git` 符号链接或嵌入式目录、`modules/` 未声明杂项与扫描 fail-closed）及主仓子模块配置保持完整校验全部通过。
 
 ## 旧标准变更
 

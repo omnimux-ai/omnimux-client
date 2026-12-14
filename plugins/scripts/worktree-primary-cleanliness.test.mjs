@@ -6,7 +6,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync, execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1144,20 +1144,102 @@ test('verified squash cleanup: retains undeclared nested Git checkout alongside 
 })
 
 test('verified squash cleanup: retains worktree when sibling submodule alternates depends on it', (t) => {
-  const { repo, git, worktree, branch, head, run } = declaredSubmoduleFixture(t)
-  const targetGitDir = git('-C', worktree, 'rev-parse', '--absolute-git-dir')
-  const targetObjects = join(targetGitDir, 'modules/app/deepseek-harness/objects')
+  for (const mode of ['absolute', 'relative']) {
+    const { repo, git, worktree, branch, head, run } = declaredSubmoduleFixture(t)
+    const targetGitDir = git('-C', worktree, 'rev-parse', '--absolute-git-dir')
+    const targetObjects = join(targetGitDir, 'modules/app/deepseek-harness/objects')
 
-  const siblingWt = join(repo, '.worktrees/sibling-dependent')
-  git('worktree', 'add', '-b', 'agent/sibling-dependent', siblingWt, 'origin/main')
-  git('-C', siblingWt, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
-  const sibSubGitDir = git('-C', join(siblingWt, 'app/deepseek-harness'), 'rev-parse', '--absolute-git-dir')
-  writeFileSync(join(sibSubGitDir, 'objects/info/alternates'), `${targetObjects}\n`)
+    const siblingWt = join(repo, '.worktrees/sibling-dependent')
+    git('worktree', 'add', '-b', 'agent/sibling-dependent', siblingWt, 'origin/main')
+    git('-C', siblingWt, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
+    const sibSubGitDir = git('-C', join(siblingWt, 'app/deepseek-harness'), 'rev-parse', '--absolute-git-dir')
+    const altEntry = mode === 'absolute'
+      ? targetObjects
+      : '../../../../../submodule-feature/modules/app/deepseek-harness/objects'
+    if (mode === 'relative') {
+      assert.equal(existsSync(join(sibSubGitDir, 'objects', altEntry)), true)
+    }
+    writeFileSync(join(sibSubGitDir, 'objects/info/alternates'), `${altEntry}\n`)
+
+    const result = run('remove')
+    assert.equal(result.status, 1, `${mode}: ${result.stdout}\n${result.stderr}`)
+    assert.match(result.stderr, /alternates depends on/)
+    assert.equal(existsSync(worktree), true)
+    assert.equal(existsSync(targetObjects), true)
+    assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
+  }
+})
+
+test('verified squash cleanup: retains worktree when declared submodule .git is a symlink or embedded dir', (t) => {
+  for (const kind of ['symlink', 'embedded-dir']) {
+    const { fixture, git, gitAt, subsrc, subInitialOid, worktree, branch, head, run } = declaredSubmoduleFixture(t)
+    const subDir = join(worktree, 'app/deepseek-harness')
+    const subGit = join(subDir, '.git')
+    let targetRepo = subDir
+
+    rmSync(subGit, { force: true })
+    if (kind === 'symlink') {
+      const external = join(fixture, `external-${kind}`)
+      git('-c', 'protocol.file.allow=always', 'clone', '-q', subsrc, external)
+      targetRepo = external
+      gitAt(external, 'checkout', '--detach', '-q', subInitialOid)
+      symlinkSync(join(external, '.git'), subGit)
+    } else {
+      gitAt(subDir, 'init', '-b', 'main')
+      gitAt(subDir, 'fetch', '-q', subsrc, subInitialOid)
+      gitAt(subDir, 'checkout', '--force', '--detach', '-q', subInitialOid)
+    }
+
+    gitAt(targetRepo, 'config', 'user.name', 'ext')
+    gitAt(targetRepo, 'config', 'user.email', 'ext@example.test')
+    gitAt(targetRepo, 'checkout', '-qb', 'local-draft')
+    writeFileSync(join(targetRepo, 'secret.txt'), `keep ${kind}\n`)
+    gitAt(targetRepo, 'add', 'secret.txt')
+    gitAt(targetRepo, 'commit', '-qm', 'ext')
+    gitAt(targetRepo, 'checkout', '--detach', '-q', subInitialOid)
+
+    const result = run('remove')
+    assert.equal(result.status, 1, `${kind}: ${result.stdout}\n${result.stderr}`)
+    assert.match(result.stderr, /must be a regular gitfile/)
+    assert.equal(existsSync(worktree), true)
+    assert.equal(gitAt(targetRepo, 'show', 'local-draft:secret.txt').trim(), `keep ${kind}`)
+    assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
+  }
+})
+
+test('verified squash cleanup: retains worktree when submodule modules tree contains undeclared entries', (t) => {
+  for (const kind of ['root-stray-file', 'prefix-stray-file', 'nested-modules']) {
+    const { git, worktree, branch, head, run } = declaredSubmoduleFixture(t)
+    const gitdir = git('-C', worktree, 'rev-parse', '--absolute-git-dir')
+    const stray = kind === 'root-stray-file'
+      ? join(gitdir, 'modules/stray.txt')
+      : kind === 'prefix-stray-file'
+        ? join(gitdir, 'modules/app/stray.txt')
+        : join(gitdir, 'modules/app/deepseek-harness/modules/nested')
+    if (kind === 'nested-modules') mkdirSync(stray, { recursive: true })
+    else writeFileSync(stray, 'keep stray metadata\n')
+
+    const result = run('remove')
+    assert.equal(result.status, 1, `${kind}: ${result.stdout}\n${result.stderr}`)
+    assert.match(result.stderr, /undeclared submodule metadata|nested submodule metadata/)
+    assert.equal(existsSync(stray), true)
+    assert.equal(existsSync(worktree), true)
+    assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
+  }
+})
+
+test('verified squash cleanup: retains worktree when nested checkout scan fails (fail-closed)', (t) => {
+  const { bin, git, worktree, branch, head, run } = declaredSubmoduleFixture(t)
+  const realFind = execFileSync('/bin/sh', ['-c', 'command -v find'], { encoding: 'utf8' }).trim()
+  writeFileSync(
+    join(bin, 'find'),
+    `#!/bin/sh\ncase "$*" in\n  *"-mindepth 2 -name .git"*) exit 1 ;;\nesac\nexec "${realFind}" "$@"\n`,
+    { mode: 0o755 },
+  )
 
   const result = run('remove')
   assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
-  assert.match(result.stderr, /alternates depends on/)
+  assert.match(result.stderr, /cannot check .* for nested Git checkouts/)
   assert.equal(existsSync(worktree), true)
-  assert.equal(existsSync(targetObjects), true)
   assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
 })

@@ -999,8 +999,10 @@ CLEANUP_SUBMODULE_FORCE=0
 CLEANUP_VERIFIED_SUBMODULES=""
 
 worktree_is_locked() {
-  local wt="$1" entry in_record=0 locked=1
-  if ! git -C "${PRIMARY_ROOT}" worktree list --porcelain -z >/dev/null 2>&1; then
+  local wt="$1" tmp_list entry in_record=0 found=0 locked=1
+  tmp_list="$(mktemp "${TMPDIR:-/tmp}/omnimux-wt-list.XXXXXXXX")" || return 2
+  if ! git -C "${PRIMARY_ROOT}" worktree list --porcelain -z > "${tmp_list}" 2>/dev/null; then
+    rm -f -- "${tmp_list}"
     return 2
   fi
   while IFS= read -r -d '' entry; do
@@ -1008,12 +1010,15 @@ worktree_is_locked() {
       in_record=0
     elif [ "${entry}" = "worktree ${wt}" ]; then
       in_record=1
+      found=1
     elif [ "${in_record}" -eq 1 ]; then
       case "${entry}" in
         locked|"locked "*) locked=0 ;;
       esac
     fi
-  done < <(git -C "${PRIMARY_ROOT}" worktree list --porcelain -z)
+  done < "${tmp_list}"
+  rm -f -- "${tmp_list}"
+  [ "${found}" -eq 1 ] || return 2
   return "${locked}"
 }
 
@@ -1021,6 +1026,7 @@ canonicalize_existing_or_parent() {
   local p="$1" tail="" dir resolved
   if [ -d "${p}" ]; then
     (cd -P "${p}" 2>/dev/null && pwd -P) && return 0
+    return 1
   fi
   dir="${p}"
   while [ "${dir}" != "/" ] && [ "${dir}" != "." ]; do
@@ -1044,14 +1050,17 @@ canonicalize_existing_or_parent() {
 }
 
 declared_submodule_records() {
-  local wt="$1" cfg_status=0 entry key subpath name tree_line meta oid tree_path
+  local wt="$1" cfg_status=0 tmp_cfg entry key subpath name tree_line meta oid tree_path
   if ! git -C "${wt}" cat-file -e HEAD:.gitmodules 2>/dev/null; then
     return 0
   fi
-  git -C "${wt}" config --blob HEAD:.gitmodules --null --get-regexp '^submodule\..*\.path$' >/dev/null 2>&1 || cfg_status=$?
+  tmp_cfg="$(mktemp "${TMPDIR:-/tmp}/omnimux-gitmodules.XXXXXXXX")" || return 1
+  git -C "${wt}" config --blob HEAD:.gitmodules --null --get-regexp '^submodule\..*\.path$' > "${tmp_cfg}" 2>/dev/null || cfg_status=$?
   if [ "${cfg_status}" -eq 1 ]; then
+    rm -f -- "${tmp_cfg}"
     return 0
   elif [ "${cfg_status}" -ne 0 ]; then
+    rm -f -- "${tmp_cfg}"
     echo "worktree.sh: cannot read HEAD:.gitmodules in ${wt}; worktree and branch retained" >&2
     return 1
   fi
@@ -1063,11 +1072,20 @@ declared_submodule_records() {
     name="${key#submodule.}"
     name="${name%.path}"
     if [ -z "${name}" ] || [ -z "${subpath}" ]; then
+      rm -f -- "${tmp_cfg}"
       echo "worktree.sh: invalid submodule declaration in ${wt}/.gitmodules; worktree and branch retained" >&2
       return 1
     fi
+    case "${name}" in
+      *[$'\t'$'\n']*)
+        rm -f -- "${tmp_cfg}"
+        echo "worktree.sh: unsafe declared submodule name in ${wt}; worktree and branch retained" >&2
+        return 1
+        ;;
+    esac
     case "${subpath}" in
-      /*|*/|..|../*|*/..|*/../*|*$'\t'*)
+      /*|*/|..|../*|*/..|*/../*|*[$'\t'$'\n']*)
+        rm -f -- "${tmp_cfg}"
         echo "worktree.sh: unsafe declared submodule path '${subpath}' in ${wt}; worktree and branch retained" >&2
         return 1
         ;;
@@ -1084,7 +1102,8 @@ declared_submodule_records() {
         fi
         ;;
     esac
-  done < <(git -C "${wt}" config --blob HEAD:.gitmodules --null --get-regexp '^submodule\..*\.path$' 2>/dev/null)
+  done < "${tmp_cfg}"
+  rm -f -- "${tmp_cfg}"
 }
 
 check_submodule_alternates_dependents() {
@@ -1094,18 +1113,32 @@ check_submodule_alternates_dependents() {
     /*) ;;
     *) common_dir="${PRIMARY_ROOT}/${common_dir}" ;;
   esac
-  canon_git_dir="$(canonicalize_existing_or_parent "${git_dir}")" || return 1
-  canon_wt="$(canonicalize_existing_or_parent "${wt}")" || return 1
+  canon_git_dir="$(canonicalize_existing_or_parent "${git_dir}")" || {
+    echo "worktree.sh: cannot resolve canonical Git directory for ${wt}; worktree and branch retained" >&2
+    return 1
+  }
+  canon_wt="$(canonicalize_existing_or_parent "${wt}")" || {
+    echo "worktree.sh: cannot resolve canonical path for ${wt}; worktree and branch retained" >&2
+    return 1
+  }
 
   check_alternates_in_dir() {
-    local scan_dir="$1"
+    local scan_dir="$1" tmp_alt
     [ -d "${scan_dir}" ] || return 0
+    tmp_alt="$(mktemp "${TMPDIR:-/tmp}/omnimux-alternates.XXXXXXXX")" || return 1
+    if ! find "${scan_dir}" -name alternates \( -type f -o -type l \) -print0 > "${tmp_alt}" 2>/dev/null; then
+      rm -f -- "${tmp_alt}"
+      printf 'worktree.sh: cannot scan alternates in %s; worktree and branch retained\n' "${scan_dir}" >&2
+      return 1
+    fi
     while IFS= read -r -d '' alt_file; do
       [ -r "${alt_file}" ] || {
+        rm -f -- "${tmp_alt}"
         printf 'worktree.sh: cannot inspect alternates at %s; worktree and branch retained\n' "${alt_file}" >&2
         return 1
       }
-      obj_dir="$(dirname "${alt_file}")"
+      # Per gitrepository-layout(5), objects/info/alternates paths resolve relative to objects/.
+      obj_dir="$(dirname "$(dirname "${alt_file}")")"
       while IFS= read -r alt_line || [ -n "${alt_line}" ]; do
         alt_line="${alt_line%$'\r'}"
         case "${alt_line}" in
@@ -1115,22 +1148,32 @@ check_submodule_alternates_dependents() {
           /*) resolved_alt="${alt_line}" ;;
           *) resolved_alt="${obj_dir}/${alt_line}" ;;
         esac
-        canon_alt="$(canonicalize_existing_or_parent "${resolved_alt}")" || continue
+        canon_alt="$(canonicalize_existing_or_parent "${resolved_alt}")" || {
+          rm -f -- "${tmp_alt}"
+          printf 'worktree.sh: cannot resolve alternate target %s from %s; worktree and branch retained\n' "${resolved_alt}" "${alt_file}" >&2
+          return 1
+        }
         case "${canon_alt}" in
           "${canon_git_dir}"|"${canon_git_dir}"/*|"${canon_wt}"|"${canon_wt}"/*)
+            rm -f -- "${tmp_alt}"
             printf 'worktree.sh: %s alternates depends on %s; worktree and branch retained\n' "${alt_file}" "${wt}" >&2
             return 1
             ;;
         esac
       done < "${alt_file}"
-    done < <(find "${scan_dir}" -name alternates -type f -print0 2>/dev/null)
+    done < "${tmp_alt}"
+    rm -f -- "${tmp_alt}"
   }
 
   check_alternates_in_dir "${common_dir}/modules" || return 1
   if [ -d "${common_dir}/worktrees" ]; then
     for sib in "${common_dir}/worktrees"/*; do
+      [ -e "${sib}" ] || [ -L "${sib}" ] || continue
       [ -d "${sib}" ] || continue
-      canon_sib="$(canonicalize_existing_or_parent "${sib}")" || continue
+      canon_sib="$(canonicalize_existing_or_parent "${sib}")" || {
+        printf 'worktree.sh: cannot resolve sibling worktree gitdir %s; worktree and branch retained\n' "${sib}" >&2
+        return 1
+      }
       [ "${canon_sib}" != "${canon_git_dir}" ] || continue
       check_alternates_in_dir "${sib}" || return 1
     done
@@ -1138,10 +1181,22 @@ check_submodule_alternates_dependents() {
 }
 
 verify_clean_declared_submodule() {
-  local wt="$1" subpath="$2" expected_oid="$3"
+  local wt="$1" subpath="$2" expected_oid="$3" expected_name="$4" git_dir="$5"
   local sub_wt="${wt}/${subpath}" sub_op sub_status sub_sparse sub_head sm_status
+  local sub_git_dir canon_sub_git_dir canon_expected_mod_dir
   if [ -L "${sub_wt}" ] || [ ! -d "${sub_wt}" ]; then
     echo "worktree.sh: declared submodule ${subpath} in ${wt} is not a directory; worktree and branch retained" >&2
+    return 1
+  fi
+  if [ -L "${sub_wt}/.git" ] || [ ! -f "${sub_wt}/.git" ]; then
+    echo "worktree.sh: declared submodule ${subpath}/.git in ${wt} must be a regular gitfile; worktree and branch retained" >&2
+    return 1
+  fi
+  if ! sub_git_dir="$(git -C "${sub_wt}" rev-parse --absolute-git-dir 2>/dev/null)" ||
+     ! canon_sub_git_dir="$(canonicalize_existing_or_parent "${sub_git_dir}")" ||
+     ! canon_expected_mod_dir="$(canonicalize_existing_or_parent "${git_dir}/modules/${expected_name}")" ||
+     [ "${canon_sub_git_dir}" != "${canon_expected_mod_dir}" ]; then
+    echo "worktree.sh: declared submodule ${subpath} gitdir in ${wt} does not point to this worktree's module metadata; worktree and branch retained" >&2
     return 1
   fi
   if ! sub_op="$(worktree_git_operation "${sub_wt}")"; then
@@ -1183,9 +1238,76 @@ verify_clean_declared_submodule() {
   esac
 }
 
+verify_declared_modules_tree() {
+  local dir="$1" modules_root="$2" declared="$3" entry rel is_exact is_prefix d_name d_path d_oid tmp_mod_git mod_op
+  [ -r "${dir}" ] && [ -x "${dir}" ] || {
+    echo "worktree.sh: cannot inspect submodule metadata directory ${dir}; worktree and branch retained" >&2
+    return 1
+  }
+  for entry in "${dir}"/* "${dir}"/.[!.]* "${dir}"/..?*; do
+    [ -e "${entry}" ] || [ -L "${entry}" ] || continue
+    rel="${entry#${modules_root}/}"
+    is_exact=0
+    is_prefix=0
+    while IFS=$'\t' read -r d_name d_path d_oid; do
+      [ -n "${d_name}" ] || continue
+      if [ "${d_name}" = "${rel}" ]; then
+        is_exact=1
+        break
+      fi
+      case "${d_name}" in
+        "${rel}/"*) is_prefix=1 ;;
+      esac
+    done <<< "${declared}"
+
+    if [ "${is_exact}" -eq 1 ]; then
+      if [ -L "${entry}" ] || [ ! -d "${entry}" ] ||
+         [ -L "${entry}/HEAD" ] || [ ! -f "${entry}/HEAD" ] ||
+         [ -L "${entry}/objects" ] || [ ! -d "${entry}/objects" ] ||
+         [ -L "${entry}/refs" ] || [ ! -d "${entry}/refs" ]; then
+        echo "worktree.sh: ${entry} is not a valid submodule gitdir; worktree and branch retained" >&2
+        return 1
+      fi
+      if [ -e "${entry}/modules" ] || [ -L "${entry}/modules" ]; then
+        echo "worktree.sh: ${entry} contains nested submodule metadata; worktree and branch retained" >&2
+        return 1
+      fi
+      tmp_mod_git="$(mktemp "${TMPDIR:-/tmp}/omnimux-mod-git.XXXXXXXX")" || return 1
+      if ! find "${entry}" -name .git -print0 > "${tmp_mod_git}" 2>/dev/null; then
+        rm -f -- "${tmp_mod_git}"
+        echo "worktree.sh: cannot scan submodule metadata ${entry}; worktree and branch retained" >&2
+        return 1
+      fi
+      if [ -s "${tmp_mod_git}" ]; then
+        rm -f -- "${tmp_mod_git}"
+        echo "worktree.sh: unexpected nested Git metadata in ${entry}; worktree and branch retained" >&2
+        return 1
+      fi
+      rm -f -- "${tmp_mod_git}"
+      if ! mod_op="$(git_dir_operation "${entry}")"; then
+        echo "worktree.sh: cannot inspect submodule metadata state for ${rel}; worktree and branch retained" >&2
+        return 1
+      fi
+      if [ -n "${mod_op}" ]; then
+        echo "worktree.sh: submodule ${rel} has an in-progress git operation (${mod_op}); worktree and branch retained" >&2
+        return 1
+      fi
+    elif [ "${is_prefix}" -eq 1 ]; then
+      if [ -L "${entry}" ] || [ ! -d "${entry}" ]; then
+        echo "worktree.sh: unexpected file or symlink in submodule metadata path ${entry}; worktree and branch retained" >&2
+        return 1
+      fi
+      verify_declared_modules_tree "${entry}" "${modules_root}" "${declared}" || return 1
+    else
+      echo "worktree.sh: undeclared submodule metadata entry ${entry}; worktree and branch retained" >&2
+      return 1
+    fi
+  done
+}
+
 inspect_nested_git_and_submodules() {
-  local wt="$1" git_dir declared entry rel matched_oid d_name d_path d_oid has_verified_sub=0
-  local find_err=0 head_file mod_dir mod_name mod_matched mod_op nested_mod_git
+  local wt="$1" git_dir declared entry rel matched_oid matched_name d_name d_path d_oid has_verified_sub=0
+  local tmp_nested
   CLEANUP_SUBMODULE_FORCE=0
   CLEANUP_VERIFIED_SUBMODULES=""
 
@@ -1195,70 +1317,55 @@ inspect_nested_git_and_submodules() {
   }
   declared="$(declared_submodule_records "${wt}")" || return 1
 
+  tmp_nested="$(mktemp "${TMPDIR:-/tmp}/omnimux-nested-git.XXXXXXXX")" || return 1
+  if ! find "${wt}" -mindepth 2 -name .git -print0 > "${tmp_nested}" 2>/dev/null; then
+    rm -f -- "${tmp_nested}"
+    echo "worktree.sh: cannot check ${wt} for nested Git checkouts; worktree and branch retained" >&2
+    return 1
+  fi
   while IFS= read -r -d '' entry; do
     [ -n "${entry}" ] || continue
     rel="${entry#${wt}/}"
     rel="${rel%/.git}"
     matched_oid=""
+    matched_name=""
     if [ -n "${declared}" ]; then
       while IFS=$'\t' read -r d_name d_path d_oid; do
         if [ "${d_path}" = "${rel}" ]; then
+          matched_name="${d_name}"
           matched_oid="${d_oid}"
           break
         fi
       done <<< "${declared}"
     fi
     if [ -z "${matched_oid}" ]; then
+      rm -f -- "${tmp_nested}"
       printf 'worktree.sh: %s contains a nested Git checkout at %s; worktree and branch retained\n' "${wt}" "${entry%/.git}" >&2
       return 1
     fi
-    verify_clean_declared_submodule "${wt}" "${rel}" "${matched_oid}" || return 1
+    if ! verify_clean_declared_submodule "${wt}" "${rel}" "${matched_oid}" "${matched_name}" "${git_dir}"; then
+      rm -f -- "${tmp_nested}"
+      return 1
+    fi
     if [ -n "${CLEANUP_VERIFIED_SUBMODULES}" ]; then
-      CLEANUP_VERIFIED_SUBMODULES="${CLEANUP_VERIFIED_SUBMODULES}"$'\n'"${rel}"$'\t'"${matched_oid}"
+      CLEANUP_VERIFIED_SUBMODULES="${CLEANUP_VERIFIED_SUBMODULES}"$'\n'"${rel}"$'\t'"${matched_oid}"$'\t'"${matched_name}"$'\t'"${git_dir}"
     else
-      CLEANUP_VERIFIED_SUBMODULES="${rel}"$'\t'"${matched_oid}"
+      CLEANUP_VERIFIED_SUBMODULES="${rel}"$'\t'"${matched_oid}"$'\t'"${matched_name}"$'\t'"${git_dir}"
     fi
     has_verified_sub=1
-  done < <(find "${wt}" -mindepth 2 -name .git -print0 2>/dev/null || find_err=1)
-  if [ "${find_err}" -ne 0 ]; then
-    echo "worktree.sh: cannot check ${wt} for nested Git checkouts; worktree and branch retained" >&2
+  done < "${tmp_nested}"
+  rm -f -- "${tmp_nested}"
+
+  if [ -L "${git_dir}/modules" ]; then
+    echo "worktree.sh: ${wt} has symlinked submodule metadata at ${git_dir}/modules; worktree and branch retained" >&2
     return 1
   fi
-
   if [ -d "${git_dir}/modules" ]; then
     if [ -z "${declared}" ]; then
       echo "worktree.sh: ${wt} has undeclared submodule metadata in ${git_dir}/modules; worktree and branch retained" >&2
       return 1
     fi
-    nested_mod_git="$(find "${git_dir}/modules" -name .git -print -quit 2>/dev/null || true)"
-    if [ -n "${nested_mod_git}" ]; then
-      echo "worktree.sh: ${wt} contains unexpected nested Git metadata in ${nested_mod_git}; worktree and branch retained" >&2
-      return 1
-    fi
-    while IFS= read -r -d '' head_file; do
-      mod_dir="$(dirname "${head_file}")"
-      [ -d "${mod_dir}/objects" ] && [ -d "${mod_dir}/refs" ] || continue
-      mod_name="${mod_dir#${git_dir}/modules/}"
-      mod_matched=0
-      while IFS=$'\t' read -r d_name d_path d_oid; do
-        if [ "${d_name}" = "${mod_name}" ]; then
-          mod_matched=1
-          break
-        fi
-      done <<< "${declared}"
-      if [ "${mod_matched}" -eq 0 ]; then
-        echo "worktree.sh: ${wt} has undeclared submodule gitdir ${mod_dir}; worktree and branch retained" >&2
-        return 1
-      fi
-      if ! mod_op="$(git_dir_operation "${mod_dir}")"; then
-        echo "worktree.sh: cannot inspect submodule metadata state for ${mod_name} in ${wt}; worktree and branch retained" >&2
-        return 1
-      fi
-      if [ -n "${mod_op}" ]; then
-        echo "worktree.sh: submodule ${mod_name} in ${wt} has an in-progress git operation (${mod_op}); worktree and branch retained" >&2
-        return 1
-      fi
-    done < <(find "${git_dir}/modules" \( -name objects -o -name refs -o -name logs -o -name hooks -o -name info \) -prune -o -name HEAD -type f -print0 2>/dev/null)
+    verify_declared_modules_tree "${git_dir}/modules" "${git_dir}/modules" "${declared}" || return 1
     has_verified_sub=1
   fi
 
@@ -1270,7 +1377,7 @@ inspect_nested_git_and_submodules() {
 
 remove_verified_task_worktree() {
   local wt="$1" branch="$2" head="$3" checkout="$4" observed attached registered sparse operation
-  local use_force=0 lock_status=0 sm_entry sm_path sm_oid
+  local use_force=0 lock_status=0 sm_entry sm_path sm_oid sm_name sm_git_dir
   require_clean_task_worktree "${wt}" remove || return 1
   if ! sparse=$(git -C "${wt}" config --bool --default=false --get core.sparseCheckout) ||
      ! git -C "${wt}" ls-files -v -z | check_cleanup_index_entries "${wt}" "${sparse}" |
@@ -1295,6 +1402,21 @@ remove_verified_task_worktree() {
     fi
   fi
 
+  if [ "${CLEANUP_SUBMODULE_FORCE:-0}" -eq 1 ]; then
+    worktree_is_locked "${wt}" || lock_status=$?
+    if [ "${lock_status}" -eq 1 ]; then
+      require_clean_task_worktree "${wt}" remove || return 1
+      if [ -n "${CLEANUP_VERIFIED_SUBMODULES:-}" ]; then
+        while IFS= read -r sm_entry; do
+          [ -n "${sm_entry}" ] || continue
+          IFS=$'\t' read -r sm_path sm_oid sm_name sm_git_dir <<< "${sm_entry}"
+          verify_clean_declared_submodule "${wt}" "${sm_path}" "${sm_oid}" "${sm_name}" "${sm_git_dir}" || return 1
+        done <<< "${CLEANUP_VERIFIED_SUBMODULES}"
+      fi
+      use_force=1
+    fi
+  fi
+
   # The scan can take time. Inspect private Git state immediately before removing it.
   if ! operation=$(worktree_git_operation "${wt}"); then
     echo "worktree.sh: cannot inspect Git operation state for ${wt}; worktree and branch retained" >&2
@@ -1303,21 +1425,6 @@ remove_verified_task_worktree() {
   if [ -n "${operation}" ]; then
     echo "worktree.sh: ${wt} has an in-progress git operation (${operation}); worktree and branch retained" >&2
     return 1
-  fi
-  if [ "${CLEANUP_SUBMODULE_FORCE:-0}" -eq 1 ]; then
-    worktree_is_locked "${wt}" || lock_status=$?
-    if [ "${lock_status}" -eq 1 ]; then
-      require_clean_task_worktree "${wt}" remove || return 1
-      if [ -n "${CLEANUP_VERIFIED_SUBMODULES:-}" ]; then
-        while IFS= read -r sm_entry; do
-          [ -n "${sm_entry}" ] || continue
-          sm_path="${sm_entry%%$'\t'*}"
-          sm_oid="${sm_entry#*$'\t'}"
-          verify_clean_declared_submodule "${wt}" "${sm_path}" "${sm_oid}" || return 1
-        done <<< "${CLEANUP_VERIFIED_SUBMODULES}"
-      fi
-      use_force=1
-    fi
   fi
   if [ "${use_force}" -eq 1 ]; then
     say "git worktree remove --force ${wt} (verified clean declared submodule)"
