@@ -118,7 +118,7 @@ export function createPrivacyPathScope({
   function rootsList() {
     const provided = typeof getDataRoots === 'function' ? getDataRoots() : undefined
     if (Array.isArray(provided) && provided.length > 0) return provided.filter(Boolean)
-    return [dshHomeSvc() ?? dshHomeOf(process.env.DSH_HOME)]
+    return [dshHomeSvc?.() ?? dshHomeOf(process.env.DSH_HOME)]
   }
 
   function isPrivate(botId) {

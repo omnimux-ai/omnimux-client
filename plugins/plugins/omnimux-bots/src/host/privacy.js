@@ -1,4 +1,3 @@
-import { join, resolve } from 'node:path'
 import { checkDirectoryOverlap } from './folders.js'
 import { BotError } from './state.js'
 import { hasDirectHostModuleAccess } from './privacy-shell-expand.js'

@@ -140,6 +140,9 @@ test('privacy-path-scope normalizes paths, detects protected regions/sessions/cl
 
     const nestedSyms = await scope.collectNestedSymlinks(publicDir)
     assert.ok(nestedSyms.some(item => item.relPath === 'nested/deep-link'))
+
+    const fallbackScope = createPrivacyPathScope({ getState: () => ({}) })
+    assert.equal(fallbackScope.rootsList().length, 1)
   } finally {
     rmSync(tempRoot, { recursive: true, force: true })
   }
