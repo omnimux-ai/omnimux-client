@@ -84,6 +84,7 @@
     "lib/model-brand-display.mjs",
     "lib/model-brand-display.test.mjs",
     "lib/preset-yaml.mjs",
+    "lib/silent-catch-core.mjs",
     "lib/silent-catch-delta.mjs",
     "lib/smoke-probe-utils.mjs",
     "live-browser-utils.mjs",
