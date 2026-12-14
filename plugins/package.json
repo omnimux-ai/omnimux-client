@@ -11,7 +11,7 @@
     "packages/*"
   ],
   "scripts": {
-    "typecheck": "npm --prefix plugins/omnimux-workflow run typecheck",
+    "typecheck": "pnpm --filter @omnimux/client-shared --filter dsh-ui-kit --filter omnimux-browser --filter omnimux-market --filter omnimux-viewer --filter omnimux-workflow run typecheck",
     "sync": "node scripts/omnimux.mjs sync",
     "doctor": "node scripts/omnimux.mjs doctor",
     "dev:doctor": "bash scripts/dev-doctor.sh",
