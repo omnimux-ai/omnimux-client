@@ -201,7 +201,62 @@ test('unsafe or dynamic pnpm --dir arguments stay unproven and never become CI r
   assert.deepEqual(traversal.reachability.ci, [])
   assert.equal(traversal.unknowns.some(item => item.code === 'package-cwd-unsupported'), true)
 
+  const repeated = inspectGovernance(registry([], ['build.mjs'], []), files, pkg, workflow('pnpm --dir sub --dir ../plugins run build'), opts)
+  assert.deepEqual(repeated.reachability.ci, [])
+  assert.equal(repeated.unknowns.some(item => item.code === 'package-cwd-unsupported'), true)
+
   const dynamicDir = inspectGovernance(registry([], ['build.mjs'], []), files, pkg, workflow('pnpm --dir "$DIR" run build'), opts)
   assert.deepEqual(dynamicDir.reachability.ci, [])
   assert.equal(dynamicDir.unknowns.some(item => item.code === 'command-dynamic-arguments'), true)
+})
+
+test('package.json and pnpm --dir expansions preserve packageDir cwd for manifest.invocations', () => {
+  const opts = { packageDir: 'plugins', scriptRoots: ['plugins/scripts', 'scripts'] }
+
+  // 1. Valid invocation inside plugins/scripts/ reached via pnpm --dir plugins from '.' and local package.json
+  const validFiles = {
+    'plugins/scripts/run.sh': 'bash scripts/target.sh',
+    'plugins/scripts/target.sh': 'echo ok',
+  }
+  const validManifest = {
+    version: 2,
+    ciRequired: ['run.sh', 'target.sh'],
+    localRequired: [],
+    manual: [],
+    deprecated: [],
+    invocations: [{
+      from: 'run.sh',
+      to: 'target.sh',
+      kind: 'bash',
+      source: { line: 1, callee: 'bash', argument: 0 },
+      reason: 'Synthetic literal bash wrapper.',
+    }],
+  }
+  const validRes = inspectGovernance(validManifest, validFiles, { scripts: { go: 'bash scripts/run.sh' } }, workflow('corepack pnpm --dir plugins run go'), opts)
+  assert.deepEqual(validRes.diagnostics, [])
+  assert.deepEqual(validRes.reachability.ci, ['plugins/scripts/run.sh', 'plugins/scripts/target.sh'])
+
+  // 2. Cross-root ../scripts/ invocation from plugins/package.json must NOT promote scripts/root-target.mjs
+  const crossFiles = {
+    'scripts/root-helper.sh': 'node scripts/root-target.mjs',
+    'scripts/root-target.mjs': 'export const v = 1;',
+  }
+  const crossManifest = {
+    version: 2,
+    ciRequired: ['root-helper.sh'],
+    localRequired: [],
+    manual: ['root-target.mjs'],
+    deprecated: [],
+    invocations: [{
+      from: 'root-helper.sh',
+      to: 'root-target.mjs',
+      kind: 'node',
+      source: { line: 1, callee: 'node', argument: 0 },
+      reason: 'Synthetic root shell wrapper.',
+    }],
+  }
+  const crossRes = inspectGovernance(crossManifest, crossFiles, { scripts: { bad: 'bash ../scripts/root-helper.sh' } }, workflow('corepack pnpm --dir plugins run bad'), opts)
+  assert.deepEqual(crossRes.reachability.ci, ['scripts/root-helper.sh'])
+  assert.equal(crossRes.unknowns.some(item => item.code === 'invocation-cwd-not-proven'), true)
+  assert.equal(crossRes.diagnostics.some(item => item.code === 'invocation-unreachable'), true)
 })

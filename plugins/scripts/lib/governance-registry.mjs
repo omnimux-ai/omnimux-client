@@ -255,6 +255,7 @@ export function inspectGovernance(manifest, files, packageJson, workflows, optio
         if (words[0] === 'pnpm') {
           let offset = 1
           let effectiveCwd = cwd
+          let seenDir = false
           while (offset < words.length) {
             const flag = words[offset]
             if (flag === '--config.verify-deps-before-run=false') { offset++; continue }
@@ -262,9 +263,10 @@ export function inspectGovernance(manifest, files, packageJson, workflows, optio
               const inline = flag.startsWith('--dir=')
               const dirArg = inline ? flag.slice('--dir='.length) : words[offset + 1]
               const dirToken = inline ? tokens[offset] : tokens[offset + 1]
-              if (!dirArg || dirArg.startsWith('-') || dirToken?.dynamic || /[\\\x00-\x20$`?#:*\[\]{}]/.test(dirArg) || posix.isAbsolute(dirArg)) {
+              if (seenDir || !dirArg || dirArg.startsWith('-') || dirToken?.dynamic || /[\\\x00-\x20$`?#:*\[\]{}]/.test(dirArg) || posix.isAbsolute(dirArg)) {
                 unknown('package-cwd-unsupported', { ...location, cwd: dirArg ?? null }); return
               }
+              seenDir = true
               const nextCwd = posix.normalize(posix.join(effectiveCwd, dirArg))
               if (!nextCwd || (nextCwd !== '.' && !safePath(nextCwd))) {
                 unknown('package-cwd-unsupported', { ...location, cwd: nextCwd || dirArg }); return
@@ -297,7 +299,7 @@ export function inspectGovernance(manifest, files, packageJson, workflows, optio
           if (stack.length >= MAX_EXPANSIONS || budget.remaining-- <= 0) { error('package-expansion-limit', location); return }
           if (typeof scripts[name] !== 'string') { error('package-script-shape', { script: name }); return }
           prove({ kind: 'package-expansion', ...location, script: name, chain: [...stack, name] })
-          parseCommand(scripts[name], { ...location, viaPackage: [...stack, name], line: null }, packageDir, [...stack, name], budget)
+          parseCommand(scripts[name], { ...location, cwd: packageDir, viaPackage: [...stack, name], line: null }, packageDir, [...stack, name], budget)
           // A package command may alter shell cwd/environment. Preserve its own proven roots, not its suffix.
           if (segments.length > 1 || index + 1 < lines.length) unknown('package-command-suffix-unproven', location)
           return
@@ -345,7 +347,7 @@ export function inspectGovernance(manifest, files, packageJson, workflows, optio
 
   for (const [name, command] of Object.entries(scripts)) {
     if (typeof command !== 'string') { error('package-script-shape', { script: name }); continue }
-    parseCommand(command, { channel: 'local', source: 'package.json', script: name, line: null }, packageDir, [name])
+    parseCommand(command, { channel: 'local', source: 'package.json', script: name, cwd: packageDir, line: null }, packageDir, [name])
   }
 
   let workflowEntries
@@ -409,6 +411,7 @@ export function inspectGovernance(manifest, files, packageJson, workflows, optio
     if (!record(invocation)) { error('invocation-shape', { index }); continue }
     const { from, to, kind, source, selector, reason } = invocation
     if (!safePath(from) || !safePath(to) || from.startsWith('scripts/') || to.startsWith('scripts/')
+      || scriptPrefixes.some(prefix => from.startsWith(prefix) || to.startsWith(prefix))
       || !SCRIPT.test(from) || !SCRIPT.test(to) || !['module', 'node', 'bash', 'python'].includes(kind)
       || typeof reason !== 'string' || !reason.trim() || !record(source) || !Number.isInteger(source.line) || source.line < 1
       || typeof source.callee !== 'string' || !Number.isInteger(source.argument) || source.argument < 0
