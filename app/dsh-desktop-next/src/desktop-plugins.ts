@@ -1,6 +1,5 @@
 /** Desktop-owned inventory and persistent disable state for direct profile bundles. */
 
-import { randomBytes } from 'node:crypto'
 import {
   closeSync,
   constants,
@@ -9,13 +8,8 @@ import {
   openSync,
   readFileSync,
 } from 'node:fs'
-import { chmod, lstat, mkdir } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
-import { type Context, Service } from '@deepseek-ai/cordis'
-import {
-  resolveProfileDir,
-  type Profile,
-} from '@deepseek-ai/dsh-app-boot'
+import { resolveProfileDir } from '@deepseek-ai/dsh-app-boot'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { PROFILE_TEMPLATES } from './upstream-family.ts'
 import { assertDesktopProfileName } from './profile-manager.ts'
@@ -27,18 +21,13 @@ import {
 const BIN_NAME = DESKTOP_PACKAGE_NAME
 const STATE_VERSION = 1
 const STATE_FILE_MODE = 0o600
-const STATE_DIRECTORY_MODE = 0o700
 const MAX_STATE_BYTES = 64 * 1024
 const MAX_PROFILE_MANIFEST_BYTES = 1024 * 1024
 const MAX_PROFILES = 64
 const MAX_DISABLED_BUNDLES = 512
 const MAX_DIRECT_BUNDLES = 1024
-const PREVIEW_TTL_MS = 5 * 60 * 1000
-const MAX_PREVIEWS = 256
-const BUNDLE_ID_PATTERN = /^bundle_[A-Za-z0-9_-]{32}$/u
-const DISABLE_PREVIEW_ID_PATTERN = /^disable_[A-Za-z0-9_-]{43}$/u
-const ENABLE_PREVIEW_ID_PATTERN = /^enable_[A-Za-z0-9_-]{43}$/u
 const PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u
+
 /**
  * Manifest key recording which direct dependencies Desktop removed from
  * `dsh.profile.bundles`. It is a UI ledger, never a policy: profile composition
@@ -54,98 +43,6 @@ const IMMUTABLE_BUNDLES = new Set([
   '@agents-anywhere/dsh-bridge-next',
 ])
 
-/** One direct bundle declared by the active profile. */
-export interface DesktopPluginBundle {
-  /** Generation-local opaque identifier; never a path or package name. */
-  readonly bundleId: string
-  /** Informational package name read from `dsh.profile.bundles`. */
-  readonly packageName: string
-  /** Whether Desktop will compose this bundle on the next generation. */
-  readonly status: 'active' | 'disabled'
-  /** Whether Desktop permits this exact bundle to be disabled. */
-  readonly mutable: boolean
-  /** Whether this bundle is a direct Profile dependency removable by the package manager. */
-  readonly uninstallable: boolean
-}
-
-/** Short-lived confirmation minted for one exact direct bundle. */
-export interface DesktopPluginDisablePreview {
-  /** One-shot opaque authority accepted by {@link DesktopPlugins.executeDisable}. */
-  readonly previewId: string
-  /** Active profile bound to the preview. */
-  readonly profileName: string
-  /** Informational package name shown by the confirmation UI. */
-  readonly packageName: string
-  /** ISO timestamp after which the preview is rejected. */
-  readonly expiresAt: string
-}
-
-/** Result of persisting a disable for the next Desktop generation. */
-export interface DesktopPluginDisableResult {
-  /** Informational package name whose bundle layer was disabled. */
-  readonly packageName: string
-}
-
-/** Short-lived confirmation minted for one exact disabled direct bundle. */
-export interface DesktopPluginEnablePreview {
-  /** One-shot opaque authority accepted by {@link DesktopPlugins.executeEnable}. */
-  readonly previewId: string
-  /** Active profile bound to the preview. */
-  readonly profileName: string
-  /** Informational package name shown by the confirmation UI. */
-  readonly packageName: string
-  /** ISO timestamp after which the preview is rejected. */
-  readonly expiresAt: string
-}
-
-/** Result of removing one persisted disable for the next Desktop generation. */
-export interface DesktopPluginEnableResult {
-  /** Informational package name whose direct bundle layer was re-enabled. */
-  readonly packageName: string
-}
-
-/** Narrow profile-bundle capability available to trusted Host plugins. */
-export interface DesktopPlugins {
-  /** Re-scan direct bundle layers and return generation-local opaque identities. */
-  list(): readonly DesktopPluginBundle[]
-  /** Read all persisted package names once, including stale disables. */
-  disabledPackageNames(): readonly string[]
-  /** Read persisted state, including a stale disable for a package not currently installed. */
-  isDisabled(packageName: string): boolean
-  /** Validate one active mutable bundle and mint a short-lived confirmation. */
-  previewDisable(bundleId: string): DesktopPluginDisablePreview
-  /** Consume one confirmation, revalidate its target, and persist the disable. */
-  executeDisable(previewId: string): Promise<DesktopPluginDisableResult>
-  /** Validate one disabled mutable bundle and mint a short-lived confirmation. */
-  previewEnable(bundleId: string): DesktopPluginEnablePreview
-  /** Consume one confirmation, revalidate its target, and remove only its disable marker. */
-  executeEnable(previewId: string): Promise<DesktopPluginEnableResult>
-}
-
-declare module '@deepseek-ai/cordis' {
-  interface Context {
-    /** Desktop-owned direct profile-bundle inventory and disable capability. */
-    desktopPlugins: DesktopPlugins
-  }
-}
-
-/** Stable error codes a late-bound Host integration may translate. */
-export type DesktopPluginsErrorCode =
-  | 'invalid-target'
-  | 'immutable-target'
-  | 'already-disabled'
-  | 'already-active'
-  | 'preview-expired'
-  | 'persistence-failed'
-
-/** Error whose code is safe for a trusted Host integration to branch on. */
-export class DesktopPluginsError extends Error {
-  constructor(readonly code: DesktopPluginsErrorCode, message: string) {
-    super(message)
-    this.name = 'DesktopPluginsError'
-  }
-}
-
 interface ProfileBundleState {
   readonly profileName: string
   readonly disabledBundles: readonly string[]
@@ -156,34 +53,15 @@ interface DesktopPluginStateV1 {
   readonly profiles: readonly ProfileBundleState[]
 }
 
-interface DesktopPluginPreviewRecord {
-  readonly previewId: string
-  readonly action: 'disable' | 'enable'
-  readonly profileName: string
-  readonly packageName: string
-  readonly statePath?: string
-  readonly expiresAt: number
-}
-
-/** Launcher-owned values fixed for one Cordis generation. */
-export interface DesktopPluginsBootstrap {
+/** Path-only inputs shared by the recovery controller and bundle inventory helpers. */
+export interface DesktopPluginStateBootstrap {
   /** Active profile name for this generation. */
   readonly profileName: string
   /** Harness home containing the active profile. */
   readonly homeDir: string
   /** Desktop-private state file outside the user's profile manifests. */
   readonly statePath: string
-  /** Package manifest inside this exact Desktop installation. */
-  readonly installAnchor: string
-  /** Injectable clock used only by focused tests. */
-  readonly now?: () => number
 }
-
-/** Path-only inputs shared by the Host service and pre-Host recovery controller. */
-export type DesktopPluginStateBootstrap = Pick<
-  DesktopPluginsBootstrap,
-  'profileName' | 'homeDir' | 'statePath'
->
 
 /** One strictly parsed direct bundle without any resolved patch or filesystem path. */
 export interface DesktopProfileManifestBundle {
@@ -352,10 +230,6 @@ function reconcileDeselectedBundles(
     .sort(stableCompare)
 }
 
-function readDesktopProfileBundleNames(bootstrap: DesktopPluginStateBootstrap): readonly string[] {
-  return readDesktopProfileManifestInventory(bootstrap).bundleNames
-}
-
 function stableCompare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
 }
@@ -436,7 +310,7 @@ function readState(statePath: string): DesktopPluginStateV1 {
 }
 
 /** Read disabled package names without changing Desktop-owned state. */
-export function readDesktopDisabledBundles(
+function readDesktopDisabledBundles(
   statePath: string,
   profileName: string,
 ): ReadonlySet<string> {
@@ -445,60 +319,9 @@ export function readDesktopDisabledBundles(
   return new Set(profile?.disabledBundles ?? [])
 }
 
-/** Remove only the Desktop disable markers belonging to one deleted profile. */
-export async function clearDesktopProfilePluginState(
-  statePath: string,
-  profileName: string,
-): Promise<void> {
-  assertDesktopProfileName(profileName)
-  if (!isAbsolute(statePath) || statePath.includes('\0')) {
-    throw new Error(`${BIN_NAME}: plugin-management state path must be absolute and contain no NUL`)
-  }
-  await ensurePrivateStateDirectory(statePath)
-  await withFileLock(statePath, async () => {
-    const state = readState(statePath)
-    if (!state.profiles.some(profile => profile.profileName === profileName)) return
-    const next = parseState({
-      version: STATE_VERSION,
-      profiles: state.profiles.filter(profile => profile.profileName !== profileName),
-    })
-    await writeFileAtomic(statePath, renderState(next), {
-      mode: STATE_FILE_MODE,
-      dirMode: STATE_DIRECTORY_MODE,
-    })
-  })
-}
-
-/**
- * Read the active profile's direct bundle declarations without resolving or
- * parsing any bundle patch. This remains available when a bundle itself is
- * what prevents the normal profile loader from starting.
- */
-export function readDesktopProfileBundleInventory(
-  bootstrap: DesktopPluginStateBootstrap,
-): readonly DesktopProfileManifestBundle[] {
-  const manifest = readDesktopProfileManifestInventory(bootstrap)
-  const disabled = new Set(readDesktopDisabledBundles(bootstrap.statePath, bootstrap.profileName))
-  const seen = new Set<string>()
-  const bundles: DesktopProfileManifestBundle[] = []
-  for (const packageName of manifest.bundleNames) {
-    if (seen.has(packageName)) continue
-    seen.add(packageName)
-    const mutable = desktopPluginBundleMutable(packageName)
-    bundles.push({
-      packageName,
-      status: mutable && disabled.has(packageName) ? 'disabled' : 'active',
-      mutable,
-      uninstallable: mutable && manifest.dependencyNames.has(packageName),
-    })
-  }
-  return bundles
-}
-
 /**
  * Recovery-only inventory: every selected direct bundle plus the direct
- * dependencies Desktop itself deselected. Like
- * {@link readDesktopProfileBundleInventory} it resolves, reads and parses no
+ * dependencies Desktop itself deselected. It resolves, reads and parses no
  * bundle package, so it remains answerable when a bundle is exactly what
  * prevents startup. The deselected rows come from the manifest ledger rather
  * than from `dependencies ∖ bundles`, so an ordinary direct dependency that
@@ -651,436 +474,6 @@ export async function setDesktopProfileBundleSelected(
 }
 
 /** Only explicit product bundles are immutable; every other resolved direct layer is user-disableable. */
-export function desktopPluginBundleMutable(packageName: string): boolean {
+function desktopPluginBundleMutable(packageName: string): boolean {
   return safePackageName(packageName) && !IMMUTABLE_BUNDLES.has(packageName)
 }
-
-/** Filter only mutable layers named in Desktop-private disable state. */
-export function activeDesktopProfileLayers(
-  profile: Profile,
-  disabledBundles: ReadonlySet<string>,
-): Profile['layers'] {
-  return profile.layers.filter(layer => !(
-    desktopPluginBundleMutable(layer.packageName)
-    && disabledBundles.has(layer.packageName)
-  ))
-}
-
-async function ensurePrivateStateDirectory(statePath: string): Promise<void> {
-  const directory = dirname(statePath)
-  await mkdir(directory, { recursive: true, mode: STATE_DIRECTORY_MODE })
-  const stat = await lstat(directory)
-  if (!stat.isDirectory() || stat.isSymbolicLink()) {
-    throw new Error(`${BIN_NAME}: plugin-management state directory is not private`)
-  }
-  await chmod(directory, STATE_DIRECTORY_MODE)
-}
-
-/**
- * Persist one manifest-declared mutable bundle disable for the next
- * generation. The caller's authorization callback runs while the state lock
- * is held, immediately before the manifest and state are re-read.
- */
-export async function disableDesktopProfileBundle(
-  bootstrap: DesktopPluginStateBootstrap,
-  packageName: string,
-  authorize: () => void | Promise<void> = () => {},
-): Promise<DesktopPluginDisableResult> {
-  let authorizationFailure: unknown
-  try {
-    assertStateBootstrap(bootstrap)
-    if (!safePackageName(packageName)) {
-      throw new DesktopPluginsError('invalid-target', 'The Desktop plugin target is no longer available.')
-    }
-    if (!desktopPluginBundleMutable(packageName)) {
-      throw new DesktopPluginsError('immutable-target', 'This Desktop bundle cannot be disabled.')
-    }
-    await ensurePrivateStateDirectory(bootstrap.statePath)
-    await withFileLock(bootstrap.statePath, async () => {
-      try {
-        await authorize()
-      } catch (cause) {
-        authorizationFailure = cause
-        throw cause
-      }
-      if (!readDesktopProfileBundleNames(bootstrap).includes(packageName)
-        || !desktopPluginBundleMutable(packageName)) {
-        throw new DesktopPluginsError('invalid-target', 'The Desktop plugin target is no longer available.')
-      }
-      const state = readState(bootstrap.statePath)
-      const existingProfile = state.profiles.find(candidate => candidate.profileName === bootstrap.profileName)
-      const disabled = new Set(existingProfile?.disabledBundles ?? [])
-      if (disabled.has(packageName)) {
-        throw new DesktopPluginsError('already-disabled', 'This Desktop bundle is already disabled.')
-      }
-      disabled.add(packageName)
-      const profiles = state.profiles
-        .filter(candidate => candidate.profileName !== bootstrap.profileName)
-      if (existingProfile === undefined && profiles.length >= MAX_PROFILES) {
-        throw new Error('plugin-management state contains too many profiles')
-      }
-      if (disabled.size > MAX_DISABLED_BUNDLES) {
-        throw new Error('plugin-management state contains too many disabled bundles')
-      }
-      profiles.push({
-        profileName: bootstrap.profileName,
-        disabledBundles: [...disabled].sort(stableCompare),
-      })
-      profiles.sort((left, right) => stableCompare(left.profileName, right.profileName))
-      const next = parseState({
-        version: STATE_VERSION,
-        profiles,
-      })
-      const rendered = renderState(next)
-      if (Buffer.byteLength(rendered, 'utf8') > MAX_STATE_BYTES) {
-        throw new Error('plugin-management state is too large')
-      }
-      await writeFileAtomic(bootstrap.statePath, rendered, {
-        mode: STATE_FILE_MODE,
-        dirMode: STATE_DIRECTORY_MODE,
-      })
-    })
-    return { packageName }
-  } catch (cause) {
-    // The trusted caller owns authorization semantics; do not erase its
-    // generation/ownership error while mapping storage failures below.
-    if (cause === authorizationFailure) throw cause
-    if (cause instanceof DesktopPluginsError) throw cause
-    throw new DesktopPluginsError(
-      'persistence-failed',
-      'Unable to persist the Desktop plugin change.',
-    )
-  }
-}
-
-/**
- * Remove one mutable manifest-declared bundle's disable marker for the next
- * generation. No profile manifest or package dependency is modified. The
- * caller's authorization callback and all target checks run under the state
- * lock so a disposed generation or concurrent state edit cannot be reused.
- */
-export async function enableDesktopProfileBundle(
-  bootstrap: DesktopPluginStateBootstrap,
-  packageName: string,
-  authorize: () => void | Promise<void> = () => {},
-): Promise<DesktopPluginEnableResult> {
-  let authorizationFailure: unknown
-  try {
-    assertStateBootstrap(bootstrap)
-    if (!safePackageName(packageName)) {
-      throw new DesktopPluginsError('invalid-target', 'The Desktop plugin target is no longer available.')
-    }
-    if (!desktopPluginBundleMutable(packageName)) {
-      throw new DesktopPluginsError('immutable-target', 'This Desktop bundle cannot be enabled.')
-    }
-    await ensurePrivateStateDirectory(bootstrap.statePath)
-    await withFileLock(bootstrap.statePath, async () => {
-      try {
-        await authorize()
-      } catch (cause) {
-        authorizationFailure = cause
-        throw cause
-      }
-      if (!readDesktopProfileBundleNames(bootstrap).includes(packageName)
-        || !desktopPluginBundleMutable(packageName)) {
-        throw new DesktopPluginsError('invalid-target', 'The Desktop plugin target is no longer available.')
-      }
-      const state = readState(bootstrap.statePath)
-      const existingProfile = state.profiles.find(candidate => candidate.profileName === bootstrap.profileName)
-      const disabled = new Set(existingProfile?.disabledBundles ?? [])
-      if (!disabled.delete(packageName)) {
-        throw new DesktopPluginsError('already-active', 'This Desktop bundle is already active.')
-      }
-      const profiles = state.profiles
-        .filter(candidate => candidate.profileName !== bootstrap.profileName)
-      if (disabled.size > 0) {
-        profiles.push({
-          profileName: bootstrap.profileName,
-          disabledBundles: [...disabled].sort(stableCompare),
-        })
-      }
-      profiles.sort((left, right) => stableCompare(left.profileName, right.profileName))
-      const next = parseState({
-        version: STATE_VERSION,
-        profiles,
-      })
-      const rendered = renderState(next)
-      if (Buffer.byteLength(rendered, 'utf8') > MAX_STATE_BYTES) {
-        throw new Error('plugin-management state is too large')
-      }
-      await writeFileAtomic(bootstrap.statePath, rendered, {
-        mode: STATE_FILE_MODE,
-        dirMode: STATE_DIRECTORY_MODE,
-      })
-    })
-    return { packageName }
-  } catch (cause) {
-    if (cause === authorizationFailure) throw cause
-    if (cause instanceof DesktopPluginsError) throw cause
-    throw new DesktopPluginsError(
-      'persistence-failed',
-      'Unable to persist the Desktop plugin change.',
-    )
-  }
-}
-
-function renderState(state: DesktopPluginStateV1): string {
-  return `${JSON.stringify(state, undefined, 2)}\n`
-}
-
-function assertBootstrap(bootstrap: DesktopPluginsBootstrap): void {
-  assertDesktopProfileName(bootstrap.profileName)
-  for (const [label, value] of [
-    ['Harness home', bootstrap.homeDir],
-    ['state path', bootstrap.statePath],
-    ['install anchor', bootstrap.installAnchor],
-  ] as const) {
-    if (!isAbsolute(value) || value.includes('\0')) {
-      throw new Error(`${BIN_NAME}: desktop plugins ${label} must be an absolute path without NUL`)
-    }
-  }
-}
-
-/** Generation-scoped direct bundle inventory with two-phase persistent state changes. */
-export class DesktopPluginsService extends Service implements DesktopPlugins {
-  private readonly now: () => number
-  private readonly bundleIds = new Map<string, string>()
-  private readonly previews = new Map<string, DesktopPluginPreviewRecord>()
-  private disposed = false
-  private operation: Promise<unknown> | undefined
-
-  constructor(ctx: Context, private readonly bootstrap: DesktopPluginsBootstrap) {
-    assertBootstrap(bootstrap)
-    super(ctx, 'desktopPlugins')
-    this.now = bootstrap.now ?? Date.now
-    ctx.effect(
-      () => () => {
-        this.disposed = true
-        this.previews.clear()
-        this.bundleIds.clear()
-      },
-      'dsh-plugin-desktop: desktop plugins lifetime',
-    )
-  }
-
-  list(): readonly DesktopPluginBundle[] {
-    this.assertActive()
-    return readDesktopProfileBundleInventory(this.bootstrap).map(item => ({
-      ...item,
-      bundleId: this.bundleId(item.packageName),
-    }))
-  }
-
-  isDisabled(packageName: string): boolean {
-    this.assertActive()
-    if (!safePackageName(packageName)) {
-      throw new DesktopPluginsError('invalid-target', 'The Desktop plugin package name is invalid.')
-    }
-    return this.disabledPackageNames().includes(packageName)
-  }
-
-  disabledPackageNames(): readonly string[] {
-    this.assertActive()
-    return [...readDesktopDisabledBundles(this.bootstrap.statePath, this.bootstrap.profileName)].sort(stableCompare)
-  }
-
-  previewDisable(bundleId: string): DesktopPluginDisablePreview {
-    this.assertActive()
-    if (!BUNDLE_ID_PATTERN.test(bundleId)) throw this.invalidTarget()
-    const target = this.list().find(item => item.bundleId === bundleId)
-    if (target === undefined) throw this.invalidTarget()
-    if (!target.mutable) {
-      throw new DesktopPluginsError('immutable-target', 'This Desktop bundle cannot be disabled.')
-    }
-    if (target.status === 'disabled') {
-      throw new DesktopPluginsError('already-disabled', 'This Desktop bundle is already disabled.')
-    }
-    const preview = this.mintPreview('disable', target.packageName)
-    return {
-      previewId: preview.previewId,
-      profileName: preview.profileName,
-      packageName: preview.packageName,
-      expiresAt: new Date(preview.expiresAt).toISOString(),
-    }
-  }
-
-  executeDisable(previewId: string): Promise<DesktopPluginDisableResult> {
-    try {
-      this.assertActive()
-      if (!DISABLE_PREVIEW_ID_PATTERN.test(previewId)) return Promise.reject(this.expiredPreview())
-      if (this.operation !== undefined) {
-        return Promise.reject(new DesktopPluginsError('persistence-failed', 'Another Desktop plugin change is already running.'))
-      }
-      const preview = this.previews.get(previewId)
-      this.previews.delete(previewId)
-      if (preview === undefined || preview.expiresAt <= this.now()
-        || preview.action !== 'disable'
-        || preview.profileName !== this.bootstrap.profileName) {
-        return Promise.reject(this.expiredPreview())
-      }
-      const operation = this.persistDisable(preview)
-      this.operation = operation
-      void operation.then(
-        () => { if (this.operation === operation) this.operation = undefined },
-        () => { if (this.operation === operation) this.operation = undefined },
-      )
-      return operation
-    } catch (cause) {
-      return Promise.reject(cause)
-    }
-  }
-
-  previewEnable(bundleId: string): DesktopPluginEnablePreview {
-    this.assertActive()
-    if (!BUNDLE_ID_PATTERN.test(bundleId)) throw this.invalidTarget()
-    const target = this.list().find(item => item.bundleId === bundleId)
-    if (target === undefined) throw this.invalidTarget()
-    if (!target.mutable) {
-      throw new DesktopPluginsError('immutable-target', 'This Desktop bundle cannot be enabled.')
-    }
-    if (target.status === 'active') {
-      throw new DesktopPluginsError('already-active', 'This Desktop bundle is already active.')
-    }
-    const preview = this.mintPreview('enable', target.packageName, this.disabledStatePath(target.packageName))
-    return {
-      previewId: preview.previewId,
-      profileName: preview.profileName,
-      packageName: preview.packageName,
-      expiresAt: new Date(preview.expiresAt).toISOString(),
-    }
-  }
-
-  executeEnable(previewId: string): Promise<DesktopPluginEnableResult> {
-    try {
-      this.assertActive()
-      if (!ENABLE_PREVIEW_ID_PATTERN.test(previewId)) return Promise.reject(this.expiredPreview())
-      if (this.operation !== undefined) {
-        return Promise.reject(new DesktopPluginsError('persistence-failed', 'Another Desktop plugin change is already running.'))
-      }
-      const preview = this.previews.get(previewId)
-      this.previews.delete(previewId)
-      if (preview === undefined || preview.expiresAt <= this.now()
-        || preview.action !== 'enable'
-        || preview.profileName !== this.bootstrap.profileName) {
-        return Promise.reject(this.expiredPreview())
-      }
-      const operation = this.persistEnable(preview)
-      this.operation = operation
-      void operation.then(
-        () => { if (this.operation === operation) this.operation = undefined },
-        () => { if (this.operation === operation) this.operation = undefined },
-      )
-      return operation
-    } catch (cause) {
-      return Promise.reject(cause)
-    }
-  }
-
-  private bundleId(packageName: string): string {
-    let id = this.bundleIds.get(packageName)
-    if (id === undefined) {
-      id = `bundle_${randomBytes(24).toString('base64url')}`
-      this.bundleIds.set(packageName, id)
-    }
-    return id
-  }
-
-  private mintPreview(
-    action: DesktopPluginPreviewRecord['action'],
-    packageName: string,
-    statePath?: string,
-  ): DesktopPluginPreviewRecord {
-    this.prunePreviews()
-    if (this.previews.size >= MAX_PREVIEWS) {
-      const oldest = this.previews.keys().next().value as string | undefined
-      if (oldest !== undefined) this.previews.delete(oldest)
-    }
-    const previewId = `${action}_${randomBytes(32).toString('base64url')}`
-    const preview: DesktopPluginPreviewRecord = {
-      previewId,
-      action,
-      profileName: this.bootstrap.profileName,
-      packageName,
-      ...(statePath === undefined ? {} : { statePath }),
-      expiresAt: this.now() + PREVIEW_TTL_MS,
-    }
-    this.previews.set(previewId, preview)
-    return preview
-  }
-
-  private async persistDisable(preview: DesktopPluginPreviewRecord): Promise<DesktopPluginDisableResult> {
-    try {
-      const current = this.list().find(item => item.packageName === preview.packageName)
-      if (current === undefined) throw this.invalidTarget()
-      if (!current.mutable) {
-        throw new DesktopPluginsError('immutable-target', 'This Desktop bundle cannot be disabled.')
-      }
-      if (current.status === 'disabled') {
-        throw new DesktopPluginsError('already-disabled', 'This Desktop bundle is already disabled.')
-      }
-      return await disableDesktopProfileBundle(
-        this.bootstrap,
-        preview.packageName,
-        () => { this.assertActive() },
-      )
-    } catch (cause) {
-      if (cause instanceof DesktopPluginsError) throw cause
-      throw new DesktopPluginsError(
-        'persistence-failed',
-        'Unable to persist the Desktop plugin change.',
-      )
-    }
-  }
-
-  private async persistEnable(preview: DesktopPluginPreviewRecord): Promise<DesktopPluginEnableResult> {
-    try {
-      const current = this.list().find(item => item.packageName === preview.packageName)
-      if (current === undefined) throw this.invalidTarget()
-      if (!current.mutable) {
-        throw new DesktopPluginsError('immutable-target', 'This Desktop bundle cannot be enabled.')
-      }
-      if (current.status === 'active') {
-        throw new DesktopPluginsError('already-active', 'This Desktop bundle is already active.')
-      }
-      return await enableDesktopProfileBundle(
-        { ...this.bootstrap, ...(preview.statePath === undefined ? {} : { statePath: preview.statePath }) },
-        preview.packageName,
-        () => { this.assertActive() },
-      )
-    } catch (cause) {
-      if (cause instanceof DesktopPluginsError) throw cause
-      throw new DesktopPluginsError(
-        'persistence-failed',
-        'Unable to persist the Desktop plugin change.',
-      )
-    }
-  }
-
-  private disabledStatePath(packageName: string): string | undefined {
-    if (readDesktopDisabledBundles(this.bootstrap.statePath, this.bootstrap.profileName).has(packageName)) {
-      return this.bootstrap.statePath
-    }
-    return undefined
-  }
-
-  private prunePreviews(): void {
-    const now = this.now()
-    for (const [id, preview] of this.previews) {
-      if (preview.expiresAt <= now) this.previews.delete(id)
-    }
-  }
-
-  private invalidTarget(): DesktopPluginsError {
-    return new DesktopPluginsError('invalid-target', 'The Desktop plugin target is no longer available.')
-  }
-
-  private expiredPreview(): DesktopPluginsError {
-    return new DesktopPluginsError('preview-expired', 'The Desktop plugin confirmation expired or was already used.')
-  }
-
-  private assertActive(): void {
-    if (this.disposed) throw new Error(`${BIN_NAME}: desktopPlugins service disposed`)
-  }
-}
-
-export default DesktopPluginsService
