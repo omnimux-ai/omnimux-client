@@ -101,7 +101,7 @@ plugins/    产品插件；仓库根单一 pnpm workspace；含共享包（如 p
      1. 用 `git merge-tree --write-tree <合入提交>^1 <最终 PR head>` 在合入提交的第一父提交上无冲突重放本 PR。确认重放树 ID 与实际合入提交的树 ID 一致，以此核对同一第一父提交上的完整合入增量。
      2. 用 `git merge-base <最终 PR head> <合入提交>^1` 取得共同基线，沿目标分支的第一父提交链逐项核对从共同基线到合入提交第一父提交的合入记录，证明整树的其余差异全部来自其中已合入的并行 PR。
 
-   - 用 `git worktree remove` 清理工作树，用 `git branch -d` 删除本地任务分支，禁止强制删除。压缩合并后，`-d` 可能按提交历史报告「未完全合并」。Git 拒绝删除时保留对应工作树或分支并记录原因。
+   - 默认用非强制 `git worktree remove` 清理工作树、用 `git branch -d` 删除本地任务分支，禁止强制删分支（`-D`）。仅当工作树内所有嵌套 `.git` 及 `modules/` 均为 `.gitmodules` 已声明子模块，且已核对子模块洁净、匹配 `HEAD` gitlink、无在途 Git 操作、工作树未锁定且无兄弟 `alternates` 依赖时，`worktree.sh` 可使用单次 `--force` 完成清理；压缩合并后 `-d` 拒绝删分支或 Git 拒绝清理时保留对应资源并记录原因。
 
 ## 交付、证据分级与发布授权
 
