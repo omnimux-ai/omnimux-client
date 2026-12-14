@@ -41,6 +41,7 @@
     "!src/host/groups-modules.test.js",
     "!src/host/groups-runtime-modules.test.js",
     "!src/host/handoffs.test.js",
+    "!src/host/handoffs-modules.test.js",
     "!src/host/index.test.js",
     "!src/host/ledger.test.js",
     "!src/host/memory.test.js",
