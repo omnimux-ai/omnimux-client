@@ -51,6 +51,7 @@
     "!src/host/runtime-config.test.js",
     "!src/host/runtime-v2.test.js",
     "!src/host/scheduler.test.js",
+    "!src/host/scheduler-modules.test.js",
     "!src/host/scope.test.js",
     "!src/host/side-chat-failure-alert.test.js",
     "!src/host/state.test.js",
