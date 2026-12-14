@@ -88,6 +88,7 @@ PRIMARY_ROOT="$(cd "$(dirname "${GIT_COMMON_DIR}")" 2>/dev/null && pwd || echo "
 WT_DIR="${ROOT}/.worktrees"
 PRIMARY_WT_DIR="${PRIMARY_ROOT}/.worktrees"
 TASK_RE='^[a-z0-9][a-z0-9-]*$'
+EPHEMERAL_BUILD_RE='^(release-build|dev-build|smoke-build)-[a-z0-9][a-z0-9-]*$'
 
 die() { echo "worktree.sh: ❌ $*" >&2; exit 1; }
 say() { echo "==> $*"; }
@@ -153,39 +154,261 @@ sag_collect_orphans() {
 }
 
 # List worktrees whose branch is fully merged and has no unmerged commits, so a human
-# can clean them without guessing. Read-only: never removes anything.
+# can clean them without guessing. Also reports detached HEAD worktrees, external
+# registered worktrees, and disk usage across .worktrees/, .git/worktrees/, .tmp/, and dist/.
+# Read-only: never removes anything.
 audit_worktrees() {
   local remote_branch="${REMOTE}/${DEFAULT_BRANCH}"
   say "巡检 worktree（基线 ${remote_branch}）"
-  local name wt branch ahead status verdict
-  for wt in "${PRIMARY_WT_DIR}"/*; do
-    [ -d "${wt}" ] || continue
-    name=$(basename "${wt}")
-    branch=$(git -C "${wt}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-    [ -n "${branch}" ] || continue
-    if [ "${branch}" = "${DEFAULT_BRANCH}" ]; then
-      verdict="保留：分支是 ${DEFAULT_BRANCH}，需人工判断"
-    elif [ "${wt}" = "${ROOT}" ]; then
-      verdict="保留：这是当前所在 worktree"
-    elif [ "${branch}" = "HEAD" ]; then
-      verdict="保留：分离 HEAD，需要本次合入的 PR"
-    elif ! status="$(cleanup_worktree_status "${wt}")"; then
-      verdict="保留：无法读取工作树状态"
-    elif [ -n "${status}" ]; then
-      verdict="保留：有未提交改动"
-    else
-      ahead=$(git -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${branch}" 2>/dev/null || echo "?")
-      if [ "${ahead}" = "0" ]; then
-        verdict="待核对合入 PR"
-      else
-        verdict="保留：ahead=${ahead}"
+  local canon_primary canon_root canon_wt_dir tmp_wt_list tmp_canon_reg
+  canon_primary="$(canonicalize_existing_or_parent "${PRIMARY_ROOT}" || echo "${PRIMARY_ROOT}")"
+  canon_root="$(canonicalize_existing_or_parent "${ROOT}" || echo "${ROOT}")"
+  canon_wt_dir="$(canonicalize_existing_or_parent "${PRIMARY_WT_DIR}" || echo "${PRIMARY_WT_DIR}")"
+
+  tmp_wt_list="$(mktemp "${TMPDIR:-/tmp}/omnimux-audit-list.XXXXXXXX")" || die "cannot allocate temporary file"
+  tmp_canon_reg="$(mktemp "${TMPDIR:-/tmp}/omnimux-audit-reg.XXXXXXXX")" || {
+    rm -f -- "${tmp_wt_list}"
+    die "cannot allocate temporary file"
+  }
+  if ! git -C "${PRIMARY_ROOT}" worktree list --porcelain -z > "${tmp_wt_list}" 2>/dev/null; then
+    rm -f -- "${tmp_wt_list}" "${tmp_canon_reg}"
+    die "cannot list registered worktrees"
+  fi
+  local entry reg_canon
+  while IFS= read -r -d '' entry; do
+    case "${entry}" in
+      worktree\ *)
+        reg_canon="$(canonicalize_existing_or_parent "${entry#worktree }" || echo "${entry#worktree }")"
+        printf '%s\0' "${reg_canon}" >> "${tmp_canon_reg}"
+        ;;
+    esac
+  done < "${tmp_wt_list}"
+
+  local name wt canon_wt branch ahead det_short det_head det_ahead status verdict size_kib size_h
+  local wt_total_kib=0 wt_count=0 detached_count=0 ephemeral_cleanable_count=0 orphan_count=0
+  if [ -d "${PRIMARY_WT_DIR}" ]; then
+    for wt in "${PRIMARY_WT_DIR}"/*; do
+      [ -e "${wt}" ] || [ -L "${wt}" ] || continue
+      name=$(basename "${wt}")
+      [ "${name}" != ".DS_Store" ] || continue
+      if [ -L "${wt}" ]; then
+        orphan_count=$((orphan_count + 1))
+        wt_count=$((wt_count + 1))
+        printf '%-42s %-8s %-42s %s\n' "${name}" "-" "(symlink)" "孤儿软链：未在 git worktree 登记"
+        continue
       fi
+      if [ ! -d "${wt}" ]; then
+        orphan_count=$((orphan_count + 1))
+        wt_count=$((wt_count + 1))
+        size_kib=$(dir_size_kib "${wt}")
+        wt_total_kib=$((wt_total_kib + size_kib))
+        size_h=$(format_kib_human "${size_kib}")
+        printf '%-42s %-8s %-42s %s\n' "${name}" "${size_h}" "(file)" "孤儿文件：未在 git worktree 登记"
+        continue
+      fi
+      wt_count=$((wt_count + 1))
+      size_kib=$(dir_size_kib "${wt}")
+      wt_total_kib=$((wt_total_kib + size_kib))
+      size_h=$(format_kib_human "${size_kib}")
+      canon_wt="$(canonicalize_existing_or_parent "${wt}" || echo "${wt}")"
+
+      if ! audit_path_in_nul_list "${canon_wt}" "${tmp_canon_reg}"; then
+        orphan_count=$((orphan_count + 1))
+        printf '%-42s %-8s %-42s %s\n' "${name}" "${size_h}" "(orphan)" "孤儿目录：未在 git worktree 登记"
+        continue
+      fi
+
+      branch=$(git -C "${wt}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+      if [ -z "${branch}" ]; then
+        printf '%-42s %-8s %-42s %s\n' "${name}" "${size_h}" "(unknown)" "保留：无法读取工作树状态"
+        continue
+      fi
+
+      local display_branch="${branch}" clean_cmd=""
+      if [ "${branch}" = "${DEFAULT_BRANCH}" ]; then
+        verdict="保留：分支是 ${DEFAULT_BRANCH}，需人工判断"
+      elif [ "${wt}" = "${ROOT}" ] || [ "${canon_wt}" = "${canon_root}" ]; then
+        verdict="保留：这是当前所在 worktree"
+      elif [ "${branch}" = "HEAD" ]; then
+        detached_count=$((detached_count + 1))
+        det_short=$(git -C "${wt}" rev-parse --short HEAD 2>/dev/null || echo "?")
+        det_head=$(git -C "${wt}" rev-parse --verify HEAD 2>/dev/null || true)
+        display_branch="HEAD@${det_short}"
+        if ! status="$(cleanup_worktree_status "${wt}")"; then
+          verdict="保留：无法读取工作树状态"
+        elif [ -n "${status}" ]; then
+          verdict="保留：游离 HEAD，有未提交改动"
+        elif [ -z "${det_head}" ]; then
+          verdict="保留：无法读取工作树状态"
+        else
+          det_ahead=$(git -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${det_head}" 2>/dev/null || echo "?")
+          if [ "${det_ahead}" = "0" ] && is_ephemeral_build_task "${name}"; then
+            ephemeral_cleanable_count=$((ephemeral_cleanable_count + 1))
+            verdict="游离构建树：已落入 ${remote_branch}，可清理"
+            clean_cmd="    清理: bash plugins/scripts/worktree.sh remove ${name} --ephemeral"
+          elif [ "${det_ahead}" = "0" ]; then
+            verdict="保留：分离 HEAD（已落入 ${remote_branch}），需要本次合入的 PR"
+            clean_cmd="    清理: bash plugins/scripts/worktree.sh remove ${name} --pr <n>"
+          else
+            verdict="保留：分离 HEAD（ahead=${det_ahead}）"
+          fi
+        fi
+      elif ! status="$(cleanup_worktree_status "${wt}")"; then
+        verdict="保留：无法读取工作树状态"
+      elif [ -n "${status}" ]; then
+        verdict="保留：有未提交改动"
+      else
+        ahead=$(git -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${branch}" 2>/dev/null || echo "?")
+        if [ "${ahead}" = "0" ]; then
+          verdict="待核对合入 PR"
+          clean_cmd="    清理: bash plugins/scripts/worktree.sh remove ${name} --pr <n>"
+        else
+          verdict="保留：ahead=${ahead}"
+        fi
+      fi
+      printf '%-42s %-8s %-42s %s\n' "${name}" "${size_h}" "${display_branch}" "${verdict}"
+      if [ -n "${clean_cmd}" ]; then
+        printf '%s\n' "${clean_cmd}"
+      fi
+    done
+  fi
+
+  echo
+  say "外置工作树（不在 .worktrees/ 下）"
+  local ext_wt="" ext_head="" ext_branch="" ext_detached=0 ext_canon=""
+  local external_count=0 ext_total_kib=0 ext_kib=0 ext_h="" ext_display="" ext_verdict="" ext_ahead=""
+  while IFS= read -r -d '' entry; do
+    if [ -z "${entry}" ]; then
+      if [ -n "${ext_wt}" ]; then
+        ext_canon="$(canonicalize_existing_or_parent "${ext_wt}" || echo "${ext_wt}")"
+        if [ "${ext_canon}" != "${canon_primary}" ] && ! audit_is_direct_child "${ext_canon}" "${canon_wt_dir}"; then
+          external_count=$((external_count + 1))
+          if [ ! -d "${ext_wt}" ]; then
+            printf '  %-52s %-8s %-32s %s\n' "${ext_wt}" "-" "(missing)" "缺失目录（可运行 worktree.sh prune 清理登记）"
+          else
+            ext_kib=$(dir_size_kib "${ext_wt}")
+            ext_total_kib=$((ext_total_kib + ext_kib))
+            ext_h=$(format_kib_human "${ext_kib}")
+            if [ "${ext_detached}" -eq 1 ]; then
+              ext_display="HEAD@${ext_head:0:7}"
+            else
+              ext_display="${ext_branch:-unknown}"
+            fi
+            if [ "${ext_canon}" = "${canon_root}" ]; then
+              ext_verdict="保留：这是当前所在 worktree"
+            elif ! status="$(cleanup_worktree_status "${ext_wt}")"; then
+              ext_verdict="保留：无法读取工作树状态"
+            elif [ -n "${status}" ]; then
+              ext_verdict="保留：有未提交改动"
+            elif [ "${ext_detached}" -eq 1 ]; then
+              if [ -n "${ext_head}" ]; then
+                ext_ahead=$(git -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${ext_head}" 2>/dev/null || echo "?")
+              else
+                ext_ahead="?"
+              fi
+              ext_verdict="外置游离 HEAD（ahead=${ext_ahead}）"
+            elif [ -z "${ext_branch}" ]; then
+              ext_verdict="保留：无法读取外置工作树分支"
+            else
+              ext_ahead=$(git -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${ext_branch}" 2>/dev/null || echo "?")
+              ext_verdict="外置分支（ahead=${ext_ahead}）"
+            fi
+            printf '  %-52s %-8s %-32s %s\n' "${ext_wt}" "${ext_h}" "${ext_display}" "${ext_verdict}"
+          fi
+        fi
+      fi
+      ext_wt=""
+      ext_head=""
+      ext_branch=""
+      ext_detached=0
+    else
+      case "${entry}" in
+        worktree\ *) ext_wt="${entry#worktree }" ;;
+        HEAD\ *)     ext_head="${entry#HEAD }" ;;
+        branch\ refs/heads/*) ext_branch="${entry#branch refs/heads/}" ;;
+        branch\ *)   ext_branch="${entry#branch }" ;;
+        detached)    ext_detached=1 ;;
+      esac
     fi
-    printf '%-46s %-46s %s\n' "${name}" "${branch}" "${verdict}"
-    if [ "${verdict}" = "待核对合入 PR" ]; then
-      printf '    清理: bash scripts/worktree.sh remove %s --pr <n>\n' "${name}"
+  done < "${tmp_wt_list}"
+  if [ "${external_count}" -eq 0 ]; then
+    echo "  (无)"
+  fi
+  rm -f -- "${tmp_wt_list}" "${tmp_canon_reg}"
+
+  echo
+  say "磁盘占用汇总"
+  local git_wt_meta_kib=0 root_tmp_kib=0 plugins_tmp_kib=0 dist_kib=0
+  if [ -d "${GIT_COMMON_DIR}/worktrees" ]; then
+    git_wt_meta_kib=$(dir_size_kib "${GIT_COMMON_DIR}/worktrees")
+  fi
+  echo "  .worktrees/ 总占用: $(format_kib_human "${wt_total_kib}")（共 ${wt_count} 个；游离 HEAD ${detached_count} 个，可清理临时构建树 ${ephemeral_cleanable_count} 个，孤儿 ${orphan_count} 个）"
+  echo "  .git/worktrees 元数据占用: $(format_kib_human "${git_wt_meta_kib}")"
+  if [ "${external_count}" -gt 0 ]; then
+    echo "  外置工作树总占用: $(format_kib_human "${ext_total_kib}")（共 ${external_count} 个）"
+  fi
+  if [ -d "${PRIMARY_ROOT}/.tmp" ]; then
+    root_tmp_kib=$(dir_size_kib "${PRIMARY_ROOT}/.tmp")
+  fi
+  if [ -d "${PRIMARY_ROOT}/plugins/.tmp" ]; then
+    plugins_tmp_kib=$(dir_size_kib "${PRIMARY_ROOT}/plugins/.tmp")
+  fi
+  if [ -d "${PRIMARY_ROOT}/app/dsh-desktop-next/dist" ]; then
+    dist_kib=$(dir_size_kib "${PRIMARY_ROOT}/app/dsh-desktop-next/dist")
+  fi
+  if [ "$((root_tmp_kib + plugins_tmp_kib + dist_kib))" -gt 0 ]; then
+    echo "  主目录产物占用: .tmp=$(format_kib_human "${root_tmp_kib}"), plugins/.tmp=$(format_kib_human "${plugins_tmp_kib}"), desktop dist=$(format_kib_human "${dist_kib}")"
+    echo "  提示：运行 node plugins/scripts/clean-tmp.mjs --stale --dry-run 预览超期（>7 天）临时与旧版构建产物。"
+  fi
+}
+
+is_ephemeral_build_task() {
+  local task="${1:-}"
+  [ "${#task}" -le 60 ] || return 1
+  printf '%s' "${task}" | grep -Eq "${EPHEMERAL_BUILD_RE}"
+}
+
+dir_size_kib() {
+  local target="${1:-}" raw
+  if [ ! -e "${target}" ]; then
+    echo "0"
+    return 0
+  fi
+  raw="$(du -sk "${target}" 2>/dev/null | awk 'NR==1 {print $1}' || true)"
+  case "${raw}" in
+    ""|*[!0-9]*) echo "0" ;;
+    *) echo "${raw}" ;;
+  esac
+}
+
+format_kib_human() {
+  local kib="${1:-0}"
+  awk -v k="${kib}" 'BEGIN {
+    if (k < 1024) { printf "%dK", k }
+    else if (k < 1048576) { printf "%.1fM", k / 1024 }
+    else { printf "%.1fG", k / 1048576 }
+  }'
+}
+
+audit_path_in_nul_list() {
+  local target="$1" list_file="$2" item
+  while IFS= read -r -d '' item; do
+    if [ "${item}" = "${target}" ]; then
+      return 0
     fi
-  done
+  done < "${list_file}"
+  return 1
+}
+
+audit_is_direct_child() {
+  local candidate="$1" parent="$2" rel
+  case "${candidate}" in
+    "${parent}/"*)
+      rel="${candidate#${parent}/}"
+      [ -n "${rel}" ] && [ "${rel#*/}" = "${rel}" ]
+      ;;
+    *) return 1 ;;
+  esac
 }
 
 # -----------------------------------------------------------------------------
@@ -474,6 +697,94 @@ cmd_list() {
   done < <(git worktree list --porcelain)
   if [ -n "${wt}" ]; then print_wt "${wt}" "${branch}"; fi
   echo
+}
+
+cmd_run_build() {
+  local name="${1:-}"
+  shift || true
+  [ -n "${name}" ] || die "usage: worktree.sh run-build <name> [--ref <git-ref>] [--keep] -- <command...>"
+  validate_task "${name}"
+  is_ephemeral_build_task "${name}" || die "ephemeral build name must match release-build-*, dev-build-*, or smoke-build-*: ${name}"
+
+  local ref="" ref_explicit=0 keep=0 saw_sep=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --)
+        shift
+        saw_sep=1
+        break
+        ;;
+      --ref)
+        shift
+        [ $# -gt 0 ] || die "missing argument for --ref"
+        ref="$1"
+        ref_explicit=1
+        ;;
+      --ref=*)
+        ref="${1#--ref=}"
+        [ -n "${ref}" ] || die "missing argument for --ref"
+        ref_explicit=1
+        ;;
+      --keep)
+        keep=1
+        ;;
+      --discard | --force | --abandon)
+        die "${1} is not supported; ephemeral build cleanup uses verified git worktree removal"
+        ;;
+      *)
+        die "unknown flag before --: $1 (usage: worktree.sh run-build <name> [--ref <git-ref>] [--keep] -- <command...>)"
+        ;;
+    esac
+    shift
+  done
+
+  [ "${saw_sep}" -eq 1 ] && [ $# -ge 1 ] || die "run-build requires -- <command...>"
+
+  local commit=""
+  if [ "${ref_explicit}" -eq 1 ]; then
+    commit=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${ref}^{commit}" 2>/dev/null) \
+      || die "cannot resolve ref: ${ref}"
+  else
+    ref="${REMOTE}/${DEFAULT_BRANCH}"
+    if ! commit=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${ref}^{commit}" 2>/dev/null); then
+      if commit=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${DEFAULT_BRANCH}^{commit}" 2>/dev/null); then
+        ref="${DEFAULT_BRANCH}"
+      else
+        die "cannot resolve default ref (${REMOTE}/${DEFAULT_BRANCH} or ${DEFAULT_BRANCH})"
+      fi
+    fi
+  fi
+
+  mkdir -p "${PRIMARY_WT_DIR}"
+  local wt="${PRIMARY_WT_DIR}/${name}"
+  if [ -e "${wt}" ] || [ -L "${wt}" ]; then
+    die "ephemeral build worktree already exists: ${wt#${PRIMARY_ROOT}/}"
+  fi
+
+  say "creating detached ephemeral build worktree ${wt#${PRIMARY_ROOT}/} at ${ref} (${commit:0:12})"
+  git -C "${PRIMARY_ROOT}" worktree add --detach -- "${wt}" "${commit}" || die "git worktree add --detach failed"
+
+  local cmd_status=0
+  (
+    cd "${wt}" || exit 126
+    OMNIMUX_BUILD_WORKTREE="${wt}" OMNIMUX_BUILD_NAME="${name}" "$@"
+  ) || cmd_status=$?
+
+  if [ "${cmd_status}" -ne 0 ]; then
+    echo "worktree.sh: build command failed (exit ${cmd_status}); retained ephemeral worktree ${wt#${PRIMARY_ROOT}/} for inspection" >&2
+    return "${cmd_status}"
+  fi
+  if [ "${keep}" -eq 1 ]; then
+    say "build succeeded; retained ephemeral worktree (--keep): ${wt#${PRIMARY_ROOT}/}"
+    return 0
+  fi
+
+  if remove_verified_task_worktree "${wt}" "" "" "${commit}" ephemeral-build; then
+    say "done: ephemeral build worktree ${name} auto-removed"
+    return 0
+  fi
+  echo "worktree.sh: build succeeded, but ephemeral worktree ${wt#${PRIMARY_ROOT}/} was retained because post-build safety checks failed" >&2
+  return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -1376,8 +1687,17 @@ inspect_nested_git_and_submodules() {
 }
 
 remove_verified_task_worktree() {
-  local wt="$1" branch="$2" head="$3" checkout="$4" observed attached registered sparse operation
+  local wt="$1" branch="$2" head="$3" checkout="$4" mode="${5:-task}" observed attached registered sparse operation
   local use_force=0 lock_status=0 sm_entry sm_path sm_oid sm_name sm_git_dir
+  if [ "${mode}" = "ephemeral-build" ]; then
+    if [ -n "${branch}" ] || [ -n "${head}" ] || [ -z "${checkout}" ]; then
+      echo "worktree.sh: invalid ephemeral build cleanup arguments for ${wt}; worktree retained" >&2
+      return 1
+    fi
+  elif [ "${mode}" != "task" ]; then
+    echo "worktree.sh: unknown cleanup mode ${mode}; worktree retained" >&2
+    return 1
+  fi
   require_clean_task_worktree "${wt}" remove || return 1
   if ! sparse=$(git -C "${wt}" config --bool --default=false --get core.sparseCheckout) ||
      ! git -C "${wt}" ls-files -v -z | check_cleanup_index_entries "${wt}" "${sparse}" |
@@ -1389,16 +1709,23 @@ remove_verified_task_worktree() {
   inspect_nested_git_and_submodules "${wt}" || return 1
   observed=$(git -C "${wt}" rev-parse --verify HEAD) || return 1
   attached=$(git -C "${wt}" symbolic-ref --quiet --short HEAD) || attached=""
-  if [ "${observed}" != "${checkout}" ] || { [ -n "${attached}" ] && [ "${attached}" != "${branch}" ]; } ||
-     [ "$(git -C "${PRIMARY_ROOT}" show-ref --verify --hash "refs/heads/${branch}")" != "${head}" ]; then
-    echo "worktree.sh: task revisions changed after verification; worktree and branch retained" >&2
-    return 1
-  fi
-  if [ -z "${attached}" ]; then
-    if ! registered=$(git -C "${PRIMARY_ROOT}" worktree list --porcelain) ||
-       grep -Fxq "branch refs/heads/${branch}" <<< "${registered}"; then
-      echo "worktree.sh: cannot confirm the detached task owns ${branch}; worktree and branch retained" >&2
+  if [ "${mode}" = "ephemeral-build" ]; then
+    if [ "${observed}" != "${checkout}" ] || [ -n "${attached}" ]; then
+      echo "worktree.sh: ephemeral build checkout moved or attached a branch after verification; worktree retained" >&2
       return 1
+    fi
+  else
+    if [ "${observed}" != "${checkout}" ] || { [ -n "${attached}" ] && [ "${attached}" != "${branch}" ]; } ||
+       [ "$(git -C "${PRIMARY_ROOT}" show-ref --verify --hash "refs/heads/${branch}")" != "${head}" ]; then
+      echo "worktree.sh: task revisions changed after verification; worktree and branch retained" >&2
+      return 1
+    fi
+    if [ -z "${attached}" ]; then
+      if ! registered=$(git -C "${PRIMARY_ROOT}" worktree list --porcelain) ||
+         grep -Fxq "branch refs/heads/${branch}" <<< "${registered}"; then
+        echo "worktree.sh: cannot confirm the detached task owns ${branch}; worktree and branch retained" >&2
+        return 1
+      fi
     fi
   fi
 
@@ -1429,22 +1756,25 @@ remove_verified_task_worktree() {
   if [ "${use_force}" -eq 1 ]; then
     say "git worktree remove --force ${wt} (verified clean declared submodule)"
     if ! git -C "${PRIMARY_ROOT}" worktree remove --force -- "${wt}"; then
-      echo "worktree.sh: Git could not remove ${wt}; retained branch ${branch}" >&2
+      echo "worktree.sh: Git could not remove ${wt}${branch:+; retained branch ${branch}}" >&2
       return 1
     fi
   else
     say "git worktree remove ${wt}"
     if ! git -C "${PRIMARY_ROOT}" worktree remove -- "${wt}"; then
-      echo "worktree.sh: Git could not remove ${wt}; retained branch ${branch}" >&2
+      echo "worktree.sh: Git could not remove ${wt}${branch:+; retained branch ${branch}}" >&2
       return 1
     fi
   fi
   if [ -e "${wt}" ] || ! registered=$(git -C "${PRIMARY_ROOT}" worktree list --porcelain) ||
      grep -Fxq "worktree ${wt}" <<< "${registered}"; then
-    echo "worktree.sh: cannot confirm worktree removal; retained branch ${branch}" >&2
+    echo "worktree.sh: cannot confirm worktree removal${branch:+; retained branch ${branch}}" >&2
     return 1
   fi
   sag_forget_worktree "${wt}"
+  if [ "${mode}" = "ephemeral-build" ]; then
+    return 0
+  fi
   if [ "$(git -C "${PRIMARY_ROOT}" show-ref --verify --hash "refs/heads/${branch}")" != "${head}" ] ||
      ! git -C "${PRIMARY_ROOT}" branch -d -- "${branch}"; then
     echo "worktree.sh: removed worktree; retained branch ${branch}" >&2
@@ -1521,11 +1851,14 @@ cmd_remove() {
   local -x GIT_NO_REPLACE_OBJECTS=1
   local task="$1"
   shift || true
-  local pr_number="" sync_dev=0
+  local pr_number="" sync_dev=0 ephemeral=0
 
   while [ $# -gt 0 ]; do
     case "$1" in
       --discard | --abandon | --force) die "${1} is not supported; cleanup uses Git's normal deletion checks" ;;
+      --ephemeral)
+        ephemeral=1
+        ;;
       --pr)
         shift
         [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || die "--pr requires a merged PR number"
@@ -1536,6 +1869,30 @@ cmd_remove() {
     esac
     shift
   done
+
+  if [ "${ephemeral}" -eq 1 ]; then
+    [ -z "${pr_number}" ] || die "--ephemeral cannot be combined with --pr"
+    validate_task "${task}"
+    is_ephemeral_build_task "${task}" || die "--ephemeral only allows release-build-*, dev-build-*, or smoke-build-* worktrees: ${task}"
+    local wt="${PRIMARY_WT_DIR}/${task}" canon_wt canon_primary canon_root checkout target
+    [ -d "${wt}" ] && [ ! -L "${wt}" ] || die "ephemeral build worktree not found in .worktrees/: ${task}"
+    canon_wt="$(canonicalize_existing_or_parent "${wt}" || echo "${wt}")"
+    canon_primary="$(canonicalize_existing_or_parent "${PRIMARY_ROOT}" || echo "${PRIMARY_ROOT}")"
+    canon_root="$(canonicalize_existing_or_parent "${ROOT}" || echo "${ROOT}")"
+    if [ "${canon_wt}" = "${canon_primary}" ] || [ "${canon_wt}" = "${canon_root}" ]; then
+      die "cannot remove the current or primary checkout"
+    fi
+    if git -C "${wt}" symbolic-ref --quiet HEAD >/dev/null 2>&1; then
+      die "ephemeral worktree ${task} is attached to a branch; use normal PR removal instead"
+    fi
+    checkout=$(git -C "${wt}" rev-parse --verify HEAD) || die "cannot read detached checkout for ${task}"
+    target=$(fetch_cleanup_target) || exit 1
+    git -C "${PRIMARY_ROOT}" merge-base --is-ancestor "${checkout}" "${target}" \
+      || die "detached commit ${checkout} is not merged into ${REMOTE}/${DEFAULT_BRANCH}; worktree retained"
+    remove_verified_task_worktree "${wt}" "" "" "${checkout}" ephemeral-build || exit 1
+    say "done: ephemeral build worktree ${task} removed"
+    return 0
+  fi
 
   local wt branch pr_head pr_merge checkout github_repo target record
   validate_task "${task}"
@@ -2403,13 +2760,19 @@ Usage:
   worktree.sh new <task> [base] [--type ...] create .worktrees/<task>
   worktree.sh auto-new <issue_id>            fetch GitHub Issue and create worktree automatically
   worktree.sh list                           show active worktrees and dirty counts
-  worktree.sh audit                          list merged worktrees safe to clean (read-only)
+  worktree.sh audit                          list merged/detached/external worktrees & disk usage (read-only)
+  worktree.sh run-build <name> [--ref <ref>] [--keep] -- <cmd...>
+                                             run build/smoke in detached .worktrees/<name> and auto-remove on exit 0
   worktree.sh rescue-primary [--task <name>] [--no-sync] atomically move blocking primary dirty changes into an isolated worktree, verify, clean primary, and ff-only sync
   worktree.sh ship <task> --pr <num> [--keep-worktree] verify matching PR MERGED, sync ${DEFAULT_BRANCH}, materialize Dev, and clean worktree
-  worktree.sh remove <task> [--pr <num>]     safely remove a merged worktree and its local branch
+  worktree.sh remove <task> [--pr <num>|--ephemeral]     safely remove a merged worktree (or detached ephemeral build worktree)
   worktree.sh prune                          drop stale worktree records & list safe-to-delete branches
   worktree.sh clean                         batch clean worktrees with a unique verified merged PR
   worktree.sh help
+
+Flags (run-build):
+  --ref <git-ref>  detached commit/branch/tag to build (default: ${REMOTE}/${DEFAULT_BRANCH})
+  --keep           preserve ephemeral build worktree even if command succeeds
 
 Flags (rescue-primary):
   --task <name>    explicit ASCII kebab-case task name for .worktrees/<name>
@@ -2419,7 +2782,8 @@ Flags (ship):
   --keep-worktree  preserve worktree directory and branch after successful merge and materialization
 
 Flags (remove):
-  --pr <num>  verify the specified merged PR (required for detached worktrees)
+  --pr <num>       verify the specified merged PR (required for detached task worktrees)
+  --ephemeral      safely remove a clean detached release-build-*/dev-build-*/smoke-build-* worktree whose HEAD is in ${REMOTE}/${DEFAULT_BRANCH}
 EOF
 }
 
@@ -2435,6 +2799,7 @@ case "${cmd}" in
   auto-new)       [ "$#" -ge 1 ] || die "usage: worktree.sh auto-new <issue_id>"; cmd_auto_new "$@" ;;
   list)           cmd_list ;;
   audit)          audit_worktrees ;;
+  run-build)      [ "$#" -ge 3 ] || die "usage: worktree.sh run-build <name> [--ref <git-ref>] [--keep] -- <command...>"; cmd_run_build "$@" ;;
   rescue-primary) cmd_rescue_primary "$@" ;;
   ship)           [ "$#" -ge 1 ] || die "usage: worktree.sh ship <task> --pr <num> [--keep-worktree]"; cmd_ship "$@" ;;
   finish)         [ "$#" -ge 1 ] || die "usage: worktree.sh ship <task> --pr <num> [--keep-worktree]"; cmd_ship "$@" ;;

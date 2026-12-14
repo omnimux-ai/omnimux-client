@@ -1243,3 +1243,192 @@ test('verified squash cleanup: retains worktree when nested checkout scan fails 
   assert.equal(existsSync(worktree), true)
   assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
 })
+
+test('ephemeral run-build: auto-removes clean detached build worktree on exit 0 including with clean submodule', (t) => {
+  const { repo, bin, git } = createFixture(t, { withContract: false })
+  writeFileSync(join(repo, '.gitignore'), '.worktrees/\ndist/\n')
+  git('add', '.gitignore')
+  git('commit', '-m', 'ignore dist')
+  git('push', 'origin', 'main')
+
+  const runBuild = (args, extraEnv = {}) => spawnSync('/bin/bash', ['scripts/worktree.sh', 'run-build', ...args], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }, extraEnv),
+  })
+
+  const releaseRes = runBuild(['release-build-1-0-0', '--', '/bin/sh', '-c', 'mkdir -p dist && echo dmg > dist/app.dmg && test "$OMNIMUX_BUILD_NAME" = "release-build-1-0-0"'])
+  assert.equal(releaseRes.status, 0, `${releaseRes.stdout}\n${releaseRes.stderr}`)
+  assert.equal(existsSync(join(repo, '.worktrees/release-build-1-0-0')), false)
+  assert.doesNotMatch(git('worktree', 'list', '--porcelain'), /release-build-1-0-0/)
+
+  const devRes = runBuild(['dev-build-local', '--ref', 'HEAD', '--', '/bin/sh', '-c', 'test -n "$OMNIMUX_BUILD_WORKTREE" && test -z "$(git symbolic-ref --quiet --short HEAD || true)"'])
+  assert.equal(devRes.status, 0, `${devRes.stdout}\n${devRes.stderr}`)
+  assert.equal(existsSync(join(repo, '.worktrees/dev-build-local')), false)
+
+  const subFixture = declaredSubmoduleFixture(t)
+  const subRun = spawnSync('/bin/bash', [
+    'scripts/worktree.sh', 'run-build', 'smoke-build-sub', '--',
+    '/bin/sh', '-c', 'git -c protocol.file.allow=always submodule update --init',
+  ], {
+    cwd: subFixture.repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${subFixture.bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+  assert.equal(subRun.status, 0, `${subRun.stdout}\n${subRun.stderr}`)
+  assert.equal(existsSync(join(subFixture.repo, '.worktrees/smoke-build-sub')), false)
+  assert.match(subFixture.git('config', '--get-regexp', '^submodule\\.'), /submodule\.app\/deepseek-harness\.active true/)
+})
+
+test('ephemeral run-build: retains worktree on failure, --keep, or dirty/moved/nested state and rejects invalid names', (t) => {
+  const { repo, bin, git } = createFixture(t, { withContract: false })
+  writeFileSync(join(repo, '.gitignore'), '.worktrees/\nignored-dir/\n')
+  git('add', '.gitignore')
+  git('commit', '-m', 'ignore ignored-dir')
+  git('push', 'origin', 'main')
+
+  const runBuild = (args) => spawnSync('/bin/bash', ['scripts/worktree.sh', 'run-build', ...args], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+
+  const failRes = runBuild(['release-build-fail', '--', '/bin/sh', '-c', 'echo partial > partial.log; exit 7'])
+  assert.equal(failRes.status, 7, `${failRes.stdout}\n${failRes.stderr}`)
+  assert.equal(existsSync(join(repo, '.worktrees/release-build-fail/partial.log')), true)
+
+  const keepRes = runBuild(['dev-build-keep', '--keep', '--', '/bin/sh', '-c', 'exit 0'])
+  assert.equal(keepRes.status, 0, `${keepRes.stdout}\n${keepRes.stderr}`)
+  assert.equal(existsSync(join(repo, '.worktrees/dev-build-keep')), true)
+
+  const dirtyRes = runBuild(['release-build-dirty', '--', '/bin/sh', '-c', 'echo stray > stray.txt'])
+  assert.equal(dirtyRes.status, 1, `${dirtyRes.stdout}\n${dirtyRes.stderr}`)
+  assert.match(dirtyRes.stderr, /uncommitted changes/)
+  assert.equal(existsSync(join(repo, '.worktrees/release-build-dirty/stray.txt')), true)
+
+  const movedRes = runBuild(['smoke-build-moved', '--', '/bin/sh', '-c', 'git commit --allow-empty -qm moved'])
+  assert.equal(movedRes.status, 1, `${movedRes.stdout}\n${movedRes.stderr}`)
+  assert.match(movedRes.stderr, /moved or attached a branch/)
+  assert.equal(existsSync(join(repo, '.worktrees/smoke-build-moved')), true)
+
+  const attachedRes = runBuild(['release-build-branch', '--', '/bin/sh', '-c', 'git switch -qc attached-side'])
+  assert.equal(attachedRes.status, 1, `${attachedRes.stdout}\n${attachedRes.stderr}`)
+  assert.match(attachedRes.stderr, /moved or attached a branch/)
+  assert.equal(existsSync(join(repo, '.worktrees/release-build-branch')), true)
+
+  const nestedRes = runBuild(['dev-build-nested', '--', '/bin/sh', '-c', 'mkdir -p ignored-dir && git -C ignored-dir init -q'])
+  assert.equal(nestedRes.status, 1, `${nestedRes.stdout}\n${nestedRes.stderr}`)
+  assert.match(nestedRes.stderr, /nested Git checkout/)
+  assert.equal(existsSync(join(repo, '.worktrees/dev-build-nested/ignored-dir/.git')), true)
+
+  const badName = runBuild(['feat-not-ephemeral', '--', '/bin/sh', '-c', 'exit 0'])
+  assert.equal(badName.status, 1)
+  assert.match(badName.stderr, /ephemeral build name must match/)
+
+  const badFlag = runBuild(['release-build-flag', '--force', '--', '/bin/sh', '-c', 'exit 0'])
+  assert.equal(badFlag.status, 1)
+  assert.match(badFlag.stderr, /not supported/)
+})
+
+test('worktree remove --ephemeral: cleans merged detached build worktrees and rejects unmerged, dirty, or attached ones', (t) => {
+  const { repo, bin, git, gitAt } = declaredSubmoduleFixture(t)
+  const runRemove = (args) => spawnSync('/bin/bash', ['scripts/worktree.sh', 'remove', ...args], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+
+  const mergedWt = join(repo, '.worktrees/release-build-merged')
+  git('worktree', 'add', '--detach', mergedWt, 'origin/main')
+  gitAt(mergedWt, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
+  const ok = runRemove(['release-build-merged', '--ephemeral'])
+  assert.equal(ok.status, 0, `${ok.stdout}\n${ok.stderr}`)
+  assert.equal(existsSync(mergedWt), false)
+  assert.match(git('config', '--get-regexp', '^submodule\\.'), /submodule\.app\/deepseek-harness\.active true/)
+
+  const aheadWt = join(repo, '.worktrees/release-build-ahead')
+  git('worktree', 'add', '--detach', aheadWt, 'origin/main')
+  gitAt(aheadWt, 'commit', '--allow-empty', '-qm', 'unmerged build commit')
+  const aheadRes = runRemove(['release-build-ahead', '--ephemeral'])
+  assert.equal(aheadRes.status, 1, `${aheadRes.stdout}\n${aheadRes.stderr}`)
+  assert.match(aheadRes.stderr, /not merged into/)
+  assert.equal(existsSync(aheadWt), true)
+
+  const dirtyWt = join(repo, '.worktrees/dev-build-dirty')
+  git('worktree', 'add', '--detach', dirtyWt, 'origin/main')
+  writeFileSync(join(dirtyWt, 'leftover.txt'), 'keep\n')
+  const dirtyRes = runRemove(['dev-build-dirty', '--ephemeral'])
+  assert.equal(dirtyRes.status, 1, `${dirtyRes.stdout}\n${dirtyRes.stderr}`)
+  assert.match(dirtyRes.stderr, /uncommitted changes/)
+  assert.equal(existsSync(dirtyWt), true)
+
+  const attachedWt = join(repo, '.worktrees/smoke-build-attached')
+  git('worktree', 'add', '-b', 'agent/smoke-build-attached', attachedWt, 'origin/main')
+  const attachedRes = runRemove(['smoke-build-attached', '--ephemeral'])
+  assert.equal(attachedRes.status, 1, `${attachedRes.stdout}\n${attachedRes.stderr}`)
+  assert.match(attachedRes.stderr, /attached to a branch/)
+  assert.equal(existsSync(attachedWt), true)
+
+  const wrongNameRes = runRemove(['submodule-feature', '--ephemeral'])
+  assert.equal(wrongNameRes.status, 1)
+  assert.match(wrongNameRes.stderr, /--ephemeral only allows/)
+
+  const conflictRes = runRemove(['release-build-ahead', '--ephemeral', '--pr', '91'])
+  assert.equal(conflictRes.status, 1)
+  assert.match(conflictRes.stderr, /cannot be combined with --pr/)
+})
+
+test('worktree audit: reports detached build trees, orphans, external worktrees, and disk usage read-only', (t) => {
+  const { fixture, repo, bin, git, gitAt } = createFixture(t, { withContract: false })
+
+  const attachedWt = join(repo, '.worktrees/attached-merged')
+  const releaseWt = join(repo, '.worktrees/release-build-2-0-0')
+  const dirtyDetachedWt = join(repo, '.worktrees/detached-dirty')
+  const aheadDetachedWt = join(repo, '.worktrees/detached-ahead')
+  const orphanDir = join(repo, '.worktrees/orphan-dir')
+  const orphanLink = join(repo, '.worktrees/orphan-link')
+  const externalWt = join(fixture, 'external-wt')
+
+  git('worktree', 'add', '-b', 'agent/attached-merged', attachedWt, 'origin/main')
+  git('worktree', 'add', '--detach', releaseWt, 'origin/main')
+  git('worktree', 'add', '--detach', dirtyDetachedWt, 'origin/main')
+  writeFileSync(join(dirtyDetachedWt, 'unsaved.txt'), 'keep\n')
+  git('worktree', 'add', '--detach', aheadDetachedWt, 'origin/main')
+  gitAt(aheadDetachedWt, 'commit', '--allow-empty', '-qm', 'unmerged')
+  mkdirSync(orphanDir, { recursive: true })
+  writeFileSync(join(orphanDir, 'payload.txt'), 'orphan payload\n')
+  symlinkSync('/nonexistent/target', orphanLink)
+  git('worktree', 'add', '-b', 'agent/external-wt', externalWt, 'origin/main')
+
+  mkdirSync(join(repo, '.tmp'), { recursive: true })
+  writeFileSync(join(repo, '.tmp/stale.log'), 'tmp payload\n')
+  mkdirSync(join(repo, 'app/dsh-desktop-next/dist/mac-release'), { recursive: true })
+  writeFileSync(join(repo, 'app/dsh-desktop-next/dist/mac-release/old.dmg'), 'dmg bytes\n')
+
+  const res = spawnSync('/bin/bash', ['scripts/worktree.sh', 'audit'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+
+  assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
+  assert.match(res.stdout, /attached-merged.*待核对合入 PR/)
+  assert.match(res.stdout, /release-build-2-0-0.*HEAD@[0-9a-f]+.*游离构建树：已落入 origin\/main，可清理/)
+  assert.match(res.stdout, /remove release-build-2-0-0 --ephemeral/)
+  assert.match(res.stdout, /detached-dirty.*保留：游离 HEAD，有未提交改动/)
+  assert.match(res.stdout, /detached-ahead.*保留：分离 HEAD（ahead=1）/)
+  assert.match(res.stdout, /orphan-dir.*孤儿目录：未在 git worktree 登记/)
+  assert.match(res.stdout, /orphan-link.*孤儿软链：未在 git worktree 登记/)
+  assert.match(res.stdout, /外置工作树（不在 \.worktrees\/ 下）/)
+  assert.match(res.stdout, /external-wt/)
+  assert.match(res.stdout, /磁盘占用汇总/)
+  assert.match(res.stdout, /\.worktrees\/ 总占用:.*共 6 个；游离 HEAD 3 个，可清理临时构建树 1 个，孤儿 2 个/)
+  assert.match(res.stdout, /\.git\/worktrees 元数据占用:/)
+  assert.match(res.stdout, /外置工作树总占用:.*共 1 个/)
+  assert.match(res.stdout, /clean-tmp\.mjs --stale --dry-run/)
+
+  // Strictly read-only: every entry created above must remain untouched.
+  for (const retained of [attachedWt, releaseWt, dirtyDetachedWt, aheadDetachedWt, orphanDir, externalWt, join(repo, '.tmp/stale.log'), join(repo, 'app/dsh-desktop-next/dist/mac-release/old.dmg')]) {
+    assert.equal(existsSync(retained), true, `${retained} must not be deleted by audit`)
+  }
+})
