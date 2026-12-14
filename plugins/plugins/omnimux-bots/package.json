@@ -30,6 +30,7 @@
     "!src/client/store.test.js",
     "!src/host/approvals.test.js",
     "!src/host/bot-tasks.test.js",
+    "!src/host/bot-tasks-modules.test.js",
     "!src/host/chat-index.test.js",
     "!src/host/close-guard.test.js",
     "!src/host/delivery.test.js",
