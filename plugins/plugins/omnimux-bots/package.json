@@ -43,6 +43,7 @@
     "!src/host/parts.test.js",
     "!src/host/privacy.test.js",
     "!src/host/privacy-shell-modules.test.js",
+    "!src/host/privacy-service-modules.test.js",
     "!src/host/prompt.test.js",
     "!src/host/roster.test.js",
     "!src/host/runtime-config.test.js",
