@@ -37,6 +37,7 @@
     "!src/host/folders.test.js",
     "!src/host/groups.test.js",
     "!src/host/groups-modules.test.js",
+    "!src/host/groups-runtime-modules.test.js",
     "!src/host/handoffs.test.js",
     "!src/host/index.test.js",
     "!src/host/ledger.test.js",
