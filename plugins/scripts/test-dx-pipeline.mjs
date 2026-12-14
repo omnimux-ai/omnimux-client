@@ -49,16 +49,36 @@ test('desktop Dev restart uses the installed Dev bundle explicitly', () => {
       writeFileSync(join(fixture, command), `#!/bin/sh\nprintf '%s\\n' '${command}' "$@" >> "$OMNIMUX_RESTART_TRACE"\n`, { mode: 0o700 })
     }
     const script = join(root, '..', 'app', 'scripts', 'omnimux.mjs')
+    const baseEnv = { ...process.env, HOME: fixture, PATH: fixture, OMNIMUX_RESTART_TRACE: trace }
     const result = spawnSync(process.execPath, [script, 'restart', 'dev'], {
       cwd: root,
       encoding: 'utf8',
-      env: { ...process.env, PATH: fixture, OMNIMUX_RESTART_TRACE: trace },
+      env: baseEnv,
     })
     assert.equal(result.status, 0, result.stderr)
     assert.deepEqual(readFileSync(trace, 'utf8').trimEnd().split('\n'), [
       'pkill', '-f', '^/Applications/OmniMux Dev[.]app/Contents/MacOS/OmniMux([[:space:]]|$)',
       'sleep', '1', 'open', '-a', '/Applications/OmniMux Dev.app',
     ])
+
+    const lockDir = join(fixture, '.omnimux-dev-upgrade-control', 'data-directory')
+    mkdirSync(lockDir, { recursive: true })
+    writeFileSync(
+      join(lockDir, 'operation.lock'),
+      `${JSON.stringify({
+        id: '99999999-9999-4999-8999-999999999999',
+        pid: process.pid,
+        operation: 'Dev profile upgrade',
+        createdAt: new Date().toISOString(),
+      })}\n`,
+    )
+    const locked = spawnSync(process.execPath, [script, 'restart', 'dev'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: baseEnv,
+    })
+    assert.equal(locked.status, 1)
+    assert.match(locked.stderr, /升级|operation\.lock/u)
   } finally { rmSync(fixture, { recursive: true, force: true }) }
 })
 

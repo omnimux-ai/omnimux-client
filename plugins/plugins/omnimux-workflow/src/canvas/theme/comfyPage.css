@@ -5,7 +5,7 @@
   flex: 1 1 auto;
   min-height: 0;
   height: 100%;
-  background: var(--dsw-alias-bg-layer-0, var(--wb-surface-base, #111));
+  background: var(--dsw-alias-bg-base, var(--wb-surface-base, #111));
   /* 卡片再小也要能滚到「保存 / 日志」：内容区自己滚，别让用户够不到。 */
   overflow-y: auto;
 }
@@ -124,7 +124,7 @@
 
 .wf-comfy-page-panel__guide-error {
   margin: 0;
-  color: var(--dsw-alias-state-error, #d9534f);
+  color: var(--dsw-alias-state-error-primary, #d9534f);
   font-size: 12px;
 }
 
@@ -133,11 +133,11 @@
  * 差异只由 data-state 与各自的小部件表达；就绪态不渲染面板（直接 iframe）。 */
 
 .wf-comfy-page-panel__status[data-status='ready'] {
-  color: var(--dsw-alias-state-success, var(--wb-text-success, #2f9e6b));
+  color: var(--dsw-alias-state-success-primary, var(--wb-text-success, #2f9e6b));
 }
 
 .wf-comfy-page-panel__status[data-status='failed'] {
-  color: var(--dsw-alias-state-error, #d9534f);
+  color: var(--dsw-alias-state-error-primary, #d9534f);
 }
 
 .wf-comfy-page-panel__log-toggle {
@@ -422,7 +422,7 @@
 .wf-comfy-page-panel__setting-error {
   margin: 0;
   max-width: 480px;
-  color: var(--dsw-alias-state-error, #d9534f);
+  color: var(--dsw-alias-state-error-primary, #d9534f);
   font-size: 12px;
 }
 
@@ -430,7 +430,7 @@
 .wf-comfy-page-panel__problem {
   margin: 0;
   max-width: 480px;
-  color: var(--dsw-alias-state-warning, var(--wb-text-secondary));
+  color: var(--dsw-alias-state-warn-label, var(--wb-text-secondary));
   font-size: 12px;
   line-height: 18px;
 }
@@ -512,7 +512,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--dsw-alias-bg-layer-0, var(--wb-surface-base, #111));
+  background: var(--dsw-alias-bg-base, var(--wb-surface-base, #111));
   /* 缩放手柄贴在四边/四角，会被裁掉就点不中；内容自己滚（面板有 overflow-y）。 */
   overflow: visible;
 }
@@ -583,7 +583,7 @@
 
 /* 整屏：卡片铺满视口、置顶、不透明底（几何由组件按画布坐标算，这里只管观感）。 */
 .wf-comfy-page-node--fullscreen {
-  background: var(--dsw-alias-bg-layer-0, var(--wb-surface-base, #111));
+  background: var(--dsw-alias-bg-base, var(--wb-surface-base, #111));
 }
 
 .wf-comfy-page-node--fullscreen .wf-comfy-page-node__card {

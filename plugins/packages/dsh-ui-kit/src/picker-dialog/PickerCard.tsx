@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 
 export interface PickerMediaCardItem {
@@ -7,6 +7,7 @@ export interface PickerMediaCardItem {
   subtitle?: string
   badgeLabel?: string
   url: string
+  thumbUrl?: string
   mediaKind?: 'image' | 'video'
   missing?: boolean
   alreadyAdded?: boolean
@@ -69,12 +70,22 @@ export function PickerCard({
   onToggle,
   onDoubleClick,
 }: PickerCardProps) {
+  const [thumbError, setThumbError] = useState(false)
   const [mediaError, setMediaError] = useState(false)
-  const isMissing = Boolean(item.missing) || mediaError || !item.url
+
+  useEffect(() => {
+    setThumbError(false)
+    setMediaError(false)
+  }, [item.url, item.thumbUrl])
+
+  const mediaKind = item.mediaKind === 'video' ? 'video' : 'image'
+  const showVideoPoster = mediaKind === 'video' && Boolean(item.thumbUrl) && !thumbError
+  const showVideoElement = mediaKind === 'video' && !showVideoPoster && Boolean(item.url) && !mediaError
+  const showImageElement = mediaKind !== 'video' && Boolean(item.url || item.thumbUrl) && !mediaError
+  const isMissing = Boolean(item.missing) || (mediaKind === 'video' ? (!showVideoPoster && !showVideoElement) : !showImageElement)
   const isAlready = Boolean(alreadyAdded || item.alreadyAdded)
   const locked = Boolean(disabled || item.disabled || isAlready)
   const isChecked = selected || isAlready
-  const mediaKind = item.mediaKind === 'video' ? 'video' : 'image'
   const glyph = (item.title || item.id || '?').trim().slice(0, 1).toUpperCase()
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -126,7 +137,15 @@ export function PickerCard({
         </span>
 
         {!isMissing ? (
-          mediaKind === 'video' ? (
+          showVideoPoster ? (
+            <img
+              src={item.thumbUrl}
+              alt=""
+              className="omx-asset-pick-card__img"
+              loading="lazy"
+              onError={() => setThumbError(true)}
+            />
+          ) : showVideoElement ? (
             <video
               src={item.url}
               className="omx-asset-pick-card__img"
@@ -137,7 +156,7 @@ export function PickerCard({
             />
           ) : (
             <img
-              src={item.url}
+              src={item.url || item.thumbUrl}
               alt=""
               className="omx-asset-pick-card__img"
               loading="lazy"

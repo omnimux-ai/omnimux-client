@@ -65,6 +65,20 @@ case "$PROFILE_DIR" in
   *) err "拒绝操作非 Dev 路径：$PROFILE_DIR"; exit 4 ;;
 esac
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+LOCK_HELPER="${SCRIPT_DIR}/../../plugins/scripts/dev-upgrade-lock.mjs"
+if [ -f "$LOCK_HELPER" ]; then
+  lock_err=""
+  if ! lock_err=$(node "$LOCK_HELPER" --home "$DEV_HOME" 2>&1); then
+    if [ "$DRY_RUN" -eq 1 ]; then
+      warn "${lock_err#✗ }"
+    else
+      err "${lock_err#✗ }"
+      exit 3
+    fi
+  fi
+fi
+
 say "── OmniMux Dev 首次运行重置 ──"
 say "目标：$CONFIG_FILE"
 if [ "$DRY_RUN" -eq 1 ]; then

@@ -184,6 +184,28 @@ async function main() {
   await writePluginHostKitBundle(targetDir, { quiet })
 }
 
+/**
+ * Create an esbuild plugin that redirects sibling `./host-kit.js` imports inside
+ * unbuilt plugin TS/JS sources directly to `@omnimux/host-kit` source.
+ *
+ * @param {{ hostKitRoot?: string, importerDir?: string }} [opts]
+ */
+export function createHostKitEsbuildPlugin(opts = {}) {
+  const hostKitEntry = resolve(opts.hostKitRoot ?? HOST_KIT_ROOT, 'src', 'index.js')
+  const importerPrefix = opts.importerDir ? `${resolve(opts.importerDir)}${sep}` : null
+  return {
+    name: 'omnimux-host-kit-source-resolver',
+    setup(buildApi) {
+      buildApi.onResolve({ filter: /^\.\/host-kit\.js$/ }, (args) => {
+        if (importerPrefix && (!args.importer || !resolve(args.importer).startsWith(importerPrefix))) {
+          return null
+        }
+        return { path: hostKitEntry }
+      })
+    },
+  }
+}
+
 if (isCliEntry()) {
   main().catch((error) => {
     console.error(`bundle-host-kit: ${error?.stack || error}`)

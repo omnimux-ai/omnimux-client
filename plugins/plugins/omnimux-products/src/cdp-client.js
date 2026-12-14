@@ -29,6 +29,11 @@ import { createServer as createHttpServer, request as httpRequest } from 'node:h
 import { connect as netConnect, isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import {
+  buildHeadlessChromeArgs,
+  createLoopbackCdpClient,
+  waitForDevToolsActivePort,
+} from '../lib/host-kit.js'
 import { isAllowedConnectPort, isAllowedPublicPort, isPrivateHost, normalizeHostname } from './public-host.js'
 import {
   CAPTURE_BEYOND_VIEWPORT,
@@ -408,33 +413,11 @@ export class CdpError extends Error {
  * @returns {string[]} the switches for a throwaway, headless, network-quiet run
  */
 export function browserArgs(userDataDir, opts = {}) {
-  const proxyArgs = typeof opts.proxyServer === 'string' && opts.proxyServer.trim()
-    ? [
-        `--proxy-server=${opts.proxyServer.trim()}`,
-        '--proxy-bypass-list=<-loopback>',
-        '--disable-quic',
-        '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
-      ]
-    : []
-  return [
-    '--headless=new',
-    '--remote-debugging-port=0',
-    `--user-data-dir=${userDataDir}`,
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-extensions',
-    '--disable-sync',
-    '--disable-background-networking',
-    '--disable-component-update',
-    '--disable-client-side-phishing-detection',
-    '--disable-default-apps',
-    '--disable-gpu',
-    '--hide-scrollbars',
-    '--mute-audio',
-    '--window-size=1440,900',
-    ...proxyArgs,
-    'about:blank',
-  ]
+  return buildHeadlessChromeArgs(userDataDir, {
+    proxyServer: opts.proxyServer,
+    width: 1440,
+    height: 900,
+  })
 }
 
 /**
@@ -487,44 +470,6 @@ async function raceWithLaunchAbort(promise, signal) {
 }
 
 /**
- * Wait for the next discovery poll interval, waking up immediately on abort.
- *
- * @param {(ms: number) => Promise<void>} sleep
- * @param {number} ms
- * @param {AbortSignal} [signal]
- * @returns {Promise<void>}
- */
-async function sleepWithAbort(sleep, ms, signal) {
-  throwIfLaunchAborted(signal)
-  const waiting = Promise.resolve(sleep(ms))
-  if (!signal) {
-    await waiting
-    return
-  }
-  let abortedFlag = false
-  let onAbort = null
-  const aborted = new Promise((_, reject) => {
-    onAbort = () => {
-      abortedFlag = true
-      reject(new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, 'browser launch aborted'))
-    }
-    if (signal.aborted) onAbort()
-    else signal.addEventListener?.('abort', onAbort, { once: true })
-  })
-  waiting.catch((error) => {
-    if (abortedFlag) {
-      console.warn('[omnimux-products] ignored late launch sleep error after abort:', messageOf(error))
-    }
-  })
-  try {
-    await Promise.race([waiting, aborted])
-  } finally {
-    if (onAbort) signal.removeEventListener?.('abort', onAbort)
-  }
-  throwIfLaunchAborted(signal)
-}
-
-/**
  * Read `DevToolsActivePort` until the browser writes the port it chose.
  *
  * The file holds two lines: the port, then the WebSocket path.
@@ -535,29 +480,23 @@ async function sleepWithAbort(sleep, ms, signal) {
  * @throws {CdpError} `launch-failed` | `capture-failed`
  */
 export async function discoverEndpoint(portFile, deps = {}) {
-  const budgetMs = Number.isFinite(deps.budgetMs) ? Number(deps.budgetMs) : PORT_DISCOVERY_MS
-  const sleep = deps.sleep ?? defaultSleep
-  const now = deps.now ?? Date.now
-  const read = deps.read ?? ((file) => readFileSync(file, 'utf8'))
-  const deadline = now() + budgetMs
-
-  for (;;) {
-    throwIfLaunchAborted(deps.signal)
-    try {
-      const lines = String(read(portFile)).split('\n').map((line) => line.trim()).filter(Boolean)
-      const port = Number(lines[0])
-      if (Number.isInteger(port) && port > 0) {
-        return { port, wsPath: lines[1] ?? '/devtools/browser' }
-      }
-    } catch {
-      // Not written yet — keep waiting inside the budget.
-    }
-    throwIfLaunchAborted(deps.signal)
-    if (now() >= deadline) {
-      throw new CdpError(SCREENSHOT_REASON.LAUNCH_FAILED, 'the browser never reported a debugging port')
-    }
-    await sleepWithAbort(sleep, 50, deps.signal)
-  }
+  const { port, wsPath } = await waitForDevToolsActivePort(portFile, {
+    budgetMs: Number.isFinite(deps.budgetMs) ? Number(deps.budgetMs) : PORT_DISCOVERY_MS,
+    pollMs: 50,
+    requireWsPath: false,
+    read: deps.read ?? ((file) => readFileSync(file, 'utf8')),
+    sleep: deps.sleep ?? defaultSleep,
+    now: deps.now ?? Date.now,
+    signal: deps.signal,
+    onAbortWarning: (error) => {
+      console.warn('[omnimux-products] ignored late launch sleep error after abort:', messageOf(error))
+    },
+    createError: (kind, message) => new CdpError(
+      kind === 'aborted' ? SCREENSHOT_REASON.CAPTURE_FAILED : SCREENSHOT_REASON.LAUNCH_FAILED,
+      kind === 'aborted' ? 'browser launch aborted' : message,
+    ),
+  })
+  return { port, wsPath }
 }
 
 /**
@@ -749,124 +688,20 @@ export async function dispose(handle = {}) {
  * @returns {{ send: (method: string, params?: object, sessionId?: string) => Promise<any>, on: (method: string, handler: Function) => () => void, onClose: (handler: (reason: string) => void) => () => void, close: () => void }}
  */
 export function createConnection(ws) {
-  let nextId = 1
-  let closed = false
-  /** @type {Map<number, { resolve: Function, reject: Function }>} */
-  const pending = new Map()
-  /** @type {Map<string, Set<Function>>} */
-  const listeners = new Map()
-  /** @type {Set<(reason: string) => void>} */
-  const closeListeners = new Set()
-
-  const failAll = (reason) => {
-    if (closed) return
-    closed = true
-    try {
-      ws.removeEventListener('message', onMessage)
-      ws.removeEventListener('close', onSocketClose)
-      ws.removeEventListener('error', onSocketError)
-    } catch {
-      // Transport already torn down.
-    }
-    const err = new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, reason)
-    for (const waiter of pending.values()) {
-      waiter.reject(err)
-    }
-    pending.clear()
-    for (const cb of [...closeListeners]) {
-      try {
-        cb(reason)
-      } catch {
-        // A listener must never break teardown.
-      }
-    }
-    closeListeners.clear()
-    listeners.clear()
-  }
-
-  const onSocketClose = () => failAll('CDP connection closed')
-  const onSocketError = () => failAll('CDP connection error')
-
-  const onMessage = (event) => {
-    const raw = typeof event === 'string' ? event : event?.data
-    let payload = null
-    try {
-      payload = JSON.parse(String(raw))
-    } catch {
-      return
-    }
-    if (payload?.id != null && pending.has(payload.id)) {
-      const waiter = pending.get(payload.id)
-      pending.delete(payload.id)
-      if (payload.error) {
-        waiter.reject(new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, String(payload.error.message ?? 'CDP error')))
-      } else {
-        waiter.resolve(payload.result)
-      }
-      return
-    }
-    if (payload?.method) {
-      const set = listeners.get(payload.method)
-      if (!set) return
-      for (const handler of [...set]) {
-        try {
-          handler(payload)
-        } catch {
-          // A listener must never break the transport.
-        }
-      }
-    }
-  }
-
-  ws.addEventListener('message', onMessage)
-  ws.addEventListener('close', onSocketClose)
-  ws.addEventListener('error', onSocketError)
-
+  const client = createLoopbackCdpClient(ws, {
+    createError: (kind, msg, detail) => {
+      if (kind === 'send-failed' && detail?.cause instanceof Error) return detail.cause
+      if (kind === 'open-timeout') return new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, 'the debugger socket did not open in time')
+      if (kind === 'open-failed') return new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, 'the debugger socket could not be opened')
+      return new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, msg)
+    },
+  })
   return {
-    send(method, params = {}, sessionId) {
-      if (closed || (typeof ws.readyState === 'number' && ws.readyState >= 2)) {
-        return Promise.reject(new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, 'CDP connection closed'))
-      }
-      const id = nextId
-      nextId += 1
-      const message = { id, method, params }
-      if (sessionId) message.sessionId = sessionId
-      return new Promise((resolve, reject) => {
-        pending.set(id, { resolve, reject })
-        try {
-          ws.send(JSON.stringify(message))
-        } catch (error) {
-          pending.delete(id)
-          reject(error instanceof Error ? error : new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, String(error)))
-        }
-      })
-    },
-    on(method, handler) {
-      if (closed) return () => {}
-      if (!listeners.has(method)) listeners.set(method, new Set())
-      listeners.get(method).add(handler)
-      return () => listeners.get(method)?.delete(handler)
-    },
-    onClose(handler) {
-      if (closed) {
-        try {
-          handler('CDP connection closed')
-        } catch {
-          // A listener must never break teardown.
-        }
-        return () => {}
-      }
-      closeListeners.add(handler)
-      return () => closeListeners.delete(handler)
-    },
-    close() {
-      failAll('CDP connection closed')
-      try {
-        ws.close()
-      } catch {
-        // Nothing left to close.
-      }
-    },
+    open: client.open,
+    send: client.send,
+    on: client.on,
+    onClose: client.onClose,
+    close: () => client.close('CDP connection closed'),
   }
 }
 
@@ -902,8 +737,6 @@ export async function attachPage(endpoint, viewport, opts = {}) {
   const socketFactory = opts.socketFactory ?? ((url) => new WebSocket(url))
   const send = opts.send ?? sendCommand
   const ws = socketFactory(endpoint.webSocketDebuggerUrl)
-  await waitForOpen(ws, timeoutMs)
-
   const connection = CONNECTIONS.get(ws) ?? createConnection(ws)
   CONNECTIONS.set(ws, connection)
 
@@ -912,6 +745,7 @@ export async function attachPage(endpoint, viewport, opts = {}) {
   let offTargetDetached = () => {}
 
   try {
+    await connection.open?.(timeoutMs)
     const created = await send(ws, undefined, 'Target.createTarget', { url: 'about:blank' })
     const targetId = String(created?.targetId ?? '')
     if (!targetId) throw new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, 'the browser created no page target')
@@ -1057,41 +891,6 @@ export async function attachPage(endpoint, viewport, opts = {}) {
     connection.close()
     throw error
   }
-}
-
-/**
- * @param {WebSocket} ws
- * @param {number} timeoutMs
- * @returns {Promise<void>}
- */
-function waitForOpen(ws, timeoutMs) {
-  if (ws.readyState === 1) return Promise.resolve()
-  return new Promise((resolve, reject) => {
-    const onOpen = () => {
-      cleanup()
-      resolve()
-    }
-    const onError = () => {
-      cleanup()
-      reject(new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, 'the debugger socket could not be opened'))
-    }
-    const timer = setTimeout(() => {
-      cleanup()
-      reject(new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, 'the debugger socket did not open in time'))
-    }, timeoutMs)
-    if (typeof timer.unref === 'function') timer.unref()
-    const cleanup = () => {
-      clearTimeout(timer)
-      try {
-        ws.removeEventListener('open', onOpen)
-        ws.removeEventListener('error', onError)
-      } catch {
-        // Detached transport.
-      }
-    }
-    ws.addEventListener('open', onOpen)
-    ws.addEventListener('error', onError)
-  })
 }
 
 /**

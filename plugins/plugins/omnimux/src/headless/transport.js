@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 /** Conservative inline transport budget shared across headless multimodal requests. */
 export const INLINE_REQUEST_BYTES = 9 * 1024 * 1024

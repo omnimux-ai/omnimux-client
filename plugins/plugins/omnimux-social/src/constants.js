@@ -1,3 +1,5 @@
+import { EXTENDED_SOCIAL_PLATFORMS } from 'dsh-ui-kit/social-platforms'
+
 export const PLUGIN_ID = 'omnimux-social'
 export const ROUTE_PREFIX = '/omnimux/social'
 export const MCP_SERVER_NAME = 'omnimux-social-browser'
@@ -44,18 +46,7 @@ export const PINNED_UPSTREAM = Object.freeze({
   }),
 })
 
-export const SUPPORTED_PLATFORMS = Object.freeze([
-  'tiktok',
-  'x',
-  'youtube',
-  'instagram',
-  'facebook',
-  'douyin',
-  'xhs',
-  'kuaishou',
-  'wechat-channels',
-  'bilibili',
-])
+export const SUPPORTED_PLATFORMS = EXTENDED_SOCIAL_PLATFORMS
 export const ACCOUNT_STATUSES = Object.freeze(['active', 'paused', 'archived'])
 export const LOGIN_STATES = Object.freeze(['logged_in', 'expired', 'needs_login', 'unknown', 'suspended'])
 export const CONSISTENCY_LEVELS = Object.freeze(['pass', 'warn', 'high'])
@@ -84,12 +75,41 @@ export const RISK_STAGE_QUOTAS = Object.freeze({
   restricted: Object.freeze({ maxWritesPerHour: 0, maxWritesPerDay: 0, minIntervalMs: Number.POSITIVE_INFINITY }),
 })
 
+export const RISK_PRESET_IDS = Object.freeze(['conservative', 'balanced', 'high_volume'])
+
+export const RISK_PRESETS = Object.freeze({
+  conservative: Object.freeze({
+    new: Object.freeze({ maxWritesPerHour: 1, maxWritesPerDay: 1, minIntervalMs: 600_000 }),
+    warming: Object.freeze({ maxWritesPerHour: 2, maxWritesPerDay: 4, minIntervalMs: 180_000 }),
+    active: Object.freeze({ maxWritesPerHour: 4, maxWritesPerDay: 12, minIntervalMs: 60_000 }),
+    cooling: RISK_STAGE_QUOTAS.cooling,
+    restricted: RISK_STAGE_QUOTAS.restricted,
+  }),
+  balanced: RISK_STAGE_QUOTAS,
+  high_volume: Object.freeze({
+    new: Object.freeze({ maxWritesPerHour: 2, maxWritesPerDay: 4, minIntervalMs: 180_000 }),
+    warming: Object.freeze({ maxWritesPerHour: 5, maxWritesPerDay: 12, minIntervalMs: 30_000 }),
+    active: Object.freeze({ maxWritesPerHour: 15, maxWritesPerDay: 50, minIntervalMs: 0 }),
+    cooling: RISK_STAGE_QUOTAS.cooling,
+    restricted: RISK_STAGE_QUOTAS.restricted,
+  }),
+})
+
 export const EXIT_IP_CIRCUIT_BREAKER_MS = 900_000
 
 export const STEPPED_BACKOFF_MS = Object.freeze([60_000, 300_000, 900_000, 3_600_000])
 
 export const RECOVERY_PROBE_TARGET = 3
 
+export const PUBLISH_ACTIONS = Object.freeze(['publish', 'platform_draft'])
+export const PLATFORM_DRAFT_SUPPORTED = Object.freeze([
+  'douyin',
+  'xhs',
+  'tiktok',
+  'wechat-channels',
+  'bilibili',
+  'kuaishou',
+])
 export const PUBLISH_STATUSES = Object.freeze([
   'draft',
   'queued',
@@ -98,6 +118,7 @@ export const PUBLISH_STATUSES = Object.freeze([
   'awaiting_confirm',
   'submitting',
   'published',
+  'saved_to_platform_draft',
   'needs_human_auth',
   'failed',
   'uncertain',

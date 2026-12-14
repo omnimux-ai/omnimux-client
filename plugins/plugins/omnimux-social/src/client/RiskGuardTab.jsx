@@ -13,7 +13,7 @@ import {
 } from 'dsh-ui-kit'
 import { formatDateTime } from './analytics/format.js'
 import { api } from './api.js'
-import { PlatformGlyph, resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
+import { buildPlatformSelectOptions, PlatformBadge, resolvePlatformInfo } from './platforms.js'
 
 function riskStageBadge(stage, t) {
   switch (stage) {
@@ -77,6 +77,7 @@ const AUDIT_EVENT_META = {
   clear_exit_lock: { zh: '释放并发锁', en: 'Lock released', variant: 'neutral' },
   lock_released: { zh: '释放并发锁', en: 'Lock released', variant: 'neutral' },
   stage_changed: { zh: '风控阶段变更', en: 'Stage changed', variant: 'info' },
+  preset_changed: { zh: '切换风控预设', en: 'Risk preset changed', variant: 'info' },
   write_success: { zh: '发布写入成功', en: 'Publish write succeeded', variant: 'success' },
 }
 
@@ -152,6 +153,19 @@ export function RiskGuardTab({
   const activeLocks = riskOverview?.activeLocks || []
   const auditLog = riskOverview?.auditLog || []
   const summary = riskOverview?.summary || {}
+  const activePreset = riskOverview?.activePreset || 'balanced'
+  const presetDefinitions = Array.isArray(riskOverview?.presets) && riskOverview.presets.length > 0
+    ? riskOverview.presets
+    : [
+        { id: 'conservative', activeQuota: { maxWritesPerHour: 4, maxWritesPerDay: 12 } },
+        { id: 'balanced', activeQuota: { maxWritesPerHour: 8, maxWritesPerDay: 24 } },
+        { id: 'high_volume', activeQuota: { maxWritesPerHour: 15, maxWritesPerDay: 50 } },
+      ]
+  const presetLabelKeys = {
+    conservative: 'riskPresetConservative',
+    balanced: 'riskPresetBalanced',
+    high_volume: 'riskPresetHighVolume',
+  }
 
   useEffect(() => {
     const ts = Date.now()
@@ -208,10 +222,7 @@ export function RiskGuardTab({
   const restrictedCount = summary.restricted ?? 0
   const openBreakersCount = summary.openBreakers ?? activeBreakers.length
 
-  const platformFilterOptions = useMemo(() => ([
-    { value: 'all', label: t('filterAll') },
-    ...SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label })),
-  ]), [t])
+  const platformFilterOptions = useMemo(() => buildPlatformSelectOptions(t('filterAll')), [t])
 
   const stageFilterOptions = [
     { value: 'all', label: t('filterAll') },
@@ -294,6 +305,48 @@ export function RiskGuardTab({
             <strong>{openBreakersCount}</strong>
           </span>
         )}
+      </div>
+
+      <div className="omnimux-social-card omnimux-social-card-compact" data-risk-presets="true">
+        <div className="omnimux-social-card-head">
+          <h2 className="omnimux-social-card-title">{t('riskPresetsTitle')}</h2>
+          <Badge variant="info" data-risk-active-preset={activePreset}>
+            {t(presetLabelKeys[activePreset] || 'riskPresetBalanced')}
+          </Badge>
+        </div>
+        <div className="omnimux-social-risk-preset-grid">
+          {presetDefinitions.map((preset) => {
+            const isActive = preset.id === activePreset
+            const q = preset.activeQuota || {}
+            const quotaText = `${q.maxWritesPerHour ?? '—'}/h ${q.maxWritesPerDay ?? '—'}/d`
+            return (
+              <div
+                key={preset.id}
+                className="omnimux-social-risk-preset-card"
+                data-risk-preset={preset.id}
+                data-active={isActive ? 'true' : 'false'}
+              >
+                <div className="omnimux-social-row">
+                  <strong className="omnimux-social-activity-title">
+                    {t(presetLabelKeys[preset.id] || preset.id)}
+                  </strong>
+                  {isActive && <Badge variant="success">{t('riskPresetActiveTag')}</Badge>}
+                </div>
+                <span className="omnimux-social-subline omnimux-social-mono">{quotaText}</span>
+                <Button
+                  variant={isActive ? 'secondary' : 'primary'}
+                  size="xs"
+                  data-risk-preset-btn={preset.id}
+                  disabled={isActive || (Boolean(busyKey) && busyKey.startsWith('apply_preset:'))}
+                  loading={busyKey === `apply_preset:${preset.id}`}
+                  onClick={() => void runOp(`apply_preset:${preset.id}`, () => api.applyRiskPreset({ preset: preset.id }))}
+                >
+                  {isActive ? t('riskPresetInUse') : t('riskPresetApply')}
+                </Button>
+              </div>
+            )
+          })}
+        </div>
       </div>
 
       <FilterBar
@@ -423,7 +476,7 @@ export function RiskGuardTab({
                 <div key={item.accountId} className="omnimux-social-card">
                   <div className="omnimux-social-card-head">
                     <span className="omnimux-social-card-title">
-                      <PlatformGlyph platform={item.platform} size={14} />
+                      <PlatformBadge platform={item.platform} size={18} shape="rounded" />
                       <span>{item.handle}</span>
                       <span className="omnimux-social-muted-tag">{pInfo.label}</span>
                     </span>

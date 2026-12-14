@@ -8,7 +8,7 @@ import {
   loginLabel,
 } from './AccountCard.jsx'
 import { api } from './api.js'
-import { formatGroupLabel, formatProxyOptionLabel, PlatformGlyph, resolvePlatformInfo } from './platforms.js'
+import { formatGroupLabel, formatProxyOptionLabel, PlatformBadge, resolvePlatformInfo } from './platforms.js'
 import { LOGIN_STATUS_KEYS, loginBadgeVariant, useLoginSession } from './use-login-session.js'
 
 export function AccountInspectorDrawer({
@@ -206,7 +206,7 @@ export function AccountInspectorDrawer({
         <div className="omnimux-social-drawer-section">
           <div className="omnimux-social-card-head">
             <div className="omnimux-social-card-title">
-              <PlatformGlyph platform={account.platform} size={16} />
+              <PlatformBadge platform={account.platform} size={20} shape="rounded" />
               <span>{hasDistinctDisplayName ? account.displayName : account.handle}</span>
               {hasDistinctDisplayName && (
                 <span className="omnimux-social-muted-tag">{account.handle}</span>

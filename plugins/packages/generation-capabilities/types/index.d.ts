@@ -68,6 +68,8 @@ export const SLOT_ALIASES: Readonly<{
   last_frame: readonly ['last_frame_image'];
   last_frame_image: readonly ['last_frame'];
 }>;
+export const MIME_ALIASES: Readonly<Record<string, string>>;
+export function canonicalMime(mime: string): string;
 export function getSlotAliases(slotName?: string): readonly string[];
 
 interface AssetDiagnostic { readonly message: string; readonly slot: string }

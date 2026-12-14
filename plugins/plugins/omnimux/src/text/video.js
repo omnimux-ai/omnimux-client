@@ -1,21 +1,17 @@
-import { readBoundedBody } from '../media/read-bounded-body.js'
 import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
-import { basename, isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
 import { createFfmpegResolver } from '../ffmpeg/resolver.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
+import {
+  decodeMediaDataUri,
+  fetchPublicRemoteMedia,
+  readLocalMediaFile,
+  unwrapLocalAssetUrl,
+} from '../media/source-loader.js'
 
 const execFileAsync = promisify(execFile)
 const FFPROBE_TIMEOUT_MS = 5000
 const FFPROBE_MAX_BUFFER = 64 * 1024
-
-let defaultFfmpegResolver = null
-
-function getDefaultFfmpegResolver() {
-  defaultFfmpegResolver ??= createFfmpegResolver()
-  return defaultFfmpegResolver
-}
 
 /**
  * Fallback duration probe via unified Hub `ffprobe` resolution for local video files
@@ -27,7 +23,7 @@ function getDefaultFfmpegResolver() {
  */
 export async function probeLocalVideoDurationWithFfprobe(filePath, opts = {}) {
   if (!filePath || opts.signal?.aborted || opts.ffmpegResolver === null) return undefined
-  const resolver = opts.ffmpegResolver ?? getDefaultFfmpegResolver()
+  const resolver = opts.ffmpegResolver ?? createFfmpegResolver()
   if (typeof resolver?.resolveAsync !== 'function') return undefined
   let resolved
   try {
@@ -97,29 +93,41 @@ export async function probeTextVideo(source, opts = {}) {
   if (!raw) {
     throw new OmnimuxError('omnimux-invalid-request', 'video is empty')
   }
-  let resolvedSource = raw
-  if (raw.startsWith('/omnimux-viewer/asset?') || (raw.includes('/omnimux-viewer/asset?') && /localhost|127\.0\.0\.1/i.test(raw))) {
-    try {
-      const u = new URL(raw, 'http://localhost')
-      const p = u.searchParams.get('p')
-      if (p) {
-        resolvedSource = Buffer.from(p, 'base64url').toString('utf8')
-      }
-    } catch {}
-  } else if (raw.startsWith('/api/local-file?') || raw.startsWith('/omnimux-workflow/api/local-file?') || ((raw.includes('/api/local-file?') || raw.includes('/omnimux-workflow/api/local-file?')) && /localhost|127\.0\.0\.1/i.test(raw))) {
-    try {
-      const u = new URL(raw, 'http://localhost')
-      const p = u.searchParams.get('path')
-      if (p) resolvedSource = p
-    } catch {}
-  }
+  const resolvedSource = unwrapLocalAssetUrl(raw)
+  const cap = typeof opts.maxVideoBytes === 'number' && opts.maxVideoBytes > 0
+    ? opts.maxVideoBytes
+    : DEFAULT_BYTE_CAP
 
   const isLocalFile = !resolvedSource.startsWith('data:') && !/^https?:\/\//i.test(resolvedSource)
-  const loaded = resolvedSource.startsWith('data:')
-    ? decodeVideoDataUri(resolvedSource)
-    : /^https?:\/\//i.test(resolvedSource)
-      ? await fetchRemoteVideo(resolvedSource, opts)
-      : await readLocalVideo(resolvedSource, opts.signal)
+  let loaded
+  if (resolvedSource.startsWith('data:')) {
+    loaded = decodeVideoDataUri(resolvedSource)
+  } else if (/^https?:\/\//i.test(resolvedSource)) {
+    const fetched = await fetchPublicRemoteMedia(resolvedSource, {
+      label: 'video',
+      maxBytes: cap,
+      asBuffer: false,
+      fetcher: opts.fetcher,
+      lookup: opts.lookup,
+      requestImpl: opts.requestImpl,
+      signal: opts.signal,
+      formatNetworkError: (error) => `failed to fetch video: ${error instanceof Error ? error.message : String(error)}`,
+      formatHttpError: (status) => `video URL returned HTTP ${status}`,
+    })
+    loaded = {
+      data: fetched.data,
+      mediaType: fetched.contentType ? MIME_MEDIA[fetched.contentType] : undefined,
+      name: fetched.name,
+    }
+  } else {
+    loaded = await readLocalMediaFile(resolvedSource, {
+      label: 'video',
+      maxBytes: cap,
+      asBuffer: false,
+      signal: opts.signal,
+    })
+  }
+
   const probedMediaType = mediaFromVideoMagic(loaded.data)
   if (!probedMediaType) {
     throw new OmnimuxError('omnimux-invalid-request', 'video must be MP4, WebM, or QuickTime')
@@ -128,15 +136,12 @@ export async function probeTextVideo(source, opts = {}) {
     throw new OmnimuxError('omnimux-invalid-request', `video MIME ${loaded.mediaType} does not match its bytes`)
   }
   const mediaType = probedMediaType
-  const cap = typeof opts.maxVideoBytes === 'number' && opts.maxVideoBytes > 0
-    ? opts.maxVideoBytes
-    : DEFAULT_BYTE_CAP
   if (loaded.data.byteLength > cap) {
     throw new OmnimuxError('omnimux-invalid-request', `video exceeds ${cap} bytes`)
   }
   let durationSec = durationFromIsoBmff(loaded.data)
   if (durationSec === undefined && isLocalFile) {
-    durationSec = await probeLocalVideoDurationWithFfprobe(resolvedSource, opts)
+    durationSec = await probeLocalVideoDurationWithFfprobe(loaded.filePath ?? resolvedSource, opts)
   }
   return {
     data: loaded.data,
@@ -207,39 +212,6 @@ export function durationFromIsoBmff(bytes) {
 }
 
 /**
- * @param {string} url
- * @param {{ maxVideoBytes?: number, fetcher?: typeof fetch, signal?: AbortSignal }} opts
- */
-async function fetchRemoteVideo(url, opts) {
-  const fetcher = opts.fetcher ?? fetch
-  const cap = typeof opts.maxVideoBytes === 'number' && opts.maxVideoBytes > 0
-    ? opts.maxVideoBytes
-    : DEFAULT_BYTE_CAP
-  let response
-  try {
-    response = await fetcher(url, opts.signal ? { signal: opts.signal } : undefined)
-  } catch (error) {
-    throw new OmnimuxError('omnimux-invalid-request', `failed to fetch video: ${error instanceof Error ? error.message : String(error)}`)
-  }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {})
-    throw new OmnimuxError('omnimux-invalid-request', `video URL returned HTTP ${response.status}`)
-  }
-  const headerType = MIME_MEDIA[(response.headers?.get?.('content-type') || '').split(';')[0].trim().toLowerCase()]
-  let data
-  try {
-    data = await readBoundedBody(response, cap, { signal: opts.signal, message: `video exceeds ${cap} bytes` })
-  } catch (error) {
-    throw new OmnimuxError('omnimux-invalid-request', error instanceof Error ? error.message : String(error))
-  }
-  return {
-    data,
-    mediaType: headerType,
-    name: basename(new URL(url).pathname) || 'video',
-  }
-}
-
-/**
  * Pack for OmniMux chat completions. Spike + OPC lock: put the video data
  * URI inside `image_url`, never OpenAI-style `video_url`.
  * @param {{ dataUri: string }} packed
@@ -255,50 +227,18 @@ export function toVideoImageUrlPart(packed) {
   }
 }
 
-/**
- * @param {string} uri
- */
 export function decodeVideoDataUri(uri) {
-  const match = uri.match(/^data:([^;,]+)?(;base64)?,(.*)$/s)
-  if (!match) {
-    throw new OmnimuxError('omnimux-invalid-request', 'video data URI is malformed')
-  }
-  const declared = MIME_MEDIA[(match[1] || '').trim().toLowerCase()]
+  const decoded = decodeMediaDataUri(uri, {
+    label: 'video',
+    asBuffer: false,
+    rejectEmpty: false,
+    stripBase64Whitespace: false,
+  })
+  const declared = decoded.mediaType ? MIME_MEDIA[decoded.mediaType] : undefined
   if (!declared) {
     throw new OmnimuxError('omnimux-invalid-request', 'video data URI must declare video/mp4, video/webm, or video/quicktime')
   }
-  const isBase64 = Boolean(match[2])
-  const payload = match[3] || ''
-  let data
-  try {
-    data = Uint8Array.from(Buffer.from(payload, isBase64 ? 'base64' : 'utf8'))
-  } catch {
-    throw new OmnimuxError('omnimux-invalid-request', 'video data URI is malformed')
-  }
-  return { data, mediaType: declared, name: 'video' }
-}
-
-/**
- * @param {string} filePath
- * @param {AbortSignal} [signal]
- */
-async function readLocalVideo(filePath, signal) {
-  if (!isAbsolute(filePath)) {
-    throw new OmnimuxError('omnimux-invalid-request', 'video path must be absolute')
-  }
-  let data
-  try {
-    data = new Uint8Array(await readFile(filePath, signal ? { signal } : undefined))
-  } catch (error) {
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
-      throw new OmnimuxError('omnimux-invalid-request', `video file not found: ${filePath}`)
-    }
-    throw error
-  }
-  return {
-    data,
-    name: basename(filePath),
-  }
+  return { data: decoded.data, mediaType: declared, name: 'video' }
 }
 
 /**

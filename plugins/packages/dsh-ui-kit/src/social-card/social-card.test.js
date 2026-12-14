@@ -135,7 +135,11 @@ describe('dsh-ui-kit/social-card archetype resolution', () => {
     assert.equal(formatDuration(3665), '1:01:05')
     assert.equal(extractHostname('https://www.anthropic.com/engineering'), 'anthropic.com')
     assert.equal(normalizeSocialPlatform('twitter'), 'x')
+    assert.equal(normalizeSocialPlatform('xhs'), 'xiaohongshu')
     assert.equal(normalizeSocialPlatform(undefined, 'https://b23.tv/abc'), 'bilibili')
+    assert.equal(normalizeSocialPlatform(undefined, 'https://www.iesdouyin.com/share/video/7123456789012345678/'), 'douyin')
+    assert.equal(normalizeSocialPlatform(undefined, 'https://evil-tiktok.com/@u/video/1'), 'web')
+    assert.equal(normalizeSocialPlatform(undefined, 'https://tiktok.com.evil.com/@u/video/1'), 'web')
   })
 })
 

@@ -71,6 +71,32 @@ export function buildTopPostsCsv(rows = [], columns = DEFAULT_POST_COLUMNS) {
   return buildTableCsv(rows, columns)
 }
 
+const WORK_HISTORY_COLUMNS = [
+  ['at', 'CollectedAt', (r) => r.at || ''],
+  ['date', 'Date', (r) => r.date || ''],
+  ['views', 'Views', (r) => formatRawInt(r.views)],
+  ['likes', 'Likes', (r) => formatRawInt(r.likes)],
+  ['comments', 'Comments', (r) => formatRawInt(r.comments)],
+  ['shares', 'Shares', (r) => formatRawInt(r.shares)],
+  ['collects', 'Collects', (r) => formatRawInt(r.collects)],
+  ['title', 'Title', (r) => r.title || ''],
+]
+
+export function buildWorkHistoryCsv(work, history = []) {
+  const safeWork = work || {}
+  const rows = (Array.isArray(history) ? history : []).map((point) => ({
+    at: point?.at || '',
+    date: point?.date || '',
+    views: point?.views ?? null,
+    likes: point?.likes ?? null,
+    comments: point?.comments ?? null,
+    shares: point?.shares ?? null,
+    collects: point?.collects ?? null,
+    title: safeWork.title || safeWork.itemId || '',
+  }))
+  return buildTableCsv(rows, WORK_HISTORY_COLUMNS)
+}
+
 export function buildAnalyticsCsv(dashboard, { sortedPosts, sortKey, sortDir = 'desc' } = {}) {
   const rawPosts = Array.isArray(dashboard?.topPosts) ? dashboard.topPosts : []
   const posts = Array.isArray(sortedPosts)

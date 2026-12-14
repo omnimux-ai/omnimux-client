@@ -185,14 +185,24 @@ ${PICKER_MEDIA_ROOT_CLASS} *::after {
 .omx-picker-header {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
+  gap: 8px 16px;
   padding: 16px 24px 0;
+}
+.omx-picker-header-leading {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding-bottom: 6px;
 }
 .omx-picker-tabs {
   display: flex;
   align-items: center;
   gap: 24px;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -569,6 +579,18 @@ ${PICKER_MEDIA_ROOT_CLASS} *::after {
   justify-content: center;
   color: inherit;
 }
+.omx-picker-load-more {
+  display: flex;
+  justify-content: center;
+  padding: 16px 0 8px;
+}
+.omx-picker-load-error {
+  padding: 12px 4px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dsw-alias-state-error-primary);
+  text-align: center;
+}
 @media (max-width: 1280px) {
   .omx-picker-header {
     padding-right: 60px;
@@ -685,27 +707,34 @@ function ModalCloseButton({ onClose, onClick, onCancel, placement = "external", 
 /**
 * 单层顶栏 Tab 组件（Tab-as-Header 架构）
 */
-function PickerHeaderTabs({ tabs, activeTab, onTabChange, ariaLabel, className = "omx-picker-tabs", tabClassName = "omx-picker-tab", headerClassName = "omx-picker-header", extra }) {
+function PickerHeaderTabs({ tabs, activeTab, onTabChange, ariaLabel, className = "omx-picker-tabs", tabClassName = "omx-picker-tab", headerClassName = "omx-picker-header", leading, extra }) {
 	return /* @__PURE__ */ jsxs("div", {
 		className: headerClassName,
-		children: [/* @__PURE__ */ jsx("div", {
-			className,
-			role: "tablist",
-			"aria-label": ariaLabel,
-			children: tabs.map((tab) => {
-				const isActive = activeTab === tab.id;
-				return /* @__PURE__ */ jsx("button", {
-					type: "button",
-					role: "tab",
-					className: tabClassName,
-					"data-active": isActive ? "true" : "false",
-					"aria-selected": isActive ? "true" : "false",
-					onClick: () => onTabChange(tab.id),
-					title: tab.label,
-					children: tab.label
-				}, tab.id);
-			})
-		}), extra]
+		children: [
+			leading ? /* @__PURE__ */ jsx("div", {
+				className: "omx-picker-header-leading",
+				children: leading
+			}) : null,
+			/* @__PURE__ */ jsx("div", {
+				className,
+				role: "tablist",
+				"aria-label": ariaLabel,
+				children: tabs.map((tab) => {
+					const isActive = activeTab === tab.id;
+					return /* @__PURE__ */ jsx("button", {
+						type: "button",
+						role: "tab",
+						className: tabClassName,
+						"data-active": isActive ? "true" : "false",
+						"aria-selected": isActive ? "true" : "false",
+						onClick: () => onTabChange(tab.id),
+						title: tab.label,
+						children: tab.label
+					}, tab.id);
+				})
+			}),
+			extra
+		]
 	});
 }
 // src/picker-dialog/PickerToolbar.tsx
@@ -990,12 +1019,20 @@ function MediaPlaceholderIcon({ mediaKind = "image" }) {
 * 标准 1:1 媒体微卡（支持图像与视频缩略图、勾选态、来源角标、已添加/缺失徽章、键盘可达与双击快选）
 */
 function PickerCard({ item, selected = false, alreadyAdded = false, disabled = false, alreadyLabel = "已添加", missingLabel = "素材缺失", onToggle, onDoubleClick }) {
+	const [thumbError, setThumbError] = useState(false);
 	const [mediaError, setMediaError] = useState(false);
-	const isMissing = Boolean(item.missing) || mediaError || !item.url;
+	useEffect(() => {
+		setThumbError(false);
+		setMediaError(false);
+	}, [item.url, item.thumbUrl]);
+	const mediaKind = item.mediaKind === "video" ? "video" : "image";
+	const showVideoPoster = mediaKind === "video" && Boolean(item.thumbUrl) && !thumbError;
+	const showVideoElement = mediaKind === "video" && !showVideoPoster && Boolean(item.url) && !mediaError;
+	const showImageElement = mediaKind !== "video" && Boolean(item.url || item.thumbUrl) && !mediaError;
+	const isMissing = Boolean(item.missing) || (mediaKind === "video" ? !showVideoPoster && !showVideoElement : !showImageElement);
 	const isAlready = Boolean(alreadyAdded || item.alreadyAdded);
 	const locked = Boolean(disabled || item.disabled || isAlready);
 	const isChecked = selected || isAlready;
-	const mediaKind = item.mediaKind === "video" ? "video" : "image";
 	const glyph = (item.title || item.id || "?").trim().slice(0, 1).toUpperCase();
 	const handleKeyDown = (event) => {
 		if (locked) return;
@@ -1039,7 +1076,13 @@ function PickerCard({ item, selected = false, alreadyAdded = false, disabled = f
 						children: /* @__PURE__ */ jsx("polyline", { points: "20 6 9 17 4 12" })
 					}) : null
 				}),
-				!isMissing ? mediaKind === "video" ? /* @__PURE__ */ jsx("video", {
+				!isMissing ? showVideoPoster ? /* @__PURE__ */ jsx("img", {
+					src: item.thumbUrl,
+					alt: "",
+					className: "omx-asset-pick-card__img",
+					loading: "lazy",
+					onError: () => setThumbError(true)
+				}) : showVideoElement ? /* @__PURE__ */ jsx("video", {
 					src: item.url,
 					className: "omx-asset-pick-card__img",
 					muted: true,
@@ -1047,7 +1090,7 @@ function PickerCard({ item, selected = false, alreadyAdded = false, disabled = f
 					preload: "metadata",
 					onError: () => setMediaError(true)
 				}) : /* @__PURE__ */ jsx("img", {
-					src: item.url,
+					src: item.url || item.thumbUrl,
 					alt: "",
 					className: "omx-asset-pick-card__img",
 					loading: "lazy",
@@ -1133,23 +1176,40 @@ function FallbackPickerDialog({ open, title, className, footer, children }) {
 /**
 * OmniMux 统一媒体/参考素材选择弹窗底座（支持注入宿主 DialogComponent 与 ButtonComponent，保持零 primitives 依赖）
 */
-function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all", tabsAriaLabel, items, multiple = false, maxSelect, occupied = 0, alreadyIds, toolbarHint, pills, pillsAriaLabel, searchPlaceholder, searchAriaLabel, emptyText, emptySearchText, loading = false, loadingText, showUploadCard = true, uploadLabel, uploadDesc, accept, alreadyLabel, missingLabel, closeLabel, cancelLabel, confirmLabel, selectionMetaFormatter, onConfirm, closeOnConfirm = true, quickConfirmOnDoubleClick, onUploadClick, onUploadFiles, className = "", DialogComponent = FallbackPickerDialog, ButtonComponent }) {
+function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all", tabsAriaLabel, items, multiple = false, maxSelect, occupied = 0, alreadyIds, toolbarHint, pills, pillsAriaLabel, searchPlaceholder, searchAriaLabel, emptyText, emptySearchText, loadError, loading = false, loadingText, showUploadCard = true, uploadLabel, uploadDesc, accept, alreadyLabel, missingLabel, closeLabel, cancelLabel, confirmLabel, selectionMetaFormatter, onConfirm, closeOnConfirm = true, quickConfirmOnDoubleClick, onUploadClick, onUploadFiles, headerLeading, headerExtra, activeTab: controlledActiveTab, onTabChange, activePill: controlledActivePill, onPillChange, searchQuery: controlledSearchQuery, onSearchQueryChange, filterItemsLocally = true, hasMore = false, loadingMore = false, loadMoreLabel, loadingMoreLabel, onLoadMore, className = "", DialogComponent = FallbackPickerDialog, ButtonComponent }) {
 	const isEn = resolveKitLocale() === "en";
-	const [activeTab, setActiveTab] = useState(defaultTab);
-	const [activePill, setActivePill] = useState("all");
-	const [searchQuery, setSearchQuery] = useState("");
+	const [internalActiveTab, setInternalActiveTab] = useState(defaultTab);
+	const [internalActivePill, setInternalActivePill] = useState("all");
+	const [internalSearchQuery, setInternalSearchQuery] = useState("");
 	const [selectedKeys, setSelectedKeys] = useState([]);
 	const [busy, setBusy] = useState(false);
 	const fileInputRef = useRef(null);
 	const wasOpenRef = useRef(false);
 	const tabsRef = useRef(tabs);
 	tabsRef.current = tabs;
+	const selectedItemMapRef = useRef(/* @__PURE__ */ new Map());
+	const activeTab = controlledActiveTab !== void 0 ? controlledActiveTab : internalActiveTab;
+	const activePill = controlledActivePill !== void 0 ? controlledActivePill : internalActivePill;
+	const searchQuery = controlledSearchQuery !== void 0 ? controlledSearchQuery : internalSearchQuery;
+	const setActiveTab = (next) => {
+		if (controlledActiveTab === void 0) setInternalActiveTab(next);
+		onTabChange?.(next);
+	};
+	const setActivePill = (next) => {
+		if (controlledActivePill === void 0) setInternalActivePill(next);
+		onPillChange?.(next);
+	};
+	const setSearchQuery = (next) => {
+		if (controlledSearchQuery === void 0) setInternalSearchQuery(next);
+		onSearchQueryChange?.(next);
+	};
 	useEffect(() => {
 		ensureMediaPickerStyles();
 	}, []);
 	useEffect(() => {
 		if (!open) {
 			wasOpenRef.current = false;
+			selectedItemMapRef.current.clear();
 			setBusy(false);
 			return;
 		}
@@ -1157,20 +1217,28 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 			wasOpenRef.current = true;
 			const currentTabs = tabsRef.current;
 			const validTab = currentTabs.some((tab) => tab.id === defaultTab) ? defaultTab : currentTabs[0]?.id ?? "all";
-			setActiveTab(validTab);
-			setActivePill("all");
-			setSearchQuery("");
+			if (controlledActiveTab === void 0) setInternalActiveTab(validTab);
+			if (controlledActivePill === void 0) setInternalActivePill("all");
+			if (controlledSearchQuery === void 0) setInternalSearchQuery("");
+			selectedItemMapRef.current.clear();
 			setSelectedKeys([]);
 			setBusy(false);
 		}
-	}, [open, defaultTab]);
+	}, [
+		open,
+		defaultTab,
+		controlledActiveTab,
+		controlledActivePill,
+		controlledSearchQuery
+	]);
 	useEffect(() => {
-		if (!open) return;
-		setActiveTab((cur) => tabs.some((tab) => tab.id === cur) ? cur : tabs.some((tab) => tab.id === defaultTab) ? defaultTab : tabs[0]?.id ?? "all");
+		if (!open || controlledActiveTab !== void 0) return;
+		setInternalActiveTab((cur) => tabs.some((tab) => tab.id === cur) ? cur : tabs.some((tab) => tab.id === defaultTab) ? defaultTab : tabs[0]?.id ?? "all");
 	}, [
 		open,
 		tabs,
-		defaultTab
+		defaultTab,
+		controlledActiveTab
 	]);
 	const alreadySet = useMemo(() => {
 		if (!alreadyIds) return /* @__PURE__ */ new Set();
@@ -1180,6 +1248,7 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 	const effectiveOccupied = multiple ? Math.max(0, Number(occupied) || 0) : 0;
 	const isItemAlready = (item) => alreadySet.has(item.id) || alreadySet.has(getSelectionKey(item)) || Boolean(item.alreadyAdded);
 	const filteredItems = useMemo(() => {
+		if (!filterItemsLocally) return [...items];
 		const query = searchQuery.trim().toLowerCase();
 		return items.filter((item) => {
 			if (activeTab !== "all" && item.source !== activeTab) return false;
@@ -1191,21 +1260,30 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 		items,
 		activeTab,
 		activePill,
-		searchQuery
+		searchQuery,
+		filterItemsLocally
 	]);
 	const selectedKeySet = useMemo(() => new Set(selectedKeys), [selectedKeys]);
 	const selectedItems = useMemo(() => {
-		const seen = /* @__PURE__ */ new Set();
-		const result = [];
+		const itemsByKey = /* @__PURE__ */ new Map();
 		for (const item of items) {
 			const key = getSelectionKey(item);
-			if (!selectedKeySet.has(key) || seen.has(key) || isItemAlready(item)) continue;
+			if (!itemsByKey.has(key)) itemsByKey.set(key, item);
+			if (selectedKeySet.has(key)) selectedItemMapRef.current.set(key, item);
+		}
+		const seen = /* @__PURE__ */ new Set();
+		const result = [];
+		for (const key of selectedKeys) {
+			if (seen.has(key)) continue;
+			const item = itemsByKey.get(key) || selectedItemMapRef.current.get(key);
+			if (!item || isItemAlready(item)) continue;
 			seen.add(key);
 			result.push(item);
 		}
 		return result;
 	}, [
 		items,
+		selectedKeys,
 		selectedKeySet,
 		alreadySet
 	]);
@@ -1214,12 +1292,33 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 		if (isItemAlready(item)) return;
 		const key = getSelectionKey(item);
 		if (!multiple) {
-			setSelectedKeys((prev) => prev.length === 1 && prev[0] === key ? [] : [key]);
+			setSelectedKeys((prev) => {
+				if (prev.length === 1 && prev[0] === key) {
+					selectedItemMapRef.current.delete(key);
+					return [];
+				}
+				selectedItemMapRef.current.clear();
+				selectedItemMapRef.current.set(key, item);
+				return [key];
+			});
 			return;
 		}
+		const byKey = /* @__PURE__ */ new Map();
+		for (const entry of items) {
+			const entryKey = getSelectionKey(entry);
+			if (!byKey.has(entryKey)) byKey.set(entryKey, entry);
+		}
 		setSelectedKeys((prev) => {
-			if (prev.includes(key)) return prev.filter((k) => k !== key);
-			if ((Number.isFinite(effectiveMax) ? Math.max(0, effectiveMax - effectiveOccupied - prev.length) : Infinity) <= 0) return prev;
+			if (prev.includes(key)) {
+				selectedItemMapRef.current.delete(key);
+				return prev.filter((k) => k !== key);
+			}
+			const activeCount = prev.reduce((sum, k) => {
+				const cached = byKey.get(k) || selectedItemMapRef.current.get(k);
+				return sum + (cached && !isItemAlready(cached) ? 1 : 0);
+			}, 0);
+			if ((Number.isFinite(effectiveMax) ? Math.max(0, effectiveMax - effectiveOccupied - activeCount) : Infinity) <= 0) return prev;
+			selectedItemMapRef.current.set(key, item);
 			return [...prev, key];
 		});
 	};
@@ -1268,6 +1367,7 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 	const showUploadInGrid = showUploadCard && !hasSearch;
 	const HostDialog = DialogComponent;
 	const buttonInject = ButtonComponent ? { ButtonComponent } : {};
+	const LoadMoreButton = ButtonComponent || PickerFallbackButton;
 	return /* @__PURE__ */ jsx(HostDialog, {
 		open,
 		onClose,
@@ -1299,6 +1399,8 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 					tabs,
 					activeTab,
 					onTabChange: setActiveTab,
+					leading: headerLeading,
+					extra: headerExtra,
 					...tabsAriaLabel ? { ariaLabel: tabsAriaLabel } : {}
 				}),
 				/* @__PURE__ */ jsxs(PickerToolbar, { children: [pills && pills.length > 0 ? /* @__PURE__ */ jsx(PickerFilterPills, {
@@ -1327,42 +1429,59 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 					accept,
 					onChange: handleFileInputChange
 				}),
-				/* @__PURE__ */ jsx("div", {
+				/* @__PURE__ */ jsxs("div", {
 					className: "omx-media-pick__scroll",
-					children: loading ? /* @__PURE__ */ jsx(PickerEmptyBase, {
-						loading: true,
-						loadingText: loadingText || (isEn ? "Loading references…" : "正在加载素材…"),
-						...buttonInject
-					}) : hasSearch && filteredItems.length === 0 || !showUploadInGrid && filteredItems.length === 0 ? /* @__PURE__ */ jsx(PickerEmptyBase, {
-						emptyText: hasSearch ? emptySearchText || (isEn ? "No matching references. Try another keyword or tab." : "未找到匹配的素材，请尝试更换关键词或分类。") : emptyText || (isEn ? "No references yet." : "暂无可选素材。"),
-						...buttonInject
-					}) : /* @__PURE__ */ jsxs("div", {
-						className: "omx-media-pick__grid",
-						children: [showUploadInGrid ? /* @__PURE__ */ jsx(PickerAddCard, {
-							label: resolvedUploadLabel,
-							desc: resolvedUploadDesc,
-							onClick: () => {
-								if (onUploadClick) onUploadClick(triggerFileInput);
-								else triggerFileInput();
-							},
-							...onUploadFiles ? { onDropFiles: onUploadFiles } : {}
-						}) : null, filteredItems.map((item) => {
-							const isAlready = isItemAlready(item);
-							const isSelected = selectedKeySet.has(getSelectionKey(item));
-							return /* @__PURE__ */ jsx(PickerCard, {
-								item,
-								selected: isSelected,
-								alreadyAdded: isAlready,
-								disabled: !isSelected && !isAlready && multiple && Number.isFinite(remaining) && remaining <= 0,
-								alreadyLabel: resolvedAlreadyLabel,
-								missingLabel: resolvedMissingLabel,
-								onToggle: toggleItem,
-								...allowDoubleClick ? { onDoubleClick: (pickedItem) => {
-									if (!isItemAlready(pickedItem)) commitItems([pickedItem]);
-								} } : {}
-							}, item.id);
-						})]
-					})
+					children: [
+						loading ? /* @__PURE__ */ jsx(PickerEmptyBase, {
+							loading: true,
+							loadingText: loadingText || (isEn ? "Loading references…" : "正在加载素材…"),
+							...buttonInject
+						}) : hasSearch && filteredItems.length === 0 || !showUploadInGrid && filteredItems.length === 0 ? /* @__PURE__ */ jsx(PickerEmptyBase, {
+							emptyText: hasSearch ? emptySearchText || (isEn ? "No matching references. Try another keyword or tab." : "未找到匹配的素材，请尝试更换关键词或分类。") : emptyText || (isEn ? "No references yet." : "暂无可选素材。"),
+							...buttonInject
+						}) : /* @__PURE__ */ jsxs("div", {
+							className: "omx-media-pick__grid",
+							children: [showUploadInGrid ? /* @__PURE__ */ jsx(PickerAddCard, {
+								label: resolvedUploadLabel,
+								desc: resolvedUploadDesc,
+								onClick: () => {
+									if (onUploadClick) onUploadClick(triggerFileInput);
+									else triggerFileInput();
+								},
+								...onUploadFiles ? { onDropFiles: onUploadFiles } : {}
+							}) : null, filteredItems.map((item) => {
+								const isAlready = isItemAlready(item);
+								const isSelected = selectedKeySet.has(getSelectionKey(item));
+								return /* @__PURE__ */ jsx(PickerCard, {
+									item,
+									selected: isSelected,
+									alreadyAdded: isAlready,
+									disabled: !isSelected && !isAlready && multiple && Number.isFinite(remaining) && remaining <= 0,
+									alreadyLabel: resolvedAlreadyLabel,
+									missingLabel: resolvedMissingLabel,
+									onToggle: toggleItem,
+									...allowDoubleClick ? { onDoubleClick: (pickedItem) => {
+										if (!isItemAlready(pickedItem)) commitItems([pickedItem]);
+									} } : {}
+								}, item.id);
+							})]
+						}),
+						loadError && !loading && filteredItems.length > 0 ? /* @__PURE__ */ jsx("div", {
+							className: "omx-picker-load-error",
+							role: "status",
+							children: loadError
+						}) : null,
+						hasMore && !loading && filteredItems.length > 0 ? /* @__PURE__ */ jsx("div", {
+							className: "omx-picker-load-more",
+							children: /* @__PURE__ */ jsx(LoadMoreButton, {
+								variant: "outline",
+								size: "sm",
+								disabled: Boolean(loadingMore),
+								onClick: () => onLoadMore?.(),
+								children: loadingMore ? loadingMoreLabel || (isEn ? "Loading…" : "正在加载…") : loadMoreLabel || (isEn ? "Load more" : "加载更多")
+							})
+						}) : null
+					]
 				})
 			]
 		})

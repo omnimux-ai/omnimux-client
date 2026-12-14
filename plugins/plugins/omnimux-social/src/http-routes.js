@@ -229,6 +229,15 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/runtime/sessions/release') {
         return { status: 200, body: await dispatcher.manageRuntime({ ...body, action: 'release_sessions' }, { caller: 'ui' }) }
       }
+      if (method === 'GET' && pathname === '/runtime/diagnostics') {
+        return { status: 200, body: await dispatcher.getDiagnostics() }
+      }
+      if (method === 'GET' && pathname === '/progress/tasks') {
+        return { status: 200, body: await dispatcher.listProgressTasks(query) }
+      }
+      if (method === 'POST' && pathname === '/progress/clear') {
+        return { status: 200, body: await dispatcher.clearProgressTasks() }
+      }
 
       // Accounts Matrix & Consistency
       if (method === 'GET' && pathname === '/accounts') {
@@ -288,7 +297,7 @@ export function createHttpHandler(dispatcher, logger) {
         return {
           status: 200,
           body: await dispatcher.manageAccount(
-            { action: 'probe_login', accountId: decodeURIComponent(accProbeMatch[1]) },
+            { action: 'probe_login', accountId: decodeURIComponent(accProbeMatch[1]), ...body },
             { caller: 'ui' },
           ),
         }
@@ -487,6 +496,14 @@ export function createHttpHandler(dispatcher, logger) {
           await dispatcher.managePublish({ ...body, async: body.async !== false, action: 'publish_now' }, { caller: 'ui' }),
         )
       }
+      if (method === 'GET' && pathname === '/publish/records/clear-stats') {
+        return { status: 200, body: await dispatcher.managePublish({ action: 'clear_stats' }, { caller: 'ui' }) }
+      }
+      if (method === 'POST' && pathname === '/publish/records/clear') {
+        return withConfirmStatus(
+          await dispatcher.managePublish({ ...body, action: 'clear_records' }, { caller: 'ui' }),
+        )
+      }
       const pubGetMatch = /^\/publish\/records\/([^/]+)$/.exec(pathname)
       if (pubGetMatch) {
         const recordId = decodeURIComponent(pubGetMatch[1])
@@ -502,7 +519,7 @@ export function createHttpHandler(dispatcher, logger) {
           )
         }
       }
-      const pubActionMatch = /^\/publish\/records\/([^/]+)\/(preflight|inject|confirm|publish-now|retry|resolve-uncertain)$/.exec(pathname)
+      const pubActionMatch = /^\/publish\/records\/([^/]+)\/(preflight|inject|confirm|publish-now|retry|cancel|resolve-uncertain)$/.exec(pathname)
       if (method === 'POST' && pubActionMatch) {
         const recordId = decodeURIComponent(pubActionMatch[1])
         const op = pubActionMatch[2]
@@ -512,6 +529,7 @@ export function createHttpHandler(dispatcher, logger) {
           confirm: 'confirm_publish',
           'publish-now': 'publish_now',
           retry: 'retry_task',
+          cancel: 'cancel_task',
           'resolve-uncertain': 'resolve_uncertain',
         }
         const asyncDefault = op === 'confirm' || op === 'publish-now' ? { async: body.async !== false } : {}
@@ -526,6 +544,9 @@ export function createHttpHandler(dispatcher, logger) {
       }
       if (method === 'POST' && pathname === '/risk/stage') {
         return { status: 200, body: await dispatcher.manageRisk({ ...body, action: 'set_stage' }, { caller: 'ui' }) }
+      }
+      if (method === 'POST' && pathname === '/risk/preset') {
+        return { status: 200, body: await dispatcher.manageRisk({ ...body, action: 'apply_preset' }, { caller: 'ui' }) }
       }
       if (method === 'POST' && pathname === '/risk/probe') {
         return { status: 200, body: await dispatcher.manageRisk({ ...body, action: 'run_probe' }, { caller: 'ui' }) }
@@ -548,6 +569,16 @@ export function createHttpHandler(dispatcher, logger) {
       }
       if (method === 'GET' && pathname === '/analytics/works') {
         return { status: 200, body: await dispatcher.listAnalyticsWorks(query) }
+      }
+      const workHistoryMatch = /^\/analytics\/works\/([^/]+)\/history$/.exec(pathname)
+      if (method === 'GET' && workHistoryMatch) {
+        return {
+          status: 200,
+          body: await dispatcher.getAnalyticsWorkHistory({ workId: decodeURIComponent(workHistoryMatch[1]) }),
+        }
+      }
+      if (method === 'POST' && pathname === '/analytics/compare') {
+        return { status: 200, body: await dispatcher.compareAnalyticsWorks({ workIds: body.workIds }) }
       }
       if (method === 'GET' && pathname === '/analytics/snapshots') {
         return { status: 200, body: await dispatcher.listAnalyticsSnapshots(query) }
@@ -620,6 +651,12 @@ export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
           ? parsedUrl.pathname.slice(ROUTE_PREFIX.length) || '/'
           : parsedUrl.pathname
         routeLabel = `${method} ${pathname}`
+
+        if (method === 'GET' && pathname === '/progress/stream') {
+          const clientId = parsedUrl.searchParams.get('clientId') || headerOf(req, 'x-client-id') || 'default'
+          dispatcher.openProgressStream(res, { clientId })
+          return
+        }
 
         const writeContext = {
           host: headerOf(req, 'host'),

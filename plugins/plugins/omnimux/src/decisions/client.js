@@ -1,8 +1,6 @@
-import { OmnimuxError } from '../media/errors.js'
+import { resolveExplicitOfficialApiKey } from '../auth/api-key.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
-import { readFileSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { homedir } from 'node:os'
 
 export const DEFAULT_JEV_MODEL = 'jev'
 export const DEFAULT_DECISIONS_BASE = 'https://api.omnimux.ai/v1'
@@ -23,10 +21,8 @@ export function resolveDecisionsBaseUrl(raw) {
 /**
  * Resolve Gateway API Key from official credentials:
  * 1. Explicit resolver function (sync or async)
- * 2. Dependency env object (OMNIMUX_API_KEY / OMNIMUX_TOKEN)
- * 3. Process environment (OMNIMUX_API_KEY / OMNIMUX_TOKEN)
- * 4. DSH credentials store service (OMNIMUX_API_KEY / OMNIMUX_TOKEN)
- * 5. Local ~/.dsh/.credentials.yaml fallback
+ * 2. Dependency env or process environment (`OMNIMUX_API_KEY` / `OMNIMUX_TOKEN`)
+ * 3. DSH credentials store service (`OMNIMUX_API_KEY` / `OMNIMUX_TOKEN`)
  *
  * @param {{
  *   resolveApiKey?: () => Promise<string | undefined> | string | undefined,
@@ -43,37 +39,11 @@ export async function resolveGatewayApiKey(deps = {}) {
     }
   }
 
-  const env = deps.env !== undefined ? deps.env : process.env
-  const fromEnv = String(env?.OMNIMUX_API_KEY || env?.OMNIMUX_TOKEN || '').trim()
-  if (fromEnv) return fromEnv
-
-  if (deps.credentials && typeof deps.credentials.resolve === 'function') {
-    for (const ref of ['OMNIMUX_API_KEY', 'OMNIMUX_TOKEN']) {
-      try {
-        const hit = await deps.credentials.resolve(ref)
-        const value = hit && typeof hit.value === 'string' ? hit.value.trim() : ''
-        if (value) return value
-      } catch {
-        // ignore resolution error and fall through
-      }
-    }
-  }
-
-  // Direct ~/.dsh/.credentials.yaml read
-  try {
-    const credPath = deps.credentialsPath || join(homedir(), '.dsh/.credentials.yaml')
-    if (existsSync(credPath)) {
-      const raw = readFileSync(credPath, 'utf-8')
-      for (const ref of ['OMNIMUX_API_KEY', 'OMNIMUX_TOKEN']) {
-        const match = raw.match(new RegExp(`${ref}:\\s*["']?([^"'\\r\\n]+)["']?`))
-        if (match && match[1] && match[1].trim()) {
-          return match[1].trim()
-        }
-      }
-    }
-  } catch {
-    // ignore
-  }
+  const key = await resolveExplicitOfficialApiKey({
+    env: deps.env !== undefined ? deps.env : process.env,
+    credentials: deps.credentials,
+  })
+  if (key) return key
 
   throw new OmnimuxError(
     'omnimux-unconfigured',

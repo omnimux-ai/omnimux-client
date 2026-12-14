@@ -463,9 +463,121 @@ describe('Left-Right Split Publish Page & Slide-Over Account Selector Drawer', (
         '.omnimux-social-preview-tag',
         '.omnimux-social-stage .omnimux-social-pub-batch-btn',
         '.omnimux-social-acc-drawer .omnimux-social-acc-drawer-plat-btn',
+        '.omnimux-social-pub-rail-divider',
+        '.omnimux-social-pub-rail-count',
+        '.omnimux-social-crop-presets .omnimux-social-seg-btn',
       ]) {
         assert.ok(STYLES.includes(cls), `expected stylesheet rule ${cls}`)
       }
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
+
+  it('keeps a single Select Accounts CTA across empty/populated states, omits zero-count copy, and suppresses pure-white double strokes in STYLES', async () => {
+    const prevFetch = globalThis.fetch
+    const accounts = [
+      { id: 'acc_tt', platform: 'tiktok', displayName: 'TT One', handle: '@tt_one', status: 'active', loginState: 'logged_in' },
+      { id: 'acc_xhs', platform: 'xhs', displayName: 'XHS Two', handle: '@xhs_two', status: 'active', loginState: 'logged_in' },
+    ]
+    globalThis.fetch = async (rawUrl) => {
+      const url = String(rawUrl)
+      if (url.endsWith('/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            driver: 'pibrowse',
+            platform: { targetKey: 'darwin-arm64', prebuiltSupported: true },
+            agent: { installed: true, path: '/mock/fury-agent' },
+            core: { installed: true, path: '/mock/chrome' },
+            widevine: { available: false },
+            sidecar: { running: true, state: 'running' },
+            mcp: { registered: true, liveToolsCount: 19, expectedToolsCount: 19 },
+            accountStats: { accountsTotal: accounts.length, loggedInAccounts: 2, agentUsableAccounts: 2, highRiskAccounts: 0, warnAccounts: 0 },
+          }),
+        }
+      }
+      if (url.includes('/accounts')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, groups: [], accounts }) }
+      if (url.includes('/publish/records')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, records: [] }) }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
+      await act(async () => { publishTab.click() })
+      await flushUi()
+
+      // Dismiss initial drawer to inspect 0-account empty state
+      const drawer = document.querySelector('[data-account-drawer="true"]')
+      const cancelDrawerBtn = [...drawer.closest('[role="dialog"]').querySelectorAll('button')].find((b) => b.textContent.trim() === zh.cancel)
+      await act(async () => { cancelDrawerBtn.click() })
+      await flushUi()
+
+      assert.equal(host.querySelectorAll('[data-open-account-drawer="true"]').length, 1, 'empty state must show exactly one Select Accounts CTA')
+      assert.ok(host.querySelector('.omnimux-social-pub-rail-empty .omnimux-social-pub-rail-empty-title'))
+      assert.ok(host.querySelector('.omnimux-social-pub-rail-divider'))
+      assert.equal(host.querySelector('.omnimux-social-pub-rail-count'), null)
+      assert.equal(host.textContent.includes(zh.pubRailCount.replace('{n}', '0')), false, 'must omit redundant 0-account rail count')
+      assert.equal(host.textContent.includes(zh.pubContextBatchDesc.replace('{n}', '0')), false, 'must omit redundant 0-account context line')
+      const subTabList = host.querySelector('.omnimux-social-pub-subbar [role="tablist"]')
+      assert.ok(subTabList)
+      assert.equal(subTabList.className.includes('sm'), false, 'publish subtabs must use default 32px size')
+
+      // Select 2 accounts -> single CTA moves to header and inline count pill appears
+      await act(async () => { host.querySelector('[data-open-account-drawer="true"]').click() })
+      await flushUi()
+      const reopened = document.querySelector('[data-account-drawer="true"]')
+      await act(async () => {
+        reopened.querySelector('[data-account-id="acc_tt"] input[type="checkbox"]').click()
+        reopened.querySelector('[data-account-id="acc_xhs"] input[type="checkbox"]').click()
+      })
+      await flushUi()
+      await act(async () => { document.querySelector('[data-drawer-confirm-accounts="true"]').click() })
+      await flushUi()
+
+      assert.equal(host.querySelectorAll('[data-open-account-drawer="true"]').length, 1, 'populated rail must keep a single header Select Accounts CTA')
+      const countPill = host.querySelector('.omnimux-social-pub-rail-count')
+      assert.equal(countPill?.textContent?.trim(), '2')
+      assert.equal(countPill?.getAttribute('aria-label'), zh.pubRailCount.replace('{n}', '2'))
+
+      // Stylesheet regression checks against double-stroked brand-primary borders & ghost inset shadows
+      const batchActiveMatch = STYLES.match(/\.omnimux-social-pub-batch-btn\[aria-pressed="true"\][^{]*\{([^}]*)\}/)
+      assert.ok(batchActiveMatch)
+      assert.ok(batchActiveMatch[1].includes('box-shadow: none;'))
+      assert.ok(batchActiveMatch[1].includes('border-color: var(--dsw-alias-border-l2);'))
+      assert.equal(batchActiveMatch[1].includes('--dsw-alias-brand-primary'), false)
+
+      const railItemActiveMatch = STYLES.match(/\.omnimux-social-pub-rail-item\[data-active="true"\]\s*\{([^}]*)\}/)
+      assert.ok(railItemActiveMatch)
+      assert.ok(railItemActiveMatch[1].includes('border-color: var(--dsw-alias-border-l2);'))
+      assert.ok(railItemActiveMatch[1].includes('background: var(--dsw-alias-interactive-bg-active);'))
+      assert.equal(railItemActiveMatch[1].includes('--dsw-alias-brand-primary'), false)
+
+      const segActiveMatch = STYLES.match(/\.omnimux-social-crop-presets \.omnimux-social-seg-btn\[aria-pressed="true"\][^{]*\{([^}]*)\}/)
+      assert.ok(segActiveMatch)
+      assert.ok(segActiveMatch[1].includes('box-shadow: none;'))
+
+      const railHeaderMatch = STYLES.match(/\.omnimux-social-pub-rail-head\s*\{([^}]*)\}/)
+      assert.ok(railHeaderMatch, 'expected .omnimux-social-pub-rail-head rule')
+      assert.ok(railHeaderMatch[1].includes('flex-wrap: wrap;'), 'rail header must wrap gracefully on narrow viewports or long locale copy')
+
+      const railTitleMatch = STYLES.match(/\.omnimux-social-pub-rail-title\s*\{([^}]*)\}/)
+      assert.ok(railTitleMatch, 'expected .omnimux-social-pub-rail-title rule')
+      assert.ok(railTitleMatch[1].includes('white-space: nowrap;'), 'rail title must stay single-line')
+
+      const activeCustomTagMatch = STYLES.match(/\.omnimux-social-pub-rail-item\[data-active="true"\]\s+\.omnimux-social-pub-custom-tag\s*\{([^}]*)\}/)
+      assert.ok(activeCustomTagMatch, 'expected active custom tag contrast override rule')
+      assert.ok(activeCustomTagMatch[1].includes('background: var(--dsw-alias-bg-layer-1);'), 'active custom tag must use layer-1 background for contrast')
+      assert.ok(activeCustomTagMatch[1].includes('color: var(--dsw-alias-label-primary);'), 'active custom tag must use primary label color for contrast')
     } finally {
       globalThis.fetch = prevFetch
       act(() => { root.unmount() })

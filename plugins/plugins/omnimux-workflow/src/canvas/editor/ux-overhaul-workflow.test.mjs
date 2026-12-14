@@ -58,11 +58,14 @@ describe('UX overhaul regression: omnimux-workflow', () => {
 
   it('CanvasEditor & useCanvasClipboard & HeaderControls enforce undoStep, top-level grid align, viewport spawn, and visible undo/redo', () => {
     const editor = read('src/canvas/editor/CanvasEditor.tsx');
+    const overlay = read('src/canvas/editor/components/MultiSelectOverlay.tsx');
     const clip = read('src/canvas/editor/hooks/useCanvasClipboard.ts');
     const header = read('src/canvas/editor/components/HeaderControls.tsx');
 
-    assert.match(editor, /viewportTransform\s*=\s*useStore\(\(s\)\s*=>\s*s\.transform\)/);
-    assert.match(editor, /\[selectedRegularNodes,\s*reactFlowInstance,\s*viewportTransform\]/);
+    assert.doesNotMatch(editor, /useStore\(\(s\)\s*=>\s*s\.transform\)/);
+    assert.match(editor, /<MultiSelectOverlay/);
+    assert.match(overlay, /viewportTransform\s*=\s*useStore\(\(s\)\s*=>\s*s\.transform\)/);
+    assert.match(overlay, /\[containerRef,\s*reactFlowInstance,\s*selectedRegularNodes,\s*viewportTransform\]/);
     assert.match(editor, /pendingDeleteGroup/);
     assert.doesNotMatch(editor, /window\.confirm/);
     assert.match(editor, /planDagTidyLayout\(/);

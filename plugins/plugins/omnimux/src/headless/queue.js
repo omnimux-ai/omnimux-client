@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 export const HEADLESS_SKILL_EVENT_TYPE = 'omnimux:headless-skill'
 

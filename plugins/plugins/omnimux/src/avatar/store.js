@@ -1,7 +1,8 @@
 /** Per-profile avatar overrides, one JSON document under $DSH_HOME/omnimux. */
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { atomicWriteJsonSync } from '../../lib/host-kit.js'
 
 /**
  * @param {string} home
@@ -17,7 +18,6 @@ export function avatarFile(home) {
  */
 export function createAvatarStore(deps) {
   const path = avatarFile(deps.home)
-  const dir = join(deps.home, 'omnimux')
 
   function readAll() {
     try {
@@ -30,8 +30,7 @@ export function createAvatarStore(deps) {
   }
 
   function writeAll(doc) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    writeFileSync(path, `${JSON.stringify(doc, undefined, 2)}\n`, { mode: 0o600 })
+    atomicWriteJsonSync(path, doc, { mode: 0o600, dirMode: 0o700 })
   }
 
   /**

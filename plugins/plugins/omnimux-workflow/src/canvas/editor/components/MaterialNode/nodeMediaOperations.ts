@@ -503,6 +503,7 @@ export async function deriveVideoTable(params: DeriveVideoTableParams): Promise<
 export function retryDerivedTableNode(
   nodeId: string,
   t: (key: string) => string,
+  fallbackWorkspaceId?: string | null,
 ): void {
   const store = useCanvasStore.getState();
   const node = store.nodes.find((n: any) => n.id === nodeId);
@@ -514,7 +515,10 @@ export function retryDerivedTableNode(
   if (!kind) return;
 
   const sourceVideoNodeId = asTrimmedString(data.sourceVideoNodeId);
-  const workspaceId = asTrimmedString(data.__workspaceId) ?? asTrimmedString(data.workspaceId);
+  const workspaceId =
+    asTrimmedString(fallbackWorkspaceId) ??
+    asTrimmedString(data.__workspaceId) ??
+    asTrimmedString(data.workspaceId);
   if (!sourceVideoNodeId || !workspaceId) {
     toast.error(t(DERIVED_TABLE_KIND_CONFIG[kind].noWorkspaceKey));
     return;

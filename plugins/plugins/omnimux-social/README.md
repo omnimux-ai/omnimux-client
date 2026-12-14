@@ -6,7 +6,7 @@ OmniMux 统一社媒运营插件，覆盖 10 大主流平台（TikTok、X、YouT
 
 - **账号为一等实体、1:1 浏览器环境与登录自动导入**：新建与登录导入采用 1:1 隐式专属浏览器环境（支持运行态就绪时自动创建与代理变更同步），完成登录授权后自动采集平台标识并入库、支持 `forceReauth` 清 Cookie 重登与 `finally` 优雅关窗（`profile.stop`），取消或失败的新号登录自动清理孤立环境，删除账号（单删与批量）同步停用、移入回收站并永久清理未共享的专属浏览器环境；新建账号默认开启 `agent_usable: true`，修改 `agent_usable` 与 `manualOverride` 永久仅限 UI，关闭 `agent_usable` 后拦截所有 Agent 工具与 `mcp__omnimux-social-browser__fury_*` 浏览器调用。
 - **10 平台干净隔离 CDP 发布**：内置零 `Runtime.enable` 的本地 loopback CDP 会话层，支持 `background: true` 后台焦点模拟静默发布、非公开可见性发布前强校验、单次提交守卫与 `uncertain` 锁。
-- **浏览器账号内本地数据采集与分析（`数据分析` 工作区）**：无需外部云端 API，在隔离浏览器已登录会话内通过 `Network` 响应截获、SSR 解析与 DOM 兜底采集 10 平台已发布作品及粉丝快照，按日落盘提供 KPI、趋势图表、热力图、粉丝演化与 CSV 导出，支持手动同步与发布后自动补采。
+- **浏览器账号内本地数据采集与分析（`数据分析` 工作区）**：无需外部云端 API，在隔离浏览器已登录会话内通过 `Network` 响应截获、SSR 解析与 DOM 兜底采集 10 平台已发布作品及粉丝快照（支持繁体数字与早停抖动滚动），按日落盘并提供受控 60 点单作 `history[]`、增长增量与作品健康诊断（`zero_views`/`stalled`/`surging`）、交集粉丝净增、2–5 作品横向对比、单作趋势抽屉及通用分页控件（支持筛选、KPI、图表、对比/单作历史 CSV 导出及发布后自动补采）。
 - **跨平台驱动抽象（2A）**：通过 `src/engine/driver.js` 隔离平台差异，P0 接入基于 [aronhy/pibrowse](https://github.com/aronhy/pibrowse) `v0.5.5` 的 `PiBrowseDriver`，支持四级只读二进制自动发现（用户显式配置 -> 受管安装目录 -> `$DSH_HOME/omnimux/pibrowse` 历史二进制 -> 本机 PiBrowse/Fury 应用包）、打开工作台自动拉起 Sidecar 与单飞 `ensure_ready` 一键/按需安装。
 - **AGPL-3.0-or-later 进程外隔离**：本插件全部 Node / React 代码为 OmniMux 原创实现，与外部 `fury-agent` 及 Chromium 157 内核仅通过本地 IPC / CDP / MCP 交互。
 - **安全与合规边界**：严禁打包或再分发 Google Widevine CDM（仅只读探测本机 Chrome CDM）；严禁自动绕过 CAPTCHA / 2FA；所有出口响应与日志经过 `redact.js` 脱敏，破坏性操作与发布提交强制 `confirm: true`。
@@ -15,7 +15,7 @@ OmniMux 统一社媒运营插件，覆盖 10 大主流平台（TikTok、X、YouT
 
 `内容发布` 提供全宽 `撰写内容` 与 `发布记录` 子页（左表单右实时 `内容预览` 分栏），按 10 平台适配器真源约束作品类型、可见范围与标题字数，并支持浏览器拖拽或桌面原生文件选择器上传（`POST /omnimux/social/publish/media/upload`）与只读 Byte-Range 媒体预览（`GET /omnimux/social/publish/media/:sha256`）。发布中心和 Agent 通过同一发布记录服务创建草稿；单 Host 进程内，发往同一记录文件的创建、更新和删除按顺序提交，每次提交读取最新记录并原子替换文件。
 
-- **非阻塞后台队列与 202 Accepted**：UI 发起 `POST /omnimux/social/publish/now`、`POST /publish/records/:id/publish-now` 与 `POST /publish/records/:id/confirm`（默认 `async !== false`）立即持久化 `queued` 状态并返回 `202 Accepted`；发布调度器按 `accountId` 串行消费后台任务（`queued -> preflight -> inject -> submitting -> published|needs_human_auth|failed|uncertain`），前端立即关闭确认弹窗并按 `1500ms` 自动轮询进展，活动态任务禁止删除；Agent 工具调用保持默认同步返回（可显式传 `async: true`）。
+- **非阻塞后台队列与 202 Accepted**：UI 发起 `POST /omnimux/social/publish/now`、`POST /publish/records/:id/publish-now` 与 `POST /publish/records/:id/confirm`（默认 `async !== false`）立即持久化 `queued` 状态并返回 `202 Accepted`；发布调度器按 `accountId` 串行消费后台任务（`queued -> preflight -> inject -> submitting -> published|saved_to_platform_draft|needs_human_auth|failed|uncertain`），支持运行/排队中通过 `POST /publish/records/:id/cancel` 取消（`AbortSignal`）、进程重启孤儿任务恢复（`reconcileOrphanedTasks`）、分域清理统计（`GET /publish/records/clear-stats` / `POST /publish/records/clear`，Fail-Closed 保留进行中与存疑态记录）及 6 平台创作者草稿箱保存（`publishAction: 'platform_draft'`），前端立即关闭确认弹窗并通过统一任务进度总线（`GET /progress/stream` SSE + `GET /progress/tasks` 降级轮询与工作台右上角 `活动中心` 浮层）实时追踪发布及数据分析采集进度，活动态任务禁止删除；Agent 工具调用保持默认同步返回（可显式传 `async: true`）。
 - **静默后台窗口与异常自动前置**：默认 `headless: true`（对应 PiBrowse `background: true` 焦点模拟窗口而非泄漏指纹的 `--headless=new`）；遇到 `needs_human_auth`（如 Captcha / 二次验证）时自动调用 `bringToFront` / `focusProfile` 将对应浏览器窗口前置并保留开启状态。
 - **TikTok Studio 弹窗与防文件名覆盖校验**：针对 `Turn on automatic content checks?`、`New editing features added` 等弹窗按弹窗容器语义安全关闭，在注入后与点击 `Post` 前二次校验并修复被平台自动填入的 SHA-256 散列文件名，校验失败阻断提交并报错 `caption_fill_failed`。
 
@@ -26,8 +26,8 @@ OmniMux 统一社媒运营插件，覆盖 10 大主流平台（TikTok、X、YouT
 - **双层路由与能力矩阵（`transport-matrix.js` + `direct-http.js`）**：按平台与操作分流。YouTube 目标主页/单帖采用 `hybrid` 模式，优先走零浏览器纯 Node `direct_http` 直连（HTTPS 白名单、6 MiB 上限与登录/WAF 识别），遇兼容性解析失败才优雅降级到浏览器，认证或风控熔断直接中止；其余浏览器依赖平台走后台静默常驻浏览器。
 - **30 分钟后台常驻会话池（`resident-session-pool.js`）**：共享给「社媒运营 → 数据分析（`立即采集`）」与「灵感社区 → 账号监控 / 单帖导入」，默认 `sessionIdleSeconds: 1800`、`maxLiveProfiles: 4`，按 `profileId` 串行加锁、使用独立 `about:blank` 任务标签页（用完清空 DOM 并保持窗口最小化不抢焦点），自动感知用户交互开窗并移交控制权、支持代理签名变更自动重建与运行环境一键释放（`GET /omnimux/social/runtime/sessions`、`POST /omnimux/social/runtime/sessions/release`）。
 - **Cordis Seam (`ctx.get('omnimuxSocial')`)**：`getDataCollectionCapabilities()`、`collectProfile({ platform, handle, externalId, profileUrl, accountId, limit, maxScrolls, headless, autoClose, allowAnonymousProfile })`、`collectPost({ platform, url, accountId, headless, autoClose, allowAnonymousProfile })`
-- **HTTP 路由**：`GET /omnimux/social/data/capabilities`、`GET /omnimux/social/data/transport-matrix`、`POST /omnimux/social/data/collect-profile`、`POST /omnimux/social/data/collect-post`、`GET /omnimux/social/runtime/sessions`、`POST /omnimux/social/runtime/sessions/release`
-- **Agent 工具**：`social_data_collect`（`action: 'capabilities' | 'collect_profile' | 'collect_post' | 'transport_matrix'`）、`social_runtime_manage`（含 `release_sessions`）
+- **HTTP 路由**：`GET /omnimux/social/data/capabilities`、`GET /omnimux/social/data/transport-matrix`、`POST /omnimux/social/data/collect-profile`、`POST /omnimux/social/data/collect-post`、`GET /omnimux/social/runtime/sessions`、`POST /omnimux/social/runtime/sessions/release`、`GET /omnimux/social/runtime/diagnostics`、`GET /omnimux/social/progress/stream`、`GET /omnimux/social/progress/tasks`、`POST /omnimux/social/progress/clear`、`POST /omnimux/social/risk/preset`
+- **Agent 工具**：`social_data_collect`（`action: 'capabilities' | 'collect_profile' | 'collect_post' | 'transport_matrix'`）、`social_runtime_manage`（含 `release_sessions`、`diagnostics`）、`social_risk_manage`（含 `apply_preset`）
 
 ## 本地开发与验证
 

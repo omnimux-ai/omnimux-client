@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import {
+  Badge,
   Button,
   Table,
   TableBody,
@@ -9,10 +10,13 @@ import {
   TableRow,
 } from 'dsh-ui-kit'
 import { getPlatformMeta } from 'dsh-ui-kit/social-platforms'
+import { SelectionCheckbox } from '../AccountCard.jsx'
+import { PaginationBar } from '../PaginationBar.jsx'
+import { PlatformBadge } from '../platforms.js'
+import { healthLabelKey, healthVariant, WorkCompareCard } from './WorkCompareCard.jsx'
 import { buildAnalyticsCsv, downloadCsv } from './csv.js'
-import { formatCompactNumber, formatDateTime, formatPercent } from './format.js'
+import { formatCompactNumber, formatDateTime, formatPercent, formatSignedNumber } from './format.js'
 import { nextSortState, sortRows } from './sort.js'
-import { resolveChartPlatformColor } from './SvgChart.jsx'
 
 const METRIC_COLS = [
   ['views', 'anaColViews', 'right'],
@@ -39,6 +43,13 @@ const POST_COLS = [
   ['publishedAtMs', 'anaColPublished', 'right'],
 ]
 
+const HEALTH_FILTERS = [
+  ['all', 'anaHealthAll'],
+  ['surging', 'anaHealthSurging'],
+  ['stalled', 'anaHealthStalled'],
+  ['zero_views', 'anaHealthZero'],
+]
+
 function metricCells(row) {
   return METRIC_COLS.map(([key, , align]) => (
     <TableCell key={key} align={align} className="omnimux-social-table-num">
@@ -53,6 +64,19 @@ export function AnalyticsTablesSection({
   setPlatformSort,
   postSort,
   setPostSort,
+  healthFilter = 'all',
+  onHealthFilterChange,
+  page = 1,
+  pageSize = 20,
+  onPageChange,
+  onPageSizeChange,
+  selectedCompareIds = [],
+  compareResult = null,
+  compareLoading = false,
+  compareError = null,
+  onToggleCompare,
+  onClearCompare,
+  onInspectWork,
   exportFilename,
   t,
 }) {
@@ -60,12 +84,27 @@ export function AnalyticsTablesSection({
     () => sortRows(dashboard.platformBreakdown || [], platformSort),
     [dashboard.platformBreakdown, platformSort],
   )
+  const filteredByHealthPosts = useMemo(() => {
+    const all = dashboard.topPosts || []
+    if (!healthFilter || healthFilter === 'all') return all
+    return all.filter((post) => post?.health === healthFilter)
+  }, [dashboard.topPosts, healthFilter])
   const postRows = useMemo(
-    () => sortRows(dashboard.topPosts || [], postSort),
-    [dashboard.topPosts, postSort],
+    () => sortRows(filteredByHealthPosts, postSort),
+    [filteredByHealthPosts, postSort],
   )
+  const totalPosts = postRows.length
+  const totalPages = Math.max(1, Math.ceil(totalPosts / Math.max(1, pageSize)))
+  const safePage = Math.max(1, Math.min(totalPages, page))
+  const pagedPosts = useMemo(() => {
+    const start = (safePage - 1) * pageSize
+    return postRows.slice(start, start + pageSize)
+  }, [postRows, safePage, pageSize])
 
-  const renderHeader = (columns, sort, setSort) => (
+  const selectedSet = useMemo(() => new Set(selectedCompareIds), [selectedCompareIds])
+  const diag = dashboard.diagnostics || {}
+
+  const renderHeader = (columns, sort, setSort, extraHeads = null) => (
     <TableHeader>
       <TableRow>
         {columns.map(([key, labelKey, align]) => (
@@ -80,6 +119,7 @@ export function AnalyticsTablesSection({
             {t(labelKey)}
           </TableHead>
         ))}
+        {extraHeads}
       </TableRow>
     </TableHeader>
   )
@@ -87,6 +127,13 @@ export function AnalyticsTablesSection({
   const handleExport = () => {
     const csv = buildAnalyticsCsv({ topPosts: postRows, platformBreakdown: platformRows })
     downloadCsv(csv, exportFilename)
+  }
+
+  const filterCounts = {
+    all: (dashboard.topPosts || []).length,
+    surging: diag.surgingCount ?? (dashboard.topPosts || []).filter((p) => p?.health === 'surging').length,
+    stalled: diag.stalledCount ?? (dashboard.topPosts || []).filter((p) => p?.health === 'stalled').length,
+    zero_views: diag.zeroViewsCount ?? (dashboard.topPosts || []).filter((p) => p?.health === 'zero_views').length,
   }
 
   return (
@@ -106,11 +153,9 @@ export function AnalyticsTablesSection({
                 const meta = getPlatformMeta(row.platform)
                 return (
                   <TableRow key={row.platform}>
-                    <TableCell>
-                      <span className="omnimux-social-row">
-                        <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-                          <circle cx="4" cy="4" r="4" fill={resolveChartPlatformColor(row.platform)} />
-                        </svg>
+                    <TableCell className="omnimux-social-table-nowrap">
+                      <span className="omnimux-social-table-inline-row">
+                        <PlatformBadge platform={row.platform} size={16} shape="rounded" />
                         <span>{row.label || meta.label}</span>
                       </span>
                     </TableCell>
@@ -126,6 +171,16 @@ export function AnalyticsTablesSection({
         </div>
       </div>
 
+      <WorkCompareCard
+        selectedCount={selectedCompareIds.length}
+        comparison={compareResult}
+        loading={compareLoading}
+        error={compareError}
+        onClear={onClearCompare}
+        onInspectWork={onInspectWork}
+        t={t}
+      />
+
       <div className="omnimux-social-card">
         <div className="omnimux-social-card-head">
           <span className="omnimux-social-row">
@@ -133,6 +188,22 @@ export function AnalyticsTablesSection({
             <span className="omnimux-social-muted-tag">{postRows.length}</span>
           </span>
           <div className="omnimux-social-row">
+            {typeof onHealthFilterChange === 'function' && (
+              <div className="omnimux-social-health-pills" role="group" aria-label={t('anaColHealth')}>
+                {HEALTH_FILTERS.map(([id, key]) => (
+                  <Button
+                    key={id}
+                    variant={healthFilter === id ? 'secondary' : 'ghost'}
+                    size="xs"
+                    data-health-filter={id}
+                    aria-pressed={healthFilter === id}
+                    onClick={() => onHealthFilterChange(id)}
+                  >
+                    {`${t(key)} ${filterCounts[id] ?? 0}`}
+                  </Button>
+                ))}
+              </div>
+            )}
             <span className="omnimux-social-muted-tag">{t('anaCsvSortedNote')}</span>
             <Button
               variant="outline"
@@ -144,39 +215,101 @@ export function AnalyticsTablesSection({
             </Button>
           </div>
         </div>
-        {postRows.length === 0 ? (
+        {pagedPosts.length === 0 ? (
           <div className="omnimux-social-subline">{t('anaNoMatchedWorks')}</div>
         ) : (
           <div className="omnimux-social-analytics-table-scroll">
             <Table stickyHeader dense>
-              {renderHeader(POST_COLS, postSort, setPostSort)}
+              {renderHeader(
+                POST_COLS,
+                postSort,
+                setPostSort,
+                <>
+                  <TableHead scope="col" align="right">{t('anaColGrowth')}</TableHead>
+                  <TableHead scope="col">{t('anaColHealth')}</TableHead>
+                  <TableHead scope="col" align="right">{t('anaColActions')}</TableHead>
+                </>,
+              )}
               <TableBody>
-                {postRows.map((post) => (
-                  <TableRow key={post.id || `${post.accountId}:${post.itemId}`}>
-                    <TableCell className="omnimux-social-analytics-title-cell">
-                      {post.url && /^https?:\/\//i.test(post.url) ? (
-                        <a
-                          href={post.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="omnimux-social-analytics-link"
-                        >
-                          {post.title || post.itemId}
-                        </a>
-                      ) : (
-                        <span>{post.title || post.itemId}</span>
-                      )}
-                    </TableCell>
-                    <TableCell>{post.platformLabel || post.platform}</TableCell>
-                    <TableCell>{post.handle}</TableCell>
-                    {metricCells(post)}
-                    <TableCell align="right" className="omnimux-social-table-num">{formatDateTime(post.publishedAt || post.publishedAtMs)}</TableCell>
-                  </TableRow>
-                ))}
+                {pagedPosts.map((post) => {
+                  const rowKey = post.id || `${post.accountId}:${post.itemId}`
+                  const titleText = post.title || post.itemId || ''
+                  const platformText = post.platformLabel || post.platform || ''
+                  const handleText = post.handle || ''
+                  const hKey = healthLabelKey(post.health)
+                  const viewsDelta = post.growth?.viewsDelta
+                  const isCompared = selectedSet.has(rowKey)
+                  return (
+                    <TableRow key={rowKey} data-work-row-id={rowKey}>
+                      <TableCell className="omnimux-social-analytics-title-cell">
+                        {post.url && /^https?:\/\//i.test(post.url) ? (
+                          <a
+                            href={post.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="omnimux-social-analytics-link omnimux-social-analytics-title-text"
+                            title={titleText}
+                          >
+                            {titleText}
+                          </a>
+                        ) : (
+                          <span className="omnimux-social-analytics-title-text" title={titleText}>
+                            {titleText}
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="omnimux-social-table-nowrap">{platformText}</TableCell>
+                      <TableCell className="omnimux-social-table-nowrap">
+                        <span className="omnimux-social-analytics-handle-text" title={handleText}>
+                          {handleText}
+                        </span>
+                      </TableCell>
+                      {metricCells(post)}
+                      <TableCell align="right" className="omnimux-social-table-num">{formatDateTime(post.publishedAt || post.publishedAtMs)}</TableCell>
+                      <TableCell align="right" className="omnimux-social-table-num">
+                        {viewsDelta != null ? formatSignedNumber(viewsDelta) : '—'}
+                      </TableCell>
+                      <TableCell className="omnimux-social-table-nowrap">
+                        {hKey ? <Badge variant={healthVariant(post.health)}>{t(hKey)}</Badge> : '—'}
+                      </TableCell>
+                      <TableCell align="right" className="omnimux-social-table-nowrap">
+                        <div className="omnimux-social-row">
+                          {typeof onToggleCompare === 'function' && (
+                            <SelectionCheckbox
+                              checked={isCompared}
+                              label={`${t('anaActionCompare')} ${titleText}`}
+                              dataProps={{ 'data-work-compare-check': rowKey }}
+                              onToggle={() => onToggleCompare(rowKey)}
+                            />
+                          )}
+                          {typeof onInspectWork === 'function' && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              data-work-trend-btn={rowKey}
+                              onClick={() => onInspectWork(post)}
+                            >
+                              {t('anaActionTrend')}
+                            </Button>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
               </TableBody>
             </Table>
           </div>
         )}
+        <PaginationBar
+          total={totalPosts}
+          page={safePage}
+          pageSize={pageSize}
+          onPageChange={onPageChange}
+          onPageSizeChange={onPageSizeChange}
+          t={t}
+          dataScope="analytics-posts"
+        />
       </div>
     </>
   )

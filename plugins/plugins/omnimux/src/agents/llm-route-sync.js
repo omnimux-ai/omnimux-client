@@ -1,6 +1,15 @@
-import { findDescriptor, PI_AI_NAMESPACE } from '../catalog/composer-sync.js'
 import { isDeepStrictEqual } from 'node:util'
 import { SUBSCRIPTION_PROVIDERS, subscriptionSpecFor } from './cli-credential-import.js'
+import {
+  extractPiAiProfileFromDescriptor,
+  findDescriptor,
+  findPiAiConfigEntry,
+  PI_AI_NAMESPACE,
+  readPiAiProviderProfile,
+  withPiAiDescriptorRetry,
+} from '../settings/pi-ai-store.js'
+
+export { readPiAiProviderProfile }
 
 const BYOK_DISPLAY_NAMES = Object.freeze({
   anthropic: 'Anthropic (BYOK)',
@@ -46,57 +55,12 @@ export function byokPiAiDisplayName(provider) {
   return BYOK_DISPLAY_NAMES[key] || `${key.toUpperCase()} (BYOK)`
 }
 
-function findPiAiConfigEntry(configEditor) {
-  if (!configEditor || typeof configEditor.entries !== 'function') return null
-  try {
-    const rows = configEditor.entries()
-    return Array.isArray(rows)
-      ? rows.find((row) => row && row.options && row.options.id === PI_AI_NAMESPACE) ?? null
-      : null
-  } catch (error) {
-    if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] llm-route-sync configEditor entries failed:', error?.message || 'error')
-    return null
-  }
-}
-
-function profileFromDescriptor(descriptor, routeId) {
-  const effective = descriptor.value?.providers?.[routeId]
-  if (isPlainObject(effective)) return effective
-  const base = descriptor.base?.providers?.[routeId]
-  const user = descriptor.user?.providers?.[routeId]
-  if (!isPlainObject(base) && !isPlainObject(user)) return null
-  return { ...(isPlainObject(base) ? base : {}), ...(isPlainObject(user) ? user : {}) }
-}
-
-/**
- * Read the effective or un-materialized stored `llm-pi-ai` provider profile
- * for one route id without throwing when the settings service is unavailable.
- * @param {any} settings
- * @param {any} configEditor
- * @param {string} routeId
- * @param {{ layer?: 'effective' | 'stored' }} [options]
- * @returns {Record<string, unknown> | null}
- */
-export function readPiAiProviderProfile(settings, configEditor, routeId, { layer = 'effective' } = {}) {
-  if (!routeId) return null
-  if (settings && typeof settings.describe === 'function') {
-    try {
-      const descriptor = findDescriptor(settings.describe(), PI_AI_NAMESPACE)
-      if (descriptor) {
-        if (layer === 'stored') {
-          if (isPlainObject(descriptor.user?.providers?.[routeId])) return descriptor.user.providers[routeId]
-          if (isPlainObject(descriptor.base?.providers?.[routeId])) return descriptor.base.providers[routeId]
-          return null
-        }
-        return profileFromDescriptor(descriptor, routeId)
-      }
-    } catch (error) {
-      if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] llm-route-sync describe failed:', error?.message || 'error')
-    }
-  }
-  const entry = findPiAiConfigEntry(configEditor)
-  const providers = isPlainObject(entry?.options?.config?.providers) ? entry.options.config.providers : null
-  return providers && isPlainObject(providers[routeId]) ? providers[routeId] : null
+function resolveEntry(configEditor) {
+  return findPiAiConfigEntry(configEditor, {
+    onError: (error) => {
+      if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] llm-route-sync configEditor entries failed:', error?.message || 'error')
+    },
+  })
 }
 
 /**
@@ -114,73 +78,78 @@ export async function mutatePiAiProviderRoute({ settings, configEditor, routeId,
     : { op: 'set', path: ['providers', routeId], value }
 
   if (settings && typeof settings.describe === 'function' && typeof settings.mutate === 'function') {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      let descriptor = null
-      try {
-        descriptor = findDescriptor(settings.describe(), PI_AI_NAMESPACE)
-      } catch (error) {
-        console.warn('[omnimux] llm-route-sync describe failed:', error instanceof Error ? error.message : String(error))
-        return { ok: false, changed: false, reason: 'describe-failed', error }
-      }
-      if (!descriptor) break
-      if (protectApiKey && nonEmptyString(profileFromDescriptor(descriptor, routeId)?.apiKeyEnv)) return apiKeyRoute
-      if (value === undefined) {
-        const userHas = isPlainObject(descriptor.user?.providers) && Object.prototype.hasOwnProperty.call(descriptor.user.providers, routeId)
-        const baseHas = isPlainObject(descriptor.base?.providers) && Object.prototype.hasOwnProperty.call(descriptor.base.providers, routeId)
-        if (!userHas && !baseHas) {
-          return { ok: true, changed: false, reason: 'already-absent' }
+    const mutated = await withPiAiDescriptorRetry(
+      settings,
+      async (descriptor) => {
+        if (protectApiKey && nonEmptyString(extractPiAiProfileFromDescriptor(descriptor, routeId)?.apiKeyEnv)) {
+          return apiKeyRoute
         }
-      }
-      try {
+        if (value === undefined) {
+          const userHas = isPlainObject(descriptor.user?.providers) && Object.prototype.hasOwnProperty.call(descriptor.user.providers, routeId)
+          const baseHas = isPlainObject(descriptor.base?.providers) && Object.prototype.hasOwnProperty.call(descriptor.base.providers, routeId)
+          if (!userHas && !baseHas) {
+            return { ok: true, changed: false, reason: 'already-absent' }
+          }
+        }
         await settings.mutate(PI_AI_NAMESPACE, [op], descriptor.revision)
         return { ok: true, changed: true, reason: value === undefined ? 'unset' : 'set' }
-      } catch (error) {
-        if (error && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT' && attempt === 0) {
+      },
+      {
+        onDescribeError: (error) => {
+          console.warn('[omnimux] llm-route-sync describe failed:', error instanceof Error ? error.message : String(error))
+        },
+        onConflict: () => {
           if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] llm-route-sync retrying mutate after conflict')
-          continue
-        }
-        console.warn('[omnimux] llm-route-sync mutate failed:', error instanceof Error ? error.message : String(error))
-        // Try configEditor fallback before failing.
-        break
-      }
+        },
+      },
+    )
+    if (mutated.status === 'ok') return mutated.value
+    if (mutated.status === 'describe-failed') {
+      return { ok: false, changed: false, reason: 'describe-failed', error: mutated.error }
+    }
+    if (mutated.status === 'write-failed') {
+      console.warn('[omnimux] llm-route-sync mutate failed:', mutated.error instanceof Error ? mutated.error.message : String(mutated.error))
     }
   }
 
   // Fallback for hosts where settings.mutate is absent (or tests providing only settings.update).
   if (value !== undefined && settings && typeof settings.describe === 'function' && typeof settings.update === 'function') {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      let descriptor = null
-      try {
-        descriptor = findDescriptor(settings.describe(), PI_AI_NAMESPACE)
-      } catch (error) {
-        console.warn('[omnimux] llm-route-sync describe failed:', error instanceof Error ? error.message : String(error))
-        return { ok: false, changed: false, reason: 'describe-failed', error }
-      }
-      if (!descriptor) break
-      if (protectApiKey && nonEmptyString(profileFromDescriptor(descriptor, routeId)?.apiKeyEnv)) return apiKeyRoute
-      try {
+    const updated = await withPiAiDescriptorRetry(
+      settings,
+      async (descriptor) => {
+        if (protectApiKey && nonEmptyString(extractPiAiProfileFromDescriptor(descriptor, routeId)?.apiKeyEnv)) {
+          return apiKeyRoute
+        }
         await settings.update(PI_AI_NAMESPACE, { providers: { [routeId]: value } }, descriptor.revision)
         return { ok: true, changed: true, reason: 'updated' }
-      } catch (error) {
-        if (error && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT' && attempt === 0) {
+      },
+      {
+        onDescribeError: (error) => {
+          console.warn('[omnimux] llm-route-sync describe failed:', error instanceof Error ? error.message : String(error))
+        },
+        onConflict: () => {
           if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] llm-route-sync retrying update after conflict')
-          continue
-        }
-        console.warn('[omnimux] llm-route-sync update failed:', error instanceof Error ? error.message : String(error))
-        break
-      }
+        },
+      },
+    )
+    if (updated.status === 'ok') return updated.value
+    if (updated.status === 'describe-failed') {
+      return { ok: false, changed: false, reason: 'describe-failed', error: updated.error }
+    }
+    if (updated.status === 'write-failed') {
+      console.warn('[omnimux] llm-route-sync update failed:', updated.error instanceof Error ? updated.error.message : String(updated.error))
     }
   }
 
   if (configEditor && typeof configEditor.edit === 'function') {
-    const entry = findPiAiConfigEntry(configEditor)
+    const entry = resolveEntry(configEditor)
     if (!entry) return { ok: false, changed: false, reason: 'namespace-absent' }
     try {
       let blocked = false
       await configEditor.edit(entry, (raw, inherited) => {
         const config = isPlainObject(raw) ? raw : {}
         const providers = isPlainObject(config.providers) ? { ...config.providers } : {}
-        if (protectApiKey && nonEmptyString(profileFromDescriptor({ user: config, base: inherited }, routeId)?.apiKeyEnv)) {
+        if (protectApiKey && nonEmptyString(extractPiAiProfileFromDescriptor({ user: config, base: inherited }, routeId)?.apiKeyEnv)) {
           blocked = true
           return raw
         }

@@ -1,8 +1,9 @@
 /** Disk cache for the last valid remote Apps catalog. */
 
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { atomicWriteFileSync, atomicWriteJsonSync } from '../../lib/host-kit.js'
 import { parseCatalog } from './parse.js'
 
 /**
@@ -42,8 +43,7 @@ export function createAppsCache(home) {
    * @param {object} meta
    */
   function writeMeta(meta) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    writeFileSync(metaPath, `${JSON.stringify(meta, undefined, 2)}\n`, { mode: 0o600 })
+    atomicWriteJsonSync(metaPath, meta, { mode: 0o600, dirMode: 0o700 })
   }
 
   /**
@@ -51,8 +51,7 @@ export function createAppsCache(home) {
    * @param {object} meta
    */
   function writeCatalog(raw, meta) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    writeFileSync(catalogPath, raw.endsWith('\n') ? raw : `${raw}\n`, { mode: 0o600 })
+    atomicWriteFileSync(catalogPath, raw.endsWith('\n') ? raw : `${raw}\n`, { mode: 0o600, dirMode: 0o700 })
     writeMeta({
       ...meta,
       sha256: createHash('sha256').update(raw).digest('hex'),

@@ -1,7 +1,7 @@
 // @ts-nocheck
 import assert, { strictEqual, deepEqual } from 'node:assert/strict'
 import { test } from 'node:test'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { parseGateConfig } from '../gate/config.js'
 import { executeOmnimuxText } from './execute.js'
 import { parseTextConfig } from './catalog.js'

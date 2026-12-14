@@ -1,4 +1,4 @@
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 const SUPPORTED_ROOT_TYPES = new Set(['object', 'array'])
 const SUPPORTED_TYPES = new Set(['object', 'array', 'string', 'number', 'integer', 'boolean', 'null'])

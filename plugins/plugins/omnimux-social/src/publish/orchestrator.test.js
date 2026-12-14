@@ -387,4 +387,91 @@ describe('PublishOrchestrator, MediaStore, and TikTokAdapter safety gates', () =
     assert.equal(submitCalled, false)
     assert.equal(stoppedAssisted.length, 0)
   })
+
+  it('persists video coverMode and cover via coverHash/coverPath, omits cover outside video mode, and rejects non-image covers', async () => {
+    const fx = await makeFixture()
+    const acc = await fx.accountsStore.create({ platform: 'douyin', handle: '@dy_cov', profileId: 'prof_tt', proxyId: 'px_us' })
+    const fakeMp4 = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 0x00, 0x00, 0x00, 0x00])
+    const vidStaged = await fx.mediaStore.stageMediaBytes({ bytes: fakeMp4, fileName: 'clip.mp4' })
+    const covStaged = await fx.mediaStore.stageMediaBytes({ bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), fileName: 'cover.png' })
+    const localCoverPath = join(fx.dir, 'local-cover.jpg')
+    await writeFile(localCoverPath, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]))
+
+    // 1. Video mode persists coverMode & cover resolved via coverHash
+    const recHash = await fx.orchestrator.createDraft({
+      platform: 'douyin',
+      mode: 'video',
+      title: 'Covered By Hash',
+      visibility: 'public',
+      accountIds: [acc.id],
+      mediaHashes: [vidStaged.sha256],
+      coverMode: 'custom',
+      coverHash: covStaged.sha256,
+    }, { caller: 'ui' })
+    assert.equal(recHash.coverMode, 'custom')
+    assert.equal(recHash.cover?.sha256, covStaged.sha256)
+    assert.equal(recHash.cover?.kind, 'image')
+
+    const fetched = await fx.orchestrator.getRecord(recHash.id)
+    assert.equal(fetched.coverMode, 'custom')
+    assert.equal(fetched.cover?.sha256, covStaged.sha256)
+
+    // 2. Video mode persists cover resolved via coverPath & publishNow passes cover fields
+    const recNow = await fx.orchestrator.publishNow({
+      platform: 'douyin',
+      mode: 'video',
+      title: 'Covered By Path',
+      visibility: 'public',
+      accountIds: [acc.id],
+      mediaHashes: [vidStaged.sha256],
+      coverMode: 'default',
+      coverPath: localCoverPath,
+      confirm: true,
+      caller: 'ui',
+    })
+    assert.equal(recNow.coverMode, 'default')
+    assert.equal(recNow.cover?.kind, 'image')
+
+    // 3. Image / text modes ignore cover fields and default coverMode
+    const recImg = await fx.orchestrator.createDraft({
+      platform: 'douyin',
+      mode: 'image',
+      title: 'Image Post',
+      accountIds: [acc.id],
+      mediaHashes: [covStaged.sha256],
+      coverMode: 'custom',
+      coverHash: covStaged.sha256,
+    }, { caller: 'ui' })
+    assert.equal(recImg.coverMode, 'default')
+    assert.equal(recImg.cover, null)
+
+    // 4. Rejects non-image coverHash & coverPath with SocialError(media-invalid)
+    await assert.rejects(
+      () => fx.orchestrator.createDraft({
+        platform: 'douyin',
+        mode: 'video',
+        title: 'Bad Cover Hash',
+        accountIds: [acc.id],
+        mediaHashes: [vidStaged.sha256],
+        coverMode: 'custom',
+        coverHash: vidStaged.sha256,
+      }, { caller: 'ui' }),
+      (err) => err instanceof SocialError && err.code === 'media-invalid',
+    )
+
+    const localVideoPath = join(fx.dir, 'not-an-image.mp4')
+    await writeFile(localVideoPath, fakeMp4)
+    await assert.rejects(
+      () => fx.orchestrator.createDraft({
+        platform: 'douyin',
+        mode: 'video',
+        title: 'Bad Cover Path',
+        accountIds: [acc.id],
+        mediaHashes: [vidStaged.sha256],
+        coverMode: 'custom',
+        coverPath: localVideoPath,
+      }, { caller: 'ui' }),
+      (err) => err instanceof SocialError && err.code === 'media-invalid',
+    )
+  })
 })

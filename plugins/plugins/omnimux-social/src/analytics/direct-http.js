@@ -3,7 +3,12 @@ import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
 import { createBrotliDecompress, createUnzip } from 'node:zlib'
-import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+import {
+  PLATFORM_HOST_DOMAINS,
+  extractYouTubeVideoId,
+  hostMatchesDomain,
+  normalizePlatformId,
+} from 'dsh-ui-kit/social-platforms'
 import { SocialError } from '../errors.js'
 import { ANTI_BOT_CHALLENGE_SELECTOR, detectHumanAuthChallenge } from '../publish/adapters/common.js'
 import { redactLogLine, sanitizeSafeHttpUrl } from '../redact.js'
@@ -16,7 +21,7 @@ const DEFAULT_FETCH_TIMEOUT_MS = 15_000
 const DNS_TIMEOUT_MS = 5_000
 const MAX_REDIRECTS = 5
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
-const YOUTUBE_HOSTS = Object.freeze(['youtube.com', 'youtu.be'])
+const YOUTUBE_HOSTS = PLATFORM_HOST_DOMAINS.youtube
 const YOUTUBE_AUTH_GATE_HOSTS = Object.freeze(['accounts.google.com', 'consent.google.com'])
 const SENSITIVE_REDIRECT_HEADERS = new Set(['cookie', 'cookie2', 'authorization', 'proxy-authorization', 'x-api-key'])
 
@@ -25,10 +30,6 @@ const DEFAULT_HEADERS = Object.freeze({
   'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
   'accept-language': 'en-US,en;q=0.9',
 })
-
-function hostMatchesDomain(host, domain) {
-  return host === domain || host.endsWith(`.${domain}`)
-}
 
 function isDisallowedHostnameLiteral(hostname) {
   const raw = typeof hostname === 'string' ? hostname.trim().toLowerCase() : ''
@@ -407,23 +408,6 @@ function normalizeYouTubeChannelUrl(rawUrl) {
   } catch {
     return safe
   }
-}
-
-function extractYouTubeVideoId(url) {
-  try {
-    const u = new URL(url)
-    const v = u.searchParams.get('v')
-    if (v && /^[A-Za-z0-9_-]{6,32}$/.test(v)) return v
-    const m = u.pathname.match(/\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{6,32})/)
-    if (m) return m[1]
-    if (u.hostname.toLowerCase().includes('youtu.be')) {
-      const seg = u.pathname.split('/').filter(Boolean)[0]
-      if (seg && /^[A-Za-z0-9_-]{6,32}$/.test(seg)) return seg
-    }
-  } catch {
-    return ''
-  }
-  return ''
 }
 
 async function fetchPublicHtml(fetchImpl, targetUrl, timeoutMs, { resolver = null, requestImpl = undefined } = {}) {

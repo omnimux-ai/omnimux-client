@@ -4,8 +4,12 @@ import { stat } from 'node:fs/promises'
 import { delimiter, dirname } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { test } from 'node:test'
-import { QwenCliAdapter, probeQwenCliModels } from './qwen-cli.js'
+import { AcpCliAdapter, probeAcpCliSession } from './acp-cli.js'
+import { getAcpAgent } from './cli-registry.js'
 import { runAgentText } from './local.js'
+
+const QWEN_ACP = getAcpAgent('qwen')
+const probeQwenCliModels = async (launch) => (await probeAcpCliSession(launch, QWEN_ACP)).models
 
 const sessionId = 'synthetic-session'
 const model = 'qwen-route:v1:synthetic-model'
@@ -74,7 +78,8 @@ function fakeProcess({ newSession, selected = model, onPrompt } = {}) {
 }
 
 function adapterFor(process) {
-  return new QwenCliAdapter({
+  return new AcpCliAdapter({
+    spec: QWEN_ACP,
     listModels: async () => [{ id: model, name: 'Qwen Coding' }],
     resolveCommand: async () => ({ bin: 'synthetic-qwen' }),
     spawnProcess: process.spawnProcess,

@@ -1,11 +1,21 @@
 import { approvedOperationLabel } from '../catalog/contract/operation-label.js'
 import { mapLegacyOperation } from '../catalog/contract/legacy-operation-map.js'
 import { parseModelAndGroup } from '../catalog/serving/channel-groups.js'
+import {
+  IGNORED_GENERATION_WRAPPER_CODES,
+  MAX_GENERATION_ERROR_DEPTH,
+  MAX_GENERATION_ERROR_SUGGESTED_GROUPS,
+  extractGenerationErrorRecord,
+  parseGenerationOperationsList,
+  parseJsonEnvelope,
+  sanitizeGenerationPricing as sanitizePricing,
+} from '../../lib/model-contracts.js'
 
-const MAX_OPERATIONS = 20
-const MAX_SUGGESTED_GROUPS = 12
-const MAX_PARSE_DEPTH = 3
-const IGNORED_WRAPPER_CODES = new Set(['ADAPTER_FAILED', 'adapter-failed'])
+const MAX_SUGGESTED_GROUPS = MAX_GENERATION_ERROR_SUGGESTED_GROUPS
+const MAX_PARSE_DEPTH = MAX_GENERATION_ERROR_DEPTH
+const IGNORED_WRAPPER_CODES = IGNORED_GENERATION_WRAPPER_CODES
+
+export { sanitizePricing }
 
 /**
  * @param {unknown} value
@@ -28,254 +38,27 @@ function asRecord(value) {
 }
 
 /**
- * @param {unknown} value
- * @returns {unknown}
- */
-function parseJsonIfString(value) {
-  if (typeof value !== 'string') return value
-  const trimmed = value.trim()
-  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) return value
-  try {
-    return JSON.parse(trimmed)
-  } catch {
-    return value
-  }
-}
-
-const ALLOWED_QUOTE_KINDS = new Set(['fixed', 'linear', 'tiered', 'token', 'dynamic'])
-
-/**
- * @param {unknown} raw
- * @returns {{ min: number, max: number } | undefined}
- */
-function sanitizeNumericRange(raw) {
-  const row = asRecord(raw)
-  if (!row) return undefined
-  if (typeof row.min === 'number' && Number.isFinite(row.min)
-    && typeof row.max === 'number' && Number.isFinite(row.max)) {
-    return { min: row.min, max: row.max }
-  }
-  return undefined
-}
-
-/**
- * @param {unknown} raw
- * @returns {Array<{ tier?: string, when: Record<string, string>, unitUsd: number, points: number }> | undefined}
- */
-function sanitizePricingTiers(raw) {
-  if (!Array.isArray(raw)) return undefined
-  const out = []
-  for (const item of raw) {
-    if (out.length >= 16) break
-    const rec = asRecord(item)
-    const unitUsd = rec?.unitUsd ?? rec?.unit_usd
-    const points = rec?.points
-    if (!rec || typeof unitUsd !== 'number' || !Number.isFinite(unitUsd)
-      || typeof points !== 'number' || !Number.isFinite(points)) continue
-    const whenRow = asRecord(rec.when)
-    /** @type {Record<string, string>} */
-    const when = {}
-    if (whenRow) {
-      for (const [k, v] of Object.entries(whenRow)) {
-        if (typeof v === 'string' && v.trim()) when[k] = v.trim()
-      }
-    }
-    const tier = readText(rec.tier)
-    out.push({ ...(tier ? { tier } : {}), when, unitUsd, points })
-  }
-  return out.length > 0 ? out : undefined
-}
-
-/**
- * @param {unknown} raw
- * @returns {Record<string, number> | undefined}
- */
-function sanitizeNumberMap(raw) {
-  const row = asRecord(raw)
-  if (!row) return undefined
-  /** @type {Record<string, number>} */
-  const out = {}
-  for (const [key, val] of Object.entries(row)) {
-    if (Object.keys(out).length >= 16) break
-    if (typeof val === 'number' && Number.isFinite(val)) out[key] = val
-  }
-  return Object.keys(out).length > 0 ? out : undefined
-}
-
-/**
- * Normalize a gateway pricing block without fabricating missing numbers.
- *
- * @param {unknown} raw
- * @returns {Record<string, unknown> | undefined}
- */
-export function sanitizePricing(raw) {
-  const row = asRecord(raw)
-  if (!row) return undefined
-  /** @type {Record<string, unknown>} */
-  const out = {}
-  const billingMode = readText(row.billingMode ?? row.billing_mode)
-  if (billingMode) out.billingMode = billingMode
-
-  for (const [camel, snake] of [
-    ['unitPriceUsd', 'unit_price_usd'],
-    ['groupRatio', 'group_ratio'],
-    ['pointsEstimate', 'points_estimate'],
-    ['effectiveUnitPriceUsd', 'effective_unit_price_usd'],
-    ['discountRate', 'discount_rate'],
-    ['priceRatio', 'price_ratio'],
-    ['sortWeight', 'sort_weight'],
-  ]) {
-    const candidate = camel in row ? row[camel] : row[snake]
-    if (candidate === null) out[camel] = null
-    else if (typeof candidate === 'number' && Number.isFinite(candidate)) out[camel] = candidate
-  }
-
-  const pointsNote = readText(row.pointsNote ?? row.points_note)
-  if (pointsNote) out.pointsNote = pointsNote
-
-  const quoteKind = readText(row.quoteKind ?? row.quote_kind)
-  if (quoteKind && ALLOWED_QUOTE_KINDS.has(quoteKind)) out.quoteKind = quoteKind
-
-  const quoteUnit = readText(row.quoteUnit ?? row.quote_unit)
-  if (quoteUnit) out.quoteUnit = quoteUnit
-
-  const pointsRange = sanitizeNumericRange(row.pointsRange ?? row.points_range)
-  if (pointsRange) out.pointsRange = pointsRange
-
-  const unitPriceRangeUsd = sanitizeNumericRange(row.unitPriceRangeUsd ?? row.unit_price_range_usd)
-  if (unitPriceRangeUsd) out.unitPriceRangeUsd = unitPriceRangeUsd
-
-  const tiers = sanitizePricingTiers(row.tiers)
-  if (tiers) out.tiers = tiers
-
-  const tokenRates = sanitizeNumberMap(row.tokenRates ?? row.token_rates)
-  if (tokenRates) out.tokenRates = tokenRates
-
-  return Object.keys(out).length > 0 ? out : undefined
-}
-
-/**
  * @param {string} id
  * @param {string | undefined} [rawLabel]
  * @param {string | undefined} [rawLabelEn]
  * @returns {{ id: string, label: string, labelEn?: string }}
  */
 function toOperationEntry(id, rawLabel, rawLabelEn) {
-  const approved = approvedOperationLabel(id)
-  const label = rawLabel || approved || id
-  const labelEn = rawLabelEn && rawLabelEn !== label ? rawLabelEn : undefined
-  return {
-    id,
-    label,
-    ...(labelEn ? { labelEn } : {}),
-  }
+  return parseGenerationOperationsList(
+    [{ id, label: rawLabel, labelEn: rawLabelEn }],
+    { resolveLabel: approvedOperationLabel },
+  )?.[0] ?? { id, label: approvedOperationLabel(id) || id }
 }
 
 /**
- * @param {unknown} raw
- * @returns {Array<{ id: string, label: string, labelEn?: string }> | undefined}
- */
-function parseOperationsList(raw) {
-  if (!Array.isArray(raw)) return undefined
-  const seen = new Set()
-  /** @type {Array<{ id: string, label: string, labelEn?: string }>} */
-  const out = []
-  for (const item of raw) {
-    if (out.length >= MAX_OPERATIONS) break
-    if (typeof item === 'string') {
-      const id = readText(item)
-      if (!id || seen.has(id)) continue
-      seen.add(id)
-      out.push(toOperationEntry(id))
-      continue
-    }
-    const row = asRecord(item)
-    if (!row) continue
-    const id = readText(row.id ?? row.operation ?? row.operation_id)
-    if (!id || seen.has(id)) continue
-    seen.add(id)
-    out.push(toOperationEntry(id, readText(row.label), readText(row.labelEn ?? row.label_en)))
-  }
-  return out.length > 0 ? out : undefined
-}
-
-/**
- * @param {unknown} raw
- * @returns {Array<Record<string, unknown>> | undefined}
- */
-function parseSuggestedGroupsList(raw) {
-  if (!Array.isArray(raw)) return undefined
-  const seen = new Set()
-  /** @type {Array<Record<string, unknown>>} */
-  const out = []
-  for (const item of raw) {
-    if (out.length >= MAX_SUGGESTED_GROUPS) break
-    if (typeof item === 'string') {
-      const id = readText(item)
-      if (!id || seen.has(id)) continue
-      seen.add(id)
-      out.push({ id, label: id })
-      continue
-    }
-    const row = asRecord(item)
-    if (!row) continue
-    const id = readText(row.id ?? row.group ?? row.groupId ?? row.group_id ?? row.wireGroup ?? row.wire_group)
-    if (!id || seen.has(id)) continue
-    seen.add(id)
-    const label = readText(row.label ?? row.groupLabel ?? row.group_label) || id
-    const wireGroup = readText(row.wireGroup ?? row.wire_group)
-    const badge = readText(row.badge)
-    const pricing = sanitizePricing(row.pricing)
-    const supportedOperations = parseOperationsList(row.supportedOperations ?? row.supported_operations)
-    out.push({
-      id,
-      label,
-      ...(wireGroup ? { wireGroup } : {}),
-      ...(badge ? { badge } : {}),
-      ...(row.default === true ? { default: true } : {}),
-      ...(pricing ? { pricing } : {}),
-      ...(supportedOperations ? { supportedOperations } : {}),
-    })
-  }
-  return out.length > 0 ? out : undefined
-}
-
-/**
- * Extract only whitelisted generation metadata fields from a single record object.
- *
  * @param {Record<string, unknown>} src
  * @returns {Record<string, unknown> | undefined}
  */
 function extractFromRecord(src) {
-  const rawCode = readText(src.code ?? src.errorCode ?? src.error_code)
-  const code = rawCode && !IGNORED_WRAPPER_CODES.has(rawCode) ? rawCode : undefined
-  const model = readText(src.model ?? src.modelId ?? src.model_id)
-  const group = readText(src.group ?? src.groupId ?? src.group_id ?? src.channelGroup ?? src.channel_group)
-  const groupLabel = readText(src.groupLabel ?? src.group_label)
-  const rawOperation = readText(src.operation ?? src.operationId ?? src.operation_id)
-  const operation = rawOperation ? (mapLegacyOperation(rawOperation) || rawOperation) : undefined
-  const operationLabel = readText(src.operationLabel ?? src.operation_label) ?? (operation ? approvedOperationLabel(operation) : undefined)
-  const supportedOperations = parseOperationsList(src.supportedOperations ?? src.supported_operations)
-  const suggestedGroups = parseSuggestedGroupsList(src.suggestedGroups ?? src.suggested_groups)
-  const pricing = sanitizePricing(src.pricing)
-
-  const hasStructuredSignal = Boolean(
-    model || group || groupLabel || operation || operationLabel
-    || supportedOperations || suggestedGroups || pricing,
-  )
-  if (!hasStructuredSignal) return undefined
-
-  return {
-    ...(code && !/\s/.test(code) ? { code: code.slice(0, 80) } : {}),
-    ...(model ? { model } : {}),
-    ...(group ? { group } : {}),
-    ...(groupLabel ? { groupLabel } : {}),
-    ...(operation ? { operation } : {}),
-    ...(operationLabel ? { operationLabel } : {}),
-    ...(supportedOperations ? { supportedOperations } : {}),
-    ...(suggestedGroups ? { suggestedGroups } : {}),
-    ...(pricing ? { pricing } : {}),
-  }
+  return extractGenerationErrorRecord(src, {
+    resolveLabel: approvedOperationLabel,
+    resolveOperationLabel: approvedOperationLabel,
+  })
 }
 
 /**
@@ -289,7 +72,7 @@ function extractFromRecord(src) {
  */
 export function parseUpstreamStructuredError(input, seen = new Set(), depth = 0) {
   if (input == null || depth > MAX_PARSE_DEPTH) return undefined
-  const value = parseJsonIfString(input)
+  const value = parseJsonEnvelope(input)
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   if (seen.has(value)) return undefined
   seen.add(value)
@@ -307,7 +90,7 @@ export function parseUpstreamStructuredError(input, seen = new Set(), depth = 0)
     return undefined
   }
 
-  const errObj = asRecord(parseJsonIfString(record.error))
+  const errObj = asRecord(parseJsonEnvelope(record.error))
   const envelopeCodeRaw = readText(errObj?.code ?? errObj?.errorCode ?? errObj?.error_code ?? record.code ?? record.errorCode ?? record.error_code)
   const envelopeCode = envelopeCodeRaw && !IGNORED_WRAPPER_CODES.has(envelopeCodeRaw) && !/\s/.test(envelopeCodeRaw)
     ? envelopeCodeRaw.slice(0, 80)
@@ -319,7 +102,7 @@ export function parseUpstreamStructuredError(input, seen = new Set(), depth = 0)
     errObj,
     record,
   ]) {
-    const candidateObj = asRecord(parseJsonIfString(candidate))
+    const candidateObj = asRecord(parseJsonEnvelope(candidate))
     if (!candidateObj) continue
     const extracted = extractFromRecord(candidateObj)
     if (extracted) {
@@ -355,18 +138,10 @@ function isByokGroupRow(row) {
  * @returns {Array<{ id: string, label: string, labelEn?: string }>}
  */
 function toContractOperationEntries(operations) {
-  const seen = new Set()
-  /** @type {Array<{ id: string, label: string, labelEn?: string }>} */
-  const out = []
-  for (const op of operations) {
-    if (!op || op.listed === false) continue
-    const id = readText(op.id)
-    if (!id || seen.has(id)) continue
-    seen.add(id)
-    out.push(toOperationEntry(id, readText(op.label), readText(op.labelEn)))
-    if (out.length >= MAX_OPERATIONS) break
-  }
-  return out
+  return parseGenerationOperationsList(
+    operations.filter((op) => op && op.listed !== false),
+    { resolveLabel: approvedOperationLabel },
+  ) ?? []
 }
 
 /**

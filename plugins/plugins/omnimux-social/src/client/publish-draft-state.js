@@ -26,6 +26,7 @@ export function createEmptyBatchDraft(defaultPlatform = 'tiktok') {
   const cap = getPlatformPublishCapability(defaultPlatform)
   return {
     mode: cap.defaultMode,
+    publishAction: 'publish',
     title: '',
     caption: '',
     tags: [],
@@ -33,6 +34,9 @@ export function createEmptyBatchDraft(defaultPlatform = 'tiktok') {
     headless: true,
     scheduledAt: null,
     mediaItems: [],
+    coverMode: 'default',
+    autoCover: null,
+    customCover: null,
   }
 }
 
@@ -43,15 +47,29 @@ export function resolveAccountEffectiveDraft(account, batchDraft, accountOverrid
   const ov = account?.id && accountOverrides ? accountOverrides[account.id] : null
   const base = batchDraft || createEmptyBatchDraft(account?.platform)
   const hasOverride = Boolean(ov && Object.keys(ov).length > 0)
+  const effectiveMediaItems = Array.isArray(ov?.mediaItems)
+    ? ov.mediaItems
+    : (Array.isArray(base.mediaItems) ? base.mediaItems : [])
+  const effectiveVideoSha = filterMediaForMode(effectiveMediaItems, 'video')[0]?.sha256 || null
+  const rawAutoCover = ov && Object.hasOwn(ov, 'autoCover') ? ov.autoCover : (base.autoCover || null)
+  const autoCover = rawAutoCover && effectiveVideoSha && (!rawAutoCover.videoSha256 || rawAutoCover.videoSha256 === effectiveVideoSha)
+    ? rawAutoCover
+    : null
   return {
     mode: ov?.mode !== undefined ? ov.mode : base.mode,
+    publishAction: ov?.publishAction !== undefined
+      ? (ov.publishAction === 'platform_draft' ? 'platform_draft' : 'publish')
+      : (base.publishAction === 'platform_draft' ? 'platform_draft' : 'publish'),
     title: ov?.title !== undefined ? ov.title : (base.title || ''),
     caption: ov?.caption !== undefined ? ov.caption : (base.caption || ''),
     tags: Array.isArray(ov?.tags) ? ov.tags : (Array.isArray(base.tags) ? base.tags : []),
     visibility: ov?.visibility !== undefined ? ov.visibility : (base.visibility || 'public'),
     headless: ov?.headless !== undefined ? ov.headless : (base.headless !== false),
     scheduledAt: ov?.scheduledAt !== undefined ? ov.scheduledAt : (base.scheduledAt || null),
-    mediaItems: Array.isArray(ov?.mediaItems) ? ov.mediaItems : (Array.isArray(base.mediaItems) ? base.mediaItems : []),
+    mediaItems: effectiveMediaItems,
+    coverMode: ov?.coverMode !== undefined ? ov.coverMode : (base.coverMode === 'custom' ? 'custom' : 'default'),
+    autoCover,
+    customCover: ov && Object.hasOwn(ov, 'customCover') ? ov.customCover : (base.customCover || null),
     hasOverride,
   }
 }
@@ -83,8 +101,14 @@ export function validateAccountDraft(account, effectiveDraft) {
   const missingImage = requiresImage && compatibleMedia.length === 0
   const hasRequiredMedia = !missingVideo && !missingImage
 
+  const draftUnsupported = effectiveDraft?.publishAction === 'platform_draft' && (
+    capability.supportsPlatformDraft !== true ||
+    (canonicalPlatform === 'bilibili' && effectiveMode !== 'video')
+  )
+
   const issues = []
   if (!modeSupported) issues.push('mode_incompatible')
+  if (draftUnsupported) issues.push('platform_draft_unsupported')
   if (titleOverLimit) issues.push('title_over_limit')
   if (missingVideo) issues.push('missing_video')
   if (missingImage) issues.push('missing_image')
@@ -119,6 +143,7 @@ export function resolveBatchCapabilities(selectedAccounts = [], batchMode = 'vid
       strictestTitleMax: cap.titleMax,
       strictestTitlePlatform: cap.titleMax ? 'tiktok' : null,
       incompatibleModeAccounts: [],
+      anySupportsPlatformDraft: Boolean(cap.supportsPlatformDraft),
     }
   }
 
@@ -128,8 +153,10 @@ export function resolveBatchCapabilities(selectedAccounts = [], batchMode = 'vid
   let strictestTitlePlatform = null
   const incompatibleModeAccounts = []
 
+  let anySupportsPlatformDraft = false
   for (const acc of selectedAccounts) {
     const base = getPlatformPublishCapability(acc.platform)
+    if (base.supportsPlatformDraft) anySupportsPlatformDraft = true
     for (const m of base.modes) modeSet.add(m)
 
     const overrideMode = acc?.id && accountOverrides ? accountOverrides[acc.id]?.mode : undefined
@@ -158,6 +185,7 @@ export function resolveBatchCapabilities(selectedAccounts = [], batchMode = 'vid
     strictestTitleMax,
     strictestTitlePlatform,
     incompatibleModeAccounts,
+    anySupportsPlatformDraft,
   }
 }
 
@@ -218,6 +246,11 @@ export function reconcileDraftForAccounts(selectedAccounts = [], batchDraft = cr
     if (Array.isArray(cleaned.mediaItems)) {
       cleaned.mediaItems = effMode === 'text' ? [] : filterMediaForMode(cleaned.mediaItems, effMode)
     }
+    if (effMode !== 'video') {
+      if (cleaned.coverMode !== undefined) cleaned.coverMode = 'default'
+      if (cleaned.autoCover !== undefined) cleaned.autoCover = null
+      if (cleaned.customCover !== undefined) cleaned.customCover = null
+    }
     if (Object.keys(cleaned).length > 0) {
       nextOverrides[acc.id] = cleaned
     }
@@ -234,6 +267,9 @@ export function reconcileDraftForAccounts(selectedAccounts = [], batchDraft = cr
       mode: nextMode,
       visibility: nextVisibility,
       mediaItems: nextMediaItems,
+      coverMode: nextMode === 'video' ? (base.coverMode === 'custom' ? 'custom' : 'default') : 'default',
+      autoCover: nextMode === 'video' ? (base.autoCover || null) : null,
+      customCover: nextMode === 'video' ? (base.customCover || null) : null,
     },
     accountOverrides: nextOverrides,
     adjusted,
@@ -248,6 +284,7 @@ function serializeMediaSignature(items = []) {
 function serializeDraftSnapshot({ batchDraft, accountOverrides, selectedAccountIds }) {
   return JSON.stringify({
     mode: batchDraft?.mode || 'video',
+    publishAction: batchDraft?.publishAction === 'platform_draft' ? 'platform_draft' : 'publish',
     title: String(batchDraft?.title || ''),
     caption: String(batchDraft?.caption || ''),
     tags: Array.isArray(batchDraft?.tags) ? batchDraft.tags : [],
@@ -255,6 +292,8 @@ function serializeDraftSnapshot({ batchDraft, accountOverrides, selectedAccountI
     headless: batchDraft?.headless !== false,
     scheduledAt: batchDraft?.scheduledAt || null,
     media: serializeMediaSignature(batchDraft?.mediaItems),
+    coverMode: batchDraft?.coverMode === 'custom' ? 'custom' : 'default',
+    customCover: batchDraft?.customCover?.sha256 || null,
     selectedAccountIds: Array.isArray(selectedAccountIds) ? selectedAccountIds : [],
     accountOverrides: accountOverrides || {},
   })
@@ -277,12 +316,50 @@ export function isPublishDraftDirty({
   const captionNonEmpty = String(batchDraft?.caption || '').trim().length > 0
   const tagsNonEmpty = Array.isArray(batchDraft?.tags) && batchDraft.tags.length > 0
   const mediaNonEmpty = Array.isArray(batchDraft?.mediaItems) && batchDraft.mediaItems.length > 0
+  const coverCustomized = batchDraft?.coverMode === 'custom' || Boolean(batchDraft?.customCover?.sha256)
   const scheduledSet = Boolean(batchDraft?.scheduledAt)
   const hasOverrides = Boolean(
     accountOverrides &&
     Object.values(accountOverrides).some((ov) => ov && Object.keys(ov).length > 0),
   )
-  return titleNonEmpty || captionNonEmpty || tagsNonEmpty || mediaNonEmpty || scheduledSet || hasOverrides
+  return titleNonEmpty || captionNonEmpty || tagsNonEmpty || mediaNonEmpty || coverCustomized || scheduledSet || hasOverrides
+}
+
+/**
+ * Returns deduplicated platform IDs among active target account(s) that do not support custom video covers.
+ */
+export function resolveUnsupportedCoverPlatforms(selectedAccounts = [], activeAccount = null, effectiveMode = 'video', coverMode = 'default') {
+  if (effectiveMode !== 'video' || coverMode !== 'custom') return []
+  const targets = activeAccount ? [activeAccount] : (Array.isArray(selectedAccounts) ? selectedAccounts : [])
+  const out = []
+  const seen = new Set()
+  for (const acc of targets) {
+    const cap = getPlatformPublishCapability(acc?.platform)
+    if (cap.supportsCustomCover === false && !seen.has(cap.id)) {
+      seen.add(cap.id)
+      out.push(cap.id)
+    }
+  }
+  return out
+}
+
+/**
+ * Returns deduplicated platform IDs among active target account(s) that do not support saving to platform drafts.
+ */
+export function resolveUnsupportedDraftPlatforms(selectedAccounts = [], activeAccount = null, publishAction = 'publish', effectiveMode = 'video') {
+  if (publishAction !== 'platform_draft') return []
+  const targets = activeAccount ? [activeAccount] : (Array.isArray(selectedAccounts) ? selectedAccounts : [])
+  const out = []
+  const seen = new Set()
+  for (const acc of targets) {
+    const cap = getPlatformPublishCapability(acc?.platform)
+    const draftUnsupported = cap.supportsPlatformDraft !== true || (cap.id === 'bilibili' && effectiveMode !== 'video')
+    if (draftUnsupported && !seen.has(cap.id)) {
+      seen.add(cap.id)
+      out.push(cap.id)
+    }
+  }
+  return out
 }
 
 /**
@@ -296,9 +373,16 @@ export function buildSubmissionGroups(selectedAccounts = [], batchDraft, account
     const platform = normalizePlatformId(acc.platform || '') || 'tiktok'
     const effective = resolveAccountEffectiveDraft(acc, batchDraft, accountOverrides)
     const validation = validateAccountDraft(acc, effective)
+    const isVideoMode = validation.effectiveMode === 'video'
+    const effectivePublishAction = effective.publishAction === 'platform_draft' ? 'platform_draft' : 'publish'
+    const effectiveCoverMode = isVideoMode && effective.coverMode === 'custom' ? 'custom' : 'default'
+    const effectiveCover = !isVideoMode
+      ? null
+      : (effectiveCoverMode === 'custom' ? effective.customCover : effective.autoCover)
     const payload = {
       platform,
       mode: validation.effectiveMode,
+      publishAction: effectivePublishAction,
       title: String(effective.title || '').trim(),
       caption: String(effective.caption || '').trim(),
       tags: (effective.tags || []).map((tag) => String(tag).trim()).filter(Boolean),
@@ -308,6 +392,8 @@ export function buildSubmissionGroups(selectedAccounts = [], batchDraft, account
       mediaHashes: validation.effectiveMode === 'text'
         ? []
         : validation.compatibleMedia.map((m) => m.sha256).filter(Boolean),
+      ...(isVideoMode ? { coverMode: effectiveCoverMode } : {}),
+      ...(isVideoMode && effectiveCover?.sha256 ? { coverHash: effectiveCover.sha256 } : {}),
     }
     const key = `${platform}\0${JSON.stringify(payload)}`
     let group = groups.get(key)

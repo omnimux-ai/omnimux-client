@@ -2,6 +2,36 @@
  * Canonical social platform identifiers and display metadata shared across
  * accounts, publish, analytics, and hub plugins. Pure JS (zero DOM/Node I/O).
  */
+import {
+  toSocialPlatformId,
+} from './social-url.js'
+
+export {
+  SOCIAL_PLATFORM_ICONS,
+  getPlatformIconSpec,
+} from './social-platform-icons.js'
+
+export {
+  PLATFORM_HOST_DOMAINS,
+  detectPlatformFromHost,
+  detectPlatformFromUrl,
+  extractDouyinVideoId,
+  extractInstagramPost,
+  extractInstagramShortcode,
+  extractTikTokPost,
+  extractTikTokVideoId,
+  extractTweetId,
+  extractXhsNoteId,
+  extractYouTubeChannelId,
+  extractYouTubeVideoId,
+  hostMatchesDomain,
+  normalizeSocialHostname,
+  synthesizedPostUrl,
+  toContentPlatformId,
+  toSocialPlatformId,
+  toWorkflowPlatformId,
+  urlMatchesDomains,
+} from './social-url.js'
 
 export const CANONICAL_PLATFORMS = Object.freeze([
   'tiktok',
@@ -23,17 +53,6 @@ export const EXTENDED_SOCIAL_PLATFORMS = Object.freeze([
   'wechat-channels',
   'bilibili',
 ])
-
-const PLATFORM_ALIASES = Object.freeze({
-  twitter: 'x',
-  wechat_channels: 'wechat-channels',
-  wechat_video: 'wechat-channels',
-  shipinhao: 'wechat-channels',
-  channels: 'wechat-channels',
-  xiaohongshu: 'xhs',
-  rednote: 'xhs',
-  bili: 'bilibili',
-})
 
 const NEUTRAL_COLOR = 'var(--dsw-alias-label-secondary)'
 
@@ -65,10 +84,7 @@ export const PLATFORM_BRAND_META = Object.freeze({
  * @returns {string}
  */
 export function normalizePlatformId(raw) {
-  if (typeof raw !== 'string') return ''
-  const key = raw.trim().toLowerCase()
-  if (!key) return ''
-  return PLATFORM_ALIASES[key] ?? key
+  return toSocialPlatformId(raw)
 }
 
 /**

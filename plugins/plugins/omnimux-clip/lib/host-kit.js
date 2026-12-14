@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: 16719ef5d767e142069cb33b9801200f40f2c5ca7758fd51354b3acf095f56bf
+// Generated from @omnimux/host-kit; source-sha256: 58e36bda171fe8b3675dd15a3b5f36f9fe626a3336c7d7d35ce8b68e04aaddd6
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -706,19 +706,923 @@ async function readJsonBody(req, opts = {}) {
     return null;
   }
 }
+
+// src/tools.js
+function hasPlainObjectPrototype(value) {
+  const proto = Object.getPrototypeOf(value);
+  return proto === null || proto === Object.prototype;
+}
+function hasPlainArrayPrototype(value) {
+  return Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
+}
+function objectParams(fields, { additionalProperties = false } = {}) {
+  const properties = {};
+  const required = [];
+  for (const [key, spec] of Object.entries(fields ?? {})) {
+    const { required: isRequired, ...rest } = spec ?? {};
+    if (Array.isArray(isRequired)) {
+      properties[key] = { ...rest, required: isRequired };
+    } else {
+      properties[key] = rest;
+      if (isRequired === true) required.push(key);
+    }
+  }
+  return {
+    type: "object",
+    properties,
+    ...required.length > 0 ? { required } : {},
+    additionalProperties
+  };
+}
+var JSON_TOOL_OUTPUT = Object.freeze({
+  schema: Object.freeze({ type: "object", additionalProperties: true }),
+  render: (_args, value) => [{ type: "text", text: JSON.stringify(value, null, 2) }]
+});
+function isLosslessJson(value, seen = /* @__PURE__ */ new WeakSet()) {
+  if (value === null || typeof value === "boolean" || typeof value === "string") return true;
+  if (typeof value === "number") return Number.isFinite(value) && !Object.is(value, -0);
+  if (typeof value !== "object") return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      if (!hasPlainArrayPrototype(value)) return false;
+      if (Reflect.ownKeys(value).length !== value.length + 1) return false;
+      for (let i = 0; i < value.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(value, i)) return false;
+        if (!isLosslessJson(value[i], seen)) return false;
+      }
+      return true;
+    }
+    if (!hasPlainObjectPrototype(value)) return false;
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(value, key)) {
+        return false;
+      }
+      if (!isLosslessJson(value[key], seen)) return false;
+    }
+    return true;
+  } finally {
+    seen.delete(value);
+  }
+}
+function sanitizeArray(arr, seen, undefinedProperty) {
+  const plainProto = hasPlainArrayPrototype(arr);
+  const ownKeysClean = plainProto && Reflect.ownKeys(arr).length === arr.length + 1;
+  let changed = !ownKeysClean;
+  const out = new Array(arr.length);
+  for (let i = 0; i < arr.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(arr, i)) {
+      changed = true;
+      out[i] = null;
+      continue;
+    }
+    const raw = arr[i];
+    const next = sanitizeValue(raw, seen, undefinedProperty);
+    const normalized = next === void 0 ? null : next;
+    if (!Object.is(normalized, raw)) changed = true;
+    out[i] = normalized;
+  }
+  return changed ? out : arr;
+}
+function sanitizeObject(obj, seen, undefinedProperty) {
+  const plainProto = hasPlainObjectPrototype(obj);
+  const rawOwnKeys = Reflect.ownKeys(obj);
+  const hasBadOwnKey = rawOwnKeys.some(
+    (key) => typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(obj, key)
+  );
+  let changed = !plainProto || hasBadOwnKey;
+  const out = {};
+  for (const key of Object.keys(obj)) {
+    const raw = obj[key];
+    let next = sanitizeValue(raw, seen, undefinedProperty);
+    if (next === void 0) {
+      if (undefinedProperty === "null") {
+        next = null;
+        changed = true;
+      } else {
+        changed = true;
+        continue;
+      }
+    } else if (!Object.is(next, raw)) {
+      changed = true;
+    }
+    Object.defineProperty(out, key, {
+      value: next,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  return changed ? out : obj;
+}
+function sanitizeValue(value, seen, undefinedProperty) {
+  if (value === null || typeof value === "boolean" || typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number") {
+    if (Object.is(value, -0)) return 0;
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+  if (typeof value !== "object") {
+    return void 0;
+  }
+  if (seen.has(value)) {
+    return null;
+  }
+  seen.add(value);
+  try {
+    if (value instanceof Date) {
+      return Number.isNaN(value.getTime()) ? null : value.toISOString();
+    }
+    return Array.isArray(value) ? sanitizeArray(value, seen, undefinedProperty) : sanitizeObject(value, seen, undefinedProperty);
+  } finally {
+    seen.delete(value);
+  }
+}
+function sanitizeLosslessJson(value, opts = {}) {
+  const fallback = Object.hasOwn(opts, "nullishFallback") ? opts.nullishFallback : null;
+  if (value === void 0 || value === null) return fallback;
+  const undefinedProperty = opts.undefinedProperty === "null" ? "null" : "omit";
+  const result = sanitizeValue(value, /* @__PURE__ */ new WeakSet(), undefinedProperty);
+  return result === void 0 ? fallback : result;
+}
+function requireConfirm(confirm, actionLabel, opts = {}) {
+  if (confirm === true) return null;
+  const custom = typeof opts?.message === "string" ? opts.message.trim() : "";
+  const label = typeof actionLabel === "string" && actionLabel.trim() ? actionLabel.trim() : "operation";
+  return {
+    ok: false,
+    error: "confirmation-required",
+    message: custom || `Destructive operation "${label}" requires explicit confirm: true`
+  };
+}
+
+// src/social-cdn.js
+import { isIP as isIP2 } from "node:net";
+var REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES = Object.freeze([
+  "tiktokcdn.com",
+  "tiktokcdn-us.com",
+  "tiktokcdn-eu.com",
+  "ttcdn-us.com",
+  "tiktokv.com",
+  "tiktokv.us",
+  "ibyteimg.com",
+  "byteimg.com",
+  "ibytedtos.com",
+  "muscdn.com",
+  "cdninstagram.com",
+  "fbcdn.net",
+  "twimg.com",
+  "googlevideo.com",
+  "ytimg.com",
+  "ggpht.com",
+  "douyinpic.com",
+  "douyinvod.com",
+  "douyincdn.com",
+  "xhscdn.com",
+  "omnimux.ai"
+]);
+var TIKTOK_SHOP_CDN_SUFFIXES = Object.freeze([
+  "ttcdn-us.com",
+  "tiktokcdn.com",
+  "tiktokcdn-us.com",
+  "tiktokcdn-eu.com",
+  "ibyteimg.com",
+  "byteimg.com",
+  "ibytedtos.com"
+]);
+var SHOP_HOST_RE = /(?:^|\.)shop\.tiktok\.com$/i;
+var SHOP_PRODUCT_PATH_RE = /\/(?:pdp|product)(?:\/[^/?#]+)?\/(\d{5,})/i;
+function matchesReviewedCdnSuffixes(hostname, suffixes) {
+  if (typeof hostname !== "string") return false;
+  const raw = hostname.trim().toLowerCase();
+  if (!raw || /[\[\]%]/.test(raw) || raw.startsWith(".") || raw.includes("..") || /\.{2,}$/.test(raw)) return false;
+  const host = normalizeHostname(raw);
+  if (!host || isIP2(host) !== 0 || isPrivateHostname(host, { allowPublicIpv6Literal: true })) {
+    return false;
+  }
+  return suffixes.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+}
+function isReviewedSocialMediaCdnHost(hostname) {
+  return matchesReviewedCdnSuffixes(hostname, REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES);
+}
+function isTikTokShopCdnHost(hostname) {
+  return matchesReviewedCdnSuffixes(hostname, TIKTOK_SHOP_CDN_SUFFIXES);
+}
+function isTikTokShopProductUrl(url) {
+  const raw = String(url ?? "").trim();
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw.includes("://") ? raw : `https://${raw}`);
+    if (!SHOP_HOST_RE.test(parsed.hostname)) return false;
+    return SHOP_PRODUCT_PATH_RE.test(parsed.pathname) || /\/view\/product\//i.test(parsed.pathname);
+  } catch {
+    return SHOP_HOST_RE.test(raw) && SHOP_PRODUCT_PATH_RE.test(raw);
+  }
+}
+function extractTikTokShopProductId(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  if (/^\d{5,}$/.test(raw)) return raw;
+  const match = raw.match(SHOP_PRODUCT_PATH_RE);
+  return match?.[1] || "";
+}
+function extractTikTokShopRegion(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw.includes("://") ? raw : `https://${raw}`);
+    const q = parsed.searchParams.get("region");
+    if (q && /^[a-zA-Z]{2}$/.test(q)) return q.toUpperCase();
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    if (parts[0] && /^[a-z]{2}$/i.test(parts[0]) && (parts[1] === "pdp" || parts[1] === "view")) {
+      return parts[0].toUpperCase();
+    }
+  } catch {
+    const qMatch = raw.match(/[?&]region=([a-zA-Z]{2})\b/);
+    if (qMatch) return qMatch[1].toUpperCase();
+    const pMatch = raw.match(/shop\.tiktok\.com\/([a-z]{2})\//i);
+    if (pMatch) return pMatch[1].toUpperCase();
+  }
+  return "";
+}
+
+// src/chrome.js
+import { existsSync as existsSync2, readdirSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
+import { homedir as homedir2 } from "node:os";
+import { join as join4 } from "node:path";
+var CHROME_OVERRIDE_ENV_VARS = Object.freeze([
+  "OMNIMUX_CHROME_PATH",
+  "CHROME_PATH",
+  "CHROME_BIN"
+]);
+var MAC_CHROME_BINARIES = Object.freeze([
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+  "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+]);
+var LINUX_CHROME_BINARIES = Object.freeze([
+  "/usr/bin/google-chrome",
+  "/usr/bin/google-chrome-stable",
+  "/usr/bin/chromium",
+  "/usr/bin/chromium-browser",
+  "/snap/bin/chromium",
+  "/opt/google/chrome/chrome"
+]);
+var WINDOWS_CHROME_RELATIVE = Object.freeze([
+  "Google/Chrome/Application/chrome.exe",
+  "Google/Chrome Beta/Application/chrome.exe",
+  "Chromium/Application/chrome.exe",
+  "Microsoft/Edge/Application/msedge.exe"
+]);
+var CHROME_PATH_COMMANDS = Object.freeze([
+  "google-chrome",
+  "google-chrome-stable",
+  "chromium",
+  "chromium-browser",
+  "chrome"
+]);
+function dedupeStrings(values) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const value of values) {
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
+function collectOverrideCandidates(env) {
+  const out = [];
+  for (const key of CHROME_OVERRIDE_ENV_VARS) {
+    const value = String(env?.[key] ?? "").trim();
+    if (value) out.push(value);
+  }
+  return out;
+}
+function collectWindowsInstallCandidates(env) {
+  const out = [];
+  for (const base of [
+    env?.PROGRAMFILES,
+    env?.["PROGRAMFILES(X86)"],
+    env?.LOCALAPPDATA
+  ]) {
+    const value = String(base ?? "").trim();
+    if (!value) continue;
+    for (const rel of WINDOWS_CHROME_RELATIVE) {
+      out.push(join4(value, ...rel.split("/")));
+    }
+  }
+  return out;
+}
+function collectPathCandidates(env, platform, pathDelimiter) {
+  const out = [];
+  const sepChar = pathDelimiter ?? (platform === "win32" ? ";" : ":");
+  const rawPath = String(env?.PATH ?? "");
+  for (const command of CHROME_PATH_COMMANDS) {
+    const binary = platform === "win32" ? `${command}.exe` : command;
+    for (const dir of rawPath.split(sepChar)) {
+      if (dir) out.push(join4(dir, binary));
+    }
+  }
+  return out;
+}
+function bundleBinaryPaths(base, product, platform, arch = process.arch) {
+  if (platform === "darwin") {
+    const archTags = arch === "x64" ? ["mac-x64", "mac-arm64"] : ["mac-arm64", "mac-x64"];
+    const paths = [];
+    for (const tag of archTags) {
+      if (product === "chrome") {
+        const app = "Google Chrome for Testing";
+        paths.push(join4(base, `chrome-${tag}`, `${app}.app`, "Contents", "MacOS", app));
+      } else {
+        paths.push(join4(base, `chrome-headless-shell-${tag}`, "chrome-headless-shell.app", "Contents", "MacOS", "chrome-headless-shell"));
+        paths.push(join4(base, `chrome-headless-shell-${tag}`, "chrome-headless-shell"));
+      }
+    }
+    return paths;
+  }
+  if (platform === "win32") {
+    return [join4(base, `${product}-win64`, product === "chrome" ? "chrome.exe" : "chrome-headless-shell.exe")];
+  }
+  return [join4(base, `${product}-linux64`, product)];
+}
+function sortDirEntriesDesc(entries) {
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+}
+function listDirSyncSafe(dir) {
+  try {
+    return sortDirEntriesDesc(readdirSync(dir, { withFileTypes: true }));
+  } catch {
+    return [];
+  }
+}
+async function listDirAsyncSafe(dir, onWarning) {
+  try {
+    return sortDirEntriesDesc(await readdir(dir, { withFileTypes: true }));
+  } catch (err) {
+    if (err?.code !== "ENOENT") onWarning?.(err, dir);
+    return [];
+  }
+}
+function appendBundleVersions(out, baseDir, platform, arch) {
+  out.push(...bundleBinaryPaths(baseDir, "chrome", platform, arch));
+  out.push(...bundleBinaryPaths(baseDir, "chrome-headless-shell", platform, arch));
+}
+function cacheCandidatesSync(cacheRoot, platform, arch) {
+  const out = [];
+  const puppeteerRoot = join4(cacheRoot, "puppeteer", "chrome");
+  for (const version of listDirSyncSafe(puppeteerRoot)) {
+    const dir = join4(puppeteerRoot, version);
+    for (const entryArch of listDirSyncSafe(dir)) {
+      appendBundleVersions(out, join4(dir, entryArch), platform, arch);
+    }
+  }
+  const playwrightRoot = join4(cacheRoot, "ms-playwright");
+  for (const build of listDirSyncSafe(playwrightRoot)) {
+    if (!build.startsWith("chromium")) continue;
+    const dir = join4(playwrightRoot, build);
+    for (const entryArch of listDirSyncSafe(dir)) {
+      appendBundleVersions(out, join4(dir, entryArch), platform, arch);
+    }
+  }
+  return out;
+}
+async function cacheCandidatesAsync(cacheRoot, platform, arch, onWarning) {
+  const out = [];
+  const puppeteerRoot = join4(cacheRoot, "puppeteer", "chrome");
+  for (const version of await listDirAsyncSafe(puppeteerRoot, onWarning)) {
+    const dir = join4(puppeteerRoot, version);
+    for (const entryArch of await listDirAsyncSafe(dir, onWarning)) {
+      appendBundleVersions(out, join4(dir, entryArch), platform, arch);
+    }
+  }
+  const playwrightRoot = join4(cacheRoot, "ms-playwright");
+  for (const build of await listDirAsyncSafe(playwrightRoot, onWarning)) {
+    if (!build.startsWith("chromium")) continue;
+    const dir = join4(playwrightRoot, build);
+    for (const entryArch of await listDirAsyncSafe(dir, onWarning)) {
+      appendBundleVersions(out, join4(dir, entryArch), platform, arch);
+    }
+  }
+  return out;
+}
+function candidateChromePaths(env = process.env, platform = process.platform, opts = {}) {
+  const root = opts.homeDir ?? homedir2();
+  const arch = opts.arch ?? process.arch;
+  const out = [...collectOverrideCandidates(env)];
+  if (platform === "darwin") {
+    out.push(...MAC_CHROME_BINARIES);
+    out.push(...cacheCandidatesSync(join4(root, "Library", "Caches"), "darwin", arch));
+    out.push(...cacheCandidatesSync(join4(root, ".cache"), "darwin", arch));
+  } else if (platform === "win32") {
+    out.push(...collectWindowsInstallCandidates(env));
+  } else {
+    out.push(...LINUX_CHROME_BINARIES);
+    out.push(...cacheCandidatesSync(join4(root, ".cache"), "linux", arch));
+  }
+  out.push(...collectPathCandidates(env, platform, opts.pathDelimiter));
+  return dedupeStrings(out);
+}
+function locateChromeBrowser(env = process.env, opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const strictOverride = opts.strictOverride === true;
+  const isFile = opts.isFile ?? ((candidate) => existsSync2(candidate));
+  const onWarning = opts.onWarning;
+  const probe = (candidates) => {
+    for (const candidate of candidates) {
+      try {
+        if (isFile(candidate)) return candidate;
+      } catch (err) {
+        onWarning?.(err, candidate);
+      }
+    }
+    return null;
+  };
+  if (strictOverride) {
+    const overrides = dedupeStrings(collectOverrideCandidates(env));
+    if (overrides.length > 0) return probe(overrides);
+  }
+  return probe(candidateChromePaths(env, platform, opts));
+}
+async function locateChromeBrowserAsync(env = process.env, opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const root = opts.homeDir ?? homedir2();
+  const arch = opts.arch ?? process.arch;
+  const strictOverride = opts.strictOverride !== false;
+  const onWarning = opts.onWarning;
+  const isFile = opts.isFile ?? (async (candidate) => {
+    try {
+      return (await stat(candidate)).isFile();
+    } catch (err) {
+      if (err?.code !== "ENOENT") onWarning?.(err, candidate);
+      return false;
+    }
+  });
+  const probeAsync = async (candidates) => {
+    for (const candidate of candidates) {
+      try {
+        if (await isFile(candidate)) return candidate;
+      } catch (err) {
+        onWarning?.(err, candidate);
+      }
+    }
+    return null;
+  };
+  const overrides = dedupeStrings(collectOverrideCandidates(env));
+  if (strictOverride && overrides.length > 0) {
+    return probeAsync(overrides);
+  }
+  const rawCandidates = [...overrides];
+  if (platform === "darwin") {
+    rawCandidates.push(...MAC_CHROME_BINARIES);
+    rawCandidates.push(...await cacheCandidatesAsync(join4(root, "Library", "Caches"), "darwin", arch, onWarning));
+    rawCandidates.push(...await cacheCandidatesAsync(join4(root, ".cache"), "darwin", arch, onWarning));
+  } else if (platform === "win32") {
+    rawCandidates.push(...collectWindowsInstallCandidates(env));
+  } else {
+    rawCandidates.push(...LINUX_CHROME_BINARIES);
+    rawCandidates.push(...await cacheCandidatesAsync(join4(root, ".cache"), "linux", arch, onWarning));
+  }
+  rawCandidates.push(...collectPathCandidates(env, platform, opts.pathDelimiter));
+  return probeAsync(dedupeStrings(rawCandidates));
+}
+function buildHeadlessChromeArgs(userDataDir, opts = {}) {
+  const width = opts.width ?? 1440;
+  const height = opts.height ?? 900;
+  const webgl = opts.webgl === true;
+  const disableDevShmUsage = opts.disableDevShmUsage === true;
+  const disableNonProxiedUdp = opts.disableNonProxiedUdp === true;
+  const proxyServer = typeof opts.proxyServer === "string" && opts.proxyServer.trim() ? opts.proxyServer.trim() : null;
+  const args = [
+    "--headless=new",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${userDataDir}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-extensions",
+    "--disable-sync",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-client-side-phishing-detection",
+    "--disable-default-apps"
+  ];
+  if (disableDevShmUsage) {
+    args.push("--disable-dev-shm-usage");
+  }
+  args.push(
+    "--hide-scrollbars",
+    "--mute-audio",
+    `--window-size=${width},${height}`
+  );
+  if (webgl) {
+    args.push("--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader");
+  } else {
+    args.push("--disable-gpu");
+  }
+  if (proxyServer) {
+    args.push(
+      `--proxy-server=${proxyServer}`,
+      "--proxy-bypass-list=<-loopback>",
+      "--disable-quic",
+      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"
+    );
+  }
+  if (disableNonProxiedUdp) {
+    args.push("--force-webrtc-ip-handling-policy=disable_non_proxied_udp");
+  }
+  if (Array.isArray(opts.extraArgs) && opts.extraArgs.length > 0) {
+    args.push(...opts.extraArgs);
+  }
+  args.push("about:blank");
+  return args;
+}
+
+// src/cdp.js
+import { readFile } from "node:fs/promises";
+var LOOPBACK_CDP_HOSTS = Object.freeze(["127.0.0.1", "localhost", "::1", "[::1]"]);
+var LOOPBACK_CDP_HOST_SET = new Set(LOOPBACK_CDP_HOSTS);
+function defaultCreateError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+function defaultSleep(ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    if (typeof timer.unref === "function") timer.unref();
+  });
+}
+async function sleepWithAbort(sleep, ms, signal, makeError, onAbortWarning) {
+  if (signal?.aborted) {
+    throw makeError("aborted", "DevTools port discovery aborted", { signal });
+  }
+  const waiting = Promise.resolve(sleep(ms));
+  if (!signal) {
+    await waiting;
+    return;
+  }
+  let abortedFlag = false;
+  let onAbort = null;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => {
+      abortedFlag = true;
+      reject(makeError("aborted", "DevTools port discovery aborted", { signal }));
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener?.("abort", onAbort, { once: true });
+  });
+  waiting.catch((err) => {
+    if (abortedFlag) onAbortWarning?.(err);
+  });
+  try {
+    await Promise.race([waiting, aborted]);
+  } finally {
+    if (onAbort) signal.removeEventListener?.("abort", onAbort);
+  }
+  if (signal.aborted) {
+    throw makeError("aborted", "DevTools port discovery aborted", { signal });
+  }
+}
+function assertLoopbackWsUrl(rawUrl, opts = {}) {
+  const makeError = opts.createError ?? defaultCreateError;
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl ?? "").trim());
+  } catch {
+    throw makeError("invalid-input", "CDP ws_endpoint must be a valid ws:// loopback URL");
+  }
+  if (parsed.protocol !== "ws:") {
+    throw makeError("insecure-endpoint", `Refusing non-ws CDP protocol "${parsed.protocol}"`);
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!LOOPBACK_CDP_HOST_SET.has(host)) {
+    throw makeError("insecure-endpoint", `Refusing non-loopback CDP host "${host}"`);
+  }
+  const port = Number(parsed.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw makeError("invalid-input", "CDP ws_endpoint must include an explicit TCP port");
+  }
+  return parsed.toString();
+}
+function parseDevToolsActivePort(rawText, opts = {}) {
+  const lines = String(rawText ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const port = Number(lines[0]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return null;
+  }
+  const rawWsPath = lines[1];
+  if (opts.requireWsPath === true) {
+    if (typeof rawWsPath !== "string" || !rawWsPath.startsWith("/")) {
+      return null;
+    }
+  }
+  const wsPath = typeof rawWsPath === "string" && rawWsPath ? rawWsPath : "/devtools/browser";
+  const normalizedPath = wsPath.startsWith("/") ? wsPath : `/${wsPath}`;
+  return {
+    port,
+    wsPath,
+    wsUrl: `ws://127.0.0.1:${port}${normalizedPath}`
+  };
+}
+async function readDevToolsActivePort(portFile, opts = {}) {
+  const requireWsPath = opts.requireWsPath ?? true;
+  const readFileImpl = opts.readFileImpl ?? readFile;
+  try {
+    const raw = await readFileImpl(portFile, "utf8");
+    return parseDevToolsActivePort(raw, { requireWsPath });
+  } catch (err) {
+    if (err?.code !== "ENOENT") opts.onWarning?.(err);
+    return null;
+  }
+}
+async function waitForDevToolsActivePort(portFile, opts = {}) {
+  const budgetMs = Number.isFinite(opts.budgetMs) ? Number(opts.budgetMs) : 15e3;
+  const pollMs = Number.isFinite(opts.pollMs) && opts.pollMs > 0 ? Number(opts.pollMs) : 40;
+  const requireWsPath = opts.requireWsPath === true;
+  const read = opts.read ?? ((file) => readFile(file, "utf8"));
+  const sleep = opts.sleep ?? defaultSleep;
+  const now = opts.now ?? Date.now;
+  const signal = opts.signal ?? null;
+  const child = opts.child ?? null;
+  const makeError = opts.createError ?? defaultCreateError;
+  const deadline = now() + budgetMs;
+  const checkGuards = () => {
+    if (signal?.aborted) {
+      throw makeError("aborted", "DevTools port discovery aborted", { signal });
+    }
+    if (child && child.exitCode !== null && child.exitCode !== void 0) {
+      throw makeError("child-exited", `Headless Chromium exited unexpectedly (code=${child.exitCode}).`, { exitCode: child.exitCode });
+    }
+  };
+  for (; ; ) {
+    checkGuards();
+    try {
+      const text = await read(portFile);
+      const parsed = parseDevToolsActivePort(text, { requireWsPath });
+      if (parsed) return parsed;
+    } catch (err) {
+      if (err?.code !== "ENOENT") opts.onReadWarning?.(err);
+    }
+    checkGuards();
+    if (now() >= deadline) {
+      throw makeError("timeout", "the browser never reported a debugging port", { budgetMs });
+    }
+    await sleepWithAbort(sleep, pollMs, signal, makeError, opts.onAbortWarning);
+  }
+}
+function createLoopbackCdpClient(wsOrUrl, opts = {}) {
+  const makeError = opts.createError ?? defaultCreateError;
+  const onWarning = opts.onWarning;
+  const defaultTimeoutMs = Number.isFinite(opts.defaultTimeoutMs) && opts.defaultTimeoutMs > 0 ? Number(opts.defaultTimeoutMs) : 0;
+  const forbiddenSet = new Set(Array.isArray(opts.forbiddenMethods) ? opts.forbiddenMethods : []);
+  let safeUrl = null;
+  let ws;
+  if (typeof wsOrUrl === "string") {
+    safeUrl = assertLoopbackWsUrl(wsOrUrl, {
+      createError: (code, message) => makeError(code, message)
+    });
+    const WebSocketImpl = opts.WebSocketImpl ?? globalThis.WebSocket;
+    if (typeof WebSocketImpl !== "function") {
+      throw makeError("runtime-unavailable", "WebSocket client is unavailable in this runtime");
+    }
+    ws = new WebSocketImpl(safeUrl);
+  } else {
+    ws = wsOrUrl;
+    safeUrl = typeof ws?.url === "string" ? ws.url : null;
+  }
+  let nextId = 1;
+  let opened = ws.readyState === 1;
+  let closed = false;
+  let closeReason = null;
+  let openFailure = null;
+  const openWaiters = /* @__PURE__ */ new Set();
+  const pending = /* @__PURE__ */ new Map();
+  const listeners = /* @__PURE__ */ new Map();
+  const closeListeners = /* @__PURE__ */ new Set();
+  const resolveOpenWaiters = () => {
+    for (const waiter of [...openWaiters]) {
+      openWaiters.delete(waiter);
+      if (waiter.timer) clearTimeout(waiter.timer);
+      waiter.resolve();
+    }
+  };
+  const rejectOpenWaiters = (err) => {
+    for (const waiter of [...openWaiters]) {
+      openWaiters.delete(waiter);
+      if (waiter.timer) clearTimeout(waiter.timer);
+      waiter.reject(err);
+    }
+  };
+  const failAll = (kind, reason, detail) => {
+    if (closed) return;
+    closed = true;
+    closeReason = reason;
+    try {
+      ws.removeEventListener?.("message", onMessage);
+      ws.removeEventListener?.("close", onSocketClose);
+      ws.removeEventListener?.("error", onSocketError);
+      ws.removeEventListener?.("open", onSocketOpen);
+    } catch {
+    }
+    const err = makeError(kind, reason, detail);
+    for (const waiter of pending.values()) {
+      if (waiter.timer) clearTimeout(waiter.timer);
+      waiter.reject(err);
+    }
+    pending.clear();
+    for (const cb of [...closeListeners]) {
+      try {
+        cb(reason);
+      } catch {
+      }
+    }
+    closeListeners.clear();
+    listeners.clear();
+  };
+  const onSocketOpen = () => {
+    opened = true;
+    resolveOpenWaiters();
+  };
+  const onSocketError = (event) => {
+    if (!opened && !openFailure) {
+      openFailure = makeError("open-failed", event?.message || "CDP WebSocket connection failed", { event });
+      rejectOpenWaiters(openFailure);
+    }
+    failAll("socket-error", "CDP connection error", { event });
+  };
+  const onSocketClose = () => {
+    if (!opened) {
+      rejectOpenWaiters(makeError("closed", "CDP WebSocket closed before open"));
+    }
+    failAll("closed", "CDP connection closed");
+  };
+  const onMessage = (event) => {
+    const raw = typeof event === "string" ? event : event?.data;
+    let payload = null;
+    try {
+      payload = JSON.parse(String(raw ?? ""));
+    } catch (err) {
+      onWarning?.("parse", err);
+      return;
+    }
+    if (payload?.id != null && pending.has(payload.id)) {
+      const waiter = pending.get(payload.id);
+      pending.delete(payload.id);
+      if (waiter.timer) clearTimeout(waiter.timer);
+      if (payload.error) {
+        const protocolMessage = String(payload.error.message ?? "CDP error");
+        waiter.reject(
+          makeError("protocol-error", protocolMessage, {
+            method: waiter.method,
+            protocolMessage,
+            protocolCode: payload.error.code
+          })
+        );
+      } else {
+        waiter.resolve(payload.result);
+      }
+      return;
+    }
+    if (payload?.method) {
+      const set = listeners.get(payload.method);
+      if (!set) return;
+      for (const handler of [...set]) {
+        try {
+          handler(payload);
+        } catch (err) {
+          onWarning?.("listener", err);
+        }
+      }
+    }
+  };
+  ws.addEventListener("message", onMessage);
+  ws.addEventListener("close", onSocketClose);
+  ws.addEventListener("error", onSocketError);
+  if (!opened) {
+    ws.addEventListener("open", onSocketOpen, { once: true });
+  }
+  return {
+    wsUrl: safeUrl,
+    ws,
+    open(timeoutMs = 0) {
+      if (openFailure) return Promise.reject(openFailure);
+      if (closed || typeof ws.readyState === "number" && ws.readyState >= 2) {
+        return Promise.reject(makeError("closed", "CDP WebSocket is already closed"));
+      }
+      if (opened || ws.readyState === 1) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const waiter = { resolve, reject, timer: null };
+        openWaiters.add(waiter);
+        if (timeoutMs > 0) {
+          waiter.timer = setTimeout(() => {
+            openWaiters.delete(waiter);
+            reject(makeError("open-timeout", "Timed out connecting to loopback CDP WebSocket", { timeoutMs }));
+          }, timeoutMs);
+          if (typeof waiter.timer.unref === "function") waiter.timer.unref();
+        }
+      });
+    },
+    send(method, params = {}, sessionId = void 0, timeoutMs = defaultTimeoutMs) {
+      if (forbiddenSet.has(method)) {
+        return Promise.reject(makeError("forbidden-method", `${method} is forbidden`, { method }));
+      }
+      if (closed || typeof ws.readyState === "number" && ws.readyState >= 2) {
+        return Promise.reject(makeError("closed", "CDP connection closed", { method }));
+      }
+      const id = nextId++;
+      const message = { id, method, params, ...sessionId ? { sessionId } : {} };
+      return new Promise((resolve, reject) => {
+        const effectiveTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Number(timeoutMs) : 0;
+        const timer = effectiveTimeout > 0 ? setTimeout(() => {
+          pending.delete(id);
+          reject(makeError("timeout", `CDP command ${method} timed out after ${effectiveTimeout}ms`, { method, timeoutMs: effectiveTimeout }));
+        }, effectiveTimeout) : null;
+        if (timer && typeof timer.unref === "function") timer.unref();
+        pending.set(id, { method, resolve, reject, timer });
+        try {
+          ws.send(JSON.stringify(message));
+        } catch (err) {
+          if (timer) clearTimeout(timer);
+          pending.delete(id);
+          reject(makeError("send-failed", err instanceof Error ? err.message : String(err), { cause: err, method }));
+        }
+      });
+    },
+    on(method, handler) {
+      if (closed || !method || typeof handler !== "function") return () => {
+      };
+      let set = listeners.get(method);
+      if (!set) {
+        set = /* @__PURE__ */ new Set();
+        listeners.set(method, set);
+      }
+      set.add(handler);
+      return () => {
+        set.delete(handler);
+        if (set.size === 0) listeners.delete(method);
+      };
+    },
+    onClose(handler) {
+      if (typeof handler !== "function") return () => {
+      };
+      if (closed) {
+        try {
+          handler(closeReason || "CDP connection closed");
+        } catch {
+        }
+        return () => {
+        };
+      }
+      closeListeners.add(handler);
+      return () => closeListeners.delete(handler);
+    },
+    close(reason = "CDP connection closed") {
+      rejectOpenWaiters(makeError("closed-by-caller", reason));
+      failAll("closed-by-caller", reason);
+      try {
+        ws.close();
+      } catch (err) {
+        onWarning?.("close", err);
+      }
+    }
+  };
+}
 export {
   ALLOWED_PUBLIC_PORTS,
   BLOCKED_HOSTNAMES,
   BLOCKED_HOST_SUFFIXES,
   BUNDLED_SKILL_RANK,
+  CHROME_OVERRIDE_ENV_VARS,
+  CHROME_PATH_COMMANDS,
   HttpBodyError,
+  JSON_TOOL_OUTPUT,
+  LINUX_CHROME_BINARIES,
+  LOOPBACK_CDP_HOSTS,
+  MAC_CHROME_BINARIES,
   REDIRECT_STATUSES,
+  REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES,
+  TIKTOK_SHOP_CDN_SUFFIXES,
+  WINDOWS_CHROME_RELATIVE,
+  assertLoopbackWsUrl,
   atomicWriteFile,
   atomicWriteFileSync,
   atomicWriteJson,
   atomicWriteJsonSync,
+  buildHeadlessChromeArgs,
+  candidateChromePaths,
+  createLoopbackCdpClient,
   createPinnedLookup,
   expandIpv6Words,
+  extractTikTokShopProductId,
+  extractTikTokShopRegion,
   hostRequestRejection,
   isAllowedConnectPort,
   isAllowedPublicPort,
@@ -727,21 +1631,33 @@ export {
   isBlockedIpv4,
   isBlockedIpv4Bytes,
   isBlockedIpv6,
+  isLosslessJson,
   isPrivateHostname,
+  isReviewedSocialMediaCdnHost,
   isSyntheticProxyIpv4,
+  isTikTokShopCdnHost,
+  isTikTokShopProductUrl,
   loadBundledSkills,
+  locateChromeBrowser,
+  locateChromeBrowserAsync,
   normalizeHostname,
+  objectParams,
   parseByteRange,
+  parseDevToolsActivePort,
   parseFrontmatterBoolean,
   parseInvocationPolicy,
   parseNumericIpv4,
   parseSkillFrontmatter,
+  readDevToolsActivePort,
   readJsonBody,
   readRawBody,
   registerBundledSkills,
   requestRejection,
+  requireConfirm,
   resolveDshHome,
   resolvePhysicalDir,
   resolvePublicHost,
-  sendJson
+  sanitizeLosslessJson,
+  sendJson,
+  waitForDevToolsActivePort
 };

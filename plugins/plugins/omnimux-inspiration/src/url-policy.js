@@ -29,18 +29,20 @@ import { lookup as dnsLookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import {
   REDIRECT_STATUSES,
+  REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES,
   isBlockedIp,
   isPrivateHostname as isPrivateHostCore,
+  isReviewedSocialMediaCdnHost,
   isSyntheticProxyIpv4,
 } from '../lib/host-kit.js'
+
+export { REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES, isReviewedSocialMediaCdnHost, isSyntheticProxyIpv4 }
 
 /** Only these protocols may be downloaded from. `file:`, `data:` and `ftp:` never are. */
 const DOWNLOADABLE_PROTOCOLS = new Set(['http:', 'https:'])
 
 /** Resolver shape `assertPublicResolvedHost` needs (a `dns.lookup` subset). */
 const defaultResolver = dnsLookup
-
-export { isSyntheticProxyIpv4 }
 
 /**
  * Classify one address as non-public: loopback, private, link-local, unspecified,
@@ -116,52 +118,7 @@ export function isDownloadableHttpUrl(url) {
   return isPublicHttpUrl(url)
 }
 
-/**
- * Reviewed static media CDN host suffixes eligible for RFC 2544 fake-IP
- * (`198.18.0.0/15`) exemption during media downloads when a transparent TUN
- * proxy is active on the user's machine. Multi-tenant hosting suffixes are
- * deliberately excluded.
- */
-export const REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES = Object.freeze([
-  'tiktokcdn.com',
-  'tiktokcdn-us.com',
-  'tiktokcdn-eu.com',
-  'ttcdn-us.com',
-  'tiktokv.com',
-  'tiktokv.us',
-  'ibyteimg.com',
-  'byteimg.com',
-  'ibytedtos.com',
-  'muscdn.com',
-  'cdninstagram.com',
-  'fbcdn.net',
-  'twimg.com',
-  'googlevideo.com',
-  'ytimg.com',
-  'ggpht.com',
-  'douyinpic.com',
-  'douyinvod.com',
-  'douyincdn.com',
-  'xhscdn.com',
-  'omnimux.ai',
-])
-
-// `isSyntheticProxyIpv4` re-exported above from `@omnimux/host-kit`.
-
-/**
- * Whether `hostname` belongs to the compiled-in allowlist of reviewed social
- * media static CDNs eligible for `198.18.0.0/15` proxy fake-IP resolution.
- * @param {unknown} hostname
- * @returns {boolean}
- */
-export function isReviewedSocialMediaCdnHost(hostname) {
-  if (typeof hostname !== 'string') return false
-  const raw = hostname.trim().toLowerCase()
-  if (!raw || raw.startsWith('.') || raw.includes('..') || /\.{2,}$/.test(raw)) return false
-  const host = raw.replace(/\.$/, '')
-  if (!host || isIP(host) !== 0 || isPrivateHostname(host)) return false
-  return REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`))
-}
+// Reviewed social media CDN allowlist is imported and re-exported from `../lib/host-kit.js`.
 
 /**
  * Resolve a hostname and reject it when any answer is a non-public address.

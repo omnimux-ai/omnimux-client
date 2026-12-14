@@ -640,6 +640,22 @@ export async function runBotsM3ParityFlow(
     finishReason: 'stop',
   })
 
+  gateway.addChatRule({
+    id: 'm3-stop-after-restart',
+    match: req => isGroupMemberReq(req, '视觉导演') && groupTriggerText(req).includes('M3_COLD_STOP_HOLD'),
+    chunks: ['M3_COLD_STOP_PENDING ', 'M3_COLD_STOP_UNREACHED'],
+    holdKey: 'm3ColdStopHold',
+    finishReason: 'stop',
+  })
+  const isFreshPost = (req: RecordedChatRequest) =>
+    isGroupMemberReq(req, '策划编辑') && groupTriggerText(req).includes('M3_FRESH_AFTER_STOP')
+  gateway.addChatRule({
+    id: 'm3-fresh-after-stop',
+    match: isFreshPost,
+    chunks: ['M3_FRESH_REPLY_OK'],
+    finishReason: 'stop',
+  })
+
   // Fallback [PASS] rule for idle invited members (registered LAST)
   gateway.addChatRule({
     id: 'm3-group-invite-pass-fallback',
@@ -1363,6 +1379,37 @@ export async function runBotsM3ParityFlow(
     'room-crash-does-not-repeat-post',
     'Kill Electron during a room response, append a torn ledger line and reopen the room',
     'The ledger retained one copy of the user post. Its delivery verification card appeared and no member received another model request.',
+  )
+
+  // Stop a live speaker while another member still has an interrupted cold delivery.
+  await sendGroupMessage(session.page, '@视觉导演 M3_COLD_STOP_HOLD')
+  await gateway.waitForChatHold('m3ColdStopHold', 25_000)
+  const hasInterruptedWork = (snap: BotsM3Snapshot) => snap.pausedWorks?.some(work =>
+    work.reason === 'room_delivery_unknown' && work.to === planner.id && 'roomId' in work && work.roomId === roomId
+  )
+  assert.ok(hasInterruptedWork(await fetchBotsM3Snapshot(session.page)))
+  const [stopResponse] = await Promise.all([
+    session.page.waitForResponse(response =>
+      response.request().method() === 'POST' && response.url().endsWith('/groups/' + roomId + '/stop'),
+    ),
+    session.page.locator('[data-omx-room-stop="true"]').click(),
+  ])
+  assert.equal(stopResponse.ok(), true, 'Stop All must succeed for a mix of live and cold members')
+  assert.equal((await stopResponse.json()).result?.stopped, true)
+  await waitForM3Snapshot(
+    session.page,
+    snap => !hasInterruptedWork(snap) && (snap.roomSpeakers?.[roomId]?.length ?? 0) === 0,
+    'Stop All settled the cold work and the live speaker',
+  )
+  await sendGroupMessage(session.page, '@策划编辑 M3_FRESH_AFTER_STOP')
+  await waitForRoomMessageText(session.page, 'M3_FRESH_REPLY_OK', 25_000)
+  assert.equal(gateway.getChatRequests().filter(isFreshPost).length, 1)
+  assert.equal(gateway.getChatRequests().filter(isInterruptedPostRequest).length, 0)
+  await recordStep(
+    'AC-3',
+    'room-stop-after-restart',
+    'Stop a live speaker and a cold pending delivery, then address the previously interrupted member',
+    'The pending work cleared and only the fresh post ran once.',
   )
 
   return {

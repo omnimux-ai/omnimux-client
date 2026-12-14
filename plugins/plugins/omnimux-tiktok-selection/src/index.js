@@ -7,6 +7,7 @@ import { createSelectionScheduler } from './scheduler.js'
 import { createSelectionStore } from './store.js'
 import { createThreeGateEngine } from './three-gate.js'
 import { registerSelectionSkills } from './selection-skills.js'
+import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
 
 export const name = 'omnimux-tiktok-selection'
 export const inject = ['tools', 'systemPrompt']
@@ -35,27 +36,6 @@ export const TIKTOK_SELECTION_TOOL_NAMES = Object.freeze([
 const SELECTION_SYSTEM_PROMPT = `This workspace includes the OmniMux TikTok Winning-Product Selection workbench (omnimux-tiktok-selection).
 Use tiktok_selection_* tools for TikTok Shop hot-ranking discovery, keyword product search, external CSV/JSON snapshot import, 3-gate batch screening (G1 quantitative acceleration filter, G2 channel product-card share check, G3 local risk words + Hub headlessSkill brand/TRO/excluded-category compliance audit), library management, creative script/image/video generation, syncing winners into omnimux-products, scheduled auto-selection, and risk-word governance.
 Always run tiktok_selection_gate_dry_run before creating large 3-gate tasks when scale is uncertain. Destructive removals require confirm: true. Never fabricate missing channel or 28d metrics.`
-
-function objectParams(fields) {
-  const properties = {}
-  const required = []
-  for (const [key, spec] of Object.entries(fields)) {
-    const { required: isRequired, ...rest } = spec
-    properties[key] = rest
-    if (isRequired) required.push(key)
-  }
-  return {
-    type: 'object',
-    properties,
-    ...(required.length > 0 ? { required } : {}),
-    additionalProperties: false,
-  }
-}
-
-const jsonOut = {
-  schema: { type: 'object', additionalProperties: true },
-  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-}
 
 export function apply(ctx, config = {}) {
   if (isProductionReleaseChannel({ moduleUrl: import.meta.url, config })) {

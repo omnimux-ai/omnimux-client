@@ -12,7 +12,7 @@
  *   ignored by the gateway.
  */
 
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 const API = '/api/social/v1/analytics'
 

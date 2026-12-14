@@ -7,9 +7,11 @@ import {
   fillEditableField,
   readCdpPageSnapshot,
   sleep,
+  uploadStagedCover,
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
+import { waitForUploadAndSubmitReady } from './upload-wait.js'
 
 const YT_VISIBILITY_RADIO = {
   public: 'PUBLIC',
@@ -86,6 +88,14 @@ export function createYouTubeAdapter() {
         await fillEditableField(cdp, ['ytcp-video-description #textbox', '#description-textarea #textbox'], descText.slice(0, 5000))
       }
 
+      if (record.mode === 'video' && record.coverMode === 'custom' && record.cover?.objectPath) {
+        await uploadStagedCover(cdp, record.cover, {
+          triggerSelectors: ['button', '[role="button"]', 'ytcp-thumbnail-uploader'],
+          triggerPattern: '^(upload thumbnail|upload file|上传缩略图|上传图片)$',
+          confirmPattern: '',
+        })
+      }
+
       // Mark not made for kids if present
       const kidsPos = (await cdp.evalAllFrames(`(() => {
         const el = document.querySelector('tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"]');
@@ -113,7 +123,7 @@ export function createYouTubeAdapter() {
       return { visibilitySet: radioName, message: 'YouTube Studio video uploaded and configured; ready for single-click Publish.' }
     },
 
-    async submitCdp({ cdp, record, tracker }) {
+    async submitCdp({ cdp, record, tracker, signal, uploadTimeoutMs, onProgress }) {
       const visibility = record.visibility || 'private'
       const radioName = YT_VISIBILITY_RADIO[visibility] || 'PRIVATE'
       if (visibility !== 'public') {
@@ -123,20 +133,24 @@ export function createYouTubeAdapter() {
         }
       }
 
-      const doneBtn = await waitUntil(async () => {
-        const res = await cdp.evalAllFrames(`(() => {
-          const btn = document.querySelector('#done-button');
-          if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') return null;
-          const r = btn.getBoundingClientRect();
-          if (r.width <= 1 || r.height <= 1) return null;
-          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-        })()`)
-        return res.find((r) => r?.value)?.value || null
-      }, { timeoutMs: 30_000, intervalMs: 500 })
+      const waitRes = await waitForUploadAndSubmitReady(cdp, {
+        selectors: ['#done-button', 'ytcp-button#done-button'],
+        patternSource: '',
+        maxTotalMs: uploadTimeoutMs,
+        signal,
+        dismissOverlays: dismissOptionalModals,
+        onProgress,
+      })
 
-      if (!doneBtn) {
-        return { ok: false, status: 'failed', reasonCode: 'done_button_unavailable', message: 'YouTube Publish/Save button unavailable.' }
+      if (!waitRes.ok) {
+        return {
+          ok: false,
+          status: waitRes.status || 'failed',
+          reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'done_button_unavailable' : waitRes.reasonCode,
+          message: waitRes.message || 'YouTube Publish/Save button unavailable.',
+        }
       }
+      const doneBtn = waitRes.button
 
       tracker.clickDispatched = true
       await cdp.clickPoint(doneBtn.x, doneBtn.y)

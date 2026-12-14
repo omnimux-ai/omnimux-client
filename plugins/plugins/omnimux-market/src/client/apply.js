@@ -49,32 +49,55 @@
       if (!slots) return;
       ctx.inject(["locale"], (c) => {
         if (c.locale) {
+          const bindLocale = () => {
+            marketRuntime.locale = c.locale;
+            return () => {
+              if (marketRuntime.locale === c.locale) marketRuntime.locale = null;
+            };
+          };
+          const syncSidebarLocale = () => {
+            if (typeof window !== "undefined") {
+              const entryLabel = document.querySelector(".omnimux-market-entry .omnimux-sidebar-nav-entry-label");
+              const entryBtn = document.querySelector(".omnimux-market-entry");
+              const titleText = lookup("plaza.title") || "Skills & Experts";
+              if (entryLabel) entryLabel.textContent = titleText;
+              if (entryBtn) {
+                entryBtn.title = titleText;
+                entryBtn.setAttribute("aria-label", titleText);
+              }
+            }
+          };
           try {
-            if (typeof window !== "undefined") window.__omnimuxLocale = c.locale;
+            if (typeof c.effect === "function") {
+              c.effect(bindLocale, "omnimux-market-locale-ref");
+            } else {
+              bindLocale();
+            }
             if (typeof c.locale.subscribe === "function") {
-              c.locale.subscribe(() => {
-                if (typeof window !== "undefined") {
-                  const entryLabel = document.querySelector(".omnimux-market-entry .omnimux-sidebar-nav-entry-label");
-                  const entryBtn = document.querySelector(".omnimux-market-entry");
-                  const titleText = lookup("plaza.title") || "Skills & Experts";
-                  if (entryLabel) entryLabel.textContent = titleText;
-                  if (entryBtn) {
-                    entryBtn.title = titleText;
-                    entryBtn.setAttribute("aria-label", titleText);
-                  }
-                }
-              });
+              if (typeof c.effect === "function") {
+                c.effect(() => {
+                  const unsub = c.locale.subscribe(syncSidebarLocale);
+                  return typeof unsub === "function" ? unsub : () => {};
+                }, "omnimux-market-sidebar-locale-sync");
+              } else {
+                c.locale.subscribe(syncSidebarLocale);
+              }
             }
           } catch {}
         }
         if (!c.locale || typeof c.locale.register !== "function") return;
-        c.effect(() => {
+        const registerLocales = () => {
           try {
             return c.locale.register("omnimux-market", { zh: ZH, en: EN });
           } catch {
             return () => {};
           }
-        }, "omnimux-market-locale");
+        };
+        if (typeof c.effect === "function") {
+          c.effect(registerLocales, "omnimux-market-locale");
+        } else {
+          registerLocales();
+        }
       });
       ctx.effect(() => ensureCss(), "omnimux-market-style");
 

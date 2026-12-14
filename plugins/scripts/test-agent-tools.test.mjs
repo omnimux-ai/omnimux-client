@@ -3,9 +3,9 @@
  * @description DSH 全局 Agent 插件工具测试套件自动化自测用例 (Node.js test runner)
  */
 
-import { test, describe } from 'node:test';
+import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadAllPluginTools } from './agent-tools-suite/loader.mjs';
+import { loadAllPluginSurfaces } from './agent-tools-suite/loader.mjs';
 import { validateToolContract } from './agent-tools-suite/schema-lint.mjs';
 import { testToolExecution } from './agent-tools-suite/execution-guard.mjs';
 import { testToolSecurity } from './agent-tools-suite/security-guard.mjs';
@@ -22,7 +22,9 @@ import {
 import { createMockToolContext } from './agent-tools-suite/mock-context.mjs';
 
 describe('DSH Agent Tools Unified Test Suite', async () => {
-  const allToolsMap = await loadAllPluginTools(process.cwd());
+  const surfaces = await loadAllPluginSurfaces();
+  const allToolsMap = surfaces.tools;
+  after(() => surfaces.cleanup());
 
   test('Tool Discovery: 成功动态加载所有插件工具', () => {
     assert.ok(allToolsMap.size > 0, '应该能够发现并装载插件工具');
@@ -52,6 +54,7 @@ describe('DSH Agent Tools Unified Test Suite', async () => {
     let audited = 0;
     for (const tool of allToolsMap.values()) {
       const res = await testToolSecurity(tool);
+      assert.equal(res.ok, true, `工具 [${tool.name}] 未通过安全门禁: ${res.error}`);
       if (res.isDestructive) audited++;
     }
     assert.ok(audited > 0, '应成功审计出破坏性操作工具');

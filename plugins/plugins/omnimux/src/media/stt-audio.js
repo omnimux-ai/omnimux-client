@@ -1,23 +1,14 @@
-import { lookup as dnsLookup } from 'node:dns/promises'
-import { readFileSync } from 'node:fs'
-import { request as httpRequest } from 'node:http'
-import { request as httpsRequest } from 'node:https'
 import { basename } from 'node:path'
-import { isIP } from 'node:net'
-import { Readable } from 'node:stream'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import {
-  REDIRECT_STATUSES as AUDIO_REDIRECT_STATUSES,
-  createPinnedLookup,
-  isPrivateHostname,
-  normalizeHostname,
-  resolvePublicHost,
-} from '../../lib/host-kit.js'
-import { readBoundedBody } from './read-bounded-body.js'
-import { OmnimuxError } from './errors.js'
+  decodeMediaDataUri,
+  fetchPublicRemoteMedia,
+  isPublicMediaUrl,
+  readLocalMediaFile,
+} from './source-loader.js'
 
 // Remote audio shares the 200 MiB media-probe transport ceiling.
 export const MAX_REMOTE_AUDIO_BYTES = 200 * 1024 * 1024
-const MAX_AUDIO_REDIRECTS = 5
 
 const AUDIO_EXT_BY_MIME = Object.freeze({
   'audio/mpeg': '.mp3',
@@ -38,88 +29,12 @@ function isOfficialHttpsAudioUrl(parsed) {
   return host === 'omnimux.ai' || host.endsWith('.omnimux.ai')
 }
 
-/**
- * Classify URL-first candidates without DNS or network probes. Remote reachability
- * remains the provider's responsibility; local/private sources require bytes.
- * @param {unknown} audio
- * @returns {boolean}
- */
-export function isPublicAudioUrl(audio) {
-  if (typeof audio !== 'string' || !/^https?:\/\//i.test(audio.trim())) return false
-  try {
-    const url = new URL(audio.trim())
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
-    if (url.username || url.password) return false
-    if (isPrivateHostname(url.hostname)) return false
-    const host = normalizeHostname(url.hostname)
-    return isIP(host) !== 0 || host.includes('.')
-  } catch {
-    return false
-  }
-}
-
-async function resolveSafeAudioTarget(rawUrl, lookup = dnsLookup) {
-  try {
-    return await resolvePublicHost(rawUrl, { lookup, requireDotInHostname: true })
-  } catch (err) {
-    if (err?.code === 'dns-lookup-failed') {
-      throw new OmnimuxError('omnimux-download-failed', `audio host DNS resolution failed: ${err.host || rawUrl}`)
-    }
-    if (err?.code === 'dns-empty') {
-      throw new OmnimuxError('omnimux-download-failed', `audio host resolved to no addresses: ${err.host || rawUrl}`)
-    }
-    if (err?.code === 'non-public-ip') {
-      throw new OmnimuxError('omnimux-invalid-request', `audio host resolved to non-public IP: ${err.host || rawUrl}`)
-    }
-    throw new OmnimuxError('omnimux-invalid-request', `audio URL target is not a public http(s) host: ${rawUrl}`)
-  }
-}
-
-function pinnedAudioFetch(target, headers, signal, requestImpl) {
-  const request = requestImpl ?? (target.url.protocol === 'https:' ? httpsRequest : httpRequest)
-  return new Promise((resolve, reject) => {
-    const pinnedLookup = createPinnedLookup(target.addresses)
-    const req = request(target.url, {
-      method: 'GET',
-      headers: { ...headers, 'accept-encoding': 'identity' },
-      signal,
-      agent: false,
-      lookup: pinnedLookup,
-      ...(target.url.protocol === 'https:' && isIP(target.host) === 0 ? { servername: target.host } : {}),
-    }, (incoming) => {
-      try {
-        const status = incoming.statusCode ?? 500
-        if (status < 200 || status > 599) {
-          incoming.resume()
-          reject(new OmnimuxError('omnimux-download-failed', `audio server returned invalid HTTP status: ${status}`))
-          return
-        }
-        const resHeaders = new Headers()
-        for (const [k, v] of Object.entries(incoming.headers)) {
-          if (v !== undefined) resHeaders.set(k, Array.isArray(v) ? v.join(', ') : String(v))
-        }
-        if ([204, 205, 304].includes(status) || AUDIO_REDIRECT_STATUSES.has(status)) {
-          incoming.on('error', reject)
-          incoming.resume()
-          resolve(new Response(null, { status, headers: resHeaders }))
-          return
-        }
-        resolve(new Response(Readable.toWeb(incoming), { status, headers: resHeaders }))
-      } catch (err) {
-        incoming.destroy()
-        req.destroy()
-        reject(err)
-      }
-    })
-    req.on('error', reject)
-    req.end()
-  })
-}
+export { isPublicMediaUrl as isPublicAudioUrl }
 
 /**
  * Resolve an absolute path, http(s) URL or data URI into uploadable audio.
  * @param {string} audio
- * @param {{ fetcher?: typeof fetch, lookup?: typeof dnsLookup, requestImpl?: typeof httpsRequest, apiKey?: string, signal?: AbortSignal }} [deps]
+ * @param {{ fetcher?: typeof fetch, lookup?: Function, requestImpl?: Function, apiKey?: string, signal?: AbortSignal }} [deps]
  * @returns {Promise<{ bytes: Buffer, filename: string, contentType: string }>}
  */
 export async function loadAudioBytes(audio, deps = {}) {
@@ -129,91 +44,42 @@ export async function loadAudioBytes(audio, deps = {}) {
   }
 
   if (value.startsWith('data:')) {
-    const comma = value.indexOf(',')
-    const header = comma >= 0 ? value.slice(5, comma) : ''
-    const payload = comma >= 0 ? value.slice(comma + 1) : ''
-    if (!payload) {
-      throw new OmnimuxError('omnimux-invalid-request', 'audio data URI has no payload')
-    }
-    const bytes = Buffer.from(payload, 'base64')
-    return audioFromBytes(bytes, header.split(';')[0], 'audio')
+    const decoded = decodeMediaDataUri(value, {
+      label: 'audio',
+      allowEmptyMediaType: true,
+      rejectEmpty: true,
+      stripBase64Whitespace: false,
+      emptyMessage: 'audio data URI has no payload',
+    })
+    return audioFromBytes(decoded.data, decoded.mediaType || '', 'audio')
   }
 
   if (/^https?:\/\//i.test(value)) {
-    let current = value
-    let response = null
-    for (let hop = 0; hop <= MAX_AUDIO_REDIRECTS; hop += 1) {
-      // When a unit test injects a stub `fetcher` (never globalThis.fetch) without
-      // `lookup`, only run literal host validation so offline tests with mock domains
-      // keep passing; production always runs full DNS resolution + pinned socket connect.
-      const useInjectedFetcher = typeof deps.fetcher === 'function' && deps.fetcher !== globalThis.fetch
-      let target
-      if (useInjectedFetcher && !deps.lookup) {
-        if (!isPublicAudioUrl(current)) {
-          throw new OmnimuxError('omnimux-invalid-request', `audio URL target is not a public http(s) host: ${current}`)
-        }
-        const parsed = new URL(current)
-        target = { url: parsed, host: parsed.hostname, addresses: [] }
-      } else {
-        target = await resolveSafeAudioTarget(current, deps.lookup)
-      }
-      /** @type {Record<string, string>} */
-      const headers = {}
-      if (deps.apiKey?.trim() && isOfficialHttpsAudioUrl(target.url)) {
-        headers.authorization = `Bearer ${deps.apiKey.trim()}`
-      }
-      const res = useInjectedFetcher
-        ? await deps.fetcher(target.url.href, {
-            headers,
-            redirect: 'manual',
-            ...(deps.signal ? { signal: deps.signal } : {}),
-          })
-        : await pinnedAudioFetch(target, headers, deps.signal, deps.requestImpl)
-      if (AUDIO_REDIRECT_STATUSES.has(res.status)) {
-        await res.body?.cancel?.().catch(() => {})
-        const location = res.headers?.get?.('location')
-        if (!location) {
-          throw new OmnimuxError('omnimux-download-failed', 'audio redirect missing location')
-        }
-        if (hop >= MAX_AUDIO_REDIRECTS) {
-          throw new OmnimuxError('omnimux-download-failed', 'audio download exceeded redirect limit')
-        }
-        try {
-          current = new URL(location, target.url).href
-        } catch {
-          throw new OmnimuxError('omnimux-invalid-request', 'audio redirect target is invalid')
-        }
-        continue
-      }
-      response = res
-      break
-    }
-    if (!response || !response.ok) {
-      await response?.body?.cancel?.().catch(() => {})
-      throw new OmnimuxError('omnimux-download-failed', `audio download failed: ${response?.status ?? 0}`, { status: response?.status ?? 0 })
-    }
-    let bytes
-    try {
-      bytes = Buffer.from(await readBoundedBody(response, MAX_REMOTE_AUDIO_BYTES, { signal: deps.signal, message: `audio exceeds ${MAX_REMOTE_AUDIO_BYTES} bytes` }))
-    } catch (error) {
-      throw new OmnimuxError('omnimux-download-failed', error instanceof Error ? error.message : String(error))
-    }
-    const filename = basename(new URL(current).pathname) || 'audio'
-    const headerType = typeof response.headers?.get === 'function'
-      ? String(response.headers.get('content-type') ?? '').split(';')[0].trim()
-      : ''
-    return audioFromBytes(bytes, headerType, filename)
+    const fetched = await fetchPublicRemoteMedia(value, {
+      label: 'audio',
+      maxBytes: MAX_REMOTE_AUDIO_BYTES,
+      errorCode: 'omnimux-download-failed',
+      fetcher: deps.fetcher,
+      lookup: deps.lookup,
+      requestImpl: deps.requestImpl,
+      signal: deps.signal,
+      resolveHeaders: (parsed) => (
+        deps.apiKey?.trim() && isOfficialHttpsAudioUrl(parsed)
+          ? { authorization: `Bearer ${deps.apiKey.trim()}` }
+          : {}
+      ),
+      formatHttpError: (status) => `audio download failed: ${status}`,
+    })
+    return audioFromBytes(fetched.data, fetched.contentType || '', fetched.name || 'audio')
   }
 
-  let bytes
-  try {
-    bytes = readFileSync(value)
-  } catch (error) {
-    throw new OmnimuxError('omnimux-invalid-request', `audio file is not readable: ${value}`, {
-      cause: error instanceof Error ? error : undefined,
-    })
-  }
-  return audioFromBytes(bytes, '', basename(value) || 'audio')
+  const loaded = await readLocalMediaFile(value, {
+    label: 'audio',
+    signal: deps.signal,
+    asBuffer: true,
+    wrapIoErrors: true,
+  })
+  return audioFromBytes(loaded.data, '', basename(loaded.filePath) || 'audio')
 }
 
 /** @param {Buffer} bytes @param {string} declaredType @param {string} filename */

@@ -588,6 +588,173 @@ test('bulk resume holds unresolved room deliveries until the individual work is 
   assert.deepEqual(db.resumeWork(room.workId, { resumeChain: false }).resumedWorkIds, [room.workId])
 })
 
+function beginDelegatedDelivery(db, parent, { kind = 'task', roomId } = {}) {
+  const child = db.createWork({
+    botId: 'worker', kind, roomId,
+    originKind: kind === 'room_work' ? 'group' : 'bot',
+    workRef: 'W87', sessionId: 'delegated-session',
+  }).work
+  const callId = 'first-delegation'
+  const result = db.createCall({
+    callId,
+    parentWorkId: parent.workId,
+    childWorkId: child.workId,
+    callerBotId: parent.botId,
+    calleeBotId: child.botId,
+    roomId,
+    initialMessage: { bodyPreview: 'Apply the change', dshIdempotencyKey: 'original' },
+  })
+  db.parkWaiting(parent.workId)
+  const claim = db.claimReady({ workId: child.workId })
+  const { deliveryKey } = db.beginDeliveryAttempt({ workId: child.workId, claimToken: claim.claimToken, idempotencyKey: 'original' })
+  return {
+    child, callId, wait: result.wait,
+    reconcile: proof => db.reconcileDeliveryStatus({
+      workId: child.workId, autoSettle: true, resumePending: true,
+      deliveryStatus: { status: 'failed', consumed: true, idempotencyKey: deliveryKey, ...proof },
+    }),
+  }
+}
+
+test('uncertain tool outcomes hold the delegated input and notify its caller once', async t => {
+  const failure = { code: 'TIMEOUT', message: 'private provider detail' }
+  const cases = [
+    ['interrupted tool in a failed turn', { error: { ...failure, code: 'INVALID_REQUEST' }, toolCalls: 1, interruptedTools: ['private tool detail'] }],
+    ['interrupted tool in an aborted turn', { status: 'aborted', toolCalls: 1, interruptedTools: ['private tool detail'] }],
+    ['transient failure after a tool result', { error: failure, toolCalls: 2 }],
+    ['transient failure with unavailable tool evidence', { error: failure }],
+  ]
+  for (const [name, proof] of cases) {
+    await t.test(name, t => {
+      const { db } = makeDb(t)
+      const caller = db.ensureForegroundWork({ botId: 'caller' }).work
+      const { child, callId, wait, reconcile } = beginDelegatedDelivery(db, caller)
+      db.receiveMessage({ workId: child.workId, kind: 'revise', bodyPreview: 'Change the plan' })
+
+      const first = reconcile(proof)
+      assert.equal(first.action, 'needs_verification')
+      assert.equal(first.work.pauseReason, 'interrupted_tools')
+      assert.equal(first.work.activeDeliveryKey, null)
+      assert.deepEqual(first.wokenParents, [caller.workId])
+      assert.deepEqual(db.listInbox(child.workId, { unreadOnly: true }).map(row => row.bodyPreview), ['Change the plan'])
+      assert.equal(db.claimReady({ workId: child.workId }), undefined)
+      assert.equal(db.getCall(callId).status, 'open')
+      assert.equal(db.listWaits({ workId: caller.workId, status: 'open' })[0].waitId, wait.waitId)
+
+      const notice = db.claimReady({ workId: caller.workId }).unreadMessages[0]
+      assert.equal(notice.callId, callId)
+      assert.equal(notice.payload.interrupted, true)
+      assert.match(notice.payload.renderedText, /W87.*verify.*omnimux_bot_cancel_work/is)
+      assert.doesNotMatch(JSON.stringify(notice), /private provider detail|private tool detail/)
+      assert.equal(reconcile(proof).action, 'keep_paused')
+      db.pauseWork(child.workId, { status: 'needs_verification', reason: 'interrupted_tools' })
+      assert.equal(db.listInbox(caller.workId).length, 1)
+    })
+  }
+})
+
+test('chain pause and resume preserve sibling delegations awaiting tool verification', async t => {
+  for (const pauseChain of [true, false]) {
+    await t.test(pauseChain ? 'chain pause' : 'chain resume', t => {
+      const { db } = makeDb(t)
+      const caller = db.createWork({ botId: 'caller', kind: 'task' }).work
+      const { child, reconcile } = beginDelegatedDelivery(db, caller)
+      const sibling = db.createWork({ botId: 'sibling', kind: 'task', rootWorkId: caller.rootWorkId }).work
+      db.receiveMessage({ workId: child.workId, kind: 'revise', bodyPreview: 'New input' })
+      reconcile({ error: { code: 'TIMEOUT' }, toolCalls: 1 })
+      const hold = db.getWork(child.workId)
+      assert.equal(hold.pauseReason, 'interrupted_tools')
+      const paused = db.pauseWork(sibling.workId, { pauseChain, reason: 'operator' })
+      assert.ok(paused.pausedWorkIds.includes(sibling.workId))
+      assert.equal(paused.pausedWorkIds.includes(child.workId), false)
+      assert.deepEqual(db.getWork(child.workId).pauseDetail, hold.pauseDetail)
+      const resumed = db.resumeWork(sibling.workId)
+      assert.ok(resumed.resumedWorkIds.includes(sibling.workId))
+      assert.equal(resumed.resumedWorkIds.includes(child.workId), false)
+      assert.equal(db.getWork(child.workId).status, 'needs_verification')
+      assert.equal(db.claimReady({ workId: child.workId }), undefined)
+      assert.ok(db.resumeWork(child.workId).resumedWorkIds.includes(child.workId))
+      assert.deepEqual(db.claimReady({ workId: child.workId }).unreadMessages.map(row => row.bodyPreview), ['New input'])
+    })
+  }
+})
+
+test('another interrupted delivery on an open call notifies the waiting caller again', t => {
+  const { db } = makeDb(t)
+  const caller = db.ensureForegroundWork({ botId: 'caller' }).work
+  const { child, callId, reconcile } = beginDelegatedDelivery(db, caller)
+  const failedProof = { error: { code: 'TIMEOUT' }, toolCalls: 1 }
+
+  for (const deliveryKey of ['original', 'revised']) {
+    if (deliveryKey === 'revised') {
+      db.receiveMessage({ workId: child.workId, kind: 'revise', bodyPreview: 'Continue from the saved artifact' })
+      assert.equal(db.resumeWork(child.workId, { resumeChain: false }).resumed, true)
+      const claim = db.claimReady({ workId: child.workId })
+      assert.deepEqual(claim.unreadMessages.map(message => message.bodyPreview), ['Continue from the saved artifact'])
+      db.beginDeliveryAttempt({ workId: child.workId, claimToken: claim.claimToken, idempotencyKey: deliveryKey })
+    }
+
+    const proof = { ...failedProof, idempotencyKey: deliveryKey }
+    const result = reconcile(proof)
+    assert.deepEqual(result.wokenParents, [caller.workId])
+    assert.equal(reconcile(proof).action, 'keep_paused')
+    db.pauseWork(child.workId, {
+      status: 'needs_verification', reason: 'interrupted_tools', detail: result.work.pauseDetail, notifyCaller: true,
+    })
+    const callerClaim = db.claimReady({ workId: caller.workId })
+    assert.equal(callerClaim.unreadMessages.length, 1)
+    assert.equal(callerClaim.unreadMessages[0].payload.interrupted, true)
+    db.yieldWork({ workId: caller.workId, claimToken: callerClaim.claimToken, ackThroughSeq: callerClaim.claimedInboxSeq })
+    assert.equal(db.getWork(caller.workId).status, 'waiting')
+    assert.equal(db.getCall(callId).status, 'open')
+  }
+  assert.equal(db.listInbox(caller.workId).length, 2)
+})
+
+test('a consumed safe failure preserves newer delegation input, including a result gated by another wait', async t => {
+  for (const kind of ['revise', 'result', null]) {
+    await t.test(kind ?? 'no newer input', t => {
+      const { db } = makeDb(t)
+      const caller = db.ensureForegroundWork({ botId: 'caller' }).work
+      const { child, callId, reconcile } = beginDelegatedDelivery(db, caller)
+      if (kind === 'result') {
+        const pending = db.createWork({ botId: 'sibling', kind: 'task' }).work
+        db.createCall({ parentWorkId: child.workId, childWorkId: pending.workId, callerBotId: child.botId, calleeBotId: pending.botId })
+      }
+      if (kind) db.receiveMessage({ workId: child.workId, kind, bodyPreview: 'New input' })
+
+      const result = reconcile({ error: { code: 'TIMEOUT' }, toolCalls: 0 })
+      assert.equal(result.work.status, kind === 'revise' ? 'queued' : kind === 'result' ? 'waiting' : 'failed')
+      assert.equal(db.getCall(callId).status, kind ? 'open' : 'failed')
+      assert.deepEqual(db.listInbox(child.workId, { unreadOnly: true }).map(row => row.bodyPreview), kind ? ['New input'] : [])
+      assert.equal(db.listInbox(caller.workId).some(row => row.payload?.interrupted === true), false)
+      if (kind === 'revise') {
+        assert.deepEqual(db.claimReady({ workId: child.workId }).unreadMessages.map(row => row.bodyPreview), ['New input'])
+      } else if (kind === 'result') {
+        assert.equal(db.claimReady({ workId: child.workId }), undefined)
+      }
+    })
+  }
+})
+
+test('delegation verification does not send interruption notices to rooms or closed callers', async t => {
+  for (const scope of ['room', 'closed caller']) {
+    await t.test(scope, t => {
+      const { db } = makeDb(t)
+      const room = scope === 'room'
+      const parent = room
+        ? db.createWork({ botId: 'room-member', kind: 'room_work', roomId: 'room', originKind: 'group' }).work
+        : db.ensureForegroundWork({ botId: 'caller' }).work
+      const { reconcile } = beginDelegatedDelivery(db, parent)
+      if (!room) db.stopWork(parent.workId)
+      const result = reconcile({ interruptedTools: ['tool'], toolCalls: 1 })
+      assert.equal(result.action, 'needs_verification')
+      assert.deepEqual(result.wokenParents, [])
+      assert.equal(db.listInbox(parent.workId).length, 0)
+    })
+  }
+})
+
 test('a pending handoff cannot wake until its original task and session bind exactly once', t => {
   const { db } = makeDb(t)
   for (const kind of ['request', 'revise', 'answer']) {

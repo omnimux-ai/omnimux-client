@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { inspect } from 'node:util'
 import { test } from 'node:test'
 import { classifyChannelFailure, hasChannelEvidence, hasGroupFailoverEvidence, SAFE_CHANNEL_MESSAGE } from './channel-classifier.js'
-import { OmnimuxError, unwrapAdapterError } from '../media/errors.js'
+import { OmnimuxError, unwrapAdapterError } from '../errors/omnimux-error.js'
 
 const raw = '[omnimux:ADAPTER_FAILED] Adapter openai-compatible failed: 分组 auto 下模型 grok-imagine-image-2 无可用渠道 (distributor) (request id: secret-id)'
 const forbidden = /ADAPTER_FAILED|openai-compatible|distributor|分组 auto|request id|secret-id/i

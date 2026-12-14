@@ -8,6 +8,7 @@ import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import fc from 'fast-check'
 import { createBotRuntime } from './index.js'
+import { deliver } from './sessions.js'
 import { hash, parseInput } from './state.js'
 import { apply } from '../index.js'
 
@@ -171,6 +172,7 @@ function fixture() {
           start: 0,
           inserted: [message],
         })
+        if (state.afterPrompt) await state.afterPrompt(input)
         if (state.promptFailure) throw new Error('Native response lost after enqueue')
         return { accepted: true }
       },
@@ -207,9 +209,9 @@ function persistedTask(state, botId, taskId) {
   return Object.values(state.bots).find(bot => bot.id === botId)?.tasks.find(task => task.id === taskId)
 }
 
-async function makeRuntime(t, model = fixture()) {
+async function makeRuntime(t, model = fixture(), options) {
   t.after(() => rmSync(model.state.dshHome, { recursive: true, force: true }))
-  const runtime = await createBotRuntime(model.ctx)
+  const runtime = await createBotRuntime(model.ctx, options)
   t.after(() => runtime.close())
   return { ...model, runtime }
 }
@@ -943,6 +945,402 @@ test('native queue and steer refuse input during close and on cold historical se
   await makeRuntime(t, model)
   await assert.rejects(prompt(task.sessionId, 'native-cold-history'), { code: 'stale' })
   assert.deepEqual(splices(task.sessionId).map(event => event.data.inserted[0].source.rpcId), ['native-before-close'])
+})
+
+const EXPLICIT_SEND_TIMEOUT_MS = 85
+
+async function withSendTestDeadline(promise) {
+  let timeout
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Explicit send or independent Bot write remained blocked on native I/O')), 1800)
+      }),
+    ])
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+function sendOperation(saved, requestId, panel = false) {
+  const key = panel ? hash(JSON.stringify(['sendTask', undefined, requestId])) : hash(requestId)
+  return Object.entries(saved.operations).find(([id]) => id === key)?.[1]
+}
+
+async function checkHeldWriter(t, mode) {
+  const model = fixture()
+  const options = { deliveryTimeoutMs: EXPLICIT_SEND_TIMEOUT_MS }
+  const { state, runtime, append } = await makeRuntime(t, model, options)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const sessionId = mode === 'foreground' ? bot.sessionId : task.sessionId
+  const agent = state.controllers.get(sessionId)
+  const requestId = 'held-writer'
+  const body = mode === 'panel' ? { requestId, text: 'Check the result.' } : {
+    ...message(task, requestId),
+    ...(mode === 'foreground' ? { expectedSessionId: sessionId, logicalAddress: 'foreground:' + bot.botId } : {}),
+  }
+  const send = (target, requestSignal) => target.handleHttpRequest({
+    method: 'POST', subpath: mode === 'panel' ? 'tasks/' + task.taskId + '/send' : 'actions',
+    body, signal: requestSignal,
+  })
+  let steers = 0
+  if (mode === 'panel') {
+    agent.steer = msg => {
+      steers++
+      append(agent.session, 'agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [msg] })
+    }
+  }
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const drained = Promise.withResolvers()
+  state.beforeFlush = async session => {
+    if (session !== agent.session) return
+    entered.resolve()
+    await release.promise
+    drained.resolve()
+  }
+  const client = new AbortController()
+  const sending = send(runtime, client.signal).then(result => ({ result }), error => ({ error }))
+  let independent, repeated
+  try {
+    await withSendTestDeadline(entered.promise)
+    client.abort()
+    independent = runtime.run({ ...newBot, requestId: 'independent-write', name: 'Independent' })
+    repeated = send(runtime).then(result => ({ result }), error => ({ error }))
+    assert.equal((await withSendTestDeadline(sending)).error?.code, 'unknown-delivery')
+    assert.ok((await withSendTestDeadline(independent)).botId)
+    assert.equal((await withSendTestDeadline(repeated)).error?.code, 'unknown-delivery')
+    assert.equal(sendOperation(state.saved, requestId, mode === 'panel').stage, 'dispatching')
+    assert.equal(state.leases, 0)
+    assert.equal(state.persisted.get(sessionId).events.filter(event => event.type === 'agent/inbox/spliced').length, 0)
+    assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length + steers, 1)
+  } finally {
+    release.resolve()
+    await Promise.allSettled([sending, independent, repeated])
+    state.beforeFlush = undefined
+  }
+  await drained.promise
+  await new Promise(setImmediate)
+  assert.equal(state.persisted.get(sessionId).events.filter(event => event.type === 'agent/inbox/spliced').length, 1)
+  assert.equal(sendOperation(state.saved, requestId, mode === 'panel').stage, 'dispatching', 'a late flush cannot complete the timed-out request')
+  const next = mode === 'foreground' ? undefined : await runtime.run(taskAction('nextPart', task))
+  await runtime.close()
+  model.evict()
+  const { runtime: restarted } = await makeRuntime(t, model, options)
+  const expected = mode === 'panel' ? task : { sessionId }
+  assert.deepEqual(await send(restarted), expected)
+  assert.deepEqual(await send(restarted), expected)
+  assert.equal(sendOperation(state.saved, requestId, mode === 'panel').stage, 'complete')
+  if (next) assert.equal(restarted.snapshot().bots.find(item => item.id === bot.botId).tasks[0].sessionId, next.sessionId)
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length + steers, 1)
+  assert.equal(state.leases, 0)
+}
+
+test('explicit delivery deadline releases a held writer for foreground', { timeout: 6000 }, t => checkHeldWriter(t, 'foreground'))
+test('explicit delivery deadline releases a held writer for task', { timeout: 6000 }, t => checkHeldWriter(t, 'task'))
+test('explicit delivery deadline releases a held writer for panel', { timeout: 6000 }, t => checkHeldWriter(t, 'panel'))
+
+async function checkTaskBrief(t, accepted) {
+  const model = fixture()
+  const options = { deliveryTimeoutMs: EXPLICIT_SEND_TIMEOUT_MS }
+  const { state, runtime } = await makeRuntime(t, model, options)
+  const bot = await runtime.run(newBot)
+  const request = newTask(bot.botId, { brief: 'Review the draft.' })
+  const release = Promise.withResolvers()
+  const entered = Promise.withResolvers()
+  const hold = () => {
+    entered.resolve()
+    return release.promise
+  }
+  if (accepted) {
+    state.beforeFlush = session => {
+      if (session.events.some(event => event.type === 'agent/inbox/spliced')) return hold()
+    }
+  } else {
+    state.beforePrompt = hold
+  }
+  const sending = runtime.run(request).catch(error => error)
+  try {
+    await withSendTestDeadline(entered.promise)
+    assert.equal((await withSendTestDeadline(sending)).code, 'unknown-delivery')
+    assert.equal(runtime.snapshot().bots[0].tasks.length, 1)
+  } finally {
+    state.beforeFlush = undefined
+    state.beforePrompt = undefined
+    release.resolve()
+    await sending
+  }
+  await new Promise(setImmediate)
+  const task = runtime.snapshot().bots[0].tasks[0]
+  const events = state.live.get(task.sessionId).events
+  assert.equal(events.filter(event => event.type === 'agent/inbox/spliced').length, accepted ? 1 : 0)
+  const calls = state.calls.filter(([kind]) => kind === 'prompt').length
+  await runtime.close()
+  model.evict()
+  const { runtime: restarted } = await makeRuntime(t, model, options)
+  for (const attempt of [1, 2]) {
+    if (accepted) {
+      assert.deepEqual(await restarted.run(request), { botId: bot.botId, taskId: task.id, sessionId: task.sessionId })
+    } else {
+      await assert.rejects(restarted.run(request), { code: 'unknown-delivery' })
+    }
+    assert.equal(restarted.snapshot().bots[0].tasks.length, 1, 'single task on attempt ' + attempt)
+    assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, calls)
+  }
+}
+
+test('explicit delivery verifies the original task brief after restart', { timeout: 5000 }, t => checkTaskBrief(t, true))
+test('explicit delivery never resends an unconfirmed task brief after restart', { timeout: 5000 }, t => checkTaskBrief(t, false))
+
+async function checkLateResult(t, phase) {
+  const { state, runtime } = await makeRuntime(t, fixture(), { deliveryTimeoutMs: EXPLICIT_SEND_TIMEOUT_MS })
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const request = message(task, 'stalled-' + phase)
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const stall = async sid => {
+    if (sid !== task.sessionId) return
+    entered.resolve()
+    await release.promise
+  }
+  if (phase === 'prompt') state.afterPrompt = input => stall(input.sessionId)
+  else state.afterObservation = stall
+  let originalFlushes = 0
+  state.beforeFlush = session => {
+    if (session.header.id === task.sessionId) originalFlushes++
+  }
+  const sending = runtime.run(request).then(result => ({ result }), error => ({ error }))
+  try {
+    await withSendTestDeadline(entered.promise)
+    assert.equal((await withSendTestDeadline(sending)).error?.code, 'unknown-delivery')
+    assert.equal(sendOperation(state.saved, request.requestId).stage, 'dispatching')
+    // The original prompt was already admitted. Only its reply is late.
+    assert.equal(state.live.get(task.sessionId).events.filter(event => event.type === 'agent/inbox/spliced').length, 1)
+  } finally {
+    release.resolve()
+    await sending
+    state.afterPrompt = undefined
+    state.afterObservation = undefined
+  }
+  await new Promise(setImmediate)
+  assert.equal(state.leases, 0)
+  assert.equal(originalFlushes, 0, 'expired proof cannot start a new writer flush')
+  assert.equal(sendOperation(state.saved, request.requestId).stage, 'dispatching')
+  assert.deepEqual(await runtime.run(request), { sessionId: task.sessionId })
+  assert.equal(originalFlushes, 1)
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
+}
+
+test('explicit delivery deadline ignores a late prompt result', { timeout: 5000 }, t => checkLateResult(t, 'prompt'))
+test('explicit delivery deadline ignores a late observation result', { timeout: 5000 }, t => checkLateResult(t, 'observation'))
+
+test('explicit delivery cannot start a late foreground prompt after stopping the Bot', { timeout: 5_000 }, async t => {
+  const { runtime, state } = await makeRuntime(t, fixture(), { deliveryTimeoutMs: EXPLICIT_SEND_TIMEOUT_MS })
+  const bot = await runtime.run(newBot)
+  const agent = state.controllers.get(bot.sessionId)
+  agent.cancel = t.mock.fn()
+  const request = {
+    action: 'send', requestId: 'late-foreground', botId: bot.botId, text: 'Check status.',
+    logicalAddress: 'foreground:' + bot.botId, expectedSessionId: bot.sessionId,
+  }
+  const release = Promise.withResolvers()
+  const entered = Promise.withResolvers()
+  state.beforePrompt = () => {
+    entered.resolve()
+    return release.promise
+  }
+  const sending = runtime.run(request).catch(error => error)
+  try {
+    await withSendTestDeadline(entered.promise)
+    assert.equal((await withSendTestDeadline(sending)).code, 'unknown-delivery')
+    await assert.rejects(runtime.run(request), { code: 'unknown-delivery' })
+    await runtime.handleHttpRequest({ method: 'POST', subpath: 'bots/' + bot.botId + '/stop', body: {} })
+    assert.equal(agent.cancel.mock.callCount(), 1)
+  } finally {
+    state.beforePrompt = undefined
+    release.resolve()
+    await sending
+  }
+  await new Promise(setImmediate)
+  const inserts = () => agent.session.events.filter(event => event.type === 'agent/inbox/spliced')
+  assert.equal(inserts().length, 0)
+  await assert.rejects(runtime.run(request), { code: 'unknown-delivery' })
+  await runtime.run({ ...request, requestId: 'new-foreground' })
+  assert.equal(inserts().length, 1)
+})
+
+test('explicit delivery still blocks late foreground inserts after runtime close', { timeout: 5000 }, async t => {
+  const { runtime, state } = await makeRuntime(t, fixture(), { deliveryTimeoutMs: EXPLICIT_SEND_TIMEOUT_MS })
+  const bot = await runtime.run(newBot)
+  const session = state.live.get(bot.sessionId)
+  const release = Promise.withResolvers()
+  const entered = Promise.withResolvers()
+  state.beforePrompt = () => {
+    entered.resolve()
+    return release.promise
+  }
+  const sending = runtime.run({
+    action: 'send', requestId: 'closing-foreground', botId: bot.botId, text: 'Check status.',
+    logicalAddress: 'foreground:' + bot.botId, expectedSessionId: bot.sessionId,
+  }).catch(error => error)
+  try {
+    await withSendTestDeadline(entered.promise)
+    assert.equal((await withSendTestDeadline(sending)).code, 'unknown-delivery')
+    await withSendTestDeadline(runtime.close())
+  } finally {
+    release.resolve()
+    await sending
+  }
+  await new Promise(setImmediate)
+  assert.equal(session.events.filter(event => event.type === 'agent/inbox/spliced').length, 0)
+  assert.equal(state.handlers.get('internal/dispatch').size, 0)
+})
+
+test('explicit delivery fences outstanding prompts across Cordis plugin disposal', { timeout: 5000 }, async t => {
+  const host = new Context()
+  t.after(() => host.fiber.dispose())
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const attempted = []
+  const inserted = []
+  const service = host.plugin({
+    name: 'controller',
+    apply(ctx) {
+      ctx.provide('sessionController', {
+        async prompt({ sessionId, requestId }) {
+          attempted.push(requestId)
+          await (requestId === 'first' ? first.promise : second.promise)
+          const message = { source: { kind: 'user', rpcId: requestId } }
+          host.emit('session/event', { id: sessionId }, { type: 'agent/inbox/spliced', data: { inserted: [message] } })
+          inserted.push(requestId)
+        },
+      })
+    },
+  })
+  await service
+  let send
+  const fiber = host.plugin({
+    name: 'sender',
+    inject: ['sessionController'],
+    apply(ctx) {
+      send = requestId => deliver(ctx, { sessionId: 'original', requestId, text: 'Status', timeoutMs: EXPLICIT_SEND_TIMEOUT_MS })
+    },
+  })
+  await fiber
+  try {
+    await withSendTestDeadline(Promise.all(['first', 'second'].map(id => assert.rejects(send(id), { code: 'unknown-delivery' }))))
+    assert.deepEqual(attempted, ['first', 'second'])
+    await fiber.dispose()
+  } finally {
+    first.resolve()
+    await new Promise(setImmediate)
+    second.resolve()
+    await new Promise(setImmediate)
+  }
+  assert.deepEqual(inserted, [])
+})
+
+test('explicit delivery deadline fences a task panel admission after a late attach', { timeout: 5_000 }, async t => {
+  const model = fixture()
+  const { ctx, state, runtime, evict } = await makeRuntime(t, model, { deliveryTimeoutMs: EXPLICIT_SEND_TIMEOUT_MS })
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  evict()
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const resolve = ctx.sessionController.resolveAgent
+  ctx.sessionController.resolveAgent = async id => {
+    if (id === task.sessionId) {
+      entered.resolve()
+      await release.promise
+    }
+    return resolve(id)
+  }
+  const body = { requestId: 'late-attach', text: 'Review the latest draft.' }
+  const sending = followUp(runtime, task, body).then(result => ({ result }), error => ({ error }))
+  try {
+    await withSendTestDeadline(entered.promise)
+    assert.equal((await withSendTestDeadline(sending)).error?.code, 'unknown-delivery')
+  } finally {
+    release.resolve()
+    await sending
+    ctx.sessionController.resolveAgent = resolve
+  }
+  await new Promise(setImmediate)
+  assert.equal(state.controllers.get(task.sessionId).session.events.filter(event => event.type === 'agent/inbox/spliced').length, 0)
+  assert.equal((await followUp(runtime, task, body).catch(error => error)).code, 'unknown-delivery')
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 0)
+})
+
+test('Bot creation does not drop an untracked welcome brief at the explicit delivery deadline', { timeout: 5000 }, async t => {
+  const { state, runtime, ctx } = await makeRuntime(t, fixture())
+  state.allowDirectProvision = true
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const warnings = []
+  ctx.logger.warn = message => warnings.push(message)
+  state.beforePrompt = () => {
+    entered.resolve()
+    return release.promise
+  }
+  const request = { ...newBot, brief: 'Review the draft.' }
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const creating = runtime.run(request)
+  try {
+    await Promise.race([entered.promise, creating.then(() => assert.fail('missing initial brief'))])
+    t.mock.timers.tick(15_001)
+    await new Promise(setImmediate)
+  } finally {
+    release.resolve()
+  }
+  const bot = await creating
+  await new Promise(setImmediate)
+  const events = state.live.get(bot.sessionId).events
+  assert.equal(events.filter(event => event.type === 'agent/inbox/spliced').length, 1)
+  assert.deepEqual(warnings, [])
+  assert.deepEqual(await runtime.run(request), bot)
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
+})
+
+test('explicit delivery uses one deadline across prompt, observation and flush', { timeout: 3_000 }, async t => {
+  const { state, runtime } = await makeRuntime(t, fixture(), { deliveryTimeoutMs: 100 })
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const phases = Array.from({ length: 3 }, () => ({ entered: Promise.withResolvers(), release: Promise.withResolvers() }))
+  const waitForRelease = phase => {
+    phase.entered.resolve()
+    return phase.release.promise
+  }
+  state.beforePrompt = () => waitForRelease(phases[0])
+  state.afterObservation = () => waitForRelease(phases[1])
+  state.beforeFlush = () => waitForRelease(phases[2])
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let outcome
+  const request = message(task, 'combined-deadline')
+  const sending = runtime.run(request).then(result => { outcome = { result } }, error => { outcome = { error } })
+  try {
+    for (const phase of phases.slice(0, 2)) {
+      await phase.entered.promise
+      t.mock.timers.tick(40)
+      phase.release.resolve()
+    }
+    await phases[2].entered.promise
+    t.mock.timers.tick(19)
+    await new Promise(setImmediate)
+    assert.equal(outcome, undefined)
+    t.mock.timers.tick(1)
+    await new Promise(setImmediate)
+    assert.equal(outcome?.error?.code, 'unknown-delivery')
+    assert.equal(outcome.error.cause?.name, 'TimeoutError')
+    assert.equal(sendOperation(state.saved, request.requestId).stage, 'dispatching')
+    assert.equal(state.leases, 0)
+  } finally {
+    for (const phase of phases) phase.release.resolve()
+    await sending
+  }
 })
 
 test('an unflushed delivery keeps its original route and returns a receipt from the cold log', async t => {
@@ -1697,6 +2095,308 @@ test('relay session POST /groups/:id/session + zero-LLM agent/pre-step forwards 
   assert.equal(appendedEvents.length, 2)
 })
 
+async function relayRestartFixture(t) {
+  const model = fixture()
+  const { state, ctx } = model
+  const { runtime } = await makeRuntime(t, model)
+  for (const name of ['Lead', 'Review']) {
+    await runtime.run({ action: 'createBot', requestId: 'relay-' + name, name, workspaceId: 'workspace-fixture' })
+  }
+  state.allowDirectProvision = true
+  const room = await runtime.groups.createGroup({
+    name: 'Group', members: runtime.snapshot().bots.map(bot => bot.id), reply_mode: 'everyone',
+  })
+  const native = (id, text, kind = 'user') => ({ id, role: 'user', source: { kind }, content: [{ type: 'text', text }] })
+  const submit = (...messages) => runRelayStep(model, state.controllers.get(room.sessionId), messages)
+  const userRows = runtime => runtime.groups.readRoomHistory(room.id).rows.filter(row => row.from === 'user')
+  const roomSeq = snapshot => Object.values(snapshot.rooms).find(entry => entry.id === room.id).seq
+  const echoIds = () => state.live.get(room.sessionId).events.filter(event => event.type === 'user/message').map(event => event.data.id)
+  const restart = async () => {
+    await runtime.close()
+    model.evict()
+    const { runtime: restarted } = await makeRuntime(t, model)
+    await ctx.sessionController.resolveAgent(room.sessionId)
+    return restarted
+  }
+  return { runtime, room, state, ctx, native, submit, userRows, roomSeq, echoIds, restart, model }
+}
+
+test('native relay crash can re-batch committed user IDs without re-posting or re-inviting', async t => {
+  for (const missingEcho of [false, true]) {
+    await t.test(missingEcho ? 'crash before echo' : 'crash after echo', async t => {
+      const { runtime, room, state, ctx, model, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
+      const a = native('steered', 'One')
+      const b = native('queued', 'Two')
+      const session = state.live.get(room.sessionId)
+      model.append(session, 'agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [a] })
+      model.append(session, 'agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [b] })
+      ctx.logger.warn = () => {}
+      if (missingEcho) state.failedEcho = session
+      const decision = await submit(a, b)
+      assert.equal(decision.kind, missingEcho ? 'reject' : 'enter')
+      const original = userRows(runtime).map(row => row.text)
+      assert.deepEqual(original, ['One\nTwo'])
+      const invitations = host => host.scheduler.coordDb.listWorks({ roomId: room.id, kind: 'room_work' }).map(work => work.workId).sort()
+      const originalInvites = invitations(runtime)
+      const restarted = await restart()
+
+      for (const input of [a, b]) {
+        assert.equal((await submit(input)).kind, 'enter')
+      }
+      assert.deepEqual(userRows(restarted).map(row => row.text), original)
+      assert.deepEqual(echoIds(), [a.id, b.id])
+      assert.deepEqual(invitations(restarted), originalInvites)
+      assert.deepEqual(restarted.snapshot().relayFailures, [])
+
+      // The comparison uses native identities. Same text under a new ID is still new.
+      assert.equal((await submit(a, native('different-id', a.content[0].text))).kind, 'enter')
+      assert.deepEqual(userRows(restarted).map(row => row.text), [original[0], 'One'])
+      assert.deepEqual(echoIds(), [a.id, b.id, 'different-id'])
+      assert.ok(invitations(restarted).length > originalInvites.length)
+    })
+  }
+})
+
+test('native relay clears temporary echo repair after an exact receipt without pending intent', async t => {
+  const { runtime, room, state, native, submit, userRows, echoIds } = await relayRestartFixture(t)
+  const original = native('user', 'First')
+  const reference = native('ref', 'First context', 'session-reference')
+  assert.equal((await submit(original, reference)).kind, 'enter')
+  assert.deepEqual(Object.values(state.saved.relayPending ?? {}), [])
+  const session = state.live.get(room.sessionId)
+  session.events = session.events.filter(event => event.type !== 'user/message')
+  const recreated = { ...reference, id: 'ref-recreated' }
+  assert.equal((await submit(original, recreated)).kind, 'enter')
+  assert.deepEqual(userRows(runtime).map(row => row.text), ['First'])
+  assert.deepEqual(echoIds(), [original.id])
+  assert.deepEqual(Object.values(state.saved.relayPending ?? {}), [])
+  assert.deepEqual(runtime.snapshot().relayFailures, [])
+})
+
+test('native relay keeps an unresolved original batch and retries it once after overlap', async t => {
+  const { runtime, room, state, ctx, model, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
+  ctx.logger.warn = () => {}
+  const a = native('steered', 'One')
+  const b = native('queued', 'Two')
+  const session = state.live.get(room.sessionId)
+  model.append(session, 'agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [a] })
+  model.append(session, 'agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [b] })
+  runtime.groups.postUserMessage = () => { throw new Error('first write failed') }
+  assert.equal((await submit(a, b)).kind, 'reject')
+  const [pending] = runtime.snapshot().relayFailures
+  const restarted = await restart()
+
+  assert.equal((await submit(a)).kind, 'reject')
+  assert.deepEqual(userRows(restarted), [])
+  const receipt = await restarted.handleHttpRequest({
+    method: 'POST', subpath: `groups/${room.id}/relay-retry`, body: { id: pending.id },
+  })
+  assert.equal(receipt.row.text, 'One\nTwo')
+  assert.equal((await submit(b)).kind, 'enter')
+  assert.deepEqual(userRows(restarted).map(row => row.text), ['One\nTwo'])
+  assert.deepEqual(echoIds(), [a.id, b.id])
+})
+
+test('native relay serializes overlapping batches while the first checkpoint is pending', async t => {
+  const { runtime, state, native, submit, userRows, roomSeq, echoIds } = await relayRestartFixture(t)
+  const a = native('steered', 'One')
+  const b = native('queued', 'Two')
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const original = runtime.groups.postUserMessage
+  let submissions = 0
+  runtime.groups.postUserMessage = async input => {
+    if (++submissions === 1) {
+      entered.resolve()
+      await release.promise
+    }
+    return original(input)
+  }
+  t.after(() => release.resolve())
+  const first = submit(a, b)
+  await entered.promise
+  const second = submit(a)
+  release.resolve()
+  for (const result of await Promise.all([first, second])) assert.equal(result.kind, 'enter')
+  assert.equal(roomSeq(state.saved), 1)
+  assert.deepEqual(userRows(runtime).map(row => row.text), ['One\nTwo'])
+  assert.deepEqual(echoIds(), [a.id, b.id])
+  assert.equal(submissions, 1)
+})
+
+test('native relay reuses a ledger row that outlived its room checkpoint', async t => {
+  const { runtime, state, ctx, native, submit, userRows, roomSeq, echoIds } = await relayRestartFixture(t)
+  const a = native('steered', 'One')
+  const b = native('queued', 'Two')
+  ctx.logger.warn = () => {}
+  state.beforeSave = next => {
+    if (roomSeq(next) > 0) throw new Error('room checkpoint failed')
+  }
+  assert.equal((await submit(a, b)).kind, 'reject')
+  assert.equal(roomSeq(state.saved), 0)
+  assert.deepEqual(userRows(runtime).map(row => row.text), ['One\nTwo'])
+  state.beforeSave = undefined
+
+  assert.equal((await submit(a)).kind, 'enter')
+  assert.equal((await submit(b)).kind, 'enter')
+  assert.equal(roomSeq(state.saved), 1)
+  assert.deepEqual(userRows(runtime).map(row => row.text), ['One\nTwo'])
+  assert.deepEqual(echoIds(), [a.id, b.id])
+  assert.deepEqual(runtime.snapshot().relayFailures, [])
+})
+
+test('native relay never transfers ambiguous context to a new message from a mixed batch', async t => {
+  const { runtime, room, state, ctx, native, submit, userRows, echoIds } = await relayRestartFixture(t)
+  const a = native('first', 'One')
+  const b = native('next', 'Two')
+  const c = native('later', 'Three')
+  const originalContext = native('reference', 'Original reference', 'session-reference')
+  const unownedContext = native('reference-recreated', 'Unverifiable reference', 'session-reference')
+  const confirmedContext = native('reference-new', 'New reference', 'session-reference')
+  ctx.logger.warn = () => {}
+  const posts = []
+  const original = runtime.groups.postUserMessage
+  runtime.groups.postUserMessage = async input => {
+    posts.push(input)
+    return original(input)
+  }
+  assert.equal((await submit(a, originalContext)).kind, 'enter')
+  assert.equal((await submit(a, b, originalContext)).kind, 'enter', 'a known old context is excluded from the new item')
+  assert.equal((await submit(b, c, unownedContext)).kind, 'reject')
+  assert.deepEqual(userRows(runtime).map(row => row.text), ['One', 'Two'])
+  assert.deepEqual(echoIds(), [a.id, b.id])
+  assert.equal(runtime.snapshot().relayFailures.length, 1)
+  assert.ok(Object.values(state.saved.relayPending).some(record => record.messageIds.includes(c.id)))
+
+  assert.equal((await submit(c, confirmedContext)).kind, 'enter')
+  assert.deepEqual(userRows(runtime).map(row => row.text), ['One', 'Two', 'Three'])
+  assert.deepEqual(echoIds(), [a.id, b.id, c.id])
+  assert.deepEqual(posts.map(post => [post.text, post.extraContextTexts]), [
+    ['One', ['Original reference']], ['Two', []], ['Three', ['New reference']],
+  ])
+  assert.deepEqual(runtime.snapshot().relayFailures, [])
+
+  const other = await runtime.groups.createGroup({ name: 'Other group', members: room.members })
+  const independent = await runRelayStep({ state }, state.controllers.get(other.sessionId), [a])
+  assert.equal(independent.kind, 'enter')
+  assert.deepEqual(runtime.groups.readRoomHistory(other.id).rows.filter(row => row.from === 'user').map(row => row.text), ['One'])
+})
+
+test('native relay does not transfer the same pending reference after a second split or restart', async t => {
+  for (const cold of [false, true]) {
+    const { runtime, ctx, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
+    const first = native('a', 'First')
+    const next = native('b', 'Next')
+    const other = native('c', 'Other')
+    const ambiguous = native('x', 'Unknown owner', 'session-reference')
+    ctx.logger.warn = () => {}
+    assert.equal((await submit(first)).kind, 'enter')
+    assert.equal((await submit(first, next, ambiguous)).kind, 'reject')
+    const host = cold ? await restart() : runtime
+    const posts = []
+    const post = host.groups.postUserMessage
+    host.groups.postUserMessage = input => {
+      posts.push(input)
+      return post(input)
+    }
+    const pending = host.snapshot().relayFailures.map(entry => entry.id)
+    assert.equal(pending.length, 1)
+    assert.equal((await submit(next, ambiguous)).kind, 'reject')
+    assert.equal((await submit(other, ambiguous)).kind, 'reject')
+    assert.equal((await submit(ambiguous)).kind, 'reject')
+    assert.deepEqual(host.snapshot().relayFailures.map(entry => entry.id), pending)
+    assert.deepEqual(posts, [])
+    assert.deepEqual(echoIds(), [first.id])
+    assert.equal((await submit(other)).kind, 'enter')
+    assert.equal((await submit(next, native('fresh', 'For next', 'session-reference'))).kind, 'enter')
+    assert.deepEqual(posts.map(input => input.extraContextTexts), [[], ['For next']])
+    assert.deepEqual(userRows(host).map(row => row.text), ['First', 'Other', 'Next'])
+    assert.deepEqual(host.snapshot().relayFailures, [])
+  }
+})
+
+test('native relay does not reuse rejected context after replacement admission and restart', async t => {
+  for (const checkpointFailed of [false, true]) {
+    const { runtime, room, state, ctx, native, submit, userRows, roomSeq, echoIds, restart } = await relayRestartFixture(t)
+    const a = native('a', 'First')
+    const b = native('b', 'Next')
+    const c = native('c', 'Other')
+    const rejected = native('x', 'Unknown owner', 'session-reference')
+    const forB = native('y', 'For next', 'session-reference')
+    const forC = native('z', 'For other', 'session-reference')
+    ctx.logger.warn = () => {}
+    assert.equal((await submit(a)).kind, 'enter')
+    assert.equal((await submit(a, b, rejected)).kind, 'reject')
+    if (checkpointFailed) {
+      state.beforeSave = next => {
+        if (roomSeq(next) > 1) throw new Error('room checkpoint failed')
+      }
+    }
+    assert.equal((await submit(b, forB)).kind, checkpointFailed ? 'reject' : 'enter')
+    state.beforeSave = undefined
+    assert.deepEqual(userRows(runtime).map(row => row.text), ['First', 'Next'])
+    const restarted = await restart()
+    assert.equal((await submit(b, forB)).kind, 'enter')
+    assert.deepEqual(restarted.snapshot().relayFailures, [])
+    const posts = []
+    const original = restarted.groups.postUserMessage
+    restarted.groups.postUserMessage = input => {
+      posts.push(input)
+      return original(input)
+    }
+    assert.equal((await submit(c, rejected, forC)).kind, 'enter')
+    assert.deepEqual(posts.map(input => input.extraContextTexts), [['For other']])
+    assert.deepEqual(posts[0].relayMessageIds, [c.id, forC.id])
+    assert.deepEqual(userRows(restarted).map(row => row.text), ['First', 'Next', 'Other'])
+    assert.deepEqual(echoIds(), [a.id, b.id, c.id])
+    const replacement = userRows(restarted).find(row => row.text === 'Next')
+    assert.deepEqual(replacement.relayMessageIds, [b.id, forB.id])
+    assert.deepEqual(replacement.discardedRelayContextIds, [rejected.id])
+
+    const other = await restarted.groups.createGroup({ name: 'Independent group', members: room.members })
+    assert.equal((await runRelayStep({ state }, state.controllers.get(other.sessionId), [c, rejected])).kind, 'enter')
+    assert.deepEqual(posts.at(-1).extraContextTexts, ['Unknown owner'])
+  }
+})
+
+test('native relay filters an already posted reference even when the next step has only new user IDs', async t => {
+  const { runtime, native, submit } = await relayRestartFixture(t)
+  const original = native('original', 'First')
+  const posted = native('known', 'Prior context', 'session-reference')
+  assert.equal((await submit(original, posted)).kind, 'enter')
+  const posts = []
+  const post = runtime.groups.postUserMessage
+  runtime.groups.postUserMessage = input => {
+    posts.push(input)
+    return post(input)
+  }
+  const fresh = native('fresh', 'New context', 'session-reference')
+  const next = native('next', 'Next')
+  assert.equal((await submit(next, posted, fresh)).kind, 'enter')
+  assert.deepEqual(posts.map(input => input.extraContextTexts), [['New context']])
+  assert.deepEqual(posts[0].relayMessageIds, [next.id, fresh.id])
+})
+
+test('native relay preserves a fresh context ID with the same text as a replayed reference', async t => {
+  const { runtime, native, submit } = await relayRestartFixture(t)
+  const first = native('first', 'First')
+  const old = native('old', 'Context', 'session-reference')
+  const next = native('next', 'Next')
+  const fresh = native('fresh', 'Context', 'session-reference')
+  assert.equal((await submit(first, old)).kind, 'enter')
+  const posts = []
+  const post = runtime.groups.postUserMessage
+  runtime.groups.postUserMessage = input => {
+    posts.push(input)
+    return post(input)
+  }
+  assert.equal((await submit(next, old, fresh)).kind, 'enter')
+  assert.deepEqual(posts[0].extraContextTexts, ['Context'])
+  assert.deepEqual(posts[0].relayMessageIds, [next.id, fresh.id])
+  assert.equal((await submit(next, fresh, old)).kind, 'enter')
+  assert.equal(posts.length, 1)
+})
+
 test('native relay cold retry recovers the original message identity after a group write failure', async t => {
   const model = fixture()
   const { state, ctx } = model
@@ -1835,3 +2535,354 @@ test('group POST accepts only the public send arguments', async t => {
     fromBotId: null, authorName: 'User', report_back: false,
   })
 })
+
+test('a task panel revision survives a lost HTTP receipt and a missed tool failure without waking the worker on restart', async t => {
+  const model = fixture()
+  const { state, ctx, runtime, append } = await makeRuntime(t, model)
+  const caller = await runtime.run(newBot)
+  const worker = await runtime.run({ ...newBot, requestId: 'worker', name: 'Reviewer' })
+  state.allowDirectProvision = true
+  state.controllers.get(worker.sessionId).status = 'running'
+  await state.rootTools.get('omnimux_bot_delegate').definition.execute(
+    { to: 'Reviewer', goal: 'Check this draft' }, { agent: state.controllers.get(caller.sessionId), callId: 'review' },
+  )
+  const task = runtime.snapshot().tasks.find(item => item.origin === 'bot-handoff')
+  const { sessionId, botId, id: taskId } = task
+  const target = { botId, taskId, sessionId }
+  const { workId, activeDeliveryKey, revision } = runtime.scheduler.coordDb.listWorks({ botId })[0]
+  const agent = state.controllers.get(sessionId)
+  agent.status = 'running'
+  const session = agent.session
+  append(session, 'turn/start', { turn: 1 })
+  append(session, 'user/message', { source: { kind: 'user', rpcId: activeDeliveryKey } })
+  append(session, 'tool/call', { callId: 'save', name: 'save' })
+  const body = { requestId: 'draft-update', text: 'Use version two', steer: true }
+  const interruption = new Error('Receipt storage interrupted')
+  state.beforeSave = next => {
+    if (Object.values(next.operations).some(op => op.action === 'sendTask' && op.stage === 'complete')) {
+      throw interruption
+    }
+  }
+  await assert.rejects(followUp(runtime, target, body), { code: 'unavailable', cause: interruption })
+  state.beforeSave = undefined
+  assert.equal(runtime.scheduler.coordDb.getWork(workId).activeDeliveryKey, activeDeliveryKey)
+  append(session, 'turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'TIMEOUT' } } })
+  await ctx.sessions.flush(session)
+  await runtime.close()
+  model.evict()
+  const { runtime: restarted } = await makeRuntime(t, model)
+  const db = restarted.scheduler.coordDb
+  assert.equal(db.getWork(workId).status, 'needs_verification')
+  assert.deepEqual(await followUp(restarted, target, body), target)
+  assert.equal(db.getWork(workId).revision, revision + 1)
+  assert.deepEqual(db.listInbox(workId, { unreadOnly: true }).map(row => row.bodyPreview), [body.text])
+  const { tasks } = await restarted.handleHttpRequest({ method: 'GET', subpath: 'tasks' })
+  assert.equal(tasks.find(item => item.id === taskId).status, 'waiting_work')
+  assert.equal(state.calls.filter(([kind, request]) => kind === 'prompt' && request.sessionId === sessionId).length, 1)
+})
+
+test('native relay retires a new reference seen only on an already posted user message', async t => {
+  for (const path of ['live', 'restart', 'concurrent', 'pending-echo', 'interrupted']) {
+    await t.test(path, async t => {
+      const { runtime, room, state, ctx, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
+      const a = native('a', 'First')
+      const b = native('b', 'Next')
+      const x = native('x', 'For first', 'session-reference')
+      const y = native('y', 'For next', 'session-reference')
+      ctx.logger.warn = () => {}
+      if (path === 'pending-echo') state.failedEcho = state.live.get(room.sessionId)
+      const first = submit(a)
+      const replay = path === 'concurrent' ? submit(a, x) : undefined
+      assert.equal((await first).kind, path === 'pending-echo' ? 'reject' : 'enter')
+      state.failedEcho = undefined
+      if (path === 'interrupted') {
+        const persist = runtime.groups.discardRelayContexts
+        runtime.groups.discardRelayContexts = () => { throw new Error('Reference ledger unavailable') }
+        assert.equal((await submit(a, x)).kind, 'reject')
+        assert.equal((await submit(b, x)).kind, 'reject')
+        runtime.groups.discardRelayContexts = persist
+      }
+      assert.equal((await (replay ?? submit(a, x))).kind, 'enter')
+      assert.deepEqual(runtime.snapshot().relayFailures, [])
+      const host = path === 'live' ? runtime : await restart()
+      const posts = []
+      const post = host.groups.postUserMessage
+      host.groups.postUserMessage = input => {
+        posts.push(input)
+        return post(input)
+      }
+      assert.equal((await submit(b, x, y)).kind, 'enter')
+      assert.deepEqual(posts.map(input => input.extraContextTexts), [['For next']])
+      assert.deepEqual(posts[0].relayMessageIds, [b.id, y.id])
+      assert.deepEqual(userRows(host).map(row => row.text), ['First', 'Next'])
+      assert.deepEqual(echoIds(), [a.id, b.id])
+      assert.deepEqual(host.snapshot().relayFailures, [])
+    })
+  }
+})
+
+test('native relay shares a failed in-flight send without replacing its original references', async t => {
+  for (const path of ['live', 'restart', 'same text', 'interleaved']) {
+    await t.test(path, async t => {
+      const { runtime, room, state, ctx, model, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
+      ctx.logger.warn = () => {}
+      const a = native('a', 'First')
+      const x = native('x', 'Original', 'session-reference')
+      const y = native('y', path === 'same text' ? 'Original' : 'Replacement', 'session-reference')
+      const interleaved = path === 'interleaved'
+      model.append(state.live.get(room.sessionId), 'agent/inbox/spliced', {
+        target: 'next-turn', start: 0, inserted: [a, x],
+      })
+      const post = runtime.groups.postUserMessage
+      const attempts = []
+      runtime.groups.postUserMessage = input => {
+        attempts.push(input.relayMessageIds)
+        if (attempts.length === 1) throw new Error('group write failed after intent')
+        return post(input)
+      }
+      const first = submit(a, x)
+      const other = interleaved && submit(native('b', 'Independent'))
+      const second = submit(a, y)
+      assert.deepEqual((await Promise.all([first, second])).map(step => step.kind), ['reject', 'reject'])
+      if (other) assert.equal((await other).kind, 'enter')
+      assert.deepEqual(attempts, interleaved ? [['a', 'x'], ['b']] : [['a', 'x']])
+      assert.deepEqual(userRows(runtime).map(row => row.text), interleaved ? ['Independent'] : [])
+      const [{ id }] = runtime.snapshot().relayFailures
+      assert.deepEqual(Object.values(state.saved.relayPending).map(item => [item.id, item.messageIds]), [[id, [a.id, x.id]]])
+      const host = path === 'restart' ? await restart() : runtime
+      const receipt = await host.handleHttpRequest({
+        method: 'POST', subpath: `groups/${room.id}/relay-retry`, body: { id },
+      })
+      assert.deepEqual(receipt.row.relayMessageIds, [a.id, x.id])
+      assert.deepEqual(userRows(host).map(row => row.text), interleaved ? ['Independent', 'First'] : ['First'])
+      assert.deepEqual(echoIds(), interleaved ? ['b', 'a'] : ['a'])
+      assert.deepEqual(host.snapshot().relayFailures, [])
+    })
+  }
+})
+
+test('native relay isolates failed reference writes before the pending intent can be saved', async t => {
+  for (const path of ['flush', 'state', 'ledger and flush', 'ledger and state', 'original flush']) {
+    await t.test(path, async t => {
+      const { runtime, ctx, state, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
+      ctx.logger.warn = () => {}
+      const a = native('a', 'First')
+      const b = native('b', 'Next')
+      const x = native('x', 'Only for first', 'session-reference')
+      const original = path === 'original flush'
+      const ledgerDown = path.startsWith('ledger')
+      if (!original) assert.equal((await submit(a)).kind, 'enter')
+      const discard = runtime.groups.discardRelayContexts
+      if (ledgerDown) runtime.groups.discardRelayContexts = () => { throw new Error('marker write failed') }
+      state.flushFailure = path.endsWith('flush')
+      if (path.endsWith('state')) state.beforeSave = () => { throw new Error('intent write failed') }
+      const step = await submit(a, x)
+      state.flushFailure = false
+      state.beforeSave = undefined
+      runtime.groups.discardRelayContexts = discard
+
+      const blocked = ledgerDown || original
+      const host = path === 'ledger and state' || original ? runtime : await restart()
+      if (blocked) {
+        assert.equal(step.kind, 'reject')
+        assert.equal(host.snapshot().relayFailures.length, 1)
+        assert.equal((await submit(b, x)).kind, 'reject')
+        assert.equal((await submit(a, x)).kind, 'enter')
+      } else {
+        assert.equal(step.kind, 'enter')
+      }
+      assert.equal((await submit(b, x)).kind, 'enter')
+      assert.deepEqual(userRows(host).map(row => row.relayMessageIds), [original ? ['a', 'x'] : ['a'], ['b']])
+      assert.deepEqual(echoIds(), ['a', 'b'])
+      assert.deepEqual(host.snapshot().relayFailures, [])
+    })
+  }
+})
+
+test('replaying a larger receipt cannot clear a memory-only reference failure', async t => {
+  const { runtime, ctx, state, native, submit, userRows } = await relayRestartFixture(t)
+  ctx.logger.warn = () => {}
+  const a = native('a', 'First')
+  const b = native('b', 'Next')
+  const x = native('x', 'Only for first', 'session-reference')
+  assert.equal((await submit(a, b)).kind, 'enter')
+  const discard = runtime.groups.discardRelayContexts
+  runtime.groups.discardRelayContexts = () => { throw new Error('marker write failed') }
+  state.beforeSave = () => { throw new Error('intent write failed') }
+  assert.equal((await submit(a, x)).kind, 'reject')
+  state.beforeSave = undefined
+  runtime.groups.discardRelayContexts = discard
+  assert.equal((await submit(a, b)).kind, 'enter')
+  assert.equal(runtime.snapshot().relayFailures.length, 1)
+  assert.equal((await submit(a, x)).kind, 'enter')
+  assert.equal((await submit(native('c', 'Other'), x)).kind, 'enter')
+  assert.deepEqual(userRows(runtime).map(row => row.relayMessageIds), [['a', 'b'], ['c']])
+  assert.deepEqual(runtime.snapshot().relayFailures, [])
+})
+
+test('an overlap saved after a volatile failure cannot overtake the original group input', async t => {
+  for (const path of ['live', 'restart', 'state', 'both failed']) {
+    await t.test(path, async t => {
+      const { runtime, room, ctx, model, state, native, submit, userRows, echoIds, restart } = await relayRestartFixture(t)
+      ctx.logger.warn = () => {}
+      const a = native('a', 'First')
+      const b = native('b', 'Next')
+      const x = native('x', 'For first', 'session-reference')
+      model.append(state.live.get(room.sessionId), 'agent/inbox/spliced', {
+        target: 'next-turn', start: 0, inserted: [a, x, b],
+      })
+      state.flushFailure = path !== 'state'
+      if (path === 'state') state.beforeSave = () => { throw new Error('no state writer') }
+      assert.equal((await submit(a, x)).kind, 'reject')
+      const [first] = runtime.snapshot().relayFailures
+      state.beforeSave = undefined
+      state.flushFailure = path === 'both failed'
+      assert.equal((await submit(a, b)).kind, 'reject')
+      state.flushFailure = false
+      const second = runtime.snapshot().relayFailures.find(item => item.id !== first.id)
+      const host = path === 'restart' ? await restart() : runtime
+      const retry = item => host.handleHttpRequest({
+        method: 'POST', subpath: `groups/${room.id}/relay-retry`, body: { id: item.id },
+      })
+      await assert.rejects(() => retry(second), { code: 'unknown-delivery' })
+      assert.deepEqual(userRows(host), [])
+      assert.deepEqual((await retry(first)).row.relayMessageIds, ['a', 'x'])
+      assert.deepEqual((await retry(second)).row.relayMessageIds, ['b'])
+      assert.deepEqual(userRows(host).map(item => item.text), ['First', 'Next'])
+      assert.deepEqual(echoIds(), ['a', 'b'])
+      assert.deepEqual(host.snapshot().relayFailures, [])
+    })
+  }
+})
+
+test('later references from concurrent replays stay with an already posted message after marker failure', async t => {
+  for (const path of ['live', 'restart', 'both stores down', 'first marker only', 'split']) {
+    await t.test(path, async t => {
+      const { runtime, ctx, state, native, submit, userRows, restart } = await relayRestartFixture(t)
+      ctx.logger.warn = () => {}
+      const a = native('a', 'First')
+      const x = native('x', 'First reference', 'session-reference')
+      const y = native('y', 'Another reference for first', 'session-reference')
+      const b = native('b', 'Next')
+      const split = path === 'split'
+      const initial = split ? submit(a, native('c', 'Other')) : submit(a)
+      assert.equal((await initial).kind, 'enter')
+      const discard = runtime.groups.discardRelayContexts
+      let writes = 0
+      runtime.groups.discardRelayContexts = input => {
+        if (++writes === 1 || path !== 'first marker only') throw new Error('no marker writer')
+        return discard(input)
+      }
+      if (path === 'both stores down') state.beforeSave = () => { throw new Error('no state writer') }
+      const steps = await Promise.all([submit(a, x), submit(a, y)])
+      assert.deepEqual(steps.map(step => step.kind), ['reject', 'reject'])
+      state.beforeSave = undefined
+      runtime.groups.discardRelayContexts = discard
+      const host = path === 'restart' || path === 'split' ? await restart() : runtime
+      assert.equal(host.snapshot().relayFailures.length, 1)
+      assert.equal((await submit(b, y)).kind, 'reject')
+      assert.equal(userRows(host).length, 1)
+      assert.equal((await submit(a)).kind, 'enter')
+      assert.equal((await submit(b, x, y)).kind, 'enter')
+      assert.deepEqual(userRows(host).map(row => row.relayMessageIds), [split ? ['a', 'c'] : ['a'], ['b']])
+      assert.deepEqual(host.snapshot().relayFailures, [])
+    })
+  }
+})
+
+test('concurrent old references use a recovered marker writer while the state writer is still unavailable', async t => {
+  for (const recoverAt of [2, 3]) {
+    await t.test(`marker recovers on attempt ${recoverAt}`, async t => {
+      const { runtime, ctx, state, native, submit, userRows, restart } = await relayRestartFixture(t)
+      ctx.logger.warn = () => {}
+      const a = native('a', 'First')
+      const x = native('x', 'First reference', 'session-reference')
+      const y = native('y', 'Second reference', 'session-reference')
+      const z = native('z', 'Third reference', 'session-reference')
+      assert.equal((await submit(a)).kind, 'enter')
+      const discard = runtime.groups.discardRelayContexts
+      let attempts = 0
+      runtime.groups.discardRelayContexts = input => {
+        if (++attempts < recoverAt) throw new Error('marker unavailable')
+        return discard(input)
+      }
+      state.beforeSave = () => { throw new Error('state still unavailable') }
+      const steps = await Promise.all([submit(a, x), submit(a, y), submit(a, z)])
+      assert.deepEqual(steps.map(step => step.kind), ['reject', 'reject', 'reject'])
+      state.beforeSave = undefined
+      const host = await restart()
+      assert.equal((await submit(native('b', 'Next'), x, y, z)).kind, 'enter')
+      assert.deepEqual(userRows(host).map(row => row.relayMessageIds), [['a'], ['b']])
+      assert.deepEqual(host.snapshot().relayFailures, [])
+    })
+  }
+})
+
+async function checkRetryTaskStop(t, viaTool) {
+  const { state, ctx, runtime } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const agent = ctx.agents.get(task.sessionId)
+  const tool = state.rootTools.get('omnimux_bot_task_stop').definition
+  const attempt = () => viaTool
+    ? tool.execute({ task: task.taskId }, { agent: ctx.agents.get(bot.sessionId), callId: 'task-stop' })
+    : stop(runtime, task)
+  const calls = []
+  agent.status = 'running'
+  agent.cancel = () => {
+    calls.push(task.sessionId)
+    if (calls.length === 1) throw new Error('Temporary cancellation failure')
+  }
+  await assert.rejects(attempt(), { code: 'unavailable' })
+  const terminal = persistedTask(state.saved, bot.botId, task.taskId)
+  assert.equal(terminal.status, 'stopped')
+  const retry = await attempt()
+  assert.deepEqual(calls, [task.sessionId, task.sessionId])
+  if (viaTool) assert.match(retry, /^Stopped task/)
+  else assert.deepEqual(retry, { stopped: true, taskId: task.taskId, sessionId: task.sessionId })
+  const duplicate = await attempt()
+  if (viaTool) assert.match(duplicate, /is already stopped/)
+  else assert.equal(duplicate.stopped, false)
+  assert.equal(calls.length, 2)
+  assert.deepEqual(persistedTask(state.saved, bot.botId, task.taskId), terminal)
+}
+
+test('task stop verifies native retry for the original stopped session through HTTP', t => checkRetryTaskStop(t, false))
+test('task stop verifies native retry for the original stopped session through the tool', t => checkRetryTaskStop(t, true))
+
+async function checkTaskCancellation(t, mode) {
+  const { state, ctx, runtime, evict } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const calls = []
+  const cancel = ({ sessionId }) => {
+    calls.push(sessionId)
+    if (mode === 'accepted') return { accepted: true }
+    const missing = Object.assign(new Error('Not attached'), { code: 'session/not-found' })
+    if (mode === 'cold') throw missing
+    if (mode === 'rejected') return Promise.reject(missing)
+    throw new Error('Driver failed to cancel')
+  }
+  if (mode === 'live failure') {
+    const agent = ctx.agents.get(task.sessionId)
+    agent.status = 'running'
+    agent.cancel = () => cancel({ sessionId: task.sessionId })
+  } else {
+    evict()
+    ctx.sessionController.resolveAgent = async () => ({ error: new Error('Unable to attach') })
+    ctx.sessionController.cancel = cancel
+  }
+  if (mode === 'failed' || mode === 'live failure') {
+    await assert.rejects(stop(runtime, task), { code: 'unavailable' })
+  } else {
+    assert.deepEqual(await stop(runtime, task), { stopped: true, taskId: task.taskId, sessionId: task.sessionId })
+  }
+  assert.deepEqual(calls, [task.sessionId])
+  assert.equal(persistedTask(state.saved, bot.botId, task.taskId).status, 'stopped')
+}
+
+test('task stop verifies native cancellation: cold', t => checkTaskCancellation(t, 'cold'))
+test('task stop verifies native cancellation: rejected', t => checkTaskCancellation(t, 'rejected'))
+test('task stop verifies native cancellation: accepted', t => checkTaskCancellation(t, 'accepted'))
+test('task stop verifies native cancellation: failed', t => checkTaskCancellation(t, 'failed'))
+test('task stop verifies native cancellation: live failure', t => checkTaskCancellation(t, 'live failure'))

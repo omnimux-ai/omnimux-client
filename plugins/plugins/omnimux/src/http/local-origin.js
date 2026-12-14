@@ -58,3 +58,18 @@ export function readOriginHeaders(req) {
     secFetchSite: get('sec-fetch-site') || get('Sec-Fetch-Site') || '',
   }
 }
+
+/**
+ * Return `true` if `req` originates from the same loopback machine (or non-browser local tool).
+ *
+ * @param {{ headers?: Record<string, string | string[] | undefined> } | undefined} req
+ * @returns {boolean}
+ */
+export function isLocalRequest(req) {
+  try {
+    assertLocalWrite(readOriginHeaders(req))
+    return true
+  } catch {
+    return false
+  }
+}

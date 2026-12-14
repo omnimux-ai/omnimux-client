@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { CONSOLE_BRAND_LABELS, formatModelBrandLabel } from './model-brand-display.mjs'
+
+test('CONSOLE_BRAND_LABELS keeps localized vendor labels immutable', () => {
+  assert.equal(Object.isFrozen(CONSOLE_BRAND_LABELS), true)
+  assert.equal(CONSOLE_BRAND_LABELS.alibaba, '阿里通义')
+})
+
+test('formatModelBrandLabel resolves canonical brands and product subfamilies consistently', () => {
+  assert.equal(formatModelBrandLabel('gpt-image-2.5'), 'OpenAI')
+  assert.equal(formatModelBrandLabel('whisper-1'), 'OpenAI (Whisper)')
+  assert.equal(formatModelBrandLabel('seedance-2-5'), '字节跳动 (Seed)')
+  assert.equal(formatModelBrandLabel('seedream-5-5'), '字节跳动 (Seed)')
+  assert.equal(formatModelBrandLabel('wan-3.0'), '阿里通义 (Wan)')
+  assert.equal(formatModelBrandLabel('happywan'), '阿里通义 (Wan)')
+  assert.equal(formatModelBrandLabel('nano-banana-2-1'), 'Google (NanoBanana)')
+  assert.equal(formatModelBrandLabel('veo-3-1'), 'Google (Veo)')
+  assert.equal(formatModelBrandLabel('minimax-h3-video'), 'MiniMax (海螺)')
+  assert.equal(formatModelBrandLabel('kling-v2-6'), '快手 (Kling)')
+  assert.equal(formatModelBrandLabel('grok-imagine-image-2-0'), 'xAI (Grok)')
+  assert.equal(formatModelBrandLabel('glm-5.3'), '智谱 AI (GLM)')
+  assert.equal(formatModelBrandLabel('kimi-k3'), '月之暗面 (Kimi)')
+  assert.equal(formatModelBrandLabel('jina-reader-v1'), 'Jina AI')
+  assert.equal(formatModelBrandLabel('muse-image'), 'Muse')
+  assert.equal(formatModelBrandLabel('claude-sonnet-4-6'), 'Anthropic')
+  assert.equal(formatModelBrandLabel('deepseek-chat'), 'DeepSeek')
+  assert.equal(formatModelBrandLabel('unregistered-custom-id'), 'other')
+  assert.equal(formatModelBrandLabel('gpt-acme-vision', 'acme-labs'), 'acme-labs')
+  assert.equal(formatModelBrandLabel('whisper-1', 'acme-labs'), 'acme-labs')
+  assert.equal(formatModelBrandLabel('veo-3-1', 'google'), 'Google (Veo)')
+  assert.equal(formatModelBrandLabel('moonshot-v1-8k', 'moonshot'), CONSOLE_BRAND_LABELS.moonshot)
+  assert.equal(formatModelBrandLabel('cogview-4', 'zhipu'), CONSOLE_BRAND_LABELS.zhipu)
+  assert.equal(formatModelBrandLabel('kwai-vision', 'kuaishou'), CONSOLE_BRAND_LABELS.kuaishou)
+  assert.equal(formatModelBrandLabel('xai-vision', 'xai'), CONSOLE_BRAND_LABELS.xai)
+  assert.equal(formatModelBrandLabel('qwen-max', 'alibaba'), CONSOLE_BRAND_LABELS.alibaba)
+  assert.equal(formatModelBrandLabel('byte-custom', 'bytedance'), CONSOLE_BRAND_LABELS.bytedance)
+  assert.equal(formatModelBrandLabel('jina-embeddings', 'jina'), CONSOLE_BRAND_LABELS.jina)
+  assert.equal(formatModelBrandLabel('custom-model', 'constructor'), 'constructor')
+})

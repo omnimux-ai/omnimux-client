@@ -19,6 +19,7 @@
     "lib/featured-apps-data.js",
     "lib/generation-core.js",
     "lib/host-kit.js",
+    "lib/model-contracts.js",
     "lib/presets-catalog.js",
     "lib/video-inspect.js",
     "lib/mediabunny-LICENSE.txt",

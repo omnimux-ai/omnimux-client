@@ -1,4 +1,5 @@
 import React, { memo, useCallback, useMemo } from 'react';
+import { useReactFlow } from '@xyflow/react';
 import type { ResizeHandleDirection } from '../../utils/nodeVisualMath';
 import { clampGroupResize, resolveGroupAccentStyle, screenDeltaToFlowDelta } from '../../utils/nodeVisualMath';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
@@ -26,9 +27,10 @@ export const GroupResizeHandles: React.FC<GroupResizeHandlesProps> = memo(({
   bounds,
   minAllowed,
   color,
-  zoom = 1,
+  zoom,
   onResize,
 }) => {
+  const { getViewport } = useReactFlow();
   const accentStyle = useMemo(
     () => {
       const resolved = resolveGroupAccentStyle(color);
@@ -44,7 +46,13 @@ export const GroupResizeHandles: React.FC<GroupResizeHandlesProps> = memo(({
       const startX = e.clientX;
       const startY = e.clientY;
       const initialBounds = { ...bounds };
-      const currentZoom = zoom;
+      const liveZoom = getViewport?.()?.zoom;
+      const currentZoom =
+        typeof zoom === 'number' && Number.isFinite(zoom) && zoom > 0
+          ? zoom
+          : typeof liveZoom === 'number' && Number.isFinite(liveZoom) && liveZoom > 0
+            ? liveZoom
+            : 1;
 
       const onPointerMove = (moveEvent: PointerEvent) => {
         const delta = screenDeltaToFlowDelta(
@@ -64,7 +72,7 @@ export const GroupResizeHandles: React.FC<GroupResizeHandlesProps> = memo(({
       window.addEventListener('pointermove', onPointerMove);
       window.addEventListener('pointerup', onPointerUp);
     },
-    [bounds, minAllowed, onResize, zoom],
+    [bounds, getViewport, minAllowed, onResize, zoom],
   );
 
   return (

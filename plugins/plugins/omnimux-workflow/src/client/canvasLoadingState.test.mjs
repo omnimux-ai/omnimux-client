@@ -129,7 +129,7 @@ describe('岛内 boot loading：与宿主同构的单一细弧 + 一行说明', 
   })
 
   it('workbench-theme.css：同一套动效与排版，颜色走 --wb-* token', () => {
-    assert.match(islandThemeCss, /--wb-loader-arc:\s*var\(--dsw-alias-brand-purple,\s*#cfc7ff\)/)
+    assert.match(islandThemeCss, /--wb-loader-arc:\s*var\(--dsw-alias-state-done-primary,\s*#cfc7ff\)/)
     const spinner = extractRule(islandThemeCss, '.wf-canvas-boot-spinner')
     assert.match(spinner, /animation:\s*wf-canvas-boot-spin 1\.35s linear infinite/)
     const status = extractRule(islandThemeCss, '.wf-canvas-boot-status')

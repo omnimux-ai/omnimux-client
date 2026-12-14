@@ -218,3 +218,165 @@ export function parseByteRange(
 export function sendJson(res: unknown, status: number, body: unknown, opts?: SendJsonOptions): boolean
 export function readRawBody(req: unknown, opts?: ReadBodyOptions): Promise<Buffer>
 export function readJsonBody(req: unknown, opts?: ReadJsonBodyOptions): Promise<unknown>
+
+export type ToolFieldSpec = Record<string, unknown> & { required?: boolean | string[] }
+
+export interface ObjectParamsOptions {
+  additionalProperties?: boolean
+}
+
+export interface JsonToolOutput {
+  schema: { type: 'object'; additionalProperties: true }
+  render: (_args: unknown, value: unknown) => Array<{ type: 'text'; text: string }>
+}
+
+export interface SanitizeLosslessJsonOptions {
+  undefinedProperty?: 'omit' | 'null'
+  nullishFallback?: unknown
+}
+
+export interface RequireConfirmOptions {
+  message?: string
+}
+
+export interface ConfirmRequiredResult {
+  ok: false
+  error: 'confirmation-required'
+  message: string
+}
+
+export function objectParams(
+  fields: Record<string, ToolFieldSpec>,
+  opts?: ObjectParamsOptions,
+): Record<string, unknown>
+export const JSON_TOOL_OUTPUT: JsonToolOutput
+export function isLosslessJson(value: unknown, seen?: WeakSet<object>): boolean
+export function sanitizeLosslessJson<T = unknown>(value: T, opts?: SanitizeLosslessJsonOptions): T
+export function requireConfirm(
+  confirm: unknown,
+  actionLabel: string,
+  opts?: RequireConfirmOptions,
+): ConfirmRequiredResult | null
+
+export declare const REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES: readonly string[]
+export declare const TIKTOK_SHOP_CDN_SUFFIXES: readonly string[]
+export function isReviewedSocialMediaCdnHost(hostname: unknown): boolean
+export function isTikTokShopCdnHost(hostname: unknown): boolean
+export function isTikTokShopProductUrl(url: unknown): boolean
+export function extractTikTokShopProductId(value: unknown): string
+export function extractTikTokShopRegion(value: unknown): string
+
+export declare const CHROME_OVERRIDE_ENV_VARS: readonly string[]
+export declare const MAC_CHROME_BINARIES: readonly string[]
+export declare const LINUX_CHROME_BINARIES: readonly string[]
+export declare const WINDOWS_CHROME_RELATIVE: readonly string[]
+export declare const CHROME_PATH_COMMANDS: readonly string[]
+
+export interface CandidateChromePathsOptions {
+  homeDir?: string
+  arch?: string
+  pathDelimiter?: string
+}
+
+export interface LocateChromeBrowserOptions extends CandidateChromePathsOptions {
+  platform?: string
+  strictOverride?: boolean
+  isFile?: (path: string) => boolean
+  onWarning?: (err: unknown, target: string) => void
+}
+
+export interface LocateChromeBrowserAsyncOptions extends CandidateChromePathsOptions {
+  platform?: string
+  strictOverride?: boolean
+  isFile?: (path: string) => boolean | Promise<boolean>
+  onWarning?: (err: unknown, target: string) => void
+}
+
+export interface BuildHeadlessChromeArgsOptions {
+  proxyServer?: string | null
+  width?: number
+  height?: number
+  webgl?: boolean
+  disableDevShmUsage?: boolean
+  disableNonProxiedUdp?: boolean
+  extraArgs?: ReadonlyArray<string>
+}
+
+export function candidateChromePaths(
+  env?: NodeJS.ProcessEnv,
+  platform?: string,
+  opts?: CandidateChromePathsOptions,
+): string[]
+
+export function locateChromeBrowser(
+  env?: NodeJS.ProcessEnv,
+  opts?: LocateChromeBrowserOptions,
+): string | null
+
+export function locateChromeBrowserAsync(
+  env?: NodeJS.ProcessEnv,
+  opts?: LocateChromeBrowserAsyncOptions,
+): Promise<string | null>
+
+export function buildHeadlessChromeArgs(
+  userDataDir: string,
+  opts?: BuildHeadlessChromeArgsOptions,
+): string[]
+
+export declare const LOOPBACK_CDP_HOSTS: readonly string[]
+
+export interface AssertLoopbackWsUrlOptions {
+  createError?: (code: 'invalid-input' | 'insecure-endpoint', message: string, detail?: Record<string, unknown>) => Error
+}
+
+export interface DevToolsActivePortInfo {
+  port: number
+  wsPath: string
+  wsUrl: string
+}
+
+export interface ParseDevToolsActivePortOptions {
+  requireWsPath?: boolean
+}
+
+export interface ReadDevToolsActivePortOptions extends ParseDevToolsActivePortOptions {
+  readFileImpl?: (file: string, encoding: 'utf8') => Promise<string>
+  onWarning?: (err: unknown) => void
+}
+
+export interface WaitForDevToolsActivePortOptions extends ParseDevToolsActivePortOptions {
+  budgetMs?: number
+  pollMs?: number
+  read?: (file: string) => string | Promise<string>
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+  signal?: AbortSignal | null
+  child?: { exitCode?: number | null } | null
+  createError?: (kind: 'aborted' | 'child-exited' | 'timeout', message: string, detail?: Record<string, unknown>) => Error
+  onReadWarning?: (err: unknown) => void
+  onAbortWarning?: (err: unknown) => void
+}
+
+export interface LoopbackCdpClientOptions {
+  WebSocketImpl?: typeof WebSocket
+  defaultTimeoutMs?: number
+  forbiddenMethods?: ReadonlyArray<string>
+  createError?: (kind: string, message: string, detail?: Record<string, unknown>) => Error
+  onWarning?: (stage: string, err: unknown) => void
+}
+
+export interface LoopbackCdpClient {
+  wsUrl: string | null
+  ws: WebSocket
+  open: (timeoutMs?: number) => Promise<void>
+  send: (method: string, params?: Record<string, unknown>, sessionId?: string, timeoutMs?: number) => Promise<unknown>
+  on: (method: string, handler: (payload: Record<string, unknown>) => void) => () => void
+  onClose: (handler: (reason: string) => void) => () => void
+  close: (reason?: string) => void
+}
+
+export function assertLoopbackWsUrl(rawUrl: unknown, opts?: AssertLoopbackWsUrlOptions): string
+export function parseDevToolsActivePort(rawText: unknown, opts?: ParseDevToolsActivePortOptions): DevToolsActivePortInfo | null
+export function readDevToolsActivePort(portFile: string, opts?: ReadDevToolsActivePortOptions): Promise<DevToolsActivePortInfo | null>
+export function waitForDevToolsActivePort(portFile: string, opts?: WaitForDevToolsActivePortOptions): Promise<DevToolsActivePortInfo>
+export function createLoopbackCdpClient(wsOrUrl: string | WebSocket, opts?: LoopbackCdpClientOptions): LoopbackCdpClient

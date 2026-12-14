@@ -1,5 +1,6 @@
-import { useMemo } from 'react';
-import { useNodes, useEdges } from '@xyflow/react';
+import { useCallback, useRef } from 'react';
+import type { Edge, Node } from '@xyflow/react';
+import { useCanvasStore } from '../../store/canvasStore';
 import type { MaterialNodeData } from '../../types/materialNode';
 import { readNodeInputSource, type InputAvailability } from '../../../shared/graph/nodeInputSource.ts';
 import { canvasResourceDisplayName } from '../utils/resourcePickerPolicy.ts';
@@ -35,40 +36,126 @@ export interface UpstreamMediaItem {
   targetSlot?: string;
 }
 
+const EMPTY_EDGES: readonly Edge[] = [];
+const EMPTY_UPSTREAM_ITEMS: UpstreamMediaItem[] = Object.freeze([] as UpstreamMediaItem[]) as unknown as UpstreamMediaItem[];
+
+const inboundEdgesIndexCache = new WeakMap<readonly Edge[], Map<string, readonly Edge[]>>();
+function getInboundEdgesMap(edges: readonly Edge[]): Map<string, readonly Edge[]> {
+  let cached = inboundEdgesIndexCache.get(edges);
+  if (cached) return cached;
+  cached = new Map();
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i];
+    if (!edge) continue;
+    let list = cached.get(edge.target) as Edge[] | undefined;
+    if (!list) {
+      list = [];
+      cached.set(edge.target, list);
+    }
+    list.push(edge);
+  }
+  inboundEdgesIndexCache.set(edges, cached);
+  return cached;
+}
+
+const nodeByIdIndexCache = new WeakMap<readonly Node[], Map<string, Node>>();
+function getNodeByIdMap(nodes: readonly Node[]): Map<string, Node> {
+  let cached = nodeByIdIndexCache.get(nodes);
+  if (cached) return cached;
+  cached = new Map();
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node) cached.set(node.id, node);
+  }
+  nodeByIdIndexCache.set(nodes, cached);
+  return cached;
+}
+
+interface UpstreamCacheEntry {
+  nodeId: string;
+  t: (key: any) => string;
+  edges: readonly Edge[];
+  srcIds: Array<string | undefined>;
+  srcTypes: Array<string | undefined>;
+  srcData: Array<unknown>;
+  items: UpstreamMediaItem[];
+}
+
 export function useUpstreamMedia(nodeId: string): UpstreamMediaItem[] {
-  const nodes = useNodes();
-  const edges = useEdges();
   const t = useT();
+  const cacheRef = useRef<UpstreamCacheEntry | null>(null);
 
-  return useMemo<UpstreamMediaItem[]>(() => {
-    if (!nodeId || !edges || !nodes) return [];
-    const inbound = edges.filter((edge) => edge.target === nodeId);
-    return inbound.flatMap((edge, ordinal) => {
-      const node = nodes.find((n) => n.id === edge.source);
-      if (!node) return [];
-      const data = (node.data || {}) as unknown as MaterialNodeData;
-      const source = readNodeInputSource(node);
-      const asset = source.output.mediaAssets?.[0];
-      const url = asset?.url;
-      const textContent = source.output.text;
-      const documentText = source.output.documentText;
-      const hasMedia = source.availability === 'ready';
-      const displayName = canvasResourceDisplayName(node, source);
-      const { mimeType, declaredExtension, sizeBytes, durationSec } = source.metadata ?? {};
-      const edgeData = (edge.data ?? {}) as Record<string, unknown>;
-      const binding = edgeData.slotBinding as { role?: string; mirror?: boolean } | undefined;
-      const role = typeof edgeData.role === 'string' ? edgeData.role.trim()
-        : binding?.mirror === true ? undefined : binding?.role;
-      const targetSlot = readExplicitTargetSlot(edgeData, edge.targetHandle);
+  const selector = useCallback(
+    (state: { nodes: Node[]; edges: Edge[] }): UpstreamMediaItem[] => {
+      if (!nodeId || !state.edges || !state.nodes) {
+        cacheRef.current = null;
+        return EMPTY_UPSTREAM_ITEMS;
+      }
+      const inbound = getInboundEdgesMap(state.edges).get(nodeId) ?? EMPTY_EDGES;
+      if (inbound.length === 0) {
+        cacheRef.current = null;
+        return EMPTY_UPSTREAM_ITEMS;
+      }
+      const nodeMap = getNodeByIdMap(state.nodes);
+      const prev = cacheRef.current;
+      if (
+        prev &&
+        prev.nodeId === nodeId &&
+        prev.t === t &&
+        prev.edges.length === inbound.length
+      ) {
+        let unchanged = true;
+        for (let i = 0; i < inbound.length; i++) {
+          const edge = inbound[i]!;
+          const srcNode = nodeMap.get(edge.source);
+          if (
+            prev.edges[i] !== edge ||
+            prev.srcIds[i] !== srcNode?.id ||
+            prev.srcTypes[i] !== srcNode?.type ||
+            prev.srcData[i] !== srcNode?.data
+          ) {
+            unchanged = false;
+            break;
+          }
+        }
+        if (unchanged) return prev.items;
+      }
 
-      return [
-        {
+      const srcIds: Array<string | undefined> = [];
+      const srcTypes: Array<string | undefined> = [];
+      const srcData: Array<unknown> = [];
+      const items: UpstreamMediaItem[] = [];
+
+      for (let ordinal = 0; ordinal < inbound.length; ordinal++) {
+        const edge = inbound[ordinal]!;
+        const node = nodeMap.get(edge.source);
+        srcIds.push(node?.id);
+        srcTypes.push(node?.type);
+        srcData.push(node?.data);
+        if (!node) continue;
+
+        const data = (node.data || {}) as unknown as MaterialNodeData;
+        const source = readNodeInputSource(node);
+        const asset = source.output.mediaAssets?.[0];
+        const url = asset?.url;
+        const textContent = source.output.text;
+        const documentText = source.output.documentText;
+        const hasMedia = source.availability === 'ready';
+        const displayName = canvasResourceDisplayName(node, source);
+        const { mimeType, declaredExtension, sizeBytes, durationSec } = source.metadata ?? {};
+        const edgeData = (edge.data ?? {}) as Record<string, unknown>;
+        const binding = edgeData.slotBinding as { role?: string; mirror?: boolean } | undefined;
+        const role = typeof edgeData.role === 'string' ? edgeData.role.trim()
+          : binding?.mirror === true ? undefined : binding?.role;
+        const targetSlot = readExplicitTargetSlot(edgeData, edge.targetHandle);
+
+        items.push({
           nodeId: node.id,
           availability: source.availability,
           availabilityMessage: source.message,
           outputId: source.outputId,
           label: ['text', 'image', 'video', 'audio', 'document'].includes(source.materialType)
-            ? (displayName.titleKey ? t(displayName.titleKey) : displayName.title) : data.label || node.id,
+            ? (displayName.titleKey ? t(displayName.titleKey as any) : displayName.title) : data.label || node.id,
           materialType: source.materialType as UpstreamMediaItem['materialType'],
           url,
           hasMedia,
@@ -82,10 +169,16 @@ export function useUpstreamMedia(nodeId: string): UpstreamMediaItem[] {
           edgeId: edge.id,
           ...(role ? { role } : {}),
           ...(targetSlot ? { targetSlot } : {}),
-        },
-      ];
-    });
-  }, [nodes, edges, nodeId, t]);
+        });
+      }
+
+      cacheRef.current = { nodeId, t, edges: inbound, srcIds, srcTypes, srcData, items };
+      return items;
+    },
+    [nodeId, t],
+  );
+
+  return useCanvasStore(selector);
 }
 
 /** Project UpstreamMediaItem[] into the fingerprint snapshot shape. */
@@ -98,15 +191,15 @@ export function toUpstreamSnapshots(items: UpstreamMediaItem[]): UpstreamMediaSn
     outputId: item.outputId,
     url: item.url,
     materialType: item.materialType,
-    ...(item.textContent ? { textContent: item.textContent } : {}),
-    ...(item.documentText !== undefined ? { documentText: item.documentText } : {}),
-    ...(item.mimeType ? { mimeType: item.mimeType } : {}),
-    ...(item.declaredExtension ? { declaredExtension: item.declaredExtension } : {}),
-    ...(item.ordinal !== undefined ? { ordinal: item.ordinal } : {}),
-    ...(item.sizeBytes !== undefined ? { sizeBytes: item.sizeBytes } : {}),
-    ...(item.durationSec !== undefined ? { durationSec: item.durationSec } : {}),
+    textContent: item.textContent,
+    documentText: item.documentText,
+    mimeType: item.mimeType,
+    declaredExtension: item.declaredExtension,
+    ordinal: item.ordinal,
+    sizeBytes: item.sizeBytes,
+    durationSec: item.durationSec,
+    role: item.role,
+    targetSlot: item.targetSlot,
     ...(item.edgeId ? { edgeId: item.edgeId } : {}),
-    ...(item.role ? { role: item.role } : {}),
-    ...(item.targetSlot ? { targetSlot: item.targetSlot } : {}),
   }));
 }

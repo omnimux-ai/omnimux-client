@@ -355,7 +355,7 @@ describe('OmniMux Model Channel Groups & Routing Strategies', () => {
       assert.ok(BYOK_PROVIDER_DISPLAY_MAP.fal)
       assert.equal(BYOK_PROVIDER_DISPLAY_MAP.fal.id, 'byok-fal')
       assert.equal(BYOK_PROVIDER_DISPLAY_MAP.fal.label, '我的 fal.ai')
-      assert.equal(BYOK_PROVIDER_DISPLAY_MAP.fal.badge, '自备 API Key · 直连专线')
+      assert.equal(BYOK_PROVIDER_DISPLAY_MAP.fal.badge, '自备 API Key / 直连专线')
       assert.equal(BYOK_PROVIDER_DISPLAY_MAP.fal.chipLabel, '按需自付')
 
       assert.ok(BYOK_PROVIDER_DISPLAY_MAP.openai)
@@ -406,7 +406,7 @@ describe('OmniMux Model Channel Groups & Routing Strategies', () => {
       const byok = groups.find((g) => g.id === 'byok-fal')
       assert.ok(byok)
       assert.equal(byok.label, '我的 fal.ai')
-      assert.equal(byok.badge, '自备 API Key · 直连专线')
+      assert.equal(byok.badge, '自备 API Key / 直连专线')
       assert.equal(byok.chipLabel, '按需自付')
       assert.equal(byok.category, 'byok')
       assert.equal(byok.sourceType, 'byok')

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { isLocalRequest } from '../workbench/http-routes.js'
+import { isLocalRequest } from '../http/server.js'
 
 export const REBUILT_EVENT = 'omnimux:hmr:rebuilt'
 export const SNAPSHOT_PATH = '/omnimux/hmr/revisions'

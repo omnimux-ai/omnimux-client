@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { Readable } from 'node:stream'
 import { OmnimuxError } from './errors.js'
 import { prepareH3MetadataMedia } from './vendors/autodl-h3-media.js'
-import { mediaFromMagic } from '../text/image.js'
+import { detectImageMagic as mediaFromMagic } from './source-loader.js'
 
 const EXT_TO_MIME = Object.freeze({
   '.png': 'image/png',
@@ -59,8 +59,28 @@ const MIME_TO_EXT = Object.freeze({
  * Cache for hosted media files:
  * key -> { fileUrl: string, expiresAt: number, mtimeMs?: number, sizeBytes?: number }
  */
+export const MAX_UPLOAD_CACHE_ENTRIES = 256
 const uploadCache = new Map()
 const inFlightUploads = new Map()
+
+/**
+ * Evict expired entries first, then oldest insertion (LRU) when at capacity.
+ * @param {string} key
+ * @param {{ fileUrl: string, expiresAt: number, filePath?: string, mtimeMs?: number, sizeBytes?: number }} entry
+ */
+function setBoundedUploadCache(key, entry) {
+  const now = Date.now()
+  for (const [k, v] of uploadCache) {
+    if (now >= v.expiresAt - 60_000) uploadCache.delete(k)
+  }
+  if (uploadCache.has(key)) uploadCache.delete(key)
+  while (uploadCache.size >= MAX_UPLOAD_CACHE_ENTRIES) {
+    const oldestKey = uploadCache.keys().next().value
+    if (oldestKey === undefined) break
+    uploadCache.delete(oldestKey)
+  }
+  uploadCache.set(key, entry)
+}
 
 /**
  * Deployment routes that could not hand out a ticket. Remembered so later
@@ -539,15 +559,21 @@ export async function uploadMediaToGateway(source, options) {
   // 1. Fast cache check
   const cacheKey = source.trim()
   const cached = uploadCache.get(cacheKey)
-  if (cached && Date.now() < cached.expiresAt - 60_000) {
+  if (cached && Date.now() >= cached.expiresAt - 60_000) {
+    uploadCache.delete(cacheKey)
+  } else if (cached) {
     if (cached.filePath && cached.mtimeMs && cached.sizeBytes) {
       try {
         const s = await stat(cached.filePath)
         if (s.mtimeMs === cached.mtimeMs && s.size === cached.sizeBytes) {
+          uploadCache.delete(cacheKey)
+          uploadCache.set(cacheKey, cached)
           return cached.fileUrl
         }
       } catch {}
     } else {
+      uploadCache.delete(cacheKey)
+      uploadCache.set(cacheKey, cached)
       return cached.fileUrl
     }
   }
@@ -583,7 +609,7 @@ export async function uploadMediaToGateway(source, options) {
       uploaded = await uploadViaGateway({ descriptor, baseUrl, apiKey, fetcher, signal })
     }
 
-    uploadCache.set(cacheKey, {
+    setBoundedUploadCache(cacheKey, {
       fileUrl: uploaded.fileUrl,
       expiresAt: uploaded.expiresAt,
       filePath: descriptor.filePath,

@@ -5,7 +5,7 @@ type: "contract"
 status: "living"
 authority: "L1"
 date: "2026-08-30"
-updated: "2026-11-22"
+updated: "2026-12-13"
 authors: ["qi-huolin", "xu-qingchu", "gao-jianyuan", "lin-shen", "yan-guoguan"]
 subsystem: "global"
 tags: ["agent-tools", "dual-surface", "inventory", "verification", "governance"]
@@ -19,7 +19,7 @@ superseded_by: null
 
 > **版本**：v1.0.0 | **权威级别**：L1（工程契约）  
 > **适用范围**：`plugins/` 下插件的 UI 交互与 Agent Tool 注册规范。
-> **持续治理**：由 `scripts/verify-plugin-agent-tools.mjs`（`pnpm verify:tools`）执行静态扫描。CI 拦截注册源码与本清单新增的不一致，已存在的差异作为告警。
+> **持续治理**：由 `scripts/verify-plugin-agent-tools.mjs`（`pnpm verify:tools`）执行静态扫描与双向零漂移校验，源码注册、清单条目与 `dsh.manifest.json` 须保持完全一致。
 
 ---
 
@@ -42,15 +42,14 @@ superseded_by: null
 
 ---
 
-## 2. 历史 13 插件概览统计
+## 2. 活跃插件概览统计
 
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
-| **体检插件总数** | 13 个 | 当时纳入体检的插件 |
-| **已注册 Agent 工具总数** | 101 个 | 历史源码快照。各插件的工具状态以对应条目和实际注册为准。 |
-| **双面齐备标杆插件 (A+)** | 4 个 | `omnimux-workflow` (13 tools), `omnimux-social` (10 tools), `omnimux-market` (15 tools), `omnimux-avatar` (9 tools) |
-| **需补齐写操作工具插件 (B)** | 3 个 | `omnimux-assets`, `omnimux-products`, `omnimux-inspiration` |
-| **纯后端/纯中枢/纯视图插件** | 5 个 | `omnimux` (中枢 29 tools), `omnimux-video` (4 tools), `omnimux-video-preview` (2 tools), `omnimux-analytics` (2 tools), `omnimux-clip` (9 个注册工具，见下文剪辑限制) |
+| **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
+| **已注册 Agent 工具总数** | 229 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **中枢与核心域插件** | 5 个 | `omnimux` (56 tools), `omnimux-bots` (28 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (13 tools), `omnimux-clip` (18 tools) |
+| **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-inspiration` (12), `omnimux-social` (10), `omnimux-influencer` (10), `omnimux-assets` (8), `omnimux-products` (7), `omnimux-video` (4), `omnimux-analytics` (2), `omnimux-viewer` (1) |
 
 ---
 
@@ -66,8 +65,27 @@ superseded_by: null
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 查询社媒平台与平台对数据 | 中枢内部 API | `omnimux_social_data` | L1 | `Implemented` | 否 |
+| 按视频链接或作品 ID 获取 TikTok 视频元数据与直链 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_tiktok_video` | L2 | `Implemented` | 否 |
+| 按用户名或 secUid 获取 TikTok 创作者公开主页信息 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_tiktok_user` | L2 | `Implemented` | 否 |
+| 获取 TikTok 创作者近期视频列表与分页游标 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_tiktok_posts` | L2 | `Implemented` | 否 |
+| 按关键词检索 TikTok 公开视频 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_tiktok_search` | L2 | `Implemented` | 否 |
+| 按关键词与国家站点检索 TikTok Shop 商品 | 选品发现 / `omnimuxSocial` Seam | `omnimux_tiktok_shop_search` | L2 | `Implemented` | 否 |
+| 按商品 ID 或链接获取 TikTok Shop 商品详情与价格 | 选品详情 / `omnimuxSocial` Seam | `omnimux_tiktok_shop_product` | L2 | `Implemented` | 否 |
+| 按帖子链接或媒体 ID 获取 Instagram 作品或 Reel 详情 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_instagram_post` | L2 | `Implemented` | 否 |
+| 按用户名或主页链接获取 Instagram 用户公开主页信息 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_instagram_user` | L2 | `Implemented` | 否 |
+| 获取 Instagram 用户近期发布作品列表 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_instagram_posts` | L2 | `Implemented` | 否 |
+| 按关键词检索 Instagram 公开账号、标签与地点 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_instagram_search` | L2 | `Implemented` | 否 |
+| 按推文链接或数字 ID 获取 X (Twitter) 帖文详情与媒体附件 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_x_tweet` | L2 | `Implemented` | 否 |
+| 按用户名或主页链接获取 X (Twitter) 用户资料与粉丝统计 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_x_user` | L2 | `Implemented` | 否 |
+| 获取 X (Twitter) 用户近期推文时间线 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_x_posts` | L2 | `Implemented` | 否 |
+| 按关键词检索 X (Twitter) 公开时间线帖文 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_x_search` | L2 | `Implemented` | 否 |
+| 按链接或视频 ID 获取 YouTube 视频详情与媒体流信息 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_youtube_video` | L2 | `Implemented` | 否 |
+| 按频道 ID、自定义链接或 Handle 获取 YouTube 频道资料 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_youtube_channel` | L2 | `Implemented` | 否 |
+| 获取 YouTube 频道近期公开视频列表 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_youtube_posts` | L2 | `Implemented` | 否 |
+| 按关键词检索 YouTube 公开视频 | 社媒平台读取 / `omnimuxSocial` Seam | `omnimux_youtube_search` | L2 | `Implemented` | 否 |
 | 获取已授权账号列表（透传 `capabilities: { upload_draft, publish_direct }` 与可选 `seat` 席位状态） | 账号管理 / 中枢设置 | `omnimux_accounts_list` | L1 | `Implemented` | 否 |
 | 获取账号授权连接 URL（透传 `SOCIAL_SEAT_QUOTA` / `SOCIAL_SEAT_CAP` / `SOCIAL_SEAT_SWAP_LIMIT` 错误码） | 连接弹窗 | `omnimux_accounts_connect` | L2 | `Implemented` | 否 |
+| 读取 TikTok 账号发布权限与隐私/互动禁用能力选项 | 发布中心隐私检查 | `omnimux_accounts_creator_info` | L2 | `Implemented` | 否 |
 | 解除账号授权关联 | 解绑按钮 | `omnimux_accounts_disconnect` | L1 | `Implemented` | 是 (`confirm: true`) |
 | 查询社媒账号席位汇总与空席状态 | 发布中心账号侧栏 / `GET /omnimux/accounts/seats` | — | UI-Only | `UI-Only` | 豁免（UI 计费状态展示；Agent 经 `omnimux_accounts_list` 读单账号 `seat` 状态） |
 | 手动续费/激活账号席位（+30 天，20 积分） | 发布中心账号侧栏续费确认弹窗 / `POST /omnimux/accounts/:id/renew` | — | UI-Only | `UI-Only` | 豁免（显式人工计费确认，严禁暴露 Agent 自动扣费工具） |
@@ -86,6 +104,7 @@ superseded_by: null
 | 提交视频生成任务。参考视频生成传 `operation: "video_multi_ref"` 与 `references: [{ type: "video", role: "reference", pathOrUrl }]`（本地文件先核对模型 `totalMaxDurationSec` 并在超限时用 `video_process` 的 `video_trim` 裁切），官方 H3 对口型接收一张图片和一段驱动音频 | 工作流视频生成节点 | `omnimux_video_submit` | L1 | `Implemented` | 否 |
 | 提交图片生成任务（透传契约声明的 `size`、`quality`、`n`、`version`、`complexity`、`background`、`outputFormat`、`seed` 等参数） | 工作流生图节点 | `omnimux_image_submit` | L1 | `Implemented` | 否 |
 | 提交音频生成任务，向执行中枢传递 `style` 与 `instrumental`（含显式 `false`）。Suno 灵感模式接收主提示词和纯音乐开关，音频时长由模型决定 | 工作流生音频节点 | `omnimux_audio_submit` | L1 | `Implemented` | 否 |
+| 将音频文件转录为文本与时间戳字幕（JSON/Text/SRT/VTT） | 中枢语音识别 `speechToText` Seam | `omnimux_speech_to_text` | L1 | `Implemented` | 否 |
 | 查询音频模型可用音色库 | 属性面板音色选择器 | `omnimux_audio_voices` | L1 | `Implemented` | 否 |
 | 查询社媒多维日频核心指标 | `GET /omnimux/analytics/daily-metrics` | `omnimux_analytics_daily_metrics` | L2 | `Implemented` | 否 |
 | 分析账号最佳发帖时间热力图 | `GET /omnimux/analytics/best-time-to-post` | `omnimux_analytics_best_time` | L2 | `Implemented` | 否 |
@@ -95,6 +114,9 @@ superseded_by: null
 | 查询历史帖子表现明细表 | `GET /omnimux/analytics/posts` | `omnimux_analytics_posts` | L2 | `Implemented` | 否 |
 | 手动触发外部平台数据同步 | `POST /omnimux/analytics/sync-external-posts` | `omnimux_analytics_sync_external` | L2 | `Implemented` | 否 |
 | 查询收件箱消息量、响应时间、热力图和来源分布 | `GET /omnimux/analytics/inbox/:capability` | `omnimux_analytics_inbox` | L2 | `Implemented` | 否 |
+| 检索官方营销广告格式、黄金前3秒钩子与视觉风格预设 | 营销预设目录查询 | `omnimux_marketing_presets_search` | L2 | `Implemented` | 否 |
+| 检索全量短视频创意灵感模板（分类、平台与关键词过滤） | 创意模板目录搜索 | `omnimux_creative_templates_search` | L2 | `Implemented` | 否 |
+| 获取指定短视频创意模板的完整提示词、分镜结构与工作流 | 创意模板详情查看 | `omnimux_creative_template_get` | L2 | `Implemented` | 否 |
 | 抓取网页并解析 Markdown | 灵感/知识库采集 | `omnimux_page_fetch` | L2 | `Implemented` | 否 |
 | 统一多模型文本与结构化生成 | 文本节点与大模型中继 | `omnimux_text_complete` | L2 | `Implemented` | 否 |
 | TypeSafe Jev 结构化决策与量化评估 | 智能体决策路由器与评估门禁 | `omnimux_jev_decision` | L2 | `Implemented` | 否 |
@@ -106,12 +128,13 @@ superseded_by: null
 ### 3.2 `omnimux-assets`（创作资产库）
 - **功能域**：角色、场景、风格包、道具、知识包、自定义 6 大类资产与产物管理。
 - **存储**：`$DSH_HOME/omnimux/assets/data/files/<id>/`。
-- **状态**：已实装查询与上传，已规划增改删 3 个写操作补齐。
+- **状态**：已实装 8 个工具（查询、检索、云端导入、上传与增改删齐备）。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 列出全部或按类目过滤资产 | 一级 Stage 资产网格 | `assets_list` | L1 | `Implemented` | 否 |
 | 跨类目模糊搜索资产与标签 | 顶部搜索栏 | `assets_search` | L1 | `Implemented` | 否 |
+| 按云端目录 ID 下载并导入公共资产至本地库 | 公共资产库「加入本地资产」 / `POST /omnimux/assets/cloud/save` | `assets_cloud_save` | L1 | `Implemented` | 否 |
 | 获取单个资产详情与本地物理文件 | 资产详情抽屉 | `assets_get` | L1 | `Implemented` | 否 |
 | 上传/导入物理文件到资产库 | 资产导入弹窗 | `assets_upload` | L2 | `Implemented` | 否 |
 | 结构化创建新资产实体（含按 `artifact_id` 幂等设资产与冲突后缀） | 新增资产模态框 / 生成物「设为资产」 | `assets_create` | L1 | `Implemented` | 否 |
@@ -125,7 +148,7 @@ superseded_by: null
 ### 3.3 `omnimux-products`（产品库）
 - **功能域**：要卖的货（商品名称、卖点、目标受众、品牌策略、主图引用）。
 - **存储**：`$DSH_HOME/omnimux/products/library.json`。
-- **状态**：已实装 6 个工具，需补齐 `products_delete`。
+- **状态**：已实装 7 个工具（查询、读取媒体与增改删齐备）。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
@@ -143,7 +166,7 @@ superseded_by: null
 ### 3.4 `omnimux-inspiration`（灵感社区）
 - **功能域**：爆款短视频/图文采集、5D 结构化拆解、复刻至工作流。
 - **存储**：`$DSH_HOME/omnimux/inspiration/local/`。
-- **状态**：已实装 3 个工具，需补齐更新、删除与收藏操作。
+- **状态**：已实装 12 个工具（搜索、详情、增改删、收藏与对标账号工作台齐备）。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
@@ -184,11 +207,11 @@ superseded_by: null
 | 创建新工作区与画布；支持可选 `max_parallel`（1 到 16 整数，默认 4）初始化执行并发度 | 新建工作区按钮 | `workflow_create` | L1 | `Implemented` | 否 |
 | 向画布添加物料/AI生成节点（支持通过 `source` 导入本地路径/URL/`assetId`/`fileId` 媒体并校验非文本 `content`） | 左侧物料库拖拽入画布 | `workflow_node_add` | L1 | `Implemented` | 否 |
 | 更新指定节点的参数与配置。线路分组的选择、默认值及参数校验遵循[画布生成契约](canvas-generation.md#选择和素材)。图片节点的生成方式由参考图绑定派生，不在 patch 中单独选择。支持 `patch.set_media`（将空/生成/导入媒体节点原地导入或替换为本地路径/URL/`assetId`/`fileId`）与 `patch.relink`（恢复断链或重链既有媒体节点），同时拒绝非文本节点误传 `patch.content`；可用 `patch.swap_reference_images` 交换有序参考图卡槽的起始图 | 节点右侧属性面板、导入/替换/重新链接与参考图卡槽的起始图设置 | `workflow_node_update` | L1 | `Implemented` | 否 |
-| 移除画布上的指定节点及其相连边 | 节点选中按 Delete 键 | `workflow_node_remove` | L1 | `Implemented` | 是 (`confirm: true`) |
+| 移除画布上的指定节点及其相连边 | 节点选中按 Delete 键 | `workflow_node_remove` | L1 | `Implemented` | 否（可撤销画布编辑） |
 | 通过自连、重复边、节点存在、环及固定端口校验后保存供给边，重算当前槽位 | 鼠标拖拽连线 | `workflow_connect` | L1 | `Implemented` | 否 |
 | 按当前具名槽筛选并绑定已有素材或桌面本地文件，添加和替换各写入一次 | 具名卡槽「添加」、预览「替换」、系统文件选择或拖入 | — | UI-Only | `UI-Only` | 豁免（桌面文件选择与画布撤销） |
 | 引用本次分配的提示词素材。已绑定上游文本以卡片展示 | 提示词 `@` 菜单和预览卡片 | — | UI-Only | `UI-Only` | 豁免（界面交互。连线操作见 `workflow_connect` 和 `workflow_disconnect`） |
-| 断开指定两节点之间的供给边，按稳定顺序补自动卡槽并保留其余具名绑定 | 边右键删除 | `workflow_disconnect` | L1 | `Implemented` | 是 (`confirm: true`) |
+| 断开指定两节点之间的供给边，按稳定顺序补自动卡槽并保留其余具名绑定 | 边右键删除 | `workflow_disconnect` | L1 | `Implemented` | 否（可撤销画布编辑） |
 | 暂停、恢复或取消正在运行的流程 | 控制台暂停/中止按钮 | `workflow_execution_control` | L2 | `Implemented` | 否 |
 | 创建表格节点或全量覆写已有表格 | 表格节点全屏编辑器 | `canvas_write_table_node` | L2 | `Implemented` | 否 |
 | 读取 TableNode 数据表格内容 | 表格节点渲染面板 | `canvas_get_table_node` | L2 | `Implemented` | 否 |
@@ -240,17 +263,17 @@ superseded_by: null
 | 搜索 SkillHub 技能库 | 市场一级页技能 Tab | `skillhub_search` | L1 | `Implemented` | 否 |
 | 安装指定 Skill 到本地环境 | 卡片一键安装按钮 | `skillhub_install` | L1 | `Implemented` | 否 |
 | 列出已安装在本地的技能清单 | 已安装 Tab | `skillhub_list` | L1 | `Implemented` | 否 |
-| 卸载已安装的本地技能 | 技能卡片卸载按钮 | `skillhub_uninstall` | L1 | `Implemented` | 是 (`confirm: true`) |
+| 卸载已安装的本地技能 | 技能卡片卸载按钮 | `skillhub_uninstall` | L1 | `Implemented` | 否（可重装；受保护技能拒绝，卸载后需重启生效） |
 | 搜索 Plaza 本地专家与专家团队 | 专家馆搜索栏 | `plaza_search` | L1 | `Implemented` | 否 |
 | 召唤并持久化专家到当前会话 | 专家卡片召唤按钮 | `plaza_summon` | L1 | `Implemented` | 否 |
 | 静默安装 Plaza 专家/技能包 | 市场内部安装 | `plaza_install` | L2 | `Implemented` | 否 |
 | 搜索 DSH 插件市场 | 插件市场 Tab | `plugin_search` | L1 | `Implemented` | 否 |
 | 安装指定 DSH 官方/社区插件 | 插件卡片安装按钮 | `plugin_install` | L1 | `Implemented` | 否 |
-| 卸载已安装的 DSH 插件 | 插件卡片卸载按钮 | `plugin_uninstall` | L1 | `Implemented` | 是 (`confirm: true`) |
+| 卸载已安装的 DSH 插件 | 插件卡片卸载按钮 | `plugin_uninstall` | L1 | `Implemented` | 否（可重装；核心内置包受保护拒绝，卸载后需重启生效） |
 | 列出当前 Profile 已装插件列表 | 插件管理面板 | `plugin_list` | L1 | `Implemented` | 否 |
 | 搜索 MCP 连接器市场 | 连接器 Tab | `connector_search` | L1 | `Implemented` | 否 |
 | 安装已打包 MCP 连接器 | 连接器卡片安装按钮 | `connector_install` | L1 | `Implemented` | 否 |
-| 卸载已安装的 MCP 连接器 | 连接器卡片卸载按钮 | `connector_uninstall` | L1 | `Implemented` | 是 (`confirm: true`) |
+| 卸载已安装的 MCP 连接器 | 连接器卡片卸载按钮 | `connector_uninstall` | L1 | `Implemented` | 否（可重装；内置受保护连接器拒绝，卸载后需重启生效） |
 | 列出当前已配置的 MCP 连接器 | 连接器管理面板 | `connector_list` | L1 | `Implemented` | 否 |
 | 市场分类 Tab 切换 | 顶部 Tablist | — | UI-Only | `UI-Only` | 豁免 (前端导航状态) |
 
@@ -287,35 +310,13 @@ superseded_by: null
 
 ---
 
-### 3.12 `omnimux-video-preview`（视频流媒体预览）
-- **功能域**：基于 HTTP 206 Range 的轻量本地视频流播放器，支持全功能视频分镜与结构拆解及侧边栏高保真预览。
-- **状态**：已实装 2 个工具。
-
-| 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
-|---|---|---|---|---|---|
-| 查询本地视频流元数据与播放 URL | 播放器组件加载 | `video_preview_info` | L3 | `Implemented` | 否 |
-| 分析视频分镜与结构拆解并自动打开侧边栏预览 | 视频分析侧边栏预览 | `video_breakdown_analyze` | L2 | `Implemented` | 否 |
-| 播放器全屏与音量拖拽控制 | 播放器控件条 | — | UI-Only | `UI-Only` | 豁免 (前端媒体交互) |
+### 3.12 `omnimux-video-preview`（已退役，并入 `omnimux-viewer`）
+> 已在视图插件合并后退役；媒体内联播放与文件预览能力由 `omnimux-viewer`（见 `3.14`）的 `display_file` 承接。
 
 ---
 
-### 3.13 `omnimux-avatar`（数字人管理）
-
-- **功能域**：结构化角色设定（18 分类 × 170 选项 × 3 档位）、角色设定图生成与多视角设定板派生、形象任务管理；生成结果自动归档到资产库「角色」分类，多视角图归档到该形象自己的「多视角」文件夹。
-- **状态**：已实装 9 个工具（双面齐备）。
-
-| 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
-|---|---|---|---|---|---|
-| 新建一个数字人（默认名「未命名」，双击可改名） | 左栏「+」/ `POST /api/omnimux/avatar/avatars` | `avatar_create` | L1 | `Implemented` | 否 |
-| 列出全部数字人及其最新任务状态 | 左栏「数字人」切换器 / `GET /api/omnimux/avatar/avatars` | `avatar_list` | L2 | `Implemented` | 否 |
-| 读取单个数字人的完整设定与任务历史 | 形象详情 / `GET /api/omnimux/avatar/avatars` | `avatar_get` | L2 | `Implemented` | 否 |
-| 更新数字人的名称或设定参数 | 双击名称改名 / 设定面板保存 / `POST /api/omnimux/avatar/avatars/update` | `avatar_update` | L1 | `Implemented` | 否 |
-| 删除数字人（含其托管文件） | 数字人删除按钮 / `POST /api/omnimux/avatar/avatars/delete` | `avatar_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
-| 按形象设定提交一次角色设定图生成 | 底部「生成」/ `POST /api/omnimux/avatar/sheet` | `avatar_generate` | L1 | `Implemented` | 否 |
-| 由形象主图派生多视角设定板 | 主图弹窗「生成多视角」/ `POST /api/omnimux/avatar/multiview` | `avatar_multiview` | L1 | `Implemented` | 否 |
-| 查询形象的任务列表或单条任务状态 | 历史记录画廊 / `GET /api/omnimux/avatar/tasks` | `avatar_tasks` | L2 | `Implemented` | 否 |
-| 把形象主图与多视角同步到资产库「角色」分类 | 生成成功后的自动归档 / `POST /api/omnimux/avatar/sheet` | `avatar_library_sync` | L1 | `Implemented` | 否 |
-| 选项卡片悬停标签、图片放大预览、视图平移 | 卡片与弹窗 | — | UI-Only | `UI-Only` | 豁免 (前端视口交互) |
+### 3.13 `omnimux-avatar`（已退役，演进为 `omnimux-influencer`）
+> 原基础数字人插件已退役并移除；完整角色设计、多视图派生与动作视频能力由 `omnimux-influencer`（见 `3.19`）承接。
 
 ---
 
@@ -369,13 +370,13 @@ superseded_by: null
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 仅主对话可用：发起或分叉当前 Bot 的后台任务（≤60% 上下文且同目录自动分叉，支持额外 `workdir` 审批），完成后自动回报 | Bots → 新建后台任务 / `POST /omnimux/bots` (`createTask`) | `omnimux_bot_start_task` | L1 | `Implemented` | 否 (外部目录走审批) |
-| 仅主对话可用：向可接收指令的后台任务继续投递（保留活跃子进程）。同一请求重试核对原 Session 的持久记录，已接受的请求可查回原回执 | 后台任务面板 → 继续发送 / `POST /omnimux/bots/tasks/:taskId/send`（可选 `requestId`） | `omnimux_bot_task_send` | L1 | `Implemented` | 否 |
-| 仅主对话可用：停止指定后台任务、清理待决审批与子进程并唤醒等待父任务 | 后台任务面板 → 停止任务 / `POST /omnimux/bots/tasks/:taskId/stop` | `omnimux_bot_task_stop` | L1 | `Implemented` | 否 |
-| 仅主对话可用：列出当前 Bot 的后台任务状态、目录与 workId | 后台任务列表 / `GET /omnimux/bots/tasks` | `omnimux_bot_task_list` | L2 | `Implemented` | 否 |
-| 仅主对话可用：分页读取后台任务最新回复或持久化任务报告 | 后台任务详情 → 读取报告 / `GET /omnimux/bots/tasks/:taskId/report` | `omnimux_bot_task_read` | L2 | `Implemented` | 否 |
-| 向非隐私 Bot 委派任务并拒绝环路。返回调用方时登记等待，忙时独立后台会话绑定完成再投递。普通委派区分排队、已接收、持久化未确认、待核验和终态，同一 `request_id` 重试返回原回执。群内委派的 15 秒等待上限包含成员排队时间，超时返回 `working` | 调度视图 → 1v1 委派 / `coordination.sqlite` | `omnimux_bot_delegate` | L1 | `Implemented` | 否 |
-| 在被委派工作回合中向发起方追问澄清并让出当前回合等待答复。独立后台委派只允许绑定后的任务会话反问 | 调度视图 → 等待追问 / `coordination.sqlite` | `omnimux_bot_ask_back` | L1 | `Implemented` | 否 |
+| 主对话或群成员会话可发起或分叉当前 Bot 的后台任务（≤60% 上下文且同目录自动分叉，支持额外 `workdir` 审批），完成后向核验过的目标回报。群成员退出或原目标失效时保留任务结果，不改投私聊 | Bots → 新建后台任务 / `POST /omnimux/bots` (`createTask`) | `omnimux_bot_start_task` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 主对话或群成员会话向本 Bot 在当前对话中的后台任务继续投递，保留活跃子进程。普通委派先保存修订，调度器在原轮结束且允许继续时投递。相同请求重试核对原修订，其他后台任务核对原生会话回执 | 后台任务面板 → 继续发送 / `POST /omnimux/bots/tasks/:taskId/send`（可选 `requestId`） | `omnimux_bot_task_send` | L1 | `Implemented` | 否 |
+| 主对话或群成员会话可停止本 Bot 在当前对话中的后台任务，清理待决审批与子进程并唤醒等待父任务 | 后台任务面板 → 停止任务 / `POST /omnimux/bots/tasks/:taskId/stop` | `omnimux_bot_task_stop` | L1 | `Implemented` | 否 |
+| 主对话或群成员会话可列出本 Bot 在当前对话中的任务 ID、标题、状态与开始时间 | 后台任务列表 / `GET /omnimux/bots/tasks` | `omnimux_bot_task_list` | L2 | `Implemented` | 否 |
+| 主对话或群成员会话可分页读取本 Bot 在当前对话中的后台任务最新回复或持久化报告 | 后台任务详情 → 读取报告 / `GET /omnimux/bots/tasks/:taskId/report` | `omnimux_bot_task_read` | L2 | `Implemented` | 否 |
+| 向非隐私 Bot 委派任务并拒绝环路。返回调用方时登记等待，忙时独立后台会话绑定完成再投递。普通委派区分排队、已接收、持久化未确认、待核验和终态，同一 `request_id` 重试返回原回执。空闲时按原投递补记漏收的终态和嵌套报告。工具效果不明时保留待核验及新修订，向普通调用方发送去重提醒。群内委派的 15 秒等待上限包含成员排队时间，超时返回 `working` | 调度视图 → 1v1 委派 / `coordination.sqlite` | `omnimux_bot_delegate` | L1 | `Implemented` | 否 |
+| 受托方向发起方反问时先登记等待，保留原投递直至回合结束。工具结果不明时即使已有答复也要先核验。独立后台委派只允许绑定后的任务会话反问 | 调度视图 → 等待追问 / `coordination.sqlite` | `omnimux_bot_ask_back` | L1 | `Implemented` | 否 |
 | 保存协作任务的反问答复，按目标工单实际状态返回执行中、排队、待核验、失败或仍在等待等反馈 | 调度视图 → 回复追问 / `coordination.sqlite` | `omnimux_bot_answer_work` | L1 | `Implemented` | 否 |
 | 取消正在执行或等待中的协作委派链并在必要时通知等待方 | 调度视图 → 取消协作 / `POST /omnimux/bots/works/:workId/cancel` | `omnimux_bot_cancel_work` | L1 | `Implemented` | 否 |
 | 向团队成员投递零唤醒静默便签（仅在目标下次真实唤醒首步附带） | 调度视图 → 静默便签 / `coordination.sqlite` | `omnimux_bot_note` | L1 | `Implemented` | 否 |
@@ -400,7 +401,15 @@ superseded_by: null
 
 工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆与 M6 本地 CLI 审批桥四阶段全量工具（共 28 项，均声明 `output: { schema, render }`）。DSH 0.3 通过 `ctx.tools.include` 提供按会话动态筛选的工具源，`get` 与 `getAll` 按当前角色和会话范围判断主对话、群聊与本地 CLI 工具的可见性。缺少作用域时不提供 Bot 工具，执行时再次校验权限，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
 
-- 群聊发送的工具、HTTP 与原生入口共用持久化和成员投递服务。HTTP 发送与工具使用各自的请求标识，同一调用方在同一群内用同一标识重复提交一致的内容时查回原序号。原生失败恢复使用 `POST /omnimux/bots/groups/:id/relay-retry` 和原生发送记录的 `id`。该路由仅恢复当前群内的原始发送或补回显，不能替其他来源创建新消息。
+- 群聊发送的工具、HTTP 与原生入口共用持久化和成员投递服务。HTTP 发送与工具使用各自的请求标识，同一调用方在同一群内用同一标识重复提交一致的内容时查回原序号。原生入口按群、原会话和消息标识逐条核对拆批投递，已入账的用户消息只补缺失回显。未确认的原批次保留待核验。新标识的引用即使同文也单独核对，已舍弃的引用标识不用于恢复内容。原生失败恢复使用 `POST /omnimux/bots/groups/:id/relay-retry` 和原生发送记录的 `id`。该路由仅恢复当前群内的原始发送或补回显，不能替其他来源创建新消息。
+- `omnimux_bot_group_post` 和 HTTP 新投递遇到正在停止的收件人时返回冲突，不消耗新请求标识。停止完成后可重试。单成员停止保留其他成员的正常投递。停止前发起的旧核验不能重新唤醒该成员。有序群帖停止时解除对旧会话读取、挂载和图片能力查询的等待。若宿主仍在挂载某位已停止成员的会话，新帖中该成员的邀请保留为待核验，其他成员可继续回复。挂载完成后可单独继续该邀请。若挂载由权限设置等其他入口发起，停止后再次准备成员会话时，对冷读取和挂载的等待受群回复宽限期限制，默认 15 秒。
+- `omnimux_bot_group_goal` 的停止操作与群停止入口会继续清理未挂载成员的工单。真实取消失败时会向调用方报告 `unavailable`，已写入的目标终态保留。需单独回报主 Bot 时，既有通知会标明成员取消未确认。`omnimux_bot_task_stop` 和对应 HTTP 停止操作同样区分未挂载和取消未确认。单任务原生取消失败后，在当前宿主内通过任务停止工具或 HTTP 重试仅重新取消原任务会话，不重复结算。
+- 普通委派恢复在唤醒原消息前持久登记投递标识。登记失败时不唤醒，能写入暂停状态时转为待核验并继续恢复其他会话。可恢复的首次挂载错误最多复查一次，仅在原消息匹配且可以安全执行时唤醒。唤醒后持久化未确认时保留待核验和新修订，后续重启不凭旧排队记录再次自动执行。原生领取后尚未消费就中断时，恢复和追加回复均保持原投递待核验。单项继续仍需原队列核对。
+- Hub 挂入 Bot 服务时，先注册 HTTP 路由和变更订阅，再用现有 `omnimux:bots-changed` 通知已连接的客户端重读快照。
+- 重启时最多同时等待三个群的工单核验，已恢复回合触发的复查和唤醒共用该队列，同一群按原帖顺序处理。启动核对共用 9 秒，单次原生读取或唤醒确认限 3 秒，仅超时读取可再试一次。超时保留原投递键，晚到的结果不能补写或唤醒。已登记唤醒的同一条原生输入不重复执行唤醒。唤醒确认未完成时，原生内存中的结果不能直接写入群账本。
+- HTTP 主对话和指定任务的显式发送、创建任务的开场说明、任务面板直接追发在原生准入、观察和写盘确认之间共用 15 秒。超时返回 `unknown-delivery`，同一请求仅在原会话取证。超时后不再准入旧请求的新输入，已入队消息保持原状。开场说明超时不撤销已建任务，同请求核对不重复创建任务。创建 Bot 的可选欢迎说明仍沿用原生等待，不套用上述时限。普通委派的追问仍以修订保存为回执。
+- `omnimux_bot_group_post` 启用 `report_back` 时，按原帖、受邀成员会话、工具调用及作业标识跟踪跨回合的原生后台作业。首轮结束后等待最多 10 分钟，已知作业全部结束后等待匹配通知最多 15 秒。跟进回合完成前不以进度结案。重叠邀请的定向回复分别归入原回报，独立结算。按原生事件时间核算热重载后的剩余时限。超时或中断时不重新执行作业，重启仅按原会话记录核实终稿。
+- `omnimux_bot_delegate` 的嵌套汇总优先使用子工单的受管结果文件。文件不可用时，核对同一父子工单、调用、版本、结算时间、结果类型、摘要和长度后，可从父工单已有回执恢复全文。若无法核实则保留摘要和截断提示。工具输入与返回字段保持不变。
 - 群聊投递待核验（`room_delivery_unknown`）使用 `POST /omnimux/bots/works/:workId/resume` 的单项核验路径。Host 只从原 Session 核对已尝试的投递，未证实的投递保持待核验。自动补发限于新格式中可确认尚未尝试的群投递意图。空闲原生会话有多条待处理输入时保留原队列。单项核验可以继续尚未发出的结果汇总。
 
 ---
@@ -458,7 +467,7 @@ superseded_by: null
 | 执行或取消三阶段同款复刻规划（解析视频 → 重绘首帧参考图 → 合成提示词，按多角色交集契约校验数量/格式/大小） | 复刻同款 → AI 生成提示词 / `POST /omnimux/influencer/plan/recreate` | `influencer_plan_recreate` | L2 | `Implemented` | 否 |
 | 提交动作迁移、物品替换或同款复刻动态视频生成任务（按模型、模式与 `onlyText` 契约校验参考素材并自动对齐参数；HTTP 默认非阻塞并发提交，工具支持可选 `wait=false`） | 动态视频 → 生成视频 / `POST /omnimux/influencer/generate/motion` | `influencer_generate_motion` | L2 | `Implemented` | 否 |
 | 查询历史生成任务列表、单任务详情与参考图/视频清单 | 历史记录 / 选取浮层 / `GET /omnimux/influencer/tasks` | `influencer_list_tasks` | L1 | `Implemented` | 否 |
-| 幂等同步或手动保存角色定妆照与多视图设定图至 `assetLibrary`（`character` 类型）或管理本地预设 | 历史卡片 → 保存到资产库 / 存为本地预设 / `POST /omnimux/influencer/assets/save` | `influencer_save_asset` | L1 | `Implemented` | 否 |
+| 幂等同步或手动保存角色定妆照与多视图设定图至 `assetLibrary`（`character` 类型）或管理本地预设 | 历史卡片 → 保存到资产库 / 存为本地预设 / `POST /omnimux/influencer/assets/save` | `influencer_save_asset` | L1 | `Implemented` | 条件 (`target=delete_local_preset` 需 `confirm: true`) |
 | 删除指定角色工作台历史任务记录 | 历史记录 → 删除 / `DELETE /omnimux/influencer/tasks/:taskId` | `influencer_delete_task` | L2 | `Implemented` | 是 (`confirm: true`) |
 
 ---
@@ -476,11 +485,11 @@ superseded_by: null
 | 新建（运行态就绪时自动分配 1:1 浏览器环境）/更新（同步代理到专属环境）10 平台账号、初始化环境、交互登录自动导入/强制重登并自动关窗（`start_login`/`login_status`/`cancel_login`）、启停浏览窗（`launch_browser` 默认打开账号主页并支持可选 `url`）、单/批量代理测活（`check_network`）及多账号批量操作（`batch`）或归档删除（同步永久清理未被他号共享的专属浏览器环境） | 账号弹窗、详情抽屉、多选悬浮批量栏 / `{GET,POST,PATCH,DELETE} /omnimux/social/accounts*`、`POST /omnimux/social/accounts/batch` | `social_accounts_manage` | L1 | `Implemented` | 条件 (`action=delete` 或 `batchAction=delete` 需 `confirm: true`) |
 | 静态校验账号与代理出口的时区、语言一致性和同平台共享出口密度 | 矩阵预检与详情抽屉 / `POST /omnimux/social/accounts/consistency` | `social_consistency_check` | L2 | `Implemented` | 否 |
 | 查询浏览器驱动兼容态、Sidecar、Chromium Core、Widevine、MCP 与账号/团队总览 | 运行环境总览 / `GET /omnimux/social/overview` | `social_runtime_status` | L2 | `Implemented` | 否 |
-| 启停/自动就绪（`ensure_ready`）Sidecar、按需安装组件、管理指纹容器、代理测活/换 IP、手动释放常驻后台会话（`release_sessions`）、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}`、`GET /runtime/sessions`、`POST /runtime/sessions/release` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |
+| 启停/自动就绪（`ensure_ready`）Sidecar、生成脱敏运行诊断（`diagnostics`）、按需安装组件、管理指纹容器、代理测活/换 IP、手动释放常驻后台会话（`release_sessions`）、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}`、`GET /runtime/sessions`、`POST /runtime/sessions/release`、`GET /runtime/diagnostics` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |
 | 查询 Team Server 项目成员与审计日志、分布式锁启停、本地上传与断开 | 团队同步面板 / `POST /omnimux/social/team/sync` | `social_team_sync` | L1 | `Implemented` | 条件 (`action=disconnect` 需 `confirm: true`) |
-| 创建 10 平台发布草稿（含 `visibility` / `headless` / `autoClose` / 可选 `async` 后台队列）、按 SHA-256 暂存媒体、执行四阶段或后台一键 `publish_now`、重试与存疑态人工核验 | 内容发布工作区 / `{GET,POST,DELETE} /omnimux/social/publish/*`（UI 提交默认异步返回 `202 Accepted`） | `social_publish_manage` | L1 | `Implemented` | 条件 (`confirm_publish`/`publish_now`/`resolve_uncertain`/`delete` 需 `confirm: true`) |
-| 查询跨号风控配额与 900s 出口熔断器、设置非受限非冷却阶段、触发 0/3→3/3 只读恢复探针或释放写锁 | 风控守卫工作区 / `GET /omnimux/social/risk/overview`、`POST /omnimux/social/risk/{stage,probe,clear-lock}` | `social_risk_manage` | L1 | `Implemented` | 条件 (`action=clear_lock` 需 `confirm: true`) |
-| 查询 10 平台本地采集分析看板/作品明细/每日粉丝快照，或触发无头隔离浏览器账号内采集同步（无外部 API，遵循熔断器） | 数据分析工作区 / `{GET,POST} /omnimux/social/analytics/*` | `social_analytics` | L1 | `Implemented` | 否 |
+| 创建 10 平台发布草稿（含 `publishAction` 直接发布/6 平台存草稿箱、`visibility` / `headless` / `autoClose` / `coverMode` / `coverHash` / `coverPath` / 可选 `async` 后台队列）、按本地路径（`sourcePath`）或云端资产目录标识（`cloudAssetId`，直落发布暂存区不写本地资产库）按 SHA-256 暂存媒体与视频封面、执行四阶段或后台一键 `publish_now`、取消运行/排队任务（`cancel_task`）、历史分域统计与安全清理（`clear_stats`/`clear_records` 保留进行中与存疑态）、重试与存疑态人工核验 | 内容发布工作区 / `{GET,POST,DELETE} /omnimux/social/publish/*`（含 `clear-stats`、`clear`、`:id/cancel`，UI 提交默认异步返回 `202 Accepted`） | `social_publish_manage` | L1 | `Implemented` | 条件 (`confirm_publish`/`publish_now`/`resolve_uncertain`/`clear_records`/`delete` 需 `confirm: true`) |
+| 查询跨号风控配额与 900s 出口熔断器、切换三档风控预设（`apply_preset`: `conservative`/`balanced`/`high_volume`）、设置非受限非冷却阶段、触发 0/3→3/3 只读恢复探针或释放写锁 | 风控守卫工作区 / `GET /omnimux/social/risk/overview`、`POST /omnimux/social/risk/{preset,stage,probe,clear-lock}` | `social_risk_manage` | L1 | `Implemented` | 条件 (`action=clear_lock` 需 `confirm: true`) |
+| 查询 10 平台本地采集分析看板（含交集粉丝净增与健康诊断）/作品明细/单作增长轨迹（`work_history`）/2–5 作对比（`compare_works`）/日快照，或触发无头隔离浏览器账号内采集同步（无外部 API，遵循熔断器） | 数据分析工作区 / `{GET,POST} /omnimux/social/analytics/*`（含 `/works/:id/history`、`/compare`） | `social_analytics` | L1 | `Implemented` | 否 |
 | 探查目标采集支持平台、传输能力矩阵与脱敏隔离概况（`transport_matrix`），或零浏览器直连（YouTube）/30 分钟常驻池浏览器只读采集外部博主主页与单帖详情 | 跨插件 `omnimuxSocial` Seam / `{GET,POST} /omnimux/social/data/*` | `social_data_collect` | L1 | `Implemented` | 否 |
 | 切换账号 `agent_usable` Owner 授权开关、自定义二进制路径与审计级风控强制覆盖 `manualOverride`（新建账号默认开启 `agent_usable: true`，开关调整永久仅限 UI，关闭后拦截所有 `social_*` 与 `mcp__omnimux-social-browser__fury_*` Agent 调用） | 界面 `agent_usable` 开关 / `POST /omnimux/social/runtime/paths` / `POST /omnimux/social/risk/override` | — | UI-Only | `UI-Only` | 强制 (`manualOverride` 需 Owner UI + `confirm: true` + 审计原因) |
 

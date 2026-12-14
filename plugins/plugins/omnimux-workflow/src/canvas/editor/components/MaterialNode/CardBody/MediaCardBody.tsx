@@ -2,8 +2,9 @@
  * MediaCardBody — 多模态媒体卡片主体（图片/视频/音频）渲染组件
  */
 
-import React from 'react';
+import React, { memo } from 'react';
 import { FileJson } from 'lucide-react';
+import { useCanvasRuntime } from '../../../CanvasRuntimeContext';
 import type { MaterialNodeData, MaterialType } from '../../../../types/materialNode';
 import type { ApiUpstream, GenerationErrorDetail } from '../../../../../shared/api.ts';
 import type { GenerationStatus } from '../../../utils/nodeVisualMath';
@@ -33,6 +34,7 @@ export interface MediaCardBodyProps {
   label?: string;
   status?: string;
   audioWorkspaceId?: string;
+  selected?: boolean;
   isMultiSelected: boolean;
   isGenerating: boolean;
   kind: string;
@@ -46,7 +48,7 @@ export interface MediaCardBodyProps {
   onRelink: (materialType: MaterialType) => void;
 }
 
-export const MediaCardBody: React.FC<MediaCardBodyProps> = ({
+export const MediaCardBody: React.FC<MediaCardBodyProps> = memo(({
   materialType,
   nodeData,
   isOffline,
@@ -63,6 +65,7 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = ({
   label,
   status,
   audioWorkspaceId,
+  selected,
   isMultiSelected,
   isGenerating,
   kind,
@@ -76,6 +79,11 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = ({
   onRelink,
 }) => {
   const t = useT();
+  const { workspaceId: runtimeWorkspaceId } = useCanvasRuntime();
+  const effectiveWorkspaceId =
+    audioWorkspaceId ||
+    runtimeWorkspaceId ||
+    (typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : undefined);
 
   if (isOffline) {
     return <OfflineCardBody materialType={materialType} onRelink={onRelink} />;
@@ -131,7 +139,8 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = ({
             materialType={materialType}
             mediaAssets={mediaAssets}
             mediaUrl={mediaUrl}
-            workspaceId={typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : undefined}
+            workspaceId={effectiveWorkspaceId}
+            selected={selected}
             label={label}
             status={status}
             isMissing={nodeData.isMissing === true}
@@ -151,4 +160,6 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = ({
       </GenerationStateContainer>
     </div>
   );
-};
+});
+
+MediaCardBody.displayName = 'MediaCardBody';

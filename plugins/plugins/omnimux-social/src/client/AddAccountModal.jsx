@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { Badge, Button, DropdownSelect, InputField, ModalDialog, Tabs } from 'dsh-ui-kit'
-import { formatProxyOptionLabel, resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
+import { buildPlatformSelectOptions, formatProxyOptionLabel, resolvePlatformInfo } from './platforms.js'
 import { LOGIN_STATUS_KEYS, loginBadgeVariant, useLoginSession } from './use-login-session.js'
 
 export function AddAccountModal({
@@ -61,7 +61,7 @@ export function AddAccountModal({
     }
   }, [open])
 
-  const platformOptions = SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label }))
+  const platformOptions = buildPlatformSelectOptions()
   const proxyOptions = [
     { value: 'none', label: t('unassigned') },
     ...proxies.map((px) => ({ value: px.id, label: formatProxyOptionLabel(px) })),

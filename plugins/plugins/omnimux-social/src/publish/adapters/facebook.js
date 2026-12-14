@@ -11,12 +11,13 @@ import {
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
+import { waitForUploadAndSubmitReady } from './upload-wait.js'
 
 const FB_VISIBILITY_RE = {
-  public: /^(public|公开)$/i,
-  friends: /^(friends|好友)$/i,
-  private: /^(only me|仅限自己)$/i,
-  unlisted: /^(only me|仅限自己)$/i,
+  public: /^(public|公开|公開)$/i,
+  friends: /^(friends|好友|朋友)$/i,
+  private: /^(only me|仅限自己|只限本人)$/i,
+  unlisted: /^(only me|仅限自己|只限本人)$/i,
 }
 
 export function createFacebookAdapter() {
@@ -30,7 +31,7 @@ export function createFacebookAdapter() {
     async injectCdp({ cdp, record }) {
       await clickMatchingElement(cdp, {
         selectors: ['[role="button"]', 'button'],
-        patternSource: "(what's on your mind|create post|分享新鲜事)",
+        patternSource: "(what's on your mind|create post|分享新鲜事|在想些什麼|建立貼文)",
       })
       await sleep(600)
 
@@ -43,14 +44,28 @@ export function createFacebookAdapter() {
 
       const text = buildPublishText(record)
       if (text) {
-        await fillEditableField(cdp, ['[role="dialog"] [role="textbox"][contenteditable="true"]', '[role="dialog"] [aria-label*="What\'s on your mind"]'], text)
+        await fillEditableField(
+          cdp,
+          [
+            '[role="dialog"] [role="textbox"][contenteditable="true"]',
+            '[role="dialog"] [aria-label*="What\'s on your mind"]',
+            '[role="dialog"] [aria-label*="在想些"]',
+            '[role="dialog"] [aria-label*="分享"]',
+          ],
+          text,
+        )
       }
 
       const visibility = record.visibility || 'private'
       const targetRe = FB_VISIBILITY_RE[visibility] || FB_VISIBILITY_RE.private
       const audBtn = await clickMatchingElement(cdp, {
-        selectors: ['[role="dialog"] [aria-label*="Edit privacy"]', '[role="dialog"] [aria-label*="Select privacy"]', '[role="dialog"] [role="button"]'],
-        patternSource: '(public|friends|only me|edit privacy|公开|好友|仅限自己)',
+        selectors: [
+          '[role="dialog"] [aria-label*="Edit privacy"]',
+          '[role="dialog"] [aria-label*="Select privacy"]',
+          '[role="dialog"] [aria-label*="編輯隱私"]',
+          '[role="dialog"] [role="button"]',
+        ],
+        patternSource: '(public|friends|only me|edit privacy|公开|好友|仅限自己|公開|朋友|只限本人)',
       })
       if (audBtn) {
         await sleep(400)
@@ -62,7 +77,7 @@ export function createFacebookAdapter() {
         await sleep(300)
         await clickMatchingElement(cdp, {
           selectors: ['[role="dialog"] [role="button"]', '[role="dialog"] button'],
-          patternSource: '^(done|save|完成|保存)$',
+          patternSource: '^(done|save|完成|保存|儲存)$',
         })
       }
 
@@ -83,7 +98,7 @@ export function createFacebookAdapter() {
       return { message: 'Facebook composer prepared and verified.' }
     },
 
-    async submitCdp({ cdp, record, tracker }) {
+    async submitCdp({ cdp, record, tracker, signal, uploadTimeoutMs, onProgress }) {
       const visibility = record.visibility || 'private'
       if (visibility !== 'public') {
         const targetRe = FB_VISIBILITY_RE[visibility] || FB_VISIBILITY_RE.private
@@ -97,17 +112,22 @@ export function createFacebookAdapter() {
         }
       }
 
-      const btn = await waitUntil(
-        () => findVisibleElementInFrames(cdp, {
-          selectors: ['[role="dialog"] [aria-label="Post"]', '[role="dialog"] button'],
-          patternSource: '^(post|发布)$',
-          requireEnabled: true,
-        }),
-        { timeoutMs: 20_000, intervalMs: 500 },
-      )
-      if (!btn) {
-        return { ok: false, status: 'failed', reasonCode: 'post_button_unavailable', message: 'Facebook Post button unavailable.' }
+      const waitRes = await waitForUploadAndSubmitReady(cdp, {
+        selectors: ['[role="dialog"] [aria-label="Post"]', '[role="dialog"] [aria-label="發佈"]', '[role="dialog"] button'],
+        patternSource: '^(post|发布)$|^(發佈)$',
+        maxTotalMs: uploadTimeoutMs,
+        signal,
+        onProgress,
+      })
+      if (!waitRes.ok) {
+        return {
+          ok: false,
+          status: waitRes.status || 'failed',
+          reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'post_button_unavailable' : (waitRes.reasonCode || 'post_button_unavailable'),
+          message: waitRes.message || 'Facebook Post button unavailable.',
+        }
       }
+      const btn = waitRes.button
       tracker.clickDispatched = true
       await cdp.clickPoint(btn.x, btn.y)
 
@@ -116,12 +136,12 @@ export function createFacebookAdapter() {
         if (detectHumanAuthChallenge(snap).detected) {
           return { challenge: true }
         }
-        if (/(couldn't post|something went wrong|error|failed|发布失败|出错|无法发布)/i.test(snap.text || '')) {
+        if (/(couldn't post|something went wrong|error|failed|发布失败|出错|无法发布|發佈失敗|無法發佈)/i.test(snap.text || '')) {
           return { error: true }
         }
         const dialogBtn = await findVisibleElementInFrames(cdp, {
-          selectors: ['[role="dialog"] [aria-label="Post"]', '[role="dialog"] button'],
-          patternSource: '^(post|发布)$',
+          selectors: ['[role="dialog"] [aria-label="Post"]', '[role="dialog"] [aria-label="發佈"]', '[role="dialog"] button'],
+          patternSource: '^(post|发布)$|^(發佈)$',
         })
         if (!dialogBtn) {
           return { published: true, publishedUrl: PLATFORM_MANAGE_URLS.facebook }

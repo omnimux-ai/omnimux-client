@@ -8,6 +8,7 @@ import {
   TIKTOK_REGIONS,
 } from './constants.js'
 import { SelectionError } from './errors.js'
+import { requireConfirm as hostKitRequireConfirm } from '../lib/host-kit.js'
 
 const ASSET_MEDIA_MIME_BY_EXT = Object.freeze({
   '.png': 'image/png',
@@ -56,15 +57,10 @@ function matchesMediaSignature(mime, header) {
   return false
 }
 
-function requireConfirm(confirm, actionLabel) {
-  if (confirm !== true) {
-    return {
-      ok: false,
-      error: 'confirmation-required',
-      message: `${actionLabel}属于破坏性操作，必须显式传入 confirm: true 后才可执行。`,
-    }
-  }
-  return null
+function confirmSelectionAction(confirm, actionLabel) {
+  return hostKitRequireConfirm(confirm, actionLabel, {
+    message: `${actionLabel}属于破坏性操作，必须显式传入 confirm: true 后才可执行。`,
+  })
 }
 
 /**
@@ -143,7 +139,7 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
       const rowAction = String(args.rowAction || '').trim()
       if (!itemId) throw new SelectionError('invalid-request', 'itemId is required for override_row')
       if (rowAction === 'delete') {
-        const denied = requireConfirm(args.confirm, '删除三闸判定明细记录')
+        const denied = confirmSelectionAction(args.confirm, '删除三闸判定明细记录')
         if (denied) return denied
       }
       const res = store.overrideGateItem(taskId, itemId, rowAction)
@@ -203,7 +199,7 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
   }
 
   async function removeProducts(args = {}) {
-    const denied = requireConfirm(args.confirm, '批量移除选品库商品')
+    const denied = confirmSelectionAction(args.confirm, '批量移除选品库商品')
     if (denied) return denied
     const ids = Array.isArray(args.ids) ? args.ids : args.id ? [args.id] : []
     return { ok: true, ...store.removeLibraryItems(ids) }
@@ -264,7 +260,7 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
       return { ok: true, run }
     }
     if (action === 'delete') {
-      const denied = requireConfirm(args.confirm, '删除自动选品定时任务')
+      const denied = confirmSelectionAction(args.confirm, '删除自动选品定时任务')
       if (denied) return denied
       const id = String(args.id || '').trim()
       if (!id) throw new SelectionError('invalid-request', 'schedule id is required')
@@ -308,7 +304,7 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
       return { ok: true, word: store.updateRiskWord(id, args) }
     }
     if (action === 'delete') {
-      const denied = requireConfirm(args.confirm, '删除风险词条')
+      const denied = confirmSelectionAction(args.confirm, '删除风险词条')
       if (denied) return denied
       const id = String(args.id || '').trim()
       if (!id) throw new SelectionError('invalid-request', 'risk word id is required')

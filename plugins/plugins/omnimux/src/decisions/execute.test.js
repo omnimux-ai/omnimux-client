@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { normalizeState, buildQuestions, executeJevDecision } from './execute.js'
 import { resolveGatewayApiKey, resolveDecisionsBaseUrl, DEFAULT_JEV_MODEL } from './client.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 test('normalizeState validates required state', () => {
   assert.throws(() => normalizeState(''), /state is required/)

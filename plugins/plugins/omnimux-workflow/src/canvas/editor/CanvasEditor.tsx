@@ -23,7 +23,6 @@ import {
   PanOnScrollMode,
   SelectionMode,
   useReactFlow,
-  useStore,
   type Connection,
   type Node,
   type NodeChange,
@@ -48,10 +47,11 @@ import type { GroupPublishVerification } from '../../shared/canvasTypes';
 import CanvasNodeActionMenu from './components/CanvasNodeActionMenu';
 import ContextMenu from './components/ContextMenu';
 import AddNodeMenu from './components/AddNodeMenu';
-import MultiSelectOutputHandle from './components/MultiSelectOutputHandle';
+import { CanvasRuntimeProvider } from './CanvasRuntimeContext';
+import { CanvasZoomSync } from './components/CanvasZoomSync';
+import { MultiSelectOverlay } from './components/MultiSelectOverlay';
 import {
   planMultiSelectBatchConnectToTarget,
-  withAbsolutePositions,
   type MultiSelectDropCompatibility,
   type MultiSelectDropTargetHit,
 } from './utils/planMultiSelectDragConnect.ts';
@@ -94,7 +94,6 @@ import { videoCompositionNodeDefinition } from '../nodes/definitions/videoCompos
 import { groupNodeDefinition } from '../nodes/definitions/group';
 import { directorNodeDefinition } from '../nodes/definitions/director.tsx';
 import { comfyPageNodeDefinition } from '../nodes/definitions/comfyPage.tsx';
-import { FloatingSelectionToolbar } from './components/FloatingSelectionToolbar';
 import { BatchCreateAssetModal, type MediaAssetItem } from './components/BatchCreateAssetModal';
 import { CreateWorkflowModal } from './components/CreateWorkflowModal';
 import {
@@ -197,6 +196,8 @@ const FIT_VIEW_OPTIONS = { maxZoom: 1 } as const;
 const DEFAULT_VIEWPORT = { x: 0, y: 0, zoom: 1 } as const;
 const PAN_ON_DRAG: number[] = [1, 2];
 const CONNECTION_RADIUS = 96;
+const SNAP_GRID: [number, number] = [24, 24];
+const EMPTY_TEMPLATE_SCOPE = { nodeCount: 0, nodes: [] as Node[], edges: [] as Edge[] };
 
 interface CanvasEditorProps {
   catalog: CapabilityCatalog | null;
@@ -270,6 +271,12 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const tabAddPopoverRef = useRef<HTMLDivElement | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const altDragClonedRef = useRef(false);
+  const isDraggingNodesRef = useRef(false);
+  const sawDraggingNodeRef = useRef(false);
+  const isMovingCanvasRef = useRef(false);
+  const projectedNodeCacheRef = useRef<
+    Map<string, { source: Node; hidden: boolean; extraClassName: string; result: Node }>
+  >(new Map());
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
   const [targetGroupForPublish, setTargetGroupForPublish] = useState<{
     id: string;
@@ -292,9 +299,40 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const [pendingDeleteGroup, setPendingDeleteGroup] = useState<PendingGroupDelete | null>(null);
   const canvasContainerRef = useRef<HTMLDivElement>(null);
   const nodeCreateCounter = useRef(0);
-  const viewportTransform = useStore((s) => s.transform);
+  const groupVisibilityCacheRef = useRef<{
+    nodes: Node[];
+    edges: Edge[];
+    result: { hiddenNodeIds: Set<string>; flowEdges: Edge[] };
+  } | null>(null);
 
-  const { hiddenNodeIds, flowEdges } = useMemo(() => projectGroupVisibility(nodes, edges), [nodes, edges]);
+  const { hiddenNodeIds, flowEdges } = useMemo(() => {
+    const prev = groupVisibilityCacheRef.current;
+    if (prev && prev.edges === edges && prev.nodes.length === nodes.length) {
+      let unchanged = true;
+      for (let i = 0; i < nodes.length; i++) {
+        const a = prev.nodes[i];
+        const b = nodes[i];
+        if (
+          !a ||
+          !b ||
+          a.id !== b.id ||
+          a.type !== b.type ||
+          a.parentId !== b.parentId ||
+          a.hidden !== b.hidden ||
+          Boolean(a.data?.isCollapsed) !== Boolean(b.data?.isCollapsed)
+        ) {
+          unchanged = false;
+          break;
+        }
+      }
+      if (unchanged) {
+        return prev.result;
+      }
+    }
+    const nextResult = projectGroupVisibility(nodes, edges);
+    groupVisibilityCacheRef.current = { nodes, edges, result: nextResult };
+    return nextResult;
+  }, [nodes, edges]);
 
   const hasNodeSelection = useMemo(
     () => nodes.some((node) => node.selected && !hiddenNodeIds.has(node.id)),
@@ -316,8 +354,8 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
    * 模态提示与提交取同一份，避免「提示 0 个节点」与真实范围不一致。
    */
   const canvasTemplateScope = useMemo(
-    () => resolveWorkflowTemplateScope(nodes, edges, null),
-    [nodes, edges],
+    () => (createWorkflowModalOpen ? resolveWorkflowTemplateScope(nodes, edges, null) : EMPTY_TEMPLATE_SCOPE),
+    [createWorkflowModalOpen, nodes, edges],
   );
 
   const [multiDropHoverTarget, setMultiDropHoverTarget] = useState<{
@@ -325,65 +363,35 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     compatibility: MultiSelectDropCompatibility;
   } | null>(null);
 
-  const multiSelectOverlayGeometry = useMemo(() => {
-    const fallbackViewport = { x: 0, y: 0, zoom: 1 };
-    if (selectedRegularNodes.length < 2) {
-      return { toolbar: { x: 0, y: 0 }, handle: { x: 0, y: 0 }, viewport: fallbackViewport };
-    }
-    const flowNodesForBounds =
-      typeof reactFlowInstance?.getNodes === 'function'
-        ? reactFlowInstance.getNodes()
-        : selectedRegularNodes;
-    const absSelectedNodes = withAbsolutePositions(
-      selectedRegularNodes as unknown as CanvasNode[],
-      flowNodesForBounds as unknown as CanvasNode[],
+  const handleMultiSelectCreateAsset = useCallback(() => {
+    const selectedIds = useCanvasStore
+      .getState()
+      .nodes.filter((n) => n.selected && n.type !== 'group' && !hiddenNodeIds.has(n.id))
+      .map((n) => n.id);
+    window.dispatchEvent(
+      new CustomEvent('omnimux:workflow:batch-create-asset', {
+        detail: { nodeIds: selectedIds },
+      }),
     );
-    const bounds = calculateGroupBounds(absSelectedNodes, 0);
-    const flowCenterX = bounds.x + bounds.width / 2;
-    const flowTopY = bounds.y;
-    const flowRightX = bounds.x + bounds.width;
-    const flowMidY = bounds.y + bounds.height / 2;
-    const vp = typeof reactFlowInstance?.getViewport === 'function' ? reactFlowInstance.getViewport() : { x: 0, y: 0, zoom: 1 };
-    const zoom = typeof vp?.zoom === 'number' && Number.isFinite(vp.zoom) && vp.zoom > 0 ? vp.zoom : 1;
-    const vpx = typeof vp?.x === 'number' && Number.isFinite(vp.x) ? vp.x : 0;
-    const vpy = typeof vp?.y === 'number' && Number.isFinite(vp.y) ? vp.y : 0;
+  }, [hiddenNodeIds]);
 
-    const rawToolbarX = Math.round(vpx + flowCenterX * zoom);
-    const rawToolbarY = Math.round(vpy + flowTopY * zoom);
-    const rawHandleX = Math.round(vpx + flowRightX * zoom + 16);
-    const rawHandleY = Math.round(vpy + flowMidY * zoom);
-    const containerW = canvasContainerRef.current?.clientWidth ?? 0;
-    const containerH = canvasContainerRef.current?.clientHeight ?? 0;
-    const clampedToolbarX = containerW > 48
-      ? Math.round(Math.min(Math.max(Math.min(280, containerW / 2), rawToolbarX), Math.max(containerW / 2, containerW - 280)))
-      : rawToolbarX;
-    const clampedToolbarY = containerH > 180
-      ? Math.round(Math.min(Math.max(116, rawToolbarY), Math.max(116, containerH - 96)))
-      : rawToolbarY;
-    const clampedHandleX = containerW > 48
-      ? Math.min(Math.max(24, rawHandleX), containerW - 28)
-      : rawHandleX;
-    const minHandleY = Math.max(132, clampedToolbarY + 28);
-    const clampedHandleY = containerH > 180
-      ? Math.min(Math.max(minHandleY, rawHandleY), Math.max(minHandleY, containerH - 56))
-      : rawHandleY;
+  const handleNodeMouseEnter = useCallback(
+    (_e: React.MouseEvent, node: Node) => {
+      if (useCanvasStore.getState().edgesHidden) {
+        setHoveredNodeId(node.id);
+      }
+    },
+    [setHoveredNodeId],
+  );
 
-    return {
-      toolbar: {
-        x: clampedToolbarX,
-        y: clampedToolbarY,
-      },
-      handle: {
-        x: clampedHandleX,
-        y: clampedHandleY,
-      },
-      viewport: {
-        x: vpx,
-        y: vpy,
-        zoom,
-      },
-    };
-  }, [selectedRegularNodes, reactFlowInstance, viewportTransform]);
+  const handleNodeMouseLeave = useCallback(
+    (_e: React.MouseEvent, node: Node) => {
+      if (useCanvasStore.getState().hoveredNodeId === node.id) {
+        setHoveredNodeId(null);
+      }
+    },
+    [setHoveredNodeId],
+  );
 
   const batchChatPlan = useMemo(
     () => planBatchConversationPayloads(selectedRegularNodes as unknown as CanvasNode[]),
@@ -627,15 +635,16 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   // 监听组事件 (整组执行 / 创建工作流 / 组内布局)
   useEffect(() => {
     const handleExecuteGroupEvent = (e: Event) => {
+      const { nodes: liveNodes, edges: liveEdges } = useCanvasStore.getState();
       const customEvt = e as CustomEvent<{ groupId: string; nodeIds?: string[] }>;
       const liveIds = customEvt.detail?.groupId
-        ? childIdsOfGroup(nodes, customEvt.detail.groupId)
+        ? childIdsOfGroup(liveNodes, customEvt.detail.groupId)
         : [];
       const nodeIds = liveIds.length > 0 ? liveIds : (customEvt.detail?.nodeIds || []);
       if (nodeIds.length > 0 && onExecuteNodeIds) {
         const nodeIdSet = new Set(nodeIds);
-        const childNodes = nodes.filter((node) => nodeIdSet.has(node.id));
-        const childEdges = edges.filter((edge) => nodeIdSet.has(edge.source) && nodeIdSet.has(edge.target));
+        const childNodes = liveNodes.filter((node) => nodeIdSet.has(node.id));
+        const childEdges = liveEdges.filter((edge) => nodeIdSet.has(edge.source) && nodeIdSet.has(edge.target));
         onExecuteNodeIds(nodeIds, {
           ...(customEvt.detail?.groupId ? { groupId: customEvt.detail.groupId } : {}),
           graphHash: computeWorkflowHash(childNodes, childEdges),
@@ -644,18 +653,20 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     };
 
     const handleLayoutGroupEvent = (e: Event) => {
+      const liveNodes = useCanvasStore.getState().nodes;
       const customEvt = e as CustomEvent<{ groupId: string; layoutType: 'horizontal' | 'vertical' | 'grid' }>;
       const { groupId, layoutType } = customEvt.detail;
-      const groupChildren = nodes.filter((n) => n.parentId === groupId);
+      const groupChildren = liveNodes.filter((n) => n.parentId === groupId);
       if (groupChildren.length >= 2) {
         handleAlignLayout(layoutType, groupChildren);
       }
     };
 
     const handleBatchAssetEvent = (e: Event) => {
+      const liveNodes = useCanvasStore.getState().nodes;
       const customEvt = e as CustomEvent<{ nodeIds: string[] }>;
       const targetIds = customEvt.detail?.nodeIds || [];
-      const targetNodes = nodes.filter((n) => targetIds.includes(n.id));
+      const targetNodes = liveNodes.filter((n) => targetIds.includes(n.id));
       const items: MediaAssetItem[] = targetNodes.map((n) => {
         const d = (n.data || {}) as Record<string, unknown>;
         return {
@@ -673,9 +684,10 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     };
 
     const handleCreateSubworkflowEvent = (e: Event) => {
+      const liveNodes = useCanvasStore.getState().nodes;
       const customEvt = e as CustomEvent<{ groupId: string; groupTitle: string; nodeIds: string[] }>;
       const { groupId, groupTitle } = customEvt.detail;
-      const groupChildren = nodes.filter((n) => n.parentId === groupId);
+      const groupChildren = liveNodes.filter((n) => n.parentId === groupId);
       setTargetGroupForWorkflow({
         id: groupId,
         title: groupTitle || t('template.modal.defaultName'),
@@ -685,16 +697,17 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     };
 
     const handlePublishAppEvent = (e: Event) => {
+      const { nodes: liveNodes, edges: liveEdges } = useCanvasStore.getState();
       const customEvt = e as CustomEvent<{ groupId: string; groupTitle: string }>;
       const { groupId, groupTitle } = customEvt.detail;
-      const childIds = new Set(childIdsOfGroup(nodes, groupId));
-      const childNodes = nodes.filter((n) => childIds.has(n.id));
-      const childEdges = edges.filter((edge) => childIds.has(edge.source) && childIds.has(edge.target));
+      const childIds = new Set(childIdsOfGroup(liveNodes, groupId));
+      const childNodes = liveNodes.filter((n) => childIds.has(n.id));
+      const childEdges = liveEdges.filter((edge) => childIds.has(edge.source) && childIds.has(edge.target));
       if (childNodes.length === 0) {
         toast.warning(t('group.toast.emptyWarn'));
         return;
       }
-      const groupNode = nodes.find((node) => node.id === groupId && node.type === 'group');
+      const groupNode = liveNodes.find((node) => node.id === groupId && node.type === 'group');
       setTargetGroupForPublish({
         id: groupId,
         title: groupTitle || t('template.modal.defaultName'),
@@ -706,9 +719,10 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     };
 
     const handleDeleteGroupEvent = (e: Event) => {
+      const liveNodes = useCanvasStore.getState().nodes;
       const customEvt = e as CustomEvent<{ groupId: string; groupTitle: string }>;
       const { groupId, groupTitle } = customEvt.detail;
-      const plan = planSingleNodeDeletion(nodes, groupId);
+      const plan = planSingleNodeDeletion(liveNodes, groupId);
       setPendingDeleteGroup(
         plan.pendingGroupDelete
           ? { ...plan.pendingGroupDelete, groupTitle: groupTitle || plan.pendingGroupDelete.groupTitle }
@@ -717,7 +731,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
               groupTitle: groupTitle || groupId,
               extraNodeIds: [],
               removeEdgeIds: [],
-              descendantCount: descendantIdsOfGroup(nodes, groupId).length,
+              descendantCount: descendantIdsOfGroup(liveNodes, groupId).length,
             },
       );
     };
@@ -737,7 +751,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       window.removeEventListener('omnimux:workflow:publish-app', handlePublishAppEvent);
       window.removeEventListener('omnimux:workflow:delete-group', handleDeleteGroupEvent);
     };
-  }, [nodes, onExecuteNodeIds, handleAlignLayout, t]);
+  }, [onExecuteNodeIds, handleAlignLayout, t]);
 
   const clipboard = useCanvasClipboard(setNodes, setSelectedElement, setPendingDeleteGroup);
 
@@ -751,10 +765,47 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     onMenuClose: handleConnectionMenuClose,
   } = useConnectionMenu({ onReject: publishStructureReject });
 
-  // History recording: every nodes/edges change offers a snapshot; the
-  // store debounces + dedupes internally (Gxgen useCanvasHistory port).
+  const syncCanvasInteracting = useCallback(() => {
+    const container = canvasContainerRef.current;
+    if (!container) return;
+    if (isDraggingNodesRef.current || isMovingCanvasRef.current) {
+      container.setAttribute('data-canvas-interacting', 'true');
+    } else {
+      container.removeAttribute('data-canvas-interacting');
+    }
+  }, []);
+
   useEffect(() => {
-    if (!altDragClonedRef.current) {
+    if (!isDraggingNodesRef.current) {
+      sawDraggingNodeRef.current = false;
+      return;
+    }
+    if (nodes.some((n) => n.dragging)) {
+      sawDraggingNodeRef.current = true;
+      return;
+    }
+    if (sawDraggingNodeRef.current) {
+      isDraggingNodesRef.current = false;
+      sawDraggingNodeRef.current = false;
+      syncCanvasInteracting();
+    }
+  }, [nodes, syncCanvasInteracting]);
+
+  useEffect(() => {
+    const clearInteraction = () => {
+      if (!isDraggingNodesRef.current && !isMovingCanvasRef.current) return;
+      isDraggingNodesRef.current = false;
+      sawDraggingNodeRef.current = false;
+      isMovingCanvasRef.current = false;
+      syncCanvasInteracting();
+    };
+    window.addEventListener('blur', clearInteraction);
+    return () => window.removeEventListener('blur', clearInteraction);
+  }, [syncCanvasInteracting]);
+
+  // History recording: skip continuous drag frames and flush once on drag stop.
+  useEffect(() => {
+    if (!altDragClonedRef.current && !isDraggingNodesRef.current) {
       pushHistory();
     }
   }, [nodes, edges, pushHistory]);
@@ -795,35 +846,57 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     [onNodesChange],
   );
 
-  const flowNodes = useMemo(
-    () =>
-      nodes.map((node) => {
-        const projected = projectGroupDimensions(node);
-        const pickClass = !refPickSession
-          ? ''
-          : node.id === refPickSession.targetNodeId
-            ? 'wf-node--ref-pick-target'
-            : refPickClassification?.connectedIds.has(node.id)
-              ? 'wf-node--ref-pick-connected'
-              : refPickClassification?.eligibleIds.has(node.id)
-                ? 'wf-node--ref-pick-eligible'
-                : 'wf-node--ref-pick-dimmed';
-        const multiDropClass =
-          multiDropHoverTarget?.nodeId === node.id
-            ? multiDropHoverTarget.compatibility === 'invalid'
-              ? 'wf-node--multi-drop-invalid'
-              : 'wf-node--multi-drop-valid'
-            : '';
-        const mergedClassName = [projected.className, pickClass, multiDropClass].filter(Boolean).join(' ') || undefined;
-        return {
-          ...projected,
-          ...(mergedClassName ? { className: mergedClassName } : {}),
-          hidden: hiddenNodeIds.has(node.id),
-          data: { ...node.data, __catalog: catalog, __workspaceId: workspaceId },
-        };
-      }),
-    [nodes, catalog, workspaceId, hiddenNodeIds, refPickSession, refPickClassification, multiDropHoverTarget],
-  );
+  const flowNodes = useMemo(() => {
+    const prevCache = projectedNodeCacheRef.current;
+    const nextCache = new Map<
+      string,
+      { source: Node; hidden: boolean; extraClassName: string; result: Node }
+    >();
+    const projectedList = nodes.map((node) => {
+      const hidden = hiddenNodeIds.has(node.id);
+      const pickClass = !refPickSession
+        ? ''
+        : node.id === refPickSession.targetNodeId
+          ? 'wf-node--ref-pick-target'
+          : refPickClassification?.connectedIds.has(node.id)
+            ? 'wf-node--ref-pick-connected'
+            : refPickClassification?.eligibleIds.has(node.id)
+              ? 'wf-node--ref-pick-eligible'
+              : 'wf-node--ref-pick-dimmed';
+      const multiDropClass =
+        multiDropHoverTarget?.nodeId === node.id
+          ? multiDropHoverTarget.compatibility === 'invalid'
+            ? 'wf-node--multi-drop-invalid'
+            : 'wf-node--multi-drop-valid'
+          : '';
+      const extraClassName =
+        pickClass && multiDropClass ? `${pickClass} ${multiDropClass}` : pickClass || multiDropClass;
+
+      const cached = prevCache.get(node.id);
+      if (
+        cached &&
+        cached.source === node &&
+        cached.hidden === hidden &&
+        cached.extraClassName === extraClassName
+      ) {
+        nextCache.set(node.id, cached);
+        return cached.result;
+      }
+
+      const projected = projectGroupDimensions(node);
+      const mergedClassName =
+        [projected.className, extraClassName].filter(Boolean).join(' ') || undefined;
+      const result: Node = {
+        ...projected,
+        ...(mergedClassName ? { className: mergedClassName } : {}),
+        hidden,
+      };
+      nextCache.set(node.id, { source: node, hidden, extraClassName, result });
+      return result;
+    });
+    projectedNodeCacheRef.current = nextCache;
+    return projectedList;
+  }, [nodes, hiddenNodeIds, refPickSession, refPickClassification, multiDropHoverTarget]);
 
   // 「项目」页「AI应用」卡片「编辑」的定位落点：等目标工作流组进入 nodes
   // （hydrateGraph 是异步的）后聚焦一次。同一 focusGroupId 只处理一次；
@@ -1294,8 +1367,21 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     });
   }, []);
 
+  const beginCanvasMove = useCallback(() => {
+    isMovingCanvasRef.current = true;
+    syncCanvasInteracting();
+  }, [syncCanvasInteracting]);
+
+  const endCanvasMove = useCallback(() => {
+    isMovingCanvasRef.current = false;
+    syncCanvasInteracting();
+  }, [syncCanvasInteracting]);
+
   const handleNodeDragStart = useCallback(
     (event: React.MouseEvent | MouseEvent | TouchEvent, draggedNode: Node) => {
+      isDraggingNodesRef.current = true;
+      sawDraggingNodeRef.current = false;
+      syncCanvasInteracting();
       if (!('altKey' in event) || !event.altKey || altDragClonedRef.current) return;
       const liveState = useCanvasStore.getState();
       const sources = draggedNode.selected
@@ -1329,14 +1415,20 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         { undoStep: false },
       );
     },
-    [applyCanvasInputMutation, hiddenNodeIds],
+    [applyCanvasInputMutation, hiddenNodeIds, syncCanvasInteracting],
   );
 
   const handleNodeDragStop = useCallback(() => {
-    if (!altDragClonedRef.current) return;
-    altDragClonedRef.current = false;
-    pushHistory(true);
-  }, [pushHistory]);
+    isDraggingNodesRef.current = false;
+    sawDraggingNodeRef.current = false;
+    syncCanvasInteracting();
+    if (altDragClonedRef.current) {
+      altDragClonedRef.current = false;
+      pushHistory(true);
+      return;
+    }
+    pushHistory();
+  }, [pushHistory, syncCanvasInteracting]);
 
   // 按拓扑连接自动分层整理画布（⌥⇧F / 顶栏按钮，组容器整体平移，孤立节点网格收纳）
   const handleAlignGrid = useCallback(() => {
@@ -1518,14 +1610,12 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         onConnectStart={handleConnectStart}
         onConnectEnd={handleConnectEnd}
         onNodeClick={handleNodeClick}
-        onNodeMouseEnter={(_e, node) => setHoveredNodeId(node.id)}
-        onNodeMouseLeave={(_e, node) => {
-          if (useCanvasStore.getState().hoveredNodeId === node.id) {
-            setHoveredNodeId(null);
-          }
-        }}
+        onNodeMouseEnter={handleNodeMouseEnter}
+        onNodeMouseLeave={handleNodeMouseLeave}
         onNodeDragStart={handleNodeDragStart}
         onNodeDragStop={handleNodeDragStop}
+        onMoveStart={beginCanvasMove}
+        onMoveEnd={endCanvasMove}
         onPaneClick={handlePaneClick}
         onNodeContextMenu={handleNodeContextMenu}
         onPaneContextMenu={handlePaneContextMenu}
@@ -1541,7 +1631,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         minZoom={CANVAS_ZOOM_CONFIG.minZoom}
         maxZoom={CANVAS_ZOOM_CONFIG.maxZoom}
         snapToGrid={snapToGrid}
-        snapGrid={[24, 24]}
+        snapGrid={SNAP_GRID}
         deleteKeyCode={null}
         selectionKeyCode={null}
         multiSelectionKeyCode="Meta"
@@ -1555,13 +1645,13 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         defaultEdgeOptions={DEFAULT_CANVAS_EDGE_OPTIONS}
         connectOnClick={false}
         connectionRadius={CONNECTION_RADIUS}
-        // M5 perf baseline: viewport culling for the 200+ node scenario.
-        // Off-screen nodes unmount — node state lives in canvasStore, so a
-        // scrolled-away node restores fully when it re-enters the viewport.
-        onlyRenderVisibleElements
+        // M5 perf baseline: viewport culling only for large graphs (>80 nodes) so
+        // medium-sized canvases don't pay mount/unmount churn during pan.
+        onlyRenderVisibleElements={nodes.length > 80}
       >
         <Background color="var(--wb-grid-dot, #C9CBD6)" gap={48} size={3.5} variant={BackgroundVariant.Dots} />
       </ReactFlow>
+      <CanvasZoomSync containerRef={canvasContainerRef} />
 
       {/* 顶部左侧创作页切换与管理胶囊 */}
       <CanvasPageHeader
@@ -1665,41 +1755,27 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         workspaceId={workspaceId}
       />
 
-      {/* 多选浮动工具栏 */}
-      <FloatingSelectionToolbar
-        visible={selectedRegularNodes.length >= 2}
-        selectedCount={selectedRegularNodes.length}
-        position={multiSelectOverlayGeometry.toolbar}
-        onGroup={handleGroupSelected}
-        onCreateAsset={() => {
-          window.dispatchEvent(
-            new CustomEvent('omnimux:workflow:batch-create-asset', {
-              detail: { nodeIds: selectedRegularNodes.map((n) => n.id) },
-            }),
-          );
-        }}
-        onLayout={(type) => handleAlignLayout(type)}
-        onDuplicate={clipboard.duplicateSelectedNodes}
-        onAddToConversation={handleBatchAddToConversation}
-        canAddToConversation={batchChatPlan.payloads.length > 0}
-        onSendToClip={handleQuickSendToClip}
-        canSendToClip={clipPlan.ok}
-      />
-
-      {/* 多选右侧聚合输出手柄 */}
-      <MultiSelectOutputHandle
-        visible={selectedRegularNodes.length >= 2}
-        selectedNodes={selectedRegularNodes as unknown as CanvasNode[]}
-        allNodes={nodes as unknown as CanvasNode[]}
-        allEdges={edges}
-        hiddenNodeIds={hiddenNodeIds}
-        position={multiSelectOverlayGeometry.handle}
-        viewport={multiSelectOverlayGeometry.viewport}
-        screenToFlowPosition={screenToFlowPosition}
-        onSelectTarget={handleMultiSelectFanIn}
-        onDropOnNode={handleMultiSelectDropOnNode}
-        onHoverTargetChange={setMultiDropHoverTarget}
-      />
+      {/* 多选浮动工具栏与右侧聚合输出手柄（隔离视口订阅，仅 >=2 节点选中时挂载） */}
+      {selectedRegularNodes.length >= 2 && (
+        <MultiSelectOverlay
+          containerRef={canvasContainerRef}
+          selectedRegularNodes={selectedRegularNodes as unknown as CanvasNode[]}
+          allNodes={nodes as unknown as CanvasNode[]}
+          allEdges={edges}
+          hiddenNodeIds={hiddenNodeIds}
+          canAddToConversation={batchChatPlan.payloads.length > 0}
+          canSendToClip={clipPlan.ok}
+          onGroup={handleGroupSelected}
+          onCreateAsset={handleMultiSelectCreateAsset}
+          onLayout={(type) => handleAlignLayout(type)}
+          onDuplicate={clipboard.duplicateSelectedNodes}
+          onAddToConversation={handleBatchAddToConversation}
+          onSendToClip={handleQuickSendToClip}
+          onSelectTarget={handleMultiSelectFanIn}
+          onDropOnNode={handleMultiSelectDropOnNode}
+          onHoverTargetChange={setMultiDropHoverTarget}
+        />
+      )}
 
       {/* Tab 光标位置快速添加节点浮层 */}
       {tabAddMenu && (
@@ -1872,7 +1948,9 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
 const CanvasEditor: React.FC<CanvasEditorProps> = (props) => {
   return (
     <ReactFlowProvider>
-      <CanvasEditorContent {...props} />
+      <CanvasRuntimeProvider catalog={props.catalog} workspaceId={props.workspaceId ?? null}>
+        <CanvasEditorContent {...props} />
+      </CanvasRuntimeProvider>
     </ReactFlowProvider>
   );
 };

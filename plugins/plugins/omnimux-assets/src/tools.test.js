@@ -255,7 +255,7 @@ test('assets_get defineTool integration with host ToolRuntime', async (t) => {
     return
   }
 
-  const { ToolRuntime, ToolArgsError } = await import(hostToolsPath)
+  const { ToolRuntime, ToolArgsError, defineTool } = await import(hostToolsPath)
   const { Context } = await import(hostCordisPath)
 
   const tmp = mkdtempSync(join(tmpdir(), 'assets-host-integration-test-'))
@@ -271,7 +271,7 @@ test('assets_get defineTool integration with host ToolRuntime', async (t) => {
   const ctx = new Context()
   ctx.systemPrompt = { tools() {}, section() {}, getSectionOrder() { return 10 } }
   const runtime = new ToolRuntime(ctx)
-  apply(ctx)
+  apply(ctx, { defineTool })
 
   const createTool = runtime.get('assets_create')
   const createRes = await createTool.execute({

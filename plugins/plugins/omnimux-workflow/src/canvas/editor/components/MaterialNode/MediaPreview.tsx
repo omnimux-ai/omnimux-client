@@ -19,7 +19,8 @@
  * 标志，完成后可能仍为 true，那样会把已完成产物打空（真回归）。
  */
 
-import { memo, useMemo, useCallback } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Play } from 'lucide-react';
 import AudioPreview from './AudioPreview';
 import IntermediateFramePreview from './IntermediateFramePreview';
 import type { MaterialType } from '../../../types/materialNode';
@@ -36,6 +37,7 @@ export interface MediaPreviewProps {
   label?: string;
   workspaceId?: string;
   status?: string;
+  selected?: boolean;
   isMissing?: boolean;
   onMediaSizeChange?: (width: number, height: number) => void;
   onDurationChange?: (durationSec: number) => void;
@@ -63,6 +65,7 @@ const MediaPreview: React.FC<MediaPreviewProps> = ({
   label,
   workspaceId,
   status,
+  selected = false,
   isMissing,
   onMediaSizeChange,
   onDurationChange,
@@ -78,6 +81,26 @@ const MediaPreview: React.FC<MediaPreviewProps> = ({
     () => resolveMediaPreviewUrl(materialType, mediaAssets, mediaUrl),
     [materialType, mediaAssets, mediaUrl],
   );
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [videoHovered, setVideoHovered] = useState(false);
+  const [videoActivated, setVideoActivated] = useState(false);
+
+  useEffect(() => {
+    setVideoActivated(false);
+  }, [url]);
+
+  const showNativeControls = videoActivated || videoHovered || Boolean(selected);
+
+  const handleVideoActivate = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    setVideoActivated(true);
+    const el = videoRef.current;
+    if (el && typeof el.play === 'function') {
+      void el.play().catch((err) => {
+        console.debug('[MediaPreview] video play skipped:', err);
+      });
+    }
+  }, []);
 
   const handleImageLoad = useCallback(
     (e: React.SyntheticEvent<HTMLImageElement>) => {
@@ -131,19 +154,39 @@ const MediaPreview: React.FC<MediaPreviewProps> = ({
           src={url}
           alt={label ?? ''}
           draggable={false}
+          decoding="async"
           className="wf-media-preview__media wf-media-preview__media--image"
           onLoad={handleImageLoad}
         />
       );
     case 'video':
       return (
-        <video
-          src={url}
-          controls
-          preload="metadata"
-          className="wf-media-preview__media wf-media-preview__media--video"
-          onLoadedMetadata={handleVideoMetadata}
-        />
+        <div
+          className="wf-media-preview__video-shell"
+          onMouseEnter={() => setVideoHovered(true)}
+          onMouseLeave={() => setVideoHovered(false)}
+        >
+          <video
+            ref={videoRef}
+            src={url}
+            controls={showNativeControls}
+            preload="metadata"
+            playsInline
+            className="wf-media-preview__media wf-media-preview__media--video"
+            onLoadedMetadata={handleVideoMetadata}
+            onPlay={() => setVideoActivated(true)}
+          />
+          {!showNativeControls && (
+            <button
+              type="button"
+              className="wf-media-preview__play-badge nodrag nopan"
+              aria-label={label || 'Play'}
+              onClick={handleVideoActivate}
+            >
+              <Play size={16} fill="currentColor" aria-hidden="true" />
+            </button>
+          )}
+        </div>
       );
     case 'audio':
       return (

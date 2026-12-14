@@ -107,6 +107,7 @@ jobs:
           node --check scripts/verify-no-cycles.mjs
           node --check packages/host-kit/scripts/bundle.mjs
           node --check scripts/verify-host-kit-bundles.mjs
+          node --check scripts/i18n-lint.mjs
           node scripts/verify-plugin-agent-tools.mjs
 
       # 三分栏收起布局契约门禁：列宽胜负取决于 CSS 层叠（重要性→特异性→顺序），
@@ -142,10 +143,22 @@ jobs:
           node --test scripts/verify-license-consistency.test.mjs
           node scripts/verify-no-cycles.mjs
           node --test scripts/verify-no-cycles.test.mjs
-          node --test packages/host-kit/test/ssrf.test.mjs packages/host-kit/test/atomic-write.test.mjs packages/host-kit/test/skills.test.mjs packages/host-kit/test/dsh-home.test.mjs packages/host-kit/test/http.test.mjs
-          node --test packages/client-shared/test/media-viewer-store.test.mjs packages/client-shared/test/composer-prefill.test.mjs packages/dsh-ui-kit/src/masonry-layout.test.js
+          node --test packages/host-kit/test/ssrf.test.mjs packages/host-kit/test/atomic-write.test.mjs packages/host-kit/test/skills.test.mjs packages/host-kit/test/dsh-home.test.mjs packages/host-kit/test/http.test.mjs packages/host-kit/test/tools.test.mjs packages/host-kit/test/social-cdn.test.mjs packages/host-kit/test/chrome.test.mjs packages/host-kit/test/cdp.test.mjs
+          node --test packages/generation-capabilities/test/core.test.mjs packages/client-shared/test/media-viewer-store.test.mjs packages/client-shared/test/composer-prefill.test.mjs packages/client-shared/test/model-contracts.test.mjs packages/dsh-ui-kit/src/masonry-layout.test.js packages/dsh-ui-kit/src/social-url.test.js
           node scripts/verify-host-kit-bundles.mjs
           node --test scripts/verify-host-kit-bundles.test.mjs
+          node scripts/verify-model-contract-bundles.mjs
+          node --test scripts/verify-model-contract-bundles.test.mjs
+          node scripts/verify-channel-group-naming.mjs
+          node --test scripts/verify-channel-group-naming.test.mjs
+          node scripts/verify-channel-group-pricing.mjs
+          node --test scripts/verify-channel-group-pricing.test.mjs
+          node scripts/verify-multimodal-contract-completeness.mjs
+          node --test scripts/verify-multimodal-contract-completeness.test.mjs
+          node --test scripts/lib/model-brand-display.test.mjs
+          node --test scripts/verify-plugin-agent-tools.test.mjs scripts/agent-tools-suite/security-guard.test.mjs
+          node scripts/i18n-lint.mjs
+          node --test scripts/i18n-lint.test.mjs scripts/scan-ui-gates.test.mjs
 
       - name: Documentation drift and review gates
         run: |
@@ -261,7 +274,7 @@ jobs:
           node --test scripts/windows-build-portability.test.mjs
           node --test scripts/input-capability.test.mjs
           node --test scripts/replicate-cta.test.mjs
-          node --test scripts/test-dx-pipeline.mjs scripts/worktree-delivery.test.mjs scripts/worktree-primary-cleanliness.test.mjs scripts/worktree-primary-rescue.test.mjs scripts/dev-launch-env.test.mjs scripts/omnimux-paths.test.mjs scripts/dev-app-unlock.test.mjs scripts/app-restart.test.mjs scripts/run-workspace-tests.test.mjs scripts/style-dom-probe.test.mjs scripts/style-dom-probe-retry.test.mjs
+          node --test scripts/test-dx-pipeline.mjs scripts/worktree-delivery.test.mjs scripts/worktree-primary-cleanliness.test.mjs scripts/worktree-primary-rescue.test.mjs scripts/dev-launch-env.test.mjs scripts/omnimux-paths.test.mjs scripts/dev-app-unlock.test.mjs scripts/app-restart.test.mjs scripts/dev-upgrade-lock.test.mjs scripts/run-workspace-tests.test.mjs scripts/style-dom-probe.test.mjs scripts/style-dom-probe-retry.test.mjs
           node --test scripts/auto-qa-scan.test.mjs
           node --test scripts/test-authoring-inspection.test.mjs scripts/test-change-review.test.mjs scripts/review-packet.test.mjs
           node --test scripts/impact-matrix.test.mjs scripts/authorization.test.mjs scripts/qa-label.test.mjs scripts/ci-verdict.test.mjs scripts/auto-pipeline.test.mjs scripts/auto-pipeline-docs.test.mjs scripts/auto-pipeline-qa.test.mjs scripts/check-tracked-artifacts.test.mjs scripts/live-runtime-proof.test.mjs scripts/ego-browser-page.test.mjs scripts/live-page-preparation.test.mjs scripts/ego-live-qa.test.mjs scripts/repair-inspiration-covers.test.mjs scripts/import-gxgen-inspirations.test.mjs
@@ -280,6 +293,9 @@ jobs:
       # 模态双向对账在 verify:model-contracts 内（Issue #3236）；本地与 CI 走同一条命令。
       - name: Verify model contracts (admission + dispositions strict + modality matrix)
         run: corepack pnpm verify:model-contracts
+
+      - name: Verify agent presets & anti-slop contracts
+        run: corepack pnpm presets:verify
 
       # build-all.mjs 对带 build-client.mjs 的插件只跑 build-client，director 包
       # 必须显式构建；bundleCache.test.mjs 断言 lib/director.js 存在（缓存语义）。

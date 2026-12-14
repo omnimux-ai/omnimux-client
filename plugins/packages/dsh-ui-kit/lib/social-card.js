@@ -1,6 +1,171 @@
 import { i as cssClass, n as injectCss, r as cx, t as IconSwap } from "./IconSwap-DwWlHmhh.js";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
+// src/social-url.js
+/**
+* Pure (zero-DOM, zero-Node-I/O) social platform dialect converters,
+* dot-boundary host matchers, URL/ID extractors, and canonical permalink
+* synthesis shared across `dsh-ui-kit`, host plugins, and client bundles.
+*/
+/** Canonical domain table keyed by the `social` dialect (`xhs`, `wechat-channels`). */
+const PLATFORM_HOST_DOMAINS = Object.freeze({
+	tiktok: Object.freeze(["tiktok.com"]),
+	x: Object.freeze(["x.com", "twitter.com"]),
+	youtube: Object.freeze(["youtube.com", "youtu.be"]),
+	instagram: Object.freeze(["instagram.com"]),
+	facebook: Object.freeze([
+		"facebook.com",
+		"fb.watch",
+		"fb.com"
+	]),
+	douyin: Object.freeze(["douyin.com", "iesdouyin.com"]),
+	xhs: Object.freeze(["xiaohongshu.com", "xhslink.com"]),
+	kuaishou: Object.freeze(["kuaishou.com", "kwai.com"]),
+	"wechat-channels": Object.freeze(["channels.weixin.qq.com", "weixin.qq.com"]),
+	bilibili: Object.freeze(["bilibili.com", "b23.tv"]),
+	threads: Object.freeze(["threads.net", "threads.com"]),
+	linkedin: Object.freeze(["linkedin.com"]),
+	substack: Object.freeze(["substack.com"])
+});
+const SOCIAL_DIALECT_ALIASES = Object.freeze({
+	twitter: "x",
+	wechat_channels: "wechat-channels",
+	wechat_video: "wechat-channels",
+	shipinhao: "wechat-channels",
+	channels: "wechat-channels",
+	xiaohongshu: "xhs",
+	rednote: "xhs",
+	bili: "bilibili"
+});
+const CONTENT_DIALECT_ALIASES = Object.freeze({
+	twitter: "x",
+	xhs: "xiaohongshu",
+	rednote: "xiaohongshu",
+	wechat_channels: "wechat-channels",
+	wechat_video: "wechat-channels",
+	shipinhao: "wechat-channels",
+	channels: "wechat-channels",
+	bili: "bilibili"
+});
+const WORKFLOW_DIALECT_ALIASES = Object.freeze({
+	twitter: "x",
+	xhs: "xiaohongshu",
+	rednote: "xiaohongshu",
+	"wechat-channels": "wechat_channels",
+	wechat_video: "wechat_channels",
+	shipinhao: "wechat_channels",
+	channels: "wechat_channels",
+	bili: "bilibili"
+});
+function normalizeDialect(raw, aliasMap) {
+	if (typeof raw !== "string") return "";
+	const key = raw.trim().toLowerCase();
+	if (!key) return "";
+	return aliasMap[key] ?? key;
+}
+/**
+* Convert raw/historical platform identifiers into the `social` store dialect
+* (`twitter` -> `x`, `xiaohongshu`/`rednote` -> `xhs`, `wechat_channels` -> `wechat-channels`).
+* @param {unknown} raw
+* @returns {string}
+*/
+function toSocialPlatformId(raw) {
+	return normalizeDialect(raw, SOCIAL_DIALECT_ALIASES);
+}
+/**
+* Convert raw/historical platform identifiers into the `content` catalog dialect
+* (`twitter` -> `x`, `xhs`/`rednote` -> `xiaohongshu`, preserving `threads`, `linkedin`, `substack`, etc.).
+* @param {unknown} raw
+* @returns {string}
+*/
+function toContentPlatformId(raw) {
+	return normalizeDialect(raw, CONTENT_DIALECT_ALIASES);
+}
+/**
+* Convert raw/historical platform identifiers into the `workflow` extraction dialect
+* (`twitter` -> `x`, `xhs`/`rednote` -> `xiaohongshu`, `wechat-channels` -> `wechat_channels`).
+* @param {unknown} raw
+* @returns {string}
+*/
+function toWorkflowPlatformId(raw) {
+	return normalizeDialect(raw, WORKFLOW_DIALECT_ALIASES);
+}
+function applyPlatformDialect(socialId, dialect = "social") {
+	if (dialect === "content") return toContentPlatformId(socialId);
+	if (dialect === "workflow") return toWorkflowPlatformId(socialId);
+	return toSocialPlatformId(socialId);
+}
+/**
+* Normalize a raw hostname or http(s) URL into a clean lowercase hostname.
+* Rejects leading dots, consecutive dots, and non-http(s) URL schemes.
+* @param {unknown} raw
+* @returns {string}
+*/
+function normalizeSocialHostname(raw) {
+	if (typeof raw !== "string") return "";
+	let candidate = raw.trim();
+	if (!candidate) return "";
+	if (candidate.includes("://")) try {
+		const parsed = new URL(candidate);
+		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+		candidate = parsed.hostname;
+	} catch {
+		return "";
+	}
+	const lower = candidate.trim().toLowerCase().replace(/^\[|\]$/g, "");
+	if (!lower || lower.startsWith(".") || lower.includes("..") || /\.{2,}$/.test(lower)) return "";
+	return lower.replace(/\.$/, "");
+}
+/**
+* Dot-boundary hostname match (`host === domain || host.endsWith('.' + domain)`).
+* Prevents substring spoofing such as `netflix.com` matching `x.com` or `evil-tiktok.com` matching `tiktok.com`.
+* @param {unknown} hostname
+* @param {unknown} domain
+* @returns {boolean}
+*/
+function hostMatchesDomain(hostname, domain) {
+	const host = normalizeSocialHostname(hostname);
+	const target = normalizeSocialHostname(domain);
+	if (!host || !target) return false;
+	return host === target || host.endsWith(`.${target}`);
+}
+/**
+* Detect platform slug from a hostname or URL using strict dot-boundary domain matching.
+* @param {unknown} hostname
+* @param {{ dialect?: 'social' | 'content' | 'workflow', allowedPlatforms?: Iterable<string> }} [opts]
+* @returns {string}
+*/
+function detectPlatformFromHost(hostname, opts = {}) {
+	const host = normalizeSocialHostname(hostname);
+	if (!host) return "";
+	const dialect = opts.dialect ?? "social";
+	const allowed = opts.allowedPlatforms ? new Set(Array.from(opts.allowedPlatforms, (entry) => String(entry).trim().toLowerCase())) : null;
+	for (const [socialId, domains] of Object.entries(PLATFORM_HOST_DOMAINS)) {
+		if (!domains.some((domain) => hostMatchesDomain(host, domain))) continue;
+		const mapped = applyPlatformDialect(socialId, dialect);
+		if (allowed && !allowed.has(mapped)) return "";
+		return mapped;
+	}
+	return "";
+}
+/**
+* Canonical post permalink synthesized from a known `(platform, id)` pair.
+* Deliberately limited to unambiguous formats (`youtube`, `tiktok`, `instagram`, `x`);
+* returns `''` otherwise so callers never fabricate broken links.
+* @param {unknown} platform
+* @param {unknown} rawId
+* @returns {string}
+*/
+function synthesizedPostUrl$1(platform, rawId) {
+	const slug = toContentPlatformId(platform);
+	const id = typeof rawId === "string" ? rawId.trim() : String(rawId ?? "").trim();
+	if (!slug || !id) return "";
+	if (slug === "youtube") return /^[\w-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : "";
+	if (slug === "tiktok") return /^\d{15,25}$/.test(id) ? `https://www.tiktok.com/video/${id}` : "";
+	if (slug === "instagram") return /^[A-Za-z0-9_-]{5,}$/.test(id) && !/^\d+$/.test(id) ? `https://www.instagram.com/p/${id}` : "";
+	if (slug === "x") return /^\d{5,}$/.test(id) ? `https://x.com/i/status/${id}` : "";
+	return "";
+}
 // src/social-card/archetype.ts
 const KNOWN_PLATFORMS = /* @__PURE__ */ new Set([
 	"x",
@@ -37,22 +202,12 @@ function extractHostname(url) {
 }
 /** Normalize raw platform slugs or URL hostnames into canonical platform identifiers. */
 function normalizeSocialPlatform(rawPlatform, sourceUrl) {
-	const slug = String(rawPlatform ?? "").trim().toLowerCase();
-	if (slug === "twitter") return "x";
-	if (slug === "xhs") return "xiaohongshu";
+	const slug = toContentPlatformId(rawPlatform);
 	if (KNOWN_PLATFORMS.has(slug)) return slug;
-	const host = extractHostname(sourceUrl);
-	if (host === "x.com" || host.endsWith(".x.com") || host === "twitter.com" || host.endsWith(".twitter.com")) return "x";
-	if (host.includes("tiktok.com")) return "tiktok";
-	if (host.includes("instagram.com")) return "instagram";
-	if (host.includes("youtube.com") || host === "youtu.be") return "youtube";
-	if (host.includes("bilibili.com") || host === "b23.tv") return "bilibili";
-	if (host.includes("xiaohongshu.com") || host === "xhslink.com") return "xiaohongshu";
-	if (host.includes("douyin.com")) return "douyin";
-	if (host.includes("threads.net") || host.includes("threads.com")) return "threads";
-	if (host.includes("linkedin.com")) return "linkedin";
-	if (host.includes("substack.com")) return "substack";
-	return "web";
+	return detectPlatformFromHost(extractHostname(sourceUrl), {
+		dialect: "content",
+		allowedPlatforms: KNOWN_PLATFORMS
+	}) || "web";
 }
 function isVerticalVideoRatio(ratio) {
 	return typeof ratio === "number" && Number.isFinite(ratio) && ratio > 0 && ratio < .85;
@@ -1277,12 +1432,7 @@ function urlListFirst(value) {
 	return sanitizeMediaUrl([rec?.url]);
 }
 function synthesizedPostUrl(platform, rawId) {
-	const id = rawId.trim();
-	if (!id) return void 0;
-	if (platform === "x" && /^\d{5,}$/.test(id)) return `https://x.com/i/status/${id}`;
-	if (platform === "tiktok" && /^\d{15,25}$/.test(id)) return `https://www.tiktok.com/video/${id}`;
-	if (platform === "youtube" && /^[\w-]{11}$/.test(id)) return `https://www.youtube.com/watch?v=${id}`;
-	if (platform === "instagram" && /^[A-Za-z0-9_-]{5,}$/.test(id) && !/^\d+$/.test(id)) return `https://www.instagram.com/p/${id}`;
+	return synthesizedPostUrl$1(platform, rawId) || void 0;
 }
 function unwrapRendererEntry(entry) {
 	const rec = asRecord(entry);

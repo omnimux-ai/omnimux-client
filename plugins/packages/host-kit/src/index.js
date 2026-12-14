@@ -49,3 +49,42 @@ export {
   requestRejection,
   sendJson,
 } from './http.js'
+
+export {
+  JSON_TOOL_OUTPUT,
+  isLosslessJson,
+  objectParams,
+  requireConfirm,
+  sanitizeLosslessJson,
+} from './tools.js'
+
+export {
+  REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES,
+  TIKTOK_SHOP_CDN_SUFFIXES,
+  extractTikTokShopProductId,
+  extractTikTokShopRegion,
+  isReviewedSocialMediaCdnHost,
+  isTikTokShopCdnHost,
+  isTikTokShopProductUrl,
+} from './social-cdn.js'
+
+export {
+  CHROME_OVERRIDE_ENV_VARS,
+  CHROME_PATH_COMMANDS,
+  LINUX_CHROME_BINARIES,
+  MAC_CHROME_BINARIES,
+  WINDOWS_CHROME_RELATIVE,
+  buildHeadlessChromeArgs,
+  candidateChromePaths,
+  locateChromeBrowser,
+  locateChromeBrowserAsync,
+} from './chrome.js'
+
+export {
+  LOOPBACK_CDP_HOSTS,
+  assertLoopbackWsUrl,
+  createLoopbackCdpClient,
+  parseDevToolsActivePort,
+  readDevToolsActivePort,
+  waitForDevToolsActivePort,
+} from './cdp.js'

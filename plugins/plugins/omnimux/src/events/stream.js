@@ -1,6 +1,6 @@
 import { WebSocket, WebSocketServer } from 'ws'
 import { HEARTBEAT_INTERVAL_MS } from './hub-event-bus.js'
-import { isLocalRequest } from '../workbench/http-routes.js'
+import { isLocalRequest } from '../http/server.js'
 import { WINDOW_HELLO_EVENT } from './windows.js'
 
 export const EVENTS_PATH = '/omnimux/events/stream'

@@ -13,12 +13,13 @@
  */
 
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
-import { resolve, join, relative } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, resolve, join, relative } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compareDocTrees, reportDocDelta } from './lib/git-doc-tree.mjs';
 
-const REPO_ROOT = resolve(process.cwd());
-const PLUGINS_DIR = join(REPO_ROOT, 'plugins');
+const WORKSPACE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const REPO_ROOT = WORKSPACE_ROOT;
+const PLUGINS_DIR = join(WORKSPACE_ROOT, 'plugins');
 const INVENTORY_PATH = 'docs/contracts/plugin-agent-tools-inventory.md';
 const TRACKED_INVENTORY = `plugins/${INVENTORY_PATH}`;
 
@@ -54,7 +55,7 @@ function getPluginList() {
     .sort();
 }
 
-function parseInventoryTools(content) {
+export function parseInventoryTools(content) {
   const tableRowRegex = /\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*`([^`]+?)`\s*\|\s*([^|]+?)\s*\|\s*`([^`]+?)`\s*\|\s*([^|]+?)\s*\|/g;
   
   const tools = [];
@@ -124,18 +125,96 @@ function extractCallObject(code, callIndex) {
   return null;
 }
 
-function scanToolSource(code, relPath, foundTools, toolDetails) {
+function stripCommentsPreserveStrings(code) {
+  let out = '';
+  let inString = null;
+  let inComment = false;
+
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i];
+    const prev = code[i - 1];
+
+    if (inComment) {
+      if (inComment === 'line' && ch === '\n') {
+        inComment = false;
+        out += '\n';
+      } else if (inComment === 'block' && prev === '*' && ch === '/') {
+        inComment = false;
+        out += ' ';
+      } else {
+        out += ch === '\n' ? '\n' : ' ';
+      }
+      continue;
+    }
+
+    if (!inString) {
+      if (ch === '/' && code[i + 1] === '/') {
+        inComment = 'line';
+        out += '  ';
+        i++;
+        continue;
+      }
+      if (ch === '/' && code[i + 1] === '*') {
+        inComment = 'block';
+        out += '  ';
+        i++;
+        continue;
+      }
+    }
+
+    out += ch;
+    if (inString) {
+      if (ch === inString && prev !== '\\') inString = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inString = ch;
+    }
+  }
+  return out;
+}
+
+function collectStringConstants(cleanCode) {
+  const map = new Map();
+  const constRegex = /(?:^|[;\n])\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)(?:\s*:\s*[^=]+)?\s*=\s*(['"`])([a-zA-Z0-9_-]+)\2/g;
+  let match;
+  while ((match = constRegex.exec(cleanCode)) !== null) {
+    map.set(match[1], match[3]);
+  }
+  return map;
+}
+
+function resolveToolNameInObject(obj, stringConsts) {
+  const literalMatch = obj.match(/\bname:\s*['"`]([a-zA-Z0-9_-]+)['"`]/);
+  if (literalMatch) return literalMatch[1];
+  const identMatch = obj.match(/\bname:\s*([A-Za-z_$][\w$]*)\b/);
+  if (identMatch && stringConsts.has(identMatch[1])) {
+    return stringConsts.get(identMatch[1]);
+  }
+  return null;
+}
+
+function upsertToolDetail(detailsByName, detail) {
+  const existing = detailsByName.get(detail.name);
+  if (!existing || (!existing.outputValid && detail.outputValid)) {
+    detailsByName.set(detail.name, detail);
+  }
+}
+
+function scanToolSource(code, relPath, foundTools, detailsByName) {
+  const cleanCode = stripCommentsPreserveStrings(code);
+  const stringConsts = collectStringConstants(cleanCode);
+
   // 1. 结构化审计：提取通过 ctx.tools.register / defineTool 传入的工具配置对象
   const callRegex = /\b(?:tools(?:\.|\?\.)register(?:\?\.)?|defineTool)\s*\(/g;
   let match;
-  while ((match = callRegex.exec(code)) !== null) {
-    const obj = extractCallObject(code, match.index);
+  while ((match = callRegex.exec(cleanCode)) !== null) {
+    const obj = extractCallObject(cleanCode, match.index);
     if (!obj) continue;
 
-    const nameMatch = obj.match(/\bname:\s*['"`]([a-zA-Z0-9_-]+)['"`]/);
-    if (!nameMatch) continue;
+    const toolName = resolveToolNameInObject(obj, stringConsts);
+    if (!toolName) continue;
 
-    const toolName = nameMatch[1];
     foundTools.add(toolName);
 
     const hasOutput = /\boutput\s*:|^\s*output\s*[,}]/m.test(obj);
@@ -155,7 +234,7 @@ function scanToolSource(code, relPath, foundTools, toolDetails) {
       }
     }
 
-    toolDetails.push({
+    upsertToolDetail(detailsByName, {
       name: toolName,
       file: relPath,
       hasOutput,
@@ -167,11 +246,11 @@ function scanToolSource(code, relPath, foundTools, toolDetails) {
   // 2. 匹配 tool('xxx', ...) 辅助函数定义 (在 omnimux/src/official/mount.js 中统一声明 output: deps.jsonOut)
   const toolHelperRegex = /\btool\s*\(\s*['"`]([a-zA-Z0-9_-]+)['"`]/g;
   let thm;
-  while ((thm = toolHelperRegex.exec(code)) !== null) {
+  while ((thm = toolHelperRegex.exec(cleanCode)) !== null) {
     if (!['test', 'it', 'describe'].includes(thm[1])) {
       const toolName = thm[1];
       foundTools.add(toolName);
-      toolDetails.push({
+      upsertToolDetail(detailsByName, {
         name: toolName,
         file: relPath,
         hasOutput: true,
@@ -184,20 +263,20 @@ function scanToolSource(code, relPath, foundTools, toolDetails) {
   // 3. 匹配通用导出名 (如 workflow 批量工具与 clip 批量工具)
   const rawToolNameRegex = /name:\s*['"`](workflow_[a-z0-9_]+|canvas_[a-z0-9_]+|clip_[a-z0-9_]+|plaza_[a-z0-9_]+|plugin_[a-z0-9_]+|connector_[a-z0-9_]+|skillhub_[a-z0-9_]+)['"`]/g;
   let rm;
-  while ((rm = rawToolNameRegex.exec(code)) !== null) {
+  while ((rm = rawToolNameRegex.exec(cleanCode)) !== null) {
     const toolName = rm[1];
     foundTools.add(toolName);
   }
 
   // Browser tools pass literal names to local defineTool factories.
   const declarations = /\bconst\s+([A-Za-z_]\w*)\s*=\s*\(\s*name\b[^()]*\)\s*(?::\s*\w+)?\s*=>\s*defineTool\s*\(\s*\{\s*name\s*,/g;
-  for (const [, factory] of code.matchAll(declarations)) {
+  for (const [, factory] of cleanCode.matchAll(declarations)) {
     const calls = new RegExp("\\b" + factory + "\\s*\\(\\s*(['\"])([\\w-]+)\\1", 'g');
-    for (const [, , name] of code.matchAll(calls)) foundTools.add(name);
+    for (const [, , name] of cleanCode.matchAll(calls)) foundTools.add(name);
   }
 
   // 4. 匹配动态模板字面量 omnimux_${kind}_submit
-  if (code.includes('omnimux_${kind}_submit')) {
+  if (cleanCode.includes('omnimux_${kind}_submit')) {
     foundTools.add('omnimux_video_submit');
     foundTools.add('omnimux_image_submit');
     foundTools.add('omnimux_audio_submit');
@@ -206,7 +285,7 @@ function scanToolSource(code, relPath, foundTools, toolDetails) {
 
 export function findToolNamesInSource(code) {
   const names = new Set();
-  scanToolSource(code, '', names, []);
+  scanToolSource(code, '', names, new Map());
   return names;
 }
 
@@ -215,7 +294,7 @@ function scanCodeRegisteredTools(pluginName) {
   if (!existsSync(srcDir)) return { tools: [], toolDetails: [] };
 
   const foundTools = new Set();
-  const toolDetails = [];
+  const detailsByName = new Map();
 
   function walk(dir) {
     for (const file of readdirSync(dir, { withFileTypes: true })) {
@@ -225,13 +304,13 @@ function scanCodeRegisteredTools(pluginName) {
       } else if (isToolSource(file.name)) {
         const code = readFileSync(fullPath, 'utf-8');
         const relPath = relative(REPO_ROOT, fullPath).replace(/\\/g, '/');
-        scanToolSource(code, relPath, foundTools, toolDetails);
+        scanToolSource(code, relPath, foundTools, detailsByName);
       }
     }
   }
 
   walk(srcDir);
-  return { tools: [...foundTools], toolDetails };
+  return { tools: [...foundTools], toolDetails: [...detailsByName.values()] };
 }
 
 function isTrackedToolSource(file, mode, entries) {
@@ -269,71 +348,10 @@ function inventoryProblems(tree, cache) {
 }
 
 /**
- * Pre-existing `dsh.manifest.json#capabilities.tools` drift outside #414 scope.
- * Ratchet allows removals only; any newly missing or phantom tool fails immediately.
+ * Pre-existing `dsh.manifest.json#capabilities.tools` drift ratchet.
+ * Drained to empty once all active plugin manifests match source registrations.
  */
-export const MANIFEST_TOOLS_RATCHET = Object.freeze({
-  omnimux: {
-    missing: new Set([
-      'omnimux_video_submit',
-      'omnimux_image_submit',
-      'omnimux_audio_submit',
-      'omnimux_audio_voices',
-      'omnimux_social_data',
-      'omnimux_tiktok_video',
-      'omnimux_tiktok_user',
-      'omnimux_tiktok_posts',
-      'omnimux_tiktok_search',
-      'omnimux_tiktok_shop_search',
-      'omnimux_tiktok_shop_product',
-      'omnimux_instagram_post',
-      'omnimux_instagram_user',
-      'omnimux_instagram_posts',
-      'omnimux_instagram_search',
-      'omnimux_x_tweet',
-      'omnimux_x_user',
-      'omnimux_x_posts',
-      'omnimux_x_search',
-      'omnimux_youtube_video',
-      'omnimux_youtube_channel',
-      'omnimux_youtube_posts',
-      'omnimux_youtube_search',
-      'omnimux_accounts_list',
-      'omnimux_accounts_connect',
-      'omnimux_accounts_disconnect',
-      'omnimux_publish_presign',
-      'omnimux_accounts_creator_info',
-      'omnimux_publish_create',
-      'omnimux_publish_get',
-      'omnimux_inspiration_list',
-      'omnimux_inspiration_get',
-      'omnimux_inspiration_create',
-      'omnimux_inspiration_update',
-      'omnimux_inspiration_delete',
-      'omnimux_inspiration_upload_media',
-      'omnimux_inspiration_tags',
-      'omnimux_inspiration_status',
-      'omnimux_analytics_daily_metrics',
-      'omnimux_analytics_best_time',
-      'omnimux_analytics_frequency',
-      'omnimux_analytics_content_decay',
-      'omnimux_analytics_follower_stats',
-      'omnimux_analytics_posts',
-      'omnimux_analytics_sync_external',
-      'omnimux_analytics_inbox',
-      'omnimux_marketing_presets_search',
-      'omnimux_creative_templates_search',
-      'omnimux_creative_template_get',
-      'workbench_get_active_view',
-      'workbench_open_tab',
-    ]),
-    extra: new Set(['omnimux_page_fetch', 'omnimux_jev_decision']),
-  },
-  'omnimux-assets': {
-    missing: new Set(['assets_create', 'assets_update', 'assets_delete']),
-    extra: new Set(),
-  },
-})
+export const MANIFEST_TOOLS_RATCHET = Object.freeze({})
 
 /**
  * Audit alignment between source-registered tools and `dsh.manifest.json#capabilities.tools`.
@@ -432,7 +450,7 @@ async function runAudits() {
       allDiscoveredTools.set(t, plugin);
     }
 
-    const unrecordedInDoc = codeTools.filter((t) => !inventoryImplementedMap.has(t) && !inventoryPlannedMap.has(t));
+    const unrecordedInDoc = codeTools.filter((t) => !inventoryImplementedMap.has(t));
 
     console.log(`\n📦 ${colors.bold}[${plugin}]${colors.reset}`);
     log.info(`代码已实装工具 (${codeTools.length} 个): ${codeTools.join(', ') || '(none)'}`);
@@ -472,8 +490,8 @@ async function runAudits() {
 
     // D. 检查未登记工具
     if (unrecordedInDoc.length > 0) {
-      log.warn(`[${plugin}] 发现代码已实现但未在 inventory.md 登记的工具: ${unrecordedInDoc.join(', ')}`);
-      totalWarnings++;
+      log.fail(`[${plugin}] 发现代码已实现但未在 inventory.md 登记为 Implemented 的工具: ${unrecordedInDoc.join(', ')}`);
+      totalErrors++;
     } else if (codeTools.length > 0) {
       log.pass(`[${plugin}] 实装工具与 inventory.md 登记 100% 对齐`);
     }
@@ -503,6 +521,13 @@ async function runAudits() {
         }
       }
     }
+  }
+
+  // D.2 反向检查：文档登记为 Implemented 但源码未注册的幽灵工具
+  const phantomInDoc = [...inventoryImplementedMap.keys()].filter((t) => !allDiscoveredTools.has(t)).sort();
+  if (phantomInDoc.length > 0) {
+    log.fail(`inventory.md 登记为 Implemented 但源码未注册的工具 (${phantomInDoc.length}): ${phantomInDoc.join(', ')}`);
+    totalErrors++;
   }
 
   // 3. 统计汇总与门禁判定

@@ -7,10 +7,11 @@ import {
   SearchField,
 } from 'dsh-ui-kit'
 import { api } from '../api.js'
-import { SOCIAL_PLATFORMS } from '../platforms.js'
+import { buildPlatformSelectOptions } from '../platforms.js'
 import { AnalyticsChartsSection } from './AnalyticsChartsSection.jsx'
 import { AnalyticsKpiGrid } from './AnalyticsKpiGrid.jsx'
 import { AnalyticsTablesSection } from './AnalyticsTablesSection.jsx'
+import { WorkGrowthDrawer } from './WorkGrowthDrawer.jsx'
 import { formatRelativeSync } from './format.js'
 
 const DEFAULT_DAYS_ZH = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
@@ -37,8 +38,22 @@ export function AnalyticsTab({
   const [loadError, setLoadError] = useState(null)
   const [syncing, setSyncing] = useState(false)
   const [syncError, setSyncError] = useState(null)
+  const [healthFilter, setHealthFilter] = useState('all')
+  const [postPage, setPostPage] = useState(1)
+  const [postPageSize, setPostPageSize] = useState(20)
+  const [selectedCompareIds, setSelectedCompareIds] = useState([])
+  const [compareResult, setCompareResult] = useState(null)
+  const [compareLoading, setCompareLoading] = useState(false)
+  const [compareError, setCompareError] = useState(null)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerWork, setDrawerWork] = useState(null)
+  const [drawerHistory, setDrawerHistory] = useState([])
+  const [drawerLoading, setDrawerLoading] = useState(false)
+  const [drawerError, setDrawerError] = useState(null)
 
   const requestSeqRef = useRef(0)
+  const compareSeqRef = useRef(0)
+  const drawerSeqRef = useRef(0)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -96,10 +111,7 @@ export function AnalyticsTab({
     { value: '90d', label: t('anaRange90d') },
   ]), [t])
 
-  const platformOptions = useMemo(() => ([
-    { value: 'all', label: t('filterAll') },
-    ...SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label })),
-  ]), [t])
+  const platformOptions = useMemo(() => buildPlatformSelectOptions(t('filterAll')), [t])
 
   const accountOptions = useMemo(() => {
     const list = (accounts || []).filter((acc) => (
@@ -136,7 +148,71 @@ export function AnalyticsTab({
     setAccountId('all')
     setSearchInput('')
     setDebouncedSearch('')
+    setHealthFilter('all')
+    setPostPage(1)
   }
+
+  useEffect(() => {
+    setPostPage(1)
+  }, [timeRange, platform, accountId, debouncedSearch, healthFilter])
+
+  useEffect(() => {
+    if (selectedCompareIds.length < 2) {
+      setCompareResult(null)
+      setCompareLoading(false)
+      setCompareError(null)
+      return
+    }
+    const seq = ++compareSeqRef.current
+    setCompareLoading(true)
+    setCompareError(null)
+    api.compareAnalyticsWorks(selectedCompareIds)
+      .then((res) => {
+        if (!mountedRef.current || seq !== compareSeqRef.current) return
+        setCompareResult(res)
+        setCompareLoading(false)
+      })
+      .catch((err) => {
+        if (!mountedRef.current || seq !== compareSeqRef.current) return
+        setCompareError(err instanceof Error ? err.message : t('errorOperation'))
+        setCompareLoading(false)
+      })
+  }, [selectedCompareIds, t])
+
+  const handleToggleCompare = useCallback((workId) => {
+    setSelectedCompareIds((prev) => {
+      if (prev.includes(workId)) {
+        return prev.filter((id) => id !== workId)
+      }
+      if (prev.length >= 5) {
+        notify?.(t('anaCompareMaxToast'), true)
+        return prev
+      }
+      return [...prev, workId]
+    })
+  }, [notify, t])
+
+  const handleOpenGrowthDrawer = useCallback((post) => {
+    if (!post?.id) return
+    const seq = ++drawerSeqRef.current
+    setDrawerOpen(true)
+    setDrawerWork(post)
+    setDrawerHistory([])
+    setDrawerLoading(true)
+    setDrawerError(null)
+    api.getAnalyticsWorkHistory(post.id)
+      .then((res) => {
+        if (!mountedRef.current || seq !== drawerSeqRef.current) return
+        if (res?.work) setDrawerWork(res.work)
+        setDrawerHistory(Array.isArray(res?.history) ? res.history : [])
+        setDrawerLoading(false)
+      })
+      .catch((err) => {
+        if (!mountedRef.current || seq !== drawerSeqRef.current) return
+        setDrawerError(err instanceof Error ? err.message : t('errorOperation'))
+        setDrawerLoading(false)
+      })
+  }, [t])
 
   const handleSyncNow = async () => {
     setSyncing(true)
@@ -357,7 +433,36 @@ export function AnalyticsTab({
             setPlatformSort={setPlatformSort}
             postSort={postSort}
             setPostSort={setPostSort}
+            healthFilter={healthFilter}
+            onHealthFilterChange={(next) => {
+              setHealthFilter(next)
+              setPostPage(1)
+            }}
+            page={postPage}
+            pageSize={postPageSize}
+            onPageChange={setPostPage}
+            onPageSizeChange={(nextSize) => {
+              setPostPageSize(nextSize)
+              setPostPage(1)
+            }}
+            selectedCompareIds={selectedCompareIds}
+            compareResult={compareResult}
+            compareLoading={compareLoading}
+            compareError={compareError}
+            onToggleCompare={handleToggleCompare}
+            onClearCompare={() => setSelectedCompareIds([])}
+            onInspectWork={handleOpenGrowthDrawer}
             exportFilename={`omnimux-social-analytics-${timeRange}.csv`}
+            t={t}
+          />
+          <WorkGrowthDrawer
+            open={drawerOpen}
+            work={drawerWork}
+            history={drawerHistory}
+            loading={drawerLoading}
+            error={drawerError}
+            onRetry={() => drawerWork && handleOpenGrowthDrawer(drawerWork)}
+            onClose={() => setDrawerOpen(false)}
             t={t}
           />
         </>

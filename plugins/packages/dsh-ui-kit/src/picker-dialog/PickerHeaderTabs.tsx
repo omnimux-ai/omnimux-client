@@ -13,6 +13,7 @@ export interface PickerHeaderTabsProps {
   className?: string
   tabClassName?: string
   headerClassName?: string
+  leading?: ReactNode
   extra?: ReactNode
 }
 
@@ -27,10 +28,12 @@ export function PickerHeaderTabs({
   className = 'omx-picker-tabs',
   tabClassName = 'omx-picker-tab',
   headerClassName = 'omx-picker-header',
+  leading,
   extra,
 }: PickerHeaderTabsProps) {
   return (
     <div className={headerClassName}>
+      {leading ? <div className="omx-picker-header-leading">{leading}</div> : null}
       <div className={className} role="tablist" aria-label={ariaLabel}>
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id

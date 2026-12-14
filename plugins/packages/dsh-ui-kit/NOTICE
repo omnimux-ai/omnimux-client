@@ -3,18 +3,24 @@ dsh-ui-kit Notices
 
 MIT Licensed Package (see package.json).
 
-Third-Party Platform Trademarks in SocialCard Attribution Marks
+Third-Party Platform Trademarks and Vector Marks
 -----------------------------------------------------------------------------
-The generic monochrome 16px and badge outline icons in `src/social-card/PlatformMark.tsx`
-identify external content origins linked by the user (source attribution only, no affiliation
-or endorsement implied). Platform names and trademarks belong to their respective owners:
+The monochrome attribution icons in `src/social-card/PlatformMark.tsx` and the
+social platform badge/glyph descriptors in `src/social-platform-icons.js`
+identify external platforms and content origins linked by the user (source
+attribution and account identification only, no affiliation or endorsement
+implied). Platform vector marks incorporate paths from `simple-icons`
+(CC0-1.0, https://github.com/simple-icons/simple-icons). Platform names and
+trademarks belong to their respective owners:
 
 - X: X Corp.
 - TikTok / Douyin: ByteDance Ltd.
-- Instagram / Threads: Meta Platforms, Inc.
+- Instagram / Threads / Facebook: Meta Platforms, Inc.
 - YouTube: Google LLC
 - Bilibili: Bilibili Inc.
 - Xiaohongshu (RED): Xingin Information Technology (Shanghai) Co., Ltd.
+- Kuaishou: Kuaishou Technology
+- WeChat Channels: Tencent Holdings Ltd.
 - LinkedIn: LinkedIn Corporation
 - Substack: Substack Inc.
 

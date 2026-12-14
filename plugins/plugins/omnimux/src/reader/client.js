@@ -1,5 +1,6 @@
+import { resolveExplicitOfficialApiKey } from '../auth/api-key.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 export const READER_MODEL = 'jina-reader-v1'
 export const READER_GROUP = 'data-reader'
@@ -23,6 +24,7 @@ export function resolveReaderBaseUrl(raw) {
  * @param {{
  *   fetcher?: typeof fetch,
  *   env?: Record<string, string | undefined>,
+ *   credentials?: { resolve?: (ref: string) => Promise<{ value?: unknown } | undefined> },
  *   resolveApiKey?: () => Promise<string | undefined> | string | undefined,
  * }} deps
  * @param {{ url: string }} args
@@ -32,7 +34,7 @@ export async function postReader(deps, args) {
   const env = deps.env ?? process.env
   const resolved = typeof deps.resolveApiKey === 'function'
     ? await deps.resolveApiKey()
-    : (env.OMNIMUX_API_KEY || env.OMNIMUX_TOKEN)
+    : await resolveExplicitOfficialApiKey({ env, credentials: deps.credentials })
   const key = String(resolved || '').trim()
   if (!key) {
     throw new OmnimuxError('omnimux-unconfigured', 'set OMNIMUX_API_KEY or OMNIMUX_TOKEN')

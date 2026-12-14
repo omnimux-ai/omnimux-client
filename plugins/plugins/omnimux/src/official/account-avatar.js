@@ -7,10 +7,13 @@ import {
   readFileSync,
   statSync,
   unlinkSync,
-  writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { isPrivateHostname } from '../../lib/host-kit.js'
+import {
+  atomicWriteFileSync,
+  atomicWriteJsonSync,
+  isPrivateHostname,
+} from '../../lib/host-kit.js'
 import { DEFAULT_ACCOUNT_AVATARS } from './config.js'
 import { localAvatarUrl } from './public-account.js'
 
@@ -144,8 +147,7 @@ export function createAccountAvatarStore(deps) {
    */
   function writeIndex(doc) {
     ensureDir()
-    writeFileSync(indexPath, `${JSON.stringify(doc, undefined, 2)}\n`, { mode: 0o600 })
-    try { chmodSync(indexPath, 0o600) } catch { /* ignore */ }
+    atomicWriteJsonSync(indexPath, doc, { mode: 0o600, dirMode: 0o700 })
   }
 
   function ensureDir() {
@@ -276,8 +278,7 @@ export function createAccountAvatarStore(deps) {
     const previous = doc[id]
     const file = `${fileStem(id)}.${sniffed.ext}`
     const dest = join(dir, file)
-    writeFileSync(dest, body, { mode: 0o600 })
-    try { chmodSync(dest, 0o600) } catch { /* ignore */ }
+    atomicWriteFileSync(dest, body, { mode: 0o600, dirMode: 0o700 })
     if (previous && typeof previous === 'object' && typeof previous.file === 'string' && previous.file !== file) {
       try { unlinkSync(join(dir, previous.file)) } catch { /* already gone */ }
     }

@@ -23,6 +23,7 @@
  */
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
+import { inspectDevUpgradeLock } from './dev-upgrade-lock.mjs';
 import { launchApp } from './dev-launch-env.mjs';
 
 export { devLaunchEnv } from './dev-launch-env.mjs';
@@ -150,10 +151,20 @@ function requestGracefulQuit(run) {
 /**
  * 受控重启开发版实例。目标不可核实或存在并发占用时不做任何破坏性动作，只报告结果。
  * @param {{ run?: Function, probePort?: Function, sleep?: Function, port?: number,
- *   quitTimeoutMs?: number, readyTimeoutMs?: number, pollMs?: number }} [opts]
+ *   quitTimeoutMs?: number, readyTimeoutMs?: number, pollMs?: number,
+ *   devHome?: string, inspectUpgradeLock?: () => { busy: boolean, detail?: string } }} [opts]
  * @returns {Promise<{ restarted: boolean, reason?: string, detail?: string, waitedMs?: number }>}
  */
 export async function restartDevApp(opts = {}) {
+  const checkLock = opts.inspectUpgradeLock ?? (() => inspectDevUpgradeLock({ devHome: opts.devHome }));
+  const lock = checkLock();
+  if (lock.busy) {
+    return {
+      restarted: false,
+      reason: 'dev-upgrade-in-progress',
+      detail: `共享 Dev 正在执行升级事务，禁止重启开发版：${lock.detail}`,
+    };
+  }
   const run = opts.run ?? defaultRun;
   const probePort = opts.probePort ?? defaultProbePort;
   const wait = opts.sleep ?? sleep;

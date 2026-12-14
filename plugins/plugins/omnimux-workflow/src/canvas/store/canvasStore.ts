@@ -438,6 +438,11 @@ export const useCanvasStore = create<CanvasState>()(
 
     pushHistory: (force = false) => {
       const { nodes, edges, future } = get();
+      if (!force) {
+        for (let i = 0; i < nodes.length; i++) {
+          if (nodes[i]?.dragging) return;
+        }
+      }
       const sig = graphSignature(nodes, edges);
       // No-op when nothing changed (also absorbs the re-render that undo
       // itself triggers: history.current was already moved to the restored
@@ -657,9 +662,28 @@ export const useCanRedo = () => useCanvasStore((state) => state.future.length > 
 
 /** 是否处于多选模式（选中的常规非组节点数 >= 2） */
 export const useIsMultiSelected = () =>
-  useCanvasStore((state) => state.nodes.filter((n) => n.selected && n.type !== 'group').length >= 2);
+  useCanvasStore((state) => {
+    let count = 0;
+    const nodes = state.nodes;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n && n.selected && n.type !== 'group') {
+        count++;
+        if (count >= 2) return true;
+      }
+    }
+    return false;
+  });
 
 /** 当前选中的常规非组节点数量 */
 export const useSelectedNodeCount = () =>
-  useCanvasStore((state) => state.nodes.filter((n) => n.selected && n.type !== 'group').length);
+  useCanvasStore((state) => {
+    let count = 0;
+    const nodes = state.nodes;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n && n.selected && n.type !== 'group') count++;
+    }
+    return count;
+  });
 

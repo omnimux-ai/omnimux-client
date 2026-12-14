@@ -323,6 +323,64 @@ test('apply mounts omnimuxBotLlmBridge via reflect.provide and forwards typed Bo
   assert.equal(registeredRoutes.some((r) => r.path === '/omnimux/bots' && r.kind === 'exact'), true)
 })
 
+test('late Bot registration refreshes connected clients after routes and subscription are ready', async t => {
+  const root = new Context()
+  const routes = new Set()
+  let subscribed = false
+  const host = root.plugin({
+    name: 'early-host',
+    apply(c) {
+      c.provide('tools', { register: () => () => {} })
+      c.provide('systemPrompt', { section: () => () => {}, context: () => () => {} })
+      c.provide('agents', { list: () => [], get: () => undefined })
+      c.provide('llm', { listProviders: () => [], listModels: async () => [] })
+      c.provide('webServer', {
+        register(route) {
+          if (route.path === '/omnimux/bots') routes.add(route.kind)
+          return () => { if (route.path === '/omnimux/bots') routes.delete(route.kind) }
+        },
+        registerUpgrade() { return () => {} },
+      })
+    },
+  })
+  await host
+  const hub = root.plugin({
+    name: 'test-hub',
+    inject: ['tools', 'systemPrompt', 'agents', 'llm'],
+    apply: ctx => apply(ctx, { official: { mount: false }, catalog: { remote: false }, apps: { remote: false } }),
+  })
+  await hub
+  const seen = []
+  const off = root.get('hubEvents').subscribe(event => {
+    if (event.type === 'omnimux:bots-changed') seen.push({ routes: [...routes].sort(), subscribed, payload: event.payload })
+  })
+  t.after(async () => { off(); await hub.dispose(); await host.dispose() })
+  const ready = { routes: ['exact', 'prefix'], subscribed: true, payload: {} }
+  for (let i = 0; i < 2; i++) {
+    assert.equal(routes.size, 0)
+    assert.equal(subscribed, false)
+    assert.equal(seen.length, i)
+    const bots = root.plugin({
+      name: 'restored-bots',
+      apply(c) {
+        c.provide('omnimuxBots', {
+          subscribe() {
+            subscribed = true
+            return () => { subscribed = false }
+          },
+        })
+      },
+    })
+    await bots
+    try {
+      assert.equal(seen.length, i + 1)
+      assert.deepEqual(seen.at(-1), ready)
+    } finally {
+      await bots.dispose()
+    }
+  }
+})
+
 test('completeAuxiliary accumulates multi-block text responses without overwriting earlier blocks', async () => {
   const llm = {
     stream() {

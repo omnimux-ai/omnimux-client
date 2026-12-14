@@ -3,7 +3,7 @@
  *
  * 核心规范：
  * 1. 统一外层包裹 `wf-node-shell wf-material-node` 与选中态 `wf-material-node--selected`；
- * 2. 内置 `useViewport` 与 `inverseScaleForZoom`，计算全局统一反向缩放因子；
+ * 2. 内置 `useCanvasZoom` 与 `inverseScaleForZoom`，计算全局统一反向缩放因子；
  * 3. 管理 4 个角标定位点（`wf-node-corner--tl/tr/bl/br`，在 selected 态显示）；
  * 4. 内置管理左/右连接桩（`CanvasNodeHandle`），Hover 驱动连接锚点高亮；
  * 5. 管理 DragOver 本地文件拖拽投喂，自动附着 `wf-material-node__card--dragover`；
@@ -15,7 +15,7 @@
  */
 
 import React, { memo, useCallback, useMemo, useState } from 'react';
-import { useViewport } from '@xyflow/react';
+import { useCanvasZoom } from '../hooks/useCanvasZoom';
 import CanvasNodeHandle, {
   type CanvasNodeHandleSelectMeta,
 } from './CanvasNodeHandle';
@@ -130,7 +130,7 @@ export const CanvasNodeShell: React.FC<CanvasNodeShellProps> = ({
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const isMultiSelected = useIsMultiSelected();
 
-  const { zoom } = useViewport();
+  const zoom = useCanvasZoom();
   const inverseScale = useMemo(() => inverseScaleForZoom(zoom), [zoom]);
 
   const slotMeta: CanvasNodeShellSlotMeta = useMemo(

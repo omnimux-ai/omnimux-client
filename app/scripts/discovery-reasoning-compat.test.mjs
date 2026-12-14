@@ -188,9 +188,25 @@ test('discoverModels parses reasoningEfforts and inputModalities across gateway 
               { effort: 'medium' },
               { effort: 'high' },
               { effort: 'xhigh' },
+              { effort: 'max' },
               { effort: 'ultra' },
             ],
             modalities: { input: ['text', 'image'] },
+          },
+          {
+            id: 'custom/default-none',
+            default_reasoning_level: 'none',
+            supported_reasoning_levels: [
+              { effort: 'none' },
+              { effort: 'low' },
+              { effort: 'high' },
+            ],
+            modalities: { input: ['text'] },
+          },
+          {
+            id: 'custom/default-medium',
+            default_reasoning_level: 'medium',
+            supported_reasoning_levels: ['none', 'low', 'medium', 'high'],
           },
           {
             id: 'custom/chat-only',
@@ -200,12 +216,18 @@ test('discoverModels parses reasoningEfforts and inputModalities across gateway 
           },
           {
             id: 'custom/off-only',
+            default_reasoning_level: 'none',
             supported_reasoning_levels: [{ effort: 'none' }],
           },
           {
             id: 'custom/dict-efforts',
-            reasoning_efforts: { minimal: 'minimal', max: 'max', bad: '', unknown: 'foo' },
+            reasoning_efforts: { off: 'none', minimal: 'minimal', max: 'max', bad: '', unknown: 'foo' },
             architecture: { input_modalities: ['IMAGE', 'text', 'audio'] },
+          },
+          {
+            id: 'custom/dict-default-off',
+            default_reasoning_effort: 'off',
+            reasoning_efforts: { off: null, low: 'low', high: 'high' },
           },
           {
             id: 'custom/string-efforts',
@@ -247,21 +269,32 @@ test('discoverModels parses reasoningEfforts and inputModalities across gateway 
 
   const byId = new Map(discovered.map(item => [item.id, item]))
   assert.deepEqual(byId.get('codex/gpt-6.3-astra')?.reasoningEfforts, {
-    off: 'none',
     low: 'low',
     medium: 'medium',
     high: 'high',
     xhigh: 'xhigh',
+    max: 'max',
   })
   assert.deepEqual(byId.get('codex/gpt-6.3-astra')?.inputModalities, ['text', 'image'])
   assert.equal(byId.get('codex/gpt-6.3-astra')?.contextWindow, 272000)
   assert.equal(byId.get('codex/gpt-6.3-astra')?.maxTokens, 128000)
 
+  assert.deepEqual(byId.get('custom/default-none')?.reasoningEfforts, {
+    off: 'none',
+    low: 'low',
+    high: 'high',
+  })
+  assert.deepEqual(byId.get('custom/default-medium')?.reasoningEfforts, {
+    low: 'low',
+    medium: 'medium',
+    high: 'high',
+  })
   assert.equal(byId.get('custom/chat-only')?.reasoningEfforts, undefined)
   assert.deepEqual(byId.get('custom/chat-only')?.inputModalities, ['text'])
   assert.equal(byId.get('custom/off-only')?.reasoningEfforts, undefined)
   assert.deepEqual(byId.get('custom/dict-efforts')?.reasoningEfforts, { minimal: 'minimal', max: 'max' })
   assert.deepEqual(byId.get('custom/dict-efforts')?.inputModalities, ['text', 'image'])
+  assert.deepEqual(byId.get('custom/dict-default-off')?.reasoningEfforts, { off: null, low: 'low', high: 'high' })
   assert.deepEqual(byId.get('custom/string-efforts')?.reasoningEfforts, { low: 'low', high: 'high' })
   assert.deepEqual(byId.get('custom/string-efforts')?.inputModalities, ['text', 'image'])
 
@@ -269,8 +302,13 @@ test('discoverModels parses reasoningEfforts and inputModalities across gateway 
     const parsed = schema.parse(discovered)
     assert.deepEqual(
       parsed.find(item => item.id === 'codex/gpt-6.3-astra')?.reasoningEfforts,
-      { off: 'none', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
+      { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
       `${label} must preserve reasoningEfforts across Typert Zod parsing`,
+    )
+    assert.deepEqual(
+      parsed.find(item => item.id === 'custom/default-none')?.reasoningEfforts,
+      { off: 'none', low: 'low', high: 'high' },
+      `${label} must preserve explicit default-none off mapping across Typert Zod parsing`,
     )
     assert.deepEqual(
       parsed.find(item => item.id === 'codex/gpt-6.3-astra')?.inputModalities,
@@ -308,17 +346,26 @@ test('ui-settings-models adopt and backfillDiscoveredRow preserve reasoningEffor
     contextWindow: 272000,
     maxTokens: 128000,
     inputModalities: ['text', 'image'],
-    reasoningEfforts: { off: 'none', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
+    reasoningEfforts: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
+  }
+  const defaultNoneCandidate = {
+    id: 'custom/default-none',
+    name: 'Default None Model',
+    contextWindow: 128000,
+    maxTokens: 16384,
+    inputModalities: ['text'],
+    reasoningEfforts: { off: 'none', low: 'low', high: 'high' },
   }
 
   const adopted = plain(adopt(candidate, openaiLevels, false))
+  const adoptedDefaultNone = plain(adopt(defaultNoneCandidate, openaiLevels, false))
   assert.deepEqual(adopted, {
     id: 'codex/gpt-6.3-astra',
     name: 'GPT-6.3 Astra',
     contextWindow: 272000,
     maxTokens: 128000,
     input: ['text', 'image'],
-    reasoningEfforts: { off: 'none', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
+    reasoningEfforts: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
   })
 
   const geminiAdopted = plain(adopt(
@@ -351,7 +398,7 @@ test('ui-settings-models adopt and backfillDiscoveredRow preserve reasoningEffor
     contextWindow: 272000,
     maxTokens: 128000,
     input: ['text', 'image'],
-    reasoningEfforts: { off: 'none', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
+    reasoningEfforts: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
   })
 
   // Never override existing user-tuned reasoningEfforts or input
@@ -390,6 +437,7 @@ test('ui-settings-models adopt and backfillDiscoveredRow preserve reasoningEffor
       apiKeyEnv: 'MAGPIE_TEST_KEY',
       models: [
         adopted,
+        adoptedDefaultNone,
         { id: 'custom/chat-only', contextWindow: 128000, maxTokens: 8192, input: ['text'] },
       ],
     },
@@ -401,7 +449,12 @@ test('ui-settings-models adopt and backfillDiscoveredRow preserve reasoningEffor
   assert.ok(provider, 'Expected magpie-responses provider group in ModelController catalog')
   const astra = provider.models.find(model => model.id === 'codex/gpt-6.3-astra')
   assert.ok(astra?.reasoning, 'Adopted codex/gpt-6.3-astra must expose reasoning in catalog')
-  assert.deepEqual(astra.reasoning.efforts.map(e => e.id), ['off', 'low', 'medium', 'high', 'xhigh'])
+  assert.deepEqual(astra.reasoning.efforts.map(e => e.id), ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.equal(astra.reasoning.defaultEffort, undefined, 'Omitting off keeps Default as unset effort')
+  const defaultNone = provider.models.find(model => model.id === 'custom/default-none')
+  assert.ok(defaultNone?.reasoning, 'Explicit default-none model must expose reasoning in catalog')
+  assert.deepEqual(defaultNone.reasoning.efforts.map(e => e.id), ['off', 'low', 'high'])
+  assert.equal(defaultNone.reasoning.defaultEffort, 'off', 'Explicit default_reasoning_level=none preserves off as defaultEffort')
   assert.deepEqual((await ctx.llm.resolveModelInfo('magpie-responses', 'codex/gpt-6.3-astra')).inputModalities, ['text', 'image'])
   const chatOnly = provider.models.find(model => model.id === 'custom/chat-only')
   assert.equal(chatOnly?.reasoning, undefined, 'Non-reasoning model must omit reasoning in catalog')
@@ -433,6 +486,8 @@ test('property: arbitrary endpoint model listings yield valid LlmDiscoveredModel
     id: fc.stringMatching(/^[a-z0-9][a-z0-9._:/-]{0,18}$/).filter(s => !s.startsWith('models/')),
     name: fc.option(fc.string({ minLength: 1, maxLength: 32 }), { nil: undefined }),
     reasoning: fc.option(fc.boolean(), { nil: undefined }),
+    default_reasoning_level: fc.option(fc.constantFrom('none', 'off', 'low', 'medium', 'high', ''), { nil: undefined }),
+    default_reasoning_effort: fc.option(fc.constantFrom('none', 'off', 'low', 'medium', 'high', ''), { nil: undefined }),
     supported_reasoning_levels: fc.option(fc.array(effortItemArb, { maxLength: 8 }), { nil: undefined }),
     reasoning_efforts: fc.option(fc.dictionary(
       fc.constantFrom('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'bogus'),
@@ -464,6 +519,8 @@ test('property: arbitrary endpoint model listings yield valid LlmDiscoveredModel
               outputTokenLimit: row.max_output_tokens,
               supportedGenerationMethods: ['generateContent'],
               ...(row.reasoning === undefined ? {} : { reasoning: row.reasoning }),
+              ...(row.default_reasoning_level === undefined ? {} : { default_reasoning_level: row.default_reasoning_level }),
+              ...(row.default_reasoning_effort === undefined ? {} : { default_reasoning_effort: row.default_reasoning_effort }),
               ...(row.supported_reasoning_levels ? { supported_reasoning_levels: row.supported_reasoning_levels } : {}),
               ...(row.reasoning_efforts ? { reasoning_efforts: row.reasoning_efforts } : {}),
               ...(row.modalities ? { modalities: row.modalities } : {}),
@@ -498,10 +555,17 @@ test('property: arbitrary endpoint model listings yield valid LlmDiscoveredModel
           assert.deepEqual(parsedApi, discovered)
 
           // Invariant 2: Declared reasoningEfforts always obey allowed keys + >=1 non-off level
+          // Invariant 4: off is omitted unless default_reasoning_level / default_reasoning_effort explicitly names none or off
+          const rawById = new Map(rawRows.map(row => [row.id, row]))
           for (const model of discovered) {
+            const raw = rawById.get(model.id)
+            const firstNonEmpty = [raw?.default_reasoning_level, raw?.default_reasoning_effort]
+              .find(v => typeof v === 'string' && v.trim().length > 0)
+            const allowsOff = firstNonEmpty ? ['none', 'off'].includes(firstNonEmpty.trim().toLowerCase()) : false
             if (model.reasoningEfforts !== undefined) {
               const keys = Object.keys(model.reasoningEfforts)
               assert.equal(keys.some(k => k !== 'off'), true)
+              if (!allowsOff) assert.equal(Object.hasOwn(model.reasoningEfforts, 'off'), false)
               for (const k of keys) {
                 assert.ok(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(k))
                 if (api === 'google-generative-ai') {

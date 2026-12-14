@@ -50,6 +50,7 @@ export async function startFixture(evidenceDir) {
   const videoPath = resolve(root, 'plugins/omnimux/test-support/generation-feedback/fixture-video.mp4');
   const alias = {};
   for (const name of ['react', 'react-dom']) alias[name] = dirname(await realpath(require.resolve(`${name}/package.json`)));
+  alias['dsh-ui-kit/model-brands'] = await realpath(require.resolve('dsh-ui-kit/model-brands'));
   alias['dsh-ui-kit'] = await realpath(require.resolve('dsh-ui-kit'));
   const options = { absWorkingDir: root, bundle: true, write: false, metafile: true, loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.module.css': 'local-css' } };
   const built = await build({ ...options, alias, entryPoints: [resolve(here, 'fixture.jsx')], outdir: resolve(here, 'memory-output'), format: 'esm', platform: 'browser' });

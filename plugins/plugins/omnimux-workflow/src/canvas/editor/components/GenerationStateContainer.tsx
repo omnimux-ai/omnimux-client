@@ -11,7 +11,7 @@
  *   body[data-ds-dark-theme] .wf-canvas-root，red → --wb-danger*）。
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { memo, useState, useEffect, useRef, useCallback } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import { useT } from '../../i18n';
 import { resolveUpstreamReason } from '../../i18n/upstreamReason.ts';
@@ -473,4 +473,5 @@ const GenerationStateContainer: React.FC<GenerationStateContainerProps> = ({
   );
 };
 
-export default GenerationStateContainer;
+const MemoGenerationStateContainer = memo(GenerationStateContainer);
+export default MemoGenerationStateContainer;

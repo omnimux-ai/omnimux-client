@@ -89,7 +89,7 @@ export function preferenceStorage(scope: string) {
 export function scopedStorageKey(key: string, scope: string): string { return `omnimux-director:${scope}:${key}`; }
 export const directorTheme = {
   canvas: { background: 'var(--dsw-alias-bg-base)' },
-  toolbar: { panel: 'var(--dsw-alias-bg-elevated)', border: 'var(--dsw-alias-border)', itemHover: 'var(--dsw-alias-interactive-bg-hover)' },
+  toolbar: { panel: 'var(--dsw-alias-bg-elevated)', border: 'var(--dsw-alias-border-l2)', itemHover: 'var(--dsw-alias-interactive-bg-hover)' },
   node: { panel: 'var(--dsw-alias-bg-layer-1)', text: 'var(--dsw-alias-label-primary)', muted: 'var(--dsw-alias-label-secondary)' },
 };
 export function recordDiagnosticEvent(event: { code: string; level: string; category: string; message: string }): void {

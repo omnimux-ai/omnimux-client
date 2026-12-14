@@ -1,3 +1,8 @@
+import {
+  detectPlatformFromUrl,
+  extractTikTokVideoId as extractTikTokVideoIdCore,
+  toContentPlatformId,
+} from 'dsh-ui-kit/social-platforms'
 import { quotaGuard } from 'dsh-ui-kit/quota-request'
 export { isQuotaHttpResult, notifyQuota, quotaGuard } from 'dsh-ui-kit/quota-request'
 
@@ -561,10 +566,6 @@ export function coverGlyph(title) {
   return text.slice(0, 1) || '灵'
 }
 
-const TIKTOK_VIDEO_RE = /tiktok\.com\/(?:@?[^/]+\/)?(?:video|photo)\/(\d{15,25})/i
-const TIKTOK_V_RE = /tiktok\.com\/v\/(\d{15,25})/i
-const TIKTOK_PLAYER_RE = /tiktok\.com\/player\/v1\/(\d{15,25})/i
-
 /**
  * Extract TikTok video ID from a URL or raw string.
  * @param {unknown} url
@@ -572,9 +573,7 @@ const TIKTOK_PLAYER_RE = /tiktok\.com\/player\/v1\/(\d{15,25})/i
  */
 export function extractTikTokVideoId(url) {
   if (typeof url !== 'string' || !url.trim()) return null
-  const m = url.match(TIKTOK_VIDEO_RE) || url.match(TIKTOK_V_RE) || url.match(TIKTOK_PLAYER_RE)
-  if (m && m[1]) return m[1]
-  return null
+  return extractTikTokVideoIdCore(url, { minDigits: 15, maxDigits: 25, allowShareParam: false }) || null
 }
 
 /**
@@ -622,22 +621,20 @@ export function resolveCreatorProfileUrl(creator, sourceUrl = '', platform = '')
 
   let handle = rawHandle.replace(/^@+/, '').trim()
   const sUrl = typeof sourceUrl === 'string' ? sourceUrl : ''
-  const plat = typeof platform === 'string' ? platform.toLowerCase() : ''
-
   if (!handle || handle.toLowerCase() === 'creator' || handle.toLowerCase() === 'social') {
     const m = sUrl.match(/@([^/?#]+)/)
     if (m && m[1]) handle = m[1]
     else return null
   }
-
-  const sUrlLower = sUrl.toLowerCase()
-  if (sUrlLower.includes('instagram.com') || plat === 'instagram') {
+  const detected = sUrl ? detectPlatformFromUrl(sUrl, { dialect: 'content', allowSchemeless: true }) : ''
+  const plat = detected || toContentPlatformId(platform)
+  if (plat === 'instagram') {
     return `https://www.instagram.com/${handle}`
   }
-  if (sUrlLower.includes('youtube.com') || sUrlLower.includes('youtu.be') || plat === 'youtube') {
+  if (plat === 'youtube') {
     return `https://www.youtube.com/@${handle}`
   }
-  if (sUrlLower.includes('twitter.com') || sUrlLower.includes('x.com') || plat === 'twitter' || plat === 'x') {
+  if (plat === 'x') {
     return `https://x.com/${handle}`
   }
   return `https://www.tiktok.com/@${handle}`

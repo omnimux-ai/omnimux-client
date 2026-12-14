@@ -1,10 +1,8 @@
 import React, { memo, useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { useViewport } from '@xyflow/react';
 import { ChevronDown, Ungroup } from 'lucide-react';
 import { useT } from '../../../i18n';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
 import {
-  inverseScaleForZoom,
   resolveGroupAccentStyle,
   resolveGroupHeaderLayout,
 } from '../../utils/nodeVisualMath';
@@ -33,11 +31,9 @@ export const GroupHeader: React.FC<GroupHeaderProps> = memo(({
   onSelect,
 }) => {
   const t = useT();
-  const { zoom } = useViewport();
-  const inverseScale = useMemo(() => inverseScaleForZoom(zoom), [zoom]);
   const layout = useMemo(
-    () => resolveGroupHeaderLayout({ isCollapsed, inverseScale }),
-    [isCollapsed, inverseScale],
+    () => resolveGroupHeaderLayout({ isCollapsed, inverseScale: 1 }),
+    [isCollapsed],
   );
   const accentStyle = useMemo(() => resolveGroupAccentStyle(color), [color]);
   const placementClass = isCollapsed

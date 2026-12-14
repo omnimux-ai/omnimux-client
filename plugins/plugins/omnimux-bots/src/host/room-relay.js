@@ -1,8 +1,11 @@
 import { textOf } from './delivery.js'
 import { assertSession, flushNativeSession, observe } from './sessions.js'
 import { BotError, hash } from './state.js'
+import { postReceipt } from './room-posts.js'
 
 const CONTEXT_KINDS = new Set(['omnimux-workbench', 'skill-invocation', 'session-reference'])
+const ownedIds = record => record.userIds.length ? record.userIds : record.messageIds
+const contextIds = record => record.messageIds.filter(id => !record.userIds.includes(id))
 const isDirect = message => message?.source?.kind === 'user' || message?.source?.kind === 'retry'
 const isContext = message => {
   const kind = message?.source?.kind
@@ -38,7 +41,8 @@ function collectBatch(messages) {
       userMessages.push(message)
     } else if (isContext(message)) {
       const context = textOf(message.content).trim()
-      if (context && !extraContextTexts.has(context)) {
+      // Deduplicate the payload text, never the identities needed for replay checks.
+      if (context) {
         extraContextTexts.add(context)
         sourceMessages.push(message)
       }
@@ -122,6 +126,7 @@ export function createRoomRelayService(ctx, {
   getGroups, getRoom, getPending, setPending, inputBlocked, writable, onChanged,
 }) {
   const active = new Map()
+  const sessionTails = new Map()
   const failures = new Map()
   let disposed = false
 
@@ -145,86 +150,224 @@ export function createRoomRelayService(ctx, {
     }
   }
 
-  async function deliver(record, session, batch, signal) {
-    if (active.has(record.id)) return active.get(record.id)
-    const existingFailure = failures.get(record.id)
-    const run = (async () => {
+  // A failed flush or state write can leave the only copy of an intent in
+  // memory. It has the same ownership rules as a persisted retry.
+  function pendingRecords() {
+    const records = { ...getPending() }
+    for (const { record } of failures.values()) records[record.id] = record
+    return records
+  }
+
+  async function deliver(record, session, batch, signal, proposed = record) {
+    // Two simultaneous preparations of one user input can have different references.
+    // Serialize those preparations even though the post receipt is shared.
+    const references = new Set([...contextIds(record), ...contextIds(proposed)])
+    const inFlight = active.get(record.id)
+    if (inFlight && !references.size) return inFlight
+    const previous = sessionTails.get(record.sessionId) ?? Promise.resolve()
+    const run = previous.catch(() => undefined).then(async () => {
+      // Keep the original request and failure. If the post already exists,
+      // a concurrent preparation can still add references to the pending check.
+      const priorFailed = inFlight && await inFlight.then(() => false, () => true)
+      const existingFailure = failures.get(record.id)
+      if (priorFailed) {
+        if (!existingFailure) return inFlight
+        record = existingFailure.record
+        batch = existingFailure.batch
+        for (const id of contextIds(record)) references.add(id)
+      }
+      let subsumedByPending = priorFailed
+      let retryRecord = record
       try {
         signal?.throwIfAborted()
-        assertCurrent(record)
-        if (ctx.sessions?.get?.(record.sessionId) !== session || session?.header?.id !== record.sessionId) {
-          throw new BotError('stale', 'The original group session is unavailable.')
+        const assertOriginal = () => {
+          assertCurrent(record)
+          if (ctx.sessions?.get?.(record.sessionId) !== session || session?.header?.id !== record.sessionId) {
+            throw new BotError('stale', 'The original group session is unavailable.')
+          }
         }
-        const target = {
-          roomId: record.roomId, expectedRelaySessionId: record.sessionId, requestId: record.id,
+        assertOriginal()
+        const target = { roomId: record.roomId, expectedRelaySessionId: record.sessionId }
+        const pending = Object.values(pendingRecords()).filter(item =>
+          item.roomId === record.roomId && item.sessionId === record.sessionId)
+        const at = pending.findIndex(item => item.id === record.id)
+        const earlier = at === -1 ? pending : pending.slice(0, at)
+        const sourceIds = new Set(record.messageIds)
+        const siblings = pending.filter(item => item.id !== record.id && ownedIds(item).some(id => sourceIds.has(id)))
+        const own = ownedIds(record)
+        const related = [record, ...siblings]
+        const directIds = new Set(related.flatMap(item => item.userIds))
+        const covered = await getGroups().readRelayCoverage({
+          ...target,
+          messageIds: [...new Set([...related.flatMap(item => item.messageIds), ...references])],
+          contextIds: new Set([...related.flatMap(contextIds), ...references].filter(id => !directIds.has(id))),
+        })
+        assertOriginal()
+        signal?.throwIfAborted()
+        const allCovered = own.every(id => covered.has(id))
+        // A discarded reference is covered for filtering but carries no receipt
+        // for a context-only step.
+        const posted = allCovered && own.map(id => covered.get(id)).find(row =>
+          row.relayMessageIds?.some(id => own.includes(id)))
+        const stored = readReceipt(record) ?? (posted ? postReceipt(posted, true) : undefined)
+        const recovering = Boolean(stored || pending.some(item => item.id === record.id) || own.some(id => covered.has(id)))
+        const persistIntent = async (intent = record) => {
+          if (getPending()[record.id]) return
+          // Keep the source durable before publishing its IDs for manual retry.
+          await flushNativeSession(ctx, session)
+          await setPending(intent, true, earlier)
         }
-        let result = readReceipt(record)
-        const persisted = getPending()[record.id]
-        const recovering = Boolean(result || persisted)
-        if (!result) {
+
+        let result = stored
+        if (stored && record.userIds.length && references.size) {
+          // Do not detach a context still owned by an earlier unconfirmed batch.
+          const discarded = [...references].filter(id => !covered.has(id) && !directIds.has(id)
+            && !pending.some(item => item.id !== record.id && item.messageIds.includes(id)))
+          if (discarded.length) {
+            // The post already exists. Retiring IDs needs no new transcript
+            // or payload. Keep a retry only if the marker write fails.
+            const holdReferences = async () => {
+              subsumedByPending = false
+              retryRecord = { ...record, messageIds: [...new Set([...record.messageIds, ...discarded])] }
+              await setPending(retryRecord, true, earlier)
+            }
+            if (priorFailed) {
+              try {
+                await holdReferences()
+              } catch (error) {
+                // The marker writer may have recovered before the state writer.
+                // Protect the entire unresolved set, including the first replay.
+                assertOriginal()
+                await getGroups().discardRelayContexts({ ...target, messageIds: discarded })
+                throw error
+              }
+              recordFailure(retryRecord, existingFailure.code, batch)
+              return inFlight
+            }
+            try {
+              const marker = await getGroups().discardRelayContexts({ ...target, messageIds: discarded })
+              for (const id of discarded) covered.set(id, marker)
+            } catch (error) {
+              await holdReferences()
+              throw error
+            }
+          }
+        }
+        if (priorFailed) return inFlight
+        if (!result && !allCovered) {
           if (!batch?.input || batch.fingerprint !== record.fingerprint) {
             throw new BotError('unknown-delivery', 'The original group input could not be reconstructed.')
           }
-          if (!persisted) {
-            // The pending marker points only to native inbox identities. Make
-            // their source durable before publishing the marker.
-            await flushNativeSession(ctx, session)
-            await setPending(record, true)
+          // An earlier durable intent owns any of its unconfirmed messages. A
+          // re-batched delivery with additional input can itself be recovered
+          // later, once the earlier intent no longer owns the overlap.
+          // Splitting a pending batch does not establish who owns its prepared
+          // context. Keep one recovery record and require a freshly prepared input.
+          if (batch.sourceMessages.some(message => isContext(message) && !covered.has(message.id)
+            && earlier.some(item => item.messageIds.includes(message.id)))) {
+            subsumedByPending = true
+            throw new BotError('unknown-delivery', 'Recover the original group delivery before reusing its context.')
           }
+          const earlierIds = new Set(earlier.flatMap(item => {
+            const originalIds = ownedIds(item)
+            const outstanding = originalIds.filter(id => !covered.has(id))
+            // A recovered mixed batch can retry only its remaining messages
+            // when a later native step prepares exactly those identities.
+            const isolated = outstanding.length < originalIds.length
+              && own.length === outstanding.length && outstanding.every(id => own.includes(id))
+            return isolated ? [] : outstanding
+          }))
+          const unconfirmed = own.filter(id => !covered.has(id))
+          if (unconfirmed.some(id => earlierIds.has(id))) {
+            subsumedByPending = unconfirmed.every(id => earlierIds.has(id))
+            if (!subsumedByPending) await persistIntent()
+            throw new BotError('unknown-delivery', 'Recover the original group delivery before posting these messages.')
+          }
+
+          let postBatch = batch
+          if (batch.sourceMessages.some(message => covered.has(message.id))) {
+            const remaining = batch.sourceMessages.filter(message => !covered.has(message.id))
+            if (record.userIds.length && unconfirmed.length < own.length && remaining.some(isContext)) {
+              // A prepared context without a proved owner cannot be attached
+              // to a different user message.
+              await persistIntent()
+              throw new BotError('unknown-delivery', 'The group message context owner could not be verified.')
+            }
+            postBatch = collectBatch(remaining)
+            if (!postBatch) throw new BotError('unknown-delivery', 'The new group messages could not be reconstructed.')
+          }
+          await persistIntent()
           signal?.throwIfAborted()
-          assertCurrent(record)
+          assertOriginal()
+          const messageIds = postBatch.sourceMessages.map(message => message.id)
+          const postedIds = new Set(messageIds)
+          // When a freshly prepared step finishes a split intent, remember any
+          // rejected context IDs in the same durable row as the replacement.
+          // Recovery only reconstructs and forwards relayMessageIds.
+          const discardedRelayContextIds = [...new Set([...related, proposed]
+            .filter(item => item.userIds.length > 0 && item.userIds.every(id => covered.has(id) || postedIds.has(id)))
+            .flatMap(contextIds)
+            .filter(id => !directIds.has(id) && !covered.has(id) && !postedIds.has(id)))]
           result = await getGroups().postUserMessage({
-            ...target, ...batch.input,
-            relayMessageIds: record.messageIds,
+            ...target, requestId: record.id, ...postBatch.input, relayMessageIds: messageIds,
+            ...(discardedRelayContextIds.length ? { discardedRelayContextIds } : {}),
             fromBotId: null, authorName: 'User', intent: 'chat',
           })
           if (result?.ok !== true) throw new BotError('unknown-delivery', 'The group write could not be confirmed.')
+          for (const id of [...messageIds, ...(result.row?.discardedRelayContextIds ?? [])]) covered.set(id, result.row)
         }
+
         const ids = new Set()
-        if (record.userIds.length > 0 && (recovering || result.replay)) {
+        if (record.userIds.length > 0 && (recovering || result.replay || siblings.length)) {
           const { events, inheritedCount, end } = await readOwnEvents(ctx, record.sessionId, undefined, session)
-          const wanted = new Set(record.userIds)
+          const wanted = new Set([...record.userIds, ...siblings.flatMap(item => item.userIds)])
           for (let i = end - 1; i >= inheritedCount && ids.size < wanted.size; i--) {
             const event = events[i]
             if (event.type === 'user/message' && isDirect(event.data) && wanted.has(event.data.id)) ids.add(event.data.id)
           }
         }
-        assertCurrent(record)
-        if (ctx.sessions?.get?.(record.sessionId) !== session) {
-          throw new BotError('stale', 'The original group session was replaced.')
-        }
+        assertOriginal()
         const missingEchoes = (batch?.userMessages ?? []).filter(message => !ids.has(message.id))
-        const clearPending = Boolean(getPending()[record.id])
-        if (missingEchoes.length && !clearPending && recovering) {
-          // A valid group receipt can outlive a restored native transcript.
-          await setPending(record, true)
-          assertCurrent(record)
-          if (ctx.sessions?.get?.(record.sessionId) !== session) {
-            throw new BotError('stale', 'The original group session was replaced.')
-          }
+        if (missingEchoes.length && recovering && !getPending()[record.id]) {
+          // This marker is only for user echoes. A recreated context message
+          // is not content left to post once there is a durable receipt.
+          await persistIntent({ ...record, messageIds: record.userIds })
+          assertOriginal()
         }
         for (const message of missingEchoes) {
+          if (ids.has(message.id)) continue
           session.append('user/message', message, { surfaceOp: 'append' })
           ids.add(message.id)
         }
         if (record.userIds.some(id => !ids.has(id))) {
           throw new BotError('unknown-delivery', 'The native group transcript is missing original messages.')
         }
-        if (missingEchoes.length || clearPending) await flushNativeSession(ctx, session)
-        if (getPending()[record.id]) await setPending(record, false)
-        if (failures.delete(record.id)) onChanged()
+        const confirmed = related.filter(item => {
+          const saved = failures.get(item.id)?.record ?? getPending()[item.id]
+          return item.userIds.every(id => ids.has(id))
+            && (!saved || saved.messageIds.every(id => covered.has(id)))
+        })
+        if (missingEchoes.length || confirmed.some(item => getPending()[item.id])) await flushNativeSession(ctx, session)
+        for (const item of confirmed) {
+          if (getPending()[item.id]) await setPending(item, false)
+          if (failures.delete(item.id)) onChanged()
+        }
         return result
       } catch (error) {
-        const code = error?.code === 'unknown-delivery' ? 'unknown-delivery' : 'unavailable'
-        recordFailure(record, code, batch?.fingerprint === record.fingerprint ? batch : existingFailure?.batch)
+        if (!subsumedByPending) {
+          const code = error?.code === 'unknown-delivery' ? 'unknown-delivery' : 'unavailable'
+          recordFailure(retryRecord, code, batch?.fingerprint === record.fingerprint ? batch : existingFailure?.batch)
+        }
         throw error
       }
-    })()
+    })
     active.set(record.id, run)
+    sessionTails.set(record.sessionId, run)
     try {
       return await run
     } finally {
-      active.delete(record.id)
+      if (active.get(record.id) === run) active.delete(record.id)
+      if (sessionTails.get(record.sessionId) === run) sessionTails.delete(record.sessionId)
     }
   }
 
@@ -248,9 +391,9 @@ export function createRoomRelayService(ctx, {
     if (!batch) return undefined
     const proposed = relayRecord(room, batch)
     const failure = failures.get(proposed.id)
-    const record = getPending()[proposed.id] ?? failure?.record ?? proposed
+    const record = failure?.record ?? getPending()[proposed.id] ?? proposed
     const exactBatch = batch.fingerprint === record.fingerprint ? batch : (failure?.batch ?? batch)
-    return deliver(record, agent.session, exactBatch, signal)
+    return deliver(record, agent.session, exactBatch, signal, proposed)
   }
 
   async function retry(roomId, id, signal) {
@@ -259,7 +402,7 @@ export function createRoomRelayService(ctx, {
     }
     const failure = failures.get(id)
     signal?.throwIfAborted()
-    const record = getPending()[id] ?? failure?.record
+    const record = failure?.record ?? getPending()[id]
     if (!record) {
       const sessionId = getRoom(roomId)?.sessionId
       const receipt = sessionId ? readReceipt({ roomId, id, sessionId }) : undefined
@@ -287,8 +430,14 @@ export function createRoomRelayService(ctx, {
       }
     }
     if (!batch.input && !readReceipt(record)) {
-      recordFailure(record, 'unknown-delivery')
-      throw new BotError('unknown-delivery', 'The original group input could not be reconstructed.')
+      const coverage = await getGroups().readRelayCoverage({
+        roomId: record.roomId, expectedRelaySessionId: record.sessionId, messageIds: ownedIds(record),
+        contextIds: new Set(contextIds(record)),
+      })
+      if (!ownedIds(record).every(messageId => coverage.has(messageId))) {
+        recordFailure(record, 'unknown-delivery')
+        throw new BotError('unknown-delivery', 'The original group input could not be reconstructed.')
+      }
     }
     assertCurrent(record)
     let session = ctx.sessions?.get?.(record.sessionId)

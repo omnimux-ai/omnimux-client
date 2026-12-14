@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { Readable } from 'node:stream'
-import { requestRejection as hubGuard } from './request-authorization.js'
+import { requestRejection as hubGuard } from '../http/server.js'
 import { registerTextCompleteRoutes } from '../text/http.js'
 import { registerWorkbenchHttpRoutes } from '../workbench/http-routes.js'
 import { registerAuthRoutes } from '../auth/http-routes.js'

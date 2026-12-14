@@ -3,7 +3,7 @@ import { Badge, Button, Drawer, IconButton, IconTrashOutline16 } from 'dsh-ui-ki
 import { SelectionCheckbox } from './AccountCard.jsx'
 import { formatDateTime } from './analytics/format.js'
 import { api } from './api.js'
-import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
+import { PlatformBadge, resolvePlatformInfo } from './platforms.js'
 import { formatFileSize, withVideoThumbnailTimeHint } from './publish-capabilities.js'
 
 const VISIBILITY_LABEL_KEY = {
@@ -15,12 +15,20 @@ const VISIBILITY_LABEL_KEY = {
 
 const ACTIONABLE_HINT_STATUSES = new Set(['failed', 'needs_human_auth', 'uncertain'])
 
+const PROGRESS_PHASE_KEY = {
+  inject: 'pubProgressPhaseInject',
+  uploading: 'pubProgressPhaseUploading',
+  transcoding: 'pubProgressPhaseTranscoding',
+  checking: 'pubProgressPhaseChecking',
+  ready: 'pubProgressPhaseReady',
+}
+
 export function taskStatusIndicator(status, t) {
-  if (status === 'published') {
+  if (status === 'published' || status === 'saved_to_platform_draft') {
     return (
       <span className="omnimux-social-status-dot" data-tone="success">
         <span className="omnimux-social-dot" aria-hidden="true" />
-        <span>{t('pubStagePublished')}</span>
+        <span>{t(status === 'saved_to_platform_draft' ? 'pubStagePlatformDraft' : 'pubStagePublished')}</span>
       </span>
     )
   }
@@ -119,20 +127,42 @@ function TextFallbackGlyph() {
 export function PublishWorkThumb({ record, t }) {
   const media = Array.isArray(record?.media) ? record.media : []
   const firstMedia = media[0] || null
+  const cover = record?.cover && typeof record.cover === 'object' ? record.cover : null
+  const coverSrc = cover
+    ? (cover.previewUrl || (cover.sha256 ? api.publishMediaUrl(cover.sha256) : ''))
+    : ''
   const mediaSrc = firstMedia
     ? (firstMedia.previewUrl || (firstMedia.sha256 ? api.publishMediaUrl(firstMedia.sha256) : ''))
     : ''
   const [mediaError, setMediaError] = useState(false)
+  const [coverError, setCoverError] = useState(false)
 
   useEffect(() => {
     setMediaError(false)
   }, [firstMedia?.sha256, firstMedia?.previewUrl])
 
+  useEffect(() => {
+    setCoverError(false)
+  }, [cover?.sha256, cover?.previewUrl])
+
   const effectiveKind = firstMedia?.kind || record?.mode || 'text'
 
   return (
     <div className="omnimux-social-pub-thumb">
-      {firstMedia?.kind === 'video' && mediaSrc && !mediaError ? (
+      {effectiveKind === 'video' && coverSrc && !coverError ? (
+        <>
+          <img
+            className="omnimux-social-pub-thumb-media"
+            src={coverSrc}
+            alt={cover?.fileName || record?.title || t('pubModeVideo')}
+            loading="lazy"
+            onError={() => setCoverError(true)}
+          />
+          <span className="omnimux-social-pub-thumb-badge" aria-hidden="true">
+            <PlayThumbGlyph />
+          </span>
+        </>
+      ) : firstMedia?.kind === 'video' && mediaSrc && !mediaError ? (
         <>
           <video
             className="omnimux-social-pub-thumb-media"
@@ -220,6 +250,32 @@ function isTaskLocked(recId, taskId, hasActiveTask, inflightKeys, busyRecordIds,
   )
 }
 
+function TaskProgressBar({ task, t }) {
+  if (!task || !['queued', 'preflight', 'inject', 'submitting'].includes(task.status)) return null
+  const prog = task.progress
+  if (!prog || typeof prog !== 'object') return null
+  const pct = typeof prog.percent === 'number' && Number.isFinite(prog.percent)
+    ? Math.max(0, Math.min(100, Math.round(prog.percent)))
+    : null
+  const phaseLabel = prog.phase ? t(PROGRESS_PHASE_KEY[prog.phase] || 'pubProgressPhaseUploading') : t('pubProgressPhaseUploading')
+  return (
+    <div className="omnimux-social-pub-progress-wrap" data-task-progress={task.id}>
+      <div className="omnimux-social-pub-progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}>
+        <div
+          className="omnimux-social-pub-progress-fill"
+          data-indeterminate={pct === null ? 'true' : undefined}
+          style={pct !== null ? { width: `${pct}%` } : undefined}
+        />
+      </div>
+      <div className="omnimux-social-pub-progress-meta">
+        <span>{phaseLabel}</span>
+        {pct !== null && <span>{`${pct}%`}</span>}
+        {prog.detail && <span title={prog.detail}>{prog.detail}</span>}
+      </div>
+    </div>
+  )
+}
+
 function TaskStageButtons({
   rec,
   task,
@@ -232,11 +288,54 @@ function TaskStageButtons({
   onInject,
   onConfirmPublish,
   onPublishNow,
+  onCancelTask,
   onOpenWindow,
   onRetry,
   onVerifyUncertain,
 }) {
   const keyPrefix = `${rec.id}:${task.id}`
+  if (task.status === 'queued' || task.status === 'preflight' || task.status === 'inject' || task.status === 'submitting') {
+    const cancelKey = `cancel:${rec.id}:${task.id}`
+    const cancelling = inflightKeys.has(cancelKey) || busyKey === cancelKey
+    return (
+      <>
+        {task.status === 'preflight' && (
+          <>
+            <Button
+              variant="secondary"
+              size={size}
+              disabled={isTaskPublishing}
+              loading={inflightKeys.has(`${keyPrefix}:inject`)}
+              onClick={() => onInject?.(rec.id, { taskId: task.id }, `${keyPrefix}:inject`)}
+            >
+              {t('pubInjectStudio')}
+            </Button>
+            <Button
+              variant="primary"
+              size={size}
+              disabled={isTaskPublishing}
+              loading={inflightKeys.has(`publish-now:${keyPrefix}`)}
+              onClick={() => onPublishNow?.(rec, task)}
+            >
+              {t('pubNowBtn')}
+            </Button>
+          </>
+        )}
+        {typeof onCancelTask === 'function' && (
+          <Button
+            variant="outline"
+            size={size}
+            data-cancel-task={task.id}
+            disabled={cancelling}
+            loading={cancelling}
+            onClick={() => onCancelTask(rec.id, task)}
+          >
+            {t('pubCancelBtn')}
+          </Button>
+        )}
+      </>
+    )
+  }
   if (task.status === 'draft' || task.status === 'failed') {
     return (
       <>
@@ -251,30 +350,6 @@ function TaskStageButtons({
         </Button>
         <Button
           variant="secondary"
-          size={size}
-          disabled={isTaskPublishing}
-          loading={inflightKeys.has(`publish-now:${keyPrefix}`)}
-          onClick={() => onPublishNow?.(rec, task)}
-        >
-          {t('pubNowBtn')}
-        </Button>
-      </>
-    )
-  }
-  if (task.status === 'preflight') {
-    return (
-      <>
-        <Button
-          variant="secondary"
-          size={size}
-          disabled={isTaskPublishing}
-          loading={inflightKeys.has(`${keyPrefix}:inject`)}
-          onClick={() => onInject?.(rec.id, { taskId: task.id }, `${keyPrefix}:inject`)}
-        >
-          {t('pubInjectStudio')}
-        </Button>
-        <Button
-          variant="primary"
           size={size}
           disabled={isTaskPublishing}
           loading={inflightKeys.has(`publish-now:${keyPrefix}`)}
@@ -371,6 +446,7 @@ export function PublishRecordList({
   onInject,
   onConfirmPublish,
   onPublishNow,
+  onCancelTask,
   onOpenWindow,
   onRetry,
   onVerifyUncertain,
@@ -434,10 +510,11 @@ export function PublishRecordList({
         const isSelected = batchMode && !recordLocked && Boolean(selectedIds?.has?.(rec.id))
 
         const isDraftRecord = displayStatus === 'draft'
-        const isReusableRecord = displayStatus === 'failed' || displayStatus === 'published' || displayStatus === 'cancelled'
+        const isReusableRecord = displayStatus === 'failed' || displayStatus === 'published' || displayStatus === 'saved_to_platform_draft' || displayStatus === 'cancelled'
         const useIconDelete = singleTask
           ? ['draft', 'failed', 'needs_human_auth', 'uncertain'].includes(singleTask.status)
           : Boolean(canMultiPreflight && (isDraftRecord || isReusableRecord))
+        const activeProgressTask = singleTask || tasks.find((tk) => tk.progress && ['queued', 'preflight', 'inject', 'submitting'].includes(tk.status)) || null
 
         return (
           <div key={rec.id} className="omnimux-social-pub-row-wrap">
@@ -489,7 +566,7 @@ export function PublishRecordList({
                   </div>
                   <div className="omnimux-social-pub-work-meta">
                     <span className="omnimux-social-inline-val">
-                      <PlatformGlyph platform={pInfo.id} size={12} />
+                      <PlatformBadge platform={pInfo.id} size={16} shape="rounded" />
                       <span>{pInfo.label}</span>
                     </span>
                     {rec.visibility && rec.visibility !== 'public' && (
@@ -512,6 +589,7 @@ export function PublishRecordList({
 
               <div className="omnimux-social-pub-status-cell">
                 <div>{taskStatusIndicator(displayStatus, t)}</div>
+                <TaskProgressBar task={activeProgressTask} t={t} />
                 {rowHint && (
                   <div
                     className="omnimux-social-pub-row-hint"
@@ -541,6 +619,7 @@ export function PublishRecordList({
                         onInject={onInject}
                         onConfirmPublish={onConfirmPublish}
                         onPublishNow={onPublishNow}
+                        onCancelTask={onCancelTask}
                         onOpenWindow={onOpenWindow}
                         onRetry={onRetry}
                         onVerifyUncertain={onVerifyUncertain}
@@ -632,6 +711,7 @@ export function PublishRecordList({
                         <strong>{task.handle}</strong>
                         {taskStatusIndicator(task.status, t)}
                       </div>
+                      <TaskProgressBar task={task} t={t} />
                       {ACTIONABLE_HINT_STATUSES.has(task.status) && task.message && (
                         <span className="omnimux-social-subline">{task.message}</span>
                       )}
@@ -649,6 +729,7 @@ export function PublishRecordList({
                         onInject={onInject}
                         onConfirmPublish={onConfirmPublish}
                         onPublishNow={onPublishNow}
+                        onCancelTask={onCancelTask}
                         onOpenWindow={onOpenWindow}
                         onRetry={onRetry}
                         onVerifyUncertain={onVerifyUncertain}
@@ -679,6 +760,7 @@ export function PublishRecordDrawer({
   onInject,
   onConfirmPublish,
   onPublishNow,
+  onCancelTask,
   onOpenWindow,
   onRetry,
   onVerifyUncertain,
@@ -689,7 +771,7 @@ export function PublishRecordDrawer({
   const media = Array.isArray(record?.media) ? record.media : []
   const drawerStatus = tasks.length === 1 ? tasks[0].status : record?.status
   const canEdit = drawerStatus === 'draft' && typeof onEditRecord === 'function'
-  const canReuse = ['failed', 'published', 'cancelled'].includes(drawerStatus) && typeof onReuseRecord === 'function'
+  const canReuse = ['failed', 'published', 'saved_to_platform_draft', 'cancelled'].includes(drawerStatus) && typeof onReuseRecord === 'function'
 
   return (
     <Drawer
@@ -745,7 +827,7 @@ export function PublishRecordDrawer({
           <div className="omnimux-social-drawer-section">
             <div className="omnimux-social-card-head">
               <div className="omnimux-social-card-title">
-                <PlatformGlyph platform={plat.id} size={16} />
+                <PlatformBadge platform={plat.id} size={20} shape="rounded" />
                 <span>{record.title || record.caption || t('pubModeText')}</span>
               </div>
               {taskStatusIndicator(tasks.length === 1 ? tasks[0].status : record.status, t)}
@@ -779,6 +861,27 @@ export function PublishRecordDrawer({
               </div>
             )}
           </div>
+
+          {record.cover && typeof record.cover === 'object' && (
+            <div className="omnimux-social-drawer-section">
+              <h3 className="omnimux-social-section-title">{t('pubDetailCoverTitle')}</h3>
+              <div className="omnimux-social-pub-drawer-media">
+                <div className="omnimux-social-pub-drawer-media-item">
+                  <img
+                    src={record.cover.previewUrl || (record.cover.sha256 ? api.publishMediaUrl(record.cover.sha256) : '')}
+                    alt={record.cover.fileName || t('pubFieldCover')}
+                    className="omnimux-social-preview-img"
+                  />
+                  <div className="omnimux-social-row">
+                    <span className="omnimux-social-subline">{record.cover.fileName || record.cover.sha256?.slice(0, 12)}</span>
+                    {record.cover.bytes > 0 && (
+                      <span className="omnimux-social-muted-tag">{formatFileSize(record.cover.bytes)}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {media.length > 0 && (
             <div className="omnimux-social-drawer-section">
@@ -850,6 +953,7 @@ export function PublishRecordDrawer({
                     {task.message && (
                       <span className="omnimux-social-subline">{task.message}</span>
                     )}
+                    <TaskProgressBar task={task} t={t} />
                     {task.publishedUrl && /^https?:\/\//i.test(task.publishedUrl) && (
                       <a
                         href={task.publishedUrl}
@@ -874,6 +978,7 @@ export function PublishRecordDrawer({
                       onInject={onInject}
                       onConfirmPublish={onConfirmPublish}
                       onPublishNow={onPublishNow}
+                      onCancelTask={onCancelTask}
                       onOpenWindow={onOpenWindow}
                       onRetry={onRetry}
                       onVerifyUncertain={onVerifyUncertain}
