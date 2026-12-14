@@ -73,6 +73,8 @@ OmniMux 自行编写的插件代码采用 **[AGPL-3.0](LICENSE)**，另附 [NOTI
 
 工作树有未完成的 Git 操作，或索引标记使 Git 无法核对本地文件时，保留工作树和分支。Git 能确认缺失文件位于当前稀疏规则范围以外时，仍可清理。
 
+临时构建与巡检入口：可用 `bash plugins/scripts/worktree.sh run-build <release-build-*|dev-build-*|smoke-build-*> [--ref <ref>] [--keep] -- <cmd...>` 在游离工作树内执行发布或冒烟命令，仅在命令退出 `0` 且通过洁净与子模块核验后自动回收；已有干净且已合入目标分支的游离构建树可用 `bash plugins/scripts/worktree.sh remove <名称> --ephemeral` 清理。只读命令 `bash plugins/scripts/worktree.sh audit` 同时列出游离 `HEAD`、`.worktrees/` 与 `.git/worktrees/` 磁盘占用及外置工作树；超期（`>7` 天）`.tmp/` 与非当前版本的历史 desktop `dist/` 产物可用 `node plugins/scripts/clean-tmp.mjs --stale [--dry-run]` 预览或清理。
+
 合前测试使用隔离环境，共享 Dev 只接收已合入的版本。纯开发文档无需安装或重启应用。生产 `~/.omnimux`、`--prod`、`--all` 与正式发布须另获授权。
 
 #### 重建并升级共享 macOS Dev
