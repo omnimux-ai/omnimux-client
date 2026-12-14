@@ -1,6 +1,6 @@
 {
   "name": "omnimux-workflow",
-  "version": "1.0.0-rc.4",
+  "version": "1.0.0-rc.5",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/omnimux-ai/omnimux-client.git",
@@ -68,7 +68,7 @@
     "@lezer/highlight": "^1.2.3",
     "@types/marked": "^6.0.0",
     "@xyflow/react": "12.11.3",
-    "dsh-ui-kit": "^0.1.1",
+    "dsh-ui-kit": "^0.1.2",
     "lucide-react": "1.33.0",
     "marked": "^18.0.11",
     "uuid": "13.0.0",
