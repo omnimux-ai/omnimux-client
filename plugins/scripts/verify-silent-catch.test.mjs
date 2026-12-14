@@ -549,3 +549,54 @@ test('--diff 参数错误与失效基线严格 fail-closed（退出码 2）', ()
     assert.equal(runScanner(workspaceRoot, ['--diff', '--base', 'nonexistent-ref-xyz']).status, 2)
   }, 'silent-catch-diff-err-')
 })
+
+test('--diff 在分叉 BEHIND 分支上解析 merge-base：主干已修存量不误报，分支真实新增仍阻断', () => {
+  withFixtureRepo((repo) => {
+    repo.git(['config', 'core.autocrlf', 'false'])
+    repo.write('package.json', JSON.stringify({ name: 'monorepo-root' }))
+    repo.write('plugins/package.json', JSON.stringify({ name: 'omnimux-dsh' }))
+    repo.write('plugins/plugins/omnimux-demo/src/untouched.js', 'export function u() {\n  try { a() } catch {}\n}\n')
+    repo.write('plugins/plugins/omnimux-demo/src/shared.js', 'export function s() {\n  try { b() } catch {}\n}\n')
+    const forkSha = repo.commit('fork base with preexisting SC1')
+
+    // Advance main: fix both pre-existing SC1 catches cleanly.
+    repo.write('plugins/plugins/omnimux-demo/src/untouched.js', 'export function u() {\n  try { a() } catch (e) { console.error(e) }\n}\n')
+    repo.write('plugins/plugins/omnimux-demo/src/shared.js', 'export function s() {\n  try { b() } catch (e) { console.error(e) }\n}\n')
+    const advancedMainSha = repo.commit('main fixes preexisting SC1 catches')
+
+    // Branch from forkSha behind advancedMainSha and make only a harmless change to shared.js.
+    repo.git(['checkout', '-b', 'feature-behind', forkSha])
+    repo.write(
+      'plugins/plugins/omnimux-demo/src/shared.js',
+      'export const harmless = 1\nexport function s() {\n  try { b() } catch {}\n}\n',
+    )
+    const featSha = repo.commit('feature harmless edit on behind branch')
+    const workspaceRoot = join(repo.root, 'plugins')
+
+    // Both working-tree mode (no --head) and explicit commit mode (--head featSha) must resolve merge-base=forkSha.
+    const withoutHead = runScanner(workspaceRoot, ['--diff', '--base', advancedMainSha, '--json'])
+    assert.equal(withoutHead.status, 0, withoutHead.stdout + withoutHead.stderr)
+    const withoutHeadJson = JSON.parse(withoutHead.stdout)
+    assert.equal(withoutHeadJson.baseRef, forkSha)
+    assert.deepEqual(withoutHeadJson.hits, [])
+
+    const withHead = runScanner(workspaceRoot, ['--diff', '--base', advancedMainSha, '--head', featSha, '--json'])
+    assert.equal(withHead.status, 0, withHead.stdout + withHead.stderr)
+    const withHeadJson = JSON.parse(withHead.stdout)
+    assert.equal(withHeadJson.baseRef, forkSha)
+    assert.deepEqual(withHeadJson.hits, [])
+
+    // A net-new SC1 added on the diverged branch must still block!
+    repo.write(
+      'plugins/plugins/omnimux-demo/src/shared.js',
+      'export const harmless = 1\nexport function s() {\n  try { b() } catch {}\n  try { c() } catch {}\n}\n',
+    )
+    const badFeatSha = repo.commit('feature adds genuine new SC1')
+    const badRes = runScanner(workspaceRoot, ['--diff', '--base', advancedMainSha, '--head', badFeatSha, '--json'])
+    assert.equal(badRes.status, 1, badRes.stdout + badRes.stderr)
+    const badJson = JSON.parse(badRes.stdout)
+    assert.equal(badJson.baseRef, forkSha)
+    assert.equal(badJson.hits.length, 1)
+    assert.equal(badJson.hits[0].rule, 'SC1')
+  }, 'silent-catch-behind-merge-base-')
+})

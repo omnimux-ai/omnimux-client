@@ -207,15 +207,24 @@ function runGit(root, args) {
   return { ok: true, stdout: String(result.stdout || ''), message: '' }
 }
 
-function collectDiffChangedFiles(root, base, head) {
+function resolveComparisonBase(root, base, head) {
   if (!runGit(root, ['rev-parse', '--verify', `${base}^{commit}`]).ok) {
-    return { ok: false, files: [], error: `invalid base ref: ${base}` }
+    return { ok: false, sha: '', error: `invalid base ref: ${base}` }
   }
+  const target = head || 'HEAD'
+  if (!runGit(root, ['rev-parse', '--verify', `${target}^{commit}`]).ok) {
+    return { ok: false, sha: '', error: `invalid ${head ? 'head' : 'HEAD'} ref: ${target}` }
+  }
+  const mergeBase = runGit(root, ['merge-base', base, target])
+  if (!mergeBase.ok || !mergeBase.stdout.trim()) {
+    return { ok: false, sha: '', error: `cannot resolve merge-base between ${base} and ${target}` }
+  }
+  return { ok: true, sha: mergeBase.stdout.trim(), error: null }
+}
+
+function collectDiffChangedFiles(root, comparisonBase, head) {
   if (head) {
-    if (!runGit(root, ['rev-parse', '--verify', `${head}^{commit}`]).ok) {
-      return { ok: false, files: [], error: `invalid head ref: ${head}` }
-    }
-    const diff = runGit(root, ['diff', '--name-only', '--diff-filter=ACMR', `${base}...${head}`])
+    const diff = runGit(root, ['diff', '--name-only', '--diff-filter=ACMR', comparisonBase, head])
     if (!diff.ok) return { ok: false, files: [], error: diff.message }
     return {
       ok: true,
@@ -223,7 +232,7 @@ function collectDiffChangedFiles(root, base, head) {
       error: null,
     }
   }
-  const diff = runGit(root, ['diff', '--name-only', '--diff-filter=ACMR', base])
+  const diff = runGit(root, ['diff', '--name-only', '--diff-filter=ACMR', comparisonBase])
   if (!diff.ok) return { ok: false, files: [], error: diff.message }
   const untracked = runGit(root, ['ls-files', '--others', '--exclude-standard'])
   if (!untracked.ok) return { ok: false, files: [], error: untracked.message }
@@ -235,7 +244,10 @@ function collectDiffChangedFiles(root, base, head) {
 }
 
 function runDiffMode(root, opts, allowlist, hasPlugins) {
-  const changed = collectDiffChangedFiles(root, opts.base, opts.head)
+  const resolved = resolveComparisonBase(root, opts.base, opts.head)
+  const changed = resolved.ok
+    ? collectDiffChangedFiles(root, resolved.sha, opts.head)
+    : { ok: false, files: [], error: resolved.error }
   if (!changed.ok) {
     if (opts.json) {
       process.stdout.write(
@@ -248,7 +260,7 @@ function runDiffMode(root, opts, allowlist, hasPlugins) {
   }
 
   const delta = newSilentCatchHits(root, {
-    baseRef: opts.base,
+    baseRef: resolved.sha,
     headRef: opts.head || undefined,
     changedFiles: changed.files,
     maxFiles: Number.POSITIVE_INFINITY,
@@ -270,6 +282,10 @@ function runDiffMode(root, opts, allowlist, hasPlugins) {
     staleEntries = evaluate(files, allowlist).staleEntries.map((s) => s.entry)
   }
 
+  const baseLabel = delta.baseRef === opts.base
+    ? opts.base
+    : `${delta.baseRef.slice(0, 12)} (merge-base of ${opts.base})`
+
   if (opts.json) {
     process.stdout.write(
       `${JSON.stringify(
@@ -290,7 +306,7 @@ function runDiffMode(root, opts, allowlist, hasPlugins) {
   } else {
     const lines = []
     if (delta.hits.length > 0) {
-      lines.push(`❌ verify-silent-catch --diff：发现 ${delta.hits.length} 处净新增确证静默吞错（基线 ${opts.base}）：`)
+      lines.push(`❌ verify-silent-catch --diff：发现 ${delta.hits.length} 处净新增确证静默吞错（基线 ${baseLabel}）：`)
       for (const hit of delta.hits) {
         lines.push(`   · [${hit.rule} ${RULES[hit.rule]}] ${hit.path}:${hit.line}  ${hit.detail}`)
       }
@@ -311,7 +327,7 @@ function runDiffMode(root, opts, allowlist, hasPlugins) {
       lines.push(`⚠️ verify-silent-catch --diff：新增疑似 SC3 ${delta.suspected.length} 处（仅告警，不阻断）`)
     }
     if (delta.hits.length === 0 && staleEntries.length === 0) {
-      lines.push(`✅ verify-silent-catch --diff：0 新增确证静默吞错（扫描 ${delta.scanned} 个改动文件，基线 ${opts.base}）`)
+      lines.push(`✅ verify-silent-catch --diff：0 新增确证静默吞错（扫描 ${delta.scanned} 个改动文件，基线 ${baseLabel}）`)
     }
     process.stdout.write(`${lines.join('\n')}\n`)
   }
