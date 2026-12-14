@@ -228,15 +228,22 @@ describe('main/dialogs module', () => {
     expect(await dialogs.confirmed('Proceed?')).toBe(false)
 
     quitting = false
-    electronMock.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false })
-    await dialogs.promptAvailableUpdate()
-    expect(electronMock.openExternal).toHaveBeenCalledWith('https://github.com/omnimux-ai/omnimux-client/releases/tag/v2.1.0')
-    expect(downloadUpdate).not.toHaveBeenCalled()
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
+    try {
+      Object.defineProperty(process, 'platform', { ...platformDescriptor, value: 'linux' })
+      electronMock.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+      await dialogs.promptAvailableUpdate()
+      expect(electronMock.openExternal).toHaveBeenCalledWith('https://github.com/omnimux-ai/omnimux-client/releases/tag/v2.1.0')
+      expect(downloadUpdate).not.toHaveBeenCalled()
 
-    snapshot = { ...snapshot, installable: true, portable: false, environment: 'production' }
-    electronMock.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false })
-    await dialogs.promptAvailableUpdate()
-    expect(downloadUpdate).toHaveBeenCalledOnce()
+      Object.defineProperty(process, 'platform', { ...platformDescriptor, value: 'darwin' })
+      snapshot = { ...snapshot, installable: true, portable: false, environment: 'production' }
+      electronMock.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+      await dialogs.promptAvailableUpdate()
+      expect(downloadUpdate).toHaveBeenCalledOnce()
+    } finally {
+      Object.defineProperty(process, 'platform', platformDescriptor)
+    }
   })
 })
 
@@ -460,11 +467,15 @@ describe('main/shutdown module', () => {
     shutdown.installBeforeQuitHandler()
     const beforeQuit = electronMock.beforeQuitListeners[0]!
     const preventDefault = vi.fn()
-    beforeQuit({ preventDefault })
-    expect(preventDefault).toHaveBeenCalledOnce()
-    await vi.waitFor(() => expect(confirmQuit).toHaveBeenCalledOnce())
-    if (process.platform !== 'darwin') {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
+    try {
+      Object.defineProperty(process, 'platform', { ...platformDescriptor, value: 'linux' })
+      beforeQuit({ preventDefault })
+      expect(preventDefault).toHaveBeenCalledOnce()
+      await vi.waitFor(() => expect(confirmQuit).toHaveBeenCalledOnce())
       await vi.waitFor(() => expect(openMain).toHaveBeenCalledOnce())
+    } finally {
+      Object.defineProperty(process, 'platform', platformDescriptor)
     }
 
     vi.useFakeTimers()
