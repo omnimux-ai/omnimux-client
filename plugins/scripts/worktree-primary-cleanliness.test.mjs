@@ -1432,3 +1432,43 @@ test('worktree audit: reports detached build trees, orphans, external worktrees,
     assert.equal(existsSync(retained), true, `${retained} must not be deleted by audit`)
   }
 })
+
+test('worktree audit, run-build, and remove --ephemeral work from plugins/ subdir and report missing .worktrees/', (t) => {
+  const { fixture, repo, bin, git } = createFixture(t, { withContract: false })
+  const pluginsDir = join(repo, 'plugins')
+  mkdirSync(pluginsDir, { recursive: true })
+  writeFileSync(join(pluginsDir, '.gitkeep'), '')
+  git('add', 'plugins/.gitkeep')
+  git('commit', '-m', 'add plugins subdir')
+  git('push', 'origin', 'main')
+
+  const missingWt = join(repo, '.worktrees/release-build-missing')
+  git('worktree', 'add', '--detach', missingWt, 'origin/main')
+  rmSync(missingWt, { recursive: true, force: true })
+
+  const runFromPlugins = (args) => spawnSync('/bin/bash', ['../scripts/worktree.sh', ...args], {
+    cwd: pluginsDir,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+
+  const auditRes = runFromPlugins(['audit'])
+  assert.equal(auditRes.status, 0, `${auditRes.stdout}\n${auditRes.stderr}`)
+  assert.match(auditRes.stdout, /release-build-missing.*\(missing\).*缺失目录（可运行 worktree\.sh prune 清理登记）/)
+  assert.equal(existsSync(join(fixture, '.worktrees')), false, 'PRIMARY_ROOT must stay inside repo, never repo/..')
+
+  const emptyRef = runFromPlugins(['run-build', 'release-build-emptyref', '--ref', '', '--', '/bin/sh', '-c', 'exit 0'])
+  assert.equal(emptyRef.status, 1)
+  assert.match(emptyRef.stderr, /missing argument for --ref/)
+
+  const buildFromPlugins = runFromPlugins(['run-build', 'release-build-plugins-cwd', '--', '/bin/sh', '-c', 'exit 0'])
+  assert.equal(buildFromPlugins.status, 0, `${buildFromPlugins.stdout}\n${buildFromPlugins.stderr}`)
+  assert.equal(existsSync(join(repo, '.worktrees/release-build-plugins-cwd')), false)
+  assert.equal(existsSync(join(fixture, '.worktrees')), false)
+
+  const manualWt = join(repo, '.worktrees/dev-build-plugins-cwd')
+  git('worktree', 'add', '--detach', manualWt, 'origin/main')
+  const remFromPlugins = runFromPlugins(['remove', 'dev-build-plugins-cwd', '--ephemeral'])
+  assert.equal(remFromPlugins.status, 0, `${remFromPlugins.stdout}\n${remFromPlugins.stderr}`)
+  assert.equal(existsSync(manualWt), false)
+})

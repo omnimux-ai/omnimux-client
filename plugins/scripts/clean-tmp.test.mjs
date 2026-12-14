@@ -4,40 +4,40 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { cleanArtifacts, parseCleanTmpArgs } from './clean-tmp.mjs'
 
 describe('clean-tmp script', () => {
-  const tmpDir = '.tmp'
-  const agentsPath = join(tmpDir, 'AGENTS.md')
-  const dummyFilePath = join(tmpDir, 'dummy-probe.json')
-  const nestedDirPath = join(tmpDir, 'nested-probe')
-  const nestedFilePath = join(nestedDirPath, 'dump.log')
-
-  let originalAgentsContent = null
-  let createdAgentsFile = false
+  const scriptPath = fileURLToPath(new URL('./clean-tmp.mjs', import.meta.url))
+  let sandboxDir = null
+  let tmpDir = ''
+  let agentsPath = ''
+  let dummyFilePath = ''
+  let nestedDirPath = ''
+  let nestedFilePath = ''
 
   before(() => {
+    sandboxDir = mkdtempSync(join(tmpdir(), 'omnimux-clean-legacy-'))
+    tmpDir = join(sandboxDir, '.tmp')
+    agentsPath = join(tmpDir, 'AGENTS.md')
+    dummyFilePath = join(tmpDir, 'dummy-probe.json')
+    nestedDirPath = join(tmpDir, 'nested-probe')
+    nestedFilePath = join(nestedDirPath, 'dump.log')
     mkdirSync(nestedDirPath, { recursive: true })
-    if (existsSync(agentsPath)) {
-      originalAgentsContent = readFileSync(agentsPath, 'utf8')
-    } else {
-      writeFileSync(agentsPath, '# Test AGENTS\n', 'utf8')
-      createdAgentsFile = true
-    }
+    writeFileSync(agentsPath, '# Test AGENTS\n', 'utf8')
     writeFileSync(dummyFilePath, '{"probe":true}', 'utf8')
     writeFileSync(nestedFilePath, 'log entry', 'utf8')
   })
 
   after(() => {
-    if (originalAgentsContent !== null) {
-      writeFileSync(agentsPath, originalAgentsContent, 'utf8')
-    } else if (createdAgentsFile) {
-      rmSync(tmpDir, { recursive: true, force: true })
+    if (sandboxDir) {
+      rmSync(sandboxDir, { recursive: true, force: true })
     }
   })
 
   it('removes ephemeral payloads while preserving .tmp/AGENTS.md', () => {
-    const res = spawnSync('node', ['scripts/clean-tmp.mjs'], {
+    const res = spawnSync('node', [scriptPath], {
+      cwd: sandboxDir,
       encoding: 'utf8',
     })
     assert.equal(res.status, 0)
@@ -72,6 +72,7 @@ describe('clean-tmp stale and dist mode', () => {
     mkdirSync(join(root, 'plugins/.tmp'), { recursive: true })
     mkdirSync(join(root, 'app/dsh-desktop-next/dist/mac-release'), { recursive: true })
     mkdirSync(join(root, 'app/dsh-desktop-next/dist/release-runs'), { recursive: true })
+    mkdirSync(join(root, 'app/dsh-desktop-next/dist/release-download'), { recursive: true })
     mkdirSync(join(root, 'app/dsh-desktop-next/dist/release-assets/arm64'), { recursive: true })
     mkdirSync(join(root, 'app/dsh-desktop-next/dist/mac-smoke'), { recursive: true })
     mkdirSync(join(root, 'app/dsh-desktop-next/.desktop-build/downloads'), { recursive: true })
@@ -181,6 +182,8 @@ describe('clean-tmp stale and dist mode', () => {
       writeFileSync(file, 'payload\n')
       setMtimeAgeDays(file, 15, nowMs)
     }
+    setMtimeAgeDays(join(root, 'app/dsh-desktop-next/dist/release-assets/arm64'), 15, nowMs)
+    setMtimeAgeDays(join(root, 'app/dsh-desktop-next/dist/release-assets'), 15, nowMs)
     mkdirSync(oldRunDir, { recursive: true })
     writeFileSync(join(oldRunDir, 'summary.json'), '{}\n')
     setMtimeAgeDays(join(oldRunDir, 'summary.json'), 15, nowMs)
@@ -202,7 +205,8 @@ describe('clean-tmp stale and dist mode', () => {
     assert.equal(existsSync(boundaryTrapDmg), false, '2.0.3 must not match currentVersion 2.0.32')
     assert.equal(existsSync(oldRunDir), false)
     assert.equal(existsSync(oldAsset), false)
-    assert.equal(existsSync(join(root, 'app/dsh-desktop-next/dist/release-assets')), false, 'emptied container dirs should be removed')
+    assert.equal(existsSync(join(root, 'app/dsh-desktop-next/dist/release-assets')), false, 'emptied stale container dirs should be removed')
+    assert.equal(existsSync(join(root, 'app/dsh-desktop-next/dist/release-download')), true, 'fresh empty container dir must be preserved under --stale')
     assert.equal(existsSync(join(root, 'app/dsh-desktop-next/dist/mac-smoke')), false)
     assert.equal(existsSync(currentReleaseDmg), true, 'current version DMG protected by default')
     assert.equal(existsSync(currentRunDir), true, 'current version run dir protected by default')
@@ -213,6 +217,44 @@ describe('clean-tmp stale and dist mode', () => {
     assert.equal(existsSync(currentReleaseDmg), false, '--include-current-version allows pruning stale active version')
     assert.equal(existsSync(currentRunDir), false)
     assert.equal(existsSync(oldDownload), true)
+  })
+
+  it('works cleanly in non-Git directories and fails closed on malformed desktop package.json', (t) => {
+    const nowMs = Date.now()
+    const nonGit = mkdtempSync(join(tmpdir(), 'omnimux-clean-nongit-'))
+    t.after(() => rmSync(nonGit, { recursive: true, force: true }))
+    const tmpSub = join(nonGit, '.tmp')
+    const distSub = join(nonGit, 'app/dsh-desktop-next/dist')
+    mkdirSync(tmpSub, { recursive: true })
+    mkdirSync(distSub, { recursive: true })
+    const oldTmp = join(tmpSub, 'stale.txt')
+    const freshTmp = join(tmpSub, 'fresh.txt')
+    const staleDmg = join(distSub, 'OmniMux-2.0.31-arm64.dmg')
+    writeFileSync(oldTmp, 'old\n')
+    writeFileSync(freshTmp, 'fresh\n')
+    writeFileSync(staleDmg, 'dmg\n')
+    setMtimeAgeDays(oldTmp, 10, nowMs)
+    setMtimeAgeDays(freshTmp, 1, nowMs)
+    setMtimeAgeDays(staleDmg, 10, nowMs)
+
+    const nonGitRes = cleanArtifacts({ repoRoot: nonGit, stale: true, nowMs })
+    assert.equal(existsSync(oldTmp), false)
+    assert.equal(existsSync(freshTmp), true)
+    assert.equal(existsSync(staleDmg), false)
+    assert.equal(nonGitRes.removed.length, 2)
+
+    // Malformed desktop package.json must fail closed and retain stale dist artifacts.
+    writeFileSync(join(nonGit, 'app/dsh-desktop-next/package.json'), '{not-valid-json')
+    const protectedDmg = join(distSub, 'OmniMux-2.0.32-arm64.dmg')
+    writeFileSync(protectedDmg, 'keep\n')
+    setMtimeAgeDays(protectedDmg, 20, nowMs)
+    assert.throws(() => cleanArtifacts({ repoRoot: nonGit, stale: true, nowMs }), /cannot parse desktop version/)
+    assert.equal(existsSync(protectedDmg), true)
+
+    const cliFail = spawnSync('node', ['scripts/clean-tmp.mjs', '--stale', '--repo-root', nonGit], { encoding: 'utf8' })
+    assert.equal(cliFail.status, 1)
+    assert.match(cliFail.stderr, /cannot parse desktop version/)
+    assert.equal(existsSync(protectedDmg), true)
   })
 
   it('rejects unknown flags and invalid max-age-days on CLI', () => {

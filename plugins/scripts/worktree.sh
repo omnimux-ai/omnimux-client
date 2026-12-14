@@ -78,7 +78,7 @@ fi
 
 # 主检出根：从任意 worktree 里调用时，--show-toplevel 返回的是那个 worktree 自己，
 # 而巡检必须看主检出的 .worktrees/。git-common-dir 在所有 worktree 里都指向同一份 .git。
-GIT_COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null || echo "${ROOT}/.git")"
+GIT_COMMON_DIR="$(git -C "${ROOT}" rev-parse --git-common-dir 2>/dev/null || echo "${ROOT}/.git")"
 case "${GIT_COMMON_DIR}" in
   /*) : ;;
   *) GIT_COMMON_DIR="${ROOT}/${GIT_COMMON_DIR}" ;;
@@ -170,8 +170,12 @@ audit_worktrees() {
     rm -f -- "${tmp_wt_list}"
     die "cannot allocate temporary file"
   }
+  _AUDIT_TMP_LIST="${tmp_wt_list}"
+  _AUDIT_TMP_REG="${tmp_canon_reg}"
+  trap 'rm -f -- "${_AUDIT_TMP_LIST:-}" "${_AUDIT_TMP_REG:-}"' EXIT
   if ! git -C "${PRIMARY_ROOT}" worktree list --porcelain -z > "${tmp_wt_list}" 2>/dev/null; then
     rm -f -- "${tmp_wt_list}" "${tmp_canon_reg}"
+    trap - EXIT
     die "cannot list registered worktrees"
   fi
   local entry reg_canon
@@ -272,6 +276,19 @@ audit_worktrees() {
       fi
     done
   fi
+  local missing_wt="" missing_canon=""
+  while IFS= read -r -d '' entry; do
+    case "${entry}" in
+      worktree\ *)
+        missing_wt="${entry#worktree }"
+        missing_canon="$(canonicalize_existing_or_parent "${missing_wt}" || echo "${missing_wt}")"
+        if audit_is_direct_child "${missing_canon}" "${canon_wt_dir}" && [ ! -e "${missing_wt}" ] && [ ! -L "${missing_wt}" ]; then
+          wt_count=$((wt_count + 1))
+          printf '%-42s %-8s %-42s %s\n' "$(basename "${missing_wt}")" "-" "(missing)" "缺失目录（可运行 worktree.sh prune 清理登记）"
+        fi
+        ;;
+    esac
+  done < "${tmp_wt_list}"
 
   echo
   say "外置工作树（不在 .worktrees/ 下）"
@@ -335,6 +352,8 @@ audit_worktrees() {
     echo "  (无)"
   fi
   rm -f -- "${tmp_wt_list}" "${tmp_canon_reg}"
+  trap - EXIT
+  unset _AUDIT_TMP_LIST _AUDIT_TMP_REG
 
   echo
   say "磁盘占用汇总"
@@ -716,7 +735,7 @@ cmd_run_build() {
         ;;
       --ref)
         shift
-        [ $# -gt 0 ] || die "missing argument for --ref"
+        [ $# -gt 0 ] && [ -n "$1" ] || die "missing argument for --ref"
         ref="$1"
         ref_explicit=1
         ;;
@@ -2803,7 +2822,7 @@ case "${cmd}" in
   rescue-primary) cmd_rescue_primary "$@" ;;
   ship)           [ "$#" -ge 1 ] || die "usage: worktree.sh ship <task> --pr <num> [--keep-worktree]"; cmd_ship "$@" ;;
   finish)         [ "$#" -ge 1 ] || die "usage: worktree.sh ship <task> --pr <num> [--keep-worktree]"; cmd_ship "$@" ;;
-  remove)         [ "$#" -ge 1 ] || die "usage: worktree.sh remove <task> [--pr <num>]"; cmd_remove "$@" ;;
+  remove)         [ "$#" -ge 1 ] || die "usage: worktree.sh remove <task> [--pr <num>|--ephemeral]"; cmd_remove "$@" ;;
   prune)          cmd_prune ;;
   clean)          cmd_clean "$@" ;;
   help | -h | --help) usage ;;

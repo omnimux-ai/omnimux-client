@@ -137,12 +137,16 @@ export function getEntryBytes(targetPath) {
 export function readCurrentDesktopVersion(root) {
   const pkgPath = join(root, 'app', 'dsh-desktop-next', 'package.json')
   if (!existsSync(pkgPath)) return null
+  let pkg
   try {
-    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
-    return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : null
-  } catch {
-    return null
+    pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
+  } catch (error) {
+    throw new Error(`cannot parse desktop version from ${pkgPath}: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
   }
+  if (!pkg || typeof pkg.version !== 'string' || !pkg.version.trim()) {
+    throw new Error(`missing valid version in ${pkgPath}; refusing dist cleanup`)
+  }
+  return pkg.version.trim()
 }
 
 /**
@@ -166,13 +170,14 @@ function collectTrackedRepoPaths(root) {
     }).trim()
     inside = out === 'true'
   } catch {
-    return { trackedSet: new Set(), trackedPrefixes: [] }
+    return { trackedSet: new Set(), trackedPrefixes: new Set() }
   }
-  if (!inside) return { trackedSet: new Set(), trackedPrefixes: [] }
+  if (!inside) return { trackedSet: new Set(), trackedPrefixes: new Set() }
 
   // Fail closed if git confirms a repo exists but tracked files cannot be enumerated.
   const raw = execFileSync('git', ['-C', root, 'ls-files', '-z'], {
     encoding: 'buffer',
+    maxBuffer: 32 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   const trackedSet = new Set()
@@ -259,8 +264,9 @@ function evaluateAndRemoveCandidate({
   })
 }
 
-function removeDirIfEmpty(dirPath, dryRun) {
+function removeDirIfEmpty(dirPath, dryRun, maxAgeDays = 0, origMtimeMs = 0, cutoffMs = Number.POSITIVE_INFINITY) {
   if (dryRun) return
+  if (maxAgeDays > 0 && origMtimeMs >= cutoffMs) return
   try {
     const st = lstatSync(dirPath)
     if (!st.isSymbolicLink() && st.isDirectory() && readdirSync(dirPath).length === 0) {
@@ -354,12 +360,34 @@ export function cleanArtifacts(options = {}) {
 
   if (includeDist) {
     const distDir = join(rootCanonical, 'app', 'dsh-desktop-next', 'dist')
-    if (existsSync(distDir) && !lstatSync(distDir).isSymbolicLink() && lstatSync(distDir).isDirectory()) {
-      for (const entry of readdirSync(distDir)) {
+    let distEntries = null
+    try {
+      const distSt = lstatSync(distDir)
+      if (!distSt.isSymbolicLink() && distSt.isDirectory()) {
+        distEntries = readdirSync(distDir)
+      }
+    } catch (error) {
+      if (!error || error.code !== 'ENOENT') throw error
+    }
+    if (distEntries !== null) {
+      for (const entry of distEntries) {
         const entryPath = join(distDir, entry)
-        const st = lstatSync(entryPath)
+        let st
+        try {
+          st = lstatSync(entryPath)
+        } catch (error) {
+          if (error && error.code === 'ENOENT') continue
+          throw error
+        }
         if (!st.isSymbolicLink() && st.isDirectory() && DIST_CHILD_CONTAINERS.has(entry)) {
-          for (const child of readdirSync(entryPath)) {
+          let children
+          try {
+            children = readdirSync(entryPath)
+          } catch (error) {
+            if (error && error.code === 'ENOENT') continue
+            throw error
+          }
+          for (const child of children) {
             const childPath = join(entryPath, child)
             evaluateAndRemoveCandidate({
               targetPath: childPath,
@@ -375,13 +403,33 @@ export function cleanArtifacts(options = {}) {
               skipped,
             })
           }
-          removeDirIfEmpty(entryPath, dryRun)
+          removeDirIfEmpty(entryPath, dryRun, maxAgeDays, st.mtimeMs, cutoffMs)
         } else if (!st.isSymbolicLink() && st.isDirectory() && entry === DIST_ARCH_CONTAINER) {
-          for (const archEntry of readdirSync(entryPath)) {
+          let archEntries
+          try {
+            archEntries = readdirSync(entryPath)
+          } catch (error) {
+            if (error && error.code === 'ENOENT') continue
+            throw error
+          }
+          for (const archEntry of archEntries) {
             const archPath = join(entryPath, archEntry)
-            const archSt = lstatSync(archPath)
+            let archSt
+            try {
+              archSt = lstatSync(archPath)
+            } catch (error) {
+              if (error && error.code === 'ENOENT') continue
+              throw error
+            }
             if (!archSt.isSymbolicLink() && archSt.isDirectory()) {
-              for (const child of readdirSync(archPath)) {
+              let children
+              try {
+                children = readdirSync(archPath)
+              } catch (error) {
+                if (error && error.code === 'ENOENT') continue
+                throw error
+              }
+              for (const child of children) {
                 const childPath = join(archPath, child)
                 evaluateAndRemoveCandidate({
                   targetPath: childPath,
@@ -397,7 +445,7 @@ export function cleanArtifacts(options = {}) {
                   skipped,
                 })
               }
-              removeDirIfEmpty(archPath, dryRun)
+              removeDirIfEmpty(archPath, dryRun, maxAgeDays, archSt.mtimeMs, cutoffMs)
             } else {
               evaluateAndRemoveCandidate({
                 targetPath: archPath,
@@ -414,7 +462,7 @@ export function cleanArtifacts(options = {}) {
               })
             }
           }
-          removeDirIfEmpty(entryPath, dryRun)
+          removeDirIfEmpty(entryPath, dryRun, maxAgeDays, st.mtimeMs, cutoffMs)
         } else {
           evaluateAndRemoveCandidate({
             targetPath: entryPath,
@@ -478,15 +526,21 @@ if (invokedPath !== undefined && resolve(invokedPath) === fileURLToPath(import.m
     process.exit(0)
   }
 
-  const summary = cleanArtifacts({
-    cwd: process.cwd(),
-    repoRoot: opts.repoRoot,
-    stale: opts.stale,
-    dryRun: opts.dryRun,
-    includeDist: opts.includeDist,
-    includeCurrentVersion: opts.includeCurrentVersion,
-    maxAgeDays: opts.maxAgeDays,
-  })
+  let summary
+  try {
+    summary = cleanArtifacts({
+      cwd: process.cwd(),
+      repoRoot: opts.repoRoot,
+      stale: opts.stale,
+      dryRun: opts.dryRun,
+      includeDist: opts.includeDist,
+      includeCurrentVersion: opts.includeCurrentVersion,
+      maxAgeDays: opts.maxAgeDays,
+    })
+  } catch (error) {
+    process.stderr.write(`clean-tmp.mjs: ${error instanceof Error ? error.message : String(error)}\n`)
+    process.exit(1)
+  }
 
   if (!opts.legacy) {
     if (opts.json) {
