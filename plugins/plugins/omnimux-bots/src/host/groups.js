@@ -1,143 +1,76 @@
 import { randomUUID } from 'node:crypto'
-import { basename } from 'node:path'
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import { registerBotTool } from './tool-admission.js'
-import { MAX_EXTRA_DIRS } from '../protocol.js'
-import { parseReplies } from '../vendor/group-replies.js'
-import { mentionSpans } from '../vendor/mentions.js'
 import {
   addressedMembers,
   classifyBotGroupSpeech,
-  resolveUserInvite,
-  roomCall,
   roomVisible,
-  waitsOnMember,
 } from '../vendor/room-message.js'
 import { roomMemberAddress } from '../vendor/threads.js'
-import { BOTS_SOURCE_KIND, deliverPrompt, headOf, textOf, wakeSingleQueuedInput } from './delivery.js'
-import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir } from './folders.js'
+import {
+  BOTS_SOURCE_KIND,
+  deliverPrompt,
+  headOf,
+  textOf,
+  wakeSingleQueuedInput,
+} from './delivery.js'
 import { searchGroupBook } from './group-search.js'
-import { canonicalDir, sessionQueue } from './scheduler.js'
-import { cancelNativeSession, provisionSession, observe, waitForSignal } from './sessions.js'
+import {
+  canonicalDir,
+  sessionQueue,
+} from './scheduler.js'
+import {
+  cancelNativeSession,
+  provisionSession,
+  observe,
+  waitForSignal,
+} from './sessions.js'
 import { BotError } from './state.js'
-import { ROOM_LOG_CACHE_MAX } from './ledger.js'
 import { createRoomJobTracker } from './room-jobs.js'
-import { isExplicitRoomStop, recoverInvitation, roomTurnEvidence } from './room-recovery.js'
-import { digest, invitationId, postReceipt, registerInvitations, roomPostKey } from './room-posts.js'
+import {
+  isExplicitRoomStop,
+  recoverInvitation,
+  roomTurnEvidence,
+} from './room-recovery.js'
+import {
+  digest,
+  invitationId,
+  postReceipt,
+  registerInvitations,
+  roomPostKey,
+} from './room-posts.js'
+import {
+  DEFAULT_READ_LIMIT,
+  MAX_READ_LIMIT,
+  ROOM_LOG_CACHE_MAX,
+  ROOM_WORK_GRACE_MS,
+  TERMINAL_STATUSES,
+  assertWritable,
+  createGroupValidators,
+  effectiveRoomRoots,
+  effectiveRootsForMember,
+  errorTextOf,
+  groupBook,
+  isUnsupportedMediaError,
+  normalizeRoomFiles,
+  parseBotText,
+  parseMentions,
+  pickRoom,
+  relayContextBook,
+  resolveMemberBot,
+  trimString,
+} from './groups-helpers.js'
+import { createGroupCrudActions } from './groups-crud.js'
+import { createGroupTools } from './groups-tools.js'
 
-export const MIN_GROUP_MEMBERS = 2
-export const MAX_GROUP_MEMBERS = 12
-export const MAX_NOTICE_CHARS = 2000
-export const MAX_ROOM_NAME_CHARS = 80
-export { ROOM_LOG_CACHE_MAX }
-export const ROOM_WORK_GRACE_MS = 15_000
-const MAX_ROOM_FILES = 24
-const DEFAULT_READ_LIMIT = 40
-const MAX_READ_LIMIT = 200
-const PERMISSION_SET = new Set(['default', 'full', 'plan', 'review'])
-const TERMINAL_STATUSES = new Set(['done', 'failed', 'stopped'])
-
-export const groupBook = roomId => `group-${roomId}`
-// Replayed input can acquire a new context without generating a new group row.
-// Keep these IDs out of history, sequence numbers and invitation recovery.
-const relayContextBook = roomId => `relay-context-${roomId}`
-
-function trimString(value) {
-  return typeof value === 'string' ? value.trim() : ''
-}
-
-function parseMentions(text, bots = []) {
-  const spans = mentionSpans(text, bots ?? [])
-  const seen = new Set()
-  const found = []
-  let all = false
-  for (const span of spans) {
-    if (span.all) {
-      all = true
-    } else if (span.bot && !seen.has(span.bot.id)) {
-      seen.add(span.bot.id)
-      found.push(span.bot)
-    }
-  }
-  return { all, found, spans }
-}
-
-function assertWritable(isReadOnly) {
-  if (isReadOnly?.() === true) {
-    throw new BotError('readonly', 'Bot storage is read-only.')
-  }
-}
-
-function parseBotText(text) {
-  const raw = typeof text === 'string' ? text : ''
-  const trimmed = raw.trim()
-  if (!trimmed) return { text: '', passed: true }
-  if (trimmed === '[PASS]' || trimmed === 'PASS') return { text: '', passed: true }
-  const { replies } = parseReplies(trimmed)
-  if (Array.isArray(replies) && replies.length > 0) {
-    const joined = replies
-      .map(r => (typeof r?.text === 'string' ? r.text.trim() : ''))
-      .filter(Boolean)
-      .join('\n')
-    if (joined) return { text: joined, passed: false }
-  }
-  return { text: trimmed, passed: false }
-}
-
-function isUnsupportedMediaError(errOrMsg) {
-  const code = typeof errOrMsg === 'string' ? errOrMsg : (errOrMsg?.code ?? errOrMsg?.details?.reason ?? '')
-  const msg = typeof errOrMsg === 'string' ? errOrMsg : (errOrMsg?.message ?? '')
-  return code === 'session/attachment-invalid'
-    || code === 'MODEL_DOES_NOT_SUPPORT_IMAGES'
-    || code === 'UNSUPPORTED_CONTENT'
-    || /MODEL_DOES_NOT_SUPPORT_IMAGES|UNSUPPORTED_CONTENT|does not support image|requires a vision model/i.test(String(msg))
-}
-
-function errorTextOf(err, fallback = 'Turn failed') {
-  if (typeof err === 'string') return err || fallback
-  if (err && typeof err === 'object') {
-    if (typeof err.message === 'string' && err.message) return err.message
-    if (typeof err.code === 'string' && err.code) return err.code
-  }
-  return err ? String(err) : fallback
-}
-
-function normalizeRoomFiles(rawFiles) {
-  if (!Array.isArray(rawFiles) || rawFiles.length === 0) return []
-  const out = []
-  for (const item of rawFiles.slice(0, MAX_ROOM_FILES)) {
-    if (!item || typeof item !== 'object') continue
-    const kind = item.kind === 'image' || item.type === 'image' ? 'image' : 'file'
-    const rawName = trimString(item.name ?? item.attachment?.name ?? item.label ?? '')
-    const name = rawName ? rawName.slice(0, 180) : (kind === 'image' ? 'image' : 'attachment')
-    const mimeType = trimString(item.mimeType ?? item.mediaType ?? item.attachment?.mediaType ?? item.attachment?.mimeType ?? '').slice(0, 120)
-    const sizeRaw = item.size ?? item.attachment?.size
-    const size = Number.isFinite(sizeRaw) && sizeRaw >= 0 ? Math.trunc(sizeRaw) : undefined
-    const attachmentId = trimString(item.attachmentId ?? item.attachment?.id ?? item.attachment?.attachmentId ?? '').slice(0, 180)
-    const source = trimString(item.source ?? '').slice(0, 40)
-    out.push({
-      kind,
-      name,
-      ...(mimeType ? { mimeType } : {}),
-      ...(size !== undefined ? { size } : {}),
-      ...(attachmentId ? { attachmentId } : {}),
-      ...(source ? { source } : {}),
-    })
-  }
-  return out
-}
-
-export function pickRoom(ref, stateObj) {
-  const rooms = Object.values(stateObj?.rooms ?? {})
-  if (rooms.length === 0) return undefined
-  const trimmed = trimString(ref)
-  if (!trimmed) return undefined
-  if (stateObj?.rooms?.[trimmed]) return stateObj.rooms[trimmed]
-  const exact = rooms.find(room => room.name === trimmed)
-  if (exact) return exact
-  const folded = trimmed.toLowerCase()
-  return rooms.find(room => trimString(room.name).toLowerCase() === folded)
-}
+export {
+  MAX_GROUP_MEMBERS,
+  MAX_NOTICE_CHARS,
+  MAX_ROOM_NAME_CHARS,
+  MIN_GROUP_MEMBERS,
+  ROOM_LOG_CACHE_MAX,
+  ROOM_WORK_GRACE_MS,
+  groupBook,
+  pickRoom,
+} from './groups-helpers.js'
 
 export function createGroupsService(ctx, {
   getState,
@@ -325,198 +258,23 @@ export function createGroupsService(ctx, {
     return out
   }
 
-  function resolveMemberBot(stateObj, ref) {
-    const trimmed = trimString(ref)
-    if (!trimmed) return undefined
-    if (stateObj?.bots?.[trimmed]) return stateObj.bots[trimmed]
-    return Object.values(stateObj?.bots ?? {}).find(b => b.name === trimmed || trimString(b.name).toLowerCase() === trimmed.toLowerCase())
-  }
-
-  function validateRoomName(name, stateObj, ignoreRoomId) {
-    const trimmed = trimString(name)
-    if (!trimmed) throw new BotError('invalid', 'Group name is required.')
-    if (trimmed.length > MAX_ROOM_NAME_CHARS) {
-      throw new BotError('invalid', `Group name must be at most ${MAX_ROOM_NAME_CHARS} characters.`)
-    }
-    const lower = trimmed.toLowerCase()
-    for (const room of Object.values(stateObj?.rooms ?? {})) {
-      if (room.id === ignoreRoomId) continue
-      if (trimString(room.name).toLowerCase() === lower) {
-        throw new BotError('conflict', `Group "${trimmed}" already exists.`)
-      }
-    }
-    return trimmed
-  }
-
-  function autoRoomName(memberIds, stateObj) {
-    const base = memberIds
-      .map(id => stateObj?.bots?.[id]?.name)
-      .filter(Boolean)
-      .slice(0, 3)
-      .join(', ')
-      .slice(0, MAX_ROOM_NAME_CHARS) || 'Group'
-    const taken = new Set(Object.values(stateObj?.rooms ?? {}).map(r => trimString(r.name).toLowerCase()))
-    if (!taken.has(base.toLowerCase())) return base
-    for (let n = 2; n < 1000; n += 1) {
-      const candidate = `${base} ${n}`.slice(0, MAX_ROOM_NAME_CHARS)
-      if (!taken.has(candidate.toLowerCase())) return candidate
-    }
-    return `${base} ${randomUUID().slice(0, 4)}`.slice(0, MAX_ROOM_NAME_CHARS)
-  }
-
-  function validateMembers(memberRefs, stateObj) {
-    if (!Array.isArray(memberRefs)) {
-      throw new BotError('invalid', 'Group members must be an array of Bot ids or names.')
-    }
-    const ids = []
-    const seen = new Set()
-    for (const ref of memberRefs) {
-      const bot = resolveMemberBot(stateObj, ref)
-      if (!bot) {
-        throw new BotError('not-found', `Bot "${String(ref ?? '')}" was not found.`)
-      }
-      if (bot.private) {
-        throw new BotError('forbidden', `Private Bot "${bot.name}" cannot join a group chat.`)
-      }
-      if (!seen.has(bot.id)) {
-        seen.add(bot.id)
-        ids.push(bot.id)
-      }
-    }
-    if (ids.length < MIN_GROUP_MEMBERS || ids.length > MAX_GROUP_MEMBERS) {
-      throw new BotError('invalid', `Group must have between ${MIN_GROUP_MEMBERS} and ${MAX_GROUP_MEMBERS} members (got ${ids.length}).`)
-    }
-    privacy?.checkNoPrivate?.(ids)
-    return ids
-  }
-
-  function validateReplyMode(mode) {
-    const normalized = trimString(mode || 'admin')
-    if (normalized !== 'admin' && normalized !== 'everyone') {
-      throw new BotError('invalid', `reply_mode must be "admin" or "everyone" (got "${mode}").`)
-    }
-    return normalized
-  }
-
-  function validatePermission(permission, { actor } = {}) {
-    if (permission !== undefined && actor !== undefined && actor !== 'user') {
-      throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
-    }
-    if (permission === undefined || permission === null || permission === '' || trimString(permission) === 'default') {
-      return 'default'
-    }
-    const clean = trimString(permission)
-    if (typeof runtimeConfig?.validatePermissionPreset === 'function' && ctx.get?.('permissionPresets')) {
-      return runtimeConfig.validatePermissionPreset(clean, { actor }) ?? 'default'
-    }
-    if (!PERMISSION_SET.has(clean)) {
-      throw new BotError('invalid', `permission must be one of ${[...PERMISSION_SET].join(', ')}.`)
-    }
-    return clean
-  }
-
-  function validateNotice(notice) {
-    if (notice === undefined || notice === null) return ''
-    if (typeof notice !== 'string') throw new BotError('invalid', 'notice must be a string.')
-    const trimmed = notice.trim()
-    if (trimmed.length > MAX_NOTICE_CHARS) {
-      throw new BotError('invalid', `Group notice must be at most ${MAX_NOTICE_CHARS} characters.`)
-    }
-    return trimmed
-  }
-
-  async function resolveRoomWorkDirs(workDirInput, extraDirsInput, stateObj = getState()) {
-    const dirOpts = { teamDir: getTeamDir?.(), dataRoots: getDataRoots?.() }
-    const workDir = await cleanWorkDir(workDirInput, dirOpts)
-    const extraDirs = await cleanExtraDirs(extraDirsInput, dirOpts)
-    if (extraDirs.length > MAX_EXTRA_DIRS) {
-      throw new BotError('invalid', `Group can attach at most ${MAX_EXTRA_DIRS} extra directories.`)
-    }
-    const resolveWorkspacePath = id => ctx.workspaceRegistry?.get?.(id)?.path
-    if (workDir) {
-      await checkDirectoryOverlap({
-        dir: workDir,
-        isPrivate: false,
-        teamDir: getTeamDir?.(),
-        bots: stateObj?.bots ?? {},
-        rooms: stateObj?.rooms ?? {},
-        privateArchives: stateObj?.privateArchives ?? [],
-        resolveWorkspacePath,
-      })
-    }
-    for (const dir of extraDirs) {
-      await checkDirectoryOverlap({
-        dir,
-        isPrivate: false,
-        teamDir: getTeamDir?.(),
-        bots: stateObj?.bots ?? {},
-        rooms: stateObj?.rooms ?? {},
-        privateArchives: stateObj?.privateArchives ?? [],
-        resolveWorkspacePath,
-      })
-    }
-    return { workDir, extraDirs }
-  }
-
-  function effectiveRootsForMember(room, bot) {
-    const seen = new Set()
-    const out = []
-    for (const dir of [room?.workDir, ...(room?.extraDirs ?? []), ...(bot?.extraDirs ?? [])]) {
-      const clean = canonicalDir(dir)
-      if (!clean || seen.has(clean)) continue
-      seen.add(clean)
-      out.push(dir)
-    }
-    return out
-  }
-
-  function effectiveRoomRoots(room) {
-    const seen = new Set()
-    const out = []
-    for (const dir of [room?.workDir, ...(room?.extraDirs ?? [])]) {
-      const clean = canonicalDir(dir)
-      if (!clean || seen.has(clean)) continue
-      seen.add(clean)
-      out.push(dir)
-    }
-    return out
-  }
-
-  function resolveRoomTargetLocation(room, stateObj = getState()) {
-    if (room?.workDir) return { cwd: room.workDir }
-    const memberBots = (room?.members ?? []).map(id => stateObj?.bots?.[id]).filter(Boolean)
-    const adminBot = room?.admin ? stateObj?.bots?.[room.admin] : undefined
-    const mainBots = (stateObj?.mainBotIds ?? []).map(id => stateObj?.bots?.[id]).filter(Boolean)
-    const ordered = [...(adminBot ? [adminBot] : []), ...memberBots, ...mainBots]
-    for (const b of ordered) {
-      if (!b || b.private === true) continue
-      if (b.workDir) return { cwd: b.workDir }
-      if (b.workspaceId) return { workspaceId: b.workspaceId }
-    }
-    const teamDir = getTeamDir?.()
-    if (teamDir) return { cwd: teamDir }
-    return {}
-  }
-
-  function roomBySessionId(sessionId) {
-    const clean = trimString(sessionId)
-    if (!clean) return undefined
-    for (const room of Object.values(getState()?.rooms ?? {})) {
-      if (room?.sessionId === clean) return room
-    }
-    return undefined
-  }
-
-  function roomSessionForMemberSession(memberSessionId) {
-    const clean = trimString(memberSessionId)
-    if (!clean) return undefined
-    for (const room of Object.values(getState()?.rooms ?? {})) {
-      if (!room?.sessionId) continue
-      const sessionsMap = room.sessions ?? {}
-      if (Object.values(sessionsMap).includes(clean)) return room.sessionId
-    }
-    return undefined
-  }
+  const {
+    validateMembers,
+    validatePermission,
+    resolveRoomWorkDirs,
+    resolveRoomTargetLocation,
+    roomBySessionId,
+    roomSessionForMemberSession,
+    buildMemberPrompt,
+  } = createGroupValidators({
+    ctx,
+    getState,
+    privacy,
+    runtimeConfig,
+    ledger,
+    getTeamDir,
+    getDataRoots,
+  })
 
   async function reconcileLedger(room, postingKey) {
     if (!ledger) return
@@ -839,77 +597,6 @@ export function createGroupsService(ctx, {
       if (roomSessionInflight.get(roomId) === work) {
         roomSessionInflight.delete(roomId)
       }
-    }
-  }
-
-  function buildMemberPrompt(room, bot, { triggerText, senderLabel, routeKind, callId, callerName, files, extraContextTexts, throughSeq } = {}) {
-    const stateObj = getState()
-    const lastSeen = Number.isInteger(room.seen?.[bot.id]) ? room.seen[bot.id] : 0
-    const allRows = ledger?.records?.(groupBook(room.id))
-    const history = Array.isArray(allRows) && allRows.length > 0 ? allRows : (room.log ?? [])
-    // Ordered speakers may read earlier replies, never the next invitation.
-    const nextPost = throughSeq === undefined ? undefined : history.find(r => r.seq > throughSeq && r.openingPost)
-    const rows = history.filter(r => (r.seq ?? 0) > lastSeen && (!nextPost || r.seq < nextPost.seq)).slice(-30)
-
-    const blocks = []
-    if (room.notice) {
-      blocks.push(`<group_notice>\n${room.notice}\n</group_notice>`)
-    }
-    if (room.goal) {
-      const g = room.goal
-      blocks.push(`<group_goal status="${g.status}">\nTitle: ${g.title ?? ''}\nObjective: ${g.objective ?? g.goal ?? ''}\n</group_goal>`)
-    }
-    const membersList = (room.members ?? [])
-      .map(id => {
-        const member = stateObj.bots?.[id]
-        if (!member) return id
-        return `${member.name}${id === room.admin ? ' [admin]' : ''}`
-      })
-      .join(', ')
-    blocks.push(`<group_context room="${room.name}" members="${membersList}" reply_mode="${room.mode ?? 'admin'}" />`)
-
-    if (rows.length > 0) {
-      const transcript = rows
-        .map((r) => {
-          const attSuffix = Array.isArray(r.files) && r.files.length > 0
-            ? ` [attachments: ${r.files.map(f => f?.name || f?.kind || 'file').join(', ')}]`
-            : ''
-          return `[#${r.seq} ${r.fromName ?? r.from ?? 'system'}${r.route?.kind ? ` (${r.route.kind})` : ''}]: ${r.text ?? ''}${attSuffix}`
-        })
-        .join('\n')
-      blocks.push(`<group_updates>\n${transcript}\n</group_updates>`)
-    }
-
-    const cleanExtraContexts = Array.isArray(extraContextTexts)
-      ? extraContextTexts.map(s => trimString(s)).filter(Boolean)
-      : []
-    if (cleanExtraContexts.length > 0) {
-      blocks.push(`<group_attachments_context>\n${cleanExtraContexts.join('\n\n')}\n</group_attachments_context>`)
-    }
-
-    const attachmentNames = normalizeRoomFiles(files).map(f => f.name).filter(Boolean)
-    const effectiveTriggerText = trimString(triggerText)
-      || (attachmentNames.length > 0 ? `[Attached: ${attachmentNames.join(', ')}]` : '')
-
-    if (routeKind === 'call') {
-      blocks.push(
-        `Delegation call ${callId ?? ''} from ${callerName ?? senderLabel ?? 'teammate'} in group "${room.name}":\n${effectiveTriggerText}\n`
-        + 'Reply directly with your findings or result to settle this delegation.',
-      )
-    } else if (routeKind === 'result') {
-      blocks.push(triggerText ?? 'Synthesize the delegation results and respond to the group.')
-    } else if (routeKind === 'goal') {
-      blocks.push(triggerText ?? 'Continue advancing the group goal.')
-    } else {
-      blocks.push(
-        `${senderLabel ?? 'User'} in group "${room.name}" invited you to respond:\n${effectiveTriggerText}\n`
-        + 'If you have nothing to add, reply strictly with [PASS].',
-      )
-    }
-
-    return {
-      text: blocks.join('\n\n'),
-      latestSeq: rows.length > 0 ? rows.at(-1).seq : (throughSeq ?? room.seq ?? lastSeen),
     }
   }
 
@@ -1790,524 +1477,54 @@ export function createGroupsService(ctx, {
     return Promise.all(recipients.map(runOne))
   }
 
-  async function createGroup({
-    name,
-    members,
-    admin,
-    reply_mode,
-    mode,
-    notice,
-    work_dir,
-    workDir,
-    extra_dirs,
-    extraDirs,
-    permission,
-    section,
-    sectionId,
-    avatar,
-  } = {}, { exec, actor } = {}) {
-    assertWritable(scheduler?.isReadOnly)
-    if (permission !== undefined && actor !== undefined && actor !== 'user') {
-      throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
-    }
-    const stateObj = getState()
-    const memberIds = validateMembers(members, stateObj)
-    const hasExplicitName = trimString(name) !== ''
-    const cleanName = hasExplicitName
-      ? validateRoomName(name, stateObj)
-      : autoRoomName(memberIds, stateObj)
-    let adminId = memberIds[0]
-    if (admin !== undefined && admin !== null && trimString(admin) !== '') {
-      const adminBot = resolveMemberBot(stateObj, admin)
-      if (!adminBot || !memberIds.includes(adminBot.id)) {
-        throw new BotError('invalid', 'Group admin must be one of the group members.')
-      }
-      adminId = adminBot.id
-    }
-    const resolvedMode = validateReplyMode(reply_mode ?? mode)
-    const cleanNotice = validateNotice(notice)
-    const resolvedPermission = validatePermission(permission, { actor })
-    const { workDir: cleanDir, extraDirs: cleanExtras } = await resolveRoomWorkDirs(work_dir ?? workDir, extra_dirs ?? extraDirs, stateObj)
-    const workingSections = structuredClone(stateObj.sections ?? [])
-    const workingState = { ...stateObj, sections: workingSections }
-    const resolvedSectionId = roster?.resolveSectionInput?.(workingState, { section, sectionId })
-    const sectionsChanged = resolvedSectionId && workingSections.length !== (stateObj.sections ?? []).length
-
-    if (exec) {
-      const who = { en: `group "${cleanName}"`, zh: `群聊「${cleanName}」` }
-      if (cleanDir) {
-        await extraFolders?.approveFolder?.(exec, { path: cleanDir, who })
-      }
-      if (cleanExtras.length > 0) {
-        await extraFolders?.approveExtraDirs?.(exec, { paths: cleanExtras, before: [], who })
-      }
-    }
-
-    const roomId = `room-${randomUUID().slice(0, 8)}`
-    const room = {
-      id: roomId,
-      name: cleanName,
-      named: hasExplicitName,
-      members: memberIds,
-      admin: adminId,
-      mode: resolvedMode,
-      ...(cleanNotice ? { notice: cleanNotice } : {}),
-      ...(cleanDir ? { workDir: cleanDir } : {}),
-      ...(cleanExtras.length > 0 ? { extraDirs: cleanExtras } : {}),
-      permission: resolvedPermission,
-      ...(resolvedSectionId ? { sectionId: resolvedSectionId } : {}),
-      ...(avatar && typeof avatar === 'object' ? { avatar } : {}),
-      sessions: {},
-      segments: {},
-      seq: 0,
-      log: [],
-      seen: {},
-      tasks: {},
-      todos: [],
-      pastGoals: [],
-      createdAt: Date.now(),
-    }
-
-    await mutateState((draft) => {
-      if (sectionsChanged) draft.sections = workingSections
-      draft.rooms[roomId] = room
-    })
-    onStateChanged()
-    emitRoomEvent({ type: 'room-created', roomId, room: structuredClone(room) })
-    try {
-      const ensured = await ensureRoomSession(roomId)
-      if (ensured?.sessionId) {
-        const freshRoom = findRoom(getState(), roomId)
-        if (freshRoom) return structuredClone(freshRoom)
-      }
-    } catch (err) {
-      warn(`groups: initial relay provisioning deferred for "${roomId}": ${err?.message ?? String(err)}`)
-    }
-    return structuredClone(room)
-  }
-
-  async function updateGroup(roomRef, patch = {}, { exec, actor } = {}) {
-    assertWritable(scheduler?.isReadOnly)
-    if (patch?.permission !== undefined && actor !== undefined && actor !== 'user') {
-      throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
-    }
-    const stateObj = getState()
-    const existing = pickRoom(roomRef, stateObj)
-    if (!existing) throw new BotError('not-found', `Group "${String(roomRef ?? '')}" does not exist.`)
-
-    const nextName = patch.name !== undefined ? validateRoomName(patch.name, stateObj, existing.id) : existing.name
-    let nextMembers = patch.members !== undefined ? validateMembers(patch.members, stateObj) : [...(existing.members ?? [])]
-    if (Array.isArray(patch.add_members) && patch.add_members.length > 0) {
-      for (const ref of patch.add_members) {
-        const bot = resolveMemberBot(stateObj, ref)
-        if (!bot) throw new BotError('not-found', `Bot "${String(ref ?? '')}" was not found.`)
-        if (bot.private) throw new BotError('forbidden', `Private Bot "${bot.name}" cannot join a group chat.`)
-        if (!nextMembers.includes(bot.id)) nextMembers.push(bot.id)
-      }
-    }
-    if (Array.isArray(patch.remove_members) && patch.remove_members.length > 0) {
-      const toRemove = new Set()
-      for (const ref of patch.remove_members) {
-        const bot = resolveMemberBot(stateObj, ref)
-        toRemove.add(bot?.id ?? trimString(ref))
-      }
-      nextMembers = nextMembers.filter(id => !toRemove.has(id))
-    }
-    if (nextMembers.length < MIN_GROUP_MEMBERS || nextMembers.length > MAX_GROUP_MEMBERS) {
-      throw new BotError('invalid', `Group must have between ${MIN_GROUP_MEMBERS} and ${MAX_GROUP_MEMBERS} members (got ${nextMembers.length}).`)
-    }
-    privacy?.checkNoPrivate?.(nextMembers)
-
-    let nextAdmin = existing.admin
-    if (patch.admin !== undefined) {
-      const rawAdmin = typeof patch.admin === 'string' ? trimString(patch.admin).toLowerCase() : ''
-      if (patch.admin === null || rawAdmin === '' || rawAdmin === 'none' || rawAdmin === 'nobody' || rawAdmin === 'null') {
-        nextAdmin = null
-      } else {
-        const adminBot = resolveMemberBot(stateObj, patch.admin)
-        if (!adminBot || !nextMembers.includes(adminBot.id)) {
-          throw new BotError('invalid', 'Group admin must be one of the group members.')
-        }
-        nextAdmin = adminBot.id
-      }
-    } else if (nextAdmin && !nextMembers.includes(nextAdmin)) {
-      nextAdmin = nextMembers[0]
-    }
-
-    const nextMode = (patch.reply_mode !== undefined || patch.mode !== undefined)
-      ? validateReplyMode(patch.reply_mode ?? patch.mode)
-      : (existing.mode ?? 'admin')
-    const nextNotice = patch.notice !== undefined ? validateNotice(patch.notice) : (existing.notice ?? '')
-    const nextPermission = patch.permission !== undefined
-      ? validatePermission(patch.permission, { actor })
-      : (existing.permission ?? 'default')
-
-    const nextDirInput = patch.work_dir !== undefined ? patch.work_dir : (patch.workDir !== undefined ? patch.workDir : existing.workDir)
-    const nextExtraInput = patch.extra_dirs !== undefined ? patch.extra_dirs : (patch.extraDirs !== undefined ? patch.extraDirs : existing.extraDirs)
-    const { workDir: cleanDir, extraDirs: cleanExtras } = await resolveRoomWorkDirs(nextDirInput, nextExtraInput, stateObj)
-
-    if (exec) {
-      const who = { en: `group "${nextName}"`, zh: `群聊「${nextName}」` }
-      if (cleanDir && cleanDir !== existing.workDir) {
-        await extraFolders?.approveFolder?.(exec, { path: cleanDir, who })
-      }
-      if (cleanExtras.length > 0) {
-        await extraFolders?.approveExtraDirs?.(exec, { paths: cleanExtras, before: existing.extraDirs ?? [], who })
-      }
-    }
-
-    const hasSectionPatch = patch.section !== undefined || patch.sectionId !== undefined
-    const workingSections = hasSectionPatch ? structuredClone(stateObj.sections ?? []) : null
-    const nextSectionId = hasSectionPatch
-      ? roster?.resolveSectionInput?.({ ...stateObj, sections: workingSections }, { section: patch.section, sectionId: patch.sectionId })
-      : existing.sectionId
-    const sectionsChanged = Boolean(hasSectionPatch && workingSections && workingSections.length !== (stateObj.sections ?? []).length)
-
-    const removedMembers = (existing.members ?? []).filter(id => !nextMembers.includes(id))
-    const saveMembership = () => mutateState((draft) => {
-      if (sectionsChanged) draft.sections = workingSections
-      const target = draft.rooms?.[existing.id]
-      if (!target) return undefined
-      target.name = nextName
-      if (patch.name !== undefined) target.named = true
-      target.members = nextMembers
-      target.admin = nextAdmin
-      target.mode = nextMode
-      if (nextNotice) target.notice = nextNotice
-      else delete target.notice
-      target.permission = nextPermission
-      if (cleanDir) target.workDir = cleanDir
-      else delete target.workDir
-      target.extraDirs = cleanExtras
-      if (hasSectionPatch) {
-        if (nextSectionId) target.sectionId = nextSectionId
-        else delete target.sectionId
-      }
-      if (patch.avatar !== undefined) {
-        if (patch.avatar && typeof patch.avatar === 'object') target.avatar = patch.avatar
-        else delete target.avatar
-      }
-      for (const removedId of removedMembers) {
-        if (target.sessions) delete target.sessions[removedId]
-        if (target.segments) delete target.segments[removedId]
-        if (target.seen) delete target.seen[removedId]
-        if (target.memberDirs) delete target.memberDirs[removedId]
-      }
-      return structuredClone(target)
-    })
-
-    // Keep every departing member fenced through the roster commit, including
-    // while a different member's native cancellation is still pending.
-    const updatedRoom = await withStoppingMembers(existing.id, removedMembers, async () => {
-      if (removedMembers.length) {
-        assertStopped(await stopMembers(existing.id, removedMembers, 'Removed from group'))
-        for (const id of removedMembers) {
-          const sid = existing.sessions?.[id]
-          if (sid) extraFolders?.clearWritableRoots?.(sid)
-        }
-      }
-      return saveMembership()
-    })
-
-    for (const removedId of removedMembers) {
-      await groupGoals()?.goalMemberRemoved?.(existing.id, removedId)?.catch?.(() => {})
-      await groupTasks()?.cancelMemberTasks?.(existing.id, removedId, 'Removed from group')?.catch?.(() => {})
-    }
-    if (!nextAdmin && existing.admin) {
-      await groupGoals()?.goalAdminCleared?.(existing.id, 'Group admin was cleared')?.catch?.(() => {})
-    }
-
-    for (const botId of updatedRoom?.members ?? []) {
-      const sid = updatedRoom.sessions?.[botId]
-      const bot = getState().bots?.[botId]
-      if (sid && bot) {
-        await runtimeConfig?.applyPermission?.(bot, sid, updatedRoom)
-        const sessionObj = ctx.sessions?.get?.(sid) ?? ctx.agents?.get?.(sid)?.session ?? sid
-        await extraFolders?.syncWritableRoots?.(sessionObj, effectiveRootsForMember(updatedRoom, bot))
-      }
-    }
-
-    let finalRoom = updatedRoom
-    if (updatedRoom?.sessionId) {
-      if (updatedRoom.workDir !== existing.workDir) {
-        try {
-          await ensureRoomSession(existing.id)
-          finalRoom = findRoom(getState(), existing.id) ?? updatedRoom
-        } catch (err) {
-          warn(`groups: relay rotation deferred for "${existing.id}": ${err?.message ?? String(err)}`)
-        }
-      } else {
-        if (updatedRoom.name !== existing.name) {
-          await ctx.sessionController?.rename?.({ sessionId: updatedRoom.sessionId, title: updatedRoom.name })?.catch?.(() => {})
-        }
-        const roomSessionObj = ctx.sessions?.get?.(updatedRoom.sessionId)
-          ?? ctx.agents?.get?.(updatedRoom.sessionId)?.session
-          ?? updatedRoom.sessionId
-        await extraFolders?.syncWritableRoots?.(roomSessionObj, effectiveRoomRoots(updatedRoom))
-      }
-    }
-
-    onStateChanged()
-    emitRoomEvent({ type: 'room-updated', roomId: existing.id, room: structuredClone(finalRoom) })
-    return structuredClone(finalRoom)
-  }
-
-  async function deleteGroup(roomRef) {
-    assertWritable(scheduler?.isReadOnly)
-    const stateObj = getState()
-    const existing = pickRoom(roomRef, stateObj)
-    if (!existing) throw new BotError('not-found', `Group "${String(roomRef ?? '')}" does not exist.`)
-
-    await withStoppingMembers(existing.id, existing.members, async () => {
-      await stopRoomWork(existing.id, { reason: 'Group deleted', quiet: true })
-      await roomReports()?.forgetRoomReports?.(existing)
-      if (existing.sessionId) {
-        await extraFolders?.clearWritableRoots?.(existing.sessionId)
-      }
-      for (const sid of Object.values(existing.sessions ?? {})) {
-        if (sid) await extraFolders?.clearWritableRoots?.(sid)
-      }
-      ledger?.drop?.(groupBook(existing.id))
-      ledger?.drop?.(relayContextBook(existing.id))
-
-      await mutateState((draft) => {
-        if (draft.rooms) delete draft.rooms[existing.id]
-      })
-    }, { all: true })
-    await onGroupDeleted?.(existing)
-    onStateChanged()
-    emitRoomEvent({ type: 'room-deleted', roomId: existing.id })
-    return { deleted: true, roomId: existing.id, name: existing.name }
-  }
-
-  async function postUserMessage({
-    requestId, expectedRelaySessionId, relayMessageIds, discardedRelayContextIds,
-    roomId,
-    text,
-    files,
-    contentParts,
-    extraContextTexts,
-    authorName = 'User',
-    fromBotId = null,
-    intent = 'chat',
-    to,
-    via,
-    report_back = false,
-    callerWorkId,
-    fromSessionId,
-  } = {}) {
-    assertWritable(scheduler?.isReadOnly)
-    const stateObj = getState()
-    const room = pickRoom(roomId, stateObj)
-    if (!room) throw new BotError('not-found', `Group "${String(roomId ?? '')}" does not exist.`)
-    const cleanText = trimString(text)
-    const cleanFiles = normalizeRoomFiles(files)
-    const cleanParts = Array.isArray(contentParts) ? contentParts.filter(p => p && typeof p === 'object') : []
-    const cleanExtras = Array.isArray(extraContextTexts)
-      ? extraContextTexts.map(s => trimString(s)).filter(Boolean)
-      : []
-    if (!cleanText && cleanFiles.length === 0 && cleanParts.length === 0 && cleanExtras.length === 0) {
-      throw new BotError('invalid', 'Message text or attachments are required.')
-    }
-
-    const postKey = roomPostKey(room.id, { requestId, expectedRelaySessionId, fromBotId, fromSessionId })
-    const postDigest = digest([cleanText, cleanFiles, cleanParts, cleanExtras, intent, to, report_back, via])
-    const receipt = await mutateRoom(room.id, async (target, draft) => {
-      if (expectedRelaySessionId && expectedRelaySessionId !== target.sessionId) {
-        throw new BotError('stale', 'This group has moved to a different session.')
-      }
-      if (fromBotId) {
-        const owner = ownerOf?.(fromSessionId)
-        if (!owner || owner.blocked || owner.bot?.id !== fromBotId || draft.bots[fromBotId]?.private ||
-            (!isMain?.(fromBotId) && !target.members.includes(fromBotId))) {
-          throw new BotError('forbidden', 'This Bot can no longer post to the group.')
-        }
-      }
-      if (!writableCoordDb()) throw new BotError('unavailable', 'Group delivery storage is unavailable.')
-      const stored = ledger.findByPostKey(groupBook(target.id), postKey)
-      if (stored) {
-        if (stored.postDigest !== postDigest) throw new BotError('conflict', 'Group request ID already used for different content.')
-        if (stored.seq <= (target.seq ?? 0)) return { __skipSave: true, value: postReceipt(stored, true) }
-        await reconcileLedger(target, postKey)
-        return postReceipt(stored)
-      }
-      const members = target.members.map(id => draft.bots[id]).filter(Boolean)
-      const explicit = Array.isArray(to) ? to.map(ref => resolveMemberBot(draft, ref)).filter(b => b && target.members.includes(b.id)) : []
-      const route = intent === 'notice' ? roomVisible() : resolveUserInvite({
-        members, adminId: target.admin, mode: target.mode ?? 'admin',
-        mentions: explicit.length ? { all: false, found: explicit } : parseMentions(cleanText, members),
-      })
-      if (memberStops.get(target.id)?.pending || route.to?.some(id => isMemberStopping(target.id, id))) {
-        throw new BotError('conflict', 'The group or recipient is stopping. Try sending again after it has stopped.')
-      }
-      const reportId = intent === 'request' && report_back === true ? randomUUID() : undefined
-      if (reportId && !fromBotId) throw new BotError('invalid', 'report_back requires a calling Bot session.')
-      delete target.stoppedAt
-      delete target.idlePaused
-      const caller = fromSessionId ? ownerOf?.(fromSessionId) : undefined
-      const reportOrigin = reportId ? {
-        parentWorkId: callerWorkId, fromTaskId: caller?.task?.id, fromRoomId: caller?.room?.id,
-      } : undefined
-      const row = await appendRoomRow(target, {
-        from: fromBotId ?? 'user', fromName: authorName, text: cleanText,
-        openingPost: true, postKey, postDigest, route, intent,
-        ...(via !== undefined ? { via } : {}),
-        ...(cleanFiles.length ? { files: cleanFiles } : {}),
-        ...(cleanExtras.length || cleanParts.length ? { contextDigest: digest([cleanParts, cleanExtras]) } : {}),
-        relaySessionId: target.sessionId,
-        ...(expectedRelaySessionId && relayMessageIds?.length ? { relayMessageIds } : {}),
-        ...(expectedRelaySessionId && discardedRelayContextIds?.length ? { discardedRelayContextIds } : {}),
-        ...(reportId ? { reportId, reportOrigin, reportWorkId: 'room-report:' + reportId, scopedReport: explicit.length > 0 } : {}),
-      })
-      registerInvitations(coordDb(), target, row, roomReports())
-      return postReceipt(row)
-    })
-    if (!receipt) throw new BotError('not-found', 'This group no longer exists.')
-    if (receipt.reportBack) receipt.reportBack = roomReports()?.getReportById(receipt.reportBack.id) ?? receipt.reportBack
-    if (receipt.replay) return receipt
-    const { row, route } = receipt
-    publishRow(row)
-    await groupGoals()?.goalUserMessage?.(room.id)?.catch?.(err => warn('Group goal update failed', err))
-    if (intent !== 'notice') {
-      const latestRoom = findRoom(getState(), room.id)
-      if (!latestRoom) throw new BotError('stale', 'Group was deleted during delivery.')
-      roomReports()?.enterLate?.(row.reportId ?? room.id)
-      void wakeInvitedSpeakers({
-        room: latestRoom, inviteRoute: route, postKey,
-        triggerText: cleanText, senderLabel: authorName, ordered: Boolean(route?.ordered),
-        files: cleanFiles, contentParts: cleanParts, extraContextTexts: cleanExtras,
-      }).catch(err => warn('Group delivery failed', err)).finally(() => {
-        roomReports()?.leaveLate?.(row.reportId ?? room.id)
-        void roomReports()?.settleRoomReports?.(room.id)?.catch(err => warn('Group report failed', err))
-      })
-    } else {
-      await roomReports()?.settleRoomReports?.(room.id)
-    }
-    return receipt
-  }
-
-  async function callInGroup({
-    roomId,
-    callerBot,
-    targetBot,
-    text,
-    parentWorkId,
-    follows,
-  }) {
-    assertWritable(scheduler?.isReadOnly)
-    const stateObj = getState()
-    const room = findRoom(stateObj, roomId)
-    if (!room) throw new BotError('not-found', `Group "${String(roomId ?? '')}" does not exist.`)
-    if (!callerBot || !(room.members ?? []).includes(callerBot.id)) {
-      throw new BotError('forbidden', `Caller Bot "${callerBot?.name ?? ''}" is not a member of group "${room.name}".`)
-    }
-    if (!targetBot || !(room.members ?? []).includes(targetBot.id)) {
-      throw new BotError('forbidden', `Target Bot "${targetBot?.name ?? ''}" is not a member of group "${room.name}".`)
-    }
-    if (callerBot.id === targetBot.id) {
-      throw new BotError('invalid', 'Cannot delegate to yourself inside a group.')
-    }
-    if (waitsOnMember(coordDb(), room.id, callerBot.id, targetBot.id, { callerWorkId: parentWorkId })) {
-      throw new BotError(
-        'conflict',
-        `${targetBot.name} is already waiting on your work in "${room.name}". Use omnimux_bot_ask_back or reply with your result.`,
-      )
-    }
-
-    const cleanText = trimString(text)
-    if (!cleanText) throw new BotError('invalid', 'Delegation text is required.')
-
-    const callerIsCurrent = memberStopGuard(room.id, callerBot.id)
-    const targetIsCurrent = memberStopGuard(room.id, targetBot.id)
-    const canCall = () => callerIsCurrent() && targetIsCurrent()
-    if (!canCall()) throw new BotError('stale', 'The group or member is stopping.')
-    const targetSessionId = await ensureMemberSession(room, targetBot, { callerBotId: callerBot.id })
-    let childWorkId
-    const callId = `gcall-${randomUUID()}`
-    const route = roomCall([targetBot.id], { expectsResult: true, follows, callId, parentWorkId })
-    const row = await mutateRoom(room.id, target => {
-      if (!canCall() || target.sessionId !== room.sessionId || target.sessions?.[targetBot.id] !== targetSessionId ||
-          !target.members.includes(callerBot.id) || !target.members.includes(targetBot.id) || target.stoppedAt) {
-        throw new BotError('stale', 'The group changed before delegation.')
-      }
-      return appendRoomRow(target, {
-        from: callerBot.id, fromName: callerBot.name, to: [targetBot.id], text: cleanText, route, callId,
-      })
-    })
-    if (!row) throw new BotError('not-found', 'Group no longer exists.')
-    if (!canCall()) throw new BotError('stale', 'The group or member stopped before delegation.')
-
-    // Persist the intent before creating any required dependency. A failed
-    // write or registration must never leave a child the caller waits on.
-    if (writableCoordDb()) {
-      const db = coordDb()
-      childWorkId = db.transaction(() => {
-        const { work } = db.createWork({
-          botId: targetBot.id, kind: 'room_work', originKind: 'group', roomId: room.id,
-          logicalAddress: roomMemberAddress(room.id, targetBot.id),
-          parentWorkId, status: 'idle', sessionId: targetSessionId, workspaceDir: room.workDir || undefined,
-          title: `${room.name}: ${callerBot.name} -> ${targetBot.name}`,
-          meta: { callId, callerBotId: callerBot.id, routeKind: 'call', follows, callSeq: row.seq, relay: room.sessionId },
-        })
-        if (parentWorkId) {
-          db.createCall({
-            callId, parentWorkId, childWorkId: work.workId, callerBotId: callerBot.id,
-            calleeBotId: targetBot.id, visibleScope: 'room', roomId: room.id,
-            initialMessage: { text: cleanText }, meta: follows ? { follows } : undefined,
-          })
-        }
-        roomReports()?.expandScopedReports?.(room.id, callerBot.id, [targetBot])
-        return work.workId
-      })
-    }
-
-    const turnResult = await runMemberTurn({
-      roomId: room.id,
-      botId: targetBot.id,
-      triggerText: cleanText,
-      senderLabel: callerBot.name,
-      callerName: callerBot.name,
-      routeKind: 'call',
-      callId,
-      parentWorkId,
-      askedBy: callerBot.id,
-      workId: childWorkId,
-      waitGraceMs: graceMs,
-    })
-
-    if (turnResult.yielded) {
-      return {
-        accepted: true,
-        status: 'working',
-        roomId: room.id,
-        callId,
-        workId: childWorkId,
-        targetBotId: targetBot.id,
-        targetName: targetBot.name,
-        message: `${targetBot.name} has a pending call ${callId} in group "${room.name}" (yielded after ${graceMs}ms).`,
-      }
-    }
-
-    if (parentWorkId && callId && writableCoordDb()) {
-      const msg = coordDb().listInbox(parentWorkId, { unreadOnly: true, includeNotes: false })
-        .find(m => m.kind === 'result' && m.callId === callId)
-      if (msg) {
-        try { coordDb().ackInboxSeq(parentWorkId, msg.seq) } catch {}
-      }
-    }
-
-    return {
-      accepted: true,
-      status: turnResult.status ?? 'done',
-      roomId: room.id,
-      callId,
-      workId: childWorkId,
-      targetBotId: targetBot.id,
-      targetName: targetBot.name,
-      reply: turnResult.text ?? '',
-      passed: Boolean(turnResult.passed),
-    }
-  }
+  const {
+    createGroup,
+    updateGroup,
+    deleteGroup,
+    postUserMessage,
+    callInGroup,
+  } = createGroupCrudActions({
+    ctx,
+    getState,
+    ownerOf,
+    isMain,
+    roster,
+    privacy,
+    scheduler,
+    extraFolders,
+    runtimeConfig,
+    ledger,
+    emitRoomEvent,
+    onStateChanged,
+    onGroupDeleted,
+    graceMs,
+    warn,
+    memberStops,
+    groupTasks,
+    groupGoals,
+    roomReports,
+    findRoom,
+    coordDb,
+    writableCoordDb,
+    mutateState,
+    mutateRoom,
+    memberStopGuard,
+    withStoppingMembers,
+    isMemberStopping,
+    validateMembers,
+    validatePermission,
+    resolveRoomWorkDirs,
+    reconcileLedger,
+    appendRoomRow,
+    publishRow,
+    ensureMemberSession,
+    ensureRoomSession,
+    runMemberTurn,
+    wakeInvitedSpeakers,
+    stopMembers,
+    assertStopped,
+    stopRoomWork,
+  })
 
   // Include intents durable in the ledger but not yet checkpointed in SQLite.
   // The post-commit recovery callbacks must see the stop before they can run.
@@ -2771,284 +1988,23 @@ export function createGroupsService(ctx, {
     })
   }
 
-  function resolveToolCaller(agent) {
-    const id = agent?.id ?? agent?.session?.id ?? agent?.sessionId
-    if (!id) return undefined
-    const owner = ownerOf?.(id)
-    if (!owner || owner.blocked || !owner.bot) return undefined
-    const live = ctx.agents?.get?.(id)
-    if (live && live !== agent) return undefined
-    return { sessionId: id, owner, bot: owner.bot }
-  }
-
-  const allRooms = () => Object.values(getState()?.rooms ?? {}).filter(Boolean)
-  const visibleRoomsFor = botId => allRooms().filter(r => isMain?.(botId) || (r.members ?? []).includes(botId))
-
-  function requireCallerScope(context) {
-    const caller = resolveToolCaller(context?.agent)
-    if (!caller) {
-      throw new BotError('forbidden', 'Only a Bot session can call group tools.')
-    }
-    return { sid: caller.sessionId, owner: caller.owner, bot: caller.bot }
-  }
-
-  function assertMainBot(owner, action) {
-    if (!isMain?.(owner?.bot?.id)) {
-      throw new BotError('forbidden', `Only a Main Bot can ${action}.`)
-    }
-  }
-
-  function assertGroupManager(owner, room, action) {
-    const isMainBot = Boolean(isMain?.(owner?.bot?.id))
-    const isAdmin = room.admin === owner.bot.id && owner.groupMember && owner.room?.id === room.id
-    if (!isMainBot && !isAdmin) {
-      throw new BotError('forbidden', `Only a Main Bot or group admin can ${action}.`)
-    }
-  }
-
-  function assertGroupReader(owner, room) {
-    if (isMain?.(owner?.bot?.id)) return
-    if ((room.members ?? []).includes(owner.bot.id)) return
-    throw new BotError('forbidden', `Bot "${owner.bot.name}" is not a member of group "${room.name}".`)
-  }
-
-  const groupCreateTool = defineTool({
-    name: 'omnimux_bot_group_create',
-    description: 'Create a new multi-Bot group chat room with 2 to 12 non-private members, admin, reply mode, notice, and workspace dirs.',
-    parameters: {
-      name: { type: 'string', description: 'Optional unique group name; auto-generated from members if omitted.' },
-      members: { type: 'array', required: true, items: { type: 'string' }, description: '2-12 Bot names or IDs.' },
-      admin: { type: 'string', description: 'Optional admin Bot name or ID within members.' },
-      reply_mode: { type: 'string', enum: ['admin', 'everyone'], description: 'Default responder mode.' },
-      notice: { type: 'string', description: 'Optional pinned group notice (max 2000 chars).' },
-      work_dir: { type: 'string', description: 'Optional shared working directory.' },
-      extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Up to 8 extra readable/writable directories.' },
-      section: { type: 'string', description: 'Optional sidebar section name or ID.' },
-    },
-    output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
-    },
-    async execute(args, context) {
-      const { owner } = requireCallerScope(context)
-      assertMainBot(owner, 'create groups')
-      if (args?.permission !== undefined) {
-        throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
-      }
-      const room = await createGroup(args, { exec: { ...context, name: 'omnimux_bot_group_create' }, actor: 'bot' })
-      return JSON.stringify({
-        ok: true,
-        id: room.id,
-        name: room.name,
-        members: room.members,
-        admin: room.admin,
-        mode: room.mode,
-      })
-    },
+  const { tools, disposers } = createGroupTools({
+    ctx,
+    getState,
+    ownerOf,
+    isMain,
+    privacy,
+    coordDb,
+    hasCoordDb,
+    isSpeakingInRoom,
+    readRoomHistory,
+    createGroup,
+    updateGroup,
+    deleteGroup,
+    postUserMessage,
+    hasActiveRoomTurns,
+    hasActiveRoomCalls,
   })
-
-  const groupUpdateTool = defineTool({
-    name: 'omnimux_bot_group_update',
-    description: 'Modify an existing group room name, members, admin, reply mode, notice, or workspace settings.',
-    parameters: {
-      group: { type: 'string', required: true, description: 'Group ID or name.' },
-      name: { type: 'string', description: 'New unique group name.' },
-      members: { type: 'array', items: { type: 'string' }, description: 'Full replacement 2-12 member list.' },
-      add_members: { type: 'array', items: { type: 'string' }, description: 'Bot names or IDs to add.' },
-      remove_members: { type: 'array', items: { type: 'string' }, description: 'Bot names or IDs to remove.' },
-      admin: { type: 'string', description: 'New admin Bot, or "none" to clear.' },
-      reply_mode: { type: 'string', enum: ['admin', 'everyone'], description: 'Responder mode.' },
-      notice: { type: 'string', description: 'Pinned notice (max 2000 chars).' },
-      work_dir: { type: 'string', description: 'Working dir (Main Bot only).' },
-      extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Extra dirs (Main Bot only).' },
-      section: { type: 'string', description: 'Sidebar section (Main Bot only).' },
-    },
-    output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
-    },
-    async execute(args, context) {
-      const { owner } = requireCallerScope(context)
-      const room = pickRoom(args?.group, getState())
-      if (!room) throw new BotError('not-found', `Group "${String(args?.group ?? '')}" does not exist.`)
-      assertGroupManager(owner, room, 'update this group')
-      if (args?.permission !== undefined) {
-        throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
-      }
-      const touchesHostConfig = args?.work_dir !== undefined || args?.extra_dirs !== undefined || args?.section !== undefined
-      if (touchesHostConfig && !isMain?.(owner?.bot?.id)) {
-        throw new BotError('forbidden', 'Only a Main Bot can change group work_dir, extra_dirs, or section.')
-      }
-      const updated = await updateGroup(room.id, args, { exec: { ...context, name: 'omnimux_bot_group_update' }, actor: 'bot' })
-      return JSON.stringify({
-        ok: true,
-        id: updated.id,
-        name: updated.name,
-        members: updated.members,
-        admin: updated.admin,
-        mode: updated.mode,
-      })
-    },
-  })
-
-  const groupDeleteTool = defineTool({
-    name: 'omnimux_bot_group_delete',
-    description: 'Permanently remove a group chat room and discard its ledger history. Requires confirm: true.',
-    parameters: {
-      group: { type: 'string', required: true, description: 'Group ID or name to delete.' },
-      confirm: { type: 'boolean', required: true, description: 'Must be true to confirm permanent deletion.' },
-    },
-    output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
-    },
-    async execute(args, context) {
-      const { owner } = requireCallerScope(context)
-      assertMainBot(owner, 'delete groups')
-      if (args?.confirm !== true) {
-        return JSON.stringify({
-          ok: false,
-          error: 'confirmation-required',
-          message: 'Deleting a group permanently removes its ledger and stops active turns. Pass confirm: true to proceed.',
-        })
-      }
-      const room = pickRoom(args?.group, getState())
-      if (!room) throw new BotError('not-found', `Group "${String(args?.group ?? '')}" does not exist.`)
-      if (hasActiveRoomTurns(room.id) || hasActiveRoomCalls(room.id)) {
-        throw new BotError('busy', `Group "${room.name}" is in the middle of a round. Delete it after the round ends.`)
-      }
-      const res = await deleteGroup(room.id)
-      return JSON.stringify({ ok: true, ...res })
-    },
-  })
-
-  const groupPostTool = defineTool({
-    name: 'omnimux_bot_group_post',
-    description: 'Post a message into a group chat as a request, kickoff invite, or passive visible notice, optionally requesting a completion report.',
-    parameters: {
-      group: { type: 'string', required: true, description: 'Target group ID or name.' },
-      text: { type: 'string', required: true, description: 'Message content to post.' },
-      to: { type: 'array', items: { type: 'string' }, description: 'Optional target member names or IDs to invite.' },
-      intent: { type: 'string', enum: ['request', 'notice', 'chat'], description: 'Delivery intent.' },
-      report_back: { type: 'boolean', description: 'Await room settlement report when intent is request.' },
-      request_id: { type: 'string', description: 'Reuse this ID (up to 200 characters) only to retry the same post.' },
-    },
-    output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
-    },
-    async execute(args, context) {
-      const { sid, owner, bot } = requireCallerScope(context)
-      if (bot.private === true) {
-        throw new BotError('forbidden', 'Private Bots cannot post to group chats.')
-      }
-      const room = pickRoom(args?.group, getState())
-      if (!room) throw new BotError('not-found', `Group "${String(args?.group ?? '')}" does not exist.`)
-      assertGroupReader(owner, room)
-      if (owner.groupMember && owner.room?.id === room.id && isSpeakingInRoom(bot.id, room.id)) {
-        throw new BotError('forbidden', 'You cannot call omnimux_bot_group_post during your own speaking turn in this group; reply directly instead.')
-      }
-      const intent = args?.intent ?? 'request'
-      if (intent === 'notice' && args?.report_back === true) {
-        throw new BotError('invalid', 'report_back cannot be enabled when intent is notice.')
-      }
-      const callerInfo = await privacy?.callerOf?.(context)
-      const activeWork = callerInfo?.work ?? (hasCoordDb() ? coordDb().getWorkBySessionId(sid) : undefined)
-      if (activeWork?.privacyScoped === true && !privacy?.isOutboundApproved?.(context)) {
-        throw new BotError('forbidden', 'Posting to a group chat from a privacy-scoped work requires user approval.')
-      }
-      const res = await postUserMessage({
-        roomId: room.id,
-        text: args?.text,
-        authorName: bot.name,
-        fromBotId: bot.id,
-        requestId: args.request_id,
-        intent,
-        to: args?.to,
-        report_back: Boolean(args?.report_back),
-        callerWorkId: activeWork?.workId,
-        fromSessionId: sid,
-      })
-      return JSON.stringify(res)
-    },
-  })
-
-  const groupReadTool = defineTool({
-    name: 'omnimux_bot_group_read',
-    description: 'Inspect or search recent transcript rows in a group chat by sequence cursor or search query.',
-    parameters: {
-      group: { type: 'string', required: true, description: 'Group ID or name.' },
-      seq: { type: 'integer', description: 'Center output around this message sequence number.' },
-      before_seq: { type: 'integer', description: 'Read older messages strictly before this sequence number.' },
-      query: { type: 'string', description: 'Keyword query across the group ledger.' },
-      limit: { type: 'integer', description: 'Maximum rows to return (default 40).' },
-    },
-    output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
-    },
-    async execute(args, context) {
-      const { owner } = requireCallerScope(context)
-      const room = pickRoom(args?.group, getState())
-      if (!room) throw new BotError('not-found', `Group "${String(args?.group ?? '')}" does not exist.`)
-      assertGroupReader(owner, room)
-      const result = readRoomHistory(room.id, {
-        seq: args?.seq,
-        beforeSeq: args?.before_seq,
-        limit: args?.limit,
-        query: args?.query,
-      })
-      return JSON.stringify(result)
-    },
-  })
-
-  const toolEntries = [
-    {
-      def: groupCreateTool,
-      when: ({ agent }) => {
-        const caller = resolveToolCaller(agent)
-        return Boolean(caller && isMain?.(caller.bot.id))
-      },
-    },
-    {
-      def: groupUpdateTool,
-      when: ({ agent }) => {
-        const caller = resolveToolCaller(agent)
-        if (!caller) return false
-        if (isMain?.(caller.bot.id)) return allRooms().length > 0
-        return Boolean(caller.owner.groupMember && caller.owner.room && caller.owner.room.admin === caller.bot.id)
-      },
-    },
-    {
-      def: groupDeleteTool,
-      when: ({ agent }) => {
-        const caller = resolveToolCaller(agent)
-        return Boolean(caller && isMain?.(caller.bot.id) && allRooms().length > 0)
-      },
-    },
-    {
-      def: groupPostTool,
-      when: ({ agent }) => {
-        const caller = resolveToolCaller(agent)
-        return Boolean(caller && visibleRoomsFor(caller.bot.id).length > 0)
-      },
-    },
-    {
-      def: groupReadTool,
-      when: ({ agent }) => {
-        const caller = resolveToolCaller(agent)
-        return Boolean(caller && visibleRoomsFor(caller.bot.id).length > 0)
-      },
-    },
-  ]
-  const tools = toolEntries.map(entry => entry.def)
-  const disposers = []
-  if (typeof ctx.tools?.register === 'function') {
-    for (const entry of toolEntries) {
-      const off = registerBotTool(ctx.tools, entry.def, entry.when)
-      if (typeof off === 'function') disposers.push(off)
-    }
-  }
 
   return {
     pickRoom: (ref) => pickRoom(ref, getState()),
