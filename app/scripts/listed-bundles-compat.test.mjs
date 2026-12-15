@@ -99,9 +99,7 @@ for (const workspace of ['dsh-desktop-next']) {
       assert.deepEqual(entry.platforms, ['darwin'])
     }
   })
-  test('Desktop Next loads Computer Use from Web without the retired installer', async () => {
-    const { OFFICIAL_ON_DEMAND_CATALOG: entries } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-official-bundles')).href)
-    assert.equal(entries.some(item => item.packageName === '@deepseek-ai/dsh-cua-bundle'), false)
+  test('Desktop Next loads Computer Use from Web without the retired installer', () => {
     const webPath = require.resolve('@deepseek-ai/dsh-web-app/package.json')
     assert.equal(Object.hasOwn(manifest.dependencies, '@deepseek-ai/dsh-cua-bundle'), false)
     const web = JSON.parse(readFileSync(webPath, 'utf8'))

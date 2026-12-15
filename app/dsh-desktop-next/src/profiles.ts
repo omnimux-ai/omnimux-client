@@ -7,6 +7,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import {
   assertBundlePlatform,
   bundlePatchPaths,
+  composeEntries,
   evaluatePluginCompatibility,
   getDshRuntimeVersion,
   initProfile,
@@ -53,7 +54,6 @@ export {
 } from './profile-identity.ts'
 
 const NEXT_BUNDLE_PATCH = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url))
-const WEB_APP = '@deepseek-ai/dsh-web-app'
 /** How long removing on-demand bundles of another DSH release may hold up a Host start; pnpm runs offline. */
 const ON_DEMAND_REMOVAL_TIMEOUT_MS = 30_000
 export const AA_PACKAGE = '@agents-anywhere/dsh-bridge-next'
@@ -654,11 +654,6 @@ export function loadNextProfile(
 
 function appendNextBundleLayer(profile: Profile, packageDir: string): void {
   const patches = loadOverlayPatches('dsh-desktop-next', NEXT_BUNDLE_PATCH)
-  if (profile.layers.some(layer => layer.packageName === WEB_APP)) {
-    // The Web bundle now owns the nested cua-runtime group. Only suppress
-    // App Cast, since this desktop has no GPU frame receiver.
-    patches.push({ id: 'app-cast', name: '@deepseek-ai/dsh-app-cast', disabled: true })
-  }
   profile.layers.push({ packageName: 'dsh-desktop-next', packageDir, patchPaths: [NEXT_BUNDLE_PATCH], patches })
 }
 
@@ -715,5 +710,14 @@ export function readNextProfilePatches(
     installAnchor: NEXT_PACKAGE, cwd: process.cwd(), home, startedBundles: profile.layers.map(layer => layer.packageName),
     ...profileOverlays('dsh-desktop-next', overlays),
     telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED }
-  return readProfilePatches('dsh-desktop-next', context, profile)
+  const patches = readProfilePatches('dsh-desktop-next', context, profile)
+  const runtime = composeEntries([patches]).find(row => row.id === 'cua-runtime' && row.name === '@deepseek-ai/dsh-cua/runtime-group')
+  const appCast = { id: 'app-cast', name: '@deepseek-ai/dsh-app-cast', disabled: true }
+  // There is no GPU frame receiver in this desktop. Keep the App Cast
+  // restriction in effect after profile, home and launch overrides.
+  if (runtime?.group && Array.isArray(runtime.config)
+      && runtime.config.some(row => row?.id === appCast.id && row.name === appCast.name)) {
+    patches.push(appCast)
+  }
+  return patches
 }

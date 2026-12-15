@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -356,6 +356,7 @@ it.each(['desktop', 'work', 'default'])('offers the Browser in %s without enabli
 })
 
 it('keeps the built-in Computer Use platform guards and hides unsupported App Cast on boot and reload', () => {
+  expect(ON_DEMAND_BUNDLES).not.toContain('@deepseek-ai/dsh-cua-bundle')
   const manager = profiles()
   const dir = manager.ensure('desktop')
   const profile = loadNextProfile(dir, manager.home)
@@ -371,7 +372,7 @@ it('keeps the built-in Computer Use platform guards and hides unsupported App Ca
   const upstream = runtimeRows(upstreamRows)
   const platformGuard = upstreamRows.find(row => row.id === 'ui-cua')?.disabled
   expect(platformGuard).toEqual({ __jsExpr: "process.platform !== 'darwin' && process.platform !== 'win32'" })
-  const initial = composeEntries([...profile.layers.map(layer => layer.patches), profile.patches])
+  const initial = composeEntries([readNextProfilePatches(dir, manager.home, [], profile.patches)])
   const reloaded = composeEntries([readNextProfilePatches(dir, manager.home, [])])
   for (const rows of [initial, reloaded]) {
     const ui = rows.find(row => row.id === 'ui-cua')
@@ -385,6 +386,25 @@ it('keeps the built-in Computer Use platform guards and hides unsupported App Ca
       expect(children.find(row => row.id === id)).toEqual(original)
     }
   }
+})
+
+it.each(['profile', 'home', 'launch'])('keeps App Cast disabled after applying %s overrides', layer => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const patch = '- id: app-cast\n  disabled: false\n- id: ui-cua\n  config: {enabled: true}\n'
+  const path = layer === 'profile' ? join(dir, 'cordis.patch.yml')
+    : join(manager.home, layer === 'home' ? 'cordis.patch.yml' : 'launch.patch.yml')
+  writeFileSync(path, patch)
+  const profile = loadNextProfile(dir, manager.home)
+  const overlays = layer === 'launch' ? [path] : []
+  for (const pending of [profile.patches, undefined]) {
+    const rows = composeEntries([readNextProfilePatches(dir, manager.home, overlays, pending)])
+    const runtime = rows.find(row => row.id === 'cua-runtime')
+    expect(Array.isArray(runtime?.config)).toBe(true)
+    expect(runtime!.config.find((row: { id: string }) => row.id === 'app-cast')?.disabled).toBe(true)
+    expect(rows.find(row => row.id === 'ui-cua')?.config).toMatchObject({ enabled: true })
+  }
+  expect(readFileSync(path, 'utf8')).toBe(patch)
 })
 
 it.each([
@@ -464,6 +484,37 @@ it.each(['config: []', 'config: "unexpected"', 'config: *missing'])('rejects inv
   expect(() => loadNextProfile(dir, manager.home)).toThrow(/expected a mapping|unresolved alias/iu)
   expect(readFileSync(patch, 'utf8')).toBe(input)
   expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dsh.profile.bundles).toContain(legacyCuaBundle)
+})
+
+it.skipIf(process.platform === 'win32').each([true, false])('rejects a linked legacy Computer Use patch before consuming the old selection (target exists: %s)', targetExists => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const input = '- id: ui-cua\n  config: {blockPreview: true}\n'
+  const patch = seedLegacyComputerUse(dir, input)
+  const manifest = join(dir, 'package.json')
+  const manifestBefore = readFileSync(manifest, 'utf8')
+  const globalPatch = join(manager.home, cuaPatchFile)
+  if (targetExists) writeFileSync(globalPatch, input)
+  rmSync(patch)
+  symlinkSync(globalPatch, patch, 'file')
+  expect(() => loadNextProfile(dir, manager.home)).toThrow(/migration requires a regular profile file/iu)
+  expect(readFileSync(manifest, 'utf8')).toBe(manifestBefore)
+  expect(lstatSync(patch).isSymbolicLink()).toBe(true)
+  expect(existsSync(globalPatch)).toBe(targetExists)
+  if (targetExists) expect(readFileSync(globalPatch, 'utf8')).toBe(input)
+})
+
+it('migrates a regular legacy patch without rewriting another hard link to it', () => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const input = '- id: ui-cua\n  config: {blockPreview: true}\n'
+  const patch = seedLegacyComputerUse(dir, input)
+  const globalPatch = join(manager.home, cuaPatchFile)
+  linkSync(patch, globalPatch)
+  loadNextProfile(dir, manager.home)
+  expect(effectiveComputerUse([readNextProfilePatches(dir, manager.home, [])])).toEqual({ blockPreview: true, enabled: true })
+  expect(readFileSync(globalPatch, 'utf8')).toBe(input)
+  expect(lstatSync(patch).nlink).toBe(1)
 })
 
 it.each([

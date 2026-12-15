@@ -51,6 +51,25 @@ Reject a missing or skipped required bundle, profile selection loss, duplicate c
 - 恢复后通过：首启和重读得到预期布尔值，其他 Profile 保持原配置，全局和启动文件内容保持一致。
 - 覆盖边界：真实 Loader 和配置编辑器使用隔离配置及无设备访问的测试插件。未授予系统权限。
 
+### 旧选择迁移写入链接目标
+
+- 输入范围：已选用户的配置是普通文件、指向全局文件的符号链接、悬空链接或与全局文件同源的硬链接。
+- 性质：迁移只写当前 Profile 的目录项。拒绝符号链接时保留旧选择，硬链接迁移不影响另一个目录项。
+- 属性用例：`app/dsh-desktop-next/tests/profiles.spec.ts`
+- 撤回后失败：旧实现沿链接找到实际路径并写入。两个符号链接用例均未抛出预期的错误。
+- 恢复后通过：拒绝链接和悬空链接，原选择与全局文件保留。硬链接情形下全局文件字节不变，Profile 单独承载迁移结果。
+- 覆盖边界：文件系统用例在 macOS 验证，Windows 的文件符号链接依赖系统特权。
+- 兄弟路径：迁移时同时核查 Profile 清单和配置文件，二者均使用同目录临时文件进行替换。
+
+### 后续配置层重新启用 App Cast
+
+- 输入范围：Profile、全局或启动层显式恢复 App Cast，一并启用普通电脑操作。
+- 性质：桌面没有接收器。首次启动和重读均须保持 App Cast 关闭，保留电脑操作开关和其余驱动。
+- 属性用例：`app/dsh-desktop-next/tests/profiles.spec.ts`
+- 撤回后失败：三种输入都能覆盖原组合包层的禁用位，实际得到 disabled 为 false。
+- 恢复后通过：合成配置的内置组中 App Cast 为 disabled，电脑操作仍按原值启用，输入文件字节未变。
+- 兄弟路径：同时覆盖首次载入的待应用补丁和运行时配置重读。
+
 ## 旧标准变更
 
 - `app/dsh-desktop-next/tests/upstream-family/official-computer-use-row.spec.ts` :: `*`

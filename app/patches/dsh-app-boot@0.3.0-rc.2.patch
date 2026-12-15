@@ -1,5 +1,5 @@
 diff --git a/lib/index.js b/lib/index.js
-index c4e550d..99af3a1 100644
+index c4e550d..2d5c60f 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -536,6 +536,7 @@ function applyPatches(data, patches, warn = () => {}) {
@@ -29,7 +29,7 @@ index c4e550d..99af3a1 100644
  		if ("config" in overrides && target.group && Array.isArray(target.config)) unmount(target.config);
  		const overridden = keys.get(id) ?? /* @__PURE__ */ new Map();
  		keys.set(id, overridden);
-@@ -1276,6 +1289,13 @@ var Include = class extends EntryTree {
+@@ -1276,15 +1289,28 @@ var Include = class extends EntryTree {
  /** Upgrade the profile selection of Computer Use to its built-in settings row. */
  const retired = "@deepseek-ai/dsh-cua-bundle";
  const web = "@deepseek-ai/dsh-web-app";
@@ -40,10 +40,44 @@ index c4e550d..99af3a1 100644
 +function computerUseOverride(row) {
 +	return row.id === "ui-cua" && row.insert === void 0 && (!row.name || row.name === computerUsePackage);
 +}
++function migrationFile(path) {
++	const info = lstatSync(path, { throwIfNoEntry: false });
++	if (info && !info.isFile()) throw new Error(`Computer Use migration requires a regular profile file: ${path}`);
++	return info;
++}
  function replaceFile(path, contents) {
- 	const target = existsSync(path) ? realpathSync(path) : path;
- 	const temporary = target + "." + randomUUID();
-@@ -1326,16 +1346,19 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
+-	const target = existsSync(path) ? realpathSync(path) : path;
+-	const temporary = target + "." + randomUUID();
++	// Replace the profile's directory entry so a linked target cannot be rewritten.
++	const info = migrationFile(path);
++	const temporary = path + "." + randomUUID();
+ 	try {
+ 		writeFileSync(temporary, contents, {
+ 			flag: "wx",
+-			mode: existsSync(target) ? statSync(target).mode : 384
++			mode: info?.mode ?? 384
+ 		});
+-		renameSync(temporary, target);
++		renameSync(temporary, path);
+ 	} finally {
+ 		rmSync(temporary, { force: true });
+ 	}
+@@ -1314,9 +1340,12 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
+ 	const bundles = manifest.dsh?.profile?.bundles ?? [];
+ 	const selected = bundles.includes(retired);
+ 	if (!selected && !Object.hasOwn(manifest.dependencies ?? {}, retired)) return manifest;
++	const profile = realpathSync(dir);
++	const manifestPath = join(profile, "package.json");
++	migrationFile(manifestPath);
+ 	if (selected) {
+-		const path = join(dir, "cordis.patch.yml");
+-		const { document, rows } = sequence(existsSync(path) ? readFileSync(path, "utf8") : "[]", path);
++		const path = join(profile, "cordis.patch.yml");
++		const { document, rows } = sequence(migrationFile(path) ? readFileSync(path, "utf8") : "[]", path);
+ 		rows.flow = false;
+ 		const hasRows = rows.items.some((item) => {
+ 			const insert = isMap(item) && item.get("insert");
+@@ -1326,16 +1355,19 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
  			const source = join(webDirectory(), "cua.patch.yml");
  			rows.items.unshift(...sequence(readFileSync(source, "utf8"), source).rows.items);
  		}
@@ -73,7 +107,16 @@ index c4e550d..99af3a1 100644
  		replaceFile(path, String(document));
  	}
  	const next = { ...manifest };
-@@ -1674,7 +1697,14 @@ function prefixes(path) {
+@@ -1347,7 +1379,7 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
+ 		}
+ 	};
+ 	if (manifest.dependencies && Object.hasOwn(manifest.dependencies, retired)) next.dependencies = Object.fromEntries(Object.entries(manifest.dependencies).filter(([name]) => name !== retired));
+-	replaceFile(join(dir, "package.json"), JSON.stringify(next, void 0, 2) + "\n");
++	replaceFile(manifestPath, JSON.stringify(next, void 0, 2) + "\n");
+ 	return next;
+ }
+ //#endregion
+@@ -1674,7 +1706,14 @@ function prefixes(path) {
  	return canonical === configured ? [configured] : [configured, canonical];
  }
  function compileResolution(resolution) {
@@ -88,7 +131,7 @@ index c4e550d..99af3a1 100644
  		entries: new Map(resolution.entries.map((entry) => [entry.name, {
  			...entry,
  			realDir: canonicalPath(entry.packageDir)
-@@ -1987,6 +2017,11 @@ var ResolutionRouter = class {
+@@ -1987,6 +2026,11 @@ var ResolutionRouter = class {
  		const memo = layer.kind === "profile" && (cjs === void 0 || cjs.cacheable);
  		const name = barePackageName(request);
  		if (name === void 0) return void 0;
@@ -100,7 +143,7 @@ index c4e550d..99af3a1 100644
  		if (parentRoutes.selfReferenceName === void 0 || !memo) parentRoutes.selfReferenceName = selfReferenceName(parent);
  		if (parentRoutes.selfReferenceName === name || parentRoutes.selfReferenceName === null) {
  			const state = { route: { kind: "native" } };
-@@ -2104,6 +2139,8 @@ var ResolutionRouter = class {
+@@ -2104,6 +2148,8 @@ var ResolutionRouter = class {
  		const name = barePackageName(request);
  		const { layer } = parentRoutes;
  		if (name === void 0 || layer.kind !== "profile" || !layer.active || !resolution.localPackageNames.has(name)) return void 0;
@@ -109,7 +152,7 @@ index c4e550d..99af3a1 100644
  		const state = { route: { kind: "native" } };
  		parentRoutes.requests.set(request, state);
  		return state;
-@@ -3155,6 +3192,10 @@ function readBundlePatches(binName, context, initialProfile) {
+@@ -3155,6 +3201,10 @@ function readBundlePatches(binName, context, initialProfile) {
  * @throws When a present patch file or any overlay file is missing, unreadable, or not a patch list.
  */
  function readProfilePatches(binName, context, initialProfile) {
