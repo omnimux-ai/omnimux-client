@@ -909,7 +909,10 @@ export async function runBotsM2ParityFlow(
   await dock.waitFor({ state: 'visible', timeout: 25_000 })
   const denyCard = dock.locator('.omx-approval-card').first()
   await denyCard.waitFor({ state: 'visible', timeout: 20_000 })
-  await denyCard.locator('button', { hasText: /^(?:拒绝|Reject)$/u }).click()
+  await denyCard.locator('button', { hasText: /^(?:驳回|拒绝|Reject)$/u }).click()
+  const rejectEditor = denyCard.locator('.omx-reject-editor').first()
+  await rejectEditor.waitFor({ state: 'visible', timeout: 10_000 })
+  await rejectEditor.locator('button', { hasText: /^(?:确认驳回|Confirm reject)$/u }).click()
   await waitForResponseText(session.page, 'M2_HIDDEN_DENY_REPORTED', 25_000)
   assert.equal(existsSync(outsideDenyFile), false, 'Rejected hidden approval must NOT write outside file')
 
