@@ -38,7 +38,7 @@
       "version": "0.1.5",
       "path": "plugins/plugins/omnimux-clip",
       "spec": "link:../../plugins/plugins/omnimux-clip",
-      "contentHash": "sha256:3935f7250323a4831a95958e7897e93fe30ebadb02afac378b3debe463eeb118"
+      "contentHash": "sha256:f6a6df19948cba932ad311079ac0c48823842fda31b3ab56269d9e74fc7bad77"
     },
     {
       "name": "omnimux-inspiration",
@@ -73,14 +73,14 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-viewer",
       "spec": "link:../../plugins/plugins/omnimux-viewer",
-      "contentHash": "sha256:34941b3200aae86713d566648d53ebd5c049237cbbd5422a293440b99b45f031"
+      "contentHash": "sha256:94ac915a4bc7c067d8107fe6bb4bd8f6e96d8578e406d05d85da80645f53978c"
     },
     {
       "name": "omnimux-workflow",
       "version": "1.0.0-rc.6",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:c51a7783d367f594777bc361dad9a9e9363060d5eff927198d0b420333792232"
+      "contentHash": "sha256:d24d35c7fc91e72e350f49f9808e05fb058cf357e776c2251502a38f991d75e0"
     }
   ]
 }

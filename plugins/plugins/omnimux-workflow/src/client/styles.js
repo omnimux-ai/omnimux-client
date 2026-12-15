@@ -2162,21 +2162,6 @@ export const WORKFLOW_CSS = `
   gap: 6px;
 }
 
-.omnimux-tab-info-icon {
-  font-size: 13px;
-  color: var(--dsw-alias-label-tertiary);
-  opacity: 0.8;
-  cursor: help;
-  display: inline-flex;
-  align-items: center;
-  user-select: none;
-  transition: opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-}
-.omnimux-tab-info-icon:hover {
-  opacity: 1;
-  color: var(--dsw-alias-label-secondary);
-}
-
 .omnimux-create-page-btn {
   height: 32px;
   margin-bottom: 6px;
@@ -2634,7 +2619,6 @@ export const WORKFLOW_CSS = `
   .omnimux-workflow-app-card .omnimux-workflow-app-card-more,
   .omnimux-new-project-name,
   .omnimux-project-crumb-link,
-  .omnimux-tab-info-icon,
   .omnimux-page-card,
   .omnimux-project-folder-card,
   .omnimux-assets-tab .omnimux-assets-action-card,

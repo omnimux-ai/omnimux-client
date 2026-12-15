@@ -2,10 +2,10 @@
  * Media interface copy keyed by English source text.
  */
 export const zhV1Media = {
-  " · {0}-bit {1}": "{0} 位 {1}",
-  " · {0}-channel source": "{0} 声道源",
-  " · timeline edited since this analysis, re-analyze to update": "时间轴在本次分析后已变动，请重新分析以更新",
-  " · up to {0} source channels": "最多 {0} 个源声道",
+  " · {0}-bit {1}": "，{0} 位 {1}",
+  " · {0}-channel source": "，{0} 声道源",
+  " · timeline edited since this analysis, re-analyze to update": "（时间轴在本次分析后已变动，请重新分析以更新）",
+  " · up to {0} source channels": "，最多 {0} 个源声道",
   " (5.1: L R C LFE Ls Rs)": "（5.1：L R C LFE Ls Rs）",
   "-∞ dB": "-∞ dB",
   ", exposure": "，曝光",

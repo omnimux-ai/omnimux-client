@@ -10,7 +10,7 @@
    - `omnimux-workflow`（44 处运行态及 5 处加速方案兜底）与 `omnimux-clip`（92 处 EN 字典 key 通过展示层规范化）彻底清除界面可见中点分隔符（U+00B7）与 Emoji 图标，同时不破坏 `clip-i18n.test.js` 键名校验。
 2. **P1 死控件、错误提示与冗余状态清理**：
    - 删除 `PromptTokenEditor` 无点击事件的 `提示词助手` 死按钮与装饰性 `T |` 分隔。
-   - 修复 `ProjectAssetsView` 错误提示与 `videoComposition` 硬编码假时长 `0:31`。
+   - 调整 `ProjectAssetsView` 加入画布提示文案并下移视频时长，清理 `videoComposition` 硬编码假时长 `0:31`。
    - 清理 `omnimux-viewer` 无报错粘贴成功提示、视频卡片误写 `下载原图`、行业词 `当前模特原图`、`MediaViewerComposerData` 自造默认通道标签与 `卡槽`/`入槽`/`执行中枢` 工程黑话。
    - 清理 `CanvasRelinkDialog` 大量重复 `已在线` 绿色徽章与原始 `SHA-256` 哈希、压平 `ClipExportRecipeDialog` 四联卡片统计。
    - 隐藏选项数少于 2 的单选项选择器（`VoicePickerDialog`、`AppTab`、`MediaConfigControls`；保留画布参数弹窗既有 `CfgSegment` 单选项只读能力展示契约）。
@@ -59,6 +59,14 @@
   属性测试改为断言视频封面无叠层角标，同时信息行时长具备正常前景文本色。
 - `plugins/plugins/omnimux-viewer/src/media-viewer/media-config-controls.e2e.test.js` :: `Step 3: 分段控制器（Track & Pill）对齐 design.md §2.2`
   移除破坏浅色主题的 `#1c1c1f` 暗色硬编码回退，保留纯净 `--dsw-alias-bg-layer-2` Token 校验。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/cascade-panel-opaque.e2e.test.js` :: `契约验证: 图像生成浮层面板取消透明效果并具备不透明实体底色 (AC-1 & AC-2)`
+  移除 `.omx-popover-shell`、`.omx-cascade-panel`、`.omx-op-mode-popover` 与 `.omx-params-panel` 对暗色硬编码 `#1c1c1f` 回退的断言，改测纯净 `var(--dsw-alias-bg-layer-2)` Token 与无 `backdrop-filter` 契约。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/cascade-panel-opaque.e2e.test.js` :: `契约验证: 底部胶囊条触发按钮与激活态选项卡具备实体兜底底色 (AC-2)`
+  移除 `.omx-capsule-trigger:hover`、`.omx-capsule-trigger.is-active` 与 `.omx-mode-pill.is-active` 的 `#1c1c1f` 硬编码回退断言，改测 `--dsw-alias-bg-layer-2` 语义 Token。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/cascade-panel-opaque.e2e.test.js` :: `防御性安全门禁: 浮层规则均保留 --dsw-alias-bg-layer-2 + #1c1c1f 兜底，且全文件无未定义 --dsw-alias-bg-elevated`
+  同步更新门禁断言，确保浮层选择器均消费 `var(--dsw-alias-bg-layer-2)` 且显式禁止残留 `#1c1c1f` 与 `--dsw-alias-bg-elevated`。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/gpt-image-gateway-3071.e2e.test.js` :: `image channel switch retains ratio and narrows standard resolution/batch without widening`
+  切换至仅有单一 `1K` 清晰度选项的「标准版」后，改为断言隐藏冗余清晰度选择器（`.omx-subcol-clarity === null`），同时仍校验内部参数收窄至 `1K` 且切回「经济版」后恢复全部清晰度选项。
 - `plugins/plugins/omnimux-video/src/understand/understand.test.js` :: `keeps data.hook readable by the legacy breakdown parser`
   视频拆解提示词中的 Hook 标题由 `## ⚡ 黄金 3 秒 HOOK` 优化为纯净中文化 SaaS 术语 `## 黄金 3 秒钩子`（去除 Emoji 与英文缩写），保留底层 `[0-3秒] 黄金钩子 (Hook)` 解析契约，同步更新断言文本。
 - `plugins/plugins/omnimux-clip/src/client/clip-i18n.test.js` :: `zh dictionary entries all translate under zh and fall back under en`

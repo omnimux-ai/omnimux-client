@@ -212,6 +212,8 @@ test('formats UI messages while preserving user names in both locales', () => {
   const name = '海边 Scenes {1}'
   assert.equal(makeClipT('en')('Export for {0}', [name]), `Export for ${name}`)
   assert.equal(makeClipT('zh-CN')('Export for {0}', [name]), `为${name}导出`)
+  assert.equal(makeClipT('en')('Export for {0}', ['Clip · 1']), 'Export for Clip · 1')
+  assert.equal(makeClipT('en')(' · MP4 · '), ', MP4 ')
   assert.equal(makeClipT('zh-CN')('constructor'), 'constructor')
 })
 

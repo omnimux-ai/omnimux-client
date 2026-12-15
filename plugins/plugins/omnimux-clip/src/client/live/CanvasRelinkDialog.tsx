@@ -469,8 +469,6 @@ export function CanvasRelinkDialog({
     }
   };
 
-  const stateMetaParts = (_item: ReconcileItemReport): string[] => [];
-
   const unimportedCount = report?.unimportedUpstreams.length ?? 0;
 
   return (
@@ -601,16 +599,6 @@ export function CanvasRelinkDialog({
                             <div className="clip-relink-row-title" title={item.name}>
                               {item.name}
                             </div>
-                            {(() => {
-                              const parts = stateMetaParts(item);
-                              return parts.length > 0 ? (
-                                <div className="clip-relink-row-meta">
-                                  {parts.map((part) => (
-                                    <span key={part}>{part}</span>
-                                  ))}
-                                </div>
-                              ) : null;
-                            })()}
                           </div>
                           <span className="clip-relink-pill" data-tone={badge.tone}>
                             {badge.label}

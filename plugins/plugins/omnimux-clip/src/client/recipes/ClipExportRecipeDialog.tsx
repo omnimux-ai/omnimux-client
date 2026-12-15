@@ -276,6 +276,7 @@ export function ClipExportRecipeDialog({
     <Dialog open={isOpen} onOpenChange={(next) => { if (!next) onClose() }}>
       <DialogContent
         hideCloseButton
+        aria-describedby={undefined}
         className="clip-export-recipe-dialog absolute flex max-w-none flex-col gap-0 overflow-hidden p-0"
         style={dialogStyle}
         data-testid="clip-export-recipe-dialog"

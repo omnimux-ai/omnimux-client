@@ -372,7 +372,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
       id: 'highlights',
       label: trText('mediaViewer.view.highlights', '画廊'),
     },
-  ]), [trText, thumbnailsList.length]);
+  ]), [trText]);
 
   const galleryFilterTabs = React.useMemo(() => ([
     { id: 'all', label: trText('mediaViewer.filter.all', '全部') },

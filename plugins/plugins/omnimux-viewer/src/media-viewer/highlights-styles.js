@@ -233,6 +233,7 @@ export const HIGHLIGHTS_LINEAGE_CSS = `
 }
 
 .omx-mv-gallery-card__title {
+  flex: 1;
   font-size: 13px;
   font-weight: 500;
   line-height: 18px;
