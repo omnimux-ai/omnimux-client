@@ -167,6 +167,7 @@ const task = z.strictObject({
   brief: z.string().max(16_000).optional(),
   sessionId: id,
   status: z.enum(['running', 'waiting_work', 'waiting_approval', 'done', 'failed', 'stopped']),
+  cancelCause: z.enum(['user', 'parent_cancel', 'timeout', 'force_finish']).optional(),
   segments: z.array(segment),
   inheritedSegments: z.array(segment).optional(),
   origin: z.enum(['task', 'user', 'bot-handoff', 'fg-handoff', 'api']).optional(),

@@ -5,7 +5,6 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { windowsUnpackedDirectory, type WindowsArchitecture } from './windows-architecture.ts'
-import { prepareFsExtForElectron } from './prepare-fs-ext.ts'
 import { electronBuilderEnvironment } from './electron-builder-environment.ts'
 import { prepareDesktopInterpreters, verifyPreparedDesktopRuntime } from './prepare-desktop-runtime.ts'
 
@@ -125,7 +124,6 @@ export function createWindowsPackageOptions(verifier = './verify-win-installer.t
       : join(windowsRoot, 'System32', 'cmd.exe'),
     builderCli: require.resolve('electron-builder/cli.js'),
     prepareRuntime: () => {
-      prepareFsExtForElectron({ platform: 'win32', arch: 'x64', desktopRoot })
       verifyPreparedDesktopRuntime(desktopRoot, 'win32')
     },
     verifier: fileURLToPath(new URL(verifier, import.meta.url)),

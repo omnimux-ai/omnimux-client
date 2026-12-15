@@ -20,6 +20,12 @@ function cleanDisplayReason(raw) {
   return Object.keys(out).length > 0 ? out : undefined
 }
 
+function cleanRejectionReason(raw) {
+  if (typeof raw !== 'string') return undefined
+  const cleaned = raw.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim()
+  return cleaned !== '' ? cleaned.slice(0, 500) : undefined
+}
+
 const sessionOf = agent => agent?.session?.id ?? agent?.id
 
 export function createApprovalsService(ctx, {
@@ -28,6 +34,7 @@ export function createApprovalsService(ctx, {
   getReadOnly,
   isHiddenSession,
   onApprovalEvent,
+  onApprovalRejected,
   onStateChanged,
   warn = () => {},
 } = {}) {
@@ -116,16 +123,21 @@ export function createApprovalsService(ctx, {
     }
   }
 
-  function settleCoordWait(coordWait, entry, outcome) {
+  function settleCoordWait(coordWait, entry, outcome, rejectionReason) {
     const db = writableCoordDb()
     if (!db || !coordWait) return
     try {
       db.transaction(() => {
-        const summary = `[Approval ${outcome}] ${entry.toolName || 'tool'}${entry.reason ? `: ${entry.reason}` : ''}`
+        const base = `[Approval ${outcome}] ${entry.toolName || 'tool'}${entry.reason ? `: ${entry.reason}` : ''}`
+        const summary = rejectionReason ? `${base} (User reason: ${rejectionReason})`.slice(0, 600) : base
         const res = db.resolveWait({
           waitId: coordWait.waitId,
           status: outcome === 'cancelled' ? 'cancelled' : 'resolved',
-          resolution: { approvalId: entry.id, outcome },
+          resolution: {
+            approvalId: entry.id,
+            outcome,
+            ...(rejectionReason ? { rejectionReason } : {}),
+          },
           inboxMessage: outcome === 'cancelled'
             ? undefined
             : {
@@ -139,6 +151,7 @@ export function createApprovalsService(ctx, {
                   outcome,
                   role: 'approval',
                   text: summary,
+                  ...(rejectionReason ? { rejectionReason } : {}),
                 },
               },
           wake: false,
@@ -179,19 +192,24 @@ export function createApprovalsService(ctx, {
       entry.isAborted = () => request?.signal?.aborted === true
 
       return new Promise((resolve) => {
-        const settle = (outcome) => {
+        const settle = (outcome, { rejectionReason } = {}) => {
           if (!pending.has(id)) return false
           pending.delete(id)
           request?.signal?.removeEventListener?.('abort', onAbort)
-          settleCoordWait(entry.coordWait, entry, outcome)
+          const effectiveReason = outcome === 'rejected' ? cleanRejectionReason(rejectionReason) : undefined
+          settleCoordWait(entry.coordWait, entry, outcome, effectiveReason)
           const view = toView(entry)
           onApprovalEvent?.({
             action: outcome === 'cancelled' ? 'cancelled' : 'resolved',
             outcome,
             approval: view,
+            ...(effectiveReason ? { rejectionReason: effectiveReason } : {}),
           })
           onStateChanged?.()
           resolve(outcome)
+          if (effectiveReason) {
+            onApprovalRejected?.({ approval: view, reason: effectiveReason })
+          }
           return true
         }
         const onAbort = () => settle('cancelled')
@@ -243,16 +261,24 @@ export function createApprovalsService(ctx, {
     return false
   }
 
-  function resolveApproval(approvalId, rawDecision) {
+  function resolveApproval(approvalId, rawDecision, options = {}) {
     const outcome = OUTCOMES[String(rawDecision ?? '').trim()]
     if (!outcome) {
       throw new BotError('invalid', 'Approval decision must be allowed-once (allow) or rejected (reject).')
     }
+    const rawReason = typeof options === 'string' ? options : options?.reason
+    const rejectionReason = outcome === 'rejected' ? cleanRejectionReason(rawReason) : undefined
     const entry = pending.get(String(approvalId ?? ''))
     if (entry?.resolve) {
-      const ok = entry.resolve(outcome)
+      const ok = entry.resolve(outcome, { rejectionReason })
       if (!ok) throw new BotError('stale', 'This approval request is no longer open.')
-      return { approvalId: entry.id, outcome, sessionId: entry.sessionId, ...(entry.taskId ? { taskId: entry.taskId } : {}) }
+      return {
+        approvalId: entry.id,
+        outcome,
+        sessionId: entry.sessionId,
+        ...(entry.taskId ? { taskId: entry.taskId } : {}),
+        ...(rejectionReason ? { reason: rejectionReason } : {}),
+      }
     }
     const db = writableCoordDb()
     if (db) {
@@ -260,26 +286,56 @@ export function createApprovalsService(ctx, {
       const wait = db.listWaits({ kind: 'approval', status: 'open', targetId: `approval:${key}`, limit: 1 })[0]
       if (wait) {
         const meta = wait.meta ?? {}
-        const summary = `[Approval ${outcome}] ${meta.tool || 'tool'}${meta.reason ? `: ${meta.reason}` : ''}`
+        const base = `[Approval ${outcome}] ${meta.tool || 'tool'}${meta.reason ? `: ${meta.reason}` : ''}`
+        const summary = rejectionReason ? `${base} (User reason: ${rejectionReason})`.slice(0, 600) : base
         db.transaction(() => {
           const res = db.resolveWait({
             waitId: wait.waitId,
             status: 'resolved',
-            resolution: { approvalId: key, outcome },
+            resolution: {
+              approvalId: key,
+              outcome,
+              ...(rejectionReason ? { rejectionReason } : {}),
+            },
             inboxMessage: {
               kind: 'answer',
               senderAddress: 'user',
               dedupKey: `approval:${key}`,
               bodyPreview: summary,
-              payload: { approvalId: key, tool: meta.tool ?? '', outcome, role: 'approval', text: summary },
+              payload: {
+                approvalId: key,
+                tool: meta.tool ?? '',
+                outcome,
+                role: 'approval',
+                text: summary,
+                ...(rejectionReason ? { rejectionReason } : {}),
+              },
             },
             wake: false,
           })
           if (res?.message?.seq !== undefined) db.ackInboxSeq(wait.workId, res.message.seq)
         })
-        onApprovalEvent?.({ action: 'resolved', outcome, approval: { id: key, ...meta } })
+        const approvalView = {
+          id: key,
+          ...meta,
+          ...(meta.tool !== undefined && meta.toolName === undefined ? { toolName: String(meta.tool) } : {}),
+        }
+        onApprovalEvent?.({
+          action: 'resolved',
+          outcome,
+          approval: approvalView,
+          ...(rejectionReason ? { rejectionReason } : {}),
+        })
         onStateChanged?.()
-        return { approvalId: key, outcome, sessionId: meta.sessionId }
+        if (rejectionReason) {
+          onApprovalRejected?.({ approval: approvalView, reason: rejectionReason })
+        }
+        return {
+          approvalId: key,
+          outcome,
+          sessionId: meta.sessionId,
+          ...(rejectionReason ? { reason: rejectionReason } : {}),
+        }
       }
     }
     throw new BotError('stale', 'This approval request is no longer open.')

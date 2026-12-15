@@ -4,16 +4,23 @@ import {
   IconAgentPresetOutlineRegular, IconChecklistOutlineRegular, IconLayersOutlineRegular,
   IconPaperPlaneOutlineRegular, IconStopFillRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ApprovalRejectEditor } from './AttentionInbox.jsx'
 import { TaskReportModal, errorKey } from './commands.jsx'
 import {
   approvalsForChat,
+  askStateLabelKey,
+  cancelCauseLabelKey,
   isActiveTask,
   ownSession,
+  pauseReasonLabelKey,
   pausedWorksForBot,
   resolveApprovalReason,
+  stoppedWorksForBot,
   tasksForChat,
   worksForBot,
 } from './store.js'
+
+export { askStateLabelKey, cancelCauseLabelKey, pauseReasonLabelKey }
 
 const EMPTY_SUB = () => () => {}
 
@@ -45,16 +52,8 @@ export function workStatusLabelKey(status) {
   if (status === 'waiting') return 'workStatusWaiting'
   if (status === 'paused') return 'workStatusPaused'
   if (status === 'needs_verification') return 'workStatusNeedsVerification'
+  if (status === 'stopped') return 'stopped'
   return 'workStatusRunning'
-}
-
-export function pauseReasonLabelKey(reason) {
-  if (reason === 'idle_loop') return 'pauseReasonIdleLoop'
-  if (reason === 'ask_back_limit') return 'pauseReasonAskBackLimit'
-  if (reason === 'rework_limit') return 'pauseReasonReworkLimit'
-  if (reason === 'interrupted_tools') return 'pauseReasonInterruptedTools'
-  if (reason === 'room_delivery_unknown') return 'roomDeliveryUnconfirmed'
-  return 'pauseReasonPaused'
 }
 
 export function PausedWorkHeading({ workRef, from, to }) {
@@ -109,9 +108,11 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
   const [busyKey, setBusyKey] = useState()
   const [actionError, setActionError] = useState()
   const [reportTask, setReportTask] = useState()
+  const [rejectingId, setRejectingId] = useState(null)
 
   const triggerRef = useRef(null)
   const popoverRef = useRef(null)
+  const rejectTriggerRefs = useRef(new Map())
   const mountedRef = useRef(true)
   const scopeKeyRef = useRef(scopeKey)
   const scopeVersionRef = useRef(0)
@@ -130,6 +131,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
     setBusyKey(undefined)
     setActionError(undefined)
     setReportTask(undefined)
+    setRejectingId(null)
   }
 
   useEffect(() => {
@@ -138,11 +140,24 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
   }, [])
 
   useEffect(() => {
-    if (!popoverOpen) return
+    if (!popoverOpen) {
+      setRejectingId(null)
+      return
+    }
     const updatePos = () => setPopoverPos(computePopoverPosition(triggerRef.current))
     updatePos()
     const onKeyDown = event => {
-      if (event.key === 'Escape' && !reportTask) setPopoverOpen(false)
+      if (event.key !== 'Escape' || reportTask) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (rejectingId !== null) {
+        const prevId = rejectingId
+        setRejectingId(null)
+        rejectTriggerRefs.current.get(prevId)?.focus?.()
+        return
+      }
+      setPopoverOpen(false)
+      triggerRef.current?.focus?.()
     }
     const onPointerDown = event => {
       if (reportTask) return
@@ -151,27 +166,28 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
       setPopoverOpen(false)
     }
     window.addEventListener('resize', updatePos)
-    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('pointerdown', onPointerDown)
     return () => {
       window.removeEventListener('resize', updatePos)
-      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('pointerdown', onPointerDown)
     }
-  }, [popoverOpen, reportTask])
+  }, [popoverOpen, reportTask, rejectingId])
 
   if (!match || !snapshot) return null
 
   const tasks = tasksForChat(snapshot, sessionId)
   const activeTasks = tasks.filter(isActiveTask)
   const works = worksForBot(snapshot, match.bot.id, match.task)
+  const stoppedWorks = stoppedWorksForBot(snapshot, match.bot.id, match.task)
   const paused = pausedWorksForBot(snapshot, match.bot.id, match.task)
   const approvals = approvalsForChat(snapshot, sessionId, match.bot.id, match.task)
   const isForegroundRunning = Boolean(match.current && !match.task && nativeStatus?.running)
   const readOnly = snapshot.readOnly === true
   const urgentCount = approvals.length + paused.length
   const activeCount = activeTasks.length + works.length
-  const hasSummaryItems = tasks.length > 0 || works.length > 0 || urgentCount > 0
+  const hasSummaryItems = tasks.length > 0 || works.length > 0 || stoppedWorks.length > 0 || urgentCount > 0
 
   if (!hasSummaryItems && !isForegroundRunning) return null
 
@@ -312,8 +328,9 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
 
         {actionError && <p className="omx-task-error" role="alert">{t(errorKey(actionError))}</p>}
 
-        {approvals.map(entry => (
-          <div key={entry.id} className="omx-approval-card">
+        {approvals.map(entry => {
+          const isRejecting = rejectingId === entry.id
+          return <div key={entry.id} className="omx-approval-card">
             <div className="omx-task-meta">
               <Badge size="sm" variant="warning">{t('pendingApprovals')}</Badge>
               {entry.toolName && <Badge size="sm" variant="neutral">{entry.toolName}</Badge>}
@@ -331,17 +348,36 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
                 {t('allowOnce')}
               </Button>
               <Button
+                ref={el => {
+                  if (el) rejectTriggerRefs.current.set(entry.id, el)
+                  else rejectTriggerRefs.current.delete(entry.id)
+                }}
                 size="xs"
-                variant="outline"
+                variant={isRejecting ? 'secondary' : 'outline'}
+                aria-expanded={isRejecting}
                 disabled={readOnly || entry.answerable === false || busyKey !== undefined}
-                loading={busyKey === `reject:${entry.id}`}
-                onClick={() => void runGuarded(`reject:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'rejected'))}
+                onClick={() => setRejectingId(prev => (prev === entry.id ? null : entry.id))}
               >
                 {t('reject')}
               </Button>
             </div>
+            {isRejecting && (
+              <ApprovalRejectEditor
+                t={t}
+                disabled={readOnly || entry.answerable === false}
+                loading={busyKey === `reject:${entry.id}`}
+                onCancel={() => {
+                  setRejectingId(null)
+                  rejectTriggerRefs.current.get(entry.id)?.focus?.()
+                }}
+                onConfirm={reason => void runGuarded(`reject:${entry.id}`, async () => {
+                  await botsClient.resolveApproval(entry.id, 'rejected', reason ? { reason } : undefined)
+                  if (mountedRef.current) setRejectingId(null)
+                })}
+              />
+            )}
           </div>
-        ))}
+        })}
 
         {paused.map(work => (
           <div key={work.id} className="omx-pause-card" role="group" aria-label={t(pauseReasonLabelKey(work.reason))}>
@@ -375,16 +411,18 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
           </div>
         ))}
 
-        {works.length > 0 && <div className="omx-task-section">
+        {(works.length > 0 || stoppedWorks.length > 0) && <div className="omx-task-section">
           <span className="omx-task-section-title">{t('delegations')}</span>
-          {works.map(work => (
-            <div key={work.workId} className="omx-work-card">
+          {works.map(work => {
+            const askKey = askStateLabelKey(work.askState)
+            return <div key={work.workId} className="omx-work-card">
               <div className="omx-task-meta">
                 {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
                 <span className="omx-task-name">
                   {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
                 </span>
                 <Badge size="sm" variant="default">{t(workStatusLabelKey(work.status))}</Badge>
+                {askKey && <Badge size="sm" variant={work.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
               </div>
               <div className="omx-task-actions">
                 <Button
@@ -398,7 +436,20 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
                 </Button>
               </div>
             </div>
-          ))}
+          })}
+          {stoppedWorks.map(work => {
+            const causeKey = cancelCauseLabelKey(work.cancelCause)
+            return <div key={work.workId} className="omx-work-card">
+              <div className="omx-task-meta">
+                {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
+                <span className="omx-task-name">
+                  {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
+                </span>
+                <Badge size="sm" variant="default">{t('stopped')}</Badge>
+                {causeKey && <Badge size="sm" variant="neutral">{t(causeKey)}</Badge>}
+              </div>
+            </div>
+          })}
         </div>}
 
         {tasks.length > 0 && <div className="omx-task-section">
@@ -406,11 +457,15 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
           {tasks.map(task => {
             const active = isActiveTask(task)
             const draft = draftByTask[task.id] ?? ''
+            const causeKey = cancelCauseLabelKey(task.cancelCause)
+            const askKey = active ? askStateLabelKey(task.askState) : undefined
             return <div key={task.id} className="omx-task-card">
               <div className="omx-task-meta">
                 <span className="omx-task-name">{task.title}</span>
                 <Badge size="sm" variant={taskStatusBadgeVariant(task.status)}>{t(taskStatusLabelKey(task.status))}</Badge>
                 <Badge size="sm" variant="neutral">{t(originLabelKey(task.origin))}</Badge>
+                {askKey && <Badge size="sm" variant={task.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
+                {causeKey && <Badge size="sm" variant="neutral">{t(causeKey)}</Badge>}
               </div>
               <div className="omx-task-actions">
                 {task.sessionId && task.sessionId !== sessionId && <Button
@@ -494,6 +549,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
   const [lastScopeKey, setLastScopeKey] = useState(scopeKey)
   const [busyKey, setBusyKey] = useState()
   const [actionError, setActionError] = useState()
+  const [rejectingId, setRejectingId] = useState(null)
 
   const mountedRef = useRef(true)
   const scopeKeyRef = useRef(scopeKey)
@@ -510,6 +566,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
     setLastScopeKey(scopeKey)
     setBusyKey(undefined)
     setActionError(undefined)
+    setRejectingId(null)
   }
 
   useEffect(() => {
@@ -554,8 +611,9 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
     {readOnly && <p className="omx-bot-caption">{t('readOnlyWindowHint')}</p>}
     {actionError && <p className="omx-task-error" role="alert">{t(errorKey(actionError))}</p>}
 
-    {approvals.map(entry => (
-      <div key={entry.id} className="omx-approval-card">
+    {approvals.map(entry => {
+      const isRejecting = rejectingId === entry.id
+      return <div key={entry.id} className="omx-approval-card">
         <div className="omx-task-meta">
           <Badge size="sm" variant="warning">{t('pendingApprovals')}</Badge>
           {entry.botId && <span className="omx-task-name">{botNameById.get(entry.botId) ?? entry.botId}</span>}
@@ -575,16 +633,28 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
           </Button>
           <Button
             size="xs"
-            variant="outline"
+            variant={isRejecting ? 'secondary' : 'outline'}
+            aria-expanded={isRejecting}
             disabled={readOnly || entry.answerable === false || busyKey !== undefined}
-            loading={busyKey === `reject:${entry.id}`}
-            onClick={() => void runGuarded(`reject:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'rejected'))}
+            onClick={() => setRejectingId(prev => (prev === entry.id ? null : entry.id))}
           >
             {t('reject')}
           </Button>
         </div>
+        {isRejecting && (
+          <ApprovalRejectEditor
+            t={t}
+            disabled={readOnly || entry.answerable === false}
+            loading={busyKey === `reject:${entry.id}`}
+            onCancel={() => setRejectingId(null)}
+            onConfirm={reason => void runGuarded(`reject:${entry.id}`, async () => {
+              await botsClient.resolveApproval(entry.id, 'rejected', reason ? { reason } : undefined)
+              if (mountedRef.current) setRejectingId(null)
+            })}
+          />
+        )}
       </div>
-    ))}
+    })}
 
     {paused.map(work => (
       <div key={work.id} className="omx-pause-card" role="group" aria-label={t(pauseReasonLabelKey(work.reason))}>

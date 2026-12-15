@@ -1,3 +1,4 @@
+import { recentStoppedWorksFromDb } from './handoffs-work.js'
 import { historyEntry } from './parts.js'
 import { BotError } from './state.js'
 
@@ -101,6 +102,7 @@ export function createRuntimeSnapshot(ctx, { getState, getOwned, isQuarantined, 
     const bots = structuredClone(Object.values(state.bots))
     const tasks = botTasks?.tasksView?.() ?? []
     const works = handoffs?.worksView?.() ?? []
+    const recentStoppedWorks = recentStoppedWorksFromDb(scheduler?.coordDb)
     const pausedWorks = handoffs?.pausedWorksView?.() ?? []
     const approvalList = approvals?.approvalsView?.() ?? []
     return {
@@ -118,6 +120,7 @@ export function createRuntimeSnapshot(ctx, { getState, getOwned, isQuarantined, 
       readOnly: scheduler?.isReadOnly?.() ?? false,
       tasks,
       works,
+      recentStoppedWorks,
       pausedWorks,
       waiting: handoffs?.waitingView?.() ?? {},
       approvals: approvalList,

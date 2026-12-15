@@ -31,7 +31,6 @@ export function macReleaseArchitecture(environment: NodeJS.ProcessEnv): MacRelea
     `DSH_MAC_RELEASE_ARCH must be universal, arm64, or x64; received ${JSON.stringify(value)}`,
   )
 }
-import { prepareFsExtForElectron } from './prepare-fs-ext.ts'
 import { electronBuilderEnvironment } from './electron-builder-environment.ts'
 import { desktopRuntimeTargets, prepareDesktopInterpreters, primaryRuntimeDirectory, verifyPreparedDesktopRuntime } from './prepare-desktop-runtime.ts'
 import { signMacRuntime, withMacSigningIdentity } from './sign-runtime.ts'
@@ -151,12 +150,7 @@ function defaultReleaseOptions(): MacReleaseOptions {
     log: message => console.log(message),
     prepareRuntime: () => {
       if (releaseArch === 'universal') {
-        prepareFsExtForElectron({ platform: 'darwin', arch: 'arm64', desktopRoot })
-        prepareFsExtForElectron({ platform: 'darwin', arch: 'x64', desktopRoot })
         prepareInstalledMacUniversalRuntime(desktopRoot)
-      } else {
-        const arch = releaseArch === 'arm64' ? 'arm64' : 'x64'
-        prepareFsExtForElectron({ platform: 'darwin', arch, desktopRoot })
       }
       verifyPreparedDesktopRuntime(desktopRoot, 'darwin')
     },

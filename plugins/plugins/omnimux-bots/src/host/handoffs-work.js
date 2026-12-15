@@ -4,7 +4,79 @@ import { foregroundAddress, roomMemberAddress, taskAddress } from '../vendor/thr
 import { detectSupersededRevisionWarning, headOf, listWorkInbox } from './delivery.js'
 import { TERMINAL_STATUSES, TEXT_KEPT } from './handoffs-receipts.js'
 import { canonicalDir } from './scheduler.js'
+import { inferCancelCause, normalizeCancelCause } from '../protocol.js'
 import { BotError } from './state.js'
+
+export function projectWorkCancelCause(work, db) {
+  if (!work) return undefined
+  const explicit = normalizeCancelCause(work.apiMeta?.cancelCause)
+    ?? normalizeCancelCause(work.resultMeta?.cancelCause)
+  if (explicit) return explicit
+  if (work.status !== 'stopped') return undefined
+  const reasonText = String(work.error?.message ?? '')
+  if (work.error?.code === 'work/timeout' || /\btime(?:d)?\s*out\b/i.test(reasonText)) return 'timeout'
+  if (/force[-_\s]?finish/i.test(reasonText)) return 'force_finish'
+  if (work.parentWorkId && db?.getWork?.(work.parentWorkId)?.status === 'stopped') return 'parent_cancel'
+  return inferCancelCause({
+    reason: work.error?.message,
+    by: work.error?.by,
+    code: work.error?.code,
+    hasParent: Boolean(work.parentWorkId),
+  })
+}
+
+export function projectWorkAskState(db, workId) {
+  if (!db || db.isClosed?.() || !workId) return undefined
+  if (typeof db.listWaits === 'function'
+    && db.listWaits({ workId, kind: 'ask', status: 'open', limit: 1 }).length > 0) {
+    return 'awaiting-answer'
+  }
+  if (typeof db.listInbox === 'function') {
+    const unread = db.listInbox(workId, { unreadOnly: true, limit: 20 })
+    if (unread.some(msg => msg.kind === 'answer' && msg.payload?.role === 'answer')) {
+      return 'answered-delivered'
+    }
+  }
+  return undefined
+}
+
+export function workSignalsForWork(db, workId) {
+  if (!db || db.isClosed?.() || !workId) return {}
+  const work = db.getWork(workId)
+  if (!work) return {}
+  const cancelCause = projectWorkCancelCause(work, db)
+  const askState = !TERMINAL_STATUSES.has(work.status) ? projectWorkAskState(db, work.workId) : undefined
+  return {
+    ...(cancelCause ? { cancelCause } : {}),
+    ...(askState ? { askState } : {}),
+  }
+}
+
+export function recentStoppedWorksFromDb(db, { limit = 20 } = {}) {
+  if (!db || db.isClosed?.()) return []
+  const bounded = Math.max(1, Math.min(50, Math.floor(Number(limit) || 20)))
+  const out = []
+  for (const work of db.listWorks({ statuses: ['stopped'], limit: bounded * 2 })) {
+    if (work.kind === 'foreground' || work.originKind === 'request_dedup') continue
+    const call = db.listCalls({ childWorkId: work.workId, limit: 1 })[0]
+    const parentWork = work.parentWorkId ? db.getWork(work.parentWorkId) : undefined
+    const cancelCause = projectWorkCancelCause(work, db)
+    out.push({
+      workId: work.workId,
+      ref: work.workRef ?? null,
+      kind: work.kind,
+      fromBotId: call?.callerBotId ?? parentWork?.botId ?? null,
+      toBotId: work.botId,
+      sessionId: work.sessionId ?? null,
+      status: 'stopped',
+      ...(cancelCause ? { cancelCause } : {}),
+      rootWorkId: work.rootWorkId ?? work.workId,
+      updatedAt: work.updatedAt ?? work.createdAt,
+    })
+    if (out.length >= bounded) break
+  }
+  return out.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+}
 
 export function createHandoffsWork({
   ctx,
@@ -471,33 +543,46 @@ export function createHandoffsWork({
     }
   }
 
-  function cancelWork(idOrRef, { reason = '', by, cascadeChildren = true } = {}) {
+  function cancelWork(idOrRef, { reason = '', by, cascadeChildren = true, cancelCause } = {}) {
     if (!writableCoordDb()) return undefined
     const db = coordDb()
     const work = findDbWork(idOrRef)
     if (work === undefined || TERMINAL_STATUSES.has(work.status)) return undefined
     const incoming = db.listCalls({ childWorkId: work.workId, status: 'open', limit: 1 })[0]
     const cleanReason = String(reason ?? '').trim() || 'Cancelled'
+    const resolvedCause = normalizeCancelCause(cancelCause)
+      ?? inferCancelCause({ reason: cleanReason, by, hasParent: Boolean(work.parentWorkId) })
     const targetName = nameOf(work.botId) ?? work.title ?? 'The other Bot'
     const tag = work.workRef ? ` #${work.workRef}` : ''
-    const res = db.stopWork(work.workId, {
-      reason: cleanReason,
-      by,
-      cascadeChildren,
-      summary: cleanReason,
-      ...(typeof by === 'string' && by !== '' && by !== 'user' && by !== 'system' ? { suppressParentBotId: by } : {}),
-      resultMeta: {
-        role: 'reply',
-        replyTo: work.workId,
-        ...(work.workRef ? { workRef: work.workRef } : {}),
-        senderName: targetName,
-        renderedText: `[Work${tag} stopped | ${targetName}]\n${cleanReason}`,
-        source: {
+    let res
+    db.transaction(() => {
+      res = db.stopWork(work.workId, {
+        reason: cleanReason,
+        by,
+        cascadeChildren,
+        summary: cleanReason,
+        ...(typeof by === 'string' && by !== '' && by !== 'user' && by !== 'system' ? { suppressParentBotId: by } : {}),
+        resultMeta: {
+          role: 'reply',
           replyTo: work.workId,
           ...(work.workRef ? { workRef: work.workRef } : {}),
+          cancelCause: resolvedCause,
           senderName: targetName,
+          renderedText: `[Work${tag} stopped | ${targetName}]\n${cleanReason}`,
+          source: {
+            replyTo: work.workId,
+            ...(work.workRef ? { workRef: work.workRef } : {}),
+            senderName: targetName,
+          },
         },
-      },
+      })
+      if (res.settled && typeof db.updateApiMeta === 'function') {
+        db.updateApiMeta(work.workId, { cancelCause: resolvedCause })
+        const cascadedCause = resolvedCause === 'force_finish' ? 'force_finish' : 'parent_cancel'
+        for (const childId of res.stoppedChildren ?? []) {
+          db.updateApiMeta(childId, { cancelCause: cascadedCause })
+        }
+      }
     })
     if (res.settled) {
       scheduler?.notifyWorkSettled?.({ outcome: 'stopped', ...res })
@@ -525,6 +610,7 @@ export function createHandoffsWork({
       parent: work.parentWorkId ?? undefined,
       toSession: work.sessionId ?? undefined,
       state: work.status,
+      cancelCause: resolvedCause,
       work: res.work,
       settledCalls: res.settledCalls,
       wokenParents: res.wokenParents,
@@ -572,7 +658,7 @@ export function createHandoffsWork({
     const found = findDbWork(idOrRef)
     if (found === undefined) throw new BotError('not-found', `Work "${idOrRef}" not found.`)
     if (TERMINAL_STATUSES.has(found.status)) return { cancelled: false, workId: found.workId }
-    const snap = cancelWork(found.workId, { reason, by: 'user', cascadeChildren: true })
+    const snap = cancelWork(found.workId, { reason, by: 'user', cascadeChildren: true, cancelCause: 'user' })
     await scheduler?.abortWorkExecution?.(found.workId, { reason, by: 'user', cascadeChildren: true }).catch(() => {})
     for (const childId of snap?.stoppedChildren ?? []) {
       await scheduler?.abortWorkExecution?.(childId, { reason, by: 'user', cascadeChildren: false }).catch(() => {})
@@ -758,6 +844,7 @@ export function createHandoffsWork({
         fromName: from ? (nameOf(from) ?? null) : null,
         to: work.botId ?? null,
         toName: nameOf(work.botId) ?? null,
+        ...(work.sessionId ? { sessionId: work.sessionId } : {}),
         reason: work.pauseReason ?? (work.status === 'needs_verification' ? 'interrupted_tools' : 'paused'),
         kind: detail.kind ?? (work.status === 'needs_verification' ? 'needs_verification' : 'no_progress'),
         goal: work.title ?? headOf(detail.message ?? detail.text ?? '', 200),
@@ -778,6 +865,7 @@ export function createHandoffsWork({
       if (work.kind === 'foreground' || work.originKind === 'request_dedup') continue
       const call = db.listCalls({ childWorkId: work.workId, limit: 1 })[0]
       const parentWork = work.parentWorkId ? db.getWork(work.parentWorkId) : undefined
+      const askState = projectWorkAskState(db, work.workId)
       out.push({
         workId: work.workId,
         ref: work.workRef ?? null,
@@ -788,10 +876,16 @@ export function createHandoffsWork({
         status: work.status,
         rootWorkId: work.rootWorkId ?? work.workId,
         ...(work.pauseReason ? { pauseReason: work.pauseReason } : {}),
+        ...(askState ? { askState } : {}),
         updatedAt: work.updatedAt ?? work.createdAt,
       })
     }
     return out
+  }
+
+  function recentStoppedWorksView(limit = 20) {
+    if (!hasCoordDb()) return []
+    return recentStoppedWorksFromDb(coordDb(), { limit })
   }
 
   function clearHeldAnswer(workId) {

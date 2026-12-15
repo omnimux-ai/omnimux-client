@@ -1,0 +1,1683 @@
+<!doctype html>
+<html lang="zh-CN" data-viewport="desktop">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>OmniMux Bots Wave 2 UI 演示</title>
+<style>
+  body {
+    --dsw-static-amber-100: rgb(254, 245, 231);
+    --dsw-static-amber-400: rgb(247, 173, 49);
+    --dsw-static-amber-500: rgb(245, 158, 11);
+    --dsw-static-amber-600: rgb(221, 134, 41);
+    --dsw-static-amber-900: rgb(39, 36, 31);
+    --dsw-static-blue-100: rgb(219, 234, 254);
+    --dsw-static-blue-400: rgb(96, 165, 250);
+    --dsw-static-blue-500: rgb(59, 130, 246);
+    --dsw-static-blue-900: rgb(14, 48, 116);
+    --dsw-static-deepseek-100: rgb(228, 237, 253);
+    --dsw-static-deepseek-400: rgb(122, 170, 255);
+    --dsw-static-deepseek-500: rgb(65, 118, 230);
+    --dsw-static-deepseek-800: rgb(52, 65, 91);
+    --dsw-static-green-100: rgb(230, 250, 237);
+    --dsw-static-green-400: rgb(78, 209, 126);
+    --dsw-static-green-500: rgb(34, 197, 94);
+    --dsw-static-green-900: rgb(35, 60, 44);
+    --dsw-static-neutral-00: rgb(255, 255, 255);
+    --dsw-static-neutral-1000: rgb(0, 0, 0);
+    --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
+    --dsw-static-neutral-bluish-50: rgb(249, 250, 251);
+    --dsw-static-neutral-bluish-60: rgb(245, 246, 247);
+    --dsw-static-neutral-bluish-75: rgb(241, 243, 245);
+    --dsw-static-neutral-bluish-100: rgb(235, 238, 242);
+    --dsw-static-neutral-bluish-300: rgb(207, 211, 214);
+    --dsw-static-neutral-bluish-400: rgb(173, 178, 184);
+    --dsw-static-neutral-bluish-600: rgb(129, 133, 140);
+    --dsw-static-neutral-bluish-700: rgb(97, 102, 107);
+    --dsw-static-neutral-bluish-750: rgb(67, 69, 74);
+    --dsw-static-neutral-bluish-800: rgb(53, 54, 56);
+    --dsw-static-neutral-bluish-850: rgb(44, 44, 46);
+    --dsw-static-neutral-bluish-875: rgb(35, 35, 36);
+    --dsw-static-neutral-bluish-900: rgb(27, 27, 28);
+    --dsw-static-neutral-bluish-950: rgb(21, 21, 23);
+    --dsw-static-neutral-bluish-1000: rgb(15, 17, 21);
+    --dsw-static-red-50: rgb(254, 242, 242);
+    --dsw-static-red-400: rgb(242, 90, 90);
+    --dsw-static-red-600: rgb(236, 19, 19);
+    --dsw-static-red-900: rgb(87, 12, 12);
+    --dsw-static-violet-400: rgb(167, 139, 250);
+    --dsw-static-violet-600: rgb(124, 58, 237);
+
+    --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-00);
+    --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-50);
+    --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-00);
+    --dsw-alias-bg-module-platform: var(--dsw-static-neutral-bluish-75);
+    --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-50);
+    --dsw-specific-sidebar-nav-item-active: var(--dsw-static-neutral-bluish-100);
+    --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+    --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.1);
+    --dsw-alias-border-l1: rgba(0, 0, 0, 0.06);
+    --dsw-alias-border-l2: rgba(0, 0, 0, 0.12);
+    --dsw-alias-border-l3: rgba(0, 0, 0, 0.18);
+    --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-1000);
+    --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-700);
+    --dsw-alias-label-tertiary: var(--dsw-static-neutral-bluish-600);
+    --dsw-alias-label-on-color: var(--dsw-static-neutral-bluish-00);
+    --dsw-alias-state-business-primary: var(--dsw-static-deepseek-500);
+    --dsw-alias-state-business-tertiary: var(--dsw-static-deepseek-100);
+    --dsw-alias-state-success-primary: var(--dsw-static-green-500);
+    --dsw-alias-state-success-tertiary: var(--dsw-static-green-100);
+    --dsw-alias-state-warn-primary: var(--dsw-static-amber-500);
+    --dsw-alias-state-warn-label: var(--dsw-static-amber-600);
+    --dsw-alias-state-warn-tertiary: var(--dsw-static-amber-100);
+    --dsw-alias-state-error-primary: var(--dsw-static-red-600);
+    --dsw-alias-state-error-secondary: var(--dsw-static-red-50);
+    --dsw-alias-state-done-primary: var(--dsw-static-violet-600);
+    --dsw-alias-button-primary-fill: var(--dsw-static-neutral-bluish-1000);
+    --dsw-alias-button-primary-hover: var(--dsw-static-neutral-bluish-750);
+    --dsw-alias-label-primary-inverted: var(--dsw-static-neutral-bluish-00);
+    --dsw-radius-xs: 6px;
+    --dsw-radius-sm: 8px;
+    --dsw-radius-md: 10px;
+    --dsw-radius-lg: 14px;
+    --dsw-shadow-lv3: 0 12px 32px rgba(15, 23, 42, 0.16);
+  }
+
+  body[data-ds-dark-theme] {
+    --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-950);
+    --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-875);
+    --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-850);
+    --dsw-alias-bg-module-platform: var(--dsw-static-neutral-bluish-800);
+    --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-900);
+    --dsw-specific-sidebar-nav-item-active: var(--dsw-static-neutral-bluish-750);
+    --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+    --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.07);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+    --dsw-alias-border-l3: rgba(255, 255, 255, 0.22);
+    --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-50);
+    --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-300);
+    --dsw-alias-label-tertiary: var(--dsw-static-neutral-bluish-400);
+    --dsw-alias-state-business-primary: var(--dsw-static-deepseek-400);
+    --dsw-alias-state-business-tertiary: var(--dsw-static-deepseek-800);
+    --dsw-alias-state-success-primary: var(--dsw-static-green-400);
+    --dsw-alias-state-success-tertiary: var(--dsw-static-green-900);
+    --dsw-alias-state-warn-primary: var(--dsw-static-amber-500);
+    --dsw-alias-state-warn-label: var(--dsw-static-amber-400);
+    --dsw-alias-state-warn-tertiary: var(--dsw-static-amber-900);
+    --dsw-alias-state-error-primary: var(--dsw-static-red-400);
+    --dsw-alias-state-error-secondary: var(--dsw-static-red-900);
+    --dsw-alias-state-done-primary: var(--dsw-static-violet-400);
+    --dsw-alias-button-primary-fill: var(--dsw-static-neutral-bluish-50);
+    --dsw-alias-button-primary-hover: var(--dsw-static-neutral-bluish-100);
+    --dsw-alias-label-primary-inverted: var(--dsw-static-neutral-bluish-950);
+    --dsw-shadow-lv3: 0 14px 36px rgba(0, 0, 0, 0.56);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .demo-shell {
+    max-width: 1220px;
+    margin: 0 auto;
+    padding: 16px 20px 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  html[data-viewport="narrow"] .demo-shell {
+    max-width: 390px;
+    padding: 10px 10px 24px;
+  }
+
+  .demo-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-md);
+  }
+  .demo-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .demo-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--dsw-radius-xs);
+    background: var(--dsw-alias-bg-module-platform);
+    border: 1px solid var(--dsw-alias-border-l1);
+  }
+  .demo-pill {
+    appearance: none;
+    height: 26px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .demo-pill:hover {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .demo-pill[aria-pressed="true"] {
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-state-business-primary);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+
+  .scene-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .scene-tab-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .scene-tab {
+    appearance: none;
+    height: 30px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .scene-tab[aria-selected="true"] {
+    background: var(--dsw-alias-state-business-tertiary);
+    border-color: var(--dsw-alias-state-business-primary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+
+  .scene-panel[hidden] { display: none; }
+
+  .workspace-frame {
+    display: grid;
+    grid-template-columns: 276px minmax(0, 1fr);
+    gap: 0;
+    min-height: 540px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-lg);
+    background: var(--dsw-alias-bg-base);
+    overflow: hidden;
+    position: relative;
+  }
+  html[data-viewport="narrow"] .workspace-frame {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 560px;
+  }
+
+  /* Left Sidebar */
+  .sim-sidebar {
+    background: var(--dsw-specific-sidebar-fill);
+    border-right: 1px solid var(--dsw-alias-border-l2);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 10px;
+    gap: 8px;
+  }
+  html[data-viewport="narrow"] .sim-sidebar {
+    border-right: 0;
+    border-bottom: 1px solid var(--dsw-alias-border-l2);
+  }
+  .omx-bots-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 2px 4px 6px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+  }
+  .omx-bots-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-secondary);
+    letter-spacing: 0.02em;
+  }
+  .omx-inbox-trigger {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid var(--dsw-alias-state-warn-primary);
+    background: var(--dsw-alias-state-warn-tertiary);
+    color: var(--dsw-alias-state-warn-label);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+  }
+  .omx-inbox-trigger[data-empty="true"] {
+    border-color: var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-tertiary);
+  }
+  .omx-inbox-trigger:focus-visible,
+  .omx-btn:focus-visible,
+  .scene-tab:focus-visible,
+  .demo-pill:focus-visible,
+  .omx-filter-chip:focus-visible,
+  .omx-quick-chip:focus-visible,
+  .omx-reason-input:focus-visible {
+    outline: 2px solid var(--dsw-alias-state-business-primary);
+    outline-offset: 2px;
+  }
+
+  .omx-bot-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .omx-bot-row {
+    appearance: none;
+    width: 100%;
+    text-align: left;
+    border: 0;
+    border-radius: var(--dsw-radius-xs);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    padding: 7px 8px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    cursor: pointer;
+  }
+  .omx-bot-row:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .omx-bot-row[aria-current="true"] {
+    background: var(--dsw-specific-sidebar-nav-item-active);
+  }
+  .omx-bot-avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 600;
+    flex: none;
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .omx-bot-meta {
+    min-width: 0;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .omx-bot-name {
+    font-size: 13px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .omx-bot-sub {
+    font-size: 11px;
+    color: var(--dsw-alias-label-tertiary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .omx-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .omx-dot[data-kind="warn"] { background: var(--dsw-alias-state-warn-primary); }
+  .omx-dot[data-kind="ok"] { background: var(--dsw-alias-state-success-primary); }
+  .omx-dot[data-kind="err"] { background: var(--dsw-alias-state-error-primary); }
+
+  /* Opaque Popover Overlay for Scene 1 (G7) */
+  .omx-inbox-popover {
+    position: fixed;
+    z-index: 40;
+    width: 348px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 24px);
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--dsw-radius-md);
+    background: var(--dsw-alias-bg-layer-2);
+    border: 1px solid var(--dsw-alias-border-l3);
+    box-shadow: var(--dsw-shadow-lv3);
+    overflow: hidden;
+  }
+  .omx-inbox-popover[hidden] { display: none; }
+  .omx-popover-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-layer-2);
+  }
+  .omx-popover-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .omx-filter-row {
+    display: flex;
+    gap: 6px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-layer-2);
+  }
+  .omx-filter-chip {
+    appearance: none;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .omx-filter-chip[aria-pressed="true"] {
+    background: var(--dsw-alias-state-business-tertiary);
+    border-color: var(--dsw-alias-state-business-primary);
+    color: var(--dsw-alias-state-business-primary);
+    font-weight: 500;
+  }
+  .omx-popover-body {
+    overflow-y: auto;
+    padding: 8px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--dsw-alias-bg-layer-2);
+  }
+  .omx-inbox-item {
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-sm);
+    padding: 9px 10px;
+    background: var(--dsw-alias-bg-layer-1);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .omx-item-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .omx-item-bot {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary);
+  }
+  .omx-status-badge {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .omx-status-badge[data-tone="warn"] {
+    background: var(--dsw-alias-state-warn-tertiary);
+    color: var(--dsw-alias-state-warn-label);
+  }
+  .omx-status-badge[data-tone="error"] {
+    background: var(--dsw-alias-state-error-secondary);
+    color: var(--dsw-alias-state-error-primary);
+  }
+  .omx-status-badge[data-tone="info"] {
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .omx-status-badge[data-tone="success"] {
+    background: var(--dsw-alias-state-success-tertiary);
+    color: var(--dsw-alias-state-success-primary);
+  }
+  .omx-status-badge[data-tone="done"] {
+    background: var(--dsw-alias-bg-module-platform);
+    color: var(--dsw-alias-state-done-primary);
+  }
+
+  .omx-item-summary {
+    margin: 0;
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+    overflow-wrap: anywhere;
+  }
+  .omx-code-tag {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--dsw-alias-bg-module-platform);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  /* Main Conversation Pane */
+  .sim-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: var(--dsw-alias-bg-base);
+  }
+  .sim-main-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-layer-2);
+  }
+  .sim-session-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .sim-session-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .sim-chat-stream {
+    flex: 1 1 auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+  }
+  .chat-msg {
+    max-width: 680px;
+    padding: 10px 12px;
+    border-radius: var(--dsw-radius-sm);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .chat-msg[data-role="assistant"] {
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l1);
+  }
+  .chat-msg[data-role="user"] {
+    align-self: flex-end;
+    background: var(--dsw-alias-state-business-tertiary);
+    border: 1px solid var(--dsw-alias-border-l2);
+  }
+
+  /* TaskActionDock */
+  .sim-dock-wrap {
+    padding: 12px 16px 16px;
+    border-top: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-base);
+  }
+  .omx-task-dock {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    max-width: 712px;
+    margin: 0 auto;
+    min-width: 0;
+  }
+  .omx-approval-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: var(--dsw-radius-sm);
+    background: var(--dsw-alias-state-warn-tertiary);
+    border: 1px solid var(--dsw-alias-state-warn-primary);
+  }
+  .omx-guard-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 12px;
+    border-radius: var(--dsw-radius-sm);
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-state-error-primary);
+  }
+  .omx-state-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: var(--dsw-radius-sm);
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l2);
+  }
+  .omx-error-box {
+    padding: 8px 10px;
+    border-radius: var(--dsw-radius-xs);
+    background: var(--dsw-alias-state-error-secondary);
+    border: 1px solid var(--dsw-alias-state-error-primary);
+    color: var(--dsw-alias-state-error-primary);
+    font-size: 12px;
+  }
+  .omx-task-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .omx-btn {
+    appearance: none;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--dsw-radius-xs);
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .omx-btn:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .omx-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .omx-btn[data-variant="primary"] {
+    background: var(--dsw-alias-button-primary-fill);
+    border-color: transparent;
+    color: var(--dsw-alias-label-primary-inverted);
+  }
+  .omx-btn[data-variant="primary"]:hover:not(:disabled) {
+    background: var(--dsw-alias-button-primary-hover);
+  }
+  .omx-btn[data-variant="danger"] {
+    background: var(--dsw-alias-state-error-primary);
+    border-color: transparent;
+    color: var(--dsw-alias-label-on-color);
+  }
+  .omx-btn[data-size="xs"] {
+    height: 24px;
+    padding: 0 8px;
+  }
+
+  .omx-reject-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border-radius: var(--dsw-radius-xs);
+    background: var(--dsw-alias-bg-layer-2);
+    border: 1px solid var(--dsw-alias-border-l2);
+  }
+  .omx-quick-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .omx-quick-chip {
+    appearance: none;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .omx-quick-chip[aria-pressed="true"] {
+    border-color: var(--dsw-alias-state-business-primary);
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .omx-reason-input {
+    width: 100%;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: var(--dsw-radius-xs);
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 12px;
+  }
+
+  .omx-blocker-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .omx-blocker-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: var(--dsw-radius-xs);
+    background: var(--dsw-alias-bg-layer-2);
+    border: 1px solid var(--dsw-alias-border-l1);
+  }
+  .omx-blocker-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .omx-blocker-title {
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .omx-guard-warning {
+    margin: 0;
+    font-size: 12px;
+    color: var(--dsw-alias-state-error-primary);
+  }
+  .omx-empty-note {
+    padding: 18px 8px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--dsw-alias-label-tertiary);
+  }
+</style>
+</head>
+<body>
+<main class="demo-shell">
+  <header class="demo-topbar">
+    <h1 class="demo-title">Bots Wave 2 交互演示</h1>
+    <div class="demo-controls">
+      <div class="seg-group" role="group" aria-label="方案对比">
+        <button class="demo-pill" type="button" data-compare-btn="before" aria-pressed="false">改造前</button>
+        <button class="demo-pill" type="button" data-compare-btn="after" aria-pressed="true">改造后</button>
+      </div>
+      <div class="seg-group" role="group" aria-label="主题切换">
+        <button class="demo-pill" type="button" data-theme-btn="light" aria-pressed="true">浅色</button>
+        <button class="demo-pill" type="button" data-theme-btn="dark" aria-pressed="false">深色</button>
+      </div>
+      <div class="seg-group" role="group" aria-label="视口宽度">
+        <button class="demo-pill" type="button" data-viewport-btn="desktop" aria-pressed="true">桌面</button>
+        <button class="demo-pill" type="button" data-viewport-btn="narrow" aria-pressed="false">窄屏</button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="scene-tabs" aria-label="演示场景">
+    <div class="scene-tab-row" role="tablist">
+      <button class="scene-tab" type="button" role="tab" id="tab-inbox" aria-selected="true" aria-controls="scene-inbox">待处理箱</button>
+      <button class="scene-tab" type="button" role="tab" id="tab-approval" aria-selected="false" aria-controls="scene-approval">审批与回执</button>
+      <button class="scene-tab" type="button" role="tab" id="tab-guard" aria-selected="false" aria-controls="scene-guard">关闭守卫</button>
+    </div>
+    <button class="omx-btn" type="button" id="reset-demo-btn">重置演示</button>
+  </nav>
+
+  <!-- Scene 1: G7 Cross-Bot Attention Inbox -->
+  <section class="scene-panel" id="scene-inbox" role="tabpanel" aria-labelledby="tab-inbox">
+    <div class="workspace-frame">
+      <aside class="sim-sidebar" aria-label="Bot 列表">
+        <div class="omx-bots-header">
+          <span class="omx-bots-title">Bots</span>
+          <button
+            class="omx-inbox-trigger"
+            type="button"
+            id="inbox-trigger-btn"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            aria-controls="attention-inbox-popover"
+          >待处理 4</button>
+        </div>
+        <div class="omx-bot-list" id="sidebar-bot-list"></div>
+      </aside>
+
+      <div class="sim-main">
+        <div class="sim-main-header">
+          <h2 class="sim-session-title" id="scene1-active-title">Research Bot — 主对话</h2>
+          <div class="sim-session-right">
+            <span class="omx-status-badge" id="scene1-active-badge" data-tone="info">正常就绪</span>
+          </div>
+        </div>
+        <div class="sim-chat-stream" id="scene1-chat-stream"></div>
+      </div>
+    </div>
+
+    <div
+      class="omx-inbox-popover"
+      id="attention-inbox-popover"
+      role="dialog"
+      aria-label="跨 Bot 待处理事项"
+      hidden
+    >
+      <div class="omx-popover-head">
+        <h3 class="omx-popover-title" id="popover-head-title">待处理事项</h3>
+        <button class="omx-btn" data-size="xs" type="button" id="popover-close-btn">关闭</button>
+      </div>
+      <div class="omx-filter-row" role="group" aria-label="待处理筛选">
+        <button class="omx-filter-chip" type="button" data-inbox-filter="all" aria-pressed="true">全部</button>
+        <button class="omx-filter-chip" type="button" data-inbox-filter="approval" aria-pressed="false">待审批</button>
+        <button class="omx-filter-chip" type="button" data-inbox-filter="verification" aria-pressed="false">需核验</button>
+      </div>
+      <div class="omx-popover-body" id="inbox-popover-list"></div>
+    </div>
+  </section>
+
+  <!-- Scene 2: G5/G6 Approval Reject with Reason + Typed CancelCause + Answered-Delivered -->
+  <section class="scene-panel" id="scene-approval" role="tabpanel" aria-labelledby="tab-approval" hidden>
+    <div class="workspace-frame">
+      <aside class="sim-sidebar" aria-label="Bot 会话列表">
+        <div class="omx-bots-header">
+          <span class="omx-bots-title">Bots</span>
+          <span class="omx-status-badge" id="scene2-sidebar-badge" data-tone="warn">待审批</span>
+        </div>
+        <div class="omx-bot-list">
+          <button class="omx-bot-row" type="button" aria-current="true">
+            <span class="omx-bot-avatar">R</span>
+            <span class="omx-bot-meta">
+              <span class="omx-bot-name">Release Bot</span>
+              <span class="omx-bot-sub" id="scene2-bot-sub">等待审批与反问回执</span>
+            </span>
+            <span class="omx-dot" data-kind="warn" id="scene2-bot-dot"></span>
+          </button>
+        </div>
+      </aside>
+
+      <div class="sim-main">
+        <div class="sim-main-header">
+          <h2 class="sim-session-title">Release Bot — 后台任务「准备发版产物」</h2>
+          <div class="sim-session-right">
+            <span class="omx-status-badge" id="scene2-cause-badge" data-tone="warn">等待审批</span>
+          </div>
+        </div>
+        <div class="sim-chat-stream" id="scene2-chat-stream"></div>
+        <div class="sim-dock-wrap">
+          <div class="omx-task-dock" id="scene2-dock"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Scene 3: G1 Task Close Guard -->
+  <section class="scene-panel" id="scene-guard" role="tabpanel" aria-labelledby="tab-guard" hidden>
+    <div class="workspace-frame">
+      <aside class="sim-sidebar" aria-label="Bot 任务状态">
+        <div class="omx-bots-header">
+          <span class="omx-bots-title">Bots</span>
+          <span class="omx-status-badge" id="scene3-sidebar-badge" data-tone="warn">1 个运行中</span>
+        </div>
+        <div class="omx-bot-list">
+          <button class="omx-bot-row" type="button" aria-current="true">
+            <span class="omx-bot-avatar">L</span>
+            <span class="omx-bot-meta">
+              <span class="omx-bot-name">Lead Bot</span>
+              <span class="omx-bot-sub" id="scene3-bot-sub">任务「联调集成验收」</span>
+            </span>
+            <span class="omx-dot" data-kind="warn" id="scene3-bot-dot"></span>
+          </button>
+        </div>
+      </aside>
+
+      <div class="sim-main">
+        <div class="sim-main-header">
+          <h2 class="sim-session-title">联调集成验收</h2>
+          <div class="sim-session-right">
+            <span class="omx-status-badge" id="scene3-task-status" data-tone="info">进行中</span>
+            <button class="omx-btn" data-variant="primary" type="button" id="scene3-finish-btn">结束任务</button>
+          </div>
+        </div>
+        <div class="sim-chat-stream" id="scene3-chat-stream"></div>
+        <div class="sim-dock-wrap">
+          <div class="omx-task-dock" id="scene3-dock"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const QUICK_REJECT_REASONS = ['范围不对', '先给方案']
+
+  const initialInboxItems = () => [
+    {
+      id: 'appr-1',
+      kind: 'approval',
+      botId: 'research',
+      botName: 'Research Bot',
+      sessionLabel: '任务「检索竞品提交」',
+      toolName: 'bash',
+      commandPreview: 'git log --since=7d',
+      rejectOpen: false,
+      rejectReason: '',
+    },
+    {
+      id: 'appr-2',
+      kind: 'approval',
+      botId: 'release',
+      botName: 'Release Bot',
+      sessionLabel: '前台对话',
+      toolName: 'write_file',
+      commandPreview: 'CHANGELOG.md',
+      rejectOpen: false,
+      rejectReason: '',
+    },
+    {
+      id: 'ver-1',
+      kind: 'verification',
+      botId: 'docs',
+      botName: 'Docs Bot',
+      sessionLabel: '工单 #W4',
+      pauseReason: 'interrupted_tools',
+      detail: '上次写入文档时工具结果未确认',
+    },
+    {
+      id: 'ver-2',
+      kind: 'verification',
+      botId: 'research',
+      botName: 'Research Bot',
+      sessionLabel: '任务「汇总对比表」',
+      pauseReason: 'delivery_probe_timeout',
+      detail: '原生队列投递回执超时待核验',
+    },
+  ]
+
+  const initialScene2 = () => ({
+    approvalStatus: 'pending',
+    rejectOpen: false,
+    rejectReason: '',
+    rejectDecisionText: '',
+    cancelCause: 'user',
+    askBackState: 'waiting',
+    chatLog: [
+      { role: 'assistant', text: '准备更新生产发布脚本并清理过期构建缓存，等待你审批后继续。' },
+    ],
+  })
+
+  const initialScene3 = () => ({
+    taskStatus: 'active',
+    guardPhase: 'idle',
+    blockers: {
+      openCalls: [{ id: 'w8', label: '#W8 正在检索上游依赖变更' }],
+      openWaits: [{ id: 'wt1', label: '等待确认发布目标环境' }],
+      pendingApprovals: [{ id: 'a9', label: 'npm pack --dry-run' }],
+      activeChildTasks: [{ id: 't7', label: '生成回归检查摘要' }],
+    },
+    chatLog: [
+      { role: 'assistant', text: '正在统筹子委派与回归检查，若此时直接收尾可能遗漏未完成子工作。' },
+    ],
+  })
+
+  const app = {
+    compare: 'after',
+    theme: 'light',
+    viewport: 'desktop',
+    scene: 'inbox',
+    popoverOpen: false,
+    inboxFilter: 'all',
+    activeBotId: 'research',
+    inboxItems: initialInboxItems(),
+    scene1Messages: {
+      research: [{ role: 'assistant', text: '正在整理最近一周的编排能力变化。' }],
+      release: [{ role: 'assistant', text: '已生成候选发布说明草稿，等待确认写入。' }],
+      docs: [{ role: 'assistant', text: '文档校对中断于工具回执核验阶段。' }],
+    },
+    scene2: initialScene2(),
+    scene3: initialScene3(),
+  }
+
+  function resetCurrentState() {
+    app.popoverOpen = false
+    app.inboxFilter = 'all'
+    app.activeBotId = 'research'
+    app.inboxItems = initialInboxItems()
+    app.scene1Messages = {
+      research: [{ role: 'assistant', text: '正在整理最近一周的编排能力变化。' }],
+      release: [{ role: 'assistant', text: '已生成候选发布说明草稿，等待确认写入。' }],
+      docs: [{ role: 'assistant', text: '文档校对中断于工具回执核验阶段。' }],
+    }
+    app.scene2 = initialScene2()
+    app.scene3 = initialScene3()
+    renderAll()
+  }
+
+  function el(tag, attrs = {}, children = []) {
+    const node = document.createElement(tag)
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue
+      if (k === 'text') node.textContent = v
+      else if (k === 'className') node.className = v
+      else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v)
+      else node.setAttribute(k, v === true ? '' : String(v))
+    }
+    for (const child of children) {
+      if (child) node.append(child)
+    }
+    return node
+  }
+
+  function positionPopover() {
+    const pop = document.getElementById('attention-inbox-popover')
+    const trigger = document.getElementById('inbox-trigger-btn')
+    if (!pop || !trigger || !app.popoverOpen) return
+    const rect = trigger.getBoundingClientRect()
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const width = Math.min(348, vw - 16)
+    pop.style.width = `${width}px`
+    pop.style.maxHeight = `${Math.max(220, vh - 16)}px`
+    pop.style.left = '8px'
+    pop.style.top = '8px'
+    const popRect = pop.getBoundingClientRect()
+    const left = app.viewport === 'narrow'
+      ? Math.max(8, Math.round((vw - width) / 2))
+      : Math.max(8, Math.min(rect.right + 8, vw - width - 8))
+    const rawTop = app.viewport === 'narrow' ? rect.bottom + 8 : rect.top
+    const top = Math.max(8, Math.min(rawTop, vh - popRect.height - 8))
+    pop.style.left = `${left}px`
+    pop.style.top = `${top}px`
+  }
+
+  function renderScene1() {
+    const bots = [
+      { id: 'research', name: 'Research Bot', avatar: 'R' },
+      { id: 'release', name: 'Release Bot', avatar: 'F' },
+      { id: 'docs', name: 'Docs Bot', avatar: 'D' },
+    ]
+    const trigger = document.getElementById('inbox-trigger-btn')
+    if (app.compare === 'before') {
+      trigger.hidden = true
+      app.popoverOpen = false
+    } else {
+      trigger.hidden = false
+      const n = app.inboxItems.length
+      trigger.textContent = `待处理 ${n}`
+      trigger.setAttribute('data-empty', n === 0 ? 'true' : 'false')
+      trigger.setAttribute('aria-expanded', app.popoverOpen ? 'true' : 'false')
+    }
+
+    const listEl = document.getElementById('sidebar-bot-list')
+    listEl.replaceChildren(...bots.map((bot) => {
+      const pendingCount = app.inboxItems.filter(i => i.botId === bot.id).length
+      return el('button', {
+        type: 'button',
+        className: 'omx-bot-row',
+        'aria-current': app.activeBotId === bot.id ? 'true' : 'false',
+        onClick: () => {
+          app.activeBotId = bot.id
+          renderScene1()
+        },
+      }, [
+        el('span', { className: 'omx-bot-avatar', text: bot.avatar }),
+        el('span', { className: 'omx-bot-meta' }, [
+          el('span', { className: 'omx-bot-name', text: bot.name }),
+          el('span', { className: 'omx-bot-sub', text: pendingCount > 0 ? `${pendingCount} 项待处理` : '空闲' }),
+        ]),
+        el('span', { className: 'omx-dot', 'data-kind': pendingCount > 0 ? 'warn' : 'ok' }),
+      ])
+    }))
+
+    const currentBot = bots.find(b => b.id === app.activeBotId) ?? bots[0]
+    const activePending = app.inboxItems.filter(i => i.botId === currentBot.id)
+    document.getElementById('scene1-active-title').textContent = `${currentBot.name} — 对话`
+    const badge = document.getElementById('scene1-active-badge')
+    badge.textContent = activePending.length > 0 ? `${activePending.length} 项待处理` : '正常就绪'
+    badge.setAttribute('data-tone', activePending.length > 0 ? 'warn' : 'success')
+
+    const stream = document.getElementById('scene1-chat-stream')
+    stream.replaceChildren(...(app.scene1Messages[currentBot.id] ?? []).map(m =>
+      el('div', { className: 'chat-msg', 'data-role': m.role, text: m.text }),
+    ))
+
+    const pop = document.getElementById('attention-inbox-popover')
+    pop.hidden = !app.popoverOpen
+    if (app.popoverOpen) {
+      for (const chip of document.querySelectorAll('[data-inbox-filter]')) {
+        chip.setAttribute('aria-pressed', chip.getAttribute('data-inbox-filter') === app.inboxFilter ? 'true' : 'false')
+      }
+      const visibleItems = app.inboxItems.filter(item =>
+        app.inboxFilter === 'all' ? true : item.kind === app.inboxFilter,
+      )
+      const body = document.getElementById('inbox-popover-list')
+      if (visibleItems.length === 0) {
+        body.replaceChildren(el('div', { className: 'omx-empty-note', text: '当前筛选下无待处理项' }))
+      } else {
+        body.replaceChildren(...visibleItems.map((item) => {
+          const isAppr = item.kind === 'approval'
+          const cardChildren = [
+            el('div', { className: 'omx-item-head' }, [
+              el('span', { className: 'omx-item-bot', text: `${item.botName} ${item.sessionLabel}` }),
+              el('span', {
+                className: 'omx-status-badge',
+                'data-tone': isAppr ? 'warn' : 'error',
+                text: isAppr ? '待审批' : '需核验',
+              }),
+            ]),
+            isAppr
+              ? el('p', { className: 'omx-item-summary' }, [
+                  el('span', { className: 'omx-code-tag', text: `${item.toolName}: ${item.commandPreview}` }),
+                ])
+              : el('p', { className: 'omx-item-summary', text: item.detail }),
+          ]
+
+          if (isAppr && item.rejectOpen) {
+            cardChildren.push(
+              el('div', { className: 'omx-reject-editor', 'data-inbox-reject-editor': item.id }, [
+                el('div', { className: 'omx-quick-chips' }, QUICK_REJECT_REASONS.map(reason =>
+                  el('button', {
+                    type: 'button',
+                    className: 'omx-quick-chip',
+                    'aria-pressed': item.rejectReason === reason ? 'true' : 'false',
+                    text: reason,
+                    onClick: () => {
+                      item.rejectReason = reason
+                      renderScene1()
+                    },
+                  }),
+                )),
+                el('input', {
+                  type: 'text',
+                  className: 'omx-reason-input',
+                  placeholder: '输入驳回原因',
+                  value: item.rejectReason,
+                  'data-inbox-reason-input': item.id,
+                  onInput: (ev) => { item.rejectReason = ev.target.value },
+                }),
+                el('div', { className: 'omx-task-actions' }, [
+                  el('button', {
+                    type: 'button',
+                    className: 'omx-btn',
+                    'data-variant': 'danger',
+                    'data-size': 'xs',
+                    text: '确认驳回',
+                    onClick: () => {
+                      const why = item.rejectReason.trim()
+                      app.inboxItems = app.inboxItems.filter(x => x.id !== item.id)
+                      app.scene1Messages[item.botId].push({
+                        role: 'user',
+                        text: why ? `[已驳回 ${item.toolName}] 原因：${why}` : `[已驳回 ${item.toolName}]`,
+                      })
+                      app.activeBotId = item.botId
+                      renderScene1()
+                    },
+                  }),
+                  el('button', {
+                    type: 'button',
+                    className: 'omx-btn',
+                    'data-size': 'xs',
+                    text: '取消',
+                    onClick: () => {
+                      item.rejectOpen = false
+                      item.rejectReason = ''
+                      renderScene1()
+                    },
+                  }),
+                ]),
+              ]),
+            )
+          } else {
+            const actions = isAppr
+              ? [
+                  el('button', {
+                    type: 'button',
+                    className: 'omx-btn',
+                    'data-variant': 'primary',
+                    'data-size': 'xs',
+                    text: '允许一次',
+                    onClick: () => {
+                      app.inboxItems = app.inboxItems.filter(x => x.id !== item.id)
+                      app.scene1Messages[item.botId].push({ role: 'user', text: `[已允许一次] ${item.toolName}` })
+                      renderScene1()
+                    },
+                  }),
+                  el('button', {
+                    type: 'button',
+                    className: 'omx-btn',
+                    'data-size': 'xs',
+                    'data-inbox-reject-btn': item.id,
+                    text: '驳回',
+                    onClick: () => {
+                      item.rejectOpen = true
+                      renderScene1()
+                      const input = document.querySelector(`[data-inbox-reason-input="${item.id}"]`)
+                      input?.focus()
+                    },
+                  }),
+                ]
+              : [
+                  el('button', {
+                    type: 'button',
+                    className: 'omx-btn',
+                    'data-variant': 'primary',
+                    'data-size': 'xs',
+                    text: '恢复运行',
+                    onClick: () => {
+                      app.inboxItems = app.inboxItems.filter(x => x.id !== item.id)
+                      app.scene1Messages[item.botId].push({ role: 'assistant', text: `${item.sessionLabel} 已核验并恢复执行。` })
+                      renderScene1()
+                    },
+                  }),
+                ]
+            actions.push(
+              el('button', {
+                type: 'button',
+                className: 'omx-btn',
+                'data-size': 'xs',
+                text: '打开会话',
+                onClick: () => {
+                  app.activeBotId = item.botId
+                  app.popoverOpen = false
+                  renderScene1()
+                },
+              }),
+            )
+            cardChildren.push(el('div', { className: 'omx-task-actions' }, actions))
+          }
+          return el('div', { className: 'omx-inbox-item', 'data-inbox-item': item.id }, cardChildren)
+        }))
+      }
+      positionPopover()
+    }
+  }
+
+  function renderScene2() {
+    const s2 = app.scene2
+    const badge = document.getElementById('scene2-cause-badge')
+    const sub = document.getElementById('scene2-bot-sub')
+    const dot = document.getElementById('scene2-bot-dot')
+
+    if (s2.approvalStatus === 'pending') {
+      badge.textContent = '待审批'
+      badge.setAttribute('data-tone', 'warn')
+      sub.textContent = '等待工具审批'
+      dot.setAttribute('data-kind', 'warn')
+    } else if (s2.approvalStatus === 'allowed') {
+      badge.textContent = '已放行'
+      badge.setAttribute('data-tone', 'success')
+      sub.textContent = '任务继续执行'
+      dot.setAttribute('data-kind', 'ok')
+    } else {
+      badge.textContent = '已驳回'
+      badge.setAttribute('data-tone', 'error')
+      sub.textContent = '已带理由退回调整'
+      dot.setAttribute('data-kind', 'err')
+    }
+
+    const stream = document.getElementById('scene2-chat-stream')
+    stream.replaceChildren(...s2.chatLog.map(m =>
+      el('div', { className: 'chat-msg', 'data-role': m.role, text: m.text }),
+    ))
+
+    const dock = document.getElementById('scene2-dock')
+    const blocks = []
+
+    // Card 1: Approval with optional inline reason (G5)
+    if (s2.approvalStatus === 'pending') {
+      const cardChildren = [
+        el('div', { className: 'omx-item-head' }, [
+          el('span', { className: 'omx-item-bot', text: '需要权限确认' }),
+          el('span', { className: 'omx-code-tag', text: 'write_file: config.prod.json' }),
+        ]),
+      ]
+      if (app.compare === 'after' && s2.rejectOpen) {
+        cardChildren.push(
+          el('div', { className: 'omx-reject-editor', id: 'scene2-reject-editor' }, [
+            el('div', { className: 'omx-quick-chips' }, QUICK_REJECT_REASONS.map(reason =>
+              el('button', {
+                type: 'button',
+                className: 'omx-quick-chip',
+                'aria-pressed': s2.rejectReason === reason ? 'true' : 'false',
+                text: reason,
+                onClick: () => {
+                  s2.rejectReason = reason
+                  renderScene2()
+                },
+              }),
+            )),
+            el('input', {
+              type: 'text',
+              className: 'omx-reason-input',
+              id: 'scene2-reject-input',
+              placeholder: '说明驳回原因（可选）',
+              value: s2.rejectReason,
+              onInput: (ev) => { s2.rejectReason = ev.target.value },
+            }),
+            el('div', { className: 'omx-task-actions' }, [
+              el('button', {
+                type: 'button',
+                className: 'omx-btn',
+                'data-variant': 'danger',
+                id: 'scene2-confirm-reject-btn',
+                text: '确认驳回',
+                onClick: () => {
+                  const why = s2.rejectReason.trim()
+                  s2.approvalStatus = 'rejected'
+                  s2.rejectDecisionText = why ? `已驳回并通知调整：${why}` : '已驳回本次操作'
+                  s2.chatLog.push({
+                    role: 'user',
+                    text: why ? `[驳回审批] 原因：${why}` : '[驳回审批]',
+                  })
+                  renderScene2()
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'omx-btn',
+                text: '取消',
+                onClick: () => {
+                  s2.rejectOpen = false
+                  s2.rejectReason = ''
+                  renderScene2()
+                },
+              }),
+            ]),
+          ]),
+        )
+      } else {
+        cardChildren.push(
+          el('div', { className: 'omx-task-actions' }, [
+            el('button', {
+              type: 'button',
+              className: 'omx-btn',
+              'data-variant': 'primary',
+              id: 'scene2-allow-btn',
+              text: '允许一次',
+              onClick: () => {
+                s2.approvalStatus = 'allowed'
+                s2.chatLog.push({ role: 'user', text: '[允许一次] write_file: config.prod.json' })
+                renderScene2()
+              },
+            }),
+            el('button', {
+              type: 'button',
+              className: 'omx-btn',
+              id: 'scene2-reject-btn',
+              text: '驳回',
+              onClick: () => {
+                if (app.compare === 'before') {
+                  s2.approvalStatus = 'rejected'
+                  s2.rejectDecisionText = '已驳回（未附带具体原因）'
+                  s2.chatLog.push({ role: 'user', text: '已驳回' })
+                  renderScene2()
+                } else {
+                  s2.rejectOpen = true
+                  renderScene2()
+                  document.getElementById('scene2-reject-input')?.focus()
+                }
+              },
+            }),
+          ]),
+        )
+      }
+      blocks.push(el('div', { className: 'omx-approval-card' }, cardChildren))
+    } else {
+      blocks.push(
+        el('div', { className: 'omx-state-card', id: 'scene2-resolution-card' }, [
+          el('div', { className: 'omx-item-head' }, [
+            el('span', { className: 'omx-item-bot', text: s2.approvalStatus === 'allowed' ? '审批已通过' : s2.rejectDecisionText }),
+            el('span', {
+              className: 'omx-status-badge',
+              'data-tone': s2.approvalStatus === 'allowed' ? 'success' : 'error',
+              text: s2.approvalStatus === 'allowed' ? '已放行' : '已驳回',
+            }),
+          ]),
+        ]),
+      )
+    }
+
+    // Card 2: Typed cancelCause + Ask-back delivery state (G6)
+    const causes = [
+      { id: 'user', label: '用户中止' },
+      { id: 'parent_cancel', label: '上游取消' },
+      { id: 'timeout', label: '超时中止' },
+      { id: 'force_finish', label: '强制结束' },
+    ]
+    const activeCause = causes.find(c => c.id === s2.cancelCause) ?? causes[0]
+    blocks.push(
+      el('div', { className: 'omx-state-card', id: 'scene2-protocol-card' }, [
+        el('div', { className: 'omx-item-head' }, [
+          el('span', { className: 'omx-item-bot', text: '终止归因与反问投递态' }),
+          el('span', {
+            className: 'omx-status-badge',
+            id: 'scene2-cancel-badge',
+            'data-tone': 'done',
+            text: app.compare === 'before' ? '已停止' : activeCause.label,
+          }),
+        ]),
+        app.compare === 'after'
+          ? el('div', { className: 'omx-quick-chips' }, causes.map(c =>
+              el('button', {
+                type: 'button',
+                className: 'omx-quick-chip',
+                'data-cause-chip': c.id,
+                'aria-pressed': s2.cancelCause === c.id ? 'true' : 'false',
+                text: c.label,
+                onClick: () => {
+                  s2.cancelCause = c.id
+                  renderScene2()
+                },
+              }),
+            ))
+          : null,
+        el('div', { className: 'omx-item-head' }, [
+          el('span', {
+            className: 'omx-item-summary',
+            text: app.compare === 'before'
+              ? '工单 #W6 反问状态'
+              : (s2.askBackState === 'waiting' ? '工单 #W6 等待调用方补充目标分支' : '工单 #W6 答复已写入受托方收件箱，排队唤醒中'),
+          }),
+          el('div', { className: 'omx-task-actions' }, [
+            el('span', {
+              className: 'omx-status-badge',
+              id: 'scene2-askback-badge',
+              'data-tone': s2.askBackState === 'waiting' ? 'warn' : 'info',
+              text: app.compare === 'before'
+                ? '已处理'
+                : (s2.askBackState === 'waiting' ? '待回复' : '已送达等待中'),
+            }),
+            s2.askBackState === 'waiting'
+              ? el('button', {
+                  type: 'button',
+                  className: 'omx-btn',
+                  'data-size': 'xs',
+                  id: 'scene2-send-answer-btn',
+                  text: '送达答复',
+                  onClick: () => {
+                    s2.askBackState = 'answered-delivered'
+                    renderScene2()
+                  },
+                })
+              : null,
+          ]),
+        ]),
+      ]),
+    )
+
+    dock.replaceChildren(...blocks)
+  }
+
+  function renderScene3() {
+    const s3 = app.scene3
+    const statusBadge = document.getElementById('scene3-task-status')
+    const sideBadge = document.getElementById('scene3-sidebar-badge')
+    const dot = document.getElementById('scene3-bot-dot')
+    const finishBtn = document.getElementById('scene3-finish-btn')
+
+    if (s3.taskStatus === 'done') {
+      statusBadge.textContent = '已完成'
+      statusBadge.setAttribute('data-tone', 'success')
+      sideBadge.textContent = '已收尾'
+      sideBadge.setAttribute('data-tone', 'success')
+      dot.setAttribute('data-kind', 'ok')
+      finishBtn.disabled = true
+    } else {
+      statusBadge.textContent = '进行中'
+      statusBadge.setAttribute('data-tone', 'info')
+      sideBadge.textContent = '1 个运行中'
+      sideBadge.setAttribute('data-tone', 'warn')
+      dot.setAttribute('data-kind', 'warn')
+      finishBtn.disabled = false
+    }
+
+    const stream = document.getElementById('scene3-chat-stream')
+    stream.replaceChildren(...s3.chatLog.map(m =>
+      el('div', { className: 'chat-msg', 'data-role': m.role, text: m.text }),
+    ))
+
+    const dock = document.getElementById('scene3-dock')
+    if (s3.taskStatus === 'done') {
+      dock.replaceChildren(
+        el('div', { className: 'omx-state-card', id: 'scene3-settled-card' }, [
+          el('div', { className: 'omx-item-head' }, [
+            el('span', { className: 'omx-item-bot', text: '主任务已完成收尾' }),
+            el('span', { className: 'omx-status-badge', 'data-tone': 'success', text: '级联清理完成' }),
+          ]),
+          el('p', { className: 'omx-item-summary', text: '已撤销待审批并中止未完成委派与子任务' }),
+        ]),
+      )
+      return
+    }
+
+    if (s3.guardPhase === 'before-error') {
+      dock.replaceChildren(
+        el('div', { className: 'omx-error-box', id: 'scene3-before-error', text: '当前繁忙，无法结束（未列出阻塞项）' }),
+      )
+      return
+    }
+
+    if (s3.guardPhase === 'blocked') {
+      const items = [
+        ...s3.blockers.openCalls.map(x => ({ tag: '开放委派', text: x.label, action: '打开会话' })),
+        ...s3.blockers.openWaits.map(x => ({ tag: '必需等待', text: x.label, action: '打开会话' })),
+        ...s3.blockers.pendingApprovals.map(x => ({ tag: '待审批', text: x.label, action: '去审批' })),
+        ...s3.blockers.activeChildTasks.map(x => ({ tag: '活跃子任务', text: x.label, action: '打开会话' })),
+      ]
+      dock.replaceChildren(
+        el('div', { className: 'omx-guard-card', id: 'scene3-guard-panel' }, [
+          el('div', { className: 'omx-item-head' }, [
+            el('span', { className: 'omx-item-bot', text: `存在 ${items.length} 项未收尾关联工作` }),
+            el('span', { className: 'omx-status-badge', 'data-tone': 'error', text: '已拦截结束' }),
+          ]),
+          el('ul', { className: 'omx-blocker-list' }, items.map(item =>
+            el('li', { className: 'omx-blocker-row' }, [
+              el('span', { className: 'omx-blocker-info' }, [
+                el('span', { className: 'omx-status-badge', 'data-tone': 'warn', text: item.tag }),
+                el('span', { className: 'omx-blocker-title', text: item.text }),
+              ]),
+              el('button', {
+                type: 'button',
+                className: 'omx-btn',
+                'data-size': 'xs',
+                text: item.action,
+                onClick: () => {
+                  s3.chatLog.push({ role: 'assistant', text: `已定位到「${item.text}」。` })
+                  renderScene3()
+                },
+              }),
+            ]),
+          )),
+          el('p', { className: 'omx-guard-warning', text: '强制结束将取消所有待审批并中止未完成的委派调用与活跃子任务。' }),
+          el('div', { className: 'omx-task-actions' }, [
+            el('button', {
+              type: 'button',
+              className: 'omx-btn',
+              'data-variant': 'danger',
+              id: 'scene3-force-finish-btn',
+              text: '强制结束任务',
+              onClick: () => {
+                s3.taskStatus = 'done'
+                s3.guardPhase = 'idle'
+                s3.chatLog.push({ role: 'user', text: '[强制结束任务] 已级联取消待审批并中止子调用与子任务。' })
+                renderScene3()
+              },
+            }),
+            el('button', {
+              type: 'button',
+              className: 'omx-btn',
+              text: '继续等待',
+              onClick: () => {
+                s3.guardPhase = 'idle'
+                renderScene3()
+              },
+            }),
+          ]),
+        ]),
+      )
+      return
+    }
+
+    dock.replaceChildren(
+      el('div', { className: 'omx-state-card' }, [
+        el('div', { className: 'omx-item-head' }, [
+          el('span', { className: 'omx-item-bot', text: '关联工作运行中（1 委派 / 1 等待 / 1 审批 / 1 子任务）' }),
+          el('span', { className: 'omx-status-badge', 'data-tone': 'warn', text: '未收尾' }),
+        ]),
+        el('p', { className: 'omx-item-summary', text: '点击右上角「结束任务」触发关闭守卫' }),
+      ]),
+    )
+  }
+
+  function renderAll() {
+    document.documentElement.setAttribute('data-viewport', app.viewport)
+    if (app.theme === 'dark') document.body.setAttribute('data-ds-dark-theme', '')
+    else document.body.removeAttribute('data-ds-dark-theme')
+
+    for (const btn of document.querySelectorAll('[data-compare-btn]')) {
+      btn.setAttribute('aria-pressed', btn.getAttribute('data-compare-btn') === app.compare ? 'true' : 'false')
+    }
+    for (const btn of document.querySelectorAll('[data-theme-btn]')) {
+      btn.setAttribute('aria-pressed', btn.getAttribute('data-theme-btn') === app.theme ? 'true' : 'false')
+    }
+    for (const btn of document.querySelectorAll('[data-viewport-btn]')) {
+      btn.setAttribute('aria-pressed', btn.getAttribute('data-viewport-btn') === app.viewport ? 'true' : 'false')
+    }
+    for (const tab of document.querySelectorAll('[role="tab"]')) {
+      const target = tab.getAttribute('aria-controls')
+      const selected = target === `scene-${app.scene}`
+      tab.setAttribute('aria-selected', selected ? 'true' : 'false')
+      const panel = document.getElementById(target)
+      if (panel) panel.hidden = !selected
+    }
+
+    if (app.scene !== 'inbox') app.popoverOpen = false
+    renderScene1()
+    renderScene2()
+    renderScene3()
+  }
+
+  document.addEventListener('click', (ev) => {
+    const compareBtn = ev.target.closest('[data-compare-btn]')
+    if (compareBtn) {
+      app.compare = compareBtn.getAttribute('data-compare-btn')
+      app.scene3.guardPhase = 'idle'
+      renderAll()
+      return
+    }
+    const themeBtn = ev.target.closest('[data-theme-btn]')
+    if (themeBtn) {
+      app.theme = themeBtn.getAttribute('data-theme-btn')
+      renderAll()
+      return
+    }
+    const viewportBtn = ev.target.closest('[data-viewport-btn]')
+    if (viewportBtn) {
+      app.viewport = viewportBtn.getAttribute('data-viewport-btn')
+      renderAll()
+      return
+    }
+    const tabBtn = ev.target.closest('[role="tab"]')
+    if (tabBtn) {
+      const id = tabBtn.getAttribute('aria-controls').replace('scene-', '')
+      app.scene = id
+      renderAll()
+      return
+    }
+    const filterBtn = ev.target.closest('[data-inbox-filter]')
+    if (filterBtn) {
+      app.inboxFilter = filterBtn.getAttribute('data-inbox-filter')
+      renderScene1()
+      return
+    }
+  })
+
+  document.getElementById('inbox-trigger-btn').addEventListener('click', () => {
+    if (app.compare === 'before') return
+    app.popoverOpen = !app.popoverOpen
+    renderScene1()
+    if (app.popoverOpen) {
+      document.getElementById('popover-close-btn')?.focus()
+    }
+  })
+
+  document.getElementById('popover-close-btn').addEventListener('click', () => {
+    app.popoverOpen = false
+    renderScene1()
+    document.getElementById('inbox-trigger-btn')?.focus()
+  })
+
+  document.getElementById('scene3-finish-btn').addEventListener('click', () => {
+    if (app.scene3.taskStatus === 'done') return
+    app.scene3.guardPhase = app.compare === 'before' ? 'before-error' : 'blocked'
+    renderScene3()
+  })
+
+  document.getElementById('reset-demo-btn').addEventListener('click', resetCurrentState)
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return
+    if (app.scene === 'inbox' && app.popoverOpen) {
+      const openRejectItem = app.inboxItems.find(i => i.kind === 'approval' && i.rejectOpen)
+      if (openRejectItem) {
+        openRejectItem.rejectOpen = false
+        openRejectItem.rejectReason = ''
+        renderScene1()
+        document.querySelector(`[data-inbox-reject-btn="${openRejectItem.id}"]`)?.focus()
+        return
+      }
+      app.popoverOpen = false
+      renderScene1()
+      document.getElementById('inbox-trigger-btn')?.focus()
+    }
+  })
+
+  window.addEventListener('resize', () => {
+    if (app.popoverOpen) positionPopover()
+  })
+
+  renderAll()
+})()
+</script>
+</body>
+</html>

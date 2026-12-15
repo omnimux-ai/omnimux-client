@@ -24,6 +24,7 @@ const loading = {
   readOnly: false,
   tasks: empty,
   works: empty,
+  recentStoppedWorks: empty,
   pausedWorks: empty,
   relayFailures: empty,
   waiting: emptyObject,
@@ -31,8 +32,12 @@ const loading = {
   botActivity: emptyObject,
 }
 
-function failure(code) {
-  return Object.assign(new Error(code), { code })
+function failure(code, details) {
+  const error = Object.assign(new Error(code), { code })
+  if (details && typeof details === 'object' && !Array.isArray(details)) {
+    error.details = details
+  }
+  return error
 }
 
 function withSessionStorage(readStorage, action) {
@@ -121,7 +126,9 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     }
     if (!response.headers.get('content-type')?.startsWith('application/json')) throw failure('unavailable')
     const value = await response.json().catch(() => undefined)
-    if (!response.ok || value?.ok !== true) throw failure(typeof value?.code === 'string' ? value.code : 'unavailable')
+    if (!response.ok || value?.ok !== true) {
+      throw failure(typeof value?.code === 'string' ? value.code : 'unavailable', value?.details)
+    }
     return value
   }
 
@@ -158,6 +165,7 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
         readOnly: next.readOnly === true,
         tasks: Array.isArray(next.tasks) ? next.tasks : empty,
         works: Array.isArray(next.works) ? next.works : empty,
+        recentStoppedWorks: Array.isArray(next.recentStoppedWorks) ? next.recentStoppedWorks : empty,
         pausedWorks: Array.isArray(next.pausedWorks) ? next.pausedWorks : empty,
         relayFailures: Array.isArray(next.relayFailures) ? next.relayFailures : empty,
         waiting: next.waiting && typeof next.waiting === 'object' ? next.waiting : emptyObject,
@@ -606,8 +614,12 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     cancelWork(workId, opts = {}) {
       return postSubroute(`works/${encodeURIComponent(workId)}/cancel`, opts ?? {})
     },
-    resolveApproval(approvalId, decision) {
-      return postSubroute(`approvals/${encodeURIComponent(approvalId)}/resolve`, { decision })
+    resolveApproval(approvalId, decision, options) {
+      const reason = typeof options === 'string'
+        ? options.trim()
+        : (typeof options?.reason === 'string' ? options.reason.trim() : '')
+      const body = reason ? { decision, reason } : { decision }
+      return postSubroute(`approvals/${encodeURIComponent(approvalId)}/resolve`, body)
     },
     async readMemoryView({ botId, roomId, summarize = false, regenerate = false } = {}) {
       const qs = memoryQuery({ botId, roomId, summarize, regenerate })
@@ -785,6 +797,86 @@ export function pausedWorksForBot(snapshot, botId, task) {
     ))
   }
   return list.filter(p => p.from === botId || p.to === botId)
+}
+
+export function stoppedWorksForBot(snapshot, botId, task) {
+  const list = Array.isArray(snapshot?.recentStoppedWorks) ? snapshot.recentStoppedWorks : empty
+  if (task) {
+    return list.filter(w => (
+      (task.workId && (w.workId === task.workId || w.rootWorkId === task.workId))
+      || (task.sessionId && w.sessionId === task.sessionId)
+    ))
+  }
+  return list.filter(w => w.fromBotId === botId || w.toBotId === botId)
+}
+
+export function attentionItems(snapshot) {
+  const approvals = Array.isArray(snapshot?.approvals) ? snapshot.approvals : empty
+  const pausedWorks = Array.isArray(snapshot?.pausedWorks) ? snapshot.pausedWorks : empty
+  const approvalItems = [...approvals]
+    .sort((a, b) => (a?.at ?? a?.createdAt ?? 0) - (b?.at ?? b?.createdAt ?? 0))
+    .map(entry => ({
+      kind: 'approval',
+      id: entry.id,
+      key: `approval:${entry.id}`,
+      botId: entry.botId ?? null,
+      taskId: entry.taskId ?? null,
+      taskTitle: entry.taskTitle ?? null,
+      sessionId: entry.sessionId ?? null,
+      roomId: entry.roomId ?? null,
+      toolName: entry.toolName ?? '',
+      reason: entry.reason ?? '',
+      displayReason: entry.displayReason,
+      answerable: entry.answerable !== false,
+      at: entry.at ?? entry.createdAt ?? 0,
+      raw: entry,
+    }))
+  const pausedItems = [...pausedWorks]
+    .sort((a, b) => (a?.at ?? 0) - (b?.at ?? 0))
+    .map(work => ({
+      kind: 'paused',
+      id: work.id,
+      key: `paused:${work.id}`,
+      workRef: work.ref ?? null,
+      botId: work.to ?? work.from ?? null,
+      fromBotId: work.from ?? null,
+      fromName: work.fromName ?? null,
+      toBotId: work.to ?? null,
+      toName: work.toName ?? null,
+      sessionId: work.sessionId ?? null,
+      roomId: work.roomId ?? null,
+      pauseReason: work.reason ?? 'paused',
+      pauseKind: work.kind ?? 'no_progress',
+      goal: work.goal ?? '',
+      question: work.question ?? '',
+      at: work.at ?? 0,
+      raw: work,
+    }))
+  if (approvalItems.length === 0 && pausedItems.length === 0) return empty
+  return [...approvalItems, ...pausedItems]
+}
+
+export function pauseReasonLabelKey(reason) {
+  if (reason === 'idle_loop') return 'pauseReasonIdleLoop'
+  if (reason === 'ask_back_limit') return 'pauseReasonAskBackLimit'
+  if (reason === 'rework_limit') return 'pauseReasonReworkLimit'
+  if (reason === 'interrupted_tools') return 'pauseReasonInterruptedTools'
+  if (reason === 'room_delivery_unknown') return 'roomDeliveryUnconfirmed'
+  return 'pauseReasonPaused'
+}
+
+export function cancelCauseLabelKey(cause) {
+  if (cause === 'user') return 'cancelCauseUser'
+  if (cause === 'parent_cancel') return 'cancelCauseParent'
+  if (cause === 'timeout') return 'cancelCauseTimeout'
+  if (cause === 'force_finish') return 'cancelCauseForceFinish'
+  return undefined
+}
+
+export function askStateLabelKey(state) {
+  if (state === 'awaiting-answer') return 'askStateAwaiting'
+  if (state === 'answered-delivered') return 'askStateDelivered'
+  return undefined
 }
 
 export function approvalsForChat(snapshot, sessionId, botId, task) {
