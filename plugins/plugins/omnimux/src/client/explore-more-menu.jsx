@@ -105,7 +105,7 @@ const EN_MORE_ITEM_LABELS_BY_ID = {
   clip: 'Video Editing',
   device: 'Devices',
 }
-const localizeMoreLabel = (id, label, doc) => (isEnLocale(doc) && id && EN_MORE_ITEM_LABELS_BY_ID[id]) || label
+export const localizeMoreLabel = (id, label, doc) => (isEnLocale(doc) && id && EN_MORE_ITEM_LABELS_BY_ID[id]) || label
 
 function exploreMoreMenuLabel(item) {
   const displayLabel = localizeMoreLabel(item?.id, item.label)

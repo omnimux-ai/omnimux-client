@@ -2277,4 +2277,38 @@ describe('nav-rail 固定左侧导航轨', () => {
       }
     }
   })
+
+  it('属性测试：en 语言下兜底更多菜单与固定快捷项保持 Golden E2E 英文契约标签', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom('en', 'en-US', 'en-GB', 'zh-CN'),
+        (lang) => {
+          const { doc } = setupDom({
+            withOfficialMore: false,
+            htmlAttrs: `data-platform="darwin" lang="${lang}"`,
+          })
+          const dispose = installNavRail(doc)
+          try {
+            const moreBtn = doc.querySelector('[data-omnimux-rail-item="more"]')
+            moreBtn.click()
+            const menu = doc.getElementById(NAV_RAIL_MORE_FALLBACK_ID)
+            assert.ok(menu, '兜底更多菜单必须展开')
+            const labels = Array.from(menu.querySelectorAll('button')).map(btn => btn.textContent?.trim() || '')
+            const hasImageGen = labels.some(text => /^(?:图像生成|Image Generation)$/u.test(text))
+            const hasVideoEdit = labels.some(text => /^(?:视频剪辑|Video Editing)$/u.test(text))
+            assert.equal(hasImageGen, true, `lang=${lang} 图像生成项须匹配 Golden 契约，实际: ${labels.join(', ')}`)
+            assert.equal(hasVideoEdit, true, `lang=${lang} 视频剪辑项须匹配 Golden 契约，实际: ${labels.join(', ')}`)
+            if (lang.toLowerCase().startsWith('en')) {
+              assert.equal(labels.includes('Image Generation'), true)
+              assert.equal(labels.includes('Video Editing'), true)
+            }
+          } finally {
+            dispose()
+            resetNavFixture()
+          }
+        },
+      ),
+      { numRuns: 16 },
+    )
+  })
 })

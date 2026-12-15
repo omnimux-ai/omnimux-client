@@ -87,3 +87,21 @@
   原用例标题与断言使用 `'技能/专家'`；理由：导航栏更名为 `'技能专家'`，用例名同步更新；新期望完整验证异步挂载全屏入口行为。
 - `plugins/plugins/omnimux/tests/e2e/session-compact-welcome.spec.js` :: `e2e: session compact welcome header mounts on split mode and unmounts on exit`
   原断言检查 `.omnimux-welcome-subtitle` 营销副标题存在；理由：首页分屏紧凑问候头移除营销副标题；新期望断言 `.omnimux-welcome-subtitle` 节点不存在并保留主问候渲染。
+
+## 回归验证
+
+### 更多菜单英文契约标签对齐
+
+- 输入范围：语言标识覆盖 `'en'`、`'en-US'`、`'en-GB'`、`'EN'`、`'zh-CN'`、`'zh'` 与空串，菜单条目覆盖 `image-generation`（图像生成）、`clip`（视频剪辑）、`device`（移动设备）与未知自定义条目。
+- 性质：任意 `en` 前缀语言下，官方「更多」菜单注册项将 `image-generation` 与 `clip` 分别映射为 `'Image Generation'` 与 `'Video Editing'` 并满足桌面 Golden E2E 契约正则；非英文语言保持真源中文文案。
+- 属性用例：`plugins/plugins/omnimux/src/client/explore-more-menu.test.js`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux/src/client/explore-more-menu.test.js plugins/plugins/omnimux/src/client/nav-rail.test.js`，`localizeMoreLabel 属性测试` 在 `lang='en'` 反例上返回 `ERR_ASSERTION`（`actual: 'Image studio'` vs `expected: 'Image Generation'`），退出码 1。
+- 恢复后通过：同一命令在全部 60 条相关断言下全部通过，退出码 0。
+
+### 导航轨兜底更多菜单英文契约标签对齐
+
+- 输入范围：宿主不提供官方锚点时，导航轨宿主文档 `lang` 覆盖 `'en'`、`'en-US'`、`'en-GB'`、`'zh-CN'`。
+- 性质：点击导航轨「更多」按钮展开兜底菜单时，`en` 前缀语言下「图像生成」与「视频剪辑」按钮文本严格等于 `'Image Generation'` 与 `'Video Editing'` 并匹配桌面 Golden E2E 选择器。
+- 属性用例：`plugins/plugins/omnimux/src/client/nav-rail.test.js`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux/src/client/explore-more-menu.test.js plugins/plugins/omnimux/src/client/nav-rail.test.js`，`en 语言下兜底更多菜单与固定快捷项保持 Golden E2E 英文契约标签` 在 `["en"]` 反例上失败（实际输出 `'Image studio, , Video clip, , DevicesAlpha'`），退出码 1。
+- 恢复后通过：同一命令下该属性用例（16 runs）及全部 60 项测试全部通过，退出码 0。
