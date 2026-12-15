@@ -373,6 +373,10 @@ describe('End-to-end iOS local device account, login, publish, and UI flow', () 
     })
     assert.equal(confirmPub.status, 200)
     assert.equal(confirmPub.body.record.status, 'published')
+    assert.equal(
+      confirmPub.body.record.tasks[0].publishedUrl,
+      'https://www.tiktok.com/@bench_creator_1/video/99',
+    )
 
     // 6. Verify SocialStage renders device accounts and local iOS RuntimeEnvTab card while sidecar is stopped
     globalThis.fetch = async (url, init = {}) => {

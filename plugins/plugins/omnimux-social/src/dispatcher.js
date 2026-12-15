@@ -301,6 +301,7 @@ export function createSocialDispatcher(deps) {
           recordId: params.recordId,
           taskId: params.taskId,
           confirm: params.confirm,
+          publishedUrl: params.publishedUrl,
           autoClose: params.autoClose,
           headless: params.headless,
           async: params.async === true,

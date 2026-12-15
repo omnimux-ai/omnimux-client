@@ -309,12 +309,13 @@ export function createPublishOrchestrator(deps) {
     let latestRecord = record
     for (const task of targets) {
       const acc = accountsById.get(task.accountId)
-      if (caller === 'agent' && acc) {
-        assertAccountAgentUsable(acc, caller)
-        if (acc.deviceId) {
-          assertDevicesAgentUsable(accountsList, [acc.deviceId], caller)
-          const lease = deviceDriver?.getLease?.(acc.deviceId)
-          if (lease && lease.accountId === acc.id && lease.ownerCaller === 'ui') {
+      const devId = acc?.deviceId || task.deviceId
+      if (caller === 'agent') {
+        if (acc) assertAccountAgentUsable(acc, caller)
+        if (devId) {
+          assertDevicesAgentUsable(accountsList, [devId], caller)
+          const lease = deviceDriver?.getLease?.(devId)
+          if (lease && (!lease.accountId || lease.accountId === (acc?.id || task.accountId)) && lease.ownerCaller === 'ui') {
             throw new SocialError('device-busy', '设备发布租约由界面交互发起，AI 不可取消释放该租约')
           }
         }
@@ -356,8 +357,8 @@ export function createPublishOrchestrator(deps) {
       })
       if (didCancel) {
         runtime.abortActiveTask(task.id)
-        if (acc?.runtimeKind === 'device' && acc.deviceId) {
-          deviceDriver?.releaseLease?.({ deviceId: acc.deviceId, accountId: acc.id, caller: 'ui' })
+        if ((acc?.runtimeKind === 'device' || task.runtimeKind === 'device') && devId) {
+          deviceDriver?.releaseLease?.({ deviceId: devId, accountId: acc?.id || task.accountId, caller })
         }
         runtime.emitProgress({
           record: res.record,
