@@ -445,7 +445,7 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
         usages: ['preview', 'save', 'share'],
         category: 'character',
         sub_category: 'male',
-        name: 'Modal Knight',
+        name: 'Modal Knight \u00b7 character-demo',
         description: 'For preview modal test',
         media_type: 'image',
         cover_url: 'https://cdn.example.com/knight.png',
@@ -842,10 +842,13 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
     knightBody.click()
   })
   await flushStage(act, 4)
+  const modalTitle = () => window.document.querySelector('.omnimux-assets-modal-title')?.textContent
+  assert.equal(modalTitle(), 'Modal Knight')
   const variantGroup = window.document.querySelector('.omnimux-assets-modal-variants')
   assert.equal(variantGroup.querySelector('[aria-pressed="true"]').textContent, '正面')
   const backButton = [...variantGroup.querySelectorAll('button')].find((button) => button.textContent === '背面')
   await act(async () => { backButton.click() })
+  assert.equal(modalTitle(), 'Modal Knight')
   assert.equal(backButton.getAttribute('aria-pressed'), 'true')
   const picture = window.document.querySelector('.omnimux-assets-modal-image')
   assert.match(picture.getAttribute('src'), /revision=r1&variant=back$/)
@@ -861,6 +864,7 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
   await act(async () => {
     [...variantGroup.querySelectorAll('button')].find((button) => button.textContent === '正面').click()
   })
+  assert.equal(modalTitle(), 'Modal Knight')
   const defaultSave = window.document.querySelector('.omnimux-assets-modal-save')
   assert.equal(defaultSave.getAttribute('aria-pressed'), 'false', 'legacy alias is not a saved revision')
   assert.equal(defaultSave.disabled, false)

@@ -841,7 +841,10 @@ export function AssetsStage(props) {
   }, [])
 
   const selectPreviewVariant = useCallback((variant) => {
-    setPreviewTarget((item) => cloudAssetToPreviewItem(item?.sourceAsset, variant))
+    setPreviewTarget((item) => {
+      const next = cloudAssetToPreviewItem(item?.sourceAsset, variant)
+      return next ? { ...next, title: item.title, text: item.text } : next
+    })
   }, [])
 
   const savePreviewItem = useCallback((item) => {
