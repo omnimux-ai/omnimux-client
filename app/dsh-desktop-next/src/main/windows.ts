@@ -8,6 +8,7 @@ import { installEditingContextMenu } from '../context-menu.ts'
 import type { DesktopPreferences, DesktopSettingsPage } from '../desktop-contract.ts'
 import type { DesktopLaunchAnalytics } from '../desktop-launch-analytics.ts'
 import type { NextDesktopRuntime } from '../desktop-runtime.ts'
+import type { E2eBackgroundMode } from '../e2e-background.ts'
 import { APP_URL, IPC, SHELL_URL } from '../ipc.ts'
 import type { installDesktopShortcuts } from '../keyboard.ts'
 import {
@@ -63,6 +64,7 @@ export interface WindowControllerDeps {
   isTrayAvailable: () => boolean
   refreshNative: () => void
   systemDark: () => boolean
+  e2eBackgroundMode?: E2eBackgroundMode
 }
 
 export interface DesktopWindowController {
@@ -95,6 +97,7 @@ export interface DesktopWindowController {
 }
 
 export function createWindowController(deps: WindowControllerDeps): DesktopWindowController {
+  const e2eBackgroundMode = deps.e2eBackgroundMode ?? 'off'
   let mainWindow: BrowserWindow | undefined
   let shellWindow: BrowserWindow | undefined
   let rendererRecovery: NextRendererRecovery | undefined
@@ -138,6 +141,17 @@ export function createWindowController(deps: WindowControllerDeps): DesktopWindo
 
   function show(window: BrowserWindow): void {
     if (deps.isQuitting() || window.isDestroyed()) return
+    if (e2eBackgroundMode === 'hidden') {
+      reportDesktopLaunch(window)
+      return
+    }
+    if (e2eBackgroundMode === 'inactive') {
+      window.setOpacity?.(0)
+      window.setIgnoreMouseEvents?.(true)
+      window.showInactive?.()
+      reportDesktopLaunch(window)
+      return
+    }
     if (window.isMinimized()) window.restore()
     window.show()
     window.focus()
@@ -200,6 +214,8 @@ export function createWindowController(deps: WindowControllerDeps): DesktopWindo
       minHeight: MAIN_WINDOW_MIN_HEIGHT,
       ...(restored?.bounds ?? {}),
       show: false,
+      ...(e2eBackgroundMode !== 'off' ? { paintWhenInitiallyHidden: true } : {}),
+      ...(e2eBackgroundMode === 'inactive' ? { focusable: false, skipTaskbar: true, opacity: 0 } : {}),
       title: 'OmniMux',
       ...(process.platform !== 'darwin' ? { icon: appWindowIcon(deps.root, process.platform, deps.runtime.preferences.appIcon, deps.systemDark()) } : {}),
       ...(!primary ? auxiliaryWindowChromeOptions() : {}),
@@ -227,8 +243,12 @@ export function createWindowController(deps: WindowControllerDeps): DesktopWindo
         sandbox: true,
         nodeIntegration: false,
         webviewTag: primary,
+        ...(e2eBackgroundMode !== 'off' ? { backgroundThrottling: false } : {}),
       },
     })
+    if (e2eBackgroundMode === 'inactive') {
+      window.setIgnoreMouseEvents?.(true)
+    }
     // Keep the primitive ID: late console events can arrive after the native window is destroyed.
     const consoleWebContentsId = window.webContents.id
     let intervalStart = Date.now()
@@ -271,6 +291,10 @@ export function createWindowController(deps: WindowControllerDeps): DesktopWindo
       })
     })
     window.once('ready-to-show', () => {
+      if (e2eBackgroundMode !== 'off') {
+        show(window)
+        return
+      }
       const maximize = restored?.maximized === true && !deps.isQuitting() && !window.isDestroyed()
       // Windows and Linux show a hidden window maximized at once. A macOS zoom of a hidden window
       // leaves it beside the Stage Manager strip instead, so macOS zooms after the first show.
@@ -293,7 +317,7 @@ export function createWindowController(deps: WindowControllerDeps): DesktopWindo
       })
       window.on('close', event => {
         persistMainWindowState(window)
-        if (!deps.isQuitting() && deps.runtime.preferences.closeToTray && deps.isTrayAvailable()) {
+        if (!deps.isQuitting() && deps.runtime.preferences.closeToTray && (deps.isTrayAvailable() || e2eBackgroundMode !== 'off')) {
           event.preventDefault()
           window.hide()
         } else if (!deps.isQuitting()) {

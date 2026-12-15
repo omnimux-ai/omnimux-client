@@ -3,12 +3,16 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright'
+import { E2E_BACKGROUND_CHROMIUM_SWITCHES, resolveE2eBackgroundMode } from '../../src/e2e-background.ts'
 import {
   assertSandboxIsolation,
   buildIsolatedSandboxEnv,
   collectDescendantPids,
+  detachFocusCdpSession,
+  enableFocusEmulation,
   isPidAlive,
   waitForProcessesToExit,
+  type FocusEmulationCdpSession,
   type GoldenSandbox,
 } from './electron-harness.ts'
 import {
@@ -228,6 +232,7 @@ export async function launchPackagedMacApp(
     env: options.env,
   })
 
+  const backgroundMode = resolveE2eBackgroundMode(env)
   const capturedStderr: string[] = []
   const capturedStdout: string[] = []
   // Ad-hoc smoke builds change CDHash on every rebuild; without --use-mock-keychain,
@@ -235,6 +240,7 @@ export async function launchPackagedMacApp(
   const launchArgs = [
     '--remote-debugging-port=0',
     ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
+    ...(backgroundMode !== 'off' ? E2E_BACKGROUND_CHROMIUM_SWITCHES : []),
   ]
   const child: ChildProcess = spawn(executable, launchArgs, {
     env,
@@ -255,6 +261,7 @@ export async function launchPackagedMacApp(
   child.once('error', error => { spawnError = error })
   const mainPid = child.pid
   let browser: Browser | undefined
+  let focusCdpSession: FocusEmulationCdpSession | undefined
   let closed = false
 
   try {
@@ -329,6 +336,9 @@ export async function launchPackagedMacApp(
     })
 
     const oracle = attachRuntimeOracle(page, options.oracleOptions)
+    if (backgroundMode !== 'off') {
+      focusCdpSession = await enableFocusEmulation(() => page.context().newCDPSession(page))
+    }
 
     await page.waitForFunction(
       () => location.href.startsWith('dsh-app://') && document.readyState !== 'loading',
@@ -403,6 +413,8 @@ export async function launchPackagedMacApp(
 
       const trackedPids = mainPid ? collectDescendantPids(mainPid) : []
       oracle.detach()
+      const pendingFocusCdp = focusCdpSession
+      focusCdpSession = undefined
       if (!killOptions.skipOracleAssert) {
         oracle.assertClean(`packaged session ${sandbox.name} (before SIGKILL)`)
       }
@@ -416,6 +428,8 @@ export async function launchPackagedMacApp(
           }
         }
       }
+
+      await detachFocusCdpSession(pendingFocusCdp, 1_000)
 
       try {
         await Promise.race([
@@ -439,6 +453,10 @@ export async function launchPackagedMacApp(
 
       const trackedPids = mainPid ? collectDescendantPids(mainPid) : []
       oracle.detach()
+
+      const pendingFocusCdp = focusCdpSession
+      focusCdpSession = undefined
+      await detachFocusCdpSession(pendingFocusCdp, 1_500)
 
       try {
         await Promise.race([
