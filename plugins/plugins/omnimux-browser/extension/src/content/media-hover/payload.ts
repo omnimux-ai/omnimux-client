@@ -512,15 +512,30 @@ export function findMediaElement(target: EventTarget | null, point?: PointerPoin
  * tweet); matching is by poster address, so a feed with several videos never
  * hands back the wrong player.
  */
+function normalizePosterIdentity(url: string): string {
+  const trimmed = url.trim()
+  const cut = trimmed.search(/[?#]/)
+  const bare = cut === -1 ? trimmed : trimmed.slice(0, cut)
+  return bare.replace(/\.(?:jpe?g|png|webp)$/i, '')
+}
+
 function posterVideoOf(image: Element): HTMLVideoElement | null {
-  const poster = (image as HTMLImageElement).currentSrc || image.getAttribute('src') || ''
-  if (!isXVideoPosterSource(poster)) return null
-  const scope = image.closest('article') ?? image.parentElement
+  const htmlImage = image as HTMLImageElement
+  const poster = htmlImage.currentSrc || htmlImage.src || image.getAttribute('src') || ''
+  if (poster === '') return null
+  const scope = image.closest('article, [role="article"]') ?? image.parentElement
   if (scope === null) return null
+  const posterKey = normalizePosterIdentity(poster)
+  let normalizedMatch: HTMLVideoElement | null = null
   for (const video of scope.querySelectorAll('video')) {
-    if (video.getAttribute('poster') === poster) return video
+    const videoPoster = video.poster || video.getAttribute('poster') || ''
+    if (videoPoster === '') continue
+    if (videoPoster === poster) return video
+    if (normalizedMatch === null && posterKey !== '' && normalizePosterIdentity(videoPoster) === posterKey) {
+      normalizedMatch = video
+    }
   }
-  return null
+  return normalizedMatch
 }
 
 /** Resolves the media kind from an element tag, or `null` for other tags. */

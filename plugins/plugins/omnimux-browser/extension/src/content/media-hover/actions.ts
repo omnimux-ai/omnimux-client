@@ -257,30 +257,34 @@ export class MediaActionBridge {
    * decides whether a progressive file exists at all. A page-scoped stream is
    * reported as unavailable instead of saving a playlist or a poster.
    */
-  async downloadMedia(payload: HoveredMedia): Promise<ActionOutcome> {
+  async downloadMedia(payload: HoveredMedia, anchorElement?: Element | null): Promise<ActionOutcome> {
     const hints = this.transport.copy()
-    const element = mediaElementFor(payload, readDocument())
+    const pageUrl = payload.pageUrl !== ''
+      ? payload.pageUrl
+      : (typeof location === 'undefined' ? '' : location.href)
+    const effectivePayload = pageUrl === payload.pageUrl ? payload : { ...payload, pageUrl }
+    const element = anchorElement !== undefined && anchorElement !== null && anchorElement.isConnected
+      ? anchorElement
+      : mediaElementFor(effectivePayload, readDocument())
 
     let variants: readonly XVideoVariant[] = []
-    if (isXVideoPayload(payload, element)) {
-      const tweetId = xTweetIdForDownload(payload, element)
+    if (isXVideoPayload(effectivePayload, element)) {
+      const tweetId = xTweetIdForDownload(effectivePayload, element)
       if (tweetId !== null) {
         const record = asRecord(await withTimeout(
           this.transport.postToBackground({ type: RUNTIME_MESSAGE.xVideoVariants, tweetId }),
           TIMING.xVariantsTimeout,
         ))
         if (record?.ok === true) {
-          variants = xVariantsOfTweetResult(record.result, xPosterOf(payload))
+          variants = xVariantsOfTweetResult(record.result, xPosterOf(effectivePayload))
         }
       }
     }
 
     const plan = planMediaDownload({
-      payload,
-      pageUrl: payload.pageUrl !== ''
-        ? payload.pageUrl
-        : (typeof location === 'undefined' ? '' : location.href),
-      pageTitle: payload.pageTitle,
+      payload: effectivePayload,
+      pageUrl,
+      pageTitle: effectivePayload.pageTitle,
       element,
       variants,
       entryNames: readResourceNames(),

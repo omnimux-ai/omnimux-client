@@ -52,13 +52,42 @@ const MP4_CONTENT_TYPE = 'video/mp4'
 /** Poster path segment that encodes the X media id of a tweet video. */
 const X_MEDIA_ID_PATTERN = /(?:amplify_video_thumb|ext_tw_video_thumb)\/(\d+)(?:\/|$)/
 
-/** The tweet id segment of an X status link. X ids are 19 digits today. */
-const X_STATUS_ID_PATTERN = /\/status\/(\d{19})(?!\d)/
+/** The tweet id segment of an X status link. Snowflake ids are 15–20 digits. */
+const X_STATUS_ID_PATTERN = /\/status\/(\d{15,20})(?!\d)/
 
-/** The article wrapping one timeline entry; the tweet id is read from it. */
-const X_TWEET_ARTICLE_SELECTOR = 'article[data-testid="tweet"]'
+/**
+ * Tweet containers in both legacy (`article[data-testid="tweet"]`) and current
+ * X markup (`<div role="article">`, `<article>`, and embedded quote cards
+ * marked by `[data-slot="embedded-tweet-frame"]` / `[role="link"][data-href]`).
+ */
+const X_TWEET_CONTAINER_SELECTOR = [
+  'article[data-testid="tweet"]',
+  '[data-slot="embedded-tweet-frame"]',
+  '[role="link"][data-href*="/status/"]',
+  'article',
+  '[role="article"]',
+].join(', ')
 
-/** The first status link inside a tweet article is the tweet's own permalink. */
+/** Nested tweet boundaries whose own status links must not be claimed by an outer tweet. */
+const X_NESTED_TWEET_SELECTOR = [
+  'article[data-testid="tweet"]',
+  '[data-slot="embedded-tweet-frame"]',
+  '[role="link"][data-href*="/status/"]',
+  'article',
+  '[role="article"]',
+].join(', ')
+
+/** Explicit per-tweet boundaries that never inherit an enclosing outer tweet's id. */
+const X_STRICT_TWEET_BOUNDARY_SELECTOR = [
+  'article[data-testid="tweet"]',
+  '[data-slot="embedded-tweet-frame"]',
+  '[role="link"][data-href*="/status/"]',
+].join(', ')
+
+/** Trailing image format extension stripped when matching X poster URLs. */
+const POSTER_IMAGE_EXTENSION_PATTERN = /\.(?:jpe?g|png|webp)$/i
+
+/** The first status link inside a tweet container is the tweet's own permalink. */
 const X_STATUS_LINK_SELECTOR = 'a[href*="/status/"]'
 
 /** The resource-timing init segment lives under `/0/0/` and is not a video. */
@@ -98,32 +127,74 @@ export function xMediaIdFromPoster(poster: string): string | null {
 /**
  * Reads the tweet id the hovered video belongs to.
  *
- * The nearest `article[data-testid="tweet"]` owns the id: its first `/status/`
- * link is the tweet's permalink. Without an article (a video rendered outside
- * the timeline), the page address is the only hint left.
+ * Checks an enclosing direct `/status/` link first (media grids), then walks
+ * upward from the nearest tweet container — supporting both legacy
+ * `article[data-testid="tweet"]` and current X `<article>` / `[role="article"]`
+ * / `[data-slot="embedded-tweet-frame"]` cards without letting an outer post
+ * claim a nested quote's link or vice versa. Without an enclosing tweet card
+ * (or on a focal status article without a self-link), the page address is used.
  *
- * @param video - The hovered `<video>` element.
+ * @param video - The hovered `<video>` or poster `<img>` element.
  * @param pageUrl - Address of the page the element was found on.
- * @returns The 19-digit tweet id, or `null` when neither source has one.
+ * @returns The tweet id, or `null` when neither the card nor the page has one.
  */
 export function xTweetIdOf(video: Element, pageUrl: string): string | null {
-  const article = video.closest(X_TWEET_ARTICLE_SELECTOR)
-  if (article === null) return statusIdOf(pageUrl)
-  const link = article.querySelector(X_STATUS_LINK_SELECTOR)
-  if (link === null) return null
-  const href = link.getAttribute('href')
-  return href === null ? null : statusIdOf(href)
+  const directLink = video.closest(X_STATUS_LINK_SELECTOR)
+  if (directLink !== null) {
+    const directId = statusIdOf(directLink.getAttribute('href') ?? '')
+    if (directId !== null) return directId
+  }
+
+  let cursor: Element | null = video.closest(X_TWEET_CONTAINER_SELECTOR)
+  let insideStrictBoundary = false
+  let insideNestedArticle = false
+  while (cursor !== null) {
+    const id = statusIdInTweetContainer(cursor)
+    if (id !== null) return id
+
+    if (cursor.matches(X_STRICT_TWEET_BOUNDARY_SELECTOR)) {
+      insideStrictBoundary = true
+      break
+    }
+
+    const parentContainer = cursor.parentElement?.closest(X_TWEET_CONTAINER_SELECTOR) ?? null
+    const cursorIsRoleArticle = cursor.matches('[role="article"]')
+    const parentIsArticleBoundary = parentContainer !== null
+      && (parentContainer.localName === 'article' || parentContainer.matches('[role="article"]'))
+    if (
+      (cursor.localName === 'article' && parentContainer !== null && parentContainer.localName === 'article')
+      || (cursorIsRoleArticle && parentIsArticleBoundary)
+    ) {
+      insideNestedArticle = true
+      break
+    }
+    cursor = parentContainer
+  }
+
+  if (insideStrictBoundary || insideNestedArticle) return null
+  return statusIdOf(pageUrl)
+}
+
+/**
+ * Canonical comparison key for a poster address.
+ *
+ * X serves live `<video poster>` URLs as `.../img/abc?format=jpg&name=medium`
+ * (no path extension), while the syndication `media_url_https` reports
+ * `.../img/abc.jpg`. Stripping query/hash and trailing image extensions aligns
+ * both spellings without colliding distinct media entries.
+ */
+export function normalizePosterKey(url: string): string {
+  return stripQueryAndHash(url.trim()).replace(POSTER_IMAGE_EXTENSION_PATTERN, '')
 }
 
 /**
  * Lists the video variants the syndication payload offers for one poster.
  *
- * The poster is the identity key: `mediaDetails[].media_url_https` repeats it
- * verbatim, which is how a multi-video tweet is disambiguated. Query strings are
- * ignored because the page may request a resized thumbnail while the payload
- * keeps the original address. When no entry matches, a payload with exactly one
- * `video_info` is unambiguous and is used; anything else (no match, several
- * videos, malformed shapes) yields no variants.
+ * The poster is the identity key: `mediaDetails[].media_url_https` names it
+ * (with or without `.jpg` / query string), which is how a multi-video tweet is
+ * disambiguated. When no entry in `mediaDetails` matches, an exact poster match
+ * inside `quoted_tweet.mediaDetails` is checked next; otherwise a payload with
+ * exactly one `video_info` is unambiguous and is used.
  *
  * @param payload - Parsed `tweet-result` JSON, of unknown shape on purpose.
  * @param poster - The hovered video's poster address.
@@ -132,26 +203,20 @@ export function xTweetIdOf(video: Element, pageUrl: string): string | null {
 export function xVariantsOfTweetResult(payload: unknown, poster: string): XVideoVariant[] {
   const root = asRecord(payload)
   if (root === null) return []
-  const details = root.mediaDetails
-  if (!Array.isArray(details)) return []
 
-  const posterKey = stripQueryAndHash(poster.trim())
-  const unclaimed: XVideoVariant[][] = []
+  const posterKey = normalizePosterKey(poster)
+  const primary = matchMediaDetails(root.mediaDetails, posterKey)
+  if (primary.matched) return primary.variants
 
-  for (const rawMedia of details) {
-    const media = asRecord(rawMedia)
-    if (media === null) continue
-    const mediaUrl = asString(media.media_url_https)
-    if (mediaUrl !== null && stripQueryAndHash(mediaUrl) === posterKey) {
-      // The poster names this media entry: it is either a video or not a video
-      // at all, and in neither case may another entry be substituted for it.
-      return readVariants(media.video_info) ?? []
+  if (posterKey !== '') {
+    const quoted = asRecord(root.quoted_tweet)
+    if (quoted !== null) {
+      const fromQuoted = matchMediaDetails(quoted.mediaDetails, posterKey)
+      if (fromQuoted.matched) return fromQuoted.variants
     }
-    const variants = readVariants(media.video_info)
-    if (variants !== null) unclaimed.push(variants)
   }
 
-  return unclaimed.length === 1 ? (unclaimed[0] ?? []) : []
+  return primary.unclaimed.length === 1 ? (primary.unclaimed[0] ?? []) : []
 }
 
 /**
@@ -345,6 +410,46 @@ function statusIdOf(url: string): string | null {
   return match === null ? null : (match[1] ?? null)
 }
 
+/** Reads the status id directly owned by one tweet container, skipping nested tweets. */
+function statusIdInTweetContainer(container: Element): string | null {
+  const dataHref = container.getAttribute('data-href')
+  if (dataHref !== null) {
+    const fromDataHref = statusIdOf(dataHref)
+    if (fromDataHref !== null) return fromDataHref
+  }
+  for (const link of container.querySelectorAll(X_STATUS_LINK_SELECTOR)) {
+    const owner = link.closest(X_NESTED_TWEET_SELECTOR)
+    if (owner !== null && owner !== container && container.contains(owner)) continue
+    const href = link.getAttribute('href')
+    if (href === null) continue
+    const id = statusIdOf(href)
+    if (id !== null) return id
+  }
+  return null
+}
+
+/** Searches one `mediaDetails` array for an exact poster match or unclaimed videos. */
+function matchMediaDetails(
+  rawDetails: unknown,
+  posterKey: string,
+): { matched: true; variants: XVideoVariant[] } | { matched: false; unclaimed: XVideoVariant[][] } {
+  if (!Array.isArray(rawDetails)) return { matched: false, unclaimed: [] }
+  const unclaimed: XVideoVariant[][] = []
+  for (const rawMedia of rawDetails) {
+    const media = asRecord(rawMedia)
+    if (media === null) continue
+    const mediaUrl = asString(media.media_url_https)
+    if (mediaUrl !== null && posterKey !== '' && normalizePosterKey(mediaUrl) === posterKey) {
+      // The poster names this media entry: it is either a video or not a video
+      // at all, and in neither case may another entry be substituted for it.
+      return { matched: true, variants: readVariants(media.video_info) ?? [] }
+    }
+    const variants = readVariants(media.video_info)
+    if (variants !== null) unclaimed.push(variants)
+  }
+  return { matched: false, unclaimed }
+}
+
 /** Parses the variants of one `video_info`, or `null` when this is not a video. */
 function readVariants(videoInfo: unknown): XVideoVariant[] | null {
   const info = asRecord(videoInfo)
@@ -364,8 +469,9 @@ function readVariants(videoInfo: unknown): XVideoVariant[] | null {
   return variants
 }
 
-/** The element's own playable addresses, in preference order. */
+/** The element's own playable addresses, in preference order (only for `<video>`). */
 function directVideoSources(video: Element): string[] {
+  if (video.localName !== 'video') return []
   const sources: string[] = []
   const currentSrc = stringProperty(video, 'currentSrc')
   if (currentSrc !== '') sources.push(currentSrc)
@@ -380,7 +486,12 @@ function directVideoSources(video: Element): string[] {
 function posterOf(video: Element): string {
   const attribute = video.getAttribute('poster')
   if (attribute !== null && attribute.trim() !== '') return attribute
-  return stringProperty(video, 'poster')
+  const property = stringProperty(video, 'poster')
+  if (property !== '') return property
+  if (video.localName === 'img') {
+    return stringProperty(video, 'currentSrc') || video.getAttribute('src') || ''
+  }
+  return ''
 }
 
 /** Intrinsic size, available only after the browser has loaded metadata. */
