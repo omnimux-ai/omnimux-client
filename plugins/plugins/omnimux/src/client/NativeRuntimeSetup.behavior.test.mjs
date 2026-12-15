@@ -73,7 +73,7 @@ const ZH = {
   'runtime.oauthManualCta': '浏览器授权登录',
   'runtime.oauthManualContinueCta': '授权码登录并继续',
   'runtime.oauthManualPlaceholder': '粘贴回调链接或授权码',
-  'runtime.oauthManualSubmit': '提交',
+  'runtime.oauthManualSubmit': '验证授权',
   'runtime.oauthCancel': '取消',
   'runtime.oauthDisconnectCta': '断开连接',
   'runtime.oauthOpenPage': '打开授权页',
@@ -728,7 +728,7 @@ test('Route 1: allows selecting uninstalled Codex and drives browser OAuth + man
   const manualInput = document.querySelector('#omx-oauth-manual-codex')
   assert.ok(manualInput)
   await act(async () => { setInput(manualInput, 'http://localhost:1455/auth/callback?code=abc') })
-  await click(byText(document, '提交'))
+  await click(byText(document, '验证授权'))
   assert.ok(calls.some((call) => call.path === '/omnimux/agents/oauth/submit' && call.body.attemptId === 'att-1'))
   await act(async () => { root.unmount() })
 })

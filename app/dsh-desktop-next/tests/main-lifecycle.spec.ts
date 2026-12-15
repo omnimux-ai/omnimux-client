@@ -1053,7 +1053,7 @@ it('explains the first Windows GPU launch failure in a native dialog, records it
     app.emit('child-process-gone', {}, gpu)
     expect(dialog.showMessageBoxSync).toHaveBeenCalledOnce()
     const options = vi.mocked(dialog.showMessageBoxSync).mock.calls[0]![0]
-    expect(options).toMatchObject({ type: 'error', title: 'DSH NEXT 无法启动', buttons: ['退出'], noLink: true })
+    expect(options).toMatchObject({ type: 'error', title: 'OmniMux 无法启动', buttons: ['退出'], noLink: true })
     expect(options.message).toContain('GPU 进程')
     expect(options.detail).toContain('以普通权限自动重新启动没有成功')
     expect(options.detail).toContain('「以管理员身份运行此程序」')
@@ -2470,7 +2470,7 @@ it('saves the Host startup limit from recovery and says how to apply it (#1569)'
     const state = () => fixture.handlers.get('dsh-next:state')!(sender)
     await command(sender, { type: 'recovery-action', action: 'host-startup-timeout', id: '300' })
     expect(fixture.saveStartupTimeout).toHaveBeenCalledExactlyOnceWith(300)
-    expect(state().recovery.notice).toEqual({ tone: 'success', title: '插件服务（Host）启动时限', body: '已改为 300 秒。请点击“退出并重启”使其生效。' })
+    expect(state().recovery.notice).toEqual({ tone: 'success', title: '插件服务启动时限', body: '已改为 300 秒。请点击“退出并重启”使其生效。' })
     await command(sender, { type: 'recovery-action', action: 'host-startup-timeout', id: 'none' })
     expect(fixture.saveStartupTimeout).toHaveBeenLastCalledWith('none')
     expect(state().recovery.notice.body).toBe('已改为不限时。请点击“退出并重启”使其生效。')
@@ -2860,7 +2860,7 @@ it.each([
       app.quit()
       await vi.waitFor(() => expect(fixture.diagnosticAppend).toHaveBeenCalledWith({ source: 'electron', event: 'quit.cancelled' }))
       // No owner window: the box is its own top-level window, and macOS is activated so that it shows in front.
-      expect(vi.mocked(dialog.showMessageBox).mock.calls).toEqual([[{ type: 'warning', title: 'DSH NEXT', message: '退出 DSH NEXT？',
+      expect(vi.mocked(dialog.showMessageBox).mock.calls).toEqual([[{ type: 'warning', title: 'OmniMux', message: '退出 OmniMux？',
         detail, buttons: ['退出', '取消'], defaultId: 0, cancelId: 1, noLink: true }]])
       expect(app.focus).toHaveBeenCalledWith({ steal: true })
       expect(fixture.close).not.toHaveBeenCalled()
@@ -2891,7 +2891,7 @@ it('shows the Windows task dialog with the chosen app icon, and quits from it on
     // A second request joins the open decision instead of stacking another box.
     app.quit()
     expect(vi.mocked(dialog.showMessageBox).mock.calls[0]).toEqual([{ type: 'none', icon: expect.objectContaining({ path: expect.stringMatching(/[\\/]build[\\/]app-icon\.ico$/) }),
-      title: 'DSH NEXT', message: '退出 DSH NEXT？', detail: '当前正在运行的任务将会中断', buttons: ['退出', '取消'], defaultId: 0, cancelId: 1, noLink: true }])
+      title: 'OmniMux', message: '退出 OmniMux？', detail: '当前正在运行的任务将会中断', buttons: ['退出', '取消'], defaultId: 0, cancelId: 1, noLink: true }])
     expect(app.focus).not.toHaveBeenCalled()
     answer({ response: 0, checkboxChecked: false })
     await vi.waitFor(() => expect(fixture.close).toHaveBeenCalledOnce())
@@ -2911,7 +2911,7 @@ it.each([1, 0])('asks once, in its own words, before Quit and Restart interrupts
     const { app, command, dialog } = await launchForQuit('darwin', { activeTasks: true, scheduledTasks: false })
     vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response, checkboxChecked: false })
     await command({ type: 'restart-app' })
-    expect(vi.mocked(dialog.showMessageBox).mock.calls).toEqual([[expect.objectContaining({ message: '退出并重启 DSH NEXT？',
+    expect(vi.mocked(dialog.showMessageBox).mock.calls).toEqual([[expect.objectContaining({ message: '退出并重启 OmniMux？',
       detail: '当前正在运行的任务将会中断', buttons: ['退出并重启', '取消'] })]])
     if (response === 1) {
       expect(fixture.close).not.toHaveBeenCalled()
@@ -2948,7 +2948,7 @@ it('asks once before installing an update interrupts work, and leaves the update
     vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 1, checkboxChecked: false })
     await command({ type: 'install-update' })
     expect(stage).not.toHaveBeenCalled()
-    expect(vi.mocked(dialog.showMessageBox).mock.calls).toEqual([[{ type: 'warning', title: 'DSH NEXT', message: '安装更新并重启 DSH NEXT？',
+    expect(vi.mocked(dialog.showMessageBox).mock.calls).toEqual([[{ type: 'warning', title: 'OmniMux', message: '安装更新并重启 OmniMux？',
       detail: '重启会中断当前任务，也可能中断更新期间启动的定时任务。', buttons: ['安装并重启', '取消'], defaultId: 0, cancelId: 1, noLink: true }]])
     await command({ type: 'install-update' })
     await vi.waitFor(() => expect(stage).toHaveBeenCalledOnce())
@@ -2999,7 +2999,7 @@ it.each([
     fixture.inspectQuit.mockResolvedValue(work)
     staged.resolve()
     await vi.waitFor(() => expect(prompt).toHaveBeenCalledOnce())
-    expect(prompt.mock.calls[0]?.at(-1)).toMatchObject({ message: '安装更新并重启 DSH NEXT？', detail })
+    expect(prompt.mock.calls[0]?.at(-1)).toMatchObject({ message: '安装更新并重启 OmniMux？', detail })
     app.quit()
     await vi.waitFor(() => expect(fixture.diagnosticAppend).toHaveBeenCalledWith({ source: 'electron', event: 'quit.cancelled' }))
     expect(prompt).toHaveBeenCalledOnce()

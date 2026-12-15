@@ -656,6 +656,20 @@ function ensureMediaPickerStyles(doc = typeof document !== "undefined" ? documen
 	}), doc);
 	injectStyleOnce(MEDIA_PICKER_STYLE_ID, MEDIA_PICKER_CSS, doc);
 }
+// src/internal/locale.ts
+/**
+* Resolve UI kit default copy language from explicit locale, `<html lang>`, or navigator language.
+* Falls back to Simplified Chinese when no English tag is present.
+*/
+function resolveKitLocale(explicit) {
+	const explicitTrimmed = explicit?.trim();
+	if (explicitTrimmed) return explicitTrimmed.toLowerCase().startsWith("en") ? "en" : "zh";
+	const docLang = typeof document !== "undefined" ? document.documentElement?.lang?.trim() : "";
+	if (docLang) return docLang.toLowerCase().startsWith("en") ? "en" : "zh";
+	const navLang = typeof navigator !== "undefined" ? navigator.language?.trim() : "";
+	if (navLang) return navLang.toLowerCase().startsWith("en") ? "en" : "zh";
+	return "zh";
+}
 // src/picker-dialog/ModalCloseButton.tsx
 /**
 * 全局统一模态框关闭按钮 (ModalCloseButton)
@@ -671,7 +685,7 @@ function ModalCloseButton({ onClose, onClick, onCancel, placement = "external", 
 		onClick?.(e);
 		onCancel?.(e);
 	};
-	const accessibleName = ariaLabel || label || title || "Close";
+	const accessibleName = ariaLabel || label || title || (resolveKitLocale() === "en" ? "Close" : "关闭");
 	return /* @__PURE__ */ jsxs("button", {
 		type: "button",
 		className: `omnimux-modal-close-btn is-${placement} omnimux-split-modal-close omnimux-insight-close ${className}`,
@@ -750,13 +764,15 @@ function PickerToolbar({ children, className = "omx-picker-toolbar" }) {
 }
 // src/picker-dialog/PickerFilterPills.tsx
 /**
-* 筛选胶囊标签组
+* 筛选胶囊标签组（仅 1 项或为空时不展示伪筛选栏）
 */
-function PickerFilterPills({ pills, activePill, onPillChange, ariaLabel = "分类筛选", className = "omx-picker-filter-pills", pillClassName = "omx-picker-pill" }) {
+function PickerFilterPills({ pills, activePill, onPillChange, ariaLabel, className = "omx-picker-filter-pills", pillClassName = "omx-picker-pill" }) {
+	if (!pills || pills.length < 2) return null;
+	const isEn = resolveKitLocale() === "en";
 	return /* @__PURE__ */ jsx("div", {
 		className,
 		role: "radiogroup",
-		"aria-label": ariaLabel,
+		"aria-label": ariaLabel ?? (isEn ? "Filter by category" : "分类筛选"),
 		children: pills.map((pill) => {
 			const isActive = activePill === pill.id;
 			return /* @__PURE__ */ jsx("button", {
@@ -774,7 +790,8 @@ function PickerFilterPills({ pills, activePill, onPillChange, ariaLabel = "分�
 /**
 * 紧凑搜索框（带图标与一键清空）
 */
-function PickerSearchInput({ value, onChange, onKeyDown, placeholder = "搜索…", ariaLabel = "搜索", clearAriaLabel = "清空搜索", className = "omx-picker-search-wrap", inputClassName = "omx-picker-search-input", iconClassName = "omx-picker-search-icon", clearClassName = "omx-picker-search-clear" }) {
+function PickerSearchInput({ value, onChange, onKeyDown, placeholder, ariaLabel, clearAriaLabel, className = "omx-picker-search-wrap", inputClassName = "omx-picker-search-input", iconClassName = "omx-picker-search-icon", clearClassName = "omx-picker-search-clear" }) {
+	const isEn = resolveKitLocale() === "en";
 	return /* @__PURE__ */ jsxs("div", {
 		className,
 		children: [
@@ -805,17 +822,17 @@ function PickerSearchInput({ value, onChange, onKeyDown, placeholder = "搜索�
 			/* @__PURE__ */ jsx("input", {
 				type: "text",
 				className: inputClassName,
-				placeholder,
+				placeholder: placeholder ?? (isEn ? "Search…" : "搜索…"),
 				value,
 				onChange: (e) => onChange(e.target.value),
 				onKeyDown,
-				"aria-label": ariaLabel
+				"aria-label": ariaLabel ?? (isEn ? "Search" : "搜索")
 			}),
 			value ? /* @__PURE__ */ jsx("button", {
 				type: "button",
 				className: clearClassName,
 				onClick: () => onChange(""),
-				"aria-label": clearAriaLabel,
+				"aria-label": clearAriaLabel ?? (isEn ? "Clear" : "清空"),
 				children: /* @__PURE__ */ jsxs("svg", {
 					width: "12",
 					height: "12",
@@ -855,7 +872,10 @@ function PickerFallbackButton({ onClick, disabled, children }) {
 /**
 * 统一选择器弹窗页脚（支持注入宿主 ButtonComponent，保持零 primitives 依赖）
 */
-function PickerFooterBase({ meta, cancelLabel = "取消", confirmLabel = "确认", onCancel, onConfirm, confirmDisabled = false, busy = false, className = "omx-picker-footer", metaClassName = "omx-picker-meta", actionsClassName = "omx-picker-actions", ButtonComponent = PickerFallbackButton }) {
+function PickerFooterBase({ meta, cancelLabel, confirmLabel, onCancel, onConfirm, confirmDisabled = false, busy = false, className = "omx-picker-footer", metaClassName = "omx-picker-meta", actionsClassName = "omx-picker-actions", ButtonComponent = PickerFallbackButton }) {
+	const isEn = resolveKitLocale() === "en";
+	const resolvedCancelLabel = cancelLabel ?? (isEn ? "Cancel" : "取消");
+	const resolvedConfirmLabel = confirmLabel ?? (isEn ? "Add" : "添加");
 	const Btn = ButtonComponent;
 	return /* @__PURE__ */ jsxs("div", {
 		className,
@@ -868,12 +888,12 @@ function PickerFooterBase({ meta, cancelLabel = "取消", confirmLabel = "确认
 				variant: "secondary",
 				onClick: onCancel,
 				disabled: Boolean(busy),
-				children: cancelLabel
+				children: resolvedCancelLabel
 			}), /* @__PURE__ */ jsx(Btn, {
 				variant: "primary",
 				disabled: Boolean(confirmDisabled || busy),
 				onClick: onConfirm,
-				children: confirmLabel
+				children: resolvedConfirmLabel
 			})]
 		})]
 	});
@@ -891,10 +911,11 @@ function PickerFooter(props) {
 /**
 * 选择器内容空态与加载态容器（支持注入宿主 ButtonComponent，保持零 primitives 依赖）
 */
-function PickerEmptyBase({ loading = false, loadingText = "正在加载…", emptyText = "暂无内容", action, className = "omx-picker-empty", ButtonComponent = PickerFallbackButton }) {
+function PickerEmptyBase({ loading = false, loadingText, emptyText, action, className = "omx-picker-empty", ButtonComponent = PickerFallbackButton }) {
+	const isEn = resolveKitLocale() === "en";
 	return /* @__PURE__ */ jsxs("div", {
 		className,
-		children: [/* @__PURE__ */ jsx("p", { children: loading ? loadingText : emptyText }), !loading && action ? /* @__PURE__ */ jsx(ButtonComponent, {
+		children: [/* @__PURE__ */ jsx("p", { children: loading ? loadingText ?? (isEn ? "Loading…" : "正在加载…") : emptyText ?? (isEn ? "No items" : "暂无内容") }), !loading && action ? /* @__PURE__ */ jsx(ButtonComponent, {
 			variant: "secondary",
 			size: "sm",
 			onClick: action.onClick,
@@ -915,7 +936,10 @@ function PickerEmpty(props) {
 /**
 * 网格首位虚线上传卡（1:1 方形虚线缩略图 + 居中加号 + 标题/副标题，支持点击与拖拽文件）
 */
-function PickerAddCard({ label = "本地上传", desc = "点击或拖拽文件", ariaLabel, disabled = false, onClick, onDropFiles, className = "" }) {
+function PickerAddCard({ label, desc, ariaLabel, disabled = false, onClick, onDropFiles, className = "" }) {
+	const isEn = resolveKitLocale() === "en";
+	const resolvedLabel = label ?? (isEn ? "Local upload" : "本地上传");
+	const resolvedDesc = desc ?? (isEn ? "Click or drop file" : "点击或拖拽文件");
 	const [dragOver, setDragOver] = useState(false);
 	const handleDragOver = (event) => {
 		if (disabled || !onDropFiles) return;
@@ -947,7 +971,7 @@ function PickerAddCard({ label = "本地上传", desc = "点击或拖拽文件",
 		className: `omx-asset-pick-card omx-asset-pick-card--add ${className}`.trim(),
 		tabIndex: disabled ? -1 : 0,
 		role: "button",
-		"aria-label": ariaLabel || label,
+		"aria-label": ariaLabel || resolvedLabel,
 		"aria-disabled": disabled ? "true" : "false",
 		"data-drag-over": dragOver ? "true" : "false",
 		onClick: () => {
@@ -988,12 +1012,12 @@ function PickerAddCard({ label = "本地上传", desc = "点击或拖拽文件",
 			className: "omx-asset-pick-card__body",
 			children: [/* @__PURE__ */ jsx("div", {
 				className: "omx-asset-pick-card__title",
-				children: label
-			}), desc ? /* @__PURE__ */ jsx("div", {
+				children: resolvedLabel
+			}), resolvedDesc ? /* @__PURE__ */ jsx("div", {
 				className: "omx-asset-pick-card__meta",
 				children: /* @__PURE__ */ jsx("span", {
 					className: "omx-asset-pick-card__desc",
-					children: desc
+					children: resolvedDesc
 				})
 			}) : null]
 		})]
@@ -1037,7 +1061,10 @@ function MediaPlaceholderIcon({ mediaKind = "image" }) {
 /**
 * 标准 1:1 媒体微卡（支持图像与视频缩略图、勾选态、来源角标、已添加/缺失徽章、键盘可达与双击快选）
 */
-function PickerCard({ item, selected = false, alreadyAdded = false, disabled = false, alreadyLabel = "已添加", missingLabel = "素材缺失", onToggle, onDoubleClick }) {
+function PickerCard({ item, selected = false, alreadyAdded = false, disabled = false, alreadyLabel, missingLabel, onToggle, onDoubleClick }) {
+	const isEn = resolveKitLocale() === "en";
+	const resolvedAlreadyLabel = alreadyLabel ?? (isEn ? "Added" : "已添加");
+	const resolvedMissingLabel = missingLabel ?? (isEn ? "Missing" : "素材缺失");
 	const [thumbError, setThumbError] = useState(false);
 	const [mediaError, setMediaError] = useState(false);
 	useEffect(() => {
@@ -1121,10 +1148,6 @@ function PickerCard({ item, selected = false, alreadyAdded = false, disabled = f
 						children: glyph
 					})]
 				}),
-				item.badgeLabel ? /* @__PURE__ */ jsx("span", {
-					className: "omx-asset-pick-card__badge",
-					children: item.badgeLabel
-				}) : null,
 				mediaKind === "video" && !isMissing ? /* @__PURE__ */ jsx("span", {
 					className: "omx-asset-pick-card__kind",
 					"aria-hidden": "true",
@@ -1138,11 +1161,11 @@ function PickerCard({ item, selected = false, alreadyAdded = false, disabled = f
 				}) : null,
 				isMissing ? /* @__PURE__ */ jsx("span", {
 					className: "omx-asset-pick-card__missing",
-					children: missingLabel
+					children: resolvedMissingLabel
 				}) : null,
 				isAlready ? /* @__PURE__ */ jsx("span", {
 					className: "omx-asset-pick-card__already",
-					children: alreadyLabel
+					children: resolvedAlreadyLabel
 				}) : null
 			]
 		}), /* @__PURE__ */ jsxs("div", {
@@ -1161,20 +1184,6 @@ function PickerCard({ item, selected = false, alreadyAdded = false, disabled = f
 			}) : null]
 		})]
 	});
-}
-// src/internal/locale.ts
-/**
-* Resolve UI kit default copy language from explicit locale, `<html lang>`, or navigator language.
-* Falls back to Simplified Chinese when no English tag is present.
-*/
-function resolveKitLocale(explicit) {
-	const explicitTrimmed = explicit?.trim();
-	if (explicitTrimmed) return explicitTrimmed.toLowerCase().startsWith("en") ? "en" : "zh";
-	const docLang = typeof document !== "undefined" ? document.documentElement?.lang?.trim() : "";
-	if (docLang) return docLang.toLowerCase().startsWith("en") ? "en" : "zh";
-	const navLang = typeof navigator !== "undefined" ? navigator.language?.trim() : "";
-	if (navLang) return navLang.toLowerCase().startsWith("en") ? "en" : "zh";
-	return "zh";
 }
 // src/picker-dialog/MediaPickerDialogBase.tsx
 function includesCaseInsensitive(haystack, needle) {
@@ -1362,7 +1371,7 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 	};
 	const resolvedCloseLabel = closeLabel || (isEn ? "Close" : "关闭");
 	const resolvedCancelLabel = cancelLabel || (isEn ? "Cancel" : "取消");
-	const resolvedConfirmLabel = confirmLabel || (isEn ? multiple ? "Confirm add" : "Use selected" : multiple ? "确认添加" : "确认使用");
+	const resolvedConfirmLabel = confirmLabel || (isEn ? multiple ? "Add selected" : "Use selected" : multiple ? "添加所选" : "选择");
 	const resolvedAlreadyLabel = alreadyLabel || (isEn ? "Added" : "已添加");
 	const resolvedMissingLabel = missingLabel || (isEn ? "Missing" : "素材缺失");
 	const resolvedUploadLabel = uploadLabel || (isEn ? "Local upload" : "本地上传");
@@ -1422,7 +1431,7 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 					extra: headerExtra,
 					...tabsAriaLabel ? { ariaLabel: tabsAriaLabel } : {}
 				}),
-				/* @__PURE__ */ jsxs(PickerToolbar, { children: [pills && pills.length > 0 ? /* @__PURE__ */ jsx(PickerFilterPills, {
+				/* @__PURE__ */ jsxs(PickerToolbar, { children: [pills && pills.length >= 2 ? /* @__PURE__ */ jsx(PickerFilterPills, {
 					pills,
 					activePill,
 					onPillChange: setActivePill,
@@ -1436,7 +1445,7 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 					onChange: setSearchQuery,
 					placeholder: resolvedSearchPlaceholder,
 					ariaLabel: searchAriaLabel || resolvedSearchPlaceholder,
-					clearAriaLabel: isEn ? "Clear search" : "清空搜索"
+					clearAriaLabel: isEn ? "Clear" : "清空"
 				})] }),
 				/* @__PURE__ */ jsx("input", {
 					ref: fileInputRef,

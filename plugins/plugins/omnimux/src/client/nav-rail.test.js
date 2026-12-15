@@ -1379,7 +1379,7 @@ describe('nav-rail 固定左侧导航轨', () => {
       getSnapshot: () => ({ sessionId: 'session-1' }),
     }
 
-    const marketStore = createWorkbenchSidebarStore({ tabId: 'omnimux-market:plaza', title: '技能/专家' })
+    const marketStore = createWorkbenchSidebarStore({ tabId: 'omnimux-market:plaza', title: '技能专家' })
     const marketBtn = doc.createElement('button')
     marketBtn.type = 'button'
     marketBtn.addEventListener('click', () => marketStore.open())
@@ -1405,14 +1405,14 @@ describe('nav-rail 固定左侧导航轨', () => {
     try {
       // 直接调用 sidebar store 仍保持无 focus 参数，兼容现有契约
       marketStore.open()
-      assert.deepEqual(openedCalls[0], { tabId: 'omnimux-market:plaza', title: '技能/专家' })
+      assert.deepEqual(openedCalls[0], { tabId: 'omnimux-market:plaza', title: '技能专家' })
 
-      // 通过固定导航轨「技能/专家」点击同一已注册条目 → 必须注入 focus: 'gui'
+      // 通过固定导航轨「技能专家」点击同一已注册条目 → 必须注入 focus: 'gui'
       doc.querySelector('[data-omnimux-rail-item="market"]').click()
       assert.equal(openedCalls.length, 2)
       assert.deepEqual(openedCalls[1], {
         tabId: 'omnimux-market:plaza',
-        title: '技能/专家',
+        title: '技能专家',
         focus: 'gui',
       })
 

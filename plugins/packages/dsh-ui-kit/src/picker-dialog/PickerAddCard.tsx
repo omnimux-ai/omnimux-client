@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { DragEvent, KeyboardEvent } from 'react'
+import { resolveKitLocale } from '../internal/locale.ts'
 
 export interface PickerAddCardProps {
   label?: string
@@ -15,14 +16,17 @@ export interface PickerAddCardProps {
  * 网格首位虚线上传卡（1:1 方形虚线缩略图 + 居中加号 + 标题/副标题，支持点击与拖拽文件）
  */
 export function PickerAddCard({
-  label = '本地上传',
-  desc = '点击或拖拽文件',
+  label,
+  desc,
   ariaLabel,
   disabled = false,
   onClick,
   onDropFiles,
   className = '',
 }: PickerAddCardProps) {
+  const isEn = resolveKitLocale() === 'en'
+  const resolvedLabel = label ?? (isEn ? 'Local upload' : '本地上传')
+  const resolvedDesc = desc ?? (isEn ? 'Click or drop file' : '点击或拖拽文件')
   const [dragOver, setDragOver] = useState(false)
 
   const handleDragOver = (event: DragEvent<HTMLElement>) => {
@@ -60,7 +64,7 @@ export function PickerAddCard({
       className={`omx-asset-pick-card omx-asset-pick-card--add ${className}`.trim()}
       tabIndex={disabled ? -1 : 0}
       role="button"
-      aria-label={ariaLabel || label}
+      aria-label={ariaLabel || resolvedLabel}
       aria-disabled={disabled ? 'true' : 'false'}
       data-drag-over={dragOver ? 'true' : 'false'}
       onClick={() => {
@@ -90,10 +94,10 @@ export function PickerAddCard({
         </div>
       </div>
       <div className="omx-asset-pick-card__body">
-        <div className="omx-asset-pick-card__title">{label}</div>
-        {desc ? (
+        <div className="omx-asset-pick-card__title">{resolvedLabel}</div>
+        {resolvedDesc ? (
           <div className="omx-asset-pick-card__meta">
-            <span className="omx-asset-pick-card__desc">{desc}</span>
+            <span className="omx-asset-pick-card__desc">{resolvedDesc}</span>
           </div>
         ) : null}
       </div>

@@ -12,7 +12,7 @@ it('accepts whole seconds from 60 through 600 or no limit, and reads the recover
   for (const id of ['30', '1e3', ' 120', '601', '', undefined, 180]) expect(() => hostStartupTimeoutFromId(id)).toThrow('Invalid Host startup limit')
   expect([60, 180, 'none'].map(value => hostStartupTimeoutLabel(value as 60 | 180 | 'none', true))).toEqual(['60 秒（默认）', '180 秒', '不限时'])
   expect([600, 'none'].map(value => hostStartupTimeoutLabel(value as 600 | 'none', false))).toEqual(['600 seconds', 'No limit'])
-  expect([hostStartupLimitTitle(true), hostStartupLimitTitle(false)]).toEqual(['插件服务（Host）启动时限', 'Plugin service (Host) startup limit'])
+  expect([hostStartupLimitTitle(true), hostStartupLimitTitle(false)]).toEqual(['插件服务启动时限', 'Plugin service startup limit'])
 })
 
 it('names what a slow start still loads in the failure text and the report', () => {
@@ -43,10 +43,10 @@ it('validates every entry field a Host answer carries', () => {
 
 it('tells where the recovery assistant is on each platform', () => {
   const notice = { limit: 180, pending: [mcp, { ...mcp, id: 'figma' }, { ...mcp, id: 'linear' }] } as const
-  expect(startupNoticeCopy(notice, 'zh-CN', 'win32', true)).toEqual({ title: 'DSH NEXT 仍在启动',
+  expect(startupNoticeCopy(notice, 'zh-CN', 'win32', true)).toEqual({ title: 'OmniMux 仍在启动',
     body: '插件服务启动已超过 1 分钟，时限为 180 秒。仍在加载 magpie-mcp-deepwiki、figma 等 3 个插件。如需排查，可从托盘图标（可能收在任务栏的隐藏图标中）打开恢复助手。' })
-  expect(startupNoticeCopy({ limit: 'none', pending: undefined }, 'en', 'darwin', true)).toEqual({ title: 'DSH NEXT is still starting',
-    body: 'The plugin service has been starting for over a minute. To investigate, open the recovery assistant from the menu bar icon or the DSH NEXT menu.' })
+  expect(startupNoticeCopy({ limit: 'none', pending: undefined }, 'en', 'darwin', true)).toEqual({ title: 'OmniMux is still starting',
+    body: 'The plugin service has been starting for over a minute. To investigate, open the recovery assistant from the menu bar icon or the OmniMux menu.' })
   expect(startupNoticeCopy({ limit: 300, pending: [mcp] }, 'en', 'linux', false).body)
     .toBe('The plugin service has been starting for over a minute (limit: 300 seconds). Still loading magpie-mcp-deepwiki.')
 })

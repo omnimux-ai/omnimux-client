@@ -64,8 +64,8 @@ export function rowTagStyles(bundle: LaunchPresetBundle): string {
   const selector = (row: LaunchPresetRow): string => `[data-plugin-detail=${cssString(bundle.bundle)}] `
     + `[data-plugin-row$=${cssString(row.id)}] button:first-child:not([role="switch"])::after`
   return [
-    `${bundle.rows.map(selector).join(', ')} { display: inline-flex; align-items: center; height: 18px; margin-left: 6px;`
-    + ' padding: 0 7px; border-radius: 999px; font-size: 10px; line-height: 1; font-weight: 500; white-space: nowrap;'
+    `${bundle.rows.map(selector).join(', ')} { display: inline-flex; align-items: center; height: 20px; margin-left: 6px;`
+    + ' padding: 0 7px; border-radius: 999px; font-size: 12px; line-height: 1; font-weight: 500; white-space: nowrap;'
     + ' background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);'
     + ' color: var(--dsw-alias-state-business-primary); }',
     ...bundle.rows.map(row => `${selector(row)} { content: ${cssString(row.tag)}; }`),
@@ -157,7 +157,7 @@ function LaunchPresetForm({ context, bundle, row, zh }: { context: Context; bund
       if (current !== undefined) setState(current)
       if (!response.ok) {
         throw new Error(payload.error === 'inactive'
-          ? t('这一行没有运行，开启插件和这一行后才能修改。', 'This row is not running. Turn on the plugin and this row to change it.')
+          ? t('当前子项未运行，请先启用插件与该子项后再修改。', 'This integration is not running. Enable the plugin and integration to change it.')
           : payload.error ?? t('无法保存设置。', 'Could not save the setting.'))
       }
       setNotice(t('已保存，之后委派的任务按新设置启动。', 'Saved. Tasks delegated from now on start with this setting.'))
@@ -171,14 +171,14 @@ function LaunchPresetForm({ context, bundle, row, zh }: { context: Context; bund
   return <div className="dshNextLaunchPresets" data-next-launch-presets={row.id}>
     <h4 className="dshNextLaunchPresetsTitle">{text(row.title)}</h4>
     {!loading && !active && <p className="dshDesktopSettingsHint">
-      {t('这一行没有运行，开启插件和这一行后才能修改。', 'This row is not running. Turn on the plugin and this row to change it.')}
+      {t('当前子项未运行，请先启用插件与该子项后再修改。', 'This integration is not running. Enable the plugin and integration to change it.')}
     </p>}
     {active && state.preset === null && <p className="dshDesktopSettingsHint">
-      {t('这一行正在使用自定义启动参数，选择下面任一项会替换它们。', 'This row runs with custom launch arguments; choosing an option below replaces them.')}
+      {t('当前子项正在使用自定义启动参数，选择下面任一项会替换它们。', 'This integration runs with custom launch arguments; choosing an option below replaces them.')}
     </p>}
     <div className="dshNextLaunchPresetChoices" role="radiogroup" aria-label={text(row.title)}>
       {row.presets.map(preset => <Choice key={preset.id} title={text(preset.title)} body={text(preset.description)}
-        badge={preset.shipped === true ? t('默认', 'Default') : preset.unrestricted === true ? t('不受限制', 'Unrestricted') : undefined}
+        badge={preset.unrestricted === true ? t('不受限制', 'Unrestricted') : undefined}
         selected={selected === preset.id} disabled={!active || saving}
         action={() => { setSelected(preset.id); setNotice('') }} />)}
     </div>

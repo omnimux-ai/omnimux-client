@@ -50,14 +50,11 @@ import { PageHeader } from 'dsh-ui-kit'
 
 <PageHeader
   title="资产库"
-  subtitle="管理平台关联的角色、场景与音色资产"
-  badge={<span className="badge">34</span>}
-  breadcrumb={<nav>首页 / 资产</nav>}
   tabs={{
     items: [
       { id: 'all', label: '全部' },
-      { id: 'roles', label: '角色', badge: 12 },
-      { id: 'scenes', label: '场景', badge: 22 },
+      { id: 'roles', label: '角色' },
+      { id: 'scenes', label: '场景' },
     ],
     activeId: tabId,
     onChange: setTabId,
@@ -95,7 +92,7 @@ import { Tabs } from 'dsh-ui-kit'
 <Tabs
   items={[
     { id: 'overview', label: '概览' },
-    { id: 'logs', label: '执行日志', badge: 'New' },
+    { id: 'logs', label: '执行日志' },
     { id: 'settings', label: '设置', disabled: true },
   ]}
   activeId={activeTab}

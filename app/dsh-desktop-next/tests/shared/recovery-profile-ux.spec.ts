@@ -40,7 +40,7 @@ describe('RecoveryApp and ProfileCreateApp UX invariants', () => {
       const rollbackMarkup = renderToStaticMarkup(createElement(RecoveryComponent, {
         state: { ...sharedState, activeTab: 'rollback' },
       }))
-      expect(rollbackMarkup).toContain('槽位 1')
+      expect(rollbackMarkup).toContain('检查点 1')
       expect(rollbackMarkup).not.toContain(desktopRecoveryCopy('zh').unknown)
       expect(rollbackMarkup).not.toContain(desktopRecoveryCopy('zh').desktopVersion)
     } finally {

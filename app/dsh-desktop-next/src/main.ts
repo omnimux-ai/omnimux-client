@@ -230,8 +230,8 @@ if (!ownsInstance && displayless) {
   windowsLanguage = preferredDesktopLocale(app.getPreferredSystemLanguages())
   // This launch cannot tell how the running one started; each kind shows the link in its own place.
   process.stderr.write(`${dialogs.t(
-    'DSH NEXT 已在运行。如果它是在无桌面环境中启动的，会在自己的终端或服务日志里再打印一次浏览器访问链接；如果它运行在桌面上，请在它的设置里查看浏览器访问链接。',
-    'DSH NEXT is already running. Started without a desktop, it prints the browser access link again in its own terminal or service log; running on a desktop, it shows the link in its settings.',
+    'OmniMux 已在运行。如果它是在无桌面环境中启动的，会在自己的终端或服务日志里再打印一次浏览器访问链接；如果它运行在桌面上，请在它的设置里查看浏览器访问链接。',
+    'OmniMux is already running. Started without a desktop, it prints the browser access link again in its own terminal or service log; running on a desktop, it shows the link in its settings.',
   )}\n`)
 }
 

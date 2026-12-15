@@ -15,36 +15,9 @@ const CSS = `
   gap: 22px; padding: 18px 8px 10px; box-sizing: border-box; text-align: center;
 }
 .omx-pcl__title {
-  margin: 8px 0 0; font-size: 24px; line-height: 32px; font-weight: 650;
+  margin: 8px 0 0; font-size: 20px; line-height: 28px; font-weight: 600;
   color: var(--dsw-alias-label-primary); letter-spacing: -0.01em;
   max-width: 520px;
-}
-.omx-pcl__title-em {
-  color: var(--dsw-alias-brand-primary);
-  font-weight: 700;
-}
-.omx-pcl__supports {
-  display: flex; flex-direction: column; align-items: center; gap: 10px;
-}
-.omx-pcl__supports-label {
-  margin: 0; font-size: 12px; line-height: 16px;
-  color: var(--dsw-alias-label-tertiary);
-}
-.omx-pcl__logos {
-  display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
-}
-.omx-pcl__logo {
-  width: 28px; height: 28px; border-radius: 999px;
-  display: inline-flex; align-items: center; justify-content: center;
-  background: var(--dsw-alias-bg-layer-2, rgba(255,255,255,0.06));
-  border: 1px solid var(--dsw-alias-border-l2);
-  color: var(--dsw-alias-label-secondary);
-  font-size: 11px; font-weight: 700; letter-spacing: -0.02em;
-  user-select: none;
-}
-.omx-pcl__logo[data-more="true"] {
-  background: transparent; border-style: dashed;
-  color: var(--dsw-alias-label-tertiary); font-weight: 600;
 }
 .omx-pcl__field {
   width: 100%; max-width: 560px; box-sizing: border-box;
@@ -53,7 +26,7 @@ const CSS = `
   width: 100%; height: 48px; box-sizing: border-box;
   border-radius: 999px;
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1, transparent);
+  background: var(--dsw-alias-bg-layer-1);
   padding: 0 18px;
   font-size: 14px; color: var(--dsw-alias-label-primary);
   outline: none;
@@ -62,7 +35,7 @@ const CSS = `
 .omx-pcl__input::placeholder { color: var(--dsw-alias-label-tertiary); }
 .omx-pcl__input:focus {
   border-color: var(--dsw-alias-brand-primary);
-  box-shadow: 0 0 0 2px var(--dsw-alias-state-business-tertiary, rgba(59,130,246,0.25));
+  box-shadow: 0 0 0 2px var(--dsw-alias-state-business-tertiary);
 }
 .omx-pcl__input:disabled { opacity: 0.72; cursor: not-allowed; }
 .omx-pcl__status {
@@ -90,15 +63,6 @@ const CSS = `
 .omx-pcl__manual-em {
   color: var(--dsw-alias-brand-primary); font-weight: 600;
 }
-.omx-pcl__spin {
-  width: 14px; height: 14px; border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--dsw-alias-label-primary-inverted, #111) 35%, transparent);
-  border-top-color: var(--dsw-alias-label-primary-inverted, #111);
-  animation: omx-pcl-spin 0.7s linear infinite;
-  display: inline-block; vertical-align: -2px; margin-right: 8px;
-}
-@keyframes omx-pcl-spin { to { transform: rotate(360deg); } }
-@keyframes omx-pcl-opacity-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
 .omx-pcl-dialog { width: min(640px, 100%) !important; }
 .omx-pcl-dialog__body { max-height: min(78vh, 640px) !important; }
 .omx-pcl-dialog [data-part="title"],
@@ -107,23 +71,8 @@ const CSS = `
 }
 @media (prefers-reduced-motion: reduce) {
   .omx-pcl__input { transition: none; }
-  .omx-pcl__spin {
-    border-color: var(--dsw-alias-label-primary-inverted, #111);
-    animation: omx-pcl-opacity-pulse 1.6s ease-in-out infinite;
-  }
 }
 `;
-
-const SUPPORT_LOGOS = [
-  { key: 'amz', label: 'a' },
-  { key: 'shopify', label: 'S' },
-  { key: 'etsy', label: 'E' },
-  { key: 'ebay', label: 'eb' },
-  { key: 'appstore', label: 'A' },
-  { key: 'play', label: 'G' },
-  { key: 'wp', label: 'W' },
-  { key: 'wix', label: 'w' },
-];
 
 function ensureStyles(doc = (typeof document !== 'undefined' ? document : null)) {
   if (!doc) return;
@@ -256,21 +205,7 @@ export function ProductCreateLinkModal({
         ariaLabel={t('productPicker.cancel')}
       />
       <div className="omx-pcl" data-testid="product-create-link-modal">
-        <h2 className="omx-pcl__title">
-          {t('productPicker.create.heroBefore')}
-          <span className="omx-pcl__title-em">{t('productPicker.create.heroEm')}</span>
-          {t('productPicker.create.heroAfter')}
-        </h2>
-
-        <div className="omx-pcl__supports">
-          <p className="omx-pcl__supports-label">{t('productPicker.create.supports')}</p>
-          <div className="omx-pcl__logos" aria-hidden="true">
-            {SUPPORT_LOGOS.map((item) => (
-              <span key={item.key} className="omx-pcl__logo">{item.label}</span>
-            ))}
-            <span className="omx-pcl__logo" data-more="true">…</span>
-          </div>
-        </div>
+        <h2 className="omx-pcl__title">{t('productPicker.create.title')}</h2>
 
         <div className="omx-pcl__field">
           <input
@@ -315,14 +250,7 @@ export function ProductCreateLinkModal({
               void submit();
             }}
           >
-            {busy ? (
-              <>
-                <span className="omx-pcl__spin" aria-hidden="true" />
-                {t('productPicker.create.loadingShort')}
-              </>
-            ) : (
-              t('productPicker.create.submit')
-            )}
+            {busy ? t('productPicker.create.loadingShort') : t('productPicker.create.submit')}
           </Button>
           <Button
             variant="ghost"

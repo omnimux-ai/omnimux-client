@@ -1582,11 +1582,11 @@ export const SKILL_I18N = {
     },
     'worktree-ops': {
       name: 'Git 工作树隔离操作',
-      description: '标准工作树生命周期管理与多智能体隔离并发开发',
+      description: '标准工作树生命周期管理与多 Agent 隔离并发开发',
       keywords: ['工作树', 'worktree', 'git', '隔离', 'gongzuoshu'],
     },
     'agent-backup': {
-      name: '智能体改前安全备份',
+      name: 'Agent 改前安全备份',
       description: '在文件变动前创建、检查与恢复代码快照',
       keywords: ['备份', '快照', '恢复', '回滚', 'beifen'],
     },
@@ -1596,7 +1596,7 @@ export const SKILL_I18N = {
       keywords: ['进化', '根因', '自进化', '免疫', 'jinhua', 'genyin'],
     },
     'agents-md': {
-      name: '智能体规范维护瘦身',
+      name: 'Agent 规范维护瘦身',
       description: '诊断、编写与精简 AGENTS.md 常驻硬约束',
       keywords: ['规范', '瘦身', '约束', 'guifan', 'shoushen'],
     },

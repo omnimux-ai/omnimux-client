@@ -62,10 +62,7 @@ export function RuntimeModeSection({ t, scope }) {
   const cloudLogged = auth.state.phase === 'ready'
   const cloudUser = auth.state.profile?.display_name || auth.state.profile?.username || ''
 
-  let bannerDesc = t('runtime.cloudHint')
-  if (cloudLogged) {
-    bannerDesc = cloudUser ? `${cloudUser} - ${t('runtime.cloudLoggedHint')}` : t('runtime.cloudLoggedHint')
-  }
+  const bannerDesc = cloudLogged ? t('runtime.cloudLoggedHint') : t('runtime.cloudHint')
 
   const handleCloudAction = useCallback(() => {
     if (cloudLogged) {
@@ -79,7 +76,7 @@ export function RuntimeModeSection({ t, scope }) {
     <div className="omx-runtime-section">
       <div className={`omx-cloud-banner ${cloudLogged ? 'logged' : ''}`}>
         <div className="omx-banner-content">
-          <strong>{cloudLogged ? t('runtime.cloudLoggedTitle') : t('runtime.cloudTitle')}</strong>
+          <strong>{cloudLogged ? (cloudUser ? `${t('runtime.cloudLoggedTitle')}（${cloudUser}）` : t('runtime.cloudLoggedTitle')) : t('runtime.cloudTitle')}</strong>
           <p>{bannerDesc}</p>
         </div>
         <Button variant="secondary" className="omx-banner-btn" onClick={handleCloudAction}>

@@ -329,10 +329,9 @@ function ShortVideoBody({ item, platform, coverNode }: {
             ) : null}
           </div>
         ) : null}
-        {handle || caption ? (
+        {caption ? (
           <div className={c("shortVideoBottomCopy")}>
-            {handle ? <div className={c("shortVideoHandle")}>{handle}</div> : null}
-            {caption ? <p className={c("shortVideoCaption")}>{caption}</p> : null}
+            <p className={c("shortVideoCaption")}>{caption}</p>
           </div>
         ) : null}
       </CoverMedia>

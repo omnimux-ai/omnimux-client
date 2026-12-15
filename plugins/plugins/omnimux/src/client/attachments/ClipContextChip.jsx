@@ -58,7 +58,6 @@ export function ClipContextChip({ bridge, sessionId, t, onInsertMention }) {
         <div className="omx-clip-context-heading">
           <div className="omx-clip-context-title-row">
             <strong>{titleText}</strong>
-            {pinned && <span className="omx-clip-context-badge">{pinnedLabel}</span>}
           </div>
           {canPin && (
             <Button

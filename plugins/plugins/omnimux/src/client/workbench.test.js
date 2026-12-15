@@ -1760,7 +1760,7 @@ test('resolveWorkbenchTabTitle prefers opts, then getTab, then human fallback (#
   )
   assert.equal(
     resolveWorkbenchTabTitle('omnimux-market:plaza', undefined, undefined),
-    '技能/专家',
+    '技能专家',
   )
   assert.notEqual(
     resolveWorkbenchTabTitle('omnimux-analytics:library', '', () => null),

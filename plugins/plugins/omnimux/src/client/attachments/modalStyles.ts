@@ -167,7 +167,7 @@ export const MODAL_STYLES = `
   background: var(--dsw-alias-bg-layer-2);
 }
 .omx-att-preview__meta-label {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--dsw-alias-label-tertiary);
 }

@@ -80,7 +80,7 @@ function NextDataDirectory({ state, language, unavailable, run }: { state: Deskt
   const t = (cn: string, en: string): string => language.startsWith('zh') ? cn : en
   const source = state.dataDirectory?.source
   const environmentHome = state.dataDirectory?.environmentHome ?? null
-  const label = source === 'desktop' ? t('应用内选择', 'Chosen in app') : source === 'environment' ? 'DSH_DESKTOP_NEXT_HOME' : source === 'default' ? t('默认', 'Default') : undefined
+  const label = source === 'desktop' ? t('应用内选择', 'Chosen in app') : source === 'environment' ? 'DSH_DESKTOP_NEXT_HOME' : undefined
   const overridden = source === 'desktop' && environmentHome !== null
   return <div className="dshDesktopSettingsUpdateRow" data-next-data-directory="">
     <span className="dshDesktopSettingsToggleCopy">

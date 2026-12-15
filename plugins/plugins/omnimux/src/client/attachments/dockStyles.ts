@@ -45,9 +45,9 @@ export const DOCK_STYLES = `
   box-sizing: border-box !important;
   padding: 0 12px !important;
   border-radius: 9999px !important;
-  border: 1px dashed var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.22)) !important; /* exempt-ui03: 虚线边框 */
+  border: 1px dashed var(--dsw-alias-border-l3) !important;
   background: transparent !important;
-  color: var(--dsw-alias-label-secondary, inherit) !important;
+  color: var(--dsw-alias-label-secondary) !important;
   font: inherit !important;
   font-size: 12px !important;
   font-weight: 500 !important;
@@ -62,9 +62,9 @@ export const DOCK_STYLES = `
   display: inline-block !important;
 }
 .omx-btn-insert-link:hover {
-  border-color: rgba(140, 111, 247, 0.5) !important; /* exempt-ui03: 悬浮紫色边框 */
-  color: #c4b5fd !important; /* exempt-ui03: 悬浮紫色文字 */
-  background: rgba(121, 97, 242, 0.16) !important; /* exempt-ui03: 悬浮紫色背景 */
+  border-color: var(--dsw-alias-brand-primary) !important;
+  color: var(--dsw-alias-brand-text) !important;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent) !important;
   transform: translateY(-0.5px) !important;
 }
 /* 官方原生引用胶囊（nativeVideoChip 插入的 source=link 节点）的暗色微光皮肤。
@@ -82,18 +82,17 @@ export const DOCK_STYLES = `
   display: inline-flex !important;
   align-items: center !important;
   gap: 4px !important;
-  background: rgba(121, 97, 242, 0.16) !important; /* exempt-ui03: 极光紫半透底色 */
-  border: 1px solid rgba(140, 111, 247, 0.45) !important; /* exempt-ui03: 极光紫微光描边 */
-  color: #c4b5fd !important; /* exempt-ui03: 浅亮紫文字 */
-  box-shadow: 0 0 0 1px rgba(121, 97, 242, 0.2) !important; /* exempt-ui03: 极光紫微光晕 */
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 35%, transparent) !important;
+  color: var(--dsw-alias-brand-text) !important;
   border-radius: 6px !important;
   padding: 2px 8px !important;
   transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) !important;
 }
 [data-composer-chip="link"] > span:hover {
-  background: rgba(121, 97, 242, 0.25) !important; /* exempt-ui03: 悬浮底色 */
-  border-color: #a78bfa !important; /* exempt-ui03: 悬浮高亮描边 */
-  color: #ffffff !important; /* exempt-ui03: 悬浮高亮文字 */
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 20%, transparent) !important;
+  border-color: var(--dsw-alias-brand-primary) !important;
+  color: var(--dsw-alias-brand-text) !important;
 }
 [data-composer-chip="link"] > span::before {
   content: "" !important;
@@ -101,23 +100,23 @@ export const DOCK_STYLES = `
   width: 13px !important;
   height: 13px !important;
   flex-shrink: 0 !important;
-  background-color: #a78bfa !important; /* exempt-ui03: 极光紫图标 */
+  background-color: var(--dsw-alias-brand-primary) !important;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E") no-repeat center / contain !important;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E") no-repeat center / contain !important;
 }
 [data-composer-chip="link"] > span:hover::before {
-  background-color: #ffffff !important; /* exempt-ui03: 悬浮高亮白色图标 */
+  background-color: var(--dsw-alias-brand-text) !important;
 }
 [data-composer-chip="link"] svg {
   display: none !important;
 }
 [data-composer-input="true"] ::selection,
 [data-composer-card] [contenteditable="true"] ::selection {
-  background-color: rgba(121, 97, 242, 0.38) !important; /* exempt-ui03: 极光亮紫 #7961F2 品牌选中色 (design.md §3.6) */
-  color: #ffffff !important; /* exempt-ui03: 选中高亮纯白文字 */
+  background-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 28%, transparent) !important;
+  color: var(--dsw-alias-label-primary) !important;
 }
 ::highlight(omx-prompt-slot) {
-  background-color: rgba(121, 97, 242, 0.16) !important; /* exempt-ui03: 极光紫 #7961F2 槽位底色 (design.md §3.6) */
+  background-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent) !important;
   color: inherit !important;
   text-decoration: none !important;
 }
@@ -140,9 +139,9 @@ export const DOCK_STYLES = `
   box-sizing: border-box !important;
   padding: 0 12px !important;
   border-radius: 9999px !important;
-  border: 1px dashed var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.22)) !important; /* exempt-ui03: 虚线边框 */
-  background: rgba(255, 255, 255, 0.04) !important; /* exempt-ui03: 黑白暗色半透底 */
-  color: var(--dsw-alias-label-secondary, #d1d5db) !important; /* exempt-ui03: 柔和灰白文字 */
+  border: 1px dashed var(--dsw-alias-border-l3) !important;
+  background: transparent !important;
+  color: var(--dsw-alias-label-secondary) !important;
   font: inherit !important;
   font-size: 12px !important;
   font-weight: 500 !important;
@@ -154,28 +153,27 @@ export const DOCK_STYLES = `
 }
 /* 悬浮高亮只给可点态：禁用胶囊（链接已在输入框内）不该在悬停时变亮上浮。 */
 .omx-prompt-slot-chip:not(.is-disabled):hover {
-  border-color: rgba(255, 255, 255, 0.45) !important; /* exempt-ui03: 悬浮高亮边框 */
-  color: #ffffff !important; /* exempt-ui03: 悬浮纯白文字 */
-  background: rgba(255, 255, 255, 0.08) !important; /* exempt-ui03: 悬浮微亮底色 */
+  border-color: var(--dsw-alias-border-selected) !important;
+  color: var(--dsw-alias-label-primary) !important;
+  background: var(--dsw-alias-interactive-bg-hover) !important;
   transform: translateY(-0.5px) !important;
 }
 .omx-prompt-slot-chip.is-active {
   border-style: solid !important;
-  border-color: rgba(255, 255, 255, 0.65) !important; /* exempt-ui03: 选中实线边框 */
-  color: #ffffff !important; /* exempt-ui03: 选中纯白文字 */
-  background: rgba(255, 255, 255, 0.12) !important; /* exempt-ui03: 选中底色 */
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.2) !important; /* exempt-ui03: 选中文光晕 */
+  border-color: var(--dsw-alias-brand-primary) !important;
+  color: var(--dsw-alias-label-primary) !important;
+  background: var(--dsw-alias-interactive-bg-active) !important;
 }
 .omx-prompt-slot-chip.has-value {
   border-style: solid !important;
-  border-color: rgba(255, 255, 255, 0.4) !important; /* exempt-ui03: 已填槽位边框 */
-  background: rgba(255, 255, 255, 0.08) !important; /* exempt-ui03: 已填底色 */
-  color: #ffffff !important; /* exempt-ui03: 已填纯白文字 */
+  border-color: var(--dsw-alias-border-l3) !important;
+  background: var(--dsw-alias-bg-layer-2) !important;
+  color: var(--dsw-alias-label-primary) !important;
 }
 .omx-prompt-slot-check {
   display: inline-flex !important;
   align-items: center !important;
-  color: #4ade80 !important; /* exempt-ui03: 柔和绿勾标示完成 */
+  color: var(--dsw-alias-state-success-primary) !important;
   opacity: 0.9 !important;
 }
 /* 链接已在输入框内时卡槽不可点：降透明度 + 虚线边框，两态一眼可辨 */
@@ -430,10 +428,10 @@ export const DOCK_STYLES = `
 }
 .omx-product-slot-menu {
   box-sizing: border-box;
-  background: var(--dsw-alias-bg-layer-2, #18181b);
-  border: 1px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12));
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 12px;
-  box-shadow: var(--dsw-shadow-lv3, 0 12px 36px rgba(0, 0, 0, 0.45)); /* exempt-ui03: 浮层阴影 */
+  box-shadow: var(--dsw-shadow-lv3);
   overflow: hidden;
   font-family: inherit;
   animation: omx-slot-menu-in var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
@@ -444,10 +442,9 @@ export const DOCK_STYLES = `
 }
 .omx-product-slot-menu__header {
   padding: 10px 14px 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  color: var(--dsw-alias-label-tertiary, #9ca3af);
-  letter-spacing: 0.5px;
+  color: var(--dsw-alias-label-tertiary);
 }
 .omx-product-slot-menu__quick-list {
   display: flex;
@@ -472,13 +469,13 @@ export const DOCK_STYLES = `
   user-select: none;
 }
 .omx-product-slot-menu__product-item:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.08));
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 .omx-product-slot-menu__thumb {
   width: 32px;
   height: 32px;
   border-radius: 6px;
-  background: var(--dsw-alias-bg-layer-3, rgba(255, 255, 255, 0.06));
+  background: var(--dsw-alias-bg-layer-3);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -501,7 +498,7 @@ export const DOCK_STYLES = `
 .omx-product-slot-menu__title {
   font-size: 13px;
   font-weight: 500;
-  color: var(--dsw-alias-label-primary, #ffffff);
+  color: var(--dsw-alias-label-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -510,21 +507,19 @@ export const DOCK_STYLES = `
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
-  color: var(--dsw-alias-label-tertiary, #9ca3af);
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
 }
 .omx-product-slot-menu__badge-recent {
-  font-size: 10px;
-  line-height: 14px;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: rgba(140, 111, 247, 0.18) !important; /* exempt-ui03: 极光紫微标签 */
-  color: #c4b5fd !important; /* exempt-ui03: 极光紫文字 */
+  font-size: 12px;
+  line-height: 16px;
+  padding: 0;
+  color: var(--dsw-alias-brand-text);
   font-weight: 500;
 }
 .omx-product-slot-menu__price {
   font-weight: 600;
-  color: var(--dsw-alias-label-secondary, #d1d5db);
+  color: var(--dsw-alias-label-secondary);
 }
 .omx-product-slot-menu__cat {
   max-width: 80px;
@@ -535,18 +530,18 @@ export const DOCK_STYLES = `
 .omx-product-slot-menu__empty-hint {
   padding: 12px 14px;
   font-size: 12px;
-  color: var(--dsw-alias-label-tertiary, #9ca3af);
+  color: var(--dsw-alias-label-tertiary);
   text-align: center;
 }
 .omx-product-slot-menu__loading {
   padding: 14px;
   font-size: 12px;
-  color: var(--dsw-alias-label-tertiary, #9ca3af);
+  color: var(--dsw-alias-label-tertiary);
   text-align: center;
 }
 .omx-product-slot-menu__divider {
   height: 1px;
-  background: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.08));
+  background: var(--dsw-alias-border-l3);
   margin: 4px 0;
 }
 .omx-product-slot-menu__actions {
@@ -571,23 +566,23 @@ export const DOCK_STYLES = `
   user-select: none;
 }
 .omx-product-slot-menu__action-btn:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.08));
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 .omx-product-slot-menu__action-icon {
   width: 20px;
   height: 20px;
   border-radius: 6px;
-  background: var(--dsw-alias-bg-layer-3, rgba(255, 255, 255, 0.06));
+  background: var(--dsw-alias-bg-layer-3);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--dsw-alias-label-secondary, #d1d5db);
+  color: var(--dsw-alias-label-secondary);
 }
 .omx-product-slot-menu__action-text {
   font-size: 13px;
   font-weight: 500;
-  color: var(--dsw-alias-label-primary, #ffffff);
+  color: var(--dsw-alias-label-primary);
 }
 @keyframes omx-att-opacity-pulse {
   0%, 100% { opacity: 1; }

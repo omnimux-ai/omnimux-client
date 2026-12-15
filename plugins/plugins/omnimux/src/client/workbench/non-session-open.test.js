@@ -819,7 +819,7 @@ test('零会话工作区并发连点只创建一条会话；有工作区但缺 s
   assert.equal(envNoCreate.doc.getElementById('omnimux-workbench-needs-session'), null, '已有工作区时不得误弹添加工作区提示')
 })
 
-test('同会话干净首页（右栏关闭）点击「技能/专家」仍等待异步挂载的全屏按钮并稳定进入全屏', async () => {
+test('同会话干净首页（右栏关闭）点击「技能专家」仍等待异步挂载的全屏按钮并稳定进入全屏', async () => {
   let fullscreenClicks = 0
   const env = createHostHarness({
     initialMounted: 's-clean',
@@ -849,7 +849,7 @@ test('同会话干净首页（右栏关闭）点击「技能/专家」仍等待�
     },
   })
 
-  const ok = await env.api.open({ tabId: 'omnimux-market:plaza', title: '技能/专家', timeoutMs: 500 })
+  const ok = await env.api.open({ tabId: 'omnimux-market:plaza', title: '技能专家', timeoutMs: 500 })
   assert.equal(ok, true)
   assert.equal(fullscreenClicks, 1, '同会话从右栏关闭态打开业务页必须等待并点击全屏按钮，不得落成分屏')
 })
@@ -879,7 +879,7 @@ test('withForcedWorkbenchFocus(gui) 覆盖会话 explicit=split 记忆，并保�
     env.doc.querySelector('[data-sidebar-right-panel]')?.setAttribute('data-sidebar-right-panel', 'fullscreen')
   })
 
-  const store = createWorkbenchSidebarStore({ tabId: 'omnimux-market:plaza', title: '技能/专家' })
+  const store = createWorkbenchSidebarStore({ tabId: 'omnimux-market:plaza', title: '技能专家' })
 
   // 未包 withForcedWorkbenchFocus 时尊重会话 explicit=split，不进入全屏
   store.open()

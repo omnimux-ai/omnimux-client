@@ -344,8 +344,8 @@ export function ProductPickerButton(props) {
     setSelectedProduct(null);
   }, [selectedProduct, removeChip]);
 
-  const buttonLabel = t ? (t('composer.product') || '产品') : '产品';
-  const selectedName = selectedProduct ? String(selectedProduct.name || '已选产品') : '';
+  const buttonLabel = t ? (t('composer.product') || '商品') : '商品';
+  const selectedName = selectedProduct ? String(selectedProduct.name || '已选商品') : '';
   const selectedPreview = selectedProduct ? resolveProductPreview(selectedProduct) : '';
 
   return (
@@ -354,8 +354,8 @@ export function ProductPickerButton(props) {
         type="button"
         className={`omnimux-composer-product-btn ${isOpen ? 'is-active' : ''}`}
         onClick={handleOpen}
-        title={selectedProduct ? `已选产品：${selectedName}` : buttonLabel}
-        aria-label={selectedProduct ? `已选产品：${selectedName}` : buttonLabel}
+        title={selectedProduct ? `${selectedName}` : buttonLabel}
+        aria-label={selectedProduct ? `${buttonLabel}：${selectedName}` : buttonLabel}
         aria-expanded={isOpen}
         data-state={isOpen ? 'open' : 'closed'}
       >

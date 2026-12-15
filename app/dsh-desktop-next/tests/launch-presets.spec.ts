@@ -216,7 +216,7 @@ it('selects the running choice, marks the shipped and unrestricted ones, and sav
     () => ({ status: 200, body: { rows: [{ row: 'agent-a', active: true, preset: 'free', choices: A }] } }))
   const choices = named(tree(), 'Choice')
   expect(choices.map(choice => [choice.props.title, choice.props.selected, choice.props.disabled, choice.props.badge]))
-    .toEqual([['locked', false, false, undefined], ['open', true, false, '默认'], ['free', false, false, '不受限制']])
+    .toEqual([['locked', false, false, undefined], ['open', true, false, undefined], ['free', false, false, '不受限制']])
   const save = () => nodes(tree()).find(node => node.type === 'button')!
   expect(save().props.disabled).toBe(true)
   choices[2]!.props.action()
@@ -237,5 +237,5 @@ it('locks the choices of a row that does not run and explains a custom configura
   hooks.states = []
   const custom = await page('agent-a', [{ row: 'agent-a', active: true, preset: null, choices: A }])
   expect(named(custom.tree(), 'Choice').some(choice => choice.props.selected)).toBe(false)
-  expect(nodes(custom.tree()).some(node => node.props.children === '这一行正在使用自定义启动参数，选择下面任一项会替换它们。')).toBe(true)
+  expect(nodes(custom.tree()).some(node => node.props.children === '当前子项正在使用自定义启动参数，选择下面任一项会替换它们。')).toBe(true)
 })

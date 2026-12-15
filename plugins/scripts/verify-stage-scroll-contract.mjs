@@ -45,7 +45,7 @@ export const STAGE_PAGES = [
   },
   {
     plugin: 'omnimux-market',
-    label: '技能/专家',
+    label: '技能专家',
     styles: 'plugins/omnimux-market/src/client/css.js',
     pages: [
       'plugins/omnimux-market/src/client/skill-plaza.js',

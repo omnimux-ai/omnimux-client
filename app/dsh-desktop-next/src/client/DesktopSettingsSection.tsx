@@ -114,7 +114,6 @@ export function DesktopSettingsSection(
     <div className="dshDesktopSettings">
       <header className="dshDesktopSettingsHeader">
         <h2>{t('title')}</h2>
-        <p>{t('intro')}</p>
       </header>
 
       {operationFailed && aaStatus !== 'failed' && (

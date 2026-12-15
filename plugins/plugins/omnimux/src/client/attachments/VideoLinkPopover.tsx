@@ -162,7 +162,7 @@ export const VideoLinkPopover: React.FC<VideoLinkPopoverProps> = ({ isOpen, anch
           onChange={event => { setUrl(event.target.value); setError(''); }} />
         <Button type="button" className="omx-link-popover-add" disabled={!url.trim() || busy} onClick={() => void confirm()}>{addLabel}</Button>
       </div>
-      {error ? <p role="alert" className="omx-link-popover-error">{error}</p> : <p>{hint}</p>}
+      {error ? <p role="alert" className="omx-link-popover-error">{error}</p> : null}
     </div>, document.body,
   );
 };

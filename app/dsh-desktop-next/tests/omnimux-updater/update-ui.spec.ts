@@ -10,6 +10,7 @@ import type { NextUpdateState } from '../../src/update-state.ts'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({
   Button: ({ children, ...props }: Record<string, unknown>) => createElement('button', props, children as never),
+  IconCloseOutlineRegular: () => createElement('svg', { 'aria-hidden': 'true' }),
   useModalLayer: () => {},
 }))
 
@@ -217,6 +218,7 @@ it('renders post-update notice (suppressed in Safe Mode & pinned to installed ve
   expect(mandatoryHtml).toContain('最低支持版本 v2.0.20')
   expect(mandatoryHtml).toContain('关键修复')
   expect(mandatoryHtml).not.toContain('data-next-post-update-notice')
+  expect(mandatoryHtml).not.toContain('dshUpdateBadgeWarn')
   expect(mandatoryHtml).not.toContain('·')
 })
 

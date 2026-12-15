@@ -59,10 +59,10 @@ const FENCE_CSS = `
   gap: 12px;
   min-height: 48px;
   padding: 8px 12px;
-  border-top: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.12));
+  border-top: 1px solid var(--dsw-alias-border-l2);
 }
 .md-code-block[${PROMPT_FENCE_ATTR}] .omx-prompt-foot-kind {
-  color: var(--dsw-alias-label-secondary, rgba(255,255,255,0.72));
+  color: var(--dsw-alias-label-secondary);
   font-size: 13px;
   line-height: 20px;
 }
@@ -72,14 +72,14 @@ const FENCE_CSS = `
   padding: 0 12px;
   border: 0;
   border-radius: 8px;
-  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, #fff));
-  color: var(--dsw-alias-label-primary-inverted, #111);
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
   font: 13px/32px inherit;
   cursor: pointer;
   flex-shrink: 0;
 }
 .md-code-block[${PROMPT_FENCE_ATTR}] .omx-prompt-generate:hover {
-  background: var(--dsw-alias-button-primary-hover, rgba(255,255,255,0.88));
+  background: var(--dsw-alias-button-primary-hover);
 }
 .md-code-block[${PROMPT_FENCE_ATTR}] .omx-prompt-generate:disabled {
   cursor: default;
