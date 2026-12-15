@@ -20,7 +20,7 @@ Reject a missing or skipped required bundle, profile selection loss, duplicate c
 
 - 输入范围：旧组合包未选中、已选中或重复选中，含新配置显式关闭的情况。新桌面依赖不再包含旧包。
 - 性质：只为已选用户保留一次迁移标记。首次加载由上游消费标记，保留显式关闭，不重新安装旧包。
-- 属性用例：`app/dsh-desktop-next/tests/shared/next-profile-upgrade.spec.ts`、`app/dsh-desktop-next/tests/profiles.spec.ts`。
+- 属性用例：`app/dsh-desktop-next/tests/shared/next-profile-upgrade.spec.ts`
 - 撤回后失败：原有重建函数在 RC.2 依赖下将两条相同的已选记录全部过滤，实际返回空列表，断言要求保留一条。
 - 恢复后通过：同一输入保留一条，未选中与显式关闭场景保持关闭。普通加载和共享 Dev 重建两条路径均有覆盖。
 - 覆盖边界：固定输入检查旧状态迁移。操作系统权限授权、真实设备控制及外部模型服务不在这些用例中。
