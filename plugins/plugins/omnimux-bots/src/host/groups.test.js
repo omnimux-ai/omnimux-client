@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { createScope } from '@deepseek-ai/dsh-scope'
@@ -14,6 +15,7 @@ import { BOTS_SOURCE_KIND } from './delivery.js'
 import { CLEAN_DUTY_DRAFT } from './group-goals.js'
 import { createGroupsService } from './groups.js'
 import { createBotRuntime } from './index.js'
+import { bookFile } from './ledger.js'
 import { digest } from './room-posts.js'
 import { readRelayContext } from './room-relay.js'
 import { INITIAL_STATE } from './state.js'
@@ -136,8 +138,9 @@ function makeHarness(t, opts = {}) {
             get: () => spec.global.schema.parse(savedState ?? spec.global.initial),
             async set(next) {
               if (rejectCheckpoint && Object.values(next.rooms).some(room => room.id === rejectCheckpoint.roomId && room.seq === rejectCheckpoint.seq)) {
+                const error = rejectCheckpoint.error
                 rejectCheckpoint = undefined
-                throw new Error('Room checkpoint not saved')
+                throw error
               }
               savedState = spec.global.schema.parse(structuredClone(next))
             },
@@ -226,7 +229,7 @@ function makeHarness(t, opts = {}) {
     pagedMessages,
     emit,
     setResponder(fn) { scriptedResponder = fn },
-    rejectRoomCheckpoint(roomId, seq) { rejectCheckpoint = { roomId, seq } },
+    rejectRoomCheckpoint(roomId, seq, error = new Error('Room checkpoint not saved')) { rejectCheckpoint = { roomId, seq, error } },
     getSavedState: () => savedState,
   }
 }
@@ -3214,6 +3217,104 @@ test('cold group reattaches a queued member without consuming other turns or dis
   await waitForGroup(() => work().status === 'done')
   assert.deepEqual(next.ledger.records(book).map(r => r.text), ['pending message', 'recovered result'])
   assert.equal(h.promptsDelivered.length, 1)
+})
+
+async function reopenWithLedgerFault(t, setup, errors) {
+  const { runtime, h, book } = setup
+  await runtime.close()
+  const opened = []
+  const next = await createBotRuntime(h.ctx, {
+    async openLedgerFile(path, flags, mode) {
+      const file = basename(path)
+      opened.push(file)
+      if (file === bookFile(book) && errors.length) {
+        throw Object.assign(new Error('Cannot open group ledger'), { code: errors.shift() })
+      }
+      return open(path, flags, mode)
+    },
+  })
+  t.after(() => next.close())
+  return { next, opened, works: () => next.scheduler.coordDb.listWorks({ kind: 'room_work' }) }
+}
+
+test('cold ledger repairs a durable invitation once after EIO and skips it on the next restart', async t => {
+  const setup = await deliveryRoom(t)
+  const { runtime, h, room, peer, lead, book } = setup
+  const other = await runtime.groups.createGroup({ name: 'Other', members: [lead.botId, peer.botId] })
+  await runtime.ledger.appendDurable(book, {
+    roomId: room.id, seq: 1, from: 'user', fromName: 'User', text: 'recover me',
+    route: { kind: 'invite', to: [peer.botId] }, intent: 'chat', openingPost: true, postKey: 'pending',
+  })
+  const { next, opened, works } = await reopenWithLedgerFault(t, setup, ['EIO'])
+  assert.deepEqual(opened.slice(0, 3), [bookFile(book), bookFile('group-' + other.id), bookFile(book)])
+  await waitForGroup(() => works().some(w => w.status === 'done'))
+  assert.equal(works().length, 1)
+  assert.equal(h.promptsDelivered.length, 1)
+  assert.match(h.promptsDelivered[0].content[0].text, /recover me/)
+  const workId = works()[0].workId
+  await next.close()
+  const again = await createBotRuntime(h.ctx)
+  t.after(() => again.close())
+  assert.deepEqual(again.scheduler.coordDb.listWorks({ kind: 'room_work' }).map(w => w.workId), [workId])
+  assert.deepEqual(again.ledger.records(book).map(row => row.seq), [1, 2])
+  assert.equal(h.promptsDelivered.length, 1)
+})
+
+test('cold ledger rechecks a completed turn after EIO without sending another prompt', async t => {
+  const setup = await coldGroup(t)
+  const { agent, prompt, h, workId, book } = setup
+  for (const event of completedEvidence(prompt)) agent.session.events.push(event)
+  const { next } = await reopenWithLedgerFault(t, setup, ['EIO'])
+  assert.equal(next.scheduler.coordDb.getWork(workId).status, 'done')
+  assert.deepEqual(next.ledger.records(book).map(row => row.text), ['pending message', 'recovered result'])
+  assert.equal(h.promptsDelivered.length, 1)
+})
+
+test('cold ledger keeps an invitation but stops its report if the original task ended before recovery', async t => {
+  const setup = await deliveryRoom(t)
+  const { runtime, db, h, room, lead, peer, book } = setup
+  const task = db.createWork({
+    workId: 'task:origin', botId: lead.botId, kind: 'task', logicalAddress: 'task:origin', status: 'done',
+  }).work
+  await runtime.ledger.appendDurable(book, {
+    roomId: room.id, seq: 1, from: lead.botId, fromName: 'Lead', text: 'request from task',
+    route: { kind: 'invite', to: [peer.botId] }, intent: 'request', openingPost: true, postKey: 'from-task',
+    reportId: 'pending', reportWorkId: 'room-report:pending', scopedReport: true,
+    reportOrigin: { parentWorkId: task.workId, fromTaskId: 'origin' },
+  })
+  const { next, works } = await reopenWithLedgerFault(t, setup, ['EIO'])
+  await waitForGroup(() => works().some(w => w.originKind === 'group' && w.status === 'done'))
+  const restored = next.scheduler.coordDb
+  assert.equal(restored.getWork('room-report:pending').status, 'stopped')
+  assert.equal(restored.listInbox('fg:' + lead.botId).length, 0)
+  assert.equal(h.promptsDelivered.length, 1)
+  assert.match(h.promptsDelivered[0].content[0].text, /request from task/)
+})
+
+test('cold ledger does not retry a failed room checkpoint even with EIO', async t => {
+  const setup = await deliveryRoom(t)
+  const { runtime, h, room, peer, book } = setup
+  await runtime.ledger.appendDurable(book, {
+    roomId: room.id, seq: 1, from: 'user', text: 'not checkpointed',
+    route: { kind: 'invite', to: [peer.botId] }, intent: 'chat', openingPost: true, postKey: 'not-saved',
+  })
+  h.rejectRoomCheckpoint(room.id, 1, Object.assign(new Error('Room checkpoint not saved'), { code: 'EIO' }))
+  const { opened, works } = await reopenWithLedgerFault(t, setup, [])
+  assert.deepEqual(opened, [bookFile(book)])
+  assert.deepEqual(works().map(work => work.status), ['needs_verification'])
+  assert.equal(h.promptsDelivered.length, 0)
+})
+
+test('cold ledger bounds repeated EIO and never retries conflicts or uncertain writes', async t => {
+  for (const code of ['EIO', 'conflict', 'unknown-delivery', 'EACCES']) {
+    const setup = await coldGroup(t)
+    const { agent, prompt, h, workId, book } = setup
+    for (const event of completedEvidence(prompt)) agent.session.events.push(event)
+    const { next, opened } = await reopenWithLedgerFault(t, setup, [code, code])
+    assert.equal(opened.filter(file => file === bookFile(book)).length, code === 'EIO' ? 2 : 1)
+    assert.equal(next.scheduler.coordDb.getWork(workId).status, 'needs_verification')
+    assert.equal(h.promptsDelivered.length, 1)
+  }
 })
 
 test('cold group repairs only a committed invitation, never a legacy opening or missing media', async t => {
