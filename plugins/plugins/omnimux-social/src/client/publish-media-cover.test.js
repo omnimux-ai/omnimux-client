@@ -33,8 +33,16 @@ const basePrimitives = {
   __esModule: true,
   Tooltip: ({ children }) => children,
   Input: (props) => h('input', props),
-  Modal: ({ open, title, description, children, footer }) => (open
-    ? h('div', { role: 'dialog', 'aria-label': title || '' }, title, description, children, footer)
+  Modal: ({ open, onClose, title, closeLabel, description, children, footer }) => (open
+    ? h(
+      'div',
+      { role: 'dialog', 'aria-label': title || '' },
+      title,
+      closeLabel ? h('button', { type: 'button', 'aria-label': closeLabel, onClick: onClose }) : null,
+      description,
+      children,
+      footer,
+    )
     : null),
   Menu: ({ open, items = [], onSelect, anchor, children }) => h(
     'div',
@@ -886,11 +894,218 @@ describe('PublishComposer & PublishHubTab media menu + video cover integration',
       })
       assert.equal(host.querySelector('[data-media-count="true"]')?.textContent.trim(), '已添加 2 张图片')
       assert.equal(mediaSlot.querySelectorAll('.omnimux-social-media-thumb').length, 2)
+      assert.equal(mediaSlot.querySelectorAll('.omnimux-social-media-thumb[data-media-kind="image"]').length, 2)
       await act(async () => {
         fireDrag(mediaSlot, 'dragenter', { types: ['Files'] })
       })
       assert.ok(mediaSlot.querySelector('[data-media-drag-overlay="true"]')?.textContent.includes(zh.pubDropActiveAddImage))
     } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
+
+  it('renders 136x176 video twin card with Play preview modal, auto-closes when removed, and simplifies default cover metadata', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const removedIndices = []
+    const sampleVideo = { sha256: 'v'.repeat(64), kind: 'video', fileName: 'portrait_demo.mp4', bytes: 2048 * 1024 }
+    const sampleAutoCover = { sha256: 'c'.repeat(64), kind: 'image', fileName: 'first.jpg', width: 1280, height: 720, bytes: 1024 }
+
+    const baseProps = {
+      selectedAccounts: [{ id: 'a1', platform: 'douyin', handle: '@dy', status: 'active', loginState: 'logged_in' }],
+      activeEditorTarget: 'batch',
+      onSelectEditorTarget: () => {},
+      onOpenAccountDrawer: () => {},
+      batchDraft: {
+        ...draftState.createEmptyBatchDraft('douyin'),
+        mode: 'video',
+        mediaItems: [sampleVideo],
+        coverMode: 'default',
+        autoCover: sampleAutoCover,
+      },
+      accountOverrides: {},
+      onUpdateActiveDraft: () => {},
+      onRemoveMediaItem: (idx) => { removedIndices.push(idx) },
+      t: tZh,
+    }
+
+    try {
+      await act(async () => { root.render(h(PublishComposer, baseProps)) })
+
+      // Video card uses data-media-kind="video" + centered Play trigger
+      const videoCard = host.querySelector('.omnimux-social-media-thumb[data-media-kind="video"]')
+      assert.ok(videoCard)
+      assert.equal(videoCard.querySelector('.omnimux-social-media-thumb-meta'), null)
+      assert.ok(videoCard.textContent.includes('portrait_demo.mp4'))
+
+      // Cover panel simplifies metadata (no redundant '已提取视频首帧' line) & keeps dimensions + crop button + badge
+      const coverPanel = host.querySelector('[data-cover-auto-panel="true"]')
+      assert.ok(coverPanel)
+      assert.equal(coverPanel.textContent.includes('已提取视频首帧'), false)
+      assert.ok(coverPanel.textContent.includes('1280 x 720'))
+      assert.ok(coverPanel.querySelector('[data-cover-action="crop-auto"]'))
+      assert.equal(coverPanel.querySelector('.omnimux-social-cover-badge')?.textContent.trim(), zh.pubCoverAutoBadge)
+
+      // Clicking remove button calls onRemoveMediaItem without opening video preview modal
+      const removeBtn = videoCard.querySelector('.omnimux-social-media-thumb-remove')
+      await act(async () => { removeBtn.click() })
+      assert.deepEqual(removedIndices, [0])
+      assert.equal(document.querySelector('[data-video-preview-modal="true"]'), null)
+
+      // Clicking centered Play button opens video preview modal with <video controls>
+      const playBtn = videoCard.querySelector('[data-video-preview-trigger="true"]')
+      assert.ok(playBtn)
+      await act(async () => { playBtn.click() })
+      const previewWrap = document.querySelector('[data-video-preview-modal="true"]')
+      assert.ok(previewWrap)
+      const player = previewWrap.querySelector('video[data-video-preview-player="true"]')
+      assert.ok(player)
+      assert.equal(player.hasAttribute('controls'), true)
+      assert.ok(document.querySelector(`[role="dialog"] button[aria-label="${zh.close}"]`))
+
+      // Close modal via close button
+      const closeBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim() === zh.close)
+      assert.ok(closeBtn)
+      await act(async () => { closeBtn.click() })
+      assert.equal(document.querySelector('[data-video-preview-modal="true"]'), null)
+
+      // Removing video while preview modal is open auto-closes modal
+      await act(async () => { playBtn.click() })
+      assert.ok(document.querySelector('[data-video-preview-modal="true"]'))
+      await act(async () => {
+        root.render(h(PublishComposer, {
+          ...baseProps,
+          batchDraft: { ...baseProps.batchDraft, mediaItems: [], autoCover: null },
+        }))
+      })
+      assert.equal(document.querySelector('[data-video-preview-modal="true"]'), null)
+
+      // Becoming inactive (e.g. workbench/tab hidden) immediately clears preview modal and keeps it closed on resume
+      await act(async () => { root.render(h(PublishComposer, baseProps)) })
+      await act(async () => { host.querySelector('[data-video-preview-trigger="true"]').click() })
+      assert.ok(document.querySelector('[data-video-preview-modal="true"]'))
+      await act(async () => { root.render(h(PublishComposer, { ...baseProps, active: false })) })
+      assert.equal(document.querySelector('[data-video-preview-modal="true"]'), null)
+      await act(async () => { root.render(h(PublishComposer, { ...baseProps, active: true })) })
+      assert.equal(document.querySelector('[data-video-preview-modal="true"]'), null)
+
+      // Switching mode from video -> image auto-closes preview modal
+      await act(async () => { host.querySelector('[data-video-preview-trigger="true"]').click() })
+      assert.ok(document.querySelector('[data-video-preview-modal="true"]'))
+      await act(async () => {
+        root.render(h(PublishComposer, {
+          ...baseProps,
+          batchDraft: { ...baseProps.batchDraft, mode: 'image' },
+        }))
+      })
+      assert.equal(document.querySelector('[data-video-preview-modal="true"]'), null)
+
+      // Replacing current video with a different video auto-closes preview modal
+      await act(async () => { root.render(h(PublishComposer, baseProps)) })
+      await act(async () => { host.querySelector('[data-video-preview-trigger="true"]').click() })
+      assert.ok(document.querySelector('[data-video-preview-modal="true"]'))
+      await act(async () => {
+        root.render(h(PublishComposer, {
+          ...baseProps,
+          batchDraft: {
+            ...baseProps.batchDraft,
+            mediaItems: [{ sha256: 'w'.repeat(64), kind: 'video', fileName: 'replacement.mp4', bytes: 1024 }],
+          },
+        }))
+      })
+      assert.equal(document.querySelector('[data-video-preview-modal="true"]'), null)
+
+      // Switching targetScope from batch -> account sharing inherited video auto-closes preview modal
+      await act(async () => { root.render(h(PublishComposer, baseProps)) })
+      await act(async () => { host.querySelector('[data-video-preview-trigger="true"]').click() })
+      assert.ok(document.querySelector('[data-video-preview-modal="true"]'))
+      await act(async () => {
+        root.render(h(PublishComposer, { ...baseProps, activeEditorTarget: 'a1' }))
+      })
+      assert.equal(document.querySelector('[data-video-preview-modal="true"]'), null)
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
+
+  it('closes portaled video preview modal from PublishHubTab when stageVisible or active turns false', async () => {
+    const origFetch = globalThis.fetch
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/publish/media/upload')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            media: { sha256: 'z'.repeat(64), kind: 'video', fileName: 'stage-check.mp4', bytes: 4096 },
+          }),
+        }
+      }
+      return { ok: true, status: 200, text: async () => '{}' }
+    }
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const accounts = [{ id: 'acc_dy', platform: 'douyin', handle: '@dy', status: 'active', loginState: 'logged_in' }]
+
+    try {
+      await act(async () => {
+        root.render(h(PublishHubTab, {
+          active: true,
+          stageVisible: true,
+          accounts,
+          publishRecords: [],
+          t: tZh,
+          notify: () => {},
+          reloadAll: async () => {},
+          extractVideoFirstFrame: () => Promise.resolve({
+            file: new dom.window.File(['jpg'], 'first.jpg', { type: 'image/jpeg' }),
+            width: 320,
+            height: 180,
+          }),
+        }))
+      })
+      await flushUi()
+
+      const composeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('撰写内容'))
+      if (composeTab && composeTab.getAttribute('aria-selected') !== 'true') {
+        await act(async () => { composeTab.click() })
+        await flushUi()
+      }
+
+      const mediaInput = host.querySelector('input[data-media-file-input="true"]')
+      assert.ok(mediaInput)
+      attachFakeFileList(mediaInput, [new dom.window.File(['mp4'], 'stage-check.mp4', { type: 'video/mp4' })])
+      await act(async () => {
+        mediaInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+      })
+      await flushUi()
+
+      const playBtn = host.querySelector('[data-video-preview-trigger="true"]')
+      assert.ok(playBtn)
+      await act(async () => { playBtn.click() })
+      assert.ok(document.querySelector('[data-video-preview-modal="true"]'))
+
+      // Hiding workbench stage (stageVisible: false) must dismiss portaled preview modal
+      await act(async () => {
+        root.render(h(PublishHubTab, {
+          active: true,
+          stageVisible: false,
+          accounts,
+          publishRecords: [],
+          t: tZh,
+          notify: () => {},
+          reloadAll: async () => {},
+        }))
+      })
+      await flushUi()
+      assert.equal(document.querySelector('[data-video-preview-modal="true"]'), null)
+    } finally {
+      globalThis.fetch = origFetch
       await act(async () => { root.unmount() })
       host.remove()
     }
