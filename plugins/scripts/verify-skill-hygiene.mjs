@@ -50,7 +50,7 @@ const THIRD_PARTY_VENDOR_LEFTOVER_RE = /\b(?:kling-generation-runtime|WorkBuddy)
  */
 
 /** 与工具前缀重合但并非顶层工具名的合法标识（字段名、诊断码、`video_process` 子能力名）。 */
-const NON_TOOL_IDENTIFIERS = new Set([
+export const NON_TOOL_IDENTIFIERS = new Set([
   'video_id',
   'clip_overlap',
   'video_trim',
@@ -63,7 +63,7 @@ const NON_TOOL_IDENTIFIERS = new Set([
   'video_export',
 ])
 
-const CONCRETE_TOOL_REF_RE = /\b((?:omnimux|harvest|video|analytics|inspiration|publish|assets|products|workflow|clip|browser|accounts|skillhub|plaza|plugin|connector|tiktok_selection)_[a-z0-9_]+)\b/g
+export const CONCRETE_TOOL_REF_RE = /\b((?:omnimux|harvest|video|analytics|inspiration|publish|assets|products|workflow|clip|browser|accounts|skillhub|plaza|plugin|connector|tiktok_selection)_[a-z0-9_]+)\b/g
 
 /**
  * 收集工作区全部产品插件实际注册的运行时工具名（纯静态零依赖扫描，支持 CI 无 node_modules 环境）。
