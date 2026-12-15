@@ -1,0 +1,134 @@
+version: 1
+updated_at: "2026-12-15"
+schema_notes: >-
+  领域对标种子索引：只记录公开可访问的产品页、开源仓库或本仓基准入口；
+  开源仓库条目须绑定固定 commit SHA 或明确版本号，严禁写入私有地址、内网端点或本机路径。
+domains:
+  - id: ecommerce-creation-entry
+    scope: 电商创作入口、素材顺序、首次使用路径
+    decision_types:
+      - ux-paradigm
+    benchmarks:
+      - name: CreatOK
+        kind: product-reference
+        status: active
+        pinned_ref: "2026-11-19"
+        urls:
+          - https://www.creatok.ai/zh
+          - https://www.creatok.ai/viral-video-cloning
+        focus: 首页在同一输入区切换创作模式；复刻页优先收集参考视频与商品图，次要设置折叠收起。
+        acceptance_questions:
+          - 首次进入能否看懂要交什么素材、在哪里开始、会得到什么？
+          - 切换模式后还能否看清当前输入？
+        boundary_notes: 仅观察公开交互流与信息顺序，不复制任何页面文案、图标或视觉资产。
+
+  - id: pro-creative-presets
+    scope: 专业创作界面、视觉层级、预设与参数精调
+    decision_types:
+      - ux-paradigm
+    benchmarks:
+      - name: Higgsfield
+        kind: product-reference
+        status: active
+        pinned_ref: "2026-11-19"
+        urls:
+          - https://higgsfield.ai/zh/ai/video?model=genjutsu
+          - https://higgsfield.ai/blog/cinema-studio-4-0-complete-guide
+        focus: 视频页将素材、模型与生成动作集中在创作面板，旁侧提供可筛选视觉预设，区分默认快捷路径与精调入口。
+        acceptance_questions:
+          - 用户能否从看中的示例直接开始？
+          - 默认状态能否完成常用任务，需要时能否找到精调入口？
+        boundary_notes: 仅作信息层级参考，视觉样式须严格遵循 plugins/packages/dsh-ui-kit 语义 Token。
+
+  - id: canvas-spatial-interaction
+    scope: 画布空间操作、节点关系、框选缩放与组合
+    decision_types:
+      - ux-paradigm
+      - architecture
+    benchmarks:
+      - name: MiniMax Design
+        kind: local-sample
+        status: active
+        pinned_ref: "4.0.16"
+        urls:
+          - https://design.minimax.io/en
+        focus: 优先观察随包示例（含带坐标与素材引用的预览节点、有向来源连线）及平移、选择、缩放、组合操作。
+        acceptance_questions:
+          - 缩放后用同一组节点连续操作能否准确选择？
+          - 组合再解组时，素材、位置和已有连线是否符合预期？
+        boundary_notes: 若参考随包本地示例，公开文档与 PR 仅记录可公开的操作几何与行为结果，不写本机安装路径。
+
+  - id: code-style-and-error-handling
+    scope: 代码分层职责、抽象边界与错误处理
+    decision_types:
+      - architecture
+      - contract
+    benchmarks:
+      - name: glanderness/BeefTV
+        kind: oss-repo
+        status: active
+        pinned_ref: "e13263c948fbbada3724442fc2c9ee6aaea6cfa2"
+        urls:
+          - https://github.com/glanderness/BeefTV/blob/e13263c948fbbada3724442fc2c9ee6aaea6cfa2/AGENTS.md
+        focus: 将页面、请求及错误处理分层隔离，要求新增抽象能够消除重复或隔离协议，落地时优先复用 OmniMux 相邻模块命名与接口。
+        acceptance_questions:
+          - 是否复用了正确的业务入口？
+          - 服务出错时，调用方能否知道哪里失败？
+        boundary_notes: 仅借鉴分层边界与约束思路，避免引入与本仓现有 Store/Service 不一致的并行框架。
+
+  - id: testing-and-ci-checks
+    scope: 请求行为测试、异常分支与 CI 结构门禁
+    decision_types:
+      - workflow
+      - contract
+    benchmarks:
+      - name: glanderness/BeefTV
+        kind: oss-repo
+        status: active
+        pinned_ref: "ff18f0d0afaa225ea13b25c4f04880f7b7124cdd"
+        urls:
+          - https://github.com/glanderness/BeefTV/blob/ff18f0d0afaa225ea13b25c4f04880f7b7124cdd/web/test/api-request.test.ts
+          - https://github.com/glanderness/BeefTV/actions/runs/44445371359
+        focus: 请求测试覆盖成功、业务失败、额度不足与取消分支，并将结构检查纳入 CI 质量门禁。
+        acceptance_questions:
+          - 当请求送达但业务失败、被取消或重试时，用户看到的结果和保存的状态是否一致？
+          - 哪些能由单测验证，哪些必须进入产品实测？
+        boundary_notes: 接入 CI 检查前须核对对应提交中的实际测试断言与门禁运行记录。
+
+  - id: agent-orchestration-and-evidence
+    scope: Agent 分工、子系统追溯、自动预览检查与证据交接
+    decision_types:
+      - workflow
+      - architecture
+    benchmarks:
+      - name: yetone/magpie
+        kind: oss-repo
+        status: active
+        pinned_ref: "62378c5f8473539f358993d30fc24b60b4904212"
+        urls:
+          - https://github.com/yetone/magpie/blob/62378c5f8473539f358993d30fc24b60b4904212/docs/subsystems/README.md
+          - https://github.com/yetone/magpie/blob/62378c5f8473539f358993d30fc24b60b4904212/.github/ui-preview/README.md
+          - https://github.com/yetone/magpie/pull/1045#issuecomment-6022464962
+        focus: 评审追溯受影响子系统与过往失败；预览流程按具体提交规划点击、输入、悬停并留存版本对比证据。
+        acceptance_questions:
+          - 接手的 Agent 能否独立找到实测版本、复走关键步骤、识别未验项，并从失败处继续？
+        boundary_notes: 仅吸收追溯链与证据交接模式，测试与发布基线以本仓 AGENTS.md 为准。
+
+  - id: product-problem-baseline
+    scope: 本仓任务基线、必要性判定与共享组件约束
+    decision_types:
+      - architecture
+      - ux-paradigm
+      - contract
+    benchmarks:
+      - name: OmniMux Baseline
+        kind: internal-baseline
+        status: active
+        pinned_ref: "current-main"
+        urls:
+          - plugins/packages/dsh-ui-kit/README.md
+        focus: 以 OmniMux 自身用户任务、可复现工单、当前运行版本与共享设计系统作为所有外部方案的对照基线。
+        acceptance_questions:
+          - 同一入口、输入和环境下，改前哪里受阻，改后能否完成？
+          - 哪些改善有实际测量？
+        boundary_notes: 所有方案权衡表必须包含「基于现状最小改动」基线，不得无测量宣称性能或转化提升。
