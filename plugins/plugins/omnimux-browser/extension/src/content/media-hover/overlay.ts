@@ -709,7 +709,7 @@ export class MediaOverlay {
         return this.bridge.saveToInspiration(payload)
       }
       case 'download':
-        return this.bridge.downloadMedia(payload)
+        return this.bridge.downloadMedia(payload, this.anchorElement)
       case 'attach':
         return this.bridge.attachToConversation(payload)
     }

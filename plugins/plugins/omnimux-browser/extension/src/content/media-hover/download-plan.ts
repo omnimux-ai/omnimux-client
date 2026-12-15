@@ -17,6 +17,7 @@
 
 import type { HoveredMedia } from './types.ts'
 import {
+  normalizePosterKey,
   pickDownloadCandidate,
   pickXVideoVariant,
   resolveSyncVideoCandidates,
@@ -82,9 +83,16 @@ export function mediaElementFor(payload: HoveredMedia, root: ParentNode | null):
     return null
   }
 
-  for (const video of root.querySelectorAll('video')) {
-    const poster = video.getAttribute('poster') ?? ''
-    if (poster !== '' && (poster === payload.previewSrc || poster === payload.src)) return video
+  const videos = [...root.querySelectorAll('video')]
+  for (const video of videos) {
+    const posterAttr = video.getAttribute('poster') ?? ''
+    const posterProp = video.poster || ''
+    if (
+      (posterAttr !== '' && (posterAttr === payload.previewSrc || posterAttr === payload.src))
+      || (posterProp !== '' && (posterProp === payload.previewSrc || posterProp === payload.src))
+    ) {
+      return video
+    }
     const source = video.currentSrc || video.getAttribute('src') || ''
     if (source !== '' && (source === payload.src || source === payload.previewSrc)) return video
   }
@@ -92,9 +100,29 @@ export function mediaElementFor(payload: HoveredMedia, root: ParentNode | null):
   // A timeline video may be mounted only as its poster <img> (#3607): that image
   // is the element the press came from and the one whose enclosing article
   // carries the tweet id, so it stands in for the missing <video>.
-  for (const image of root.querySelectorAll('img')) {
+  const images = [...root.querySelectorAll('img')]
+  for (const image of images) {
     const src = image.currentSrc || image.getAttribute('src') || ''
     if (src !== '' && (src === payload.src || src === payload.previewSrc)) return image
+  }
+
+  // Fallback when a CDN poster changed query/format params (e.g. `name=small`
+  // vs `name=medium`) between hover capture and download press.
+  const targetKeys = new Set<string>()
+  for (const candidate of [payload.previewSrc, payload.src]) {
+    if (!/^https?:/i.test(candidate)) continue
+    const key = normalizePosterKey(candidate)
+    if (key !== '') targetKeys.add(key)
+  }
+  if (targetKeys.size > 0) {
+    for (const video of videos) {
+      const poster = video.poster || video.getAttribute('poster') || ''
+      if (poster !== '' && targetKeys.has(normalizePosterKey(poster))) return video
+    }
+    for (const image of images) {
+      const src = image.currentSrc || image.getAttribute('src') || ''
+      if (src !== '' && targetKeys.has(normalizePosterKey(src))) return image
+    }
   }
   return null
 }
@@ -166,23 +194,21 @@ export function planMediaDownload(context: DownloadPlanContext): DownloadPlan {
 export function isXVideoPayload(payload: HoveredMedia, element: Element | null): boolean {
   if (payload.type !== 'video') return false
   const poster = payload.previewSrc !== '' ? payload.previewSrc : payload.src
-  if (xMediaIdFromPoster(poster) === null) return false
-  if (element === null) return tweetIdFromPageUrl(payload.pageUrl) !== null
-  return xTweetIdOf(element, payload.pageUrl) !== null
+  if (xMediaIdFromPoster(poster) === null && !isXPageUrl(payload.pageUrl)) return false
+  return xTweetIdForDownload(payload, element) !== null
 }
 
 /**
  * The tweet id to ask the worker for, or `null`.
  *
  * The element walk wins: a timeline card's enclosing article carries the post
- * the pointer is actually on, while `pageUrl` is the feed address there.
+ * the pointer is actually on, while `pageUrl` is the feed address there. When a
+ * live element is present, its result is authoritative (so a nested quote card
+ * lacking its own status link never steals the enclosing page's id).
  */
 export function xTweetIdForDownload(payload: HoveredMedia, element: Element | null): string | null {
   if (payload.type !== 'video') return null
-  if (element !== null) {
-    const fromElement = xTweetIdOf(element, payload.pageUrl)
-    if (fromElement !== null) return fromElement
-  }
+  if (element !== null) return xTweetIdOf(element, payload.pageUrl)
   return tweetIdFromPageUrl(payload.pageUrl)
 }
 
@@ -199,6 +225,16 @@ function videoFilename(context: DownloadPlanContext, candidate: VideoSourceCandi
   if (tweetId === null) return ''
   const resolution = /(\d{2,5}x\d{2,5})/.exec(candidate.url)
   return resolution === null ? `x-${tweetId}.mp4` : `x-${tweetId}-${resolution[1]}.mp4`
+}
+
+/** Whether a page address belongs to X / Twitter. */
+function isXPageUrl(pageUrl: string): boolean {
+  try {
+    const host = new URL(pageUrl).hostname.toLowerCase()
+    return host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')
+  } catch {
+    return false
+  }
 }
 
 /** The first absolute http(s) address in a list of candidates, or `null`. */
