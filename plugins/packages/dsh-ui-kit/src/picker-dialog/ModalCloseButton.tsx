@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type { ButtonHTMLAttributes, CSSProperties, MouseEvent, ReactNode } from 'react'
 
+import { resolveKitLocale } from '../internal/locale.ts'
 import { ensureModalCloseButtonStyles } from './contract.js'
 
 export type ModalCloseButtonPlacement = 'external' | 'top-right' | 'inline'
@@ -46,7 +47,7 @@ export function ModalCloseButton({
     onCancel?.(e)
   }
 
-  const accessibleName = ariaLabel || label || title || 'Close'
+  const accessibleName = ariaLabel || label || title || (resolveKitLocale() === 'en' ? 'Close' : '关闭')
 
   return (
     <button type="button" className={`omnimux-modal-close-btn is-${placement} omnimux-split-modal-close omnimux-insight-close ${className}`} onClick={handleClick} aria-label={accessibleName} title={title || label} style={style} {...rest}> {/* // exempt-ui01: modal close icon button */}

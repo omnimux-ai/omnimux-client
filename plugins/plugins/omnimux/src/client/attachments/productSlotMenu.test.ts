@@ -49,9 +49,9 @@ test('sortProductsForQuickMenu: prioritizes recent products and orders others by
 test('ProductSlotMenu: complies with UI and modular design system', () => {
   assert.ok(menuSource.includes('ProductSlotMenu'), 'exports ProductSlotMenu component');
   assert.ok(menuSource.includes('omx-product-slot-menu'), 'has root menu class');
-  assert.ok(menuSource.includes('从产品库导入...'), 'contains browse more products action');
+  assert.ok(menuSource.includes('从商品库导入…'), 'contains browse more products action');
   assert.ok(menuSource.includes('自定义输入'), 'contains custom input action');
-  assert.ok(menuSource.includes('从 URL 添加...'), 'contains add from url action');
+  assert.ok(menuSource.includes('从 URL 添加…'), 'contains add from url action');
   assert.ok(menuSource.includes('sortProductsForQuickMenu'), 'calls sortProductsForQuickMenu for ranking');
   assert.ok(!menuSource.includes('action-sub'), 'drops secondary description text to avoid redundant design');
   assert.doesNotMatch(menuSource, /[\u{1F300}-\u{1FAFF}]/u, 'contains no emoji');

@@ -140,7 +140,7 @@ export function NextUpdateSettings({ state, language, run }: { state: DesktopSta
         target="_blank"
         rel="noopener noreferrer"
       >
-        {t('更新公告', 'Release notes')}
+        {t('更新日志', 'Release notes')}
       </a>
     </div>
 

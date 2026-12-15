@@ -238,15 +238,15 @@ export function useOfficialComputerUse({ context, t, page, revision, onError, on
 function platformCopy(t: (chinese: string, english: string) => string, platform: OfficialPlatform): { description: string; unavailable: string; reason: string } {
   return platform === 'windows' ? {
     description: t(
-      '官方 Computer Use 的 Windows 实验版。开启后所有会话都改用它，不再加载 Computer Use（Next）。访问每个应用前会先请你授权；点击、滚动和拖拽会移动系统鼠标，部分输入需要目标窗口在前台。',
-      'The experimental Windows version of the official Computer Use. When on, every session uses it instead of Computer Use (Next). It asks for your approval before it accesses each app; clicks, scrolls and drags move the system pointer, and some input needs the target window in the foreground.',
+      '官方 Computer Use 的 Windows 实验版。开启后所有会话都改用它，不再加载电脑操作。访问每个应用前会先请你授权；点击、滚动和拖拽会移动系统鼠标，部分输入需要目标窗口在前台。',
+      'The experimental Windows version of the official Computer Use. When on, every session uses it instead of built-in Computer Use. It asks for your approval before it accesses each app; clicks, scrolls and drags move the system pointer, and some input needs the target window in the foreground.',
     ),
     unavailable: t('当前安装包不支持', 'Not in this build'),
     reason: t('当前安装包没有带 Windows Computer Use 的辅助程序', 'This build does not include the Windows Computer Use helper'),
   } : {
     description: t(
-      '官方 Computer Use，需要 macOS 14 及以上。开启后所有会话都改用它，不再加载 Computer Use（Next）。访问每个应用前会先请你授权，系统权限在插件详情中设置。',
-      'The official Computer Use, for macOS 14 and later. When on, every session uses it instead of Computer Use (Next). It asks for your approval before it accesses each app; set its system permissions in the plugin details.',
+      '官方 Computer Use，需要 macOS 14 及以上。开启后所有会话都改用它，不再加载电脑操作。访问每个应用前会先请你授权，系统权限在插件详情中设置。',
+      'The official Computer Use, for macOS 14 and later. When on, every session uses it instead of built-in Computer Use. It asks for your approval before it accesses each app; set its system permissions in the plugin details.',
     ),
     unavailable: t('当前系统不支持', 'Not supported on this system'),
     reason: t('macOS Computer Use 需要 macOS 14 及以上', 'macOS Computer Use requires macOS 14 or later'),

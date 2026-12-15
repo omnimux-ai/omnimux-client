@@ -134,14 +134,22 @@ describe('GateGuard logic', () => {
     )
   })
 
-  it('production release disables Alpha tools before user gate overrides', async (t) => {
+  it('production release disables Alpha tools before user gate overrides while allowing promoted beta tools', async (t) => {
+    const blockedTools = {
+      omnimux_accounts_list: true,
+      omnimux_publish_create: true,
+      omnimux_analytics_daily_metrics: true,
+    }
+    const allowedBetaTools = {
+      omnimux_bot_list: true,
+      social_runtime_status: true,
+      tiktok_selection_query_rank: true,
+      influencer_get_overview: true,
+    }
     const userOverride = parseGateConfig({
       tools: {
-        omnimux_accounts_list: true,
-        omnimux_publish_create: true,
-        omnimux_analytics_daily_metrics: true,
-        social_runtime_status: true,
-        tiktok_selection_query_rank: true,
+        ...blockedTools,
+        ...allowedBetaTools,
       },
     })
 
@@ -158,8 +166,12 @@ describe('GateGuard logic', () => {
     writeFileSync(join(fixture, 'src/release-channel.json'), '{"channel":"production"}\n')
     const productionGuard = await import(pathToFileURL(join(fixture, 'src/gate/guard.js')).href)
 
-    for (const toolName of Object.keys(userOverride.tools)) {
+    for (const toolName of Object.keys(blockedTools)) {
       assert.equal(productionGuard.isToolEnabled(userOverride, toolName), false, toolName)
+      assert.equal(isToolEnabled(userOverride, toolName), true, toolName)
+    }
+    for (const toolName of Object.keys(allowedBetaTools)) {
+      assert.equal(productionGuard.isToolEnabled(userOverride, toolName), true, toolName)
       assert.equal(isToolEnabled(userOverride, toolName), true, toolName)
     }
     assert.equal(productionGuard.isToolEnabled(userOverride, 'workflow_run'), true)

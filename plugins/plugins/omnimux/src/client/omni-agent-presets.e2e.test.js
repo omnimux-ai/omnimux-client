@@ -65,7 +65,7 @@ test('E2E: omni-agent, marketing-agent, drama-agent 预设头像与本地化文�
 
   const tkZh = getPresetFallbackCopy('tiktok-agent', 'zh')
   const tkEn = getPresetFallbackCopy('tiktok-agent', 'en')
-  assert.equal(tkZh.name, 'TikTok运营专家团')
+  assert.equal(tkZh.name, 'TikTok 运营专家团')
   assert.equal(tkEn.name, 'TikTok Ops Team')
 
 })

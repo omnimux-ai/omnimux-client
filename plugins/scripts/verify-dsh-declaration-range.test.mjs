@@ -127,16 +127,20 @@ function pinnedHostFixture(t, { beta = ['omnimux-bots'], alpha = [], preview = [
     tiers: { infrastructure: [], preview, beta, alpha, retired: [] },
   }))
 
-  function writePlugin(name, peerDependencies, { engines, listedByDefault = false } = {}) {
+  function writePlugin(name, peerDependencies, { engines, listedByDefault, isPrivate = true } = {}) {
     const plugin = join(pluginsRoot, 'plugins', name)
     mkdirSync(plugin, { recursive: true })
     writeFileSync(join(plugin, 'package.json'), JSON.stringify({
       name,
       version: '0.1.0',
+      ...(isPrivate === undefined ? {} : { private: isPrivate }),
       peerDependencies,
       engines,
       dsh: {
-        bundle: { patch: './cordis.patch.yml', listedByDefault },
+        bundle: {
+          patch: './cordis.patch.yml',
+          ...(listedByDefault === undefined ? {} : { listedByDefault }),
+        },
         client: { inject: ['@deepseek-ai/dsh-client-ui-primitives'], platform: 'web' },
       },
     }))
@@ -191,7 +195,7 @@ test('Bots 的精确 peer 必须等于当前桌面宿主版本', (t) => {
   assert.match(inexact.failures[0], /dsh-tools \^0\.3\.0-alpha\.1 收窄了旧世代/)
 })
 
-test('Bots 默认列出、离开 Beta 或放宽宿主声明时保留旧世代检查', (t) => {
+test('Bots 开放公开、离开 Beta 或放宽宿主声明时保留旧世代检查', (t) => {
   const { pluginsRoot, writePlugin } = pinnedHostFixture(t, { beta: [], preview: ['omnimux-bots'] })
   writePlugin('omnimux-bots', BOTS_PEERS)
   const promoted = collectFailures(pluginsRoot)
@@ -206,11 +210,11 @@ test('Bots 默认列出、离开 Beta 或放宽宿主声明时保留旧世代检
   assert.equal(engineOverride.failures.length, 3)
   assert.ok(engineOverride.failures.every(failure => failure.includes('收窄了旧世代')))
 
-  betaFixture.writePlugin('omnimux-bots', BOTS_PEERS, { listedByDefault: true })
-  const defaultListed = collectFailures(betaFixture.pluginsRoot)
-  assert.equal(defaultListed.pinnedBotsPeers, 0)
-  assert.equal(defaultListed.failures.length, 3)
-  assert.ok(defaultListed.failures.every(failure => failure.includes('收窄了旧世代')))
+  betaFixture.writePlugin('omnimux-bots', BOTS_PEERS, { isPrivate: false })
+  const publicPackage = collectFailures(betaFixture.pluginsRoot)
+  assert.equal(publicPackage.pinnedBotsPeers, 0)
+  assert.equal(publicPackage.failures.length, 3)
+  assert.ok(publicPackage.failures.every(failure => failure.includes('收窄了旧世代')))
 })
 
 test('仓库清单提交与当前 pin 不一致时失败', (t) => {

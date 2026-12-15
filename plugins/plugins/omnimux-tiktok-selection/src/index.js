@@ -1,4 +1,3 @@
-import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
 import { createAssetsPipeline } from './assets-pipeline.js'
 import { createDataSourceAdapter } from './datasource.js'
 import { createSelectionDispatcher } from './dispatcher.js'
@@ -38,10 +37,6 @@ Use tiktok_selection_* tools for TikTok Shop hot-ranking discovery, keyword prod
 Always run tiktok_selection_gate_dry_run before creating large 3-gate tasks when scale is uncertain. Destructive removals require confirm: true. Never fabricate missing channel or 28d metrics.`
 
 export function apply(ctx, config = {}) {
-  if (isProductionReleaseChannel({ moduleUrl: import.meta.url, config })) {
-    ctx.logger?.info?.('omnimux-tiktok-selection: skipped tool and route registration in production release channel')
-    return { disabled: true, channel: 'production' }
-  }
   const store = createSelectionStore({ home: config.home, rootDir: config.rootDir })
   const getService = (serviceName) => ctx.get?.(serviceName)
   const resolveTools = () => ctx.tools ?? ctx.get?.('tools')

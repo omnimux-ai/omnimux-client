@@ -99,12 +99,22 @@ function panelRowIcon() {
  * @param {{ id?: string, label: string, entryId?: string, pluginId?: string }} item
  * @returns {string | import('react').ReactElement}
  */
+const isEnLocale = (doc) => Boolean((doc || (typeof document !== 'undefined' ? document : null))?.documentElement?.lang?.toLowerCase().startsWith('en'))
+const EN_MORE_ITEM_LABELS_BY_ID = {
+  'image-generation': 'Image Generation',
+  clip: 'Video Editing',
+  device: 'Devices',
+}
+export const localizeMoreLabel = (id, label, doc) => (isEnLocale(doc) && id && EN_MORE_ITEM_LABELS_BY_ID[id]) || label
+
 function exploreMoreMenuLabel(item) {
-  if (!isAlphaExploreItem(item)) return item.label
+  const displayLabel = localizeMoreLabel(item?.id, item.label)
+  if (!isAlphaExploreItem(item)) return displayLabel
+  const alphaDesc = isEnLocale() ? 'Alpha preview: not included in stable builds.' : ALPHA_DESCRIPTION
   return (
     <span className="omnimux-explore-more-label">
-      <span className="omnimux-explore-more-label-text">{item.label}</span>
-      <span className="omnimux-explore-more-alpha" title={ALPHA_DESCRIPTION}>{'Alpha'}</span>
+      <span className="omnimux-explore-more-label-text">{displayLabel}</span>
+      <span className="omnimux-explore-more-alpha" title={alphaDesc}>{'Alpha'}</span>
     </span>
   )
 }
@@ -180,9 +190,13 @@ export function createExploreMoreMenuContent({ MenuItemButton, IconPinOutlineReg
       rememberOfficialPanelMeta(entry)
     }
 
-    const renderPinAction = (pinId, label) => {
+    const renderPinAction = (pinId, label, itemId = '') => {
       const pinned = pinnedSet.has(pinId)
-      const actionLabel = pinned ? `取消固定${label}` : `固定${label}到左侧边栏`
+      const displayLabel = localizeMoreLabel(itemId, label, typeof document !== 'undefined' ? document : null)
+      const en = isEnLocale(typeof document !== 'undefined' ? document : null)
+      const actionLabel = en
+        ? (pinned ? `Unpin ${displayLabel}` : `Pin ${displayLabel} to sidebar`)
+        : (pinned ? `取消固定${displayLabel}` : `固定${displayLabel}到左侧边栏`)
       return (
         <span className="omnimux-explore-more-pin-anchor">
           <button /* exempt-ui01: 宿主原生 Menu 插槽内嵌 22px 图标按钮，禁止顶层耦合 dsh-ui-kit */
@@ -191,7 +205,7 @@ export function createExploreMoreMenuContent({ MenuItemButton, IconPinOutlineReg
             data-omnimux-pin-toggle={pinId}
             aria-label={actionLabel}
             aria-pressed={pinned ? 'true' : 'false'}
-            title={pinned ? '取消固定' : '固定到左侧边栏'}
+            title={en ? (pinned ? 'Unpin' : 'Pin to sidebar') : (pinned ? '取消固定' : '固定到左侧边栏')}
             onClick={(event) => {
               event.preventDefault()
               event.stopPropagation()
@@ -257,7 +271,7 @@ export function createExploreMoreMenuContent({ MenuItemButton, IconPinOutlineReg
               >
                 {exploreMoreMenuLabel(item)}
               </MenuItemButton>
-              {renderPinAction(item.id, item.label)}
+              {renderPinAction(item.id, item.label, item.id)}
             </div>
           )
         })}

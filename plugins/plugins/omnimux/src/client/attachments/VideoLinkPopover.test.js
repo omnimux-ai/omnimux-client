@@ -82,14 +82,16 @@ test('VideoLinkPopover renders a body portal with video/product copy and disable
   assert.equal(h.dialog().getAttribute('aria-label'), '添加视频链接');
   assert.equal(h.input().placeholder, '粘贴视频链接');
   assert.equal(document.activeElement, h.input());
-  assert.ok(h.dialog().textContent.includes('添加参考视频，用于拆解或复刻。'));
+  assert.equal(h.dialog().textContent.includes('添加参考视频，用于拆解或复刻。'), false);
+  assert.equal(document.querySelector('[role="alert"]'), null);
   assert.equal(h.add().disabled, true);
   await h.type('   ');
   assert.equal(h.add().disabled, true);
   await h.update({ kind: 'product' });
   assert.equal(h.dialog().getAttribute('aria-label'), '添加商品链接');
   assert.equal(h.input().placeholder, '粘贴商品页面链接');
-  assert.ok(h.dialog().textContent.includes('添加商品页面，用于介绍产品或制作带货视频。'));
+  assert.equal(h.dialog().textContent.includes('添加商品页面，用于介绍产品或制作带货视频。'), false);
+  assert.equal(document.querySelector('[role="alert"]'), null);
 });
 
 test('VideoLinkPopover retains invalid input with an error and clears the error on editing', async t => {

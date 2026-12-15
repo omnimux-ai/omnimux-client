@@ -340,7 +340,7 @@ describe('MarketSettingsTab', () => {
     expect(readMarketCatalog).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: en.sources }))
-    expect(screen.getByRole('heading', { name: en.sources })).toBeTruthy()
+    expect(screen.getByText(en.sourceNotice)).toBeTruthy()
   })
 
   it('renders catalog metadata, forces an explicit refresh, and opens details in the official modal', async () => {
@@ -362,11 +362,10 @@ describe('MarketSettingsTab', () => {
     expect(currentSourceLink.href).toBe('https://catalog.example/')
     expect(currentSourceLink.target).toBe('_blank')
     expect(currentSourceLink.rel).toContain('noopener')
-    expect(screen.getByText(`${en.source}: Fixture catalog · Fixture provider`)).toBeTruthy()
-    expect(screen.getByText(`${en.scannedAt}: ${catalogWithMetadata.metadata!.scannedAt}`)).toBeTruthy()
-    expect(screen.getByText(`${en.cacheExpiresAt}: ${catalogWithMetadata.metadata!.expiresAt}`)).toBeTruthy()
-    expect(screen.getByText(`${en.providerRevision}: ${catalogWithMetadata.metadata!.providerRevision}`)).toBeTruthy()
-    expect(screen.getByText(en.cachedScan)).toBeTruthy()
+    expect(screen.queryByText(`${en.scannedAt}: ${catalogWithMetadata.metadata!.scannedAt}`)).toBeNull()
+    expect(screen.queryByText(`${en.cacheExpiresAt}: ${catalogWithMetadata.metadata!.expiresAt}`)).toBeNull()
+    expect(screen.queryByText(`${en.providerRevision}: ${catalogWithMetadata.metadata!.providerRevision}`)).toBeNull()
+    expect(screen.queryByText(en.cachedScan)).toBeNull()
     expect(plugin.querySelector('img')?.getAttribute('src')).toBe('/api/community-market/assets?ref=mktimg_0123456789abcdefghijklmnopqrstuv')
     expect(readMarketCatalog).toHaveBeenCalledWith(
       firstSource.sourceRecordId,
@@ -391,9 +390,8 @@ describe('MarketSettingsTab', () => {
     expect(screen.getByRole('dialog')).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Fixture Plugin' })).toBeTruthy()
     expect(screen.getByText('Fixture Plugin details')).toBeTruthy()
-    expect(screen.getByText(`${en.source}: Fixture catalog · Fixture provider`)).toBeTruthy()
     expect(within(screen.getByRole('dialog')).getByRole('link', {
-      name: `${en.source}: Fixture catalog · Fixture provider`,
+      name: `${en.source}: Fixture catalog (Fixture provider)`,
     })).toBeTruthy()
   })
 
@@ -437,7 +435,7 @@ describe('MarketSettingsTab', () => {
     expect(await screen.findByText('dsh plugin add github:example/manual-github-plugin')).toBeTruthy()
     const dialog = screen.getByRole('dialog', { name: item.displayName })
     expectMarketModal(dialog, 'dshMarketWideModal')
-    const sourceLink = within(dialog).getByRole('link', { name: `${en.source}: Fixture catalog · Fixture provider` }) as HTMLAnchorElement
+    const sourceLink = within(dialog).getByRole('link', { name: `${en.source}: Fixture catalog (Fixture provider)` }) as HTMLAnchorElement
     expect(sourceLink.href).toBe('https://catalog.example/')
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
     expect(screen.getByText(en.manualNotVerified)).toBeTruthy()
@@ -517,9 +515,9 @@ describe('MarketSettingsTab', () => {
     fireEvent.click(screen.getByRole('button', { name: en.installable }))
     expect(await screen.findByRole('button', { name: `${en.install}: Available Plugin` })).toBeTruthy()
     expect(screen.queryByRole('button', { name: `${en.install}: Second Installable` })).toBeNull()
-    expect(screen.getByText(`${en.scannedAt}: ${initialIndex.metadata!.scannedAt}`)).toBeTruthy()
-    expect(screen.getByText(`${en.providerRevision}: ${initialIndex.metadata!.providerRevision}`)).toBeTruthy()
-    expect(screen.getByText(en.cachedScan)).toBeTruthy()
+    expect(screen.queryByText(`${en.scannedAt}: ${initialIndex.metadata!.scannedAt}`)).toBeNull()
+    expect(screen.queryByText(`${en.providerRevision}: ${initialIndex.metadata!.providerRevision}`)).toBeNull()
+    expect(screen.queryByText(en.cachedScan)).toBeNull()
     expect(readMarketInstallable).toHaveBeenCalledWith('en', { refresh: false }, expect.any(AbortSignal))
     expect(readMarketInstallations).not.toHaveBeenCalled()
 
@@ -552,7 +550,6 @@ describe('MarketSettingsTab', () => {
     }, expect.any(AbortSignal))
 
     fireEvent.click(screen.getByRole('button', { name: en.rescanInstallable }))
-    expect(await screen.findByText(en.freshScan)).toBeTruthy()
     expect(readMarketInstallable).toHaveBeenLastCalledWith('en', {
       q: 'Second',
       categories: ['tools', 'interface'],
@@ -599,7 +596,7 @@ describe('MarketSettingsTab', () => {
     const detailsDialog = screen.getByRole('dialog', { name: item.displayName })
     expectMarketModal(detailsDialog, 'dshMarketWideModal')
     expect(detailsDialog.classList.contains('dshMarketConfirmModal')).toBe(false)
-    const detailsSource = within(detailsDialog).getByRole('link', { name: `${en.source}: Fixture catalog · Fixture provider` }) as HTMLAnchorElement
+    const detailsSource = within(detailsDialog).getByRole('link', { name: `${en.source}: Fixture catalog (Fixture provider)` }) as HTMLAnchorElement
     expect(detailsSource.href).toBe('https://fixture-home.example/catalog')
     expect(detailsSource.target).toBe('_blank')
     expect(detailsSource.rel).toContain('noopener')
@@ -618,7 +615,7 @@ describe('MarketSettingsTab', () => {
     expect(previewDialog).toBe(detailsDialog)
     expectMarketModal(previewDialog, 'dshMarketWideModal')
     expect(previewDialog.classList.contains('dshMarketConfirmModal')).toBe(false)
-    const previewSource = within(previewDialog).getByRole('link', { name: `${en.source}: Fixture catalog · Fixture provider` }) as HTMLAnchorElement
+    const previewSource = within(previewDialog).getByRole('link', { name: `${en.source}: Fixture catalog (Fixture provider)` }) as HTMLAnchorElement
     expect(previewSource.href).toBe('https://fixture-home.example/catalog')
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
     expect(screen.getByText(target.packageName)).toBeTruthy()
@@ -709,7 +706,7 @@ describe('MarketSettingsTab', () => {
     await waitFor(() => {
       expect(setMarketInstallationEnabled).toHaveBeenCalledWith(installed.packageName, false, expect.any(AbortSignal))
     })
-    expect(await screen.findByText(en.disableComplete)).toBeTruthy()
+    expect(screen.queryByText(en.disableComplete)).toBeNull()
     await waitFor(() => {
       expect((screen.getByRole('switch', { name: `${en.enablePlugin}: ${installed.packageName}` }) as HTMLInputElement).checked).toBe(false)
     })
@@ -802,7 +799,7 @@ describe('MarketSettingsTab', () => {
       const confirmation = await screen.findByRole('dialog', { name: en.confirmUpdateTitle })
       expectMarketModal(confirmation, 'dshMarketConfirmModal')
       expect(within(confirmation).getByText(
-        'The update replaces 1.0.0 with 1.2.0; the plugin may stop briefly. If the installation fails, 1.0.0 is kept or installed again.',
+        'Update 1.0.0 to 1.2.0; the plugin may pause briefly. If installation fails, 1.0.0 is kept or restored.',
       )).toBeTruthy()
       expect(within(confirmation).getByText('registry.npmmirror.com')).toBeTruthy()
       expect(within(confirmation).getByText(en.operationWarning)).toBeTruthy()
@@ -845,7 +842,7 @@ describe('MarketSettingsTab', () => {
       fireEvent.click(within(confirmation).getByRole('button', { name: en.confirmUpdate }))
 
       const failure = await screen.findByRole('dialog', { name: 'Update failed; restored 1.0.0' })
-      expect(within(failure).getByRole('alert').textContent).toContain('1.2.0 failed to install; 1.0.0 was installed again.')
+      expect(within(failure).getByRole('alert').textContent).toContain('1.2.0 failed to install; 1.0.0 was restored.')
       expect(within(failure).getByText(/ERR_PNPM_BUILD_SCRIPT_FAILURE native dependency failed/u)).toBeTruthy()
       expect(within(failure).queryByRole('button', { name: en.confirmUpdate })).toBeNull()
       // The inventory is read again and the package checked again whatever the outcome.
@@ -873,7 +870,7 @@ describe('MarketSettingsTab', () => {
       await openInstalled()
 
       expect(await screen.findByText(en.updateBlocked)).toBeTruthy()
-      expect(screen.getByText('2.0.0 needs @deepseek-ai/dsh >=0.3.0; this DSH is 0.2.2-alpha.2')).toBeTruthy()
+      expect(screen.getByText('2.0.0 needs @deepseek-ai/dsh >=0.3.0; current OmniMux is 0.2.2-alpha.2')).toBeTruthy()
       expect(await screen.findByText(en.updateNoneInstallable)).toBeTruthy()
       expect((await screen.findByText(en.updateCheckNetwork)).getAttribute('title')).toBe('ETIMEDOUT registry.npmmirror.com')
       expect(screen.queryByRole('button', { name: new RegExp(`^${en.update}: `, 'u') })).toBeNull()
@@ -923,7 +920,7 @@ describe('MarketSettingsTab', () => {
     expect(readMarketState).toHaveBeenCalledTimes(1)
 
     await act(async () => { settle?.({ packageName: installed.packageName, enabled: false, application: 'applied' }) })
-    expect(await screen.findByText(en.disableComplete)).toBeTruthy()
+    expect(screen.queryByText(en.disableComplete)).toBeNull()
     const settled = screen.getByRole('switch', { name: `${en.enablePlugin}: ${installed.packageName}` }) as HTMLInputElement
     expect(settled.checked).toBe(false)
     expect(settled.disabled).toBe(false)
@@ -1031,8 +1028,8 @@ describe('MarketSettingsTab', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /Unsafe Source Plugin/u }))
     const dialog = await screen.findByRole('dialog', { name: item.displayName })
-    expect(within(dialog).getByText('Fixture catalog · Unsafe provider claim')).toBeTruthy()
-    expect(within(dialog).queryByRole('link', { name: `${en.source}: Fixture catalog · Unsafe provider claim` })).toBeNull()
+    expect(within(dialog).getByText('Fixture catalog (Unsafe provider claim)')).toBeTruthy()
+    expect(within(dialog).queryByRole('link', { name: `${en.source}: Fixture catalog (Unsafe provider claim)` })).toBeNull()
   })
 
   it('falls back to a safe attribution link when the item homepage is unsafe', async () => {
@@ -1053,7 +1050,7 @@ describe('MarketSettingsTab', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Unsafe Homepage Plugin/u }))
     const dialog = await screen.findByRole('dialog', { name: item.displayName })
     const sourceLink = within(dialog).getByRole('link', {
-      name: `${en.source}: Fixture catalog · Safe provider attribution`,
+      name: `${en.source}: Fixture catalog (Safe provider attribution)`,
     }) as HTMLAnchorElement
     expect(sourceLink.href).toBe('https://safe.example/catalog')
     expect(sourceLink.target).toBe('_blank')
@@ -1303,10 +1300,12 @@ describe('MarketSettingsTab', () => {
       resolveSecond?.(catalogForSource(second, [makeItem(second, 'second-plugin', 'Second Plugin', ['tools'])]))
       await pendingSecond
     })
-    expect(await screen.findByRole('button', { name: /Second Plugin/u })).toBeTruthy()
+    const secondCard = await screen.findByRole('button', { name: /Second Plugin/u })
+    expect(secondCard).toBeTruthy()
     expect(screen.getByText(`${en.currentSource}: ${second.name}`)).toBeTruthy()
     expect(screen.queryByRole('button', { name: /First Plugin/u })).toBeNull()
-    expect(screen.getByRole('button', { name: 'tools' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'tools' })).toBeNull()
+    expect(within(secondCard).getByText('tools')).toBeTruthy()
     expect(screen.queryByRole('button', { name: en.loadMore })).toBeNull()
     expect(readMarketCatalog).toHaveBeenNthCalledWith(
       2,

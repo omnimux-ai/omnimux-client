@@ -27,7 +27,7 @@
         },
         "beta": {
           "type": "array",
-          "description": "Internal testing. Not preinstalled, not listed in the market; installable only by an explicit user action.",
+          "description": "Internal testing bundled in the shipped app (not preinstalled by default, not listed in the online market index). User-facing beta plugins appear disabled by default in Plugin Center with a beta name suffix so users can enable them manually; headless internal beta plugins may set dsh.bundle.listedByDefault=false to remain hidden until enabled.",
           "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
           "uniqueItems": true
         },

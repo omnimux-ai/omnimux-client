@@ -8,7 +8,7 @@
  *  1. conversation-box.js 中任何针对 .dshUk-PageHeader-pageHeader 的左侧安全区规则，
  *     必须严格限定在 [data-dsh-product-stage]（独立全屏覆盖层）作用域内，
  *     严禁误伤常规工作台一级页签（常规页签上方已有 40px 的 tabStrip 自带避让）。
- *  2. omnimux-market 的技能/专家页内容根 padding-top 必须严格收敛为标准 12px，左内距必须为 20px。
+ *  2. omnimux-market 的技能专家页内容根 padding-top 必须严格收敛为标准 12px，左内距必须为 20px。
  *  3. 常规工作台页头组件声明的标准内距必须为 padding: 12px 20px。
  *
  * 退出码：0 = 全部通过；1 = 发现违规。
@@ -67,7 +67,7 @@ const paddingValue = mktPadMatch[1].trim()
 if (paddingValue !== '12px 20px 32px') {
   fail(`.sh-plaza-body .sh-mkt 的 padding 应为 "12px 20px 32px"，实际为: "${paddingValue}"`)
 }
-pass('omnimux-market 技能/专家页已严格对齐标准 "12px 20px 32px" 顶部与左侧内距')
+pass('omnimux-market 技能专家页已严格对齐标准 "12px 20px 32px" 顶部与左侧内距')
 
 // 3. 检查 sidebar-toggle-topbar.js 选择器语法层级
 const topbarPath = join(REPO_ROOT, 'plugins/omnimux/src/client/sidebar-toggle-topbar.js')

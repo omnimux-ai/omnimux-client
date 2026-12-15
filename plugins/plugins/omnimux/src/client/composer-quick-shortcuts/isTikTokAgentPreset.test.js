@@ -22,7 +22,7 @@ describe('isTikTokAgentPreset: TikTok Agent 角色预设探测与判定门禁', 
     globalThis.document = originalDocument
   })
 
-  it('白名单严格包含 12 种默认及历史兼容别名定义', () => {
+  it('白名单严格包含 13 种默认及历史兼容别名定义', () => {
     const expected = [
       'omni-agent',
       'OmniMux',
@@ -34,6 +34,7 @@ describe('isTikTokAgentPreset: TikTok Agent 角色预设探测与判定门禁', 
       'tiktokagent',
       'tiktok-ops-team',
       'TikTok运营专家团',
+      'TikTok 运营专家团',
       'TikTok 运营操盘手',
       'TikTok Ops Team',
     ]

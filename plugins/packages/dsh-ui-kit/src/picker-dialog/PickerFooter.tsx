@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Button } from '../button/Button.tsx'
+import { resolveKitLocale } from '../internal/locale.ts'
 import {
   PickerFallbackButton,
   type PickerHostButtonComponent,
@@ -29,8 +30,8 @@ export type PickerFooterProps = Omit<PickerFooterBaseProps, 'ButtonComponent'>
  */
 export function PickerFooterBase({
   meta,
-  cancelLabel = '取消',
-  confirmLabel = '确认',
+  cancelLabel,
+  confirmLabel,
   onCancel,
   onConfirm,
   confirmDisabled = false,
@@ -40,16 +41,19 @@ export function PickerFooterBase({
   actionsClassName = 'omx-picker-actions',
   ButtonComponent = PickerFallbackButton,
 }: PickerFooterBaseProps) {
+  const isEn = resolveKitLocale() === 'en'
+  const resolvedCancelLabel = cancelLabel ?? (isEn ? 'Cancel' : '取消')
+  const resolvedConfirmLabel = confirmLabel ?? (isEn ? 'Add' : '添加')
   const Btn = ButtonComponent
   return (
     <div className={className}>
       {meta ? <div className={metaClassName}>{meta}</div> : null}
       <div className={actionsClassName}>
         <Btn variant="secondary" onClick={onCancel} disabled={Boolean(busy)}>
-          {cancelLabel}
+          {resolvedCancelLabel}
         </Btn>
         <Btn variant="primary" disabled={Boolean(confirmDisabled || busy)} onClick={onConfirm}>
-          {confirmLabel}
+          {resolvedConfirmLabel}
         </Btn>
       </div>
     </div>

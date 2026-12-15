@@ -233,7 +233,7 @@ describe('installComputerUseCommand beside the official Computer Use', () => {
     await nextRealm.plugin(Provider)
     const { agent } = await createAgentInTest(ctx, 'session-switch', { preset: 'standard' })
     const standardRun = await ctx.commands.execute(agent, `/${COMPUTER_USE_COMMAND_NAME}`, [], signal)
-    expect(standardRun?.result).toMatchObject({ kind: 'success', text: '已开启 Computer Use（Next），输入 /computer-use off 关闭。' })
+    expect(standardRun?.result).toMatchObject({ kind: 'success', text: '已开启电脑操作，输入 /computer-use off 关闭。' })
     expect(await toolNames(agent)).toContain(`${CUA_TOOL_PREFIX}check_permissions`)
     const changes = vi.fn()
     ctx.on('commands/change', changes)

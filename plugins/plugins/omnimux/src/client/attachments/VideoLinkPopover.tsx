@@ -112,9 +112,6 @@ export const VideoLinkPopover: React.FC<VideoLinkPopoverProps> = ({ isOpen, anch
   const placeholder = kind === 'video'
     ? translate('attachments.popover.videoPlaceholder', '粘贴视频链接')
     : translate('attachments.popover.productPlaceholder', '粘贴商品页面链接');
-  const hint = kind === 'video'
-    ? translate('attachments.popover.videoHint', '添加参考视频，用于拆解或复刻。')
-    : translate('attachments.popover.productHint', '添加商品页面，用于介绍产品或制作带货视频。');
   const invalidUrlError = translate('attachments.popover.invalidUrl', '请粘贴一个完整的 http 或 https 链接');
   const addFailedError = translate('attachments.popover.addFailed', '未能添加链接，请重试');
   const closeLabel = translate('attachments.popover.close', '关闭');
@@ -162,7 +159,7 @@ export const VideoLinkPopover: React.FC<VideoLinkPopoverProps> = ({ isOpen, anch
           onChange={event => { setUrl(event.target.value); setError(''); }} />
         <Button type="button" className="omx-link-popover-add" disabled={!url.trim() || busy} onClick={() => void confirm()}>{addLabel}</Button>
       </div>
-      {error ? <p role="alert" className="omx-link-popover-error">{error}</p> : <p>{hint}</p>}
+      {error ? <p role="alert" className="omx-link-popover-error">{error}</p> : null}
     </div>, document.body,
   );
 };

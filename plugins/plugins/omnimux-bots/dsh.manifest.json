@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "tier": "tier-1-app",
   "entrypoint": "src/index.js",
-  "status": "alpha",
+  "status": "beta",
   "description": "在原生工作区旁打开 Bot 主对话和任务会话。",
   "tags": ["bot", "workspace", "session"],
   "capabilities": {

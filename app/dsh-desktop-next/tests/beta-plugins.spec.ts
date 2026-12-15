@@ -91,7 +91,7 @@ it.runIf(OFFICIAL_CONNECTORS !== undefined)('groups OAR subagents and the offici
 
 it('keeps Remote Control and Computer Use (Next) as the only cards above the official groups', () => {
   const page = overview([...BASE_BUNDLES, OFFICIAL_OAR_SUBAGENTS.bundle].map(name => ({ name, enabled: false })))
-  expect(named(page.tree(), 'PluginCard').map(node => node.props.title)).toEqual(['远程控制', 'Computer Use（Next）'])
+  expect(named(page.tree(), 'PluginCard').map(node => node.props.title)).toEqual(['远程控制', '电脑操作'])
 })
 
 it.runIf(OFFICIAL_CONNECTORS !== undefined)('says on the Beta plugins page that the official plugins are optional and may be incomplete', () => {
@@ -101,5 +101,5 @@ it.runIf(OFFICIAL_CONNECTORS !== undefined)('says on the Beta plugins page that 
   // A Chinese notice of one sentence ends without 。, as the official pages write them.
   expect(zh.props.children).toBe('这些插件由官方提供，请按需下载、配置和开启，目前可能还不完善')
   const en = Notice({ t: (key: string) => key === 'language' ? 'en' : key, group: BETA_PLUGINS_GROUP, bundles: BETA_PLUGIN_BUNDLES })
-  expect(en.props.children).toBe('These plugins come from the official DeepSeek Harness releases. Download, configure and enable them as you need them; they may still be incomplete.')
+  expect(en.props.children).toBe('These plugins come from official releases. Download, configure, and enable them as you need; they may still be incomplete.')
 })

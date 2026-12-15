@@ -35,7 +35,7 @@ process.env.COREPACK_HOME ??= `${process.env.HOME}/.cache/node/corepack`
 let syncStable
 let gitPath
 const BOTS_PLUGIN_ID = 'omnimux-bots'
-const allPlugins = [...new Set([...syncStablePluginIds(), ...alphaPluginIds])]
+const allPlugins = [...new Set([...syncStablePluginIds(), BOTS_PLUGIN_ID, ...alphaPluginIds])]
 
 describe('Alpha release materialization policy', { concurrency: false }, () => {
   let fixtureRoot
@@ -189,18 +189,10 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
 
   it('uses the lifecycle registry as the exact Alpha plugin and tool-prefix source', () => {
     assert.deepEqual(alphaPluginIds, [
-      BOTS_PLUGIN_ID,
       'omnimux-analytics',
-      'omnimux-social',
-      'omnimux-tiktok-selection',
-      'omnimux-influencer',
     ])
     assert.deepEqual(alphaToolPrefixes, [
-      'omnimux_bot_',
       'omnimux_analytics_',
-      'social_',
-      'tiktok_selection_',
-      'influencer_',
     ])
   })
 
@@ -282,7 +274,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     assert.equal(result.status, 0, result.stderr || result.stdout)
     assertPluginAbsent(cleanHome, '.omnimux-dev', BOTS_PLUGIN_ID)
     const manifest = readManifest(cleanHome, '.omnimux-dev')
-    for (const name of alphaPluginIds.filter(id => id !== BOTS_PLUGIN_ID)) {
+    for (const name of [...alphaPluginIds, ...devOnlySet]) {
       assert.equal(manifest.dependencies[name], `file:.materialize-snapshots/plugins/${name}`)
       assert.ok(manifest.dsh.profile.bundles.includes(name))
       assert.ok(existsSync(join(profileDir(cleanHome, '.omnimux-dev'), '.materialize-snapshots/plugins', name)))
@@ -317,10 +309,26 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     }
   })
 
-  it('filters every Alpha remnant from Prod even when an Alpha plugin is explicitly selected', () => {
+  it('filters Alpha remnants from Prod and keeps opt-in Beta plugins off by default unless explicitly requested', () => {
     const devManifestBefore = readFileSync(manifestPath(fixtureRoot, '.omnimux-dev'), 'utf8')
     const devMarkerBefore = readFileSync(markerPath(fixtureRoot, '.omnimux-dev'), 'utf8')
-    const result = run(fixtureRoot, ['--prod', 'omnimux-analytics', BOTS_PLUGIN_ID])
+    const betaOptInPlugins = ['omnimux-bots', 'omnimux-influencer', 'omnimux-social', 'omnimux-tiktok-selection']
+
+    const freshProdHome = join(fixtureRoot, 'fresh-prod-default-home')
+    seedProfile(freshProdHome, '.omnimux', new Set([...alphaPluginIds, ...betaOptInPlugins]))
+    const defaultProdResult = run(freshProdHome, ['--prod'])
+    assert.equal(defaultProdResult.status, 0, defaultProdResult.stderr || defaultProdResult.stdout)
+    for (const name of [...alphaPluginIds, ...betaOptInPlugins]) {
+      assertPluginAbsent(freshProdHome, '.omnimux', name)
+    }
+    assert.ok(readManifest(freshProdHome, '.omnimux').dsh.profile.bundles.includes('omnimux-workflow'))
+
+    const optInResult = run(freshProdHome, ['--prod', 'omnimux-bots'])
+    assert.equal(optInResult.status, 0, optInResult.stderr || optInResult.stdout)
+    assert.equal(readManifest(freshProdHome, '.omnimux').dependencies['omnimux-bots'], 'file:.materialize-snapshots/plugins/omnimux-bots')
+    assert.ok(readManifest(freshProdHome, '.omnimux').dsh.profile.bundles.includes('omnimux-bots'))
+
+    const result = run(fixtureRoot, ['--prod', 'omnimux-analytics'])
     assert.equal(result.status, 0, result.stderr || result.stdout)
 
     const profile = profileDir(fixtureRoot, '.omnimux')

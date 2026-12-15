@@ -7,12 +7,9 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { withoutMacReleaseSecrets } from './release-preflight.ts'
 import {
-  MACOS_UNIVERSAL_NATIVE_ENTRIES,
   macSmokeArchitecture,
-  macSmokeExecutableSlices,
   prepareMacUniversalRuntime,
 } from './mac-universal.ts'
-import { prepareFsExtForElectron } from './prepare-fs-ext.ts'
 import { electronBuilderEnvironment } from './electron-builder-environment.ts'
 import { prepareDesktopInterpreters, verifyPreparedDesktopRuntime } from './prepare-desktop-runtime.ts'
 
@@ -107,19 +104,8 @@ function defaultOptions(): MacSmokePackageOptions {
     outputDir,
     resetOutput: () => rmSync(outputDir, { recursive: true, force: true }),
     prepareRuntime: () => {
-      const slices = macSmokeExecutableSlices(macSmokeArchitecture(process.env))
-      for (const slice of slices) {
-        prepareFsExtForElectron({
-          platform: 'darwin',
-          arch: slice === 'x86_64' ? 'x64' : 'arm64',
-          desktopRoot,
-        })
-      }
       prepareMacUniversalRuntime({
         desktopRoot,
-        nativeEntries: MACOS_UNIVERSAL_NATIVE_ENTRIES.filter(
-          entry => slices.includes(entry.arch) || !entry.path.startsWith('node_modules/fs-ext/'),
-        ),
         exists: existsSync,
         chmod: chmodSync,
       })

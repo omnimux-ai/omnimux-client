@@ -140,7 +140,7 @@ export function createMainDialogs(deps: MainDialogsDeps): MainDialogs {
       cancelId: 1,
       detail: manual
         ? manualUpdateHint(currentLanguage, snapshot.portable)
-        : t('下载完成后可一键安装并重启。', 'When the download finishes, choose Install and restart.'),
+        : t('下载完成后可安装并重启。', 'When the download finishes, choose Install and restart.'),
     }
     const choice = await (owner === undefined ? dialog.showMessageBox(options) : dialog.showMessageBox(owner, options))
     if (choice.response !== 0 || deps.isQuitting()) return

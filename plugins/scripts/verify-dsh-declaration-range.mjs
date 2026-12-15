@@ -215,9 +215,10 @@ export function collectFailures(root, options = {}) {
     const rel = file.replace(`${root}/`, '')
     const engines = pkg.engines
     const tiers = existsSync(tiersPath) ? readPluginTiers(tiersPath) : null
+    // Bots is a non-npm private desktop-bundled beta package pinned to the current desktop host.
     const pinnedInternalBots = file === botsManifestPath
       && pkg.name === 'omnimux-bots'
-      && pkg.dsh?.bundle?.listedByDefault === false
+      && pkg.private === true
       && targets.source === 'pinned'
       // When present, engines.dsh takes precedence over the peer ranges at load time.
       && (engines === undefined || (

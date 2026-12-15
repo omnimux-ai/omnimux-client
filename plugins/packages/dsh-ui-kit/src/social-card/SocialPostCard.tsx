@@ -303,9 +303,6 @@ function ShortVideoBody({ item, platform, coverNode }: {
   const durationText = formatDuration(item.durationSec);
   const likes = formatCompactCount(item.metrics?.likes);
   const reposts = formatCompactCount(item.metrics?.reposts);
-  const handle = item.author?.handle
-    ? `@${String(item.author.handle).replace(/^@/, "")}`
-    : item.author?.name || "";
   const caption = String(item.body || item.title || "").trim();
 
   return (
@@ -329,10 +326,9 @@ function ShortVideoBody({ item, platform, coverNode }: {
             ) : null}
           </div>
         ) : null}
-        {handle || caption ? (
+        {caption ? (
           <div className={c("shortVideoBottomCopy")}>
-            {handle ? <div className={c("shortVideoHandle")}>{handle}</div> : null}
-            {caption ? <p className={c("shortVideoCaption")}>{caption}</p> : null}
+            <p className={c("shortVideoCaption")}>{caption}</p>
           </div>
         ) : null}
       </CoverMedia>

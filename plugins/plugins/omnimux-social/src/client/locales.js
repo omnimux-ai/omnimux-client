@@ -1,7 +1,7 @@
 export const NS = 'omnimux-social'
 
 export const zh = {
-  nav: '社媒运营',
+  nav: '社媒运营（内测版）',
   title: '社媒运营',
   tabAccounts: '账号环境',
   tabPublish: '内容发布',
@@ -772,7 +772,7 @@ export const zh = {
 }
 
 export const en = {
-  nav: 'Social Ops',
+  nav: 'Social Ops (Beta)',
   title: 'Social Ops',
   tabAccounts: 'Accounts',
   tabPublish: 'Publish',

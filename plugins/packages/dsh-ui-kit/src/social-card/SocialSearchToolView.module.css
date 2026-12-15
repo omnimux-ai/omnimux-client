@@ -122,13 +122,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1px 8px;
-  border-radius: 9999px;
-  background-color: var(--dsw-alias-bg-layer-2);
-  border: 1px solid var(--dsw-alias-border-l1);
+  padding: 0 2px;
   color: var(--dsw-alias-label-secondary);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

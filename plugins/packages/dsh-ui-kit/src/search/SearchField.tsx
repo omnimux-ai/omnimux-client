@@ -85,7 +85,7 @@ export const SearchField = forwardRef<SearchFieldHandle, SearchFieldProps>(funct
   ref,
 ) {
   const isEn = resolveKitLocale() === "en";
-  const resolvedClearLabel = clearLabel ?? (isEn ? "Clear search" : "清空搜索");
+  const resolvedClearLabel = clearLabel ?? (isEn ? "Clear" : "清空");
   const resolvedPlaceholder = placeholder ?? (isEn ? "Search" : "搜索");
   const generatedId = useId();
   const inputId = id ?? generatedId;

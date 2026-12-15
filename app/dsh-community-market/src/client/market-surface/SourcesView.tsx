@@ -8,7 +8,6 @@ import {
   IconGlobeOutlineRegular,
   IconPlusOutlineRegular,
   IconTrashOutlineRegular,
-  Pill,
   StateDot,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -38,7 +37,7 @@ export function SourcesView({ state, catalog, error, pending, adapterGuideHref, 
   return (
     <div className="dshMarketContent">
       <div className="dshMarketSectionHead">
-        <div><h2>{t('sources')}</h2><p>{t('sourceNotice')}</p></div>
+        <div><p>{t('sourceNotice')}</p></div>
         <Button variant="outline" disabled={pending} icon={<IconPlusOutlineRegular />} onClick={onAddStandard}>{t('addStandard')}</Button>
       </div>
       <div className="dshMarketBanner dshMarketSourceGuide">
@@ -118,7 +117,7 @@ function SourceRow({ source, result, pending, canMoveUp, canMoveDown, onMoveUp, 
   return (
     <div className="dshMarketSource">
       <div>
-        <h3>{source.name}{source.partnership && <Pill>{t('partner')}</Pill>}</h3>
+        <h3>{source.name}{source.partnership && <span className="dshMarketPartnerLabel">{t('partner')}</span>}</h3>
         <p>{source.description ?? source.endpoint}</p>
         {source.attribution !== undefined && <SourceAttribution attribution={source.attribution} />}
         <div className="dshMarketSourceMeta">
@@ -185,7 +184,7 @@ function AvailableSource({ provider, pending, onAdd, t }: {
   return (
     <div className="dshMarketSource">
       <div>
-        <h3>{provider.name}{provider.partnership && <Pill>{t('partner')}</Pill>}</h3>
+        <h3>{provider.name}{provider.partnership && <span className="dshMarketPartnerLabel">{t('partner')}</span>}</h3>
         <p>{provider.description}</p>
         <SourceAttribution attribution={provider.attribution} />
       </div>

@@ -37,14 +37,16 @@ export function QuotaGate({ t }) {
           title={t('quota.gate.close')}
           onClose={close}
         />
-        <div className="omnimux-quota-gate-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 7v6" />
-            <path d="M12 16.5h.01" />
-          </svg>
+        <div className="omnimux-quota-gate-head">
+          <span className="omnimux-quota-gate-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v6" />
+              <path d="M12 16.5h.01" />
+            </svg>
+          </span>
+          <h2 id="omnimux-quota-gate-title">{t('quota.gate.title')}</h2>
         </div>
-        <h2 id="omnimux-quota-gate-title">{t('quota.gate.title')}</h2>
         <p>{t('quota.gate.description')}</p>
         <div className="omnimux-quota-gate-actions">
           <Button variant="primary" onClick={openWallet}>{t('quota.gate.topUp')}</Button>

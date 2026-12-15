@@ -106,8 +106,8 @@ export function DropdownSelect({
       selectedId={value}
       items={items}
       search={searchable ? {
-        label: searchPlaceholder ?? (locale === "en" ? "Search..." : "搜索…"),
-        clearLabel: locale === "en" ? "Clear" : "清除",
+        label: searchPlaceholder ?? (locale === "en" ? "Search…" : "搜索…"),
+        clearLabel: locale === "en" ? "Clear" : "清空",
         value: query,
         onChange: setQuery,
         emptyMessage: emptyText ?? (locale === "en" ? "No matching options" : "没有匹配项"),

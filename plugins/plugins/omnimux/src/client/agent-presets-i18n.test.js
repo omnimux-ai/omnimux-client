@@ -20,7 +20,7 @@ test('AGENT_PRESETS_I18N exports accurate specification texts for zh and en', ()
     AGENT_PRESETS_I18N.zh.presetDailyWorkDescription,
     '日常办公协同、文档拟定与事务闭环。',
   )
-  assert.equal(AGENT_PRESETS_I18N.zh.presetCordisName, '创建Agent')
+  assert.equal(AGENT_PRESETS_I18N.zh.presetCordisName, '创建 Agent')
   assert.equal(
     AGENT_PRESETS_I18N.zh.presetCordisDescription,
     '插件实验开发、运行时检查与团队搭建。',
@@ -58,7 +58,7 @@ test('getPresetFallbackCopy returns localized fallback copy for all presets', ()
   assert.ok(enDailyWork.description.includes('office collaboration'))
 
   const zhCordis = getPresetFallbackCopy('cordis', 'zh')
-  assert.equal(zhCordis.name, '创建Agent')
+  assert.equal(zhCordis.name, '创建 Agent')
   const enCordis = getPresetFallbackCopy('cordis', 'en')
   assert.equal(enCordis.name, 'Create Agent')
 
@@ -71,7 +71,7 @@ test('getPresetFallbackCopy returns localized fallback copy for all presets', ()
   assert.ok(enSocial.description.includes('content e-commerce'))
 
   const zhTikTok = getPresetFallbackCopy('tiktok-agent', 'zh')
-  assert.equal(zhTikTok.name, 'TikTok运营专家团')
+  assert.equal(zhTikTok.name, 'TikTok 运营专家团')
   assert.ok(zhTikTok.description.includes('全链路爆款视频创作'))
 
   const enTikTok = getPresetFallbackCopy('tiktok-agent', 'en')
@@ -167,7 +167,7 @@ test('patchAgentPresetsLocaleDicts immediately patches existing zh and en dictio
     '全栈架构设计、代码编写与工程交付。',
   )
   assert.equal(zhDict.presetDailyWorkName, '日常工作')
-  assert.equal(zhDict.presetCordisName, '创建Agent')
+  assert.equal(zhDict.presetCordisName, '创建 Agent')
 
   assert.equal(enDict.presetStandardName, 'CodeDev')
   assert.equal(
@@ -192,7 +192,7 @@ test('patchAgentPresetsLocaleDicts handles region variants like zh-CN and en-US'
   patchAgentPresetsLocaleDicts(locale)
   assert.equal(zhCnDict.presetStandardName, '代码开发')
   assert.equal(zhCnDict.presetDailyWorkName, '日常工作')
-  assert.equal(zhCnDict.presetCordisName, '创建Agent')
+  assert.equal(zhCnDict.presetCordisName, '创建 Agent')
   assert.equal(enUsDict.presetStandardName, 'CodeDev')
   assert.equal(enUsDict.presetDailyWorkName, 'WorkAssistant')
   assert.equal(enUsDict.presetCordisName, 'Create Agent')
@@ -240,7 +240,7 @@ test('installAgentPresetsI18n intercepts late register calls and applies patch i
   assert.ok(locs)
   assert.equal(locs.get('zh').presetStandardName, '代码开发')
   assert.equal(locs.get('zh').presetDailyWorkName, '日常工作')
-  assert.equal(locs.get('zh').presetCordisName, '创建Agent')
+  assert.equal(locs.get('zh').presetCordisName, '创建 Agent')
   assert.equal(locs.get('en').presetStandardName, 'CodeDev')
   assert.equal(locs.get('en').presetDailyWorkName, 'WorkAssistant')
   assert.equal(locs.get('en').presetCordisName, 'Create Agent')

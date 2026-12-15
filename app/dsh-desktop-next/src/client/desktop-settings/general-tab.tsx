@@ -16,7 +16,6 @@ export function DesktopSettingsGeneralTab({ model }: { model: DesktopSettingsMod
       <section className="dshDesktopSettingsGroup" aria-labelledby="dsh-desktop-presentation-title">
         <div>
           <h3 id="dsh-desktop-presentation-title">{t('presentationTitle')}</h3>
-          {capabilities?.windowModes !== false && <p className="dshDesktopSettingsGroupIntro">{t('presentationIntro')}</p>}
         </div>
         {desktop.status === 'unavailable' && <p className="dshDesktopSettingsNotice">{t('readOnly')}</p>}
         {capabilities?.windowModes !== false && <div className="dshDesktopSettingsList" role="radiogroup" aria-labelledby="dsh-desktop-presentation-title">
@@ -26,7 +25,6 @@ export function DesktopSettingsGeneralTab({ model }: { model: DesktopSettingsMod
             selected={mode === 'compatibility'}
             disabled={!settingsWritable || busy !== undefined || restart !== 'none'}
             action={() => { setMode('compatibility') }}
-            status={mode === 'compatibility' ? t('selected') : undefined}
           />
           <Choice
             title={t('extendedMode')}
@@ -34,7 +32,6 @@ export function DesktopSettingsGeneralTab({ model }: { model: DesktopSettingsMod
             selected={mode === 'extended'}
             disabled={platform === 'linux' || !settingsWritable || busy !== undefined || restart !== 'none'}
             action={() => { setMode('extended') }}
-            status={mode === 'extended' ? t('selected') : undefined}
           />
           <Choice
             title={t('advancedMode')}
@@ -42,7 +39,6 @@ export function DesktopSettingsGeneralTab({ model }: { model: DesktopSettingsMod
             selected={mode === 'advanced'}
             disabled={platform === 'linux' || !settingsWritable || busy !== undefined || restart !== 'none'}
             action={() => { setMode('advanced') }}
-            status={mode === 'advanced' ? t('selected') : undefined}
           />
         </div>}
         {presentationRows}
@@ -157,7 +153,6 @@ export function DesktopSettingsGeneralTab({ model }: { model: DesktopSettingsMod
         <section className="dshDesktopSettingsGroup" aria-labelledby="dsh-desktop-updates-title">
           <div>
             <h3 id="dsh-desktop-updates-title">{t('updatesTitle')}</h3>
-            <p className="dshDesktopSettingsGroupIntro">{t('updatesIntro')}</p>
           </div>
           <div className="dshDesktopSettingsUpdateRow">
             <span className="dshDesktopSettingsChoiceCopy">

@@ -60,7 +60,7 @@ async function openStage(page: Page, name: RegExp, stage: string): Promise<void>
 }
 
 async function writeInternalRecords(page: Page) {
-  await openStage(page, /^(?:角色工作台|Character Studio)(?:\s+Alpha)?$/iu, '.omnimux-influencer-stage')
+  await openStage(page, /^(?:角色工作台（内测版）|Character Studio \(Beta\))$/u, '.omnimux-influencer-stage')
   const { preset } = await hostJson<{ preset: { id: string; name: string } }>(page, '/omnimux/influencer/local-presets', {
     name: PRESET_NAME,
     brief: 'A fictional character in a blue coat',
@@ -68,7 +68,7 @@ async function writeInternalRecords(page: Page) {
   })
   expect(preset.name).toBe(PRESET_NAME)
 
-  await openStage(page, /^(?:社媒运营|Social Ops)(?:\s+Alpha)?$/iu, '.omnimux-social-stage')
+  await openStage(page, /^(?:社媒运营（内测版）|Social Ops \(Beta\))$/u, '.omnimux-social-stage')
   const { account } = await hostJson<{ account: { id: string; handle: string } }>(page, '/omnimux/social/accounts', {
     handle: SOCIAL_HANDLE,
     platform: 'x',
@@ -84,7 +84,7 @@ async function writeInternalRecords(page: Page) {
   })
   expect(record.status).toBe('draft')
 
-  await openStage(page, /^(?:跟爆选品|TikTok Selection)(?:\s+Alpha)?$/iu, '.omnimux-ttsel-stage')
+  await openStage(page, /^(?:TikTok 选品（内测版）|TikTok Selection \(Beta\))$/u, '.omnimux-ttsel-stage')
   const product = { productId: '706000000001', region: 'US', title: SELECTION_NAME, sales7d: 85 }
   const { snapshot } = await hostJson<{ snapshot: { id: string; itemCount: number } }>(page, '/omnimux/tiktok-selection/discovery/import', {
     name: 'Golden Product Snapshot',

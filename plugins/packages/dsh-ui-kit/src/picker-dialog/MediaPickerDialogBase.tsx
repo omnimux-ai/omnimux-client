@@ -352,7 +352,7 @@ export function MediaPickerDialogBase({
 
   const resolvedCloseLabel = closeLabel || (isEn ? 'Close' : '关闭')
   const resolvedCancelLabel = cancelLabel || (isEn ? 'Cancel' : '取消')
-  const resolvedConfirmLabel = confirmLabel || (isEn ? (multiple ? 'Confirm add' : 'Use selected') : (multiple ? '确认添加' : '确认使用'))
+  const resolvedConfirmLabel = confirmLabel || (isEn ? (multiple ? 'Add selected' : 'Use selected') : (multiple ? '添加所选' : '选择'))
   const resolvedAlreadyLabel = alreadyLabel || (isEn ? 'Added' : '已添加')
   const resolvedMissingLabel = missingLabel || (isEn ? 'Missing' : '素材缺失')
   const resolvedUploadLabel = uploadLabel || (isEn ? 'Local upload' : '本地上传')
@@ -424,7 +424,7 @@ export function MediaPickerDialogBase({
         />
 
         <PickerToolbar>
-          {pills && pills.length > 0 ? (
+          {pills && pills.length >= 2 ? (
             <PickerFilterPills
               pills={pills}
               activePill={activePill}
@@ -442,7 +442,7 @@ export function MediaPickerDialogBase({
             onChange={setSearchQuery}
             placeholder={resolvedSearchPlaceholder}
             ariaLabel={searchAriaLabel || resolvedSearchPlaceholder}
-            clearAriaLabel={isEn ? 'Clear search' : '清空搜索'}
+            clearAriaLabel={isEn ? 'Clear' : '清空'}
           />
         </PickerToolbar>
 

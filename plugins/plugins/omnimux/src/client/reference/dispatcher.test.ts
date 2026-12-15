@@ -70,9 +70,9 @@ describe('deliverReference dispatcher', () => {
     assert.ok(matched, '应注册隐形上下文');
     assert.equal(matched.context.summary, '主打 45dB 深度降噪与 40 小时超长续航');
 
-    // 4. 验证高亮动效事件与轻量提示事件触发
+    // 4. 验证高亮动效事件触发，且成功添加不发送冗余 Toast
     assert.ok(events.includes('omnimux:attachments:reveal'), '应派发高亮动效事件');
-    assert.ok(events.includes('omnimux:toast'), '应派发轻量提示事件');
+    assert.ok(!events.includes('omnimux:toast'), '成功添加不应发送 Show-Don\'t-Tell 冗余提示');
   });
 
   it('handles quota-exceeded rejection gracefully', async () => {

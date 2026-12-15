@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { KeyboardEvent } from 'react'
+import { resolveKitLocale } from '../internal/locale.ts'
 
 export interface PickerMediaCardItem {
   id: string
@@ -65,11 +66,14 @@ export function PickerCard({
   selected = false,
   alreadyAdded = false,
   disabled = false,
-  alreadyLabel = '已添加',
-  missingLabel = '素材缺失',
+  alreadyLabel,
+  missingLabel,
   onToggle,
   onDoubleClick,
 }: PickerCardProps) {
+  const isEn = resolveKitLocale() === 'en'
+  const resolvedAlreadyLabel = alreadyLabel ?? (isEn ? 'Added' : '已添加')
+  const resolvedMissingLabel = missingLabel ?? (isEn ? 'Missing' : '素材缺失')
   const [thumbError, setThumbError] = useState(false)
   const [mediaError, setMediaError] = useState(false)
 
@@ -170,7 +174,6 @@ export function PickerCard({
           </div>
         )}
 
-        {item.badgeLabel ? <span className="omx-asset-pick-card__badge">{item.badgeLabel}</span> : null}
         {mediaKind === 'video' && !isMissing ? (
           <span className="omx-asset-pick-card__kind" aria-hidden="true">
             <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
@@ -178,8 +181,8 @@ export function PickerCard({
             </svg>
           </span>
         ) : null}
-        {isMissing ? <span className="omx-asset-pick-card__missing">{missingLabel}</span> : null}
-        {isAlready ? <span className="omx-asset-pick-card__already">{alreadyLabel}</span> : null}
+        {isMissing ? <span className="omx-asset-pick-card__missing">{resolvedMissingLabel}</span> : null}
+        {isAlready ? <span className="omx-asset-pick-card__already">{resolvedAlreadyLabel}</span> : null}
       </div>
 
       <div className="omx-asset-pick-card__body">

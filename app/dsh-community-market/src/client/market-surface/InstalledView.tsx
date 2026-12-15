@@ -49,7 +49,7 @@ export function InstalledView(props: {
   return (
     <div className="dshMarketContent">
       <div className="dshMarketSectionHead">
-        <div><h2>{props.t('installed')}</h2><p>{props.t('installedBody')}</p></div>
+        <div />
         <Button
           variant="outline"
           size="sm"
@@ -149,8 +149,8 @@ export function InstallationCard(props: {
         <div className="dshMarketReceiptTitle">
           <StateDot state={broken ? 'error' : installation.enabled ? 'done' : 'idle'} size={10} />
           <h3>{packageName}</h3>
-          {readOnly && <Pill>{props.t('immutablePlugin')}</Pill>}
-          <Pill>{props.t(broken ? 'brokenPlugin' : installation.enabled ? 'activePlugin' : 'disabledPlugin')}</Pill>
+          {readOnly && <span className="dshMarketPartnerLabel">{props.t('immutablePlugin')}</span>}
+          {broken && <Pill>{props.t('brokenPlugin')}</Pill>}
         </div>
         <div className="dshMarketReceiptMeta">
           {installation.version !== undefined && <span>{props.t('pluginVersion')}: {installation.version}</span>}

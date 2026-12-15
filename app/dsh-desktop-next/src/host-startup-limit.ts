@@ -46,7 +46,7 @@ export function hostStartupTimeoutFromId(id: unknown): HostStartupTimeout {
  * @returns The setting's title in Desktop settings, the recovery assistant and its notice.
  */
 export function hostStartupLimitTitle(zh: boolean): string {
-  return zh ? '插件服务（Host）启动时限' : 'Plugin service (Host) startup limit'
+  return zh ? '插件服务启动时限' : 'Plugin service startup limit'
 }
 
 /**
@@ -155,16 +155,16 @@ export function startupNoticeCopy(notice: DesktopStartupNotice, language: string
   const loading = ids.length === 0 ? ''
     : zh ? `仍在加载 ${named}${ids.length > 2 ? ` 等 ${String(ids.length)} 个插件` : ''}。`
       : `Still loading ${named}${ids.length > 2 ? ` and ${String(ids.length - 2)} more` : ''}. `
-  const menu = platform === 'darwin' ? zh ? '菜单栏图标或 DSH NEXT 菜单' : 'the menu bar icon or the DSH NEXT menu'
+  const menu = platform === 'darwin' ? zh ? '菜单栏图标或 OmniMux 菜单' : 'the menu bar icon or the OmniMux menu'
     : !trayAvailable ? undefined
       : platform === 'win32' ? zh ? '托盘图标（可能收在任务栏的隐藏图标中）' : 'the tray icon, which may be among the hidden taskbar icons'
         : zh ? '托盘图标' : 'the tray icon'
   const limit = notice.limit === 'none' ? '' : zh ? `，时限为 ${String(notice.limit)} 秒` : ` (limit: ${String(notice.limit)} seconds)`
   return zh ? {
-    title: 'DSH NEXT 仍在启动',
+    title: 'OmniMux 仍在启动',
     body: `插件服务启动已超过 1 分钟${limit}。${loading}${menu === undefined ? '' : `如需排查，可从${menu}打开恢复助手。`}`,
   } : {
-    title: 'DSH NEXT is still starting',
+    title: 'OmniMux is still starting',
     body: `The plugin service has been starting for over a minute${limit}. ${loading}${menu === undefined ? '' : `To investigate, open the recovery assistant from ${menu}.`}`.trimEnd(),
   }
 }

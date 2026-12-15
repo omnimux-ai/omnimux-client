@@ -48,15 +48,14 @@ describe('plugin release tiers', () => {
     assert.ok(tiers.preview.includes('omnimux'))
     assert.ok(!tiers.preview.includes('omnimux-forms'))
     assert.ok(tiers.beta.includes('omnimux-analytics'))
-    assert.ok(!tiers.beta.includes('omnimux-bots'))
+    assert.ok(tiers.beta.includes('omnimux-bots'))
+    assert.ok(tiers.beta.includes('omnimux-influencer'))
+    assert.ok(tiers.beta.includes('omnimux-social'))
+    assert.ok(tiers.beta.includes('omnimux-tiktok-selection'))
     assert.ok(!tiers.beta.includes('omnimux-accounts'))
     assert.ok(!tiers.beta.includes('omnimux-publish'))
-    assert.ok(tiers.alpha.includes('omnimux-bots'))
-    assert.ok(tiers.alpha.includes('omnimux-influencer'))
-    assert.ok(!tiers.alpha.includes('omnimux-pibrowse'))
-    assert.ok(tiers.alpha.includes('omnimux-social'))
-    assert.ok(tiers.alpha.includes('omnimux-tiktok-selection'))
-    assert.deepEqual(devOnlyPlugins(), ['omnimux-bots', 'omnimux-influencer', 'omnimux-social', 'omnimux-tiktok-selection'])
+    assert.deepEqual(tiers.alpha, [])
+    assert.deepEqual(devOnlyPlugins(), [])
     assert.ok(tiers.retired.includes('omnimux-accounts'))
     assert.ok(tiers.retired.includes('omnimux-automation'))
     assert.ok(tiers.retired.includes('omnimux-forms'))
@@ -274,5 +273,76 @@ describe('plugin release tiers', () => {
       symlinkContextReport.problems.some((line) => line.includes('dsh-community-market -> helper-pkg -> omnimux-alpha')),
       `expected symlinked node_modules context failure, got: ${symlinkContextReport.problems.join('; ')}`,
     )
+
+    // Default-listed beta plugins must carry Beta name suffixes and have no stage=alpha gate; hidden beta keeps listedByDefault=false.
+    const betaRoot = mkdtempSync(join(tmpdir(), 'tier-beta-align-'))
+    roots.push(betaRoot)
+    mkdirSync(join(betaRoot, 'app', 'config'), { recursive: true })
+    mkdirSync(join(betaRoot, 'app', 'dsh-desktop-next'), { recursive: true })
+    mkdirSync(join(betaRoot, 'plugins', 'plugins', 'omnimux', 'src'), { recursive: true })
+    mkdirSync(join(betaRoot, 'plugins', 'plugins', 'omnimux-beta-ui', 'locale'), { recursive: true })
+    mkdirSync(join(betaRoot, 'plugins', 'plugins', 'omnimux-beta-headless'), { recursive: true })
+    writeFileSync(
+      join(betaRoot, 'app', 'config', 'plugin-tiers.json'),
+      JSON.stringify({
+        tiers: {
+          infrastructure: ['dsh-better-sidebar'],
+          preview: ['omnimux'],
+          beta: ['omnimux-beta-ui', 'omnimux-beta-headless'],
+          alpha: [],
+          retired: [],
+        },
+      }),
+    )
+    writeFileSync(
+      join(betaRoot, 'app', 'dsh-desktop-next', 'package.json'),
+      JSON.stringify({
+        dependencies: {
+          'dsh-better-sidebar': '1.0.0',
+          omnimux: 'link:../../plugins/plugins/omnimux',
+          'omnimux-beta-ui': 'link:../../plugins/plugins/omnimux-beta-ui',
+          'omnimux-beta-headless': 'link:../../plugins/plugins/omnimux-beta-headless',
+        },
+      }),
+    )
+    writeFileSync(join(betaRoot, 'plugins', 'plugins', 'omnimux', 'package.json'), JSON.stringify({ name: 'omnimux' }))
+    writeFileSync(
+      join(betaRoot, 'plugins', 'plugins', 'omnimux', 'src', 'plugin-lifecycle.json'),
+      JSON.stringify({ 'omnimux-beta-ui': { stage: 'alpha', toolPrefixes: ['beta_'] } }),
+    )
+    writeFileSync(
+      join(betaRoot, 'plugins', 'plugins', 'omnimux-beta-ui', 'package.json'),
+      JSON.stringify({ name: 'omnimux-beta-ui', private: true, dsh: { bundle: { patch: './cordis.patch.yml' } } }),
+    )
+    writeFileSync(
+      join(betaRoot, 'plugins', 'plugins', 'omnimux-beta-ui', 'locale', 'zh.json'),
+      JSON.stringify({ meta: { title: '内测功能' } }),
+    )
+    writeFileSync(
+      join(betaRoot, 'plugins', 'plugins', 'omnimux-beta-ui', 'locale', 'en.json'),
+      JSON.stringify({ meta: { title: 'Beta Feature' } }),
+    )
+    writeFileSync(
+      join(betaRoot, 'plugins', 'plugins', 'omnimux-beta-headless', 'package.json'),
+      JSON.stringify({ name: 'omnimux-beta-headless', dsh: { bundle: { listedByDefault: false } } }),
+    )
+
+    const badBetaReport = verifyPluginTierAlignment({ repoRoot: betaRoot })
+    assert.equal(badBetaReport.ok, false)
+    assert.ok(badBetaReport.problems.some((line) => line.includes('omnimux-beta-ui listed by default cannot be marked stage=alpha')))
+    assert.ok(badBetaReport.problems.some((line) => line.includes('must end zh.meta.title with "（内测版）"')))
+    assert.ok(badBetaReport.problems.some((line) => line.includes('must end en.meta.title with " (Beta)"')))
+
+    writeFileSync(join(betaRoot, 'plugins', 'plugins', 'omnimux', 'src', 'plugin-lifecycle.json'), JSON.stringify({}))
+    writeFileSync(
+      join(betaRoot, 'plugins', 'plugins', 'omnimux-beta-ui', 'locale', 'zh.json'),
+      JSON.stringify({ meta: { title: '内测功能（内测版）' } }),
+    )
+    writeFileSync(
+      join(betaRoot, 'plugins', 'plugins', 'omnimux-beta-ui', 'locale', 'en.json'),
+      JSON.stringify({ meta: { title: 'Beta Feature (Beta)' } }),
+    )
+    const okBetaReport = verifyPluginTierAlignment({ repoRoot: betaRoot })
+    assert.equal(okBetaReport.ok, true, okBetaReport.problems.join('\n'))
   })
 })

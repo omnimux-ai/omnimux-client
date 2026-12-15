@@ -9,27 +9,27 @@ const en = { application: 'Application', edit: 'Edit', menuBar: 'Application men
   view: 'View', reload: 'Reload', forceReload: 'Force Reload', toggleDevTools: 'Toggle Developer Tools',
   actualSize: 'Actual Size', zoomIn: 'Zoom In', zoomOut: 'Zoom Out', toggleFullScreen: 'Toggle Full Screen',
   window: 'Window', minimize: 'Minimize', close: 'Close',
-  aboutProduct: 'DSH NEXT', quit: 'Quit', cancel: 'Cancel', quitTitle: 'Quit DSH NEXT?',
+  aboutProduct: 'OmniMux', quit: 'Quit', cancel: 'Cancel', quitTitle: 'Quit OmniMux?',
   quitActiveTasks: 'Running tasks will be interrupted.',
   quitScheduledTasks: 'Scheduled tasks will not run while the app is closed.',
   quitActiveAndScheduledTasks: 'Running tasks will be interrupted, and scheduled tasks will not run while the app is closed.',
-  quitAndRestart: 'Quit and Restart', quitAndRestartTitle: 'Quit and restart DSH NEXT?',
+  quitAndRestart: 'Quit and Restart', quitAndRestartTitle: 'Quit and restart OmniMux?',
   updateScheduledTasks: 'The restart may interrupt scheduled tasks that start during the update.',
   updateActiveAndScheduledTasks: 'The restart will interrupt running tasks and may interrupt scheduled tasks that start during the update.',
-  installAndRestart: 'Install and Restart', installAndRestartTitle: 'Install the update and restart DSH NEXT?' }
+  installAndRestart: 'Install and Restart', installAndRestartTitle: 'Install the update and restart OmniMux?' }
 const zh: typeof en = { application: '应用', edit: '编辑', menuBar: '应用菜单',
   undo: '撤销', redo: '重做', cut: '剪切', copy: '复制', paste: '粘贴', delete: '删除', selectAll: '全选',
   view: '查看', reload: '重新加载', forceReload: '强制重新加载', toggleDevTools: '切换开发者工具',
   actualSize: '实际大小', zoomIn: '放大', zoomOut: '缩小', toggleFullScreen: '切换全屏',
   window: '窗口', minimize: '最小化', close: '关闭',
-  aboutProduct: 'DSH NEXT', quit: '退出', cancel: '取消', quitTitle: '退出 DSH NEXT？',
+  aboutProduct: 'OmniMux', quit: '退出', cancel: '取消', quitTitle: '退出 OmniMux？',
   quitActiveTasks: '当前正在运行的任务将会中断',
   quitScheduledTasks: '应用关闭期间，定时任务不会运行',
   quitActiveAndScheduledTasks: '当前正在运行的任务将会中断，且应用关闭期间，定时任务不会运行',
-  quitAndRestart: '退出并重启', quitAndRestartTitle: '退出并重启 DSH NEXT？',
+  quitAndRestart: '退出并重启', quitAndRestartTitle: '退出并重启 OmniMux？',
   updateScheduledTasks: '更新期间启动的定时任务可能因重启而中断。',
   updateActiveAndScheduledTasks: '重启会中断当前任务，也可能中断更新期间启动的定时任务。',
-  installAndRestart: '安装并重启', installAndRestartTitle: '安装更新并重启 DSH NEXT？' }
+  installAndRestart: '安装并重启', installAndRestartTitle: '安装更新并重启 OmniMux？' }
 
 /** The copy of one built-in language. */
 export type DesktopMessages = typeof en

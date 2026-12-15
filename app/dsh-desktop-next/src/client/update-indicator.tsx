@@ -1,7 +1,7 @@
 /** Non-intrusive sidebar update pill, post-update notice, and mandatory update blocking overlay. */
 import { useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, IconCloseOutlineRegular, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { DesktopCommand, DesktopState } from '../desktop-contract.ts'
 import { OMNIMUX_DOWNLOAD_URL } from '../product-identity.ts'
 import { manualUpdate, releaseNotesUrl, updateAction, updateLabel, type NextUpdateState } from '../update-state.ts'
@@ -192,7 +192,7 @@ export function UpdateShellOverlayView({
             target="_blank"
             rel="noopener noreferrer"
           >
-            {t('更新内容', 'Release notes')}
+            {t('更新日志', 'Release notes')}
           </a>
           <button
             type="button"
@@ -200,7 +200,7 @@ export function UpdateShellOverlayView({
             aria-label={t('关闭更新提示', 'Dismiss update notice')}
             onClick={() => { run({ type: 'dismiss-post-update-notice' }) }}
           >
-            ×
+            <IconCloseOutlineRegular size={14} />
           </button>
         </div>
       </aside>
@@ -234,7 +234,6 @@ export function UpdateShellOverlayView({
           <h4 id="dsh-mandatory-update-title">
             {targetVer ? t(`需要更新至 ${targetVer}`, `Update required: ${targetVer}`) : t('需要更新应用', 'Update required')}
           </h4>
-          <span className="dshDesktopSettingsBadge dshUpdateBadgeWarn">{t('必需更新', 'Required')}</span>
         </div>
         <p className="dshDesktopSettingsHint">{reason}</p>
         <p

@@ -146,7 +146,7 @@ describe('NativeAttachmentCard media chip', () => {
     assert.equal(doc.querySelector('img.omx-att-card__media-thumb'), null);
     assert.equal(video.getAttribute('src'), '/omnimux-workflow/api/local-file?path=%2Ftmp%2Fclip.mp4#t=0.001');
     assert.ok(doc.querySelector('.omx-att-card__play-icon'));
-    assert.equal(doc.querySelector('.omx-att-card__duration-badge')?.textContent, '0:31');
+    assert.equal(doc.querySelector('.omx-att-card__duration-badge'), null);
   });
 
   it('does not overlay .omx-att-card__play-icon when video previewUrl is missing (placeholder only)', () => {

@@ -8,7 +8,7 @@ function resolveTitle(t) {
     const val = t('nav')
     if (val && val !== 'nav') return val
   }
-  return '社媒运营'
+  return '社媒运营（内测版）'
 }
 
 export function registerMoreMenuEntry(t, locale) {

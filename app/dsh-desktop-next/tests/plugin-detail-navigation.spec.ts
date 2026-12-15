@@ -213,9 +213,9 @@ it('labels the Computer Use (Next) item in the active language', () => {
   }
   registerPluginControls(ctx as unknown as Context)
   const item = items.find(options => options.name === 'plugins.item')!
-  expect(item.label?.()).toBe('Computer Use（Next）')
+  expect(item.label?.()).toBe('电脑操作')
   language = 'en'
-  expect(item.label?.()).toBe('Computer Use (Next)')
+  expect(item.label?.()).toBe('Computer Use')
 })
 
 it('preserves ordinary official cards and their navigation when no overview entries are hidden', () => {
@@ -472,11 +472,11 @@ it('seeds PluginControls, RemoteControlSettings, and ComputerUseSettings from th
   expect(remoteSwitch.props.disabled).toBe(false)
 
   const cuaCard = nodes(tree).find(
-    node => typeof node.type === 'function' && node.type.name === 'PluginCard' && node.props.title === 'Computer Use（Next）',
+    node => typeof node.type === 'function' && node.type.name === 'PluginCard' && node.props.title === '电脑操作',
   )!
   expect(typeof cuaCard.props.icon.type === 'function' && cuaCard.props.icon.type.name).toBe('ComputerUsePluginArtwork')
   const cuaNode = render(component(tree, 'ComputerUseSettings')!)
-  const cuaSwitch = nodes(cuaNode).find(node => node.type === 'input' && node.props.label === '启用 Computer Use（Next）')!
+  const cuaSwitch = nodes(cuaNode).find(node => node.type === 'input' && node.props.label === '启用电脑操作')!
   expect(cuaSwitch.props.checked).toBe(true)
   expect(cuaSwitch.props.disabled).toBe(false)
 })
@@ -521,8 +521,8 @@ it('renders the on-demand /computer-use command sub-switch on the Computer Use d
 
   hooks.cursor = 0
   pageTree = ComputerUseSettings({ context: ctx as Context, zh: true, mode: 'page' }) as unknown as Node
-  const sectionCount = nodes(pageTree).find(node => node.props.className === 'dshNextComponentSectionCount')!
-  expect(sectionCount.props.children).toBe('共 1 个，1 运行中')
+  const sectionCount = nodes(pageTree).find(node => node.props.className === 'dshNextComponentSectionCount')
+  expect(sectionCount).toBeUndefined()
   const rowNode = nodes(pageTree).find(node => node.props['data-plugin-row'] === 'computer-use-command')!
   expect(rowNode.props['data-state']).toBeUndefined()
   const rowIcon = nodes(rowNode).find(
@@ -617,6 +617,10 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   expect(realLedger.hiddenBundles.has('omnimux')).toBe(true)
   expect(realLedger.hiddenBundles.has('dsh-better-sidebar')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux-workflow')).toBe(true)
+  expect(realLedger.listedBundles.has('omnimux-bots')).toBe(true)
+  expect(realLedger.listedBundles.has('omnimux-influencer')).toBe(true)
+  expect(realLedger.listedBundles.has('omnimux-social')).toBe(true)
+  expect(realLedger.listedBundles.has('omnimux-tiktok-selection')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux-analytics')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux')).toBe(false)
 
@@ -635,12 +639,13 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
     ...overrides,
   })
 
-  // 1. Fresh production install: core hidden, preview business visible & toggleable without uninstall, beta hidden while disabled.
+  // 1. Fresh production install: core hidden, preview + user-facing beta visible & toggleable without uninstall, headless beta hidden while disabled.
   app.state.packages = [
     shippedBundle('omnimux', { readOnlyReason: 'management-required' }),
     shippedBundle('dsh-better-sidebar', { readOnlyReason: 'management-required' }),
     shippedBundle('omnimux-workflow', { meta: { title: '创作画布', description: '在画布上编排和运行多步骤创作流程，管理本地项目。' } }),
     shippedBundle('omnimux-clip', { enabled: false, meta: { title: '视频剪辑', description: '提供多轨道时间轴剪辑、字幕编辑与视频导出。' } }),
+    shippedBundle('omnimux-bots', { enabled: false, meta: { title: 'Bots（内测版）', description: '在项目工作区旁打开 Bot 主对话与任务会话。' } }),
     shippedBundle('omnimux-analytics', { enabled: false, listedByDefault: false, meta: { title: '数据分析', description: '统计使用数据，提供社媒发布效果与互动趋势看板。' } }),
     {
       name: 'community-demo-plugin',
@@ -662,7 +667,16 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
 
   const prodList = app.page()
   expect(groups(prodList)).toEqual(['bundles'])
-  expect(packageNames(prodList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'community-demo-plugin'])
+  expect(packageNames(prodList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-bots', 'community-demo-plugin'])
+
+  const botsCard = nodes(prodList).find(
+    node => typeof node.type === 'function' && node.type.name === 'PackageCard' && node.props.pkg.name === 'omnimux-bots',
+  )!
+  const botsHead = component(render(botsCard), 'CardHead')!
+  const botsSwitch = switchOf(component(botsHead.props.end, 'EnableSwitch')!)
+  expect(botsSwitch.props.checked).toBe(false)
+  botsSwitch.props.onChange(true)
+  expect(app.setEnabled).toHaveBeenCalledWith('omnimux-bots', true)
 
   // Business plugin card supports toggling even when shipped-only (installed=false), and stays listed when turned off.
   const workflowCard = nodes(prodList).find(
@@ -681,6 +695,10 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
     return nodes(top.props.actions).some(node => node.props?.children === 'uninstall')
   }
 
+  openPackageCard(botsCard)
+  expect(hasUninstallButton(component(app.page(), 'PackageDetail')!)).toBe(false)
+  component(render(component(app.page(), 'PackageDetail')!), 'DetailTop')!.props.onBack()
+
   openPackageCard(workflowCard)
   const freshDetail = component(app.page(), 'PackageDetail')!
   expect(freshDetail.props.pkg.name).toBe('omnimux-workflow')
@@ -690,15 +708,15 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   // omnimux core MUST remain hidden and omnimux-workflow detail MUST still omit uninstall.
   app.state.packages[0] = shippedBundle('omnimux', { installed: true, readOnlyReason: 'management-required' })
   app.state.packages[2] = shippedBundle('omnimux-workflow', { installed: true, meta: { title: '创作画布', description: '在画布上编排和运行多步骤创作流程，管理本地项目。' } })
-  app.state.packages[4] = shippedBundle('omnimux-analytics', { enabled: true, listedByDefault: false, meta: { title: '数据分析', description: '统计使用数据，提供社媒发布效果与互动趋势看板。' } })
+  app.state.packages[5] = shippedBundle('omnimux-analytics', { enabled: true, listedByDefault: false, meta: { title: '数据分析', description: '统计使用数据，提供社媒发布效果与互动趋势看板。' } })
 
   const devDetail = component(app.page(), 'PackageDetail')!
   expect(hasUninstallButton(devDetail)).toBe(false)
 
-  // Return to list: omnimux core stays hidden despite installed=true; enabled beta plugin now shows.
+  // Return to list: omnimux core stays hidden despite installed=true; enabled headless beta plugin now shows.
   component(render(devDetail), 'DetailTop')!.props.onBack()
   const devList = app.page()
-  expect(packageNames(devList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-analytics', 'community-demo-plugin'])
+  expect(packageNames(devList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-bots', 'omnimux-analytics', 'community-demo-plugin'])
 
   // Third-party profile-installed plugin retains its uninstall button.
   const communityCard = nodes(devList).find(

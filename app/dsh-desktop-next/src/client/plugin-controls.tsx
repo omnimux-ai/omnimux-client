@@ -103,7 +103,7 @@ export function registerPluginControls(ctx: Context): void {
         locale: 'desktop-next', inject: () => ({ bundles: BETA_PLUGIN_BUNDLES }),
       }, BetaPluginsNotice)
       const item = inner.slots.register({ name: 'plugins.item', id: COMPUTER_ITEM,
-        label: () => inner.locale.bind('desktop-next')('language') === 'zh' ? 'Computer Use（Next）' : 'Computer Use (Next)',
+        label: () => inner.locale.bind('desktop-next')('language') === 'zh' ? '电脑操作' : 'Computer Use',
         locale: 'desktop-next', inject: () => ({ context: inner }),
       }, ComputerUseItem)
       const hiddenItem = inner.slots.register({ name: 'plugins.item.hidden', key: COMPUTER_ITEM }, () => null)
@@ -121,7 +121,7 @@ function BetaPluginsNotice({ t }: PropsLocale<'desktop-next'> & PropsRuntime<'pl
   return <p className="dshNextBetaPluginsNotice" data-next-beta-plugins-notice>
     {t('language') === 'zh'
       ? '这些插件由官方提供，请按需下载、配置和开启，目前可能还不完善'
-      : 'These plugins come from the official DeepSeek Harness releases. Download, configure and enable them as you need them; they may still be incomplete.'}
+      : 'These plugins come from official releases. Download, configure, and enable them as you need; they may still be incomplete.'}
   </p>
 }
 
@@ -234,7 +234,7 @@ function PluginControls({ context, t: translate, onOpenBundle, onOpenItem }: Pro
         <RemoteControlSettings context={context} t={t} row={remoteRow} loading={loading}
           onChanged={() => { refresh(value => value + 1) }} />
       </PluginCard>
-      <PluginCard title={t('Computer Use（Next）', 'Computer Use (Next)')} description={computerDescription(t)}
+      <PluginCard title={t('电脑操作', 'Computer Use')} description={computerDescription(t)}
         icon={<ComputerUsePluginArtwork size={36} />} onOpen={() => { onOpenItem(COMPUTER_ITEM) }}>
         <ComputerUseSettings context={context} zh={zh} />
       </PluginCard>
@@ -413,8 +413,6 @@ function MarketSourcesDialog({ open, onClose, context, bundles, preferredMarket,
           <div className="dshNextMarketSourceTitle">
             <strong>{t('当前使用的插件市场', 'Currently active plugin market')}</strong>
             {resolution.enabled && <Tag>{zh ? activeMarketDef.title.zh : activeMarketDef.title.en}</Tag>}
-            {resolution.enabled && activeMarketDef.bundle === COMMUNITY && <Tag>Beta</Tag>}
-            {officialEnabled && <Tag tone="info">{t(`官方${OFFICIAL_PLUGIN_INDEX.title.zh}`, `${OFFICIAL_PLUGIN_INDEX.title.en} (official)`)}</Tag>}
           </div>
           {officialEnabled ? (
             <span className="dshNextPermissionStatus" role="status">
@@ -434,7 +432,7 @@ function MarketSourcesDialog({ open, onClose, context, bundles, preferredMarket,
           <div className="dshNextMarketSourceHeaderMain">
             <div className="dshNextMarketSourceTitle">
               <strong>{t(OFFICIAL_PLUGIN_INDEX.title.zh, OFFICIAL_PLUGIN_INDEX.title.en)}</strong>
-              {officialRow?.version && <Tag>{`v${officialRow.version}`}</Tag>}
+              {officialRow?.version && <span className="dshDesktopSettingsChoiceBody">{`v${officialRow.version}`}</span>}
               <Tag tone="info">{t('实验性', 'Experimental')}</Tag>
             </div>
             {officialEnabled && <code className="dshNextMarketSourceUrl">{OFFICIAL_MARKET}</code>}
@@ -442,8 +440,8 @@ function MarketSourcesDialog({ open, onClose, context, bundles, preferredMarket,
               {officialEnabled
                 ? t(OFFICIAL_PLUGIN_INDEX.description.zh, OFFICIAL_PLUGIN_INDEX.description.en)
                 : t(
-                  `开启右侧开关或点击上方“快速配置”以启用官方“${OFFICIAL_PLUGIN_INDEX.title.zh}”，启用后可在下方配置与管理内置插件源。`,
-                  `Turn on the switch on the right or click "Quick configuration" above to enable the official "${OFFICIAL_PLUGIN_INDEX.title.en}" and manage built-in sources below.`,
+                  `开启右侧开关或点击上方“快速配置”以启用官方“${OFFICIAL_PLUGIN_INDEX.title.zh}”，启用后可在下方配置内置插件源。`,
+                  `Turn on the switch on the right or click “Quick configuration” above to enable the official “${OFFICIAL_PLUGIN_INDEX.title.en}” and configure built-in sources below.`,
                 )}
             </p>
           </div>
@@ -468,10 +466,7 @@ function MarketSourcesDialog({ open, onClose, context, bundles, preferredMarket,
               <div className="dshNextMarketSourceHeaderMain">
                 <div className="dshNextMarketSourceTitle">
                   <strong>{zh ? marketDef.title.zh : marketDef.title.en}</strong>
-                  <Tag>{marketDef.bundle === COMMUNITY ? t('社区插件市场', 'Community Market') : t('dsh-market', 'dsh-market')}</Tag>
-                  {marketDef.bundle === COMMUNITY && <Tag>Beta</Tag>}
                   {isCurrentMarket && <Tag tone="info">{t('当前使用', 'In use')}</Tag>}
-                  {isMarketConfigured && <Tag tone="success">{t('已配置', 'Configured')}</Tag>}
                 </div>
                 <p className="dshDesktopSettingsHint">{zh ? marketDef.description.zh : marketDef.description.en}</p>
               </div>
@@ -584,7 +579,7 @@ function RemoteControlSettings({ context, t, row, loading, onChanged }: {
   }
   return <div className="dshNextPluginDetail" data-next-remote-control>
     <div className="dshNextPluginActions">
-      <Button variant="outline" size="sm" disabled={!row?.enabled || loading || busy} onClick={openPanel}>{t('打开面板', 'Open panel')}</Button>
+      <Button variant="outline" size="sm" disabled={!row?.enabled || loading || busy} onClick={openPanel}>{t('打开远程控制', 'Open remote control')}</Button>
       <Switch label={t('启用远程控制', 'Enable remote control')} checked={row?.enabled ?? false}
         disabled={loading || busy || !row || row.readOnlyReason !== undefined || row.error !== undefined}
         onChange={enabled => { void change(enabled) }} />

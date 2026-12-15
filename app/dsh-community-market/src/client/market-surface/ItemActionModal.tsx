@@ -157,14 +157,16 @@ export function ItemActionModal({
         ) : preview !== undefined ? (
           <div className="dshMarketOperationReview">
             <OperationFacts operation={preview} t={t} />
-            <div className="dshMarketOperationWarning"><StateDot state="warning" size={12} /><span>{t('operationWarning')}</span></div>
             <div className="dshMarketOperationWarning">
               <StateDot state="warning" size={12} />
-              <span>
-                {t('operationRiskBeforeContact')}
-                <a href={DSH_DESKTOP_ISSUES_URL} target="_blank" rel="noopener noreferrer">{t('contactUs')}</a>
-                {t('operationRiskAfterContact')}
-              </span>
+              <div className="dshMarketWarningBody">
+                <span>{t('operationWarning')}</span>
+                <span>
+                  {t('operationRiskBeforeContact')}
+                  <a href={DSH_DESKTOP_ISSUES_URL} target="_blank" rel="noopener noreferrer">{t('contactUs')}</a>
+                  {t('operationRiskAfterContact')}
+                </span>
+              </div>
             </div>
             {pending && <div className="dshMarketOperationProgress" role="status"><StateDot state="ongoing" size={12} />{t('installing')}</div>}
             {operationError !== undefined && <div className="dshMarketError" role="alert">{operationError}</div>}
@@ -223,18 +225,18 @@ export function ItemActionModal({
                   <span>{t('installCommand')}</span>
                   <code>{manualInstall.displayCommand}</code>
                 </div>
-                <div className="dshMarketOperationWarning"><StateDot state="warning" size={12} /><span>{t('manualNotVerified')}</span></div>
-                {manualInstall.mutable && (
-                  <div className="dshMarketOperationWarning"><StateDot state="warning" size={12} /><span>{t('mutableGithubWarning')}</span></div>
-                )}
-                <div className="dshMarketOperationWarning"><StateDot state="warning" size={12} /><span>{t('operationWarning')}</span></div>
                 <div className="dshMarketOperationWarning">
                   <StateDot state="warning" size={12} />
-                  <span>
-                    {t('operationRiskBeforeContact')}
-                    <a href={DSH_DESKTOP_ISSUES_URL} target="_blank" rel="noopener noreferrer">{t('contactUs')}</a>
-                    {t('operationRiskAfterContact')}
-                  </span>
+                  <div className="dshMarketWarningBody">
+                    <span>{t('manualNotVerified')}</span>
+                    {manualInstall.mutable && <span>{t('mutableGithubWarning')}</span>}
+                    <span>{t('operationWarning')}</span>
+                    <span>
+                      {t('operationRiskBeforeContact')}
+                      <a href={DSH_DESKTOP_ISSUES_URL} target="_blank" rel="noopener noreferrer">{t('contactUs')}</a>
+                      {t('operationRiskAfterContact')}
+                    </span>
+                  </div>
                 </div>
               </div>
             ) : installation === undefined

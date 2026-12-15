@@ -10,7 +10,7 @@
  * This module ensures:
  * - `standard` renders as "代码开发" / "CodeDev"
  * - `daily-work` renders as "日常工作" / "WorkAssistant"
- * - `cordis` renders as "创建Agent" / "Create Agent"
+ * - `cordis` renders as "创建 Agent" / "Create Agent"
  */
 
 export const AGENT_PRESETS_I18N = {
@@ -19,7 +19,7 @@ export const AGENT_PRESETS_I18N = {
     presetStandardDescription: '全栈架构设计、代码编写与工程交付。',
     presetDailyWorkName: '日常工作',
     presetDailyWorkDescription: '日常办公协同、文档拟定与事务闭环。',
-    presetCordisName: '创建Agent',
+    presetCordisName: '创建 Agent',
     presetCordisDescription: '插件实验开发、运行时检查与团队搭建。',
     dailyWorkName: '日常工作',
     dailyWorkDescription: '日常办公协同、文档拟定与事务闭环。',
@@ -83,7 +83,7 @@ export function getPresetFallbackCopy(presetId, locale = 'zh') {
   }
   if (presetId === 'tiktok-agent' || presetId === 'tiktokagent' || presetId === 'tiktok-ops-team' || presetId === 'TikTok运营专家团') {
     return {
-      name: lang === 'en' ? 'TikTok Ops Team' : 'TikTok运营专家团',
+      name: lang === 'en' ? 'TikTok Ops Team' : 'TikTok 运营专家团',
       description:
         lang === 'en'
           ? 'TikTok end-to-end viral video creation, shop ops, and growth matrix.'
@@ -103,7 +103,7 @@ export function getPresetFallbackCopy(presetId, locale = 'zh') {
       description:
         lang === 'en'
           ? 'All-in-one content e-commerce Agent for product research, scripts, media production, and cross-border growth.'
-          : '内容电商全链路默认 Agent——覆盖选品洞察、脚本分镜、素材生产与全域增长。',
+          : '内容电商默认 Agent，覆盖选品洞察、脚本分镜、素材生产与全域增长。',
     }
   }
   if (presetId === 'marketing-agent' || presetId === 'omni-marketing-agent' || presetId === '全能营销操盘手' || presetId === '营销专家') {
@@ -112,7 +112,7 @@ export function getPresetFallbackCopy(presetId, locale = 'zh') {
       description:
         lang === 'en'
           ? 'Omnichannel campaign strategy, creative ads, and ROI attribution.'
-          : '全域获客、创意策划、全渠道投放与ROI数据归因。',
+          : '全域获客、创意策划、全渠道投放与 ROI 数据归因。',
     }
   }
   if (presetId === 'drama-agent' || presetId === 'omni-drama-agent' || presetId === '全能短剧操盘手' || presetId === '短剧专家') {
@@ -206,13 +206,13 @@ export function getPresetFallbackCopy(presetId, locale = 'zh') {
   }
   if (presetId === 'shopee-ops-expert') {
     return {
-      name: lang === 'en' ? 'Shopee Ops Expert' : 'Shopee运营专家',
-      description: lang === 'en' ? 'Shopee operation specialist for market, product, shop, brand and keyword analysis.' : '负责市场、产品、店铺、品牌和关键词分析的Shopee运营专员。',
+      name: lang === 'en' ? 'Shopee Ops Expert' : 'Shopee 运营专家',
+      description: lang === 'en' ? 'Shopee operation specialist for market, product, shop, brand and keyword analysis.' : '负责市场、产品、店铺、品牌和关键词分析的 Shopee 运营专员。',
     }
   }
   if (presetId === 'youtube-creator-expert') {
     return {
-      name: lang === 'en' ? 'YouTube Creator Expert' : 'YouTube创作者专家',
+      name: lang === 'en' ? 'YouTube Creator Expert' : 'YouTube 创作者专家',
       description: lang === 'en' ? 'Helps merchants discover and evaluate YouTube creators using public channel metrics.' : '帮助商家基于公开频道数据发现和评估 YouTube 创作者。',
     }
   }
@@ -224,8 +224,8 @@ export function getPresetFallbackCopy(presetId, locale = 'zh') {
   }
   if (presetId === 'tiktok-ecommerce-expert') {
     return {
-      name: lang === 'en' ? 'TikTok Ecommerce Expert' : 'TikTok电商专家',
-      description: lang === 'en' ? 'Expert in TikTok short-video selling, creator partnerships, and growth strategies to help brands launch on TikTok Shop.' : '擅长TikTok短视频销售、创作者合作和增长策略，帮助品牌在TikTok Shop上推出产品。',
+      name: lang === 'en' ? 'TikTok Ecommerce Expert' : 'TikTok 电商专家',
+      description: lang === 'en' ? 'Expert in TikTok short-video selling, creator partnerships, and growth strategies to help brands launch on TikTok Shop.' : '擅长 TikTok 短视频销售、创作者合作和增长策略，帮助品牌在 TikTok Shop 上推出产品。',
     }
   }
   if (presetId === 'media-creator') {

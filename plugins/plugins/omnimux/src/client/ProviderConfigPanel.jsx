@@ -2,11 +2,21 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, DropdownSelect, InputField } from 'dsh-ui-kit'
 import { MEDIA_SCENARIOS } from '../settings/runtime-mode.js'
 
-async function request(path, init) {
+const PROVIDER_LABELS = {
+  openai: 'OpenAI',
+  openrouter: 'OpenRouter',
+  fal: 'fal.ai',
+  siliconflow: 'SiliconFlow',
+}
+function formatProviderOptionLabel(id, t) {
+  if (id === 'custom') return t('runtime.providerCustom')
+  return PROVIDER_LABELS[id] || id
+}
+async function request(path, init, fallbackError) {
   const response = await fetch(path, init)
   const value = await response.json()
-  if (!response.ok) throw new Error(value?.error || '配置未确认')
-  if (!value || typeof value !== 'object') throw new Error('配置响应未确认')
+  if (!response.ok) throw new Error(value?.error || fallbackError)
+  if (!value || typeof value !== 'object') throw new Error(fallbackError)
   return value
 }
 
@@ -33,6 +43,7 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
   const [draftVersion, setDraftVersion] = useState(0)
   const alive = useRef(true)
   const savedVersion = JSON.stringify([value?.byokProviders || [], value?.scenarioBindings || {}])
+  const [hasChecked, setHasChecked] = useState(false)
   useEffect(() => {
     generation.current += 1
     setDraftVersion(generation.current)
@@ -54,7 +65,7 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
     const readId = ++reads.current
     let next
     try {
-      next = await request('/omnimux/byok/config')
+      next = await request('/omnimux/byok/config', undefined, t('runtime.responseUnconfirmed'))
       if (!Number.isSafeInteger(next.revision)) throw new Error(t('runtime.responseUnconfirmed'))
     } catch (error) {
       if (!alive.current || readId !== reads.current) return confirmedRef.current
@@ -149,7 +160,7 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
     try {
       const value = await request('/omnimux/byok/config', {
         method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload(true)),
-      })
+      }, t('runtime.responseUnconfirmed'))
       if (value.saved !== true || !Number.isSafeInteger(value.revision)) throw new Error(t('runtime.responseUnconfirmed'))
       // Fire the verified callback before the readback: the saved binding can
       // make the first-run guide hide itself and unmount this panel mid-save,
@@ -158,7 +169,7 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
       if (!alive.current) return
       const selectedProvider = provider
       reads.current += 1
-      const latest = await request('/omnimux/byok/config')
+      const latest = await request('/omnimux/byok/config', undefined, t('runtime.responseUnconfirmed'))
       const savedCredential = value.providers?.find((item) => item.provider === provider)
       const currentCredential = latest.providers?.find((item) => item.provider === provider)
       const observed = confirmedRef.current
@@ -187,6 +198,7 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
   }
   const check = async () => {
     if (busy || !confirmed) return
+    setHasChecked(true)
     const version = generation.current
     setBusy(true)
     setError('')
@@ -194,7 +206,7 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
     try {
       const value = await request('/omnimux/byok/test', {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload()),
-      })
+      }, t('runtime.responseUnconfirmed'))
       if (!alive.current) return
       if (version !== generation.current) { setNotice(t('runtime.needsConfirmation')); return }
       if (value.ok !== true || value.checkType !== 'offline-config' || value.persisted !== false) throw new Error(t('runtime.responseUnconfirmed'))
@@ -221,7 +233,7 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
       <div className="omx-form-row">
         <span className="omx-section-title">{t('runtime.provider')}</span>
         <DropdownSelect id="omnimux-service-provider" aria-label={t('runtime.provider')} value={provider}
-          options={['custom', 'openai', 'openrouter', 'fal', 'siliconflow'].map((id) => ({ value: id, label: id }))}
+          options={['custom', 'openai', 'openrouter', 'fal', 'siliconflow'].map((id) => ({ value: id, label: formatProviderOptionLabel(id, t) }))}
           disabled={busy} onChange={selectProvider} />
       </div>
       <div className="omx-form-row">
@@ -249,7 +261,7 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
         </div>
       ))}
       <p className="omnimux-models-card__desc" role="status">
-        {checked?.version === draftVersion ? t('runtime.configChecked') : t('runtime.notChecked')}
+        {checked?.version === draftVersion ? t('runtime.configChecked') : hasChecked ? t('runtime.notChecked') : ''}
       </p>
       <div className="omx-provider-form-actions">
         <Button variant="ghost" disabled={busy || !confirmed} onClick={() => { void check() }}>{t('runtime.checkConfig')}</Button>

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-15T02:04:43.132Z",
+  "updatedAt": "2026-12-15T03:34:15.291Z",
   "topology": {
     "tiers": [
       {
@@ -656,7 +656,7 @@
       "version": "0.1.0",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
-      "status": "alpha",
+      "status": "beta",
       "description": "在原生工作区旁打开 Bot 主对话和任务会话。",
       "tags": [
         "bot",

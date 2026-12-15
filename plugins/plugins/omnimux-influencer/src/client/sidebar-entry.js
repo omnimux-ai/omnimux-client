@@ -12,7 +12,7 @@ function resolveLabel(t) {
     const val = t('nav')
     if (val && val !== 'nav') return val
   }
-  return '角色工作台'
+  return '角色工作台（内测版）'
 }
 
 export function createInfluencerSidebarEntry(t, locale) {

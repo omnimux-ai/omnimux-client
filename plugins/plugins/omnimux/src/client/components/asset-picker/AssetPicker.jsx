@@ -137,7 +137,7 @@ const CSS = `
 .omx-asset-add-at { color: var(--dsw-alias-label-tertiary); font-size: 18px; }
 .omx-asset-add-name-field { flex: 1; min-width: 0; }
 .omx-asset-add-type-row { display: flex; align-items: center; gap: 8px; }
-.omx-asset-add-type-sep { color: var(--dsw-alias-border-l2); }
+.omx-asset-add-type-sep { width: 1px; height: 20px; background: var(--dsw-alias-border-l2); flex-shrink: 0; }
 .omx-asset-add-desc-field { flex: 1; min-width: 0; }
 .omx-asset-add-drop {
   width: 100%; min-height: 128px; border: 1px dashed var(--dsw-alias-border-l4);
@@ -186,7 +186,7 @@ function interpolate(template, vars) {
 const DEFAULT_STRINGS = {
   'composerAdd.fromLibrary': '从资产库选择',
   'composerAdd.cancel': '取消',
-  'composerAdd.confirm': '确认添加',
+  'composerAdd.confirm': '添加所选',
   'composerAdd.categories': '资产分类',
   'composerAdd.cat.all': '全部',
   'composerAdd.cat.character': '角色',
@@ -216,7 +216,7 @@ const DEFAULT_STRINGS = {
   'composerAdd.pickFolders': '选择文件夹',
   'composerAdd.folderBadge': '文件夹',
   'composerAdd.removeFile': '移除',
-  'composerAdd.addTagsOptional': '添加标签 (可选)',
+  'composerAdd.addTagsOptional': '添加标签（可选）',
   'composerAdd.removeTag': '删除标签',
   'composerAdd.tagPlaceholder': '输入标签后按回车添加',
 };

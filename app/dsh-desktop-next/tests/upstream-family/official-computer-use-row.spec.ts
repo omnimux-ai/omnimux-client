@@ -101,7 +101,7 @@ async function mountOfficialComputerUse(host: OfficialHost, bundle: Record<strin
     const row = component(tree, 'OfficialComputerUseRow')
     const body = row === undefined ? undefined : render(row)
     return {
-      count: nodes(tree).find(node => node.props.className === 'dshNextComponentSectionCount')!.props.children as string,
+      count: nodes(tree).find(node => node.props.className === 'dshNextComponentSectionCount')?.props.children as string | undefined,
       row: body,
       title: body === undefined ? undefined : nodes(body).find(node => node.props.className === 'dshNextComponentRowId')!.props.children as string,
       toggle: body === undefined ? undefined : nodes(body).find(node => node.type === 'input' && String(node.props.label).startsWith('启用 ')),
@@ -132,13 +132,13 @@ it('switches the official Computer Use bundle on the Computer Use (Next) page on
   expect(view.row!.props['data-plugin-row']).toBe('official-computer-use')
   expect(view.title).toBe('macOS Computer Use')
   expect(view.row!.props['data-state']).toBe('off')
-  expect(view.description).toBe('官方 Computer Use，需要 macOS 14 及以上。开启后所有会话都改用它，不再加载 Computer Use（Next）。访问每个应用前会先请你授权，系统权限在插件详情中设置。')
+  expect(view.description).toBe('官方 Computer Use，需要 macOS 14 及以上。开启后所有会话都改用它，不再加载电脑操作。访问每个应用前会先请你授权，系统权限在插件详情中设置。')
   expect(view.toggle!.props.label).toBe('启用 macOS Computer Use')
   expect(view.toggle!.props.checked).toBe(false)
   expect(view.toggle!.props.disabled).toBe(false)
   expect(view.toggle!.props.title).toBeUndefined()
   expect(view.state).toContain('已关闭')
-  expect(view.count).toBe('共 2 个，1 运行中，1 已停用')
+  expect(view.count).toBeUndefined()
   expect(view.open).toBeUndefined()
   expect(view.row!.props['data-opens']).toBeUndefined()
 
@@ -162,7 +162,7 @@ it('switches the official Computer Use bundle on the Computer Use (Next) page on
   view = app.view()
   expect(view.row!.props['data-state']).toBeUndefined()
   expect(view.state).toContain('运行中')
-  expect(view.count).toBe('共 2 个，2 运行中')
+  expect(view.count).toBeUndefined()
 
   view.toggle!.props.onChange(false)
   await new Promise(resolve => setTimeout(resolve, 0))
@@ -178,7 +178,7 @@ it('switches the Windows Computer Use where the package carries its helper', asy
   let view = app.view()
   expect(view.title).toBe('Windows Computer Use')
   expect(view.toggle!.props.label).toBe('启用 Windows Computer Use')
-  expect(view.description).toBe('官方 Computer Use 的 Windows 实验版。开启后所有会话都改用它，不再加载 Computer Use（Next）。访问每个应用前会先请你授权；点击、滚动和拖拽会移动系统鼠标，部分输入需要目标窗口在前台。')
+  expect(view.description).toBe('官方 Computer Use 的 Windows 实验版。开启后所有会话都改用它，不再加载电脑操作。访问每个应用前会先请你授权；点击、滚动和拖拽会移动系统鼠标，部分输入需要目标窗口在前台。')
   expect(view.toggle!.props.disabled).toBe(false)
   view.toggle!.props.onChange(true)
   await new Promise(resolve => setTimeout(resolve, 0))
@@ -193,7 +193,7 @@ it('switches the Windows Computer Use where the package carries its helper', asy
   view = app.view()
   expect(view.state).toContain('运行中')
   expect(view.open!.props['aria-label']).toBe('查看 Windows Computer Use 的插件详情')
-  expect(view.count).toBe('共 2 个，2 运行中')
+  expect(view.count).toBeUndefined()
 })
 
 it('greys out the official Computer Use switch, off and locked, in a Windows build without its helper', async () => {
@@ -206,7 +206,7 @@ it('greys out the official Computer Use switch, off and locked, in a Windows bui
   expect(view.toggle!.props.disabled).toBe(true)
   expect(view.toggle!.props.title).toBe('当前安装包没有带 Windows Computer Use 的辅助程序')
   expect(view.state).toContain('当前安装包不支持')
-  expect(view.count).toBe('共 2 个，1 运行中，1 已停用')
+  expect(view.count).toBeUndefined()
   expect(view.open).toBeUndefined()
   expect(view.row!.props['data-opens']).toBeUndefined()
 })
@@ -230,7 +230,7 @@ it('shows the official row at once when the page opens again', async () => {
   const view = app.view()
   expect(view.title).toBe('macOS Computer Use')
   expect(view.toggle!.props.checked).toBe(true)
-  expect(view.count).toBe('共 2 个，1 运行中，1 已停用')
+  expect(view.count).toBeUndefined()
 })
 
 it('opens the page with the official row from the Plugins panel listing and the platform the card asked for', async () => {
@@ -246,7 +246,7 @@ it('opens the page with the official row from the Plugins panel listing and the 
   const view = app.view()
   expect(view.title).toBe('Windows Computer Use')
   expect(view.state).toContain('运行中')
-  expect(view.count).toBe('共 2 个，2 运行中')
+  expect(view.count).toBeUndefined()
   // The page then reads for itself, and its answer replaces the listing.
   await app.settle()
   expect(app.pluginManager.listBundles).toHaveBeenCalledExactlyOnceWith({})
@@ -257,7 +257,7 @@ it('leaves the official Computer Use out where the bundle has no provider, as on
   const app = await mountOfficialComputerUse({ officialSupported: false }, { ...OFFERED_BUNDLE_ROW, error: { code: 'unsupported-platform' } })
   const view = app.view()
   expect(view.row).toBeUndefined()
-  expect(view.count).toBe('共 1 个，1 运行中')
+  expect(view.count).toBeUndefined()
 })
 
 it('installs the official Computer Use when switched on while the current Profile lacks it', async () => {
@@ -268,7 +268,7 @@ it('installs the official Computer Use when switched on while the current Profil
   expect(view.toggle!.props.checked).toBe(false)
   expect(view.toggle!.props.disabled).toBe(false)
   expect(view.open).toBeUndefined()
-  expect(view.count).toBe('共 2 个，1 运行中，1 已停用')
+  expect(view.count).toBeUndefined()
 
   view.toggle!.props.onChange(true)
   await new Promise(resolve => setTimeout(resolve, 0))

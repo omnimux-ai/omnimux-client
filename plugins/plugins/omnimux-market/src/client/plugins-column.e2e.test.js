@@ -277,7 +277,7 @@ test('#533 property: ready Market columns display precisely the installed items 
   assert.equal(metrics.prodWideCols, 2)
   assert.equal(metrics.devIds.length, OMNIMUX_PLUGINS_CATALOG.length)
   assert.deepEqual(metrics.devCategories, ['内容创作', '视频媒体', '社媒运营', '系统能力'])
-  assert.deepEqual(metrics.devBadges.sort(), ['内测版', '已内置', '核心内置', '本地研发'].sort())
+  assert.deepEqual(metrics.devBadges.sort(), ['内测版', '已内置', '核心内置'].sort())
   assert.equal(metrics.badgeRectsOk, true)
   assert.equal(metrics.overflowWideOrNarrow, false)
   assert.equal(metrics.searchEmptyCards, 0)

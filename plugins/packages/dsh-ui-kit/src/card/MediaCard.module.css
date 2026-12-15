@@ -20,7 +20,7 @@
 
 .card:hover:not(.disabled):not(.loading) {
   border-color: var(--dsw-alias-border-l3);
-  box-shadow: 0 4px 12px var(--dsw-alias-border-l1);
+  background-color: var(--dsw-alias-card-fill-hover);
 }
 
 .card:active:not(.disabled):not(.loading) {
@@ -168,8 +168,8 @@
 .footer {
   margin-top: auto;
   padding-top: 8px;
-  font-size: 11px;
-  line-height: 14px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--dsw-alias-label-tertiary);
   border-top: 1px solid var(--dsw-alias-border-l1);
 }

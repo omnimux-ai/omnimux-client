@@ -187,14 +187,13 @@ export async function deliverReference(
     focusEditorElement(win as unknown as Window);
   }
 
-  // 5. 提示反馈
-  if (options.showToast !== false) {
-    if (ok) {
-      notifyToast(win, `已引用：${ref.title}`, 'success');
-    } else if (reason === 'quota-exceeded') {
-      notifyToast(win, '附件最多 20 个，请先移除一个再添加', 'warning');
+  // 5. 异常/配额提示（成功添加已在附件区高亮，不重复弹窗）
+  if (options.showToast !== false && !ok) {
+    const isEn = typeof win?.document?.documentElement?.lang === 'string' && win.document.documentElement.lang.toLowerCase().startsWith('en');
+    if (reason === 'quota-exceeded') {
+      notifyToast(win, isEn ? 'Up to 20 attachments allowed. Remove one before adding more.' : '最多添加 20 个附件，请先移除部分后再试', 'warning');
     } else {
-      notifyToast(win, '引用失败，请重试', 'warning');
+      notifyToast(win, isEn ? 'Could not attach item. Try again.' : '添加失败，请重试', 'warning');
     }
   }
 
