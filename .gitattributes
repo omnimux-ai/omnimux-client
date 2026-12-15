@@ -4,7 +4,10 @@
 
 plugins/plugins/omnimux/lib/video-inspect.js linguist-vendored
 plugins/plugins/omnimux/lib/featured-apps-data.js text eol=lf linguist-generated
-plugins/plugins/omnimux/lib/generation-core.js linguist-generated
+plugins/packages/generation-capabilities/** text eol=lf
+plugins/plugins/*/lib/generation-core.js text eol=lf linguist-generated
+plugins/packages/client-shared/** text eol=lf
+plugins/plugins/*/lib/model-contracts.js text eol=lf linguist-generated
 plugins/plugins/omnimux/lib/presets-catalog.js text eol=lf linguist-generated
 plugins/packages/dsh-ui-kit/lib/** linguist-generated
 plugins/plugins/omnimux-market/lib/** linguist-generated

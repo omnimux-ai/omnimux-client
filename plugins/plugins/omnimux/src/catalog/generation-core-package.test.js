@@ -20,7 +20,10 @@ const candidatePackScript = `const c = {operation:{id:'op',inputs:[]},parameters
 const sha = (text) => createHash('sha256').update(text).digest('hex')
 function digest(directory) {
   const hash = createHash('sha256')
-  for (const file of sources) hash.update(file).update('\0').update(readFileSync(join(directory, file))).update('\0')
+  for (const file of sources) {
+    const normalized = readFileSync(join(directory, file), 'utf8').replace(/\r\n/g, '\n')
+    hash.update(file).update('\0').update(normalized, 'utf8').update('\0')
+  }
   return hash.digest('hex')
 }
 function temp(label) {
@@ -441,6 +444,7 @@ test('actual build-client entry rebuilds changed source deterministically and re
     cpSync(core, fixtureCore, { recursive: true })
     cpSync(join(root, 'packages/host-kit'), join(dir, 'packages/host-kit'), { recursive: true })
     cpSync(join(root, 'packages/client-shared/src'), join(dir, 'packages/client-shared/src'), { recursive: true })
+    cpSync(join(root, 'packages/client-shared/scripts'), join(dir, 'packages/client-shared/scripts'), { recursive: true })
     cpSync(join(hub, 'package.json'), join(fixtureHub, 'package.json'))
     // Resolution through this task's allowed parent dependency links is build-only.
     run(process.execPath, ['scripts/build-client.mjs'], fixtureHub)
