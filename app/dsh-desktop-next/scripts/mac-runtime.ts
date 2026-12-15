@@ -24,11 +24,11 @@ function entryPackage(path: string): string {
   return parts.slice(0, parts[0]?.startsWith('@') ? 2 : 1).join('/')
 }
 
-// Next uses the official Host, which has no dependency on the old desktop lock binding, and does not
-// ship the unused features runtime-file-policy.ts leaves out of the payload (such as the uv runtime).
+// Next does not ship the unused features runtime-file-policy.ts leaves out of the payload (such as the uv runtime).
 export const NEXT_MAC_NATIVE_ENTRIES = [
-  ...MACOS_UNIVERSAL_NATIVE_ENTRIES.filter(entry => !entry.path.startsWith('node_modules/fs-ext/')
-    && nextRuntimeUnusedFeatureExclusion(entryPackage(entry.path)) === undefined),
+  ...MACOS_UNIVERSAL_NATIVE_ENTRIES.filter(
+    entry => nextRuntimeUnusedFeatureExclusion(entryPackage(entry.path)) === undefined,
+  ),
   { arch: 'arm64' as const, path: 'node_modules/@trycua/cua-driver-darwin-arm64/cua_driver_node_runtime.node' },
   { arch: 'x86_64' as const, path: 'node_modules/@trycua/cua-driver-darwin-x64/cua_driver_node_runtime.node' },
   { arch: 'arm64' as const, path: 'node_modules/@ubjs/node-darwin-arm64/uniffi-runtime-napi.darwin-arm64.node' },
