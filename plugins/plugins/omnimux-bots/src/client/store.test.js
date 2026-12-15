@@ -4,6 +4,7 @@ import {
   activeSpeakersForRoom,
   approvalsForChat,
   approvalsForRoom,
+  attentionItems,
   createBotClient,
   isActiveTask,
   isMainBot,
@@ -11,6 +12,7 @@ import {
   pausedWorksForBot,
   pausedWorksForRoom,
   resolveApprovalReason,
+  stoppedWorksForBot,
   tasksForChat,
   worksForBot,
 } from './store.js'
@@ -674,4 +676,72 @@ test('M5 store provides isNeverPermissionPreset, readPrivateArchives, and releas
   )
   assert.deepEqual(archiveCalls[1].body, { confirmed: false })
   assert.deepEqual(archiveCalls[2].body, { confirmed: true })
+})
+
+test('Wave 2 store preserves error.details, sends optional reject reason, and builds attentionItems / stoppedWorksForBot', async t => {
+  const calls = []
+  const closeGuardDetails = {
+    kind: 'close_guard',
+    blocked: true,
+    openCalls: [{ callId: 'c1', childWorkId: 'w-child', targetBotId: 'bot-dev', summary: 'Fix tests' }],
+    openWaits: [],
+    pendingApprovals: [],
+    activeChildTasks: [],
+  }
+  const client = createBotClient({
+    events,
+    readStorage: () => undefined,
+    async fetcher(path, options) {
+      const method = options?.method ?? 'GET'
+      const body = options?.body ? JSON.parse(options.body) : undefined
+      calls.push({ path: String(path), method, body })
+      if (String(path) === '/omnimux/bots' && method === 'GET') {
+        return Response.json({
+          ok: true,
+          snapshot: {
+            ...snapshot,
+            approvals: [
+              { id: 'a2', botId: 'bot-dev', toolName: 'write', reason: 'Second', at: 200 },
+              { id: 'a1', botId: 'bot-parent', toolName: 'bash', reason: 'First', at: 100 },
+            ],
+            pausedWorks: [
+              { id: 'w-p1', ref: 'W3', from: 'bot-parent', to: 'bot-dev', sessionId: 's-w3', reason: 'idle_loop', goal: 'Check', at: 150 },
+            ],
+            recentStoppedWorks: [
+              { workId: 'w-s1', fromBotId: 'bot-parent', toBotId: 'bot-dev', status: 'stopped', cancelCause: 'timeout', sessionId: 's-ws1' },
+              { workId: 'w-s2', fromBotId: 'bot-other', toBotId: 'bot-other', status: 'stopped', cancelCause: 'user', sessionId: 's-ws2' },
+            ],
+          },
+        })
+      }
+      if (String(path) === '/omnimux/bots' && method === 'POST') {
+        return Response.json({ ok: false, code: 'busy', details: closeGuardDetails }, { status: 409 })
+      }
+      if (String(path).startsWith('/omnimux/bots/approvals/') && method === 'POST') {
+        return Response.json({ ok: true, result: { approvalId: 'a1', outcome: body.decision, reason: body.reason } })
+      }
+      return Response.json({ ok: false, code: 'not-found' }, { status: 404 })
+    },
+  })
+  t.after(() => client.dispose())
+
+  await client.refresh()
+
+  await assert.rejects(
+    () => client.run({ action: 'finishTask', botId: 'bot-parent', taskId: 't1', expectedSessionId: 's1' }),
+    err => err?.code === 'busy' && err?.details?.kind === 'close_guard' && err.details.openCalls.length === 1,
+  )
+
+  await client.resolveApproval('a1', 'rejected', { reason: '  范围不对  ' })
+  await client.resolveApproval('a2', 'rejected')
+  const resolveCalls = calls.filter(c => c.path.includes('/approvals/'))
+  assert.deepEqual(resolveCalls[0].body, { decision: 'rejected', reason: '范围不对' })
+  assert.deepEqual(resolveCalls[1].body, { decision: 'rejected' })
+
+  const items = attentionItems(client.getSnapshot())
+  assert.deepEqual(items.map(i => i.key), ['approval:a1', 'approval:a2', 'paused:w-p1'])
+  assert.equal(items[2].sessionId, 's-w3')
+
+  const stoppedForParent = stoppedWorksForBot(client.getSnapshot(), 'bot-parent')
+  assert.deepEqual(stoppedForParent.map(w => w.workId), ['w-s1'])
 })

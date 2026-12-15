@@ -50,3 +50,26 @@ export const ERROR_CODES = Object.freeze([
   'local-agent/busy',
   'local-agent/unavailable',
 ])
+
+export const CANCEL_CAUSES = Object.freeze(['user', 'parent_cancel', 'timeout', 'force_finish'])
+const CANCEL_CAUSE_SET = new Set(CANCEL_CAUSES)
+
+export function normalizeCancelCause(value) {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return CANCEL_CAUSE_SET.has(trimmed) ? trimmed : undefined
+}
+
+export function inferCancelCause({ cancelCause, reason, by, actorId, code, hasParent = false } = {}) {
+  const explicit = normalizeCancelCause(cancelCause)
+  if (explicit) return explicit
+  const text = String(reason ?? '')
+  const actor = String(by ?? actorId ?? '').trim()
+  if (code === 'work/timeout' || /\btime(?:d)?\s*out\b/i.test(text)) return 'timeout'
+  if (/force[-_\s]?finish/i.test(text)) return 'force_finish'
+  if (/parent|calling bot|cascade|upstream|bot stopped|bot deleted/i.test(text) || (hasParent && actor !== '' && actor !== 'user')) {
+    return 'parent_cancel'
+  }
+  if (actor === 'user' || /\b(?:user|manual|request)\b/i.test(text)) return 'user'
+  return hasParent ? 'parent_cancel' : 'user'
+}

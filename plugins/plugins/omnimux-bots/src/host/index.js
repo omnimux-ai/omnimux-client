@@ -324,6 +324,30 @@ async function mountRuntime(ctx, domain, options = {}) {
         void services.roomReports?.settleRoomReports?.(payload.approval.roomId)?.catch?.(() => {})
       }
     },
+    onApprovalRejected: ({ approval, reason } = {}) => {
+      const sid = approval?.sessionId
+      if (!sid || !reason || closing || quarantined || services.scheduler?.isReadOnly?.()) return
+      const owner = owned.get(sid)
+      if (!owner || owner.blocked) return
+      if (!ctx.agents?.get?.(sid) && typeof ctx.sessionController?.resolveAgent !== 'function' && typeof ctx.sessionController?.prompt !== 'function') {
+        return
+      }
+      const toolTag = approval?.toolName ? ` (${approval.toolName})` : ''
+      const text = `[Approval rejected${toolTag}] User reason: ${reason}`
+      void Promise.resolve().then(() => deliverPrompt(ctx, {
+        sessionId: sid,
+        requestId: `approval-reject:${approval.id}`,
+        text,
+        mode: 'steer',
+        flush: false,
+        source: {
+          kind: BOTS_SOURCE_KIND,
+          form: 'relay',
+          role: 'approval-reject',
+          approvalId: approval.id,
+        },
+      })).catch(err => ctx.logger?.warn?.('omnimux-bots: failed to deliver approval rejection reason', err))
+    },
     onStateChanged: () => notifySubscribers(),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
@@ -472,7 +496,12 @@ async function mountRuntime(ctx, domain, options = {}) {
         const activeWorks = scheduler.coordDb.listWorks({ botId, activeOnly: true, limit: 200 })
           .filter(w => w.kind !== 'foreground' && w.originKind !== 'request_dedup')
         for (const w of activeWorks) {
-          const snap = services.handoffs.cancelWork(w.workId, { by: actorId, reason, cascadeChildren: true })
+          const snap = services.handoffs.cancelWork(w.workId, {
+            by: actorId,
+            reason,
+            cascadeChildren: true,
+            cancelCause: actorId === 'user' ? 'user' : 'parent_cancel',
+          })
           await scheduler.abortWorkExecution(w.workId, { reason, by: actorId, cascadeChildren: true }).catch(() => {})
           for (const childId of snap?.stoppedChildren ?? []) {
             await scheduler.abortWorkExecution(childId, { reason, by: actorId, cascadeChildren: false }).catch(() => {})
