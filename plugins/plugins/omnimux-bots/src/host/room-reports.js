@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { ACTIVE_TASK_STATUSES, roomMemberAddress } from '../vendor/threads.js'
+import { ACTIVE_TASK_STATUSES, taskAddress } from '../vendor/threads.js'
 
 const REPORT_WORK_PREFIX = 'room-report:'
 const REPORT_CALL_PREFIX = 'call:report:'
 const STOPPED_RELAYS_KEPT = 200
 const TERMINAL_STATUSES = new Set(['done', 'failed', 'stopped'])
+const MISSING_REPORT_CALLER = 'The original caller is no longer available to receive the group report.'
 
 const reportWorkId = id => (String(id).startsWith(REPORT_WORK_PREFIX) ? String(id) : `${REPORT_WORK_PREFIX}${id}`)
 const reportCallId = id => `${REPORT_CALL_PREFIX}${id}`
@@ -130,27 +131,40 @@ export function createRoomReportsService({
     return projectReport(updated)
   }
 
-  function resolveCallerParentWork(handle, senderId, { parentWorkId, fromTaskId, fromRoomId } = {}) {
+  function resolveCallerParentWork(handle, senderId, { parentWorkId, fromTaskId, fromRoomId }, { bound = false } = {}) {
+    const address = taskAddress(fromTaskId)
+    const originTask = address ? botOf?.(senderId)?.tasks?.find(task => task.id === fromTaskId) : undefined
+    // A foreground handoff keeps its existing peer work under a new task ID.
+    const taskWorkId = originTask?.workId ?? originTask?.exchangeId
+    function acceptsReport(work) {
+      if (!work || work.botId !== senderId || isReportWork(work)) return false
+      // A previously bound, now closed parent can archive its result without a wake.
+      if (TERMINAL_STATUSES.has(work.status)) return bound
+      return !originTask || ACTIVE_TASK_STATUSES.has(originTask.status)
+    }
+    const isOriginTask = work => taskWorkId
+      ? work.workId === taskWorkId && work.kind !== 'foreground'
+      : work.kind === 'task'
+        && (work.workId === address || work.logicalAddress === address || work.apiMeta?.taskId === fromTaskId)
     if (typeof parentWorkId === 'string' && parentWorkId !== '') {
       const explicit = handle.getWork(parentWorkId)
-      if (explicit && !TERMINAL_STATUSES.has(explicit.status)) return explicit
+      if (!acceptsReport(explicit)) return undefined
+      // A session lookup can surface the Bot's foreground work when its task or
+      // room turn has already ended. Require the persisted scope to agree.
+      if (address && !isOriginTask(explicit)) return undefined
+      if (fromRoomId && (explicit.kind !== 'room_work' || explicit.roomId !== fromRoomId)) {
+        return undefined
+      }
+      return explicit
     }
-    if (typeof fromTaskId === 'string' && fromTaskId !== '') {
-      const taskWork = handle.getWork(`task:${fromTaskId}`) ?? handle.getWorkByLogicalAddress(`task:${fromTaskId}`)
-      if (taskWork && !TERMINAL_STATUSES.has(taskWork.status)) return taskWork
-    }
-    if (typeof fromRoomId === 'string' && fromRoomId !== '') {
-      const roomWorks = handle.listWorks({
-        botId: senderId,
-        kind: 'room_work',
-        roomId: fromRoomId,
-        activeOnly: true,
-        limit: 20,
-      })
-      const callerRoomWork = roomWorks.find(w => !isReportWork(w))
-      if (callerRoomWork) return callerRoomWork
-      const byAddr = handle.getWorkByLogicalAddress(roomMemberAddress(fromRoomId, senderId))
-      if (byAddr && !TERMINAL_STATUSES.has(byAddr.status)) return byAddr
+    // A room can have multiple turns for the same Bot. The room ID alone
+    // cannot identify the work that opened this report.
+    if (fromRoomId) return undefined
+    if (address) {
+      const taskWork = taskWorkId
+        ? handle.getWork(taskWorkId)
+        : handle.getWork(address) ?? handle.getWorkByLogicalAddress(address)
+      return acceptsReport(taskWork) && isOriginTask(taskWork) ? taskWork : undefined
     }
     return handoffs?.ensureForegroundWorkForBot?.(senderId) ?? handle.ensureForegroundWork({
       botId: senderId,
@@ -193,7 +207,7 @@ export function createRoomReportsService({
         return projectReport(updated)
       }
       const parentWork = resolveCallerParentWork(handle, botId, { parentWorkId, fromTaskId, fromRoomId })
-      const lockedReturn = returnAddress ?? parentWork.logicalAddress
+      const lockedReturn = returnAddress ?? parentWork?.logicalAddress
       const at = Date.now()
       const meta = {
         kind: 'room_report',
@@ -214,7 +228,7 @@ export function createRoomReportsService({
         ...(fromTaskId ? { fromTaskId } : {}),
         ...(fromRoomId ? { fromRoomId } : {}),
         ...(fromPart ? { fromPart } : {}),
-        parentWorkId: parentWork.workId,
+        parentWorkId: parentWork?.workId ?? parentWorkId,
         returnAddress: lockedReturn,
       }
       const created = handle.createWork({
@@ -224,7 +238,7 @@ export function createRoomReportsService({
         logicalAddress: `room-report:${room.id}:${reportId}`,
         status: paused ? 'paused' : 'waiting',
         priority: 'background',
-        parentWorkId: parentWork.workId,
+        parentWorkId: parentWork?.workId,
         roomId: room.id,
         title: `Group report from "${room.name}"`,
         originKind: 'group_report',
@@ -233,6 +247,11 @@ export function createRoomReportsService({
         meta,
       })
       if (created.created) {
+        if (!parentWork) {
+          // Keep a stable receipt for replaying the opening row and let the
+          // group invitations proceed independently of its callback.
+          return projectReport(handle.stopWork(wId, { reason: MISSING_REPORT_CALLER }).work)
+        }
         try {
           handle.createCall({
             callId: reportCallId(reportId),
@@ -383,6 +402,65 @@ export function createRoomReportsService({
     return false
   }
 
+  function matchesOpeningPost(report, parent) {
+    // Older callers could be rebound to a later turn of the very same room.
+    // Only the opening row still identifies the original turn in that case.
+    const opening = Number.isSafeInteger(report.fromSeq)
+      ? ledger?.record?.('group-' + report.roomId, report.fromSeq - 1)
+      : undefined
+    if (!opening?.openingPost || opening.reportId !== report.id) return !report.fromRoomId
+    if (opening.from !== report.botId || opening.roomId !== report.roomId || opening.reportWorkId !== report.workId) return false
+    const origin = opening.reportOrigin
+    if (origin?.parentWorkId && origin.parentWorkId !== parent.workId) return false
+    if (origin?.fromRoomId || report.fromRoomId) {
+      return origin?.fromRoomId === report.fromRoomId && origin?.parentWorkId === parent.workId
+    }
+    return !origin?.fromTaskId || origin.fromTaskId === report.fromTaskId
+  }
+
+  function stopMisboundReport(handle, report, calls) {
+    const ready = new Set()
+    handle.transaction(() => {
+      // A suppressed stop closes calls without waking their parents. Release
+      // parked waits first so a separate, valid result cannot be stranded.
+      for (const call of calls) {
+        if (call.status !== 'open') continue
+        const workId = call.parentWorkId
+        const parent = handle.getWork(workId)
+        if (parent?.status !== 'waiting' || parent.activeDeliveryKey) continue
+        const group = parent.kind === 'room_work' && parent.originKind === 'group'
+        const unread = handle.listInbox(workId, { unreadOnly: true, includeNotes: false, limit: -1 })
+        const wake = group ? unread.some(m => m.kind === 'answer' || m.kind === 'result') : unread.length > 0
+        const released = handle.resolveWait({
+          workId, kind: 'call', targetId: call.callId, status: 'cancelled', wake,
+        })
+        if (released.workWoken) ready.add(workId)
+        if (group && released.work?.status === 'idle') {
+          // No remaining wait or result proves how this parked turn ended.
+          handle.pauseWork(workId, { status: 'needs_verification', reason: 'room_delivery_unknown' })
+        }
+      }
+      handle.stopWork(report.workId, { reason: MISSING_REPORT_CALLER, notifyParents: false })
+    })
+    for (const workId of ready) {
+      void scheduler?.kickScheduler?.({ workId })?.catch(err => warn('Could not resume pending caller results', err))
+    }
+  }
+
+  function reportTarget(handle, report) {
+    const calls = handle.listCalls({ childWorkId: report.workId, limit: -1 })
+    const parent = resolveCallerParentWork(handle, report.botId, {
+      parentWorkId: report.parentWorkId ?? calls[0]?.parentWorkId,
+      fromTaskId: report.fromTaskId,
+      fromRoomId: report.fromRoomId,
+    }, { bound: calls.length > 0 })
+    if (!parent || !matchesOpeningPost(report, parent) || calls.some(call => call.parentWorkId !== parent.workId)) {
+      stopMisboundReport(handle, report, calls)
+      return
+    }
+    return { parent, bound: calls.length > 0 }
+  }
+
   async function deliverRoomReport(room, report, { deleted = false, neverStarted = false } = {}) {
     const handle = writableDb()
     const bot = botOf?.(report.botId)
@@ -464,12 +542,19 @@ export function createRoomReportsService({
       ].filter(Boolean).join('\n\n') || 'Nobody replied to your post.'
     }
 
-    const long = handoffs?.spillLongMessage
-      ? await handoffs.spillLongMessage(text, `Group report from ${room.name}.txt`)
-      : { text, spilled: false }
-    const body = long?.text ?? text
-
     if (!handle) return
+    // Validate before creating an attachment and again after the await.
+    let target = reportTarget(handle, report)
+    if (!target) return
+    let long
+    if (handoffs?.spillLongMessage) {
+      long = await handoffs.spillLongMessage(text, `Group report from ${room.name}.txt`)
+      if (disposed || writableDb() !== handle) return
+      target = reportTarget(handle, report)
+      if (!target) return
+    }
+    const { parent, bound } = target
+    const body = long?.text ?? text
     const outcome = deleted || report.stopped === true ? 'stopped' : 'done'
     const renderedText = `[Group chat "${room.name}" | replies to your post]\n${body}`
     const resultMeta = {
@@ -497,27 +582,20 @@ export function createRoomReportsService({
         kickIds.add(call.parentWorkId)
       }
     }
-    if ((settled.settledCalls?.length ?? 0) === 0) {
-      const fallbackParent = resolveCallerParentWork(handle, report.botId, {
-        parentWorkId: report.parentWorkId,
-        fromTaskId: report.fromTaskId,
-        fromRoomId: report.fromRoomId,
+    if (!bound) {
+      const recv = handle.receiveMessage({
+        workId: parent.workId,
+        kind: 'result',
+        dedupKey: `call:${reportCallId(report.id)}:result`,
+        senderAddress: `room-report:${room.id}:${report.id}`,
+        senderBotId: report.botId,
+        bodyRef: long?.bodyRef,
+        bodyPreview: body.slice(0, 400),
+        payload: resultMeta,
+        wake: true,
       })
-      if (fallbackParent) {
-        const recv = handle.receiveMessage({
-          workId: fallbackParent.workId,
-          kind: 'result',
-          dedupKey: `call:${reportCallId(report.id)}:result`,
-          senderAddress: `room-report:${room.id}:${report.id}`,
-          senderBotId: report.botId,
-          bodyRef: long?.bodyRef,
-          bodyPreview: body.slice(0, 400),
-          payload: resultMeta,
-          wake: true,
-        })
-        if (recv.readyEnqueued || recv.work?.status === 'queued') {
-          kickIds.add(fallbackParent.workId)
-        }
+      if (recv.readyEnqueued || recv.work?.status === 'queued') {
+        kickIds.add(parent.workId)
       }
     }
     for (const parentId of kickIds) {

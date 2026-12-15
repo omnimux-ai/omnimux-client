@@ -587,6 +587,7 @@ async function mountRuntime(ctx, domain, options = {}) {
 
   const ledger = createLedgerService({
     dshHome: getDshHome(),
+    openAppendFile: options.openLedgerFile,
     isReadOnly: () => scheduler?.isReadOnly?.() === true,
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })

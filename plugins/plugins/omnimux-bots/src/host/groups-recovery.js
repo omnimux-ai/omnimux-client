@@ -400,17 +400,35 @@ export function createGroupRecovery({
     if (!writableCoordDb()) return
     const db = coordDb()
     const blocked = new Set()
-    for (const room of Object.values(getState().rooms ?? {})) {
+    const deferred = new Set()
+    async function repair(roomId) {
       try {
-        await mutateRoom(room.id, async target => {
+        await mutateRoom(roomId, async target => {
           const before = target.seq
           const previous = target.log
-          await reconcileLedger(target)
+          try {
+            await reconcileLedger(target)
+          } catch (error) {
+            // Only retry ledger reconciliation, never a failed state commit.
+            // An uncertain write is reported separately as unknown-delivery.
+            if (error?.code !== 'EIO' || deferred.has(roomId)) throw error
+            deferred.add(roomId)
+            return { __skipSave: true }
+          }
           if (target.seq === before && JSON.stringify(previous) === JSON.stringify(target.log)) return { __skipSave: true }
         })
       } catch (error) {
-        blocked.add(room.id)
+        blocked.add(roomId)
         warn('Group history could not be reconciled', error)
+      }
+    }
+    for (const room of Object.values(getState().rooms ?? {})) await repair(room.id)
+    if (deferred.size) {
+      // One shared delay outside the state lock, before any invitations run.
+      await new Promise(resolve => setTimeout(resolve, 50))
+      for (const roomId of deferred) {
+        if (runtime.disposed || !writableCoordDb()) return
+        await repair(roomId)
       }
     }
     const works = db.listWorks({ kind: 'room_work', activeOnly: true, limit: -1 })
