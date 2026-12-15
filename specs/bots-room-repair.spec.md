@@ -16,7 +16,7 @@
 
 ## 回归验证
 
-在同一工作树中固定测试和输入。运行 `node --test --test-name-pattern='^(cold ledger |recovered group (post|reports?) |group reports never |older group report )' plugins/plugins/omnimux-bots/src/host/{groups,groups-runtime-modules,ledger}.test.js`。用 Node 模块加载钩子仅将 `groups-recovery.js`、`ledger.js` 和 `room-reports.js` 撤回到 `105cabb1`，保留同一账本打开函数注入。撤回后 14 项失败、4 项对照通过。首版修复 `6a6b9c69` 仍有 5 项失败，`c74eb459` 有 4 项失败，`2932e1fd` 有 3 项失败，`90c6fe9c` 有 1 项失败。恢复后 18 项通过。
+在同一工作树中固定测试和输入。运行 `node --test --test-name-pattern='^(cold ledger |recovered group (post|reports?) |group reports never |older group report )' plugins/plugins/omnimux-bots/src/host/{groups,groups-runtime-modules,ledger}.test.js`。用 Node 模块加载钩子仅将 `groups-recovery.js`、`ledger.js` 和 `room-reports.js` 撤回到 `105cabb1`，保留同一账本打开函数注入。撤回后 15 项失败、4 项对照通过。依次换回 `6a6b9c69`、`c74eb459`、`2932e1fd`、`90c6fe9c`、`4ea4c69e`，分别仍有 6、5、4、2、1 项失败。恢复后 19 项通过。
 
 ### 冷启动校对一次失败
 
@@ -73,3 +73,11 @@
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/groups-runtime-modules.test.js`
 - 撤回后失败：`90c6fe9c` 关闭错误等待后，已有正常结果的父工单仍为 waiting，预期为 queued。
 - 恢复后通过：正常结果保留且只触发一次调度。无结果的群回合不能证明已完成，转待核验，不再计为活跃。无输入的主对话回到 idle，仍有必要等待的工单保持 waiting。
+
+### 首次同步打开时的截断确认
+
+- 输入范围：以普通历史、原帖查询或原生消息回执首次打开带半行的账本。分别模拟截短后报错及截短成功后同步失败。正常文件和只读打开沿用现有测试。
+- 性质：同步打开修复尾部时须将变更同步到磁盘。任何一次修复无法确认时，可读完整记录，但不能确认投递或推进持久化校对。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/ledger.test.js`
+- 撤回后失败：`4ea4c69e` 查询原帖时未同步截断结果，直接返回原帖，没有按预期拒绝确认。
+- 恢复后通过：三个入口、两种故障均进入结果不明状态。当次及随后查询拒绝确认，校对也不再推进。

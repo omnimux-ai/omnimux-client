@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import fs, { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -276,6 +276,46 @@ test('durable room append rejects an unmanaged target and a read-only ledger', a
   rmSync(ledger.pathOf(book))
   readOnly = true
   await assert.rejects(appendDurable(ledger, book, row), { code: 'readonly' })
+})
+
+test('cold ledger does not confirm posts when synchronous tail repair fails on the first read', async t => {
+  const dshHome = mkdtempSync(join(tmpdir(), 'omx-ledger-sync-'))
+  const ledger = createLedgerService({ dshHome })
+  t.after(async () => {
+    await ledger.close()
+    rmSync(dshHome, { recursive: true, force: true })
+  })
+  mkdirSync(ledger.dir, { recursive: true })
+  for (const stage of ['sync', 'truncate']) {
+    for (const entry of ['post', 'relay', 'history']) {
+      const book = 'group-' + stage + '-' + entry
+      const row = { seq: 1, openingPost: true, from: 'user', postKey: 'pending', relaySessionId: 'relay', relayMessageIds: ['message'] }
+      writeFileSync(ledger.pathOf(book), JSON.stringify(row) + '\n{"seq":2')
+      const truncate = fs.ftruncateSync
+      let attempts = 0
+      const fault = () => {
+        attempts++
+        throw Object.assign(new Error('Uncertain tail repair'), { code: 'EIO' })
+      }
+      const lookup = () => ledger.findByPostKey(book, 'pending')
+      const relay = () => ledger.findRelayPosts(book, 'relay', ['message'], [])
+      try {
+        if (stage === 'sync') t.mock.method(fs, 'fsyncSync', fault)
+        else t.mock.method(fs, 'ftruncateSync', (fd, size) => {
+          truncate(fd, size)
+          fault()
+        })
+        if (entry === 'history') assert.deepEqual(ledger.records(book), [row])
+        else assert.throws(entry === 'post' ? lookup : relay, { code: 'unknown-delivery' })
+        assert.equal(attempts, 1)
+      } finally {
+        t.mock.restoreAll()
+      }
+      assert.throws(lookup, { code: 'unknown-delivery' })
+      assert.throws(relay, { code: 'unknown-delivery' })
+      await assert.rejects(ledger.reconcileRoom(book, { seq: 0, log: [] }), { code: 'unknown-delivery' })
+    }
+  }
 })
 
 test('cold ledger keeps the confirmed view after a failed append and rollback', async t => {

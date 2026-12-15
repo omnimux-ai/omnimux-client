@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
-import {
+import fs, {
   chmodSync,
   closeSync,
   constants,
   fstatSync,
-  ftruncateSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -374,6 +373,7 @@ export function createLedgerService({
         // unconfirmed truncation or rollback on its behalf.
         if (canWrite && !writing.has(book) && !uncertainBooks.has(book)) {
           let writeFd
+          let repairing = false
           try {
             const located = locateBook(book)
             writeFd = openSync(located.path, constants.O_RDWR | noFollowFlags)
@@ -381,10 +381,13 @@ export function createLedgerService({
             if (!matchesFile({ ino, dev }, current) || current.size !== buf.length || !writes()) {
               throw ledgerError('unavailable', 'The ledger file moved before repair.')
             }
-            ftruncateSync(writeFd, parsed.validEndOffset)
+            repairing = true
+            fs.ftruncateSync(writeFd, parsed.validEndOffset)
+            fs.fsyncSync(writeFd)
             size = parsed.validEndOffset
             torn = false
           } catch (error) {
+            if (repairing) uncertainBooks.add(book)
             warn('omnimux-bots: ledger tail-truncation self-heal failed', error)
           } finally {
             if (writeFd !== undefined) {
@@ -429,6 +432,13 @@ export function createLedgerService({
       durable: canWrite && buf !== undefined && !torn,
     }
     setBook(book, entry)
+    return entry
+  }
+
+  function openForReceipt(book) {
+    // The first lookup can itself encounter an uncertain repair in open().
+    const entry = open(book)
+    if (uncertainBooks.has(book)) throw ledgerError('unknown-delivery', 'The last ledger write could not be verified.')
     return entry
   }
 
@@ -963,13 +973,9 @@ export function createLedgerService({
     append,
     appendDurable,
     reconcileRoom,
-    findByPostKey: (book, postKey) => {
-      if (uncertainBooks.has(book)) throw ledgerError('unknown-delivery', 'The last ledger write could not be verified.')
-      return viewOf(open(book)).posts.get(postKey)
-    },
+    findByPostKey: (book, postKey) => viewOf(openForReceipt(book)).posts.get(postKey),
     findRelayPosts: (book, sessionId, messageIds, contextIds) => {
-      if (uncertainBooks.has(book)) throw ledgerError('unknown-delivery', 'The last ledger write could not be verified.')
-      const entry = open(book)
+      const entry = openForReceipt(book)
       if (entry.readError) throw ledgerError('unknown-delivery', 'The group relay ledger could not be verified.', entry.readError)
       const index = viewOf(entry).relayPosts.get(sessionId)
       const rows = new Map()
