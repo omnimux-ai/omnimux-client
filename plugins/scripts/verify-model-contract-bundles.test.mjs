@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { writePluginGenerationCoreBundle } from '../packages/generation-capabilities/scripts/bundle.mjs'
-import { writePluginModelContractsBundle } from '../packages/client-shared/scripts/bundle-model-contracts.mjs'
+import {
+  buildGenerationCoreBundle,
+  computeGenerationCoreDigest,
+  writePluginGenerationCoreBundle,
+} from '../packages/generation-capabilities/scripts/bundle.mjs'
+import {
+  buildClientSharedBundle,
+  buildModelContractsBundle,
+  computeClientSharedDigest,
+  computeModelContractsDigest,
+  writeClientSharedBundle,
+  writePluginModelContractsBundle,
+} from '../packages/client-shared/scripts/bundle-model-contracts.mjs'
 import { verifyModelContractBundles } from './verify-model-contract-bundles.mjs'
 
 function makeFixtureWorkspace(t, files) {
@@ -183,4 +194,106 @@ test('live repository passes model-contract bundle and anti-duplication verifica
   const pluginsWorkspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
   const res = await verifyModelContractBundles({ pluginsWorkspaceRoot })
   assert.equal(res.ok, true, res.problems.join('\n'))
+})
+
+test('CRLF and LF source checkouts yield identical digests and LF outputs across shared bundles', async (t) => {
+  const lfBase = {
+    ...minimalPackages(),
+    'packages/generation-capabilities/src/assets.js': [
+      '// Multi-line header comment',
+      'export function canonicalMime(m) {',
+      '  return m.toLowerCase()',
+      '}',
+      '',
+    ].join('\n'),
+    'packages/generation-capabilities/src/candidate.js': '/**\n * Candidate check\n */\nexport const candidateOk = true\n',
+    'packages/client-shared/src/model-contracts.js': [
+      '// Model contracts banner comment',
+      'export const LEGACY_OPERATION_MAP = Object.freeze({',
+      '  i2v: "first_frame",',
+      '  t2v: "text_to_video",',
+      '})',
+      '',
+    ].join('\n'),
+    'packages/client-shared/src/templates/featured-apps-data.js': [
+      'export const FEATURED_APPS_LIST = [',
+      '  { id: "demo", label: "Demo App" },',
+      ']',
+      '',
+    ].join('\n'),
+    'packages/client-shared/src/presets/gxgen-presets.js': 'export const GXGEN = [{ id: "g1" }]\n',
+    'packages/client-shared/src/presets/catalog.js': [
+      "import { GXGEN } from './gxgen-presets.js'",
+      'export const PRESETS = GXGEN',
+      '',
+    ].join('\n'),
+    'plugins/demo/package.json': JSON.stringify({
+      name: 'demo',
+      version: '0.1.0',
+      files: ['src', 'lib/generation-core.js', 'lib/model-contracts.js'],
+      scripts: { build: 'node scripts/build-client.mjs' },
+    }),
+    'plugins/demo/scripts/build-client.mjs': [
+      "import { writePluginGenerationCoreBundle } from '../../../packages/generation-capabilities/scripts/bundle.mjs'",
+      "import { writePluginModelContractsBundle } from '../../../packages/client-shared/scripts/bundle-model-contracts.mjs'",
+      'await writePluginGenerationCoreBundle(import.meta.dirname)',
+      'await writePluginModelContractsBundle(import.meta.dirname)',
+    ].join('\n'),
+  }
+
+  const crlfFixture = Object.fromEntries(
+    Object.entries(lfBase).map(([rel, content]) => [rel, content.replace(/\n/g, '\r\n')]),
+  )
+  const lfRoot = makeFixtureWorkspace(t, lfBase)
+  const crlfRoot = makeFixtureWorkspace(t, crlfFixture)
+
+  const lfGenRoot = join(lfRoot, 'packages', 'generation-capabilities')
+  const crlfGenRoot = join(crlfRoot, 'packages', 'generation-capabilities')
+  assert.equal(computeGenerationCoreDigest(crlfGenRoot), computeGenerationCoreDigest(lfGenRoot))
+
+  const [lfGenBuilt, crlfGenBuilt] = await Promise.all([
+    buildGenerationCoreBundle({ coreRoot: lfGenRoot }),
+    buildGenerationCoreBundle({ coreRoot: crlfGenRoot }),
+  ])
+  assert.equal(crlfGenBuilt.sha256, lfGenBuilt.sha256)
+  assert.equal(crlfGenBuilt.code, lfGenBuilt.code)
+  assert.equal(lfGenBuilt.code.includes('\r'), false)
+
+  const lfSharedRoot = join(lfRoot, 'packages', 'client-shared')
+  const crlfSharedRoot = join(crlfRoot, 'packages', 'client-shared')
+  assert.equal(computeModelContractsDigest(crlfSharedRoot), computeModelContractsDigest(lfSharedRoot))
+
+  const [lfModelBuilt, crlfModelBuilt] = await Promise.all([
+    buildModelContractsBundle({ clientSharedRoot: lfSharedRoot }),
+    buildModelContractsBundle({ clientSharedRoot: crlfSharedRoot }),
+  ])
+  assert.equal(crlfModelBuilt.sha256, lfModelBuilt.sha256)
+  assert.equal(crlfModelBuilt.code, lfModelBuilt.code)
+  assert.equal(lfModelBuilt.code.includes('\r'), false)
+
+  const sharedTargets = [
+    { entry: 'src/templates/featured-apps-data.js', sourceFiles: ['src/templates/featured-apps-data.js'], outName: 'featured-apps-data.js' },
+    { entry: 'src/presets/catalog.js', sourceFiles: ['src/presets/catalog.js', 'src/presets/gxgen-presets.js'], outName: 'presets-catalog.js' },
+  ]
+  for (const target of sharedTargets) {
+    assert.equal(
+      computeClientSharedDigest(crlfSharedRoot, target.sourceFiles),
+      computeClientSharedDigest(lfSharedRoot, target.sourceFiles),
+    )
+    const lfOut = await writeClientSharedBundle(join(lfRoot, 'plugins', 'demo'), { ...target, clientSharedRoot: lfSharedRoot, quiet: true })
+    const crlfOut = await writeClientSharedBundle(join(crlfRoot, 'plugins', 'demo'), { ...target, clientSharedRoot: crlfSharedRoot, quiet: true })
+    assert.equal(crlfOut.sha256, lfOut.sha256)
+    assert.equal(readFileSync(crlfOut.outFile, 'utf8'), readFileSync(lfOut.outFile, 'utf8'))
+    assert.equal(readFileSync(crlfOut.outFile, 'utf8').includes('\r'), false)
+  }
+
+  // Simulate LF-committed plugin bundles checked against a Windows CRLF source tree.
+  await writePluginGenerationCoreBundle(join(crlfRoot, 'plugins', 'demo'), { coreRoot: lfGenRoot, quiet: true })
+  await writePluginModelContractsBundle(join(crlfRoot, 'plugins', 'demo'), { clientSharedRoot: lfSharedRoot, quiet: true })
+  const crossPlatformCheck = await verifyModelContractBundles({
+    pluginsWorkspaceRoot: crlfRoot,
+    generationCoreRoot: crlfGenRoot,
+    clientSharedRoot: crlfSharedRoot,
+  })
+  assert.equal(crossPlatformCheck.ok, true, crossPlatformCheck.problems.join('\n'))
 })

@@ -1,10 +1,13 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import * as esbuild from 'esbuild'
 import { writePluginGenerationCoreBundle } from '../../../packages/generation-capabilities/scripts/bundle.mjs'
+import {
+  writeClientSharedBundle,
+  writePluginModelContractsBundle,
+} from '../../../packages/client-shared/scripts/bundle-model-contracts.mjs'
 import { writePluginHostKitBundle } from '../../../packages/host-kit/scripts/bundle.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -27,55 +30,27 @@ let bundledReleaseMarker = false
 // Host loads src directly; its rule facades must resolve only this packaged bundle.
 await writePluginGenerationCoreBundle(destination, { fallbackEsbuild: esbuild })
 
-async function writeClientSharedHostBundle({ clientSharedRoot, destination, entry, sourceFiles, outName }) {
-  const sourceHash = createHash('sha256')
-  for (const file of sourceFiles) {
-    sourceHash.update(file).update('\0').update(readFileSync(join(clientSharedRoot, file))).update('\0')
-  }
-  const bundleResult = await esbuild.build({
-    absWorkingDir: clientSharedRoot,
-    entryPoints: [entry],
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    target: 'es2022',
-    write: false,
-    metafile: true,
-    logLevel: 'info',
-    banner: { js: `// Generated from @omnimux/client-shared; source-sha256: ${sourceHash.digest('hex')}` },
-  })
-  if (Object.values(bundleResult.metafile.outputs).some((output) => output.imports.length > 0)) {
-    throw new Error(`${outName} host bundle contains external runtime imports`)
-  }
-  const bundleCode = bundleResult.outputFiles[0]?.text
-  if (!bundleCode) throw new Error(`esbuild produced no ${outName} host bundle output`)
-  const outPath = join(destination, 'lib', outName)
-  mkdirSync(dirname(outPath), { recursive: true })
-  writeFileSync(outPath, bundleCode)
-  console.log(`wrote ${outPath} (${Buffer.byteLength(bundleCode, 'utf8')} bytes)`)
-}
-
 const clientSharedRoot = join(root, '..', '..', 'packages', 'client-shared')
-await writeClientSharedHostBundle({
+await writeClientSharedBundle(destination, {
   clientSharedRoot,
-  destination,
   entry: 'src/templates/featured-apps-data.js',
   sourceFiles: ['src/templates/featured-apps-data.js'],
   outName: 'featured-apps-data.js',
+  fallbackEsbuild: esbuild,
+  logLevel: 'info',
 })
-await writeClientSharedHostBundle({
+await writeClientSharedBundle(destination, {
   clientSharedRoot,
-  destination,
   entry: 'src/presets/catalog.js',
   sourceFiles: ['src/presets/catalog.js', 'src/presets/gxgen-presets.js'],
   outName: 'presets-catalog.js',
+  fallbackEsbuild: esbuild,
+  logLevel: 'info',
 })
-await writeClientSharedHostBundle({
+await writePluginModelContractsBundle(destination, {
   clientSharedRoot,
-  destination,
-  entry: 'src/model-contracts.js',
-  sourceFiles: ['src/model-contracts.js'],
-  outName: 'model-contracts.js',
+  fallbackEsbuild: esbuild,
+  logLevel: 'info',
 })
 
 await writePluginHostKitBundle(destination, { fallbackEsbuild: esbuild })

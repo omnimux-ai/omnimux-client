@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -46,63 +46,129 @@ function resolveEsbuild(clientSharedRoot, opts) {
 }
 
 /**
- * Compute deterministic raw-byte SHA-256 over `MODEL_CONTRACTS_SOURCES`.
+ * Compute deterministic LF-normalized SHA-256 over arbitrary `@omnimux/client-shared` source files.
  * @param {string} [clientSharedRoot]
+ * @param {readonly string[]} [sourceFiles]
  * @returns {string}
  */
-export function computeModelContractsDigest(clientSharedRoot = CLIENT_SHARED_ROOT) {
+export function computeClientSharedDigest(
+  clientSharedRoot = CLIENT_SHARED_ROOT,
+  sourceFiles = MODEL_CONTRACTS_SOURCES,
+) {
   const hash = createHash('sha256')
-  for (const file of MODEL_CONTRACTS_SOURCES) {
-    hash.update(file).update('\0').update(readFileSync(join(clientSharedRoot, file))).update('\0')
+  for (const file of sourceFiles) {
+    const posixFile = file.split(sep).join('/')
+    const normalized = readFileSync(join(clientSharedRoot, file), 'utf8').replace(/\r\n/g, '\n')
+    hash.update(posixFile).update('\0').update(normalized, 'utf8').update('\0')
   }
   return hash.digest('hex')
 }
 
 /**
- * Compile `@omnimux/client-shared/model-contracts` into a self-contained neutral ESM bundle.
- * @param {{ clientSharedRoot?: string, esbuild?: typeof import('esbuild'), fallbackEsbuild?: typeof import('esbuild') }} [opts]
+ * Compute deterministic LF-normalized SHA-256 over `MODEL_CONTRACTS_SOURCES`.
+ * @param {string} [clientSharedRoot]
+ * @returns {string}
+ */
+export function computeModelContractsDigest(clientSharedRoot = CLIENT_SHARED_ROOT) {
+  return computeClientSharedDigest(clientSharedRoot, MODEL_CONTRACTS_SOURCES)
+}
+
+/**
+ * Compile a `@omnimux/client-shared` entry into a self-contained neutral ESM bundle.
+ * @param {{
+ *   clientSharedRoot?: string,
+ *   entry?: string,
+ *   sourceFiles?: readonly string[],
+ *   outName?: string,
+ *   esbuild?: typeof import('esbuild'),
+ *   fallbackEsbuild?: typeof import('esbuild'),
+ *   logLevel?: import('esbuild').LogLevel,
+ * }} [opts]
  * @returns {Promise<{ sha256: string, code: string }>}
  */
-export async function buildModelContractsBundle(opts = {}) {
+export async function buildClientSharedBundle(opts = {}) {
   const clientSharedRoot = opts.clientSharedRoot ?? CLIENT_SHARED_ROOT
+  const entry = opts.entry ?? 'src/model-contracts.js'
+  const sourceFiles = opts.sourceFiles ?? MODEL_CONTRACTS_SOURCES
+  const outName = opts.outName ?? 'model-contracts.js'
+  const logLevel = opts.logLevel ?? 'silent'
   const esbuild = resolveEsbuild(clientSharedRoot, opts)
-  const sha256 = computeModelContractsDigest(clientSharedRoot)
+  const sha256 = computeClientSharedDigest(clientSharedRoot, sourceFiles)
   const result = await esbuild.build({
     absWorkingDir: clientSharedRoot,
-    entryPoints: ['src/model-contracts.js'],
+    entryPoints: [entry],
     bundle: true,
     format: 'esm',
     platform: 'neutral',
     target: 'es2022',
     write: false,
     metafile: true,
-    logLevel: 'silent',
+    logLevel,
     banner: { js: `// Generated from @omnimux/client-shared; source-sha256: ${sha256}` },
   })
   const hasExternalImports = Object.values(result.metafile?.outputs ?? {})
     .some((output) => (output.imports ?? []).length > 0)
   if (hasExternalImports) {
-    throw new Error('model-contracts host bundle contains external runtime imports')
+    throw new Error(`${outName} host bundle contains external runtime imports`)
   }
-  const code = result.outputFiles?.[0]?.text
-  if (!code) throw new Error('esbuild produced no model-contracts host bundle output')
+  const rawCode = result.outputFiles?.[0]?.text
+  if (!rawCode) throw new Error(`esbuild produced no ${outName} host bundle output`)
+  const code = rawCode.replace(/\r\n/g, '\n')
   return { sha256, code }
 }
 
 /**
- * Build and write `<destinationDir>/lib/model-contracts.js`.
- * @param {string} destinationDir
- * @param {{ clientSharedRoot?: string, esbuild?: typeof import('esbuild'), fallbackEsbuild?: typeof import('esbuild'), quiet?: boolean }} [opts]
+ * Compile `@omnimux/client-shared/model-contracts` into a self-contained neutral ESM bundle.
+ * @param {{ clientSharedRoot?: string, esbuild?: typeof import('esbuild'), fallbackEsbuild?: typeof import('esbuild'), logLevel?: import('esbuild').LogLevel }} [opts]
+ * @returns {Promise<{ sha256: string, code: string }>}
  */
-export async function writePluginModelContractsBundle(destinationDir, opts = {}) {
-  const { sha256, code } = await buildModelContractsBundle(opts)
-  const outFile = join(resolve(destinationDir), 'lib', 'model-contracts.js')
+export async function buildModelContractsBundle(opts = {}) {
+  return buildClientSharedBundle({
+    ...opts,
+    entry: 'src/model-contracts.js',
+    sourceFiles: MODEL_CONTRACTS_SOURCES,
+    outName: 'model-contracts.js',
+  })
+}
+
+/**
+ * Build and write `<destinationDir>/lib/<outName>`.
+ * @param {string} destinationDir
+ * @param {{
+ *   clientSharedRoot?: string,
+ *   entry?: string,
+ *   sourceFiles?: readonly string[],
+ *   outName?: string,
+ *   esbuild?: typeof import('esbuild'),
+ *   fallbackEsbuild?: typeof import('esbuild'),
+ *   logLevel?: import('esbuild').LogLevel,
+ *   quiet?: boolean,
+ * }} [opts]
+ */
+export async function writeClientSharedBundle(destinationDir, opts = {}) {
+  const outName = opts.outName ?? 'model-contracts.js'
+  const { sha256, code } = await buildClientSharedBundle({ ...opts, outName })
+  const outFile = join(resolve(destinationDir), 'lib', outName)
   mkdirSync(dirname(outFile), { recursive: true })
   writeFileSync(outFile, code, 'utf8')
   if (!opts.quiet) {
     console.log(`wrote ${outFile} (${Buffer.byteLength(code, 'utf8')} bytes, source-sha256=${sha256.slice(0, 12)})`)
   }
   return { outFile, sha256, code }
+}
+
+/**
+ * Build and write `<destinationDir>/lib/model-contracts.js`.
+ * @param {string} destinationDir
+ * @param {{ clientSharedRoot?: string, esbuild?: typeof import('esbuild'), fallbackEsbuild?: typeof import('esbuild'), logLevel?: import('esbuild').LogLevel, quiet?: boolean }} [opts]
+ */
+export async function writePluginModelContractsBundle(destinationDir, opts = {}) {
+  return writeClientSharedBundle(destinationDir, {
+    ...opts,
+    entry: 'src/model-contracts.js',
+    sourceFiles: MODEL_CONTRACTS_SOURCES,
+    outName: 'model-contracts.js',
+  })
 }
 
 /**
