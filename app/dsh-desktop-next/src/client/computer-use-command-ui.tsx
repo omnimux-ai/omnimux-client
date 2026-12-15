@@ -80,8 +80,8 @@ export function ComputerUsePluginArtwork({ size = 36, className }: IconProps) {
           y2="28"
           gradientUnits="userSpaceOnUse"
         >
-          <stop stopColor="#54ECE7" />
-          <stop offset="1" stopColor="#658EFF" />
+          <stop stopColor="#54ECE7" />{/* exempt-ui03: 官方计算机操作渐变图标停靠色 */}
+          <stop offset="1" stopColor="#658EFF" />{/* exempt-ui03: 官方计算机操作渐变图标停靠色 */}
         </linearGradient>
       </defs>
     </svg>
