@@ -62,30 +62,20 @@ export function apply(ctx) {
     }, 'omnimux-bots: layout panelInfo')
   })
 
-  // Bots can restore their roster before the first Host session list arrives.
-  // A retained session can already open even if it has no catalog row yet.
-  let navigation = 0
+  // The roster can restore before the Host session list. Workspace owns the
+  // retry so its automatic startup navigation can wait for this selection.
   function openSession(sessionId) {
-    const request = ++navigation
-    const sessions = sessionsSnapshot
+    const workspace = ctx.uiWorkspace
     try {
-      return ctx.uiWorkspace.openSession(sessionId)
+      return workspace.openSession(sessionId)
     } catch (error) {
-      if (error?.message !== 'sessions.retain: unknown session ' + sessionId || !sessions?.refresh) throw error
+      if (error?.message !== 'sessions.retain: unknown session ' + sessionId
+        || typeof workspace.openSessionAfterCatalogRefresh !== 'function') throw error
     }
-
-    const signal = layoutRef?.beginNavigation?.()
-    const current = () => request === navigation && sessionsSnapshot === sessions && !signal?.aborted
-    const unavailable = () => {
-      if (current()) ctx.get('contextMenus')?.notify(t('unavailable'))
-      return false
-    }
-    return sessions.refresh().then(() => {
-      if (!current()) return false
-      if (!Object.hasOwn(sessions.list.getSnapshot().byId, sessionId)) return unavailable()
-      ctx.uiWorkspace.openSession(sessionId)
-      return true
-    }, unavailable)
+    return workspace.openSessionAfterCatalogRefresh(sessionId).then(result => {
+      if (result === 'unavailable') ctx.get('contextMenus')?.notify(t('unavailable'))
+      return result === 'opened'
+    })
   }
   const openWorkspace = (workspaceId, adopt) => ctx.uiWorkspace?.openWorkspace?.(workspaceId, adopt)
   let sessionsSnapshot = null

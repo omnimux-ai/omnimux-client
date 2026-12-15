@@ -70,6 +70,16 @@ Reject a missing or skipped required bundle, profile selection loss, duplicate c
 - 恢复后通过：合成配置的内置组中 App Cast 为 disabled，电脑操作仍按原值启用，输入文件字节未变。
 - 兄弟路径：同时覆盖首次载入的待应用补丁和运行时配置重读。
 
+### 首次会话列表到达时自动恢复抢占 Bot 导航
+
+- 输入范围：工作区已就绪、首次会话列表仍在加载，期间点击单个或多个 Bot、选择面板、切换工作区，或者目录缺项、刷新失败。
+- 性质：最后一次明确导航优先。有效目标只打开一次，默认恢复不得取消它。目标缺失或刷新失败时仍可正常恢复工作区。
+- 属性用例：`app/dsh-desktop-next/tests/workspace-cold-navigation.spec.ts`
+- 撤回后失败：用 RC.2 实际会话管理器、工作区和布局服务重现。首份列表发布就绪通知时，自动恢复先取消在途导航，调用返回 false，选中列表为空。
+- 恢复后通过：同一通知顺序下只打开明确选中的会话。缺项时仍建立默认会话，重复选择面板、连续点击和切换工作区不会回跳，刷新失败后再次成功时恢复工作区。
+- 覆盖边界：测试执行安装包内客户端服务，目录传输与历史记录使用隔离夹具。
+- 兄弟路径：树、详情和工具卡通过统一入口请求工作区打开会话。已有会话仍走同步路径。
+
 ## 旧标准变更
 
 - `app/dsh-desktop-next/tests/upstream-family/official-computer-use-row.spec.ts` :: `*`

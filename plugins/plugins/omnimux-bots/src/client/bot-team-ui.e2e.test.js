@@ -3806,7 +3806,7 @@ test('edit dialog does not overwrite an avatar changed elsewhere while it is ope
   assert.equal(h.db.bots[0].avatar.shape, 'g1:octo.crown.bowtie.focus')
 })
 
-async function mountBotNavigation(t, { beforeOpen, sessions, layout } = {}) {
+async function mountBotNavigation(t, { beforeOpen, onColdOpen, sessions, layout } = {}) {
   const notices = []
   const h = mountHarness(t, {
     initialSnapshot: {
@@ -3865,10 +3865,18 @@ async function mountBotNavigation(t, { beforeOpen, sessions, layout } = {}) {
       return () => {}
     },
     omnimuxHubEventClient: h.events,
-    uiWorkspace: { openSession: id => {
-      beforeOpen?.(id)
-      openedSessions.push(id)
-    } },
+    uiWorkspace: {
+      openSession: id => {
+        beforeOpen?.(id)
+        openedSessions.push(id)
+        layout?.selectPanel?.(null)
+      },
+      openSessionAfterCatalogRefresh: onColdOpen && (async id => {
+        const result = await onColdOpen(id)
+        if (result === 'opened') openedSessions.push(id)
+        return result
+      }),
+    },
     get: key => key === 'contextMenus' ? { notify: message => notices.push(message) } : undefined,
     reflect: { provide: () => () => {} },
     slots: fakeSlots,
@@ -3954,6 +3962,14 @@ test('Bot navigation waits for a cold catalog once and never overrides a newer s
   }
   const { openSession, openedSessions, notices } = await mountBotNavigation(t, {
     sessions, layout,
+    async onColdOpen(id) {
+      // The desktop contract suite exercises the installed Workspace service.
+      // This fixture drives its outcomes through the Bot entry point.
+      const signal = layout.beginNavigation()
+      const ready = await sessions.refresh().then(() => true, () => false)
+      if (signal.aborted) return 'superseded'
+      return ready && Object.hasOwn(sessions.list.getSnapshot().byId, id) ? 'opened' : 'unavailable'
+    },
     beforeOpen(id) {
       if (id === 'broken') throw new Error('unrelated navigation failure')
       if (!known.has(id)) throw new Error('sessions.retain: unknown session ' + id)
