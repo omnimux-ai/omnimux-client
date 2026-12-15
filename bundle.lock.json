@@ -14,10 +14,10 @@
     },
     {
       "name": "omnimux-analytics",
-      "version": "0.2.4",
+      "version": "0.2.5",
       "path": "plugins/plugins/omnimux-analytics",
       "spec": "link:../../plugins/plugins/omnimux-analytics",
-      "contentHash": "sha256:6d943285eb1bef54f099067d8e467cd210a6ccfa8841d2f071edd6853842bc53"
+      "contentHash": "sha256:4d22af32184529e3f243a6f3b7138190314dcab52ba7fd261e8a6dad5d7aa0ba"
     },
     {
       "name": "omnimux-assets",
@@ -91,10 +91,10 @@
     },
     {
       "name": "omnimux-video",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "path": "plugins/plugins/omnimux-video",
       "spec": "link:../../plugins/plugins/omnimux-video",
-      "contentHash": "sha256:686a7917ddb796288c7262de3306f46063ec913bdb335c150850dd3911cb1b1d"
+      "contentHash": "sha256:06cae22d7b587a473f58d5d5634b07eb3569028bebc1bd5493a76d89b65ad3ea"
     },
     {
       "name": "omnimux-viewer",
