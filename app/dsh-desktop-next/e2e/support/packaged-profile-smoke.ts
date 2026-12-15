@@ -14,10 +14,17 @@ import {
   seedLegacyOmnimuxProfile,
 } from './legacy-profile-fixture.ts'
 import type { RuntimeOracleOptions } from './runtime-oracle.ts'
+import {
+  PackagedSmokeFailureError,
+  classifyPackagedSmokeError,
+  summarizeGatewayRequests,
+  type PackagedProfileAttemptTiming,
+} from './packaged-smoke-diagnostics.ts'
 import { ScriptedGateway } from './scripted-gateway.ts'
 
 interface PackagedProfileSession {
   readonly page: Page
+  readonly lastQuitElapsedMs?: number
   dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
   close(options?: { skipOracleAssert?: boolean; skipDiagnosticsAssert?: boolean }): Promise<void>
 }
@@ -46,8 +53,17 @@ export interface PackagedProfileScenario {
 }
 
 export class PackagedProfileSmokeError extends Error {
-  constructor(readonly stage: string, cause: unknown) {
+  readonly stage: string
+  readonly attempts: readonly PackagedProfileAttemptTiming[]
+
+  constructor(
+    stage: string,
+    cause: unknown,
+    attempts: readonly PackagedProfileAttemptTiming[] = [],
+  ) {
     super(`Packaged profile smoke failed at ${stage}`, { cause })
+    this.stage = stage
+    this.attempts = attempts
   }
 }
 
@@ -70,15 +86,21 @@ function canonicalPath(path: string): string {
 }
 
 /** Exercise both profile states against the real packaged renderer and Host. */
+export interface RunPackagedProfileSmokeOptions {
+  readonly onAttempt?: (attempt: PackagedProfileAttemptTiming) => void
+}
+
 export async function runPackagedProfileSmoke(
   launch: LaunchPackagedProfile,
   expectedVersion: string,
+  options?: RunPackagedProfileSmokeOptions,
 ): Promise<PackagedProfileScenario[]> {
   const gateway = await ScriptedGateway.start()
   const countCatalogPricingRequests = () => gateway.getRequests().filter(({ method, pathname }) => (
     method === 'GET' && pathname === '/api/pricing'
   )).length
   const results: PackagedProfileScenario[] = []
+  const attempts: PackagedProfileAttemptTiming[] = []
   let freshDocumentLanguage: string | undefined
   try {
     for (const profile of ['fresh', 'upgraded'] as const) {
@@ -94,7 +116,22 @@ export async function runPackagedProfileSmoke(
         const expectedDocumentLanguage = legacy ? (legacyLocale === 'zh' ? 'zh-CN' : 'en') : undefined
         for (const boot of ['first', 'restart'] as const) {
           let session: PackagedProfileSession | undefined
+          let closeQuitElapsedMs: number | undefined
           let stage = 'launch'
+          const attemptStartedAt = Date.now()
+          let stageStartedAt = attemptStartedAt
+          const stageMs: Record<string, number> = {}
+          const enterStage = (nextStage: string) => {
+            const now = Date.now()
+            stageMs[stage] = (stageMs[stage] ?? 0) + Math.max(0, now - stageStartedAt)
+            stage = nextStage
+            stageStartedAt = now
+          }
+          const finishCurrentStage = () => {
+            const now = Date.now()
+            stageMs[stage] = (stageMs[stage] ?? 0) + Math.max(0, now - stageStartedAt)
+            stageStartedAt = now
+          }
           try {
             gateway.clearLogs()
             session = await launch(sandbox, {
@@ -102,7 +139,7 @@ export async function runPackagedProfileSmoke(
               env: { OMNIMUX_BASE_URL: `${gateway.baseUrl}/v1` },
               oracleOptions: RUNTIME_ORACLE_OPTIONS,
             })
-            stage = 'onboarding'
+            enterStage('onboarding')
             await session.dismissPreviewNoticeIfPresent()
             const { page } = session
             const rail = page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]')
@@ -119,7 +156,7 @@ export async function runPackagedProfileSmoke(
             await rail.waitFor({ state: 'visible', timeout: 25_000 })
             await guide.waitFor({ state: 'hidden', timeout: 10_000 })
 
-            stage = 'host-ready'
+            enterStage('host-ready')
             await page.waitForFunction(async () => (await window.desktopNext?.state())?.phase === 'ready', undefined, { timeout: 45_000 })
             const state = await page.evaluate(() => window.desktopNext?.state())
             assert.equal(state?.selected, selectedProfile)
@@ -129,7 +166,7 @@ export async function runPackagedProfileSmoke(
             assert.ok(state?.home)
             assert.equal(canonicalPath(state.home), canonicalPath(sandbox.desktopNextHome))
 
-            stage = 'profile-state'
+            enterStage('profile-state')
             const manifest = readProfileManifest(sandbox, selectedProfile)
             const bundles = manifest.dsh.profile.bundles
             assert.deepEqual(bundles, legacy ? SUPPORTED_LEGACY_BUNDLES : WEB_BUNDLES)
@@ -143,7 +180,7 @@ export async function runPackagedProfileSmoke(
               assert.deepEqual(patches.filter(row => row.id === 'locale').map(row => row.config?.preference), [legacyLocale])
             }
 
-            stage = 'profile-language'
+            enterStage('profile-language')
             if (expectedDocumentLanguage) {
               assert.ok(freshDocumentLanguage)
               assert.notEqual(expectedDocumentLanguage, freshDocumentLanguage)
@@ -158,7 +195,7 @@ export async function runPackagedProfileSmoke(
               assert.equal(documentLanguage, freshDocumentLanguage)
             }
 
-            stage = 'more-menu'
+            enterStage('more-menu')
             const more = rail.locator('[data-omnimux-rail-item="more"]')
             const imageGeneration = page.locator('[data-omnimux-more-item="image-generation"]:visible').first()
             await more.click()
@@ -172,7 +209,7 @@ export async function runPackagedProfileSmoke(
             await page.keyboard.press('Escape')
             await imageGeneration.waitFor({ state: 'hidden', timeout: 10_000 })
 
-            stage = 'catalog-refresh'
+            enterStage('catalog-refresh')
             if (countCatalogPricingRequests() === 0) {
               // A warm cache may omit the startup request. Use the Models Settings refresh action through the Host.
               const catalog = await page.evaluate(async () => {
@@ -192,11 +229,30 @@ export async function runPackagedProfileSmoke(
             const catalogPricingRequests = countCatalogPricingRequests()
             assert.ok(catalogPricingRequests > 0, 'Scripted gateway did not receive the catalog pricing request')
 
-            stage = 'shutdown'
+            enterStage('shutdown')
             await session.close()
+            closeQuitElapsedMs = session.lastQuitElapsedMs
+            const quitElapsedMs = closeQuitElapsedMs
             session = undefined
-            stage = 'scripted-gateway'
-            assert.equal(gateway.getUnexpectedRequests().length, 0)
+            enterStage('scripted-gateway')
+            const unexpectedRequests = gateway.getUnexpectedRequests()
+            if (unexpectedRequests.length > 0) {
+              throw new PackagedSmokeFailureError('scripted-gateway-unexpected', {
+                ...(quitElapsedMs !== undefined ? { quitElapsedMs } : {}),
+                unexpectedGatewayRequests: summarizeGatewayRequests(unexpectedRequests),
+              })
+            }
+            finishCurrentStage()
+            const passedAttempt: PackagedProfileAttemptTiming = {
+              profile,
+              boot,
+              status: 'passed',
+              totalMs: Math.max(0, Date.now() - attemptStartedAt),
+              stageMs,
+              ...(quitElapsedMs !== undefined ? { quitElapsedMs } : {}),
+            }
+            attempts.push(passedAttempt)
+            options?.onAttempt?.(passedAttempt)
             launches.push({
               boot,
               selectedProfile,
@@ -208,12 +264,29 @@ export async function runPackagedProfileSmoke(
               catalogPricingRequests,
             })
           } catch (error) {
+            finishCurrentStage()
+            const quitElapsedMs = closeQuitElapsedMs ?? session?.lastQuitElapsedMs ?? classifyPackagedSmokeError(error).quitElapsedMs
+            const failedAttempt: PackagedProfileAttemptTiming = {
+              profile,
+              boot,
+              status: 'failed',
+              failedStage: stage,
+              totalMs: Math.max(0, Date.now() - attemptStartedAt),
+              stageMs,
+              ...(quitElapsedMs !== undefined ? { quitElapsedMs } : {}),
+            }
+            attempts.push(failedAttempt)
+            options?.onAttempt?.(failedAttempt)
             try {
               await session?.close({ skipOracleAssert: true, skipDiagnosticsAssert: true })
             } catch (cleanupError) {
-              throw new PackagedProfileSmokeError(`${profile}:${boot}:${stage}-and-cleanup`, new AggregateError([error, cleanupError]))
+              throw new PackagedProfileSmokeError(
+                `${profile}:${boot}:${stage}-and-cleanup`,
+                new AggregateError([error, cleanupError]),
+                attempts,
+              )
             }
-            throw new PackagedProfileSmokeError(`${profile}:${boot}:${stage}`, error)
+            throw new PackagedProfileSmokeError(`${profile}:${boot}:${stage}`, error, attempts)
           }
         }
         results.push({ profile, launches })

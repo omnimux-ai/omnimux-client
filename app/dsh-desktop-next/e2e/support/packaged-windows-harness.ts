@@ -7,6 +7,13 @@ import { chromium, type Browser, type Page } from 'playwright'
 import { installAndVerifyWindowsPayload } from '../../scripts/verify-win-installer.ts'
 import { assertSandboxIsolation, buildIsolatedSandboxEnv, type GoldenSandbox } from './electron-harness.ts'
 import { attachRuntimeOracle, readDiagnosticsSummary, type RuntimeOracle, type RuntimeOracleOptions } from './runtime-oracle.ts'
+import {
+  PackagedSmokeFailureError,
+  assertSanitizedDiagnostics,
+  assertSanitizedRuntimeOracle,
+  collectBestEffortCloseContext,
+  sanitizeSurvivingProcessNames,
+} from './packaged-smoke-diagnostics.ts'
 
 interface LaunchPackagedWindowsOptions {
   readonly executablePath: string
@@ -18,6 +25,7 @@ interface LaunchPackagedWindowsOptions {
 
 interface PackagedWindowsSession {
   readonly page: Page
+  readonly lastQuitElapsedMs?: number
   dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
   close(options?: {
     skipOracleAssert?: boolean
@@ -141,21 +149,31 @@ async function waitForMainExit(child: ChildProcess, timeoutMs: number): Promise<
   while (!hasExited(child) && Date.now() < deadline) await delay(100)
 }
 
+interface StopOwnedWindowsResult {
+  forced: boolean
+  quitElapsedMs: number
+  survivingProcessNames: string[]
+}
+
 async function stopOwnedWindowsApp(
   child: ChildProcess,
   appPath: string,
   tracked: Map<number, string>,
   browser?: Browser,
   page?: Page,
-): Promise<boolean> {
+  onQuitElapsed?: (elapsedMs: number) => void,
+): Promise<StopOwnedWindowsResult> {
   try {
     ownedWindowsProcesses(appPath, tracked)
+    const quitStartedAt = Date.now()
 
     if (!hasExited(child) && page && !page.isClosed()) {
       // This is the existing renderer command used by the desktop's Quit action.
       void page.evaluate(() => window.desktopNext?.command({ type: 'quit' })).catch(() => {})
       await waitForMainExit(child, QUIT_GRACE_MS)
     }
+    const quitElapsedMs = Math.max(0, Date.now() - quitStartedAt)
+    onQuitElapsed?.(quitElapsedMs)
 
     // Retain descendants which are already reparented after the app exits.
     let remaining = ownedWindowsProcesses(appPath, tracked)
@@ -163,17 +181,29 @@ async function stopOwnedWindowsApp(
       await delay(1_000)
       remaining = ownedWindowsProcesses(appPath, tracked)
     }
-    if (remaining.length === 0 && hasExited(child)) return false
+    if (remaining.length === 0 && hasExited(child)) {
+      return { forced: false, quitElapsedMs, survivingProcessNames: [] }
+    }
+
+    const sanitizedRemaining = sanitizeSurvivingProcessNames(remaining.map(entry => entry.path ?? 'unknown'))
+    const survivingProcessNames = sanitizedRemaining.length > 0
+      ? sanitizedRemaining
+      : (hasExited(child) ? [] : ['omnimux'])
 
     if (child.pid && !hasExited(child)) {
       killOwnedWindowsTree(child.pid)
       await waitForMainExit(child, 3_000)
     }
     for (const entry of ownedWindowsProcesses(appPath, tracked)) killOwnedWindowsTree(entry.pid)
-    if (!hasExited(child) || ownedWindowsProcesses(appPath, tracked).length > 0) {
-      throw new Error('Owned Windows smoke processes survived shutdown')
+    const stillRemaining = ownedWindowsProcesses(appPath, tracked)
+    if (!hasExited(child) || stillRemaining.length > 0) {
+      const remainingNames = sanitizeSurvivingProcessNames(stillRemaining.map(entry => entry.path ?? 'unknown'))
+      throw new PackagedSmokeFailureError('process-survived', {
+        quitElapsedMs,
+        survivingProcessNames: remainingNames.length > 0 ? remainingNames : survivingProcessNames,
+      })
     }
-    return true
+    return { forced: true, quitElapsedMs, survivingProcessNames }
   } catch (error) {
     if (child.pid && !hasExited(child)) {
       // A live ChildProcess handle identifies the launch root when process inventory fails.
@@ -298,10 +328,24 @@ export async function launchPackagedWindowsApp(
   let page: Page | undefined
   let oracle: RuntimeOracle | undefined
   const tracked = new Map<number, string>()
+  let lastQuitElapsedMs: number | undefined
   const closeApp = async () => {
-    const forced = await stopOwnedWindowsApp(child, appPath, tracked, browser, page)
-    installation.active = false
-    return forced
+    try {
+      const result = await stopOwnedWindowsApp(
+        child,
+        appPath,
+        tracked,
+        browser,
+        page,
+        elapsedMs => {
+          lastQuitElapsedMs = elapsedMs
+        },
+      )
+      lastQuitElapsedMs = result.quitElapsedMs
+      return result
+    } finally {
+      installation.active = false
+    }
   }
 
   try {
@@ -318,6 +362,9 @@ export async function launchPackagedWindowsApp(
     let closed = false
     return {
       page: target,
+      get lastQuitElapsedMs() {
+        return lastQuitElapsedMs
+      },
       async dismissPreviewNoticeIfPresent(timeout = 3_000) {
         const notice = target.locator('[role="dialog"], dialog')
           .filter({ hasText: /内测声明|预览版说明|Preview Notice|Beta Notice/u })
@@ -331,24 +378,47 @@ export async function launchPackagedWindowsApp(
       },
       async close(closeOptions = {}) {
         if (closed) return
-        sessionOracle.detach()
-        const forced = await closeApp()
         closed = true
-        if (forced) throw new Error('Windows smoke required forced process cleanup after the app failed to quit')
-        if (child.exitCode !== 0) throw new Error(`Windows packaged app exited with code ${String(child.exitCode)}`)
+        sessionOracle.detach()
+        const closeResult = await closeApp()
+        const readDiagnostics = () => readDiagnosticsSummary(sandbox.desktopNextHome, {
+          allowedPatterns: closeOptions.allowedDiagnosticPatterns,
+        })
+        if (closeResult.forced) {
+          const extra = collectBestEffortCloseContext({
+            oracle: sessionOracle,
+            skipOracle: closeOptions.skipOracleAssert,
+            skipDiagnostics: closeOptions.skipDiagnosticsAssert,
+            readDiagnostics,
+          })
+          throw new PackagedSmokeFailureError('forced-cleanup', {
+            quitElapsedMs: closeResult.quitElapsedMs,
+            survivingProcessNames: closeResult.survivingProcessNames,
+            ...extra,
+          })
+        }
+        if (child.exitCode !== 0) {
+          const extra = collectBestEffortCloseContext({
+            oracle: sessionOracle,
+            skipOracle: closeOptions.skipOracleAssert,
+            skipDiagnostics: closeOptions.skipDiagnosticsAssert,
+            readDiagnostics,
+          })
+          throw new PackagedSmokeFailureError('nonzero-exit', {
+            exitCode: child.exitCode,
+            quitElapsedMs: closeResult.quitElapsedMs,
+            ...extra,
+          })
+        }
         if (!closeOptions.skipOracleAssert) {
-          try { sessionOracle.assertClean() } catch {
-            throw new Error('Windows renderer runtime oracle reported an unexpected error')
-          }
+          assertSanitizedRuntimeOracle(sessionOracle, undefined, closeResult.quitElapsedMs)
         }
         if (!closeOptions.skipDiagnosticsAssert) {
-          const summary = readDiagnosticsSummary(sandbox.desktopNextHome, { allowedPatterns: closeOptions.allowedDiagnosticPatterns })
-          if ((closeOptions.requireDiagnosticsNonEmpty ?? true) && summary.totalEntries === 0) {
-            throw new Error('Expected diagnostics entries from the installed Windows app')
-          }
-          if (summary.errors.length > 0) {
-            throw new Error(`Installed Windows app diagnostics reported ${String(summary.errors.length)} unexpected error(s)`)
-          }
+          assertSanitizedDiagnostics(readDiagnostics, {
+            requireNonEmpty: closeOptions.requireDiagnosticsNonEmpty ?? true,
+            emptyPredicate: summary => summary.totalEntries === 0,
+            quitElapsedMs: closeResult.quitElapsedMs,
+          })
         }
       },
     }

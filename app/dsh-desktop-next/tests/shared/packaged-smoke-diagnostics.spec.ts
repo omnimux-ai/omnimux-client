@@ -1,0 +1,418 @@
+import assert from 'node:assert/strict'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  PackagedProfileSmokeError,
+} from '../../e2e/support/packaged-profile-smoke.ts'
+import {
+  PackagedSmokeFailureError,
+  assertSanitizedDiagnostics,
+  assertSanitizedRuntimeOracle,
+  classifyConsoleError,
+  classifyPackagedSmokeError,
+  classifyPageError,
+  classifyRequestFailure,
+  collectBestEffortCloseContext,
+  formatSanitizedFailureSummary,
+  sanitizeProcessName,
+  sanitizeSurvivingProcessNames,
+  sanitizeUrlForDiagnostic,
+  summarizeDiagnosticsErrors,
+  summarizeGatewayRequests,
+  summarizeRuntimeOracle,
+} from '../../e2e/support/packaged-smoke-diagnostics.ts'
+import type { DiagnosticsSummary, RuntimeOracle } from '../../e2e/support/runtime-oracle.ts'
+import type { RecordedGatewayRequest } from '../../e2e/support/scripted-gateway.ts'
+
+function createFakeOracle(overrides: Partial<RuntimeOracle> = {}, assertError?: Error): RuntimeOracle {
+  return {
+    pageErrors: [],
+    consoleErrors: [],
+    httpServerErrors: [],
+    httpClientErrors: [],
+    failedRequests: [],
+    clear: vi.fn(),
+    detach: vi.fn(),
+    assertClean: vi.fn(() => {
+      if (assertError) throw assertError
+    }),
+    ...overrides,
+  }
+}
+
+describe('packaged smoke diagnostics', () => {
+  it('sanitizes process names using a strict basename allowlist', () => {
+    expect(sanitizeProcessName('"C:\\Users\\tester\\AppData\\Local\\Programs\\OmniMux\\OmniMux.exe" --type=renderer'))
+      .toBe('omnimux')
+    expect(sanitizeProcessName('C:\\Program Files (x86)\\OmniMux\\OmniMux Helper (GPU).exe'))
+      .toBe('omnimux-helper-gpu')
+    expect(sanitizeProcessName('/Users/alice/Applications/OmniMux.app/Contents/MacOS/OmniMux Helper (Renderer)'))
+      .toBe('omnimux-helper-renderer')
+    expect(sanitizeProcessName('1234: /private/tmp/OmniMux.app/Contents/Frameworks/OmniMux Helper (Plugin).app/Contents/MacOS/OmniMux Helper (Plugin)'))
+      .toBe('omnimux-helper-plugin')
+    expect(sanitizeProcessName('OmniMux (pid=4567)')).toBe('omnimux')
+    expect(sanitizeProcessName('sandbox-pid:1234 (/var/tmp/OmniMux.app/Contents/Frameworks/OmniMux Helper (Renderer).app/Contents/MacOS/OmniMux Helper (Renderer) --type=renderer --user-data-dir=/var/foo)'))
+      .toBe('omnimux-helper-renderer')
+    expect(sanitizeProcessName('/opt/custom/secret-runner-tool --token=xyz')).toBe('other')
+    expect(sanitizeProcessName('chrome_crashpad_handler')).toBe('crashpad')
+    expect(sanitizeSurvivingProcessNames([
+      'C:\\Users\\demo\\AppData\\OmniMux.exe',
+      '/Applications/OmniMux.app/Contents/MacOS/OmniMux',
+      'C:\\Windows\\System32\\conhost.exe',
+      'unknown-binary',
+    ])).toEqual(['omnimux', 'conhost', 'other'])
+  })
+
+  it('strips hosts, ports, queries, paths, UUIDs, and tokens from URLs', () => {
+    const runnerAdminHomeSegment = ['home', 'runneradmin'].join('/')
+    expect(sanitizeUrlForDiagnostic('http://127.0.0.1:49152/omnimux/workbench/viewport?secret=123#frag'))
+      .toBe('/omnimux/workbench/viewport')
+    expect(sanitizeUrlForDiagnostic('https://internal.example.invalid:8443/v1/sessions/123e4567-e89b-12d3-a456-426614174000/runs/987654321/sk-live_secret_token?apiKey=abc'))
+      .toBe('/v1/sessions/:id/runs/:id/:redacted')
+    expect(sanitizeUrlForDiagnostic('//internal.corp/secret')).toBe('/secret')
+    expect(sanitizeUrlForDiagnostic('//127.0.0.1/secret')).toBe('/secret')
+    expect(sanitizeUrlForDiagnostic('//Users/alice/secret')).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic('///Users/alice/secret')).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic('//home/alice/secret')).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic('///home/alice/secret')).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic('///var/folders/xx/secret')).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic('///etc/passwd')).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic('/\\Users/alice/secret')).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic('http://127.0.0.1:4555/\\Users/alice/secret')).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic('http://127.0.0.1:49152/api/files/Users/alice/doc')).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic(`http://127.0.0.1:49152/open/${runnerAdminHomeSegment}/app`)).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic('/opt/runneradmin/secret')).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic('/Volumes/MacintoshHD/Users/alice')).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic('file:///Users/alice/Desktop/secret.txt')).toBe('[file-url]')
+    expect(sanitizeUrlForDiagnostic('C:\\Users\\tester\\AppData\\Local\\Temp\\x.json')).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic('/Users/alice/secret')).toBe('[redacted-path]')
+    expect(sanitizeUrlForDiagnostic('dsh-app://app/workbench')).toBe('[dsh-app-url]')
+    expect(sanitizeUrlForDiagnostic('data:text/plain;base64,SGVsbG8=')).toBe('[data-url]')
+    expect(sanitizeUrlForDiagnostic('blob:http://127.0.0.1:4555/123e4567')).toBe('[blob-url]')
+    expect(sanitizeUrlForDiagnostic('http://127.0.0.1:4555/a/b/c/d/e/f/g/h/i/j')).toBe('/a/b/c/d/e/f/g/h/:more')
+    expect(sanitizeUrlForDiagnostic('http://127.0.0.1:4555/abcdefghijklmnopqrstuvwxyz01234567890')).toBe('/:redacted')
+    expect(sanitizeUrlForDiagnostic(`http://127.0.0.1:4555/${'seg012345678901234/'.repeat(8)}`.slice(0, -1)).length).toBeLessThanOrEqual(128)
+    expect(sanitizeUrlForDiagnostic('not a url')).toBe('[unknown-url]')
+  })
+
+  it('classifies console, page, and network failures into closed enums', () => {
+    expect(classifyConsoleError('ResizeObserver loop completed with undelivered notifications.')).toBe('resize-observer')
+    expect(classifyConsoleError('Failed to load resource: the server responded with a status of 403 (Forbidden)')).toBe('http-status-error')
+    expect(classifyConsoleError('Uncaught TypeError: Cannot read properties of undefined')).toBe('uncaught-exception')
+    expect(classifyConsoleError('UnhandledPromiseRejection in worker')).toBe('unhandled-rejection')
+    expect(classifyConsoleError('Refused to load script due to Content Security Policy')).toBe('security-policy')
+    expect(classifyConsoleError('net::ERR_CONNECTION_REFUSED')).toBe('network-error')
+    expect(classifyConsoleError('ipc invoke failed')).toBe('ipc-error')
+    expect(classifyConsoleError('Minified React error #185')).toBe('react-error')
+    expect(classifyConsoleError('something unexpected')).toBe('other')
+
+    expect(classifyPageError('TypeError: window.desktopNext is undefined')).toBe('type-error')
+    expect(classifyPageError('ReferenceError: foo is not defined')).toBe('reference-error')
+    expect(classifyPageError('SyntaxError: Unexpected token')).toBe('syntax-error')
+    expect(classifyPageError('RangeError: Maximum call stack size exceeded')).toBe('range-error')
+    expect(classifyPageError('DOMException: The operation is insecure')).toBe('dom-error')
+    expect(classifyPageError('ChunkLoadError: Loading chunk 12 failed')).toBe('chunk-or-module-load')
+    expect(classifyPageError('ResizeObserver loop limit exceeded')).toBe('resize-observer')
+    expect(classifyPageError('NetworkError when attempting to fetch resource')).toBe('network-error')
+    expect(classifyPageError('contextBridge call failed')).toBe('ipc-error')
+    expect(classifyPageError('custom failure')).toBe('other')
+
+    expect(classifyRequestFailure('net::ERR_ABORTED')).toBe('aborted')
+    expect(classifyRequestFailure('net::ERR_CONNECTION_REFUSED')).toBe('connection-refused')
+    expect(classifyRequestFailure('net::ERR_CONNECTION_RESET')).toBe('connection-reset')
+    expect(classifyRequestFailure('net::ERR_TIMED_OUT')).toBe('timed-out')
+    expect(classifyRequestFailure('net::ERR_NAME_NOT_RESOLVED')).toBe('name-not-resolved')
+    expect(classifyRequestFailure('net::ERR_CERT_AUTHORITY_INVALID')).toBe('tls-error')
+    expect(classifyRequestFailure('weird socket fault')).toBe('other')
+  })
+
+  it('summarizes runtime oracle without leaking hosts, queries, or stack details', () => {
+    const oracle = createFakeOracle({
+      pageErrors: ['TypeError: bad property at C:\\Users\\tester\\app\\bundle.js:12:4'],
+      consoleErrors: [
+        'Failed to load resource: the server responded with a status of 403 at http://127.0.0.1:49999/omnimux/workbench/viewport?t=secret',
+      ],
+      httpClientErrors: [
+        { method: 'post', url: 'http://127.0.0.1:49999/omnimux/workbench/viewport?t=secret', status: 403 },
+      ],
+      httpServerErrors: [
+        { method: 'weird_method', url: 'https://internal.corp:9000/v1/runs/123456', status: 502 },
+      ],
+      failedRequests: [
+        { method: 'GET', url: 'http://127.0.0.1:49999/api/models?token=abc', errorText: 'net::ERR_CONNECTION_REFUSED' },
+      ],
+    }, new Error('oracle dirty'))
+
+    const summary = summarizeRuntimeOracle(oracle)
+    expect(summary).toEqual({
+      pageErrorCount: 1,
+      pageErrorClasses: ['type-error'],
+      consoleErrorCount: 1,
+      consoleErrorClasses: ['http-status-error'],
+      httpServerErrorCount: 1,
+      httpServerErrors: [{ method: 'OTHER', status: 502, path: '/v1/runs/:id' }],
+      httpClientErrorCount: 1,
+      httpClientErrors: [{ method: 'POST', status: 403, path: '/omnimux/workbench/viewport' }],
+      failedRequestCount: 1,
+      failedRequests: [{ method: 'GET', path: '/api/models', errorClass: 'connection-refused' }],
+    })
+
+    let thrown: unknown
+    try {
+      assertSanitizedRuntimeOracle(oracle, 'fresh-first', 412)
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(PackagedSmokeFailureError)
+    const detail = classifyPackagedSmokeError(thrown)
+    expect(detail.category).toBe('runtime-oracle')
+    expect(detail.quitElapsedMs).toBe(412)
+    expect(JSON.stringify(detail)).not.toMatch(/tester|secret|127\.0\.0\.1|internal\.corp/)
+  })
+
+  it('sanitizes diagnostics log entries and flags empty or error logs', () => {
+    const diagSummary: DiagnosticsSummary = {
+      logsDir: '/Users/alice/logs',
+      logFiles: ['hub.jsonl'],
+      totalEntries: 25,
+      warnCount: 2,
+      errors: [
+        {
+          file: 'hub.jsonl',
+          line: 18,
+          reason: 'level=error',
+          entry: {
+            level: 'ERROR',
+            source: 'hub',
+            event: 'http.request.failed',
+            message: 'Request to C:\\Users\\tester\\secret failed with token=sk-secret',
+            fields: { status: 403, secretPath: '/Users/alice/foo' },
+          },
+        },
+        {
+          file: 'renderer.jsonl',
+          line: 9,
+          reason: 'critical-pattern',
+          entry: {
+            level: 'fatal',
+            source: 'C:\\Users\\tester\\bad.ts',
+            event: 'https://internal.corp/secret?q=1',
+            message: 'sensitive stack',
+          },
+        },
+        {
+          file: 'main.jsonl',
+          line: 12,
+          reason: 'level=error',
+          entry: {
+            level: 'error',
+            source: 'dir/sub/secret.ts',
+            event: 'subdir/private/leak',
+            message: 'relative path should be dropped',
+          },
+        },
+        {
+          file: 'hub.jsonl',
+          line: 20,
+          reason: 'error-field',
+          entry: {
+            level: 'error',
+            source: 'localhost:49152',
+            event: 'gateway.internal.corp:8443',
+          },
+        },
+        {
+          file: 'hub.jsonl',
+          line: 21,
+          reason: 'error-field',
+          entry: {
+            level: 'error',
+            source: 'http.127.0.0.1:49152',
+            event: 'sk-live_secret_123',
+          },
+        },
+        {
+          file: 'hub.jsonl',
+          line: 22,
+          reason: 'error-field',
+          entry: {
+            level: 'error',
+            source: 'gateway.internal.corp',
+            event: 'host.127.0.0.1',
+          },
+        },
+      ],
+    }
+
+    const sanitizedEvents = summarizeDiagnosticsErrors(diagSummary)
+    expect(sanitizedEvents).toEqual([
+      { level: 'error', source: 'hub', event: 'http.request.failed', reason: 'entry-level', status: 403 },
+      { level: 'fatal', source: 'unknown', event: 'unknown', reason: 'critical-message-pattern' },
+      { level: 'error', source: 'unknown', event: 'unknown', reason: 'entry-level' },
+      { level: 'error', source: 'unknown', event: 'unknown', reason: 'error-field' },
+      { level: 'error', source: 'unknown', event: 'unknown', reason: 'error-field' },
+      { level: 'error', source: 'unknown', event: 'unknown', reason: 'error-field' },
+    ])
+    expect(JSON.stringify(sanitizedEvents)).not.toMatch(/tester|secret|internal\.corp|alice|127\.0\.0\.1|localhost|49152|8443|sk-live/)
+
+    expect(() => assertSanitizedDiagnostics(() => diagSummary, { requireNonEmpty: true, quitElapsedMs: 250 }))
+      .toThrow(PackagedSmokeFailureError)
+
+    const emptySummary: DiagnosticsSummary = {
+      logsDir: '/tmp/empty',
+      logFiles: [],
+      totalEntries: 0,
+      warnCount: 0,
+      errors: [],
+    }
+    let emptyThrown: unknown
+    try {
+      assertSanitizedDiagnostics(() => emptySummary, { requireNonEmpty: true, quitElapsedMs: 120 })
+    } catch (error) {
+      emptyThrown = error
+    }
+    expect(classifyPackagedSmokeError(emptyThrown)).toEqual({
+      category: 'diagnostics-empty',
+      quitElapsedMs: 120,
+      diagnosticsTotalEntries: 0,
+    })
+  })
+
+  it('collects best-effort oracle and diagnostics snapshots without overwriting primary errors', () => {
+    const oracle = createFakeOracle({
+      httpClientErrors: [{ method: 'POST', url: 'http://127.0.0.1:4555/omnimux/workbench/viewport', status: 403 }],
+    })
+    const context = collectBestEffortCloseContext({
+      oracle,
+      readDiagnostics: () => {
+        throw new Error('EACCES /Users/alice/locked')
+      },
+    })
+    expect(context.oracle?.httpClientErrors).toEqual([
+      { method: 'POST', status: 403, path: '/omnimux/workbench/viewport' },
+    ])
+    expect(context.diagnosticEvents).toBeUndefined()
+  })
+
+  it('unwraps PackagedProfileSmokeError and AggregateError cleanup causes cleanly', () => {
+    const primary = new PackagedSmokeFailureError('forced-cleanup', {
+      quitElapsedMs: 18015,
+      survivingProcessNames: ['omnimux', 'omnimux-helper'],
+      diagnosticsTotalEntries: 44,
+    })
+    const cleanup = new PackagedSmokeFailureError('process-survived', {
+      survivingProcessNames: ['omnimux'],
+    })
+    const wrapped = new PackagedProfileSmokeError(
+      'fresh:first:shutdown-and-cleanup',
+      new AggregateError([primary, cleanup]),
+      [
+        {
+          profile: 'fresh',
+          boot: 'first',
+          status: 'failed',
+          failedStage: 'shutdown',
+          totalMs: 25100,
+          stageMs: { launch: 4200, shutdown: 18500 },
+          quitElapsedMs: 18015,
+        },
+      ],
+    )
+
+    const detail = classifyPackagedSmokeError(wrapped)
+    expect(detail).toEqual({
+      category: 'forced-cleanup',
+      quitElapsedMs: 18015,
+      survivingProcessNames: ['omnimux', 'omnimux-helper'],
+      diagnosticsTotalEntries: 44,
+      cleanupCategory: 'process-survived',
+    })
+    expect(formatSanitizedFailureSummary(detail)).toBe(
+      'forced-cleanup quitElapsedMs=18015 procs=[omnimux,omnimux-helper] diagEntries=44 cleanup=process-survived',
+    )
+
+    let assertionError: unknown
+    try {
+      assert.equal(1, 2)
+    } catch (err) {
+      assertionError = err
+    }
+    expect(classifyPackagedSmokeError(new PackagedProfileSmokeError('fresh:first:more-menu', assertionError)))
+      .toEqual({ category: 'stage-assertion' })
+
+    const timeoutError = Object.assign(new Error('locator.waitFor: Timeout 45000ms exceeded'), { name: 'TimeoutError' })
+    expect(classifyPackagedSmokeError(new PackagedProfileSmokeError('fresh:first:host-ready', timeoutError)))
+      .toEqual({ category: 'stage-timeout' })
+
+    const gatewayReq: RecordedGatewayRequest = {
+      method: 'POST',
+      url: 'http://127.0.0.1:41234/v1/unknown?secret=x',
+      pathname: '/v1/unknown',
+      headers: {},
+      bodyText: '',
+      bodyJson: null,
+    }
+    const gwError = new PackagedSmokeFailureError('scripted-gateway-unexpected', {
+      quitElapsedMs: 325,
+      unexpectedGatewayRequests: summarizeGatewayRequests([
+        gatewayReq,
+        {
+          method: 'GET',
+          url: '//Users/alice/secret',
+          pathname: '/alice/secret',
+          headers: {},
+          bodyText: '',
+          bodyJson: null,
+        },
+        {
+          method: 'GET',
+          url: '///Users/alice/secret',
+          pathname: '/alice/secret',
+          headers: {},
+          bodyText: '',
+          bodyJson: null,
+        },
+      ]),
+    })
+    expect(formatSanitizedFailureSummary(classifyPackagedSmokeError(gwError))).toBe(
+      'scripted-gateway-unexpected quitElapsedMs=325 gateway=[POST:/v1/unknown,GET:[redacted-path],GET:[redacted-path]]',
+    )
+
+    // Preserve cleanupCategory even when the primary error classifies to 'unknown'.
+    const unknownPrimaryWithCleanup = new PackagedProfileSmokeError(
+      'fresh:first:host-ready-and-cleanup',
+      new AggregateError([
+        new Error('Custom target closed error with /Users/alice/secret'),
+        new PackagedSmokeFailureError('orphan-processes', { orphanProcessNames: ['omnimux-helper-renderer'] }),
+      ]),
+    )
+    expect(classifyPackagedSmokeError(unknownPrimaryWithCleanup)).toEqual({
+      category: 'unknown',
+      cleanupCategory: 'orphan-processes',
+    })
+
+    // Cover formatting of exitCode, orphanProcessNames, diagnosticEvents, and oracle fields.
+    const richFormatted = formatSanitizedFailureSummary({
+      category: 'orphan-processes',
+      exitCode: 7,
+      orphanProcessNames: ['omnimux', 'omnimux-helper-renderer'],
+      diagnosticEvents: [
+        { level: 'error', source: 'hub', event: 'http.failed', reason: 'entry-level', status: 403 },
+      ],
+      oracle: {
+        pageErrorCount: 1,
+        pageErrorClasses: ['type-error'],
+        consoleErrorCount: 1,
+        consoleErrorClasses: ['http-status-error'],
+        httpServerErrorCount: 1,
+        httpServerErrors: [{ method: 'GET', status: 500, path: '/v1/fail' }],
+        httpClientErrorCount: 1,
+        httpClientErrors: [{ method: 'POST', status: 403, path: '/omnimux/workbench/viewport' }],
+        failedRequestCount: 1,
+        failedRequests: [{ method: 'GET', path: '/api/pricing', errorClass: 'timed-out' }],
+      },
+    })
+    expect(richFormatted).toBe(
+      'orphan-processes exitCode=7 orphans=[omnimux,omnimux-helper-renderer] diagEvents=[hub:http.failed:error:403] oracle=[page:1(type-error);console:1(http-status-error);http5xx:1(GET:/v1/fail:500);http4xx:1(POST:/omnimux/workbench/viewport:403);net:1(GET:/api/pricing:timed-out)]',
+    )
+  })
+})

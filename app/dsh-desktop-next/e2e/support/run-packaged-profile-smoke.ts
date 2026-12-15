@@ -3,6 +3,12 @@ import { dirname, extname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { LaunchPackagedProfile, PackagedProfileScenario } from './packaged-profile-smoke.ts'
 import {
+  classifyPackagedSmokeError,
+  formatSanitizedFailureSummary,
+  type PackagedProfileAttemptTiming,
+  type PackagedSmokeFailureDetail,
+} from './packaged-smoke-diagnostics.ts'
+import {
   currentWindowsSmokeRun,
   hashPackagedArtifact,
   readPackagedSmokeSource,
@@ -53,11 +59,14 @@ async function main(): Promise<void> {
 
   const desktopRoot = resolve(import.meta.dirname, '../..')
   const repoRoot = resolve(desktopRoot, '../..')
+  const runStartedAt = Date.now()
   let stage = 'read-build-identity'
   let failure: string | undefined
+  let failureDetail: PackagedSmokeFailureDetail | undefined
   let identity: (PackagedSmokeSource & { artifactSha256: string; generatedPlugins?: GeneratedPlugins }) | undefined
   let nsisPayload: { fileCount: number; sha256: string } | undefined
   let scenarios: PackagedProfileScenario[] | undefined
+  let attempts: PackagedProfileAttemptTiming[] = []
   let dispose: (() => Promise<void> | void) | undefined
   try {
     let source: PackagedSmokeSource
@@ -88,19 +97,38 @@ async function main(): Promise<void> {
     stage = 'profile-smoke'
     const { PackagedProfileSmokeError, runPackagedProfileSmoke } = await import('./packaged-profile-smoke.ts')
     try {
-      scenarios = await runPackagedProfileSmoke(launch, source.version)
+      scenarios = await runPackagedProfileSmoke(launch, source.version, {
+        onAttempt: attempt => {
+          attempts.push(attempt)
+        },
+      })
     } catch (error) {
-      if (error instanceof PackagedProfileSmokeError) stage = error.stage
+      if (error instanceof PackagedProfileSmokeError) {
+        stage = error.stage
+        if (error.attempts.length > 0) {
+          attempts = [...error.attempts]
+        }
+      }
       throw error
     }
-  } catch {
-    // CI artifacts from this runner are public. Record stable steps rather than raw logs, paths or URLs.
+  } catch (error) {
+    // CI artifacts from this runner are public. Record stable steps and sanitized codes rather than raw logs, paths or URLs.
     failure = stage
+    failureDetail = classifyPackagedSmokeError(error)
   } finally {
     try {
       await dispose?.()
-    } catch {
-      failure = failure ? `${failure}:artifact-cleanup` : 'artifact-cleanup'
+    } catch (disposeError) {
+      const disposeDetail = classifyPackagedSmokeError(disposeError)
+      if (failure) {
+        failure = `${failure}:artifact-cleanup`
+        failureDetail = failureDetail
+          ? { ...failureDetail, cleanupCategory: disposeDetail.category }
+          : { category: 'unknown', cleanupCategory: disposeDetail.category }
+      } else {
+        failure = 'artifact-cleanup'
+        failureDetail = disposeDetail
+      }
     }
   }
 
@@ -112,12 +140,18 @@ async function main(): Promise<void> {
     identity,
     nsisPayload,
     scenarios,
+    timings: {
+      totalMs: Math.max(0, Date.now() - runStartedAt),
+      attempts,
+    },
     failure,
+    failureDetail,
   }
   mkdirSync(dirname(outputPath), { recursive: true })
   writeFileSync(outputPath, `${JSON.stringify(report, null, 2)}\n`)
   if (failure) {
-    console.error(`Packaged profile smoke failed at ${failure}.`)
+    const summary = failureDetail ? ` (${formatSanitizedFailureSummary(failureDetail)})` : ''
+    console.error(`Packaged profile smoke failed at ${failure}${summary}.`)
     process.exitCode = 1
   } else {
     console.log('Packaged profile smoke passed for fresh and upgraded homes.')
