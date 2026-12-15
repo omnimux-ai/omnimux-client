@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 
 // 0.2.2 ships these bundles with `dsh.bundle.listedByDefault: false`, which keeps them off both plugin manager lists
@@ -14,6 +15,8 @@ const LISTED_BUNDLES = [
   '@deepseek-ai/dsh-experimental-session-search',
 ]
 const LIVESHARE = '@deepseek-ai/dsh-experimental-liveshare'
+// Keep the installer contract for catalogs that expose the legacy bundle.
+const ON_DEMAND_LISTED = ['@deepseek-ai/dsh-cua-bundle']
 const notInstalled = 'runtime dependencies are not installed; run corepack yarn install'
 
 function installed(require, specifier) {
@@ -83,7 +86,22 @@ function gatewayEnvironment(start, env) {
 for (const workspace of ['dsh-desktop-next']) {
   const manifest = JSON.parse(readFileSync(resolve(workspace, 'package.json'), 'utf8'))
   const require = createRequire(resolve(workspace, 'package.json'))
-  test('Desktop Next loads Computer Use from Web without the retired installer', () => {
+  const catalog = installed(require, '@deepseek-ai/dsh-official-bundles')
+  // A release without the official on-demand catalog (0.2.1) offers nothing on demand.
+  if (Object.hasOwn(manifest.dependencies, '@deepseek-ai/dsh-official-bundles')) test(`${workspace}: the plugin manager offers the on-demand bundles it would hide`, { skip: catalog === undefined && notInstalled }, async () => {
+    const { OFFICIAL_ON_DEMAND_CATALOG: entries } = await import(pathToFileURL(catalog).href)
+    for (const name of ON_DEMAND_LISTED) {
+      // A catalog that does not offer the bundle has nothing to list.
+      const entry = entries.find(item => item.packageName === name)
+      if (entry === undefined) continue
+      assert.equal(Object.hasOwn(manifest.dependencies, name), false, `${name} installs on demand; ${workspace} must not ship it`)
+      assert.notEqual(entry.listedByDefault, false, name)
+      assert.deepEqual(entry.platforms, ['darwin'])
+    }
+  })
+  test('Desktop Next loads Computer Use from Web without the retired installer', async () => {
+    const { OFFICIAL_ON_DEMAND_CATALOG: entries } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-official-bundles')).href)
+    assert.equal(entries.some(item => item.packageName === '@deepseek-ai/dsh-cua-bundle'), false)
     const webPath = require.resolve('@deepseek-ai/dsh-web-app/package.json')
     assert.equal(Object.hasOwn(manifest.dependencies, '@deepseek-ai/dsh-cua-bundle'), false)
     const web = JSON.parse(readFileSync(webPath, 'utf8'))
