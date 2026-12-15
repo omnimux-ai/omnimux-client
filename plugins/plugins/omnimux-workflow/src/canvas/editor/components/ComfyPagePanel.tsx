@@ -608,7 +608,7 @@ export function ComfyPagePanel({
                 </span>
               ) : null}
               {driverLine.detail ? (
-                <span className="wf-comfy-page-panel__driver-detail">{`· ${driverLine.detail}`}</span>
+                <span className="wf-comfy-page-panel__driver-detail">{`（${driverLine.detail}）`}</span>
               ) : null}
             </p>
           ) : null}
@@ -631,7 +631,7 @@ export function ComfyPagePanel({
               </div>
               <div className="wf-comfy-page-panel__fact">
                 <dt>{t('comfyPage.backend.factVersions')}</dt>
-                <dd>{`Python ${backend.target.pythonVersion} · PyTorch ${backend.target.torchVersion} · ComfyUI ${backend.target.comfyuiTag}`}</dd>
+                <dd>{`Python ${backend.target.pythonVersion} / PyTorch ${backend.target.torchVersion} / ComfyUI ${backend.target.comfyuiTag}`}</dd>
               </div>
             </dl>
           ) : null}
@@ -680,7 +680,7 @@ export function ComfyPagePanel({
                   <span className="wf-comfy-page-panel__variant-meta">
                     {`${t(comfyBackendDriverRequirementKey(row.driver))}${
                       row.minDriver ? ` ≥ ${row.minDriver}` : ''
-                    } · ${formatComfyBackendBytes(row.estimatedBytes)}`}
+                    } (${formatComfyBackendBytes(row.estimatedBytes)})`}
                   </span>
                   {row.notes ? (
                     <span className="wf-comfy-page-panel__variant-notes">{row.notes}</span>
@@ -717,7 +717,7 @@ export function ComfyPagePanel({
             <p className="wf-comfy-page-panel__setting-hint">
               {settings.installRoot
                 ? settings.installRoot
-                : `${t('comfyPage.backend.settings.installRootDefault')}${backend && backend.installRoot ? ` · ${backend.installRoot}` : ''}`}
+                : `${t('comfyPage.backend.settings.installRootDefault')}${backend && backend.installRoot ? `（${backend.installRoot}）` : ''}`}
             </p>
           </div>
 

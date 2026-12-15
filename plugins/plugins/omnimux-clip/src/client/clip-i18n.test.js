@@ -3,8 +3,22 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-import { translateZh, makeClipT } from './i18n/translate.js'
+import { translateZh, makeClipT, sanitizeEnDisplay } from './i18n/translate.js'
 import { zh } from './i18n/zh-CN.js'
+import { zhV1Workspace } from './i18n/zh/v1Workspace.js'
+import { zhV1Media } from './i18n/zh/v1Media.js'
+import { zhV1Inspector } from './i18n/zh/v1Inspector.js'
+import { zhV1Editing } from './i18n/zh/v1Editing.js'
+import { zhV1Effects } from './i18n/zh/v1Effects.js'
+import { zhWelcome } from './i18n/zh/welcome.js'
+import { zhChrome } from './i18n/zh/chrome.js'
+import { zhTimeline } from './i18n/zh/timeline.js'
+import { zhPreview } from './i18n/zh/preview.js'
+import { zhInspector } from './i18n/zh/inspector.js'
+import { zhEditorChrome } from './i18n/zh/editorChrome.js'
+import { zhMotion } from './i18n/zh/motion.js'
+import { zhAssetBridge } from './i18n/zh/assetBridge.js'
+import { zhSimpleMode } from './i18n/zh/simpleMode.js'
 
 function* vendorSources(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -38,7 +52,8 @@ test('zh dictionary entries all translate under zh and fall back under en', () =
   }
   const en = makeClipT('en')
   for (const src of Object.keys(zh)) {
-    assert.equal(en(src), src, `en must pass through: ${src}`)
+    assert.equal(en(src), sanitizeEnDisplay(src), `en must pass through (sanitized): ${src}`)
+    assert.doesNotMatch(en(src), /[·•]/, `en output must not emit middle dots or bullets: ${src}`)
   }
 })
 
@@ -198,4 +213,38 @@ test('formats UI messages while preserving user names in both locales', () => {
   assert.equal(makeClipT('en')('Export for {0}', [name]), `Export for ${name}`)
   assert.equal(makeClipT('zh-CN')('Export for {0}', [name]), `为${name}导出`)
   assert.equal(makeClipT('zh-CN')('constructor'), 'constructor')
+})
+
+test('zh sub-dictionaries contain zero duplicate keys, zero corrupted MT artifacts, and canonical labels', () => {
+  const modules = [
+    ['v1Workspace.js', zhV1Workspace],
+    ['v1Media.js', zhV1Media],
+    ['v1Inspector.js', zhV1Inspector],
+    ['v1Editing.js', zhV1Editing],
+    ['v1Effects.js', zhV1Effects],
+    ['motion.js', zhMotion],
+    ['welcome.js', zhWelcome],
+    ['editorChrome.js', zhEditorChrome],
+    ['inspector.js', zhInspector],
+    ['preview.js', zhPreview],
+    ['timeline.js', zhTimeline],
+    ['assetBridge.js', zhAssetBridge],
+    ['chrome.js', zhChrome],
+    ['simpleMode.js', zhSimpleMode],
+  ]
+  const seen = new Map()
+  const duplicates = []
+  for (const [file, dict] of modules) {
+    for (const [key, val] of Object.entries(dict)) {
+      if (seen.has(key)) duplicates.push(`${key} (${seen.get(key)} & ${file})`)
+      else seen.set(key, file)
+      assert.doesNotMatch(val, /[·•]|——|单位:千美元/, `${file}:${key} has forbidden punctuation or MT artifact`)
+    }
+  }
+  assert.deepEqual(duplicates, [], `duplicate i18n keys across zh modules: ${duplicates.join(', ')}`)
+  assert.equal(zh.Light, '浅色')
+  assert.equal(zh.Done, '完成')
+  assert.equal(zh.Transcription, '转写')
+  assert.equal(zh.Media, '素材')
+  assert.equal(zh.Text, '文字')
 })

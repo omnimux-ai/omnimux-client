@@ -847,7 +847,7 @@ export function createProjectStore(opts: {
         : [`ws_${newProjectId().replace(/-/g, '').slice(0, 12)}`];
       const pages: ProjectPage[] = canvasIds.map((canvasWorkspaceId, index) => ({
         id: index === 0 ? 'page-default' : `page-${index + 1}`,
-        title: index === 0 ? trimmed : `${trimmed} · 创作页 ${index + 1}`,
+        title: index === 0 ? trimmed : `${trimmed} - 创作页 ${index + 1}`,
         createdAt: now,
         updatedAt: now,
         canvasWorkspaceId,

@@ -4591,27 +4591,26 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
 }
 
 .wf-grid-card-duration-compact {
-  position: absolute;
-  bottom: 2px;
-  right: 2px;
-  padding: 1px 4px;
-  border-radius: 2px;
-  background: rgba(0, 0, 0, 0.7);
-  color: #ffffff;
+  flex: none;
   font-size: var(--wb-fs-caption, 12px);
-  font-family: monospace;
+  color: var(--wb-text-muted, var(--dsw-alias-label-tertiary));
+  font-variant-numeric: tabular-nums;
 }
 
 .wf-grid-card-meta-compact {
   padding: 4px 6px;
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .wf-grid-card-title-compact {
+  flex: 1;
+  min-width: 0;
   font-size: var(--wb-fs-body, 13px);
   font-weight: 500;
-  color: var(--wb-text-primary, #ffffff);
+  color: var(--wb-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

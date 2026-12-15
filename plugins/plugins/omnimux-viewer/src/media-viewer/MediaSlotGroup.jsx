@@ -113,7 +113,7 @@ export function MediaSlotGroup({
         ? await readDuration(file)
         : null;
       if (slot.durationMax != null && !Number.isFinite(duration)) {
-        onReject?.('这个文件读不出来');
+        onReject?.('无法读取文件时长，请换用其他文件');
         continue;
       }
       const reason = rejectionOf(file, slot, duration, { existing: next });

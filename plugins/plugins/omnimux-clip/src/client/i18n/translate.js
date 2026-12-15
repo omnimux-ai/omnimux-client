@@ -23,8 +23,16 @@ export function translateZh(src, values) {
   return formatMessage(text, values)
 }
 
+export function sanitizeEnDisplay(text) {
+  if (typeof text !== 'string' || (!text.includes('·') && !text.includes('•'))) return text
+  return text
+    .replace(/^\s*[·•]\s*/g, ', ')
+    .replace(/\s*[·•]\s*$/g, '')
+    .replace(/\s*[·•]\s*/g, ', ')
+}
+
 /** Build a t() for a given locale snapshot ({ active }) or active string. */
 export function makeClipT(localeLike) {
   const active = typeof localeLike === 'string' ? localeLike : localeLike?.active
-  return activeIsZh(active) ? translateZh : formatMessage
+  return activeIsZh(active) ? translateZh : (src, values) => sanitizeEnDisplay(formatMessage(src, values))
 }

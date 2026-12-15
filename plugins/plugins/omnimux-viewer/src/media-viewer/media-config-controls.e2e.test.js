@@ -51,7 +51,7 @@ describe('MediaViewer UI Polish & Spec Compliance', () => {
     assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill\s*\{[^}]*padding:\s*0 10px;/);
     assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill\s*\{[^}]*border-radius:\s*999px;/);
     assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill\s*\{[^}]*font-size:\s*12px;/);
-    assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill\.is-active\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,\s*#1c1c1f\);/);
+    assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill\.is-active\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2\);/);
     assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill\.is-active\s*\{[^}]*color:\s*var\(--dsw-alias-label-primary\);/);
   });
 

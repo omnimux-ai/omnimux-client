@@ -91,11 +91,6 @@ function formatDurationMs(durationMs: number | undefined): string | null {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-function shortSha(sha: string | undefined): string | null {
-  if (!sha) return null;
-  return sha.slice(0, 8);
-}
-
 function candidateKey(nodeId: string, outputIndex = 0): string {
   return `${nodeId}:${outputIndex}`;
 }
@@ -474,18 +469,7 @@ export function CanvasRelinkDialog({
     }
   };
 
-  const stateMetaParts = (item: ReconcileItemReport): string[] => {
-    if (item.reconcileState === "source_drifted") {
-      const expected = shortSha(item.expectedSha256);
-      const current = shortSha(item.currentSha256);
-      if (expected && current) return [`SHA-256 ${expected} → ${current}`];
-      return current ? [`SHA-256 ${current}`] : [];
-    }
-    if (item.reconcileState === "online_exact" || item.reconcileState === "legacy_unsigned_exact") {
-      return [item.canonicalHandle?.scope ?? "", shortSha(item.currentSha256)].filter(Boolean);
-    }
-    return [];
-  };
+  const stateMetaParts = (_item: ReconcileItemReport): string[] => [];
 
   const unimportedCount = report?.unimportedUpstreams.length ?? 0;
 
@@ -521,29 +505,19 @@ export function CanvasRelinkDialog({
 
         {report && (
           <div className="clip-relink-summary">
-            <div className="clip-relink-pills">
-              <span className="clip-relink-pill" data-tone="ok">
-                {t("Online {0}", [classified.online.length])}
-              </span>
+            <div className="clip-relink-summary-text">
+              <span>{t("Online {0}", [classified.online.length])}</span>
               {classified.autoRecoverable.length > 0 && (
-                <span className="clip-relink-pill" data-tone="info">
-                  {t("Recoverable {0}", [classified.autoRecoverable.length])}
-                </span>
+                <span>{t("Recoverable {0}", [classified.autoRecoverable.length])}</span>
               )}
               {classified.driftedCount > 0 && (
-                <span className="clip-relink-pill" data-tone="warn">
-                  {t("Updated {0}", [classified.driftedCount])}
-                </span>
+                <span>{t("Updated {0}", [classified.driftedCount])}</span>
               )}
               {classified.manualCount > 0 && (
-                <span className="clip-relink-pill" data-tone="warn">
-                  {t("Needs choice {0}", [classified.manualCount])}
-                </span>
+                <span>{t("Needs choice {0}", [classified.manualCount])}</span>
               )}
               {unimportedCount > 0 && (
-                <span className="clip-relink-pill" data-tone="info">
-                  {t("New upstream {0}", [unimportedCount])}
-                </span>
+                <span>{t("New upstream {0}", [unimportedCount])}</span>
               )}
             </div>
             <div className="clip-relink-actions">
@@ -696,7 +670,6 @@ export function CanvasRelinkDialog({
                                   const selected = chosenKey === key;
                                   const metaParts = [
                                     formatDurationMs(cand.durationMs),
-                                    shortSha(cand.currentSha256),
                                   ].filter(Boolean);
                                   return (
                                     <label
@@ -782,7 +755,6 @@ export function CanvasRelinkDialog({
                     const key = `import:${candidateKey(upstream.sourceNodeId, upstream.outputIndex)}`;
                     const metaParts = [
                       formatDurationMs(upstream.durationMs),
-                      shortSha(upstream.currentSha256),
                     ].filter(Boolean);
                     return (
                       <div key={key} className="clip-relink-row clip-relink-upstream-row" data-upstream-row="true">
@@ -824,30 +796,17 @@ export function CanvasRelinkDialog({
                   <div className="clip-relink-section-title">
                     {t("Online media ({0})", [classified.online.length])}
                   </div>
-                  {classified.online.map((item) => {
-                    const metaParts = [item.canonicalHandle?.scope, shortSha(item.currentSha256)].filter(Boolean);
-                    return (
-                      <div key={item.mediaId} className="clip-relink-row" data-reconcile-state="online_exact">
-                        <div className="clip-relink-row-head">
-                          <div className="clip-relink-row-info">
-                            <div className="clip-relink-row-title" title={item.name}>
-                              {item.name}
-                            </div>
-                            {metaParts.length > 0 && (
-                              <div className="clip-relink-row-meta">
-                                {metaParts.map((part) => (
-                                  <span key={part}>{part}</span>
-                                ))}
-                              </div>
-                            )}
+                  {classified.online.map((item) => (
+                    <div key={item.mediaId} className="clip-relink-row" data-reconcile-state="online_exact">
+                      <div className="clip-relink-row-head">
+                        <div className="clip-relink-row-info">
+                          <div className="clip-relink-row-title" title={item.name}>
+                            {item.name}
                           </div>
-                          <span className="clip-relink-pill" data-tone="ok">
-                            {t("Online")}
-                          </span>
                         </div>
                       </div>
-                    );
-                  })}
+                    </div>
+                  ))}
                 </>
               )}
             </>

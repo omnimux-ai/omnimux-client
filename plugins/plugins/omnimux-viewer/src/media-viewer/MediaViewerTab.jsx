@@ -371,7 +371,6 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
     {
       id: 'highlights',
       label: trText('mediaViewer.view.highlights', '画廊'),
-      badge: thumbnailsList.length > 0 ? thumbnailsList.length : undefined,
     },
   ]), [trText, thumbnailsList.length]);
 
@@ -859,8 +858,8 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
               <button // exempt-ui01: 外部打开按钮
                 type="button"
                 className="omx-mv-btn omx-mv-btn--icon"
-                title="在默认看图软件中打开"
-                aria-label="在默认看图软件中打开"
+                title={activeItem?.type === 'video' ? '在系统应用中打开' : '在默认应用中打开'}
+                aria-label={activeItem?.type === 'video' ? '在系统应用中打开' : '在默认应用中打开'}
                 disabled={!activeItem?.url || activeItem?.status === 'generating' || activeItem?.status === 'failed'}
                 onClick={() => {
                   if (activeItem?.url) window.open(activeItem.url, '_blank', 'noopener,noreferrer');
@@ -875,8 +874,8 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
               <button // exempt-ui01: 下载按钮
                 type="button"
                 className="omx-mv-btn omx-mv-btn--icon"
-                title="下载原图"
-                aria-label="下载原图"
+                title={activeItem?.type === 'video' ? '下载原视频' : '下载原图'}
+                aria-label={activeItem?.type === 'video' ? '下载原视频' : '下载原图'}
                 disabled={!activeItem?.url || activeItem?.status === 'generating' || activeItem?.status === 'failed'}
                 onClick={handleDownload}
               >
@@ -1035,9 +1034,6 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                             }}
                           />
                         )}
-                        {item.type === 'video' && item.duration ? (
-                          <div className="omx-mv-thumbnails-rail__badge">{item.duration}</div>
-                        ) : null}
                       </div>
                     );
                   })}
@@ -1142,7 +1138,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                         <input
                           className="omx-mv-annotation-popover__input"
                           autoFocus
-                          placeholder="添加评论..."
+                          placeholder="添加评论"
                           value={draftText}
                           onChange={(e) => setDraftText(e.target.value)}
                           onKeyDown={(e) => {
@@ -1228,7 +1224,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
           setClearAnnotationsConfirm(null);
         }}
         title="清空评论标记"
-        message={`确定要清空该画面的 ${clearAnnotationsConfirm?.count ?? 0} 处评论标记吗？此操作无法撤销。`}
+        message={`清空该画面的 ${clearAnnotationsConfirm?.count ?? 0} 处评论标记？操作后无法撤销。`}
         confirmLabel="清空评论"
         cancelLabel="取消"
         confirmVariant="danger"

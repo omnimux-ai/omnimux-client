@@ -395,10 +395,12 @@ test('CSS & locales invariants: real DSW tokens only, zero backdrop-filter, zero
 });
 
 test('gallery badge contrast in dark theme, broken-preview fallbacks, and lineage prompt box overflow guard', () => {
-  const badgeRule = HIGHLIGHTS_LINEAGE_CSS.match(/\.omx-mv-gallery-card__badge\s*\{[^}]*\}/)?.[0] || '';
-  assert.match(badgeRule, /background:\s*var\(--dsw-alias-bg-layer-1\)/);
-  assert.match(badgeRule, /color:\s*var\(--dsw-alias-label-primary\)/);
-  assert.doesNotMatch(badgeRule, /--dsw-alias-label-primary-foreground/);
+  assert.equal(HIGHLIGHTS_LINEAGE_CSS.includes('.omx-mv-gallery-card__badge'), false, 'Cover overlay badge CSS must be removed');
+  const durationRule = HIGHLIGHTS_LINEAGE_CSS.match(/\.omx-mv-gallery-card__duration\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(durationRule, /color:\s*var\(--dsw-alias-label-tertiary\)/);
+  assert.match(durationRule, /font-variant-numeric:\s*tabular-nums/);
+  assert.doesNotMatch(durationRule, /position:\s*absolute/);
+  assert.doesNotMatch(durationRule, /--dsw-alias-label-primary-foreground/);
 
   assert.equal(HIGHLIGHTS_LINEAGE_CSS.includes('.omx-mv-prompt-box'), false, 'Drawer CSS must not collide with Composer .omx-mv-prompt-box');
   const promptRule = HIGHLIGHTS_LINEAGE_CSS.match(/\.omx-mv-lineage-prompt\s*\{[^}]*\}/)?.[0] || '';

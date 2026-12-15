@@ -6,7 +6,7 @@
  * 2. Token 胶囊：<span class="wf-prompt-token nodrag" contenteditable="false">，内含按类型区分的缩略图/图标与编号标签（通过 Backspace/Delete 整块删除）；
  * 3. 按键与输入边界：Backspace/Delete 原子删除 Token，键入 @ 呼出 MentionPopover（避开邮箱误触），支持多行换行与纯文本粘贴；
  * 4. 对外暴露 ref: { insertToken, focus, getMarkdown }，支持卡槽卡片点击一键注入；
- * 5. 100% 消费 DSH --dsw-* tokens，亮/暗双主题对比达标；右下角渲染 Copy 助手与字数统计元数据栏。
+ * 5. 100% 消费 DSH --dsw-* tokens，亮/暗双主题对比达标；右下角渲染字数统计元数据栏。
  */
 
 import React, {
@@ -18,7 +18,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Copy } from 'lucide-react';
 import type { MaterialType } from '../../../../shared/canvasTypes.ts';
 import type {
   NodeSlotEngineState,
@@ -874,18 +873,8 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
         />
         {children}
 
-        {/* 字数与模式统计栏（对齐图 2） */}
+        {/* 字数统计元数据栏 */}
         <div className="wf-prompt-token-meta-bar" data-testid="wf-prompt-token-meta-bar">
-          <button
-            type="button"
-            className="wf-prompt-token-meta-btn nodrag"
-            title="提示词助手"
-            aria-label="提示词助手"
-          >
-            <Copy size={12} />
-          </button>
-          <span className="wf-prompt-token-meta-type">T</span>
-          <span className="wf-prompt-token-meta-divider">|</span>
           <span
             className={`wf-prompt-token-meta-count${
               exceeded ? ' wf-prompt-token-meta-count--exceeded' : ''

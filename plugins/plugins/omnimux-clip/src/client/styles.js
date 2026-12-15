@@ -13,8 +13,8 @@ export const CLIP_CSS = `
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  background: var(--dsw-alias-bg-base, #111113);
-  color: var(--dsw-alias-label-primary, #ffffff);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
   overflow: hidden;
   pointer-events: auto;
   -webkit-app-region: no-drag;
@@ -206,9 +206,9 @@ html:not([data-dsh-product-stage]) .omnimux-clip-stage[data-clip-mode="canvas"][
   line-height: 20px;
   box-sizing: border-box;
   cursor: pointer;
-  background: var(--dsw-alias-bg-layer-1, rgba(255, 255, 255, 0.06));
-  border: 1px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.14));
-  color: var(--dsw-alias-label-primary, #ffffff);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
   transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
               border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
               opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
@@ -216,8 +216,8 @@ html:not([data-dsh-product-stage]) .omnimux-clip-stage[data-clip-mode="canvas"][
   user-select: none;
 }
 .omnimux-clip-stage-save-btn:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.1));
-  border-color: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.22));
+  background: var(--dsw-alias-interactive-bg-hover);
+  border-color: var(--dsw-alias-border-l3);
 }
 .omnimux-clip-stage-save-btn:active:not(:disabled) {
   transform: scale(var(--omnimux-motion-press-scale, 0.96));

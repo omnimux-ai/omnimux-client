@@ -69,7 +69,7 @@ export function parseCatalogToCascade(rawList = []) {
         const numeric = Number(raw);
         return Number.isFinite(numeric) && numeric >= 0 ? numeric : null;
       })(),
-      tag: ch.badge || (ch.pricing?.billingMode === 'per_second' ? '按秒计费' : '按次专线'),
+      tag: ch.badge || '',
       billing: formatBillingLabel(ch.pricing?.billingMode) || '按条计费',
       ratio: ch.pricing?.discountRate && ch.pricing.discountRate > 1 ? `×${ch.pricing.discountRate.toFixed(2)}` : '',
       discount: ch.pricing?.discountRate && ch.pricing.discountRate < 1 ? `${Math.round(ch.pricing.discountRate * 10)} 折` : '',
@@ -81,7 +81,7 @@ export function parseCatalogToCascade(rawList = []) {
         id: 'default',
         name: '标准版',
         price: '标准计费',
-        tag: '官方默认通道',
+        tag: '',
         billing: '按条计费',
       });
     }
@@ -90,7 +90,7 @@ export function parseCatalogToCascade(rawList = []) {
     brandEntry.models.push({
       id: resolvedId,
       name: item.label || item.id,
-      desc: item.subtitle || item.badge || '执行中枢精选模型',
+      desc: item.subtitle || item.badge || '',
       raw: item,
       channels,
     });

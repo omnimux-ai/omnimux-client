@@ -281,38 +281,48 @@ export function VoicePickerDialog({
         <input
           type="text"
           value={filters.query}
-          placeholder="搜索音色..."
+          placeholder="搜索音色"
           aria-label="搜索音色"
           onChange={(event) => patchFilters({ query: event.target.value })}
         />
       </div>
 
-      <div className="wf-voice-picker__filters" data-testid="wf-voice-picker-filters">
-        <CustomSelect
-          className="wf-voice-picker__filter"
-          value={filters.language}
-          options={dimensionOptions('语言', facets.languages)}
-          onChange={(next) => patchFilters({ language: String(next) })}
-        />
-        <CustomSelect
-          className="wf-voice-picker__filter"
-          value={filters.accent}
-          options={dimensionOptions('口音', facets.accents)}
-          onChange={(next) => patchFilters({ accent: String(next) })}
-        />
-        <CustomSelect
-          className="wf-voice-picker__filter"
-          value={filters.gender}
-          options={genderOptions}
-          onChange={(next) => patchFilters({ gender: String(next) })}
-        />
-        <CustomSelect
-          className="wf-voice-picker__filter"
-          value={filters.category}
-          options={dimensionOptions('场景', facets.categories)}
-          onChange={(next) => patchFilters({ category: String(next) })}
-        />
-      </div>
+      {facets.languages.length > 1 || facets.accents.length > 1 || facets.genders.length > 1 || facets.categories.length > 1 ? (
+        <div className="wf-voice-picker__filters" data-testid="wf-voice-picker-filters">
+          {facets.languages.length > 1 ? (
+            <CustomSelect
+              className="wf-voice-picker__filter"
+              value={filters.language}
+              options={dimensionOptions('语言', facets.languages)}
+              onChange={(next) => patchFilters({ language: String(next) })}
+            />
+          ) : null}
+          {facets.accents.length > 1 ? (
+            <CustomSelect
+              className="wf-voice-picker__filter"
+              value={filters.accent}
+              options={dimensionOptions('口音', facets.accents)}
+              onChange={(next) => patchFilters({ accent: String(next) })}
+            />
+          ) : null}
+          {facets.genders.length > 1 ? (
+            <CustomSelect
+              className="wf-voice-picker__filter"
+              value={filters.gender}
+              options={genderOptions}
+              onChange={(next) => patchFilters({ gender: String(next) })}
+            />
+          ) : null}
+          {facets.categories.length > 1 ? (
+            <CustomSelect
+              className="wf-voice-picker__filter"
+              value={filters.category}
+              options={dimensionOptions('场景', facets.categories)}
+              onChange={(next) => patchFilters({ category: String(next) })}
+            />
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="wf-voice-picker__list" role="listbox" aria-label="音色列表">
         {visibleOptions.length === 0 ? (

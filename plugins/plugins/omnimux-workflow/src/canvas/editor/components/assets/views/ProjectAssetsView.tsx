@@ -150,7 +150,7 @@ export const ProjectAssetsView: React.FC<ProjectAssetsViewProps> = ({
           {!isFolder && (
             <div
               className="wf-item-locate-icon-compact"
-              title="在创作画布定位"
+              title="加入画布"
               onClick={(e) => {
                 e.stopPropagation();
                 onInsertToCanvas(item);
@@ -272,14 +272,14 @@ export const ProjectAssetsView: React.FC<ProjectAssetsViewProps> = ({
                     alt={item.name}
                     fallback={getAssetIcon(item.type)}
                   />
-                  {item.duration && (
-                    <span className="wf-grid-card-duration-compact">{item.duration}</span>
-                  )}
                 </div>
                 <div className="wf-grid-card-meta-compact">
                   <div className="wf-grid-card-title-compact" title={item.name}>
                     {item.name}
                   </div>
+                  {item.duration && (
+                    <span className="wf-grid-card-duration-compact">{item.duration}</span>
+                  )}
                 </div>
               </div>
             ))}

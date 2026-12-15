@@ -266,7 +266,7 @@ export function DirectorPanel({ workspaceId, saveGraph }: { workspaceId: string 
           const result = await postAssistant<{ status: string; media?: DirectorImageResource; mode?: string }>('panorama/recover', { requestId }, context.signal);
           if (result.status !== 'ready' || !result.media || result.mode !== 'live') throw new Error(result.status === 'simulated' ? '测试图片任务不能作为真实全景成果' : '全景任务仍可恢复，请从历史记录重新收取');
           input.onTaskUpdate?.({ id: requestId, status: 'succeeded' });
-          const created = { ...result.media, id: result.media.assetId || requestId, name: `全景图 · ${input.file.name}` };
+          const created = { ...result.media, id: result.media.assetId || requestId, name: `全景图 - ${input.file.name}` };
           const asset = { id: created.id, kind: 'image' as const, title: created.name, tags: ['全景图'], data: { storageKey: created.storageKey, url: created.url, dataUrl: created.url, width: created.width, height: created.height, bytes: created.bytes, mimeType: created.mimeType } };
           props.assets = [...props.assets.filter(item => item.id !== asset.id), asset];
           mount.current?.update(props);

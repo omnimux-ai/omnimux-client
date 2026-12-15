@@ -242,7 +242,7 @@ const ChevronIcon = () => (
   </svg>
 );
 
-const CheckIcon = ({ size = 14, stroke = 'var(--dsw-alias-state-success-primary, #10b981)' }) => (
+const CheckIcon = ({ size = 14, stroke = 'var(--dsw-alias-state-success-primary)' }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="2.5">
     <polyline points="20 6 9 17 4 12" />
   </svg>
@@ -348,8 +348,8 @@ export function MediaModelCascade({ config, open, onToggle, onPicked }) {
                   <span className="omx-version-pts">{c.price}</span>
                   {c.ratio && <span className="omx-version-badge">{c.ratio}</span>}
                   {c.discount && <span className="omx-version-badge">{c.discount}</span>}
-                  <span className="omx-version-tag">{c.tag}</span>
-                  <span className="omx-version-tag">{c.billing}</span>
+                  {c.tag ? <span className="omx-version-tag">{c.tag}</span> : null}
+                  {c.billing ? <span className="omx-version-tag">{c.billing}</span> : null}
                 </div>
                 {channel?.id === c.id && <CheckIcon size={15} stroke="var(--dsw-alias-label-primary)" />}
               </button>
@@ -444,7 +444,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
         <div className="omx-popover-shell omx-params-panel" role="dialog" aria-label="模型参数配置">
           {mode === 'image' ? (
             <>
-              {IMAGE_RATIOS.length ? (
+              {IMAGE_RATIOS.length >= 2 ? (
                 <div className="omx-param-group">
                   <div className="omx-param-title">比例</div>
                   <div className="omx-ratio-grid">
@@ -466,45 +466,49 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                 </div>
               ) : null}
 
-              <div className="omx-clarity-sound-row">
-                {imageOptions.resolution.options.length ? (
-                  <div className="omx-param-subcol omx-subcol-clarity">
-                    <div className="omx-param-title">清晰度</div>
-                    <div className="omx-mode-track">
-                      {imageOptions.resolution.options.map(({ value: res, label }) => (
-                        <button // exempt-ui01: 图像清晰度按钮
-                          key={res}
-                          type="button"
-                          className={`omx-mode-pill ${imageRes === res ? 'is-active' : ''}`}
-                          onClick={() => setImageRes(res)}
-                        >
-                          {label}
-                        </button>
-                      ))}
+              {(imageOptions.resolution.options.length >= 2 || imageOptions.n.options.length >= 2) ? (
+                <div className="omx-clarity-sound-row">
+                  {imageOptions.resolution.options.length >= 2 ? (
+                    <div className="omx-param-subcol omx-subcol-clarity">
+                      <div className="omx-param-title">清晰度</div>
+                      <div className="omx-mode-track">
+                        {imageOptions.resolution.options.map(({ value: res, label }) => (
+                          <button // exempt-ui01: 图像清晰度按钮
+                            key={res}
+                            type="button"
+                            className={`omx-mode-pill ${imageRes === res ? 'is-active' : ''}`}
+                            onClick={() => setImageRes(res)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ) : null}
+                  ) : null}
 
-                <div className="omx-param-subcol omx-subcol-sound">
-                  <div className="omx-param-title">张数</div>
-                  <div className="omx-mode-track">
-                    {imageOptions.n.options.map(({ value: cnt }) => (
-                      <button // exempt-ui01: 生成张数按钮
-                        key={cnt}
-                        type="button"
-                        className={`omx-mode-pill ${imageBatch === cnt ? 'is-active' : ''}`}
-                        onClick={() => setImageBatch(cnt)}
-                      >
-                        {cnt}
-                      </button>
-                    ))}
-                  </div>
+                  {imageOptions.n.options.length >= 2 ? (
+                    <div className="omx-param-subcol omx-subcol-sound">
+                      <div className="omx-param-title">张数</div>
+                      <div className="omx-mode-track">
+                        {imageOptions.n.options.map(({ value: cnt }) => (
+                          <button // exempt-ui01: 生成张数按钮
+                            key={cnt}
+                            type="button"
+                            className={`omx-mode-pill ${imageBatch === cnt ? 'is-active' : ''}`}
+                            onClick={() => setImageBatch(cnt)}
+                          >
+                            {cnt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
-              </div>
+              ) : null}
             </>
           ) : (
             <>
-              {showOpMode && (
+              {showOpMode && videoOptions.operations.length >= 2 && (
                 <div className="omx-param-group">
                   <div className="omx-param-title">生成方式</div>
                   <div className="omx-mode-track">
@@ -522,42 +526,46 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                 </div>
               )}
 
-              <div className="omx-param-group">
-                <div className="omx-param-title">比例</div>
-                <div className="omx-ratio-grid">
-                  {VIDEO_RATIOS.map((item) => (
-                    <button // exempt-ui01: 视频比例选择按钮
-                      type="button"
-                      aria-pressed={videoAspect === item.r}
-                      key={item.r}
-                      className={`omx-ratio-card ${videoAspect === item.r ? 'is-active' : ''}`}
-                      onClick={() => setVideoAspect(item.r)}
-                    >
-                      <span className="omx-ratio-wire-box">
-                        <span className={`omx-ratio-wire ${item.cls}`} />
-                      </span>
-                      <span className="omx-ratio-label">{item.label || item.r}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="omx-clarity-sound-row">
-                <div className="omx-param-subcol omx-subcol-clarity">
-                  <div className="omx-param-title">清晰度</div>
-                  <div className="omx-mode-track">
-                    {videoOptions.resolution.options.map(({ value: res, label }) => (
-                      <button // exempt-ui01: 视频清晰度按钮
-                        key={res}
+              {VIDEO_RATIOS.length >= 2 && (
+                <div className="omx-param-group">
+                  <div className="omx-param-title">比例</div>
+                  <div className="omx-ratio-grid">
+                    {VIDEO_RATIOS.map((item) => (
+                      <button // exempt-ui01: 视频比例选择按钮
                         type="button"
-                        className={`omx-mode-pill ${videoRes === res ? 'is-active' : ''}`}
-                        onClick={() => setVideoRes(res)}
+                        aria-pressed={videoAspect === item.r}
+                        key={item.r}
+                        className={`omx-ratio-card ${videoAspect === item.r ? 'is-active' : ''}`}
+                        onClick={() => setVideoAspect(item.r)}
                       >
-                        {label}
+                        <span className="omx-ratio-wire-box">
+                          <span className={`omx-ratio-wire ${item.cls}`} />
+                        </span>
+                        <span className="omx-ratio-label">{item.label || item.r}</span>
                       </button>
                     ))}
                   </div>
                 </div>
+              )}
+
+              <div className="omx-clarity-sound-row">
+                {videoOptions.resolution.options.length >= 2 && (
+                  <div className="omx-param-subcol omx-subcol-clarity">
+                    <div className="omx-param-title">清晰度</div>
+                    <div className="omx-mode-track">
+                      {videoOptions.resolution.options.map(({ value: res, label }) => (
+                        <button // exempt-ui01: 视频清晰度按钮
+                          key={res}
+                          type="button"
+                          className={`omx-mode-pill ${videoRes === res ? 'is-active' : ''}`}
+                          onClick={() => setVideoRes(res)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="omx-param-subcol omx-subcol-sound">
                   <div className="omx-param-title">声音</div>
@@ -613,7 +621,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                     ) : null}
                     <span className="omx-duration-val-text">{formatDurationLabel(duration)}</span>
                   </div>
-                  {Array.isArray(videoOptions.duration.options) && videoOptions.duration.options.length > 0 ? (
+                  {Array.isArray(videoOptions.duration.options) && videoOptions.duration.options.length > 1 ? (
                     <div className="omx-mode-track">
                       {videoOptions.duration.options.map((opt) => (
                         <button // exempt-ui01: 视频离散时长按钮
