@@ -365,6 +365,8 @@ async function mountRuntime(ctx, domain, options = {}) {
   })
   services.extraFolders = extraFolders
 
+  const steeringInterrupts = new Map()
+
   const scheduler = createScheduler(ctx, {
     dshHome: getDshHome(),
     getState: () => state,
@@ -373,6 +375,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     teamDirOf: getTeamDir,
     resolveLogicalSession: addr => resolveLogicalSession({ state, existingCoordDb: () => services.scheduler?.coordDb }, addr),
     inputBlocked,
+    steeringInterrupts,
     isTaskFinishing: id => actions.closingPartAction(id) === 'finishTask' || owned.get(id)?.pendingFinish === true,
     isQuarantined: () => quarantined,
     waitsForApproval: sid => approvals.waitsForApproval(sid),
@@ -584,6 +587,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     isUnavailable: () => closing || quarantined,
     ownerOf: sessionId => owned.get(sessionId),
     botOf: botId => state.bots?.[botId],
+    steeringInterrupts,
     roomOf: roomId => state.rooms?.[roomId],
     runtimeConfig,
     extraFolders,

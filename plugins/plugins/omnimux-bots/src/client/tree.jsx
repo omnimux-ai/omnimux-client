@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Badge, Button, ConfirmModal, IconButton, IconEditOutline16, IconTrashOutline16, createPortalSafe } from 'dsh-ui-kit'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Badge, Button, ConfirmModal, IconButton, IconCloseOutline16, IconEditOutline16, IconTrashOutline16, InputField, createPortalSafe } from 'dsh-ui-kit'
 import {
   IconAgentPresetOutlineRegular, IconChecklistOutlineRegular,
   IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
@@ -12,7 +12,10 @@ import { AttentionInbox } from './AttentionInbox.jsx'
 import { BotFormModal, CommandError, CreateDialog, GroupFormModal, SectionFormModal, useBotCommand } from './commands.jsx'
 import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
 import { createBotsScrollWheelHandler, formatGroupSubtitle, orderUnifiedSidebarEntries } from './sidebar-order.js'
-import { activeSpeakersForRoom, approvalsForRoom, attentionItems, pausedWorksForRoom } from './store.js'
+import {
+  activeSpeakersForRoom, approvalsForRoom, attentionItems, formatWaitingDuration,
+  partitionSidebarTasks, pausedWorksForRoom,
+} from './store.js'
 
 const EMPTY_SUB = () => () => {}
 const EMPTY_PANEL = { activePanelId: null }
@@ -155,13 +158,117 @@ function computeCreateMenuPosition(triggerEl) {
   return { top, left }
 }
 
-function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSession, statuses, approvals = [], pausedWorks = [], activity }) {
-  const ownsSelection = bot.sessionId === selected || (bot.tasks ?? []).some(task => task.sessionId === selected
+function computeWaitingPopoverPosition(triggerEl, popoverEl) {
+  const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
+  const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
+  const width = Math.min(316, Math.max(240, vw - 16))
+  const rect = triggerEl?.getBoundingClientRect?.()
+  const hasTrigger = rect && (rect.width > 0 || rect.height > 0)
+  const popRect = popoverEl?.getBoundingClientRect?.()
+  const measuredH = popRect?.height > 0 ? Math.min(popRect.height, vh - 16) : 220
+  const left = vw <= 480
+    ? 8
+    : Math.max(8, Math.min(hasTrigger ? rect.left : 16, vw - width - 8))
+  let top = hasTrigger ? rect.bottom + 6 : 56
+  if (top + measuredH > vh - 8 && hasTrigger && rect.top - measuredH - 6 >= 8) {
+    top = rect.top - measuredH - 6
+  } else if (top + measuredH > vh - 8) {
+    top = Math.max(8, vh - measuredH - 8)
+  }
+  return { top, left, width }
+}
+
+function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSession, statuses, approvals = [], pausedWorks = [], activity, waitingEntry, searchQuery = '' }) {
+  const validTasks = (bot.tasks ?? []).filter(task => task.sessionId)
+  const filteredTasks = searchQuery
+    ? validTasks.filter(task => (task.title ?? '').toLowerCase().includes(searchQuery))
+    : validTasks
+  const ownsSelection = bot.sessionId === selected || validTasks.some(task => task.sessionId === selected
     || (task.segments ?? []).some(part => part.sessionId === selected))
   const [expanded, setExpanded] = useState()
-  const open = expanded ?? ownsSelection
+  const [historyExpanded, setHistoryExpanded] = useState(false)
+  const [waitOpen, setWaitOpen] = useState(false)
+  const [waitPos, setWaitPos] = useState({ top: 56, left: 16, width: 316 })
+  const waitBtnRef = useRef(null)
+  const waitPopRef = useRef(null)
+  const waitCloseTimerRef = useRef(null)
+  const suppressWaitFocusRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  const open = searchQuery && filteredTasks.length > 0 ? true : (expanded ?? ownsSelection)
   const childrenId = useId()
   const Chevron = open ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
+  const waits = Array.isArray(waitingEntry?.waits) ? waitingEntry.waits : []
+  const hasWaits = waits.length > 0
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (waitCloseTimerRef.current) clearTimeout(waitCloseTimerRef.current)
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!waitOpen || !hasWaits) return
+    setWaitPos(computeWaitingPopoverPosition(waitBtnRef.current, waitPopRef.current))
+  }, [waitOpen, hasWaits, waits.length])
+
+  useEffect(() => {
+    if (!hasWaits) {
+      cancelWaitClose()
+      if (waitOpen) setWaitOpen(false)
+      return undefined
+    }
+    if (!waitOpen) return undefined
+    const updatePos = () => setWaitPos(computeWaitingPopoverPosition(waitBtnRef.current, waitPopRef.current))
+    const onKeyDown = event => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation?.()
+      suppressWaitFocusRef.current = true
+      setWaitOpen(false)
+      waitBtnRef.current?.focus?.()
+    }
+    const onPointerDown = event => {
+      const target = event?.target
+      if (waitPopRef.current?.contains(target) || waitBtnRef.current?.contains(target)) return
+      setWaitOpen(false)
+    }
+    window.addEventListener('resize', updatePos)
+    document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('resize', updatePos)
+      document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [waitOpen, hasWaits])
+
+  function cancelWaitClose() {
+    if (waitCloseTimerRef.current) {
+      clearTimeout(waitCloseTimerRef.current)
+      waitCloseTimerRef.current = null
+    }
+  }
+
+  function scheduleWaitClose() {
+    cancelWaitClose()
+    waitCloseTimerRef.current = setTimeout(() => {
+      waitCloseTimerRef.current = null
+      const hoveredTrigger = waitBtnRef.current?.matches?.(':hover')
+      const hoveredPop = waitPopRef.current?.matches?.(':hover')
+      if (!hoveredTrigger && !hoveredPop && mountedRef.current) {
+        setWaitOpen(false)
+      }
+    }, 160)
+  }
+
+  const { visible: renderedTasks, hiddenCount, totalOlderCount } = partitionSidebarTasks(
+    searchQuery && !bot.name.toLowerCase().includes(searchQuery) ? filteredTasks : validTasks,
+    selected,
+    { limit: 3, expanded: historyExpanded || Boolean(searchQuery) },
+  )
   const approvalHits = approvals.filter(a => a.botId === bot.id).length
     + pausedWorks.filter(p => p.from === bot.id || p.to === bot.id).length
   const nativeBotStatus = botStatus(statuses?.get?.(bot.sessionId))
@@ -217,10 +324,104 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
       <IconButton size="xs" variant="ghost" className="omx-bot-hover-action" title={t('createTask')} aria-label={t('createTask')}
         disabled={readOnly}
         onClick={() => createTask(() => setExpanded(true))}><IconPlusOutlineRegular size={14} /></IconButton>
+      {waits.length > 0 && <Button
+        ref={waitBtnRef}
+        size="xs"
+        variant="secondary"
+        className="omx-waiting-trigger"
+        data-omx-waiting-trigger={bot.id}
+        aria-haspopup="dialog"
+        aria-expanded={waitOpen}
+        onClick={event => {
+          event.stopPropagation()
+          suppressWaitFocusRef.current = false
+          cancelWaitClose()
+          if (!waitOpen) setWaitPos(computeWaitingPopoverPosition(waitBtnRef.current, waitPopRef.current))
+          setWaitOpen(prev => !prev)
+        }}
+        onPointerEnter={() => {
+          suppressWaitFocusRef.current = false
+          cancelWaitClose()
+          setWaitOpen(true)
+        }}
+        onPointerLeave={scheduleWaitClose}
+        onFocus={() => {
+          if (suppressWaitFocusRef.current) {
+            suppressWaitFocusRef.current = false
+            return
+          }
+          cancelWaitClose()
+          setWaitOpen(true)
+        }}
+      >
+        {t('waiting')}
+      </Button>}
     </div>
+    {waitOpen && waits.length > 0 && createPortalSafe(
+      <div
+        ref={waitPopRef}
+        className="omx-waiting-popover"
+        role="dialog"
+        aria-label={t('waitingDetailTitle')}
+        style={{
+          '--omnimux-bots-popover-top': `${waitPos.top}px`,
+          '--omnimux-bots-popover-left': `${waitPos.left}px`,
+          '--omnimux-bots-popover-width': `${waitPos.width}px`,
+        }}
+        onPointerEnter={cancelWaitClose}
+        onPointerLeave={scheduleWaitClose}
+      >
+        <div className="omx-task-popover-head">
+          <span className="omx-task-popover-title">{t('waitingDetailTitle')}</span>
+          <IconButton
+            size="xs"
+            variant="ghost"
+            aria-label={t('close')}
+            onClick={() => {
+              suppressWaitFocusRef.current = true
+              setWaitOpen(false)
+              waitBtnRef.current?.focus?.()
+            }}
+          >
+            <IconCloseOutline16 size={14} />
+          </IconButton>
+        </div>
+        <div className="omx-waiting-detail-list">
+          {waits.map(wait => {
+            const target = wait.name ?? wait.to ?? wait.room ?? wait.id
+            const dur = formatWaitingDuration(wait.since, t)
+            const summary = wait.kind === 'approval'
+              ? t('waitingApprovalItem', { reason: wait.title || target })
+              : t('waitingWorkItem', { target })
+            return (
+              <div key={wait.id} className="omx-waiting-detail-row">
+                <div className="omx-task-meta">
+                  <span className="omx-task-name">{summary}</span>
+                  {wait.ref && <Badge size="sm" variant="neutral">{`#${wait.ref}`}</Badge>}
+                  {dur && <span className="omx-bot-caption">{dur}</span>}
+                </div>
+                {wait.sessionId && openSession && (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => {
+                      setWaitOpen(false)
+                      openSession(wait.sessionId)
+                    }}
+                  >
+                    {t('openTaskSession')}
+                  </Button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>,
+      document.body,
+    )}
     <div id={childrenId} hidden={!open}>
       <div className="omx-bot-children">
-        {(bot.tasks ?? []).filter(task => task.sessionId).map(task => {
+        {renderedTasks.map(task => {
           const hasApproval = approvals.some(a => a.taskId === task.id || a.sessionId === task.sessionId)
           const rawState = taskStatus(task, statuses?.get?.(task.sessionId))
           const state = hasApproval && rawState !== 'done' && rawState !== 'failed' && rawState !== 'stopped'
@@ -229,6 +430,17 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
           return <SessionRow key={task.id} sessionId={task.sessionId} selected={selected}
             openSession={openSession} icon={IconChecklistOutlineRegular} label={task.title} state={state} t={t} />
         })}
+        {!searchQuery && (hiddenCount > 0 || (historyExpanded && totalOlderCount > 0)) && (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="omx-bot-history-toggle"
+            aria-expanded={historyExpanded}
+            onClick={() => setHistoryExpanded(prev => !prev)}
+          >
+            {t(historyExpanded ? 'sidebarHistoryCollapse' : 'sidebarHistoryToggle', { count: historyExpanded ? totalOlderCount : hiddenCount })}
+          </Button>
+        )}
       </div>
     </div>
   </div>
@@ -258,7 +470,7 @@ export function BotTree({
   const snapshot = useBots(state => state)
   const {
     phase, bots = [], mainBotIds = [], sections = [], rooms = [], roomRows = [], activeRoomId,
-    privateArchives = [], readOnly = false, approvals = [], pausedWorks = [],
+    privateArchives = [], readOnly = false, approvals = [], pausedWorks = [], waiting = {},
     botActivity = {}, prefs,
   } = snapshot
   const activePanelId = useResolvedPanelId(usePanelInfo, panelBridge ?? hooks?.panelInfo)
@@ -274,6 +486,8 @@ export function BotTree({
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
   const [createMenuPos, setCreateMenuPos] = useState({ top: 64, left: 16 })
   const [attentionOpen, setAttentionOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const normalizedQuery = searchQuery.trim().toLowerCase()
   const createBtnRef = useRef(null)
   const createMenuRef = useRef(null)
   const attentionBtnRef = useRef(null)
@@ -305,13 +519,24 @@ export function BotTree({
     () => new Set(sortedSections.map(sec => sec.id)),
     [sortedSections],
   )
+  const matchingBots = useMemo(() => {
+    if (!normalizedQuery) return visibleBots
+    return visibleBots.filter(bot => (
+      (bot.name ?? '').toLowerCase().includes(normalizedQuery)
+      || (bot.tasks ?? []).some(task => task?.sessionId && (task.title ?? '').toLowerCase().includes(normalizedQuery))
+    ))
+  }, [visibleBots, normalizedQuery])
+  const matchingRooms = useMemo(() => {
+    if (!normalizedQuery) return rooms
+    return rooms.filter(room => (room.name ?? '').toLowerCase().includes(normalizedQuery))
+  }, [rooms, normalizedQuery])
   const ungroupedBots = useMemo(
-    () => visibleBots.filter(bot => !bot.sectionId || !sectionIds.has(bot.sectionId)),
-    [visibleBots, sectionIds],
+    () => matchingBots.filter(bot => !bot.sectionId || !sectionIds.has(bot.sectionId)),
+    [matchingBots, sectionIds],
   )
   const ungroupedRooms = useMemo(
-    () => rooms.filter(room => !room.sectionId || !sectionIds.has(room.sectionId)),
-    [rooms, sectionIds],
+    () => matchingRooms.filter(room => !room.sectionId || !sectionIds.has(room.sectionId)),
+    [matchingRooms, sectionIds],
   )
   const ungroupedEntries = useMemo(
     () => orderUnifiedSidebarEntries({ bots: ungroupedBots, rooms: ungroupedRooms, mainBotIds }),
@@ -468,6 +693,8 @@ export function BotTree({
       approvals={approvals}
       pausedWorks={pausedWorks}
       activity={botActivity?.[bot.id]}
+      waitingEntry={waiting?.[bot.id]}
+      searchQuery={normalizedQuery}
       openSession={openSession}
       createTask={onCreated => setForm({ kind: 'createTask', botId: bot.id, onCreated })}
     />
@@ -529,6 +756,18 @@ export function BotTree({
     </div>
 
     <div ref={botsScrollRef} id={contentId} className="omx-bots-scroll" hidden={!expanded}>
+      {ready && totalEntries > 0 && (
+        <div className="omx-bots-search-wrap" data-active={normalizedQuery.length > 0 ? 'true' : 'false'}>
+          <InputField
+            className="omx-bots-search-input"
+            type="search"
+            aria-label={t('sidebarSearchPlaceholder')}
+            placeholder={t('sidebarSearchPlaceholder')}
+            value={searchQuery}
+            onChange={event => setSearchQuery(event.target.value)}
+          />
+        </div>
+      )}
       {phase === 'loading' && <p className="omx-bot-caption" role="status">{t('loading')}</p>}
       {phase === 'error' && <div className="omx-bot-line"><p className="omx-bot-caption" role="status">{t('unavailable')}</p>
         <Button size="xs" variant="ghost" onClick={refresh}>{t('retry')}</Button></div>}
@@ -558,10 +797,11 @@ export function BotTree({
       </div>}
 
       {sortedSections.map(sec => {
-        const secBots = visibleBots.filter(bot => bot.sectionId === sec.id)
-        const secRooms = rooms.filter(room => room.sectionId === sec.id)
+        const secBots = matchingBots.filter(bot => bot.sectionId === sec.id)
+        const secRooms = matchingRooms.filter(room => room.sectionId === sec.id)
+        if (normalizedQuery && secBots.length === 0 && secRooms.length === 0) return null
         const secEntries = orderUnifiedSidebarEntries({ bots: secBots, rooms: secRooms, mainBotIds })
-        const isCollapsed = collapsedMap[sec.id] ?? Boolean(sec.collapsed)
+        const isCollapsed = normalizedQuery ? false : (collapsedMap[sec.id] ?? Boolean(sec.collapsed))
         const SecChevron = isCollapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular
         return <div key={sec.id} className="omx-bot-section-block">
           <div className="omx-bot-section-head">
@@ -599,6 +839,9 @@ export function BotTree({
       )}
 
       {ungroupedEntries.map(renderUnifiedEntry)}
+      {ready && normalizedQuery.length > 0 && matchingBots.length === 0 && matchingRooms.length === 0 && (
+        <p className="omx-bot-caption" role="status">{t('sidebarSearchEmpty')}</p>
+      )}
     </div>
 
     {createMenuOpen && createPortalSafe(

@@ -805,21 +805,45 @@ export function createHandoffsWork({
     const db = coordDb()
     const add = (list, id) => { if (id !== undefined && !list.includes(id)) list.push(id) }
     for (const wait of db.listWaits({ status: 'open', limit: 500 })) {
-      if (wait.kind !== 'call' && wait.kind !== 'ask') continue
+      if (wait.kind !== 'call' && wait.kind !== 'ask' && wait.kind !== 'approval') continue
       if (wait.kind === 'call' && db.getCall(wait.targetId)?.status !== 'open') continue
       const ownerWork = db.getWork(wait.workId)
       if (ownerWork === undefined || ownerWork.kind === 'foreground' || TERMINAL_STATUSES.has(ownerWork.status)) continue
-      if (ownerWork.status === 'running') continue
+      if (wait.kind !== 'approval' && ownerWork.status === 'running') continue
       const owner = ownerWork.botId
+      if (wait.kind === 'approval') {
+        const entry = view[owner] ??= { bots: [], rooms: [], for: [], waits: [] }
+        const approvalSince = typeof wait.meta?.at === 'number' ? wait.meta.at : wait.createdAt
+        const approvalSession = wait.meta?.sessionId ?? ownerWork.sessionId
+        entry.waits.push({
+          id: wait.targetId ?? wait.waitId,
+          kind: 'approval',
+          ...(ownerWork.workRef ? { ref: ownerWork.workRef } : {}),
+          ...(approvalSession ? { sessionId: approvalSession } : {}),
+          ...(wait.meta?.reason || wait.meta?.tool ? { title: wait.meta?.reason || wait.meta?.tool } : {}),
+          ...(typeof approvalSince === 'number' ? { since: approvalSince } : {}),
+        })
+        continue
+      }
       const targetWork = wait.targetWorkId ? db.getWork(wait.targetWorkId) : undefined
       if (targetWork === undefined || TERMINAL_STATUSES.has(targetWork.status)) continue
       const entry = view[owner] ??= { bots: [], rooms: [], for: [], waits: [] }
+      const waitMeta = {
+        id: targetWork.workId,
+        kind: wait.kind,
+        ...(targetWork.workRef ? { ref: targetWork.workRef } : {}),
+        ...(targetWork.sessionId ? { sessionId: targetWork.sessionId } : {}),
+        ...(targetWork.title ? { title: targetWork.title } : {}),
+        ...(typeof wait.createdAt === 'number'
+          ? { since: wait.createdAt }
+          : (typeof (targetWork.updatedAt ?? targetWork.createdAt) === 'number' ? { since: targetWork.updatedAt ?? targetWork.createdAt } : {})),
+      }
       if (targetWork.roomId) {
         add(entry.rooms, targetWork.roomId)
-        entry.waits.push({ id: targetWork.workId, room: targetWork.roomId, name: roomOf?.(targetWork.roomId)?.name })
+        entry.waits.push({ ...waitMeta, room: targetWork.roomId, name: roomOf?.(targetWork.roomId)?.name })
       } else {
         add(entry.bots, targetWork.botId)
-        entry.waits.push({ id: targetWork.workId, to: targetWork.botId, name: nameOf(targetWork.botId) ?? targetWork.title })
+        entry.waits.push({ ...waitMeta, to: targetWork.botId, name: nameOf(targetWork.botId) ?? targetWork.title })
       }
       const incoming = db.listCalls({ childWorkId: ownerWork.workId, status: 'open', limit: 1 })[0]
       if (incoming?.callerBotId && incoming.callerBotId !== owner) add(entry.for, incoming.callerBotId)

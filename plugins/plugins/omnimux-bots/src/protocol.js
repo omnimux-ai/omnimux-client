@@ -51,6 +51,23 @@ export const ERROR_CODES = Object.freeze([
   'local-agent/unavailable',
 ])
 
+export const TASK_SEND_MODES = Object.freeze(['queue', 'steer', 'interrupt'])
+const TASK_SEND_MODE_SET = new Set(TASK_SEND_MODES)
+
+/**
+ * Normalize explicit `mode` (falling back to boolean `steer` when `mode` is omitted).
+ * Returns `undefined` when an explicit non-empty `mode` is invalid.
+ */
+export function normalizeTaskSendMode(mode, steer = true) {
+  if (mode === undefined || mode === null || mode === '') {
+    return steer === false ? 'queue' : 'steer'
+  }
+  if (typeof mode !== 'string') return undefined
+  const trimmed = mode.trim()
+  if (!trimmed) return steer === false ? 'queue' : 'steer'
+  return TASK_SEND_MODE_SET.has(trimmed) ? trimmed : undefined
+}
+
 export const CANCEL_CAUSES = Object.freeze(['user', 'parent_cancel', 'timeout', 'force_finish'])
 const CANCEL_CAUSE_SET = new Set(CANCEL_CAUSES)
 

@@ -6,9 +6,13 @@ import {
   approvalsForRoom,
   attentionItems,
   createBotClient,
+  dedupWorksForTasks,
+  formatDefaultPermissionLabel,
+  formatWaitingDuration,
   isActiveTask,
   isMainBot,
   isNeverPermissionPreset,
+  partitionSidebarTasks,
   pausedWorksForBot,
   pausedWorksForRoom,
   resolveApprovalReason,
@@ -744,4 +748,96 @@ test('Wave 2 store preserves error.details, sends optional reject reason, and bu
 
   const stoppedForParent = stoppedWorksForBot(client.getSnapshot(), 'bot-parent')
   assert.deepEqual(stoppedForParent.map(w => w.workId), ['w-s1'])
+})
+
+test('Wave 3 store helpers send mode, format default permission name, fold >3 terminal tasks with keep-alive, and format wait durations', async t => {
+  const calls = []
+  const client = createBotClient({
+    events,
+    readStorage: () => undefined,
+    async fetcher(path, options) {
+      const method = options?.method ?? 'GET'
+      const body = options?.body ? JSON.parse(options.body) : undefined
+      calls.push({ path: String(path), method, body })
+      if (String(path) === '/omnimux/bots' && method === 'GET') {
+        return Response.json({ ok: true, snapshot })
+      }
+      return Response.json({ ok: true, result: { ok: true } })
+    },
+  })
+  t.after(() => client.dispose())
+
+  await client.sendTask('task-9', { text: 'Interrupt turn', steer: true, mode: 'interrupt' })
+  await client.sendTask('task-9', { text: 'Default follow-up', steer: true })
+  const sendCalls = calls.filter(c => c.path === '/omnimux/bots/tasks/task-9/send')
+  assert.equal(typeof sendCalls[0].body.requestId, 'string')
+  assert.equal(typeof sendCalls[1].body.requestId, 'string')
+  assert.deepEqual(sendCalls[0].body, { text: 'Interrupt turn', steer: true, mode: 'interrupt', requestId: sendCalls[0].body.requestId })
+  assert.deepEqual(sendCalls[1].body, { text: 'Default follow-up', steer: true, requestId: sendCalls[1].body.requestId })
+
+  const mockT = (key, vars = {}) => {
+    if (key === 'permissionDefault') return '跟随默认权限'
+    if (key === 'permissionDefaultNamed') return `跟随默认权限（${vars.name}）`
+    if (key === 'waitingElapsedSec') return `已等待 ${vars.seconds} 秒`
+    if (key === 'waitingElapsedMin') return `已等待 ${vars.minutes} 分钟`
+    return key
+  }
+
+  assert.equal(
+    formatDefaultPermissionLabel({ defaultPreset: 'workspace-write', defaultPresetName: '工作区可写', options: [] }, mockT),
+    '跟随默认权限（工作区可写）',
+  )
+  assert.equal(
+    formatDefaultPermissionLabel({ defaultPreset: 'read-only', options: [{ value: 'read-only', name: '只读' }] }, mockT),
+    '跟随默认权限（只读）',
+  )
+  assert.equal(formatDefaultPermissionLabel({ defaultPreset: 'default', defaultPresetName: 'default', options: [] }, mockT), '跟随默认权限')
+  assert.equal(formatDefaultPermissionLabel({ options: [] }, mockT), '跟随默认权限')
+
+  // B3: dedupWorksForTasks excludes works already represented by active/visible tasks
+  const deduped = dedupWorksForTasks(
+    [
+      { workId: 'task:t-run-1', sessionId: 's-r1', status: 'running' },
+      { workId: 'w-handoff-1', sessionId: 's-h1', status: 'running' },
+      { workId: 'w-other', sessionId: 's-other', status: 'waiting' },
+    ],
+    [
+      { id: 't-run-1', sessionId: 's-r1', workId: 'task:t-run-1', status: 'running' },
+      { id: 't-handoff', sessionId: 's-h1', workId: 'w-handoff-1', status: 'running' },
+    ],
+  )
+  assert.deepEqual(deduped.map(w => w.workId), ['w-other'])
+
+  const tasks = [
+    { id: 't-old-1', sessionId: 's-1', status: 'done', updatedAt: 100 },
+    { id: 't-old-2', sessionId: 's-2', status: 'failed', updatedAt: 200 },
+    { id: 't-old-3', sessionId: 's-3', status: 'stopped', updatedAt: 300 },
+    { id: 't-old-4', sessionId: 's-4', status: 'done', updatedAt: 400 },
+    { id: 't-old-5', sessionId: 's-5', status: 'done', updatedAt: 500 },
+    { id: 't-run-1', sessionId: 's-r1', status: 'running', updatedAt: 600 },
+  ]
+
+  // Folded: active + latest 3 terminal descending (5, 4, 3); 2 older hidden
+  const collapsed = partitionSidebarTasks(tasks, 's-fg', { limit: 3, expanded: false })
+  assert.deepEqual(collapsed.visible.map(item => item.id), ['t-run-1', 't-old-5', 't-old-4', 't-old-3'])
+  assert.equal(collapsed.hiddenCount, 2)
+  assert.equal(collapsed.totalOlderCount, 2)
+
+  // Selected historical task kept alive while collapsed
+  const keptAlive = partitionSidebarTasks(tasks, 's-1', { limit: 3, expanded: false })
+  assert.deepEqual(keptAlive.visible.map(item => item.id), ['t-run-1', 't-old-5', 't-old-4', 't-old-3', 't-old-1'])
+  assert.equal(keptAlive.hiddenCount, 1)
+  assert.equal(keptAlive.totalOlderCount, 2)
+
+  // Expanded shows all while preserving totalOlderCount for collapse toggle
+  const expanded = partitionSidebarTasks(tasks, 's-fg', { limit: 3, expanded: true })
+  assert.equal(expanded.visible.length, 6)
+  assert.equal(expanded.hiddenCount, 0)
+  assert.equal(expanded.totalOlderCount, 2)
+
+  const now = 1_700_000_200_000
+  assert.equal(formatWaitingDuration(now - 25_000, mockT, now), '已等待 25 秒')
+  assert.equal(formatWaitingDuration(now - 185_000, mockT, now), '已等待 3 分钟')
+  assert.equal(formatWaitingDuration(undefined, mockT, now), '')
+  assert.equal(formatWaitingDuration(0, mockT, now), '')
 })
