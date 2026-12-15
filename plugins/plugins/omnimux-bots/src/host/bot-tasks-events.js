@@ -1,5 +1,7 @@
 import { ACTIVE_TASK_STATUSES } from '../vendor/threads.js'
+import { inferCancelCause, normalizeCancelCause } from '../protocol.js'
 import { deliverPrompt, isWakingMessage, readSessionEvidence, textOf } from './delivery.js'
+import { workSignalsForWork } from './handoffs-work.js'
 import { BotError } from './state.js'
 import {
   REPORT_DEFAULT_LIMIT,
@@ -614,12 +616,20 @@ export function createBotTaskEvents({
     const out = []
     for (const bot of bots) {
       for (const task of bot.tasks ?? []) {
+        const signals = hasCoordDb() ? workSignalsForWork(coordDb(), taskWorkIdOf(task)) : {}
+        const cancelCause = normalizeCancelCause(task.cancelCause)
+          ?? (task.status === 'stopped'
+            ? (signals.cancelCause ?? inferCancelCause({ reason: task.error, hasParent: Boolean(task.parentWorkId) }))
+            : undefined)
+        const askState = ACTIVE_TASK_STATUSES.has(task.status) ? signals.askState : undefined
         out.push({
           id: task.id,
           botId: bot.id,
           sessionId: task.sessionId,
           title: task.title,
           status: task.status,
+          ...(cancelCause ? { cancelCause } : {}),
+          ...(askState ? { askState } : {}),
           startedAt: task.startedAt ?? task.updatedAt ?? 0,
           ...(task.endedAt ? { endedAt: task.endedAt } : {}),
           origin: task.origin ?? 'task',

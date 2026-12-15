@@ -8,10 +8,11 @@ import {
   IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { BotAvatar } from './avatar-art.jsx'
+import { AttentionInbox } from './AttentionInbox.jsx'
 import { BotFormModal, CommandError, CreateDialog, GroupFormModal, SectionFormModal, useBotCommand } from './commands.jsx'
 import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
 import { createBotsScrollWheelHandler, formatGroupSubtitle, orderUnifiedSidebarEntries } from './sidebar-order.js'
-import { activeSpeakersForRoom, approvalsForRoom, pausedWorksForRoom } from './store.js'
+import { activeSpeakersForRoom, approvalsForRoom, attentionItems, pausedWorksForRoom } from './store.js'
 
 const EMPTY_SUB = () => () => {}
 const EMPTY_PANEL = { activePanelId: null }
@@ -272,8 +273,10 @@ export function BotTree({
   const [collapsedMap, setCollapsedMap] = useState({})
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
   const [createMenuPos, setCreateMenuPos] = useState({ top: 64, left: 16 })
+  const [attentionOpen, setAttentionOpen] = useState(false)
   const createBtnRef = useRef(null)
   const createMenuRef = useRef(null)
+  const attentionBtnRef = useRef(null)
   const botsScrollRef = useRef(null)
   const contentId = useId()
   const { busy: cmdBusy, error: cmdError, dismissError, submit } = useBotCommand(run)
@@ -319,9 +322,17 @@ export function BotTree({
     [workspaces],
   )
 
+  const attention = useMemo(
+    () => attentionItems(snapshot),
+    [snapshot],
+  )
+
   useEffect(() => {
     if (!wide || readOnly || phase !== 'ready') {
       setCreateMenuOpen(false)
+    }
+    if (!wide || phase !== 'ready') {
+      setAttentionOpen(false)
     }
   }, [wide, readOnly, phase])
 
@@ -470,6 +481,22 @@ export function BotTree({
         <span className="omx-bot-row-name">{t('bots')}</span>
         {totalEntries > 0 && <Badge size="sm" variant="neutral">{totalEntries}</Badge>}
       </button>
+      {ready && attention.length > 0 && <Button
+        ref={attentionBtnRef}
+        size="xs"
+        variant="secondary"
+        className="omx-attention-pill"
+        data-omx-attention-trigger="true"
+        aria-haspopup="dialog"
+        aria-expanded={attentionOpen}
+        onClick={() => {
+          setCreateMenuOpen(false)
+          setAttentionOpen(prev => !prev)
+        }}
+      >
+        <span>{t('attentionTitle')}</span>
+        <Badge size="sm" variant="warning" count={attention.length} />
+      </Button>}
       {ready && totalEntries > 0 && <IconButton variant="ghost" size="xs" title={t('createSection')} aria-label={t('createSection')}
         disabled={readOnly}
         onClick={() => { setExpanded(true); setForm({ kind: 'createSection' }) }}><IconProjectAddOutlineRegular size={14} /></IconButton>}
@@ -618,6 +645,19 @@ export function BotTree({
         </Button>
       </div>,
     )}
+
+    <AttentionInbox
+      open={attentionOpen}
+      onClose={() => setAttentionOpen(false)}
+      triggerRef={attentionBtnRef}
+      items={attention}
+      botsById={botsById}
+      readOnly={readOnly}
+      botsClient={botsClient}
+      openSession={openSession}
+      openRoom={openRoom}
+      t={t}
+    />
 
     <CommandError t={t} code={cmdError} dismiss={dismissError} />
 

@@ -11,14 +11,15 @@ import { DEFAULT_BOT_COLORS, EFFORT_LEVELS, PERMISSION_PRESETS } from '../protoc
 import { encodeAvatarShape, randomAvatarDna } from '../avatar.js'
 import { BotAvatar } from './avatar-art.jsx'
 import { buildModelOptions } from './model-options.js'
+import { ApprovalRejectEditor } from './AttentionInbox.jsx'
 import {
   BotFormModal, CommandError, CreateDialog, DeleteBotConfirmModal, TaskReportModal, errorKey, useBotCommand,
 } from './commands.jsx'
 import { MemoryPanel } from './MemoryPanel.jsx'
 import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
 import {
-  approvalsForChat, isActiveTask, isMainBot, isNeverPermissionPreset, ownSession,
-  pausedWorksForBot, resolveApprovalReason, worksForBot,
+  approvalsForChat, askStateLabelKey, cancelCauseLabelKey, isActiveTask, isMainBot, isNeverPermissionPreset, ownSession,
+  pausedWorksForBot, resolveApprovalReason, stoppedWorksForBot, worksForBot,
 } from './store.js'
 import {
   originLabelKey, PausedWorkHeading, pauseReasonLabelKey, taskStatusBadgeVariant,
@@ -47,6 +48,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const [reportTask, setReportTask] = useState()
   const [taskBusyKey, setTaskBusyKey] = useState()
   const [taskActionError, setTaskActionError] = useState()
+  const [rejectingApprovalId, setRejectingApprovalId] = useState(null)
+  const [closeGuard, setCloseGuard] = useState(null)
   const [catalogs, setCatalogs] = useState({ models: [], agentPresets: [], permissions: { options: [] } })
   const [soulEditing, setSoulEditing] = useState(false)
   const [soulDraft, setSoulDraft] = useState('')
@@ -83,6 +86,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     setReportTask(undefined)
     setTaskBusyKey(undefined)
     setTaskActionError(undefined)
+    setRejectingApprovalId(null)
+    setCloseGuard(null)
     setSoulEditing(false)
     setSoulDraft('')
     setPendingModel(undefined)
@@ -214,15 +219,24 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const hasOtherMain = mainBotIds.some(id => id !== bot.id)
   const deleteBlocked = isMain && otherNonPrivate.length > 0
   const canChangeTask = task && current && !TERMINAL_TASK_STATUSES.has(task.status) && !status?.running && !status?.pendingInteraction
-  const visibleTasks = (bot.tasks ?? []).filter(item => item.sessionId)
+  const snapshotTaskById = new Map((snapshot.tasks ?? []).map(item => [item.id, item]))
+  const visibleTasks = (bot.tasks ?? [])
+    .filter(item => item.sessionId)
+    .map(item => {
+      const view = snapshotTaskById.get(item.id)
+      return view ? { ...item, cancelCause: view.cancelCause ?? item.cancelCause, askState: view.askState } : item
+    })
   const activeBotTasks = visibleTasks.filter(isActiveTask)
   const completedBotTasks = visibleTasks.filter(item => !isActiveTask(item))
   const botWorks = worksForBot(snapshot, bot.id)
+  const botStoppedWorks = stoppedWorksForBot(snapshot, bot.id)
   const botPaused = pausedWorksForBot(snapshot, bot.id)
   const botApprovals = approvalsForChat(snapshot, sessionId, bot.id, task)
   const waitingEntry = waiting?.[bot.id]
   const readOnly = snapshot.readOnly === true
+  const botById = new Map(bots.map(b => [b.id, b]))
   const botNameById = new Map(bots.map(b => [b.id, b.name]))
+  const workById = new Map((snapshot.works ?? []).map(w => [w.workId, w]))
   const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
   const isForegroundRunning = Boolean(current && !task && status?.running)
   const partIds = [...(thread.segments ?? []).map(part => part.sessionId), thread.sessionId]
@@ -250,10 +264,21 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     }
   }
 
-  function changeTask(action) {
-    void submit({ action, botId: bot.id, taskId: task.id, expectedSessionId: sessionId }, result => {
-      if (action === 'nextPart') openSession(result.sessionId, { details: true, from: sessionId })
-    })
+  function changeTask(action, extra = {}) {
+    void submit(
+      { action, botId: bot.id, taskId: task.id, expectedSessionId: sessionId, ...extra },
+      result => {
+        if (action === 'finishTask') setCloseGuard(null)
+        if (action === 'nextPart') openSession(result.sessionId, { details: true, from: sessionId })
+      },
+      cause => {
+        if (action === 'finishTask' && cause?.details?.kind === 'close_guard') {
+          setCloseGuard(cause.details)
+          return true
+        }
+        return false
+      },
+    )
   }
 
   const uniqueWorkIds = new Set([
@@ -328,6 +353,98 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           <Button size="sm" disabled={!canChangeTask || busy || readOnly} onClick={() => changeTask('nextPart')}>{t('nextPart')}</Button>
           <Button size="sm" variant="outline" disabled={!canChangeTask || busy || readOnly} onClick={() => changeTask('finishTask')}>{t('finish')}</Button>
         </div>}
+        {closeGuard && current && !TERMINAL_TASK_STATUSES.has(task.status) && (
+          <div className="omx-close-guard-card" role="alert">
+            <div className="omx-task-meta">
+              <Badge size="sm" variant="warning">{t('finish')}</Badge>
+              <span className="omx-task-name">{t('closeGuardTitle')}</span>
+            </div>
+            {Array.isArray(closeGuard.openCalls) && closeGuard.openCalls.length > 0 && (
+              <div className="omx-close-guard-group">
+                <span className="omx-bot-field-label">{t('closeGuardOpenCalls')}</span>
+                {closeGuard.openCalls.map(call => {
+                  const targetSid = workById.get(call.childWorkId)?.sessionId ?? botById.get(call.targetBotId)?.sessionId
+                  return (
+                    <div key={call.callId ?? call.childWorkId} className="omx-close-guard-row">
+                      <span className="omx-task-desc">{call.summary || botNameById.get(call.targetBotId) || call.childWorkId}</span>
+                      {targetSid && (
+                        <Button size="xs" variant="ghost" onClick={() => openSession(targetSid, { details: true, from: sessionId })}>
+                          {t('openTaskSession')}
+                        </Button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            {Array.isArray(closeGuard.openWaits) && closeGuard.openWaits.length > 0 && (
+              <div className="omx-close-guard-group">
+                <span className="omx-bot-field-label">{t('closeGuardOpenWaits')}</span>
+                {closeGuard.openWaits.map(wait => {
+                  const rawTarget = String(wait.targetWorkId ?? wait.targetId ?? '')
+                  const fgBotId = rawTarget.startsWith('foreground:')
+                    ? rawTarget.slice('foreground:'.length)
+                    : (rawTarget.startsWith('fg:') ? rawTarget.slice('fg:'.length) : undefined)
+                  const targetSid = workById.get(rawTarget)?.sessionId ?? (fgBotId ? botById.get(fgBotId)?.sessionId : undefined)
+                  return (
+                    <div key={wait.waitId} className="omx-close-guard-row">
+                      <span className="omx-task-desc">{wait.targetWorkId || wait.targetId || wait.kind}</span>
+                      {targetSid && (
+                        <Button size="xs" variant="ghost" onClick={() => openSession(targetSid, { details: true, from: sessionId })}>
+                          {t('openTaskSession')}
+                        </Button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            {Array.isArray(closeGuard.pendingApprovals) && closeGuard.pendingApprovals.length > 0 && (
+              <div className="omx-close-guard-group">
+                <span className="omx-bot-field-label">{t('closeGuardPendingApprovals')}</span>
+                {closeGuard.pendingApprovals.map(appr => {
+                  const apprSid = (snapshot.approvals ?? []).find(a => a.id === appr.id)?.sessionId
+                  return (
+                    <div key={appr.id} className="omx-close-guard-row">
+                      <span className="omx-task-desc">{[appr.toolName, appr.summary].filter(Boolean).join(': ')}</span>
+                      {apprSid && (
+                        <Button size="xs" variant="ghost" onClick={() => openSession(apprSid, { details: true, from: sessionId })}>
+                          {t('openTaskSession')}
+                        </Button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            {Array.isArray(closeGuard.activeChildTasks) && closeGuard.activeChildTasks.length > 0 && (
+              <div className="omx-close-guard-group">
+                <span className="omx-bot-field-label">{t('closeGuardChildTasks')}</span>
+                {closeGuard.activeChildTasks.map(child => {
+                  const childSid = (bot.tasks ?? []).find(item => item.id === child.id)?.sessionId
+                  return (
+                    <div key={child.id} className="omx-close-guard-row">
+                      <span className="omx-task-desc">{child.title || child.id}</span>
+                      {childSid && (
+                        <Button size="xs" variant="ghost" onClick={() => openSession(childSid, { details: true, from: sessionId })}>
+                          {t('openTaskSession')}
+                        </Button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            <div className="omx-task-actions">
+              <Button size="xs" variant="outline" disabled={busy} onClick={() => setCloseGuard(null)}>
+                {t('closeGuardKeepWaiting')}
+              </Button>
+              <Button size="xs" variant="danger" disabled={busy || readOnly} loading={busy} onClick={() => changeTask('finishTask', { force: true })}>
+                {t('forceFinishTask')}
+              </Button>
+            </div>
+          </div>
+        )}
         <SessionRow
           sessionId={bot.sessionId}
           openSession={id => openSession(id, { details: true, from: sessionId })}
@@ -456,8 +573,9 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
 
       {botApprovals.length > 0 && <div className="omx-bot-card">
         <span className="omx-task-section-title">{t('pendingApprovals')}</span>
-        {botApprovals.map(entry => (
-          <div key={entry.id} className="omx-approval-card">
+        {botApprovals.map(entry => {
+          const isRejecting = rejectingApprovalId === entry.id
+          return <div key={entry.id} className="omx-approval-card">
             <div className="omx-task-meta">
               {entry.toolName && <Badge size="sm" variant="warning">{entry.toolName}</Badge>}
               {entry.taskTitle && <span className="omx-task-name">{entry.taskTitle}</span>}
@@ -475,16 +593,28 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
               </Button>
               <Button
                 size="xs"
-                variant="outline"
+                variant={isRejecting ? 'secondary' : 'outline'}
+                aria-expanded={isRejecting}
                 disabled={readOnly || entry.answerable === false || taskBusyKey !== undefined || !botsClient?.resolveApproval}
-                loading={taskBusyKey === `reject:${entry.id}`}
-                onClick={() => void runTaskAction(`reject:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'rejected'))}
+                onClick={() => setRejectingApprovalId(prev => (prev === entry.id ? null : entry.id))}
               >
                 {t('reject')}
               </Button>
             </div>
+            {isRejecting && (
+              <ApprovalRejectEditor
+                t={t}
+                disabled={readOnly || entry.answerable === false}
+                loading={taskBusyKey === `reject:${entry.id}`}
+                onCancel={() => setRejectingApprovalId(null)}
+                onConfirm={reason => void runTaskAction(`reject:${entry.id}`, async () => {
+                  await botsClient.resolveApproval(entry.id, 'rejected', reason ? { reason } : undefined)
+                  if (mountedRef.current) setRejectingApprovalId(null)
+                })}
+              />
+            )}
           </div>
-        ))}
+        })}
       </div>}
 
       {botPaused.length > 0 && <div className="omx-bot-card">
@@ -529,14 +659,16 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             {`${t('waitingFor')}: ${waitingEntry.waits.map(w => w.name ?? w.to ?? w.room ?? w.id).join(', ')}`}
           </p>
         )}
-        {botWorks.map(work => (
-          <div key={work.workId} className="omx-work-card">
+        {botWorks.map(work => {
+          const askKey = askStateLabelKey(work.askState)
+          return <div key={work.workId} className="omx-work-card">
             <div className="omx-task-meta">
               {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
               <span className="omx-task-name">
                 {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
               </span>
               <Badge size="sm" variant="default">{t(workStatusLabelKey(work.status))}</Badge>
+              {askKey && <Badge size="sm" variant={work.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
             </div>
             <div className="omx-task-actions">
               <Button
@@ -550,13 +682,31 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
               </Button>
             </div>
           </div>
-        ))}
+        })}
+      </div>}
+
+      {botStoppedWorks.length > 0 && <div className="omx-bot-card">
+        <span className="omx-task-section-title">{t('recentStoppedDelegations')}</span>
+        {botStoppedWorks.map(work => {
+          const causeKey = cancelCauseLabelKey(work.cancelCause)
+          return <div key={work.workId} className="omx-work-card">
+            <div className="omx-task-meta">
+              {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
+              <span className="omx-task-name">
+                {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
+              </span>
+              <Badge size="sm" variant="default">{t('stopped')}</Badge>
+              {causeKey && <Badge size="sm" variant="neutral">{t(causeKey)}</Badge>}
+            </div>
+          </div>
+        })}
       </div>}
 
       {activeBotTasks.length > 0 && <div className="omx-bot-card">
         <span className="omx-task-section-title">{t('activeTasks')}</span>
-        {activeBotTasks.map(item => (
-          <div key={item.id} className="omx-task-card">
+        {activeBotTasks.map(item => {
+          const askKey = askStateLabelKey(item.askState)
+          return <div key={item.id} className="omx-task-card">
             <SessionRow
               sessionId={item.sessionId}
               openSession={id => openSession(id, { details: true, from: sessionId })}
@@ -569,6 +719,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             <div className="omx-task-meta">
               <Badge size="sm" variant={taskStatusBadgeVariant(item.status)}>{t(taskStatusLabelKey(item.status))}</Badge>
               <Badge size="sm" variant="neutral">{t(originLabelKey(item.origin))}</Badge>
+              {askKey && <Badge size="sm" variant={item.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
             </div>
             <div className="omx-task-actions">
               {botsClient?.readTaskReport && <Button size="xs" variant="outline" onClick={() => setReportTask(item)}>
@@ -586,13 +737,14 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
               </Button>}
             </div>
           </div>
-        ))}
+        })}
       </div>}
 
       {completedBotTasks.length > 0 && <div className="omx-bot-card">
         <span className="omx-task-section-title">{t('completedTasks')}</span>
-        {completedBotTasks.map(item => (
-          <div key={item.id} className="omx-task-card">
+        {completedBotTasks.map(item => {
+          const causeKey = cancelCauseLabelKey(item.cancelCause)
+          return <div key={item.id} className="omx-task-card">
             <SessionRow
               sessionId={item.sessionId}
               openSession={id => openSession(id, { details: true, from: sessionId })}
@@ -605,6 +757,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             <div className="omx-task-meta">
               <Badge size="sm" variant={taskStatusBadgeVariant(item.status)}>{t(taskStatusLabelKey(item.status))}</Badge>
               <Badge size="sm" variant="neutral">{t(originLabelKey(item.origin))}</Badge>
+              {causeKey && <Badge size="sm" variant="neutral">{t(causeKey)}</Badge>}
             </div>
             <div className="omx-task-actions">
               {botsClient?.readTaskReport && <Button size="xs" variant="outline" onClick={() => setReportTask(item)}>
@@ -612,10 +765,10 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
               </Button>}
             </div>
           </div>
-        ))}
+        })}
       </div>}
 
-      {visibleTasks.length === 0 && botWorks.length === 0 && botPaused.length === 0 && botApprovals.length === 0 && (
+      {visibleTasks.length === 0 && botWorks.length === 0 && botStoppedWorks.length === 0 && botPaused.length === 0 && botApprovals.length === 0 && (
         <EmptyState compact icon={<IconChecklistOutlineRegular size={20} />} title={t('noTasks')} />
       )}
     </div>}

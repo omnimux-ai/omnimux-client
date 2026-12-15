@@ -361,6 +361,7 @@ export function createRuntimeActions(ctx, {
             reason: 'Parent task force-finished',
             by: 'user',
             cascadeChildren: true,
+            cancelCause: 'force_finish',
           })
           if (!snap) continue
           await scheduler.abortWorkExecution(call.childWorkId, {
@@ -382,6 +383,7 @@ export function createRuntimeActions(ctx, {
         await botTasks.stopTask(bot.id, childTask.id, 'Parent task force-finished', {
           stateLockHeld: true,
           cascadeChildren: true,
+          cancelCause: 'force_finish',
         }).catch(() => {})
       }
       bot = findBot(getState(), operation.botId)
@@ -398,7 +400,9 @@ export function createRuntimeActions(ctx, {
         outcome = settled.work.status
       }
     }
-    const tasks = bot.tasks.map(entry => entry === task ? { ...entry, status: outcome } : entry)
+    const tasks = bot.tasks.map(entry => entry === task
+      ? { ...entry, status: outcome, ...(operation.force === true ? { cancelCause: 'force_finish' } : {}) }
+      : entry)
     const complete = { ...operation, stage: 'complete', outcome }
     await save(key, complete, { ...getState().bots, [bot.id]: { ...bot, tasks } })
     if (dbWork) void scheduler.kickScheduler().catch(() => {})

@@ -24,16 +24,22 @@ export function useBotCommand(run) {
   const inFlight = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState()
-  async function submit(input, onDone) {
+  const [errorDetails, setErrorDetails] = useState()
+  async function submit(input, onDone, onError) {
     if (inFlight.current) return
     inFlight.current = true
     setBusy(true)
     setError(undefined)
+    setErrorDetails(undefined)
     let result
     try {
       result = await run(input)
     } catch (cause) {
-      setError(cause.code ?? 'internal')
+      if (typeof onError === 'function' && onError(cause) === true) {
+        return
+      }
+      setError(cause?.code ?? 'internal')
+      setErrorDetails(cause?.details)
       return
     } finally {
       inFlight.current = false
@@ -41,7 +47,16 @@ export function useBotCommand(run) {
     }
     onDone?.(result)
   }
-  return { busy, error, dismissError: () => setError(undefined), submit }
+  return {
+    busy,
+    error,
+    errorDetails,
+    dismissError: () => {
+      setError(undefined)
+      setErrorDetails(undefined)
+    },
+    submit,
+  }
 }
 
 export function errorKey(code) {

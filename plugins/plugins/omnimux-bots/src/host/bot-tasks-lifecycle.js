@@ -4,6 +4,7 @@ import { BOTS_SOURCE_KIND, TASK_FOLLOW_UP_DELIVERY_PREFIX, deliverPrompt, headOf
 import { checkDirectoryOverlap, cleanWorkDir, within } from './folders.js'
 import { canonicalDir } from './scheduler.js'
 import { cancelNativeSession, deliver, provisionSession } from './sessions.js'
+import { inferCancelCause, normalizeCancelCause } from '../protocol.js'
 import { BotError, findBot, hash } from './state.js'
 import {
   BRIEF_KEPT,
@@ -238,7 +239,7 @@ export function createBotTaskLifecycle({
   }
 
   async function settleTask(bot, task, nextStatus, {
-    text = '', error, notifyForeground = true, settleWork = true, stateLockHeld = false, stopCoordinatedWork, onDurableStop, onDeliveryResult,
+    text = '', error, cancelCause, notifyForeground = true, settleWork = true, stateLockHeld = false, stopCoordinatedWork, onDurableStop, onDeliveryResult,
   } = {}) {
     if (!bot || !task) return
     const ownsSettlement = !settling.has(task.id)
@@ -279,9 +280,28 @@ export function createBotTaskLifecycle({
         if (durableStop) stopPendingSessions.add(latestTask.sessionId)
 
         const now = Date.now()
+        const resolvedCancelCause = status === 'stopped'
+          ? (normalizeCancelCause(cancelCause)
+              ?? normalizeCancelCause(dbWork?.apiMeta?.cancelCause)
+              ?? normalizeCancelCause(dbWork?.resultMeta?.cancelCause)
+              ?? inferCancelCause({
+                reason: error ?? dbWork?.error?.message,
+                code: dbWork?.error?.code,
+                hasParent: Boolean(latestTask.parentWorkId),
+              }))
+          : undefined
+        if (resolvedCancelCause && dbWork && writableCoordDb() && typeof coordDb().updateApiMeta === 'function'
+          && !normalizeCancelCause(dbWork.apiMeta?.cancelCause)) {
+          try {
+            coordDb().updateApiMeta(workId, { cancelCause: resolvedCancelCause })
+          } catch (metaErr) {
+            warn('omnimux-bots: failed to stamp cancelCause metadata', metaErr)
+          }
+        }
         const reportFile = text ? writeReportFile(task.id, text) : latestTask.reportFile
         const nextTask = {
           ...latestTask, status, endedAt: now, updatedAt: now,
+          ...(resolvedCancelCause ? { cancelCause: resolvedCancelCause } : {}),
           ...(text ? { summary: headOf(text, TEXT_KEPT) } : {}),
           ...(error ? { error: headOf(String(error), 1000) } : {}),
           ...(reportFile ? { reportFile } : {}),
@@ -660,16 +680,18 @@ export function createBotTaskLifecycle({
   }
 
   async function stopTask(botOrId, taskOrId, reason = 'Stopped by request', {
-    notifyForeground = false, stateLockHeld = false, cascadeChildren = false, actorId, wholeBot = false,
+    notifyForeground = false, stateLockHeld = false, cascadeChildren = false, actorId, wholeBot = false, cancelCause,
   } = {}) {
     if (scheduler?.isReadOnly?.()) throw new BotError('readonly', 'The Bot runtime is read-only.')
     const bot = typeof botOrId === 'string' ? botOf?.(botOrId) : botOrId
     const task = typeof taskOrId === 'string' ? findTaskScoped(bot, taskOrId, undefined) ?? (bot?.tasks ?? []).find(t => t.id === taskOrId) : taskOrId
     if (!bot || !task) throw new BotError('not-found', 'Task not found.')
     const sessionId = task.sessionId
+    const resolvedCause = normalizeCancelCause(cancelCause)
+      ?? inferCancelCause({ reason, actorId, hasParent: Boolean(task.parentWorkId) })
     let stoppedChildren = []
     const stopCoordinatedWork = wholeBot ? workId => {
-      const stopped = handoffs?.cancelWork?.(workId, { reason, by: actorId, cascadeChildren })
+      const stopped = handoffs?.cancelWork?.(workId, { reason, by: actorId, cascadeChildren, cancelCause: resolvedCause })
       stoppedChildren = stopped?.stoppedChildren ?? []
       return stopped
     } : undefined
@@ -711,7 +733,7 @@ export function createBotTaskLifecycle({
       }
     }
     const stopped = await settleTask(bot, task, 'stopped', {
-      error: reason, notifyForeground, stateLockHeld, stopCoordinatedWork, onDurableStop: cancelOriginal,
+      error: reason, cancelCause: resolvedCause, notifyForeground, stateLockHeld, stopCoordinatedWork, onDurableStop: cancelOriginal,
     }) === 'stopped'
     if (stopped) await cancelOriginal()
     return { stopped, taskId: task.id, sessionId }

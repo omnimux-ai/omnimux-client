@@ -2411,3 +2411,98 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
 [data-slot="conversation.input.right"]:has([data-omx-bot-local-model="true"]) ~ [data-slot="conversation.input.model"] > * {
   display: none;
 }
+
+.omx-attention-pill {
+  flex: none;
+  gap: 4px;
+}
+
+.omx-attention-popover {
+  box-sizing: border-box;
+  position: fixed;
+  z-index: 960;
+  top: var(--omnimux-bots-popover-top, 56px);
+  left: var(--omnimux-bots-popover-left, 16px);
+  width: var(--omnimux-bots-popover-width, 392px);
+  max-width: calc(100vw - 16px);
+  max-height: var(--omnimux-bots-popover-max-height, min(72vh, 520px));
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-panel, 12px);
+  box-shadow: var(--dsw-shadow-lv3, var(--dsw-elevation-prominent));
+}
+
+.omx-attention-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.omx-attention-filter-btn {
+  gap: 4px;
+}
+
+.omx-attention-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.omx-reject-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  min-width: 0;
+}
+
+.omx-reject-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.omx-reject-chip {
+  flex: none;
+}
+
+.omx-close-guard-card {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px;
+  min-width: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-state-warn-tertiary);
+  border: 1px solid var(--dsw-alias-state-warn-primary);
+}
+
+.omx-close-guard-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+}
+
+.omx-close-guard-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}

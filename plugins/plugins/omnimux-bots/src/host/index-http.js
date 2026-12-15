@@ -221,7 +221,12 @@ export function createRuntimeHttpHandler({ snapshot, run, getRoomRelay, services
     }
     const approvalMatch = /^approvals\/([^/]+)(?:\/resolve)?$/.exec(cleanSubpath)
     if (approvalMatch && method === 'POST') {
-      return approvals.resolveApproval(decodePathParam(approvalMatch[1]), body?.decision ?? body?.outcome)
+      if (body?.reason !== undefined && body?.reason !== null && typeof body?.reason !== 'string') {
+        throw new BotError('invalid', 'Approval reason must be a string.')
+      }
+      return approvals.resolveApproval(decodePathParam(approvalMatch[1]), body?.decision ?? body?.outcome, {
+        reason: body?.reason,
+      })
     }
     const archiveReleaseMatch = /^private-archives\/([^/]+)\/release$/.exec(cleanSubpath)
     if (archiveReleaseMatch && method === 'POST') {
