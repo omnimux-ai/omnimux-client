@@ -206,7 +206,7 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
   })
 
   it('M-03: PluginsColumnTab removes fake localStorage switches and uses honest 4-char categories', () => {
-    const { PluginsColumnTab, OMNIMUX_PLUGINS_CATALOG, PREVIEW_PLUGINS_CATALOG } = loadClientModule('./plugins-column.js', {
+    const { PluginsColumnTab, OMNIMUX_PLUGIN_CATEGORIES, OMNIMUX_PLUGINS_CATALOG, PREVIEW_PLUGINS_CATALOG } = loadClientModule('./plugins-column.js', {
       modules: { './boot.js': { h } },
     })
     const tr = (k) => (k === 'locale' ? 'zh' : '')
@@ -239,24 +239,59 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     assert.ok(devBadges.includes('核心内置'))
     assert.ok(devBadges.includes('已内置'))
     assert.ok(devBadges.includes('内测版'))
-    assert.ok(devBadges.includes('本地研发'))
 
     const idleTree = PluginsColumnTab({ searchQuery: '', tr, isEn: false, pluginsStatus: 'idle', installedPlugins: null })
     assert.equal(collectNodes(idleTree, (n) => n.props?.className?.includes('is-skeleton')).length, 6)
     assert.equal(collectNodes(idleTree, (n) => n.props?.className?.includes('sh-plugins-empty-container')).length, 0)
 
-    const failClosedAlphaTree = PluginsColumnTab({
+    const syntheticAlphaPlugin = {
+      id: 'omnimux-alpha-fixture',
+      categoryId: 'social-marketing',
+      iconKey: 'social',
+      tier: 'alpha',
+      titleZh: '内部研发夹具',
+      titleEn: 'Alpha Fixture',
+      descZh: '仅用于本地研发阶段测试。',
+      descEn: 'For local development tests only.',
+      isProtected: false,
+    }
+    const alphaCatalog = [...OMNIMUX_PLUGINS_CATALOG, syntheticAlphaPlugin]
+    const { PluginsColumnTab: PluginsColumnWithAlpha } = loadClientModule('./plugins-column.js', {
+      modules: {
+        './boot.js': { h },
+        '../builtin-plugins-catalog.js': {
+          OMNIMUX_PLUGIN_CATEGORIES,
+          OMNIMUX_PLUGINS_CATALOG: alphaCatalog,
+          OMNIMUX_PLUGIN_BY_ID: new Map(alphaCatalog.map((entry) => [entry.id, entry])),
+          PREVIEW_PLUGINS_CATALOG,
+        },
+      },
+    })
+    const devAlphaTree = PluginsColumnWithAlpha({
+      searchQuery: '',
+      tr,
+      isEn: false,
+      pluginsStatus: 'ready',
+      releaseChannel: 'development',
+      installedPlugins: alphaCatalog,
+    })
+    assert.ok(
+      collectNodes(devAlphaTree, (n) => n.props?.className?.includes('sh-tag')).map((n) => n.children[0]).includes('本地研发'),
+      'development channel renders 本地研发 badge for alpha tier entries',
+    )
+
+    const failClosedAlphaTree = PluginsColumnWithAlpha({
       searchQuery: '',
       tr,
       isEn: false,
       pluginsStatus: 'ready',
       installedPlugins: [
-        ...OMNIMUX_PLUGINS_CATALOG,
+        ...alphaCatalog,
         OMNIMUX_PLUGINS_CATALOG[0],
       ],
     })
     const failClosedIds = collectNodes(failClosedAlphaTree, (n) => n.props?.className?.includes('sh-plugin-card')).map((n) => n.props?.['data-plugin-id'])
-    assert.equal(failClosedIds.includes('omnimux-social'), false, 'omitted releaseChannel must fail-closed hide alpha')
+    assert.equal(failClosedIds.includes(syntheticAlphaPlugin.id), false, 'omitted releaseChannel must fail-closed hide alpha')
     assert.equal(failClosedIds.filter((id) => id === OMNIMUX_PLUGINS_CATALOG[0].id).length, 1, 'duplicate plugin IDs must be deduplicated')
 
     const loadingTree = PluginsColumnTab({ searchQuery: '', tr, isEn: false, pluginsStatus: 'loading', installedPlugins: null })
@@ -452,7 +487,7 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     const cards = collectNodes(recoveredTree, (n) => n.props?.className?.includes('sh-plugin-card'))
     assert.equal(cards.length, OMNIMUX_PLUGINS_CATALOG.length)
     const badges = collectNodes(recoveredTree, (n) => n.props?.className?.includes('sh-tag')).map((n) => n.children[0])
-    assert.ok(badges.includes('本地研发'))
+    assert.ok(badges.includes('内测版'))
   })
 
   it('M-04/M-05: MineToolbar hides volatile autoUpdate, uses 全部, and MineCard replaces destructive switch with Uninstall button', async () => {

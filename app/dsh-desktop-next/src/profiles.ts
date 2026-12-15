@@ -36,6 +36,7 @@ import { ON_DEMAND_BUNDLES, OPTIONAL_BUNDLES, PROFILE_TEMPLATES, RETIRED_PROFILE
 import {
   NEXT_PACKAGE,
   LEGACY_OMNIMUX_PROFILE,
+  OMNIMUX_BUNDLED_PRODUCT_BUNDLES,
   OMNIMUX_PRODUCT_BUNDLES,
   OMNIMUX_RETIRED_BUNDLES,
   OMNIMUX_WITHHELD_BUNDLES,
@@ -46,6 +47,7 @@ import {
 export {
   NEXT_PACKAGE,
   LEGACY_OMNIMUX_PROFILE,
+  OMNIMUX_BUNDLED_PRODUCT_BUNDLES,
   OMNIMUX_PRODUCT_BUNDLES,
   OMNIMUX_WITHHELD_BUNDLES,
   WEB_BUNDLES,
@@ -564,7 +566,7 @@ export function applyProfileLocalBundleOverrides(
     if (layer.packageName.startsWith('@deepseek-ai/') || layer.packageName === 'dsh-desktop-next') continue
     const localPackageDir = join(projectDir, 'node_modules', ...layer.packageName.split('/'))
     if (!existsSync(join(localPackageDir, 'package.json'))) continue
-    if (protectPackagedProductBundles && OMNIMUX_PRODUCT_BUNDLES.includes(layer.packageName)) {
+    if (protectPackagedProductBundles && OMNIMUX_BUNDLED_PRODUCT_BUNDLES.includes(layer.packageName)) {
       const bundledVersion = readPackageVersion(layer.packageDir)
       const localVersion = readPackageVersion(localPackageDir)
       if (bundledVersion !== undefined) {

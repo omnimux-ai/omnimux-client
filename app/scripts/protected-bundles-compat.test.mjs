@@ -167,8 +167,21 @@ test('dsh-desktop-next: dsh.protectedBundles stays aligned with plugin-tiers.jso
     for (const beta of pluginTiers.tiers.beta) {
       const betaBundle = byName.get(beta)
       assert.ok(betaBundle, `listBundles() must include shipped beta bundle ${beta}`)
-      assert.equal(betaBundle.listedByDefault, false, `${beta} must declare listedByDefault: false`)
+      assert.equal(betaBundle.availability, 'installation')
+      assert.equal(betaBundle.removable, false)
       assert.equal(betaBundle.enabled, false)
+      if (beta === 'omnimux-analytics') {
+        assert.equal(betaBundle.listedByDefault, false, `${beta} must declare listedByDefault: false`)
+      } else {
+        assert.equal(betaBundle.listedByDefault, undefined, `${beta} must appear by default in Plugin Center`)
+        const titleObj = betaBundle.meta?.title
+        const zhTitle = typeof titleObj === 'string' ? titleObj : titleObj?.zh
+        const enTitle = typeof titleObj === 'string' ? titleObj : titleObj?.en
+        assert.equal(typeof zhTitle, 'string', `${beta} meta.title.zh must be present`)
+        assert.equal(typeof enTitle, 'string', `${beta} meta.title.en must be present`)
+        assert.ok(zhTitle.endsWith('（内测版）'), `${beta} zh title must end with （内测版）, got ${zhTitle}`)
+        assert.ok(enTitle.endsWith(' (Beta)'), `${beta} en title must end with  (Beta), got ${enTitle}`)
+      }
     }
 
     // Shipped business bundle can be disabled and re-enabled in profile manifest.
@@ -186,6 +199,21 @@ test('dsh-desktop-next: dsh.protectedBundles stays aligned with plugin-tiers.jso
     const removeResult = await manager.removeBundle('omnimux-workflow')
     assert.equal(removeResult.application, 'failed', 'removing shipped omnimux-workflow must fail')
     assert.equal(removeResult.error?.code, 'not-removable', 'removing shipped omnimux-workflow must return not-removable')
+
+    // User-facing beta bundle can be opted in/out manually and cannot be uninstalled.
+    const enableBots = await manager.setBundleEnabled('omnimux-bots', true)
+    assert.notEqual(enableBots.application, 'failed', `enabling omnimux-bots must succeed: ${JSON.stringify(enableBots)}`)
+    const manifestAfterBotsOn = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'))
+    assert.equal(manifestAfterBotsOn.dsh.profile.bundles.includes('omnimux-bots'), true)
+
+    const disableBots = await manager.setBundleEnabled('omnimux-bots', false)
+    assert.notEqual(disableBots.application, 'failed', `disabling omnimux-bots must succeed: ${JSON.stringify(disableBots)}`)
+    const manifestAfterBotsOff = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'))
+    assert.equal(manifestAfterBotsOff.dsh.profile.bundles.includes('omnimux-bots'), false)
+
+    const removeBotsResult = await manager.removeBundle('omnimux-bots')
+    assert.equal(removeBotsResult.application, 'failed', 'removing shipped omnimux-bots must fail')
+    assert.equal(removeBotsResult.error?.code, 'not-removable', 'removing shipped omnimux-bots must return not-removable')
   })
 })
 

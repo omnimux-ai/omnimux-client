@@ -202,7 +202,11 @@ function createMockHub(home, overrides = {}) {
     },
   }
 
-  const { service } = applyInfluencer(ctx, { home, releaseChannel: 'development', resolver: overrides.resolver })
+  const { service } = applyInfluencer(ctx, {
+    home,
+    releaseChannel: overrides.releaseChannel ?? 'development',
+    resolver: overrides.resolver,
+  })
   return {
     registeredTools,
     registeredRoutes,
@@ -215,17 +219,20 @@ function createMockHub(home, overrides = {}) {
 }
 
 describe('omnimux-influencer host service, HTTP guards & Agent tools', () => {
-  it('registers all 10 tools and skips in production release channel', () => {
+  it('registers all 10 tools across development and production release channels', () => {
     const home = mkdtempSync(join(tmpdir(), 'inf-tools-'))
+    const prodHome = mkdtempSync(join(tmpdir(), 'inf-tools-prod-'))
     try {
       const hub = createMockHub(home)
       assert.deepEqual([...hub.registeredTools.keys()], [...INFLUENCER_TOOL_NAMES])
       assert.equal(hub.registeredRoutes[0].auth, 'required')
 
-      const prodRes = applyInfluencer({ logger: { info: () => {} } }, { home, releaseChannel: 'production' })
-      assert.equal(prodRes.disabled, true)
+      const prodHub = createMockHub(prodHome, { releaseChannel: 'production' })
+      assert.deepEqual([...prodHub.registeredTools.keys()], [...INFLUENCER_TOOL_NAMES])
+      assert.equal(prodHub.registeredRoutes[0].auth, 'required')
     } finally {
       rmSync(home, { recursive: true, force: true })
+      rmSync(prodHome, { recursive: true, force: true })
     }
   })
 

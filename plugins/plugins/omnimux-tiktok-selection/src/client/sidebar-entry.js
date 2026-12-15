@@ -12,7 +12,7 @@ function resolveWorkbenchTitle(t) {
     const val = t('nav')
     if (val && val !== 'nav') return val
   }
-  return '跟爆选品'
+  return 'TikTok 选品（内测版）'
 }
 
 /**

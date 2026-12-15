@@ -516,27 +516,26 @@ export async function runBotsM1ParityFlow(
     chunks: ['NON_MAIN_READY'],
   })
 
-  // Phase 1 (AC-4): Fresh profile onboarding + alpha gate verification
+  // Phase 1 (AC-4): Fresh profile onboarding + default-off beta Plugin Center opt-in verification
   await session.dismissPreviewNoticeIfPresent()
   await completeByokOpenAiOnboarding(session.page, gateway)
   await session.dismissPreviewNoticeIfPresent()
 
   const freshManifest = locateActiveProfileManifest(session.sandbox)
   assert.ok(freshManifest.bundles.includes('omnimux'), 'Fresh profile should include Hub omnimux bundle')
-  assert.equal(freshManifest.bundles.includes('omnimux-bots'), false, 'Fresh profile must withhold alpha omnimux-bots by default')
+  assert.equal(freshManifest.bundles.includes('omnimux-bots'), false, 'Fresh profile must withhold beta omnimux-bots by default')
   assert.equal(await session.page.locator('.omx-bots-tree').count(), 0, 'Fresh profile must not mount .omx-bots-tree')
 
   await navigateToPluginsPage(session.page)
-  assert.equal(
-    await session.page.locator('[data-plugin-package="omnimux-bots"]').count(),
-    0,
-    'Fresh profile should not list unenabled listedByDefault=false omnimux-bots in Plugins UI',
-  )
+  const freshBotsRow = session.page.locator('[data-plugin-package="omnimux-bots"]')
+  await freshBotsRow.waitFor({ state: 'visible', timeout: 15_000 })
+  assert.equal(await freshBotsRow.locator('[role="switch"]').first().getAttribute('aria-checked'), 'false')
+  assert.match(await freshBotsRow.innerText(), /(?:内测版|Beta)/u)
   await recordStep(
     'AC-4',
     'fresh-beta-withheld',
     'Complete BYOK onboarding on fresh profile and inspect Home & Plugins UI',
-    'omnimux-bots is withheld from fresh dsh.profile.bundles, .omx-bots-tree is absent, and Plugins UI does not list it',
+    'omnimux-bots is withheld from fresh dsh.profile.bundles, .omx-bots-tree is absent, and Plugins UI lists it unchecked with Beta marker',
   )
 
   await navigateHome(session.page)

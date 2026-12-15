@@ -18,6 +18,12 @@ export const OMNIMUX_PRODUCT_BUNDLES: readonly string[] = [
   ...TIERS.tiers.preview,
 ]
 
+/** All OmniMux product bundles physically shipped inside `app.asar` (preinstalled + opt-in beta). */
+export const OMNIMUX_BUNDLED_PRODUCT_BUNDLES: readonly string[] = [
+  ...OMNIMUX_PRODUCT_BUNDLES,
+  ...TIERS.tiers.beta,
+]
+
 /** Plugins that must never be preinstalled: beta, local-dev alpha, and retired builds. */
 export const OMNIMUX_WITHHELD_BUNDLES: readonly string[] = [
   ...TIERS.tiers.beta,

@@ -18,7 +18,7 @@
 
 已有账号、发布、运营分析等插件保留其技术职责，但不因存在源码而成为当前对外承诺。安装阶段以[插件生命周期清单](plugins/omnimux/src/plugin-lifecycle.json)为准，真实可用性以能力记录及当前验收为准，不维护第二份正式可用徽章或素材数量表。
 
-内测插件 `omnimux-bots` 在首页工作区旁提供 Bot 主对话与任务，使用同一个 DSH 对话界面。[Bot 插件说明](plugins/omnimux-bots/README.md)
+`Beta` 内测插件（`omnimux-bots`、`omnimux-influencer`、`omnimux-social`、`omnimux-tiktok-selection`）随正式版打包但默认关闭，可在插件中心手动启用（名称后缀标为「内测版 / Beta」）；无头遥测插件 `omnimux-analytics` 保持默认隐藏。[Bot 插件说明](plugins/omnimux-bots/README.md)
 
 ## 文档入口
 
@@ -85,7 +85,7 @@ OmniMux 自行编写的插件代码采用 **[AGPL-3.0](LICENSE)**，另附 [NOTI
 
 1. 运行 `corepack yarn omnimux:profile upgrade-dev --app <frozen-dev.app> --recovery-dir <batch> --dry-run`，核对构建提交、DSH 版本、恢复位置和可用空间。此步不重建插件依赖图。
 2. 正常退出 Dev，等 Host 和其他 App 子进程退出。去掉 `--dry-run` 执行切换，脚本在改动应用和依赖之前会直接向 NAS 归档并校验原状态。
-3. 保持 Dev 关闭。升级按新包重建基础和预览插件，保留已选用的 Beta，移除 Alpha 注册。需要验收全部 16 个插件时，先运行 `corepack yarn omnimux:sync --dev` 同步共享组件和默认清单（含角色、社媒、选品），再运行 `corepack yarn omnimux:sync --dev omnimux-bots`。侧栏、浏览器和查看器由桌面包提供。仅在需要相应内测插件的 Dev 上补齐注册，正式分发范围不变。
+3. 保持 Dev 关闭。升级按新包重建基础和预览插件，保留已选用的 Beta，移除 Alpha 注册。正式版默认关闭可手动开关的 Beta 插件；需要验收 Dev 本地物化插件时，先运行 `corepack yarn omnimux:sync --dev` 同步共享组件和默认清单（含分析、角色、社媒、选品），再运行 `corepack yarn omnimux:sync --dev omnimux-bots`。侧栏、浏览器和查看器由桌面包提供，正式在线市场上架范围仍仅为 `preview`。
 4. 打开共享 Dev，核对版本、原有会话、项目和已启用插件，并实测受影响的入口。验收后运行 `corepack yarn omnimux:profile accept-dev --recovery-dir <batch>`。首启失败或切换中断时，退出 Dev 后运行 `corepack yarn omnimux:profile recover-dev --recovery-dir <batch>`，验证旧版启动。
 
 #### 隔离浏览器冒烟

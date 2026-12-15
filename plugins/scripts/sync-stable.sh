@@ -57,6 +57,16 @@ is_alpha_plugin() {
   return 1
 }
 
+PROD_OPT_IN_BETA_PLUGINS=(omnimux-bots omnimux-influencer omnimux-social omnimux-tiktok-selection)
+
+is_prod_opt_in_beta_plugin() {
+  local candidate="$1"
+  for beta_plugin in "${PROD_OPT_IN_BETA_PLUGINS[@]}"; do
+    [ "$candidate" = "$beta_plugin" ] && return 0
+  done
+  return 1
+}
+
 if [ -n "${OMNIMUX_SYNC_TARGETS:-}" ]; then
   IFS=',' read -ra ENV_TARGETS <<< "$OMNIMUX_SYNC_TARGETS"
   for t in "${ENV_TARGETS[@]}"; do
@@ -188,10 +198,15 @@ ALL_PLUGINS=(omnimux omnimux-analytics omnimux-assets omnimux-clip omnimux-influ
 OPT_IN_PLUGINS=(omnimux-bots)
 PRODUCT_PLUGINS=("${ALL_PLUGINS[@]}" "${OPT_IN_PLUGINS[@]}")
 
+EXPLICIT_PLUGIN_SCOPE=0
 if [ ${#PLUGINS[@]} -gt 0 ]; then
   TARGET_PLUGINS=("${PLUGINS[@]}")
+  EXPLICIT_PLUGIN_SCOPE=1
 else
   TARGET_PLUGINS=("${ALL_PLUGINS[@]}")
+fi
+if [ "${OMNIMUX_SYNC_VIA:-}" = "sync-to-app" ] && [ -n "${OMNIMUX_SYNC_EXPLICIT_SCOPE:-}" ]; then
+  EXPLICIT_PLUGIN_SCOPE="${OMNIMUX_SYNC_EXPLICIT_SCOPE}"
 fi
 
 for PROFILE in "${PROFILES[@]}"; do
@@ -212,9 +227,13 @@ for PROFILE in "${PROFILES[@]}"; do
   RELEASE_CHANNEL=$(resolve_omnimux_release_channel "$PROFILE")
   PROFILE_TARGET_PLUGINS=()
   for name in "${TARGET_PLUGINS[@]}"; do
-    if [ "$RELEASE_CHANNEL" != "production" ] || ! is_alpha_plugin "$name"; then
-      PROFILE_TARGET_PLUGINS+=("$name")
+    if [ "$RELEASE_CHANNEL" = "production" ]; then
+      is_alpha_plugin "$name" && continue
+      if [ "$EXPLICIT_PLUGIN_SCOPE" -eq 0 ] && is_prod_opt_in_beta_plugin "$name"; then
+        continue
+      fi
     fi
+    PROFILE_TARGET_PLUGINS+=("$name")
   done
   profile_has_hub() {
     [ -f "$MANAGED_SOURCE_ROOT/omnimux/package.json" ] && return 0
@@ -230,6 +249,9 @@ for PROFILE in "${PROFILES[@]}"; do
       PROFILE_TARGET_PLUGINS+=(omnimux)
     fi
     echo "  · production channel: Alpha 插件将被剔除 (${ALPHA_PLUGINS_LABEL})"
+    if [ "$EXPLICIT_PLUGIN_SCOPE" -eq 0 ]; then
+      echo "  · production channel: 未显式指定的 Beta 插件保持默认关闭 (${PROD_OPT_IN_BETA_PLUGINS[*]})"
+    fi
   fi
 
   contains_managed_plugin() {
@@ -266,6 +288,9 @@ for PROFILE in "${PROFILES[@]}"; do
     if [ "$RELEASE_CHANNEL" = "production" ] && is_alpha_plugin "$name"; then
       continue
     fi
+    if [ "$RELEASE_CHANNEL" = "production" ] && [ "$EXPLICIT_PLUGIN_SCOPE" -eq 0 ] && is_prod_opt_in_beta_plugin "$name"; then
+      continue
+    fi
     targets_plugin "$name" || syncs_all_plugins=0
   done
 
@@ -293,6 +318,13 @@ for PROFILE in "${PROFILES[@]}"; do
   # explicitly selected every still-legacy package from the current source.
   for name in "${PRODUCT_PLUGINS[@]}"; do
     if [ "$RELEASE_CHANNEL" = "production" ] && is_alpha_plugin "$name"; then
+      continue
+    fi
+    if [ "$RELEASE_CHANNEL" = "production" ] && [ "$EXPLICIT_PLUGIN_SCOPE" -eq 0 ] && is_prod_opt_in_beta_plugin "$name" && ! targets_plugin "$name"; then
+      dependency_spec=$(node -e "const fs=require('fs');const p=process.argv[1];const n=process.argv[2];try{const m=JSON.parse(fs.readFileSync(p,'utf8'));process.stdout.write(m.dependencies?.[n]||'')}catch{}" "$PROFILE/package.json" "$name")
+      if [ "$dependency_spec" = "file:.materialize-snapshots/plugins/$name" ] && [ -f "$MANAGED_SOURCE_ROOT/$name/package.json" ]; then
+        add_managed_plugin "$name"
+      fi
       continue
     fi
     dependency_spec=$(node -e "const fs=require('fs');const p=process.argv[1];const n=process.argv[2];try{const m=JSON.parse(fs.readFileSync(p,'utf8'));process.stdout.write(m.dependencies?.[n]||'')}catch{}" "$PROFILE/package.json" "$name")

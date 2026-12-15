@@ -42,7 +42,7 @@ export function apply(ctx) {
       id: SELECTION_TAB_ID,
       title: () => {
         const value = t('nav')
-        return value && value !== 'nav' ? value : '跟爆选品'
+        return value && value !== 'nav' ? value : 'TikTok 选品（内测版）'
       },
       icon: renderSelectionIcon,
       order: 19,

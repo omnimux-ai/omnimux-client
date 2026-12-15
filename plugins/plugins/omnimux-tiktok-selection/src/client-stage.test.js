@@ -77,8 +77,8 @@ test('locales have complete zh/en keys without middle dots', () => {
     assert.equal(typeof enVal, 'string')
     assert.equal(enVal.includes('·'), false, `en.${key} must not contain middle dot`)
   }
-  assert.equal(zh.nav, '跟爆选品')
-  assert.equal(en.nav, 'TikTok Selection')
+  assert.equal(zh.nav, 'TikTok 选品（内测版）')
+  assert.equal(en.nav, 'TikTok Selection (Beta)')
   const topTabs = [
     zh.tabDiscovery,
     zh.tabThreeGate,
@@ -156,21 +156,21 @@ test('mountSidebarEntry converges row and registers tiktok-selection into More m
       assert.equal(api.coordinator.getConvergedRowsForTests().has('omnimux-tiktok-selection-entry'), true)
 
       const zhEntry = api.coordinator.resolveExploreMenuItems().find((item) => item.id === api.EXPLORE_ITEM_ID)
-      assert.ok(zhEntry, '跟爆选品 entry must appear in resolved More menu items')
-      assert.equal(zhEntry.label, '跟爆选品')
+      assert.ok(zhEntry, 'TikTok 选品（内测版） entry must appear in resolved More menu items')
+      assert.equal(zhEntry.label, 'TikTok 选品（内测版）')
       assert.equal(zhEntry.tabId, api.SELECTION_TAB_ID)
       assert.equal(zhEntry.iconSvg, api.SELECTION_ICON_SVG)
       assert.match(zhEntry.iconSvg, /^<svg\b/)
 
       api.coordinator.activateExploreItem(zhEntry)
-      assert.deepEqual(JSON.parse(JSON.stringify(openedTabs)), [{ tabId: api.SELECTION_TAB_ID, title: '跟爆选品' }])
+      assert.deepEqual(JSON.parse(JSON.stringify(openedTabs)), [{ tabId: api.SELECTION_TAB_ID, title: 'TikTok 选品（内测版）' }])
 
       currentLang = 'en'
       for (const fn of listeners) fn()
 
       const matchesAfterSwitch = api.coordinator.resolveExploreMenuItems().filter((item) => item.id === api.EXPLORE_ITEM_ID)
       assert.equal(matchesAfterSwitch.length, 1, 'locale refresh must update in place without duplicating items')
-      assert.equal(matchesAfterSwitch.at(0)?.label, 'TikTok Selection')
+      assert.equal(matchesAfterSwitch.at(0)?.label, 'TikTok Selection (Beta)')
     } finally {
       dispose()
       delete dom.window.__omnimuxWorkbench
@@ -195,7 +195,7 @@ test('registerMoreMenuEntry retries until window.__omnimuxSidebar becomes ready 
   let dispose = () => {}
 
   try {
-    dispose = api.registerMoreMenuEntry((key) => (key === 'nav' ? '跟爆选品' : key))
+    dispose = api.registerMoreMenuEntry((key) => (key === 'nav' ? 'TikTok 选品（内测版）' : key))
     assert.equal(registered.length, 0)
 
     await new Promise((resolve) => setTimeout(resolve, 65))
@@ -213,7 +213,7 @@ test('registerMoreMenuEntry retries until window.__omnimuxSidebar becomes ready 
     assert.equal(registered.at(0)?.id, 'tiktok-selection')
     assert.equal(registered.at(0)?.entryId, 'omnimux-tiktok-selection-entry')
     assert.equal(registered.at(0)?.pluginId, 'omnimux-tiktok-selection')
-    assert.equal(registered.at(0)?.label, '跟爆选品')
+    assert.equal(registered.at(0)?.label, 'TikTok 选品（内测版）')
     assert.equal(registered.at(0)?.tabId, 'omnimux-tiktok-selection:workbench')
   } finally {
     dispose()
@@ -300,12 +300,12 @@ test('built lib/client.js wraps omnimux-tiktok-selection factory and registers M
       },
     }
 
-    const dispose = loadedModule.registerMoreMenuEntry((k) => (k === 'nav' ? '跟爆选品' : k))
+    const dispose = loadedModule.registerMoreMenuEntry((k) => (k === 'nav' ? 'TikTok 选品（内测版）' : k))
     assert.equal(registered.length, 1)
     assert.equal(registered.at(0)?.id, 'tiktok-selection')
     assert.equal(registered.at(0)?.entryId, 'omnimux-tiktok-selection-entry')
     assert.equal(registered.at(0)?.pluginId, 'omnimux-tiktok-selection')
-    assert.equal(registered.at(0)?.label, '跟爆选品')
+    assert.equal(registered.at(0)?.label, 'TikTok 选品（内测版）')
     assert.equal(registered.at(0)?.tabId, 'omnimux-tiktok-selection:workbench')
     assert.match(registered.at(0)?.iconSvg, /^<svg\b/)
     dispose()

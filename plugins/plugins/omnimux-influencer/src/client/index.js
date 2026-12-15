@@ -26,7 +26,7 @@ export function apply(ctx) {
       id: INFLUENCER_TAB_ID,
       title: () => {
         const value = t('nav')
-        return value && value !== 'nav' ? value : '角色工作台'
+        return value && value !== 'nav' ? value : '角色工作台（内测版）'
       },
       icon: (size = 16) => createElement(IconStudioStar, { size }),
       order: 20,

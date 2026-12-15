@@ -589,7 +589,7 @@ describe('HTTP secret guard (sendJson)', () => {
     }
   })
 
-  it('production release channel blocks apply from registering tools, prompts, skills, or routes', () => {
+  it('mounts tools, prompts, skills, and routes cleanly in production release channel', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'ttsel-prod-gate-'))
     try {
       const markerDir = join(tmp, 'profiles', 'omnimux', '.materialize-snapshots', 'plugins', 'omnimux', 'src')
@@ -599,24 +599,28 @@ describe('HTTP secret guard (sendJson)', () => {
       const registeredTools = []
       const registeredRoutes = []
       const promptSections = []
+      const skillProviders = []
       const ctx = {
         logger: { info() {}, warn() {} },
         tools: { register(def) { registeredTools.push(def.name) } },
         webServer: { register(def) { registeredRoutes.push(def) } },
         systemPrompt: { section(def) { promptSections.push(def.name) } },
+        skills: { registerProvider(factory) { skillProviders.push(factory) } },
         effect(fn) { return fn() },
         inject(services, fn) { fn(ctx) },
       }
 
-      const res = apply(ctx, { home: tmp, rootDir: tmp })
-      assert.deepEqual(res, { disabled: true, channel: 'production' })
-      assert.deepEqual(registeredTools, [])
-      assert.deepEqual(registeredRoutes, [])
-      assert.deepEqual(promptSections, [])
+      const res = apply(ctx, { home: tmp, rootDir: tmp, enableScheduler: false })
+      assert.equal(res?.disabled, undefined)
+      assert.equal(registeredTools.length, 18)
+      assert.ok(registeredRoutes.length > 0)
+      assert.equal(promptSections.length, 1)
+      assert.equal(skillProviders.length, 1)
 
-      const explicitRes = apply(ctx, { rootDir: tmp, releaseChannel: 'production' })
-      assert.deepEqual(explicitRes, { disabled: true, channel: 'production' })
-      assert.deepEqual(registeredTools, [])
+      registeredTools.length = 0
+      const explicitRes = apply(ctx, { home: tmp, rootDir: tmp, releaseChannel: 'production', enableScheduler: false })
+      assert.equal(explicitRes?.disabled, undefined)
+      assert.equal(registeredTools.length, 18)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

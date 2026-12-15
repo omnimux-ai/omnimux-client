@@ -351,7 +351,13 @@ fi
 if [ "$HAS_PRODUCTION_TARGET" -eq 1 ] && [ "$HAS_NON_PRODUCTION_TARGET" -eq 0 ]; then
   RELEASE_PLUGINS=()
   for plugin_name in "${BUILD_PLUGINS[@]}"; do
-    is_alpha_plugin "$plugin_name" || RELEASE_PLUGINS+=("$plugin_name")
+    is_alpha_plugin "$plugin_name" && continue
+    if [ "$EXPLICIT_PLUGIN_SCOPE" -eq 0 ]; then
+      case "$plugin_name" in
+        omnimux-bots|omnimux-influencer|omnimux-social|omnimux-tiktok-selection) continue ;;
+      esac
+    fi
+    RELEASE_PLUGINS+=("$plugin_name")
   done
   BUILD_PLUGINS=("${RELEASE_PLUGINS[@]}")
 fi
@@ -778,7 +784,7 @@ if [ "${#TARGET_FLAGS[@]}" -gt 0 ]; then
   SYNC_STABLE_ARGS+=("${TARGET_FLAGS[@]}")
 fi
 SYNC_STABLE_ARGS+=("${SYNC_PLUGINS[@]}")
-OMNIMUX_SYNC_VIA=sync-to-app "$SCRIPT_ROOT/sync-stable.sh" "${SYNC_STABLE_ARGS[@]}"
+OMNIMUX_SYNC_VIA=sync-to-app OMNIMUX_SYNC_EXPLICIT_SCOPE="$EXPLICIT_PLUGIN_SCOPE" "$SCRIPT_ROOT/sync-stable.sh" "${SYNC_STABLE_ARGS[@]}"
 
 if [ "$EXPLICIT_PLUGIN_SCOPE" -eq 1 ]; then
   echo "== 3/3 跳过 Agent Presets（命名插件同步不修改预设或应用包）=="

@@ -1,4 +1,3 @@
-import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
 import { InfluencerError } from './errors.js'
 import { createInfluencerService } from './service.js'
 import { registerInfluencerRoutes } from './http-routes.js'
@@ -26,11 +25,6 @@ Use influencer_* tools to inspect character taxonomy & Hub model eligibility, co
 Deleting history tasks with influencer_delete_task requires confirm: true.`
 
 export function apply(ctx, config = {}) {
-  if (isProductionReleaseChannel({ moduleUrl: import.meta.url, config })) {
-    ctx.logger?.info?.('omnimux-influencer: skipped tool and route registration in production release channel')
-    return { disabled: true, channel: 'production' }
-  }
-
   const getService = (serviceName) => ctx.get?.(serviceName)
   const service = createInfluencerService({
     home: config.home,

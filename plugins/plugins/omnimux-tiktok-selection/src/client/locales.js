@@ -1,7 +1,7 @@
 export const NS = 'omnimux-tiktok-selection'
 
 export const zh = {
-  nav: '跟爆选品',
+  nav: 'TikTok 选品（内测版）',
   title: 'TikTok 跟爆选品',
   tabDiscovery: '选品发现',
   tabThreeGate: '三闸筛选',
@@ -285,7 +285,7 @@ export const zh = {
 }
 
 export const en = {
-  nav: 'TikTok Selection',
+  nav: 'TikTok Selection (Beta)',
   title: 'TikTok Winning-Product Selection',
   tabDiscovery: 'Discovery',
   tabThreeGate: '3-Gate',

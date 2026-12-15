@@ -16,7 +16,9 @@
  *                   other plugin registers against (the sidebar). Removing one
  *                   breaks the rest, so it is not an optional choice.
  *   preview         preinstalled and listed in the market
- *   beta            internal testing: bundled with listedByDefault=false, neither preinstalled nor listed
+ *   beta            internal testing: bundled in the app (not preinstalled or marketed);
+ *                   user-facing beta plugins stay visible/off-by-default in Plugin Center
+ *                   with a beta name suffix, while headless beta sets listedByDefault=false
  *   alpha           local Dev R&D only: excluded from release app.asar, market index, and npm publish
  *   retired         no longer shipped; a stale reference must fail loudly
  */
@@ -303,7 +305,25 @@ export function verifyPluginTierAlignment(options = {}) {
       continue
     }
     if (manifest.dsh?.bundle?.listedByDefault !== false) {
-      problems.push(`tiers.beta plugin ${name} must set dsh.bundle.listedByDefault=false`)
+      if (lifecycle[name]?.stage === 'alpha') {
+        problems.push(`tiers.beta plugin ${name} listed by default cannot be marked stage=alpha in plugin-lifecycle.json`)
+      }
+      const pluginDir = join(repoRoot, 'plugins', 'plugins', name)
+      for (const [lang, suffix] of [
+        ['zh', '（内测版）'],
+        ['en', ' (Beta)'],
+      ]) {
+        const localePath = join(pluginDir, 'locale', `${lang}.json`)
+        let title
+        try {
+          title = JSON.parse(readFileSync(localePath, 'utf8'))?.meta?.title
+        } catch {
+          title = undefined
+        }
+        if (typeof title !== 'string' || !title.endsWith(suffix)) {
+          problems.push(`tiers.beta plugin ${name} listed by default must end ${lang}.meta.title with ${JSON.stringify(suffix)}`)
+        }
+      }
     }
   }
 

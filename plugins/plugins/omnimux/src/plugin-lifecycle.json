@@ -1,22 +1,6 @@
 {
-  "omnimux-bots": {
-    "stage": "alpha",
-    "toolPrefixes": ["omnimux_bot_"]
-  },
   "omnimux-analytics": {
     "stage": "alpha",
     "toolPrefixes": ["omnimux_analytics_"]
-  },
-  "omnimux-social": {
-    "stage": "alpha",
-    "toolPrefixes": ["social_"]
-  },
-  "omnimux-tiktok-selection": {
-    "stage": "alpha",
-    "toolPrefixes": ["tiktok_selection_"]
-  },
-  "omnimux-influencer": {
-    "stage": "alpha",
-    "toolPrefixes": ["influencer_"]
   }
 }
