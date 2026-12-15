@@ -70,6 +70,8 @@ function resolveInitialPlatform(accounts = []) {
 export function PublishHubTab({
   accounts,
   publishRecords,
+  devices = [],
+  onOpenDeviceScreen,
   onOpenAccounts,
   t,
   notify,
@@ -126,6 +128,7 @@ export function PublishHubTab({
   const [batchMode, setBatchMode] = useState(false)
   const [batchSelectedIds, setBatchSelectedIds] = useState(() => new Set())
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
+  const [deviceForceSwitchTarget, setDeviceForceSwitchTarget] = useState(null)
   const [clearModalOpen, setClearModalOpen] = useState(false)
   const [clearStats, setClearStats] = useState(null)
   const [clearScope, setClearScope] = useState('finished')
@@ -1021,6 +1024,59 @@ export function PublishHubTab({
     }
   }
 
+  const handleOpenPublishTarget = async (accountId, opKey, recId = null, taskId = null, forceSwitch = false) => {
+    const acc = accounts.find((a) => a.id === accountId) || null
+    if (!acc || acc.runtimeKind !== 'device') {
+      return runOp(opKey, () => api.launchAccountBrowser(accountId), { recordId: recId, taskId })
+    }
+    const recObj = recId ? publishRecords.find((r) => r.id === recId) || null : null
+    const taskObj = recObj?.tasks?.find((tk) => tk.id === taskId) || null
+    return runOp(
+      opKey,
+      async () => {
+        try {
+          const res = await api.launchAccountBrowser(accountId, forceSwitch ? { forceSwitch: true } : {})
+          const resolvedDevice =
+            res?.device ||
+            devices.find((d) => d.id === acc.deviceId) ||
+            { id: acc.deviceId, name: acc.deviceName, transport: acc.deviceTransport }
+          onOpenDeviceScreen?.({
+            device: resolvedDevice,
+            account: acc,
+            publishContext: recId
+              ? {
+                  recordId: recId,
+                  taskId,
+                  platform: recObj?.platform || acc.platform,
+                  accountId: acc.id,
+                  warningCode: taskObj?.reasonCode || null,
+                }
+              : null,
+            onConfirmPublish: async ({ recordId: confirmRecId, accountId: confirmAccId, publishedUrl }) => {
+              await runOp(
+                `confirm-publish:${confirmRecId}:${taskId || confirmAccId || ''}`,
+                () =>
+                  api.confirmPublish(confirmRecId, {
+                    ...(taskId ? { taskId } : {}),
+                    confirm: true,
+                    ...(publishedUrl ? { publishedUrl } : {}),
+                  }),
+                { recordId: confirmRecId, taskId },
+              )
+            },
+          })
+        } catch (err) {
+          if (err?.code === 'device-busy' && err?.details?.canForceSwitch && !forceSwitch) {
+            setDeviceForceSwitchTarget({ accountId, opKey, recId, taskId, details: err.details })
+            return
+          }
+          throw err
+        }
+      },
+      { recordId: recId, taskId },
+    )
+  }
+
   const handleConfirmBatchDelete = () => {
     const ids = [...visibleBatchSelectedIds]
     if (ids.length === 0 || isBatchDeleting) return
@@ -1423,7 +1479,7 @@ export function PublishHubTab({
           autoCoverState={autoCoverState}
           onNotify={notify}
           onOpenAccounts={onOpenAccounts ? () => requestGuardedAction({ type: 'open_accounts' }) : undefined}
-          onLaunchAccount={(accountId) => runOp(`launch-acc:${accountId}`, () => api.launchAccountBrowser(accountId))}
+          onLaunchAccount={(accountId) => void handleOpenPublishTarget(accountId, `launch-acc:${accountId}`)}
           onCancel={() => requestGuardedAction({ type: 'cancel' })}
           onSaveDraft={handleCreateDraft}
           onPublishNow={() => {
@@ -1606,7 +1662,7 @@ export function PublishHubTab({
                 onConfirmPublish={(recordId, task) => setConfirmPublishTarget({ recordId, task })}
                 onPublishNow={(rec, task) => setConfirmNowTarget({ mode: 'record', recordId: rec.id, record: rec, task })}
                 onCancelTask={(recId, task) => runOp(`cancel:${recId}:${task.id}`, () => api.cancelPublishTask(recId, { taskId: task.id }))}
-                onOpenWindow={(accountId, opKey, recId, taskId) => runOp(opKey, () => api.launchAccountBrowser(accountId), { recordId: recId, taskId })}
+                onOpenWindow={(accountId, opKey, recId, taskId) => void handleOpenPublishTarget(accountId, opKey, recId, taskId)}
                 onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, body), { recordId: recId, taskId: body?.taskId })}
                 onVerifyUncertain={(recordId, task) => {
                   setVerifyReason('')
@@ -1727,7 +1783,7 @@ export function PublishHubTab({
         onConfirmPublish={(recordId, task) => setConfirmPublishTarget({ recordId, task })}
         onPublishNow={(rec, task) => setConfirmNowTarget({ mode: 'record', recordId: rec.id, record: rec, task })}
         onCancelTask={(recId, task) => runOp(`cancel:${recId}:${task.id}`, () => api.cancelPublishTask(recId, { taskId: task.id }))}
-        onOpenWindow={(accountId, opKey, recId, taskId) => runOp(opKey, () => api.launchAccountBrowser(accountId), { recordId: recId, taskId })}
+        onOpenWindow={(accountId, opKey, recId, taskId) => void handleOpenPublishTarget(accountId, opKey, recId, taskId)}
         onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, body), { recordId: recId, taskId: body?.taskId })}
         onVerifyUncertain={(recordId, task) => {
           setVerifyReason('')
@@ -1770,6 +1826,29 @@ export function PublishHubTab({
           )}
         </div>
       </ConfirmModal>
+
+      <ConfirmModal
+        open={Boolean(deviceForceSwitchTarget)}
+        onClose={() => setDeviceForceSwitchTarget(null)}
+        title={t('deviceForceSwitchTitle')}
+        message={t('deviceForceSwitchDesc').replace(
+          '{name}',
+          accounts.find((a) => a.id === deviceForceSwitchTarget?.details?.currentAccountId)?.handle ||
+            deviceForceSwitchTarget?.details?.currentAccountId ||
+            deviceForceSwitchTarget?.details?.purpose ||
+            t('deviceStatusBusy'),
+        )}
+        confirmVariant="primary"
+        confirmLabel={t('deviceForceSwitchBtn')}
+        cancelLabel={t('cancel')}
+        onConfirm={() => {
+          const target = deviceForceSwitchTarget
+          setDeviceForceSwitchTarget(null)
+          if (target) {
+            void handleOpenPublishTarget(target.accountId, target.opKey, target.recId, target.taskId, true)
+          }
+        }}
+      />
 
       <ConfirmModal
         open={Boolean(confirmNowTarget)}

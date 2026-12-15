@@ -191,6 +191,9 @@ export function PublishAccountPicker({ accounts = [], selectedAccountIds = [], o
                 >
                   <span className="omnimux-social-dot" aria-hidden="true" />
                   <span>{statusMeta.label}</span>
+                  {acc.runtimeKind === 'device' && (
+                    <span className="omnimux-social-muted-tag">{t('devicePublishMobileTag')}</span>
+                  )}
                 </span>
               </span>
             </label>

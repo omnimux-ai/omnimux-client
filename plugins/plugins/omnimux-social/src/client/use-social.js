@@ -45,6 +45,9 @@ export function useSocialData({ visible, t }) {
   const [proxies, setProxies] = useState([])
   const [blocklists, setBlocklists] = useState([])
   const [extensions, setExtensions] = useState([])
+  const [devices, setDevices] = useState([])
+  const [deviceToolchain, setDeviceToolchain] = useState(null)
+  const [deviceLeases, setDeviceLeases] = useState({})
   const [progressTasks, setProgressTasks] = useState([])
   const [progressTransport, setProgressTransport] = useState('idle')
   const [hasSettled, setHasSettled] = useState(false)
@@ -225,11 +228,12 @@ export function useSocialData({ visible, t }) {
     }
 
     try {
-      const [ovRes, accRes, pubRes, riskRes] = await Promise.all([
+      const [ovRes, accRes, pubRes, riskRes, devRes] = await Promise.all([
         api.getOverview(),
         api.listAccounts().catch(catchSub({ accounts: [], groups: [] })),
         api.listPublishRecords().catch(catchSub({ records: [] })),
         api.getRiskOverview().catch(catchSub({ riskOverview: null })),
+        api.listDevices().catch(catchSub({ devices: [], toolchain: null, leases: {} })),
       ])
       if (unmountedRef.current) return ovRes
 
@@ -243,6 +247,11 @@ export function useSocialData({ visible, t }) {
       }
       if (!riskRes?.__failed) {
         setRiskOverview(riskRes)
+      }
+      if (!devRes?.__failed) {
+        setDevices(Array.isArray(devRes?.devices) ? devRes.devices : [])
+        setDeviceToolchain(devRes?.toolchain || null)
+        setDeviceLeases(devRes?.leases && typeof devRes.leases === 'object' ? devRes.leases : {})
       }
       if (ovRes?.sidecar?.running) {
         setAutoStartError(null)
@@ -588,6 +597,9 @@ export function useSocialData({ visible, t }) {
     proxies,
     blocklists,
     extensions,
+    devices,
+    deviceToolchain,
+    deviceLeases,
     progressTasks,
     progressTransport,
     clearCompletedProgressTasks,

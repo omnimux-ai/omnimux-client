@@ -294,6 +294,7 @@ function TaskStageButtons({
   onVerifyUncertain,
 }) {
   const keyPrefix = `${rec.id}:${task.id}`
+  const isDeviceTask = task?.runtimeKind === 'device' || Boolean(task?.deviceId)
   if (task.status === 'queued' || task.status === 'preflight' || task.status === 'inject' || task.status === 'submitting') {
     const cancelKey = `cancel:${rec.id}:${task.id}`
     const cancelling = inflightKeys.has(cancelKey) || busyKey === cancelKey
@@ -362,20 +363,44 @@ function TaskStageButtons({
   }
   if (task.status === 'awaiting_confirm') {
     return (
-      <Button
-        variant="primary"
-        size={size}
-        disabled={isTaskPublishing}
-        loading={inflightKeys.has(`confirm-publish:${keyPrefix}`)}
-        onClick={() => onConfirmPublish?.(rec.id, task)}
-      >
-        {t('pubConfirmBtn')}
-      </Button>
+      <>
+        {isDeviceTask && (
+          <Button
+            variant="secondary"
+            size={size}
+            disabled={isTaskPublishing}
+            loading={inflightKeys.has(`${keyPrefix}:open`) || busyKey === `${keyPrefix}:open`}
+            onClick={() => onOpenWindow?.(task.accountId, `${keyPrefix}:open`, rec.id, task.id)}
+          >
+            {t('deviceOpenScreenBtn')}
+          </Button>
+        )}
+        <Button
+          variant="primary"
+          size={size}
+          disabled={isTaskPublishing}
+          loading={inflightKeys.has(`confirm-publish:${keyPrefix}`)}
+          onClick={() => onConfirmPublish?.(rec.id, task)}
+        >
+          {t('pubConfirmBtn')}
+        </Button>
+      </>
     )
   }
   if (task.status === 'needs_human_auth') {
     return (
       <>
+        {isDeviceTask && task.reasonCode === 'device_media_import_manual' && typeof onConfirmPublish === 'function' && (
+          <Button
+            variant="primary"
+            size={size}
+            disabled={isTaskPublishing}
+            loading={inflightKeys.has(`confirm-publish:${keyPrefix}`) || busyKey === `confirm-publish:${keyPrefix}`}
+            onClick={() => onConfirmPublish(rec.id, task)}
+          >
+            {t('devicePublishConfirmBtn')}
+          </Button>
+        )}
         <Button
           variant="secondary"
           size={size}
@@ -383,7 +408,7 @@ function TaskStageButtons({
           loading={inflightKeys.has(`${keyPrefix}:open`) || busyKey === `${keyPrefix}:open`}
           onClick={() => onOpenWindow?.(task.accountId, `${keyPrefix}:open`, rec.id, task.id)}
         >
-          {t('pubOpenWindow')}
+          {isDeviceTask ? t('deviceOpenScreenBtn') : t('pubOpenWindow')}
         </Button>
         <Button
           variant="outline"
@@ -407,7 +432,7 @@ function TaskStageButtons({
           loading={inflightKeys.has(`${keyPrefix}:open`) || busyKey === `${keyPrefix}:open`}
           onClick={() => onOpenWindow?.(task.accountId, `${keyPrefix}:open`, rec.id, task.id)}
         >
-          {t('pubOpenWindow')}
+          {isDeviceTask ? t('deviceOpenScreenBtn') : t('pubOpenWindow')}
         </Button>
         <Button
           variant="primary"
@@ -582,6 +607,9 @@ export function PublishRecordList({
                 <span className="omnimux-social-pub-handle-text" title={primaryTask?.handle || t('unassigned')}>
                   {primaryTask?.handle || t('unassigned')}
                 </span>
+                {(primaryTask?.runtimeKind === 'device' || primaryTask?.deviceId) && (
+                  <span className="omnimux-social-muted-tag">{t('devicePublishMobileTag')}</span>
+                )}
                 {tasks.length > 1 && (
                   <span className="omnimux-social-muted-tag">{`+${tasks.length - 1}`}</span>
                 )}
@@ -709,6 +737,9 @@ export function PublishRecordList({
                     <div className="omnimux-social-notice-col">
                       <div className="omnimux-social-row">
                         <strong>{task.handle}</strong>
+                        {(task.runtimeKind === 'device' || task.deviceId) && (
+                          <span className="omnimux-social-muted-tag">{t('devicePublishMobileTag')}</span>
+                        )}
                         {taskStatusIndicator(task.status, t)}
                       </div>
                       <TaskProgressBar task={task} t={t} />
@@ -945,6 +976,9 @@ export function PublishRecordDrawer({
                   <div className="omnimux-social-notice-col">
                     <div className="omnimux-social-row">
                       <strong>{task.handle}</strong>
+                      {(task.runtimeKind === 'device' || task.deviceId) && (
+                        <span className="omnimux-social-muted-tag">{t('devicePublishMobileTag')}</span>
+                      )}
                       {taskStatusIndicator(task.status, t)}
                       {task.exitKey && (
                         <span className="omnimux-social-muted-tag omnimux-social-mono">{task.exitKey}</span>

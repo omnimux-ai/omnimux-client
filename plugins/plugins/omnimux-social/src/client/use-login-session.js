@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 
 const TERMINAL_STATES = new Set(['completed', 'timeout', 'cancelled', 'error'])
+const NON_POLLING_STATES = new Set([...TERMINAL_STATES, 'waiting_device_login'])
 
 export const LOGIN_STATUS_KEYS = Object.freeze({
   waiting: 'loginStateWaiting',
+  waiting_device_login: 'loginStateWaitingDevice',
   settling: 'loginStateSettling',
   completed: 'loginStateCompleted',
   blocked: 'loginStateBlocked',
@@ -28,6 +30,7 @@ export function useLoginSession({
 } = {}) {
   const [session, setSession] = useState(null)
   const [starting, setStarting] = useState(false)
+  const [confirming, setConfirming] = useState(false)
   const timerRef = useRef(null)
   const genRef = useRef(0)
   const consecutiveErrorsRef = useRef(0)
@@ -70,6 +73,7 @@ export function useLoginSession({
     }
     setSession(null)
     setStarting(false)
+    setConfirming(false)
   }, [cancelById, stopPolling])
 
   const schedulePoll = useCallback((fn) => {
@@ -89,7 +93,7 @@ export function useLoginSession({
         return
       }
       setSession(next)
-      if (TERMINAL_STATES.has(next.status)) {
+      if (NON_POLLING_STATES.has(next.status)) {
         stopPolling()
         if (next.status === 'completed') {
           if (completedSessionIdRef.current !== next.id) {
@@ -138,7 +142,7 @@ export function useLoginSession({
       }
       setSession(started)
       if (started?.id) {
-        if (!TERMINAL_STATES.has(started.status)) {
+        if (!NON_POLLING_STATES.has(started.status)) {
           schedulePoll(() => void pollOnce(started.id, gen))
         } else if (started.status === 'completed') {
           if (completedSessionIdRef.current !== started.id) {
@@ -152,7 +156,7 @@ export function useLoginSession({
       return started
     } catch (err) {
       if (gen === genRef.current) {
-        onErrorRef.current?.(err instanceof Error ? err.message : String(err))
+        onErrorRef.current?.(err instanceof Error ? err.message : String(err), err)
       }
       return null
     } finally {
@@ -198,6 +202,36 @@ export function useLoginSession({
     }
   }, [stopPolling])
 
+  const confirmDevice = useCallback(async (payload = {}) => {
+    const activeId = sessionRef.current?.id
+    if (!activeId) return null
+    stopPolling()
+    const gen = ++genRef.current
+    setConfirming(true)
+    try {
+      const res = await api.confirmDeviceLogin(activeId, payload)
+      if (gen !== genRef.current) return null
+      const completed = res?.session
+        ? { ...res.session, status: 'completed', account: res.account || res.session.account }
+        : { ...(sessionRef.current || {}), status: 'completed', account: res?.account || null }
+      setSession(completed)
+      if (completedSessionIdRef.current !== activeId) {
+        completedSessionIdRef.current = activeId
+        onCompletedRef.current?.(completed)
+      }
+      return res
+    } catch (err) {
+      if (gen === genRef.current) {
+        onErrorRef.current?.(err instanceof Error ? err.message : String(err), err)
+      }
+      throw err
+    } finally {
+      if (gen === genRef.current) {
+        setConfirming(false)
+      }
+    }
+  }, [stopPolling])
+
   useEffect(() => () => {
     genRef.current += 1
     stopPolling()
@@ -206,8 +240,10 @@ export function useLoginSession({
   return {
     session,
     starting,
+    confirming,
     active: Boolean(session && !TERMINAL_STATES.has(session.status)),
     start,
+    confirmDevice,
     cancel,
     reset,
   }

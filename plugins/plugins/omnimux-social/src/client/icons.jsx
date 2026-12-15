@@ -93,3 +93,60 @@ export function ArchiveIcon({ size = 14 }) {
     </svg>
   )
 }
+
+export function PhoneDeviceIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4" y="1.8" width="8" height="12.4" rx="1.6" />
+      <path d="M7 4h2" />
+      <circle cx="8" cy="12" r="0.65" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function UsbIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 13.5V3.2M8 3.2 6.3 5M8 3.2 9.7 5" />
+      <path d="M8 10.6 4.7 8.4V6.8M8 9.2l3.3-2.1V5.8" />
+      <circle cx="4.7" cy="6" r="0.9" />
+      <rect x="10.4" y="4.2" width="1.8" height="1.8" rx="0.4" />
+      <circle cx="8" cy="13.5" r="1" />
+    </svg>
+  )
+}
+
+export function WifiIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2.2 6.2a8.2 8.2 0 0 1 11.6 0M4.5 8.8a5 5 0 0 1 7 0M6.8 11.4a1.8 1.8 0 0 1 2.4 0" />
+      <circle cx="8" cy="13.2" r="0.8" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function CloudIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4.8 12.2h6.8a2.4 2.4 0 0 0 .4-4.76A3.6 3.6 0 0 0 5 6.4a2.8 2.8 0 0 0-.2 5.8Z" />
+    </svg>
+  )
+}
+
+export function HomeButtonIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2.5 7.6 8 2.8l5.5 4.8" />
+      <path d="M4.2 6.8v6.2h7.6V6.8" />
+    </svg>
+  )
+}
+
+export function UnlockIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3.2" y="7" width="9.6" height="6.8" rx="1.4" />
+      <path d="M5.4 7V5a2.6 2.6 0 0 1 5-1" />
+    </svg>
+  )
+}

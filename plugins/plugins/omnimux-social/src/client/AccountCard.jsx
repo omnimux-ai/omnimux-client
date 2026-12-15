@@ -19,6 +19,7 @@ import {
   FingerprintIcon,
   FolderTagIcon,
   GlobePinIcon,
+  PhoneDeviceIcon,
   ShieldIcon,
 } from './icons.jsx'
 import { formatGroupLabel, PlatformBadge, resolvePlatformInfo } from './platforms.js'
@@ -88,15 +89,19 @@ export function formatPersonaLabel(personaId) {
 }
 
 export function buildAccountCardMenuItems({ account, t, isBusy }) {
+  const isDevice = account?.runtimeKind === 'device'
   const hasProfile = Boolean(account?.profileId)
+  const hasDevice = Boolean(account?.deviceId)
   const hasProxy = Boolean(account?.resolvedProxyId || account?.proxyId || account?.proxyLabel)
-  const isRunning = Boolean(account?.profileRunning && hasProfile)
+  const isRunning = isDevice
+    ? Boolean(hasDevice && account?.deviceLeaseAccountId === account?.id)
+    : Boolean(account?.profileRunning && hasProfile)
   const items = []
 
   if (isRunning) {
     items.push({
       id: 'stop_browser',
-      label: t('stopBrowser'),
+      label: isDevice ? t('deviceReleaseLeaseBtn') : t('stopBrowser'),
       icon: <IconCloseOutline16 size={14} />,
       disabled: isBusy,
     })
@@ -106,7 +111,7 @@ export function buildAccountCardMenuItems({ account, t, isBusy }) {
       id: 'probe_login',
       label: t('probeLogin'),
       icon: <IconRefreshOutline16 size={14} />,
-      disabled: isBusy || !hasProfile,
+      disabled: isBusy || (isDevice ? !hasDevice : !hasProfile),
     },
     {
       id: 'relogin',
@@ -121,24 +126,30 @@ export function buildAccountCardMenuItems({ account, t, isBusy }) {
       icon: <IconEditOutline16 size={14} />,
       disabled: isBusy,
     },
-    {
-      id: 'check_network',
-      label: t('checkNetwork'),
-      icon: <GlobePinIcon size={14} />,
-      disabled: isBusy || !hasProxy,
-    },
-    {
-      id: 'detect_suite',
-      label: t('menuFingerprintCheck'),
-      icon: <ShieldIcon size={14} />,
-      disabled: isBusy || !hasProfile,
-    },
-    {
-      id: 'rerandomize',
-      label: t('menuRandomizeFingerprint'),
-      icon: <FingerprintIcon size={14} />,
-      disabled: isBusy || !hasProfile || isRunning,
-    },
+  )
+  if (!isDevice) {
+    items.push(
+      {
+        id: 'check_network',
+        label: t('checkNetwork'),
+        icon: <GlobePinIcon size={14} />,
+        disabled: isBusy || !hasProxy,
+      },
+      {
+        id: 'detect_suite',
+        label: t('menuFingerprintCheck'),
+        icon: <ShieldIcon size={14} />,
+        disabled: isBusy || !hasProfile,
+      },
+      {
+        id: 'rerandomize',
+        label: t('menuRandomizeFingerprint'),
+        icon: <FingerprintIcon size={14} />,
+        disabled: isBusy || !hasProfile || isRunning,
+      },
+    )
+  }
+  items.push(
     { type: 'separator', id: 'sep_danger' },
     {
       id: 'toggle_archive',
@@ -223,6 +234,8 @@ export function AccountCard({
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const triggerRef = useRef(null)
+  const isDevice = account?.runtimeKind === 'device'
+  const isDeviceRunning = Boolean(isDevice && account?.deviceId && account?.deviceLeaseAccountId === account?.id)
   const plat = resolvePlatformInfo(account.platform)
   const cons = account.consistency || { level: 'warn', score: 0 }
   const isBusy = Boolean(busyIds?.has?.(account.id) || busyId === account.id)
@@ -321,8 +334,10 @@ export function AccountCard({
           )}
         </div>
         <div className="omnimux-social-acc-status-wrap">
-          {account.profileRunning && (
-            <span className="omnimux-social-running-pill">{t('windowRunning')}</span>
+          {isDevice ? (
+            isDeviceRunning && <span className="omnimux-social-running-pill">{t('deviceStatusBusy')}</span>
+          ) : (
+            account.profileRunning && <span className="omnimux-social-running-pill">{t('windowRunning')}</span>
           )}
           {account.loginState === 'logged_in' ? (
             <span className="omnimux-social-status-dot" data-tone="success">
@@ -338,64 +353,107 @@ export function AccountCard({
       </div>
 
       <div className="omnimux-social-acc-meta">
-        <div className="omnimux-social-acc-meta-row">
-          <span className="omnimux-social-acc-meta-icon" aria-hidden="true">
-            <BrowserWindowIcon size={14} />
-          </span>
-          <span
-            className={`omnimux-social-acc-meta-val${account.profileId ? '' : ' omnimux-social-acc-meta-val-muted'}`}
-            title={account.profileName || account.profileId || ''}
-          >
-            {account.profileName || account.profileId || t('unassigned')}
-          </span>
-          {personaLabel && (
-            <span className="omnimux-social-acc-meta-pill">{personaLabel}</span>
-          )}
-          {account.profileId && (
-            <span
-              className="omnimux-social-acc-copy"
-              onClick={(e) => e.stopPropagation()}
-              onKeyDown={stopNestedKey}
-            >
-              <CopyButton
-                text={account.profileId}
-                label=""
-                copiedLabel=""
-                errorLabel=""
-                size="xs"
-                variant="ghost"
-                staticScale
-                aria-label={t('copyProfileId')}
-                title={t('copyProfileId')}
-              />
-            </span>
-          )}
-        </div>
+        {isDevice ? (
+          <>
+            <div className="omnimux-social-acc-meta-row">
+              <span className="omnimux-social-acc-meta-icon" aria-hidden="true">
+                <PhoneDeviceIcon size={14} />
+              </span>
+              <span
+                className={`omnimux-social-acc-meta-val${account.deviceId ? '' : ' omnimux-social-acc-meta-val-muted'}`}
+                title={account.deviceName || account.deviceId || ''}
+              >
+                {account.deviceName || account.deviceId || t('deviceUnboundLabel')}
+              </span>
+              {account.deviceTransport && (
+                <span className="omnimux-social-acc-meta-pill">
+                  {account.deviceTransport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}
+                </span>
+              )}
+              {account.deviceId && (
+                <span
+                  className="omnimux-social-net-pill"
+                  data-tone={account.deviceWdaReady ? 'ok' : undefined}
+                >
+                  {account.deviceWdaReady ? t('deviceStatusOnline') : t('deviceStatusWdaMissing')}
+                </span>
+              )}
+            </div>
 
-        <div className="omnimux-social-acc-meta-row">
-          <span className="omnimux-social-acc-meta-icon" aria-hidden="true">
-            <GlobePinIcon size={14} />
-          </span>
-          <span
-            className={`omnimux-social-acc-meta-val${account.proxyLabel ? '' : ' omnimux-social-acc-meta-val-muted'}`}
-            title={account.proxyLabel || ''}
-          >
-            {account.proxyLabel || t('directProxyShort')}
-          </span>
-          {proxyKindLabel && (
-            <span className="omnimux-social-acc-meta-pill">{proxyKindLabel}</span>
-          )}
-          {(account.proxyLabel || currentProxyId) && netLabel && (
-            <span
-              className="omnimux-social-net-pill"
-              data-tone={netStatus.ok ? 'ok' : 'error'}
-              data-account-net={account.id}
-              title={netStatus.ok ? (netStatus.exitIp || t('networkOk')) : (netStatus.error || t('networkFailed'))}
-            >
-              {netLabel}
-            </span>
-          )}
-        </div>
+            <div className="omnimux-social-acc-meta-row">
+              <span className="omnimux-social-acc-meta-icon" aria-hidden="true">
+                <GlobePinIcon size={14} />
+              </span>
+              <span
+                className="omnimux-social-acc-meta-val omnimux-social-acc-meta-val-muted"
+                title={account.deviceNetworkNote || account.deviceExitTag || ''}
+              >
+                {account.deviceNetworkNote || account.deviceExitTag || '—'}
+              </span>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="omnimux-social-acc-meta-row">
+              <span className="omnimux-social-acc-meta-icon" aria-hidden="true">
+                <BrowserWindowIcon size={14} />
+              </span>
+              <span
+                className={`omnimux-social-acc-meta-val${account.profileId ? '' : ' omnimux-social-acc-meta-val-muted'}`}
+                title={account.profileName || account.profileId || ''}
+              >
+                {account.profileName || account.profileId || t('unassigned')}
+              </span>
+              {personaLabel && (
+                <span className="omnimux-social-acc-meta-pill">{personaLabel}</span>
+              )}
+              {account.profileId && (
+                <span
+                  className="omnimux-social-acc-copy"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={stopNestedKey}
+                >
+                  <CopyButton
+                    text={account.profileId}
+                    label=""
+                    copiedLabel=""
+                    errorLabel=""
+                    size="xs"
+                    variant="ghost"
+                    staticScale
+                    aria-label={t('copyProfileId')}
+                    title={t('copyProfileId')}
+                  />
+                </span>
+              )}
+            </div>
+
+            <div className="omnimux-social-acc-meta-row">
+              <span className="omnimux-social-acc-meta-icon" aria-hidden="true">
+                <GlobePinIcon size={14} />
+              </span>
+              <span
+                className={`omnimux-social-acc-meta-val${account.proxyLabel ? '' : ' omnimux-social-acc-meta-val-muted'}`}
+                title={account.proxyLabel || ''}
+              >
+                {account.proxyLabel || t('directProxyShort')}
+              </span>
+              {proxyKindLabel && (
+                <span className="omnimux-social-acc-meta-pill">{proxyKindLabel}</span>
+              )}
+              {(account.proxyLabel || currentProxyId) && netLabel && (
+                <span
+                  className="omnimux-social-net-pill"
+                  data-tone={netStatus.ok ? 'ok' : 'error'}
+                  data-account-net={account.id}
+                  title={netStatus.ok ? (netStatus.exitIp || t('networkOk')) : (netStatus.error || t('networkFailed'))}
+                >
+                  {netLabel}
+                </span>
+              )}
+            </div>
+          </>
+        )}
 
         <div className="omnimux-social-acc-meta-row">
           <span className="omnimux-social-acc-meta-icon" aria-hidden="true">
@@ -429,10 +487,10 @@ export function AccountCard({
               variant="secondary"
               size="xs"
               className="omnimux-social-acc-launch-btn"
-              disabled={isBusy || !account.profileId}
+              disabled={isBusy || (isDevice ? !account.deviceId : !account.profileId)}
               onClick={() => onLaunchBrowser(account)}
             >
-              {t('openBrowser')}
+              {isDevice ? t('deviceOpenScreenBtn') : t('openBrowser')}
             </Button>
           </span>
           <Menu

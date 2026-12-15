@@ -42,11 +42,21 @@ export function selectTargetTasks(record, taskId) {
   return record.tasks
 }
 
+export function resolvePublishQueueKey(account, task) {
+  const isDevice = account?.runtimeKind === 'device' || task?.runtimeKind === 'device'
+  const deviceId = account?.deviceId || task?.deviceId || null
+  if (isDevice && deviceId) {
+    return `device:${deviceId}`
+  }
+  return String(task?.accountId || account?.id || '__default__')
+}
+
 export function resolveProxyForAccount(account, ctxData) {
+  const device = account?.deviceId ? ctxData.devicesById?.get(account.deviceId) || null : null
   const profile = account?.profileId ? ctxData.profilesById.get(account.profileId) || null : null
   const effectiveProxyId = account?.proxyId || profile?.proxy_id || profile?.proxy?.id || null
   const proxy = effectiveProxyId ? ctxData.proxiesById.get(effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
-  return { profile, proxy, exitKey: resolveExitKey({ account, proxy, profile }) }
+  return { profile, proxy, device, exitKey: resolveExitKey({ account, proxy, profile, device }) }
 }
 
 /**
@@ -113,6 +123,8 @@ export function getSummaryFromRecords(records = []) {
 export function createPublishRuntime({
   accountsStore,
   driver,
+  devicesStore = null,
+  deviceDriver = null,
   recordsStore,
   riskController,
   sessionPool = null,
@@ -347,6 +359,7 @@ export function createPublishRuntime({
     const accounts = await accountsStore.list()
     let profiles = []
     let proxies = []
+    let devices = []
     try {
       const profRes = await driver.listProfiles({})
       profiles = Array.isArray(profRes?.profiles) ? profRes.profiles : []
@@ -359,13 +372,23 @@ export function createPublishRuntime({
     } catch (err) {
       logger?.warn?.('omnimux-social: listProxies unavailable during publish context', { error: err?.message })
     }
+    if (devicesStore && typeof devicesStore.list === 'function') {
+      try {
+        const devRes = await devicesStore.list()
+        devices = Array.isArray(devRes) ? devRes : []
+      } catch (err) {
+        logger?.warn?.('omnimux-social: devicesStore unavailable during publish context', { error: err?.message })
+      }
+    }
     return {
       accounts,
       accountsById: new Map(accounts.map((a) => [a.id, a])),
       profilesById: new Map(profiles.map((p) => [p.id, p])),
       proxiesById: new Map(proxies.map((p) => [p.id, p])),
+      devicesById: new Map(devices.map((d) => [d.id, d])),
       profiles,
       proxies,
+      devices,
     }
   }
 

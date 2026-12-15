@@ -413,7 +413,10 @@ export function PublishComposer({
     [selectedAccounts],
   )
 
-  const singleLaunchableWarnAccount = authWarnAccounts.length === 1 && authWarnAccounts[0]?.profileId
+  const singleLaunchableWarnAccount = authWarnAccounts.length === 1 && (
+    authWarnAccounts[0]?.profileId ||
+    (authWarnAccounts[0]?.runtimeKind === 'device' && authWarnAccounts[0]?.deviceId)
+  )
     ? authWarnAccounts[0]
     : null
 
@@ -760,7 +763,9 @@ export function PublishComposer({
                 loading={busyKey === `launch-acc:${singleLaunchableWarnAccount.id}`}
                 onClick={() => onLaunchAccount?.(singleLaunchableWarnAccount.id)}
               >
-                {t('openBrowser')}
+                {singleLaunchableWarnAccount.runtimeKind === 'device'
+                  ? t('deviceOpenScreenBtn')
+                  : t('openBrowser')}
               </Button>
             ) : typeof onOpenAccounts === 'function' ? (
               <Button variant="outline" size="sm" onClick={onOpenAccounts}>

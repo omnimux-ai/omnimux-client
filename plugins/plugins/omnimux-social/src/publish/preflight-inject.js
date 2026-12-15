@@ -1,6 +1,7 @@
-import { assertAccountAgentUsable } from '../accounts/permission.js'
+import { assertAccountAgentUsable, assertDevicesAgentUsable } from '../accounts/permission.js'
 import { SocialError } from '../errors.js'
 import { evaluateAccountConsistency } from '../engine/consistency.js'
+import { prepareDevicePublish, preflightDeviceTask } from './device-runner.js'
 import {
   ACTIVE_PUBLISH_STATUSES,
   buildTaskLabel,
@@ -16,8 +17,11 @@ export function createPreflightInjectStage({
   runtime,
   adapters,
   driver,
+  deviceDriver = null,
+  mediaStore = null,
   recordsStore,
   riskController,
+  logger,
 }) {
   async function executeTaskPreflight({
     recordId,
@@ -41,6 +45,9 @@ export function createPreflightInjectStage({
       return { passed: false, record: res.record, account: null, profile: null, exitKey: task.exitKey }
     }
     assertAccountAgentUsable(account, caller)
+    if (caller === 'agent' && account.deviceId) {
+      assertDevicesAgentUsable(ctxData.accounts, [account.deviceId], caller)
+    }
     if (account.status === 'paused') {
       const res = await recordsStore.updateTask(recordId, task.id, {
         status: 'failed',
@@ -60,7 +67,41 @@ export function createPreflightInjectStage({
       return { passed: false, status: 'needs_human_auth', record: res.record, account, profile: null, exitKey: task.exitKey }
     }
 
-    const { profile: resolvedProfile, proxy, exitKey } = resolveProxyForAccount(account, ctxData)
+    const { profile: resolvedProfile, proxy, device, exitKey } = resolveProxyForAccount(account, ctxData)
+    if (account.runtimeKind === 'device') {
+      const devStep = await preflightDeviceTask({
+        account,
+        device,
+        allAccounts: ctxData.accounts,
+        allDevices: ctxData.devices || [],
+        deviceDriver,
+        riskController,
+        exitKey,
+        adapter,
+      })
+      const rawStatus = devStep.status || (devStep.ok ? 'preflight' : 'failed')
+      const status = rawStatus === 'preflight' ? passStatus : rawStatus
+      const res = await recordsStore.updateTask(recordId, task.id, {
+        status,
+        handoffMode: 'device_assisted',
+        reasonCode: devStep.reasonCode || null,
+        exitKey,
+        studioUrl: devStep.studioUrl || adapter.studioUrl,
+        message: devStep.message || '本地 iOS 设备预检完成',
+        ...(status === 'queued' && rawStatus === 'preflight' ? { historyDetail: 'publish_now_preflight_passed' } : {}),
+      })
+      if (status === 'failed' || status === 'needs_human_auth' || status === 'queued') {
+        runtime.emitProgress({
+          record: res.record,
+          task: { ...task, status },
+          status,
+          phase: status === 'queued' ? 'queued' : 'preflight',
+          detail: devStep.message || '',
+        })
+      }
+      return { passed: rawStatus === 'preflight', status, record: res.record, account, profile: null, device, exitKey }
+    }
+
     const profile = resolvedProfile || (account.profileId ? { id: account.profileId } : null)
 
     if (!profile) {
@@ -78,6 +119,7 @@ export function createPreflightInjectStage({
       account,
       profile,
       proxy,
+      devices: ctxData.devices || [],
       allAccounts: ctxData.accounts,
       allProxies: ctxData.proxies,
     })
@@ -197,6 +239,9 @@ export function createPreflightInjectStage({
       const account = ctxData.accountsById.get(task.accountId)
       if (!account) throw new SocialError('not-found', `Account "${task.accountId}" not found`)
       assertAccountAgentUsable(account, caller)
+      if (caller === 'agent' && account.deviceId) {
+        assertDevicesAgentUsable(ctxData.accounts, [account.deviceId], caller)
+      }
       if (account.status === 'paused') {
         const pausedRes = await recordsStore.updateTask(recordId, task.id, {
           status: 'failed',
@@ -215,7 +260,50 @@ export function createPreflightInjectStage({
         latestRecord = authRes.record
         continue
       }
-      const { profile: resolvedProfile } = resolveProxyForAccount(account, ctxData)
+      const { profile: resolvedProfile, device } = resolveProxyForAccount(account, ctxData)
+      if (account.runtimeKind === 'device') {
+        await recordsStore.updateTask(recordId, task.id, {
+          status: 'inject',
+          historyDetail: 'device_prepare_started',
+          progress: { phase: 'inject', percent: null, detail: '', updatedAt: new Date().toISOString() },
+        })
+        runtime.emitProgress({ record, task, status: 'inject', phase: 'inject' })
+        let devOutcome
+        try {
+          devOutcome = await prepareDevicePublish({
+            account,
+            device,
+            record,
+            mediaStore,
+            deviceDriver,
+            adapter,
+            caller,
+            logger,
+          })
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          const code = err instanceof SocialError ? err.code : 'runtime-unavailable'
+          devOutcome = { ok: false, status: 'failed', handoffMode: 'device_assisted', reasonCode: code, studioUrl: adapter.studioUrl, message: msg }
+        }
+        const devRes = await recordsStore.updateTask(recordId, task.id, {
+          status: devOutcome.status || (devOutcome.ok ? 'awaiting_confirm' : 'failed'),
+          handoffMode: 'device_assisted',
+          reasonCode: devOutcome.reasonCode || null,
+          studioUrl: devOutcome.studioUrl || adapter.studioUrl,
+          progress: null,
+          message: devOutcome.message || 'iOS 设备素材已导入，等待投屏确认发布',
+        })
+        runtime.emitProgress({
+          record: devRes.record,
+          task,
+          status: devOutcome.ok ? 'completed' : (devOutcome.status || 'failed'),
+          phase: devOutcome.ok ? 'awaiting_confirm' : (devOutcome.status || 'failed'),
+          percent: devOutcome.ok ? 100 : null,
+          detail: devOutcome.message || '',
+        })
+        latestRecord = devRes.record
+        continue
+      }
       const profile = resolvedProfile || (account.profileId ? { id: account.profileId } : null)
       if (!profile) throw new SocialError('invalid-input', `Account "${account.handle}" has no bound browser profile`)
 

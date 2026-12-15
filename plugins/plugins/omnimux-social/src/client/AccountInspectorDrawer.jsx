@@ -13,10 +13,14 @@ import { LOGIN_STATUS_KEYS, loginBadgeVariant, useLoginSession } from './use-log
 
 export function AccountInspectorDrawer({
   account,
-  proxies,
+  proxies = [],
+  devices = [],
+  accounts = [],
   t,
   reloginRequest,
   onReloginHandled,
+  onOpenDeviceScreen,
+  onLaunchAccount,
   onClose,
   onNotify,
   onChanged,
@@ -30,8 +34,11 @@ export function AccountInspectorDrawer({
   const [displayName, setDisplayName] = useState('')
   const [group, setGroup] = useState('')
   const [proxyId, setProxyId] = useState('none')
+  const [deviceId, setDeviceId] = useState('none')
+  const [confirmHandle, setConfirmHandle] = useState('')
   const [notes, setNotes] = useState('')
   const handledReloginNonceRef = useRef(null)
+  const activeDeviceLoginIdRef = useRef(null)
   const loginWatcher = useLoginSession({
     pollIntervalMs: loginPollIntervalMs,
     onCompleted: () => {
@@ -42,6 +49,39 @@ export function AccountInspectorDrawer({
       onNotify?.(msg, true)
     },
   })
+
+  const loginSession = loginWatcher.session
+  useEffect(() => {
+    if (!account || !onOpenDeviceScreen) {
+      if (onOpenDeviceScreen && activeDeviceLoginIdRef.current) {
+        const trackedId = activeDeviceLoginIdRef.current
+        activeDeviceLoginIdRef.current = null
+        onOpenDeviceScreen((prev) => (prev?.loginSession?.id === trackedId ? null : prev))
+      }
+      return
+    }
+    if (loginSession?.status === 'waiting_device_login') {
+      activeDeviceLoginIdRef.current = loginSession.id
+      onOpenDeviceScreen((prev) =>
+        prev?.loginSession?.id === loginSession.id
+          ? {
+              ...prev,
+              loginSession,
+              loginConfirming: loginWatcher.confirming,
+              onConfirmLogin: (payload) => loginWatcher.confirmDevice(payload),
+              onCancelLogin: async () => {
+                await loginWatcher.cancel()
+                onOpenDeviceScreen(null)
+              },
+            }
+          : prev,
+      )
+    } else if (activeDeviceLoginIdRef.current) {
+      const trackedId = activeDeviceLoginIdRef.current
+      activeDeviceLoginIdRef.current = null
+      onOpenDeviceScreen((prev) => (prev?.loginSession?.id === trackedId ? null : prev))
+    }
+  }, [account?.id, loginSession, loginWatcher.confirming, onOpenDeviceScreen])
 
   const loginActive = Boolean(loginWatcher.starting || loginWatcher.active)
 
@@ -61,10 +101,12 @@ export function AccountInspectorDrawer({
     setDisplayName(account.displayName || account.handle || '')
     setGroup(rawGroup === 'default' ? '' : rawGroup)
     setProxyId(account.proxyId || 'none')
+    setDeviceId(account.deviceId || 'none')
+    setConfirmHandle(account.handle || '')
     setNotes(account.notes || '')
     setDiscardConfirmOpen(false)
     setLoginCloseWarn(false)
-  }, [account?.id, account?.displayName, account?.handle, account?.group, account?.groupName, account?.proxyId, account?.notes])
+  }, [account?.id, account?.displayName, account?.handle, account?.group, account?.groupName, account?.proxyId, account?.deviceId, account?.notes])
 
   useEffect(() => {
     if (!reloginRequest || !account || reloginRequest.accountId !== account.id) return
@@ -75,28 +117,40 @@ export function AccountInspectorDrawer({
       accountId: account.id,
       forceReauth: true,
       autoClose: true,
+      ...(account.runtimeKind === 'device' ? { runtimeKind: 'device', deviceId: account.deviceId } : {}),
     })
   }, [reloginRequest, account?.id])
 
   if (!account) return null
 
+  const isDevice = account.runtimeKind === 'device'
   const plat = resolvePlatformInfo(account.platform)
   const cons = account.consistency || { level: 'warn', score: 0, checks: [], remediation: [] }
   const personaLabel = formatPersonaLabel(account.profilePersona)
   const origDisplayName = account.displayName || account.handle
   const origGroup = (account.group ?? account.groupName) || 'default'
   const origProxyId = account.proxyId || 'none'
+  const origDeviceId = account.deviceId || 'none'
   const origNotes = account.notes || ''
   const nextDisplayName = displayName.trim() || account.handle
   const nextGroup = group.trim() || 'default'
   const nextProxyId = proxyId || 'none'
-  const proxyDirty = nextProxyId !== origProxyId
+  const nextDeviceId = deviceId || 'none'
+  const proxyDirty = !isDevice && nextProxyId !== origProxyId
+  const deviceDirty = isDevice && nextDeviceId !== origDeviceId
   const isDirty =
     nextDisplayName !== origDisplayName ||
     nextGroup !== origGroup ||
     proxyDirty ||
+    deviceDirty ||
     notes !== origNotes
   const agentEnabled = Boolean(account.agent_usable ?? account.agentUsable)
+  const selectedDevice = isDevice && nextDeviceId !== 'none'
+    ? devices.find((d) => d.id === nextDeviceId) || null
+    : null
+  const peerAccountCount = isDevice && nextDeviceId !== 'none'
+    ? accounts.filter((a) => a && a.status !== 'archived' && a.runtimeKind === 'device' && a.deviceId === nextDeviceId).length
+    : 0
   const hasDistinctDisplayName = Boolean(
     account.displayName && account.displayName.trim() && account.displayName.trim() !== account.handle,
   )
@@ -119,6 +173,13 @@ export function AccountInspectorDrawer({
   const proxyOptions = [
     { value: 'none', label: t('unassigned') },
     ...proxies.map((px) => ({ value: px.id, label: formatProxyOptionLabel(px) })),
+  ]
+  const deviceOptions = [
+    { value: 'none', label: t('deviceUnboundLabel') },
+    ...devices.map((d) => ({
+      value: d.id,
+      label: `${d.name || d.model || d.id} (${d.transport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')})`,
+    })),
   ]
 
   const runAction = async (fn, { closeOnSuccess = false } = {}) => {
@@ -181,23 +242,40 @@ export function AccountInspectorDrawer({
               >
                 {account.status === 'archived' ? t('restoreAccount') : t('archiveAccount')}
               </Button>
-              {account.profileRunning && account.profileId && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => runAction(() => api.stopAccountBrowser(account.id))}
-                >
-                  {t('stopBrowser')}
-                </Button>
+              {isDevice ? (
+                account.deviceLeaseAccountId === account.id && account.deviceId && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => runAction(() => api.stopAccountBrowser(account.id))}
+                  >
+                    {t('deviceReleaseLeaseBtn')}
+                  </Button>
+                )
+              ) : (
+                account.profileRunning && account.profileId && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => runAction(() => api.stopAccountBrowser(account.id))}
+                  >
+                    {t('stopBrowser')}
+                  </Button>
+                )
               )}
               <Button
                 variant="primary"
                 size="sm"
-                disabled={busy || !account.profileId}
-                onClick={() => runAction(() => api.launchAccountBrowser(account.id))}
+                disabled={busy || (isDevice ? !account.deviceId : !account.profileId)}
+                onClick={() => (
+                  onLaunchAccount
+                    ? void onLaunchAccount(account)
+                    : void runAction(() => api.launchAccountBrowser(account.id))
+                )}
               >
-                {t('openBrowser')}
+                {isDevice ? t('deviceOpenScreenBtn') : t('openBrowser')}
               </Button>
             </div>
           </div>
@@ -214,8 +292,14 @@ export function AccountInspectorDrawer({
               <span className="omnimux-social-muted-tag">{plat.label}</span>
             </div>
             <div className="omnimux-social-acc-status-wrap">
-              {account.profileRunning && (
-                <span className="omnimux-social-running-pill">{t('windowRunning')}</span>
+              {isDevice ? (
+                account.deviceLeaseAccountId === account.id && (
+                  <span className="omnimux-social-running-pill">{t('deviceStatusBusy')}</span>
+                )
+              ) : (
+                account.profileRunning && (
+                  <span className="omnimux-social-running-pill">{t('windowRunning')}</span>
+                )
               )}
               {renderLoginStatus()}
               {cons.level === 'pass' ? (
@@ -247,6 +331,7 @@ export function AccountInspectorDrawer({
                     group: nextGroup,
                     notes,
                     ...(proxyDirty ? { proxyId: nextProxyId === 'none' ? null : nextProxyId } : {}),
+                    ...(deviceDirty ? { deviceId: nextDeviceId === 'none' ? null : nextDeviceId } : {}),
                   }),
                 )
               }
@@ -292,65 +377,98 @@ export function AccountInspectorDrawer({
           <div className="omnimux-social-card-head">
             <h3 className="omnimux-social-section-title">{t('inspectorSectionEnv')}</h3>
             <div className="omnimux-social-acc-status-wrap">
-              {account.profileRunning && (
-                <span className="omnimux-social-running-pill">{t('windowRunning')}</span>
+              {isDevice ? (
+                account.deviceLeaseAccountId === account.id && (
+                  <span className="omnimux-social-running-pill">{t('deviceStatusBusy')}</span>
+                )
+              ) : (
+                account.profileRunning && (
+                  <span className="omnimux-social-running-pill">{t('windowRunning')}</span>
+                )
               )}
               {renderLoginStatus()}
             </div>
           </div>
-          <div className="omnimux-social-field-group">
-            <span className="omnimux-social-field-label">{t('colProfile')}</span>
-            <div className="omnimux-social-list-row">
-              <div className="omnimux-social-row">
-                <span className={account.profileId ? 'omnimux-social-card-title' : 'omnimux-social-subline'}>
-                  {account.profileId ? (account.profileName || account.profileId) : t('envStatusUnassigned')}
-                </span>
-                {personaLabel && (
-                  <span className="omnimux-social-acc-meta-pill">{personaLabel}</span>
-                )}
-              </div>
-              {account.profileId ? (
-                <CopyButton
-                  text={account.profileId}
-                  label=""
-                  copiedLabel=""
-                  errorLabel=""
-                  size="xs"
-                  variant="ghost"
-                  staticScale
-                  aria-label={t('copyProfileId')}
-                  title={t('copyProfileId')}
-                />
-              ) : (
-                <Button
-                  variant="secondary"
-                  size="xs"
+          {isDevice ? (
+            <>
+              <div className="omnimux-social-field-group">
+                <label className="omnimux-social-field-label" htmlFor={`${baseId}-device`}>{t('deviceInspectTitle')}</label>
+                <DropdownSelect
+                  id={`${baseId}-device`}
+                  value={deviceId}
+                  options={deviceOptions}
                   disabled={busy}
-                  onClick={() =>
-                    runAction(() =>
-                      api.updateAccount(account.id, {
-                        action: 'bind_profile',
-                        createProfile: true,
-                      }),
-                    )
-                  }
-                >
-                  {t('bindProfile')}
-                </Button>
+                  onChange={setDeviceId}
+                  aria-label={t('deviceInspectTitle')}
+                />
+              </div>
+              {selectedDevice && (
+                <div className="omnimux-social-kv">
+                  <span className="omnimux-social-kv-k">{t('devicePeerAccounts')}</span>
+                  <span className="omnimux-social-kv-v">{peerAccountCount}</span>
+                </div>
               )}
-            </div>
-          </div>
-          <div className="omnimux-social-field-group">
-            <label className="omnimux-social-field-label" htmlFor={`${baseId}-proxy`}>{t('colProxy')}</label>
-            <DropdownSelect
-              id={`${baseId}-proxy`}
-              value={proxyId}
-              options={proxyOptions}
-              disabled={busy}
-              onChange={setProxyId}
-              aria-label={t('colProxy')}
-            />
-          </div>
+              <div className="omnimux-social-notice" data-tone="info">
+                <span>{t('deviceNoProxyNote')}</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="omnimux-social-field-group">
+                <span className="omnimux-social-field-label">{t('colProfile')}</span>
+                <div className="omnimux-social-list-row">
+                  <div className="omnimux-social-row">
+                    <span className={account.profileId ? 'omnimux-social-card-title' : 'omnimux-social-subline'}>
+                      {account.profileId ? (account.profileName || account.profileId) : t('envStatusUnassigned')}
+                    </span>
+                    {personaLabel && (
+                      <span className="omnimux-social-acc-meta-pill">{personaLabel}</span>
+                    )}
+                  </div>
+                  {account.profileId ? (
+                    <CopyButton
+                      text={account.profileId}
+                      label=""
+                      copiedLabel=""
+                      errorLabel=""
+                      size="xs"
+                      variant="ghost"
+                      staticScale
+                      aria-label={t('copyProfileId')}
+                      title={t('copyProfileId')}
+                    />
+                  ) : (
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      disabled={busy}
+                      onClick={() =>
+                        runAction(() =>
+                          api.updateAccount(account.id, {
+                            action: 'bind_profile',
+                            createProfile: true,
+                          }),
+                        )
+                      }
+                    >
+                      {t('bindProfile')}
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <div className="omnimux-social-field-group">
+                <label className="omnimux-social-field-label" htmlFor={`${baseId}-proxy`}>{t('colProxy')}</label>
+                <DropdownSelect
+                  id={`${baseId}-proxy`}
+                  value={proxyId}
+                  options={proxyOptions}
+                  disabled={busy}
+                  onChange={setProxyId}
+                  aria-label={t('colProxy')}
+                />
+              </div>
+            </>
+          )}
           {loginCloseWarn && loginActive && (
             <div className="omnimux-social-notice" role="alert">
               <span>{t('loginActiveCloseWarn')}</span>
@@ -388,6 +506,7 @@ export function AccountInspectorDrawer({
                     accountId: account.id,
                     forceReauth: true,
                     autoClose: true,
+                    ...(isDevice ? { runtimeKind: 'device', deviceId: account.deviceId } : {}),
                   })
                 }}
               >
@@ -405,6 +524,62 @@ export function AccountInspectorDrawer({
                   {t(LOGIN_STATUS_KEYS[loginWatcher.session.status] || 'loginStateWaiting')}
                 </Badge>
               </div>
+              {loginWatcher.session.status === 'waiting_device_login' && (
+                <div className="omnimux-social-device-panel">
+                  <div className="omnimux-social-field-group">
+                    <label className="omnimux-social-field-label" htmlFor={`${baseId}-relogin-handle`}>
+                      {t('fieldHandle')}
+                    </label>
+                    <InputField
+                      id={`${baseId}-relogin-handle`}
+                      value={confirmHandle}
+                      disabled={loginWatcher.confirming}
+                      placeholder={t('deviceLoginConfirmHandlePlaceholder')}
+                      onChange={(e) => setConfirmHandle(e.target.value)}
+                    />
+                  </div>
+                  <div className="omnimux-social-row">
+                    {onOpenDeviceScreen && selectedDevice && (
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => {
+                          if (loginWatcher.session?.id) {
+                            activeDeviceLoginIdRef.current = loginWatcher.session.id
+                          }
+                          onOpenDeviceScreen({
+                            device: selectedDevice,
+                            account,
+                            loginSession: loginWatcher.session,
+                            loginConfirming: loginWatcher.confirming,
+                            onConfirmLogin: (payload) => loginWatcher.confirmDevice(payload),
+                            onCancelLogin: async () => {
+                              await loginWatcher.cancel()
+                              onOpenDeviceScreen(null)
+                            },
+                          })
+                        }}
+                      >
+                        {t('deviceOpenScreenBtn')}
+                      </Button>
+                    )}
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      loading={loginWatcher.confirming}
+                      disabled={!confirmHandle.trim()}
+                      onClick={() =>
+                        void loginWatcher.confirmDevice({
+                          handle: confirmHandle.trim(),
+                          displayName: nextDisplayName,
+                        })
+                      }
+                    >
+                      {t('deviceLoginConfirmBtn')}
+                    </Button>
+                  </div>
+                </div>
+              )}
               {loginWatcher.session.reason &&
                 ['blocked', 'timeout', 'error'].includes(loginWatcher.session.status) && (
                 <div

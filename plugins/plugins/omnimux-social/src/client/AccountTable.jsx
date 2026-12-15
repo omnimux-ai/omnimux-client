@@ -8,6 +8,7 @@ import {
   resolveAccountNetStatus,
   SelectionCheckbox,
 } from './AccountCard.jsx'
+import { PhoneDeviceIcon } from './icons.jsx'
 import { formatGroupLabel, PlatformBadge, resolvePlatformInfo } from './platforms.js'
 
 export function AccountTable({
@@ -90,6 +91,22 @@ export function AccountTable({
       id: 'profile',
       header: t('colProfile'),
       cell: ({ row }) => {
+        if (row.runtimeKind === 'device') {
+          const deviceLabel = row.deviceName || row.deviceId || t('deviceUnboundLabel')
+          return (
+            <span className="omnimux-social-table-inline-row">
+              <PhoneDeviceIcon size={13} />
+              <span className="omnimux-social-table-ellipsis omnimux-social-table-cell-md" title={deviceLabel}>
+                {deviceLabel}
+              </span>
+              {row.deviceTransport && (
+                <span className="omnimux-social-muted-tag omnimux-social-table-nowrap">
+                  {row.deviceTransport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}
+                </span>
+              )}
+            </span>
+          )
+        }
         const profileLabel = row.profileName || row.profileId || t('unassigned')
         return (
           <span className="omnimux-social-table-ellipsis omnimux-social-table-cell-md" title={profileLabel}>
@@ -102,6 +119,14 @@ export function AccountTable({
       id: 'proxy',
       header: t('colProxy'),
       cell: ({ row }) => {
+        if (row.runtimeKind === 'device') {
+          const deviceNet = row.deviceNetworkNote || row.deviceExitTag || '—'
+          return (
+            <span className="omnimux-social-table-ellipsis omnimux-social-table-cell-md" title={deviceNet}>
+              {deviceNet}
+            </span>
+          )
+        }
         const currentProxyId = row.resolvedProxyId || row.proxyId || null
         const netStatus = resolveAccountNetStatus(row, networkResults[row.id] || null)
         const netLabel = formatNetStatusLabel(netStatus, t)
@@ -192,10 +217,10 @@ export function AccountTable({
           <Button
             variant="secondary"
             size="xs"
-            disabled={isRowBusy(row.id) || !row.profileId}
+            disabled={isRowBusy(row.id) || (row.runtimeKind === 'device' ? !row.deviceId : !row.profileId)}
             onClick={() => onLaunchBrowser(row)}
           >
-            {t('openBrowser')}
+            {row.runtimeKind === 'device' ? t('deviceOpenScreenBtn') : t('openBrowser')}
           </Button>
         </div>
       ),

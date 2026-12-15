@@ -1,5 +1,6 @@
 import {
   assertAccountAgentUsable,
+  assertDevicesAgentUsable,
   assertProfilesAgentUsable,
   findBlockingAccountForProfile,
 } from './accounts/permission.js'
@@ -63,7 +64,7 @@ export function normalizeExplicitProfileIds(rawList) {
  * Create shared dispatcher context helpers for sidecar status, interactive launch,
  * caller-scoped profile permission checks, and driver profile/proxy loading.
  */
-export function createDispatcherContext({ driver, accountsStore, sessionPool, logger }) {
+export function createDispatcherContext({ driver, devicesStore = null, accountsStore, sessionPool, logger }) {
   async function isDriverSidecarRunning() {
     if (typeof driver.isSidecarRunning === 'function') {
       return Boolean(driver.isSidecarRunning())
@@ -120,6 +121,14 @@ export function createDispatcherContext({ driver, accountsStore, sessionPool, lo
     }
   }
 
+  async function assertDeviceIdsUsableForCaller(deviceIds, caller) {
+    if (caller !== 'agent') return
+    const cleaned = normalizeExplicitProfileIds(deviceIds)
+    if (cleaned.length === 0) return
+    const allAccounts = await accountsStore.list()
+    assertDevicesAgentUsable(allAccounts, cleaned, caller)
+  }
+
   async function safeLoadDriverContext() {
     const [{ profiles }, { proxies }] = await Promise.all([
       driver.listProfiles().catch((err) => {
@@ -134,11 +143,21 @@ export function createDispatcherContext({ driver, accountsStore, sessionPool, lo
     return { profiles, proxies }
   }
 
+  async function safeLoadDevices() {
+    if (!devicesStore) return []
+    return devicesStore.list().catch((err) => {
+      logger?.warn?.('omnimux-social: devicesStore.list fallback in consistency/overview', { error: err?.message })
+      return []
+    })
+  }
+
   return {
     isDriverSidecarRunning,
     launchInteractiveWindow,
     assertProfileIdsUsableForCaller,
     assertNoDisabledProfilesForWildcard,
+    assertDeviceIdsUsableForCaller,
     safeLoadDriverContext,
+    safeLoadDevices,
   }
 }

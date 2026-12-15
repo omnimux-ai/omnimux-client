@@ -8,7 +8,20 @@ import { createDirectTransportRegistry } from './analytics/direct-http.js'
 import { createAnalyticsService } from './analytics/service.js'
 import { createAnalyticsStore } from './analytics/store.js'
 import { createTargetDataCollector } from './analytics/target-collector.js'
-import { PLUGIN_ID, PUBLISH_ACTIONS, PUBLISH_VISIBILITIES, RISK_PRESET_IDS, SOCIAL_TOOL_NAMES, SUPPORTED_PLATFORMS } from './constants.js'
+import {
+  DEVICE_OS_LIST,
+  DEVICE_PROVIDERS,
+  DEVICE_TRANSPORTS,
+  PLUGIN_ID,
+  PUBLISH_ACTIONS,
+  PUBLISH_VISIBILITIES,
+  RISK_PRESET_IDS,
+  RUNTIME_KINDS,
+  SOCIAL_TOOL_NAMES,
+  SUPPORTED_PLATFORMS,
+} from './constants.js'
+import { createIosDeviceDriver } from './devices/ios-driver.js'
+import { createDevicesStore } from './devices/store.js'
 import { createSocialDispatcher } from './dispatcher.js'
 import { createConfigStore } from './engine/config-store.js'
 import { createInstaller } from './engine/installer.js'
@@ -34,7 +47,7 @@ export const name = PLUGIN_ID
 export const inject = ['tools']
 export { SOCIAL_TOOL_NAMES }
 
-const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts, static anti-association checks, dynamic risk controls, browser-safe publishing, 10-platform local in-browser analytics collection (social_analytics), read-only external target profile/post collection (social_data_collect), and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Newly created accounts default to AI-enabled (agent_usable: true); when the owner disables agent_usable in the UI, all social_* and mcp__omnimux-social-browser__fury_* operations on that account or its bound browser profile are denied until re-enabled in the UI. Use social_* tools for accounts, consistency checks, staged publishing workflows, local browser analytics/sync, read-only target profile/post collection, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never blindly retry uncertain publish tasks, and never expose secrets.`
+const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts across isolated fingerprint browsers and local iOS devices (USB/Wi-Fi WDA), static anti-association checks, dynamic risk controls, browser-safe and device-assisted publishing, 10-platform local in-browser analytics collection (social_analytics), read-only external target profile/post collection (social_data_collect), and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Newly created accounts default to AI-enabled (agent_usable: true); when the owner disables agent_usable in the UI, all social_* and mcp__omnimux-social-browser__fury_* operations on that account, its bound browser profile, or bound device are denied until re-enabled in the UI. Use social_* tools for accounts, local iOS devices (social_devices_manage), consistency checks, staged publishing workflows, local browser analytics/sync, read-only target profile/post collection, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never blindly retry uncertain publish tasks, and never expose secrets.`
 
 export function apply(ctx, config = {}) {
   if (isProductionReleaseChannel({ moduleUrl: import.meta.url, config })) {
@@ -138,9 +151,23 @@ export function apply(ctx, config = {}) {
     logger: ctx.logger,
   })
 
+  const devicesStore = config.devicesStore ?? createDevicesStore({ devicesFile: paths.devicesFile, logger: ctx.logger })
+  const deviceDriver = config.deviceDriver ?? createIosDeviceDriver({
+    devicesStore,
+    platform: config.platform,
+    execFileImpl: config.execFileImpl,
+    spawnImpl: config.spawnImpl,
+    fetchImpl: config.fetchImpl,
+    lookupImpl: config.lookupImpl,
+    wdaClientFactory: config.wdaClientFactory,
+    logger: ctx.logger,
+  })
+
   const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile, logger: ctx.logger })
   const loginFlow = config.loginFlow ?? createLoginFlowManager({
     driver,
+    deviceDriver,
+    devicesStore,
     accountsStore,
     logger: ctx.logger,
   })
@@ -184,7 +211,9 @@ export function apply(ctx, config = {}) {
   const publishRecordsStore = config.publishRecordsStore ?? createPublishRecordsStore({ paths })
   const publishOrchestrator = createPublishOrchestrator({
     accountsStore,
+    devicesStore,
     driver,
+    deviceDriver,
     mediaStore,
     recordsStore: publishRecordsStore,
     riskController,
@@ -204,6 +233,8 @@ export function apply(ctx, config = {}) {
     })
   const dispatcher = createSocialDispatcher({
     driver,
+    devicesStore,
+    deviceDriver,
     accountsStore,
     loginFlow,
     teamClient,
@@ -221,6 +252,8 @@ export function apply(ctx, config = {}) {
   if (typeof ctx.provide === 'function') {
     ctx.provide('omnimuxSocial', Object.freeze({
       listAccounts: (filter = {}) => dispatcher.listAccounts(filter),
+      listDevices: (filter = {}) => dispatcher.manageDevices({ ...filter, action: 'list' }, { caller: 'agent' }),
+      manageDevices: (args = {}) => dispatcher.manageDevices(args, { caller: 'agent' }),
       checkConsistency: (args = {}) => dispatcher.checkConsistency(args),
       getRiskOverview: () => dispatcher.getRiskOverview(),
       listPublishRecords: (query = {}) => dispatcher.listPublishRecords(query),
@@ -308,6 +341,12 @@ export function apply(ctx, config = {}) {
           .then(() => Promise.resolve(driver.dispose()))
           .catch((err) => {
             ctx.logger?.warn?.('omnimux-social: driver dispose failed', {
+              error: redactLogLine(err instanceof Error ? err.message : String(err)),
+            })
+          })
+          .then(() => Promise.resolve(deviceDriver.dispose()))
+          .catch((err) => {
+            ctx.logger?.warn?.('omnimux-social: deviceDriver dispose failed', {
               error: redactLogLine(err instanceof Error ? err.message : String(err)),
             })
           })
@@ -406,6 +445,8 @@ export function apply(ctx, config = {}) {
       },
       group: { type: 'string', description: 'Optional group filter' },
       status: { type: 'string', enum: ['active', 'paused', 'archived'], description: 'Account lifecycle status filter' },
+      runtimeKind: { type: 'string', enum: [...RUNTIME_KINDS], description: 'Filter by execution channel (browser or device)' },
+      deviceId: { type: 'string', description: 'Filter by bound local iOS device ID' },
       agentUsable: { type: 'boolean', description: 'Filter by owner-granted AI usability' },
       search: { type: 'string', description: 'Match handle or group substring' },
     }),
@@ -415,7 +456,7 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_accounts_manage',
-    description: 'Create or edit social accounts, auto-provision or initialize isolated 1:1 browser environments, run interactive browser login auto-import with auto-close, launch windows, probe login, check proxy network, archive/delete with exclusive environment cleanup (confirm: true), or execute batch actions across multiple accounts.',
+    description: 'Create or edit social accounts across fingerprint browsers and local iOS devices, run interactive login auto-import or device login confirmation, launch windows or iOS apps, probe login, check proxy network, archive/delete with exclusive environment cleanup (confirm: true), or execute batch actions across multiple accounts.',
     parameters: objectParams({
       action: {
         type: 'string',
@@ -425,11 +466,14 @@ export function apply(ctx, config = {}) {
           'update',
           'bind_profile',
           'launch_browser',
+          'launch_environment',
           'stop_browser',
+          'stop_environment',
           'probe_login',
           'check_network',
           'batch',
           'start_login',
+          'confirm_device_login',
           'login_status',
           'cancel_login',
           'archive',
@@ -458,11 +502,17 @@ export function apply(ctx, config = {}) {
         ],
         description: 'Batch operation when action=batch',
       },
-      sessionId: { type: 'string', description: 'Interactive login session ID for login_status or cancel_login' },
+      sessionId: { type: 'string', description: 'Interactive login session ID for login_status, confirm_device_login, or cancel_login' },
       platform: { type: 'string', enum: [...SUPPORTED_PLATFORMS], description: 'Target platform' },
       handle: { type: 'string', description: 'Account handle (e.g. @studio)' },
       displayName: { type: 'string', description: 'Display name' },
       group: { type: 'string', description: 'Account group tag' },
+      runtimeKind: { type: 'string', enum: [...RUNTIME_KINDS], description: 'Execution environment channel (browser or device)' },
+      deviceId: { type: 'string', description: 'Bound local iOS device ID when runtimeKind=device' },
+      deviceProvider: { type: 'string', enum: [...DEVICE_PROVIDERS], description: 'Device provider (local supported; cloud reserved and unavailable)' },
+      deviceOs: { type: 'string', enum: [...DEVICE_OS_LIST], description: 'Device operating system (ios)' },
+      forceSwitch: { type: 'boolean', description: 'Force takeover of an interactive/login device lease held by another account' },
+      bundleId: { type: 'string', description: 'Optional iOS bundle ID override when launching a device account' },
       profileId: { type: 'string', description: 'Fingerprint browser profile ID' },
       proxyId: { type: 'string', description: 'Proxy pool ID' },
       status: { type: 'string', enum: ['active', 'paused', 'archived'], description: 'Account lifecycle status' },
@@ -572,6 +622,71 @@ export function apply(ctx, config = {}) {
   })
 
   ctx.tools.register({
+    name: 'social_devices_manage',
+    description: 'Discover, register, connect, health-check, remote-control, launch apps, push staged media by SHA-256 hash, release leases, or remove local iOS USB/Wi-Fi devices (confirm: true required for remove; cloud devices remain disabled placeholder).',
+    parameters: objectParams({
+      action: {
+        type: 'string',
+        required: true,
+        enum: [
+          'list',
+          'get',
+          'discover',
+          'register',
+          'upsert',
+          'update',
+          'connect',
+          'disconnect',
+          'health',
+          'release_lease',
+          'launch_app',
+          'remote_action',
+          'import_media',
+          'remove',
+        ],
+        description: 'Local iOS device operation',
+      },
+      deviceId: { type: 'string', description: 'Target registered device ID' },
+      id: { type: 'string', description: 'Alias of deviceId' },
+      provider: { type: 'string', enum: [...DEVICE_PROVIDERS], description: 'Device provider (local supported; cloud disabled)' },
+      os: { type: 'string', enum: [...DEVICE_OS_LIST], description: 'Device operating system (ios)' },
+      transport: { type: 'string', enum: [...DEVICE_TRANSPORTS], description: 'Connection transport (usb or wifi)' },
+      udid: { type: 'string', description: 'iOS device UDID for USB or paired discovery' },
+      coreDeviceId: { type: 'string', description: 'Optional CoreDevice identifier from devicectl' },
+      name: { type: 'string', description: 'Display name for the device' },
+      model: { type: 'string', description: 'Device hardware model (e.g. iPhone 13)' },
+      osVersion: { type: 'string', description: 'iOS version string' },
+      host: { type: 'string', description: 'Private LAN IPv4 or .local mDNS host for Wi-Fi connection' },
+      wdaPort: { type: 'number', description: 'WebDriverAgent REST port (1024-65535, default 8100)' },
+      mjpegPort: { type: 'number', description: 'MJPEG stream port (1024-65535, default 9100)' },
+      networkNote: { type: 'string', description: 'Honest network or proxy routing note configured on the device' },
+      exitTag: { type: 'string', description: 'Optional exit grouping tag for consistency and risk isolation' },
+      autoConnect: { type: 'boolean', description: 'Automatically probe connection after registering (default true)' },
+      accountId: { type: 'string', description: 'Account ID for release_lease' },
+      platform: { type: 'string', enum: [...SUPPORTED_PLATFORMS], description: 'Target social platform for launch_app' },
+      bundleId: { type: 'string', description: 'Optional custom iOS bundle ID for launch_app' },
+      remoteAction: {
+        type: 'string',
+        enum: ['tap', 'swipe', 'type', 'pasteboard', 'home', 'wake', 'unlock', 'active_app', 'source', 'screen_info'],
+        description: 'Remote device interaction command when action=remote_action',
+      },
+      x: { type: 'number', description: 'Tap X coordinate' },
+      y: { type: 'number', description: 'Tap Y coordinate' },
+      startX: { type: 'number', description: 'Swipe start X coordinate' },
+      startY: { type: 'number', description: 'Swipe start Y coordinate' },
+      endX: { type: 'number', description: 'Swipe end X coordinate' },
+      endY: { type: 'number', description: 'Swipe end Y coordinate' },
+      durationMs: { type: 'number', description: 'Swipe duration in milliseconds' },
+      text: { type: 'string', description: 'Text payload for type or pasteboard' },
+      mediaHash: { type: 'string', description: 'Staged 64-hex SHA-256 media digest for import_media' },
+      detachAccounts: { type: 'boolean', description: 'Clear bound accounts deviceId before removing device' },
+      confirm: { type: 'boolean', description: 'Required true when action=remove' },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.manageDevices(a, { caller: 'agent' }), args),
+  })
+
+  ctx.tools.register({
     name: 'social_team_sync',
     description: 'Operate E2EE Team Server projects, members, distributed profile locks, local uploads, audit logs, or disconnect (confirm: true).',
     parameters: objectParams({
@@ -634,6 +749,7 @@ export function apply(ctx, config = {}) {
       coverPath: { type: 'string', description: 'Local image file path to stage as video cover during create_draft or publish_now' },
       resolution: { type: 'string', enum: ['confirmed_published', 'confirmed_not_published'], description: 'Human verification outcome for resolve_uncertain' },
       reason: { type: 'string', description: 'Verification note when resolving uncertain tasks' },
+      publishedUrl: { type: 'string', description: 'Optional verified http(s) post URL when confirming device publish' },
       confirm: { type: 'boolean', description: 'Required true for confirm_publish, publish_now, resolve_uncertain, clear_records, and delete' },
     }),
     output: jsonOut,
@@ -794,6 +910,8 @@ export function apply(ctx, config = {}) {
     mcpBridge,
     teamClient,
     driver,
+    devicesStore,
+    deviceDriver,
     sessionPool,
     directRegistry,
     accountsStore,

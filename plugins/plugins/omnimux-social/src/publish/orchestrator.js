@@ -1,6 +1,6 @@
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { PLATFORM_DRAFT_SUPPORTED, PUBLISH_ACTIONS } from '../constants.js'
-import { assertAccountAgentUsable } from '../accounts/permission.js'
+import { assertAccountAgentUsable, assertDevicesAgentUsable } from '../accounts/permission.js'
 import { SocialError } from '../errors.js'
 import { createAdapterRegistry } from './adapters/registry.js'
 import { createCloudMediaStager } from './cloud-media-stage.js'
@@ -38,6 +38,8 @@ export function createPublishOrchestrator(deps) {
   const {
     accountsStore,
     driver,
+    devicesStore = null,
+    deviceDriver = null,
     mediaStore,
     recordsStore,
     riskController,
@@ -56,6 +58,8 @@ export function createPublishOrchestrator(deps) {
   const runtime = createPublishRuntime({
     accountsStore,
     driver,
+    devicesStore,
+    deviceDriver,
     recordsStore,
     riskController,
     sessionPool,
@@ -68,8 +72,11 @@ export function createPublishOrchestrator(deps) {
     runtime,
     adapters,
     driver,
+    deviceDriver,
+    mediaStore,
     recordsStore,
     riskController,
+    logger,
   })
 
   async function stageMedia(input = {}) {
@@ -114,10 +121,18 @@ export function createPublishOrchestrator(deps) {
         throw new SocialError('conflict', `Archived account "${acc.handle}" cannot be used for publishing`)
       }
       assertAccountAgentUsable(acc, caller)
-      const { exitKey } = resolveProxyForAccount(acc, ctxData)
+      if (caller === 'agent' && acc.deviceId) {
+        assertDevicesAgentUsable(ctxData.accounts, [acc.deviceId], caller)
+      }
+      const { device, exitKey } = resolveProxyForAccount(acc, ctxData)
       return {
         ...acc,
+        runtimeKind: acc.runtimeKind === 'device' ? 'device' : 'browser',
+        deviceId: acc.deviceId || null,
+        deviceName: device?.name || null,
+        handoffMode: acc.runtimeKind === 'device' ? 'device_assisted' : null,
         exitKey,
+        publishedUrl: null,
         studioUrl: adapter.studioUrl,
       }
     })
@@ -161,6 +176,9 @@ export function createPublishOrchestrator(deps) {
     runtime,
     adapters,
     accountsStore,
+    devicesStore,
+    deviceDriver,
+    mediaStore,
     driver,
     recordsStore,
     riskController,
@@ -185,6 +203,8 @@ export function createPublishOrchestrator(deps) {
     const ctxData = await runtime.loadRuntimeContext()
     const account = ctxData.accountsById.get(task.accountId)
     if (account) assertAccountAgentUsable(account, caller)
+    const devId = task.deviceId || account?.deviceId
+    if (caller === 'agent' && devId) assertDevicesAgentUsable(ctxData.accounts, [devId], caller)
 
     await recordsStore.updateTask(recordId, taskId, {
       status: 'draft',
@@ -284,14 +304,21 @@ export function createPublishOrchestrator(deps) {
       throw new SocialError('not-found', `Publish task "${taskId || accountId || ''}" not found`)
     }
     const explicitSingle = Boolean(taskId || accountId)
-    const accountsById = caller === 'agent'
-      ? new Map((await accountsStore.list()).map((a) => [a.id, a]))
-      : null
+    const accountsList = await accountsStore.list()
+    const accountsById = new Map(accountsList.map((a) => [a.id, a]))
     let latestRecord = record
     for (const task of targets) {
-      if (caller === 'agent' && accountsById) {
-        const acc = accountsById.get(task.accountId)
+      const acc = accountsById.get(task.accountId)
+      const devId = acc?.deviceId || task.deviceId
+      if (caller === 'agent') {
         if (acc) assertAccountAgentUsable(acc, caller)
+        if (devId) {
+          assertDevicesAgentUsable(accountsList, [devId], caller)
+          const lease = deviceDriver?.getLease?.(devId)
+          if (lease && (!lease.accountId || lease.accountId === (acc?.id || task.accountId)) && lease.ownerCaller === 'ui') {
+            throw new SocialError('device-busy', '设备发布租约由界面交互发起，AI 不可取消释放该租约')
+          }
+        }
       }
       let didCancel = false
       const res = await recordsStore.updateTask(recordId, task.id, (prev) => {
@@ -330,6 +357,10 @@ export function createPublishOrchestrator(deps) {
       })
       if (didCancel) {
         runtime.abortActiveTask(task.id)
+        const leaseAccountId = acc?.id || task.accountId || null
+        if ((acc?.runtimeKind === 'device' || task.runtimeKind === 'device') && devId && leaseAccountId) {
+          deviceDriver?.releaseLease?.({ deviceId: devId, accountId: leaseAccountId, caller: 'ui' })
+        }
         runtime.emitProgress({
           record: res.record,
           task,

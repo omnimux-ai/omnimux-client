@@ -35,6 +35,9 @@ export function AccountsMatrixTab({
   accounts,
   groups,
   proxies,
+  devices = [],
+  deviceToolchain = null,
+  onOpenDeviceScreen,
   overviewLoading = false,
   overviewError = null,
   pollError = null,
@@ -47,9 +50,11 @@ export function AccountsMatrixTab({
   const [platformFilter, setPlatformFilter] = useState('all')
   const [groupFilter, setGroupFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
+  const [runtimeFilter, setRuntimeFilter] = useState('all')
   const [viewMode, setViewMode] = useState('cards')
   const [selectedId, setSelectedId] = useState(null)
   const [addOpen, setAddOpen] = useState(false)
+  const [forceSwitchTarget, setForceSwitchTarget] = useState(null)
   const [submittingAdd, setSubmittingAdd] = useState(false)
   const [busyCounts, setBusyCounts] = useState({})
   const [auditing, setAuditing] = useState(false)
@@ -88,6 +93,7 @@ export function AccountsMatrixTab({
   useEffect(() => {
     if (stageVisible === false) {
       setAddOpen(false)
+      setForceSwitchTarget(null)
       setSelectedId(null)
       setDeleteTarget(null)
       setBatchDeleteOpen(false)
@@ -102,16 +108,18 @@ export function AccountsMatrixTab({
       if (platformFilter !== 'all' && acc.platform !== platformFilter) return false
       if (groupFilter !== 'all' && rawGroup !== groupFilter) return false
       if (statusFilter !== 'all' && acc.status !== statusFilter) return false
+      if (runtimeFilter === 'device' && acc.runtimeKind !== 'device') return false
+      if (runtimeFilter === 'browser' && acc.runtimeKind === 'device') return false
       if (q) {
         const platInfo = resolvePlatformInfo(acc.platform)
         const aliasText = PLATFORM_SEARCH_ALIASES[platInfo.id] || PLATFORM_SEARCH_ALIASES[acc.platform] || ''
         const groupText = rawGroup === 'default' ? `${rawGroup} ${t('envDefaultGroupName')}` : rawGroup
-        const hay = `${acc.handle || ''} ${acc.displayName || ''} ${groupText} ${acc.platform || ''} ${platInfo.label || ''} ${aliasText}`.toLowerCase()
+        const hay = `${acc.handle || ''} ${acc.displayName || ''} ${acc.deviceName || ''} ${groupText} ${acc.platform || ''} ${platInfo.label || ''} ${aliasText}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
     })
-  }, [accounts, platformFilter, groupFilter, statusFilter, search, t])
+  }, [accounts, platformFilter, groupFilter, statusFilter, runtimeFilter, search, t])
 
   const selectedAccount = useMemo(
     () => accounts.find((a) => a.id === selectedId) || null,
@@ -129,6 +137,12 @@ export function AccountsMatrixTab({
     { value: 'paused', label: t('statusPaused') },
     { value: 'archived', label: t('statusArchived') },
   ]
+  const hasDeviceRuntime = devices.length > 0 || accounts.some((a) => a.runtimeKind === 'device')
+  const runtimeOptions = [
+    { value: 'all', label: t('deviceAccountFilterAll') },
+    { value: 'browser', label: t('deviceAccountFilterBrowser') },
+    { value: 'device', label: t('deviceAccountFilterDevice') },
+  ]
   const hasCustomGroups = groups.some((g) => g && g !== 'default') || groups.length > 1
 
   useEffect(() => {
@@ -136,6 +150,12 @@ export function AccountsMatrixTab({
       setGroupFilter('all')
     }
   }, [groupFilter, hasCustomGroups, groups])
+
+  useEffect(() => {
+    if (runtimeFilter !== 'all' && !hasDeviceRuntime) {
+      setRuntimeFilter('all')
+    }
+  }, [runtimeFilter, hasDeviceRuntime])
 
   useEffect(() => {
     const visibleSet = new Set(filteredAccounts.map((a) => a.id))
@@ -162,8 +182,12 @@ export function AccountsMatrixTab({
     filteredAccounts.length > 0 && visibleSelectedAccounts.length === filteredAccounts.length
   const someVisibleSelected =
     visibleSelectedAccounts.length > 0 && visibleSelectedAccounts.length < filteredAccounts.length
-  const anySelectedBound = visibleSelectedAccounts.some((a) => Boolean(a.profileId))
-  const anySelectedRunning = visibleSelectedAccounts.some((a) => Boolean(a.profileRunning && a.profileId))
+  const anySelectedBound = visibleSelectedAccounts.some((a) =>
+    Boolean(a.profileId || (a.runtimeKind === 'device' && a.deviceId)),
+  )
+  const anySelectedRunning = visibleSelectedAccounts.some((a) =>
+    Boolean((a.profileRunning && a.profileId) || (a.runtimeKind === 'device' && a.deviceId && a.deviceLeaseAccountId === a.id)),
+  )
   const anySelectedActive = visibleSelectedAccounts.some((a) => a.status !== 'archived')
   const anySelectedArchived = visibleSelectedAccounts.some((a) => a.status === 'archived')
 
@@ -241,6 +265,7 @@ export function AccountsMatrixTab({
     setPlatformFilter('all')
     setGroupFilter('all')
     setStatusFilter('all')
+    setRuntimeFilter('all')
   }
 
   const runAccountAction = async (account, fn) => {
@@ -259,8 +284,30 @@ export function AccountsMatrixTab({
 
   const handleToggleAgent = (account, nextValue) =>
     runAccountAction(account, () => api.setAgentUsable(account.id, nextValue))
-  const handleLaunchBrowser = (account) =>
-    runAccountAction(account, () => api.launchAccountBrowser(account.id))
+  const handleLaunchBrowser = async (account, { forceSwitch = false } = {}) => {
+    addBusyId(account.id)
+    try {
+      const res = await api.launchAccountBrowser(account.id, forceSwitch ? { forceSwitch: true } : {})
+      await reloadAll({ silent: true })
+      if (res?.runtimeKind === 'device') {
+        const resolvedDevice =
+          res.device ||
+          devices.find((d) => d.id === account.deviceId) ||
+          { id: account.deviceId, name: account.deviceName, transport: account.deviceTransport }
+        onOpenDeviceScreen?.({ device: resolvedDevice, account })
+      }
+      return true
+    } catch (err) {
+      if (err?.code === 'device-busy' && err?.details?.canForceSwitch && !forceSwitch) {
+        setForceSwitchTarget({ account, details: err.details })
+        return false
+      }
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      return false
+    } finally {
+      removeBusyId(account.id)
+    }
+  }
   const handleStopBrowser = (account) => runAccountAction(account, () => api.stopAccountBrowser(account.id))
   const handleProbeLogin = (account) => runAccountAction(account, () => api.probeAccountLogin(account.id))
   const handleRelogin = (account) => {
@@ -515,6 +562,15 @@ export function AccountsMatrixTab({
               onChange={setStatusFilter}
               aria-label={t('colStatus')}
             />
+            {hasDeviceRuntime && (
+              <DropdownSelect
+                prefix={t('fieldRuntimeEnv')}
+                value={runtimeFilter}
+                options={runtimeOptions}
+                onChange={setRuntimeFilter}
+                aria-label={t('fieldRuntimeEnv')}
+              />
+            )}
           </>
         }
         actions={
@@ -648,6 +704,11 @@ export function AccountsMatrixTab({
         }}
         onNotify={notify}
         proxies={proxies}
+        devices={devices}
+        accounts={accounts}
+        deviceToolchain={deviceToolchain}
+        onReloadDevices={() => reloadAll({ silent: true })}
+        onOpenDeviceScreen={onOpenDeviceScreen}
         t={t}
         submitting={submittingAdd}
       />
@@ -655,12 +716,39 @@ export function AccountsMatrixTab({
       <AccountInspectorDrawer
         account={selectedAccount}
         proxies={proxies}
+        devices={devices}
+        accounts={accounts}
+        onOpenDeviceScreen={onOpenDeviceScreen}
+        onLaunchAccount={handleLaunchBrowser}
         t={t}
         reloginRequest={reloginRequest}
         onReloginHandled={() => setReloginRequest(null)}
         onClose={() => setSelectedId(null)}
         onNotify={notify}
         onChanged={() => reloadAll({ silent: true })}
+      />
+
+      <ConfirmModal
+        open={Boolean(forceSwitchTarget)}
+        onClose={() => setForceSwitchTarget(null)}
+        title={t('deviceForceSwitchTitle')}
+        message={t('deviceForceSwitchDesc').replace(
+          '{name}',
+          accounts.find((a) => a.id === forceSwitchTarget?.details?.currentAccountId)?.handle ||
+            forceSwitchTarget?.details?.currentAccountId ||
+            forceSwitchTarget?.details?.purpose ||
+            t('deviceStatusBusy'),
+        )}
+        confirmVariant="primary"
+        confirmLabel={t('deviceForceSwitchBtn')}
+        cancelLabel={t('cancel')}
+        onConfirm={() => {
+          const nextTarget = forceSwitchTarget
+          setForceSwitchTarget(null)
+          if (nextTarget?.account) {
+            void handleLaunchBrowser(nextTarget.account, { forceSwitch: true })
+          }
+        }}
       />
 
       <ConfirmModal

@@ -1,4 +1,5 @@
 import { evaluateAccountConsistency, evaluateMatrixConsistency } from '../engine/consistency.js'
+import { IOS_PLATFORM_BUNDLE_IDS } from '../constants.js'
 import { assertAccountAgentUsable } from './permission.js'
 import { probeAccountLogin, resetLoginProbeBackoff } from './login-probe.js'
 import { resolveAccountProfileUrl, validateNavigationUrl } from './profile-url.js'
@@ -30,6 +31,8 @@ export const BATCH_ACCOUNT_ACTIONS = new Set([
 export function createAccountActions({
   ctx,
   driver,
+  devicesStore = null,
+  deviceDriver = null,
   accountsStore,
   loginFlow,
   analyticsService,
@@ -141,25 +144,51 @@ export function createAccountActions({
   }
 
   async function enrichAccounts(accountsList) {
-    const [{ profiles, proxies }, allAccounts] = await Promise.all([
+    const [{ profiles, proxies }, devices, allAccounts] = await Promise.all([
       ctx.safeLoadDriverContext(),
+      ctx.safeLoadDevices(),
       accountsStore.list(),
     ])
+    const leases = deviceDriver?.getAllLeases?.() || {}
+    const boundCounts = new Map()
+    for (const item of allAccounts) {
+      if (item && item.status !== 'archived' && item.runtimeKind === 'device' && item.deviceId) {
+        boundCounts.set(item.deviceId, (boundCounts.get(item.deviceId) || 0) + 1)
+      }
+    }
     return accountsList.map((acc) => {
-      const profile = acc.profileId ? profiles.find((p) => p.id === acc.profileId) || null : null
-      const proxyId = acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null
-      const proxy = proxyId ? proxies.find((px) => px.id === proxyId) || profile?.proxy || null : profile?.proxy || null
+      const isDevice = acc.runtimeKind === 'device'
+      const device = isDevice && acc.deviceId ? devices.find((d) => d.id === acc.deviceId) || null : null
+      const lease = device ? leases[device.id] || null : null
+      const profile = !isDevice && acc.profileId ? profiles.find((p) => p.id === acc.profileId) || null : null
+      const proxyId = !isDevice ? (acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null) : null
+      const proxy = !isDevice && proxyId ? proxies.find((px) => px.id === proxyId) || profile?.proxy || null : (!isDevice ? profile?.proxy || null : null)
       const consistency = evaluateAccountConsistency({
         account: acc,
         accounts: allAccounts,
         profiles,
         proxies,
+        devices,
       })
       return {
         ...acc,
+        runtimeKind: isDevice ? 'device' : 'browser',
         profileName: profile?.name || null,
         profilePersona: profile?.persona_id || profile?.persona || null,
         profileRunning: Boolean(profile && (profile.running === true || profile.status === 'running')),
+        deviceName: device?.name || null,
+        deviceModel: device?.model || null,
+        deviceOsVersion: device?.osVersion || null,
+        deviceTransport: device?.transport || null,
+        deviceHost: device?.host || null,
+        deviceWdaPort: device?.wdaPort || null,
+        deviceStatus: device?.status || null,
+        deviceWdaReady: Boolean(device?.wdaReady),
+        deviceNetworkNote: device?.networkNote || null,
+        deviceExitTag: device?.exitTag || null,
+        deviceLeaseAccountId: lease?.accountId || null,
+        deviceLeasePurpose: lease?.purpose || null,
+        deviceBoundCount: device ? (boundCounts.get(device.id) || 0) : 0,
         resolvedProxyId: proxyId,
         proxyLabel: proxy ? `${proxy.name || proxy.host}${proxy.last_country ? ` (${proxy.last_country})` : ''}` : null,
         proxyKind: proxy?.kind || proxy?.scheme || proxy?.protocol || null,
@@ -192,21 +221,22 @@ export function createAccountActions({
   }
 
   async function checkConsistency({ accountId } = {}) {
-    const [allAccounts, { profiles, proxies }] = await Promise.all([
+    const [allAccounts, { profiles, proxies }, devices] = await Promise.all([
       accountsStore.list(),
       ctx.safeLoadDriverContext(),
+      ctx.safeLoadDevices(),
     ])
     if (accountId) {
       const target = allAccounts.find((a) => a.id === accountId)
       if (!target) throw new SocialError('not-found', `Account "${accountId}" not found`)
       return {
         ok: true,
-        result: evaluateAccountConsistency({ account: target, accounts: allAccounts, profiles, proxies }),
+        result: evaluateAccountConsistency({ account: target, accounts: allAccounts, profiles, proxies, devices }),
       }
     }
     return {
       ok: true,
-      ...evaluateMatrixConsistency({ accounts: allAccounts, profiles, proxies }),
+      ...evaluateMatrixConsistency({ accounts: allAccounts, profiles, proxies, devices }),
     }
   }
 
@@ -226,8 +256,26 @@ export function createAccountActions({
         if (caller === 'agent' && params.profileId) {
           await ctx.assertProfileIdsUsableForCaller([params.profileId], caller)
         }
+        const wantsDevice = params.runtimeKind === 'device' || Boolean(params.deviceId)
+        if (wantsDevice) {
+          if (params.deviceProvider === 'cloud') {
+            throw new SocialError('provider-unavailable', '云设备暂未开放，请选择本地设备')
+          }
+          if (!params.deviceId && params.allowUnbound !== true) {
+            throw new SocialError('invalid-input', '创建手机设备账号时请先选择或连接本地 iOS 设备')
+          }
+          if (params.deviceId) {
+            if (caller === 'agent') {
+              await ctx.assertDeviceIdsUsableForCaller([params.deviceId], caller)
+            }
+            if (devicesStore) {
+              await devicesStore.getById(params.deviceId)
+            }
+          }
+        }
         let created = await accountsStore.create(params, { caller })
         if (
+          (created.runtimeKind || 'browser') !== 'device' &&
           !created.profileId &&
           params.autoCreateProfile !== false &&
           typeof driver.upsertProfile === 'function' &&
@@ -262,6 +310,15 @@ export function createAccountActions({
           if (params.profileId) {
             await ctx.assertProfileIdsUsableForCaller([params.profileId], caller)
           }
+          if (existing.deviceId) {
+            await ctx.assertDeviceIdsUsableForCaller([existing.deviceId], caller)
+          }
+          if (params.deviceId) {
+            await ctx.assertDeviceIdsUsableForCaller([params.deviceId], caller)
+          }
+        }
+        if (params.deviceId && devicesStore) {
+          await devicesStore.getById(params.deviceId)
         }
         const updated = await accountsStore.update(targetId, params, { caller })
         if (
@@ -311,6 +368,57 @@ export function createAccountActions({
       case 'launch_browser': {
         const acc = await accountsStore.getById(params.accountId || params.id)
         assertAccountAgentUsable(acc, caller)
+        if (acc.runtimeKind === 'device') {
+          if (!acc.deviceId) {
+            throw new SocialError('invalid-input', '该手机账号尚未绑定本地 iOS 设备，请先在详情中绑定设备')
+          }
+          if (!deviceDriver) {
+            throw new SocialError('runtime-unavailable', '本地 iOS 设备驱动未初始化')
+          }
+          if (caller === 'agent') {
+            await ctx.assertDeviceIdsUsableForCaller([acc.deviceId], caller)
+          }
+          deviceDriver.acquireLease({
+            deviceId: acc.deviceId,
+            accountId: acc.id,
+            purpose: 'interactive',
+            forceSwitch: params.forceSwitch === true,
+            caller,
+          })
+          let health
+          let launchRes = null
+          let warning = null
+          try {
+            health = await deviceDriver.connect(acc.deviceId)
+            try {
+              launchRes = await deviceDriver.launchPlatformApp(acc.deviceId, acc.platform, params.bundleId)
+              if (launchRes?.warning) warning = launchRes.warning
+            } catch (launchErr) {
+              warning = launchErr instanceof Error ? launchErr.message : String(launchErr)
+            }
+          } catch (connErr) {
+            deviceDriver.releaseLease({ deviceId: acc.deviceId, accountId: acc.id, caller })
+            throw connErr
+          }
+          await accountsStore.update(acc.id, { lastUsedAt: new Date().toISOString() }, { caller: 'ui' }).catch((err) => {
+            logger?.warn?.('omnimux-social: lastUsedAt update warning', { error: err?.message })
+          })
+          const [enriched] = await enrichAccounts([acc])
+          return {
+            ok: true,
+            runtimeKind: 'device',
+            accountId: acc.id,
+            deviceId: acc.deviceId,
+            bundleId: launchRes?.bundleId || IOS_PLATFORM_BUNDLE_IDS[acc.platform] || null,
+            wdaReady: Boolean(health?.wdaReady),
+            screenInfo: health?.screenInfo || null,
+            device: health?.device || null,
+            streamUrl: `/omnimux/social/devices/${encodeURIComponent(acc.deviceId)}/stream`,
+            screenshotUrl: `/omnimux/social/devices/${encodeURIComponent(acc.deviceId)}/screenshot`,
+            ...(warning || health?.problem ? { warning: warning || health?.problem } : {}),
+            account: enriched,
+          }
+        }
         if (!acc.profileId) {
           throw new SocialError('invalid-input', '该账号尚未初始化独立浏览器环境，请先初始化后再启动')
         }
@@ -326,6 +434,7 @@ export function createAccountActions({
         })
         return {
           ok: true,
+          runtimeKind: 'browser',
           accountId: acc.id,
           profileId: acc.profileId,
           url: targetUrl,
@@ -333,19 +442,58 @@ export function createAccountActions({
           launch: launchRes?.launch,
         }
       }
+      case 'stop_environment':
       case 'stop_browser': {
         const acc = await accountsStore.getById(params.accountId || params.id)
         assertAccountAgentUsable(acc, caller)
+        if (acc.runtimeKind === 'device') {
+          if (caller === 'agent' && acc.deviceId) {
+            await ctx.assertDeviceIdsUsableForCaller([acc.deviceId], caller)
+          }
+          const released = acc.deviceId
+            ? deviceDriver?.releaseLease?.({ deviceId: acc.deviceId, accountId: acc.id, caller }) || { released: false }
+            : { released: false }
+          return { ok: true, runtimeKind: 'device', accountId: acc.id, deviceId: acc.deviceId, stopped: Boolean(released.released) }
+        }
         if (!acc.profileId) {
           throw new SocialError('invalid-input', '该账号尚未初始化独立浏览器环境')
         }
         sessionPool?.dropProfile?.(acc.profileId)
         const stopRes = await driver.stopProfile({ id: acc.profileId })
-        return { ok: true, accountId: acc.id, profileId: acc.profileId, stopped: stopRes.stopped }
+        return { ok: true, runtimeKind: 'browser', accountId: acc.id, profileId: acc.profileId, stopped: stopRes.stopped }
       }
       case 'probe_login': {
         const acc = await accountsStore.getById(params.accountId || params.id)
         assertAccountAgentUsable(acc, caller)
+        if (acc.runtimeKind === 'device') {
+          if (caller === 'agent' && acc.deviceId) {
+            await ctx.assertDeviceIdsUsableForCaller([acc.deviceId], caller)
+          }
+          if (!acc.deviceId || !deviceDriver) {
+            const [enriched] = await enrichAccounts([acc])
+            return {
+              ok: true,
+              runtimeKind: 'device',
+              probe: { loginState: acc.loginState, deviceStatus: 'offline', wdaReady: false, message: '未绑定设备或驱动不可用' },
+              account: enriched,
+            }
+          }
+          const health = await deviceDriver.getHealth(acc.deviceId)
+          const [enriched] = await enrichAccounts([acc])
+          return {
+            ok: true,
+            runtimeKind: 'device',
+            probe: {
+              loginState: acc.loginState,
+              deviceStatus: health.device?.status || 'offline',
+              wdaReady: Boolean(health.wdaReady),
+              activeBundleId: health.activeApp?.bundleId || null,
+              probedAt: new Date().toISOString(),
+              message: health.problem || (health.wdaReady ? '设备在线，请在投屏内核对当前登录账号' : '设备未就绪'),
+            },
+            account: enriched,
+          }
+        }
         const probe = await probeAccountLogin({
           account: acc,
           driver,
@@ -368,12 +516,29 @@ export function createAccountActions({
           if (params.accountId) {
             const acc = await accountsStore.getById(params.accountId)
             assertAccountAgentUsable(acc, caller)
+            if (acc.deviceId) {
+              await ctx.assertDeviceIdsUsableForCaller([acc.deviceId], caller)
+            }
           }
           if (params.profileId) {
             await ctx.assertProfileIdsUsableForCaller([params.profileId], caller)
           }
+          if (params.deviceId) {
+            await ctx.assertDeviceIdsUsableForCaller([params.deviceId], caller)
+          }
         }
         return loginFlow.startLogin(params, { caller })
+      }
+      case 'confirm_device_login': {
+        if (!loginFlow || typeof loginFlow.confirmDeviceLogin !== 'function') {
+          throw new SocialError('runtime-unavailable', 'Interactive login flow manager does not support device login confirmation')
+        }
+        const res = await loginFlow.confirmDeviceLogin(params, { caller })
+        if (res.account) {
+          const [enriched] = await enrichAccounts([res.account])
+          return { ...res, account: enriched, session: res.session ? { ...res.session, account: enriched } : res.session }
+        }
+        return res
       }
       case 'login_status': {
         if (!loginFlow) throw new SocialError('runtime-unavailable', 'Interactive login flow manager is not configured')
@@ -406,8 +571,11 @@ export function createAccountActions({
           if (session?.profileId) {
             await ctx.assertProfileIdsUsableForCaller([session.profileId], caller)
           }
+          if (session?.deviceId) {
+            await ctx.assertDeviceIdsUsableForCaller([session.deviceId], caller)
+          }
         }
-        return loginFlow.cancelSession(params.sessionId)
+        return loginFlow.cancelSession(params.sessionId, { caller })
       }
       case 'archive': {
         const targetId = params.accountId || params.id
@@ -445,6 +613,14 @@ export function createAccountActions({
             error: err instanceof Error ? err.message : String(err),
           })
         })
+        if (removed.runtimeKind === 'device') {
+          deviceDriver?.releaseLeasesForAccount?.(targetId)
+          return {
+            ok: true,
+            deleted: removed,
+            profileCleanup: { profileId: null, status: 'skipped', reason: 'device_runtime' },
+          }
+        }
         const profileCleanup = await cleanupAccountProfile(removed, {
           deleteProfile: params.deleteProfile !== false,
         })
@@ -453,6 +629,28 @@ export function createAccountActions({
       case 'check_network': {
         const acc = await accountsStore.getById(params.accountId || params.id)
         assertAccountAgentUsable(acc, caller)
+        if (acc.runtimeKind === 'device') {
+          if (caller === 'agent' && acc.deviceId) {
+            await ctx.assertDeviceIdsUsableForCaller([acc.deviceId], caller)
+          }
+          const device = acc.deviceId && devicesStore ? await devicesStore.getById(acc.deviceId).catch(() => null) : null
+          return {
+            ok: true,
+            accountId: acc.id,
+            handle: acc.handle,
+            runtimeKind: 'device',
+            deviceId: acc.deviceId || null,
+            proxyId: null,
+            status: 'skipped',
+            reason: 'local_device_network',
+            networkNote: device?.networkNote || null,
+            exitTag: device?.exitTag || null,
+            exitIp: null,
+            exitCountry: null,
+            latencyMs: null,
+            error: null,
+          }
+        }
         let proxyId = acc.proxyId || null
         if (!proxyId && acc.profileId) {
           const { profiles } = await ctx.safeLoadDriverContext()
@@ -569,8 +767,8 @@ export function createAccountActions({
                 assertAccountAgentUsable(acc, caller)
               }
               if (batchAction === 'launch_browser' || batchAction === 'probe_login') {
-                if (!acc.profileId) {
-                  results.push({ accountId, handle: acc.handle, status: 'skipped', ok: true, reason: 'unassigned_profile' })
+                if (!acc.profileId && !(acc.runtimeKind === 'device' && acc.deviceId)) {
+                  results.push({ accountId, handle: acc.handle, status: 'skipped', ok: true, reason: acc.runtimeKind === 'device' ? 'unassigned_device' : 'unassigned_profile' })
                   continue
                 }
                 const res = await manageAccount(
@@ -581,6 +779,20 @@ export function createAccountActions({
                 )
                 results.push({ accountId, handle: acc.handle, status: 'ok', ok: true, ...res })
               } else if (batchAction === 'stop_browser') {
+                if (acc.runtimeKind === 'device') {
+                  if (!acc.deviceId) {
+                    results.push({ accountId, handle: acc.handle, status: 'skipped', ok: true, reason: 'unassigned_device' })
+                    continue
+                  }
+                  const lease = deviceDriver?.getLease?.(acc.deviceId)
+                  if (!lease || lease.accountId !== acc.id) {
+                    results.push({ accountId, handle: acc.handle, status: 'skipped', ok: true, reason: 'not_running' })
+                    continue
+                  }
+                  const res = await manageAccount({ action: 'stop_browser', accountId }, { caller })
+                  results.push({ accountId, handle: acc.handle, status: 'ok', ok: true, ...res })
+                  continue
+                }
                 const profile = acc.profileId ? profilesCtx.profiles.find((p) => p && p.id === acc.profileId) || null : null
                 const isRunning = Boolean(profile && (profile.running === true || profile.status === 'running'))
                 if (!acc.profileId || !isRunning) {

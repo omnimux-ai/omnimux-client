@@ -23,6 +23,7 @@ async function request(path, options = {}) {
     const err = new Error(data?.message || data?.error || `HTTP ${res.status}`)
     err.code = data?.error || `http-${res.status}`
     err.status = res.status
+    if (data?.details !== undefined) err.details = data.details
     throw err
   }
   return data
@@ -56,11 +57,13 @@ export const api = {
   setAgentUsable: (id, agentUsable) =>
     request(`/accounts/${encodeURIComponent(id)}/agent-usable`, { method: 'POST', body: { agent_usable: agentUsable } }),
   probeAccountLogin: (id) => request(`/accounts/${encodeURIComponent(id)}/probe-login`, { method: 'POST', body: {} }),
-  launchAccountBrowser: (id) => request(`/accounts/${encodeURIComponent(id)}/launch`, { method: 'POST', body: {} }),
+  launchAccountBrowser: (id, body = {}) => request(`/accounts/${encodeURIComponent(id)}/launch`, { method: 'POST', body }),
   stopAccountBrowser: (id) => request(`/accounts/${encodeURIComponent(id)}/stop`, { method: 'POST', body: {} }),
   checkAccountNetwork: (id) => request(`/accounts/${encodeURIComponent(id)}/check-network`, { method: 'POST', body: {} }),
   batchAccounts: (body) => request('/accounts/batch', { method: 'POST', body }),
   startAccountLogin: (body) => request('/accounts/login/start', { method: 'POST', body }),
+  confirmDeviceLogin: (sessionId, body = {}) =>
+    request(`/accounts/login/${encodeURIComponent(sessionId)}/confirm`, { method: 'POST', body }),
   getLoginSession: (sessionId) => request(`/accounts/login/${encodeURIComponent(sessionId)}`),
   cancelLoginSession: (sessionId) => request(`/accounts/login/${encodeURIComponent(sessionId)}/cancel`, { method: 'POST', body: {} }),
   checkAccountConsistency: (id) => request(`/accounts/${encodeURIComponent(id)}/consistency`, { method: 'POST', body: {} }),
@@ -144,6 +147,23 @@ export const api = {
   getAnalyticsDashboard: (query) => request(`/analytics/dashboard${buildQuery(query)}`),
   syncAnalytics: (body = {}) => request('/analytics/sync', { method: 'POST', body }),
   listAnalyticsWorks: (query) => request(`/analytics/works${buildQuery(query)}`),
+  listDevices: () => request('/devices'),
+  discoverDevices: (body) => (body ? request('/devices/discover', { method: 'POST', body }) : request('/devices/discover')),
+  registerDevice: (body) => request('/devices', { method: 'POST', body }),
+  updateDevice: (id, body) => request(`/devices/${encodeURIComponent(id)}`, { method: 'PATCH', body }),
+  deleteDevice: (id, confirm = true, body = {}) =>
+    request(`/devices/${encodeURIComponent(id)}`, { method: 'DELETE', body: { ...body, confirm } }),
+  connectDevice: (id, body = {}) => request(`/devices/${encodeURIComponent(id)}/connect`, { method: 'POST', body }),
+  disconnectDevice: (id) => request(`/devices/${encodeURIComponent(id)}/disconnect`, { method: 'POST', body: {} }),
+  getDeviceHealth: (id) => request(`/devices/${encodeURIComponent(id)}/health`),
+  releaseDeviceLease: (id, body = {}) => request(`/devices/${encodeURIComponent(id)}/release-lease`, { method: 'POST', body }),
+  deviceAction: (id, body) => request(`/devices/${encodeURIComponent(id)}/action`, { method: 'POST', body }),
+  launchDeviceApp: (id, body) => request(`/devices/${encodeURIComponent(id)}/launch-app`, { method: 'POST', body }),
+  importDeviceMedia: (id, body) => request(`/devices/${encodeURIComponent(id)}/import-media`, { method: 'POST', body }),
+  deviceScreenshotUrl: (id, bust) =>
+    `${BASE}/devices/${encodeURIComponent(id)}/screenshot${bust !== undefined ? `?t=${encodeURIComponent(String(bust))}` : ''}`,
+  deviceStreamUrl: (id, bust) =>
+    `${BASE}/devices/${encodeURIComponent(id)}/stream${bust !== undefined ? `?t=${encodeURIComponent(String(bust))}` : ''}`,
   getAnalyticsWorkHistory: (workId) => request(`/analytics/works/${encodeURIComponent(String(workId || ''))}/history`),
   compareAnalyticsWorks: (workIds) => request('/analytics/compare', { method: 'POST', body: { workIds } }),
   listAnalyticsSnapshots: (query) => request(`/analytics/snapshots${buildQuery(query)}`),

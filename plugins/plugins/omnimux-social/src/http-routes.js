@@ -1,4 +1,5 @@
 import { createReadStream } from 'node:fs'
+import { Readable } from 'node:stream'
 import { ROUTE_PREFIX } from './constants.js'
 import { SocialError, httpStatusForError } from './errors.js'
 import { MAX_UPLOAD_BYTES } from './publish/media-store.js'
@@ -268,6 +269,16 @@ export function createHttpHandler(dispatcher, logger) {
           ),
         }
       }
+      const accLoginConfirmMatch = /^\/accounts\/login\/([^/]+)\/confirm$/.exec(pathname)
+      if (method === 'POST' && accLoginConfirmMatch) {
+        return {
+          status: 200,
+          body: await dispatcher.manageAccount(
+            { ...body, action: 'confirm_device_login', sessionId: decodeURIComponent(accLoginConfirmMatch[1]) },
+            { caller: 'ui' },
+          ),
+        }
+      }
       const accLoginGetMatch = /^\/accounts\/login\/([^/]+)$/.exec(pathname)
       if (method === 'GET' && accLoginGetMatch) {
         return {
@@ -364,6 +375,64 @@ export function createHttpHandler(dispatcher, logger) {
                 accountId,
                 confirm: body.confirm ?? query.confirm,
                 ...(deleteProfile !== undefined ? { deleteProfile } : {}),
+              },
+              { caller: 'ui' },
+            ),
+          )
+        }
+      }
+
+      // Local iOS Devices
+      if (method === 'GET' && pathname === '/devices') {
+        return { status: 200, body: await dispatcher.manageDevices({ ...query, action: 'list' }, { caller: 'ui' }) }
+      }
+      if ((method === 'GET' || method === 'POST') && pathname === '/devices/discover') {
+        return { status: 200, body: await dispatcher.manageDevices({ ...query, ...body, action: 'discover' }, { caller: 'ui' }) }
+      }
+      if (method === 'POST' && pathname === '/devices') {
+        return { status: 200, body: await dispatcher.manageDevices({ ...body, action: 'register' }, { caller: 'ui' }) }
+      }
+      const devActionMatch = /^\/devices\/([^/]+)\/(connect|disconnect|health|release-lease|action|launch-app|import-media)$/.exec(pathname)
+      if (devActionMatch) {
+        const deviceId = decodeURIComponent(devActionMatch[1])
+        const op = devActionMatch[2]
+        if (method === 'GET' && op === 'health') {
+          return { status: 200, body: await dispatcher.manageDevices({ action: 'health', deviceId }, { caller: 'ui' }) }
+        }
+        if (method === 'POST' && op !== 'health') {
+          const actionMap = {
+            connect: 'connect',
+            disconnect: 'disconnect',
+            'release-lease': 'release_lease',
+            action: 'remote_action',
+            'launch-app': 'launch_app',
+            'import-media': 'import_media',
+          }
+          const payload = op === 'action'
+            ? { ...body, remoteAction: body.action || body.remoteAction, action: actionMap[op], deviceId }
+            : { ...body, action: actionMap[op], deviceId }
+          return { status: 200, body: await dispatcher.manageDevices(payload, { caller: 'ui' }) }
+        }
+      }
+      const devItemMatch = /^\/devices\/([^/]+)$/.exec(pathname)
+      if (devItemMatch) {
+        const deviceId = decodeURIComponent(devItemMatch[1])
+        if (method === 'GET') {
+          return { status: 200, body: await dispatcher.manageDevices({ action: 'get', deviceId }, { caller: 'ui' }) }
+        }
+        if (method === 'PATCH' || method === 'POST') {
+          return { status: 200, body: await dispatcher.manageDevices({ ...body, action: body.action || 'update', deviceId }, { caller: 'ui' }) }
+        }
+        if (method === 'DELETE') {
+          const rawDetach = body.detachAccounts ?? query.detachAccounts
+          const detachAccounts = rawDetach === true || /^(1|true|yes)$/i.test(String(rawDetach || '').trim())
+          return withConfirmStatus(
+            await dispatcher.manageDevices(
+              {
+                action: 'remove',
+                deviceId,
+                confirm: body.confirm ?? query.confirm,
+                detachAccounts,
               },
               { caller: 'ui' },
             ),
@@ -681,6 +750,58 @@ export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
           return
         }
 
+        const devShotMatch = /^\/devices\/([^/]+)\/screenshot$/.exec(pathname)
+        if (method === 'GET' && devShotMatch) {
+          const deviceId = decodeURIComponent(devShotMatch[1])
+          const shot = await dispatcher.getDeviceScreenshot(deviceId)
+          res.writeHead(200, {
+            'Content-Type': shot.mimeType || 'image/png',
+            'Content-Length': String(shot.buffer.length),
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "sandbox; default-src 'none'",
+            'Cross-Origin-Resource-Policy': 'same-origin',
+            'Cache-Control': 'no-store',
+          })
+          res.end(shot.buffer)
+          return
+        }
+
+        const devStreamMatch = /^\/devices\/([^/]+)\/stream$/.exec(pathname)
+        if (method === 'GET' && devStreamMatch) {
+          const deviceId = decodeURIComponent(devStreamMatch[1])
+          const ac = new AbortController()
+          res.on?.('close', () => {
+            if (!ac.signal.aborted) ac.abort()
+          })
+          const upstream = await dispatcher.openDeviceMjpegStream(deviceId, ac.signal)
+          const contentType = upstream.headers?.get?.('content-type') || 'multipart/x-mixed-replace; boundary=--BoundaryString'
+          if (!/^multipart\/x-mixed-replace\b/i.test(contentType)) {
+            throw new SocialError('wda-unavailable', `Unexpected MJPEG stream Content-Type "${contentType}"`)
+          }
+          const nodeStream = Readable.fromWeb(upstream.body)
+          res.writeHead(200, {
+            'Content-Type': contentType,
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "sandbox; default-src 'none'",
+            'Cross-Origin-Resource-Policy': 'same-origin',
+            'Cache-Control': 'no-store',
+          })
+          nodeStream.on('error', (streamErr) => {
+            if (!ac.signal.aborted) {
+              logger?.warn?.('omnimux-social: device MJPEG stream error', {
+                deviceId,
+                error: streamErr instanceof Error ? streamErr.message : String(streamErr),
+              })
+            }
+            if (!res.writableEnded) res.destroy()
+          })
+          res.on?.('close', () => {
+            nodeStream.destroy()
+          })
+          nodeStream.pipe(res)
+          return
+        }
+
         const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readJsonBody(req) : undefined
         const result = await handler.dispatch({
           method,
@@ -693,7 +814,11 @@ export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
         const status = httpStatusForError(err)
         const safeMessage = redactLogLine(err instanceof Error ? err.message : 'Internal error')
         logger?.warn?.('omnimux-social: request failed', { error: safeMessage })
-        if (status === 413 && !res.headersSent) {
+        if (res.headersSent) {
+          if (!res.writableEnded) res.destroy()
+          return
+        }
+        if (status === 413) {
           res.setHeader?.('Connection', 'close')
         }
         sendJson(

@@ -1,0 +1,1001 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-viewport="desktop">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OmniMux Social 本地 iOS 设备与双环境交互演示</title>
+  <style>
+    :root {
+      --dsw-alias-bg-base: #111215;
+      --dsw-alias-bg-layer-1: #181a1f;
+      --dsw-alias-bg-layer-2: #20232a;
+      --dsw-alias-bg-elevated: #262a33;
+      --dsw-alias-card-fill: #181a1f;
+      --dsw-alias-card-fill-hover: #1f2229;
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.09);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.16);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.24);
+      --dsw-alias-label-primary: #f2f4f8;
+      --dsw-alias-label-secondary: #a4acb9;
+      --dsw-alias-label-tertiary: #737c8c;
+      --dsw-alias-brand-primary: #4f7cff;
+      --dsw-alias-brand-soft: rgba(79, 124, 255, 0.16);
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.06);
+      --dsw-alias-status-success: #2eb872;
+      --dsw-alias-status-warn: #e5a038;
+      --dsw-alias-status-danger: #ef5b5b;
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.62);
+      --dsw-radius-md: 8px;
+      --dsw-radius-lg: 12px;
+      --dsw-radius-xl: 14px;
+    }
+
+    html[data-theme="light"] {
+      --dsw-alias-bg-base: #f4f5f8;
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-bg-layer-2: #f1f3f8;
+      --dsw-alias-bg-elevated: #ffffff;
+      --dsw-alias-card-fill: #ffffff;
+      --dsw-alias-card-fill-hover: #f8f9fc;
+      --dsw-alias-border-l1: rgba(15, 23, 42, 0.1);
+      --dsw-alias-border-l2: rgba(15, 23, 42, 0.18);
+      --dsw-alias-border-l3: rgba(15, 23, 42, 0.28);
+      --dsw-alias-label-primary: #14171f;
+      --dsw-alias-label-secondary: #4e5668;
+      --dsw-alias-label-tertiary: #798296;
+      --dsw-alias-brand-primary: #2f5cf0;
+      --dsw-alias-brand-soft: rgba(47, 92, 240, 0.11);
+      --dsw-alias-interactive-bg-hover: rgba(15, 23, 42, 0.05);
+      --dsw-alias-status-success: #1b8c54;
+      --dsw-alias-status-warn: #b8700f;
+      --dsw-alias-status-danger: #d13639;
+      --dsw-alias-bg-mask-1: rgba(15, 23, 42, 0.36);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      line-height: 1.45;
+      overflow-x: hidden;
+    }
+
+    .demo-bar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 18px;
+      background: var(--dsw-alias-bg-layer-1);
+      border-bottom: 1px solid var(--dsw-alias-border-l1);
+    }
+
+    .demo-title {
+      font-size: 14px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .demo-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .shell {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 16px 18px 48px;
+    }
+
+    html[data-viewport="mobile"] .shell {
+      max-width: 390px;
+      padding: 12px 10px 40px;
+      border-left: 1px dashed var(--dsw-alias-border-l2);
+      border-right: 1px dashed var(--dsw-alias-border-l2);
+      min-height: 100vh;
+    }
+
+    .seg {
+      display: inline-flex;
+      border: 1px solid var(--dsw-alias-border-l1);
+      border-radius: var(--dsw-radius-md);
+      background: var(--dsw-alias-bg-layer-2);
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .seg button, .btn {
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      padding: 5px 10px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    .seg button[aria-pressed="true"] {
+      background: var(--dsw-alias-bg-layer-1);
+      color: var(--dsw-alias-label-primary);
+      border-color: var(--dsw-alias-border-l2);
+    }
+
+    .seg button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn {
+      border-color: var(--dsw-alias-border-l1);
+      background: var(--dsw-alias-bg-layer-1);
+      color: var(--dsw-alias-label-primary);
+    }
+    .btn:hover:not(:disabled) {
+      background: var(--dsw-alias-interactive-bg-hover);
+      border-color: var(--dsw-alias-border-l2);
+    }
+    .btn-primary {
+      background: var(--dsw-alias-brand-primary);
+      border-color: var(--dsw-alias-brand-primary);
+      color: #ffffff;
+    }
+    .btn-primary:hover:not(:disabled) {
+      filter: brightness(1.06);
+      background: var(--dsw-alias-brand-primary);
+    }
+    .btn-danger {
+      color: var(--dsw-alias-status-danger);
+      border-color: var(--dsw-alias-border-l2);
+    }
+    .btn:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+      border-bottom: 1px solid var(--dsw-alias-border-l1);
+      margin-bottom: 14px;
+      overflow-x: auto;
+    }
+
+    .tab-btn {
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 9px 12px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      cursor: pointer;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .tab-btn[aria-selected="true"] {
+      color: var(--dsw-alias-label-primary);
+      border-bottom-color: var(--dsw-alias-brand-primary);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 12px;
+    }
+    html[data-viewport="mobile"] .grid {
+      grid-template-columns: 1fr;
+    }
+
+    .card {
+      background: var(--dsw-alias-card-fill);
+      border: 1px solid var(--dsw-alias-border-l1);
+      border-radius: var(--dsw-radius-lg);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-title {
+      font-size: 14px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      border: 1px solid var(--dsw-alias-border-l1);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-secondary);
+      white-space: nowrap;
+    }
+    .pill[data-tone="success"] {
+      color: var(--dsw-alias-status-success);
+      border-color: rgba(46, 184, 114, 0.35);
+    }
+    .pill[data-tone="warn"] {
+      color: var(--dsw-alias-status-warn);
+      border-color: rgba(229, 160, 56, 0.35);
+    }
+    .pill[data-tone="danger"] {
+      color: var(--dsw-alias-status-danger);
+      border-color: rgba(239, 91, 91, 0.35);
+    }
+    .pill[data-tone="brand"] {
+      color: var(--dsw-alias-brand-primary);
+      background: var(--dsw-alias-brand-soft);
+      border-color: rgba(79, 124, 255, 0.35);
+    }
+
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    .kv strong {
+      color: var(--dsw-alias-label-primary);
+      font-weight: 500;
+    }
+
+    .compare-banner {
+      padding: 10px 14px;
+      border-radius: var(--dsw-radius-md);
+      background: var(--dsw-alias-bg-layer-1);
+      border: 1px solid var(--dsw-alias-border-l1);
+      margin-bottom: 14px;
+      font-size: 12px;
+      color: var(--dsw-alias-label-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .notice {
+      padding: 10px 12px;
+      border-radius: var(--dsw-radius-md);
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      font-size: 12px;
+      color: var(--dsw-alias-label-primary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .notice[data-tone="warn"] {
+      border-color: rgba(229, 160, 56, 0.45);
+      color: var(--dsw-alias-status-warn);
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 120;
+      background: var(--dsw-alias-bg-mask-1);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+    }
+    .modal-backdrop[data-open="true"] {
+      display: flex;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 520px;
+      max-height: 92vh;
+      overflow-y: auto;
+      background: var(--dsw-alias-bg-elevated);
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: var(--dsw-radius-xl);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .modal.modal-wide {
+      max-width: 680px;
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .field label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--dsw-alias-label-secondary);
+    }
+    .input, .select {
+      font: inherit;
+      font-size: 13px;
+      padding: 8px 10px;
+      border-radius: var(--dsw-radius-md);
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      color: var(--dsw-alias-label-primary);
+      width: 100%;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .device-choice {
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: var(--dsw-radius-lg);
+      background: var(--dsw-alias-bg-layer-1);
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .screen-shell {
+      display: grid;
+      grid-template-columns: 240px 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    html[data-viewport="mobile"] .screen-shell {
+      grid-template-columns: 1fr;
+    }
+
+    .phone-frame {
+      width: 240px;
+      height: 460px;
+      margin: 0 auto;
+      border-radius: 24px;
+      border: 2px solid var(--dsw-alias-border-l3);
+      background: #0b0d12;
+      color: #f4f6fa;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+      cursor: crosshair;
+      user-select: none;
+    }
+
+    .tap-ring {
+      position: absolute;
+      width: 22px;
+      height: 22px;
+      margin-left: -11px;
+      margin-top: -11px;
+      border-radius: 50%;
+      border: 2px solid #4f7cff;
+      pointer-events: none;
+    }
+
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 200;
+      padding: 10px 14px;
+      border-radius: var(--dsw-radius-md);
+      background: var(--dsw-alias-bg-elevated);
+      border: 1px solid var(--dsw-alias-border-l2);
+      font-size: 12px;
+      display: none;
+    }
+    .toast[data-open="true"] {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <header class="demo-bar">
+    <div class="demo-title">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+        <rect x="4.5" y="1.5" width="7" height="13" rx="1.6"/>
+        <path d="M7.2 12h1.6"/>
+      </svg>
+      <span>社媒运营 本地 iOS 设备与双通道演示</span>
+    </div>
+    <div class="demo-controls">
+      <div class="seg" role="group" aria-label="对比版本">
+        <button id="mode-after" aria-pressed="true" onclick="setVersion('after')">改造后</button>
+        <button id="mode-before" aria-pressed="false" onclick="setVersion('before')">改造前</button>
+      </div>
+      <div class="seg" role="group" aria-label="主题">
+        <button id="theme-dark" aria-pressed="true" onclick="setTheme('dark')">暗色</button>
+        <button id="theme-light" aria-pressed="false" onclick="setTheme('light')">亮色</button>
+      </div>
+      <div class="seg" role="group" aria-label="视口">
+        <button id="vp-desktop" aria-pressed="true" onclick="setViewport('desktop')">桌面端</button>
+        <button id="vp-mobile" aria-pressed="false" onclick="setViewport('mobile')">390px 窄屏</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div class="compare-banner">
+      <span id="compare-summary">改造后支持为账号选择「指纹浏览器」或「本地 iOS 设备」，设备按独占租约互斥调度，云设备保留禁用占位。</span>
+      <div class="row">
+        <button class="btn btn-primary" onclick="openAddModal()">添加账号</button>
+        <button class="btn" id="btn-connect-top" onclick="openConnectModal()">连接本地设备</button>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn" role="tab" aria-selected="true" onclick="switchTab('accounts', this)">账号矩阵</button>
+      <button class="tab-btn" role="tab" aria-selected="false" onclick="switchTab('publish', this)">内容发布</button>
+      <button class="tab-btn" role="tab" aria-selected="false" onclick="switchTab('runtime', this)">运行环境</button>
+    </nav>
+
+    <section id="panel-accounts"></section>
+    <section id="panel-publish" hidden></section>
+    <section id="panel-runtime" hidden></section>
+  </main>
+
+  <!-- 添加账号弹窗 -->
+  <div class="modal-backdrop" id="modal-add" data-open="false">
+    <div class="modal" role="dialog" aria-modal="true" aria-label="添加社媒账号">
+      <div class="modal-head">
+        <span>添加社媒账号</span>
+        <button class="btn" onclick="closeModals()">关闭</button>
+      </div>
+
+      <div class="field" id="add-env-switch">
+        <label>执行环境</label>
+        <div class="seg">
+          <button id="env-browser" aria-pressed="true" onclick="setAddEnv('browser')">指纹浏览器</button>
+          <button id="env-device" aria-pressed="false" onclick="setAddEnv('device')">手机设备</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>目标平台</label>
+        <select class="select" id="add-platform" onchange="renderAddDynamic()">
+          <option value="tiktok">TikTok</option>
+          <option value="xhs">小红书</option>
+          <option value="douyin">抖音</option>
+        </select>
+      </div>
+
+      <div id="add-browser-box">
+        <div class="field">
+          <label>绑定代理节点</label>
+          <select class="select">
+            <option>暂不绑定</option>
+            <option>US-Res-01 (Socks5)</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="add-device-box" hidden>
+        <div class="field" style="margin-bottom: 10px;">
+          <label>设备类型</label>
+          <div class="seg">
+            <button aria-pressed="true">本地设备</button>
+            <button disabled title="云设备即将开放">云设备（即将开放）</button>
+          </div>
+        </div>
+
+        <div class="field" style="margin-bottom: 10px;">
+          <label>绑定 iOS 设备</label>
+          <div class="row">
+            <select class="select" id="add-device-select" style="flex: 1;" onchange="renderAddDynamic()"></select>
+            <button class="btn" onclick="openConnectModal(true)">连接设备</button>
+          </div>
+        </div>
+
+        <div id="add-device-warn" class="notice" data-tone="warn" hidden></div>
+      </div>
+
+      <div class="field">
+        <label>账号名称</label>
+        <input class="input" id="add-handle" value="@studio_ios_02" />
+      </div>
+
+      <div class="row" style="justify-content: flex-end;">
+        <button class="btn" onclick="closeModals()">取消</button>
+        <button class="btn btn-primary" id="btn-add-login" onclick="submitAddAccount()">连接并登录</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 本地设备连接弹窗 -->
+  <div class="modal-backdrop" id="modal-connect" data-open="false">
+    <div class="modal" role="dialog" aria-modal="true" aria-label="本地设备连接">
+      <div class="modal-head">
+        <span>本地设备</span>
+        <button class="btn" onclick="closeConnectModal()">关闭</button>
+      </div>
+
+      <div class="seg">
+        <button id="conn-usb" aria-pressed="true" onclick="setConnTab('usb')">USB 连接</button>
+        <button id="conn-wifi" aria-pressed="false" onclick="setConnTab('wifi')">Wi-Fi 连接</button>
+      </div>
+
+      <div id="conn-usb-pane">
+        <div class="device-choice" style="margin-bottom: 10px;">
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">iPhone 13</div>
+            <div style="font-size: 12px; color: var(--dsw-alias-label-secondary);">iOS 18.2 USB 已配对</div>
+          </div>
+          <button class="btn btn-primary" onclick="attachDemoDevice('usb')">接入设备</button>
+        </div>
+      </div>
+
+      <div id="conn-wifi-pane" hidden>
+        <div class="field" style="margin-bottom: 10px;">
+          <label>局域网 IP</label>
+          <input class="input" id="wifi-host" value="192.168.1.48" />
+        </div>
+        <div class="row" style="margin-bottom: 10px;">
+          <div class="field" style="flex: 1;">
+            <label>WDA 端口</label>
+            <input class="input" value="8100" />
+          </div>
+          <div class="field" style="flex: 1;">
+            <label>推流端口</label>
+            <input class="input" value="9100" />
+          </div>
+        </div>
+        <div class="row" style="justify-content: flex-end;">
+          <button class="btn btn-primary" onclick="attachDemoDevice('wifi')">测试并接入</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 实时投屏反控弹窗 -->
+  <div class="modal-backdrop" id="modal-screen" data-open="false">
+    <div class="modal modal-wide" role="dialog" aria-modal="true" aria-label="iOS 设备投屏">
+      <div class="modal-head">
+        <span id="screen-title">iPhone 13 实时投屏</span>
+        <button class="btn" onclick="closeModals()">断开释放</button>
+      </div>
+
+      <div class="screen-shell">
+        <div class="phone-frame" id="phone-frame" onclick="simulateTap(event)">
+          <div class="row" style="justify-content: space-between; font-size: 11px; color: #a4acb9;">
+            <span id="screen-app-label">TikTok</span>
+            <span>WDA 8100</span>
+          </div>
+          <div style="text-align: center;">
+            <div style="font-size: 14px; font-weight: 600; margin-bottom: 6px;" id="screen-account-label">@studio_ios_01</div>
+            <div style="font-size: 12px; color: #a4acb9;" id="screen-hint">点击画布测试触控坐标</div>
+          </div>
+          <div style="display: flex; justify-content: center;">
+            <span style="width: 72px; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.28);"></span>
+          </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <div class="row">
+            <button class="btn" onclick="showToast('已拉起目标平台 App')">打开应用</button>
+            <button class="btn" onclick="showToast('已发送 Home 指令')">返回桌面</button>
+            <button class="btn" onclick="showToast('已唤醒屏幕')">唤醒屏幕</button>
+          </div>
+          <div class="field">
+            <label>快捷输入或剪贴板</label>
+            <div class="row">
+              <input class="input" id="remote-text" value="#daily #vlog" style="flex: 1;" />
+              <button class="btn" onclick="showToast('已写入设备剪贴板')">复制</button>
+            </div>
+          </div>
+          <div id="screen-login-bar" class="card" hidden>
+            <div style="font-size: 12px; font-weight: 600;">确认设备登录</div>
+            <input class="input" id="login-confirm-handle" value="@studio_ios_02" />
+            <button class="btn btn-primary" onclick="confirmDemoLogin()">确认已登录</button>
+          </div>
+          <div id="screen-publish-bar" class="card" hidden>
+            <div style="font-size: 12px; font-weight: 600;">发布确认</div>
+            <div class="kv"><span>相册素材</span><strong>已推送 1 项</strong></div>
+            <div class="kv"><span>发布文案</span><strong>已写剪贴板</strong></div>
+            <button class="btn btn-primary" onclick="confirmDemoPublish()">确认已发布</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" data-open="false"></div>
+
+  <script>
+    const state = {
+      version: 'after',
+      tab: 'accounts',
+      addEnv: 'browser',
+      connTab: 'usb',
+      returnToAdd: false,
+      screenMode: 'interactive',
+      devices: [
+        { id: 'dev_01', name: '1号美区机', model: 'iPhone 13', osVersion: '18.2', transport: 'usb', status: 'ready', networkNote: '美西住宅宽带', leaseAccountId: null },
+        { id: 'dev_02', name: '2号备用机', model: 'iPhone 12', osVersion: '17.6', transport: 'wifi', status: 'ready', networkNote: '', leaseAccountId: null },
+      ],
+      accounts: [
+        { id: 'acc_b1', runtimeKind: 'browser', platform: 'TikTok', handle: '@web_brand_us', envLabel: 'PiBrowse-01', loginState: 'logged_in', consistency: 'pass' },
+        { id: 'acc_d1', runtimeKind: 'device', deviceId: 'dev_01', platform: 'TikTok', handle: '@ios_studio_01', envLabel: '1号美区机 USB', loginState: 'logged_in', consistency: 'pass' },
+        { id: 'acc_d2', runtimeKind: 'device', deviceId: 'dev_01', platform: '小红书', handle: '@ios_xhs_01', envLabel: '1号美区机 USB', loginState: 'needs_login', consistency: 'pass' },
+      ],
+      publishes: [
+        { id: 'pub_01', title: '新品开箱竖版短片', platform: 'TikTok', accountId: 'acc_d1', handle: '@ios_studio_01', runtimeKind: 'device', status: 'awaiting_confirm' },
+        { id: 'pub_02', title: '产品图集图文笔记', platform: 'TikTok', accountId: 'acc_b1', handle: '@web_brand_us', runtimeKind: 'browser', status: 'published' },
+      ],
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.dataset.open = 'true';
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => { el.dataset.open = 'false'; }, 2400);
+    }
+
+    function setVersion(v) {
+      state.version = v;
+      document.getElementById('mode-after').setAttribute('aria-pressed', String(v === 'after'));
+      document.getElementById('mode-before').setAttribute('aria-pressed', String(v === 'before'));
+      document.getElementById('btn-connect-top').hidden = v === 'before';
+      document.getElementById('compare-summary').textContent = v === 'before'
+        ? '改造前仅支持指纹浏览器环境，无法添加或通过手机设备登录与发布。'
+        : '改造后支持为账号选择「指纹浏览器」或「本地 iOS 设备」，设备按独占租约互斥调度，云设备保留禁用占位。';
+      renderAll();
+    }
+
+    function setTheme(theme) {
+      document.documentElement.dataset.theme = theme;
+      document.getElementById('theme-dark').setAttribute('aria-pressed', String(theme === 'dark'));
+      document.getElementById('theme-light').setAttribute('aria-pressed', String(theme === 'light'));
+    }
+
+    function setViewport(vp) {
+      document.documentElement.dataset.viewport = vp;
+      document.getElementById('vp-desktop').setAttribute('aria-pressed', String(vp === 'desktop'));
+      document.getElementById('vp-mobile').setAttribute('aria-pressed', String(vp === 'mobile'));
+    }
+
+    function switchTab(tab, btn) {
+      state.tab = tab;
+      document.querySelectorAll('.tab-btn').forEach(b => b.setAttribute('aria-selected', 'false'));
+      if (btn) btn.setAttribute('aria-selected', 'true');
+      document.getElementById('panel-accounts').hidden = tab !== 'accounts';
+      document.getElementById('panel-publish').hidden = tab !== 'publish';
+      document.getElementById('panel-runtime').hidden = tab !== 'runtime';
+      renderAll();
+    }
+
+    function renderAccounts() {
+      const list = state.version === 'before'
+        ? state.accounts.filter(a => a.runtimeKind === 'browser')
+        : state.accounts;
+      const html = `
+        <div class="grid">
+          ${list.map(acc => {
+            const dev = acc.deviceId ? state.devices.find(d => d.id === acc.deviceId) : null;
+            const envText = acc.runtimeKind === 'device'
+              ? `${dev ? dev.name : '未绑定设备'} ${dev ? dev.transport.toUpperCase() : ''}`
+              : acc.envLabel;
+            const busy = dev && dev.leaseAccountId && dev.leaseAccountId !== acc.id;
+            return `
+              <article class="card">
+                <div class="card-head">
+                  <div class="card-title">
+                    <span class="pill" data-tone="${acc.runtimeKind === 'device' ? 'brand' : 'neutral'}">${acc.runtimeKind === 'device' ? 'iOS' : '浏览器'}</span>
+                    <span>${acc.handle}</span>
+                  </div>
+                  <span class="pill" data-tone="${acc.loginState === 'logged_in' ? 'success' : 'warn'}">${acc.loginState === 'logged_in' ? '在线' : '待登录'}</span>
+                </div>
+                <div class="kv"><span>平台</span><strong>${acc.platform}</strong></div>
+                <div class="kv"><span>执行环境</span><strong>${envText}</strong></div>
+                <div class="row" style="justify-content: flex-end; margin-top: 4px;">
+                  ${busy ? `<span class="pill" data-tone="warn">设备占用中</span>` : ''}
+                  <button class="btn btn-primary" onclick="launchAccount('${acc.id}')">启动</button>
+                </div>
+              </article>
+            `;
+          }).join('')}
+        </div>
+      `;
+      document.getElementById('panel-accounts').innerHTML = html;
+    }
+
+    function renderPublish() {
+      const list = state.version === 'before'
+        ? state.publishes.filter(p => p.runtimeKind === 'browser')
+        : state.publishes;
+      document.getElementById('panel-publish').innerHTML = `
+        <div class="grid">
+          ${list.map(pub => `
+            <article class="card">
+              <div class="card-head">
+                <div class="card-title">${pub.title}</div>
+                <span class="pill" data-tone="${pub.status === 'published' ? 'success' : 'warn'}">${pub.status === 'published' ? '已发布' : '待确认发布'}</span>
+              </div>
+              <div class="kv"><span>目标账号</span><strong>${pub.handle}</strong></div>
+              <div class="kv"><span>通道</span><strong>${pub.runtimeKind === 'device' ? '本地 iOS 设备' : '指纹浏览器'}</strong></div>
+              <div class="row" style="justify-content: flex-end;">
+                ${pub.status !== 'published' ? `<button class="btn btn-primary" onclick="openPublishScreen('${pub.accountId}')">打开投屏确认</button>` : ''}
+              </div>
+            </article>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    function renderRuntime() {
+      if (state.version === 'before') {
+        document.getElementById('panel-runtime').innerHTML = `
+          <div class="card">
+            <div class="card-title">指纹浏览器运行环境</div>
+            <div class="kv"><span>PiBrowse Sidecar</span><strong>运行中</strong></div>
+          </div>
+        `;
+        return;
+      }
+      document.getElementById('panel-runtime').innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 12px;">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">本地 iOS 设备</div>
+              <button class="btn btn-primary" onclick="openConnectModal()">连接本地设备</button>
+            </div>
+            <div class="grid">
+              ${state.devices.map(dev => {
+                const boundCount = state.accounts.filter(a => a.deviceId === dev.id).length;
+                return `
+                  <div class="card">
+                    <div class="card-head">
+                      <div class="card-title">${dev.name}</div>
+                      <span class="pill" data-tone="success">${dev.transport.toUpperCase()}</span>
+                    </div>
+                    <div class="kv"><span>机型系统</span><strong>${dev.model} iOS ${dev.osVersion}</strong></div>
+                    <div class="kv"><span>网络备注</span><strong>${dev.networkNote || '未填写'}</strong></div>
+                    <div class="kv"><span>绑定账号</span><strong>${boundCount} 个</strong></div>
+                    <div class="row" style="justify-content: flex-end;">
+                      <button class="btn" onclick="openDeviceScreen('${dev.id}', 'interactive')">投屏</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="card" style="opacity: 0.65;">
+            <div class="card-head">
+              <div class="card-title">云设备</div>
+              <span class="pill">即将开放</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAll() {
+      renderAccounts();
+      renderPublish();
+      renderRuntime();
+    }
+
+    function setAddEnv(env) {
+      state.addEnv = env;
+      document.getElementById('env-browser').setAttribute('aria-pressed', String(env === 'browser'));
+      document.getElementById('env-device').setAttribute('aria-pressed', String(env === 'device'));
+      document.getElementById('add-browser-box').hidden = env !== 'browser';
+      document.getElementById('add-device-box').hidden = env !== 'device';
+      renderAddDynamic();
+    }
+
+    function renderAddDynamic() {
+      const sel = document.getElementById('add-device-select');
+      sel.innerHTML = state.devices.map(d => `<option value="${d.id}">${d.name} (${d.transport.toUpperCase()})</option>`).join('');
+      const chosenId = sel.value;
+      const platformLabel = document.getElementById('add-platform').selectedOptions[0].textContent;
+      const samePlatformCount = state.accounts.filter(a => a.deviceId === chosenId && a.platform === platformLabel).length;
+      const warn = document.getElementById('add-device-warn');
+      if (state.addEnv === 'device' && samePlatformCount > 0) {
+        warn.hidden = false;
+        warn.textContent = `该设备已绑定 ${samePlatformCount} 个 ${platformLabel} 账号，切换发布需确认当前登录账号`;
+      } else {
+        warn.hidden = true;
+      }
+    }
+
+    function openAddModal() {
+      document.getElementById('add-env-switch').hidden = state.version === 'before';
+      if (state.version === 'before') setAddEnv('browser');
+      renderAddDynamic();
+      document.getElementById('modal-add').dataset.open = 'true';
+    }
+
+    function openConnectModal(fromAdd = false) {
+      state.returnToAdd = fromAdd;
+      document.getElementById('modal-connect').dataset.open = 'true';
+    }
+
+    function closeConnectModal() {
+      document.getElementById('modal-connect').dataset.open = 'false';
+    }
+
+    function setConnTab(tab) {
+      state.connTab = tab;
+      document.getElementById('conn-usb').setAttribute('aria-pressed', String(tab === 'usb'));
+      document.getElementById('conn-wifi').setAttribute('aria-pressed', String(tab === 'wifi'));
+      document.getElementById('conn-usb-pane').hidden = tab !== 'usb';
+      document.getElementById('conn-wifi-pane').hidden = tab !== 'wifi';
+    }
+
+    function attachDemoDevice(transport) {
+      const id = 'dev_' + (state.devices.length + 1);
+      state.devices.push({
+        id,
+        name: transport === 'wifi' ? 'Wi-Fi 真机' : 'USB 新接入设备',
+        model: 'iPhone 13',
+        osVersion: '18.2',
+        transport,
+        status: 'ready',
+        networkNote: transport === 'wifi' ? '局域网直连' : '',
+        leaseAccountId: null,
+      });
+      closeConnectModal();
+      renderAll();
+      if (state.returnToAdd) {
+        renderAddDynamic();
+        document.getElementById('add-device-select').value = id;
+      }
+      showToast('已接入本地 iOS 设备');
+    }
+
+    function submitAddAccount() {
+      const handle = document.getElementById('add-handle').value.trim() || '@new_account';
+      const platform = document.getElementById('add-platform').selectedOptions[0].textContent;
+      if (state.addEnv === 'browser') {
+        state.accounts.push({ id: 'acc_' + Date.now(), runtimeKind: 'browser', platform, handle, envLabel: 'PiBrowse 新环境', loginState: 'logged_in', consistency: 'pass' });
+        closeModals();
+        renderAll();
+        showToast('已创建浏览器账号');
+        return;
+      }
+      const deviceId = document.getElementById('add-device-select').value;
+      closeModals();
+      openDeviceScreen(deviceId, 'login', handle, platform);
+    }
+
+    function launchAccount(id) {
+      const acc = state.accounts.find(a => a.id === id);
+      if (!acc) return;
+      if (acc.runtimeKind === 'browser') {
+        showToast(`已启动浏览器环境 ${acc.envLabel}`);
+        return;
+      }
+      const dev = state.devices.find(d => d.id === acc.deviceId);
+      if (!dev) return;
+      dev.leaseAccountId = acc.id;
+      renderAll();
+      openDeviceScreen(dev.id, 'interactive', acc.handle, acc.platform);
+    }
+
+    function openPublishScreen(accountId) {
+      const acc = state.accounts.find(a => a.id === accountId);
+      if (acc) openDeviceScreen(acc.deviceId, 'publish', acc.handle, acc.platform);
+    }
+
+    function openDeviceScreen(deviceId, mode, handle = '@ios_studio_01', platform = 'TikTok') {
+      const dev = state.devices.find(d => d.id === deviceId);
+      state.screenMode = mode;
+      document.getElementById('screen-title').textContent = `${dev ? dev.name : 'iPhone'} 实时投屏`;
+      document.getElementById('screen-app-label').textContent = platform;
+      document.getElementById('screen-account-label').textContent = handle;
+      document.getElementById('login-confirm-handle').value = handle;
+      document.getElementById('screen-login-bar').hidden = mode !== 'login';
+      document.getElementById('screen-publish-bar').hidden = mode !== 'publish';
+      document.getElementById('modal-screen').dataset.open = 'true';
+    }
+
+    function simulateTap(e) {
+      const frame = document.getElementById('phone-frame');
+      const rect = frame.getBoundingClientRect();
+      const x = Math.round(e.clientX - rect.left);
+      const y = Math.round(e.clientY - rect.top);
+      const old = frame.querySelector('.tap-ring');
+      if (old) old.remove();
+      const ring = document.createElement('span');
+      ring.className = 'tap-ring';
+      ring.style.left = x + 'px';
+      ring.style.top = y + 'px';
+      frame.appendChild(ring);
+      document.getElementById('screen-hint').textContent = `已下发点击 (${x}, ${y})`;
+    }
+
+    function confirmDemoLogin() {
+      const handle = document.getElementById('login-confirm-handle').value.trim() || '@ios_user';
+      const devId = document.getElementById('add-device-select').value || state.devices[0].id;
+      const platform = document.getElementById('add-platform').selectedOptions[0].textContent;
+      state.accounts.push({ id: 'acc_' + Date.now(), runtimeKind: 'device', deviceId: devId, platform, handle, loginState: 'logged_in', consistency: 'pass' });
+      closeModals();
+      renderAll();
+      showToast(`已确认登录 ${handle}`);
+    }
+
+    function confirmDemoPublish() {
+      state.publishes[0].status = 'published';
+      closeModals();
+      renderAll();
+      showToast('已确认手机发布成功');
+    }
+
+    function closeModals() {
+      document.getElementById('modal-add').dataset.open = 'false';
+      document.getElementById('modal-connect').dataset.open = 'false';
+      document.getElementById('modal-screen').dataset.open = 'false';
+    }
+
+    renderAll();
+  </script>
+</body>
+</html>

@@ -3,6 +3,7 @@ import { Badge, Button, PageHeader, Tabs } from 'dsh-ui-kit'
 import { AccountsMatrixTab } from './AccountsMatrixTab.jsx'
 import { ActivityCenterPopover } from './ActivityCenterPopover.jsx'
 import { AnalyticsTab } from './analytics/AnalyticsTab.jsx'
+import { DeviceScreenModal } from './DeviceScreenModal.jsx'
 import { PublishHubTab } from './PublishHubTab.jsx'
 import { RiskGuardTab } from './RiskGuardTab.jsx'
 import { RuntimeEnvTab } from './RuntimeEnvTab.jsx'
@@ -90,6 +91,7 @@ export function SocialStage({ t, store, visible = true }) {
   const [activeTab, setActiveTab] = useState('accounts')
   const [everOpened, setEverOpened] = useState(visible)
   const [publishMounted, setPublishMounted] = useState(false)
+  const [deviceScreenState, setDeviceScreenState] = useState(null)
 
   if (activeTab === 'publish' && !publishMounted) {
     setPublishMounted(true)
@@ -97,6 +99,7 @@ export function SocialStage({ t, store, visible = true }) {
 
   useEffect(() => {
     if (visible) setEverOpened(true)
+    else setDeviceScreenState(null)
   }, [visible])
 
   const {
@@ -109,6 +112,8 @@ export function SocialStage({ t, store, visible = true }) {
     proxies,
     blocklists,
     extensions,
+    devices,
+    deviceToolchain,
     progressTasks,
     progressTransport,
     clearCompletedProgressTasks,
@@ -317,6 +322,9 @@ export function SocialStage({ t, store, visible = true }) {
               accounts={accounts}
               groups={groups}
               proxies={proxies}
+              devices={devices}
+              deviceToolchain={deviceToolchain}
+              onOpenDeviceScreen={setDeviceScreenState}
               overviewLoading={overviewLoading}
               overviewError={overviewError}
               pollError={pollError}
@@ -333,6 +341,8 @@ export function SocialStage({ t, store, visible = true }) {
               <PublishHubTab
                 accounts={accounts}
                 publishRecords={publishRecords}
+                devices={devices}
+                onOpenDeviceScreen={setDeviceScreenState}
                 active={activeTab === 'publish' && visible}
                 stageVisible={visible}
                 onOpenAccounts={() => setActiveTab('accounts')}
@@ -375,6 +385,10 @@ export function SocialStage({ t, store, visible = true }) {
               proxies={proxies}
               blocklists={blocklists}
               extensions={extensions}
+              accounts={accounts}
+              devices={devices}
+              deviceToolchain={deviceToolchain}
+              onOpenDeviceScreen={setDeviceScreenState}
               bootstrapping={bootstrapping}
               onAutoSetup={triggerAutoSetup}
               onCancelSetup={cancelSetup}
@@ -395,6 +409,26 @@ export function SocialStage({ t, store, visible = true }) {
           {toast.message}
         </div>
       )}
+
+      <DeviceScreenModal
+        open={Boolean(deviceScreenState)}
+        onClose={() => setDeviceScreenState(null)}
+        device={
+          deviceScreenState?.device
+            ? (devices.find((d) => d.id === deviceScreenState.device.id) || deviceScreenState.device)
+            : null
+        }
+        account={deviceScreenState?.account || null}
+        loginSession={deviceScreenState?.loginSession || null}
+        loginConfirming={Boolean(deviceScreenState?.loginConfirming)}
+        onConfirmLogin={deviceScreenState?.onConfirmLogin}
+        onCancelLogin={deviceScreenState?.onCancelLogin}
+        publishContext={deviceScreenState?.publishContext || null}
+        onConfirmPublish={deviceScreenState?.onConfirmPublish}
+        onDeviceUpdated={reloadAll}
+        onNotify={notify}
+        t={t}
+      />
     </div>
   )
 }

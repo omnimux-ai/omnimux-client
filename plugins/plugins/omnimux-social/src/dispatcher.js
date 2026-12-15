@@ -7,6 +7,7 @@ import { resolveExitKey } from './risk/controller.js'
 import { requireConfirm } from '../lib/host-kit.js'
 import { createDispatcherContext } from './dispatcher-helpers.js'
 import { createAccountActions } from './accounts/account-actions.js'
+import { createDeviceActions } from './devices/device-actions.js'
 import { createRuntimeActions } from './engine/runtime-actions.js'
 
 /**
@@ -16,6 +17,8 @@ import { createRuntimeActions } from './engine/runtime-actions.js'
 export function createSocialDispatcher(deps) {
   const {
     driver,
+    devicesStore = null,
+    deviceDriver = null,
     accountsStore,
     loginFlow,
     teamClient,
@@ -30,14 +33,24 @@ export function createSocialDispatcher(deps) {
     logger,
   } = deps
 
-  const ctx = createDispatcherContext({ driver, accountsStore, sessionPool, logger })
+  const ctx = createDispatcherContext({ driver, devicesStore, accountsStore, sessionPool, logger })
   const accountActions = createAccountActions({
     ctx,
     driver,
+    devicesStore,
+    deviceDriver,
     accountsStore,
     loginFlow,
     analyticsService,
     sessionPool,
+    logger,
+  })
+  const deviceActions = createDeviceActions({
+    ctx,
+    devicesStore,
+    deviceDriver,
+    accountsStore,
+    publishOrchestrator,
     logger,
   })
 
@@ -100,12 +113,14 @@ export function createSocialDispatcher(deps) {
   }
 
   async function getOverview() {
-    const [runtime, accounts, team, driverCtx, records] = await Promise.all([
+    const [runtime, accounts, team, driverCtx, devices, records, deviceHostStatus] = await Promise.all([
       driver.getRuntimeStatus(),
       accountActions.listAccounts(),
       teamClient.getStatus(),
       riskController ? ctx.safeLoadDriverContext() : Promise.resolve({ profiles: [], proxies: [] }),
+      ctx.safeLoadDevices(),
       publishOrchestrator ? publishOrchestrator.listRecords() : Promise.resolve([]),
+      deviceDriver?.getHostStatus?.().catch(() => null) ?? Promise.resolve(null),
     ])
     const rows = accounts.accounts || []
     const summary = {
@@ -115,9 +130,10 @@ export function createSocialDispatcher(deps) {
       agentUsableAccounts: rows.filter((a) => a.agent_usable === true).length,
       highRiskAccounts: rows.filter((a) => a.consistency?.level === 'high').length,
       warnAccounts: rows.filter((a) => a.consistency?.level === 'warn').length,
+      deviceAccounts: rows.filter((a) => a.runtimeKind === 'device').length,
     }
     const riskOverview = riskController
-      ? await riskController.getOverview({ accounts: rows, proxies: driverCtx.proxies, profiles: driverCtx.profiles })
+      ? await riskController.getOverview({ accounts: rows, proxies: driverCtx.proxies, profiles: driverCtx.profiles, devices })
       : null
     const publishSummary = publishOrchestrator
       ? publishOrchestrator.getSummaryFromRecords(records)
@@ -127,6 +143,12 @@ export function createSocialDispatcher(deps) {
       team,
       residentSessions: getResidentSessions(),
       accountStats: summary,
+      devicesSummary: {
+        supported: deviceHostStatus?.supported ?? process.platform === 'darwin',
+        total: devices.length,
+        ready: devices.filter((d) => d.status === 'ready').length,
+        toolchain: deviceHostStatus,
+      },
       ...(riskOverview ? { riskSummary: riskOverview.summary } : {}),
       ...(publishSummary ? { publishSummary } : {}),
     }
@@ -136,14 +158,16 @@ export function createSocialDispatcher(deps) {
     if (!riskController) {
       return { ok: true, accounts: [], activeBreakers: [], activeLocks: [], auditLog: [], summary: {} }
     }
-    const [accounts, driverCtx] = await Promise.all([
+    const [accounts, driverCtx, devices] = await Promise.all([
       accountsStore.list(),
       ctx.safeLoadDriverContext(),
+      ctx.safeLoadDevices(),
     ])
     const data = await riskController.getOverview({
       accounts,
       proxies: driverCtx.proxies,
       profiles: driverCtx.profiles,
+      devices,
     })
     return { ok: true, ...data }
   }
@@ -277,6 +301,7 @@ export function createSocialDispatcher(deps) {
           recordId: params.recordId,
           taskId: params.taskId,
           confirm: params.confirm,
+          publishedUrl: params.publishedUrl,
           autoClose: params.autoClose,
           headless: params.headless,
           async: params.async === true,
@@ -361,6 +386,9 @@ export function createSocialDispatcher(deps) {
         if (caller === 'agent' && params.accountId) {
           const acc = await accountsStore.getById(params.accountId)
           assertAccountAgentUsable(acc, caller)
+          if (acc.deviceId) {
+            await ctx.assertDeviceIdsUsableForCaller([acc.deviceId], caller)
+          }
         }
         const risk = await riskController.setStage({
           accountId: params.accountId,
@@ -372,10 +400,27 @@ export function createSocialDispatcher(deps) {
       case 'run_probe': {
         const acc = await accountsStore.getById(params.accountId)
         assertAccountAgentUsable(acc, caller)
+        if (caller === 'agent' && acc.deviceId) {
+          await ctx.assertDeviceIdsUsableForCaller([acc.deviceId], caller)
+        }
         const res = await riskController.runRecoveryProbe({
           accountId: acc.id,
           caller,
           probeFn: async () => {
+            if (acc.runtimeKind === 'device') {
+              if (!acc.deviceId || !deviceDriver) {
+                return { ok: false, healthy: false, loginState: acc.loginState, reason: '未绑定本地设备或驱动不可用' }
+              }
+              const health = await deviceDriver.getHealth(acc.deviceId)
+              const ok = Boolean(health?.wdaReady && acc.loginState === 'logged_in')
+              return {
+                ok,
+                healthy: ok,
+                loginState: acc.loginState,
+                reason: health?.problem || (health?.wdaReady ? acc.loginState : '设备未就绪'),
+                probe: { loginState: acc.loginState, wdaReady: Boolean(health?.wdaReady), deviceStatus: health?.device?.status || 'offline' },
+              }
+            }
             const probe = await probeAccountLogin({ account: acc, driver, sessionPool, logger })
             await accountsStore.update(
               acc.id,
@@ -405,11 +450,15 @@ export function createSocialDispatcher(deps) {
       }
       case 'manual_override': {
         const acc = await accountsStore.getById(params.accountId)
-        const driverCtx = await ctx.safeLoadDriverContext()
+        const [driverCtx, devices] = await Promise.all([
+          ctx.safeLoadDriverContext(),
+          ctx.safeLoadDevices(),
+        ])
         const profile = acc.profileId ? driverCtx.profiles.find((p) => p.id === acc.profileId) || null : null
         const effectiveProxyId = acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null
         const proxy = effectiveProxyId ? driverCtx.proxies.find((p) => p.id === effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
-        const resolvedExitKey = params.exitKey || resolveExitKey({ account: acc, proxy, profile })
+        const device = acc.deviceId ? devices.find((d) => d.id === acc.deviceId) || null : null
+        const resolvedExitKey = params.exitKey || resolveExitKey({ account: acc, proxy, profile, device })
         const risk = await riskController.manualOverride(
           {
             accountId: acc.id,
@@ -541,6 +590,9 @@ export function createSocialDispatcher(deps) {
     getAccount: accountActions.getAccount,
     manageAccount: accountActions.manageAccount,
     checkConsistency: accountActions.checkConsistency,
+    manageDevices: deviceActions.manageDevices,
+    getDeviceScreenshot: deviceActions.getDeviceScreenshot,
+    openDeviceMjpegStream: deviceActions.openDeviceMjpegStream,
     manageRuntime: runtimeActions.manageRuntime,
     manageTeamSync: runtimeActions.manageTeamSync,
     configurePaths: runtimeActions.configurePaths,

@@ -1,13 +1,25 @@
-import { assertAccountAgentUsable } from '../accounts/permission.js'
+import { assertAccountAgentUsable, assertDevicesAgentUsable } from '../accounts/permission.js'
 import { SocialError } from '../errors.js'
+import { confirmDevicePublish, prepareDevicePublish } from './device-runner.js'
 import {
   ACTIVE_PUBLISH_STATUSES,
   buildTaskLabel,
   classifySubmitError,
   isAccountLoginConfirmedInvalid,
   resolveProxyForAccount,
+  resolvePublishQueueKey,
   selectTargetTasks,
 } from './orchestrator-runtime.js'
+
+function isConfirmableTaskStatus(task) {
+  if (!task || typeof task !== 'object') return false
+  if (task.status === 'awaiting_confirm') return true
+  return (
+    task.status === 'needs_human_auth' &&
+    task.handoffMode === 'device_assisted' &&
+    task.reasonCode === 'device_media_import_manual'
+  )
+}
 
 /**
  * Create the submission stage coordinator (`confirmPublish` + `publishNow`).
@@ -16,6 +28,9 @@ export function createSubmitExecutionStage({
   runtime,
   adapters,
   accountsStore,
+  devicesStore = null,
+  deviceDriver = null,
+  mediaStore = null,
   driver,
   recordsStore,
   riskController,
@@ -28,6 +43,7 @@ export function createSubmitExecutionStage({
     task,
     account,
     profile,
+    device = null,
     exitKey,
     adapter,
     effectiveRecord,
@@ -57,6 +73,9 @@ export function createSubmitExecutionStage({
     }
     if (caller === 'agent') {
       assertAccountAgentUsable(effectiveAccount, caller)
+      if (effectiveAccount.deviceId) {
+        assertDevicesAgentUsable(await accountsStore.list(), [effectiveAccount.deviceId], caller)
+      }
     }
     if (effectiveAccount.status === 'paused') {
       const res = await recordsStore.updateTask(recordId, task.id, {
@@ -77,6 +96,52 @@ export function createSubmitExecutionStage({
       })
       runtime.emitProgress({ record: res.record, task, status: 'needs_human_auth', phase: 'preflight', detail: res.task?.message || '' })
       return res.record
+    }
+
+    if (effectiveAccount.runtimeKind === 'device') {
+      const effectiveDevice = device || (effectiveAccount.deviceId && devicesStore
+        ? await devicesStore.getById(effectiveAccount.deviceId).catch(() => null)
+        : null)
+      const controller = new AbortController()
+      runtime.registerTaskController(task.id, controller)
+      try {
+        const slot = await riskController.acquireWriteSlot({ account: effectiveAccount, taskId: task.id, exitKey })
+        try {
+          let abortedBeforeSubmit = false
+          const enterRes = await recordsStore.updateTask(recordId, task.id, (prev) => {
+            if (prev.status === 'cancelled' || runtime.isTaskCancelled(task.id) || controller.signal.aborted) {
+              abortedBeforeSubmit = true
+              return { status: 'cancelled', reasonCode: prev.reasonCode || 'cancelled_by_user', progress: null, message: prev.message || 'Publish task cancelled by user.' }
+            }
+            return { status: 'submitting', historyDetail: 'device_publish_confirm', progress: null }
+          })
+          if (abortedBeforeSubmit) {
+            return enterRes.record
+          }
+          outcome = await confirmDevicePublish({
+            account: effectiveAccount,
+            device: effectiveDevice,
+            deviceDriver,
+            adapter,
+            publishedUrl: effectiveRecord.publishedUrl || task.publishedUrl || null,
+          })
+        } finally {
+          slot.release()
+        }
+        const finalized = await runtime.finalizeTaskSubmitOutcome({
+          recordId,
+          task,
+          account: effectiveAccount,
+          exitKey,
+          adapter,
+          outcome,
+        })
+        runtime.notifyPublishedAccount({ status: finalized.nextStatus, account: effectiveAccount, recordId, taskId: task.id })
+        return finalized.record
+      } finally {
+        runtime.unregisterTaskController(task.id)
+        runtime.clearTaskCancellation(task.id)
+      }
     }
     const isPlatformDraft = effectiveRecord.publishAction === 'platform_draft'
     const controller = new AbortController()
@@ -200,13 +265,17 @@ export function createSubmitExecutionStage({
     }
   }
 
-  async function confirmPublish({ recordId, taskId, confirm, autoClose, headless, async = false, caller = 'agent' } = {}) {
+  async function confirmPublish({ recordId, taskId, confirm, autoClose, headless, publishedUrl, async = false, caller = 'agent' } = {}) {
     if (confirm !== true) {
       throw new SocialError('confirmation-required', 'Final single-click publish requires explicit confirm: true')
     }
     const record = await recordsStore.getById(recordId)
     if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
-    const effectiveRecord = headless !== undefined ? { ...record, headless: headless !== false } : record
+    const effectiveRecord = {
+      ...record,
+      ...(headless !== undefined ? { headless: headless !== false } : {}),
+      ...(publishedUrl !== undefined ? { publishedUrl } : {}),
+    }
     const shouldAutoClose = (autoClose ?? record.autoClose) !== false
     const adapter = adapters.get(record.platform)
     const ctxData = await runtime.loadRuntimeContext()
@@ -218,16 +287,19 @@ export function createSubmitExecutionStage({
         throw new SocialError('uncertain-locked', `Task "${task.id}" is uncertain and must be manually resolved before any action`)
       }
       if (task.status === 'published' || task.status === 'saved_to_platform_draft') continue
-      if (task.status !== 'awaiting_confirm') {
+      if (!isConfirmableTaskStatus(task)) {
         throw new SocialError('conflict', `Task "${task.id}" is in "${task.status}" stage; inject draft before confirm_publish`)
       }
       const account = ctxData.accountsById.get(task.accountId)
       if (!account) throw new SocialError('not-found', `Account "${task.accountId}" not found`)
       assertAccountAgentUsable(account, caller)
-      const { profile: resolvedProfile, exitKey: resolvedExitKey } = resolveProxyForAccount(account, ctxData)
+      if (caller === 'agent' && account.deviceId) {
+        assertDevicesAgentUsable(ctxData.accounts, [account.deviceId], caller)
+      }
+      const { profile: resolvedProfile, device, exitKey: resolvedExitKey } = resolveProxyForAccount(account, ctxData)
       const profile = resolvedProfile || (account.profileId ? { id: account.profileId } : null)
       const exitKey = resolvedExitKey !== 'direct:local' ? resolvedExitKey : (task.exitKey || resolvedExitKey)
-      prepared.push({ task, account, profile, exitKey })
+      prepared.push({ task, account, profile, device, exitKey })
     }
 
     if (prepared.length === 0) return record
@@ -240,7 +312,7 @@ export function createSubmitExecutionStage({
           if (prev.status === 'uncertain' || prev.ambiguousAfterSubmit) {
             throw new SocialError('uncertain-locked', `Task "${prev.id}" is uncertain and must be manually resolved before any action`)
           }
-          if (prev.status !== 'awaiting_confirm') {
+          if (!isConfirmableTaskStatus(prev)) {
             throw new SocialError('conflict', `Task "${prev.id}" is in "${prev.status}" stage; inject draft before confirm_publish`)
           }
           if (async === true) {
@@ -275,7 +347,7 @@ export function createSubmitExecutionStage({
     if (async === true) {
       for (const entry of claimed) {
         const item = entry.item
-        runtime.enqueueAccountJob(item.task.accountId, () =>
+        runtime.enqueueAccountJob(resolvePublishQueueKey(item.account, item.task), () =>
           runtime.runQueuedTaskWithFailureGuard({
             recordId,
             taskId: item.task.id,
@@ -287,6 +359,7 @@ export function createSubmitExecutionStage({
                 task: item.task,
                 account: item.account,
                 profile: item.profile,
+                device: item.device,
                 exitKey: item.exitKey,
                 adapter,
                 effectiveRecord,
@@ -307,6 +380,7 @@ export function createSubmitExecutionStage({
           task: item.task,
           account: item.account,
           profile: item.profile,
+          device: item.device,
           exitKey: item.exitKey,
           adapter,
           effectiveRecord,
@@ -382,6 +456,54 @@ export function createSubmitExecutionStage({
           runtime.emitProgress({ record: canceledRes.record, task, status: 'cancelled', phase: 'cancelled', detail: 'Publish task cancelled by user.' })
           lastStatus = 'cancelled'
           return canceledRes.record
+        }
+
+        if (pre.account?.runtimeKind === 'device') {
+          await recordsStore.updateTask(baseRecord.id, task.id, {
+            status: 'inject',
+            historyDetail: 'publish_now_device_prepare',
+            progress: { phase: 'inject', percent: null, detail: '', updatedAt: new Date().toISOString() },
+          })
+          runtime.emitProgress({ record: effectiveRecord, task, status: 'inject', phase: 'inject' })
+          let devOutcome
+          try {
+            devOutcome = await prepareDevicePublish({
+              account: pre.account,
+              device: pre.device || null,
+              record: effectiveRecord,
+              mediaStore,
+              deviceDriver,
+              adapter,
+              caller,
+              logger,
+            })
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            const code = err instanceof SocialError ? err.code : 'runtime-unavailable'
+            devOutcome = { ok: false, status: 'failed', handoffMode: 'device_assisted', reasonCode: code, studioUrl: adapter.studioUrl, message: msg }
+          }
+          handoffMode = 'device_assisted'
+          reasonCode = devOutcome.reasonCode || null
+          const devStatus = devOutcome.status || (devOutcome.ok ? 'awaiting_confirm' : 'failed')
+          const injectedDeviceStep = await recordsStore.updateTask(baseRecord.id, task.id, {
+            status: devStatus,
+            handoffMode: 'device_assisted',
+            reasonCode,
+            studioUrl: devOutcome.studioUrl || adapter.studioUrl,
+            progress: null,
+            message: devOutcome.message || 'iOS 设备已准备就绪，请在投屏窗确认发布',
+          })
+          lastStatus = devStatus
+          latestRecord = injectedDeviceStep.record
+          runtime.emitProgress({
+            record: latestRecord,
+            task,
+            status: devOutcome.ok ? 'completed' : devStatus,
+            phase: devOutcome.ok ? 'awaiting_confirm' : devStatus,
+            percent: devOutcome.ok ? 100 : null,
+            detail: devOutcome.message || '',
+          })
+          return latestRecord
         }
 
         if (typeof driver?.openCdpPage === 'function' && profile?.id) {
@@ -620,16 +742,17 @@ export function createSubmitExecutionStage({
 
     if (eligibleTargets.length === 0) return baseRecord
 
-    const ctxData = async === true ? null : await runtime.loadRuntimeContext()
-    const accountsById = ctxData
-      ? ctxData.accountsById
-      : new Map((await accountsStore.list()).map((a) => [a.id, a]))
+    const accountsList = await accountsStore.list()
+    const accountsById = new Map(accountsList.map((a) => [a.id, a]))
     for (const task of eligibleTargets) {
       const account = accountsById.get(task.accountId)
       if (!account) {
         throw new SocialError('not-found', `Account "${task.accountId}" not found`)
       }
       assertAccountAgentUsable(account, caller)
+      if (caller === 'agent' && account.deviceId) {
+        assertDevicesAgentUsable(accountsList, [account.deviceId], caller)
+      }
     }
 
     const claimed = []
@@ -660,7 +783,8 @@ export function createSubmitExecutionStage({
 
     if (async === true) {
       for (const entry of claimed) {
-        runtime.enqueueAccountJob(entry.task.accountId, () =>
+        const queueAccount = accountsById.get(entry.task.accountId)
+        runtime.enqueueAccountJob(resolvePublishQueueKey(queueAccount, entry.task), () =>
           runtime.runQueuedTaskWithFailureGuard({
             recordId: baseRecord.id,
             taskId: entry.task.id,
@@ -688,7 +812,7 @@ export function createSubmitExecutionStage({
           task: entry.task,
           effectiveRecord,
           adapter,
-          ctxData,
+          ctxData: null,
           caller,
         })
         entry.done = true

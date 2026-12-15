@@ -56,10 +56,13 @@ const SECRET_KEY_NAMES = new Set([
   'credentials_enc',
   'credentialsenc',
   'authorization',
+  'passcode',
+  'device_passcode',
+  'devicepasscode',
 ])
 
 export const SECRET_VALUE_PATTERN =
-  /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:https?|socks5h?|socks4a?):\/\/[^/\s:@"'`]+:(?!\*\*\*@)[^/\s@"'`]+@|(?:password|passwd|access_token|refresh_token|session_token|lock_token|rotate_url|api[_-]?key|client_secret|authorization|profile_key|cookie_key|org_root_key|private_key)\s*["']?\s*[:=]\s*["']?(?!\[REDACTED\])[A-Za-z0-9+/=._:-]{6,}/i
+  /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:https?|socks5h?|socks4a?):\/\/[^/\s:@"'`]+:(?!\*\*\*@)[^/\s@"'`]+@|(?:password|passwd|passcode|device_passcode|access_token|refresh_token|session_token|lock_token|rotate_url|api[_-]?key|client_secret|authorization|profile_key|cookie_key|org_root_key|private_key)\s*["']?\s*[:=]\s*["']?(?!\[REDACTED\])[A-Za-z0-9+/=._:-]{6,}/i
 
 const PUBLIC_SIGNED_MEDIA_CDN_HOST_RE =
   /(?:^|\.)(?:tiktokcdn(?:-[a-z0-9]+)?\.com|ibyteimg\.com|byteimg\.com|douyinpic\.com|muscdn\.com)$/i
@@ -244,7 +247,7 @@ export function redactLogLine(line) {
   return redactUrlCredentials(line)
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]')
     .replace(
-      /((?:password|passwd|token|access_token|refresh_token|session_token|lock_token|challenge_token|secret|profile_key|cookie_key|org_key|private_key|rotate_url|ork|dek)\s*[:=]\s*["']?)[^\s"',}]+/gi,
+      /((?:password|passwd|passcode|device_passcode|token|access_token|refresh_token|session_token|lock_token|challenge_token|secret|profile_key|cookie_key|org_key|private_key|rotate_url|ork|dek)\s*[:=]\s*["']?)[^\s"',}]+/gi,
       '$1[REDACTED]',
     )
 }
