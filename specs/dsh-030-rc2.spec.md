@@ -45,7 +45,7 @@ Reject a missing or skipped required bundle, profile selection loss, duplicate c
 ### 全局预览设置覆盖已迁移的电脑操作选择
 
 - 输入范围：已选与未选的 Profile 共用全局配置，叠加仅包含预览设置的配置层，或者在 Profile、全局、启动参数中显式关闭。
-- 性质：只对已迁移的项继承启用位，保留显式关闭和其他字段。迁移不得改写全局文件或其他 Profile。
+- 性质：只对已迁移或用户主动选择的项继承启用位，保留显式关闭和其他字段。迁移不得改写全局文件或其他 Profile。
 - 属性用例：`app/dsh-desktop-next/tests/profiles.spec.ts`
 - 撤回后失败：旧实现中全局或启动配置整体替换 Profile 配置，合成后缺少已迁移的 enabled 字段。
 - 恢复后通过：首启和重读得到预期布尔值，其他 Profile 保持原配置，全局和启动文件内容保持一致。
@@ -107,6 +107,16 @@ Reject a missing or skipped required bundle, profile selection loss, duplicate c
 - 撤回后失败：两个完成顺序均已创建默认会话但没有选中任何会话。
 - 恢复后通过：两种顺序都只选中一次默认会话。之后选面板或有效目标时没有回跳。
 - 兄弟路径：同时覆盖没有工作区时的首次初始化和已就绪工作区。
+
+### 共用全局预览设置时无法首次手动开启
+
+- 输入范围：从未选择旧组合包的另一个 Profile 共用仅设置预览的全局配置，分别叠加全局或启动层明确关闭的情况。
+- 性质：默认保持关闭。用户主动切换才保存到本 Profile。全局或启动层明确关闭时拒绝开启。不得改写全局、启动文件或其他 Profile。
+- 属性用例：`app/dsh-desktop-next/tests/profiles.spec.ts`
+- 撤回后失败：已有全局预览行时，配置编辑器错误地将手动开启归入全局配置并拒绝保存。
+- 恢复后通过：首次开启、关闭和重读得到预期结果，高层显式关闭仍拒绝开启，其他配置逐字不变。
+- 覆盖边界：实际 Loader 和 ConfigEditor 配合无设备访问的插件夹具。未授予操作系统权限。
+- 兄弟路径：同测已有迁移选择的 Profile 和从未选择过的 Profile。
 
 ## 旧标准变更
 

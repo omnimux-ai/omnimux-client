@@ -562,16 +562,30 @@ it.each([
   expect(effectiveComputerUse([readNextProfilePatches(another, manager.home, overlays)])).toEqual(overlayConfig ?? homeConfig)
 })
 
-it.each(['none', 'home', 'launch'])('edits the migrated Computer Use switch through ConfigEditor with %s opt-out', async optOut => {
+it.each([
+  { selected: true, optOut: 'none' },
+  { selected: true, optOut: 'home' },
+  { selected: true, optOut: 'launch' },
+  { selected: false, optOut: 'none' },
+  { selected: false, optOut: 'home' },
+  { selected: false, optOut: 'launch' },
+])('edits Computer Use through ConfigEditor with prior selection $selected and $optOut opt-out', async ({ selected, optOut }) => {
   const manager = profiles()
-  const dir = manager.ensure('desktop')
-  const patchPath = seedLegacyComputerUse(dir, '[]\n')
-  const otherPath = seedLegacyComputerUse(manager.ensure('another'), '[]\n', false)
+  const legacy = manager.ensure('desktop')
+  const unselected = manager.ensure('another')
+  const legacyPath = seedLegacyComputerUse(legacy, '[]\n')
+  const unselectedPath = join(unselected, cuaPatchFile)
+  writeFileSync(unselectedPath, '[]\n')
+  const dir = selected ? legacy : unselected
+  const patchPath = selected ? legacyPath : unselectedPath
+  const otherPath = selected ? unselectedPath : legacyPath
   const homePatch = join(manager.home, cuaPatchFile)
   const homeText = JSON.stringify([{ id: 'ui-cua', config: { blockPreview: true, ...(optOut === 'home' && { enabled: false }) } }])
   writeFileSync(homePatch, homeText)
+  if (!selected) loadNextProfile(legacy, manager.home)
   const profile = loadNextProfile(dir, manager.home)
   const before = readFileSync(patchPath, 'utf8')
+  if (!selected) expect(before).toBe('[]\n')
   const otherBefore = readFileSync(otherPath, 'utf8')
   const overlay = join(dir, 'fixture.patch.json')
   const rows = composeEntries([readNextProfilePatches(dir, manager.home, [])])
@@ -591,7 +605,7 @@ it.each(['none', 'home', 'launch'])('edits the migrated Computer Use switch thro
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(dir + '/').href
   const context: ProfileContext = {
-    name: 'desktop', dir, home: manager.home, cwd: dir, patchPath, installAnchor: NEXT_PACKAGE,
+    name: profile.name, dir, home: manager.home, cwd: dir, patchPath, installAnchor: NEXT_PACKAGE,
     startedBundles: profile.layers.map(layer => layer.packageName), overlayPaths: [overlay],
     telemetryDisabledEnv: undefined,
     readPatches: pending => readNextProfilePatches(dir, manager.home, [overlay], pending),
@@ -604,17 +618,26 @@ it.each(['none', 'home', 'launch'])('edits the migrated Computer Use switch thro
     await ctx.loader.await()
     const editor = ctx.configEditor
     const entry = editor.entries().find(item => item.options.id === 'ui-cua')!
-    expect(entry.options.config).toEqual({ blockPreview: true, enabled: optOut === 'none' })
+    expect(entry.options.config).toEqual(!selected && optOut === 'none'
+      ? { blockPreview: true }
+      : { blockPreview: true, enabled: selected && optOut === 'none' })
+    const reread = () => effectiveComputerUse([readNextProfilePatches(dir, manager.home, [overlay])])
     if (optOut === 'none') {
+      if (!selected) {
+        await editor.edit(entry, current => ({ ...current, enabled: true }))
+        expect(readFileSync(patchPath, 'utf8')).not.toBe(before)
+        expect(entry.options.config).toEqual({ blockPreview: true, enabled: true })
+        expect(reread()).toEqual({ blockPreview: true, enabled: true })
+      }
       await editor.edit(entry, current => ({ ...current, enabled: false }))
-      expect(readFileSync(patchPath, 'utf8')).not.toBe(before)
+      if (selected) expect(readFileSync(patchPath, 'utf8')).not.toBe(before)
       expect(entry.options.config).toEqual({ blockPreview: true, enabled: false })
     } else {
       await expect(editor.edit(entry, current => ({ ...current, enabled: true })))
         .rejects.toThrow('Configuration for "ui-cua" is overridden')
       expect(readFileSync(patchPath, 'utf8')).toBe(before)
     }
-    expect(effectiveComputerUse([readNextProfilePatches(dir, manager.home, [overlay])])).toEqual({ blockPreview: true, enabled: false })
+    expect(reread()).toEqual({ blockPreview: true, enabled: false })
     expect(readFileSync(homePatch, 'utf8')).toBe(homeText)
     expect(readFileSync(otherPath, 'utf8')).toBe(otherBefore)
     expect(readFileSync(overlay, 'utf8')).toBe(overlayText)

@@ -71,7 +71,7 @@ Launcher 私有的 `desktopRuntime`、`desktopPnpmBootstrap`、`desktopPermissio
 
 Windows 的电脑操作助手使用固定的 DSH 子模块源码，由 .NET 10 SDK 按目标 CPU 编译并锁定 NuGet 依赖。助手的目标运行时为 Windows 的 .NET Framework 4.8。完整发布目录放在 `app.asar.unpacked`，打包校验核对目标 CPU、启动所需程序集和归档内容，并在 Windows 上实际启动助手检查其参数校验。
 
-DSH 从 0.3.0-rc.2 起由 Web 应用提供内置的自动电脑操作。已有 Profile 会在首次启动时迁移原组合包的选中状态，保留显式关闭的配置。新 Profile 默认关闭。旧配置可以使用映射别名或空值。只设置预览选项的全局配置会沿用已迁移的开关选择，迁移不会改写全局文件。需要迁移的文件如为符号链接，桌面会中止迁移并保留原选择。Computer Use (Next) 详情保留命令与权限入口。桌面端没有 GPU 帧接收器，因此在合成全部配置层后，仅禁用内置运行组下的 App Cast。
+DSH 从 0.3.0-rc.2 起由 Web 应用提供内置的自动电脑操作。已有 Profile 会在首次启动时迁移原组合包的选中状态，保留显式关闭的配置。新 Profile 默认关闭。旧配置可以使用映射别名或空值。全局仅设置预览选项时，每个 Profile 可以独立保存开关选择。迁移和手动切换均不改写全局文件，显式关闭仍然有效。需要迁移的文件如为符号链接，桌面会中止迁移并保留原选择。Computer Use (Next) 详情保留命令与权限入口。桌面端没有 GPU 帧接收器，因此在合成全部配置层后，仅禁用内置运行组下的 App Cast。
 
 根 workspace 使用 Yarn；固定的 `deepseek-harness/` 子模块保持上游自己的 pnpm workspace。活跃桌面壳 `dsh-desktop-next` 绑定 DSH `0.3.0-rc.2`（由 `dsh-version.json` 与 `upstream.json` 的 `next` 通道锁定）；原旧壳 `dsh-plugin-desktop`（曾冻结在 DSH `0.2.1-rc.3` 的 `stable` 通道）已正式退役并物理移除。
 

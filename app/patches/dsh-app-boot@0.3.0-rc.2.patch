@@ -1,27 +1,28 @@
 diff --git a/lib/index.js b/lib/index.js
-index c4e550d..63d4145 100644
+index c4e550d..3b3213e 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -536,6 +536,7 @@ function applyPatches(data, patches, warn = () => {}) {
  	const entries = /* @__PURE__ */ new Map();
  	const owners = /* @__PURE__ */ new Map();
  	const keys = /* @__PURE__ */ new Map();
-+	let migratedCua;
++	let profileCua;
  	const mount = (list, owner) => {
  		for (const options of list) {
  			if (options.id) {
-@@ -578,6 +579,18 @@ function applyPatches(data, patches, warn = () => {}) {
+@@ -578,6 +579,19 @@ function applyPatches(data, patches, warn = () => {}) {
  		if (!id) return warn("patch: id is required for non-insert patches");
  		if (!target) return warn("patch: entry %C not found", id);
  		if (name && name !== target.name) return warn("patch: name mismatch for %C (expected %C, got %C), skipping", id, target.name, name);
 +		if (id === "ui-cua" && target.name === computerUsePackage) {
 +			// Keep the raw layers intact: ConfigEditor compares their patch ownership and can still edit them.
-+			const migration = overrides.omnimuxLegacyCuaSelection === true;
++			const selection = overrides.omnimuxLegacyCuaSelection === true || overrides.omnimuxProfileCuaSelection === true;
 +			delete overrides.omnimuxLegacyCuaSelection;
-+			if (migration) migratedCua = target;
++			delete overrides.omnimuxProfileCuaSelection;
++			if (selection) profileCua = target;
 +			const config = overrides.config;
 +			const enabled = target.config?.enabled;
-+			if (migratedCua === target && Object.hasOwn(overrides, "config") && typeof enabled === "boolean"
++			if (profileCua === target && Object.hasOwn(overrides, "config") && typeof enabled === "boolean"
 +				&& computerUseConfigMap(config) && !Object.hasOwn(config ?? {}, "enabled")) {
 +				overrides.config = { ...config, enabled };
 +			}
@@ -29,7 +30,7 @@ index c4e550d..63d4145 100644
  		if ("config" in overrides && target.group && Array.isArray(target.config)) unmount(target.config);
  		const overridden = keys.get(id) ?? /* @__PURE__ */ new Map();
  		keys.set(id, overridden);
-@@ -1276,15 +1289,28 @@ var Include = class extends EntryTree {
+@@ -1276,15 +1290,28 @@ var Include = class extends EntryTree {
  /** Upgrade the profile selection of Computer Use to its built-in settings row. */
  const retired = "@deepseek-ai/dsh-cua-bundle";
  const web = "@deepseek-ai/dsh-web-app";
@@ -62,7 +63,7 @@ index c4e550d..63d4145 100644
  	} finally {
  		rmSync(temporary, { force: true });
  	}
-@@ -1314,9 +1340,12 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
+@@ -1314,9 +1341,12 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
  	const bundles = manifest.dsh?.profile?.bundles ?? [];
  	const selected = bundles.includes(retired);
  	if (!selected && !Object.hasOwn(manifest.dependencies ?? {}, retired)) return manifest;
@@ -77,7 +78,7 @@ index c4e550d..63d4145 100644
  		rows.flow = false;
  		const hasRows = rows.items.some((item) => {
  			const insert = isMap(item) && item.get("insert");
-@@ -1326,16 +1355,24 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
+@@ -1326,16 +1356,24 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
  			const source = join(webDirectory(), "cua.patch.yml");
  			rows.items.unshift(...sequence(readFileSync(source, "utf8"), source).rows.items);
  		}
@@ -112,7 +113,7 @@ index c4e550d..63d4145 100644
  		replaceFile(path, String(document));
  	}
  	const next = { ...manifest };
-@@ -1347,7 +1384,7 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
+@@ -1347,7 +1385,7 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
  		}
  	};
  	if (manifest.dependencies && Object.hasOwn(manifest.dependencies, retired)) next.dependencies = Object.fromEntries(Object.entries(manifest.dependencies).filter(([name]) => name !== retired));
@@ -121,7 +122,7 @@ index c4e550d..63d4145 100644
  	return next;
  }
  //#endregion
-@@ -1674,7 +1711,14 @@ function prefixes(path) {
+@@ -1674,7 +1712,14 @@ function prefixes(path) {
  	return canonical === configured ? [configured] : [configured, canonical];
  }
  function compileResolution(resolution) {
@@ -136,7 +137,7 @@ index c4e550d..63d4145 100644
  		entries: new Map(resolution.entries.map((entry) => [entry.name, {
  			...entry,
  			realDir: canonicalPath(entry.packageDir)
-@@ -1987,6 +2031,11 @@ var ResolutionRouter = class {
+@@ -1987,6 +2032,11 @@ var ResolutionRouter = class {
  		const memo = layer.kind === "profile" && (cjs === void 0 || cjs.cacheable);
  		const name = barePackageName(request);
  		if (name === void 0) return void 0;
@@ -148,7 +149,7 @@ index c4e550d..63d4145 100644
  		if (parentRoutes.selfReferenceName === void 0 || !memo) parentRoutes.selfReferenceName = selfReferenceName(parent);
  		if (parentRoutes.selfReferenceName === name || parentRoutes.selfReferenceName === null) {
  			const state = { route: { kind: "native" } };
-@@ -2104,6 +2153,8 @@ var ResolutionRouter = class {
+@@ -2104,6 +2154,8 @@ var ResolutionRouter = class {
  		const name = barePackageName(request);
  		const { layer } = parentRoutes;
  		if (name === void 0 || layer.kind !== "profile" || !layer.active || !resolution.localPackageNames.has(name)) return void 0;
@@ -157,7 +158,7 @@ index c4e550d..63d4145 100644
  		const state = { route: { kind: "native" } };
  		parentRoutes.requests.set(request, state);
  		return state;
-@@ -3155,6 +3206,10 @@ function readBundlePatches(binName, context, initialProfile) {
+@@ -3155,6 +3207,10 @@ function readBundlePatches(binName, context, initialProfile) {
  * @throws When a present patch file or any overlay file is missing, unreadable, or not a patch list.
  */
  function readProfilePatches(binName, context, initialProfile) {

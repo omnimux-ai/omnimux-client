@@ -1,18 +1,38 @@
 diff --git a/lib/index.js b/lib/index.js
-index 739c341..45f1012 100644
+index 739c341..a98dcaf 100644
 --- a/lib/index.js
 +++ b/lib/index.js
-@@ -98,7 +98,12 @@
+@@ -98,7 +98,9 @@
  		const homeStart = loaded.prefix.length;
  		const declaredBelowHome = declaration.type === "embedded" && declaration.index < homeStart;
  		const overriddenByHome = config.type === "patch" && config.index >= homeStart;
 -		if (declaredBelowHome && overriddenByHome) return {
-+		// The retired bundle was selected per Profile. Even when the home layer supplies
-+		// preview preferences, edits to this selection must stay in the migrated Profile.
-+		// commit() still requires the full stack to produce the requested configuration.
-+		const migratedSelection = entry.options.id === "ui-cua" && entry.options.name === "@deepseek-ai/dsh-cua"
-+			&& loaded.profile.patches.some((row) => row.omnimuxLegacyCuaSelection === true && matchesOverride(row, entry));
-+		if (declaredBelowHome && overriddenByHome && !migratedSelection) return {
++		// A shared preview setting does not own the Profile's Computer Use switch.
++		// The full-stack check in commit() still rejects an explicit higher-layer conflict.
++		if (declaredBelowHome && overriddenByHome && !profileComputerUse(entry)) return {
  			layer: loaded.home,
  			below: [...bundles, loaded.profile.patches]
  		};
+@@ -224,6 +226,12 @@
+ 					config: next
+ 				}));
+ 				else document.setIn([index, "config"], document.createNode(next));
++				// Only a user change to this switch can record a new selection. Merely loading
++				// the plugin, or editing a preview preference, must leave an opt-in absent.
++				if (profileComputerUse(entry) && typeof next.enabled === "boolean" && next.enabled !== current.enabled && !isDeepStrictEqual(next, base)) {
++					const written = index < 0 ? items.items.length - 1 : index;
++					document.setIn([written, "omnimuxProfileCuaSelection"], true);
++				}
+ 			}, home);
+ 		});
+ 	}
+@@ -328,6 +336,9 @@
+ 		}
+ 	}
+ };
++function profileComputerUse(entry) {
++	return entry.options.id === "ui-cua" && entry.options.name === "@deepseek-ai/dsh-cua";
++}
+ /** Match overrides the Loader applies to this entry, excluding rows for another plugin. */
+ function matchesOverride(patch, entry) {
+ 	return patch?.id === entry.options.id && patch.insert === void 0 && (!patch.name || patch.name === entry.options.name);
