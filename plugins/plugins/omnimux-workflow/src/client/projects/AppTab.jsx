@@ -1561,6 +1561,14 @@ export function AppTab(props) {
                 const isRes = isResolutionField(key, prop, mapping)
                 const isCount = key === 'n' || /^(data\.)?params\.n$/.test(mapping?.targetPath || mapping?.targetField || '')
 
+                if ((widget === 'select-single' || widget === 'segmented-tabs')
+                  && resolveFieldModelOptions(prop, activeModelObj, isRes, isDur, isCount).length === 1) {
+                  return null
+                }
+                if (widget === 'ratio-cards' && resolveModelAspectRatios(activeModelObj, prop).length === 1) {
+                  return null
+                }
+
                 const isDropdownOpen = openDropdownKey === key
 
                 return (

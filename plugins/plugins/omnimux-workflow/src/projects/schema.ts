@@ -83,12 +83,12 @@ function migratedCanvasId(projectId: string, index: number): string {
   return index === 0 ? `ws_${seed}` : `ws_${seed}_${index + 1}`;
 }
 
-/** Generated page titles (e.g. `${title} · 创作页 N`) can exceed the project title
+/** Generated page titles (e.g. `${title} - 创作页 N`) can exceed the project title
  *  cap even when the v1 project title itself is legal. Every generated title must be
  *  clamped, otherwise a long-titled v1 migrates to a v2 record that later fails
  *  projectSchema and the project silently disappears (the very loop we're fixing). */
 function migratePageTitle(base: string, index: number): string {
-  const generated = index === 0 ? base : `${base} · 创作页 ${index + 1}`;
+  const generated = index === 0 ? base : `${base} - 创作页 ${index + 1}`;
   return generated.slice(0, MAX_PROJECT_TITLE_LENGTH);
 }
 

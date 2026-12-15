@@ -1,18 +1,12 @@
-/**
- * zh-CN dictionary entries for the OpenReel welcome surface.
- * Keys are the exact English source literals wrapped via t() in components.
- */
 export const zhWelcome = {
-  // WelcomeScreen
-  "Back": "返回",
   "Templates": "模板",
+  "Back": "返回",
   "Recent Projects": "最近项目",
   "Open Reel Video": "Open Reel Video",
   "From idea to export.": "从创意到成片。",
   "In your browser.": "就在浏览器里。",
-  "Pick a format and start creating. You can change this anytime.": "选一个画幅即可开始创作,随时可更改。",
+  "Pick a format and start creating. You can change this anytime.": "选择画幅即可开始创作，随时可更改。",
   "New": "新建",
-  "Video": "视频",
   "Vertical": "竖屏",
   "Horizontal": "横屏",
   "Square": "方形",
@@ -28,8 +22,6 @@ export const zhWelcome = {
   "Skip on startup": "启动时跳过",
   "Press": "按",
   "to skip": "跳过",
-
-  // StartFromScratch
   "Project Name": "项目名称",
   "My Awesome Video": "我的视频",
   "Select Format": "选择画幅",
@@ -37,17 +29,13 @@ export const zhWelcome = {
   "Square (1:1)": "方形 (1:1)",
   "Horizontal (16:9)": "横屏 (16:9)",
   "Other": "其他",
-  "Format": "格式",
-  "Max": "最长",
   "Recommended": "建议",
-  "Safe zone:": "安全区:",
+  "Safe zone:": "安全区：",
   "top": "上",
   "bottom": "下",
   "Creating...": "创建中…",
   "Create Project": "创建项目",
   "Project": "项目",
-
-  // RecentProjects
   "Loading recent projects...": "正在加载最近项目…",
   "No Recent Projects": "暂无最近项目",
   "Your recently opened projects will appear here. Start a new project or use a template to get started.": "最近打开的项目会显示在这里。新建项目或使用模板开始。",
@@ -63,34 +51,24 @@ export const zhWelcome = {
   "Yesterday": "昨天",
   "days ago": "天前",
   "weeks ago": "周前",
-
-  // TemplateGallery
   "Search templates": "搜索模板",
   "Search templates...": "搜索模板…",
   "Loading templates...": "正在加载模板…",
   "No templates found": "未找到模板",
   "Try adjusting your search or filter": "试试调整搜索或筛选条件",
-
-  // CategoryTabs
-  "All": "全部",
   "TikTok": "TikTok",
   "Instagram": "Instagram",
   "YouTube": "YouTube",
-  "General": "通用",
-
-  // TemplateCard / TemplatePreviewModal
+  "General": "常规",
   "Featured": "精选",
   "editable": "可编辑",
   "editable fields": "个可编辑字段",
   "Scenes": "场景",
   "Customize Template": "自定义模板",
   "Advanced Options": "高级选项",
-  "Cancel": "取消",
   "Use Template": "使用模板",
   "Applying...": "应用中…",
-  "Enabled": "启用",
-
-  // RecoveryDialog
+  "Enabled": "已启用",
   "Recover Your Work": "恢复未保存项目",
   "We found an unsaved project": "发现了一个未保存的项目",
   "Recover": "恢复",
@@ -109,8 +87,6 @@ export const zhWelcome = {
   "Start Fresh": "重新开始",
   "Recover Project": "恢复项目",
   "Recovering...": "恢复中…",
-
-  // SOCIAL_MEDIA_CATEGORY_INFO names (data rendered via t())
   "TikTok Video": "TikTok 视频",
   "Instagram Reels": "Instagram Reels",
   "Instagram Stories": "Instagram Stories",
@@ -124,7 +100,6 @@ export const zhWelcome = {
   "Intro": "片头",
   "Outro": "片尾",
   "Promo": "推广",
-  "Lower Third": "下三分之一字幕条",
   "Slideshow": "幻灯片",
   "Custom": "自定义",
 }

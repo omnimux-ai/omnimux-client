@@ -43,7 +43,7 @@ test('VoicePickerDialog：结构契约（标题 / 搜索 / 四维筛选 / 空态
   // Issue #3058 UI polish：宽度由暂留 540px 回归设计指引公式（附录 §3.1 替代 §3.6 基线）
   assert.match(dialogSrc, /width="min\(480px, calc\(100vw - 48px\)\)"/);
   assert.doesNotMatch(dialogSrc, /width=\{540\}/);
-  assert.match(dialogSrc, /搜索音色\.\.\./);
+  assert.match(dialogSrc, /placeholder="搜索音色"/);
   // 四维筛选器
   for (const label of ['语言', '口音', '性别', '场景']) {
     assert.ok(dialogSrc.includes(`'${label}'`), `缺少筛选维度 ${label}`);

@@ -281,6 +281,6 @@
 @container clip-stage (width < 560px) {
   .openreel-studio-root .clip-ui-mode-toggle button {
     padding: 0 7px;
-    font-size: 11px;
+    font-size: 12px;
   }
 }

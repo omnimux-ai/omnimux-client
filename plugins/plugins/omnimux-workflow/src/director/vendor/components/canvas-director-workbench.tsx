@@ -877,7 +877,7 @@ export function CanvasDirectorWorkbench({ open, scene, projectId, imageNodes, on
             sceneId,
             projectId,
             signal: session.signal,
-            onTaskUpdate: (task) => { if (session.current()) setPanoramaAIStatus(task.progress != null ? `正在生成 · ${Math.round(task.progress)}%` : "正在生成…"); },
+            onTaskUpdate: (task) => { if (session.current()) setPanoramaAIStatus(task.progress != null ? `正在生成 ${Math.round(task.progress)}%` : "正在生成…"); },
         }).then((result) => {
             session.assertCurrent();
             const ratio = result.height > 0 ? result.width / result.height : 0;
@@ -1778,8 +1778,8 @@ export function CanvasDirectorWorkbench({ open, scene, projectId, imageNodes, on
                 {conflictReview ? <>
                     <p>另一处已保存了新版本。确认后会用当前草稿替换该版本；取消不会修改任何已保存内容，当前编辑也会保留。</p>
                     <div className="grid grid-cols-2 gap-4">
-                        <div><h3>已保存版本 · {conflictReview.latest.revision}</h3><p>{conflictReview.latest.scene.title}</p><p>对象 {conflictReview.latest.scene.objects.length} · 机位 {conflictReview.latest.scene.cameras.length} · 镜头 {conflictReview.latest.scene.shots.length}</p></div>
-                        <div><h3>我的草稿</h3><p>{conflictReview.draft.title}</p><p>对象 {conflictReview.draft.objects.length} · 机位 {conflictReview.draft.cameras.length} · 镜头 {conflictReview.draft.shots.length}</p></div>
+                        <div><h3>已保存版本 v{conflictReview.latest.revision}</h3><p>{conflictReview.latest.scene.title}</p><p>对象 {conflictReview.latest.scene.objects.length}，机位 {conflictReview.latest.scene.cameras.length}，镜头 {conflictReview.latest.scene.shots.length}</p></div>
+                        <div><h3>我的草稿</h3><p>{conflictReview.draft.title}</p><p>对象 {conflictReview.draft.objects.length}，机位 {conflictReview.draft.cameras.length}，镜头 {conflictReview.draft.shots.length}</p></div>
                     </div>
                     <details><summary>查看内容差异</summary>{Object.keys({ ...conflictReview.latest.scene, ...conflictReview.draft }).filter(field => directorSceneFingerprint(conflictReview.latest.scene[field as keyof DirectorScene]) !== directorSceneFingerprint(conflictReview.draft[field as keyof DirectorScene])).map(field => <div key={field}><h4>{directorConflictFieldLabel(field)}</h4><div className="grid grid-cols-2 gap-4"><pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(conflictReview.latest.scene[field as keyof DirectorScene], null, 2) ?? "未设置"}</pre><pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(conflictReview.draft[field as keyof DirectorScene], null, 2) ?? "未设置"}</pre></div></div>)}</details>
                 </> : null}
@@ -1958,7 +1958,7 @@ export function CanvasDirectorWorkbench({ open, scene, projectId, imageNodes, on
                             <DirectorPreviewComposer intent="scene" prompt={activeShot.prompt} submitting={saving || sceneReferenceUploading} submitUnavailable={true} onPromptChange={(prompt) => replaceWithoutHistory((current) => ({ ...current, shots: current.shots.map((shot) => shot.id === activeShot.id ? { ...shot, prompt } : shot) }))} onAddReference={() => sceneReferenceInputRef.current?.click()} onSubmit={() => void applyToCanvas()} />
                         </div>
                     </> : <>
-                        <div className="director-workbench-preview-label pointer-events-none absolute left-4 rounded-md bg-black/45 px-3 py-2 text-xs text-white/80">{activeShot.name} · {activeCamera?.name || "无摄影机"} · {activeShot.duration}s 成片预演</div>
+                        <div className="director-workbench-preview-label pointer-events-none absolute left-4 rounded-md bg-black/45 px-3 py-2 text-xs text-white/80">{activeShot.name}（{activeCamera?.name || "无摄影机"}，{activeShot.duration}s 成片预演）</div>
                         <div className="director-preview-control-dock"><DirectorViewportDock transformMode={transformMode} renderMode={renderMode} renderModes={capabilities.renderModes} onTransformModeChange={setTransformMode} onRenderModeChange={setRenderMode} timelineOpen={sequencerVisible} onToggleTimeline={() => setSequencerVisible(!sequencerVisible)} captureBusy={captureBusy} captureReady={captureReady} onCapture={() => void captureScreenshot()} onExportClay={() => void exportClayVideo()} exportBusy={recording} onApplyToCanvas={() => void applyToCanvas()} applyBusy={saving} saveRetryable={saveIndicator.retryable} saveRetryBusy={retrying || saveIndicator.busy} onRetrySave={() => void retrySave()} mode={mode} onModeChange={setMode} workspaceView={workspaceView} onWorkspaceViewChange={setWorkspaceView} canUndo={history.length > 0} canRedo={future.length > 0} onUndo={undo} onRedo={redo} /></div>
                         <DirectorPreviewComposer prompt={activeShot.prompt} onPromptChange={(prompt) => replaceWithoutHistory((current) => ({ ...current, shots: current.shots.map((shot) => shot.id === activeShot.id ? { ...shot, prompt } : shot) }))} />
                     </>}
@@ -2120,7 +2120,7 @@ function ObjectInspector({ object, rendered, playhead, selectedBone, tab, motion
         {/* 记录关键帧属于动画模式；属性与姿势页均可操作，不应藏在姿势分支里。 */}
         {tab !== "motion" && capabilities.keyframes ? <>
             <Button block icon={<Focus className="size-3.5" />} onClick={onAddKeyframe}>{selectedBone ? `在 ${playhead.toFixed(1)}s 记录骨骼` : `在 ${playhead.toFixed(1)}s 记录关键帧`}</Button>
-            <div className="text-[var(--fs-xs)] opacity-50">Transform {object.keyframes.length} 个 · 骨骼 {object.boneTracks?.reduce((sum, track) => sum + track.keyframes.length, 0) || 0} 个</div>
+            <div className="text-[var(--fs-xs)] opacity-50">Transform {object.keyframes.length} 个，骨骼 {object.boneTracks?.reduce((sum, track) => sum + track.keyframes.length, 0) || 0} 个</div>
         </> : null}
     </Inspector>;
 }

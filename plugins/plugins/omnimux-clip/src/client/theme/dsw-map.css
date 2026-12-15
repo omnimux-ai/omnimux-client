@@ -20,9 +20,9 @@
   transform: translateZ(0);
   contain: layout paint;
   container: clip-stage / inline-size;
-  background: var(--dsw-alias-bg-base, var(--bg, #111113));
+  background: var(--dsw-alias-bg-base, var(--bg));
   --status-error: var(--dsw-alias-state-error-primary, oklch(0.63 0.21 25));
-  color: var(--dsw-alias-label-primary, var(--fg, #f3f4f6));
+  color: var(--dsw-alias-label-primary, var(--fg));
   -webkit-app-region: no-drag;
 }
 
@@ -92,8 +92,8 @@
   gap: 8px;
   height: 32px;
   padding: 0 12px;
-  border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12));
-  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, #161618));
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-label-secondary, inherit);
   font-size: 12px;
   line-height: 16px;

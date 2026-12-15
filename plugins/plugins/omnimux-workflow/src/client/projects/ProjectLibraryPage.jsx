@@ -830,21 +830,11 @@ export function ProjectLibraryPage(props) {
               items={[
                 {
                   id: 'pages',
-                  label: (
-                    <span className="omnimux-tab-label-wrap">
-                      {t('projects.detailTabPages') || '创作页'}
-                      <Info size={13} className="omnimux-tab-info-icon" aria-label="查看并管理项目的所有创作页" />
-                    </span>
-                  ),
+                  label: t('projects.detailTabPages') || '创作页',
                 },
                 {
                   id: 'assets',
-                  label: (
-                    <span className="omnimux-tab-label-wrap">
-                      {t('projects.detailTabAssets') || '项目资产'}
-                      <Info size={13} className="omnimux-tab-info-icon" aria-label="查看并管理项目的所有资产文件" />
-                    </span>
-                  ),
+                  label: t('projects.detailTabAssets') || '项目资产',
                 },
               ]}
               activeId={detailTab}
@@ -913,9 +903,6 @@ export function ProjectLibraryPage(props) {
         <>
           <PageHeader
             title={t('workflow.pageTitle') || '项目'}
-            badge={libraryTab === 'local' && hasLoadedProjects && projects.length > 0 ? (
-              <span className="omnimux-workflow-count-badge">{projects.length}</span>
-            ) : undefined}
             actions={(
               <div className="omnimux-workflow-library-action-row">
                 <Button
@@ -1110,8 +1097,8 @@ export function ProjectLibraryPage(props) {
           open
           onClose={() => { setPendingDeletePage(null) }}
           title={t('projects.deletePageTitle') || '删除创作页'}
-          message={(t('projects.deletePageConfirm') || '确定要删除创作页「{title}」吗？').replace('{title}', pendingDeletePage.title)}
-          confirmLabel={t('projects.delete') || '删除'}
+          message={(t('projects.deletePageConfirm') || '删除创作页「{title}」？操作后不可恢复。').replace('{title}', pendingDeletePage.title)}
+          confirmLabel={t('projects.deletePage') || '删除'}
           cancelLabel={t('projects.dialog.cancel') || '取消'}
           confirmVariant="danger"
           onConfirm={() => { void confirmDeletePage() }}

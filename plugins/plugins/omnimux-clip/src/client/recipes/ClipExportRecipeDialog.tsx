@@ -5,7 +5,6 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
-  DialogDescription,
   DialogTitle,
   Input,
   Label,
@@ -152,13 +151,13 @@ export function ClipExportRecipeDialog({
       result = await flush()
     } catch (error) {
       console.warn('[omnimux-clip] Failed syncing project before recipe export:', error)
-      return tRef.current('Save your timeline changes to the host before exporting a recipe.')
+      return tRef.current('Save your timeline changes before exporting a recipe.')
     }
     if (result?.conflict) {
       return tRef.current('Resolve the project save conflict before saving a recipe.')
     }
     if (result && !result.missing && result.synchronized === false) {
-      return tRef.current('Save your timeline changes to the host before exporting a recipe.')
+      return tRef.current('Save your timeline changes before exporting a recipe.')
     }
     return null
   }, [])
@@ -277,6 +276,7 @@ export function ClipExportRecipeDialog({
     <Dialog open={isOpen} onOpenChange={(next) => { if (!next) onClose() }}>
       <DialogContent
         hideCloseButton
+        aria-describedby={undefined}
         className="clip-export-recipe-dialog absolute flex max-w-none flex-col gap-0 overflow-hidden p-0"
         style={dialogStyle}
         data-testid="clip-export-recipe-dialog"
@@ -284,9 +284,6 @@ export function ClipExportRecipeDialog({
         <div className="clip-export-recipe-header">
           <div className="clip-export-recipe-header-text">
             <DialogTitle className="clip-export-recipe-title">{t('Save timeline as recipe')}</DialogTitle>
-            <DialogDescription className="clip-export-recipe-desc">
-              {t('Extract segments, replaceable slots, and checks into a reusable recipe asset.')}
-            </DialogDescription>
           </div>
           <DialogClose asChild>
             <IconButton aria-label={t('Close')} size="sm">
@@ -311,22 +308,10 @@ export function ClipExportRecipeDialog({
             <form onSubmit={handleSave} className="clip-export-recipe-field">
               {stats && (
                 <div className="clip-export-recipe-stats" data-testid="export-recipe-stats">
-                  <div className="clip-export-recipe-stat">
-                    <div className="clip-export-recipe-stat-val">{stats.aspect}</div>
-                    <div className="clip-export-recipe-stat-label">{t('Aspect')}</div>
-                  </div>
-                  <div className="clip-export-recipe-stat">
-                    <div className="clip-export-recipe-stat-val">{stats.durationSec}s</div>
-                    <div className="clip-export-recipe-stat-label">{t('Duration')}</div>
-                  </div>
-                  <div className="clip-export-recipe-stat">
-                    <div className="clip-export-recipe-stat-val">{stats.segmentCount}</div>
-                    <div className="clip-export-recipe-stat-label">{t('Segments')}</div>
-                  </div>
-                  <div className="clip-export-recipe-stat">
-                    <div className="clip-export-recipe-stat-val">{stats.slotCount}</div>
-                    <div className="clip-export-recipe-stat-label">{t('Slots')}</div>
-                  </div>
+                  <span>{stats.aspect}</span>
+                  <span>{stats.durationSec}s</span>
+                  <span>{t('Segments')} {stats.segmentCount}</span>
+                  <span>{t('Slots')} {stats.slotCount}</span>
                 </div>
               )}
 

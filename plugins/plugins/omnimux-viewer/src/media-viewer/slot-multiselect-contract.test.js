@@ -304,7 +304,7 @@ describe('图像模式契约对齐与多选导入 (#476)', () => {
       assert.equal(document.querySelectorAll('.omx-slot-card').length, 4, '4 张合规图片全部入槽');
       assert.ok(document.querySelector('.omx-slot-group.is-piled'), '满 3 张必须自动收拢成叠卡');
       assert.equal(document.querySelector('.omx-slot-count')?.textContent, '4', '叠卡右下角显示数量 4');
-      assert.match(document.querySelector('[role="status"]')?.textContent || '', /已添加 4 项.*1 项未入槽/);
+      assert.match(document.querySelector('[role="status"]')?.textContent || '', /已添加 4 项.*1 项未添加/);
     });
   });
 
@@ -404,7 +404,7 @@ describe('视频模式模型契约、视频缩略图与桌面多选导入 (#476)
       const card1 = document.querySelector('.omx-ref-picker-asset-card[aria-label="镜头1 MP4"]');
       assert.ok(card1?.querySelector('video'), '无独立封面的视频资产必须在网格内渲染 <video>');
       assert.equal(card1?.querySelector('img'), null);
-      assert.ok(card1?.querySelector('.omx-ref-picker-media-badge')?.textContent?.includes('0:04'));
+      assert.equal(card1?.querySelector('.omx-ref-picker-media-badge'), null, '参考缩略图不得再叠加封面角标贴纸');
 
       // 拦截不兼容格式与超体积
       const webmCheck = document.querySelector('.omx-ref-picker-asset-card[aria-label="不兼容 WEBM"] .omx-ref-picker-check-btn');

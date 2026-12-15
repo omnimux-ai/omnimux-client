@@ -30,7 +30,7 @@
       },
       {
         "name": "clip_templates",
-        "summary": "列出内置及资产库图形模板、一键包装模板与文字动效预设",
+        "summary": "列出内置及资产库图形模板、包装模板与文字动效预设",
         "category": "clip",
         "isWriteOperation": false,
         "requiresAuth": false

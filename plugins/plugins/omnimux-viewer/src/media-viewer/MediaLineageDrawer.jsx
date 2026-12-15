@@ -97,8 +97,8 @@ export function MediaLineageDrawer({
           <IconButton
             variant="ghost"
             size="sm"
-            aria-label="在默认看图软件中打开"
-            title="在默认看图软件中打开"
+            aria-label="在系统应用中打开"
+            title="在系统应用中打开"
             disabled={!canOpenAsset}
             onClick={() => {
               if (item.url && typeof window !== 'undefined') {
@@ -111,8 +111,8 @@ export function MediaLineageDrawer({
           <IconButton
             variant="ghost"
             size="sm"
-            aria-label="下载原图"
-            title="下载原图"
+            aria-label="下载原文件"
+            title="下载原文件"
             disabled={!canOpenAsset}
             onClick={() => onDownload?.(item)}
           >

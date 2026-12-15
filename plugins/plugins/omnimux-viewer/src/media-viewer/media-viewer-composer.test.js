@@ -1758,8 +1758,8 @@ describe('MediaViewerComposer Component Contract', () => {
 
       it('项 5: MediaViewerComposer.jsx setNotice 处理 room === Infinity 文案', () => {
         assert.ok(
-          composerSrc.includes("setNotice(room === Infinity ? '卡槽已满，无法再添加素材' : `最多添加 ${room} 个`);"),
-          '卡槽满提示必须区分 Infinity 与具体数字'
+          composerSrc.includes("setNotice(room === Infinity ? '参考区已满，无法再添加素材' : `最多添加 ${room} 个`);"),
+          '参考区满提示必须区分 Infinity 与具体数字'
         );
       });
 
@@ -1961,7 +1961,7 @@ describe('MediaViewerComposer Component Contract', () => {
         // 3. [Medium] ReferencePickerPopover.jsx:198-203 预设素材选择点击与键盘回车支持异步 Promise 并包裹错误处理
         const popoverSrc = fs.readFileSync(new URL('./ReferencePickerPopover.jsx', import.meta.url), 'utf-8');
         assert.ok(
-          popoverSrc.includes("onError?.('素材入槽失败，请重试');") &&
+          popoverSrc.includes("onError?.('添加素材失败，请重试');") &&
           popoverSrc.includes("console.warn?.('[ReferencePickerPopover] preset asset selection failed:', err);"),
           'ReferencePickerPopover 预设素材选择必须包含错误提示与日志输出'
         );

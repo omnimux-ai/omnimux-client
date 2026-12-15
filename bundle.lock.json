@@ -45,7 +45,7 @@
       "version": "0.1.5",
       "path": "plugins/plugins/omnimux-clip",
       "spec": "link:../../plugins/plugins/omnimux-clip",
-      "contentHash": "sha256:69eb2f6a79f5bee89f04ae82b3a058b47490c6023513b7fbbe33a0e01f8e8a82"
+      "contentHash": "sha256:f6a6df19948cba932ad311079ac0c48823842fda31b3ab56269d9e74fc7bad77"
     },
     {
       "name": "omnimux-influencer",
@@ -94,21 +94,21 @@
       "version": "0.1.4",
       "path": "plugins/plugins/omnimux-video",
       "spec": "link:../../plugins/plugins/omnimux-video",
-      "contentHash": "sha256:7d9cadffeaac776c547f40ea8268ff4dae3a37d5543dfad8687c6b7fc5456f51"
+      "contentHash": "sha256:686a7917ddb796288c7262de3306f46063ec913bdb335c150850dd3911cb1b1d"
     },
     {
       "name": "omnimux-viewer",
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-viewer",
       "spec": "link:../../plugins/plugins/omnimux-viewer",
-      "contentHash": "sha256:9f247278b67f80387c1d06953cbc05365559a49cbd34682fe75a4cc2c2dd1ed7"
+      "contentHash": "sha256:94ac915a4bc7c067d8107fe6bb4bd8f6e96d8578e406d05d85da80645f53978c"
     },
     {
       "name": "omnimux-workflow",
       "version": "1.0.0-rc.6",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:dfdd1c30e5ebd3c22cefa9d898600422692b579f1253964ac8d2da70985949c6"
+      "contentHash": "sha256:d24d35c7fc91e72e350f49f9808e05fb058cf357e776c2251502a38f991d75e0"
     }
   ]
 }

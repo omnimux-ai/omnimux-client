@@ -1,4 +1,5 @@
 export const zhAssetBridge = {
+  "Done": "完成",
   "Local files…": "本地文件…",
   "Import from Assets…": "从资产库导入…",
   "Generate in Canvas…": "去画布生成素材…",
@@ -29,7 +30,7 @@ export const zhAssetBridge = {
   "Needs choice {0}": "待手动选择 {0}",
   "New upstream {0}": "未导入上游 {0}",
   "Refresh": "刷新",
-  "Auto-recover ({0})": "一键自动恢复 ({0})",
+  "Auto-recover ({0})": "自动恢复 ({0})",
   "Restoring…": "正在恢复…",
   "Updating…": "正在更新…",
   "Binding…": "正在关联…",
@@ -54,10 +55,10 @@ export const zhAssetBridge = {
   "Import to pool": "导入到素材池",
   "Online": "已在线",
   "From local folder…": "从本地文件夹…",
-  "Done": "完成",
   "Choose an upstream canvas node first.": "请先选择一个画布上游节点。",
   "Could not restore this media.": "无法恢复该素材。",
   "Could not restore media.": "批量恢复素材失败。",
   "Could not bind the selected upstream media.": "无法关联所选上游素材。",
   "Could not import the upstream media.": "无法导入该上游素材。",
-};
+  "Save your timeline changes before exporting a recipe.": "导出配方前，请先保存时间轴修改。",
+}

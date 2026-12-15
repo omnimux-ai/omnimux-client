@@ -223,7 +223,7 @@ export function renderAnalyzeMarkdown(data) {
     text(hook.evidence) ? `- **证据点**: ${text(hook.evidence)}` : '',
     text(hook.script) ? `- **口播脚本**: ${text(hook.script)}` : '',
   ].filter(Boolean)
-  blocks.push(section('⚡ 黄金 3 秒 HOOK', hookLines.join('\n')))
+  blocks.push(section('黄金 3 秒钩子', hookLines.join('\n')))
 
   const goal = data?.goal || {}
   const goalLines = [

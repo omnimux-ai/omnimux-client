@@ -165,7 +165,7 @@
   background: var(--dsw-alias-bg-base, var(--bg));
   border: 1px solid var(--dsw-alias-border-l2, var(--border));
   color: var(--dsw-alias-label-secondary, var(--fg-2));
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -192,7 +192,7 @@
   background: var(--dsw-alias-bg-base, var(--bg));
   border: 1px solid var(--dsw-alias-border-l2, var(--border));
   color: var(--dsw-alias-state-warn-primary);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
 }
@@ -264,9 +264,9 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  height: 16px;
-  font-size: 11px;
-  line-height: 16px;
+  height: 18px;
+  font-size: 12px;
+  line-height: 18px;
   color: var(--dsw-alias-label-tertiary, var(--fg-3));
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -324,8 +324,8 @@
 }
 
 .openreel-studio-root .clip-media-add-label {
-  font-size: 11px;
-  line-height: 1;
+  font-size: 12px;
+  line-height: 1.2;
   font-weight: 500;
   color: inherit;
 }
