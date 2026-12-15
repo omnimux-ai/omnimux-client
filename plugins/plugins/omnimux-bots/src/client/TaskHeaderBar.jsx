@@ -10,6 +10,7 @@ import {
   approvalsForChat,
   askStateLabelKey,
   cancelCauseLabelKey,
+  dedupWorksForTasks,
   isActiveTask,
   ownSession,
   pauseReasonLabelKey,
@@ -80,6 +81,12 @@ export function taskStatusLabelKey(status) {
   return 'waiting'
 }
 
+const SEND_MODES = [
+  { value: 'queue', key: 'sendModeQueue' },
+  { value: 'steer', key: 'sendModeSteer' },
+  { value: 'interrupt', key: 'sendModeInterrupt' },
+]
+
 function computePopoverPosition(triggerEl) {
   const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
@@ -90,6 +97,67 @@ function computePopoverPosition(triggerEl) {
   const rawTop = (rect.bottom > 0 ? rect.bottom : 40) + 6
   const top = Math.max(8, Math.min(rawTop, Math.max(8, vh - 220)))
   return { top, left, width }
+}
+
+function computeDockPopoverPosition(triggerEl, popoverEl) {
+  const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
+  const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
+  const width = Math.min(416, Math.max(260, vw - 16))
+  const rect = triggerEl?.getBoundingClientRect?.() ?? {}
+  const hasRect = Boolean(rect.top || rect.bottom || rect.left || rect.right)
+  const anchorLeft = hasRect && Number.isFinite(rect.left) ? rect.left : 16
+  const left = Math.max(8, Math.min(anchorLeft, vw - width - 8))
+  const anchorTop = hasRect && rect.top > 0 ? rect.top : Math.max(120, vh - 72)
+  const availableAbove = Math.max(120, anchorTop - 16)
+  const maxHeight = Math.min(460, Math.floor(vh * 0.7), availableAbove)
+  const measured = popoverEl?.offsetHeight > 0 ? popoverEl.offsetHeight : Math.min(maxHeight, 320)
+  const usedHeight = Math.min(maxHeight, measured)
+  const top = Math.max(8, Math.min(anchorTop - usedHeight - 8, vh - usedHeight - 8))
+  return { top, left, width, maxHeight }
+}
+
+function TaskFollowUpRow({ t, taskId, draft, mode, readOnly, busyKey, onDraftChange, onModeChange, onSend }) {
+  const sendBusy = busyKey === `send:${taskId}`
+  return <>
+    <div className="omx-send-modes" role="group" aria-label={t('sendFollowUp')}>
+      {SEND_MODES.map(item => {
+        const activeMode = mode === item.value
+        return <Button
+          key={item.value}
+          size="xs"
+          variant={activeMode ? 'secondary' : 'ghost'}
+          className="omx-send-mode-chip"
+          data-omx-send-mode={item.value}
+          aria-pressed={activeMode}
+          disabled={readOnly || sendBusy}
+          onClick={() => onModeChange(item.value)}
+        >
+          {t(item.key)}
+        </Button>
+      })}
+    </div>
+    <div className="omx-task-send-row">
+      <div className="omx-task-send-input">
+        <InputField
+          aria-label={t('followUpPlaceholder')}
+          placeholder={t('followUpPlaceholder')}
+          value={draft}
+          disabled={readOnly || sendBusy}
+          onChange={event => onDraftChange(event.target.value)}
+        />
+      </div>
+      <Button
+        size="xs"
+        variant="primary"
+        leadingIcon={<IconPaperPlaneOutlineRegular size={12} />}
+        disabled={readOnly || !draft.trim() || busyKey !== undefined}
+        loading={sendBusy}
+        onClick={onSend}
+      >
+        {mode === 'interrupt' ? t('interruptAndSend') : t('sendFollowUp')}
+      </Button>
+    </div>
+  </>
 }
 
 export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus, hooks, botsClient: botsClientProp, openSession }) {
@@ -105,6 +173,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [popoverPos, setPopoverPos] = useState({ top: 48, left: 16, width: 360 })
   const [draftByTask, setDraftByTask] = useState({})
+  const [modeByTask, setModeByTask] = useState({})
   const [busyKey, setBusyKey] = useState()
   const [actionError, setActionError] = useState()
   const [reportTask, setReportTask] = useState()
@@ -128,6 +197,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
     setLastScopeKey(scopeKey)
     setPopoverOpen(false)
     setDraftByTask({})
+    setModeByTask({})
     setBusyKey(undefined)
     setActionError(undefined)
     setReportTask(undefined)
@@ -179,17 +249,18 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
 
   const tasks = tasksForChat(snapshot, sessionId)
   const activeTasks = tasks.filter(isActiveTask)
-  const works = worksForBot(snapshot, match.bot.id, match.task)
+  const works = dedupWorksForTasks(worksForBot(snapshot, match.bot.id, match.task), tasks)
   const stoppedWorks = stoppedWorksForBot(snapshot, match.bot.id, match.task)
   const paused = pausedWorksForBot(snapshot, match.bot.id, match.task)
   const approvals = approvalsForChat(snapshot, sessionId, match.bot.id, match.task)
   const isForegroundRunning = Boolean(match.current && !match.task && nativeStatus?.running)
+  const isBackgroundTask = Boolean(match.task)
   const readOnly = snapshot.readOnly === true
   const urgentCount = approvals.length + paused.length
   const activeCount = activeTasks.length + works.length
   const hasSummaryItems = tasks.length > 0 || works.length > 0 || stoppedWorks.length > 0 || urgentCount > 0
 
-  if (!hasSummaryItems && !isForegroundRunning) return null
+  if (!hasSummaryItems && !isForegroundRunning && !isBackgroundTask) return null
 
   const botNameById = new Map(bots.map(b => [b.id, b.name]))
   const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
@@ -205,6 +276,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
     try {
       return await fn()
     } catch (cause) {
+      console.debug?.('omnimux-bots: task UI action failed', cause?.code ?? cause?.message ?? cause)
       if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
         setActionError(cause?.code ?? 'internal')
       }
@@ -249,9 +321,11 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
     setBusyKey(`send:${task.id}`)
     setActionError(undefined)
     setDraftByTask(prev => ({ ...prev, [task.id]: '' }))
+    const mode = modeByTask[task.id] ?? 'steer'
     try {
-      await botsClient.sendTask(task.id, { text, steer: true })
+      await botsClient.sendTask(task.id, { text, steer: mode !== 'queue', mode })
     } catch (cause) {
+      console.debug?.('omnimux-bots: task UI action failed', cause?.code ?? cause?.message ?? cause)
       if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
         setDraftByTask(prev => ({ ...prev, [task.id]: draft }))
         setActionError(cause?.code ?? 'internal')
@@ -275,6 +349,16 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
   }
 
   return <div className="omx-task-header-actions">
+    {isBackgroundTask && <Badge size="sm" variant="neutral" className="omx-bg-task-badge">{t('backgroundTaskBadge')}</Badge>}
+    {isBackgroundTask && match.bot.sessionId && match.bot.sessionId !== sessionId && openSession && <Button
+      size="xs"
+      variant="ghost"
+      className="omx-return-main-btn"
+      onClick={() => openSession(match.bot.sessionId)}
+    >
+      {t('returnToMainChat')}
+    </Button>}
+
     {isForegroundRunning && <Button
       size="xs"
       variant="outline"
@@ -499,27 +583,17 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
                   {t('stopTask')}
                 </Button>}
               </div>
-              {active && botsClient?.sendTask && <div className="omx-task-send-row">
-                <div className="omx-task-send-input">
-                  <InputField
-                    aria-label={t('followUpPlaceholder')}
-                    placeholder={t('followUpPlaceholder')}
-                    value={draft}
-                    disabled={readOnly || busyKey === `send:${task.id}`}
-                    onChange={event => setDraftByTask(prev => ({ ...prev, [task.id]: event.target.value }))}
-                  />
-                </div>
-                <Button
-                  size="xs"
-                  variant="primary"
-                  leadingIcon={<IconPaperPlaneOutlineRegular size={12} />}
-                  disabled={readOnly || !draft.trim() || busyKey !== undefined}
-                  loading={busyKey === `send:${task.id}`}
-                  onClick={() => void handleSendTask(task)}
-                >
-                  {t('sendFollowUp')}
-                </Button>
-              </div>}
+              {active && botsClient?.sendTask && <TaskFollowUpRow
+                t={t}
+                taskId={task.id}
+                draft={draft}
+                mode={modeByTask[task.id] ?? 'steer'}
+                readOnly={readOnly}
+                busyKey={busyKey}
+                onDraftChange={value => setDraftByTask(prev => ({ ...prev, [task.id]: value }))}
+                onModeChange={value => setModeByTask(prev => ({ ...prev, [task.id]: value }))}
+                onSend={() => void handleSendTask(task)}
+              />}
             </div>
           })}
         </div>}
@@ -538,7 +612,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
   </div>
 }
 
-export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsClientProp }) {
+export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsClientProp, openSession }) {
   const botsClient = botsClientProp ?? hooks?.bots
   const snapshot = useResolvedSnapshot(useBots, botsClient)
   const bots = snapshot?.bots ?? []
@@ -550,11 +624,59 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
   const [busyKey, setBusyKey] = useState()
   const [actionError, setActionError] = useState()
   const [rejectingId, setRejectingId] = useState(null)
+  const [dockOpen, setDockOpen] = useState(false)
+  const [dockPos, setDockPos] = useState({ top: 120, left: 16, width: 416, maxHeight: 360 })
+  const [draftByTask, setDraftByTask] = useState({})
+  const [modeByTask, setModeByTask] = useState({})
 
   const mountedRef = useRef(true)
+  const pillRef = useRef(null)
+  const dockPopoverRef = useRef(null)
+  const hoverOpenTimerRef = useRef(null)
+  const hoverCloseTimerRef = useRef(null)
   const scopeKeyRef = useRef(scopeKey)
   const scopeVersionRef = useRef(0)
   const inFlightRef = useRef(null)
+
+  function clearHoverTimers() {
+    if (hoverOpenTimerRef.current !== null) {
+      clearTimeout(hoverOpenTimerRef.current)
+      hoverOpenTimerRef.current = null
+    }
+    if (hoverCloseTimerRef.current !== null) {
+      clearTimeout(hoverCloseTimerRef.current)
+      hoverCloseTimerRef.current = null
+    }
+  }
+
+  function openDock() {
+    setDockPos(computeDockPopoverPosition(pillRef.current, dockPopoverRef.current))
+    setDockOpen(true)
+  }
+
+  function scheduleHoverOpen() {
+    if (hoverCloseTimerRef.current !== null) {
+      clearTimeout(hoverCloseTimerRef.current)
+      hoverCloseTimerRef.current = null
+    }
+    if (dockOpen || hoverOpenTimerRef.current !== null) return
+    hoverOpenTimerRef.current = setTimeout(() => {
+      hoverOpenTimerRef.current = null
+      openDock()
+    }, 150)
+  }
+
+  function scheduleHoverClose() {
+    if (hoverOpenTimerRef.current !== null) {
+      clearTimeout(hoverOpenTimerRef.current)
+      hoverOpenTimerRef.current = null
+    }
+    if (!dockOpen || hoverCloseTimerRef.current !== null) return
+    hoverCloseTimerRef.current = setTimeout(() => {
+      hoverCloseTimerRef.current = null
+      setDockOpen(false)
+    }, 150)
+  }
 
   if (scopeKeyRef.current !== scopeKey) {
     scopeKeyRef.current = scopeKey
@@ -564,25 +686,79 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
 
   if (lastScopeKey !== scopeKey) {
     setLastScopeKey(scopeKey)
+    clearHoverTimers()
     setBusyKey(undefined)
     setActionError(undefined)
     setRejectingId(null)
+    setDockOpen(false)
+    setDraftByTask({})
+    setModeByTask({})
   }
+
+  const activeTasks = match && snapshot ? tasksForChat(snapshot, sessionId).filter(isActiveTask) : []
+  const activeWorks = match && snapshot ? dedupWorksForTasks(worksForBot(snapshot, match.bot.id, match.task), activeTasks) : []
+  const paused = match && snapshot ? pausedWorksForBot(snapshot, match.bot.id, match.task) : []
+  const approvals = match && snapshot ? approvalsForChat(snapshot, sessionId, match.bot.id, match.task) : []
+  const hasWorkerDock = activeTasks.length > 0 || activeWorks.length > 0
 
   useEffect(() => {
     mountedRef.current = true
-    return () => { mountedRef.current = false }
+    return () => {
+      mountedRef.current = false
+      clearHoverTimers()
+    }
   }, [])
 
-  if (!match || !snapshot) return null
+  useEffect(() => {
+    if (!hasWorkerDock) {
+      clearHoverTimers()
+      if (dockOpen) setDockOpen(false)
+      return undefined
+    }
+    if (!dockOpen) return undefined
+    const updatePos = () => setDockPos(computeDockPopoverPosition(pillRef.current, dockPopoverRef.current))
+    updatePos()
+    const rafId = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+      ? window.requestAnimationFrame(updatePos)
+      : null
+    const onKeyDown = event => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      clearHoverTimers()
+      setDockOpen(false)
+      pillRef.current?.focus?.()
+    }
+    const onPointerDown = event => {
+      const target = event.target
+      if (dockPopoverRef.current?.contains(target) || pillRef.current?.contains(target)) return
+      clearHoverTimers()
+      setDockOpen(false)
+    }
+    window.addEventListener('resize', updatePos)
+    document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      if (rafId !== null && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(rafId)
+      window.removeEventListener('resize', updatePos)
+      document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [dockOpen, hasWorkerDock])
 
-  const paused = pausedWorksForBot(snapshot, match.bot.id, match.task)
-  const approvals = approvalsForChat(snapshot, sessionId, match.bot.id, match.task)
-  if (paused.length === 0 && approvals.length === 0) return null
+  if (!match || !snapshot) return null
+  if (!hasWorkerDock && paused.length === 0 && approvals.length === 0) return null
 
   const readOnly = snapshot.readOnly === true
   const botNameById = new Map(bots.map(b => [b.id, b.name]))
   const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
+  const runningCount = activeTasks.length + activeWorks.length
+  const dockPopoverStyle = {
+    '--omnimux-bots-popover-top': `${dockPos.top}px`,
+    '--omnimux-bots-popover-left': `${dockPos.left}px`,
+    '--omnimux-bots-popover-width': `${dockPos.width}px`,
+    '--omnimux-bots-popover-max-height': `${dockPos.maxHeight}px`,
+  }
 
   async function runGuarded(key, fn) {
     if (inFlightRef.current !== null || busyKey !== undefined) return
@@ -595,6 +771,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
     try {
       return await fn()
     } catch (cause) {
+      console.debug?.('omnimux-bots: task UI action failed', cause?.code ?? cause?.message ?? cause)
       if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
         setActionError(cause?.code ?? 'internal')
       }
@@ -607,9 +784,210 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
     }
   }
 
+  async function handleSendTask(task) {
+    if (!botsClient?.sendTask || readOnly) return
+    const draft = String(draftByTask[task.id] ?? '')
+    const text = draft.trim()
+    if (!text) return
+    if (inFlightRef.current !== null || busyKey !== undefined) return
+    const callScopeKey = scopeKeyRef.current
+    const callVersion = scopeVersionRef.current
+    const callToken = {}
+    inFlightRef.current = callToken
+    setBusyKey(`send:${task.id}`)
+    setActionError(undefined)
+    setDraftByTask(prev => ({ ...prev, [task.id]: '' }))
+    const mode = modeByTask[task.id] ?? 'steer'
+    try {
+      await botsClient.sendTask(task.id, { text, steer: mode !== 'queue', mode })
+    } catch (cause) {
+      console.debug?.('omnimux-bots: task UI action failed', cause?.code ?? cause?.message ?? cause)
+      if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+        setDraftByTask(prev => ({ ...prev, [task.id]: draft }))
+        setActionError(cause?.code ?? 'internal')
+      }
+    } finally {
+      if (inFlightRef.current === callToken) inFlightRef.current = null
+      if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+        setBusyKey(undefined)
+      }
+    }
+  }
+
   return <section className="omx-task-dock" aria-label={t('taskDockLabel')}>
     {readOnly && <p className="omx-bot-caption">{t('readOnlyWindowHint')}</p>}
     {actionError && <p className="omx-task-error" role="alert">{t(errorKey(actionError))}</p>}
+
+    {hasWorkerDock && <div className="omx-worker-dock-bar">
+      <Button
+        ref={pillRef}
+        size="xs"
+        variant={approvals.length > 0 ? 'secondary' : 'outline'}
+        className="omx-worker-dock-pill"
+        leadingIcon={<IconChecklistOutlineRegular size={13} />}
+        aria-expanded={dockOpen}
+        aria-haspopup="dialog"
+        aria-label={t('workerDockTitle')}
+        onMouseEnter={scheduleHoverOpen}
+        onMouseLeave={scheduleHoverClose}
+        onClick={() => {
+          clearHoverTimers()
+          if (dockOpen) setDockOpen(false)
+          else openDock()
+        }}
+      >
+        <span>{t('workerDockTitle')}</span>
+        {runningCount > 0 && <Badge size="sm" variant="brand" className="omx-worker-dock-running">
+          {t('workerDockRunning', { count: runningCount })}
+        </Badge>}
+        {approvals.length > 0 && <Badge size="sm" variant="warning" className="omx-worker-dock-approvals">
+          {t('workerDockApprovals', { count: approvals.length })}
+        </Badge>}
+      </Button>
+    </div>}
+
+    {hasWorkerDock && dockOpen && createPortalSafe(
+      <div
+        ref={dockPopoverRef}
+        className="omx-worker-dock-popover"
+        role="dialog"
+        aria-label={t('workerDockTitle')}
+        style={dockPopoverStyle}
+        onMouseEnter={() => {
+          if (hoverCloseTimerRef.current !== null) {
+            clearTimeout(hoverCloseTimerRef.current)
+            hoverCloseTimerRef.current = null
+          }
+        }}
+        onMouseLeave={scheduleHoverClose}
+      >
+        <div className="omx-task-popover-head">
+          <div className="omx-task-meta">
+            <span className="omx-task-popover-title">{t('workerDockTitle')}</span>
+            {readOnly && <Badge size="sm" variant="neutral">{t('readonly')}</Badge>}
+          </div>
+          <IconButton
+            size="xs"
+            variant="ghost"
+            aria-label={t('close')}
+            onClick={() => {
+              clearHoverTimers()
+              setDockOpen(false)
+              pillRef.current?.focus?.()
+            }}
+          >
+            <IconCloseOutline16 size={14} />
+          </IconButton>
+        </div>
+
+        {activeTasks.length > 0 && <div className="omx-task-section">
+          <span className="omx-task-section-title">{t('activeTasks')}</span>
+          {activeTasks.map(task => {
+            const draft = draftByTask[task.id] ?? ''
+            const askKey = askStateLabelKey(task.askState)
+            const canOpenTask = Boolean(task.sessionId && task.sessionId !== sessionId && openSession)
+            return <div key={task.id} className="omx-task-card">
+              <div className="omx-task-meta">
+                {canOpenTask ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="omx-task-name"
+                    onClick={() => {
+                      clearHoverTimers()
+                      setDockOpen(false)
+                      openSession(task.sessionId)
+                    }}
+                  >
+                    {task.title}
+                  </Button>
+                ) : (
+                  <span className="omx-task-name">{task.title}</span>
+                )}
+                <Badge size="sm" variant={taskStatusBadgeVariant(task.status)}>{t(taskStatusLabelKey(task.status))}</Badge>
+                <Badge size="sm" variant="neutral">{t(originLabelKey(task.origin))}</Badge>
+                {askKey && <Badge size="sm" variant={task.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
+              </div>
+              <div className="omx-task-actions">
+                {canOpenTask && <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    clearHoverTimers()
+                    setDockOpen(false)
+                    openSession(task.sessionId)
+                  }}
+                >
+                  {t('openTaskSession')}
+                </Button>}
+                {botsClient?.stopTask && <Button
+                  size="xs"
+                  variant="outline"
+                  leadingIcon={<IconStopFillRegular size={11} />}
+                  disabled={readOnly || busyKey !== undefined}
+                  loading={busyKey === `stop:${task.id}`}
+                  onClick={() => void runGuarded(`stop:${task.id}`, () => botsClient.stopTask(task.id, {}))}
+                >
+                  {t('stopTask')}
+                </Button>}
+              </div>
+              {botsClient?.sendTask && <TaskFollowUpRow
+                t={t}
+                taskId={task.id}
+                draft={draft}
+                mode={modeByTask[task.id] ?? 'steer'}
+                readOnly={readOnly}
+                busyKey={busyKey}
+                onDraftChange={value => setDraftByTask(prev => ({ ...prev, [task.id]: value }))}
+                onModeChange={value => setModeByTask(prev => ({ ...prev, [task.id]: value }))}
+                onSend={() => void handleSendTask(task)}
+              />}
+            </div>
+          })}
+        </div>}
+
+        {activeWorks.length > 0 && <div className="omx-task-section">
+          <span className="omx-task-section-title">{t('delegations')}</span>
+          {activeWorks.map(work => {
+            const askKey = askStateLabelKey(work.askState)
+            const canOpenWork = Boolean(work.sessionId && work.sessionId !== sessionId && openSession)
+            return <div key={work.workId} className="omx-work-card">
+              <div className="omx-task-meta">
+                {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
+                <span className="omx-task-name">
+                  {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
+                </span>
+                <Badge size="sm" variant="default">{t(workStatusLabelKey(work.status))}</Badge>
+                {askKey && <Badge size="sm" variant={work.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
+              </div>
+              <div className="omx-task-actions">
+                {canOpenWork && <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    clearHoverTimers()
+                    setDockOpen(false)
+                    openSession(work.sessionId)
+                  }}
+                >
+                  {t('openTaskSession')}
+                </Button>}
+                {botsClient?.cancelWork && <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={readOnly || busyKey !== undefined}
+                  loading={busyKey === `cancel:${work.workId}`}
+                  onClick={() => void runGuarded(`cancel:${work.workId}`, () => botsClient.cancelWork(work.workId, {}))}
+                >
+                  {t('cancelWork')}
+                </Button>}
+              </div>
+            </div>
+          })}
+        </div>}
+      </div>,
+      document.body,
+    )}
 
     {approvals.map(entry => {
       const isRejecting = rejectingId === entry.id

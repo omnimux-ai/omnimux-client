@@ -61,10 +61,15 @@ export function createBotTaskTools({
 
   const taskSendTool = defineTool({
     name: 'omnimux_bot_task_send',
-    description: 'Send a follow-up to an active background task without interrupting running shell jobs. For a Bot delegation, save it as a revision for the next available turn.',
+    description: 'Send a follow-up to an active background task. Supports steer (default), queue, or turn-only interrupt (abort active turn without killing running shell jobs). For a Bot delegation, saves a revision for the next turn.',
     parameters: {
       task: { type: 'string', required: true, description: 'Task id or exact title from omnimux_bot_task_list.' },
       text: { type: 'string', required: true, description: 'Follow-up instruction for the running background task.' },
+      mode: {
+        type: 'string',
+        enum: ['queue', 'steer', 'interrupt'],
+        description: "Optional delivery mode: 'steer' (default), 'queue', or 'interrupt' (abort only the active turn while keeping the task and shell jobs running).",
+      },
     },
     output: textOutput,
     async execute(args, exec) {
@@ -83,7 +88,13 @@ export function createBotTaskTools({
         followUpToolRequests.set(exec.token, requestId)
       }
       const work = hasCoordDb() ? coordDb().getWork(taskWorkIdOf(task)) : undefined
-      await deliverToTask(task.id, { text: args?.text, sourceAgent: exec.agent, requestId, signal: exec.signal })
+      await deliverToTask(task.id, {
+        text: args?.text,
+        ...(args?.mode !== undefined ? { mode: args.mode } : {}),
+        sourceAgent: exec.agent,
+        requestId,
+        signal: exec.signal,
+      })
       const acknowledgement = isOrdinaryDelegation(work) ? 'Saved follow-up for' : 'Sent follow-up to'
       return `${acknowledgement} task "${task.title}" (${task.id}).`
     },

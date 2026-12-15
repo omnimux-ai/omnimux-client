@@ -23,7 +23,9 @@ export function createBotTaskEvents({
   warn,
   runtime,
   settling,
+  stopPendingSessions,
   delivering,
+  steeringInterrupts = new Map(),
   handoffing,
   pendingAutoHandoffMsgs,
   claimedAutoHandoffMsgs,
@@ -178,6 +180,10 @@ export function createBotTaskEvents({
         return
       }
       if (event?.type === 'turn/start') {
+        const steerTok = steeringInterrupts.get(id)
+        if (steerTok && steerTok.delivered && !delivering.has(steerTok.taskId)) {
+          steeringInterrupts.delete(id)
+        }
         const turnNum = event.data?.turn
         const prevStripped = strippedEmptyTurnSessions.get(id)
         if (prevStripped && Number.isInteger(turnNum) && Number.isInteger(prevStripped.turn) && prevStripped.turn !== turnNum) {
@@ -228,6 +234,14 @@ export function createBotTaskEvents({
       }
       const reason = event.data?.reason
       if (reason?.kind === 'aborted' && reason.reason?.kind === 'disposed') return
+      if (reason?.kind === 'aborted' && !stopPendingSessions?.has(id)) {
+        const steerTok = steeringInterrupts.get(id)
+        if (steerTok && steerTok.taskId === found.task.id) {
+          steerTok.consumed = true
+          steeringInterrupts.delete(id)
+          return
+        }
+      }
 
       turnEndDepth.set(id, (turnEndDepth.get(id) ?? 0) + 1)
       let turnEndPromise
@@ -386,6 +400,14 @@ export function createBotTaskEvents({
       || (currentTask.origin === 'fg-handoff' && Boolean(currentTask.workId || fallbackPeerWork) && dbWork?.originKind !== 'task')
 
     const abortedTurn = reason?.kind === 'aborted'
+    if (abortedTurn) {
+      const steerTok = steeringInterrupts.get(currentTask.sessionId)
+      if (steerTok && steerTok.taskId === currentTask.id && !stopPendingSessions?.has(currentTask.sessionId)) {
+        steerTok.consumed = true
+        steeringInterrupts.delete(currentTask.sessionId)
+        return
+      }
+    }
     if (abortedTurn && !isPeerWork) {
       await settleTask(currentBot, currentTask, 'stopped', {
         error: String(reason.reason?.reason ?? reason.reason?.kind ?? 'cancelled'),

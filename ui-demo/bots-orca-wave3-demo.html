@@ -1,0 +1,2155 @@
+<!doctype html>
+<html lang="zh-CN" data-viewport="desktop">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>OmniMux Bots Wave 3 UI 演示</title>
+<style>
+  body {
+    --dsw-static-amber-100: rgb(254, 245, 231);
+    --dsw-static-amber-400: rgb(252, 211, 77);
+    --dsw-static-amber-500: rgb(245, 158, 11);
+    --dsw-static-amber-800: rgb(146, 64, 14);
+    --dsw-static-amber-900: rgb(44, 34, 18);
+    --dsw-static-blue-100: rgb(219, 234, 254);
+    --dsw-static-blue-400: rgb(96, 165, 250);
+    --dsw-static-blue-500: rgb(59, 130, 246);
+    --dsw-static-blue-900: rgb(14, 48, 116);
+    --dsw-static-deepseek-100: rgb(228, 237, 253);
+    --dsw-static-deepseek-400: rgb(138, 180, 255);
+    --dsw-static-deepseek-500: rgb(45, 96, 206);
+    --dsw-static-deepseek-800: rgb(32, 46, 74);
+    --dsw-static-green-100: rgb(226, 247, 234);
+    --dsw-static-green-400: rgb(110, 231, 160);
+    --dsw-static-green-700: rgb(21, 128, 61);
+    --dsw-static-green-900: rgb(22, 48, 34);
+    --dsw-static-neutral-00: rgb(255, 255, 255);
+    --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
+    --dsw-static-neutral-bluish-50: rgb(249, 250, 251);
+    --dsw-static-neutral-bluish-60: rgb(245, 246, 247);
+    --dsw-static-neutral-bluish-75: rgb(241, 243, 245);
+    --dsw-static-neutral-bluish-100: rgb(235, 238, 242);
+    --dsw-static-neutral-bluish-300: rgb(207, 211, 214);
+    --dsw-static-neutral-bluish-400: rgb(180, 185, 192);
+    --dsw-static-neutral-bluish-600: rgb(88, 94, 103);
+    --dsw-static-neutral-bluish-700: rgb(82, 88, 96);
+    --dsw-static-neutral-bluish-750: rgb(67, 69, 74);
+    --dsw-static-neutral-bluish-800: rgb(53, 54, 56);
+    --dsw-static-neutral-bluish-850: rgb(44, 44, 46);
+    --dsw-static-neutral-bluish-875: rgb(35, 35, 36);
+    --dsw-static-neutral-bluish-900: rgb(27, 27, 28);
+    --dsw-static-neutral-bluish-950: rgb(21, 21, 23);
+    --dsw-static-neutral-bluish-1000: rgb(15, 17, 21);
+    --dsw-static-red-50: rgb(254, 242, 242);
+    --dsw-static-red-400: rgb(252, 138, 138);
+    --dsw-static-red-700: rgb(185, 28, 28);
+    --dsw-static-red-900: rgb(69, 18, 18);
+
+    --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-00);
+    --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-50);
+    --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-00);
+    --dsw-alias-bg-module-platform: var(--dsw-static-neutral-bluish-75);
+    --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-50);
+    --dsw-specific-sidebar-nav-item-active: var(--dsw-static-neutral-bluish-100);
+    --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+    --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.1);
+    --dsw-alias-border-l1: rgba(0, 0, 0, 0.07);
+    --dsw-alias-border-l2: rgba(0, 0, 0, 0.12);
+    --dsw-alias-border-l3: rgba(0, 0, 0, 0.2);
+    --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-1000);
+    --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-700);
+    --dsw-alias-label-tertiary: var(--dsw-static-neutral-bluish-600);
+    --dsw-alias-state-business-primary: var(--dsw-static-deepseek-500);
+    --dsw-alias-state-business-tertiary: var(--dsw-static-deepseek-100);
+    --dsw-alias-state-success-primary: var(--dsw-static-green-700);
+    --dsw-alias-state-success-tertiary: var(--dsw-static-green-100);
+    --dsw-alias-state-warn-primary: var(--dsw-static-amber-500);
+    --dsw-alias-state-warn-label: var(--dsw-static-amber-800);
+    --dsw-alias-state-warn-tertiary: var(--dsw-static-amber-100);
+    --dsw-alias-state-error-primary: var(--dsw-static-red-700);
+    --dsw-alias-state-error-secondary: var(--dsw-static-red-50);
+    --dsw-alias-button-primary-fill: var(--dsw-static-neutral-bluish-1000);
+    --dsw-alias-button-primary-hover: var(--dsw-static-neutral-bluish-750);
+    --dsw-alias-label-primary-inverted: var(--dsw-static-neutral-bluish-00);
+    --dsw-radius-xs: 6px;
+    --dsw-radius-sm: 8px;
+    --dsw-radius-md: 10px;
+    --dsw-radius-lg: 14px;
+    --dsw-shadow-lv3: 0 12px 32px rgba(15, 23, 42, 0.16);
+  }
+
+  html[data-ds-dark-theme] body,
+  body[data-ds-dark-theme] {
+    --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-950);
+    --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-875);
+    --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-850);
+    --dsw-alias-bg-module-platform: var(--dsw-static-neutral-bluish-800);
+    --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-900);
+    --dsw-specific-sidebar-nav-item-active: var(--dsw-static-neutral-bluish-750);
+    --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+    --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.08);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.15);
+    --dsw-alias-border-l3: rgba(255, 255, 255, 0.24);
+    --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-50);
+    --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-300);
+    --dsw-alias-label-tertiary: var(--dsw-static-neutral-bluish-400);
+    --dsw-alias-state-business-primary: var(--dsw-static-deepseek-400);
+    --dsw-alias-state-business-tertiary: var(--dsw-static-deepseek-800);
+    --dsw-alias-state-success-primary: var(--dsw-static-green-400);
+    --dsw-alias-state-success-tertiary: var(--dsw-static-green-900);
+    --dsw-alias-state-warn-primary: var(--dsw-static-amber-500);
+    --dsw-alias-state-warn-label: var(--dsw-static-amber-400);
+    --dsw-alias-state-warn-tertiary: var(--dsw-static-amber-900);
+    --dsw-alias-state-error-primary: var(--dsw-static-red-400);
+    --dsw-alias-state-error-secondary: var(--dsw-static-red-900);
+    --dsw-alias-button-primary-fill: var(--dsw-static-neutral-bluish-50);
+    --dsw-alias-button-primary-hover: var(--dsw-static-neutral-bluish-100);
+    --dsw-alias-label-primary-inverted: var(--dsw-static-neutral-bluish-950);
+    --dsw-shadow-lv3: 0 14px 36px rgba(0, 0, 0, 0.56);
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .demo-shell {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 14px 18px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  html[data-viewport="narrow"] .demo-shell {
+    max-width: 390px;
+    padding: 8px 8px 20px;
+    gap: 8px;
+  }
+
+  /* Compact single-row demo toolbar */
+  .demo-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--dsw-alias-bg-layer-1);
+    border-radius: var(--dsw-radius-md);
+  }
+  .demo-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    text-wrap: balance;
+  }
+  .demo-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--dsw-radius-xs);
+    background: var(--dsw-alias-bg-module-platform);
+  }
+  .demo-pill {
+    position: relative;
+    appearance: none;
+    min-height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .demo-pill::after {
+    content: "";
+    position: absolute;
+    inset: -8px -2px;
+  }
+  .demo-pill:hover {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .demo-pill[aria-pressed="true"] {
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-state-business-primary);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+
+  /* Unified buttons */
+  .omx-btn {
+    position: relative;
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 30px;
+    padding: 0 11px;
+    border-radius: var(--dsw-radius-xs);
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .omx-btn::after {
+    content: "";
+    position: absolute;
+    inset: -8px -4px;
+  }
+  .omx-btn:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .omx-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .omx-btn[data-size="sm"] {
+    min-height: 26px;
+    padding: 0 9px;
+  }
+  .omx-btn[data-variant="primary"] {
+    border-color: var(--dsw-alias-button-primary-fill);
+    background: var(--dsw-alias-button-primary-fill);
+    color: var(--dsw-alias-label-primary-inverted);
+  }
+  .omx-btn[data-variant="primary"]:hover:not(:disabled) {
+    background: var(--dsw-alias-button-primary-hover);
+  }
+  .omx-btn[data-variant="danger"] {
+    border-color: var(--dsw-alias-state-error-primary);
+    background: var(--dsw-alias-state-error-secondary);
+    color: var(--dsw-alias-state-error-primary);
+  }
+  .omx-btn[data-variant="warn"] {
+    border-color: var(--dsw-alias-state-warn-primary);
+    background: var(--dsw-alias-state-warn-tertiary);
+    color: var(--dsw-alias-state-warn-label);
+  }
+  .omx-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible {
+    outline: 2px solid var(--dsw-alias-state-business-primary);
+    outline-offset: 2px;
+  }
+
+  /* Mobile pane navigation (< 960px or narrow mode) */
+  .narrow-pane-nav {
+    display: none;
+    gap: 4px;
+    padding: 4px;
+    border-radius: var(--dsw-radius-sm);
+    background: var(--dsw-alias-bg-module-platform);
+  }
+  html[data-viewport="narrow"] .narrow-pane-nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  @media (max-width: 960px) {
+    .narrow-pane-nav {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  .pane-nav-btn {
+    appearance: none;
+    min-height: 44px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--dsw-radius-xs);
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .pane-nav-btn[aria-selected="true"] {
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-state-business-primary);
+  }
+
+  /* 3-pane workspace shell */
+  .workspace-frame {
+    display: grid;
+    grid-template-columns: 280px minmax(0, 1fr) 304px;
+    min-height: 610px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-lg);
+    background: var(--dsw-alias-bg-base);
+    overflow: hidden;
+    position: relative;
+  }
+  html[data-viewport="narrow"] .workspace-frame {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 580px;
+  }
+  @media (max-width: 960px) {
+    .workspace-frame {
+      grid-template-columns: minmax(0, 1fr);
+      min-height: 580px;
+    }
+  }
+  html[data-viewport="narrow"] .workspace-frame[data-narrow-pane="chat"] .sim-sidebar,
+  html[data-viewport="narrow"] .workspace-frame[data-narrow-pane="chat"] .sim-inspector,
+  html[data-viewport="narrow"] .workspace-frame[data-narrow-pane="sidebar"] .sim-main,
+  html[data-viewport="narrow"] .workspace-frame[data-narrow-pane="sidebar"] .sim-inspector,
+  html[data-viewport="narrow"] .workspace-frame[data-narrow-pane="inspector"] .sim-sidebar,
+  html[data-viewport="narrow"] .workspace-frame[data-narrow-pane="inspector"] .sim-main {
+    display: none;
+  }
+  @media (max-width: 960px) {
+    .workspace-frame[data-narrow-pane="chat"] .sim-sidebar,
+    .workspace-frame[data-narrow-pane="chat"] .sim-inspector,
+    .workspace-frame[data-narrow-pane="sidebar"] .sim-main,
+    .workspace-frame[data-narrow-pane="sidebar"] .sim-inspector,
+    .workspace-frame[data-narrow-pane="inspector"] .sim-sidebar,
+    .workspace-frame[data-narrow-pane="inspector"] .sim-main {
+      display: none;
+    }
+  }
+
+  /* Left sidebar */
+  .sim-sidebar {
+    background: var(--dsw-specific-sidebar-fill);
+    border-right: 1px solid var(--dsw-alias-border-l2);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 10px;
+    gap: 8px;
+  }
+  html[data-viewport="narrow"] .sim-sidebar {
+    border-right: 0;
+  }
+  .sidebar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 4px 6px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+  }
+  .sidebar-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-secondary);
+  }
+  .sidebar-hover-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    opacity: 0.72;
+    transition: opacity 0.15s ease;
+  }
+  .sim-sidebar:hover .sidebar-hover-actions,
+  .sim-sidebar:focus-within .sidebar-hover-actions {
+    opacity: 1;
+  }
+  .sidebar-search-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: var(--dsw-radius-xs);
+    background: var(--dsw-alias-bg-layer-2);
+    border: 1px solid var(--dsw-alias-border-l1);
+    opacity: 0.88;
+    transition: opacity 0.15s ease, border-color 0.15s ease;
+  }
+  .sim-sidebar:hover .sidebar-search-bar,
+  .sim-sidebar:focus-within .sidebar-search-bar,
+  .sidebar-search-bar[data-active="true"] {
+    opacity: 1;
+    border-color: var(--dsw-alias-border-l2);
+  }
+  .sidebar-search-input {
+    width: 100%;
+    min-width: 0;
+    min-height: 36px;
+    border: 0;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 13px;
+    line-height: 24px;
+  }
+  html[data-viewport="narrow"] .sidebar-search-input,
+  html[data-viewport="narrow"] .sim-composer-input,
+  html[data-viewport="narrow"] .omx-select,
+  html[data-viewport="narrow"] .omx-input {
+    font-size: 16px;
+  }
+  .sidebar-search-input::placeholder {
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .omx-bot-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow-y: auto;
+  }
+  .omx-bot-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .omx-bot-row {
+    position: relative;
+    appearance: none;
+    width: 100%;
+    text-align: left;
+    border: 0;
+    border-radius: var(--dsw-radius-xs);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    padding: 7px 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+  }
+  .omx-bot-row:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .omx-bot-row[aria-current="true"] {
+    background: var(--dsw-specific-sidebar-nav-item-active);
+  }
+  .omx-bot-avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 600;
+    flex: none;
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .omx-bot-meta {
+    min-width: 0;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .omx-bot-name-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .omx-bot-name {
+    font-size: 13px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .omx-bot-sub {
+    font-size: 12px;
+    color: var(--dsw-alias-label-tertiary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Child tasks list */
+  .omx-task-children {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-left: 20px;
+    margin-top: 2px;
+  }
+  .omx-task-row {
+    appearance: none;
+    width: 100%;
+    text-align: left;
+    border: 0;
+    border-radius: var(--dsw-radius-xs);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    min-height: 36px;
+    padding: 6px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .omx-task-row:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .omx-task-row[aria-current="true"] {
+    background: var(--dsw-specific-sidebar-nav-item-active);
+    color: var(--dsw-alias-label-primary);
+  }
+  .omx-task-row-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+  .omx-task-state-text {
+    flex: none;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--dsw-alias-label-tertiary);
+  }
+  .omx-task-state-text[data-state="running"] {
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .omx-history-toggle {
+    appearance: none;
+    width: 100%;
+    text-align: left;
+    border: 0;
+    border-radius: var(--dsw-radius-xs);
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    min-height: 36px;
+    padding: 6px 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+  }
+  .omx-history-toggle:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  /* Interactive waiting badge */
+  .omx-waiting-btn {
+    position: relative;
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 4px;
+    border: 1px solid var(--dsw-alias-state-warn-primary);
+    background: var(--dsw-alias-state-warn-tertiary);
+    color: var(--dsw-alias-state-warn-label);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    flex: none;
+    white-space: nowrap;
+  }
+  .omx-waiting-btn::after {
+    content: "";
+    position: absolute;
+    inset: -9px -4px;
+  }
+  .omx-inline-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .omx-inline-tag[data-tone="info"] {
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .omx-inline-tag[data-tone="warn"] {
+    background: var(--dsw-alias-state-warn-tertiary);
+    color: var(--dsw-alias-state-warn-label);
+  }
+  .omx-inline-tag[data-tone="success"] {
+    background: var(--dsw-alias-state-success-tertiary);
+    color: var(--dsw-alias-state-success-primary);
+  }
+  .omx-inline-tag[data-tone="error"] {
+    background: var(--dsw-alias-state-error-secondary);
+    color: var(--dsw-alias-state-error-primary);
+  }
+  .omx-inline-tag[data-tone="neutral"] {
+    background: var(--dsw-alias-bg-module-platform);
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  /* Center conversation pane */
+  .sim-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: var(--dsw-alias-bg-base);
+    position: relative;
+  }
+  .sim-main-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+  }
+  .sim-header-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .sim-session-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    text-wrap: balance;
+  }
+  .sim-header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .sim-chat-stream {
+    flex: 1 1 auto;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+  }
+  .sim-msg {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    border-radius: var(--dsw-radius-sm);
+    background: var(--dsw-alias-bg-layer-1);
+    max-width: 92%;
+  }
+  .sim-msg[data-role="user"] {
+    align-self: flex-end;
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-label-primary);
+  }
+  .sim-msg[data-role="system"] {
+    align-self: stretch;
+    max-width: 100%;
+    border-left: 3px solid var(--dsw-alias-state-warn-primary);
+    background: var(--dsw-alias-bg-layer-1);
+  }
+  .sim-msg-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .sim-msg-text {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  /* Composer + Worker Dock bottom area */
+  .sim-bottom-dock {
+    padding: 10px 14px 14px;
+    border-top: 1px solid var(--dsw-alias-border-l1);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--dsw-alias-bg-base);
+    position: relative;
+  }
+  .worker-dock-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .worker-dock-pill {
+    position: relative;
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-height: 32px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+  }
+  .worker-dock-pill::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
+  .worker-dock-pill:hover,
+  .worker-dock-pill[aria-expanded="true"] {
+    background: var(--dsw-alias-interactive-bg-hover);
+    border-color: var(--dsw-alias-state-business-primary);
+  }
+  .worker-count-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .worker-count-chip[data-tone="warn"] {
+    background: var(--dsw-alias-state-warn-tertiary);
+    color: var(--dsw-alias-state-warn-label);
+  }
+
+  .legacy-dock-card {
+    padding: 10px 12px;
+    border-radius: var(--dsw-radius-sm);
+    background: var(--dsw-alias-bg-layer-1);
+    border-left: 3px solid var(--dsw-alias-state-warn-primary);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .sim-composer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--dsw-radius-md);
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+  }
+  .sim-composer-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 36px;
+    line-height: 24px;
+    border: 0;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 13px;
+  }
+  @media (max-width: 480px) {
+    .sidebar-search-input,
+    .sim-composer-input,
+    .omx-select,
+    .omx-input {
+      font-size: 16px;
+      min-height: 44px;
+    }
+    .omx-btn::after {
+      inset: -10px -4px;
+    }
+    .omx-btn[data-size="sm"]::after {
+      inset: -10px -4px;
+    }
+  }
+  .sim-composer-input::placeholder {
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  /* Right Inspector pane */
+  .sim-inspector {
+    border-left: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 12px;
+    gap: 12px;
+  }
+  html[data-viewport="narrow"] .sim-inspector {
+    border-left: 0;
+  }
+  .inspector-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .inspector-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .inspector-tabs {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--dsw-radius-xs);
+    background: var(--dsw-alias-bg-module-platform);
+  }
+  .inspector-tab {
+    position: relative;
+    appearance: none;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .inspector-tab[aria-selected="true"] {
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+  }
+  .inspector-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .field-block {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .field-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-secondary);
+  }
+  .omx-select,
+  .omx-input {
+    width: 100%;
+    min-height: 36px;
+    padding: 6px 10px;
+    border-radius: var(--dsw-radius-xs);
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 13px;
+  }
+  .field-hint {
+    margin: 0;
+    font-size: 12px;
+    color: var(--dsw-alias-label-tertiary);
+    line-height: 1.45;
+  }
+  .divider-line {
+    height: 1px;
+    background: var(--dsw-alias-border-l1);
+  }
+
+  /* Portaled Opaque Popovers (Worker Dock / Header Tasks / Waiting Detail) */
+  .omx-popover {
+    position: fixed;
+    z-index: 60;
+    width: 416px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 20px);
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--dsw-radius-md);
+    background: var(--dsw-alias-bg-layer-2);
+    border: 1px solid var(--dsw-alias-border-l3);
+    box-shadow: var(--dsw-shadow-lv3);
+    overflow: hidden;
+  }
+  .omx-popover[data-kind="waiting"] {
+    width: 316px;
+  }
+  .omx-popover[hidden] {
+    display: none;
+  }
+  .omx-popover-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-layer-2);
+  }
+  .omx-popover-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .omx-popover-body {
+    overflow-y: auto;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: var(--dsw-alias-bg-layer-2);
+  }
+  .popover-task-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border-radius: var(--dsw-radius-sm);
+    background: var(--dsw-alias-bg-layer-1);
+  }
+  .popover-task-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .popover-task-title {
+    font-size: 13px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mode-row {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .mode-chip {
+    position: relative;
+    appearance: none;
+    min-height: 26px;
+    padding: 0 9px;
+    border-radius: 4px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .mode-chip::after {
+    content: "";
+    position: absolute;
+    inset: -5px -2px;
+  }
+  .mode-chip[aria-pressed="true"] {
+    background: var(--dsw-alias-state-business-tertiary);
+    border-color: var(--dsw-alias-state-business-primary);
+    color: var(--dsw-alias-state-business-primary);
+    font-weight: 500;
+  }
+  .steer-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .waiting-detail-item {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: var(--dsw-radius-sm);
+    background: var(--dsw-alias-bg-layer-1);
+  }
+  .waiting-detail-text {
+    margin: 0;
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+  }
+</style>
+</head>
+<body>
+<div class="demo-shell">
+  <header class="demo-topbar">
+    <h1 class="demo-title">OmniMux Bots Wave 3 对话操控演示</h1>
+    <div class="demo-controls">
+      <div class="seg-group" role="group" aria-label="方案对比">
+        <button class="demo-pill" type="button" id="mode-before-btn" aria-pressed="false">改造前 (Wave 2)</button>
+        <button class="demo-pill" type="button" id="mode-after-btn" aria-pressed="true">改造后 (Wave 3)</button>
+      </div>
+      <div class="seg-group" role="group" aria-label="主题切换">
+        <button class="demo-pill" type="button" id="theme-light-btn" aria-pressed="true">亮色</button>
+        <button class="demo-pill" type="button" id="theme-dark-btn" aria-pressed="false">暗色</button>
+      </div>
+      <div class="seg-group" role="group" aria-label="视口宽度">
+        <button class="demo-pill" type="button" id="vp-desktop-btn" aria-pressed="true">桌面 1440</button>
+        <button class="demo-pill" type="button" id="vp-narrow-btn" aria-pressed="false">窄屏 390</button>
+      </div>
+      <button class="omx-btn" type="button" id="reset-demo-btn">重置演示</button>
+    </div>
+  </header>
+
+  <nav class="narrow-pane-nav" aria-label="窄屏面板切换">
+    <button class="pane-nav-btn" type="button" data-narrow-target="sidebar" aria-selected="false">团队侧栏</button>
+    <button class="pane-nav-btn" type="button" data-narrow-target="chat" aria-selected="true">对话主区</button>
+    <button class="pane-nav-btn" type="button" data-narrow-target="inspector" aria-selected="false">Bot 设置</button>
+  </nav>
+
+  <main class="workspace-frame" id="workspace-frame" data-narrow-pane="chat">
+    <!-- Left Sidebar -->
+    <aside class="sim-sidebar" aria-label="团队侧栏">
+      <div class="sidebar-head">
+        <span class="sidebar-title">团队助理</span>
+        <div class="sidebar-hover-actions" id="sidebar-hover-actions">
+          <button class="omx-btn" data-size="sm" type="button" id="sidebar-new-task-btn">新建任务</button>
+        </div>
+      </div>
+
+      <div class="sidebar-search-bar" id="sidebar-search-bar" data-active="false">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.75" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M10.7 10.7L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+        <input
+          class="sidebar-search-input"
+          id="sidebar-search-input"
+          type="search"
+          aria-label="搜索 Bot 或任务"
+          placeholder="搜索 Bot 或任务"
+        />
+      </div>
+
+      <div class="omx-bot-list" id="sidebar-tree"></div>
+    </aside>
+
+    <!-- Center Conversation Pane -->
+    <section class="sim-main" aria-label="对话区域">
+      <header class="sim-main-header">
+        <div class="sim-header-left">
+          <h2 class="sim-session-title" id="main-session-title">主助理</h2>
+          <span class="omx-inline-tag" id="header-task-kind-badge" data-tone="info" hidden>后台任务</span>
+          <span class="omx-inline-tag" id="header-task-status-badge" data-tone="info" hidden>执行中</span>
+        </div>
+        <div class="sim-header-actions">
+          <button class="omx-btn" data-size="sm" type="button" id="return-main-btn" hidden>返回主对话</button>
+          <button
+            class="omx-btn"
+            data-size="sm"
+            type="button"
+            id="header-task-pill"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            aria-controls="worker-dock-popover"
+          >后台任务 (2)</button>
+        </div>
+      </header>
+
+      <div class="sim-chat-stream" id="chat-stream"></div>
+
+      <div class="sim-bottom-dock">
+        <div class="worker-dock-bar" id="worker-dock-wrap"></div>
+        <div class="legacy-dock-card" id="legacy-dock-card" hidden>
+          <div class="row-actions">
+            <span class="omx-inline-tag" data-tone="warn">待审批</span>
+            <span class="field-label">策划编辑 请求写入外部发布目录</span>
+          </div>
+          <div class="row-actions">
+            <button class="omx-btn" data-size="sm" data-variant="primary" type="button" id="legacy-allow-btn">允许一次</button>
+            <button class="omx-btn" data-size="sm" type="button" id="legacy-reject-btn">驳回</button>
+          </div>
+        </div>
+        <form class="sim-composer" id="composer-form">
+          <input
+            class="sim-composer-input"
+            id="composer-input"
+            type="text"
+            aria-label="发送消息给当前会话"
+            placeholder="输入需求给当前对话或后台任务"
+          />
+          <button class="omx-btn" data-variant="primary" type="submit" id="composer-send-btn">发送</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Right Inspector Pane -->
+    <aside class="sim-inspector" aria-label="Bot 检查器">
+      <div class="inspector-head">
+        <h2 class="inspector-title" id="inspector-heading">主助理 设置</h2>
+        <div class="inspector-tabs" role="tablist" aria-label="检查器分页">
+          <button class="inspector-tab" type="button" role="tab" id="insp-tab-settings" aria-selected="true">设置</button>
+          <button class="inspector-tab" type="button" role="tab" id="insp-tab-tasks" aria-selected="false">任务</button>
+        </div>
+      </div>
+
+      <div class="inspector-group" id="insp-panel-settings">
+        <div class="field-block">
+          <label class="field-label" for="perm-select">默认权限策略</label>
+          <select class="omx-select" id="perm-select"></select>
+          <p class="field-hint" id="perm-hint"></p>
+        </div>
+        <div class="divider-line"></div>
+        <div class="field-block">
+          <span class="field-label">隐私隔离模式</span>
+          <p class="field-hint" id="privacy-summary">普通团队成员 可随项目切换工作区，遵循全局默认权限</p>
+        </div>
+        <div class="divider-line"></div>
+        <div class="field-block">
+          <span class="field-label">Turn-Only Interrupt 令牌状态</span>
+          <p class="field-hint" id="interrupt-state-hint">未触发本轮打断（正常执行中）</p>
+        </div>
+      </div>
+
+      <div class="inspector-group" id="insp-panel-tasks" hidden></div>
+    </aside>
+  </main>
+</div>
+
+<!-- Portaled Worker Dock / Task Popover -->
+<div
+  class="omx-popover"
+  id="worker-dock-popover"
+  role="dialog"
+  aria-label="后台任务"
+  hidden
+>
+  <div class="omx-popover-head">
+    <h3 class="omx-popover-title" id="worker-popover-title">后台任务工作台</h3>
+    <button class="omx-btn" data-size="sm" type="button" id="worker-popover-close">关闭</button>
+  </div>
+  <div class="omx-popover-body" id="worker-popover-body"></div>
+</div>
+
+<!-- Portaled Waiting Detail Popover -->
+<div
+  class="omx-popover"
+  data-kind="waiting"
+  id="waiting-detail-popover"
+  role="dialog"
+  aria-label="等待阻塞详情"
+  hidden
+>
+  <div class="omx-popover-head">
+    <h3 class="omx-popover-title">阻塞详情</h3>
+    <button class="omx-btn" data-size="sm" type="button" id="waiting-popover-close">关闭</button>
+  </div>
+  <div class="omx-popover-body" id="waiting-popover-body"></div>
+</div>
+
+<script>
+(function () {
+  const DEFAULT_PRESET_NAME = '工作区可写'
+
+  function createInitialState() {
+    return {
+      mode: 'after',
+      theme: 'light',
+      viewport: 'desktop',
+      narrowPane: 'chat',
+      inspectorTab: 'settings',
+      searchQuery: '',
+      historyExpanded: false,
+      activeSessionId: 'fg-main',
+      selectedBotId: 'main',
+      workerPopoverOpen: false,
+      workerAnchorId: 'worker-dock-pill',
+      waitingPopoverOpen: false,
+      pendingApprovalOpen: true,
+      lastInterruptGen: 0,
+      bots: [
+        {
+          id: 'main',
+          name: '主助理',
+          role: '团队协调与结果汇总',
+          avatar: '主',
+          sessionId: 'fg-main',
+          permission: '',
+          privateMode: false,
+          waiting: {
+            active: true,
+            workRef: '#W12',
+            targetBotName: '策划编辑',
+            elapsedSec: 42,
+            reason: '等待 策划编辑 完成 #W12（已等待 42s）',
+          },
+          tasks: [
+            {
+              id: 'task-run-1',
+              sessionId: 'sess-task-run-1',
+              title: '对比三端安装包校验和',
+              status: 'running',
+              activeTurn: 1,
+              interruptToken: null,
+              modeDraft: 'interrupt',
+              draftText: '跳过 Windows 符号缓存，直接核对 SHA256 清单',
+              messages: [
+                { role: 'user', meta: '主对话派发', text: '核对 macOS arm64、x64 与 Windows 安装包校验和并生成对照表。' },
+                { role: 'assistant', meta: '回合 #1 进行中', text: '正在扫描 release 目录与签名清单，准备比对三个架构产物。' },
+              ],
+            },
+            {
+              id: 'task-run-2',
+              sessionId: 'sess-task-run-2',
+              title: '整理多 Bot 权限基线清单',
+              status: 'running',
+              activeTurn: 1,
+              interruptToken: null,
+              modeDraft: 'steer',
+              draftText: '',
+              messages: [
+                { role: 'user', meta: '主对话派发', text: '汇总当前所有 Bot 的权限预设与隐私隔离配置。' },
+                { role: 'assistant', meta: '回合 #1 进行中', text: '正在逐项读取默认权限策略与房间级覆写规则。' },
+              ],
+            },
+            { id: 'task-done-6', sessionId: 'sess-task-done-6', title: '核验 Wave 2 E2E 用例', status: 'done', messages: [{ role: 'assistant', meta: '已完成', text: '已完成 Wave 2 E2E 用例核验与归档。' }] },
+            { id: 'task-done-5', sessionId: 'sess-task-done-5', title: '导出静态门禁检查报告', status: 'done', messages: [{ role: 'assistant', meta: '已完成', text: '全部静态门禁与设计令牌扫描通过。' }] },
+            { id: 'task-done-4', sessionId: 'sess-task-done-4', title: '同步插件工具契约文档', status: 'stopped', messages: [{ role: 'assistant', meta: '已停止', text: '用户手动停止该同步任务。' }] },
+            { id: 'task-done-3', sessionId: 'sess-task-done-3', title: '归档上周回归日志', status: 'done', messages: [{ role: 'assistant', meta: '已完成', text: '已完成上周回归日志提取与归档。' }] },
+            { id: 'task-done-2', sessionId: 'sess-task-done-2', title: '复核词表去中点检查', status: 'done', messages: [{ role: 'assistant', meta: '已完成', text: '已确认交互界面零中点分隔符。' }] },
+            { id: 'task-done-1', sessionId: 'sess-task-done-1', title: '清理早期草稿索引', status: 'done', messages: [{ role: 'assistant', meta: '已完成', text: '已清理历史草稿缓存记录。' }] },
+          ],
+        },
+        {
+          id: 'planner',
+          name: '策划编辑',
+          role: '内容审校与结构梳理',
+          avatar: '策',
+          sessionId: 'sess-planner',
+          permission: 'workspace-write',
+          privateMode: true,
+          waiting: {
+            active: true,
+            workRef: '#APR-9',
+            targetBotName: '系统审批',
+            elapsedSec: 18,
+            reason: '等待审批：写入外部发布目录',
+          },
+          tasks: [],
+        },
+      ],
+      conversations: {
+        'fg-main': [
+          { role: 'user', meta: '13:20 用户', text: '并行推进安装包校验、权限梳理，并在需要时直接打断转向。' },
+          { role: 'assistant', meta: '13:21 主助理', text: '已启动 2 个后台任务；目前也在等待 策划编辑 完成委派 #W12。' },
+        ],
+        'sess-planner': [
+          { role: 'user', meta: '13:19 主助理委派', text: '请整理发版说明草案并写入目标发布目录。' },
+          { role: 'system', meta: '等待审批', text: '触发外部写入审批：等待用户在收件箱或工作栏放行。' },
+        ],
+      },
+    }
+  }
+
+  let state = createInitialState()
+  let hoverOpenTimer = null
+  let hoverCloseTimer = null
+  let suppressWaitFocusBotId = null
+
+  const frameEl = document.getElementById('workspace-frame')
+  const modeBeforeBtn = document.getElementById('mode-before-btn')
+  const modeAfterBtn = document.getElementById('mode-after-btn')
+  const themeLightBtn = document.getElementById('theme-light-btn')
+  const themeDarkBtn = document.getElementById('theme-dark-btn')
+  const vpDesktopBtn = document.getElementById('vp-desktop-btn')
+  const vpNarrowBtn = document.getElementById('vp-narrow-btn')
+  const resetDemoBtn = document.getElementById('reset-demo-btn')
+
+  const sidebarHoverActionsEl = document.getElementById('sidebar-hover-actions')
+  const sidebarSearchBarEl = document.getElementById('sidebar-search-bar')
+  const sidebarSearchInput = document.getElementById('sidebar-search-input')
+  const sidebarTreeEl = document.getElementById('sidebar-tree')
+
+  const mainTitleEl = document.getElementById('main-session-title')
+  const headerTaskKindBadgeEl = document.getElementById('header-task-kind-badge')
+  const headerTaskStatusBadgeEl = document.getElementById('header-task-status-badge')
+  const returnMainBtn = document.getElementById('return-main-btn')
+  const headerTaskPillBtn = document.getElementById('header-task-pill')
+  const chatStreamEl = document.getElementById('chat-stream')
+
+  const workerDockWrapEl = document.getElementById('worker-dock-wrap')
+  const legacyDockCardEl = document.getElementById('legacy-dock-card')
+  const legacyAllowBtn = document.getElementById('legacy-allow-btn')
+  const legacyRejectBtn = document.getElementById('legacy-reject-btn')
+  const composerFormEl = document.getElementById('composer-form')
+  const composerInputEl = document.getElementById('composer-input')
+
+  const inspectorHeadingEl = document.getElementById('inspector-heading')
+  const inspTabSettings = document.getElementById('insp-tab-settings')
+  const inspTabTasks = document.getElementById('insp-tab-tasks')
+  const inspPanelSettings = document.getElementById('insp-panel-settings')
+  const inspPanelTasks = document.getElementById('insp-panel-tasks')
+  const permSelectEl = document.getElementById('perm-select')
+  const permHintEl = document.getElementById('perm-hint')
+  const privacySummaryEl = document.getElementById('privacy-summary')
+  const interruptStateHintEl = document.getElementById('interrupt-state-hint')
+
+  const workerPopoverEl = document.getElementById('worker-dock-popover')
+  const workerPopoverBodyEl = document.getElementById('worker-popover-body')
+  const workerPopoverCloseBtn = document.getElementById('worker-popover-close')
+
+  const waitingPopoverEl = document.getElementById('waiting-detail-popover')
+  const waitingPopoverBodyEl = document.getElementById('waiting-popover-body')
+  const waitingPopoverCloseBtn = document.getElementById('waiting-popover-close')
+
+  function findSessionContext(sessionId) {
+    for (const bot of state.bots) {
+      if (bot.sessionId === sessionId) return { bot, task: null }
+      const task = bot.tasks.find(item => item.sessionId === sessionId)
+      if (task) return { bot, task }
+    }
+    return { bot: state.bots[0], task: null }
+  }
+
+  function findTaskById(taskId) {
+    for (const bot of state.bots) {
+      const task = bot.tasks.find(item => item.id === taskId)
+      if (task) return { bot, task }
+    }
+    return null
+  }
+
+  function activeRunningTasks() {
+    return state.bots.flatMap(bot => bot.tasks.filter(t => t.status === 'running').map(task => ({ bot, task })))
+  }
+
+  function statusText(status) {
+    if (status === 'running') return '执行中'
+    if (status === 'stopped') return '已停止'
+    return '已完成'
+  }
+
+  function statusTone(status) {
+    if (status === 'running') return 'info'
+    if (status === 'stopped') return 'error'
+    return 'success'
+  }
+
+  function applyThemeAndViewport() {
+    const isDark = state.theme === 'dark'
+    document.documentElement.toggleAttribute('data-ds-dark-theme', isDark)
+    document.body.toggleAttribute('data-ds-dark-theme', isDark)
+    document.documentElement.setAttribute('data-viewport', state.viewport)
+    frameEl.setAttribute('data-narrow-pane', state.narrowPane)
+
+    modeBeforeBtn.setAttribute('aria-pressed', String(state.mode === 'before'))
+    modeAfterBtn.setAttribute('aria-pressed', String(state.mode === 'after'))
+    themeLightBtn.setAttribute('aria-pressed', String(!isDark))
+    themeDarkBtn.setAttribute('aria-pressed', String(isDark))
+    vpDesktopBtn.setAttribute('aria-pressed', String(state.viewport === 'desktop'))
+    vpNarrowBtn.setAttribute('aria-pressed', String(state.viewport === 'narrow'))
+
+    document.querySelectorAll('.pane-nav-btn').forEach(btn => {
+      btn.setAttribute('aria-selected', String(btn.dataset.narrowTarget === state.narrowPane))
+    })
+  }
+
+  function clampPopoverPosition(popoverEl, triggerEl, placement) {
+    const vw = window.innerWidth || 1280
+    const vh = window.innerHeight || 800
+    const isWaiting = placement === 'right-down'
+    const width = Math.min(isWaiting ? 316 : 416, Math.max(260, vw - 16))
+    popoverEl.style.width = `${width}px`
+    const rect = triggerEl?.getBoundingClientRect?.()
+    if (!rect || (rect.width === 0 && rect.height === 0)) {
+      popoverEl.style.left = `${Math.max(8, (vw - width) / 2)}px`
+      popoverEl.style.top = '72px'
+      return
+    }
+
+    const popRect = popoverEl.getBoundingClientRect()
+    const measuredH = popRect.height > 0 ? Math.min(popRect.height, vh - 20) : 340
+    let left = Math.max(8, Math.min(rect.left, vw - width - 8))
+    let top
+    if (placement === 'up') {
+      top = rect.top - measuredH - 8
+      if (top < 8) top = Math.min(vh - measuredH - 8, rect.bottom + 8)
+    } else if (placement === 'down-left') {
+      left = Math.max(8, Math.min(rect.right - width, vw - width - 8))
+      top = rect.bottom + 8
+      if (top + measuredH > vh - 8) top = Math.max(8, rect.top - measuredH - 8)
+    } else {
+      top = rect.bottom + 6
+      if (top + measuredH > vh - 8) top = Math.max(8, vh - measuredH - 8)
+    }
+    popoverEl.style.left = `${Math.round(left)}px`
+    popoverEl.style.top = `${Math.round(top)}px`
+  }
+
+  function renderSidebar() {
+    const isAfter = state.mode === 'after'
+    sidebarHoverActionsEl.hidden = !isAfter
+    sidebarSearchBarEl.hidden = !isAfter
+    const q = isAfter ? state.searchQuery.trim().toLowerCase() : ''
+    sidebarSearchBarEl.setAttribute('data-active', String(q.length > 0))
+    if (sidebarSearchInput.value !== state.searchQuery) {
+      sidebarSearchInput.value = state.searchQuery
+    }
+
+    sidebarTreeEl.textContent = ''
+    for (const bot of state.bots) {
+      const botMatch = !q || bot.name.toLowerCase().includes(q)
+      const matchingTasks = bot.tasks.filter(t => !q || botMatch || t.title.toLowerCase().includes(q))
+      if (!botMatch && matchingTasks.length === 0) continue
+
+      const group = document.createElement('div')
+      group.className = 'omx-bot-group'
+
+      const row = document.createElement('button')
+      row.type = 'button'
+      row.className = 'omx-bot-row'
+      row.setAttribute('aria-current', String(state.activeSessionId === bot.sessionId))
+      row.addEventListener('click', () => {
+        state.selectedBotId = bot.id
+        state.activeSessionId = bot.sessionId
+        state.waitingPopoverOpen = false
+        state.narrowPane = 'chat'
+        render()
+      })
+
+      const avatar = document.createElement('span')
+      avatar.className = 'omx-bot-avatar'
+      avatar.textContent = bot.avatar
+
+      const meta = document.createElement('span')
+      meta.className = 'omx-bot-meta'
+
+      const nameLine = document.createElement('span')
+      nameLine.className = 'omx-bot-name-line'
+      const nameEl = document.createElement('span')
+      nameEl.className = 'omx-bot-name'
+      nameEl.textContent = bot.name
+      nameLine.appendChild(nameEl)
+
+      if (bot.waiting.active) {
+        if (isAfter) {
+          const waitBtn = document.createElement('button')
+          waitBtn.type = 'button'
+          waitBtn.className = 'omx-waiting-btn'
+          waitBtn.id = `wait-badge-${bot.id}`
+          waitBtn.setAttribute('aria-haspopup', 'dialog')
+          waitBtn.setAttribute('aria-expanded', String(state.waitingPopoverOpen && state.waitingAnchorBotId === bot.id))
+          waitBtn.textContent = '等待中'
+          waitBtn.addEventListener('click', event => {
+            event.stopPropagation()
+            suppressWaitFocusBotId = null
+            const wasOpenForBot = state.waitingPopoverOpen && state.waitingAnchorBotId === bot.id
+            state.waitingAnchorBotId = bot.id
+            state.waitingPopoverOpen = !wasOpenForBot
+            render()
+          })
+          waitBtn.addEventListener('pointerenter', () => {
+            if (state.mode !== 'after') return
+            suppressWaitFocusBotId = null
+            state.waitingAnchorBotId = bot.id
+            state.waitingPopoverOpen = true
+            render()
+          })
+          waitBtn.addEventListener('focus', () => {
+            if (state.mode !== 'after') return
+            if (suppressWaitFocusBotId === bot.id) {
+              suppressWaitFocusBotId = null
+              return
+            }
+            state.waitingAnchorBotId = bot.id
+            state.waitingPopoverOpen = true
+            render()
+          })
+          nameLine.appendChild(waitBtn)
+        } else {
+          const waitTag = document.createElement('span')
+          waitTag.className = 'omx-inline-tag'
+          waitTag.dataset.tone = 'warn'
+          waitTag.textContent = '等待中'
+          nameLine.appendChild(waitTag)
+        }
+      }
+
+      const subEl = document.createElement('span')
+      subEl.className = 'omx-bot-sub'
+      subEl.textContent = bot.role
+
+      meta.appendChild(nameLine)
+      meta.appendChild(subEl)
+      row.appendChild(avatar)
+      row.appendChild(meta)
+      group.appendChild(row)
+
+      if (matchingTasks.length > 0) {
+        const listEl = document.createElement('div')
+        listEl.className = 'omx-task-children'
+
+        const activeList = matchingTasks.filter(t => t.status === 'running')
+        const terminalList = matchingTasks.filter(t => t.status !== 'running')
+
+        let visibleTasks
+        let hiddenTerminal = []
+        if (!isAfter || q) {
+          visibleTasks = [...activeList, ...terminalList]
+        } else {
+          const recentTerminal = terminalList.slice(0, 3)
+          const olderTerminal = terminalList.slice(3)
+          if (state.historyExpanded) {
+            visibleTasks = [...activeList, ...terminalList]
+          } else {
+            const selectedOlder = olderTerminal.filter(t => t.sessionId === state.activeSessionId)
+            visibleTasks = [...activeList, ...recentTerminal, ...selectedOlder]
+            hiddenTerminal = olderTerminal.filter(t => t.sessionId !== state.activeSessionId)
+          }
+        }
+
+        for (const task of visibleTasks) {
+          const taskBtn = document.createElement('button')
+          taskBtn.type = 'button'
+          taskBtn.className = 'omx-task-row'
+          taskBtn.dataset.taskId = task.id
+          taskBtn.setAttribute('aria-current', String(state.activeSessionId === task.sessionId))
+          taskBtn.addEventListener('click', () => {
+            state.selectedBotId = bot.id
+            state.activeSessionId = task.sessionId
+            state.narrowPane = 'chat'
+            render()
+          })
+
+          const tTitle = document.createElement('span')
+          tTitle.className = 'omx-task-row-title'
+          tTitle.textContent = task.title
+          const tState = document.createElement('span')
+          tState.className = 'omx-task-state-text'
+          tState.dataset.state = task.status
+          tState.textContent = statusText(task.status)
+
+          taskBtn.appendChild(tTitle)
+          taskBtn.appendChild(tState)
+          listEl.appendChild(taskBtn)
+        }
+
+        if (isAfter && !q && (hiddenTerminal.length > 0 || state.historyExpanded && terminalList.length > 3)) {
+          const olderCount = terminalList.slice(3).length
+          const histBtn = document.createElement('button')
+          histBtn.type = 'button'
+          histBtn.className = 'omx-history-toggle'
+          histBtn.id = `history-toggle-${bot.id}`
+          histBtn.setAttribute('aria-expanded', String(state.historyExpanded))
+          histBtn.textContent = state.historyExpanded ? `收起历史任务（${olderCount}）` : `历史任务（${olderCount}）`
+          histBtn.addEventListener('click', () => {
+            state.historyExpanded = !state.historyExpanded
+            render()
+          })
+          listEl.appendChild(histBtn)
+        }
+
+        group.appendChild(listEl)
+      }
+
+      sidebarTreeEl.appendChild(group)
+    }
+  }
+
+  function renderMainPane() {
+    const isAfter = state.mode === 'after'
+    const { bot, task } = findSessionContext(state.activeSessionId)
+    const running = activeRunningTasks()
+
+    mainTitleEl.textContent = task ? `${bot.name} 任务：${task.title}` : bot.name
+    const showTaskBadge = isAfter && Boolean(task)
+    headerTaskKindBadgeEl.hidden = !showTaskBadge
+    headerTaskStatusBadgeEl.hidden = !task
+    if (task) {
+      headerTaskStatusBadgeEl.textContent = statusText(task.status)
+      headerTaskStatusBadgeEl.dataset.tone = statusTone(task.status)
+    }
+    returnMainBtn.hidden = !(isAfter && Boolean(task))
+
+    headerTaskPillBtn.textContent = `后台任务 (${running.length})`
+    headerTaskPillBtn.setAttribute('aria-expanded', String(state.workerPopoverOpen && state.workerAnchorId === 'header-task-pill'))
+
+    const messages = task ? task.messages : (state.conversations[bot.sessionId] ?? [])
+    chatStreamEl.textContent = ''
+    for (const msg of messages) {
+      const card = document.createElement('article')
+      card.className = 'sim-msg'
+      card.dataset.role = msg.role
+      const meta = document.createElement('div')
+      meta.className = 'sim-msg-meta'
+      meta.textContent = msg.meta
+      const text = document.createElement('p')
+      text.className = 'sim-msg-text'
+      text.textContent = msg.text
+      card.appendChild(meta)
+      card.appendChild(text)
+      chatStreamEl.appendChild(card)
+    }
+
+    workerDockWrapEl.textContent = ''
+    const approvalCount = state.pendingApprovalOpen ? 1 : 0
+    if (isAfter && (running.length > 0 || approvalCount > 0)) {
+      workerDockWrapEl.hidden = false
+      const pill = document.createElement('button')
+      pill.type = 'button'
+      pill.className = 'worker-dock-pill'
+      pill.id = 'worker-dock-pill'
+      pill.setAttribute('aria-haspopup', 'dialog')
+      pill.setAttribute('aria-expanded', String(state.workerPopoverOpen && state.workerAnchorId === 'worker-dock-pill'))
+
+      const label = document.createElement('span')
+      label.textContent = '工作栏'
+      pill.appendChild(label)
+
+      const runCount = document.createElement('span')
+      runCount.className = 'worker-count-chip'
+      runCount.textContent = `${running.length} 个运行中`
+      pill.appendChild(runCount)
+
+      if (approvalCount > 0) {
+        const aprCount = document.createElement('span')
+        aprCount.className = 'worker-count-chip'
+        aprCount.dataset.tone = 'warn'
+        aprCount.textContent = `${approvalCount} 项待审批`
+        pill.appendChild(aprCount)
+      }
+
+      pill.addEventListener('click', () => {
+        if (state.workerPopoverOpen && state.workerAnchorId === 'worker-dock-pill') {
+          state.workerPopoverOpen = false
+        } else {
+          state.workerAnchorId = 'worker-dock-pill'
+          state.workerPopoverOpen = true
+        }
+        render()
+      })
+      pill.addEventListener('pointerenter', () => {
+        if (state.mode !== 'after') return
+        clearTimeout(hoverCloseTimer)
+        clearTimeout(hoverOpenTimer)
+        hoverOpenTimer = setTimeout(() => {
+          state.workerAnchorId = 'worker-dock-pill'
+          state.workerPopoverOpen = true
+          render()
+        }, 150)
+      })
+      pill.addEventListener('pointerleave', () => {
+        clearTimeout(hoverOpenTimer)
+        scheduleHoverClose()
+      })
+
+      workerDockWrapEl.appendChild(pill)
+      legacyDockCardEl.hidden = true
+    } else {
+      workerDockWrapEl.hidden = true
+      legacyDockCardEl.hidden = !state.pendingApprovalOpen
+    }
+  }
+
+  function scheduleHoverClose() {
+    clearTimeout(hoverCloseTimer)
+    hoverCloseTimer = setTimeout(() => {
+      const hoveredTrigger = document.getElementById('worker-dock-pill')?.matches(':hover')
+      const hoveredPopover = workerPopoverEl.matches(':hover')
+      if (!hoveredTrigger && !hoveredPopover && state.workerPopoverOpen) {
+        state.workerPopoverOpen = false
+        renderPopoversOnly()
+      }
+    }, 180)
+  }
+
+  function renderInspector() {
+    const isAfter = state.mode === 'after'
+    const bot = state.bots.find(b => b.id === state.selectedBotId) ?? state.bots[0]
+    inspectorHeadingEl.textContent = `${bot.name} 设置`
+
+    inspTabSettings.setAttribute('aria-selected', String(state.inspectorTab === 'settings'))
+    inspTabTasks.setAttribute('aria-selected', String(state.inspectorTab === 'tasks'))
+    inspPanelSettings.hidden = state.inspectorTab !== 'settings'
+    inspPanelTasks.hidden = state.inspectorTab !== 'tasks'
+
+    const defaultLabel = isAfter ? `默认（${DEFAULT_PRESET_NAME}）` : '默认'
+    const options = [
+      { value: '', label: defaultLabel, disabled: false },
+      { value: 'read-only', label: '只读预览', disabled: false },
+      { value: 'workspace-write', label: '工作区可写', disabled: false },
+      { value: 'never', label: '免审批放行', disabled: bot.privateMode },
+    ]
+    permSelectEl.textContent = ''
+    for (const opt of options) {
+      const el = document.createElement('option')
+      el.value = opt.value
+      el.textContent = opt.label
+      el.disabled = opt.disabled
+      permSelectEl.appendChild(el)
+    }
+    permSelectEl.value = bot.permission
+    permHintEl.textContent = isAfter
+      ? `空值将继承宿主默认策略「${DEFAULT_PRESET_NAME}」`
+      : '未展示实际继承的默认策略名称'
+
+    privacySummaryEl.textContent = bot.privateMode
+      ? '隐私隔离模式：已禁用免审批预设（never），仅限本地独立目录运行'
+      : '普通团队成员：可随项目切换工作区，遵循默认权限策略'
+
+    if (state.lastInterruptGen > 0) {
+      interruptStateHintEl.textContent = `已完成第 ${state.lastInterruptGen} 代本轮打断：仅终止上一回合，后台任务仍保持运行`
+    } else {
+      interruptStateHintEl.textContent = isAfter
+        ? '就绪：支持 排队 / 插话 / 打断本轮 三态转向指令'
+        : '改造前仅支持普通追加或直接停止整笔后台任务'
+    }
+
+    inspPanelTasks.textContent = ''
+    for (const task of bot.tasks) {
+      const item = document.createElement('div')
+      item.className = 'waiting-detail-item'
+      const top = document.createElement('div')
+      top.className = 'popover-task-top'
+      const title = document.createElement('span')
+      title.className = 'popover-task-title'
+      title.textContent = task.title
+      const badge = document.createElement('span')
+      badge.className = 'omx-inline-tag'
+      badge.dataset.tone = statusTone(task.status)
+      badge.textContent = statusText(task.status)
+      top.appendChild(title)
+      top.appendChild(badge)
+      item.appendChild(top)
+      inspPanelTasks.appendChild(item)
+    }
+  }
+
+  function applyTurnControl(botId, taskId, mode, instruction) {
+    const entry = findTaskById(taskId)
+    if (!entry || entry.task.status !== 'running') return
+    const { task } = entry
+    const cleanText = instruction.trim()
+    if (!cleanText) return
+
+    if (mode === 'interrupt') {
+      state.lastInterruptGen += 1
+      task.activeTurn += 1
+      task.interruptToken = `turn-gen-${state.lastInterruptGen}`
+      task.messages.push({
+        role: 'system',
+        meta: `第 ${state.lastInterruptGen} 代 Turn-Only Interrupt`,
+        text: `已中断第 ${task.activeTurn - 1} 回合（跳过 stopped 结算），任务保持运行并立即切入新指令。`,
+      })
+      task.messages.push({ role: 'user', meta: '打断并转向指令', text: cleanText })
+      task.messages.push({
+        role: 'assistant',
+        meta: `回合 #${task.activeTurn} 执行中`,
+        text: `收到本轮打断指令，已在同任务上下文内按「${cleanText}」开始新回合。`,
+      })
+    } else if (mode === 'steer') {
+      task.messages.push({ role: 'user', meta: '插话转向', text: cleanText })
+      task.messages.push({ role: 'assistant', meta: '回合内插话已注入', text: `已接纳插话并补充调整：${cleanText}` })
+    } else {
+      task.messages.push({ role: 'user', meta: '排队指令', text: cleanText })
+      task.messages.push({ role: 'assistant', meta: '已加入队列', text: `将在当前回合完成后执行：${cleanText}` })
+    }
+    task.draftText = ''
+    state.activeSessionId = task.sessionId
+    state.selectedBotId = botId
+    render()
+  }
+
+  function stopTaskExplicitly(taskId) {
+    const entry = findTaskById(taskId)
+    if (!entry || entry.task.status !== 'running') return
+    const { task } = entry
+    task.interruptToken = null
+    task.status = 'stopped'
+    task.cancelCause = 'user'
+    task.messages.push({
+      role: 'system',
+      meta: '用户手动停止',
+      text: '已清除转向令牌并结算任务状态为「已停止」。',
+    })
+    render()
+  }
+
+  function renderPopoversOnly() {
+    const isAfter = state.mode === 'after'
+    workerPopoverEl.hidden = !state.workerPopoverOpen
+    if (state.workerPopoverOpen) {
+      workerPopoverBodyEl.textContent = ''
+      const running = activeRunningTasks()
+      if (running.length === 0) {
+        const empty = document.createElement('p')
+        empty.className = 'waiting-detail-text'
+        empty.textContent = '当前没有运行中的后台任务。'
+        workerPopoverBodyEl.appendChild(empty)
+      } else {
+        for (const { bot, task } of running) {
+          const block = document.createElement('div')
+          block.className = 'popover-task-block'
+          block.dataset.popoverTaskId = task.id
+
+          const top = document.createElement('div')
+          top.className = 'popover-task-top'
+          const title = document.createElement('span')
+          title.className = 'popover-task-title'
+          title.textContent = `${bot.name}：${task.title}`
+          const tag = document.createElement('span')
+          tag.className = 'omx-inline-tag'
+          tag.dataset.tone = 'info'
+          tag.textContent = `回合 #${task.activeTurn}`
+          top.appendChild(title)
+          top.appendChild(tag)
+          block.appendChild(top)
+
+          if (isAfter) {
+            const modeRow = document.createElement('div')
+            modeRow.className = 'mode-row'
+            modeRow.setAttribute('role', 'group')
+            modeRow.setAttribute('aria-label', `${task.title} 发送模式`)
+            const modes = [
+              { id: 'queue', label: '排队' },
+              { id: 'steer', label: '插话' },
+              { id: 'interrupt', label: '打断本轮' },
+            ]
+            for (const m of modes) {
+              const mBtn = document.createElement('button')
+              mBtn.type = 'button'
+              mBtn.className = 'mode-chip'
+              mBtn.dataset.mode = m.id
+              mBtn.setAttribute('aria-pressed', String(task.modeDraft === m.id))
+              mBtn.textContent = m.label
+              mBtn.addEventListener('click', () => {
+                task.modeDraft = m.id
+                renderPopoversOnly()
+              })
+              modeRow.appendChild(mBtn)
+            }
+            block.appendChild(modeRow)
+          }
+
+          const steerRow = document.createElement('div')
+          steerRow.className = 'steer-row'
+          const input = document.createElement('input')
+          input.type = 'text'
+          input.className = 'omx-input'
+          input.value = task.draftText
+          input.setAttribute('aria-label', `${task.title} 转向指令`)
+          input.placeholder = isAfter ? '输入转向或排队指令' : '输入追加指令'
+          input.addEventListener('input', () => {
+            task.draftText = input.value
+          })
+
+          const sendBtn = document.createElement('button')
+          sendBtn.type = 'button'
+          sendBtn.className = 'omx-btn'
+          sendBtn.dataset.size = 'sm'
+          sendBtn.dataset.variant = 'primary'
+          sendBtn.textContent = isAfter && task.modeDraft === 'interrupt' ? '打断转向' : '发送'
+          sendBtn.addEventListener('click', () => {
+            const mode = isAfter ? task.modeDraft : 'steer'
+            const fallback = mode === 'interrupt' ? '按新范围立即切换执行' : '补充最新核对口径'
+            applyTurnControl(bot.id, task.id, mode, input.value || fallback)
+          })
+
+          steerRow.appendChild(input)
+          steerRow.appendChild(sendBtn)
+          block.appendChild(steerRow)
+
+          const actions = document.createElement('div')
+          actions.className = 'row-actions'
+
+          const jumpBtn = document.createElement('button')
+          jumpBtn.type = 'button'
+          jumpBtn.className = 'omx-btn'
+          jumpBtn.dataset.size = 'sm'
+          jumpBtn.textContent = '打开会话'
+          jumpBtn.addEventListener('click', () => {
+            state.selectedBotId = bot.id
+            state.activeSessionId = task.sessionId
+            state.workerPopoverOpen = false
+            state.narrowPane = 'chat'
+            render()
+          })
+
+          const stopBtn = document.createElement('button')
+          stopBtn.type = 'button'
+          stopBtn.className = 'omx-btn'
+          stopBtn.dataset.size = 'sm'
+          stopBtn.dataset.variant = 'danger'
+          stopBtn.textContent = '停止'
+          stopBtn.addEventListener('click', () => {
+            stopTaskExplicitly(task.id)
+          })
+
+          actions.appendChild(jumpBtn)
+          actions.appendChild(stopBtn)
+          block.appendChild(actions)
+          workerPopoverBodyEl.appendChild(block)
+        }
+      }
+      const triggerEl = document.getElementById(state.workerAnchorId) ?? headerTaskPillBtn
+      clampPopoverPosition(workerPopoverEl, triggerEl, state.workerAnchorId === 'worker-dock-pill' ? 'up' : 'down-left')
+    }
+
+    waitingPopoverEl.hidden = !state.waitingPopoverOpen
+    if (state.waitingPopoverOpen) {
+      waitingPopoverBodyEl.textContent = ''
+      const targetBot = state.bots.find(b => b.id === state.waitingAnchorBotId) ?? state.bots[0]
+      const item = document.createElement('div')
+      item.className = 'waiting-detail-item'
+      const p = document.createElement('p')
+      p.className = 'waiting-detail-text'
+      p.textContent = targetBot.waiting.reason
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'omx-btn'
+      btn.dataset.size = 'sm'
+      btn.dataset.variant = 'warn'
+      btn.textContent = '前往处理'
+      btn.addEventListener('click', () => {
+        state.selectedBotId = 'planner'
+        state.activeSessionId = 'sess-planner'
+        state.waitingPopoverOpen = false
+        state.narrowPane = 'chat'
+        render()
+      })
+      item.appendChild(p)
+      item.appendChild(btn)
+      waitingPopoverBodyEl.appendChild(item)
+      const anchorBtn = document.getElementById(`wait-badge-${targetBot.id}`)
+      clampPopoverPosition(waitingPopoverEl, anchorBtn, 'right-down')
+    }
+  }
+
+  function render() {
+    applyThemeAndViewport()
+    renderSidebar()
+    renderMainPane()
+    renderInspector()
+    renderPopoversOnly()
+  }
+
+  /* Global event wiring */
+  modeBeforeBtn.addEventListener('click', () => {
+    state.mode = 'before'
+    state.workerPopoverOpen = false
+    state.waitingPopoverOpen = false
+    render()
+  })
+  modeAfterBtn.addEventListener('click', () => {
+    state.mode = 'after'
+    render()
+  })
+  themeLightBtn.addEventListener('click', () => {
+    state.theme = 'light'
+    render()
+  })
+  themeDarkBtn.addEventListener('click', () => {
+    state.theme = 'dark'
+    render()
+  })
+  vpDesktopBtn.addEventListener('click', () => {
+    state.viewport = 'desktop'
+    render()
+  })
+  vpNarrowBtn.addEventListener('click', () => {
+    state.viewport = 'narrow'
+    render()
+  })
+  resetDemoBtn.addEventListener('click', () => {
+    state = createInitialState()
+    render()
+  })
+
+  document.querySelectorAll('.pane-nav-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.narrowPane = btn.dataset.narrowTarget || 'chat'
+      render()
+    })
+  })
+
+  sidebarSearchInput.addEventListener('input', () => {
+    state.searchQuery = sidebarSearchInput.value
+    render()
+  })
+  document.getElementById('sidebar-new-task-btn').addEventListener('click', () => {
+    const mainBot = state.bots[0]
+    const n = mainBot.tasks.length + 1
+    const newId = `task-new-${n}`
+    const newSess = `sess-${newId}`
+    mainBot.tasks.unshift({
+      id: newId,
+      sessionId: newSess,
+      title: `新增核验任务 #${n}`,
+      status: 'running',
+      activeTurn: 1,
+      interruptToken: null,
+      modeDraft: 'interrupt',
+      draftText: '',
+      messages: [
+        { role: 'user', meta: '侧栏新建任务', text: `启动新增核验任务 #${n}` },
+        { role: 'assistant', meta: '回合 #1 进行中', text: '任务已进入运行中队列。' },
+      ],
+    })
+    state.selectedBotId = 'main'
+    state.activeSessionId = newSess
+    render()
+  })
+
+  returnMainBtn.addEventListener('click', () => {
+    state.activeSessionId = state.bots.find(b => b.id === state.selectedBotId)?.sessionId ?? 'fg-main'
+    render()
+  })
+
+  headerTaskPillBtn.addEventListener('click', () => {
+    if (state.workerPopoverOpen && state.workerAnchorId === 'header-task-pill') {
+      state.workerPopoverOpen = false
+    } else {
+      state.workerAnchorId = 'header-task-pill'
+      state.workerPopoverOpen = true
+    }
+    render()
+  })
+
+  workerPopoverEl.addEventListener('pointerenter', () => clearTimeout(hoverCloseTimer))
+  workerPopoverEl.addEventListener('pointerleave', scheduleHoverClose)
+
+  workerPopoverCloseBtn.addEventListener('click', () => {
+    const anchorId = state.workerAnchorId
+    state.workerPopoverOpen = false
+    render()
+    document.getElementById(anchorId)?.focus?.()
+  })
+  waitingPopoverCloseBtn.addEventListener('click', () => {
+    const botId = state.waitingAnchorBotId
+    const anchorId = `wait-badge-${botId}`
+    suppressWaitFocusBotId = botId
+    state.waitingPopoverOpen = false
+    render()
+    document.getElementById(anchorId)?.focus?.()
+  })
+
+  legacyAllowBtn.addEventListener('click', () => {
+    state.pendingApprovalOpen = false
+    state.bots[1].waiting.active = false
+    render()
+  })
+  legacyRejectBtn.addEventListener('click', () => {
+    state.pendingApprovalOpen = false
+    state.bots[1].waiting.active = false
+    render()
+  })
+
+  composerFormEl.addEventListener('submit', event => {
+    event.preventDefault()
+    const text = composerInputEl.value.trim()
+    if (!text) return
+    const { bot, task } = findSessionContext(state.activeSessionId)
+    if (task) {
+      if (task.status === 'running' && state.mode === 'after') {
+        applyTurnControl(bot.id, task.id, 'steer', text)
+      } else {
+        task.messages.push({ role: 'user', meta: '补充消息', text })
+        render()
+      }
+    } else {
+      state.conversations[bot.sessionId] ??= []
+      state.conversations[bot.sessionId].push({ role: 'user', meta: '用户消息', text })
+      state.conversations[bot.sessionId].push({ role: 'assistant', meta: bot.name, text: `已收到并同步团队上下文：${text}` })
+      render()
+    }
+    composerInputEl.value = ''
+  })
+
+  inspTabSettings.addEventListener('click', () => {
+    state.inspectorTab = 'settings'
+    render()
+  })
+  inspTabTasks.addEventListener('click', () => {
+    state.inspectorTab = 'tasks'
+    render()
+  })
+  permSelectEl.addEventListener('change', () => {
+    const bot = state.bots.find(b => b.id === state.selectedBotId) ?? state.bots[0]
+    bot.permission = permSelectEl.value
+    render()
+  })
+
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return
+    if (state.workerPopoverOpen) {
+      event.preventDefault()
+      const anchorId = state.workerAnchorId
+      state.workerPopoverOpen = false
+      render()
+      document.getElementById(anchorId)?.focus?.()
+    } else if (state.waitingPopoverOpen) {
+      event.preventDefault()
+      const botId = state.waitingAnchorBotId
+      const anchorId = `wait-badge-${botId}`
+      suppressWaitFocusBotId = botId
+      state.waitingPopoverOpen = false
+      render()
+      document.getElementById(anchorId)?.focus?.()
+    }
+  })
+
+  document.addEventListener('pointerdown', event => {
+    const target = event.target
+    if (target.closest?.('.demo-topbar')) return
+    if (state.workerPopoverOpen) {
+      const anchor = document.getElementById(state.workerAnchorId)
+      if (!workerPopoverEl.contains(target) && !anchor?.contains(target)) {
+        state.workerPopoverOpen = false
+        renderPopoversOnly()
+      }
+    }
+    if (state.waitingPopoverOpen) {
+      const anchor = document.getElementById(`wait-badge-${state.waitingAnchorBotId}`)
+      if (!waitingPopoverEl.contains(target) && !anchor?.contains(target)) {
+        state.waitingPopoverOpen = false
+        renderPopoversOnly()
+      }
+    }
+  })
+
+  window.addEventListener('resize', renderPopoversOnly)
+  render()
+})()
+</script>
+</body>
+</html>

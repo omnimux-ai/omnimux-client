@@ -4,7 +4,7 @@ import { BOTS_SOURCE_KIND, TASK_FOLLOW_UP_DELIVERY_PREFIX, deliverPrompt, headOf
 import { checkDirectoryOverlap, cleanWorkDir, within } from './folders.js'
 import { canonicalDir } from './scheduler.js'
 import { cancelNativeSession, deliver, provisionSession } from './sessions.js'
-import { inferCancelCause, normalizeCancelCause } from '../protocol.js'
+import { inferCancelCause, normalizeCancelCause, normalizeTaskSendMode } from '../protocol.js'
 import { BotError, findBot, hash } from './state.js'
 import {
   BRIEF_KEPT,
@@ -38,6 +38,7 @@ export function createBotTaskLifecycle({
   settling,
   stopPendingSessions,
   delivering,
+  steeringInterrupts = new Map(),
   pendingAutoHandoffMsgs,
   claimedAutoHandoffMsgs,
   pendingStripAutoHandoffMsgs,
@@ -540,8 +541,46 @@ export function createBotTaskLifecycle({
     })
   }
 
+  let steeringInterruptSeq = 0
+
   function isOrdinaryDelegation(work) {
     return work?.kind === 'task' && work.originKind === 'bot' && work.roomId == null
+  }
+
+  async function interruptRunningTurn(sessionId, task) {
+    if (!sessionId || !task) return { interrupted: false, token: null }
+    const direct = ctx.agents?.get?.(sessionId)
+    const resolved = direct
+      ?? (await ctx.sessionController?.resolveAgent?.(sessionId)
+        ?.catch(err => {
+          warn('omnimux-bots: resolveAgent before turn interrupt failed', err)
+          return undefined
+        }))
+    const agent = resolved?.agent ?? resolved
+    if (!agent || agent.status !== 'running') return { interrupted: false, token: null }
+
+    const token = {
+      gen: ++steeringInterruptSeq,
+      taskId: task.id,
+      workId: taskWorkIdOf(task),
+      at: Date.now(),
+      delivered: false,
+      consumed: false,
+    }
+    steeringInterrupts.set(sessionId, token)
+    try {
+      if (typeof agent.cancel === 'function') {
+        await agent.cancel({ kind: 'hook', reason: 'omnimux-bots/turn-interrupt' }, { keepInbox: true })
+      } else {
+        await cancelNativeSession(ctx, sessionId)
+      }
+      return { interrupted: true, token }
+    } catch (cause) {
+      if (steeringInterrupts.get(sessionId)?.gen === token.gen) {
+        steeringInterrupts.delete(sessionId)
+      }
+      throw new BotError('unavailable', 'Could not interrupt the active task turn.', { cause })
+    }
   }
 
   function saveDelegatedTaskFollowUp(task, operation, { text, steer, deliveryKey }) {
@@ -571,15 +610,26 @@ export function createBotTaskLifecycle({
       .catch(error => warn('omnimux-bots: saved task follow-up could not be scheduled', error))
   }
 
-  async function deliverToTask(taskId, { text, steer = true, requestId = randomUUID(), sourceAgent, signal } = {}) {
+  async function deliverToTask(taskId, { text, steer = true, mode, requestId = randomUUID(), sourceAgent, signal } = {}) {
     const cleanText = String(text ?? '').trim()
     if (!cleanText) throw new BotError('invalid', 'Message text cannot be empty.')
+    const resolvedMode = normalizeTaskSendMode(mode, steer)
+    if (!resolvedMode) {
+      throw new BotError('invalid', 'Invalid task send mode; expected queue, steer, or interrupt.')
+    }
+    const hasExplicitMode = typeof mode === 'string' && mode.trim().length > 0
+    const effectiveSteer = resolvedMode !== 'queue'
     if (!sourceAgent && (typeof requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{1,160}$/u.test(requestId))) {
       throw new BotError('invalid', 'Invalid Bot request identity.')
     }
     const sourceSession = sourceAgent?.id ?? sourceAgent?.session?.id
     const key = hash(JSON.stringify(['sendTask', sourceSession, requestId]))
-    const fingerprint = hash(JSON.stringify({ taskId, text: cleanText, steer }))
+    const fingerprint = hash(JSON.stringify({
+      taskId,
+      text: cleanText,
+      steer: effectiveSteer,
+      ...(resolvedMode === 'interrupt' ? { mode: 'interrupt' } : {}),
+    }))
     const deliveryKey = `${TASK_FOLLOW_UP_DELIVERY_PREFIX}${key}`
 
     return runWithStateLock(async () => {
@@ -616,18 +666,39 @@ export function createBotTaskLifecycle({
           logicalAddress: taskAddress(taskId), stage: isOrdinaryDelegation(work) ? 'ready' : 'dispatching',
         }
       }
-      const result = { botId: operation.botId, taskId, sessionId: operation.sessionId }
-      if (operation.stage === 'complete') return result
+      const baseResult = {
+        botId: operation.botId,
+        taskId,
+        sessionId: operation.sessionId,
+        ...(hasExplicitMode ? { mode: resolvedMode } : {}),
+      }
+      if (operation.stage === 'complete') return baseResult
       if (operation.stage === 'ready') {
         // Persist the receipt policy before admission. Older dispatching
         // operations still recover only their original native delivery.
         if (!recover) {
           await commitState({ ...state, operations: { ...state.operations, [key]: operation } })
         }
-        saveDelegatedTaskFollowUp(task, operation, { text: cleanText, steer, deliveryKey })
+        saveDelegatedTaskFollowUp(task, operation, { text: cleanText, steer: effectiveSteer, deliveryKey })
+        let interruptedTurn = false
+        if (resolvedMode === 'interrupt' && !recover) {
+          const intRes = await interruptRunningTurn(operation.sessionId, task)
+          interruptedTurn = intRes.interrupted
+          if (intRes.token) {
+            if (intRes.token.consumed && steeringInterrupts.get(operation.sessionId)?.gen === intRes.token.gen) {
+              steeringInterrupts.delete(operation.sessionId)
+            } else {
+              intRes.token.delivered = true
+            }
+          }
+          if (interruptedTurn) {
+            void scheduler.kickScheduler({ workId: taskWorkIdOf(task) })
+              .catch(error => warn('omnimux-bots: interrupted delegated follow-up could not be scheduled', error))
+          }
+        }
         const latest = getState()
         await commitState({ ...latest, operations: { ...latest.operations, [key]: { ...operation, stage: 'complete' } } })
-        return result
+        return { ...baseResult, ...(interruptedTurn ? { interruptedTurn: true } : {}) }
       }
 
       delivering.add(taskId)
@@ -635,12 +706,33 @@ export function createBotTaskLifecycle({
         if (!recover) {
           await commitState({ ...state, operations: { ...state.operations, [key]: operation } })
         }
-        await deliver(ctx, {
-          sessionId: operation.sessionId, requestId: deliveryKey, text: cleanText, recover,
-          allowSeeded: true, sourceKinds: ['user', BOTS_SOURCE_KIND],
-          admit: signal => admitTaskFollowUp(task, { text: cleanText, steer, deliveryKey, signal }),
-          timeoutMs: deliveryTimeoutMs,
-        })
+        let interruptToken = null
+        let interruptedTurn = false
+        if (resolvedMode === 'interrupt' && !recover) {
+          const intRes = await interruptRunningTurn(operation.sessionId, task)
+          interruptToken = intRes.token
+          interruptedTurn = intRes.interrupted
+        }
+        try {
+          await deliver(ctx, {
+            sessionId: operation.sessionId, requestId: deliveryKey, text: cleanText, recover,
+            allowSeeded: true, sourceKinds: ['user', BOTS_SOURCE_KIND],
+            admit: signal => admitTaskFollowUp(task, { text: cleanText, steer: effectiveSteer, deliveryKey, signal }),
+            timeoutMs: deliveryTimeoutMs,
+          })
+        } catch (error) {
+          if (interruptToken && steeringInterrupts.get(operation.sessionId)?.gen === interruptToken.gen) {
+            steeringInterrupts.delete(operation.sessionId)
+          }
+          throw error
+        }
+        if (interruptToken) {
+          if (interruptToken.consumed && steeringInterrupts.get(operation.sessionId)?.gen === interruptToken.gen) {
+            steeringInterrupts.delete(operation.sessionId)
+          } else {
+            interruptToken.delivered = true
+          }
+        }
         const latest = getState()
         const tasks = bot.tasks.map(entry => entry === task && ACTIVE_TASK_STATUSES.has(entry.status) && entry.sessionId === operation.sessionId
           ? { ...entry, status: 'running', updatedAt: Date.now() } : entry)
@@ -650,7 +742,7 @@ export function createBotTaskLifecycle({
           operations: { ...latest.operations, [key]: { ...operation, stage: 'complete' } },
         })
         onStateChanged?.()
-        return result
+        return { ...baseResult, ...(interruptedTurn ? { interruptedTurn: true } : {}) }
       } finally {
         delivering.delete(taskId)
       }
@@ -687,6 +779,7 @@ export function createBotTaskLifecycle({
     const task = typeof taskOrId === 'string' ? findTaskScoped(bot, taskOrId, undefined) ?? (bot?.tasks ?? []).find(t => t.id === taskOrId) : taskOrId
     if (!bot || !task) throw new BotError('not-found', 'Task not found.')
     const sessionId = task.sessionId
+    steeringInterrupts.delete(sessionId)
     const resolvedCause = normalizeCancelCause(cancelCause)
       ?? inferCancelCause({ reason, actorId, hasParent: Boolean(task.parentWorkId) })
     let stoppedChildren = []
@@ -749,6 +842,7 @@ export function createBotTaskLifecycle({
   function forgetBotTasks(bot) {
     if (!bot) return
     if (bot.sessionId) {
+      steeringInterrupts.delete(bot.sessionId)
       pendingAutoHandoffMsgs.delete(bot.sessionId)
       claimedAutoHandoffMsgs.delete(bot.sessionId)
       pendingStripAutoHandoffMsgs.delete(bot.sessionId)
@@ -756,6 +850,7 @@ export function createBotTaskLifecycle({
     }
     for (const task of bot.tasks ?? []) {
       if (task.sessionId) {
+        steeringInterrupts.delete(task.sessionId)
         stopPendingSessions.delete(task.sessionId)
         pendingAutoHandoffMsgs.delete(task.sessionId)
         claimedAutoHandoffMsgs.delete(task.sessionId)

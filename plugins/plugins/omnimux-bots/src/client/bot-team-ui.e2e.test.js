@@ -1682,7 +1682,8 @@ test('TaskHeaderBar and TaskActionDock render nothing for project sessions, port
   await h.flush()
   assert.ok(h.requests.some(r => r.path === '/omnimux/bots/works/w-paused/resume' && r.method === 'POST'))
   assert.equal(Boolean(dockRoot.querySelector('.omx-pause-card')), false)
-  assert.equal(dockRoot.children.length, 0)
+  assert.equal(dockRoot.querySelectorAll('.omx-approval-card, .omx-pause-card').length, 0)
+  assert.ok(dockRoot.querySelector('.omx-worker-dock-pill'))
 
   // 10. ReadOnly secondary window disables mutating actions in TaskActionDock and TaskHeaderBar
   h.db.readOnly = true
@@ -1693,8 +1694,25 @@ test('TaskHeaderBar and TaskActionDock render nothing for project sessions, port
   })
   await h.flush()
   assert.match(dockRoot.textContent, /只读副窗口/)
-  for (const btn of dockRoot.querySelectorAll('button')) {
+  for (const btn of dockRoot.querySelectorAll('button:not(.omx-worker-dock-pill)')) {
     assert.equal(btn.disabled, true)
+  }
+  const roDockPill = dockRoot.querySelector('.omx-worker-dock-pill')
+  if (roDockPill) {
+    assert.equal(roDockPill.disabled, false)
+    await h.act(async () => { roDockPill.click() })
+    await h.flush()
+    const roDockPop = h.dom.window.document.body.querySelector('.omx-worker-dock-popover')
+    assert.ok(roDockPop)
+    for (const btn of roDockPop.querySelectorAll('button')) {
+      if (btn.textContent.includes('停止') || btn.textContent.includes('取消') || btn.textContent.includes('发送') || btn.textContent.includes('打断')) {
+        assert.equal(btn.disabled, true)
+      }
+    }
+    await h.act(async () => {
+      h.dom.window.document.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await h.flush()
   }
   const roFgBtn = [...headerRoot.querySelectorAll('button')].find(b => b.textContent.includes('转入后台'))
   assert.equal(roFgBtn?.disabled, true)
