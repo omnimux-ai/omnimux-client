@@ -611,7 +611,7 @@ test('property #586: a declared runtime bundle absent from Dev uses the packaged
   }
 });
 
-function nextAsarSmokeFixture({ includeInspiration = true, includeOmniPresets = true, includeNextMarkers = true, extractSucceeds = true } = {}) {
+function nextAsarSmokeFixture({ includeInspiration = true, includeOmniPresets = true, includeNextMarkers = true, extractSucceeds = true, partialExtractWritesManifest = false } = {}) {
   const f = fixture();
   const resources = '/Applications/OmniMux Dev.app/Contents/Resources';
   const appRoot = join(resources, 'app.asar');
@@ -684,11 +684,11 @@ function nextAsarSmokeFixture({ includeInspiration = true, includeOmniPresets = 
   const extractedBatches = [];
   f.deps.extractArchivedPackages = ({ packages }) => {
     extractedBatches.push(packages.map((p) => p.packageName));
-    if (!extractSucceeds) return false;
+    if (!extractSucceeds && !partialExtractWritesManifest) return false;
     for (const { packageName, destination } of packages) {
       f.files.set(join(destination, 'package.json'), JSON.stringify({ name: packageName }));
     }
-    return true;
+    return Boolean(extractSucceeds);
   };
   f.deps.hostLayout = () => ({
     bundle: '/Applications/OmniMux Dev.app',
@@ -767,6 +767,10 @@ test('fresh UI smoke rejects missing Inspiration bundle or missing Next archive 
   const failedExtract = nextAsarSmokeFixture({ extractSucceeds: false });
   await assert.rejects(createTestEnvironmentStarter(failedExtract.deps)({ root, freshSmoke: true }), { code: 'TEST_ENV_SMOKE_BUNDLE_MISSING' });
   assert.equal(failedExtract.spawned.length, 0);
+
+  const partialExtract = nextAsarSmokeFixture({ extractSucceeds: false, partialExtractWritesManifest: true });
+  await assert.rejects(createTestEnvironmentStarter(partialExtract.deps)({ root, freshSmoke: true }), { code: 'TEST_ENV_SMOKE_BUNDLE_MISSING' });
+  assert.equal(partialExtract.spawned.length, 0);
 });
 
 test('enableExplore extracts Next app.asar omnimux-inspiration into isolated profile node_modules and registers file dependency', async () => {
@@ -798,12 +802,14 @@ test('enableExplore extracts Next app.asar omnimux-inspiration into isolated pro
     await run.cleanup();
   }
 
-  const failedExplore = nextAsarSmokeFixture({ extractSucceeds: false });
-  failedExplore.files.set(join(devProfile, 'package.json'), f.files.get(join(devProfile, 'package.json')));
-  failedExplore.files.set(join(devProfile, 'node_modules/omnimux/package.json'), JSON.stringify({ name: 'omnimux' }));
-  failedExplore.files.set(join(devProfile, 'cordis.patch.yml'), '[]\n');
-  failedExplore.deps.fs.readdirSync = io.readdirSync;
-  failedExplore.deps.fs.symlinkSync = io.symlinkSync;
-  await assert.rejects(createTestEnvironmentStarter(failedExplore.deps)({ root, enableExplore: true }), { code: 'TEST_ENV_SMOKE_BUNDLE_MISSING' });
-  assert.equal(failedExplore.spawned.length, 0);
+  for (const partialExtractWritesManifest of [false, true]) {
+    const failedExplore = nextAsarSmokeFixture({ extractSucceeds: false, partialExtractWritesManifest });
+    failedExplore.files.set(join(devProfile, 'package.json'), f.files.get(join(devProfile, 'package.json')));
+    failedExplore.files.set(join(devProfile, 'node_modules/omnimux/package.json'), JSON.stringify({ name: 'omnimux' }));
+    failedExplore.files.set(join(devProfile, 'cordis.patch.yml'), '[]\n');
+    failedExplore.deps.fs.readdirSync = io.readdirSync;
+    failedExplore.deps.fs.symlinkSync = io.symlinkSync;
+    await assert.rejects(createTestEnvironmentStarter(failedExplore.deps)({ root, enableExplore: true }), { code: 'TEST_ENV_SMOKE_BUNDLE_MISSING' });
+    assert.equal(failedExplore.spawned.length, 0);
+  }
 });

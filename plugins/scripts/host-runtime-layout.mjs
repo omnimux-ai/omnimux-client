@@ -97,6 +97,29 @@ function readExactSync(fd, buffer, length, position, io) {
   return offset;
 }
 
+const MAX_ASAR_ALLOC_BYTES = 64 * 1024 * 1024;
+
+function allocateAsarBuffer(size, code, message) {
+  if (!Number.isSafeInteger(size) || size < 0 || size > MAX_ASAR_ALLOC_BYTES) {
+    throw Object.assign(new Error(message), { code });
+  }
+  try {
+    return Buffer.alloc(size);
+  } catch (error) {
+    throw Object.assign(new Error(message), { code, cause: error });
+  }
+}
+
+function parseAsarOffset(rawOffset, relativePath) {
+  const fileOffset = typeof rawOffset === 'string' && /^\d+$/.test(rawOffset)
+    ? Number(rawOffset)
+    : (typeof rawOffset === 'number' ? rawOffset : Number.NaN);
+  if (!Number.isSafeInteger(fileOffset) || fileOffset < 0) {
+    throw Object.assign(new Error(`Invalid asar entry offset for ${relativePath}`), { code: 'ASAR_ENTRY_INVALID' });
+  }
+  return fileOffset;
+}
+
 /**
  * 按 Electron ASAR 二进制格式读取归档内单个文件内容（自动回退到 `.asar.unpacked`）。
  * @param {string} archivePath
@@ -105,7 +128,14 @@ function readExactSync(fd, buffer, length, position, io) {
  * @returns {Buffer|null}
  */
 export function readAsarFile(archivePath, relativePath, io = { openSync, readSync, closeSync, readFileSync }) {
-  const parts = String(relativePath ?? '').split('/').filter(Boolean);
+  const rawPath = String(relativePath ?? '');
+  if (rawPath.includes('\0')) {
+    throw Object.assign(new Error(`Invalid asar relative path: ${relativePath}`), { code: 'ASAR_ENTRY_INVALID' });
+  }
+  const parts = rawPath.split('/').filter(Boolean);
+  if (parts.some((part) => part === '.' || part === '..')) {
+    throw Object.assign(new Error(`Invalid asar relative path: ${relativePath}`), { code: 'ASAR_ENTRY_INVALID' });
+  }
   if (parts.length === 0) return null;
   const fd = io.openSync(archivePath, 'r');
   try {
@@ -116,10 +146,10 @@ export function readAsarFile(archivePath, relativePath, io = { openSync, readSyn
     const pickleSize = sizeBuf.readUInt32LE(0);
     const headerSize = sizeBuf.readUInt32LE(4);
     const strLen = sizeBuf.readUInt32LE(12);
-    if (pickleSize !== 4 || headerSize < strLen) {
+    if (pickleSize !== 4 || !Number.isSafeInteger(8 + headerSize) || headerSize < 8 + strLen) {
       throw Object.assign(new Error(`Invalid asar header in file: ${archivePath}`), { code: 'ASAR_HEADER_INVALID' });
     }
-    const headerBuf = Buffer.alloc(strLen);
+    const headerBuf = allocateAsarBuffer(strLen, 'ASAR_HEADER_INVALID', `Invalid asar header size in ${archivePath}`);
     if (readExactSync(fd, headerBuf, strLen, 16, io) !== strLen) {
       throw Object.assign(new Error(`Unable to read full asar header from ${archivePath}`), { code: 'ASAR_HEADER_INVALID' });
     }
@@ -129,22 +159,25 @@ export function readAsarFile(archivePath, relativePath, io = { openSync, readSyn
     } catch (error) {
       throw Object.assign(new Error(`asar 目录表不是合法 JSON：${archivePath}`), { code: 'ASAR_HEADER_INVALID', cause: error });
     }
-    const node = asarEntry(tree, parts.join('/'));
-    if (!node || typeof node !== 'object' || node.files !== undefined) return null;
-    if (node.unpacked === true) {
-      return io.readFileSync(join(`${archivePath}.unpacked`, ...parts));
+    if (!tree || typeof tree !== 'object' || !tree.files || typeof tree.files !== 'object') {
+      throw Object.assign(new Error(`asar 目录表缺少 files 根节点：${archivePath}`), { code: 'ASAR_HEADER_INVALID' });
     }
-    const size = Number(node.size ?? 0);
-    if (!Number.isSafeInteger(size) || size < 0) {
+    const node = asarEntry(tree, parts.join('/'));
+    if (!node || typeof node !== 'object' || node.files !== undefined || Object.hasOwn(node, 'link')) return null;
+    if (node.unpacked === true) {
+      return io.readFileSync(join(`${archivePath}.unpacked`, parts.join('/')));
+    }
+    if (typeof node.size !== 'number' || !Number.isSafeInteger(node.size) || node.size < 0) {
       throw Object.assign(new Error(`Invalid asar entry size for ${relativePath}`), { code: 'ASAR_ENTRY_INVALID' });
     }
+    const size = node.size;
     if (size === 0) return Buffer.alloc(0);
-    const fileOffset = Number(node.offset);
-    if (!Number.isSafeInteger(fileOffset) || fileOffset < 0) {
-      throw Object.assign(new Error(`Invalid asar entry offset for ${relativePath}`), { code: 'ASAR_ENTRY_INVALID' });
-    }
-    const content = Buffer.alloc(size);
+    const fileOffset = parseAsarOffset(node.offset, relativePath);
     const dataPosition = 8 + headerSize + fileOffset;
+    if (!Number.isSafeInteger(dataPosition) || !Number.isSafeInteger(dataPosition + size)) {
+      throw Object.assign(new Error(`Invalid asar entry bounds for ${relativePath}`), { code: 'ASAR_ENTRY_INVALID' });
+    }
+    const content = allocateAsarBuffer(size, 'ASAR_ENTRY_INVALID', `Invalid asar entry size for ${relativePath}`);
     if (readExactSync(fd, content, size, dataPosition, io) !== size) {
       throw Object.assign(new Error(`Unable to read full asar entry ${relativePath} from ${archivePath}`), { code: 'ASAR_ENTRY_INVALID' });
     }

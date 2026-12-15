@@ -658,6 +658,49 @@ test('readAsarFile 按二进制偏移读取 packed 文件并回退 .asar.unpacke
   assert.equal(readAsarFile(archive, 'missing.json'), null)
 })
 
+function writeRawAsarHeader(archivePath, headerObj, headerSizeOverride) {
+  const json = Buffer.from(JSON.stringify(headerObj), 'utf8')
+  const paddedLen = (json.length + 3) & ~3
+  const headerSize = headerSizeOverride ?? (8 + paddedLen)
+  const preamble = Buffer.alloc(16)
+  preamble.writeUInt32LE(4, 0)
+  preamble.writeUInt32LE(headerSize, 4)
+  preamble.writeUInt32LE(Math.max(headerSize - 4, 0), 8)
+  preamble.writeUInt32LE(json.length, 12)
+  writeFileSync(archivePath, Buffer.concat([preamble, json, Buffer.alloc(Math.max(paddedLen - json.length, 0))]))
+}
+
+test('readAsarFile rejects malformed headers, coerced/overflowing entry offsets, path traversal, and treats symlinks as non-regular', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'omnimux-asar-edges-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const badHeaderArchive = join(dir, 'bad-header.asar')
+  writeRawAsarHeader(badHeaderArchive, { files: { 'a.txt': { size: 1, offset: '0' } } }, 20)
+  assert.throws(() => readAsarFile(badHeaderArchive, 'a.txt'), { code: 'ASAR_HEADER_INVALID' })
+
+  const noRootArchive = join(dir, 'no-root.asar')
+  writeRawAsarHeader(noRootArchive, { unexpected: true })
+  assert.throws(() => readAsarFile(noRootArchive, 'a.txt'), { code: 'ASAR_HEADER_INVALID' })
+
+  const edgeArchive = join(dir, 'edges.asar')
+  writeRawAsarHeader(edgeArchive, {
+    files: {
+      symlinked: { link: '../secret.txt', unpacked: true },
+      emptySize: { size: '', offset: '0' },
+      nullSize: { size: null, offset: '0' },
+      emptyOffset: { size: 4, offset: '' },
+      hugeOffset: { size: 4, offset: '9007199254740990' },
+    },
+  })
+  assert.throws(() => readAsarFile(edgeArchive, '../secret.txt'), { code: 'ASAR_ENTRY_INVALID' })
+  assert.throws(() => readAsarFile(edgeArchive, 'a/./b'), { code: 'ASAR_ENTRY_INVALID' })
+  assert.equal(readAsarFile(edgeArchive, 'symlinked'), null)
+  assert.throws(() => readAsarFile(edgeArchive, 'emptySize'), { code: 'ASAR_ENTRY_INVALID' })
+  assert.throws(() => readAsarFile(edgeArchive, 'nullSize'), { code: 'ASAR_ENTRY_INVALID' })
+  assert.throws(() => readAsarFile(edgeArchive, 'emptyOffset'), { code: 'ASAR_ENTRY_INVALID' })
+  assert.throws(() => readAsarFile(edgeArchive, 'hugeOffset'), { code: 'ASAR_ENTRY_INVALID' })
+})
+
 test('isNextArchiveTree 与 archiveBundleHasPresets 精确区分 Next 归档与产品预设', () => {
   const nextTree = {
     files: {

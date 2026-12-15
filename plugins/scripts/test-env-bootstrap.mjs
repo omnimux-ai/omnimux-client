@@ -1193,16 +1193,18 @@ function stageNextPackagedSmokeProfile({ io, layout, deps, profile, root }) {
   const readTree = deps?.readAsarTree ?? readAsarTree;
   const readArchiveFile = deps?.readAsarFile ?? readAsarFile;
   let tree;
+  let rawAppPkg;
+  let rawPatch;
   try {
     tree = readTree(layout.appRoot);
+    if (isNextArchiveTree(tree)) {
+      rawAppPkg = readArchiveFile(layout.appRoot, 'package.json');
+      rawPatch = readArchiveFile(layout.appRoot, 'cordis.patch.yml');
+    }
   } catch (error) {
     throw Object.assign(failure('SMOKE_PROFILE_MISSING', hint), { cause: error });
   }
-  if (!isNextArchiveTree(tree)) throw failure('SMOKE_PROFILE_MISSING', hint);
-
-  const rawAppPkg = readArchiveFile(layout.appRoot, 'package.json');
-  const rawPatch = readArchiveFile(layout.appRoot, 'cordis.patch.yml');
-  if (!rawAppPkg || !rawPatch) throw failure('SMOKE_PROFILE_MISSING', hint);
+  if (!isNextArchiveTree(tree) || !rawAppPkg || !rawPatch) throw failure('SMOKE_PROFILE_MISSING', hint);
 
   let appManifest;
   try {
@@ -1844,6 +1846,7 @@ export function createTestEnvironmentStarter(deps = {}) {
               io.cpSync(source, installed, { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
             } else {
               let bundledInNext = false;
+              let extracted = true;
               if (layout.layout === 'app.asar') {
                 try {
                   const tree = (deps.readAsarTree ?? readAsarTree)(layout.appRoot);
@@ -1857,7 +1860,7 @@ export function createTestEnvironmentStarter(deps = {}) {
                 }
                 if (bundledInNext) {
                   io.mkdirSync(nodeModules, { recursive: true, mode: 0o700 });
-                  materializeArchivedSmokeBundles({
+                  extracted = materializeArchivedSmokeBundles({
                     io,
                     layout,
                     deps,
@@ -1865,7 +1868,7 @@ export function createTestEnvironmentStarter(deps = {}) {
                   });
                 }
               }
-              if (!bundledInNext || !io.existsSync(join(installed, 'package.json'))) {
+              if (!bundledInNext || !extracted || !io.existsSync(join(installed, 'package.json'))) {
                 throw failure('SMOKE_BUNDLE_MISSING', '打包预设缺少「灵感」插件。请更新 OmniMux Dev App。');
               }
             }
