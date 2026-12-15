@@ -171,11 +171,11 @@ describe('AssetPreviewModal - official voice preview boundary (Issue #3058)', ()
 
   it('renders no footer actions at all for an official voice preview item', () => {
     // 加入对话与保存按钮整簇不渲染（无空占位）
-    assert.match(modalJsx, /isOfficialVoicePreview \? null : \(\s*<footer/)
+    assert.match(modalJsx, /isOfficialVoicePreview \|\|[^\n]*\? null : \(\s*<footer/)
   })
 
   it('the add handler refuses an official voice preview before dispatching', () => {
-    assert.match(modalJsx, /const handleAdd = \(event\) => \{[\s\S]{0,400}isOfficialVoicePreview|officialVoicePreview|preview\?\.purpose/)
+    assert.match(modalJsx, /const handleAdd = \(event\) => \{[\s\S]{0,400}if \(!canAddToConversation\) return/)
   })
 })
 

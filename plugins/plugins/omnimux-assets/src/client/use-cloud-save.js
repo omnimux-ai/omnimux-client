@@ -13,7 +13,7 @@
  * message without leaking host internals into the DOM.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CLOUD_SOURCE_PREFIX, createCloudSaveFlight, extractSavedCloudIds } from './cloud-save-flight.js'
+import { CLOUD_SOURCE_PREFIX, cloudSaveKey, isCloudAssetSaved, createCloudSaveFlight, extractSavedCloudIds } from './cloud-save-flight.js'
 import { saveCloudAssetToLocal } from './cloud-save.js'
 
 /** How long the "saved" notice stays on screen. */
@@ -90,11 +90,11 @@ export function useCloudSave(options) {
    */
   const save = useCallback(async (asset) => {
     const flight = flightRef.current
-    const id = String(asset?.id ?? '')
+    const id = cloudSaveKey(asset, asset?.variant)
     // A row with no id, a row already in flight and a row already saved are all
     // dropped here: the first has nothing to save, and the other two are visible
     // on the card itself (saving / saved), so the click is explained, not lost.
-    if (flight.admit(id) !== 'accept') return false
+    if (isCloudAssetSaved(flight.savedIds, asset, asset?.variant) || flight.admit(id) !== 'accept') return false
     setSavingIds(new Set(flight.savingIds))
     setToast(null)
     setToastPaused(false)

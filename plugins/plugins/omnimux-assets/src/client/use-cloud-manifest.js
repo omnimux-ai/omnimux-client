@@ -10,6 +10,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { cloudManifest } from './api.js'
 
+const MANIFEST_REFRESH_MS = 30_000
+
 /**
  * 清单的模块级缓存。
  * @type {{ value: any } | null}
@@ -58,9 +60,12 @@ export function fetchCloudManifestCached(options = {}) {
         }
       }
       if (gen === manifestRequestGen) {
-        manifestCache = { value: result.body }
+        const next = result.body
+        if (manifestCache === null || !next?.version || manifestCache.value?.version !== next.version) {
+          manifestCache = { value: next }
+        }
       }
-      return { ok: true, body: result.body }
+      return { ok: true, body: manifestCache?.value ?? result.body }
     } catch (caught) {
       return {
         ok: false,
@@ -92,8 +97,9 @@ export function useCloudManifest(options = {}) {
   const [loading, setLoading] = useState(() => Boolean(enabled && manifestCache === null))
   const [error, setError] = useState('')
   const loadedRef = useRef(false)
+  const requestRef = useRef(0)
 
-  const load = useCallback(async (force = false) => {
+  const load = useCallback(async (force = false, background = false) => {
     if (!force && loadedRef.current) {
       setLoading(false)
       return
@@ -106,10 +112,13 @@ export function useCloudManifest(options = {}) {
       setLoading(false)
       return
     }
-    setLoading(true)
+    const request = ++requestRef.current
+    if (!background) setLoading(true)
     try {
       const result = await fetchCloudManifestCached({ force })
+      if (requestRef.current !== request) return
       if (!result.ok) {
+        if (background && loadedRef.current) return
         setError(String(result.error ?? 'manifest unavailable'))
         return
       }
@@ -117,13 +126,22 @@ export function useCloudManifest(options = {}) {
       setError('')
       setManifest(result.body)
     } finally {
-      setLoading(false)
+      if (requestRef.current === request) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
     if (!enabled) return
     void load()
+    const recheck = () => { void load(true, true) }
+    const timer = setInterval(recheck, MANIFEST_REFRESH_MS)
+    timer.unref?.()
+    window.addEventListener('focus', recheck)
+    return () => {
+      requestRef.current += 1
+      clearInterval(timer)
+      window.removeEventListener('focus', recheck)
+    }
   }, [enabled, load])
 
   return { manifest, loading, error, reload: load }

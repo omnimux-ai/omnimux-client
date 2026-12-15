@@ -1,4 +1,4 @@
-import { previewUrl } from './api.js'
+import { cloudMediaUrl, previewUrl } from './api.js'
 import {
   IMAGE_EXT,
   VIDEO_EXT,
@@ -119,6 +119,7 @@ export function buildAssetPayload(asset) {
     const normalizedMedia = typeof asset.mediaUrl === 'string' && asset.mediaUrl.startsWith('http')
       ? asset.mediaUrl
       : ''
+    const pinnedMedia = asset.revision ? cloudMediaUrl(asset.id, 'media', { revision: asset.revision, variant: asset.defaultVariant }) : ''
     const cloudMedia = asset.media_url?.startsWith('http')
       ? asset.media_url
       : (asset.meta?.source_media_url || normalizedMedia || (asset.id ? `/omnimux/assets/cloud/media?id=${encodeURIComponent(asset.id)}&which=media` : ''))
@@ -180,7 +181,8 @@ export function buildAssetPayload(asset) {
         category: asset.category || '',
         sub_category: asset.sub_category || '',
         cover_url: asset.cover_url || asset.coverUrl || asset.thumbUrl || '',
-        media_url: asset.media_url || normalizedMedia || '',
+        media_url: pinnedMedia || asset.media_url || normalizedMedia || '',
+        ...(asset.revision ? { revision: asset.revision, variant: asset.defaultVariant || '' } : {}),
         source_cover_url: asset.meta?.source_cover_url || '',
         source_media_url: asset.meta?.source_media_url || '',
         media_type: mediaType,
@@ -258,6 +260,9 @@ export function buildMediaPayload(mediaItem) {
     metadata: {
       asset_id: assetId,
       type: mediaItem.kind || 'media',
+      ...(mediaItem.cloud && mediaItem.revision ? {
+        is_cloud: true, revision: mediaItem.revision, variant: mediaItem.variant || '', media_url: pUrl,
+      } : {}),
       item_id: String(mediaItem.id || ''),
       files: mediaItem.rawItem ? [mediaItem.rawItem] : [],
     },

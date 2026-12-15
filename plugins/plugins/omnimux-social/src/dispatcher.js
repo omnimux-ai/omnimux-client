@@ -262,6 +262,8 @@ export function createSocialDispatcher(deps) {
             media: await publishOrchestrator.stageCloudMedia({
               cloudAssetId: params.cloudAssetId,
               kind: params.kind,
+              revision: params.revision,
+              variant: params.variant,
             }),
           }
         }

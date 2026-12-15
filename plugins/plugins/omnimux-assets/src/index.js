@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { createAssetsDispatcher, registerAssetsRoutes } from './http-routes.js'
 import { createArtifactPromoter } from './artifact-promotion.js'
 import { createArtifactStore } from './artifacts.js'
@@ -109,7 +110,7 @@ const defaultDefineTool = loadedDefineTool ?? createFallbackDefineTool()
  *   effect?: (fn: () => unknown, label?: string) => unknown,
  *   inject?: (deps: string[], callback: (inner: object) => void) => void,
  * }} ctx
- * @param {{ catalogDir?: string, defineTool?: (spec: object) => object }} [config] `catalogDir` points the cloud
+ * @param {{ catalogDir?: string, catalogGatewayUrl?: string, defineTool?: (spec: object) => object }} [config] `catalogDir` points the cloud
  *   catalog at another directory (tests stage in a private copy); unset keeps
  *   the shipped `cloud-catalog/` path.
  */
@@ -127,8 +128,14 @@ export function apply(ctx, config) {
   const cloud = createCloudCatalog({
     library,
     catalogDir: typeof config?.catalogDir === 'string' ? config.catalogDir : undefined,
+    gateway: config?.catalogGatewayUrl ?? (config?.catalogDir ? '' : process.env.OMNIMUX_SITE_URL || 'https://omnimux.ai'),
+    trustedRoot: paths.trustedRoot,
+    warn: (message, details) => {
+      if (typeof ctx.logger?.warn === 'function') ctx.logger.warn(message, details)
+      else console.warn('[omnimux-assets] ' + message, details)
+    },
+    cacheFile: config?.catalogDir ? undefined : join(paths.dir, 'public-catalog.json'),
   })
-
   // changed 事件的唯一出口：lrev/arev 取自同一对活跃 store，op 区分新建与追加，
   // 载荷形态与 assets_create / assets_update 工具保持一致。
   /**
@@ -185,7 +192,10 @@ export function apply(ctx, config) {
       getAsset: (id) => library.getView(id),
       listAssets: (filter) => library.list(filter),
       resolveLocalVideo: (ref) => resolveAssetLocalVideo({ library, paths }, ref),
-      resolveCloudMedia: (id, which = 'media') => cloud.resolveCloudMedia(id, which),
+      resolveCloudMedia: async (id, which = 'media', variant = '', revision = '') => {
+        await cloud.readyGatewayCache()
+        return cloud.resolveCloudMedia(id, which, variant, revision)
+      },
       readTextFile: (assetId, fileId, subPath) => library.readTextFile(assetId, fileId, subPath),
       // 受管文本写入：必须携带 expectedEtag 才做乐观锁；窄服务面刻意不透传 force，
       // 调用方无法绕过冲突检查（HTTP 编辑器仍可用自己的 force 路径）。
@@ -227,16 +237,22 @@ export function apply(ctx, config) {
     ctx.effect(() => unmountIngest, 'omnimux-assets: generation ingest')
   }
 
-  const mountHttp = (httpCtx) => {
+  const mountHttp = (httpCtx, runtime = false) => {
     const webServer = httpCtx.webServer ?? httpCtx.get?.('webServer')
     if (!webServer || typeof webServer.register !== 'function') return
     const mount = () => registerAssetsRoutes(webServer, dispatcher, {
       getConnection: () => httpCtx.get?.('connection') ?? ctx.get?.('connection'),
     })
-    if (typeof httpCtx.effect === 'function') httpCtx.effect(mount, 'omnimux-assets: http routes')
-    else mount()
+    if (typeof httpCtx.effect === 'function') {
+      httpCtx.effect(mount, 'omnimux-assets: http routes')
+      if (runtime || config?.catalogGatewayUrl) {
+        httpCtx.effect(() => cloud.startGateway(), 'omnimux-assets: public catalog refresh')
+      }
+    } else {
+      mount()
+    }
   }
-  if (typeof ctx.inject === 'function') ctx.inject(['webServer'], mountHttp)
+  if (typeof ctx.inject === 'function') ctx.inject(['webServer'], (inner) => mountHttp(inner, true))
   else mountHttp(ctx)
 
   const mountMediaProvider = (mediaCtx) => {
@@ -317,6 +333,7 @@ export function apply(ctx, config) {
       let cloudAssets = []
       if (args.include_cloud === true || (localAssets.length === 0 && typeof cloud?.search === 'function')) {
         try {
+          await cloud.readyGatewayCache()
           const cloudRes = cloud.search({ q: query, category: type || undefined, limit: 10 })
           cloudAssets = cloudRes?.items || []
         } catch {
@@ -333,6 +350,8 @@ export function apply(ctx, config) {
       'Download a public/cloud asset by its catalog id and save it into the local creative asset library. Downloads both cover image and media files, and automatically registers the asset in local assets. Call this when the user asks to download or import a cloud asset into local assets.',
     parameters: objectParams({
       id: { type: 'string', required: true, description: 'Cloud asset id (e.g. character-fantasy-genrex-2908f54b4d8c)' },
+      variant: { type: 'string', description: 'Optional variant key from the public catalog' },
+      revision: { type: 'string', description: 'Optional revision from the selected public catalog item' },
       name: { type: 'string', description: 'Optional custom name for the local asset' },
       type: {
         type: 'string',
@@ -347,7 +366,8 @@ export function apply(ctx, config) {
       if (!cloud) throw new AssetsError('catalog-unavailable', 'cloud catalog is not mounted')
       let refusedForPurpose = false
       try {
-        const asset = await cloud.saveToLocal(id, { name: args.name, type: args.type })
+        await cloud.readyGatewayCache()
+        const asset = await cloud.saveToLocal(id, { name: args.name, type: args.type, variant: args.variant, revision: args.revision })
         const hubEvents = ctx.get?.('hubEvents')
         hubEvents?.emit({
           type: 'omnimux:assets:changed',
@@ -364,7 +384,7 @@ export function apply(ctx, config) {
       } catch (error) {
         // 用途拒绝发生在任何暂存动作之前：此时再跑一遍清扫毫无意义，而且会把
         // 别的在途或过期暂存切片当成「崩溃残留」扫掉——调用方已批准 0 磁盘变更。
-        if (error instanceof AssetsError && error.code === 'voice-preview-only') refusedForPurpose = true
+        if (error instanceof AssetsError && (error.code === 'voice-preview-only' || error.code === 'catalog-purpose-denied')) refusedForPurpose = true
         throw error
       } finally {
         if (!refusedForPurpose) {

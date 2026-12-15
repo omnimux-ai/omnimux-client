@@ -24,7 +24,7 @@
       "version": "0.2.5",
       "path": "plugins/plugins/omnimux-assets",
       "spec": "link:../../plugins/plugins/omnimux-assets",
-      "contentHash": "sha256:c8f1a35a8ba20bf9c5b0ad36f3f6cbd56c77e50fcb28a1d4a3940d97b33c4f72"
+      "contentHash": "sha256:ea9d869a85b05daf43b071e68777aa3d6ec6293d98db8a29e4625166a9bee554"
     },
     {
       "name": "omnimux-browser",
@@ -73,14 +73,14 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-viewer",
       "spec": "link:../../plugins/plugins/omnimux-viewer",
-      "contentHash": "sha256:9f247278b67f80387c1d06953cbc05365559a49cbd34682fe75a4cc2c2dd1ed7"
+      "contentHash": "sha256:e748b8d583d13bdcbf3ccf3f54fa1adb3ff8eaa58058779a58265b9cb0bb8a5d"
     },
     {
       "name": "omnimux-workflow",
       "version": "1.0.0-rc.6",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:dfdd1c30e5ebd3c22cefa9d898600422692b579f1253964ac8d2da70985949c6"
+      "contentHash": "sha256:f2091691794212d8a7a5babbc618bd3dc76ab0ce6d22e66b01f37678a088f6b1"
     }
   ]
 }

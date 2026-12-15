@@ -175,6 +175,12 @@ export function normalizeCloudAsset(row) {
   return {
     id: String(row?.id ?? ''),
     category: String(row?.category ?? ''),
+    revision: String(row?.revision ?? ''),
+    aliases: Array.isArray(row?.aliases) ? row.aliases : [],
+    defaultVariant: String(row?.default_variant ?? ''),
+    variants: Array.isArray(row?.variants) ? row.variants : [],
+    usages: Array.isArray(row?.usages) ? row.usages : [],
+
     subCategory: String(row?.sub_category ?? ''),
     name: String(row?.name ?? ''),
     description: String(row?.description ?? ''),
@@ -183,7 +189,7 @@ export function normalizeCloudAsset(row) {
     // `playable` is set by the builder for descriptor-only rows such as the
     // official voice catalogue, which has no audio to preview.
     playable: row?.meta?.playable !== false,
-    hasCover: String(row?.cover_url ?? '') !== '',
+    hasCover: String(row?.thumb_url || row?.cover_url || '') !== '',
     hasMedia: String(row?.media_url ?? '') !== '',
     // The two locators a card may load itself. `thumbUrl` is the small WebP the
     // image build published; `coverUrl` is the original. Both stay empty for a
@@ -197,6 +203,11 @@ export function normalizeCloudAsset(row) {
     resourceId: typeof row?.meta?.resource_id === 'string' ? row.meta.resource_id : '',
     preview: preview && typeof preview === 'object' ? preview : null,
   }
+}
+
+/** An explicit usage is mandatory for managed rows; older rows keep their existing actions. */
+export function permitsCloudAction(asset, usage) {
+  return !isOfficialVoicePreviewAsset(asset) && (!asset?.revision || asset.usages?.includes(usage) === true)
 }
 
 /** The hub preview DTO's fixed purpose for official voice auditions. */
@@ -289,11 +300,12 @@ export function voicePreviewCandidateUrls(asset) {
  * (`which=media`); a non-image row with no picture at all yields an empty ladder
  * and the caller goes straight to its clip.
  * @param {any} asset normalized cloud row (see `normalizeCloudAsset`)
- * @param {(id: string, which: 'media' | 'cover') => string} hostRoute
+ * @param {(id: string, which: 'media' | 'cover', ref?: { revision?: string }) => string} hostRoute
  * @returns {string[]}
  */
 export function coverLadderOf(asset, hostRoute) {
   const id = String(asset?.id ?? '')
+  if (asset?.revision) return asset.thumbUrl ? [hostRoute(id, 'cover', { revision: asset.revision })] : []
   // A non-image row without a cover has no picture to try: the Host's
   // `which=cover` route is image-or-nothing and answers 404 for these rows, so
   // the card would spend one failed request before handing over to its clip.
@@ -396,4 +408,10 @@ export function mediaLabelOf({ t, mediaType }) {
   const key = `cloud.media.${mediaType}`
   const value = t(key)
   return value === key ? t('cloud.media.other') : value
+}
+
+export function cloudCatalogLabel(row, translationKey, t) {
+  const translated = t(translationKey)
+  if (translated && translated !== translationKey) return translated
+  return (t('cloud.catalog.locale') === 'en' ? row.en || row.zh : row.zh || row.en) || row.id
 }

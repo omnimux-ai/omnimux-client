@@ -1,3 +1,5 @@
+import { cloudSaveKey, isCloudAssetSaved } from './cloud-save-flight.js'
+import { permitsCloudAction } from './cloud-feed-helpers.js'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, ConfirmModal, Divider, EmptyState, FilterBar, IconButton, PageHeader, SearchField, Tabs } from 'dsh-ui-kit'
@@ -838,21 +840,16 @@ export function AssetsStage(props) {
     if (next) setPreviewTarget(next)
   }, [])
 
-  // Issue #3058：官方试听用途没有保存语义——前置判定用途而非仅凭 cloud ID。
-  const previewIsOfficialVoice = previewTarget?.preview?.purpose === 'official-voice-preview'
-    || previewTarget?.sourceAsset?.preview?.purpose === 'official-voice-preview'
+  const selectPreviewVariant = useCallback((variant) => {
+    setPreviewTarget((item) => cloudAssetToPreviewItem(item?.sourceAsset, variant))
+  }, [])
 
   const savePreviewItem = useCallback((item) => {
-    if (item?.preview?.purpose === 'official-voice-preview'
-      || item?.sourceAsset?.preview?.purpose === 'official-voice-preview') {
-      return
-    }
-    const id = String(item?.sourceAssetId ?? '')
-    if (id === '') return
-    void cloudSave.save({ id, name: String(item?.title ?? '') })
+    if (!item?.sourceAssetId || !permitsCloudAction(item.sourceAsset, 'save')) return
+    void cloudSave.save({ ...item.sourceAsset, variant: item.variant })
   }, [cloudSave])
 
-  const previewCloudId = previewTarget?.cloud === true ? String(previewTarget.sourceAssetId ?? '') : ''
+  const previewCloudAsset = previewTarget?.cloud === true ? previewTarget.sourceAsset : null
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
@@ -1035,9 +1032,10 @@ export function AssetsStage(props) {
             item={previewTarget}
             t={t}
             onClose={() => setPreviewTarget(null)}
-            saved={previewCloudId !== '' && Boolean(cloudSave.savedIds?.has(previewCloudId))}
-            saving={previewCloudId !== '' && Boolean(cloudSave.savingIds?.has(previewCloudId))}
-            onSaveToLocal={previewCloudId !== '' && !previewIsOfficialVoice ? savePreviewItem : undefined}
+            saved={Boolean(previewCloudAsset && isCloudAssetSaved(cloudSave.savedIds, previewCloudAsset, previewTarget.variant))}
+            saving={Boolean(previewCloudAsset && cloudSave.savingIds.has(cloudSaveKey(previewCloudAsset, previewTarget.variant)))}
+            onVariantChange={previewCloudAsset ? selectPreviewVariant : undefined}
+            onSaveToLocal={previewCloudAsset && permitsCloudAction(previewCloudAsset, 'save') ? savePreviewItem : undefined}
           />
         )
       )}

@@ -10,9 +10,9 @@ import { cloudSaveToLocal } from './api.js'
 import { notifyAssetsChanged } from './assets-events.js'
 
 /**
- * @param {any} asset a row-shaped object: `{ id, name }` is all that is read
+ * @param {any} asset a row-shaped object: `{ id, revision, variant, defaultVariant }` is all that is read
  * @param {{
- *   request?: (id: string, options?: { name?: string }) => Promise<any>,
+ *   request?: (id: string, options?: { revision?: string, variant?: string }) => Promise<any>,
  *   window?: any,
  *   CustomEvent?: any,
  * }} [io]
@@ -24,7 +24,8 @@ export async function saveCloudAssetToLocal(asset, io = {}) {
   const request = io.request || cloudSaveToLocal
   // 只声明「保存哪一行」：把行名转发过去会让 Host 的去重分支（未指定 name 才复用既有
   // `cloud:<id>` 行）永不触发，二次保存就造出重复条目并重复下载同一份远端媒体。
-  const result = await request(id, {})
+  const options = asset.revision ? { revision: asset.revision, variant: asset.variant ?? asset.defaultVariant } : {}
+  const result = await request(id, options)
   if (!result || result.ok !== true) {
     const body = result?.body
     return {

@@ -45,7 +45,7 @@ describe('Cloud second level follows the catalog data', () => {
   })
 
   it('labels the first chip generically in every category', () => {
-    assert.match(viewJsx, /\{row\.id === '' \? t\('cloud\.subnav\.all'\) : t\(`cloud\.subcategory\.\$\{row\.id\}`\)\}/)
+    assert.match(viewJsx, /\{row\.id === '' \? t\('cloud\.subnav\.all'\) : cloudCatalogLabel\(row, `cloud\.subcategory\.\$\{row\.id\}`, t\)\}/)
     assert.doesNotMatch(viewJsx, /cloud\.audio\.all/)
     assert.doesNotMatch(viewJsx, /全部声音/)
   })
@@ -89,7 +89,7 @@ describe('Cloud second level follows the catalog data', () => {
     assert.match(feedJs, /return \[allCategoryEntry\(manifest, t\), \.\.\.listed\]/)
     assert.match(feedJs, /if \(manifest === null\) return \[\]/)
     // The chip label comes from the dictionary, never from a hard-coded string.
-    assert.match(viewJsx, /\{t\(`cloud\.category\.\$\{row\.id\}`\)\}/)
+    assert.match(viewJsx, /\{cloudCatalogLabel\(row, `cloud\.category\.\$\{row\.id\}`, t\)\}/)
   })
 
   it('names the new 素材 category in both dictionaries', () => {
@@ -203,7 +203,7 @@ describe('every shelf in the shipped catalog has a label', () => {
 describe('Cloud text card renders the text, not a placeholder plate', () => {
   it('branches the card body on the row kind', () => {
     // 导入行现在也带上取图阶梯的两个纯函数（#3879）。
-    assert.match(viewJsx, /import \{ cloudAudioTheme, cloudCardKind, coverLadderOf, isOfficialVoicePreviewAsset, isOfficialVoicePreviewPlayable, nextLadderStep \} from '\.\/cloud-feed-helpers\.js'/)
+    assert.match(viewJsx, /import \{ cloudAudioTheme, cloudCardKind, coverLadderOf, isOfficialVoicePreviewAsset, isOfficialVoicePreviewPlayable, nextLadderStep, permitsCloudAction \} from '\.\/cloud-feed-helpers\.js'/)
     assert.match(viewJsx, /const kind = cloudCardKind\(asset\)/)
     assert.match(viewJsx, /className=\{`omnimux-assets-card omnimux-assets-cloud-card omnimux-assets-cloud-card--\$\{kind\}`\}/)
     assert.match(viewJsx, /data-kind=\{kind\}/)
@@ -321,9 +321,9 @@ describe('Cloud video tile keeps its own frame and plays on hover', () => {
   })
 
   it('gives a poster-less clip the face of the tile and gates its loading by viewport and queue', () => {
-    assert.match(viewJsx, /const showClip = hasClip && \(isVideo \|\| imageSrc === ''\)/)
+    assert.match(viewJsx, /const showClip = hasClip && \(isVideo \|\| !asset\.revision && imageSrc === ''\)/)
     assert.match(viewJsx, /const bareClip = showClip && imageSrc === ''/)
-    assert.match(viewJsx, /const mountClip = bareClip \|\| \(showClip && hovering\)/)
+    assert.match(viewJsx, /const mountClip = bareClip && !asset\.revision \|\| \(showClip && hovering\)/)
     assert.match(viewJsx, /const bareCanLoad = bareClip && bareSlotReady/)
     assert.match(viewJsx, /className=\{bareClip \? BARE_PREVIEW_CLASS : PREVIEW_CLASS\}/)
     assert.match(viewJsx, /preload=\{bareCanLoad \? 'metadata' : 'none'\}/)
@@ -560,11 +560,11 @@ describe('Cloud card opens the preview', () => {
   })
 
   it('hands the save state to the card in both grid forms', () => {
-    assert.match(viewJsx, /saved=\{savedIds\.has\(asset\.id\)\}/)
-    assert.match(viewJsx, /saving=\{savingIds\.has\(asset\.id\)\}/)
+    assert.match(viewJsx, /saved=\{isCloudAssetSaved\(savedIds, asset\)\}/)
+    assert.match(viewJsx, /saving=\{savingIds\.has\(cloudSaveKey\(asset\)\)\}/)
     assert.match(viewJsx, /<CloudCategoryRow[\s\S]*?savedIds=\{savedIds\}[\s\S]*?savingIds=\{savingIds\}[\s\S]*?onSave=\{onSave\}/)
-    assert.match(rowJsx, /saved=\{savedIds\.has\(asset\.id\)\}/)
-    assert.match(rowJsx, /saving=\{savingIds\.has\(asset\.id\)\}/)
+    assert.match(rowJsx, /saved=\{isCloudAssetSaved\(savedIds, asset\)\}/)
+    assert.match(rowJsx, /saving=\{savingIds\.has\(cloudSaveKey\(asset\)\)\}/)
   })
 
   it('routes the card control through the injected controller, never the transport', () => {
@@ -729,12 +729,12 @@ describe('Official voice preview action boundary (Issue #3058)', () => {
 
   it('hides the whole save/chat action cluster for every official voice preview row', () => {
     // The cluster renders only for rows that are NOT official voice previews.
-    assert.match(viewJsx, /!isOfficialVoicePreviewAsset\(asset\)\s*\?\s*\(|!isOfficialVoicePreviewAsset\(asset\)\s*&&\s*\(/)
+    assert.match(viewJsx, /canSave \|\| canShare \? \(/)
   })
 
   it('guards both handlers so a stray call cannot save or deliver the row', () => {
-    assert.match(viewJsx, /const handleAdd = \(event\) => \{[\s\S]*?isOfficialVoicePreviewAsset\(asset\)/)
-    assert.match(viewJsx, /const handleSave = \(event\) => \{[\s\S]*?isOfficialVoicePreviewAsset\(asset\)/)
+    assert.match(viewJsx, /const handleAdd = \(event\) => \{[\s\S]{0,300}if \(!canShare\) return/)
+    assert.match(viewJsx, /const handleSave = \(event\) => \{[\s\S]{0,300}if \(!canSave\) return/)
   })
 
   it('lets preview.state arbitrate play eligibility, not hasMedia alone', () => {

@@ -95,6 +95,20 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
     min-width: 120px;
   }
 }
+@container assets-stage (max-width: 420px) {
+  .omnimux-assets-stage-toolbar [role="tab"] {
+    min-inline-size: 44px;
+  }
+  .omnimux-assets-search-wrap [class*="SearchField-root"] {
+    min-block-size: 46px;
+  }
+  .omnimux-assets-search-wrap [class*="SearchField-input"] {
+    font-size: 16px;
+  }
+  .omnimux-assets-cloud-nav .omnimux-assets-cloud-chip {
+    min-block-size: 44px;
+  }
+}
 @container assets-stage (max-width: 580px) {
   .omnimux-assets-stage .omnimux-assets-action-row,
   .omnimux-assets-stage .omnimux-assets-stage-toolbar,
@@ -1536,10 +1550,29 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   padding: 10px 18px;
   border-top: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-base));
+}
+.omnimux-assets-modal-variants {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+/* Preserve a usable target when the preview fits a narrow viewport. */
+@media (max-width: 480px) {
+  .omnimux-assets-modal-footer button {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+  .omnimux-assets-modal-actions {
+    flex-wrap: wrap;
+    max-inline-size: 100%;
+  }
 }
 .omnimux-assets-modal-path {
   display: flex;
@@ -2026,7 +2059,7 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   padding: 14px 0 6px;
   text-align: center;
   font-size: 12px;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
 }
 .omnimux-assets-cloud-notice {
   position: fixed;

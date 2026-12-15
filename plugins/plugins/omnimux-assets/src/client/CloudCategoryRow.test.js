@@ -28,9 +28,9 @@ describe('Cloud category row layout and refresh shuffle cache contract', () => {
   })
 
   it('CloudCategoryRow consumes globalShuffleCache to ensure randomized order with session cache', () => {
-    assert.match(rowJsx, /globalShuffleCache\.get\(catId\)/)
+    assert.match(rowJsx, /globalShuffleCache\.get\(cacheKey\)/)
     assert.match(rowJsx, /fetchCategoryRandomSample/)
-    assert.match(rowJsx, /globalShuffleCache\.set\(catId/)
+    assert.match(rowJsx, /globalShuffleCache\.set\(cacheKey/)
   })
 
   it('narrows the 声音 row sample to the two playable second-level scopes (#2664)', () => {
@@ -42,7 +42,7 @@ describe('Cloud category row layout and refresh shuffle cache contract', () => {
     assert.match(rowJsx, /\(row\) => cloudCardKind\(row\) === 'audio'/)
     // 未列出的分类走常规抽样并透传 manifest 页数与热池配置，缓存键仍是 catId，刷新语义不变。
     assert.match(rowJsx, /fetchCategoryRandomSample\(\s*catId,\s*cloudPage,\s*normalizeCloudAsset,\s*24,/)
-    assert.match(rowJsx, /globalShuffleCache\.set\(catId/)
+    assert.match(rowJsx, /globalShuffleCache\.set\(cacheKey/)
   })
 
   it('lays the single-row text card out as a neutral, always-visible text surface (#2664)', () => {
@@ -106,8 +106,8 @@ describe('Cloud category row layout and refresh shuffle cache contract', () => {
    */
   it('forwards the save trio down to the card', () => {
     assert.match(rowJsx, /onSave=\{onSave\}/)
-    assert.match(rowJsx, /saved=\{savedIds\.has\(asset\.id\)\}/)
-    assert.match(rowJsx, /saving=\{savingIds\.has\(asset\.id\)\}/)
+    assert.match(rowJsx, /saved=\{isCloudAssetSaved\(savedIds, asset\)\}/)
+    assert.match(rowJsx, /saving=\{savingIds\.has\(cloudSaveKey\(asset\)\)\}/)
     // 缺省读面：调用方不传这三项时，行仍按「未保存」渲染而不是崩掉。
     assert.match(rowJsx, /savedIds = NO_IDS/)
     assert.match(rowJsx, /savingIds = NO_IDS/)

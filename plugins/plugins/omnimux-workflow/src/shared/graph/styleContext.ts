@@ -50,7 +50,7 @@ export function stripCloudMetadataLines(description: unknown): string {
 export function extractCloudSourceIdFromAsset(asset: { source?: unknown; description?: unknown }): string | null {
   const source = cleanText(asset.source);
   if (source.startsWith('cloud:')) {
-    const id = source.slice('cloud:'.length).trim();
+    const id = source.slice('cloud:'.length).split(':', 1)[0].trim();
     if (id) return id;
   }
   const description = typeof asset.description === 'string' ? asset.description : '';

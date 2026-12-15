@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdtemp, rm, symlink, mkdir, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { createCloudCatalog } from './cloud-catalog.js'
+import { createAssetsDispatcher } from './http-routes.js'
+import { createLibraryStore } from './library.js'
+
+const A = 'a'.repeat(64)
+const B = 'b'.repeat(64)
+const BASE = 'https://gateway.example'
+const FILE = 'https://cdn.example/published/coat-front.webp'
+const BACK = 'https://cdn.example/published/coat-back.webp'
+const THUMB = 'https://cdn.example/thumbs/coat.webp'
+const COAT = {
+  id: 'coat', revision: 'r1', aliases: ['coat-legacy'], category: 'costume', sub_category: 'formal',
+  sub_categories: ['formal'], title_zh: '双面礼服', media_type: 'image',
+  thumb_url: THUMB, cover_url: FILE, media_url: FILE, default_variant: 'front',
+  variants: [{ key: 'front', url: FILE, format: 'webp' }, { key: 'back', url: BACK, format: 'webp' }],
+  usages: ['preview', 'save', 'share'], surfaces: ['desktop'], tags: ['服饰'],
+}
+const SCENE = {
+  id: 'scene-template', revision: 'r1', category: 'scene', sub_category: 'city',
+  sub_categories: ['city'], title_zh: '城市街景', media_type: 'image',
+  media_url: '/api/reference-templates/scene-template/asset/front', default_variant: 'front',
+  variants: [{ key: 'front', url: '/api/reference-templates/scene-template/asset/front', format: 'webp' }],
+  usages: ['preview', 'scene'], surfaces: ['desktop'],
+}
+const snapshot = (items = [COAT, SCENE], version = A) => ({
+  version, items, collections: [], categories: [
+    { id: 'costume', zh: '服饰', en: 'Clothing', sub_categories: [{ id: 'formal', zh: '正装礼服', en: 'Formal' }] },
+    { id: 'scene', zh: '场景', en: 'Scene', sub_categories: [{ id: 'city', zh: '城市街景', en: 'City' }] },
+  ],
+})
+const json = (data, etag) => Response.json({ success: true, data }, { headers: etag ? { etag } : {} })
+
+async function fixture(t, fetchImpl, warn) {
+  const root = await mkdtemp(join(tmpdir(), 'gateway-assets-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const library = createLibraryStore({ paths: { libraryFile: join(root, 'state', 'library.json') } })
+  const cacheFile = join(root, 'cache', 'public-catalog.json')
+  return {
+    root, library, cacheFile,
+    make: (fetcher = fetchImpl) => createCloudCatalog({
+      gateway: BASE, cacheFile, library, trustedRoot: root, fetchImpl: fetcher, warn,
+    }),
+  }
+}
+
+test('one Gateway snapshot feeds pages, search, original variants and restart offline reads', async (t) => {
+  const conditions = []
+  const deps = await fixture(t, async (url, init) => {
+    assert.equal(String(url), BASE + '/api/assets/v1/snapshot?surface=desktop')
+    conditions.push(init.headers['If-None-Match'])
+    return conditions.length === 1 ? json(snapshot(), '"published-v1"') : new Response(null, { status: 304 })
+  })
+  const cloud = deps.make()
+  assert.notEqual(cloud.getManifest().version, A)
+  await Promise.all([cloud.refreshGateway(), cloud.refreshGateway()])
+  await cloud.refreshGateway()
+  assert.deepEqual(conditions, [undefined, '"published-v1"'])
+  const dispatch = createAssetsDispatcher({ cloud }).dispatch
+  const get = (path) => dispatch({ method: 'GET', url: '/omnimux/assets/cloud/' + path })
+  const manifest = await get('manifest')
+  assert.equal(manifest.body.version, A)
+  assert.equal(manifest.body.categories[0].id, 'costume')
+  assert.equal(manifest.headers['Cache-Control'], 'no-cache')
+  const page = await get('costume/formal/page-0000.json?version=' + A)
+  assert.equal(page.body.items[0].id, 'coat')
+  assert.equal(page.body.items[0].thumb_url, THUMB)
+  assert.equal((await get('search?q=双面&version=' + A)).body.items[0].id, 'coat')
+  assert.equal((await get('search?q=双面&version=' + B)).status, 409)
+  assert.equal((await get('filter?dims=gender=female&version=' + B)).status, 409)
+  assert.deepEqual((await get('search?usage=share&version=' + A)).body.items.map((item) => item.id), ['coat'])
+  assert.deepEqual((await get('search?usage=share,scene&version=' + A)).body.items.map((item) => item.id), ['coat', 'scene-template'])
+  assert.equal((await get('media?id=coat&which=cover&revision=r1')).redirect, THUMB)
+  assert.equal((await get('media?id=scene-template&which=cover&revision=r1')).status, 404)
+  assert.equal((await get('index')).body.length, 2)
+  assert.equal((await get('media?id=coat-legacy&variant=back')).redirect, BACK)
+  assert.equal((await get('media?id=scene-template')).redirect, BASE + SCENE.media_url)
+  assert.equal((await get('costume/formal/page-0000.json?version=' + B)).status, 409)
+  const offline = deps.make(async () => { throw new TypeError('offline') })
+  await offline.readyGatewayCache()
+  assert.equal(offline.getRow('coat')?.name, '双面礼服')
+  await offline.refreshGateway()
+  assert.equal(offline.gatewayPage('costume/formal', 0, A)?.items[0]?.id, 'coat')
+  await assert.rejects(offline.resolveCloudMedia('coat'), { code: 'catalog-unavailable' })
+})
+
+test('save and sharing check the pinned variant and reject withdrawn or denied assets', async (t) => {
+  let data = snapshot()
+  const history = []
+  let denied = false
+  let badBody = false
+  const bytes = Buffer.from('5249464610000000574542505650384c050000002f00000000', 'hex')
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  data = snapshot([{ ...COAT, variants: COAT.variants.map((variant) => ({ ...variant, sha256: digest })) }, SCENE])
+  const deps = await fixture(t, async (input, init) => {
+    const url = new URL(input)
+    if (url.pathname === '/api/assets/v1/snapshot') return json(data, '"' + data.version + '"')
+    if (url.pathname === '/api/assets/v1/resolve') {
+      const { surface, items } = JSON.parse(init.body)
+      assert.equal(surface, 'desktop')
+      const { asset_id, revision, variant, usage } = items[0]
+      history.push([asset_id, revision, variant, usage])
+      if (denied) return new Response(null, { status: 404 })
+      assert.equal(revision, 'r1')
+      return json({ version: data.version, items: [{ asset_id, revision, variant, url: asset_id === SCENE.id ? SCENE.media_url : variant === 'back' ? BACK : FILE }] })
+    }
+    assert.ok([BACK, FILE].includes(url.href))
+    return new Response(badBody ? '<html>wrong object</html>' : bytes, { headers: { 'content-type': 'image/webp' } })
+  })
+  const cloud = deps.make()
+  await cloud.refreshGateway()
+  await assert.rejects(cloud.saveToLocal('scene-template'), { code: 'catalog-purpose-denied' })
+  assert.equal(history.length, 0)
+  await assert.rejects(cloud.saveToLocal('coat', { revision: 'too-old' }), { code: 'catalog-version-conflict' })
+  assert.equal((await cloud.resolveCloudMedia('coat-legacy', 'media', 'back')).url, BACK)
+  const dispatch = createAssetsDispatcher({ cloud }).dispatch
+  const canvas = await dispatch({ method: 'GET', url: '/omnimux/assets/cloud/resolve?id=scene-template&revision=r1&variant=front&usage=scene' })
+  assert.equal(canvas.status, 200)
+  assert.equal(canvas.body.url, BASE + SCENE.media_url)
+
+  badBody = true
+  await assert.rejects(cloud.saveToLocal('coat', { variant: 'back' }), { code: 'remote-fetch-failed' })
+  assert.equal(deps.library.list().length, 0)
+  badBody = false
+  const saved = await cloud.saveToLocal('coat', { variant: 'back' })
+  assert.equal(saved.source, 'cloud:coat:r1:back')
+  assert.equal(saved.files.length, 1)
+  assert.deepEqual(await readFile(deps.library.getView(saved.id).files[0].real_path), bytes)
+  assert.deepEqual(history, [
+    ['coat', 'r1', 'back', 'share'], ['scene-template', 'r1', 'front', 'scene'], ['coat', 'r1', 'back', 'save'], ['coat', 'r1', 'back', 'save'],
+  ])
+  denied = true
+  data = snapshot([], B)
+  await assert.rejects(cloud.resolveCloudMedia('coat'), { code: 'catalog-purpose-denied' })
+  await cloud.refreshGateway()
+  assert.equal(cloud.getManifest().version, B)
+  assert.equal(cloud.resolveRowMedia('coat'), null)
+  assert.equal(cloud.search({ q: '双面' }).total, 0)
+  const oldPin = { method: 'GET', url: '/omnimux/assets/cloud/resolve?id=scene-template&revision=r1&variant=front&usage=scene' }
+  denied = false
+  assert.equal((await dispatch(oldPin)).body.url, BASE + SCENE.media_url)
+  denied = true
+  assert.equal((await dispatch(oldPin)).status, 403)
+  assert.equal(deps.library.list().length, 1)
+  const restart = deps.make(async () => { throw new Error('offline') })
+  await restart.readyGatewayCache()
+  assert.equal(restart.getManifest().version, B)
+  assert.equal(restart.getRow('coat-legacy'), null)
+})
+
+test('invalid or seed snapshots stay out of the cache and invalid replacement keeps the last full version', async (t) => {
+  let data = snapshot([], '0'.repeat(16))
+  const warnings = []
+  const deps = await fixture(t, async () => json(data), (_message, details) => warnings.push(details))
+  const cloud = deps.make()
+  await cloud.refreshGateway()
+  assert.notEqual(cloud.getManifest().source, 'gateway')
+  data = snapshot()
+  await cloud.refreshGateway()
+  assert.equal(cloud.getManifest().version, A)
+  data = snapshot([{ ...COAT, media_url: 'https://127.0.0.1/private' }], B)
+  await cloud.refreshGateway()
+  assert.equal(cloud.getManifest().version, A)
+  assert.equal(cloud.getRow('coat')?.media_url, FILE)
+  await rm(dirname(deps.cacheFile), { recursive: true, force: true })
+  const elsewhere = join(deps.root, 'unsafe')
+  await mkdir(elsewhere)
+  await symlink(elsewhere, dirname(deps.cacheFile), 'dir')
+  const unsafe = deps.make()
+  data = snapshot([], B)
+  await unsafe.refreshGateway()
+  assert.equal(unsafe.gatewayRows(), null)
+  assert.deepEqual(warnings, [
+    { reason: 'unmanaged-snapshot', usingCachedSnapshot: false },
+    { reason: 'invalid-snapshot', usingCachedSnapshot: true },
+    { reason: 'cache-write', usingCachedSnapshot: false },
+  ])
+})

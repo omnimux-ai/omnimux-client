@@ -55,10 +55,10 @@ describe('cloud -> local bridge', () => {
     assert.match(stageJsx, /<CloudAssetsView[\s\S]*?savingIds=\{cloudSave\.savingIds\}/)
     assert.match(stageJsx, /<CloudAssetsView[\s\S]*?onSave=\{cloudSave\.save\}/)
     assert.doesNotMatch(stageJsx, /<CloudAssetsView[^>]*\bcloudSave=\{cloudSave\}/)
-    assert.match(stageJsx, /saved=\{previewCloudId !== '' && Boolean\(cloudSave\.savedIds\?\.has\(previewCloudId\)\)\}/)
-    assert.match(stageJsx, /saving=\{previewCloudId !== '' && Boolean\(cloudSave\.savingIds\?\.has\(previewCloudId\)\)\}/)
+    assert.match(stageJsx, /saved=\{Boolean\(previewCloudAsset && isCloudAssetSaved\(cloudSave\.savedIds, previewCloudAsset, previewTarget\.variant\)\)\}/)
+    assert.match(stageJsx, /saving=\{Boolean\(previewCloudAsset && cloudSave\.savingIds\.has\(cloudSaveKey\(previewCloudAsset, previewTarget\.variant\)\)\)\}/)
     // Issue #3058：preview-only 用途不再拿到可用保存回调。
-    assert.match(stageJsx, /onSaveToLocal=\{previewCloudId !== '' && !previewIsOfficialVoice \? savePreviewItem : undefined\}/)
+    assert.match(stageJsx, /onSaveToLocal=\{previewCloudAsset && permitsCloudAction\(previewCloudAsset, 'save'\) \? savePreviewItem : undefined\}/)
     // 全插件只有一处控制器实例：卡片入口不得自建第二个。
     assert.equal((stageJsx.match(/useCloudSave\(/g) ?? []).length, 1)
   })
@@ -66,6 +66,6 @@ describe('cloud -> local bridge', () => {
   it('translates a cloud row into a preview item that still knows its row id', () => {
     assert.match(stageJsx, /import \{ cloudAssetToPreviewItem \} from '\.\/cloud-preview\.js'/)
     assert.match(stageJsx, /const next = cloudAssetToPreviewItem\(asset\)/)
-    assert.match(stageJsx, /void cloudSave\.save\(\{ id, name: String\(item\?\.title \?\? ''\) \}\)/)
+    assert.match(stageJsx, /void cloudSave\.save\(\{ \.\.\.item\.sourceAsset, variant: item\.variant \}\)/)
   })
 })

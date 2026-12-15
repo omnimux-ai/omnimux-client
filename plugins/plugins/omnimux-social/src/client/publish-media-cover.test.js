@@ -315,6 +315,14 @@ describe('publish-asset-library helpers & modal', () => {
     assert.equal(projected[1].title.includes('·'), false)
     assert.equal(projected[1].alreadyAdded, true)
 
+    const managed = assetLib.projectCloudMediaItems([
+      { ...cloudRows[1], revision: 'r1', default_variant: 'back', usages: ['preview', 'share'] },
+      { ...cloudRows[1], id: 'preview-only', revision: 'r1', usages: ['preview'] },
+    ])[0]
+    assert.equal(managed.url, '/omnimux/assets/cloud/media?id=cld_img_1&which=cover&revision=r1')
+    assert.equal(managed.raw.revision, 'r1')
+    assert.equal(managed.raw.variant, 'back')
+
     const stageCalls = []
     let uploadCalls = 0
     const localItems = assetLib.projectLibraryMediaItems([

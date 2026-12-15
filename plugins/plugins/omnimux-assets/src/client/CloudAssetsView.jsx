@@ -1,3 +1,5 @@
+import { cloudCatalogLabel } from './cloud-feed-helpers.js'
+import { cloudSaveKey, isCloudAssetSaved } from './cloud-save-flight.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, EmptyState } from 'dsh-ui-kit'
 import { ChevronRightIcon } from './icons.jsx'
@@ -208,7 +210,7 @@ function CloudCategoryNav(props) {
             aria-pressed={row.id === category ? 'true' : 'false'}
             onClick={() => onCategory(row.id)}
           >
-            {t(`cloud.category.${row.id}`)}
+            {cloudCatalogLabel(row, `cloud.category.${row.id}`, t)}
           </Button>
         ))}
       </div>
@@ -231,7 +233,7 @@ function CloudCategoryNav(props) {
               aria-pressed={row.id === subCategory ? 'true' : 'false'}
               onClick={() => onSubCategory(row.id)}
             >
-              {row.id === '' ? t('cloud.subnav.all') : t(`cloud.subcategory.${row.id}`)}
+              {row.id === '' ? t('cloud.subnav.all') : cloudCatalogLabel(row, `cloud.subcategory.${row.id}`, t)}
             </Button>
           ))}
         </div>
@@ -347,7 +349,8 @@ export function CloudAssetsView(props) {
       <div className="omnimux-assets-cloud-scroll omnimux-assets-cloud-rows-scroll">
         {rowCategories.map((cat, index) => (
           <CloudCategoryRow
-            key={cat.id}
+            key={`${feed.manifest?.version ?? ''}:${cat.id}`}
+            version={feed.manifest?.version}
             category={cat}
             rowIndex={index}
             eager={index < 2}
@@ -406,8 +409,8 @@ export function CloudAssetsView(props) {
               autoplaySuppressed={audition.suppressedIds.has(asset.id)}
               onTogglePlay={onTogglePlay}
               onPreview={handleOpenPreview}
-              saved={savedIds.has(asset.id)}
-              saving={savingIds.has(asset.id)}
+              saved={isCloudAssetSaved(savedIds, asset)}
+              saving={savingIds.has(cloudSaveKey(asset))}
               onSave={onSave}
             />
           )}
@@ -441,7 +444,12 @@ export function CloudAssetsView(props) {
         onDimension={feed.selectDimension}
         onResetDimensions={feed.resetDimensions}
       />
-      {feed.error !== '' ? <p className="omnimux-assets-error">{feed.error}</p> : null}
+      {feed.error !== '' ? (
+        <div className="omnimux-assets-error" role="status">
+          {feed.error}{' '}
+          <Button variant="ghost" size="sm" onClick={feed.refresh}>{t('cloud.catalog.retry')}</Button>
+        </div>
+      ) : null}
       {/* 官方试听失败一次核定提示：复用既有 notice 载体，不新造组件（Issue 3058） */}
       {audition.notice !== '' ? <p className="omnimux-assets-cloud-notice">{audition.notice}</p> : null}
       {body}

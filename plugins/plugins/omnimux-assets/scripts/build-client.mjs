@@ -7,17 +7,6 @@ import { writePluginHostKitBundle } from '../../../packages/host-kit/scripts/bun
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const outFile = join(root, 'lib', 'client.js')
 
-// `CLOUD_ASSETS_BASE_URL` is a build input, not a runtime one: the browser has
-// no process.env, so the value is inlined here. Setting it to a gateway base URL
-// (or to `local`) pins the cloud tab to that source; leaving it unset keeps the
-// production gateway with the adaptive local fallback, and
-// `window.__OMNIMUX_CLOUD_ASSETS_BASE_URL__` still overrides both at runtime.
-// See src/client/cloud-source.js.
-const cloudAssetsBaseUrl = process.env.CLOUD_ASSETS_BASE_URL
-const define = typeof cloudAssetsBaseUrl === 'string'
-  ? { __CLOUD_ASSETS_BASE_URL__: JSON.stringify(cloudAssetsBaseUrl) }
-  : {}
-
 const result = await esbuild.build({
   absWorkingDir: root,
   entryPoints: ['src/client/index.js'],
@@ -28,7 +17,6 @@ const result = await esbuild.build({
   jsx: 'automatic',
   write: false,
   logLevel: 'info',
-  define,
   external: [
     'react',
     'react/jsx-runtime',

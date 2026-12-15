@@ -1,5 +1,21 @@
 export const CLOUD_SOURCE_PREFIX = 'cloud:'
 
+export function cloudSaveKey(asset, variant = asset?.defaultVariant ?? '') {
+  const id = String(asset?.id ?? '').trim()
+  if (id === '' || !asset?.revision) return id
+  return `${id}:${asset.revision}:${variant}`
+}
+
+export function isCloudAssetSaved(ids, asset, variant = asset?.defaultVariant ?? '') {
+  if (ids.has(cloudSaveKey(asset, variant))) return true
+  for (const alias of asset?.aliases ?? []) {
+    if (ids.has(cloudSaveKey({ ...asset, id: alias }, variant))) return true
+  }
+  if (variant !== (asset?.defaultVariant ?? '')) return false
+  return [asset?.id, ...(asset?.aliases ?? [])].some((id) => ids.has(id))
+}
+
+
 /**
  * 从本地资产列表中提取来源于公共素材库的云端 ID 集合。
  * 用于页面初始化回显与删除本地资产后自动恢复可收藏状态。

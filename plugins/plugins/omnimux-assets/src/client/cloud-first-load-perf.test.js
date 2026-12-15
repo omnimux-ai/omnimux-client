@@ -223,7 +223,8 @@ test('公共 → 全部首屏性能契约：零无用 all/page-0、离屏行不�
       await manifestGate
       return { ok: true, status: 200, json: async () => manifest }
     }
-    const match = /\/omnimux\/assets\/cloud\/(.+)\/page-(\d+)\.json$/.exec(str)
+    const pageUrl = new URL(str, 'http://test.invalid')
+    const match = /\/omnimux\/assets\/cloud\/(.+)\/page-(\d+)\.json$/.exec(pageUrl.pathname)
     if (match) {
       const scope = decodeURIComponent(match[1])
       const page = Number(match[2])

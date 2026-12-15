@@ -617,8 +617,8 @@ export function PublishHubTab({
           const res = await api.stagePublishMedia({ sourcePath })
           return res?.media ? { ...res.media, previewUrl: api.publishMediaUrl(res.media.sha256) } : null
         },
-        stageCloudAsset: async (cloudAssetId, kind) => {
-          const res = await api.stagePublishMedia({ cloudAssetId, kind })
+        stageCloudAsset: async (cloudAssetId, kind, _fileName, catalogRef) => {
+          const res = await api.stagePublishMedia({ cloudAssetId, kind, ...catalogRef })
           return res?.media
             ? { ...res.media, cloudAssetId, previewUrl: api.publishMediaUrl(res.media.sha256) }
             : null

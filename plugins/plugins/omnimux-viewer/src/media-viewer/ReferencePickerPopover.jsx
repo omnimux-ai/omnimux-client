@@ -9,7 +9,7 @@ import {
   resolveDesktopFilePath,
   sizeOf,
 } from './media-slot.js';
-import { assetForSlot, mapArtifactAsset, mapCloudAsset, mapLocalAsset, mapProductAsset } from './picker-asset-mime.js';
+import { CREATIVE_USAGES, assetForSlot, mapArtifactAsset, mapCloudAsset, mapLocalAsset, mapProductAsset } from './picker-asset-mime.js';
 import {
   ensureReferenceTab,
   peekReferenceTab,
@@ -78,7 +78,7 @@ function ReferenceAssetThumb({ url, square, mediaType = 'image', hasImageCover =
           className={loaded ? 'is-loaded' : ''}
           onLoadedData={() => setLoadedUrl(url)}
         />
-      ) : (
+      ) : url ? (
         <img
           src={url}
           alt=""
@@ -90,7 +90,7 @@ function ReferenceAssetThumb({ url, square, mediaType = 'image', hasImageCover =
           className={loaded ? 'is-loaded' : ''}
           onLoad={() => setLoadedUrl(url)}
         />
-      )}
+      ) : null}
       {mediaType === 'video' ? (
         <span className="omx-ref-picker-media-badge" aria-hidden="true">
           <svg width="8" height="8" viewBox="0 0 12 12" fill="currentColor">
@@ -211,7 +211,8 @@ export function ReferencePickerPopover({
         return null;
       }
       if (tab === 'cloud') {
-        const res = await fetch('/omnimux/assets/cloud/search?q=&limit=24');
+        const search = new URLSearchParams({ limit: '24', usage: [...CREATIVE_USAGES, 'share'].join(',') });
+        const res = await fetch(`/omnimux/assets/cloud/search?${search}`);
         if (res.ok) {
           const data = await res.json();
           const items = (data.items || []).map(mapCloudAsset).filter((item) => item.url);
@@ -653,7 +654,7 @@ export function ReferencePickerPopover({
                       }}
                     >
                       <ReferenceAssetThumb
-                        url={previewAsset.thumbUrl || previewAsset.url}
+                        url={previewAsset.thumbUrl || (previewAsset.catalogRef && previewAsset.type === 'image' ? undefined : previewAsset.url)}
                         square={isSquareRatio}
                         mediaType={previewAsset.type || asset.type}
                         hasImageCover={previewAsset.hasImageCover ?? true}

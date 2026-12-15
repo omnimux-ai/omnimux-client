@@ -741,6 +741,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
       './api.js': `
         export async function listAssetFiles() { return { ok: true, body: { entries: [] } } }
         export function previewUrl() { return '/p' }
+        export function cloudMediaUrl(id) { return '/cloud/' + encodeURIComponent(id) }
         export async function revealAssetEntry() { return { ok: true } }
       `,
     })
@@ -865,6 +866,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
       './api.js': `
         export async function listAssetFiles() { return { ok: true, body: { entries: [] } } }
         export function previewUrl() { return '/p' }
+        export function cloudMediaUrl(id) { return '/cloud/' + encodeURIComponent(id) }
         export async function revealAssetEntry() { return { ok: true } }
       `,
     })
