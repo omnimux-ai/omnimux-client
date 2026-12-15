@@ -543,7 +543,7 @@ describe('non-Git targets and Git read failures', () => {
     }
     const bin = join(fixture, 'ls-files-error-bin')
     mkdirSync(bin)
-    writeFileSync(join(bin, 'git'), '#!/bin/sh\ncase "$1" in\nrev-parse) printf "%s\\n" "$PWD"; exit 0 ;;\n*) echo "fatal: not a git repository (or any of the parent directories): .git" >&2; exit 128 ;;\nesac\n', { mode: 0o755 })
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\nif [ "$1" = "--no-optional-locks" ]; then shift; fi\ncase "$1" in\nrev-parse) printf "%s\\n" "$PWD"; exit 0 ;;\n*) echo "fatal: not a git repository (or any of the parent directories): .git" >&2; exit 128 ;;\nesac\n', { mode: 0o755 })
     const out = hook(target, { PATH: bin })
     assert.equal(out.permissionDecision, 'deny')
     assert.match(out.permissionDecisionReason, /Git.*读取/)

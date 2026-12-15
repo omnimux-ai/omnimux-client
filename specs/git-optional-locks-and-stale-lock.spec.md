@@ -9,7 +9,7 @@
 
 ## 关键不变量
 
-- 所有只读 Git 探测（守卫、状态检查、洁净度检查、审查资料包）均显式传递 `--no-optional-locks` 与 `GIT_OPTIONAL_LOCKS=0`，永不触发 `.git/index.lock` 写入。
+- 所有只读 Git 探测（守卫、状态检查、洁净度检查、审查资料包）均显式传递 `--no-optional-locks` 与 `GIT_OPTIONAL_LOCKS=0`，不再触发 `.git/index.lock` 写入。
 - `guard-worktree.mjs` 维持主检出 Default-Deny 物理写保护：任何直接 `rm`、`unlink` 删除 `.git/index.lock` 的命令仍被拒绝，仅在提示中引导使用 `bash plugins/scripts/worktree.sh unlock-stale-lock`。
 - `worktree.sh unlock-stale-lock` 仅接受无参数或 `--dry-run`，并同时满足全部硬条件才移除主检出 `.git/index.lock`：目标为非符号链接常规文件、大小严格为 `0` 字节、距最后修改时间 ≥ 60 秒、无其他进行中 Git 操作哨兵（`MERGE_HEAD`、`rebase-merge` 等）、无任何非只读句柄占用或活跃 `git` 进程操作主检出（允许非 Git 进程如 IDE 文件监听器的纯只读 `r` 句柄）、删除前二次 `lstat` 确认 `(dev, ino, size, mtimeMs)` 未变化。
 
@@ -44,4 +44,8 @@
 - `plugins/scripts/guard-worktree.test.mjs` :: `reuses the first ordered query chain for literal ordinary segments at one cwd`
   - 原断言：校验 `decideMainCheckoutBuildCommand` 记录的 7 次只读 `git` 参数向量为 `rev-parse --show-toplevel`、`rev-parse --absolute-git-dir`、`rev-parse --path-format=absolute --git-common-dir`（不含 `--no-optional-locks` 前缀）。
   - 变更理由：本次修复在 `guard-worktree.mjs` 的 `git()` 封装中为全部只读探测统一前置 `--no-optional-locks` 以避免触发可选索引锁，导致记录的真实 `argv` 带上该前缀；复用顺序与调用次数（7 次完全一致、不增加查询数）约束保持不变且更严格。
-  - 新期望证据：`node --test --test-name-pattern="reuses the first ordered query chain" scripts/guard-worktree.test.mjs` 实跑通过，7 次有序调用与多段复用断言 100% 匹配。
+  - 新期望证据：`node --test --test-name-pattern="reuses the first ordered query chain" scripts/guard-worktree.test.mjs` 实跑通过，7 次有序调用与多段复用断言完全匹配。
+- `plugins/scripts/guard-worktree.test.mjs` :: `keeps invalid cwd, unreadable metadata, and failed ls-files conservative`
+  - 原断言：mock `git` 脚本直接以 `case "$1" in rev-parse)` 分派子命令，用于放行 `rev-parse` 并令后续 `ls-files` 失败返回 `deny` 与 `/Git.*读取/`。
+  - 变更理由：`guard-worktree.mjs` 为全部只读 Git 探测前置了 `--no-optional-locks`，导致 `$1` 变为 `--no-optional-locks`；在 mock `git` 头部增加 `if [ "$1" = "--no-optional-locks" ]; then shift; fi` 后恢复原本“放行 `rev-parse`、仅令 `ls-files` 失败”的测试意图，主断言 `deny` 与 `/Git.*读取/` 未减弱。
+  - 新期望证据：`node --test scripts/guard-worktree.test.mjs` 全量通过。

@@ -2280,12 +2280,14 @@ cmd_rescue_primary() {
     }
 
     function collectDirtyState() {
+      const readOnlyEnv = { ...cleanGitEnv(), GIT_OPTIONAL_LOCKS: "0" }
       const statusRaw = git(primaryRoot, [
+        "--no-optional-locks",
         "-c", "core.quotepath=false",
         "status", "--porcelain=v1", "-z",
         "--untracked-files=no",
         "--ignore-submodules=all",
-      ], { buffer: true })
+      ], { buffer: true, env: readOnlyEnv })
 
       const entries = statusRaw.toString("utf8").split("\0")
       const trackedSet = new Set()
@@ -2320,9 +2322,10 @@ cmd_rescue_primary() {
       }
 
       const untrackedRaw = git(primaryRoot, [
+        "--no-optional-locks",
         "-c", "core.quotepath=false",
         "ls-files", "--others", "--exclude-standard", "-z",
-      ], { buffer: true })
+      ], { buffer: true, env: readOnlyEnv })
       const blockingUntrackedSet = new Set()
       for (const rel of untrackedRaw.toString("utf8").split("\0")) {
         if (!rel) continue
@@ -2331,8 +2334,9 @@ cmd_rescue_primary() {
       }
 
       const indexRaw = git(primaryRoot, [
+        "--no-optional-locks",
         "diff", "--cached", "--raw", "-z", "--ignore-submodules=all",
-      ], { buffer: true })
+      ], { buffer: true, env: readOnlyEnv })
       const indexHash = createHash("sha256").update(indexRaw).digest("hex")
 
       const allPaths = Array.from(new Set([...trackedSet, ...blockingUntrackedSet])).sort()
@@ -2812,6 +2816,8 @@ cmd_unlock_stale_lock() {
     || die "primary git directory is missing or symlinked: ${unlock_git_common}"
   unlock_git_common="$(cd -P "${unlock_git_common}" 2>/dev/null && pwd -P)" \
     || die "cannot canonicalize primary git directory: ${unlock_git_common}"
+  [ "$(basename "${unlock_git_common}")" = ".git" ] \
+    || die "unlock-stale-lock requires a standard primary .git directory: ${unlock_git_common}"
   unlock_primary_root="$(cd -P "$(dirname "${unlock_git_common}")" 2>/dev/null && pwd -P)" \
     || die "cannot resolve primary checkout root from ${unlock_git_common}"
 
@@ -3007,7 +3013,7 @@ function escapeRegExp(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-const psRes = spawnSync("ps", ["-eo", "pid=,args="], { encoding: "utf8", timeout: 5000 })
+const psRes = spawnSync("ps", ["-ww", "-eo", "pid=,args="], { encoding: "utf8", timeout: 5000 })
 if (psRes.error || psRes.status !== 0) {
   fail(`ps failed while checking active git processes: ${psRes.error ? psRes.error.message : `exit ${psRes.status}`}`)
 }
@@ -3032,7 +3038,10 @@ for (const rawLine of String(psRes.stdout || "").split("\n")) {
   const firstToken = args.split(/\s+/)[0] || ""
   const commBase = basename(firstToken)
   if (!/^git(?:$|-)/i.test(commBase)) continue
-  if (/(?:^|\s)--no-optional-locks(?:\s|$)/.test(args)) continue
+  if (
+    /(?:^|\s)--no-optional-locks(?:\s|$)/.test(args) &&
+    /\b(?:status|diff|ls-files|rev-parse|symbolic-ref|rev-list|show|merge-base|worktree\s+list)\b/.test(args)
+  ) continue
 
   let scrubbedArgs = args
   for (const re of scrubPatterns) scrubbedArgs = scrubbedArgs.replace(re, "")
