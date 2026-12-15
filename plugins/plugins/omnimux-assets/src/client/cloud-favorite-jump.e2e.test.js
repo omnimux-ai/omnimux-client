@@ -396,6 +396,13 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
       tags: [],
       description: '',
     },
+    {
+      id: 'lib-legacy-knight',
+      name: 'Legacy Knight',
+      type: 'character',
+      source: 'cloud:character-modal-legacy',
+      files: [{ id: 'legacy-knight-file', original_name: 'legacy-knight.png' }],
+    },
   ]
   let lrev = 1
   let saveErrorMode = false
@@ -432,6 +439,7 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
       {
         id: 'character-modal-1',
         revision: 'r1',
+        aliases: ['character-modal-legacy'],
         default_variant: 'front',
         variants: [{ key: 'front', angle: 'front' }, { key: 'back', angle: 'back' }],
         usages: ['preview', 'save', 'share'],
@@ -548,7 +556,7 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
       assert.ok(row, `unexpected cloud id: ${payload.id}`)
       const targetType = row.category === 'material' || row.category === 'audio' ? 'custom' : row.category
       const created = {
-        id: `lib-${row.id}`,
+        id: payload.variant ? `lib-${row.id}-${payload.variant}` : `lib-${row.id}`,
         name: row.name,
         type: targetType,
         source,
@@ -853,7 +861,12 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
   await act(async () => {
     [...variantGroup.querySelectorAll('button')].find((button) => button.textContent === '正面').click()
   })
-  assert.equal(window.document.querySelector('.omnimux-assets-modal-save').getAttribute('aria-pressed'), 'false')
+  const defaultSave = window.document.querySelector('.omnimux-assets-modal-save')
+  assert.equal(defaultSave.getAttribute('aria-pressed'), 'false', 'legacy alias is not a saved revision')
+  assert.equal(defaultSave.disabled, false)
+  await act(async () => defaultSave.click())
+  await flushStage(act, 6)
+  assert.deepEqual(lastSave, { id: 'character-modal-1', revision: 'r1', variant: 'front' })
 
   const modalToast = window.document.querySelector('.omnimux-assets-save-toast')
   assert.ok(modalToast)
@@ -864,5 +877,6 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
 
   assert.equal(window.document.querySelector('.omnimux-assets-modal-save'), null, 'clicking 查看 must close preview modal')
   assert.equal(window.document.querySelector('.omnimux-assets-save-toast'), null)
-  assert.equal(window.document.querySelector('[data-asset-id="lib-character-modal-1"]')?.getAttribute('data-highlighted'), 'true')
+  assert.equal(window.document.querySelector('[data-asset-id="lib-character-modal-1-front"]')?.getAttribute('data-highlighted'), 'true')
+  assert.ok(window.document.querySelector('[data-asset-id="lib-legacy-knight"]'), 'existing legacy favorite remains in the local library')
 })

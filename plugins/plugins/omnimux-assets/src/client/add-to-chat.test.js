@@ -36,6 +36,30 @@ describe('add-to-chat helpers', () => {
     assert.equal(delivered[0].context.metadata.media_url, 'https://cdn.example.test/back.webp')
   })
 
+  it('does not deliver a share authorized after the caller has switched drafts', async () => {
+    const received = []
+    let current = 'draft-a'
+    let finishAuthorization
+    const authorization = new Promise((resolve) => { finishAuthorization = resolve })
+    const win = {
+      __omnimuxWorkbench: { getSnapshot: () => ({ sessionId: current }) },
+      __omnimuxReference: { deliver: (_ref, options) => received.push(options?.sessionId ?? current) },
+    }
+    const item = { cloud: true, sourceAssetId: 'coat', revision: 'r1', kind: 'image', variant: 'back' }
+    const pending = addCloudAssetToConversation(item, 'back', { window: win, fetch: () => authorization })
+    current = 'draft-b'
+    finishAuthorization(Response.json({ url: 'https://cdn.example.test/back.webp' }))
+    const result = await pending
+    assert.deepEqual(received, [], 'no destination should receive the obsolete click')
+    assert.equal(result.ok, false)
+
+    await addCloudAssetToConversation(item, 'back', {
+      window: win,
+      fetch: async () => Response.json({ url: 'https://cdn.example.test/back.webp' }),
+    })
+    assert.deepEqual(received, ['draft-b'])
+  })
+
   describe('isImageFile', () => {
     it('recognizes kind === image or type === image', () => {
       assert.equal(isImageFile({ kind: 'image' }), true)

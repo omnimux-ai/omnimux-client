@@ -11,8 +11,7 @@ export function isCloudAssetSaved(ids, asset, variant = asset?.defaultVariant ??
   for (const alias of asset?.aliases ?? []) {
     if (ids.has(cloudSaveKey({ ...asset, id: alias }, variant))) return true
   }
-  if (variant !== (asset?.defaultVariant ?? '')) return false
-  return [asset?.id, ...(asset?.aliases ?? [])].some((id) => ids.has(id))
+  return false
 }
 
 
