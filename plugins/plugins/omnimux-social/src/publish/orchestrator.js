@@ -357,8 +357,9 @@ export function createPublishOrchestrator(deps) {
       })
       if (didCancel) {
         runtime.abortActiveTask(task.id)
-        if ((acc?.runtimeKind === 'device' || task.runtimeKind === 'device') && devId) {
-          deviceDriver?.releaseLease?.({ deviceId: devId, accountId: acc?.id || task.accountId, caller })
+        const leaseAccountId = acc?.id || task.accountId || null
+        if ((acc?.runtimeKind === 'device' || task.runtimeKind === 'device') && devId && leaseAccountId) {
+          deviceDriver?.releaseLease?.({ deviceId: devId, accountId: leaseAccountId, caller: 'ui' })
         }
         runtime.emitProgress({
           record: res.record,

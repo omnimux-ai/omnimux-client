@@ -119,9 +119,13 @@ async function buildEnv({ driverOverrides = {} } = {}) {
     getLease(id) {
       return leaseState && leaseState.deviceId === id ? { ...leaseState } : null
     },
-    releaseLease({ deviceId, accountId }) {
-      callLog.push(['release', deviceId, accountId])
-      if (leaseState && leaseState.deviceId === deviceId && (!accountId || leaseState.accountId === accountId)) {
+    releaseLease({ deviceId, accountId, caller = 'agent' }) {
+      callLog.push(['release', deviceId, accountId, caller])
+      if (!leaseState || leaseState.deviceId !== deviceId) return { released: false }
+      if (caller === 'agent' && (leaseState.purpose === 'publish' || leaseState.ownerCaller === 'ui')) {
+        throw new SocialError('device-busy', 'Agent cannot release active publish or UI lease')
+      }
+      if (!accountId || leaseState.accountId === accountId) {
         leaseState = null
         return { released: true }
       }
@@ -389,5 +393,66 @@ describe('device-assisted iOS publish orchestrator', () => {
     assert.equal(confirmedManual.tasks[0].publishedUrl, 'https://www.tiktok.com/@ios_creator_1/video/99')
     assert.equal(envManual.driver.getLease(envManual.device.id), null)
     await envManual.orchestrator.dispose()
+  })
+
+  it('allows agent cancelTask on agent-initiated publish tasks releasing lease while blocking agent cancel on UI-owned lease', async () => {
+    const env = await buildEnv()
+    const agentDraft = await env.orchestrator.createDraft({
+      platform: 'tiktok',
+      accountIds: [env.acc1.id],
+      mode: 'image',
+      caption: 'Agent-owned cancel check',
+      mediaHashes: [env.staged.sha256],
+      caller: 'agent',
+    })
+    const prepAgent = await env.orchestrator.publishNow(
+      { recordId: agentDraft.id, confirm: true, async: false, caller: 'agent' },
+      { caller: 'agent' },
+    )
+    assert.equal(prepAgent.tasks[0].status, 'awaiting_confirm')
+    assert.equal(env.driver.getLease(env.device.id)?.ownerCaller, 'agent')
+    assert.equal(env.driver.getLease(env.device.id)?.purpose, 'publish')
+
+    const cancelled = await env.orchestrator.cancelTask({
+      recordId: agentDraft.id,
+      taskId: prepAgent.tasks[0].id,
+      caller: 'agent',
+    })
+    assert.equal(cancelled.tasks[0].status, 'cancelled')
+    assert.equal(env.driver.getLease(env.device.id), null, 'agent cancelTask must release its own agent-initiated publish lease')
+
+    const uiDraft = await env.orchestrator.createDraft({
+      platform: 'tiktok',
+      accountIds: [env.acc1.id],
+      mode: 'image',
+      caption: 'UI-owned lease cancel lock check',
+      mediaHashes: [env.staged.sha256],
+      caller: 'ui',
+    })
+    const prepUi = await env.orchestrator.publishNow(
+      { recordId: uiDraft.id, confirm: true, async: false, caller: 'ui' },
+      { caller: 'ui' },
+    )
+    assert.equal(prepUi.tasks[0].status, 'awaiting_confirm')
+    assert.equal(env.driver.getLease(env.device.id)?.ownerCaller, 'ui')
+
+    await assert.rejects(
+      () => env.orchestrator.cancelTask({
+        recordId: uiDraft.id,
+        taskId: prepUi.tasks[0].id,
+        caller: 'agent',
+      }),
+      { code: 'device-busy' },
+    )
+    assert.equal(env.driver.getLease(env.device.id)?.ownerCaller, 'ui')
+
+    const uiCancelled = await env.orchestrator.cancelTask({
+      recordId: uiDraft.id,
+      taskId: prepUi.tasks[0].id,
+      caller: 'ui',
+    })
+    assert.equal(uiCancelled.tasks[0].status, 'cancelled')
+    assert.equal(env.driver.getLease(env.device.id), null)
+    await env.orchestrator.dispose()
   })
 })
