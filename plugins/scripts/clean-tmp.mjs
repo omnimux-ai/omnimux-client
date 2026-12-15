@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url'
 
 const DAY_MS = 86_400_000
 const PROTECTED_TMP_NAMES = new Set(['AGENTS.md', '.gitkeep'])
+const PROTECTED_DESKTOP_BUILD_NAMES = new Set(['downloads'])
 const DIST_CHILD_CONTAINERS = new Set(['mac-release', 'release-runs', 'release-download'])
 const DIST_ARCH_CONTAINER = 'release-assets'
+const DESKTOP_BUILD_CHILD_CONTAINERS = new Set(['targets'])
 
 /**
  * Parse CLI arguments for clean-tmp.mjs while keeping zero-arg invocation
@@ -215,12 +217,13 @@ function evaluateAndRemoveCandidate({
   dryRun,
   currentVersion,
   includeCurrentVersion,
+  protectedNames = PROTECTED_TMP_NAMES,
   tracked,
   removed,
   skipped,
 }) {
   const name = basename(targetPath)
-  if (PROTECTED_TMP_NAMES.has(name)) {
+  if (protectedNames.has(name)) {
     skipped.push({ path: targetPath, relPath, category, reason: 'protected-name' })
     return
   }
@@ -359,19 +362,38 @@ export function cleanArtifacts(options = {}) {
   }
 
   if (includeDist) {
-    const distDir = join(rootCanonical, 'app', 'dsh-desktop-next', 'dist')
-    let distEntries = null
-    try {
-      const distSt = lstatSync(distDir)
-      if (!distSt.isSymbolicLink() && distSt.isDirectory()) {
-        distEntries = readdirSync(distDir)
+    const cleanStructuredBuildDir = (
+      rootDir,
+      { category, childContainers = new Set(), archContainer = null, protectedNames = PROTECTED_TMP_NAMES },
+    ) => {
+      let entries = null
+      try {
+        const rootSt = lstatSync(rootDir)
+        if (!rootSt.isSymbolicLink() && rootSt.isDirectory()) {
+          entries = readdirSync(rootDir)
+        }
+      } catch (error) {
+        if (!error || error.code !== 'ENOENT') throw error
       }
-    } catch (error) {
-      if (!error || error.code !== 'ENOENT') throw error
-    }
-    if (distEntries !== null) {
-      for (const entry of distEntries) {
-        const entryPath = join(distDir, entry)
+      if (entries === null) return
+
+      const evalLeaf = (targetPath) => evaluateAndRemoveCandidate({
+        targetPath,
+        relPath: toRel(targetPath),
+        category,
+        maxAgeDays,
+        cutoffMs,
+        dryRun,
+        currentVersion,
+        includeCurrentVersion,
+        protectedNames,
+        tracked,
+        removed,
+        skipped,
+      })
+
+      for (const entry of entries) {
+        const entryPath = join(rootDir, entry)
         let st
         try {
           st = lstatSync(entryPath)
@@ -379,7 +401,11 @@ export function cleanArtifacts(options = {}) {
           if (error && error.code === 'ENOENT') continue
           throw error
         }
-        if (!st.isSymbolicLink() && st.isDirectory() && DIST_CHILD_CONTAINERS.has(entry)) {
+        if (protectedNames.has(entry)) {
+          skipped.push({ path: entryPath, relPath: toRel(entryPath), category, reason: 'protected-name' })
+          continue
+        }
+        if (!st.isSymbolicLink() && st.isDirectory() && childContainers.has(entry)) {
           let children
           try {
             children = readdirSync(entryPath)
@@ -388,23 +414,10 @@ export function cleanArtifacts(options = {}) {
             throw error
           }
           for (const child of children) {
-            const childPath = join(entryPath, child)
-            evaluateAndRemoveCandidate({
-              targetPath: childPath,
-              relPath: toRel(childPath),
-              category: 'dist',
-              maxAgeDays,
-              cutoffMs,
-              dryRun,
-              currentVersion,
-              includeCurrentVersion,
-              tracked,
-              removed,
-              skipped,
-            })
+            evalLeaf(join(entryPath, child))
           }
           removeDirIfEmpty(entryPath, dryRun, maxAgeDays, st.mtimeMs, cutoffMs)
-        } else if (!st.isSymbolicLink() && st.isDirectory() && entry === DIST_ARCH_CONTAINER) {
+        } else if (!st.isSymbolicLink() && st.isDirectory() && archContainer && entry === archContainer) {
           let archEntries
           try {
             archEntries = readdirSync(entryPath)
@@ -430,56 +443,30 @@ export function cleanArtifacts(options = {}) {
                 throw error
               }
               for (const child of children) {
-                const childPath = join(archPath, child)
-                evaluateAndRemoveCandidate({
-                  targetPath: childPath,
-                  relPath: toRel(childPath),
-                  category: 'dist',
-                  maxAgeDays,
-                  cutoffMs,
-                  dryRun,
-                  currentVersion,
-                  includeCurrentVersion,
-                  tracked,
-                  removed,
-                  skipped,
-                })
+                evalLeaf(join(archPath, child))
               }
               removeDirIfEmpty(archPath, dryRun, maxAgeDays, archSt.mtimeMs, cutoffMs)
             } else {
-              evaluateAndRemoveCandidate({
-                targetPath: archPath,
-                relPath: toRel(archPath),
-                category: 'dist',
-                maxAgeDays,
-                cutoffMs,
-                dryRun,
-                currentVersion,
-                includeCurrentVersion,
-                tracked,
-                removed,
-                skipped,
-              })
+              evalLeaf(archPath)
             }
           }
           removeDirIfEmpty(entryPath, dryRun, maxAgeDays, st.mtimeMs, cutoffMs)
         } else {
-          evaluateAndRemoveCandidate({
-            targetPath: entryPath,
-            relPath: toRel(entryPath),
-            category: 'dist',
-            maxAgeDays,
-            cutoffMs,
-            dryRun,
-            currentVersion,
-            includeCurrentVersion,
-            tracked,
-            removed,
-            skipped,
-          })
+          evalLeaf(entryPath)
         }
       }
     }
+
+    cleanStructuredBuildDir(join(rootCanonical, 'app', 'dsh-desktop-next', 'dist'), {
+      category: 'dist',
+      childContainers: DIST_CHILD_CONTAINERS,
+      archContainer: DIST_ARCH_CONTAINER,
+    })
+    cleanStructuredBuildDir(join(rootCanonical, 'app', 'dsh-desktop-next', '.desktop-build'), {
+      category: 'desktop-build',
+      childContainers: DESKTOP_BUILD_CHILD_CONTAINERS,
+      protectedNames: PROTECTED_DESKTOP_BUILD_NAMES,
+    })
   }
 
   const bytesFreed = removed.reduce((sum, item) => sum + item.bytes, 0)
@@ -500,9 +487,9 @@ function printHelp() {
 Without options, removes all ephemeral entries under <cwd>/.tmp (preserving AGENTS.md).
 
 Options:
-  --stale                    Clean >7-day entries in .tmp/, plugins/.tmp/, and old app/dsh-desktop-next/dist/
+  --stale                    Clean >7-day entries in .tmp/, plugins/.tmp/, old app/dsh-desktop-next/dist/, and .desktop-build/
   --max-age-days <N>         Minimum age in days before removal (default: 7 for --stale/--include-dist, else 0)
-  --include-dist             Include old app/dsh-desktop-next/dist/ build artifacts
+  --include-dist             Include old app/dsh-desktop-next/dist/ and .desktop-build/ artifacts
   --include-current-version  Allow pruning dist/ artifacts matching current desktop package.json version when stale
   --repo-root <path>         Explicit repository root path
   --dry-run                  Report matching entries without deleting anything

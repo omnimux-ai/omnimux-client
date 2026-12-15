@@ -264,6 +264,39 @@ describe('clean-tmp stale and dist mode', () => {
     assert.equal(cliErr.status, 1)
     assert.match(cliErr.stderr, /unknown flag/)
   })
+
+  it('prunes stale .desktop-build targets and runtime while protecting downloads and recent builds', (t) => {
+    const nowMs = Date.now()
+    const root = setupRepoFixture(t, '2.0.32')
+    const staleDownload = join(root, 'app/dsh-desktop-next/.desktop-build/downloads/cached.zip')
+    const staleRuntime = join(root, 'app/dsh-desktop-next/.desktop-build/runtime/bin.txt')
+    const staleArm64 = join(root, 'app/dsh-desktop-next/.desktop-build/targets/arm64/app.txt')
+    const freshX64 = join(root, 'app/dsh-desktop-next/.desktop-build/targets/x64/app.txt')
+
+    mkdirSync(join(root, 'app/dsh-desktop-next/.desktop-build/runtime'), { recursive: true })
+    mkdirSync(join(root, 'app/dsh-desktop-next/.desktop-build/targets/arm64'), { recursive: true })
+    mkdirSync(join(root, 'app/dsh-desktop-next/.desktop-build/targets/x64'), { recursive: true })
+    writeFileSync(staleDownload, 'keep download\n')
+    writeFileSync(staleRuntime, 'old runtime\n')
+    writeFileSync(staleArm64, 'old arm64\n')
+    writeFileSync(freshX64, 'fresh x64\n')
+
+    setMtimeAgeDays(staleDownload, 20, nowMs)
+    setMtimeAgeDays(join(root, 'app/dsh-desktop-next/.desktop-build/downloads'), 20, nowMs)
+    setMtimeAgeDays(staleRuntime, 12, nowMs)
+    setMtimeAgeDays(join(root, 'app/dsh-desktop-next/.desktop-build/runtime'), 12, nowMs)
+    setMtimeAgeDays(staleArm64, 12, nowMs)
+    setMtimeAgeDays(join(root, 'app/dsh-desktop-next/.desktop-build/targets/arm64'), 12, nowMs)
+    setMtimeAgeDays(freshX64, 1, nowMs)
+    setMtimeAgeDays(join(root, 'app/dsh-desktop-next/.desktop-build/targets/x64'), 1, nowMs)
+
+    const res = cleanArtifacts({ repoRoot: root, stale: true, nowMs })
+    assert.equal(existsSync(staleDownload), true, '.desktop-build/downloads must remain protected')
+    assert.equal(existsSync(staleRuntime), false, 'stale .desktop-build/runtime must be removed')
+    assert.equal(existsSync(staleArm64), false, 'stale .desktop-build/targets/arm64 must be removed')
+    assert.equal(existsSync(freshX64), true, 'recent .desktop-build/targets/x64 must be preserved')
+    assert.equal(res.removed.some((item) => item.category === 'desktop-build' && item.relPath === 'app/dsh-desktop-next/.desktop-build/targets/arm64'), true)
+  })
 })
 
 function formatTouchStamp(date) {

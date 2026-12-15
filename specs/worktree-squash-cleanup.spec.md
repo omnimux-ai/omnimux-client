@@ -4,7 +4,7 @@
 
 整树有差异时，在实际合入提交第一父提交上无冲突重放最终 PR head，比较重放与合入的树 ID。沿共同基线至该第一父提交的第一父链，对每笔提交查询关联 PR，核对其已合入状态、实际合入 SHA、目标仓库及目标分支。核对使用实际 Git 对象，存在本地 grafts 时保留任务。[GitHub 提交关联 PR 接口](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit)
 
-清理核对失败时保留工作树和分支。批量 `clean` 和未指定 PR 的 `remove` 先查找与本地任务分支和最终 head 唯一匹配的已合入 PR，再复用同一套合入核对。实际删除默认使用 Git 的普通非强制命令；当任务工作树包含 `.gitmodules` 已声明子模块且经核对子模块洁净、无在途 Git 操作、匹配 `HEAD` gitlink、无隐藏索引改动、无兄弟 `alternates` 依赖且工作树未锁定时，允许使用单次 `--force` 清理并保持主检出子模块配置完整；同时清理流程仅把 `rebase-merge`/`rebase-apply` 视作进行中变基，不因孤立的 `REBASE_HEAD` 伪引用误判保留。Git 拒绝时报告仍保留的资源。
+清理核对失败时保留工作树和分支。批量 `clean` 和未指定 PR 的 `remove` 先查找与本地任务分支和最终 head 唯一匹配的已合入 PR，再复用同一套合入核对；此外 `clean` 同时清扫游离 `HEAD`、工作区洁净且提交已合入 `origin/main` 的临时构建工作树（`release-build-*`、`dev-build-*`、`smoke-build-*`），同时保留脏树、未合入游离提交及非临时构建游离工作树。`audit` 在工作树干净且分支相对 `origin/main` 有 `ahead != 0` 提交时，默认查询已合入 `PR`（可用 `--offline` 跳过联网查询）并区分准确匹配可清理与 `HEAD` 不一致告警，同时汇总 `app/dsh-desktop-next/.desktop-build` 等临时构建目录占用；`plugins/scripts/clean-tmp.mjs --stale` 清理过期 `app/dsh-desktop-next/.desktop-build/targets/*` 与运行时残余并保护 `downloads/` 下载缓存。实际删除默认使用 Git 的普通非强制命令；当任务工作树包含 `.gitmodules` 已声明子模块且经核对子模块洁净、无在途 Git 操作、匹配 `HEAD` gitlink、无隐藏索引改动、无兄弟 `alternates` 依赖且工作树未锁定时，允许使用单次 `--force` 清理并保持主检出子模块配置完整；同时清理流程仅把 `rebase-merge`/`rebase-apply` 视作进行中变基，不因孤立的 `REBASE_HEAD` 伪引用误判保留。Git 拒绝时报告仍保留的资源。
 
 ## 回归验证
 
@@ -175,6 +175,30 @@
 - 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
 - 撤回后失败：仅撤回 `inspect_nested_git_and_submodules` 与受保护 `--force` 路径后，运行 `node --test --test-name-pattern="removes worktree with clean declared submodule|removes worktree when declared submodule dir is empty" plugins/scripts/worktree-primary-cleanliness.test.mjs` 失败（2 fail / exit 1），报 `contains a nested Git checkout` 触发 `1 !== 0` 断言失败。
 - 恢复后通过：恢复修复后重跑同一命令全部通过（2 pass / 0 fail / exit 0），且全部 10 个对抗性边界用例（含绝对/相对 `alternates` 依赖、`.git` 符号链接或嵌入式目录、`modules/` 未声明杂项与扫描 fail-closed）及主仓子模块配置保持完整校验全部通过。
+
+### 批量 clean 遗漏游离 HEAD 临时构建工作树
+
+- 输入范围：临时 Git 仓库中的游离 `HEAD` 工作树，覆盖已合入且洁净的临时构建工作树（`release-build-*` / `dev-build-*` / `smoke-build-*`）、含未提交改动的临时构建工作树、未合入提交的游离工作树，以及非临时构建前缀的游离工作树。
+- 性质：`worktree.sh clean` 应自动清理洁净且提交已合入 `origin/main` 的临时构建工作树，同时保留脏树、未合入提交或非临时构建的游离工作树。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：切回 `origin/main` 版本 `worktree.sh` 后运行 `node --test --test-name-pattern="worktree clean sweeps clean merged ephemeral build worktrees" plugins/scripts/worktree-primary-cleanliness.test.mjs` 失败（1 fail / exit 1），报 `clean merged ephemeral build worktree must be swept by clean`（`true !== false`）。
+- 恢复后通过：恢复修复后重跑同一命令全部通过（1 pass / 0 fail / exit 0），仅清理已合入且洁净的临时构建树，其余三类工作树均保留。
+
+### audit 对压缩合并 PR 未识别且缺 --offline 降级
+
+- 输入范围：包含 `ahead != 0` 分支的本地工作树与 `gh` 桩响应，覆盖本地 `HEAD` 与远端已合并 `PR` 一致、本地 `HEAD` 偏离已合并 `PR`、无 PR 的本地提交以及显式传入 `--offline` 或无效参数。
+- 性质：`worktree.sh audit` 应在联网时识别 `HEAD` 匹配的已压缩合入 `PR` 并提示 `remove <name> --pr <n>`，在 `HEAD` 不匹配时给出告警而不是推荐清理，并在 `--offline` 时跳过外部查询且对非法参数返回非零。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：切回 `origin/main` 版本 `worktree.sh` 后运行 `node --test --test-name-pattern="worktree audit detects squash-merged PRs" plugins/scripts/worktree-primary-cleanliness.test.mjs` 失败（1 fail / exit 1），仅输出 `保留：ahead=1` 未匹配 `已压缩合并 PR #998，可清理`。
+- 恢复后通过：恢复修复后重跑同一命令全部通过（1 pass / 0 fail / exit 0），准确区分可清理与告警场景并在 `--offline` 下无联网报错。
+
+### clean-tmp --stale 遗漏过期 .desktop-build 构建残余
+
+- 输入范围：包含过期与近期 `app/dsh-desktop-next/.desktop-build/{targets/*,runtime,package-runtime,cua-native,downloads}` 的临时工作区夹具。
+- 性质：`clean-tmp.mjs --stale` 应清理超过有效期阈值的 `.desktop-build` 目标版本目录与运行时暂存目录，同时严格保留近期构建目录与 `.desktop-build/downloads` 下载缓存。
+- 属性用例：`plugins/scripts/clean-tmp.test.mjs`
+- 撤回后失败：切回 `origin/main` 版本 `clean-tmp.mjs` 后运行 `node --test --test-name-pattern="prunes stale \.desktop-build targets" plugins/scripts/clean-tmp.test.mjs` 失败（1 fail / exit 1），报 `stale .desktop-build/runtime must be removed`（`true !== false`）。
+- 恢复后通过：恢复修复后重跑同一命令全部通过（1 pass / 0 fail / exit 0），过期 `targets/*` 与 `runtime` 被清除，`downloads/` 与近期目录完整保留。
 
 ## 旧标准变更
 
