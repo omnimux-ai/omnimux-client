@@ -8,6 +8,7 @@ import {
   getMediaTaskRecord,
   findMediaTaskByUpstreamId,
   findMediaTaskByRequestKey,
+  isAmbiguousMediaTask,
   recordMediaCollectionFailure,
   updateMediaTaskRecord,
   canRecoverMediaTask,
@@ -213,6 +214,17 @@ export function registerDirectMediaRoutes(webServer, deps) {
           })
           return
         }
+        if (ledgerRecord && isAmbiguousMediaTask(ledgerRecord)) {
+          sendJson(res, 409, {
+            ok: false,
+            taskRef: ledgerRecord.taskRef,
+            ambiguous: true,
+            recoverable: false,
+            code: 'omnimux-task-ambiguous',
+            error: '原提交结果不明确（可能已在网关受理或扣费），禁止以相同请求标识重复提交，请先核实任务状态',
+          })
+          return
+        }
         if (ledgerRecord && ledgerRecord.status === 'failed' && !canRecoverMediaTask(ledgerRecord)) {
           sendJson(res, 500, {
             ok: false,
@@ -322,7 +334,12 @@ export function registerDirectMediaRoutes(webServer, deps) {
               message: `collection diagnostic could not be persisted: ${ledgerError.message}`,
             })
           }
-        } else if (targetRecord && (targetRecord.status === 'submitting' || targetRecord.status === 'submitted')) {
+        } else if (
+          targetRecord
+          && (targetRecord.status === 'submitting' || targetRecord.status === 'submitted')
+          && err?.code !== 'omnimux-task-ambiguous'
+          && err?.ambiguous !== true
+        ) {
           try {
             const failCode = err?.code || (err?.status ? `HTTP_${err.status}` : 'omnimux-failed')
             updateMediaTaskRecord(targetRecord.taskRef, {
@@ -356,10 +373,28 @@ export function registerDirectMediaRoutes(webServer, deps) {
           sendJson(res, 400, { ok: false, error: 'prompt-required' })
           return
         }
+        if (err?.code === 'omnimux-task-ambiguous') {
+          const ambigTaskRef = err.taskRef ?? err.details?.taskRef ?? latest?.taskRef
+          const ambigIdempotencyKey = err.idempotencyKey ?? err.details?.idempotencyKey ?? latest?.idempotencyKey
+          sendJson(res, 409, {
+            ok: false,
+            code: 'omnimux-task-ambiguous',
+            error: message,
+            ambiguous: true,
+            recoverable: false,
+            ...(ambigTaskRef ? { taskRef: ambigTaskRef } : {}),
+            ...(ambigIdempotencyKey ? { idempotencyKey: ambigIdempotencyKey } : {}),
+          })
+          return
+        }
         const failure = { ok: false, error: message }
+        if (err?.ambiguous === true) {
+          failure.ambiguous = true
+          failure.recoverable = false
+        }
         if (latest) {
           failure.taskRef = latest.taskRef
-          failure.recoverable = canRecoverMediaTask(latest)
+          failure.recoverable = err?.ambiguous === true ? false : canRecoverMediaTask(latest)
         }
         if (typeof err?.code === 'string' && err.code.trim()) failure.code = err.code
         if (err?.code === 'omnimux-model-unavailable' && err.details) failure.details = err.details

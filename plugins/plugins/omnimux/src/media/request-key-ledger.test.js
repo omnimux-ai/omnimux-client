@@ -196,16 +196,37 @@ describe('requestKey/taskRef 账本契约 · 真实 execute 行为', () => {
 
   it('提交未接单时保留 failed、错误文案与分类，未写产物', async () => {
     let submits = 0
-    const failure = Object.assign(new Error('fixture submit timeout'), { code: 'ETIMEDOUT' })
+    const failure = Object.assign(new Error('fixture submit refused'), { code: 'ECONNREFUSED' })
     const req = input({ runtime: { async execute() { submits += 1; throw failure } } })
-    await assert.rejects(() => executeOmnimuxMedia('image', req), { code: 'ETIMEDOUT', message: 'fixture submit timeout' })
+    await assert.rejects(() => executeOmnimuxMedia('image', req), { code: 'ECONNREFUSED', message: 'fixture submit refused' })
     const stored = findMediaTaskByRequestKey(req.requestKey)
     assert.equal(submits, 1)
     assert.equal(stored.status, 'failed')
     assert.equal(stored.upstreamTaskId, undefined)
-    assert.equal(stored.error, 'fixture submit timeout')
+    assert.equal(stored.error, 'fixture submit refused')
+    assert.equal(stored.errorCode, 'ECONNREFUSED')
+    assert.equal(existsSync(req.dest), false)
+  })
+
+  it('提交在途超时未返回 taskId 时落盘 ambiguous 并禁止同 requestKey 重投', async () => {
+    let submits = 0
+    const failure = Object.assign(new Error('fixture submit timeout'), { code: 'ETIMEDOUT' })
+    const req = input({ requestKey: 'execute-ledger-ambiguous-fixture', runtime: { async execute() { submits += 1; throw failure } } })
+    await assert.rejects(
+      () => executeOmnimuxMedia('image', req),
+      (err) => err?.code === 'ETIMEDOUT' && err?.ambiguous === true,
+    )
+    const stored = findMediaTaskByRequestKey(req.requestKey)
+    assert.equal(submits, 1)
+    assert.equal(stored.status, 'ambiguous')
+    assert.equal(stored.upstreamTaskId, undefined)
     assert.equal(stored.errorCode, 'ETIMEDOUT')
     assert.equal(existsSync(req.dest), false)
+    await assert.rejects(
+      () => executeOmnimuxMedia('image', req),
+      (err) => err?.code === 'omnimux-task-ambiguous',
+    )
+    assert.equal(submits, 1)
   })
 
   it('同步出图把提交前同一记录更新为 ready 并返回 taskRef，重复请求不提交', async () => {

@@ -5,9 +5,14 @@ import { hubHomeDir } from '../host/paths.js'
 import { atomicWriteFileSync } from '../auth/atomic-write.js'
 import { DEFAULT_TASK_DEADLINE_MS } from './task-deadline.js'
 
-/** Only a provider's explicit terminal failure permits a new paid submission. */
+/** 仅当确认服务端/模型终态失败（或确定未送达）才按 failed 收口。 */
 export function isTerminalMediaFailure(error) {
   return error?.code === 'omnimux-failed'
+}
+
+/** 判别账本记录是否处于「扣费或受理状态不明」的歧义锁定状态。 */
+export function isAmbiguousMediaTask(record) {
+  return record?.status === 'ambiguous'
 }
 
 /** Old transport failures are recoverable handles, not provider terminal facts. */
@@ -65,6 +70,7 @@ export function isValidTaskRef(taskRef) {
  *   group?: string,
  *   taskPath: string,
  *   requestKey?: string,
+ *   idempotencyKey?: string,
  *   credentialRef?: string,
  *   accountViewKey?: string,
  *   deadlineMs?: number,
@@ -89,6 +95,8 @@ export function createMediaTaskRecord(params) {
     wireModel: params.wireModel,
     group: params.group || undefined,
     taskPath: params.taskPath,
+    requestKey: params.requestKey || `req_${randomSuffix}`,
+    ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
     credentialRef: params.credentialRef || undefined,
     ...(params.accountViewKey ? { accountViewKey: params.accountViewKey } : {}),
     submittedAt: now,
@@ -247,6 +255,7 @@ export function updateMediaTaskRecord(taskRef, patch, opts = {}) {
     schemaVersion: current.schemaVersion,
     submittedAt: current.submittedAt,
     capability: current.capability,
+    ...(current.idempotencyKey ? { idempotencyKey: current.idempotencyKey } : {}),
     updatedAt: Date.now(),
   }
 

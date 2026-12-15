@@ -5,9 +5,11 @@ import { createOpenAiMediaRuntime } from './protocols/openai-media.js'
 import { assertGuardSubmit } from '../catalog/contract/submit-guard/index.js'
 import { MEDIA_EXECUTION_BUDGET_MS } from './task-deadline.js'
 import { updateMediaTaskRecord } from './task-store.js'
+import { isAmbiguousSubmitError } from './submit-safety.js'
 import { appendMediaTaskLog } from './task-log.js'
 import { getModelChannelGroups } from '../catalog/serving/channel-groups.js'
 import { splitRoutingCandidate } from './collect.js'
+import { evaluateMediaCostGuard, assertMediaBudget } from './cost-guard.js'
 
 /**
  * Construct the runtime adapter for a resolved media route protocol.
@@ -16,8 +18,9 @@ import { splitRoutingCandidate } from './collect.js'
  * @param {string} [apiKey]
  * @param {(taskId: string) => void} [onSubmitted]
  * @param {boolean} [promptRequired]
+ * @param {string} [idempotencyKey]
  */
-export function createProtocolRuntime(route, fetcher, apiKey = route.apiKey, onSubmitted, promptRequired) {
+export function createProtocolRuntime(route, fetcher, apiKey = route.apiKey, onSubmitted, promptRequired, idempotencyKey) {
   if (route.protocol === 'openai-media') {
     return createOpenAiMediaRuntime({
       fetcher,
@@ -29,6 +32,7 @@ export function createProtocolRuntime(route, fetcher, apiKey = route.apiKey, onS
       group: route.group,
       taskPath: route.taskPath,
       gatewayProtocol: route.gatewayProtocol,
+      idempotencyKey,
       onSubmitted,
       promptRequired,
     })
@@ -81,6 +85,9 @@ export async function dispatchMediaCandidates({
   wait,
   promptRequired,
   enrichFailure,
+  maxPoints,
+  allowUnknownCost,
+  snapshot,
 }) {
   let result
   let acceptedRoute = route
@@ -94,6 +101,16 @@ export async function dispatchMediaCandidates({
     // the candidate string, which the gateway would read as an unknown model.
     const { modelId: candidateModelId, group: candidateGroup } = splitRoutingCandidate(candidate)
     const candidateRoute = { ...route, modelId: candidateModelId || route.modelId, group: candidateGroup ?? route.group, taskPath, gatewayProtocol }
+    if (attempt > 0 && maxPoints !== undefined && maxPoints !== null) {
+      const candidateQuote = evaluateMediaCostGuard({
+        capability,
+        route: { ...candidateRoute, modelId: route.modelId, candidates: [candidate] },
+        guardPlan,
+        input,
+        snapshot,
+      })
+      assertMediaBudget({ quote: candidateQuote, maxPoints, allowUnknownCost: allowUnknownCost === true })
+    }
     const onSubmitted = (upstreamTaskId) => {
       submitted = true
       acceptedRoute = candidateRoute
@@ -112,7 +129,14 @@ export async function dispatchMediaCandidates({
         attempt,
       })
     }
-    const runtime = input.runtime ?? createProtocolRuntime(candidateRoute, input.fetcher, auth.apiKey, onSubmitted, promptRequired)
+    const runtime = input.runtime ?? createProtocolRuntime(
+      candidateRoute,
+      input.fetcher,
+      auth.apiKey,
+      onSubmitted,
+      promptRequired,
+      pendingTaskRecord?.idempotencyKey,
+    )
     try {
       acceptedRoute = candidateRoute
       if (!managedVideo && !isByok && guardRequest) {
@@ -192,7 +216,11 @@ export async function dispatchMediaCandidates({
         // (`metadata.wait`): the outer budget must sit above the poll deadline,
         // otherwise runtime-kit's own abort replaces `omnimux-task-timeout`.
         timeoutMs: MEDIA_EXECUTION_BUDGET_MS,
-        metadata: { wait, onSubmitted },
+        metadata: {
+          wait,
+          onSubmitted,
+          ...(pendingTaskRecord?.idempotencyKey ? { idempotencyKey: pendingTaskRecord.idempotencyKey } : {}),
+        },
         ...(input.signal ? { signal: input.signal } : {}),
       })
       break
@@ -217,6 +245,16 @@ export async function dispatchMediaCandidates({
         rawError: error,
       }
       const classified = classifyQuotaFailure({ error, cause: error, message: error?.message })
+      if (classified.kind === 'client-version-too-old') {
+        throw enrichFailure(
+          new OmnimuxError('client-version-too-old', classified.message, {
+            status: classified.status,
+            retryable: false,
+            ...(classified.minVersion ? { details: { minVersion: classified.minVersion } } : {}),
+          }),
+          failOverrides,
+        )
+      }
       if (classified.kind === 'quota-exceeded') {
         throw enrichFailure(new OmnimuxError('quota-exceeded', classified.message), failOverrides)
       }
@@ -227,10 +265,20 @@ export async function dispatchMediaCandidates({
       const channelUnavailable = unwrapped?.code === 'CHANNEL_UNAVAILABLE'
         || classified.kind === 'channel-unavailable'
         || (isChannelRouting ? hasGroupFailoverEvidence(unwrapped) : hasChannelEvidence(unwrapped))
+      const ambiguous = !submitted && !channelUnavailable && isAmbiguousSubmitError(unwrapped, { submitted })
+      if (ambiguous) {
+        const annotated = enrichFailure(unwrapped, failOverrides)
+        if (annotated && typeof annotated === 'object') {
+          annotated.ambiguous = true
+          annotated.taskRef = pendingTaskRecord.taskRef
+          if (pendingTaskRecord?.idempotencyKey) annotated.idempotencyKey = pendingTaskRecord.idempotencyKey
+        }
+        throw annotated
+      }
       if (channelUnavailable && classified.kind === 'needs-omnimux') {
         throw enrichFailure(new OmnimuxError(classified.code, classified.message), failOverrides)
       }
-      if (channelUnavailable && !submitted && !input.signal?.aborted && attempt + 1 < candidates.length) continue
+      if (channelUnavailable && !submitted && !ambiguous && !input.signal?.aborted && attempt + 1 < candidates.length) continue
       if (classified.kind === 'channel-unavailable' && unwrapped?.code !== 'CHANNEL_UNAVAILABLE') {
         throw enrichFailure(new OmnimuxError(classified.code, classified.message), failOverrides)
       }

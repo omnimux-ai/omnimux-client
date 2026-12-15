@@ -4,6 +4,14 @@ import { OmnimuxError } from './errors.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 import { DEFAULT_REQUEST_TIMEOUT_MS, RETRYABLE_STATUS } from './task-deadline.js'
 import { appendMediaTaskLog } from './task-log.js'
+import { readBoundedBody } from './read-bounded-body.js'
+
+export const MAX_MEDIA_DOWNLOAD_BYTES = Object.freeze({
+  image: 64 * 1024 * 1024,
+  audio: 128 * 1024 * 1024,
+  video: 512 * 1024 * 1024,
+  default: 256 * 1024 * 1024,
+})
 
 /**
  * Upstream 401s on media /v1 endpoints do NOT mean "not signed in": the console
@@ -257,7 +265,41 @@ export async function downloadMediaFile(options) {
         contentType = typeof response.headers?.get === 'function'
           ? String(response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
           : ''
-        buffer = Buffer.from(await response.arrayBuffer())
+        const maxBytes = options.maxBytes
+          ?? MAX_MEDIA_DOWNLOAD_BYTES[options.capability]
+          ?? MAX_MEDIA_DOWNLOAD_BYTES.default
+        if (response.body && typeof response.body.getReader === 'function') {
+          let bounded
+          try {
+            bounded = await readBoundedBody(response, maxBytes, {
+              signal,
+              message: `${options.capability ?? 'media'} download exceeds ${maxBytes} bytes`,
+            })
+          } catch (boundedErr) {
+            if (typeof boundedErr?.message === 'string' && boundedErr.message.includes('exceeds')) {
+              throw new OmnimuxError('omnimux-download-too-large', boundedErr.message, { status: response.status })
+            }
+            throw boundedErr
+          }
+          buffer = Buffer.from(bounded.buffer, bounded.byteOffset, bounded.byteLength)
+        } else {
+          const declared = Number(response.headers?.get?.('content-length'))
+          if (Number.isFinite(declared) && declared > maxBytes) {
+            throw new OmnimuxError(
+              'omnimux-download-too-large',
+              `${options.capability ?? 'media'} download exceeds ${maxBytes} bytes`,
+              { status: response.status },
+            )
+          }
+          buffer = Buffer.from(await response.arrayBuffer())
+          if (buffer.byteLength > maxBytes) {
+            throw new OmnimuxError(
+              'omnimux-download-too-large',
+              `${options.capability ?? 'media'} download exceeds ${maxBytes} bytes`,
+              { status: response.status },
+            )
+          }
+        }
         break
       } catch (err) {
         if (err?.code === 'omnimux-aborted' || options.signal?.aborted) {
@@ -266,7 +308,7 @@ export async function downloadMediaFile(options) {
         if (err?.code === 'quota-exceeded' || err?.code === 'needs-omnimux' || err?.code === 'CHANNEL_UNAVAILABLE') {
           throw err
         }
-        if (err instanceof OmnimuxError && err.code === 'omnimux-download-failed') {
+        if (err instanceof OmnimuxError && (err.code === 'omnimux-download-failed' || err.code === 'omnimux-download-too-large')) {
           throw err
         }
         if (attempt < maxRetries && isDownloadRetryable({ error: err })) {

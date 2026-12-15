@@ -220,4 +220,34 @@ describe('official client', () => {
         && error.details?.need_credits === 20,
     )
   })
+
+  it('sends official client version headers and rejects HTTP 426 / CLIENT_VERSION_TOO_OLD cleanly', async () => {
+    const seenHeaders = []
+    const client = createOfficialClient({
+      siteBaseUrl: 'https://omnimux.ai',
+      resolveApiKey: () => 'sk-x',
+      resolveAccess: async () => ({ token: 'pat-x', userId: 7 }),
+      fetcher: async (_url, init) => {
+        seenHeaders.push(init.headers)
+        return {
+          ok: false,
+          status: 426,
+          json: async () => ({
+            code: 'CLIENT_VERSION_TOO_OLD',
+            minVersion: '0.2.0',
+          }),
+        }
+      },
+    })
+    await assert.rejects(
+      () => client.withSk('/v1/models'),
+      (error) => error instanceof OmnimuxError
+        && error.code === 'client-version-too-old'
+        && error.status === 426
+        && error.retryable === false
+        && error.details?.minVersion === '0.2.0',
+    )
+    assert.equal(seenHeaders[0]['x-omnimux-client'], 'omnimux-hub')
+    assert.ok(seenHeaders[0]['x-omnimux-client-version'])
+  })
 })

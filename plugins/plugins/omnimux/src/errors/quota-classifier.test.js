@@ -182,4 +182,12 @@ test('property: upstream vendor channel balance errors classify as channel-unava
   const cyclic = { error: { type: 'apimart_error', message: '[token_id=12345] insufficient balance' } }
   cyclic.cause = cyclic
   assert.equal(classifyQuotaFailure(cyclic).kind, 'channel-unavailable')
+
+  const staleVer = classifyQuotaFailure({
+    status: 426,
+    body: { error: { code: 'CLIENT_VERSION_TOO_OLD', details: { min_version: '0.3.5' } } },
+  })
+  assert.equal(staleVer.kind, 'client-version-too-old')
+  assert.equal(staleVer.minVersion, '0.3.5')
+  assert.equal(staleVer.retryable, false)
 })

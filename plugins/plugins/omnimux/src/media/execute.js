@@ -28,7 +28,15 @@ import {
   updateMediaTaskRecord,
   acquireMediaTaskLock,
   recordMediaCollectionFailure,
+  isAmbiguousMediaTask,
 } from './task-store.js'
+import {
+  EXTERNAL_MEDIA_PROVIDERS,
+  isExternalMediaProvider,
+  deriveMediaIdempotencyKey,
+  isAmbiguousSubmitError,
+} from './submit-safety.js'
+import { evaluateMediaCostGuard, assertMediaBudget } from './cost-guard.js'
 import { hostLocalAssetsIfNeeded, isLocalMediaSource, isRemoteGateway } from './gateway-upload.js'
 import { resolveScenarioChoice, assertScenarioRequestIntent } from '../settings/runtime-mode.js'
 import { resolveExecutionPlan } from './execution-plan.js'
@@ -47,18 +55,7 @@ import {
 import { dispatchMediaCandidates } from './candidate-dispatch.js'
 export { probeMediaAssets } from './asset-probe.js'
 export { hostLocalAssetsIfNeeded, uploadMediaToGateway, isLocalMediaSource } from './gateway-upload.js'
-export { finishMediaTask }
-
-export const EXTERNAL_MEDIA_PROVIDERS = Object.freeze(['byok', 'fal', 'openai', 'openrouter', 'siliconflow', 'custom'])
-
-/**
- * 判定指定的媒体提供商是否属于外部/BYOK 提供商（豁免官方 SubmitGuard 目录契约）
- * @param {unknown} providerId
- * @returns {boolean}
- */
-export function isExternalMediaProvider(providerId) {
-  return typeof providerId === 'string' && EXTERNAL_MEDIA_PROVIDERS.includes(providerId.toLowerCase().trim())
-}
+export { finishMediaTask, EXTERNAL_MEDIA_PROVIDERS, isExternalMediaProvider }
 
 const CAPABILITY_SEAM = Object.freeze({
   video: 'videoGenerate',
@@ -128,11 +125,18 @@ function persistSubmitFailure(pendingTaskRecord, submitError) {
         submitError.recoverable = submitError.code !== 'omnimux-failed'
       }
     } else {
+      const ambiguous = submitError?.ambiguous === true || isAmbiguousSubmitError(submitError, { submitted: false })
       updateMediaTaskRecord(pendingTaskRecord.taskRef, {
-        status: 'failed',
+        status: ambiguous ? 'ambiguous' : 'failed',
+        ...(ambiguous ? { ambiguous: true } : {}),
         error: submitError instanceof Error ? submitError.message : String(submitError),
         errorCode: typeof submitError?.code === 'string' ? submitError.code : undefined,
       })
+      if (ambiguous && submitError && typeof submitError === 'object') {
+        submitError.ambiguous = true
+        submitError.taskRef = pendingTaskRecord.taskRef
+        if (pendingTaskRecord.idempotencyKey) submitError.idempotencyKey = pendingTaskRecord.idempotencyKey
+      }
     }
   } catch (ledgerError) {
     console.warn('[media] failure diagnostic could not be persisted:', ledgerError.message)
@@ -259,6 +263,7 @@ export async function executeOmnimuxMedia(capability, input) {
     throw err
   }
   input = { ...input, ...plan.finalReq, env: input.env ?? plan.finalReq.env, requireListed: plan.requireListed }
+  const isDryRun = input.dryRun === true || input.dry_run === true
   if (plan.isByok) {
     const provider = input.provider
     const choice = resolveScenarioChoice({
@@ -269,9 +274,13 @@ export async function executeOmnimuxMedia(capability, input) {
       },
     }, capability)
     const keyRef = choice.credentialRef
-    const hit = await input.credentials?.resolve?.(keyRef)
-    const providerKey = typeof hit?.value === 'string' ? hit.value.trim() : ''
-    if (!providerKey) throw new OmnimuxError('omnimux-unconfigured', '此媒体服务的密钥未配置')
+    let nextEnv = input.env ?? {}
+    if (!isDryRun) {
+      const hit = await input.credentials?.resolve?.(keyRef)
+      const providerKey = typeof hit?.value === 'string' ? hit.value.trim() : ''
+      if (!providerKey) throw new OmnimuxError('omnimux-unconfigured', '此媒体服务的密钥未配置')
+      nextEnv = { [keyRef]: providerKey }
+    }
     const effectiveModel = parseModelAndGroup(input.model).modelId || choice.model
     const registered = media.providers?.[provider]
     if (!registered || registered.baseUrl?.replace(/\/+$/, '') !== choice.endpoint.replace(/\/+$/, '')) {
@@ -292,7 +301,7 @@ export async function executeOmnimuxMedia(capability, input) {
       ...input,
       provider,
       model: effectiveModel,
-      env: { [keyRef]: providerKey },
+      env: nextEnv,
     }
   }
 
@@ -312,10 +321,23 @@ export async function executeOmnimuxMedia(capability, input) {
   const requestKey = typeof input.requestKey === 'string' ? input.requestKey.trim() : ''
   let pendingTaskRecord = null
   let taskLock = null
-  if (!isCollectRequest && requestKey) {
+  if (!isCollectRequest && !isDryRun && requestKey) {
     const existingRecord = findMediaTaskByRequestKey(requestKey)
     if (existingRecord && existingRecord.capability === capability && existingRecord.model === route.modelId) {
       if (existingRecord.accountViewKey) requireTaskAccountView(existingRecord.accountViewKey)
+      if (isAmbiguousMediaTask(existingRecord)) {
+        throw new OmnimuxError(
+          'omnimux-task-ambiguous',
+          '原提交结果不明确（可能已在网关受理或扣费），禁止以相同请求标识重复提交，请先核实账单与任务状态',
+          {
+            details: {
+              taskRef: existingRecord.taskRef,
+              requestKey,
+              ...(existingRecord.idempotencyKey ? { idempotencyKey: existingRecord.idempotencyKey } : {}),
+            },
+          },
+        )
+      }
       if (existingRecord.status === 'ready' && existingRecord.artifact?.cachePath && existsSync(existingRecord.artifact.cachePath)) {
         let finalUrl = existingRecord.artifact.cachePath
         if (input.dest && existingRecord.artifact.cachePath !== input.dest && existsSync(existingRecord.artifact.cachePath)) {
@@ -357,6 +379,13 @@ export async function executeOmnimuxMedia(capability, input) {
       const concurrentRecord = findMediaTaskByRequestKey(requestKey)
       if (concurrentRecord && concurrentRecord.capability === capability && concurrentRecord.model === route.modelId) {
         if (concurrentRecord.accountViewKey) requireTaskAccountView(concurrentRecord.accountViewKey)
+        if (isAmbiguousMediaTask(concurrentRecord)) {
+          throw new OmnimuxError(
+            'omnimux-task-ambiguous',
+            '原提交结果不明确（可能已在网关受理或扣费），禁止以相同请求标识重复提交',
+            { details: { taskRef: concurrentRecord.taskRef, requestKey } },
+          )
+        }
         if (concurrentRecord.status === 'submitted' || (concurrentRecord.status === 'submitting' && concurrentRecord.upstreamTaskId)) {
           return {
             mode: 'submitted',
@@ -480,6 +509,47 @@ export async function executeOmnimuxMedia(capability, input) {
       guardPlan,
     })
 
+    const maxPointsRaw = input.maxPoints !== undefined ? input.maxPoints : input.max_points
+    const allowUnknownCost = input.allowUnknownCost === true || input.allow_unknown_cost === true
+    const costQuote = evaluateMediaCostGuard({
+      capability,
+      route,
+      guardPlan,
+      input,
+      snapshot: runtimeContractIndex.snapshot,
+    })
+    if (maxPointsRaw !== undefined && maxPointsRaw !== null) {
+      if (typeof maxPointsRaw !== 'number' || !Number.isFinite(maxPointsRaw) || maxPointsRaw < 0) {
+        throw new OmnimuxError('omnimux-invalid-request', 'max_points 必须为非负有限数字', {
+          details: { maxPoints: maxPointsRaw },
+        })
+      }
+    }
+    if (isDryRun) {
+      const withinBudget = maxPointsRaw === undefined || maxPointsRaw === null
+        ? undefined
+        : (costQuote.priceStatus === 'quoted'
+          ? (costQuote.pointsEstimate ?? 0) <= maxPointsRaw
+          : (costQuote.priceStatus === 'byok' ? true : allowUnknownCost))
+      return {
+        mode: 'dry_run',
+        charged: false,
+        capability,
+        model: route.modelId,
+        group: costQuote.wireGroup ?? route.group ?? null,
+        provider: route.providerId,
+        operation: guardPlan?.operationId ?? input.operation ?? null,
+        dest: input.dest,
+        quote: costQuote,
+        ...(maxPointsRaw !== undefined && maxPointsRaw !== null ? { maxPoints: maxPointsRaw, withinBudget } : {}),
+      }
+    }
+    assertMediaBudget({
+      quote: costQuote,
+      maxPoints: maxPointsRaw,
+      allowUnknownCost,
+    })
+
     // Local CLI speech models (gemini-3.8-flash-tts) run directly via opencli without remote auth
     if (capability === 'audio' && guardPlan.operationId === 'text_to_speech' && guardPlan.modelId === 'gemini-3.8-flash-tts') {
       return generateCliSpeech({
@@ -575,6 +645,13 @@ export async function executeOmnimuxMedia(capability, input) {
     }
 
     if (managedVideo) assertEffectiveVideoRouteCurrent(route, plannedCatalog, enrichFailure)
+    const idempotencyKey = deriveMediaIdempotencyKey({
+      requestKey,
+      capability,
+      model: route.modelId,
+      operation: guardPlan?.operationId ?? input.operation,
+      payload: mappedInput,
+    })
     pendingTaskRecord = createMediaTaskRecord({
       capability,
       model: route.modelId,
@@ -586,6 +663,7 @@ export async function executeOmnimuxMedia(capability, input) {
       group: route.group,
       taskPath,
       requestKey,
+      idempotencyKey,
       credentialRef: route.apiKeyEnv,
       ...(managedVideo && plannedCatalog.accountViewKey ? { accountViewKey: plannedCatalog.accountViewKey } : {}),
     })
@@ -614,6 +692,9 @@ export async function executeOmnimuxMedia(capability, input) {
       wait,
       promptRequired,
       enrichFailure,
+      maxPoints: maxPointsRaw,
+      allowUnknownCost,
+      snapshot: runtimeContractIndex.snapshot,
     })
 
     if (!guardPlan?.byok) {

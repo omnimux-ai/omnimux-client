@@ -1,3 +1,4 @@
+import { officialClientHeaders } from '../client-version.js'
 import { resolveExplicitOfficialApiKey } from '../auth/api-key.js'
 import { DEFAULT_SITE, resolveSiteBaseUrl } from '../auth/omnimux-auth.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
@@ -40,6 +41,7 @@ export function createOfficialClient(deps) {
       ...(opts.signal ? { signal: opts.signal } : {}),
       headers: {
         accept: 'application/json',
+        ...officialClientHeaders(),
         ...(opts.body !== undefined && !multipart ? { 'content-type': 'application/json' } : {}),
         ...opts.headers,
       },
@@ -75,6 +77,13 @@ export function createOfficialClient(deps) {
         )
       }
       const classification = classifyQuotaFailure({ status: response.status, body: json })
+      if (classification.kind === 'client-version-too-old') {
+        throw new OmnimuxError('client-version-too-old', classification.message, {
+          status: response.status,
+          retryable: false,
+          ...(classification.minVersion ? { details: { minVersion: classification.minVersion } } : {}),
+        })
+      }
       if (classification.kind === 'needs-omnimux') {
         throw new OmnimuxError('needs-omnimux', classification.message, { status: response.status })
       }

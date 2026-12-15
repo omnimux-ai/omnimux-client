@@ -8,6 +8,8 @@ import {
   buildEncodeArgs,
   openFfmpegPngEncoder,
   probeRenderedMp4,
+  resolveCpuBudget,
+  resolveDefaultMediaConcurrency,
   resolveFfmpegBinAsync,
 } from './ffmpegPipe.js'
 
@@ -186,5 +188,14 @@ describe('ffmpegPipe', () => {
     assert.equal(winFallback.ffmpeg, scoopFfmpeg)
     assert.equal(winFallback.version, '8.1.2')
     assert.match(winFallback.installHint, /winget install Gyan\.FFmpeg/)
+  })
+
+  it('resolveCpuBudget & resolveDefaultMediaConcurrency respect cgroup v2/v1 quotas and env overrides', () => {
+    assert.equal(resolveCpuBudget({ env: {}, hostCpus: 16, cgroupV2Max: '200000 100000' }), 2)
+    assert.equal(resolveDefaultMediaConcurrency({}, { hostCpus: 16, cgroupV2Max: '200000 100000' }), 1)
+    assert.equal(resolveCpuBudget({ env: {}, hostCpus: 16, cgroupV1Quota: 400_000, cgroupV1Period: 100_000 }), 4)
+    assert.equal(resolveDefaultMediaConcurrency({}, { hostCpus: 16, cgroupV1Quota: 400_000, cgroupV1Period: 100_000 }), 2)
+    assert.equal(resolveCpuBudget({ env: { OMNIMUX_CPUS: '3' }, hostCpus: 16, cgroupV2Max: '800000 100000' }), 3)
+    assert.equal(resolveDefaultMediaConcurrency({ OMNIMUX_CLIP_FFMPEG_CONCURRENCY: '6' }, { hostCpus: 2 }), 6)
   })
 })
