@@ -337,6 +337,11 @@ export class DesktopHostProcess {
     private readonly observer?: DesktopHostObserver,
   ) {}
 
+  /** Spawned Host child OS process ID, or undefined when idle. */
+  get pid(): number | undefined {
+    return this.child?.pid
+  }
+
   /**
    * Start this child once and await its Web application URL.
    * @returns Ready facts supplied by the child after application startup.

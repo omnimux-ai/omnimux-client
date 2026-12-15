@@ -30,6 +30,7 @@ export interface ShutdownControllerDeps {
   disposeRecoveryRunner: () => Promise<void>
   disposeFileDrag: () => Promise<void> | undefined
   isDisplaylessFailed: () => boolean
+  onShutdownStart?: () => void
 }
 
 export interface ShutdownController {
@@ -73,6 +74,7 @@ export function createShutdownController(deps: ShutdownControllerDeps): Shutdown
   function shutDown(): void {
     const { t } = deps.dialogs
     quitting = true
+    deps.onShutdownStart?.()
     deps.disposeQuitConfirmation()
     deps.stopRendererRecovery()
     deps.stopRendererEvidence()

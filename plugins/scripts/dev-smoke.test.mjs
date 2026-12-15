@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createDevSmoke, finiteNonNegative, resolveDefaultEvidenceRoot } from './dev-smoke.mjs';
+import { createDevSmoke, finiteNonNegative, readRuntimeHealthManifest, resolveDefaultEvidenceRoot } from './dev-smoke.mjs';
 
 function fakeIo(dir) {
   const files = new Map();
@@ -218,5 +218,164 @@ test('resolveDefaultEvidenceRoot：单仓 plugins/ 子目录解析到仓根，�
     assert.equal(resolveDefaultEvidenceRoot(standalone), standalone);
   } finally {
     rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// --- 无 CDP 健康清单模式（#1025） ----------------------------------------
+
+function makeManifestRunner(overrides = {}) {
+  const io = fakeIo();
+  let cdpCalls = 0;
+  const readyManifest = {
+    schemaVersion: 1,
+    status: 'ready',
+    releaseChannel: 'development',
+    appVersion: '2.0.34',
+    dshVersion: '0.3.0-alpha.1',
+    pid: 4242,
+    processStartedAt: '2026-12-15T10:00:00.000Z',
+    processStartEpochSec: 1000,
+    hostPid: 4243,
+    profile: 'omnimux',
+    hostPhase: 'ready',
+    hostReadyAt: '2026-12-15T10:00:01.000Z',
+    rendererHealthy: true,
+    firstPaintAt: '2026-12-15T10:00:02.000Z',
+    bootErrorCount: 0,
+    lastError: null,
+    safeMode: false,
+    recoveryMode: false,
+    plugins: [
+      {
+        name: 'omnimux-bots',
+        version: '0.1.0',
+        entry: 'src/index.js',
+        entrySha256: 'hash-entry-1',
+        clientEntry: 'lib/client.js',
+        clientSha256: 'hash-client-1',
+        mtimeSec: 500,
+      },
+    ],
+    updatedAt: '2026-12-15T10:00:02.000Z',
+  };
+
+  const run = createDevSmoke({
+    io,
+    probeCdp: async () => { cdpCalls += 1; return [PAGE]; },
+    mode: 'health-manifest',
+    readHealthManifest: () => ({ status: 'ok', manifest: readyManifest }),
+    verifyHealthProcess: () => ({ alive: true, reason: 'pid 4242 active', detail: { pid: 4242 } }),
+    inspectMaterializedPlugin: (name) => ({
+      name,
+      version: '0.1.0',
+      entry: 'src/index.js',
+      entrySha256: 'hash-entry-1',
+      clientEntry: 'lib/client.js',
+      clientSha256: 'hash-client-1',
+      mtimeSec: 500,
+    }),
+    uuid: () => 'run-manifest-test',
+    now: () => new Date('2026-12-15T10:00:03.000Z'),
+    ...overrides,
+  });
+  return { run, io, readyManifest, getCdpCalls: () => cdpCalls };
+}
+
+test('health-manifest 默认模式：就绪且哈希一致 → status=pass 且零 CDP 调用', async () => {
+  const { run, getCdpCalls } = makeManifestRunner();
+  const r = await run({ plugins: ['omnimux-bots'] });
+  assert.equal(r.probeMode, 'health-manifest');
+  assert.equal(r.cdpPort, null);
+  assert.equal(r.status, 'pass');
+  assert.equal(r.needsRestart, false);
+  assert.equal(getCdpCalls(), 0);
+});
+
+test('health-manifest：missing / exiting / stale-PID → status=blocked', async () => {
+  const missing = makeManifestRunner({ readHealthManifest: () => ({ status: 'missing', error: 'missing' }) });
+  assert.equal((await missing.run({})).status, 'blocked');
+
+  const exiting = makeManifestRunner({
+    readHealthManifest: () => ({ status: 'ok', manifest: { ...makeManifestRunner().readyManifest, status: 'exiting' } }),
+  });
+  assert.equal((await exiting.run({})).status, 'blocked');
+
+  const dead = makeManifestRunner({ verifyHealthProcess: () => ({ alive: false, reason: 'stale PID', detail: { pid: 4242 } }) });
+  assert.equal((await dead.run({})).status, 'blocked');
+});
+
+test('health-manifest：starting → ready 有界等待后 PASS', async () => {
+  let reads = 0;
+  const base = makeManifestRunner().readyManifest;
+  const { run } = makeManifestRunner({
+    readHealthManifest: () => {
+      reads += 1;
+      if (reads === 1) {
+        return { status: 'ok', manifest: { ...base, status: 'starting', hostPhase: 'starting', rendererHealthy: false, firstPaintAt: null } };
+      }
+      return { status: 'ok', manifest: base };
+    },
+    wait: async () => {},
+    healthTimeoutMs: 2000,
+    healthPollMs: 1,
+  });
+  const r = await run({ plugins: ['omnimux-bots'] });
+  assert.equal(r.status, 'pass');
+  assert.equal(r.assertions.find((a) => a.name === 'runtime-health').detail.attempts, 2);
+});
+
+test('health-manifest：bootErrorCount>0 / recoveryMode / 超时 → FAIL', async () => {
+  const base = makeManifestRunner().readyManifest;
+  const errRun = makeManifestRunner({
+    readHealthManifest: () => ({ status: 'ok', manifest: { ...base, bootErrorCount: 1, lastError: 'Host crashed' } }),
+  });
+  assert.equal((await errRun.run({})).status, 'fail');
+
+  const recoveryRun = makeManifestRunner({
+    readHealthManifest: () => ({ status: 'ok', manifest: { ...base, recoveryMode: true } }),
+  });
+  assert.equal((await recoveryRun.run({})).status, 'fail');
+
+  const timeoutRun = makeManifestRunner({
+    readHealthManifest: () => ({ status: 'ok', manifest: { ...base, status: 'host-ready', rendererHealthy: false, firstPaintAt: null } }),
+    wait: async () => {},
+    healthTimeoutMs: 0,
+    healthPollMs: 1,
+  });
+  assert.equal((await timeoutRun.run({})).status, 'fail');
+});
+
+test('health-manifest：客户端哈希漂移或未列入清单 → status=needs-restart 且退出契约不变', async () => {
+  const drift = makeManifestRunner({
+    inspectMaterializedPlugin: (name) => ({
+      name,
+      version: '0.1.0',
+      entry: 'src/index.js',
+      entrySha256: 'hash-entry-1',
+      clientEntry: 'lib/client.js',
+      clientSha256: 'hash-client-changed',
+      mtimeSec: 500,
+    }),
+  });
+  const r1 = await drift.run({ plugins: ['omnimux-bots'] });
+  assert.equal(r1.status, 'needs-restart');
+  assert.equal(r1.needsRestart, true);
+  assert.match(r1.restartHint, /omnimux-bots/);
+
+  const unlisted = makeManifestRunner();
+  const r2 = await unlisted.run({ plugins: ['omnimux'] });
+  assert.equal(r2.status, 'needs-restart');
+  assert.match(r2.restartHint, /未在运行清单中加载/);
+});
+
+test('readRuntimeHealthManifest：拒绝缺少 processStartEpochSec 的清单', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'smoke-schema-'));
+  try {
+    const file = join(dir, 'runtime-health.json');
+    writeFileSync(file, JSON.stringify({ schemaVersion: 1, pid: process.pid, status: 'ready' }));
+    const result = readRuntimeHealthManifest(file);
+    assert.equal(result.status, 'invalid');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
