@@ -727,7 +727,7 @@ export async function runBotsM1ParityFlow(
   const plannerInspector = await ensureBotInspectorOpen(session.page, '策划编辑')
   await plannerInspector.locator('[role="tab"]', { hasText: /^(?:设置|Settings)/u }).click()
   await selectDropdownOption(session.page, plannerInspector.locator('button[aria-label="模型"], button[aria-label="Model"]'), /gpt-5\.6-sol/iu)
-  await selectDropdownOption(session.page, plannerInspector.locator('button[aria-label="权限预设"], button[aria-label="Permission preset"]'), /workspace-write/iu)
+  await selectDropdownOption(session.page, plannerInspector.locator('button[aria-label="权限预设"], button[aria-label="Permission preset"]'), /^\s*workspace-write\s*$/iu)
   await session.page.waitForTimeout(300)
 
   const snapshotAfterModel = await fetchBotsSnapshot(session.page)
