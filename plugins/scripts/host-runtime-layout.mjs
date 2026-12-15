@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { readAsarHeader } from './lib/asar-integrity-engine.mjs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseAllDocuments, stringify } from 'yaml';
@@ -79,12 +79,138 @@ export function readAsarTree(archivePath) {
  */
 export function asarEntry(tree, relativePath) {
   let node = tree;
-  for (const part of relativePath.split('/')) {
+  for (const part of relativePath.split('/').filter(Boolean)) {
     const files = node && typeof node === 'object' ? node.files : undefined;
     if (!files || typeof files !== 'object' || !Object.hasOwn(files, part)) return null;
     node = files[part];
   }
   return node ?? null;
+}
+
+function readExactSync(fd, buffer, length, position, io) {
+  let offset = 0;
+  while (offset < length) {
+    const n = io.readSync(fd, buffer, offset, length - offset, position + offset);
+    if (n <= 0) break;
+    offset += n;
+  }
+  return offset;
+}
+
+const MAX_ASAR_ALLOC_BYTES = 64 * 1024 * 1024;
+
+function allocateAsarBuffer(size, code, message) {
+  if (!Number.isSafeInteger(size) || size < 0 || size > MAX_ASAR_ALLOC_BYTES) {
+    throw Object.assign(new Error(message), { code });
+  }
+  try {
+    return Buffer.alloc(size);
+  } catch (error) {
+    throw Object.assign(new Error(message), { code, cause: error });
+  }
+}
+
+function parseAsarOffset(rawOffset, relativePath) {
+  const fileOffset = typeof rawOffset === 'string' && /^\d+$/.test(rawOffset)
+    ? Number(rawOffset)
+    : (typeof rawOffset === 'number' ? rawOffset : Number.NaN);
+  if (!Number.isSafeInteger(fileOffset) || fileOffset < 0) {
+    throw Object.assign(new Error(`Invalid asar entry offset for ${relativePath}`), { code: 'ASAR_ENTRY_INVALID' });
+  }
+  return fileOffset;
+}
+
+/**
+ * 按 Electron ASAR 二进制格式读取归档内单个文件内容（自动回退到 `.asar.unpacked`）。
+ * @param {string} archivePath
+ * @param {string} relativePath
+ * @param {{ openSync: typeof openSync, readSync: typeof readSync, closeSync: typeof closeSync, readFileSync: typeof readFileSync }} [io]
+ * @returns {Buffer|null}
+ */
+export function readAsarFile(archivePath, relativePath, io = { openSync, readSync, closeSync, readFileSync }) {
+  const rawPath = String(relativePath ?? '');
+  if (rawPath.includes('\0')) {
+    throw Object.assign(new Error(`Invalid asar relative path: ${relativePath}`), { code: 'ASAR_ENTRY_INVALID' });
+  }
+  const parts = rawPath.split('/').filter(Boolean);
+  if (parts.some((part) => part === '.' || part === '..')) {
+    throw Object.assign(new Error(`Invalid asar relative path: ${relativePath}`), { code: 'ASAR_ENTRY_INVALID' });
+  }
+  if (parts.length === 0) return null;
+  const fd = io.openSync(archivePath, 'r');
+  try {
+    const sizeBuf = Buffer.alloc(16);
+    if (readExactSync(fd, sizeBuf, 16, 0, io) < 16) {
+      throw Object.assign(new Error(`Asar file too small: ${archivePath}`), { code: 'ASAR_HEADER_INVALID' });
+    }
+    const pickleSize = sizeBuf.readUInt32LE(0);
+    const headerSize = sizeBuf.readUInt32LE(4);
+    const strLen = sizeBuf.readUInt32LE(12);
+    if (pickleSize !== 4 || !Number.isSafeInteger(8 + headerSize) || headerSize < 8 + strLen) {
+      throw Object.assign(new Error(`Invalid asar header in file: ${archivePath}`), { code: 'ASAR_HEADER_INVALID' });
+    }
+    const headerBuf = allocateAsarBuffer(strLen, 'ASAR_HEADER_INVALID', `Invalid asar header size in ${archivePath}`);
+    if (readExactSync(fd, headerBuf, strLen, 16, io) !== strLen) {
+      throw Object.assign(new Error(`Unable to read full asar header from ${archivePath}`), { code: 'ASAR_HEADER_INVALID' });
+    }
+    let tree;
+    try {
+      tree = JSON.parse(headerBuf.toString('utf8'));
+    } catch (error) {
+      throw Object.assign(new Error(`asar 目录表不是合法 JSON：${archivePath}`), { code: 'ASAR_HEADER_INVALID', cause: error });
+    }
+    if (!tree || typeof tree !== 'object' || !tree.files || typeof tree.files !== 'object') {
+      throw Object.assign(new Error(`asar 目录表缺少 files 根节点：${archivePath}`), { code: 'ASAR_HEADER_INVALID' });
+    }
+    const node = asarEntry(tree, parts.join('/'));
+    if (!node || typeof node !== 'object' || node.files !== undefined || Object.hasOwn(node, 'link')) return null;
+    if (node.unpacked === true) {
+      return io.readFileSync(join(`${archivePath}.unpacked`, parts.join('/')));
+    }
+    if (typeof node.size !== 'number' || !Number.isSafeInteger(node.size) || node.size < 0) {
+      throw Object.assign(new Error(`Invalid asar entry size for ${relativePath}`), { code: 'ASAR_ENTRY_INVALID' });
+    }
+    const size = node.size;
+    if (size === 0) return Buffer.alloc(0);
+    const fileOffset = parseAsarOffset(node.offset, relativePath);
+    const dataPosition = 8 + headerSize + fileOffset;
+    if (!Number.isSafeInteger(dataPosition) || !Number.isSafeInteger(dataPosition + size)) {
+      throw Object.assign(new Error(`Invalid asar entry bounds for ${relativePath}`), { code: 'ASAR_ENTRY_INVALID' });
+    }
+    const content = allocateAsarBuffer(size, 'ASAR_ENTRY_INVALID', `Invalid asar entry size for ${relativePath}`);
+    if (readExactSync(fd, content, size, dataPosition, io) !== size) {
+      throw Object.assign(new Error(`Unable to read full asar entry ${relativePath} from ${archivePath}`), { code: 'ASAR_ENTRY_INVALID' });
+    }
+    return content;
+  } finally {
+    io.closeSync(fd);
+  }
+}
+
+/** 识别 `dsh-desktop-next` 的 `app.asar` 目录表：包含运行时清单、包清单与宿主补丁。 */
+export function isNextArchiveTree(tree) {
+  if (!tree || typeof tree !== 'object') return false;
+  const runtime = asarEntry(tree, 'desktop-runtime.json');
+  const pkg = asarEntry(tree, 'package.json');
+  const patch = asarEntry(tree, 'cordis.patch.yml');
+  return Boolean(runtime && !runtime.files && pkg && !pkg.files && patch && !patch.files);
+}
+
+/** 判断 `app.asar` 内已启用产品 bundle 是否随包分发了预设补丁（`presets/*.patch.yml`）。 */
+export function archiveBundleHasPresets(tree, bundles) {
+  if (!tree || typeof tree !== 'object' || !Array.isArray(bundles)) return false;
+  for (const bundle of bundles) {
+    if (typeof bundle !== 'string' || !bundle || bundle.startsWith('@deepseek-ai/')) continue;
+    const presetsNode = asarEntry(tree, `node_modules/${bundle}/presets`);
+    const files = presetsNode && typeof presetsNode === 'object' ? presetsNode.files : undefined;
+    if (!files || typeof files !== 'object') continue;
+    for (const [name, child] of Object.entries(files)) {
+      if ((name.endsWith('.patch.yml') || name.endsWith('.patch.yaml')) && child && !child.files) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**

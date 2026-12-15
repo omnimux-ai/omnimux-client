@@ -5,10 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   appAnchorFor,
+  archiveBundleHasPresets,
   archiveResolvable,
   appPackageRootFor,
   asarEntry,
   composeAgentPresetRows,
+  isNextArchiveTree,
+  readAsarFile,
   readAsarTree,
   resolvePresetRoot,
   defaultHostLayout,
@@ -586,4 +589,136 @@ test('property #578: a Next archive without legacy presets resolves exactly when
       }
     }
   }
+})
+
+function archiveFilesFromMap(nodeMap) {
+  return Object.fromEntries(
+    [...nodeMap].map(([name, entry]) => [name, entry instanceof Map ? { files: archiveFilesFromMap(entry) } : entry]),
+  )
+}
+
+/** 构造带真实字节偏移与 unpacked 回退的物理 app.asar 归档文件。 */
+function writeRealPayloadAsar(directory, entries) {
+  const rootMap = new Map()
+  const dataChunks = []
+  let nextOffset = 0
+  const unpackedDir = join(directory, 'app.asar.unpacked')
+
+  for (const item of entries) {
+    const parts = item.path.split('/')
+    let cursor = rootMap
+    for (const part of parts.slice(0, -1)) {
+      if (!cursor.has(part)) cursor.set(part, new Map())
+      cursor = cursor.get(part)
+    }
+    const leaf = parts.at(-1)
+    if (item.unpacked) {
+      cursor.set(leaf, { size: Buffer.byteLength(item.content), unpacked: true })
+      const target = join(unpackedDir, item.path)
+      mkdirSync(join(target, '..'), { recursive: true })
+      writeFileSync(target, item.content)
+    } else {
+      const buf = Buffer.isBuffer(item.content) ? item.content : Buffer.from(item.content, 'utf8')
+      cursor.set(leaf, { size: buf.length, offset: String(nextOffset) })
+      dataChunks.push(buf)
+      nextOffset += buf.length
+    }
+  }
+
+  const tree = { files: archiveFilesFromMap(rootMap) }
+
+  const json = Buffer.from(JSON.stringify(tree), 'utf8')
+  const paddedLen = (json.length + 3) & ~3
+  const headerSize = 8 + paddedLen
+  const preamble = Buffer.alloc(16)
+  preamble.writeUInt32LE(4, 0)
+  preamble.writeUInt32LE(headerSize, 4)
+  preamble.writeUInt32LE(headerSize - 4, 8)
+  preamble.writeUInt32LE(json.length, 12)
+  const pad = Buffer.alloc(paddedLen - json.length)
+  const archive = join(directory, 'app.asar')
+  writeFileSync(archive, Buffer.concat([preamble, json, pad, ...dataChunks]))
+  return { archive, tree }
+}
+
+test('readAsarFile 按二进制偏移读取 packed 文件并回退 .asar.unpacked，目录或缺失路径返回 null', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'omnimux-asar-readfile-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { archive } = writeRealPayloadAsar(dir, [
+    { path: 'package.json', content: '{"name":"dsh-desktop-next"}' },
+    { path: 'cordis.patch.yml', content: '- id: client-hmr\n  disabled: true\n' },
+    { path: 'empty.txt', content: '' },
+    { path: 'sub/unpacked.txt', content: 'from-unpacked', unpacked: true },
+  ])
+  assert.equal(readAsarFile(archive, 'package.json')?.toString('utf8'), '{"name":"dsh-desktop-next"}')
+  assert.equal(readAsarFile(archive, '/cordis.patch.yml')?.toString('utf8'), '- id: client-hmr\n  disabled: true\n')
+  assert.equal(readAsarFile(archive, 'empty.txt')?.length, 0)
+  assert.equal(readAsarFile(archive, 'sub/unpacked.txt')?.toString('utf8'), 'from-unpacked')
+  assert.equal(readAsarFile(archive, 'sub'), null)
+  assert.equal(readAsarFile(archive, 'missing.json'), null)
+})
+
+function writeRawAsarHeader(archivePath, headerObj, headerSizeOverride) {
+  const json = Buffer.from(JSON.stringify(headerObj), 'utf8')
+  const paddedLen = (json.length + 3) & ~3
+  const headerSize = headerSizeOverride ?? (8 + paddedLen)
+  const preamble = Buffer.alloc(16)
+  preamble.writeUInt32LE(4, 0)
+  preamble.writeUInt32LE(headerSize, 4)
+  preamble.writeUInt32LE(Math.max(headerSize - 4, 0), 8)
+  preamble.writeUInt32LE(json.length, 12)
+  writeFileSync(archivePath, Buffer.concat([preamble, json, Buffer.alloc(Math.max(paddedLen - json.length, 0))]))
+}
+
+test('readAsarFile rejects malformed headers, coerced/overflowing entry offsets, path traversal, and treats symlinks as non-regular', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'omnimux-asar-edges-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const badHeaderArchive = join(dir, 'bad-header.asar')
+  writeRawAsarHeader(badHeaderArchive, { files: { 'a.txt': { size: 1, offset: '0' } } }, 20)
+  assert.throws(() => readAsarFile(badHeaderArchive, 'a.txt'), { code: 'ASAR_HEADER_INVALID' })
+
+  const noRootArchive = join(dir, 'no-root.asar')
+  writeRawAsarHeader(noRootArchive, { unexpected: true })
+  assert.throws(() => readAsarFile(noRootArchive, 'a.txt'), { code: 'ASAR_HEADER_INVALID' })
+
+  const edgeArchive = join(dir, 'edges.asar')
+  writeRawAsarHeader(edgeArchive, {
+    files: {
+      symlinked: { link: '../secret.txt', unpacked: true },
+      emptySize: { size: '', offset: '0' },
+      nullSize: { size: null, offset: '0' },
+      emptyOffset: { size: 4, offset: '' },
+      hugeOffset: { size: 4, offset: '9007199254740990' },
+    },
+  })
+  assert.throws(() => readAsarFile(edgeArchive, '../secret.txt'), { code: 'ASAR_ENTRY_INVALID' })
+  assert.throws(() => readAsarFile(edgeArchive, 'a/./b'), { code: 'ASAR_ENTRY_INVALID' })
+  assert.equal(readAsarFile(edgeArchive, 'symlinked'), null)
+  assert.throws(() => readAsarFile(edgeArchive, 'emptySize'), { code: 'ASAR_ENTRY_INVALID' })
+  assert.throws(() => readAsarFile(edgeArchive, 'nullSize'), { code: 'ASAR_ENTRY_INVALID' })
+  assert.throws(() => readAsarFile(edgeArchive, 'emptyOffset'), { code: 'ASAR_ENTRY_INVALID' })
+  assert.throws(() => readAsarFile(edgeArchive, 'hugeOffset'), { code: 'ASAR_ENTRY_INVALID' })
+})
+
+test('isNextArchiveTree 与 archiveBundleHasPresets 精确区分 Next 归档与产品预设', () => {
+  const nextTree = {
+    files: {
+      'desktop-runtime.json': { size: 10 },
+      'package.json': { size: 20 },
+      'cordis.patch.yml': { size: 30 },
+      node_modules: {
+        files: {
+          '@deepseek-ai': { files: { 'dsh-base': { files: { 'package.json': { size: 10 } } } } },
+          omnimux: { files: { presets: { files: { 'omni-agent.patch.yml': { size: 12 } } } } },
+        },
+      },
+    },
+  }
+  assert.equal(isNextArchiveTree(nextTree), true)
+  assert.equal(archiveBundleHasPresets(nextTree, ['@deepseek-ai/dsh-base', 'omnimux']), true)
+  assert.equal(archiveBundleHasPresets(nextTree, ['@deepseek-ai/dsh-base', 'omnimux-assets']), false)
+
+  const legacyTree = { files: { 'package.json': { size: 20 }, 'desktop-runtime.json': { size: 10 } } }
+  assert.equal(isNextArchiveTree(legacyTree), false)
 })
