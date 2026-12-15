@@ -34,7 +34,10 @@ describe('verify-docs-dsh-version', () => {
       try {
         const filePath = join(root, target.path)
         const original = readFileSync(filePath, 'utf8')
-        const drifted = original.replace('0.3.0-rc.2', '0.2.1-rc.3')
+        // Historical release notes can mention the same version before the active declaration.
+        const [active] = original.matchAll(target.pattern)
+        assert.equal(active?.[1], '0.3.0-rc.2')
+        const drifted = original.replace(active[0], active[0].replace(active[1], '0.2.1-rc.3'))
         assert.notEqual(drifted, original, `${target.path} must contain active version before drift mutation`)
         writeFileSync(filePath, drifted, 'utf8')
 
