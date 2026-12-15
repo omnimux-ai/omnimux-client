@@ -118,6 +118,15 @@ Reject a missing or skipped required bundle, profile selection loss, duplicate c
 - 覆盖边界：实际 Loader 和 ConfigEditor 配合无设备访问的插件夹具。未授予操作系统权限。
 - 兄弟路径：同测已有迁移选择的 Profile 和从未选择过的 Profile。
 
+### 配置锚点被首次手动开启覆盖
+
+- 输入范围：当前 Profile 在电脑操作配置映射或预览字段定义 YAML 锚点，其他配置通过别名引用。全局仅设置预览。
+- 性质：切换只改变当前 Profile 的启用位。引用原配置的其他行不继承开关。后续切换复用独立行。
+- 属性用例：`app/dsh-desktop-next/tests/profiles.spec.ts`
+- 撤回后失败：配置编辑器替换锚点所在节点，两种位置均报别名无法解析。
+- 恢复后通过：手动开启和再次关闭后，原引用仍只有预览偏好，开关有独立的配置行。
+- 兄弟路径：与无锚点的常规编辑、旧选择迁移和高层显式关闭一起验证。
+
 ## 旧标准变更
 
 - `app/dsh-desktop-next/tests/upstream-family/official-computer-use-row.spec.ts` :: `*`

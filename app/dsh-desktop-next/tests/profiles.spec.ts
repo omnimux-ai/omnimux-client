@@ -569,13 +569,19 @@ it.each([
   { selected: false, optOut: 'none' },
   { selected: false, optOut: 'home' },
   { selected: false, optOut: 'launch' },
-])('edits Computer Use through ConfigEditor with prior selection $selected and $optOut opt-out', async ({ selected, optOut }) => {
+  { selected: false, optOut: 'none', anchor: 'config: &prefs {blockPreview: true}', reference: 'config: *prefs' },
+  { selected: false, optOut: 'none', anchor: 'config: {blockPreview: &flag true}', reference: 'config: {blockPreview: *flag}' },
+])('edits Computer Use through ConfigEditor %j', async testCase => {
+  const { selected, optOut } = testCase
+  const original = 'anchor' in testCase
+    ? `- id: ui-cua\n  ${testCase.anchor}\n- id: unrelated\n  ${testCase.reference}\n`
+    : '[]\n'
   const manager = profiles()
   const legacy = manager.ensure('desktop')
   const unselected = manager.ensure('another')
   const legacyPath = seedLegacyComputerUse(legacy, '[]\n')
   const unselectedPath = join(unselected, cuaPatchFile)
-  writeFileSync(unselectedPath, '[]\n')
+  writeFileSync(unselectedPath, original)
   const dir = selected ? legacy : unselected
   const patchPath = selected ? legacyPath : unselectedPath
   const otherPath = selected ? unselectedPath : legacyPath
@@ -585,7 +591,7 @@ it.each([
   if (!selected) loadNextProfile(legacy, manager.home)
   const profile = loadNextProfile(dir, manager.home)
   const before = readFileSync(patchPath, 'utf8')
-  if (!selected) expect(before).toBe('[]\n')
+  if (!selected) expect(before).toBe(original)
   const otherBefore = readFileSync(otherPath, 'utf8')
   const overlay = join(dir, 'fixture.patch.json')
   const rows = composeEntries([readNextProfilePatches(dir, manager.home, [])])
@@ -636,6 +642,11 @@ it.each([
       await expect(editor.edit(entry, current => ({ ...current, enabled: true })))
         .rejects.toThrow('Configuration for "ui-cua" is overridden')
       expect(readFileSync(patchPath, 'utf8')).toBe(before)
+    }
+    if ('anchor' in testCase) {
+      const stored = loadOverlayPatches('next', patchPath)
+      expect(stored.find(row => row.id === 'unrelated')?.config).toEqual({ blockPreview: true })
+      expect(stored.filter(row => row.id === 'ui-cua')).toHaveLength(2)
     }
     expect(reread()).toEqual({ blockPreview: true, enabled: false })
     expect(readFileSync(homePatch, 'utf8')).toBe(homeText)

@@ -1,5 +1,5 @@
 diff --git a/lib/index.js b/lib/index.js
-index 739c341..a98dcaf 100644
+index 739c341..92223b5 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -98,7 +98,9 @@
@@ -13,20 +13,40 @@ index 739c341..a98dcaf 100644
  			layer: loaded.home,
  			below: [...bundles, loaded.profile.patches]
  		};
-@@ -224,6 +226,12 @@
+@@ -211,7 +213,18 @@
+ 					const patch = rows[index];
+ 					return isMap(item) && matchesOverride(patch, entry);
+ 				};
+-				const index = items.items.findLastIndex(matches);
++				let index = items.items.findLastIndex(matches);
++				const switchEdit = profileComputerUse(entry) && typeof next.enabled === "boolean" && next.enabled !== current.enabled;
++				// An anchor on the row, config or a nested preference may supply other
++				// settings. Leave that tree intact and append a separate override once.
++				if (switchEdit && index >= 0) {
++					visit(items.items[index], { Node(_key, node) {
++						if (node.anchor) {
++							index = -1;
++							return visit.BREAK;
++						}
++					} });
++				}
+ 				if (isDeepStrictEqual(next, base)) for (let index = items.items.length - 1; index >= 0; index--) {
+ 					const row = items.items[index];
+ 					if (!isMap(row) || !row.has("config") || !matches(row, index)) continue;
+@@ -224,6 +237,12 @@
  					config: next
  				}));
  				else document.setIn([index, "config"], document.createNode(next));
 +				// Only a user change to this switch can record a new selection. Merely loading
 +				// the plugin, or editing a preview preference, must leave an opt-in absent.
-+				if (profileComputerUse(entry) && typeof next.enabled === "boolean" && next.enabled !== current.enabled && !isDeepStrictEqual(next, base)) {
++				if (switchEdit && !isDeepStrictEqual(next, base)) {
 +					const written = index < 0 ? items.items.length - 1 : index;
 +					document.setIn([written, "omnimuxProfileCuaSelection"], true);
 +				}
  			}, home);
  		});
  	}
-@@ -328,6 +336,9 @@
+@@ -328,6 +347,9 @@
  		}
  	}
  };
