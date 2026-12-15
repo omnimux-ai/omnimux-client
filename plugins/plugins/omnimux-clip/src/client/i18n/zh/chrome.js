@@ -1,4 +1,5 @@
 export const zhChrome = {
+  "Light": "浅色",
   "AI": "AI",
   "AI Edit": "AI 剪辑",
   "AI Editor chat": "AI 编辑助手",
@@ -26,7 +27,6 @@ export const zhChrome = {
   "Help & shortcuts (press ?)": "帮助与快捷键（按 ?）",
   "Import failed": "导入失败",
   "Keyframe editor": "关键帧编辑器",
-  "Light": "浅色",
   "More editor actions": "更多编辑器操作",
   "Motion Scene": "动效场景",
   "MP4 Standard": "MP4 标准",
@@ -53,8 +53,6 @@ export const zhChrome = {
   "1920×1080 30fps - High bitrate": "1920×1080 30fps - 高码率",
   "3840×2160 - YouTube 4K": "3840×2160 - YouTube 4K",
   "4K Standard": "4K 标准",
-
-  // WorkspaceModeTabs (issue #3198)
   "Video Editor": "视频编辑",
   "Motion Design": "动效设计",
   "Editor workspaces": "编辑器工作区",

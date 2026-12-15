@@ -246,7 +246,7 @@ export function DirectorSequencer({ scene, shot, camera, objects, selectedObject
             </header> : <header className="flex h-10 shrink-0 items-center gap-2 border-b px-3" style={{ borderColor: "var(--director-sequencer-border)" }}>
                 <button type="button" className="director-sequencer-transport" onClick={onPlayToggle} aria-label={playing ? "暂停" : "播放"} title={playing ? "暂停" : "播放"}>{playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}</button>
                 <span className="w-14 text-right text-[var(--fs-xs)] font-medium tabular-nums text-white/75">{formatTime(playhead)}</span>
-                <span className="text-[var(--fs-2xs)] text-white/35">/ {formatTime(duration)} · {fps}fps</span>
+                <span className="text-[var(--fs-2xs)] text-white/35">/ {formatTime(duration)} ({fps}fps)</span>
                 <span className="mx-1 h-4 w-px bg-white/10" />
                 <Select className="director-sequencer-shot-select" value={shot.id} aria-label="当前镜头" onChange={onSelectShot} options={scene.shots.map((item, index) => ({ value: item.id, label: `${index + 1}. ${item.name}` }))} />
                 {selectedObjectTrack ? <button type="button" aria-label="移除轨道" className="director-sequencer-tool" onClick={removeSelectedTrack}><Trash2 className="size-3.5" /><span>移除轨道</span></button>
@@ -277,7 +277,7 @@ export function DirectorSequencer({ scene, shot, camera, objects, selectedObject
                         const step = snapEnabled ? 1 / fps : 0.1;
                         onPlayheadChange(Math.max(0, Math.min(duration, playhead + (event.key === "ArrowRight" ? step : -step))));
                     }}>
-                        <span className="director-sequencer-preview-clip">{shot.name} · {formatClockTime(duration)}</span>
+                        <span className="director-sequencer-preview-clip">{shot.name} ({formatClockTime(duration)})</span>
                         <span className="director-sequencer-preview-playhead" style={{ left: `${(playhead / duration) * 100}%` }} />
                     </div>
                 </div>
@@ -306,7 +306,7 @@ export function DirectorSequencer({ scene, shot, camera, objects, selectedObject
                             </SequencerRow>
                             {isExpanded ? <>
                                 <SequencerRow label="动作片段" icon={<Play size={14} />} indent selected={selectedObjectId === object.id && !selectedBone} onClick={() => onSelectObject(object.id)}>
-                                    <TrackBar duration={duration} color="#61d2ad" label={activeClip ? `${activeClip.name}${activeClip.loop ? " · 循环" : ""}` : "姿势 / 动作"} start={activeClip?.start || 0} clipDuration={activeClip?.loop ? duration : activeClip?.duration || duration} />
+                                    <TrackBar duration={duration} color="#61d2ad" label={activeClip ? `${activeClip.name}${activeClip.loop ? "（循环）" : ""}` : "姿势 / 动作"} start={activeClip?.start || 0} clipDuration={activeClip?.loop ? duration : activeClip?.duration || duration} />
                                 </SequencerRow>
                                 <SequencerRow label="Transform" icon={<Move3d size={14} />} indent selected={selectedObjectId === object.id && !selectedBone} onClick={() => { onSelectObject(object.id); onSelectBone(null); }}>
                                     <TrackKeys duration={duration} keys={transformKeys} selectedTarget={activeSelectedKey?.target} onSelectKey={selectTrackKey} onDeleteKey={deleteTrackKey} />
@@ -404,7 +404,7 @@ function TrackKeys({ duration, keys, selectedTarget, onSelectKey, onDeleteKey }:
                     style={{ left: `clamp(8px, ${(key.time / duration) * 100}%, calc(100% - 8px))`, background: key.color || "#d7dee8" }}
                     aria-label={`选择 ${key.label ?? "关键帧"} ${key.time.toFixed(2)}s 的关键帧`}
                     aria-pressed={Boolean(selectedTarget && directorKeyframeTargetId(selectedTarget) === directorKeyframeTargetId(target))}
-                    title={`${key.time.toFixed(2)}s · 点击定位，按 Delete 删除`}
+                    title={`${key.time.toFixed(2)}s，点击定位，按 Delete 删除`}
                     onClick={(event) => {
                         event.stopPropagation();
                         onSelectKey?.(key);

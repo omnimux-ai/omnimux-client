@@ -91,7 +91,7 @@ export function describeDirectorSaveStatus(progress: DirectorSaveProgress): Dire
 
     if (progress.status === "error") {
         return {
-            label: progress.draftStored ? "保存失败 · 本地草稿已保留" : "保存失败 · 本地草稿也未写入",
+            label: progress.draftStored ? "保存失败：本地草稿已保留" : "保存失败：本地草稿未写入",
             tone: "danger",
             retryable: true,
             busy: false,

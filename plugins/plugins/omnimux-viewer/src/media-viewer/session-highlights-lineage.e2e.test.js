@@ -564,7 +564,8 @@ test('E2E (Real Chromium): Highlights gallery, lineage drawer, View in chat, reu
     const stageRect = stage.getBoundingClientRect();
     const stageStyle = getComputedStyle(stage);
     const portraitBadge = document.querySelector('[data-omx-gallery-card="e2e_portrait"] .omx-mv-gallery-card__badge');
-    const videoBadge = document.querySelector('[data-omx-gallery-card="e2e_video"] .omx-mv-gallery-card__badge');
+    const videoOverlayBadge = document.querySelector('[data-omx-gallery-card="e2e_video"] .omx-mv-gallery-card__badge');
+    const videoDurationText = document.querySelector('[data-omx-gallery-card="e2e_video"] .omx-mv-gallery-card__meta .omx-mv-gallery-card__duration');
     const brokenFallback = document.querySelector('[data-omx-gallery-card="e2e_broken_img"] [data-omx-gallery-broken="true"]');
     const brokenRawImg = document.querySelector('[data-omx-gallery-card="e2e_broken_img"] img');
     return {
@@ -577,7 +578,8 @@ test('E2E (Real Chromium): Highlights gallery, lineage drawer, View in chat, reu
       stagePadding: stageStyle.paddingTop,
       stageRatio: Number((stageRect.width / stageRect.height).toFixed(2)),
       hasPortraitBadge: Boolean(portraitBadge),
-      videoBadgeText: videoBadge?.textContent?.trim() || '',
+      hasVideoOverlayBadge: Boolean(videoOverlayBadge),
+      videoDurationText: videoDurationText?.textContent?.trim() || '',
       hasBrokenFallback: Boolean(brokenFallback),
       hasBrokenRawImg: Boolean(brokenRawImg),
       allCards,
@@ -593,7 +595,8 @@ test('E2E (Real Chromium): Highlights gallery, lineage drawer, View in chat, reu
   assert.equal(galleryMetrics.stagePadding, '0px');
   assert.ok(Math.abs(galleryMetrics.stageRatio - 1.6) < 0.08);
   assert.equal(galleryMetrics.hasPortraitBadge, false);
-  assert.equal(galleryMetrics.videoBadgeText, '00:08');
+  assert.equal(galleryMetrics.hasVideoOverlayBadge, false);
+  assert.equal(galleryMetrics.videoDurationText, '00:08');
   assert.equal(galleryMetrics.hasBrokenFallback, true);
   assert.equal(galleryMetrics.hasBrokenRawImg, false);
   assert.equal(galleryMetrics.allCards, 5);
@@ -822,7 +825,8 @@ test('generated preview errors stay with the affected asset and long prompts fit
       const drawerSelector = '[data-omx-lineage-drawer="true"]';
       document.querySelector(cardSelector).scrollIntoView({ block: 'nearest' });
       const card = await waitForPreview(cardSelector);
-      const badge = card.querySelector('.omx-mv-gallery-card__badge');
+      const overlayBadge = card.querySelector('.omx-mv-gallery-card__badge');
+      const durationEl = card.querySelector('.omx-mv-gallery-card__meta .omx-mv-gallery-card__duration');
       const cardBroken = Boolean(card.querySelector('[data-omx-gallery-broken="true"]'));
       card.querySelector('[data-omx-card-action="open-lineage"]').click();
       await paint();
@@ -840,7 +844,8 @@ test('generated preview errors stay with the affected asset and long prompts fit
       other.click();
       await paint();
       return {
-        badgeBackground: badge ? getComputedStyle(badge).backgroundColor : null,
+        hasOverlayBadge: Boolean(overlayBadge),
+        durationColor: durationEl ? getComputedStyle(durationEl).color : null,
         cardBroken,
         drawerBroken,
         promptFits,
@@ -852,10 +857,11 @@ test('generated preview errors stay with the affected asset and long prompts fit
     assert.equal(metrics.drawerBroken, true, 'The failed drawer preview should show a fallback');
     assert.equal(metrics.healthyStillRenders, true, 'Preview failure should leave the next asset intact');
     assert.equal(metrics.promptFits, true, 'Long prompts should fit the drawer content box');
+    assert.equal(metrics.hasOverlayBadge, false, 'Video card cover should not carry overlay sticker badges');
     if (scenario.kind === 'video') {
-      assert.match(metrics.badgeBackground, /^rgb\(\d+,\s*\d+,\s*\d+\)$/);
+      assert.match(metrics.durationColor, /^rgb\(\d+,\s*\d+,\s*\d+\)$/);
     } else {
-      assert.equal(metrics.badgeBackground, null);
+      assert.equal(metrics.durationColor, null);
     }
   }), {
     seed: 635,

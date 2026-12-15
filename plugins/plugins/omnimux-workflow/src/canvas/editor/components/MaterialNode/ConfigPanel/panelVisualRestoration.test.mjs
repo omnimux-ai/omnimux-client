@@ -33,14 +33,14 @@ test('TC-737-01: PromptTokenEditor 去边框去底色与排版规范', () => {
 });
 
 test('TC-737-02: PromptTokenEditor 字数与元数据统计栏对齐图 2', () => {
-  // 右下角渲染 meta-bar 容器
+  // 右下角渲染 meta-bar 容器，清理死按钮与装饰分隔符
   assert.match(promptEditorSrc, /wf-prompt-token-meta-bar/);
-  assert.match(promptEditorSrc, /<Copy\s+size=\{12\}/);
-  assert.match(promptEditorSrc, /wf-prompt-token-meta-type/);
+  assert.doesNotMatch(promptEditorSrc, /<Copy\s+size=\{12\}/);
+  assert.doesNotMatch(promptEditorSrc, /提示词助手/);
+  assert.doesNotMatch(promptEditorSrc, /wf-prompt-token-meta-type/);
   assert.match(promptEditorSrc, /wf-prompt-token-meta-count/);
   // CSS 定义存在
   assert.match(promptEditorCss, /\.wf-prompt-token-meta-bar/);
-  assert.match(promptEditorCss, /\.wf-prompt-token-meta-btn/);
   assert.match(promptEditorCss, /\.wf-prompt-token-meta-count/);
 });
 

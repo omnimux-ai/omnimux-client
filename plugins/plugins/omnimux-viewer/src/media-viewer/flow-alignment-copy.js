@@ -21,7 +21,7 @@ export const FLOW_ALIGNMENT_FALLBACK = Object.freeze({
   'mediaViewer.kind.video': '视频',
   'mediaViewer.cost.estimated': '预估消耗',
   'mediaViewer.cost.unit': '积分',
-  'mediaViewer.cost.hint': '预估值，实际以执行中枢结算为准',
+  'mediaViewer.cost.hint': '仅供参考，实际消耗以结算为准',
 });
 
 /**

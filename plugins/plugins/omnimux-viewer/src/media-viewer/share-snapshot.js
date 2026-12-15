@@ -244,11 +244,11 @@ export function buildShareOgMeta(snapshot, { shareUrl = '', fallbackImageUrl = '
 
   const baseTitle = sanitizeShareText(snapshot?.sessionTitle || 'OmniMux 创作会话归档');
   const title = highlights.length > 0
-    ? `${baseTitle} (${highlights.length} 个高亮产物)`
+    ? `${baseTitle} (${highlights.length} 项)`
     : baseTitle;
   const description = highlights.length > 0
-    ? `包含 ${highlights.length} 项已去重与脱敏的生成产物、参数与提示词血缘，只读分享归档`
-    : 'OmniMux 创作会话只读分享归档';
+    ? `包含 ${highlights.length} 项生成作品与参数记录`
+    : 'OmniMux 创作会话分享页';
 
   const seenKeys = new Set();
   const tags = [];
@@ -311,7 +311,7 @@ export function renderReadonlyShareHtml(snapshot, options = {}) {
       .map((p) => `<span class="chip">${escapeShareHtml(p)}</span>`)
       .join('');
 
-    let mediaHtml = `<div class="media-placeholder">本地导出素材已省略外部不可达路径</div>`;
+    let mediaHtml = `<div class="media-placeholder">已省略无法访问的外部路径</div>`;
     if (item.url) {
       mediaHtml = item.type === 'video'
         ? `<video src="${escapeShareHtml(item.url)}" controls playsinline preload="metadata"></video>`
@@ -327,7 +327,7 @@ export function renderReadonlyShareHtml(snapshot, options = {}) {
       <div class="card-body">
         <div class="card-title">${escapeShareHtml(item.title)}</div>
         ${params ? `<div class="chips">${params}</div>` : ''}
-        <p class="prompt ${item.prompt ? '' : 'empty'}">${escapeShareHtml(item.prompt || '未记录生成提示词')}</p>
+        <p class="prompt ${item.prompt ? '' : 'empty'}">${escapeShareHtml(item.prompt || '未记录提示词')}</p>
         ${refsHtml}
       </div>
     </article>`;
@@ -360,7 +360,7 @@ ${metaHtml}
     .card-body { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
     .card-title { font-size: 14px; font-weight: 600; }
     .chips, .refs { display: flex; flex-wrap: wrap; gap: 6px; }
-    .chip { font-size: 11px; padding: 2px 7px; border-radius: 6px; background: var(--sub); border: 1px solid var(--border); color: var(--muted); }
+    .chip { font-size: 12px; color: var(--muted); }
     .prompt { margin: 0; font-size: 12px; line-height: 1.55; color: var(--fg); white-space: pre-wrap; word-break: break-word; }
     .prompt.empty { color: var(--muted); }
   </style>

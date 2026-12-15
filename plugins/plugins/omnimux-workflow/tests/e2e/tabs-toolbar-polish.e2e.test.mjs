@@ -18,10 +18,10 @@ test('E2E: 项目详情页选项卡图标与新建按键对齐 design.md 规范�
     /ⓘ/,
     '项目库代码中不得出现任何字符 ⓘ',
   )
-  assert.match(
+  assert.doesNotMatch(
     pageSrc,
     /<Info\s+size=\{13\}\s+className="omnimux-tab-info-icon"/,
-    '选项卡说明图标必须统一引入矢量 Info 图标组件',
+    '选项卡精简掉冗余 Info 图标与提示气泡，保持标签文本简洁',
   )
 
   // 2. 主操作按钮契约：新建创作页必须采用组件库 Button variant="primary"

@@ -94,7 +94,7 @@ export function DirectorViewportDock({ transformMode, renderMode, renderModes, o
                     items: advancedMenu ? toolMenuItems : transformMenuItems,
                 }}
             >
-                <button type="button" className="director-viewport-dock-button is-active" aria-label={activeTransform.label} aria-haspopup="menu" title={`${activeTransform.label} (${activeTransform.shortcut}) · 右键更多工具`} onClick={() => setAdvancedMenu(false)} onContextMenu={() => setAdvancedMenu(true)}>
+                <button type="button" className="director-viewport-dock-button is-active" aria-label={activeTransform.label} aria-haspopup="menu" title={`${activeTransform.label} (${activeTransform.shortcut})，右键更多工具`} onClick={() => setAdvancedMenu(false)} onContextMenu={() => setAdvancedMenu(true)}>
                     {activeTransform.icon}
                 </button>
             </Dropdown>

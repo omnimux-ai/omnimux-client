@@ -330,7 +330,7 @@ export function ViewerCard({ toolName, block, t, ...injected }: ViewerCardProps)
         label={headLabel(toolName, value.kind)}
         path={value.path}
         detail={detailOf(value)}
-        badge={t(value.inContext ? 'badge.inContext' : 'badge.screenOnly')}
+        badge={value.inContext ? t('badge.inContext') : undefined}
         expanded={open}
         onToggle={toggle}
         t={t}

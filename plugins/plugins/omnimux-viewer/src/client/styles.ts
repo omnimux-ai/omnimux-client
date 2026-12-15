@@ -32,8 +32,8 @@ const SHEET = `
 }
 .dshview-meta { flex: none; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
 .dshview-badge {
-  flex: none; padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 16px;
-  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary);
+  flex: none; font-size: 12px; line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
 }
 
 .dshview-body {

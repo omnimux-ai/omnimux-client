@@ -135,15 +135,6 @@ export function SessionHighlightsGallery({
                     />
                   )}
 
-                  {item.type === 'video' && item.status !== 'generating' && item.status !== 'failed' ? (
-                    <span className="omx-mv-gallery-card__badge">
-                      <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                        <polygon points="6 3 20 12 6 21 6 3" />
-                      </svg>
-                      <span>{item.duration || tr(t, 'mediaViewer.kind.video', '视频')}</span>
-                    </span>
-                  ) : null}
-
                   <div
                     className="omx-mv-gallery-card__overlay-actions"
                     onDoubleClick={(e) => e.stopPropagation()}
@@ -212,6 +203,11 @@ export function SessionHighlightsGallery({
                   <span className="omx-mv-gallery-card__title" title={cardTitle}>
                     {cardTitle}
                   </span>
+                  {item.type === 'video' && item.status !== 'generating' && item.status !== 'failed' ? (
+                    <span className="omx-mv-gallery-card__duration">
+                      {item.duration || tr(t, 'mediaViewer.kind.video', '视频')}
+                    </span>
+                  ) : null}
                   {lineage.model ? (
                     <span className="omx-mv-gallery-card__model" title={lineage.model}>
                       {lineage.model}

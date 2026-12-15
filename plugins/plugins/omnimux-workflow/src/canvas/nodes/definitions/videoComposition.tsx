@@ -141,7 +141,7 @@ const VideoCompositionNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       nodeId: id,
       label: projectFileName(title),
       outputVideoUrl: normalizeWorkflowMediaUrl(nodeData.outputVideoUrl),
-      duration: formatMediaDuration(durationRaw) || '0:31',
+      duration: formatMediaDuration(durationRaw),
     });
     if (payload) addToConversation(payload);
   }, [addToConversation, id, nodeData, title]);

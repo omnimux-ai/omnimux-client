@@ -340,7 +340,7 @@ export function MediaViewerComposer({
       // 1. 画布保存打点时，自动将当前模特原图注入卡槽 Slot 1 并带上「标记 N」角标
       const badgeText = `标记 ${savedAnnotations.length}`;
       const expectedId = `canvas-model-${activeItemId || 'default'}`;
-      const expectedName = activeItemTitle || '当前模特原图';
+      const expectedName = activeItemTitle || '当前原图';
       const rawUrl = activeItemUrl || '';
       const expectedUrl = isAllowedReferenceUrl(rawUrl) ? rawUrl : '';
 
@@ -680,7 +680,7 @@ export function MediaViewerComposer({
       ? { ...asset.file, type: asset.file.type || fileType, name: asset.file.name || asset.name || asset.title }
       : (fileType ? { type: fileType, name: asset.name || asset.title } : null);
     if (!pseudoFile) {
-      return { ok: false, reason: '当前素材缺少类型信息，无法入槽' };
+      return { ok: false, reason: '当前素材缺少类型信息，无法添加' };
     }
 
     const rawDuration = asset.duration ?? asset.durationSec ?? asset.metadata?.duration ?? asset.metadata?.durationSec;
@@ -710,7 +710,7 @@ export function MediaViewerComposer({
 
     const room = activeSlot.max == null ? Infinity : activeSlot.max;
     if (currentList.length >= room) {
-      return { ok: false, full: true, reason: room === Infinity ? '卡槽已满，无法再添加素材' : `最多添加 ${room} 个` };
+      return { ok: false, full: true, reason: room === Infinity ? '参考区已满，无法再添加素材' : `最多添加 ${room} 个` };
     }
 
     return { ok: true, duration };
@@ -760,7 +760,7 @@ export function MediaViewerComposer({
     if (!verdict.ok) {
       const room = activeSlot.max == null ? Infinity : activeSlot.max;
       if (verdict.full) {
-        setNotice(room === Infinity ? '卡槽已满，无法再添加素材' : `最多添加 ${room} 个`);
+        setNotice(room === Infinity ? '参考区已满，无法再添加素材' : `最多添加 ${room} 个`);
       } else {
         setNotice(verdict.reason);
       }
@@ -826,11 +826,11 @@ export function MediaViewerComposer({
     const acceptedCount = acceptedItems.length;
     const rejectedCount = rejectedItems.length;
     if (acceptedCount === 0) {
-      setNotice(firstError || (room === Infinity ? '卡槽已满，无法再添加素材' : `最多添加 ${room} 个`));
+      setNotice(firstError || (room === Infinity ? '参考区已满，无法再添加素材' : `最多添加 ${room} 个`));
     } else if (truncatedCount > 0 && rejectedCount === truncatedCount) {
-      setNotice(`已添加 ${acceptedCount} 项，超出上限的 ${truncatedCount} 项未入槽`);
+      setNotice(`已添加 ${acceptedCount} 项，超出上限的 ${truncatedCount} 项未添加`);
     } else if (rejectedCount > 0) {
-      setNotice(firstError ? `已添加 ${acceptedCount} 项，${rejectedCount} 项未入槽（${firstError}）` : `已添加 ${acceptedCount} 项，${rejectedCount} 项不符合要求未入槽`);
+      setNotice(firstError ? `已添加 ${acceptedCount} 项，${rejectedCount} 项未添加（${firstError}）` : `已添加 ${acceptedCount} 项，${rejectedCount} 项不符合要求未添加`);
     }
 
     return { acceptedCount, acceptedItems, rejectedItems, firstError };
@@ -952,14 +952,15 @@ export function MediaViewerComposer({
     if (accepted.length > 0) {
       bucketsRef.current = nextBuckets;
       setBuckets(nextBuckets);
-      const extra = rejected.length > 0 ? `，${rejected.length} 项未入槽` : '';
-      setNotice(`已粘贴 ${accepted.length} 项素材${extra}`);
+      if (rejected.length > 0) {
+        setNotice(`已添加 ${accepted.length} 项，${rejected.length} 项未添加`);
+      }
     } else {
-      // 满载识别：首轮已有 'full'，或所有可用卡槽都已达到上限（不再误报“不支持”）
+      // 满载识别：首轮已有 'full'，或所有可用参考区都已达到上限（不再误报“不支持”）
       const slotFull = effectiveSlots && effectiveSlots.length > 0 && effectiveSlots.every((s) => ((nextBuckets[effectiveBucketKey(s)] || []).length >= (s.max == null ? Infinity : s.max)));
       const anyFull = rejected.some((r) => r.reason === 'full') || slotFull;
       const firstReason = rejected.find((r) => typeof r.reason === 'string' && r.reason !== 'full' && r.reason !== 'no-slot')?.reason;
-      setNotice(anyFull ? '卡槽已满，无法再添加素材' : (firstReason || '当前生成方式不支持粘贴该类型素材'));
+      setNotice(anyFull ? '参考区已满，无法再添加素材' : (firstReason || '当前生成方式不支持粘贴该类型素材'));
     }
   }, [disabled, model, slots, mode, videoGenMode, currentOperationId, config, bucketKey, setVideoGenMode, setMode, setNotice]);
 
@@ -1374,8 +1375,8 @@ export function MediaViewerComposer({
               onChange={handlePromptChange}
               onKeyDown={handleKeyDown}
               placeholder={mode === 'image'
-                ? '描述你想生成或修改的画面内容'
-                : '描述你想生成的视频画面内容与动作节奏'}
+                ? '描述要生成或修改的画面内容'
+                : '描述要生成的视频画面与动作节奏'}
               rows={2}
               disabled={disabled}
             />
@@ -1403,8 +1404,8 @@ export function MediaViewerComposer({
               className="omx-send-cta-btn"
               onClick={handleSend}
               disabled={disabled || !prompt.trim()}
-              title="立即直连生成 (Enter)"
-              aria-label="立即直连生成"
+              title="生成 (Enter)"
+              aria-label="生成"
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <line x1="12" y1="19" x2="12" y2="5" />

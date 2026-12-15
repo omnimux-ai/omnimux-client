@@ -193,7 +193,7 @@ const LocalUploadPane: React.FC<LocalUploadPaneProps> = ({ files, active, onAddF
                   <span className="wf-picker-card__name">{file.name}</span>
                   <span className="wf-picker-row__sub">
                     {t(`node.type.${file.materialType}`)}
-                    {file.size ? ` · ${formatFileSize(file.size)}` : ''}
+                    {file.size ? ` (${formatFileSize(file.size)})` : ''}
                   </span>
                 </div>
                 <button

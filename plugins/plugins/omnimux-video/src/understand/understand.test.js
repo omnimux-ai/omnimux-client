@@ -452,7 +452,7 @@ describe('host seat resolution under Cordis inject guards', () => {
 describe('renderAnalyzeMarkdown hook projection', () => {
   it('keeps data.hook readable by the legacy breakdown parser', () => {
     const markdown = renderAnalyzeMarkdown(ANALYZE_DATA)
-    assert.match(markdown, /## ⚡ 黄金 3 秒 HOOK/)
+    assert.match(markdown, /## 黄金 3 秒钩子/)
     assert.match(markdown, /\[0-3秒\] 黄金钩子 \(Hook\)/)
     assert.match(markdown, /- \*\*钩子手段\*\*: 直接展示结果/)
     assert.match(markdown, /- \*\*证据点\*\*: 画面出现成品/)

@@ -558,7 +558,7 @@ export const WORKFLOW_CSS = `
     display: block;
   }
   .omnimux-project-create-location-label {
-    font-size: 11px;
+    font-size: 12px;
     line-height: 16px;
   }
 }
@@ -1019,7 +1019,7 @@ export const WORKFLOW_CSS = `
 .omx-apptab-badge {
   padding: 2px 8px;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
@@ -1199,7 +1199,7 @@ export const WORKFLOW_CSS = `
   color: var(--dsw-alias-state-error-primary);
 }
 .omx-apptab-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
 }
 .omx-apptab-input,
@@ -1253,7 +1253,7 @@ export const WORKFLOW_CSS = `
   font-family: inherit;
 }
 .omx-apptab-error-text {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-state-error-primary);
   display: flex;
   align-items: center;
@@ -1349,7 +1349,7 @@ export const WORKFLOW_CSS = `
   overflow-y: auto;
   border-radius: 8px;
   box-sizing: border-box;
-  background-color: var(--dsw-alias-bg-elevated, #1c1c1f) !important;
+  background-color: var(--dsw-alias-bg-elevated) !important;
   border: 1px solid var(--dsw-alias-border-l2);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6) !important; /* exempt-ui03 issue-2622 dropdown solid shadow */
   z-index: 100;
@@ -1419,7 +1419,7 @@ export const WORKFLOW_CSS = `
   background: var(--dsw-alias-interactive-bg-hover);
 }
 .omx-apptab-model-sub {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.2;
   color: var(--dsw-alias-label-tertiary);
   white-space: nowrap;
@@ -1507,7 +1507,7 @@ export const WORKFLOW_CSS = `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
 }
 .omx-apptab-multi-limit {
@@ -1559,7 +1559,7 @@ export const WORKFLOW_CSS = `
   white-space: nowrap;
 }
 .omx-apptab-picked-sub {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1686,7 +1686,7 @@ export const WORKFLOW_CSS = `
 .omx-apptab-uploader-link-btn {
   background: transparent;
   border: none;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-brand-primary);
   cursor: pointer;
   padding: 2px 6px;
@@ -1825,7 +1825,7 @@ export const WORKFLOW_CSS = `
   white-space: nowrap;
 }
 .omx-apptab-product-item-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2003,7 +2003,7 @@ export const WORKFLOW_CSS = `
   color: var(--dsw-alias-label-tertiary);
 }
 .omx-apptab-task-id {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
   font-family: monospace;
 }
@@ -2160,21 +2160,6 @@ export const WORKFLOW_CSS = `
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.omnimux-tab-info-icon {
-  font-size: 13px;
-  color: var(--dsw-alias-label-tertiary);
-  opacity: 0.8;
-  cursor: help;
-  display: inline-flex;
-  align-items: center;
-  user-select: none;
-  transition: opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-}
-.omnimux-tab-info-icon:hover {
-  opacity: 1;
-  color: var(--dsw-alias-label-secondary);
 }
 
 .omnimux-create-page-btn {
@@ -2448,7 +2433,7 @@ export const WORKFLOW_CSS = `
 }
 
 .omnimux-assets-tab .omnimux-assets-card-subtitle {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-secondary);
 }
 
@@ -2603,7 +2588,7 @@ export const WORKFLOW_CSS = `
   color: var(--dsw-alias-label-primary);
 }
 .omx-fork-mode-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-secondary);
   margin-top: 2px;
 }
@@ -2624,7 +2609,7 @@ export const WORKFLOW_CSS = `
   color: var(--dsw-alias-label-secondary);
 }
 .omx-fork-input-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
   line-height: 1.4;
   margin-top: 4px;
@@ -2634,7 +2619,6 @@ export const WORKFLOW_CSS = `
   .omnimux-workflow-app-card .omnimux-workflow-app-card-more,
   .omnimux-new-project-name,
   .omnimux-project-crumb-link,
-  .omnimux-tab-info-icon,
   .omnimux-page-card,
   .omnimux-project-folder-card,
   .omnimux-assets-tab .omnimux-assets-action-card,

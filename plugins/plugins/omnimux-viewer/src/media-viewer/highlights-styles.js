@@ -192,23 +192,13 @@ export const HIGHLIGHTS_LINEAGE_CSS = `
   text-align: center;
 }
 
-.omx-mv-gallery-card__badge {
-  position: absolute;
-  bottom: 8px;
-  right: 8px;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: var(--dsw-radius-sm, 6px);
-  background: var(--dsw-alias-bg-layer-1);
-  border: 1px solid var(--dsw-alias-border-l2);
-  color: var(--dsw-alias-label-primary);
-  font-size: 11px;
-  font-weight: 500;
+.omx-mv-gallery-card__duration {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
   font-variant-numeric: tabular-nums;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  pointer-events: none;
+  white-space: nowrap;
+  flex: none;
 }
 
 .omx-mv-gallery-card__overlay-actions {
@@ -243,6 +233,7 @@ export const HIGHLIGHTS_LINEAGE_CSS = `
 }
 
 .omx-mv-gallery-card__title {
+  flex: 1;
   font-size: 13px;
   font-weight: 500;
   line-height: 18px;
@@ -412,7 +403,7 @@ export const HIGHLIGHTS_LINEAGE_CSS = `
 }
 
 .omx-mv-lineage-section__title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--dsw-alias-label-secondary);
   margin-bottom: 6px;
@@ -425,13 +416,9 @@ export const HIGHLIGHTS_LINEAGE_CSS = `
 }
 
 .omx-mv-chip {
-  font-size: 11px;
-  line-height: 16px;
-  padding: 2px 8px;
-  border-radius: var(--dsw-radius-sm, 6px);
-  background: var(--dsw-alias-bg-layer-2);
-  border: 1px solid var(--dsw-alias-border-l1);
-  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -493,12 +480,12 @@ export const HIGHLIGHTS_LINEAGE_CSS = `
 }
 
 .omx-mv-ref-card__placeholder {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
 }
 
 .omx-mv-ref-card__label {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-secondary);
   white-space: nowrap;
   overflow: hidden;

@@ -34,14 +34,6 @@ async function fetchCloudReferences(query = '', signal) {
   return (data.items || []).map(mapCloudAsset).filter((item) => item.url);
 }
 
-function formatDurationBadge(seconds) {
-  if (!Number.isFinite(seconds) || seconds < 0) return '';
-  const total = Math.round(seconds);
-  const mins = Math.floor(total / 60);
-  const secs = total % 60;
-  return `${mins}:${String(secs).padStart(2, '0')}`;
-}
-
 function isAssetCompatibleWithSlot(asset, slot) {
   if (!slot || !asset) return true;
   const candidate = assetForSlot(asset, slot.type);
@@ -63,12 +55,11 @@ function isAssetCompatibleWithSlot(asset, slot) {
  * 素材缩略图：图片与封面图走 img，无封面的视频走 video 首帧预览；
  * 加载完成前保留骨架底色，加载完成后约 200ms 淡入。
  */
-function ReferenceAssetThumb({ url, square, mediaType = 'image', hasImageCover = true, durationSec }) {
+function ReferenceAssetThumb({ url, square, mediaType = 'image', hasImageCover = true }) {
   const [loadedUrl, setLoadedUrl] = useState('');
   const loaded = loadedUrl === url;
   const showVideoElement = mediaType === 'video' && !hasImageCover;
   const showAudioFallback = mediaType === 'audio' && !hasImageCover;
-  const durationLabel = formatDurationBadge(durationSec);
 
   return (
     <div className={`omx-ref-picker-asset-thumb ${square ? 'is-ratio-square' : 'is-ratio-natural'}`}>
@@ -104,14 +95,6 @@ function ReferenceAssetThumb({ url, square, mediaType = 'image', hasImageCover =
           className={loaded ? 'is-loaded' : ''}
           onLoad={() => setLoadedUrl(url)}
         />
-      ) : null}
-      {mediaType === 'video' ? (
-        <span className="omx-ref-picker-media-badge" aria-hidden="true">
-          <svg width="8" height="8" viewBox="0 0 12 12" fill="currentColor">
-            <polygon points="2,1 11,6 2,11" />
-          </svg>
-          {durationLabel ? <span>{durationLabel}</span> : null}
-        </span>
       ) : null}
     </div>
   );
@@ -503,7 +486,7 @@ export function ReferencePickerPopover({
       return;
     }
     if (Number.isFinite(remaining) && stagedAssets.length >= remaining) {
-      onError?.(slotMax === Infinity ? '卡槽已满，无法再添加素材' : `最多添加 ${slotMax} 个`);
+      onError?.(slotMax === Infinity ? '参考素材已满，无法再添加' : `最多添加 ${slotMax} 个`);
       return;
     }
     setSelectedEntriesSynced([...currentEntries, { key: selectionKey, asset: selected }]);
@@ -536,7 +519,7 @@ export function ReferencePickerPopover({
         }
       }
     } catch (err) {
-      onError?.('素材入槽失败，请重试');
+      onError?.('添加素材失败，请重试');
       console.warn?.('[ReferencePickerPopover] preset asset selection failed:', err);
     } finally {
       selectingRef.current = false;
@@ -568,7 +551,7 @@ export function ReferencePickerPopover({
         onClose?.();
       }
     } catch (err) {
-      onError?.('素材入槽失败，请重试');
+      onError?.('添加素材失败，请重试');
       console.warn?.('[ReferencePickerPopover] preset asset selection failed:', err);
     } finally {
       selectingRef.current = false;
@@ -622,7 +605,7 @@ export function ReferencePickerPopover({
           <button // exempt-ui01: 浮层关闭按钮
             type="button"
             className="omx-ref-picker-close-btn"
-            title="关闭面板 (Esc)"
+            title="关闭 (Esc)"
             aria-label="关闭"
             onClick={onClose}
           >
@@ -729,7 +712,6 @@ export function ReferencePickerPopover({
                         square={isSquareRatio}
                         mediaType={previewAsset.type || asset.type}
                         hasImageCover={previewAsset.hasImageCover ?? true}
-                        durationSec={previewAsset.durationSec ?? asset.durationSec}
                       />
                       {canMultiSelect ? (
                         <button // exempt-ui01: 卡片右上角多选勾选圆点
