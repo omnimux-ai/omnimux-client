@@ -323,10 +323,10 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     }
     assert.ok(readManifest(freshProdHome, '.omnimux').dsh.profile.bundles.includes('omnimux-workflow'))
 
-    const optInResult = run(freshProdHome, ['--prod', BOTS_PLUGIN_ID])
+    const optInResult = run(freshProdHome, ['--prod', 'omnimux-bots'])
     assert.equal(optInResult.status, 0, optInResult.stderr || optInResult.stdout)
-    assert.equal(readManifest(freshProdHome, '.omnimux').dependencies[BOTS_PLUGIN_ID], `file:.materialize-snapshots/plugins/${BOTS_PLUGIN_ID}`)
-    assert.ok(readManifest(freshProdHome, '.omnimux').dsh.profile.bundles.includes(BOTS_PLUGIN_ID))
+    assert.equal(readManifest(freshProdHome, '.omnimux').dependencies['omnimux-bots'], 'file:.materialize-snapshots/plugins/omnimux-bots')
+    assert.ok(readManifest(freshProdHome, '.omnimux').dsh.profile.bundles.includes('omnimux-bots'))
 
     const result = run(fixtureRoot, ['--prod', 'omnimux-analytics'])
     assert.equal(result.status, 0, result.stderr || result.stdout)
