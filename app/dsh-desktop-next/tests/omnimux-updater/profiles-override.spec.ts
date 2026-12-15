@@ -153,3 +153,27 @@ it.each(['0.1.8', '0.1.7'])('keeps named Hub settings when a managed installatio
     resolver?.deregister()
   }
 })
+
+it('protects bundled opt-in beta plugins from stale Profile-local overrides', () => {
+  const root = mkdtempSync(join(tmpdir(), 'omnimux-beta-override-')); roots.push(root)
+  const betaPkg = 'omnimux-bots'
+  const bundledDir = join(root, 'app.asar', 'node_modules', betaPkg)
+  const profileDir = join(root, 'profile')
+  const localDir = join(profileDir, 'node_modules', betaPkg)
+  const archivedAnchor = join(root, 'app.asar', 'package.json')
+
+  writeBundle(bundledDir, betaPkg, '0.2.0')
+  writeBundle(localDir, betaPkg, '0.1.0')
+
+  const profile: Profile = {
+    name: 'desktop',
+    dir: profileDir,
+    patchPath: join(profileDir, 'cordis.patch.yml'),
+    patches: [],
+    skippedBundles: [],
+    layers: [{ packageName: betaPkg, packageDir: bundledDir, patchPaths: [], patches: [] }],
+  } as unknown as Profile
+
+  applyProfileLocalBundleOverrides(profile, profileDir, archivedAnchor, 'stable')
+  expect(profile.layers[0]!.packageDir).toBe(bundledDir)
+})

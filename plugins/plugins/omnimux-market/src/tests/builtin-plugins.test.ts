@@ -112,7 +112,7 @@ test('listInstalledProductPlugins reads brand-new Prod profiles/desktop bundles 
 })
 
 test('#533 property: active production profiles report the union of installed preview bundles and dependencies', async () => {
-  const plugin = fc.constantFrom(...PREVIEW_IDS, 'omnimux-social', 'dsh-better-sidebar')
+  const plugin = fc.constantFrom(...PREVIEW_IDS, 'omnimux-automation', 'dsh-better-sidebar')
   const manifest = fc.record({
     bundles: fc.uniqueArray(plugin, { maxLength: 6 }),
     dependencies: fc.uniqueArray(plugin, { maxLength: 6 }),
@@ -148,8 +148,8 @@ test('#533 property: active production profiles report the union of installed pr
   })
 })
 
-test('listInstalledProductPlugins fail-closed strips Alpha plugins when production profile has no development marker', async (t) => {
-  const tempHome = mkdtempSync(join(tmpdir(), 'omnimux-market-prod-failclosed-'))
+test('listInstalledProductPlugins omits disabled beta plugins while surfacing explicitly enabled beta plugins in production', async (t) => {
+  const tempHome = mkdtempSync(join(tmpdir(), 'omnimux-market-prod-beta-optin-'))
   t.after(() => rmSync(tempHome, { recursive: true, force: true }))
 
   const desktopProfile = join(tempHome, 'profiles', 'desktop')
@@ -157,17 +157,16 @@ test('listInstalledProductPlugins fail-closed strips Alpha plugins when producti
   writeFileSync(
     join(desktopProfile, 'package.json'),
     JSON.stringify({
-      name: 'poisoned-prod-profile',
+      name: 'prod-beta-optin-profile',
       private: true,
       dependencies: {
         omnimux: '0.1.8',
         'omnimux-bots': '0.1.0',
         'omnimux-social': '0.1.0',
-        'omnimux-tiktok-selection': '0.1.0',
       },
       dsh: {
         profile: {
-          bundles: ['omnimux', 'omnimux-bots', 'omnimux-social', 'omnimux-tiktok-selection'],
+          bundles: ['omnimux', 'omnimux-bots'],
         },
       },
     }),
@@ -187,7 +186,10 @@ test('listInstalledProductPlugins fail-closed strips Alpha plugins when producti
   })
 
   assert.equal(res.releaseChannel, 'production')
-  assert.deepEqual(res.items.map((it) => it.id), ['omnimux'])
+  assert.deepEqual(res.items.map((it) => it.id).sort(), ['omnimux', 'omnimux-bots', 'omnimux-social'])
+  assert.equal(res.items.find((it) => it.id === 'omnimux-bots')?.tier, 'beta')
+  assert.equal(res.items.some((it) => it.id === 'omnimux-tiktok-selection'), false)
+  assert.equal(res.items.some((it) => it.id === 'omnimux-influencer'), false)
 })
 
 test('listInstalledProductPlugins reads Dev profiles/omnimux with development marker and surfaces Beta + Alpha plugins + versions', async (t) => {
@@ -246,10 +248,10 @@ test('listInstalledProductPlugins reads Dev profiles/omnimux with development ma
   assert.equal(res.releaseChannel, 'development')
   assert.equal(res.profileName, 'omnimux')
   assert.equal(res.items.length, 14)
-  assert.equal(res.items.find((it) => it.id === 'omnimux-bots')?.tier, 'alpha')
-  assert.equal(res.items.find((it) => it.id === 'omnimux-social')?.tier, 'alpha')
+  assert.equal(res.items.find((it) => it.id === 'omnimux-bots')?.tier, 'beta')
+  assert.equal(res.items.find((it) => it.id === 'omnimux-social')?.tier, 'beta')
   assert.equal(res.items.find((it) => it.id === 'omnimux-social')?.version, '0.1.0')
-  assert.equal(res.items.find((it) => it.id === 'omnimux-tiktok-selection')?.tier, 'alpha')
+  assert.equal(res.items.find((it) => it.id === 'omnimux-tiktok-selection')?.tier, 'beta')
   assert.equal(res.items.some((it) => it.id === 'dsh-better-sidebar'), false)
   assert.equal(res.items.some((it) => it.id === 'omnimux-studio'), false)
 })
@@ -341,7 +343,7 @@ test('resolveActiveProfileDirAsync & resolveRuntimeReleaseChannelAsync isolate s
   mkdirSync(customSameNameProfile, { recursive: true })
   writeFileSync(
     join(customSameNameProfile, 'package.json'),
-    JSON.stringify({ name: 'custom-omnimux', dependencies: { omnimux: '0.1.8', 'omnimux-social': '0.1.0' } }),
+    JSON.stringify({ name: 'custom-omnimux', dependencies: { omnimux: '0.1.8', 'omnimux-automation': '0.1.0' } }),
   )
 
   const isolatedRes = await listInstalledProductPlugins(withDefaults({}), {

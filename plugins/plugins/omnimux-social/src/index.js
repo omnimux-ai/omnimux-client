@@ -1,4 +1,3 @@
-import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
 import { createLoginFlowManager } from './accounts/login-flow.js'
 import { resetLoginProbeBackoff } from './accounts/login-probe.js'
 import { createMcpBrowserPermissionGuard } from './accounts/permission.js'
@@ -50,11 +49,6 @@ export { SOCIAL_TOOL_NAMES }
 const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts across isolated fingerprint browsers and local iOS devices (USB/Wi-Fi WDA), static anti-association checks, dynamic risk controls, browser-safe and device-assisted publishing, 10-platform local in-browser analytics collection (social_analytics), read-only external target profile/post collection (social_data_collect), and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Newly created accounts default to AI-enabled (agent_usable: true); when the owner disables agent_usable in the UI, all social_* and mcp__omnimux-social-browser__fury_* operations on that account, its bound browser profile, or bound device are denied until re-enabled in the UI. Use social_* tools for accounts, local iOS devices (social_devices_manage), consistency checks, staged publishing workflows, local browser analytics/sync, read-only target profile/post collection, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never blindly retry uncertain publish tasks, and never expose secrets.`
 
 export function apply(ctx, config = {}) {
-  if (isProductionReleaseChannel({ moduleUrl: import.meta.url, config })) {
-    ctx.logger?.info?.(`${PLUGIN_ID}: skipped tool and route registration in production release channel`)
-    return { disabled: true, channel: 'production' }
-  }
-
   const paths = resolveSocialPaths({
     home: config.home,
     dshHome: config.dshHome,

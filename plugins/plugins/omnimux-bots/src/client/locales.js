@@ -1,7 +1,7 @@
 export const NS = 'omnimux-bots'
 
 export const zh = {
-  bots: 'Bots',
+  bots: 'Bots（内测版）',
   createMenu: '新建',
   createBot: '新建 Bot',
   editBot: '编辑 Bot',
@@ -482,7 +482,7 @@ export const zh = {
 }
 
 export const en = {
-  bots: 'Bots',
+  bots: 'Bots (Beta)',
   createMenu: 'Create',
   createBot: 'New bot',
   editBot: 'Edit bot',

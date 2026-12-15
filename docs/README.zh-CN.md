@@ -410,8 +410,9 @@ cd app && corepack yarn install --immutable && corepack yarn dev
 | **灵感库与浏览器伴侣** | `Preview` | 社媒导入、原文与译文保留、按对象拆解、本地合集与 Chrome 悬停采集 |
 | **无限画布、剪辑与视频处理** | `Preview` | DAG 节点编排、子图/断点执行、多轨时间轴剪辑、AI 剪辑联动、视频拆解与本地 FFmpeg 处理（`omnimux-video`）及 MP4 本地导出 |
 | **插件与技能市场** | `Preview` | 内置 120+ 技能、100+ 专家角色、插件与 12 个 MCP 连接器 |
-| **遥测和分析工具** | `Beta` | `omnimux-analytics` 记录使用事件，提供两个查询上游指标的 Agent 工具。本地看板位于社媒运营（Alpha）。 |
-| **本地研发内测插件** | `Alpha` | `omnimux-influencer`、`omnimux-social` 与 `omnimux-tiktok-selection` 仅限本地 Dev 研发测试（不打入发布版、不上架市场、不发布 npm） |
+| **内测功能插件（手动开启）** | `Beta` | `omnimux-bots`、`omnimux-influencer`、`omnimux-social` 与 `omnimux-tiktok-selection` 随正式版打包但默认关闭，可在插件中心按名称里的「内测版 / Beta」标识手动开关（不上架在线市场、不发布 npm） |
+| **遥测和分析工具** | `Beta` | `omnimux-analytics` 随包但不默认列出（`listedByDefault: false`），提供上游指标查询并受运行时门禁限制 |
+| **本地研发内测插件** | `Alpha` | `tiers.alpha` 预留给仅限本地 Dev 研发测试的插件（当前为空；不打入发布版、不上架市场、不发布 npm） |
 | **后续规划方向** | `规划中` | 团队资产与知识协同、更丰富的电商连接器以及版本关联的效果复盘闭环 |
 
 > **边界说明**：OmniMux 当前不提供国内平台（抖音/小红书/视频号/快手/B站）自动分发，也不对流量曝光、内容转化或账号状态作保证承诺。

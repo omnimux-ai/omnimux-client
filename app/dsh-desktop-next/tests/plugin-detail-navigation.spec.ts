@@ -617,6 +617,10 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   expect(realLedger.hiddenBundles.has('omnimux')).toBe(true)
   expect(realLedger.hiddenBundles.has('dsh-better-sidebar')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux-workflow')).toBe(true)
+  expect(realLedger.listedBundles.has('omnimux-bots')).toBe(true)
+  expect(realLedger.listedBundles.has('omnimux-influencer')).toBe(true)
+  expect(realLedger.listedBundles.has('omnimux-social')).toBe(true)
+  expect(realLedger.listedBundles.has('omnimux-tiktok-selection')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux-analytics')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux')).toBe(false)
 
@@ -635,12 +639,13 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
     ...overrides,
   })
 
-  // 1. Fresh production install: core hidden, preview business visible & toggleable without uninstall, beta hidden while disabled.
+  // 1. Fresh production install: core hidden, preview + user-facing beta visible & toggleable without uninstall, headless beta hidden while disabled.
   app.state.packages = [
     shippedBundle('omnimux', { readOnlyReason: 'management-required' }),
     shippedBundle('dsh-better-sidebar', { readOnlyReason: 'management-required' }),
     shippedBundle('omnimux-workflow', { meta: { title: '创作画布', description: '在画布上编排和运行多步骤创作流程，管理本地项目。' } }),
     shippedBundle('omnimux-clip', { enabled: false, meta: { title: '视频剪辑', description: '提供多轨道时间轴剪辑、字幕编辑与视频导出。' } }),
+    shippedBundle('omnimux-bots', { enabled: false, meta: { title: 'Bots（内测版）', description: '在项目工作区旁打开 Bot 主对话与任务会话。' } }),
     shippedBundle('omnimux-analytics', { enabled: false, listedByDefault: false, meta: { title: '数据分析', description: '统计使用数据，提供社媒发布效果与互动趋势看板。' } }),
     {
       name: 'community-demo-plugin',
@@ -662,7 +667,16 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
 
   const prodList = app.page()
   expect(groups(prodList)).toEqual(['bundles'])
-  expect(packageNames(prodList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'community-demo-plugin'])
+  expect(packageNames(prodList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-bots', 'community-demo-plugin'])
+
+  const botsCard = nodes(prodList).find(
+    node => typeof node.type === 'function' && node.type.name === 'PackageCard' && node.props.pkg.name === 'omnimux-bots',
+  )!
+  const botsHead = component(render(botsCard), 'CardHead')!
+  const botsSwitch = switchOf(component(botsHead.props.end, 'EnableSwitch')!)
+  expect(botsSwitch.props.checked).toBe(false)
+  botsSwitch.props.onChange(true)
+  expect(app.setEnabled).toHaveBeenCalledWith('omnimux-bots', true)
 
   // Business plugin card supports toggling even when shipped-only (installed=false), and stays listed when turned off.
   const workflowCard = nodes(prodList).find(
@@ -681,6 +695,10 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
     return nodes(top.props.actions).some(node => node.props?.children === 'uninstall')
   }
 
+  openPackageCard(botsCard)
+  expect(hasUninstallButton(component(app.page(), 'PackageDetail')!)).toBe(false)
+  component(render(component(app.page(), 'PackageDetail')!), 'DetailTop')!.props.onBack()
+
   openPackageCard(workflowCard)
   const freshDetail = component(app.page(), 'PackageDetail')!
   expect(freshDetail.props.pkg.name).toBe('omnimux-workflow')
@@ -690,15 +708,15 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   // omnimux core MUST remain hidden and omnimux-workflow detail MUST still omit uninstall.
   app.state.packages[0] = shippedBundle('omnimux', { installed: true, readOnlyReason: 'management-required' })
   app.state.packages[2] = shippedBundle('omnimux-workflow', { installed: true, meta: { title: '创作画布', description: '在画布上编排和运行多步骤创作流程，管理本地项目。' } })
-  app.state.packages[4] = shippedBundle('omnimux-analytics', { enabled: true, listedByDefault: false, meta: { title: '数据分析', description: '统计使用数据，提供社媒发布效果与互动趋势看板。' } })
+  app.state.packages[5] = shippedBundle('omnimux-analytics', { enabled: true, listedByDefault: false, meta: { title: '数据分析', description: '统计使用数据，提供社媒发布效果与互动趋势看板。' } })
 
   const devDetail = component(app.page(), 'PackageDetail')!
   expect(hasUninstallButton(devDetail)).toBe(false)
 
-  // Return to list: omnimux core stays hidden despite installed=true; enabled beta plugin now shows.
+  // Return to list: omnimux core stays hidden despite installed=true; enabled headless beta plugin now shows.
   component(render(devDetail), 'DetailTop')!.props.onBack()
   const devList = app.page()
-  expect(packageNames(devList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-analytics', 'community-demo-plugin'])
+  expect(packageNames(devList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-bots', 'omnimux-analytics', 'community-demo-plugin'])
 
   // Third-party profile-installed plugin retains its uninstall button.
   const communityCard = nodes(devList).find(

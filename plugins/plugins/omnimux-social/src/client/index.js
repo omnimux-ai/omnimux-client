@@ -43,7 +43,7 @@ export function apply(ctx) {
       id: SOCIAL_TAB_ID,
       title: () => {
         const value = t('nav')
-        return value && value !== 'nav' ? value : '社媒运营'
+        return value && value !== 'nav' ? value : '社媒运营（内测版）'
       },
       icon: renderSocialIcon,
       order: 19,

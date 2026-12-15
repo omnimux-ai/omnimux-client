@@ -1,0 +1,47 @@
+{
+  "task": "beta-plugins-release-optin",
+  "issue": 1004,
+  "verifiedIn": "ego-browser (Chromium)",
+  "checks": {
+    "defaultAfter": {
+      "names": [
+        "创作画布",
+        "视频剪辑",
+        "Bots（内测版）",
+        "角色工作台（内测版）",
+        "社媒运营（内测版）",
+        "TikTok 选品（内测版）"
+      ],
+      "allBetaSwitchesOff": true,
+      "botsSidebarText": "未启用时不挂载",
+      "overflowX": false
+    },
+    "beforeComparison": {
+      "names": ["创作画布", "视频剪辑"]
+    },
+    "darkEnEnabled": {
+      "names": [
+        "Creative Canvas",
+        "Video Editor",
+        "Bots (Beta)",
+        "Character Studio (Beta)",
+        "Social Ops (Beta)",
+        "TikTok Product Selection (Beta)"
+      ],
+      "botsSidebar": "Bots (Beta)",
+      "moreItems": ["Video Editor", "TikTok Selection (Beta)"],
+      "overflowX": false
+    },
+    "detailView": {
+      "title": "Bots (Beta)",
+      "pkg": "omnimux-bots",
+      "hasUninstall": false,
+      "checked": true
+    },
+    "mobile390": {
+      "width": 390,
+      "scrollWidth": 390,
+      "overflowX": false
+    }
+  }
+}

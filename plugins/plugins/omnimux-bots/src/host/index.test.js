@@ -225,14 +225,29 @@ test('the Host entry rejects a same-version DSH build with a different Session a
   assert.equal(state.handlers.has('internal/dispatch'), false)
 })
 
-test('the Host entry skips runtime and route registration in production release channel', async t => {
+test('the Host entry mounts runtime and domain service in production release channel', async t => {
   const { ctx, state } = fixture()
-  t.after(() => rmSync(state.dshHome, { recursive: true, force: true }))
-  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: 'ffe65ce' } }) }
+  const cleanups = []
+  const provided = new Map()
+  t.after(async () => {
+    for (const cleanup of cleanups.splice(0).reverse()) await cleanup?.()
+    rmSync(state.dshHome, { recursive: true, force: true })
+  })
+  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: '741a7ae' } }) }
+  ctx.tools.include = () => () => {}
+  ctx.systemPrompt = { section: () => () => {} }
+  ctx.effect = fn => { cleanups.push(fn?.()) }
+  ctx.reflect = {
+    provide(name, service) {
+      provided.set(name, service)
+      return () => provided.delete(name)
+    },
+  }
   const result = await apply(ctx, { releaseChannel: 'production' })
-  assert.deepEqual(result, { disabled: true, channel: 'production' })
-  assert.equal(state.opens, 0)
-  assert.equal(state.handlers.size, 0)
+  assert.equal(result, undefined)
+  assert.equal(state.opens, 1)
+  assert.equal(provided.has('omnimuxBots'), true)
+  assert.equal(state.handlers.has('internal/dispatch'), true)
 })
 
 test('Bot creation reserves a separate native ID and validates the registered workspace', async t => {
