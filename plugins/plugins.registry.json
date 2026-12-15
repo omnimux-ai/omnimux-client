@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-14T01:58:47.206Z",
+  "updatedAt": "2026-12-15T02:04:43.132Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 229,
+      "totalTools": 230,
       "totalSeams": 17
     }
   },
@@ -32,7 +32,7 @@
     {
       "id": "omnimux",
       "name": "omnimux",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "tier": "tier-0-hub",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -551,7 +551,7 @@
     {
       "id": "omnimux-assets",
       "name": "omnimux-assets",
-      "version": "0.2.4",
+      "version": "0.2.5",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1132,7 +1132,7 @@
     {
       "id": "omnimux-clip",
       "name": "omnimux-clip",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1485,7 +1485,7 @@
     {
       "id": "omnimux-inspiration",
       "name": "omnimux-inspiration",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1601,7 +1601,7 @@
     {
       "id": "omnimux-market",
       "name": "omnimux-market",
-      "version": "0.2.13-omni.4",
+      "version": "0.2.13-omni.5",
       "tier": "tier-1-app",
       "entrypoint": "lib/host.js",
       "status": "active",
@@ -1872,7 +1872,7 @@
     {
       "id": "omnimux-products",
       "name": "omnimux-products",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -2041,6 +2041,13 @@
             "requiresAuth": false
           },
           {
+            "name": "social_devices_manage",
+            "summary": "发现、接入、连接检测、投屏反控、唤起应用与推送暂存素材到本地 iOS 设备（USB/Wi-Fi）",
+            "category": "devices",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
             "name": "social_team_sync",
             "summary": "管理自托管 Team Server 状态、项目成员查询、分布式锁启停、本地上传与断开",
             "category": "team",
@@ -2088,7 +2095,7 @@
         "seamsProvided": [
           {
             "name": "omnimuxSocial",
-            "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish() / .getAnalyticsDashboard() / .syncAnalytics() / .getDataCollectionCapabilities() / .collectProfile() / .collectPost()"
+            "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .listDevices() / .manageDevices() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish() / .getAnalyticsDashboard() / .syncAnalytics() / .getDataCollectionCapabilities() / .collectProfile() / .collectPost()"
           }
         ],
         "seamsConsumed": [],
@@ -2350,7 +2357,7 @@
     {
       "id": "omnimux-workflow",
       "name": "omnimux-workflow",
-      "version": "1.0.0-rc.5",
+      "version": "1.0.0-rc.6",
       "tier": "tier-1-app",
       "entrypoint": "dist/index.js",
       "status": "active",
