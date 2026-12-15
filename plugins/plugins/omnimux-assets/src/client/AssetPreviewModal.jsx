@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'dsh-ui-kit'
 import { AudioIcon, ChatIcon, FileIcon, StarIcon } from './icons.jsx'
-import { addMediaToConversation } from './add-to-chat.js'
-import { isOfficialVoicePreviewAsset, voicePreviewCandidateUrls } from './cloud-feed-helpers.js'
+import { addCloudAssetToConversation, addMediaToConversation } from './add-to-chat.js'
+import { isOfficialVoicePreviewAsset, permitsCloudAction, voicePreviewCandidateUrls } from './cloud-feed-helpers.js'
 
 /**
  * Tab-internal zoomed modal preview for creative media items and files.
@@ -32,10 +32,13 @@ import { isOfficialVoicePreviewAsset, voicePreviewCandidateUrls } from './cloud-
  *   saved?: boolean,
  *   saving?: boolean,
  *   onSaveToLocal?: (item: any) => void,
+ *   onVariantChange?: (variant: string) => void,
  * }} props
  */
-export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved = false, saving = false, onSaveToLocal }) {
+export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved = false, saving = false, onSaveToLocal, onVariantChange }) {
   const [added, setAdded] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const [shareFailed, setShareFailed] = useState(false)
   const [broken, setBroken] = useState(false)
   const timerRef = useRef(null)
   const videoRef = useRef(null)
@@ -135,6 +138,7 @@ export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved
   useEffect(() => {
     setBroken(false)
     setAdded(false)
+    setShareFailed(false)
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       timerRef.current = null
@@ -207,12 +211,29 @@ export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved
     preview: item.preview ?? item.sourceAsset?.preview,
   })
 
-  const handleAdd = (event) => {
+  const canAddToConversation = !isOfficialVoicePreview && (!item.cloud || permitsCloudAction(item.sourceAsset, 'share'))
+  const variants = item.sourceAsset?.variants ?? []
+  const variantLabels = variants.map((variant) => {
+    const token = `modal.variant.${variant.angle || variant.key}`
+    const translated = t(token)
+    return { key: variant.key, label: translated === token ? (variant.label || variant.key) : translated }
+  })
+  const showVariants = typeof onVariantChange === 'function' && variantLabels.length > 1
+
+  const handleAdd = async (event) => {
     event?.stopPropagation()
     // 防御性早退：preview-only 用途不进入会话投递。
-    if (isOfficialVoicePreview) return
-    if (added) return
-    if (typeof onAddToConversation === 'function') {
+    if (!canAddToConversation) return
+    if (added || sharing) return
+    if (item.cloud) {
+      setSharing(true)
+      const result = await addCloudAssetToConversation(item, item.variant)
+      setSharing(false)
+      if (!result.ok) {
+        setShareFailed(true)
+        return
+      }
+    } else if (typeof onAddToConversation === 'function') {
       onAddToConversation(item)
     } else {
       addMediaToConversation(item)
@@ -404,8 +425,24 @@ export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved
           )}
         </main>
 
-        {isOfficialVoicePreview ? null : (
+        {isOfficialVoicePreview || (!canAddToConversation && !onSaveToLocal && !showVariants) ? null : (
         <footer className="omnimux-assets-modal-footer">
+          {showVariants ? (
+            <div className="omnimux-assets-modal-variants" role="group" aria-label={t('modal.variants')}>
+              {variantLabels.map(({ key, label }) => (
+                <Button
+                  key={key}
+                  size="sm"
+                  variant={item.variant === key ? 'secondary' : 'ghost'}
+                  aria-pressed={item.variant === key}
+                  disabled={sharing}
+                  onClick={() => onVariantChange(key)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+          ) : (
           <div className="omnimux-assets-modal-path" title={item.pathInfo || ''}>
             {item.pathInfo ? (
               <>
@@ -414,16 +451,17 @@ export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved
               </>
             ) : <span />}
           </div>
+          )}
           <div className="omnimux-assets-modal-actions">
-            <Button
+            {canAddToConversation ? <Button
               variant="primary"
               size="sm"
               leadingIcon={<ChatIcon size={14} />}
-              disabled={added}
+              disabled={added || sharing}
               onClick={handleAdd}
             >
-              {added ? t('modal.addedToConversation') : t('modal.addToConversation')}
-            </Button>
+              {shareFailed ? t('cloud.share.failed') : (added ? t('modal.addedToConversation') : t('modal.addToConversation'))}
+            </Button> : null}
             {typeof onSaveToLocal === 'function' ? (
               <Button
                 variant="outline"

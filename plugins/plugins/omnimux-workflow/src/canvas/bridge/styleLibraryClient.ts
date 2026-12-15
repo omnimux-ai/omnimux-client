@@ -32,6 +32,9 @@ export interface StyleLibraryItem {
   pack: string;
   tags: string[];
   cloudSourceId: string | null;
+  revision?: string;
+  variant?: string;
+  canSave?: boolean;
   textFileId: string | null;
 }
 
@@ -40,6 +43,7 @@ export interface StyleCategoriesResult {
   total: number;
   totalPages: number;
   categories: StyleCategoryOption[];
+  version?: string;
   error?: string;
 }
 
@@ -49,6 +53,7 @@ export interface StylePageResult {
   hasMore: boolean;
   total: number;
   page: number;
+  versionConflict?: boolean;
   error?: string;
 }
 
@@ -119,9 +124,11 @@ export function mapCloudStyleRow(
   const description = cleanStr(raw.description);
   const metaPrompt = cleanStr(meta.prompt_text);
   const promptText = metaPrompt || description || name;
-  const hasCover = Boolean(cleanStr(raw.cover_url));
-  const coverUrl = hasCover
-    ? `/omnimux/assets/cloud/media?id=${encodeURIComponent(id)}&which=cover`
+  const revision = cleanStr(raw.revision);
+  const variant = cleanStr(raw.default_variant);
+  const coverParams = new URLSearchParams({ id, which: 'cover', ...(revision ? { revision } : {}) });
+  const coverUrl = cleanStr(revision ? raw.thumb_url : raw.cover_url)
+    ? `/omnimux/assets/cloud/media?${coverParams}`
     : '';
   return {
     id,
@@ -136,6 +143,7 @@ export function mapCloudStyleRow(
     pack: cleanStr(meta.pack),
     tags: cleanStrList(raw.tags),
     cloudSourceId: id,
+    ...(revision ? { revision, variant, canSave: cleanStrList(raw.usages).includes('save') } : {}),
     textFileId: null,
   };
 }
@@ -169,6 +177,7 @@ export function mapLocalStyleAsset(raw: Record<string, unknown>): StyleLibraryIt
     source: raw.source,
     description: raw.description,
   });
+  const [,, revision, variant] = cleanStr(raw.source).split(':');
   return {
     id,
     source: 'local',
@@ -182,6 +191,7 @@ export function mapLocalStyleAsset(raw: Record<string, unknown>): StyleLibraryIt
     pack: '',
     tags: cleanStrList(raw.tags),
     cloudSourceId,
+    ...(cloudSourceId && revision ? { revision, variant } : {}),
     textFileId: cleanStr(textFile?.id) || null,
   };
 }
@@ -191,6 +201,7 @@ export function toNodeStyleRef(item: StyleLibraryItem, resolvedPromptText?: stri
   return {
     id: item.id,
     source: item.source,
+    ...(item.revision ? { revision: item.revision, variant: item.variant } : {}),
     name: item.name,
     promptText,
     ...(item.coverUrl ? { coverUrl: item.coverUrl } : {}),
@@ -261,6 +272,7 @@ export function createStyleLibraryClient(opts: { fetch?: AssetsFetch } = {}) {
         total: typeof totalRaw === 'number' && Number.isFinite(totalRaw) ? totalRaw : 0,
         totalPages: typeof styleCat.pages === 'number' && Number.isFinite(styleCat.pages) ? styleCat.pages : 0,
         categories,
+        version: typeof body.version === 'number' ? String(body.version) : cleanStr(body.version),
       };
     } catch (err) {
       return {
@@ -274,15 +286,16 @@ export function createStyleLibraryClient(opts: { fetch?: AssetsFetch } = {}) {
   }
 
   async function listOfficialStyles(
-    params: { subCategory?: string; page?: number; categoryLabels?: Map<string, string> } = {},
+    params: { subCategory?: string; page?: number; version?: string; categoryLabels?: Map<string, string> } = {},
     signal?: AbortSignal,
   ): Promise<StylePageResult> {
     const page = typeof params.page === 'number' && params.page >= 0 ? Math.floor(params.page) : 0;
     const padded = String(page).padStart(4, '0');
     const sub = cleanStr(params.subCategory);
-    const url = sub && sub !== 'all'
+    const path = sub && sub !== 'all'
       ? `/omnimux/assets/cloud/style/${encodeURIComponent(sub)}/page-${padded}.json`
       : `/omnimux/assets/cloud/style/page-${padded}.json`;
+    const url = params.version ? `${path}?${new URLSearchParams({ version: params.version })}` : path;
     try {
       const res = await fetchImpl(url, { method: 'GET', signal });
       const body = await safeJson(res);
@@ -294,6 +307,7 @@ export function createStyleLibraryClient(opts: { fetch?: AssetsFetch } = {}) {
           total: 0,
           page,
           error: cleanStr(body.error) || `HTTP ${String(res.status)}`,
+          versionConflict: res.status === 409,
         };
       }
       const rows = Array.isArray(body.items) ? body.items : [];
@@ -320,12 +334,13 @@ export function createStyleLibraryClient(opts: { fetch?: AssetsFetch } = {}) {
   }
 
   async function searchOfficialStyles(
-    params: { q: string; subCategory?: string; limit?: number; offset?: number; categoryLabels?: Map<string, string> },
+    params: { q: string; subCategory?: string; limit?: number; offset?: number; version?: string; categoryLabels?: Map<string, string> },
     signal?: AbortSignal,
   ): Promise<StylePageResult> {
     const usp = new URLSearchParams();
     usp.set('category', 'style');
     usp.set('q', params.q.trim());
+    if (params.version) usp.set('version', params.version);
     if (params.subCategory && params.subCategory !== 'all') usp.set('sub_category', params.subCategory);
     if (params.limit !== undefined) usp.set('limit', String(params.limit));
     if (params.offset !== undefined) usp.set('offset', String(params.offset));
@@ -340,6 +355,7 @@ export function createStyleLibraryClient(opts: { fetch?: AssetsFetch } = {}) {
           total: 0,
           page: 0,
           error: cleanStr(body.error) || `HTTP ${String(res.status)}`,
+          versionConflict: res.status === 409,
         };
       }
       const rows = Array.isArray(body.items) ? body.items : [];
@@ -414,6 +430,22 @@ export function createStyleLibraryClient(opts: { fetch?: AssetsFetch } = {}) {
     }
   }
 
+  async function readOfficialStylePrompt(item: StyleLibraryItem): Promise<string | null> {
+    const params = new URLSearchParams({
+      id: item.id,
+      ...(item.revision ? { revision: item.revision, variant: item.variant ?? '' } : {}),
+    });
+    try {
+      const res = await fetchImpl(`/omnimux/assets/cloud/style-prompt?${params}`, { method: 'GET' });
+      if (!res.ok) return null;
+      const body = await safeJson(res);
+      const prompt = cleanStr(body.promptText);
+      return prompt && prompt === item.promptText.trim() ? prompt : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function readLocalStyleText(assetId: string, fileId: string, signal?: AbortSignal): Promise<string> {
     const id = cleanStr(assetId);
     const file = cleanStr(fileId);
@@ -431,14 +463,14 @@ export function createStyleLibraryClient(opts: { fetch?: AssetsFetch } = {}) {
     }
   }
 
-  async function saveCloudStyleToLocal(cloudId: string): Promise<StyleSaveResult> {
-    const id = cleanStr(cloudId);
+  async function saveCloudStyleToLocal(item: Pick<StyleLibraryItem, 'id' | 'revision' | 'variant'>): Promise<StyleSaveResult> {
+    const id = cleanStr(item.id);
     if (!id) return { ok: false, assetId: '', error: 'invalid-id' };
     try {
       const res = await fetchImpl('/omnimux/assets/cloud/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id }),
+        body: JSON.stringify({ id, revision: item.revision, variant: item.variant }),
       });
       const body = await safeJson(res);
       if (!res.ok) {
@@ -463,6 +495,7 @@ export function createStyleLibraryClient(opts: { fetch?: AssetsFetch } = {}) {
     listOfficialStyles,
     searchOfficialStyles,
     listMyStyles,
+    readOfficialStylePrompt,
     readLocalStyleText,
     saveCloudStyleToLocal,
   };

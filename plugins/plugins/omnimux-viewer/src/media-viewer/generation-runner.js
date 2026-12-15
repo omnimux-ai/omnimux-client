@@ -7,6 +7,7 @@
  */
 
 import { describeGenerationFailure, INTERRUPTED_REASON } from './generation-failure.js';
+import { resolveCatalogReference } from './picker-asset-mime.js';
 
 const RETRIEVE_MAX_ATTEMPTS = 200;
 // 服务端取回本身会阻塞轮询直至终态；仍回 submitted 时退避，避免紧循环打满路由。
@@ -48,6 +49,22 @@ export function resumePendingGenerations(deps) {
 }
 
 async function postGenerate(body, fetchImpl) {
+  const references = body.references;
+  if (references?.some((reference) => reference.catalogRef)) {
+    try {
+      body = {
+        ...body,
+        references: await Promise.all(references.map(async (reference) => {
+          if (!reference.catalogRef) return reference;
+          const { catalogRef, ...item } = reference;
+          const url = await resolveCatalogReference(catalogRef, fetchImpl);
+          return { ...item, url, pathOrUrl: url };
+        })),
+      };
+    } catch {
+      throw new Error('公共素材不可用，请重新选择');
+    }
+  }
   // fetch 连接层 reject 直接上抛，由调用方统一映射为网关类失败文案
   const resp = await fetchImpl('/omnimux/api/media/generate', {
     method: 'POST',

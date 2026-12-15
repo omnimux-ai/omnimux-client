@@ -33,7 +33,7 @@ function notify(tab) {
 function sameIdList(a, b) {
   if (!a || !b || a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
-    if (a[i].id !== b[i].id) return false;
+    if (a[i].id !== b[i].id || a[i].catalogRef?.revision !== b[i].catalogRef?.revision) return false;
   }
   return true;
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { CLOUD_SOURCE_PREFIX, createCloudSaveFlight, extractSavedCloudIds } from './cloud-save-flight.js'
+import { CLOUD_SOURCE_PREFIX, createCloudSaveFlight, extractSavedCloudIds, isCloudAssetSaved } from './cloud-save-flight.js'
 
 /**
  * 保存飞行的行为契约：按 asset id 单飞（C1）、不同 id 互不阻塞（C2）、
@@ -66,6 +66,21 @@ describe('createCloudSaveFlight', () => {
 })
 
 describe('extractSavedCloudIds & syncSaved', () => {
+  it('matches managed favorites by exact revision and variant, including migrated ids', () => {
+    const managed = { id: 'coat', aliases: ['old-coat'], revision: 'r2', defaultVariant: 'front' }
+    const saved = extractSavedCloudIds([
+      { source: 'cloud:coat' },
+      { source: 'cloud:old-coat' },
+      { source: 'cloud:coat:r1:front' },
+      { source: 'cloud:old-coat:r2:back' },
+    ])
+    assert.equal(isCloudAssetSaved(saved, managed), false)
+    assert.equal(isCloudAssetSaved(saved, managed, 'back'), true)
+    assert.equal(isCloudAssetSaved(saved, { ...managed, revision: undefined }), true)
+    saved.add('coat:r2:front')
+    assert.equal(isCloudAssetSaved(saved, managed), true)
+  })
+
   it('extracts cloud ids strictly from cloud-prefixed source records', () => {
     const ids = extractSavedCloudIds([
       { id: '1', source: `${CLOUD_SOURCE_PREFIX}scene-nature-aaa` },

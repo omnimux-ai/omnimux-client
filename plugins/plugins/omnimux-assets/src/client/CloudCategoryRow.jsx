@@ -1,8 +1,9 @@
+import { cloudSaveKey, isCloudAssetSaved } from './cloud-save-flight.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, IconButton } from 'dsh-ui-kit'
 import { activateRowKeydown } from './a11y.js'
-import { cloudPage } from './api.js'
-import { cloudCardKind, normalizeCloudAsset } from './cloud-feed-helpers.js'
+import { cloudPage as fetchCloudPage } from './api.js'
+import { cloudCardKind, cloudCatalogLabel, normalizeCloudAsset } from './cloud-feed-helpers.js'
 import { fetchCategoryRandomSample, fetchScopesRandomSample, globalShuffleCache } from './category-shuffle-cache.js'
 import { ChevronLeftIcon, ChevronRightIcon } from './icons.jsx'
 import { CloudAssetCard } from './CloudAssetCard.jsx'
@@ -78,6 +79,7 @@ function scopePageCountsOf(category, scopes) {
  *   playingId?: string,
  *   suppressedIds?: Set<string>,
  *   refreshKey?: number,
+ *   version?: string,
  *   savedIds?: Set<string>,
  *   savingIds?: Set<string>,
  *   onSave?: (asset: any) => void,
@@ -95,6 +97,7 @@ export function CloudCategoryRow(props) {
     playingId,
     suppressedIds = NO_IDS,
     refreshKey = 0,
+    version = '',
     savedIds = NO_IDS,
     savingIds = NO_IDS,
     onSave,
@@ -142,7 +145,8 @@ export function CloudCategoryRow(props) {
     if (!catId || !activated) return undefined
 
     // Check session shuffle cache first
-    const cached = globalShuffleCache.get(catId)
+    const cacheKey = version ? `${version}:${catId}` : catId
+    const cached = globalShuffleCache.get(cacheKey)
     if (cached !== undefined && cached.length > 0) {
       setItems(cached)
       return undefined
@@ -150,6 +154,7 @@ export function CloudCategoryRow(props) {
 
     setLoading(true)
     const useHotPool = refreshKey === 0
+    const cloudPage = (scope, page) => fetchCloudPage(scope, page, version)
     void (async () => {
       try {
         const scopes = ROW_SAMPLE_SCOPES[catId]
@@ -179,7 +184,7 @@ export function CloudCategoryRow(props) {
           )
         if (cancelled) return
         if (sampled && sampled.length > 0) {
-          globalShuffleCache.set(catId, sampled)
+          globalShuffleCache.set(cacheKey, sampled)
           setItems(sampled)
         }
       } catch (error) {
@@ -190,7 +195,7 @@ export function CloudCategoryRow(props) {
     })()
 
     return () => { cancelled = true }
-  }, [category?.id, category?.pages, category?.sub_categories, refreshKey, activated])
+  }, [category?.id, category?.pages, category?.sub_categories, refreshKey, activated, version])
 
   const visibleItems = useMemo(
     () => (items.length > visibleCount ? items.slice(0, visibleCount) : items),
@@ -241,7 +246,7 @@ export function CloudCategoryRow(props) {
     }
   }
 
-  const categoryTitle = t(`cloud.category.${category.id}`) || category.zh || category.id
+  const categoryTitle = cloudCatalogLabel(category, `cloud.category.${category.id}`, t)
   const showSkeleton = !activated || (loading && items.length === 0)
 
   return (
@@ -315,8 +320,8 @@ export function CloudCategoryRow(props) {
                 autoplaySuppressed={suppressedIds.has(asset.id)}
                 onTogglePlay={onTogglePlay}
                 onPreview={onPreview}
-                saved={savedIds.has(asset.id)}
-                saving={savingIds.has(asset.id)}
+                saved={isCloudAssetSaved(savedIds, asset)}
+                saving={savingIds.has(cloudSaveKey(asset))}
                 onSave={onSave}
               />
             ))

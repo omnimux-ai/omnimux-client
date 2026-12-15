@@ -43,6 +43,31 @@ function failResp(status, json) {
   return { ok: false, status, json };
 }
 
+test('a saved public variant resolves before initial submission and blocks a revoked retry', async () => {
+  const store = createMediaViewerStore();
+  const catalogRef = { id: 'costume-new-chinese', revision: 'r1', variant: 'back', usage: 'costume' };
+  store.addMedia({
+    id: 'public-variant', status: 'generating', type: 'image',
+    request: { kind: 'image', references: [{ catalogRef, url: '/preview' }] },
+  });
+  const { calls, impl } = makeFetch([
+    okResp({ url: 'https://assets.example.com/costume/back.webp' }),
+    failResp(502, {}),
+    failResp(403, {}),
+  ]);
+  await runGenerationTask('public-variant', { store, fetchImpl: impl });
+  await runGenerationTask('public-variant', { store, fetchImpl: impl });
+  const resolve = '/omnimux/assets/cloud/resolve?id=costume-new-chinese&revision=r1&variant=back&usage=costume';
+  assert.deepEqual(calls.map((call) => call.url), [resolve, '/omnimux/api/media/generate', resolve]);
+  assert.deepEqual(calls[1].body.references, [{
+    url: 'https://assets.example.com/costume/back.webp',
+    pathOrUrl: 'https://assets.example.com/costume/back.webp',
+  }]);
+  const [item] = store.getSnapshot().mediaList;
+  assert.equal(item.failure.reason, '公共素材不可用，请重新选择');
+  assert.deepEqual(item.request.references[0].catalogRef, catalogRef);
+});
+
 test('A5 提交契约：wait:false + requestKey=任务 id，不含 taskId/taskRef；submitted 后按 taskRef 取回直至 live', async () => {
   assert.equal(typeof runGenerationTask, 'function', 'generation-runner 必须导出 runGenerationTask');
   const store = createMediaViewerStore();

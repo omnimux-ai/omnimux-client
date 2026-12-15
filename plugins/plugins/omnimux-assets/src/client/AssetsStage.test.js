@@ -120,9 +120,9 @@ describe('Assets search field contract and cloud integration', () => {
  */
 describe('Cloud preview save wiring - official voice preview (Issue #3058)', () => {
   it('refuses the save callback for preview-only purpose before any request', () => {
-    assert.match(stageJsx, /savePreviewItem[\s\S]{0,400}official-voice-preview|savePreviewItem[\s\S]{0,400}preview\?\.purpose/)
-    assert.match(stageJsx, /preview\?\.purpose === 'official-voice-preview'|isOfficialVoicePreview/)
+    assert.match(stageJsx, /savePreviewItem[\s\S]{0,400}permitsCloudAction\(item\.sourceAsset, 'save'\)/)
+    assert.match(stageJsx, /permitsCloudAction\(previewCloudAsset, 'save'\)/)
     // 不传可用保存回调：onSaveToLocal 对 preview-only 为 undefined
-    assert.match(stageJsx, /onSaveToLocal=\{[\s\S]{0,200}preview|onSaveToLocal=\{previewCloudId !== ''[\s\S]{0,200}\}/)
+    assert.match(stageJsx, /onSaveToLocal=\{previewCloudAsset && permitsCloudAction\(previewCloudAsset, 'save'\) \? savePreviewItem : undefined\}/)
   })
 })

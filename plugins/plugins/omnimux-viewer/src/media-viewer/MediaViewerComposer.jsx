@@ -1103,6 +1103,7 @@ export function MediaViewerComposer({
         name: item.name || item.title,
         url: item.url,
         assetId: item.assetId,
+        ...(item.catalogRef ? { catalogRef: item.catalogRef } : {}),
         file: item.file,
         ...(item.mime ? { mime: item.mime } : {}),
         ...(item.localPath ? { localPath: item.localPath } : {}),

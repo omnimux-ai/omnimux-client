@@ -129,12 +129,13 @@ superseded_by: null
 - **功能域**：角色、场景、风格包、道具、知识包、自定义 6 大类资产与产物管理。
 - **存储**：`$DSH_HOME/omnimux/assets/data/files/<id>/`。
 - **状态**：已实装 8 个工具（查询、检索、云端导入、上传与增改删齐备）。
+- **公共素材同源**：Host HTTP、`assets_search`、`assets_cloud_save` 与社媒使用的 `assetLibrary.resolveCloudMedia` 读取同一 Gateway 快照。托管素材的保存或分享由网关校验固定修订和变体。画布新增风格前按目录详情核验当前修订和用途。离线目录读取最近成功缓存，本地副本沿用本地资产库。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 列出全部或按类目过滤资产 | 一级 Stage 资产网格 | `assets_list` | L1 | `Implemented` | 否 |
 | 跨类目模糊搜索资产与标签 | 顶部搜索栏 | `assets_search` | L1 | `Implemented` | 否 |
-| 按云端目录 ID 下载并导入公共资产至本地库 | 公共资产库「加入本地资产」 / `POST /omnimux/assets/cloud/save` | `assets_cloud_save` | L1 | `Implemented` | 否 |
+| 按公共素材 ID、可选修订和变体查询用途权限并导入本地库 | 公共资产库「加入本地资产」 / `POST /omnimux/assets/cloud/save` | `assets_cloud_save` | L1 | `Implemented` | 否 |
 | 获取单个资产详情与本地物理文件 | 资产详情抽屉 | `assets_get` | L1 | `Implemented` | 否 |
 | 上传/导入物理文件到资产库 | 资产导入弹窗 | `assets_upload` | L2 | `Implemented` | 否 |
 | 结构化创建新资产实体（含按 `artifact_id` 幂等设资产与冲突后缀） | 新增资产模态框 / 生成物「设为资产」 | `assets_create` | L1 | `Implemented` | 否 |

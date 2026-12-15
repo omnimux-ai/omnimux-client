@@ -8,6 +8,8 @@ export interface NodeStyleRef {
   id: string;
   source: 'cloud' | 'local';
   name: string;
+  revision?: string;
+  variant?: string;
   promptText: string;
   coverUrl?: string;
   subCategory?: string;
@@ -50,8 +52,8 @@ export function stripCloudMetadataLines(description: unknown): string {
 export function extractCloudSourceIdFromAsset(asset: { source?: unknown; description?: unknown }): string | null {
   const source = cleanText(asset.source);
   if (source.startsWith('cloud:')) {
-    const id = source.slice('cloud:'.length).trim();
-    if (id) return id;
+    const [id] = source.slice('cloud:'.length).split(':', 1);
+    if (id?.trim()) return id.trim();
   }
   const description = typeof asset.description === 'string' ? asset.description : '';
   const match = description.match(/^云端来源：\s*(\S+)/m);
@@ -73,6 +75,8 @@ export function normalizeNodeStyleRefs(raw: unknown): NodeStyleRef[] {
     const source: 'cloud' | 'local' = row.source === 'local' ? 'local' : 'cloud';
     const rawPrompt = stripCloudMetadataLines(row.promptText);
     const promptText = rawPrompt || name;
+    const revision = cleanText(row.revision);
+    const variant = cleanText(row.variant);
     const coverUrl = cleanText(row.coverUrl);
     const subCategory = cleanText(row.subCategory);
     const subCategoryLabel = cleanText(row.subCategoryLabel);
@@ -83,6 +87,7 @@ export function normalizeNodeStyleRefs(raw: unknown): NodeStyleRef[] {
       source,
       name,
       promptText,
+      ...(revision ? { revision, variant } : {}),
       ...(coverUrl ? { coverUrl } : {}),
       ...(subCategory ? { subCategory } : {}),
       ...(subCategoryLabel ? { subCategoryLabel } : {}),

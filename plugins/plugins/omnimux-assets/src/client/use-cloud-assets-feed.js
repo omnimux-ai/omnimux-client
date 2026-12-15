@@ -362,6 +362,11 @@ export function useCloudAssetsFeed(options) {
   const audition = useCloudAudition({ t })
   const { stop: stopAudition } = audition
   const requestRef = useRef(0)
+  const searchRequestRef = useRef(0)
+  const version = manifest?.version ?? ''
+  const reloadOnVersionConflict = useCallback(async () => {
+    await reloadManifest(true, true)
+  }, [reloadManifest])
 
   // The first category is only knowable once the manifest lands, so adopt it
   // when the requested default is absent from the catalog.
@@ -430,14 +435,18 @@ export function useCloudAssetsFeed(options) {
     try {
       // 命中分页缓存就直接用，来回切分类不会二次请求；键含筛选条件，不同
       // 筛选组合不会互相污染。错误结果不入缓存（见下方各失败分支）。
-      const cacheKey = LruCache.keyOf(scope, filtering ? filterTokens : '', page, batchSize)
+      const cacheKey = LruCache.keyOf(version, scope, filtering ? filterTokens : '', page, batchSize)
       const cached = pageCache.get(cacheKey)
       const result = cached ?? (filtering
-        ? await cloudFilter({ tokens: filterTokens, limit: batchSize, offset: page * batchSize })
-        : await cloudPage(scope, page))
+        ? await cloudFilter({ tokens: filterTokens, limit: batchSize, offset: page * batchSize, version })
+        : await cloudPage(scope, page, version))
       if (cached === undefined && result.ok === true) pageCache.set(cacheKey, result)
       if (requestRef.current !== token) return
       if (!result.ok) {
+        if (result.status === 409) {
+          await reloadOnVersionConflict()
+          return
+        }
         // A missing page file is a valid end-of-list signal for a scope whose
         // real row count is lower than the manifest advertises.
         if (result.status === 404) {
@@ -462,7 +471,7 @@ export function useCloudAssetsFeed(options) {
     } finally {
       if (requestRef.current === token) setLoadingPage(false)
     }
-  }, [category, subCategory, filtering, filterTokens, t, batchSize])
+  }, [category, subCategory, filtering, filterTokens, t, batchSize, version, reloadOnVersionConflict])
 
   const isRowLayoutScope = category === CLOUD_ALL_CATEGORY && !filtering
 
@@ -478,11 +487,12 @@ export function useCloudAssetsFeed(options) {
     setLoadedPages(0)
     setScopedPages(null)
     setPageError('')
-    if (isRowLayoutScope) return
-    void loadPage(0, { reset: true })
+    requestRef.current += 1
+    if (!isRowLayoutScope) void loadPage(0, { reset: true })
+    return () => { requestRef.current += 1 }
     // `loadPage` already depends on category/subCategory/filterTokens, so those
     // are the real triggers; listing them separately would double-fetch.
-  }, [open, manifest, loadPage, stopAudition, isRowLayoutScope])
+  }, [open, manifest, loadPage, stopAudition, isRowLayoutScope, refreshKey])
 
   // Debounced search. A blank query returns to paged browsing instead of
   // issuing a request.
@@ -502,6 +512,8 @@ export function useCloudAssetsFeed(options) {
   useEffect(() => {
     if (!open || queryApplied === '' || manifest === null) return undefined
     let cancelled = false
+    searchRequestRef.current += 1
+    setSearchResult(null)
     setSearching(true)
     void (async () => {
       try {
@@ -515,9 +527,14 @@ export function useCloudAssetsFeed(options) {
           dims: filterTokens,
           limit: batchSize,
           offset: 0,
+          version,
         })
         if (cancelled) return
         if (!result.ok) {
+          if (result.status === 409) {
+            await reloadOnVersionConflict()
+            return
+          }
           setPageError(messageOf(result, t))
           setSearchResult({ total: 0, items: [] })
           return
@@ -536,8 +553,8 @@ export function useCloudAssetsFeed(options) {
         if (!cancelled) setSearching(false)
       }
     })()
-    return () => { cancelled = true }
-  }, [queryApplied, open, category, subCategory, filterTokens, manifest, t])
+    return () => { cancelled = true; searchRequestRef.current += 1 }
+  }, [queryApplied, open, category, subCategory, filterTokens, manifest, t, batchSize, version, reloadOnVersionConflict, refreshKey])
 
   const visible = searchResult ? searchResult.items : items
   // A filtered scope reports its page count in the page envelope, and a page is
@@ -550,8 +567,9 @@ export function useCloudAssetsFeed(options) {
     : loadedPages < scopePages
 
   const loadMore = useCallback(() => {
-    if (loadingPage || !hasMore) return
+    if (loadingPage || searching || !hasMore) return
     if (searchResult) {
+      const token = ++searchRequestRef.current
       void (async () => {
         setSearching(true)
         try {
@@ -564,8 +582,13 @@ export function useCloudAssetsFeed(options) {
             dims: filterTokens,
             limit: batchSize,
             offset: searchResult.items.length,
+            version,
           })
-          if (!result.ok) return
+          if (searchRequestRef.current !== token) return
+          if (!result.ok) {
+            if (result.status === 409) await reloadOnVersionConflict()
+            return
+          }
           setSearchResult((prev) => {
             if (!prev) return prev
             const next = rowsOf(result.body)
@@ -575,13 +598,13 @@ export function useCloudAssetsFeed(options) {
           // A failed "load more" is silent: the rows already on screen stay and
           // the user can retry by scrolling again.
         } finally {
-          setSearching(false)
+          if (searchRequestRef.current === token) setSearching(false)
         }
       })()
       return
     }
     void loadPage(loadedPages)
-  }, [loadingPage, hasMore, searchResult, queryApplied, category, subCategory, filterTokens, loadedPages, loadPage])
+  }, [loadingPage, searching, hasMore, searchResult, queryApplied, category, subCategory, filterTokens, loadedPages, loadPage, batchSize, version, reloadOnVersionConflict])
 
   const selectCategory = useCallback((next) => {
     setCategory(next)
@@ -616,15 +639,10 @@ export function useCloudAssetsFeed(options) {
 
   const refresh = useCallback(async () => {
     globalShuffleCache.clear()
+    pageCache.clear()
     setRefreshKey((k) => k + 1)
     await reloadManifest(true)
-    setItems([])
-    setLoadedPages(0)
-    setScopedPages(null)
-    if (!isRowLayoutScope) {
-      await loadPage(0, { reset: true })
-    }
-  }, [reloadManifest, loadPage, isRowLayoutScope])
+  }, [reloadManifest])
 
   const searchPending = query.trim() !== ''
     && pageError === ''

@@ -52,6 +52,8 @@ const STATUS_BY_CODE = {
   'catalog-filter-invalid': 400,
   'cloud-media-unavailable': 404,
   'voice-preview-only': 403,
+  'catalog-purpose-denied': 403,
+  'catalog-version-conflict': 409,
   'remote-fetch-failed': 502,
   'name-conflict': 409,
   'file-conflict': 409,
@@ -414,6 +416,12 @@ export function createAssetsDispatcher(deps) {
   const picker = deps.picker ?? nativePickerFromSeam(deps.getService)
   const promoter = deps.promoter ?? createArtifactPromoter({ artifacts, library, paths, onAssetChanged })
 
+  function assertCatalogVersion(version) {
+    if (version && String(cloud.getManifest().version ?? '') !== version) {
+      throw new AssetsError('catalog-version-conflict', 'asset catalog changed; reload the manifest')
+    }
+  }
+
   /**
    * `/omnimux/assets/cloud/<category>/[<sub_category>/]page-NNNN.json`
    *
@@ -422,11 +430,16 @@ export function createAssetsDispatcher(deps) {
    * large page never has to be materialized in the Host.
    * @param {string} pathname
    */
-  function cloudPageRoute(pathname) {
+  function cloudPageRoute(pathname, version) {
     if (!cloud) throw new AssetsError('catalog-unavailable', 'cloud catalog is not mounted')
+    assertCatalogVersion(version)
     const rest = pathname.slice('/omnimux/assets/cloud/'.length)
     const segments = rest.split('/').map((segment) => decodeURIComponent(segment))
     const file = resolveCatalogPagePath(cloud.catalogDir, segments)
+    const parts = segments.filter(Boolean)
+    const page = Number(CATALOG_PAGE_RE.exec(parts.pop())[1])
+    const managed = cloud.gatewayPage?.(parts.join('/'), page, version)
+    if (managed) return { status: 200, body: managed, headers: { 'Cache-Control': 'no-cache' } }
     const status = statStatus(file, 'file')
     if (status !== 'ok') throw new AssetsError('catalog-not-found', 'catalog page not found')
     return {
@@ -434,7 +447,7 @@ export function createAssetsDispatcher(deps) {
       stream: {
         absolutePath: file,
         mime: 'application/json; charset=utf-8',
-        cacheControl: 'private, max-age=3600',
+        cacheControl: cloud.gatewayEnabled ? 'no-cache' : 'private, max-age=3600',
       },
     }
   }
@@ -448,6 +461,8 @@ export function createAssetsDispatcher(deps) {
    */
   function cloudIndexRoute() {
     if (!cloud) throw new AssetsError('catalog-unavailable', 'cloud catalog is not mounted')
+    const managed = cloud.gatewayRows?.()
+    if (managed) return { status: 200, body: managed, headers: { 'Cache-Control': 'no-cache' } }
     const file = resolve(cloud.catalogDir, 'index.json')
     const status = statStatus(file, 'file')
     if (status !== 'ok') throw new AssetsError('catalog-not-found', 'cloud catalog index not found')
@@ -456,7 +471,7 @@ export function createAssetsDispatcher(deps) {
       stream: {
         absolutePath: file,
         mime: 'application/json; charset=utf-8',
-        cacheControl: 'private, max-age=3600',
+        cacheControl: cloud.gatewayEnabled ? 'no-cache' : 'private, max-age=3600',
       },
     }
   }
@@ -466,7 +481,8 @@ export function createAssetsDispatcher(deps) {
     if (!cloud) throw new AssetsError('catalog-unavailable', 'cloud catalog is not mounted')
     const id = url.searchParams.get('id') || ''
     const which = url.searchParams.get('which') === 'cover' ? 'cover' : 'media'
-    const resolved = cloud.resolveRowMedia(id, which)
+    const resolved = cloud.resolveRowMedia(id, which,
+      url.searchParams.get('variant') || '', url.searchParams.get('revision') || '')
     if (!resolved) throw new AssetsError('cloud-media-unavailable', 'cloud asset media is not available')
     // Remote assets are already public CDN URLs; the browser loads them
     // directly instead of the Host proxying the bytes. Object keys keep the
@@ -480,7 +496,8 @@ export function createAssetsDispatcher(deps) {
       } catch {
         throw new AssetsError('cloud-media-unavailable', 'cloud asset media is not available')
       }
-      return { status: 302, redirect: location }
+      return { status: 302, redirect: location,
+        headers: cloud.gatewayRows?.() ? { 'Cache-Control': 'no-store' } : undefined }
     }
     return {
       status: 200,
@@ -494,11 +511,11 @@ export function createAssetsDispatcher(deps) {
     if (!library) throw new AssetsError('catalog-unavailable', 'local library is not available')
     const problem = jsonBodyProblem(req)
     if (problem) return problem
-    const body = /** @type {{ id?: string, name?: string, type?: string }} */ (req.body)
+    const body = /** @type {{ id?: string, name?: string, type?: string, variant?: string, revision?: string }} */ (req.body)
     let refusedForPurpose = false
     const prevRev = typeof library.revision === 'function' ? library.revision() : null
     try {
-      const asset = await cloud.saveToLocal(String(body.id ?? ''), { name: body.name, type: body.type })
+      const asset = await cloud.saveToLocal(String(body.id ?? ''), { name: body.name, type: body.type, variant: body.variant, revision: body.revision })
       const nextRev = typeof library.revision === 'function' ? library.revision() : null
       if (asset && onAssetChanged && (prevRev === null || nextRev !== prevRev)) {
         onAssetChanged('create', asset)
@@ -507,7 +524,7 @@ export function createAssetsDispatcher(deps) {
     } catch (error) {
       // 用途拒绝发生在任何暂存动作之前：此时再跑一遍清扫毫无意义，而且会把
       // 别的在途保存当成「崩溃残留」扫掉。
-      if (error instanceof AssetsError && error.code === 'voice-preview-only') refusedForPurpose = true
+      if (error instanceof AssetsError && (error.code === 'voice-preview-only' || error.code === 'catalog-purpose-denied')) refusedForPurpose = true
       throw error
     } finally {
       if (!refusedForPurpose) {
@@ -683,11 +700,12 @@ export function createAssetsDispatcher(deps) {
       }
 
       // ---- cloud assets -------------------------------------------------
+      if (cloud && path.startsWith('/omnimux/assets/cloud/')) await cloud.readyGatewayCache?.()
       if (cloud && method === 'GET' && CLOUD_MANIFEST_PATHS.has(path)) {
         return {
           status: 200,
           body: cloud.getManifest(),
-          headers: { 'Cache-Control': 'private, max-age=3600' },
+          headers: { 'Cache-Control': cloud.gatewayEnabled ? 'no-cache' : 'private, max-age=3600' },
         }
       }
 
@@ -701,6 +719,7 @@ export function createAssetsDispatcher(deps) {
       // text: typing a name after picking 女性 must not surface a male row, so
       // the selection rides along with the needle.
       if (cloud && method === 'GET' && path === '/omnimux/assets/cloud/search') {
+        assertCatalogVersion(url.searchParams.get('version'))
         return {
           status: 200,
           body: cloud.search({
@@ -708,6 +727,7 @@ export function createAssetsDispatcher(deps) {
             category: url.searchParams.get('category') || '',
             subCategory: url.searchParams.get('sub_category') || '',
             mediaType: url.searchParams.get('media_type') || '',
+            usage: url.searchParams.get('usage') || '',
             includeFacets: url.searchParams.get('include_facets') === '1' || url.searchParams.get('include_facets') === 'true',
             dims: url.searchParams.getAll('dims'),
             limit: url.searchParams.get('limit'),
@@ -723,6 +743,7 @@ export function createAssetsDispatcher(deps) {
       // Host already holds. The response is the same page envelope a shard file
       // is, so the client's pager does not know the difference.
       if (cloud && method === 'GET' && path === '/omnimux/assets/cloud/filter') {
+        assertCatalogVersion(url.searchParams.get('version'))
         return {
           status: 200,
           body: cloud.filter({
@@ -733,12 +754,44 @@ export function createAssetsDispatcher(deps) {
         }
       }
 
+      if (cloud && method === 'GET' && path === '/omnimux/assets/cloud/resolve') {
+        const id = url.searchParams.get('id') || ''
+        const variant = url.searchParams.get('variant') || ''
+        const revision = url.searchParams.get('revision') || ''
+        const usage = url.searchParams.get('usage') || ''
+        const creativeUsages = ['scene', 'costume', 'style', 'hair', 'pose', 'portrait', 'animal', 'furniture', 'accessory']
+        if (!revision || !creativeUsages.includes(usage)) {
+          throw new AssetsError('catalog-purpose-denied', 'a catalog revision and an approved use are required')
+        }
+        const media = await cloud.resolveCloudMedia(id, 'media', variant, revision, usage)
+        return { status: 200, body: media, headers: { 'Cache-Control': 'no-store' } }
+      }
+
+      if (cloud && method === 'GET' && path === '/omnimux/assets/cloud/style-prompt') {
+        const id = url.searchParams.get('id') || ''
+        const revision = url.searchParams.get('revision') || ''
+        const variant = url.searchParams.get('variant') || ''
+        const promptText = await cloud.readStylePrompt(id, revision, variant)
+        return { status: 200, body: { promptText }, headers: { 'Cache-Control': 'no-store' } }
+      }
+
+      if (cloud && method === 'GET' && path === '/omnimux/assets/cloud/share') {
+        const id = url.searchParams.get('id') || ''
+        const variant = url.searchParams.get('variant') || ''
+        const revision = url.searchParams.get('revision') || ''
+        if (cloud.gatewayEnabled && !revision) {
+          throw new AssetsError('catalog-purpose-denied', 'a catalog revision is required')
+        }
+        const media = await cloud.resolveCloudMedia(id, 'media', variant, revision, 'share')
+        return { status: 200, body: media, headers: { 'Cache-Control': 'no-store' } }
+      }
+
       if (cloud && method === 'GET' && path === '/omnimux/assets/cloud/media') {
         return cloudMediaRoute(url)
       }
 
       if (cloud && method === 'GET' && path.startsWith('/omnimux/assets/cloud/')) {
-        return cloudPageRoute(path)
+        return cloudPageRoute(path, url.searchParams.get('version'))
       }
 
       if (method === 'POST' && path === '/omnimux/assets/cloud/save') {
@@ -1168,17 +1221,10 @@ export function registerAssetsRoutes(webServer, dispatcher, deps = {}) {
           body,
         })
         if (result.redirect) {
-          // Remote cloud media lives on a public CDN; send the browser there
-          // rather than proxying the bytes through the Host.
-          //
-          // The redirect is worth caching: a catalog row's CDN URL is stable for
-          // the life of that row, and `no-store` made every revisit re-ask the
-          // Host before it could even start the image request. An hour keeps a
-          // catalog rebuild's effect near-immediate while taking the Host out of
-          // the path for the rest of a browsing session (#3875).
           res.writeHead(result.status ?? 302, {
             Location: result.redirect,
             'Cache-Control': 'private, max-age=3600',
+            ...result.headers,
           })
           res.end()
           return

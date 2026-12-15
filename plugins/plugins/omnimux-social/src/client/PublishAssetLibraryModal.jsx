@@ -63,6 +63,8 @@ export function PublishAssetLibraryModal({
 
   const [localAssets, setLocalAssets] = useState([])
   const [cloudRows, setCloudRows] = useState([])
+  const [cloudVersion, setCloudVersion] = useState('')
+  const [catalogRetry, setCatalogRetry] = useState(0)
   const [cloudTotal, setCloudTotal] = useState(0)
   const [cloudFacets, setCloudFacets] = useState({ categories: [], subCategories: [] })
   const [loading, setLoading] = useState(false)
@@ -169,6 +171,7 @@ export function PublishAssetLibraryModal({
       .then((res) => {
         if (requestRevRef.current !== rev || ac?.signal?.aborted) return
         setCloudRows(Array.isArray(res?.items) ? res.items : [])
+        setCloudVersion(res?.version ?? '')
         setCloudTotal(Number(res?.total) || 0)
         setCloudFacets({
           categories: Array.isArray(res?.facets?.categories) ? res.facets.categories : [],
@@ -196,7 +199,7 @@ export function PublishAssetLibraryModal({
         requestRevRef.current += 1
       }
     }
-  }, [open, libraryScope, mediaKind, activeTab, activePill, debouncedSearchQuery, fetchCloudAssets])
+  }, [open, libraryScope, mediaKind, activeTab, activePill, debouncedSearchQuery, fetchCloudAssets, catalogRetry])
 
   const handleScopeChange = useCallback((nextScope) => {
     const normalized = nextScope === 'cloud' ? 'cloud' : 'local'
@@ -240,6 +243,7 @@ export function PublishAssetLibraryModal({
         q: debouncedSearchQuery.trim(),
         limit: CLOUD_ASSET_PAGE_SIZE,
         offset: cloudRows.length,
+        ...(cloudVersion ? { version: cloudVersion } : {}),
         ...(ac ? { signal: ac.signal } : {}),
       }))
       .then((res) => {
@@ -263,6 +267,12 @@ export function PublishAssetLibraryModal({
       .catch((err) => {
         if (ac?.signal?.aborted || err?.name === 'AbortError') return
         if (requestRevRef.current === rev) {
+          if (err?.status === 409) {
+            setCloudRows([])
+            setCloudTotal(0)
+            setCatalogRetry((n) => n + 1)
+            return
+          }
           setLoadError(err instanceof Error ? err.message : String(err))
         }
       })
@@ -271,7 +281,7 @@ export function PublishAssetLibraryModal({
           setLoadingMore(false)
         }
       })
-  }, [open, libraryScope, loading, loadingMore, cloudRows.length, cloudTotal, fetchCloudAssets, mediaKind, activeTab, activePill, debouncedSearchQuery])
+  }, [open, libraryScope, loading, loadingMore, cloudRows.length, cloudTotal, cloudVersion, fetchCloudAssets, mediaKind, activeTab, activePill, debouncedSearchQuery])
 
   const categoryLabels = useMemo(() => ({
     all: t('pubAssetCatAll'),

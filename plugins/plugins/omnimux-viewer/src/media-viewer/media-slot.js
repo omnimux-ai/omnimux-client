@@ -785,6 +785,7 @@ export function serializeReferenceAssets(assets, activeOperation) {
         url: validUrl,
         pathOrUrl: validUrl,
         assetId: validAssetId,
+        catalogRef: item.catalogRef,
       };
       const cleaned = {};
       for (const [key, value] of Object.entries(normalized)) {

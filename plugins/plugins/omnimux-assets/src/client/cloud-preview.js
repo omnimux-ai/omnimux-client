@@ -29,6 +29,7 @@ export function previewKindOf(mediaType) {
  * confused with a library record that happens to share the row's id; the bare
  * row id travels separately in `sourceAssetId`, which is what a save needs.
  * @param {any} asset normalized cloud row (see `normalizeCloudAsset`)
+ * @param {string} [variant] selected rendition
  * @returns {{
  *   id: string,
  *   title: string,
@@ -42,7 +43,7 @@ export function previewKindOf(mediaType) {
  *   sourceAsset: any,
  * } | null}
  */
-export function cloudAssetToPreviewItem(asset) {
+export function cloudAssetToPreviewItem(asset, variant = asset?.defaultVariant ?? '') {
   const rowId = String(asset?.id ?? '')
   if (rowId === '') return null
   // Issue #3058: an unverified official voice preview is a text detail — its
@@ -61,7 +62,9 @@ export function cloudAssetToPreviewItem(asset) {
     title: String(asset?.name ?? ''),
     kind,
     // A text row has nothing to stream: its body is the description.
-    previewUrl: kind === 'file' ? '' : (officialAudioUrl || cloudMediaUrl(rowId, 'media')),
+    previewUrl: kind === 'file' ? '' : (officialAudioUrl || cloudMediaUrl(rowId, 'media', { revision: asset.revision, variant })),
+    variant,
+    revision: asset.revision,
     extension: '',
     pathInfo: '',
     text: kind === 'file' ? description : '',

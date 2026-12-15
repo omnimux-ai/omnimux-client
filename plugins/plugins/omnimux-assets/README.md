@@ -137,50 +137,27 @@ cloud-catalog/
   的模式预设，每条都带 `meta.prompt_text`；音效只收 `素材库/音频/音效/` 下的真实转场音效
 - `all/` 分片与分类分片同一次构建产出，行按导航顺序拼接，所以「全部」的分页与各大类不会互相漂移
 
-Host 侧（`src/cloud-catalog.js` + `src/http-routes.js`）：
+Host 侧由 `src/cloud-catalog.js`、`src/gateway-catalog.js` 和 `src/http-routes.js` 提供同一目录视图。
 
 | 路由 | 作用 |
 | --- | --- |
-| `GET /omnimux/assets/cloud/manifest` | 总控清单（本地兜底；网关可达时不走这条） |
-| `GET /omnimux/assets/cloud/{category}[/{sub}]/page-NNNN.json` | 直通磁盘的分片文件（同上）；`{category}` 可取 `all` |
-| `GET /omnimux/assets/cloud/search?q=&category=&sub_category=` | 清单内检索；`category=all` 匹配全部行，不当空分类 |
-| `GET /omnimux/assets/cloud/media?id=&which=media\|cover` | 本地素材直接流式返回，远端素材 302 到 CDN |
-| `POST /omnimux/assets/cloud/save` | 「收藏到本地」：复制/下载进本地资产库 |
+| `GET /omnimux/assets/cloud/manifest` | 返回当前版本、分类和分页数量 |
+| `GET /omnimux/assets/cloud/{category}[/{sub}]/page-NNNN.json` | 读取指定分片，支持 `all` 和 `?version=`，版本变化时返回 409 |
+| `GET /omnimux/assets/cloud/index` | 返回当前版本的完整索引 |
+| `GET /omnimux/assets/cloud/search?q=&category=&sub_category=` | 在同一索引检索，`category=all` 匹配全部行 |
+| `GET /omnimux/assets/cloud/media?id=&which=media\|cover` | 按素材 ID 查找预览，支持选择 `variant` 和校验 `revision` |
+| `POST /omnimux/assets/cloud/save` | 按 ID、可选 `variant` 和 `revision` 保存副本 |
 
-### 清单元数据来源：网关优先，本地兜底
+### 目录同步与离线缓存
 
-同一份清单存在两处：生产网关（Caddy 静态路由 `/cloud-assets-catalog/*`，见 OmniMux 仓库
-`deploy/geminix/caddy/Caddyfile.tpl` 与 `scripts/ops/cloud-assets-catalog-publish.sh`）和随插件提交的
-`cloud-catalog/`。`src/client/cloud-source.js` 按下面的顺序决定读哪一份：
+Host 从 Gateway 的 `/api/assets/v1/snapshot?surface=desktop` 读取完整目录。Host 配置 `catalogGatewayUrl` 优先于 `OMNIMUX_SITE_URL` 和默认官网。启动时异步读取本机持久缓存，后台发起首次检查，此后每两分钟按 ETag 请求更新。成功验证完整版本并原子写入缓存文件后，分片、检索、筛选、媒体与收藏切换到同一版本。首次启用且没有有效的已发布快照时展示随包目录。已有缓存时，断网、无效数据和网关只提供种子包都保留最后一个有效快照。故障日志记录脱敏原因和 HTTP 状态。启用新的共享视图时，前端应使用默认 Host 元数据路由。旧前端的静态远程来源覆盖仍可用于旧部署。
 
-| 优先级 | 来源 | 配置方式 |
-| --- | --- | --- |
-| 1 | 运行时覆盖 | `window.__OMNIMUX_CLOUD_ASSETS_BASE_URL__` |
-| 2 | 构建期注入 | `CLOUD_ASSETS_BASE_URL=<url> npm run build` |
-| 3 | 生产网关 | `https://omnimux.ai/cloud-assets-catalog` |
-
-探活 `manifest.json` 成功就走网关，失败自动回退本地 Host；响应必须是 JSON——SPA 兜底会拿 200 +
-HTML 应答任意未知路径，只看状态码会把 HTML 当清单。`local` / `off` / `host` / 空串可跳过探活强制只用本地，
-每会话只探一次，手动刷新时强制重探。
-
-只有**清单元数据**走网关：媒体字节仍由 Host 代理（`file:` 定位符只有本机能解析），检索与「收藏到本地」也留在
-Host 一侧，避免同一份逻辑在网关与本地各写一遍而漂移。
-
-代价是网关与本地副本可能不同期：网关清单比本地新时，页面上能看到、但本地 `index.json` 还没有的行，试听与收藏
-会失败。换目录重新构建本地副本（`npm run build:cloud-catalog`）即恢复一致。
-
-安全边界：
-
-- 分片路径逐段通过白名单校验后再拼接，`..`、绝对路径、未知 scope 一律拒绝
-- `media` 只接受 `index.json` 里存在的 id，id 是句柄而不是路径
-- `file:` 定位符解析后必须仍落在清单记录的 `sourceRoot` 内，越界即视为不可用
-- `which=cover` 只返回图片：没有海报的行返回 404，不会把整段视频塞进 `<img>`；客户端对没有海报的行不请求这一档，直接把该行的 `<video>` 首帧当作卡片正面（钩子分类的 700+ 条素材就是这种数据形态）
-- 远端下载上限 512 MB，且走 loopback 写校验
+托管素材的预览、收藏与社媒引用分别检查用途。收藏与社媒引用先向网关解析选中的素材 ID、修订和变体，再使用获授权的媒体。离线时可以查询缓存的目录和已有的本地副本，新的托管素材下载需要网关授权。撤销后移出目录，既有本地收藏仍可打开。网关引用用 HTTPS，Host 下载逐跳校验公网地址并限制响应大小。已核验官方音色按原用途试听。
 
 ### 收藏到本地与定位跳转
 
 - **入口与持久化同步**：公共单行流、瀑布流与预览弹窗统一提供「收藏到本地」星标操作，与本地资产 `source: cloud:<id>` 持久化状态实时同步（重开或刷新保持已收藏；本地删除后解锁可再次收藏；官方试听音色仅支持试听，不提供收藏并由后端拒绝保存）。
-- **分类映射（6 类）**：`character` 归入 `character`（角色），`scene` 归入 `scene`（场景），`prop` 归入 `prop`（道具），`style` 归入 `style`（风格包），`material` 与非试听 `audio` 归入 `custom`（自定义）。
+- **本地库分类映射**：`character` 归入 `character`（角色），`scene` 归入 `scene`（场景），`prop` 归入 `prop`（道具），`style` 归入 `style`（风格包），其它有收藏权限且缺少本地分类的素材归入 `custom`（自定义）。
 - **名称消毒**：`cloudCatalog.saveToLocal` 默认使用 `sanitizePromotedAssetName` 去除斜杠并裁剪至 40 UTF-16 字符内，重名追加 `(2)` 时截断词干，防止长标题或含 `/` 条目写入本地时触发 `name-invalid`。
 - **顶部 Toast 与跨页定位**：保存成功后通过 Portal 在页面顶部弹出通知条（4.5s 自动收起，鼠标悬停或键盘聚焦暂停倒计时），附带可点击「查看」动作；点击「查看」关闭提示与弹窗、清空搜索词、切换到「本地」标签与目标分类，并滚动居中定位目标卡片或列表行，高亮显示 2.4s。
 

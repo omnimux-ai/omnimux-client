@@ -1,4 +1,4 @@
-import { previewUrl } from './api.js'
+import { cloudMediaUrl, previewUrl } from './api.js'
 import {
   IMAGE_EXT,
   VIDEO_EXT,
@@ -119,6 +119,7 @@ export function buildAssetPayload(asset) {
     const normalizedMedia = typeof asset.mediaUrl === 'string' && asset.mediaUrl.startsWith('http')
       ? asset.mediaUrl
       : ''
+    const pinnedMedia = asset.revision ? cloudMediaUrl(asset.id, 'media', { revision: asset.revision, variant: asset.defaultVariant }) : ''
     const cloudMedia = asset.media_url?.startsWith('http')
       ? asset.media_url
       : (asset.meta?.source_media_url || normalizedMedia || (asset.id ? `/omnimux/assets/cloud/media?id=${encodeURIComponent(asset.id)}&which=media` : ''))
@@ -180,7 +181,8 @@ export function buildAssetPayload(asset) {
         category: asset.category || '',
         sub_category: asset.sub_category || '',
         cover_url: asset.cover_url || asset.coverUrl || asset.thumbUrl || '',
-        media_url: asset.media_url || normalizedMedia || '',
+        media_url: pinnedMedia || asset.media_url || normalizedMedia || '',
+        ...(asset.revision ? { revision: asset.revision, variant: asset.defaultVariant || '' } : {}),
         source_cover_url: asset.meta?.source_cover_url || '',
         source_media_url: asset.meta?.source_media_url || '',
         media_type: mediaType,
@@ -258,6 +260,9 @@ export function buildMediaPayload(mediaItem) {
     metadata: {
       asset_id: assetId,
       type: mediaItem.kind || 'media',
+      ...(mediaItem.cloud && mediaItem.revision ? {
+        is_cloud: true, revision: mediaItem.revision, variant: mediaItem.variant || '', media_url: pUrl,
+      } : {}),
       item_id: String(mediaItem.id || ''),
       files: mediaItem.rawItem ? [mediaItem.rawItem] : [],
     },
@@ -301,7 +306,8 @@ function sendPayloadToConversation(payload, io = {}) {
           metadata: payload.metadata,
         },
       }
-      refApi.deliver(unifiedRef)
+      if (io.sessionId) refApi.deliver(unifiedRef, { sessionId: io.sessionId })
+      else refApi.deliver(unifiedRef)
       return { ok: true, payload }
     } catch {
       // 出现异常降级走既有通道
@@ -319,12 +325,12 @@ function sendPayloadToConversation(payload, io = {}) {
     }
   }
 
-  // 3. 优先调用 window.__omnimuxAttachments?.addAttachment?.('', payload)
+  // 3. 将附件写到选定的会话或同步 CTA 的当前草稿。
   const store = win.__omnimuxAttachments
   let addResult = null
   if (store && typeof store.addAttachment === 'function') {
     try {
-      addResult = store.addAttachment('', payload)
+      addResult = store.addAttachment(io.sessionId || '', payload)
     } catch {
       // ignore store error
     }
@@ -335,7 +341,8 @@ function sendPayloadToConversation(payload, io = {}) {
     if (typeof win.dispatchEvent === 'function') {
       const Evt = io.CustomEvent || (typeof CustomEvent !== 'undefined' ? CustomEvent : null)
       if (Evt) {
-        win.dispatchEvent(new Evt('omnimux:add-to-conversation', { detail: payload }))
+        const detail = io.sessionId ? { ...payload, sessionId: io.sessionId } : payload
+        win.dispatchEvent(new Evt('omnimux:add-to-conversation', { detail }))
       }
     }
   } catch {
@@ -345,16 +352,33 @@ function sendPayloadToConversation(payload, io = {}) {
   return { ok: true, payload, addResult }
 }
 
-/**
- * Add asset to conversation.
- *
- * @param {any} asset
- * @param {{
- *   window?: any,
- *   CustomEvent?: any,
- * }} [io]
- * @returns {{ ok: boolean, payload?: any, error?: string, addResult?: any }}
- */
+/** Authorize a public variant before attaching it to the conversation that initiated the share. */
+export async function addCloudAssetToConversation(item, variant, io = {}) {
+  const win = io.window || (typeof window !== 'undefined' ? window : undefined)
+  if (!win) return { ok: false, error: 'no-window' }
+  const activeSession = () => win.__omnimuxWorkbench?.getSnapshot?.()?.sessionId
+    || win.__omnimuxAttachments?.getActiveSessionId?.()
+    || ''
+  const payload = item.cloud ? buildMediaPayload(item) : buildAssetPayload(item)
+  if (!payload) return { ok: false, error: 'invalid-payload' }
+  const query = new URLSearchParams({ id: payload.metadata.asset_id })
+  if (item.revision) query.set('revision', item.revision)
+  if (variant) query.set('variant', variant)
+  try {
+    const sessionId = activeSession()
+    const response = await (io.fetch ?? fetch)(`/omnimux/assets/cloud/share?${query}`, { cache: 'no-store' })
+    if (!response.ok) return { ok: false, error: 'catalog-share-denied' }
+    const media = await response.json()
+    if (!media?.url) return { ok: false, error: 'catalog-media-unavailable' }
+    if (sessionId !== activeSession()) return { ok: false, error: 'conversation-changed' }
+    payload.metadata.media_url = media.url
+    if (payload.kind === 'image') payload.previewUrl = media.url
+    return sendPayloadToConversation(payload, { ...io, window: win, sessionId })
+  } catch {
+    return { ok: false, error: 'catalog-share-failed' }
+  }
+}
+
 export function addAssetToConversation(asset, io = {}) {
   if (!asset || !asset.id) return { ok: false, error: 'no-asset' }
   // Issue #3058：官方试听样音 preview-only——普通会话投递入口直接拒绝；

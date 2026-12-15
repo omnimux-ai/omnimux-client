@@ -60,8 +60,15 @@ function recentToLibraryItem(ref: NodeStyleRef): StyleLibraryItem {
     pack: ref.pack ?? '',
     tags: ref.tags ?? [],
     cloudSourceId: ref.source === 'cloud' ? ref.id : null,
+    revision: ref.revision,
+    variant: ref.variant,
     textFileId: null,
   };
+}
+
+function cloudStyleKey(item: StyleLibraryItem): string {
+  const id = item.cloudSourceId || item.id;
+  return item.revision ? `${id}:${item.revision}:${item.variant ?? ''}` : id;
 }
 
 export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
@@ -105,13 +112,7 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
   const detailRef = useRef<HTMLDivElement>(null);
   const requestEpochRef = useRef(0);
 
-  const categoryLabelMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const cat of categories) {
-      map.set(cat.id, locale === 'en' ? cat.labelEn : cat.label);
-    }
-    return map;
-  }, [categories, locale]);
+  const officialCatalog = useRef({ version: '', labels: new Map<string, string>() });
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -164,9 +165,6 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
   useEffect(() => {
     if (!open) return undefined;
     const ac = new AbortController();
-    void client.getStyleCategories(ac.signal).then((res) => {
-      if (!ac.signal.aborted && res.ok) setCategories(res.categories);
-    });
     void refreshMyStyles(undefined, ac.signal);
     return () => ac.abort();
   }, [client, open, refreshMyStyles]);
@@ -175,15 +173,48 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
     const epoch = ++requestEpochRef.current;
     setOfficialLoading(true);
     setOfficialError(null);
-    const q = debouncedQuery;
-    const subCategory = activeCategory === 'all' ? undefined : activeCategory;
-    const res = q
-      ? await client.searchOfficialStyles({ q, subCategory, limit: 60, offset: 0, categoryLabels: categoryLabelMap }, signal)
-      : await client.listOfficialStyles({ subCategory, page: pageToLoad, categoryLabels: categoryLabelMap }, signal);
-    if (signal?.aborted || epoch !== requestEpochRef.current) return;
+    const obsolete = () => signal?.aborted || epoch !== requestEpochRef.current;
+    const fetchPage = (page: number, category: string, catalog: typeof officialCatalog.current) => {
+      const subCategory = category === 'all' ? undefined : category;
+      const params = { subCategory, version: catalog.version, categoryLabels: catalog.labels };
+      return debouncedQuery
+        ? client.searchOfficialStyles({ ...params, q: debouncedQuery, limit: 60, offset: 0 }, signal)
+        : client.listOfficialStyles({ ...params, page }, signal);
+    };
+    const refreshManifest = async () => {
+      const res = await client.getStyleCategories(signal);
+      if (!res.ok || obsolete()) return null;
+      const labels = new Map(res.categories.map((cat) => [cat.id, locale === 'en' ? cat.labelEn : cat.label]));
+      const catalog = { version: res.version ?? '', labels };
+      setCategories(res.categories);
+      officialCatalog.current = catalog;
+      return catalog;
+    };
+    let catalog = append ? officialCatalog.current : await refreshManifest();
+    if (obsolete()) return;
+    if (!catalog) {
+      setOfficialLoading(false);
+      setOfficialError(t('styleLib.loadError'));
+      return;
+    }
+
+    let res = await fetchPage(pageToLoad, activeCategory, catalog);
+    if (res.versionConflict && !obsolete()) {
+      append = false;
+      catalog = await refreshManifest();
+      if (catalog) {
+        const category = catalog.labels.has(activeCategory) ? activeCategory : 'all';
+        if (category !== activeCategory) {
+          setActiveCategory(category);
+          return;
+        }
+        res = await fetchPage(0, category, catalog);
+      }
+    }
+    if (obsolete()) return;
     setOfficialLoading(false);
     if (!res.ok) {
-      setOfficialError(res.error ?? t('styleLib.loadError'));
+      setOfficialError(res.versionConflict ? t('styleLib.loadError') : res.error ?? t('styleLib.loadError'));
       return;
     }
     setOfficialPage(res.page);
@@ -193,7 +224,7 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
       const seen = new Set(prev.map((row) => row.id));
       return [...prev, ...res.items.filter((row) => !seen.has(row.id))];
     });
-  }, [activeCategory, categoryLabelMap, client, debouncedQuery, t]);
+  }, [activeCategory, client, debouncedQuery, locale, t]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -211,7 +242,7 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
   const savedCloudIds = useMemo(() => {
     const set = new Set<string>();
     for (const item of myItems) {
-      if (item.cloudSourceId) set.add(item.cloudSourceId);
+      if (item.cloudSourceId) set.add(cloudStyleKey(item));
     }
     return set;
   }, [myItems]);
@@ -260,7 +291,14 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
     if (selectingId) return;
     setSelectingId(item.id);
     try {
-      const promptText = await resolvePromptText(item);
+      setSaveFeedbackError(null);
+      const promptText = item.source === 'cloud'
+        ? await client.readOfficialStylePrompt(item)
+        : await resolvePromptText(item);
+      if (promptText === null) {
+        setSaveFeedbackError(t('styleLib.applyFailed'));
+        return;
+      }
       const ref = toNodeStyleRef(item, promptText);
       recordRecentStyle(ref);
       setRecentItems(readRecentStyles().map(recentToLibraryItem));
@@ -269,7 +307,7 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
     } finally {
       setSelectingId(null);
     }
-  }, [onSelect, resolvePromptText, selectingId]);
+  }, [client, onSelect, resolvePromptText, selectingId, t]);
 
   const handleOpenDetail = useCallback(async (item: StyleLibraryItem, event?: React.MouseEvent) => {
     event?.stopPropagation();
@@ -284,13 +322,14 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
 
   const handleSaveCloud = useCallback(async (item: StyleLibraryItem, event?: React.MouseEvent) => {
     event?.stopPropagation();
-    if (item.source !== 'cloud' || savedCloudIds.has(item.id) || savingIds.has(item.id)) return;
+    const key = cloudStyleKey(item);
+    if (item.source !== 'cloud' || item.canSave === false || savedCloudIds.has(key) || savingIds.has(key)) return;
     setSaveFeedbackError(null);
-    setSavingIds((prev) => new Set([...prev, item.id]));
-    const res = await client.saveCloudStyleToLocal(item.id);
+    setSavingIds((prev) => new Set([...prev, key]));
+    const res = await client.saveCloudStyleToLocal(item);
     setSavingIds((prev) => {
       const next = new Set(prev);
-      next.delete(item.id);
+      next.delete(key);
       return next;
     });
     if (!res.ok) {
@@ -540,8 +579,8 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
               <div className="wf-style-grid" data-testid="wf-style-grid">
                 {visibleItems.map((item) => {
                   const isApplied = activeSet.has(item.id);
-                  const isSaved = item.source === 'local' || savedCloudIds.has(item.id);
-                  const hasCover = Boolean(item.coverUrl) && !brokenCovers.has(item.id);
+                  const isSaved = item.source === 'local' || savedCloudIds.has(cloudStyleKey(item));
+                  const hasCover = Boolean(item.coverUrl) && !brokenCovers.has(cloudStyleKey(item));
                   const badgeText = item.source === 'local'
                     ? t('styleLib.localBadge')
                     : item.subCategoryLabel || item.subCategory;
@@ -571,7 +610,7 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
                             src={item.coverUrl}
                             alt={item.name}
                             loading="lazy"
-                            onError={() => handleMarkCoverBroken(item.id)}
+                            onError={() => handleMarkCoverBroken(cloudStyleKey(item))}
                           />
                         ) : (
                           <div className="wf-style-card__fallback" data-testid="wf-style-fallback-cover">
@@ -593,7 +632,7 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
                           aria-pressed={isSaved}
                           aria-label={isSaved ? t('styleLib.saved') : t('styleLib.saveToMy')}
                           title={isSaved ? t('styleLib.saved') : t('styleLib.saveToMy')}
-                          disabled={item.source === 'local' || savingIds.has(item.id)}
+                          disabled={item.source === 'local' || item.canSave === false || savingIds.has(cloudStyleKey(item))}
                           onClick={(e) => void handleSaveCloud(item, e)}
                         >
                           <StarGlyph filled={isSaved} />
@@ -655,12 +694,12 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
           >
             <div className="wf-style-detail__card">
               <div className="wf-style-detail__poster">
-                {detailItem.coverUrl && !brokenCovers.has(detailItem.id) ? (
+                {detailItem.coverUrl && !brokenCovers.has(cloudStyleKey(detailItem)) ? (
                   <img
                     className="wf-style-detail__poster-img"
                     src={detailItem.coverUrl}
                     alt={detailItem.name}
-                    onError={() => handleMarkCoverBroken(detailItem.id)}
+                    onError={() => handleMarkCoverBroken(cloudStyleKey(detailItem))}
                   />
                 ) : (
                   <div className="wf-style-detail__fallback">
@@ -711,11 +750,11 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
                       type="button"
                       className="wf-modal-btn wf-modal-btn--secondary wf-style-detail__save"
                       data-testid="wf-style-detail-save"
-                      disabled={savedCloudIds.has(detailItem.id) || savingIds.has(detailItem.id)}
+                      disabled={detailItem.canSave === false || savedCloudIds.has(cloudStyleKey(detailItem)) || savingIds.has(cloudStyleKey(detailItem))}
                       onClick={(e) => void handleSaveCloud(detailItem, e)}
                     >
-                      <StarGlyph filled={savedCloudIds.has(detailItem.id)} />
-                      <span>{savedCloudIds.has(detailItem.id) ? t('styleLib.saved') : t('styleLib.saveToMy')}</span>
+                      <StarGlyph filled={savedCloudIds.has(cloudStyleKey(detailItem))} />
+                      <span>{savedCloudIds.has(cloudStyleKey(detailItem)) ? t('styleLib.saved') : t('styleLib.saveToMy')}</span>
                     </button>
                   ) : null}
                   <button

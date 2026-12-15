@@ -33,8 +33,10 @@ function cleanCloudText(raw) {
   return lines.join(' ').trim()
 }
 
-function buildCloudMediaFallbackUrl(id, which) {
-  return `${CLOUD_ASSET_MEDIA_ROUTE}?id=${encodeURIComponent(id)}&which=${encodeURIComponent(which)}`
+function buildCloudMediaFallbackUrl(id, which, revision) {
+  const params = new URLSearchParams({ id, which })
+  if (revision) params.set('revision', revision)
+  return `${CLOUD_ASSET_MEDIA_ROUTE}?${params}`
 }
 
 function resolveCloudFileExtension(mediaUrl, mediaKind) {
@@ -108,7 +110,7 @@ export async function fetchAssetLibrary(fetchImpl = fetch) {
     }
   }
   if (!res.ok || data?.ok === false) {
-    throw new Error(data?.message || data?.error || `HTTP ${res.status}`)
+    throw Object.assign(new Error(data?.message || data?.error || `HTTP ${res.status}`), { status: res.status })
   }
   return Array.isArray(data?.assets) ? data.assets : []
 }
@@ -123,11 +125,14 @@ export async function fetchCloudAssetLibrary({
   q = '',
   limit = CLOUD_ASSET_PAGE_SIZE,
   offset = 0,
+  version = '',
   signal,
 } = {}, fetchImpl = fetch) {
   const sp = new URLSearchParams()
   sp.set('media_type', mediaKind === 'video' ? 'video' : 'image')
   sp.set('include_facets', '1')
+  sp.set('usage', 'share')
+  if (version) sp.set('version', version)
   sp.set('limit', String(Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.min(200, Math.floor(Number(limit))) : CLOUD_ASSET_PAGE_SIZE))
   sp.set('offset', String(Number.isFinite(Number(offset)) && Number(offset) >= 0 ? Math.floor(Number(offset)) : 0))
   const cleanCat = String(category || '').trim()
@@ -153,10 +158,11 @@ export async function fetchCloudAssetLibrary({
     }
   }
   if (!res.ok || data?.ok === false) {
-    throw new Error(data?.message || data?.error || `HTTP ${res.status}`)
+    throw Object.assign(new Error(data?.message || data?.error || `HTTP ${res.status}`), { status: res.status })
   }
   return {
     items: Array.isArray(data?.items) ? data.items : [],
+    ...(data?.version ? { version: data.version } : {}),
     total: Number.isFinite(Number(data?.total)) ? Number(data.total) : 0,
     offset: Number.isFinite(Number(data?.offset)) ? Number(data.offset) : 0,
     limit: Number.isFinite(Number(data?.limit)) ? Number(data.limit) : CLOUD_ASSET_PAGE_SIZE,
@@ -242,33 +248,39 @@ export function projectCloudMediaItems(rows = [], {
   for (const row of Array.isArray(rows) ? rows : []) {
     if (!row || typeof row !== 'object' || !row.id) continue
     const cloudAssetId = String(row.id).trim()
-    if (!cloudAssetId) continue
+    if (!cloudAssetId || (row.revision && !row.usages?.includes('share'))) continue
 
     const id = `cloud:${cloudAssetId}`
+    const variant = row.default_variant || ''
     const source = String(row.category || '').trim() || 'material'
     const badgeLabel = categoryLabels[source] || categoryLabels.material || source
     const title = cleanCloudText(row.name) || cloudAssetId
     const subtitle = cleanCloudText(row.description)
-    const mediaUrl = String(row.media_url || row.meta?.source_media_url || '').trim() || buildCloudMediaFallbackUrl(cloudAssetId, 'media')
-    const thumbUrl = String(row.thumb_url || row.cover_url || row.meta?.source_cover_url || '').trim() || buildCloudMediaFallbackUrl(cloudAssetId, 'cover')
+    const mediaUrl = row.revision
+      ? buildCloudMediaFallbackUrl(cloudAssetId, 'media', row.revision)
+      : String(row.media_url || row.meta?.source_media_url || '').trim() || buildCloudMediaFallbackUrl(cloudAssetId, 'media')
+    const thumbUrl = row.revision
+      ? (row.thumb_url ? buildCloudMediaFallbackUrl(cloudAssetId, 'cover', row.revision) : '')
+      : String(row.thumb_url || row.cover_url || row.meta?.source_cover_url || '').trim() || buildCloudMediaFallbackUrl(cloudAssetId, 'cover')
     const tags = Array.isArray(row.tags) ? row.tags.map((tag) => String(tag || '').trim()).filter(Boolean) : []
     const fileName = buildCloudFileName(title, cloudAssetId, row.media_url || row.meta?.source_media_url || '', mediaKind)
 
     out.push({
       id,
-      dedupeKey: id,
+      dedupeKey: row.revision ? `${id}:${row.revision}:${variant}` : id,
       title,
       ...(subtitle ? { subtitle } : {}),
       badgeLabel,
       source,
       mediaKind,
-      url: mediaKind === 'video' ? withVideoThumbnailTimeHint(mediaUrl) : mediaUrl,
+      url: mediaKind === 'video' ? withVideoThumbnailTimeHint(mediaUrl) : (row.revision ? thumbUrl : mediaUrl),
       thumbUrl,
       searchText: [title, subtitle, ...tags, badgeLabel].filter(Boolean).join(' '),
       alreadyAdded: alreadySet.has(id) || alreadySet.has(cloudAssetId),
       raw: {
         libraryScope: 'cloud',
         cloudAssetId,
+        ...(row.revision ? { revision: row.revision, variant } : {}),
         fileName,
         kind: mediaKind,
       },
@@ -322,7 +334,9 @@ export async function stagePickedLibraryItems(selectedItems = [], {
       if (typeof stageCloudAsset !== 'function') {
         throw new Error('Cloud asset staging handler is unavailable')
       }
-      mediaItem = await stageCloudAsset(raw.cloudAssetId, raw.kind, fileName)
+      mediaItem = raw.revision
+        ? await stageCloudAsset(raw.cloudAssetId, raw.kind, fileName, { revision: raw.revision, variant: raw.variant })
+        : await stageCloudAsset(raw.cloudAssetId, raw.kind, fileName)
       if (mediaItem) {
         staged.push({
           ...mediaItem,

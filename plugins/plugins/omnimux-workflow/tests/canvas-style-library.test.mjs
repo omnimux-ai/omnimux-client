@@ -283,13 +283,14 @@ test('styleLibraryClient maps cloud manifest/pages/search/save & local style ass
   const requests = [];
   const client = createStyleLibraryClient({
     async fetch(url, init) {
-      requests.push({ url, method: init?.method ?? 'GET' });
+      requests.push({ url, method: init?.method ?? 'GET', body: init?.body });
       if (url === '/omnimux/assets/cloud/manifest.json') {
         return {
           ok: true,
           status: 200,
           async json() {
             return {
+              version: 1,
               categories: [
                 {
                   id: 'style',
@@ -306,7 +307,7 @@ test('styleLibraryClient maps cloud manifest/pages/search/save & local style ass
           },
         };
       }
-      if (url === '/omnimux/assets/cloud/style/page-0000.json') {
+      if (url === '/omnimux/assets/cloud/style/page-0000.json?version=1') {
         return {
           ok: true,
           status: 200,
@@ -324,6 +325,10 @@ test('styleLibraryClient maps cloud manifest/pages/search/save & local style ass
                   name: '赛博朋克',
                   description: 'desc',
                   cover_url: 'https://assets.example.test/cover.webp',
+                  thumb_url: 'https://assets.example.test/thumb.webp',
+                  revision: 'r1',
+                  default_variant: 'front',
+                  usages: ['preview', 'save'],
                   tags: ['2D'],
                   meta: { prompt_text: 'Cyberpunk 2D anime lighting', pack: '小说推文' },
                 },
@@ -342,6 +347,9 @@ test('styleLibraryClient maps cloud manifest/pages/search/save & local style ass
             };
           },
         };
+      }
+      if (url === '/omnimux/assets/cloud/style-prompt?id=s-with-cover&revision=r1&variant=front') {
+        return { ok: true, status: 200, async json() { return { promptText: 'Cyberpunk 2D anime lighting' }; } };
       }
       if (url === '/omnimux/assets/cloud/save') {
         return {
@@ -379,18 +387,26 @@ test('styleLibraryClient maps cloud manifest/pages/search/save & local style ass
   const cats = await client.getStyleCategories();
   assert.equal(cats.ok, true);
   assert.equal(cats.categories[0].label, '2D 动漫');
+  assert.equal(cats.version, '1');
 
   const page0 = await client.listOfficialStyles({
+    version: cats.version,
     categoryLabels: new Map([['anime-2d', '2D 动漫']]),
   });
   assert.equal(page0.ok, true);
   assert.equal(page0.items.length, 2);
-  assert.equal(page0.items[0].coverUrl, '/omnimux/assets/cloud/media?id=s-with-cover&which=cover');
+  assert.equal(page0.items[0].coverUrl, '/omnimux/assets/cloud/media?id=s-with-cover&which=cover&revision=r1');
   assert.equal(page0.items[1].coverUrl, '');
 
-  const saved = await client.saveCloudStyleToLocal('s-with-cover');
+  assert.equal(await client.readOfficialStylePrompt(page0.items[0]), 'Cyberpunk 2D anime lighting');
+  assert.equal(await client.readOfficialStylePrompt({ ...page0.items[0], promptText: 'Changed prompt' }), null);
+
+  const saved = await client.saveCloudStyleToLocal(page0.items[0]);
   assert.equal(saved.ok, true);
   assert.equal(saved.assetId, 'ast_local_1');
+  assert.deepEqual(JSON.parse(requests.find(({ method }) => method === 'POST').body), {
+    id: 's-with-cover', revision: 'r1', variant: 'front',
+  });
 
   const localList = await client.listMyStyles();
   assert.equal(localList.ok, true);
@@ -468,10 +484,14 @@ test('StyleLibraryModal JSDOM: tabs, filters, star save, detail preview ESC LIFO
 
   let savedCloudIds = new Set();
   const saveCalls = [];
+  const pages = [];
+  let catalogVersion = 'first';
+  let revokedPrompt = false;
   const fakeClient = {
     async getStyleCategories() {
       return {
         ok: true,
+        version: catalogVersion,
         total: 2,
         totalPages: 1,
         categories: [
@@ -480,12 +500,14 @@ test('StyleLibraryModal JSDOM: tabs, filters, star save, detail preview ESC LIFO
         ],
       };
     },
-    async listOfficialStyles({ subCategory }) {
+    async listOfficialStyles({ subCategory, version, page }) {
+      pages.push([version, page]);
+      if (version !== catalogVersion) return { ok: false, versionConflict: true };
       const all = [
         {
           id: 'cloud-1',
           source: 'cloud',
-          name: '日系平涂',
+          name: version === 'first' ? '日系平涂' : '日系平涂 更新',
           promptText: 'Anime flat color prompt',
           description: '',
           coverUrl: '/omnimux/assets/cloud/media?id=cloud-1&which=cover',
@@ -510,11 +532,13 @@ test('StyleLibraryModal JSDOM: tabs, filters, star save, detail preview ESC LIFO
           pack: '生图预设',
           tags: ['胶片'],
           cloudSourceId: 'cloud-2',
+          revision: 'r2',
+          variant: 'sample',
           textFileId: null,
         },
       ];
       const items = subCategory ? all.filter((i) => i.subCategory === subCategory) : all;
-      return { ok: true, items, hasMore: false, total: items.length, page: 0 };
+      return { ok: true, items, hasMore: version === 'first', total: items.length, page };
     },
     async searchOfficialStyles({ q }) {
       const items = q.includes('柯达')
@@ -554,11 +578,12 @@ test('StyleLibraryModal JSDOM: tabs, filters, star save, detail preview ESC LIFO
       }));
       return { ok: true, items, hasMore: false, total: items.length, page: 0 };
     },
-    async saveCloudStyleToLocal(id) {
-      saveCalls.push(id);
+    async saveCloudStyleToLocal({ id, revision, variant }) {
+      saveCalls.push([id, revision, variant]);
       savedCloudIds.add(id);
       return { ok: true, assetId: `ast_${id}` };
     },
+    async readOfficialStylePrompt(item) { return revokedPrompt ? null : item.promptText; },
     async readLocalStyleText() { return ''; },
   };
 
@@ -582,6 +607,12 @@ test('StyleLibraryModal JSDOM: tabs, filters, star save, detail preview ESC LIFO
     assert.ok(modal, 'StyleLibraryModal mounted in CustomModal portal');
     assert.equal(modal.querySelectorAll('[data-testid="wf-style-card"]').length, 2);
 
+    catalogVersion = 'second';
+    await act(async () => modal.querySelector('[data-testid="wf-style-load-more"]').click());
+    assert.deepEqual(pages.slice(0, 3), [['first', 0], ['first', 1], ['second', 0]]);
+    assert.equal(modal.querySelectorAll('[data-testid="wf-style-card"]').length, 2);
+    assert.match(modal.textContent, /日系平涂 更新/);
+
     // Filter category -> 1 card
     await act(async () => {
       modal.querySelector('[data-style-cat="photography"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -595,7 +626,7 @@ test('StyleLibraryModal JSDOM: tabs, filters, star save, detail preview ESC LIFO
       modal.querySelector('[data-testid="wf-style-save-btn"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     });
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
-    assert.deepEqual(saveCalls, ['cloud-2']);
+    assert.deepEqual(saveCalls, [['cloud-2', 'r2', 'sample']]);
 
     // Expand detail preview -> Escape closes detail preview ONLY without closing modal
     await act(async () => {
@@ -608,6 +639,15 @@ test('StyleLibraryModal JSDOM: tabs, filters, star save, detail preview ESC LIFO
     assert.equal(modal.querySelector('[data-testid="wf-style-detail-preview"]'), null, 'Escape closes detail preview');
     assert.equal(closed, 0, 'Modal itself remains open after closing detail preview');
 
+    // A revoked prompt cannot be newly applied.
+    revokedPrompt = true;
+    await act(async () => {
+      modal.querySelector('[data-testid="wf-style-card"]').click();
+    });
+    assert.equal(selected.length, 0);
+    assert.ok(modal.querySelector('[role="alert"]'));
+    revokedPrompt = false;
+
     // Click card -> selects style & records recent
     await act(async () => {
       modal.querySelector('[data-testid="wf-style-card"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -615,6 +655,8 @@ test('StyleLibraryModal JSDOM: tabs, filters, star save, detail preview ESC LIFO
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     assert.equal(selected.length, 1);
     assert.equal(selected[0].id, 'cloud-2');
+    assert.equal(selected[0].revision, 'r2');
+    assert.equal(selected[0].variant, 'sample');
     assert.equal(selected[0].promptText, 'Kodak Vision3 2383 look');
   } finally {
     await act(async () => { root.unmount(); });

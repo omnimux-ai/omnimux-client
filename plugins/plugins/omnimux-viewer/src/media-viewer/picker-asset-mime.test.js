@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { assetForSlot, mapArtifactAsset, mapCloudAsset, mapLocalAsset, mapProductAsset, pickerKindOf, pickerMimeOf } from './picker-asset-mime.js';
+import { assetForSlot, mapArtifactAsset, mapCloudAsset, mapLocalAsset, mapProductAsset, pickerKindOf, pickerMimeOf, resolveCatalogReference } from './picker-asset-mime.js';
 import { rejectionOf } from './media-slot.js';
 
 describe('picker asset MIME projection', () => {
@@ -83,6 +83,27 @@ describe('media URL vs thumbnail separation', () => {
     const item = mapCloudAsset({ id: 'v', name: '视频', media_type: 'video', media_url: 'https://cdn.example.test/clip.mp4', cover_url: 'https://cdn.example.test/clip.png' });
     assert.equal(item.url, 'https://cdn.example.test/clip.mp4');
     assert.equal(item.thumbUrl, 'https://cdn.example.test/clip.png');
+  });
+
+  it('keeps a managed creative locator pinned and resolves it before generation', async () => {
+    const item = mapCloudAsset({
+      id: 'city', name: '城市街景', revision: 'r1', media_type: 'image',
+      media_url: 'https://cdn.example.test/city.png', default_variant: 'front',
+      usages: ['preview', 'scene'],
+    });
+    assert.deepEqual(item.catalogRef, { id: 'city', revision: 'r1', variant: 'front', usage: 'scene' });
+    assert.equal(item.thumbUrl, '');
+    assert.equal(mapCloudAsset({
+      id: 'city', revision: 'r1', media_type: 'image',
+      media_url: 'https://cdn.example.test/city.png', usages: ['preview', 'share'],
+    }).url, '');
+    assert.equal(item.url, '/omnimux/assets/cloud/media?id=city&which=media&revision=r1&variant=front');
+    const url = await resolveCatalogReference(item.catalogRef, async (path) => {
+      assert.equal(path, '/omnimux/assets/cloud/resolve?id=city&revision=r1&variant=front&usage=scene');
+      return Response.json({ url: 'https://cdn.example.test/city.png' });
+    });
+    assert.equal(url, 'https://cdn.example.test/city.png');
+    await assert.rejects(resolveCatalogReference(item.catalogRef, async () => new Response(null, { status: 403 })));
   });
 
   it('falls back to which=media when the cloud row has no media URL', () => {

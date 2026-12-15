@@ -1067,6 +1067,7 @@ const zh = {
   'styleLib.emptyRecent': '暂无最近使用的风格',
   'styleLib.goOfficial': '浏览官方风格库',
   'styleLib.saveFailed': '收藏风格失败，请稍后重试',
+  'styleLib.applyFailed': '风格不可用，请重新选择',
   'styleLib.slotBadge': '风格',
   'styleLib.slotReplace': '替换风格',
   'styleLib.slotRemove': '移除风格',

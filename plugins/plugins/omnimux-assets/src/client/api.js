@@ -2,14 +2,9 @@
  * fetch wrapper over the plugin's local HTTP routes. Every call resolves to
  * `{ ok, status, body }`; the UI only renders `body.error` / `body.message`.
  *
- * Catalog *metadata* is the one thing that is not necessarily local: the two
- * read-only page routes resolve their base through `cloud-source.js`, so a
- * build pointed at the production gateway reads its manifest and pages from
- * there, and still falls back to the Host when the gateway cannot answer.
- * Media, search and save stay on the Host routes below.
+ * The Host owns the public catalog snapshot, search, previews and writes.
  */
 import { requestFilePicker } from 'dsh-ui-kit/native-file-picker'
-import { cloudManifestUrl, cloudPageUrl, resolveCloudBase } from './cloud-source.js'
 import { defaultRequestCoalescer } from './request-coalescer.js'
 
 /**
@@ -378,43 +373,33 @@ export function artifactPreviewUrl(id) {
 }
 
 // ---------------------------------------------------------------------------
-// cloud assets — a prebuilt static catalog: pages from the gateway, media and
-// writes through the local Host
-// ---------------------------------------------------------------------------
+// Public catalog, served by the same Host snapshot for every renderer read.
+const CLOUD_ROUTE = '/omnimux/assets/cloud'
 
-/**
- * Total control file: categories, sub-categories, and per-scope page counts.
- * @param {{ force?: boolean }} [options] `force` re-probes the gateway, for a
- *   manual refresh after the network changed.
- */
-export async function cloudManifest(options = {}) {
-  const base = await resolveCloudBase(options)
-  return assetsRequest(cloudManifestUrl(base), options.force ? { cache: 'no-cache' } : undefined)
+/** @param {{ force?: boolean }} [options] */
+export function cloudManifest(options = {}) {
+  return assetsRequest(`${CLOUD_ROUTE}/manifest.json`, options.force ? { cache: 'no-cache' } : undefined)
 }
 
 /**
- * One page of cloud assets. `scope` is `category` or `category/sub_category`;
- * pages are zero-based and 24 rows each.
- * @param {string} scope
- * @param {number} page
+ * @param {string} scope category or category/subcategory
+ * @param {number} page zero-based
+ * @param {string} [version] manifest version for this browse session
  */
-export async function cloudPage(scope, page) {
-  const base = await resolveCloudBase()
-  const url = cloudPageUrl(base, scope, page)
+export function cloudPage(scope, page, version) {
+  const safeScope = String(scope).split('/').map(encodeURIComponent).join('/')
+  const suffix = version ? `?${new URLSearchParams({ version })}` : ''
+  const url = `${CLOUD_ROUTE}/${safeScope}/page-${String(page).padStart(4, '0')}.json${suffix}`
   return defaultRequestCoalescer.coalesce(url, () => assetsRequest(url))
 }
 
 /**
  * Catalog-wide search. Only called from the search box, never while paging.
  *
- * Always answered by the Host, even when the pages come from the gateway: search
- * scans the flat `index.json` that only the Host has loaded, so there is one
- * implementation instead of two that could disagree.
- *
  * `dims` carries the 角色 filter bar's selection. The search box narrows what the
  * chips already narrowed, so a row outside the selected dimensions is never a
  * match however well its name fits the query.
- * @param {{ q: string, category?: string, subCategory?: string, dims?: string[], limit?: number, offset?: number }} query
+ * @param {{ q: string, category?: string, subCategory?: string, dims?: string[], limit?: number, offset?: number, version?: string }} query
  */
 export function cloudSearch(query) {
   const params = new URLSearchParams()
@@ -424,6 +409,7 @@ export function cloudSearch(query) {
   for (const token of query.dims ?? []) params.append('dims', token)
   if (Number.isFinite(query.limit)) params.set('limit', String(query.limit))
   if (Number.isFinite(query.offset)) params.set('offset', String(query.offset))
+  if (query.version) params.set('version', query.version)
   return assetsRequest(`/omnimux/assets/cloud/search?${params}`)
 }
 
@@ -434,13 +420,14 @@ export function cloudSearch(query) {
  * combinations, so there is no shard set to point a gateway at and the index the
  * Host holds is the only place the query can be answered. The envelope is the
  * same one a page shard carries, so the pager treats both the same way.
- * @param {{ tokens: string[], limit?: number, offset?: number }} query
+ * @param {{ tokens: string[], limit?: number, offset?: number, version?: string }} query
  */
 export function cloudFilter(query) {
   const params = new URLSearchParams()
   for (const token of query.tokens ?? []) params.append('dims', token)
   if (Number.isFinite(query.limit)) params.set('limit', String(query.limit))
   if (Number.isFinite(query.offset)) params.set('offset', String(query.offset))
+  if (query.version) params.set('version', query.version)
   const url = `/omnimux/assets/cloud/filter?${params}`
   return defaultRequestCoalescer.coalesce(url, () => assetsRequest(url))
 }
@@ -450,16 +437,19 @@ export function cloudFilter(query) {
  * `which=media` for the playable original.
  * @param {string} id
  * @param {'media' | 'cover'} [which]
+ * @param {{ revision?: string, variant?: string }} [ref]
  */
-export function cloudMediaUrl(id, which = 'media') {
+export function cloudMediaUrl(id, which = 'media', ref = {}) {
   const params = new URLSearchParams({ id, which })
+  if (ref.revision) params.set('revision', ref.revision)
+  if (ref.variant) params.set('variant', ref.variant)
   return `/omnimux/assets/cloud/media?${params}`
 }
 
 /**
  * Copy one cloud asset into the local library so it appears under the local tab.
  * @param {string} id
- * @param {{ name?: string, type?: string }} [options]
+ * @param {{ name?: string, type?: string, revision?: string, variant?: string }} [options]
  */
 export function cloudSaveToLocal(id, options = {}) {
   return assetsRequest('/omnimux/assets/cloud/save', { method: 'POST', body: { id, ...options } })

@@ -1989,7 +1989,7 @@ describe('MediaViewerComposer Component Contract', () => {
           'ReferencePickerPopover 必须声明 selectingRef 防重标记'
         );
         assert.ok(
-          popoverSrc.includes('const handlePresetSelect = async (asset) => {') &&
+          /const handlePresetSelect = async \(asset(?:,[^)]*)?\) => \{/.test(popoverSrc) &&
           popoverSrc.includes('if (selectingRef.current) return;') &&
           popoverSrc.includes('selectingRef.current = true;') &&
           popoverSrc.includes('selectingRef.current = false;'),

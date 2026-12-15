@@ -1,3 +1,5 @@
+import { cloudSaveKey, isCloudAssetSaved } from './cloud-save-flight.js'
+import { permitsCloudAction } from './cloud-feed-helpers.js'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, ConfirmModal, EmptyState, FilterBar, IconButton, PageHeader, SearchField, Tabs } from 'dsh-ui-kit'
@@ -63,7 +65,7 @@ function AssetsHeader(props) {
 }
 
 function AssetsActionRow(props) {
-  const { t, feed, sourceTab, onOpenCreateProduct, onOpenImageGeneration } = props
+  const { t, feed, sourceTab, onOpenCreateProduct, onOpenProductConversation, onOpenImageGeneration } = props
   if (sourceTab === 'generations') {
     return (
       <div className="omnimux-assets-action-row">
@@ -89,13 +91,7 @@ function AssetsActionRow(props) {
           <Button
             variant="secondary"
             leadingIcon={<ChatIcon />}
-            onClick={() => {
-              const api = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
-              if (api) {
-                try { api.setConversationCollapsed?.(false) } catch {}
-                try { api.setFocus?.('split') } catch {}
-              }
-            }}
+            onClick={onOpenProductConversation}
           >
             {t('product.chatButton') || '加入对话'}
           </Button>
@@ -844,21 +840,19 @@ export function AssetsStage(props) {
     }
   }, [])
 
-  // Issue #3058：官方试听用途没有保存语义——前置判定用途而非仅凭 cloud ID。
-  const previewIsOfficialVoice = previewTarget?.preview?.purpose === 'official-voice-preview'
-    || previewTarget?.sourceAsset?.preview?.purpose === 'official-voice-preview'
+  const selectPreviewVariant = useCallback((variant) => {
+    setPreviewTarget((item) => {
+      const next = cloudAssetToPreviewItem(item?.sourceAsset, variant)
+      return next ? { ...next, title: item.title, text: item.text } : next
+    })
+  }, [])
 
   const savePreviewItem = useCallback((item) => {
-    if (item?.preview?.purpose === 'official-voice-preview'
-      || item?.sourceAsset?.preview?.purpose === 'official-voice-preview') {
-      return
-    }
-    const id = String(item?.sourceAssetId ?? '')
-    if (id === '') return
-    void cloudSave.save({ id, name: String(item?.title ?? '') })
+    if (!item?.sourceAssetId || !permitsCloudAction(item.sourceAsset, 'save')) return
+    void cloudSave.save({ ...item.sourceAsset, variant: item.variant })
   }, [cloudSave])
 
-  const previewCloudId = previewTarget?.cloud === true ? String(previewTarget.sourceAssetId ?? '') : ''
+  const previewCloudAsset = previewTarget?.cloud === true ? previewTarget.sourceAsset : null
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
@@ -918,8 +912,12 @@ export function AssetsStage(props) {
   const handleOpenProductConversation = useCallback(() => {
     const api = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
     if (!api) return
-    try { api.setConversationCollapsed?.(false) } catch { /* 宿主未提供该能力时保持原状 */ }
-    try { api.setFocus?.('split') } catch { /* 宿主未提供该能力时保持原状 */ }
+    try { api.setConversationCollapsed?.(false) } catch {
+      console.warn('[omnimux-assets] Could not expand the product conversation')
+    }
+    try { api.setFocus?.('split') } catch {
+      console.warn('[omnimux-assets] Could not focus the product conversation')
+    }
   }, [])
 
   const handleOpenImageGeneration = useCallback(() => {
@@ -955,6 +953,7 @@ export function AssetsStage(props) {
         feed={feed}
         sourceTab={sourceTab}
         onOpenCreateProduct={handleOpenCreateProduct}
+        onOpenProductConversation={handleOpenProductConversation}
         onOpenImageGeneration={handleOpenImageGeneration}
       />
       {/* 吸附栈：一级 Tab + 二级分类行，随整页滚动到顶后固定（骨架契约 §二·补，Issue 1977） */}
@@ -1040,9 +1039,10 @@ export function AssetsStage(props) {
             item={previewTarget}
             t={t}
             onClose={() => setPreviewTarget(null)}
-            saved={previewCloudId !== '' && Boolean(cloudSave.savedIds?.has(previewCloudId))}
-            saving={previewCloudId !== '' && Boolean(cloudSave.savingIds?.has(previewCloudId))}
-            onSaveToLocal={previewCloudId !== '' && !previewIsOfficialVoice ? savePreviewItem : undefined}
+            saved={Boolean(previewCloudAsset && isCloudAssetSaved(cloudSave.savedIds, previewCloudAsset, previewTarget.variant))}
+            saving={Boolean(previewCloudAsset && cloudSave.savingIds.has(cloudSaveKey(previewCloudAsset, previewTarget.variant)))}
+            onVariantChange={previewCloudAsset ? selectPreviewVariant : undefined}
+            onSaveToLocal={previewCloudAsset && permitsCloudAction(previewCloudAsset, 'save') ? savePreviewItem : undefined}
           />
         )
       )}

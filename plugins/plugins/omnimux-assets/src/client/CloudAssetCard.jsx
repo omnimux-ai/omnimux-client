@@ -12,9 +12,9 @@ import {
   VideoIcon,
 } from './icons.jsx'
 import { activateRowKeydown } from './a11y.js'
-import { addAssetToConversation } from './add-to-chat.js'
+import { addCloudAssetToConversation } from './add-to-chat.js'
 import { cloudMediaUrl } from './api.js'
-import { cleanCloudDisplayText, cloudAudioTheme, cloudCardKind, coverLadderOf, isOfficialVoicePreviewAsset, isOfficialVoicePreviewPlayable, nextLadderStep } from './cloud-feed-helpers.js'
+import { cleanCloudDisplayText, cloudAudioTheme, cloudCardKind, coverLadderOf, isOfficialVoicePreviewAsset, isOfficialVoicePreviewPlayable, nextLadderStep, permitsCloudAction } from './cloud-feed-helpers.js'
 import { coverRatioCache } from './ratio-cache.js'
 import { bareVideoQueue } from './bare-video-queue.js'
 
@@ -141,10 +141,10 @@ export function CloudTileMedia(props) {
   // The clip is mounted for every video row — that is what plays on hover — and
   // for any other row whose file is the only thing left to draw. It is bare when
   // no picture sits above it, which is when it has to be visible on its own.
-  const showClip = hasClip && (isVideo || imageSrc === '')
+  const showClip = hasClip && (isVideo || !asset.revision && imageSrc === '')
   const bareClip = showClip && imageSrc === ''
   // 有封面的视频卡在非悬停态不预先挂载空闲 <video> 节点，仅悬停或退化为无封面时挂载。
-  const mountClip = bareClip || (showClip && hovering)
+  const mountClip = bareClip && !asset.revision || (showClip && hovering)
   const bareCanLoad = bareClip && bareSlotReady
 
   useEffect(() => {
@@ -311,7 +311,7 @@ export function CloudTileMedia(props) {
         <video
           ref={videoRef}
           className={bareClip ? BARE_PREVIEW_CLASS : PREVIEW_CLASS}
-          src={(!bareClip || bareCanLoad) ? cloudMediaUrl(asset.id, 'media') : undefined}
+          src={(!bareClip || bareCanLoad) ? cloudMediaUrl(asset.id, 'media', { revision: asset.revision }) : undefined}
           muted
           loop
           playsInline
@@ -374,6 +374,8 @@ export function CloudAssetCard(props) {
   const [broken, setBroken] = useState(false)
   const [hovering, setHovering] = useState(false)
   const [added, setAdded] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const [shareFailed, setShareFailed] = useState(false)
   const addedTimerRef = useRef(/** @type {ReturnType<typeof setTimeout> | null} */ (null))
   // 用户显式接管标记：点击/键盘 toggle 之后，同一次悬停内 hover 副作用把
   // 播放权交还给用户——不得把显式暂停又翻回播放，也不得把显式启动的播放
@@ -393,6 +395,8 @@ export function CloudAssetCard(props) {
   // 照样出播放键——hasMedia 与 legacy playable 门只属于普通资产分支，
   // 官方行误带 meta.playable=false 同样出播放键（ocr-final #3058）。普通资产行为不变。
   const isOfficialVoice = isOfficialVoicePreviewAsset(asset)
+  const canSave = permitsCloudAction(asset, 'save')
+  const canShare = permitsCloudAction(asset, 'share')
   const canPlay = asset?.mediaType === 'audio'
     && (isOfficialVoice ? isOfficialVoicePreviewPlayable(asset) : asset?.playable !== false && asset?.hasMedia === true)
   const showArt = asset?.hasCover === true || (asset?.hasMedia === true && asset?.mediaType !== 'audio')
@@ -436,12 +440,19 @@ export function CloudAssetCard(props) {
     return () => { node.removeEventListener('keydown', markOnActivateKey) }
   }, [markUserControlled])
 
-  const handleAdd = (event) => {
+  const handleAdd = async (event) => {
     event.stopPropagation()
     // 防御性早退：官方试听样音没有「添加到会话」语义，按钮不渲染之外再拦一手。
-    if (isOfficialVoicePreviewAsset(asset)) return
-    if (added) return
-    addAssetToConversation(asset)
+    if (!canShare) return
+    if (added || sharing) return
+    setSharing(true)
+    setShareFailed(false)
+    const result = await addCloudAssetToConversation(asset, asset.defaultVariant)
+    setSharing(false)
+    if (!result.ok) {
+      setShareFailed(true)
+      return
+    }
     setAdded(true)
     if (addedTimerRef.current) clearTimeout(addedTimerRef.current)
     addedTimerRef.current = setTimeout(() => { setAdded(false) }, 1800)
@@ -452,7 +463,7 @@ export function CloudAssetCard(props) {
   const handleSave = (event) => {
     event.stopPropagation()
     // 防御性早退：preview-only 用途不进入普通保存链路。
-    if (isOfficialVoicePreviewAsset(asset)) return
+    if (!canSave) return
     if (saved || saving) return
     onSave?.(asset)
   }
@@ -537,10 +548,9 @@ export function CloudAssetCard(props) {
       )}
       {/* 悬停暗化遮罩蒙层（对标图 3） */}
       <div className="omnimux-assets-cloud-card-mask" aria-hidden="true" />
-      {!isOfficialVoicePreviewAsset(asset) ? (
+      {canSave || canShare ? (
         <div className="omnimux-assets-cloud-actions">
-          {/* FIRST in the cluster, so the save plate sits to the LEFT of the bubble. */}
-          <IconButton
+          {canSave ? <IconButton
             variant="ghost"
             size="sm"
             className="omnimux-assets-cloud-action omnimux-assets-cloud-save"
@@ -552,18 +562,18 @@ export function CloudAssetCard(props) {
             onClick={handleSave}
           >
             <StarIcon size={16} filled={saved} />
-          </IconButton>
-          <IconButton
+          </IconButton> : null}
+          {canShare ? <IconButton
             variant="ghost"
             size="sm"
             className="omnimux-assets-cloud-action omnimux-assets-cloud-chat"
-            aria-label={addLabel}
-            title={addLabel}
-            disabled={added}
+            aria-label={shareFailed ? t('cloud.share.failed') : addLabel}
+            title={shareFailed ? t('cloud.share.failed') : addLabel}
+            disabled={added || sharing}
             onClick={handleAdd}
           >
             {added ? <CheckIcon size={16} /> : <ChatIcon size={16} />}
-          </IconButton>
+          </IconButton> : null}
         </div>
       ) : null}
       <div

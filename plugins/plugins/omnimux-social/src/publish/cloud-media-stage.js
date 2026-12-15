@@ -310,12 +310,17 @@ export function createCloudMediaStager(opts) {
     timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS,
   } = opts
 
-  async function stageCloudMedia({ cloudAssetId, kind } = {}) {
+  async function stageCloudMedia({ cloudAssetId, kind, revision, variant } = {}) {
     const id = typeof cloudAssetId === 'string' ? cloudAssetId.trim() : ''
     if (!id || id.length > MAX_CLOUD_ID_CHARS) {
       throw new SocialError('invalid-input', 'Valid cloudAssetId is required')
     }
 
+    const safeKey = /^[a-z0-9][a-z0-9_-]{0,63}$/
+    if ((revision !== undefined && (typeof revision !== 'string' || !safeKey.test(revision)))
+      || (variant !== undefined && variant !== '' && (!revision || typeof variant !== 'string' || !safeKey.test(variant)))) {
+      throw new SocialError('invalid-input', 'Invalid catalog revision or variant')
+    }
     const expectedKind = kind === 'video' || kind === 'image' ? kind : ''
     if (kind !== undefined && kind !== null && kind !== '' && !expectedKind) {
       throw new SocialError('media-invalid', 'Unsupported media kind for cloud staging; expected video or image')
@@ -328,7 +333,9 @@ export function createCloudMediaStager(opts) {
 
     let resolved
     try {
-      resolved = await service.resolveCloudMedia(id, 'media')
+      resolved = revision
+        ? await service.resolveCloudMedia(id, 'media', variant || '', revision)
+        : await service.resolveCloudMedia(id, 'media')
     } catch (err) {
       throw mapAssetCatalogError(err)
     }

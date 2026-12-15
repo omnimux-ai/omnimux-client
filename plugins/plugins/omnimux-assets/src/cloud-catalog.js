@@ -14,11 +14,13 @@
  * nothing — the product never depends on paths that exist only on the machine
  * that built the catalog.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { atomicWriteFileSync } from '../lib/host-kit.js'
+import { checkCatalogFilePath, createGatewayCatalog, fetchPublishedMedia, readPublishedBody } from './gateway-catalog.js'
 import { AssetsError } from './mappings.js'
 import { NAME_MAX, clampUtf16Safe, sanitizePromotedAssetName } from './library.js'
 
@@ -120,6 +122,10 @@ export function catalogShelves(row) {
  *   library?: ReturnType<typeof import('./library.js').createLibraryStore>,
  *   fetchImpl?: typeof fetch,
  *   env?: NodeJS.ProcessEnv,
+ *   gateway?: string,
+ *   cacheFile?: string,
+ *   trustedRoot?: string,
+ *   warn?: (message: string, details: object) => void,
  * }} [deps]
  */
 export function createCloudCatalog(deps = {}) {
@@ -127,6 +133,21 @@ export function createCloudCatalog(deps = {}) {
   const library = deps.library
   const env = deps.env ?? process.env
   const getFetch = () => deps.fetchImpl ?? globalThis.fetch
+  const gatewayConfigured = Boolean(deps.gateway && deps.cacheFile)
+  const gateway = gatewayConfigured ? createGatewayCatalog({
+    gateway: deps.gateway,
+    cacheFile: deps.cacheFile,
+    fetchImpl: deps.fetchImpl,
+    trustedRoot: deps.trustedRoot,
+    warn: deps.warn,
+    getBundledManifest: async () => {
+      try {
+        return JSON.parse(await readFile(join(catalogDir, 'manifest.json'), 'utf8'))
+      } catch {
+        return null
+      }
+    },
+  }) : null
 
   /** @type {Record<string, unknown> | null} */
   let manifest = null
@@ -217,12 +238,15 @@ export function createCloudCatalog(deps = {}) {
   }
 
   function ready() {
+    if (gateway?.current()) return true
     if (!loadManifest() || manifest === null) return false
     const hasIndex = loadIndex()
     return hasIndex && index !== null
   }
 
   function getManifest() {
+    const managed = gateway?.current()
+    if (managed) return managed.manifest
     if (!loadManifest() || manifest === null) {
       throw new AssetsError('catalog-unavailable', 'cloud assets catalog is not built; run the build:cloud-catalog script')
     }
@@ -234,6 +258,8 @@ export function createCloudCatalog(deps = {}) {
 
   /** @param {string} id */
   function getRow(id) {
+    const managed = gateway?.current()
+    if (managed) return managed.index.get(managed.aliases.get(id) ?? id) ?? null
     if (!loadIndex() || index === null) return null
     return /** @type {Map<string, CatalogIndexRow>} */ (index).get(id) ?? null
   }
@@ -264,9 +290,15 @@ export function createCloudCatalog(deps = {}) {
    * @param {string} id
    * @param {'media' | 'cover'} [which]
    */
-  function resolveRowMedia(id, which = 'media') {
+  function resolveRowMedia(id, which = 'media', variant = '', revision = '') {
     const row = getRow(id)
     if (!row) return null
+    assertRevision(row, revision)
+    if (row.revision) {
+      if (!row.usages.includes('preview')) return null
+      if (which === 'cover') return resolveMedia(row.thumb_url)
+      if (variant) return resolveMedia(row.variants.find((entry) => entry.key === variant)?.url)
+    }
     const sourceKey = which === 'cover' ? 'source_cover_url' : 'source_media_url'
 
     const primary = which === 'cover' ? row.cover_url : row.media_url
@@ -303,13 +335,15 @@ export function createCloudCatalog(deps = {}) {
     const category = String(query.category ?? '')
     const subCategory = String(query.subCategory ?? '')
     const mediaType = String(query.mediaType ?? '').trim().toLowerCase()
+    const usages = String(query.usage ?? '').split(',').filter(Boolean)
     const includeFacets = query.includeFacets === true
     const wants = asTokenList(query.dims)
     const limit = Math.min(200, Math.max(1, Number(query.limit) || 24))
     const offset = Math.max(0, Number(query.offset) || 0)
 
-    const allRows = [.../** @type {Map<string, CatalogIndexRow>} */ (index).values()]
+    const allRows = [...(gateway?.current()?.index ?? index).values()]
     const scopedByMedia = allRows.filter((row) => {
+      if (usages.length && (row.revision ? !usages.some((usage) => row.usages.includes(usage)) : gatewayConfigured)) return false
       if (mediaType !== '') {
         if (row.media_type !== mediaType) return false
         if ((mediaType === 'video' || mediaType === 'image') && resolveResource(row.media_url, row.meta?.source_media_url) === null) {
@@ -343,8 +377,9 @@ export function createCloudCatalog(deps = {}) {
         if (!row.category) continue
         catCounts.set(row.category, (catCounts.get(row.category) || 0) + 1)
       }
-      const manifestOrder = Array.isArray(manifest?.categories)
-        ? manifest.categories.map((c) => c?.id).filter((id) => typeof id === 'string')
+      const categoryManifest = gateway?.current()?.manifest ?? manifest
+      const manifestOrder = Array.isArray(categoryManifest?.categories)
+        ? categoryManifest.categories.map((c) => c?.id).filter((id) => typeof id === 'string')
         : []
       const categories = []
       const seenCats = new Set()
@@ -382,6 +417,7 @@ export function createCloudCatalog(deps = {}) {
       limit,
       items: rows.slice(offset, offset + limit),
       ...(facets ? { facets } : {}),
+      ...(gatewayConfigured ? { version: String(gateway?.current()?.manifest.version ?? manifest?.version ?? '') } : {}),
     }
   }
 
@@ -391,15 +427,31 @@ export function createCloudCatalog(deps = {}) {
    * @param {string} id
    * @param {'media' | 'cover'} [which]
    */
-  function resolveCloudMedia(id, which = 'media') {
-    if (!ready()) {
+  function resolveCloudMedia(id, which = 'media', variant = '', revision = '', usage = 'share') {
+    if (!ready() && !(gateway && revision)) {
       throw new AssetsError('catalog-unavailable', 'cloud assets catalog is not built; run the build:cloud-catalog script')
     }
-    const row = getRow(String(id ?? '').trim())
-    if (!row) throw new AssetsError('catalog-not-found', 'cloud asset not found')
-    if (row.meta?.preview?.purpose === 'official-voice-preview') {
+    const safeId = String(id ?? '').trim()
+    const row = getRow(safeId)
+    const historical = Boolean(revision && gateway && revision !== row?.revision)
+    if (!row && !historical) throw new AssetsError('catalog-not-found', 'cloud asset not found')
+    if (row?.meta?.preview?.purpose === 'official-voice-preview') {
       throw new AssetsError('voice-preview-only', 'official voice previews are listen-only and cannot be saved')
     }
+    if (row?.revision || historical) {
+      // Resolve old composer pins against the Gateway's retained releases.
+      // A current row (or a bundled fallback) never substitutes its bytes.
+      const candidate = historical
+        ? { id: safeId, name: row?.name ?? safeId, revision: '', usages: [] }
+        : row
+      return gateway.resolve(candidate, usage, variant || (historical ? '' : row.default_variant), revision || row.revision).then((url) => {
+        if (which === 'cover') url = historical ? '' : row.cover_url
+        if (!url) throw new AssetsError('cloud-media-unavailable', 'cloud asset media is not available')
+        return mediaResult(url, candidate)
+      })
+    }
+    if (gatewayConfigured) throw new AssetsError('catalog-purpose-denied', 'asset requires an authorized catalog revision')
+    assertRevision(row, revision)
     let resolved
     if (which === 'cover') {
       resolved = resolveRowMedia(row.id, 'cover')
@@ -408,14 +460,34 @@ export function createCloudCatalog(deps = {}) {
       resolved = primaryMedia ?? (row.media_type === 'video' || row.media_type === 'image' ? null : resolveRowMedia(row.id, 'media'))
     }
     if (!resolved) throw new AssetsError('cloud-media-unavailable', 'cloud asset media is not available')
+    return mediaResult(resolved.url, row)
+  }
+
+  function readStylePrompt(id, revision, variant) {
+    if (gateway) return gateway.readStylePrompt(id, revision, variant)
+    if (gatewayConfigured || revision) throw new AssetsError('catalog-unavailable', 'public style authorization could not be verified')
+    const row = getRow(id)
+    if (row?.category !== 'style') throw new AssetsError('catalog-not-found', 'cloud style not found')
+    return row.meta?.prompt_text || row.description || row.name
+  }
+
+  function assertRevision(row, revision) {
+    if (revision && revision !== row.revision) {
+      throw new AssetsError('catalog-version-conflict', 'asset has changed; select it again')
+    }
+  }
+
+  function mediaResult(url, row) {
+    const rendition = row.variants?.find((v) => v.url === url)
     return {
       id: row.id,
       name: row.name,
       category: row.category,
       mediaType: row.media_type,
-      url: resolved.url,
+      url,
       coverUrl: row.cover_url || row.meta?.source_cover_url || '',
-      ext: extensionFor(resolved.url, ''),
+      ext: rendition?.format && /^[a-z0-9]{2,6}$/.test(rendition.format)
+        ? '.' + rendition.format : extensionFor(url, ''),
     }
   }
 
@@ -440,7 +512,7 @@ export function createCloudCatalog(deps = {}) {
     }
     const limit = Math.min(200, Math.max(1, Number(query.limit) || 24))
     const offset = Math.max(0, Number(query.offset) || 0)
-    const rows = [.../** @type {Map<string, CatalogIndexRow>} */ (index).values()]
+    const rows = [...(gateway?.current()?.index ?? index).values()]
       .filter((row) => row.category === CHARACTER_CATEGORY)
       // Every selected dimension must match: the eight chips narrow one query,
       // so a row has to satisfy all of them, not any one of them.
@@ -485,12 +557,14 @@ export function createCloudCatalog(deps = {}) {
    * that slice: a save finishing must never delete what another save staged.
    *
    * @param {string} id
-   * @param {{ type?: string, name?: string }} [options]
+   * @param {{ type?: string, name?: string, variant?: string, revision?: string }} [options]
    */
   async function saveToLocal(id, options = {}) {
     if (!library) throw new AssetsError('catalog-unavailable', 'local library is not available')
     const row = getRow(id)
     if (!row) throw new AssetsError('catalog-not-found', 'cloud asset not found')
+
+    assertRevision(row, options.revision)
 
     // 官方音色试听是 preview-only 用途：在任何网络请求、暂存目录、入库写入
     // 之前整行拒绝，不是只在 UI 藏按钮。已验证链接只允许播放，不允许落盘。
@@ -498,10 +572,20 @@ export function createCloudCatalog(deps = {}) {
       throw new AssetsError('voice-preview-only', 'official voice previews are listen-only and cannot be saved')
     }
 
+    const variant = options.variant || row.default_variant
+    if ((gatewayConfigured && !row.revision) || (row.revision && !row.usages.includes('save'))) {
+      throw new AssetsError('catalog-purpose-denied', 'asset is unavailable for this purpose')
+    }
     const explicitName = String(options.name ?? '').trim()
     // 若已存过该云端行且未指定重命名，直接复用返回现有资产
     if (!explicitName && typeof library.list === 'function') {
-      const existing = library.list().find((item) => item.source === `cloud:${row.id}`)
+      const existing = library.list().find((item) => {
+        if (typeof item.source !== 'string' || !item.source.startsWith('cloud:')) return false
+        const [oldId, savedRevision, savedVariant] = item.source.slice(6).split(':')
+        if (getRow(oldId)?.id !== row.id) return false
+        if (savedRevision) return savedRevision === row.revision && savedVariant === (variant || '')
+        return !options.revision && (!options.variant || options.variant === row.default_variant)
+      })
       if (existing) return existing
     }
 
@@ -523,10 +607,12 @@ export function createCloudCatalog(deps = {}) {
     /** A failed main-media slot: the row's content file never landed. */
     let mediaStagingFailed = null
 
-    const coverPrimary = row.cover_url
-    const coverFallback = row.meta?.source_cover_url
-    const mediaPrimary = row.media_url
-    const mediaFallback = row.meta?.source_media_url
+    const mediaPrimary = row.revision ? await gateway.resolve(row, 'save', variant) : row.media_url
+    const mediaFallback = row.revision ? '' : row.meta?.source_media_url
+    const selectedImage = row.revision && row.media_type === 'image' && options.variant
+    const coverPrimary = selectedImage ? mediaPrimary : row.cover_url
+    const coverFallback = selectedImage ? '' : row.meta?.source_cover_url
+    const digest = row.variants?.find((entry) => entry.key === variant)?.sha256
     /** Whether the row declared anything to fetch at all. A descriptor-only row
      *  declares nothing, which is why an empty file list stays legal for it. */
     const declaredLocators = Boolean(coverPrimary || coverFallback || mediaPrimary || mediaFallback)
@@ -539,9 +625,10 @@ export function createCloudCatalog(deps = {}) {
         const resolvedCover = resolveResource(coverPrimary, coverFallback)
         if (resolvedCover !== null) {
           try {
-            const stagedCover = await stageRemote(resolvedCover.url, `${targetName}-cover`, stagingScope)
+            const stagedCover = await stageRemote(resolvedCover.url, stagingScope,
+              row.revision ? 'image' : '', resolvedCover.url === mediaPrimary ? digest : undefined)
             if (stagedCover && !seenPaths.has(stagedCover)) {
-              const ext = extensionFor(resolvedCover.url, '')
+              const ext = row.revision ? extname(stagedCover) : extensionFor(resolvedCover.url, '')
               files.push({ real_path: stagedCover, original_name: `${targetName}-cover${ext}` })
               seenPaths.add(stagedCover)
             }
@@ -563,9 +650,9 @@ export function createCloudCatalog(deps = {}) {
             mediaStagingFailed = new AssetsError('cloud-media-unavailable', 'cloud asset media is not available')
           } else {
             try {
-              const stagedMedia = await stageRemote(resolvedMedia.url, targetName, stagingScope)
+              const stagedMedia = await stageRemote(resolvedMedia.url, stagingScope, row.revision ? row.media_type : '', digest)
               if (stagedMedia && !seenPaths.has(stagedMedia)) {
-                const ext = extensionFor(resolvedMedia.url, '')
+                const ext = row.revision ? extname(stagedMedia) : extensionFor(resolvedMedia.url, '')
                 files.push({ real_path: stagedMedia, original_name: `${targetName}${ext}` })
                 seenPaths.add(stagedMedia)
               }
@@ -598,7 +685,7 @@ export function createCloudCatalog(deps = {}) {
         description: descriptionFor(row),
         tags: row.tags ?? [],
         files,
-        source: `cloud:${row.id}`,
+        source: row.revision ? `cloud:${row.id}:${row.revision}:${variant || ''}` : `cloud:${row.id}`,
       })
 
       // library.add 对已消失的路径静默 continue；落地数少于声明数就是「已声明却未落地」。
@@ -617,7 +704,7 @@ export function createCloudCatalog(deps = {}) {
 
   /** Root of the staging area; one slice per save lives under it. */
   function stagingRoot() {
-    return join(catalogDir, '.staging')
+    return join(deps.cacheFile ? dirname(deps.cacheFile) : catalogDir, '.staging')
   }
 
   /**
@@ -630,18 +717,20 @@ export function createCloudCatalog(deps = {}) {
     return `${Date.now().toString(36)}-${stagingSeq.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
   }
 
-  /** @param {string} url @param {string} name @param {string} scope */
-  async function stageRemote(url, name, scope) {
+  async function stageRemote(url, scope, mediaType, digest) {
     const fetchFunc = getFetch()
     if (typeof fetchFunc !== 'function') {
       throw new AssetsError('remote-fetch-failed', 'remote asset download failed')
     }
     const staging = join(stagingRoot(), scope)
+    if (mediaType) await checkCatalogFilePath(join(staging, 'asset'), deps.trustedRoot || dirname(deps.cacheFile))
     mkdirSync(staging, { recursive: true, mode: 0o700 })
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), REMOTE_FETCH_TIMEOUT_MS)
     try {
-      const response = await fetchFunc(url, { signal: controller.signal })
+      const response = mediaType
+        ? await fetchPublishedMedia(url, { signal: controller.signal }, deps.fetchImpl)
+        : await fetchFunc(url, { signal: controller.signal })
       if (!response.ok) {
         throw new AssetsError('remote-fetch-failed', `remote asset answered HTTP ${response.status}`)
       }
@@ -649,11 +738,15 @@ export function createCloudCatalog(deps = {}) {
       if (Number.isFinite(declared) && declared > MAX_REMOTE_SAVE_BYTES) {
         throw new AssetsError('file-too-large', `remote asset exceeds ${MAX_REMOTE_SAVE_BYTES} bytes`)
       }
-      const buffer = Buffer.from(await response.arrayBuffer())
+      const buffer = mediaType
+        ? await readPublishedBody(response, MAX_REMOTE_SAVE_BYTES)
+        : Buffer.from(await response.arrayBuffer())
       if (buffer.byteLength > MAX_REMOTE_SAVE_BYTES) {
         throw new AssetsError('file-too-large', `remote asset exceeds ${MAX_REMOTE_SAVE_BYTES} bytes`)
       }
-      const ext = extensionFor(url, response.headers?.get?.('content-type') ?? '')
+      const ext = mediaType
+        ? checkPublishedMedia(buffer, mediaType, digest)
+        : extensionFor(url, response.headers?.get?.('content-type') ?? '')
       const target = join(staging, `${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`)
       writeFileAtomic(target, buffer)
       return target
@@ -693,7 +786,7 @@ export function createCloudCatalog(deps = {}) {
    */
   function clearStaging(scope) {
     const root = stagingRoot()
-    if (!existsSync(root)) return
+    if (!existsSync(root) || !lstatSync(root).isDirectory()) return
     const wanted = typeof scope === 'string' ? scope.trim() : ''
     if (wanted !== '') {
       // A scope is a name this module minted; anything else is not a path to follow.
@@ -702,6 +795,21 @@ export function createCloudCatalog(deps = {}) {
       sweepStaleSlices(root)
     }
     removeDirIfEmpty(root)
+  }
+
+  function gatewayPage(scope, page, version) {
+    const catalog = gateway?.current()
+    if (!catalog) return null
+    if (version && catalog.manifest.version !== version) {
+      throw new AssetsError('catalog-version-conflict', 'asset catalog updated; load the first page again')
+    }
+    const rows = catalog.scopes.get(scope)
+    if (!rows) throw new AssetsError('catalog-not-found', 'catalog page not found')
+    const { version: activeVersion, pageSize } = catalog.manifest
+    const totalPages = Math.ceil(rows.length / pageSize)
+    if (page >= Math.max(1, totalPages)) throw new AssetsError('catalog-not-found', 'catalog page not found')
+    return { version: activeVersion, scope, page, pageSize, total: rows.length, totalPages,
+      items: rows.slice(page * pageSize, (page + 1) * pageSize) }
   }
 
   return {
@@ -715,10 +823,50 @@ export function createCloudCatalog(deps = {}) {
     resolveMedia,
     resolveRowMedia,
     resolveCloudMedia,
+    readStylePrompt,
     saveToLocal,
     clearStaging,
     catalogDir,
+    gatewayPage,
+    gatewayRows: () => gateway?.current()?.scopes.get('all') ?? null,
+    gatewayEnabled: gatewayConfigured,
+    refreshGateway: () => gateway?.refresh(),
+    startGateway: () => gateway?.start(),
+    readyGatewayCache: () => gateway?.ready,
   }
+}
+
+// The legacy importer carries eight extensionless clips as "other". Accept a
+// recognized media container there too, but never store a CDN error page.
+function checkPublishedMedia(bytes, expected, digest) {
+  if (digest && (!/^[0-9a-f]{64}$/.test(digest) || createHash('sha256').update(bytes).digest('hex') !== digest)) {
+    throw new AssetsError('remote-fetch-failed', 'public asset failed its digest check')
+  }
+  const head = bytes.subarray(0, 16)
+  const riff = head.subarray(0, 4).toString('ascii') === 'RIFF'
+  const brand = head.subarray(8, 12).toString('ascii')
+  let ext = ''
+  if (expected === 'image' || expected === 'other') {
+    if (head.subarray(0, 3).toString('hex') === 'ffd8ff') ext = '.jpg'
+    else if (head.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') ext = '.png'
+    else if (riff && brand === 'WEBP') ext = '.webp'
+    else if (head.subarray(0, 6).toString('ascii') === 'GIF89a' || head.subarray(0, 6).toString('ascii') === 'GIF87a') ext = '.gif'
+    else if (head.subarray(4, 8).toString('ascii') === 'ftyp' && (brand === 'avif' || brand === 'avis')) ext = '.avif'
+  }
+  if (!ext && (expected === 'video' || expected === 'other') && head.length >= 12) {
+    if (['isom', 'iso2', 'mp41', 'mp42', 'avc1', 'qt  ', 'M4V ', 'dash'].includes(brand)
+        && head.subarray(4, 8).toString('ascii') === 'ftyp') ext = brand === 'qt  ' ? '.mov' : '.mp4'
+    else if (head.subarray(0, 4).toString('hex') === '1a45dfa3') ext = '.webm'
+  }
+  if (!ext && (expected === 'audio' || expected === 'other')) {
+    if (riff && brand === 'WAVE') ext = '.wav'
+    else if (head.subarray(0, 3).toString('ascii') === 'ID3' || (head[0] === 0xff && (head[1] & 0xe0) === 0xe0)) ext = '.mp3'
+    else if (head.subarray(0, 4).toString('ascii') === 'OggS') ext = '.ogg'
+    else if (head.subarray(0, 4).toString('ascii') === 'fLaC') ext = '.flac'
+    else if (head.subarray(4, 8).toString('ascii') === 'ftyp' && brand === 'M4A ') ext = '.m4a'
+  }
+  if (!ext) throw new AssetsError('remote-fetch-failed', 'public asset is not a supported media file')
+  return ext
 }
 
 /** @param {unknown} value */

@@ -1999,6 +1999,38 @@ button.omx-slot-add:hover,
 
 /* 内容区：本地 Tab 上传卡固定在左侧，右侧网格为独立两行高滚动区；
    高度刚好容纳两行（90px×2 + 行距 10px = 190px），不留多余空白 */
+.omx-ref-picker-cloud-search {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 12px 0;
+}
+.omx-ref-picker-cloud-search button {
+  min-block-size: 36px;
+}
+@media (max-width: 480px) {
+  .omx-mv-composer-outer .omx-mv-composer-root {
+    min-inline-size: 0;
+  }
+  .omx-mv-composer-root .omx-mv-toolbar-bar,
+  .omx-mv-composer-root .omx-media-config-controls {
+    flex-wrap: wrap;
+  }
+  .omx-mv-composer-root .omx-mv-toolbar-left {
+    flex-basis: 100%;
+  }
+  .omx-mv-composer-root .omx-mv-toolbar-right {
+    margin-inline-start: auto;
+  }
+  .omx-ref-picker-cloud-search button,
+  .omx-ref-picker-cloud-search [class*="SearchField-root"] {
+    min-block-size: 44px;
+  }
+  .omx-ref-picker-cloud-search [class*="SearchField-input"] {
+    font-size: 16px;
+  }
+}
 .omx-ref-picker-body {
   padding: 12px 14px;
   display: flex;
@@ -2201,7 +2233,7 @@ button.omx-slot-add:hover,
 }
 
 .omx-ref-picker-contract-chip {
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;

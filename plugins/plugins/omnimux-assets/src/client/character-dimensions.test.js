@@ -280,7 +280,7 @@ describe('The filter bar is wired to the feed, not to a local counter', () => {
     // A search used to send only the needle and the category, so picking 女性 and
     // then searching a male name still answered with male rows.
     assert.equal((feed.match(/dims: filterTokens,/g) ?? []).length, 2)
-    assert.match(feed, /\[queryApplied, open, category, subCategory, filterTokens, manifest, t\]/)
+    assert.match(feed, /\[queryApplied, open, category, subCategory, filterTokens, manifest, t, batchSize, version,/)
     assert.match(api, /for \(const token of query\.dims \?\? \[\]\) params\.append\('dims', token\)/)
     assert.match(api, /@param \{\{ q: string, category\?: string, subCategory\?: string, dims\?: string\[\]/)
   })

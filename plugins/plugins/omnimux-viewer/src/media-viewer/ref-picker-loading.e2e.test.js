@@ -76,11 +76,11 @@ describe('Issue #3012 追加需求：加载态与缩略图', () => {
   });
 
   it('prefers-reduced-motion 下关闭扫光与淡入', () => {
-    const rm = MEDIA_VIEWER_CSS.indexOf('prefers-reduced-motion');
-    assert.notEqual(rm, -1);
-    const slice = MEDIA_VIEWER_CSS.slice(rm, rm + 900);
-    assert.match(slice, /animation:\s*none;/);
-    assert.match(slice, /opacity:\s*1;/);
+    const rules = MEDIA_VIEWER_CSS.split('@media (prefers-reduced-motion: reduce)').slice(1);
+    const pickerRule = rules.find((rule) => rule.trimStart().startsWith('{\n  .omx-ref-picker-'));
+    assert.ok(pickerRule);
+    assert.match(pickerRule.slice(0, 900), /animation:\s*none;/);
+    assert.match(pickerRule.slice(0, 900), /opacity:\s*1;/);
   });
 
   it('无缓存且请求失败时渲染可重试错误态；加载态为骨架而非占位', () => {

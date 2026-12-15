@@ -122,9 +122,31 @@ export function assetForSlot(item, targetType) {
   };
 }
 
+export const CREATIVE_USAGES = new Set(['scene', 'costume', 'style', 'hair', 'pose', 'portrait', 'animal', 'furniture', 'accessory']);
+
+export async function resolveCatalogReference(ref, fetchImpl = fetch) {
+  const res = await fetchImpl(`/omnimux/assets/cloud/resolve?${new URLSearchParams(ref)}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Public asset unavailable');
+  const media = await res.json();
+  if (typeof media?.url !== 'string' || !media.url.startsWith('https://')) throw new Error('Public asset media unavailable');
+  return media.url;
+}
+
+export function withCatalogVariant(asset, variant) {
+  const catalogRef = { ...asset.catalogRef, variant: variant.key };
+  const params = new URLSearchParams({
+    id: catalogRef.id, which: 'media', revision: catalogRef.revision, variant: catalogRef.variant,
+  });
+  return { ...asset, catalogRef, url: `/omnimux/assets/cloud/media?${params}`, mime: pickerMimeOf(variant.url) || asset.mime };
+}
+
 /** Map one `/omnimux/assets/cloud/search` row. Media MIME must come from the media file, never the cover. */
 export function mapCloudAsset(c) {
-  const coverUrl = cloudPreviewUrl(c);
+  const usage = c.usages?.find((value) => CREATIVE_USAGES.has(value)) || '';
+  const catalogRef = c.revision ? { id: c.id, revision: c.revision, variant: c.default_variant || '', usage } : null;
+  const coverUrl = catalogRef
+    ? (c.thumb_url ? `/omnimux/assets/cloud/media?${new URLSearchParams({ id: c.id, which: 'cover', revision: c.revision })}` : '')
+    : cloudPreviewUrl(c);
   const mediaUrl = c.media_url || c.meta?.source_media_url || `/omnimux/assets/cloud/media?id=${encodeURIComponent(c.id)}&which=media`;
   const mediaMime = pickerMimeOf(c.media_url) || pickerMimeOf(c.meta?.source_media_url) || pickerMimeOf({ mime: c.mime || c.mime_type });
   const coverMime = pickerMimeOf(c.cover_url) || pickerMimeOf(coverUrl);
@@ -136,9 +158,14 @@ export function mapCloudAsset(c) {
     id: c.id,
     title: c.name || c.id,
     name: c.name || c.id,
-    url: mediaUrl,
-    thumbUrl: coverUrl || mediaUrl,
+    url: catalogRef
+      ? (catalogRef.usage ? `/omnimux/assets/cloud/media?${new URLSearchParams({
+          id: c.id, which: 'media', revision: c.revision, variant: catalogRef.variant,
+        })}` : '')
+      : mediaUrl,
+    thumbUrl: catalogRef ? coverUrl : coverUrl || mediaUrl,
     hasImageCover: Boolean(coverUrl && coverUrl !== mediaUrl),
+    ...(catalogRef ? { catalogRef, variants: c.variants ?? [] } : {}),
     type: pickerKindOf(mime, c.media_type),
     mime: mime || undefined,
     ...(Number.isFinite(c.size_bytes) ? { size: c.size_bytes } : (Number.isFinite(c.size) ? { size: c.size } : {})),
