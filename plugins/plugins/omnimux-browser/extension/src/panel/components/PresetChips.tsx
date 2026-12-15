@@ -83,8 +83,8 @@ export const PRESET_LIBRARY: Record<string, PresetChipItem[]> = {
     {
       id: 'tw_high_reply',
       icon: RocketIcon,
-      labelZh: '高赞神评',
-      labelEn: 'Viral Reply',
+      labelZh: '热门回复',
+      labelEn: 'Popular replies',
       promptTemplateZh: (s) =>
         appendUntrustedContext(
           '请针对当前推文，运用高赞截流公式（信息增量 × 情绪共鸣 × 表达清晰度），撰写 3 条不同风格的优质回复（数据补充型、反向思考型、幽默共鸣型），语言接地气、不讲套话、坚决杜绝机械AI味。',
@@ -119,8 +119,8 @@ export const PRESET_LIBRARY: Record<string, PresetChipItem[]> = {
     {
       id: 'tw_rewrite',
       icon: ScissorsIcon,
-      labelZh: '洗帖二创',
-      labelEn: 'Viral Rewrite',
+      labelZh: '改写二创',
+      labelEn: 'Post rewrite',
       promptTemplateZh: (s) =>
         appendUntrustedContext(
           '请根据当前推文的主题与逻辑骨架，结合最新全网视角，重构并改写为一篇文风鲜明、短句留白的原创爆款推文，严禁同质化抄袭感。',
@@ -273,8 +273,8 @@ export const PRESET_LIBRARY: Record<string, PresetChipItem[]> = {
     {
       id: 'tt_profile_diagnose',
       icon: ChartIcon,
-      labelZh: '账号诊断与选题',
-      labelEn: 'Account Diagnosis',
+      labelZh: '账号诊断',
+      labelEn: 'Account diagnosis',
       promptTemplateZh: (s) =>
         appendUntrustedContext(
           '请诊断当前 TikTok 账号的定位与内容结构：依据主页可见的作品与简介，判断其内容支柱（教育 / 娱乐 / 激励 / 带货）是否失衡，指出 3 个增长瓶颈、最该补的选题空档，并给出可直接执行的内容调整建议。',
@@ -291,8 +291,8 @@ export const PRESET_LIBRARY: Record<string, PresetChipItem[]> = {
     {
       id: 'tt_profile_collab',
       icon: TargetIcon,
-      labelZh: '合作价值与报价',
-      labelEn: 'Collab Valuation',
+      labelZh: '合作报价',
+      labelEn: 'Collab valuation',
       promptTemplateZh: (s) =>
         appendUntrustedContext(
           '请评估当前 TikTok 账号的合作价值：依据主页可见的粉丝量、互动表现与内容垂类判断其 KOL 层级（素人 / KOC / 腰部 / 头部 / 顶流），给出合理的商单报价区间及其调整因子（垂直度、独家、多平台、时效），报价必须标注口径：能参考的定价资料多为中文平台人民币口径，若没有 TikTok 直接对口的报价表，请说明折算依据并给出保守—乐观区间，不要给出单一确定数字。最后列出最适合合作的 3 类品牌与预期效果指标（每个数值标注估算口径）。',
@@ -309,8 +309,8 @@ export const PRESET_LIBRARY: Record<string, PresetChipItem[]> = {
     {
       id: 'tt_profile_benchmark',
       icon: FlameIcon,
-      labelZh: '对标竞品与选题',
-      labelEn: 'Competitor Gaps',
+      labelZh: '竞品分析',
+      labelEn: 'Competitor gaps',
       promptTemplateZh: (s) =>
         appendUntrustedContext(
           '请以当前 TikTok 账号为基准做赛道对标：用搜索获取 3-5 个同垂类对标账号的公开资料（能直接读到页面内容时优先读取），对比它们在选题、形式与节奏上的差异；拿不到的播放量、完播率等后台数据如实标注为「无公开数据」，不要估成精确值。最后列出 3 个更值得抢先做的选题方向，并说明各自的爆款潜力与切入方式。',
@@ -329,8 +329,8 @@ export const PRESET_LIBRARY: Record<string, PresetChipItem[]> = {
     {
       id: 'tt_hook_deconstruct',
       icon: ZapIcon,
-      labelZh: '黄金3秒钩子拆解',
-      labelEn: '3s Hook Teardown',
+      labelZh: '黄金 3 秒钩子拆解',
+      labelEn: '3s hook teardown',
       promptTemplateZh: (s) =>
         appendUntrustedContext(
           '请深度拆解当前 TikTok 视频前 3 秒的视觉反差、台词悬念与心理诱饵，提炼出 3 个可复用的短视频黄金起跑 Hook。',
@@ -347,8 +347,8 @@ export const PRESET_LIBRARY: Record<string, PresetChipItem[]> = {
     {
       id: 'tt_script_breakdown',
       icon: VideoIcon,
-      labelZh: '分镜脚本与逐字稿',
-      labelEn: 'Storyboard Script',
+      labelZh: '分镜脚本',
+      labelEn: 'Storyboard script',
       promptTemplateZh: (s) =>
         appendUntrustedContext(
           '请将当前视频拆解为标准分镜脚本表格，包含【镜头秒数】、【视觉动作】、【口播台词/音效】、【心理钩子】四列。',
@@ -365,8 +365,8 @@ export const PRESET_LIBRARY: Record<string, PresetChipItem[]> = {
     {
       id: 'tt_comment_reply',
       icon: QuoteIcon,
-      labelZh: '评论区高赞神评',
-      labelEn: 'Top Comment Hijack',
+      labelZh: '评论区热评',
+      labelEn: 'Top comment ideas',
       promptTemplateZh: () =>
         `针对该视频内容，生成 3 条极具网感、易引起广泛共鸣并被顶上前排的高赞神评。`,
       promptTemplateEn: () =>
@@ -395,8 +395,8 @@ export const PRESET_LIBRARY: Record<string, PresetChipItem[]> = {
     {
       id: 'gen_critique',
       icon: ZapIcon,
-      labelZh: '观点驳论与盲点',
-      labelEn: 'Counter Arguments',
+      labelZh: '反向思考',
+      labelEn: 'Counter arguments',
       promptTemplateZh: (s) =>
         appendUntrustedContext(
           '请对当前文章的核心论断进行批判性审视，列出 3 个潜在漏洞或反向思考角度。',

@@ -679,7 +679,7 @@ const MessageBody = memo(function MessageBody({
                 )}
                 <FormDraftCard
                   draft={parsed.draft}
-                  onFill={onFillDraft || (async () => ({ ok: false, message: '未配置填写通道' }))}
+                  onFill={onFillDraft || (async () => ({ ok: false, message: locale === 'en' ? 'Fill channel unavailable' : '未配置填写通道' }))}
                   locale={locale}
                 />
                 {parsed.after.trim() !== '' && (
@@ -1048,7 +1048,7 @@ export function App(): React.JSX.Element {
     const id = safeGetStorage('omnimux_default_workspace_id') || 'default'
     const name = safeGetStorage('omnimux_default_workspace_name') || ''
     const path = safeGetStorage('omnimux_default_workspace_path') || ''
-    return { id, name: name || '默认工作区', path }
+    return { id, name: name || (locale === 'en' ? 'Default workspace' : '默认工作区'), path }
   })
 
   const handleSwitchDshInstance = (inst: { id: string; port: number; name: string }) => {
@@ -2241,6 +2241,7 @@ export function App(): React.JSX.Element {
     running: copy.app.railRunning,
     done: copy.app.railDone,
     failed: copy.app.railFailed,
+    navigation: copy.app.railNavigation,
     taskN: copy.app.railTaskN,
     jumpTo: copy.app.railJumpTo,
   }), [copy])
@@ -2991,9 +2992,9 @@ export function App(): React.JSX.Element {
       try {
         return await chrome.runtime.sendMessage({
           type: 'FILL_FLOAT_STRUCTURED_DRAFT', payload: { fields },
-        }) ?? { ok: false, message: '未收到有效响应' }
+        }) ?? { ok: false, message: locale === 'en' ? 'No response received' : '未收到有效响应' }
       } catch {
-        return { ok: false, message: '页面暂时无法填写' }
+        return { ok: false, message: locale === 'en' ? 'Cannot fill this page right now' : '页面暂时无法填写' }
       }
     }
 
@@ -3005,13 +3006,13 @@ export function App(): React.JSX.Element {
           payload: { fields },
         })
         if (res) return res
-        return { ok: false, message: '未收到有效响应' }
+        return { ok: false, message: locale === 'en' ? 'No response received' : '未收到有效响应' }
       } catch (err) {
-        return { ok: false, message: err instanceof Error ? err.message : '与页面通信失败' }
+        return { ok: false, message: err instanceof Error ? err.message : (locale === 'en' ? 'Failed to reach page' : '与页面通信失败') }
       }
     }
 
-    return { ok: false, message: '未连接到宿主网页' }
+    return { ok: false, message: locale === 'en' ? 'No active tab connected' : '未连接到宿主网页' }
   }
 
   /**
@@ -3752,7 +3753,7 @@ export function App(): React.JSX.Element {
     }))
   }
 
-  const sessionMenuTitle = sessionTitle ?? (locale === 'en' ? 'New Chat' : '新会话')
+  const sessionMenuTitle = sessionTitle ?? (locale === 'en' ? 'New chat' : '新对话')
   const filteredSessions = useMemo(() => {
     if (!sessionSearchQuery.trim()) return sessionList
     const q = sessionSearchQuery.toLowerCase().trim()
@@ -3844,8 +3845,8 @@ export function App(): React.JSX.Element {
         {toastMessage && <div className="omnimux-toast-pill" role="status"><span>{toastMessage}</span></div>}
         <div className="settings-panel">
           <label>
-            <span>{locale === 'en' ? 'Connect Instance' : '连接实例'}</span>
-            <small>{locale === 'en' ? 'Select connected local service instance and port' : '选择连接的本地 OmniMux 或 DSH 服务实例'}</small>
+            <span>{locale === 'en' ? 'Connect instance' : '连接实例'}</span>
+            <small>{locale === 'en' ? 'Select local OmniMux instance' : '选择连接的本地 OmniMux 实例'}</small>
             <div style={{ gridColumn: '1 / -1', width: '100%', marginTop: '7px' }}>
               <WorkspaceSelector
                 bridgeConnected={state === 'connected'}
@@ -3917,7 +3918,7 @@ export function App(): React.JSX.Element {
             />
           </label>
           <label>
-            <span>{locale === 'en' ? 'Auth Token' : '鉴权 Token'}</span>
+            <span>{locale === 'en' ? 'Pairing token' : '配对令牌'}</span>
             <small>{locale === 'en' ? 'Pairing token required by every instance, local included; copy it from the app' : '任何实例都需要配对令牌（本机同样需要）；在应用侧复制后粘贴到此处'}</small>
             <input
               type="password"
@@ -3940,15 +3941,15 @@ export function App(): React.JSX.Element {
             </select>
           </label>
           <label>
-            <span>{locale === 'en' ? 'Appearance Theme' : '界面主题'}</span>
+            <span>{locale === 'en' ? 'Theme' : '界面主题'}</span>
             <small>{locale === 'en' ? 'Light, dark, or system theme' : '深浅色外观模式'}</small>
             <select
               value={themeSetting}
               onChange={(e) => updateThemeSetting(e.target.value as 'auto' | 'light' | 'dark')}
             >
-              <option value="auto">{locale === 'en' ? 'Auto (Follow Browser / System)' : '跟随系统 (自适应)'}</option>
-              <option value="dark">{locale === 'en' ? 'Dark Theme' : '深色模式'}</option>
-              <option value="light">{locale === 'en' ? 'Light Theme' : '浅色模式'}</option>
+              <option value="auto">{locale === 'en' ? 'Follow system' : '跟随系统（自适应）'}</option>
+              <option value="dark">{locale === 'en' ? 'Dark' : '深色模式'}</option>
+              <option value="light">{locale === 'en' ? 'Light' : '浅色模式'}</option>
             </select>
           </label>
           <label>
@@ -3977,8 +3978,8 @@ export function App(): React.JSX.Element {
             </select>
           </label>
           <label>
-            <span>{locale === 'en' ? 'Interface Text Scale' : '界面字号大小'}</span>
-            <small>{locale === 'en' ? 'Font scale ratio' : '微调字号大小与阅读比例'}</small>
+            <span>{locale === 'en' ? 'Text scale' : '界面字号'}</span>
+            <small>{locale === 'en' ? 'Adjust interface text scale' : '微调字号与阅读比例'}</small>
             <div className="settings-scale-bar">
               <button
                 type="button"
@@ -4007,108 +4008,107 @@ export function App(): React.JSX.Element {
             </div>
           </label>
         </div>
-        <section className="settings-panel feature-switch" aria-labelledby="omnimux-fab-setting">
-          <div id="omnimux-fab-setting" className="settings-card-heading">{copy.settings.fabSection}</div>
-          <label className="setting-toggle">
-            <span className="setting-toggle-copy">
-              <strong>{copy.settings.fabToggle}</strong>
-              <small>{copy.settings.fabToggleHelp}</small>
-            </span>
-            <input
-              className="setting-toggle-input"
-              type="checkbox"
-              checked={fabEnabled}
-              onChange={(event) => updateFeatureFlag(FEATURE_FLAG.fab, event.target.checked)}
-            />
-            <span className="setting-toggle-control" aria-hidden="true"><span /></span>
-          </label>
-        </section>
-        <section className="settings-panel feature-switch" aria-labelledby="omnimux-media-hover-setting">
-          <div id="omnimux-media-hover-setting" className="settings-card-heading">{copy.settings.mediaHoverSection}</div>
-          <label className="setting-toggle">
-            <span className="setting-toggle-copy">
-              <strong>{copy.settings.mediaHoverToggle}</strong>
-              <small>{copy.settings.mediaHoverToggleHelp}</small>
-            </span>
-            <input
-              className="setting-toggle-input"
-              type="checkbox"
-              checked={mediaHoverEnabled}
-              onChange={(event) => updateFeatureFlag(FEATURE_FLAG.mediaHover, event.target.checked)}
-            />
-            <span className="setting-toggle-control" aria-hidden="true"><span /></span>
-          </label>
-        </section>
-        <section className="settings-panel feature-switch" aria-labelledby="omnimux-velocity-setting">
-          <div id="omnimux-velocity-setting" className="settings-card-heading">{copy.settings.velocitySection}</div>
-          <label className="setting-toggle">
-            <span className="setting-toggle-copy">
-              <strong>{copy.settings.velocityToggle}</strong>
-              <small>{copy.settings.velocityToggleHelp}</small>
-            </span>
-            <input
-              className="setting-toggle-input"
-              type="checkbox"
-              checked={velocityEnabled}
-              onChange={(event) => updateFeatureFlag(FEATURE_FLAG.velocity, event.target.checked)}
-            />
-            <span className="setting-toggle-control" aria-hidden="true"><span /></span>
-          </label>
-          <div className="copilot-keywords">
-            <span className="setting-toggle-copy">
-              <strong id="copilot-keywords-title">{copy.settings.copilotKeywords}</strong>
-              <small>{copy.settings.copilotKeywordsHelp}</small>
-            </span>
-            <div className="keyword-tags-field" onClick={(event) => (event.currentTarget.querySelector('input') as HTMLInputElement | null)?.focus()}>
-              {keywordTags.map((tag) => (
-                <span className="keyword-tag" key={tag}>
-                  {tag}
-                  <button type="button" aria-label={copy.settings.copilotKeywordRemove(tag)} onClick={() => saveKeywordTags(keywordTags.filter((t) => t !== tag))}>×</button>
-                </span>
-              ))}
-              {keywordTags.length < MAX_KEYWORD_TAGS && (
-                <input
-                  aria-labelledby="copilot-keywords-title"
-                  value={keywordDraft}
-                  onChange={(event) => {
-                    const value = event.target.value
-                    if (/[,，、;；]/.test(value)) {
-                      saveKeywordTags(addKeywordTags(keywordTags, value))
-                      setKeywordDraft('')
-                    } else {
-                      setKeywordDraft(value)
-                    }
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                      event.preventDefault()
-                      commitKeywordDraft()
-                    } else if (event.key === 'Backspace' && keywordDraft === '' && keywordTags.length > 0) {
-                      saveKeywordTags(keywordTags.slice(0, -1))
-                    }
-                  }}
-                  onBlur={commitKeywordDraft}
-                  placeholder={keywordTags.length === 0 ? copy.settings.copilotKeywordsPlaceholder : ''}
-                />
-              )}
+        <section className="settings-panel feature-switch-group" aria-labelledby="omnimux-page-features-setting">
+          <div id="omnimux-page-features-setting" className="settings-card-heading">{copy.settings.pageFeaturesSection}</div>
+          <div className="feature-switch" id="omnimux-fab-setting">
+            <label className="setting-toggle">
+              <span className="setting-toggle-copy">
+                <strong>{copy.settings.fabToggle}</strong>
+                <small>{copy.settings.fabToggleHelp}</small>
+              </span>
+              <input
+                className="setting-toggle-input"
+                type="checkbox"
+                checked={fabEnabled}
+                onChange={(event) => updateFeatureFlag(FEATURE_FLAG.fab, event.target.checked)}
+              />
+              <span className="setting-toggle-control" aria-hidden="true"><span /></span>
+            </label>
+          </div>
+          <div className="feature-switch" id="omnimux-media-hover-setting">
+            <label className="setting-toggle">
+              <span className="setting-toggle-copy">
+                <strong>{copy.settings.mediaHoverToggle}</strong>
+                <small>{copy.settings.mediaHoverToggleHelp}</small>
+              </span>
+              <input
+                className="setting-toggle-input"
+                type="checkbox"
+                checked={mediaHoverEnabled}
+                onChange={(event) => updateFeatureFlag(FEATURE_FLAG.mediaHover, event.target.checked)}
+              />
+              <span className="setting-toggle-control" aria-hidden="true"><span /></span>
+            </label>
+          </div>
+          <div className="feature-switch" id="omnimux-velocity-setting">
+            <label className="setting-toggle">
+              <span className="setting-toggle-copy">
+                <strong>{copy.settings.velocityToggle}</strong>
+                <small>{copy.settings.velocityToggleHelp}</small>
+              </span>
+              <input
+                className="setting-toggle-input"
+                type="checkbox"
+                checked={velocityEnabled}
+                onChange={(event) => updateFeatureFlag(FEATURE_FLAG.velocity, event.target.checked)}
+              />
+              <span className="setting-toggle-control" aria-hidden="true"><span /></span>
+            </label>
+            <div className="copilot-keywords">
+              <span className="setting-toggle-copy">
+                <strong id="copilot-keywords-title">{copy.settings.copilotKeywords}</strong>
+                <small>{copy.settings.copilotKeywordsHelp}</small>
+              </span>
+              <div className="keyword-tags-field" onClick={(event) => (event.currentTarget.querySelector('input') as HTMLInputElement | null)?.focus()}>
+                {keywordTags.map((tag) => (
+                  <span className="keyword-tag" key={tag}>
+                    {tag}
+                    <button type="button" aria-label={copy.settings.copilotKeywordRemove(tag)} onClick={() => saveKeywordTags(keywordTags.filter((t) => t !== tag))}>×</button>
+                  </span>
+                ))}
+                {keywordTags.length < MAX_KEYWORD_TAGS && (
+                  <input
+                    aria-labelledby="copilot-keywords-title"
+                    value={keywordDraft}
+                    onChange={(event) => {
+                      const value = event.target.value
+                      if (/[,，、;；]/.test(value)) {
+                        saveKeywordTags(addKeywordTags(keywordTags, value))
+                        setKeywordDraft('')
+                      } else {
+                        setKeywordDraft(value)
+                      }
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                        event.preventDefault()
+                        commitKeywordDraft()
+                      } else if (event.key === 'Backspace' && keywordDraft === '' && keywordTags.length > 0) {
+                        saveKeywordTags(keywordTags.slice(0, -1))
+                      }
+                    }}
+                    onBlur={commitKeywordDraft}
+                    placeholder={keywordTags.length === 0 ? copy.settings.copilotKeywordsPlaceholder : ''}
+                  />
+                )}
+              </div>
             </div>
           </div>
-        </section>
-        <section className="settings-panel feature-switch" aria-labelledby="omnimux-poster-setting">
-          <div id="omnimux-poster-setting" className="settings-card-heading">{copy.settings.posterSection}</div>
-          <label className="setting-toggle">
-            <span className="setting-toggle-copy">
-              <strong>{copy.settings.posterToggle}</strong>
-              <small>{copy.settings.posterToggleHelp}</small>
-            </span>
-            <input
-              className="setting-toggle-input"
-              type="checkbox"
-              checked={posterEnabled}
-              onChange={(event) => updateFeatureFlag(FEATURE_FLAG.poster, event.target.checked)}
-            />
-            <span className="setting-toggle-control" aria-hidden="true"><span /></span>
-          </label>
+          <div className="feature-switch" id="omnimux-poster-setting">
+            <label className="setting-toggle">
+              <span className="setting-toggle-copy">
+                <strong>{copy.settings.posterToggle}</strong>
+                <small>{copy.settings.posterToggleHelp}</small>
+              </span>
+              <input
+                className="setting-toggle-input"
+                type="checkbox"
+                checked={posterEnabled}
+                onChange={(event) => updateFeatureFlag(FEATURE_FLAG.poster, event.target.checked)}
+              />
+              <span className="setting-toggle-control" aria-hidden="true"><span /></span>
+            </label>
+          </div>
         </section>
         <div className="settings-panel preference-toggles">
           <label className="setting-toggle">
@@ -4177,19 +4177,21 @@ export function App(): React.JSX.Element {
             />
             <span className="setting-toggle-control" aria-hidden="true"><span /></span>
           </label>
-          <div className="devtools-setting-details">
-            <p className="devtools-warning-note">{copy.settings.devtoolsWarning}</p>
-            <div className="devtools-status-row">
-              <span className="devtools-status-pill" data-attached={devToolsState?.attached === true ? 'true' : 'false'}>
-                {devToolsState?.attached === true
-                  ? copy.settings.devtoolsAttached(devToolsState.tabId)
-                  : copy.settings.devtoolsDetached}
-              </span>
-              {devToolsState?.error !== undefined && (
-                <span className="devtools-status-pill">{devToolsState.error}</span>
-              )}
+          {(settings.devtoolsEnabled || devToolsState?.attached === true || devToolsState?.error !== undefined) && (
+            <div className="devtools-setting-details">
+              <p className="devtools-warning-note">{copy.settings.devtoolsWarning}</p>
+              <div className="devtools-status-row">
+                <span className="devtools-status-pill" data-attached={devToolsState?.attached === true ? 'true' : 'false'}>
+                  {devToolsState?.attached === true
+                    ? copy.settings.devtoolsAttached(devToolsState.tabId)
+                    : copy.settings.devtoolsDetached}
+                </span>
+                {devToolsState?.error !== undefined && (
+                  <span className="devtools-status-pill">{devToolsState.error}</span>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
         <section className="relay-config" aria-labelledby="relay-title">
           <div className="relay-heading">
@@ -4392,8 +4394,8 @@ export function App(): React.JSX.Element {
                     window.parent?.postMessage({ type: 'COLLAPSE_WORKSTATION' }, parentOrigin)
                   }
                 }}
-                title={locale === 'en' ? "Collapse workstation (Esc)" : "收起工作台 (Esc)"}
-                aria-label={locale === 'en' ? "Collapse workstation (Esc)" : "收起工作台 (Esc)"}
+                title={locale === 'en' ? 'Collapse workstation (Esc)' : '收起工作台（Esc）'}
+                aria-label={locale === 'en' ? 'Collapse workstation (Esc)' : '收起工作台（Esc）'}
               >
                 <CloseIcon size={12} />
               </button>
@@ -4418,7 +4420,7 @@ export function App(): React.JSX.Element {
             <div className="sticky-bar-badge">
               <PlatformMarkIcon platform={pageScene.platform} size={11} />
             </div>
-            <span className="sticky-bar-title">{pageScene?.title || (locale === 'en' ? 'Active Page' : '当前浏览页面')}</span>
+            <span className="sticky-bar-title">{pageScene?.title || (locale === 'en' ? 'Active page' : '当前浏览页面')}</span>
           </div>
           <button
             type="button"
@@ -4426,7 +4428,7 @@ export function App(): React.JSX.Element {
             onClick={() => { void handleSaveToInspiration() }}
             disabled={saveInspirationStatus === 'saving'}
           >
-            <SaveIcon size={11} />
+            {saveInspirationStatus === 'saved' ? <CheckIcon size={11} /> : <SaveIcon size={11} />}
             <span>
               {saveButtonLabel({
                 // 成功态显示实际落库目标；其余状态跟随当前页面的 host 分类。
@@ -4447,7 +4449,7 @@ export function App(): React.JSX.Element {
               className="session-search-input"
               value={sessionSearchQuery}
               onChange={(e) => setSessionSearchQuery(e.target.value)}
-              placeholder={locale === 'en' ? 'Search...' : '搜索...'}
+              placeholder={locale === 'en' ? 'Search…' : '搜索…'}
               autoFocus
             />
           </div>
@@ -4472,7 +4474,7 @@ export function App(): React.JSX.Element {
                           }}>
                           <span className="session-icon"><MessageSquareIcon size={13} /></span>
                           <span className="session-title" title={title}>{title}</span>
-                          {isCurrent && <span className="session-active-check">✓</span>}
+                          {isCurrent && <span className="session-active-check" aria-hidden="true"><CheckIcon size={12} /></span>}
                         </button>
                       </li>
                     )
@@ -4489,7 +4491,7 @@ export function App(): React.JSX.Element {
               }}
             >
               <PlusSvgIcon size={13} />
-              <span>{locale === 'en' ? 'Start New Chat' : '开启新对话'}</span>
+              <span>{locale === 'en' ? 'New chat' : '新对话'}</span>
             </button>
           </div>
         </section>
@@ -4499,8 +4501,6 @@ export function App(): React.JSX.Element {
         {pageScene && (
           <div className="empty empty-hero-layout" style={{ width: '100%', margin: '8px auto 16px' }}>
             <div className="hero-card-stack-wrapper">
-              <div className="hero-card-stack-underlay underlay-2" />
-              <div className="hero-card-stack-underlay underlay-1" />
               <div className="page-hero-card youmind-exact-card">
                 {/* 1. 顶部真实封面大图 */}
                 <div className="hero-card-cover-box">
@@ -4523,13 +4523,13 @@ export function App(): React.JSX.Element {
                     <PlatformMarkIcon platform={pageScene.platform} size={11} />
                   </span>
                   <span className="hero-platform-text">
-                    {pageScene.platformLabel || (pageScene.platform === 'twitter' ? 'X (formerly Twitter)' : (pageScene.title ? 'Web' : 'OmniMux'))}
+                    {pageScene.platformLabel || (pageScene.platform === 'twitter' ? 'X' : (pageScene.title ? 'Web' : 'OmniMux'))}
                   </span>
                 </div>
 
                 {/* 3. 页面大标题 */}
                 <div className="hero-card-title" title={pageScene.title || ''}>
-                  {pageScene.title || (pageScene.author ? `@${pageScene.author}` : (locale === 'en' ? 'Active Page' : '当前浏览页面'))}
+                  {pageScene.title || (pageScene.author ? `@${pageScene.author}` : (locale === 'en' ? 'Active page' : '当前浏览页面'))}
                 </div>
 
                 {/* 4. 底部半悬浮保存药丸按钮 */}
@@ -4852,7 +4852,7 @@ export function App(): React.JSX.Element {
               }
               void addImageFiles(files)
             }}
-            placeholder={locale === 'en' ? 'Ask anything...' : '随便问点什么'}
+            placeholder={locale === 'en' ? 'Ask a question or give a task…' : '输入问题或指令…'}
             disabled={composerDisabled}
             rows={1}
           />

@@ -45,8 +45,8 @@ export const STYLES = `
   --inf-switch-track: var(--dsw-alias-bg-overlay);
   --inf-card-studio: var(--dsw-static-neutral-00);
   --inf-icon-tile: var(--dsw-static-neutral-850);
-  --inf-accent: var(--dsw-static-violet-400);
-  --inf-ring: var(--dsw-static-violet-400);
+  --inf-accent: var(--dsw-alias-brand-primary);
+  --inf-ring: var(--dsw-alias-brand-primary);
 }
 .omnimux-influencer-stage {
   position: relative;
@@ -112,7 +112,7 @@ export const STYLES = `
   flex: none;
 }
 .inf-side-eyebrow {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--inf-txt-3);
 }
@@ -222,7 +222,7 @@ export const STYLES = `
 .inf-contract-error {
   border-radius: 10px;
   padding: 8px 10px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   border: 1px solid var(--dsw-alias-state-error-primary);
   background: var(--dsw-alias-state-error-secondary);
@@ -279,7 +279,7 @@ export const STYLES = `
 .inf-acc-count {
   white-space: nowrap;
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--inf-txt-3);
 }
@@ -372,7 +372,7 @@ export const STYLES = `
   justify-content: center;
 }
 .inf-opt-label {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 15px;
   text-align: center;
   overflow: hidden;
@@ -447,7 +447,7 @@ export const STYLES = `
   padding: 5px 4px;
   border-radius: 9px;
   border: 1px solid transparent;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--inf-txt-2);
   display: inline-flex;
@@ -510,7 +510,7 @@ export const STYLES = `
   color: var(--inf-txt);
 }
 .inf-upload-box-hint {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 15px;
   color: var(--inf-txt-3);
 }
@@ -554,7 +554,7 @@ export const STYLES = `
   left: 4px;
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   background: var(--inf-scrim-strong);
   color: var(--inf-on-brand);
@@ -740,7 +740,7 @@ export const STYLES = `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--inf-txt-3);
 }
 .inf-summary-actions {
@@ -749,7 +749,7 @@ export const STYLES = `
   gap: 4px;
 }
 .inf-summary-text {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--inf-txt-2);
   word-break: break-word;
@@ -965,7 +965,7 @@ export const STYLES = `
   right: 8px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   background: var(--inf-scrim-strong);
   color: var(--inf-on-brand);
@@ -977,7 +977,7 @@ export const STYLES = `
   left: 8px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   background: var(--inf-scrim-strong);
   color: var(--inf-on-brand);
@@ -1090,7 +1090,7 @@ export const STYLES = `
 }
 .inf-history-progress-pct {
   position: absolute;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-primary);
@@ -1119,7 +1119,7 @@ export const STYLES = `
 .omnimux-influencer-stage .inf-history-badge {
   height: 22px;
   box-sizing: border-box;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 20px;
   padding: 0 8px;
   border-radius: 999px;
@@ -1227,7 +1227,7 @@ export const STYLES = `
   display: block;
 }
 .inf-mv-pct {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -1333,13 +1333,9 @@ export const STYLES = `
   gap: 8px;
 }
 .inf-drawer-chip {
-  padding: 4px 10px;
-  border-radius: 999px;
   font-size: 12px;
-  line-height: 16px;
-  background: var(--dsw-alias-bg-layer-2);
-  border: 1px solid var(--dsw-alias-border-l2);
-  color: var(--inf-txt);
+  line-height: 18px;
+  color: var(--inf-txt-2);
 }
 .inf-prompt-box {
   border-radius: 12px;
@@ -1461,7 +1457,7 @@ export const STYLES = `
   color: var(--inf-txt);
 }
 .inf-style-card-sub {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 15px;
   color: var(--inf-txt-3);
   display: -webkit-box;
@@ -1551,7 +1547,7 @@ export const STYLES = `
   gap: 4px;
 }
 .inf-field-label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--inf-txt-3);
 }
@@ -1683,8 +1679,20 @@ export const STYLES = `
   color: var(--inf-txt);
 }
 .inf-card-caption {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--inf-txt-2);
+}
+.inf-caps-line {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--inf-txt-2);
+}
+.inf-alert-inline {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary);
 }
 `
 

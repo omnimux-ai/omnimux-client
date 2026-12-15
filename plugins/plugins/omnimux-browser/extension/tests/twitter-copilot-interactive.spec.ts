@@ -122,9 +122,9 @@ describe('Twitter Copilot Interactive Suite', () => {
       expect(buttons.length).toBe(4)
 
       const text = container.textContent || ''
-      expect(text).toContain('高赞神评')
+      expect(text).toContain('热门回复')
       expect(text).toContain('干货洞察')
-      expect(text).toContain('洗帖二创')
+      expect(text).toContain('改写二创')
       expect(text).toContain('引用转推')
 
       // Emojis must be zero
@@ -139,7 +139,7 @@ describe('Twitter Copilot Interactive Suite', () => {
       })
       const btn = container.querySelector('.dom-fill-btn')
       expect(btn).not.toBeNull()
-      expect(btn?.getAttribute('data-label')).toBe('一键填写')
+      expect(btn?.getAttribute('data-label')).toBe('填入页面')
     })
   })
 

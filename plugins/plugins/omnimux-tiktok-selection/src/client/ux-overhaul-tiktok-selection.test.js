@@ -74,6 +74,7 @@ function loadModule(relPath) {
 }
 
 const { TiktokSelectionStage } = loadModule('./TiktokSelectionStage.jsx')
+const { DiscoveryPanel } = loadModule('./DiscoveryPanel.jsx')
 const { LibraryAssetsPanel } = loadModule('./LibraryAssetsPanel.jsx')
 const { ThreeGatePanel } = loadModule('./ThreeGatePanel.jsx')
 const { AutomationRiskPanel } = loadModule('./AutomationRiskPanel.jsx')
@@ -331,12 +332,74 @@ describe('omnimux-tiktok-selection UX overhaul (Issue #432)', () => {
     makeMockFetch()
     const stageUi = mount(h(TiktokSelectionStage, { t: tEn, visible: true }))
     await flushUi()
-    for (const tabLabel of [en.tabThreeGate, en.tabLibrary, en.tabAssets, en.tabAutomation, en.tabRiskSettings]) {
+    for (const tabLabel of [en.tabDiscovery, en.tabThreeGate, en.tabLibrary, en.tabAssets, en.tabAutomation, en.tabRiskSettings]) {
       await act(async () => { findTab(stageUi.host, tabLabel).click() })
       await flushUi()
       assert.equal(/[\u4e00-\u9fff]/.test(stageUi.host.textContent), false, `EN panel ${tabLabel} leaked CJK: ${stageUi.host.textContent}`)
     }
     stageUi.close()
+  })
+
+  it('DiscoveryPanel renders English results and drawer cleanly without CJK or IMG placeholders', async () => {
+    const prevFetch = globalThis.fetch
+    globalThis.fetch = async (url, init = {}) => {
+      const path = String(url).replace(/^\/omnimux\/tiktok-selection/, '').split('?')[0]
+      if ((init.method || 'GET').toUpperCase() === 'POST' && path === '/discovery/rank') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [{
+              productId: 'p-en-1',
+              rank: 1,
+              title: 'Travel Brush Set',
+              coverUrl: '',
+              priceDisplay: '$14.99',
+              totalSales: 12000,
+              sales7d: 850,
+              accelRatio: 1.35,
+              commissionRate: 12,
+              creatorsCount: 40,
+              rating: 4.8,
+              reviewCount: 310,
+              shopName: 'Glow Studio',
+              category: 'Beauty',
+              inLibrary: false,
+            }],
+            total: 1,
+            page: 1,
+            totalPages: 1,
+            cached: true,
+          }),
+        }
+      }
+      if (path.includes('/detail')) {
+        return { ok: true, status: 200, json: async () => ({ status: 'cached', product: { productId: 'p-en-1', title: 'Travel Brush Set' } }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    }
+    try {
+      const ui = mount(h(DiscoveryPanel, {
+        overview: { regions: [{ code: 'US', labelZh: '美国', labelEn: 'United States' }], categories: ['Beauty'], snapshots: [] },
+        t: tEn,
+        onNotify: () => {},
+      }))
+      try {
+        await flushUi()
+        await act(async () => { findButton(ui.host, en.queryRank).click() })
+        await flushUi()
+        assert.equal(ui.host.textContent.includes('IMG'), false)
+        assert.equal(/[\u4e00-\u9fff]/.test(ui.host.textContent), false, `EN DiscoveryPanel leaked CJK: ${ui.host.textContent}`)
+        await act(async () => { findButton(ui.host, 'Travel Brush Set').click() })
+        await flushUi()
+        assert.equal(document.body.textContent.includes('IMG'), false)
+        assert.equal(/[\u4e00-\u9fff]/.test(document.body.textContent), false, `EN Discovery drawer leaked CJK: ${document.body.textContent}`)
+      } finally {
+        ui.close()
+      }
+    } finally {
+      globalThis.fetch = prevFetch
+    }
   })
 
   it('ThreeGatePanel creates non-blocking tasks (awaitCompletion: false), exposes Stop, collapses raw JSON evidence, and avoids Badge variant=danger', async () => {

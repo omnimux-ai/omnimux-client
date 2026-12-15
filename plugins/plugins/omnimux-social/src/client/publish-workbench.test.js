@@ -246,7 +246,7 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       await act(async () => { host.querySelector('[data-mode-option="text"]')?.click() })
       await flushUi()
       assert.equal(host.querySelector('.omnimux-social-dropzone'), null, 'text-only mode must hide media dropzone')
-      assert.ok(host.textContent.includes(zh.pubMediaOnlyPublicHint))
+      assert.equal(host.querySelector('[data-visibility-readonly="public"]')?.textContent.trim(), zh.pubVisPublic)
     } finally {
       globalThis.fetch = prevFetch
       act(() => { root.unmount() })
@@ -436,7 +436,7 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       // Switch Bilibili to image mode -> visibility restricted to public only, titleMax cleared
       await act(async () => { host.querySelector('[data-mode-option="image"]').click() })
       await flushUi()
-      assert.ok(host.textContent.includes(zh.pubMediaOnlyPublicHint))
+      assert.equal(host.querySelector('[data-visibility-readonly="public"]')?.textContent.trim(), zh.pubVisPublic)
       assert.equal(host.textContent.includes('0 / 80'), false)
 
       // Select XHS, upload image, enforce over-limit title blocks Save Draft

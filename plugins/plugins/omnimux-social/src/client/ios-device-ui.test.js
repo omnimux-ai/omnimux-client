@@ -157,8 +157,8 @@ describe('iOS device React client components', () => {
 
     assert.equal(container.querySelector(`[aria-label="${zh.fieldProxy}"]`), null)
     const cloudBtn = [...container.querySelectorAll('button')].find((el) => el.textContent.includes(zh.deviceProviderCloud))
-    assert.ok(cloudBtn)
-    assert.equal(cloudBtn.disabled, true)
+    assert.equal(cloudBtn, undefined)
+    assert.ok(container.querySelector(`[aria-label="${zh.fieldDevice}"]`))
     assert.ok(container.textContent.includes('@ios_one'))
   })
 

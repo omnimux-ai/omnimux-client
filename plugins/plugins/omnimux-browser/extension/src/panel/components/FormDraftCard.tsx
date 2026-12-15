@@ -93,7 +93,7 @@ export const FormDraftCard = memo(function FormDraftCard({
       const res = await onFill(currentFields)
       if (res && res.ok) {
         setFillStatus('success')
-        setFillMsg(res.message || (isEn ? 'Filled!' : '已填写'))
+        setFillMsg(res.message || (isEn ? 'Filled' : '已填写'))
       } else {
         setFillStatus('error')
         setFillMsg(res?.message || (isEn ? 'Failed' : '填写失败'))
@@ -107,9 +107,9 @@ export const FormDraftCard = memo(function FormDraftCard({
 
   const getFillButtonLabel = () => {
     if (fillStatus === 'filling') return isEn ? 'Filling…' : '填写中…'
-    if (fillStatus === 'success') return fillMsg || (isEn ? 'Filled!' : '已填写')
+    if (fillStatus === 'success') return fillMsg || (isEn ? 'Filled' : '已填写')
     if (fillStatus === 'error') return fillMsg || (isEn ? 'Failed' : '填写失败')
-    return isEn ? 'Fill Form' : '一键填写'
+    return isEn ? 'Fill page' : '填入页面'
   }
 
   const getCopyButtonLabel = () => {
@@ -165,7 +165,7 @@ export const FormDraftCard = memo(function FormDraftCard({
       </div>
 
       <div className="draft-footer">
-        <div className="draft-meta">{totalChars} 字</div>
+        <div className="draft-meta">{isEn ? `${totalChars} chars` : `${totalChars} 字`}</div>
         <div className="draft-actions">
           <button
             type="button"

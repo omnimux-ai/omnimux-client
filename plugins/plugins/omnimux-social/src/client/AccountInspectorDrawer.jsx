@@ -376,18 +376,6 @@ export function AccountInspectorDrawer({
         <div className="omnimux-social-drawer-section">
           <div className="omnimux-social-card-head">
             <h3 className="omnimux-social-section-title">{t('inspectorSectionEnv')}</h3>
-            <div className="omnimux-social-acc-status-wrap">
-              {isDevice ? (
-                account.deviceLeaseAccountId === account.id && (
-                  <span className="omnimux-social-running-pill">{t('deviceStatusBusy')}</span>
-                )
-              ) : (
-                account.profileRunning && (
-                  <span className="omnimux-social-running-pill">{t('windowRunning')}</span>
-                )
-              )}
-              {renderLoginStatus()}
-            </div>
           </div>
           {isDevice ? (
             <>
@@ -422,7 +410,7 @@ export function AccountInspectorDrawer({
                       {account.profileId ? (account.profileName || account.profileId) : t('envStatusUnassigned')}
                     </span>
                     {personaLabel && (
-                      <span className="omnimux-social-acc-meta-pill">{personaLabel}</span>
+                      <span className="omnimux-social-muted-tag">{personaLabel}</span>
                     )}
                   </div>
                   {account.profileId ? (
@@ -610,7 +598,11 @@ export function AccountInspectorDrawer({
             {(cons.checks || []).map((chk) => (
               <div key={chk.id} className="omnimux-social-check-item">
                 <span>{chk.message}</span>
-                <Badge variant={consistencyBadgeVariant(chk.level)}>{consistencyLabel(chk.level, t)}</Badge>
+                {chk.level === 'pass' ? (
+                  <span className="omnimux-social-muted-tag">{consistencyLabel(chk.level, t)}</span>
+                ) : (
+                  <Badge variant={consistencyBadgeVariant(chk.level)}>{consistencyLabel(chk.level, t)}</Badge>
+                )}
               </div>
             ))}
           </div>

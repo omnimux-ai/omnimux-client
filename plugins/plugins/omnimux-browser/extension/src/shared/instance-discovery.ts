@@ -162,7 +162,7 @@ export const INSTANCE_SELECTOR_COPY = {
     refresh: '刷新',
     customPort: '自定义端口',
     customPortPlaceholder: '端口号',
-    customConfirm: '确定',
+    customConfirm: '添加',
   },
   en: {
     selectInstance: 'Select instance',

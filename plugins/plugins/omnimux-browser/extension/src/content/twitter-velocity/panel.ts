@@ -1,6 +1,5 @@
 import { formatMetricNumber } from './algorithm.ts'
 import type { TweetVelocityData } from './types.ts'
-import { fillHostInput } from '../dom-fill.ts'
 
 let activePanel: HTMLElement | null = null
 
@@ -39,33 +38,45 @@ export function showVelocityPanel(badgeEl: HTMLElement, data: TweetVelocityData,
     document.body.appendChild(panel)
   }
 
-  const tierLabel = data.tier === 'viral' ? '爆款' : data.tier === 'surging' ? '飙升' : '正常'
-  const tagColor = data.tier === 'viral' ? '#ffb193' : data.tier === 'surging' ? '#fbd38d' : '#a9b6c8'
+  const isEn = !document.documentElement.lang.toLowerCase().startsWith('zh')
+    && !(navigator.language || '').toLowerCase().startsWith('zh')
+  const tierLabel = isEn
+    ? (data.tier === 'viral' ? 'Viral' : data.tier === 'surging' ? 'Surging' : 'Steady')
+    : (data.tier === 'viral' ? '爆款' : data.tier === 'surging' ? '飙升' : '正常')
+  const tierMod = data.tier === 'viral' ? 'viral' : data.tier === 'surging' ? 'surging' : 'normal'
   const paceStr = `${formatMetricNumber(data.pace)}/h`
   const viewsStr = formatMetricNumber(data.views)
-  const hoursStr = data.hoursAlive >= 24
-    ? `${(data.hoursAlive / 24).toFixed(1).replace(/\.0$/, '')}天前`
-    : `${data.hoursAlive.toFixed(data.hoursAlive >= 10 ? 0 : 1).replace(/\.0$/, '')}小时前`
+  const hoursVal = data.hoursAlive >= 24
+    ? (data.hoursAlive / 24).toFixed(1).replace(/\.0$/, '')
+    : data.hoursAlive.toFixed(data.hoursAlive >= 10 ? 0 : 1).replace(/\.0$/, '')
+  const hoursStr = isEn
+    ? (data.hoursAlive >= 24 ? `${hoursVal}d ago` : `${hoursVal}h ago`)
+    : (data.hoursAlive >= 24 ? `${hoursVal} 天前` : `${hoursVal} 小时前`)
 
   panel.innerHTML = `
     <div class="omnimux-velocity-panel__header">
-      <div class="omnimux-velocity-panel__title">推特爆速指标</div>
-      <div class="omnimux-velocity-panel__tag" style="color:${tagColor}; background:${tagColor}22;">${tierLabel}</div>
+      <div class="omnimux-velocity-panel__title">${isEn ? 'Post velocity' : '热度增速'}</div>
+      ${data.tier === 'normal'
+        ? `<span class="omnimux-velocity-panel__tier-text">${tierLabel}</span>`
+        : `<div class="omnimux-velocity-panel__tag omnimux-velocity-panel__tag--${tierMod}">${tierLabel}</div>`}
     </div>
     <div class="omnimux-velocity-panel__metric">
       <div class="omnimux-velocity-panel__pace">${paceStr}</div>
-      <div class="omnimux-velocity-panel__meta">· 浏览 ${viewsStr} · ${hoursStr}</div>
+      <div class="omnimux-velocity-panel__meta">
+        <span>${isEn ? `Views ${viewsStr}` : `浏览 ${viewsStr}`}</span>
+        <span>${hoursStr}</span>
+      </div>
     </div>
     <div class="omnimux-velocity-panel__exposure-box">
-      <span class="omnimux-velocity-panel__exposure-label">抢评预估截流曝光</span>
-      <span class="omnimux-velocity-panel__exposure-val">${data.predictedExposure.toLocaleString()} 次</span>
+      <span class="omnimux-velocity-panel__exposure-label">${isEn ? 'Estimated reach' : '预估回复曝光'}</span>
+      <span class="omnimux-velocity-panel__exposure-val">${isEn ? data.predictedExposure.toLocaleString() : `${data.predictedExposure.toLocaleString()} 次`}</span>
     </div>
     <div class="omnimux-velocity-panel__actions">
       <button type="button" class="omnimux-velocity-btn omnimux-velocity-btn--primary" id="omnimux-velocity-comment-btn">
-        一键抢评
+        ${isEn ? 'Quick reply' : '快速回复'}
       </button>
       <button type="button" class="omnimux-velocity-btn omnimux-velocity-btn--secondary" id="omnimux-velocity-quote-btn">
-        引用转发
+        ${isEn ? 'Quote post' : '引用转发'}
       </button>
     </div>
   `
@@ -94,25 +105,15 @@ export function showVelocityPanel(badgeEl: HTMLElement, data: TweetVelocityData,
 }
 
 async function handleOneClickComment(tweetEl: HTMLElement, _data: TweetVelocityData): Promise<void> {
-  // 1. Trigger reply button if reply box is not open
   const replyBtn = tweetEl.querySelector('button[data-testid="reply"], div[data-testid="reply"]') as HTMLElement | null
   if (replyBtn) {
     replyBtn.click()
   }
 
-  // 2. Wait for tweet textbox to appear
   await new Promise((r) => setTimeout(r, 400))
 
-  // 3. Draft high quality comment
-  const highQualityReplies = [
-    `非常有洞察！特别是从增速与长尾效应的角度看，数据反馈很真实。`,
-    `核心逻辑很扎实。这类热点往往在起爆初期最关键，补充一个视角：前排互动带来的截流增量相当可观。`,
-    `值得深入思考！赞同这个判断，执行细节上节奏把控确实是关键点。`,
-  ]
-  const chosen = highQualityReplies[Math.floor(Math.random() * highQualityReplies.length)]
-
-  // 4. Fill into tweet textbox
-  await fillHostInput(chosen, 'twitter')
+  const replyBox = document.querySelector('[data-testid="tweetTextarea_0"]') as HTMLElement | null
+  replyBox?.focus()
 }
 
 async function handleQuoteTweet(tweetEl: HTMLElement, _data: TweetVelocityData): Promise<void> {

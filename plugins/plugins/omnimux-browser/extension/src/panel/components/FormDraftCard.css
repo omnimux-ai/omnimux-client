@@ -26,11 +26,8 @@
 }
 
 .draft-target-badge {
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.05);
-  color: var(--ink, #111111);
+  font-size: 12px;
+  color: var(--muted, #666666);
 }
 
 .draft-tabs {
@@ -65,7 +62,7 @@
 }
 
 .draft-field-label {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--muted, #666666);
   margin-bottom: 4px;
@@ -103,7 +100,7 @@
 }
 
 .draft-meta {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted, #888888);
 }
 

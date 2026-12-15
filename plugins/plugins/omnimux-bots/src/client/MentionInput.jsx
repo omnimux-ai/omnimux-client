@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Badge, Button, ComposerCard, createPortalSafe } from 'dsh-ui-kit'
+import { Button, ComposerCard, createPortalSafe } from 'dsh-ui-kit'
 import { BotAvatar } from './avatar-art.jsx'
 
 const ADDRESS_BEFORE_RE = /[a-z0-9_./]/i
@@ -356,7 +356,7 @@ export function MentionInput({
             <span className="omx-mention-option-main">
               {candidate.bot && <BotAvatar bot={candidate.bot} size={16} />}
               <span className="omx-mention-option-name">{`@${candidate.name}`}</span>
-              {candidate.role && <Badge size="sm" variant="neutral">{candidate.role}</Badge>}
+              {candidate.role && <span className="omx-bot-caption">{candidate.role}</span>}
             </span>
           </Button>
         })}

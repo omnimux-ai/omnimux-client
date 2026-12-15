@@ -125,12 +125,11 @@ export function ModelConfigPanel({
       <div className="inf-models-head">
         <div>
           <h2 className="inf-models-title">{t('Models configuration')}</h2>
-          <p className="inf-models-subtitle">{t('Models subtitle')}</p>
         </div>
         <div className="inf-row-wrap">
-          <Badge variant={isSignedIn ? 'success' : 'warning'} size="sm">
-            {isSignedIn ? t('Hub signed in') : t('Hub not signed in')}
-          </Badge>
+          {!isSignedIn ? (
+            <Badge variant="warning" size="sm">{t('Hub not signed in')}</Badge>
+          ) : null}
           <Button size="sm" variant="secondary" disabled={saving} onClick={() => onResetDefaults()}>
             {t('Reset defaults')}
           </Button>
@@ -194,12 +193,9 @@ export function ModelConfigPanel({
                   {state.status === 'delisted' ? (
                     <Badge variant="error" size="sm">{t('Delisted')}: {state.configuredModel}</Badge>
                   ) : null}
-                  {state.status === 'default' || !state.configuredModel ? (
-                    <Badge variant="info" size="sm">{t('Hub default')}</Badge>
-                  ) : (
-                    <Badge variant="brand" size="sm">{t('Custom')}</Badge>
-                  )}
-                  <Badge variant="neutral" size="sm">{t(meta.badgeKey)}</Badge>
+                  <span className="inf-card-caption">
+                    {t(state.status === 'default' || !state.configuredModel ? 'Hub default' : 'Custom')}
+                  </span>
                 </span>
               </div>
 
@@ -231,11 +227,7 @@ export function ModelConfigPanel({
               </div>
 
               {pills.length > 0 ? (
-                <div className="inf-caps-row">
-                  {pills.map((pill) => (
-                    <Badge key={pill} variant="neutral" size="sm">{pill}</Badge>
-                  ))}
-                </div>
+                <p className="inf-caps-line">{pills.join('  ')}</p>
               ) : null}
             </section>
           )

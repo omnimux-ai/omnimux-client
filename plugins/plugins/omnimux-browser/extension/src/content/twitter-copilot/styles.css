@@ -109,7 +109,7 @@
 }
 
 .omnimux-copilot-dropdown__badge {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
   background: rgba(255, 255, 255, 0.08);
   color: rgba(255, 255, 255, 0.85);
@@ -191,7 +191,7 @@
 }
 
 .omnimux-copilot-menu-item__desc {
-  font-size: 11px;
+  font-size: 12px;
   color: #a1a1aa;
   line-height: 15px;
   margin-top: 2px;

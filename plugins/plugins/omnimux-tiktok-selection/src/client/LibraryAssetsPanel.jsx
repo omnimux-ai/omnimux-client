@@ -7,7 +7,6 @@ import {
   EmptyState,
   InputField,
   ModalDialog,
-  StatBar,
   Tabs,
 } from 'dsh-ui-kit'
 import { api } from './api.js'
@@ -260,17 +259,6 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
 
   return (
     <div className="omnimux-ttsel-stack-16">
-      {!assetsOnly && overview?.stats && (
-        <StatBar
-          items={[
-            { key: 'total', label: t('statLibraryTotal'), value: String(overview.stats.libraryTotal) },
-            { key: 'approved', label: t('statApprovedCount'), value: String(overview.stats.approvedCount) },
-            { key: 'pending', label: t('statPendingCount'), value: String(overview.stats.pendingCount) },
-            { key: 'assets', label: t('statAssetsReady'), value: String(overview.stats.assetsReadyCount) },
-          ]}
-        />
-      )}
-
       <div className="omnimux-ttsel-card">
         <div className="omnimux-ttsel-grid">
           <InputField label={t('queryLabel')} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('queryPlaceholder')} />
@@ -415,11 +403,17 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
                           {item.coverUrl ? (
                             <img className="omnimux-ttsel-thumb" src={item.coverUrl} alt="" />
                           ) : (
-                            <div className="omnimux-ttsel-thumb">IMG</div>
+                            <div className="omnimux-ttsel-thumb" aria-hidden="true">
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                                <rect x="3" y="4" width="18" height="16" rx="2" />
+                                <circle cx="8.5" cy="9.5" r="1.5" />
+                                <path d="m21 15-4.5-4.5L7 20" />
+                              </svg>
+                            </div>
                           )}
                           <div>
                             <div className="omnimux-ttsel-title-clamp">{item.title}</div>
-                            {item.syncedProductId && <Badge variant="success">{t('syncedBadge')}</Badge>}
+                            {item.syncedProductId && <span className="omnimux-ttsel-status-ok">{t('syncedBadge')}</span>}
                           </div>
                         </div>
                       </td>
@@ -437,10 +431,22 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
                           : '—'}
                       </td>
                       <td>
-                        <Badge variant={selMeta.variant}>{selMeta.label}</Badge>
+                        {item.selectionStatus === 'recheck' || item.selectionStatus === 'rejected' ? (
+                          <Badge variant={selMeta.variant}>{selMeta.label}</Badge>
+                        ) : (
+                          <span className={item.selectionStatus === 'approved' ? 'omnimux-ttsel-status-ok' : 'omnimux-ttsel-status-text'}>
+                            {selMeta.label}
+                          </span>
+                        )}
                       </td>
                       <td>
-                        <Badge variant={assetMeta.variant}>{assetMeta.label}</Badge>
+                        {item.assetStatus === 'generating' || item.assetStatus === 'partial' || item.assetStatus === 'failed' || item.assetStatus === 'script_ready' ? (
+                          <Badge variant={assetMeta.variant}>{assetMeta.label}</Badge>
+                        ) : (
+                          <span className={item.assetStatus === 'ready' ? 'omnimux-ttsel-status-ok' : 'omnimux-ttsel-status-text'}>
+                            {assetMeta.label}
+                          </span>
+                        )}
                       </td>
                       <td className="omnimux-ttsel-num">
                         {(item.generatedImages || []).filter((x) => x.status === 'ready').length}/10 {' '}
@@ -609,12 +615,12 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
                         ) : (
                           <div className="omnimux-ttsel-label">{slot.error || t('slotFailedLabel')}</div>
                         )}
-                        <div className="omnimux-ttsel-row">
-                          <Badge variant={slot.status === 'ready' ? 'success' : 'error'}>
-                            {slot.status === 'ready' ? t('slotReadyLabel') : t('slotFailedLabel')}
-                          </Badge>
-                          {slot.model && <span className="omnimux-ttsel-label">{slot.model}</span>}
-                        </div>
+                        {(slot.status !== 'ready' || slot.model) && (
+                          <div className="omnimux-ttsel-row">
+                            {slot.status !== 'ready' && <Badge variant="error">{t('slotFailedLabel')}</Badge>}
+                            {slot.model && <span className="omnimux-ttsel-label">{slot.model}</span>}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -688,12 +694,12 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
                         ) : (
                           <div className="omnimux-ttsel-label">{slot.error || t('slotFailedLabel')}</div>
                         )}
-                        <div className="omnimux-ttsel-row">
-                          <Badge variant={slot.status === 'ready' ? 'success' : 'error'}>
-                            {slot.status === 'ready' ? t('slotReadyLabel') : t('slotFailedLabel')}
-                          </Badge>
-                          {slot.model && <span className="omnimux-ttsel-label">{slot.model}</span>}
-                        </div>
+                        {(slot.status !== 'ready' || slot.model) && (
+                          <div className="omnimux-ttsel-row">
+                            {slot.status !== 'ready' && <Badge variant="error">{t('slotFailedLabel')}</Badge>}
+                            {slot.model && <span className="omnimux-ttsel-label">{slot.model}</span>}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>

@@ -44,8 +44,8 @@ const ZH: TiktokCopy = {
     save: '收藏到灵感库',
   },
   failed: (outcome) => {
-    if (outcome.code === 'unreachable') return '未连接 OmniMux 主程序，请先启动后再试'
-    if (outcome.code === 'timeout') return '主程序响应超时，请稍后重试'
+    if (outcome.code === 'unreachable') return '未连接 OmniMux 桌面端，请先启动后再试'
+    if (outcome.code === 'timeout') return 'OmniMux 桌面端响应超时，请稍后重试'
     return outcome.detail !== undefined && outcome.detail !== '' ? outcome.detail : '操作失败，请重试'
   },
   noTarget: '这一页没有可操作的作品',
@@ -59,9 +59,9 @@ const EN: TiktokCopy = {
     save: 'Save to library',
   },
   failed: (outcome) => {
-    if (outcome.code === 'unreachable') return 'OmniMux is not running — start it and retry'
-    if (outcome.code === 'timeout') return 'OmniMux did not answer in time — try again'
-    return outcome.detail !== undefined && outcome.detail !== '' ? outcome.detail : 'That did not work — try again'
+    if (outcome.code === 'unreachable') return 'OmniMux is not running. Start it and retry.'
+    if (outcome.code === 'timeout') return 'OmniMux did not answer in time. Try again.'
+    return outcome.detail !== undefined && outcome.detail !== '' ? outcome.detail : 'That did not work. Try again.'
   },
   noTarget: 'No post to act on here',
 }

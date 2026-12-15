@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Badge,
   Button,
   CopyButton,
   Drawer,
@@ -45,37 +44,43 @@ const SNAPSHOT_DEFAULT_COLS = {
   category: false,
 }
 
-const COL_LABELS = {
-  rank: '排名',
-  price: '价格',
-  totalSales: '总销量',
-  rating: '评分',
-  sales7d: '7 天销量',
-  periodGmv: '期间 GMV',
-  accel: '加速倍数',
-  commission: '佣金率',
-  creators: '达人数',
-  shopName: '店铺名称',
-  category: '类目',
+function getColLabels(t) {
+  return {
+    rank: t('colRank'),
+    price: t('colPrice'),
+    totalSales: t('colTotalSales'),
+    rating: t('colRating'),
+    sales7d: t('colSales7d'),
+    periodGmv: t('colPeriodGmv'),
+    accel: t('colAccel'),
+    commission: t('colCommission'),
+    creators: t('colCreators'),
+    shopName: t('colShopName'),
+    category: t('colCategory'),
+  }
 }
 
-const LIVE_SORT_OPTIONS = [
-  { value: 'totalSales:desc', label: '销量降序' },
-  { value: 'totalSales:asc', label: '销量升序' },
-  { value: 'priceMin:asc', label: '价格升序' },
-  { value: 'priceMin:desc', label: '价格降序' },
-  { value: 'rating:desc', label: '评分降序' },
-]
+function getLiveSortOptions(t) {
+  return [
+    { value: 'totalSales:desc', label: t('sortSalesDesc') },
+    { value: 'totalSales:asc', label: t('sortSalesAsc') },
+    { value: 'priceMin:asc', label: t('sortPriceAsc') },
+    { value: 'priceMin:desc', label: t('sortPriceDesc') },
+    { value: 'rating:desc', label: t('sortRatingDesc') },
+  ]
+}
 
-const SNAPSHOT_SORT_OPTIONS = [
-  { value: 'sales7d:desc', label: '7 天销量降序' },
-  { value: 'accelRatio:desc', label: '加速倍数降序' },
-  { value: 'commissionRate:desc', label: '佣金率降序' },
-  { value: 'periodGmv:desc', label: '期间 GMV 降序' },
-  { value: 'totalSales:desc', label: '总销量降序' },
-  { value: 'priceMin:asc', label: '价格升序' },
-  { value: 'priceMin:desc', label: '价格降序' },
-]
+function getSnapshotSortOptions(t) {
+  return [
+    { value: 'sales7d:desc', label: t('sortSales7dDesc') },
+    { value: 'accelRatio:desc', label: t('sortAccelDesc') },
+    { value: 'commissionRate:desc', label: t('sortCommissionDesc') },
+    { value: 'periodGmv:desc', label: t('sortPeriodGmvDesc') },
+    { value: 'totalSales:desc', label: t('sortTotalSalesDesc') },
+    { value: 'priceMin:asc', label: t('sortPriceAsc') },
+    { value: 'priceMin:desc', label: t('sortPriceDesc') },
+  ]
+}
 
 function productCacheKey(product, fallbackRegion = 'US') {
   const reg = String(product?.region || fallbackRegion || 'US').trim().toUpperCase()
@@ -87,11 +92,16 @@ function parseSortValue(sortValue) {
   return { sortField, sortDir: sortDir === 'asc' ? 'asc' : 'desc' }
 }
 
-function fmtNum(v) {
+function fmtNum(v, isEn = false) {
   if (v === null || v === undefined || v === '') return '—'
   const n = Number(v)
   if (!Number.isFinite(n)) return '—'
-  if (n >= 10000) return `${(n / 10000).toFixed(1)}万`
+  if (isEn) {
+    if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`
+    if (n >= 1000) return `${(n / 1000).toFixed(1)}k`
+  } else if (n >= 10000) {
+    return `${(n / 10000).toFixed(1)}万`
+  }
   return n.toLocaleString('en-US')
 }
 
@@ -164,28 +174,35 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
   const [importing, setImporting] = useState(false)
   const [ingestingId, setIngestingId] = useState('')
 
+  const isEn = t('allOption') === 'All'
+  const colLabels = useMemo(() => getColLabels(t), [t])
+  const liveSortOptions = useMemo(() => getLiveSortOptions(t), [t])
+  const snapshotSortOptions = useMemo(() => getSnapshotSortOptions(t), [t])
   const snapshots = overview?.snapshots || []
   const regionOptions = useMemo(
-    () => (overview?.regions || [{ code: 'US', labelZh: '美国' }]).map((r) => ({ value: r.code, label: `${r.labelZh} (${r.code})` })),
-    [overview]
+    () => (overview?.regions || [{ code: 'US', labelZh: t('regionUs'), labelEn: 'United States' }]).map((r) => ({
+      value: r.code,
+      label: `${isEn ? r.labelEn || r.labelZh || r.code : r.labelZh || r.code} (${r.code})`,
+    })),
+    [overview, isEn]
   )
   const categoryOptions = useMemo(
-    () => [{ value: '', label: '全部' }, ...(overview?.categories || []).map((c) => ({ value: c, label: c }))],
-    [overview]
+    () => [{ value: '', label: t('allOption') }, ...(overview?.categories || []).map((c) => ({ value: c, label: c }))],
+    [overview, t]
   )
   const snapshotOptions = useMemo(
     () =>
       snapshots.length > 0
         ? snapshots.map((s) => ({ value: s.id, label: `${s.name} (${s.itemCount})` }))
-        : [{ value: '', label: '暂无快照' }],
-    [snapshots]
+        : [{ value: '', label: t('noSnapshotsOption') }],
+    [snapshots, t]
   )
 
   const isSnapshotMode = mode === 'snapshot'
   const isSnapshotResult = result?.source === 'snapshot'
   const cols = isSnapshotResult || isSnapshotMode ? snapshotCols : liveCols
   const setCols = isSnapshotResult || isSnapshotMode ? setSnapshotCols : setLiveCols
-  const sortOptions = isSnapshotMode || isSnapshotResult ? SNAPSHOT_SORT_OPTIONS : LIVE_SORT_OPTIONS
+  const sortOptions = isSnapshotMode || isSnapshotResult ? snapshotSortOptions : liveSortOptions
 
   const items = result?.items || []
   const selectableItems = items.filter((i) => !i.inLibrary)
@@ -229,7 +246,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
     if (nextMode === 'search' && !String(nextKeyword).trim() && !String(nextCategory).trim()) {
       listReqSeqRef.current += 1
       setLoading(false)
-      setError('请输入关键词或选择类目后再搜索')
+      setError(t('searchNeedInput'))
       return
     }
 
@@ -271,7 +288,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
       setSelectedIds(new Set())
     } catch (err) {
       if (listReqSeqRef.current !== reqSeq) return
-      setError(err?.message || '查询失败')
+      setError(err?.message || t('queryErrorDefault'))
     } finally {
       if (listReqSeqRef.current === reqSeq) {
         setLoading(false)
@@ -287,7 +304,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
     setColMenuOpen(false)
     setSelectedIds(new Set())
     if (nextMode === 'snapshot') {
-      const nextSort = SNAPSHOT_SORT_OPTIONS[0].value
+      const nextSort = snapshotSortOptions[0].value
       setSortValue(nextSort)
       const firstSnapId = snapshotId || snapshots[0]?.id || ''
       if (firstSnapId) {
@@ -297,7 +314,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
         setResult(null)
       }
     } else {
-      const validSort = LIVE_SORT_OPTIONS.some((o) => o.value === sortValue) ? sortValue : LIVE_SORT_OPTIONS[0].value
+      const validSort = liveSortOptions.some((o) => o.value === sortValue) ? sortValue : liveSortOptions[0].value
       setSortValue(validSort)
       setResult((prev) => (prev?.source === 'snapshot' ? null : prev))
       if (nextMode === 'rank' && hasQueriedRef.current) {
@@ -398,7 +415,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
         products: chosen,
         region: chosen[0]?.region || region,
         source: mode,
-        sourceDetail: `${region} ${mode === 'search' ? keyword || category : mode === 'snapshot' ? '本地快照' : '热销榜'}`,
+        sourceDetail: `${region} ${mode === 'search' ? keyword || category : mode === 'snapshot' ? t('sourceSnapshotOption') : t('sourceRankOption')}`,
       })
       const addedIds = (res.added || []).map((a) => a.productId)
       const dupIds = (res.duplicated || []).map((d) => d.productId)
@@ -412,12 +429,12 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
 
       if (res.blockedCount > 0) {
         onNotify(
-          `命中风险词拦截 ${res.blockedCount} 件，已入库 ${res.addedCount} 件`,
+          `${t('blockedPrefix')}${res.blockedCount}${t('addedMid')}${res.addedCount}${t('itemsUnitSuffix')}`,
           res.addedCount === 0
         )
       }
     } catch (err) {
-      onNotify(err?.message || '入库失败', true)
+      onNotify(err?.message || t('ingestErrorDefault'), true)
     } finally {
       if (isSingle) setIngestingId('')
     }
@@ -488,7 +505,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
       updateProductCache(key, patch)
     } catch (err) {
       if (detailSeqRef.current !== seq || activeDrawerKeyRef.current !== key) return
-      const msg = err?.message || '读取详情失败'
+      const msg = err?.message || t('loadDetailError')
       setDetailStatus('error')
       setDetailError(msg)
       updateProductCache(key, { detailStatus: 'error', detailError: msg })
@@ -526,7 +543,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
       updateProductCache(key, { videos: list, videosStatus: status, videosError: errMsg })
     } catch (err) {
       if (videosSeqRef.current !== seq || activeDrawerKeyRef.current !== key) return
-      const msg = err?.message || '读取带货视频失败'
+      const msg = err?.message || t('loadVideosError')
       setVideosStatus('error')
       setVideosError(msg)
       updateProductCache(key, { videosStatus: 'error', videosError: msg })
@@ -564,7 +581,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
       updateProductCache(key, { reviews: list, reviewsStatus: status, reviewsError: errMsg })
     } catch (err) {
       if (reviewsSeqRef.current !== seq || activeDrawerKeyRef.current !== key) return
-      const msg = err?.message || '读取商品评价失败'
+      const msg = err?.message || t('loadReviewsError')
       setReviewsStatus('error')
       setReviewsError(msg)
       updateProductCache(key, { reviewsStatus: 'error', reviewsError: msg })
@@ -634,7 +651,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
     setImporting(true)
     try {
       const res = await api.importSnapshot({
-        name: importName.trim() || `导入快照 ${new Date().toLocaleDateString('zh-CN')}`,
+        name: importName.trim() || `${t('importSnapshotDefaultPrefix')}${new Date().toLocaleDateString(isEn ? 'en-US' : 'zh-CN')}`,
         region,
         content: importContent,
       })
@@ -643,11 +660,11 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
       setImportContent('')
       setSnapshotId(res.snapshot.id)
       setMode('snapshot')
-      setSortValue(SNAPSHOT_SORT_OPTIONS[0].value)
+      setSortValue(snapshotSortOptions[0].value)
       await onSnapshotsChanged?.()
-      await runQuery(1, { mode: 'snapshot', snapshotId: res.snapshot.id, sortValue: SNAPSHOT_SORT_OPTIONS[0].value })
+      await runQuery(1, { mode: 'snapshot', snapshotId: res.snapshot.id, sortValue: snapshotSortOptions[0].value })
     } catch (err) {
-      onNotify(err?.message || '导入失败', true)
+      onNotify(err?.message || t('importErrorDefault'), true)
     } finally {
       setImporting(false)
     }
@@ -683,7 +700,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
 
           {mode === 'search' && (
             <SearchField
-              placeholder="商品标题关键词"
+              placeholder={t('keywordTitlePlaceholder')}
               value={keyword}
               debounceMs={0}
               onValueChange={setKeyword}
@@ -698,18 +715,18 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
 
           {isSnapshotMode ? (
             <DropdownSelect
-              aria-label="选择快照"
+              aria-label={t('unsetSnapshot')}
               value={snapshotId || snapshots[0]?.id || ''}
               options={snapshotOptions}
               onChange={handleSnapshotChange}
             />
           ) : (
-            <DropdownSelect aria-label="站点" value={region} options={regionOptions} onChange={handleRegionChange} />
+            <DropdownSelect aria-label={t('regionLabel')} value={region} options={regionOptions} onChange={handleRegionChange} />
           )}
 
-          <DropdownSelect aria-label="类目" value={category} options={categoryOptions} onChange={handleCategoryChange} />
+          <DropdownSelect aria-label={t('categoryLabel')} value={category} options={categoryOptions} onChange={handleCategoryChange} />
 
-          <DropdownSelect aria-label="排序" value={sortValue} options={sortOptions} onChange={handleSortChange} />
+          <DropdownSelect aria-label={t('sortLabel')} value={sortValue} options={sortOptions} onChange={handleSortChange} />
 
           {isSnapshotMode ? (
             <Button variant="primary" onClick={() => setImportOpen(true)}>
@@ -723,7 +740,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
 
           {mode === 'search' && (
             <Button variant="ghost" onClick={() => setShowMore((v) => !v)}>
-              {showMore ? '收起条件' : '更多条件'}
+              {showMore ? t('hideFilters') : t('moreFilters')}
             </Button>
           )}
         </div>
@@ -744,8 +761,8 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
               {t('columnSettings')}
             </Button>
             {colMenuOpen && (
-              <div className="omnimux-ttsel-menu" role="menu" aria-label="列设置">
-                {Object.entries(COL_LABELS).map(([k, label]) => (
+              <div className="omnimux-ttsel-menu" role="menu" aria-label={t('columnSettings')}>
+                {Object.entries(colLabels).map(([k, label]) => (
                   <label key={k} className="omnimux-ttsel-menu-item">
                     <input
                       type="checkbox"
@@ -772,38 +789,38 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
         <div className="omnimux-ttsel-card">
           <div className="omnimux-ttsel-grid">
             <div className="omnimux-ttsel-field">
-              <span className="omnimux-ttsel-label">7 天销量范围</span>
+              <span className="omnimux-ttsel-label">{t('sales7dRangeLabel')}</span>
               <div className="omnimux-ttsel-range">
-                <InputField aria-label="销量最小值" placeholder="最小" value={salesMin} onChange={(e) => setSalesMin(e.target.value)} />
-                <span className="omnimux-ttsel-range-sep">至</span>
-                <InputField aria-label="销量最大值" placeholder="最大" value={salesMax} onChange={(e) => setSalesMax(e.target.value)} />
+                <InputField aria-label={t('salesMinAria')} placeholder={t('rangeMinPlaceholder')} value={salesMin} onChange={(e) => setSalesMin(e.target.value)} />
+                <span className="omnimux-ttsel-range-sep">{t('rangeSep')}</span>
+                <InputField aria-label={t('salesMaxAria')} placeholder={t('rangeMaxPlaceholder')} value={salesMax} onChange={(e) => setSalesMax(e.target.value)} />
               </div>
             </div>
             <div className="omnimux-ttsel-field">
-              <span className="omnimux-ttsel-label">佣金率范围 (%)</span>
+              <span className="omnimux-ttsel-label">{t('commissionRangeLabel')}</span>
               <div className="omnimux-ttsel-range">
-                <InputField aria-label="佣金率最小值" placeholder="最小" value={commissionMin} onChange={(e) => setCommissionMin(e.target.value)} />
-                <span className="omnimux-ttsel-range-sep">至</span>
-                <InputField aria-label="佣金率最大值" placeholder="最大" value={commissionMax} onChange={(e) => setCommissionMax(e.target.value)} />
+                <InputField aria-label={t('commissionMinAria')} placeholder={t('rangeMinPlaceholder')} value={commissionMin} onChange={(e) => setCommissionMin(e.target.value)} />
+                <span className="omnimux-ttsel-range-sep">{t('rangeSep')}</span>
+                <InputField aria-label={t('commissionMaxAria')} placeholder={t('rangeMaxPlaceholder')} value={commissionMax} onChange={(e) => setCommissionMax(e.target.value)} />
               </div>
             </div>
             <div className="omnimux-ttsel-field">
-              <span className="omnimux-ttsel-label">带货达人数</span>
+              <span className="omnimux-ttsel-label">{t('creatorsRangeLabel')}</span>
               <div className="omnimux-ttsel-range">
-                <InputField aria-label="达人数最小值" placeholder="最小" value={creatorsMin} onChange={(e) => setCreatorsMin(e.target.value)} />
-                <span className="omnimux-ttsel-range-sep">至</span>
-                <InputField aria-label="达人数最大值" placeholder="最大" value={creatorsMax} onChange={(e) => setCreatorsMax(e.target.value)} />
+                <InputField aria-label={t('creatorsMinAria')} placeholder={t('rangeMinPlaceholder')} value={creatorsMin} onChange={(e) => setCreatorsMin(e.target.value)} />
+                <span className="omnimux-ttsel-range-sep">{t('rangeSep')}</span>
+                <InputField aria-label={t('creatorsMaxAria')} placeholder={t('rangeMaxPlaceholder')} value={creatorsMax} onChange={(e) => setCreatorsMax(e.target.value)} />
               </div>
             </div>
             <div className="omnimux-ttsel-field">
-              <span className="omnimux-ttsel-label">店铺类型</span>
+              <span className="omnimux-ttsel-label">{t('shopTypeLabel')}</span>
               <DropdownSelect
-                aria-label="店铺类型"
+                aria-label={t('shopTypeLabel')}
                 value={shopType}
                 options={[
-                  { value: 'all', label: '全部' },
-                  { value: 'cross_border', label: '跨境店铺' },
-                  { value: 'local', label: '本土店铺' },
+                  { value: 'all', label: t('allOption') },
+                  { value: 'cross_border', label: t('shopTypeCrossBorder') },
+                  { value: 'local', label: t('shopTypeLocal') },
                 ]}
                 onChange={setShopType}
               />
@@ -821,17 +838,17 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
         <div className="omnimux-ttsel-error-banner">
           <span>{error}</span>
           <Button size="sm" variant="ghost" onClick={() => runQuery(1, { forceRefresh: true })}>
-            重试
+            {t('retryAction')}
           </Button>
         </div>
       )}
 
       {selectedIds.size > 0 && (
         <div className="omnimux-ttsel-bulk-bar">
-          <span>已选 {selectedIds.size} 件商品</span>
+          <span>{t('selectedPrefix')}{selectedIds.size}{t('selectedSuffix')}</span>
           <div className="omnimux-ttsel-row">
             <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
-              取消选择
+              {t('clearSelection')}
             </Button>
             <Button
               size="sm"
@@ -847,7 +864,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
       {!result ? (
         <div className="omnimux-ttsel-card">
           <EmptyState
-            title={isSnapshotMode ? '暂无本地快照' : '选择条件后查询候选商品'}
+            title={isSnapshotMode ? t('noSnapshotsOption') : t('emptyQueryPrompt')}
             action={
               <div className="omnimux-ttsel-row">
                 {!isSnapshotMode && (
@@ -864,7 +881,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
         </div>
       ) : items.length === 0 ? (
         <div className="omnimux-ttsel-card">
-          <EmptyState title="未匹配到商品" />
+          <EmptyState title={t('emptyMatchedProducts')} />
         </div>
       ) : (
         <div className="omnimux-ttsel-table-wrap">
@@ -874,24 +891,24 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                 <th className="omnimux-ttsel-col-check">
                   <input
                     type="checkbox"
-                    aria-label="全选本页"
+                    aria-label={t('selectPageAllAria')}
                     checked={selectableItems.length > 0 && selectedIds.size === selectableItems.length}
                     onChange={toggleAll}
                   />
                 </th>
-                {cols.rank && <th>排名</th>}
-                <th>商品</th>
-                {cols.price && <th>价格</th>}
-                {cols.totalSales && <th>总销量</th>}
-                {cols.sales7d && <th>7 天销量</th>}
-                {cols.periodGmv && <th>期间 GMV</th>}
-                {cols.accel && <th>加速倍数</th>}
-                {cols.commission && <th>佣金率</th>}
-                {cols.creators && <th>达人数</th>}
-                {cols.rating && <th>评分</th>}
-                {cols.shopName && <th>店铺名称</th>}
-                {cols.category && <th>类目</th>}
-                <th className="omnimux-ttsel-col-actions">操作</th>
+                {cols.rank && <th>{t('colRank')}</th>}
+                <th>{t('colProductItem')}</th>
+                {cols.price && <th>{t('colPrice')}</th>}
+                {cols.totalSales && <th>{t('colTotalSales')}</th>}
+                {cols.sales7d && <th>{t('colSales7d')}</th>}
+                {cols.periodGmv && <th>{t('colPeriodGmv')}</th>}
+                {cols.accel && <th>{t('colAccel')}</th>}
+                {cols.commission && <th>{t('colCommission')}</th>}
+                {cols.creators && <th>{t('colCreators')}</th>}
+                {cols.rating && <th>{t('colRating')}</th>}
+                {cols.shopName && <th>{t('colShopName')}</th>}
+                {cols.category && <th>{t('colCategory')}</th>}
+                <th className="omnimux-ttsel-col-actions">{t('colActions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -904,7 +921,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                   <td onClick={(e) => e.stopPropagation()}>
                     <input
                       type="checkbox"
-                      aria-label={`选择 ${item.productId}`}
+                      aria-label={`${t('selectItemAriaPrefix')}${item.productId}`}
                       disabled={Boolean(item.inLibrary)}
                       checked={selectedIds.has(item.productId)}
                       onChange={() => toggleRow(item.productId)}
@@ -916,7 +933,13 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                       {item.coverUrl ? (
                         <img className="omnimux-ttsel-thumb" src={item.coverUrl} alt="" />
                       ) : (
-                        <div className="omnimux-ttsel-thumb">IMG</div>
+                        <div className="omnimux-ttsel-thumb" aria-hidden="true">
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                            <rect x="3" y="4" width="18" height="16" rx="2" />
+                            <circle cx="8.5" cy="9.5" r="1.5" />
+                            <path d="m21 15-4.5-4.5L7 20" />
+                          </svg>
+                        </div>
                       )}
                       <div className="omnimux-ttsel-minw0">
                         <Button
@@ -932,31 +955,32 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                         <div className="omnimux-ttsel-prod-sub">
                           {item.shopName && <span>{item.shopName}</span>}
                           {item.category && !cols.category && <span>{item.category}</span>}
-                          {item.inLibrary && <Badge variant="info">{t('inLibrary')}</Badge>}
                         </div>
                       </div>
                     </div>
                   </td>
                   {cols.price && <td className="omnimux-ttsel-num">{item.priceDisplay}</td>}
-                  {cols.totalSales && <td className="omnimux-ttsel-num">{fmtNum(item.totalSales)}</td>}
-                  {cols.sales7d && <td className="omnimux-ttsel-num">{fmtNum(item.sales7d)}</td>}
+                  {cols.totalSales && <td className="omnimux-ttsel-num">{fmtNum(item.totalSales, isEn)}</td>}
+                  {cols.sales7d && <td className="omnimux-ttsel-num">{fmtNum(item.sales7d, isEn)}</td>}
                   {cols.periodGmv && <td className="omnimux-ttsel-num">{fmtMoney(item.gmv7d ?? item.periodGmv, item.currency)}</td>}
                   {cols.accel && (
                     <td className="omnimux-ttsel-num">
                       {item.accelRatio !== null && item.accelRatio !== undefined ? (
-                        <Badge variant={item.accelRatio >= 1.1 ? 'success' : 'neutral'}>{item.accelRatio.toFixed(2)}x</Badge>
+                        <span className={item.accelRatio >= 1.1 ? 'omnimux-ttsel-num omnimux-ttsel-num-surge' : 'omnimux-ttsel-num'}>
+                          {item.accelRatio.toFixed(2)}x
+                        </span>
                       ) : (
                         '—'
                       )}
                     </td>
                   )}
                   {cols.commission && <td className="omnimux-ttsel-num">{fmtPct(item.commissionRate)}</td>}
-                  {cols.creators && <td className="omnimux-ttsel-num">{fmtNum(item.creatorsCount)}</td>}
+                  {cols.creators && <td className="omnimux-ttsel-num">{fmtNum(item.creatorsCount, isEn)}</td>}
                   {cols.rating && (
                     <td className="omnimux-ttsel-num">
                       {item.rating !== null && item.rating !== undefined
                         ? item.reviewCount !== null && item.reviewCount !== undefined
-                          ? `${item.rating} (${fmtNum(item.reviewCount)})`
+                          ? `${item.rating} (${fmtNum(item.reviewCount, isEn)})`
                           : String(item.rating)
                         : '—'}
                     </td>
@@ -965,7 +989,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                   {cols.category && <td>{item.category || '—'}</td>}
                   <td onClick={(e) => e.stopPropagation()}>
                     {item.inLibrary ? (
-                      <Badge variant="info">{t('inLibrary')}</Badge>
+                      <span className="omnimux-ttsel-label">{t('inLibrary')}</span>
                     ) : (
                       <Button
                         size="sm"
@@ -973,7 +997,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                         loading={ingestingId === item.productId}
                         onClick={() => ingestProductsList([item], { silentOnCleanSuccess: true })}
                       >
-                        + 入库
+                        {t('quickAddBtn')}
                       </Button>
                     )}
                   </td>
@@ -983,16 +1007,15 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
           </table>
           <div className="omnimux-ttsel-table-footer">
             <div className="omnimux-ttsel-row">
-              <span className="omnimux-ttsel-label">共 {result.total} 件</span>
+              <span className="omnimux-ttsel-label">{t('totalCountPrefix')}{result.total}{t('totalCountSuffix')}</span>
               <span className="omnimux-ttsel-label">
-                第 {result.page}/{result.totalPages} 页
+                {t('pagePrefix')}{result.page}{t('pageMid')}{result.totalPages}{t('pageSuffix')}
               </span>
-              {result.cached && <Badge variant="neutral">已缓存</Badge>}
             </div>
             <div className="omnimux-ttsel-row">
               {!isSnapshotResult && (
                 <IconButton
-                  aria-label="刷新候选商品"
+                  aria-label={t('refreshDiscoveryAria')}
                   variant="ghost"
                   size="sm"
                   disabled={loading}
@@ -1002,7 +1025,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                 </IconButton>
               )}
               <Button size="sm" variant="secondary" disabled={result.page <= 1 || loading} onClick={() => runQuery(result.page - 1)}>
-                上一页
+                {t('prevPage')}
               </Button>
               <Button
                 size="sm"
@@ -1010,7 +1033,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                 disabled={result.page >= result.totalPages || loading}
                 onClick={() => runQuery(result.page + 1)}
               >
-                下一页
+                {t('nextPage')}
               </Button>
             </div>
           </div>
@@ -1020,7 +1043,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
       <Drawer
         open={detailOpen}
         onClose={closeDrawer}
-        title="商品详情"
+        title={t('productDetailTitle')}
         width={600}
         footer={
           activeProduct ? (
@@ -1051,54 +1074,60 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
               {activeProduct.coverUrl ? (
                 <img className="omnimux-ttsel-drawer-thumb" src={activeProduct.coverUrl} alt="" />
               ) : (
-                <div className="omnimux-ttsel-drawer-thumb">IMG</div>
+                <div className="omnimux-ttsel-drawer-thumb" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="3" y="4" width="18" height="16" rx="2" />
+                    <circle cx="8.5" cy="9.5" r="1.5" />
+                    <path d="m21 15-4.5-4.5L7 20" />
+                  </svg>
+                </div>
               )}
               <div className="omnimux-ttsel-minw0">
                 <h4 className="omnimux-ttsel-drawer-title">{activeProduct.title}</h4>
                 <div className="omnimux-ttsel-drawer-meta">
                   {activeProduct.shopName && <span>{activeProduct.shopName}</span>}
-                  <Badge>{activeProduct.region || region}</Badge>
-                  {activeProduct.category && <Badge>{activeProduct.category}</Badge>}
+                  <span className="omnimux-ttsel-label">{activeProduct.region || region}</span>
+                  {activeProduct.category && <span className="omnimux-ttsel-label">{activeProduct.category}</span>}
                 </div>
               </div>
             </div>
 
             <div className="omnimux-ttsel-kpi-grid">
               <div className="omnimux-ttsel-kpi-tile">
-                <div className="omnimux-ttsel-label">价格</div>
+                <div className="omnimux-ttsel-label">{t('colPrice')}</div>
                 <div className="omnimux-ttsel-kpi-v">{activeProduct.priceDisplay || '—'}</div>
               </div>
               {activeProduct.totalSales !== null && activeProduct.totalSales !== undefined && (
                 <div className="omnimux-ttsel-kpi-tile">
-                  <div className="omnimux-ttsel-label">总销量</div>
-                  <div className="omnimux-ttsel-kpi-v">{fmtNum(activeProduct.totalSales)}</div>
+                  <div className="omnimux-ttsel-label">{t('colTotalSales')}</div>
+                  <div className="omnimux-ttsel-kpi-v">{fmtNum(activeProduct.totalSales, isEn)}</div>
                 </div>
               )}
               {activeProduct.sales7d !== null && activeProduct.sales7d !== undefined && (
                 <div className="omnimux-ttsel-kpi-tile">
-                  <div className="omnimux-ttsel-label">7 天销量</div>
-                  <div className="omnimux-ttsel-kpi-v">{fmtNum(activeProduct.sales7d)}</div>
+                  <div className="omnimux-ttsel-label">{t('colSales7d')}</div>
+                  <div className="omnimux-ttsel-kpi-v">{fmtNum(activeProduct.sales7d, isEn)}</div>
                 </div>
               )}
               {activeProduct.rating !== null && activeProduct.rating !== undefined && (
                 <div className="omnimux-ttsel-kpi-tile">
-                  <div className="omnimux-ttsel-label">评分</div>
+                  <div className="omnimux-ttsel-label">{t('colRating')}</div>
                   <div className="omnimux-ttsel-kpi-v">
                     {activeProduct.reviewCount !== null && activeProduct.reviewCount !== undefined
-                      ? `${activeProduct.rating} (${fmtNum(activeProduct.reviewCount)})`
+                      ? `${activeProduct.rating} (${fmtNum(activeProduct.reviewCount, isEn)})`
                       : activeProduct.rating}
                   </div>
                 </div>
               )}
               {activeProduct.commissionRate !== null && activeProduct.commissionRate !== undefined && (
                 <div className="omnimux-ttsel-kpi-tile">
-                  <div className="omnimux-ttsel-label">佣金率</div>
+                  <div className="omnimux-ttsel-label">{t('colCommission')}</div>
                   <div className="omnimux-ttsel-kpi-v">{fmtPct(activeProduct.commissionRate)}</div>
                 </div>
               )}
               {activeProduct.accelRatio !== null && activeProduct.accelRatio !== undefined && (
                 <div className="omnimux-ttsel-kpi-tile">
-                  <div className="omnimux-ttsel-label">加速倍数</div>
+                  <div className="omnimux-ttsel-label">{t('colAccel')}</div>
                   <div className="omnimux-ttsel-kpi-v">{activeProduct.accelRatio.toFixed(2)}x</div>
                 </div>
               )}
@@ -1111,73 +1140,72 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                 <div className="omnimux-ttsel-kv-list">
                   {activeProduct.shopName && (
                     <div className="omnimux-ttsel-kv">
-                      <span className="omnimux-ttsel-kv-k">店铺名称</span>
+                      <span className="omnimux-ttsel-kv-k">{t('colShopName')}</span>
                       <span className="omnimux-ttsel-kv-v">{activeProduct.shopName}</span>
                     </div>
                   )}
                   {activeProduct.category && (
                     <div className="omnimux-ttsel-kv">
-                      <span className="omnimux-ttsel-kv-k">类目</span>
+                      <span className="omnimux-ttsel-kv-k">{t('colCategory')}</span>
                       <span className="omnimux-ttsel-kv-v">{activeProduct.category}</span>
                     </div>
                   )}
                   {activeProduct.skuCount !== null && activeProduct.skuCount !== undefined && (
                     <div className="omnimux-ttsel-kv">
-                      <span className="omnimux-ttsel-kv-k">SKU 数量</span>
+                      <span className="omnimux-ttsel-kv-k">{t('skuCountLabel')}</span>
                       <span className="omnimux-ttsel-kv-v">{activeProduct.skuCount}</span>
                     </div>
                   )}
                   {activeProduct.creatorsCount !== null && activeProduct.creatorsCount !== undefined && (
                     <div className="omnimux-ttsel-kv">
-                      <span className="omnimux-ttsel-kv-k">带货达人数</span>
-                      <span className="omnimux-ttsel-kv-v">{fmtNum(activeProduct.creatorsCount)}</span>
+                      <span className="omnimux-ttsel-kv-k">{t('colCreators')}</span>
+                      <span className="omnimux-ttsel-kv-v">{fmtNum(activeProduct.creatorsCount, isEn)}</span>
                     </div>
                   )}
                   {activeProduct.accelRatio !== null && activeProduct.accelRatio !== undefined && activeProduct.accel?.label && (
                     <div className="omnimux-ttsel-kv">
-                      <span className="omnimux-ttsel-kv-k">加速评估</span>
+                      <span className="omnimux-ttsel-kv-k">{t('accelEvalLabel')}</span>
                       <span className="omnimux-ttsel-kv-v">{activeProduct.accel.label}</span>
                     </div>
                   )}
                   <div className="omnimux-ttsel-kv">
-                    <span className="omnimux-ttsel-kv-k">商品 ID</span>
+                    <span className="omnimux-ttsel-kv-k">{t('productIdLabel')}</span>
                     <span className="omnimux-ttsel-kv-v">
                       <span>{activeProduct.productId}</span>
-                      <CopyButton aria-label="复制商品 ID" text={activeProduct.productId} size="xs" label="" copiedLabel="已复制" />
+                      <CopyButton aria-label={t('copyProductIdAria')} text={activeProduct.productId} size="xs" label="" copiedLabel={t('copiedLabel')} />
                     </span>
                   </div>
                 </div>
 
                 {detailLoading ? (
                   <div className="omnimux-ttsel-subtle-status">
-                    <span>正在同步实时详情</span>
+                    <span>{t('syncingDetailMsg')}</span>
                   </div>
                 ) : detailStatus === 'error' && detailError ? (
                   <div className="omnimux-ttsel-error-banner">
                     <span>{detailError}</span>
                     <Button size="sm" variant="ghost" onClick={() => loadDrawerDetail(activeProduct, true)}>
-                      重试
+                      {t('retryAction')}
                     </Button>
                   </div>
                 ) : detailStatus === 'unavailable' ? (
                   <div className="omnimux-ttsel-subtle-status">
-                    <span>实时详情暂不可用，当前展示列表基础数据</span>
+                    <span>{t('detailUnavailableMsg')}</span>
                     <Button size="sm" variant="ghost" onClick={() => loadDrawerDetail(activeProduct, true)}>
-                      重试
+                      {t('retryAction')}
                     </Button>
                   </div>
                 ) : detailStatus === 'snapshot' ? (
                   <div className="omnimux-ttsel-subtle-status">
-                    <span>本地快照数据</span>
+                    <span>{t('sourceSnapshotOption')}</span>
                     <Button size="sm" variant="ghost" onClick={() => loadDrawerDetail(activeProduct, true)}>
-                      同步实时详情
+                      {t('syncLiveDetail')}
                     </Button>
                   </div>
                 ) : (detailStatus === 'live' || detailStatus === 'cached') ? (
-                  <div className="omnimux-ttsel-subtle-status">
-                    <span>{detailStatus === 'cached' ? '实时详情已缓存' : '实时详情已同步'}</span>
+                  <div className="omnimux-ttsel-row-end">
                     <IconButton
-                      aria-label="刷新商品详情"
+                      aria-label={t('refreshDetailAria')}
                       size="xs"
                       variant="ghost"
                       onClick={() => loadDrawerDetail(activeProduct, true)}
@@ -1197,26 +1225,25 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                 </div>
               ) : videosStatus === 'error' ? (
                 <div className="omnimux-ttsel-error-banner">
-                  <span>{videosError || '获取带货视频失败'}</span>
+                  <span>{videosError || t('loadVideosError')}</span>
                   <Button size="sm" variant="ghost" onClick={() => loadDrawerVideos(activeProduct, true)}>
-                    重试
+                    {t('retryAction')}
                   </Button>
                 </div>
               ) : referenceVideos.length === 0 ? (
                 <EmptyState
-                  title="暂无相关带货视频"
+                  title={t('noVideosTitle')}
                   action={
                     <Button size="sm" variant="secondary" onClick={() => loadDrawerVideos(activeProduct, true)}>
-                      重新获取
+                      {t('refetchAction')}
                     </Button>
                   }
                 />
               ) : (
                 <div className="omnimux-ttsel-video-list">
-                  <div className="omnimux-ttsel-subtle-status">
-                    <span>参考带货视频（Top {referenceVideos.length}）</span>
+                  <div className="omnimux-ttsel-row-end">
                     <IconButton
-                      aria-label="刷新带货视频"
+                      aria-label={t('refreshVideosAria')}
                       size="xs"
                       variant="ghost"
                       onClick={() => loadDrawerVideos(activeProduct, true)}
@@ -1228,11 +1255,13 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                     <div key={v.videoId} className="omnimux-ttsel-video-item">
                       <div>{v.caption}</div>
                       <div className="omnimux-ttsel-row">
-                        {v.author && <Badge>@{v.author}</Badge>}
-                        {v.salesCount !== null && <Badge>销量 {fmtNum(v.salesCount)}</Badge>}
-                        {v.gmv !== null && <Badge variant="success">GMV {fmtMoney(v.gmv, activeProduct.currency)}</Badge>}
-                        <Badge>播放 {fmtNum(v.playCount)}</Badge>
-                        <Badge>收藏 {fmtNum(v.collectCount)}</Badge>
+                        <div className="omnimux-ttsel-stat-inline">
+                          {v.author && <span>@{v.author}</span>}
+                          {v.salesCount !== null && <span>{t('salesShort')}{fmtNum(v.salesCount, isEn)}</span>}
+                          {v.gmv !== null && <span className="omnimux-ttsel-status-ok">GMV {fmtMoney(v.gmv, activeProduct.currency)}</span>}
+                          <span>{t('playsShort')}{fmtNum(v.playCount, isEn)}</span>
+                          <span>{t('savesShort')}{fmtNum(v.collectCount, isEn)}</span>
+                        </div>
                         {safeExternalHref(v.url) && (
                           <a
                             className="omnimux-ttsel-ext-link omnimux-ttsel-push-end"
@@ -1240,7 +1269,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                             target="_blank"
                             rel="noopener noreferrer"
                           >
-                            打开视频
+                            {t('openVideoAction')}
                           </a>
                         )}
                       </div>
@@ -1258,26 +1287,25 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                 </div>
               ) : reviewsStatus === 'error' ? (
                 <div className="omnimux-ttsel-error-banner">
-                  <span>{reviewsError || '获取商品评价失败'}</span>
+                  <span>{reviewsError || t('loadReviewsError')}</span>
                   <Button size="sm" variant="ghost" onClick={() => loadDrawerReviews(activeProduct, true)}>
-                    重试
+                    {t('retryAction')}
                   </Button>
                 </div>
               ) : reviews.length === 0 ? (
                 <EmptyState
-                  title="暂无商品评价"
+                  title={t('noReviewsTitle')}
                   action={
                     <Button size="sm" variant="secondary" onClick={() => loadDrawerReviews(activeProduct, true)}>
-                      重新获取
+                      {t('refetchAction')}
                     </Button>
                   }
                 />
               ) : (
                 <div className="omnimux-ttsel-video-list">
-                  <div className="omnimux-ttsel-subtle-status">
-                    <span>商品评价（{reviews.length} 条）</span>
+                  <div className="omnimux-ttsel-row-end">
                     <IconButton
-                      aria-label="刷新商品评价"
+                      aria-label={t('refreshReviewsAria')}
                       size="xs"
                       variant="ghost"
                       onClick={() => loadDrawerReviews(activeProduct, true)}
@@ -1289,12 +1317,14 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                     <div key={`${idx}-${r.createdAt || ''}`} className="omnimux-ttsel-video-item">
                       <div className="omnimux-ttsel-row">
                         {r.rating !== null && Number.isFinite(r.rating) && (
-                          <Badge variant={r.rating >= 4 ? 'success' : 'neutral'}>{r.rating} 星</Badge>
+                          <span className={r.rating >= 4 ? 'omnimux-ttsel-status-ok' : 'omnimux-ttsel-status-text'}>
+                            {r.rating}{t('ratingOutOfFive')}
+                          </span>
                         )}
                         {r.reviewer && <span className="omnimux-ttsel-label">{r.reviewer}</span>}
                         {r.createdAt && <span className="omnimux-ttsel-label">{r.createdAt}</span>}
                       </div>
-                      <div>{r.text || (r.rating !== null ? '仅评分' : '')}</div>
+                      <div>{r.text || (r.rating !== null ? t('ratingOnlyText') : '')}</div>
                     </div>
                   ))}
                 </div>
@@ -1307,7 +1337,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
       <ModalDialog
         open={importOpen}
         onClose={() => setImportOpen(false)}
-        title="导入 CSV 或 JSON 选品快照"
+        title={t('importSnapshotModalTitle')}
         size="lg"
         footer={
           <div className="omnimux-ttsel-row">
@@ -1315,21 +1345,21 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
               {t('cancel')}
             </Button>
             <Button variant="primary" loading={importing} onClick={handleImportSubmit}>
-              导入并预览
+              {t('importAndPreview')}
             </Button>
           </div>
         }
       >
         <div className="omnimux-ttsel-stack-12">
           <InputField
-            label="快照名称"
-            placeholder="例如 US 美妆日榜 2026-11-20"
+            label={t('snapshotNameLabel')}
+            placeholder={t('snapshotNamePlaceholder')}
             value={importName}
             onChange={(e) => setImportName(e.target.value)}
           />
           <div className="omnimux-ttsel-field">
             <label className="omnimux-ttsel-label" htmlFor="ttsel-import-textarea">
-              CSV 或 JSON 数据（支持 productId, title, price, sales7d, sales28d, totalSales, commissionRate, creatorsCount, rating, listedDays, productCardRatio, videoRatio）
+              {t('snapshotPayloadLabel')}
             </label>
             <textarea
               id="ttsel-import-textarea"

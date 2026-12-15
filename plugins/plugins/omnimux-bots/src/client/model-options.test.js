@@ -82,7 +82,7 @@ test('buildModelOptions filters uninstalled local CLIs, retains current bound mo
   assert.equal(localCli?.meta, 'Claude Code')
 
   const profileOpt = filtered.find(o => o.value === 'local-codex-cli@work/gpt-5-codex')
-  assert.equal(profileOpt?.group, '隔离 Profile')
+  assert.equal(profileOpt?.group, '独立配置')
 
   // Retaining currently-selected uninstalled CLI & uncatalogued fallback
   const boundUninstalled = buildModelOptions(models, 'local-codex-cli/default', makeT(en))

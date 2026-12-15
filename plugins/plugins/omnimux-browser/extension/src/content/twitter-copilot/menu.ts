@@ -166,7 +166,6 @@ export function toggleCopilotMenu(anchorButton: HTMLElement, scene: TwitterCopil
         ${GHOST_MINI_SVG}
         <span>${sceneTitle}</span>
       </div>
-      <span class="omnimux-copilot-dropdown__badge">OmniMux AI</span>
     </div>
     <div class="omnimux-copilot-dropdown__list">
       ${items
@@ -244,10 +243,10 @@ export function checkContextReady(scene: TwitterCopilotScene, ctx: TwitterContex
     return t('请先在发帖框写下主题，或等待首页推文加载后再试。', 'Write your topic first, or wait for feed tweets to load.')
   }
   if (scene === 'POST_QUOTE' && !has(ctx.quotedTweetText)) {
-    return t('没有读到被引用的推文，请刷新页面后重试。', "Couldn't read the quoted tweet — refresh the page and try again.")
+    return t('没有读到被引用的推文，请刷新页面后重试。', "Couldn't read the quoted tweet. Refresh the page and try again.")
   }
   if ((scene === 'REPLY_DETAIL' || scene === 'REPLY_FEED') && !has(ctx.targetTweetText)) {
-    return t('没有读到原推内容，请刷新页面后重试。', "Couldn't read the target tweet — refresh the page and try again.")
+    return t('没有读到原推内容，请刷新页面后重试。', "Couldn't read the target tweet. Refresh the page and try again.")
   }
   return null
 }
@@ -432,10 +431,10 @@ async function handleExecuteItem(
     (scene !== 'POST_NEW' || (ctx.feedHotTweets?.length ?? 0) > 0)
   showCopilotToast(
     willUseDedicated
-      ? (locale === 'en' ? `Generating via Tweet AI: ${item.nameEn}...` : `正在调用推文专用引擎生成：${item.name}...`)
+      ? (locale === 'en' ? `Generating via tweet assistant: ${item.nameEn}…` : `正在通过推文助手生成：${item.name}…`)
       : isFreshInspiration
-        ? (locale === 'en' ? `AI is crafting from trending topics: ${item.nameEn}...` : `AI 正在分析首页热点并全新创作：${item.name}...`)
-        : (locale === 'en' ? `AI is crafting: ${item.nameEn}...` : `AI 正在深度思考生成：${item.name}...`),
+        ? (locale === 'en' ? `Crafting from trending topics: ${item.nameEn}…` : `正在结合首页热点生成：${item.name}…`)
+        : (locale === 'en' ? `Generating: ${item.nameEn}…` : `正在生成：${item.name}…`),
     'info',
   )
 
@@ -501,7 +500,7 @@ async function handleExecuteItem(
         sendCopilotLog(buildCopilotLogEntry({ traceId, ctx, itemId: item.id, locale, seedPick, generation, outcome: { status: 'injected' } }))
       } else {
         showCopilotToast(
-          locale === 'en' ? 'Tweet AI returned empty content, please retry.' : '推文专用接口未返回正文，请稍后重试。',
+          locale === 'en' ? 'Tweet assistant returned empty content, please retry.' : '推文助手未返回正文，请稍后重试。',
           'error',
         )
         sendCopilotLog(buildCopilotLogEntry({ traceId, ctx, itemId: item.id, locale, seedPick, generation, outcome: { status: 'failed', reason: 'empty generation' } }))

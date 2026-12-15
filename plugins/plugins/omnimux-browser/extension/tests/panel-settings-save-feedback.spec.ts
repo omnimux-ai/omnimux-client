@@ -229,7 +229,7 @@ describe('the settings save button', () => {
 
     await clickSave()
 
-    await vi.waitFor(() => { expect(feedback()).toContain('请填写档案名称') })
+    await vi.waitFor(() => { expect(feedback()).toContain('请填写配置名称') })
     expect(document.querySelector('.settings-actions')).not.toBeNull()
     expect(updateSettings).not.toHaveBeenCalled()
   })

@@ -238,13 +238,13 @@ export function initFabCompanion(): void {
       }
     </style>
 
-    <div id="omnimux-fab-btn" class="omnimux-fab" title="OmniMux-精灵助手 大工作台 (可拖拽移动，点击展开)">
+    <div id="omnimux-fab-btn" class="omnimux-fab" title="OmniMux 浏览器助手（可拖拽移动，点击展开）">
       <svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false">
         <path d="${BRAND_GHOST_PATH}"/>
       </svg>
     </div>
 
-    <div id="omnimux-workstation" class="omnimux-workstation-container" role="dialog" aria-label="OmniMux工作台">
+    <div id="omnimux-workstation" class="omnimux-workstation-container" role="dialog" aria-label="OmniMux 工作台">
       <iframe id="omnimux-panel-iframe" class="omnimux-iframe" src="about:blank" allow="clipboard-read; clipboard-write" allowtransparency="true"></iframe>
     </div>
   `

@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PanelApi } from './api.ts'
 import {
   isVideoMediaType,
-  mediaFormatTag,
   mediaResponseDataUrl,
 } from './attachments.ts'
 import {
@@ -249,7 +248,6 @@ export const MessageImages = memo(function MessageImages({
                     />
                   )
                   : <span className="stage-skeleton" aria-hidden="true" />}
-                <span className="stage-kind">{mediaFormatTag(active.mediaType)}</span>
                 {multi && (
                   <span className="stage-count">{copy.app.stageCount(index + 1, stageItems.length)}</span>
                 )}
@@ -278,7 +276,6 @@ export const MessageImages = memo(function MessageImages({
                     onClick={() => select(position)}
                   >
                     {source.status === 'ready' ? <ThumbMedia attachment={attachment} src={source.src} label={label} /> : null}
-                    <span className="thumb-kind">{mediaFormatTag(attachment.mediaType)}</span>
                     {isVideoMediaType(attachment.mediaType) && (
                       <span className="thumb-play"><PlayIcon /></span>
                     )}
