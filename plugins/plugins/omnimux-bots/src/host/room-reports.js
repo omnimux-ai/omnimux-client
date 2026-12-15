@@ -418,6 +418,35 @@ export function createRoomReportsService({
     return !origin?.fromTaskId || origin.fromTaskId === report.fromTaskId
   }
 
+  function stopMisboundReport(handle, report, calls) {
+    const ready = new Set()
+    handle.transaction(() => {
+      // A suppressed stop closes calls without waking their parents. Release
+      // parked waits first so a separate, valid result cannot be stranded.
+      for (const call of calls) {
+        if (call.status !== 'open') continue
+        const workId = call.parentWorkId
+        const parent = handle.getWork(workId)
+        if (parent?.status !== 'waiting' || parent.activeDeliveryKey) continue
+        const group = parent.kind === 'room_work' && parent.originKind === 'group'
+        const unread = handle.listInbox(workId, { unreadOnly: true, includeNotes: false, limit: -1 })
+        const wake = group ? unread.some(m => m.kind === 'answer' || m.kind === 'result') : unread.length > 0
+        const released = handle.resolveWait({
+          workId, kind: 'call', targetId: call.callId, status: 'cancelled', wake,
+        })
+        if (released.workWoken) ready.add(workId)
+        if (group && released.work?.status === 'idle') {
+          // No remaining wait or result proves how this parked turn ended.
+          handle.pauseWork(workId, { status: 'needs_verification', reason: 'room_delivery_unknown' })
+        }
+      }
+      handle.stopWork(report.workId, { reason: MISSING_REPORT_CALLER, notifyParents: false })
+    })
+    for (const workId of ready) {
+      void scheduler?.kickScheduler?.({ workId })?.catch(err => warn('Could not resume pending caller results', err))
+    }
+  }
+
   function reportTarget(handle, report) {
     const calls = handle.listCalls({ childWorkId: report.workId, limit: -1 })
     const parent = resolveCallerParentWork(handle, report.botId, {
@@ -426,7 +455,7 @@ export function createRoomReportsService({
       fromRoomId: report.fromRoomId,
     }, { bound: calls.length > 0 })
     if (!parent || !matchesOpeningPost(report, parent) || calls.some(call => call.parentWorkId !== parent.workId)) {
-      handle.stopWork(report.workId, { reason: MISSING_REPORT_CALLER, notifyParents: false })
+      stopMisboundReport(handle, report, calls)
       return
     }
     return { parent, bound: calls.length > 0 }

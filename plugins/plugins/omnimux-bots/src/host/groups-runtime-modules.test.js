@@ -10,13 +10,14 @@ import { createRoomReportsService } from './room-reports.js'
 import { createHandoffsReceipts } from './handoffs-receipts.js'
 import { openCoordinationDb } from '../vendor/coordination-db.js'
 
-function reportHarness(t, callerTasks = []) {
+function reportHarness(t, callerTasks = [], scheduler) {
   const db = openCoordinationDb({ path: ':memory:' })
   t.after(() => db.close())
   const room = { id: 'target', name: 'Target', seq: 0, members: ['worker'] }
   const rows = new Map()
   const reports = createRoomReportsService({
     getCoordDb: () => db,
+    scheduler,
     ledger: { record: (book, seq) => book === 'group-target' ? rows.get(seq) : undefined },
     roomOf: () => room,
     botOf: id => ({ id, name: id, sessionId: 'session:' + id, tasks: id === 'caller' ? callerTasks : [] }),
@@ -140,6 +141,38 @@ test('older group report cannot wake a replacement turn in the same room even wi
     assert.equal(db.listInbox(newer.workId, { unreadOnly: true }).length, 0)
     assert.equal(db.listInbox(newer.workId).some(message => message.payload.renderedText), false)
     assert.equal(db.getWork(report.workId).status, 'stopped')
+  }
+})
+
+test('older group report releases a parked caller without losing other results or bypassing its waits', async t => {
+  for (const scenario of ['unread', 'waiting', 'empty', 'foreground']) {
+    const kicks = []
+    const { db, room, reports } = reportHarness(t, [], { async kickScheduler({ workId }) { kicks.push(workId) } })
+    const parent = scenario === 'foreground'
+      ? db.ensureForegroundWork({ botId: 'caller' }).work
+      : db.createWork({ workId: 'turn:new', botId: 'caller', roomId: 'source', kind: 'room_work', originKind: 'group' }).work
+    const report = db.createWork({
+      workId: 'room-report:old', botId: 'caller', kind: 'room_work', roomId: room.id,
+      parentWorkId: parent.workId, status: 'waiting', meta: { fromTaskId: 'gone' },
+    }).work
+    db.createCall({ parentWorkId: parent.workId, childWorkId: report.workId, callerBotId: 'caller', calleeBotId: 'caller' })
+    if (scenario === 'unread' || scenario === 'waiting') {
+      const child = db.createWork({ botId: 'worker' }).work
+      db.createCall({ parentWorkId: parent.workId, childWorkId: child.workId, callerBotId: 'caller', calleeBotId: 'worker' })
+      if (scenario === 'unread') db.settleWork({ workId: child.workId, outcome: 'done', force: true, summary: 'valid result' })
+    }
+    db.parkWaiting(parent.workId)
+    assert.equal(db.getWork(parent.workId).status, 'waiting')
+    await reports.settleRoomReports(room.id)
+    await reports.settleRoomReports(room.id)
+    const expected = scenario === 'unread' ? 'queued' : scenario === 'waiting' ? 'waiting'
+      : scenario === 'foreground' ? 'idle' : 'needs_verification'
+    assert.equal(db.getWork(parent.workId).status, expected)
+    assert.equal(db.getWork(report.workId).status, 'stopped')
+    assert.equal(db.listWaits({ workId: parent.workId, status: 'open' }).length, scenario === 'waiting' ? 1 : 0)
+    assert.deepEqual(db.listInbox(parent.workId, { unreadOnly: true }).map(m => m.bodyPreview),
+      scenario === 'unread' ? ['valid result'] : [])
+    assert.deepEqual(kicks, scenario === 'unread' ? [parent.workId] : [])
   }
 })
 
