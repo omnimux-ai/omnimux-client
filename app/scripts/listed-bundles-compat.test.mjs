@@ -83,8 +83,8 @@ function gatewayEnvironment(start, env) {
 for (const workspace of ['dsh-desktop-next']) {
   const manifest = JSON.parse(readFileSync(resolve(workspace, 'package.json'), 'utf8'))
   const require = createRequire(resolve(workspace, 'package.json'))
-  const webPath = installed(require, '@deepseek-ai/dsh-web-app/package.json')
-  test(`${workspace}: Computer Use is built into the Web profile, with no retired installer`, { skip: webPath === undefined && notInstalled }, () => {
+  test('Desktop Next loads Computer Use from Web without the retired installer', () => {
+    const webPath = require.resolve('@deepseek-ai/dsh-web-app/package.json')
     assert.equal(Object.hasOwn(manifest.dependencies, '@deepseek-ai/dsh-cua-bundle'), false)
     const web = JSON.parse(readFileSync(webPath, 'utf8'))
     assert.ok(web.dsh.bundle.patch.includes('./cua.patch.yml'))

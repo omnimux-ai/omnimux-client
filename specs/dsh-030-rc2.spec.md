@@ -50,3 +50,23 @@ Reject a missing or skipped required bundle, profile selection loss, duplicate c
 - 撤回后失败：旧实现中全局或启动配置整体替换 Profile 配置，合成后缺少已迁移的 enabled 字段。
 - 恢复后通过：首启和重读得到预期布尔值，其他 Profile 保持原配置，全局和启动文件内容保持一致。
 - 覆盖边界：真实 Loader 和配置编辑器使用隔离配置及无设备访问的测试插件。未授予系统权限。
+
+## 旧标准变更
+
+- `app/dsh-desktop-next/tests/upstream-family/official-computer-use-row.spec.ts` :: `*`
+
+旧测试针对在 Next 详情页嵌入的可选包安装行。RC.2 由 Web 提供内置项，旧行和安装操作均已移除。平台和助手程序可用性继续由 `official-computer-use.spec.ts` 检查。`plugin-detail-navigation.spec.ts` 验证内置入口只有一个、能够进入和返回，且查看不会触发启用。旧包选择、显式关闭及无效配置由 `profiles.spec.ts` 覆盖。
+
+- `plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` :: `M5 navigate preserves session rotation and BotInspector reveal when archiveSession unmounts from -> undefined, while blocking hijack of another mounted session`
+
+把初始化和插槽断言提取到共享夹具，供冷启动导航测试使用。原有会话轮换、打开详情和不劫持另一会话的业务断言均保留。
+
+- `plugins/plugins/omnimux-bots/src/host/index.test.js` :: `the Host entry rejects a same-version DSH build with a different Session append implementation`
+- `plugins/plugins/omnimux-bots/src/host/privacy.test.js` :: `DSH 0.3.0-alpha.1 non-never approval policy guard rejects never presets and forces ask on real ApprovalService`
+
+将同版异提交夹具的版本及预期报错改为 RC.2 和对应提交。错误提交仍被拒绝，不得打开存储或注册派发入口。审批用例名称和宿主夹具同步到 RC.2，仍用真实 ApprovalService 断言拒绝 never 预设并强制 ask。
+
+- `scripts/verify-docs-dsh-version.test.mjs` :: `fails when any active public document drifts to a stale DSH version`
+- `scripts/verify-docs-dsh-version.test.mjs` :: `passes against the current repository active public documentation`
+
+预期版本从 alpha.1 改为 RC.2。历史段落可能先于现行声明出现，改为精确替换每个目标的现行声明。先验证匹配版本，再断言每一处漂移都报告对应路径、错误版本和期望版本。
