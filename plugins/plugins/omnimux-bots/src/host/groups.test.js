@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { open } from 'node:fs/promises'
+import { appendFile, open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import test from 'node:test'
@@ -3303,6 +3303,40 @@ test('cold ledger does not retry a failed room checkpoint even with EIO', async 
   assert.deepEqual(opened, [bookFile(book)])
   assert.deepEqual(works().map(work => work.status), ['needs_verification'])
   assert.equal(h.promptsDelivered.length, 0)
+})
+
+test('cold ledger never treats an unconfirmed tail repair as a failed read', async t => {
+  for (const stage of ['truncate', 'sync']) {
+    const { runtime, h, room, peer, book } = await deliveryRoom(t)
+    await runtime.ledger.appendDurable(book, {
+      roomId: room.id, seq: 1, from: 'user', text: 'durable before torn tail',
+      route: { kind: 'invite', to: [peer.botId] }, intent: 'chat', openingPost: true, postKey: 'before-tail',
+    })
+    const path = runtime.ledger.pathOf(book)
+    await runtime.close()
+    await appendFile(path, '{"seq":2')
+    let attempts = 0
+    let failed = false
+    const next = await createBotRuntime(h.ctx, {
+      async openLedgerFile(filePath, flags, mode) {
+        const file = await open(filePath, flags, mode)
+        if (basename(filePath) !== bookFile(book) || ++attempts !== 1) return file
+        const fault = async () => {
+          failed = true
+          throw Object.assign(new Error('Tail repair not confirmed'), { code: 'EIO' })
+        }
+        if (stage === 'truncate') file.truncate = fault
+        else file.sync = fault
+        return file
+      },
+    })
+    t.after(() => next.close())
+    assert.equal(failed, true)
+    assert.equal(attempts, 1)
+    assert.equal(next.scheduler.coordDb.listWorks({ kind: 'room_work' }).length, 0)
+    assert.equal(h.promptsDelivered.length, 0)
+    assert.throws(() => next.ledger.findByPostKey(book, 'before-tail'), { code: 'unknown-delivery' })
+  }
 })
 
 test('cold ledger bounds repeated EIO and never retries conflicts or uncertain writes', async t => {

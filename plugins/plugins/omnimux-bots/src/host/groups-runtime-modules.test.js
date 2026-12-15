@@ -12,22 +12,25 @@ import { openCoordinationDb } from '../vendor/coordination-db.js'
 function reportHarness(t, callerTasks = []) {
   const db = openCoordinationDb({ path: ':memory:' })
   t.after(() => db.close())
-  const room = { id: 'target', name: 'Target', seq: 1, members: ['worker'] }
+  const room = { id: 'target', name: 'Target', seq: 0, members: ['worker'] }
+  const rows = new Map()
   const reports = createRoomReportsService({
     getCoordDb: () => db,
+    ledger: { record: (book, seq) => book === 'group-target' ? rows.get(seq) : undefined },
     roomOf: () => room,
     botOf: id => ({ id, name: id, sessionId: 'session:' + id, tasks: id === 'caller' ? callerTasks : [] }),
   })
   const register = (id, reportOrigin) => {
     const row = {
-      roomId: room.id, openingPost: true, postKey: id, seq: 1, intent: 'request',
+      roomId: room.id, openingPost: true, postKey: id, seq: ++room.seq, intent: 'request',
       from: 'caller', route: { to: ['worker'] }, reportOrigin,
       reportId: id, reportWorkId: 'room-report:' + id,
     }
+    rows.set(row.seq, row)
     registerInvitations(db, room, row, reports)
     return row.reportWorkId
   }
-  return { db, room, reports, register }
+  return { db, room, reports, register, rows }
 }
 
 test('recovered group post with a closed or missing background caller never reports to foreground', async t => {
@@ -114,6 +117,29 @@ test('recovered group report keeps the original work of a moved foreground turn 
   assert.equal(db.listInbox(closedTaskWork.workId).length, 0)
   assert.equal(db.getWork(movedReport).status, 'done')
   assert.equal(db.getWork(closedReport).status, 'stopped')
+})
+
+test('older group report cannot wake a replacement turn in the same room even with a stored call', async t => {
+  for (const original of ['turn:original', undefined]) {
+    const { db, room, reports, rows } = reportHarness(t)
+    const newer = db.createWork({
+      workId: 'turn:newer', botId: 'caller', roomId: 'source', kind: 'room_work', logicalAddress: 'room:source:caller',
+    }).work
+    const report = db.createWork({
+      workId: 'room-report:old', botId: 'caller', kind: 'room_work', roomId: room.id,
+      parentWorkId: newer.workId, status: 'waiting', meta: { fromRoomId: 'source', fromSeq: 2 },
+    }).work
+    db.createCall({ parentWorkId: newer.workId, childWorkId: report.workId, callerBotId: 'caller', calleeBotId: 'caller' })
+    room.seq = 1
+    rows.set(1, {
+      openingPost: true, roomId: room.id, seq: 1, from: 'caller', reportId: 'old', reportWorkId: report.workId,
+      reportOrigin: { fromRoomId: 'source', parentWorkId: original },
+    })
+    await reports.settleRoomReports(room.id, { startup: true })
+    assert.equal(db.listInbox(newer.workId, { unreadOnly: true }).length, 0)
+    assert.equal(db.listInbox(newer.workId).some(message => message.payload.renderedText), false)
+    assert.equal(db.getWork(report.workId).status, 'stopped')
+  }
 })
 
 test('older group report already linked to the wrong foreground cannot wake it or expose the reply', async t => {

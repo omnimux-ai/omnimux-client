@@ -402,6 +402,22 @@ export function createRoomReportsService({
     return false
   }
 
+  function matchesOpeningPost(report, parent) {
+    // Older callers could be rebound to a later turn of the very same room.
+    // Only the opening row still identifies the original turn in that case.
+    const opening = Number.isSafeInteger(report.fromSeq)
+      ? ledger?.record?.('group-' + report.roomId, report.fromSeq - 1)
+      : undefined
+    if (!opening?.openingPost || opening.reportId !== report.id) return !report.fromRoomId
+    if (opening.from !== report.botId || opening.roomId !== report.roomId || opening.reportWorkId !== report.workId) return false
+    const origin = opening.reportOrigin
+    if (origin?.parentWorkId && origin.parentWorkId !== parent.workId) return false
+    if (origin?.fromRoomId || report.fromRoomId) {
+      return origin?.fromRoomId === report.fromRoomId && origin?.parentWorkId === parent.workId
+    }
+    return !origin?.fromTaskId || origin.fromTaskId === report.fromTaskId
+  }
+
   async function deliverRoomReport(room, report, { deleted = false, neverStarted = false } = {}) {
     const handle = writableDb()
     const bot = botOf?.(report.botId)
@@ -497,7 +513,7 @@ export function createRoomReportsService({
       fromTaskId: report.fromTaskId,
       fromRoomId: report.fromRoomId,
     }, { bound: calls.length > 0 })
-    if (!parent || calls.some(call => call.parentWorkId !== parent.workId)) {
+    if (!parent || !matchesOpeningPost(report, parent) || calls.some(call => call.parentWorkId !== parent.workId)) {
       handle.stopWork(report.workId, { reason: MISSING_REPORT_CALLER, notifyParents: false })
       return
     }

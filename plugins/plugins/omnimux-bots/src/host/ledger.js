@@ -535,8 +535,15 @@ export function createLedgerService({
           const size = hasTornTail ? validEndOffset : bytes.length
           checkWritable()
           if (size !== bytes.length) {
-            await file.truncate(size)
-            await file.sync()
+            try {
+              await file.truncate(size)
+              await file.sync()
+            } catch (error) {
+              // A second open can see a shorter file even when sync failed.
+              // It cannot prove that the repair reached durable storage.
+              uncertainBooks.add(book)
+              throw ledgerError('unknown-delivery', 'Could not confirm the ledger tail repair.', error)
+            }
             checkWritable()
           }
           roomRowsInOrder(book, records)
