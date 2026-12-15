@@ -72,11 +72,16 @@ export function RuntimeModeSection({ t, scope }) {
     }
   }, [cloudLogged, auth])
 
+  const cloudLoggedTitle = t('runtime.cloudLoggedTitle')
+  const cloudLoggedWithUser = cloudUser
+    ? (/[\u4e00-\u9fff]/.test(cloudLoggedTitle) ? `${cloudLoggedTitle}（${cloudUser}）` : `${cloudLoggedTitle} (${cloudUser})`)
+    : cloudLoggedTitle
+
   return (
     <div className="omx-runtime-section">
       <div className={`omx-cloud-banner ${cloudLogged ? 'logged' : ''}`}>
         <div className="omx-banner-content">
-          <strong>{cloudLogged ? (cloudUser ? `${t('runtime.cloudLoggedTitle')}（${cloudUser}）` : t('runtime.cloudLoggedTitle')) : t('runtime.cloudTitle')}</strong>
+          <strong>{cloudLogged ? cloudLoggedWithUser : t('runtime.cloudTitle')}</strong>
           <p>{bannerDesc}</p>
         </div>
         <Button variant="secondary" className="omx-banner-btn" onClick={handleCloudAction}>

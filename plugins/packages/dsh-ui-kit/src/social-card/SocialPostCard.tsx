@@ -303,9 +303,6 @@ function ShortVideoBody({ item, platform, coverNode }: {
   const durationText = formatDuration(item.durationSec);
   const likes = formatCompactCount(item.metrics?.likes);
   const reposts = formatCompactCount(item.metrics?.reposts);
-  const handle = item.author?.handle
-    ? `@${String(item.author.handle).replace(/^@/, "")}`
-    : item.author?.name || "";
   const caption = String(item.body || item.title || "").trim();
 
   return (

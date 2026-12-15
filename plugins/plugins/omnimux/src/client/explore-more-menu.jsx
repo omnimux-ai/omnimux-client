@@ -101,8 +101,8 @@ function panelRowIcon() {
  */
 const isEnLocale = (doc) => Boolean((doc || (typeof document !== 'undefined' ? document : null))?.documentElement?.lang?.toLowerCase().startsWith('en'))
 const EN_MORE_ITEM_LABELS_BY_ID = {
-  'image-generation': 'Image studio',
-  clip: 'Video clip',
+  'image-generation': 'Image Generation',
+  clip: 'Video Editing',
   device: 'Devices',
 }
 const localizeMoreLabel = (id, label, doc) => (isEnLocale(doc) && id && EN_MORE_ITEM_LABELS_BY_ID[id]) || label
