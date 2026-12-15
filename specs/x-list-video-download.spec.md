@@ -39,3 +39,11 @@
 - 属性用例：`plugins/plugins/omnimux-browser/extension/tests/x-list-video-download.spec.ts`
 - 撤回后失败：在隔离工作树中仅撤回 5 个核心源码文件（`video-source.ts`、`download-plan.ts`、`actions.ts`、`overlay.ts`、`payload.ts`）后，运行 `corepack pnpm --dir plugins/plugins/omnimux-browser/extension exec vitest run tests/x-list-video-download.spec.ts` 退出码 1，10 项业务断言全部失败：现代 `<article role="none">` 卡片 `xTweetIdOf` 返回 `null`（预期 `'2132701294515425760'`）；多视频无扩展名海报匹配返回 `undefined`；自定义 `/media/` 封面与查询参数变体 `findMediaElement` 返回 `<img>` 而非 `<video>`；缺链引用卡片窃取外层状态 ID；双卡共享海报下载失败；海报 `<img>` 降级误产出 `.jpg` 作为 `kind: 'mp4'` 候选；`quoted_tweet` 精确匹配误返回外层视频；36 组固定种子属性用例（`seed: 20261215`）在 `run=0 kind=new-article poster=amplify-query` 失败（`outcome.ok === false`）。
 - 恢复后通过：恢复上述 5 个核心源码文件后，运行同一命令 `corepack pnpm --dir plugins/plugins/omnimux-browser/extension exec vitest run tests/x-list-video-download.spec.ts` 全部通过（10/10 通过，含 36 组固定种子属性变体），退出码 0。
+
+### 播放器遮罩子容器内海报 `<img>` 提升为 `<video>`
+
+- 输入范围：X 未播放视频节点外层为 `<div class="player-shell"><video poster="..."><div data-slot="xds-context-menu-trigger"><button aria-label="播放"><div><img src="...">` 的嵌套遮罩结构，其中指针命中 `<button aria-label="播放">` 且直接父容器仅含海报 `<img>`（尤其自定义 `pbs.twimg.com/media/...` 封面）。
+- 性质：`findMediaElement()` 通过 `siblingMediaOf()` 命中子容器海报 `<img>` 时必须调用 `posterVideoOf()` 提升为同一 `article` / `[role="article"]` 内的匹配 `<video>`，使 `mediaKindOf()` 判定为 `'video'`、悬停胶囊锚定右上角并触发 MP4 视频下载，绝不降级为静态图片下载 `.jpg`。
+- 属性用例：`plugins/plugins/omnimux-browser/extension/tests/x-list-video-download.spec.ts`
+- 撤回后失败：在隔离工作树中撤回 `plugins/plugins/omnimux-browser/extension/src/content/media-hover/payload.ts` 对 `siblingMediaOf` 返回值的 `posterVideoOf` 提升后，运行 `corepack pnpm --dir plugins/plugins/omnimux-browser/extension exec vitest run tests/x-list-video-download.spec.ts` 退出码 1，`promotes a poster <img> found via siblingMediaOf inside a separate click-catcher wrapper to its <video>` 失败：`findMediaElement(playCatcher, { x: 220, y: 220 })` 返回 `<img id="overlay-poster">`（预期 `<video id="real-video">`）。
+- 恢复后通过：恢复 `payload.ts` 修复后，同一命令 `corepack pnpm --dir plugins/plugins/omnimux-browser/extension exec vitest run tests/x-list-video-download.spec.ts` 全部通过（11/11 通过），退出码 0。

@@ -22,7 +22,7 @@ import {
   xTweetIdForDownload,
 } from '../src/content/media-hover/download-plan.ts'
 import { RUNTIME_MESSAGE } from '../src/content/media-hover/messages.ts'
-import { findMediaElement, normalizeMedia } from '../src/content/media-hover/payload.ts'
+import { findMediaElement, mediaKindOf, normalizeMedia } from '../src/content/media-hover/payload.ts'
 import type { HoveredMedia } from '../src/content/media-hover/types.ts'
 import {
   pickXVideoVariant,
@@ -433,6 +433,45 @@ describe('X list-page video download without data-testid="tweet"', () => {
     expect(xTweetIdOf(nestedVideo, 'https://x.com/home')).toBe(innerId)
     expect(xTweetIdOf(outerVideo, 'https://x.com/home')).toBe(outerId)
     expect(xTweetIdOf(unlinkedNestedVideo, `https://x.com/author/status/${outerId}`)).toBeNull()
+  })
+
+  it('promotes a poster <img> found via siblingMediaOf inside a separate click-catcher wrapper to its <video>', () => {
+    const quotedId = '2132534213522149429'
+    const customPoster = 'https://pbs.twimg.com/media/HZhJMW5W0AAMiv2?format=jpg&name=medium'
+    document.body.innerHTML = `
+      <div role="article" tabindex="0">
+        <article role="none">
+          <a href="/author/status/2132760816336379999">20m</a>
+          <div data-slot="embedded-tweet-frame" role="link" data-href="/quoted/status/${quotedId}">
+            <article>
+              <div role="group" aria-label="视频">
+                <div class="player-shell">
+                  <video id="real-video" src="blob:https://x.com/7220e784" poster="${customPoster}" width="516" height="290"></video>
+                  <div data-slot="xds-context-menu-trigger">
+                    <button id="play-catcher" type="button" aria-label="播放"></button>
+                    <div>
+                      <img id="overlay-poster" alt="视频缩略图" src="${customPoster}" width="516" height="290">
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+        </article>
+      </div>
+    `
+    const rect = { left: 100, top: 100, right: 616, bottom: 390, width: 516, height: 290, x: 100, y: 100, toJSON: () => ({}) } as DOMRect
+    const video = document.getElementById('real-video') as HTMLVideoElement
+    const playCatcher = document.getElementById('play-catcher')!
+    const overlayPoster = document.getElementById('overlay-poster') as HTMLImageElement
+    for (const el of [video, playCatcher, overlayPoster]) {
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(rect)
+    }
+
+    const hit = findMediaElement(playCatcher, { x: 220, y: 220 })
+    expect(hit).toBe(video)
+    expect(mediaKindOf(hit!)).toBe('video')
+    expect(xTweetIdOf(hit!, 'https://x.com/author')).toBe(quotedId)
   })
 })
 

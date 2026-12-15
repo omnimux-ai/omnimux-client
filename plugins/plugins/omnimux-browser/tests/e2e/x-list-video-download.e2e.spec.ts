@@ -59,15 +59,23 @@ const X_LIST_HTML = `<!doctype html>
     <div role="article" tabindex="0">
       <article class="flex flex-col gap-1" role="none">
         <div><strong>Author</strong> @author <a href="/author/status/2132760816336379999">20m</a></div>
-        <p>Quoted video card with custom /media/ poster</p>
+        <p>Quoted video card with custom /media/ poster and nested play-catcher overlay</p>
         <div data-slot="embedded-tweet-frame" role="link" tabindex="0" data-href="/quoted/status/${QUOTED_TWEET_ID}">
           <a href="/quoted/status/${QUOTED_TWEET_ID}"></a>
           <article>
             <div><strong>Quoted</strong> @quoted</div>
             <div role="group" aria-label="视频">
-              <video id="v-quoted" muted playsinline
-                poster="https://pbs.twimg.com/media/HZhJMW5W0AAMiv2?format=jpg&amp;name=medium"
-                src="blob:https://x.com/53a93be4-ca60-4dce-8c8e-619a12995aa7"></video>
+              <div style="position:relative;width:518px;height:292px;margin-top:10px;">
+                <video id="v-quoted" muted playsinline style="margin-top:0;width:100%;height:100%;"
+                  poster="https://pbs.twimg.com/media/HZhJMW5W0AAMiv2?format=jpg&amp;name=medium"
+                  src="blob:https://x.com/53a93be4-ca60-4dce-8c8e-619a12995aa7"></video>
+                <div data-slot="xds-context-menu-trigger" style="position:absolute;inset:0;width:100%;height:100%;">
+                  <button type="button" aria-label="播放" style="position:absolute;inset:0;width:100%;height:100%;background:transparent;border:0;padding:0;cursor:pointer;"></button>
+                  <div style="position:absolute;inset:0;pointer-events:none;">
+                    <img alt="视频缩略图" src="https://pbs.twimg.com/media/HZhJMW5W0AAMiv2?format=jpg&amp;name=medium" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;" />
+                  </div>
+                </div>
+              </div>
             </div>
           </article>
         </div>
@@ -243,6 +251,9 @@ describe.skipIf(!runnable)('[environment-unavailable] X list-page video download
         })
         expect(capBox, `capsule visible for ${videoId}`).not.toBeNull()
         expect(capBox!.width).toBeGreaterThan(0)
+        // Video hover capsules must anchor at top-right (never bottom-left image corner).
+        expect(capBox!.y, `video capsule top-right anchor for ${videoId}`).toBeLessThan(box.y + 60)
+        expect(capBox!.right, `video capsule right anchor for ${videoId}`).toBeGreaterThan(box.x + box.width - 120)
 
         await page.mouse.move(capBox!.right - 12, capBox!.y + 12)
         await page.waitForTimeout(350)

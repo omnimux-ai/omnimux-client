@@ -497,7 +497,9 @@ export function findMediaElement(target: EventTarget | null, point?: PointerPoin
     const parent: Element | null = node.parentElement
     if (parent !== null) {
       const sibling = siblingMediaOf(parent, point)
-      if (sibling !== null) return sibling
+      if (sibling !== null) {
+        return sibling.localName === 'img' ? (posterVideoOf(sibling) ?? sibling) : sibling
+      }
     }
     const root = node.getRootNode()
     node = parent ?? (root instanceof ShadowRoot ? root.host : null)
