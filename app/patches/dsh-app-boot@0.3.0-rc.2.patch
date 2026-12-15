@@ -1,8 +1,79 @@
 diff --git a/lib/index.js b/lib/index.js
-index 21806bc..5b25f13 100644
+index c4e550d..99af3a1 100644
 --- a/lib/index.js
 +++ b/lib/index.js
-@@ -8238,7 +8238,14 @@ function prefixes(path) {
+@@ -536,6 +536,7 @@ function applyPatches(data, patches, warn = () => {}) {
+ 	const entries = /* @__PURE__ */ new Map();
+ 	const owners = /* @__PURE__ */ new Map();
+ 	const keys = /* @__PURE__ */ new Map();
++	let migratedCua;
+ 	const mount = (list, owner) => {
+ 		for (const options of list) {
+ 			if (options.id) {
+@@ -578,6 +579,18 @@ function applyPatches(data, patches, warn = () => {}) {
+ 		if (!id) return warn("patch: id is required for non-insert patches");
+ 		if (!target) return warn("patch: entry %C not found", id);
+ 		if (name && name !== target.name) return warn("patch: name mismatch for %C (expected %C, got %C), skipping", id, target.name, name);
++		if (id === "ui-cua" && target.name === computerUsePackage) {
++			// Keep the raw layers intact: ConfigEditor compares their patch ownership and can still edit them.
++			const migration = overrides.omnimuxLegacyCuaSelection === true;
++			delete overrides.omnimuxLegacyCuaSelection;
++			if (migration) migratedCua = target;
++			const config = overrides.config;
++			const enabled = target.config?.enabled;
++			if (migratedCua === target && Object.hasOwn(overrides, "config") && typeof enabled === "boolean"
++				&& computerUseConfigMap(config) && !Object.hasOwn(config ?? {}, "enabled")) {
++				overrides.config = { ...config, enabled };
++			}
++		}
+ 		if ("config" in overrides && target.group && Array.isArray(target.config)) unmount(target.config);
+ 		const overridden = keys.get(id) ?? /* @__PURE__ */ new Map();
+ 		keys.set(id, overridden);
+@@ -1276,6 +1289,13 @@ var Include = class extends EntryTree {
+ /** Upgrade the profile selection of Computer Use to its built-in settings row. */
+ const retired = "@deepseek-ai/dsh-cua-bundle";
+ const web = "@deepseek-ai/dsh-web-app";
++const computerUsePackage = "@deepseek-ai/dsh-cua";
++function computerUseConfigMap(config) {
++	return config == null || typeof config === "object" && !Array.isArray(config) && !isJsExpr(config);
++}
++function computerUseOverride(row) {
++	return row.id === "ui-cua" && row.insert === void 0 && (!row.name || row.name === computerUsePackage);
++}
+ function replaceFile(path, contents) {
+ 	const target = existsSync(path) ? realpathSync(path) : path;
+ 	const temporary = target + "." + randomUUID();
+@@ -1326,16 +1346,19 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
+ 			const source = join(webDirectory(), "cua.patch.yml");
+ 			rows.items.unshift(...sequence(readFileSync(source, "utf8"), source).rows.items);
+ 		}
+-		const overrides = rows.items.findLast((item) => isMap(item) && item.get("id") === "ui-cua" && (!item.has("name") || item.get("name") === "@deepseek-ai/dsh-cua") && item.has("config"));
+-		if (isMap(overrides)) {
+-			const config = overrides.get("config");
+-			if (!isMap(config)) throw new Error(`Cannot migrate ui-cua.config in ${path}: expected a mapping`);
+-			if (!config.has("enabled")) config.set("enabled", true);
+-		} else rows.add(document.createNode({
+-			id: "ui-cua",
+-			name: "@deepseek-ai/dsh-cua",
+-			config: { enabled: true }
+-		}));
++		// Resolve aliases through Include's normal YAML parser. Keep the original nodes and
++		// anchors so other consumers of the same configuration retain their values.
++		const settings = parsePatchList("dsh", path, String(document), "Computer Use migration");
++		const overrides = settings.filter(computerUseOverride);
++		if (overrides.some(row => !computerUseConfigMap(row.config))) throw new Error(`Cannot migrate ui-cua.config in ${path}: expected a mapping or null`);
++		if (!overrides.some(row => row.omnimuxLegacyCuaSelection === true)) {
++			const current = overrides.findLast(row => Object.hasOwn(row, "config"))?.config;
++			const choice = overrides.findLast(row => Object.hasOwn(row.config ?? {}, "enabled"));
++			// Persist the ordinary option. The marker only lets later layers inherit that field.
++			const config = { ...current, enabled: choice === void 0 ? true : choice.config.enabled };
++			const migration = { id: "ui-cua", name: computerUsePackage, config, omnimuxLegacyCuaSelection: true };
++			rows.add(sequence(stringifyEntryYaml([migration]), path).rows.items[0]);
++		}
+ 		replaceFile(path, String(document));
+ 	}
+ 	const next = { ...manifest };
+@@ -1674,7 +1697,14 @@ function prefixes(path) {
  	return canonical === configured ? [configured] : [configured, canonical];
  }
  function compileResolution(resolution) {
@@ -17,7 +88,7 @@ index 21806bc..5b25f13 100644
  		entries: new Map(resolution.entries.map((entry) => [entry.name, {
  			...entry,
  			realDir: canonicalPath(entry.packageDir)
-@@ -8551,6 +8558,11 @@ var ResolutionRouter = class {
+@@ -1987,6 +2017,11 @@ var ResolutionRouter = class {
  		const memo = layer.kind === "profile" && (cjs === void 0 || cjs.cacheable);
  		const name = barePackageName(request);
  		if (name === void 0) return void 0;
@@ -29,7 +100,7 @@ index 21806bc..5b25f13 100644
  		if (parentRoutes.selfReferenceName === void 0 || !memo) parentRoutes.selfReferenceName = selfReferenceName(parent);
  		if (parentRoutes.selfReferenceName === name || parentRoutes.selfReferenceName === null) {
  			const state = { route: { kind: "native" } };
-@@ -8668,6 +8680,8 @@ var ResolutionRouter = class {
+@@ -2104,6 +2139,8 @@ var ResolutionRouter = class {
  		const name = barePackageName(request);
  		const { layer } = parentRoutes;
  		if (name === void 0 || layer.kind !== "profile" || !layer.active || !resolution.localPackageNames.has(name)) return void 0;
@@ -38,7 +109,7 @@ index 21806bc..5b25f13 100644
  		const state = { route: { kind: "native" } };
  		parentRoutes.requests.set(request, state);
  		return state;
-@@ -9719,6 +9733,10 @@ function readBundlePatches(binName, context, initialProfile) {
+@@ -3155,6 +3192,10 @@ function readBundlePatches(binName, context, initialProfile) {
  * @throws When a present patch file or any overlay file is missing, unreadable, or not a patch list.
  */
  function readProfilePatches(binName, context, initialProfile) {

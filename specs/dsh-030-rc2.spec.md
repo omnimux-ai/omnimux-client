@@ -33,3 +33,20 @@ Reject a missing or skipped required bundle, profile selection loss, duplicate c
 - 撤回后失败：在原有导航函数上运行 Bot navigation waits，第一次点击抛出 `sessions.retain: unknown session cold`。隔离桌面 Golden 05 在中断重启后点击主助理也记录了同类页面异常。
 - 恢复后通过：同一用例按顺序只打开 cold、retained 和 last，失效及刷新失败均反馈不可用。BotInspector 轮换回归同时通过。
 - 兄弟路径：树、详情页和工具卡共用导航入口，群聊视图已单独处理会话目录延迟。
+
+### 旧版共享 YAML 配置导致电脑操作迁移失败
+
+- 输入范围：已选组合包的 Profile 使用指向映射的 YAML 别名、默认空值、显式关闭、无效标量、列表或未解析的别名。
+- 性质：迁移只处理有效配置，保留别名的其他使用者和显式关闭。无效输入应报错并保留旧选择，重复读取不重复迁移。
+- 属性用例：`app/dsh-desktop-next/tests/profiles.spec.ts`
+- 撤回后失败：RC.2 原逻辑遇到有效映射别名、别名中的显式关闭和空配置时，首次加载均抛出 expected a mapping。
+- 恢复后通过：有效别名和空配置均可首启和重读，共用配置未改变。无效标量、列表和缺失锚点均被拒绝。
+
+### 全局预览设置覆盖已迁移的电脑操作选择
+
+- 输入范围：已选与未选的 Profile 共用全局配置，叠加仅包含预览设置的配置层，或者在 Profile、全局、启动参数中显式关闭。
+- 性质：只对已迁移的项继承启用位，保留显式关闭和其他字段。迁移不得改写全局文件或其他 Profile。
+- 属性用例：`app/dsh-desktop-next/tests/profiles.spec.ts`
+- 撤回后失败：旧实现中全局或启动配置整体替换 Profile 配置，合成后缺少已迁移的 enabled 字段。
+- 恢复后通过：首启和重读得到预期布尔值，其他 Profile 保持原配置，全局和启动文件内容保持一致。
+- 覆盖边界：真实 Loader 和配置编辑器使用隔离配置及无设备访问的测试插件。未授予系统权限。

@@ -1760,7 +1760,7 @@ __metadata:
 
 "@deepseek-ai/dsh-app-boot@patch:@deepseek-ai/dsh-app-boot@file%3Avendor/dsh-runtime/0.3.0-rc.2/deepseek-ai-dsh-app-boot-0.3.0-rc.2.tgz#./patches/dsh-app-boot@0.3.0-rc.2.patch::locator=deepseek-harness-desktop%40workspace%3A.":
   version: 0.3.0-rc.2
-  resolution: "@deepseek-ai/dsh-app-boot@patch:@deepseek-ai/dsh-app-boot@file%3Avendor/dsh-runtime/0.3.0-rc.2/deepseek-ai-dsh-app-boot-0.3.0-rc.2.tgz%23vendor/dsh-runtime/0.3.0-rc.2/deepseek-ai-dsh-app-boot-0.3.0-rc.2.tgz%3A%3Ahash=b1784d&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-app-boot@0.3.0-rc.2.patch::version=0.3.0-rc.2&hash=3d87d2&locator=deepseek-harness-desktop%40workspace%3A."
+  resolution: "@deepseek-ai/dsh-app-boot@patch:@deepseek-ai/dsh-app-boot@file%3Avendor/dsh-runtime/0.3.0-rc.2/deepseek-ai-dsh-app-boot-0.3.0-rc.2.tgz%23vendor/dsh-runtime/0.3.0-rc.2/deepseek-ai-dsh-app-boot-0.3.0-rc.2.tgz%3A%3Ahash=b1784d&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-app-boot@0.3.0-rc.2.patch::version=0.3.0-rc.2&hash=d820d5&locator=deepseek-harness-desktop%40workspace%3A."
   dependencies:
     "@deepseek-ai/dsh-atomic-write": "npm:0.3.0-rc.2"
     "@deepseek-ai/dsh-native-command": "npm:0.3.0-rc.2"
@@ -1779,7 +1779,7 @@ __metadata:
     "@deepseek-ai/cordis-plugin-loader": ~1.2.0
     "@deepseek-ai/dsh-home-paths": 0.3.0-rc.2
     "@deepseek-ai/dsh-launch-environment": 0.3.0-rc.2
-  checksum: 10c0/fddfc24d3084d5c70becbf0a6a8770b5a2a577492982b5a2520ad5e38cb8bd62f615fa857d199f2dade0ce91bd895888d9753e9fe9627ba3958b6aad4e8f1733
+  checksum: 10c0/1729e555add18ed8e877b278336c61a784e9a2740396f982b8e1c9ad1ee8442fbb33284fe7aec0a83664a0ea4eef8eba1768ef3d85ce9692a030f3cc12fbfe01
   languageName: node
   linkType: hard
 

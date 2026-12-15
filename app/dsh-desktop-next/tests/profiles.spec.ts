@@ -438,6 +438,7 @@ function effectiveComputerUse(patches: Parameters<typeof composeEntries>[0]) {
 it.each([
   { input: 'an alias to a shared mapping', text: '- id: unrelated\n  config: &prefs {blockPreview: true}\n- id: ui-cua\n  config: *prefs\n', expected: { blockPreview: true, enabled: true } },
   { input: 'an aliased explicit opt-out', text: '- id: unrelated\n  config: &prefs {blockPreview: true, enabled: false}\n- id: ui-cua\n  config: *prefs\n', expected: { blockPreview: true, enabled: false } },
+  { input: 'a prior explicit opt-out', text: '- id: ui-cua\n  config: {enabled: false}\n- id: ui-cua\n  config: {blockPreview: true}\n', expected: { blockPreview: true, enabled: false } },
   { input: 'a null default', text: '- id: ui-cua\n  config: null\n', expected: { enabled: true } },
 ])('migrates a legacy Computer Use config with $input', ({ text, expected }) => {
   const manager = profiles()
@@ -445,6 +446,7 @@ it.each([
   const patch = seedLegacyComputerUse(dir, text)
   const first = loadNextProfile(dir, manager.home)
   const saved = readFileSync(patch, 'utf8')
+  expect(first.patches.findLast(row => row.id === 'ui-cua')?.config).toEqual(expected)
   expect(effectiveComputerUse([...first.layers.map(layer => layer.patches), first.patches])).toEqual(expected)
   expect(effectiveComputerUse([readNextProfilePatches(dir, manager.home, [])])).toEqual(expected)
   expect(readFileSync(patch, 'utf8')).toBe(saved)
@@ -459,7 +461,7 @@ it.each(['config: []', 'config: "unexpected"', 'config: *missing'])('rejects inv
   const dir = manager.ensure('desktop')
   const input = '- id: ui-cua\n  ' + value + '\n'
   const patch = seedLegacyComputerUse(dir, input)
-  expect(() => loadNextProfile(dir, manager.home)).toThrow(/expected a mapping/u)
+  expect(() => loadNextProfile(dir, manager.home)).toThrow(/expected a mapping|unresolved alias/iu)
   expect(readFileSync(patch, 'utf8')).toBe(input)
   expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dsh.profile.bundles).toContain(legacyCuaBundle)
 })
@@ -472,7 +474,7 @@ it.each([
 ])('preserves legacy Computer Use through global and launch overrides %j', ({ profileConfig, homeConfig, overlayConfig, enabled }) => {
   const manager = profiles()
   const dir = manager.ensure('desktop')
-  const patch = (config: Record<string, boolean>) => JSON.stringify([{ id: 'ui-cua', config }])
+  const patch = (config: { enabled?: boolean; blockPreview?: boolean }) => JSON.stringify([{ id: 'ui-cua', config }])
   seedLegacyComputerUse(dir, patch(profileConfig))
   const homePath = join(manager.home, cuaPatchFile)
   const overlayPath = join(manager.home, 'launch.patch.yml')
