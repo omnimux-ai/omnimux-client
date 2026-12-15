@@ -211,7 +211,7 @@ describe('instance-discovery shared module', () => {
     expect(INSTANCE_SELECTOR_COPY.en.recommended).toBe('Recommended')
     expect(INSTANCE_SELECTOR_COPY.zh.emptyInstances).toBe('未发现可用实例')
     expect(INSTANCE_SELECTOR_COPY.zh.customPort).toBe('自定义端口')
-    expect(INSTANCE_SELECTOR_COPY.zh.customConfirm).toBe('确定')
+    expect(INSTANCE_SELECTOR_COPY.zh.customConfirm).toBe('添加')
     expect(INSTANCE_SELECTOR_COPY.en.customConfirm).toBe('Add')
     expect(INSTANCE_SELECTOR_COPY.zh.selectInstance).toBe('选择实例')
     expect(INSTANCE_SELECTOR_COPY.zh.customPortPlaceholder).toBe('端口号')

@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { Badge, Button, ConfirmModal, copyToClipboard, DropdownSelect, InputField, ModalDialog } from 'dsh-ui-kit'
 import { requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { api } from './api.js'
-import { CloudIcon, PhoneDeviceIcon } from './icons.jsx'
+import { PhoneDeviceIcon } from './icons.jsx'
 import { LocalDeviceConnectModal } from './LocalDeviceConnectModal.jsx'
 
 function formatBinarySource(source, t) {
@@ -578,16 +578,16 @@ export function RuntimeEnvTab({
                     <div className="omnimux-social-device-info">
                       <div className="omnimux-social-device-title-row">
                         <span className="omnimux-social-device-name">{dev.name || dev.model || dev.id}</span>
-                        <Badge variant="neutral">
+                        <span className="omnimux-social-muted-tag">
                           {dev.transport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}
-                        </Badge>
-                        <Badge variant={dev.wdaReady ? 'success' : dev.lease ? 'info' : 'warning'}>
-                          {dev.wdaReady
-                            ? t('deviceStatusOnline')
-                            : dev.lease
-                              ? t('deviceStatusBusy')
-                              : t('deviceStatusWdaMissing')}
-                        </Badge>
+                        </span>
+                        {dev.wdaReady ? (
+                          <span className="omnimux-social-muted-tag">{t('deviceStatusOnline')}</span>
+                        ) : (
+                          <Badge variant={dev.lease ? 'info' : 'warning'}>
+                            {dev.lease ? t('deviceStatusBusy') : t('deviceStatusWdaMissing')}
+                          </Badge>
+                        )}
                         <span className="omnimux-social-muted-tag">
                           {t('deviceBoundCount').replace('{n}', String(boundCount))}
                         </span>
@@ -659,20 +659,6 @@ export function RuntimeEnvTab({
             })}
           </div>
         )}
-
-        <div className="omnimux-social-cloud-card">
-          <div className="omnimux-social-device-info">
-            <div className="omnimux-social-device-title-row">
-              <CloudIcon size={15} />
-              <span className="omnimux-social-device-name">{t('deviceCloudSectionTitle')}</span>
-              <Badge variant="neutral">{t('deviceProviderCloudBadge')}</Badge>
-            </div>
-            <span className="omnimux-social-subline">{t('deviceCloudSectionDesc')}</span>
-          </div>
-          <Button variant="secondary" size="sm" disabled>
-            {t('deviceProviderCloud')}
-          </Button>
-        </div>
       </div>
 
       <div className="omnimux-social-card">
@@ -707,14 +693,24 @@ export function RuntimeEnvTab({
                     <div className="omnimux-social-row">
                       <span className="omnimux-social-card-title">{px.name || `${px.host}:${px.port}`}</span>
                       {probe && (
-                        <span
-                          className="omnimux-social-net-pill"
-                          data-tone={probe.ok ? 'ok' : 'error'}
-                          data-proxy-probe={px.id}
-                          title={probe.ok ? (probe.ip || undefined) : (probe.reason || undefined)}
-                        >
-                          {probeText}
-                        </span>
+                        probe.ok ? (
+                          <span
+                            className="omnimux-social-muted-tag omnimux-social-table-num"
+                            data-proxy-probe={px.id}
+                            title={probe.ip || undefined}
+                          >
+                            {probeText}
+                          </span>
+                        ) : (
+                          <span
+                            className="omnimux-social-net-pill"
+                            data-tone="error"
+                            data-proxy-probe={px.id}
+                            title={probe.reason || undefined}
+                          >
+                            {probeText}
+                          </span>
+                        )
                       )}
                     </div>
                     <div className="omnimux-social-subline omnimux-social-mono">
@@ -983,11 +979,11 @@ export function RuntimeEnvTab({
         <div className="omnimux-social-kv-list">
           <InputField
             id={`${baseId}-proxy-name`}
-            label={t('proxyNamePlaceholder')}
+            label={t('proxyNameLabel')}
             value={proxyName}
             placeholder={t('proxyNamePlaceholder')}
             onChange={(e) => setProxyName(e.target.value)}
-            aria-label={t('proxyNamePlaceholder')}
+            aria-label={t('proxyNameLabel')}
           />
           <div className="omnimux-social-field-group">
             <label className="omnimux-social-field-label" htmlFor={`${baseId}-proxy-kind`}>{t('proxyKindLabel')}</label>
@@ -1002,7 +998,7 @@ export function RuntimeEnvTab({
           <div className="omnimux-social-field-group">
             <InputField
               id={`${baseId}-proxy-host`}
-              label={t('proxyHostPlaceholder')}
+              label={t('proxyHostLabel')}
               value={proxyHost}
               placeholder={t('proxyHostPlaceholder')}
               aria-invalid={Boolean(proxyFieldErrors.host) || undefined}
@@ -1012,7 +1008,7 @@ export function RuntimeEnvTab({
                   setProxyFieldErrors((prev) => ({ ...prev, host: undefined }))
                 }
               }}
-              aria-label={t('proxyHostPlaceholder')}
+              aria-label={t('proxyHostLabel')}
             />
             {proxyFieldErrors.host && (
               <div className="omnimux-social-field-error" role="alert">{proxyFieldErrors.host}</div>
@@ -1021,7 +1017,7 @@ export function RuntimeEnvTab({
           <div className="omnimux-social-field-group">
             <InputField
               id={`${baseId}-proxy-port`}
-              label={t('proxyPortPlaceholder')}
+              label={t('proxyPortLabel')}
               value={proxyPort}
               placeholder={t('proxyPortPlaceholder')}
               aria-invalid={Boolean(proxyFieldErrors.port) || undefined}
@@ -1031,7 +1027,7 @@ export function RuntimeEnvTab({
                   setProxyFieldErrors((prev) => ({ ...prev, port: undefined }))
                 }
               }}
-              aria-label={t('proxyPortPlaceholder')}
+              aria-label={t('proxyPortLabel')}
             />
             {proxyFieldErrors.port && (
               <div className="omnimux-social-field-error" role="alert">{proxyFieldErrors.port}</div>
@@ -1039,20 +1035,20 @@ export function RuntimeEnvTab({
           </div>
           <InputField
             id={`${baseId}-proxy-user`}
-            label={t('proxyUserPlaceholder')}
+            label={t('proxyUserLabel')}
             value={proxyUser}
             placeholder={t('proxyUserPlaceholder')}
             onChange={(e) => setProxyUser(e.target.value)}
-            aria-label={t('proxyUserPlaceholder')}
+            aria-label={t('proxyUserLabel')}
           />
           <InputField
             id={`${baseId}-proxy-pass`}
-            label={t('proxyPassPlaceholder')}
+            label={t('proxyPassLabel')}
             type="password"
             value={proxyPass}
             placeholder={t('proxyPassPlaceholder')}
             onChange={(e) => setProxyPass(e.target.value)}
-            aria-label={t('proxyPassPlaceholder')}
+            aria-label={t('proxyPassLabel')}
           />
         </div>
       </ModalDialog>
@@ -1182,7 +1178,7 @@ export function RuntimeEnvTab({
         onClose={() => {
           if (busyKey !== 'dev_edit') setEditingDevice(null)
         }}
-        title={t('deviceNameLabel')}
+        title={t('deviceEditModalTitle')}
         footer={(
           <div className="omnimux-social-row">
             <Button variant="secondary" disabled={busyKey === 'dev_edit'} onClick={() => setEditingDevice(null)}>

@@ -99,7 +99,11 @@ export function WorkCompareCard({
                   {leaders.topGrowthId === item.id && (
                     <Badge variant="warning">{t('anaLeaderTopGrowth')}</Badge>
                   )}
-                  {hKey && <Badge variant={healthVariant(item.health)}>{t(hKey)}</Badge>}
+                  {hKey && (
+                    item.health === 'healthy'
+                      ? <span className="omnimux-social-muted-tag">{t(hKey)}</span>
+                      : <Badge variant={healthVariant(item.health)}>{t(hKey)}</Badge>
+                  )}
                 </div>
                 <div className="omnimux-social-subline">
                   {`${t('anaColViews')} ${formatCompactNumber(item.views)} (${deltaText})`}

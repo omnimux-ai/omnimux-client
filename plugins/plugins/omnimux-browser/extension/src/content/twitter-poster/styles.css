@@ -89,7 +89,7 @@
 }
 
 .omnimux-poster-eyebrow {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -278,7 +278,7 @@
 
 .omnimux-poster-step-state {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary, rgba(255, 255, 255, 0.4));
 }
 

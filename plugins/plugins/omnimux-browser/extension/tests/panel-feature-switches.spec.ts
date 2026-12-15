@@ -21,12 +21,14 @@ const root = process.cwd()
 const APP = readFileSync(resolve(root, 'src/panel/App.tsx'), 'utf8')
 const STYLES = readFileSync(resolve(root, 'src/panel/styles.css'), 'utf8')
 
-/** The JSX of one settings card, from its `aria-labelledby` to its closing tag. */
+/** The JSX of one grouped feature-switch row from its `id` to the next row or closing section. */
 function cardOf(source: string, id: string): string {
-  const start = source.indexOf(`aria-labelledby="${id}"`)
-  expect(start, `settings card not found: ${id}`).toBeGreaterThan(-1)
-  const end = source.indexOf('</section>', start)
-  expect(end, `settings card is not closed: ${id}`).toBeGreaterThan(start)
+  const start = source.indexOf(`id="${id}"`)
+  expect(start, `settings row not found: ${id}`).toBeGreaterThan(-1)
+  const nextRow = source.indexOf('<div className="feature-switch"', start + 1)
+  const sectionEnd = source.indexOf('</section>', start)
+  const end = nextRow !== -1 && nextRow < sectionEnd ? nextRow : sectionEnd
+  expect(end, `settings row is not closed: ${id}`).toBeGreaterThan(start)
   return source.slice(start, end)
 }
 
@@ -51,27 +53,25 @@ function declarationsOf(css: string, selector: string): string {
 
 describe('the two page-surface switches', () => {
   it('titles both cards and labels both switches in the user\'s language', () => {
-    expect(PANEL_COPY.zh.settings.fabSection).toBe('悬浮球')
-    expect(PANEL_COPY.zh.settings.fabToggle).toBe('启用悬浮球')
+    expect(PANEL_COPY.zh.settings.pageFeaturesSection).toBe('页面功能')
+    expect(PANEL_COPY.zh.settings.fabToggle).toBe('悬浮球')
     expect(PANEL_COPY.zh.settings.fabToggleHelp).toBe('控制网页右下角全局悬浮球是否显示')
 
-    expect(PANEL_COPY.zh.settings.mediaHoverSection).toBe('图片工具栏')
-    expect(PANEL_COPY.zh.settings.mediaHoverToggle).toBe('悬停在图片上时显示')
+    expect(PANEL_COPY.zh.settings.mediaHoverToggle).toBe('图片悬浮栏')
     expect(PANEL_COPY.zh.settings.mediaHoverToggleHelp).toMatch(/悬停/)
     expect(PANEL_COPY.zh.settings.mediaHoverToggleHelp).toMatch(/工具栏/)
 
-    expect(PANEL_COPY.en.settings.fabSection).not.toBe('')
+    expect(PANEL_COPY.en.settings.pageFeaturesSection).toBe('Page features')
     expect(PANEL_COPY.en.settings.fabToggle).not.toBe('')
     expect(PANEL_COPY.en.settings.fabToggleHelp).toMatch(/bottom-right/)
-    expect(PANEL_COPY.en.settings.mediaHoverSection).not.toBe('')
     expect(PANEL_COPY.en.settings.mediaHoverToggle).not.toBe('')
     expect(PANEL_COPY.en.settings.mediaHoverToggleHelp).toMatch(/hover/i)
   })
 
   it('renders a floating-ball card bound to the floating-ball switch', () => {
+    expect(APP).toContain('settings-card-heading')
+    expect(APP).toContain('copy.settings.pageFeaturesSection')
     const card = cardOf(APP, 'omnimux-fab-setting')
-    expect(card).toContain('settings-card-heading')
-    expect(card).toContain('copy.settings.fabSection')
     expect(card).toContain('copy.settings.fabToggle')
     expect(card).toContain('copy.settings.fabToggleHelp')
     expect(card).toContain('className="setting-toggle"')
@@ -83,8 +83,6 @@ describe('the two page-surface switches', () => {
 
   it('renders an image-toolbar card bound to the hover-capsule switch', () => {
     const card = cardOf(APP, 'omnimux-media-hover-setting')
-    expect(card).toContain('settings-card-heading')
-    expect(card).toContain('copy.settings.mediaHoverSection')
     expect(card).toContain('copy.settings.mediaHoverToggle')
     expect(card).toContain('copy.settings.mediaHoverToggleHelp')
     expect(card).toContain('className="setting-toggle"')

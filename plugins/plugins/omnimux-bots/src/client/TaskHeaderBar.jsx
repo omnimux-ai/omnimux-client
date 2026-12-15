@@ -58,7 +58,7 @@ export function workStatusLabelKey(status) {
 }
 
 export function PausedWorkHeading({ workRef, from, to }) {
-  const participants = [from, to].filter(Boolean).join(' -> ')
+  const participants = [from, to].filter(Boolean).join(' → ')
   if (!workRef && !participants) return null
   return <div className="omx-task-meta">
     {workRef && <Badge size="sm" variant="warning">{`#${workRef}`}</Badge>}
@@ -384,7 +384,6 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
       }}
     >
       <span>{pillLabel}</span>
-      {urgentCount > 0 && <Badge size="sm" variant="warning" count={urgentCount} />}
     </Button>}
 
     {popoverOpen && createPortalSafe(
@@ -416,9 +415,8 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
           const isRejecting = rejectingId === entry.id
           return <div key={entry.id} className="omx-approval-card">
             <div className="omx-task-meta">
-              <Badge size="sm" variant="warning">{t('pendingApprovals')}</Badge>
-              {entry.toolName && <Badge size="sm" variant="neutral">{entry.toolName}</Badge>}
               {entry.taskTitle && <span className="omx-task-name">{entry.taskTitle}</span>}
+              {entry.toolName && <span className="omx-bot-caption">{entry.toolName}</span>}
             </div>
             <p className="omx-task-desc">{resolveApprovalReason(entry, activeLang)}</p>
             <div className="omx-task-actions">
@@ -503,7 +501,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
               <div className="omx-task-meta">
                 {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
                 <span className="omx-task-name">
-                  {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
+                  {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' → ')}
                 </span>
                 <Badge size="sm" variant="default">{t(workStatusLabelKey(work.status))}</Badge>
                 {askKey && <Badge size="sm" variant={work.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
@@ -527,7 +525,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
               <div className="omx-task-meta">
                 {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
                 <span className="omx-task-name">
-                  {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
+                  {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' → ')}
                 </span>
                 <Badge size="sm" variant="default">{t('stopped')}</Badge>
                 {causeKey && <Badge size="sm" variant="neutral">{t(causeKey)}</Badge>}
@@ -547,9 +545,9 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
               <div className="omx-task-meta">
                 <span className="omx-task-name">{task.title}</span>
                 <Badge size="sm" variant={taskStatusBadgeVariant(task.status)}>{t(taskStatusLabelKey(task.status))}</Badge>
-                <Badge size="sm" variant="neutral">{t(originLabelKey(task.origin))}</Badge>
+                <span className="omx-bot-caption">{t(originLabelKey(task.origin))}</span>
                 {askKey && <Badge size="sm" variant={task.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
-                {causeKey && <Badge size="sm" variant="neutral">{t(causeKey)}</Badge>}
+                {causeKey && <span className="omx-bot-caption">{t(causeKey)}</span>}
               </div>
               <div className="omx-task-actions">
                 {task.sessionId && task.sessionId !== sessionId && <Button
@@ -993,10 +991,9 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
       const isRejecting = rejectingId === entry.id
       return <div key={entry.id} className="omx-approval-card">
         <div className="omx-task-meta">
-          <Badge size="sm" variant="warning">{t('pendingApprovals')}</Badge>
           {entry.botId && <span className="omx-task-name">{botNameById.get(entry.botId) ?? entry.botId}</span>}
-          {entry.taskTitle && <Badge size="sm" variant="neutral">{entry.taskTitle}</Badge>}
-          {entry.toolName && <Badge size="sm" variant="neutral">{entry.toolName}</Badge>}
+          {entry.taskTitle && <span className="omx-bot-caption">{entry.taskTitle}</span>}
+          {entry.toolName && <span className="omx-bot-caption">{entry.toolName}</span>}
         </div>
         <p className="omx-task-desc">{resolveApprovalReason(entry, activeLang)}</p>
         <div className="omx-task-actions">

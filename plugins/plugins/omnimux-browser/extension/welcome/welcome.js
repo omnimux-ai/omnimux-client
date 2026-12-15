@@ -24,7 +24,7 @@ const isZh = () => {
 const applyI18n = () => {
   if (!isZh()) return;
   document.documentElement.lang = "zh-CN";
-  document.title = "欢迎使用 OmniMux-精灵助手";
+  document.title = "欢迎使用 OmniMux 浏览器助手";
 
   const tipText1 = document.querySelector(".pin-tip-banner span:first-child");
   const tipText2 = document.querySelector(".pin-tip-banner span:last-child");
@@ -32,25 +32,28 @@ const applyI18n = () => {
   if (tipText2) tipText2.textContent = "图标并固定 OmniMux";
 
   const slogan = document.querySelector(".slogan-text");
-  if (slogan) slogan.textContent = "聪明学习 · 大胆创作";
+  if (slogan) slogan.textContent = "高效阅读，清晰创作";
 
   const title = document.querySelector(".main-title");
-  if (title) title.textContent = "OmniMux 随时准备与你一起创作！";
+  if (title) title.textContent = "OmniMux 浏览器助手已准备就绪";
 
-  const extTitle = document.querySelector(".ext-popover-header span");
+  const extTitle = document.querySelector(".popup-title");
   if (extTitle) extTitle.textContent = "扩展程序";
 
-  const extDesc = document.querySelector(".ext-popover-desc");
+  const extSubTitle = document.querySelector(".popup-sub-title");
+  if (extSubTitle) extSubTitle.textContent = "完整访问权限";
+
+  const extDesc = document.querySelector(".popup-sub-desc");
   if (extDesc) extDesc.textContent = "这些扩展程序可以查看和更改此网站上的信息。";
 
-  const pinTag = document.querySelector(".pin-tag");
+  const pinTag = document.querySelector(".pin-handwritten-note");
   if (pinTag) pinTag.textContent = "固定 OMNIMUX";
 
-  const manageLink = document.querySelector(".manage-link span");
+  const manageLink = document.querySelector(".popup-footer span");
   if (manageLink) manageLink.textContent = "管理扩展程序";
 
   const btnGetStarted = document.getElementById("btn-get-started");
-  if (btnGetStarted) btnGetStarted.textContent = "开始体验";
+  if (btnGetStarted) btnGetStarted.textContent = "打开侧边栏";
 };
 
 const onReady = () => {
@@ -70,8 +73,10 @@ const onReady = () => {
     }
 
     // 2. 引导文案切换与完成反馈
-    btnGetStarted.textContent = isZh() ? "✓ 开启创作！" : "✓ Let's Create!";
-    btnGetStarted.style.background = "#22c55e";
+    if (btnGetStarted) {
+      btnGetStarted.textContent = isZh() ? "已打开侧边栏" : "Ready";
+      btnGetStarted.classList.add("is-ready");
+    }
 
     setTimeout(() => {
       window.close();

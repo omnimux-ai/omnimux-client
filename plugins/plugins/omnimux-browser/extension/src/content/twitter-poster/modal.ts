@@ -36,7 +36,7 @@ export const POSTER_MODAL_HOST_ID = 'omnimux-poster-modal'
 const COPY = {
   zh: {
     title: '生成海报',
-    description: '选择主题后生成海报与个人观点，长文会自动拆成多页；跳到发帖页自动附图、预填正文，发布前由你确认。',
+    description: '选择主题生成海报与配文，预填后由你确认发布。',
     themesLabel: '主题',
     posterStep: '生成海报',
     opinionStep: '生成观点',
@@ -48,7 +48,7 @@ const COPY = {
   },
   en: {
     title: 'Create poster',
-    description: 'Pick a theme. We generate the poster and a personal opinion; long posts are split into multiple pages, then open the composer with the images attached and the text filled in. You confirm before posting.',
+    description: 'Pick a theme to generate a poster and caption, then review before posting.',
     themesLabel: 'Theme',
     posterStep: 'Poster',
     opinionStep: 'Opinion',
@@ -96,7 +96,6 @@ export function openPosterModal(options: PosterModalOptions): PosterModalHandle 
       <section class="omnimux-poster-dialog" role="dialog" aria-modal="true" aria-labelledby="omnimux-poster-title">
         <header class="omnimux-poster-head">
           <div>
-            <div class="omnimux-poster-eyebrow">OmniMux</div>
             <h2 class="omnimux-poster-title" id="omnimux-poster-title">${copy.title}</h2>
             <p class="omnimux-poster-description">${copy.description}</p>
           </div>
@@ -231,8 +230,8 @@ export function openPosterModal(options: PosterModalOptions): PosterModalHandle 
           state === 'done'
             ? reason !== ''
               ? options.locale === 'en'
-                ? `Done · ${reason}`
-                : `完成 · ${reason}`
+                ? `Done (${reason})`
+                : `完成（${reason}）`
               : options.locale === 'en'
                 ? 'Done'
                 : '完成'

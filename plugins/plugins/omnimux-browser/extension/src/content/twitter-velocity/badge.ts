@@ -17,15 +17,22 @@ export function mountTweetBadge(tweetEl: HTMLElement): void {
   const host = document.createElement('div')
   host.className = 'omnimux-velocity-host'
 
+  const isEn = typeof document !== 'undefined'
+    && !document.documentElement.lang.toLowerCase().startsWith('zh')
+    && !(typeof navigator !== 'undefined' && (navigator.language || '').toLowerCase().startsWith('zh'))
   const tierClass = `omnimux-velocity-badge--${data.tier}`
-  const prefix = data.tier === 'viral' ? '爆款 ' : data.tier === 'surging' ? '飙升 ' : ''
+  const prefix = isEn
+    ? (data.tier === 'viral' ? 'Viral ' : data.tier === 'surging' ? 'Surging ' : '')
+    : (data.tier === 'viral' ? '爆款 ' : data.tier === 'surging' ? '飙升 ' : '')
   const paceStr = `${formatMetricNumber(data.pace)}/h`
 
   const badge = document.createElement('button')
   badge.type = 'button'
   badge.className = `omnimux-velocity-badge ${tierClass}`
   badge.innerHTML = `<span>${prefix}${paceStr}</span>`
-  badge.title = `推特爆速指标 · ${prefix || '时速 '}${paceStr} (点击查看曝光预测与一键抢评)`
+  badge.title = isEn
+    ? `Post velocity: ${prefix || 'Pace '}${paceStr} (click for reach estimate and quick reply)`
+    : `推文热度增速 ${prefix || '时速 '}${paceStr}（点击查看预估曝光与快速回复）`
 
   badge.addEventListener('click', (e) => {
     e.preventDefault()

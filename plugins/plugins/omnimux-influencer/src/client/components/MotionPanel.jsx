@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { Badge, Button, IconButton } from 'dsh-ui-kit'
+import { Button, IconButton } from 'dsh-ui-kit'
 import { styleThumbnails } from '../domain/motion-style-helpers.js'
 import { formatContractErrorMessage, formatSlotHintText, resolveListSeparator } from '../domain/media-contract.js'
 import {
@@ -9,30 +9,11 @@ import {
   IconFilmReel,
   IconPalette,
   IconPlus,
-  IconShirt,
   IconShuffle,
   IconSparkle,
-  IconUserFace,
+  IconUpload,
   IconVideoFilm,
 } from '../icons.jsx'
-
-const MODE_BANNERS = {
-  motion: {
-    image: '/omnimux/influencer/static/motion-transfer-preview.webp',
-    titleKey: 'Motion Transfer',
-    descKey: 'Motion Transfer desc',
-  },
-  replace: {
-    image: '/omnimux/influencer/static/object-swap-preview.webp',
-    titleKey: 'Object Replace',
-    descKey: 'Object Replace desc',
-  },
-  recreate: {
-    image: '/omnimux/influencer/static/recreate-preview.webp',
-    titleKey: 'Viral Recreate',
-    descKey: 'Viral Recreate desc',
-  },
-}
 
 function handleBoxKeyDown(e, action) {
   if (e.key === 'Enter' || e.key === ' ') {
@@ -112,7 +93,6 @@ export function MotionPanel({
   const durationChoices = constraints.durations?.length ? constraints.durations : [5, 10]
   const resChoices = constraints.resolutions?.length ? constraints.resolutions : ['720p', '1080p']
 
-  const banner = MODE_BANNERS[mode] || MODE_BANNERS.motion
   const promptExpanded = Boolean(promptOpen || draft.prompt?.trim() || planningBusy || !motion.mentionValidation.valid)
 
   const styleThumbs = useMemo(
@@ -147,17 +127,6 @@ export function MotionPanel({
   return (
     <div className="inf-side-body">
       <div className="inf-side-scroll">
-        {/* Mode Preview Hero Banner */}
-        <section className="inf-mode-banner" data-mode={mode}>
-          <div className="inf-mode-banner-media">
-            <img src={banner.image} alt={t(banner.titleKey)} />
-          </div>
-          <div className="inf-mode-banner-copy">
-            <div className="inf-mode-banner-title">{t(banner.titleKey)}</div>
-            <div className="inf-mode-banner-desc">{t(banner.descKey)}</div>
-          </div>
-        </section>
-
         {/* 3 Mode Sub-Tabs */}
         <div className="inf-motion-tabs" role="radiogroup" aria-label={t('Motion mode')}>
           {[
@@ -262,7 +231,7 @@ export function MotionPanel({
                 <span className="inf-card-caption">
                   {imgHint ? `${imgCapLabel}${listSep}${imgHint}` : imgCapLabel}
                 </span>
-                <Badge variant={mediaValidation.imageErrors.length > 0 ? 'error' : 'neutral'} size="sm">{imgBadgeLabel}</Badge>
+                <span className={mediaValidation.imageErrors.length > 0 ? 'inf-alert-inline' : 'inf-card-caption'}>{imgBadgeLabel}</span>
               </div>
             </div>
           ) : (
@@ -280,11 +249,7 @@ export function MotionPanel({
               onClick={() => { if (imgSupported) onOpenCharPicker() }}
               onKeyDown={(e) => { if (imgSupported) handleBoxKeyDown(e, onOpenCharPicker) }}
             >
-              <span className="inf-trio-icons" aria-hidden="true">
-                <span className="inf-trio-dot"><IconUserFace size={12} /></span>
-                <span className="inf-trio-dot"><IconCube size={12} /></span>
-                <span className="inf-trio-dot"><IconShirt size={12} /></span>
-              </span>
+              <IconUpload size={16} />
               <span className="inf-upload-box-title">
                 {!imgSupported
                   ? t('Reference image unsupported by model')
@@ -432,28 +397,32 @@ export function MotionPanel({
               </div>
 
               {!motion.mentionValidation.valid ? (
-                <Badge variant="error" size="sm">
+                <p className="inf-alert-inline" role="alert">
                   {t('Reference tag exceeds attached cast count')}: {motion.mentionValidation.invalid.join(', ')}
-                </Badge>
+                </p>
               ) : null}
 
               {/* Hub-Constrained Video Parameters (localized) */}
+              {aspectChoices.length >= 2 ? (
+                <div className="inf-chips-row">
+                  {aspectChoices.map((ar) => (
+                    <Button
+                      key={ar}
+                      size="xs"
+                      variant="outline"
+                      className="inf-chip-btn"
+                      data-active={effectiveParams.aspectRatio === ar ? 'true' : 'false'}
+                      onClick={() => motion.updateCurrent({ aspectRatio: ar })}
+                    >
+                      {formatAspectLabel(ar, t)}
+                    </Button>
+                  ))}
+                </div>
+              ) : (
+                <div className="inf-card-caption">{formatAspectLabel(effectiveParams.aspectRatio || aspectChoices[0], t)}</div>
+              )}
               <div className="inf-chips-row">
-                {aspectChoices.map((ar) => (
-                  <Button
-                    key={ar}
-                    size="xs"
-                    variant="outline"
-                    className="inf-chip-btn"
-                    data-active={effectiveParams.aspectRatio === ar ? 'true' : 'false'}
-                    onClick={() => motion.updateCurrent({ aspectRatio: ar })}
-                  >
-                    {formatAspectLabel(ar, t)}
-                  </Button>
-                ))}
-              </div>
-              <div className="inf-chips-row">
-                {durationChoices.map((dur) => (
+                {durationChoices.length >= 2 ? durationChoices.map((dur) => (
                   <Button
                     key={dur}
                     size="xs"
@@ -464,8 +433,10 @@ export function MotionPanel({
                   >
                     {formatDurationLabel(dur, t)}
                   </Button>
-                ))}
-                {resChoices.map((res) => (
+                )) : (
+                  <span className="inf-card-caption">{formatDurationLabel(effectiveParams.durationSec ?? durationChoices[0], t)}</span>
+                )}
+                {resChoices.length >= 2 ? resChoices.map((res) => (
                   <Button
                     key={res}
                     size="xs"
@@ -476,7 +447,9 @@ export function MotionPanel({
                   >
                     {res}
                   </Button>
-                ))}
+                )) : (
+                  <span className="inf-card-caption">{effectiveParams.resolution || resChoices[0]}</span>
+                )}
                 {constraints.supportsSound !== false ? (
                   <Button
                     size="xs"

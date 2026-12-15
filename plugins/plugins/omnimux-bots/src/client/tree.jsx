@@ -133,7 +133,7 @@ function GroupRow({ room, roomRow, botsById, snapshot, isCurrentRoom, openRoom, 
       openSession={() => openRoom?.(room.id)}
       leading={<GroupAvatarCluster memberBots={memberBots} />}
       label={room.name}
-      badge={<Badge size="sm" variant="neutral">{room.members?.length ?? 0}</Badge>}
+      badge={<span className="omx-bot-section-count">{room.members?.length ?? 0}</span>}
       state={roomState === 'idle' ? undefined : roomState}
       subtitle={subtitle}
       urgent={urgent}
@@ -706,7 +706,7 @@ export function BotTree({
       <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-group" title={t(expanded ? 'collapse' : 'expand', { name: t('bots') })} aria-expanded={expanded} aria-controls={contentId} onClick={() => setExpanded(!expanded)}>
         <Chevron size={12} aria-hidden="true" />
         <span className="omx-bot-row-name">{t('bots')}</span>
-        {totalEntries > 0 && <Badge size="sm" variant="neutral">{totalEntries}</Badge>}
+        {totalEntries > 0 && <span className="omx-bot-section-count">{totalEntries}</span>}
       </button>
       {ready && attention.length > 0 && <Button
         ref={attentionBtnRef}

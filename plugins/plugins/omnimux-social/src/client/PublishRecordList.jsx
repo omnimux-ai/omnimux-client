@@ -52,9 +52,9 @@ export function taskStatusIndicator(status, t) {
         </Badge>
       )
     case 'cancelled':
-      return <Badge variant="neutral">{t('pubStageCancelled')}</Badge>
+      return <span className="omnimux-social-muted-tag">{t('pubStageCancelled')}</span>
     default:
-      return <Badge variant="neutral">{t('pubStageDraft')}</Badge>
+      return <span className="omnimux-social-muted-tag">{t('pubStageDraft')}</span>
   }
 }
 

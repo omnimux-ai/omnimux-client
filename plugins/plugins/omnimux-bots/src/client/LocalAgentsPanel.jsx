@@ -270,17 +270,17 @@ function LocalAgentsPanelContent({
               <div className="omx-archive-head">
                 <div className="omx-archive-title-group">
                   <strong className="omx-task-name">{item.name}</strong>
-                  <Badge size="sm" variant={item.available ? 'success' : 'neutral'}>
+                  <span className="omx-bot-caption">
                     {item.available ? labelText('localCliReady', 'Ready') : labelText('localCliMissing', 'Missing')}
-                  </Badge>
+                  </span>
                   {item.signedIn === true && (
-                    <Badge size="sm" variant="info">{labelText('localCliSignedIn', 'Signed in')}</Badge>
+                    <span className="omx-bot-caption">{labelText('localCliSignedIn', 'Signed in')}</span>
                   )}
                   {item.signedIn === false && (
                     <Badge size="sm" variant="warning">{labelText('localCliSignInNeeded', 'Sign in needed')}</Badge>
                   )}
                   {item.version?.short && (
-                    <Badge size="sm" variant="default">{item.version.short}</Badge>
+                    <span className="omx-bot-caption omx-bot-mono">{item.version.short}</span>
                   )}
                 </div>
                 {item.signIn && (
@@ -307,7 +307,7 @@ function LocalAgentsPanelContent({
           {' '}
           {labelText('localProfilesTitle', 'Isolated Profiles')}
         </span>
-        <Badge size="sm" variant="neutral">{profiles.length}</Badge>
+        {profiles.length > 0 && <span className="omx-bot-section-count">{profiles.length}</span>}
       </div>
 
       {profiles.length > 0 && (
@@ -317,7 +317,7 @@ function LocalAgentsPanelContent({
               <div className="omx-archive-head">
                 <div className="omx-archive-title-group">
                   <strong className="omx-task-name">{prof.name}</strong>
-                  <Badge size="sm" variant={prof.available ? 'success' : 'neutral'}>{prof.route}</Badge>
+                  <span className="omx-bot-caption omx-bot-mono">{prof.route}</span>
                 </div>
                 <div className="omx-local-cli-toolbar">
                   {prof.signIn && (
@@ -402,7 +402,7 @@ function LocalAgentsPanelContent({
 
       <div className="omx-team-section-head">
         <span className="omx-task-section-title">{labelText('localCustomTitle', 'Custom ACP CLIs')}</span>
-        <Badge size="sm" variant="neutral">{customList.length}</Badge>
+        {customList.length > 0 && <span className="omx-bot-section-count">{customList.length}</span>}
       </div>
 
       {customList.length > 0 && (
@@ -412,7 +412,7 @@ function LocalAgentsPanelContent({
               <div className="omx-archive-head">
                 <div className="omx-archive-title-group">
                   <strong className="omx-task-name">{entry.name}</strong>
-                  <Badge size="sm" variant={entry.available ? 'success' : 'neutral'}>{entry.route}</Badge>
+                  <span className="omx-bot-caption omx-bot-mono">{entry.route}</span>
                 </div>
                 <IconButton
                   size="xs"

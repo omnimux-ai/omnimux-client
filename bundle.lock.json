@@ -17,7 +17,7 @@
       "version": "0.2.4",
       "path": "plugins/plugins/omnimux-analytics",
       "spec": "link:../../plugins/plugins/omnimux-analytics",
-      "contentHash": "sha256:792f92bf81d2311a7a95708c39b0f942aff4122d4940d71e737408f7ebf7e70f"
+      "contentHash": "sha256:6d943285eb1bef54f099067d8e467cd210a6ccfa8841d2f071edd6853842bc53"
     },
     {
       "name": "omnimux-assets",
@@ -31,14 +31,14 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-bots",
       "spec": "link:../../plugins/plugins/omnimux-bots",
-      "contentHash": "sha256:6ee6d6c94c4352379d7034376be88a9b23d16dc372e69c680bfd31e27a093113"
+      "contentHash": "sha256:be4c76c1e20e475f376965db80a0130c3de1f9abe161f3e76c4e43df207ad904"
     },
     {
       "name": "omnimux-browser",
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-browser",
       "spec": "link:../../plugins/plugins/omnimux-browser",
-      "contentHash": "sha256:c4ced04172f551f4d4c75337be34ec8bbc3011ddf42cbb7c442f6d6d086d4798"
+      "contentHash": "sha256:a8379168f47cebe81adb72398f4a0cd81b7d99e905ff1cdc4e453aa7c62e032f"
     },
     {
       "name": "omnimux-clip",
@@ -52,7 +52,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-influencer",
       "spec": "link:../../plugins/plugins/omnimux-influencer",
-      "contentHash": "sha256:9f98cd8886fe126d4e9fc5c11c7e3e89071acfe8828415c88ab978d80065024b"
+      "contentHash": "sha256:06af94bf24d479cd4e9ed86c5683f6b51ffc8274285500d2a1bc282860a8fa20"
     },
     {
       "name": "omnimux-inspiration",
@@ -80,14 +80,14 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-social",
       "spec": "link:../../plugins/plugins/omnimux-social",
-      "contentHash": "sha256:583c53ee12ee2d9b6f1166f7b0c377faf97ec848b66a5532bc24e5c47808c3ee"
+      "contentHash": "sha256:fd72f7d1c08a2ad5dae9c23f7c3f6550384987708cd9999d07381f5658bb7989"
     },
     {
       "name": "omnimux-tiktok-selection",
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-tiktok-selection",
       "spec": "link:../../plugins/plugins/omnimux-tiktok-selection",
-      "contentHash": "sha256:23962d5f0c0ebea6cbc71f95b1cdb4b926630dd3618927b08cb6e4dd042add7e"
+      "contentHash": "sha256:dd99677ba5324ff0e1040aa1509b34f728715889ac61ac9439e108816a23bb35"
     },
     {
       "name": "omnimux-video",

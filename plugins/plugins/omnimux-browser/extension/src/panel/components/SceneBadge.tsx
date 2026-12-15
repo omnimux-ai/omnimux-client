@@ -32,7 +32,7 @@ const PAGE_TYPE_NAMES: Record<string, { zh: string; en: string }> = {
   status: { zh: '帖子详情页', en: 'Tweet Status' },
   detail: { zh: '视频播放页', en: 'Video Detail' },
   article: { zh: '正文文章', en: 'Article' },
-  unknown: { zh: '深度感知中', en: 'Active' }
+  unknown: { zh: '已连接页面', en: 'Active' }
 }
 
 export const SceneBadge = memo(function SceneBadge({
@@ -50,7 +50,7 @@ export const SceneBadge = memo(function SceneBadge({
     return (
       <div className="scene-badge-pill generic">
         <span className="scene-dot" />
-        <span className="scene-label">{isEn ? 'Page Context Ready' : '网页感知就绪'}</span>
+        <span className="scene-label">{isEn ? 'Waiting for page content' : '等待页面内容'}</span>
       </div>
     )
   }
@@ -64,7 +64,7 @@ export const SceneBadge = memo(function SceneBadge({
     <div className="scene-header-bar">
       <div className={`scene-badge-pill ${scene.platform}`} title={scene.url}>
         <span className="scene-dot" />
-        <span className="scene-label">{pName} · {tName}</span>
+        <span className="scene-label">{pName} / {tName}</span>
       </div>
 
       {(scene.postText || scene.author) && (
@@ -72,7 +72,7 @@ export const SceneBadge = memo(function SceneBadge({
           <span className="context-icon"><TargetIcon size={12} /></span>
           <span className="context-text">
             {scene.author ? `@${scene.author}: ` : ''}
-            {scene.postText ? scene.postText.slice(0, 36) + (scene.postText.length > 36 ? '...' : '') : (isEn ? 'Page context linked' : '已关联帖子上下文')}
+            {scene.postText ? scene.postText.slice(0, 36) + (scene.postText.length > 36 ? '…' : '') : (isEn ? 'Page context linked' : '已关联帖子上下文')}
           </span>
           {onClearContext && (
             <button className="context-clear-btn" onClick={onClearContext} title={isEn ? 'Clear context' : '解除上下文锁定'}>

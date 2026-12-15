@@ -18,17 +18,17 @@ import { buildPlatformSelectOptions, PlatformBadge, resolvePlatformInfo } from '
 function riskStageBadge(stage, t) {
   switch (stage) {
     case 'active':
-      return <Badge variant="success">{t('riskStageActive')}</Badge>
+      return <span className="omnimux-social-muted-tag">{t('riskStageActive')}</span>
     case 'warming':
-      return <Badge variant="info">{t('riskStageWarming')}</Badge>
+      return <span className="omnimux-social-muted-tag">{t('riskStageWarming')}</span>
     case 'new':
-      return <Badge variant="neutral">{t('riskStageNew')}</Badge>
+      return <span className="omnimux-social-muted-tag">{t('riskStageNew')}</span>
     case 'cooling':
       return <Badge variant="warning">{t('riskStageCooling')}</Badge>
     case 'restricted':
       return <Badge variant="error">{t('riskStageRestricted')}</Badge>
     default:
-      return <Badge variant="neutral">{stage}</Badge>
+      return <span className="omnimux-social-muted-tag">{stage}</span>
   }
 }
 
@@ -63,64 +63,64 @@ function formatCooldownMmSs(ms) {
 }
 
 const AUDIT_EVENT_META = {
-  manual_override: { zh: '人工覆盖解封', en: 'Manual override', variant: 'warning' },
-  circuit_breaker_opened: { zh: '触发出口熔断', en: 'Circuit breaker opened', variant: 'error' },
-  breaker_opened: { zh: '触发出口熔断', en: 'Circuit breaker opened', variant: 'error' },
-  write_failure_backoff: { zh: '进入退避冷却', en: 'Cooldown started', variant: 'warning' },
-  cooldown_started: { zh: '进入退避冷却', en: 'Cooldown started', variant: 'warning' },
-  recovery_probe_passed: { zh: '恢复探针通过', en: 'Recovery probe passed', variant: 'success' },
-  probe_passed: { zh: '恢复探针通过', en: 'Recovery probe passed', variant: 'success' },
-  probe_ok: { zh: '恢复探针通过', en: 'Recovery probe passed', variant: 'success' },
-  recovery_probe_failed: { zh: '恢复探针失败', en: 'Recovery probe failed', variant: 'error' },
-  probe_failed: { zh: '恢复探针失败', en: 'Recovery probe failed', variant: 'error' },
-  recovery_restored: { zh: '账号恢复正常', en: 'Account recovered', variant: 'success' },
-  clear_exit_lock: { zh: '释放并发锁', en: 'Lock released', variant: 'neutral' },
-  lock_released: { zh: '释放并发锁', en: 'Lock released', variant: 'neutral' },
-  stage_changed: { zh: '风控阶段变更', en: 'Stage changed', variant: 'info' },
-  preset_changed: { zh: '切换风控预设', en: 'Risk preset changed', variant: 'info' },
-  write_success: { zh: '发布写入成功', en: 'Publish write succeeded', variant: 'success' },
+  manual_override: { key: 'riskAuditEvManualOverride', variant: 'warning' },
+  circuit_breaker_opened: { key: 'riskAuditEvBreakerOpened', variant: 'error' },
+  breaker_opened: { key: 'riskAuditEvBreakerOpened', variant: 'error' },
+  write_failure_backoff: { key: 'riskAuditEvCooldown', variant: 'warning' },
+  cooldown_started: { key: 'riskAuditEvCooldown', variant: 'warning' },
+  recovery_probe_passed: { key: 'riskAuditEvProbeOk', variant: 'success' },
+  probe_passed: { key: 'riskAuditEvProbeOk', variant: 'success' },
+  probe_ok: { key: 'riskAuditEvProbeOk', variant: 'success' },
+  recovery_probe_failed: { key: 'riskAuditEvProbeFail', variant: 'error' },
+  probe_failed: { key: 'riskAuditEvProbeFail', variant: 'error' },
+  recovery_restored: { key: 'riskAuditEvRecovered', variant: 'success' },
+  clear_exit_lock: { key: 'riskAuditEvLockReleased', variant: 'neutral' },
+  lock_released: { key: 'riskAuditEvLockReleased', variant: 'neutral' },
+  stage_changed: { key: 'riskAuditEvStageChanged', variant: 'info' },
+  preset_changed: { key: 'riskAuditEvPresetChanged', variant: 'info' },
+  write_success: { key: 'riskAuditEvWriteSuccess', variant: 'success' },
 }
 
 const AUDIT_REASON_MAP = {
-  manual_lock_release: { zh: '人工释放并发锁', en: 'Manual lock release' },
-  lock_not_present: { zh: '锁已释放', en: 'Lock already released' },
-  publish_succeeded: { zh: '发布成功', en: 'Publish succeeded' },
-  probe_unhealthy: { zh: '会话状态异常', en: 'Session unhealthy' },
-  'consecutive failures': { zh: '连续失败触发', en: 'Consecutive failures' },
-  healthy: { zh: '会话正常', en: 'Session healthy' },
-  risk_challenge: { zh: '平台风控验证', en: 'Platform risk challenge' },
-  write_failed: { zh: '写入操作失败', en: 'Write failed' },
+  manual_lock_release: 'riskAuditReasonManualLock',
+  lock_not_present: 'riskAuditReasonLockGone',
+  publish_succeeded: 'riskAuditReasonPublishOk',
+  probe_unhealthy: 'riskAuditReasonProbeUnhealthy',
+  'consecutive failures': 'riskAuditReasonConsecutiveFail',
+  healthy: 'riskAuditReasonHealthy',
+  risk_challenge: 'riskAuditReasonChallenge',
+  write_failed: 'riskAuditReasonWriteFailed',
 }
 
-function resolveAuditEventInfo(entry, isEn) {
+function resolveAuditEventInfo(entry, t) {
   const rawType = String(entry?.type || entry?.action || '').trim()
   const known = AUDIT_EVENT_META[rawType]
   if (known) {
     return {
       rawType,
-      label: isEn ? known.en : known.zh,
+      label: t(known.key),
       variant: known.variant,
     }
   }
   return {
     rawType,
-    label: isEn ? 'Risk event' : '风控事件',
+    label: t('riskAuditEvDefault'),
     variant: 'neutral',
   }
 }
 
-function resolveAuditCallerLabel(caller, isEn) {
-  if (caller === 'ui') return isEn ? 'Owner UI' : '界面操作'
-  if (caller === 'system') return isEn ? 'System' : '系统'
-  if (caller === 'agent') return isEn ? 'Agent' : 'AI 代理'
-  return caller || (isEn ? 'System' : '系统')
+function resolveAuditCallerLabel(caller, t) {
+  if (caller === 'ui') return t('riskAuditCallerManual')
+  if (caller === 'system') return t('riskAuditCallerSystem')
+  if (caller === 'agent') return t('riskAuditCallerAgent')
+  return caller || t('riskAuditCallerSystem')
 }
 
-function resolveAuditReason(entry, isEn) {
+function resolveAuditReason(entry, t) {
   const raw = String(entry?.reason || '').trim()
   if (raw) {
-    const mapped = AUDIT_REASON_MAP[raw.toLowerCase()]
-    if (mapped) return isEn ? mapped.en : mapped.zh
+    const mappedKey = AUDIT_REASON_MAP[raw.toLowerCase()]
+    if (mappedKey) return t(mappedKey)
     return raw
   }
   if (entry?.stage) return entry.stage
@@ -147,7 +147,6 @@ export function RiskGuardTab({
   const [snapshotAt, setSnapshotAt] = useState(() => Date.now())
   const [nowMs, setNowMs] = useState(() => Date.now())
 
-  const isEn = t('tabRisk') === 'Risk Guard'
   const accounts = riskOverview?.accounts || []
   const activeBreakers = riskOverview?.activeBreakers || []
   const activeLocks = riskOverview?.activeLocks || []
@@ -263,7 +262,6 @@ export function RiskGuardTab({
         notify?.(t('riskProbeFailErr').replace('{reason}', String(reason)), true)
         return
       }
-      notify?.(t('riskProbeOkMsg'), false)
     } catch (err) {
       notify?.(err instanceof Error ? err.message : t('errorOperation'), true)
     } finally {
@@ -280,45 +278,48 @@ export function RiskGuardTab({
 
   const canConfirmOverride = overrideReason.trim().length > 0 && busyKey !== 'override'
 
+  const hasRiskAlerts = coolingCount > 0 || restrictedCount > 0 || openBreakersCount > 0
+
   return (
     <>
-      <div className="omnimux-social-summary-strip" aria-label={t('tabRisk')}>
-        <span className="omnimux-social-summary-item">
-          <span>{t('riskKpiActive')}</span>
-          <strong>{activeCount}</strong>
-        </span>
-        {coolingCount > 0 && (
-          <span className="omnimux-social-summary-item" data-tone="warn">
-            <span>{t('riskKpiCooling')}</span>
-            <strong>{coolingCount}</strong>
+      {hasRiskAlerts && (
+        <div className="omnimux-social-summary-strip" aria-label={t('tabRisk')}>
+          <span className="omnimux-social-summary-item">
+            <span>{t('riskKpiActive')}</span>
+            <strong>{activeCount}</strong>
           </span>
-        )}
-        {restrictedCount > 0 && (
-          <span className="omnimux-social-summary-item" data-tone="error">
-            <span>{t('riskKpiRestricted')}</span>
-            <strong>{restrictedCount}</strong>
-          </span>
-        )}
-        {openBreakersCount > 0 && (
-          <span className="omnimux-social-summary-item" data-tone="error">
-            <span>{t('riskKpiBreakers')}</span>
-            <strong>{openBreakersCount}</strong>
-          </span>
-        )}
-      </div>
+          {coolingCount > 0 && (
+            <span className="omnimux-social-summary-item" data-tone="warn">
+              <span>{t('riskKpiCooling')}</span>
+              <strong>{coolingCount}</strong>
+            </span>
+          )}
+          {restrictedCount > 0 && (
+            <span className="omnimux-social-summary-item" data-tone="error">
+              <span>{t('riskKpiRestricted')}</span>
+              <strong>{restrictedCount}</strong>
+            </span>
+          )}
+          {openBreakersCount > 0 && (
+            <span className="omnimux-social-summary-item" data-tone="error">
+              <span>{t('riskKpiBreakers')}</span>
+              <strong>{openBreakersCount}</strong>
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="omnimux-social-card omnimux-social-card-compact" data-risk-presets="true">
         <div className="omnimux-social-card-head">
           <h2 className="omnimux-social-card-title">{t('riskPresetsTitle')}</h2>
-          <Badge variant="info" data-risk-active-preset={activePreset}>
-            {t(presetLabelKeys[activePreset] || 'riskPresetBalanced')}
-          </Badge>
         </div>
         <div className="omnimux-social-risk-preset-grid">
           {presetDefinitions.map((preset) => {
             const isActive = preset.id === activePreset
             const q = preset.activeQuota || {}
-            const quotaText = `${q.maxWritesPerHour ?? '—'}/h ${q.maxWritesPerDay ?? '—'}/d`
+            const quotaText = t('riskPresetQuotaSummary')
+              .replace('{hr}', String(q.maxWritesPerHour ?? '—'))
+              .replace('{day}', String(q.maxWritesPerDay ?? '—'))
             return (
               <div
                 key={preset.id}
@@ -330,9 +331,8 @@ export function RiskGuardTab({
                   <strong className="omnimux-social-activity-title">
                     {t(presetLabelKeys[preset.id] || preset.id)}
                   </strong>
-                  {isActive && <Badge variant="success">{t('riskPresetActiveTag')}</Badge>}
                 </div>
-                <span className="omnimux-social-subline omnimux-social-mono">{quotaText}</span>
+                <span className="omnimux-social-subline omnimux-social-table-num">{quotaText}</span>
                 <Button
                   variant={isActive ? 'secondary' : 'primary'}
                   size="xs"
@@ -378,14 +378,7 @@ export function RiskGuardTab({
         }
       />
 
-      {activeBreakers.length === 0 && activeLocks.length === 0 ? (
-        <div className="omnimux-social-card omnimux-social-card-compact">
-          <div className="omnimux-social-card-head">
-            <h2 className="omnimux-social-card-title">{t('riskBreakersTitle')}</h2>
-            <span className="omnimux-social-subline">{t('riskNoBreakers')}</span>
-          </div>
-        </div>
-      ) : (
+      {(activeBreakers.length > 0 || activeLocks.length > 0) && (
         <div className="omnimux-social-card">
           <div className="omnimux-social-card-head">
             <span className="omnimux-social-row">
@@ -403,7 +396,7 @@ export function RiskGuardTab({
               return (
                 <div key={`breaker:${breaker.exitKey}`} className="omnimux-social-list-row">
                   <div className="omnimux-social-row">
-                    <Badge variant="error">{breaker.exitKey}</Badge>
+                    <span className="omnimux-social-kv-v omnimux-social-mono">{breaker.exitKey}</span>
                     <span className="omnimux-social-subline">{breaker.reason}</span>
                   </div>
                   {remainingMs > 0 ? (
@@ -421,7 +414,7 @@ export function RiskGuardTab({
             {activeLocks.map((lock) => (
               <div key={`lock:${lock.exitKey}`} className="omnimux-social-list-row">
                 <div className="omnimux-social-row">
-                  <Badge variant="warning">{lock.exitKey}</Badge>
+                  <span className="omnimux-social-kv-v omnimux-social-mono">{lock.exitKey}</span>
                   <span className="omnimux-social-subline omnimux-social-mono" title={lock.taskId}>
                     {lock.taskId}
                   </span>
@@ -500,7 +493,11 @@ export function RiskGuardTab({
                     <div className="omnimux-social-kv">
                       <span className="omnimux-social-kv-k">{t('riskQuotaLabel')}</span>
                       <span className="omnimux-social-kv-v omnimux-social-table-num">
-                        {`${quota.writesLastHour ?? 0}/${quota.maxWritesPerHour ?? 0} | ${quota.writesLastDay ?? 0}/${quota.maxWritesPerDay ?? 0}`}
+                        {t('riskAccountQuotaSummary')
+                          .replace('{h}', String(quota.writesLastHour ?? 0))
+                          .replace('{hMax}', String(quota.maxWritesPerHour ?? 0))
+                          .replace('{d}', String(quota.writesLastDay ?? 0))
+                          .replace('{dMax}', String(quota.maxWritesPerDay ?? 0))}
                       </span>
                     </div>
                     <div className="omnimux-social-kv">
@@ -559,9 +556,9 @@ export function RiskGuardTab({
           ) : (
             <div className="omnimux-social-item-list">
               {auditLog.map((entry) => {
-                const eventInfo = resolveAuditEventInfo(entry, isEn)
-                const callerLabel = resolveAuditCallerLabel(entry.caller, isEn)
-                const reasonText = resolveAuditReason(entry, isEn)
+                const eventInfo = resolveAuditEventInfo(entry, t)
+                const callerLabel = resolveAuditCallerLabel(entry.caller, t)
+                const reasonText = resolveAuditReason(entry, t)
                 const targetAccount = entry.accountId ? (accountById.get(entry.accountId)?.handle || entry.accountId) : ''
                 const formattedAt = formatDateTime(entry.at)
                 return (

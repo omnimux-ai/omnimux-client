@@ -89,15 +89,11 @@ export function ActivityCenterPopover({
           role="dialog"
           aria-label={t('activityCenterTitle')}
           data-activity-popover="true"
+          data-activity-transport={transport !== 'idle' ? transport : undefined}
         >
           <div className="omnimux-social-activity-head">
             <div className="omnimux-social-row">
               <strong className="omnimux-social-activity-title">{t('activityCenterTitle')}</strong>
-              {transport !== 'idle' && (
-                <Badge variant={transport === 'sse' ? 'info' : 'neutral'} data-activity-transport={transport}>
-                  {t(transport === 'sse' ? 'activitySseLive' : 'activityPollFallback')}
-                </Badge>
-              )}
             </div>
             <Button
               variant="ghost"

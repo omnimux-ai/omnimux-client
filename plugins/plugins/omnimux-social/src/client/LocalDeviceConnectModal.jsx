@@ -150,7 +150,7 @@ export function LocalDeviceConnectModal({
       <div className="omnimux-social-device-list">
         {items.map((dev) => {
           const key = dev.udid || dev.coreDeviceId || dev.name || transportMode
-          const shortId = dev.udid ? `${dev.udid.slice(0, 8)}...` : (dev.coreDeviceId || dev.potentialHostnames?.[0] || '')
+          const shortId = dev.udid ? `${dev.udid.slice(0, 8)}…` : (dev.coreDeviceId || dev.potentialHostnames?.[0] || '')
           return (
             <div key={key} className="omnimux-social-device-row">
               <div className="omnimux-social-device-row-main">
@@ -160,7 +160,7 @@ export function LocalDeviceConnectModal({
                 <div className="omnimux-social-device-info">
                   <div className="omnimux-social-device-title-row">
                     <span className="omnimux-social-device-name">{dev.name || dev.model || 'iPhone'}</span>
-                    {dev.osVersion && <Badge variant="neutral">{`iOS ${dev.osVersion}`}</Badge>}
+                    {dev.osVersion && <span className="omnimux-social-muted-tag">{`iOS ${dev.osVersion}`}</span>}
                     <Badge variant={dev.reachable ? 'success' : 'neutral'}>
                       {dev.reachable ? t('deviceStatusOnline') : t('deviceStatusOffline')}
                     </Badge>
@@ -273,10 +273,7 @@ export function LocalDeviceConnectModal({
           }}
         />
 
-        <div className="omnimux-social-list-row">
-          <span className="omnimux-social-subline">
-            {tab === 'usb' ? t('deviceTabUsb') : t('deviceTabWifi')}
-          </span>
+        <div className="omnimux-social-row omnimux-social-row-end">
           <Button variant="secondary" size="xs" loading={scanning} onClick={() => void runDiscover()}>
             {scanning ? t('deviceScanning') : t('deviceScanBtn')}
           </Button>
@@ -289,36 +286,39 @@ export function LocalDeviceConnectModal({
         {tab === 'wifi' && (
           <div className="omnimux-social-device-panel">
             <span className="omnimux-social-field-label">{t('deviceWifiManualTitle')}</span>
-            <div className="omnimux-social-device-grid-3">
-              <div className="omnimux-social-field-group">
-                <label className="omnimux-social-field-label" htmlFor={`${baseId}-host`}>{t('deviceHostLabel')}</label>
-                <InputField
-                  id={`${baseId}-host`}
-                  value={host}
-                  placeholder={t('deviceHostPlaceholder')}
-                  disabled={submitting}
-                  onChange={(e) => setHost(e.target.value)}
-                />
-              </div>
-              <div className="omnimux-social-field-group">
-                <label className="omnimux-social-field-label" htmlFor={`${baseId}-wda-port`}>{t('deviceWdaPortLabel')}</label>
-                <InputField
-                  id={`${baseId}-wda-port`}
-                  value={wdaPort}
-                  disabled={submitting}
-                  onChange={(e) => setWdaPort(e.target.value)}
-                />
-              </div>
-              <div className="omnimux-social-field-group">
-                <label className="omnimux-social-field-label" htmlFor={`${baseId}-mjpeg-port`}>{t('deviceMjpegPortLabel')}</label>
-                <InputField
-                  id={`${baseId}-mjpeg-port`}
-                  value={mjpegPort}
-                  disabled={submitting}
-                  onChange={(e) => setMjpegPort(e.target.value)}
-                />
-              </div>
+            <div className="omnimux-social-field-group">
+              <label className="omnimux-social-field-label" htmlFor={`${baseId}-host`}>{t('deviceHostLabel')}</label>
+              <InputField
+                id={`${baseId}-host`}
+                value={host}
+                placeholder={t('deviceHostPlaceholder')}
+                disabled={submitting}
+                onChange={(e) => setHost(e.target.value)}
+              />
             </div>
+            <details className="omnimux-social-disclosure">
+              <summary>{t('deviceAdvancedPortsTitle')}</summary>
+              <div className="omnimux-social-device-grid-2">
+                <div className="omnimux-social-field-group">
+                  <label className="omnimux-social-field-label" htmlFor={`${baseId}-wda-port`}>{t('deviceWdaPortLabel')}</label>
+                  <InputField
+                    id={`${baseId}-wda-port`}
+                    value={wdaPort}
+                    disabled={submitting}
+                    onChange={(e) => setWdaPort(e.target.value)}
+                  />
+                </div>
+                <div className="omnimux-social-field-group">
+                  <label className="omnimux-social-field-label" htmlFor={`${baseId}-mjpeg-port`}>{t('deviceMjpegPortLabel')}</label>
+                  <InputField
+                    id={`${baseId}-mjpeg-port`}
+                    value={mjpegPort}
+                    disabled={submitting}
+                    onChange={(e) => setMjpegPort(e.target.value)}
+                  />
+                </div>
+              </div>
+            </details>
           </div>
         )}
 

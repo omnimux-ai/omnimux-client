@@ -723,10 +723,9 @@ export function GroupChatView({
         <div className="omx-room-header-top">
           <div className="omx-room-title-group">
             <h1 className="omx-room-title">{room.name}</h1>
-            <Badge size="sm" variant="neutral">{t('memberCount', { count: memberBots.length || (room.members?.length ?? 0) })}</Badge>
-            <Badge size="sm" variant="default">
-              {room.mode === 'admin' ? t('replyModeAdmin') : t('replyModeEveryone')}
-            </Badge>
+            <span className="omx-bot-caption">
+              {`${t('memberCount', { count: memberBots.length || (room.members?.length ?? 0) })}  ${room.mode === 'admin' ? t('replyModeAdmin') : t('replyModeEveryone')}`}
+            </span>
             {goal && <Button
               size="xs"
               variant="outline"
@@ -735,9 +734,9 @@ export function GroupChatView({
             >
               <span className="omx-room-goal-pill-title">{`${t('goalLabel')} ${goal.title || ''}`.trim()}</span>
               {goal.stages?.length > 0 && (
-                <Badge size="sm" variant="brand">
+                <span className="omx-bot-caption">
                   {`${Math.min(Math.max((Number.isFinite(goal.current) ? goal.current : 0) + 1, 1), goal.stages.length)}/${goal.stages.length}`}
-                </Badge>
+                </span>
               )}
             </Button>}
           </div>
@@ -782,11 +781,9 @@ export function GroupChatView({
           {memberBots.map(member => {
             const isBusy = activeSpeakerIds.has(member.id)
             const hasApproval = roomApprovals.some(a => a.botId === member.id)
-            const isAdmin = room.admin === member.id
             return <div key={member.id} className="omx-room-member-chip" data-busy={isBusy || undefined}>
               <BotAvatar bot={member} size={16} />
               <span className="omx-room-member-name">{member.name}</span>
-              {isAdmin && <Badge size="sm" variant="brand">{t('groupAdminBadge')}</Badge>}
               {hasApproval && <Badge size="sm" variant="warning">{t('waitingApproval')}</Badge>}
               {isBusy && <>
                 <Badge size="sm" variant="info">{t('workingBadge')}</Badge>
@@ -822,9 +819,8 @@ export function GroupChatView({
         {roomApprovals.map(entry => (
           <div key={entry.id} className="omx-approval-card">
             <div className="omx-task-meta">
-              <Badge size="sm" variant="warning">{t('pendingApprovals')}</Badge>
               {entry.botId && <span className="omx-task-name">{botById.get(entry.botId)?.name ?? entry.botId}</span>}
-              {entry.toolName && <Badge size="sm" variant="neutral">{entry.toolName}</Badge>}
+              {entry.toolName && <span className="omx-bot-caption">{entry.toolName}</span>}
             </div>
             <p className="omx-task-desc">{resolveApprovalReason(entry, activeLang)}</p>
             <div className="omx-task-actions">
@@ -1010,8 +1006,8 @@ export function GroupChatView({
                 <div className="omx-room-msg-head">
                   {memberObj && <BotAvatar bot={memberObj} size={20} />}
                   <strong className="omx-room-msg-author">{senderLabel}</strong>
-                  {isAdminSender && <Badge size="sm" variant="brand">{t('groupAdminBadge')}</Badge>}
-                  {row.lateReply && <Badge size="sm" variant="info">{t('lateReplyBadge')}</Badge>}
+                  {isAdminSender && <span className="omx-bot-caption">{t('groupAdminBadge')}</span>}
+                  {row.lateReply && <span className="omx-bot-caption">{t('lateReplyBadge')}</span>}
                   {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
                   {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
                 </div>

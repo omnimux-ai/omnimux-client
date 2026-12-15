@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import { Badge, Button, ConfirmModal, CopyButton, IconButton, IconRefreshOutline14, ModalDialog } from 'dsh-ui-kit'
+import { Button, ConfirmModal, CopyButton, IconButton, IconRefreshOutline14, ModalDialog } from 'dsh-ui-kit'
 import { MediaPickerDialogBase } from 'dsh-ui-kit/picker-primitives'
 import { isSuccessStatus, multiViewState, parseTaskMeta } from '../domain/history-helpers.js'
 import { formatSlotHintText } from '../domain/media-contract.js'
@@ -353,7 +353,7 @@ export function HistoryPreviewDialog({
             ) : null}
 
             {task.fail_reason ? (
-              <Badge variant="error" size="sm">{task.fail_reason}</Badge>
+              <p className="inf-alert-inline" role="alert">{task.fail_reason}</p>
             ) : null}
           </div>
 
@@ -733,7 +733,7 @@ export function MultiViewDialog({ t, open, parentTask, childTask, busy, onClose,
                 {t('Save to asset library')}
               </Button>
               <Button variant="primary" leadingIcon={<IconVideoFilm size={14} />} onClick={() => { onUseInMotion(childTask.outputUrl); onClose() }}>
-                {t('Motion video')}
+                {t('Turn to motion')}
               </Button>
             </>
           ) : (

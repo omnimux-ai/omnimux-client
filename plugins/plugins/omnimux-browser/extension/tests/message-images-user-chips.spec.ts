@@ -173,7 +173,7 @@ describe('message images: user receipt vs assistant gallery', () => {
     expect(container.querySelector('.stage-box')).not.toBeNull()
     expect(thumbs()).toHaveLength(4)
     expect(container.querySelector('.stage-count')?.textContent).toBe('1 / 4')
-    expect(container.querySelector('.stage-kind')?.textContent).toBe('PNG')
+    expect(container.querySelector('.stage-kind')).toBeNull()
     // The stage carries the first attachment's bytes, and the first thumb is selected.
     expect(container.querySelector('.stage-box img,video')?.getAttribute('src')).toBe(srcFor(images[0]!))
     expect(thumbs().map((thumb) => thumb.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false', 'false'])

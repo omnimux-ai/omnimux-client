@@ -87,6 +87,14 @@ function parseBotToolReceiptId(toolName, resultJson, resultText) {
   return undefined
 }
 
+function resolveScopeLabel(scope, t) {
+  const s = String(scope ?? '').trim().toLowerCase()
+  if (s === 'own' || s === 'personal' || s === 'private') return t('toolScopeOwn')
+  if (s === 'team') return t('toolScopeTeam')
+  if (s === 'group' || s === 'room') return t('toolScopeGroup')
+  return String(scope)
+}
+
 export function BotToolView(props) {
   const { t, openSession, openRoom, botsClient: botsClientProp, hooks } = props
   const botsClient = botsClientProp ?? hooks?.bots
@@ -119,7 +127,9 @@ export function BotToolView(props) {
         <div className="omx-toolview-title-group">
           <BotAvatar bot={botObj ?? fallbackBot} size={18} />
           <span className="omx-toolview-title">{displayName}</span>
-          <Badge size="sm" variant={statusMeta.variant}>{statusMeta.label}</Badge>
+          {statusMeta.label !== t('toolCardDone') && (
+            <Badge size="sm" variant={statusMeta.variant}>{statusMeta.label}</Badge>
+          )}
         </div>
         {targetSessionId && typeof openSession === 'function' && (
           <Button size="xs" variant="outline" onClick={() => openSession(targetSessionId)}>
@@ -142,8 +152,10 @@ export function BotToolView(props) {
         <div className="omx-toolview-title-group">
           {targetBot && <BotAvatar bot={targetBot} size={16} />}
           <span className="omx-toolview-title">{t('toolCardDelegate')}</span>
-          {targetName && <Badge size="sm" variant="neutral">{targetName}</Badge>}
-          <Badge size="sm" variant={statusMeta.variant}>{statusMeta.label}</Badge>
+          {targetName && <span className="omx-bot-caption">{targetName}</span>}
+          {statusMeta.label !== t('toolCardDone') && (
+            <Badge size="sm" variant={statusMeta.variant}>{statusMeta.label}</Badge>
+          )}
         </div>
         {targetSessionId && typeof openSession === 'function' && (
           <Button size="xs" variant="outline" onClick={() => openSession(targetSessionId)}>
@@ -167,7 +179,9 @@ export function BotToolView(props) {
       <div className="omx-toolview-head">
         <div className="omx-toolview-title-group">
           <span className="omx-toolview-title">{title}</span>
-          <Badge size="sm" variant={statusMeta.variant}>{statusMeta.label}</Badge>
+          {statusMeta.label !== t('toolCardDone') && (
+            <Badge size="sm" variant={statusMeta.variant}>{statusMeta.label}</Badge>
+          )}
         </div>
         {targetSessionId && typeof openSession === 'function' && (
           <Button size="xs" variant="outline" onClick={() => openSession(targetSessionId)}>
@@ -193,8 +207,10 @@ export function BotToolView(props) {
       <div className="omx-toolview-head">
         <div className="omx-toolview-title-group">
           <span className="omx-toolview-title">{title}</span>
-          {isCreate && memberCount > 0 && <Badge size="sm" variant="neutral">{t('toolCardMembers', { count: memberCount })}</Badge>}
-          <Badge size="sm" variant={statusMeta.variant}>{statusMeta.label}</Badge>
+          {isCreate && memberCount > 0 && <span className="omx-bot-caption">{t('toolCardMembers', { count: memberCount })}</span>}
+          {statusMeta.label !== t('toolCardDone') && (
+            <Badge size="sm" variant={statusMeta.variant}>{statusMeta.label}</Badge>
+          )}
         </div>
         {targetRoomId && typeof openRoom === 'function' && (
           <Button size="xs" variant="outline" onClick={() => openRoom(targetRoomId)}>
@@ -214,9 +230,11 @@ export function BotToolView(props) {
     <div className="omx-toolview-head">
       <div className="omx-toolview-title-group">
         <span className="omx-toolview-title">{t(labelKey)}</span>
-        {args.scope && <Badge size="sm" variant="neutral">{String(args.scope)}</Badge>}
-        {args.topic && <Badge size="sm" variant="neutral">{String(args.topic)}</Badge>}
-        <Badge size="sm" variant={statusMeta.variant}>{statusMeta.label}</Badge>
+        {args.scope && <span className="omx-bot-caption">{resolveScopeLabel(args.scope, t)}</span>}
+        {args.topic && <span className="omx-bot-caption">{String(args.topic)}</span>}
+        {statusMeta.label !== t('toolCardDone') && (
+          <Badge size="sm" variant={statusMeta.variant}>{statusMeta.label}</Badge>
+        )}
       </div>
     </div>
     {memBody && <p className="omx-toolview-body">{memBody}</p>}

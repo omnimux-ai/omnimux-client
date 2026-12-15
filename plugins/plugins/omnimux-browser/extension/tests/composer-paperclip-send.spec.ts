@@ -46,7 +46,7 @@ describe('输入框附件图标与发送按钮重塑与防覆盖修复 (#1727, #
     expect(appCode).toContain('<PaperclipIcon size={18} />')
 
     // 确认中文占位提示文案为“随便问点什么”
-    expect(appCode).toContain("placeholder={locale === 'en' ? 'Ask anything...' : '随便问点什么'}")
+    expect(appCode).toContain("placeholder={locale === 'en' ? 'Ask a question or give a task…' : '输入问题或指令…'}")
   })
 
   it('styles.css 中高特异性复合选择器锁定发送按钮 50% 纯圆与曲别针独立清晰样式', () => {

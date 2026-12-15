@@ -426,7 +426,7 @@ describe('End-to-end iOS local device account, login, publish, and UI flow', () 
 
     assert.ok(hostEl.textContent.includes(zh.deviceRuntimeSectionTitle))
     assert.ok(hostEl.textContent.includes('Bench iPhone 14'))
-    assert.ok(hostEl.textContent.includes(zh.deviceProviderCloud))
+    assert.equal(hostEl.textContent.includes(zh.deviceProviderCloud), false)
 
     // 7. Device delete conflict when bound, then clean detach delete
     const delConflict = await http.dispatch({

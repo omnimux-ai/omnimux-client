@@ -232,7 +232,7 @@ function HistoryTaskCard({
       {mvState === 'ready' && childMv?.outputUrl ? (
         <img src={childMv.outputUrl} alt="" loading="lazy" />
       ) : mvState === 'failed' ? (
-        <Badge variant="error" size="sm">!</Badge>
+        <span className="inf-alert-inline">{t('Failed')}</span>
       ) : (
         <span className="inf-mv-pct">{mvPct}%</span>
       )}
@@ -247,11 +247,7 @@ function HistoryTaskCard({
     <Badge size="sm" shape="capsule" variant="error" className="inf-history-badge inf-history-badge--error">
       {t('Failed')}
     </Badge>
-  ) : (
-    <Badge size="sm" shape="capsule" className="inf-history-badge">
-      {t(video ? 'Video file' : 'Character')}
-    </Badge>
-  )
+  ) : null
 
   const cornerActions = done && !video && task?.outputUrl ? (
     <IconButton

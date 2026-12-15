@@ -130,14 +130,15 @@ describe('the page-surface switches in the settings view', () => {
   it('shows a floating-ball card and an image-toolbar card, both switched on', async () => {
     await openSettings()
 
+    const group = document.querySelector('.settings .feature-switch-group')
+    expect(group?.querySelector('.settings-card-heading')?.textContent).toBe('页面功能')
+
     const cards = document.querySelectorAll('.settings .feature-switch')
-    expect(cards[0]?.querySelector('.settings-card-heading')?.textContent).toBe('悬浮球')
-    expect(cards[0]?.querySelector('.setting-toggle-copy strong')?.textContent).toBe('启用悬浮球')
+    expect(cards[0]?.querySelector('.setting-toggle-copy strong')?.textContent).toBe('悬浮球')
     expect(cards[0]?.querySelector('.setting-toggle-copy small')?.textContent).toBe('控制网页右下角全局悬浮球是否显示')
 
-    expect(cards[1]?.querySelector('.settings-card-heading')?.textContent).toBe('图片工具栏')
-    expect(cards[1]?.querySelector('.setting-toggle-copy strong')?.textContent).toBe('悬停在图片上时显示')
-    expect(cards[1]?.querySelector('.setting-toggle-copy small')?.textContent).toMatch(/胶囊工具栏/)
+    expect(cards[1]?.querySelector('.setting-toggle-copy strong')?.textContent).toBe('图片悬浮栏')
+    expect(cards[1]?.querySelector('.setting-toggle-copy small')?.textContent).toMatch(/工具栏/)
 
     expect(switchAt(0).checked).toBe(true)
     expect(switchAt(1).checked).toBe(true)

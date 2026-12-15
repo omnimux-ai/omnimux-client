@@ -270,7 +270,11 @@ export function AnalyticsTablesSection({
                         {viewsDelta != null ? formatSignedNumber(viewsDelta) : '—'}
                       </TableCell>
                       <TableCell className="omnimux-social-table-nowrap">
-                        {hKey ? <Badge variant={healthVariant(post.health)}>{t(hKey)}</Badge> : '—'}
+                        {hKey ? (
+                          post.health === 'healthy'
+                            ? <span className="omnimux-social-muted-tag">{t(hKey)}</span>
+                            : <Badge variant={healthVariant(post.health)}>{t(hKey)}</Badge>
+                        ) : '—'}
                       </TableCell>
                       <TableCell align="right" className="omnimux-social-table-nowrap">
                         <div className="omnimux-social-row">

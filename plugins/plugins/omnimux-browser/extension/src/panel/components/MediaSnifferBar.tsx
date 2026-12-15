@@ -115,7 +115,7 @@ export const MediaSnifferBar = memo(function MediaSnifferBar({
         >
           <div className="float-preview-header">
             <span className="float-preview-title" title={previewItem.alt || ''}>
-              {previewItem.alt || (previewItem.type === 'video' ? '视频原片' : '图片素材')}
+              {previewItem.alt || (locale === 'en' ? (previewItem.type === 'video' ? 'Source video' : 'Image asset') : (previewItem.type === 'video' ? '视频原片' : '图片素材'))}
             </span>
             <button
               type="button"

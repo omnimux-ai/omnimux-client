@@ -330,7 +330,7 @@ export const STYLES = `
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-secondary);
 }
 .omnimux-ttsel-table .omnimux-ttsel-title-btn {
@@ -713,6 +713,37 @@ export const STYLES = `
   .omnimux-ttsel-step:active {
     transform: none;
   }
+}
+.omnimux-ttsel-thumb-empty {
+  width: 100%;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-tertiary);
+}
+.omnimux-ttsel-num-surge {
+  color: var(--dsw-alias-brand-primary);
+  font-weight: 600;
+}
+.omnimux-ttsel-status-text {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-ttsel-status-ok {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+.omnimux-ttsel-stat-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
 }
 `
 

@@ -579,7 +579,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           const isRejecting = rejectingApprovalId === entry.id
           return <div key={entry.id} className="omx-approval-card">
             <div className="omx-task-meta">
-              {entry.toolName && <Badge size="sm" variant="warning">{entry.toolName}</Badge>}
+              {entry.toolName && <span className="omx-bot-caption">{entry.toolName}</span>}
               {entry.taskTitle && <span className="omx-task-name">{entry.taskTitle}</span>}
             </div>
             <p className="omx-task-desc">{resolveApprovalReason(entry, activeLang)}</p>
@@ -685,7 +685,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             <div className="omx-task-meta">
               {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
               <span className="omx-task-name">
-                {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
+                {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' → ')}
               </span>
               <Badge size="sm" variant="default">{t(workStatusLabelKey(work.status))}</Badge>
               {askKey && <Badge size="sm" variant={work.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
@@ -713,7 +713,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             <div className="omx-task-meta">
               {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
               <span className="omx-task-name">
-                {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
+                {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' → ')}
               </span>
               <Badge size="sm" variant="default">{t('stopped')}</Badge>
               {causeKey && <Badge size="sm" variant="neutral">{t(causeKey)}</Badge>}
@@ -738,7 +738,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             />
             <div className="omx-task-meta">
               <Badge size="sm" variant={taskStatusBadgeVariant(item.status)}>{t(taskStatusLabelKey(item.status))}</Badge>
-              <Badge size="sm" variant="neutral">{t(originLabelKey(item.origin))}</Badge>
+              <span className="omx-bot-caption">{t(originLabelKey(item.origin))}</span>
               {askKey && <Badge size="sm" variant={item.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
             </div>
             <div className="omx-task-actions">
@@ -776,8 +776,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             />
             <div className="omx-task-meta">
               <Badge size="sm" variant={taskStatusBadgeVariant(item.status)}>{t(taskStatusLabelKey(item.status))}</Badge>
-              <Badge size="sm" variant="neutral">{t(originLabelKey(item.origin))}</Badge>
-              {causeKey && <Badge size="sm" variant="neutral">{t(causeKey)}</Badge>}
+              <span className="omx-bot-caption">{t(originLabelKey(item.origin))}</span>
+              {causeKey && <span className="omx-bot-caption">{t(causeKey)}</span>}
             </div>
             <div className="omx-task-actions">
               {botsClient?.readTaskReport && <Button size="xs" variant="outline" onClick={() => setReportTask(item)}>
@@ -859,6 +859,25 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
               })
             }}
           />
+          <div className="omx-bot-field-row-inline">
+            <span className="omx-bot-caption">
+              {`${t('m6CliTitle')}: ${isLocalModel ? (selectedModelMeta?.label || selectedModelMeta?.name || bot.model) : t('engineBuiltIn')}`}
+            </span>
+            <Button
+              size="xs"
+              variant="ghost"
+              leadingIcon={<IconSettingsOutlineRegular size={13} />}
+              onClick={() => {
+                setTeamSettingsTab('local-agents')
+                setTeamSettingsOpen(true)
+              }}
+            >
+              {t('manageLocalAgents')}
+            </Button>
+          </div>
+          {isPrivate && isLocalModel && (
+            <p className="omx-local-cli-disclosure" role="note">{t('privateLocalCliDisclosure')}</p>
+          )}
         </div>
         {!hideEffort && <div className="omx-bot-field">
           <span className="omx-bot-field-label">{t('effort')}</span>
@@ -971,9 +990,9 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             <IconShieldOutlineRegular size={14} aria-hidden="true" />
             <span>{t('privacyTitle')}</span>
           </span>
-          <Badge size="sm" variant={isPrivate ? 'warning' : 'neutral'}>
-            {t(isPrivate ? 'privacyEnabled' : 'privacyDisabled')}
-          </Badge>
+          {isPrivate && (
+            <Badge size="sm" variant="warning">{t('privacyEnabled')}</Badge>
+          )}
         </div>
         <p className="omx-bot-placeholder-desc">{t('privacyBoundaryHint')}</p>
         {privacyToggleBlocker && <p className="omx-bot-caption">{privacyToggleBlocker}</p>}
@@ -1009,11 +1028,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
               setTeamSettingsOpen(true)
             }}
           >
-            {t('teamSettings')}
+            {privateArchives.length > 0 ? `${t('teamSettings')} (${privateArchives.length})` : t('teamSettings')}
           </Button>
-          {privateArchives.length > 0 && (
-            <Badge size="sm" variant="warning">{privateArchives.length}</Badge>
-          )}
         </div>
       </div>
 
@@ -1028,32 +1044,6 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
         </Button>
       </div>
 
-      <Divider />
-
-      <div className="omx-bot-card omx-privacy-card">
-        <div className="omx-privacy-head">
-          <span className="omx-privacy-title">{t('m6CliTitle')}</span>
-          <Badge size="sm" variant={isLocalModel ? 'info' : 'neutral'}>
-            {isLocalModel ? (selectedModelMeta?.label || selectedModelMeta?.name || bot.model) : t('engineBuiltIn')}
-          </Badge>
-        </div>
-        {isPrivate && isLocalModel && (
-          <p className="omx-local-cli-disclosure" role="note">{t('privateLocalCliDisclosure')}</p>
-        )}
-        <div className="omx-bot-inspector-actions">
-          <Button
-            size="sm"
-            variant="outline"
-            leadingIcon={<IconSettingsOutlineRegular size={14} />}
-            onClick={() => {
-              setTeamSettingsTab('local-agents')
-              setTeamSettingsOpen(true)
-            }}
-          >
-            {t('manageLocalAgents')}
-          </Button>
-        </div>
-      </div>
     </div>}
 
     {newTask && <CreateDialog

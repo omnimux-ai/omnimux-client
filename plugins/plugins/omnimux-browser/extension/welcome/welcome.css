@@ -2,7 +2,7 @@
 
 :root {
   --primary-font: "Avenir", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --handwritten-font: "Comic Sans MS", "Chalkboard SE", "Caveat", cursive, sans-serif;
+  --handwritten-font: "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --omnimux-motion-ease-spatial: cubic-bezier(0.32, 0.72, 0, 1);
   --omnimux-motion-ease-exit: cubic-bezier(0.32, 0, 0.67, 0);
@@ -33,38 +33,6 @@ body.welcome-body {
   justify-content: center;
   position: relative;
   user-select: none;
-}
-
-/* 1. 背景动态光晕 */
-.glow-circle {
-  position: absolute;
-  border-radius: 50%;
-  pointer-events: none;
-  filter: blur(80px);
-  z-index: 1;
-}
-
-.circle-1 {
-  width: 500px;
-  height: 500px;
-  background: radial-gradient(circle, rgba(184, 183, 255, 0.35) 0%, rgba(200, 240, 255, 0) 70%);
-  top: -100px;
-  left: -100px;
-  animation: float-slow 16s ease-in-out infinite alternate;
-}
-
-.circle-2 {
-  width: 600px;
-  height: 600px;
-  background: radial-gradient(circle, rgba(254, 240, 138, 0.25) 0%, rgba(254, 215, 170, 0) 70%);
-  bottom: -150px;
-  right: -100px;
-  animation: float-slow 20s ease-in-out infinite alternate-reverse;
-}
-
-@keyframes float-slow {
-  from { transform: translate(0, 0) rotate(0deg); }
-  to { transform: translate(40px, 30px) rotate(15deg); }
 }
 
 /* 2. 右上角 Pin 提示框 */
@@ -138,49 +106,6 @@ body.welcome-body {
   line-height: 1.25;
 }
 
-/* 左右漂浮装饰 */
-.deco-star-left {
-  position: absolute;
-  top: -10px;
-  left: -80px;
-  width: 68px;
-  animation: wiggle 4s ease-in-out infinite;
-}
-
-.deco-star-right {
-  position: absolute;
-  top: 15px;
-  right: -50px;
-  width: 34px;
-  animation: pulse-glow 3s ease-in-out infinite;
-}
-
-.deco-c3 {
-  position: absolute;
-  bottom: 20px;
-  left: -80px;
-  width: 40px;
-  animation: wiggle 5s ease-in-out infinite reverse;
-}
-
-.deco-c4 {
-  position: absolute;
-  bottom: 60px;
-  right: -70px;
-  width: 48px;
-  animation: wiggle 4.5s ease-in-out infinite;
-}
-
-@keyframes wiggle {
-  0%, 100% { transform: translateY(0) rotate(0deg); }
-  50% { transform: translateY(-6px) rotate(4deg); }
-}
-
-@keyframes pulse-glow {
-  0%, 100% { transform: scale(1); opacity: 0.9; }
-  50% { transform: scale(1.08); opacity: 1; }
-}
-
 /* 4. 模拟 Chrome 浏览器窗口卡片 */
 .mock-browser-card {
   position: relative;
@@ -218,7 +143,7 @@ body.welcome-body {
   align-items: center;
   gap: 10px;
   padding: 0 12px;
-  font-size: 11px;
+  font-size: 12px;
   color: #64748b;
 }
 
@@ -229,7 +154,7 @@ body.welcome-body {
 }
 
 .tab-close {
-  font-size: 10px;
+  font-size: 12px;
   color: #94a3b8;
 }
 
@@ -319,7 +244,7 @@ body.welcome-body {
 }
 
 .popup-sub-desc {
-  font-size: 11px;
+  font-size: 12px;
   color: #64748b;
   line-height: 1.4;
 }
@@ -443,6 +368,10 @@ body.welcome-body {
   transform: scale(var(--omnimux-motion-press-scale, 0.96));
 }
 
+.btn-get-started.is-ready {
+  background: #16a34a;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --omnimux-motion-dur-press: 0ms;
@@ -453,12 +382,6 @@ body.welcome-body {
     --omnimux-motion-press-scale-subtle: 1;
   }
 
-  .circle-1,
-  .circle-2,
-  .deco-star-left,
-  .deco-star-right,
-  .deco-c3,
-  .deco-c4,
   .hand-drawn-circle {
     animation: none;
   }

@@ -66,5 +66,5 @@
     "esbuild": "^0.25.0"
   },
   "license": "SEE LICENSE IN LICENSE",
-  "description": "Track usage metrics and view social publishing performance dashboards."
+  "description": "Headless usage telemetry plugin. Social analytics now live in Social Ops."
 }

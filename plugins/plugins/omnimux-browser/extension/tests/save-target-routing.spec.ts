@@ -109,20 +109,20 @@ describe('保存目标分流：host 分类 → 账号监控 / 灵感库 (#3454)'
     })
 
     it('保存中两处共用进行中文案', () => {
-      assert.equal(saveButtonLabel({ target: 'inspiration', status: 'saving', locale: 'zh' }), '保存中...')
-      assert.equal(saveButtonLabel({ target: 'account', status: 'saving', locale: 'en' }), 'Saving...')
+      assert.equal(saveButtonLabel({ target: 'inspiration', status: 'saving', locale: 'zh' }), '保存中…')
+      assert.equal(saveButtonLabel({ target: 'account', status: 'saving', locale: 'en' }), 'Saving…')
     })
 
     it('账号成功态说明已加入账号监控', () => {
-      assert.equal(saveButtonLabel({ target: 'account', status: 'saved', locale: 'zh' }), '✓ 已加入账号监控')
-      assert.equal(saveButtonLabel({ target: 'account', status: 'saved', locale: 'en' }), '✓ Added to monitor')
+      assert.equal(saveButtonLabel({ target: 'account', status: 'saved', locale: 'zh' }), '已加入账号监控')
+      assert.equal(saveButtonLabel({ target: 'account', status: 'saved', locale: 'en' }), 'Added to monitor')
     })
 
     it('灵感库成功态维持作品语义', () => {
-      assert.equal(saveButtonLabel({ target: 'inspiration', status: 'saved', locale: 'zh' }), '✓ 已保存到灵感库')
+      assert.equal(saveButtonLabel({ target: 'inspiration', status: 'saved', locale: 'zh' }), '已保存到灵感库')
       assert.equal(
         saveButtonLabel({ target: 'inspiration', status: 'saved', locale: 'en' }),
-        '✓ Saved to Inspiration Library',
+        'Saved to Inspiration Library',
       )
     })
 
@@ -192,8 +192,8 @@ describe('保存目标分流：host 分类 → 账号监控 / 灵感库 (#3454)'
     })
 
     it('灵感库沿用现有成功文案', () => {
-      assert.equal(saveSuccessToast({ target: 'inspiration' }, 'zh'), '已保存到 OmniMux 灵感素材库！')
-      assert.equal(saveSuccessToast({ target: 'inspiration' }, 'en'), 'Saved to Inspiration Library!')
+      assert.equal(saveSuccessToast({ target: 'inspiration' }, 'zh'), '已保存到灵感库')
+      assert.equal(saveSuccessToast({ target: 'inspiration' }, 'en'), 'Saved to Inspiration Library')
     })
 
     it('431 与普通失败各有明确文案', () => {
@@ -332,8 +332,8 @@ describe('后台 / 面板调用路径文本契约 (#3454)', () => {
     assert.ok(appCode.includes('saveSuccessToast('))
     assert.ok(appCode.includes('saveFailureToast('))
     // 文案已抽到可测模块，JSX 里不再内联成功文案。
-    assert.ok(!appCode.includes("locale === 'en' ? 'Saved to Inspiration Library!'"))
-    assert.ok(copyCode.includes('Saved to Inspiration Library!'))
+    assert.ok(!appCode.includes("locale === 'en' ? 'Saved to Inspiration Library'"))
+    assert.ok(copyCode.includes('Saved to Inspiration Library'))
   })
 
   it('面板成功/失败反馈按后台返回的 target 区分，而不是按分类猜测', () => {

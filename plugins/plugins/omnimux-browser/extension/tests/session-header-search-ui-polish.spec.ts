@@ -11,7 +11,7 @@ describe('Session Header & Search Box UI Polish Suite (#1642)', () => {
   const styles = readFileSync(stylesPath, 'utf8')
 
   it('updates default session menu title from "新建项目" to "新会话" / "New Chat"', () => {
-    expect(appCode).toContain("const sessionMenuTitle = sessionTitle ?? (locale === 'en' ? 'New Chat' : '新会话')")
+    expect(appCode).toContain("const sessionMenuTitle = sessionTitle ?? (locale === 'en' ? 'New chat' : '新对话')")
     expect(appCode).not.toContain("const sessionMenuTitle = sessionTitle ?? (locale === 'en' ? 'New Project' : '新建项目')")
   })
 
