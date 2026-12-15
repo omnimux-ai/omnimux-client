@@ -30,3 +30,60 @@
 ## 证伪方式
 - 若在 `app/` 运行 `corepack yarn check`、在 `plugins/` 运行 `build:all`、`test:ui`、`lint:i18n`、`verify:dsw-tokens`、`guard:popover`、`verify:stages`、`verify:anti-slop`、`workspace-check` 与受影响插件/端到端测试时出现任何类型错误、Token 未定义、布局溢出或品牌/本地化回归失败，即证伪上述假设。
 - 在桌面与 390px 窄屏、浅色与深色双主题下运行 HTML 对比演示门禁（`ui-gate.mjs`）及插件端到端真实浏览器测试并查验截图，若出现对比度不足、控件遮挡或状态缺失，即证伪简化不影响核心任务完成的假设。
+
+## 旧标准变更
+
+以下既有测试仅因 Wave 1 界面精简、去中点/去内部术语、品牌收敛与设计系统 Token 迁移导致预期展示文案或旧视觉节点选择器变化而同步调整断言，原有功能路径与行为校验均完整保留并转为断言新期望输出：
+
+- `app/dsh-desktop-next/tests/shared/recovery-native-ui.spec.ts` :: `orders Quick recovery guidance and adds data management before diagnostics`
+  原断言匹配带旧内部标签及 `(Next)` 文案顺序的恢复引导文本；理由：`recovery-copy.ts` 与 `recovery/App.tsx` 按本规格移除内部工程术语与上游代号；新期望验证清理后的有序引导与数据入口文案。
+- `app/dsh-desktop-next/tests/shared/recovery-native-ui.spec.ts` :: `places the optional contact action before Terminal without attaching logs`
+  原断言匹配更新前的联系人操作按钮文案；理由：恢复界面按 SaaS 文案规范重写操作标签；新期望验证同一前置位置顺序及无日志附加行为。
+- `app/dsh-desktop-next/tests/shared/recovery-native-ui.spec.ts` :: `renders a labelled pill opposite each platform native-control group`
+  原断言匹配 `(Host)` 平台标签前缀；理由：`Recovery App` 移除内部代号与多余括号后缀；新期望验证平台原生控件组对应清晰标签呈现。
+- `plugins/packages/dsh-ui-kit/src/stage/Stage.test.js` :: `createWorkbenchSidebarEntry mounts entry with extraDatasetKeys, titleAttr and workbench activation`
+  原断言检查导航条目标题 `'技能/专家'`；理由：Wave 1 统一去除导航标题斜杠并命名规范化为 `'技能专家'`；新期望断言 `'技能专家'` 完整挂载与 workbench 激活行为。
+- `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` :: `Route 1: allows selecting uninstalled Codex and drives browser OAuth + manual code submit`
+  原断言点击裸动词 `'提交'`；理由：`runtime.oauthManualSubmit` 遵循禁止裸确认/提交原则改为 `'验证授权'`；新期望断言点击 `'验证授权'` 并验证同一 OAuth submit 请求。
+- `plugins/plugins/omnimux/src/client/agent-presets-i18n.test.js` :: `AGENT_PRESETS_I18N exports accurate specification texts for zh and en`
+  原断言期待无空格 `'创建Agent'`；理由：补齐中英文空格规范为 `'创建 Agent'`；新期望校验 `'创建 Agent'`。
+- `plugins/plugins/omnimux/src/client/agent-presets-i18n.test.js` :: `getPresetFallbackCopy returns localized fallback copy for all presets`
+  原断言期待 `'创建Agent'` 与 `'TikTok运营专家团'`；理由：统一中英混排空格规范为 `'创建 Agent'` 与 `'TikTok 运营专家团'`；新期望校验对应规范名称与描述。
+- `plugins/plugins/omnimux/src/client/agent-presets-i18n.test.js` :: `installAgentPresetsI18n intercepts late register calls and applies patch immediately`
+  原断言期待 `'创建Agent'`；理由：统一中英混排空格规范为 `'创建 Agent'`；新期望校验 `'创建 Agent'`。
+- `plugins/plugins/omnimux/src/client/agent-presets-i18n.test.js` :: `patchAgentPresetsLocaleDicts handles region variants like zh-CN and en-US`
+  原断言期待 `'创建Agent'`；理由：统一中英混排空格规范为 `'创建 Agent'`；新期望校验 `'创建 Agent'`。
+- `plugins/plugins/omnimux/src/client/agent-presets-i18n.test.js` :: `patchAgentPresetsLocaleDicts immediately patches existing zh and en dictionaries`
+  原断言期待 `'创建Agent'`；理由：统一中英混排空格规范为 `'创建 Agent'`；新期望校验 `'创建 Agent'`。
+- `plugins/plugins/omnimux/src/client/attachments/VideoLinkPopover.test.js` :: `VideoLinkPopover renders a body portal with video/product copy and disables empty input`
+  原断言检查输入弹窗中非报错解释副文案 `'添加参考视频，用于拆解或复刻。'` 与 `'添加商品页面，用于介绍产品或制作带货视频。'`；理由：Wave 1 删除非错误场景的冗余引导副文案以保持弹窗简洁；新期望反向断言两段解释文案不再渲染且仅错误时展示 `role="alert"`。
+- `plugins/plugins/omnimux/src/client/attachments/native-attachment-card.test.js` :: `renders a <video> thumbnail with #t=0.001 and duration badge for video stream URLs`
+  原断言检查视频封面悬浮角标 `.omx-att-card__duration-badge`；理由：依媒体封面去贴纸规范移除 `AttachmentCard`/`NativeAttachmentCard` 封面角标；新期望校验无封面角标同时保留视频帧预览与点击预览行为。
+- `plugins/plugins/omnimux/src/client/attachments/promptSlotStyles.test.ts` :: `DOCK_STYLES: provides subtle black/white theme slot capsule styles and brand purple selection`
+  原断言匹配硬编码 `rgba(121, 97, 242,`；理由：`dockStyles.ts` 迁移至宿主的 `--dsw-alias-brand-primary` 语义 Token 以修复浅色主题对比度；新期望断言使用 `var(--dsw-alias-brand-primary)`。
+- `plugins/plugins/omnimux/src/client/components/product-picker/ProductPicker.test.js` :: `ProductPicker: supports custom product name fallback when search query is entered`
+  原断言期待 `'使用自定义产品："便携小风扇"'`；理由：商品域全量统一用语「商品」替代「产品」；新期望校验 `'使用自定义商品："便携小风扇"'`。
+- `plugins/plugins/omnimux/src/client/components/product-picker/ProductPicker.test.js` :: `ProductPicker: 列表首位创建产品 + 链接弹窗回流契约`
+  原断言期待旧文案 `'创建产品'`、`'商品链接'`（`heroEm`）、`'分析链接'` 与 `'请输入合法的网页链接'`；理由：`ProductCreateLinkModal` 与 `picker-model.js` 简化弹窗标题结构并统一商品术语；新期望校验 `'新建商品'`、`'商品链接'`（`linkLabel`）、`'解析链接'` 与 `'请输入有效的网页链接'`。
+- `plugins/plugins/omnimux/src/client/components/product-picker/ProductPicker.test.js` :: `createSafeT: fallbacks to DEFAULT_STRINGS when custom t returns raw key or empty`
+  原断言期待 `'确认选择'`；理由：`productPicker.confirm` 依按钮去冗余与简洁原则收敛为 `'选择'`；新期望校验 `'选择'`。
+- `plugins/plugins/omnimux/src/client/composer-quick-shortcuts/isTikTokAgentPreset.test.js` :: `白名单严格包含 12 种默认及历史兼容别名定义`
+  原用例名称与断言限定 12 个旧别名；理由：新增带空格标准名 `'TikTok 运营专家团'` 与历史 `'TikTok运营专家团'` 并存兼容；新用例重命名为 13 种兼容别名并校验完整白名单。
+- `plugins/plugins/omnimux/src/client/nav-rail.test.js` :: `固定栏与探索/固定快捷入口点击已注册条目时强制注入 focus=gui，覆盖 createWorkbenchSidebarStore 默认缺省`
+  原断言匹配标题 `'技能/专家'`；理由：一级导航名统一改为 `'技能专家'`；新期望断言 `'技能专家'` 与 `focus: 'gui'` 注入契约。
+- `plugins/plugins/omnimux/src/client/omni-agent-presets.e2e.test.js` :: `E2E: omni-agent, marketing-agent, drama-agent 预设头像与本地化文案`
+  原断言匹配 `'TikTok运营专家团'`；理由：预设展示名补齐中英空格为 `'TikTok 运营专家团'`；新期望断言 `'TikTok 运营专家团'`。
+- `plugins/plugins/omnimux/src/client/sidebar-rc5-layout.e2e.test.js` :: `展开态 280px：顶距 12px、更多左右齐边与图标对齐、灵感社区到更多 2px 且外层 panelEntry 隐藏`
+  原断言测试夹具使用 `'技能/专家'` 标签；理由：同步导航常量 `'技能专家'`；新期望断言相同像素间距且使用 `'技能专家'`。
+- `plugins/plugins/omnimux/src/client/sidebar-toggle-topbar.test.js` :: `injects new-session when collapsed and removes when expanded`
+  原断言检验注入按钮的 `aria-label` 为 `'新建会话'`；理由：Wave 1 按 SaaS 终端用语统一为 `'新建对话'`；新期望检验注入按钮 `aria-label` 为 `'新建对话'`（原生宿主夹具断言仍保留不变）。
+- `plugins/plugins/omnimux/src/client/ux-overhaul-hub.test.js` :: `H-15: ClipContextChip omits revision/project IDs and middle dot separators`
+  原断言检验已冗余的 `'已锁定'` 角标文案；理由：Wave 1 删除 `ClipContextChip` 上多余的静态状态角标，保留锁定按钮本身状态；新期望校验 `'已锁定'` 角标不再渲染且零中点分隔。
+- `plugins/plugins/omnimux/src/client/welcome-greeting.test.js` :: `createWelcomeHeaderElement creates well-formed header element`
+  原断言校验 `.omnimux-welcome-subtitle` 包含营销副标题；理由：首页按去副标题规范移除营销宣传语；新期望断言 `.omnimux-welcome-subtitle` 不存在而主问候标题保持完整。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `resolveWorkbenchTabTitle prefers opts, then getTab, then human fallback (#345)`
+  原断言校验标题兜底为 `'技能/专家'`；理由：`workbench/focus-store.js` 同步更名为 `'技能专家'`；新期望校验 `'技能专家'`。
+- `plugins/plugins/omnimux/src/client/workbench/non-session-open.test.js` :: `同会话干净首页（右栏关闭）点击「技能/专家」仍等待异步挂载的全屏按钮并稳定进入全屏`
+  原用例标题与断言使用 `'技能/专家'`；理由：导航栏更名为 `'技能专家'`，用例名同步更新；新期望完整验证异步挂载全屏入口行为。
+- `plugins/plugins/omnimux/tests/e2e/session-compact-welcome.spec.js` :: `e2e: session compact welcome header mounts on split mode and unmounts on exit`
+  原断言检查 `.omnimux-welcome-subtitle` 营销副标题存在；理由：首页分屏紧凑问候头移除营销副标题；新期望断言 `.omnimux-welcome-subtitle` 节点不存在并保留主问候渲染。
