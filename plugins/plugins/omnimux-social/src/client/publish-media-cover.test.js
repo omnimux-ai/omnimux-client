@@ -496,6 +496,57 @@ describe('publish-asset-library helpers & modal', () => {
       host.remove()
     }
   })
+  it('stages the selected cloud revision and view after a catalog conflict refresh', async () => {
+    const { PublishAssetLibraryModal } = loadClientModule('./PublishAssetLibraryModal.jsx')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const requests = []
+    const staged = []
+    const item = {
+      id: 'same-scene', name: 'Original scene', category: 'scene',
+      media_type: 'image', revision: 'r1', default_variant: 'back',
+      thumb_url: 'https://example.invalid/scene.webp', usages: ['preview', 'share'],
+    }
+    const fetchCloudAssets = async ({ offset, version }) => {
+      requests.push([offset, version])
+      if (offset > 0) throw Object.assign(new Error('Catalog version changed'), { status: 409 })
+      if (requests.length === 1) return { items: [item], total: 2, version: 'v1' }
+      return {
+        items: [{ ...item, name: 'Revised scene', revision: 'r2', default_variant: 'front' }],
+        total: 1, version: 'v2',
+      }
+    }
+    try {
+      await act(async () => {
+        root.render(h(PublishAssetLibraryModal, {
+          open: true, mediaKind: 'image', purpose: 'media', initialLibraryScope: 'cloud',
+          fetchCloudAssets, t: tZh, onClose: () => {},
+          onConfirmItems: (picked) => assetLib.stagePickedLibraryItems(picked, {
+            stageCloudAsset: async (id, kind, fileName, ref) => {
+              staged.push({ id, ...ref })
+              return { sha256: 'a'.repeat(64), kind, fileName }
+            },
+          }),
+        }))
+      })
+      const card = host.querySelector('[role="checkbox"]')
+      assert.match(card.textContent, /Original scene/)
+      await act(async () => { card.click() })
+      const loadMore = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === '加载更多')
+      await act(async () => { loadMore.click() })
+      assert.deepEqual(requests, [[0, undefined], [1, 'v1'], [0, undefined]])
+      const revisedCard = host.querySelector('[role="checkbox"]')
+      assert.match(revisedCard.textContent, /Revised scene/)
+      const confirm = [...host.querySelectorAll('button')].find((b) => b.textContent.includes('确认添加'))
+      await act(async () => { confirm.click() })
+      assert.deepEqual(staged, [{ id: item.id, revision: 'r1', variant: 'back' }])
+      assert.equal(revisedCard.getAttribute('aria-checked'), 'false')
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
 })
 
 describe('publish-draft-state cover & unsupported platform logic', () => {

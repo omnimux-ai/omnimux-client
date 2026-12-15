@@ -251,6 +251,7 @@ export function projectCloudMediaItems(rows = [], {
     if (!cloudAssetId || (row.revision && !row.usages?.includes('share'))) continue
 
     const id = `cloud:${cloudAssetId}`
+    const variant = row.default_variant || ''
     const source = String(row.category || '').trim() || 'material'
     const badgeLabel = categoryLabels[source] || categoryLabels.material || source
     const title = cleanCloudText(row.name) || cloudAssetId
@@ -266,7 +267,7 @@ export function projectCloudMediaItems(rows = [], {
 
     out.push({
       id,
-      dedupeKey: id,
+      dedupeKey: row.revision ? `${id}:${row.revision}:${variant}` : id,
       title,
       ...(subtitle ? { subtitle } : {}),
       badgeLabel,
@@ -279,7 +280,7 @@ export function projectCloudMediaItems(rows = [], {
       raw: {
         libraryScope: 'cloud',
         cloudAssetId,
-        ...(row.revision ? { revision: row.revision, variant: row.default_variant || '' } : {}),
+        ...(row.revision ? { revision: row.revision, variant } : {}),
         fileName,
         kind: mediaKind,
       },
