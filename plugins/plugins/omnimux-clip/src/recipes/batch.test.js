@@ -11,7 +11,13 @@ import { createProjectStore } from '../store/projectStore.js'
 import { diagnoseNativeProject } from '../timeline/nativeProjectView.js'
 import { createClipTools } from '../tools.js'
 import { sampleRecipe, createFakeAssetLibrary } from '../../test/recipe-fixture.js'
-import { RECIPE_BATCHES_FILE, buildProjectFromRecipeAndProduct, createRecipeBatchService, runRecipeBatch } from './batch.js'
+import {
+  RECIPE_BATCHES_FILE,
+  buildProjectFromRecipeAndProduct,
+  createRecipeBatchService,
+  runRecipeBatch,
+  truncateVisualWidth,
+} from './batch.js'
 import { createDefaultRecipeStore, runRecipeSave } from './store.js'
 
 const TINY_PNG = Buffer.from(
@@ -342,5 +348,64 @@ describe('recipe batch assembly & sequential service (#514)', () => {
     })
     assert.equal(fetchedViaHttp.status, 200)
     assert.equal(fetchedViaHttp.body.counts.done, 2)
+  })
+
+  it('probes video duration & dimensions, clamps overlong segment outPoint, warns on cover-crop >20%, and distinguishes CJK/Latin width', async (t) => {
+    const { root, paths } = createTempHarness(t)
+    const vidPath = join(root, 'product-media', 'demo.mp4')
+    writeFileSync(vidPath, Buffer.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]))
+
+    // 英文半角占 0.55，中文全角占 1.0，避免纯英文标题提前腰斩
+    const latinText = 'Brighten Skin Tone In Just Fourteen Days'
+    assert.equal(truncateVisualWidth(latinText, 24), latinText)
+    assert.equal(truncateVisualWidth('十四个中文字符长度预算测试片段', 5), '十四个中文')
+
+    const recipe = sampleRecipe({
+      scope: { categories: ['beauty'], platforms: ['x'], aspect: '9:16', durationSec: { min: 5, max: 5 }, language: 'zh' },
+      checks: [
+        { atSec: 0.5, expect: 'Hook is established.' },
+        { atSec: 3.0, expect: 'CTA is readable.' },
+      ],
+      segments: [
+        {
+          id: 's1',
+          role: 'hook',
+          durationSec: 5,
+          beatAnchor: 'none',
+          shot: { kind: 'product-in-hand', camera: 'macro', notes: 'hook' },
+          copy: { template: 'Hook {{product.name}}', maxChars: 20 },
+          graphics: [],
+          transitionOut: { type: 'none', durationSec: 0 },
+          slots: ['product_media'],
+        },
+      ],
+    })
+    const built = await buildProjectFromRecipeAndProduct({
+      recipe,
+      productView: {
+        id: 'prd_vid',
+        name: '精华小样',
+        cover_media_id: 'med_v',
+        media: [{ id: 'med_v', real_path: vidPath, kind: 'video', original_name: 'demo.mp4' }],
+      },
+      paths,
+      probeMedia: async () => ({
+        kind: 'video',
+        width: 1920,
+        height: 1080,
+        codec: 'h264',
+        fps: 30,
+        durationSec: 2.2,
+      }),
+    })
+
+    const item = built.project.mediaLibrary.items[0]
+    assert.equal(item.metadata.duration, 2.2)
+    assert.equal(item.metadata.width, 1920)
+    assert.equal(item.metadata.height, 1080)
+    const clip = built.project.timeline.tracks[0].clips[0]
+    assert.equal(clip.outPoint, 2.2)
+    assert.ok(built.warnings.some((w) => w.includes('outPoint 限制为 2.2s')))
+    assert.ok(built.warnings.some((w) => w.includes('cover 模式下约裁切')))
   })
 })

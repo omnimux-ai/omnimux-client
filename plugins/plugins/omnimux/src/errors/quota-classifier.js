@@ -9,6 +9,38 @@ import {
 
 export const QUOTA_EXCEEDED_CODE = 'quota-exceeded'
 export const SAFE_QUOTA_MESSAGE = '当前操作需要更多额度，充值后即可继续使用 OmniMux。'
+export const CLIENT_VERSION_TOO_OLD_CODE = 'client-version-too-old'
+
+const VERSION_TOO_OLD_CODES = new Set([
+  'CLIENT_VERSION_TOO_OLD',
+  'CLI_VERSION_TOO_OLD',
+  'client-version-too-old',
+  'client_version_too_old',
+])
+
+function extractClientVersionRequirement(value) {
+  let matched = false
+  let minVersion
+  const seen = new Set()
+  const walkVer = (node, depth = 0) => {
+    if (!node || depth > 6) return
+    const cur = parseJson(node)
+    if (!cur || typeof cur !== 'object') return
+    if (seen.has(cur)) return
+    seen.add(cur)
+    const rawCode = typeof cur.code === 'string' ? cur.code.trim() : ''
+    if (VERSION_TOO_OLD_CODES.has(rawCode)) matched = true
+    const candidateMin = cur.minVersion ?? cur.min_version ?? cur.minimumVersion ?? cur.minimum_version
+    if (typeof candidateMin === 'string' && candidateMin.trim() && !minVersion) {
+      minVersion = candidateMin.trim()
+    }
+    for (const key of ['error', 'body', 'data', 'detail', 'details', 'cause']) {
+      if (key in cur) walkVer(cur[key], depth + 1)
+    }
+  }
+  walkVer(value)
+  return { matched, minVersion }
+}
 
 const QUOTA_PATTERNS = [
   /insufficient[\s_-]+(?:user[\s_-]+)?(?:quota|balance|credits?)/i,
@@ -85,6 +117,18 @@ function hasChannelUnavailableError(value, seen = new Set(), depth = 0) {
 export function classifyQuotaFailure({ status, body, data, error, cause, message, reason, code } = {}) {
   const numericStatus = Number(status) || causeStatus(error) || causeStatus(cause) || undefined
   const combined = { status: numericStatus, body, data, error, cause, message, reason, code }
+  const versionInfo = extractClientVersionRequirement(combined)
+  if (numericStatus === 426 || versionInfo.matched) {
+    const versionNote = versionInfo.minVersion ? `（最低要求 ${versionInfo.minVersion}）` : ''
+    return {
+      kind: CLIENT_VERSION_TOO_OLD_CODE,
+      code: CLIENT_VERSION_TOO_OLD_CODE,
+      message: `当前 OmniMux 客户端版本过旧${versionNote}，请升级后再试。`,
+      ...(versionInfo.minVersion ? { minVersion: versionInfo.minVersion } : {}),
+      ...(numericStatus ? { status: numericStatus } : {}),
+      retryable: false,
+    }
+  }
   const explicitUserQuota = hasExplicitUserQuotaEvidence(combined)
   const upstreamChannelQuota = !explicitUserQuota && (
     hasUpstreamChannelQuotaEvidence(combined, { status: numericStatus })

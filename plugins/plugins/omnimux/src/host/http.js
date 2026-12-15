@@ -1,5 +1,7 @@
 import { createAuthDispatcher, registerAuthRoutes } from '../auth/http-routes.js'
+import { join } from 'node:path'
 import { createPendingStore } from '../auth/pending.js'
+import { hubHomeDir } from './paths.js'
 import { registerPluginRoutes, createPluginDispatcher } from '../plugins/http-routes.js'
 import { createAppsDispatcher, registerAppsRoutes } from '../apps/http-routes.js'
 import { createOfficialDispatcher, registerOfficialRoutes } from '../official/http-routes.js'
@@ -52,7 +54,9 @@ export function mountHubHttp(httpCtx, deps) {
   if (!webServer || typeof webServer.register !== 'function') return
   const dispatcher = createAuthDispatcher({
     store: deps.store,
-    pending: createPendingStore(),
+    pending: createPendingStore({
+      filePath: deps.pendingFilePath ?? join(hubHomeDir(), 'omnimux', 'auth-pending.json'),
+    }),
     siteBaseUrl: deps.siteBaseUrl,
     clientName: deps.clientName,
     identity: deps.identity,

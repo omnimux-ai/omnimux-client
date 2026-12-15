@@ -5,6 +5,7 @@
 
 import { buildInitialOutputs } from '../execution/executionInputs.ts';
 import { prepareExecutionAdmission } from '../execution/prepareExecutionAdmission.ts';
+import { estimateSubgraphCost } from './costEstimate.ts';
 import type { CapabilityCatalog } from '../../shared/api.ts';
 import { isValidMaxParallel } from '../../shared/canvasTypes.ts';
 import { readCanvasParams } from '../../shared/graph/canvasInputSources.ts';
@@ -171,18 +172,45 @@ export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
         type: 'integer',
         description: 'Optional max parallel node executions for this run (integer 1-16; defaults to workspace setting, default 4). Cannot be combined with execution_id.',
       },
+      dry_run: {
+        type: 'boolean',
+        description: 'When true, validate graph admission and return estimated points without creating an execution. Cannot be combined with execution_id.',
+      },
+      max_points: {
+        type: 'number',
+        description: 'Optional hard ceiling on estimated points for the subgraph. Rejects before starting if estimated points exceed this limit. Cannot be combined with execution_id.',
+      },
+      allow_unknown_cost: {
+        type: 'boolean',
+        description: 'Allow workflow_run with max_points even when some media nodes have unknown catalog pricing.',
+      },
     }),
     output: jsonOut,
     async execute(args) {
       const workspaceId = readString(args, 'workspace_id');
       const workspaceName = readString(args, 'workspace_name');
       const existingId = readString(args, 'execution_id');
+      const dryRun = args.dry_run === true;
+      const allowUnknownCost = args.allow_unknown_cost === true;
+      const maxPointsRaw = args.max_points;
+      if (maxPointsRaw !== undefined) {
+        if (typeof maxPointsRaw !== 'number' || !Number.isFinite(maxPointsRaw) || maxPointsRaw < 0) {
+          return errorBody('invalid-args', 'max_points must be a finite non-negative number');
+        }
+      }
       if (args.execution_id !== undefined && (!existingId || !/^[A-Za-z0-9_-]{1,128}$/.test(existingId))) {
         return errorBody('invalid-args', 'execution_id must be a valid execution identifier');
       }
       if (existingId) {
-        if (args.mode !== undefined || args.node_ids !== undefined || args.max_parallel !== undefined) {
-          return errorBody('invalid-args', 'execution_id cannot be combined with mode, node_ids, or max_parallel');
+        if (
+          args.mode !== undefined
+          || args.node_ids !== undefined
+          || args.max_parallel !== undefined
+          || args.dry_run !== undefined
+          || args.max_points !== undefined
+          || args.allow_unknown_cost !== undefined
+        ) {
+          return errorBody('invalid-args', 'execution_id cannot be combined with mode, node_ids, max_parallel, dry_run, max_points, or allow_unknown_cost');
         }
         const snapshot = executionManager.getSnapshot(existingId);
         if (!snapshot || (workspaceId && snapshot.workspaceId !== workspaceId)) {
@@ -233,9 +261,18 @@ export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
         return errorBody('empty-graph', `workspace ${workspace.id} has no nodes to execute`);
       }
       const readCatalog = deps.getExecutionCatalog ?? deps.getCatalog;
+      let loadedCatalog: CapabilityCatalog | null = null;
+      const cachedReadCatalog = readCatalog
+        ? async () => {
+          if (!loadedCatalog) {
+            loadedCatalog = (await readCatalog()) as CapabilityCatalog | null;
+          }
+          return loadedCatalog;
+        }
+        : undefined;
       const { subgraph, readiness, sourceGraph, recovery } = await prepareExecutionAdmission(
         workspace.id, workspace, selected, mode, executionManager,
-        readCatalog ? async () => await readCatalog() as CapabilityCatalog | null : undefined, deps.resolveProjectFile,
+        cachedReadCatalog, deps.resolveProjectFile,
       );
       if (readiness) {
         return {
@@ -245,6 +282,54 @@ export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
           message: readiness.message,
           ...(readiness.errorDetail ? { errorDetail: readiness.errorDetail } : {}),
         };
+      }
+      let catalogForEstimate = loadedCatalog ?? (sourceGraph as { catalog?: CapabilityCatalog | null }).catalog ?? null;
+      if ((dryRun || maxPointsRaw !== undefined) && !catalogForEstimate && cachedReadCatalog) {
+        catalogForEstimate = await cachedReadCatalog().catch((err) => {
+          console.warn('[workflow_run] failed to load catalog for cost estimate:', err instanceof Error ? err.message : String(err));
+          return null;
+        });
+      }
+      const costEstimate = dryRun || maxPointsRaw !== undefined
+        ? estimateSubgraphCost(
+          subgraph.nodes as Array<{ id: string; type?: string; data?: Record<string, unknown> }>,
+          catalogForEstimate,
+        )
+        : undefined;
+      if (dryRun && costEstimate) {
+        const withinBudget = maxPointsRaw === undefined
+          ? undefined
+          : (costEstimate.totalKnownPoints <= maxPointsRaw
+            && (allowUnknownCost || costEstimate.unknownCostNodes.length === 0));
+        return {
+          mode: 'dry_run',
+          charged: false,
+          workspaceId: workspace.id,
+          workspaceName: workspace.name,
+          executionMode: mode,
+          totalNodes: subgraph.nodes.length,
+          maxParallel: requestedMaxParallel ?? workspace.settings.maxParallel,
+          costEstimate,
+          ...(maxPointsRaw !== undefined ? { maxPoints: maxPointsRaw, withinBudget } : {}),
+        };
+      }
+      if (maxPointsRaw !== undefined && costEstimate) {
+        if (costEstimate.unknownCostNodes.length > 0 && !allowUnknownCost) {
+          return {
+            error: 'budget_unknown',
+            message: `节点 ${costEstimate.unknownCostNodes.join(', ')} 缺少可比点数报价，若确认放行请设置 allow_unknown_cost=true`,
+            maxPoints: maxPointsRaw,
+            costEstimate,
+          };
+        }
+        if (costEstimate.totalKnownPoints > maxPointsRaw) {
+          return {
+            error: 'budget_exceeded',
+            message: `子图预估消耗 ${costEstimate.totalKnownPoints} 点超过上限 ${maxPointsRaw} 点，已拦截本次运行`,
+            maxPoints: maxPointsRaw,
+            costEstimate,
+          };
+        }
       }
       if (
         subgraphContainsMediaGenerate(subgraph.nodes as Array<{ type?: string; data?: Record<string, unknown> }>)

@@ -8,6 +8,7 @@ import {
 import { OmnimuxError } from '../errors.js'
 import { parseUpstreamStructuredError } from '../generation-error-detail.js'
 import { classifyQuotaFailure } from '../../errors/quota-classifier.js'
+import { officialClientHeaders } from '../../client-version.js'
 import { getJson, credentialRejectedError } from '../job.js'
 import { appendMediaTaskLog } from '../task-log.js'
 import {
@@ -298,6 +299,7 @@ export async function pollOpenAiMediaTask(options) {
  *   group?: string,
  *   taskPath?: string,
  *   gatewayProtocol?: string,
+ *   idempotencyKey?: string,
  *   poll?: typeof pollOpenAiMediaTask,
  *   onSubmitted?: (taskId: string) => void,
  *   promptRequired?: boolean,
@@ -318,10 +320,59 @@ export function createOpenAiMediaRuntime(options) {
     // default aborts before a valid result. Its supported maximum stays bounded.
     ...(capability === 'image' ? { requestTimeoutMs: 600_000 } : {}),
     fetcher: async (request, init) => {
-      if (options.gatewayProtocol === 'video_generations' && init?.method === 'POST') {
-        const headers = new Headers(init.headers)
-        headers.set('X-OmniMux-Video-Protocol', options.gatewayProtocol)
-        init = { ...init, headers }
+      const method = String(init?.method || (typeof request === 'object' && request?.method) || 'GET').toUpperCase()
+      const injectProtocol = options.gatewayProtocol === 'video_generations' && method === 'POST'
+      const injectIdempotency = method === 'POST' && Boolean(options.idempotencyKey)
+      const injectOfficialVersion = options.providerId === 'omnimux'
+      if (injectProtocol || injectIdempotency || injectOfficialVersion) {
+        const rawHeaders = init?.headers ?? (typeof request === 'object' && request?.headers ? request.headers : undefined)
+        if (rawHeaders instanceof Headers) {
+          const headers = new Headers(rawHeaders)
+          if (injectProtocol) headers.set('X-OmniMux-Video-Protocol', options.gatewayProtocol)
+          if (injectIdempotency && !headers.has('idempotency-key')) {
+            headers.set('Idempotency-Key', options.idempotencyKey)
+          }
+          if (injectOfficialVersion) {
+            for (const [k, v] of Object.entries(officialClientHeaders())) {
+              if (!headers.has(k)) headers.set(k, v)
+            }
+          }
+          init = { ...init, headers }
+        } else {
+          const headers = {}
+          const lowerKeys = new Set()
+          if (Array.isArray(rawHeaders)) {
+            for (const pair of rawHeaders) {
+              if (!Array.isArray(pair) || pair.length < 2) continue
+              const key = String(pair[0])
+              headers[key] = String(pair[1])
+              lowerKeys.add(key.toLowerCase())
+            }
+          } else if (rawHeaders && typeof rawHeaders === 'object') {
+            for (const [key, value] of Object.entries(rawHeaders)) {
+              if (value === undefined) continue
+              headers[key] = value
+              lowerKeys.add(key.toLowerCase())
+            }
+          }
+          if (injectProtocol) {
+            headers['X-OmniMux-Video-Protocol'] = options.gatewayProtocol
+            lowerKeys.add('x-omnimux-video-protocol')
+          }
+          if (injectIdempotency && !lowerKeys.has('idempotency-key')) {
+            headers['Idempotency-Key'] = options.idempotencyKey
+            lowerKeys.add('idempotency-key')
+          }
+          if (injectOfficialVersion) {
+            for (const [k, v] of Object.entries(officialClientHeaders())) {
+              if (!lowerKeys.has(k.toLowerCase())) {
+                headers[k] = v
+                lowerKeys.add(k.toLowerCase())
+              }
+            }
+          }
+          init = { ...init, headers }
+        }
       }
       const response = await routing.fetcher(request, init)
       // runtime-kit keeps only error.message; classify code-only envelopes first.
@@ -330,6 +381,16 @@ export function createOpenAiMediaRuntime(options) {
         try { body = await response.clone().text() } catch { body = undefined }
         const upstreamDetails = parseUpstreamStructuredError(body)
         const failure = classifyQuotaFailure({ status: response.status, body })
+        if (failure.kind === 'client-version-too-old') {
+          throw new OmnimuxError('client-version-too-old', failure.message, {
+            status: response.status,
+            retryable: false,
+            details: {
+              ...(upstreamDetails || {}),
+              ...(failure.minVersion ? { minVersion: failure.minVersion } : {}),
+            },
+          })
+        }
         if (failure.kind === 'channel-unavailable') {
           throw new OmnimuxError(failure.code, failure.message, {
             status: response.status,

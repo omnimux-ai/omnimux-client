@@ -4,6 +4,8 @@ import { basename, join } from 'node:path'
 import { ClipDomainError } from '../errors.js'
 import { atomicWriteJsonSync } from '../../lib/host-kit.js'
 import { inspectStagedMedia, persistToClipVault } from '../media/clipVault.js'
+import { probeMediaStreams } from '../media/contactSheet.js'
+import { resolveFfmpegBinAsync } from '../motion/ffmpegPipe.js'
 import { assertProjectId, ensureClipDirs } from '../paths.js'
 import { createNativeProject, nativeTransform } from '../store/nativeProject.js'
 import { finite, isRecord, safeText } from '../timeline/nativeProjectFields.js'
@@ -70,6 +72,54 @@ function truncateUtf16(raw, maxUnits) {
   return out.trim()
 }
 
+function isWideCodePoint(cp) {
+  return (
+    (cp >= 0x1100 && cp <= 0x115f)
+    || (cp >= 0x2e80 && cp <= 0x303e)
+    || (cp >= 0x3040 && cp <= 0xa4cf)
+    || (cp >= 0xac00 && cp <= 0xd7af)
+    || (cp >= 0xf900 && cp <= 0xfaff)
+    || (cp >= 0xfe10 && cp <= 0xfe6f)
+    || (cp >= 0xff01 && cp <= 0xff60)
+    || (cp >= 0xffe0 && cp <= 0xffe6)
+    || (cp >= 0x20000 && cp <= 0x3ffff)
+  )
+}
+
+/**
+ * 按视觉等宽单元截断（中文/全角记 1.0，英文/数字/半角空格记 0.55），避免英文过早腰斩或中文越界。
+ * @param {unknown} raw
+ * @param {number} maxUnits
+ * @returns {string}
+ */
+export function truncateVisualWidth(raw, maxUnits) {
+  if (!Number.isFinite(maxUnits) || maxUnits <= 0) return ''
+  let out = ''
+  let used = 0
+  for (const ch of String(raw ?? '')) {
+    const cp = ch.codePointAt(0) ?? 0
+    const w = isWideCodePoint(cp) ? 1 : 0.55
+    if (used + w > maxUnits + 1e-6) break
+    used += w
+    out += ch
+  }
+  return out.trim()
+}
+
+async function probeProductMediaBestEffort(filePath, probeMedia) {
+  try {
+    if (typeof probeMedia === 'function') {
+      return await probeMedia(filePath)
+    }
+    const bin = await resolveFfmpegBinAsync()
+    if (!bin || bin.missing || !bin.ffprobe) return null
+    return await probeMediaStreams({ bin, filePath })
+  } catch (err) {
+    console.warn('[omnimux-clip] recipe batch media probe skipped:', err instanceof Error ? err.message : String(err))
+    return null
+  }
+}
+
 function resolveCanvasSettings(aspect, warnings) {
   const key = typeof aspect === 'string' ? aspect.trim() : ''
   if (Object.hasOwn(ASPECT_DIMENSIONS, key)) return { ...ASPECT_DIMENSIONS[key] }
@@ -99,10 +149,10 @@ function interpolateCopy(template, product, fallback, maxChars) {
     chosen = [fields.selling_points, fields.features, safeText(fallback, 240), fields.name].find(Boolean) || '商品亮点展示'
   }
   const cap = Number.isInteger(maxChars) && maxChars > 0 ? Math.min(maxChars, 200) : 200
-  return truncateUtf16(chosen, cap) || fields.name || '商品展示'
+  return truncateVisualWidth(chosen, cap) || fields.name || '商品展示'
 }
 
-async function stageProductMediaToVault({ fs, paths, productView, now, warnings }) {
+async function stageProductMediaToVault({ fs, paths, productView, now, warnings, probeMedia }) {
   ensureClipDirs(paths, fs)
   const rawMedia = Array.isArray(productView?.media) ? productView.media : []
   const candidates = rawMedia.filter((row) => {
@@ -132,6 +182,7 @@ async function stageProductMediaToVault({ fs, paths, productView, now, warnings 
         tempPath: stagedTmp,
         fileName: safeBase,
       })
+      const probed = await probeProductMediaBestEffort(inspected.stagedPath, probeMedia)
       const persisted = await persistToClipVault({
         paths,
         stagedPath: inspected.stagedPath,
@@ -141,17 +192,29 @@ async function stageProductMediaToVault({ fs, paths, productView, now, warnings 
       })
       const mediaType = inspected.mimeType.startsWith('video/') ? 'video' : 'image'
       const mediaId = `med_prod_${i + 1}_${persisted.sha256.slice(0, 8)}`
+      const probedDuration = Number.isFinite(Number(probed?.durationSec)) && Number(probed.durationSec) > 0
+        ? roundSec(Number(probed.durationSec))
+        : 0
+      const probedWidth = Number.isFinite(Number(probed?.width)) && Number(probed.width) > 0
+        ? Math.floor(Number(probed.width))
+        : 0
+      const probedHeight = Number.isFinite(Number(probed?.height)) && Number(probed.height) > 0
+        ? Math.floor(Number(probed.height))
+        : 0
+      const probedFps = Number.isFinite(Number(probed?.fps)) && Number(probed.fps) > 0
+        ? Number(probed.fps)
+        : 30
       vaulted.push({
         mediaItem: {
           id: mediaId,
           name: inspected.fileName,
           type: mediaType,
           metadata: {
-            duration: 0,
-            width: 0,
-            height: 0,
-            frameRate: 30,
-            codec: '',
+            duration: probedDuration,
+            width: probedWidth,
+            height: probedHeight,
+            frameRate: probedFps,
+            codec: typeof probed?.codec === 'string' ? probed.codec : '',
             sampleRate: 0,
             channels: 0,
             fileSize: persisted.size,
@@ -203,6 +266,7 @@ export async function buildProjectFromRecipeAndProduct({
   projectName,
   projectNamePrefix,
   now = Date.now(),
+  probeMedia,
 }) {
   const checked = validateRecipe(recipe)
   if (!checked.ok) {
@@ -227,7 +291,7 @@ export async function buildProjectFromRecipeAndProduct({
   const project = createNativeProject(resolvedId, resolvedName, now)
   project.settings = { ...project.settings, ...settings }
 
-  const vaulted = await stageProductMediaToVault({ fs, paths, productView, now, warnings })
+  const vaulted = await stageProductMediaToVault({ fs, paths, productView, now, warnings, probeMedia })
   project.mediaLibrary.items = vaulted.map((entry) => entry.mediaItem)
 
   const videoTrack = {
@@ -270,6 +334,21 @@ export async function buildProjectFromRecipeAndProduct({
     if (vaulted.length > 0) {
       const chosen = vaulted[index % vaulted.length]
       const clipId = `clip_seg_${index + 1}`
+      const meta = chosen.mediaItem.metadata
+      let clipOutPoint = durSec
+      if (chosen.mediaType === 'video' && meta.duration > 0 && durSec > meta.duration + 0.05) {
+        clipOutPoint = meta.duration
+        warnings.push(`片段「${seg.role || clipId}」需求时长 ${durSec}s 超过视频素材「${chosen.mediaItem.name}」实测时长 ${meta.duration}s，已将 outPoint 限制为 ${clipOutPoint}s。`)
+      }
+      if (meta.width > 0 && meta.height > 0 && settings.height > 0) {
+        const srcRatio = meta.width / meta.height
+        const dstRatio = settings.width / settings.height
+        const retainedShare = Math.min(srcRatio / dstRatio, dstRatio / srcRatio)
+        if (retainedShare < 0.8) {
+          const lossPct = Math.round((1 - retainedShare) * 100)
+          warnings.push(`素材「${chosen.mediaItem.name}」（${meta.width}x${meta.height}）在 ${settings.width}x${settings.height} cover 模式下约裁切 ${lossPct}% 画面区域，请抽检主体是否居中。`)
+        }
+      }
       videoTrack.clips.push({
         id: clipId,
         trackId: videoTrack.id,
@@ -278,7 +357,7 @@ export async function buildProjectFromRecipeAndProduct({
         startTime: startSec,
         duration: durSec,
         inPoint: 0,
-        outPoint: durSec,
+        outPoint: clipOutPoint,
         volume: 1,
         transform: nativeTransform({ fitMode: 'cover' }),
       })

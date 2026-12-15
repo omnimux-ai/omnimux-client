@@ -4,6 +4,7 @@
  */
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { existsSync, readFileSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { cpus, homedir } from 'node:os'
 import path from 'node:path'
@@ -88,13 +89,86 @@ const MAX_STDERR_TAIL = 800
 export const DEFAULT_FFMPEG_PROBE_CONCURRENCY = 4
 export const DEFAULT_FFMPEG_MAX_QUEUED = 32
 
-function resolveDefaultMediaConcurrency(env = process.env) {
+function readLinuxCgroupFactsSync() {
+  if (process.platform !== 'linux') return {}
+  let cgroupV2Max
+  let cgroupV1Quota
+  let cgroupV1Period
+  try {
+    if (existsSync('/sys/fs/cgroup/cpu.max')) {
+      cgroupV2Max = readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim()
+    }
+  } catch (err) {
+    console.warn('[omnimux-clip] failed to read cgroup v2 cpu.max:', err?.message ?? err)
+  }
+  try {
+    if (existsSync('/sys/fs/cgroup/cpu/cpu.cfs_quota_us')) {
+      cgroupV1Quota = Number.parseInt(readFileSync('/sys/fs/cgroup/cpu/cpu.cfs_quota_us', 'utf8').trim(), 10)
+    }
+    if (existsSync('/sys/fs/cgroup/cpu/cpu.cfs_period_us')) {
+      cgroupV1Period = Number.parseInt(readFileSync('/sys/fs/cgroup/cpu/cpu.cfs_period_us', 'utf8').trim(), 10)
+    }
+  } catch (err) {
+    console.warn('[omnimux-clip] failed to read cgroup v1 cpu quota:', err?.message ?? err)
+  }
+  return { cgroupV2Max, cgroupV1Quota, cgroupV1Period }
+}
+
+/**
+ * 基于环境覆写、宿主机核数与 cgroup v1/v2 配额推导有效 CPU 核心上限，避免容器/CI 环境过载并行。
+ *
+ * @param {{
+ *   env?: Record<string, string | undefined>,
+ *   hostCpus?: number,
+ *   cgroupV2Max?: string,
+ *   cgroupV1Quota?: number,
+ *   cgroupV1Period?: number,
+ * }} [facts]
+ * @returns {number}
+ */
+export function resolveCpuBudget(facts = {}) {
+  const env = facts.env ?? process.env
+  const envOverride = Number.parseInt(String(env?.OMNIMUX_CPUS ?? ''), 10)
+  if (Number.isFinite(envOverride) && envOverride >= 1) {
+    return Math.min(32, Math.max(1, envOverride))
+  }
+  const hostCpus = Math.max(
+    1,
+    Number.isFinite(Number(facts.hostCpus)) && Number(facts.hostCpus) >= 1
+      ? Math.floor(Number(facts.hostCpus))
+      : (Number(cpus()?.length) || 4),
+  )
+
+  const hasExplicitCgroup = facts.cgroupV2Max !== undefined || facts.cgroupV1Quota !== undefined
+  const probe = hasExplicitCgroup ? facts : readLinuxCgroupFactsSync()
+
+  let cgroupLimit = hostCpus
+  if (typeof probe.cgroupV2Max === 'string' && probe.cgroupV2Max.trim()) {
+    const [rawQuota, rawPeriod] = probe.cgroupV2Max.trim().split(/\s+/)
+    const quota = Number(rawQuota)
+    const period = Number(rawPeriod) || 100_000
+    if (rawQuota !== 'max' && Number.isFinite(quota) && quota > 0 && Number.isFinite(period) && period > 0) {
+      cgroupLimit = Math.min(cgroupLimit, Math.max(1, Math.ceil(quota / period)))
+    }
+  } else if (Number.isFinite(Number(probe.cgroupV1Quota)) && Number(probe.cgroupV1Quota) > 0) {
+    const quota = Number(probe.cgroupV1Quota)
+    const period = Number.isFinite(Number(probe.cgroupV1Period)) && Number(probe.cgroupV1Period) > 0
+      ? Number(probe.cgroupV1Period)
+      : 100_000
+    cgroupLimit = Math.min(cgroupLimit, Math.max(1, Math.ceil(quota / period)))
+  }
+
+  return Math.max(1, Math.min(hostCpus, cgroupLimit))
+}
+
+export function resolveDefaultMediaConcurrency(env = process.env, facts = {}) {
   const override = Number.parseInt(String(env?.OMNIMUX_CLIP_FFMPEG_CONCURRENCY ?? ''), 10)
   if (Number.isFinite(override) && override >= 1) {
     return Math.min(8, Math.max(1, override))
   }
-  const coreCount = Math.max(1, Number(cpus()?.length) || 4)
-  return Math.max(2, Math.min(4, Math.floor(coreCount / 2)))
+  const effectiveCpus = resolveCpuBudget({ env, ...facts })
+  if (effectiveCpus <= 2) return 1
+  return Math.max(2, Math.min(4, Math.floor(effectiveCpus / 2)))
 }
 
 export const DEFAULT_FFMPEG_MEDIA_CONCURRENCY = resolveDefaultMediaConcurrency()
