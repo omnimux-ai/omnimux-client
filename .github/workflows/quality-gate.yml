@@ -105,6 +105,7 @@ jobs:
           node --check scripts/lib/silent-catch-core.mjs
           node --check scripts/lib/silent-catch-delta.mjs
           node --check scripts/verify-fix-regression-test.mjs
+          node --check scripts/verify-decision-research.mjs
           node --check scripts/analyze-lessons-signals.mjs
           node --check scripts/verify-no-cycles.mjs
           node --check packages/host-kit/scripts/bundle.mjs
@@ -136,6 +137,7 @@ jobs:
           node --test scripts/verify-message-source-kinds.test.mjs
           node --test scripts/lib/silent-catch-delta.test.mjs scripts/report-blocker.test.mjs
           node --test scripts/verify-agents-md.test.mjs
+          node --test scripts/verify-decision-research.test.mjs
           node --test scripts/verify-governance-registry.test.mjs scripts/lib/governance-registry.test.mjs
           node --test scripts/lib/child-lifecycle.test.mjs
           node --test scripts/guard-anti-cheat.test.mjs
@@ -191,6 +193,19 @@ jobs:
             regression_base="${QA_HEAD}^1"
           fi
           node scripts/verify-fix-regression-test.mjs . "$regression_base" --head "$QA_HEAD"
+
+      # 重大决策对标调研门禁（P2 灰度期）：先以 --warn-only 观测在途 PR 误报与豁免率，
+      # 校准后移除 --warn-only 切换阻断；单测已在上方 Repo gate scripts 强制执行。
+      - name: Decision research gate (warn-only rollout)
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title || '' }}
+          PR_LABELS: ${{ github.event.pull_request && toJSON(github.event.pull_request.labels.*.name) || '[]' }}
+        run: |
+          decision_base="$QA_BASE"
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            decision_base="${QA_HEAD}^1"
+          fi
+          node scripts/verify-decision-research.mjs . "$decision_base" --head "$QA_HEAD" --warn-only
 
       # 静默吞错增量门禁（零新增棘轮）：仅拦截本 PR 新增的未豁免 SC1（空 catch）与 SC2（仅注释 catch），
       # 存量不阻断、SC3 仅告警；豁免清单出现僵尸条目一并失败。

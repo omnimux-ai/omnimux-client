@@ -132,3 +132,13 @@ No-Research-Reason: <不少于 20 个非空白字符的豁免理由与已有决�
 3. 备选方案表缺少「基于现状最小改动」基线，或仅列单一方案。
 4. 字段保留模板占位符（如 `<说明>`、`TBD`、`TODO`），或仅复制示例块与 HTML 注释中的文本。
 5. 违反公开仓红线，将本机绝对路径、用户名、私有仓或内网地址写入公开规格与 PR。
+
+## 自动化门禁与灰度口径
+
+- **当前已实现**：
+  - 确定性校验脚本 [门禁实现](../plugins/scripts/verify-decision-research.mjs) 与测试套件 [门禁测试](../plugins/scripts/verify-decision-research.test.mjs)，覆盖触发分级、固定版本、证据链接锚点、四档证据等级、备选方案基线表、证伪条件、占位符拦截、历史防复用以及不可豁免路径与 `plugins/` 源码 trailer 护栏。
+  - 本地严格校验命令：`corepack pnpm --dir plugins run verify:decision-research`（支持 `--warn-only` 与 `--json`）及 `corepack pnpm --dir plugins run test:decision-research`。
+  - 远端 CI 集成：在 `.github/workflows/quality-gate.yml` 中强制运行语法检查与全量单测；主校验命令在 P2 灰度期以 `--warn-only` 观测在途 PR 误报与豁免率（`merge_group` 队列按 `${QA_HEAD}^1` 单 PR 基线隔离校验）。
+- **规划中**：
+  - 待灰度期收集样本并校准触发误报边界后，移除 CI 中的 `--warn-only` 升级为阻断门禁。
+  - P3 阶段计划在 Agent Harness 接入写前拦截 Hook 与编码前独立评审联动。
