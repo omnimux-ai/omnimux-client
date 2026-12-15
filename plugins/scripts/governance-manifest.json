@@ -187,6 +187,8 @@
     "verify-skill-bilingual.test.mjs",
     "verify-skill-hygiene.mjs",
     "verify-skill-hygiene.test.mjs",
+    "verify-skill-quality.mjs",
+    "verify-skill-quality.test.mjs",
     "verify-stage-contracts.mjs",
     "verify-test-standard-declarations.mjs",
     "verify-test-standard-declarations.test.mjs",
