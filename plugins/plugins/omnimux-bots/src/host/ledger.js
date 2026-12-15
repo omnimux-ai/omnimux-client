@@ -270,7 +270,9 @@ export function createLedgerService({
 
   function open(book) {
     const known = books.get(book)
-    const canWrite = writes()
+    // History reads may expose complete rows, but must not repair a book
+    // whose last write or truncation could not be confirmed.
+    const canWrite = writes() && !uncertainBooks.has(book)
     if (known !== undefined && canWrite && !known.readOnly && !known.readError) {
       touch(book, known)
       evict(book)
@@ -370,7 +372,7 @@ export function createLedgerService({
       records = roomRowsInOrder(book, parsed.records)
       torn = parsed.hasTornTail
       if (parsed.hasTornTail && parsed.validEndOffset < buf.length) {
-        if (canWrite) {
+        if (canWrite && !writing.has(book)) {
           let writeFd
           try {
             const located = locateBook(book)

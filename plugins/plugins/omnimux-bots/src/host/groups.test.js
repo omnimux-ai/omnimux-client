@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { appendFile, open } from 'node:fs/promises'
+import { appendFile, open, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import test from 'node:test'
@@ -3315,6 +3315,7 @@ test('cold ledger never treats an unconfirmed tail repair as a failed read', asy
     const path = runtime.ledger.pathOf(book)
     await runtime.close()
     await appendFile(path, '{"seq":2')
+    const tornSize = (await stat(path)).size
     let attempts = 0
     let failed = false
     const next = await createBotRuntime(h.ctx, {
@@ -3336,6 +3337,10 @@ test('cold ledger never treats an unconfirmed tail repair as a failed read', asy
     assert.equal(next.scheduler.coordDb.listWorks({ kind: 'room_work' }).length, 0)
     assert.equal(h.promptsDelivered.length, 0)
     assert.throws(() => next.ledger.findByPostKey(book, 'before-tail'), { code: 'unknown-delivery' })
+    // Loading group history must not run a second, synchronous tail repair.
+    assert.equal(next.groups.readRoomHistory(room.id).rows.length, 1)
+    assert.equal(next.ledger.records(book).length, 1)
+    if (stage === 'truncate') assert.equal((await stat(path)).size, tornSize)
   }
 })
 

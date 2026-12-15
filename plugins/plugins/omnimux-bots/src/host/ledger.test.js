@@ -278,6 +278,32 @@ test('durable room append rejects an unmanaged target and a read-only ledger', a
   await assert.rejects(appendDurable(ledger, book, row), { code: 'readonly' })
 })
 
+test('cold ledger history reads leave a torn file to the pending durable repair', async t => {
+  const dshHome = mkdtempSync(join(tmpdir(), 'omx-ledger-read-'))
+  const book = 'group-repair'
+  const complete = '{"seq":1,"text":"saved"}\n'
+  const torn = complete + '{"seq":2'
+  let duringRead
+  const ledger = createLedgerService({
+    dshHome,
+    async openAppendFile(path, flags, mode) {
+      assert.deepEqual(ledger.records(book).map(row => row.seq), [1])
+      duringRead = readFileSync(path, 'utf8')
+      return open(path, flags, mode)
+    },
+  })
+  t.after(async () => {
+    await ledger.close()
+    rmSync(dshHome, { recursive: true, force: true })
+  })
+  mkdirSync(ledger.dir, { recursive: true })
+  writeFileSync(ledger.pathOf(book), torn)
+  const restored = await ledger.reconcileRoom(book, { seq: 0, log: [] })
+  assert.equal(duringRead, torn)
+  assert.equal(restored.seq, 1)
+  assert.equal(readFileSync(ledger.pathOf(book), 'utf8'), complete)
+})
+
 test('durable room append rolls back a short write or failed fsync before retrying the post', async t => {
   const dshHome = mkdtempSync(join(tmpdir(), 'omx-ledger-rollback-'))
   const book = 'group-rollback'
