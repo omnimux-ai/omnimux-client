@@ -127,4 +127,26 @@ describe('Windows cloud build portability', () => {
     assert.deepEqual(findPosixOnly('node scripts/build.mjs'), [])
     assert.deepEqual(findPosixOnly('tsc -b --pretty false && tsdown && node -e "require(\'node:fs\').copyFileSync(\'a\', \'b\')"'), [])
   })
+
+  it('enforces LF line endings in .gitattributes for shared bundle sources and outputs', () => {
+    const attrs = readFileSync(join(repoRoot, '.gitattributes'), 'utf8')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('#'))
+    const requiredLfPatterns = [
+      'plugins/packages/generation-capabilities/**',
+      'plugins/plugins/*/lib/generation-core.js',
+      'plugins/packages/client-shared/**',
+      'plugins/plugins/*/lib/model-contracts.js',
+      'plugins/plugins/omnimux/lib/featured-apps-data.js',
+      'plugins/plugins/omnimux/lib/presets-catalog.js',
+      'plugins/packages/host-kit/**',
+      'plugins/plugins/*/lib/host-kit.js',
+    ]
+    for (const pattern of requiredLfPatterns) {
+      const rule = attrs.find((line) => line.startsWith(`${pattern} `))
+      assert.ok(rule, `.gitattributes must configure line endings for ${pattern}`)
+      assert.ok(/\btext\b/.test(rule) && /\beol=lf\b/.test(rule), `.gitattributes rule for ${pattern} must include "text eol=lf": ${rule}`)
+    }
+  })
 })

@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -53,15 +53,17 @@ function resolveEsbuild(coreRoot, opts) {
 }
 
 /**
- * Compute deterministic SHA-256 across `@omnimux/generation-capabilities`
- * manifest, sources, and types using raw bytes (matching package parity tests).
+ * Compute deterministic LF-normalized SHA-256 across `@omnimux/generation-capabilities`
+ * manifest, sources, and types (matching cross-platform package parity tests).
  * @param {string} [coreRoot]
  * @returns {string}
  */
 export function computeGenerationCoreDigest(coreRoot = GENERATION_CORE_ROOT) {
   const hash = createHash('sha256')
   for (const file of GENERATION_CORE_SOURCES) {
-    hash.update(file).update('\0').update(readFileSync(join(coreRoot, file))).update('\0')
+    const posixFile = file.split(sep).join('/')
+    const normalized = readFileSync(join(coreRoot, file), 'utf8').replace(/\r\n/g, '\n')
+    hash.update(posixFile).update('\0').update(normalized, 'utf8').update('\0')
   }
   return hash.digest('hex')
 }
@@ -92,8 +94,9 @@ export async function buildGenerationCoreBundle(opts = {}) {
   if (hasExternalImports) {
     throw new Error('generation core bundle contains external runtime imports')
   }
-  const code = result.outputFiles?.[0]?.text
-  if (!code) throw new Error('esbuild produced no generation core output')
+  const rawCode = result.outputFiles?.[0]?.text
+  if (!rawCode) throw new Error('esbuild produced no generation core output')
+  const code = rawCode.replace(/\r\n/g, '\n')
   return { sha256, code }
 }
 

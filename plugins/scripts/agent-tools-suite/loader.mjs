@@ -206,7 +206,15 @@ export async function loadAllPluginSurfaces(rootDir = DEFAULT_PLUGINS_WORKSPACE)
           try {
             const mod = await import(pathToFileURL(entryFile).href);
             if (typeof mod.apply === 'function') {
-              await mod.apply(mockCtx, { catalog: { remote: false }, apps: { remote: false }, tool: true });
+              const pluginConfig = pluginName === 'omnimux-market'
+                ? {
+                    apiBase: 'http://127.0.0.1:1',
+                    webBase: 'http://127.0.0.1:1',
+                    aggregateChannels: ['custom', 'workbuddy'],
+                    timeoutMs: 1000,
+                  }
+                : { catalog: { remote: false }, apps: { remote: false }, tool: true };
+              await mod.apply(mockCtx, pluginConfig);
               dynamicSuccess = true;
               loadError = undefined;
               break;

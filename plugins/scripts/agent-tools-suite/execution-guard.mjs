@@ -223,6 +223,7 @@ const MASKED_CREDENTIAL_ENV_KEYS = ['OMNIMUX_API_KEY', 'OMNIMUX_TOKEN', 'OMNIMUX
 
 export async function testToolExecution(tool) {
   const mockCtx = createMockToolContext();
+  const savedFetch = globalThis.fetch;
   const savedEnv = {
     HOME: process.env.HOME,
     DSH_HOME: process.env.DSH_HOME,
@@ -239,6 +240,10 @@ export async function testToolExecution(tool) {
   process.env.OMNIMUX_INSPIRATION_SOCIAL_FALLBACK = 'off';
   process.env.OMNIMUX_VIDEO_PYTHON_PATH = join(mockCtx.workspaceDir, 'mock-python');
   for (const key of MASKED_CREDENTIAL_ENV_KEYS) delete process.env[key];
+  globalThis.fetch = async (input) => {
+    const target = typeof input === 'string' ? input : input?.url || 'unknown';
+    throw new Error(`Network unavailable in isolated tool sandbox: ${target}`);
+  };
 
   try {
     if (tool._plugin === 'omnimux-clip' && Object.hasOwn(clipCases, tool.name)) {
@@ -346,6 +351,7 @@ export async function testToolExecution(tool) {
       phase: 'passed',
     };
   } finally {
+    globalThis.fetch = savedFetch;
     for (const [key, value] of Object.entries(savedEnv)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
