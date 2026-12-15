@@ -5,7 +5,7 @@
   "tier": "tier-1-app",
   "entrypoint": "src/index.js",
   "status": "active",
-  "description": "管理实物与数字商品的规格、卖点和素材，供创作调用。",
+  "description": "管理实物与数字产品的规格、卖点和素材，供创作调用。",
   "tags": [
     "products",
     "ecommerce",
@@ -18,7 +18,7 @@
     "tools": [
       {
         "name": "products_create",
-        "summary": "创建新的商品标品对象",
+        "summary": "创建新的产品对象",
         "category": "ecommerce",
         "isWriteOperation": true,
         "requiresAuth": false

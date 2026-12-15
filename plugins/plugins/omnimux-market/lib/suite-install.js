@@ -404,8 +404,8 @@ function installSuiteRules(home, packDir, item, plan, result, opts) {
     result.rules.file = target.file;
     result.rules.projectRoot = target.projectRoot;
     const body = [
-        `## 套件规则 · ${String(item.title || item.id)}`,
-        `<!-- 由 omnimux-market 安装 · 套件 ${item.id} · 规则 ${result.rules.items.length} 条 · 重复安装不会重复追加 -->`,
+        `## 套件规则：${String(item.title || item.id)}`,
+        `<!-- 由 omnimux-market 安装，套件 ${item.id}，规则 ${result.rules.items.length} 条，重复安装不会重复追加 -->`,
         ...sections,
     ].join('\n\n');
     try {

@@ -159,7 +159,7 @@ export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAc
                 <span className="omnimux-assets-card-title" title={product.name}>{product.name}</span>
               </div>
             )}
-            subtitle={subtitle || '—'}
+            subtitle={subtitle || undefined}
           />
         )
       })}

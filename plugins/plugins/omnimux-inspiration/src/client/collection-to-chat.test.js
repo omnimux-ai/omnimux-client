@@ -104,7 +104,7 @@ describe('buildCollectionDocument', () => {
   it('marks the source, names the collection and lists every member id in zh', () => {
     const document = buildCollectionDocument({ collection: COLLECTION, items: ITEMS, total: 2, t: zhT })
     assert.match(document, /# 灵感库合集：夏日护肤/)
-    assert.match(document, /OmniMux 灵感库 · 本地合集/, '来源标注必须出现')
+    assert.match(document, /OmniMux 灵感库（本地合集）/, '来源标注必须出现')
     assert.match(document, /合集 ID：col_1/)
     assert.match(document, /成员条数：2/)
     assert.match(document, /1\. A（成员 id：insp_1；平台：tiktok；类型：video）/)
@@ -117,7 +117,7 @@ describe('buildCollectionDocument', () => {
   it('produces the English source label and read instruction', () => {
     const document = buildCollectionDocument({ collection: COLLECTION, items: ITEMS, total: 2, t: enT })
     assert.match(document, /# Inspiration collection: 夏日护肤/)
-    assert.match(document, /OmniMux inspiration library · local collection/)
+    assert.match(document, /OmniMux Inspiration Library \(Local Collection\)/)
     assert.match(document, /Collection ID: col_1/)
     assert.match(document, /Members: 2/)
     assert.match(document, /1\. A \(member id: insp_1; platform: tiktok; type: video\)/)
@@ -154,18 +154,18 @@ describe('buildCollectionDocument', () => {
 
 describe('collectionFileName', () => {
   it('names the file after the collection', () => {
-    assert.equal(collectionFileName(COLLECTION), '夏日护肤 · 灵感库合集.md')
+    assert.equal(collectionFileName(COLLECTION), '夏日护肤-灵感库合集.md')
   })
 
   it('replaces characters that cannot survive a native file name', () => {
-    assert.equal(collectionFileName({ id: 'c', title: 'a/b\\c:d*e?f"g<h>i|j' }), 'a-b-c-d-e-f-g-h-i-j · 灵感库合集.md')
+    assert.equal(collectionFileName({ id: 'c', title: 'a/b\\c:d*e?f"g<h>i|j' }), 'a-b-c-d-e-f-g-h-i-j-灵感库合集.md')
   })
 
   it('trims long names and falls back to the id when the title is blank', () => {
     assert.equal(collectionFileName({ id: 'col_123456789', title: '  ' }), '灵感库合集-col_1234.md')
     const name = collectionFileName({ id: 'c', title: 'x'.repeat(120) })
     assert.ok(name.length < 120)
-    assert.ok(name.endsWith(' · 灵感库合集.md'))
+    assert.ok(name.endsWith('-灵感库合集.md'))
   })
 })
 
@@ -195,7 +195,7 @@ describe('addCollectionToSession', () => {
     assert.equal(io.files.added.length, 1)
     const files = io.files.added[0]
     assert.equal(files.length, 1)
-    assert.equal(files[0].name, '夏日护肤 · 灵感库合集.md')
+    assert.equal(files[0].name, '夏日护肤-灵感库合集.md')
     assert.equal(files[0].type, 'text/markdown')
     const content = await files[0].text()
     assert.match(content, /# 灵感库合集：夏日护肤/)
@@ -267,7 +267,7 @@ describe('addCollectionToSession', () => {
 
   it('does not upload a second copy of an already attached collection', async () => {
     const files = makeComposerFiles()
-    files.names.push('夏日护肤 · 灵感库合集.md')
+    files.names.push('夏日护肤-灵感库合集.md')
     const io = makeIo({ nativeFiles: files })
     const result = await addCollectionToSession(COLLECTION, io)
     assert.deepEqual(result, { ok: true, duplicate: true })

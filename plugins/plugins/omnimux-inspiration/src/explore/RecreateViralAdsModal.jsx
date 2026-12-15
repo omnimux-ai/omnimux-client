@@ -13,14 +13,12 @@ function formatFileSize(bytes) {
 /**
  * 示例卡片分屏对比视图组件 (1:1 还原原片与重制效果对比展示)
  */
-function CompareCardVisual({ example }) {
+function CompareCardVisual({ example, isEn }) {
   const [leftBroken, setLeftBroken] = useState(false)
   const [rightBroken, setRightBroken] = useState(false)
 
   return (
-    <div className="omnimux-recreate-compare-card" aria-label="Visual comparison">
-      <span className="omnimux-recreate-sample-tag">{example.tag || '示例'}</span>
-      
+    <div className="omnimux-recreate-compare-card" aria-label={isEn ? 'Visual comparison' : '对比预览'}>
       {/* 左右分屏对比画面 */}
       <div className="omnimux-recreate-split-visual">
         {/* 左半屏: 原视频 */}
@@ -40,10 +38,10 @@ function CompareCardVisual({ example }) {
                 <line x1="17" y1="2" x2="17" y2="22" />
                 <line x1="2" y1="12" x2="22" y2="12" />
               </svg>
-              <span>原片分镜</span>
+              <span>{isEn ? 'Original' : '原片分镜'}</span>
             </div>
           )}
-          <span className="omnimux-recreate-half-badge">原视频</span>
+          <span className="omnimux-recreate-half-caption">{isEn ? 'Original' : '原视频'}</span>
         </div>
 
         {/* 中间分界线 */}
@@ -70,10 +68,10 @@ function CompareCardVisual({ example }) {
               <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
                 <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
               </svg>
-              <span>复刻重构</span>
+              <span>{isEn ? 'Recreated' : '复刻重构'}</span>
             </div>
           )}
-          <span className="omnimux-recreate-half-badge omnimux-recreate-badge-accent">新生成</span>
+          <span className="omnimux-recreate-half-caption omnimux-recreate-badge-accent">{isEn ? 'Recreated' : '新生成'}</span>
         </div>
       </div>
     </div>
@@ -85,6 +83,7 @@ function CompareCardVisual({ example }) {
  * 100% 左右分栏架构，支持真实视频文件选择、参考材料多文件选择、模式切换与动态草稿生成
  */
 export function RecreateViralAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
+  const isEn = typeof t === 'function' && (t('locale') === 'en' || t('guide.locale') === 'en' || t('guide.recreate-viral-ads.modal.title') === 'Recreate Viral Ads')
   const [activeSlide, setActiveSlide] = useState(0)
   const [examples, setExamples] = useState(RECREATE_VIRAL_ADS_EXAMPLES)
   const [cloneMode, setCloneMode] = useState('replace-elements') // 'recreate-structure' | 'replace-elements'
@@ -119,7 +118,7 @@ export function RecreateViralAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
             const right = shuffled[i * 2 + 1]
             generatedExamples.push({
               id: `viral-pair-${i}`,
-              title: left.title || '病毒式广告案例',
+              title: left.title || '广告复刻案例',
               titleEn: left.title || 'Viral Ad Case',
               tag: '示例',
               tagEn: 'EXAMPLE',
@@ -327,7 +326,7 @@ export function RecreateViralAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
 
         {/* 主卡片分屏展示 */}
         <div className="omnimux-recreate-stage">
-          <CompareCardVisual example={currentExample} />
+          <CompareCardVisual example={currentExample} isEn={isEn} />
         </div>
 
         {/* 底部向下切换箭头 */}
@@ -441,9 +440,7 @@ export function RecreateViralAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
             <label className="omnimux-recreate-group-title">
               {t('guide.recreate-viral-ads.target-video.label')}
             </label>
-            <span className="omnimux-recreate-required-tag">
-              {t('guide.recreate-viral-ads.target-video.required')}
-            </span>
+            <span className="omnimux-recreate-required-tag" aria-label={t('guide.recreate-viral-ads.target-video.required')}>*</span>
           </div>
 
           {/* 文件未选择状态 */}
@@ -518,7 +515,11 @@ export function RecreateViralAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
         {/* 3. What should the new video show? (新视频展示什么内容) */}
         <div className="omnimux-recreate-field-group">
           <div className="omnimux-recreate-label-row">
-            <span className="omnimux-recreate-icon-sparkle">✨</span> {/* exempt-ui04: 历史存量待迁移为矢量SVG */}
+            <span className="omnimux-recreate-icon-sparkle" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z" />
+              </svg>
+            </span>
             <label className="omnimux-recreate-group-title">
               {t('guide.recreate-viral-ads.prompt-input.label')}
             </label>
@@ -545,9 +546,6 @@ export function RecreateViralAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
             <label className="omnimux-recreate-group-title">
               {t('guide.recreate-viral-ads.reference-materials.label')}
             </label>
-            <span className="omnimux-recreate-optional-tag">
-              {t('guide.recreate-viral-ads.reference-materials.optional')}
-            </span>
           </div>
 
           {/* 添加按钮区 (当少于 6 个时可点击唤起) */}

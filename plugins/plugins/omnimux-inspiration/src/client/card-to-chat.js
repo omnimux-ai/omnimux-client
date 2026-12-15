@@ -35,7 +35,7 @@ export function cardFileName(row) {
     .replace(/\.+$/, '')
   const idPart = String(row?.id ?? '').replace(/[^\w-]/g, '').slice(0, 8)
   const safe = raw.slice(0, 60).trim() || '灵感卡片'
-  return `${safe} · 灵感卡-${idPart || 'card'}.md`
+  return `${safe}-灵感卡-${idPart || 'card'}.md`
 }
 
 /**

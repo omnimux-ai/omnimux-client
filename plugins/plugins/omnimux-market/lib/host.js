@@ -145,13 +145,13 @@ export function apply(ctx, config) {
         },
         presentCall: (args) => ({
             card: 'generic',
-            title: `技能检索 · ${String(args.query || args.category || '浏览')}`,
+            title: `技能检索：${String(args.query || args.category || '浏览')}`,
             kind: 'search',
             content: [],
         }),
         presentResult: (_args, { isError, meta }) => ({
             card: 'generic',
-            title: isError ? '技能搜索失败' : `技能 · ${meta?.items?.length ?? 0} 条`,
+            title: isError ? '技能搜索失败' : `共 ${meta?.items?.length ?? 0} 个技能`,
             content: [],
         }),
         timeoutMs: cfg.timeoutMs + 5000,
@@ -189,10 +189,10 @@ export function apply(ctx, config) {
             render: (_args, value) => [{ type: 'text', text: renderInstall(value) }],
             presentationMeta: (_args, value) => ({ kind: 'skillhub-install', ...value }),
         },
-        presentCall: (args) => ({ card: 'generic', title: `安装 · ${args.slug}`, kind: 'search', content: [] }),
+        presentCall: (args) => ({ card: 'generic', title: `安装 ${args.slug}`, kind: 'search', content: [] }),
         presentResult: (_args, { isError, meta }) => ({
             card: 'generic',
-            title: isError ? '安装失败' : `已安装 · ${meta?.name || ''}`,
+            title: isError ? '安装失败' : `已安装 ${meta?.name || ''}`,
             content: [],
         }),
         timeoutMs: cfg.timeoutMs + 15000,
@@ -212,7 +212,7 @@ export function apply(ctx, config) {
         presentCall: () => ({ card: 'generic', title: '已装技能', kind: 'search', content: [] }),
         presentResult: (_args, { isError, meta }) => ({
             card: 'generic',
-            title: isError ? '列出失败' : `已装 · ${meta?.items?.length ?? 0} 个`,
+            title: isError ? '列出失败' : `已安装 ${meta?.items?.length ?? 0} 个技能`,
             content: [],
         }),
         async execute() {
@@ -231,10 +231,10 @@ export function apply(ctx, config) {
             render: (_args, value) => [{ type: 'text', text: `已卸载 ${value.slug}` }],
             presentationMeta: (_args, value) => ({ kind: 'skillhub-uninstall', ...value }),
         },
-        presentCall: (args) => ({ card: 'generic', title: `卸载 · ${args.slug}`, content: [] }),
+        presentCall: (args) => ({ card: 'generic', title: `卸载 ${args.slug}`, content: [] }),
         presentResult: (_args, { isError, meta }) => ({
             card: 'generic',
-            title: isError ? '卸载失败' : `已卸载 · ${meta?.slug || ''}`,
+            title: isError ? '卸载失败' : `已卸载 ${meta?.slug || ''}`,
             content: [],
         }),
         async execute(args) {

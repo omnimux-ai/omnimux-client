@@ -254,7 +254,7 @@ export function getPresetSkillBinding(presetId, mode, availability) {
   const categories = entry.categories || []
   const tabs = [
     { id: 'all', kind: 'all', labelKey: 'picker.tab.all', name: '全部' },
-    ...categories.map((c) => ({ id: c.id, kind: 'preset-category', name: c.name })),
+    ...categories.map((c) => ({ id: c.id, kind: 'preset-category', labelKey: 'cat.' + c.id, name: c.name })),
   ]
   return {
     presetId: entry.presetId || presetId,

@@ -4,7 +4,7 @@
     import { createSkillSession } from "./session-create.js";
     import { PluginsColumnTab } from "./plugins-column.js";
     import { marketRuntime } from "./runtime-state.js";
-    import { useTr } from "./i18n.js";
+    import { lookup, useTr } from "./i18n.js";
     import * as plazaUtils from "./plaza/plazaUtils.js";
     import { InstallModal as PlazaInstallModal } from "./plaza/InstallModal.jsx";
     import { ConfirmInstallModal as PlazaConfirmInstallModal } from "./plaza/ConfirmInstallModal.jsx";
@@ -93,7 +93,6 @@
       const onCreateClick = () => createSkillSession(createOpts);
       return h("section", { className: "workshop-intro", "aria-label": introHeading },
         h("div", { className: "workshop-heading", role: "heading", "aria-level": 1 }, introHeading),
-        h("p", { className: "workshop-description" }, introSubtitle),
         isPluginsTab ? null : h("div", { className: "action-row" },
           // exempt-ui01 create action button
           h("button", { type: "button", className: "btn-create", onClick: onCreateClick },
@@ -426,7 +425,9 @@
           }
         };
         const onListError = (err) => {
-          const message = err instanceof Error ? err.message : String(err || "加载专家列表失败");
+          const isEnUi = lookup("locale") === "en";
+          const fallback = isEnUi ? "Failed to load experts" : "加载专家列表失败";
+          const message = err instanceof Error ? err.message : String(err || fallback);
           console.warn(`[omnimux-market] expertMarketList failed: ${message}`);
           if (typeof state.setExpertMarketError === "function") state.setExpertMarketError(message);
         };
@@ -461,12 +462,15 @@
             if (typeof state.setPluginsReleaseChannel === "function") {
               state.setPluginsReleaseChannel("");
             }
-            state.setPluginsError("无效的插件清单响应");
+            const isEnUi = lookup("locale") === "en";
+            state.setPluginsError(isEnUi ? "Invalid plugin catalog response" : "无效的插件清单响应");
             state.setPluginsStatus("error");
           })
           .catch((err) => {
             if (cancelled) return;
-            const message = err instanceof Error ? err.message : String(err || "无法加载已安装插件列表");
+            const isEnUi = lookup("locale") === "en";
+            const fallback = isEnUi ? "Unable to load installed plugins" : "无法加载已安装插件列表";
+            const message = err instanceof Error ? err.message : String(err || fallback);
             console.warn(`[omnimux-market] installedPlugins failed: ${message}`);
             state.setInstalledPlugins(null);
             if (typeof state.setPluginsReleaseChannel === "function") {
@@ -619,7 +623,9 @@
           mark(item, true);
           loadInstalled();
         } catch (err) {
-          state.setInstallError(err ? (err.message || String(err)) : "安装失败");
+          console.warn("[omnimux-market] install external skill failed:", err);
+          const isEnUi = tr("locale") === "en";
+          state.setInstallError(err ? (err.message || String(err)) : (isEnUi ? "Installation failed" : "安装失败"));
         } finally {
           state.setInstallingSlugs((cur) => {
             const next = { ...cur };

@@ -81,14 +81,14 @@ describe('AssetGrid 16:10 horizontal tray and restrained card actions contract',
     assert.equal(zh['list.moreActions'], '更多操作')
     assert.equal(zh['select.addToConversation'], '批量加入对话')
 
-    assert.equal(en['card.view'], 'View Details')
-    assert.equal(en['card.addToConversation'], 'Add to Chat')
+    assert.equal(en['card.view'], 'View details')
+    assert.equal(en['card.addToConversation'], 'Add to chat')
     assert.equal(en['card.addedToConversation'], 'Added')
     assert.equal(en['card.actions'], 'Actions')
     assert.equal(en['list.updatedAt'], 'Updated')
     assert.equal(en['list.selectAll'], 'Select all assets')
     assert.equal(en['list.moreActions'], 'More actions')
-    assert.equal(en['select.addToConversation'], 'Add to Chat')
+    assert.equal(en['select.addToConversation'], 'Add to chat')
   })
 
   it('AssetsStage routes list and grid view cleanly through AssetGrid without raw inputs', () => {
@@ -109,7 +109,7 @@ describe('AssetGrid 16:10 horizontal tray and restrained card actions contract',
     // Relative time subtitle preserved
     assert.match(gridJsx, /import\s+.*formatTimeAgo.*from '\.\/format\.js'/)
     assert.match(gridJsx, /const timeText = formatTimeAgo\(asset\.created_at \|\| asset\.createdAt \|\| asset\.updated_at\)/)
-    assert.match(gridJsx, /subtitle=\{timeText \|\| '—'\}/)
+    assert.match(gridJsx, /subtitle=\{timeText \|\| undefined\}/)
     // Stylesheet enforces 16:10 tray + padding 8px + unified contain + 8px media radius
     assert.match(stylesJs, /\.omnimux-assets-local-grid\s*\{[\s\S]*?grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(min\(220px,\s*100%\),\s*1fr\)\);/)
     assert.match(stylesJs, /\.omnimux-assets-card:not\(\.omnimux-assets-cloud-card\):not\(\.omnimux-assets-cloud-skeleton\)\s+\.omnimux-assets-card-thumb[\s\S]*?\{[\s\S]*?aspect-ratio:\s*16\s*\/\s*10;/)

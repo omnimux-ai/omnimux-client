@@ -40,7 +40,6 @@ function CardPoster({ item, isCenter }) {
 
   return (
     <div className={`omnimux-bulk-fan-card ${isCenter ? 'is-center' : 'is-side'}`}>
-      <span className="omnimux-bulk-sample-tag">{item.tag || 'EXAMPLE'}</span>
       {item.coverUrl && !imgBroken ? (
         <img
           src={item.coverUrl}
@@ -327,9 +326,6 @@ export function BulkCreateAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
             <label className="omnimux-bulk-group-title">
               {t('guide.bulk-create-ads.references.label')}
             </label>
-            <span className="omnimux-bulk-optional-tag">
-              {t('guide.bulk-create-ads.references.optional')}
-            </span>
           </div>
 
           {/* 上传拖拽区域 */}
@@ -421,7 +417,7 @@ export function BulkCreateAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
             <label className="omnimux-bulk-group-title">
               {t('guide.bulk-create-ads.duration.label')}
             </label>
-            <span className="omnimux-bulk-duration-badge">{duration}s</span>
+            <span className="omnimux-bulk-duration-value">{duration}s</span>
           </div>
           <div className="omnimux-bulk-slider-box">
             <input
@@ -453,12 +449,17 @@ export function BulkCreateAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
               </p>
             </div>
             <div className="omnimux-bulk-stepper" role="group" aria-label="Video count stepper">
-              <button type="button" className="omnimux-bulk-stepper-btn" onClick={() => setVideoCount((prev) => Math.max(1, prev - 1))} disabled={videoCount <= 1} aria-label="Decrease video count" /* // exempt-ui01: stepper minus button */>
-                −
+              <button type="button" className="omnimux-bulk-stepper-btn" onClick={() => setVideoCount((prev) => Math.max(1, prev - 1))} disabled={videoCount <= 1} aria-label="Decrease video count" /* exempt-ui01: stepper minus button */>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M5 12h14" />
+                </svg>
               </button>
               <span className="omnimux-bulk-stepper-value">{videoCount}</span>
-              <button type="button" className="omnimux-bulk-stepper-btn" onClick={() => setVideoCount((prev) => Math.min(10, prev + 1))} disabled={videoCount >= 10} aria-label="Increase video count" /* // exempt-ui01: stepper plus button */>
-                +
+              <button type="button" className="omnimux-bulk-stepper-btn" onClick={() => setVideoCount((prev) => Math.min(10, prev + 1))} disabled={videoCount >= 10} aria-label="Increase video count" /* exempt-ui01: stepper plus button */>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M5 12h14" />
+                  <path d="M12 5v14" />
+                </svg>
               </button>
             </div>
           </div>

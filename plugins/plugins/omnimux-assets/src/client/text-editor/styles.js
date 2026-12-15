@@ -103,7 +103,7 @@ export const ASSET_TEXT_EDITOR_CSS = `
   background-color: var(--dsw-alias-markdown-tag);
   border: 1px solid var(--dsw-alias-border-l2);
   color: var(--dsw-alias-label-secondary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.03em;
 }
@@ -430,6 +430,12 @@ export const ASSET_TEXT_EDITOR_CSS = `
   font-weight: 600;
   color: var(--dsw-alias-label-primary);
 }
+.omnimux-ate-drawer-count {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
 
 .omnimux-ate-drawer-create {
   padding: 12px 14px;
@@ -475,19 +481,17 @@ export const ASSET_TEXT_EDITOR_CSS = `
 }
 
 .omnimux-ate-version-card {
-  padding: 10px 12px;
-  border-radius: var(--dsw-radius-md);
-  background-color: var(--dsw-alias-bg-base);
-  border: 1px solid var(--dsw-alias-border-l2);
+  padding: 10px 4px;
+  background-color: transparent;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
   display: flex;
   flex-direction: column;
   gap: 8px;
-  transition: border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
-              background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
-.omnimux-ate-version-card:hover {
-  border-color: var(--dsw-alias-border-l3);
+.omnimux-ate-version-card:last-child {
+  border-bottom: none;
 }
 
 .omnimux-ate-version-head {
@@ -495,6 +499,16 @@ export const ASSET_TEXT_EDITOR_CSS = `
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.omnimux-ate-version-source {
+  flex: none;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.omnimux-ate-version-source--warning {
+  color: var(--dsw-alias-state-warn-label);
 }
 
 .omnimux-ate-version-name {
@@ -512,7 +526,7 @@ export const ASSET_TEXT_EDITOR_CSS = `
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
   font-variant-numeric: tabular-nums;
 }

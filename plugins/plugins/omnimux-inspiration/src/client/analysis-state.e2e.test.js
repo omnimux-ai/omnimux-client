@@ -66,7 +66,7 @@ test('analysis stays disabled across owner preview reopen, settles live and reje
   const button = label => [...dom.window.document.querySelectorAll('.omnimux-post-analysis button')].find(node => node.textContent.trim() === label)
   const click = async node => { assert.ok(node); await flush(() => node.click()) }
   const busy = () => {
-    const node = button('解析中...'); assert.ok(node); assert.equal(node.disabled, true); assert.equal(node.getAttribute('aria-busy'), 'true'); return node
+    const node = button('解析中…'); assert.ok(node); assert.equal(node.disabled, true); assert.equal(node.getAttribute('aria-busy'), 'true'); return node
   }
   const tick = async () => {
     const due = [...timers]; assert.ok(due.length, 'running analysis must keep a refresh scheduled')
@@ -81,7 +81,7 @@ test('analysis stays disabled across owner preview reopen, settles live and reje
     await click(running); assert.equal(submissions, 1, 'disabled native click must not submit again')
     await flush(() => close()); await open(); busy(); assert.equal(submissions, 1)
     await flush(() => complete('done')); await tick()
-    assert.equal(button('解析中...'), undefined); assert.equal(button(zh['post.reanalyze']).disabled, false)
+    assert.equal(button('解析中…'), undefined); assert.equal(button(zh['post.reanalyze']).disabled, false)
     assert.match(dom.window.document.querySelector('.omnimux-post-result').textContent, /新的分析结果/)
 
     await click(button(zh['post.reanalyze'])); await click(button(zh['post.reanalyze'])); busy()

@@ -242,7 +242,6 @@ export function CloudCategoryRow(props) {
   }
 
   const categoryTitle = t(`cloud.category.${category.id}`) || category.zh || category.id
-  const categoryDesc = t(`cloud.categoryDesc.${category.id}`)
   const showSkeleton = !activated || (loading && items.length === 0)
 
   return (
@@ -264,9 +263,6 @@ export function CloudCategoryRow(props) {
           >
             {categoryTitle}
           </h2>
-          {categoryDesc ? (
-            <p className="omnimux-assets-cloud-row-desc">{categoryDesc}</p>
-          ) : null}
         </div>
         <Button
           variant="ghost"

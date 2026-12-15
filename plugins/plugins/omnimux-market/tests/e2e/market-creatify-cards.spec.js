@@ -77,7 +77,7 @@ describe('E2E: Creatify 技能卡片 1:1 视觉复刻、一行三列与流光渐
     const cssPath = new URL('../../src/client/css.js', import.meta.url).pathname;
     const cssContent = readFileSync(cssPath, 'utf8');
     assert.match(cssContent, /\.cards-grid,\s*\.featured-grid\s*\{[^}]*grid-template-columns:repeat\(5,\s*minmax\(0,\s*1fr\)\)\s*!important/);
-    assert.match(cssContent, /\.omnimux-creatify-dot-overlay\s*\{[^}]*mix-blend-mode:overlay/);
+    assert.doesNotMatch(cssContent, /\.omnimux-creatify-dot-overlay\s*\{/);
     assert.match(cssContent, /\.omx-skill-card\s*\{[^}]*min-height:136px;\s*height:100%/);
   });
 
@@ -216,9 +216,7 @@ describe('E2E: Creatify 技能卡片 1:1 视觉复刻、一行三列与流光渐
     const renderedHtml = JSON.stringify(vnode);
     assert.ok(!renderedHtml.includes('omnimux-creatify-pill-cat'), '卡片中不得再包含分类胶囊节点');
     assert.ok(!renderedHtml.includes('omnimux-creatify-star-btn'), '卡片中不得再包含收藏星标按钮');
-
-    // 同时验证热门火苗或新品角标依然健康存在
-    assert.ok(renderedHtml.includes('omnimux-creatify-badge-hot'), '热门卡片应保留热门徽标');
-    assert.ok(renderedHtml.includes('omnimux-creatify-badge-new'), '新品卡片应保留新品角标');
+    assert.ok(!renderedHtml.includes('omnimux-creatify-badge-hot'), '卡片表面不得重复渲染热门角标');
+    assert.ok(!renderedHtml.includes('omnimux-creatify-badge-new'), '卡片表面不得重复渲染新品角标');
   });
 });

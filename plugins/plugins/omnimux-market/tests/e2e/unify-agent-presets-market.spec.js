@@ -108,8 +108,8 @@ test('E2E 旅程二：官方系统预置、已入职市场专家与用户自建 
     const trMap = {
       'expertMarket.system': '系统预置',
       'expertMarket.custom': '用户自建',
-      'expertMarket.enabled': '已入职',
-      'expertMarket.available': '可聘用',
+      'expertMarket.enabled': '已启用',
+      'expertMarket.available': '未安装',
       'expertMarket.install': '安装',
       'expertMarket.disable': '禁用',
       'expertMarket.stageResearch': '选品',
@@ -124,17 +124,17 @@ test('E2E 旅程二：官方系统预置、已入职市场专家与用户自建 
       onToggle: () => {},
     }
 
-    // 系统预置：显示 [ 系统预置 ]，无禁用按钮，无冗余阶段标签
+    // 系统预置：显示「系统预置」，无禁用按钮，无冗余阶段标签
     const sysVNode = renderCard(cordis, renderOpts)
     const sysStatusNode = sysVNode.children.find((c) => c?.props?.className?.includes('expert-card-status'))
-    assert.equal(sysStatusNode?.children?.[0], '[ 系统预置 ]')
+    assert.equal(sysStatusNode?.children?.[0], '系统预置')
     assert.equal(sysVNode.children.find((c) => c?.props?.className?.includes('expert-card-action')), undefined, '系统预置不得显示禁用按钮')
     assert.equal(sysStatusNode?.children?.find((c) => c?.props?.className === 'expert-card-stage'), undefined, '系统预置不重复显示阶段标签')
 
-    // 用户自建：显示 [ 用户自建 ]，无市场禁用按钮
+    // 用户自建：显示「用户自建」，无市场禁用按钮
     const customVNode = renderCard(customAgent, renderOpts)
     const customStatusNode = customVNode.children.find((c) => c?.props?.className?.includes('expert-card-status'))
-    assert.equal(customStatusNode?.children?.[0], '[ 用户自建 ]')
+    assert.equal(customStatusNode?.children?.[0], '用户自建')
     assert.equal(customVNode.children.find((c) => c?.props?.className?.includes('expert-card-action')), undefined)
 
     // 未安装市场专家：显示 [ 可聘用 ] + 简化 2 字分类胶囊 + 安装按钮

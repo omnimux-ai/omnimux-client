@@ -26,7 +26,7 @@ export function AssetHubHeader({
   const collapseTitle = isEn ? ASSET_HUB_I18N_SPEC.actionsEn.collapse : ASSET_HUB_I18N_SPEC.actions.collapse
 
   return (
-    <header className="omx-hub-header" role="toolbar" aria-label="素材工作台顶栏">
+    <header className="omx-hub-header" role="toolbar" aria-label={isEn ? 'Asset hub toolbar' : '素材工作台顶栏'}>
       {/* 共享一级选项卡（6 大主库） */}
       <div className="omx-hub-header__tabs">
         <SharedPrimaryTabs

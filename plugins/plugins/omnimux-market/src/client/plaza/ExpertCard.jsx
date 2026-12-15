@@ -58,7 +58,7 @@ export function renderExpertCard(item, opts) {
     ),
     conf.btnKey ? h('div', { className: actionClass },
       // exempt-ui01 expert pill action button
-      h('button', { type: 'button', className: btnClass, disabled: isToggling, onClick: onBtnClick }, isToggling ? '...' : btnText),
+      h('button', { type: 'button', className: btnClass, disabled: isToggling, onClick: onBtnClick }, isToggling ? (isEn ? 'Updating…' : '处理中…') : btnText),
     ) : null,
     h('div', { className: 'expert-card-status ' + (item.status || '') },
       statusText,

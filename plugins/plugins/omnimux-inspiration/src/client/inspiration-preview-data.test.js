@@ -56,7 +56,7 @@ describe('inspiration preview data', () => {
   })
 
   it('renders breakdown text without Markdown markers', () => {
-    assert.equal(renderPlainBreakdownText('## 目标\n* **转化目标**: 提升点击\n- 继续观看\n\n\n下一步'), '目标\n· 转化目标: 提升点击\n· 继续观看\n\n下一步')
+    assert.equal(renderPlainBreakdownText('## 目标\n* **转化目标**: 提升点击\n- 继续观看\n\n\n下一步'), '目标\n• 转化目标: 提升点击\n• 继续观看\n\n下一步')
   })
 
   it('keeps real segment timecodes and formats duration', () => {

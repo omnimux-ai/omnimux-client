@@ -17,18 +17,18 @@ describe('Generations tab integration into Assets Stage', () => {
     assert.match(stageJsx, /\{ id: 'local', label: t\('source\.local'\) \}/)
     assert.match(stageJsx, /\{ id: 'cloud', label: t\('source\.cloud'\) \}/)
     assert.match(stageJsx, /\{ id: 'product', label: t\('source\.product'\) \|\| '产品库' \}/)
-    assert.match(stageJsx, /\{ id: 'generations', label: t\('source\.generations'\) \|\| 'AI生成' \}/)
+    assert.match(stageJsx, /\{ id: 'generations', label: t\('source\.generations'\) \|\| 'AI 生成' \}/)
   })
 
   it('contains valid i18n locales for generations in both zh and en', () => {
-    assert.equal(zh['source.generations'], 'AI生成')
+    assert.equal(zh['source.generations'], 'AI 生成')
     assert.equal(en['source.generations'], 'AI Generations')
     assert.equal(zh['generations.createButton'], '去生成')
     assert.equal(en['generations.createButton'], 'Generate')
     assert.equal(zh['generations.source.all'], '全部')
     assert.equal(en['generations.source.all'], 'All')
-    assert.equal(zh['generations.source.agent'], '智能体')
-    assert.equal(en['generations.source.agent'], 'Agent')
+    assert.equal(zh['generations.source.agent'], '对话')
+    assert.equal(en['generations.source.agent'], 'Chat')
     assert.equal(zh['generations.source.image'], '图像生成')
     assert.equal(en['generations.source.image'], 'Image Gen')
     assert.equal(zh['generations.source.canvas'], '画布')
@@ -61,7 +61,7 @@ describe('Generations tab integration into Assets Stage', () => {
     const fakeT = (k) => zh[k] || ''
     assert.equal(getSourceBadgeText('canvas', fakeT), '画布')
     assert.equal(getSourceBadgeText('image', fakeT), '图像生成')
-    assert.equal(getSourceBadgeText('agent', fakeT), '智能体')
+    assert.equal(getSourceBadgeText('agent', fakeT), '对话')
   })
 
   it('declares artifact stream preview route in http-routes.js', () => {

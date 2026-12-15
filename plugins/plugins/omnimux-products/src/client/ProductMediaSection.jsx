@@ -168,16 +168,13 @@ export function MediaItem(props) {
       <span className="omnimux-products-filelist-name">
         {label}
       </span>
-      {isCover ? (
-        <span className="omnimux-products-cover-badge">{t('detail.coverBadge')}</span>
-      ) : null}
       <Button
         variant={isCover ? 'outline' : 'ghost'}
         size="xs"
         aria-pressed={isCover}
         onClick={onSetCover}
       >
-        {t('detail.primary')}
+        {isCover ? t('add.shots.isCover') : t('detail.primary')}
       </Button>
       <IconButton
         variant="ghost"
@@ -243,7 +240,6 @@ export function CategoriesEditor(props) {
 
   return (
     <div className="omnimux-products-categories">
-      <div className="omnimux-products-label">{t('add.categories')}</div>
       <div className="omnimux-products-tags">
         {categories.map((tag) => (
           <span key={tag} className="omnimux-products-tag">

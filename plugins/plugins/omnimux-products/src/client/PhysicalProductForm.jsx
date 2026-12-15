@@ -45,7 +45,6 @@ export function PhysicalProductForm(props) {
         <div className="omnimux-products-form-col-left">
           <FormSection
             title={t('section.import')}
-            description={t('section.importPhysicalHint')}
           >
             <UrlImportBar
               t={t}

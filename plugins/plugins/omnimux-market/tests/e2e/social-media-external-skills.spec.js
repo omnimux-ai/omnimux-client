@@ -165,20 +165,18 @@ test('全 6 场景二级筛选胶囊、官方置顶排序、真实许可徽章�
   const dramaCards = collectNodes(dramaTree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('omx-skill-card-install-btn'));
   assert.equal(dramaCards.length, 18);
 
-  // 验证 Apache-2.0 与 MIT 徽章按 item.license 如实渲染
-  const apacheCard = renderFeaturedCard(
-    catalog.items.find((i) => i.id === 'sk-ext-od-card-xiaohongshu'),
-    { tr, onOpen: () => {}, onInstallExternal: () => {} },
-  );
+  // 验证未安装外部技能在卡片表面去除装饰性许可角标，并在目录条目保留真实 license 字段供详情弹窗展示
+  const apacheEntry = catalog.items.find((i) => i.id === 'sk-ext-od-card-xiaohongshu');
+  assert.equal(apacheEntry.license, 'Apache-2.0');
+  const apacheCard = renderFeaturedCard(apacheEntry, { tr, onOpen: () => {}, onInstallExternal: () => {} });
   const apacheBadge = collectNodes(apacheCard, (n) => typeof n.props?.className === 'string' && n.props.className.includes('omx-skill-card-badge-external'));
-  assert.equal(collectText(apacheBadge[0]), 'Apache-2.0');
+  assert.equal(apacheBadge.length, 0);
 
-  const mitCard = renderFeaturedCard(
-    catalog.items.find((i) => i.id === 'sk-ext-humanizer-zh'),
-    { tr, onOpen: () => {}, onInstallExternal: () => {} },
-  );
+  const mitEntry = catalog.items.find((i) => i.id === 'sk-ext-humanizer-zh');
+  assert.equal(mitEntry.license, 'MIT');
+  const mitCard = renderFeaturedCard(mitEntry, { tr, onOpen: () => {}, onInstallExternal: () => {} });
   const mitBadge = collectNodes(mitCard, (n) => typeof n.props?.className === 'string' && n.props.className.includes('omx-skill-card-badge-external'));
-  assert.equal(collectText(mitBadge[0]), 'MIT');
+  assert.equal(mitBadge.length, 0);
 });
 
 test('DetailCard 对携带「需环境配置」标签的根目录技能渲染环境前置提示并省略多余 (.)', async () => {

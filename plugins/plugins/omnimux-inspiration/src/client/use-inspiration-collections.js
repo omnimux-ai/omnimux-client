@@ -98,7 +98,6 @@ export function useInspirationCollections({ feed, collectionId, setCollectionId,
       current.current.feed.clearSelection(); setIntent(null)
       if (result.data?.id === current.current.collectionId) setOpened(result.data)
       await current.current.feed.refreshData()
-      notifyMutation(result, operation.kind === 'create' ? 'collection.created' : operation.kind === 'rename' ? 'collection.renamed' : 'collection.added')
     } catch (failure) { setError(String(failure?.message || current.current.t('collection.saveFailed'))) }
     finally { busyRef.current = false; setBusy(false) }
   }, [intent, notifyMutation])
@@ -124,7 +123,6 @@ export function useInspirationCollections({ feed, collectionId, setCollectionId,
       current.current.feed.clearSelection()
       if (result.data?.id === current.current.collectionId) setOpened(result.data)
       await current.current.feed.refreshData()
-      notifyMutation(result, 'collection.added')
       return true
     } catch (failure) {
       current.current.showToast(String(failure?.message || current.current.t('collection.saveFailed')), { tone: 'error' })

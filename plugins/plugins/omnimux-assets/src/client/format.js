@@ -53,7 +53,7 @@ export function formatRelative(iso, now = Date.now()) {
  * - 非法值（null, undefined, NaN, 非法字符串）安全防御回退为空字符串，绝不抛错
  *
  * @param {string | number | Date | null | undefined} input
- * @param {number | { now?: number, showYesterday?: boolean }} [opts] 可选自定义基准时间或配置选项
+ * @param {number | { now?: number, showYesterday?: boolean, isEn?: boolean }} [opts] 可选自定义基准时间或配置选项
  * @returns {string}
  */
 export function formatTimeAgo(input, opts) {
@@ -70,37 +70,38 @@ export function formatTimeAgo(input, opts) {
 
   const now = typeof opts === 'number' ? opts : (opts?.now ?? Date.now())
   const showYesterday = typeof opts === 'object' ? Boolean(opts?.showYesterday) : false
+  const isEn = typeof opts === 'object' ? Boolean(opts?.isEn) : false
   const diffSec = Math.floor((now - time) / 1000)
 
   // 容忍未来 10 秒内的微小时钟偏差
   if (diffSec < 60) {
-    return '刚刚'
+    return isEn ? 'Just now' : '刚刚'
   }
   if (diffSec < 3600) {
     const mins = Math.max(1, Math.floor(diffSec / 60))
-    return `${mins}分钟前`
+    return isEn ? `${mins}m ago` : `${mins} 分钟前`
   }
   if (diffSec < 86400) {
     const hours = Math.max(1, Math.floor(diffSec / 3600))
-    return `${hours}小时前`
+    return isEn ? `${hours}h ago` : `${hours} 小时前`
   }
 
   const days = Math.max(1, Math.floor(diffSec / 86400))
   if (showYesterday && days === 1) {
-    return '昨天'
+    return isEn ? 'Yesterday' : '昨天'
   }
 
   if (days < 30) {
-    return `${days}天前`
+    return isEn ? `${days}d ago` : `${days} 天前`
   }
 
-  const months = Math.floor(days / 30)
+  const months = Math.max(1, Math.floor(days / 30))
   if (months < 12) {
-    return `${Math.max(1, months)}个月前`
+    return isEn ? `${months}mo ago` : `${months} 个月前`
   }
 
-  const years = Math.floor(days / 365)
-  return `${Math.max(1, years)}年前`
+  const years = Math.max(1, Math.floor(days / 365))
+  return isEn ? `${years}y ago` : `${years} 年前`
 }
 
 /**

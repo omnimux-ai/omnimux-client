@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
-  Badge,
   Button,
   IconButton,
   IconEllipsisOutline16,
@@ -410,9 +409,6 @@ function AssetGridCard({
         >
           {added ? <CheckIcon size={13} /> : <ChatIcon size={13} />}
         </IconButton>
-        <Badge size="sm" shape="capsule" className="omnimux-assets-badge">
-          {t(`type.${asset.type}`)}
-        </Badge>
       </div>
       {missing ? <span className="omnimux-assets-missing">{t('card.missing')}</span> : null}
     </div>
@@ -466,7 +462,7 @@ function AssetGridCard({
       onClick={handleTriggerAction}
       coverNode={coverNode}
       title={titleNode}
-      subtitle={timeText || '—'}
+      subtitle={timeText || undefined}
     />
   )
 }
@@ -709,9 +705,9 @@ function AssetListRow({
         </div>
       </TableCell>
       <TableCell className="omnimux-assets-td-type">
-        <Badge size="sm" shape="capsule" variant="neutral" className="omnimux-assets-badge omnimux-assets-list-badge">
+        <span className="omnimux-assets-list-type">
           {t(`type.${asset.type}`)}
-        </Badge>
+        </span>
       </TableCell>
       <TableCell
         className={`omnimux-assets-td-desc${cleanDescription ? '' : ' omnimux-assets-list-desc-muted'}`}

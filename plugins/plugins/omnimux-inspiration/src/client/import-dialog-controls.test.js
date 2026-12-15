@@ -34,8 +34,8 @@ describe('import dialog UX locales', () => {
     assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
     assert.equal(zh['add.submit'], '导入')
     assert.equal(en['add.submit'], 'Import')
-    assert.equal(zh['add.tagsToggle'], '+ 添加自定义标签')
-    assert.equal(en['add.tagsToggle'], '+ Add custom tags')
+    assert.equal(zh['add.tagsToggle'], '添加自定义标签')
+    assert.equal(en['add.tagsToggle'], 'Add custom tags')
     // The label rides the submit button while the POST is in flight, and the
     // dialog closes itself as soon as the background job answers 202 — so it must
     // describe the import, never ask the user to dismiss a dialog that is already

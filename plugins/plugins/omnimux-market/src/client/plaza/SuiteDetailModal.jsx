@@ -71,15 +71,15 @@ export function resolveSuiteSourceLabel(item) {
 }
 
 export const SUITE_BLOCKS = Object.freeze([
-  { key: 'skills', list: 'skills', titleKey: 'suite.section.skills', hintKey: 'suite.section.skillsHint', fallbackTitle: '技能', fallbackHint: '技能会与对话相关时由智能体自动调用。' },
+  { key: 'skills', list: 'skills', titleKey: 'suite.section.skills', fallbackTitle: '技能' },
   { key: 'rules', list: 'rules', variant: 'source', titleKey: 'suite.section.rules', hintKey: 'suite.section.rulesHint', fallbackTitle: '规则', fallbackHint: '规则定义了智能体的行为约束，安装后写入 AGENTS.md。以下为规则原文。' },
-  { key: 'agents', list: 'agents', titleKey: 'suite.section.agents', hintKey: 'suite.section.agentsHint', fallbackTitle: 'Agent', fallbackHint: 'Agent 是预设的专业角色，安装后可在专家馆召唤。' },
+  { key: 'agents', list: 'agents', titleKey: 'suite.section.agents', hintKey: 'suite.section.agentsHint', fallbackTitle: 'Agent', fallbackHint: 'Agent 是预设的专业角色，安装后可在专家市场启用。' },
 ]);
 
 function blockShell(h, tr, block, body) {
   return h('section', { key: block.key, className: 'ws-suite-block' },
     h('h4', { className: 'ws-suite-block-title' }, t(tr, block.titleKey, block.fallbackTitle)),
-    h('p', { className: 'ws-suite-block-hint' }, t(tr, block.hintKey, block.fallbackHint)),
+    block.hintKey ? h('p', { className: 'ws-suite-block-hint' }, t(tr, block.hintKey, block.fallbackHint)) : null,
     body,
   );
 }

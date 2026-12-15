@@ -72,24 +72,6 @@ export function MarketingInsightModal({ isOpen, onClose, t, onSubmitDraft }) {
     <>
       <div className="omnimux-insight-left-top">
         <h2>{t('guide.insight.suggested')}</h2>
-        <button key="refresh-btn" type="button" className="omnimux-insight-refresh" aria-label="Refresh items"> {/* // exempt-ui01: refresh items button */}
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-            <path d="M3 3v5h5" />
-            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
-            <path d="M16 21h5v-5" />
-          </svg>
-        </button>
       </div>
 
       <div className="omnimux-insight-grid" role="tablist">
@@ -97,7 +79,12 @@ export function MarketingInsightModal({ isOpen, onClose, t, onSubmitDraft }) {
           <button key={item.id} type="button" role="tab" className="omnimux-insight-item" data-insight-id={item.id} aria-selected={selectedItem === item.id} onClick={() => handleSelect(item.id)}> {/* // exempt-ui01: insight item selection button */}
             <div className="omnimux-insight-item-header">
               <StarterIcon icon={item.icon} />
-              <span className="omnimux-insight-arrow">↗</span> {/* exempt-ui04: 历史存量待迁移为矢量SVG */}
+              <span className="omnimux-insight-arrow" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M7 7h10v10" />
+                  <path d="M7 17 17 7" />
+                </svg>
+              </span>
             </div>
             <span className="omnimux-insight-item-title">
               {t(`guide.insight.${item.id}.title`)}
@@ -120,23 +107,13 @@ export function MarketingInsightModal({ isOpen, onClose, t, onSubmitDraft }) {
       onClose={onClose}
       ariaLabel={t('guide.insight.modal.title')}
       leftTitle={t('guide.insight.modal.title')}
-      leftSubtitle={t('guide.insight.modal.subtitle')}
       leftContent={leftContent}
-      rightTitle={t('guide.insight.explore.title')}
+      rightTitle={lang === 'en' ? currentSchema.titleEn : currentSchema.titleZh}
       footer={footer}
       className="omnimux-insight-overlay"
       containerClassName="omnimux-insight-modal"
     >
       <div className="omnimux-insight-form-container">
-        {/* 当前选中洞察项标题与简要指引 */}
-        <div className="omnimux-insight-header-banner">
-          <h3 className="omnimux-insight-scenario-title">
-            {lang === 'en' ? currentSchema.titleEn : currentSchema.titleZh}
-          </h3>
-          <p className="omnimux-insight-scenario-desc">
-            {lang === 'en' ? currentSchema.descEn : currentSchema.descZh}
-          </p>
-        </div>
 
         {/* 校验错误提示条 */}
         {validationError && (
@@ -162,10 +139,8 @@ export function MarketingInsightModal({ isOpen, onClose, t, onSubmitDraft }) {
                 <label className="omnimux-insight-field-label" htmlFor={`insight-${selectedItem}-${field.key}`}>
                   <span className="omnimux-insight-label-text">{label}</span>
                   {field.required ? (
-                    <span className="omnimux-insight-required-tag">* 必填</span>
-                  ) : (
-                    <span className="omnimux-insight-optional-tag">选填</span>
-                  )}
+                    <span className="omnimux-insight-required-tag" aria-label={lang === 'en' ? 'Required' : '必填'}>*</span>
+                  ) : null}
                 </label>
 
                 {field.type === 'textarea' ? (

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { TemplateCardItem } from './TemplateCardItem.jsx'
+import { useTemplateLocale } from './use-template-locale.js'
 
 const ICON_ARROW_LEFT = (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -75,11 +76,12 @@ export function TemplatesGridView({
     }
   }, [hasMore, count])
 
-  const isEn = typeof t === 'function' ? t('locale') === 'en' || t('guide.locale') === 'en' : false
+  const currentLocale = useTemplateLocale(undefined, t)
+  const isEn = String(currentLocale).toLowerCase().startsWith('en')
   const catTitle = isEn ? (category?.nameEn || category?.nameZh || 'Category') : (category?.nameZh || category?.nameEn || '分类')
   const catDesc = isEn ? (category?.descEn || category?.descZh) : (category?.descZh || category?.descEn)
   const backText = isEn ? 'Back to all' : '返回全部'
-  const allLoadedText = isEn ? `All ${count} items loaded` : `已呈现全部 ${count} 项数据`
+  const allLoadedText = isEn ? `All ${count} items loaded` : `已加载全部 ${count} 项`
   const loadMoreText = isEn ? 'Load more' : '加载更多'
 
   return (
@@ -88,7 +90,6 @@ export function TemplatesGridView({
         <div className="omnimux-tpl-grid-title-wrap">
           <h3 className="omnimux-tpl-grid-heading">
             <span>{catTitle}</span>
-            <span className="omnimux-tpl-grid-count">({count})</span>
           </h3>
           {catDesc && (
             <span className="omnimux-tpl-grid-desc">{catDesc}</span>
@@ -127,7 +128,7 @@ export function TemplatesGridView({
             onClick={handleLoadMore}
             aria-label={loadMoreText}
           >
-            <span>{loadMoreText} ({displayedItems.length} / {count})</span>
+            <span>{loadMoreText}</span>
           </button>
         ) : (
           count > 0 && (

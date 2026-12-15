@@ -78,11 +78,11 @@ test('featured-skills-data: resolveSkillTitle & resolveSkillSummary 双语自适
 
   // 1. 中文环境下优先展示中文名称与描述
   assert.equal(resolveSkillTitle(shopeeSkill, tZh), 'Shopee 关键词分析', '中文环境下必须解析为中文技能名称')
-  assert.equal(resolveSkillSummary(shopeeSkill, tZh), '使用 shopee-mcp 进行 Shopee 热搜词排名、详情、趋势及关联商品分析。')
+  assert.equal(resolveSkillSummary(shopeeSkill, tZh), '提供 Shopee 热搜词排名、详情、趋势及关联商品分析。')
 
   // 2. 英文环境下优先展示英文名称与描述
   assert.equal(resolveSkillTitle(shopeeSkill, tEn), 'Shopee Keyword Analysis', '英文环境下必须解析为英文技能名称')
-  assert.equal(resolveSkillSummary(shopeeSkill, tEn), 'Shopee hot-search word ranking, detail, trend and related items using shopee-mcp.')
+  assert.equal(resolveSkillSummary(shopeeSkill, tEn), 'Analyze Shopee trending search keywords, rankings, and related listings.')
 
   // 3. 缺省或未传 t 时，默认遵循中文优先
   assert.equal(resolveSkillTitle(shopeeSkill), 'Shopee 关键词分析', '无 t 时默认遵循中文系统语言')

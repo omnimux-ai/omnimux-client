@@ -67,7 +67,6 @@ function CollectionDialogBody({ intent, t, onClose, onConfirm, busy, error }) {
     <ModalDialog
       open
       title={t(titleKey)}
-      description={kind === 'rename' ? undefined : t(kind === 'add' ? 'collection.addHint' : 'collection.createHint')}
       closeLabel={t('collection.close')}
       onClose={close}
       className="omnimux-inspiration-collection-dialog"
@@ -75,7 +74,7 @@ function CollectionDialogBody({ intent, t, onClose, onConfirm, busy, error }) {
         <div className="omnimux-inspiration-collection-dialog-actions">
           <Button variant="outline" disabled={locked} onClick={close}>{t('collection.cancel')}</Button>
           <Button variant="primary" loading={locked} disabled={locked || Boolean(validation)} onClick={confirm}>
-            {t(kind === 'add' ? 'collection.add' : 'collection.confirm')}
+            {t(kind === 'add' ? 'collection.add' : kind === 'rename' ? 'collection.save' : 'collection.confirm')}
           </Button>
         </div>
       )}
@@ -100,7 +99,6 @@ function CollectionDialogBody({ intent, t, onClose, onConfirm, busy, error }) {
             value={name}
             disabled={locked}
             error={validation}
-            hint={t('collection.nameHint')}
             onChange={event => setName(event.target.value)}
             onCompositionStart={() => { composing.current = true }}
             onCompositionEnd={() => { composing.current = false }}

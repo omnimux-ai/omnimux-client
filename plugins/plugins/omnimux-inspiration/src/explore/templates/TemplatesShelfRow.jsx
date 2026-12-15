@@ -1,5 +1,6 @@
 import React from 'react'
 import { TemplateCardItem } from './TemplateCardItem.jsx'
+import { useTemplateLocale } from './use-template-locale.js'
 
 const ICON_CHEVRON_RIGHT = (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -33,7 +34,8 @@ export function TemplatesShelfRow({
   if (!items || items.length === 0) return null
 
   // 原生多语言：中文纯中文，英文纯英文
-  const isEn = typeof t === 'function' ? t('locale') === 'en' || t('guide.locale') === 'en' : false
+  const currentLocale = useTemplateLocale(undefined, t)
+  const isEn = String(currentLocale).toLowerCase().startsWith('en')
   const title = isEn ? (shelf.titleEn || shelf.titleZh) : (shelf.titleZh || shelf.titleEn)
   const viewAllText = isEn ? 'Explore all' : '探索全部'
 
@@ -53,7 +55,7 @@ export function TemplatesShelfRow({
         </button>
       </div>
 
-      <div className="omnimux-shelf-grid" aria-label={`${title} 列表`}>
+      <div className="omnimux-shelf-grid" aria-label={isEn ? `${title} list` : `${title} 列表`}>
         {items.map((template) => (
           <TemplateCardItem
             key={template.id}

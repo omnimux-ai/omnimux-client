@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Badge, Button, InputField, ModalDialog, SearchField } from 'dsh-ui-kit'
+import { Button, InputField, ModalDialog, SearchField } from 'dsh-ui-kit'
 import { AlertIcon, BatchIcon, FileIcon } from './icons.jsx'
 import {
   BATCH_MAX_PRODUCTS,
@@ -327,9 +327,9 @@ export function RecipeBatchModal({
     >
       <div className="omnimux-recipe-batch-shell omnimux-assets-form">
         <div className="omnimux-recipe-batch-recipe-bar">
-          <Badge size="sm" shape="capsule" variant="neutral" className="omnimux-recipe-batch-recipe-badge">
+          <span className="omnimux-recipe-batch-recipe-name" title={asset.name || t('recipeBatch.untitledRecipe')}>
             {asset.name || t('recipeBatch.untitledRecipe')}
-          </Badge>
+          </span>
           {step === 'select' ? (
             <span className="omnimux-recipe-batch-counter" data-full={selectedIds.length >= BATCH_MAX_PRODUCTS ? 'true' : 'false'}>
               {t('recipeBatch.selectedCount')

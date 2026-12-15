@@ -37,11 +37,11 @@ test('E2E-2 响应式阶梯衰减断点验证：平滑兼容不同尺寸视口',
   assert.match(cssSrc, /@container\s*\(max-width:\s*460px\)\s*\{\s*\.cards-grid,\s*\.featured-grid\s*\{[^}]*grid-template-columns:\s*1fr\s*!important/);
 });
 
-test('E2E-3 卡片内部排版与极光流光算法适配：标题与胶囊尺寸和谐', () => {
+test('E2E-3 卡片内部排版与极光流光算法适配：标题整洁且移除点阵叠加层', () => {
   // 标题字号支持适配
   assert.match(cssSrc, /\.omx-skill-card-title\s*\{/);
-  // 点阵层依然保持微孔覆盖
-  assert.match(cssSrc, /\.omnimux-creatify-dot-overlay\s*\{/);
+  // 点阵装饰层已移除
+  assert.doesNotMatch(cssSrc, /\.omnimux-creatify-dot-overlay\s*\{/);
   // FeaturedCard 依然使用极光算法
   assert.match(featuredSrc, /resolveSkillAuroraStyle/);
 });

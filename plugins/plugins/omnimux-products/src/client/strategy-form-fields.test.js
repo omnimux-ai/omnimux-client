@@ -138,7 +138,7 @@ describe('strategy form · §6.1 A3–A7 styles and locales', () => {
     assert.equal(en['strategy.listHint'], 'One per line')
     assert.equal(zh['strategy.companyLocale'], '目标语言')
     assert.equal(en['strategy.companyLocale'], 'Target language')
-    assert.equal(zh['strategy.productName'], '战略产品名')
+    assert.equal(zh['strategy.productName'], '产品全称')
     assert.equal(en['strategy.productName'], 'Product name')
     assert.equal(zh['strategy.solutions'], '核心解决方案（含痛点剖析与解决对策）')
     assert.equal(zh['strategy.dos'], '核心沟通要点')

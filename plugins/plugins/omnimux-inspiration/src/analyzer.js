@@ -29,7 +29,7 @@ export function extractStructuredBreakdown(markdown) {
   let hook = ''
   const hookMatch = markdown.match(/\*?\*?\[0-3秒\]\s*黄金钩子[^\n]*\n+([\s\S]*?)(?=\n\s*\*?\*?\[中段\]|\n##|$)/i)
     || markdown.match(/##\s*III\.\s*叙事分析[\s\S]*?(?:Hook|黄金钩子)[^\n]*\n+([\s\S]*?)(?=\n###|\n##|$)/i)
-    || markdown.match(/⚡\s*黄金\s*3\s*秒\s*HOOK[^\n]*\n+([\s\S]*?)(?=\n##|$)/i)
+    || markdown.match(/(?:⚡\s*)?黄金\s*3\s*秒\s*(?:HOOK|钩子)[^\n]*\n+([\s\S]*?)(?=\n##|$)/i)
   if (hookMatch) {
     hook = hookMatch[1].trim().replace(/^>\s*/, '')
   }
@@ -37,7 +37,7 @@ export function extractStructuredBreakdown(markdown) {
   // 3. Global Goal & Virality
   let targetGoal = ''
   const goalMatch = markdown.match(/##\s*I\.\s*核心目标[^\n]*\n+([\s\S]*?)(?=\n##\s*II|$)/i)
-    || markdown.match(/🎯\s*核心转化目标[^\n]*\n+([\s\S]*?)(?=\n##|$)/i)
+    || markdown.match(/(?:🎯\s*)?核心转化目标[^\n]*\n+([\s\S]*?)(?=\n##|$)/i)
   if (goalMatch) {
     targetGoal = goalMatch[1].trim()
   }
@@ -45,7 +45,7 @@ export function extractStructuredBreakdown(markdown) {
   // 4. Narrative Analysis
   let narrative = ''
   const narrativeMatch = markdown.match(/##\s*III\.\s*叙事分析[^\n]*\n+([\s\S]*?)(?=\n##\s*IV|$)/i)
-    || markdown.match(/📖\s*叙事视角与脚本[^\n]*\n+([\s\S]*?)(?=\n##|$)/i)
+    || markdown.match(/(?:📖\s*)?叙事视角与脚本[^\n]*\n+([\s\S]*?)(?=\n##|$)/i)
   if (narrativeMatch) {
     narrative = narrativeMatch[1].trim()
   }

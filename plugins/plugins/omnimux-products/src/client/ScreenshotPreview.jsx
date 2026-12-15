@@ -1,4 +1,4 @@
-import { Badge, CardGrid, EmptyState, MediaCard } from 'dsh-ui-kit'
+import { CardGrid, EmptyState, MediaCard } from 'dsh-ui-kit'
 
 /**
  * 双视口首屏截图卡片。
@@ -94,7 +94,6 @@ export function ScreenshotPreview(props) {
               coverUrl={srcOf(hit.file)}
               title={t(viewport.labelKey)}
               subtitle={t(viewport.sizeKey)}
-              badge={isCover ? <Badge variant="brand" size="sm">{t('detail.coverBadge')}</Badge> : undefined}
               selected={isCover}
               disabled={disabled}
               onClick={() => { onSetCover(hit.file, hit.index) }}

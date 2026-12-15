@@ -28,7 +28,7 @@ export function AssetHubToolbar({
     : ASSET_HUB_I18N_SPEC.searchPlaceholder
 
   return (
-    <div className="omx-hub-toolbar" role="search" aria-label="素材筛选工具栏">
+    <div className="omx-hub-toolbar" role="search" aria-label={isEn ? 'Filter assets' : '素材筛选工具栏'}>
       {/* 搜索框 */}
       <div className="omx-hub-toolbar__search">
         <SearchIcon />

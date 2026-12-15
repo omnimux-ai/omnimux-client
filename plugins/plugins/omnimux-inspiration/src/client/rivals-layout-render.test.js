@@ -300,9 +300,10 @@ function assertShellOnScreen(container, tabId) {
     L.title,
     `${where} the page title must stay on screen`,
   )
-  assert.ok(
+  assert.equal(
     hasText(container, 'p', L.subtitle),
-    `${where} the page subtitle must stay on screen`,
+    false,
+    `${where} the redundant page subtitle is omitted`,
   )
   assert.ok(
     importButton(container),
