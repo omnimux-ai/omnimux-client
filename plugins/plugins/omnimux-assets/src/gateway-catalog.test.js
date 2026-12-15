@@ -222,6 +222,10 @@ test('invalid or seed snapshots stay out of the cache and invalid replacement ke
   await cloud.refreshGateway()
   assert.equal(cloud.getManifest().version, A)
   assert.equal(cloud.getRow('coat')?.media_url, FILE)
+  data = snapshot([{ ...COAT, media_url: 'https://[' }], B)
+  await cloud.refreshGateway()
+  assert.equal(cloud.getManifest().version, A)
+  assert.equal(cloud.getRow('coat')?.media_url, FILE)
   await rm(dirname(deps.cacheFile), { recursive: true, force: true })
   const elsewhere = join(deps.root, 'unsafe')
   await mkdir(elsewhere)
@@ -233,6 +237,7 @@ test('invalid or seed snapshots stay out of the cache and invalid replacement ke
   assert.deepEqual(warnings, [
     { reason: 'unmanaged-snapshot', usingCachedSnapshot: false },
     { reason: 'invalid-snapshot', usingCachedSnapshot: true },
+    { reason: 'invalid-cache', usingCachedSnapshot: false },
     { reason: 'cache-write', usingCachedSnapshot: false },
   ])
 })

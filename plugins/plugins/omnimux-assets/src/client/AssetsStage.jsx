@@ -65,7 +65,7 @@ function AssetsHeader(props) {
 }
 
 function AssetsActionRow(props) {
-  const { t, feed, sourceTab, onOpenCreateProduct, onOpenImageGeneration } = props
+  const { t, feed, sourceTab, onOpenCreateProduct, onOpenProductConversation, onOpenImageGeneration } = props
   if (sourceTab === 'generations') {
     return (
       <div className="omnimux-assets-action-row">
@@ -91,13 +91,7 @@ function AssetsActionRow(props) {
           <Button
             variant="secondary"
             leadingIcon={<ChatIcon />}
-            onClick={() => {
-              const api = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
-              if (api) {
-                try { api.setConversationCollapsed?.(false) } catch {}
-                try { api.setFocus?.('split') } catch {}
-              }
-            }}
+            onClick={onOpenProductConversation}
           >
             {t('product.chatButton') || '对话中添加'}
           </Button>
@@ -909,8 +903,12 @@ export function AssetsStage(props) {
   const handleOpenProductConversation = useCallback(() => {
     const api = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
     if (!api) return
-    try { api.setConversationCollapsed?.(false) } catch { /* 宿主未提供该能力时保持原状 */ }
-    try { api.setFocus?.('split') } catch { /* 宿主未提供该能力时保持原状 */ }
+    try { api.setConversationCollapsed?.(false) } catch {
+      console.warn('[omnimux-assets] Could not expand the product conversation')
+    }
+    try { api.setFocus?.('split') } catch {
+      console.warn('[omnimux-assets] Could not focus the product conversation')
+    }
   }, [])
 
   const handleOpenImageGeneration = useCallback(() => {
@@ -946,6 +944,7 @@ export function AssetsStage(props) {
         feed={feed}
         sourceTab={sourceTab}
         onOpenCreateProduct={handleOpenCreateProduct}
+        onOpenProductConversation={handleOpenProductConversation}
         onOpenImageGeneration={handleOpenImageGeneration}
       />
       <Divider />

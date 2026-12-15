@@ -15,13 +15,9 @@ const PAGE_SIZE = 24
 
 function catalogURL(raw, origin) {
   if (typeof raw !== 'string' || !raw || raw.includes('\\')) return ''
-  try {
-    const url = LOCAL_TEMPLATE.test(raw) ? new URL(raw, origin) : new URL(raw)
-    if (url.protocol === 'https:' && !url.username && !url.password && !url.port && !url.search && !url.hash && !isPrivateHostname(url.hostname)) {
-      return url.href
-    }
-  } catch {
-    // Invalid locators are rejected by the snapshot validator below.
+  const url = URL.parse(raw, LOCAL_TEMPLATE.test(raw) ? origin : undefined)
+  if (url?.protocol === 'https:' && !url.username && !url.password && !url.port && !url.search && !url.hash && !isPrivateHostname(url.hostname)) {
+    return url.href
   }
   return ''
 }
@@ -245,13 +241,8 @@ export async function readPublishedBody(response, maxBytes) {
  * complete validated snapshot, so partial downloads can't mix with cached rows.
  */
 export function createGatewayCatalog({ gateway, cacheFile, getBundledManifest, trustedRoot, warn, fetchImpl = fetchPublicAsset }) {
-  let endpoint
-  try {
-    endpoint = new URL(gateway)
-  } catch {
-    return null
-  }
-  if (endpoint.protocol !== 'https:' || endpoint.port || endpoint.username || endpoint.password || isPrivateHostname(endpoint.hostname)) return null
+  const endpoint = URL.parse(gateway)
+  if (endpoint?.protocol !== 'https:' || endpoint.port || endpoint.username || endpoint.password || isPrivateHostname(endpoint.hostname)) return null
 
   const origin = endpoint.origin
   let current = null
@@ -271,8 +262,9 @@ export function createGatewayCatalog({ gateway, cacheFile, getBundledManifest, t
       if (stopped) return
       current = snapshot
       etag = typeof cached.etag === 'string' ? cached.etag : ''
-    } catch {
-      // Missing/corrupt cache: keep the bundled catalog until a full fetch validates.
+    } catch (error) {
+      // A missing cache is expected on first launch. An unreadable cache falls back as well.
+      if (error?.code !== 'ENOENT' && !stopped) report('invalid-cache')
     }
   }
 
