@@ -68,13 +68,16 @@ function summary(sessionId: SessionId, cwd = '/fixture/first'): SessionSummary {
   return { sessionId, cwd, updatedAt: 1, running: false, agentAvailable: false, blank: false }
 }
 
-function fixture() {
+function fixture({ createGate, empty = false }: { createGate?: Promise<void>; empty?: boolean } = {}) {
   const ctx = new Context()
   contexts.push(ctx)
   const createPull = () => Promise.withResolvers<{ ok: true; value: { items: SessionSummary[] } }>()
   let catalog = createPull()
   const selected: SessionId[] = []
   const created: WorkspaceId[] = []
+  const creationStarted = Promise.withResolvers<void>()
+  const initializationStarted = Promise.withResolvers<void>()
+  const initializationSignals: AbortSignal[] = []
   const view = store.createSnapshotStore({ activePanelId: null })
   const layout = new LayoutController({ selectPanel: (id: null) => view.set({ activePanelId: id }) }, () => true, view)
   ctx.provide('layout', layout)
@@ -93,6 +96,8 @@ function fixture() {
     const workspaceId = options?.workspaceId
     if (workspaceId === undefined) throw new Error('A Workspace must be selected')
     created.push(workspaceId)
+    creationStarted.resolve()
+    if (createGate !== undefined) await createGate
     const id = sid(`blank-${workspaceId}`)
     sessions.manager.handleSessionAdded(summary(id, `/fixture/${workspaceId}`))
     return id
@@ -100,16 +105,36 @@ function fixture() {
 
   const first = { workspaceId: wid('first'), path: '/fixture/first', sessionIds: [sid('cold')], updatedAt: '2026-01-02T00:00:00Z' }
   const second = { workspaceId: wid('second'), path: '/fixture/second', sessionIds: [sid('later')], updatedAt: '2026-01-01T00:00:00Z' }
+  const workspaceList = store.createSnapshotStore({
+    phase: 'ready', items: empty ? [] : [first, second], pinnedSessionIds: [], archivedSessionIds: [],
+  })
   const workspaces = {
-    list: store.createSnapshotStore({ phase: 'ready', items: [first, second], pinnedSessionIds: [], archivedSessionIds: [] }),
+    list: workspaceList,
+    async initializeDefault(signal: AbortSignal) {
+      initializationSignals.push(signal)
+      initializationStarted.resolve()
+      if (initializationSignals.length === 1) {
+        if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+        return undefined
+      }
+      workspaceList.set({ ...workspaceList.getSnapshot(), items: [first] })
+      return first
+    },
   }
   const workspace = new WorkspaceService(ctx, {}, workspaces, sessions, {}, () => {}, store.createSnapshotStore(10))
-  const publish = () => catalog.resolve({ ok: true, value: { items: [summary(sid('cold')), summary(sid('later'), second.path)] } })
+  const publish = (items = [summary(sid('cold')), summary(sid('later'), second.path)]) => {
+    catalog.resolve({ ok: true, value: { items } })
+    catalog = createPull()
+  }
   const fail = (error: Error) => {
     catalog.reject(error)
     catalog = createPull()
   }
-  return { created, fail, layout, publish, selected, sessions, workspace }
+  return {
+    created, creationStarted: creationStarted.promise,
+    initializationSignals, initializationStarted: initializationStarted.promise,
+    fail, layout, publish, selected, sessions, workspace,
+  }
 }
 
 describe('Workspace navigation on the first RC.2 session list', () => {
@@ -180,6 +205,79 @@ describe('Workspace navigation on the first RC.2 session list', () => {
     f.publish()
     await retry
     await setImmediate()
+    expect(f.created).toEqual(['first'])
+    expect(f.selected).toEqual(['blank-first'])
+  })
+
+  it.each(['unlisted', 'failed'] as const)('keeps the in-flight default when a late explicit selection is %s', async (result) => {
+    const createGate = Promise.withResolvers<void>()
+    const f = fixture({ createGate: createGate.promise })
+    const ready = f.sessions.refresh()
+    f.publish()
+    await ready
+    await f.creationStarted
+    const opening = f.workspace.openSessionAfterCatalogRefresh(sid('removed'))
+    if (result === 'failed') {
+      f.fail(new Error('fixture transport failed'))
+      await expect(opening).resolves.toBe('unavailable')
+      createGate.resolve()
+    } else {
+      createGate.resolve()
+      await setImmediate()
+      expect(f.selected).toEqual([])
+      f.publish()
+      await expect(opening).resolves.toBe('unavailable')
+    }
+    await setImmediate()
+    expect(f.created).toEqual(['first'])
+    expect(f.selected).toEqual(['blank-first'])
+  })
+
+  it('uses the newer explicit target when another selection arrives during default creation', async () => {
+    const createGate = Promise.withResolvers<void>()
+    const f = fixture({ createGate: createGate.promise })
+    const ready = f.sessions.refresh()
+    f.publish()
+    await ready
+    await f.creationStarted
+    const first = f.workspace.openSessionAfterCatalogRefresh(sid('removed'))
+    const latest = f.workspace.openSessionAfterCatalogRefresh(sid('returning'))
+    f.publish([summary(sid('returning'))])
+    await expect(Promise.all([first, latest])).resolves.toEqual(['superseded', 'opened'])
+    createGate.resolve()
+    await setImmediate()
+    expect(f.created).toEqual(['first'])
+    expect(f.selected).toEqual(['returning'])
+  })
+
+  it('does not reopen a prepared default after the user explicitly selects a panel', async () => {
+    const createGate = Promise.withResolvers<void>()
+    const f = fixture({ createGate: createGate.promise })
+    const ready = f.sessions.refresh()
+    f.publish()
+    await ready
+    await f.creationStarted
+    const opening = f.workspace.openSessionAfterCatalogRefresh(sid('removed'))
+    f.layout.selectPanel(null)
+    f.publish()
+    createGate.resolve()
+    await expect(opening).resolves.toBe('superseded')
+    await setImmediate()
+    expect(f.created).toEqual(['first'])
+    expect(f.selected).toEqual([])
+  })
+
+  it('restarts canceled empty Workspace initialization after an unavailable selection', async () => {
+    const f = fixture({ empty: true })
+    const ready = f.sessions.refresh()
+    f.publish([])
+    await ready
+    await f.initializationStarted
+    const opening = f.workspace.openSessionAfterCatalogRefresh(sid('removed'))
+    f.publish([])
+    await expect(opening).resolves.toBe('unavailable')
+    await setImmediate()
+    expect(f.initializationSignals.map(signal => signal.aborted)).toEqual([true, false])
     expect(f.created).toEqual(['first'])
     expect(f.selected).toEqual(['blank-first'])
   })

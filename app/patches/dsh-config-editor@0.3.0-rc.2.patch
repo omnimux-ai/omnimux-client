@@ -1,0 +1,18 @@
+diff --git a/lib/index.js b/lib/index.js
+index 739c341..45f1012 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -98,7 +98,12 @@
+ 		const homeStart = loaded.prefix.length;
+ 		const declaredBelowHome = declaration.type === "embedded" && declaration.index < homeStart;
+ 		const overriddenByHome = config.type === "patch" && config.index >= homeStart;
+-		if (declaredBelowHome && overriddenByHome) return {
++		// The retired bundle was selected per Profile. Even when the home layer supplies
++		// preview preferences, edits to this selection must stay in the migrated Profile.
++		// commit() still requires the full stack to produce the requested configuration.
++		const migratedSelection = entry.options.id === "ui-cua" && entry.options.name === "@deepseek-ai/dsh-cua"
++			&& loaded.profile.patches.some((row) => row.omnimuxLegacyCuaSelection === true && matchesOverride(row, entry));
++		if (declaredBelowHome && overriddenByHome && !migratedSelection) return {
+ 			layer: loaded.home,
+ 			below: [...bundles, loaded.profile.patches]
+ 		};
