@@ -1,4 +1,4 @@
-<!-- reviewed-through: a5d55898e7517daeda43887e98cf0a132ae52539 (2026-12-03) -->
+<!-- reviewed-through: 7aa1a5aae72cdb6ff183533bc3045f7554324a3f (2026-12-15) -->
 # Lessons from merged work
 
 改动源码或评审 PR 前先读本页活跃条目。本页只留可公开的工程反模式与正反例，**严禁写入密钥、内部地址、本机绝对路径或未公开信息**。
@@ -20,12 +20,6 @@
   - 为什么：测试夹具全局注入 `* { box-sizing: border-box }` 会在离线探针中静默抹平容器自身漏设 `border-box` 引发的溢出裁切，使缺陷逃过自动化检查直到真实宿主宽视口暴露。
   - 反例：`plugins/scripts/test-fixtures/style-dom-probe.mjs:134` 全局注入 `* { box-sizing: border-box; margin: 0; padding: 0; }`，掩盖了 `.sh-mkt` 只写 `.sh-mkt *` 漏写自身导致的 `+40px` 右侧溢出。
   - 正例：#224 `8d58f0c8`（补 `.sh-mkt { box-sizing: border-box }`，并在 `skills-expert-overflow.e2e.test.js` 用 `:where(...) { box-sizing: content-box }` 显式还原宿主默认盒模型完成双向证伪）。
-
-- **插件入口回归须挂接真实宿主包、代理或所依赖的运行时，覆盖延迟 `inject` 与完整入口执行**（`seen 2` · 最近 `2026-11-26`）
-  - 为什么：手写宽松假桩会冻结在旧版服务签名或跳过 Cordis `inject` 代理守卫与不存在的主题 Token，导致单测和 `verify-plugin-load` 全绿而真机直接 `ReferenceError` 或 HTTP 502。
-  - 反例：#239 `4327ad1e`（入口漏导入且装载检查未触发 `connection→sessions` 延迟 `inject`）、#253 初版 `17ce47bc`（普通对象桩掩盖越权读 `ctx.headlessSkill`）、#259 `362f88c2`（旧单调用桩掩盖 DSH 批次契约 HTTP 502）。
-  - 正例：#239 直接执行真实入口，#253 `f9d27045` 用真实 Cordis 代理证伪，#259 挂接真实 `@deepseek-ai/dsh-tools` 并核对主题 Token。
-  - #299 的 IPC 接线引用了发布版不存在的 `profiles.randomize`。#316 改用 `profiles.reseed`，并在隔离目录用 `v0.5.5` 二进制跑通真实 IPC。 [#299](https://github.com/omnimux-ai/omnimux-client/pull/299) [#316](https://github.com/omnimux-ai/omnimux-client/pull/316)
 
 - **测试与冒烟脚本不得原地覆写已跟踪文件或写入未忽略目录，产物必须落临时目录或 `.gitignore` 路径**（`seen 1` · 最近 `2026-11-24`）
   - 为什么：测试或冒烟脚本每次运行就弄脏已跟踪文件或未忽略目录，会持续阻断 `sync-main` 净室物化门禁。
@@ -60,14 +54,9 @@
 
 ### 契约与运行时边界
 
-- **异步交接、共享状态作用域与宿主主线程边界：跨会话/跨节点交接须带作用域与代际取消，Host 主线程严禁同步文件 I/O**（`seen 2` · 最近 `2026-11-22`）
-  - 为什么：异步回执缺少作用域或代际取消，会导致草稿丢失、导入串节点或共享路由卡在加载态；Host 主线程同步扫盘会卡死桌面交互。
-  - 反例：#129（新建会话 remount 丢失技能创建草稿）、#144（重选文件/JSON 未取消旧读取导致落到错误节点）、#162（画布与剪辑绑定串上下文）、#177（托管工坊共享路由停在无工程 `editor` 态导致欢迎页卡死）、#182（工程列表与文件读取阻塞 Host 主线程）。
-  - 正例：#144（按当前节点隔离导入并取消过期 JSON 读取）、#177（无打开工程时将托管工坊路由收敛到 `welcome` 并禁用非法跳转）、#182（工程扫描与文件读取全部异步化移出主线程）。
-
-- **安全边界改动须对照插件安全契约一次补齐纵深防护，避免首轮漏掉 DNS IP 固定、祖先符号链接或主动内容降级**（`seen 1`，最近 `2026-11-27`）
+- **安全边界改动须对照插件安全契约一次补齐纵深防护，避免首轮漏掉 DNS IP 固定、祖先符号链接或主动内容降级**（`seen 2`，最近 `2026-12-12`）
   - 为什么：仅靠直觉手写防护易留 TOCTOU 重绑定、祖先目录符号链接绕过、标签走私或缺少 `attachment` 降级等二阶漏洞，且跨插件各自手写会造成实现参差。
-  - 反例：#384（二轮补修配对 CSRF/来源、Prompt 分隔符与 `postMessage`）、#385（二轮补修 Markdown 标签走私与 `installRoot` 祖先符号链接，且 `urlGuard.ts` 仍无 DNS IP 固定）、#387（二轮补修图标代理 DNS IP 固定与发布媒体 `attachment` 降级）、#383（`scraper-fallback.js` 仍为无固定 `fetch`）。
+  - 反例：#384（二轮补修配对 CSRF/来源、Prompt 分隔符与 `postMessage`）、#385（二轮补修 Markdown 标签走私与 `installRoot` 祖先符号链接，且 `urlGuard.ts` 仍无 DNS IP 固定）、#387（二轮补修图标代理 DNS IP 固定与发布媒体 `attachment` 降级）、#383（`scraper-fallback.js` 仍为无固定 `fetch`）、#654（补收插件请求边界与官方发行说明校验）、#879（补齐 Hub 鉴权/目标地址守卫与 59 工具作用域漏洞）。
   - 正例：新增或加固路由、出站请求、文件读写、富文本与归档解压时，按 [插件与宿主运行时安全边界契约](plugins/docs/contracts/plugin-security-boundaries.md) 逐项核对并附双向证伪回归测试。
 
 ### 打包与基线
@@ -76,11 +65,6 @@
   - 为什么：Electron Node 模式默认将 `.asar` 当虚拟目录、`tar --format=pax` 默认写入 GNU sparse 路径，按目录名裁剪还会误删包内 `dist/node_modules`，均须在真实物理产物树上校验。
   - 反例：#73 旧 head `74c10c2`（误裁 `pnpm/dist/node_modules` 致 `node-gyp` 失败）、#139→#142（`upgrade-dev` 缺 `ELECTRON_NO_ASAR=1` 且 `tar` 缺 `--no-read-sparse` 导致恢复归档校验失败）。
   - 正例：#73 `6980f56`（仅过滤 workspace 包并实跑 `preparePayload`）、#142 `deefbea0`（加 `ELECTRON_NO_ASAR=1` 与 `tar --no-read-sparse`/`-S` 并校验物理树哈希）。
-
-- **移植旧分支或外部基线前先确认源树测试跑绿，元数据指纹必须指向本仓真实对象**（`seen 1` · 最近 `2026-11-14`）
-  - 为什么：以发布快照或未跑绿 WIP 当开发基线会把隐藏回归带入主干；悬空 commit 指纹会导致审计与复现失败。
-  - 反例：#1（以精简发布导出作开发基线致测试缺失）、#13（直接搬运未跑绿 WIP 暴露 4 条回归）、#14 初版（`PROVENANCE.json` 保留旧仓 commit）。
-  - 正例：#4（恢复完整开发基线）、#14 `45aa422`（用 `git cat-file -t` 核对本仓真实提交）。
 
 ## 已毕业（已转规则或门禁）
 
@@ -95,3 +79,5 @@
 | 网关、目录与宿主运行时契约单一真源（`seen 3`） | [AGENTS.md · 硬约束](AGENTS.md#硬约束) · [verify-dsw-tokens.mjs](plugins/scripts/verify-dsw-tokens.mjs)（#264 / PR #266） |
 | 入队前留下绑定最终 head 的公开独立评审记录（`seen 3`） | [AGENTS.md 合并与复核](AGENTS.md#合并与复核)（#271→#274 / #317 / #319 / #371–#396 批次；正例 #398） |
 | 插件改动推前重算与合并禁止沿用自动合并 `bundle.lock.json`（`seen 3`） | [AGENTS.md 工作区元数据](AGENTS.md#验证按改动边界选最小集)（#273 / #277 / #334 / #385 / #387 / #392） |
+| 插件入口与运行时回归挂接真实宿主包与代理（`seen 3`） | [AGENTS.md / 硬约束](AGENTS.md#硬约束) / [cli-reasoning-compat.test.mjs](app/scripts/cli-reasoning-compat.test.mjs)（#239 / #253 / #259 / #316 / #764 / #867 / #868） |
+| 异步交接带作用域与代际取消、重启恢复及主线程无同步 I/O（`seen 3`） | [AGENTS.md / 硬约束](AGENTS.md#硬约束)（#129 / #144 / #162 / #177 / #182 / #863–#936 / #996） |
