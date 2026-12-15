@@ -5,7 +5,6 @@ import type { PluginInfo } from '@deepseek-ai/dsh-api-remotes/client'
 import { Button, StateDot, Switch, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ComputerUsePluginArtwork } from './computer-use-command-ui.tsx'
 import { DesktopPermissionsButton, PermissionDetails } from './permissions.tsx'
-import { useOfficialComputerUse } from './upstream-family.ts'
 
 const PROVIDER = '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'
 const COMPUTER_USE_SETTINGS_ROUTE = '/api/desktop-next/computer-use'
@@ -39,9 +38,6 @@ export function ComputerUseSettings({ context, zh, mode = 'overview' }: { contex
   const [commandBusy, setCommandBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  // The official Computer Use bundle of a newer DSH release gets a row beside Computer Use (Next) (src/client/upstream-family.ts).
-  const official = useOfficialComputerUse?.({ context, t, page: mode === 'page', revision, onError: setError, onNotice: setNotice,
-    onChanged: () => { refresh(value => value + 1) } })
   useEffect(() => {
     const reload = (): void => { refresh(value => value + 1) }
     const off = context.remote.$on('plugin-manager/changed', reload)
@@ -144,11 +140,6 @@ export function ComputerUseSettings({ context, zh, mode = 'overview' }: { contex
       <section className="dshNextComponentSection" data-next-computer-use-options>
         <div className="dshNextComponentSectionHead">
           <h4 className="dshNextComponentSectionTitle">{t('包含的组件', 'Components')}</h4>
-          <span className="dshNextComponentSectionCount">
-            {official?.componentCount(commandActive) ?? (commandActive
-              ? t('共 1 个，1 运行中', '1 total, 1 running')
-              : t('共 1 个，1 已停用', '1 total, 1 off'))}
-          </span>
         </div>
         <ul className="dshNextComponentRows">
           <li
@@ -185,7 +176,6 @@ export function ComputerUseSettings({ context, zh, mode = 'overview' }: { contex
               ) : null}
             </div>
           </li>
-          {official?.row}
         </ul>
       </section>
       {window.desktopNext?.permissions ? <PermissionDetails service={window.desktopNext.permissions} language={zh ? 'zh' : 'en'} />

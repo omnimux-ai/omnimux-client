@@ -1,14 +1,22 @@
 /** Run the official Computer Use providers' helpers from physical files: the macOS provider from its unpacked copy, the Windows helper from beside the archive. */
-import type { ModuleHooks } from 'node:module'
-import { join } from 'node:path'
+import { createRequire, type ModuleHooks } from 'node:module'
+import { dirname, join } from 'node:path'
 import { installUnpackedPackageResolution } from '../host/unpacked-package.ts'
 
-/** The macOS provider of the official Computer Use bundle, `@deepseek-ai/dsh-cua-bundle`. */
+/** The built-in web composition owns the platform provider and App Cast dependencies. */
+export const OFFICIAL_CUA_COMPOSITION_PACKAGE = '@deepseek-ai/dsh-web-app'
+/** The macOS provider of built-in Computer Use. */
 export const OFFICIAL_CUA_PROVIDER_PACKAGE = '@deepseek-ai/dsh-cua-macos'
-/** The Windows provider of the official Computer Use bundle, which dsh 0.2.3 publishes without its helper. */
+/** The Windows provider of built-in Computer Use. */
 export const OFFICIAL_CUA_WINDOWS_PROVIDER_PACKAGE = '@deepseek-ai/dsh-cua-windows'
 /** File name of the helper the Windows provider starts. */
 export const OFFICIAL_CUA_WINDOWS_EXECUTABLE = 'dsh-cua-windows.exe'
+
+/** Resolve the installed native package from the composition that loads it. */
+export function officialCuaPackageDir(anchor: string, packageName: string): string {
+  const composition = createRequire(anchor).resolve(`${OFFICIAL_CUA_COMPOSITION_PACKAGE}/package.json`)
+  return dirname(createRequire(composition).resolve(`${packageName}/package.json`))
+}
 
 /**
  * Keep the official Computer Use helper startable.

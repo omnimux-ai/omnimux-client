@@ -355,42 +355,66 @@ it.each(['desktop', 'work', 'default'])('offers the Browser in %s without enabli
   }
 })
 
-it('respects Computer Use platform support without advertising App Cast previews', () => {
+it('keeps the built-in Computer Use platform guards and hides unsupported App Cast on boot and reload', () => {
   const manager = profiles()
   const dir = manager.ensure('desktop')
-  const manifestPath = join(dir, 'package.json')
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  manifest.dsh.profile.bundles.push('@deepseek-ai/dsh-cua-bundle')
-  writeFileSync(manifestPath, JSON.stringify(manifest))
-
   const profile = loadNextProfile(dir, manager.home)
-  const officialLayer = profile.layers.find(layer => layer.packageName === '@deepseek-ai/dsh-cua-bundle')
-  const initial = composeEntries(profile.layers.map(layer => layer.patches))
+  const web = profile.layers.find(layer => layer.packageName === '@deepseek-ai/dsh-web-app')
+  expect(web, JSON.stringify(profile.skippedBundles)).toBeDefined()
+  const runtimeRows = (rows: ReturnType<typeof composeEntries>) => {
+    const group = rows.find(row => row.id === 'cua-runtime')
+    expect(group).toMatchObject({ group: true, name: '@deepseek-ai/dsh-cua/runtime-group' })
+    expect(Array.isArray(group?.config)).toBe(true)
+    return group!.config as ReturnType<typeof composeEntries>
+  }
+  const upstreamRows = composeEntries([web!.patches])
+  const upstream = runtimeRows(upstreamRows)
+  const platformGuard = upstreamRows.find(row => row.id === 'ui-cua')?.disabled
+  expect(platformGuard).toEqual({ __jsExpr: "process.platform !== 'darwin' && process.platform !== 'win32'" })
+  const initial = composeEntries([...profile.layers.map(layer => layer.patches), profile.patches])
   const reloaded = composeEntries([readNextProfilePatches(dir, manager.home, [])])
-  if (process.platform !== 'darwin' && process.platform !== 'win32') {
-    expect(officialLayer).toBeUndefined()
-    expect(profile.skippedBundles).toContainEqual(expect.objectContaining({
-      packageName: '@deepseek-ai/dsh-cua-bundle',
-      reason: expect.stringContaining('UnsupportedBundlePlatformError'),
-    }))
-    for (const rows of [initial, reloaded]) {
-      expect(rows.some(row => ['app-cast', 'ui-cua', 'cua-provider-registry'].includes(row.id))).toBe(false)
-    }
-    return
-  }
-  expect(officialLayer, JSON.stringify(profile.skippedBundles)).toBeDefined()
-  const upstream = composeEntries([officialLayer!.patches])
   for (const rows of [initial, reloaded]) {
-    expect(rows.find(row => row.id === 'app-cast')).toMatchObject({ name: '@deepseek-ai/dsh-app-cast', disabled: true })
-    expect(rows.find(row => row.id === 'cua-provider-registry')).toMatchObject({ name: '@deepseek-ai/dsh-computer-use' })
-    expect(rows.find(row => row.id === 'ui-cua')).toMatchObject({ name: '@deepseek-ai/dsh-cua' })
-    expect(rows.find(row => row.id === 'cua-provider-registry')?.disabled).not.toBe(true)
-    expect(rows.find(row => row.id === 'ui-cua')?.disabled).not.toBe(true)
-    expect(rows.find(row => row.id === 'cua-animations')).toMatchObject({ name: '@deepseek-ai/dsh-cua-animations' })
-    for (const id of ['cua-macos', 'cua-windows', 'cua-animations']) {
-      expect(rows.find(row => row.id === id)).toEqual(upstream.find(row => row.id === id))
+    const ui = rows.find(row => row.id === 'ui-cua')
+    expect(ui).toMatchObject({ name: '@deepseek-ai/dsh-cua', disabled: platformGuard })
+    expect((ui?.config as { enabled?: boolean } | undefined)?.enabled).not.toBe(true)
+    const children = runtimeRows(rows)
+    expect(children.find(row => row.id === 'app-cast')).toMatchObject({ name: '@deepseek-ai/dsh-app-cast', disabled: true })
+    for (const id of ['cua-provider-registry', 'cua-macos', 'cua-windows', 'cua-animations', 'frame-forwarding']) {
+      const original = upstream.find(row => row.id === id)
+      expect(original).toMatchObject({ inject: ['cuaEnabled'] })
+      expect(children.find(row => row.id === id)).toEqual(original)
     }
   }
+})
+
+it.each([
+  { selected: true, explicitOff: false, enabled: true },
+  { selected: true, explicitOff: true, enabled: false },
+  { selected: false, explicitOff: false, enabled: undefined },
+])('migrates the old Computer Use selection once without overriding user settings %j', ({ selected, explicitOff, enabled }) => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const old = '@deepseek-ai/dsh-cua-bundle'
+  const path = join(dir, 'package.json')
+  const manifest = JSON.parse(readFileSync(path, 'utf8'))
+  if (selected) manifest.dsh.profile.bundles.push(old)
+  manifest.dependencies = { ...manifest.dependencies, [old]: '0.3.0-alpha.1' }
+  writeFileSync(path, JSON.stringify(manifest))
+  const patch = join(dir, 'cordis.patch.yml')
+  writeFileSync(patch, JSON.stringify([{ id: 'ui-cua', config: { blockPreview: true, ...explicitOff ? { enabled: false } : {} } }]))
+  const profile = loadNextProfile(dir, manager.home)
+  const saved = readFileSync(patch, 'utf8')
+  const after = JSON.parse(readFileSync(path, 'utf8'))
+  expect(after.dsh.profile.bundles).not.toContain(old)
+  expect(after.dependencies?.[old]).toBeUndefined()
+  const rows = composeEntries([...profile.layers.map(layer => layer.patches), profile.patches])
+  const reloaded = composeEntries([readNextProfilePatches(dir, manager.home, [])])
+  for (const entries of [rows, reloaded]) {
+    const config = entries.find(row => row.id === 'ui-cua')?.config as { enabled?: boolean; blockPreview?: boolean }
+    expect(config.blockPreview).toBe(true)
+    expect(config.enabled).toBe(enabled)
+  }
+  expect(readFileSync(patch, 'utf8')).toBe(saved)
 })
 
 it('composes optional AA and Market while retaining the official Web layout', () => {

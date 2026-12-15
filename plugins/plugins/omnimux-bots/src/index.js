@@ -7,8 +7,8 @@ export const inject = [
   'sessionQuery', 'agents', 'systemPrompt', 'tools', 'clientModules',
 ]
 
-const DSH_VERSION = '0.3.0-alpha.1'
-const DSH_COMMIT = '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90'
+const DSH_VERSION = '0.3.0-rc.2'
+const DSH_COMMIT = '3c8592f5417a5cb74e52832ac656260f3a3b58ee'
 
 export async function apply(ctx, config = {}) {
   if (isProductionReleaseChannel({ moduleUrl: import.meta.url, config })) {

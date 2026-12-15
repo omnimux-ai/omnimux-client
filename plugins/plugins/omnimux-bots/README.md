@@ -6,7 +6,7 @@
 
 [Alpha 内测插件](../../../app/config/plugin-tiers.json)不打入正式桌面安装包与市场索引，声明 `"private": true` 与 `"listedByDefault": false`，服务端在 `production` 渠道自动跳过装载。全新 Profile 与正式包默认不包含 Bots。本地研发可从合入后的主线在 `app/` 运行 `corepack yarn omnimux:sync omnimux omnimux-bots`，再运行 `corepack yarn omnimux:restart dev` 在 Dev 环境启用。启用后可在插件管理中关闭，已配置好的本地研发 Profile 会在手动触发按需同步时更新。
 
-Bot Host 和侧栏组合要求当前捆绑的 DSH `0.3.0-alpha.1` 源提交 `741a7ae`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
+Bot Host 和侧栏组合要求当前捆绑的 DSH `0.3.0-rc.2` 源提交 `3c8592f`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
 
 ## 会话与任务
 

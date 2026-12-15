@@ -53,7 +53,7 @@ export {
 } from './profile-identity.ts'
 
 const NEXT_BUNDLE_PATCH = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url))
-const OFFICIAL_CUA_BUNDLE = '@deepseek-ai/dsh-cua-bundle'
+const WEB_APP = '@deepseek-ai/dsh-web-app'
 /** How long removing on-demand bundles of another DSH release may hold up a Host start; pnpm runs offline. */
 const ON_DEMAND_REMOVAL_TIMEOUT_MS = 30_000
 export const AA_PACKAGE = '@agents-anywhere/dsh-bridge-next'
@@ -359,7 +359,7 @@ export class NextProfiles {
     return value
   }
   /**
-   * Remove the official on-demand bundles (the Codex and Claude Code subagents, Computer Use) that this Profile
+   * Remove the official on-demand bundles (the Codex and Claude Code subagents) that this Profile
    * installed for another DSH release, as removing them in Plugins does. Their release pins every DSH package they
    * depend on, and the Profile's hoisted pnpm layout puts those packages at its top level, where the runtime resolver
    * prefers them to the installation's own: once this application runs another release, core rows load the old
@@ -654,8 +654,9 @@ export function loadNextProfile(
 
 function appendNextBundleLayer(profile: Profile, packageDir: string): void {
   const patches = loadOverlayPatches('dsh-desktop-next', NEXT_BUNDLE_PATCH)
-  if (profile.layers.some(layer => layer.packageName === OFFICIAL_CUA_BUNDLE)) {
-    // App Cast registers a preview preference when mounted. OmniMux has no Desktop GPU frame receiver.
+  if (profile.layers.some(layer => layer.packageName === WEB_APP)) {
+    // The Web bundle now owns the nested cua-runtime group. Only suppress
+    // App Cast, since this desktop has no GPU frame receiver.
     patches.push({ id: 'app-cast', name: '@deepseek-ai/dsh-app-cast', disabled: true })
   }
   profile.layers.push({ packageName: 'dsh-desktop-next', packageDir, patchPaths: [NEXT_BUNDLE_PATCH], patches })
