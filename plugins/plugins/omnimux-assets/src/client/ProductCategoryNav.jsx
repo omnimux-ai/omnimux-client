@@ -19,7 +19,7 @@ export function ProductCategoryNav(props) {
   ]
 
   return (
-    <div className="omnimux-assets-local-nav" role="group" aria-label="产品二级分类">
+    <div className="omnimux-assets-local-nav" role="group" aria-label={t('product.nav.label') || t('source.product') || '产品分类'}>
       <div className="omnimux-assets-local-nav-row">
         {chips.map((chip) => (
           <Button

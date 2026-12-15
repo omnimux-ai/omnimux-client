@@ -236,7 +236,10 @@
           detail ? " (" + tr("rate.ai") + ")" : "",
         ) : null,
         bluev ? h("span", { className: "sh-bluev", title: item.publisherName || tr("verified.account") },
-          h("i", { "aria-hidden": "true" }, "v"),
+          h("svg", { width: 14, height: 14, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true" },
+            h("circle", { cx: 8, cy: 8, r: 7, fill: "currentColor" }),
+            h("path", { d: "M5 8.2L7 10.2L11.2 6", stroke: "var(--dsw-alias-label-primary-foreground)", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" }),
+          ),
           h("span", null, item.publisherName || tr("verified")),
         ) : null,
         safe ? h("span", { className: "sh-safe", title: tr("sec.badge") },
@@ -263,6 +266,7 @@
 
     function EvaluationPane({ data }) {
       const tr = useTr();
+      const isEnUi = tr("locale") === "en";
       const ev = data?.evaluation;
       if (!ev) return h("p", { className: "sh-hint" }, tr("eval.none"));
       const scores = TRACE.map((d) => Number(ev.dimensions?.[d[0]]?.score) || 0);
@@ -287,7 +291,7 @@
           return h("div", { key: d[0], className: "sh-eval-item", style: barStyle },
             h("div", { className: "sh-eval-top" },
               h("div", { className: "sh-eval-ico" }, h(DimIcon, { letter: d[1] })),
-              h("div", { className: "sh-eval-name" }, d[1] + " " + d[2] + " " + tr("dim." + d[0])),
+              h("div", { className: "sh-eval-name" }, tSafe(tr, "dim." + d[0], isEnUi ? d[2] : d[3])),
               h("div", { className: "sh-eval-sc" }, (score == null ? "-" : score) + " / 5"),
             ),
             h("div", { className: "sh-eval-bar" }, h("span")),
@@ -490,7 +494,7 @@
         if (typeof navigator !== "undefined" && navigator.clipboard) {
           navigator.clipboard.writeText("/" + slug).catch(() => {});
         }
-        setToast(tSafe(tr, "workshop.copiedCmd", (isEnUi ? "Copied command: /" : "已复制技能指令: /") + slug, { slug }));
+        setToast(tSafe(tr, "workshop.copiedCmd", (isEnUi ? "Copied command: /" : "已复制技能指令：/") + slug, { slug }));
       };
 
       const rawTitle = typeof skillTitle === "function" ? skillTitle(view, tr) : (view.name || view.title || item.slug || "");
@@ -503,12 +507,17 @@
       const slug = view.slug || view.token || view.skillKey || view.skill || "";
 
       // 提取阶段标签 Badges
+      const seenBadges = new Set();
       const badges = [];
       if (Array.isArray(view.tags) && view.tags.length) {
         for (const t of view.tags) {
-          if (t === "精选") continue;
+          if (t === "精选" || t === "热门精选" || t === "新品上市") continue;
           const tagText = String(t);
-          badges.push(tagText.includes("/") || tagText === category ? tagText : (category + " / " + tagText));
+          const badgeLabel = tagText.includes("/") || tagText === category ? tagText : (category + " / " + tagText);
+          if (!seenBadges.has(badgeLabel)) {
+            seenBadges.add(badgeLabel);
+            badges.push(badgeLabel);
+          }
         }
       }
       if (!badges.length && category) {
@@ -675,7 +684,7 @@
       const copySlugLabel = tSafe(tr, "workshop.copySlug", isEnUi ? "Copy ID" : "复制标识");
       const uninstallActionLabel = tSafe(tr, "workshop.uninstallSkill", isEnUi ? "Uninstall skill" : "卸载技能");
       const uninstallTitle = tSafe(tr, "workshop.uninstall", isEnUi ? "Uninstall" : "卸载");
-      const uninstallMsg = tSafe(tr, "workshop.confirmUninstall", isEnUi ? "Uninstall this skill?" : "确定卸载此 Skill 吗？");
+      const uninstallMsg = tSafe(tr, "workshop.confirmUninstall", isEnUi ? "Uninstall this skill?" : "确定卸载此技能吗？");
       const cancelLabel = tSafe(tr, "suite.install.cancel", isEnUi ? "Cancel" : "取消");
 
       const confirmNode = confirmUninstall
@@ -723,7 +732,7 @@
         // 底部状态与操作栏
         h("div", { className: "ws-detail-footer" },
           h("div", { className: "ws-footer-status" },
-            h("span", { className: "sh-tag" + (isInstalled ? " green" : "") }, statusLabel),
+            h("span", { className: "ws-footer-status-text" + (isInstalled ? " is-enabled" : "") }, statusLabel),
           ),
           h("div", { className: "ws-footer-actions" },
             h(Button, {
@@ -775,7 +784,7 @@
                       if (typeof navigator !== "undefined" && navigator.clipboard) {
                         navigator.clipboard.writeText(slug).catch(() => {});
                       }
-                      setToast(tSafe(tr, "workshop.copiedId", (isEnUi ? "Copied ID: " : "已复制标识: ") + slug, { slug }));
+                      setToast(tSafe(tr, "workshop.copiedId", (isEnUi ? "Copied ID: " : "已复制标识：") + slug, { slug }));
                       setMoreMenuOpen(false);
                     },
                   }, copySlugLabel),

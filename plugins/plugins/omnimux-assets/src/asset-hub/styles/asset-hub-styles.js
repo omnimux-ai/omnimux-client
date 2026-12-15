@@ -439,7 +439,7 @@ export const ASSET_HUB_CSS = `
   border-radius: 4px;
   background: var(--dsw-alias-bg-mask-1);
   color: var(--dsw-static-neutral-00);
-  font-size: 11px;
+  font-size: 12px;
   font-family: ui-monospace, SFMono-Regular, monospace;
   display: inline-flex;
   align-items: center;
@@ -478,7 +478,7 @@ export const ASSET_HUB_CSS = `
 }
 
 .omx-asset-card__sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
   white-space: nowrap;
   overflow: hidden;

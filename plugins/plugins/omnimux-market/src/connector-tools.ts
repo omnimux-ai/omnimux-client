@@ -70,13 +70,13 @@ export function createConnectorTools(deps: ConnectorToolDeps, limits: () => { ma
       },
       presentCall: (args) => ({
         card: 'generic',
-        title: `连接器 · ${String(args.query || '浏览')}`,
+        title: `连接器检索：${String(args.query || '浏览')}`,
         kind: 'search',
         content: [],
       }),
       presentResult: (_args, { isError, meta }) => ({
         card: 'generic',
-        title: isError ? '连接器搜索失败' : `连接器 · ${(meta as { items?: unknown[] } | undefined)?.items?.length ?? 0} 条`,
+        title: isError ? '连接器搜索失败' : `共 ${(meta as { items?: unknown[] } | undefined)?.items?.length ?? 0} 个连接器`,
         content: [],
       }),
       async execute(args) {
@@ -127,10 +127,10 @@ export function createConnectorTools(deps: ConnectorToolDeps, limits: () => { ma
         render: text((value) => renderConnectorInstall(value as { id?: string })),
         presentationMeta: (_args, value) => ({ kind: 'connector-install', ...(value as object) }),
       },
-      presentCall: (args) => ({ card: 'generic', title: `安装连接器 · ${args.id}`, content: [] }),
+      presentCall: (args) => ({ card: 'generic', title: `安装连接器 ${args.id}`, content: [] }),
       presentResult: (_args, { isError, meta }) => ({
         card: 'generic',
-        title: isError ? '连接器安装失败' : `已安装 · ${(meta as { id?: string } | undefined)?.id || ''}`,
+        title: isError ? '连接器安装失败' : `已安装 ${(meta as { id?: string } | undefined)?.id || ''}`,
         content: [],
       }),
       async execute(args) {
@@ -173,10 +173,10 @@ export function createConnectorTools(deps: ConnectorToolDeps, limits: () => { ma
         render: text((value) => renderConnectorUninstall(value as { id?: string })),
         presentationMeta: (_args, value) => ({ kind: 'connector-uninstall', ...(value as object) }),
       },
-      presentCall: (args) => ({ card: 'generic', title: `卸载连接器 · ${args.id}`, content: [] }),
+      presentCall: (args) => ({ card: 'generic', title: `卸载连接器 ${args.id}`, content: [] }),
       presentResult: (_args, { isError, meta }) => ({
         card: 'generic',
-        title: isError ? '连接器卸载失败' : `已卸载 · ${(meta as { id?: string } | undefined)?.id || ''}`,
+        title: isError ? '连接器卸载失败' : `已卸载 ${(meta as { id?: string } | undefined)?.id || ''}`,
         content: [],
       }),
       async execute(args) {
@@ -203,7 +203,7 @@ export function createConnectorTools(deps: ConnectorToolDeps, limits: () => { ma
       presentCall: () => ({ card: 'generic', title: '已装连接器', content: [] }),
       presentResult: (_args, { isError, meta }) => ({
         card: 'generic',
-        title: isError ? '列出失败' : `已装连接器 · ${(meta as { items?: unknown[] } | undefined)?.items?.length ?? 0} 个`,
+        title: isError ? '列出失败' : `已安装 ${(meta as { items?: unknown[] } | undefined)?.items?.length ?? 0} 个连接器`,
         content: [],
       }),
       async execute() {

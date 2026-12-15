@@ -218,9 +218,9 @@ describe('first-fetch promise end to end (#3112)', () => {
     open.push(mounted)
 
     // The promise lands as soon as the first read reports a queued account.
-    await settle(mounted.container, (c) => textOf(c).includes('正在为你抓取内容'))
+    await settle(mounted.container, (c) => textOf(c).includes('正在抓取内容'))
     const text = textOf(mounted.container)
-    assert.ok(text.includes('正在为你抓取内容'), 'E2 title must render verbatim')
+    assert.ok(text.includes('正在抓取内容'), 'E2 title must render verbatim')
     assert.ok(
       text.includes('首次采集约需 1 分钟，完成后内容会自动出现在这里。'),
       'the one-minute promise is the dictionary sentence, verbatim',
@@ -241,7 +241,7 @@ describe('first-fetch promise end to end (#3112)', () => {
       'the collected work appears on its own — the settling poll re-read page 1',
     )
     assert.equal(
-      textOf(mounted.container).includes('正在为你抓取内容'),
+      textOf(mounted.container).includes('正在抓取内容'),
       false,
       'the promise must leave once content is on screen',
     )
@@ -270,7 +270,7 @@ describe('first-fetch promise end to end (#3112)', () => {
     await act(async () => {
       retry.dispatchEvent(new mounted.dom.window.MouseEvent('click', { bubbles: true }))
     })
-    await settle(mounted.container, (c) => textOf(c).includes('正在为你抓取内容'))
+    await settle(mounted.container, (c) => textOf(c).includes('正在抓取内容'))
     assert.equal(api.state.refreshCalls.length, 1, 'the retry re-enqueues through the refresh endpoint')
     assert.equal(api.state.refreshCalls[0].id, 'acc-1')
     assert.equal(
@@ -336,7 +336,7 @@ describe('first-fetch promise end to end (#3112)', () => {
     api.state.accounts = [{ id: 'acc-1', refresh_state: 'queued', post_count: 0 }]
     const mounted = await mountHarness(api, () => {})
     open.push(mounted)
-    await settle(mounted.container, (c) => textOf(c).includes('正在为你抓取内容'))
+    await settle(mounted.container, (c) => textOf(c).includes('正在抓取内容'))
     // The watch fired because the Host shipped HOST_INTERVAL; the production
     // default is only a fallback for a missing field, asserted by the unit gate.
     assert.equal(

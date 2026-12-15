@@ -482,7 +482,7 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   flex: none;
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   background: var(--dsw-alias-button-primary-fill);
   color: var(--dsw-alias-label-primary-foreground);
 }
@@ -564,7 +564,7 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   justify-content: center;
 }
 .omnimux-products-popover-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
 }
 .omnimux-products-lightbox-backdrop {
@@ -733,7 +733,6 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 8px;
   background: var(--dsw-alias-bg-layer-1);
 }

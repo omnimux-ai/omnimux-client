@@ -20,7 +20,7 @@ function getH(opts) {
 
 function resolveCardMeta(item, tr) {
   const title = resolveItemTitle(item, tr);
-  const desc = resolveItemDesc(item, tr) || '暂无描述';
+  const desc = resolveItemDesc(item, tr) || '';
   return { title, desc };
 }
 
@@ -80,7 +80,7 @@ export function renderMineCard(item, ...args) {
       h('div', { className: 'regular-card-desc' }, desc),
     ),
     isPreinstalled
-      ? h('span', { className: 'sh-tag green' }, badgeLabel)
+      ? h('span', { className: 'sh-tag builtin-quiet' }, badgeLabel)
       // exempt-ui01 mine card uninstall action trigger
       : h('button', {
           type: 'button',
@@ -129,11 +129,11 @@ export function renderRegularSection(opts) {
   // 搜索态：展示全量搜索结果大网格
   if (hasQuery) {
     const titleKey = 'workshop.searchResults';
+    const isEnQuery = typeof tr === 'function' ? tr('locale') === 'en' : false;
     return h('section', { className: 'regular-section' },
       h('div', { className: 'regular-header' },
         h('div', { className: 'regular-title-row' },
-          h('span', null, tr(titleKey) || '搜索结果'),
-          h('span', { className: 'regular-title-count' }, String(regularItems.length)),
+          h('span', null, tr(titleKey) || (isEnQuery ? 'Search results' : '搜索结果')),
         ),
       ),
       statusNode,
@@ -196,7 +196,6 @@ export function renderRegularSection(opts) {
         h('div', { className: 'regular-header', style: { marginBottom: '14px' } },
           h('div', { className: 'regular-title-row' },
             h('span', { className: 'omx-plaza-section-title' }, exploreMoreTitle),
-            h('span', { className: 'regular-title-count' }, String(exploreMore.length || regularItems.length)),
           ),
         ),
         h('div', { className: 'featured-grid cards-grid' },
@@ -244,7 +243,6 @@ export function renderRegularSection(opts) {
     const filteredExternal = activeFilter === 'official'
       ? []
       : externalItems.filter((it) => !activeFilter || getExtPlatform(it) === activeFilter);
-    const visibleCount = (showOfficial ? officialItems.length : 0) + filteredExternal.length;
 
     const filterChips = [
       { id: '', label: allPlatformLabel },
@@ -256,7 +254,6 @@ export function renderRegularSection(opts) {
       h('div', { className: 'regular-header' },
         h('div', { className: 'regular-title-row' },
           h('span', { className: 'omx-scenario-group-title' }, singleCategoryTitle),
-          h('span', { className: 'regular-title-count' }, String(visibleCount)),
         ),
       ),
       h('div', { className: 'omx-platform-filter-bar', role: 'group', 'aria-label': singleCategoryTitle },
@@ -277,7 +274,6 @@ export function renderRegularSection(opts) {
         showOfficial && officialItems.length > 0 ? h('div', { className: 'omx-scenario-group' },
           h('div', { className: 'omx-scenario-group-header' },
             h('span', { className: 'omx-scenario-group-title' }, officialSectionTitle),
-            h('span', { className: 'regular-title-count' }, String(officialItems.length)),
           ),
           h('div', { className: 'featured-grid cards-grid' },
             officialItems.map((item) => renderFeaturedCard(item, cardRenderOpts)),
@@ -286,7 +282,6 @@ export function renderRegularSection(opts) {
         filteredExternal.length > 0 ? h('div', { className: 'omx-scenario-group' },
           h('div', { className: 'omx-scenario-group-header' },
             h('span', { className: 'omx-scenario-group-title' }, externalSectionTitle),
-            h('span', { className: 'regular-title-count' }, String(filteredExternal.length)),
           ),
           h('div', { className: 'featured-grid cards-grid' },
             filteredExternal.map((item) => renderFeaturedCard(item, cardRenderOpts)),
@@ -300,7 +295,6 @@ export function renderRegularSection(opts) {
     h('div', { className: 'regular-header', style: { marginBottom: '14px' } },
       h('div', { className: 'regular-title-row' },
         h('span', { className: 'omx-plaza-section-title' }, singleCategoryTitle),
-        h('span', { className: 'regular-title-count' }, String(regularItems.length)),
       ),
     ),
     statusNode,
@@ -326,6 +320,25 @@ function resolveEffectHook(hooks) {
   if (hooks && typeof hooks.useEffect === 'function') return hooks.useEffect;
   if (typeof useEffect === 'function') return useEffect;
   return React.useEffect;
+}
+
+function renderChevronDownIcon(h) {
+  return h('svg', {
+    width: 12,
+    height: 12,
+    viewBox: '0 0 16 16',
+    fill: 'none',
+    className: 'pill-arrow',
+    'aria-hidden': 'true',
+  },
+    h('path', {
+      d: 'M4 6l4 4 4-4',
+      stroke: 'currentColor',
+      strokeWidth: '1.6',
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+    }),
+  );
 }
 
 function renderCheckIcon(h) {
@@ -422,7 +435,7 @@ export function MineToolbar(props) {
         onClick: toggleCatMenu,
       },
         h('span', null, catBtnText),
-        h('span', { className: 'pill-arrow', style: { fontSize: '10px' } }, '▾'),
+        renderChevronDownIcon(h),
       ),
       isCatOpen ? h('div', { className: 'mine-dropdown-menu', role: 'menu' },
         h('button', {
@@ -459,7 +472,7 @@ export function MineToolbar(props) {
           onClick: toggleSrcMenu,
         },
           h('span', null, srcBtnText),
-          h('span', { className: 'pill-arrow', style: { fontSize: '10px' } }, '▾'),
+          renderChevronDownIcon(h),
         ),
         isSrcOpen ? h('div', { className: 'mine-dropdown-menu', role: 'menu' },
           h('button', {
@@ -497,7 +510,8 @@ export function renderMineCardsList(filteredMine, opts) {
   const h = getH(opts);
   const { tr, setOpen, handleSwitchToggle } = opts;
   if (!filteredMine.length) {
-    const emptyPrompt = tr ? (tr('workshop.emptyMine') || '暂无已安装的 Skill') : '暂无已安装的 Skill';
+    const isEnMine = typeof tr === 'function' ? tr('locale') === 'en' : false;
+    const emptyPrompt = tr ? (tr('workshop.emptyMine') || (isEnMine ? 'No skills installed yet' : '暂无已安装的技能')) : (isEnMine ? 'No skills installed yet' : '暂无已安装的技能');
     return h('p', { className: 'sh-mkt-status' }, emptyPrompt);
   }
   return h('div', { className: 'regular-grid' },

@@ -370,7 +370,7 @@ test('真实套件 suite-social-content-team：装 5 条规则 + 7 个 Agent', a
     // 规则落点在显式选择的项目根
     assert.equal(installRes.json.rules.file, join(projectRoot, 'AGENTS.md'))
     const agentsMd = readFileSync(join(projectRoot, 'AGENTS.md'), 'utf8')
-    assert.match(agentsMd, /## 套件规则 · 社媒多模态内容创作工坊/)
+    assert.match(agentsMd, /## 套件规则：社媒多模态内容创作工坊/)
     assert.match(agentsMd, /失败处理由错误类型、可恢复性、成本和新增信息决定/)
     assert.equal(existsSync(join(home, '.agent-presets', 'social-content-team-content-copywriter', 'agent.cordis.yml')), true)
     assert.match(readFileSync(join(home, '.agent-presets', 'social-content-team-content-copywriter', 'agent.cordis.yml'), 'utf8'), /社媒文案专员/)

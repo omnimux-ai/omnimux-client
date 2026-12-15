@@ -397,9 +397,9 @@ export function safeTrySkillInSession(item) {
 }
 
 export const EXPERT_STATUS_CONFIG = {
-  enabled: { statusKey: 'expertMarket.enabled', defaultZh: '已入职', defaultEn: 'Employed', btnKey: 'expertMarket.disable', defaultBtn: '禁用', defaultBtnEn: 'Disable' },
-  available: { statusKey: 'expertMarket.available', defaultZh: '可聘用', defaultEn: 'Hireable', btnKey: 'expertMarket.install', defaultBtn: '安装', defaultBtnEn: 'Install' },
-  disabled: { statusKey: 'expertMarket.disabled', defaultZh: '已离职', defaultEn: 'Resigned', btnKey: 'expertMarket.install', defaultBtn: '安装', defaultBtnEn: 'Install' },
+  enabled: { statusKey: 'expertMarket.enabled', defaultZh: '已启用', defaultEn: 'Enabled', btnKey: 'expertMarket.disable', defaultBtn: '停用', defaultBtnEn: 'Disable' },
+  available: { statusKey: 'expertMarket.available', defaultZh: '未安装', defaultEn: 'Available', btnKey: 'expertMarket.install', defaultBtn: '安装', defaultBtnEn: 'Install' },
+  disabled: { statusKey: 'expertMarket.disabled', defaultZh: '已停用', defaultEn: 'Disabled', btnKey: 'expertMarket.install', defaultBtn: '安装', defaultBtnEn: 'Install' },
   system: { statusKey: 'expertMarket.system', defaultZh: '系统预置', defaultEn: 'System', btnKey: '', defaultBtn: '', defaultBtnEn: '' },
   custom: { statusKey: 'expertMarket.custom', defaultZh: '用户自建', defaultEn: 'Custom', btnKey: '', defaultBtn: '', defaultBtnEn: '' },
   coming_soon: { statusKey: 'expertMarket.comingSoon', defaultZh: '即将推出', defaultEn: 'Coming soon', btnKey: '', defaultBtn: '', defaultBtnEn: '' },
@@ -421,7 +421,7 @@ export function getExpertLocalizedNames(item, isEn) {
 export function getExpertStatusText(conf, tr, isEn) {
   const statusVal = tr(conf.statusKey);
   const fallback = isEn ? conf.defaultEn : conf.defaultZh;
-  return '[ ' + (statusVal || fallback) + ' ]';
+  return statusVal || fallback;
 }
 
 export function resolveIntroHeading(isExpertTab, isEn, tr, isPluginsTab) {
@@ -435,7 +435,7 @@ export function resolveIntroHeading(isExpertTab, isEn, tr, isPluginsTab) {
     const defaultZh = '专家市场';
     return tr('expertMarket.title') || (isEn ? defaultEn : defaultZh);
   }
-  return tr('workshop.title') || 'Skill';
+  return tr('workshop.title') || (isEn ? 'Skills & Experts' : '技能与专家');
 }
 
 export function resolveIntroSubtitle(isExpertTab, isEn, tr, isPluginsTab) {
@@ -445,8 +445,8 @@ export function resolveIntroSubtitle(isExpertTab, isEn, tr, isPluginsTab) {
     return tr('pluginsColumn.subtitle') || (isEn ? defaultEn : defaultZh);
   }
   if (isExpertTab) {
-    const defaultEn = 'Discover and install AI Agents to extend your workspace';
-    const defaultZh = '发现并安装AI代理以扩展您的工作区';
+    const defaultEn = 'Browse and enable specialized AI Agents';
+    const defaultZh = '浏览并启用专业 AI 专家角色';
     return tr('expertMarket.subtitle') || (isEn ? defaultEn : defaultZh);
   }
   return tr('workshop.subtitle');
@@ -454,10 +454,10 @@ export function resolveIntroSubtitle(isExpertTab, isEn, tr, isPluginsTab) {
 
 export function resolvePlaceholderText(isExpertTab, isEn, mainTab, tr, isPluginsTab) {
   if (isPluginsTab || mainTab === 'plugins') {
-    return tr('pluginsColumn.searchPlaceholder') || (isEn ? 'Search all plugins...' : '搜索全部插件...');
+    return tr('pluginsColumn.searchPlaceholder') || (isEn ? 'Search all plugins' : '搜索全部插件');
   }
   if (isExpertTab) {
-    return tr('expertMarket.searchPlaceholder') || (isEn ? 'Search all experts...' : '搜索全部专家');
+    return tr('expertMarket.searchPlaceholder') || (isEn ? 'Search all experts' : '搜索全部专家');
   }
   const key = mainTab === 'mine' ? 'workshop.searchMinePlaceholder' : 'workshop.searchPlaceholder';
   return tr(key);
@@ -566,12 +566,12 @@ export async function executeToggleExpert(item, state, apiFn) {
   try {
     const res = await runApi(action, { id: item.id });
     if (res && res.ok === false) {
-      throw new Error(res.error || (isEnabled ? '禁用专家失败' : '安装专家失败'));
+      throw new Error(res.error || (isEnabled ? '停用专家失败' : '安装专家失败'));
     }
     const finalStatus = res ? (res.status || nextStatus) : nextStatus;
     setSingleExpertStatus(state.setExpertMarketItems, item.id, finalStatus);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err || (isEnabled ? '禁用专家失败' : '安装专家失败'));
+    const message = err instanceof Error ? err.message : String(err || (isEnabled ? '停用专家失败' : '安装专家失败'));
     console.warn(`[omnimux-market] ${action}(${item.id}) failed: ${message}`);
     setSingleExpertStatus(state.setExpertMarketItems, item.id, item.status);
     if (typeof state.setExpertMarketError === 'function') state.setExpertMarketError(message);

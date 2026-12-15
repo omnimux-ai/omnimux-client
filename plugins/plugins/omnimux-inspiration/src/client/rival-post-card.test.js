@@ -623,9 +623,7 @@ describe('RivalPostCard — 结构化增速胶囊（#3113 §3.3）', () => {
     ])
     try {
       const pill = mounted.container.querySelector('.omnimux-rival-vpill')
-      assert.equal(pill?.textContent.trim(), '均速 1.8k/h')
-      assert.ok(pill.classList.contains('average'), 'average pill takes the weakened style class')
-      assert.ok(!pill.querySelector('svg'), 'average pill carries no trend icon')
+      assert.equal(pill, null, 'routine baseline average tier omits cover pill')
     } finally {
       await mounted.unmount()
     }

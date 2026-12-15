@@ -1112,7 +1112,7 @@ function catalogCard(item, categoryTitle) {
         id: item.id,
         slug: item.id,
         name: item.title,
-        description: subtitle ? `${subtitle} · ${summary}` : summary,
+        description: subtitle ? `${subtitle}：${summary}` : summary,
         iconUrl: item.avatar || '',
         category: item.category,
         categoryLabel: categoryTitle,

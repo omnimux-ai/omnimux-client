@@ -3,7 +3,7 @@
  */
 export const GENERATION_SOURCES = [
   { id: 'all', labelKey: 'generations.source.all', defaultLabel: '全部' },
-  { id: 'agent', labelKey: 'generations.source.agent', defaultLabel: '智能体' },
+  { id: 'agent', labelKey: 'generations.source.agent', defaultLabel: '对话' },
   { id: 'image', labelKey: 'generations.source.image', defaultLabel: '图像生成' },
   { id: 'canvas', labelKey: 'generations.source.canvas', defaultLabel: '画布' },
 ]
@@ -43,5 +43,5 @@ export function resolveArtifactSource(artifact) {
 export function getSourceBadgeText(sourceKey, t) {
   if (sourceKey === 'canvas') return t('generations.source.canvas') || '画布'
   if (sourceKey === 'image') return t('generations.source.image') || '图像生成'
-  return t('generations.source.agent') || '智能体'
+  return t('generations.source.agent') || '对话'
 }

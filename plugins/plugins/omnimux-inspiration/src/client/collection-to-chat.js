@@ -169,7 +169,7 @@ export function revealConversation(windowObject, sessionId = '', onError) {
 const INVALID_FILE_NAME = /[\\/:*?"<>|\u0000-\u001f]/g
 
 /**
- * `{collection title} · 灵感库合集.md`, safe for a native composer upload.
+ * `{collection title}-灵感库合集.md`, safe for a native composer upload.
  * @param {{ id?: unknown, title?: unknown } | null | undefined} collection
  * @returns {string}
  */
@@ -184,7 +184,7 @@ export function collectionFileName(collection) {
     return `灵感库合集-${idPart || 'collection'}.md`
   }
   const safe = raw.slice(0, 60).trim() || '灵感库合集'
-  return `${safe} · 灵感库合集.md`
+  return `${safe}-灵感库合集.md`
 }
 
 /**

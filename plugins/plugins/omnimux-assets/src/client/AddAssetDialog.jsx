@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, DropdownSelect, IconButton, InputField, ModalDialog } from 'dsh-ui-kit'
-import { FileIcon, FolderIcon } from './icons.jsx'
+import { ChevronDownIcon, ChevronRightIcon, CloseIcon, FileIcon, FolderIcon } from './icons.jsx'
 import { clampUtf16Safe } from './format.js'
 
 export const ASSET_TYPE_KEYS = ['character', 'scene', 'style', 'prop', 'knowledge', 'custom']
@@ -136,7 +136,7 @@ export function AddAssetDialog({ t, busy, presetType = 'character', error, onCan
             disabled={busy}
             onChange={setType}
           />
-          <span className="omnimux-assets-type-sep" aria-hidden="true">|</span>
+          <span className="omnimux-assets-type-sep" aria-hidden="true" />
           <InputField
             className="omnimux-assets-desc-field"
             value={description}
@@ -171,16 +171,13 @@ export function AddAssetDialog({ t, busy, presetType = 'character', error, onCan
               <li key={file.real_path}>
                 {isFolderFile(file) ? <FolderIcon size={14} /> : <FileIcon size={14} />}
                 <span className="omnimux-assets-filelist-name" title={file.real_path}>{fileDisplayName(file.real_path)}</span>
-                {isFolderFile(file) ? (
-                  <Badge size="sm" shape="capsule" variant="neutral" className="omnimux-assets-folder-badge">{t('add.folderBadge')}</Badge>
-                ) : null}
                 <IconButton
                   variant="ghost"
                   size="xs"
                   aria-label={t('mapping.remove')}
                   onClick={() => { setFiles((current) => current.filter((row) => row.real_path !== file.real_path)) }}
                 >
-                  × {/* exempt-ui04: 历史存量待迁移为矢量SVG */}
+                  <CloseIcon size={12} />
                 </IconButton>
               </li>
             ))}
@@ -188,7 +185,9 @@ export function AddAssetDialog({ t, busy, presetType = 'character', error, onCan
         ) : null}
         <div>
           <Button variant="ghost" size="sm" onClick={() => { setTagsOpen(!tagsOpen) }}>
-            {tagsOpen ? '▾' : '▸'} {t('add.tags')}
+            {tagsOpen ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}
+            {' '}
+            {t('add.tags')}
           </Button>
           {tagsOpen ? (
             <div>
@@ -202,7 +201,7 @@ export function AddAssetDialog({ t, busy, presetType = 'character', error, onCan
                       aria-label={t('mapping.remove')}
                       onClick={() => { setTags(tags.filter((item) => item !== tag)) }}
                     >
-                      × {/* exempt-ui04: 历史存量待迁移为矢量SVG */}
+                      <CloseIcon size={12} />
                     </IconButton>
                   </Badge>
                 ))}

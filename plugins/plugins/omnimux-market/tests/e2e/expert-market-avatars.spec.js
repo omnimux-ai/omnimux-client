@@ -79,7 +79,7 @@ test('E2E 专家市场卡片头像渲染：10 位 SOP 电商专家均以确定�
     assert.doesNotMatch(imgNode.props.src, /\.png$/, '严禁出现写实 PNG 封面')
 
     const statusNode = cardVNode.children.find((c) => c?.props?.className?.includes('expert-card-status'))
-    assert.equal(statusNode?.children?.[0], '[ 可聘用 ]')
+    assert.equal(statusNode?.children?.[0], '未安装')
     const stagePill = statusNode?.children?.find((c) => c?.props?.className === 'expert-card-stage')
     assert.ok(stagePill, `${exp.id} 市场专家应显示 SOP 阶段标签`)
   }

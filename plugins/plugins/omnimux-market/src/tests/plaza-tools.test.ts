@@ -53,8 +53,8 @@ test('PLAZA_PROMPT_LINES require composer chips and persist attachment', () => {
   assert.match(text, /SKILL REQUEST FIRST/)
   assert.doesNotMatch(text, /Do not call plaza_search and skillhub_search in the same user message/)
   assert.match(text, /ask_user_question/)
-  assert.match(text, /id · /)
-  assert.match(text, /skip · 不用专家/)
+  assert.match(text, /id - /)
+  assert.match(text, /skip - 不用专家/)
   assert.match(text, /plaza_summon\(\{ id \}\)/)
   assert.match(text, /persists the expert/)
   assert.match(text, /Copy each expert option label VERBATIM/)
@@ -137,12 +137,12 @@ test('plaza_search model render lists catalog id labels so chips are not invente
   const result = await byName.plaza_search.execute({ query: '' }) as { items: Item[] }
   const rendered = byName.plaza_search.output.render({}, result) as Array<{ text?: string }>
   const text = rendered.map((block) => block.text || '').join('\n')
-  assert.match(text, /exp-product-management · 产品管理专家/)
-  assert.match(text, /exp-legal · 法务顾问/)
-  assert.match(text, /skip · 不用专家/)
+  assert.match(text, /exp-product-management - 产品管理专家/)
+  assert.match(text, /exp-legal - 法务顾问/)
+  assert.match(text, /skip - 不用专家/)
   assert.match(text, /禁止发明 id/)
   const standalone = renderPlazaSearch({ items: result.items })
-  assert.match(standalone, /label=`exp-product-management · 产品管理专家`/)
+  assert.match(standalone, /label=`exp-product-management - 产品管理专家`/)
 })
 
 test('zero hits return an empty items array, not an error object', async () => {

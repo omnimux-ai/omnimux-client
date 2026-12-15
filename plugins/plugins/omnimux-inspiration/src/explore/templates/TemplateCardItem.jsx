@@ -231,7 +231,7 @@ export function TemplateCardItem({ template, onSelect, onOpenDetail, locale, t }
             type="button"
             className="omnimux-trending-recreate-btn"
             onClick={handleRecreateClick}
-            aria-label={`${actionText}：${title}`}
+            aria-label={`${actionText}${isEn ? ': ' : '：'}${title}`}
           >
             <span className="omnimux-trending-recreate-icon" aria-hidden="true">
               {actionIcon}

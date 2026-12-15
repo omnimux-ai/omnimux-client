@@ -169,7 +169,7 @@ export function parseDocAnalysis(rawValue) {
 export function renderPlainBreakdownText(value) {
   return text(value)
     .replace(/(^|\n)[ \t]*(?:#{1,6})[ \t]*/g, '$1')
-    .replace(/(^|\n)[ \t]*(?:[*-]|\d+[.)])[ \t]+/g, '$1· ')
+    .replace(/(^|\n)[ \t]*(?:[*-]|\d+[.)])[ \t]+/g, '$1• ')
     .replace(/[*_]{2}/g, '')
     .replace(/(^|\n)[ \t]*>[ \t]?/g, '$1')
     .replace(/[ \t]+\n/g, '\n')

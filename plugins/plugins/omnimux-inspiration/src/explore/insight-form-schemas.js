@@ -167,7 +167,7 @@ export const INSIGHT_SCHEMAS = {
 
   'amazon-a-plus': {
     id: 'amazon-a-plus',
-    titleZh: '亚马逊 A+ 内容简介',
+    titleZh: '亚马逊 A+ 内容方案',
     titleEn: 'Amazon A+ Content Brief',
     descZh: '打造高转化图文版块，提炼差异化卖点与视觉模块排布',
     descEn: 'Structure compelling Amazon EBC / A+ content modules and key messages',
@@ -400,7 +400,7 @@ export const INSIGHT_SCHEMAS = {
 
   'title-optimization': {
     id: 'title-optimization',
-    titleZh: '产品列表标题优化',
+    titleZh: '商品标题优化',
     titleEn: 'Listing Title SEO & Conversion Optimization',
     descZh: '结合平台算法与关键词搜索权重，重构高点击、高排名的商品标题',
     descEn: 'Optimize listing title for algorithm ranking, keyword relevance, and CTR',

@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react'
-import { Badge, Button, IconButton } from 'dsh-ui-kit'
+import { Button, IconButton } from 'dsh-ui-kit'
 import { Check, FileText, Film, Folder, Image as ImageIcon, Layers, Play } from 'lucide-react'
 import { pickCoverSrc } from './api.js'
 import { buildCardMenuItems } from './card-actions.js'
@@ -105,9 +105,9 @@ export function InspirationListView({
               </div>
 
               <div className="omnimux-inspiration-list-meta">
-                <Badge size="xs" variant="neutral">
+                <span className="omnimux-inspiration-list-count">
                   {t('list.collectionCount').replace('{n}', String(count))}
-                </Badge>
+                </span>
               </div>
 
               <div className="omnimux-inspiration-list-actions" onClick={(e) => e.stopPropagation()}>
@@ -224,9 +224,9 @@ export function InspirationListView({
               ) : analyzing ? (
                 <span className="omnimux-inspiration-list-status is-busy">{t('list.analyzing')}</span>
               ) : analyzed ? (
-                <span className="omnimux-inspiration-list-status is-done">{t('list.analyzed')}</span>
+                <span className="omnimux-inspiration-list-meta-text is-done">{t('list.analyzed')}</span>
               ) : null}
-              {variantLabel ? <span className="omnimux-inspiration-list-tag">{variantLabel}</span> : null}
+              {variantLabel ? <span className="omnimux-inspiration-list-meta-text">{variantLabel}</span> : null}
               <span className="omnimux-inspiration-list-platform">{platform}</span>
               {viewsText ? <span className="omnimux-inspiration-list-views">{viewsText}</span> : null}
               {createdText ? <span className="omnimux-inspiration-list-time">{createdText}</span> : null}

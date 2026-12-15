@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Button, InputField } from 'dsh-ui-kit'
+import { ChevronDown } from 'lucide-react'
 
 /**
  * Collapsible custom-tags field. Collapsed by default; trigger toggles the InputField.
@@ -28,7 +29,7 @@ export function CollapsibleTagsField({ t, value, disabled = false, onChange }) {
           className={`omnimux-inspiration-tags-toggle-chevron${expanded ? ' is-open' : ''}`}
           aria-hidden="true"
         >
-          ▾
+          <ChevronDown size={14} />
         </span>
       </Button>
       {expanded ? (

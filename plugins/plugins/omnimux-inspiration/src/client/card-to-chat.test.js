@@ -75,9 +75,9 @@ it('omits missing facts instead of inventing them', () => {
 })
 
 it('sanitises the attachment file name', () => {
-  assert.equal(cardFileName(ROW), '竖屏口播：三秒钩子 · 灵感卡-card_1.md')
-  assert.equal(cardFileName({ id: 'x1', title: 'a/b\\c:d*e?f"g<h>i|j' }), 'a-b-c-d-e-f-g-h-i-j · 灵感卡-x1.md')
-  assert.equal(cardFileName({ id: 'x1' }), '灵感卡片 · 灵感卡-x1.md')
+  assert.equal(cardFileName(ROW), '竖屏口播：三秒钩子-灵感卡-card_1.md')
+  assert.equal(cardFileName({ id: 'x1', title: 'a/b\\c:d*e?f"g<h>i|j' }), 'a-b-c-d-e-f-g-h-i-j-灵感卡-x1.md')
+  assert.equal(cardFileName({ id: 'x1' }), '灵感卡片-灵感卡-x1.md')
   // Same title, different cards must not collide — the id keeps the name unique.
   assert.notEqual(cardFileName({ id: 'a1', title: '同名' }), cardFileName({ id: 'b2', title: '同名' }))
 })
@@ -101,12 +101,12 @@ it('mounts exactly one Markdown attachment on the current composer', async () =>
   assert.equal(result.ok, true)
   assert.equal(revealed, 1, 'the conversation is revealed only after the mount')
   assert.equal(files.state.added.length, 1)
-  assert.equal(files.state.added[0].name, '竖屏口播：三秒钩子 · 灵感卡-card_1.md')
+  assert.equal(files.state.added[0].name, '竖屏口播：三秒钩子-灵感卡-card_1.md')
   assert.equal(files.state.added[0].type, 'text/markdown')
 })
 
 it('reports a duplicate instead of mounting the same card twice', async () => {
-  const files = recordingFiles(['竖屏口播：三秒钩子 · 灵感卡-card_1.md'])
+  const files = recordingFiles(['竖屏口播：三秒钩子-灵感卡-card_1.md'])
   const result = await addCardToSession(ROW, { t, sessionId: 'sess-1', nativeFiles: files.api, reveal() {} })
   assert.deepEqual(result, { ok: true, duplicate: true })
   assert.equal(files.state.added.length, 0)

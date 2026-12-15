@@ -444,7 +444,7 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     const initialTree = await renderAndFlush()
     const discoverTabBtn = collectNodes(
       initialTree,
-      (n) => n.type === 'button' && n.props?.className?.split(' ').includes('nav-tab') && collectNodes(n, (c) => c.type === 'span' && c.children?.includes('Skill')).length > 0,
+      (n) => n.type === 'button' && n.props?.className?.split(' ').includes('nav-tab') && collectNodes(n, (c) => c.type === 'span' && c.children?.includes('技能')).length > 0,
     )[0]
     const pluginsTabBtn = collectNodes(
       initialTree,

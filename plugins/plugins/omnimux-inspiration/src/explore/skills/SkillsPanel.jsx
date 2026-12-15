@@ -231,7 +231,7 @@ export function SkillsPanel({
             <section className="omnimux-creatify-section" aria-label="探索更多" data-omnimux-section="explore-more">
               <div className="omnimux-creatify-section-header">
                 <span className="omnimux-creatify-section-title">
-                  {t('skills.section.exploreMore', '探索更多')} ({exploreMore.length})
+                  {t('skills.section.exploreMore', '探索更多')}
                 </span>
               </div>
               <div className="omnimux-skills-grid">

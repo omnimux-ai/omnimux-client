@@ -44,9 +44,10 @@ function stop(e) {
 function VelocityPill({ velocity, surface, t }) {
   // §3.3：文案经字典派生（Host 只下发 tier/vph/multiplier 事实），
   // 旧形态直传 `text` 的字样仍原样显示。
+  const tier = String(velocity?.tier || 'watch')
+  if (tier === 'watch' || tier === 'average') return null
   const text = rivalVelocityText(velocity, t)
   if (!text) return null
-  const tier = String(velocity.tier || 'watch')
   const trend = tier === 'hot' || tier === 'rising'
   return (
     <span className={`omnimux-rival-vpill ${surface} ${tier}`}>

@@ -21,9 +21,10 @@ test('E2E-1 源码契约：FeaturedCard 深度集成极光流光色彩算法', (
   assert.doesNotMatch(featuredSrc, /coverSrc = `\/omnimux\/assets\/skill-card-covers/);
 });
 
-test('E2E-2 样式契约：点阵层升级为 14px 精致微孔光栅覆盖', () => {
-  assert.match(cssSrc, /\.omnimux-creatify-dot-overlay\s*\{/);
-  assert.match(cssSrc, /background-size:\s*14px 14px/);
+test('E2E-2 样式契约：极光卡片去除冗杂点阵遮罩层并保留氛围微光层', () => {
+  assert.doesNotMatch(cssSrc, /\.omnimux-creatify-dot-overlay\s*\{/);
+  assert.doesNotMatch(featuredSrc, /omnimux-creatify-dot-overlay/);
+  assert.match(cssSrc, /\.omx-skill-card-aura\s*\{/);
 });
 
 test('E2E-3 视觉算法全量技能覆盖：120+ 技能卡片随机/散列生成高颜值极光流光', () => {

@@ -733,7 +733,7 @@ export const INSPIRATION_CSS = `
   border-radius: 6px;
   background: var(--dsw-alias-bg-layer-1, rgba(0, 0, 0, 0.62));
   color: var(--dsw-alias-label-secondary, #d4d4d4);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 15px;
   text-align: left;
   display: -webkit-box;
@@ -939,7 +939,7 @@ export const INSPIRATION_CSS = `
   height: 20px;
   padding: 0 8px;
   border-radius: 9999px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--dsw-specific-media-fg, #fff);
   background: var(--dsw-alias-bg-mask-1, rgba(0,0,0,.6));
@@ -1020,7 +1020,7 @@ export const INSPIRATION_CSS = `
   height: 18px;
   margin-top: 6px;
   min-width: 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--dsw-alias-label-tertiary);
 }
@@ -1464,7 +1464,7 @@ export const INSPIRATION_CSS = `
   color: var(--dsw-alias-label-tertiary);
 }
 .omnimux-inspiration-creator-handle {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
 }
 .omnimux-inspiration-detail-body {
@@ -1581,7 +1581,7 @@ export const INSPIRATION_CSS = `
 .omnimux-post-source, .omnimux-post-analysis-scroll { scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l2) transparent; }
 .omnimux-post-author { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; font-size: 14px; }
 .omnimux-post-avatar { width: 40px; height: 40px; flex: 0 0 40px; display: grid; place-items: center; border-radius: 50%; background: var(--dsw-alias-bg-layer-2); font-size: 16px; }
-.omnimux-post-meta { display: flex; gap: 8px; flex-wrap: wrap; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.7; }
+.omnimux-post-meta { display: flex; gap: 8px; flex-wrap: wrap; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.7; }
 .omnimux-post-source-link { display: inline-flex; margin-left: auto; color: var(--dsw-alias-label-secondary); padding: 8px; }
 .omnimux-post-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.9; color: var(--dsw-alias-label-primary); }
 .omnimux-post-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -1596,9 +1596,8 @@ export const INSPIRATION_CSS = `
 .omnimux-post-image-open > span { display: contents; }
 .omnimux-post-image-caption { position: absolute; right: 12px; bottom: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12px; }
 .omnimux-post-carousel-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-.omnimux-post-carousel-chip { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 11px; }
-.omnimux-post-carousel-hint { margin-left: auto; color: var(--dsw-alias-label-secondary); font-size: 11px; }
-.omnimux-post-carousel-warning { margin-left: auto; color: var(--dsw-alias-state-warn-primary); font-size: 11px; }
+.omnimux-post-carousel-hint { margin-left: auto; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.omnimux-post-carousel-warning { margin-left: auto; color: var(--dsw-alias-state-warn-primary); font-size: 12px; }
 .omnimux-post-carousel.is-fallback .omnimux-post-asset-footer p { color: var(--dsw-alias-label-secondary); }
 .omnimux-post-carousel-viewport { position: relative; width: 100%; height: min(400px, 48vh); min-height: 220px; border-radius: 12px; overflow: hidden; background: var(--dsw-alias-bg-base); outline: none; touch-action: pan-y; cursor: grab; }
 .omnimux-post-carousel-viewport:active { cursor: grabbing; }
@@ -1614,13 +1613,13 @@ export const INSPIRATION_CSS = `
 .omnimux-post-carousel-nav:disabled { opacity: .3; }
 .omnimux-post-carousel-nav.is-prev { left: 10px; }
 .omnimux-post-carousel-nav.is-next { right: 10px; }
-.omnimux-post-carousel-counter { position: absolute; top: 12px; right: 12px; z-index: 3; padding: 4px 9px; border-radius: 999px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 11px; }
+.omnimux-post-carousel-counter { position: absolute; top: 12px; right: 12px; z-index: 3; padding: 4px 9px; border-radius: 999px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12px; }
 .omnimux-post-carousel-dots { position: absolute; left: 50%; bottom: 12px; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 999px; background: var(--dsw-alias-bg-layer-1); transform: translateX(-50%); }
 .omnimux-post-carousel-dot { width: 6px; height: 6px; min-width: 0; min-height: 0; padding: 0; border-radius: 50%; background: var(--dsw-alias-label-secondary); opacity: .6; transition: width var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-spatial, cubic-bezier(0.32, 0.72, 0, 1)), background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)); }
 .omnimux-post-carousel-dot.is-active { width: 16px; border-radius: 3px; background: var(--dsw-alias-label-primary); opacity: 1; }
-.omnimux-post-lightbox-counter { min-width: 34px; text-align: center; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.omnimux-post-lightbox-counter { min-width: 34px; text-align: center; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .omnimux-post-asset-footer { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 14px 0 4px; font-size: 13px; }
-.omnimux-post-asset-footer p { margin: 4px 0 0; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.omnimux-post-asset-footer p { margin: 4px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .omnimux-post-analysis-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 22px 26px 14px; }
 .omnimux-post-analysis-header h3 { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 0; }
 .omnimux-post-targets { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 22px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
@@ -1630,7 +1629,7 @@ export const INSPIRATION_CSS = `
 .omnimux-post-direction { display: flex; align-items: flex-start; gap: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; padding: 13px 14px; cursor: pointer; }
 .omnimux-post-direction input { margin-top: 4px; accent-color: var(--dsw-alias-brand-primary); }
 .omnimux-post-direction strong { font-size: 13px; font-weight: 500; display: block; }
-.omnimux-post-direction small { font-size: 11px; color: var(--dsw-alias-label-secondary); display: block; margin-top: 4px; line-height: 1.7; }
+.omnimux-post-direction small { font-size: 12px; color: var(--dsw-alias-label-secondary); display: block; margin-top: 4px; line-height: 1.7; }
 .omnimux-post-result { border-top: 1px solid var(--dsw-alias-border-l1); margin-top: 24px; padding-top: 16px; font-size: 13px; line-height: 1.85; }
 .omnimux-post-analysis-summary { margin: 12px 0 20px; line-height: 1.9; }
 .omnimux-post-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -1639,7 +1638,7 @@ export const INSPIRATION_CSS = `
 .omnimux-post-reference-bar { display: flex; gap: 16px; justify-content: space-between; align-items: center; flex-shrink: 0; min-height: 68px; padding: 14px 28px; border-top: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); font-size: 12px; }
 .omnimux-post-reference-bar > div { min-width: 0; }
 .omnimux-post-reference-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 5px; color: var(--dsw-alias-label-secondary); }
-.omnimux-post-reference-chips span { border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; padding: 2px 6px; font-size: 11px; }
+.omnimux-post-reference-chips span { border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; padding: 2px 6px; font-size: 12px; }
 .omnimux-post-lightbox { max-width: 100%; height: 100%; }
 .omnimux-post-lightbox-tools { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 14px; }
 .omnimux-post-lightbox-tools a { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-left: 12px; }
@@ -1654,7 +1653,7 @@ export const INSPIRATION_CSS = `
 .omnimux-post-purpose { display: flex; flex-wrap: wrap; gap: 4px; }
 .omnimux-post-clip { border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; margin: 0; padding: 14px; }
 .omnimux-post-clip legend { padding: 0 4px; font-size: 12px; }
-.omnimux-post-clip p { font-size: 11px; line-height: 1.8; color: var(--dsw-alias-label-secondary); }
+.omnimux-post-clip p { font-size: 12px; line-height: 1.8; color: var(--dsw-alias-label-secondary); }
 .omnimux-post-clip > div { display: flex; align-items: end; gap: 8px; }
 .omnimux-post-clip label { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; flex: 1; }
 .omnimux-post-draft-field { display: flex; flex-direction: column; gap: 10px; }
@@ -1666,7 +1665,7 @@ export const INSPIRATION_CSS = `
 .omnimux-inspiration-modal-script-list li { display: flex; align-items: start; gap: 8px; margin: 10px 0; }
 .omnimux-inspiration-shot-card { padding: 14px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
 .omnimux-inspiration-shot-card h4 { margin: 8px 0; }
-.omnimux-inspiration-shot-prompt { font-size: 11px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.omnimux-inspiration-shot-prompt { font-size: 12px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .omnimux-post-embed { display: block; width: 100%; height: 400px; border: 0; }
 dialog.omnimux-inspiration-preview-layer { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; }
 dialog.omnimux-inspiration-preview-layer::backdrop { background: transparent; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
@@ -1765,7 +1764,7 @@ dialog.omnimux-inspiration-preview-layer::backdrop { background: transparent; ba
   color: var(--dsw-alias-label-primary, #ffffff);
 }
 .omnimux-inspiration-share-hint {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.4;
   color: var(--dsw-alias-label-tertiary, #888888);
   margin: 0 0 10px;
@@ -1816,7 +1815,7 @@ dialog.omnimux-inspiration-preview-layer::backdrop { background: transparent; ba
   min-width: 0;
 }
 .omnimux-inspiration-share-tip {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-state-warn-primary, #f59e0b);
   margin-bottom: 10px;
   padding: 4px 8px;
@@ -1850,7 +1849,7 @@ dialog.omnimux-inspiration-preview-layer::backdrop { background: transparent; ba
   outline: none;
 }
 .omnimux-inspiration-share-meta {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary, #888888);
   display: flex;
   justify-content: space-between;
@@ -2225,14 +2224,6 @@ dialog.omnimux-inspiration-preview-layer::backdrop { background: transparent; ba
   gap: 8px;
   font-variant-numeric: tabular-nums;
 }
-.omnimux-post-model-tag {
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-1));
-  border: 1px solid var(--dsw-alias-border-l2);
-  font-size: 11px;
-  color: var(--dsw-alias-label-secondary);
-}
 .omnimux-post-analyze-actions {
   display: flex;
   align-items: center;
@@ -2383,12 +2374,14 @@ dialog.omnimux-inspiration-preview-layer::backdrop { background: transparent; ba
   color: var(--dsw-alias-label-tertiary);
   font-variant-numeric: tabular-nums;
 }
-.omnimux-inspiration-list-tag {
-  padding: 2px 6px;
-  border-radius: 6px;
-  font-size: 11px;
-  background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-base));
-  border: 1px solid var(--dsw-alias-border-l2);
+.omnimux-inspiration-list-count,
+.omnimux-inspiration-list-meta-text {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.omnimux-inspiration-list-meta-text.is-done {
   color: var(--dsw-alias-label-secondary);
 }
 .omnimux-inspiration-list-platform,
@@ -2401,7 +2394,7 @@ dialog.omnimux-inspiration-preview-layer::backdrop { background: transparent; ba
   align-items: center;
   padding: 2px 7px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -2665,7 +2658,7 @@ dialog.omnimux-inspiration-preview-layer::backdrop { background: transparent; ba
   height: 22px;
   padding: 0 10px;
   border-radius: 9999px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   font-weight: 500;
   background: var(--dsw-static-neutral-900);

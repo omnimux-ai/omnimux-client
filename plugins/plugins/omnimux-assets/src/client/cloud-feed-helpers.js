@@ -155,6 +155,20 @@ export function directMediaUrl(value) {
   return /^https:\/\//i.test(url) ? url : ''
 }
 
+/** @param {unknown} value */
+export function cleanCloudDisplayText(value) {
+  const raw = String(value ?? '').trim()
+  if (!raw) return ''
+  const parts = raw
+    .split(/\s*\u00b7\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  while (parts.length > 1 && /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(parts[parts.length - 1])) {
+    parts.pop()
+  }
+  return parts.join(' ').replace(/\s{2,}/g, ' ').trim()
+}
+
 /**
  * Normalize one catalog row for rendering.
  *

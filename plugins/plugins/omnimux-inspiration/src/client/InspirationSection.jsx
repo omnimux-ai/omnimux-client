@@ -309,8 +309,7 @@ export function InspirationSection({ t, active }) {
     if (!item) return
     if (!options?.background) setCollectionId(item.collection_id || '')
     handleImportSuccess(item, options)
-    showToast(t('add.importedToast'), { tone: 'info' })
-  }, [handleImportSuccess, showToast, t])
+  }, [handleImportSuccess, setCollectionId])
 
   const libraryCollections = useInspirationCollections({ feed, collectionId, setCollectionId, t, showToast })
 
@@ -739,8 +738,6 @@ export function InspirationSection({ t, active }) {
           {t('add.btn')}
         </Button>
       </div>
-
-      <Divider />
 
       {/* 吸附栈：一级 Tab 工具栏（骨架契约 §二·补，Issue 1977） */}
       <div className="omx-stage-sticky" ref={toolbarRef}>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, IconButton } from 'dsh-ui-kit'
+import { Button, IconButton } from 'dsh-ui-kit'
 import { activateRowKeydown } from './a11y.js'
 import { AudioIcon, EditIcon, FileIcon, FolderIcon, PlayIcon, RevealLocationIcon, VideoIcon } from './icons.jsx'
 import { listAssetFiles, previewUrl, revealAssetEntry } from './api.js'
@@ -240,15 +240,6 @@ function MediaCard({ t, title, kind, src, onOpen, onReveal }) {
   }, [src, kind])
   const showImage = kind === 'image' && Boolean(src) && !broken
   const showVideo = kind === 'video' && Boolean(src) && !broken
-  // A rendered thumbnail already states its own media type, so the badge is
-  // reserved for the entries whose type cannot be read off the card face.
-  const badge = kind === 'folder'
-    ? t('detail.folder')
-    : kind === 'audio'
-      ? t('media.audio')
-      : kind === 'file'
-        ? t('detail.file')
-        : ''
   const revealable = typeof onReveal === 'function'
 
   const handleReveal = (event) => {
@@ -302,32 +293,27 @@ function MediaCard({ t, title, kind, src, onOpen, onReveal }) {
                   : <FileIcon size={22} />}
           </div>
         ) : null}
-        {badge || revealable ? (
+        {revealable ? (
           <div className="omnimux-assets-card-corner">
-            {badge ? (
-              <Badge size="sm" shape="capsule" className="omnimux-assets-badge">{badge}</Badge>
-            ) : null}
-            {revealable ? (
-              <IconButton
-                variant="ghost"
-                size="xs"
-                className="omnimux-assets-reveal"
-                aria-label={t('browse.revealLocation')}
-                title={t('browse.revealLocation')}
-                onClick={handleReveal}
-                onMouseDown={(event) => event.stopPropagation()}
-                onPointerDown={(event) => event.stopPropagation()}
-                onKeyDown={(event) => {
-                  event.stopPropagation()
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    handleReveal(event)
-                  }
-                }}
-              >
-                <RevealLocationIcon size={14} />
-              </IconButton>
-            ) : null}
+            <IconButton
+              variant="ghost"
+              size="xs"
+              className="omnimux-assets-reveal"
+              aria-label={t('browse.revealLocation')}
+              title={t('browse.revealLocation')}
+              onClick={handleReveal}
+              onMouseDown={(event) => event.stopPropagation()}
+              onPointerDown={(event) => event.stopPropagation()}
+              onKeyDown={(event) => {
+                event.stopPropagation()
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  handleReveal(event)
+                }
+              }}
+            >
+              <RevealLocationIcon size={14} />
+            </IconButton>
           </div>
         ) : null}
       </div>

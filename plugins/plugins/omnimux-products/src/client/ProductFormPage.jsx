@@ -160,7 +160,6 @@ export function ProductFormPage(props) {
     : t(copy.crumbCreate)
 
   const title = mode === 'edit' ? t(copy.titleEdit) : t(copy.titleCreate)
-  const subtitle = mode === 'edit' ? t(copy.subtitleEdit) : t(copy.subtitleCreate)
   const submitText = mode === 'edit' ? t('detail.save') : t('add.submit')
 
   const handleSaveAndLeave = () => {
@@ -187,7 +186,6 @@ export function ProductFormPage(props) {
     <div className="omnimux-products-subscreen omnimux-products-form-view" data-window-drag-exclude>
       <PageHeader
         title={title}
-        subtitle={subtitle}
         breadcrumb={(
           <div className="omnimux-products-back-path">
             <IconButton

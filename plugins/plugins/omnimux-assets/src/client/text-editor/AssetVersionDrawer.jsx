@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, ConfirmModal, IconButton, InputField } from 'dsh-ui-kit'
+import { Button, ConfirmModal, IconButton, InputField } from 'dsh-ui-kit'
 import {
   ClockIcon,
   CloseIcon,
@@ -7,7 +7,6 @@ import {
   HistoryIcon,
   PlusIcon,
   RotateCcwIcon,
-  TagIcon,
   TrashIcon,
 } from '../icons.jsx'
 
@@ -105,7 +104,7 @@ export function AssetVersionDrawer(props) {
         <div className="omnimux-ate-drawer-title">
           <HistoryIcon size={15} />
           <span>{t('textEditor.versionHistory')}</span>
-          <Badge size="sm" variant="neutral">{versions.length}</Badge>
+          <span className="omnimux-ate-drawer-count">{versions.length}</span>
         </div>
         <IconButton
           variant="ghost"
@@ -190,9 +189,9 @@ export function AssetVersionDrawer(props) {
                   <span className="omnimux-ate-version-name" title={ver.name}>
                     {ver.name}
                   </span>
-                  <Badge size="sm" variant={meta.variant} icon={<TagIcon size={10} />}>
+                  <span className={`omnimux-ate-version-source omnimux-ate-version-source--${meta.variant}`}>
                     {meta.label}
-                  </Badge>
+                  </span>
                 </div>
 
                 <div className="omnimux-ate-version-meta">

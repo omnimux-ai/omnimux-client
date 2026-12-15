@@ -103,12 +103,12 @@ export function RivalRefreshButton(props) {
         onClick={handleClick}
       >
         {t(busy ? 'rivalAccounts.refresh.submitting' : fresh ? 'rivalAccounts.refresh.requested' : 'rivalAccounts.refresh.btn')}
-        {quota ? (
-          <span className="omnimux-rival-refresh-badge">
-            {`${quota.left}/${quota.total}`}
-          </span>
-        ) : null}
       </Button>
+      {quota ? (
+        <span className={`omnimux-rival-refresh-quota${quota.left === 0 ? ' is-empty' : ''}`}>
+          {`${quota.left}/${quota.total}`}
+        </span>
+      ) : null}
       {reasonOpen && reasonText ? (
         <div className="omnimux-rival-reason" role="alert">
           {reasonText}

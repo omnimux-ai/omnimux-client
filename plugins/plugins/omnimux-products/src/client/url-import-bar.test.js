@@ -86,14 +86,14 @@ afterEach(() => {
 describe('products client · link import copy', () => {
   it('ships the seven url-import keys in both dictionaries', () => {
     const expected = {
-      'add.urlImport.placeholder': ['粘贴商品或品牌落地页链接，智能解析填写项...', 'Paste product link to auto-fill fields...'],
-      'add.urlImport.button': ['智能解析', 'Auto Fill'],
+      'add.urlImport.placeholder': ['粘贴产品或品牌落地页链接即可自动填充', 'Paste product link to auto-fill fields'],
+      'add.urlImport.button': ['自动填充', 'Auto-fill'],
       'add.urlImport.cancel': ['取消', 'Cancel'],
-      'add.urlImport.loading': ['正在解析...', 'Parsing...'],
+      'add.urlImport.loading': ['正在解析…', 'Parsing…'],
       'add.urlImport.invalidUrl': ['请输入合法的网页链接', 'Please enter a valid URL'],
       'add.urlImport.failed': ['解析失败，请检查链接或手动输入', 'Failed to parse link, please fill manually'],
-      'add.urlImport.empty': ['未能提取到有效商品信息，请手动输入', 'No usable product info found, please fill manually'],
-      'add.urlImport.degraded': ['解析成功，但智能分析未接入，已按页面信息尽力填充', 'Extracted from the page only — the analysis model was unavailable'],
+      'add.urlImport.empty': ['未能提取到有效产品信息，请手动输入', 'No usable product info found, please fill manually'],
+      'add.urlImport.degraded': ['已按页面基础信息填充，可继续补充细节。', 'Filled basic page details. Review and complete any missing fields.'],
     }
     for (const [key, [zhText, enText]] of Object.entries(expected)) {
       assert.equal(zh[key], zhText, `zh ${key}`)
@@ -102,7 +102,7 @@ describe('products client · link import copy', () => {
   })
 
   it('reads the empty-page answer as its own message, not a generic failure', () => {
-    assert.equal(zh['add.urlImport.empty'], '未能提取到有效商品信息，请手动输入')
+    assert.equal(zh['add.urlImport.empty'], '未能提取到有效产品信息，请手动输入')
     assert.notEqual(zh['add.urlImport.empty'], zh['add.urlImport.failed'])
     assert.match(read('ProductFormFields.jsx'), /result\.body\?\.error === 'link-import-empty' \? 'add\.urlImport\.empty' : 'add\.urlImport\.failed'/)
   })
@@ -579,10 +579,10 @@ describe('products client · imported screenshots', () => {
     const source = read('ProductMediaSection.jsx')
     assert.match(source, /is-cover/)
     assert.match(source, /coverId/)
-    assert.match(source, /detail\.coverBadge/)
+    assert.match(source, /aria-pressed=\{isCover\}/)
+    assert.match(source, /add\.shots\.isCover/)
     const styles = read('styles.js')
     assert.match(styles, /\.omnimux-products-filelist-row\.is-cover/)
-    assert.match(styles, /\.omnimux-products-cover-badge/)
   })
 
   it('ships a badge label in both locales', () => {

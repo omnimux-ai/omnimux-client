@@ -273,7 +273,7 @@ test('AssetTextEditorModal E2E: edit, undo/redo, search, save, snapshots, diff/r
     // 1. Loaded with real UTF-8 content (including access_token & sk-a prose) and zero middle dots.
     await waitFor(() => document.querySelector('.omnimux-ate-cm-container .cm-content')?.textContent?.includes('access_token'))
     assert.equal(document.querySelector('.omnimux-ate-title')?.textContent, 'SKILL.md')
-    assert.equal(document.querySelector('.omnimux-ate-ext-badge')?.textContent, 'MD')
+    assert.equal(document.querySelector('.omnimux-ate-ext-badge'), null)
     assert.equal(document.querySelector('.omnimux-ate-modal')?.textContent?.includes('·'), false)
     assert.equal(document.querySelector('button[aria-label="撤销 (Cmd+Z)"]')?.disabled, true)
 
