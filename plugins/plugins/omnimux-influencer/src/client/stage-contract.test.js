@@ -239,15 +239,15 @@ describe('omnimux-influencer client bundle & stage contract', () => {
         .map((el) => el.textContent?.trim())
         .filter(Boolean)
       const exploreIdx = tabButtons.findIndex((txt) => txt.includes('灵感库'))
-      const historyIdx = tabButtons.findIndex((txt) => txt.includes('历史记录'))
-      const modelsIdx = tabButtons.findIndex((txt) => txt.includes('模型配置'))
+      const historyIdx = tabButtons.findIndex((txt) => txt.includes('生成历史'))
+      const modelsIdx = tabButtons.findIndex((txt) => txt.includes('模型设置'))
       assert.ok(exploreIdx >= 0 && historyIdx > exploreIdx && modelsIdx === historyIdx + 1, `Unexpected tab order: ${tabButtons.join(' | ')}`)
 
-      // Click 模型配置 tab
-      const modelsTabBtn = [...host.querySelectorAll('.inf-tabs-bar button')].find((el) => el.textContent?.includes('模型配置'))
+      // Click 模型设置 tab
+      const modelsTabBtn = [...host.querySelectorAll('.inf-tabs-bar button')].find((el) => el.textContent?.includes('模型设置'))
       await act(async () => { modelsTabBtn.click() })
 
-      assert.match(host.textContent, /模型配置与渠道分组/)
+      assert.match(host.textContent, /模型设置/)
       assert.equal(host.textContent.includes('·'), false, 'Rendered DOM must contain zero middle dots')
 
       // Open motionVideo DropdownSelect & select wan-3-0
@@ -322,7 +322,7 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       assert.ok(subscribed.has('influencer:recreate-progress'))
       assert.ok(subscribed.has('omnimux:model-catalog-updated'))
       assert.ok(subscribed.has('omnimux:connected'))
-      assert.match(host.textContent, /未登录执行中枢/)
+      assert.match(host.textContent, /未登录/)
 
       await act(async () => {
         for (const cb of subscribed.get('omnimux:model-catalog-updated')) cb({})
@@ -452,7 +452,7 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       await act(async () => { await new Promise((r) => setTimeout(r, 30)) })
 
       // 1. Sidebar header omits Hub signed in pill when logged_in=true; zero Close clutter
-      assert.equal(host.querySelector('.inf-side-head')?.textContent.includes('执行中枢已登录'), false)
+      assert.equal(host.querySelector('.inf-side-head')?.textContent.includes('已登录'), false)
       assert.equal(host.querySelector('.inf-tabs-bar')?.textContent.includes('关闭'), false)
 
       // 2. Default tier is total (极致) with hydrated traits, in-place expand, and tier-switch toast on 猫
@@ -471,16 +471,15 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       assert.ok(catTile, '猫 tier tile missing')
       await act(async () => { catTile.click() })
       assert.equal(catTile.getAttribute('data-selected'), 'true')
-      const toastEl = host.querySelector('.inf-toast')
-      assert.match(toastEl?.textContent || '', /当前档位下有 \d+ 个选项不可见，已移除/, 'switching tier must announce removed trait count toast')
+      assert.equal(host.querySelector('.inf-toast'), null, 'tier change must not pop a Show-Don\'t-Tell toast')
 
-      // 3. Narrow nav has 4 balanced tabs (新建 / 灵感库 / 历史记录 / 模型配置)
+      // 3. Narrow nav has 4 balanced tabs (新建 / 灵感库 / 生成历史 / 模型设置)
       const mobileTabs = [...host.querySelectorAll('.inf-mobile-nav button')].map((b) => b.textContent?.trim())
-      assert.deepEqual(mobileTabs, ['新建', '灵感库', '历史记录', '模型配置'])
+      assert.deepEqual(mobileTabs, ['新建', '灵感库', '生成历史', '模型设置'])
 
-      // 4. Explore 5-card fanned hero, localized headline/tabs, and inspector drawers
-      assert.equal(host.querySelectorAll('.inf-fan-card').length, 5, 'Explore hero must render 5 fanned collage cards')
-      assert.match(host.textContent, /你的达人，你的爆款/)
+      // 4. Explore tabs open directly to grids without decorative fanned hero
+      assert.equal(host.querySelectorAll('.inf-fan-card').length, 0)
+      assert.equal(host.textContent.includes('你的达人，你的爆款'), false)
       const exploreTabLabels = [...host.querySelectorAll('.inf-explore-tabs [role="tab"]')].map((b) => b.textContent?.trim())
       assert.deepEqual(exploreTabLabels, ['AI 达人', '动作预设', '社区热门', '本地预设'])
 
@@ -556,20 +555,21 @@ describe('omnimux-influencer client bundle & stage contract', () => {
         closeBtn?.click()
       })
 
-      // 5. Switch to 动态视频: check banners, 爆款复刻 tab, prompt toggle, clickable 自动时长 (-1), Style modal
+      // 5. Switch to 动态视频: check subtabs, prompt toggle, clickable 自动时长 (-1), Style modal
       const motionSurfaceBtn = [...host.querySelectorAll('.inf-seg-btn')].find((b) => b.textContent?.includes('动态视频'))
       await act(async () => { motionSurfaceBtn.click() })
-      assert.match(host.querySelector('.inf-mode-banner-title')?.textContent || '', /动作迁移/)
-      assert.equal(host.querySelector('.inf-mode-banner-media img')?.getAttribute('src'), '/omnimux/influencer/static/motion-transfer-preview.webp')
+      assert.equal(host.querySelector('.inf-mode-banner'), null)
+      const motionSubTab = [...host.querySelectorAll('.inf-motion-tab-btn')].find((b) => b.textContent?.includes('动作迁移'))
+      assert.equal(motionSubTab?.getAttribute('data-active'), 'true')
 
       const recreateSubTab = [...host.querySelectorAll('.inf-motion-tab-btn')].find((b) => b.textContent?.includes('爆款复刻'))
       assert.ok(recreateSubTab, 'Motion subtab 3 must be labeled 爆款复刻 rather than 套用此形象')
       assert.equal(host.querySelector('.inf-motion-tabs')?.textContent.includes('套用此形象'), false)
       await act(async () => { recreateSubTab.click() })
-      assert.equal(host.querySelector('.inf-mode-banner-media img')?.getAttribute('src'), '/omnimux/influencer/static/recreate-preview.webp')
+      assert.equal(recreateSubTab.getAttribute('data-active'), 'true')
 
-      // Switch back to motion tab, expand 提示词 switch and verify clickable 自动时长 (-1)
-      const swapSubTab = [...host.querySelectorAll('.inf-motion-tab-btn')].find((b) => b.textContent?.includes('运动交换'))
+      // Switch to 对象替换 tab, expand 提示词 switch and verify clickable 自动时长 (-1)
+      const swapSubTab = [...host.querySelectorAll('.inf-motion-tab-btn')].find((b) => b.textContent?.includes('对象替换'))
       await act(async () => { swapSubTab.click() })
       const promptSwitch = host.querySelector('[role="switch"]')
       assert.equal(promptSwitch?.getAttribute('aria-checked'), 'false', 'Prompt card starts collapsed like cloud')
@@ -596,7 +596,7 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       })
 
       // 6. Open HistoryPreviewDialog: verify duration_sec (-1 -> 自动时长), CopyButton text, and cross-mode Regenerate
-      const historyTabBtn = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((b) => b.textContent?.includes('历史记录'))
+      const historyTabBtn = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((b) => b.textContent?.includes('生成历史'))
       await act(async () => { historyTabBtn.click() })
       const histCard = host.querySelector('[data-history-grid] .inf-media-card, .inf-history-grid .inf-media-card, .inf-media-card')
       assert.ok(histCard, 'history task card missing')
@@ -625,8 +625,8 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       const activeDurAfter = [...host.querySelectorAll('.inf-chip-btn')].find((b) => b.textContent?.trim() === '自动时长')
       assert.equal(activeDurAfter?.getAttribute('data-active'), 'true')
 
-      // 7. Switch to 模型配置 and confirm localized capabilities (文生图 / 图生图 / 多图参考) and zero middle dots
-      const modelsTabBtn = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((b) => b.textContent?.includes('模型配置'))
+      // 7. Switch to 模型设置 and confirm localized capabilities (文生图 / 图生图 / 多图参考) and zero middle dots
+      const modelsTabBtn = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((b) => b.textContent?.includes('模型设置'))
       await act(async () => { modelsTabBtn.click() })
       assert.match(host.textContent, /文生图/)
       assert.match(host.textContent, /图生图/)
@@ -926,8 +926,8 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       assert.equal(designUploadBtn?.getAttribute('data-disabled'), 'true')
       assert.match(designUploadBtn?.textContent || '', /当前模型不支持参考图/)
 
-      // 2. Switch sheetImage to muse-image via 模型配置 -> design upload enables + picker accept excludes image/avif & includes heic
-      const modelsTabBtn = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((b) => b.textContent?.includes('模型配置'))
+      // 2. Switch sheetImage to muse-image via 模型设置 -> design upload enables + picker accept excludes image/avif & includes heic
+      const modelsTabBtn = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((b) => b.textContent?.includes('模型设置'))
       await act(async () => { modelsTabBtn.click() })
       const sheetSelect = host.querySelector('select[aria-label="角色生图模型"], [aria-label="角色生图模型"]')
       if (sheetSelect?.tagName === 'SELECT') {
@@ -1001,7 +1001,7 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       assert.match(host.querySelector('[data-slot="image"]')?.textContent || '', /最多 10 张参考图片/)
 
       // 4. Hydrate 12 images + 1 video from History Regenerate into motion mode (seedance-2-5 allows 30), then switch to MiniMax H3 (9 imgs, no video)
-      const histTab = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((b) => b.textContent?.includes('历史记录'))
+      const histTab = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((b) => b.textContent?.includes('生成历史'))
       await act(async () => { histTab.click() })
       const histCard = host.querySelector('.inf-media-card')
       await act(async () => { histCard.click() })
@@ -1702,11 +1702,11 @@ describe('omnimux-influencer client bundle & stage contract', () => {
 
     const now = Date.UTC(2026, 11, 3, 12, 0, 0)
     assert.equal(formatHistoryTimeAgo(now - 20_000, tZh, now), '刚刚')
-    assert.equal(formatHistoryTimeAgo(now - 3 * 60_000, tZh, now), '3分钟前')
-    assert.equal(formatHistoryTimeAgo(now - 2 * 3600_000, tZh, now), '2小时前')
-    assert.equal(formatHistoryTimeAgo(now - 5 * 86400_000, tZh, now), '5天前')
-    assert.equal(formatHistoryTimeAgo(now - 62 * 86400_000, tZh, now), '2个月前')
-    assert.equal(formatHistoryTimeAgo(now - 400 * 86400_000, tZh, now), '1年前')
+    assert.equal(formatHistoryTimeAgo(now - 3 * 60_000, tZh, now), '3 分钟前')
+    assert.equal(formatHistoryTimeAgo(now - 2 * 3600_000, tZh, now), '2 小时前')
+    assert.equal(formatHistoryTimeAgo(now - 5 * 86400_000, tZh, now), '5 天前')
+    assert.equal(formatHistoryTimeAgo(now - 62 * 86400_000, tZh, now), '2 个月前')
+    assert.equal(formatHistoryTimeAgo(now - 400 * 86400_000, tZh, now), '1 年前')
     assert.equal(formatHistoryTimeAgo(null, tZh, now), '—')
 
     assert.equal(taskProgressPercent({ progress: '65%' }), 65)
@@ -1828,7 +1828,7 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       })
       await act(async () => { await new Promise((r) => setTimeout(r, 25)) })
 
-      const historyTab = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((el) => el.textContent?.includes('历史记录'))
+      const historyTab = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((el) => el.textContent?.includes('生成历史'))
       assert.ok(historyTab)
       await act(async () => { historyTab.click() })
 
@@ -1844,11 +1844,11 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       assert.match(mvCard.className, /MediaCard-tray/, 'history card must use dsh-ui-kit MediaCard tray variant')
       assert.ok(mvCard.querySelector('[class*="aspect16x10"]'), 'history card must use 16:10 tray cover ratio')
       assert.match(mvCard.textContent || '', /角色 非二元性别 成年 欧洲裔/)
-      assert.match(mvCard.textContent || '', /3小时前/)
+      assert.match(mvCard.textContent || '', /3 小时前/)
 
       const plainCard = cards[1]
       assert.match(plainCard.textContent || '', /都市女摄影师/)
-      assert.match(plainCard.textContent || '', /25分钟前/)
+      assert.match(plainCard.textContent || '', /25 分钟前/)
 
       const videoCard = cards[2]
       assert.ok(videoCard.querySelector('.inf-history-video-play'), 'ready video card must render centered play badge')
@@ -2073,9 +2073,9 @@ it('property #581 keeps auto duration only when the effective model accepts it',
 it('property #644 presents saved video tasks without a prompt by localized video kind and task suffix', async () => {
   const suffix = fc.integer({ min: 100000, max: 999999 }).map(String)
   const modeTitles = new Map([
-    ['recreate', { zh: '爆款复刻', en: 'Viral Recreate' }],
+    ['recreate', { zh: '爆款复刻', en: 'Viral recreate' }],
     ['motion', { zh: '动态视频', en: 'Motion video' }],
-    ['replace', { zh: '角色替换', en: 'Character replace' }],
+    ['replace', { zh: '对象替换', en: 'Object replace' }],
   ])
   await fc.assert(fc.asyncProperty(
     fc.constantFrom('motion', 'replace', 'recreate'), suffix, fc.constantFrom('zh', 'en'),

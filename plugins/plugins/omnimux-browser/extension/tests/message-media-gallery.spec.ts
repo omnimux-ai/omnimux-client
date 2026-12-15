@@ -387,12 +387,11 @@ describe('conversation media gallery', () => {
     expect(thumbVideo.hasAttribute('controls')).toBe(false)
     expect(thumbs()[0]!.querySelector('.thumb-play svg')).not.toBeNull()
 
-    // The badge must follow the media type of whatever is on stage, not echo a
-    // constant: switching to the image thumb has to change it.
-    expect(container.querySelector('.stage-kind')!.textContent).toBe('MP4')
+    // Media format overlay stickers were removed to avoid cover-overlay chrome.
+    expect(container.querySelector('.stage-kind')).toBeNull()
     await click(thumbs()[1])
     expect(stage().querySelector('video')).toBeNull()
-    expect(container.querySelector('.stage-kind')!.textContent).toBe('PNG')
+    expect(container.querySelector('.stage-kind')).toBeNull()
     expect(stageSrc()).toBe(srcFor(images[1]!))
   })
 
@@ -467,7 +466,7 @@ describe('conversation media gallery', () => {
     expect(video!.getAttribute('src')).toBe(producedSrcFor(item))
     expect(video!.hasAttribute('controls')).toBe(true)
     expect(video!.hasAttribute('autoplay')).toBe(false)
-    expect(container.querySelector('.stage-kind')!.textContent).toBe('MP4')
+    expect(container.querySelector('.stage-kind')).toBeNull()
   })
 
   it('an audio item renders a controls strip and never enters the stage count', async () => {

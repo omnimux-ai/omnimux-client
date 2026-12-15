@@ -32,6 +32,7 @@ interface TurnRailProps {
     running: string
     done: string
     failed: string
+    navigation?: string
     taskN: (index: number) => string
     jumpTo: (index: number) => string
   }
@@ -113,7 +114,7 @@ export function TurnRail({ items, activeTurn, onLocate, copy }: TurnRailProps) {
 
   return (
     <div className="turn-rail-wrap">
-      <div className="turn-rail" role="navigation" aria-label="任务轮次导航">
+      <div className="turn-rail" role="navigation" aria-label={copy.navigation ?? 'Turn navigation'}>
         <div className="turn-rail-marks">
           {items.map((item, i) => {
             const classes = ['turn-rail-mark']

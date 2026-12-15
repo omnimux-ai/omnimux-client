@@ -51,12 +51,90 @@ function getConclusionMeta(conclusion, t) {
   }
 }
 
+function formatSourceLabel(source, t) {
+  switch (source) {
+    case 'rank':
+      return t('sourceRankOption')
+    case 'search':
+      return t('sourceSearchOption')
+    case 'snapshot':
+      return t('sourceSnapshotOption')
+    default:
+      return source || '—'
+  }
+}
+
+const REASON_CODE_KEY_MAP = {
+  G1_METRIC_MISSING: 'reasonG1MetricMissing',
+  G1_TOTAL_SALES_HIGH: 'reasonG1TotalSalesHigh',
+  G1_TOTAL_SALES_LOW: 'reasonG1TotalSalesLow',
+  G1_SALES_7D_LOW: 'reasonG1Sales7dLow',
+  G1_SALES_7D_HIGH: 'reasonG1Sales7dHigh',
+  G1_CREATORS_HIGH: 'reasonG1CreatorsHigh',
+  G1_CREATORS_LOW: 'reasonG1CreatorsLow',
+  G1_COMMISSION_LOW: 'reasonG1CommissionLow',
+  G1_COMMISSION_HIGH: 'reasonG1CommissionHigh',
+  G1_RATING_LOW: 'reasonG1RatingLow',
+  G1_AGE_OVER_WINDOW: 'reasonG1AgeOverWindow',
+  G1_ACCEL_BASE_LOW: 'reasonG1AccelBaseLow',
+  G1_ACCEL_LOW: 'reasonG1LowAccel',
+  G1_LOW_ACCEL: 'reasonG1LowAccel',
+  G1_PASS: 'reasonG1Pass',
+  G2_CHANNEL_DATA_MISSING: 'reasonG2ChannelMissing',
+  G2_CARD_RATIO_LOW: 'reasonG2CardRatioLow',
+  G2_VIDEO_RATIO_HIGH: 'reasonG2VideoRatioHigh',
+  G2_PASS: 'reasonG2Pass',
+  G3_RISK_WORD_HIT: 'reasonG3RiskWordHit',
+  G3_AI_INVALID_SCHEMA: 'reasonG3AiInvalidSchema',
+  G3_AI_ERROR: 'reasonG3AiError',
+  G3_RULES_PASS: 'reasonG3RulesPass',
+  G3_EXCLUDED_CATEGORY: 'reasonG3ExcludedCategory',
+  G3_BRAND_CONFIRMED: 'reasonG3BrandConfirmed',
+  G3_PASS: 'reasonG3Pass',
+  G3_AI_REJECTED: 'reasonG3AiRejected',
+  G3_AI_UNAVAILABLE: 'reasonG3AiUnavailable',
+  MANUAL_IGNORED: 'reasonManualIgnored',
+  MANUAL_APPROVED: 'reasonManualApproved',
+}
+
+function formatReasonCode(code, t) {
+  const key = REASON_CODE_KEY_MAP[code]
+  return key ? t(key) : code || '—'
+}
+
+function formatRiskLabel(riskLevel, t) {
+  switch (riskLevel) {
+    case 'low':
+      return t('riskLow')
+    case 'medium':
+      return t('riskMedium')
+    case 'high':
+      return t('riskHigh')
+    default:
+      return riskLevel || '—'
+  }
+}
+
+function formatBrandRiskLabel(brandRisk, t) {
+  switch (brandRisk) {
+    case 'none':
+      return t('brandRiskNone')
+    case 'suspected':
+      return t('brandRiskSuspected')
+    case 'confirmed':
+      return t('brandRiskConfirmed')
+    default:
+      return brandRisk || '—'
+  }
+}
+
 export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
   const [source, setSource] = useState('rank')
   const [region, setRegion] = useState('US')
   const [category, setCategory] = useState('')
   const [keyword, setKeyword] = useState('')
   const [snapshotId, setSnapshotId] = useState('')
+  const [showLogs, setShowLogs] = useState(false)
   const [sortField, setSortField] = useState('sales7d')
   const [totalSalesMax, setTotalSalesMax] = useState('50000')
   const [sales7dMin, setSales7dMin] = useState('50')
@@ -367,8 +445,6 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
           <div className="omnimux-ttsel-row">
             <strong>{activeTask.id}</strong>
             <Badge variant={activeStatusMeta.variant}>{activeStatusMeta.label}</Badge>
-            <Badge>{activeTask.criteria?.region}</Badge>
-            <Badge variant="info">{t('ingestedCountPrefix')}{activeTask.metrics?.ingestedCount ?? 0}</Badge>
             <div className="omnimux-ttsel-row-end">
               {isTaskActive(activeTask) && (
                 <Button size="sm" variant="danger" onClick={() => handleTaskControl(activeTask.id, 'stop')}>
@@ -402,7 +478,7 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
             <div className="omnimux-ttsel-step">
               <strong>{t('stepStartTitle')}</strong>
               <div className="omnimux-ttsel-step-metrics">
-                <span>{activeTask.criteria?.source}</span>
+                <span>{formatSourceLabel(activeTask.criteria?.source, t)}</span>
                 <span>{activeTask.criteria?.region}</span>
                 <span>{activeTask.metrics?.fetchedPages ?? 0} {t('unitPages')}</span>
               </div>
@@ -422,10 +498,10 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
                 <strong>{stage.title}</strong>
                 <span className="omnimux-ttsel-step-metrics">
                   <span>{t('inputLabel')} {stage.m?.input ?? 0}</span>
-                  <Badge variant="success">{t('conclusionPass')} {stage.m?.pass ?? 0}</Badge>
-                  <Badge variant="error">{t('conclusionFail')} {stage.m?.fail ?? 0}</Badge>
+                  <span>{t('conclusionPass')} {stage.m?.pass ?? 0}</span>
+                  <span>{t('conclusionFail')} {stage.m?.fail ?? 0}</span>
                   {(stage.m?.incomplete ?? 0) > 0 && (
-                    <Badge variant="warning">{t('conclusionIncomplete')} {stage.m.incomplete}</Badge>
+                    <span>{t('conclusionIncomplete')} {stage.m.incomplete}</span>
                   )}
                 </span>
               </Button>
@@ -433,18 +509,31 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
             <div className="omnimux-ttsel-step">
               <strong>{t('stepIngestTitle')}</strong>
               <div className="omnimux-ttsel-step-metrics">
-                <Badge variant="info">{t('ingestedCountPrefix')}{activeTask.metrics?.ingestedCount ?? 0}</Badge>
+                <span>{t('ingestedCountPrefix')}{activeTask.metrics?.ingestedCount ?? 0}</span>
               </div>
             </div>
           </div>
 
-          <div className="omnimux-ttsel-row">
-            <strong>{t('execLogs')}</strong>
-            <div className="omnimux-ttsel-row-end">
-              <CopyButton text={(activeTask.logs || []).join('\n')} />
+          <div className="omnimux-ttsel-details">
+            <div className="omnimux-ttsel-row">
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-expanded={showLogs}
+                onClick={() => setShowLogs((prev) => !prev)}
+              >
+                {t('execLogs')}
+              </Button>
+              {showLogs && (activeTask.logs || []).length > 0 && (
+                <div className="omnimux-ttsel-row-end">
+                  <CopyButton text={(activeTask.logs || []).join('\n')} />
+                </div>
+              )}
             </div>
+            {showLogs && (
+              <div className="omnimux-ttsel-log">{(activeTask.logs || []).join('\n') || t('noLogsYet')}</div>
+            )}
           </div>
-          <div className="omnimux-ttsel-log">{(activeTask.logs || []).join('\n') || t('noLogsYet')}</div>
 
           <div className="omnimux-ttsel-row">
             <strong>{activeGate.toUpperCase()} {t('gateDetailsSuffix')}</strong>
@@ -479,21 +568,25 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
                   return (
                     <tr key={row.id}>
                       <td>
-                        <Badge variant={conclusionMeta.variant}>{conclusionMeta.label}</Badge>
+                        {row.conclusion === 'pass' ? (
+                          <span className="omnimux-ttsel-status-ok">{conclusionMeta.label}</span>
+                        ) : (
+                          <Badge variant={conclusionMeta.variant}>{conclusionMeta.label}</Badge>
+                        )}
                       </td>
                       <td>
                         <div className="omnimux-ttsel-prod-cell">
                           <div className="omnimux-ttsel-title-clamp">{row.title}</div>
                         </div>
                       </td>
-                      <td className="omnimux-ttsel-num">{row.reasonCode}</td>
+                      <td>{formatReasonCode(row.reasonCode, t)}</td>
                       <td>{row.shortReason}</td>
                       <td className="omnimux-ttsel-num">
                         {activeGate === 'g1'
-                          ? `7d ${row.metrics?.sales7d ?? '—'} | ${row.metrics?.accelRatio ?? '—'}x`
+                          ? `${t('sales7dShort')} ${row.metrics?.sales7d ?? '—'}  ${row.metrics?.accelRatio ?? '—'}x`
                           : activeGate === 'g2'
                             ? `${row.metrics?.productCardRatio ?? '—'}% / ${row.metrics?.videoRatio ?? '—'}%`
-                            : `${row.metrics?.riskLevel || '—'} / ${row.metrics?.brandRisk || '—'}`}
+                            : `${formatRiskLabel(row.metrics?.riskLevel, t)} / ${formatBrandRiskLabel(row.metrics?.brandRisk, t)}`}
                       </td>
                       <td>
                         <div className="omnimux-ttsel-row">
@@ -563,7 +656,11 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
                         </Button>
                       </td>
                       <td>
-                        <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+                        {task.status === 'completed' ? (
+                          <span className="omnimux-ttsel-status-ok">{statusMeta.label}</span>
+                        ) : (
+                          <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+                        )}
                       </td>
                       <td className="omnimux-ttsel-num">
                         {task.metrics?.g1?.pass ?? 0}/{task.metrics?.g1?.input ?? 0}
@@ -575,7 +672,7 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
                         {task.metrics?.g3?.pass ?? 0}/{task.metrics?.g3?.input ?? 0}
                       </td>
                       <td className="omnimux-ttsel-num">{task.metrics?.ingestedCount ?? 0}</td>
-                      <td>{task.criteria?.source}</td>
+                      <td>{formatSourceLabel(task.criteria?.source, t)}</td>
                       <td>{task.criteria?.region}</td>
                       <td className="omnimux-ttsel-num">
                         {new Date(task.startedAt).toLocaleString(isEn ? 'en-US' : 'zh-CN')}
@@ -680,7 +777,7 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
               </div>
               <div className="omnimux-ttsel-kv">
                 <span className="omnimux-ttsel-kv-k">{t('colReasonCode')}</span>
-                <span className="omnimux-ttsel-kv-v">{evidenceItem.reasonCode}</span>
+                <span className="omnimux-ttsel-kv-v">{formatReasonCode(evidenceItem.reasonCode, t)}</span>
               </div>
             </div>
             {evidenceItem.detailReason && (

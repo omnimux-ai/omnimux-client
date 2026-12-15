@@ -818,28 +818,34 @@ export function PublishComposer({
               <div className="omnimux-social-field-head">
                 <span className="omnimux-social-field-label">{t('pubFieldMode')}</span>
               </div>
-              <div className="omnimux-social-seg-group" role="group" aria-label={t('pubFieldMode')}>
-                {visibleModes.map((m) => (
-                  <Button
-                    key={m}
-                    variant="ghost"
-                    size="xs"
-                    staticScale
-                    className="omnimux-social-seg-btn"
-                    data-mode-option={m}
-                    data-active={m === activeDraft.mode ? 'true' : 'false'}
-                    aria-pressed={m === activeDraft.mode}
-                    onClick={() => onUpdateActiveDraft({ mode: m }, targetScope)}
-                  >
-                    {t(MODE_LABEL_KEY[m] || 'pubModeVideo')}
-                  </Button>
-                ))}
-              </div>
+              {visibleModes.length > 1 ? (
+                <div className="omnimux-social-seg-group" role="group" aria-label={t('pubFieldMode')}>
+                  {visibleModes.map((m) => (
+                    <Button
+                      key={m}
+                      variant="ghost"
+                      size="xs"
+                      staticScale
+                      className="omnimux-social-seg-btn"
+                      data-mode-option={m}
+                      data-active={m === activeDraft.mode ? 'true' : 'false'}
+                      aria-pressed={m === activeDraft.mode}
+                      onClick={() => onUpdateActiveDraft({ mode: m }, targetScope)}
+                    >
+                      {t(MODE_LABEL_KEY[m] || 'pubModeVideo')}
+                    </Button>
+                  ))}
+                </div>
+              ) : (
+                <span className="omnimux-social-subline" data-mode-option={visibleModes[0]} data-active="true">
+                  {t(MODE_LABEL_KEY[visibleModes[0]] || 'pubModeVideo')}
+                </span>
+              )}
               {!activeAccount && batchCap.incompatibleModeAccounts.length > 0 && (
                 <span className="omnimux-social-pub-field-hint">
                   {t('pubModeMismatchBatchHint').replace(
                     '{platforms}',
-                    [...new Set(batchCap.incompatibleModeAccounts.map((a) => resolvePlatformInfo(a.platform).label))].join('、'),
+                    [...new Set(batchCap.incompatibleModeAccounts.map((a) => resolvePlatformInfo(a.platform).label))].join(t('pubListSeparator')),
                   )}
                 </span>
               )}
@@ -1166,7 +1172,6 @@ export function PublishComposer({
                           <ImageEmptyGlyph />
                         </div>
                       )}
-                      <span className="omnimux-social-cover-badge">{t('pubCoverAutoBadge')}</span>
                     </div>
 
                     <div className="omnimux-social-cover-meta-col">
@@ -1175,7 +1180,7 @@ export function PublishComposer({
                           {(autoCover.width > 0 && autoCover.height > 0) || autoCover.bytes > 0 ? (
                             <span className="omnimux-social-subline">
                               {autoCover.width > 0 && autoCover.height > 0
-                                ? `${autoCover.width} x ${autoCover.height}`
+                                ? `${autoCover.width} × ${autoCover.height}`
                                 : formatFileSize(autoCover.bytes)}
                             </span>
                           ) : null}
@@ -1248,13 +1253,6 @@ export function PublishComposer({
                           >
                             <IconCloseOutline16 size={10} />
                           </Button>
-                          {(customCover.width > 0 && customCover.height > 0) || customCover.bytes > 0 ? (
-                            <span className="omnimux-social-cover-badge">
-                              {customCover.width > 0 && customCover.height > 0
-                                ? `${customCover.width} x ${customCover.height}`
-                                : formatFileSize(customCover.bytes)}
-                            </span>
-                          ) : null}
                         </>
                       ) : (
                         <div className="omnimux-social-cover-placeholder">
@@ -1265,6 +1263,13 @@ export function PublishComposer({
                     </div>
 
                     <div className="omnimux-social-cover-actions">
+                      {customCoverUrl && ((customCover.width > 0 && customCover.height > 0) || customCover.bytes > 0) ? (
+                        <span className="omnimux-social-subline">
+                          {customCover.width > 0 && customCover.height > 0
+                            ? `${customCover.width} × ${customCover.height}`
+                            : formatFileSize(customCover.bytes)}
+                        </span>
+                      ) : null}
                       <Button
                         variant="outline"
                         size="sm"
@@ -1312,7 +1317,7 @@ export function PublishComposer({
                     <span className="omnimux-social-pub-field-hint" data-cover-unsupported-hint="true">
                       {t('pubCoverUnsupportedBatchHint').replace(
                         '{platforms}',
-                        unsupportedCoverPlatforms.map((p) => resolvePlatformInfo(p).label).join('、'),
+                        unsupportedCoverPlatforms.map((p) => resolvePlatformInfo(p).label).join(t('pubListSeparator')),
                       )}
                     </span>
                   )}
@@ -1425,16 +1430,19 @@ export function PublishComposer({
             <div className="omnimux-social-field-group">
               <div className="omnimux-social-field-head">
                 <span className="omnimux-social-field-label">{t('pubFieldVisibility')}</span>
-                {visibilityOptions.length === 1 && (
-                  <span className="omnimux-social-muted-tag">{t('pubMediaOnlyPublicHint')}</span>
-                )}
               </div>
-              <DropdownSelect
-                value={effectiveVisibility}
-                options={visibilityOptions}
-                onChange={(nextVis) => onUpdateActiveDraft({ visibility: nextVis }, targetScope)}
-                aria-label={t('pubFieldVisibility')}
-              />
+              {visibilityOptions.length > 1 ? (
+                <DropdownSelect
+                  value={effectiveVisibility}
+                  options={visibilityOptions}
+                  onChange={(nextVis) => onUpdateActiveDraft({ visibility: nextVis }, targetScope)}
+                  aria-label={t('pubFieldVisibility')}
+                />
+              ) : (
+                <span className="omnimux-social-subline" data-visibility-readonly={effectiveVisibility}>
+                  {visibilityOptions[0]?.label || t('pubVisPublic')}
+                </span>
+              )}
             </div>
 
             <div className="omnimux-social-field-group">

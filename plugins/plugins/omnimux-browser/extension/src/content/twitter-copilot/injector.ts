@@ -12,12 +12,12 @@ import { sanitizeDedicatedTweetText, sanitizeTweetText } from './sanitizer.ts'
  */
 export const INJECTOR_COPY = {
   injected: {
-    zh: '已填入推文输入框，请复核后点击发帖！',
-    en: 'Filled into the tweet box — review, then hit Post.',
+    zh: '已填入推文输入框，请复核后点击发帖',
+    en: 'Filled into the tweet box, review and post.',
   },
   copiedToClipboard: {
-    zh: '未找到可输入的输入框，文案已自动复制到剪贴板！',
-    en: 'No input box found — the copy was saved to your clipboard.',
+    zh: '未找到可输入的输入框，文案已复制到剪贴板',
+    en: 'No input box found, copy saved to your clipboard.',
   },
   clipboardBlocked: {
     zh: '未找到推特输入框，且剪贴板访问受限。',

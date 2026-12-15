@@ -11,6 +11,32 @@ import {
 } from 'dsh-ui-kit'
 import { api } from './api.js'
 
+function formatFreqLabel(frequency, t) {
+  switch (frequency) {
+    case 'daily':
+      return t('freqDaily')
+    case 'weekly':
+      return t('freqWeekly')
+    case 'hourly':
+      return t('freqHourly')
+    default:
+      return frequency || '—'
+  }
+}
+
+function formatSourceLabel(source, t) {
+  switch (source) {
+    case 'rank':
+      return t('sourceRankOption')
+    case 'search':
+      return t('sourceSearchOption')
+    case 'snapshot':
+      return t('sourceSnapshotOption')
+    default:
+      return source || '—'
+  }
+}
+
 export function AutomationRiskPanel({ section = 'automation', overview, t, onNotify, onOverviewChanged }) {
   const [subTab, setSubTab] = useState(section === 'automation' ? 'schedules' : 'brand')
   const [schedules, setSchedules] = useState([])
@@ -264,12 +290,12 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
                     <tr key={s.id}>
                       <td><strong>{s.name}</strong></td>
                       <td>
-                        <Badge variant={s.enabled ? 'success' : 'neutral'}>
+                        <span className={s.enabled ? 'omnimux-ttsel-status-ok' : 'omnimux-ttsel-status-text'}>
                           {s.enabled ? t('statusEnabled') : t('statusDisabled')}
-                        </Badge>
+                        </span>
                       </td>
-                      <td className="omnimux-ttsel-num">{s.frequency} {s.timeOfDay} ({s.timezone})</td>
-                      <td>{s.region} {s.source}</td>
+                      <td className="omnimux-ttsel-num">{formatFreqLabel(s.frequency, t)} {s.timeOfDay} ({s.timezone})</td>
+                      <td>{s.region} {formatSourceLabel(s.source, t)}</td>
                       <td className="omnimux-ttsel-num">
                         {s.maxPages} {t('unitPages')} / {s.maxIngest}
                       </td>
@@ -325,7 +351,15 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
                 {runs.map((r) => (
                   <tr key={r.id}>
                     <td>{r.scheduleName}</td>
-                    <td><Badge variant={r.status === 'completed' ? 'success' : 'error'}>{r.status}</Badge></td>
+                    <td>
+                      {r.status === 'completed' ? (
+                        <span className="omnimux-ttsel-status-ok">{t('gateCompleted')}</span>
+                      ) : r.status === 'failed' ? (
+                        <Badge variant="error">{t('gateFailed')}</Badge>
+                      ) : (
+                        <Badge variant="info">{r.status}</Badge>
+                      )}
+                    </td>
                     <td>{r.trigger === 'manual' ? t('triggerManual') : t('triggerScheduled')}</td>
                     <td>{r.sourceSummary}</td>
                     <td className="omnimux-ttsel-num">{r.pulledCount}</td>
@@ -502,9 +536,9 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
                   <td><strong>{w.term}</strong></td>
                   <td>{w.zhName || '—'}</td>
                   <td>
-                    <Badge variant={w.enabled ? 'success' : 'neutral'}>
+                    <span className={w.enabled ? 'omnimux-ttsel-status-ok' : 'omnimux-ttsel-status-text'}>
                       {w.enabled ? t('statusEnabled') : t('statusDisabled')}
-                    </Badge>
+                    </span>
                   </td>
                   <td>{w.source}</td>
                   <td className="omnimux-ttsel-num">

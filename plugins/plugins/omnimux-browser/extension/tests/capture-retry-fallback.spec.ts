@@ -47,7 +47,7 @@ describe('回退原因 toast（#3505）', () => {
   it('未知原因有默认文案，且不等于成功文案', () => {
     const unknown = saveFallbackToast('something-else', 'zh')
     assert.equal(unknown, '已保存到灵感库（内页采集失败，已转云端解析）')
-    assert.notEqual(unknown, '已保存到 OmniMux 灵感素材库！')
+    assert.notEqual(unknown, '已保存到灵感库')
   })
 })
 

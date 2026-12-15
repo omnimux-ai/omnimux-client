@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Badge,
   Button,
   ConfirmModal,
   DropdownSelect,
@@ -239,9 +238,6 @@ export function PublishHubTab({
       const reconciled = reconcileDraftForAccounts(nextAccounts, batchDraft, accountOverrides)
       setBatchDraft(reconciled.batchDraft)
       setAccountOverrides(reconciled.accountOverrides)
-      if (notifyAdjustment && reconciled.adjusted) {
-        notify(t('pubModeAdjustedNotice').replace('{mode}', t(MODE_LABEL_KEY[reconciled.nextMode] || 'pubModeVideo')))
-      }
     }
 
     setSelectedAccountIds(cleanedIds)
@@ -281,9 +277,6 @@ export function PublishHubTab({
     const reconciled = reconcileDraftForAccounts(remainingAccounts, batchDraft, accountOverrides)
     setBatchDraft(reconciled.batchDraft)
     setAccountOverrides(reconciled.accountOverrides)
-    if (reconciled.adjusted) {
-      notify(t('pubModeAdjustedNotice').replace('{mode}', t(MODE_LABEL_KEY[reconciled.nextMode] || 'pubModeVideo')))
-    }
     setActiveEditorTarget((cur) => (cur === accountId ? 'batch' : cur))
   }
 
@@ -1364,12 +1357,11 @@ export function PublishHubTab({
     void runOp(
       'clear-publish-records',
       async () => {
-        const res = await api.clearPublishRecords({ scope: clearScope, confirm: true })
+        await api.clearPublishRecords({ scope: clearScope, confirm: true })
         setSelectedRecordId(null)
         setBatchSelectedIds(new Set())
         setBatchMode(false)
         setClearModalOpen(false)
-        notify(t('pubClearDoneMsg').replace('{n}', String(res?.removedCount ?? 0)))
       },
     )
   }
@@ -1402,7 +1394,7 @@ export function PublishHubTab({
           aria-label={t('tabPublish')}
           items={[
             { id: 'compose', label: t('pubSubTabCompose') },
-            { id: 'records', label: t('pubSubTabRecords'), badge: publishRecords.length || undefined },
+            { id: 'records', label: t('pubSubTabRecords') },
           ]}
           activeId={subTab}
           onChange={handleSubTabChange}
@@ -1488,14 +1480,15 @@ export function PublishHubTab({
             const platformLabels = [...new Set(groups.map((g) => resolvePlatformInfo(g.platform).label))]
             const visibilityLabels = [...new Set(groups.map((g) => t(VISIBILITY_LABEL_KEY[g.payload.visibility] || 'pubVisPublic')))]
             const executionLabels = [...new Set(groups.map((g) => (g.payload.headless ? t('pubHeadlessOn') : t('pubHeadlessOff'))))]
+            const listSep = t('pubListSeparator')
             setConfirmNowTarget({
               mode: 'create',
               groups,
               summary: {
-                platformLabel: platformLabels.join('、'),
-                handles: selectedAccounts.map((acc) => resolveAccountDisplayName(acc, t)).join('、'),
-                visibilityLabel: visibilityLabels.join('、'),
-                executionLabel: executionLabels.join('、'),
+                platformLabel: platformLabels.join(listSep),
+                handles: selectedAccounts.map((acc) => resolveAccountDisplayName(acc, t)).join(listSep),
+                visibilityLabel: visibilityLabels.join(listSep),
+                executionLabel: executionLabels.join(listSep),
               },
             })
           }}
@@ -1528,9 +1521,9 @@ export function PublishHubTab({
                 {hasActiveFilters && (
                   <>
                     <span className="omnimux-social-batch-divider" aria-hidden="true" />
-                    <Badge variant="neutral">
+                    <span className="omnimux-social-muted-tag omnimux-social-table-num">
                       {`${filteredRecords.length}/${publishRecords.length}`}
-                    </Badge>
+                    </span>
                     <Button variant="ghost" size="xs" disabled={isBatchDeleting} onClick={clearRecordFilters}>
                       {t('clearFilters')}
                     </Button>
@@ -1834,8 +1827,6 @@ export function PublishHubTab({
         message={t('deviceForceSwitchDesc').replace(
           '{name}',
           accounts.find((a) => a.id === deviceForceSwitchTarget?.details?.currentAccountId)?.handle ||
-            deviceForceSwitchTarget?.details?.currentAccountId ||
-            deviceForceSwitchTarget?.details?.purpose ||
             t('deviceStatusBusy'),
         )}
         confirmVariant="primary"
@@ -2074,7 +2065,7 @@ export function PublishHubTab({
                 />
                 <span>{opt.label}</span>
               </span>
-              <Badge variant="neutral">{clearLoading ? '...' : opt.count}</Badge>
+              <span className="omnimux-social-muted-tag omnimux-social-table-num">{clearLoading ? '…' : opt.count}</span>
             </label>
           ))}
         </div>

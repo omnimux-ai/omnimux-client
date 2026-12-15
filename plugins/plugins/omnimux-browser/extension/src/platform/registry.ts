@@ -355,7 +355,7 @@ const TIKTOK_ENTRY: PlatformEntry = {
 /** Zhihu: identity only. No scene trigger, no dedicated drawing, corner-parked. */
 const ZHIHU_ENTRY: PlatformEntry = {
   id: 'zhihu',
-  label: { full: '知乎 · Zhihu', short: '知乎' },
+  label: { full: '知乎', short: '知乎' },
   hosts: ['zhihu.com'],
   pageTypes: [zhihuPageType],
   glyph: WEB_GLYPH,

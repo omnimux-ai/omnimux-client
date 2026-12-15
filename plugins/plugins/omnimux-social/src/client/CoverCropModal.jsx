@@ -189,7 +189,7 @@ export function CoverCropModal({
           </div>
           {pixels && (
             <span className="omnimux-social-char-count" data-crop-dimensions="true">
-              {`${pixels.outW} x ${pixels.outH}`}
+              {`${pixels.outW} × ${pixels.outH}`}
             </span>
           )}
         </div>

@@ -43,8 +43,8 @@ describe('Edge PNA / Loopback Inspiration Save Suite (#3088)', () => {
 
   it('preserves user feedback on success and failure without throwing uncaught rejections', () => {
     // 文案已抽到 save-target-copy 模块；面板只调用纯函数，成功/失败语义保持不变。
-    assert.equal(copyCode.includes('Saved to Inspiration Library!'), true)
-    assert.equal(copyCode.includes('已保存到 OmniMux 灵感素材库！'), true)
+    assert.equal(copyCode.includes('Saved to Inspiration Library'), true)
+    assert.equal(copyCode.includes('已保存到灵感库'), true)
     assert.equal(copyCode.includes('Failed to save (check OmniMux server)'), true)
     assert.equal(copyCode.includes('保存失败，请检查 OmniMux 运行状态'), true)
     assert.equal(appCode.includes('saveSuccessToast('), true)

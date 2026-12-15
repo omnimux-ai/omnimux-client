@@ -26,10 +26,17 @@ export const FORBIDDEN_PATTERNS = [
   { pattern: /只存不抓/, reason: 'Forbidden technical detail: use "仅存 URL"' },
   { pattern: /后写胜/, reason: 'Forbidden technical detail: use "强制覆盖" or "覆盖提交"' },
   { pattern: /正在抓取、落盘并拆解/, reason: 'Forbidden technical detail: use "正在解析并生成拆解报告"' },
-  { pattern: /一键(安装|发布|生成)/, reason: 'Forbidden marketing slop: use "安装", "发布", "生成"' },
+  { pattern: /一键(安装|发布|生成|填写|初始化|抢评)/, reason: 'Forbidden marketing slop: use "安装", "发布", "生成", "填写", "初始化", "跟评"' },
   { pattern: /已对上\s*\{n\}\s*条/, reason: 'Forbidden colloquialism: use "已同步 {n} 条数据"' },
   { pattern: /我已完成/, reason: 'Forbidden 1st-person pronoun in action button: use "完成授权" or "已完成支付"' },
 ]
+
+export const ALLOWED_MIDDOT_PROPER_NOUNS = /韦斯·安德森/g
+
+function sanitizeLineForMiddotCheck(line) {
+  if (line.trimStart().startsWith('//')) return ''
+  return line.replace(ALLOWED_MIDDOT_PROPER_NOUNS, '')
+}
 
 function flattenJsonKeys(obj, prefix = '', out = new Set()) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out
@@ -255,6 +262,10 @@ export function lintI18n(rootDir = DEFAULT_ROOT_DIR) {
       'src/canvas/i18n/dict.en.ts',
       'locale/zh.json',
       'locale/en.json',
+      'extension/_locales/zh_CN/messages.json',
+      'extension/_locales/zh_TW/messages.json',
+      'extension/_locales/en/messages.json',
+      'extension/src/panel/strings.ts',
     ]
     for (const rel of localeRelPaths) {
       const full = path.join(pDir, rel)
@@ -371,6 +382,9 @@ export function lintI18n(rootDir = DEFAULT_ROOT_DIR) {
           errors.push(`[Forbidden Term] ${relPath}:${idx + 1} (${rule.reason}) -> ${line.trim()}`)
         }
       }
+      if (/\u00b7/.test(sanitizeLineForMiddotCheck(line))) {
+        errors.push(`[Forbidden Middot] ${relPath}:${idx + 1} (Forbidden UI middot separator "\u00b7": use space or restructure) -> ${line.trim()}`)
+      }
     })
   }
 
@@ -382,6 +396,11 @@ export function lintI18n(rootDir = DEFAULT_ROOT_DIR) {
         errors.push(`[Manifest Term Issue] ${relPath}: contains forbidden pattern ${rule.pattern} (${rule.reason})`)
       }
     }
+    content.split('\n').forEach((line, idx) => {
+      if (/\u00b7/.test(line.replace(ALLOWED_MIDDOT_PROPER_NOUNS, ''))) {
+        errors.push(`[Manifest Middot Issue] ${relPath}:${idx + 1}: contains forbidden UI middot "\u00b7" -> ${line.trim()}`)
+      }
+    })
   }
 
   if (checkedParityPairs === 0) {

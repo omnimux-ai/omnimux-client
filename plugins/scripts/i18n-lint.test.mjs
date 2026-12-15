@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { lintI18n } from './i18n-lint.mjs'
+import { ALLOWED_MIDDOT_PROPER_NOUNS, lintI18n } from './i18n-lint.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const PLUGINS_ROOT = resolve(__dirname, '..')
@@ -128,6 +128,31 @@ describe('i18n-lint.mjs', () => {
       const result = lintI18n(rootDir)
       assert.ok(result.errors.length >= 1)
       assert.match(result.errors[0], /failed to parse/)
+    })
+  })
+
+  it('rejects UI middots in locale files, extension strings, and manifests while allowing full-line comments and proper nouns', () => {
+    makeFixturePlugin((rootDir, pDir) => {
+      mkdirSync(join(pDir, 'extension/src/panel'), { recursive: true })
+      mkdirSync(join(pDir, 'extension/_locales/zh_CN'), { recursive: true })
+      writeFileSync(
+        join(pDir, 'src/client/locales.js'),
+        [
+          '// Comment with · separator stays ignored',
+          "export const zh = { allowed: '韦斯·安德森', bad: '状态 · 就绪' }",
+          "export const en = { allowed: 'Wes Anderson', bad: 'Status Ready' }",
+        ].join('\n'),
+      )
+      writeFileSync(join(pDir, 'extension/src/panel/strings.ts'), "export const S = { fill: '一键填写' }\n")
+      writeFileSync(join(pDir, 'extension/_locales/zh_CN/messages.json'), JSON.stringify({ title: { message: '助手 · 测试' } }))
+      writeFileSync(join(pDir, 'dsh.manifest.json'), JSON.stringify({ name: 'test', description: '工具 · 预览' }))
+      assert.ok(ALLOWED_MIDDOT_PROPER_NOUNS instanceof RegExp)
+      const result = lintI18n(rootDir)
+      assert.equal(result.errors.length, 4)
+      assert.ok(result.errors.some((e) => /\[Forbidden Middot\].*locales\.js:2/.test(e)))
+      assert.ok(result.errors.some((e) => /\[Forbidden Term\].*strings\.ts:1/.test(e)))
+      assert.ok(result.errors.some((e) => /\[Forbidden Middot\].*messages\.json:1/.test(e)))
+      assert.ok(result.errors.some((e) => /\[Manifest Middot Issue\].*dsh\.manifest\.json:1/.test(e)))
     })
   })
 })

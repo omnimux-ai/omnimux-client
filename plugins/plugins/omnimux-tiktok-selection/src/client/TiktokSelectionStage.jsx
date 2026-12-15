@@ -77,10 +77,10 @@ export function TiktokSelectionStage({ t, stage, store, visible = true }) {
 
   const tabItems = [
     { id: 'discovery', label: t('tabDiscovery') },
-    { id: 'gate', label: t('tabThreeGate'), badge: overview?.stats?.tasksTotal || undefined },
-    { id: 'library', label: t('tabLibrary'), badge: overview?.stats?.libraryTotal || undefined },
-    { id: 'assets', label: t('tabAssets'), badge: overview?.stats?.assetsReadyCount || undefined },
-    { id: 'automation', label: t('tabAutomation'), badge: overview?.stats?.activeSchedulesCount || undefined },
+    { id: 'gate', label: t('tabThreeGate') },
+    { id: 'library', label: t('tabLibrary') },
+    { id: 'assets', label: t('tabAssets') },
+    { id: 'automation', label: t('tabAutomation') },
     { id: 'risk', label: t('tabRiskSettings') },
   ]
 
@@ -97,10 +97,8 @@ export function TiktokSelectionStage({ t, stage, store, visible = true }) {
         <PageHeader
           title={t('title')}
           badge={
-            overview?.capabilities?.hasSocialDataSeam ? (
-              <Badge variant="success">{t('hubOnline')}</Badge>
-            ) : (
-              <Badge variant="neutral">{t('snapshotModeBadge')}</Badge>
+            overview?.capabilities?.hasSocialDataSeam ? null : (
+              <Badge variant="warning">{t('snapshotModeBadge')}</Badge>
             )
           }
           onRefresh={loadOverview}

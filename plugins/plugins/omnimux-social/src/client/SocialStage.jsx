@@ -135,8 +135,8 @@ export function SocialStage({ t, store, visible = true }) {
 
   const riskAlertCount = Number(riskOverview?.summary?.restricted || 0) + Number(riskOverview?.summary?.openBreakers || 0)
   const tabItems = [
-    { id: 'accounts', label: t('tabAccounts'), badge: accounts.length || undefined },
-    { id: 'publish', label: t('tabPublish'), badge: publishRecords.length || undefined },
+    { id: 'accounts', label: t('tabAccounts') },
+    { id: 'publish', label: t('tabPublish') },
     { id: 'analytics', label: t('tabAnalytics') },
     { id: 'risk', label: t('tabRisk'), badge: riskAlertCount || undefined },
     { id: 'runtime', label: t('tabEnv') },

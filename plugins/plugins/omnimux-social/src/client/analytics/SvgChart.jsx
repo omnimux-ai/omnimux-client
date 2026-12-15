@@ -1,4 +1,3 @@
-import { Badge } from 'dsh-ui-kit'
 import { getPlatformMeta } from 'dsh-ui-kit/social-platforms'
 import { formatAxisTick, formatCompactNumber } from './format.js'
 
@@ -298,11 +297,11 @@ export function HeatmapGrid({
       {Array.isArray(topSlots) && topSlots.length > 0 && (
         <div className="omnimux-social-analytics-slots">
           <span className="omnimux-social-subline">{topSlotsLabel}</span>
-          {topSlots.map((slot) => (
-            <Badge key={`${slot.day}:${slot.hour}`} variant="info">
-              {`${dayLabels[slot.day] || slot.day} ${String(slot.hour).padStart(2, '0')}:00`}
-            </Badge>
-          ))}
+          <span className="omnimux-social-subline omnimux-social-table-num">
+            {topSlots
+              .map((slot) => `${dayLabels[slot.day] || slot.day} ${String(slot.hour).padStart(2, '0')}:00`)
+              .join('  ')}
+          </span>
         </div>
       )}
     </div>

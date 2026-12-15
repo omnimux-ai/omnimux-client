@@ -320,16 +320,16 @@ export interface PairingPageOptions {
 
 const PAIRING_COPY = {
   zh: {
-    title: '配对浏览器插件',
-    label: '请在浏览器插件里核对授权码',
-    hint: '两边一致即是在授权这一次请求',
+    title: '配对浏览器扩展',
+    label: '请在浏览器扩展中核对授权码',
+    hint: '核对一致后即授权此次请求',
     approve: '确认授权',
     cancel: '取消授权',
-    approvedDone: '\u2713 已授权',
+    approvedDone: '已授权',
     cancelledDone: '已取消授权',
     expired: '此配对请求已过期，请在浏览器扩展中重新发起',
     unauthorized: '授权请求未通过校验，请重试或在扩展中重新发起',
-    failed: '请求失败，请检查主机服务后重试',
+    failed: '请求失败，请检查 OmniMux 桌面端后重试',
   },
   en: {
     title: 'Pair browser extension',
@@ -337,11 +337,11 @@ const PAIRING_COPY = {
     hint: 'Matching codes confirm you are authorizing this request',
     approve: 'Authorize',
     cancel: 'Cancel',
-    approvedDone: '\u2713 Authorized',
+    approvedDone: 'Authorized',
     cancelledDone: 'Authorization cancelled',
     expired: 'This pairing request has expired. Start again from the browser extension.',
     unauthorized: 'Authorization check failed. Retry or start again from the extension.',
-    failed: 'Request failed. Check the host app and try again.',
+    failed: 'Request failed. Check the OmniMux desktop app and try again.',
   },
 } as const
 

@@ -165,9 +165,7 @@ export function InfluencerStage({ t, store, visible = true }) {
   }, [])
 
   const taxonomy = overview?.taxonomy || EMPTY_TAXONOMY
-  const handleTierTrimmed = useCallback((count) => {
-    notify(formatT(t, '{{n}} picks not visible in this tier were removed', { n: count }), false)
-  }, [notify, t])
+  const handleTierTrimmed = useCallback(() => {}, [])
   const mediaContracts = useMemo(
     () => overview?.modelConfig?.mediaContracts || overview?.mediaContracts || resolveSurfaceMediaContracts(overview?.modelConfig?.roles),
     [overview],
@@ -648,7 +646,6 @@ export function InfluencerStage({ t, store, visible = true }) {
     try {
       await api.deleteLocalPreset(id)
       setOverview((prev) => (prev ? { ...prev, localPresets: (prev.localPresets || []).filter((p) => p.id !== id) } : prev))
-      notify(t('Local preset removed'), false)
     } catch (err) {
       notifyError(err, 'Request failed')
     }
@@ -694,8 +691,8 @@ export function InfluencerStage({ t, store, visible = true }) {
 
   const tabItems = [
     { id: 'explore', label: t('Explore') },
-    { id: 'history', label: t('History'), badge: tasks.filter((x) => !x.parent_task_id).length || undefined },
-    { id: 'models', label: t('Model settings'), badge: delistedCount > 0 ? '!' : undefined },
+    { id: 'history', label: t('History') },
+    { id: 'models', label: t('Model settings'), badge: delistedCount > 0 ? delistedCount : undefined },
   ]
 
   return (
@@ -708,7 +705,6 @@ export function InfluencerStage({ t, store, visible = true }) {
         {/* Left Sidebar Shell */}
         <aside className="inf-sidebar" aria-label={t('title')}>
           <div className="inf-side-head">
-            <span className="inf-side-eyebrow">{t('Create your own character')}</span>
             <div className="inf-side-heading-row">
               <h2 className="inf-side-heading">{t('Character studio')}</h2>
               {auth && !authSignedIn ? (

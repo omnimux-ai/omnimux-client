@@ -624,8 +624,8 @@ describe('attachFailureLine', () => {
   it('collapses several failures into one summary instead of one line per item', () => {
     const line = attachFailureLine(['A 失败', 'B 失败', 'C 失败'], 4, summary)
     expect(line).toBe(summary(3, 4, 'A 失败'))
-    expect(line).toBe('4 个素材中有 3 个未加入待发区 —— A 失败')
+    expect(line).toBe('4 个素材中有 3 个未加入待发区：A 失败')
     expect(PANEL_COPY.en.app.attachMediaSummary(3, 4, 'A failed'))
-      .toBe('3 of 4 page media are not in your message — A failed')
+      .toBe('3 of 4 page media not attached: A failed')
   })
 })

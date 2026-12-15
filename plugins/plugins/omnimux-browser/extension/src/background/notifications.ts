@@ -140,11 +140,11 @@ export function createNotificationController({
     const copy = getUiLocale() === 'zh'
       ? {
           title: '浏览器操作等待确认',
-          message: '点击通知打开 dsh 浏览器助手，并在 60 秒内确认或拒绝。',
+          message: '点击通知打开 OmniMux 浏览器助手，并在 60 秒内确认或拒绝。',
         }
       : {
           title: 'Browser action awaiting approval',
-          message: 'Click to open dsh Browser Assistant, then allow or deny within 60 seconds.',
+          message: 'Click to open OmniMux Browser Assistant, then allow or deny within 60 seconds.',
         }
     void Promise.resolve(chrome.notifications.create(approvalNotificationId(request.id), {
       type: 'basic',

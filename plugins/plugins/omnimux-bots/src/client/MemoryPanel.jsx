@@ -914,15 +914,15 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
         <div className="omx-mem-tidy-head">
           <div className="omx-mem-tidy-meta">
             <span className="omx-task-section-title">{t('memTidyBannerTitle')}</span>
-            {Number(view.tidy.merged) > 0 && <Badge size="sm" variant="neutral">
-              {t('memTidyMerged', { count: view.tidy.merged })}
-            </Badge>}
-            {Number(view.tidy.moved) > 0 && <Badge size="sm" variant="neutral">
-              {t('memTidyMoved', { count: view.tidy.moved })}
-            </Badge>}
-            {Number(view.tidy.retired) > 0 && <Badge size="sm" variant="neutral">
-              {t('memTidyRetired', { count: view.tidy.retired })}
-            </Badge>}
+            {(Number(view.tidy.merged) > 0 || Number(view.tidy.moved) > 0 || Number(view.tidy.retired) > 0) && (
+              <span className="omx-mem-meta-item">
+                {[
+                  Number(view.tidy.merged) > 0 && t('memTidyMerged', { count: view.tidy.merged }),
+                  Number(view.tidy.moved) > 0 && t('memTidyMoved', { count: view.tidy.moved }),
+                  Number(view.tidy.retired) > 0 && t('memTidyRetired', { count: view.tidy.retired }),
+                ].filter(Boolean).join('  ')}
+              </span>
+            )}
           </div>
           <Button
             size="xs"
@@ -945,7 +945,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
                 if (!label && !topic && !text) return null
                 return <li key={idx}>
                   <span className="omx-mem-tidy-item">
-                    {label && <Badge size="sm" variant="neutral">{label}</Badge>}
+                    {label && <span className="omx-mem-meta-item">{label}</span>}
                     {topic && <span className="omx-mem-tidy-topic">{`[[${topic}]]`}</span>}
                     {text && <span className="omx-mem-tidy-text">{text}</span>}
                   </span>
@@ -1047,9 +1047,9 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
               <span className="omx-task-section-title">{scopeTitle}</span>
               {scopeHint && <span className="omx-mem-meta-item">{scopeHint}</span>}
             </div>
-            <Badge size="sm" variant="neutral" className="omx-mem-usage-badge">
+            <span className="omx-mem-meta-item omx-mem-usage-text">
               {`${used} / ${limit}`}
-            </Badge>
+            </span>
           </div>
 
           {scopedEntries.length === 0 ? (
@@ -1057,7 +1057,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
           ) : topicGroups.map(group => (
             <div key={group.topic ?? '__main__'} className="omx-mem-topic-group">
               <span className="omx-mem-topic-label">
-                {group.topic === null ? t('memTopicMain') : `[[${group.topic}]]`}
+                {group.topic === null ? t('memTopicMain') : group.topic}
               </span>
               <ul className="omx-mem-list">
                 {group.items.map(entry => {
@@ -1214,7 +1214,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
             <div className="omx-mem-history-head">
               <div className="omx-mem-entry-meta">
                 <Badge size="sm" variant={opVariant}>{t(opKey)}</Badge>
-                <Badge size="sm" variant="neutral">{scopeLabel}</Badge>
+                <span className="omx-mem-meta-item">{scopeLabel}</span>
                 {row.time && <span className="omx-mem-meta-item">{formatRelativeTime(Date.parse(row.time), t) || row.time}</span>}
                 {row.by && <span className="omx-mem-meta-item">
                   {row.by === 'user' ? t('memByYou') : t('memByActor', { name: row.by })}

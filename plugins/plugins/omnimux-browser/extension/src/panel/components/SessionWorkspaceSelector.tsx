@@ -67,7 +67,7 @@ export const SessionWorkspaceSelector = memo(function SessionWorkspaceSelector({
         } else {
           // 兜底通用工作区
           setWorkspaces([
-            { id: 'default', name: isEn ? 'Default Workspace' : '默认工作区 (自动匹配)', isDefault: true },
+            { id: 'default', name: isEn ? 'Default workspace' : '默认工作区', isDefault: true },
             { id: 'project-root', name: isEn ? 'Current Project Root' : '当前工程根目录', path: './' },
           ])
         }

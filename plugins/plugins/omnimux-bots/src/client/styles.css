@@ -101,7 +101,7 @@ body {
 .omx-bot-row-time {
   margin-inline-start: auto;
   flex: 0 0 auto;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 14px;
   color: var(--dsw-alias-label-tertiary);
   font-variant-numeric: tabular-nums;
@@ -172,13 +172,13 @@ body {
 }
 .omx-bot-section-count {
   margin-inline-start: auto;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
   font-variant-numeric: tabular-nums;
 }
 .omx-bot-ungrouped-label {
   margin: 6px 6px 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
   font-weight: 600;
 }
@@ -665,6 +665,25 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
 .omx-pause-card {
   background: var(--dsw-alias-state-warn-tertiary);
   border-color: var(--dsw-alias-state-warn-primary);
+}
+
+.omx-bot-card .omx-task-card,
+.omx-bot-card .omx-work-card,
+.omx-bot-card .omx-approval-card,
+.omx-bot-card .omx-pause-card {
+  border-width: 0;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 0;
+  padding: 10px 0;
+  background: transparent;
+}
+
+.omx-bot-field-row-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .omx-task-meta {
@@ -2142,7 +2161,7 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
 
 .omx-mem-move-heading {
   padding: 2px 8px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--dsw-alias-label-tertiary);
 }

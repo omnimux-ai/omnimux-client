@@ -29,7 +29,6 @@ export function DeviceScreenModal({
   const [streamBust, setStreamBust] = useState(0)
   const [snapTick, setSnapTick] = useState(0)
   const [screenInfo, setScreenInfo] = useState({ width: 390, height: 844 })
-  const [activeApp, setActiveApp] = useState('')
   const [problem, setProblem] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
   const [textInput, setTextInput] = useState('')
@@ -52,9 +51,6 @@ export function DeviceScreenModal({
       setWdaReady(ready)
       if (res?.screenInfo?.width && res?.screenInfo?.height) {
         setScreenInfo({ width: res.screenInfo.width, height: res.screenInfo.height })
-      }
-      if (res?.activeApp?.bundleId || res?.activeApp?.name) {
-        setActiveApp(res.activeApp.bundleId || res.activeApp.name)
       }
       setProblem(res?.problem || '')
       setFeedMode(ready ? 'mjpeg' : 'snapshot')
@@ -96,10 +92,7 @@ export function DeviceScreenModal({
     setActionBusy(true)
     try {
       const res = await api.deviceAction(deviceId, payload)
-      if (res?.activeApp?.bundleId || res?.activeApp?.name) {
-        setActiveApp(res.activeApp.bundleId || res.activeApp.name)
-      }
-      if (feedMode === 'snapshot') {
+      if (res && feedMode === 'snapshot') {
         setSnapTick((v) => v + 1)
       }
     } catch (err) {
@@ -239,16 +232,22 @@ export function DeviceScreenModal({
       <div className="omnimux-social-device-screen-layout">
         <div className="omnimux-social-device-viewport-wrap">
           <div className="omnimux-social-list-row omnimux-social-device-frame-head">
-            <Badge variant={feedMode === 'mjpeg' ? 'success' : feedMode === 'snapshot' ? 'info' : 'warning'}>
-              {connecting
-                ? t('deviceScreenConnecting')
-                : feedMode === 'mjpeg'
-                  ? t('deviceScreenLiveMjpeg')
-                  : feedMode === 'snapshot'
-                    ? t('deviceScreenSnapshotMode')
-                    : t('deviceStatusWdaMissing')}
-            </Badge>
-            {activeApp && <span className="omnimux-social-mono">{activeApp}</span>}
+            {feedMode === 'mjpeg' || feedMode === 'snapshot' ? (
+              <span className="omnimux-social-status-dot" data-tone={feedMode === 'mjpeg' ? 'success' : 'neutral'}>
+                <span className="omnimux-social-dot" aria-hidden="true" />
+                <span>
+                  {connecting
+                    ? t('deviceScreenConnecting')
+                    : feedMode === 'mjpeg'
+                      ? t('deviceScreenLiveMjpeg')
+                      : t('deviceScreenSnapshotMode')}
+                </span>
+              </span>
+            ) : (
+              <Badge variant="warning">
+                {connecting ? t('deviceScreenConnecting') : t('deviceStatusWdaMissing')}
+              </Badge>
+            )}
           </div>
 
           <div
@@ -296,11 +295,11 @@ export function DeviceScreenModal({
               <div className="omnimux-social-device-title-row">
                 <span className="omnimux-social-device-name">{device?.name || deviceId}</span>
                 {device?.transport && (
-                  <Badge variant="neutral">
+                  <span className="omnimux-social-muted-tag">
                     {device.transport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}
-                  </Badge>
+                  </span>
                 )}
-                {account?.handle && <Badge variant="info">{account.handle}</Badge>}
+                {account?.handle && <span className="omnimux-social-muted-tag">{account.handle}</span>}
               </div>
               {platInfo && <span className="omnimux-social-muted-tag">{platInfo.label}</span>}
             </div>
@@ -382,7 +381,6 @@ export function DeviceScreenModal({
             <div className="omnimux-social-device-panel">
               <div className="omnimux-social-list-row">
                 <span className="omnimux-social-device-name">{t('loginStateWaitingDevice')}</span>
-                <Badge variant="info">{platInfo?.label || loginSession.platform}</Badge>
               </div>
               <div className="omnimux-social-device-input-row">
                 <InputField

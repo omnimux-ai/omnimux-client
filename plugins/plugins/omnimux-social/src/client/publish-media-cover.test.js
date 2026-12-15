@@ -613,11 +613,11 @@ describe('CoverCropModal & VideoFrameCaptureModal', () => {
         img.dispatchEvent(new dom.window.Event('load', { bubbles: true }))
       })
 
-      assert.equal(host.querySelector('[data-crop-dimensions="true"]')?.textContent, '675 x 900')
+      assert.equal(host.querySelector('[data-crop-dimensions="true"]')?.textContent, '675 × 900')
 
       const preset169 = host.querySelector('[data-crop-preset="16:9"]')
       await act(async () => { preset169.click() })
-      assert.equal(host.querySelector('[data-crop-dimensions="true"]')?.textContent, '1600 x 900')
+      assert.equal(host.querySelector('[data-crop-dimensions="true"]')?.textContent, '1600 × 900')
 
       const applyBtn = host.querySelector('[data-crop-apply="true"]')
       await act(async () => { applyBtn.click() })
@@ -948,13 +948,13 @@ describe('PublishComposer & PublishHubTab media menu + video cover integration',
       assert.equal(videoCard.querySelector('.omnimux-social-media-thumb-meta'), null)
       assert.ok(videoCard.textContent.includes('portrait_demo.mp4'))
 
-      // Cover panel simplifies metadata (no redundant '已提取视频首帧' line) & keeps dimensions + crop button + badge
+      // Cover panel simplifies metadata (no redundant '已提取视频首帧' line & no overlay sticker) & keeps dimensions + crop button
       const coverPanel = host.querySelector('[data-cover-auto-panel="true"]')
       assert.ok(coverPanel)
       assert.equal(coverPanel.textContent.includes('已提取视频首帧'), false)
-      assert.ok(coverPanel.textContent.includes('1280 x 720'))
+      assert.ok(coverPanel.textContent.includes('1280 × 720'))
       assert.ok(coverPanel.querySelector('[data-cover-action="crop-auto"]'))
-      assert.equal(coverPanel.querySelector('.omnimux-social-cover-badge')?.textContent.trim(), zh.pubCoverAutoBadge)
+      assert.equal(coverPanel.querySelector('.omnimux-social-cover-badge'), null)
 
       // Clicking remove button calls onRemoveMediaItem without opening video preview modal
       const removeBtn = videoCard.querySelector('.omnimux-social-media-thumb-remove')
@@ -1255,7 +1255,7 @@ describe('PublishComposer & PublishHubTab media menu + video cover integration',
       await flushUi()
       assert.equal(extractAttempts, 3)
       assert.ok(host.querySelector('[data-cover-auto-panel="true"] img.omnimux-social-cover-img'))
-      assert.ok(host.textContent.includes('1280 x 720'))
+      assert.ok(host.textContent.includes('1280 × 720'))
 
       // Switch to custom cover and verify invalid .gif file rejection + Asset Library cover selection + removal
       const customBtn = host.querySelector('[data-cover-mode-option="custom"]')

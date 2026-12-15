@@ -366,17 +366,18 @@ export function AccountCard({
                 {account.deviceName || account.deviceId || t('deviceUnboundLabel')}
               </span>
               {account.deviceTransport && (
-                <span className="omnimux-social-acc-meta-pill">
+                <span className="omnimux-social-acc-meta-val omnimux-social-acc-meta-val-muted">
                   {account.deviceTransport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}
                 </span>
               )}
               {account.deviceId && (
-                <span
-                  className="omnimux-social-net-pill"
-                  data-tone={account.deviceWdaReady ? 'ok' : undefined}
-                >
-                  {account.deviceWdaReady ? t('deviceStatusOnline') : t('deviceStatusWdaMissing')}
-                </span>
+                account.deviceWdaReady ? (
+                  <span className="omnimux-social-muted-tag">{t('deviceStatusOnline')}</span>
+                ) : (
+                  <span className="omnimux-social-net-pill" data-tone="error">
+                    {t('deviceStatusWdaMissing')}
+                  </span>
+                )
               )}
             </div>
 
@@ -405,7 +406,7 @@ export function AccountCard({
                 {account.profileName || account.profileId || t('unassigned')}
               </span>
               {personaLabel && (
-                <span className="omnimux-social-acc-meta-pill">{personaLabel}</span>
+                <span className="omnimux-social-acc-meta-val omnimux-social-acc-meta-val-muted">{personaLabel}</span>
               )}
               {account.profileId && (
                 <span
@@ -439,17 +440,27 @@ export function AccountCard({
                 {account.proxyLabel || t('directProxyShort')}
               </span>
               {proxyKindLabel && (
-                <span className="omnimux-social-acc-meta-pill">{proxyKindLabel}</span>
+                <span className="omnimux-social-acc-meta-val omnimux-social-acc-meta-val-muted">{proxyKindLabel}</span>
               )}
               {(account.proxyLabel || currentProxyId) && netLabel && (
-                <span
-                  className="omnimux-social-net-pill"
-                  data-tone={netStatus.ok ? 'ok' : 'error'}
-                  data-account-net={account.id}
-                  title={netStatus.ok ? (netStatus.exitIp || t('networkOk')) : (netStatus.error || t('networkFailed'))}
-                >
-                  {netLabel}
-                </span>
+                netStatus.ok ? (
+                  <span
+                    className="omnimux-social-acc-meta-val omnimux-social-acc-meta-val-muted omnimux-social-table-num"
+                    data-account-net={account.id}
+                    title={netStatus.exitIp || t('networkOk')}
+                  >
+                    {netLabel}
+                  </span>
+                ) : (
+                  <span
+                    className="omnimux-social-net-pill"
+                    data-tone="error"
+                    data-account-net={account.id}
+                    title={netStatus.error || t('networkFailed')}
+                  >
+                    {netLabel}
+                  </span>
+                )
               )}
             </div>
           </>

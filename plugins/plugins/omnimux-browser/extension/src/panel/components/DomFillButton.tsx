@@ -33,15 +33,15 @@ export const DomFillButton = memo(function DomFillButton({
         }) as { success?: boolean; message?: string } | undefined
         if (res?.success) {
           setStatus('success')
-          setFeedbackMsg(res.message || (isEn ? 'Filled!' : '已填写'))
+          setFeedbackMsg(res.message || (isEn ? 'Filled' : '已填写'))
         } else {
           setStatus('fallback')
-          setFeedbackMsg(res?.message || (isEn ? 'Copied!' : '已复制剪贴板'))
+          setFeedbackMsg(res?.message || (isEn ? 'Copied' : '已复制到剪贴板'))
           await navigator.clipboard.writeText(cleanText).catch(() => {})
         }
       } catch {
         setStatus('fallback')
-        setFeedbackMsg(isEn ? 'Copied!' : '已复制剪贴板')
+        setFeedbackMsg(isEn ? 'Copied' : '已复制到剪贴板')
         await navigator.clipboard.writeText(cleanText).catch(() => {})
       }
       setTimeout(() => setStatus('idle'), 2500)
@@ -57,14 +57,14 @@ export const DomFillButton = memo(function DomFillButton({
         })
         if (res?.success) {
           setStatus('success')
-          setFeedbackMsg(res.message || (isEn ? 'Filled!' : '已填写'))
+          setFeedbackMsg(res.message || (isEn ? 'Filled' : '已填写'))
         } else {
           setStatus('fallback')
-          setFeedbackMsg(res?.message || (isEn ? 'Copied!' : '已复制'))
+          setFeedbackMsg(res?.message || (isEn ? 'Copied' : '已复制'))
         }
       } catch {
         setStatus('fallback')
-        setFeedbackMsg(isEn ? 'Copied!' : '已复制剪贴板')
+        setFeedbackMsg(isEn ? 'Copied' : '已复制到剪贴板')
         await navigator.clipboard.writeText(cleanText).catch(() => {})
       }
       setTimeout(() => setStatus('idle'), 2500)
@@ -75,7 +75,7 @@ export const DomFillButton = memo(function DomFillButton({
     try {
       await navigator.clipboard.writeText(cleanText)
       setStatus('fallback')
-      setFeedbackMsg(isEn ? 'Copied!' : '已复制到剪贴板')
+      setFeedbackMsg(isEn ? 'Copied' : '已复制到剪贴板')
     } catch {
       setStatus('fallback')
       setFeedbackMsg(isEn ? 'Failed' : '复制失败')
@@ -85,9 +85,9 @@ export const DomFillButton = memo(function DomFillButton({
 
   const getLabel = () => {
     if (status === 'filling') return isEn ? 'Filling…' : '填写中…'
-    if (status === 'success') return feedbackMsg || (isEn ? 'Filled!' : '已填写')
-    if (status === 'fallback') return feedbackMsg || (isEn ? 'Copied!' : '已复制')
-    return isEn ? 'Fill Form' : '一键填写'
+    if (status === 'success') return feedbackMsg || (isEn ? 'Filled' : '已填写')
+    if (status === 'fallback') return feedbackMsg || (isEn ? 'Copied' : '已复制')
+    return isEn ? 'Fill page' : '填入页面'
   }
 
   return (
@@ -96,7 +96,7 @@ export const DomFillButton = memo(function DomFillButton({
       className={`dom-fill-btn ${status}`}
       data-label={getLabel()}
       onClick={handleFill}
-      title={isEn ? "Insert into host page input (Twitter, TikTok, generic)" : "一键将该内容自动填入宿主网页的发帖/评论输入框（支持 Twitter / TikTok / 通用网页）"}
+      title={isEn ? 'Insert into page composer (X, TikTok, generic)' : '填入当前网页输入框（支持 X / TikTok / 通用网页）'}
       aria-label={getLabel()}
     >
       <EditIcon size={12} />

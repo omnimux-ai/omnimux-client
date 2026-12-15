@@ -53,7 +53,7 @@ export function detectPlatform(url: string = window.location.href): PageSceneCon
 export function getPlatformLabel(platform: PageSceneContext['platform']): string {
   if (platform === 'twitter') return 'X (formerly Twitter)'
   if (platform === 'tiktok') return 'TikTok'
-  if (platform === 'zhihu') return '知乎 · Zhihu'
+  if (platform === 'zhihu') return '知乎'
   if (platform === 'wechat') return '微信公众号'
   return 'Web'
 }

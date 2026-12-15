@@ -72,5 +72,5 @@
     "esbuild": "^0.25.0"
   },
   "license": "SEE LICENSE IN LICENSE",
-  "description": "Design virtual characters, generate multi-view turnarounds, and render motion videos via OmniMux Hub."
+  "description": "Design virtual characters, multi-view turnarounds, and motion videos."
 }

@@ -77,9 +77,9 @@ describe('FormDraftCard', () => {
     })
     expect(textarea.value).toBe('修改后的推文')
 
-    // Fill button has exact label "一键填写"
+    // Fill button has exact label "填入页面"
     const fillBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes('一键填写'),
+      (b) => b.textContent?.includes('填入页面'),
     )
     expect(fillBtn).toBeDefined()
 
@@ -142,7 +142,7 @@ describe('FormDraftCard', () => {
 
     // Fill from tab 1
     const fillBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes('一键填写'),
+      (b) => b.textContent?.includes('填入页面'),
     )
     await act(async () => {
       fillBtn!.click()

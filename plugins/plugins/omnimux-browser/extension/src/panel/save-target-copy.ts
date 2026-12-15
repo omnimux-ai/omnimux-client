@@ -43,11 +43,11 @@ export function accountHandleLabel(handle: string | undefined): string {
  */
 export function saveButtonLabel(input: SaveButtonCopyInput): string {
   const { target, status, locale } = input
-  if (status === 'saving') return localized(locale, '保存中...', 'Saving...')
+  if (status === 'saving') return localized(locale, '保存中…', 'Saving…')
   if (status === 'saved') {
     return target === 'account'
-      ? localized(locale, '✓ 已加入账号监控', '✓ Added to monitor')
-      : localized(locale, '✓ 已保存到灵感库', '✓ Saved to Inspiration Library')
+      ? localized(locale, '已加入账号监控', 'Added to monitor')
+      : localized(locale, '已保存到灵感库', 'Saved to Inspiration Library')
   }
   return target === 'account'
     ? localized(locale, '保存账号到监控', 'Save account to monitor')
@@ -84,7 +84,7 @@ export function saveSuccessToast(input: SaveSuccessCopyInput, locale: UiLocale):
       ? localized(locale, '已加入账号监控', 'Added to account monitor')
       : localized(locale, `已加入账号监控：${handle}`, `Added to account monitor: ${handle}`)
   }
-  return localized(locale, '已保存到 OmniMux 灵感素材库！', 'Saved to Inspiration Library!')
+  return localized(locale, '已保存到灵感库', 'Saved to Inspiration Library')
 }
 
 /** 页面内采集失败、已回退云端解析时的原因码（后台回传）。 */

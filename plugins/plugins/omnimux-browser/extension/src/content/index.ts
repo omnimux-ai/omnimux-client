@@ -410,7 +410,7 @@ async function runAccountRefresh(token: string): Promise<void> {
     return
   }
   const newPosts = completed?.data?.new_posts
-  overlay.setText(`${strings.done} @${account.handle}${typeof newPosts === 'number' ? ` · ${newPosts} ${strings.posts}` : ''}`)
+  overlay.setText(`${strings.done} @${account.handle}${typeof newPosts === 'number' ? ` (${newPosts} ${strings.posts})` : ''}`)
   await sleep(1200)
   await sendAccountRefresh('ACCOUNT_REFRESH_CLOSE_TAB', { token })
 }

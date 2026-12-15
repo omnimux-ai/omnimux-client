@@ -105,11 +105,12 @@ export function UpdateCard({ copy }: { copy: PanelCopy['update'] }): React.JSX.E
     <section className={`update-card update-${checkState.status}`} aria-labelledby="update-card-title">
       <div className="update-heading">
         <div>
-          <span className="eyebrow">{copy.eyebrow}</span>
           <h2 id="update-card-title">{copy.title}</h2>
         </div>
         <div className="update-meta">
-          <span className={`install-pill install-${installMode}`}>{installLabel}</span>
+          {checkState.status === 'available' && installMode !== 'loading' && (
+            <span className={`install-pill install-${installMode}`}>{installLabel}</span>
+          )}
           <span className="version-pill">v{currentVersion}</span>
         </div>
       </div>

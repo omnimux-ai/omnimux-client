@@ -1,6 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Badge, Button, DropdownSelect, InputField, ModalDialog, Tabs } from 'dsh-ui-kit'
-import { CloudIcon, PhoneDeviceIcon } from './icons.jsx'
 import { LocalDeviceConnectModal } from './LocalDeviceConnectModal.jsx'
 import { buildPlatformSelectOptions, formatProxyOptionLabel, resolvePlatformInfo } from './platforms.js'
 import { LOGIN_STATUS_KEYS, loginBadgeVariant, useLoginSession } from './use-login-session.js'
@@ -358,36 +357,6 @@ export function AddAccountModal({
 
           {runtimeKind === 'device' && (
             <>
-              <div className="omnimux-social-runtime-provider-row">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  staticScale
-                  className="omnimux-social-provider-pill"
-                  data-active="true"
-                  aria-pressed="true"
-                  disabled={loginBusy || submitting}
-                >
-                  <span className="omnimux-social-provider-pill-main">
-                    <PhoneDeviceIcon size={14} />
-                    <span>{t('deviceProviderLocal')}</span>
-                  </span>
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  staticScale
-                  className="omnimux-social-provider-pill"
-                  disabled
-                  aria-disabled="true"
-                >
-                  <span className="omnimux-social-provider-pill-main">
-                    <CloudIcon size={14} />
-                    <span>{t('deviceProviderCloud')}</span>
-                  </span>
-                </Button>
-              </div>
-
               <div className="omnimux-social-field-group">
                 <label className="omnimux-social-field-label" htmlFor={`${baseId}-device`}>{t('fieldDevice')}</label>
                 <div className="omnimux-social-device-pick-row">
@@ -502,7 +471,8 @@ export function AddAccountModal({
                 <span>
                   {t('deviceForceSwitchDesc').replace(
                     '{name}',
-                    busyConflict.currentAccountId || busyConflict.purpose || t('deviceStatusBusy'),
+                    accounts.find((a) => a.id === busyConflict.currentAccountId)?.handle ||
+                      t('deviceStatusBusy'),
                   )}
                 </span>
               </div>

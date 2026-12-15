@@ -1147,7 +1147,7 @@ export function GroupFormModal({
                 onChange={() => toggleMember(bot.id)}
               />
               <span className="omx-bot-row-name">{bot.name}</span>
-              {bot.role && <Badge size="sm" variant="neutral">{bot.role}</Badge>}
+              {bot.role && <span className="omx-bot-caption">{bot.role}</span>}
             </label>
           })}
         </div>

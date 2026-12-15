@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Badge, Button, IconButton } from 'dsh-ui-kit'
+import { Button, IconButton } from 'dsh-ui-kit'
 import {
   CategoryIcon,
   IconChevronDown,
@@ -12,7 +12,7 @@ import {
   IconUpload,
 } from '../icons.jsx'
 import { filterOptionsForTier, visibleCategoriesForTier } from '../domain/taxonomy.js'
-import { formatContractErrorMessage, formatSlotHintText } from '../domain/media-contract.js'
+import { formatContractErrorMessage, formatSlotHintText, resolveListSeparator } from '../domain/media-contract.js'
 
 function getOptLabelKey(categoryId, opt) {
   if (categoryId === 'skin_tone') {
@@ -47,8 +47,9 @@ export function BuilderPanel({
     setOpenCategories((prev) => ({ ...prev, [id]: !prev[id] }))
   }
 
+  const listSep = resolveListSeparator(t)
   const summaryText = builder.selectedLabels.length > 0
-    ? builder.selectedLabels.map((item) => t(item.labelEn) || item.labelEn).join(', ')
+    ? builder.selectedLabels.map((item) => t(item.labelEn) || item.labelEn).join(listSep)
     : t('No traits selected')
 
   const refSupported = designImageContract ? Boolean(designImageContract.supported) : true
@@ -83,17 +84,13 @@ export function BuilderPanel({
             {designHint ? <span className="inf-upload-box-hint">{designHint}</span> : null}
           </span>
           {!refSupported ? (
-            <Badge variant="neutral" size="sm">{t('Unsupported')}</Badge>
-          ) : builder.referenceImage ? (
-            <Badge variant="brand" size="sm">{t('Uploaded')}</Badge>
-          ) : (
-            <Badge variant="neutral" size="sm">{t('Optional')}</Badge>
-          )}
+            <span className="inf-card-caption">{t('Unsupported')}</span>
+          ) : null}
         </Button>
 
         {builder.referenceImage ? (
           <div className="inf-row-between">
-            <span className="inf-card-caption">{t('Character settings applied to the sidebar')}</span>
+            <span />
             <Button size="xs" variant="ghost" leadingIcon={<IconClose size={12} />} onClick={() => builder.setReferenceImage('')}>
               {t('Clear')}
             </Button>
@@ -250,9 +247,9 @@ export function BuilderPanel({
       {/* Pinned Bottom Generate Bar */}
       <div className="inf-gen-bar">
         {!builder.validation.valid ? (
-          <Badge variant="warning" size="sm">
+          <div className="inf-contract-error" role="alert">
             {t(builder.validation.conflicts[0]?.messageKey || 'Incompatible trait combination')}
-          </Badge>
+          </div>
         ) : null}
         <div className="inf-summary-box">
           <div className="inf-summary-head">
