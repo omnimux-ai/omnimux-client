@@ -71,6 +71,8 @@ test('one Gateway snapshot feeds pages, search, original variants and restart of
   assert.equal(page.body.items[0].id, 'coat')
   assert.equal(page.body.items[0].thumb_url, THUMB)
   assert.equal((await get('search?q=双面&version=' + A)).body.items[0].id, 'coat')
+  assert.equal((await get('resolve?id=coat&revision=r1&variant=back&usage=share')).status, 403)
+  assert.equal((await get('resolve?id=coat&revision=r1&variant=back&usage=costume')).status, 403)
   assert.equal((await get('search?q=双面&version=' + B)).status, 409)
   assert.equal((await get('filter?dims=gender=female&version=' + B)).status, 409)
   assert.deepEqual((await get('search?usage=share&version=' + A)).body.items.map((item) => item.id), ['coat'])
@@ -151,6 +153,59 @@ test('save and sharing check the pinned variant and reject withdrawn or denied a
   await restart.readyGatewayCache()
   assert.equal(restart.getManifest().version, B)
   assert.equal(restart.getRow('coat-legacy'), null)
+})
+
+test('a cold managed host serves the offline catalog but checks pinned history with Gateway', async (t) => {
+  const calls = []
+  const deps = await fixture(t, async (input, init) => {
+    const url = new URL(input)
+    if (url.pathname === '/api/assets/v1/snapshot') throw new Error('snapshot unavailable')
+    assert.equal(url.pathname, '/api/assets/v1/resolve')
+    const [ref] = JSON.parse(init.body).items
+    calls.push(ref)
+    return json({ items: [{ ...ref, url: BACK }] })
+  })
+  const cloud = deps.make()
+  const dispatch = createAssetsDispatcher({ cloud }).dispatch
+  const legacy = cloud.search({ limit: 1 })
+  assert.equal(legacy.version, '1')
+  assert.ok(legacy.total > 0)
+  assert.equal(cloud.search({ usage: 'share' }).total, 0)
+  assert.throws(() => cloud.resolveCloudMedia(legacy.items[0].id), { code: 'catalog-purpose-denied' })
+  await assert.rejects(cloud.saveToLocal(legacy.items[0].id), { code: 'catalog-purpose-denied' })
+  assert.equal((await dispatch({ method: 'GET', url: '/omnimux/assets/cloud/share?id=coat' })).status, 403)
+  const oldPin = await dispatch({ method: 'GET', url: '/omnimux/assets/cloud/share?id=coat&revision=r1&variant=back' })
+  assert.equal(oldPin.body.url, BACK)
+  assert.deepEqual(calls, [{ asset_id: 'coat', revision: 'r1', variant: 'back', usage: 'share' }])
+})
+
+test('style prompts need a current revision and explicit style or retained text eligibility', async (t) => {
+  const style = {
+    id: 'local-legacy-style', revision: 'r1', category: 'style', origin: 'legacy-desktop',
+    media_type: 'other', usages: ['preview'], surfaces: ['desktop'],
+    meta: { prompt_text: 'Older text style' },
+  }
+  let current = style
+  const deps = await fixture(t, async (input, init) => {
+    const url = new URL(input)
+    assert.equal(url.pathname, '/api/assets/v1/items/local-legacy-style')
+    assert.equal(url.searchParams.get('surface'), 'desktop')
+    assert.equal(init.headers['Cache-Control'], 'no-cache')
+    return current ? json({ item: current }) : new Response(null, { status: 404 })
+  })
+  const cloud = deps.make()
+  const dispatch = createAssetsDispatcher({ cloud }).dispatch
+  const read = () => dispatch({ method: 'GET', url: '/omnimux/assets/cloud/style-prompt?id=local-legacy-style&revision=r1' })
+  assert.deepEqual((await read()).body, { promptText: 'Older text style' })
+
+  current = { ...style, media_type: 'image', usages: ['preview', 'share'] }
+  assert.equal((await read()).status, 403)
+  current = { ...current, usages: ['preview', 'style'] }
+  assert.equal((await read()).status, 200)
+  current = { ...style, revision: 'r2' }
+  assert.equal((await read()).status, 409)
+  current = null
+  assert.equal((await read()).status, 403)
 })
 
 test('invalid or seed snapshots stay out of the cache and invalid replacement keeps the last full version', async (t) => {

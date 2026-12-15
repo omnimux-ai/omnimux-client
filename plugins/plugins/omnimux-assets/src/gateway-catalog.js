@@ -339,7 +339,49 @@ export function createGatewayCatalog({ gateway, cacheFile, getBundledManifest, t
     return pending
   }
 
+  async function readStylePrompt(id, revision, variant) {
+    if (!KEY.test(id) || !KEY.test(revision) || (variant && !KEY.test(variant))) {
+      throw new AssetsError('catalog-purpose-denied', 'invalid style reference')
+    }
+    try {
+      const response = await fetchImpl(new URL(`/api/assets/v1/items/${id}?surface=desktop`, origin), {
+        method: 'GET',
+        headers: { 'Cache-Control': 'no-cache' },
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (!response.ok) {
+        await response.body?.cancel()
+        if (response.status === 403 || response.status === 404 || response.status === 410) {
+          throw new AssetsError('catalog-purpose-denied', 'style is unavailable')
+        }
+        throw new Error('style lookup failed')
+      }
+      const payload = JSON.parse((await readPublishedBody(response, MAX_BYTES)).toString('utf8'))
+      const item = payload?.data?.item
+      if (payload?.success !== true || item?.id !== id || item?.category !== 'style' ||
+          !Array.isArray(item.usages) || !item.surfaces?.includes('desktop')) {
+        throw new AssetsError('catalog-purpose-denied', 'style is unavailable')
+      }
+      if (item.revision !== revision || (item.default_variant ?? '') !== variant) {
+        throw new AssetsError('catalog-version-conflict', 'style has changed; select it again')
+      }
+      const text = typeof item.meta?.prompt_text === 'string' ? item.meta.prompt_text.trim() : ''
+      const existingTextStyle = item.origin === 'legacy-desktop' && item.media_type !== 'image' && text &&
+        item.usages.includes('preview')
+      if (!existingTextStyle && !item.usages.includes('style')) {
+        throw new AssetsError('catalog-purpose-denied', 'style is unavailable')
+      }
+      return text || String(item.description || item.title_zh || item.title || item.title_key || '').trim()
+    } catch (error) {
+      if (error instanceof AssetsError) throw error
+      throw new AssetsError('catalog-unavailable', 'public style authorization could not be verified')
+    }
+  }
+
   async function resolve(row, purpose, variant = row.default_variant, revision = row.revision) {
+    if (!KEY.test(row.id) || !KEY.test(revision) || (variant && !KEY.test(variant))) {
+      throw new AssetsError('catalog-purpose-denied', 'invalid catalog reference')
+    }
     if (row.revision === revision && !row.usages.includes(purpose)) throw new AssetsError('catalog-purpose-denied', 'asset is unavailable for this purpose')
     try {
       const response = await fetchImpl(new URL('/api/assets/v1/resolve', origin), {
@@ -380,6 +422,7 @@ export function createGatewayCatalog({ gateway, cacheFile, getBundledManifest, t
     current: () => current,
     ready,
     refresh,
+    readStylePrompt,
     resolve,
     start() {
       void refresh()

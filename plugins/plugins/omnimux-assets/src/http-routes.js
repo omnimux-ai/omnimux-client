@@ -759,11 +759,30 @@ export function createAssetsDispatcher(deps) {
         const variant = url.searchParams.get('variant') || ''
         const revision = url.searchParams.get('revision') || ''
         const usage = url.searchParams.get('usage') || ''
-        const creativeUsages = ['scene', 'costume', 'style', 'hair', 'pose', 'portrait', 'animal', 'furniture', 'accessory', 'share']
+        const creativeUsages = ['scene', 'costume', 'style', 'hair', 'pose', 'portrait', 'animal', 'furniture', 'accessory']
         if (!revision || !creativeUsages.includes(usage)) {
           throw new AssetsError('catalog-purpose-denied', 'a catalog revision and an approved use are required')
         }
         const media = await cloud.resolveCloudMedia(id, 'media', variant, revision, usage)
+        return { status: 200, body: media, headers: { 'Cache-Control': 'no-store' } }
+      }
+
+      if (cloud && method === 'GET' && path === '/omnimux/assets/cloud/style-prompt') {
+        const id = url.searchParams.get('id') || ''
+        const revision = url.searchParams.get('revision') || ''
+        const variant = url.searchParams.get('variant') || ''
+        const promptText = await cloud.readStylePrompt(id, revision, variant)
+        return { status: 200, body: { promptText }, headers: { 'Cache-Control': 'no-store' } }
+      }
+
+      if (cloud && method === 'GET' && path === '/omnimux/assets/cloud/share') {
+        const id = url.searchParams.get('id') || ''
+        const variant = url.searchParams.get('variant') || ''
+        const revision = url.searchParams.get('revision') || ''
+        if (cloud.gatewayEnabled && !revision) {
+          throw new AssetsError('catalog-purpose-denied', 'a catalog revision is required')
+        }
+        const media = await cloud.resolveCloudMedia(id, 'media', variant, revision, 'share')
         return { status: 200, body: media, headers: { 'Cache-Control': 'no-store' } }
       }
 

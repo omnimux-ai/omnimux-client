@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'dsh-ui-kit'
 import { AudioIcon, ChatIcon, FileIcon, StarIcon } from './icons.jsx'
-import { addMediaToConversation } from './add-to-chat.js'
+import { addCloudAssetToConversation, addMediaToConversation } from './add-to-chat.js'
 import { isOfficialVoicePreviewAsset, permitsCloudAction, voicePreviewCandidateUrls } from './cloud-feed-helpers.js'
 
 /**
@@ -37,6 +37,8 @@ import { isOfficialVoicePreviewAsset, permitsCloudAction, voicePreviewCandidateU
  */
 export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved = false, saving = false, onSaveToLocal, onVariantChange }) {
   const [added, setAdded] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const [shareFailed, setShareFailed] = useState(false)
   const [broken, setBroken] = useState(false)
   const timerRef = useRef(null)
   const videoRef = useRef(null)
@@ -136,6 +138,7 @@ export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved
   useEffect(() => {
     setBroken(false)
     setAdded(false)
+    setShareFailed(false)
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       timerRef.current = null
@@ -217,12 +220,20 @@ export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved
   })
   const showVariants = typeof onVariantChange === 'function' && variantLabels.length > 1
 
-  const handleAdd = (event) => {
+  const handleAdd = async (event) => {
     event?.stopPropagation()
     // 防御性早退：preview-only 用途不进入会话投递。
     if (!canAddToConversation) return
-    if (added) return
-    if (typeof onAddToConversation === 'function') {
+    if (added || sharing) return
+    if (item.cloud) {
+      setSharing(true)
+      const result = await addCloudAssetToConversation(item, item.variant)
+      setSharing(false)
+      if (!result.ok) {
+        setShareFailed(true)
+        return
+      }
+    } else if (typeof onAddToConversation === 'function') {
       onAddToConversation(item)
     } else {
       addMediaToConversation(item)
@@ -424,6 +435,7 @@ export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved
                   size="sm"
                   variant={item.variant === key ? 'secondary' : 'ghost'}
                   aria-pressed={item.variant === key}
+                  disabled={sharing}
                   onClick={() => onVariantChange(key)}
                 >
                   {label}
@@ -445,10 +457,10 @@ export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved
               variant="primary"
               size="sm"
               leadingIcon={<ChatIcon size={14} />}
-              disabled={added}
+              disabled={added || sharing}
               onClick={handleAdd}
             >
-              {added ? t('modal.addedToConversation') : t('modal.addToConversation')}
+              {shareFailed ? t('cloud.share.failed') : (added ? t('modal.addedToConversation') : t('modal.addToConversation'))}
             </Button> : null}
             {typeof onSaveToLocal === 'function' ? (
               <Button

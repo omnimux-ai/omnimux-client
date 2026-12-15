@@ -360,6 +360,25 @@ function sendPayloadToConversation(payload, io = {}) {
  * }} [io]
  * @returns {{ ok: boolean, payload?: any, error?: string, addResult?: any }}
  */
+export async function addCloudAssetToConversation(item, variant, io = {}) {
+  const payload = item.cloud ? buildMediaPayload(item) : buildAssetPayload(item)
+  if (!payload) return { ok: false, error: 'invalid-payload' }
+  const query = new URLSearchParams({ id: payload.metadata.asset_id })
+  if (item.revision) query.set('revision', item.revision)
+  if (variant) query.set('variant', variant)
+  try {
+    const response = await (io.fetch ?? fetch)(`/omnimux/assets/cloud/share?${query}`, { cache: 'no-store' })
+    if (!response.ok) return { ok: false, error: 'catalog-share-denied' }
+    const media = await response.json()
+    if (!media?.url) return { ok: false, error: 'catalog-media-unavailable' }
+    payload.metadata.media_url = media.url
+    if (payload.kind === 'image') payload.previewUrl = media.url
+    return sendPayloadToConversation(payload, io)
+  } catch {
+    return { ok: false, error: 'catalog-share-failed' }
+  }
+}
+
 export function addAssetToConversation(asset, io = {}) {
   if (!asset || !asset.id) return { ok: false, error: 'no-asset' }
   // Issue #3058：官方试听样音 preview-only——普通会话投递入口直接拒绝；

@@ -9,11 +9,33 @@ import {
   buildAssetPayload,
   buildMediaPayload,
   addAssetToConversation,
+  addCloudAssetToConversation,
   addMediaToConversation,
 } from './add-to-chat.js'
 import { normalizeCloudAsset } from './cloud-feed-helpers.js'
 
 describe('add-to-chat helpers', () => {
+  it('delivers a managed selection only when the Host authorizes the pinned variant for sharing', async () => {
+    const delivered = []
+    const io = { window: { __omnimuxReference: { deliver: (ref) => delivered.push(ref) } } }
+    const item = { cloud: true, sourceAssetId: 'coat', revision: 'r1', kind: 'image', variant: 'back', previewUrl: '/preview/back' }
+    const reject = await addCloudAssetToConversation(item, 'back', {
+      ...io, fetch: async () => new Response(null, { status: 403 }),
+    })
+    assert.equal(reject.ok, false)
+    assert.equal(delivered.length, 0)
+    const result = await addCloudAssetToConversation(item, 'back', {
+      ...io,
+      fetch: async (path) => {
+        assert.equal(path, '/omnimux/assets/cloud/share?id=coat&revision=r1&variant=back')
+        return Response.json({ url: 'https://cdn.example.test/back.webp' })
+      },
+    })
+    assert.equal(result.ok, true)
+    assert.equal(delivered[0].context.metadata.variant, 'back')
+    assert.equal(delivered[0].context.metadata.media_url, 'https://cdn.example.test/back.webp')
+  })
+
   describe('isImageFile', () => {
     it('recognizes kind === image or type === image', () => {
       assert.equal(isImageFile({ kind: 'image' }), true)

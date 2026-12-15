@@ -93,6 +93,10 @@ describe('media URL vs thumbnail separation', () => {
     });
     assert.deepEqual(item.catalogRef, { id: 'city', revision: 'r1', variant: 'front', usage: 'scene' });
     assert.equal(item.thumbUrl, '');
+    assert.equal(mapCloudAsset({
+      id: 'city', revision: 'r1', media_type: 'image',
+      media_url: 'https://cdn.example.test/city.png', usages: ['preview', 'share'],
+    }).url, '');
     assert.equal(item.url, '/omnimux/assets/cloud/media?id=city&which=media&revision=r1&variant=front');
     const url = await resolveCatalogReference(item.catalogRef, async (path) => {
       assert.equal(path, '/omnimux/assets/cloud/resolve?id=city&revision=r1&variant=front&usage=scene');

@@ -142,7 +142,7 @@ export function withCatalogVariant(asset, variant) {
 
 /** Map one `/omnimux/assets/cloud/search` row. Media MIME must come from the media file, never the cover. */
 export function mapCloudAsset(c) {
-  const usage = c.usages?.find((value) => CREATIVE_USAGES.has(value)) || (c.usages?.includes('share') ? 'share' : '');
+  const usage = c.usages?.find((value) => CREATIVE_USAGES.has(value)) || '';
   const catalogRef = c.revision ? { id: c.id, revision: c.revision, variant: c.default_variant || '', usage } : null;
   const coverUrl = catalogRef
     ? (c.thumb_url ? `/omnimux/assets/cloud/media?${new URLSearchParams({ id: c.id, which: 'cover', revision: c.revision })}` : '')

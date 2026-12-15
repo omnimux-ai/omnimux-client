@@ -133,7 +133,8 @@ export function createCloudCatalog(deps = {}) {
   const library = deps.library
   const env = deps.env ?? process.env
   const getFetch = () => deps.fetchImpl ?? globalThis.fetch
-  const gateway = deps.gateway && deps.cacheFile ? createGatewayCatalog({
+  const gatewayConfigured = Boolean(deps.gateway && deps.cacheFile)
+  const gateway = gatewayConfigured ? createGatewayCatalog({
     gateway: deps.gateway,
     cacheFile: deps.cacheFile,
     fetchImpl: deps.fetchImpl,
@@ -342,7 +343,7 @@ export function createCloudCatalog(deps = {}) {
 
     const allRows = [...(gateway?.current()?.index ?? index).values()]
     const scopedByMedia = allRows.filter((row) => {
-      if (usages.length && row.revision && !usages.some((usage) => row.usages.includes(usage))) return false
+      if (usages.length && (row.revision ? !usages.some((usage) => row.usages.includes(usage)) : gatewayConfigured)) return false
       if (mediaType !== '') {
         if (row.media_type !== mediaType) return false
         if ((mediaType === 'video' || mediaType === 'image') && resolveResource(row.media_url, row.meta?.source_media_url) === null) {
@@ -416,7 +417,7 @@ export function createCloudCatalog(deps = {}) {
       limit,
       items: rows.slice(offset, offset + limit),
       ...(facets ? { facets } : {}),
-      ...(gateway?.current() ? { version: gateway.current().manifest.version } : {}),
+      ...(gatewayConfigured ? { version: String(gateway?.current()?.manifest.version ?? manifest?.version ?? '') } : {}),
     }
   }
 
@@ -427,12 +428,12 @@ export function createCloudCatalog(deps = {}) {
    * @param {'media' | 'cover'} [which]
    */
   function resolveCloudMedia(id, which = 'media', variant = '', revision = '', usage = 'share') {
-    if (!ready()) {
+    if (!ready() && !(gateway && revision)) {
       throw new AssetsError('catalog-unavailable', 'cloud assets catalog is not built; run the build:cloud-catalog script')
     }
     const safeId = String(id ?? '').trim()
     const row = getRow(safeId)
-    const historical = Boolean(revision && gateway?.current() && revision !== row?.revision)
+    const historical = Boolean(revision && gateway && revision !== row?.revision)
     if (!row && !historical) throw new AssetsError('catalog-not-found', 'cloud asset not found')
     if (row?.meta?.preview?.purpose === 'official-voice-preview') {
       throw new AssetsError('voice-preview-only', 'official voice previews are listen-only and cannot be saved')
@@ -449,6 +450,7 @@ export function createCloudCatalog(deps = {}) {
         return mediaResult(url, candidate)
       })
     }
+    if (gatewayConfigured) throw new AssetsError('catalog-purpose-denied', 'asset requires an authorized catalog revision')
     assertRevision(row, revision)
     let resolved
     if (which === 'cover') {
@@ -459,6 +461,14 @@ export function createCloudCatalog(deps = {}) {
     }
     if (!resolved) throw new AssetsError('cloud-media-unavailable', 'cloud asset media is not available')
     return mediaResult(resolved.url, row)
+  }
+
+  function readStylePrompt(id, revision, variant) {
+    if (gateway) return gateway.readStylePrompt(id, revision, variant)
+    if (gatewayConfigured || revision) throw new AssetsError('catalog-unavailable', 'public style authorization could not be verified')
+    const row = getRow(id)
+    if (row?.category !== 'style') throw new AssetsError('catalog-not-found', 'cloud style not found')
+    return row.meta?.prompt_text || row.description || row.name
   }
 
   function assertRevision(row, revision) {
@@ -563,7 +573,7 @@ export function createCloudCatalog(deps = {}) {
     }
 
     const variant = options.variant || row.default_variant
-    if (row.revision && !row.usages.includes('save')) {
+    if ((gatewayConfigured && !row.revision) || (row.revision && !row.usages.includes('save'))) {
       throw new AssetsError('catalog-purpose-denied', 'asset is unavailable for this purpose')
     }
     const explicitName = String(options.name ?? '').trim()
@@ -574,7 +584,7 @@ export function createCloudCatalog(deps = {}) {
         const [oldId, savedRevision, savedVariant] = item.source.slice(6).split(':')
         if (getRow(oldId)?.id !== row.id) return false
         if (savedRevision) return savedRevision === row.revision && savedVariant === (variant || '')
-        return !options.variant || options.variant === row.default_variant
+        return !options.revision && (!options.variant || options.variant === row.default_variant)
       })
       if (existing) return existing
     }
@@ -813,12 +823,13 @@ export function createCloudCatalog(deps = {}) {
     resolveMedia,
     resolveRowMedia,
     resolveCloudMedia,
+    readStylePrompt,
     saveToLocal,
     clearStaging,
     catalogDir,
     gatewayPage,
     gatewayRows: () => gateway?.current()?.scopes.get('all') ?? null,
-    gatewayEnabled: Boolean(gateway),
+    gatewayEnabled: gatewayConfigured,
     refreshGateway: () => gateway?.refresh(),
     startGateway: () => gateway?.start(),
     readyGatewayCache: () => gateway?.ready,

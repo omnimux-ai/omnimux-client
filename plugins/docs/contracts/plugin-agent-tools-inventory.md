@@ -129,7 +129,7 @@ superseded_by: null
 - **功能域**：角色、场景、风格包、道具、知识包、自定义 6 大类资产与产物管理。
 - **存储**：`$DSH_HOME/omnimux/assets/data/files/<id>/`。
 - **状态**：已实装 8 个工具（查询、检索、云端导入、上传与增改删齐备）。
-- **公共素材同源**：Host HTTP、`assets_search`、`assets_cloud_save` 与社媒使用的 `assetLibrary.resolveCloudMedia` 读取同一 Gateway 快照。托管素材的保存或分享解析网关的固定修订和变体。离线目录读取最近成功缓存，本地副本沿用本地资产库。
+- **公共素材同源**：Host HTTP、`assets_search`、`assets_cloud_save` 与社媒使用的 `assetLibrary.resolveCloudMedia` 读取同一 Gateway 快照。托管素材的保存或分享由网关校验固定修订和变体。画布新增风格前按目录详情核验当前修订和用途。离线目录读取最近成功缓存，本地副本沿用本地资产库。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|

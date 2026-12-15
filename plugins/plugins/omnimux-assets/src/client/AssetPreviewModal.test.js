@@ -39,7 +39,7 @@ describe('AssetPreviewModal component contract and tokens compliance', () => {
     // Footer with path and primary AddToConversation button
     assert.match(modalJsx, /className="omnimux-assets-modal-footer"/)
     assert.match(modalJsx, /className="omnimux-assets-modal-path"/)
-    assert.match(modalJsx, /\{added \? t\('modal\.addedToConversation'\) : t\('modal\.addToConversation'\)\}/)
+    assert.match(modalJsx, /added \? t\('modal\.addedToConversation'\) : t\('modal\.addToConversation'\)/)
   })
 
   it('implements Escape key global listener for fast dismissal', () => {
@@ -50,7 +50,7 @@ describe('AssetPreviewModal component contract and tokens compliance', () => {
 
   it('implements 1800ms timer feedback on AddToConversation click', () => {
     assert.match(modalJsx, /setTimeout\([\s\S]*?, 1800\)/)
-    assert.match(modalJsx, /disabled=\{added\}/)
+    assert.match(modalJsx, /disabled=\{added \|\| sharing\}/)
     assert.match(modalJsx, /addMediaToConversation\(item\)/)
   })
 
@@ -175,7 +175,7 @@ describe('AssetPreviewModal - official voice preview boundary (Issue #3058)', ()
   })
 
   it('the add handler refuses an official voice preview before dispatching', () => {
-    assert.match(modalJsx, /const handleAdd = \(event\) => \{[\s\S]{0,400}if \(!canAddToConversation\) return/)
+    assert.match(modalJsx, /const handleAdd = async \(event\) => \{[\s\S]{0,400}if \(!canAddToConversation\) return/)
   })
 })
 

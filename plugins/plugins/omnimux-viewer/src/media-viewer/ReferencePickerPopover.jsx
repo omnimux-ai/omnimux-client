@@ -25,7 +25,7 @@ const VARIANT_LABELS = { front: '正面', back: '背面', side: '侧面', left: 
 async function fetchCloudReferences(query = '', signal) {
   const search = new URLSearchParams({
     limit: '24',
-    usage: [...CREATIVE_USAGES, 'share'].join(','),
+    usage: [...CREATIVE_USAGES].join(','),
     ...(query ? { q: query } : {}),
   });
   const res = await fetch(`/omnimux/assets/cloud/search?${search}`, { signal });

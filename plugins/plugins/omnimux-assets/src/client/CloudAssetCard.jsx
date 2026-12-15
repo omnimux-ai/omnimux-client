@@ -12,7 +12,7 @@ import {
   VideoIcon,
 } from './icons.jsx'
 import { activateRowKeydown } from './a11y.js'
-import { addAssetToConversation } from './add-to-chat.js'
+import { addCloudAssetToConversation } from './add-to-chat.js'
 import { cloudMediaUrl } from './api.js'
 import { cloudAudioTheme, cloudCardKind, coverLadderOf, isOfficialVoicePreviewAsset, isOfficialVoicePreviewPlayable, nextLadderStep, permitsCloudAction } from './cloud-feed-helpers.js'
 import { coverRatioCache } from './ratio-cache.js'
@@ -374,6 +374,8 @@ export function CloudAssetCard(props) {
   const [broken, setBroken] = useState(false)
   const [hovering, setHovering] = useState(false)
   const [added, setAdded] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const [shareFailed, setShareFailed] = useState(false)
   const addedTimerRef = useRef(/** @type {ReturnType<typeof setTimeout> | null} */ (null))
   // 用户显式接管标记：点击/键盘 toggle 之后，同一次悬停内 hover 副作用把
   // 播放权交还给用户——不得把显式暂停又翻回播放，也不得把显式启动的播放
@@ -438,12 +440,19 @@ export function CloudAssetCard(props) {
     return () => { node.removeEventListener('keydown', markOnActivateKey) }
   }, [markUserControlled])
 
-  const handleAdd = (event) => {
+  const handleAdd = async (event) => {
     event.stopPropagation()
     // 防御性早退：官方试听样音没有「添加到会话」语义，按钮不渲染之外再拦一手。
     if (!canShare) return
-    if (added) return
-    addAssetToConversation(asset)
+    if (added || sharing) return
+    setSharing(true)
+    setShareFailed(false)
+    const result = await addCloudAssetToConversation(asset, asset.defaultVariant)
+    setSharing(false)
+    if (!result.ok) {
+      setShareFailed(true)
+      return
+    }
     setAdded(true)
     if (addedTimerRef.current) clearTimeout(addedTimerRef.current)
     addedTimerRef.current = setTimeout(() => { setAdded(false) }, 1800)
@@ -556,9 +565,9 @@ export function CloudAssetCard(props) {
             variant="ghost"
             size="sm"
             className="omnimux-assets-cloud-action omnimux-assets-cloud-chat"
-            aria-label={addLabel}
-            title={addLabel}
-            disabled={added}
+            aria-label={shareFailed ? t('cloud.share.failed') : addLabel}
+            title={shareFailed ? t('cloud.share.failed') : addLabel}
+            disabled={added || sharing}
             onClick={handleAdd}
           >
             {added ? <CheckIcon size={16} /> : <ChatIcon size={16} />}

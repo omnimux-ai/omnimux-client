@@ -1042,6 +1042,7 @@ const en: Record<DictKey, string> = {
   'styleLib.emptyRecent': 'No recently used styles',
   'styleLib.goOfficial': 'Browse Official',
   'styleLib.saveFailed': 'Failed to save style. Please retry.',
+  'styleLib.applyFailed': 'Style unavailable. Choose another style.',
   'styleLib.slotBadge': 'Style',
   'styleLib.slotReplace': 'Replace',
   'styleLib.slotRemove': 'Remove',
