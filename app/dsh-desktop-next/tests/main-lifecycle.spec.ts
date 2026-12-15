@@ -35,6 +35,7 @@ const fixture = vi.hoisted(() => ({
   saveStartupTimeout: vi.fn(),
   saveAppIcon: vi.fn(),
   dockIcon: vi.fn(),
+  dockHide: vi.fn(),
   inspectUpdateTasks: vi.fn(async () => false),
   lockUpdateTasks: vi.fn(async () => false),
   unlockUpdateTasks: vi.fn(async () => {}),
@@ -132,7 +133,9 @@ vi.mock('electron', async () => {
     }),
     disableHardwareAcceleration: vi.fn(),
     getAppMetrics: () => [],
-    dock: { setIcon: fixture.dockIcon },
+    commandLine: { appendSwitch: vi.fn() },
+    setActivationPolicy: vi.fn(),
+    dock: { setIcon: fixture.dockIcon, hide: fixture.dockHide },
   })
   class BrowserWindow extends EventEmitter {
     static getAllWindows() { return fixture.windows.filter(window => !window.destroyed) }
@@ -163,9 +166,12 @@ vi.mock('electron', async () => {
     isMaximized() { return this.maximized }
     maximize() { this.maximized = true; this.visible = true; this.emit('maximize') }
     getNormalBounds() { return { ...this.position, ...this.size } }
-    show() { this.visible = true }
+    show = vi.fn(() => { this.visible = true })
+    showInactive = vi.fn(() => { this.visible = true })
     hide() { this.visible = false }
-    focus() {}
+    focus = vi.fn()
+    setOpacity = vi.fn()
+    setIgnoreMouseEvents = vi.fn()
     setSize(width: number, height: number) { this.size = { width, height } }
     setResizable() {}
     setMinimumSize(width: number, height: number) { this.minSize = { width, height } }
@@ -231,7 +237,7 @@ beforeEach(async () => {
   fixture.needsOnboarding = false; fixture.corruptProfile = false; fixture.restart.mockReset(); fixture.hostReady = false
   fixture.plugin.mockReset(); fixture.pluginDone.mockReset().mockResolvedValue({ exitCode: 0 });
   fixture.load.mockReset(); fixture.report.mockReset(); fixture.diagnosticAppend.mockReset(); fixture.diagnosticSnapshot.mockClear();
-  fixture.saveAppIcon.mockReset(); fixture.dockIcon.mockReset()
+  fixture.saveAppIcon.mockReset(); fixture.dockIcon.mockReset(); fixture.dockHide.mockReset()
   fixture.inspectUpdateTasks.mockReset().mockResolvedValue(false)
   fixture.lockUpdateTasks.mockReset().mockResolvedValue(false)
   fixture.unlockUpdateTasks.mockReset().mockResolvedValue(undefined)
@@ -250,6 +256,8 @@ beforeEach(async () => {
   vi.mocked(app.quit).mockClear()
   vi.mocked(app.exit).mockClear()
   vi.mocked(app.disableHardwareAcceleration).mockClear()
+  vi.mocked(app.commandLine.appendSwitch).mockClear()
+  vi.mocked(app.setActivationPolicy).mockClear()
   vi.mocked(dialog.showMessageBoxSync).mockClear()
   vi.mocked(shell.showItemInFolder).mockClear()
 })
@@ -3057,6 +3065,104 @@ it.each(['darwin', 'win32'] as const)('quits without asking when %s ends the ses
     app.quit()
     await vi.waitFor(() => expect(fixture.close).toHaveBeenCalledOnce())
     expect(dialog.showMessageBox).toHaveBeenCalledTimes(platformName === 'win32' ? 0 : 1)
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+    vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('launches macOS hidden E2E background mode without Dock, tray, or window focus', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'next-e2e-bg-hidden-'))
+  vi.stubEnv('DSH_DESKTOP_NEXT_HOME', home)
+  vi.stubEnv('OMNIMUX_E2E_BACKGROUND', 'hidden')
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' })
+  try {
+    const { app } = await import('electron')
+    await import('../src/main.ts')
+    await vi.waitFor(() => expect(fixture.windows).toHaveLength(1))
+    expect(vi.mocked(app.commandLine.appendSwitch).mock.calls).toEqual([
+      ['disable-background-timer-throttling'],
+      ['disable-renderer-backgrounding'],
+      ['disable-backgrounding-occluded-windows'],
+    ])
+    expect(app.setActivationPolicy).toHaveBeenCalledWith('accessory')
+    expect(fixture.dockHide).toHaveBeenCalledOnce()
+    expect(fixture.dockIcon).not.toHaveBeenCalled()
+    expect(fixture.trays).toHaveLength(0)
+
+    const window = fixture.windows[0]!
+    expect(window.options.paintWhenInitiallyHidden).toBe(true)
+    expect(window.options.webPreferences.backgroundThrottling).toBe(false)
+    window.emit('ready-to-show')
+    expect(window.show).not.toHaveBeenCalled()
+    expect(window.showInactive).not.toHaveBeenCalled()
+    expect(window.focus).not.toHaveBeenCalled()
+    expect(window.isVisible()).toBe(false)
+
+    // Skipping the tray icon in background mode must not make page.close() trigger premature app.quit().
+    const closePrevented = vi.fn()
+    window.emit('close', { preventDefault: closePrevented })
+    expect(closePrevented).toHaveBeenCalledOnce()
+    expect(app.quit).not.toHaveBeenCalled()
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+    vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('launches macOS inactive E2E background mode with unfocusable click-through transparent window', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'next-e2e-bg-inactive-'))
+  vi.stubEnv('DSH_DESKTOP_NEXT_HOME', home)
+  vi.stubEnv('OMNIMUX_E2E_BACKGROUND', 'inactive')
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' })
+  try {
+    const { app } = await import('electron')
+    await import('../src/main.ts')
+    await vi.waitFor(() => expect(fixture.windows).toHaveLength(1))
+    const window = fixture.windows[0]!
+    expect(window.options.focusable).toBe(false)
+    expect(window.options.skipTaskbar).toBe(true)
+    expect(window.options.opacity).toBe(0)
+    expect(window.options.paintWhenInitiallyHidden).toBe(true)
+    expect(window.options.webPreferences.backgroundThrottling).toBe(false)
+    expect(window.setIgnoreMouseEvents).toHaveBeenCalledWith(true)
+    window.emit('ready-to-show')
+    expect(window.setOpacity).toHaveBeenCalledWith(0)
+    expect(window.setIgnoreMouseEvents).toHaveBeenCalledTimes(2)
+    expect(window.showInactive).toHaveBeenCalledOnce()
+    expect(window.show).not.toHaveBeenCalled()
+    expect(window.focus).not.toHaveBeenCalled()
+
+    const closePrevented = vi.fn()
+    window.emit('close', { preventDefault: closePrevented })
+    expect(closePrevented).toHaveBeenCalledOnce()
+    expect(app.quit).not.toHaveBeenCalled()
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+    vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('preserves foreground launch behavior when OMNIMUX_E2E_BACKGROUND=0 on macOS', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'next-e2e-bg-off-'))
+  vi.stubEnv('DSH_DESKTOP_NEXT_HOME', home)
+  vi.stubEnv('OMNIMUX_E2E_BACKGROUND', '0')
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' })
+  try {
+    const { app } = await import('electron')
+    await import('../src/main.ts')
+    await vi.waitFor(() => expect(fixture.windows).toHaveLength(1))
+    expect(app.setActivationPolicy).not.toHaveBeenCalled()
+    expect(fixture.dockHide).not.toHaveBeenCalled()
+    const window = fixture.windows[0]!
+    expect(window.options.paintWhenInitiallyHidden).toBeUndefined()
+    expect(window.options.focusable).toBeUndefined()
+    window.emit('ready-to-show')
+    expect(window.show).toHaveBeenCalledOnce()
+    expect(window.showInactive).not.toHaveBeenCalled()
   } finally {
     Object.defineProperty(process, 'platform', platform)
     vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true })

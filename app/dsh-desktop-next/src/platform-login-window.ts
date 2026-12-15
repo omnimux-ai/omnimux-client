@@ -11,6 +11,7 @@
  */
 import type { BrowserWindow, BrowserWindowConstructorOptions, Session, WebContents } from 'electron'
 import { NATIVE_ACCESS_HEADER } from './desktop-contract.ts'
+import type { E2eBackgroundMode } from './e2e-background.ts'
 
 /** Sign-in partition; no `persist:` prefix, so Platform cookies never reach disk. */
 export const PLATFORM_LOGIN_PARTITION = 'dsh-platform-login'
@@ -83,6 +84,7 @@ export interface PlatformLoginWindowOptions {
   readonly title: () => string
   readonly dark: () => boolean
   readonly warn: (error: unknown) => void
+  readonly e2eBackgroundMode?: E2eBackgroundMode
 }
 
 /** Owns the single built-in sign-in window and its in-memory session. */
@@ -106,17 +108,37 @@ export class PlatformLoginWindow {
     if (previous !== undefined && !previous.isDestroyed()) previous.destroy()
     this.clear(loginSession)
     const parent = this.options.parent()
+    const backgroundMode = this.options.e2eBackgroundMode ?? 'off'
     const window = new this.options.BrowserWindow({
       width: 520, height: 720, minWidth: 400, minHeight: 560, show: false,
+      ...(backgroundMode !== 'off' ? { paintWhenInitiallyHidden: true } : {}),
+      ...(backgroundMode === 'inactive' ? { focusable: false, skipTaskbar: true, opacity: 0 } : {}),
       title: this.options.title(), autoHideMenuBar: true,
       backgroundColor: this.options.dark() ? '#1f1f1f' : '#ffffff',
       ...(parent !== undefined && !parent.isDestroyed() ? { parent } : {}),
-      webPreferences: popupPreferences(loginSession),
+      webPreferences: {
+        ...popupPreferences(loginSession),
+        ...(backgroundMode !== 'off' ? { backgroundThrottling: false } : {}),
+      },
     })
+    if (backgroundMode === 'inactive') {
+      window.setIgnoreMouseEvents?.(true)
+    }
     this.window = window
     this.guard(window.webContents, loginSession)
     window.on('page-title-updated', (event) => { event.preventDefault() })
-    window.once('ready-to-show', () => { if (!window.isDestroyed()) { window.show(); window.focus() } })
+    window.once('ready-to-show', () => {
+      if (window.isDestroyed()) return
+      if (backgroundMode === 'hidden') return
+      if (backgroundMode === 'inactive') {
+        window.setOpacity?.(0)
+        window.setIgnoreMouseEvents?.(true)
+        window.showInactive?.()
+        return
+      }
+      window.show()
+      window.focus()
+    })
     window.on('closed', () => {
       if (this.window !== window) return
       this.window = undefined
@@ -162,12 +184,33 @@ export class PlatformLoginWindow {
   }
 
   private guard(contents: WebContents, loginSession: Session): void {
+    const backgroundMode = this.options.e2eBackgroundMode ?? 'off'
     // Third-party sign-in providers may open a popup; keep it in the same guarded session.
     contents.setWindowOpenHandler(({ url }) => classifyPlatformLoginRequest(url, 'mainFrame', undefined) === 'allow'
-      ? { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: popupPreferences(loginSession) } }
+      ? {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            autoHideMenuBar: true,
+            ...(backgroundMode !== 'off' ? { show: false, paintWhenInitiallyHidden: true } : {}),
+            ...(backgroundMode === 'inactive' ? { focusable: false, skipTaskbar: true, opacity: 0 } : {}),
+            webPreferences: {
+              ...popupPreferences(loginSession),
+              ...(backgroundMode !== 'off' ? { backgroundThrottling: false } : {}),
+            },
+          },
+        }
       : { action: 'deny' })
     contents.on('did-create-window', (child) => {
       this.popups.add(child)
+      if (backgroundMode === 'inactive') {
+        child.setIgnoreMouseEvents?.(true)
+        child.once('ready-to-show', () => {
+          if (child.isDestroyed()) return
+          child.setOpacity?.(0)
+          child.setIgnoreMouseEvents?.(true)
+          child.showInactive?.()
+        })
+      }
       child.once('closed', () => { this.popups.delete(child) })
       this.guard(child.webContents, loginSession)
     })

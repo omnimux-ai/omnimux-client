@@ -4,6 +4,12 @@ import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright'
+import {
+  E2E_BACKGROUND_CHROMIUM_SWITCHES,
+  E2E_BACKGROUND_ENV,
+  resolveE2eBackgroundMode,
+  resolveHarnessE2eBackgroundMode,
+} from '../../src/e2e-background.ts'
 import { LEGACY_OMNIMUX_PROFILE, NextProfiles, OMNIMUX_PRODUCT_BUNDLES } from '../../src/profiles.ts'
 import { RETIRED_LEGACY_BUNDLES, SUPPORTED_LEGACY_BUNDLES } from './legacy-profile-fixture.ts'
 import {
@@ -339,7 +345,51 @@ export function buildIsolatedSandboxEnv(
   if (process.platform === 'linux' && env.OMNIMUX_E2E_LOCALE === 'en') {
     env.LANG = 'en_US.UTF-8'
   }
+  const backgroundMode = resolveHarnessE2eBackgroundMode(env, process.platform)
+  if (backgroundMode !== 'off') env[E2E_BACKGROUND_ENV] = backgroundMode
+  else delete env[E2E_BACKGROUND_ENV]
   return env
+}
+
+export interface FocusEmulationCdpSession {
+  send(method: string, params?: Record<string, unknown>): Promise<unknown>
+  detach(): Promise<void>
+}
+
+export async function detachFocusCdpSession(
+  session: FocusEmulationCdpSession | undefined,
+  timeoutMs = 1_500,
+): Promise<void> {
+  if (!session) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      session.detach(),
+      new Promise<void>(resolveTimeout => {
+        timer = setTimeout(resolveTimeout, timeoutMs)
+      }),
+    ])
+  } catch (error) {
+    console.warn(`[golden-e2e] focus CDP detach skipped: ${String(error)}`)
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+export async function enableFocusEmulation(
+  createSession: () => Promise<FocusEmulationCdpSession>,
+  timeoutMs = 1_500,
+): Promise<FocusEmulationCdpSession | undefined> {
+  let cdp: FocusEmulationCdpSession | undefined
+  try {
+    cdp = await createSession()
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+    return cdp
+  } catch (error) {
+    if (cdp) await detachFocusCdpSession(cdp, timeoutMs)
+    console.warn(`[golden-e2e] focus emulation setup skipped: ${String(error)}`)
+    return undefined
+  }
 }
 
 function readActiveProfile(sandbox: GoldenSandbox): {
@@ -420,12 +470,14 @@ export async function launchGoldenElectron(
     throw new Error('Golden Electron must use its isolated data directory location')
   }
 
+  const backgroundMode = resolveE2eBackgroundMode(env)
   const launchArgs = [
     mainEntry,
     ...(process.platform === 'darwin' && env.OMNIMUX_E2E_LOCALE === 'en'
       ? ['-AppleLanguages', '(en)']
       : []),
     ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
+    ...(backgroundMode !== 'off' ? E2E_BACKGROUND_CHROMIUM_SWITCHES : []),
     ...(options.args ?? []),
   ]
 
@@ -477,6 +529,9 @@ export async function launchGoldenElectron(
   }
 
   const page = await app.firstWindow({ timeout: readyTimeoutMs })
+  let focusCdpSession = backgroundMode !== 'off'
+    ? await enableFocusEmulation(() => app.context().newCDPSession(page))
+    : undefined
   const oracle = attachRuntimeOracle(page, options.oracleOptions)
 
   await page.waitForFunction(
@@ -627,6 +682,9 @@ export async function launchGoldenElectron(
 
     const trackedPids = mainPid ? collectDescendantPids(mainPid) : []
     oracle.detach()
+    const pendingFocusCdp = focusCdpSession
+    focusCdpSession = undefined
+    await detachFocusCdpSession(pendingFocusCdp, 1_500)
 
     try {
       if (tracingEnabled) {
@@ -715,6 +773,8 @@ export async function launchGoldenElectron(
 
     const trackedPids = mainPid ? collectDescendantPids(mainPid) : []
     oracle.detach()
+    const pendingFocusCdp = focusCdpSession
+    focusCdpSession = undefined
     if (!killOptions.skipOracleAssert) {
       oracle.assertClean(`golden session ${sandbox.name} (before SIGKILL)`)
     }
@@ -728,6 +788,8 @@ export async function launchGoldenElectron(
         }
       }
     }
+
+    await detachFocusCdpSession(pendingFocusCdp, 1_000)
 
     try {
       await Promise.race([

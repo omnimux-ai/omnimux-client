@@ -29,6 +29,7 @@ export interface DataDirectoryFlowsDeps {
   program: string
   safeModeRequested: boolean
   displayless: boolean
+  suppressActivation?: boolean
   runtime: NextDesktopRuntime
   dialogs: MainDialogs
   getDataSource: () => DataDirectorySource
@@ -96,7 +97,7 @@ export function createDataDirectoryFlows(deps: DataDirectoryFlowsDeps): DataDire
       return true
     }
     // No window exists yet; a relaunched macOS app is not activated on its own.
-    if (process.platform === 'darwin') app.focus({ steal: true })
+    if (process.platform === 'darwin' && !deps.suppressActivation) app.focus({ steal: true })
     confirmingDataDirectory = true
     const { response } = await dialog.showMessageBox({
       type: 'warning',

@@ -33,6 +33,7 @@ import {
 import { type DesktopState } from './desktop-contract.ts'
 import { DesktopLaunchAnalytics } from './desktop-launch-analytics.ts'
 import { NextDesktopRuntime } from './desktop-runtime.ts'
+import { E2E_BACKGROUND_CHROMIUM_SWITCHES, resolveE2eBackgroundMode } from './e2e-background.ts'
 import { displaylessLaunch, displaylessRestartArguments } from './displayless.ts'
 import { cleanupDisposableTree } from './disposable-tree.ts'
 import { dshCommandArguments, dshCommandInvocation } from './dsh-command.ts'
@@ -142,6 +143,16 @@ const displaylessArguments = displaylessRestartArguments(process.platform, proce
 if (displaylessArguments !== undefined) process.execve!(process.execPath, [process.execPath, ...displaylessArguments], process.env)
 const displayless = displaylessLaunch(process.platform, process.argv)
 if (displayless) app.disableHardwareAcceleration()
+const e2eBackgroundMode = resolveE2eBackgroundMode(process.env)
+if (e2eBackgroundMode !== 'off') {
+  for (const flag of E2E_BACKGROUND_CHROMIUM_SWITCHES) {
+    app.commandLine?.appendSwitch(flag.replace(/^--/u, ''))
+  }
+  if (process.platform === 'darwin') {
+    app.setActivationPolicy?.('accessory')
+    app.dock?.hide?.()
+  }
+}
 const normalElectronData = join(home, 'electron-user-data')
 privateDirectory(normalElectronData)
 app.setName(identity.productName)
@@ -352,6 +363,7 @@ const platformLogin = new PlatformLoginWindow({
   title: () => dialogs.t('登录模型账号', 'Sign in to model account'),
   dark: () => nativeTheme.shouldUseDarkColors,
   warn: error => runtime.diagnostics.append(String(error), 'warn'),
+  e2eBackgroundMode,
 })
 
 const native = new NativeDesktop({
@@ -366,7 +378,7 @@ const native = new NativeDesktop({
   dark: systemDark,
   packaged: app.isPackaged,
   windows: () => BrowserWindow.getAllWindows(),
-  dock: () => app.dock,
+  dock: () => (e2eBackgroundMode === 'off' ? app.dock : undefined),
   installed: applyInstalledAppIcon,
 })
 
@@ -377,12 +389,12 @@ const quitConfirmation = new DesktopQuitConfirmation({
   // No owner window: a hidden window stays hidden and the native box is its own top-level window. A quit
   // from the menu bar or the Dock leaves macOS inactive, where the alert would open behind other applications.
   show: (options) => {
-    if (process.platform === 'darwin') app.focus({ steal: true })
+    if (process.platform === 'darwin' && e2eBackgroundMode === 'off') app.focus({ steal: true })
     return dialog.showMessageBox(options)
   },
   // macOS raises the open alert with the application; Electron exposes no handle to the Windows task
   // dialog, so a repeated request there only joins the open decision.
-  focus: () => { if (process.platform === 'darwin') app.focus({ steal: true }) },
+  focus: () => { if (process.platform === 'darwin' && e2eBackgroundMode === 'off') app.focus({ steal: true }) },
   // The task dialog draws its main icon at the system icon size from the multi-size ICO of the chosen app icon.
   icon: () => {
     const icon = appWindowIcon(root, process.platform, runtime.preferences.appIcon, systemDark())
@@ -425,6 +437,7 @@ const windows = createWindowController({
   isTrayAvailable: () => native.available,
   refreshNative: () => native.refresh(),
   systemDark,
+  e2eBackgroundMode,
 })
 
 const dataDirectoryFlows = createDataDirectoryFlows({
@@ -437,6 +450,7 @@ const dataDirectoryFlows = createDataDirectoryFlows({
   program,
   safeModeRequested,
   displayless,
+  suppressActivation: e2eBackgroundMode !== 'off',
   runtime,
   dialogs,
   getDataSource: () => dataSource,
@@ -701,7 +715,7 @@ async function main(): Promise<void> {
     },
   )
   app.once('will-quit', () => { desktopShortcuts?.dispose() })
-  if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(join(root, 'build', 'app-icon-mac.png'))
+  if (process.platform === 'darwin' && !app.isPackaged && e2eBackgroundMode === 'off') app.dock?.setIcon(join(root, 'build', 'app-icon-mac.png'))
   // The sign-in window and page popups take the chosen frame icon too.
   app.on('browser-window-created', (_event, window) => native.decorateWindow(window))
   // Recovery can open without a Host; Chromium's app locale may differ from the OS language.
@@ -776,7 +790,7 @@ async function main(): Promise<void> {
   }
   // Without a display the tray's GTK fallback ends the process, and nothing could show an update either.
   if (!displayless) {
-    native.createTray()
+    if (e2eBackgroundMode === 'off') native.createTray()
     updateCoordinator.setInitialChannel(runtime.preferences.updateChannel)
     if (!runtime.safeMode) {
       void updateCoordinator.observeLaunchArguments(process.argv)?.catch(error => runtime.diagnostics.append(String(error), 'warn'))

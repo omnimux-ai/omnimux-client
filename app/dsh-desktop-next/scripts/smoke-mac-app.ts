@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { E2E_BACKGROUND_ENV } from '../src/e2e-background.ts'
 
 /** Options for the isolated GUI startup smoke. */
 export interface MacAppSmokeOptions {
@@ -192,6 +193,7 @@ export async function smokeMacApp(appPath: string, options: MacAppSmokeOptions =
     DSH_TELEMETRY_DISABLED: '1',
   }
   delete env.ELECTRON_RUN_AS_NODE
+  delete env[E2E_BACKGROUND_ENV]
   const started = Date.now()
   let child: ChildProcess | undefined
   try {
