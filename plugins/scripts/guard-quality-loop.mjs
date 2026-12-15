@@ -46,7 +46,11 @@ export function findRepoRoot(startDir) {
 }
 
 function git(root, args) {
-  const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 4000 })
+  const r = spawnSync('git', ['--no-optional-locks', '-C', root, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+    timeout: 4000,
+  })
   if (r.error || r.status !== 0) return ''
   return String(r.stdout || '')
 }

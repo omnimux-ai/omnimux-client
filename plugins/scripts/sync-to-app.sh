@@ -408,7 +408,7 @@ restore_built_kit_artifacts() {
   local dir="$DSH_UI_KIT_DIR/lib"
   [ -d "$dir" ] || return 0
   # 只在确有改动时才动 git，避免无谓的索引写入。
-  if [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no -- "$dir" 2>/dev/null)" ]; then
+  if [ -z "$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "$ROOT" status --porcelain --untracked-files=no -- "$dir" 2>/dev/null)" ]; then
     return 0
   fi
   if git -C "$ROOT" checkout -- "$dir" 2>/dev/null; then

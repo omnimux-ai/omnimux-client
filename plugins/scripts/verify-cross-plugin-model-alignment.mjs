@@ -141,9 +141,10 @@ export function templateModelSources(options = {}) {
  */
 export function detectGitModelChanges(cwd = root) {
   try {
-    const out = execFileSync('git', ['status', '--porcelain'], {
+    const out = execFileSync('git', ['--no-optional-locks', 'status', '--porcelain'], {
       cwd,
       encoding: 'utf8',
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     return out

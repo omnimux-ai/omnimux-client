@@ -50,13 +50,13 @@ else
   omnimux_primary_tracked_changes() {
     local root="${1:-}"
     [ -n "$root" ] || return 2
-    git -C "$root" -c core.quotepath=false status --porcelain --untracked-files=no --ignore-submodules=all 2>/dev/null
+    GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "$root" -c core.quotepath=false status --porcelain --untracked-files=no --ignore-submodules=all 2>/dev/null
   }
 
   omnimux_primary_blocking_untracked() {
     local root="${1:-}" untracked
     [ -n "$root" ] || return 2
-    untracked=$(git -C "$root" -c core.quotepath=false ls-files --others --exclude-standard 2>/dev/null) || return 2
+    untracked=$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "$root" -c core.quotepath=false ls-files --others --exclude-standard 2>/dev/null) || return 2
     [ -n "$untracked" ] || return 0
     local status=0
     printf '%s\n' "$untracked" | grep -Ev "$OMNIMUX_PRIMARY_ALLOWED_UNTRACKED_RE" || status=$?
@@ -580,7 +580,7 @@ print_wt() {
     *) rel="${wt} (legacy sibling)" ;;
   esac
   if [ -d "${wt}" ]; then
-    dirty="$(git -C "${wt}" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+    dirty="$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "${wt}" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
   else
     dirty="missing"
   fi
@@ -1057,7 +1057,7 @@ auto_materialize_and_reload() {
 }
 
 cleanup_worktree_status() {
-  git -C "$1" status --porcelain --untracked-files=normal --ignore-submodules=none
+  GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "$1" status --porcelain --untracked-files=normal --ignore-submodules=none
 }
 
 git_dir_operation() {
@@ -1189,8 +1189,13 @@ fetch_cleanup_target() {
 
 sync_cleanup_primary() {
   local target="$1"
-  git -C "${ROOT}" -c maintenance.auto=false merge --ff-only "${target}" &&
-    [ "$(git -C "${ROOT}" rev-parse --verify HEAD)" = "${target}" ] \
+  if ! git -C "${ROOT}" -c maintenance.auto=false merge --ff-only "${target}"; then
+    if [ -e "${GIT_COMMON_DIR}/index.lock" ] || [ -L "${GIT_COMMON_DIR}/index.lock" ]; then
+      say "ℹ️ 主检出存在 .git/index.lock；若确认已无活跃 Git 进程，可运行: bash plugins/scripts/worktree.sh unlock-stale-lock"
+    fi
+    die "primary checkout could not align with the verified target; worktree and branch retained"
+  fi
+  [ "$(git -C "${ROOT}" rev-parse --verify HEAD)" = "${target}" ] \
     || die "primary checkout could not align with the verified target; worktree and branch retained"
 }
 
@@ -2137,6 +2142,9 @@ cmd_rescue_primary() {
 
   local operation
   operation=$(worktree_git_operation "${rescue_primary_root}") || die "cannot inspect primary Git operation state"
+  if [ "${operation}" = "index.lock" ]; then
+    say "ℹ️ 主检出存在 .git/index.lock；若确认已无活跃 Git 进程，可先运行: bash plugins/scripts/worktree.sh unlock-stale-lock"
+  fi
   [ -z "${operation}" ] || die "primary checkout has an in-progress git operation (${operation}); resolve manually before rescuing"
 
   if [ -n "$(git -C "${rescue_primary_root}" ls-files -u 2>/dev/null || true)" ]; then
@@ -2533,7 +2541,7 @@ cmd_rescue_primary() {
       })
       if (actionPaths.length === 0) return false
       git(wtRoot, ["--literal-pathspecs", "add", "-f", "-A", "--", ...actionPaths])
-      const hasCached = !gitOk(wtRoot, ["diff", "--cached", "--quiet", "--ignore-submodules=all"])
+      const hasCached = !gitOk(wtRoot, ["--no-optional-locks", "diff", "--cached", "--quiet", "--ignore-submodules=all"])
       if (!hasCached) return false
       git(wtRoot, [
         "-c", "commit.gpgsign=false",
@@ -2624,7 +2632,7 @@ cmd_rescue_primary() {
     }
 
     // Verification 2: rescued worktree has zero uncommitted/untracked remnants
-    const wtStatus = git(wtRoot, ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=all"]).trim()
+    const wtStatus = git(wtRoot, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=all"]).trim()
     if (wtStatus) {
       throw new Error(`rescue worktree is not clean after commit (${wtStatus}); aborting cleanup`)
     }
@@ -2734,9 +2742,9 @@ cmd_rescue_primary() {
     let triageHint = "inspect-required"
     if (remoteRef && meta.commitCount === 1) {
       try {
-        execFileSync("git", ["-C", primaryRoot, "rev-parse", "--verify", "--quiet", `${remoteRef}^{commit}`], { stdio: "ignore" })
+        execFileSync("git", ["--no-optional-locks", "-C", primaryRoot, "rev-parse", "--verify", "--quiet", `${remoteRef}^{commit}`], { stdio: "ignore" })
         try {
-          execFileSync("git", ["-C", primaryRoot, "--literal-pathspecs", "diff", "--quiet", meta.rescueCommit, remoteRef, "--", ...meta.files], { stdio: "ignore" })
+          execFileSync("git", ["--no-optional-locks", "-C", primaryRoot, "--literal-pathspecs", "diff", "--quiet", meta.rescueCommit, remoteRef, "--", ...meta.files], { stdio: "ignore" })
           triageHint = "type-0-identical-to-origin-main"
         } catch {
           triageHint = "inspect-required"
@@ -2766,6 +2774,312 @@ cmd_rescue_primary() {
   [ "${sync_status}" -eq 0 ] || return "${sync_status}"
 }
 
+cmd_unlock_stale_lock() {
+  local dry_run=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run)
+        dry_run=1
+        ;;
+      --force | --discard | --abandon | --min-age | --min-age=*)
+        die "unlock-stale-lock refuses unsafe override flag: $1"
+        ;;
+      *)
+        die "unknown argument for unlock-stale-lock: $1 (only --dry-run is allowed)"
+        ;;
+    esac
+    shift
+  done
+
+  command -v node >/dev/null 2>&1 || die "node is required for unlock-stale-lock"
+
+  # 清洗可能劫持执行或伪造仓库路径的环境变量（与 rescue-primary 同口径）。
+  local _git_var
+  for _git_var in $(env | awk -F= '/^GIT_[A-Za-z0-9_]*=/{print $1}'); do
+    unset "${_git_var}"
+  done
+  unset WORKTREE_REMOTE WORKTREE_DEFAULT_BRANCH BASH_ENV ENV NODE_OPTIONS
+
+  local unlock_root unlock_git_common unlock_primary_root
+  unlock_root="$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks rev-parse --show-toplevel 2>/dev/null || true)"
+  [ -n "${unlock_root}" ] || die "unlock-stale-lock must run inside a git work tree"
+  unlock_git_common="$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "${unlock_root}" rev-parse --git-common-dir 2>/dev/null || echo "${unlock_root}/.git")"
+  case "${unlock_git_common}" in
+    /*) : ;;
+    *) unlock_git_common="${unlock_root}/${unlock_git_common}" ;;
+  esac
+  [ -d "${unlock_git_common}" ] && [ ! -L "${unlock_git_common}" ] \
+    || die "primary git directory is missing or symlinked: ${unlock_git_common}"
+  unlock_git_common="$(cd -P "${unlock_git_common}" 2>/dev/null && pwd -P)" \
+    || die "cannot canonicalize primary git directory: ${unlock_git_common}"
+  unlock_primary_root="$(cd -P "$(dirname "${unlock_git_common}")" 2>/dev/null && pwd -P)" \
+    || die "cannot resolve primary checkout root from ${unlock_git_common}"
+
+  # 若存在任何其他进行中 Git 操作哨兵（merge/rebase/cherry-pick/bisect 等），保守拒绝清理。
+  local sentinel
+  for sentinel in MERGE_HEAD MERGE_AUTOSTASH CHERRY_PICK_HEAD REVERT_HEAD \
+      SQUASH_MSG BISECT_START BISECT_LOG rebase-merge rebase-apply sequencer \
+      NOTES_MERGE_WORKTREE NOTES_MERGE_PARTIAL NOTES_MERGE_REF NOTES_EDITMSG; do
+    if [ -e "${unlock_git_common}/${sentinel}" ] || [ -L "${unlock_git_common}/${sentinel}" ]; then
+      die "primary checkout has an in-progress git operation (${sentinel}); refusing to remove index.lock"
+    fi
+  done
+
+  node - "${unlock_primary_root}" "${unlock_git_common}" "${dry_run}" <<'NODE'
+const { spawnSync } = require("node:child_process")
+const { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, unlinkSync } = require("node:fs")
+const { basename, join } = require("node:path")
+
+const [primaryRoot, gitCommon, dryRunFlag] = process.argv.slice(2)
+const dryRun = dryRunFlag === "1"
+const MIN_AGE_SEC = 60
+const lockPath = join(gitCommon, "index.lock")
+
+function fail(msg) {
+  process.stderr.write(`worktree.sh: ❌ ${msg}\n`)
+  process.exit(1)
+}
+
+function safeRealpath(p) {
+  try {
+    return realpathSync(p)
+  } catch {
+    return p
+  }
+}
+
+let st1
+try {
+  st1 = lstatSync(lockPath)
+} catch (err) {
+  if (err && err.code === "ENOENT") {
+    process.stdout.write(`UNLOCK_STATUS=no-lock\nLOCK_PATH=${lockPath}\n`)
+    process.exit(0)
+  }
+  fail(`cannot stat ${lockPath}: ${err.message}`)
+}
+
+if (st1.isSymbolicLink() || !st1.isFile()) {
+  fail(`refusing to remove non-regular or symlinked index.lock: ${lockPath}`)
+}
+
+if (st1.size !== 0) {
+  fail(`refusing to remove non-empty index.lock (${st1.size} bytes): ${lockPath}`)
+}
+
+const nowMs = Date.now()
+const ageMs = nowMs - st1.mtimeMs
+if (!Number.isFinite(ageMs) || ageMs < MIN_AGE_SEC * 1000) {
+  const shownAge = Number.isFinite(ageMs) ? Math.floor(ageMs / 1000) : -1
+  fail(`refusing to remove recent index.lock (age=${shownAge}s < ${MIN_AGE_SEC}s): ${lockPath}`)
+}
+const ageSec = Math.floor(ageMs / 1000)
+
+// Check open file descriptor holders on lockPath.
+// Allow read-only ('r') non-git directory/file watchers (e.g. IDE language servers),
+// while refusing ANY write/update holder or ANY git process holder.
+function checkLockFdHolders() {
+  const lsofRes = spawnSync("lsof", ["-F", "pcfan", "--", lockPath], { encoding: "utf8", timeout: 5000 })
+  if (!lsofRes.error) {
+    if (lsofRes.status !== 0 && lsofRes.status !== 1) {
+      fail(`lsof failed inspecting ${lockPath} (exit ${lsofRes.status}); refusing to remove index.lock`)
+    }
+    const out = String(lsofRes.stdout || "")
+    if (out.trim()) {
+      let curPid = ""
+      let curComm = ""
+      let curAccess = ""
+      let curFd = ""
+      const evaluateRecord = () => {
+        if (!curPid || !curFd) return
+        if (Number(curPid) === process.pid) return
+        const isGit = /^git(?:$|-)/i.test(curComm)
+        if (isGit) {
+          fail(`active git process (${curComm} pid=${curPid} fd=${curFd} access=${curAccess || "?"}) holds index.lock; refusing to remove`)
+        }
+        if (curAccess !== "r") {
+          fail(`active process (${curComm || "unknown"} pid=${curPid} fd=${curFd} access=${curAccess || "?"}) holds non-readonly handle on index.lock; refusing to remove`)
+        }
+      }
+      for (const line of out.split("\n")) {
+        if (!line) continue
+        const tag = line[0]
+        const val = line.slice(1)
+        if (tag === "p") {
+          evaluateRecord()
+          curPid = val
+          curComm = ""
+          curFd = ""
+          curAccess = ""
+        } else if (tag === "c") {
+          curComm = val
+        } else if (tag === "f") {
+          evaluateRecord()
+          curFd = val
+          curAccess = ""
+        } else if (tag === "a") {
+          curAccess = val
+        }
+      }
+      evaluateRecord()
+    }
+    return true
+  }
+
+  if (lsofRes.error.code !== "ENOENT") {
+    fail(`lsof invocation error inspecting ${lockPath}: ${lsofRes.error.message}`)
+  }
+
+  // Fallback on Linux when lsof is not installed: inspect /proc/<pid>/fd + fdinfo.
+  if (process.platform === "linux") {
+    const targetReal = safeRealpath(lockPath)
+    let pids = []
+    try {
+      pids = readdirSync("/proc").filter((d) => /^\d+$/.test(d))
+    } catch (err) {
+      fail(`cannot inspect /proc without lsof: ${err.message}`)
+    }
+    for (const pid of pids) {
+      if (Number(pid) === process.pid) continue
+      let fds = []
+      try {
+        fds = readdirSync(`/proc/${pid}/fd`)
+      } catch {
+        continue
+      }
+      for (const fd of fds) {
+        let linkTarget = ""
+        try {
+          linkTarget = readlinkSync(`/proc/${pid}/fd/${fd}`)
+        } catch {
+          continue
+        }
+        if (linkTarget !== lockPath && safeRealpath(linkTarget) !== targetReal) continue
+        let comm = ""
+        try {
+          comm = readFileSync(`/proc/${pid}/comm`, "utf8").trim()
+        } catch {}
+        if (/^git(?:$|-)/i.test(comm)) {
+          fail(`active git process (${comm} pid=${pid} fd=${fd}) holds index.lock; refusing to remove`)
+        }
+        let flagsOctal = null
+        try {
+          const info = readFileSync(`/proc/${pid}/fdinfo/${fd}`, "utf8")
+          const m = /^flags:\s*([0-7]+)/m.exec(info)
+          if (m) flagsOctal = parseInt(m[1], 8)
+        } catch {}
+        // O_RDONLY is 0; O_WRONLY is 1; O_RDWR is 2. Fail closed if flags unreadable or non-readonly.
+        if (flagsOctal === null || (flagsOctal & 3) !== 0) {
+          fail(`active process (${comm || "unknown"} pid=${pid} fd=${fd}) holds non-readonly handle on index.lock; refusing to remove`)
+        }
+      }
+    }
+    return false
+  }
+
+  fail("neither lsof nor Linux /proc is available to verify index.lock holders; refusing to remove")
+}
+
+const hasLsof = checkLockFdHolders()
+
+// Check for active git processes operating on the primary checkout (excluding read-only --no-optional-locks probes
+// and excluding git processes isolated inside linked .worktrees/* subdirectories).
+function getProcessCwd(pid) {
+  if (process.platform === "linux") {
+    try {
+      return safeRealpath(readlinkSync(`/proc/${pid}/cwd`))
+    } catch {
+      return ""
+    }
+  }
+  if (hasLsof) {
+    const res = spawnSync("lsof", ["-a", "-d", "cwd", "-Fn", "-p", String(pid)], { encoding: "utf8", timeout: 2000 })
+    if (!res.error && res.status === 0) {
+      for (const line of String(res.stdout || "").split("\n")) {
+        if (line.startsWith("n")) return safeRealpath(line.slice(1))
+      }
+    }
+  }
+  return ""
+}
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+const psRes = spawnSync("ps", ["-eo", "pid=,args="], { encoding: "utf8", timeout: 5000 })
+if (psRes.error || psRes.status !== 0) {
+  fail(`ps failed while checking active git processes: ${psRes.error ? psRes.error.message : `exit ${psRes.status}`}`)
+}
+const canonPrimary = safeRealpath(primaryRoot)
+const canonGitCommon = safeRealpath(gitCommon)
+const primaryCandidates = [...new Set([canonPrimary, primaryRoot].filter(Boolean))]
+const gitCommonCandidates = [...new Set([canonGitCommon, gitCommon].filter(Boolean))]
+const wtSubdirPrefix = `${canonPrimary}/.worktrees/`
+const scrubPatterns = [
+  ...primaryCandidates.map((p) => new RegExp(`${escapeRegExp(p)}/\\.worktrees(?:/[^\\s'"]*)?`, "g")),
+  ...gitCommonCandidates.map((p) => new RegExp(`${escapeRegExp(p)}/worktrees(?:/[^\\s'"]*)?`, "g")),
+]
+
+for (const rawLine of String(psRes.stdout || "").split("\n")) {
+  const line = rawLine.trim()
+  if (!line) continue
+  const m = /^(\d+)\s+(.*)$/.exec(line)
+  if (!m) continue
+  const pid = Number(m[1])
+  if (pid === process.pid || pid === process.ppid) continue
+  const args = m[2] || ""
+  const firstToken = args.split(/\s+/)[0] || ""
+  const commBase = basename(firstToken)
+  if (!/^git(?:$|-)/i.test(commBase)) continue
+  if (/(?:^|\s)--no-optional-locks(?:\s|$)/.test(args)) continue
+
+  let scrubbedArgs = args
+  for (const re of scrubPatterns) scrubbedArgs = scrubbedArgs.replace(re, "")
+  if (
+    primaryCandidates.some((p) => scrubbedArgs.includes(p)) ||
+    gitCommonCandidates.some((p) => scrubbedArgs.includes(p))
+  ) {
+    fail(`active git process (pid=${pid}) targets primary checkout; refusing to remove index.lock`)
+  }
+  const procCwd = getProcessCwd(pid)
+  if (procCwd && (procCwd === canonPrimary || (procCwd.startsWith(`${canonPrimary}/`) && !procCwd.startsWith(wtSubdirPrefix)))) {
+    fail(`active git process (pid=${pid}, cwd=${procCwd}) is running in primary checkout; refusing to remove index.lock`)
+  }
+}
+
+// Re-verify lock identity right before unlink to defend against TOCTOU races.
+let st2
+try {
+  st2 = lstatSync(lockPath)
+} catch (err) {
+  if (err && err.code === "ENOENT") {
+    process.stdout.write(`UNLOCK_STATUS=no-lock\nLOCK_PATH=${lockPath}\n`)
+    process.exit(0)
+  }
+  fail(`cannot re-stat ${lockPath}: ${err.message}`)
+}
+if (
+  st2.isSymbolicLink() ||
+  !st2.isFile() ||
+  st2.dev !== st1.dev ||
+  st2.ino !== st1.ino ||
+  st2.size !== 0 ||
+  st2.mtimeMs !== st1.mtimeMs
+) {
+  fail(`index.lock changed during verification; refusing to remove: ${lockPath}`)
+}
+
+if (dryRun) {
+  process.stdout.write(`UNLOCK_STATUS=would-remove\nLOCK_PATH=${lockPath}\nLOCK_AGE_SEC=${ageSec}\nLOCK_INODE=${st2.ino}\n`)
+  process.exit(0)
+}
+
+unlinkSync(lockPath)
+process.stdout.write(`UNLOCK_STATUS=removed\nLOCK_PATH=${lockPath}\nLOCK_AGE_SEC=${ageSec}\nLOCK_INODE=${st2.ino}\n`)
+NODE
+}
+
 usage() {
   cat <<EOF
 worktree.sh — Universal Git worktree lifecycle management.
@@ -2783,6 +3097,7 @@ Usage:
   worktree.sh run-build <name> [--ref <ref>] [--keep] -- <cmd...>
                                              run build/smoke in detached .worktrees/<name> and auto-remove on exit 0
   worktree.sh rescue-primary [--task <name>] [--no-sync] atomically move blocking primary dirty changes into an isolated worktree, verify, clean primary, and ff-only sync
+  worktree.sh unlock-stale-lock [--dry-run]  safely remove a verified stale 0-byte primary .git/index.lock (>= 60s old, no active git/write holder)
   worktree.sh ship <task> --pr <num> [--keep-worktree] verify matching PR MERGED, sync ${DEFAULT_BRANCH}, materialize Dev, and clean worktree
   worktree.sh remove <task> [--pr <num>|--ephemeral]     safely remove a merged worktree (or detached ephemeral build worktree)
   worktree.sh prune                          drop stale worktree records & list safe-to-delete branches
@@ -2819,7 +3134,8 @@ case "${cmd}" in
   list)           cmd_list ;;
   audit)          audit_worktrees ;;
   run-build)      [ "$#" -ge 3 ] || die "usage: worktree.sh run-build <name> [--ref <git-ref>] [--keep] -- <command...>"; cmd_run_build "$@" ;;
-  rescue-primary) cmd_rescue_primary "$@" ;;
+  rescue-primary)    cmd_rescue_primary "$@" ;;
+  unlock-stale-lock) cmd_unlock_stale_lock "$@" ;;
   ship)           [ "$#" -ge 1 ] || die "usage: worktree.sh ship <task> --pr <num> [--keep-worktree]"; cmd_ship "$@" ;;
   finish)         [ "$#" -ge 1 ] || die "usage: worktree.sh ship <task> --pr <num> [--keep-worktree]"; cmd_ship "$@" ;;
   remove)         [ "$#" -ge 1 ] || die "usage: worktree.sh remove <task> [--pr <num>|--ephemeral]"; cmd_remove "$@" ;;

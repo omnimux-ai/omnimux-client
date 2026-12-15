@@ -67,7 +67,7 @@ export function baseSha(root, options) {
   return sha
 }
 export function statusPorcelain(root) {
-  return runCommand('git', ['-C', root, 'status', '--porcelain', '--untracked-files=all']).stdout.trim()
+  return runCommand('git', ['--no-optional-locks', '-C', root, 'status', '--porcelain', '--untracked-files=all']).stdout.trim()
 }
 export function changedPaths(root, base, options) {
   if (options.dryRun) return []

@@ -207,7 +207,7 @@ print_wt() {
     *) rel="${wt}" ;;
   esac
   if [ -d "${wt}" ]; then
-    dirty="$(git -C "${wt}" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+    dirty="$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "${wt}" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
   else
     dirty="missing"
   fi
@@ -327,7 +327,7 @@ cmd_remove() {
   local branch
   branch="$(git -C "${wt}" symbolic-ref --short HEAD 2>/dev/null || true)"
 
-  if [ -n "$(git -C "${wt}" status --porcelain 2>/dev/null)" ]; then
+  if [ -n "$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "${wt}" status --porcelain 2>/dev/null)" ]; then
     if [ "${discard}" -eq 1 ]; then
       say "discarding uncommitted changes in ${wt#${ROOT}/}"
     else
@@ -462,7 +462,7 @@ clean_one() {
     return 0
   fi
 
-  if [ -n "$(git -C "${wt}" status --porcelain 2>/dev/null)" ]; then
+  if [ -n "$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "${wt}" status --porcelain 2>/dev/null)" ]; then
     say "skip ${rel}: uncommitted changes (use: worktree.sh remove <task> --discard)"
     return 0
   fi

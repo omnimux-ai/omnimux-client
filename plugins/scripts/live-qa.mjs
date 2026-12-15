@@ -20,8 +20,9 @@ export async function runLiveQa(args, { root = process.cwd(), now = () => Date.n
   const reportPath = join(root, 'docs/evidence/live-qa-report.json')
   let evidenceDir = join(root, '.workbuddy/evidence/live-qa', report.runId)
   try {
-    report.commitSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
-    report.dirty = Boolean(execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim())
+    const gitEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
+    report.commitSha = execFileSync('git', ['--no-optional-locks', 'rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', env: gitEnv }).trim()
+    report.dirty = Boolean(execFileSync('git', ['--no-optional-locks', 'status', '--porcelain'], { cwd: root, encoding: 'utf8', env: gitEnv }).trim())
     const { values, positionals } = parseArgs({ args, allowPositionals: true, strict: true, options: { target: { type: 'string', default: 'dev' }, url: { type: 'string' }, 'evidence-dir': { type: 'string' } } })
     assert.equal(positionals.length, 1, 'Usage: pnpm verify:live <stage|all> [--target=dev --url=http://127.0.0.1:45120/]')
     report.stage = positionals[0]

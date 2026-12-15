@@ -294,7 +294,11 @@ export function evaluate(files, allowlist) {
 /* ------------------------------------------------------------------ git */
 
 function git(root, args) {
-  const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 8000 })
+  const r = spawnSync('git', ['--no-optional-locks', '-C', root, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+    timeout: 8000,
+  })
   if (r.status !== 0) return null
   return r.stdout
 }

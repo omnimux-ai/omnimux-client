@@ -1236,4 +1236,35 @@ test.describe('补丁治理：规格假设/证伪 + 增量静默兜底', () => {
       cleanup(root)
     }
   })
+
+  test('taskChangeSet 只读 git 查询始终携带 --no-optional-locks 与 GIT_OPTIONAL_LOCKS=0', () => {
+    const root = makeRepo('no-optional-locks')
+    const spyDir = mkdtempSync(join(tmpdir(), 'quality-git-spy-'))
+    const origPath = process.env.PATH
+    try {
+      const realGit = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim()
+      assert.ok(realGit)
+      const spyLog = join(spyDir, 'calls.log')
+      writeFileSync(
+        join(spyDir, 'git'),
+        `#!/bin/sh\nprintf '%s|%s\\n' "\${GIT_OPTIONAL_LOCKS:-UNSET}" "$*" >> "${spyLog}"\nexec "${realGit}" "$@"\n`,
+        { mode: 0o755 },
+      )
+      process.env.PATH = `${spyDir}:${origPath || ''}`
+      writeFileAt(root, 'plugins/demo/src/a.js', 'export const ok = 1\n')
+      const files = taskChangeSet(root)
+      assert.ok(files.includes('plugins/demo/src/a.js'))
+      const calls = readFileSync(spyLog, 'utf8').trim().split('\n').filter(Boolean)
+      assert.ok(calls.length >= 2)
+      for (const line of calls) {
+        const [optLocks, argv] = line.split('|')
+        assert.equal(optLocks, '0', `Expected GIT_OPTIONAL_LOCKS=0 for: ${argv}`)
+        assert.ok(argv.startsWith('--no-optional-locks '), `Expected --no-optional-locks for: ${argv}`)
+      }
+    } finally {
+      process.env.PATH = origPath
+      rmSync(spyDir, { recursive: true, force: true })
+      cleanup(root)
+    }
+  })
 })
