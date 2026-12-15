@@ -179,6 +179,46 @@ test('a cold managed host serves the offline catalog but checks pinned history w
   assert.deepEqual(calls, [{ asset_id: 'coat', revision: 'r1', variant: 'back', usage: 'share' }])
 })
 
+test('a managed sound saves its cover and audio after sharing the same pinned media', async (t) => {
+  const audioUrl = 'https://cdn.example/published/sound.wav'
+  const audio = Buffer.from('524946462400000057415645666d7420', 'hex')
+  const cover = Buffer.from('5249464610000000574542505650384c050000002f00000000', 'hex')
+  const asset = {
+    id: 'sound', revision: 'r1', category: 'audio', title_zh: '有封面的声音',
+    media_type: 'audio', cover_url: FILE, usages: ['preview', 'share', 'save'], surfaces: ['desktop'],
+    default_variant: 'audio', media_url: audioUrl,
+    variants: [{ key: 'audio', format: 'wav', url: audioUrl, sha256: createHash('sha256').update(audio).digest('hex') }],
+  }
+  const data = snapshot([asset])
+  data.categories.push({ id: 'audio', zh: '声音', en: 'Audio' })
+  const resolved = []
+  const downloaded = []
+  const deps = await fixture(t, async (input, init) => {
+    const url = new URL(input)
+    if (url.pathname === '/api/assets/v1/snapshot') return json(data)
+    if (url.pathname === '/api/assets/v1/resolve') {
+      const [pin] = JSON.parse(init.body).items
+      resolved.push(pin)
+      return json({ items: [{ ...pin, url: audioUrl }] })
+    }
+    downloaded.push(url.href)
+    assert.ok([FILE, audioUrl].includes(url.href))
+    return new Response(url.href === FILE ? cover : audio)
+  })
+  const cloud = deps.make()
+  await cloud.refreshGateway()
+  const { dispatch } = createAssetsDispatcher({ cloud })
+  const shared = await dispatch({ method: 'GET', url: '/omnimux/assets/cloud/share?id=sound&revision=r1&variant=audio' })
+  assert.equal(shared.body.url, audioUrl)
+  assert.deepEqual(downloaded, [])
+  const saved = await cloud.saveToLocal('sound', { revision: 'r1', variant: 'audio' })
+  assert.deepEqual(resolved, ['share', 'save'].map((usage) => ({ asset_id: 'sound', revision: 'r1', variant: 'audio', usage })))
+  assert.deepEqual(downloaded, [FILE, audioUrl])
+  const entry = deps.library.getView(saved.id)
+  assert.equal(entry.cover_file_id, entry.files[0].id)
+  assert.deepEqual(await Promise.all(entry.files.map((file) => readFile(file.real_path))), [cover, audio])
+})
+
 test('style prompts need a current revision and explicit style or retained text eligibility', async (t) => {
   const style = {
     id: 'local-legacy-style', revision: 'r1', category: 'style', origin: 'legacy-desktop',

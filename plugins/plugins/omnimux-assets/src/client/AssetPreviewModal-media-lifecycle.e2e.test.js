@@ -243,7 +243,7 @@ const STYLE_ITEM = {
 const findButton = (container, text) =>
   [...container.querySelectorAll('button')].find((b) => (b.textContent || '').includes(text))
 
-test('AssetPreviewModal：点击「加入对话」投递一次并调用 onClose 自动关闭预览（Issue #4024）', async () => {
+test('AssetPreviewModal：点击「加入对话」投递一次并调用 onClose 自动关闭预览（Issue #4024）', async (tContext) => {
   const window = installDom()
   const React = pluginRequire('react')
   const { createRoot } = pluginRequire('react-dom/client')
@@ -253,13 +253,32 @@ test('AssetPreviewModal：点击「加入对话」投递一次并调用 onClose 
   let added = 0
   let closed = 0
   let addedId = ''
+  const shared = []
+  window.__omnimuxReference = {
+    deliver(ref) {
+      added += 1
+      addedId = ref.context.metadata.item_id
+      shared.push(ref)
+    },
+  }
+  const calls = []
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url, options) => {
+    calls.push([url, options.cache])
+    return Response.json({ url: 'https://cdn.example.com/styles/style-1.txt' })
+  }
+  tContext.after(() => { globalThis.fetch = originalFetch })
   const container = window.document.getElementById('root')
   const root = createRoot(container)
   await act(async () => {
     root.render(React.createElement(AssetPreviewModal, {
-      item: STYLE_ITEM,
+      item: {
+        ...STYLE_ITEM,
+        revision: 'r1',
+        variant: 'default',
+        sourceAsset: { revision: 'r1', usages: ['share'] },
+      },
       t,
-      onAddToConversation: (item) => { added += 1; addedId = item.id },
       onClose: () => { closed += 1 },
     }))
   })
@@ -272,6 +291,8 @@ test('AssetPreviewModal：点击「加入对话」投递一次并调用 onClose 
   assert.equal(added, 1, '点击「加入对话」必须投递一次')
   assert.equal(addedId, 'cloud:style-1', '投递的是当前预览项')
   assert.equal(closed, 1, '投递后必须调用 onClose 让预览弹窗自动关闭')
+  assert.deepEqual(calls, [['/omnimux/assets/cloud/share?id=style-1&revision=r1&variant=default', 'no-store']])
+  assert.equal(shared[0].context.metadata.media_url, 'https://cdn.example.com/styles/style-1.txt')
 
   await act(async () => { root.unmount() })
 })

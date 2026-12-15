@@ -80,7 +80,12 @@
 - 性质：缺失缓存按冷启动处理。无法读取的缓存触发固定诊断，不记录路径或上游内容。无效快照及不安全缓存不得替换有效目录。
 - 属性用例：`plugins/plugins/omnimux-assets/src/gateway-catalog.test.js`
 - 撤回后失败：在 `f841a577` 运行扩充后的用例，发现不安全的缓存后实际只记录写入失败，断言缺少 `invalid-cache`。
-- 恢复后通过：同一用例记录读取和写入各自的失败，保留最后一个有效快照，将首次缺失作为正常情况。双端运行静默吞错门禁，覆盖已移除的产品会话旧豁免。
+- 恢复后通过：同一用例记录读取和写入各自的失败，保留最后一个有效快照，将首次缺失作为正常情况。全量和增量静默吞错门禁均核对已移除的产品会话旧豁免。
+
+### 图片封面与声音原件
+
+- 随包兼容夹具继续核对经会话加入、工具保存、双文件入库、封面关联和变更广播。
+- 托管声音用例通过真实 Host 分享接口与保存入口，分别查验同一 ID、修订、视图的 `share` 和 `save` 授权。分享不下载文件。保存核对两个实体文件的内容及封面关联。
 
 ## 旧标准变更
 
@@ -93,6 +98,12 @@
 - `plugins/plugins/omnimux-assets/src/client/AssetPreviewModal.test.js` :: `renders no footer actions at all for an official voice preview item`
 - `plugins/plugins/omnimux-assets/src/client/AssetPreviewModal.test.js` :: `the add handler refuses an official voice preview before dispatching`
 
+### AssetPreviewModal-media-lifecycle.e2e.test.js
+
+保留一次投递、当前预览 ID 及投递完成后关闭三条断言。使用实际预览弹窗与统一引用总线，额外核对授权请求携带修订、视图及 no-store，交付使用授权返回的媒体。
+
+- `plugins/plugins/omnimux-assets/src/client/AssetPreviewModal-media-lifecycle.e2e.test.js` :: `AssetPreviewModal：点击「加入对话」投递一次并调用 onClose 自动关闭预览（Issue #4024）`
+
 ### AssetsStage.test.js
 
 预览保存改传素材、修订和视图。通过用途门禁验证原有的试听拒绝。
@@ -104,6 +115,7 @@
 素材卡职责移入共享组件，目录走 Host。媒介分支、无封面视频加载限流、试听拒绝及分类首项随取数入口更新断言。
 
 - `plugins/plugins/omnimux-assets/src/client/CloudAssetsView.test.js` :: `branches the card body on the row kind`
+- `plugins/plugins/omnimux-assets/src/client/CloudAssetsView.test.js` :: `mounts a card into the conversation through the shared attachment path`
 - `plugins/plugins/omnimux-assets/src/client/CloudAssetsView.test.js` :: `gives a poster-less clip the face of the tile and gates its loading by viewport and queue`
 - `plugins/plugins/omnimux-assets/src/client/CloudAssetsView.test.js` :: `guards both handlers so a stray call cannot save or deliver the row`
 - `plugins/plugins/omnimux-assets/src/client/CloudAssetsView.test.js` :: `hands the save state to the card in both grid forms`

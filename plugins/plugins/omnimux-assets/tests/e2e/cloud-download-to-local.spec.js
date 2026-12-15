@@ -84,7 +84,9 @@ test('E2E: 公共素材加入会话、指令下载与自动入库全流程闭环
     },
   }
 
-  apply(mockCtx)
+  // Keep this dual-resource contract scoped to the legacy catalog. Managed
+  // rows use the pinned Gateway authorization covered in gateway-catalog.test.js.
+  apply(mockCtx, { catalogGatewayUrl: '' })
 
   const cloudSaveTool = registeredTools.get('assets_cloud_save')
   assert.ok(cloudSaveTool, '助手必须具备 assets_cloud_save 工具')

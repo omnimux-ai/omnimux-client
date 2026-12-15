@@ -21,7 +21,14 @@ before(async () => {
     stdin: { contents: `export { MediaViewerComposer } from './MediaViewerComposer.jsx'; export { ensureReferenceTab, resetReferenceAssetCache } from './reference-asset-cache.js'; export { createMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';`, resolveDir: here },
     bundle: true, format: 'esm', platform: 'node', outfile: output,
     plugins: [{ name: 'same-react', setup(builder) {
-      builder.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve('react'), external: true }));
+      builder.onResolve({ filter: /^react(?:-dom)?(?:\/.*)?$/ }, ({ path }) => ({ path: require.resolve(path), external: true }));
+      builder.onResolve({ filter: /^@deepseek-ai\/dsh-client-ui-primitives$/ }, () => ({
+        path: 'desktop-primitives', namespace: 'desktop-fixture',
+      }));
+      builder.onLoad({ filter: /.*/, namespace: 'desktop-fixture' }, () => ({
+        contents: 'export const Modal = () => null; export const Tooltip = ({ children }) => children; export const Menu = () => null;',
+        loader: 'js',
+      }));
     } }],
   });
   production = await import(pathToFileURL(output).href);

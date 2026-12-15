@@ -443,12 +443,12 @@ describe('Cloud card hover cluster holds the two product actions', () => {
   })
 
   it('mounts a card into the conversation through the shared attachment path', () => {
-    assert.match(viewJsx, /import \{ addAssetToConversation \} from '\.\/add-to-chat\.js'/)
-    assert.match(viewJsx, /addAssetToConversation\(asset\)/)
+    assert.match(viewJsx, /import \{ addCloudAssetToConversation \} from '\.\/add-to-chat\.js'/)
+    assert.match(viewJsx, /await addCloudAssetToConversation\(asset, asset\.defaultVariant\)/)
     assert.match(viewJsx, /<ChatIcon size=\{16\} \/>/)
     assert.match(viewJsx, /t\('card\.addToConversation'\)/)
     assert.match(viewJsx, /className="omnimux-assets-cloud-action omnimux-assets-cloud-chat"/)
-    assert.match(viewJsx, /title=\{addLabel\}/)
+    assert.match(viewJsx, /title=\{shareFailed \? t\('cloud\.share\.failed'\) : addLabel\}/)
   })
 
   it('renders the save plate left of the bubble and nothing else in that corner', () => {
@@ -733,7 +733,7 @@ describe('Official voice preview action boundary (Issue #3058)', () => {
   })
 
   it('guards both handlers so a stray call cannot save or deliver the row', () => {
-    assert.match(viewJsx, /const handleAdd = \(event\) => \{[\s\S]{0,300}if \(!canShare\) return/)
+    assert.match(viewJsx, /const handleAdd = async \(event\) => \{[\s\S]{0,300}if \(!canShare\) return/)
     assert.match(viewJsx, /const handleSave = \(event\) => \{[\s\S]{0,300}if \(!canSave\) return/)
   })
 
