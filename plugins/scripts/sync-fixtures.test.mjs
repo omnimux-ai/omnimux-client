@@ -49,8 +49,10 @@ export function fakeGitPath(directory, root, inheritedPath = process.env.PATH) {
   const executable = join(bin, 'git')
   writeFileSync(executable, `#!/bin/bash
 set -eu
+if [ "\${1:-}" = '--no-optional-locks' ]; then shift; fi
 [ "$1" = '-C' ] && [ "$2" = ${JSON.stringify(root)} ] || exit 91
 shift 2
+if [ "\${1:-}" = '--no-optional-locks' ]; then shift; fi
 case "$*" in
   'rev-parse --show-toplevel') printf '%s\\n' ${JSON.stringify(root)} ;;
   'symbolic-ref --quiet --short HEAD') echo main ;;

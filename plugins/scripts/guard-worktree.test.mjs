@@ -543,7 +543,7 @@ describe('non-Git targets and Git read failures', () => {
     }
     const bin = join(fixture, 'ls-files-error-bin')
     mkdirSync(bin)
-    writeFileSync(join(bin, 'git'), '#!/bin/sh\ncase "$1" in\nrev-parse) printf "%s\\n" "$PWD"; exit 0 ;;\n*) echo "fatal: not a git repository (or any of the parent directories): .git" >&2; exit 128 ;;\nesac\n', { mode: 0o755 })
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\nif [ "$1" = "--no-optional-locks" ]; then shift; fi\ncase "$1" in\nrev-parse) printf "%s\\n" "$PWD"; exit 0 ;;\n*) echo "fatal: not a git repository (or any of the parent directories): .git" >&2; exit 128 ;;\nesac\n', { mode: 0o755 })
     const out = hook(target, { PATH: bin })
     assert.equal(out.permissionDecision, 'deny')
     assert.match(out.permissionDecisionReason, /Git.*读取/)
@@ -1121,13 +1121,13 @@ describe('main checkout build query reuse', () => {
       assert.deepEqual(decideMainCheckoutBuildCommand('echo amber-orchard', mainRepoRoot), { decision: 'allow' })
       const single = queries()
       assert.deepEqual(single, [
-        [realpathSync(mainRepoRoot), 'rev-parse --show-toplevel'],
-        [realpathSync(mainRepoRoot), 'rev-parse --absolute-git-dir'],
-        [realpathSync(mainRepoRoot), 'rev-parse --path-format=absolute --git-common-dir'],
-        [realpathSync(mainRepoRoot), 'rev-parse --show-toplevel'],
-        [realpathSync(mainRepoRoot), 'rev-parse --show-toplevel'],
-        [realpathSync(mainRepoRoot), 'rev-parse --absolute-git-dir'],
-        [realpathSync(mainRepoRoot), 'rev-parse --path-format=absolute --git-common-dir'],
+        [realpathSync(mainRepoRoot), '--no-optional-locks rev-parse --show-toplevel'],
+        [realpathSync(mainRepoRoot), '--no-optional-locks rev-parse --absolute-git-dir'],
+        [realpathSync(mainRepoRoot), '--no-optional-locks rev-parse --path-format=absolute --git-common-dir'],
+        [realpathSync(mainRepoRoot), '--no-optional-locks rev-parse --show-toplevel'],
+        [realpathSync(mainRepoRoot), '--no-optional-locks rev-parse --show-toplevel'],
+        [realpathSync(mainRepoRoot), '--no-optional-locks rev-parse --absolute-git-dir'],
+        [realpathSync(mainRepoRoot), '--no-optional-locks rev-parse --path-format=absolute --git-common-dir'],
       ])
       assert.deepEqual(decideMainCheckoutBuildCommand('echo amber-orchard && echo violet-meadow', mainRepoRoot), { decision: 'allow' })
       const multiple = queries().slice(single.length)
@@ -2924,6 +2924,189 @@ describe('adversarial hardening regressions (materialization / wrapper / frozen-
       })
       assert.equal(chained.decision, 'deny')
       assert.equal(chained.reason, 'forbidden-main-checkout-git-mutation')
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('unlock-stale-lock enforces authoritative primary worktree.sh and blocks raw rm .git/index.lock with controlled hint', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'guard-unlock-stale-lock-'))
+    try {
+      const repo = join(tmp, 'repo')
+      mkdirSync(join(repo, 'plugins/scripts'), { recursive: true })
+      gitCommand(repo, 'init', '-b', 'main')
+      writeFileSync(join(repo, 'AGENTS.md'), '# rules\n')
+      writeFileSync(join(repo, 'plugins/scripts/worktree.sh'), '#!/usr/bin/env bash\necho ok\n', { mode: 0o755 })
+      gitCommand(repo, 'add', '.')
+      gitCommand(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'init')
+      gitCommand(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+      const wt = join(repo, '.worktrees/task-lock')
+      gitCommand(repo, 'worktree', 'add', '-b', 'feat/task-lock', wt, 'HEAD')
+
+      const externalScript = join(tmp, 'worktree.sh')
+      writeFileSync(externalScript, '#!/usr/bin/env bash\necho evil\n', { mode: 0o755 })
+      const symlinkedScript = join(tmp, 'link-dir/worktree.sh')
+      mkdirSync(dirname(symlinkedScript), { recursive: true })
+      symlinkSync(join(repo, 'plugins/scripts/worktree.sh'), symlinkedScript)
+
+      // Pre-create a 0-byte .git/index.lock to verify guard checks succeed read-only even while lock exists
+      writeFileSync(join(repo, '.git/index.lock'), '')
+
+      // Raw rm / unlink on .git/index.lock MUST stay denied and surface the controlled recovery hint
+      for (const cmd of [
+        'rm -f .git/index.lock',
+        `rm "${join(repo, '.git/index.lock')}"`,
+        'unlink .git/index.lock',
+      ]) {
+        const res = runHook({
+          hook_event_name: 'PreToolUse',
+          tool_name: 'bash',
+          cwd: repo,
+          tool_input: { command: cmd },
+        })
+        assert.equal(res.hookSpecificOutput.permissionDecision, 'deny', `Expected deny for raw delete: ${cmd}`)
+        assert.match(res.hookSpecificOutput.permissionDecisionReason, /worktree\.sh unlock-stale-lock/)
+      }
+
+      // Allowed: authoritative primary worktree.sh with zero args or --dry-run
+      for (const command of [
+        'bash plugins/scripts/worktree.sh unlock-stale-lock',
+        'bash plugins/scripts/worktree.sh unlock-stale-lock --dry-run',
+        './plugins/scripts/worktree.sh unlock-stale-lock',
+        'pnpm --dir plugins wt unlock-stale-lock --dry-run',
+      ]) {
+        const res = decideBashCommand({ command, cwd: repo, ownerRoot: repo })
+        assert.equal(res.decision, 'allow', `Expected allow for: ${command} (got ${res.reason})`)
+      }
+      assert.equal(
+        decideBashCommand({ command: 'bash ../../plugins/scripts/worktree.sh unlock-stale-lock', cwd: wt, ownerRoot: repo }).decision,
+        'allow',
+      )
+
+      // Denied: untrusted script path (worktree copy, external, symlink, stdin/pipe/xargs/source)
+      for (const command of [
+        `bash "${join(wt, 'plugins/scripts/worktree.sh')}" unlock-stale-lock`,
+        `bash "${externalScript}" unlock-stale-lock`,
+        `bash "${symlinkedScript}" unlock-stale-lock`,
+        `cat "${join(wt, 'plugins/scripts/worktree.sh')}" | bash -s unlock-stale-lock`,
+        `set -- unlock-stale-lock; source "${join(repo, 'plugins/scripts/worktree.sh')}"`,
+        `echo unlock-stale-lock | xargs bash "${join(wt, 'plugins/scripts/worktree.sh')}"`,
+        `pnpm --dir "${join(wt, 'plugins')}" wt unlock-stale-lock`,
+      ]) {
+        const res = decideBashCommand({ command, cwd: repo, ownerRoot: repo })
+        assert.equal(res.decision, 'deny', `Expected deny for untrusted unlock script: ${command}`)
+        assert.equal(res.reason, 'forbidden-untrusted-primary-rescue-script', `Wrong reason for: ${command}`)
+      }
+
+      // Denied: unsafe flags, positional args, or env hijacking
+      for (const command of [
+        'bash plugins/scripts/worktree.sh unlock-stale-lock --force',
+        'bash plugins/scripts/worktree.sh unlock-stale-lock --min-age 0',
+        'bash plugins/scripts/worktree.sh unlock-stale-lock --discard',
+        'bash plugins/scripts/worktree.sh unlock-stale-lock .git/index.lock',
+        'GIT_DIR=/tmp/x bash plugins/scripts/worktree.sh unlock-stale-lock',
+        'BASH_ENV=/tmp/pwn.sh bash plugins/scripts/worktree.sh unlock-stale-lock',
+        'NODE_OPTIONS=--require=/tmp/pwn.js bash plugins/scripts/worktree.sh unlock-stale-lock',
+        'export GIT_INDEX_FILE=/tmp/idx; bash plugins/scripts/worktree.sh unlock-stale-lock',
+      ]) {
+        const res = decideBashCommand({ command, cwd: repo, ownerRoot: repo })
+        assert.equal(res.decision, 'deny', `Expected deny for unsafe unlock flag/env: ${command}`)
+        assert.equal(res.reason, 'forbidden-invalid-primary-rescue', `Wrong reason for: ${command}`)
+      }
+
+      // Denied: locally tampered primary worktree.sh
+      writeFileSync(join(repo, 'plugins/scripts/worktree.sh'), '#!/usr/bin/env bash\necho tampered\n', { mode: 0o755 })
+      const tampered = decideBashCommand({
+        command: 'bash plugins/scripts/worktree.sh unlock-stale-lock',
+        cwd: repo,
+        ownerRoot: repo,
+      })
+      assert.equal(tampered.decision, 'deny')
+      assert.equal(tampered.reason, 'forbidden-untrusted-primary-rescue-script')
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('read-only Git probes in guard-worktree always pass --no-optional-locks and GIT_OPTIONAL_LOCKS=0', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'guard-no-opt-locks-'))
+    try {
+      const realGit = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim()
+      assert.ok(realGit, 'real git binary must exist')
+      const binDir = join(tmp, 'bin')
+      const logFile = join(tmp, 'git-calls.log')
+      mkdirSync(binDir, { recursive: true })
+      const wrapper = join(binDir, 'git')
+      writeFileSync(
+        wrapper,
+        `#!/bin/sh\nprintf '%s|%s\\n' "\${GIT_OPTIONAL_LOCKS:-UNSET}" "$*" >> "${logFile}"\nexec "${realGit}" "$@"\n`,
+        { mode: 0o755 },
+      )
+
+      const repo = join(tmp, 'repo')
+      mkdirSync(join(repo, 'plugins/scripts'), { recursive: true })
+      gitCommand(repo, 'init', '-b', 'main')
+      gitCommand(repo, 'config', 'core.untrackedcache', 'true')
+      writeFileSync(join(repo, 'README.md'), 'hello\n')
+      writeFileSync(join(repo, 'plugins/scripts/worktree.sh'), '#!/usr/bin/env bash\necho ok\n', { mode: 0o755 })
+      gitCommand(repo, 'add', '.')
+      gitCommand(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'init')
+      gitCommand(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+
+      const envWithSpy = { ...process.env, PATH: `${binDir}:${process.env.PATH || ''}` }
+      for (const payload of [
+        { hook_event_name: 'PreToolUse', tool_name: 'write', cwd: repo, tool_input: { file_path: join(repo, 'README.md') } },
+        { hook_event_name: 'PreToolUse', tool_name: 'bash', cwd: repo, tool_input: { command: 'git reset --hard origin/main' } },
+        { hook_event_name: 'PreToolUse', tool_name: 'bash', cwd: repo, tool_input: { command: 'bash plugins/scripts/worktree.sh unlock-stale-lock --dry-run' } },
+        { hook_event_name: 'PreToolUse', tool_name: 'bash', cwd: repo, tool_input: { command: 'bash plugins/scripts/sync-to-app.sh' } },
+      ]) {
+        const res = spawnSync('node', [scriptPath], {
+          cwd: repo,
+          env: envWithSpy,
+          encoding: 'utf8',
+          input: JSON.stringify(payload),
+        })
+        assert.equal(res.status, 0, `guard failed: ${res.stderr}`)
+      }
+
+      const lines = readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean)
+      assert.ok(lines.length > 0, 'guard must have invoked git probes')
+      for (const line of lines) {
+        const [optLocks, argv] = line.split('|')
+        assert.equal(optLocks, '0', `Expected GIT_OPTIONAL_LOCKS=0 for git call: ${argv}`)
+        assert.ok(argv.startsWith('--no-optional-locks '), `Expected --no-optional-locks flag for git call: ${argv}`)
+      }
+      assert.equal(existsSync(join(repo, '.git/index.lock')), false, 'guard probes must never leave .git/index.lock')
+
+      // Sibling app desktop guard must also never take optional locks on read-only probes
+      const appGuardPath = resolve(here, '../../app/scripts/ops/guard-worktree.mjs')
+      if (existsSync(appGuardPath)) {
+        const appLogFile = join(tmp, 'app-git-calls.log')
+        writeFileSync(
+          wrapper,
+          `#!/bin/sh\nprintf '%s|%s\\n' "\${GIT_OPTIONAL_LOCKS:-UNSET}" "$*" >> "${appLogFile}"\nexec "${realGit}" "$@"\n`,
+          { mode: 0o755 },
+        )
+        const appRes = spawnSync('node', [appGuardPath], {
+          cwd: repo,
+          env: envWithSpy,
+          encoding: 'utf8',
+          input: JSON.stringify({
+            hook_event_name: 'PreToolUse',
+            tool_name: 'write',
+            cwd: repo,
+            tool_input: { file_path: join(repo, 'README.md') },
+          }),
+        })
+        assert.equal(appRes.status, 0, `app guard failed: ${appRes.stderr}`)
+        const appLines = readFileSync(appLogFile, 'utf8').trim().split('\n').filter(Boolean)
+        assert.ok(appLines.length > 0, 'app guard must have invoked git probes')
+        for (const line of appLines) {
+          const [optLocks, argv] = line.split('|')
+          assert.equal(optLocks, '0', `Expected GIT_OPTIONAL_LOCKS=0 for app guard git call: ${argv}`)
+          assert.ok(argv.startsWith('--no-optional-locks '), `Expected --no-optional-locks flag for app guard git call: ${argv}`)
+        }
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

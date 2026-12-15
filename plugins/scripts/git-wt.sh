@@ -268,7 +268,7 @@ cmd_finish() {
   echo "✓ 目标分支: $branch"
 
   local wt_dirty
-  wt_dirty=$(git -C "$wt_dir" status --porcelain)
+  wt_dirty=$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "$wt_dir" status --porcelain)
   if [ -n "$wt_dirty" ]; then
     echo "❌ 错误: Worktree 存在未提交的改动！" >&2
     echo "请在 Worktree 目录中完成提交 (git commit) 或清理改动后再执行 finish。" >&2
@@ -332,7 +332,7 @@ cmd_finish() {
   fi
 
   local main_dirty
-  main_dirty=$(git -C "$REPO_ROOT" status --porcelain)
+  main_dirty=$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "$REPO_ROOT" status --porcelain)
   if [ -n "$main_dirty" ]; then
     echo "❌ 错误: 主仓库工作区存在未提交的脏改动，已中止交付！" >&2
     echo "请保持主仓纯净后再尝试 finish。脏改动清单:" >&2
@@ -611,7 +611,7 @@ cmd_doctor() {
     echo "✓ 主仓库处于 main 分支"
   fi
 
-  local dirty=$(git -C "$REPO_ROOT" status --porcelain)
+  local dirty=$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "$REPO_ROOT" status --porcelain)
   if [ -n "$dirty" ]; then
     echo "⚠️  警告: 主仓库存在未提交的脏改动:"
     echo "$dirty"

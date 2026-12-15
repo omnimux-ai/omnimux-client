@@ -191,7 +191,9 @@ function git(args, cwd, preserveEnvironment = false) {
     env.LC_ALL = 'C'
     env.LANGUAGE = 'C'
   }
-  return spawnSync('git', args, {
+  // Read-only guard probes must never acquire optional .git/index.lock.
+  env.GIT_OPTIONAL_LOCKS = '0'
+  return spawnSync('git', ['--no-optional-locks', ...args], {
     cwd,
     env,
     encoding: 'utf8',
@@ -3837,19 +3839,26 @@ function classifyGitMutationWords(gitInfo, segment) {
         : ['']
       const hasDirtyTracked = cleanTargets.some((target) => {
         if (!target) return true
-        const status = spawnSync('git', ['-C', target, 'status', '--porcelain', '--untracked-files=no'], {
+        const noLockEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
+        const status = spawnSync('git', ['--no-optional-locks', '-C', target, 'status', '--porcelain', '--untracked-files=no'], {
           encoding: 'utf8',
+          env: noLockEnv,
           timeout: 3000,
         })
         if (status.error || status.status !== 0) return true
         if ((status.stdout || '').trim()) return true
         // `--assume-unchanged` hides edits from status; detect lowercase index flags.
-        const flags = spawnSync('git', ['-C', target, 'ls-files', '-v'], { encoding: 'utf8', timeout: 3000 })
+        const flags = spawnSync('git', ['--no-optional-locks', '-C', target, 'ls-files', '-v'], {
+          encoding: 'utf8',
+          env: noLockEnv,
+          timeout: 3000,
+        })
         if (flags.error || flags.status !== 0) return true
         if ((flags.stdout || '').split('\n').some((line) => /^[a-z]/.test(line.trim()))) return true
         // Local commits that are not on origin/main would be discarded by reset --hard <ref>.
-        const ahead = spawnSync('git', ['-C', target, 'rev-list', '--count', 'origin/main..HEAD'], {
+        const ahead = spawnSync('git', ['--no-optional-locks', '-C', target, 'rev-list', '--count', 'origin/main..HEAD'], {
           encoding: 'utf8',
+          env: noLockEnv,
           timeout: 3000,
         })
         if (ahead.error || ahead.status !== 0) return true
@@ -5077,9 +5086,11 @@ export function decideMaterializationCommand({ cwd }) {
     // ignore
   }
 
+  const noLockEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
   // 2. 检查当前分支是否为 main
-  const branchResult = spawnSync('git', ['-C', resolvedCwd, 'symbolic-ref', '--quiet', '--short', 'HEAD'], {
+  const branchResult = spawnSync('git', ['--no-optional-locks', '-C', resolvedCwd, 'symbolic-ref', '--quiet', '--short', 'HEAD'], {
     encoding: 'utf8',
+    env: noLockEnv,
     timeout: 3000,
   })
   const branch = (branchResult.stdout || '').trim()
@@ -5093,8 +5104,9 @@ export function decideMaterializationCommand({ cwd }) {
   }
 
   // 3. 检查当前本地主分支是否落后于远程 origin/main
-  const revList = spawnSync('git', ['-C', resolvedCwd, 'rev-list', '--count', 'HEAD..origin/main'], {
+  const revList = spawnSync('git', ['--no-optional-locks', '-C', resolvedCwd, 'rev-list', '--count', 'HEAD..origin/main'], {
     encoding: 'utf8',
+    env: noLockEnv,
     timeout: 3000,
   })
   const behindCount = parseInt((revList.stdout || '').trim(), 10)
@@ -5108,8 +5120,9 @@ export function decideMaterializationCommand({ cwd }) {
   }
 
   // 4. 检查当前本地主分支是否领先于远程 origin/main (未推送的本地合并或私有提交)
-  const aheadList = spawnSync('git', ['-C', resolvedCwd, 'rev-list', '--count', 'origin/main..HEAD'], {
+  const aheadList = spawnSync('git', ['--no-optional-locks', '-C', resolvedCwd, 'rev-list', '--count', 'origin/main..HEAD'], {
     encoding: 'utf8',
+    env: noLockEnv,
     timeout: 3000,
   })
   const aheadCount = parseInt((aheadList.stdout || '').trim(), 10)
@@ -5152,8 +5165,9 @@ export function setOwnerRepoRoot(root) {
 function guardOwnerRepoRoot() {
   if (OWNER_REPO_ROOT !== null) return OWNER_REPO_ROOT
   const scriptsParent = resolve(GUARD_SCRIPT_DIR, '..')
-  const result = spawnSync('git', ['-C', scriptsParent, 'rev-parse', '--show-toplevel'], {
+  const result = spawnSync('git', ['--no-optional-locks', '-C', scriptsParent, 'rev-parse', '--show-toplevel'], {
     encoding: 'utf8',
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
     timeout: 3000,
   })
   if (result.status !== 0 || result.error) return null
@@ -5168,8 +5182,9 @@ function guardOwnerRepoRoot() {
 
 /** Git top-level of the directory a command effectively runs in, or null when not in a repo. */
 function commandTargetRepoRoot(target) {
-  const result = spawnSync('git', ['-C', target, 'rev-parse', '--show-toplevel'], {
+  const result = spawnSync('git', ['--no-optional-locks', '-C', target, 'rev-parse', '--show-toplevel'], {
     encoding: 'utf8',
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
     timeout: 3000,
   })
   if (result.status !== 0 || result.error) return null
@@ -5843,6 +5858,8 @@ export function decideSearchTarget({ toolName, toolInput = {}, homeDir = homedir
 }
 
 const PRIMARY_RESCUE_SCRIPT_RE = /(?:^|\/)worktree\.sh$/i
+const PRIMARY_CONTROLLED_SUBCOMMANDS = new Set(['rescue-primary', 'unlock-stale-lock'])
+const PRIMARY_CONTROLLED_SUBCMD_RE = /\b(?:rescue-primary|unlock-stale-lock)\b/
 const PRIMARY_RESCUE_ALLOWED_REL_PATHS = new Set(['plugins/scripts/worktree.sh', 'scripts/worktree.sh'])
 const PRIMARY_RESCUE_TASK_RE = /^[a-z0-9][a-z0-9-]*$/
 const PRIMARY_RESCUE_RESERVED_TASKS = new Set([
@@ -5901,11 +5918,12 @@ function findForbiddenRescueEnv(envVars, armedForbiddenEnv) {
   return ''
 }
 
-function validatePrimaryRescueInvocation(scriptRaw, rescueArgs, effectiveCwd, rawStage, expectedPrimaryRoot, forbiddenEnvKey = '') {
+function validatePrimaryRescueInvocation(subcommand, scriptRaw, rescueArgs, effectiveCwd, rawStage, expectedPrimaryRoot, forbiddenEnvKey = '') {
   if (forbiddenEnvKey) {
     return {
       decision: 'deny',
       reason: 'forbidden-invalid-primary-rescue',
+      subcommand,
       flag: `env:${forbiddenEnvKey}`,
       segment: rawStage,
     }
@@ -5915,6 +5933,7 @@ function validatePrimaryRescueInvocation(scriptRaw, rescueArgs, effectiveCwd, ra
     return {
       decision: 'deny',
       reason: 'forbidden-untrusted-primary-rescue-script',
+      subcommand,
       script: scriptRaw,
       segment: rawStage,
     }
@@ -5926,6 +5945,7 @@ function validatePrimaryRescueInvocation(scriptRaw, rescueArgs, effectiveCwd, ra
       return {
         decision: 'deny',
         reason: 'forbidden-untrusted-primary-rescue-script',
+        subcommand,
         script: rawAbs,
         segment: rawStage,
       }
@@ -5935,6 +5955,7 @@ function validatePrimaryRescueInvocation(scriptRaw, rescueArgs, effectiveCwd, ra
       return {
         decision: 'deny',
         reason: 'forbidden-untrusted-primary-rescue-script',
+        subcommand,
         script: rawAbs,
         segment: rawStage,
       }
@@ -5943,6 +5964,7 @@ function validatePrimaryRescueInvocation(scriptRaw, rescueArgs, effectiveCwd, ra
     return {
       decision: 'deny',
       reason: 'forbidden-untrusted-primary-rescue-script',
+      subcommand,
       script: scriptRaw,
       segment: rawStage,
     }
@@ -5951,6 +5973,7 @@ function validatePrimaryRescueInvocation(scriptRaw, rescueArgs, effectiveCwd, ra
     return {
       decision: 'deny',
       reason: 'forbidden-untrusted-primary-rescue-script',
+      subcommand,
       script: resolvedScript || scriptRaw,
       segment: rawStage,
     }
@@ -5962,6 +5985,7 @@ function validatePrimaryRescueInvocation(scriptRaw, rescueArgs, effectiveCwd, ra
     return {
       decision: 'deny',
       reason: 'forbidden-untrusted-primary-rescue-script',
+      subcommand,
       script: resolvedScript,
       segment: rawStage,
     }
@@ -5971,6 +5995,7 @@ function validatePrimaryRescueInvocation(scriptRaw, rescueArgs, effectiveCwd, ra
     return {
       decision: 'deny',
       reason: 'forbidden-untrusted-primary-rescue-script',
+      subcommand,
       script: resolvedScript,
       segment: rawStage,
     }
@@ -5981,6 +6006,7 @@ function validatePrimaryRescueInvocation(scriptRaw, rescueArgs, effectiveCwd, ra
     return {
       decision: 'deny',
       reason: 'forbidden-untrusted-primary-rescue-script',
+      subcommand,
       script: resolvedScript,
       segment: rawStage,
     }
@@ -5990,20 +6016,36 @@ function validatePrimaryRescueInvocation(scriptRaw, rescueArgs, effectiveCwd, ra
     return {
       decision: 'deny',
       reason: 'forbidden-untrusted-primary-rescue-script',
+      subcommand,
       script: resolvedScript,
       segment: rawStage,
     }
   }
-  // Defense-in-depth: refuse running rescue-primary if primary worktree.sh itself was tampered locally.
+  // Defense-in-depth: refuse running controlled primary commands if primary worktree.sh itself was tampered locally.
   const wtDiff = git(['diff', '--quiet', 'HEAD', '--', relPath], canonicalRepoRoot)
   const cachedDiff = git(['diff', '--cached', '--quiet', 'HEAD', '--', relPath], canonicalRepoRoot)
   if (wtDiff.error || wtDiff.status !== 0 || cachedDiff.error || cachedDiff.status !== 0) {
     return {
       decision: 'deny',
       reason: 'forbidden-untrusted-primary-rescue-script',
+      subcommand,
       script: resolvedScript,
       segment: rawStage,
     }
+  }
+
+  if (subcommand === 'unlock-stale-lock') {
+    for (const arg of rescueArgs) {
+      if (arg === '--dry-run') continue
+      return {
+        decision: 'deny',
+        reason: 'forbidden-invalid-primary-rescue',
+        subcommand,
+        flag: arg,
+        segment: rawStage,
+      }
+    }
+    return undefined
   }
 
   for (let i = 0; i < rescueArgs.length; i += 1) {
@@ -6020,6 +6062,7 @@ function validatePrimaryRescueInvocation(scriptRaw, rescueArgs, effectiveCwd, ra
         return {
           decision: 'deny',
           reason: 'forbidden-invalid-primary-rescue',
+          subcommand,
           flag: val ? `--task ${val}` : '--task',
           segment: rawStage,
         }
@@ -6029,6 +6072,7 @@ function validatePrimaryRescueInvocation(scriptRaw, rescueArgs, effectiveCwd, ra
     return {
       decision: 'deny',
       reason: 'forbidden-invalid-primary-rescue',
+      subcommand,
       flag: arg,
       segment: rawStage,
     }
@@ -6041,10 +6085,11 @@ export function decidePrimaryRescueCommand(command, cwd, options = {}, depth = 0
   const normalizedOpts = typeof options === 'number' ? {} : (options || {})
   const effectiveDepth = typeof options === 'number' ? options : depth
   if (effectiveDepth > 4) {
-    if (/\brescue-primary\b|worktree\.sh/i.test(command)) {
+    if (PRIMARY_CONTROLLED_SUBCMD_RE.test(command) || /worktree\.sh/i.test(command)) {
       return {
         decision: 'deny',
         reason: 'forbidden-invalid-primary-rescue',
+        subcommand: /\bunlock-stale-lock\b/.test(command) ? 'unlock-stale-lock' : 'rescue-primary',
         flag: 'nested-depth-limit',
         segment: command,
       }
@@ -6068,12 +6113,19 @@ export function decidePrimaryRescueCommand(command, cwd, options = {}, depth = 0
   let upstreamWorktreeScript = ''
   let sawStdinShellInStmt = false
   let sawStdinShellInCmd = false
-  let sawSetPositionalRescue = false
+  let armedSetSubcommand = ''
   const armedForbiddenEnv = new Set(normalizedOpts.inheritedForbiddenEnv || [])
 
   const rawInnerMentionsWorktree = (inner) =>
     PRIMARY_RESCUE_SCRIPT_RE.test(inner) ||
     tokenizeCommandLine(inner).some((w) => PRIMARY_RESCUE_SCRIPT_RE.test(w))
+
+  const findControlledSubcommand = (list, text = '') => {
+    const tokenHit = (list || []).find((w) => PRIMARY_CONTROLLED_SUBCOMMANDS.has(w))
+    if (tokenHit) return tokenHit
+    const m = PRIMARY_CONTROLLED_SUBCMD_RE.exec(text)
+    return m ? m[0] : ''
+  }
 
   const denied = walkShellCommands(command, sessionCwd, {
     onStatementStart() {
@@ -6089,6 +6141,7 @@ export function decidePrimaryRescueCommand(command, cwd, options = {}, depth = 0
         return {
           decision: 'deny',
           reason: 'forbidden-untrusted-primary-rescue-script',
+          subcommand: armedSetSubcommand || 'rescue-primary',
           script: redirectedScript,
           segment: tail,
         }
@@ -6099,6 +6152,7 @@ export function decidePrimaryRescueCommand(command, cwd, options = {}, depth = 0
         return {
           decision: 'deny',
           reason: 'forbidden-untrusted-primary-rescue-script',
+          subcommand: armedSetSubcommand || 'rescue-primary',
           script: `process-substitution (${procHit})`,
           segment: tail,
         }
@@ -6111,8 +6165,9 @@ export function decidePrimaryRescueCommand(command, cwd, options = {}, depth = 0
       if (words.length === 0) return undefined
       if (!isPipeline) {
         collectForbiddenRescueEnv(words, armedForbiddenEnv)
-        if (words[0] === 'set' && words.some((w) => w === 'rescue-primary')) {
-          sawSetPositionalRescue = true
+        if (words[0] === 'set') {
+          const hit = findControlledSubcommand(words)
+          if (hit) armedSetSubcommand = hit
         }
       }
       if (isPipeline) {
@@ -6136,9 +6191,10 @@ export function decidePrimaryRescueCommand(command, cwd, options = {}, depth = 0
         return undefined
       }
 
-      // Direct execution: ./plugins/scripts/worktree.sh rescue-primary ...
-      if (PRIMARY_RESCUE_SCRIPT_RE.test(effectiveWords[0]) && effectiveWords[1] === 'rescue-primary') {
+      // Direct execution: ./plugins/scripts/worktree.sh <rescue-primary|unlock-stale-lock> ...
+      if (PRIMARY_RESCUE_SCRIPT_RE.test(effectiveWords[0]) && PRIMARY_CONTROLLED_SUBCOMMANDS.has(effectiveWords[1])) {
         return validatePrimaryRescueInvocation(
+          effectiveWords[1],
           effectiveWords[0],
           effectiveWords.slice(2),
           effectiveCwd,
@@ -6148,15 +6204,16 @@ export function decidePrimaryRescueCommand(command, cwd, options = {}, depth = 0
         )
       }
 
-      // Package manager wrapper: pnpm [--dir ...] wt [--] rescue-primary ...
+      // Package manager wrapper: pnpm [--dir ...] wt [--] <rescue-primary|unlock-stale-lock> ...
       if (['pnpm', 'npm', 'yarn', 'bun'].includes(verb)) {
         const parsed = parsePackageManagerScript(effectiveWords)
         if (parsed && parsed.script === 'wt') {
           const rawArgs = Array.isArray(parsed.scriptArgs) ? parsed.scriptArgs : []
           const cleanedArgs = rawArgs[0] === '--' ? rawArgs.slice(1) : rawArgs
-          if (cleanedArgs[0] === 'rescue-primary') {
+          if (PRIMARY_CONTROLLED_SUBCOMMANDS.has(cleanedArgs[0])) {
             const pmCwd = parsed.targetDir ? resolve(effectiveCwd, parsed.targetDir) : effectiveCwd
             return validatePrimaryRescueInvocation(
+              cleanedArgs[0],
               resolve(pmCwd, 'scripts/worktree.sh'),
               cleanedArgs.slice(1),
               pmCwd,
@@ -6168,22 +6225,22 @@ export function decidePrimaryRescueCommand(command, cwd, options = {}, depth = 0
         }
       }
 
-      // Indirect launchers (xargs / find -exec) invoking worktree.sh with rescue-primary
+      // Indirect launchers (xargs / find -exec) invoking worktree.sh with controlled subcommands
       const hadXargs = words.some((w) => commandBasename(w) === 'xargs')
       if (hadXargs || verb === 'find') {
         const mentionsWorktree =
           words.some((w) => PRIMARY_RESCUE_SCRIPT_RE.test(w)) ||
           effectiveWords.some((w) => PRIMARY_RESCUE_SCRIPT_RE.test(w)) ||
           Boolean(upstreamWorktreeScript)
-        const mentionsRescue =
-          words.some((w) => w === 'rescue-primary') ||
-          effectiveWords.some((w) => w === 'rescue-primary') ||
-          /\brescue-primary\b/.test(upstreamStdinText)
-        if (mentionsWorktree && mentionsRescue) {
+        const controlledSubcmd =
+          findControlledSubcommand(words) ||
+          findControlledSubcommand(effectiveWords, upstreamStdinText)
+        if (mentionsWorktree && controlledSubcmd) {
           return {
             decision: 'deny',
             reason: 'forbidden-untrusted-primary-rescue-script',
-            script: `${hadXargs ? 'xargs' : verb} indirect worktree.sh rescue-primary`,
+            subcommand: controlledSubcmd,
+            script: `${hadXargs ? 'xargs' : verb} indirect worktree.sh ${controlledSubcmd}`,
             segment: rawStage,
           }
         }
@@ -6197,13 +6254,15 @@ export function decidePrimaryRescueCommand(command, cwd, options = {}, depth = 0
           inheritedForbiddenEnv: new Set([...armedForbiddenEnv, ...(envVars || [])]),
         }
 
-        // Block sourcing worktree.sh directly when rescue-primary is passed or armed via `set --`.
+        // Block sourcing worktree.sh directly when a controlled subcommand is passed or armed via `set --`.
         if ((verb === 'source' || verb === '.') && shellMeta.scriptFile && PRIMARY_RESCUE_SCRIPT_RE.test(shellMeta.scriptFile)) {
           const scriptArgs = shellMeta.scriptIdx >= 0 ? effectiveWords.slice(shellMeta.scriptIdx + 1) : []
-          if (scriptArgs[0] === 'rescue-primary' || sawSetPositionalRescue) {
+          const sourcedSubcmd = PRIMARY_CONTROLLED_SUBCOMMANDS.has(scriptArgs[0]) ? scriptArgs[0] : armedSetSubcommand
+          if (sourcedSubcmd) {
             return {
               decision: 'deny',
               reason: 'forbidden-untrusted-primary-rescue-script',
+              subcommand: sourcedSubcmd,
               script: `${verb} ${shellMeta.scriptFile}`,
               segment: rawStage,
             }
@@ -6225,11 +6284,12 @@ export function decidePrimaryRescueCommand(command, cwd, options = {}, depth = 0
           const procInfo = extractProcessSubInfo(shellMeta.procSubCmd)
           const procMentionsWorktree = PRIMARY_RESCUE_SCRIPT_RE.test(shellMeta.procSubCmd) ||
             tokenizeCommandLine(shellMeta.procSubCmd).some((w) => PRIMARY_RESCUE_SCRIPT_RE.test(w))
-          const stageMentionsRescue = effectiveWords.some((w) => w === 'rescue-primary')
-          if (procMentionsWorktree && stageMentionsRescue) {
+          const stageSubcmd = findControlledSubcommand(effectiveWords)
+          if (procMentionsWorktree && stageSubcmd) {
             return {
               decision: 'deny',
               reason: 'forbidden-untrusted-primary-rescue-script',
+              subcommand: stageSubcmd,
               script: `process-substitution (${shellMeta.procSubCmd})`,
               segment: rawStage,
             }
@@ -6243,8 +6303,9 @@ export function decidePrimaryRescueCommand(command, cwd, options = {}, depth = 0
 
         if (shellMeta.scriptFile && PRIMARY_RESCUE_SCRIPT_RE.test(shellMeta.scriptFile)) {
           const scriptArgs = shellMeta.scriptIdx >= 0 ? effectiveWords.slice(shellMeta.scriptIdx + 1) : []
-          if (scriptArgs[0] === 'rescue-primary') {
+          if (PRIMARY_CONTROLLED_SUBCOMMANDS.has(scriptArgs[0])) {
             return validatePrimaryRescueInvocation(
+              scriptArgs[0],
               shellMeta.scriptFile,
               scriptArgs.slice(1),
               effectiveCwd,
@@ -6260,30 +6321,33 @@ export function decidePrimaryRescueCommand(command, cwd, options = {}, depth = 0
           sawStdinShellInStmt = true
           sawStdinShellInCmd = true
           // Block stdin-fed execution of worktree.sh via `<`, pipe, or redirected process substitution `< <(...)`.
-          const stageMentionsRescue = effectiveWords.some((w) => w === 'rescue-primary')
+          const stageSubcmd = findControlledSubcommand(effectiveWords)
           const redirectedWorktree = inputRedirects.find((t) => PRIMARY_RESCUE_SCRIPT_RE.test(t))
-          if (redirectedWorktree && stageMentionsRescue) {
+          if (redirectedWorktree && stageSubcmd) {
             return {
               decision: 'deny',
               reason: 'forbidden-untrusted-primary-rescue-script',
+              subcommand: stageSubcmd,
               script: redirectedWorktree,
               segment: rawStage,
             }
           }
-          if (upstreamWorktreeScript && stageMentionsRescue) {
+          if (upstreamWorktreeScript && stageSubcmd) {
             return {
               decision: 'deny',
               reason: 'forbidden-untrusted-primary-rescue-script',
+              subcommand: stageSubcmd,
               script: upstreamWorktreeScript,
               segment: rawStage,
             }
           }
           const procSubInfo = extractProcessSubstitutionPayloads(rawStage)
           const procHit = procSubInfo.rawInners.find(rawInnerMentionsWorktree)
-          if (procHit && stageMentionsRescue) {
+          if (procHit && stageSubcmd) {
             return {
               decision: 'deny',
               reason: 'forbidden-untrusted-primary-rescue-script',
+              subcommand: stageSubcmd,
               script: `process-substitution (${procHit})`,
               segment: rawStage,
             }
@@ -6458,11 +6522,17 @@ function decisionJson(hookEventName, decision, reason, extra = {}) {
         '  3. 确需限定深度时：find 请显式附加 -maxdepth（≤ 4）。',
       ].join('\n')
     } else if (reason === 'forbidden-main-checkout-copy') {
-      output.permissionDecisionReason = [
+      const normalizedTarget = String(extra.target || '').replace(/\\/g, '/')
+      const isPrimaryIndexLock = normalizedTarget === '.git/index.lock' || normalizedTarget.endsWith('/.git/index.lock')
+      const lines = [
         `🚫【OmniMux 仓库 Hook】严禁通过命令行向主目录核心受保护路径（${extra.target || '目标路径'}）复制、移动或写入文件！`,
         '📌 核心防线原则：主目录仅允许通过 Git 进行常规合并与同步最新代码，严禁通过 cp/mv/重定向越过版本管理篡改主干代码。',
         '👉 强制流程：主目录核心路径已被物理写保护。请暂停当前动作，向用户汇报当前阻断并等待用户下达工作区规划指示，严禁私自调用脚本绕行！',
-      ].join('\n')
+      ]
+      if (isPrimaryIndexLock) {
+        lines.push('💡 若确属已中断 Git 进程遗留的陈旧 0 字节 .git/index.lock，请在主检出运行受控恢复入口：bash plugins/scripts/worktree.sh unlock-stale-lock')
+      }
+      output.permissionDecisionReason = lines.join('\n')
     } else if (reason === 'forbidden-worktree-materialization') {
       output.permissionDecisionReason = [
         '🚫【OmniMux 多 Agent 防覆盖硬拦截】严禁在临时工作树 (Worktree) 或非主分支直接执行测试环境物化/刷新！',
@@ -6511,17 +6581,22 @@ function decisionJson(hookEventName, decision, reason, extra = {}) {
         '👉 强制流程：请暂停当前动作，向用户汇报当前阻断并等待指示切入专属 Worktree；严禁私自绕行。',
       ].join('\n')
     } else if (reason === 'forbidden-untrusted-primary-rescue-script') {
+      const subcmd = extra.subcommand === 'unlock-stale-lock' ? 'unlock-stale-lock' : 'rescue-primary'
       output.permissionDecisionReason = [
-        '🚫【OmniMux 仓库 Hook】rescue-primary 仅允许执行主检出中受版本管理的权威 worktree.sh！',
+        `🚫【OmniMux 仓库 Hook】${subcmd} 仅允许执行主检出中受版本管理的权威 worktree.sh！`,
         `🎯 被拦截脚本：${extra.script || '未知脚本'}`,
         '📌 核心防线原则：严禁从 linked worktree 或外部临时路径执行篡改/伪造的 worktree.sh 清理主检出。',
-        '👉 正确流程：请在主检出直接运行 bash plugins/scripts/worktree.sh rescue-primary。',
+        `👉 正确流程：请在主检出直接运行 bash plugins/scripts/worktree.sh ${subcmd}。`,
       ].join('\n')
     } else if (reason === 'forbidden-invalid-primary-rescue') {
+      const subcmd = extra.subcommand === 'unlock-stale-lock' ? 'unlock-stale-lock' : 'rescue-primary'
+      const hint = subcmd === 'unlock-stale-lock'
+        ? '📌 核心防线原则：unlock-stale-lock 仅支持无参数或 --dry-run，严格校验 0 字节、存在 >= 60s 且无活跃 Git 进程后才移除主检出 .git/index.lock，严禁传入 --force/--min-age 等参数。'
+        : '📌 核心防线原则：rescue-primary 仅允许先原子迁出并校验后再清理主检出，仅支持 --task <kebab-case> 与 --no-sync，严禁传入 --discard/--force/--abandon。'
       output.permissionDecisionReason = [
-        '🚫【OmniMux 仓库 Hook】rescue-primary 拒绝非白名单或破坏性参数！',
+        `🚫【OmniMux 仓库 Hook】${subcmd} 拒绝非白名单或破坏性参数！`,
         `🎯 被拦截参数：${extra.flag || '未知参数'}`,
-        '📌 核心防线原则：rescue-primary 仅允许先原子迁出并校验后再清理主检出，仅支持 --task <kebab-case> 与 --no-sync，严禁传入 --discard/--force/--abandon。',
+        hint,
       ].join('\n')
     } else if (reason === 'forbidden-main-branch-merge') {
       output.permissionDecisionReason = [

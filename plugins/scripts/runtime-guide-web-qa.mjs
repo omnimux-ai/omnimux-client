@@ -306,7 +306,7 @@ async function runRuntimeGuideWebQa(options = {}) {
     || join(root, '.workbuddy/evidence/worktree-qa', `runtime-guide-${runId}`);
   mkdirSync(evidenceDir, { recursive: true });
   const gitValue = (args) => {
-    try { return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim(); } catch { return ''; }
+    try { return execFileSync('git', ['--no-optional-locks', ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } }).trim(); } catch { return ''; }
   };
   const report = {
     runId, startedAt: new Date().toISOString(), completedAt: null,

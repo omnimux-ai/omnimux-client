@@ -13,15 +13,18 @@ import assert from 'node:assert/strict'
 import { spawnSync, execFileSync } from 'node:child_process'
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readlinkSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -616,5 +619,172 @@ test('rescue-primary ignores forged env overrides, resolves symlink SCRIPT_DIR p
     assert.ok(kv.RESCUE_COMMIT)
     assert.equal(readFileSync(join(f.repo, '.worktrees/rescue-ff-collide/AGENTS.md'), 'utf8'), 'local-rule-edit\n')
     assert.equal(readFileSync(join(f.repo, 'specs/collide.md'), 'utf8'), 'local-untracked-draft\n')
+  }
+})
+
+test('unlock-stale-lock removes verified stale 0-byte primary index.lock and refuses unsafe locks', async (t) => {
+  const f = createFixture(t)
+  const lockPath = join(f.repo, '.git/index.lock')
+  const bashPath = existsSync('/bin/bash') ? '/bin/bash' : 'bash'
+  const runUnlock = (args = [], { cwd = f.repo, extraEnv = {} } = {}) =>
+    spawnSync(bashPath, [join(f.repo, f.scriptLayout, 'worktree.sh'), 'unlock-stale-lock', ...args], {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, ...extraEnv },
+    })
+  const backdate = (filePath, ageSec) => {
+    const past = new Date(Date.now() - ageSec * 1000)
+    utimesSync(filePath, past, past)
+  }
+
+  // 1. Idempotent no-op when no lock exists
+  {
+    const res = runUnlock()
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
+    assert.equal(parseKv(res.stdout).UNLOCK_STATUS, 'no-lock')
+  }
+
+  // 2. Rejects unsafe flags and positional args
+  for (const badArgs of [['--force'], ['--min-age=0'], ['--discard'], ['.git/index.lock']]) {
+    const res = runUnlock(badArgs)
+    assert.notEqual(res.status, 0, `Expected failure for args: ${badArgs.join(' ')}`)
+  }
+
+  // 3. Rejects recent 0-byte lock (< 60s old)
+  writeFileSync(lockPath, '')
+  {
+    const res = runUnlock()
+    assert.notEqual(res.status, 0)
+    assert.match(res.stderr, /recent index\.lock/)
+    assert.equal(existsSync(lockPath), true)
+  }
+
+  // 4. Rejects non-empty lock even if stale (>= 120s old)
+  writeFileSync(lockPath, 'DIRC-partial')
+  backdate(lockPath, 180)
+  {
+    const res = runUnlock()
+    assert.notEqual(res.status, 0)
+    assert.match(res.stderr, /non-empty index\.lock/)
+    assert.equal(existsSync(lockPath), true)
+  }
+  rmSync(lockPath, { force: true })
+
+  // 5. Rejects symlinked index.lock without touching target
+  const decoy = join(f.fixture, 'decoy.txt')
+  writeFileSync(decoy, '')
+  backdate(decoy, 180)
+  symlinkSync(decoy, lockPath)
+  {
+    const res = runUnlock()
+    assert.notEqual(res.status, 0)
+    assert.match(res.stderr, /non-regular or symlinked/)
+    assert.equal(lstatSync(lockPath).isSymbolicLink(), true)
+    assert.equal(existsSync(decoy), true)
+  }
+  rmSync(lockPath, { force: true })
+
+  // 6. Rejects directory named index.lock
+  mkdirSync(lockPath)
+  backdate(lockPath, 180)
+  {
+    const res = runUnlock()
+    assert.notEqual(res.status, 0)
+    assert.match(res.stderr, /non-regular or symlinked/)
+  }
+  rmSync(lockPath, { recursive: true, force: true })
+
+  // 7. Rejects stale 0-byte lock when an in-progress MERGE_HEAD sentinel exists
+  writeFileSync(lockPath, '')
+  backdate(lockPath, 180)
+  const mergeHead = join(f.repo, '.git/MERGE_HEAD')
+  writeFileSync(mergeHead, '0000000000000000000000000000000000000000\n')
+  {
+    const res = runUnlock()
+    assert.notEqual(res.status, 0)
+    assert.match(res.stderr, /in-progress git operation \(MERGE_HEAD\)/)
+    assert.equal(existsSync(lockPath), true)
+  }
+  rmSync(mergeHead, { force: true })
+
+  // 8. Rejects stale 0-byte lock held open for write/update (r+) by an active process
+  {
+    const fd = openSync(lockPath, 'r+')
+    try {
+      const res = runUnlock()
+      assert.notEqual(res.status, 0, `Expected failure while writer holds fd: ${res.stdout}\n${res.stderr}`)
+      assert.match(res.stderr, /holds non-readonly handle on index\.lock/)
+      assert.equal(existsSync(lockPath), true)
+    } finally {
+      closeSync(fd)
+    }
+  }
+
+  // 9. Allows removing stale 0-byte lock when only a non-git read-only watcher holds 'r' FD (e.g. IDE language server)
+  {
+    const fd = openSync(lockPath, 'r')
+    try {
+      // --dry-run keeps the lock intact
+      const dry = runUnlock(['--dry-run'])
+      assert.equal(dry.status, 0, `${dry.stdout}\n${dry.stderr}`)
+      assert.equal(parseKv(dry.stdout).UNLOCK_STATUS, 'would-remove')
+      assert.equal(existsSync(lockPath), true)
+
+      // Real run removes verified stale 0-byte lock and unblocks ff-only sync
+      const remoteHead = f.pushRemoteCommit({ 'keep.txt': 'after-unlock\n' }, 'feat: remote advance')
+      const res = runUnlock()
+      assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
+      const kv = parseKv(res.stdout)
+      assert.equal(kv.UNLOCK_STATUS, 'removed')
+      assert.ok(Number(kv.LOCK_AGE_SEC) >= 60)
+      assert.equal(existsSync(lockPath), false)
+
+      f.git('fetch', 'origin', 'main')
+      f.git('merge', '--ff-only', 'origin/main')
+      assert.equal(f.git('rev-parse', 'HEAD'), remoteHead)
+    } finally {
+      closeSync(fd)
+    }
+  }
+})
+
+test('read-only worktree.sh list and sync-main.sh probes pass --no-optional-locks and GIT_OPTIONAL_LOCKS=0', (t) => {
+  const f = createFixture(t)
+  const realGit = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim()
+  assert.ok(realGit)
+  const spyBin = join(f.fixture, 'spy-bin')
+  const spyLog = join(f.fixture, 'git-status-calls.log')
+  mkdirSync(spyBin, { recursive: true })
+  writeFileSync(
+    join(spyBin, 'git'),
+    `#!/bin/sh\nprintf '%s|%s\\n' "\${GIT_OPTIONAL_LOCKS:-UNSET}" "$*" >> "${spyLog}"\nexec "${realGit}" "$@"\n`,
+    { mode: 0o755 },
+  )
+  const env = { ...process.env, PATH: `${spyBin}:${process.env.PATH || ''}` }
+  const bashPath = existsSync('/bin/bash') ? '/bin/bash' : 'bash'
+
+  const listRes = spawnSync(bashPath, [join(f.repo, f.scriptLayout, 'worktree.sh'), 'list'], {
+    cwd: f.repo,
+    env,
+    encoding: 'utf8',
+  })
+  assert.equal(listRes.status, 0, `${listRes.stdout}\n${listRes.stderr}`)
+
+  const syncMainRes = spawnSync(
+    bashPath,
+    ['-c', `source "${join(f.repo, f.scriptLayout, 'sync-main.sh')}" && omnimux_primary_is_clean "${f.repo}"`],
+    { cwd: f.repo, env, encoding: 'utf8' },
+  )
+  assert.equal(syncMainRes.status, 0, `${syncMainRes.stdout}\n${syncMainRes.stderr}`)
+
+  const statusCalls = readFileSync(spyLog, 'utf8')
+    .trim()
+    .split('\n')
+    .filter((line) => /\bstatus\b/.test(line))
+  assert.ok(statusCalls.length >= 2, `Expected >=2 git status calls, got ${statusCalls.length}`)
+  for (const line of statusCalls) {
+    const [optLocks, argv] = line.split('|')
+    assert.equal(optLocks, '0', `Expected GIT_OPTIONAL_LOCKS=0 for: ${argv}`)
+    assert.ok(argv.startsWith('--no-optional-locks '), `Expected --no-optional-locks for: ${argv}`)
   }
 })

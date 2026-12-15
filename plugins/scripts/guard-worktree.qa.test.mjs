@@ -61,7 +61,7 @@ function hook(t, filePath, expected, overrides = {}, cwd = nonGit) {
 function fakeGit(name, body) {
   const bin = join(root, name)
   mkdirSync(bin)
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nif [ "$1" = "--no-optional-locks" ]; then shift; fi\n${body}\n`, { mode: 0o755 })
   return { PATH: bin }
 }
 

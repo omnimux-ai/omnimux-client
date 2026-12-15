@@ -414,8 +414,8 @@ function defaultDeps(repoRoot) {
   return {
     fileExists: path => existsSync(path),
     readFile: path => readFileSync(path, 'utf8'),
-    gitBranch: () => runCommand('git', ['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim() || null,
-    gitStatus: () => runCommand('git', ['status', '--porcelain', '--untracked-files=no']).stdout,
+    gitBranch: () => runCommand('git', ['--no-optional-locks', 'rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim() || null,
+    gitStatus: () => runCommand('git', ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no']).stdout,
     gitRemoteUrl: () => {
       const result = runCommand('git', ['remote', 'get-url', 'origin'])
       return result.status === 0 ? result.stdout.trim() : ''
