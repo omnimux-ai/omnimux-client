@@ -82,6 +82,9 @@ const { AddAccountModal } = loadClientModule('./AddAccountModal.jsx')
 const { LocalDeviceConnectModal } = loadClientModule('./LocalDeviceConnectModal.jsx')
 const { DeviceScreenModal } = loadClientModule('./DeviceScreenModal.jsx')
 const { AccountCard, buildAccountCardMenuItems } = loadClientModule('./AccountCard.jsx')
+const { RuntimeEnvTab } = loadClientModule('./RuntimeEnvTab.jsx')
+const { PublishRecordList } = loadClientModule('./PublishRecordList.jsx')
+const { PublishComposer } = loadClientModule('./PublishComposer.jsx')
 
 const t = (key) => (typeof zh[key] === 'string' ? zh[key] : key)
 const originalFetch = globalThis.fetch
@@ -315,5 +318,259 @@ describe('iOS device React client components', () => {
     assert.ok(container.textContent.includes('Bench iPhone 14'))
     assert.ok(container.textContent.includes(zh.deviceOpenScreenBtn))
     assert.ok(container.textContent.includes(zh.deviceStatusBusy))
+  })
+
+  it('enforces UI01 dsh-ui-kit Button in AddAccountModal and syncs/closes DeviceScreenModal on confirm or cancel', async () => {
+    const addAccountSrc = readFileSync(resolve(here, './AddAccountModal.jsx'), 'utf8')
+    assert.equal(/<button\b/.test(addAccountSrc), false, 'AddAccountModal must not use raw HTML <button> elements (UI01)')
+
+    let sessionState = {
+      id: 'sess_sync_1',
+      status: 'waiting_device_login',
+      platform: 'tiktok',
+      runtimeKind: 'device',
+      deviceId: 'dev_1',
+    }
+    globalThis.fetch = async (url, init) => {
+      const u = String(url)
+      if (u.includes('/accounts/login/start')) {
+        return new Response(JSON.stringify({ ok: true, session: sessionState }), { status: 200 })
+      }
+      if (u.includes('/accounts/login/sess_sync_1/confirm')) {
+        const payload = JSON.parse(String(init?.body || '{}'))
+        sessionState = {
+          ...sessionState,
+          status: 'logged_in',
+          account: { id: 'acc_sync', handle: payload.handle },
+        }
+        return new Response(JSON.stringify({ ok: true, session: sessionState }), { status: 200 })
+      }
+      if (u.includes('/accounts/login/sess_sync_1/cancel')) {
+        sessionState = { ...sessionState, status: 'cancelled' }
+        return new Response(JSON.stringify({ ok: true, session: sessionState }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true, session: sessionState }), { status: 200 })
+    }
+
+    let screenState = null
+    const container = mount(
+      h(AddAccountModal, {
+        open: true,
+        onClose: () => {},
+        onSubmit: () => {},
+        onLoggedIn: () => {},
+        onNotify: () => {},
+        proxies: [],
+        devices: [{ id: 'dev_1', name: 'Studio Phone', transport: 'usb', wdaReady: true }],
+        accounts: [],
+        onOpenDeviceScreen: (next) => {
+          screenState = typeof next === 'function' ? next(screenState) : next
+        },
+        t,
+        submitting: false,
+      }),
+    )
+    await flushUi()
+
+    const deviceBtn = [...container.querySelectorAll('button')].find((el) => el.textContent.trim() === zh.runtimeDevice)
+    assert.ok(deviceBtn)
+    await act(async () => {
+      deviceBtn.click()
+    })
+    await flushUi()
+
+    const startBtn = [...container.querySelectorAll('button')].find((el) => el.textContent.trim() === zh.deviceLoginStartBtn)
+    assert.ok(startBtn)
+    await act(async () => {
+      startBtn.click()
+    })
+    await flushUi()
+
+    assert.equal(screenState?.loginSession?.status, 'waiting_device_login')
+    await act(async () => {
+      await screenState.onConfirmLogin({ handle: '@synced_creator', displayName: '@synced_creator' })
+    })
+    await flushUi()
+    assert.equal(screenState, null, 'DeviceScreenModal state must clear automatically once login completes')
+  })
+
+  it('keeps DeviceScreenModal in snapshot mode when probeDevice reports wdaReady=false', async () => {
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/devices/dev_snap/connect')) {
+        return new Response(JSON.stringify({
+          ok: true,
+          wdaReady: false,
+          problem: 'wda-unavailable',
+          device: { id: 'dev_snap', name: 'Snap Phone', transport: 'usb', wdaReady: false },
+        }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }
+
+    const container = mount(
+      h(DeviceScreenModal, {
+        open: true,
+        onClose: () => {},
+        device: { id: 'dev_snap', name: 'Snap Phone', transport: 'usb', wdaReady: false },
+        onNotify: () => {},
+        t,
+      }),
+    )
+    await flushUi()
+
+    assert.ok(container.textContent.includes(zh.deviceScreenSnapshotMode))
+    const snapImg = container.querySelector('img.omnimux-social-device-feed')
+    assert.ok(snapImg)
+    assert.ok(String(snapImg.getAttribute('src')).includes('/devices/dev_snap/screenshot'))
+  })
+
+  it('renders lease handle and non-suppressed ConfirmModal switch in RuntimeEnvTab delete flow', async () => {
+    let deleteBody = null
+    globalThis.fetch = async (url, init) => {
+      if (String(url).includes('/devices/dev_rt') && init?.method === 'DELETE') {
+        deleteBody = JSON.parse(String(init.body || '{}'))
+        return new Response(JSON.stringify({ ok: true, deleted: true }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }
+
+    const container = mount(
+      h(RuntimeEnvTab, {
+        overview: { agent: { installed: true }, core: { installed: true }, sidecar: { running: true, state: 'running' } },
+        profiles: [],
+        proxies: [],
+        blocklists: [],
+        extensions: [],
+        accounts: [{ id: 'acc_holder', handle: '@lease_holder', displayName: 'Holder' }],
+        devices: [
+          {
+            id: 'dev_rt',
+            name: 'Bench iPhone',
+            transport: 'usb',
+            wdaPort: 8100,
+            wdaReady: true,
+            boundAccountCount: 2,
+            lease: { accountId: 'acc_holder', purpose: 'interactive' },
+          },
+        ],
+        deviceToolchain: { supported: true },
+        t,
+        notify: () => {},
+        reloadAll: async () => {},
+      }),
+    )
+    await flushUi()
+
+    assert.ok(container.textContent.includes('@lease_holder'), 'must resolve lease accountId to handle')
+    const delBtn = [...container.querySelectorAll('button')].find((el) => el.textContent.trim() === zh.proxyDelete)
+    assert.ok(delBtn)
+    await act(async () => {
+      delBtn.click()
+    })
+    await flushUi()
+
+    const dialog = document.body.querySelector('[role="dialog"]')
+    assert.ok(dialog)
+    assert.equal(dialog.querySelector('input[type="checkbox"]'), null, 'must use dsh-ui-kit switch instead of raw checkbox')
+    const detachSwitch = dialog.querySelector('button[role="switch"]')
+    assert.ok(detachSwitch, 'ConfirmModal children with detach switch must render rather than being suppressed by message prop')
+    assert.equal(detachSwitch.getAttribute('aria-checked'), 'true')
+    await act(async () => {
+      detachSwitch.click()
+    })
+    await flushUi()
+    assert.equal(detachSwitch.getAttribute('aria-checked'), 'false')
+    await act(async () => {
+      detachSwitch.click()
+    })
+    await flushUi()
+    assert.equal(detachSwitch.getAttribute('aria-checked'), 'true')
+
+    const confirmBtns = [...dialog.querySelectorAll('button')].filter((el) => el.textContent.trim() === zh.proxyDelete)
+    const confirmDeleteBtn = confirmBtns[confirmBtns.length - 1]
+    assert.ok(confirmDeleteBtn)
+    await act(async () => {
+      confirmDeleteBtn.click()
+    })
+    await flushUi()
+    assert.equal(deleteBody?.detachAccounts, true)
+  })
+
+  it('shows confirm-published CTA for device_media_import_manual and mobile screen CTA in PublishComposer', async () => {
+    let confirmTarget = null
+    const rec = {
+      id: 'rec_manual',
+      platform: 'tiktok',
+      mode: 'image',
+      caption: 'Manual mobile caption',
+      createdAt: '2026-01-01T00:00:00Z',
+      tasks: [
+        {
+          id: 'task_manual',
+          accountId: 'acc_m1',
+          handle: '@mobile_creator',
+          runtimeKind: 'device',
+          deviceId: 'dev_1',
+          status: 'needs_human_auth',
+          reasonCode: 'device_media_import_manual',
+          message: 'Manual media required',
+        },
+      ],
+    }
+
+    const listContainer = mount(
+      h(PublishRecordList, {
+        records: [rec],
+        inflightKeys: new Set(),
+        t,
+        onConfirmPublish: (recordId, task) => {
+          confirmTarget = { recordId, taskId: task.id }
+        },
+        onOpenWindow: () => {},
+        onRetry: () => {},
+      }),
+    )
+    await flushUi()
+
+    const confirmBtn = [...listContainer.querySelectorAll('button')].find((el) => el.textContent.trim() === zh.devicePublishConfirmBtn)
+    assert.ok(confirmBtn, 'needs_human_auth + device_media_import_manual must show confirm-published action')
+    await act(async () => {
+      confirmBtn.click()
+    })
+    assert.deepEqual(confirmTarget, { recordId: 'rec_manual', taskId: 'task_manual' })
+
+    const deviceAcc = {
+      id: 'acc_m1',
+      runtimeKind: 'device',
+      deviceId: 'dev_1',
+      platform: 'tiktok',
+      handle: '@mobile_creator',
+      status: 'active',
+      loginState: 'needs_login',
+    }
+    const composerContainer = mount(
+      h(PublishComposer, {
+        selectedAccounts: [deviceAcc],
+        batchDraft: {
+          mode: 'image',
+          title: '',
+          caption: 'hello',
+          tags: [],
+          mediaItems: [],
+          coverMode: 'default',
+          publishAction: 'publish',
+          visibility: 'public',
+          headless: true,
+        },
+        accountOverrides: {},
+        t,
+        onLaunchAccount: () => {},
+      }),
+    )
+    await flushUi()
+    assert.ok(
+      composerContainer.textContent.includes(zh.deviceOpenScreenBtn),
+      'singleLaunchableWarnAccount for device account must display Open Screen label',
+    )
   })
 })

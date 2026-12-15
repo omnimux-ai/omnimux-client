@@ -742,10 +742,8 @@ export function createSubmitExecutionStage({
 
     if (eligibleTargets.length === 0) return baseRecord
 
-    const accountsList = ctxData ? ctxData.accounts : await accountsStore.list()
-    const accountsById = ctxData
-      ? ctxData.accountsById
-      : new Map(accountsList.map((a) => [a.id, a]))
+    const accountsList = await accountsStore.list()
+    const accountsById = new Map(accountsList.map((a) => [a.id, a]))
     for (const task of eligibleTargets) {
       const account = accountsById.get(task.accountId)
       if (!account) {
@@ -814,7 +812,7 @@ export function createSubmitExecutionStage({
           task: entry.task,
           effectiveRecord,
           adapter,
-          ctxData,
+          ctxData: null,
           caller,
         })
         entry.done = true

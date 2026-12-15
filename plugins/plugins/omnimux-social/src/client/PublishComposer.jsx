@@ -409,7 +409,10 @@ export function PublishComposer({
     [selectedAccounts],
   )
 
-  const singleLaunchableWarnAccount = authWarnAccounts.length === 1 && authWarnAccounts[0]?.profileId
+  const singleLaunchableWarnAccount = authWarnAccounts.length === 1 && (
+    authWarnAccounts[0]?.profileId ||
+    (authWarnAccounts[0]?.runtimeKind === 'device' && authWarnAccounts[0]?.deviceId)
+  )
     ? authWarnAccounts[0]
     : null
 

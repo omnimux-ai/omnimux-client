@@ -50,6 +50,15 @@ async function buildEnv({ driverOverrides = {} } = {}) {
     exitTag: 'exit-ios-lab',
   })
 
+  const restrictedDevice = await devicesStore.upsert({
+    provider: 'local',
+    os: 'ios',
+    transport: 'usb',
+    udid: '00008110-PUB-0002',
+    name: 'Restricted iPhone',
+    exitTag: 'exit-ios-restricted',
+  })
+
   const acc1 = await accountsStore.create({
     runtimeKind: 'device',
     deviceId: device.id,
@@ -68,7 +77,7 @@ async function buildEnv({ driverOverrides = {} } = {}) {
   })
   const restrictedAcc = await accountsStore.create({
     runtimeKind: 'device',
-    deviceId: device.id,
+    deviceId: restrictedDevice.id,
     platform: 'xhs',
     handle: '@blocked_creator',
     loginState: 'logged_in',
@@ -94,7 +103,7 @@ async function buildEnv({ driverOverrides = {} } = {}) {
       callLog.push(['health', id])
       return { ok: true, wdaReady: true, device: { ...device, wdaReady: true, status: 'ready' } }
     },
-    acquireLease({ deviceId, accountId, purpose, forceSwitch, allowDowngrade }) {
+    acquireLease({ deviceId, accountId, purpose, forceSwitch, allowDowngrade, caller = 'agent' }) {
       callLog.push(['lease', deviceId, accountId, purpose, Boolean(forceSwitch)])
       if (leaseState && leaseState.accountId !== accountId && !forceSwitch) {
         throw new SocialError('device-busy', 'Device busy')
@@ -103,8 +112,12 @@ async function buildEnv({ driverOverrides = {} } = {}) {
         deviceId,
         accountId,
         purpose: leaseState?.purpose === 'publish' && !allowDowngrade ? 'publish' : purpose,
+        ownerCaller: caller,
       }
-      return leaseState
+      return { ...leaseState }
+    },
+    getLease(id) {
+      return leaseState && leaseState.deviceId === id ? { ...leaseState } : null
     },
     releaseLease({ deviceId, accountId }) {
       callLog.push(['release', deviceId, accountId])
@@ -139,7 +152,19 @@ async function buildEnv({ driverOverrides = {} } = {}) {
     riskController,
   })
 
-  return { orchestrator, device, acc1, acc2, restrictedAcc, staged, stagedB, callLog, getLease: () => leaseState }
+  return {
+    orchestrator,
+    device,
+    restrictedDevice,
+    acc1,
+    acc2,
+    restrictedAcc,
+    staged,
+    stagedB,
+    callLog,
+    getLease: () => leaseState,
+    driver: mockDeviceDriver,
+  }
 }
 
 describe('device-assisted iOS publish orchestrator', () => {
@@ -167,7 +192,7 @@ describe('device-assisted iOS publish orchestrator', () => {
     assert.ok(callLog.some((c) => c[0] === 'importMedia' && c[2] === staged.fileName))
     assert.ok(callLog.some((c) => c[0] === 'action' && c[2] === 'pasteboard' && c[3].includes('#ios')))
     assert.ok(callLog.some((c) => c[0] === 'launchApp' && c[2] === 'tiktok'))
-    assert.equal(getLease()?.purpose, 'interactive')
+    assert.equal(getLease()?.purpose, 'publish')
 
     const confirmed = await orchestrator.confirmPublish(
       { recordId: draft.id, confirm: true, async: false, publishedUrl: 'https://www.tiktok.com/@ios_creator_1/video/1' },
@@ -299,5 +324,70 @@ describe('device-assisted iOS publish orchestrator', () => {
     const otherRec = records.find((r) => r.id === dOther.id)
     assert.equal(otherRec.tasks[0].status, 'failed')
     assert.equal(otherRec.tasks[0].reasonCode, 'device-busy')
+  })
+
+  it('preserves publish lease through awaiting_confirm/manual-media fallback and completes confirmPublish cleanly', async () => {
+    const envSuccess = await buildEnv()
+    const draftOk = await envSuccess.orchestrator.createDraft({
+      platform: 'tiktok',
+      accountIds: [envSuccess.acc1.id],
+      mode: 'image',
+      caption: 'Keep publish lease through awaiting_confirm',
+      mediaHashes: [envSuccess.staged.sha256],
+    })
+    const prepOk = await envSuccess.orchestrator.publishNow(
+      { recordId: draftOk.id, confirm: true, async: false },
+      { caller: 'user' },
+    )
+    assert.equal(prepOk.tasks[0].status, 'awaiting_confirm')
+    assert.equal(
+      envSuccess.driver.getLease(envSuccess.device.id)?.purpose,
+      'publish',
+      'prepareDevicePublish must keep purpose=publish lease instead of downgrading to interactive',
+    )
+    const confirmedOk = await envSuccess.orchestrator.confirmPublish(
+      { recordId: draftOk.id, taskId: prepOk.tasks[0].id, confirm: true, publishedUrl: 'https://www.tiktok.com/@ios_creator_1/video/88' },
+      { caller: 'user' },
+    )
+    assert.equal(confirmedOk.tasks[0].status, 'published')
+    assert.equal(confirmedOk.tasks[0].publishedUrl, 'https://www.tiktok.com/@ios_creator_1/video/88')
+    assert.equal(envSuccess.driver.getLease(envSuccess.device.id), null)
+    await envSuccess.orchestrator.dispose()
+
+    const envManual = await buildEnv({
+      driverOverrides: {
+        async importStagedMedia() {
+          throw new SocialError('media-import-unsupported', 'Manual media import required')
+        },
+      },
+    })
+    const draftManual = await envManual.orchestrator.createDraft({
+      platform: 'tiktok',
+      accountIds: [envManual.acc1.id],
+      mode: 'image',
+      caption: 'Manual media confirm path',
+      mediaHashes: [envManual.staged.sha256],
+    })
+    const prepManual = await envManual.orchestrator.publishNow(
+      { recordId: draftManual.id, confirm: true, async: false },
+      { caller: 'user' },
+    )
+    assert.equal(prepManual.tasks[0].status, 'needs_human_auth')
+    assert.equal(prepManual.tasks[0].reasonCode, 'device_media_import_manual')
+    assert.equal(envManual.driver.getLease(envManual.device.id)?.purpose, 'publish')
+
+    const confirmedManual = await envManual.orchestrator.confirmPublish(
+      {
+        recordId: draftManual.id,
+        taskId: prepManual.tasks[0].id,
+        confirm: true,
+        publishedUrl: 'https://www.tiktok.com/@ios_creator_1/video/99',
+      },
+      { caller: 'user' },
+    )
+    assert.equal(confirmedManual.tasks[0].status, 'published')
+    assert.equal(confirmedManual.tasks[0].publishedUrl, 'https://www.tiktok.com/@ios_creator_1/video/99')
+    assert.equal(envManual.driver.getLease(envManual.device.id), null)
+    await envManual.orchestrator.dispose()
   })
 })

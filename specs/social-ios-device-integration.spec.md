@@ -72,9 +72,39 @@
 - 通过单元与集成测试验证 `Device Lease` 并发抢占返回 `device-busy`、非对称释放拒绝、串行发布队列顺序执行、`validateLanHost` 拒绝非私有 IPv4/公网/元数据地址、`WDA` 不支持 `/wda/import-media` 时降级为 `needs_human_auth`，以及 `agent_usable=false` 时阻断所有 AI 调用。
 - 通过真实无头浏览器渲染编译后客户端，对照亮/暗双主题、桌面与 `390px` 窄屏、添加账号双环境切换与云设备禁用占位、USB/Wi-Fi 连接向导及投屏弹窗并核查零控制台报错。
 
+## 回归验证
+
+### Fix 1：AddAccountModal 组件库原语对齐（UI01 禁原生 `<button>`）与投屏登录态实时同步
+
+- 输入范围：`AddAccountModal.jsx` 组件源码文本、本地 iOS 设备列表 `[{ id: 'dev_1', transport: 'usb', wdaReady: true }]` 及模拟 `waiting_device_login` -> `logged_in`/`cancelled` 登录会话状态序列。
+- 性质：任何版本下的 `AddAccountModal.jsx` 均不得出现原生小写 `<button` 元素，且登录会话确认完成或取消时必须自动清除匹配的 `DeviceScreenModal` 状态。
+- 属性用例：`plugins/plugins/omnimux-social/src/client/ios-device-ui.test.js`
+- 撤回后失败：将 `AddAccountModal.jsx` 切换按钮临时退回原生 `<button type="button">` 后运行 `node --test src/client/ios-device-ui.test.js` 失败（`7 pass, 1 fail`，exit 1）：`AssertionError [ERR_ASSERTION]: AddAccountModal must not use raw HTML <button> elements (UI01): true !== false`。
+- 恢复后通过：恢复为 `dsh-ui-kit` `<Button variant="ghost" size="xs" staticScale>` 后重跑 `node --test src/client/ios-device-ui.test.js` 全部通过（`8 pass, 0 fail`，exit 0）。
+
+### Fix 2：`#857 agent_usable=false` 物理设备全域防线与设备租约/登录会话 caller 隔离
+
+- 输入范围：同一物理机挂载 `agent_usable=false` 账号时的全部 `social_devices_manage` 动作（`update`/`upsert`/`connect`/`disconnect`/`health`/`release_lease`/`launch_app`/`remote_action`/`import_media`/`remove`）、`manageAccount` 设备操作、`confirmDeviceLogin` 伪造 `params.caller='ui'` 及 `ios-driver` 的 CLI 注入与租约抢占场景。
+- 性质：只要设备绑定了任一未解锁 `agent_usable=false` 的活跃账号或由 UI 持有独占租约/登录会话，`caller='agent'` 的调用必须一概被拒绝且不得修改设备或释放租约，同时 CLI 参数与 WDA HTTP 客户端不接受重定向、越界或参数注入。
+- 属性用例：`plugins/plugins/omnimux-social/src/devices/device-permission-lease.test.js`
+- 撤回后失败：临时撤回 `src/devices/device-actions.js` 中 `assertDeviceIdsUsableForCaller` 设备权限校验后运行 `node --test src/devices/device-permission-lease.test.js` 失败（`3 pass, 1 fail`，exit 1）：`AssertionError [ERR_ASSERTION]: Missing expected rejection: expected agent manageDevices(update) to reject with account-not-usable`。
+- 恢复后通过：恢复 `assertDeviceIdsUsableForCaller` 守卫后重跑 `node --test src/devices/device-permission-lease.test.js` 全部通过（`4 pass, 0 fail`，exit 0）。
+
+### Fix 3：`device_media_import_manual` 人工确认发布闭环与 `publish` 租约保活
+
+- 输入范围：`prepareDevicePublish` 成功（`awaiting_confirm`）及 WDA 返回 `media-import-unsupported` 降级至 `needs_human_auth`（`reasonCode: 'device_media_import_manual'`）的设备发布任务序列。
+- 性质：任务进入人工介入等待确认前必须保持 `purpose === 'publish'` 独占租约不被降级；在 `needs_human_auth` + `device_media_import_manual` 状态下执行 `confirmPublish` 必须推进至 `published`、保存 `publishedUrl` 并完整释放租约。
+- 属性用例：`plugins/plugins/omnimux-social/src/publish/device-publish.test.js`
+- 撤回后失败：将 `src/publish/submit-execution.js` 中 `isConfirmableTaskStatus` 临时退回仅接受 `awaiting_confirm` 后运行 `node --test src/publish/device-publish.test.js` 失败（`3 pass, 1 fail`，exit 1）：`Error [SocialError]: Task "..." is in "needs_human_auth" stage; inject draft before confirm_publish (code: 'conflict')`。
+- 恢复后通过：恢复 `isConfirmableTaskStatus` 对 `needs_human_auth` + `device_assisted` + `device_media_import_manual` 的放行判定后重跑 `node --test src/publish/device-publish.test.js` 全部通过（`4 pass, 0 fail`，exit 0）。
+
 ## 旧标准变更
 
 - `plugins/plugins/omnimux-social/src/client/social-stage.e2e.test.js` :: `runs complete account lifecycle through HTTP routes backed by plugin apply dispatcher`
   - 原断言：`assert.equal(SOCIAL_TOOL_NAMES.length, 10)`。
   - 必须变更的理由：本次在 `omnimux-social` 新增第 11 个受控 Agent 工具 `social_devices_manage`（与 `/omnimux/social/devices*` 路由双面同源，负责本地 iOS 设备发现、USB/Wi-Fi 连接、体检、反控、媒体推入与解绑），工具清单常量 `SOCIAL_TOOL_NAMES` 长度由 `10` 增至 `11`。
   - 新期望证据：`assert.equal(SOCIAL_TOOL_NAMES.length, 11)` 与 `assert.ok(SOCIAL_TOOL_NAMES.includes('social_devices_manage'))`，且 `verify:tools`、`test:agent-tools` 与 `social-stage.e2e.test.js` 全部通过。
+- `plugins/plugins/omnimux-social/src/dispatcher-modules.test.js` :: `exports createSocialDispatcher only and preserves all 32 facade keys`
+  - 原断言：`EXPECTED_DISPATCHER_KEYS` 固定为 32 个门面导出键。
+  - 必须变更的理由：随本地 iOS 设备子域合入 `origin/main` 模块化 `createSocialDispatcher`，门面新增 `getDeviceScreenshot`、`manageDevices` 与 `openDeviceMjpegStream` 三个设备管理与媒体流接口，以保持 HTTP 路由与 `social_devices_manage` 工具双面同源。
+  - 新期望证据：`EXPECTED_DISPATCHER_KEYS` 同步更新为包含上述 3 键在内的 35 个排序键，且 `node --test src/dispatcher-modules.test.js` 通过。

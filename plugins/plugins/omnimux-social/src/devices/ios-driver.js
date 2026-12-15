@@ -211,7 +211,8 @@ export function createIosDeviceDriver({
         existing.udid === device.udid &&
         existing.wdaPort === device.wdaPort &&
         existing.mjpegPort === device.mjpegPort &&
-        existing.wdaChild?.exitCode === null
+        existing.wdaChild?.exitCode == null &&
+        existing.wdaChild?.killed !== true
       ) {
         return { started: true, reused: true }
       }
@@ -490,6 +491,8 @@ export function createIosDeviceDriver({
       throw new SocialError('platform-unsupported', `No iOS App bundle ID configured for platform "${targetPlatform}"`)
     }
     const bundleId = validateBundleId(rawBundleId)
+    const rawDeviceTarget = device.coreDeviceId || device.udid
+    const validatedTarget = rawDeviceTarget ? validateCliIdentifier(rawDeviceTarget, 'device target') : ''
     if (device.transport === 'usb') {
       await ensureUsbTunnels(device).catch((err) => {
         logger?.warn?.('omnimux-social: usb tunnel ensure warning on launchApp', { error: err?.message })
@@ -500,11 +503,9 @@ export function createIosDeviceDriver({
       await client.launchApp({ bundleId })
       return { ok: true, bundleId, via: 'wda', wdaReady: true }
     } catch (wdaErr) {
-      const rawTarget = device.coreDeviceId || device.udid
-      if (platform === 'darwin' && rawTarget) {
+      if (platform === 'darwin' && validatedTarget) {
         try {
-          const target = validateCliIdentifier(rawTarget, 'device target')
-          await execFileImpl('xcrun', ['devicectl', 'device', 'process', 'launch', '--device', target, bundleId], {
+          await execFileImpl('xcrun', ['devicectl', 'device', 'process', 'launch', '--device', validatedTarget, bundleId], {
             timeout: 8000,
           })
           return {
