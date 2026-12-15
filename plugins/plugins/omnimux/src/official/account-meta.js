@@ -1,7 +1,8 @@
 /** Local account-metadata overlay, one JSON document under $DSH_HOME/omnimux. */
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { atomicWriteJsonSync } from '../../lib/host-kit.js'
 
 /** Keys the overlay is allowed to persist. Anything else is dropped. */
 const META_KEYS = Object.freeze(['group', 'agent_usable', 'last_used_at'])
@@ -39,7 +40,6 @@ export function mergeMeta(row, meta) {
  */
 export function createAccountMetaStore(deps) {
   const path = accountsMetaFile(deps.home)
-  const dir = join(deps.home, 'omnimux')
   const now = typeof deps.now === 'function' ? deps.now : () => new Date().toISOString()
 
   /**
@@ -69,8 +69,7 @@ export function createAccountMetaStore(deps) {
    * @param {Record<string, Record<string, unknown>>} doc
    */
   function writeAll(doc) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    writeFileSync(path, `${JSON.stringify(doc, undefined, 2)}\n`, { mode: 0o600 })
+    atomicWriteJsonSync(path, doc, { mode: 0o600, dirMode: 0o700 })
   }
 
   /**

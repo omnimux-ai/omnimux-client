@@ -16,7 +16,7 @@ import { AccountInspectorDrawer } from './AccountInspectorDrawer.jsx'
 import { AccountTable } from './AccountTable.jsx'
 import { AddAccountModal } from './AddAccountModal.jsx'
 import { ArchiveIcon, GridViewIcon, ShieldIcon, TableViewIcon } from './icons.jsx'
-import { resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
+import { buildPlatformSelectOptions, resolvePlatformInfo } from './platforms.js'
 
 const PLATFORM_SEARCH_ALIASES = Object.freeze({
   tiktok: 'tiktok 抖音国际版',
@@ -126,10 +126,7 @@ export function AccountsMatrixTab({
     [accounts, selectedId],
   )
 
-  const platformOptions = [
-    { value: 'all', label: t('filterAll') },
-    ...SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label })),
-  ]
+  const platformOptions = useMemo(() => buildPlatformSelectOptions(t('filterAll')), [t])
   const groupOptions = [
     { value: 'all', label: t('filterAll') },
     ...groups.map((g) => ({ value: g, label: g === 'default' ? t('envDefaultGroupName') : g })),

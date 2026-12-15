@@ -29,6 +29,18 @@ export function resolveSiteBaseUrl(raw) {
 }
 
 /**
+ * Return whether an OmniMux profile holds administrator privileges.
+ *
+ * @param {unknown} profile
+ * @returns {boolean}
+ */
+export function isAdminProfile(profile) {
+  if (!profile || typeof profile !== 'object') return false
+  const row = /** @type {{ is_admin?: unknown, role?: unknown }} */ (profile)
+  return Boolean(row.is_admin || (typeof row.role === 'number' && row.role >= 10))
+}
+
+/**
  * Public profile only. Drops token, email, oauth, aff, stripe, permissions.
  * @param {unknown} self
  * @returns {{ id?: number | string, username?: string, display_name?: string, group?: string, quota_usd: number | null, used_quota_usd: number | null }}

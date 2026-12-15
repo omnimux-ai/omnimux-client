@@ -475,9 +475,10 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       assert.equal(host.querySelectorAll('[data-account-id]').length, 1, 'filtered to single vip account')
 
       phase = 2
-      const refreshBtn = host.querySelector('header button[aria-label="刷新"]')
-      assert.ok(refreshBtn, 'header refresh button reloads accounts')
-      await act(async () => { refreshBtn.click() })
+      assert.equal(host.querySelector('header button[aria-label="刷新"]'), null, 'page header must omit refresh button')
+      assert.equal(host.querySelector('header button[aria-label="关闭"]'), null, 'page header must omit close button')
+      await act(async () => { root.render(h(SocialStage, { t: tZh, visible: false })) })
+      await act(async () => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
 
       assert.equal(host.querySelector(`[aria-label="${zh.colGroup}"]`), null, 'hides group DropdownSelect after custom group removed')

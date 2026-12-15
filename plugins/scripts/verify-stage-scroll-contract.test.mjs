@@ -32,6 +32,7 @@ const CANONICAL_STYLES = `
   top: 0;
   z-index: 20;
   background: var(--dsw-alias-bg-base, #111215);
+  flex-shrink: 0;
 }
 .omx-stage-scroll {
   flex: 1 1 auto;
@@ -128,6 +129,37 @@ describe('verify-stage-scroll-contract', () => {
         const result = verifyStageScrollContract(root, REGISTRY)
         assert.equal(result.ok, false, '未使用契约类必须失败')
         assert.ok(result.problems.some((p) => p.includes('未使用')), `实际: ${result.problems.join(' | ')}`)
+      },
+    )
+  })
+
+  it('反向对照：.omx-stage-sticky 缺少 flex-shrink: 0 → 变红', () => {
+    const legacyStyles = `
+.omx-stage-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--dsw-alias-bg-base, #111215);
+}
+.omx-stage-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+`
+    withFixture(
+      {
+        'plugins/demo/src/client/styles.js': legacyStyles,
+        'plugins/demo/src/client/Page.jsx': PAGE_GOOD,
+      },
+      (root) => {
+        const result = verifyStageScrollContract(root, REGISTRY)
+        assert.equal(result.ok, false, '缺少 flex-shrink: 0 必须失败')
+        assert.ok(
+          result.problems.some((p) => p.includes('声明与契约不一致')),
+          `应报告声明漂移，实际: ${result.problems.join(' | ')}`,
+        )
       },
     )
   })

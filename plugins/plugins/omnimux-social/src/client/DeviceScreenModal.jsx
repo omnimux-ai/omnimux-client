@@ -57,7 +57,7 @@ export function DeviceScreenModal({
         setActiveApp(res.activeApp.bundleId || res.activeApp.name)
       }
       setProblem(res?.problem || '')
-      setFeedMode(ready ? 'mjpeg' : 'offline')
+      setFeedMode(ready ? 'mjpeg' : 'snapshot')
       setStreamBust((v) => v + 1)
       setSnapTick((v) => v + 1)
       await onDeviceUpdated?.({ silent: true })

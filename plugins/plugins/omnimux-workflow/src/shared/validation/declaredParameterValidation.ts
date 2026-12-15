@@ -5,6 +5,8 @@
  * declarations override model declarations; undeclared values are left to the
  * provider; only supplied values (or declared defaults) are checked.
  */
+import { checkParameterMember } from '../../../lib/generation-core.js';
+
 export interface DeclaredParameterFailure {
   field: string;
   message: string;
@@ -23,16 +25,22 @@ function entriesOf(definitions: unknown): Array<[string, Record<string, unknown>
  */
 function withinRange(range: Record<string, unknown> | null, value: unknown, allowAuto: boolean): boolean {
   if (!range) return false;
-  if (typeof value !== 'number' || !Number.isFinite(value)) return false;
-  if (allowAuto && value === -1) return true;
-  const min = typeof range.min === 'number' ? range.min : undefined;
-  const max = typeof range.max === 'number' ? range.max : undefined;
-  const step = typeof range.step === 'number' ? range.step : undefined;
-  if (min !== undefined && value < min) return false;
-  if (max !== undefined && value > max) return false;
-  if (step !== undefined && min !== undefined
-    && Math.abs((value - min) / step - Math.round((value - min) / step)) > Number.EPSILON) return false;
-  return true;
+  const min = typeof range.min === 'number' && Number.isFinite(range.min) ? range.min : undefined;
+  const max = typeof range.max === 'number' && Number.isFinite(range.max) ? range.max : undefined;
+  const step = typeof range.step === 'number' && Number.isFinite(range.step) && range.step > 0 && min !== undefined
+    ? range.step
+    : undefined;
+  return checkParameterMember(
+    {
+      range: {
+        ...(min !== undefined ? { min } : {}),
+        ...(max !== undefined ? { max } : {}),
+        ...(step !== undefined ? { step } : {}),
+      },
+      ...(allowAuto ? { allowAuto: true } : {}),
+    },
+    value,
+  ).status === 'member';
 }
 
 /** Return the first contract-declared parameter that rejects a supplied value. */

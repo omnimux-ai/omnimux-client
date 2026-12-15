@@ -5,6 +5,47 @@ import { resolvePrivateLanHost, validateDevicePort } from './ios-discovery.js'
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_IMPORT_MEDIA_BYTES = 350 * 1024 * 1024
+const MAX_WDA_JSON_BYTES = 4 * 1024 * 1024
+const MAX_WDA_SCREENSHOT_JSON_BYTES = 20 * 1024 * 1024
+
+function isPngMagic(buf) {
+  return Boolean(buf && buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47)
+}
+
+async function readBoundedText(response, maxBytes = MAX_WDA_JSON_BYTES) {
+  const declaredLen = Number(response?.headers?.get?.('content-length'))
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    throw new SocialError('wda-unavailable', `WDA response exceeds ${maxBytes} byte limit`)
+  }
+  if (response?.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader()
+    const chunks = []
+    let total = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (!value) continue
+        total += value.byteLength
+        if (total > maxBytes) {
+          await reader.cancel().catch((err) => {
+            void err
+          })
+          throw new SocialError('wda-unavailable', `WDA response exceeds ${maxBytes} byte limit`)
+        }
+        chunks.push(Buffer.from(value))
+      }
+    } finally {
+      reader.releaseLock?.()
+    }
+    return Buffer.concat(chunks, total).toString('utf8')
+  }
+  const text = await response.text()
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+    throw new SocialError('wda-unavailable', `WDA response exceeds ${maxBytes} byte limit`)
+  }
+  return text
+}
 
 function mimeTypeFor(filePath, explicit) {
   if (explicit) return explicit
@@ -51,8 +92,10 @@ export function createWdaClient({
     try {
       const fetchOpts = { ...options }
       delete fetchOpts.timeoutMs
+      delete fetchOpts.maxBytes
       response = await fetchImpl(targetUrl, {
         ...fetchOpts,
+        redirect: 'error',
         signal: options.signal ?? AbortSignal.timeout(reqTimeout),
       })
     } catch (err) {
@@ -65,8 +108,9 @@ export function createWdaClient({
   }
 
   async function requestJson(pathname, options = {}) {
+    const maxBytes = Number.isFinite(Number(options.maxBytes)) ? Number(options.maxBytes) : MAX_WDA_JSON_BYTES
     const response = await rawRequest(pathname, options)
-    const text = await response.text()
+    const text = await readBoundedText(response, maxBytes)
     let parsed = null
     if (text) {
       try {
@@ -132,11 +176,15 @@ export function createWdaClient({
   }
 
   async function getScreenshot() {
-    const payload = await requestJson('/screenshot')
+    const payload = await requestJson('/screenshot', { maxBytes: MAX_WDA_SCREENSHOT_JSON_BYTES })
     if (typeof payload.value !== 'string' || !payload.value) {
       throw new SocialError('wda-unavailable', 'WDA returned an invalid screenshot payload')
     }
-    return Buffer.from(payload.value, 'base64')
+    const buf = Buffer.from(payload.value, 'base64')
+    if (!isPngMagic(buf)) {
+      throw new SocialError('wda-unavailable', 'WDA returned non-PNG screenshot bytes')
+    }
+    return buf
   }
 
   async function openMjpegStream(signal) {
@@ -147,9 +195,13 @@ export function createWdaClient({
     }, Math.min(timeoutMs, 5000))
     const combined = signal ? AbortSignal.any([signal, connect.signal]) : connect.signal
     try {
-      const response = await fetchImpl(`${mjpegBase}/`, { signal: combined })
+      const response = await fetchImpl(`${mjpegBase}/`, { redirect: 'error', signal: combined })
       if (!response.ok || !response.body) {
         throw new SocialError('wda-unavailable', `WDA MJPEG stream returned HTTP ${response.status}`)
+      }
+      const contentType = response.headers?.get?.('content-type') || ''
+      if (contentType && !/^multipart\/x-mixed-replace\b/i.test(contentType)) {
+        throw new SocialError('wda-unavailable', `Unexpected MJPEG stream Content-Type "${contentType}"`)
       }
       return response
     } catch (err) {

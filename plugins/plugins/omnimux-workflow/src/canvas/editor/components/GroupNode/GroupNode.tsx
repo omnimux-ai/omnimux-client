@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useMemo } from 'react';
-import { useReactFlow, type NodeProps } from '@xyflow/react';
+import type { NodeProps } from '@xyflow/react';
+import { useShallow } from 'zustand/react/shallow';
 import { useCanvasStore } from '../../../store/canvasStore';
 import type { GroupNodeData } from '../../../../shared/canvasTypes';
 import { useT } from '../../../i18n';
@@ -15,6 +16,20 @@ import { GroupHeader } from './GroupHeader';
 function resolveGroupDimension(declared: number | undefined, measured: number | undefined, fallback: number): number {
   if (typeof declared === 'number' && declared > 0) return declared;
   return typeof measured === 'number' && measured > 0 ? measured : fallback;
+}
+
+const groupNodeLookupCache = new WeakMap<readonly { id: string }[], Map<string, any>>();
+function findGroupNodeById(nodes: readonly any[], id: string) {
+  let byId = groupNodeLookupCache.get(nodes);
+  if (!byId) {
+    byId = new Map();
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      if (node) byId.set(node.id, node);
+    }
+    groupNodeLookupCache.set(nodes, byId);
+  }
+  return byId.get(id);
 }
 
 export const GroupNode: React.FC<NodeProps> = memo(({
@@ -38,15 +53,25 @@ export const GroupNode: React.FC<NodeProps> = memo(({
   const resizeGroup = useCanvasStore((state) => state.resizeGroup);
   const setNodes = useCanvasStore((state) => state.setNodes);
   const setSelectedElement = useCanvasStore((state) => state.setSelectedElement);
-  const liveNodes = useCanvasStore((state) => state.nodes);
-  const currentGroup = liveNodes.find((node) => node.id === id);
-  const groupPosition = currentGroup?.position ?? { x: 0, y: 0 };
+  const groupGeometry = useCanvasStore(
+    useShallow((state) => {
+      const current = findGroupNodeById(state.nodes, id);
+      return {
+        x: current?.position?.x ?? 0,
+        y: current?.position?.y ?? 0,
+        width: current?.width,
+        height: current?.height,
+      };
+    }),
+  );
+  const groupPosition = useMemo(
+    () => ({ x: groupGeometry.x, y: groupGeometry.y }),
+    [groupGeometry.x, groupGeometry.y],
+  );
   // The wrapper uses the declared size. A measurement prop can still reflect
   // the previous frame after a quick fold, expand or history restore.
-  const width = resolveGroupDimension(currentGroup?.width, rawWidth, 400);
-  const height = resolveGroupDimension(currentGroup?.height, rawHeight, 300);
-  const { getViewport } = useReactFlow();
-  const zoom = getViewport()?.zoom || 1;
+  const width = resolveGroupDimension(groupGeometry.width, rawWidth, 400);
+  const height = resolveGroupDimension(groupGeometry.height, rawHeight, 300);
 
   const handleRename = useCallback((newTitle: string) => {
     const cleanTitle = newTitle.trim() || t('group.defaultTitle');
@@ -92,26 +117,26 @@ export const GroupNode: React.FC<NodeProps> = memo(({
   const handleExecuteGroup = useCallback(() => {
     window.dispatchEvent(
       new CustomEvent('omnimux:workflow:execute-group', {
-        detail: { groupId: id, nodeIds: childIdsOfGroup(liveNodes, id) },
+        detail: { groupId: id, nodeIds: childIdsOfGroup(useCanvasStore.getState().nodes, id) },
       }),
     );
-  }, [id, liveNodes]);
+  }, [id]);
 
   const handleCreateWorkflow = useCallback(() => {
     window.dispatchEvent(
       new CustomEvent('omnimux:workflow:create-subworkflow', {
-        detail: { groupId: id, groupTitle: title, nodeIds: childIdsOfGroup(liveNodes, id) },
+        detail: { groupId: id, groupTitle: title, nodeIds: childIdsOfGroup(useCanvasStore.getState().nodes, id) },
       }),
     );
-  }, [id, title, liveNodes]);
+  }, [id, title]);
 
   const handlePublishApp = useCallback(() => {
     window.dispatchEvent(
       new CustomEvent('omnimux:workflow:publish-app', {
-        detail: { groupId: id, groupTitle: title, nodeIds: childIdsOfGroup(liveNodes, id) },
+        detail: { groupId: id, groupTitle: title, nodeIds: childIdsOfGroup(useCanvasStore.getState().nodes, id) },
       }),
     );
-  }, [id, title, liveNodes]);
+  }, [id, title]);
 
   const handleDeleteWorkflow = useCallback(() => {
     window.dispatchEvent(
@@ -136,7 +161,7 @@ export const GroupNode: React.FC<NodeProps> = memo(({
     [id],
   );
 
-  const inverseScale = useMemo(() => inverseScaleForZoom(zoom), [zoom]);
+  const fallbackInvScale = inverseScaleForZoom(1);
 
   return (
     <div
@@ -152,13 +177,13 @@ export const GroupNode: React.FC<NodeProps> = memo(({
         className="wf-group-top-row nodrag nopan"
         style={{
           position: 'absolute',
-          top: isCollapsed ? 10 : -(28 + 10 * inverseScale),
+          top: isCollapsed ? 10 : `calc(-28px - 10px * var(--wf-inv-scale, ${fallbackInvScale}))`,
           left: 12,
           display: 'inline-flex',
           alignItems: 'center',
           gap: 8,
           zIndex: 10,
-          transform: `scale(${inverseScale})`,
+          transform: `scale(var(--wf-inv-scale, ${fallbackInvScale}))`,
           transformOrigin: 'bottom left',
           pointerEvents: 'none',
         }}
@@ -194,7 +219,6 @@ export const GroupNode: React.FC<NodeProps> = memo(({
           bounds={{ x: groupPosition.x, y: groupPosition.y, width, height }}
           minAllowed={{ minWidth, minHeight }}
           color={color}
-          zoom={zoom}
           onResize={handleResize}
         />
       )}

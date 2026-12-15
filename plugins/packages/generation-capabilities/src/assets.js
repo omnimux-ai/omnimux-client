@@ -10,12 +10,16 @@ export const SLOT_ALIASES = Object.freeze({
   last_frame_image: Object.freeze(['last_frame']),
 })
 
-const MIME_ALIASES = Object.freeze({
+export const MIME_ALIASES = Object.freeze({
   'audio/mp3': 'audio/mpeg',
   'audio/x-wav': 'audio/wav',
   'audio/x-m4a': 'audio/m4a',
   'image/jpg': 'image/jpeg',
+  'image/pjpeg': 'image/jpeg',
+  'image/tif': 'image/tiff',
   'video/mov': 'video/quicktime',
+  'video/x-quicktime': 'video/quicktime',
+  'video/m4v': 'video/mp4',
 })
 
 /**
@@ -24,7 +28,7 @@ const MIME_ALIASES = Object.freeze({
  * @param {string} mime
  * @returns {string}
  */
-function canonicalMime(mime) {
+export function canonicalMime(mime) {
   const lower = mime.toLowerCase()
   return Object.prototype.hasOwnProperty.call(MIME_ALIASES, lower)
     ? MIME_ALIASES[/** @type {keyof typeof MIME_ALIASES} */ (lower)]

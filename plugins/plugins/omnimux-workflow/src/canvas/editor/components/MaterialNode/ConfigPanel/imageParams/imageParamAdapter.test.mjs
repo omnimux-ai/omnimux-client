@@ -256,3 +256,67 @@ describe('assertImageParamWriteKey - 写入白名单防御', () => {
     assert.throws(() => assertImageParamWriteKey('bogusField'), /bogusField/);
   });
 });
+
+describe('imageParamAdapter - 通用线路约束收窄', () => {
+  it('任何声明了 channelGroups[].constraints.parameters 的图片模型都按线路收窄', () => {
+    const lineNarrowedCatalog = {
+      models: [
+        {
+          id: 'seedream-5-0-pro',
+          label: 'Seedream 5.0 Pro',
+          family: 'bytedance',
+          listed: true,
+          operations: [{ id: 'text_to_image', output: { type: 'image' }, inputs: [], parameters: IMAGE_SCHEMA }],
+          parameters: IMAGE_SCHEMA,
+          channelGroups: [
+            {
+              id: 'economy',
+              label: '经济版',
+              default: true,
+              enabled: true,
+              constraints: {
+                parameters: {
+                  resolution: { fixed: '1K' },
+                  aspectRatio: { fixed: '16:9' },
+                },
+              },
+            },
+          ],
+        },
+      ],
+      image: [
+        {
+          id: 'seedream-5-0-pro',
+          label: 'Seedream 5.0 Pro',
+          channelGroups: [
+            {
+              id: 'economy',
+              label: '经济版',
+              default: true,
+              enabled: true,
+              constraints: {
+                parameters: {
+                  resolution: { fixed: '1K' },
+                  aspectRatio: { fixed: '16:9' },
+                },
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const resolved = resolveEffectiveImageParams({
+      params: { model: 'seedream-5-0-pro', resolution: '2K', aspectRatio: '9:16' },
+      schema: IMAGE_SCHEMA,
+      modelItem: { id: 'seedream-5-0-pro', label: 'Seedream 5.0 Pro' },
+      catalog: lineNarrowedCatalog,
+      upstreams: [],
+      prompt: '',
+    });
+    assert.equal(resolved.resolution, '1K');
+    assert.equal(resolved.aspectRatio, '16:9');
+    assert.deepEqual(resolved.schema.resolution?.options?.map((o) => o.value), ['1K']);
+    assert.deepEqual(resolved.schema.aspectRatio?.options?.map((o) => o.value), ['16:9']);
+  });
+});

@@ -5,6 +5,7 @@ import { transitionEffectiveVideoParams } from '../../../../shared/validation/li
 import { managedVideoLinePricingFingerprint } from '../../../../shared/validation/managedVideoExecution.ts';
 import {
   buildChannelContract,
+  deriveChannelBaseConstraints,
   reconcileParamsWithContract,
 } from './ConfigPanel/channelContractReconciler.ts';
 
@@ -99,7 +100,12 @@ export function buildCanvasErrorLineSwitchPatch(
     model: model.id,
     routing: baseRouting,
   };
-  const contract = buildChannelContract(model.id, targetGroup);
+  const contract = buildChannelContract(
+    model.id,
+    targetGroup,
+    undefined,
+    deriveChannelBaseConstraints(model, typeof currentParams.operation === 'string' ? currentParams.operation : undefined),
+  );
   const reconciled = reconcileParamsWithContract(nextParams, contract).nextParams;
 
   return {

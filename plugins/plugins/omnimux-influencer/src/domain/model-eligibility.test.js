@@ -14,9 +14,10 @@ import {
   extractRoleMediaSlots,
   formatSlotHintText,
   intersectSlotContracts,
+  normalizeMime,
   validateMediaAsset,
   validateMediaSelection,
-} from './media-contract.js'
+} from '../client/domain/media-contract.js'
 
 function fixtureCatalog() {
   return {
@@ -635,5 +636,26 @@ describe('omnimux-influencer dynamic media contract solver', () => {
       formatSlotHintText(zhStub, { kind: 'video', supported: true, allowedMimes: ['video/mp4'], totalMinDurationSeconds: 5 }),
       'MP4，总时长至少 5 秒',
     )
+  })
+
+  it('reads canonical duration.range min/max and delegates normalizeMime to generation-core', () => {
+    const row = {
+      id: 'range-duration-video',
+      label: 'Range Duration Video',
+      operations: [
+        {
+          id: 'first_frame',
+          parameters: {
+            duration: { range: { min: 4, max: 15, step: 1 }, defaultValue: 5 },
+          },
+        },
+      ],
+      channelGroups: [{ id: 'default', wireGroup: 'default', default: true, enabled: true }],
+    }
+    const constraints = resolveModelConstraints(row, 'default', 'motionVideo')
+    assert.equal(constraints.durationMin, 4)
+    assert.equal(constraints.durationMax, 15)
+    assert.equal(normalizeMime('image/pjpeg; charset=binary'), 'image/jpeg')
+    assert.equal(normalizeMime('VIDEO/MOV'), 'video/quicktime')
   })
 })

@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Badge, Button, PageHeader, Tabs } from 'dsh-ui-kit'
 import { AccountsMatrixTab } from './AccountsMatrixTab.jsx'
+import { ActivityCenterPopover } from './ActivityCenterPopover.jsx'
 import { AnalyticsTab } from './analytics/AnalyticsTab.jsx'
 import { DeviceScreenModal } from './DeviceScreenModal.jsx'
 import { PublishHubTab } from './PublishHubTab.jsx'
 import { RiskGuardTab } from './RiskGuardTab.jsx'
 import { RuntimeEnvTab } from './RuntimeEnvTab.jsx'
-import { SOCIAL_TAB_ID } from './sidebar-entry.js'
 import { injectSocialStyles } from './styles.js'
 import { useSocialData } from './use-social.js'
 
@@ -74,7 +74,7 @@ function resolveHeaderBadge(overview, t, bootstrapping) {
   return <Badge variant="neutral">{t('statusStopped')}</Badge>
 }
 
-export function SocialStage({ t, stage, store, visible = true }) {
+export function SocialStage({ t, store, visible = true }) {
   useEffect(() => {
     injectSocialStyles()
   }, [])
@@ -114,6 +114,9 @@ export function SocialStage({ t, stage, store, visible = true }) {
     extensions,
     devices,
     deviceToolchain,
+    progressTasks,
+    progressTransport,
+    clearCompletedProgressTasks,
     loading,
     overviewLoading,
     overviewError,
@@ -129,12 +132,6 @@ export function SocialStage({ t, stage, store, visible = true }) {
     startSidecar,
     cancelSetup,
   } = useSocialData({ visible, t })
-
-  const handleClose = () => {
-    const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
-    if (wb && typeof wb.closeTab === 'function') wb.closeTab(SOCIAL_TAB_ID)
-    else stage?.set?.(false)
-  }
 
   const riskAlertCount = Number(riskOverview?.summary?.restricted || 0) + Number(riskOverview?.summary?.openBreakers || 0)
   const tabItems = [
@@ -189,11 +186,15 @@ export function SocialStage({ t, stage, store, visible = true }) {
         <PageHeader
           title={t('title')}
           badge={resolveHeaderBadge(overview, t, bootstrapping)}
-          onRefresh={() => reloadAll()}
-          refreshing={loading}
-          refreshTitle={t('refresh')}
-          onClose={handleClose}
-          closeTitle={t('close')}
+          actions={
+            <ActivityCenterPopover
+              tasks={progressTasks}
+              transport={progressTransport}
+              onClearCompleted={clearCompletedProgressTasks}
+              visible={visible}
+              t={t}
+            />
+          }
         />
 
         <div className="omnimux-social-tabs-wrap omx-stage-sticky">
@@ -384,6 +385,7 @@ export function SocialStage({ t, stage, store, visible = true }) {
               proxies={proxies}
               blocklists={blocklists}
               extensions={extensions}
+              accounts={accounts}
               devices={devices}
               deviceToolchain={deviceToolchain}
               onOpenDeviceScreen={setDeviceScreenState}

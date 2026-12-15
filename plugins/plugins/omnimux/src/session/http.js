@@ -1,4 +1,4 @@
-import { requestRejection } from '../host/request-authorization.js'
+import { readJsonBody, requestRejection, sendJson } from '../http/server.js'
 
 export const SESSION_MODEL_ROUTE = '/omnimux/session-model'
 
@@ -25,7 +25,6 @@ export function registerSessionModelRoutes(webServer, deps) {
     path: SESSION_MODEL_ROUTE,
     auth: 'required',
     async handler(req, res, peer) {
-      const { readJsonBody, sendJson } = await import('../auth/http-routes.js')
       const rejection = requestRejection(req, deps.getConnection, peer)
       if (rejection !== undefined) {
         sendJson(res, rejection, { ok: false, error: 'request-denied' })

@@ -1,10 +1,14 @@
-import { sendJson, readJsonBody } from '../auth/http-routes.js'
-import { requestRejection } from '../host/request-authorization.js'
-import { DEFAULT_SITE, resolveSiteBaseUrl } from '../auth/omnimux-auth.js'
-import { assertLocalWrite } from '../apps/origin.js'
-import { OmnimuxError } from '../media/errors.js'
+import {
+  assertLocalWrite,
+  readHeader as header,
+  readJsonBody,
+  requestRejection,
+  sendJson,
+} from '../http/server.js'
+import { isAdminProfile } from '../auth/omnimux-auth.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { mapOfficialError } from './http-routes.js'
-import { createOfficialClient } from './client.js'
+import { createHubOfficialClient } from './client.js'
 import { parseOfficialConfig } from './config.js'
 import {
   collectCategoryCounts,
@@ -65,23 +69,14 @@ function mapError(error) {
 export function createInspirationDispatcher(deps = {}) {
   const env = deps.env ?? process.env
   const official = deps.official ?? parseOfficialConfig(undefined)
-  const siteBaseUrl = resolveSiteBaseUrl(deps.siteBaseUrl || env.OMNIMUX_SITE_URL || DEFAULT_SITE)
-  const client = deps.client ?? createOfficialClient({
+  const client = deps.client ?? createHubOfficialClient({
+    env,
     fetcher: deps.fetcher,
-    siteBaseUrl,
-    apiBaseUrl: (env.OMNIMUX_BASE_URL || 'https://api.omnimux.ai/v1').replace(/\/v1\/?$/, ''),
-    resolveApiKey: () => env.OMNIMUX_API_KEY || env.OMNIMUX_TOKEN,
-    async resolveAccess() {
-      if (!deps.identity || typeof deps.identity.require !== 'function') {
-        throw new OmnimuxError('needs-omnimux', 'sign in to OmniMux or set OMNIMUX_ACCESS_TOKEN')
-      }
-      const profile = await deps.identity.require()
-      const token = await deps.store?.resolve()
-      if (!token) {
-        throw new OmnimuxError('needs-omnimux', 'sign in to OmniMux or set OMNIMUX_ACCESS_TOKEN')
-      }
-      return { token, userId: profile.id }
-    },
+    siteBaseUrl: deps.siteBaseUrl,
+    resolveApiKey: deps.resolveApiKey,
+    credentials: deps.credentials,
+    identity: deps.identity,
+    store: deps.store,
   })
 
   const categoryCache = deps.categoryCache ?? createCategoryCache()
@@ -131,8 +126,7 @@ export function createInspirationDispatcher(deps = {}) {
         assertLocalWrite(req, { rejectSameSite: true })
         if (deps.identity && typeof deps.identity.require === 'function') {
           const profile = await deps.identity.require()
-          const isAdmin = Boolean(profile?.is_admin || (typeof profile?.role === 'number' && profile.role >= 10))
-          if (!isAdmin) {
+          if (!isAdminProfile(profile)) {
             return {
               status: 403,
               body: { error: '云端公共灵感库仅限官方管理员管理，普通用户无权修改' },
@@ -176,7 +170,7 @@ export function createInspirationDispatcher(deps = {}) {
           if (deps.identity && typeof deps.identity.require === 'function') {
             try {
               const profile = await deps.identity.require()
-              isAdmin = Boolean(profile?.is_admin || (typeof profile?.role === 'number' && profile.role >= 10))
+              isAdmin = isAdminProfile(profile)
             } catch {
               isAdmin = false
             }
@@ -187,25 +181,8 @@ export function createInspirationDispatcher(deps = {}) {
               body: { error: '永久有效分享链接仅限管理员可用，普通用户请选择3天有效期' },
             }
           }
-          try {
-            const upstream = await createInspirationShare(client, { id, expire })
-            return { status: 200, body: upstream }
-          } catch {
-            const expireAt = expire === 'forever' ? null : new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString()
-            const code = id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10) || 'share'
-            return {
-              status: 200,
-              body: {
-                ok: true,
-                data: {
-                  id,
-                  share_url: `https://omnimux.ai/s/${code}`,
-                  expire,
-                  expire_at: expireAt,
-                },
-              },
-            }
-          }
+          const upstream = await createInspirationShare(client, { id, expire })
+          return { status: 200, body: upstream }
         }
       }
       if (path.startsWith(`${PREFIX}/`) && path !== PREFIX) {
@@ -352,13 +329,4 @@ export function registerInspirationRoutes(webServer, dispatcher, deps = {}) {
   return () => {
     dispose()
   }
-}
-
-/**
- * @param {{ headers?: Record<string, string | string[] | undefined> }} req
- * @param {string} name
- */
-function header(req, name) {
-  const value = req.headers?.[name] ?? req.headers?.[name.toLowerCase()]
-  return Array.isArray(value) ? value[0] : value
 }

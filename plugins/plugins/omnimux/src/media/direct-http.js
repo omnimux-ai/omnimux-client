@@ -1,9 +1,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { readJsonBody, sendJson } from '../auth/http-routes.js'
+import { readJsonBody, requestRejection, sendJson } from '../http/server.js'
 import { resolveExecutionPlan } from './execution-plan.js'
-import { requestRejection } from '../host/request-authorization.js'
 import { assertCapabilityEnabled } from '../gate/guard.js'
 import {
   getMediaTaskRecord,

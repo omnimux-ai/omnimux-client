@@ -53,6 +53,86 @@ export function headOf(text, limit = 2000) {
   return str.length <= limit ? str : str.slice(0, limit)
 }
 
+/**
+ * Return the target work revision associated with a coordination inbox item,
+ * falling back to payload.askedRevision when resolveWait stores it in payload.
+ */
+export function targetRevisionOf(msg) {
+  if (Number.isInteger(msg?.targetRevision)) return msg.targetRevision
+  if (Number.isInteger(msg?.payload?.askedRevision)) return msg.payload.askedRevision
+  return undefined
+}
+
+/**
+ * Read a bounded paginated slice of inbox messages for a work without silently
+ * truncating long histories at a small first-page limit.
+ */
+export function listWorkInbox(db, workId, { afterSeq = 0, pageSize = 500, maxPages = 10 } = {}) {
+  if (!db || typeof db.listInbox !== 'function' || typeof workId !== 'string' || !workId) return []
+  const out = []
+  let cursor = Math.max(0, Math.trunc(afterSeq))
+  for (let page = 0; page < maxPages; page++) {
+    const batch = db.listInbox(workId, { afterSeq: cursor, limit: pageSize })
+    if (!Array.isArray(batch) || batch.length === 0) break
+    out.push(...batch)
+    if (batch.length < pageSize) break
+    const lastSeq = batch[batch.length - 1]?.seq
+    if (!Number.isInteger(lastSeq) || lastSeq <= cursor) break
+    cursor = lastSeq
+  }
+  return out
+}
+
+/**
+ * Detect whether an answer or unread inbox item is replying against a superseded
+ * revision on the same work when a newer revision arrived from another actor.
+ */
+export function detectSupersededRevisionWarning({
+  work,
+  answeredSeq,
+  answeredRevision,
+  inboxMessages = [],
+  unreadMessages = [],
+  senderBotId,
+} = {}) {
+  if (!work || !Number.isInteger(work.revision)) return undefined
+  const refLabel = work.workRef ? `#${work.workRef}` : work.workId
+  const sameWorkMsgs = (Array.isArray(inboxMessages) ? inboxMessages : [])
+    .filter(m => m && (!m.workId || m.workId === work.workId))
+  const sameWorkUnread = (Array.isArray(unreadMessages) ? unreadMessages : [])
+    .filter(m => m && (!m.workId || m.workId === work.workId))
+
+  const hasNewerRevisionFromOther = sameWorkMsgs.some((msg) => {
+    if (msg.kind !== 'revise') return false
+    if (senderBotId !== undefined && msg.senderBotId === senderBotId) return false
+    const newerBySeq = Number.isInteger(answeredSeq) && Number.isInteger(msg.seq) && msg.seq > answeredSeq
+    const newerByRev = Number.isInteger(answeredRevision)
+      && (Number.isInteger(msg.targetRevision) ? msg.targetRevision > answeredRevision : work.revision > answeredRevision)
+    return newerBySeq || newerByRev
+  })
+  if (hasNewerRevisionFromOther) {
+    return `[Warning: revision #${work.revision} arrived on work ${refLabel} after the earlier message; verify against the latest instructions.]`
+  }
+
+  const hasSupersededUnread = sameWorkUnread.some((msg) => {
+    const rev = targetRevisionOf(msg)
+    if (!Number.isInteger(rev) || rev >= work.revision) return false
+    if (senderBotId !== undefined && msg.senderBotId === senderBotId) return false
+    if (sameWorkMsgs.length > 0) {
+      return sameWorkMsgs.some(m =>
+        m.kind === 'revise'
+        && (m.targetRevision ?? work.revision) > rev
+        && m.senderBotId !== msg.senderBotId,
+      )
+    }
+    return true
+  })
+  if (hasSupersededUnread) {
+    return `[Warning: revision #${work.revision} arrived on work ${refLabel} after the earlier message; verify against the latest instructions.]`
+  }
+  return undefined
+}
+
 export function isWakingMessage(msg) {
   const src = msg?.source
   if (src === undefined || src === null) return true
@@ -639,7 +719,7 @@ export async function deliverPrompt(ctx, {
 
 // resolveAgent attaches an idle driver without waking its restored inbox.
 // Re-arm only that exact queued item, with its original identity and key.
-export async function wakeSingleQueuedInput(ctx, sessionId, key, expectedId) {
+export async function wakeSingleQueuedInput(ctx, sessionId, key, expectedId, beforeWake) {
   const agent = ctx.agents?.get?.(sessionId)
   if (agent?.status !== 'idle' || agent.session?.header?.id !== sessionId) return false
   const { inbox } = agent
@@ -651,7 +731,8 @@ export async function wakeSingleQueuedInput(ctx, sessionId, key, expectedId) {
   const step = inbox?.nextStep?.find(matches)
   const item = step ?? inbox?.nextTurn?.find(matches)
   const send = step ? agent.steer : agent.followup
-  if (!item?.id || (expectedId && item.id !== expectedId) || typeof send !== 'function' || !inbox.remove?.(item.id)) return false
+  if (!item?.id || (expectedId && item.id !== expectedId) || typeof send !== 'function') return false
+  if ((beforeWake && !beforeWake()) || !inbox.remove?.(item.id)) return false
   send.call(agent, item)
   return await ctx.sessions?.flush?.(agent.session) === true
 }

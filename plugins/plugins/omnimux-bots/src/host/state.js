@@ -8,6 +8,9 @@ export class BotError extends Error {
     super(message, options)
     this.name = 'BotError'
     this.code = code
+    if (options && typeof options === 'object' && options.details !== undefined) {
+      this.details = options.details
+    }
   }
 }
 
@@ -133,7 +136,7 @@ const input = z.discriminatedUnion('action', [
   }),
   z.strictObject({ action: z.literal('createTask'), requestId, botId: id, title: label, brief: text.optional(), workDir: nullableDirPath.optional() }),
   z.strictObject({ action: z.literal('nextPart'), ...taskTarget }),
-  z.strictObject({ action: z.literal('finishTask'), ...taskTarget }),
+  z.strictObject({ action: z.literal('finishTask'), ...taskTarget, force: z.boolean().optional() }),
   z.strictObject({
     action: z.literal('send'), requestId, botId: id, logicalAddress, expectedSessionId: id, text,
   }),
@@ -271,6 +274,7 @@ const operation = z.strictObject({
   action, fingerprint, botId: id, taskId: id.optional(), logicalAddress, sessionId: id,
   stage: z.enum(['provisioning', 'invalidated', 'ready', 'dispatching', 'complete']),
   outcome: z.enum(['done', 'failed', 'stopped']).optional(),
+  force: z.boolean().optional(),
 })
 const state = z.strictObject({
   revision: z.number().int().nonnegative(),
@@ -301,6 +305,8 @@ const state = z.strictObject({
   views: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
   retiredParts: z.array(z.record(z.string(), z.unknown())).optional(),
   exchangeTurns: z.record(z.string(), z.array(z.unknown())).optional(),
+  sideChatAlerts: z.record(z.string().max(160), z.number().int().nonnegative()).optional(),
+  stallNotified: z.record(z.string().max(240), z.number().int().nonnegative()).optional(),
 })
 
 export const INITIAL_STATE = {

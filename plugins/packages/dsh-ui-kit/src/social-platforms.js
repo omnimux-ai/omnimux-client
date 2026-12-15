@@ -7,6 +7,11 @@ import {
 } from './social-url.js'
 
 export {
+  SOCIAL_PLATFORM_ICONS,
+  getPlatformIconSpec,
+} from './social-platform-icons.js'
+
+export {
   PLATFORM_HOST_DOMAINS,
   detectPlatformFromHost,
   detectPlatformFromUrl,

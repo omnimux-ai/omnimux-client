@@ -11,6 +11,11 @@
   position: relative;
 }
 
+.wf-material-node,
+.wf-table-node {
+  contain: layout style;
+}
+
 /* node header（来源 Gxgen MaterialNode/components/NodeHeader.tsx:132-172）
    绝对定位于卡片上方，组件内联 top/transform 实现反缩放恒定尺寸 */
 .wf-node-header {
@@ -658,6 +663,41 @@
   height: 100%;
   object-fit: contain;
   background: #000; /* 内容色：视频黑底，不随主题翻转 */
+}
+
+.wf-media-preview__video-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.wf-media-preview__play-badge {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(clamp(1, var(--wf-inv-scale, 1), 1.75));
+  width: 36px;
+  height: 36px;
+  padding-left: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid var(--wb-border-strong);
+  background: var(--wb-dock-bg, var(--wb-surface));
+  color: var(--wb-text-primary);
+  box-shadow: var(--wb-dock-shadow, var(--wb-shadow-card));
+  cursor: pointer;
+  z-index: 2;
+  transition: transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.wf-media-preview__play-badge:focus-visible {
+  outline: 2px solid var(--wb-node-ring);
+  outline-offset: 2px;
+  transform: translate(-50%, -50%) scale(calc(clamp(1, var(--wf-inv-scale, 1), 1.75) * 1.06));
 }
 
 /* 音频节点生成中/运行态动效铺满整张卡片（彻底消除内边距、上下黑底与双层边框） */
@@ -3225,6 +3265,16 @@ body[data-ds-dark-theme] .ant-dropdown {
   to { stroke-dashoffset: -12; }
 }
 
+@keyframes wf-beam-flow {
+  from { stroke-dashoffset: var(--wf-beam-from, 0px); }
+  to { stroke-dashoffset: var(--wf-beam-to, -250px); }
+}
+
+@keyframes wf-beam-breathe {
+  0%, 100% { opacity: 0.88; }
+  50% { opacity: 1.0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .wf-edge--flowing {
     animation: none;
@@ -3443,6 +3493,8 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-handle--open .wf-handle__plus-butto
 }
 
 .wf-edge-with-disconnect:hover .wf-edge-disconnect,
+.wf-edge-with-disconnect--hovered .wf-edge-disconnect,
+.wf-edge-with-disconnect--selected .wf-edge-disconnect,
 .wf-edge-with-disconnect:focus-within .wf-edge-disconnect {
   opacity: 1;
   pointer-events: all;
@@ -7333,6 +7385,15 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
 .wf-canvas-editor {
   container: workflow-canvas / inline-size;
   overflow: hidden;
+}
+
+.wf-canvas-editor[data-canvas-interacting="true"] .react-flow__viewport {
+  will-change: transform;
+}
+
+.wf-canvas-editor[data-canvas-interacting="true"] .wf-material-node__card,
+.wf-canvas-editor[data-canvas-interacting="true"] .wf-table-node__card {
+  transition: none !important;
 }
 
 .wf-canvas-editor:focus {

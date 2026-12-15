@@ -4,6 +4,8 @@ import { SocialError } from '../errors.js'
 import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
 import { sanitizeSafeHttpUrl } from '../redact.js'
 
+export const MAX_WORK_HISTORY_POINTS = 60
+
 const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
 
 function toMetricIntOrNull(value) {
@@ -57,6 +59,30 @@ function defaultSnapshotsDoc() {
   }
 }
 
+function normalizeHistoryEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null
+  const atMs = toTimestampMs(entry.at)
+  if (!atMs) return null
+  const at = new Date(atMs).toISOString()
+  const date = typeof entry.date === 'string' && entry.date.trim() ? entry.date.trim() : localYmd(atMs)
+  return {
+    at,
+    date,
+    views: toMetricIntOrNull(entry.views),
+    likes: toMetricIntOrNull(entry.likes),
+    comments: toMetricIntOrNull(entry.comments),
+    shares: toMetricIntOrNull(entry.shares),
+    collects: toMetricIntOrNull(entry.collects),
+  }
+}
+
+function normalizeHistoryList(rawHistory) {
+  if (!Array.isArray(rawHistory) || rawHistory.length === 0) return []
+  const cleaned = rawHistory.map(normalizeHistoryEntry).filter(Boolean)
+  cleaned.sort((a, b) => a.at.localeCompare(b.at))
+  return cleaned.slice(-MAX_WORK_HISTORY_POINTS)
+}
+
 function normalizeWorkRecord({ accountId, platform, raw = {}, fetchedAtIso }) {
   const itemId = String(raw.itemId || raw.id || '').trim()
   if (!itemId) return null
@@ -107,7 +133,12 @@ export function createAnalyticsStore({ paths, now = () => Date.now(), logger }) 
       works: Array.isArray(raw.works)
         ? raw.works.map((w) => (
           w && typeof w === 'object'
-            ? { ...w, url: sanitizeSafeHttpUrl(w.url), coverUrl: sanitizeSafeHttpUrl(w.coverUrl) }
+            ? {
+                ...w,
+                url: sanitizeSafeHttpUrl(w.url),
+                coverUrl: sanitizeSafeHttpUrl(w.coverUrl),
+                history: normalizeHistoryList(w.history),
+              }
             : w
         ))
         : [],
@@ -172,6 +203,39 @@ export function createAnalyticsStore({ paths, now = () => Date.now(), logger }) 
         if (!prev) {
           added += 1
         }
+        const nextViewCount = normalized.viewCount ?? prev?.viewCount ?? null
+        const nextLikeCount = normalized.likeCount ?? prev?.likeCount ?? null
+        const nextCommentCount = normalized.commentCount ?? prev?.commentCount ?? null
+        const nextShareCount = normalized.shareCount ?? prev?.shareCount ?? null
+        const nextCollectCount = normalized.collectCount ?? prev?.collectCount ?? null
+        const prevHistory = normalizeHistoryList(prev?.history)
+        const hasAnyMetric = [nextViewCount, nextLikeCount, nextCommentCount, nextShareCount, nextCollectCount].some((v) => v != null)
+        let nextHistory = prevHistory
+        if (hasAnyMetric) {
+          const point = {
+            at: nowIso,
+            date: localYmd(nowMs),
+            views: nextViewCount,
+            likes: nextLikeCount,
+            comments: nextCommentCount,
+            shares: nextShareCount,
+            collects: nextCollectCount,
+          }
+          const last = prevHistory[prevHistory.length - 1]
+          if (
+            last &&
+            last.date === point.date &&
+            last.views === point.views &&
+            last.likes === point.likes &&
+            last.comments === point.comments &&
+            last.shares === point.shares &&
+            last.collects === point.collects
+          ) {
+            nextHistory = [...prevHistory.slice(0, -1), point]
+          } else {
+            nextHistory = [...prevHistory, point].slice(-MAX_WORK_HISTORY_POINTS)
+          }
+        }
         existingById.set(normalized.id, {
           ...(prev || {}),
           ...normalized,
@@ -181,11 +245,12 @@ export function createAnalyticsStore({ paths, now = () => Date.now(), logger }) 
           coverUrl: normalized.coverUrl || prev?.coverUrl || null,
           publishedAt: normalized.publishedAt || prev?.publishedAt || null,
           publishedAtMs: normalized.publishedAtMs ?? prev?.publishedAtMs ?? null,
-          viewCount: normalized.viewCount ?? prev?.viewCount ?? null,
-          likeCount: normalized.likeCount ?? prev?.likeCount ?? null,
-          commentCount: normalized.commentCount ?? prev?.commentCount ?? null,
-          shareCount: normalized.shareCount ?? prev?.shareCount ?? null,
-          collectCount: normalized.collectCount ?? prev?.collectCount ?? null,
+          viewCount: nextViewCount,
+          likeCount: nextLikeCount,
+          commentCount: nextCommentCount,
+          shareCount: nextShareCount,
+          collectCount: nextCollectCount,
+          history: nextHistory,
         })
         upserted += 1
       }
@@ -330,9 +395,22 @@ export function createAnalyticsStore({ paths, now = () => Date.now(), logger }) 
     })
   }
 
+  async function getWorkHistory(workId) {
+    const id = String(workId || '').trim()
+    if (!id) throw new SocialError('invalid-input', 'workId is required')
+    const doc = await readWorksDoc()
+    const work = doc.works.find((w) => w.id === id)
+    if (!work) return null
+    return {
+      work,
+      history: normalizeHistoryList(work.history),
+    }
+  }
+
   return {
     recordAccountSync,
     listWorks,
+    getWorkHistory,
     listSnapshots,
     readAll,
     deleteAccountData,

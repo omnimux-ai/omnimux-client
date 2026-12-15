@@ -5,13 +5,15 @@ import {
   createPlatformPublishAdapter,
   dismissOptionalModals,
   fillEditableField,
-  findVisibleElementInFrames,
+  findPlatformDraftButton,
+  PUBLISH_BUTTON_EXCLUDE_SOURCE,
   readCdpPageSnapshot,
   sleep,
   uploadStagedCover,
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
+import { waitForUploadAndSubmitReady } from './upload-wait.js'
 
 const XHS_VISIBILITY_RE = {
   public: /^(公开可见|公开)/i,
@@ -50,6 +52,7 @@ export function createXhsAdapter() {
     studioUrl: PLATFORM_STUDIO_URLS.xhs,
     urlHint: 'creator.xiaohongshu.com',
     supportedModes: ['image', 'video'],
+    supportsPlatformDraft: true,
 
     async injectCdp({ cdp, record }) {
       await dismissOptionalModals(cdp)
@@ -97,7 +100,7 @@ export function createXhsAdapter() {
       return { message: 'Xiaohongshu note media and caption injected cleanly.' }
     },
 
-    async submitCdp({ cdp, record, tracker }) {
+    async submitCdp({ cdp, record, tracker, signal, uploadTimeoutMs, onProgress }) {
       const visibility = record.visibility || 'public'
       if (visibility !== 'public') {
         const ok = await selectXhsVisibility(cdp, visibility)
@@ -106,7 +109,7 @@ export function createXhsAdapter() {
         }
       }
 
-      // First try closed shadow-root host button XHS-PUBLISH-BTN, else fallback to standard light-DOM publish button
+      // First try closed shadow-root host button XHS-PUBLISH-BTN, else fallback to dual-threshold upload waiter
       let clicked = false
       if (typeof cdp.clickShadowButton === 'function') {
         tracker.clickDispatched = true
@@ -116,17 +119,23 @@ export function createXhsAdapter() {
         }
       }
       if (!clicked) {
-        const btn = await waitUntil(
-          () => findVisibleElementInFrames(cdp, {
-            selectors: ['button.publishBtn', 'button', '[role="button"]'],
-            patternSource: '^(发布|发布笔记)$',
-            requireEnabled: true,
-          }),
-          { timeoutMs: 25_000, intervalMs: 600 },
-        )
-        if (!btn) {
-          return { ok: false, status: 'failed', reasonCode: 'publish_button_unavailable', message: 'Xiaohongshu Publish button unavailable.' }
+        const waitRes = await waitForUploadAndSubmitReady(cdp, {
+          selectors: ['button.publishBtn', 'button', '[role="button"]'],
+          patternSource: '^(发布|发布笔记)$',
+          maxTotalMs: uploadTimeoutMs,
+          signal,
+          dismissOverlays: dismissOptionalModals,
+          onProgress,
+        })
+        if (!waitRes.ok) {
+          return {
+            ok: false,
+            status: waitRes.status || 'failed',
+            reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'publish_button_unavailable' : waitRes.reasonCode,
+            message: waitRes.message || 'Xiaohongshu Publish button unavailable.',
+          }
         }
+        const btn = waitRes.button
         tracker.clickDispatched = true
         await cdp.clickPoint(btn.x, btn.y)
       }
@@ -143,6 +152,49 @@ export function createXhsAdapter() {
         return { ok: true, status: 'published', publishedUrl: confirmed.publishedUrl, message: 'Xiaohongshu note published cleanly.' }
       }
       return { ok: false, status: 'uncertain', reasonCode: 'post_submit_ambiguous', message: 'Xiaohongshu publish click dispatched without note-manager confirmation.' }
+    },
+
+    async saveDraftCdp({ cdp, tracker, signal, uploadTimeoutMs, onProgress }) {
+      const waitRes = await waitForUploadAndSubmitReady(cdp, {
+        selectors: ['button', '[role="button"]', 'span'],
+        patternSource: '^(暂存离开|存草稿|保存草稿)$',
+        excludeSource: PUBLISH_BUTTON_EXCLUDE_SOURCE,
+        maxTotalMs: uploadTimeoutMs,
+        signal,
+        dismissOverlays: dismissOptionalModals,
+        onProgress,
+      })
+      if (!waitRes.ok) {
+        return {
+          ok: false,
+          status: waitRes.status || 'failed',
+          reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'draft_button_unavailable' : waitRes.reasonCode,
+          message: waitRes.message || 'Xiaohongshu Save draft button unavailable.',
+        }
+      }
+      const draftBtn = await findPlatformDraftButton(cdp, {
+        selectors: ['button', '[role="button"]', 'span'],
+        patternSource: '^(暂存离开|存草稿|保存草稿)$',
+      })
+      const targetBtn = draftBtn || waitRes.button
+      if (!targetBtn) {
+        return { ok: false, status: 'failed', reasonCode: 'draft_button_unavailable', message: 'Xiaohongshu Save draft button missing.' }
+      }
+      tracker.clickDispatched = true
+      await cdp.clickPoint(targetBtn.x, targetBtn.y)
+
+      const confirmed = await waitUntil(async () => {
+        const snap = await readCdpPageSnapshot(cdp)
+        if (String(snap.url || '').includes('note-manager') || /(已保存|已暂存|草稿保存成功|草稿箱)/.test(snap.text || '')) {
+          return { saved: true, publishedUrl: snap.url || PLATFORM_MANAGE_URLS.xhs }
+        }
+        return null
+      }, { timeoutMs: 25_000, intervalMs: 600 })
+
+      if (confirmed?.saved) {
+        return { ok: true, status: 'saved_to_platform_draft', publishedUrl: confirmed.publishedUrl, message: 'Saved to Xiaohongshu creator drafts.' }
+      }
+      return { ok: false, status: 'uncertain', reasonCode: 'draft_save_ambiguous', message: 'Xiaohongshu Save draft clicked without confirmation.' }
     },
   })
 }

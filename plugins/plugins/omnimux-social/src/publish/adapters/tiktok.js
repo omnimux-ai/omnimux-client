@@ -6,12 +6,16 @@ import {
   detectHumanAuthChallenge,
   dismissOptionalModals,
   fillEditableField,
+  findPlatformDraftButton,
   findVisibleElementInFrames,
+  PUBLISH_BUTTON_EXCLUDE_SOURCE,
   readCdpPageSnapshot,
   sleep,
+  uploadStagedCover,
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
+import { waitForUploadAndSubmitReady } from './upload-wait.js'
 
 export { detectHumanAuthChallenge }
 
@@ -247,6 +251,7 @@ export function createTikTokAdapter() {
     studioUrl: PLATFORM_STUDIO_URLS.tiktok,
     urlHint: 'tiktok.com',
     supportedModes: ['video', 'image'],
+    supportsPlatformDraft: true,
     legacyInjectHook: 'injectTikTokDraft',
     legacySubmitHook: 'submitTikTokPublish',
 
@@ -303,13 +308,23 @@ export function createTikTokAdapter() {
         }
       }
 
+      if (record.mode === 'video' && record.coverMode === 'custom' && record.cover?.objectPath) {
+        await uploadStagedCover(cdp, record.cover, {
+          triggerSelectors: ['[data-e2e*="cover"] button', 'button', '[role="button"]', 'div', 'span'],
+          triggerPattern: '^(edit cover|select cover|change cover|编辑封面|更换封面|设置封面|上传封面)$',
+          confirmSelectors: ['[role="dialog"] button', '.TUXModal button', 'button'],
+          confirmPattern: '^(confirm|save|done|确定|保存|完成)$',
+          timeoutMs: 10_000,
+        })
+      }
+
       return {
         visibilitySet: visResult.current,
         message: 'TikTok Studio draft uploaded and verified; ready for single-click confirmation.',
       }
     },
 
-    async submitCdp({ cdp, record, tracker }) {
+    async submitCdp({ cdp, record, tracker, signal, uploadTimeoutMs, onProgress }) {
       await dismissTikTokOverlays(cdp)
       await dismissOptionalModals(cdp)
 
@@ -327,57 +342,28 @@ export function createTikTokAdapter() {
         }
       }
 
-      // Wait until Post button is clickable and upload has settled
-      const postWait = await waitUntil(async () => {
-        await dismissTikTokOverlays(cdp)
-        await dismissOptionalModals(cdp)
-        const snap = await readCdpPageSnapshot(cdp)
-        if (detectHumanAuthChallenge(snap).detected) return { challenge: true }
-        const results = await cdp.evalAllFrames(`(() => {
-          const bodyTxt = document.body ? String(document.body.innerText || '') : '';
-          if (/\\bUploading\\.\\.\\.|0B\\/\\d+/i.test(bodyTxt)) return null;
-          const btn = document.querySelector('button[data-e2e="post_video_button"]') ||
-            Array.from(document.querySelectorAll('button')).find((b) => /^(post|发布)$/i.test(String(b.innerText || '').trim()));
-          if (!btn) return null;
-          const r = btn.getBoundingClientRect();
-          if (r.width <= 1 || r.height <= 1) return null;
-          const disabled = Boolean(btn.disabled || btn.getAttribute('aria-disabled') === 'true' || btn.getAttribute('data-loading') === 'true');
-          if (disabled) return null;
-          btn.scrollIntoView({ block: 'center', inline: 'center' });
-          const rect = btn.getBoundingClientRect();
-          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, text: String(btn.innerText || '').trim() };
-        })()`)
-        const hit = results.find((r) => r?.value)?.value || null
-        if (!hit) return null
-        await sleep(180)
-        const settled = await cdp.evalAllFrames(`(() => {
-          const btn = document.querySelector('button[data-e2e="post_video_button"]') ||
-            Array.from(document.querySelectorAll('button')).find((b) => /^(post|发布)$/i.test(String(b.innerText || '').trim()));
-          if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') return null;
-          const rect = btn.getBoundingClientRect();
-          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, text: String(btn.innerText || '').trim() };
-        })()`)
-        return settled.find((r) => r?.value)?.value || hit
-      }, { timeoutMs: 40_000, intervalMs: 500 })
+      const waitRes = await waitForUploadAndSubmitReady(cdp, {
+        selectors: ['button[data-e2e="post_video_button"]', 'button', '[role="button"]'],
+        patternSource: '^(post|发布)$',
+        maxTotalMs: uploadTimeoutMs,
+        signal,
+        dismissOverlays: async (activeCdp) => {
+          await dismissTikTokOverlays(activeCdp)
+          await dismissOptionalModals(activeCdp)
+        },
+        onProgress,
+      })
 
-      if (postWait?.challenge) {
+      if (!waitRes.ok) {
         return {
           ok: false,
-          status: 'needs_human_auth',
-          reasonCode: 'needs_human_auth',
-          message: 'TikTok verification challenge detected before Post click.',
+          status: waitRes.status || 'failed',
+          reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'post_button_unavailable' : waitRes.reasonCode,
+          message: waitRes.message || 'TikTok Post button remained disabled or unavailable; inspect upload/copyright state.',
         }
       }
 
-      const postBtn = postWait
-      if (!postBtn) {
-        return {
-          ok: false,
-          status: 'failed',
-          reasonCode: 'post_button_unavailable',
-          message: 'TikTok Post button remained disabled or unavailable; inspect upload/copyright state.',
-        }
-      }
+      const postBtn = waitRes.button
 
       // Guard against TikTok overwriting caption with the staged SHA-256 filename once upload completes
       const expectedText = buildPublishText(record)
@@ -442,6 +428,89 @@ export function createTikTokAdapter() {
         reasonCode: 'post_submit_timeout',
         message: 'TikTok Post click dispatched without redirect or upload banner confirmation within 30s.',
       }
+    },
+
+    async saveDraftCdp({ cdp, record, tracker, signal, uploadTimeoutMs, onProgress }) {
+      await dismissTikTokOverlays(cdp)
+      await dismissOptionalModals(cdp)
+
+      const waitRes = await waitForUploadAndSubmitReady(cdp, {
+        selectors: ['button[data-e2e="save_draft_button"]', 'button', '[role="button"]'],
+        patternSource: '^(save draft|save as draft|存草稿|保存草稿)$',
+        excludeSource: PUBLISH_BUTTON_EXCLUDE_SOURCE,
+        maxTotalMs: uploadTimeoutMs,
+        signal,
+        dismissOverlays: async (activeCdp) => {
+          await dismissTikTokOverlays(activeCdp)
+          await dismissOptionalModals(activeCdp)
+        },
+        onProgress,
+      })
+      if (!waitRes.ok) {
+        return {
+          ok: false,
+          status: waitRes.status || 'failed',
+          reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'draft_button_unavailable' : waitRes.reasonCode,
+          message: waitRes.message || 'TikTok Save draft button unavailable.',
+        }
+      }
+
+      const draftBtn = await findPlatformDraftButton(cdp, {
+        selectors: ['button[data-e2e="save_draft_button"]', 'button', '[role="button"]'],
+        patternSource: '^(save draft|save as draft|存草稿|保存草稿)$',
+      })
+      const targetBtn = draftBtn || waitRes.button
+      if (!targetBtn) {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'draft_button_unavailable',
+          message: 'TikTok Save draft button missing after upload ready.',
+        }
+      }
+
+      const expectedText = buildPublishText(record)
+      if (expectedText) {
+        const captionCheck = await ensureTikTokCaption(cdp, expectedText, record.media)
+        if (!captionCheck.ok) {
+          return {
+            ok: false,
+            status: 'failed',
+            reasonCode: 'caption_fill_failed',
+            message: 'Refusing TikTok draft save: caption check failed before save.',
+          }
+        }
+      }
+
+      tracker.clickDispatched = true
+      await cdp.clickPoint(targetBtn.x, targetBtn.y)
+
+      await sleep(800)
+      await clickMatchingElement(cdp, {
+        selectors: ['[role="dialog"] button', '.TUXModal button'],
+        patternSource: '^(save draft|confirm|save|存草稿|保存|确定)$',
+        excludeSource: '^(post|发布|cancel|取消)$',
+        requireEnabled: true,
+      })
+
+      const confirmed = await waitUntil(async () => {
+        const snap = await readCdpPageSnapshot(cdp)
+        const url = String(snap.url || '').toLowerCase()
+        const txt = String(snap.text || '')
+        if (detectHumanAuthChallenge(snap).detected) return { challenge: true }
+        if (url.includes('/tiktokstudio/content') || /(saved to drafts|draft saved|已存草稿|草稿已保存)/i.test(txt)) {
+          return { saved: true, publishedUrl: snap.url || PLATFORM_MANAGE_URLS.tiktok }
+        }
+        return null
+      }, { timeoutMs: 25_000, intervalMs: 500 })
+
+      if (confirmed?.challenge) {
+        return { ok: false, status: 'uncertain', reasonCode: 'draft_save_auth_challenge', message: 'Verification gate appeared after Save draft click.' }
+      }
+      if (confirmed?.saved) {
+        return { ok: true, status: 'saved_to_platform_draft', publishedUrl: confirmed.publishedUrl, message: 'Saved to TikTok Studio drafts.' }
+      }
+      return { ok: false, status: 'uncertain', reasonCode: 'draft_save_ambiguous', message: 'TikTok Save draft clicked without confirmation banner.' }
     },
   })
 }

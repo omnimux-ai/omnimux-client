@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { parseGateConfig } from './config.js'
 import {
   assertCapabilityEnabled,
@@ -149,12 +149,11 @@ describe('GateGuard logic', () => {
     t.after(() => rmSync(fixture, { recursive: true, force: true }))
     const sourceRoot = dirname(dirname(fileURLToPath(import.meta.url)))
     mkdirSync(join(fixture, 'src/gate'), { recursive: true })
-    mkdirSync(join(fixture, 'src/media'), { recursive: true })
     mkdirSync(join(fixture, 'src/errors'), { recursive: true })
     copyFileSync(join(sourceRoot, 'errors/channel-classifier.js'), join(fixture, 'src/errors/channel-classifier.js'))
+    copyFileSync(join(sourceRoot, 'errors/omnimux-error.js'), join(fixture, 'src/errors/omnimux-error.js'))
     writeFileSync(join(fixture, 'package.json'), '{"type":"module"}\n')
     copyFileSync(join(sourceRoot, 'gate/guard.js'), join(fixture, 'src/gate/guard.js'))
-    copyFileSync(join(sourceRoot, 'media/errors.js'), join(fixture, 'src/media/errors.js'))
     copyFileSync(join(sourceRoot, 'plugin-lifecycle.json'), join(fixture, 'src/plugin-lifecycle.json'))
     writeFileSync(join(fixture, 'src/release-channel.json'), '{"channel":"production"}\n')
     const productionGuard = await import(pathToFileURL(join(fixture, 'src/gate/guard.js')).href)

@@ -2,10 +2,14 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
-import { QWEN_CLI_PROVIDER, QwenCliAdapter } from '../agents/qwen-cli.js'
+import { AcpCliAdapter } from '../agents/acp-cli.js'
+import { getAcpAgent } from '../agents/cli-registry.js'
 import { executeOmnimuxText } from './execute.js'
 import { registerTextCompleteRoutes } from './http.js'
 import { mountTextComplete } from './mount.js'
+
+const QWEN_ACP = getAcpAgent('qwen')
+const QWEN_CLI_PROVIDER = QWEN_ACP.providerId
 
 const model = 'qwen-route:v1:synthetic-model'
 const reply = 'Fixture response from the selected Qwen model'
@@ -38,7 +42,8 @@ const mockAcp = `
 `
 
 function fixtureLlm(calls = []) {
-  const adapter = new QwenCliAdapter({
+  const adapter = new AcpCliAdapter({
+    spec: QWEN_ACP,
     listModels: async () => [{ id: model, name: 'Qwen Fixture' }],
     resolveCommand: async () => ({ bin: process.execPath }),
     spawnProcess: (bin, _args, options) => spawn(bin, ['-e', mockAcp, model, reply], options),

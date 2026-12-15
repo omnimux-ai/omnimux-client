@@ -299,9 +299,12 @@ test('Design & copy gates: Component wiring, unclipped dropdown bar, modal guard
   }
 
   const editorSrc = readFileSync(join(pluginRoot, 'src/canvas/editor/CanvasEditor.tsx'), 'utf8');
-  assert.match(editorSrc, /MultiSelectOutputHandle/);
+  const overlaySrc = readFileSync(join(pluginRoot, 'src/canvas/editor/components/MultiSelectOverlay.tsx'), 'utf8');
+  assert.match(editorSrc, /<MultiSelectOverlay/);
+  assert.match(overlaySrc, /MultiSelectOutputHandle/);
   assert.match(editorSrc, /snapToGrid=\{snapToGrid\}/);
-  assert.match(editorSrc, /snapGrid=\{\[24,\s*24\]\}/);
+  assert.match(editorSrc, /const SNAP_GRID:\s*\[number,\s*number\]\s*=\s*\[24,\s*24\]/);
+  assert.match(editorSrc, /snapGrid=\{SNAP_GRID\}/);
   assert.match(editorSrc, /omnimux:workflow:trigger-generate/);
 
   const floatBarSrc = readFileSync(join(pluginRoot, 'src/canvas/editor/components/FloatingSelectionToolbar.tsx'), 'utf8');

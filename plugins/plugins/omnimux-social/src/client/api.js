@@ -44,6 +44,10 @@ export const api = {
   runtime: (body) => request('/runtime', { method: 'POST', body }),
   configurePaths: (body) => request('/runtime/paths', { method: 'POST', body }),
   getResidentSessions: () => request('/runtime/sessions'),
+  getRuntimeDiagnostics: () => request('/runtime/diagnostics'),
+  progressStreamUrl: (clientId = 'default') => `${BASE}/progress/stream${buildQuery({ clientId })}`,
+  listProgressTasks: (query) => request(`/progress/tasks${buildQuery(query)}`),
+  clearProgressTasks: () => request('/progress/clear', { method: 'POST', body: {} }),
   releaseResidentSessions: (body = {}) => request('/runtime/sessions/release', { method: 'POST', body }),
   getTransportMatrix: () => request('/data/transport-matrix'),
 
@@ -126,11 +130,15 @@ export const api = {
   injectPublish: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/inject`, { method: 'POST', body }),
   confirmPublish: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/confirm`, { method: 'POST', body }),
   publishRecordNow: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/publish-now`, { method: 'POST', body }),
+  cancelPublishTask: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/cancel`, { method: 'POST', body }),
   retryPublishTask: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/retry`, { method: 'POST', body }),
   resolveUncertainPublish: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/resolve-uncertain`, { method: 'POST', body }),
+  getPublishClearStats: () => request('/publish/records/clear-stats'),
+  clearPublishRecords: (body = {}) => request('/publish/records/clear', { method: 'POST', body }),
   deletePublishRecord: (id, confirm = true) => request(`/publish/records/${encodeURIComponent(id)}`, { method: 'DELETE', body: { confirm } }),
 
   getRiskOverview: () => request('/risk/overview'),
+  applyRiskPreset: (body) => request('/risk/preset', { method: 'POST', body }),
   setRiskStage: (body) => request('/risk/stage', { method: 'POST', body }),
   runRiskProbe: (body) => request('/risk/probe', { method: 'POST', body }),
   clearRiskLock: (body) => request('/risk/clear-lock', { method: 'POST', body }),
@@ -156,6 +164,7 @@ export const api = {
     `${BASE}/devices/${encodeURIComponent(id)}/screenshot${bust !== undefined ? `?t=${encodeURIComponent(String(bust))}` : ''}`,
   deviceStreamUrl: (id, bust) =>
     `${BASE}/devices/${encodeURIComponent(id)}/stream${bust !== undefined ? `?t=${encodeURIComponent(String(bust))}` : ''}`,
-
+  getAnalyticsWorkHistory: (workId) => request(`/analytics/works/${encodeURIComponent(String(workId || ''))}/history`),
+  compareAnalyticsWorks: (workIds) => request('/analytics/compare', { method: 'POST', body: { workIds } }),
   listAnalyticsSnapshots: (query) => request(`/analytics/snapshots${buildQuery(query)}`),
 }

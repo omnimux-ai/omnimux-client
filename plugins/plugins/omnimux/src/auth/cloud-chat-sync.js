@@ -1,6 +1,11 @@
 import { isRouteReasoningCompatible } from '../catalog/composer-list.js'
-import { findDescriptor, OMNIMUX_PROVIDER, PI_AI_NAMESPACE } from '../catalog/composer-sync.js'
-import { readPiAiProviderProfile } from '../agents/llm-route-sync.js'
+import {
+  findPiAiConfigEntry,
+  OMNIMUX_PROVIDER,
+  PI_AI_NAMESPACE,
+  readPiAiProviderProfile,
+  withPiAiDescriptorRetry,
+} from '../settings/pi-ai-store.js'
 
 export const OMNIMUX_CLOUD_API_KEY_REF = 'OMNIMUX_CLOUD_API_KEY'
 export const OMNIMUX_EXPLICIT_API_KEY_REF = 'OMNIMUX_API_KEY'
@@ -11,19 +16,6 @@ function isPlainObject(value) {
 
 function nonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : ''
-}
-
-function findPiAiConfigEntry(configEditor) {
-  if (!configEditor || typeof configEditor.entries !== 'function') return null
-  try {
-    const rows = configEditor.entries()
-    return Array.isArray(rows)
-      ? rows.find((row) => row && row.options && row.options.id === PI_AI_NAMESPACE) ?? null
-      : null
-  } catch (error) {
-    console.warn('[omnimux] cloud-chat-sync configEditor entries failed:', error instanceof Error ? error.message : String(error))
-    return null
-  }
 }
 
 function urlOriginOrEmpty(rawUrl) {
@@ -103,34 +95,40 @@ export function createCloudChatRouteSync(deps) {
     }
 
     if (settings && typeof settings.describe === 'function' && typeof settings.mutate === 'function') {
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        let descriptor = null
-        try {
-          descriptor = findDescriptor(settings.describe(), PI_AI_NAMESPACE)
-        } catch (error) {
-          console.warn('[omnimux] cloud-chat-sync settings.describe failed:', error instanceof Error ? error.message : String(error))
-          return { ok: false, changed: false, reason: 'describe-failed' }
-        }
-        if (!descriptor || !isPlainObject(descriptor.value?.providers?.[OMNIMUX_PROVIDER])) break
-        try {
+      const mutated = await withPiAiDescriptorRetry(
+        settings,
+        async (descriptor) => {
+          if (!isPlainObject(descriptor.value?.providers?.[OMNIMUX_PROVIDER])) return null
           await settings.mutate(
             PI_AI_NAMESPACE,
             [{ op: 'set', path: ['providers', OMNIMUX_PROVIDER, 'apiKeyEnv'], value: targetRef }],
             descriptor.revision,
           )
           return { ok: true, changed: true, reason: 'mutated' }
-        } catch (error) {
-          if (error && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT' && attempt === 0) {
-            continue
-          }
-          console.warn('[omnimux] cloud-chat-sync settings.mutate failed:', error instanceof Error ? error.message : String(error))
-          break
-        }
+        },
+        {
+          onDescribeError: (error) => {
+            console.warn('[omnimux] cloud-chat-sync settings.describe failed:', error instanceof Error ? error.message : String(error))
+          },
+        },
+      )
+      if (mutated.status === 'describe-failed') {
+        return { ok: false, changed: false, reason: 'describe-failed' }
+      }
+      if (mutated.status === 'ok' && mutated.value) {
+        return mutated.value
+      }
+      if (mutated.status === 'write-failed') {
+        console.warn('[omnimux] cloud-chat-sync settings.mutate failed:', mutated.error instanceof Error ? mutated.error.message : String(mutated.error))
       }
     }
 
     if (configEditor && typeof configEditor.edit === 'function') {
-      const entry = findPiAiConfigEntry(configEditor)
+      const entry = findPiAiConfigEntry(configEditor, {
+        onError: (error) => {
+          console.warn('[omnimux] cloud-chat-sync configEditor entries failed:', error instanceof Error ? error.message : String(error))
+        },
+      })
       if (!entry) return { ok: false, changed: false, reason: 'namespace-absent' }
       let missingRoute = false
       let alreadySame = false
@@ -176,33 +174,35 @@ export function createCloudChatRouteSync(deps) {
     }
 
     if (settings && typeof settings.describe === 'function' && typeof settings.update === 'function') {
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        let descriptor = null
-        try {
-          descriptor = findDescriptor(settings.describe(), PI_AI_NAMESPACE)
-        } catch (error) {
-          console.warn('[omnimux] cloud-chat-sync describe before update failed:', error instanceof Error ? error.message : String(error))
-          return { ok: false, changed: false, reason: 'describe-failed' }
-        }
-        const effective = descriptor?.value?.providers?.[OMNIMUX_PROVIDER]
-        if (!descriptor || !isPlainObject(effective)) break
-        const userRoute = isPlainObject(descriptor.user?.providers?.[OMNIMUX_PROVIDER])
-          ? descriptor.user.providers[OMNIMUX_PROVIDER]
-          : {}
-        try {
+      const updated = await withPiAiDescriptorRetry(
+        settings,
+        async (descriptor) => {
+          const effective = descriptor?.value?.providers?.[OMNIMUX_PROVIDER]
+          if (!isPlainObject(effective)) return null
+          const userRoute = isPlainObject(descriptor.user?.providers?.[OMNIMUX_PROVIDER])
+            ? descriptor.user.providers[OMNIMUX_PROVIDER]
+            : {}
           await settings.update(
             PI_AI_NAMESPACE,
             { providers: { [OMNIMUX_PROVIDER]: { ...userRoute, apiKeyEnv: targetRef } } },
             descriptor.revision,
           )
           return { ok: true, changed: true, reason: 'updated' }
-        } catch (error) {
-          if (error && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT' && attempt === 0) {
-            continue
-          }
-          console.warn('[omnimux] cloud-chat-sync settings.update failed:', error instanceof Error ? error.message : String(error))
-          break
-        }
+        },
+        {
+          onDescribeError: (error) => {
+            console.warn('[omnimux] cloud-chat-sync describe before update failed:', error instanceof Error ? error.message : String(error))
+          },
+        },
+      )
+      if (updated.status === 'describe-failed') {
+        return { ok: false, changed: false, reason: 'describe-failed' }
+      }
+      if (updated.status === 'ok' && updated.value) {
+        return updated.value
+      }
+      if (updated.status === 'write-failed') {
+        console.warn('[omnimux] cloud-chat-sync settings.update failed:', updated.error instanceof Error ? updated.error.message : String(updated.error))
       }
     }
 

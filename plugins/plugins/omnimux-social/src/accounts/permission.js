@@ -83,6 +83,48 @@ export function assertProfilesAgentUsable(accounts, profileIds, caller) {
   }
 }
 
+/**
+ * Find a blocking disabled account bound to `deviceId`, failing closed when any
+ * non-archived device account (or archived device account if no active ones remain)
+ * has `agent_usable !== true`.
+ * @param {Array<object>} accounts
+ * @param {unknown} deviceId
+ * @returns {object | null}
+ */
+export function findBlockingAccountForDevice(accounts, deviceId) {
+  const did = typeof deviceId === 'string' ? deviceId.trim() : ''
+  if (!did || !Array.isArray(accounts)) return null
+  const bound = accounts.filter((a) => {
+    if ((a?.runtimeKind || 'browser') !== 'device') return false
+    const accDid = typeof a?.deviceId === 'string' ? a.deviceId.trim() : ''
+    return accDid === did
+  })
+  if (bound.length === 0) return null
+  const activeBound = bound.filter((a) => a.status !== 'archived')
+  const relevant = activeBound.length > 0 ? activeBound : bound
+  return relevant.find((a) => a.agent_usable !== true) || null
+}
+
+/**
+ * Assert that none of the given device IDs are bound to an account with
+ * `agent_usable !== true` when invoked by an Agent caller.
+ * @param {Array<object>} accounts
+ * @param {Array<unknown>} deviceIds
+ * @param {string} caller
+ */
+export function assertDevicesAgentUsable(accounts, deviceIds, caller) {
+  if (caller !== 'agent' || !Array.isArray(deviceIds)) return
+  for (const raw of deviceIds) {
+    if (raw === null || raw === undefined) continue
+    const did = String(raw).trim()
+    if (!did) continue
+    const blocking = findBlockingAccountForDevice(accounts, did)
+    if (blocking) {
+      assertAccountAgentUsable(blocking, caller)
+    }
+  }
+}
+
 function pushProfileRef(seen, out, raw) {
   if (typeof raw !== 'string') return
   const trimmed = raw.trim()

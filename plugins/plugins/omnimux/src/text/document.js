@@ -1,5 +1,13 @@
 import { extname } from 'node:path'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
+import {
+  decodeMediaDataUri,
+  fetchPublicRemoteMedia,
+  fetchPublicRemoteResponse,
+  isPublicMediaUrl,
+  readLocalMediaFile,
+  unwrapLocalAssetUrl,
+} from '../media/source-loader.js'
 
 const DOCUMENT_MIME_BY_EXTENSION = Object.freeze({
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -31,24 +39,25 @@ export async function probeRemoteDocument(source, opts = {}) {
   } catch {
     throw new OmnimuxError('omnimux-invalid-request', 'document must be a public HTTP(S) URL')
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+  if (!isPublicMediaUrl(value)) {
     throw new OmnimuxError('omnimux-invalid-request', 'document must be a public HTTP(S) URL')
   }
   const mime = DOCUMENT_MIME_BY_EXTENSION[extname(parsed.pathname).toLowerCase()]
   if (!mime) {
     throw new OmnimuxError('omnimux-invalid-request', 'document URL extension is not supported by APIMart')
   }
-  const fetcher = opts.fetcher ?? fetch
-  let response
-  try {
-    response = await fetcher(value, {
-      method: 'HEAD',
-      ...(opts.signal ? { signal: opts.signal } : {}),
-    })
-  } catch (error) {
-    throw new OmnimuxError('omnimux-invalid-request', `failed to probe document: ${error instanceof Error ? error.message : String(error)}`)
-  }
+  const { response } = await fetchPublicRemoteResponse(value, {
+    method: 'HEAD',
+    label: 'document',
+    fetcher: opts.fetcher,
+    lookup: opts.lookup,
+    requestImpl: opts.requestImpl,
+    signal: opts.signal,
+    errorCode: 'omnimux-invalid-request',
+    formatNetworkError: (error) => `failed to probe document: ${error instanceof Error ? error.message : String(error)}`,
+  })
   if (!response.ok) {
+    await response.body?.cancel?.().catch(() => {})
     throw new OmnimuxError('omnimux-invalid-request', `document URL returned HTTP ${response.status}`)
   }
   const declaredHeader = response.headers?.get?.('content-length')
@@ -66,10 +75,6 @@ export async function probeRemoteDocument(source, opts = {}) {
 }
 
 export const APIMART_DOCUMENT_MIMES = Object.freeze([...new Set(Object.values(DOCUMENT_MIME_BY_EXTENSION))])
-
-import { readBoundedBody } from '../media/read-bounded-body.js'
-import { readFile } from 'node:fs/promises'
-import { basename, isAbsolute } from 'node:path'
 
 const DEFAULT_BYTE_CAP = 50 * 1024 * 1024
 
@@ -103,11 +108,52 @@ export async function probeTextDocument(source, opts = {}) {
   if (!raw) {
     throw new OmnimuxError('omnimux-invalid-request', 'document is empty')
   }
-  const loaded = raw.startsWith('data:')
-    ? decodeDocumentDataUri(raw)
-    : /^https?:\/\//i.test(raw)
-      ? await fetchRemoteDocument(raw, opts)
-      : await readLocalDocument(raw, opts.signal)
+  const resolvedSource = unwrapLocalAssetUrl(raw)
+  const cap = typeof opts.maxDocumentBytes === 'number' && opts.maxDocumentBytes > 0
+    ? opts.maxDocumentBytes
+    : DEFAULT_BYTE_CAP
+
+  let loaded
+  if (resolvedSource.startsWith('data:')) {
+    const decoded = decodeMediaDataUri(resolvedSource, {
+      label: 'document',
+      requireBase64: true,
+      rejectEmpty: true,
+      emptyMessage: 'document data URI has no content',
+      nonBase64Message: 'document data URI must be base64',
+    })
+    loaded = {
+      data: decoded.data,
+      mediaType: decoded.mediaType === 'application/pdf' ? 'application/pdf' : undefined,
+      name: 'data-document',
+    }
+  } else if (/^https?:\/\//i.test(resolvedSource)) {
+    const fetched = await fetchPublicRemoteMedia(resolvedSource, {
+      label: 'document',
+      maxBytes: cap,
+      asBuffer: true,
+      fetcher: opts.fetcher,
+      lookup: opts.lookup,
+      requestImpl: opts.requestImpl,
+      signal: opts.signal,
+      formatNetworkError: (error) => `failed to fetch document: ${error instanceof Error ? error.message : String(error)}`,
+      formatHttpError: (status) => `document URL returned HTTP ${status}`,
+    })
+    loaded = {
+      data: fetched.data,
+      mediaType: fetched.contentType === 'application/pdf' ? 'application/pdf' : undefined,
+      name: fetched.name === 'document' ? 'document.pdf' : fetched.name,
+    }
+  } else {
+    loaded = await readLocalMediaFile(resolvedSource, {
+      label: 'document',
+      maxBytes: cap,
+      asBuffer: true,
+      signal: opts.signal,
+      includePathInAbsoluteError: true,
+    })
+  }
+
   const probedMediaType = mediaFromDocumentMagic(loaded.data)
   if (!probedMediaType) {
     throw new OmnimuxError('omnimux-invalid-request', 'document must be a valid PDF file')
@@ -116,9 +162,6 @@ export async function probeTextDocument(source, opts = {}) {
     throw new OmnimuxError('omnimux-invalid-request', `document MIME ${loaded.mediaType} does not match its bytes`)
   }
   const mediaType = probedMediaType
-  const cap = typeof opts.maxDocumentBytes === 'number' && opts.maxDocumentBytes > 0
-    ? opts.maxDocumentBytes
-    : DEFAULT_BYTE_CAP
   if (loaded.data.byteLength > cap) {
     throw new OmnimuxError('omnimux-invalid-request', `document exceeds ${cap} bytes`)
   }
@@ -141,71 +184,6 @@ export function toDocumentImageUrlPart(media) {
   return {
     type: 'image_url',
     image_url: { url },
-  }
-}
-
-function decodeDocumentDataUri(dataUri) {
-  const match = /^data:([^;,]+)?(?:;charset=[^;,]+)?;base64,(.*)$/is.exec(dataUri.trim())
-  if (!match) {
-    throw new OmnimuxError('omnimux-invalid-request', 'document data URI must be base64')
-  }
-  const declaredMime = match[1]?.toLowerCase()
-  const data = Buffer.from(match[2].replace(/\s+/g, ''), 'base64')
-  if (data.byteLength === 0) {
-    throw new OmnimuxError('omnimux-invalid-request', 'document data URI has no content')
-  }
-  return {
-    data,
-    mediaType: declaredMime === 'application/pdf' ? 'application/pdf' : undefined,
-    name: 'data-document',
-  }
-}
-
-async function fetchRemoteDocument(url, opts = {}) {
-  const fetcher = opts.fetcher ?? fetch
-  let response
-  try {
-    response = await fetcher(url, { signal: opts.signal })
-  } catch (error) {
-    if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') {
-      throw new OmnimuxError('omnimux-aborted', 'document fetch aborted')
-    }
-    throw new OmnimuxError('omnimux-invalid-request', `failed to fetch document: ${error instanceof Error ? error.message : String(error)}`)
-  }
-  if (!response.ok) {
-    throw new OmnimuxError('omnimux-invalid-request', `document URL returned HTTP ${response.status}`)
-  }
-  const contentType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
-  const data = await readBoundedBody(response, opts.maxDocumentBytes ?? DEFAULT_BYTE_CAP)
-  return {
-    data,
-    mediaType: contentType === 'application/pdf' ? 'application/pdf' : undefined,
-    name: basename(new URL(url).pathname) || 'document.pdf',
-  }
-}
-
-async function readLocalDocument(filePath, signal) {
-  if (signal?.aborted) {
-    throw new OmnimuxError('omnimux-aborted', 'document read aborted')
-  }
-  if (!isAbsolute(filePath)) {
-    throw new OmnimuxError('omnimux-invalid-request', `document path must be absolute: ${filePath}`)
-  }
-  let data
-  try {
-    data = await readFile(filePath, { signal })
-  } catch (error) {
-    if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') {
-      throw new OmnimuxError('omnimux-aborted', 'document read aborted')
-    }
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
-      throw new OmnimuxError('omnimux-invalid-request', `document file not found: ${filePath}`)
-    }
-    throw error
-  }
-  return {
-    data,
-    name: basename(filePath),
   }
 }
 

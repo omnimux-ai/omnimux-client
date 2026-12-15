@@ -1,4 +1,4 @@
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { DEFAULT_JEV_MODEL, postDecisions } from './client.js'
 
 /**

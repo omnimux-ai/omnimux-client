@@ -1,5 +1,4 @@
-import { readJsonBody, sendJson, SECRET_PATTERN } from '../auth/http-routes.js'
-import { requestRejection } from '../host/request-authorization.js'
+import { readJsonBody, requestRejection, SECRET_PATTERN, sendJson } from '../http/server.js'
 
 /**
  * Protected, stateless product directory and preview on the existing Host.

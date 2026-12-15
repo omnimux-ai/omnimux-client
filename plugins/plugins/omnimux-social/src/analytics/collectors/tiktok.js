@@ -88,7 +88,7 @@ export function parseTikTokPayloads(responses = [], ssrData = null, opts = {}) {
       if (!/^\d{6,25}$/.test(id)) continue
       const st = raw.stats || raw.statistics || {}
       const authorUid = cleanHandleSegment(raw.author?.uniqueId || raw.author?.unique_id || '') || targetHandle
-      const text = String(raw.desc || raw.title || '').trim()
+      const text = String(raw.desc || raw.imagePost?.title || raw.image_post_info?.title || raw.title || '').trim()
       const imageEntries = [
         ...(Array.isArray(raw.imagePost?.images) ? raw.imagePost.images : []),
         ...(Array.isArray(raw.image_post_info?.images) ? raw.image_post_info.images : []),
@@ -98,9 +98,9 @@ export function parseTikTokPayloads(responses = [], ssrData = null, opts = {}) {
         const u = pickUrlListFirst(img?.displayImage || img?.display_image || img?.imageURL || img)
         if (u) images.push(u)
       }
-      const coverUrl = pickUrlListFirst(raw.video?.cover)
-        || pickUrlListFirst(raw.video?.originCover)
+      const coverUrl = pickUrlListFirst(raw.video?.originCover)
         || pickUrlListFirst(raw.video?.origin_cover)
+        || pickUrlListFirst(raw.video?.cover)
         || pickUrlListFirst(raw.video?.dynamicCover)
         || images[0]
         || null

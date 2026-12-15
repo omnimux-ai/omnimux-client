@@ -30,29 +30,12 @@ const mod = (p) => path.join(rootDir, p);
 // ════════════════════════════════════════════════════════════════════════
 
 const { loadAll, DEFAULT_SPECS_DIR } = await import(mod('plugins/omnimux/src/catalog/contract/load.js'));
-const { resolveModelBrand } = await import(mod('plugins/omnimux/src/brand/model-brands.js'));
+const { formatModelBrandLabel } = await import(mod('scripts/lib/model-brand-display.mjs'));
 
 const index = loadAll(DEFAULT_SPECS_DIR, { useCache: false });
 const dispositionsPath = mod('plugins/omnimux/src/catalog/contract/dispositions.json');
 const dispositionsDoc = JSON.parse(fs.readFileSync(dispositionsPath, 'utf8'));
 const MODEL_SPECS_SOURCE = rel(DEFAULT_SPECS_DIR) + '/*.yaml';
-
-/** 展示用文案常量（非数据真源）：品牌 key → 中文名。 */
-const brandNames = {
-  openai: 'OpenAI',
-  anthropic: 'Anthropic',
-  google: 'Google',
-  deepseek: 'DeepSeek',
-  xai: 'xAI (Grok)',
-  alibaba: '阿里通义 (Aliyun/Wan)',
-  bytedance: '字节跳动 (Doubao/Seed)',
-  kuaishou: '快手 (Kling)',
-  minimax: 'MiniMax',
-  midjourney: 'Midjourney',
-  suno: 'Suno',
-  jina: 'Jina AI',
-  elevenlabs: 'ElevenLabs'
-};
 
 /** 展示用文案常量（非数据真源）：管理分组 key → 中文名。 */
 const groupNames = {
@@ -66,21 +49,7 @@ const groupNames = {
 /** @type {Array<Record<string, unknown>>} */
 const models = [];
 for (const m of index.all()) {
-  const brandKey = resolveModelBrand(m.id) || 'other';
-  let brand = brandNames[brandKey] || brandKey;
-
-  // 厂商细化归类（与模型契约家族对齐）
-  if (brandKey === 'grok' || m.id.startsWith('grok-')) brand = 'xAI (Grok)';
-  else if (brandKey === 'kling' || m.id.startsWith('kling-')) brand = '快手 (Kling)';
-  else if (brandKey === 'veo' || m.id.startsWith('veo-')) brand = 'Google (Veo)';
-  else if (m.id.startsWith('wan')) brand = '阿里通义 (Wan 万相)';
-  else if (m.id.startsWith('nanobanana') || m.id.startsWith('nano-banana') || m.id.startsWith('nano_banana')) brand = 'Google (NanoBanana)';
-  else if (m.id.startsWith('seedance') || m.id.startsWith('seedream') || m.id.startsWith('seed-') || m.id.startsWith('doubao')) brand = '字节跳动 (Doubao/Seed)';
-  else if (m.id.startsWith('minimax') || m.id.startsWith('h3-')) brand = 'MiniMax';
-  else if (m.id === 'glm-5.3') brand = '智谱 AI (Zhipu/GLM)';
-  else if (m.id === 'kimi-k3') brand = '月之暗面 (Moonshot/Kimi)';
-  else if (m.id === 'jina-reader-v1') brand = 'Jina AI';
-  else if (m.id === 'whisper-1') brand = 'OpenAI (Whisper)';
+  const brand = formatModelBrandLabel(m.id);
 
   const groupKey = m.managementGroup || 'other';
   const listedOperations = (m.operations || []).filter((op) => op.listed);

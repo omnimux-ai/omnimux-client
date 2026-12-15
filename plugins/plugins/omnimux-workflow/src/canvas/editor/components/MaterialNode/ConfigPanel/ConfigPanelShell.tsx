@@ -6,7 +6,7 @@
  */
 
 import React, { memo, useEffect, useMemo, useState } from 'react';
-import { useViewport } from '@xyflow/react';
+import { useCanvasZoom } from '../../../hooks/useCanvasZoom';
 import { inverseScaleForZoom } from '../../../utils/nodeVisualMath';
 
 export interface ConfigPanelShellProps {
@@ -30,7 +30,7 @@ const ConfigPanelShell: React.FC<ConfigPanelShellProps> = ({
   children,
   width = DEFAULT_CONFIG_PANEL_WIDTH,
 }) => {
-  const { zoom } = useViewport();
+  const zoom = useCanvasZoom();
   const [viewportWidth, setViewportWidth] = useState<number | undefined>(
     () => (typeof window !== 'undefined' ? window.innerWidth : undefined),
   );

@@ -1,6 +1,10 @@
-import { sendJson, readJsonBody } from '../auth/http-routes.js'
-import { assertLocalWrite } from '../apps/origin.js'
-import { requestRejection } from '../host/request-authorization.js'
+import {
+  assertLocalWrite,
+  readHeader as header,
+  readJsonBody,
+  requestRejection,
+  sendJson,
+} from '../http/server.js'
 import {
   assertNpmSpec,
   assertRemovable,
@@ -179,13 +183,4 @@ export function registerPluginRoutes(webServer, dispatcher, deps = {}) {
   return () => {
     for (const dispose of disposers) dispose()
   }
-}
-
-/**
- * @param {{ headers?: Record<string, string | string[] | undefined> }} req
- * @param {string} name
- */
-function header(req, name) {
-  const value = req.headers?.[name] ?? req.headers?.[name.toLowerCase()]
-  return Array.isArray(value) ? value[0] : value
 }

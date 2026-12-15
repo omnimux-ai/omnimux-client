@@ -4,12 +4,14 @@ import {
   createPlatformPublishAdapter,
   dismissOptionalModals,
   fillEditableField,
-  findVisibleElementInFrames,
+  findPlatformDraftButton,
+  PUBLISH_BUTTON_EXCLUDE_SOURCE,
   readCdpPageSnapshot,
   uploadStagedCover,
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
+import { waitForUploadAndSubmitReady } from './upload-wait.js'
 
 export function createWechatChannelsAdapter() {
   return createPlatformPublishAdapter({
@@ -18,6 +20,7 @@ export function createWechatChannelsAdapter() {
     studioUrl: PLATFORM_STUDIO_URLS['wechat-channels'],
     urlHint: 'channels.weixin.qq.com',
     supportedModes: ['video', 'image'],
+    supportsPlatformDraft: true,
 
     async injectCdp({ cdp, record }) {
       const visibility = record.visibility || 'public'
@@ -60,22 +63,28 @@ export function createWechatChannelsAdapter() {
       return { message: 'WeChat Channels media and caption staged inside isolated studio tab.' }
     },
 
-    async submitCdp({ cdp, record, tracker }) {
+    async submitCdp({ cdp, record, tracker, signal, uploadTimeoutMs, onProgress }) {
       const visibility = record.visibility || 'public'
       if (visibility !== 'public') {
         return { ok: false, status: 'failed', reasonCode: 'visibility_unsupported', message: `WeChat Channels only supports public visibility (requested "${visibility}").` }
       }
-      const btn = await waitUntil(
-        () => findVisibleElementInFrames(cdp, {
-          selectors: ['button', '.weui-desktop-btn_primary', '[role="button"]'],
-          patternSource: '^(发表|发布)$',
-          requireEnabled: true,
-        }),
-        { timeoutMs: 35_000, intervalMs: 700 },
-      )
-      if (!btn) {
-        return { ok: false, status: 'failed', reasonCode: 'publish_button_unavailable', message: 'WeChat Channels 发表 button remained disabled or missing.' }
+      const waitRes = await waitForUploadAndSubmitReady(cdp, {
+        selectors: ['button', '.weui-desktop-btn_primary', '[role="button"]'],
+        patternSource: '^(发表|发布)$',
+        maxTotalMs: uploadTimeoutMs,
+        signal,
+        dismissOverlays: dismissOptionalModals,
+        onProgress,
+      })
+      if (!waitRes.ok) {
+        return {
+          ok: false,
+          status: waitRes.status || 'failed',
+          reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'publish_button_unavailable' : waitRes.reasonCode,
+          message: waitRes.message || 'WeChat Channels 发表 button remained disabled or missing.',
+        }
       }
+      const btn = waitRes.button
       tracker.clickDispatched = true
       await cdp.clickPoint(btn.x, btn.y)
 
@@ -91,6 +100,49 @@ export function createWechatChannelsAdapter() {
         return { ok: true, status: 'published', publishedUrl: confirmed.publishedUrl, message: 'WeChat Channels post published and confirmed.' }
       }
       return { ok: false, status: 'uncertain', reasonCode: 'post_submit_ambiguous', message: 'WeChat Channels submit dispatched without post-list confirmation.' }
+    },
+
+    async saveDraftCdp({ cdp, tracker, signal, uploadTimeoutMs, onProgress }) {
+      const waitRes = await waitForUploadAndSubmitReady(cdp, {
+        selectors: ['button', '[role="button"]'],
+        patternSource: '^(保存草稿|存草稿)$',
+        excludeSource: PUBLISH_BUTTON_EXCLUDE_SOURCE,
+        maxTotalMs: uploadTimeoutMs,
+        signal,
+        dismissOverlays: dismissOptionalModals,
+        onProgress,
+      })
+      if (!waitRes.ok) {
+        return {
+          ok: false,
+          status: waitRes.status || 'failed',
+          reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'draft_button_unavailable' : waitRes.reasonCode,
+          message: waitRes.message || 'WeChat Channels 保存草稿 button unavailable.',
+        }
+      }
+      const draftBtn = await findPlatformDraftButton(cdp, {
+        selectors: ['button', '[role="button"]'],
+        patternSource: '^(保存草稿|存草稿)$',
+      })
+      const targetBtn = draftBtn || waitRes.button
+      if (!targetBtn) {
+        return { ok: false, status: 'failed', reasonCode: 'draft_button_unavailable', message: 'WeChat Channels 保存草稿 button missing.' }
+      }
+      tracker.clickDispatched = true
+      await cdp.clickPoint(targetBtn.x, targetBtn.y)
+
+      const confirmed = await waitUntil(async () => {
+        const snap = await readCdpPageSnapshot(cdp)
+        if (String(snap.url || '').includes('/platform/post/list') || /(保存草稿成功|已保存草稿|草稿)/.test(snap.text || '')) {
+          return { saved: true, publishedUrl: snap.url || PLATFORM_MANAGE_URLS['wechat-channels'] }
+        }
+        return null
+      }, { timeoutMs: 25_000, intervalMs: 600 })
+
+      if (confirmed?.saved) {
+        return { ok: true, status: 'saved_to_platform_draft', publishedUrl: confirmed.publishedUrl, message: 'Saved to WeChat Channels drafts.' }
+      }
+      return { ok: false, status: 'uncertain', reasonCode: 'draft_save_ambiguous', message: 'WeChat Channels Save draft clicked without confirmation.' }
     },
   })
 }

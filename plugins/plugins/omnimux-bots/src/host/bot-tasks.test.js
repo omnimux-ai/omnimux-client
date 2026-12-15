@@ -9,7 +9,7 @@ import { createHandoffsService } from './handoffs.js'
 import { createScheduler } from './scheduler.js'
 import { indexSessions } from './state.js'
 
-function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeModel, beforeCommit, withStateLock } = {}) {
+function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeModel, beforeCommit, withStateLock, onSideChatFailureAlert } = {}) {
   const dshHome = join(root, 'dsh')
   const teamDir = join(root, 'team')
   const altDir = join(root, 'worktree-alt')
@@ -187,6 +187,7 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
     approvals: { cancelApprovalsForSession: sid => { cancelledApprovals.push(sid); return 0 } },
     getTeamDir: () => teamDir,
     mintId: kind => `${kind}-${++seq}`,
+    onSideChatFailureAlert,
   })
 
   const botTasks = newBotTasksService()
@@ -3079,4 +3080,123 @@ test('continuing an unverified reservation reports confirmed absence and wakes t
   assert.equal(run.db.listWaits({ workId: pending.parentWorkId, status: 'open' }).length, 0)
   assert.deepEqual(h.prompts.map(p => p.sessionId), [run.sender.sessionId])
   assert.equal(run.db.listInbox(pending.parentWorkId).filter(m => m.kind === 'result').length, 1)
+})
+
+test('handleTaskTurnEnd skips side-chat failure alert when deliverTaskResultToParent succeeds and triggers when parent delivery fails', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-task-alert-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const alerts = []
+  const h = createTasksFixture(root, {
+    onSideChatFailureAlert: info => { alerts.push(info) },
+  })
+  t.after(() => h.cleanup())
+
+  const started1 = await h.botTasks.startTask('sess-fg', { title: 'Task A', brief: 'Run A' })
+  h.emitSessionEvent(started1.sessionId, { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { message: 'Boom 1' } } } })
+  await h.botTasks.flushSettled()
+  assert.equal(alerts.length, 0)
+  assert.equal(h.prompts.filter(p => p.sessionId === 'sess-fg').length, 1)
+
+  const started2 = await h.botTasks.startTask('sess-fg', { title: 'Task B', brief: 'Run B' })
+  const origPrompt = h.ctx.sessionController.prompt
+  h.ctx.sessionController.prompt = async (input) => {
+    if (input.sessionId === 'sess-fg') throw new Error('Foreground offline')
+    return origPrompt(input)
+  }
+  h.emitSessionEvent(started2.sessionId, { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { message: 'Boom 2' } } } })
+  await h.botTasks.flushSettled()
+  h.ctx.sessionController.prompt = origPrompt
+  assert.equal(alerts.length, 1)
+  assert.equal(alerts[0].taskId, started2.id)
+  assert.equal(alerts[0].failureKind, 'turn_failed')
+  assert.equal(alerts[0].reason, 'Boom 2')
+
+  // Live parent work receiving child failure via coordination does NOT trigger redundant Home Chat alert
+  const parentWorkId = 'fg:bot-1'
+  h.scheduler.coordDb.createWork({
+    workId: parentWorkId,
+    botId: 'bot-1',
+    kind: 'foreground',
+    logicalAddress: 'foreground:bot-1',
+    sessionId: 'sess-fg',
+    status: 'waiting',
+    title: 'Foreground',
+  })
+  const childTask = await h.botTasks.startTask('sess-fg', { title: 'Child Task', brief: 'Run step' })
+  const childWorkId = `task:${childTask.id}`
+  h.scheduler.coordDb.createWork({
+    workId: childWorkId,
+    botId: 'bot-1',
+    kind: 'task',
+    originKind: 'task',
+    logicalAddress: childWorkId,
+    sessionId: childTask.sessionId,
+    status: 'running',
+    title: 'Child Task',
+  })
+  h.scheduler.coordDb.createCall({
+    parentWorkId,
+    childWorkId,
+    callerBotId: 'bot-1',
+    calleeBotId: 'bot-1',
+    initialMessage: { kind: 'request', senderBotId: 'bot-1', bodyPreview: 'Run step' },
+  })
+  h.updateState((s) => {
+    const tEntry = s.bots['bot-1'].tasks.find(x => x.id === childTask.id)
+    if (tEntry) tEntry.parentWorkId = parentWorkId
+  })
+  const alertsBeforeChild = alerts.length
+  h.emitSessionEvent(childTask.sessionId, { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { message: 'Child failed' } } } })
+  await h.botTasks.flushSettled()
+  assert.equal(alerts.length, alertsBeforeChild)
+
+  // Peer bot-handoff already settled to failed by coordination does NOT alert worker Home Chat
+  await h.ctx.sessionController.create({ sessionId: 'sess-peer-fail', cwd: h.teamDir })
+  h.scheduler.coordDb.createWork({
+    workId: 'w_peer_caller',
+    botId: 'bot-priv',
+    kind: 'foreground',
+    logicalAddress: 'foreground:bot-priv',
+    sessionId: 'sess-priv',
+    status: 'waiting',
+    title: 'Caller',
+  })
+  h.scheduler.coordDb.createWork({
+    workId: 'w_peer_fail',
+    botId: 'bot-1',
+    kind: 'task',
+    originKind: 'bot',
+    logicalAddress: 'task:peer-fail',
+    sessionId: 'sess-peer-fail',
+    status: 'running',
+    title: 'Peer Work',
+  })
+  h.scheduler.coordDb.createCall({
+    parentWorkId: 'w_peer_caller',
+    childWorkId: 'w_peer_fail',
+    callerBotId: 'bot-priv',
+    calleeBotId: 'bot-1',
+    initialMessage: { kind: 'request', senderBotId: 'bot-priv', bodyPreview: 'Help' },
+  })
+  h.scheduler.coordDb.settleWork({
+    workId: 'w_peer_fail',
+    outcome: 'failed',
+    force: true,
+    error: { code: 'turn/error', message: 'Peer failed' },
+  })
+  h.updateState((s) => {
+    s.bots['bot-1'].tasks.push({
+      id: 'task-peer-fail',
+      title: 'Peer Work',
+      sessionId: 'sess-peer-fail',
+      origin: 'bot-handoff',
+      workId: 'w_peer_fail',
+      segments: [],
+      status: 'running',
+    })
+  })
+  h.emitSessionEvent('sess-peer-fail', { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { message: 'Peer failed' } } } })
+  await h.botTasks.flushSettled()
+  assert.equal(alerts.length, alertsBeforeChild)
 })

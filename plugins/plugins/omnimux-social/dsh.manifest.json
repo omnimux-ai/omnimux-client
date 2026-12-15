@@ -56,7 +56,7 @@
       },
       {
         "name": "social_runtime_manage",
-        "summary": "启停内核服务、操控隔离容器窗口、管理代理节点测活与域名规则或扩展镜像",
+        "summary": "启停内核服务、获取脱敏运行诊断、操控隔离容器窗口、管理代理节点测活与域名规则或扩展镜像",
         "category": "browser",
         "isWriteOperation": true,
         "requiresAuth": false
@@ -77,21 +77,21 @@
       },
       {
         "name": "social_publish_manage",
-        "summary": "创建社媒发布草稿、按 SHA-256 暂存素材、执行预检/注入/单点确认发布及存疑态人工核验",
+        "summary": "创建 10 平台发布草稿（直接发布或 6 平台存草稿箱）、按 SHA-256 暂存素材、执行预检/注入/单点确认或取消任务、分域清理历史及存疑态人工核验",
         "category": "publish",
         "isWriteOperation": true,
         "requiresAuth": false
       },
       {
         "name": "social_risk_manage",
-        "summary": "查询跨账号风控配额与出口 IP 熔断状态、设置成熟度分级或触发 0/3->3/3 只读恢复探针（人工强制覆盖仅限 UI）",
+        "summary": "查询跨账号风控配额与出口 IP 熔断状态、切换风控预设策略（conservative/balanced/high_volume）、设置成熟度分级或触发 0/3->3/3 只读恢复探针（人工强制覆盖仅限 UI）",
         "category": "risk",
         "isWriteOperation": true,
         "requiresAuth": false
       },
       {
         "name": "social_analytics",
-        "summary": "按本地采集数据查询 10 平台数据分析看板/作品/日快照，或在隔离浏览器账号内采集最新作品与粉丝指标（零外部 API）",
+        "summary": "按本地采集数据查询 10 平台数据分析看板（含交集粉丝净增与作品诊断）/作品明细/单作增长轨迹/2–5 作对比/日快照，或在隔离浏览器账号内采集最新作品与粉丝指标（零外部 API）",
         "category": "analytics",
         "isWriteOperation": false,
         "requiresAuth": false
@@ -116,7 +116,7 @@
     "seamsProvided": [
       {
         "name": "omnimuxSocial",
-        "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish() / .getAnalyticsDashboard() / .syncAnalytics() / .getDataCollectionCapabilities() / .collectProfile() / .collectPost()"
+        "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .listDevices() / .manageDevices() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish() / .getAnalyticsDashboard() / .syncAnalytics() / .getDataCollectionCapabilities() / .collectProfile() / .collectPost()"
       }
     ],
     "seamsConsumed": [],

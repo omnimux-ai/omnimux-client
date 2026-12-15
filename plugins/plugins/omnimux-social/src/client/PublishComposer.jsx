@@ -19,6 +19,7 @@ import {
   resolveAccountEffectiveDraft,
   resolveBatchCapabilities,
   resolveUnsupportedCoverPlatforms,
+  resolveUnsupportedDraftPlatforms,
   validateAccountDraft,
 } from './publish-draft-state.js'
 
@@ -130,6 +131,24 @@ function FolderLibraryGlyph() {
   )
 }
 
+function CloudLibraryGlyph() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4.6 12.5h7.2a2.5 2.5 0 0 0 .4-4.97 3.7 3.7 0 0 0-7.18-.94A2.9 2.9 0 0 0 4.6 12.5Z" />
+    </svg>
+  )
+}
+
 function CropGlyph() {
   return (
     <svg
@@ -184,6 +203,26 @@ function ImageEmptyGlyph() {
       <rect x="2" y="2.8" width="12" height="10.4" rx="2" />
       <circle cx="5.8" cy="6.2" r="1.1" />
       <path d="m2.6 11.4 3.5-3.2 2.3 2.1 2-1.8 3 2.9" />
+    </svg>
+  )
+}
+
+function AccountsEmptyGlyph() {
+  return (
+    <svg
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 19.5c.9-3.2 3.3-4.8 6.5-4.8s5.6 1.6 6.5 4.8" />
+      <path d="M18.5 8v5M16 10.5h5" />
     </svg>
   )
 }
@@ -324,7 +363,11 @@ export function PublishComposer({
   const invalidConstraintAccount = useMemo(
     () => selectedAccounts.find((acc) => {
       const entry = accountValidations.get(acc.id)
-      return entry && (entry.validation.issues.includes('mode_incompatible') || entry.validation.issues.includes('title_over_limit'))
+      return entry && (
+        entry.validation.issues.includes('mode_incompatible') ||
+        entry.validation.issues.includes('platform_draft_unsupported') ||
+        entry.validation.issues.includes('title_over_limit')
+      )
     }) || null,
     [selectedAccounts, accountValidations],
   )
@@ -411,6 +454,11 @@ export function PublishComposer({
     () => resolveUnsupportedCoverPlatforms(selectedAccounts, activeAccount, effectiveEditorMode, coverMode),
     [selectedAccounts, activeAccount, effectiveEditorMode, coverMode],
   )
+  const publishAction = activeDraft.publishAction === 'platform_draft' ? 'platform_draft' : 'publish'
+  const unsupportedDraftPlatforms = useMemo(
+    () => resolveUnsupportedDraftPlatforms(selectedAccounts, activeAccount, publishAction, effectiveEditorMode),
+    [selectedAccounts, activeAccount, publishAction, effectiveEditorMode],
+  )
 
   const triggerMediaPicker = async () => {
     if (hasDesktopFilePicker()) {
@@ -470,8 +518,9 @@ export function PublishComposer({
 
   const mediaSourceMenuItems = useMemo(
     () => [
-      { id: 'local', label: t('pubSourceLocal'), icon: <UploadCloudGlyph /> },
-      { id: 'library', label: t('pubSourceLibrary'), icon: <FolderLibraryGlyph /> },
+      { id: 'local', label: t('pubSourceLocalFile'), icon: <UploadCloudGlyph /> },
+      { id: 'library_local', label: t('pubSourceLocalLibrary'), icon: <FolderLibraryGlyph /> },
+      { id: 'library_cloud', label: t('pubSourceCloudLibrary'), icon: <CloudLibraryGlyph /> },
     ],
     [t],
   )
@@ -482,11 +531,13 @@ export function PublishComposer({
       void triggerMediaPicker()
       return
     }
-    if (sourceId === 'library') {
+    if (sourceId === 'library_local' || sourceId === 'library_cloud') {
       if (isActiveAccountModeIncompatible) {
         onUpdateActiveDraft({ mode: effectiveEditorMode }, targetScope)
       }
-      onOpenAssetLibrary?.('media', effectiveEditorMode === 'video' ? 'video' : 'image', targetScope)
+      const mediaKind = effectiveEditorMode === 'video' ? 'video' : 'image'
+      const libraryScope = sourceId === 'library_cloud' ? 'cloud' : 'local'
+      onOpenAssetLibrary?.('media', mediaKind, targetScope, libraryScope)
     }
   }
 
@@ -522,19 +573,26 @@ export function PublishComposer({
         <div className="omnimux-social-pub-rail-head">
           <div className="omnimux-social-pub-rail-meta">
             <h2 className="omnimux-social-pub-rail-title">{t('pubRailTitle')}</h2>
-            <span className="omnimux-social-char-count">
-              {t('pubRailCount').replace('{n}', String(selectedAccounts.length))}
-            </span>
+            {selectedAccounts.length > 0 && (
+              <span
+                className="omnimux-social-pub-rail-count"
+                aria-label={t('pubRailCount').replace('{n}', String(selectedAccounts.length))}
+              >
+                {selectedAccounts.length}
+              </span>
+            )}
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            leadingIcon={<IconPlusOutline16 size={14} />}
-            data-open-account-drawer="true"
-            onClick={onOpenAccountDrawer}
-          >
-            {t('pubOpenAccountDrawer')}
-          </Button>
+          {selectedAccounts.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              leadingIcon={<IconPlusOutline16 size={14} />}
+              data-open-account-drawer="true"
+              onClick={onOpenAccountDrawer}
+            >
+              {t('pubOpenAccountDrawer')}
+            </Button>
+          )}
         </div>
 
         <Button
@@ -550,6 +608,8 @@ export function PublishComposer({
           <span>{t('pubBatchSetup')}</span>
         </Button>
 
+        <div className="omnimux-social-pub-rail-divider" aria-hidden="true" />
+
         {selectedAccounts.length > 0 && (
           <SearchField
             value={railQuery}
@@ -563,11 +623,16 @@ export function PublishComposer({
         <div className="omnimux-social-pub-rail-list">
           {selectedAccounts.length === 0 ? (
             <div className="omnimux-social-pub-rail-empty">
-              <div className="omnimux-social-card-title">{t('pubRailEmptyTitle')}</div>
-              <div className="omnimux-social-subline">{t('pubRailEmptyDesc')}</div>
+              <span className="omnimux-social-pub-rail-empty-icon" aria-hidden="true">
+                <AccountsEmptyGlyph />
+              </span>
+              <div className="omnimux-social-pub-rail-empty-title">{t('pubRailEmptyTitle')}</div>
+              <div className="omnimux-social-pub-rail-empty-desc">{t('pubRailEmptyDesc')}</div>
               <Button
                 variant="primary"
                 size="sm"
+                leadingIcon={<IconPlusOutline16 size={14} />}
+                className="omnimux-social-pub-rail-empty-action"
                 data-open-account-drawer="true"
                 onClick={onOpenAccountDrawer}
               >
@@ -576,7 +641,7 @@ export function PublishComposer({
             </div>
           ) : filteredRailAccounts.length === 0 ? (
             <div className="omnimux-social-pub-rail-empty">
-              <div className="omnimux-social-subline">{t('pubDrawerEmptyTitle')}</div>
+              <div className="omnimux-social-pub-rail-empty-desc">{t('pubDrawerEmptyTitle')}</div>
               <Button variant="ghost" size="xs" onClick={() => setRailQuery('')}>
                 {t('pubDrawerClearFilter')}
               </Button>
@@ -591,6 +656,9 @@ export function PublishComposer({
               if (entry?.validation.issues.includes('mode_incompatible')) {
                 dotTone = 'error'
                 dotLabel = t('pubIssueModeIncompatible')
+              } else if (entry?.validation.issues.includes('platform_draft_unsupported')) {
+                dotTone = 'error'
+                dotLabel = t('pubIssueDraftUnsupported')
               } else if (entry?.validation.issues.includes('title_over_limit')) {
                 dotTone = 'error'
                 dotLabel = t('pubIssueTitleTooLong')
@@ -669,7 +737,9 @@ export function PublishComposer({
                 loading={busyKey === `launch-acc:${singleLaunchableWarnAccount.id}`}
                 onClick={() => onLaunchAccount?.(singleLaunchableWarnAccount.id)}
               >
-                {t('openBrowser')}
+                {singleLaunchableWarnAccount.runtimeKind === 'device'
+                  ? t('deviceOpenScreenBtn')
+                  : t('openBrowser')}
               </Button>
             ) : typeof onOpenAccounts === 'function' ? (
               <Button variant="outline" size="sm" onClick={onOpenAccounts}>
@@ -687,11 +757,15 @@ export function PublishComposer({
                   ? t('pubContextAccountTitle').replace('{name}', resolveAccountDisplayName(activeAccount, t))
                   : t('pubBatchSetup')}
               </span>
-              <span className="omnimux-social-subline">
-                {activeAccount
-                  ? resolvePlatformInfo(activeAccount.platform).label
-                  : t('pubContextBatchDesc').replace('{n}', String(selectedAccounts.length))}
-              </span>
+              {activeAccount ? (
+                <span className="omnimux-social-subline">
+                  {resolvePlatformInfo(activeAccount.platform).label}
+                </span>
+              ) : selectedAccounts.length > 0 ? (
+                <span className="omnimux-social-subline">
+                  {t('pubContextBatchDesc').replace('{n}', String(selectedAccounts.length))}
+                </span>
+              ) : null}
             </div>
             <div className="omnimux-social-row">
               {!activeAccount && hasAnyOverrides && (
@@ -1159,7 +1233,7 @@ export function PublishComposer({
                         data-cover-action="library"
                         disabled={uploadingCover}
                         leadingIcon={<FolderLibraryGlyph />}
-                        onClick={() => onOpenAssetLibrary?.('cover', 'image', targetScope)}
+                        onClick={() => onOpenAssetLibrary?.('cover', 'image', targetScope, 'local')}
                       >
                         {t('pubSourceLibrary')}
                       </Button>
@@ -1306,6 +1380,66 @@ export function PublishComposer({
             </div>
 
             <div className="omnimux-social-field-group">
+              <span className="omnimux-social-field-label">{t('pubFieldDeliveryAction')}</span>
+              <div className="omnimux-social-seg-group" role="group" aria-label={t('pubFieldDeliveryAction')}>
+                {['publish', 'platform_draft'].map((actionId) => (
+                  <Button
+                    key={actionId}
+                    variant="ghost"
+                    size="xs"
+                    staticScale
+                    className="omnimux-social-seg-btn"
+                    data-publish-action-option={actionId}
+                    data-active={publishAction === actionId ? 'true' : 'false'}
+                    aria-pressed={publishAction === actionId}
+                    onClick={() => onUpdateActiveDraft({ publishAction: actionId }, targetScope)}
+                  >
+                    {t(actionId === 'platform_draft' ? 'pubActionPlatformDraft' : 'pubActionDirect')}
+                  </Button>
+                ))}
+              </div>
+              {!activeAccount && unsupportedDraftPlatforms.length > 0 && (
+                <span className="omnimux-social-pub-field-hint" data-draft-unsupported-hint="true">
+                  {t('pubDraftUnsupportedBatchHint').replace(
+                    '{platforms}',
+                    unsupportedDraftPlatforms.map((p) => resolvePlatformInfo(p).label).join('、'),
+                  )}
+                </span>
+              )}
+              {activeAccount && unsupportedDraftPlatforms.length > 0 && (
+                <div
+                  className="omnimux-social-notice"
+                  data-tone="error"
+                  role="status"
+                  data-draft-incompatible-notice="true"
+                >
+                  <span>
+                    {t('pubDraftUnsupportedAccountHint').replace('{platform}', resolvePlatformInfo(activeAccount.platform).label)}
+                  </span>
+                  <div className="omnimux-social-row">
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      data-switch-account-action="publish"
+                      onClick={() => onUpdateActiveDraft({ publishAction: 'publish' }, targetScope)}
+                    >
+                      {t('pubSwitchAccountPublishAction')}
+                    </Button>
+                    {typeof onRemoveAccount === 'function' && (
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        onClick={() => onRemoveAccount(activeAccount.id)}
+                      >
+                        {t('pubRemoveIncompatibleAccount')}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="omnimux-social-field-group">
               <span className="omnimux-social-field-label">{t('pubFieldHeadless')}</span>
               <div className="omnimux-social-switch-row">
                 <span className="omnimux-social-switch-label">
@@ -1348,7 +1482,7 @@ export function PublishComposer({
                 disabled={!canSubmit || isSavingDraft}
                 onClick={onPublishNow}
               >
-                {t('pubNowBtn')}
+                {publishAction === 'platform_draft' ? t('pubActionPlatformDraft') : t('pubNowBtn')}
               </Button>
             </div>
           </div>

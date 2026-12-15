@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Drawer, EmptyState, IconCheckOutline16, SearchField } from 'dsh-ui-kit'
-import { PlatformGlyph, resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
-import { PublishAccountPicker, resolveAccountDisplayName } from './PublishAccountPicker.jsx'
+import { PlatformGlyph, resolvePlatformBadgeGlyphSize, resolvePlatformBadgeStyle, SOCIAL_PLATFORMS } from './platforms.js'
+import { PublishAccountPicker, resolveAccountDisplayName, resolveAccountHealth } from './PublishAccountPicker.jsx'
 
 function AllPlatformsGlyph({ size = 13 }) {
   return (
@@ -42,6 +42,7 @@ export function PublishAccountSelectorDrawer({
   onClose,
   onConfirm,
   onOpenAccounts,
+  onQuickAction,
   t,
 }) {
   const prevOpenRef = useRef(false)
@@ -107,9 +108,13 @@ export function PublishAccountSelectorDrawer({
     })
   }, [activeAccounts, activePlatform, accountQuery, t])
 
+  const selectableFiltered = useMemo(
+    () => filteredAccounts.filter((acc) => !resolveAccountHealth(acc, t).disabled),
+    [filteredAccounts, t],
+  )
   const selectedSet = useMemo(() => new Set(draftSelectedIds), [draftSelectedIds])
-  const allVisibleChecked = filteredAccounts.length > 0 && filteredAccounts.every((acc) => selectedSet.has(acc.id))
-  const someVisibleChecked = filteredAccounts.some((acc) => selectedSet.has(acc.id))
+  const allVisibleChecked = selectableFiltered.length > 0 && selectableFiltered.every((acc) => selectedSet.has(acc.id))
+  const someVisibleChecked = selectableFiltered.some((acc) => selectedSet.has(acc.id))
   const partialVisibleChecked = someVisibleChecked && !allVisibleChecked
 
   useEffect(() => {
@@ -123,12 +128,12 @@ export function PublishAccountSelectorDrawer({
   }
 
   const toggleSelectAllVisible = () => {
-    if (filteredAccounts.length === 0) return
+    if (selectableFiltered.length === 0) return
     const next = new Set(draftSelectedIds)
     if (allVisibleChecked) {
-      for (const acc of filteredAccounts) next.delete(acc.id)
+      for (const acc of selectableFiltered) next.delete(acc.id)
     } else {
-      for (const acc of filteredAccounts) next.add(acc.id)
+      for (const acc of selectableFiltered) next.add(acc.id)
     }
     setDraftSelectedIds([...next])
   }
@@ -204,11 +209,10 @@ export function PublishAccountSelectorDrawer({
               />
             ) : (
               visiblePlatforms.map((plat) => {
-                const info = resolvePlatformInfo(plat.id)
                 const count = platformCounts.get(plat.id) || 0
                 const activePlat = activePlatform === plat.id
-                const hasBrandHex = typeof info.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(info.color)
-                const iconStyle = hasBrandHex ? { '--stage-social-plat-bg': info.color } : undefined
+                const { badgeId, surface, spec, style: iconStyle } = resolvePlatformBadgeStyle(plat.id)
+                const glyphSize = resolvePlatformBadgeGlyphSize(spec, 24, 'circle')
                 return (
                   <Button
                     key={plat.id}
@@ -223,11 +227,12 @@ export function PublishAccountSelectorDrawer({
                     <span className="omnimux-social-acc-drawer-plat-main">
                       <span
                         className="omnimux-social-acc-drawer-plat-icon"
-                        data-platform-badge={hasBrandHex ? plat.id : 'unknown'}
+                        data-platform-badge={badgeId}
+                        data-platform-surface={surface}
                         style={iconStyle}
                         aria-hidden="true"
                       >
-                        <PlatformGlyph platform={plat.id} size={13} />
+                        <PlatformGlyph platform={badgeId} size={glyphSize} variant="badge" />
                       </span>
                       <span className="omnimux-social-acc-drawer-plat-label">{plat.label}</span>
                     </span>
@@ -312,6 +317,7 @@ export function PublishAccountSelectorDrawer({
                 accounts={filteredAccounts}
                 selectedAccountIds={draftSelectedIds}
                 onToggleAccount={toggleDraftAccount}
+                onQuickAction={onQuickAction}
                 t={t}
               />
             )}

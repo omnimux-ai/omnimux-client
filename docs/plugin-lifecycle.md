@@ -47,7 +47,7 @@
 ### 插件下线至 `retired`
 
 1. 删除 `plugins/plugins/<name>` 目录，并清理 `app/dsh-desktop-next/package.json` 中的依赖条目（若存在）以及 `plugin-lifecycle.json` 与同步脚本名单中的条目（若存在）。
-2. 在 `plugin-tiers.json` 将其移入 `retired`（桌面启动迁移逻辑 [preset-profile](../app/dsh-desktop-next/src/preset-profile.ts) 会继续识别退役插件名，禁止重新加入 `preview` / `beta` / `alpha`）。
+2. 在 `plugin-tiers.json` 将其移入 `retired`（桌面启动清理逻辑 [profiles.ts](../app/dsh-desktop-next/src/profiles.ts) 与分层门禁 [plugin-tiers.mjs](../app/scripts/plugin-tiers.mjs) 会拦截并移除退役插件，禁止重新加入 `preview` / `beta` / `alpha`）。
 3. 若下线插件原属于随包分发的 `preview` 或 `beta`，同步更新 [bundle-lock.mjs](../scripts/bundle-lock.mjs)、[verify-app-local-plugins.mjs](../scripts/verify-app-local-plugins.mjs) 与 [verify-plugin-builds.mjs](../scripts/verify-plugin-builds.mjs) 中预期的桌面端 `omnimux*` 依赖数量；凡下线改动涉及桌面依赖或任意随包插件文件（包括清理中枢 `omnimux/src/plugin-lifecycle.json` 条目，即使下线的是 `alpha` 插件），均须视改动范围运行 `corepack pnpm --dir plugins run build:all`、重新生成 `bundle.lock.json`（`node scripts/bundle-lock.mjs`）并执行 `node scripts/workspace-check.mjs --check`。
 
 ## 验证入口

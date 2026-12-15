@@ -5,13 +5,15 @@ import {
   createPlatformPublishAdapter,
   dismissOptionalModals,
   fillEditableField,
-  findVisibleElementInFrames,
+  findPlatformDraftButton,
+  PUBLISH_BUTTON_EXCLUDE_SOURCE,
   readCdpPageSnapshot,
   sleep,
   uploadStagedCover,
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
+import { waitForUploadAndSubmitReady } from './upload-wait.js'
 
 const BILI_DYNAMIC_URL = 'https://t.bilibili.com/'
 
@@ -48,6 +50,7 @@ export function createBilibiliAdapter() {
     studioUrl: PLATFORM_STUDIO_URLS.bilibili,
     urlHint: 'bilibili.com',
     supportedModes: ['video', 'image', 'text'],
+    supportsPlatformDraft: true,
 
     async injectCdp({ cdp, driver, account, profile, record }) {
       const profileId = profile?.id || account?.profileId
@@ -127,7 +130,7 @@ export function createBilibiliAdapter() {
       return { message: 'Bilibili video uploaded and form filled cleanly.' }
     },
 
-    async submitCdp({ cdp, record, tracker }) {
+    async submitCdp({ cdp, record, tracker, signal, uploadTimeoutMs, onProgress }) {
       const visibility = record.visibility || 'public'
       if (record.mode !== 'video') {
         if (visibility !== 'public') {
@@ -150,17 +153,23 @@ export function createBilibiliAdapter() {
         }
       }
 
-      const btn = await waitUntil(
-        () => findVisibleElementInFrames(cdp, {
-          selectors: ['button', '.submit-add', '[role="button"]'],
-          patternSource: '^(立即投稿|发布|发送)$',
-          requireEnabled: true,
-        }),
-        { timeoutMs: 30_000, intervalMs: 600 },
-      )
-      if (!btn) {
-        return { ok: false, status: 'failed', reasonCode: 'publish_button_unavailable', message: 'Bilibili submit button unavailable.' }
+      const waitRes = await waitForUploadAndSubmitReady(cdp, {
+        selectors: ['button', '.submit-add', '[role="button"]'],
+        patternSource: '^(立即投稿|发布|发送)$',
+        maxTotalMs: uploadTimeoutMs,
+        signal,
+        dismissOverlays: dismissOptionalModals,
+        onProgress,
+      })
+      if (!waitRes.ok) {
+        return {
+          ok: false,
+          status: waitRes.status || 'failed',
+          reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'publish_button_unavailable' : waitRes.reasonCode,
+          message: waitRes.message || 'Bilibili submit button unavailable.',
+        }
       }
+      const btn = waitRes.button
       tracker.clickDispatched = true
       await cdp.clickPoint(btn.x, btn.y)
 
@@ -176,6 +185,57 @@ export function createBilibiliAdapter() {
         return { ok: true, status: 'published', publishedUrl: confirmed.publishedUrl, message: 'Bilibili submission confirmed.' }
       }
       return { ok: false, status: 'uncertain', reasonCode: 'post_submit_ambiguous', message: 'Bilibili submit dispatched without confirmation banner.' }
+    },
+
+    async saveDraftCdp({ cdp, record, tracker, signal, uploadTimeoutMs, onProgress }) {
+      if (record.mode && record.mode !== 'video') {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'platform_draft_unsupported',
+          message: 'Bilibili dynamic posts do not have a creator draft box; only video submissions support drafts.',
+        }
+      }
+      const waitRes = await waitForUploadAndSubmitReady(cdp, {
+        selectors: ['button', '.submit-draft', '[role="button"]'],
+        patternSource: '^(存草稿|保存草稿)$',
+        excludeSource: PUBLISH_BUTTON_EXCLUDE_SOURCE,
+        maxTotalMs: uploadTimeoutMs,
+        signal,
+        dismissOverlays: dismissOptionalModals,
+        onProgress,
+      })
+      if (!waitRes.ok) {
+        return {
+          ok: false,
+          status: waitRes.status || 'failed',
+          reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'draft_button_unavailable' : waitRes.reasonCode,
+          message: waitRes.message || 'Bilibili Save draft button unavailable.',
+        }
+      }
+      const draftBtn = await findPlatformDraftButton(cdp, {
+        selectors: ['button', '.submit-draft', '[role="button"]'],
+        patternSource: '^(存草稿|保存草稿)$',
+      })
+      const targetBtn = draftBtn || waitRes.button
+      if (!targetBtn) {
+        return { ok: false, status: 'failed', reasonCode: 'draft_button_unavailable', message: 'Bilibili Save draft button missing.' }
+      }
+      tracker.clickDispatched = true
+      await cdp.clickPoint(targetBtn.x, targetBtn.y)
+
+      const confirmed = await waitUntil(async () => {
+        const snap = await readCdpPageSnapshot(cdp)
+        if (/(已保存至草稿|草稿保存成功|存草稿成功)/.test(snap.text || '') || String(snap.url || '').includes('upload-manager')) {
+          return { saved: true, publishedUrl: snap.url || PLATFORM_MANAGE_URLS.bilibili }
+        }
+        return null
+      }, { timeoutMs: 25_000, intervalMs: 600 })
+
+      if (confirmed?.saved) {
+        return { ok: true, status: 'saved_to_platform_draft', publishedUrl: confirmed.publishedUrl, message: 'Saved to Bilibili video drafts.' }
+      }
+      return { ok: false, status: 'uncertain', reasonCode: 'draft_save_ambiguous', message: 'Bilibili Save draft clicked without confirmation.' }
     },
   })
 }

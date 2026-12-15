@@ -185,6 +185,7 @@ export function apply(ctx, config) {
       getAsset: (id) => library.getView(id),
       listAssets: (filter) => library.list(filter),
       resolveLocalVideo: (ref) => resolveAssetLocalVideo({ library, paths }, ref),
+      resolveCloudMedia: (id, which = 'media') => cloud.resolveCloudMedia(id, which),
       readTextFile: (assetId, fileId, subPath) => library.readTextFile(assetId, fileId, subPath),
       // 受管文本写入：必须携带 expectedEtag 才做乐观锁；窄服务面刻意不透传 force，
       // 调用方无法绕过冲突检查（HTTP 编辑器仍可用自己的 force 路径）。

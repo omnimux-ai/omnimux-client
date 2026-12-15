@@ -1,9 +1,13 @@
-import { sendJson, readJsonBody } from '../auth/http-routes.js'
-import { requestRejection } from '../host/request-authorization.js'
+import {
+  assertLocalWrite,
+  readHeader as header,
+  readJsonBody,
+  requestRejection,
+  sendJson,
+} from '../http/server.js'
 import { resolveDshHome } from '../../lib/host-kit.js'
 import { DEFAULT_SITE, resolveSiteBaseUrl } from '../auth/omnimux-auth.js'
 import { parseAppsConfig } from './config.js'
-import { assertLocalWrite } from './origin.js'
 import { resolvePluginCli } from '../plugins/manage.js'
 import { createAppsStore } from './store.js'
 import { createTabsStore, isValidTabId } from './tabs.js'
@@ -191,15 +195,6 @@ export function registerAppsRoutes(webServer, dispatcher, deps = {}) {
  * @param {number} timeoutMs
  * @param {() => T} fallback
  */
-/**
- * @param {{ headers?: Record<string, string | string[] | undefined> }} req
- * @param {string} name
- */
-function header(req, name) {
-  const value = req.headers?.[name] ?? req.headers?.[name.toLowerCase()]
-  return Array.isArray(value) ? value[0] : value
-}
-
 function waitFor(work, timeoutMs, fallback) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => resolve(fallback()), timeoutMs)

@@ -211,14 +211,24 @@ ${PICKER_MEDIA_ROOT_CLASS} *::after {
 .omx-picker-header {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
+  gap: 8px 16px;
   padding: 16px 24px 0;
+}
+.omx-picker-header-leading {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding-bottom: 6px;
 }
 .omx-picker-tabs {
   display: flex;
   align-items: center;
   gap: 24px;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -594,6 +604,18 @@ ${PICKER_MEDIA_ROOT_CLASS} *::after {
   align-items: center;
   justify-content: center;
   color: inherit;
+}
+.omx-picker-load-more {
+  display: flex;
+  justify-content: center;
+  padding: 16px 0 8px;
+}
+.omx-picker-load-error {
+  padding: 12px 4px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dsw-alias-state-error-primary);
+  text-align: center;
 }
 @media (max-width: 1280px) {
   .omx-picker-header {

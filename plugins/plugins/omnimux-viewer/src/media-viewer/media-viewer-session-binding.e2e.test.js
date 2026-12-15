@@ -32,7 +32,7 @@ const ignoreCssPlugin = {
       contents: 'export default {};',
       loader: 'js',
     }));
-    build.onResolve({ filter: /dsh-ui-kit/ }, (args) => ({
+    build.onResolve({ filter: /^dsh-ui-kit$/ }, (args) => ({
       path: args.path,
       namespace: 'mock-ui-kit',
     }));

@@ -30,6 +30,7 @@ import ResourcePickerModal from '../ResourcePickerModal';
 import StyleLibraryModal from '../StyleLibraryModal';
 import { normalizeNodeStyleRefs, type NodeStyleRef } from '../../../../shared/graph/styleContext';
 import { useResourcePicker } from '../../hooks/useResourcePicker';
+import { useCanvasRuntime } from '../../CanvasRuntimeContext';
 import { useUpstreamMedia } from '../../hooks/useUpstreamMedia';
 import { useAddToConversation } from '../../../hooks/useAddToConversation';
 import {
@@ -161,7 +162,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const executionErrorDetail = nodeData.executionErrorDetail as GenerationErrorDetail | undefined;
   const simulated = nodeData.simulated === true;
   const mediaAssets = nodeData.mediaAssets as MediaAssetLike[] | undefined;
-  const catalog = (data as { __catalog?: CapabilityCatalog }).__catalog ?? null;
+  const { catalog: runtimeCatalog, workspaceId: runtimeWorkspaceId } = useCanvasRuntime();
+  const catalog = runtimeCatalog ?? (data as { __catalog?: CapabilityCatalog }).__catalog ?? null;
+  const resolvedWorkspaceId =
+    runtimeWorkspaceId ?? (typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : null);
+  const resolvedWorkspaceIdRef = useRef(resolvedWorkspaceId);
+  resolvedWorkspaceIdRef.current = resolvedWorkspaceId;
   const resolvedCatalog = catalog ?? getCachedCatalog();
 
   const [isHovered, setIsHovered] = useState(false);
@@ -298,13 +304,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       if (result.ok === false && result.error) toast.error(result.error || t('error.createExecutionFailed'));
     });
   }, [id, materialType, nodeData, t, updateNodeData]);
-  const resourcePicker = useResourcePicker(id, typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : null);
+  const resourcePicker = useResourcePicker(id, resolvedWorkspaceId);
   const kind = resolveNodeKind(nodeData);
 
   const effectiveTextContent = readCurrentText(data as Record<string, unknown>);
   const isOffline = status === 'offline' || nodeData.isMissing === true;
   const previewUrl = resolveMediaPreviewUrl(materialType, mediaAssets, mediaUrl);
-  const audioWorkspaceId = typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : undefined;
+  const audioWorkspaceId = resolvedWorkspaceId ?? undefined;
   const handleSaveAudio = useSaveRemoteAudio(id, audioWorkspaceId, previewUrl);
   // SRT 字幕文本节点（Issue 744）：不展开配置底栏，双击仍可进 TextStage 浏览编辑
   const contentFormat = typeof nodeData.contentFormat === 'string' ? nodeData.contentFormat : undefined;
@@ -557,7 +563,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   // 文本节点提取素材：支持社媒视频及图文轮播（图片与独立背景音频）提取至下游节点
   const handleExtractVideo = useCallback(async () => {
     if (extractingMediaRef.current) return;
-    const workspaceId = typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : '';
+    const workspaceId = resolvedWorkspaceId ?? '';
     if (!workspaceId) {
       toast.error(t('extractVideo.noWorkspace'));
       return;
@@ -629,12 +635,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       extractingMediaRef.current = false;
       setIsExtractingMedia(false);
     }
-  }, [applyCanvasInputMutation, effectiveTextContent, id, nodeData.__workspaceId, nodeData.executionStatus, nodeData.videoExtractActive, nodeWidth, setNodes, t, updateNodeData]);
+  }, [applyCanvasInputMutation, effectiveTextContent, id, nodeData.executionStatus, nodeData.videoExtractActive, nodeWidth, resolvedWorkspaceId, setNodes, t, updateNodeData]);
 
   // 语音识别（Issue 744 T04 / Issue 1176）：音频节点转写并派生下游 SRT 字幕节点。
   const handleSpeechToText = useCallback(() => {
     const wsId =
-      (typeof nodeData.__workspaceId === 'string' && nodeData.__workspaceId.trim()) ||
+      (typeof resolvedWorkspaceId === 'string' && resolvedWorkspaceId.trim()) ||
       (typeof nodeData.workspaceId === 'string' && nodeData.workspaceId.trim()) ||
       (useCanvasStore.getState().nodes.find((n) => n.id === id)?.data as any)?.__workspaceId ||
       '';
@@ -650,14 +656,14 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       applyCanvasInputMutation,
       setNodes,
     });
-  }, [applyCanvasInputMutation, id, mediaUrl, nodeData, nodeWidth, previewUrl, setNodes, t, updateNodeData]);
+  }, [applyCanvasInputMutation, id, mediaUrl, nodeData, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t, updateNodeData]);
 
   // 视频内容拆解：点击瞬间先建下游表格节点（生成中），任务在新节点中执行并收敛；
   // 源视频节点绝不写 running / error，可继续并发发起其它工具栏操作。
   const handleDeconstructVideo = useCallback(() => {
     void deriveVideoTable({
       kind: 'deconstruct',
-      workspaceId: typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : '',
+      workspaceId: resolvedWorkspaceId ?? '',
       sourceVideoNodeId: id,
       label,
       mediaUrl,
@@ -666,13 +672,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       t,
       setNodes,
     });
-  }, [id, label, mediaUrl, nodeData.__workspaceId, nodeWidth, previewUrl, setNodes, t]);
+  }, [id, label, mediaUrl, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
 
   // 视频做分镜表：同一规则——先建下游分镜表节点并隔离执行，源视频零侵入。
   const handleStoryboardVideo = useCallback(() => {
     void deriveVideoTable({
       kind: 'storyboard',
-      workspaceId: typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : '',
+      workspaceId: resolvedWorkspaceId ?? '',
       sourceVideoNodeId: id,
       label,
       mediaUrl,
@@ -681,11 +687,11 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       t,
       setNodes,
     });
-  }, [id, label, mediaUrl, nodeData.__workspaceId, nodeWidth, previewUrl, setNodes, t]);
+  }, [id, label, mediaUrl, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
 
   // 音频节点自身重试提取音频（就地在下游音频节点执行，源视频完全零侵入）
   const handleRetryAudioExtract = useCallback(async () => {
-    const workspaceId = typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : '';
+    const workspaceId = resolvedWorkspaceIdRef.current ?? '';
     if (!workspaceId) {
       toast.error(t('extractAudio.noWorkspace'));
       return;
@@ -753,7 +759,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   // 视频提取音频：激活后立即在右侧创建下游音频节点（Running 态），在音频节点中执行与收敛，源视频节点零侵入
   const handleExtractAudio = useCallback(async () => {
     if (isExtractingAudio) return;
-    const workspaceId = typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : '';
+    const workspaceId = resolvedWorkspaceId ?? '';
     if (!workspaceId) {
       toast.error(t('extractAudio.noWorkspace'));
       return;
@@ -868,12 +874,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     } finally {
       setIsExtractingAudio(false);
     }
-  }, [applyCanvasInputMutation, id, isExtractingAudio, label, mediaUrl, nodeData.__workspaceId, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
+  }, [applyCanvasInputMutation, id, isExtractingAudio, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
 
   // 视频深度视频：派生下游深度图视频节点（Running 态），源视频节点零侵入
   const handleDepthVideo = useCallback(async () => {
     if (isConvertingDepth) return;
-    const workspaceId = typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : '';
+    const workspaceId = resolvedWorkspaceId ?? '';
     if (!workspaceId) {
       toast.error(t('depthVideo.noWorkspace'));
       return;
@@ -961,7 +967,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       releaseDepthConversion(targetNodeId);
       setIsConvertingDepth(false);
     }
-  }, [applyCanvasInputMutation, id, isConvertingDepth, label, mediaUrl, nodeData.__workspaceId, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
+  }, [applyCanvasInputMutation, id, isConvertingDepth, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
 
   const handleAddToConversation = useCallback(() => {
     const payload = buildConversationPayloadFromMaterialNodeData(
@@ -1390,7 +1396,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   // 深度视频节点失败后重试：就地重跑深度转换，绝不落到普通视频生成
   const handleRetryDepthVideo = useCallback(async () => {
     if (isConvertingDepth) return;
-    const workspaceId = typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : '';
+    const workspaceId = resolvedWorkspaceId ?? '';
     if (!workspaceId) {
       toast.error(t('depthVideo.noWorkspace'));
       return;
@@ -1463,7 +1469,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       releaseDepthConversion(id);
       setIsConvertingDepth(false);
     }
-  }, [id, isConvertingDepth, label, nodeData, t, updateNodeData]);
+  }, [id, isConvertingDepth, label, nodeData, resolvedWorkspaceId, t, updateNodeData]);
 
   // 页面重载/宿主重启后，没有活跃请求的 running 深度节点收敛为可重试错误（Issue #3586）
   useEffect(() => {
@@ -1721,6 +1727,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             label={label}
             status={status}
             audioWorkspaceId={audioWorkspaceId}
+            selected={Boolean(selected)}
             isMultiSelected={isMultiSelected}
             isGenerating={isGenerating}
             kind={kind}
@@ -1761,7 +1768,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       )}
 
       <ResourcePickerModal
-        key={JSON.stringify([nodeData.__workspaceId, id, resourcePicker.sessionId])}
+        key={JSON.stringify([resolvedWorkspaceId, id, resourcePicker.sessionId])}
         open={resourcePicker.open}
         nodeId={id}
         initialTab={resourcePicker.initialTab}

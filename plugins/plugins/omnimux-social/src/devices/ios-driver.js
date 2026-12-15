@@ -14,6 +14,22 @@ function waitMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function validateCliIdentifier(raw, fieldName) {
+  const val = String(raw || '').trim()
+  if (!val || val.startsWith('-') || /[\s\u0000-\u001f]/.test(val)) {
+    throw new SocialError('invalid-input', `Invalid ${fieldName}`)
+  }
+  return val
+}
+
+function validateBundleId(raw) {
+  const val = String(raw || '').trim()
+  if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(val)) {
+    throw new SocialError('invalid-input', 'Invalid iOS App bundleId')
+  }
+  return val
+}
+
 /**
  * Local iOS device driver supervising USB iproxy port forwards, WDA REST/MJPEG clients,
  * CoreDevice fallbacks, and per-device exclusive leases.
@@ -29,6 +45,7 @@ export function createIosDeviceDriver({
   logger,
 } = {}) {
   const usbTunnels = new Map()
+  const tunnelLocks = new Map()
   const clients = new Map()
   const leases = new Map()
   let disposed = false
@@ -41,15 +58,23 @@ export function createIosDeviceDriver({
     return Object.fromEntries([...leases.entries()])
   }
 
-  function acquireLease({ deviceId, accountId, purpose = 'interactive', forceSwitch = false, allowDowngrade = false } = {}) {
+  function acquireLease({ deviceId, accountId, purpose = 'interactive', forceSwitch = false, allowDowngrade = false, caller = 'ui' } = {}) {
     if (!deviceId) throw new SocialError('invalid-input', 'deviceId is required for device lease')
     if (!accountId) throw new SocialError('invalid-input', 'accountId is required for device lease')
+    const callerRole = caller === 'agent' ? 'agent' : 'ui'
     const cur = leases.get(deviceId)
     if (cur && cur.accountId !== accountId) {
       if (cur.purpose === 'publish') {
         throw new SocialError(
           'device-busy',
           `设备正在执行账号 ${cur.accountId} 的发布任务，当前不可切换占用`,
+          { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
+        )
+      }
+      if (callerRole === 'agent' && cur.ownerCaller === 'ui') {
+        throw new SocialError(
+          'device-busy',
+          `设备当前由账号 ${cur.accountId} 的用户界面交互占用，AI 不可切换占用`,
           { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
         )
       }
@@ -65,21 +90,40 @@ export function createIosDeviceDriver({
       cur && cur.accountId === accountId && cur.purpose === 'publish' && !allowDowngrade
         ? 'publish'
         : purpose
+    const nextOwnerCaller =
+      cur && cur.accountId === accountId && cur.ownerCaller === 'ui'
+        ? 'ui'
+        : callerRole
     const next = {
       deviceId,
       accountId,
       purpose: nextPurpose,
+      ownerCaller: nextOwnerCaller,
       acquiredAt: cur && cur.accountId === accountId ? cur.acquiredAt : new Date().toISOString(),
     }
     leases.set(deviceId, next)
     return next
   }
 
-  function releaseLease({ deviceId, accountId } = {}) {
+  function releaseLease({ deviceId, accountId, caller = 'ui' } = {}) {
     if (!deviceId) return { released: false }
     const cur = leases.get(deviceId)
     if (!cur) return { released: false }
-    if (accountId && cur.accountId !== accountId) {
+    const callerRole = caller === 'agent' ? 'agent' : 'ui'
+    if (callerRole === 'agent') {
+      if (!accountId || typeof accountId !== 'string' || !accountId.trim()) {
+        throw new SocialError('invalid-input', 'accountId is required when releasing a device lease as an agent')
+      }
+      if (cur.purpose === 'publish') {
+        throw new SocialError('device-busy', '设备正在执行发布任务，AI 不可提前释放发布租约')
+      }
+      if (cur.ownerCaller === 'ui') {
+        throw new SocialError('device-busy', '设备当前由用户界面持有，AI 不可释放用户租约')
+      }
+      if (cur.accountId !== accountId.trim()) {
+        return { released: false, reason: 'held_by_other_account', holder: cur.accountId }
+      }
+    } else if (accountId && cur.accountId !== accountId) {
       return { released: false, reason: 'held_by_other_account', holder: cur.accountId }
     }
     leases.delete(deviceId)
@@ -141,10 +185,15 @@ export function createIosDeviceDriver({
   }
 
   function spawnIproxy(localPort, devicePort, udid, deviceId) {
-    const child = spawnImpl('iproxy', [`${localPort}:${devicePort}`, '-u', udid], {
+    const cleanUdid = validateCliIdentifier(udid, 'udid')
+    const child = spawnImpl('iproxy', [`${localPort}:${devicePort}`, '-u', cleanUdid], {
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true,
     })
+    if (child?.stderr && typeof child.stderr.on === 'function') {
+      child.stderr.on('data', () => {})
+      child.stderr.resume?.()
+    }
     child.on?.('error', (err) => {
       logger?.warn?.('omnimux-social: iproxy process error', { deviceId, localPort, devicePort, error: err?.message })
     })
@@ -153,35 +202,45 @@ export function createIosDeviceDriver({
 
   async function ensureUsbTunnels(device) {
     if (device.transport !== 'usb' || !device.udid) return { started: false, skipped: true }
-    const existing = usbTunnels.get(device.id)
-    if (
-      existing &&
-      existing.udid === device.udid &&
-      existing.wdaPort === device.wdaPort &&
-      existing.mjpegPort === device.mjpegPort &&
-      existing.wdaChild?.exitCode === null
-    ) {
-      return { started: true, reused: true }
-    }
-    await stopUsbTunnels(device.id)
-    const toolchain = await checkIosHostToolchain({ platform, execFileImpl })
-    if (!toolchain.supported || !toolchain.tools.iproxy.available) {
-      return {
-        started: false,
-        reason: toolchain.supported ? 'iproxy-missing' : 'unsupported-host',
+    const inflight = tunnelLocks.get(device.id)
+    if (inflight) return inflight
+    const task = (async () => {
+      const existing = usbTunnels.get(device.id)
+      if (
+        existing &&
+        existing.udid === device.udid &&
+        existing.wdaPort === device.wdaPort &&
+        existing.mjpegPort === device.mjpegPort &&
+        existing.wdaChild?.exitCode === null
+      ) {
+        return { started: true, reused: true }
       }
-    }
-    const wdaChild = spawnIproxy(device.wdaPort, 8100, device.udid, device.id)
-    const mjpegChild = spawnIproxy(device.mjpegPort, 9100, device.udid, device.id)
-    usbTunnels.set(device.id, {
-      udid: device.udid,
-      wdaPort: device.wdaPort,
-      mjpegPort: device.mjpegPort,
-      wdaChild,
-      mjpegChild,
+      await stopUsbTunnels(device.id)
+      const toolchain = await checkIosHostToolchain({ platform, execFileImpl })
+      if (!toolchain.supported || !toolchain.tools.iproxy.available) {
+        return {
+          started: false,
+          reason: toolchain.supported ? 'iproxy-missing' : 'unsupported-host',
+        }
+      }
+      const wdaChild = spawnIproxy(device.wdaPort, 8100, device.udid, device.id)
+      const mjpegChild = spawnIproxy(device.mjpegPort, 9100, device.udid, device.id)
+      usbTunnels.set(device.id, {
+        udid: device.udid,
+        wdaPort: device.wdaPort,
+        mjpegPort: device.mjpegPort,
+        wdaChild,
+        mjpegChild,
+      })
+      await waitMs(150)
+      return { started: true, reused: false }
+    })().finally(() => {
+      if (tunnelLocks.get(device.id) === task) {
+        tunnelLocks.delete(device.id)
+      }
     })
-    await waitMs(150)
-    return { started: true, reused: false }
+    tunnelLocks.set(device.id, task)
+    return task
   }
 
   async function getHostStatus() {
@@ -294,17 +353,28 @@ export function createIosDeviceDriver({
     return getHealth(deviceId)
   }
 
-  async function disconnect(deviceId) {
+  async function disconnect(deviceId, { caller = 'ui', force = false } = {}) {
     const device = await devicesStore.getById(deviceId)
+    const cur = leases.get(device.id)
+    const callerRole = caller === 'agent' ? 'agent' : 'ui'
+    if (cur && !force) {
+      if (cur.purpose === 'publish') {
+        throw new SocialError('device-busy', `设备正在执行账号 ${cur.accountId} 的发布任务，当前不可断开连接`)
+      }
+      if (callerRole === 'agent' && cur.ownerCaller === 'ui') {
+        throw new SocialError('device-busy', '设备当前由用户界面持有，AI 不可断开设备连接')
+      }
+    }
     await stopUsbTunnels(device.id)
-    releaseLease({ deviceId: device.id })
+    leases.delete(device.id)
     const updated = await devicesStore.update(device.id, { status: 'offline', wdaReady: false })
     return { ok: true, device: updated }
   }
 
   async function captureWithDevicectl(device) {
-    const target = device.coreDeviceId || device.udid
-    if (platform !== 'darwin' || !target) return null
+    const rawTarget = device.coreDeviceId || device.udid
+    if (platform !== 'darwin' || !rawTarget) return null
+    const target = validateCliIdentifier(rawTarget, 'device target')
     const tmpDir = await mkdtemp(join(tmpdir(), 'omx-ios-cap-'))
     const pngPath = join(tmpDir, 'screen.png')
     try {
@@ -382,11 +452,12 @@ export function createIosDeviceDriver({
         try {
           return await client.setPasteboard({ content: action.text ?? action.content ?? '' })
         } catch (wdaErr) {
-          const target = device.coreDeviceId || device.udid
-          if (platform === 'darwin' && target) {
+          const rawTarget = device.coreDeviceId || device.udid
+          if (platform === 'darwin' && rawTarget) {
             try {
+              const target = validateCliIdentifier(rawTarget, 'device target')
               await execFileImpl('xcrun', [
-                'devicectl', 'device', 'pasteboard', 'set', '--device', target, '--text', String(action.text ?? action.content ?? ''),
+                'devicectl', 'device', 'pasteboard', 'set', '--device', target, `--text=${String(action.text ?? action.content ?? '')}`,
               ], { timeout: 6000 })
               return { ok: true, via: 'devicectl', wdaReady: false }
             } catch (devErr) {
@@ -414,10 +485,11 @@ export function createIosDeviceDriver({
 
   async function launchPlatformApp(deviceId, targetPlatform, customBundleId) {
     const device = await devicesStore.getById(deviceId)
-    const bundleId = customBundleId || IOS_PLATFORM_BUNDLE_IDS[targetPlatform]
-    if (!bundleId) {
+    const rawBundleId = customBundleId || IOS_PLATFORM_BUNDLE_IDS[targetPlatform]
+    if (!rawBundleId) {
       throw new SocialError('platform-unsupported', `No iOS App bundle ID configured for platform "${targetPlatform}"`)
     }
+    const bundleId = validateBundleId(rawBundleId)
     if (device.transport === 'usb') {
       await ensureUsbTunnels(device).catch((err) => {
         logger?.warn?.('omnimux-social: usb tunnel ensure warning on launchApp', { error: err?.message })
@@ -428,9 +500,10 @@ export function createIosDeviceDriver({
       await client.launchApp({ bundleId })
       return { ok: true, bundleId, via: 'wda', wdaReady: true }
     } catch (wdaErr) {
-      const target = device.coreDeviceId || device.udid
-      if (platform === 'darwin' && target) {
+      const rawTarget = device.coreDeviceId || device.udid
+      if (platform === 'darwin' && rawTarget) {
         try {
+          const target = validateCliIdentifier(rawTarget, 'device target')
           await execFileImpl('xcrun', ['devicectl', 'device', 'process', 'launch', '--device', target, bundleId], {
             timeout: 8000,
           })

@@ -4,31 +4,19 @@
  * 静默兜底的「增量」比对：只回答「本任务相对基线新增了哪些 SC1/SC2」。
  *
  * 合同：docs/contracts/anti-agent-fake-completion-guard.md §3.2.1
- * 依赖：scripts/verify-silent-catch.mjs 的 scanContent()（同一口径，不复制规则）
- *
- * 为什么不做写时全量扫描：
- *   写时无法区分「新增」与「存量」，会误伤存量代码，还会拖慢每一次编辑。
- *   交付命令（commit/push/PR）是天然边界：此刻改动集已知，基线可解析。
+ * 依赖：scripts/lib/silent-catch-core.mjs 的 scanContent()（同一口径，不复制规则）
  *
  * 性能（Issue #3510）：
- *   逐文件 `git show` 的代价是 O(文件数) 个进程（10 文件 ≈ 613ms，200 文件 ≈ 1767ms），
- *   逼近交付钩子的 8s 预算。现在改为：
- *     1) 用当前文件内容预筛——不含 catch 子句的文件不可能新增 SC1/SC2，直接跳过；
- *     2) 剩下的文件用一次 `git cat-file --batch` 批量取基线 blob；
- *   典型提交 1 个 git 进程。
- *
- * 键 = path | rule | bodyKey（catch 体归一化摘要），按出现次数做差集：
- *   - 行号漂移不影响判定；
- *   - 同一文件里多处相同形态的空 catch 也能按次数识别新增。
- *
- * 故障策略：git/IO 异常返回 error，由调用方 fail-open（扫描器缺陷不得阻断全部交付）。
+ *   1) 用当前文件内容预筛——不含 catch 子句的文件不可能新增 SC1/SC2，直接跳过；
+ *   2) 剩下的文件用一次 `git cat-file --batch` 批量取基线 blob；
+ *   3) 兼容单仓子目录布局（通过 git rev-parse --show-prefix 在 Git 根路径与工作区相对路径间双向转换）。
  */
 
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { DEFINITE_RULES, isScannableSource, loadAllowlist, scanContent } from '../verify-silent-catch.mjs'
+import { DEFINITE_RULES, isScannableSource, loadAllowlist, scanContent } from './silent-catch-core.mjs'
 
 const MAX_FILE_BYTES = 1024 * 1024
 /** 交付钩子有 8s 预算；超过上限改为 fail-open，避免拖垮每次提交。 */
@@ -41,6 +29,30 @@ function git(root, args) {
   const result = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 8000, maxBuffer: 16 * 1024 * 1024 })
   if (result.error || result.status !== 0) return null
   return String(result.stdout || '')
+}
+
+/**
+ * 解析 `root` 相对于所在 Git 仓库根的路径前缀（如 `plugins/` 或 `""`）。
+ * 单仓下 `git diff --name-only` 与 `git cat-file` 使用仓库根相对路径，
+ * 而工作区扫描口径与白名单使用 `plugins/<name>/src/...`。
+ */
+export function resolveGitPrefix(root) {
+  const raw = git(root, ['rev-parse', '--show-prefix'])
+  if (raw === null) return ''
+  const normalized = raw.trim().replace(/\\/g, '/')
+  if (!normalized || normalized === '.') return ''
+  return normalized.endsWith('/') ? normalized : `${normalized}/`
+}
+
+/** 将 Git 根相对或工作区相对路径规范化为工作区相对 POSIX 路径。 */
+export function normalizeWorkspacePath(rawRel, gitPrefix = '') {
+  const rel = String(rawRel ?? '').replace(/\\/g, '/').replace(/^\.\//, '')
+  if (!rel) return ''
+  if (gitPrefix && rel.startsWith(gitPrefix)) {
+    const stripped = rel.slice(gitPrefix.length)
+    if (isScannableSource(stripped)) return stripped
+  }
+  return rel
 }
 
 /**
@@ -113,49 +125,79 @@ export function compareHits(beforeHits, currentHits) {
 
 /**
  * 比对改动文件的静默 catch 增量。
- * @param {string} root 仓库根
- * @param {{baseRef?: string, changedFiles: string[]}} input
+ * @param {string} root 工作区根（例如 `<repo>/plugins`）
+ * @param {{baseRef?: string, headRef?: string, changedFiles: string[], maxFiles?: number}} input
  * @returns {{hits: object[], suspected: object[], scanned: number, baseRef: string|null, error: string|null}}
  */
-export function newSilentCatchHits(root, { baseRef, changedFiles } = {}) {
-  const files = Array.isArray(changedFiles) ? changedFiles.filter((rel) => isScannableSource(rel)) : []
+export function newSilentCatchHits(root, { baseRef, headRef, changedFiles, maxFiles = MAX_FILES } = {}) {
+  const gitPrefix = resolveGitPrefix(root)
+  const files = []
+  const seen = new Set()
+  for (const rawRel of Array.isArray(changedFiles) ? changedFiles : []) {
+    const rel = normalizeWorkspacePath(rawRel, gitPrefix)
+    if (!isScannableSource(rel) || seen.has(rel)) continue
+    seen.add(rel)
+    files.push(rel)
+  }
+
   let ref = baseRef
   try {
     if (!ref) ref = resolveBaseRef(root)
     if (!ref) return { hits: [], suspected: [], scanned: 0, baseRef: null, error: 'no-base-ref' }
-    if (files.length > MAX_FILES) {
+    if (files.length > maxFiles) {
       return { hits: [], suspected: [], scanned: 0, baseRef: ref, error: 'too-many-files' }
     }
     // 基线必须是可解析的提交：否则「基线为空」会把全部存量误判为新增。
     if (!git(root, ['rev-parse', '--verify', `${ref}^{commit}`])) {
       return { hits: [], suspected: [], scanned: 0, baseRef: ref, error: 'invalid-base-ref' }
     }
+    const useHeadRef = headRef !== undefined && headRef !== null && String(headRef).trim() !== ''
+    if (useHeadRef && !git(root, ['rev-parse', '--verify', `${headRef}^{commit}`])) {
+      return { hits: [], suspected: [], scanned: 0, baseRef: ref, error: 'invalid-head-ref' }
+    }
+
+    if (files.length === 0) {
+      return { hits: [], suspected: [], scanned: 0, baseRef: ref, error: null }
+    }
 
     // 预筛：读当前内容，只保留可能出现 catch 增量的候选文件。
     const current = new Map()
     const candidates = []
-    for (const rel of files) {
-      let text
-      try {
-        text = readFileSync(resolve(root, rel), 'utf8')
-      } catch {
-        continue // 文件已删除：不可能新增吞错点
+    if (useHeadRef) {
+      const headBlobs = readBlobsAtRef(root, headRef, files.map((rel) => `${gitPrefix}${rel}`))
+      if (headBlobs === null) {
+        return { hits: [], suspected: [], scanned: files.length, baseRef: ref, error: 'batch-read-failed' }
       }
-      if (text.length > MAX_FILE_BYTES) continue
-      current.set(rel, text)
-      if (CATCH_HINT.test(text)) candidates.push(rel)
+      for (const rel of files) {
+        const text = headBlobs.get(`${gitPrefix}${rel}`)
+        if (typeof text !== 'string' || text.length > MAX_FILE_BYTES) continue
+        current.set(rel, text)
+        if (CATCH_HINT.test(text)) candidates.push(rel)
+      }
+    } else {
+      for (const rel of files) {
+        let text
+        try {
+          text = readFileSync(resolve(root, rel), 'utf8')
+        } catch {
+          continue // 文件已删除：不可能新增吞错点
+        }
+        if (text.length > MAX_FILE_BYTES) continue
+        current.set(rel, text)
+        if (CATCH_HINT.test(text)) candidates.push(rel)
+      }
     }
     if (candidates.length === 0) {
       return { hits: [], suspected: [], scanned: files.length, baseRef: ref, error: null }
     }
 
-    const baseline = readBlobsAtRef(root, ref, candidates)
+    const baseline = readBlobsAtRef(root, ref, candidates.map((rel) => `${gitPrefix}${rel}`))
     if (baseline === null) return { hits: [], suspected: [], scanned: files.length, baseRef: ref, error: 'batch-read-failed' }
 
     const hits = []
     const suspected = []
     for (const rel of candidates) {
-      const before = baseline.get(rel) ?? ''
+      const before = baseline.get(`${gitPrefix}${rel}`) ?? ''
       const added = compareHits(scanContent(rel, before), scanContent(rel, current.get(rel)))
       for (const hit of added) {
         const row = { path: rel, rule: hit.rule, line: hit.line, detail: hit.detail }

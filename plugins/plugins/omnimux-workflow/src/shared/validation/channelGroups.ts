@@ -22,6 +22,21 @@ import {
 } from './lineConstraints.ts';
 export { intersectLineConstraints };
 import {
+  BYOK_DEFAULT_BADGE,
+  BYOK_PROVIDER_DISPLAY_MAP,
+  formatBillingLabel,
+  formatPointsLabel,
+  formatPriceChip,
+  formatPriceLabel,
+} from '../../../lib/model-contracts.js';
+export {
+  BYOK_PROVIDER_DISPLAY_MAP,
+  formatBillingLabel,
+  formatPointsLabel,
+  formatPriceChip,
+  formatPriceLabel,
+};
+import {
   findDefaultChannelGroup,
   isByokGroup,
   isChannelGroupAvailable,
@@ -246,50 +261,6 @@ export interface RuntimeByokChannelSettings {
     model?: string;
   }>;
 }
-
-export const BYOK_PROVIDER_DISPLAY_MAP: Readonly<Record<string, {
-  id: string;
-  label: string;
-  badge: string;
-  chipLabel: string;
-  provider: 'fal-ai' | 'openai' | 'custom-http';
-}>> = Object.freeze({
-  fal: {
-    id: 'byok-fal',
-    label: '我的 fal.ai',
-    badge: '自备 API Key / 直连专线',
-    chipLabel: '按需自付',
-    provider: 'fal-ai',
-  },
-  openai: {
-    id: 'byok-openai',
-    label: '我的 OpenAI',
-    badge: '自备 API Key / 直连专线',
-    chipLabel: '按需自付',
-    provider: 'openai',
-  },
-  openrouter: {
-    id: 'byok-openrouter',
-    label: '我的 OpenRouter',
-    badge: '自备 API Key / 直连专线',
-    chipLabel: '按需自付',
-    provider: 'custom-http',
-  },
-  siliconflow: {
-    id: 'byok-siliconflow',
-    label: '我的 SiliconFlow',
-    badge: '自备 API Key / 直连专线',
-    chipLabel: '按需自付',
-    provider: 'custom-http',
-  },
-  custom: {
-    id: 'byok-custom',
-    label: '我的 自建端点',
-    badge: '自备 API Key / 直连专线',
-    chipLabel: '内部专线',
-    provider: 'custom-http',
-  },
-});
 
 /**
  * 严格类型守卫：深层校验 LineConstraints 结构，对 inputs.image.max、parameters 等关键字段做结构校验，防止畸变对象逃逸。
@@ -590,7 +561,7 @@ export function resolveModelChannelGroups(
       : {
           id: `byok-${norm}`,
           label: `我的 ${norm}`,
-          badge: '自备 API Key / 直连专线',
+          badge: BYOK_DEFAULT_BADGE,
           chipLabel: '按需自付',
           provider: 'custom-http' as const,
         };
@@ -711,49 +682,6 @@ export function resolveModelChannelGroups(
   }
 
   return [...officialGroups, ...byokGroups];
-}
-
-/** `0.52` → `5.2折`；`1.43` → `×1.43`（加价组）；1 或缺失不出 chip。 */
-export function formatPriceChip(rate?: number | null): string {
-  if (typeof rate !== 'number' || !Number.isFinite(rate) || rate === 1) return '';
-  if (rate < 1) return `${Math.round(rate * 100) / 10}折`;
-  return `×${Math.round(rate * 100) / 100}`;
-}
-
-/**
- * 价格展示：有积分给积分；无数字但目录给了原因就给原因；只有倍率给倍率；两者都无则明确说明不报价。
- *
- * `pointsNote` 来自目录（网关按表达式/按 token 计费时无法给出可比数字），照实显示比
- * 拿一个没有可比意义的倍率折算更诚实。
- */
-export function formatPriceLabel(pricing?: CatalogChannelGroupPricingDto | null): string {
-  const value = pricing?.pointsEstimate;
-  if (typeof value === 'number' && Number.isFinite(value)) return `≈${value} 积分`;
-  const bounds = pricing?.pointsRange;
-  if (bounds && typeof bounds.min === 'number' && Number.isFinite(bounds.min)
-    && typeof bounds.max === 'number' && Number.isFinite(bounds.max)) {
-    return bounds.min === bounds.max ? `≈${bounds.min} 积分` : `≈${bounds.min}–${bounds.max} 积分`;
-  }
-  const note = pricing?.pointsNote;
-  if (typeof note === 'string' && note.trim()) return note.trim();
-  const ratio = pricing?.priceRatio;
-  if (typeof ratio === 'number' && Number.isFinite(ratio)) return `×${Math.round(ratio * 100) / 100} 倍率`;
-  return '当前参数不支持报价';
-}
-
-/** Billing chip derived from the same field the hub ranks on. */
-export function formatBillingLabel(billingMode?: string): string {
-  if (billingMode === 'per_second') return '按秒计费';
-  if (billingMode === 'per_task') return '按条计费';
-  if (billingMode === 'per_token') return '按量计费';
-  return '';
-}
-
-/** `≈3476 积分`, or the empty state when the parameter set has no quote. */
-export function formatPointsLabel(pointsEstimate?: number | null): string {
-  return typeof pointsEstimate === 'number' && Number.isFinite(pointsEstimate)
-    ? `≈${pointsEstimate} 积分`
-    : '当前参数不支持报价';
 }
 
 /**

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef } from "react";
-import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
+import type { CSSProperties, JSX, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { IconCloseOutline16 } from "../icons/compat-icons.tsx";
 
 import { IconButton } from "../button/Button.tsx";

@@ -78,7 +78,7 @@ fi
 
 # 主检出根：从任意 worktree 里调用时，--show-toplevel 返回的是那个 worktree 自己，
 # 而巡检必须看主检出的 .worktrees/。git-common-dir 在所有 worktree 里都指向同一份 .git。
-GIT_COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null || echo "${ROOT}/.git")"
+GIT_COMMON_DIR="$(git -C "${ROOT}" rev-parse --git-common-dir 2>/dev/null || echo "${ROOT}/.git")"
 case "${GIT_COMMON_DIR}" in
   /*) : ;;
   *) GIT_COMMON_DIR="${ROOT}/${GIT_COMMON_DIR}" ;;
@@ -88,6 +88,7 @@ PRIMARY_ROOT="$(cd "$(dirname "${GIT_COMMON_DIR}")" 2>/dev/null && pwd || echo "
 WT_DIR="${ROOT}/.worktrees"
 PRIMARY_WT_DIR="${PRIMARY_ROOT}/.worktrees"
 TASK_RE='^[a-z0-9][a-z0-9-]*$'
+EPHEMERAL_BUILD_RE='^(release-build|dev-build|smoke-build)-[a-z0-9][a-z0-9-]*$'
 
 die() { echo "worktree.sh: ❌ $*" >&2; exit 1; }
 say() { echo "==> $*"; }
@@ -153,39 +154,280 @@ sag_collect_orphans() {
 }
 
 # List worktrees whose branch is fully merged and has no unmerged commits, so a human
-# can clean them without guessing. Read-only: never removes anything.
+# can clean them without guessing. Also reports detached HEAD worktrees, external
+# registered worktrees, and disk usage across .worktrees/, .git/worktrees/, .tmp/, and dist/.
+# Read-only: never removes anything.
 audit_worktrees() {
   local remote_branch="${REMOTE}/${DEFAULT_BRANCH}"
   say "巡检 worktree（基线 ${remote_branch}）"
-  local name wt branch ahead status verdict
-  for wt in "${PRIMARY_WT_DIR}"/*; do
-    [ -d "${wt}" ] || continue
-    name=$(basename "${wt}")
-    branch=$(git -C "${wt}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-    [ -n "${branch}" ] || continue
-    if [ "${branch}" = "${DEFAULT_BRANCH}" ]; then
-      verdict="保留：分支是 ${DEFAULT_BRANCH}，需人工判断"
-    elif [ "${wt}" = "${ROOT}" ]; then
-      verdict="保留：这是当前所在 worktree"
-    elif [ "${branch}" = "HEAD" ]; then
-      verdict="保留：分离 HEAD，需要本次合入的 PR"
-    elif ! status="$(cleanup_worktree_status "${wt}")"; then
-      verdict="保留：无法读取工作树状态"
-    elif [ -n "${status}" ]; then
-      verdict="保留：有未提交改动"
-    else
-      ahead=$(git -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${branch}" 2>/dev/null || echo "?")
-      if [ "${ahead}" = "0" ]; then
-        verdict="待核对合入 PR"
-      else
-        verdict="保留：ahead=${ahead}"
+  local canon_primary canon_root canon_wt_dir tmp_wt_list tmp_canon_reg
+  canon_primary="$(canonicalize_existing_or_parent "${PRIMARY_ROOT}" || echo "${PRIMARY_ROOT}")"
+  canon_root="$(canonicalize_existing_or_parent "${ROOT}" || echo "${ROOT}")"
+  canon_wt_dir="$(canonicalize_existing_or_parent "${PRIMARY_WT_DIR}" || echo "${PRIMARY_WT_DIR}")"
+
+  tmp_wt_list="$(mktemp "${TMPDIR:-/tmp}/omnimux-audit-list.XXXXXXXX")" || die "cannot allocate temporary file"
+  tmp_canon_reg="$(mktemp "${TMPDIR:-/tmp}/omnimux-audit-reg.XXXXXXXX")" || {
+    rm -f -- "${tmp_wt_list}"
+    die "cannot allocate temporary file"
+  }
+  _AUDIT_TMP_LIST="${tmp_wt_list}"
+  _AUDIT_TMP_REG="${tmp_canon_reg}"
+  trap 'rm -f -- "${_AUDIT_TMP_LIST:-}" "${_AUDIT_TMP_REG:-}"' EXIT
+  if ! git -C "${PRIMARY_ROOT}" worktree list --porcelain -z > "${tmp_wt_list}" 2>/dev/null; then
+    rm -f -- "${tmp_wt_list}" "${tmp_canon_reg}"
+    trap - EXIT
+    die "cannot list registered worktrees"
+  fi
+  local entry reg_canon
+  while IFS= read -r -d '' entry; do
+    case "${entry}" in
+      worktree\ *)
+        reg_canon="$(canonicalize_existing_or_parent "${entry#worktree }" || echo "${entry#worktree }")"
+        printf '%s\0' "${reg_canon}" >> "${tmp_canon_reg}"
+        ;;
+    esac
+  done < "${tmp_wt_list}"
+
+  local name wt canon_wt branch ahead det_short det_head det_ahead status verdict size_kib size_h
+  local wt_total_kib=0 wt_count=0 detached_count=0 ephemeral_cleanable_count=0 orphan_count=0
+  if [ -d "${PRIMARY_WT_DIR}" ]; then
+    for wt in "${PRIMARY_WT_DIR}"/*; do
+      [ -e "${wt}" ] || [ -L "${wt}" ] || continue
+      name=$(basename "${wt}")
+      [ "${name}" != ".DS_Store" ] || continue
+      if [ -L "${wt}" ]; then
+        orphan_count=$((orphan_count + 1))
+        wt_count=$((wt_count + 1))
+        printf '%-42s %-8s %-42s %s\n' "${name}" "-" "(symlink)" "孤儿软链：未在 git worktree 登记"
+        continue
       fi
+      if [ ! -d "${wt}" ]; then
+        orphan_count=$((orphan_count + 1))
+        wt_count=$((wt_count + 1))
+        size_kib=$(dir_size_kib "${wt}")
+        wt_total_kib=$((wt_total_kib + size_kib))
+        size_h=$(format_kib_human "${size_kib}")
+        printf '%-42s %-8s %-42s %s\n' "${name}" "${size_h}" "(file)" "孤儿文件：未在 git worktree 登记"
+        continue
+      fi
+      wt_count=$((wt_count + 1))
+      size_kib=$(dir_size_kib "${wt}")
+      wt_total_kib=$((wt_total_kib + size_kib))
+      size_h=$(format_kib_human "${size_kib}")
+      canon_wt="$(canonicalize_existing_or_parent "${wt}" || echo "${wt}")"
+
+      if ! audit_path_in_nul_list "${canon_wt}" "${tmp_canon_reg}"; then
+        orphan_count=$((orphan_count + 1))
+        printf '%-42s %-8s %-42s %s\n' "${name}" "${size_h}" "(orphan)" "孤儿目录：未在 git worktree 登记"
+        continue
+      fi
+
+      branch=$(git -C "${wt}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+      if [ -z "${branch}" ]; then
+        printf '%-42s %-8s %-42s %s\n' "${name}" "${size_h}" "(unknown)" "保留：无法读取工作树状态"
+        continue
+      fi
+
+      local display_branch="${branch}" clean_cmd=""
+      if [ "${branch}" = "${DEFAULT_BRANCH}" ]; then
+        verdict="保留：分支是 ${DEFAULT_BRANCH}，需人工判断"
+      elif [ "${wt}" = "${ROOT}" ] || [ "${canon_wt}" = "${canon_root}" ]; then
+        verdict="保留：这是当前所在 worktree"
+      elif [ "${branch}" = "HEAD" ]; then
+        detached_count=$((detached_count + 1))
+        det_short=$(git -C "${wt}" rev-parse --short HEAD 2>/dev/null || echo "?")
+        det_head=$(git -C "${wt}" rev-parse --verify HEAD 2>/dev/null || true)
+        display_branch="HEAD@${det_short}"
+        if ! status="$(cleanup_worktree_status "${wt}")"; then
+          verdict="保留：无法读取工作树状态"
+        elif [ -n "${status}" ]; then
+          verdict="保留：游离 HEAD，有未提交改动"
+        elif [ -z "${det_head}" ]; then
+          verdict="保留：无法读取工作树状态"
+        else
+          det_ahead=$(git -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${det_head}" 2>/dev/null || echo "?")
+          if [ "${det_ahead}" = "0" ] && is_ephemeral_build_task "${name}"; then
+            ephemeral_cleanable_count=$((ephemeral_cleanable_count + 1))
+            verdict="游离构建树：已落入 ${remote_branch}，可清理"
+            clean_cmd="    清理: bash plugins/scripts/worktree.sh remove ${name} --ephemeral"
+          elif [ "${det_ahead}" = "0" ]; then
+            verdict="保留：分离 HEAD（已落入 ${remote_branch}），需要本次合入的 PR"
+            clean_cmd="    清理: bash plugins/scripts/worktree.sh remove ${name} --pr <n>"
+          else
+            verdict="保留：分离 HEAD（ahead=${det_ahead}）"
+          fi
+        fi
+      elif ! status="$(cleanup_worktree_status "${wt}")"; then
+        verdict="保留：无法读取工作树状态"
+      elif [ -n "${status}" ]; then
+        verdict="保留：有未提交改动"
+      else
+        ahead=$(git -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${branch}" 2>/dev/null || echo "?")
+        if [ "${ahead}" = "0" ]; then
+          verdict="待核对合入 PR"
+          clean_cmd="    清理: bash plugins/scripts/worktree.sh remove ${name} --pr <n>"
+        else
+          verdict="保留：ahead=${ahead}"
+        fi
+      fi
+      printf '%-42s %-8s %-42s %s\n' "${name}" "${size_h}" "${display_branch}" "${verdict}"
+      if [ -n "${clean_cmd}" ]; then
+        printf '%s\n' "${clean_cmd}"
+      fi
+    done
+  fi
+  local missing_wt="" missing_canon=""
+  while IFS= read -r -d '' entry; do
+    case "${entry}" in
+      worktree\ *)
+        missing_wt="${entry#worktree }"
+        missing_canon="$(canonicalize_existing_or_parent "${missing_wt}" || echo "${missing_wt}")"
+        if audit_is_direct_child "${missing_canon}" "${canon_wt_dir}" && [ ! -e "${missing_wt}" ] && [ ! -L "${missing_wt}" ]; then
+          wt_count=$((wt_count + 1))
+          printf '%-42s %-8s %-42s %s\n' "$(basename "${missing_wt}")" "-" "(missing)" "缺失目录（可运行 worktree.sh prune 清理登记）"
+        fi
+        ;;
+    esac
+  done < "${tmp_wt_list}"
+
+  echo
+  say "外置工作树（不在 .worktrees/ 下）"
+  local ext_wt="" ext_head="" ext_branch="" ext_detached=0 ext_canon=""
+  local external_count=0 ext_total_kib=0 ext_kib=0 ext_h="" ext_display="" ext_verdict="" ext_ahead=""
+  while IFS= read -r -d '' entry; do
+    if [ -z "${entry}" ]; then
+      if [ -n "${ext_wt}" ]; then
+        ext_canon="$(canonicalize_existing_or_parent "${ext_wt}" || echo "${ext_wt}")"
+        if [ "${ext_canon}" != "${canon_primary}" ] && ! audit_is_direct_child "${ext_canon}" "${canon_wt_dir}"; then
+          external_count=$((external_count + 1))
+          if [ ! -d "${ext_wt}" ]; then
+            printf '  %-52s %-8s %-32s %s\n' "${ext_wt}" "-" "(missing)" "缺失目录（可运行 worktree.sh prune 清理登记）"
+          else
+            ext_kib=$(dir_size_kib "${ext_wt}")
+            ext_total_kib=$((ext_total_kib + ext_kib))
+            ext_h=$(format_kib_human "${ext_kib}")
+            if [ "${ext_detached}" -eq 1 ]; then
+              ext_display="HEAD@${ext_head:0:7}"
+            else
+              ext_display="${ext_branch:-unknown}"
+            fi
+            if [ "${ext_canon}" = "${canon_root}" ]; then
+              ext_verdict="保留：这是当前所在 worktree"
+            elif ! status="$(cleanup_worktree_status "${ext_wt}")"; then
+              ext_verdict="保留：无法读取工作树状态"
+            elif [ -n "${status}" ]; then
+              ext_verdict="保留：有未提交改动"
+            elif [ "${ext_detached}" -eq 1 ]; then
+              if [ -n "${ext_head}" ]; then
+                ext_ahead=$(git -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${ext_head}" 2>/dev/null || echo "?")
+              else
+                ext_ahead="?"
+              fi
+              ext_verdict="外置游离 HEAD（ahead=${ext_ahead}）"
+            elif [ -z "${ext_branch}" ]; then
+              ext_verdict="保留：无法读取外置工作树分支"
+            else
+              ext_ahead=$(git -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${ext_branch}" 2>/dev/null || echo "?")
+              ext_verdict="外置分支（ahead=${ext_ahead}）"
+            fi
+            printf '  %-52s %-8s %-32s %s\n' "${ext_wt}" "${ext_h}" "${ext_display}" "${ext_verdict}"
+          fi
+        fi
+      fi
+      ext_wt=""
+      ext_head=""
+      ext_branch=""
+      ext_detached=0
+    else
+      case "${entry}" in
+        worktree\ *) ext_wt="${entry#worktree }" ;;
+        HEAD\ *)     ext_head="${entry#HEAD }" ;;
+        branch\ refs/heads/*) ext_branch="${entry#branch refs/heads/}" ;;
+        branch\ *)   ext_branch="${entry#branch }" ;;
+        detached)    ext_detached=1 ;;
+      esac
     fi
-    printf '%-46s %-46s %s\n' "${name}" "${branch}" "${verdict}"
-    if [ "${verdict}" = "待核对合入 PR" ]; then
-      printf '    清理: bash scripts/worktree.sh remove %s --pr <n>\n' "${name}"
+  done < "${tmp_wt_list}"
+  if [ "${external_count}" -eq 0 ]; then
+    echo "  (无)"
+  fi
+  rm -f -- "${tmp_wt_list}" "${tmp_canon_reg}"
+  trap - EXIT
+  unset _AUDIT_TMP_LIST _AUDIT_TMP_REG
+
+  echo
+  say "磁盘占用汇总"
+  local git_wt_meta_kib=0 root_tmp_kib=0 plugins_tmp_kib=0 dist_kib=0
+  if [ -d "${GIT_COMMON_DIR}/worktrees" ]; then
+    git_wt_meta_kib=$(dir_size_kib "${GIT_COMMON_DIR}/worktrees")
+  fi
+  echo "  .worktrees/ 总占用: $(format_kib_human "${wt_total_kib}")（共 ${wt_count} 个；游离 HEAD ${detached_count} 个，可清理临时构建树 ${ephemeral_cleanable_count} 个，孤儿 ${orphan_count} 个）"
+  echo "  .git/worktrees 元数据占用: $(format_kib_human "${git_wt_meta_kib}")"
+  if [ "${external_count}" -gt 0 ]; then
+    echo "  外置工作树总占用: $(format_kib_human "${ext_total_kib}")（共 ${external_count} 个）"
+  fi
+  if [ -d "${PRIMARY_ROOT}/.tmp" ]; then
+    root_tmp_kib=$(dir_size_kib "${PRIMARY_ROOT}/.tmp")
+  fi
+  if [ -d "${PRIMARY_ROOT}/plugins/.tmp" ]; then
+    plugins_tmp_kib=$(dir_size_kib "${PRIMARY_ROOT}/plugins/.tmp")
+  fi
+  if [ -d "${PRIMARY_ROOT}/app/dsh-desktop-next/dist" ]; then
+    dist_kib=$(dir_size_kib "${PRIMARY_ROOT}/app/dsh-desktop-next/dist")
+  fi
+  if [ "$((root_tmp_kib + plugins_tmp_kib + dist_kib))" -gt 0 ]; then
+    echo "  主目录产物占用: .tmp=$(format_kib_human "${root_tmp_kib}"), plugins/.tmp=$(format_kib_human "${plugins_tmp_kib}"), desktop dist=$(format_kib_human "${dist_kib}")"
+    echo "  提示：运行 node plugins/scripts/clean-tmp.mjs --stale --dry-run 预览超期（>7 天）临时与旧版构建产物。"
+  fi
+}
+
+is_ephemeral_build_task() {
+  local task="${1:-}"
+  [ "${#task}" -le 60 ] || return 1
+  printf '%s' "${task}" | grep -Eq "${EPHEMERAL_BUILD_RE}"
+}
+
+dir_size_kib() {
+  local target="${1:-}" raw
+  if [ ! -e "${target}" ]; then
+    echo "0"
+    return 0
+  fi
+  raw="$(du -sk "${target}" 2>/dev/null | awk 'NR==1 {print $1}' || true)"
+  case "${raw}" in
+    ""|*[!0-9]*) echo "0" ;;
+    *) echo "${raw}" ;;
+  esac
+}
+
+format_kib_human() {
+  local kib="${1:-0}"
+  awk -v k="${kib}" 'BEGIN {
+    if (k < 1024) { printf "%dK", k }
+    else if (k < 1048576) { printf "%.1fM", k / 1024 }
+    else { printf "%.1fG", k / 1048576 }
+  }'
+}
+
+audit_path_in_nul_list() {
+  local target="$1" list_file="$2" item
+  while IFS= read -r -d '' item; do
+    if [ "${item}" = "${target}" ]; then
+      return 0
     fi
-  done
+  done < "${list_file}"
+  return 1
+}
+
+audit_is_direct_child() {
+  local candidate="$1" parent="$2" rel
+  case "${candidate}" in
+    "${parent}/"*)
+      rel="${candidate#${parent}/}"
+      [ -n "${rel}" ] && [ "${rel#*/}" = "${rel}" ]
+      ;;
+    *) return 1 ;;
+  esac
 }
 
 # -----------------------------------------------------------------------------
@@ -476,6 +718,94 @@ cmd_list() {
   echo
 }
 
+cmd_run_build() {
+  local name="${1:-}"
+  shift || true
+  [ -n "${name}" ] || die "usage: worktree.sh run-build <name> [--ref <git-ref>] [--keep] -- <command...>"
+  validate_task "${name}"
+  is_ephemeral_build_task "${name}" || die "ephemeral build name must match release-build-*, dev-build-*, or smoke-build-*: ${name}"
+
+  local ref="" ref_explicit=0 keep=0 saw_sep=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --)
+        shift
+        saw_sep=1
+        break
+        ;;
+      --ref)
+        shift
+        [ $# -gt 0 ] && [ -n "$1" ] || die "missing argument for --ref"
+        ref="$1"
+        ref_explicit=1
+        ;;
+      --ref=*)
+        ref="${1#--ref=}"
+        [ -n "${ref}" ] || die "missing argument for --ref"
+        ref_explicit=1
+        ;;
+      --keep)
+        keep=1
+        ;;
+      --discard | --force | --abandon)
+        die "${1} is not supported; ephemeral build cleanup uses verified git worktree removal"
+        ;;
+      *)
+        die "unknown flag before --: $1 (usage: worktree.sh run-build <name> [--ref <git-ref>] [--keep] -- <command...>)"
+        ;;
+    esac
+    shift
+  done
+
+  [ "${saw_sep}" -eq 1 ] && [ $# -ge 1 ] || die "run-build requires -- <command...>"
+
+  local commit=""
+  if [ "${ref_explicit}" -eq 1 ]; then
+    commit=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${ref}^{commit}" 2>/dev/null) \
+      || die "cannot resolve ref: ${ref}"
+  else
+    ref="${REMOTE}/${DEFAULT_BRANCH}"
+    if ! commit=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${ref}^{commit}" 2>/dev/null); then
+      if commit=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${DEFAULT_BRANCH}^{commit}" 2>/dev/null); then
+        ref="${DEFAULT_BRANCH}"
+      else
+        die "cannot resolve default ref (${REMOTE}/${DEFAULT_BRANCH} or ${DEFAULT_BRANCH})"
+      fi
+    fi
+  fi
+
+  mkdir -p "${PRIMARY_WT_DIR}"
+  local wt="${PRIMARY_WT_DIR}/${name}"
+  if [ -e "${wt}" ] || [ -L "${wt}" ]; then
+    die "ephemeral build worktree already exists: ${wt#${PRIMARY_ROOT}/}"
+  fi
+
+  say "creating detached ephemeral build worktree ${wt#${PRIMARY_ROOT}/} at ${ref} (${commit:0:12})"
+  git -C "${PRIMARY_ROOT}" worktree add --detach -- "${wt}" "${commit}" || die "git worktree add --detach failed"
+
+  local cmd_status=0
+  (
+    cd "${wt}" || exit 126
+    OMNIMUX_BUILD_WORKTREE="${wt}" OMNIMUX_BUILD_NAME="${name}" "$@"
+  ) || cmd_status=$?
+
+  if [ "${cmd_status}" -ne 0 ]; then
+    echo "worktree.sh: build command failed (exit ${cmd_status}); retained ephemeral worktree ${wt#${PRIMARY_ROOT}/} for inspection" >&2
+    return "${cmd_status}"
+  fi
+  if [ "${keep}" -eq 1 ]; then
+    say "build succeeded; retained ephemeral worktree (--keep): ${wt#${PRIMARY_ROOT}/}"
+    return 0
+  fi
+
+  if remove_verified_task_worktree "${wt}" "" "" "${commit}" ephemeral-build; then
+    say "done: ephemeral build worktree ${name} auto-removed"
+    return 0
+  fi
+  echo "worktree.sh: build succeeded, but ephemeral worktree ${wt#${PRIMARY_ROOT}/} was retained because post-build safety checks failed" >&2
+  return 1
+}
+
 # ---------------------------------------------------------------------------
 # 自动物化与实机热重载辅助函数（Post-Merge Auto-Materialize & Live Reload）
 # 合并一旦确认，改到已安装插件的提交必须装进开发版。两条收尾都走这里：
@@ -730,11 +1060,11 @@ cleanup_worktree_status() {
   git -C "$1" status --porcelain --untracked-files=normal --ignore-submodules=none
 }
 
-worktree_git_operation() {
-  local git_dir sentinel
-  git_dir=$(git -C "$1" rev-parse --absolute-git-dir) || return 1
+git_dir_operation() {
+  local git_dir="$1" sentinel
   [ -r "${git_dir}" ] && [ -x "${git_dir}" ] || return 1
-  for sentinel in MERGE_HEAD MERGE_AUTOSTASH REBASE_HEAD CHERRY_PICK_HEAD REVERT_HEAD \
+  # Git may leave REBASE_HEAD behind after a finished rebase; active or paused rebases own rebase-merge or rebase-apply.
+  for sentinel in MERGE_HEAD MERGE_AUTOSTASH CHERRY_PICK_HEAD REVERT_HEAD \
       SQUASH_MSG BISECT_START BISECT_LOG rebase-merge rebase-apply sequencer index.lock \
       NOTES_MERGE_WORKTREE NOTES_MERGE_PARTIAL NOTES_MERGE_REF NOTES_EDITMSG; do
     if [ -e "${git_dir}/${sentinel}" ] || [ -L "${git_dir}/${sentinel}" ]; then
@@ -742,6 +1072,12 @@ worktree_git_operation() {
       return 0
     fi
   done
+}
+
+worktree_git_operation() {
+  local git_dir
+  git_dir=$(git -C "$1" rev-parse --absolute-git-dir) || return 1
+  git_dir_operation "${git_dir}"
 }
 
 check_cleanup_registration() {
@@ -989,8 +1325,398 @@ verify_cleanup_landing() {
   say "PR #${number}: replay matches the landed tree and the target history is verified"
 }
 
+CLEANUP_SUBMODULE_FORCE=0
+CLEANUP_VERIFIED_SUBMODULES=""
+
+worktree_is_locked() {
+  local wt="$1" tmp_list entry in_record=0 found=0 locked=1
+  tmp_list="$(mktemp "${TMPDIR:-/tmp}/omnimux-wt-list.XXXXXXXX")" || return 2
+  if ! git -C "${PRIMARY_ROOT}" worktree list --porcelain -z > "${tmp_list}" 2>/dev/null; then
+    rm -f -- "${tmp_list}"
+    return 2
+  fi
+  while IFS= read -r -d '' entry; do
+    if [ -z "${entry}" ]; then
+      in_record=0
+    elif [ "${entry}" = "worktree ${wt}" ]; then
+      in_record=1
+      found=1
+    elif [ "${in_record}" -eq 1 ]; then
+      case "${entry}" in
+        locked|"locked "*) locked=0 ;;
+      esac
+    fi
+  done < "${tmp_list}"
+  rm -f -- "${tmp_list}"
+  [ "${found}" -eq 1 ] || return 2
+  return "${locked}"
+}
+
+canonicalize_existing_or_parent() {
+  local p="$1" tail="" dir resolved
+  if [ -d "${p}" ]; then
+    (cd -P "${p}" 2>/dev/null && pwd -P) && return 0
+    return 1
+  fi
+  dir="${p}"
+  while [ "${dir}" != "/" ] && [ "${dir}" != "." ]; do
+    if [ -d "${dir}" ]; then
+      resolved="$(cd -P "${dir}" 2>/dev/null && pwd -P)" || return 1
+      if [ -n "${tail}" ]; then
+        printf '%s/%s\n' "${resolved%/}" "${tail}"
+      else
+        printf '%s\n' "${resolved}"
+      fi
+      return 0
+    fi
+    if [ -n "${tail}" ]; then
+      tail="$(basename "${dir}")/${tail}"
+    else
+      tail="$(basename "${dir}")"
+    fi
+    dir="$(dirname "${dir}")"
+  done
+  printf '%s\n' "${p}"
+}
+
+declared_submodule_records() {
+  local wt="$1" cfg_status=0 tmp_cfg entry key subpath name tree_line meta oid tree_path
+  if ! git -C "${wt}" cat-file -e HEAD:.gitmodules 2>/dev/null; then
+    return 0
+  fi
+  tmp_cfg="$(mktemp "${TMPDIR:-/tmp}/omnimux-gitmodules.XXXXXXXX")" || return 1
+  git -C "${wt}" config --blob HEAD:.gitmodules --null --get-regexp '^submodule\..*\.path$' > "${tmp_cfg}" 2>/dev/null || cfg_status=$?
+  if [ "${cfg_status}" -eq 1 ]; then
+    rm -f -- "${tmp_cfg}"
+    return 0
+  elif [ "${cfg_status}" -ne 0 ]; then
+    rm -f -- "${tmp_cfg}"
+    echo "worktree.sh: cannot read HEAD:.gitmodules in ${wt}; worktree and branch retained" >&2
+    return 1
+  fi
+  while IFS= read -r -d '' entry; do
+    [ -n "${entry}" ] || continue
+    key="${entry%%$'\n'*}"
+    subpath="${entry#*$'\n'}"
+    [ "${key}" != "${entry}" ] || continue
+    name="${key#submodule.}"
+    name="${name%.path}"
+    if [ -z "${name}" ] || [ -z "${subpath}" ]; then
+      rm -f -- "${tmp_cfg}"
+      echo "worktree.sh: invalid submodule declaration in ${wt}/.gitmodules; worktree and branch retained" >&2
+      return 1
+    fi
+    case "${name}" in
+      *[$'\t'$'\n']*)
+        rm -f -- "${tmp_cfg}"
+        echo "worktree.sh: unsafe declared submodule name in ${wt}; worktree and branch retained" >&2
+        return 1
+        ;;
+    esac
+    case "${subpath}" in
+      /*|*/|..|../*|*/..|*/../*|*[$'\t'$'\n']*)
+        rm -f -- "${tmp_cfg}"
+        echo "worktree.sh: unsafe declared submodule path '${subpath}' in ${wt}; worktree and branch retained" >&2
+        return 1
+        ;;
+    esac
+    tree_line=""
+    IFS= read -r -d '' tree_line < <(git -C "${wt}" ls-tree --full-tree -z HEAD -- "${subpath}" 2>/dev/null) || true
+    case "${tree_line}" in
+      "160000 commit "*)
+        meta="${tree_line%%$'\t'*}"
+        tree_path="${tree_line#*$'\t'}"
+        oid="${meta#160000 commit }"
+        if [ "${tree_path}" = "${subpath}" ] && [[ "${oid}" =~ ^[0-9a-f]{40}$ ]]; then
+          printf '%s\t%s\t%s\n' "${name}" "${subpath}" "${oid}"
+        fi
+        ;;
+    esac
+  done < "${tmp_cfg}"
+  rm -f -- "${tmp_cfg}"
+}
+
+check_submodule_alternates_dependents() {
+  local wt="$1" git_dir="$2" common_dir canon_git_dir canon_wt sib canon_sib alt_file obj_dir alt_line resolved_alt canon_alt
+  common_dir="$(git -C "${PRIMARY_ROOT}" rev-parse --git-common-dir 2>/dev/null || echo "${PRIMARY_ROOT}/.git")"
+  case "${common_dir}" in
+    /*) ;;
+    *) common_dir="${PRIMARY_ROOT}/${common_dir}" ;;
+  esac
+  canon_git_dir="$(canonicalize_existing_or_parent "${git_dir}")" || {
+    echo "worktree.sh: cannot resolve canonical Git directory for ${wt}; worktree and branch retained" >&2
+    return 1
+  }
+  canon_wt="$(canonicalize_existing_or_parent "${wt}")" || {
+    echo "worktree.sh: cannot resolve canonical path for ${wt}; worktree and branch retained" >&2
+    return 1
+  }
+
+  check_alternates_in_dir() {
+    local scan_dir="$1" tmp_alt
+    [ -d "${scan_dir}" ] || return 0
+    tmp_alt="$(mktemp "${TMPDIR:-/tmp}/omnimux-alternates.XXXXXXXX")" || return 1
+    if ! find "${scan_dir}" -name alternates \( -type f -o -type l \) -print0 > "${tmp_alt}" 2>/dev/null; then
+      rm -f -- "${tmp_alt}"
+      printf 'worktree.sh: cannot scan alternates in %s; worktree and branch retained\n' "${scan_dir}" >&2
+      return 1
+    fi
+    while IFS= read -r -d '' alt_file; do
+      [ -r "${alt_file}" ] || {
+        rm -f -- "${tmp_alt}"
+        printf 'worktree.sh: cannot inspect alternates at %s; worktree and branch retained\n' "${alt_file}" >&2
+        return 1
+      }
+      # Per gitrepository-layout(5), objects/info/alternates paths resolve relative to objects/.
+      obj_dir="$(dirname "$(dirname "${alt_file}")")"
+      while IFS= read -r alt_line || [ -n "${alt_line}" ]; do
+        alt_line="${alt_line%$'\r'}"
+        case "${alt_line}" in
+          ""|\#*) continue ;;
+        esac
+        case "${alt_line}" in
+          /*) resolved_alt="${alt_line}" ;;
+          *) resolved_alt="${obj_dir}/${alt_line}" ;;
+        esac
+        canon_alt="$(canonicalize_existing_or_parent "${resolved_alt}")" || {
+          rm -f -- "${tmp_alt}"
+          printf 'worktree.sh: cannot resolve alternate target %s from %s; worktree and branch retained\n' "${resolved_alt}" "${alt_file}" >&2
+          return 1
+        }
+        case "${canon_alt}" in
+          "${canon_git_dir}"|"${canon_git_dir}"/*|"${canon_wt}"|"${canon_wt}"/*)
+            rm -f -- "${tmp_alt}"
+            printf 'worktree.sh: %s alternates depends on %s; worktree and branch retained\n' "${alt_file}" "${wt}" >&2
+            return 1
+            ;;
+        esac
+      done < "${alt_file}"
+    done < "${tmp_alt}"
+    rm -f -- "${tmp_alt}"
+  }
+
+  check_alternates_in_dir "${common_dir}/modules" || return 1
+  if [ -d "${common_dir}/worktrees" ]; then
+    for sib in "${common_dir}/worktrees"/*; do
+      [ -e "${sib}" ] || [ -L "${sib}" ] || continue
+      [ -d "${sib}" ] || continue
+      canon_sib="$(canonicalize_existing_or_parent "${sib}")" || {
+        printf 'worktree.sh: cannot resolve sibling worktree gitdir %s; worktree and branch retained\n' "${sib}" >&2
+        return 1
+      }
+      [ "${canon_sib}" != "${canon_git_dir}" ] || continue
+      check_alternates_in_dir "${sib}" || return 1
+    done
+  fi
+}
+
+verify_clean_declared_submodule() {
+  local wt="$1" subpath="$2" expected_oid="$3" expected_name="$4" git_dir="$5"
+  local sub_wt="${wt}/${subpath}" sub_op sub_status sub_sparse sub_head sm_status
+  local sub_git_dir canon_sub_git_dir canon_expected_mod_dir
+  if [ -L "${sub_wt}" ] || [ ! -d "${sub_wt}" ]; then
+    echo "worktree.sh: declared submodule ${subpath} in ${wt} is not a directory; worktree and branch retained" >&2
+    return 1
+  fi
+  if [ -L "${sub_wt}/.git" ] || [ ! -f "${sub_wt}/.git" ]; then
+    echo "worktree.sh: declared submodule ${subpath}/.git in ${wt} must be a regular gitfile; worktree and branch retained" >&2
+    return 1
+  fi
+  if ! sub_git_dir="$(git -C "${sub_wt}" rev-parse --absolute-git-dir 2>/dev/null)" ||
+     ! canon_sub_git_dir="$(canonicalize_existing_or_parent "${sub_git_dir}")" ||
+     ! canon_expected_mod_dir="$(canonicalize_existing_or_parent "${git_dir}/modules/${expected_name}")" ||
+     [ "${canon_sub_git_dir}" != "${canon_expected_mod_dir}" ]; then
+    echo "worktree.sh: declared submodule ${subpath} gitdir in ${wt} does not point to this worktree's module metadata; worktree and branch retained" >&2
+    return 1
+  fi
+  if ! sub_op="$(worktree_git_operation "${sub_wt}")"; then
+    echo "worktree.sh: cannot inspect Git operation state for submodule ${subpath} in ${wt}; worktree and branch retained" >&2
+    return 1
+  fi
+  if [ -n "${sub_op}" ]; then
+    echo "worktree.sh: submodule ${subpath} in ${wt} has an in-progress git operation (${sub_op}); worktree and branch retained" >&2
+    return 1
+  fi
+  if ! sub_status="$(cleanup_worktree_status "${sub_wt}")"; then
+    echo "worktree.sh: cannot read status of submodule ${subpath} in ${wt}; worktree and branch retained" >&2
+    return 1
+  fi
+  if [ -n "${sub_status}" ]; then
+    echo "worktree.sh: submodule ${subpath} in ${wt} has uncommitted changes; worktree and branch retained" >&2
+    return 1
+  fi
+  if ! sub_sparse="$(git -C "${sub_wt}" config --bool --default=false --get core.sparseCheckout)" ||
+     ! git -C "${sub_wt}" ls-files -v -z | check_cleanup_index_entries "${sub_wt}" "${sub_sparse}" |
+          check_cleanup_sparse_omissions "${sub_wt}"; then
+    echo "worktree.sh: cannot verify the Git index for submodule ${subpath} in ${wt}; worktree and branch retained" >&2
+    return 1
+  fi
+  if ! sub_head="$(git -C "${sub_wt}" rev-parse --verify HEAD 2>/dev/null)" || [ "${sub_head}" != "${expected_oid}" ]; then
+    echo "worktree.sh: submodule ${subpath} HEAD in ${wt} does not match committed gitlink; worktree and branch retained" >&2
+    return 1
+  fi
+  if ! sm_status="$(git -C "${wt}" submodule status -- "${subpath}" 2>/dev/null)"; then
+    echo "worktree.sh: cannot read submodule status for ${subpath} in ${wt}; worktree and branch retained" >&2
+    return 1
+  fi
+  case "${sm_status}" in
+    " ${expected_oid} ${subpath}"|" ${expected_oid} ${subpath} ("*) : ;;
+    *)
+      echo "worktree.sh: submodule ${subpath} status in ${wt} is not clean (${sm_status}); worktree and branch retained" >&2
+      return 1
+      ;;
+  esac
+}
+
+verify_declared_modules_tree() {
+  local dir="$1" modules_root="$2" declared="$3" entry rel is_exact is_prefix d_name d_path d_oid tmp_mod_git mod_op
+  [ -r "${dir}" ] && [ -x "${dir}" ] || {
+    echo "worktree.sh: cannot inspect submodule metadata directory ${dir}; worktree and branch retained" >&2
+    return 1
+  }
+  for entry in "${dir}"/* "${dir}"/.[!.]* "${dir}"/..?*; do
+    [ -e "${entry}" ] || [ -L "${entry}" ] || continue
+    rel="${entry#${modules_root}/}"
+    is_exact=0
+    is_prefix=0
+    while IFS=$'\t' read -r d_name d_path d_oid; do
+      [ -n "${d_name}" ] || continue
+      if [ "${d_name}" = "${rel}" ]; then
+        is_exact=1
+        break
+      fi
+      case "${d_name}" in
+        "${rel}/"*) is_prefix=1 ;;
+      esac
+    done <<< "${declared}"
+
+    if [ "${is_exact}" -eq 1 ]; then
+      if [ -L "${entry}" ] || [ ! -d "${entry}" ] ||
+         [ -L "${entry}/HEAD" ] || [ ! -f "${entry}/HEAD" ] ||
+         [ -L "${entry}/objects" ] || [ ! -d "${entry}/objects" ] ||
+         [ -L "${entry}/refs" ] || [ ! -d "${entry}/refs" ]; then
+        echo "worktree.sh: ${entry} is not a valid submodule gitdir; worktree and branch retained" >&2
+        return 1
+      fi
+      if [ -e "${entry}/modules" ] || [ -L "${entry}/modules" ]; then
+        echo "worktree.sh: ${entry} contains nested submodule metadata; worktree and branch retained" >&2
+        return 1
+      fi
+      tmp_mod_git="$(mktemp "${TMPDIR:-/tmp}/omnimux-mod-git.XXXXXXXX")" || return 1
+      if ! find "${entry}" -name .git -print0 > "${tmp_mod_git}" 2>/dev/null; then
+        rm -f -- "${tmp_mod_git}"
+        echo "worktree.sh: cannot scan submodule metadata ${entry}; worktree and branch retained" >&2
+        return 1
+      fi
+      if [ -s "${tmp_mod_git}" ]; then
+        rm -f -- "${tmp_mod_git}"
+        echo "worktree.sh: unexpected nested Git metadata in ${entry}; worktree and branch retained" >&2
+        return 1
+      fi
+      rm -f -- "${tmp_mod_git}"
+      if ! mod_op="$(git_dir_operation "${entry}")"; then
+        echo "worktree.sh: cannot inspect submodule metadata state for ${rel}; worktree and branch retained" >&2
+        return 1
+      fi
+      if [ -n "${mod_op}" ]; then
+        echo "worktree.sh: submodule ${rel} has an in-progress git operation (${mod_op}); worktree and branch retained" >&2
+        return 1
+      fi
+    elif [ "${is_prefix}" -eq 1 ]; then
+      if [ -L "${entry}" ] || [ ! -d "${entry}" ]; then
+        echo "worktree.sh: unexpected file or symlink in submodule metadata path ${entry}; worktree and branch retained" >&2
+        return 1
+      fi
+      verify_declared_modules_tree "${entry}" "${modules_root}" "${declared}" || return 1
+    else
+      echo "worktree.sh: undeclared submodule metadata entry ${entry}; worktree and branch retained" >&2
+      return 1
+    fi
+  done
+}
+
+inspect_nested_git_and_submodules() {
+  local wt="$1" git_dir declared entry rel matched_oid matched_name d_name d_path d_oid has_verified_sub=0
+  local tmp_nested
+  CLEANUP_SUBMODULE_FORCE=0
+  CLEANUP_VERIFIED_SUBMODULES=""
+
+  git_dir=$(git -C "${wt}" rev-parse --absolute-git-dir) || {
+    echo "worktree.sh: cannot inspect Git directory for ${wt}; worktree and branch retained" >&2
+    return 1
+  }
+  declared="$(declared_submodule_records "${wt}")" || return 1
+
+  tmp_nested="$(mktemp "${TMPDIR:-/tmp}/omnimux-nested-git.XXXXXXXX")" || return 1
+  if ! find "${wt}" -mindepth 2 -name .git -print0 > "${tmp_nested}" 2>/dev/null; then
+    rm -f -- "${tmp_nested}"
+    echo "worktree.sh: cannot check ${wt} for nested Git checkouts; worktree and branch retained" >&2
+    return 1
+  fi
+  while IFS= read -r -d '' entry; do
+    [ -n "${entry}" ] || continue
+    rel="${entry#${wt}/}"
+    rel="${rel%/.git}"
+    matched_oid=""
+    matched_name=""
+    if [ -n "${declared}" ]; then
+      while IFS=$'\t' read -r d_name d_path d_oid; do
+        if [ "${d_path}" = "${rel}" ]; then
+          matched_name="${d_name}"
+          matched_oid="${d_oid}"
+          break
+        fi
+      done <<< "${declared}"
+    fi
+    if [ -z "${matched_oid}" ]; then
+      rm -f -- "${tmp_nested}"
+      printf 'worktree.sh: %s contains a nested Git checkout at %s; worktree and branch retained\n' "${wt}" "${entry%/.git}" >&2
+      return 1
+    fi
+    if ! verify_clean_declared_submodule "${wt}" "${rel}" "${matched_oid}" "${matched_name}" "${git_dir}"; then
+      rm -f -- "${tmp_nested}"
+      return 1
+    fi
+    if [ -n "${CLEANUP_VERIFIED_SUBMODULES}" ]; then
+      CLEANUP_VERIFIED_SUBMODULES="${CLEANUP_VERIFIED_SUBMODULES}"$'\n'"${rel}"$'\t'"${matched_oid}"$'\t'"${matched_name}"$'\t'"${git_dir}"
+    else
+      CLEANUP_VERIFIED_SUBMODULES="${rel}"$'\t'"${matched_oid}"$'\t'"${matched_name}"$'\t'"${git_dir}"
+    fi
+    has_verified_sub=1
+  done < "${tmp_nested}"
+  rm -f -- "${tmp_nested}"
+
+  if [ -L "${git_dir}/modules" ]; then
+    echo "worktree.sh: ${wt} has symlinked submodule metadata at ${git_dir}/modules; worktree and branch retained" >&2
+    return 1
+  fi
+  if [ -d "${git_dir}/modules" ]; then
+    if [ -z "${declared}" ]; then
+      echo "worktree.sh: ${wt} has undeclared submodule metadata in ${git_dir}/modules; worktree and branch retained" >&2
+      return 1
+    fi
+    verify_declared_modules_tree "${git_dir}/modules" "${git_dir}/modules" "${declared}" || return 1
+    has_verified_sub=1
+  fi
+
+  if [ "${has_verified_sub}" -eq 1 ]; then
+    check_submodule_alternates_dependents "${wt}" "${git_dir}" || return 1
+    CLEANUP_SUBMODULE_FORCE=1
+  fi
+}
+
 remove_verified_task_worktree() {
-  local wt="$1" branch="$2" head="$3" checkout="$4" observed attached registered nested sparse operation
+  local wt="$1" branch="$2" head="$3" checkout="$4" mode="${5:-task}" observed attached registered sparse operation
+  local use_force=0 lock_status=0 sm_entry sm_path sm_oid sm_name sm_git_dir
+  if [ "${mode}" = "ephemeral-build" ]; then
+    if [ -n "${branch}" ] || [ -n "${head}" ] || [ -z "${checkout}" ]; then
+      echo "worktree.sh: invalid ephemeral build cleanup arguments for ${wt}; worktree retained" >&2
+      return 1
+    fi
+  elif [ "${mode}" != "task" ]; then
+    echo "worktree.sh: unknown cleanup mode ${mode}; worktree retained" >&2
+    return 1
+  fi
   require_clean_task_worktree "${wt}" remove || return 1
   if ! sparse=$(git -C "${wt}" config --bool --default=false --get core.sparseCheckout) ||
      ! git -C "${wt}" ls-files -v -z | check_cleanup_index_entries "${wt}" "${sparse}" |
@@ -999,26 +1725,41 @@ remove_verified_task_worktree() {
     return 1
   fi
   # Git can remove ignored directories recursively, including another repo's checkout.
-  if ! nested=$(find "${wt}" -mindepth 2 -name .git -print -quit); then
-    echo "worktree.sh: cannot check ${wt} for nested Git checkouts; worktree and branch retained" >&2
-    return 1
-  fi
-  if [ -n "${nested}" ]; then
-    echo "worktree.sh: ${wt} contains a nested Git checkout at ${nested%/.git}; worktree and branch retained" >&2
-    return 1
-  fi
+  inspect_nested_git_and_submodules "${wt}" || return 1
   observed=$(git -C "${wt}" rev-parse --verify HEAD) || return 1
   attached=$(git -C "${wt}" symbolic-ref --quiet --short HEAD) || attached=""
-  if [ "${observed}" != "${checkout}" ] || { [ -n "${attached}" ] && [ "${attached}" != "${branch}" ]; } ||
-     [ "$(git -C "${PRIMARY_ROOT}" show-ref --verify --hash "refs/heads/${branch}")" != "${head}" ]; then
-    echo "worktree.sh: task revisions changed after verification; worktree and branch retained" >&2
-    return 1
-  fi
-  if [ -z "${attached}" ]; then
-    if ! registered=$(git -C "${PRIMARY_ROOT}" worktree list --porcelain) ||
-       grep -Fxq "branch refs/heads/${branch}" <<< "${registered}"; then
-      echo "worktree.sh: cannot confirm the detached task owns ${branch}; worktree and branch retained" >&2
+  if [ "${mode}" = "ephemeral-build" ]; then
+    if [ "${observed}" != "${checkout}" ] || [ -n "${attached}" ]; then
+      echo "worktree.sh: ephemeral build checkout moved or attached a branch after verification; worktree retained" >&2
       return 1
+    fi
+  else
+    if [ "${observed}" != "${checkout}" ] || { [ -n "${attached}" ] && [ "${attached}" != "${branch}" ]; } ||
+       [ "$(git -C "${PRIMARY_ROOT}" show-ref --verify --hash "refs/heads/${branch}")" != "${head}" ]; then
+      echo "worktree.sh: task revisions changed after verification; worktree and branch retained" >&2
+      return 1
+    fi
+    if [ -z "${attached}" ]; then
+      if ! registered=$(git -C "${PRIMARY_ROOT}" worktree list --porcelain) ||
+         grep -Fxq "branch refs/heads/${branch}" <<< "${registered}"; then
+        echo "worktree.sh: cannot confirm the detached task owns ${branch}; worktree and branch retained" >&2
+        return 1
+      fi
+    fi
+  fi
+
+  if [ "${CLEANUP_SUBMODULE_FORCE:-0}" -eq 1 ]; then
+    worktree_is_locked "${wt}" || lock_status=$?
+    if [ "${lock_status}" -eq 1 ]; then
+      require_clean_task_worktree "${wt}" remove || return 1
+      if [ -n "${CLEANUP_VERIFIED_SUBMODULES:-}" ]; then
+        while IFS= read -r sm_entry; do
+          [ -n "${sm_entry}" ] || continue
+          IFS=$'\t' read -r sm_path sm_oid sm_name sm_git_dir <<< "${sm_entry}"
+          verify_clean_declared_submodule "${wt}" "${sm_path}" "${sm_oid}" "${sm_name}" "${sm_git_dir}" || return 1
+        done <<< "${CLEANUP_VERIFIED_SUBMODULES}"
+      fi
+      use_force=1
     fi
   fi
 
@@ -1031,17 +1772,28 @@ remove_verified_task_worktree() {
     echo "worktree.sh: ${wt} has an in-progress git operation (${operation}); worktree and branch retained" >&2
     return 1
   fi
-  say "git worktree remove ${wt}"
-  if ! git -C "${PRIMARY_ROOT}" worktree remove -- "${wt}"; then
-    echo "worktree.sh: Git could not remove ${wt}; retained branch ${branch}" >&2
-    return 1
+  if [ "${use_force}" -eq 1 ]; then
+    say "git worktree remove --force ${wt} (verified clean declared submodule)"
+    if ! git -C "${PRIMARY_ROOT}" worktree remove --force -- "${wt}"; then
+      echo "worktree.sh: Git could not remove ${wt}${branch:+; retained branch ${branch}}" >&2
+      return 1
+    fi
+  else
+    say "git worktree remove ${wt}"
+    if ! git -C "${PRIMARY_ROOT}" worktree remove -- "${wt}"; then
+      echo "worktree.sh: Git could not remove ${wt}${branch:+; retained branch ${branch}}" >&2
+      return 1
+    fi
   fi
   if [ -e "${wt}" ] || ! registered=$(git -C "${PRIMARY_ROOT}" worktree list --porcelain) ||
      grep -Fxq "worktree ${wt}" <<< "${registered}"; then
-    echo "worktree.sh: cannot confirm worktree removal; retained branch ${branch}" >&2
+    echo "worktree.sh: cannot confirm worktree removal${branch:+; retained branch ${branch}}" >&2
     return 1
   fi
   sag_forget_worktree "${wt}"
+  if [ "${mode}" = "ephemeral-build" ]; then
+    return 0
+  fi
   if [ "$(git -C "${PRIMARY_ROOT}" show-ref --verify --hash "refs/heads/${branch}")" != "${head}" ] ||
      ! git -C "${PRIMARY_ROOT}" branch -d -- "${branch}"; then
     echo "worktree.sh: removed worktree; retained branch ${branch}" >&2
@@ -1118,11 +1870,14 @@ cmd_remove() {
   local -x GIT_NO_REPLACE_OBJECTS=1
   local task="$1"
   shift || true
-  local pr_number="" sync_dev=0
+  local pr_number="" sync_dev=0 ephemeral=0
 
   while [ $# -gt 0 ]; do
     case "$1" in
       --discard | --abandon | --force) die "${1} is not supported; cleanup uses Git's normal deletion checks" ;;
+      --ephemeral)
+        ephemeral=1
+        ;;
       --pr)
         shift
         [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || die "--pr requires a merged PR number"
@@ -1133,6 +1888,30 @@ cmd_remove() {
     esac
     shift
   done
+
+  if [ "${ephemeral}" -eq 1 ]; then
+    [ -z "${pr_number}" ] || die "--ephemeral cannot be combined with --pr"
+    validate_task "${task}"
+    is_ephemeral_build_task "${task}" || die "--ephemeral only allows release-build-*, dev-build-*, or smoke-build-* worktrees: ${task}"
+    local wt="${PRIMARY_WT_DIR}/${task}" canon_wt canon_primary canon_root checkout target
+    [ -d "${wt}" ] && [ ! -L "${wt}" ] || die "ephemeral build worktree not found in .worktrees/: ${task}"
+    canon_wt="$(canonicalize_existing_or_parent "${wt}" || echo "${wt}")"
+    canon_primary="$(canonicalize_existing_or_parent "${PRIMARY_ROOT}" || echo "${PRIMARY_ROOT}")"
+    canon_root="$(canonicalize_existing_or_parent "${ROOT}" || echo "${ROOT}")"
+    if [ "${canon_wt}" = "${canon_primary}" ] || [ "${canon_wt}" = "${canon_root}" ]; then
+      die "cannot remove the current or primary checkout"
+    fi
+    if git -C "${wt}" symbolic-ref --quiet HEAD >/dev/null 2>&1; then
+      die "ephemeral worktree ${task} is attached to a branch; use normal PR removal instead"
+    fi
+    checkout=$(git -C "${wt}" rev-parse --verify HEAD) || die "cannot read detached checkout for ${task}"
+    target=$(fetch_cleanup_target) || exit 1
+    git -C "${PRIMARY_ROOT}" merge-base --is-ancestor "${checkout}" "${target}" \
+      || die "detached commit ${checkout} is not merged into ${REMOTE}/${DEFAULT_BRANCH}; worktree retained"
+    remove_verified_task_worktree "${wt}" "" "" "${checkout}" ephemeral-build || exit 1
+    say "done: ephemeral build worktree ${task} removed"
+    return 0
+  fi
 
   local wt branch pr_head pr_merge checkout github_repo target record
   validate_task "${task}"
@@ -2000,13 +2779,19 @@ Usage:
   worktree.sh new <task> [base] [--type ...] create .worktrees/<task>
   worktree.sh auto-new <issue_id>            fetch GitHub Issue and create worktree automatically
   worktree.sh list                           show active worktrees and dirty counts
-  worktree.sh audit                          list merged worktrees safe to clean (read-only)
+  worktree.sh audit                          list merged/detached/external worktrees & disk usage (read-only)
+  worktree.sh run-build <name> [--ref <ref>] [--keep] -- <cmd...>
+                                             run build/smoke in detached .worktrees/<name> and auto-remove on exit 0
   worktree.sh rescue-primary [--task <name>] [--no-sync] atomically move blocking primary dirty changes into an isolated worktree, verify, clean primary, and ff-only sync
   worktree.sh ship <task> --pr <num> [--keep-worktree] verify matching PR MERGED, sync ${DEFAULT_BRANCH}, materialize Dev, and clean worktree
-  worktree.sh remove <task> [--pr <num>]     safely remove a merged worktree and its local branch
+  worktree.sh remove <task> [--pr <num>|--ephemeral]     safely remove a merged worktree (or detached ephemeral build worktree)
   worktree.sh prune                          drop stale worktree records & list safe-to-delete branches
   worktree.sh clean                         batch clean worktrees with a unique verified merged PR
   worktree.sh help
+
+Flags (run-build):
+  --ref <git-ref>  detached commit/branch/tag to build (default: ${REMOTE}/${DEFAULT_BRANCH})
+  --keep           preserve ephemeral build worktree even if command succeeds
 
 Flags (rescue-primary):
   --task <name>    explicit ASCII kebab-case task name for .worktrees/<name>
@@ -2016,7 +2801,8 @@ Flags (ship):
   --keep-worktree  preserve worktree directory and branch after successful merge and materialization
 
 Flags (remove):
-  --pr <num>  verify the specified merged PR (required for detached worktrees)
+  --pr <num>       verify the specified merged PR (required for detached task worktrees)
+  --ephemeral      safely remove a clean detached release-build-*/dev-build-*/smoke-build-* worktree whose HEAD is in ${REMOTE}/${DEFAULT_BRANCH}
 EOF
 }
 
@@ -2032,10 +2818,11 @@ case "${cmd}" in
   auto-new)       [ "$#" -ge 1 ] || die "usage: worktree.sh auto-new <issue_id>"; cmd_auto_new "$@" ;;
   list)           cmd_list ;;
   audit)          audit_worktrees ;;
+  run-build)      [ "$#" -ge 3 ] || die "usage: worktree.sh run-build <name> [--ref <git-ref>] [--keep] -- <command...>"; cmd_run_build "$@" ;;
   rescue-primary) cmd_rescue_primary "$@" ;;
   ship)           [ "$#" -ge 1 ] || die "usage: worktree.sh ship <task> --pr <num> [--keep-worktree]"; cmd_ship "$@" ;;
   finish)         [ "$#" -ge 1 ] || die "usage: worktree.sh ship <task> --pr <num> [--keep-worktree]"; cmd_ship "$@" ;;
-  remove)         [ "$#" -ge 1 ] || die "usage: worktree.sh remove <task> [--pr <num>]"; cmd_remove "$@" ;;
+  remove)         [ "$#" -ge 1 ] || die "usage: worktree.sh remove <task> [--pr <num>|--ephemeral]"; cmd_remove "$@" ;;
   prune)          cmd_prune ;;
   clean)          cmd_clean "$@" ;;
   help | -h | --help) usage ;;

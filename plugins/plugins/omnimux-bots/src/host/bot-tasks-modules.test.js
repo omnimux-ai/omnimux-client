@@ -1,0 +1,288 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+
+import * as botTasks from './bot-tasks.js'
+import * as botTasksHelpers from './bot-tasks-helpers.js'
+import { createBotTaskLifecycle } from './bot-tasks-lifecycle.js'
+import { createBotTaskHandoff } from './bot-tasks-handoff.js'
+import { createBotTaskEvents } from './bot-tasks-events.js'
+import { createBotTaskTools } from './bot-tasks-tools.js'
+
+const EXPECTED_BOT_TASKS_EXPORTS = [
+  'createBotTasksService',
+  'extractContextOccupancy',
+  'extractLastReply',
+  'summarizeRecentSessionContext',
+]
+
+const EXPECTED_SERVICE_KEYS = [
+  'close',
+  'definitions',
+  'deliverToTask',
+  'flushSettled',
+  'forgetBotTasks',
+  'isPendingSessionBind',
+  'isStopPending',
+  'isTaskSession',
+  'moveForegroundToBackground',
+  'mustIsolateHiddenWork',
+  'reconcileTasksAfterRestart',
+  'recoverPendingSessionBind',
+  'reserveHandoffTask',
+  'runningJobs',
+  'shouldSpawnPeerTask',
+  'spawnBotHandoffTask',
+  'startTask',
+  'stopAllTasksOfBot',
+  'stopTask',
+  'taskBySession',
+  'tasksView',
+  'readTaskReportContent',
+].sort()
+
+test('bot-tasks.js preserves exact 4-export surface, helper identity, and 22-key service API', () => {
+  assert.deepEqual(Object.keys(botTasks).sort(), EXPECTED_BOT_TASKS_EXPORTS)
+  assert.strictEqual(botTasks.summarizeRecentSessionContext, botTasksHelpers.summarizeRecentSessionContext)
+  assert.strictEqual(botTasks.extractLastReply, botTasksHelpers.extractLastReply)
+  assert.strictEqual(botTasks.extractContextOccupancy, botTasksHelpers.extractContextOccupancy)
+
+  const root = mkdtempSync(join(tmpdir(), 'bot-tasks-mod-'))
+  try {
+    const svc = botTasks.createBotTasksService({}, {
+      dshHome: root,
+      getState: () => ({ bots: {}, sessions: {} }),
+    })
+    assert.deepEqual(Object.keys(svc).sort(), EXPECTED_SERVICE_KEYS)
+    assert.equal(svc.definitions.length, 5)
+    assert.equal(svc.isStopPending('missing'), false)
+    assert.equal(svc.isTaskSession('missing'), false)
+    assert.doesNotThrow(() => svc.close())
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('bot-tasks-helpers normalizes text, extracts last reply, summarizes context, and computes occupancy', () => {
+  assert.equal(botTasksHelpers.oneLine('  alpha \n  beta  ', 20), 'alpha beta')
+  assert.equal(botTasksHelpers.extractLastReply([
+    { type: 'assistant/message', data: { message: { content: 'stale' } } },
+    { type: 'turn/start' },
+    { type: 'assistant/message', data: { message: { content: 'part 1' } } },
+    { type: 'assistant/message', data: { message: { content: 'part 2' } } },
+  ]), 'part 1\n\npart 2')
+
+  const occupancy = botTasksHelpers.extractContextOccupancy([
+    { type: 'user/message', data: { message: { content: 'hi' } } },
+    { type: 'assistant/message', data: { usage: { inputTokens: 200, cacheReadInputTokens: 50 } } },
+    { type: 'turn/end' },
+  ], 1000)
+  assert.equal(occupancy.hasCompletedTurn, true)
+  assert.equal(occupancy.ownEvents, 3)
+  assert.equal(occupancy.ratio, 0.25)
+
+  const summary = botTasksHelpers.summarizeRecentSessionContext([
+    { type: 'user/message', data: { message: { content: 'Build the module' } } },
+  ])
+  assert.equal(summary.length > 0, true)
+})
+
+test('bot-tasks-tools registers all 5 omnimux_bot_* task tools via registerBotTool with callerScope gating', async () => {
+  const registered = []
+  const disposals = []
+  let memoHitCount = 0
+  const startCallMemo = new Map()
+  const runtime = { disposed: false }
+
+  const tools = createBotTaskTools({
+    ctx: {
+      tools: {
+        register: (def, opts) => {
+          registered.push({ name: def.name, when: opts?.when })
+          return () => { disposals.push(def.name) }
+        },
+      },
+    },
+    botOf: () => undefined,
+    startCallMemo,
+    followUpToolRequests: new WeakMap(),
+    coordDb: () => undefined,
+    hasCoordDb: () => false,
+    findTaskScoped: () => undefined,
+    taskWorkIdOf: (task) => `task:${task.id}`,
+    isTaskCaller: () => false,
+    callerScopeOf: (agent) => (agent?.id === 'ok' ? { sessionId: 'sess-1', bot: { id: 'main', tasks: [] } } : undefined),
+    startTask: async () => {
+      memoHitCount += 1
+      return { id: 't-1', title: 'Audit', forked: true }
+    },
+    isOrdinaryDelegation: () => false,
+    deliverToTask: async () => {},
+    pendingNativeStop: () => false,
+    stopTask: async () => ({ stopped: true }),
+    readTaskReportContent: async () => ({ taskId: 't-1', title: 'Audit', status: 'done', content: 'ok', totalLength: 2, offset: 0, hasMore: false }),
+  })
+
+  assert.equal(tools.definitions.length, 5)
+  assert.deepEqual(registered.map(r => r.name), [
+    'omnimux_bot_start_task',
+    'omnimux_bot_task_send',
+    'omnimux_bot_task_stop',
+    'omnimux_bot_task_list',
+    'omnimux_bot_task_read',
+  ])
+  assert.equal(registered.at(0)?.when({ agent: { id: 'ok' } }), true)
+  assert.equal(registered.at(0)?.when({ agent: { id: 'no' } }), false)
+
+  const startDef = tools.definitions.at(0)
+  const firstOut = await startDef.execute({ title: 'Audit', brief: 'Do it' }, { agent: { id: 'ok' }, callId: 'c-1' })
+  const cachedOut = await startDef.execute({ title: 'Audit', brief: 'Do it' }, { agent: { id: 'ok' }, callId: 'c-1' })
+  assert.equal(firstOut, cachedOut)
+  assert.equal(memoHitCount, 1)
+  assert.equal(runtime.disposed, false)
+  for (const off of tools.disposers) off()
+  assert.equal(disposals.length, 5)
+})
+
+test('bot-tasks lifecycle, handoff, and events honor runtime.disposed and register cleanup listeners cleanly', async () => {
+  const listeners = new Map()
+  const runtime = { disposed: true }
+  const settling = new Set()
+
+  const lifecycle = createBotTaskLifecycle({
+    ctx: { agents: new Map() },
+    getState: () => ({ bots: {}, sessions: {} }),
+    commitState: async () => {},
+    deliveryTimeoutMs: 1000,
+    isUnavailable: () => false,
+    ownerOf: () => undefined,
+    botOf: () => undefined,
+    roomOf: () => undefined,
+    runtimeConfig: undefined,
+    extraFolders: undefined,
+    scheduler: undefined,
+    handoffs: undefined,
+    approvals: undefined,
+    getTeamDir: () => '/tmp/team',
+    getDataRoots: () => [],
+    mintId: () => 'id-1',
+    onStateChanged: () => {},
+    warn: () => {},
+    runtime,
+    settling,
+    stopPendingSessions: new Set(),
+    delivering: new Set(),
+    pendingAutoHandoffMsgs: new Map(),
+    claimedAutoHandoffMsgs: new Map(),
+    pendingStripAutoHandoffMsgs: new Map(),
+    strippedEmptyTurnSessions: new Map(),
+    runWithStateLock: async (fn) => fn(),
+    coordDb: () => undefined,
+    hasCoordDb: () => false,
+    writableCoordDb: () => false,
+    writeReportFile: () => undefined,
+    dropReportFile: () => {},
+    buildTaskOwnersMap: () => new Map(),
+    findTaskGlobal: () => undefined,
+    findTaskScoped: () => undefined,
+    taskBySession: () => undefined,
+    taskWorkIdOf: (t) => `task:${t.id}`,
+    isLocalCliBot: () => false,
+    runningJobs: () => [],
+    callerScopeOf: () => undefined,
+    shouldForkTask: async () => ({ fork: false, events: [] }),
+    currentSessionBind: () => undefined,
+    reconcileSettledWork: async () => {},
+  })
+
+  await assert.rejects(() => lifecycle.settleTask('t-missing', { status: 'done' }), { code: 'unavailable' })
+
+  const handoff = createBotTaskHandoff({
+    ctx: { agents: new Map() },
+    getState: () => ({ bots: {} }),
+    commitState: async () => {},
+    isUnavailable: () => false,
+    ownerOf: () => undefined,
+    botOf: () => undefined,
+    runtimeConfig: undefined,
+    extraFolders: undefined,
+    scheduler: undefined,
+    approvals: undefined,
+    getTeamDir: () => '/tmp/team',
+    mintId: () => 'h-1',
+    onStateChanged: () => {},
+    warn: () => {},
+    runtime,
+    handoffing: new Map(),
+    strippedEmptyTurnSessions: new Map(),
+    runWithStateLock: async (fn) => fn(),
+    coordDb: () => undefined,
+    hasCoordDb: () => false,
+    writableCoordDb: () => false,
+    taskWorkIdOf: (t) => `task:${t.id}`,
+    runningJobs: () => [],
+    openTaskSession: lifecycle.openTaskSession,
+    applyTaskConfig: lifecycle.applyTaskConfig,
+  })
+  assert.equal(handoff.shouldSpawnPeerTask('missing-bot'), false)
+
+  const events = createBotTaskEvents({
+    ctx: {
+      on: (eventName, fn) => {
+        listeners.set(eventName, fn)
+        return () => { listeners.delete(eventName) }
+      },
+      agents: new Map(),
+    },
+    getState: () => ({ bots: {} }),
+    commitState: async () => {},
+    isUnavailable: () => false,
+    ownerOf: () => undefined,
+    botOf: () => undefined,
+    scheduler: undefined,
+    approvals: undefined,
+    onSideChatFailureAlert: () => {},
+    warn: () => {},
+    runtime,
+    settling,
+    delivering: new Set(),
+    handoffing: new Map(),
+    pendingAutoHandoffMsgs: new Map(),
+    claimedAutoHandoffMsgs: new Map(),
+    pendingStripAutoHandoffMsgs: new Map(),
+    strippedEmptyTurnSessions: new Map(),
+    turnEndDepth: new Map(),
+    activeTurnEndPromises: new Set(),
+    deferredSettledBySession: new Map(),
+    pendingReconciles: new Set(),
+    replacedIds: new Set(),
+    skipInterceptIds: new Set(),
+    addSessionMsgId: () => {},
+    deleteSessionMsgId: () => {},
+    runWithStateLock: async (fn) => fn(),
+    coordDb: () => undefined,
+    hasCoordDb: () => false,
+    writableCoordDb: () => false,
+    readReportFile: () => undefined,
+    findTaskGlobal: () => undefined,
+    findTaskScoped: () => undefined,
+    taskBySession: () => undefined,
+    taskWorkIdOf: (t) => `task:${t.id}`,
+    runningJobs: () => [],
+    settleTask: lifecycle.settleTask,
+    findPeerWorkOnSession: () => undefined,
+    markStrippedEmptySession: handoff.markStrippedEmptySession,
+    moveForegroundToBackground: handoff.moveForegroundToBackground,
+    mustIsolateHiddenWork: handoff.mustIsolateHiddenWork,
+  })
+
+  assert.equal(listeners.size, 4)
+  assert.deepEqual(events.tasksView(), [])
+  events.offInboxInserted()
+  events.offInboxClaimed()
+  events.offAutoHandoffPreStep()
+  events.offTaskTurnEnd()
+  assert.equal(listeners.size, 0)
+})

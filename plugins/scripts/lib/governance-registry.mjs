@@ -84,15 +84,20 @@ function tokenize(line) {
 /**
  * Pure inspection of a caller-supplied repository snapshot. No filesystem reads,
  * process execution, imports of inspected sources, or ambient workspace discovery.
- * @param {object} manifest Version 2 registry, or an object containing all four inputs.
+ * @param {object} manifest Version 2 registry, or an object containing all inputs.
  * @param {Map<string,string>|Object<string,string>} files Repository-relative paths to UTF-8 sources.
- * @param {object|string} packageJson Root package JSON; only its scripts field supplies local roots.
+ * @param {object|string} packageJson Package JSON; only its scripts field supplies local roots.
  * @param {Map|object|Array} workflows Workflow paths to YAML/object, or {path, content} records.
+ * @param {object} [options] Optional monorepo alignment settings.
+ * @param {string} [options.packageDir='.'] Repository-relative directory containing `packageJson` ('.' for repo root).
+ * @param {string[]} [options.scriptRoots] Inventory root directories under repo (defaults to `[<packageDir>/scripts]`).
  * @returns {{diagnostics: object[], evidence: object[], unknowns: object[], reachability: object}}
  */
-export function inspectGovernance(manifest, files, packageJson, workflows) {
+export function inspectGovernance(manifest, files, packageJson, workflows, options = {}) {
+  let packageDirOption = options?.packageDir
+  let scriptRootsOption = options?.scriptRoots
   if (arguments.length === 1 && record(manifest) && Object.hasOwn(manifest, 'manifest')) {
-    ({ manifest, files, packageJson, workflows } = manifest)
+    ({ manifest, files, packageJson, workflows, packageDir: packageDirOption, scriptRoots: scriptRootsOption } = manifest)
   }
   const diagnostics = [], evidence = [], unknowns = []
   const unknownKeys = new Set(), evidenceKeys = new Set()
@@ -105,6 +110,36 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
     const key = JSON.stringify(item)
     if (!evidenceKeys.has(key)) { evidenceKeys.add(key); evidence.push(item) }
   }
+  let packageDir = '.'
+  if (packageDirOption !== undefined) {
+    if (packageDirOption === '.' || safePath(packageDirOption)) {
+      packageDir = packageDirOption === '.' ? '.' : posix.normalize(packageDirOption)
+    } else {
+      error('package-dir-unsafe', { packageDir: packageDirOption })
+    }
+  }
+  const defaultScriptRoot = packageDir === '.' ? 'scripts' : posix.join(packageDir, 'scripts')
+  const rawScriptRoots = scriptRootsOption ?? [defaultScriptRoot]
+  const scriptRoots = []
+  const seenScriptRoots = new Set()
+  if (!Array.isArray(rawScriptRoots) || rawScriptRoots.length === 0) {
+    error('script-roots-shape', { scriptRoots: rawScriptRoots })
+  } else {
+    for (const rootEntry of rawScriptRoots) {
+      if (!safePath(rootEntry)) {
+        error('script-roots-shape', { scriptRoot: rootEntry })
+        continue
+      }
+      const normalizedRoot = posix.normalize(rootEntry)
+      if (!seenScriptRoots.has(normalizedRoot)) {
+        seenScriptRoots.add(normalizedRoot)
+        scriptRoots.push(normalizedRoot)
+      }
+    }
+  }
+  const matchScriptRoots = [...scriptRoots].sort((a, b) => b.length - a.length)
+  const scriptPrefixes = scriptRoots.map(rootEntry => `${rootEntry}/`)
+
   const sources = new Map()
   if (!(files instanceof Map) && !record(files)) error('files-shape')
   for (const [path, content] of entries(files)) {
@@ -112,7 +147,21 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
     if (typeof content !== 'string') { error('file-content-shape', { path }); continue }
     sources.set(path, content)
   }
-  const inventory = [...sources.keys()].filter(path => path.startsWith('scripts/') && SCRIPT.test(path)).sort()
+  const inventory = [], relToFullPath = new Map(), fullPathToRel = new Map(), fullPathToRootDir = new Map()
+  for (const path of [...sources.keys()].sort()) {
+    if (!SCRIPT.test(path)) continue
+    const matchedRoot = matchScriptRoots.find(rootEntry => path.startsWith(`${rootEntry}/`))
+    if (!matchedRoot) continue
+    const rel = path.slice(matchedRoot.length + 1)
+    if (relToFullPath.has(rel)) {
+      error('inventory-collision', { path: rel, paths: [relToFullPath.get(rel), path] })
+      continue
+    }
+    relToFullPath.set(rel, path)
+    fullPathToRel.set(path, rel)
+    fullPathToRootDir.set(path, matchedRoot === 'scripts' ? '.' : posix.dirname(matchedRoot))
+    inventory.push(path)
+  }
   const registered = new Map()
   if (!record(manifest)) { error('manifest-shape'); manifest = {} }
   if (manifest.version !== 2) error('manifest-version', { expected: 2, actual: manifest.version })
@@ -120,7 +169,7 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
     if (!Array.isArray(manifest[category])) { error('category-shape', { category }); continue }
     const seen = new Set()
     for (const path of manifest[category]) {
-      if (!safePath(path) || path.startsWith('scripts/') || !SCRIPT.test(path)) {
+      if (!safePath(path) || path.startsWith('scripts/') || scriptPrefixes.some(prefix => path.startsWith(prefix)) || !SCRIPT.test(path)) {
         error('registry-path-unsafe', { category, path }); continue
       }
       if (seen.has(path)) error('registry-duplicate', { category, path })
@@ -128,10 +177,13 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
       if (registered.has(path) && registered.get(path) !== category) {
         error('registry-cross-category', { path, categories: [registered.get(path), category] })
       } else registered.set(path, category)
-      if (!sources.has(`scripts/${path}`)) error('registry-ghost', { category, path })
+      if (!relToFullPath.has(path)) error('registry-ghost', { category, path })
     }
   }
-  for (const path of inventory) if (!registered.has(path.slice(8))) error('inventory-unregistered', { path })
+  for (const path of inventory) {
+    const rel = fullPathToRel.get(path)
+    if (rel !== undefined && !registered.has(rel)) error('inventory-unregistered', { path })
+  }
 
   let pkg = packageJson
   if (typeof pkg === 'string') {
@@ -160,7 +212,7 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
     const path = posix.normalize(posix.join(cwd, target))
     if (!safePath(path)) { error('target-outside-scope', { ...context, target }); return null }
     if (!sources.has(path)) {
-      if (path.startsWith('scripts/')) error('target-missing', { ...context, target: path })
+      if (scriptPrefixes.some(prefix => path.startsWith(prefix))) error('target-missing', { ...context, target: path })
       else unknown('target-not-supplied', { ...context, target: path })
       return null
     }
@@ -202,7 +254,29 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
         if (words[0] === 'corepack' && words[1] === 'pnpm') { words = words.slice(1); tokens.shift() }
         if (words[0] === 'pnpm') {
           let offset = 1
-          while (words[offset] === '--config.verify-deps-before-run=false') offset++
+          let effectiveCwd = cwd
+          let seenDir = false
+          while (offset < words.length) {
+            const flag = words[offset]
+            if (flag === '--config.verify-deps-before-run=false') { offset++; continue }
+            if (flag === '--dir' || flag === '-C' || flag.startsWith('--dir=')) {
+              const inline = flag.startsWith('--dir=')
+              const dirArg = inline ? flag.slice('--dir='.length) : words[offset + 1]
+              const dirToken = inline ? tokens[offset] : tokens[offset + 1]
+              if (seenDir || !dirArg || dirArg.startsWith('-') || dirToken?.dynamic || /[\\\x00-\x20$`?#:*\[\]{}]/.test(dirArg) || posix.isAbsolute(dirArg)) {
+                unknown('package-cwd-unsupported', { ...location, cwd: dirArg ?? null }); return
+              }
+              seenDir = true
+              const nextCwd = posix.normalize(posix.join(effectiveCwd, dirArg))
+              if (!nextCwd || (nextCwd !== '.' && !safePath(nextCwd))) {
+                unknown('package-cwd-unsupported', { ...location, cwd: nextCwd || dirArg }); return
+              }
+              effectiveCwd = nextCwd
+              offset += inline ? 1 : 2
+              continue
+            }
+            break
+          }
           const explicitRun = words[offset] === 'run'
           if (explicitRun) offset++
           const name = words[offset]
@@ -213,19 +287,19 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
           if (!name || name.startsWith('-') || tokens[offset]?.dynamic || /[*?{}]/.test(name)) {
             unknown('package-command-unsupported', location); return
           }
+          if (effectiveCwd !== packageDir) { unknown('package-cwd-unsupported', { ...location, cwd: effectiveCwd }); return }
           if (!Object.hasOwn(scripts, name)) {
-            // pnpm built-ins are not root package scripts.
+            // pnpm built-ins are not package scripts.
             if (['install', 'exec', 'dlx', 'list', 'ls', 'audit', 'why', 'add', 'remove', 'update', 'help', 'config', 'prune', 'store', 'import', 'fetch', 'pack', 'publish', 'link', 'unlink', 'patch', 'patch-commit', 'env', 'root'].includes(name)) unknown('package-builtin', location)
             else error('package-script-missing', { ...location, script: name })
             return
           }
-          if (cwd !== '.') { unknown('package-cwd-unsupported', { ...location, cwd }); return }
           if (words.length !== offset + 1) { unknown('package-script-arguments', { ...location, script: name }); return }
           if (stack.includes(name)) { error('package-script-cycle', { ...location, cycle: [...stack, name] }); return }
           if (stack.length >= MAX_EXPANSIONS || budget.remaining-- <= 0) { error('package-expansion-limit', location); return }
           if (typeof scripts[name] !== 'string') { error('package-script-shape', { script: name }); return }
           prove({ kind: 'package-expansion', ...location, script: name, chain: [...stack, name] })
-          parseCommand(scripts[name], { ...location, viaPackage: [...stack, name], line: null }, cwd, [...stack, name], budget)
+          parseCommand(scripts[name], { ...location, cwd: packageDir, viaPackage: [...stack, name], line: null }, packageDir, [...stack, name], budget)
           // A package command may alter shell cwd/environment. Preserve its own proven roots, not its suffix.
           if (segments.length > 1 || index + 1 < lines.length) unknown('package-command-suffix-unproven', location)
           return
@@ -273,7 +347,7 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
 
   for (const [name, command] of Object.entries(scripts)) {
     if (typeof command !== 'string') { error('package-script-shape', { script: name }); continue }
-    parseCommand(command, { channel: 'local', source: 'package.json', script: name, line: null }, '.', [name])
+    parseCommand(command, { channel: 'local', source: 'package.json', script: name, cwd: packageDir, line: null }, packageDir, [name])
   }
 
   let workflowEntries
@@ -337,14 +411,16 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
     if (!record(invocation)) { error('invocation-shape', { index }); continue }
     const { from, to, kind, source, selector, reason } = invocation
     if (!safePath(from) || !safePath(to) || from.startsWith('scripts/') || to.startsWith('scripts/')
+      || scriptPrefixes.some(prefix => from.startsWith(prefix) || to.startsWith(prefix))
       || !SCRIPT.test(from) || !SCRIPT.test(to) || !['module', 'node', 'bash', 'python'].includes(kind)
       || typeof reason !== 'string' || !reason.trim() || !record(source) || !Number.isInteger(source.line) || source.line < 1
       || typeof source.callee !== 'string' || !Number.isInteger(source.argument) || source.argument < 0
       || (selector !== undefined && (typeof selector !== 'string' || !selector))) {
       error('invocation-shape', { index }); continue
     }
-    const fromPath = `scripts/${from}`, toPath = `scripts/${to}`
-    if (!sources.has(fromPath) || !sources.has(toPath)) { error('invocation-missing', { index, from, to }); continue }
+    const fromPath = relToFullPath.get(from), toPath = relToFullPath.get(to)
+    if (!fromPath || !toPath) { error('invocation-missing', { index, from, to }); continue }
+    const fromRootDir = fullPathToRootDir.get(fromPath) ?? '.'
     const key = JSON.stringify([from, to, kind, source, selector ?? null])
     if (invocationSeen.has(key)) { error('invocation-duplicate', { index, from, to }); continue }
     invocationSeen.add(key)
@@ -396,7 +472,7 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
         }
         // A literal fork target uses execution cwd, not the importing module directory.
         if (source.argument === 0 && forkNames.has(source.callee) && !rebound.has(source.callee.split('.')[0])
-          && kind === 'node' && node.arguments.length === 1 && posix.normalize(target) === toPath
+          && kind === 'node' && node.arguments.length === 1 && posix.normalize(posix.join(fromRootDir, target)) === toPath
           && !ancestors.some(parent => /Function/.test(parent.type))) {
           let changesCwd = false
           visit(ast, child => { if (child.type === 'CallExpression' && calleeName(child.callee) === 'process.chdir') changesCwd = true })
@@ -417,7 +493,7 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
       })
       const compatibleTarget = kind === 'node' ? JS.test(toPath) : kind === 'bash' ? toPath.endsWith('.sh') : kind === 'python' ? toPath.endsWith('.py') : false
       if (!complexSource && compatibleTarget && tokens.tokens?.length && expected.includes(tokens.tokens[0].text) && source.callee === tokens.tokens[0].text
-        && source.argument === 0 && tokens.tokens[1]?.text === toPath && !tokens.tokens.some(token => token.dynamic || token.operator)) {
+        && source.argument === 0 && posix.normalize(posix.join(fromRootDir, tokens.tokens[1]?.text ?? '')) === toPath && !tokens.tokens.some(token => token.dynamic || token.operator)) {
         matched = { loc: { start: { line: source.line } } }; proven = true
       }
     }
@@ -477,7 +553,8 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
   for (const root of roots) {
     if (root.mode === 'syntax') {
       syntax.add(root.path)
-      if (registered.get(root.path.slice(8)) === 'deprecated') error('deprecated-referenced', { path: root.path, channel: root.context.channel, mode: root.mode })
+      const rel = fullPathToRel.get(root.path)
+      if (rel !== undefined && registered.get(rel) === 'deprecated') error('deprecated-referenced', { path: root.path, channel: root.context.channel, mode: root.mode })
       continue
     }
     const reached = root.context.channel === 'ci' ? ci : local
@@ -487,11 +564,12 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
       if (seen.has(state.path)) continue
       seen.add(state.path); reached.add(state.path)
       prove({ kind: 'reachability', channel: root.context.channel, mode: 'execution', root: root.path, target: state.path, chain: state.chain, source: root.context })
-      if (registered.get(state.path.slice(8)) === 'deprecated') error('deprecated-reachable', { path: state.path, channel: root.context.channel, chain: state.chain })
+      const stateRel = fullPathToRel.get(state.path)
+      if (stateRel !== undefined && registered.get(stateRel) === 'deprecated') error('deprecated-reachable', { path: state.path, channel: root.context.channel, chain: state.chain })
       if (!graph.has(state.path)) graph.set(state.path, dependencies(state.path))
       const edges = [...graph.get(state.path)]
       for (const edge of invocationEdges.get(state.path) ?? []) {
-        if ((root.context.cwd ?? '.') !== '.') {
+        if ((root.context.cwd ?? '.') !== (fullPathToRootDir.get(edge.from) ?? '.')) {
           unknown('invocation-cwd-not-proven', { index: edge.index, from: edge.from, cwd: root.context.cwd }); continue
         }
         if (edge.selector !== undefined && state.args?.[0] !== edge.selector) {
@@ -513,7 +591,7 @@ export function inspectGovernance(manifest, files, packageJson, workflows) {
   }
   const classification = {}
   for (const path of inventory) {
-    const category = registered.get(path.slice(8))
+    const category = registered.get(fullPathToRel.get(path))
     const expected = ci.has(path) ? 'ciRequired' : local.has(path) || syntax.has(path) ? 'localRequired' : 'manual'
     classification[path] = { registered: category ?? null, expected, ci: ci.has(path), local: local.has(path), syntaxOnly: syntax.has(path) && !ci.has(path) && !local.has(path) }
     if (category && category !== 'deprecated' && category !== expected) error('category-evidence-mismatch', { path, category, expected })

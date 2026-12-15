@@ -1,5 +1,5 @@
 import { listAccounts } from './accounts.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { assertSocialSuccess, requireSocialProvider } from './provider.js'
 /**
  * @param {{ withPat: Function }} client

@@ -1,13 +1,16 @@
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import { PUBLISH_STATUSES, PUBLISH_VISIBILITIES, SUPPORTED_PLATFORMS } from '../constants.js'
+import { PUBLISH_ACTIONS, PUBLISH_STATUSES, PUBLISH_VISIBILITIES, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
 
 const STATUS_SET = new Set(PUBLISH_STATUSES)
+const ACTION_SET = new Set(PUBLISH_ACTIONS)
 const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
 const VISIBILITY_SET = new Set(PUBLISH_VISIBILITIES)
+const PROTECTED_CLEAR_STATUSES = new Set(['preflight', 'queued', 'inject', 'submitting', 'awaiting_confirm'])
+const ORPHAN_FAIL_STATUSES = new Set(['preflight', 'queued', 'inject'])
 const writeTails = new Map()
 
 function summarizeRecordStatus(tasks = []) {
@@ -21,10 +24,31 @@ function summarizeRecordStatus(tasks = []) {
   if (statuses.has('needs_human_auth')) return 'needs_human_auth'
   if (statuses.has('awaiting_confirm')) return 'awaiting_confirm'
   if (statuses.size === 1 && statuses.has('published')) return 'published'
-  if (statuses.has('published') && statuses.has('failed')) return 'failed'
+  if (statuses.size === 1 && statuses.has('saved_to_platform_draft')) return 'saved_to_platform_draft'
+  if (
+    !statuses.has('failed') &&
+    !statuses.has('cancelled') &&
+    !statuses.has('draft') &&
+    statuses.has('published') &&
+    statuses.has('saved_to_platform_draft')
+  ) {
+    return 'published'
+  }
+  if ((statuses.has('published') || statuses.has('saved_to_platform_draft')) && statuses.has('failed')) return 'failed'
   if (statuses.has('failed')) return 'failed'
   if (statuses.size === 1 && statuses.has('cancelled')) return 'cancelled'
   return 'draft'
+}
+
+function classifyClearBucket(record = {}) {
+  const tasks = Array.isArray(record.tasks) ? record.tasks : []
+  const hasActive = PROTECTED_CLEAR_STATUSES.has(record.status) || tasks.some((t) => PROTECTED_CLEAR_STATUSES.has(t.status))
+  if (hasActive) return 'protected_active'
+  const hasUncertain = record.status === 'uncertain' || tasks.some((t) => t.status === 'uncertain' || t.ambiguousAfterSubmit === true)
+  if (hasUncertain) return 'protected_uncertain'
+  if (record.status === 'published' || record.status === 'saved_to_platform_draft' || record.status === 'cancelled') return 'finished'
+  if (record.status === 'failed') return 'failed'
+  return 'other'
 }
 
 /**
@@ -86,6 +110,10 @@ export function createPublishRecordsStore(opts) {
     if (!VISIBILITY_SET.has(visibility)) {
       throw new SocialError('invalid-input', `Unsupported visibility "${input.visibility}". Allowed: ${PUBLISH_VISIBILITIES.join(', ')}`)
     }
+    const publishAction = input.publishAction === undefined ? 'publish' : String(input.publishAction).trim().toLowerCase()
+    if (!ACTION_SET.has(publishAction)) {
+      throw new SocialError('invalid-input', `Unsupported publishAction "${input.publishAction}". Allowed: ${PUBLISH_ACTIONS.join(', ')}`)
+    }
     const coverModeRaw = input.coverMode === undefined ? 'default' : String(input.coverMode).trim().toLowerCase()
     if (coverModeRaw !== 'default' && coverModeRaw !== 'custom') {
       throw new SocialError('invalid-input', `Unsupported coverMode "${input.coverMode}". Allowed: default, custom`)
@@ -117,6 +145,7 @@ export function createPublishRecordsStore(opts) {
       studioUrl: acc.studioUrl || null,
       reasonCode: null,
       message: null,
+      progress: null,
       publishedUrl: null,
       stageHistory: [{ stage: 'draft', at: ts, detail: 'created' }],
       createdAt: ts,
@@ -132,6 +161,7 @@ export function createPublishRecordsStore(opts) {
       tags: Array.isArray(input.tags) ? input.tags.map((tag) => String(tag).trim()).filter(Boolean) : [],
       platform,
       visibility,
+      publishAction,
       headless: input.headless !== false,
       autoClose: input.autoClose !== false,
       mode: effectiveMode,
@@ -198,11 +228,152 @@ export function createPublishRecordsStore(opts) {
     })
   }
 
+  function computeClearStatsFromRecords(all = []) {
+    let finished = 0
+    let failed = 0
+    let other = 0
+    let protectedActive = 0
+    let protectedUncertain = 0
+    for (const rec of all) {
+      const bucket = classifyClearBucket(rec)
+      if (bucket === 'finished') finished += 1
+      else if (bucket === 'failed') failed += 1
+      else if (bucket === 'protected_active') protectedActive += 1
+      else if (bucket === 'protected_uncertain') protectedUncertain += 1
+      else other += 1
+    }
+    return {
+      total: all.length,
+      finished,
+      failed,
+      all_removable: finished + failed + other,
+      protectedActive,
+      protectedUncertain,
+    }
+  }
+
+  async function getClearStats() {
+    const all = await readAll()
+    return computeClearStatsFromRecords(all)
+  }
+
+  async function clearByScope(scope) {
+    const normalized = String(scope || '').trim().toLowerCase()
+    if (normalized !== 'finished' && normalized !== 'failed' && normalized !== 'all_removable') {
+      throw new SocialError('invalid-input', `Invalid clear scope "${scope}". Allowed: finished, failed, all_removable`)
+    }
+    return mutate((all) => {
+      const kept = []
+      let removedCount = 0
+      for (const rec of all) {
+        const bucket = classifyClearBucket(rec)
+        const protectedRecord = bucket === 'protected_active' || bucket === 'protected_uncertain'
+        const shouldRemove = !protectedRecord && (
+          normalized === 'all_removable' ||
+          (normalized === 'finished' && bucket === 'finished') ||
+          (normalized === 'failed' && bucket === 'failed')
+        )
+        if (shouldRemove) {
+          removedCount += 1
+        } else {
+          kept.push(rec)
+        }
+      }
+      all.splice(0, all.length, ...kept)
+      const stats = computeClearStatsFromRecords(all)
+      return {
+        ok: true,
+        scope: normalized,
+        removedCount,
+        remainingCount: all.length,
+        protectedActive: stats.protectedActive,
+        protectedUncertain: stats.protectedUncertain,
+        stats,
+      }
+    })
+  }
+
+  async function reconcileOrphanedTasks({
+    reasonCode = 'interrupted_by_restart',
+    message = 'Task interrupted by process restart; inspect Creator Studio before retrying.',
+  } = {}) {
+    const snapshot = await readAll()
+    const hasOrphan = snapshot.some((rec) =>
+      Array.isArray(rec?.tasks) && rec.tasks.some((t) => ORPHAN_FAIL_STATUSES.has(t.status) || t.status === 'submitting'),
+    )
+    if (!hasOrphan) {
+      return { recoveredCount: 0, failedCount: 0, uncertainCount: 0, recordIds: [] }
+    }
+    return mutate((all) => {
+      const ts = now()
+      let failedCount = 0
+      let uncertainCount = 0
+      const recordIds = []
+      for (let i = 0; i < all.length; i += 1) {
+        const rec = all[i]
+        if (!Array.isArray(rec?.tasks)) continue
+        let changed = false
+        const nextTasks = rec.tasks.map((task) => {
+          if (ORPHAN_FAIL_STATUSES.has(task.status)) {
+            changed = true
+            failedCount += 1
+            const history = Array.isArray(task.stageHistory) ? [...task.stageHistory] : []
+            history.push({ stage: 'failed', at: ts, detail: reasonCode })
+            return {
+              ...task,
+              status: 'failed',
+              reasonCode,
+              message,
+              progress: null,
+              stageHistory: history,
+              updatedAt: ts,
+            }
+          }
+          if (task.status === 'submitting') {
+            changed = true
+            uncertainCount += 1
+            const history = Array.isArray(task.stageHistory) ? [...task.stageHistory] : []
+            history.push({ stage: 'uncertain', at: ts, detail: reasonCode })
+            return {
+              ...task,
+              status: 'uncertain',
+              ambiguousAfterSubmit: true,
+              reasonCode,
+              message,
+              progress: null,
+              stageHistory: history,
+              updatedAt: ts,
+            }
+          }
+          return task
+        })
+        if (changed) {
+          recordIds.push(rec.id)
+          all[i] = {
+            ...rec,
+            tasks: nextTasks,
+            status: summarizeRecordStatus(nextTasks),
+            updatedAt: ts,
+          }
+        }
+      }
+      return {
+        recoveredCount: failedCount + uncertainCount,
+        failedCount,
+        uncertainCount,
+        recordIds,
+      }
+    })
+  }
+
   return {
     list,
     getById,
     create,
     updateTask,
     remove,
+    getClearStats,
+    clearByScope,
+    reconcileOrphanedTasks,
   }
 }

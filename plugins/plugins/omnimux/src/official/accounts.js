@@ -1,4 +1,4 @@
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { listFromPayload, pickAccount, pickRenewView, pickSeatsView } from './public-account.js'
 import { assertSocialSuccess, matchesSocialProvider, requireSocialProvider } from './provider.js'
 

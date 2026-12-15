@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { Badge, Button, ConfirmModal, DropdownSelect, InputField, ModalDialog } from 'dsh-ui-kit'
+import { Badge, Button, ConfirmModal, copyToClipboard, DropdownSelect, InputField, ModalDialog } from 'dsh-ui-kit'
 import { requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { api } from './api.js'
 import { CloudIcon, PhoneDeviceIcon } from './icons.jsx'
@@ -23,6 +23,7 @@ export function RuntimeEnvTab({
   proxies,
   blocklists,
   extensions,
+  accounts = [],
   devices = [],
   deviceToolchain = null,
   onOpenDeviceScreen,
@@ -132,6 +133,26 @@ export function RuntimeEnvTab({
           label: t('residentIdleCustomMin').replace('{m}', String(Math.max(1, Math.round(Number(residentIdleValue) / 60)))),
         },
       ]
+  const configuredUploadSec = Number(overview?.config?.publishUploadTimeoutSeconds ?? 600)
+  const uploadTimeoutValue = String(
+    Number.isFinite(configuredUploadSec)
+      ? Math.max(120, Math.min(1800, Math.trunc(configuredUploadSec)))
+      : 600,
+  )
+  const baseUploadTimeoutOptions = [
+    { value: '120', label: t('envUploadTimeoutMin').replace('{m}', '2') },
+    { value: '300', label: t('envUploadTimeoutMin').replace('{m}', '5') },
+    { value: '600', label: t('envUploadTimeoutMin').replace('{m}', '10') },
+    { value: '900', label: t('envUploadTimeoutMin').replace('{m}', '15') },
+    { value: '1200', label: t('envUploadTimeoutMin').replace('{m}', '20') },
+    { value: '1800', label: t('envUploadTimeoutMin').replace('{m}', '30') },
+  ]
+  const uploadTimeoutOptions = baseUploadTimeoutOptions.some((o) => o.value === uploadTimeoutValue)
+    ? baseUploadTimeoutOptions
+    : [
+        ...baseUploadTimeoutOptions,
+        { value: uploadTimeoutValue, label: t('envUploadTimeoutSec').replace('{s}', uploadTimeoutValue) },
+      ]
   const agentInst = overview?.installer?.agent
   const coreInst = overview?.installer?.core
   const agentSourceLabel = agent.installed ? formatBinarySource(agent.source, t) : null
@@ -169,6 +190,20 @@ export function RuntimeEnvTab({
   if (!sidecar.running) pushRuntimeIssue('sidecar', 'envDiagSidecarError', sidecar.lastError)
   pushRuntimeIssue('agent', 'envDiagAgentProblem', agent.problem)
   pushRuntimeIssue('core', 'envDiagCoreProblem', core.problem)
+
+  const handleCopyDiagnostics = async () => {
+    setBusyKey('copy_diag')
+    try {
+      const res = await api.getRuntimeDiagnostics()
+      const text = JSON.stringify(res?.diagnostics || res || {}, null, 2)
+      const ok = await copyToClipboard(text)
+      notify(ok ? t('envCopyDiagOk') : t('errorOperation'), !ok)
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setBusyKey(null)
+    }
+  }
 
   const runAction = async (key, fn) => {
     setBusyKey(key)
@@ -392,6 +427,23 @@ export function RuntimeEnvTab({
                 }
               />
             </div>
+            <div className="omnimux-social-inline-switch-wrap">
+              <span>{t('envUploadTimeoutLabel')}</span>
+              <DropdownSelect
+                id={`${baseId}-upload-timeout`}
+                className="omnimux-social-idle-select"
+                data-runtime-upload-timeout="true"
+                value={uploadTimeoutValue}
+                options={uploadTimeoutOptions}
+                disabled={busyKey === 'upload_timeout'}
+                aria-label={t('envUploadTimeoutLabel')}
+                onChange={(val) =>
+                  runAction('upload_timeout', () =>
+                    api.configurePaths({ publishUploadTimeoutSeconds: Number(val), confirm: true }),
+                  )
+                }
+              />
+            </div>
           </div>
           <div className="omnimux-social-row">
             <span className="omnimux-social-muted-tag" data-resident-count={String(residentCount)}>
@@ -472,6 +524,15 @@ export function RuntimeEnvTab({
           <Button variant="ghost" size="sm" onClick={() => setPathsOpen(true)}>
             {t('configurePaths')}
           </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            data-runtime-copy-diag="true"
+            loading={busyKey === 'copy_diag'}
+            onClick={() => void handleCopyDiagnostics()}
+          >
+            {t('envCopyDiagBtn')}
+          </Button>
         </div>
       </div>
 
@@ -502,6 +563,12 @@ export function RuntimeEnvTab({
               const endpointText = dev.transport === 'wifi'
                 ? `${dev.host || ''}:${dev.wdaPort || 8100}`
                 : `${t('deviceTransportUsb')} :${dev.wdaPort || 8100}`
+              const leaseOwner = dev.lease?.accountId
+                ? accounts.find((a) => a.id === dev.lease.accountId)
+                : null
+              const leaseLabel = leaseOwner
+                ? (leaseOwner.handle || leaseOwner.displayName || leaseOwner.id)
+                : dev.lease?.accountId
               return (
                 <div key={dev.id} className="omnimux-social-device-row">
                   <div className="omnimux-social-device-row-main">
@@ -532,7 +599,7 @@ export function RuntimeEnvTab({
                         {dev.exitTag && <span className="omnimux-social-mono">{dev.exitTag}</span>}
                         <span>
                           {dev.lease?.accountId
-                            ? t('deviceLeaseInUseBy').replace('{name}', dev.lease.accountId)
+                            ? t('deviceLeaseInUseBy').replace('{name}', leaseLabel)
                             : t('deviceIdle')}
                         </span>
                       </div>
@@ -1177,7 +1244,6 @@ export function RuntimeEnvTab({
           if (busyKey !== 'del_device') setDeleteDeviceTarget(null)
         }}
         title={t('deviceDeleteConfirmTitle')}
-        message={t('deviceDeleteConfirmDesc')}
         confirmVariant="danger"
         confirmLabel={t('proxyDelete')}
         cancelLabel={t('cancel')}
@@ -1191,18 +1257,28 @@ export function RuntimeEnvTab({
           if (ok) setDeleteDeviceTarget(null)
         }}
       >
-        {Number(deleteDeviceTarget?.boundAccountCount || 0) > 0 && (
-          <label className="omnimux-social-row">
-            <input
-              type="checkbox"
-              checked={detachAccountsOnDelete}
-              onChange={(e) => setDetachAccountsOnDelete(e.target.checked)}
-            />
-            <span className="omnimux-social-subline">
-              {t('deviceDeleteDetachLabel').replace('{n}', String(deleteDeviceTarget.boundAccountCount))}
-            </span>
-          </label>
-        )}
+        <div className="omnimux-social-kv-list">
+          <p className="omnimux-social-subline">{t('deviceDeleteConfirmDesc')}</p>
+          {Number(deleteDeviceTarget?.boundAccountCount || 0) > 0 && (
+            <div className="omnimux-social-inline-switch-wrap">
+              <span>
+                {t('deviceDeleteDetachLabel').replace('{n}', String(deleteDeviceTarget.boundAccountCount))}
+              </span>
+              <Button
+                variant="ghost"
+                size="xs"
+                staticScale
+                className="omnimux-social-switch"
+                role="switch"
+                aria-checked={detachAccountsOnDelete}
+                aria-label={t('deviceDeleteDetachLabel').replace('{n}', String(deleteDeviceTarget.boundAccountCount))}
+                onClick={() => setDetachAccountsOnDelete((v) => !v)}
+              >
+                <span className="omnimux-social-switch-thumb" />
+              </Button>
+            </div>
+          )}
+        </div>
       </ConfirmModal>
     </>
   )

@@ -8,6 +8,7 @@ import {
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
+import { waitForUploadAndSubmitReady } from './upload-wait.js'
 
 export function createXAdapter() {
   return createPlatformPublishAdapter({
@@ -53,7 +54,7 @@ export function createXAdapter() {
       return { message: 'X post composed cleanly in isolated browser tab.' }
     },
 
-    async submitCdp({ cdp, record, tracker }) {
+    async submitCdp({ cdp, record, tracker, signal, uploadTimeoutMs, onProgress }) {
       const visibility = record.visibility || 'public'
       if (visibility !== 'public') {
         return {
@@ -64,21 +65,23 @@ export function createXAdapter() {
         }
       }
 
-      const btn = await waitUntil(async () => {
-        const res = await cdp.evalAllFrames(`(() => {
-          const el = document.querySelector('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]');
-          if (!el) return null;
-          if (el.getAttribute('aria-disabled') === 'true' || el.disabled) return null;
-          const r = el.getBoundingClientRect();
-          if (r.width <= 1 || r.height <= 1) return null;
-          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-        })()`)
-        return res.find((r) => r?.value)?.value || null
-      }, { timeoutMs: 20_000, intervalMs: 400 })
+      const waitRes = await waitForUploadAndSubmitReady(cdp, {
+        selectors: ['[data-testid="tweetButton"]', '[data-testid="tweetButtonInline"]'],
+        patternSource: '',
+        maxTotalMs: uploadTimeoutMs,
+        signal,
+        onProgress,
+      })
 
-      if (!btn) {
-        return { ok: false, status: 'failed', reasonCode: 'post_button_unavailable', message: 'X Post button unavailable or disabled.' }
+      if (!waitRes.ok) {
+        return {
+          ok: false,
+          status: waitRes.status || 'failed',
+          reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'post_button_unavailable' : waitRes.reasonCode,
+          message: waitRes.message || 'X Post button unavailable or disabled.',
+        }
       }
+      const btn = waitRes.button
 
       tracker.clickDispatched = true
       await cdp.clickPoint(btn.x, btn.y)

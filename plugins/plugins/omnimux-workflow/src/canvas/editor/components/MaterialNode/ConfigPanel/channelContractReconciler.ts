@@ -17,7 +17,7 @@ import {
   type ChannelGroupItem,
   type RuntimeByokChannelSettings,
 } from './channelGroups';
-import type { CatalogChannelGroupDto } from '../../../../../shared/api.ts';
+import type { CapabilityModelItem, CatalogChannelGroupDto, CatalogModelDto, ModelParameterSchema } from '../../../../../shared/api.ts';
 import type { LineConstraints } from '../../../../../shared/validation/lineConstraints.ts';
 
 /**
@@ -375,6 +375,185 @@ export const ALLOWED_CONSTRAINT_KEYS = new Set<keyof ChannelConstraints>([
   'maxPromptLength',
 ]);
 
+function readStringParamField(
+  param: unknown,
+): { options: string[]; defaultValue?: string } {
+  if (!param || typeof param !== 'object') return { options: [] };
+  const record = param as { options?: unknown[]; defaultValue?: unknown };
+  const options = Array.isArray(record.options)
+    ? record.options
+        .map((opt) => (opt && typeof opt === 'object' ? (opt as { value?: unknown }).value : opt))
+        .filter((val): val is string => typeof val === 'string' && val.trim().length > 0)
+    : [];
+  const defaultValue = typeof record.defaultValue === 'string' && record.defaultValue.trim().length > 0
+    ? record.defaultValue
+    : undefined;
+  return { options, ...(defaultValue !== undefined ? { defaultValue } : {}) };
+}
+
+function readDurationParamField(
+  param: unknown,
+): { options: number[]; defaultValue?: number } {
+  if (!param || typeof param !== 'object') return { options: [] };
+  const record = param as { options?: unknown[]; defaultValue?: unknown };
+  const parseNumeric = (raw: unknown): number | undefined => {
+    if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim() === '')) return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+  const options = Array.isArray(record.options)
+    ? record.options
+        .map((opt) => parseNumeric(opt && typeof opt === 'object' ? (opt as { value?: unknown }).value : opt))
+        .filter((val): val is number => val !== undefined)
+    : [];
+  const defaultValue = parseNumeric(record.defaultValue);
+  return { options, ...(defaultValue !== undefined ? { defaultValue } : {}) };
+}
+
+function isParamSupportedInModel(raw: unknown): boolean {
+  if (raw === undefined || raw === null || raw === false) return false;
+  if (typeof raw === 'object' && (raw as { supported?: unknown }).supported === false) return false;
+  return true;
+}
+
+/**
+ * Extract channel baseline constraints directly from a catalog/capability model
+ * declaration and optional selected operation, without fabricating fallback lists.
+ */
+export function deriveChannelBaseConstraints(
+  model?: CatalogModelDto | CapabilityModelItem | null,
+  operationId?: string,
+): Partial<ChannelConstraints> {
+  if (!model || typeof model !== 'object') return {};
+  const operations = 'operations' in model && Array.isArray(model.operations) ? model.operations : [];
+  const op = operationId
+    ? operations.find((candidate) => candidate.id === operationId)
+    : (operations.length === 1 ? operations[0] : undefined);
+  const mergedParams: Record<string, unknown> = {
+    ...((model.parameters && typeof model.parameters === 'object' ? model.parameters : {}) as ModelParameterSchema & Record<string, unknown>),
+    ...((op?.parameters && typeof op.parameters === 'object' ? op.parameters : {}) as Record<string, unknown>),
+  };
+
+  const base: Partial<ChannelConstraints> = {};
+  const ratio = readStringParamField(mergedParams.aspectRatio);
+  if (ratio.options.length > 0) base.supportedAspectRatios = ratio.options;
+  if (ratio.defaultValue !== undefined) base.defaultAspectRatio = ratio.defaultValue;
+
+  const resolution = readStringParamField(mergedParams.resolution);
+  if (resolution.options.length > 0) base.supportedResolutions = resolution.options;
+  if (resolution.defaultValue !== undefined) base.defaultResolution = resolution.defaultValue;
+
+  const duration = readDurationParamField(mergedParams.duration);
+  if (duration.options.length > 0) base.supportedDurations = duration.options;
+  if (duration.defaultValue !== undefined) base.defaultDuration = duration.defaultValue;
+
+  const soundDeclared =
+    (mergedParams.sound !== undefined && mergedParams.sound !== null)
+    || (mergedParams.generateSound !== undefined && mergedParams.generateSound !== null);
+  if (soundDeclared) {
+    base.supportsAudioGeneration =
+      isParamSupportedInModel(mergedParams.sound) || isParamSupportedInModel(mergedParams.generateSound);
+  }
+
+  if (Array.isArray(op?.inputs)) {
+    const imageMaxes = op.inputs
+      .filter((input) => input?.type === 'image' && input.role !== 'mask' && typeof input.max === 'number' && Number.isFinite(input.max) && input.max >= 0)
+      .map((input) => input.max as number);
+    if (imageMaxes.length > 0) {
+      base.maxReferenceImages = imageMaxes.reduce((sum, max) => sum + max, 0);
+    }
+  }
+
+  return base;
+}
+
+function applySanitizedConstraints(
+  target: ChannelConstraints,
+  source: Partial<ChannelConstraints>,
+  options: { allowDurations: boolean },
+): void {
+  if (!source || typeof source !== 'object') return;
+  for (const [key, value] of Object.entries(source)) {
+    if (!ALLOWED_CONSTRAINT_KEYS.has(key as keyof ChannelConstraints)) {
+      continue;
+    }
+    if (!options.allowDurations && (key === 'supportedDurations' || key === 'defaultDuration')) {
+      continue;
+    }
+    if (value !== undefined && value !== null) {
+      let sanitizedValue = value;
+      if (key === 'supportedAspectRatios') {
+        if (!Array.isArray(value)) continue;
+        const filtered = (value as unknown[]).filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+        if (filtered.length === 0) continue;
+        sanitizedValue = filtered;
+      } else if (key === 'supportedDurations') {
+        if (!Array.isArray(value)) continue;
+        const filtered = (value as unknown[]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+        if (filtered.length === 0) continue;
+        sanitizedValue = filtered;
+      } else if (key === 'supportedResolutions') {
+        if (!Array.isArray(value)) continue;
+        const filtered = (value as unknown[]).filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+        if (filtered.length === 0) continue;
+        sanitizedValue = filtered;
+      }
+      if (
+        (key === 'defaultDuration' || key === 'maxPromptLength') &&
+        (typeof value !== 'number' || !Number.isFinite(value) || value < 0)
+      ) {
+        continue;
+      }
+      if (key === 'maxReferenceImages') {
+        if (typeof value !== 'number') {
+          continue;
+        }
+        sanitizedValue = (!Number.isFinite(value) || value < 0) ? 0 : value;
+      }
+      if (
+        (key === 'defaultAspectRatio' || key === 'defaultResolution') &&
+        typeof value !== 'string'
+      ) {
+        continue;
+      }
+      if (key === 'supportsAudioGeneration' && typeof value !== 'boolean') {
+        continue;
+      }
+      (target as unknown as Record<string, unknown>)[key] = sanitizedValue;
+    }
+  }
+
+  // 覆写支持集合后默认值归一化：若支持列表被更新且默认值未显式指定或不在新的支持集合中，自动归一化为对应支持列表的首项，杜绝自愈重置到集合外的非法值
+  const firstAspectRatio = target.supportedAspectRatios?.[0];
+  if (
+    firstAspectRatio !== undefined &&
+    (!target.defaultAspectRatio ||
+      !target.supportedAspectRatios.includes(target.defaultAspectRatio))
+  ) {
+    target.defaultAspectRatio = firstAspectRatio;
+  }
+
+  const firstDuration = target.supportedDurations?.[0];
+  if (
+    options.allowDurations &&
+    firstDuration !== undefined &&
+    (target.defaultDuration === undefined ||
+      target.defaultDuration === null ||
+      !target.supportedDurations?.includes(target.defaultDuration))
+  ) {
+    target.defaultDuration = firstDuration;
+  }
+
+  const firstResolution = target.supportedResolutions?.[0];
+  if (
+    firstResolution !== undefined &&
+    (!target.defaultResolution ||
+      !target.supportedResolutions?.includes(target.defaultResolution))
+  ) {
+    target.defaultResolution = firstResolution;
+  }
+}
+
 /**
  * 辅助函数：从模型元数据与 ChannelGroupItem 构建标准的 ChannelContract
  */
@@ -382,6 +561,7 @@ export function buildChannelContract(
   modelId: string,
   group: ChannelGroupItem,
   baseConstraints?: Partial<ChannelConstraints>,
+  modelConstraints?: Partial<ChannelConstraints>,
 ): ChannelContract {
   const isByok = isByokGroup(group);
   const rawKey = group.id.startsWith('byok-') ? group.id.replace(/^byok-/, '') : '';
@@ -391,47 +571,50 @@ export function buildChannelContract(
     : undefined;
 
   const modality = detectModelModality(modelId);
-  const isImageModel = modality === 'image';
   const isVideoModel = modality === 'video';
   const isAudioModel = modality === 'audio';
 
-  // 默认基准约束（根据模型模态动态决定基准默认约束字段，纯音频模态返回空比例与空分辨率列表，仅视频模型挂载视频专属时长，未知模态不套用视频参数）
+  // 只从传入契约或分组约束填充枚举，未声明时保留空集，避免硬编码列表误自愈参数
   const defaultConstraints: ChannelConstraints = {
-    supportedAspectRatios: isAudioModel
-      ? []
-      : (isImageModel ? ['1:1', '16:9', '9:16', '4:3', '3:4'] : ['16:9', '9:16', '1:1']),
-    defaultAspectRatio: isAudioModel ? '' : (isImageModel ? '1:1' : '16:9'),
-    ...(isVideoModel ? {
-      supportedDurations: [5, 10],
-      defaultDuration: 5,
-    } : {}),
-    supportedResolutions: isAudioModel
-      ? []
-      : (isImageModel ? ['1024x1024', '1K', '2K'] : ['720p', '1080p']),
-    defaultResolution: isAudioModel ? '' : (isImageModel ? '1024x1024' : '1080p'),
+    supportedAspectRatios: [],
+    defaultAspectRatio: '',
+    supportedResolutions: [],
+    defaultResolution: '',
     maxReferenceImages: isAudioModel ? 0 : (isByok ? 1 : 2),
-    supportsAudioGeneration: isVideoModel ? true : false,
+    supportsAudioGeneration: isVideoModel,
     maxPromptLength: 2000,
   };
 
-  const groupSoundFixedFalse = group.constraints?.parameters?.sound?.fixed === false
-    || group.constraints?.parameters?.generateSound?.fixed === false;
+  // Layer 1（模型目录基线）：优先作为底层能力供分组进一步收窄
+  if (modelConstraints && typeof modelConstraints === 'object') {
+    applySanitizedConstraints(defaultConstraints, modelConstraints, { allowDurations: isVideoModel });
+  }
 
-  // 先映射 group 自身的 constraints 为基准
+  const soundParam = group.constraints?.parameters?.sound;
+  const generateSoundParam = group.constraints?.parameters?.generateSound;
+  const groupSoundDisabled = soundParam?.fixed === false
+    || soundParam?.supported === false
+    || generateSoundParam?.fixed === false
+    || generateSoundParam?.supported === false;
+
+  // Layer 2（渠道分组收窄）：分组显式约束优先压过模型目录基线
   if (group.constraints) {
     if (group.constraints.inputs?.image?.max !== undefined) {
       defaultConstraints.maxReferenceImages = group.constraints.inputs.image.max;
     }
     const paramConstraints = group.constraints.parameters;
     if (paramConstraints) {
-      if (Array.isArray(paramConstraints.aspectRatio?.only)) {
+      if (paramConstraints.aspectRatio?.supported === false) {
+        defaultConstraints.supportedAspectRatios = [];
+        defaultConstraints.defaultAspectRatio = '';
+      } else if (Array.isArray(paramConstraints.aspectRatio?.only)) {
         const validRatios = (paramConstraints.aspectRatio.only as unknown[]).filter(
           (v): v is string => typeof v === 'string' && v.trim().length > 0
         );
         if (validRatios.length > 0) {
           defaultConstraints.supportedAspectRatios = validRatios;
           if (!defaultConstraints.supportedAspectRatios.includes(defaultConstraints.defaultAspectRatio)) {
-            defaultConstraints.defaultAspectRatio = defaultConstraints.supportedAspectRatios[0] || (isImageModel ? '1:1' : '16:9');
+            defaultConstraints.defaultAspectRatio = validRatios[0] ?? '';
           }
         }
       } else if (typeof paramConstraints.aspectRatio?.fixed === 'string' && paramConstraints.aspectRatio.fixed.trim()) {
@@ -439,14 +622,17 @@ export function buildChannelContract(
         defaultConstraints.defaultAspectRatio = paramConstraints.aspectRatio.fixed.trim();
       }
       if (isVideoModel) {
-        if (Array.isArray(paramConstraints.duration?.only)) {
+        if (paramConstraints.duration?.supported === false) {
+          delete defaultConstraints.supportedDurations;
+          delete defaultConstraints.defaultDuration;
+        } else if (Array.isArray(paramConstraints.duration?.only)) {
           const validDurations = (paramConstraints.duration.only as unknown[]).filter(
             (v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
           );
           if (validDurations.length > 0) {
             defaultConstraints.supportedDurations = validDurations;
-            if (!defaultConstraints.supportedDurations.includes(defaultConstraints.defaultDuration ?? 5)) {
-              defaultConstraints.defaultDuration = defaultConstraints.supportedDurations[0];
+            if (defaultConstraints.defaultDuration === undefined || !validDurations.includes(defaultConstraints.defaultDuration)) {
+              defaultConstraints.defaultDuration = validDurations[0];
             }
           }
         } else if (typeof paramConstraints.duration?.fixed === 'number' && Number.isFinite(paramConstraints.duration.fixed) && paramConstraints.duration.fixed >= 0) {
@@ -459,108 +645,33 @@ export function buildChannelContract(
       if (paramConstraints.resolution?.supported === false) {
         defaultConstraints.supportedResolutions = [];
         defaultConstraints.defaultResolution = '';
-      }
-      if (Array.isArray(paramConstraints.resolution?.only)) {
+      } else if (Array.isArray(paramConstraints.resolution?.only)) {
         const validResolutions = (paramConstraints.resolution.only as unknown[]).filter(
           (v): v is string => typeof v === 'string' && v.trim().length > 0
         );
         if (validResolutions.length > 0) {
           defaultConstraints.supportedResolutions = validResolutions;
           if (!defaultConstraints.supportedResolutions.includes(defaultConstraints.defaultResolution)) {
-            defaultConstraints.defaultResolution = defaultConstraints.supportedResolutions[0] || (isImageModel ? '1024x1024' : '1080p');
+            defaultConstraints.defaultResolution = validResolutions[0] ?? '';
           }
         }
       } else if (typeof paramConstraints.resolution?.fixed === 'string' && paramConstraints.resolution.fixed.trim()) {
         defaultConstraints.supportedResolutions = [paramConstraints.resolution.fixed.trim()];
         defaultConstraints.defaultResolution = paramConstraints.resolution.fixed.trim();
       }
-      if (groupSoundFixedFalse) {
+      if (groupSoundDisabled) {
         defaultConstraints.supportsAudioGeneration = false;
       }
     }
   }
 
-  // 再由显式传入的 baseConstraints 覆写（仅合并白名单内的有效值，避免 undefined/null 冲掉缺省值，并对字段类型增加强防御）
+  // Layer 3（调用方显式覆写 baseConstraints）：仅在显式传入时按白名单覆写，并保留默认值归一化
   if (baseConstraints && typeof baseConstraints === 'object') {
-    for (const [key, value] of Object.entries(baseConstraints)) {
-      if (!ALLOWED_CONSTRAINT_KEYS.has(key as keyof ChannelConstraints)) {
-        continue;
-      }
-      if (value !== undefined && value !== null) {
-        let sanitizedValue = value;
-        if (key === 'supportedAspectRatios') {
-          if (!Array.isArray(value)) continue;
-          const filtered = (value as unknown[]).filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
-          if (filtered.length === 0) continue;
-          sanitizedValue = filtered;
-        } else if (key === 'supportedDurations') {
-          if (!Array.isArray(value)) continue;
-          const filtered = (value as unknown[]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0);
-          if (filtered.length === 0) continue;
-          sanitizedValue = filtered;
-        } else if (key === 'supportedResolutions') {
-          if (!Array.isArray(value)) continue;
-          const filtered = (value as unknown[]).filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
-          if (filtered.length === 0) continue;
-          sanitizedValue = filtered;
-        }
-        if (
-          (key === 'defaultDuration' || key === 'maxPromptLength') &&
-          (typeof value !== 'number' || !Number.isFinite(value) || value < 0)
-        ) {
-          continue;
-        }
-        if (key === 'maxReferenceImages') {
-          if (typeof value !== 'number') {
-            continue;
-          }
-          sanitizedValue = (!Number.isFinite(value) || (value as number) < 0) ? 0 : value;
-        }
-        if (
-          (key === 'defaultAspectRatio' || key === 'defaultResolution') &&
-          typeof value !== 'string'
-        ) {
-          continue;
-        }
-        if (key === 'supportsAudioGeneration' && typeof value !== 'boolean') {
-          continue;
-        }
-        (defaultConstraints as unknown as Record<string, unknown>)[key] = sanitizedValue;
-      }
-    }
-
-    // 覆写支持集合后默认值归一化：若支持列表被更新且默认值未显式指定或不在新的支持集合中，自动归一化为对应支持列表的首项，杜绝自愈重置到集合外的非法值
-    const firstAspectRatio = defaultConstraints.supportedAspectRatios?.[0];
-    if (
-      firstAspectRatio !== undefined &&
-      (!defaultConstraints.defaultAspectRatio ||
-        !defaultConstraints.supportedAspectRatios.includes(defaultConstraints.defaultAspectRatio))
-    ) {
-      defaultConstraints.defaultAspectRatio = firstAspectRatio;
-    }
-
-    const firstDuration = defaultConstraints.supportedDurations?.[0];
-    if (
-      firstDuration !== undefined &&
-      (defaultConstraints.defaultDuration === undefined ||
-        defaultConstraints.defaultDuration === null ||
-        !defaultConstraints.supportedDurations?.includes(defaultConstraints.defaultDuration))
-    ) {
-      defaultConstraints.defaultDuration = firstDuration;
-    }
-
-    const firstResolution = defaultConstraints.supportedResolutions?.[0];
-    if (
-      firstResolution !== undefined &&
-      (!defaultConstraints.defaultResolution ||
-        !defaultConstraints.supportedResolutions?.includes(defaultConstraints.defaultResolution))
-    ) {
-      defaultConstraints.defaultResolution = firstResolution;
-    }
+    applySanitizedConstraints(defaultConstraints, baseConstraints, { allowDurations: true });
   }
 
   // 若当前 group 显式定义禁用声音，在 baseConstraints 合并之后必须强制锁定，杜绝外部软约束反向覆盖 group 硬门禁
-  if (groupSoundFixedFalse) {
+  if (groupSoundDisabled) {
     defaultConstraints.supportsAudioGeneration = false;
   }
 
@@ -613,7 +724,6 @@ export function buildChannelContract(
           unitPrice: typeof group.pricing?.pointsEstimate === 'number' && Number.isFinite(group.pricing.pointsEstimate)
             ? group.pricing.pointsEstimate
             : undefined,
-          currency: 'CNY',
         },
   };
 }

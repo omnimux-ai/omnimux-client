@@ -32,10 +32,13 @@ import {
   type PromptRefLocale,
   type PromptRefResolveEntry,
 } from '../../../../../../shared/graph/promptRefFormat.ts';
+import { durationIsValid } from '../../../../../../shared/validation/videoParamNormalization.ts';
 import type {
   AudioNodeParams,
   EffectiveAudioParams,
 } from './types.ts';
+
+export { durationIsValid };
 
 export const DEFAULT_AUDIO_DURATION = 60;
 
@@ -69,20 +72,6 @@ export interface ResolveEffectiveAudioParamsArgs {
   opsState?: EffectiveOpsUiState;
   upstreams?: UpstreamMediaSnapshot[];
   prompt?: string;
-}
-
-/** 时长合法性：allowAuto -1 / options 命中 / range+step 命中（无 1–60 硬编码上限） */
-export function durationIsValid(
-  value: unknown,
-  schema: ModelParameterSchema['duration'],
-): value is number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || !schema) return false;
-  if (schema.allowAuto && value === -1) return true;
-  if (schema.options?.some((option) => Object.is(option.value, value))) return true;
-  const range = schema.range;
-  if (!range || value < range.min || value > range.max) return false;
-  const step = range.step ?? 1;
-  return Math.abs((value - range.min) / step - Math.round((value - range.min) / step)) <= Number.EPSILON;
 }
 
 /** 解析时长原始值：数字直用；'8s' / '30' 字符串 parse 后校验 */

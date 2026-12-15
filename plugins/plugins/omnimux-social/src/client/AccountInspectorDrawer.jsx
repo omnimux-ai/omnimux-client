@@ -8,7 +8,7 @@ import {
   loginLabel,
 } from './AccountCard.jsx'
 import { api } from './api.js'
-import { formatGroupLabel, formatProxyOptionLabel, PlatformGlyph, resolvePlatformInfo } from './platforms.js'
+import { formatGroupLabel, formatProxyOptionLabel, PlatformBadge, resolvePlatformInfo } from './platforms.js'
 import { LOGIN_STATUS_KEYS, loginBadgeVariant, useLoginSession } from './use-login-session.js'
 
 export function AccountInspectorDrawer({
@@ -38,6 +38,7 @@ export function AccountInspectorDrawer({
   const [confirmHandle, setConfirmHandle] = useState('')
   const [notes, setNotes] = useState('')
   const handledReloginNonceRef = useRef(null)
+  const activeDeviceLoginIdRef = useRef(null)
   const loginWatcher = useLoginSession({
     pollIntervalMs: loginPollIntervalMs,
     onCompleted: () => {
@@ -48,6 +49,39 @@ export function AccountInspectorDrawer({
       onNotify?.(msg, true)
     },
   })
+
+  const loginSession = loginWatcher.session
+  useEffect(() => {
+    if (!account || !onOpenDeviceScreen) {
+      if (onOpenDeviceScreen && activeDeviceLoginIdRef.current) {
+        const trackedId = activeDeviceLoginIdRef.current
+        activeDeviceLoginIdRef.current = null
+        onOpenDeviceScreen((prev) => (prev?.loginSession?.id === trackedId ? null : prev))
+      }
+      return
+    }
+    if (loginSession?.status === 'waiting_device_login') {
+      activeDeviceLoginIdRef.current = loginSession.id
+      onOpenDeviceScreen((prev) =>
+        prev?.loginSession?.id === loginSession.id
+          ? {
+              ...prev,
+              loginSession,
+              loginConfirming: loginWatcher.confirming,
+              onConfirmLogin: (payload) => loginWatcher.confirmDevice(payload),
+              onCancelLogin: async () => {
+                await loginWatcher.cancel()
+                onOpenDeviceScreen(null)
+              },
+            }
+          : prev,
+      )
+    } else if (activeDeviceLoginIdRef.current) {
+      const trackedId = activeDeviceLoginIdRef.current
+      activeDeviceLoginIdRef.current = null
+      onOpenDeviceScreen((prev) => (prev?.loginSession?.id === trackedId ? null : prev))
+    }
+  }, [account?.id, loginSession, loginWatcher.confirming, onOpenDeviceScreen])
 
   const loginActive = Boolean(loginWatcher.starting || loginWatcher.active)
 
@@ -250,7 +284,7 @@ export function AccountInspectorDrawer({
         <div className="omnimux-social-drawer-section">
           <div className="omnimux-social-card-head">
             <div className="omnimux-social-card-title">
-              <PlatformGlyph platform={account.platform} size={16} />
+              <PlatformBadge platform={account.platform} size={20} shape="rounded" />
               <span>{hasDistinctDisplayName ? account.displayName : account.handle}</span>
               {hasDistinctDisplayName && (
                 <span className="omnimux-social-muted-tag">{account.handle}</span>
@@ -509,15 +543,22 @@ export function AccountInspectorDrawer({
                       <Button
                         variant="secondary"
                         size="xs"
-                        onClick={() =>
+                        onClick={() => {
+                          if (loginWatcher.session?.id) {
+                            activeDeviceLoginIdRef.current = loginWatcher.session.id
+                          }
                           onOpenDeviceScreen({
                             device: selectedDevice,
                             account,
                             loginSession: loginWatcher.session,
+                            loginConfirming: loginWatcher.confirming,
                             onConfirmLogin: (payload) => loginWatcher.confirmDevice(payload),
-                            onCancelLogin: () => loginWatcher.cancel(),
+                            onCancelLogin: async () => {
+                              await loginWatcher.cancel()
+                              onOpenDeviceScreen(null)
+                            },
                           })
-                        }
+                        }}
                       >
                         {t('deviceOpenScreenBtn')}
                       </Button>

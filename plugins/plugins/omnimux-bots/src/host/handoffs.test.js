@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { BOTS_SOURCE_KIND } from './delivery.js'
-import { createHandoffsService } from './handoffs.js'
+import { createHandoffsService, detectSupersededRevisionWarning } from './handoffs.js'
 import { createScheduler } from './scheduler.js'
 
-function createHandoffsFixture(root, { promptError, flush = async () => true } = {}) {
+function createHandoffsFixture(root, { promptError, flush = async () => true, warn } = {}) {
   const dshHome = join(root, 'dsh')
   const teamDir = join(root, 'team')
   mkdirSync(dshHome, { recursive: true })
@@ -101,6 +102,7 @@ function createHandoffsFixture(root, { promptError, flush = async () => true } =
     teamDirOf: () => teamDir,
     resolveLogicalSession: resolveLogical,
     answerText: (workId, reply, botName) => handoffs.answerText(workId, reply, botName),
+    keepResultFile: (id, text) => handoffs.keepResultFile(id, text),
     inputBlocked: () => false,
   })
 
@@ -117,6 +119,7 @@ function createHandoffsFixture(root, { promptError, flush = async () => true } =
     resolveLogicalSession: resolveLogical,
     teamDirOf: () => teamDir,
     onStateChanged: () => { stateChanges += 1 },
+    warn,
   })
 
   return {
@@ -738,6 +741,142 @@ test('handoffs enforce wait-graph cycles, concurrent barrier waking once, ask_ba
   assert.equal(existsSync(spillPath), true)
 })
 
+async function completeNestedReport(h, id, text) {
+  const db = h.scheduler.coordDb
+  const parentId = `${id}-parent`
+  const childId = `${id}-child`
+  const callId = `${id}-call`
+  h.agents.get('sess-main').status = 'running'
+  db.createWork({ workId: parentId, kind: 'task', botId: 'bot-main', sessionId: 'sess-main', status: 'waiting' })
+  db.createWork({ workId: childId, kind: 'task', originKind: 'bot', botId: 'bot-dev', sessionId: 'sess-dev', title: 'Nested review' })
+  db.createCall({
+    callId,
+    parentWorkId: parentId,
+    childWorkId: childId,
+    callerBotId: 'bot-main',
+    calleeBotId: 'bot-dev',
+    initialMessage: { bodyPreview: 'Review the changes' },
+  })
+  await h.scheduler.kickScheduler({ workId: childId })
+  const delivery = h.prompts.at(-1)
+  assert.equal(delivery?.sessionId, 'sess-dev')
+  assert.equal(delivery.requestId, db.getWork(childId).activeDeliveryKey)
+  const session = h.sessions.get('sess-dev')
+  const turn = h.prompts.length
+  h.emitSessionEvent(session, { type: 'turn/start', data: { turn } })
+  h.emitSessionEvent(session, { type: 'user/message', data: { source: { kind: 'user', rpcId: delivery.requestId } } })
+  h.emitSessionEvent(session, {
+    type: 'assistant/message',
+    data: { message: { content: [{ type: 'text', text }] } },
+  })
+  h.emitSessionEvent(session, { type: 'turn/end', data: { turn, reason: { kind: 'completed' } } })
+  const child = db.getWork(childId)
+  assert.equal(child.status, 'done')
+  assert.equal(child.apiMeta.resultLength, text.length)
+  const receipt = db.getInboxByDedupKey(parentId, `call:${callId}:result`)
+  assert.ok(receipt.payload.renderedText.endsWith(`\n${text}`))
+  return { parentId, child, receipt }
+}
+
+const nestedReportPrefix = '报告 📋\nReview notes. '.repeat(150)
+const nestedAggregate = text => `Parent summary\n\n[Handed back to Main for this work]\n\nDev:\n${text}`
+const truncatedNestedReport = text => nestedAggregate(`${text.slice(0, 2000)}\n[cut; ${text.length} characters in all, the rest was not kept]`)
+
+test('nested report uses the full persisted result when the report directory cannot be created', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-ho-unwritable-result-'))
+  const warnings = []
+  const h = createHandoffsFixture(root, { warn: (message, error) => warnings.push([message, error.code]) })
+  t.after(() => {
+    h.cleanup()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const db = h.scheduler.coordDb
+  const reportDir = join(h.dshHome, 'omnimux', 'bots', 'handoff-results')
+  writeFileSync(reportDir, 'file blocks result directory creation')
+  const text = `${nestedReportPrefix.slice(0, 1999)}📋${nestedReportPrefix.slice(2001)}Final result: approved.`
+  const { parentId, child, receipt } = await completeNestedReport(h, 'unwritable', text)
+  assert.equal(child.resultRef, null)
+  assert.ok(receipt.bodyPreview.endsWith('\ufffd'))
+  assert.deepEqual(warnings, [['omnimux-bots: result file write failed', 'EEXIST']])
+  db.ackInboxSeq(parentId, receipt.seq)
+  assert.notEqual(db.getInboxByDedupKey(parentId, receipt.dedupKey).readAt, null)
+  assert.equal(h.handoffs.answerText(parentId, 'Parent summary', 'Main'), nestedAggregate(text))
+})
+
+test('nested report survives restart without its file and never replaces a removed receipt with a same-name result', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-ho-result-restart-'))
+  let h = createHandoffsFixture(root)
+  t.after(() => {
+    h.cleanup()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const first = nestedReportPrefix + 'First tail'
+  const other = nestedReportPrefix + 'Other tail'
+  assert.equal(first.length, other.length)
+  const { parentId, child, receipt } = await completeNestedReport(h, 'first', first)
+  const sibling = await completeNestedReport(h, 'other', other)
+  assert.equal(child.title, sibling.child.title)
+  assert.equal(child.resultSummary, sibling.child.resultSummary)
+  const reportDir = join(h.dshHome, 'omnimux', 'bots', 'handoff-results')
+  const firstPath = join(reportDir, child.resultRef)
+  assert.equal(h.handoffs.readResultFile(child.resultRef), first)
+  assert.equal(h.handoffs.answerText(parentId, 'Parent summary', 'Main'), nestedAggregate(first))
+  rmSync(firstPath)
+  const dbPath = h.scheduler.coordDb.path
+  h.cleanup()
+  h = createHandoffsFixture(root)
+  assert.equal(h.handoffs.answerText(parentId, 'Parent summary', 'Main'), nestedAggregate(first))
+  assert.equal(h.handoffs.answerText(sibling.parentId, 'Parent summary', 'Main'), nestedAggregate(other))
+
+  const sqlite = new DatabaseSync(dbPath)
+  try {
+    assert.equal(sqlite.prepare('DELETE FROM inbox WHERE work_id = ? AND dedup_key = ?').run(parentId, receipt.dedupKey).changes, 1)
+  } finally {
+    sqlite.close()
+  }
+  assert.equal(h.handoffs.answerText(parentId, 'Parent summary', 'Main'), truncatedNestedReport(first))
+})
+
+test('nested report rejects a mismatched persisted result and a wrong-length report file', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-ho-result-mismatch-'))
+  const h = createHandoffsFixture(root)
+  t.after(() => {
+    h.cleanup()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const text = nestedReportPrefix + 'Final result: approved.'
+  const { parentId, child, receipt } = await completeNestedReport(h, 'mismatch', text)
+  const resultPath = join(h.dshHome, 'omnimux', 'bots', 'handoff-results', child.resultRef)
+  writeFileSync(resultPath, 'x'.repeat(text.length))
+  assert.equal(h.handoffs.answerText(parentId, 'Parent summary', 'Main'), nestedAggregate(text))
+  writeFileSync(resultPath, 'incomplete result file')
+  assert.equal(h.handoffs.answerText(parentId, 'Parent summary', 'Main'), nestedAggregate(text))
+  h.scheduler.coordDb.updateApiMeta(child.workId, { resultLength: 1999 })
+  assert.equal(h.handoffs.answerText(parentId, 'Parent summary', 'Main'),
+    nestedAggregate(`${text.slice(0, 2000)}\n[cut; the full result length could not be verified]`))
+  h.scheduler.coordDb.updateApiMeta(child.workId, { resultLength: text.length })
+  const sqlite = new DatabaseSync(h.scheduler.coordDb.path)
+  try {
+    const update = sqlite.prepare('UPDATE inbox SET kind = ?, call_id = ?, target_revision = ?, created_at = ?, payload_json = ? WHERE work_id = ? AND seq = ?')
+    for (const mismatch of [
+      { kind: 'note' },
+      { callId: 'other-call' },
+      { targetRevision: receipt.targetRevision + 1 },
+      { createdAt: receipt.createdAt - 1 },
+      { payload: { ...receipt.payload, outcome: 'failed' } },
+      { payload: { ...receipt.payload, role: 'answer' } },
+      { payload: { ...receipt.payload, replyTo: 'other-child' } },
+      { payload: { ...receipt.payload, renderedText: receipt.payload.renderedText.slice(0, -1) } },
+    ]) {
+      const row = { ...receipt, ...mismatch }
+      update.run(row.kind, row.callId, row.targetRevision, row.createdAt, JSON.stringify(row.payload), parentId, receipt.seq)
+      assert.equal(h.handoffs.answerText(parentId, 'Parent summary', 'Main'), truncatedNestedReport(text), JSON.stringify(Object.keys(mismatch)))
+    }
+  } finally {
+    sqlite.close()
+  }
+})
+
 test('D1 silent note prepended before waking reply still enforces follow_up_to echo guard and returnAddress preserves task/room context', async t => {
   const root = mkdtempSync(join(tmpdir(), 'omx-ho-shadow-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -944,4 +1083,106 @@ test('ask_back keeps the original delivery until tool effects are known, even wi
       assert.equal(sent().length, path === 'restart' ? 0 : 1)
     })
   }
+})
+
+test('answerWork and detectSupersededRevisionWarning flag revisions from other actors and skip self/unrelated work', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-superseded-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createHandoffsFixture(root)
+  t.after(() => h.cleanup())
+
+  const caller = { agent: h.agents.get('sess-main'), callId: 'delegate-sup' }
+  await h.tools.get('omnimux_bot_delegate').def.execute({ to: 'Dev', goal: 'Initial task' }, caller)
+  const work = h.scheduler.coordDb.listWorks({ botId: 'bot-dev' })[0]
+
+  // Ask back at revision 1
+  const workerAgent = h.agents.get('sess-dev')
+  await h.tools.get('omnimux_bot_ask_back').def.execute({ question: 'Proceed?' }, { agent: workerAgent, callId: 'ask-sup', yieldTurn() {} })
+
+  // A self-sent revision from caller does NOT warn caller
+  h.scheduler.coordDb.receiveMessage({
+    workId: work.workId,
+    kind: 'revise',
+    senderBotId: 'bot-main',
+    bodyPreview: 'Self revision',
+    wake: false,
+  })
+  const dbWorkAfterSelf = h.scheduler.coordDb.getWork(work.workId)
+  const selfWarn = detectSupersededRevisionWarning({
+    work: dbWorkAfterSelf,
+    answeredRevision: 1,
+    inboxMessages: h.scheduler.coordDb.listInbox(work.workId, { limit: 50 }),
+    senderBotId: 'bot-main',
+  })
+  assert.equal(selfWarn, undefined)
+
+  // A revision from a different actor (e.g. user / another Bot) DOES trigger the superseded warning
+  h.scheduler.coordDb.receiveMessage({
+    workId: work.workId,
+    kind: 'revise',
+    senderBotId: 'user-override',
+    bodyPreview: 'External scope update',
+    wake: false,
+  })
+  const reply = await h.tools.get('omnimux_bot_answer_work').def.execute({
+    work_id: work.workRef,
+    answer: 'Continue on v1',
+  }, caller)
+  assert.match(reply, /Warning: revision #3 arrived on work #/)
+  const answerMsg = h.scheduler.coordDb.listInbox(work.workId, { limit: 50 }).find(m => m.kind === 'answer')
+  assert.match(answerMsg.payload.renderedText, /Warning: revision #3 arrived on work #/)
+})
+
+test('deferred revision arriving after answerWork still triggers superseded warning in scheduler formatInboxBatch via real coordination-db', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-deferred-sup-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createHandoffsFixture(root)
+  t.after(() => h.cleanup())
+
+  const caller = { agent: h.agents.get('sess-main'), callId: 'delegate-def' }
+  await h.tools.get('omnimux_bot_delegate').def.execute({ to: 'Dev', goal: 'Initial task' }, caller)
+  const db = h.scheduler.coordDb
+  const work = db.listWorks({ botId: 'bot-dev' })[0]
+  const workerAgent = h.agents.get('sess-dev')
+  const record = (type, data) => {
+    const event = { seq: workerAgent.session.events.length, type, data }
+    workerAgent.session.events.push(event)
+    h.emitSessionEvent(workerAgent.session, event)
+  }
+  record('turn/start', { turn: 1 })
+  record('user/message', { source: { kind: BOTS_SOURCE_KIND, coordWorkId: work.workId, idempotencyKey: work.activeDeliveryKey } })
+  record('tool/call', { name: 'omnimux_bot_ask_back', callId: 'ask-def' })
+  await h.tools.get('omnimux_bot_ask_back').def.execute({ question: 'Confirm scope?' }, {
+    agent: workerAgent,
+    callId: 'ask-def',
+    yieldTurn() {},
+  })
+  record('tool/result', { message: { source: { callId: 'ask-def' } } })
+  record('turn/end', { turn: 1, reason: { kind: 'yielded' } })
+  workerAgent.status = 'idle'
+  await h.scheduler.kickScheduler({ workId: work.workId })
+  await new Promise(resolve => setImmediate(resolve))
+
+  // Pause while ask is open so answerWork saves answer into inbox without immediate wake
+  db.pauseWork(work.workId, { status: 'paused', reason: 'test-hold' })
+  const res = h.handoffs.answerWork(work.workRef, 'Proceed on v1', { senderBotId: 'bot-main', senderAddress: 'fg:bot-main' })
+  assert.equal(res.status, 'answered')
+  assert.equal(res.supersededWarning, undefined)
+  const savedAnswer = db.listInbox(work.workId, { limit: 50 }).find(m => m.kind === 'answer')
+  assert.equal(savedAnswer.payload.askedRevision, 1)
+
+  // Now another actor revises AFTER answerWork while the answer is still unread
+  db.receiveMessage({
+    workId: work.workId,
+    kind: 'revise',
+    senderBotId: 'user-override',
+    bodyPreview: 'Newer v2 scope',
+    wake: false,
+  })
+  db.resumeWork(work.workId, { wakeQueuedInput: true })
+  await h.scheduler.kickScheduler({ workId: work.workId })
+  await new Promise(resolve => setImmediate(resolve))
+  const devPrompts = h.prompts.filter(p => p.sessionId === 'sess-dev')
+  const latestPrompt = devPrompts.at(-1)?.content?.[0]?.text ?? ''
+  assert.match(latestPrompt, /Warning: revision #2 arrived on work #/)
 })

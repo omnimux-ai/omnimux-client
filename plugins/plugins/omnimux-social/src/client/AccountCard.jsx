@@ -22,7 +22,7 @@ import {
   PhoneDeviceIcon,
   ShieldIcon,
 } from './icons.jsx'
-import { formatGroupLabel, PlatformGlyph, resolvePlatformInfo } from './platforms.js'
+import { formatGroupLabel, PlatformBadge, resolvePlatformInfo } from './platforms.js'
 
 export function loginBadgeVariant(state) {
   if (state === 'logged_in') return 'success'
@@ -304,8 +304,8 @@ export function AccountCard({
       <div className="omnimux-social-acc-head">
         <div className="omnimux-social-acc-identity">
           <span className="omnimux-social-acc-lead" data-selectable={onToggleSelect ? 'true' : undefined}>
-            <span className="omnimux-social-acc-lead-glyph" aria-hidden="true">
-              <PlatformGlyph platform={account.platform} size={15} />
+            <span className="omnimux-social-acc-lead-glyph" role="img" aria-label={plat.label} title={plat.label}>
+              <PlatformBadge platform={account.platform} size={20} shape="rounded" />
             </span>
             {onToggleSelect && (
               <span className="omnimux-social-acc-lead-check">
@@ -332,7 +332,6 @@ export function AccountCard({
               {account.handle}
             </span>
           )}
-          <span className="omnimux-social-muted-tag">{plat.label}</span>
         </div>
         <div className="omnimux-social-acc-status-wrap">
           {isDevice ? (

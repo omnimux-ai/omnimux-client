@@ -8,6 +8,7 @@
  * persisting or dispatching them.
  */
 
+import { checkParameterMember } from '../../../lib/generation-core.js';
 import type {
   CapabilityCatalog,
   CapabilityModelItem,
@@ -126,9 +127,18 @@ export function durationIsValid(value: unknown, schema: ModelParameterSchema['du
   if (schema.allowAuto && value === -1) return true;
   if (schema.options?.some((option) => Object.is(option.value, value))) return true;
   const range = schema.range;
-  if (!range || value < range.min || value > range.max) return false;
-  const step = range.step ?? 1;
-  return Math.abs((value - range.min) / step - Math.round((value - range.min) / step)) <= Number.EPSILON;
+  if (!range) return false;
+  const step = typeof range.step === 'number' && Number.isFinite(range.step) ? range.step : 1;
+  return checkParameterMember(
+    {
+      range: {
+        min: range.min,
+        max: range.max,
+        step,
+      },
+    },
+    value,
+  ).status === 'member';
 }
 
 function isRequired(definition: unknown): boolean {
@@ -136,12 +146,27 @@ function isRequired(definition: unknown): boolean {
 }
 
 export function integerIsValid(value: unknown, schema: ModelParameterSchema['seed']): value is number {
-  if (!schema || !Number.isInteger(value)) return false;
+  if (!schema || !Number.isSafeInteger(value)) return false;
   if (!schema.range) return true;
-  const numeric = value as number;
-  if (numeric < schema.range.min || numeric > schema.range.max) return false;
-  const step = schema.range.step ?? 1;
-  return Math.abs((numeric - schema.range.min) / step - Math.round((numeric - schema.range.min) / step)) <= Number.EPSILON;
+  const min = schema.range.min;
+  const max = schema.range.max;
+  const rawStep = typeof schema.range.step === 'number' && Number.isFinite(schema.range.step) && schema.range.step > 0
+    ? schema.range.step
+    : undefined;
+  const intAlignedMin = min === undefined || Number.isInteger(min);
+  const step = rawStep !== undefined
+    ? (rawStep === 1 && intAlignedMin ? undefined : rawStep)
+    : (intAlignedMin ? undefined : 1);
+  return checkParameterMember(
+    {
+      range: {
+        min,
+        max,
+        ...(step !== undefined ? { step } : {}),
+      },
+    },
+    value,
+  ).status === 'member';
 }
 
 function modelIdOf(args: NormalizeVideoParamsForSchemaArgs): string {

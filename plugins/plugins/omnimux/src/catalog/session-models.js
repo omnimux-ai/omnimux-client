@@ -8,7 +8,7 @@
  * stores, so a tool model is reachable by construction.
  */
 
-import { findDescriptor, PI_AI_NAMESPACE } from './composer-sync.js'
+import { findDescriptor, PI_AI_NAMESPACE } from '../settings/pi-ai-store.js'
 
 function formatModelLabel(modelName, providerName) {
   return `${modelName} (${providerName})`

@@ -1,4 +1,4 @@
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { createOfficialClient } from '../official/client.js'
 
 export const DEFAULT_TWEET_WRITER_MODEL = 'x-tweet-writer'

@@ -106,6 +106,7 @@ describe('Layer 1 dsh-ui-kit UX overhaul', () => {
   it('Toolbar scrolls horizontally on narrow viewports instead of clipping, and PageHeader localizes + guards refresh double click', () => {
     const toolbarCss = read('toolbar/Toolbar.module.css')
     const headerTsx = read('stage/PageHeader.tsx')
+    assert.match(toolbarCss, /\.bar\s*\{[^}]*flex-shrink:\s*0/s)
     assert.match(toolbarCss, /\.left\s*\{[^}]*overflow-x:\s*auto/s)
     assert.match(headerTsx, /if \(!refreshing\) void onRefresh\(\)/)
     assert.match(headerTsx, /resolveKitLocale\(\) === 'en'/)

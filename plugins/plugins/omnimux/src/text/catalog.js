@@ -1,5 +1,5 @@
 import { isModelEnabled } from '../gate/guard.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { getHealthyContractIndex, projectChatRows } from '../catalog/project.js'
 import {
   parseModelAndGroup,

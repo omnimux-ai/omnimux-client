@@ -1,3 +1,29 @@
+export type PlatformBadgeSurface = 'light' | 'dark' | 'brand' | 'neutral';
+export type PlatformBadgeGlyphColor = 'dark' | 'light' | 'inherit';
+
+export interface PlatformIconElement {
+  readonly tag: 'path' | 'circle' | 'rect';
+  readonly attrs: Readonly<Record<string, string>>;
+}
+
+export interface PlatformIconVector {
+  readonly viewBox: string;
+  readonly elements: readonly PlatformIconElement[];
+}
+
+export interface PlatformIconSpec {
+  readonly id: string;
+  readonly badgeBackground: string | null;
+  readonly badgeSurface: PlatformBadgeSurface;
+  readonly badgeGlyphColor: PlatformBadgeGlyphColor;
+  readonly badgeGlyphScale: number;
+  readonly badge: PlatformIconVector;
+  readonly mono: PlatformIconVector;
+}
+
+export declare const SOCIAL_PLATFORM_ICONS: Readonly<Record<string, PlatformIconSpec>>;
+export declare function getPlatformIconSpec(platform: unknown): PlatformIconSpec;
+
 export declare const CANONICAL_PLATFORMS: readonly ['tiktok', 'instagram', 'youtube', 'x', 'facebook'];
 export declare const EXTENDED_SOCIAL_PLATFORMS: readonly [
   'tiktok',

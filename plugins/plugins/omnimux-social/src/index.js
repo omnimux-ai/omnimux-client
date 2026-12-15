@@ -1,5 +1,6 @@
 import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
 import { createLoginFlowManager } from './accounts/login-flow.js'
+import { resetLoginProbeBackoff } from './accounts/login-probe.js'
 import { createMcpBrowserPermissionGuard } from './accounts/permission.js'
 import { createAccountsStore } from './accounts/store.js'
 import { createAnalyticsCollectorRegistry } from './analytics/collectors/registry.js'
@@ -7,7 +8,18 @@ import { createDirectTransportRegistry } from './analytics/direct-http.js'
 import { createAnalyticsService } from './analytics/service.js'
 import { createAnalyticsStore } from './analytics/store.js'
 import { createTargetDataCollector } from './analytics/target-collector.js'
-import { DEVICE_OS_LIST, DEVICE_PROVIDERS, DEVICE_TRANSPORTS, PLUGIN_ID, PUBLISH_VISIBILITIES, RUNTIME_KINDS, SOCIAL_TOOL_NAMES, SUPPORTED_PLATFORMS } from './constants.js'
+import {
+  DEVICE_OS_LIST,
+  DEVICE_PROVIDERS,
+  DEVICE_TRANSPORTS,
+  PLUGIN_ID,
+  PUBLISH_ACTIONS,
+  PUBLISH_VISIBILITIES,
+  RISK_PRESET_IDS,
+  RUNTIME_KINDS,
+  SOCIAL_TOOL_NAMES,
+  SUPPORTED_PLATFORMS,
+} from './constants.js'
 import { createIosDeviceDriver } from './devices/ios-driver.js'
 import { createDevicesStore } from './devices/store.js'
 import { createSocialDispatcher } from './dispatcher.js'
@@ -17,6 +29,7 @@ import { createIpcClient } from './engine/ipc-client.js'
 import { createMcpBridge } from './engine/mcp-bridge.js'
 import { createPiBrowseDriver } from './engine/pibrowse-driver.js'
 import { resolveAgentBinary } from './engine/platform.js'
+import { createProgressHub } from './engine/progress-hub.js'
 import { createResidentSessionPool } from './engine/resident-session-pool.js'
 import { createSidecarSupervisor } from './engine/sidecar.js'
 import { createTeamClient } from './engine/team-client.js'
@@ -165,6 +178,7 @@ export function apply(ctx, config = {}) {
     fetchImpl: config.fetchImpl,
     logger: ctx.logger,
   })
+  const progressHub = config.progressHub ?? createProgressHub({ logger: ctx.logger })
   const sessionPool = config.sessionPool ?? createResidentSessionPool({
     driver,
     configStore,
@@ -180,6 +194,7 @@ export function apply(ctx, config = {}) {
     sessionPool,
     directRegistry,
     configStore,
+    progressHub,
     logger: ctx.logger,
   })
   const targetCollector = config.targetCollector ?? createTargetDataCollector({
@@ -202,9 +217,20 @@ export function apply(ctx, config = {}) {
     mediaStore,
     recordsStore: publishRecordsStore,
     riskController,
+    sessionPool,
+    configStore,
+    progressHub,
+    getAssetLibraryService: () => ctx.get?.('assetLibrary') ?? null,
     onPublishedAccount: ({ accountId }) => analyticsService.schedulePostPublishRefresh({ accountId }),
     logger: ctx.logger,
   })
+  Promise.resolve()
+    .then(() => publishOrchestrator.reconcileOrphanedTasks())
+    .catch((err) => {
+      ctx.logger?.warn?.('omnimux-social: reconcileOrphanedTasks startup warning', {
+        error: redactLogLine(err instanceof Error ? err.message : String(err)),
+      })
+    })
   const dispatcher = createSocialDispatcher({
     driver,
     devicesStore,
@@ -219,6 +245,7 @@ export function apply(ctx, config = {}) {
     targetCollector,
     sessionPool,
     directRegistry,
+    progressHub,
     logger: ctx.logger,
   })
 
@@ -324,6 +351,8 @@ export function apply(ctx, config = {}) {
             })
           })
           .finally(() => {
+            resetLoginProbeBackoff()
+            progressHub.dispose()
             void teamClient.dispose().catch((err) => {
               ctx.logger?.warn?.('omnimux-social: teamClient dispose failed', {
                 error: redactLogLine(err instanceof Error ? err.message : String(err)),
@@ -491,6 +520,8 @@ export function apply(ctx, config = {}) {
       url: { type: 'string', description: 'Optional initial http(s) URL when action=launch_browser (defaults to the account homepage)' },
       cdp: { type: 'boolean', description: 'Enable CDP debugging when launching browser (default true)' },
       forceReauth: { type: 'boolean', description: 'Clear existing browser cookies before interactive login' },
+      silentProbe: { type: 'boolean', description: 'Run read-only silent probe via sessionPool when profile is not running' },
+      force: { type: 'boolean', description: 'Bypass exponential failure backoff during probe_login' },
       autoClose: { type: 'boolean', description: 'Automatically stop isolated browser environment after login settles (default true)' },
       timeoutSeconds: { type: 'number', description: 'Login wait timeout in seconds (default 300)' },
       autoCreateProfile: { type: 'boolean', description: 'Automatically provision an isolated 1:1 browser environment on account create when runtime is ready (default true)' },
@@ -523,13 +554,13 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_runtime_manage',
-    description: 'Control sidecar lifecycle, install Core/binaries, manage fingerprint profiles, proxies, blocklists, or extensions/mirror (confirm: true for deletes/purge/clear_cache).',
+    description: 'Control sidecar lifecycle, generate redacted diagnostics, install Core/binaries, manage fingerprint profiles, proxies, blocklists, or extensions/mirror (confirm: true for deletes/purge/clear_cache).',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
         enum: [
-          'ensure_ready', 'start', 'stop', 'restart', 'install_agent', 'install_core', 'cancel_install', 'reuse_standalone', 'clear_cache',
+          'ensure_ready', 'start', 'stop', 'restart', 'diagnostics', 'install_agent', 'install_core', 'cancel_install', 'reuse_standalone', 'clear_cache',
           'probe_mcp', 'reconnect_mcp', 'list_profiles', 'upsert_profile', 'batch_profiles', 'launch_profile', 'stop_profile',
           'clone_profile', 'rerandomize', 'reset_fingerprint', 'trash_profile', 'trash_list', 'restore_profile', 'purge',
           'detect_suite', 'list_proxies', 'upsert_proxy', 'import_proxies', 'check_proxy', 'diagnose_proxy', 'rotate_proxy',
@@ -537,7 +568,7 @@ export function apply(ctx, config = {}) {
           'list_extensions', 'install_extension', 'remove_extension', 'mirror_status', 'mirror_start', 'mirror_stop',
           'release_sessions',
         ],
-        description: 'Runtime, profile, proxy, blocklist, or extension action',
+        description: 'Runtime, diagnostics, profile, proxy, blocklist, or extension action',
       },
       autoInstall: { type: 'boolean', description: 'Automatically download and install missing fury-agent / Chromium Core during ensure_ready' },
       force: { type: 'boolean', description: 'Override manual stop guard when running ensure_ready' },
@@ -683,12 +714,12 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_publish_manage',
-    description: 'Create social publish drafts across 10 platforms, stage media by SHA-256, run 4-stage or one-shot background CDP publish_now (confirm: true), retry eligible failures (never uncertain), or resolve uncertain records manually.',
+    description: 'Create social publish drafts across 10 platforms (direct publish or 6-platform creator draft box), stage media by SHA-256, run 4-stage or one-shot background CDP publish_now (confirm: true), cancel queued/running tasks, inspect/clear completed or failed history, retry eligible failures (never uncertain), or resolve uncertain records manually.',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
-        enum: ['list', 'get', 'stage_media', 'create_draft', 'preflight', 'inject', 'confirm_publish', 'publish_now', 'retry_task', 'resolve_uncertain', 'delete'],
+        enum: ['list', 'get', 'stage_media', 'create_draft', 'preflight', 'inject', 'confirm_publish', 'publish_now', 'cancel_task', 'retry_task', 'resolve_uncertain', 'clear_stats', 'clear_records', 'delete'],
         description: 'Publish orchestrator action',
       },
       recordId: { type: 'string', description: 'Publish record ID' },
@@ -699,13 +730,16 @@ export function apply(ctx, config = {}) {
       caption: { type: 'string', description: 'Post caption or description' },
       tags: { type: 'array', items: { type: 'string' }, description: 'Optional hashtag strings' },
       mode: { type: 'string', enum: ['video', 'image', 'text'], description: 'Content mode' },
+      publishAction: { type: 'string', enum: [...PUBLISH_ACTIONS], description: 'Target delivery mode: publish directly or save to creator platform drafts (douyin, xhs, tiktok, wechat-channels, bilibili, kuaishou)' },
+      scope: { type: 'string', enum: ['finished', 'failed', 'all_removable'], description: 'Scoped cleanup target for clear_records (active and uncertain records are preserved)' },
       visibility: { type: 'string', enum: [...PUBLISH_VISIBILITIES], description: 'Target post visibility (public, friends, private, unlisted)' },
       headless: { type: 'boolean', description: 'Launch isolated browser in silent background focus-emulated mode (default true)' },
       autoClose: { type: 'boolean', description: 'Gracefully stop isolated browser after submission settles (default true)' },
       async: { type: 'boolean', description: 'Queue confirm_publish or publish_now in background per-account queue and return queued state immediately (default false for Agent tool calls, true for HTTP UI routes)' },
       accountId: { type: 'string', description: 'Single account ID filter for list action' },
       accountIds: { type: 'array', items: { type: 'string' }, description: 'Target agent_usable account IDs for create_draft or publish_now' },
-      sourcePath: { type: 'string', description: 'Local file path for stage_media' },
+      sourcePath: { type: 'string', description: 'Local file path for stage_media (mutually exclusive with cloudAssetId)' },
+      cloudAssetId: { type: 'string', description: 'Cloud catalog asset ID for stage_media into publish media store without adding to local library (mutually exclusive with sourcePath)' },
       mimeType: { type: 'string', description: 'Optional MIME type for stage_media' },
       kind: { type: 'string', enum: ['video', 'image'], description: 'Media kind for stage_media' },
       mediaPaths: { type: 'array', items: { type: 'string' }, description: 'Local media file paths to stage during create_draft or publish_now' },
@@ -716,7 +750,7 @@ export function apply(ctx, config = {}) {
       resolution: { type: 'string', enum: ['confirmed_published', 'confirmed_not_published'], description: 'Human verification outcome for resolve_uncertain' },
       reason: { type: 'string', description: 'Verification note when resolving uncertain tasks' },
       publishedUrl: { type: 'string', description: 'Optional verified http(s) post URL when confirming device publish' },
-      confirm: { type: 'boolean', description: 'Required true for confirm_publish, publish_now, resolve_uncertain, and delete' },
+      confirm: { type: 'boolean', description: 'Required true for confirm_publish, publish_now, resolve_uncertain, clear_records, and delete' },
     }),
     output: jsonOut,
     execute: (args) => safeTool((a) => dispatcher.managePublish(a, { caller: 'agent' }), args),
@@ -724,14 +758,15 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_risk_manage',
-    description: 'Inspect cross-account risk overview, exit-IP breakers and audit logs, adjust non-restricted/non-cooling maturity stage, run read-only 0/3->3/3 recovery probes, or clear stale IP write locks (confirm: true). manualOverride is strictly UI-Only.',
+    description: 'Inspect cross-account risk overview, exit-IP breakers and audit logs, switch risk presets (conservative/balanced/high_volume), adjust non-restricted/non-cooling maturity stage, run read-only 0/3->3/3 recovery probes, or clear stale IP write locks (confirm: true). manualOverride is strictly UI-Only.',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
-        enum: ['overview', 'set_stage', 'run_probe', 'clear_lock'],
+        enum: ['overview', 'apply_preset', 'set_stage', 'run_probe', 'clear_lock'],
         description: 'Risk controller action (manualOverride is excluded and UI-Only)',
       },
+      preset: { type: 'string', enum: [...RISK_PRESET_IDS], description: 'Target risk quota preset for action=apply_preset' },
       accountId: { type: 'string', description: 'Target account ID' },
       stage: { type: 'string', enum: ['new', 'warming', 'active', 'cooling', 'restricted'], description: 'Target maturity stage for set_stage' },
       exitKey: { type: 'string', description: 'Exit IP or proxy key for clear_lock' },
@@ -743,13 +778,22 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_analytics',
-    description: 'Query local 10-platform analytics dashboard/works/daily snapshots or trigger in-browser authenticated CDP collection (no external APIs; honors RiskController circuit breakers and agent_usable).',
+    description: 'Query local 10-platform analytics dashboard, per-work growth history, 2-5 work comparisons, or daily snapshots, or trigger in-browser authenticated CDP collection (no external APIs; honors RiskController circuit breakers and agent_usable).',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
-        enum: ['dashboard', 'sync', 'works', 'snapshots'],
+        enum: ['dashboard', 'sync', 'works', 'work_history', 'compare_works', 'snapshots'],
         description: 'Local browser analytics action',
+      },
+      workId: {
+        type: 'string',
+        description: 'Work record ID (<accountId>::<itemId>) for action=work_history',
+      },
+      workIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '2 to 5 work IDs for action=compare_works',
       },
       timeRange: {
         type: 'string',

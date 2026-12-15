@@ -4,25 +4,29 @@ import { canonicalStringify } from '../catalog/contract/load.js'
 import { getModelChannelGroups } from '../catalog/serving/channel-groups.js'
 import { PROTOCOLS, resolveMediaRoute } from './route.js'
 
-const SOURCE_PATHS = [
-  'media/generation-mapping.js', 'media/route.js', 'media/execute.js', 'media/vendors/omnimux.js',
+export const GENERATION_MAPPING_SOURCE_PATHS = Object.freeze([
+  'media/generation-mapping.js', 'media/route.js', 'media/execute.js', 'media/collect.js', 'media/candidate-dispatch.js', 'media/vendors/omnimux.js',
   'media/vendors/autodl-h3.js', 'media/vendors/autodl-h3-media.js', 'media/gateway-upload.js',
   'reference-storage/prepare.js',
   'media/protocols/openai-media.js', 'catalog/generation-products.js', 'catalog/serving/id-universe.js',
-  'catalog/serving/channel-groups.js', 'catalog/contract/auto-serving-manifest.json',
+  'catalog/serving/channel-groups.js', 'catalog/serving/byok-channels.js', 'catalog/serving/channel-ranking.js',
+  'catalog/contract/auto-serving-manifest.json',
   'catalog/contract/dispositions.json', 'catalog/contract/adapter-profiles.json',
   'catalog/contract/submit-guard/admission.js', 'catalog/contract/submit-guard/guard.js',
   'catalog/contract/submit-guard/map.js',
   'catalog/contract/submit-guard/map-bindings.js', 'catalog/contract/submit-guard/map-contract.js',
   '../lib/generation-core.js',
-]
-// Package identity is captured at first module evaluation, not at a later factory call.
-const sourceVersion = (() => {
+])
+
+export function computeGenerationSourceVersion(srcBaseUrl = new URL('../', import.meta.url)) {
   try {
-    const sources = SOURCE_PATHS.map(path => [path, readFileSync(new URL(`../${path}`, import.meta.url)).toString('base64')])
+    const sources = GENERATION_MAPPING_SOURCE_PATHS.map((path) => [path, readFileSync(new URL(path, srcBaseUrl)).toString('base64')])
     return createHash('sha256').update(canonicalStringify(sources)).digest('hex')
   } catch { return null }
-})()
+}
+
+// Package identity is captured at first module evaluation, not at a later factory call.
+const sourceVersion = computeGenerationSourceVersion()
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key)
 const name = value => typeof value === 'string' && value.length > 0 && value === value.trim()
 const plain = value => value !== null && typeof value === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(value))

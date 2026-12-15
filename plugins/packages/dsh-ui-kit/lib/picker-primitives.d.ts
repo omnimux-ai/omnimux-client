@@ -60,12 +60,13 @@ interface PickerHeaderTabsProps {
   className?: string;
   tabClassName?: string;
   headerClassName?: string;
+  leading?: ReactNode;
   extra?: ReactNode;
 }
 /**
  * 单层顶栏 Tab 组件（Tab-as-Header 架构）
  */
-declare function PickerHeaderTabs({ tabs, activeTab, onTabChange, ariaLabel, className, tabClassName, headerClassName, extra }: PickerHeaderTabsProps): import("react").JSX.Element;
+declare function PickerHeaderTabs({ tabs, activeTab, onTabChange, ariaLabel, className, tabClassName, headerClassName, leading, extra }: PickerHeaderTabsProps): import("react").JSX.Element;
 interface PickerToolbarProps {
   children?: ReactNode;
   className?: string;
@@ -171,6 +172,7 @@ interface PickerMediaCardItem {
   subtitle?: string;
   badgeLabel?: string;
   url: string;
+  thumbUrl?: string;
   mediaKind?: 'image' | 'video';
   missing?: boolean;
   alreadyAdded?: boolean;
@@ -228,6 +230,7 @@ interface MediaPickerDialogBaseProps {
   searchAriaLabel?: string;
   emptyText?: string;
   emptySearchText?: string;
+  loadError?: string;
   loading?: boolean;
   loadingText?: string;
   showUploadCard?: boolean;
@@ -249,6 +252,20 @@ interface MediaPickerDialogBaseProps {
   quickConfirmOnDoubleClick?: boolean;
   onUploadClick?: (triggerFileInput: () => void) => void;
   onUploadFiles?: (files: File[]) => void;
+  headerLeading?: ReactNode;
+  headerExtra?: ReactNode;
+  activeTab?: string;
+  onTabChange?: (id: string) => void;
+  activePill?: string;
+  onPillChange?: (id: string) => void;
+  searchQuery?: string;
+  onSearchQueryChange?: (query: string) => void;
+  filterItemsLocally?: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  loadMoreLabel?: string;
+  loadingMoreLabel?: string;
+  onLoadMore?: () => void;
   className?: string;
   DialogComponent?: PickerHostDialogComponent;
   ButtonComponent?: PickerHostButtonComponent;
@@ -256,6 +273,6 @@ interface MediaPickerDialogBaseProps {
 /**
  * OmniMux 统一媒体/参考素材选择弹窗底座（支持注入宿主 DialogComponent 与 ButtonComponent，保持零 primitives 依赖）
  */
-declare function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab, tabsAriaLabel, items, multiple, maxSelect, occupied, alreadyIds, toolbarHint, pills, pillsAriaLabel, searchPlaceholder, searchAriaLabel, emptyText, emptySearchText, loading, loadingText, showUploadCard, uploadLabel, uploadDesc, accept, alreadyLabel, missingLabel, closeLabel, cancelLabel, confirmLabel, selectionMetaFormatter, onConfirm, closeOnConfirm, quickConfirmOnDoubleClick, onUploadClick, onUploadFiles, className, DialogComponent, ButtonComponent }: MediaPickerDialogBaseProps): import("react").JSX.Element;
+declare function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab, tabsAriaLabel, items, multiple, maxSelect, occupied, alreadyIds, toolbarHint, pills, pillsAriaLabel, searchPlaceholder, searchAriaLabel, emptyText, emptySearchText, loadError, loading, loadingText, showUploadCard, uploadLabel, uploadDesc, accept, alreadyLabel, missingLabel, closeLabel, cancelLabel, confirmLabel, selectionMetaFormatter, onConfirm, closeOnConfirm, quickConfirmOnDoubleClick, onUploadClick, onUploadFiles, headerLeading, headerExtra, activeTab: controlledActiveTab, onTabChange, activePill: controlledActivePill, onPillChange, searchQuery: controlledSearchQuery, onSearchQueryChange, filterItemsLocally, hasMore, loadingMore, loadMoreLabel, loadingMoreLabel, onLoadMore, className, DialogComponent, ButtonComponent }: MediaPickerDialogBaseProps): import("react").JSX.Element;
 export { MEDIA_PICKER_CONTRACT_STYLE_ID, MEDIA_PICKER_CSS, MEDIA_PICKER_STYLE_ID, MODAL_CLOSE_BUTTON_CSS, MODAL_CLOSE_BUTTON_STYLE_ID, MediaPickerDialogBase, type MediaPickerDialogBaseProps, type MediaPickerDialogItem, ModalCloseButton, type ModalCloseButtonPlacement, type ModalCloseButtonProps, PICKER_CARD_WIDTH, PICKER_DEFAULT_LAYOUT, PICKER_DIALOG_CLASS, PICKER_GRID_GAP, PICKER_MEDIA_ROOT_CLASS, PICKER_MEDIA_VARIANT_CLASS, PickerAddCard, type PickerAddCardProps, PickerCard, type PickerCardProps, PickerEmptyBase, type PickerEmptyBaseProps, type PickerEmptyButtonProps, type PickerEmptyProps, type PickerFilterPillItem, PickerFilterPills, type PickerFilterPillsProps, PickerFooterBase, type PickerFooterBaseProps, type PickerFooterButtonProps, type PickerFooterProps, type PickerHeaderTabItem, PickerHeaderTabs, type PickerHeaderTabsProps, type PickerHostDialogComponent, type PickerHostDialogProps, type PickerLayoutGeometry, type PickerMediaCardItem, PickerSearchInput, type PickerSearchInputProps, PickerToolbar, type PickerToolbarProps, buildPickerDialogShellCss, ensureMediaPickerStyles, ensureModalCloseButtonStyles, injectStyleOnce, pickerDialogWidth, pickerExpectedWidthFromLayout };
 //# sourceMappingURL=picker-primitives.d.ts.map

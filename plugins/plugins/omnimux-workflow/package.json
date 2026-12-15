@@ -1,6 +1,6 @@
 {
   "name": "omnimux-workflow",
-  "version": "1.0.0-rc.4",
+  "version": "1.0.0-rc.5",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/omnimux-ai/omnimux-client.git",
@@ -19,6 +19,8 @@
     "lib/client.js",
     "lib/canvas.js",
     "lib/director.js",
+    "lib/generation-core.js",
+    "lib/model-contracts.js",
     "skills",
     "assets/director",
     "THIRD-PARTY-NOTICES-director.md",
@@ -39,6 +41,7 @@
     "test": "node --import ./test-setup.mjs --test \"src/**/*.test.mjs\" \"src/**/*.test.js\" $(ls tests/*.test.mjs | grep -v director-layout-contract.e2e.test.mjs)",
     "verify:m5": "node scripts/m5-self-verify.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
+    "perf:canvas": "node scripts/canvas-perf-bench.mjs",
     "prepublishOnly": "node ../../scripts/verify-publish-source.mjs ."
   },
   "dsh": {
@@ -65,7 +68,7 @@
     "@lezer/highlight": "^1.2.3",
     "@types/marked": "^6.0.0",
     "@xyflow/react": "12.11.3",
-    "dsh-ui-kit": "^0.1.1",
+    "dsh-ui-kit": "^0.1.2",
     "lucide-react": "1.33.0",
     "marked": "^18.0.11",
     "uuid": "13.0.0",

@@ -42,6 +42,7 @@ import {
 } from './channelGroups';
 import {
   buildChannelContract,
+  deriveChannelBaseConstraints,
   reconcileParamsWithContract,
   resolveFallbackRouting,
   type ChannelFallbackState,
@@ -57,6 +58,7 @@ import { generationReasonText } from '../../../../i18n/generationReason';
 import { resolveGenerationPrompt, retainAssignedPromptReferences, selectGenerationTextSources } from '../../../../../shared/graph/generationPrompt';
 import { parseJsonDocumentText } from '../../../../../shared/jsonDocument.ts';
 import { useCanvasStore } from '../../../../store/canvasStore';
+import { useCanvasRuntime } from '../../../CanvasRuntimeContext';
 import { useUpstreamMedia, toUpstreamSnapshots, type UpstreamMediaItem } from '../../../hooks/useUpstreamMedia';
 import { useModelParameterSchema, getCachedCatalog } from '../../../hooks/useModelParameterSchema';
 import { resolveNodeLifecycle } from '../../../utils/nodeMaterialLifecycle';
@@ -342,7 +344,26 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
 
   const preferredOperationId = readPreferredOperationId(params as Record<string, unknown>, nodeData.autoOperationId);
   const currentInputs = Boolean(managedVideo) || nodeData.inputBindingVersion === 1;
-  const canvasNodes = useCanvasStore((state) => state.nodes);
+  const canvasNodesCacheRef = useRef<any[] | null>(null);
+  const selectStableCanvasNodes = useCallback((state: { nodes?: any[] }) => {
+    const next = Array.isArray(state?.nodes) ? state.nodes : [];
+    const prev = canvasNodesCacheRef.current;
+    if (prev && prev.length === next.length) {
+      let unchanged = true;
+      for (let i = 0; i < next.length; i++) {
+        const a = prev[i];
+        const b = next[i];
+        if (!a || !b || a.id !== b.id || a.type !== b.type || a.data !== b.data) {
+          unchanged = false;
+          break;
+        }
+      }
+      if (unchanged) return prev;
+    }
+    canvasNodesCacheRef.current = next;
+    return next;
+  }, []);
+  const canvasNodes = useCanvasStore(selectStableCanvasNodes);
   const canvasEdges = useCanvasStore((state) => state.edges);
   const assignment = useMemo(() => {
     const nodes = useCanvasStore.getState().nodes;
@@ -554,7 +575,8 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       ignoredEdgeIds: (nodeData.slotStandbyEdgeIds ?? []) as string[],
     }) : null, [materialType, params, parameterSelections, modelItem, activeCatalog, upstreamSnapshots, localPrompt, nodeData.slotStandbyEdgeIds, nodeData.autoOperationId, managedVideo, lineSelectionReason, groupOpCompat.unsupportedByGroup]);
   const migrationCatalogRef = useRef(new Map<string, CapabilityCatalog>());
-  const migrationKey = `${String(nodeData.__workspaceId ?? '')}:${nodeId}`;
+  const { workspaceId: runtimeWorkspaceId } = useCanvasRuntime();
+  const migrationKey = `${String(runtimeWorkspaceId ?? nodeData.__workspaceId ?? '')}:${nodeId}`;
   useEffect(() => {
     if (!videoSelection?.parameterSelections || !activeCatalog || migrationCatalogRef.current.get(migrationKey) === activeCatalog) return;
     const liveState = useCanvasStore.getState();
@@ -801,7 +823,15 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       else if (nextRouting === null) delete nextParams.routing;
 
       if (matchedGroup && materialType !== 'video') {
-        const contract = buildChannelContract(newModelId, matchedGroup);
+        const targetCatalogModel = activeCatalog?.models?.find(
+          (row) => row.id === newModelId || row.aliases?.includes(newModelId),
+        ) ?? newModelItem;
+        const contract = buildChannelContract(
+          newModelId,
+          matchedGroup,
+          undefined,
+          deriveChannelBaseConstraints(targetCatalogModel, nextOperation),
+        );
         nextParams = reconcileParamsWithContract(nextParams, contract).nextParams;
       }
 

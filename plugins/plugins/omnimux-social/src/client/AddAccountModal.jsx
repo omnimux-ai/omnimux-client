@@ -1,8 +1,8 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Badge, Button, DropdownSelect, InputField, ModalDialog, Tabs } from 'dsh-ui-kit'
 import { CloudIcon, PhoneDeviceIcon } from './icons.jsx'
 import { LocalDeviceConnectModal } from './LocalDeviceConnectModal.jsx'
-import { formatProxyOptionLabel, resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
+import { buildPlatformSelectOptions, formatProxyOptionLabel, resolvePlatformInfo } from './platforms.js'
 import { LOGIN_STATUS_KEYS, loginBadgeVariant, useLoginSession } from './use-login-session.js'
 
 export function AddAccountModal({
@@ -52,6 +52,8 @@ export function AddAccountModal({
     },
   })
 
+  const activeDeviceLoginIdRef = useRef(null)
+  const loginSession = loginWatcher.session
   const loginBusy = Boolean(loginWatcher.starting || loginWatcher.active)
 
   useEffect(() => {
@@ -91,7 +93,7 @@ export function AddAccountModal({
     }
   }, [runtimeKind, deviceId, devices])
 
-  const platformOptions = SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label }))
+  const platformOptions = buildPlatformSelectOptions()
   const proxyOptions = [
     { value: 'none', label: t('unassigned') },
     ...proxies.map((px) => ({ value: px.id, label: formatProxyOptionLabel(px) })),
@@ -182,12 +184,16 @@ export function AddAccountModal({
         forceSwitch,
       })
       if (started?.status === 'waiting_device_login' && onOpenDeviceScreen && selectedDevice) {
+        activeDeviceLoginIdRef.current = started.id
         onOpenDeviceScreen({
           device: selectedDevice,
           loginSession: started,
           loginConfirming: false,
           onConfirmLogin: (payload) => loginWatcher.confirmDevice(payload),
-          onCancelLogin: handleCancelLogin,
+          onCancelLogin: async () => {
+            await handleCancelLogin()
+            onOpenDeviceScreen(null)
+          },
         })
       }
       return
@@ -208,7 +214,38 @@ export function AddAccountModal({
     })
   }
 
-  const loginSession = loginWatcher.session
+  useEffect(() => {
+    if (!open || !onOpenDeviceScreen) {
+      if (onOpenDeviceScreen && activeDeviceLoginIdRef.current) {
+        const trackedId = activeDeviceLoginIdRef.current
+        activeDeviceLoginIdRef.current = null
+        onOpenDeviceScreen((prev) => (prev?.loginSession?.id === trackedId ? null : prev))
+      }
+      return
+    }
+    if (loginSession?.status === 'waiting_device_login') {
+      activeDeviceLoginIdRef.current = loginSession.id
+      onOpenDeviceScreen((prev) =>
+        prev?.loginSession?.id === loginSession.id
+          ? {
+              ...prev,
+              loginSession,
+              loginConfirming: loginWatcher.confirming,
+              onConfirmLogin: (payload) => loginWatcher.confirmDevice(payload),
+              onCancelLogin: async () => {
+                await handleCancelLogin()
+                onOpenDeviceScreen(null)
+              },
+            }
+          : prev,
+      )
+    } else if (activeDeviceLoginIdRef.current) {
+      const trackedId = activeDeviceLoginIdRef.current
+      activeDeviceLoginIdRef.current = null
+      onOpenDeviceScreen((prev) => (prev?.loginSession?.id === trackedId ? null : prev))
+    }
+  }, [open, loginSession, loginWatcher.confirming, onOpenDeviceScreen])
+
   const isWaitingDeviceLogin = loginSession?.status === 'waiting_device_login'
   const statusKey = loginSession ? LOGIN_STATUS_KEYS[loginSession.status] || 'loginStateWaiting' : null
   const showInlineReason = Boolean(
@@ -537,15 +574,19 @@ export function AddAccountModal({
                       <Button
                         variant="secondary"
                         size="xs"
-                        onClick={() =>
+                        onClick={() => {
+                          activeDeviceLoginIdRef.current = loginSession.id
                           onOpenDeviceScreen({
                             device: selectedDevice,
                             loginSession,
                             loginConfirming: loginWatcher.confirming,
                             onConfirmLogin: (payload) => loginWatcher.confirmDevice(payload),
-                            onCancelLogin: handleCancelLogin,
+                            onCancelLogin: async () => {
+                              await handleCancelLogin()
+                              onOpenDeviceScreen(null)
+                            },
                           })
-                        }
+                        }}
                       >
                         {t('deviceOpenScreenBtn')}
                       </Button>

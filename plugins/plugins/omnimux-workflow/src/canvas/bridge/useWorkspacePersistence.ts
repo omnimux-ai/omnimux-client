@@ -491,6 +491,10 @@ export function useWorkspacePersistence(
   // hydrate 完成前不订阅。
   useEffect(() => {
     if (!enabled) return;
+    const initialState = useCanvasStore.getState();
+    let prevNodes = initialState.nodes;
+    let prevEdges = initialState.edges;
+
     const evaluate = () => {
       if (!workspaceRef.current || !isCurrentScope(scopeRef.current)) return;
       const capture = readStoreCapture();
@@ -521,7 +525,22 @@ export function useWorkspacePersistence(
       armAutosave(capture, inferred);
     };
 
-    const unsubscribe = useCanvasStore.subscribe(evaluate);
+    const unsubscribe = useCanvasStore.subscribe((state) => {
+      const nextState = state ?? useCanvasStore.getState();
+      const nextNodes = nextState?.nodes;
+      const nextEdges = nextState?.edges;
+      if (nextNodes && nextEdges && nextNodes === prevNodes && nextEdges === prevEdges) {
+        return;
+      }
+      prevNodes = nextNodes;
+      prevEdges = nextEdges;
+      if (Array.isArray(nextNodes)) {
+        for (let i = 0; i < nextNodes.length; i++) {
+          if (nextNodes[i]?.dragging) return;
+        }
+      }
+      evaluate();
+    });
     return () => {
       unsubscribe();
       clearAutosaveTimer();

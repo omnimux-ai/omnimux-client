@@ -7,7 +7,9 @@
  * capabilities, and composes multi-role intersections (e.g. recreate pipeline).
  */
 
-export const BYTES_PER_MB = 1024 * 1024
+import { BYTES_PER_MB, canonicalMime } from '../../../lib/generation-core.js'
+
+export { BYTES_PER_MB }
 export const BROWSER_BASE64_UPLOAD_MAX_MB = 100
 export const BROWSER_BASE64_UPLOAD_MAX_BYTES = BROWSER_BASE64_UPLOAD_MAX_MB * BYTES_PER_MB
 export const DEFAULT_UNBOUNDED_TRANSPORT_MAX_MB = 512
@@ -30,15 +32,6 @@ export const PROBE_SUPPORTED_VIDEO_MIMES = Object.freeze([
   'video/quicktime',
   'video/webm',
 ])
-
-const MIME_ALIAS_MAP = Object.freeze({
-  'image/jpg': 'image/jpeg',
-  'image/pjpeg': 'image/jpeg',
-  'image/tif': 'image/tiff',
-  'video/mov': 'video/quicktime',
-  'video/x-quicktime': 'video/quicktime',
-  'video/m4v': 'video/mp4',
-})
 
 const EXTENSIONS_BY_MIME = Object.freeze({
   'image/png': ['png'],
@@ -87,9 +80,9 @@ const DISPLAY_LABEL_BY_MIME = Object.freeze({
 })
 
 export function normalizeMime(mime) {
-  const clean = String(mime || '').split(';')[0].trim().toLowerCase()
+  const clean = String(mime || '').split(';')[0].trim()
   if (!clean) return ''
-  return MIME_ALIAS_MAP[clean] || clean
+  return canonicalMime(clean)
 }
 
 export function mimeFromExtension(extOrPath) {

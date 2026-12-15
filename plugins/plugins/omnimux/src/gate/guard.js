@@ -1,4 +1,4 @@
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import lifecycle from '../plugin-lifecycle.json' with { type: 'json' }
 import release from '../release-channel.json' with { type: 'json' }
 

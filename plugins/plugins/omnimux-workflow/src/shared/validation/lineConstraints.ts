@@ -13,6 +13,7 @@
  * producing a parameter with no selectable value.
  */
 
+import { formatOptionLabel } from '../../../lib/model-contracts.js';
 import type { CapabilityCatalog, CatalogChannelGroupDto, CatalogModelDto, OperationContractDto } from '../api.ts';
 import { canonicalJson } from './compatKernel.ts';
 import { findDeclaredParameterFailure } from './declaredParameterValidation.ts';
@@ -159,17 +160,6 @@ export function formatRequiredParameterLabel(field: string): string {
   return REQUIRED_PARAM_LABELS[field] ?? field;
 }
 
-function formatConstraintOptionLabel(field: string, value: unknown): string {
-  if (field === 'aspectRatio' && (value === 'adaptive' || value === 'auto')) return '自适应';
-  if (field === 'duration') {
-    if (value === -1 || value === '-1' || value === 'auto') return '自动';
-    const raw = String(value).trim();
-    return /s$/i.test(raw) ? raw : `${raw}s`;
-  }
-  if (typeof value === 'boolean') return value ? '开启' : '关闭';
-  return String(value);
-}
-
 /** Resolve declared default, sole option, or positive minimum numeric default (never guessing seed or string enums). */
 export function resolveEffectiveParameterDefault(key: string, definition: AnyRecord | null | undefined): unknown {
   if (!definition || definition.supported === false) return undefined;
@@ -302,7 +292,7 @@ function applyParameterConstraint(field: string, definition: AnyRecord, constrai
     if (range && !withinBounds(range, constraint.fixed)) return null;
     return {
       ...definition,
-      options: [{ value: constraint.fixed, label: formatConstraintOptionLabel(field, constraint.fixed) }],
+      options: [{ value: constraint.fixed, label: formatOptionLabel(field, constraint.fixed) }],
       defaultValue: constraint.fixed,
       range: undefined,
       allowAuto: undefined,

@@ -149,6 +149,7 @@ export async function prepareDevicePublish({
   mediaStore,
   deviceDriver,
   adapter,
+  caller = 'ui',
   logger,
 }) {
   if (!device || !deviceDriver) {
@@ -166,6 +167,7 @@ export async function prepareDevicePublish({
     accountId: account.id,
     purpose: 'publish',
     forceSwitch: false,
+    caller,
   })
 
   const mediaItems = Array.isArray(record?.media) ? record.media : []
@@ -225,15 +227,7 @@ export async function prepareDevicePublish({
       launchWarning = err instanceof Error ? err.message : String(err)
     }
 
-    // Downgrade lease to interactive so user can act on screen or explicitly switch if abandoned
-    deviceDriver.acquireLease({
-      deviceId: device.id,
-      accountId: account.id,
-      purpose: 'interactive',
-      forceSwitch: true,
-      allowDowngrade: true,
-    })
-
+    // Preserve publish lease through awaiting_confirm / manual media handoff until confirm or cancel
     if (manualMediaRequired) {
       return {
         ok: false,
@@ -262,7 +256,7 @@ export async function prepareDevicePublish({
       message: summaryBits.join('，') || 'iOS 设备已准备就绪，请在投屏窗完成发布并确认',
     }
   } catch (err) {
-    deviceDriver.releaseLease({ deviceId: device.id, accountId: account.id })
+    deviceDriver.releaseLease({ deviceId: device.id, accountId: account.id, caller: 'ui' })
     throw err
   }
 }
@@ -275,7 +269,7 @@ export async function confirmDevicePublish({
   publishedUrl = null,
 }) {
   if (device && deviceDriver) {
-    deviceDriver.releaseLease({ deviceId: device.id, accountId: account.id })
+    deviceDriver.releaseLease({ deviceId: device.id, accountId: account.id, caller: 'ui' })
   }
   const cleanUrl = sanitizeSafeHttpUrl(publishedUrl)
   return {

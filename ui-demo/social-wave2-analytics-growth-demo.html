@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wave 2 Demo — 数据分析作品增长、诊断与分页对照</title>
+  <style>
+    :root {
+      --bg-base: #111215;
+      --bg-surface: #181a1f;
+      --bg-elevated: #20232a;
+      --border-l1: rgba(255, 255, 255, 0.08);
+      --border-l2: rgba(255, 255, 255, 0.14);
+      --label-primary: #f4f5f7;
+      --label-secondary: #9aa0aa;
+      --brand: #3b82f6;
+      --brand-soft: rgba(59, 130, 246, 0.16);
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.14);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.15);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.14);
+      --shadow-drawer: -12px 0 36px rgba(0, 0, 0, 0.45);
+    }
+    html[data-theme="light"] {
+      --bg-base: #f5f6f8;
+      --bg-surface: #ffffff;
+      --bg-elevated: #f0f2f5;
+      --border-l1: rgba(17, 24, 39, 0.09);
+      --border-l2: rgba(17, 24, 39, 0.16);
+      --label-primary: #111827;
+      --label-secondary: #5b6370;
+      --brand: #2563eb;
+      --brand-soft: rgba(37, 99, 235, 0.1);
+      --success: #16a34a;
+      --success-soft: rgba(22, 163, 74, 0.12);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.1);
+      --shadow-drawer: -12px 0 32px rgba(15, 23, 42, 0.16);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg-base);
+      color: var(--label-primary);
+      font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 20px;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding: 12px 16px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-l1);
+      border-radius: 12px;
+    }
+    .toolbar h1 { font-size: 15px; margin: 0; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button {
+      font: inherit;
+      font-size: 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-l2);
+      background: var(--bg-elevated);
+      color: var(--label-primary);
+      padding: 5px 11px;
+      cursor: pointer;
+    }
+    button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+    button.pill[data-active="true"] { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); font-weight: 600; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-l1);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+    .panel-tag {
+      display: inline-flex;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      width: fit-content;
+    }
+    .panel-tag.before { background: var(--danger-soft); color: var(--danger); }
+    .panel-tag.after { background: var(--success-soft); color: var(--success); }
+    .card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-l1);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .sub { color: var(--label-secondary); font-size: 12px; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      font-size: 12px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 500;
+    }
+    .badge.info { background: var(--brand-soft); color: var(--brand); }
+    .badge.warn { background: var(--warn-soft); color: var(--warn); }
+    .badge.danger { background: var(--danger-soft); color: var(--danger); }
+    .badge.success { background: var(--success-soft); color: var(--success); }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 7px 6px; border-bottom: 1px solid var(--border-l1); text-align: left; }
+    th { color: var(--label-secondary); font-weight: 500; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .compare-item { background: var(--bg-surface); border: 1px solid var(--border-l1); border-radius: 8px; padding: 8px; }
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      display: none;
+      justify-content: flex-end;
+      z-index: 40;
+    }
+    .drawer-backdrop[data-open="true"] { display: flex; }
+    .drawer {
+      width: min(440px, 100%);
+      height: 100%;
+      background: var(--bg-surface);
+      border-left: 1px solid var(--border-l2);
+      padding: 16px;
+      box-shadow: var(--shadow-drawer);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+    }
+    .pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <h1>Wave 2 前后对照演示 — 作品增长轨迹、健康诊断、多作对比与分页</h1>
+    <div class="btn-row">
+      <button id="toggle-theme" type="button">切换亮/暗主题</button>
+      <button id="toggle-width" type="button">切换窄屏 (390px)</button>
+      <button id="open-drawer-btn" type="button" class="primary">预览「单作趋势」抽屉</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <section class="panel" aria-label="Before">
+      <span class="panel-tag before">改前（Before）</span>
+      <div class="card">
+        <div class="row"><strong>粉丝净增</strong><span class="badge warn">+18,400（口径失真）</span></div>
+        <div class="sub">首尾两日新绑定不同账号直接相加减，把新账号存量粉丝误算成单日净增</div>
+      </div>
+      <div class="card">
+        <div class="row"><strong>作品表现表</strong><span class="sub">一次性堆砌 100 行 / 无历史波动</span></div>
+        <div class="sub">只有当前快照静态值，无法区分「刚发布增长飙升」与「零播放/停滞超过 24 小时」，也无法横向对比多个作品</div>
+      </div>
+      <div class="card">
+        <div class="row"><strong>账号探活 & 采集</strong><span class="badge danger">关窗变 unknown</span></div>
+        <div class="sub">容器静默关闭后把已登录状态降级成 unknown；繁体「萬/億」或 TikTok 图文标题漏采</div>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="After">
+      <span class="panel-tag after">改后（After）</span>
+      <div class="card">
+        <div class="row"><strong>交集粉丝净增</strong><span class="badge success">+320（对比 2 个同口径账号）</span></div>
+        <div class="sub">仅统计首尾两日均有快照的账号交集，无真实历史点时保持「—」绝不伪造</div>
+      </div>
+
+      <div class="card" id="compare-card">
+        <div class="row">
+          <strong>作品横向对比（已选 2 条）</strong>
+          <button type="button" id="toggle-compare">收起对比</button>
+        </div>
+        <div class="compare-grid" id="compare-body">
+          <div class="compare-item">
+            <div class="row"><strong>春季新品开箱</strong><span class="badge success">播放最高</span></div>
+            <div class="sub">播放 42,800 (+12,400) 互动率 6.2%</div>
+          </div>
+          <div class="compare-item">
+            <div class="row"><strong>7 秒转场脚本</strong><span class="badge info">增速最快</span></div>
+            <div class="sub">播放 19,200 (+8,900 / +86%)</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row">
+          <strong>作品诊断与明细</strong>
+          <div class="btn-row" role="group" aria-label="健康筛选">
+            <button type="button" class="pill" data-filter="all" data-active="true">全部 4</button>
+            <button type="button" class="pill" data-filter="surging" data-active="false">飙升中 1</button>
+            <button type="button" class="pill" data-filter="stalled" data-active="false">停滞 1</button>
+            <button type="button" class="pill" data-filter="zero_views" data-active="false">零播放 1</button>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>作品标题</th>
+              <th>诊断</th>
+              <th class="num">播放增量</th>
+              <th class="num">操作</th>
+            </tr>
+          </thead>
+          <tbody id="works-tbody">
+            <tr data-health="surging">
+              <td><input type="checkbox" checked aria-label="对比 春季新品开箱" /> 春季新品开箱</td>
+              <td><span class="badge success">飙升中</span></td>
+              <td class="num">+12,400</td>
+              <td class="num"><button type="button" class="open-work-btn">趋势</button></td>
+            </tr>
+            <tr data-health="stalled">
+              <td><input type="checkbox" aria-label="对比 旧品测评回顾" /> 旧品测评回顾</td>
+              <td><span class="badge warn">增长停滞</span></td>
+              <td class="num">+0</td>
+              <td class="num"><button type="button" class="open-work-btn">趋势</button></td>
+            </tr>
+            <tr data-health="zero_views">
+              <td><input type="checkbox" aria-label="对比 夜间测试草稿" /> 夜间测试草稿</td>
+              <td><span class="badge danger">零播放</span></td>
+              <td class="num">0</td>
+              <td class="num"><button type="button" class="open-work-btn">趋势</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="pager">
+          <span class="sub">第 1 / 3 页（共 48 条）</span>
+          <div class="btn-row">
+            <button type="button">上一页</button>
+            <button type="button">下一页</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="growth-drawer" class="drawer-backdrop" role="dialog" aria-modal="true" aria-label="作品增长趋势抽屉" data-open="false">
+    <div class="drawer">
+      <div class="row">
+        <strong>春季新品开箱 历史轨迹</strong>
+        <button type="button" id="close-drawer-btn">关闭</button>
+      </div>
+      <div class="row">
+        <span class="badge success">飙升中</span>
+        <span class="sub">真实采集点 4 个（上限 60）</span>
+      </div>
+      <div class="card">
+        <div class="row"><span>播放总量</span><strong>42,800 (+12,400)</strong></div>
+        <div class="row"><span>点赞总量</span><strong>2,640 (+780)</strong></div>
+        <div class="row"><span>统计跨度</span><span>48 小时</span></div>
+      </div>
+      <table>
+        <thead><tr><th>采集时间</th><th class="num">播放</th><th class="num">点赞</th></tr></thead>
+        <tbody>
+          <tr><td>12-13 10:00</td><td class="num">42,800</td><td class="num">2,640</td></tr>
+          <tr><td>12-12 10:00</td><td class="num">30,400</td><td class="num">1,860</td></tr>
+          <tr><td>12-11 10:00</td><td class="num">14,200</td><td class="num">910</td></tr>
+        </tbody>
+      </table>
+      <div class="row" style="justify-content: flex-end;">
+        <button type="button" class="primary">导出单作历史 CSV</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const rootHtml = document.documentElement
+    document.getElementById('toggle-theme').addEventListener('click', () => {
+      rootHtml.setAttribute('data-theme', rootHtml.getAttribute('data-theme') === 'dark' ? 'light' : 'dark')
+    })
+    let narrow = false
+    document.getElementById('toggle-width').addEventListener('click', () => {
+      narrow = !narrow
+      document.body.style.maxWidth = narrow ? '390px' : 'none'
+      document.body.style.margin = narrow ? '0 auto' : '0'
+    })
+    const drawer = document.getElementById('growth-drawer')
+    document.getElementById('open-drawer-btn').addEventListener('click', () => { drawer.dataset.open = 'true' })
+    document.getElementById('close-drawer-btn').addEventListener('click', () => { drawer.dataset.open = 'false' })
+    for (const btn of document.querySelectorAll('.open-work-btn')) {
+      btn.addEventListener('click', () => { drawer.dataset.open = 'true' })
+    }
+    const compareBody = document.getElementById('compare-body')
+    document.getElementById('toggle-compare').addEventListener('click', (e) => {
+      const hidden = compareBody.style.display === 'none'
+      compareBody.style.display = hidden ? 'grid' : 'none'
+      e.currentTarget.textContent = hidden ? '收起对比' : '展开对比'
+    })
+    for (const pill of document.querySelectorAll('.pill')) {
+      pill.addEventListener('click', () => {
+        for (const p of document.querySelectorAll('.pill')) p.dataset.active = 'false'
+        pill.dataset.active = 'true'
+        const target = pill.dataset.filter
+        for (const row of document.querySelectorAll('#works-tbody tr')) {
+          row.style.display = target === 'all' || row.dataset.health === target ? '' : 'none'
+        }
+      })
+    }
+  </script>
+</body>
+</html>

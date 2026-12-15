@@ -1,5 +1,5 @@
 import { TooltipSide } from "@deepseek-ai/dsh-client-ui-primitives";
-import { ButtonHTMLAttributes, ComponentType, HTMLAttributes, InputHTMLAttributes, MouseEvent, ReactNode, ReactPortal, Ref, TableHTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from "react";
+import { ButtonHTMLAttributes, ComponentType, HTMLAttributes, InputHTMLAttributes, JSX, MouseEvent, ReactNode, ReactPortal, Ref, TableHTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from "react";
 interface CompatIconProps {
   size?: number | undefined;
   className?: string | undefined;

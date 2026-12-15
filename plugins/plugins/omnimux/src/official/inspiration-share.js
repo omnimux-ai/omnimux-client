@@ -23,7 +23,7 @@
 
 import { lstat as lstatFileOnDisk, realpath as realpathOnDisk, stat as statFileOnDisk } from 'node:fs/promises'
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { uploadMediaToGateway } from '../media/gateway-upload.js'
 import { postInspirationShare, publishInspirationShare, toShareResult } from './inspiration.js'
 

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { normalizePlatformId, urlMatchesDomains } from 'dsh-ui-kit/social-platforms'
 import { PLATFORM_LOGIN_URLS, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
-import { assertAccountAgentUsable } from './permission.js'
+import { assertAccountAgentUsable, assertDevicesAgentUsable } from './permission.js'
 import { containsLeakedSecret, sanitizeSafeHttpUrl } from '../redact.js'
 
 const SUPPORTED_SET = new Set(SUPPORTED_PLATFORMS)
@@ -148,7 +148,7 @@ export const PLATFORM_LOGIN_SPECS = Object.freeze({
     hosts: ['kuaishou.com', 'cp.kuaishou.com'],
     loginUrlRe: /passport\.kuaishou\.com|\/login\b/i,
     blockedUrlRe: /\/(?:verify|captcha)\b/i,
-    authCookies: ['kuaishou.server.web_st', 'passToken'],
+    authCookies: ['kuaishou.server.web_st', 'kuaishou.server.webday7_st', 'passToken'],
   },
   'wechat-channels': {
     hosts: ['channels.weixin.qq.com'],
@@ -725,11 +725,16 @@ export function createLoginFlowManager({
     if (!deviceDriver || !devicesStore) {
       throw new SocialError('runtime-unavailable', 'Local iOS device driver is not configured')
     }
+    const callerRole = caller === 'agent' ? 'agent' : 'ui'
     const deviceId = account?.deviceId || params.deviceId
     if (!deviceId) {
       throw new SocialError('invalid-input', 'Please select or connect a local iOS device first')
     }
     await devicesStore.getById(deviceId)
+    if (callerRole === 'agent') {
+      const allAccounts = await accountsStore.list()
+      assertDevicesAgentUsable(allAccounts, [deviceId], callerRole)
+    }
     const sessionId = `login_${randomUUID().slice(0, 10)}`
     const leaseHolderId = account?.id || `login:${sessionId}`
     deviceDriver.acquireLease({
@@ -737,6 +742,7 @@ export function createLoginFlowManager({
       accountId: leaseHolderId,
       purpose: 'login',
       forceSwitch: params.forceSwitch === true,
+      caller: callerRole,
     })
 
     let wdaReady = false
@@ -748,7 +754,7 @@ export function createLoginFlowManager({
       wdaReady = launchRes?.wdaReady !== false && wdaReady
       if (launchRes?.warning) launchWarning = launchRes.warning
     } catch (err) {
-      deviceDriver.releaseLease({ deviceId, accountId: leaseHolderId })
+      deviceDriver.releaseLease({ deviceId, accountId: leaseHolderId, caller: callerRole })
       throw err
     }
 
@@ -766,7 +772,7 @@ export function createLoginFlowManager({
       notes: params.notes || account?.notes || '',
       handleHint: account?.handle || params.handle || null,
       displayNameHint: account?.displayName || params.displayName || null,
-      caller,
+      caller: callerRole,
       forceReauth: params.forceReauth === true,
       autoClose: params.autoClose !== false,
       status: 'waiting_device_login',
@@ -781,7 +787,8 @@ export function createLoginFlowManager({
     return { ok: true, session: toPublicSession(session) }
   }
 
-  async function confirmDeviceLogin({ sessionId, handle, displayName, notes, caller = 'ui' } = {}) {
+  async function confirmDeviceLogin({ sessionId, handle, displayName, notes } = {}, opts = {}) {
+    const caller = opts?.caller === 'ui' ? 'ui' : 'agent'
     const session = sessions.get(sessionId)
     if (!session) throw new SocialError('not-found', `Login session "${sessionId}" not found`)
     if (session.runtimeKind !== 'device') {
@@ -789,6 +796,13 @@ export function createLoginFlowManager({
     }
     if (session.status !== 'waiting_device_login') {
       throw new SocialError('conflict', `Device login session "${sessionId}" is "${session.status}", not waiting_device_login`)
+    }
+    if (caller === 'agent') {
+      const allAccounts = await accountsStore.list()
+      assertDevicesAgentUsable(allAccounts, [session.deviceId], caller)
+      if (session.caller === 'ui') {
+        throw new SocialError('account-permission-owner-only', 'Only direct owner UI actions can confirm a UI-initiated device login session')
+      }
     }
     const rawHandle = String(handle || session.handleHint || '').trim()
     if (!rawHandle) {
@@ -800,6 +814,8 @@ export function createLoginFlowManager({
 
     let savedAccount
     if (session.accountId) {
+      const targetAcc = await accountsStore.getById(session.accountId)
+      assertAccountAgentUsable(targetAcc, caller)
       savedAccount = await accountsStore.update(
         session.accountId,
         {
@@ -819,6 +835,7 @@ export function createLoginFlowManager({
       const existing = (await accountsStore.list({ platform: session.platform, runtimeKind: 'device', deviceId: session.deviceId }))
         .find((a) => a.status !== 'archived' && a.handle.toLowerCase() === normalizedHandle.toLowerCase())
       if (existing) {
+        assertAccountAgentUsable(existing, caller)
         savedAccount = await accountsStore.update(
           existing.id,
           {
@@ -848,7 +865,7 @@ export function createLoginFlowManager({
       }
     }
 
-    deviceDriver?.releaseLease?.({ deviceId: session.deviceId, accountId: session.leaseHolderId })
+    deviceDriver?.releaseLease?.({ deviceId: session.deviceId, accountId: session.leaseHolderId, caller })
     session.account = savedAccount
     session.accountId = savedAccount.id
     session.status = 'completed'
@@ -1026,15 +1043,18 @@ export function createLoginFlowManager({
     return Array.from(sessions.values()).map(toPublicSession)
   }
 
-  async function cancelSession(sessionId) {
+  async function cancelSession(sessionId, { caller = 'ui' } = {}) {
     const session = sessions.get(sessionId)
     if (!session) throw new SocialError('not-found', `Login session "${sessionId}" not found`)
+    if (caller === 'agent' && session.caller === 'ui') {
+      throw new SocialError('account-permission-owner-only', 'Only direct owner UI actions can cancel a UI-initiated login session')
+    }
     const ac = abortControllers.get(sessionId)
     if (ac && !ac.signal.aborted) {
       ac.abort()
     }
     if (session.runtimeKind === 'device' && session.deviceId) {
-      deviceDriver?.releaseLease?.({ deviceId: session.deviceId, accountId: session.leaseHolderId })
+      deviceDriver?.releaseLease?.({ deviceId: session.deviceId, accountId: session.leaseHolderId, caller })
     }
     if (session.status === 'waiting' || session.status === 'waiting_device_login' || session.status === 'blocked' || session.status === 'settling') {
       session.status = 'cancelled'
