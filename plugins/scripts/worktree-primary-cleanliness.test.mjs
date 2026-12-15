@@ -1472,3 +1472,107 @@ test('worktree audit, run-build, and remove --ephemeral work from plugins/ subdi
   assert.equal(remFromPlugins.status, 0, `${remFromPlugins.stdout}\n${remFromPlugins.stderr}`)
   assert.equal(existsSync(manualWt), false)
 })
+
+test('worktree clean sweeps clean merged ephemeral build worktrees while retaining dirty, unmerged, or non-ephemeral detached ones', (t) => {
+  const { repo, bin, git, gitAt } = declaredSubmoduleFixture(t)
+  const mergedBuild = join(repo, '.worktrees/dev-build-cleanable')
+  const dirtyBuild = join(repo, '.worktrees/release-build-dirty')
+  const unmergedBuild = join(repo, '.worktrees/smoke-build-unmerged')
+  const plainDetached = join(repo, '.worktrees/manual-detached')
+
+  git('worktree', 'add', '--detach', mergedBuild, 'origin/main')
+  gitAt(mergedBuild, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
+
+  git('worktree', 'add', '--detach', dirtyBuild, 'origin/main')
+  writeFileSync(join(dirtyBuild, 'dirty.txt'), 'keep\n')
+
+  git('worktree', 'add', '--detach', unmergedBuild, 'origin/main')
+  gitAt(unmergedBuild, 'commit', '--allow-empty', '-qm', 'unmerged build')
+
+  git('worktree', 'add', '--detach', plainDetached, 'origin/main')
+
+  const res = spawnSync('/bin/bash', ['scripts/worktree.sh', 'clean'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+  assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
+  assert.equal(existsSync(mergedBuild), false, 'clean merged ephemeral build worktree must be swept by clean')
+  assert.equal(existsSync(dirtyBuild), true, 'dirty ephemeral build worktree must be retained')
+  assert.equal(existsSync(unmergedBuild), true, 'unmerged ephemeral build worktree must be retained')
+  assert.equal(existsSync(plainDetached), true, 'non-ephemeral detached worktree must be retained')
+})
+
+test('worktree audit detects squash-merged PRs, guards mismatched local HEADs, and supports --offline', (t) => {
+  const { fixture, repo, bin, git, gitAt } = createFixture(t, { withContract: false })
+
+  const squashedWt = join(repo, '.worktrees/squashed-release')
+  const mismatchWt = join(repo, '.worktrees/mismatched-release')
+  const unmergedWt = join(repo, '.worktrees/local-only')
+
+  git('worktree', 'add', '-b', 'chore/squashed-release', squashedWt, 'origin/main')
+  writeFileSync(join(squashedWt, 'rel.txt'), 'v1\n')
+  gitAt(squashedWt, 'add', 'rel.txt')
+  gitAt(squashedWt, 'commit', '-m', 'chore: release')
+  const squashedHead = gitAt(squashedWt, 'rev-parse', 'HEAD')
+
+  git('worktree', 'add', '-b', 'chore/mismatched-release', mismatchWt, 'origin/main')
+  writeFileSync(join(mismatchWt, 'mis.txt'), 'v1\n')
+  gitAt(mismatchWt, 'add', 'mis.txt')
+  gitAt(mismatchWt, 'commit', '-m', 'chore: mismatch')
+
+  git('worktree', 'add', '-b', 'feat/local-only', unmergedWt, 'origin/main')
+  writeFileSync(join(unmergedWt, 'loc.txt'), 'v1\n')
+  gitAt(unmergedWt, 'add', 'loc.txt')
+  gitAt(unmergedWt, 'commit', '-m', 'feat: local')
+
+  const ghLog = join(fixture, 'gh-audit.log')
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/bin/sh
+printf '%s\\n' "$*" >> ${JSON.stringify(ghLog)}
+case "$*" in
+  *'--head chore/squashed-release'*)
+    printf '${squashedHead}\\t998\\n'
+    ;;
+  *'--head chore/mismatched-release'*)
+    printf '0000000000000000000000000000000000000000\\t999\\n'
+    ;;
+  *)
+    ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+
+  const onlineRes = spawnSync('/bin/bash', ['scripts/worktree.sh', 'audit'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+  assert.equal(onlineRes.status, 0, `${onlineRes.stdout}\n${onlineRes.stderr}`)
+  assert.match(onlineRes.stdout, /squashed-release.*已压缩合并 PR #998，可清理/)
+  assert.match(onlineRes.stdout, /remove squashed-release --pr 998/)
+  assert.match(onlineRes.stdout, /mismatched-release.*保留：ahead=1（同名 PR #999 已合入，但本地 HEAD 不一致）/)
+  assert.match(onlineRes.stdout, /local-only.*保留：ahead=1\b/)
+  assert.match(onlineRes.stdout, /已压缩合并可清理 1 个/)
+  assert.equal(existsSync(ghLog), true)
+
+  rmSync(ghLog, { force: true })
+  const offlineRes = spawnSync('/bin/bash', ['scripts/worktree.sh', 'audit', '--offline'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+  assert.equal(offlineRes.status, 0, `${offlineRes.stdout}\n${offlineRes.stderr}`)
+  assert.match(offlineRes.stdout, /squashed-release.*保留：ahead=1\b/)
+  assert.equal(existsSync(ghLog), false, '--offline must not invoke gh')
+
+  const badFlag = spawnSync('/bin/bash', ['scripts/worktree.sh', 'audit', '--bogus'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+  assert.equal(badFlag.status, 1)
+  assert.match(badFlag.stderr, /unknown flag for audit/)
+})

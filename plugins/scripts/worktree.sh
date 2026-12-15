@@ -154,12 +154,66 @@ sag_collect_orphans() {
 }
 
 # List worktrees whose branch is fully merged and has no unmerged commits, so a human
-# can clean them without guessing. Also reports detached HEAD worktrees, external
-# registered worktrees, and disk usage across .worktrees/, .git/worktrees/, .tmp/, and dist/.
+# can clean them without guessing. Also reports detached HEAD worktrees, squash-merged
+# PR worktrees (via gh unless --offline), external registered worktrees, and disk usage
+# across .worktrees/, .git/worktrees/, .tmp/, dist/, and .desktop-build/.
 # Read-only: never removes anything.
+audit_github_repo_optional() {
+  local urls url repository
+  urls=$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "${PRIMARY_ROOT}" config --get-all "remote.${REMOTE}.url" 2>/dev/null || true)
+  [ -n "${urls}" ] || return 1
+  url="${urls%%$'\n'*}"
+  case "${url}" in
+    https://*) repository="${url#https://}" ;;
+    ssh://git@ssh.github.com:443/*) repository="github.com/${url#ssh://git@ssh.github.com:443/}" ;;
+    ssh://git@*) repository="${url#ssh://git@}" ;;
+    git@*:*) url="${url#git@}"; repository="${url%%:*}/${url#*:}" ;;
+    *) return 1 ;;
+  esac
+  repository="${repository%/}"
+  repository="${repository%.git}"
+  [[ "${repository}" =~ ^[a-zA-Z0-9.-]+/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || return 1
+  printf '%s\n' "${repository}"
+}
+
+audit_find_merged_pr() {
+  local repository="$1" branch="$2" head="$3" records="" exact_number="" any_number=""
+  [ -n "${repository}" ] && [ -n "${branch}" ] && [ -n "${head}" ] || return 0
+  records=$(gh pr list --repo "${repository}" --state merged --base "${DEFAULT_BRANCH}" --head "${branch}" \
+    --limit 100 --json headRefOid,number --jq '.[] | [.headRefOid, .number] | @tsv' 2>/dev/null || true)
+  [ -n "${records}" ] || return 0
+  exact_number=$(awk -F '\t' -v head="${head}" '$1 == head {print $2}' <<< "${records}" | head -n 1)
+  if [[ "${exact_number}" =~ ^[1-9][0-9]*$ ]]; then
+    local exact_count
+    exact_count=$(awk -F '\t' -v head="${head}" '$1 == head {print $2}' <<< "${records}" | wc -l | tr -d ' ')
+    if [ "${exact_count}" = "1" ]; then
+      printf 'exact\t%s\n' "${exact_number}"
+      return 0
+    fi
+  fi
+  any_number=$(awk -F '\t' 'NR == 1 {print $2}' <<< "${records}")
+  if [[ "${any_number}" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'mismatch\t%s\n' "${any_number}"
+  fi
+}
+
 audit_worktrees() {
+  local offline=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --offline) offline=1 ;;
+      *) die "unknown flag for audit: $1 (allowed: --offline)" ;;
+    esac
+    shift
+  done
+
   local remote_branch="${REMOTE}/${DEFAULT_BRANCH}"
   say "巡检 worktree（基线 ${remote_branch}）"
+  local audit_github_repo=""
+  if [ "${offline}" -eq 0 ] && command -v gh >/dev/null 2>&1; then
+    audit_github_repo="$(audit_github_repo_optional || true)"
+  fi
+
   local canon_primary canon_root canon_wt_dir tmp_wt_list tmp_canon_reg
   canon_primary="$(canonicalize_existing_or_parent "${PRIMARY_ROOT}" || echo "${PRIMARY_ROOT}")"
   canon_root="$(canonicalize_existing_or_parent "${ROOT}" || echo "${ROOT}")"
@@ -189,7 +243,7 @@ audit_worktrees() {
   done < "${tmp_wt_list}"
 
   local name wt canon_wt branch ahead det_short det_head det_ahead status verdict size_kib size_h
-  local wt_total_kib=0 wt_count=0 detached_count=0 ephemeral_cleanable_count=0 orphan_count=0
+  local wt_total_kib=0 wt_count=0 detached_count=0 ephemeral_cleanable_count=0 squash_merged_cleanable_count=0 orphan_count=0
   if [ -d "${PRIMARY_WT_DIR}" ]; then
     for wt in "${PRIMARY_WT_DIR}"/*; do
       [ -e "${wt}" ] || [ -L "${wt}" ] || continue
@@ -262,12 +316,26 @@ audit_worktrees() {
       elif [ -n "${status}" ]; then
         verdict="保留：有未提交改动"
       else
-        ahead=$(git -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${branch}" 2>/dev/null || echo "?")
+        ahead=$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${branch}" 2>/dev/null || echo "?")
         if [ "${ahead}" = "0" ]; then
           verdict="待核对合入 PR"
           clean_cmd="    清理: bash plugins/scripts/worktree.sh remove ${name} --pr <n>"
         else
-          verdict="保留：ahead=${ahead}"
+          local pr_match="" pr_kind="" pr_num="" branch_head=""
+          if [ -n "${audit_github_repo}" ]; then
+            branch_head=$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "${wt}" rev-parse --verify HEAD 2>/dev/null || true)
+            pr_match=$(audit_find_merged_pr "${audit_github_repo}" "${branch}" "${branch_head}")
+            IFS=$'\t' read -r pr_kind pr_num <<< "${pr_match}"
+          fi
+          if [ "${pr_kind}" = "exact" ] && [[ "${pr_num}" =~ ^[1-9][0-9]*$ ]]; then
+            squash_merged_cleanable_count=$((squash_merged_cleanable_count + 1))
+            verdict="已压缩合并 PR #${pr_num}，可清理"
+            clean_cmd="    清理: bash plugins/scripts/worktree.sh remove ${name} --pr ${pr_num}"
+          elif [ "${pr_kind}" = "mismatch" ] && [[ "${pr_num}" =~ ^[1-9][0-9]*$ ]]; then
+            verdict="保留：ahead=${ahead}（同名 PR #${pr_num} 已合入，但本地 HEAD 不一致）"
+          else
+            verdict="保留：ahead=${ahead}"
+          fi
         fi
       fi
       printf '%-42s %-8s %-42s %s\n' "${name}" "${size_h}" "${display_branch}" "${verdict}"
@@ -357,11 +425,15 @@ audit_worktrees() {
 
   echo
   say "磁盘占用汇总"
-  local git_wt_meta_kib=0 root_tmp_kib=0 plugins_tmp_kib=0 dist_kib=0
+  local git_wt_meta_kib=0 root_tmp_kib=0 plugins_tmp_kib=0 dist_kib=0 desktop_build_kib=0
   if [ -d "${GIT_COMMON_DIR}/worktrees" ]; then
     git_wt_meta_kib=$(dir_size_kib "${GIT_COMMON_DIR}/worktrees")
   fi
-  echo "  .worktrees/ 总占用: $(format_kib_human "${wt_total_kib}")（共 ${wt_count} 个；游离 HEAD ${detached_count} 个，可清理临时构建树 ${ephemeral_cleanable_count} 个，孤儿 ${orphan_count} 个）"
+  local squash_summary=""
+  if [ "${squash_merged_cleanable_count}" -gt 0 ]; then
+    squash_summary="，已压缩合并可清理 ${squash_merged_cleanable_count} 个"
+  fi
+  echo "  .worktrees/ 总占用: $(format_kib_human "${wt_total_kib}")（共 ${wt_count} 个；游离 HEAD ${detached_count} 个，可清理临时构建树 ${ephemeral_cleanable_count} 个，孤儿 ${orphan_count} 个${squash_summary}）"
   echo "  .git/worktrees 元数据占用: $(format_kib_human "${git_wt_meta_kib}")"
   if [ "${external_count}" -gt 0 ]; then
     echo "  外置工作树总占用: $(format_kib_human "${ext_total_kib}")（共 ${external_count} 个）"
@@ -375,8 +447,11 @@ audit_worktrees() {
   if [ -d "${PRIMARY_ROOT}/app/dsh-desktop-next/dist" ]; then
     dist_kib=$(dir_size_kib "${PRIMARY_ROOT}/app/dsh-desktop-next/dist")
   fi
-  if [ "$((root_tmp_kib + plugins_tmp_kib + dist_kib))" -gt 0 ]; then
-    echo "  主目录产物占用: .tmp=$(format_kib_human "${root_tmp_kib}"), plugins/.tmp=$(format_kib_human "${plugins_tmp_kib}"), desktop dist=$(format_kib_human "${dist_kib}")"
+  if [ -d "${PRIMARY_ROOT}/app/dsh-desktop-next/.desktop-build" ]; then
+    desktop_build_kib=$(dir_size_kib "${PRIMARY_ROOT}/app/dsh-desktop-next/.desktop-build")
+  fi
+  if [ "$((root_tmp_kib + plugins_tmp_kib + dist_kib + desktop_build_kib))" -gt 0 ]; then
+    echo "  主目录产物占用: .tmp=$(format_kib_human "${root_tmp_kib}"), plugins/.tmp=$(format_kib_human "${plugins_tmp_kib}"), desktop dist=$(format_kib_human "${dist_kib}"), .desktop-build=$(format_kib_human "${desktop_build_kib}")"
     echo "  提示：运行 node plugins/scripts/clean-tmp.mjs --stale --dry-run 预览超期（>7 天）临时与旧版构建产物。"
   fi
 }
@@ -2058,7 +2133,32 @@ clean_one() {
     *) return 0 ;;
   esac
 
-  if [ -z "${branch}" ] || [ "${branch}" = "${DEFAULT_BRANCH}" ]; then return 0; fi
+  if [ -z "${branch}" ]; then
+    local task_name canon_wt canon_wt_dir
+    task_name="$(basename "${wt}")"
+    canon_wt="$(canonicalize_existing_or_parent "${wt}" || echo "${wt}")"
+    canon_wt_dir="$(canonicalize_existing_or_parent "${PRIMARY_WT_DIR}" || echo "${PRIMARY_WT_DIR}")"
+    if audit_is_direct_child "${canon_wt}" "${canon_wt_dir}" && is_ephemeral_build_task "${task_name}"; then
+      if ! status=$(cleanup_worktree_status "${wt}"); then
+        echo "worktree.sh: cannot read ${wt}; worktree retained" >&2
+        return 1
+      fi
+      if [ -n "${status}" ]; then
+        say "skip ${wt}: uncommitted changes"
+        return 0
+      fi
+      local checkout
+      checkout=$(GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "${wt}" rev-parse --verify HEAD) || return 1
+      if ! GIT_OPTIONAL_LOCKS=0 git --no-optional-locks -C "${PRIMARY_ROOT}" merge-base --is-ancestor "${checkout}" "${target}" 2>/dev/null; then
+        say "skip ${wt}: detached build commit not merged into ${REMOTE}/${DEFAULT_BRANCH}"
+        return 0
+      fi
+      remove_verified_task_worktree "${wt}" "" "" "${checkout}" ephemeral-build
+      return $?
+    fi
+    return 0
+  fi
+  if [ "${branch}" = "${DEFAULT_BRANCH}" ]; then return 0; fi
 
   if ! status=$(cleanup_worktree_status "${wt}"); then
     echo "worktree.sh: cannot read ${wt}; worktree and branch retained" >&2
@@ -3102,7 +3202,7 @@ Usage:
   worktree.sh new <task> [base] [--type ...] create .worktrees/<task>
   worktree.sh auto-new <issue_id>            fetch GitHub Issue and create worktree automatically
   worktree.sh list                           show active worktrees and dirty counts
-  worktree.sh audit                          list merged/detached/external worktrees & disk usage (read-only)
+  worktree.sh audit [--offline]              list merged/detached/external worktrees & disk usage (read-only)
   worktree.sh run-build <name> [--ref <ref>] [--keep] -- <cmd...>
                                              run build/smoke in detached .worktrees/<name> and auto-remove on exit 0
   worktree.sh rescue-primary [--task <name>] [--no-sync] atomically move blocking primary dirty changes into an isolated worktree, verify, clean primary, and ff-only sync
@@ -3110,7 +3210,7 @@ Usage:
   worktree.sh ship <task> --pr <num> [--keep-worktree] verify matching PR MERGED, sync ${DEFAULT_BRANCH}, materialize Dev, and clean worktree
   worktree.sh remove <task> [--pr <num>|--ephemeral]     safely remove a merged worktree (or detached ephemeral build worktree)
   worktree.sh prune                          drop stale worktree records & list safe-to-delete branches
-  worktree.sh clean                         batch clean worktrees with a unique verified merged PR
+  worktree.sh clean                         batch clean verified merged PR and ephemeral build worktrees
   worktree.sh help
 
 Flags (run-build):
@@ -3141,7 +3241,7 @@ case "${cmd}" in
   new)            [ "$#" -ge 1 ] || die "usage: worktree.sh new <task> [base] [--type feat|fix|chore|agent] [--issue <id>]"; cmd_new "$@" ;;
   auto-new)       [ "$#" -ge 1 ] || die "usage: worktree.sh auto-new <issue_id>"; cmd_auto_new "$@" ;;
   list)           cmd_list ;;
-  audit)          audit_worktrees ;;
+  audit)          audit_worktrees "$@" ;;
   run-build)      [ "$#" -ge 3 ] || die "usage: worktree.sh run-build <name> [--ref <git-ref>] [--keep] -- <command...>"; cmd_run_build "$@" ;;
   rescue-primary)    cmd_rescue_primary "$@" ;;
   unlock-stale-lock) cmd_unlock_stale_lock "$@" ;;

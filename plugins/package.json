@@ -37,6 +37,7 @@
     "test:clean-tmp": "node --test scripts/clean-tmp.test.mjs",
     "wt:list": "bash scripts/worktree.sh list",
     "wt:audit": "bash scripts/worktree.sh audit",
+    "wt:run-build": "bash scripts/worktree.sh run-build",
     "wt:doctor": "bash scripts/worktree.sh list",
     "qa:gate": "node scripts/auto-qa-gate.mjs",
     "qa:verdict": "node scripts/ci-verdict.mjs",
