@@ -345,7 +345,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       await act(async () => { pinBtn.click() })
       assert.equal(pins.length, 1)
       assert.equal(pinBtn.textContent, '恢复跟随')
-      assert.match(container.textContent || '', /已锁定/)
+      assert.equal(container.querySelector('.omx-clip-context-badge'), null)
       const pills = [...container.querySelectorAll('.omx-clip-context-pill')]
       assert.equal(pills.length, 3)
       await act(async () => { pills[1].click() })

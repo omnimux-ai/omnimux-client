@@ -23,6 +23,8 @@
 
 import { openCollapsedNewMenuAt } from './sidebar-coordinator.js'
 import { safeDom, triggerClick } from './dom-click.js'
+
+const isEnTopbarLocale = (doc) => Boolean(doc?.documentElement?.lang?.toLowerCase().startsWith('en'))
 export { triggerClick } from './dom-click.js'
 import { CONVERSATION_MIN_CHAT_PX } from './conversation-ratio.js'
 import { isHostRightSidebarFullscreen } from './workbench/host-fullscreen.js'
@@ -609,7 +611,7 @@ export function injectTopbarToggleButton(doc, options = {}) {
     btn = doc.createElement('button')
     btn.setAttribute('type', 'button')
     btn.setAttribute(SIDEBAR_TOGGLE_TOPBAR_ATTR, '1')
-    btn.setAttribute('aria-label', '收起侧边栏')
+    btn.setAttribute('aria-label', isEnTopbarLocale(doc) ? 'Collapse sidebar' : '收起侧边栏')
     btn.innerHTML = COLLAPSE_ICON_SVG + EXPAND_ICON_SVG
     btn.addEventListener('click', (event) => {
       safeDom(() => event.preventDefault())
@@ -667,8 +669,9 @@ export function injectTopbarNewSessionButton(doc, collapsed, options = {}) {
     btn = doc.createElement('button')
     btn.setAttribute('type', 'button')
     btn.setAttribute(TOPBAR_NEW_SESSION_ATTR, '1')
-    btn.setAttribute('aria-label', '新建会话')
-    btn.setAttribute('title', '新建会话')
+    const newSessionLabel = isEnTopbarLocale(doc) ? 'New chat' : '新建对话'
+    btn.setAttribute('aria-label', newSessionLabel)
+    btn.setAttribute('title', newSessionLabel)
     btn.innerHTML = NEW_SESSION_ICON_SVG
     btn.addEventListener('click', (event) => {
       safeDom(() => event.preventDefault())
@@ -1028,7 +1031,10 @@ export function ensureSidebarToggleTopbar(doc, options = {}) {
   if (!btn) return null
   // Guard against the observer's aria-label attribute filter: setting the same
   // value would still fire a MutationRecord and loop forever.
-  const label = collapsed ? '打开侧边栏' : '收起侧边栏'
+  const en = isEnTopbarLocale(doc)
+  const label = collapsed
+    ? (en ? 'Open sidebar' : '打开侧边栏')
+    : (en ? 'Collapse sidebar' : '收起侧边栏')
   if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label)
   return btn
 }

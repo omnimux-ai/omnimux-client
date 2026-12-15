@@ -423,11 +423,11 @@ it('links the OmniMux release notes beside update controls in both languages', (
   const render = (platform: string, language: string, updates: NextUpdateState) =>
     renderToStaticMarkup(createElement(NextUpdateSettings, { state: { ...baseState, platform, updates }, language, run: vi.fn() }))
   const cases: [string, string, NextUpdateState, string, string][] = [
-    ['darwin', 'zh-CN', { phase: 'idle', installable: true }, '更新公告', `${releases}/tag/v${installed}`],
-    ['darwin', 'zh-CN', { phase: 'error', error: 'service', installable: true }, '更新公告', `${releases}/tag/v${installed}`],
-    ['darwin', 'zh-CN', current, '更新公告', `${releases}/tag/v${current.version}`],
+    ['darwin', 'zh-CN', { phase: 'idle', installable: true }, '更新日志', `${releases}/tag/v${installed}`],
+    ['darwin', 'zh-CN', { phase: 'error', error: 'service', installable: true }, '更新日志', `${releases}/tag/v${installed}`],
+    ['darwin', 'zh-CN', current, '更新日志', `${releases}/tag/v${current.version}`],
     ['win32', 'en', ready, 'Release notes', `${releases}/tag/v${ready.version}`],
-    ['linux', 'zh-CN', { ...ready, phase: 'available', installable: false }, '更新公告', `${releases}/tag/v${ready.version}`],
+    ['linux', 'zh-CN', { ...ready, phase: 'available', installable: false }, '更新日志', `${releases}/tag/v${ready.version}`],
   ]
   for (const [platform, language, updates, label, href] of cases) {
     const anchor = render(platform, language, updates).match(/<a [^>]*>[^<]*<\/a>/)?.[0]

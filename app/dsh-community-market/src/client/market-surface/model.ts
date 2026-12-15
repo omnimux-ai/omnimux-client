@@ -243,7 +243,7 @@ export function sourceDisplayLabel(source: MarketSourceView): string {
   const attribution = source.attribution?.name
   return attribution === undefined || attribution === source.name
     ? source.name
-    : `${source.name} · ${attribution}`
+    : `${source.name} (${attribution})`
 }
 
 export function safeHttpsExternalHref(value: string | undefined): string | undefined {

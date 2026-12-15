@@ -93,15 +93,17 @@ export function OperationConfirmModal({ preview, pending, error, failure, onCanc
           </div>
         )}
         <OperationFacts operation={preview} showExpiry={outcome === undefined} t={t} />
-        {outcome === undefined && addsCode && <div className="dshMarketOperationWarning"><StateDot state="warning" size={12} /><span>{t('operationWarning')}</span></div>}
         {outcome === undefined && addsCode && (
           <div className="dshMarketOperationWarning">
             <StateDot state="warning" size={12} />
-            <span>
-              {t('operationRiskBeforeContact')}
-              <a href={DSH_DESKTOP_ISSUES_URL} target="_blank" rel="noopener noreferrer">{t('contactUs')}</a>
-              {t('operationRiskAfterContact')}
-            </span>
+            <div className="dshMarketWarningBody">
+              <span>{t('operationWarning')}</span>
+              <span>
+                {t('operationRiskBeforeContact')}
+                <a href={DSH_DESKTOP_ISSUES_URL} target="_blank" rel="noopener noreferrer">{t('contactUs')}</a>
+                {t('operationRiskAfterContact')}
+              </span>
+            </div>
           </div>
         )}
         {failure !== undefined && (

@@ -18,6 +18,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
+import fc from 'fast-check'
 import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { resolveExploreMenuItems, EXPLORE_MENU_ITEMS } from './sidebar-coordinator.js'
@@ -571,5 +572,39 @@ describe('更多菜单当前激活项绑定（D9）', () => {
     assert.match(source, /resolveFixedRailState\(/, '必须调用 resolveFixedRailState 解析当前激活子项')
     assert.match(source, /current=\{activeMoreId !== null && activeMoreId === item\.id\}/,
       'MenuItemButton 必须绑定 current={activeMoreId !== null && activeMoreId === item.id}')
+  })
+
+  it('localizeMoreLabel 属性测试：en 语言前缀下图像生成与视频剪辑稳定映射 Golden 契约英文标签', () => {
+    const { dom, api } = loadMenuBundle()
+    try {
+      const goldenContracts = new Map([
+        ['image-generation', /^(?:图像生成|Image Generation)$/iu],
+        ['clip', /^(?:视频剪辑|Video Editing)$/iu],
+      ])
+      fc.assert(
+        fc.property(
+          fc.constantFrom('en', 'en-US', 'en-GB', 'EN', 'zh-CN', 'zh', ''),
+          fc.constantFrom(
+            { id: 'image-generation', zhLabel: '图像生成', expectedEn: 'Image Generation' },
+            { id: 'clip', zhLabel: '视频剪辑', expectedEn: 'Video Editing' },
+            { id: 'device', zhLabel: '移动设备', expectedEn: 'Devices' },
+            { id: 'custom-tool', zhLabel: '自定义工具', expectedEn: '自定义工具' },
+          ),
+          (lang, entry) => {
+            const out = api.localizeMoreLabel(entry.id, entry.zhLabel, { documentElement: { lang } })
+            if (lang.toLowerCase().startsWith('en')) {
+              assert.equal(out, entry.expectedEn)
+              const pattern = goldenContracts.get(entry.id)
+              if (pattern) assert.match(out, pattern)
+            } else {
+              assert.equal(out, entry.zhLabel)
+            }
+          },
+        ),
+        { numRuns: 60 },
+      )
+    } finally {
+      closeMenuBundle(dom, api)
+    }
   })
 })

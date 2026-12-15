@@ -45,7 +45,7 @@ body { width: 1920px; height: 1080px; background: #111215; color: #fff; font-fam
 .omnimux-workflow-library-filter { display: flex; padding: 0 20px 12px; gap: 16px; align-items: center; }
 .omnimux-workflow-library-filter .tab { font-size: 14px; padding: 6px 0; color: #fff; border-bottom: 2px solid #3b82f6; }
 
-/* 市场技能/专家页头样式 (收敛为 12px 20px 32px) */
+/* 市场技能专家页头样式 (收敛为 12px 20px 32px) */
 .sh-plaza-page { position: relative; width: 100%; }
 .sh-plaza-body { width: 100%; }
 .sh-plaza-body .sh-mkt { max-width: none; width: 100%; padding: 12px 20px 32px; }
@@ -84,7 +84,7 @@ const MARKET_DOM = `
   <div class="sh-plaza-body">
     <div class="sh-mkt">
       <section class="workshop-intro">
-        <div class="workshop-heading">技能/专家</div>
+        <div class="workshop-heading">技能专家</div>
         <p class="workshop-description">发现、安装并管理 Skill，扩展 OmniMux 的创作能力</p>
         <div class="action-row">
           <button>创建 Skill</button>
@@ -161,7 +161,7 @@ assert.equal(wfRes.subLeft, 20, '副标题必须在 20px')
 assert.equal(wfRes.btnLeft, 20, '主按钮必须在 20px')
 assert.equal(wfRes.tabLeft, 20, 'Tab栏必须在 20px')
 
-console.log('==> [2/3] 验证技能/专家页面在收敛后的纵向与横向对齐...')
+console.log('==> [2/3] 验证技能专家页面在收敛后的纵向与横向对齐...')
 const mktHtml = `<!DOCTYPE html><html lang="zh-CN" data-omnimux-left-collapsed=""><head><meta charset="utf-8">
 <title>pending</title>
 <style>${BASE_PAGE_CSS}</style>
@@ -188,7 +188,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
 const mktShot = join(EVIDENCE_DIR, 'first-level-header-align-market-verified.png')
 const mktRes = runInspection(mktHtml, mktShot)
-console.log('    技能/专家测量结果:', mktRes)
+console.log('    技能专家测量结果:', mktRes)
 assert.equal(mktRes.mktPaddingLeft, '20px', '左内距必须为 20px')
 assert.equal(mktRes.mktPaddingTop, '12px', '顶部内距必须已收敛至 12px（原18px）')
 assert.equal(mktRes.titleLeft, 20, '标题必须对齐在 20px')

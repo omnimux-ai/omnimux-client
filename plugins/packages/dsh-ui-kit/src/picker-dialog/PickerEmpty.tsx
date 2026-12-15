@@ -1,4 +1,5 @@
 import { Button } from '../button/Button.tsx'
+import { resolveKitLocale } from '../internal/locale.ts'
 import {
   PickerFallbackButton,
   type PickerHostButtonComponent,
@@ -23,16 +24,19 @@ export type PickerEmptyProps = Omit<PickerEmptyBaseProps, 'ButtonComponent'>
  */
 export function PickerEmptyBase({
   loading = false,
-  loadingText = '正在加载…',
-  emptyText = '暂无内容',
+  loadingText,
+  emptyText,
   action,
   className = 'omx-picker-empty',
   ButtonComponent = PickerFallbackButton,
 }: PickerEmptyBaseProps) {
+  const isEn = resolveKitLocale() === 'en'
+  const resolvedLoadingText = loadingText ?? (isEn ? 'Loading…' : '正在加载…')
+  const resolvedEmptyText = emptyText ?? (isEn ? 'No items' : '暂无内容')
   const Btn = ButtonComponent
   return (
     <div className={className}>
-      <p>{loading ? loadingText : emptyText}</p>
+      <p>{loading ? resolvedLoadingText : resolvedEmptyText}</p>
       {!loading && action ? (
         <Btn variant="secondary" size="sm" onClick={action.onClick}>
           {action.label}

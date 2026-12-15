@@ -337,7 +337,7 @@ export const QUICK_SHORTCUTS_CSS = `
   outline: none;
 }
 .sh-model-switch.on {
-  background: var(--dsw-alias-state-success-primary, #10b981);
+  background: var(--dsw-alias-state-success-primary);
 }
 .sh-model-switch-thumb {
   position: absolute;
@@ -346,8 +346,8 @@ export const QUICK_SHORTCUTS_CSS = `
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: var(--dsw-alias-bg-layer-2, #ffffff);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); /* exempt-ui03: 开关滑块立体阴影 */
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: var(--dsw-shadow-lv1);
   transition: transform var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-spatial, cubic-bezier(0.32, 0.72, 0, 1));
 }
 .sh-model-switch.on .sh-model-switch-thumb {
@@ -496,16 +496,12 @@ export const QUICK_SHORTCUTS_CSS = `
   color: var(--dsw-alias-brand-primary);
 }
 .sh-model-badge {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  padding: 1px 6px;
-  border-radius: 4px;
   white-space: nowrap;
   line-height: 16px;
   flex-shrink: 0;
-  background: var(--dsw-alias-interactive-bg-active);
-  color: var(--dsw-alias-brand-primary);
-  border: 1px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-brand-text);
 }
 .sh-model-row-desc {
   font-size: 12px;

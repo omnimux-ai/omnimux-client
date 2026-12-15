@@ -18,7 +18,7 @@ export function DesktopPermissionsSection({ service, language }: { service: Desk
 export function DesktopPermissionsButton({ service, language, iconOnly = false, disabled = false, label: customLabel, permission, className }: { service?: DesktopPermissions | undefined; language: string; iconOnly?: boolean; disabled?: boolean; label?: string; permission?: DesktopPermission | undefined; className?: string }) {
   const [open, setOpen] = useState(false)
   const zh = language.startsWith('zh')
-  const label = customLabel ?? (zh ? '授权设置' : 'Permissions')
+  const label = customLabel ?? (zh ? '权限设置' : 'Permissions')
   return <>
     <Button variant={iconOnly ? 'ghost' : 'outline'} size="sm" aria-label={label} disabled={disabled}
       className={iconOnly ? 'dshNextSettingsGear' : className} icon={iconOnly ? <IconSettingsOutlineRegular /> : undefined}
@@ -51,7 +51,7 @@ export function DesktopPermissionsDialog({ open, onClose, service, language, per
       closeLabel={zh ? '关闭' : 'Close'} className="dshNextPermissionsDialog"
       description={zh ? '按需授权。更改系统权限后，可能需要重启应用。' : 'Grant access when needed. You may need to restart the app after changing system permissions.'}>
       <div ref={body}>{open && (service ? <PermissionDetails service={service} language={language} permission={permission} />
-        : <p role="status">{zh ? '请在运行 DSH 的桌面应用中管理系统权限。' : 'Manage system permissions in the desktop app running DSH.'}</p>)}
+        : <p role="status">{zh ? '请在 OmniMux 桌面应用中管理系统权限。' : 'Manage system permissions in the OmniMux desktop app.'}</p>)}
       </div>
     </Modal>
 }

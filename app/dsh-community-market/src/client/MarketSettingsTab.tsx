@@ -786,7 +786,9 @@ export function MarketSurface({ initialView = 'installable', readLocale, t, show
       setSelectedInstallation(current => current?.packageName === result.packageName
         ? { ...current, enabled: result.enabled }
         : current)
-      announce(`${t(result.enabled ? 'enableComplete' : 'disableComplete')}${applicationHint(result.application)}`)
+      if (result.application !== 'applied') {
+        announce(`${t(result.enabled ? 'enableComplete' : 'disableComplete')}${applicationHint(result.application)}`)
+      }
       // Read the official inventory again: a layer the Host could not load reports its error there.
       if (viewRef.current === 'installed' || installationsLoaded) void loadInstallations()
     } catch (cause) {
@@ -816,7 +818,6 @@ export function MarketSurface({ initialView = 'installable', readLocale, t, show
         <header className="dshMarketHeader">
           <div className="dshMarketHeaderTitle">
             <h2>{t('title')}</h2>
-            <p>{t('subtitle')}</p>
           </div>
         </header>
       )}
@@ -835,7 +836,7 @@ export function MarketSurface({ initialView = 'installable', readLocale, t, show
             <IconSettingsOutlineRegular size={14} /><span>{t('sources')}</span>
           </Pill>
         </div>
-        <Pill className="dshMarketCurrentSource">
+        <span className="dshMarketCurrentSource">
           {currentSource === undefined
             ? t('noSourceSelected')
             : currentSourceHref === undefined
@@ -845,7 +846,7 @@ export function MarketSurface({ initialView = 'installable', readLocale, t, show
                   {t('currentSource')}: {currentSource.name} <IconRightUpOutlineRegular size={12} />
                 </a>
               )}
-        </Pill>
+        </span>
       </div>
       <main className="dshMarketMain">
         {view === 'discover' ? (

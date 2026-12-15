@@ -35,7 +35,7 @@ describe('quit prompt selection', () => {
   ] as const)('warns about scheduled work during an update (%j)', async (work, detail) => {
     const f = setup('win32', async () => work, 'en')
     expect(await f.confirmation.confirm('update')).toBe(true)
-    expect(f.shown[0]).toMatchObject({ message: 'Install the update and restart DSH NEXT?', detail })
+    expect(f.shown[0]).toMatchObject({ message: 'Install the update and restart OmniMux?', detail })
   })
 })
 
@@ -52,7 +52,7 @@ describe('DesktopQuitConfirmation', () => {
     const f = setup('darwin', async () => ({ activeTasks: true, scheduledTasks: true }))
     expect(await f.confirmation.confirm()).toBe(true)
     expect(f.shown).toEqual([{
-      type: 'warning', title: 'DSH NEXT', message: '退出 DSH NEXT？',
+      type: 'warning', title: 'OmniMux', message: '退出 OmniMux？',
       detail: '当前正在运行的任务将会中断，且应用关闭期间，定时任务不会运行',
       buttons: ['退出', '取消'], defaultId: 0, cancelId: 1, noLink: true,
     }])
@@ -63,22 +63,22 @@ describe('DesktopQuitConfirmation', () => {
     f.answer(1)
     expect(await f.confirmation.confirm()).toBe(false)
     expect(f.shown).toEqual([{
-      type: 'none', icon: f.icon, title: 'DSH NEXT', message: 'Quit DSH NEXT?',
+      type: 'none', icon: f.icon, title: 'OmniMux', message: 'Quit OmniMux?',
       detail: 'Scheduled tasks will not run while the app is closed.',
       buttons: ['Quit', 'Cancel'], defaultId: 0, cancelId: 1, noLink: true,
     }])
   })
 
   it.each([
-    ['restart', 'zh', '退出并重启 DSH NEXT？', '退出并重启'],
-    ['update', 'zh', '安装更新并重启 DSH NEXT？', '安装并重启'],
-    ['restart', 'en', 'Quit and restart DSH NEXT?', 'Quit and Restart'],
-    ['update', 'en', 'Install the update and restart DSH NEXT?', 'Install and Restart'],
+    ['restart', 'zh', '退出并重启 OmniMux？', '退出并重启'],
+    ['update', 'zh', '安装更新并重启 OmniMux？', '安装并重启'],
+    ['restart', 'en', 'Quit and restart OmniMux?', 'Quit and Restart'],
+    ['update', 'en', 'Install the update and restart OmniMux?', 'Install and Restart'],
   ] as const)('asks before a %s in its own words (%s), with the inspection\'s explanation', async (action, locale, message, button) => {
     const f = setup('linux', async () => ({ activeTasks: true, scheduledTasks: false }), locale)
     expect(await f.confirmation.confirm(action)).toBe(true)
     expect(f.shown).toEqual([{
-      type: 'warning', title: 'DSH NEXT', message,
+      type: 'warning', title: 'OmniMux', message,
       detail: locale === 'zh' ? '当前正在运行的任务将会中断' : 'Running tasks will be interrupted.',
       buttons: [button, locale === 'zh' ? '取消' : 'Cancel'], defaultId: 0, cancelId: 1, noLink: true,
     }])
@@ -105,7 +105,7 @@ describe('DesktopQuitConfirmation', () => {
     inspected.resolve({ activeTasks: true, scheduledTasks: false })
     expect(await first).toBe(true)
     // The joined request keeps the open decision's words.
-    expect(f.shown.map(options => options.message)).toEqual(['退出 DSH NEXT？'])
+    expect(f.shown.map(options => options.message)).toEqual(['退出 OmniMux？'])
     // The decision is closed: the next request starts a fresh inspection.
     expect(f.confirmation.confirm()).not.toBe(first)
     expect(inspect).toHaveBeenCalledTimes(2)
@@ -124,7 +124,7 @@ describe('DesktopQuitConfirmation', () => {
     await expect(quit).resolves.toBe(false)
     await expect(restart).resolves.toBe(false)
     expect(inspect).toHaveBeenCalledExactlyOnceWith('update')
-    expect(f.shown.map(options => options.message)).toEqual(['安装更新并重启 DSH NEXT？'])
+    expect(f.shown.map(options => options.message)).toEqual(['安装更新并重启 OmniMux？'])
   })
 
   it('resolves a pending decision to false without a box once disposed, and refuses later requests', async () => {

@@ -145,7 +145,7 @@ body:has(.next-onboarding) .dshNativeFrame {
 .next-onboarding-wordmark { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; }
 .next-onboarding-logo { display: block; width: 136px; height: 136px; }
 /* The wordmark is white type; light themes give it the website's dark chip. */
-.next-onboarding-brand { display: block; width: 220px; height: auto; box-sizing: content-box; padding: 8px 14px; border-radius: 12px; background: #09090b; }
+.next-onboarding-brand { display: block; width: 220px; height: auto; box-sizing: content-box; padding: 8px 14px; border-radius: 12px; background: var(--primary); }
 @media (prefers-color-scheme: dark) { .next-onboarding-brand { padding: 0; background: transparent; } }
 .next-onboarding-choice-group { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 22px; background: var(--muted); }
 .next-onboarding-choice { display: flex; align-items: center; gap: 20px; border: 1px solid var(--border); border-radius: 16px; padding: 19px 20px; cursor: pointer; transition: border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)); }
@@ -158,7 +158,7 @@ body:has(.next-onboarding) .dshNativeFrame {
 .next-onboarding-choice[data-disabled="true"] [data-slot="radio-group-indicator"] { opacity: .45; }
 .next-onboarding-choice-copy { flex: 1; min-width: 0; }
 .next-onboarding-choice strong { display: block; font-size: 14px; font-weight: 500; }
-.next-onboarding-choice strong small { font-size: 10px; margin-left: 8px; color: var(--muted-foreground); }
+.next-onboarding-choice strong small { font-size: 12px; margin-left: 8px; color: var(--muted-foreground); }
 .next-onboarding-choice-copy > span { display: block; font-size: 12px; line-height: 1.8; color: var(--muted-foreground); margin-top: 6px; }
 .next-onboarding-option { max-width: 380px; margin: 0 0 30px; animation-delay: 360ms; }
 .next-onboarding-toggle { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; font-size: 15px; font-weight: 500; }

@@ -448,10 +448,6 @@ button.dshDesktopSettingsButtonPrimary:hover:not(:disabled) {
 .dshUpdateTransition {
   display: inline-flex;
   align-items: center;
-  min-height: 22px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -786,7 +782,7 @@ button.dshDesktopSettingsButton:disabled {
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 10px;
   background: var(--dsw-alias-bg-layer-1);
-  box-shadow: 0 12px 32px color-mix(in srgb, #000 28%, transparent);
+  box-shadow: var(--dsw-shadow-lv2);
   -webkit-app-region: no-drag;
   animation: dshSettingsMenuIn var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
@@ -1060,7 +1056,7 @@ button.dshDesktopSettingsSelect:disabled {
   display: grid;
   place-items: center;
   padding: 24px;
-  background: color-mix(in srgb, #000 55%, transparent);
+  background: var(--dsw-alias-bg-mask-1);
   animation: dshSettingsFadeIn var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
 .dshDesktopSettingsDialog {
@@ -1070,7 +1066,7 @@ button.dshDesktopSettingsSelect:disabled {
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 14px;
   background: var(--dsw-alias-bg-layer-1);
-  box-shadow: 0 24px 64px color-mix(in srgb, #000 38%, transparent);
+  box-shadow: var(--dsw-shadow-lv3);
   animation: dshSettingsDialogIn var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
 .dshDesktopSettingsDialog h3 { margin: 0; color: var(--dsw-alias-state-error-primary); font-size: 16px; }

@@ -112,7 +112,7 @@ export function ComputerUseSettings({ context, zh, mode = 'overview' }: { contex
         body: JSON.stringify({ commandMode: nextMode }),
       })
       if (!response.ok) {
-        throw new Error(t('无法保存 Computer Use（Next）命令模式设置。', 'Could not save the Computer Use (Next) command mode setting.'))
+        throw new Error(t('无法保存电脑操作命令模式设置。', 'Could not save the Computer Use command mode setting.'))
       }
       const payload = await response.json() as { commandMode?: unknown } | null
       const resolved = payload && typeof payload.commandMode === 'boolean' ? payload.commandMode : nextMode
@@ -134,21 +134,15 @@ export function ComputerUseSettings({ context, zh, mode = 'overview' }: { contex
     {mode !== 'page' && <>
       <div className="dshNextPluginActions">
         <DesktopPermissionsButton service={window.desktopNext?.permissions} language={zh ? 'zh' : 'en'} label={t('权限设置', 'Permission settings')} />
-        <Switch label={t('启用 Computer Use（Next）', 'Enable Computer Use (Next)')} checked={row?.enabled ?? false}
+        <Switch label={t('启用电脑操作', 'Enable Computer Use')} checked={row?.enabled ?? false}
           disabled={loading || busy || !row || row.readOnlyReason !== undefined} onChange={enabled => { void change(enabled) }} />
       </div>
     </>}
     {mode === 'page' && <>
-      <p className="dshDesktopSettingsHint"><code>{PROVIDER}</code></p>
       <p role="status" className="dshNextPermissionStatus"><StateDot state={row?.enabled && row.fiberPhase === 'active' ? 'done' : row?.fiberPhase === 'failed' ? 'error' : 'idle'} />{status}</p>
       <section className="dshNextComponentSection" data-next-computer-use-options>
         <div className="dshNextComponentSectionHead">
           <h4 className="dshNextComponentSectionTitle">{t('包含的组件', 'Components')}</h4>
-          <span className="dshNextComponentSectionCount">
-            {official?.componentCount(commandActive) ?? (commandActive
-              ? t('共 1 个，1 运行中', '1 total, 1 running')
-              : t('共 1 个，1 已停用', '1 total, 1 off'))}
-          </span>
         </div>
         <ul className="dshNextComponentRows">
           <li
@@ -164,8 +158,8 @@ export function ComputerUseSettings({ context, zh, mode = 'overview' }: { contex
                 <span className="dshNextComponentRowId">{commandSwitchLabel}</span>
                 <span className="dshNextComponentRowModule">
                   {t(
-                    '默认开启：普通会话不常驻加载 Computer Use（Next）工具与系统提示词，避免占用上下文；需要时可在会话中通过 /computer-use 命令手动加载（/computer-use off 关闭）。若关闭此项，则恢复在所有会话中常驻加载。官方 Computer Use 运行时，会话改由它提供，不再出现这个命令。',
-                    'Enabled by default: Computer Use (Next) tools and guidance are not loaded into sessions by default to save context; run /computer-use in a session to load them on demand (/computer-use off to unload). Turn off to keep them resident in all sessions. While the official Computer Use runs, it serves the sessions and this command is not offered.',
+                    '默认开启：普通会话不常驻加载电脑操作工具与系统提示词，避免占用上下文；需要时可在会话中通过 /computer-use 命令手动加载（/computer-use off 关闭）。若关闭此项，则恢复在所有会话中常驻加载。官方 Computer Use 运行时，会话改由它提供，不再出现这个命令。',
+                    'Enabled by default: Computer Use tools and guidance are not loaded into sessions by default to save context; run /computer-use in a session to load them on demand (/computer-use off to unload). Turn off to keep them resident in all sessions. While the official Computer Use runs, it serves the sessions and this command is not offered.',
                   )}
                 </span>
                 <code className="dshNextComponentRowModule">computer-use</code>

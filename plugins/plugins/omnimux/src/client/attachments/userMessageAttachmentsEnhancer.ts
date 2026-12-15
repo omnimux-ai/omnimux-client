@@ -140,7 +140,7 @@ ${NATIVE_ATTACHMENTS_SELECTOR}[${HIDDEN_NATIVE_ATTR}="true"] {
 }
 
 .omx-user-att-ext-badge {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   text-transform: uppercase;
   padding: 1px 4px;
@@ -177,8 +177,7 @@ ${NATIVE_ATTACHMENTS_SELECTOR}[${HIDDEN_NATIVE_ATTR}="true"] {
 
 .omx-user-att-card--product:hover {
   transform: translateY(-1px);
-  border-color: var(--dsw-alias-brand-primary, #7961f2); /* exempt-ui03: 极光紫品牌主色 */
-  box-shadow: 0 2px 8px rgba(121, 97, 242, 0.25); /* exempt-ui03: 极光紫微光阴影 */
+  border-color: var(--dsw-alias-brand-primary);
 }
 
 .omx-user-att-card__thumb-wrapper {
@@ -186,7 +185,7 @@ ${NATIVE_ATTACHMENTS_SELECTOR}[${HIDDEN_NATIVE_ATTR}="true"] {
   height: 30px;
   border-radius: 6px;
   overflow: hidden;
-  background: var(--dsw-alias-bg-layer-3, rgba(255, 255, 255, 0.08));
+  background: var(--dsw-alias-bg-layer-3);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -221,7 +220,7 @@ ${NATIVE_ATTACHMENTS_SELECTOR}[${HIDDEN_NATIVE_ATTR}="true"] {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--dsw-alias-label-secondary);
   line-height: 1.2;
 }

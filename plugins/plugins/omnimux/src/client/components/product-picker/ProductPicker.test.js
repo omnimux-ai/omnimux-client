@@ -16,17 +16,17 @@ const modalSource = readFileSync(
 test('createSafeT: fallbacks to DEFAULT_STRINGS when custom t returns raw key or empty', () => {
   // 1. 无 customT
   const defaultT = createSafeT(undefined);
-  assert.equal(defaultT('productPicker.title'), '从产品库选择');
+  assert.equal(defaultT('productPicker.title'), '从商品库选择');
   assert.equal(defaultT('productPicker.cancel'), '取消');
-  assert.equal(defaultT('productPicker.confirm'), '确认选择');
+  assert.equal(defaultT('productPicker.confirm'), '选择');
   assert.equal(defaultT('productPicker.cat.physical'), '实体商品');
   assert.equal(defaultT('productPicker.unselectedHint'), '请选择一件商品');
 
   // 2. 模拟宿主 t 遇到未知 key 返回原始 key
   const hostMockT = (key) => key; // 宿主遇到未注册的 key 时返回 key 本身
   const safeT = createSafeT(hostMockT);
-  assert.equal(safeT('productPicker.title'), '从产品库选择');
-  assert.equal(safeT('productPicker.searchPlaceholder'), '搜索产品名称、描述、SKU、标签…');
+  assert.equal(safeT('productPicker.title'), '从商品库选择');
+  assert.equal(safeT('productPicker.searchPlaceholder'), '搜索商品名称、描述、SKU、标签…');
   assert.equal(safeT('productPicker.cat.all'), '全部');
   assert.equal(safeT('productPicker.unselectedHint'), '请选择一件商品');
 
@@ -97,7 +97,7 @@ test('ProductPicker: supports custom product name fallback when search query is 
   assert.ok(currentPickerSource.includes('productPicker.useCustom'), 'supports custom product placeholder');
   assert.ok(currentPickerSource.includes('custom-'), 'generates custom product fallback id');
   const safeT = createSafeT(undefined);
-  assert.equal(safeT('productPicker.useCustom', { name: '便携小风扇' }), '使用自定义产品："便携小风扇"');
+  assert.equal(safeT('productPicker.useCustom', { name: '便携小风扇' }), '使用自定义商品："便携小风扇"');
 });
 
 test('ProductPicker: 列表首位创建产品 + 链接弹窗回流契约', () => {
@@ -133,13 +133,13 @@ test('ProductPicker: 列表首位创建产品 + 链接弹窗回流契约', () =>
   assert.ok(indexSource.includes('ProductCreateLinkModal'), 'index 导出创建弹窗');
 
   const safeT = createSafeT(undefined);
-  assert.equal(safeT('productPicker.createCard'), '创建产品');
-  assert.equal(safeT('productPicker.create.submit'), '分析链接');
-  assert.equal(safeT('productPicker.create.heroEm'), '商品链接');
+  assert.equal(safeT('productPicker.createCard'), '新建商品');
+  assert.equal(safeT('productPicker.create.submit'), '解析链接');
+  assert.equal(safeT('productPicker.create.linkLabel'), '商品链接');
   assert.ok(createModal.includes('omx-pcl__title'), '居中大标题布局');
   assert.ok(createModal.includes('omx-pcl__primary'), '居中主 CTA');
   assert.ok(createModal.includes('omx-pcl__manual'), '手动创建次链');
-  assert.equal(safeT('productPicker.create.invalidUrl'), '请输入合法的网页链接');
+  assert.equal(safeT('productPicker.create.invalidUrl'), '请输入有效的网页链接');
 });
 
 test('ProductPickerCard: resolveThumbnails handles media, thumbnails, images and overflow calculations', async () => {

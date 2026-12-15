@@ -32,7 +32,7 @@ export function createDisplaylessLifecycle(deps: DisplaylessLifecycleDeps): Disp
     const { t } = deps.dialogs
     const failure = deps.runtime.state().failure
     const lines = [
-      t(`DSH NEXT 已停止：${failure || '需要在桌面环境中修复'}`, `DSH NEXT stopped: ${failure || 'it needs a desktop environment to recover'}`),
+      t(`OmniMux 已停止：${failure || '需要在桌面环境中修复'}`, `OmniMux stopped: ${failure || 'it needs a desktop environment to recover'}`),
       `${t('日志', 'Log')}: ${deps.runtime.diagnostics.file}`,
     ]
     void deps.runtime.failureReportFile().catch(() => undefined).then(file => {
@@ -84,8 +84,8 @@ export function createDisplaylessLifecycle(deps: DisplaylessLifecycleDeps): Disp
     const { t } = deps.dialogs
     const port = new URL(localUrl).port
     process.stdout.write(`${[
-      t(`DSH NEXT 正在无桌面环境中运行（Profile：${deps.runtime.selected}）。`,
-        `DSH NEXT is running without a desktop environment (Profile: ${deps.runtime.selected}).`),
+      t(`OmniMux 正在无桌面环境中运行（Profile：${deps.runtime.selected}）。`,
+        `OmniMux is running without a desktop environment (Profile: ${deps.runtime.selected}).`),
       `${t('在浏览器中打开', 'Open in a browser')}: ${localUrl}`,
       ...lanUrls.map(url => `${t('局域网内打开', 'Open on the local network')}: ${url}`),
       t(`在其他电脑上访问时，先转发端口：ssh -L ${port}:127.0.0.1:${port} <用户>@<本机地址>`,

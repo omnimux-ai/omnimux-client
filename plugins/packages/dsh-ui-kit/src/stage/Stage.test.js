@@ -410,7 +410,7 @@ describe('createSidebarEntry contract', () => {
     let active = false
     let wbListener = null
     let localeListener = null
-    let currentLabel = '技能/专家'
+    let currentLabel = '技能专家'
 
     globalThis.document = { createElement: () => fakeEntry }
     globalThis.window = {
@@ -466,9 +466,9 @@ describe('createSidebarEntry contract', () => {
       assert.equal(registeredRow.rank, 4.1)
       assert.equal(attrs.get('data-omnimux-market-entry'), '')
       assert.equal(attrs.get('data-omnimux-esc-entry'), '')
-      assert.equal(fakeEntry.title, '技能/专家')
-      assert.equal(attrs.get('aria-label'), '技能/专家')
-      assert.equal(labelNode.textContent, '技能/专家')
+      assert.equal(fakeEntry.title, '技能专家')
+      assert.equal(attrs.get('aria-label'), '技能专家')
+      assert.equal(labelNode.textContent, '技能专家')
 
       currentLabel = 'Skills & Experts'
       localeListener?.()

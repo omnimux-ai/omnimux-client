@@ -38,7 +38,7 @@ export function PluginCard({ value, actionLabel, disabled = false, onClick, t }:
   t: MarketSettingsTabProps['t']
 }) {
   const publisher = value.item.publisher?.name ?? value.source.name
-  const sourceLabel = sourceDisplayLabel(value.source)
+  const categories = value.item.categories?.slice(0, 2) ?? []
   return (
     <button
       type="button"
@@ -53,12 +53,14 @@ export function PluginCard({ value, actionLabel, disabled = false, onClick, t }:
         <div className="dshMarketCardName"><strong>{value.item.displayName}</strong><span>{publisher}</span></div>
       </div>
       <p className="dshMarketSummary">{value.item.summary}</p>
-      <div className="dshMarketTags">
-        <Pill>{t('source')}: {sourceLabel}</Pill>
-        {actionLabel !== undefined && <Pill>{actionLabel}</Pill>}
-        {value.stale && <Pill>{t('stale')}</Pill>}
-        {value.item.categories?.slice(0, 2).map(category => <Pill key={category}>{category}</Pill>)}
-      </div>
+      {(value.stale || categories.length > 0) && (
+        <div className="dshMarketTags">
+          {value.stale && <Pill>{t('stale')}</Pill>}
+          {categories.length > 0 && (
+            <span className="dshMarketCategoryText">{categories.join(' / ')}</span>
+          )}
+        </div>
+      )}
     </button>
   )
 }

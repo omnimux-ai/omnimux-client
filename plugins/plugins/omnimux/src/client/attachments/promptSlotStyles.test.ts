@@ -17,7 +17,7 @@ test('DOCK_STYLES: provides subtle black/white theme slot capsule styles and bra
   assert.ok(DOCK_STYLES.includes('padding: 4px 16px 6px 16px'), 'ensures left and right safety padding');
   assert.ok(DOCK_STYLES.includes('.omx-prompt-slot-chip'), 'contains slot capsule chip style');
   assert.ok(DOCK_STYLES.includes('border-radius: 9999px'), 'uses pill capsule border-radius');
-  assert.ok(DOCK_STYLES.includes('rgba(121, 97, 242,'), 'uses brand purple from design.md for selection/highlight');
+  assert.ok(DOCK_STYLES.includes('var(--dsw-alias-brand-primary)'), 'uses brand token for selection/highlight');
   assert.ok(DOCK_STYLES.includes('[data-composer-input="true"] ::selection'), 'styles input selection with brand purple');
   assert.ok(DOCK_STYLES.includes('.omx-prompt-slot-chip.has-value'), 'contains filled slot styles');
 });

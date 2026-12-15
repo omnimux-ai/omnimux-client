@@ -1,5 +1,6 @@
 /** Compose Next capabilities into the official frontend. */
 import { createElement, useEffect, useState } from 'react'
+import { IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -124,7 +125,7 @@ function SafeModeNotice({ t }: PropsLocale<'desktop-next'>) {
     return () => { disposed = true }
   }, [])
   return safe ? createElement('aside', { className: 'dshNextSafeModeNotice', 'aria-label': t('safeMode') },
-    createElement('button', { type: 'button', className: 'dshNextSafeModeDismiss', 'aria-label': t('dismiss'), onClick: () => setSafe(false) }, '×'),
+    createElement('button', { type: 'button', className: 'dshNextSafeModeDismiss', 'aria-label': t('dismiss'), onClick: () => setSafe(false) }, createElement(IconCloseOutlineRegular, { size: 14 })),
     createElement('strong', null, t('safeMode')), createElement('p', null, t('safeModeDetail')),
     createElement('button', { type: 'button', onClick: () => { void window.desktopNext?.command({ type: 'controls', page: 'recovery' }).catch(() => {}) } }, t('recovery')),
   ) : null

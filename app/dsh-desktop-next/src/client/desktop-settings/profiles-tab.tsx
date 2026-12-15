@@ -117,7 +117,6 @@ export function DesktopSettingsProfilesTab({ model }: { model: DesktopSettingsMo
       <section className="dshDesktopSettingsGroup" aria-labelledby="dsh-desktop-market-title">
         <div>
           <h3 id="dsh-desktop-market-title">{t('marketTitle')}</h3>
-          <p className="dshDesktopSettingsGroupIntro">{t('marketIntro')}</p>
         </div>
         {view?.market.legacyDefaulted === true && <p className="dshDesktopSettingsNotice">{t('legacyMarketNotice')}</p>}
         {view !== undefined && view.market.requested !== view.market.effective && restart === 'none' && (
@@ -136,8 +135,8 @@ export function DesktopSettingsProfilesTab({ model }: { model: DesktopSettingsMo
                 disabled={capabilities?.featuresReadOnly === true || busy !== undefined || restart !== 'none'}
                 action={() => { selectMarket(option.id) }}
                 status={view.market.requested === option.id && view.market.requested !== view.market.effective
-                    ? t('retryMarket')
-                    : view.market.requested === option.id ? t('selected') : undefined}
+                  ? t('retryMarket')
+                  : undefined}
               />
             ))}
           </div>
@@ -147,7 +146,6 @@ export function DesktopSettingsProfilesTab({ model }: { model: DesktopSettingsMo
       <section className="dshDesktopSettingsGroup" aria-labelledby="dsh-desktop-aa-title">
         <div>
           <h3 id="dsh-desktop-aa-title">{t('aaTitle')}</h3>
-          <p className="dshDesktopSettingsGroupIntro">{t('aaIntro')}</p>
         </div>
         {view?.aa?.requested === true && !view.aa.effective && restart === 'none' && (
           <p className="dshDesktopSettingsNotice" role="status">{t('aaLoadFailed')}</p>
@@ -168,7 +166,7 @@ export function DesktopSettingsProfilesTab({ model }: { model: DesktopSettingsMo
             disabled={capabilities?.featuresReadOnly === true || busy !== undefined || restart !== 'none'}
             action={() => { selectAa(enabled) }}
             status={enabled && view.aa?.requested === true && !view.aa.effective
-              ? t('retryAa') : (view.aa?.requested ?? false) === enabled ? t('selected') : undefined}
+              ? t('retryAa') : undefined}
           />)}
         </div>}
       </section>

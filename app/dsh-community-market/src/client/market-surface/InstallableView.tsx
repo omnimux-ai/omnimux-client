@@ -70,25 +70,6 @@ export function InstallableView(props: {
   )
   return (
     <div className="dshMarketContent">
-      <div className="dshMarketSectionHead">
-        <div><h2>{props.t('installable')}</h2><p>{props.t('installableBody')}</p></div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={props.loading || props.operationPending}
-          icon={<IconRefreshOutlineRegular />}
-          onClick={props.onRefresh}
-        >{props.t('rescanInstallable')}</Button>
-      </div>
-      {props.metadata !== undefined && (
-        <div className="dshMarketIndexMeta" role="status">
-          <span>{props.t('scannedAt')}: {props.metadata.scannedAt}</span>
-          {props.metadata.providerRevision !== undefined && (
-            <span>{props.t('providerRevision')}: {props.metadata.providerRevision}</span>
-          )}
-          <span>{props.metadata.cacheStatus === 'fresh' ? props.t('freshScan') : props.t('cachedScan')}</span>
-        </div>
-      )}
       <form className="dshMarketToolbar" onSubmit={event => { event.preventDefault(); props.onSearch() }}>
         <Input
           className="dshMarketSearch"
@@ -104,9 +85,16 @@ export function InstallableView(props: {
           disabled={props.operationPending}
           icon={<IconSearchOutlineRegular />}
         >{props.t('searchAction')}</Button>
-        <Pill>{props.totalItems}</Pill>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={props.loading || props.operationPending}
+          icon={<IconRefreshOutlineRegular />}
+          onClick={props.onRefresh}
+        >{props.t('rescanInstallable')}</Button>
       </form>
-      {props.categoryOptions.length > 0 && (
+      {props.categoryOptions.length >= 2 && (
         <div className="dshMarketCategories" role="group" aria-label={props.t('categories')}>
           <span>{props.t('categories')}</span>
           {props.categoryOptions.map(category => (

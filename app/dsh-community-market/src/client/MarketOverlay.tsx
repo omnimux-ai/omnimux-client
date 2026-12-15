@@ -37,7 +37,6 @@ export function MarketOverlay({ useStore, actions, readLocale, t, initialView }:
         <header className="dshMarketOverlayHeader">
           <div>
             <h1>{t('title')}</h1>
-            <p>{t('subtitle')}</p>
           </div>
           <Tooltip label={t('closeMarket')}>
             <Button
