@@ -42,6 +42,7 @@ before(async () => {
             'export const CopyButton = (props) => props.label || null;',
             'export const GenWaveCard = () => null;',
             'export const ConfirmModal = () => null;',
+            'export const SearchField = () => null;',
             'export const Tabs = () => null;',
             'export const EmptyState = () => null;',
             'export const IconButton = (props) => props.children || null;',

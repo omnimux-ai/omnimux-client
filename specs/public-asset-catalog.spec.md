@@ -24,6 +24,9 @@
 
 使用 Host 自动回归覆盖查询、离线重启、旧 ID 和解析授权。使用隔离渲染演练检查 033 搜索、变体预览与收藏。线上发布与真实生成另行验收。
 
+- 随包兼容夹具继续核对经会话加入、工具保存、双文件入库、封面关联和变更广播。
+- 托管声音用例通过真实 Host 分享接口与保存入口，分别查验同一 ID、修订、视图的 `share` 和 `save` 授权。分享不下载文件。保存核对两个实体文件的内容及封面关联。
+
 ## 回归验证
 
 ### 随包目录版本与授权
@@ -82,12 +85,13 @@
 - 撤回后失败：在 `f841a577` 运行扩充后的用例，发现不安全的缓存后实际只记录写入失败，断言缺少 `invalid-cache`。
 - 恢复后通过：同一用例记录读取和写入各自的失败，保留最后一个有效快照，将首次缺失作为正常情况。全量和增量静默吞错门禁均核对已移除的产品会话旧豁免。
 
-### 图片封面与声音原件
-
-- 随包兼容夹具继续核对经会话加入、工具保存、双文件入库、封面关联和变更广播。
-- 托管声音用例通过真实 Host 分享接口与保存入口，分别查验同一 ID、修订、视图的 `share` 和 `save` 授权。分享不下载文件。保存核对两个实体文件的内容及封面关联。
-
 ## 旧标准变更
+
+### ux-overhaul-viewer.test.js
+
+公共标签页由共享目录提供，条目不属于当前账号。筛选仍按标签页范围生效，断言只在产品库展示归属筛选，保留空态、重试、点外部关闭与拒绝假素材的原断言。
+
+- `plugins/plugins/omnimux-viewer/src/media-viewer/ux-overhaul-viewer.test.js` :: `ReferencePickerPopover removes fake 1x1 PNG presets and exposes retryable error + outside dismiss + tab-scoped filter`
 
 ### AssetPreviewModal.test.js
 

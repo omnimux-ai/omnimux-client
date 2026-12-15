@@ -14,7 +14,7 @@ describe('UX overhaul regression: omnimux-viewer', () => {
     const src = read('./ReferencePickerPopover.jsx');
     assert.doesNotMatch(src, /PRESET_REFERENCE_ASSETS/, 'must not fall back to fake 1x1 PNG presets on error');
     assert.match(src, /ensureReferenceTab\(activeTab,\s*fetchTabAssets\)/, 'error state must expose a retry button wired to ensureReferenceTab');
-    assert.match(src, /showOnlyMineToggle\s*=\s*activeTab\s*!==\s*'local'\s*&&\s*activeTab\s*!==\s*'generations'/);
+    assert.match(src, /showOnlyMineToggle\s*=\s*activeTab\s*===\s*'product'/);
     assert.match(src, /pointerdown/, 'popover must dismiss on pointerdown outside panelRef');
     assert.match(src, /暂无本地素材，点击左侧上传/, 'local empty tab must explain how to add media');
   });
