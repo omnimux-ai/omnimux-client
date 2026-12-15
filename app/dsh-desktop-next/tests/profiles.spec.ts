@@ -1,9 +1,12 @@
-import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
-import { composeEntries, getDshRuntimeVersion, loadOverlayPatches, loadProfileDirectory, type ProfilePnpmInvocation } from '@deepseek-ai/dsh-app-boot'
+import { Context } from '@deepseek-ai/cordis'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import { composeEntries, getDshRuntimeVersion, loadOverlayPatches, loadProfileDirectory, mountRootInclude, readProfilePatches, type ProfileContext, type ProfilePnpmInvocation } from '@deepseek-ai/dsh-app-boot'
+import ConfigEditor from '@deepseek-ai/dsh-config-editor'
 import { ON_DEMAND_BUNDLES, OPTIONAL_BUNDLES, PROFILE_TEMPLATES } from '../src/upstream-family.ts'
 import { AA_PACKAGE, COMMUNITY_MARKET_PACKAGE, DSH_MARKET_PACKAGE, loadNextProfile, NEXT_PACKAGE, NextProfiles, OFFICIAL_MARKET_PACKAGE, profileName, readNextProfilePatches, WEB_BUNDLES } from '../src/profiles.ts'
 import { DEFAULT_OFFICIAL_MARKET_INDEX_URL, OMNIMUX_MARKET_INDEX_URL } from '../src/profile-plugin-market.ts'
@@ -355,41 +358,302 @@ it.each(['desktop', 'work', 'default'])('offers the Browser in %s without enabli
   }
 })
 
-it('respects Computer Use platform support without advertising App Cast previews', () => {
+it('keeps the built-in Computer Use platform guards and hides unsupported App Cast on boot and reload', () => {
+  expect(ON_DEMAND_BUNDLES).not.toContain('@deepseek-ai/dsh-cua-bundle')
   const manager = profiles()
   const dir = manager.ensure('desktop')
+  const profile = loadNextProfile(dir, manager.home)
+  const web = profile.layers.find(layer => layer.packageName === '@deepseek-ai/dsh-web-app')
+  expect(web, JSON.stringify(profile.skippedBundles)).toBeDefined()
+  const runtimeRows = (rows: ReturnType<typeof composeEntries>) => {
+    const group = rows.find(row => row.id === 'cua-runtime')
+    expect(group).toMatchObject({ group: true, name: '@deepseek-ai/dsh-cua/runtime-group' })
+    expect(Array.isArray(group?.config)).toBe(true)
+    return group!.config as ReturnType<typeof composeEntries>
+  }
+  const upstreamRows = composeEntries([web!.patches])
+  const upstream = runtimeRows(upstreamRows)
+  const platformGuard = upstreamRows.find(row => row.id === 'ui-cua')?.disabled
+  expect(platformGuard).toEqual({ __jsExpr: "process.platform !== 'darwin' && process.platform !== 'win32'" })
+  const initial = composeEntries([readNextProfilePatches(dir, manager.home, [], profile.patches)])
+  const reloaded = composeEntries([readNextProfilePatches(dir, manager.home, [])])
+  for (const rows of [initial, reloaded]) {
+    const ui = rows.find(row => row.id === 'ui-cua')
+    expect(ui).toMatchObject({ name: '@deepseek-ai/dsh-cua', disabled: platformGuard })
+    expect((ui?.config as { enabled?: boolean } | undefined)?.enabled).not.toBe(true)
+    const children = runtimeRows(rows)
+    expect(children.find(row => row.id === 'app-cast')).toMatchObject({ name: '@deepseek-ai/dsh-app-cast', disabled: true })
+    for (const id of ['cua-provider-registry', 'cua-macos', 'cua-windows', 'cua-animations', 'frame-forwarding']) {
+      const original = upstream.find(row => row.id === id)
+      expect(original).toMatchObject({ inject: ['cuaEnabled'] })
+      expect(children.find(row => row.id === id)).toEqual(original)
+    }
+  }
+})
+
+it.each(['profile', 'home', 'launch'])('keeps App Cast disabled after applying %s overrides', layer => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const patch = '- id: app-cast\n  disabled: false\n- id: ui-cua\n  config: {enabled: true}\n'
+  const path = layer === 'profile' ? join(dir, 'cordis.patch.yml')
+    : join(manager.home, layer === 'home' ? 'cordis.patch.yml' : 'launch.patch.yml')
+  writeFileSync(path, patch)
+  const profile = loadNextProfile(dir, manager.home)
+  const overlays = layer === 'launch' ? [path] : []
+  for (const pending of [profile.patches, undefined]) {
+    const rows = composeEntries([readNextProfilePatches(dir, manager.home, overlays, pending)])
+    const runtime = rows.find(row => row.id === 'cua-runtime')
+    expect(Array.isArray(runtime?.config)).toBe(true)
+    expect(runtime!.config.find((row: { id: string }) => row.id === 'app-cast')?.disabled).toBe(true)
+    expect(rows.find(row => row.id === 'ui-cua')?.config).toMatchObject({ enabled: true })
+  }
+  expect(readFileSync(path, 'utf8')).toBe(patch)
+})
+
+it.each([
+  { selected: true, explicitOff: false, enabled: true },
+  { selected: true, explicitOff: true, enabled: false },
+  { selected: false, explicitOff: false, enabled: undefined },
+])('migrates the old Computer Use selection once without overriding user settings %j', ({ selected, explicitOff, enabled }) => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const old = '@deepseek-ai/dsh-cua-bundle'
+  const path = join(dir, 'package.json')
+  const manifest = JSON.parse(readFileSync(path, 'utf8'))
+  if (selected) manifest.dsh.profile.bundles.push(old)
+  manifest.dependencies = { ...manifest.dependencies, [old]: '0.3.0-alpha.1' }
+  writeFileSync(path, JSON.stringify(manifest))
+  const patch = join(dir, 'cordis.patch.yml')
+  writeFileSync(patch, JSON.stringify([{ id: 'ui-cua', config: { blockPreview: true, ...explicitOff ? { enabled: false } : {} } }]))
+  const profile = loadNextProfile(dir, manager.home)
+  const saved = readFileSync(patch, 'utf8')
+  const after = JSON.parse(readFileSync(path, 'utf8'))
+  expect(after.dsh.profile.bundles).not.toContain(old)
+  expect(after.dependencies?.[old]).toBeUndefined()
+  const rows = composeEntries([...profile.layers.map(layer => layer.patches), profile.patches])
+  const reloaded = composeEntries([readNextProfilePatches(dir, manager.home, [])])
+  for (const entries of [rows, reloaded]) {
+    const config = entries.find(row => row.id === 'ui-cua')?.config as { enabled?: boolean; blockPreview?: boolean }
+    expect(config.blockPreview).toBe(true)
+    expect(config.enabled).toBe(enabled)
+  }
+  expect(readFileSync(patch, 'utf8')).toBe(saved)
+})
+
+const legacyCuaBundle = '@deepseek-ai/dsh-cua-bundle'
+const cuaPatchFile = 'cordis.patch.yml'
+
+function seedLegacyComputerUse(dir: string, patch: string, selected = true): string {
   const manifestPath = join(dir, 'package.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  manifest.dsh.profile.bundles.push('@deepseek-ai/dsh-cua-bundle')
+  if (selected) manifest.dsh.profile.bundles.push(legacyCuaBundle)
+  manifest.dependencies = { ...manifest.dependencies, [legacyCuaBundle]: '0.3.0-alpha.1' }
   writeFileSync(manifestPath, JSON.stringify(manifest))
+  const patchPath = join(dir, cuaPatchFile)
+  writeFileSync(patchPath, patch)
+  return patchPath
+}
 
-  const profile = loadNextProfile(dir, manager.home)
-  const officialLayer = profile.layers.find(layer => layer.packageName === '@deepseek-ai/dsh-cua-bundle')
-  const initial = composeEntries(profile.layers.map(layer => layer.patches))
-  const reloaded = composeEntries([readNextProfilePatches(dir, manager.home, [])])
-  if (process.platform !== 'darwin' && process.platform !== 'win32') {
-    expect(officialLayer).toBeUndefined()
-    expect(profile.skippedBundles).toContainEqual(expect.objectContaining({
-      packageName: '@deepseek-ai/dsh-cua-bundle',
-      reason: expect.stringContaining('UnsupportedBundlePlatformError'),
-    }))
-    for (const rows of [initial, reloaded]) {
-      expect(rows.some(row => ['app-cast', 'ui-cua', 'cua-provider-registry'].includes(row.id))).toBe(false)
-    }
-    return
+function effectiveComputerUse(patches: Parameters<typeof composeEntries>[0]) {
+  return composeEntries(patches).find(row => row.id === 'ui-cua')?.config
+}
+
+it.each([
+  { input: 'an alias to a shared mapping', text: '- id: unrelated\n  config: &prefs {blockPreview: true}\n- id: ui-cua\n  config: *prefs\n', expected: { blockPreview: true, enabled: true } },
+  { input: 'an aliased explicit opt-out', text: '- id: unrelated\n  config: &prefs {blockPreview: true, enabled: false}\n- id: ui-cua\n  config: *prefs\n', expected: { blockPreview: true, enabled: false } },
+  { input: 'a prior explicit opt-out', text: '- id: ui-cua\n  config: {enabled: false}\n- id: ui-cua\n  config: {blockPreview: true}\n', expected: { blockPreview: true, enabled: false } },
+  { input: 'a null default', text: '- id: ui-cua\n  config: null\n', expected: { enabled: true } },
+])('migrates a legacy Computer Use config with $input', ({ text, expected }) => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const patch = seedLegacyComputerUse(dir, text)
+  const first = loadNextProfile(dir, manager.home)
+  const saved = readFileSync(patch, 'utf8')
+  expect(first.patches.findLast(row => row.id === 'ui-cua')?.config).toEqual(expected)
+  expect(effectiveComputerUse([...first.layers.map(layer => layer.patches), first.patches])).toEqual(expected)
+  expect(effectiveComputerUse([readNextProfilePatches(dir, manager.home, [])])).toEqual(expected)
+  expect(readFileSync(patch, 'utf8')).toBe(saved)
+  if (text.includes('&prefs')) {
+    const existing = first.patches.find(row => row.id === 'unrelated')
+    expect(existing?.config).toEqual({ blockPreview: true, ...expected.enabled ? {} : { enabled: false } })
   }
-  expect(officialLayer, JSON.stringify(profile.skippedBundles)).toBeDefined()
-  const upstream = composeEntries([officialLayer!.patches])
-  for (const rows of [initial, reloaded]) {
-    expect(rows.find(row => row.id === 'app-cast')).toMatchObject({ name: '@deepseek-ai/dsh-app-cast', disabled: true })
-    expect(rows.find(row => row.id === 'cua-provider-registry')).toMatchObject({ name: '@deepseek-ai/dsh-computer-use' })
-    expect(rows.find(row => row.id === 'ui-cua')).toMatchObject({ name: '@deepseek-ai/dsh-cua' })
-    expect(rows.find(row => row.id === 'cua-provider-registry')?.disabled).not.toBe(true)
-    expect(rows.find(row => row.id === 'ui-cua')?.disabled).not.toBe(true)
-    expect(rows.find(row => row.id === 'cua-animations')).toMatchObject({ name: '@deepseek-ai/dsh-cua-animations' })
-    for (const id of ['cua-macos', 'cua-windows', 'cua-animations']) {
-      expect(rows.find(row => row.id === id)).toEqual(upstream.find(row => row.id === id))
+})
+
+it.each(['config: []', 'config: "unexpected"', 'config: *missing'])('rejects invalid Computer Use %s before consuming the old selection', value => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const input = '- id: ui-cua\n  ' + value + '\n'
+  const patch = seedLegacyComputerUse(dir, input)
+  expect(() => loadNextProfile(dir, manager.home)).toThrow(/expected a mapping|unresolved alias/iu)
+  expect(readFileSync(patch, 'utf8')).toBe(input)
+  expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dsh.profile.bundles).toContain(legacyCuaBundle)
+})
+
+it.each(['enabled: "false"', 'blockPreview: 1', 'blockSystemInput: []', 'blockAnimations: null'])(
+  'rejects non-boolean Computer Use fields before consuming the old selection (%s)', field => {
+    const manager = profiles()
+    const dir = manager.ensure('desktop')
+    const input = `- id: ui-cua\n  config: {${field}}\n`
+    const patch = seedLegacyComputerUse(dir, input)
+    const manifest = join(dir, 'package.json')
+    const before = readFileSync(manifest, 'utf8')
+    expect(() => loadNextProfile(dir, manager.home)).toThrow(/expected a boolean/iu)
+    expect(readFileSync(patch, 'utf8')).toBe(input)
+    expect(readFileSync(manifest, 'utf8')).toBe(before)
+  },
+)
+
+it.skipIf(process.platform === 'win32').each([true, false])('rejects a linked legacy Computer Use patch before consuming the old selection (target exists: %s)', targetExists => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const input = '- id: ui-cua\n  config: {blockPreview: true}\n'
+  const patch = seedLegacyComputerUse(dir, input)
+  const manifest = join(dir, 'package.json')
+  const manifestBefore = readFileSync(manifest, 'utf8')
+  const globalPatch = join(manager.home, cuaPatchFile)
+  if (targetExists) writeFileSync(globalPatch, input)
+  rmSync(patch)
+  symlinkSync(globalPatch, patch, 'file')
+  expect(() => loadNextProfile(dir, manager.home)).toThrow(/migration requires a regular profile file/iu)
+  expect(readFileSync(manifest, 'utf8')).toBe(manifestBefore)
+  expect(lstatSync(patch).isSymbolicLink()).toBe(true)
+  expect(existsSync(globalPatch)).toBe(targetExists)
+  if (targetExists) expect(readFileSync(globalPatch, 'utf8')).toBe(input)
+})
+
+it('migrates a regular legacy patch without rewriting another hard link to it', () => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const input = '- id: ui-cua\n  config: {blockPreview: true}\n'
+  const patch = seedLegacyComputerUse(dir, input)
+  const globalPatch = join(manager.home, cuaPatchFile)
+  linkSync(patch, globalPatch)
+  loadNextProfile(dir, manager.home)
+  expect(effectiveComputerUse([readNextProfilePatches(dir, manager.home, [])])).toEqual({ blockPreview: true, enabled: true })
+  expect(readFileSync(globalPatch, 'utf8')).toBe(input)
+  expect(lstatSync(patch).nlink).toBe(1)
+})
+
+it.each([
+  { profileConfig: {}, homeConfig: { blockPreview: true }, overlayConfig: undefined, enabled: true },
+  { profileConfig: { enabled: false }, homeConfig: { blockPreview: true }, overlayConfig: undefined, enabled: false },
+  { profileConfig: {}, homeConfig: { enabled: false }, overlayConfig: { blockPreview: true }, enabled: false },
+  { profileConfig: {}, homeConfig: { blockPreview: true }, overlayConfig: { enabled: false }, enabled: false },
+])('preserves legacy Computer Use through global and launch overrides %j', ({ profileConfig, homeConfig, overlayConfig, enabled }) => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const patch = (config: { enabled?: boolean; blockPreview?: boolean }) => JSON.stringify([{ id: 'ui-cua', config }])
+  seedLegacyComputerUse(dir, patch(profileConfig))
+  const homePath = join(manager.home, cuaPatchFile)
+  const overlayPath = join(manager.home, 'launch.patch.yml')
+  writeFileSync(homePath, patch(homeConfig))
+  const overlays = overlayConfig === undefined ? [] : [overlayPath]
+  if (overlayConfig !== undefined) writeFileSync(overlayPath, patch(overlayConfig))
+
+  const first = loadNextProfile(dir, manager.home)
+  const expected = { ...(overlayConfig ?? homeConfig), enabled }
+  expect(effectiveComputerUse([readNextProfilePatches(dir, manager.home, overlays, first.patches)])).toEqual(expected)
+  expect(effectiveComputerUse([readNextProfilePatches(dir, manager.home, overlays)])).toEqual(expected)
+  expect(readFileSync(homePath, 'utf8')).toBe(patch(homeConfig))
+  if (overlayConfig !== undefined) expect(readFileSync(overlayPath, 'utf8')).toBe(patch(overlayConfig))
+
+  const another = manager.ensure('another')
+  seedLegacyComputerUse(another, patch({}), false)
+  expect(effectiveComputerUse([readNextProfilePatches(another, manager.home, overlays)])).toEqual(overlayConfig ?? homeConfig)
+})
+
+it.each([
+  { selected: true, optOut: 'none' },
+  { selected: true, optOut: 'home' },
+  { selected: true, optOut: 'launch' },
+  { selected: false, optOut: 'none' },
+  { selected: false, optOut: 'home' },
+  { selected: false, optOut: 'launch' },
+  { selected: false, optOut: 'none', anchor: 'config: &prefs {blockPreview: true}', reference: 'config: *prefs' },
+  { selected: false, optOut: 'none', anchor: 'config: {blockPreview: &flag true}', reference: 'config: {blockPreview: *flag}' },
+])('edits Computer Use through ConfigEditor %j', async testCase => {
+  const { selected, optOut } = testCase
+  const original = 'anchor' in testCase
+    ? `- id: ui-cua\n  ${testCase.anchor}\n- id: unrelated\n  ${testCase.reference}\n`
+    : '[]\n'
+  const manager = profiles()
+  const legacy = manager.ensure('desktop')
+  const unselected = manager.ensure('another')
+  const legacyPath = seedLegacyComputerUse(legacy, '[]\n')
+  const unselectedPath = join(unselected, cuaPatchFile)
+  writeFileSync(unselectedPath, original)
+  const dir = selected ? legacy : unselected
+  const patchPath = selected ? legacyPath : unselectedPath
+  const otherPath = selected ? unselectedPath : legacyPath
+  const homePatch = join(manager.home, cuaPatchFile)
+  const homeText = JSON.stringify([{ id: 'ui-cua', config: { blockPreview: true, ...(optOut === 'home' && { enabled: false }) } }])
+  writeFileSync(homePatch, homeText)
+  if (!selected) loadNextProfile(legacy, manager.home)
+  const profile = loadNextProfile(dir, manager.home)
+  const before = readFileSync(patchPath, 'utf8')
+  if (!selected) expect(before).toBe(original)
+  const otherBefore = readFileSync(otherPath, 'utf8')
+  const overlay = join(dir, 'fixture.patch.json')
+  const rows = composeEntries([readNextProfilePatches(dir, manager.home, [])])
+  // Keep the real patch stack and Loader. Mount only a no-op fixture for
+  // ui-cua so this test never starts a device provider or a network service.
+  const cuaProbe = join(dir, 'node_modules', '@deepseek-ai', 'dsh-cua')
+  mkdirSync(cuaProbe, { recursive: true })
+  writeFileSync(join(cuaProbe, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-cua', exports: './index.mjs' }))
+  writeFileSync(join(cuaProbe, 'index.mjs'), 'export default { name: "cua-config-probe", apply() {} }\n')
+  const overlayText = JSON.stringify([
+    ...rows.filter(row => row.id !== 'ui-cua').map(row => ({ id: row.id, disabled: true })),
+    { id: 'ui-cua', disabled: false, ...(optOut === 'launch' && { config: { blockPreview: true, enabled: false } }) },
+  ])
+  writeFileSync(overlay, overlayText)
+  const root = join(dir, 'cordis.yml')
+  writeFileSync(root, '[]\n')
+  const ctx = new Context()
+  ctx.baseUrl = pathToFileURL(dir + '/').href
+  const context: ProfileContext = {
+    name: profile.name, dir, home: manager.home, cwd: dir, patchPath, installAnchor: NEXT_PACKAGE,
+    startedBundles: profile.layers.map(layer => layer.packageName), overlayPaths: [overlay],
+    telemetryDisabledEnv: undefined,
+    readPatches: pending => readNextProfilePatches(dir, manager.home, [overlay], pending),
+  }
+  ctx.provide('profileContext', context)
+  try {
+    await ctx.plugin(Loader)
+    await ctx.plugin(ConfigEditor)
+    await mountRootInclude(ctx, root, readProfilePatches('dsh', context, profile))
+    await ctx.loader.await()
+    const editor = ctx.configEditor
+    const entry = editor.entries().find(item => item.options.id === 'ui-cua')!
+    expect(entry.options.config).toEqual(!selected && optOut === 'none'
+      ? { blockPreview: true }
+      : { blockPreview: true, enabled: selected && optOut === 'none' })
+    const reread = () => effectiveComputerUse([readNextProfilePatches(dir, manager.home, [overlay])])
+    if (optOut === 'none') {
+      if (!selected) {
+        await editor.edit(entry, current => ({ ...current, enabled: true }))
+        expect(readFileSync(patchPath, 'utf8')).not.toBe(before)
+        expect(entry.options.config).toEqual({ blockPreview: true, enabled: true })
+        expect(reread()).toEqual({ blockPreview: true, enabled: true })
+      }
+      await editor.edit(entry, current => ({ ...current, enabled: false }))
+      if (selected) expect(readFileSync(patchPath, 'utf8')).not.toBe(before)
+      expect(entry.options.config).toEqual({ blockPreview: true, enabled: false })
+    } else {
+      await expect(editor.edit(entry, current => ({ ...current, enabled: true })))
+        .rejects.toThrow('Configuration for "ui-cua" is overridden')
+      expect(readFileSync(patchPath, 'utf8')).toBe(before)
     }
+    if ('anchor' in testCase) {
+      const stored = loadOverlayPatches('next', patchPath)
+      expect(stored.find(row => row.id === 'unrelated')?.config).toEqual({ blockPreview: true })
+      expect(stored.filter(row => row.id === 'ui-cua')).toHaveLength(2)
+    }
+    expect(reread()).toEqual({ blockPreview: true, enabled: false })
+    expect(readFileSync(homePatch, 'utf8')).toBe(homeText)
+    expect(readFileSync(otherPath, 'utf8')).toBe(otherBefore)
+    expect(readFileSync(overlay, 'utf8')).toBe(overlayText)
+  } finally {
+    await ctx.fiber.dispose()
   }
 })
 

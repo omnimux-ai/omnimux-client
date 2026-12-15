@@ -200,6 +200,32 @@ it('uses the official item detail without adding Computer Use to the basic group
   expect(component(app.page(), 'PackageDetail')).toBeUndefined()
 })
 
+it('keeps the built-in Computer Use item and its control in the native Plugins page', () => {
+  const app = fixture()
+  app.ledger.items.push({ id: 'ui-cua', label: 'Computer Use' })
+  const page = app.page()
+  const builtInGroup = nodes(page).find(node => node.props['data-plugin-group'] === 'basic')!
+  const item = component(builtInGroup, 'ItemCard')!
+  expect(item.props.item.id).toBe('ui-cua')
+  const card = component(render(item), 'CardHead')!
+  expect(card.props.end.props.name).toBe('plugins.item.control')
+  expect(card.props.end.props.options.entryKey).toBe('ui-cua')
+
+  card.props.onOpen()
+  const detail = component(app.page(), 'ItemDetail')!
+  expect(detail.props.item.id).toBe('ui-cua')
+  const body = render(detail)
+  const settings = nodes(body).find(node => node.props.name === 'plugins.item' && node.props.owner.view === 'page')!
+  expect(settings.props.options.only).toBe('ui-cua')
+  expect(app.setEnabled).not.toHaveBeenCalled()
+  expect(app.setRowEnabled).not.toHaveBeenCalled()
+
+  component(body, 'DetailTop')!.props.onBack()
+  app.page()
+  app.overview().onOpenItem(app.item.id)
+  expect(component(app.page(), 'ItemDetail')!.props.item.id).toBe(app.item.id)
+})
+
 it('labels the Computer Use (Next) item in the active language', () => {
   let language = 'zh'
   const items: { name: string; label?: () => string }[] = []
@@ -482,7 +508,7 @@ it('seeds PluginControls, RemoteControlSettings, and ComputerUseSettings from th
 })
 
 it('renders the on-demand /computer-use command sub-switch on the Computer Use detail page (default on) and updates it via the Host route', async () => {
-  vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+  vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn(), desktopNext: { permissions: {} } })
   let savedCommandMode = true
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
     if (init?.method === 'POST') {
@@ -502,12 +528,13 @@ it('renders the on-demand /computer-use command sub-switch on the Computer Use d
     enabled: true,
     fiberPhase: 'active',
   }
+  const listBundles = vi.fn(async () => ({ ok: true as const, value: [] }))
   const ctx: any = {
     on: () => () => {},
     remote: {
       $on: () => () => {},
       pluginManager: {
-        listBundles: vi.fn(async () => ({ ok: true as const, value: [] })),
+        listBundles,
         listPlugins: vi.fn(async () => ({ ok: true as const, value: [cuaRow] })),
         setPluginEnabled: vi.fn(),
       },
@@ -521,9 +548,11 @@ it('renders the on-demand /computer-use command sub-switch on the Computer Use d
 
   hooks.cursor = 0
   pageTree = ComputerUseSettings({ context: ctx as Context, zh: true, mode: 'page' }) as unknown as Node
-  const sectionCount = nodes(pageTree).find(node => node.props.className === 'dshNextComponentSectionCount')!
-  expect(sectionCount.props.children).toBe('共 1 个，1 运行中')
-  const rowNode = nodes(pageTree).find(node => node.props['data-plugin-row'] === 'computer-use-command')!
+  expect(listBundles).not.toHaveBeenCalled()
+  const rows = nodes(pageTree).filter(node => node.props['data-plugin-row'])
+  expect(rows.map(node => node.props['data-plugin-row'])).toEqual(['computer-use-command'])
+  const rowNode = rows[0]!
+  expect(component(pageTree, 'PermissionDetails')).toBeDefined()
   expect(rowNode.props['data-state']).toBeUndefined()
   const rowIcon = nodes(rowNode).find(
     node => typeof node.type === 'function' && node.type.name === 'ComputerUsePluginArtwork',

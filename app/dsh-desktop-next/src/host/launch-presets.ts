@@ -23,7 +23,8 @@ const NO_STORE = { 'cache-control': 'no-store' }
  */
 export function installLaunchPresets(ctx: Context, bundle: LaunchPresetBundle): void {
   ctx.inject(['connection', 'configEditor'], inner => {
-    const editor: ConfigEditing = inner.get('configEditor')
+    const editor: ConfigEditing | undefined = inner.get('configEditor')
+    if (editor === undefined) throw new Error('Launch presets require the configuration editor')
     const running = (rowId: string): Entry | undefined =>
       editor.entries().find(entry => entry.options.id === rowId && entry.fiber !== undefined)
     const states = (): LaunchPresetState[] => bundle.rows.map((row) => {

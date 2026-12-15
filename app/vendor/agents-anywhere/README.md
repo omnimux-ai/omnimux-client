@@ -5,14 +5,14 @@ pinned tarball is built from the AA v2 commit recorded in `provenance.json`;
 Desktop does not require an adjacent AA checkout at runtime. It includes the
 Host and browser bundles, their source maps, and Python Connector sources.
 The source code is unchanged. The manifest has a Desktop build version and
-explicit peers for both Desktop runtime versions (including the emitted
+explicit peers for the current Desktop runtime (including the emitted
 `dsh-llm` and `dsh-session` imports). The SHA-256 identifies the exact shipped artifact.
 
 ## Release-time updates
 
-Root `dev`, `dev:beta`, `dist:*` and `package:dir*` commands first run
-`yarn aa:prepare-release`.
-This resolves the latest GitHub `main` commit once, fetches that exact commit into
+Desktop development and packaging commands such as `yarn dev` and
+`yarn package:dev` run `yarn aa:prepare-release`.
+By default, preparation resolves GitHub `main` once, fetches that exact commit into
 an isolated temporary checkout, and builds `dsh-bridge-next` with the Connector
 sources from the same commit. It never changes an adjacent AA checkout.
 Each development launch checks GitHub once before starting Desktop; it does
@@ -27,43 +27,48 @@ corepack yarn aa:check
 corepack yarn aa:prepare-release
 # Development: resolve latest AA, then launch Desktop
 corepack yarn dev
-# Normal release: resolve latest AA, then package Desktop
-corepack yarn dist:mac:beta
-# Reproduce the committed AA artifact without contacting GitHub
-DSH_AA_SOURCE_REF=pinned corepack yarn dist:mac:beta
+# Check the committed AA artifact and installed peers
+DSH_AA_USE_VENDORED=1 corepack yarn aa:check
+# Package Dev with the committed AA artifact
+corepack yarn package:dev
 # Select an exact full 40-character commit instead of the moving branch
 DSH_AA_SOURCE_REF=<commit> corepack yarn aa:prepare-release
 ```
 
-On Windows PowerShell, set `$env:DSH_AA_SOURCE_REF = 'pinned'` before running
-Yarn, then remove the variable when returning to latest builds. An alternative
-repository (for example an authenticated SSH URL) can be supplied through
-`DSH_AA_SOURCE_REPOSITORY`. The default is the public AA GitHub repository.
-`DSH_AA_SOURCE_REF` accepts a branch name, full commit SHA, or `pinned`.
+Set `DSH_AA_USE_VENDORED=1` to select the committed source commit and verify the
+local artifact. In PowerShell, use `$env:DSH_AA_USE_VENDORED = '1'`.
+`DSH_AA_SOURCE_REF` accepts a branch name or a full commit SHA.
+`DSH_AA_SOURCE_REPOSITORY` defaults to the public AA GitHub repository.
 
 The preparation step runs AA's build, typecheck and build-artifact checks. It
 removes prepack/postpack hooks in staging because the full upstream integration
-suite requires additional Server/Web/Python fixtures. It updates both Desktop
-package dependencies, `yarn.lock`, and `provenance.json`. Artifacts have distinct
-versions keyed by source commit and Desktop peer ranges; unchanged, checksum-
-verified inputs reuse the current artifact. Old artifacts remain available.
+suite requires additional Server/Web/Python fixtures. It updates the Desktop
+dependency, root resolution, `yarn.lock`, and `provenance.json`. Artifact
+versions reflect the source commit and Desktop peer ranges. Preparation reuses
+the current artifact when its inputs and checksum match.
 Review and commit the generated dependency, artifact and provenance changes
 when adopting an update into the repository.
+
+The DSH `0.3.0-rc.2` refresh keeps the AA source commit in
+[provenance.json](provenance.json). To reproduce the path cleanup, inspect
+`package/lib/client.js` in the generated archive. For each generated
+`// \0dsh-css:` comment that refers to the staging checkout, replace its
+absolute package-root prefix with the package-relative `src/…` path. Repack
+the archive, set its SHA-256 in `provenance.json`, and rerun the installed
+artifact and Connector checks below. The refresh changed seven generated
+comments without changing their line numbers or the source maps.
 
 Network, source build, or dependency-install failures stop packaging; they do
 not silently ship the old plugin. On failure the dependency manifests, lockfile
 and provenance are restored. If root installation had started, rerun
 `corepack yarn install --immutable` to restore installed dependencies before
 retrying. The source SHA and artifact checksum identify exactly what shipped.
-`pinned` verifies the committed tarball checksum and requires dependencies to
-have been installed normally first.
+Run `corepack yarn install --immutable` before checking installed peers.
 
-These checks do not guarantee compatibility with every future AA change.
-Before adopting an update, validate both Desktop variants and run
-`DSH_VERIFY_AA=1 corepack yarn workspace <desktop-package> verify:profile`.
-Verify Connector sources are unpacked outside `app.asar` and test onboarding
-against the matching AA Server/Web. The historical validation below applies
-only to its named commit.
+Before adopting an update, run `node --test scripts/agents-anywhere-connector.test.mjs`
+from `app/` and verify AA loads in the candidate Desktop. Check that packaged
+Connector sources are unpacked outside `app.asar`. Device onboarding requires
+the matching AA Server and Web versions.
 
 ## Product behavior
 
@@ -100,7 +105,7 @@ credential, or device binding is silently copied between the two layouts.
 
 ## Validation history
 
-The current artifact was prepared by the release script from AA v2 commit
+An earlier artifact was prepared by the release script from AA v2 commit
 `c26402633cb840d376048b0bdb42c2db59e7cb33`. Build, typecheck and build-artifact
 checks passed. Both Desktop variants passed actual AA Host/client profile
 loading, and repeating preparation reused the verified artifact. No signed

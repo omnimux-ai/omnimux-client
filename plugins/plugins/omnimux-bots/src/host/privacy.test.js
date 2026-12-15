@@ -266,7 +266,7 @@ function makeRuntimeHarness(t, opts = {}) {
       async prompt() { return { accepted: true } },
     },
     systemPrompt: { section: () => () => {} },
-    clientModules: { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90' } }) },
+    clientModules: { graph: () => ({ release: { version: '0.3.0-rc.2', commit: '3c8592f5417a5cb74e52832ac656260f3a3b58ee' } }) },
   }
 
   return {
@@ -638,7 +638,7 @@ test('callerOf walks parentSession chain with cycle protection for subagent attr
   assert.equal(await runtime.privacy.callerOf({ agent: cycA }), undefined)
 })
 
-test('DSH 0.3.0-alpha.1 non-never approval policy guard rejects never presets and forces ask on real ApprovalService', async t => {
+test('DSH 0.3.0-rc.2 non-never approval policy guard rejects never presets and forces ask on real ApprovalService', async t => {
   const rootDir = makeTempDir('omx-dsh-real-')
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
 
@@ -675,7 +675,7 @@ test('DSH 0.3.0-alpha.1 non-never approval policy guard rejects never presets an
     return { session, agent }
   }
 
-  // Confirm DSH 0.3.0-alpha.1 rejects 'always' with TypeError
+  // Confirm DSH 0.3.0-rc.2 rejects 'always' with TypeError
   const { session: probeSess, agent: probeAgent } = await makeSession('probe-always')
   assert.throws(() => dshRoot.approval.setPolicy(probeAgent, 'always'), TypeError)
 
@@ -1132,7 +1132,7 @@ test('BUG2: runtime.run createTask & nextPart and bot-tasks startTask force ask 
       async prompt() { return { accepted: true } },
     },
     systemPrompt: { section: () => () => {} },
-    clientModules: { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90' } }) },
+    clientModules: { graph: () => ({ release: { version: '0.3.0-rc.2', commit: '3c8592f5417a5cb74e52832ac656260f3a3b58ee' } }) },
   }
 
   const runtime = await createBotRuntime(hostCtx)
@@ -1296,7 +1296,7 @@ test('SM2: crossBoundaryGuard blocks FILE_TOOLS, SEARCH_TOOLS, SHELL_TOOLS, PTC,
     arguments: args,
   }, body)
 
-  // 1. FILE_TOOLS & DSH 0.3.0-alpha.1 office_* / lsp / str_replace_editor / apply_patch / present
+  // 1. FILE_TOOLS & DSH 0.3.0-rc.2 office_* / lsp / str_replace_editor / apply_patch / present
   for (const [name, args] of [
     ['read', { file_path: join(privDir, 'secret.txt') }],
     ['read', { file_path: join(linkToPriv, 'secret.txt') }],
@@ -2027,7 +2027,7 @@ test('SM2 remediation: real DSH native tool registry and ApprovalService allow b
       async prompt() { return { accepted: true } },
     },
     systemPrompt: dshRoot.systemPrompt,
-    clientModules: { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90' } }) },
+    clientModules: { graph: () => ({ release: { version: '0.3.0-rc.2', commit: '3c8592f5417a5cb74e52832ac656260f3a3b58ee' } }) },
   }
 
   // Register stub bash / terminal_open / terminal_send / terminal_close tools on real ToolsService

@@ -219,8 +219,8 @@ async function makeRuntime(t, model = fixture(), options) {
 test('the Host entry rejects a same-version DSH build with a different Session append implementation', async t => {
   const { ctx, state } = fixture()
   t.after(() => rmSync(state.dshHome, { recursive: true, force: true }))
-  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: 'ffe65ce' } }) }
-  await assert.rejects(apply(ctx, { releaseChannel: 'development' }), /requires DSH 0\.3\.0-alpha\.1 \(741a7ae\)/u)
+  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-rc.2', commit: 'ffe65ce' } }) }
+  await assert.rejects(apply(ctx, { releaseChannel: 'development' }), /requires DSH 0\.3\.0-rc\.2 \(3c8592f\)/u)
   assert.equal(state.opens, 0)
   assert.equal(state.handlers.has('internal/dispatch'), false)
 })
@@ -228,7 +228,7 @@ test('the Host entry rejects a same-version DSH build with a different Session a
 test('the Host entry skips runtime and route registration in production release channel', async t => {
   const { ctx, state } = fixture()
   t.after(() => rmSync(state.dshHome, { recursive: true, force: true }))
-  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: 'ffe65ce' } }) }
+  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-rc.2', commit: 'ffe65ce' } }) }
   const result = await apply(ctx, { releaseChannel: 'production' })
   assert.deepEqual(result, { disabled: true, channel: 'production' })
   assert.equal(state.opens, 0)

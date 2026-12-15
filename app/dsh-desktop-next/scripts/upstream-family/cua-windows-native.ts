@@ -1,7 +1,6 @@
 /**
- * Provide the helper of the official Computer Use bundle's Windows provider in the Windows packages that ship the bundle.
- * DSH publishes `@deepseek-ai/dsh-cua-windows` without it, and the provider compiles one only inside an upstream
- * source checkout. Desktop publishes it from the pinned upstream checkout with the provider's own `dotnet publish`
+ * Provide the helper for built-in Computer Use in Windows packages. The source-built runtime tarball contains no
+ * helper. Desktop builds it from the pinned upstream checkout with the provider's own `dotnet publish`
  * arguments, keeps the output under `.desktop-build/cua-windows/<cpu>/` until those sources change, and copies it to
  * `native/bin/win-<cpu>/` below the installed provider, where the provider starts it.
  */
@@ -11,10 +10,10 @@ import { closeSync, cpSync, existsSync, openSync, readdirSync, readFileSync, rea
 import { basename, extname, join, resolve } from 'node:path'
 import { assertWindowsArchitecture, type WindowsArchitecture } from '../windows-architecture.ts'
 import { OFFICIAL_CUA_WINDOWS_EXECUTABLE, OFFICIAL_CUA_WINDOWS_PROVIDER_PACKAGE } from '../../src/upstream-family/official-cua.ts'
-import { OFFICIAL_COMPUTER_USE_BUNDLE, officialProviderPackageDir } from './cua-native.ts'
+import { officialProviderPackageDir, shipsOfficialComputerUse } from './cua-native.ts'
 
 /** The provider's copy in the pinned upstream checkout, which holds the helper sources the published package omits. */
-export const CUA_WINDOWS_SOURCE = resolve(import.meta.dirname, '..', '..', '..', 'deepseek-harness', 'packages', 'experimental', 'cua-windows')
+export const CUA_WINDOWS_SOURCE = resolve(import.meta.dirname, '..', '..', '..', 'deepseek-harness', 'packages', 'computer-use', 'cua-windows')
 
 /** What the helper project compiles or embeds, below the provider's `native/` directory. */
 const NATIVE_INPUTS = ['Directory.Build.props', 'protocol.schema.json', 'entry', 'protocol'] as const
@@ -124,8 +123,8 @@ function pinnedNativeSources(packageDir: string, source: string): string {
  * @param archs - CPUs of the package.
  * @param run - Runs `dotnet`.
  * @param source - The provider's copy in the upstream checkout.
- * @returns The installed helper executables; none when the package does not ship the official bundle.
- * @throws When the bundle is a dependency but its Windows provider is not installed, when the checkout does not hold the
+ * @returns The installed helper executables; none when Desktop does not ship the web composition.
+ * @throws When the web composition ships but its Windows provider is missing, when the checkout does not hold the
  * installed release, or when the publish fails, including for a missing .NET SDK.
  */
 export function prepareCuaWindowsNative(desktopRoot: string, archs: readonly WindowsArchitecture[], run: RunDotnet = runDotnet, source: string = CUA_WINDOWS_SOURCE): string[] {
@@ -237,13 +236,12 @@ function architectureNeutralLibrary(path: string): boolean {
  * the package's CPU.
  * @param unpackedRoot - The package's `app.asar.unpacked`.
  * @param arch - CPU of the package.
- * @param desktopRoot - Desktop package root, whose manifest says whether the package ships the official bundle.
+ * @param desktopRoot - Desktop package root, whose manifest says whether Desktop ships the web composition.
  * @param start - Starts the helper.
- * @returns Number of executables and libraries checked, or undefined when the package does not ship the official bundle.
+ * @returns Number of executables and libraries checked, or undefined when Desktop does not ship the web composition.
  */
 export function verifyCuaWindowsHelper(unpackedRoot: string, arch: WindowsArchitecture, desktopRoot: string, start: StartHelper = startHelper): number | undefined {
-  const manifest = JSON.parse(readFileSync(join(desktopRoot, 'package.json'), 'utf8')) as { dependencies?: Record<string, string> }
-  if (manifest.dependencies?.[OFFICIAL_COMPUTER_USE_BUNDLE] === undefined) return undefined
+  if (!shipsOfficialComputerUse(desktopRoot)) return undefined
   const root = cuaWindowsHelperRoot(unpackedRoot)
   const carried = existsSync(root) ? readdirSync(root).sort() : []
   if (carried.join(',') !== `win-${arch}`) {

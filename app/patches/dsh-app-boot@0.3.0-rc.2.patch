@@ -1,0 +1,188 @@
+diff --git a/lib/index.js b/lib/index.js
+index c4e550d..3b3213e 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -536,6 +536,7 @@ function applyPatches(data, patches, warn = () => {}) {
+ 	const entries = /* @__PURE__ */ new Map();
+ 	const owners = /* @__PURE__ */ new Map();
+ 	const keys = /* @__PURE__ */ new Map();
++	let profileCua;
+ 	const mount = (list, owner) => {
+ 		for (const options of list) {
+ 			if (options.id) {
+@@ -578,6 +579,19 @@ function applyPatches(data, patches, warn = () => {}) {
+ 		if (!id) return warn("patch: id is required for non-insert patches");
+ 		if (!target) return warn("patch: entry %C not found", id);
+ 		if (name && name !== target.name) return warn("patch: name mismatch for %C (expected %C, got %C), skipping", id, target.name, name);
++		if (id === "ui-cua" && target.name === computerUsePackage) {
++			// Keep the raw layers intact: ConfigEditor compares their patch ownership and can still edit them.
++			const selection = overrides.omnimuxLegacyCuaSelection === true || overrides.omnimuxProfileCuaSelection === true;
++			delete overrides.omnimuxLegacyCuaSelection;
++			delete overrides.omnimuxProfileCuaSelection;
++			if (selection) profileCua = target;
++			const config = overrides.config;
++			const enabled = target.config?.enabled;
++			if (profileCua === target && Object.hasOwn(overrides, "config") && typeof enabled === "boolean"
++				&& computerUseConfigMap(config) && !Object.hasOwn(config ?? {}, "enabled")) {
++				overrides.config = { ...config, enabled };
++			}
++		}
+ 		if ("config" in overrides && target.group && Array.isArray(target.config)) unmount(target.config);
+ 		const overridden = keys.get(id) ?? /* @__PURE__ */ new Map();
+ 		keys.set(id, overridden);
+@@ -1276,15 +1290,28 @@ var Include = class extends EntryTree {
+ /** Upgrade the profile selection of Computer Use to its built-in settings row. */
+ const retired = "@deepseek-ai/dsh-cua-bundle";
+ const web = "@deepseek-ai/dsh-web-app";
++const computerUsePackage = "@deepseek-ai/dsh-cua";
++function computerUseConfigMap(config) {
++	return config == null || typeof config === "object" && !Array.isArray(config) && !isJsExpr(config);
++}
++function computerUseOverride(row) {
++	return row.id === "ui-cua" && row.insert === void 0 && (!row.name || row.name === computerUsePackage);
++}
++function migrationFile(path) {
++	const info = lstatSync(path, { throwIfNoEntry: false });
++	if (info && !info.isFile()) throw new Error(`Computer Use migration requires a regular profile file: ${path}`);
++	return info;
++}
+ function replaceFile(path, contents) {
+-	const target = existsSync(path) ? realpathSync(path) : path;
+-	const temporary = target + "." + randomUUID();
++	// Replace the profile's directory entry so a linked target cannot be rewritten.
++	const info = migrationFile(path);
++	const temporary = path + "." + randomUUID();
+ 	try {
+ 		writeFileSync(temporary, contents, {
+ 			flag: "wx",
+-			mode: existsSync(target) ? statSync(target).mode : 384
++			mode: info?.mode ?? 384
+ 		});
+-		renameSync(temporary, target);
++		renameSync(temporary, path);
+ 	} finally {
+ 		rmSync(temporary, { force: true });
+ 	}
+@@ -1314,9 +1341,12 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
+ 	const bundles = manifest.dsh?.profile?.bundles ?? [];
+ 	const selected = bundles.includes(retired);
+ 	if (!selected && !Object.hasOwn(manifest.dependencies ?? {}, retired)) return manifest;
++	const profile = realpathSync(dir);
++	const manifestPath = join(profile, "package.json");
++	migrationFile(manifestPath);
+ 	if (selected) {
+-		const path = join(dir, "cordis.patch.yml");
+-		const { document, rows } = sequence(existsSync(path) ? readFileSync(path, "utf8") : "[]", path);
++		const path = join(profile, "cordis.patch.yml");
++		const { document, rows } = sequence(migrationFile(path) ? readFileSync(path, "utf8") : "[]", path);
+ 		rows.flow = false;
+ 		const hasRows = rows.items.some((item) => {
+ 			const insert = isMap(item) && item.get("insert");
+@@ -1326,16 +1356,24 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
+ 			const source = join(webDirectory(), "cua.patch.yml");
+ 			rows.items.unshift(...sequence(readFileSync(source, "utf8"), source).rows.items);
+ 		}
+-		const overrides = rows.items.findLast((item) => isMap(item) && item.get("id") === "ui-cua" && (!item.has("name") || item.get("name") === "@deepseek-ai/dsh-cua") && item.has("config"));
+-		if (isMap(overrides)) {
+-			const config = overrides.get("config");
+-			if (!isMap(config)) throw new Error(`Cannot migrate ui-cua.config in ${path}: expected a mapping`);
+-			if (!config.has("enabled")) config.set("enabled", true);
+-		} else rows.add(document.createNode({
+-			id: "ui-cua",
+-			name: "@deepseek-ai/dsh-cua",
+-			config: { enabled: true }
+-		}));
++		// Resolve aliases through Include's normal YAML parser. Keep the original nodes and
++		// anchors so other consumers of the same configuration retain their values.
++		const settings = parsePatchList("dsh", path, String(document), "Computer Use migration");
++		const overrides = settings.filter(computerUseOverride);
++		if (overrides.some(row => !computerUseConfigMap(row.config))) throw new Error(`Cannot migrate ui-cua.config in ${path}: expected a mapping or null`);
++		for (const { config } of overrides) {
++			for (const key of ["enabled", "blockSystemInput", "blockPreview", "blockAnimations"]) {
++				if (Object.hasOwn(config ?? {}, key) && typeof config[key] !== "boolean") throw new Error('Cannot migrate ui-cua.config.' + key + ' in ' + path + ': expected a boolean');
++			}
++		}
++		if (!overrides.some(row => row.omnimuxLegacyCuaSelection === true)) {
++			const current = overrides.findLast(row => Object.hasOwn(row, "config"))?.config;
++			const choice = overrides.findLast(row => Object.hasOwn(row.config ?? {}, "enabled"));
++			// Persist the ordinary option. The marker only lets later layers inherit that field.
++			const config = { ...current, enabled: choice === void 0 ? true : choice.config.enabled };
++			const migration = { id: "ui-cua", name: computerUsePackage, config, omnimuxLegacyCuaSelection: true };
++			rows.add(sequence(stringifyEntryYaml([migration]), path).rows.items[0]);
++		}
+ 		replaceFile(path, String(document));
+ 	}
+ 	const next = { ...manifest };
+@@ -1347,7 +1385,7 @@ function migrateCuaBundle(dir, manifest, webDirectory) {
+ 		}
+ 	};
+ 	if (manifest.dependencies && Object.hasOwn(manifest.dependencies, retired)) next.dependencies = Object.fromEntries(Object.entries(manifest.dependencies).filter(([name]) => name !== retired));
+-	replaceFile(join(dir, "package.json"), JSON.stringify(next, void 0, 2) + "\n");
++	replaceFile(manifestPath, JSON.stringify(next, void 0, 2) + "\n");
+ 	return next;
+ }
+ //#endregion
+@@ -1674,7 +1712,14 @@ function prefixes(path) {
+ 	return canonical === configured ? [configured] : [configured, canonical];
+ }
+ function compileResolution(resolution) {
++	// Desktop owns one pinned official runtime. A shared Profile may contain
++	// another release hoisted by an optional bundle; it must not replace core
++	// services. CLI profiles retain upstream's local-package precedence.
++	const desktop = resolution.entries.some((entry) => entry.scope === "installation" &&
++		["dsh-desktop-next", "dsh-plugin-desktop-beta"].includes(entry.name));
+ 	return {
++		desktopPackages: new Set(desktop ? resolution.entries.filter((entry) => entry.scope === "installation" &&
++			/^@deepseek-ai\/(?:dsh(?:-.+)?|cordis(?:-plugin-.+)?|schemastery|cosmokit)$/.test(entry.name)).map((entry) => entry.name) : []),
+ 		entries: new Map(resolution.entries.map((entry) => [entry.name, {
+ 			...entry,
+ 			realDir: canonicalPath(entry.packageDir)
+@@ -1987,6 +2032,11 @@ var ResolutionRouter = class {
+ 		const memo = layer.kind === "profile" && (cjs === void 0 || cjs.cacheable);
+ 		const name = barePackageName(request);
+ 		if (name === void 0) return void 0;
++		if (resolution.desktopPackages.has(name)) {
++			const state = { route: { kind: "interception", entry: resolution.entries.get(name), after: layer.after } };
++			if (memo) requests.set(request, state);
++			return state;
++		}
+ 		if (parentRoutes.selfReferenceName === void 0 || !memo) parentRoutes.selfReferenceName = selfReferenceName(parent);
+ 		if (parentRoutes.selfReferenceName === name || parentRoutes.selfReferenceName === null) {
+ 			const state = { route: { kind: "native" } };
+@@ -2104,6 +2154,8 @@ var ResolutionRouter = class {
+ 		const name = barePackageName(request);
+ 		const { layer } = parentRoutes;
+ 		if (name === void 0 || layer.kind !== "profile" || !layer.active || !resolution.localPackageNames.has(name)) return void 0;
++		// Desktop: a core package of the pinned runtime is never a Profile-local package.
++		if (resolution.desktopPackages.has(name)) return void 0;
+ 		const state = { route: { kind: "native" } };
+ 		parentRoutes.requests.set(request, state);
+ 		return state;
+@@ -3155,6 +3207,10 @@ function readBundlePatches(binName, context, initialProfile) {
+ * @throws When a present patch file or any overlay file is missing, unreadable, or not a patch list.
+ */
+ function readProfilePatches(binName, context, initialProfile) {
++	// Embedded launchers own their filtered bundle graph and final platform overlays.
++	// A pending patch document still has to reach them: the config editor composes
++	// its edit before persisting it, and judges the write against that composition.
++	if (context.readPatches !== void 0) return structuredClone(context.readPatches(initialProfile?.patches));
+ 	const patches = structuredClone([
+ 		...readBundlePatches(binName, context, initialProfile),
+ 		...initialProfile?.patches ?? loadOptionalPatches(binName, context.patchPath) ?? [],
+diff --git a/lib/types/profile-context.d.ts b/lib/types/profile-context.d.ts
+index 7192c2f..e43f7ba 100644
+--- a/lib/types/profile-context.d.ts
++++ b/lib/types/profile-context.d.ts
+@@ -8,6 +8,12 @@ export interface ProfilePnpmInvocation {
+ }
+ /** Current profile facts; scheduling and mutation belong to their callers. */
+ export interface ProfileContext {
++    /**
++     * Embedded launcher composition, shared by management operations and HMR.
++     * @param profilePatches Pending profile patch document to compose instead of
++     * the one on disk; omitted by callers that have not staged an edit.
++     */
++    readonly readPatches?: (profilePatches?: readonly PatchOptions[]) => readonly PatchOptions[];
+     readonly name: string;
+     /** Packaged applications supply their bundled runtime instead of a PATH executable. */
+     readonly packageManager?: ProfilePnpmInvocation;

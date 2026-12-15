@@ -1,4 +1,4 @@
-/** Exercise the official bundles Desktop lists although their release hides them: LiveShare, Ralph, session search and the on-demand Computer Use. */
+/** Exercise the official bundles Desktop lists although their release hides them: LiveShare, Ralph and session search. Also check Web’s built-in Computer Use. */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -15,9 +15,7 @@ const LISTED_BUNDLES = [
   '@deepseek-ai/dsh-experimental-session-search',
 ]
 const LIVESHARE = '@deepseek-ai/dsh-experimental-liveshare'
-// 0.2.2-alpha.3 installs Computer Use on demand from its official catalog, whose entry hides it as well. Desktop lists
-// that entry, so the plugin manager offers the bundle as not installed and installs it when switched on. It still hides
-// the bundle on platforms the entry's `platforms` excludes.
+// Keep the installer contract for catalogs that expose the legacy bundle.
 const ON_DEMAND_LISTED = ['@deepseek-ai/dsh-cua-bundle']
 const notInstalled = 'runtime dependencies are not installed; run corepack yarn install'
 
@@ -31,7 +29,7 @@ function installed(require, specifier) {
   }
 }
 
-const typescript = installed(createRequire(resolve('dsh-plugin-desktop-beta/package.json')), 'typescript')
+const typescript = installed(createRequire(resolve('dsh-desktop-next/package.json')), 'typescript')
 const ts = typescript === undefined ? undefined : createRequire(import.meta.url)(typescript)
 
 /**
@@ -85,8 +83,7 @@ function gatewayEnvironment(start, env) {
   return launches[0].env
 }
 
-// Stable is frozen on 0.2.1-rc.3, which hides none of these bundles and has no LiveShare.
-for (const workspace of ['dsh-plugin-desktop-beta', 'dsh-desktop-next']) {
+for (const workspace of ['dsh-desktop-next']) {
   const manifest = JSON.parse(readFileSync(resolve(workspace, 'package.json'), 'utf8'))
   const require = createRequire(resolve(workspace, 'package.json'))
   const catalog = installed(require, '@deepseek-ai/dsh-official-bundles')
@@ -101,6 +98,14 @@ for (const workspace of ['dsh-plugin-desktop-beta', 'dsh-desktop-next']) {
       assert.notEqual(entry.listedByDefault, false, name)
       assert.deepEqual(entry.platforms, ['darwin'])
     }
+  })
+  test('Desktop Next loads Computer Use from Web without the retired installer', () => {
+    const webPath = require.resolve('@deepseek-ai/dsh-web-app/package.json')
+    assert.equal(Object.hasOwn(manifest.dependencies, '@deepseek-ai/dsh-cua-bundle'), false)
+    const web = JSON.parse(readFileSync(webPath, 'utf8'))
+    assert.ok(web.dsh.bundle.patch.includes('./cua.patch.yml'))
+    assert.equal(web.dependencies['@deepseek-ai/dsh-cua'], manifest.dependencies['@deepseek-ai/dsh-web-app'])
+    assert.match(readFileSync(join(dirname(webPath), 'cua.patch.yml'), 'utf8'), /id: ui-cua/u)
   })
   for (const name of LISTED_BUNDLES.filter(name => Object.hasOwn(manifest.dependencies, name))) {
     const bundleManifest = installed(require, `${name}/package.json`)

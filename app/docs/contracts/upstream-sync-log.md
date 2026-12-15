@@ -4,6 +4,14 @@ This log records upstream synchronization decisions between OmniMux (`app/`) and
 
 ---
 
+## 2026-12-15 — DSH 0.3.0-rc.2
+
+- Pin the [official release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2) at `3c8592f5417a5cb74e52832ac656260f3a3b58ee`. Rebuild the runtime from this tag (444 archives, down from 446). The standalone CUA bundle and client rewind package are retired. Update both workspaces, the patch set and the Bots release checks together.
+- Preserve legacy YAML aliases and null defaults in the app-boot patch. For profiles which selected the retired package, persist the enabled option and mark the migrated row. Higher layers that set only preview options inherit that choice. Explicit settings still take precedence. Reject invalid boolean preferences before consuming the old selection. Both migration and manual switch edits leave home and launch files untouched. For profiles without a previous selection, only a manual toggle records the new preference. A shared preview-only setting preserves each profile’s choice. When the edited row defines a YAML anchor, the editor appends a separate override so existing references keep their original values. The configuration editor validates the new value against all layers. Reject symbolic links before replacing individual profile files. Apply the desktop App Cast restriction after all layers.
+- After restart, the Bots roster may arrive before the Host session list. A missing session triggers a shared catalog refresh. The Workspace patch lets the explicit choice settle before restoring a default session. A subsequent navigation cancels the pending selection. If the requested Bot is unavailable during startup, reuse the session already prepared for automatic restoration.
+- Use the built-in Computer Use setting. Preserve the previous opt-in through the first Host migration and keep App Cast disabled. The Next command and permission controls remain separate. See the [upgrade checks](../../../specs/dsh-030-rc2.spec.md).
+- Rebuild Better Sidebar from `168ac3443194e1e65f6e84fa17e489455cdd1b95` and the AA bridge from `c331148fa022776c21f89ee3368240889a2a8d87` against RC.2. Keep dshmarket 1.88.0 and the current release tiers. Move the approved plugin manager example-path record to the renamed patch with its existing fingerprint. Move both vendored scan records to the matching RC.2 filenames and update the exact generated CSS class identifier.
+
 ## 2026-12-12 — [#845](https://github.com/omnimux-ai/omnimux-client/issues/845) DSH 0.3.0-alpha.1
 
 - Pin the official tag at `741a7ae1a55f760398cf93ae3fd9dbd97cb07e90` and use all 446 artifacts from its official DSH build. Before packing, normalize the Inspector’s generated CSS region comments to upstream-relative module names, leaving executable code unchanged. Preserve per-file historical references for Desktop sources that differ from the new checkout.
