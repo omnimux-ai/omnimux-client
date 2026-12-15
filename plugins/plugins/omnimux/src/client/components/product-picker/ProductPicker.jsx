@@ -438,7 +438,7 @@ export function ProductPicker({
                           window.__omnimuxWorkbench?.open?.({
                             tabId: 'omnimux-assets:library',
                             view: { filterType: 'product' },
-                            title: '产品库',
+                            title: safeT('productPicker.libraryTab'),
                           });
                           onClose();
                         } catch (error) {

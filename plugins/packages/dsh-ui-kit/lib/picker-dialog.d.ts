@@ -88,9 +88,9 @@ interface PickerFilterPillsProps {
   pillClassName?: string;
 }
 /**
- * 筛选胶囊标签组
+ * 筛选胶囊标签组（仅 1 项或为空时不展示伪筛选栏）
  */
-declare function PickerFilterPills({ pills, activePill, onPillChange, ariaLabel, className, pillClassName }: PickerFilterPillsProps): import("react").JSX.Element;
+declare function PickerFilterPills({ pills, activePill, onPillChange, ariaLabel, className, pillClassName }: PickerFilterPillsProps): import("react").JSX.Element | null;
 interface PickerSearchInputProps {
   value: string;
   onChange: (val: string) => void;

@@ -19,6 +19,7 @@ export const TIKTOK_AGENT_PRESET_WHITELIST = Object.freeze([
   'tiktokagent',
   'tiktok-ops-team',
   'TikTok运营专家团',
+  'TikTok 运营专家团',
   'TikTok 运营操盘手',
   'TikTok Ops Team',
 ]);

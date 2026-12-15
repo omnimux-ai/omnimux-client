@@ -18,7 +18,7 @@ export const WORKBENCH_TAB_TITLE_FALLBACKS = Object.freeze({
   'omnimux-inspiration:library': '灵感社区',
   'omnimux-analytics:library': '数据分析',
   'omnimux-workflow:library': '项目',
-  'omnimux-market:plaza': '技能/专家',
+  'omnimux-market:plaza': '技能专家',
   'omnimux-avatar:studio': '数字人',
   'omnimux-tiktok-selection:workbench': '跟爆选品',
   'omnimux-social:workbench': '社媒运营',

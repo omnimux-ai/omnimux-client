@@ -36,7 +36,7 @@ test('e2e: session compact welcome header mounts on split mode and unmounts on e
   const welcome = doc.querySelector(WELCOME_HEADER_SELECTOR)
   assert.ok(welcome, 'welcome header should be mounted in split mode')
   assert.match(welcome.textContent, /你好，创作者/)
-  assert.match(welcome.textContent, /AI 社媒内容创作助手/)
+  assert.equal(welcome.querySelector('.omnimux-welcome-subtitle'), null)
   assert.equal(doc.querySelector('.headline').style.display, 'none')
 
   // Verify CSS contains absolute positioning and top-left alignment contracts
@@ -44,7 +44,7 @@ test('e2e: session compact welcome header mounts on split mode and unmounts on e
   assert.match(COMPOSER_COMPACT_CSS, /top:\s*28px\s*!important/)
   assert.match(COMPOSER_COMPACT_CSS, /left:\s*24px\s*!important/)
   assert.match(COMPOSER_COMPACT_CSS, /\.omnimux-welcome-title/)
-  assert.match(COMPOSER_COMPACT_CSS, /\.omnimux-welcome-subtitle/)
+  assert.doesNotMatch(COMPOSER_COMPACT_CSS, /\.omnimux-welcome-subtitle[^}]*opacity:\s*0\.[78]/)
 
   // 2. When right panel closes, welcome header hides and old headline restores
   const panel = doc.querySelector('[data-sidebar-right-panel]')

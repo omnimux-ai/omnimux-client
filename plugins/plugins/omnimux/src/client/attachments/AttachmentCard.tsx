@@ -199,16 +199,9 @@ export const AttachmentCard: React.FC<AttachmentCardProps> = ({
           )}
 
           {isVideo && hasRenderedMedia && (
-            <>
-              <div className="omx-att-card__play-icon">
-                <PlayTriangleIcon />
-              </div>
-              {attachment.duration && (
-                <span className="omx-att-card__duration-badge">
-                  {attachment.duration}
-                </span>
-              )}
-            </>
+            <div className="omx-att-card__play-icon">
+              <PlayTriangleIcon />
+            </div>
           )}
         </div>
 

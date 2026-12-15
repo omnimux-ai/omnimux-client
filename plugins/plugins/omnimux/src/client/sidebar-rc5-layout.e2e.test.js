@@ -319,7 +319,7 @@ function buildFixtureHtml({ sidebarWidth = 280, frameHeight = 640, collapsed = f
   const api = installSidebarGlobal()
   const entries = [
     { id: 'omnimux-workflow-entry', rank: 4, label: '项目', key: 'workflow' },
-    { id: 'omnimux-market-entry', rank: 4.1, label: '技能/专家', key: 'market' },
+    { id: 'omnimux-market-entry', rank: 4.1, label: '技能专家', key: 'market' },
     { id: 'omnimux-assets-entry', rank: 6, label: '资产库', key: 'assets' },
     { id: 'omnimux-inspiration-entry', rank: 7, label: '灵感社区', key: 'inspiration' },
   ]
@@ -473,8 +473,8 @@ test('展开态 280px：顶距 12px、更多左右齐边与图标对齐、灵感
   assert.equal(m.moreStyle.borderRadius, '8px', '更多圆角应为 8px')
 
   // 3. 行间连续 2px，无 16px 断层，外层 panelEntry 与内部 panelUnpin 均彻底隐藏
-  assert.equal(Math.round(m.marketRect.top - m.workflowRect.bottom), 2, '项目到技能/专家应为 2px')
-  assert.equal(Math.round(m.assetsRect.top - m.marketRect.bottom), 2, '技能/专家到资产库应为 2px')
+  assert.equal(Math.round(m.marketRect.top - m.workflowRect.bottom), 2, '项目到技能专家应为 2px')
+  assert.equal(Math.round(m.assetsRect.top - m.marketRect.bottom), 2, '技能专家到资产库应为 2px')
   assert.equal(Math.round(m.inspirationRect.top - m.assetsRect.bottom), 2, '资产库到灵感社区应为 2px')
   assert.equal(
     Math.round(m.moreRect.top - m.inspirationRect.bottom),

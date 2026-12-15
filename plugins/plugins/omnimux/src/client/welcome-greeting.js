@@ -75,7 +75,6 @@ export function createWelcomeHeaderElement(doc, userName) {
   const en = isEnLocale(win)
   const logoSvg = resolveHeroLogoSvg(win)
   const greeting = en ? `Hi, ${userName}` : `你好，${userName}`
-  const subtitle = en ? 'AI Social Creation Workspace' : 'AI 社媒内容创作助手'
 
   const logoDiv = doc.createElement('div')
   logoDiv.className = 'omnimux-welcome-logo'
@@ -89,11 +88,7 @@ export function createWelcomeHeaderElement(doc, userName) {
   titleDiv.className = 'omnimux-welcome-title'
   titleDiv.textContent = greeting
 
-  const subtitleDiv = doc.createElement('div')
-  subtitleDiv.className = 'omnimux-welcome-subtitle'
-  subtitleDiv.textContent = subtitle
-
-  textsDiv.append(titleDiv, subtitleDiv)
+  textsDiv.append(titleDiv)
   container.append(logoDiv, textsDiv)
   return container
 }
@@ -121,14 +116,13 @@ export function syncWelcomeGreeting(doc = hostDocument()) {
       const win = doc.defaultView || hostWindow()
       const en = isEnLocale(win)
       const expectedGreeting = en ? `Hi, ${userName}` : `你好，${userName}`
-      const expectedSubtitle = en ? 'AI Social Creation Workspace' : 'AI 社媒内容创作助手'
       const titleEl = existing.querySelector('.omnimux-welcome-title')
       if (titleEl && titleEl.textContent !== expectedGreeting) {
         titleEl.textContent = expectedGreeting
       }
       const subtitleEl = existing.querySelector('.omnimux-welcome-subtitle')
-      if (subtitleEl && subtitleEl.textContent !== expectedSubtitle) {
-        subtitleEl.textContent = expectedSubtitle
+      if (subtitleEl) {
+        subtitleEl.remove()
       }
       existing.style.display = ''
     }

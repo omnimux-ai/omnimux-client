@@ -1,4 +1,5 @@
 import type { KeyboardEventHandler } from 'react'
+import { resolveKitLocale } from '../internal/locale.ts'
 
 export interface PickerSearchInputProps {
   value: string
@@ -20,14 +21,18 @@ export function PickerSearchInput({
   value,
   onChange,
   onKeyDown,
-  placeholder = '搜索…',
-  ariaLabel = '搜索',
-  clearAriaLabel = '清空搜索',
+  placeholder,
+  ariaLabel,
+  clearAriaLabel,
   className = 'omx-picker-search-wrap',
   inputClassName = 'omx-picker-search-input',
   iconClassName = 'omx-picker-search-icon',
   clearClassName = 'omx-picker-search-clear',
 }: PickerSearchInputProps) {
+  const isEn = resolveKitLocale() === 'en'
+  const resolvedPlaceholder = placeholder ?? (isEn ? 'Search…' : '搜索…')
+  const resolvedAriaLabel = ariaLabel ?? (isEn ? 'Search' : '搜索')
+  const resolvedClearAriaLabel = clearAriaLabel ?? (isEn ? 'Clear' : '清空')
   return (
     <div className={className}>
       <span className={iconClassName} aria-hidden="true">
@@ -48,18 +53,18 @@ export function PickerSearchInput({
       <input
         type="text"
         className={inputClassName}
-        placeholder={placeholder}
+        placeholder={resolvedPlaceholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
-        aria-label={ariaLabel}
+        aria-label={resolvedAriaLabel}
       />
       {value ? (
         <button /* exempt-ui01: 搜索清空按钮 */
           type="button"
           className={clearClassName}
           onClick={() => onChange('')}
-          aria-label={clearAriaLabel}
+          aria-label={resolvedClearAriaLabel}
         >
           <svg
             width="12"

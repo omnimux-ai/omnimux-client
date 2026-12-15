@@ -474,7 +474,6 @@ function ModelPickerPanel({
                   <div className="sh-model-row-info">
                     <div className="sh-model-row-title-row">
                       <span className="sh-model-name">{model.name}</span>
-                      {model.pro ? <PurpleDiamondIcon size={14} /> : null}
                       {model.badge ? (
                         <span className={`sh-model-badge ${model.badge.type || 'purple'}`}>
                           {model.badge.text}

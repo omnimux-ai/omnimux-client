@@ -44,7 +44,7 @@ export function ReferenceStorageSection({ t }) {
       setAccessKeyId(''); setSecretAccessKey('')
       setNotice(t('referenceStorage.saved'))
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '存储设置未能保存，请重试')
+      setError(caught instanceof Error ? caught.message : t('referenceStorage.saveError'))
     } finally { saving.current = false; setBusy(false) }
   }
   return <section className="omnimux-models-card" data-section="reference-storage" aria-label={t('referenceStorage.title')}>
@@ -65,7 +65,6 @@ export function ReferenceStorageSection({ t }) {
             <InputField label={t('referenceStorage.secret')} aria-label={t('referenceStorage.secret')} type="password" value={secretAccessKey} placeholder={t(hasCredentials ? 'referenceStorage.configured' : 'referenceStorage.secret')} autoComplete="new-password" disabled={busy || !credentialsWritable} onChange={event => setSecretAccessKey(event.target.value)} />
           </div>
           <p className="omnimux-models-card__desc">{t('referenceStorage.help')}</p>
-          <p className="omnimux-models-card__desc">{t('referenceStorage.boundary')}</p>
         </>
       ) : null}
       {revision === null && !error ? <p role="status">{t('referenceStorage.loading')}</p> : null}

@@ -94,9 +94,9 @@ export function DesktopSettingsAccessTab({ model, webGroupRef }: {
           disabled={!settingsWritable}
           onChange={setBrowserAccess}
         />
-        <p className="dshDesktopSettingsNotice">{t('browserCompatibilityNotice')}</p>
         {browserAccess && (
           <>
+            <p className="dshDesktopSettingsNotice">{t('browserCompatibilityNotice')}</p>
             <DesktopSettingsToggleRow
               label={t('lanAccess')}
               badge={t('beta')}
@@ -108,7 +108,7 @@ export function DesktopSettingsAccessTab({ model, webGroupRef }: {
                 else setNetworkExposure('loopback')
               }}
             />
-            {view !== undefined && (
+            {view !== undefined && (networkExposure === 'lan' || view.web.lanState !== 'inactive' || view.web.lanError !== null) && (
               <div className="dshDesktopSettingsLanStatus" data-state={view.web.lanState} role="status">
                 <span className="dshDesktopSettingsChoiceTitle">
                   {t('lanStatus')}
@@ -116,7 +116,7 @@ export function DesktopSettingsAccessTab({ model, webGroupRef }: {
                 </span>
                 {view.web.lanError !== null && (
                   <span className="dshDesktopSettingsChoiceBody">
-                    {formatLanErrorSummary(view.web.lanError, zh)}（<code>{view.web.lanError}</code>）
+                    {formatLanErrorSummary(view.web.lanError, zh)}{zh ? '（' : ' ('}<code>{view.web.lanError}</code>{zh ? '）' : ')'}
                   </span>
                 )}
               </div>

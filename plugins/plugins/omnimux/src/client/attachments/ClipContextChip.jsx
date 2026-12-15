@@ -25,7 +25,6 @@ export function ClipContextChip({ bridge, sessionId, t, onInsertMention }) {
   const titleText = clip?.title ? `${modeLabel} ${clip.title}` : modeLabel
   const playheadLabel = tr(t, 'clipComposer.playhead', '播放头')
   const inOutLabel = tr(t, 'clipComposer.inOut', '出入点')
-  const pinnedLabel = tr(t, 'clipComposer.pinned', '已锁定')
   const pinLabel = tr(t, pinned ? 'clipComposer.unpin' : 'clipComposer.pin', pinned ? '恢复跟随' : '锁定指针')
   const insertTitle = tr(t, 'clipComposer.insertMention', '点击插入 @ 引用')
   const canPin = typeof bridge?.togglePin === 'function'
@@ -58,7 +57,6 @@ export function ClipContextChip({ bridge, sessionId, t, onInsertMention }) {
         <div className="omx-clip-context-heading">
           <div className="omx-clip-context-title-row">
             <strong>{titleText}</strong>
-            {pinned && <span className="omx-clip-context-badge">{pinnedLabel}</span>}
           </div>
           {canPin && (
             <Button

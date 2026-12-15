@@ -671,7 +671,7 @@ describe('topbar new-session control (collapsed only)', () => {
     ensureSidebarToggleTopbar(doc)
     const injected = doc.querySelector(`[${TOPBAR_NEW_SESSION_ATTR}="1"]`)
     assert.ok(injected)
-    assert.equal(injected.getAttribute('aria-label'), '新建会话')
+    assert.equal(injected.getAttribute('aria-label'), '新建对话')
     const tabBar = doc.querySelector('[class*="tabBar"]')
     assert.ok(tabBar.contains(injected))
 

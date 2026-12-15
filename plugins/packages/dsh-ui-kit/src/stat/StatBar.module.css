@@ -1,23 +1,30 @@
 .statBar {
   display: flex;
   align-items: stretch;
-  gap: 12px;
+  gap: 0;
   width: 100%;
   box-sizing: border-box;
   flex-wrap: wrap;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 10px;
 }
 
 .item {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  flex: 1 1 0;
+  flex: 1 1 140px;
   min-width: 140px;
   padding: 12px 16px;
-  background: var(--dsw-alias-bg-layer-1);
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 8px;
+  background: transparent;
+  border: none;
+  border-left: 1px solid var(--dsw-alias-border-l1);
   box-sizing: border-box;
+}
+
+.item:first-child {
+  border-left: none;
 }
 
 .label {

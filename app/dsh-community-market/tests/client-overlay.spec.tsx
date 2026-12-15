@@ -175,7 +175,7 @@ describe('community market overlay', () => {
     expect(screen.getByText('emptyBody')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'chooseSources' }))
-    await waitFor(() => { expect(screen.getByRole('heading', { name: 'sources' })).toBeTruthy() })
+    await waitFor(() => { expect(screen.getByText('sourceNotice')).toBeTruthy() })
     expect(request).toHaveBeenCalledTimes(1)
   })
 

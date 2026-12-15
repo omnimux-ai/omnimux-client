@@ -288,11 +288,6 @@ export const NativeAttachmentCard: React.FC<NativeAttachmentCardProps> = (props)
             <PlayTriangleIcon />
           </div>
         ) : null}
-        {isVideoKind && attachment.duration ? (
-          <span className="omx-att-card__duration-badge">
-            {attachment.duration}
-          </span>
-        ) : null}
       </div>
       {removeButton}
     </div>

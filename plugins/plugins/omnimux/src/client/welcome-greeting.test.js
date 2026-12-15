@@ -58,7 +58,7 @@ test('createWelcomeHeaderElement creates well-formed header element', () => {
   const el = createWelcomeHeaderElement(doc, '老钟')
   assert.ok(el.classList.contains('omnimux-welcome-header'))
   assert.match(el.innerHTML, /你好，老钟/)
-  assert.match(el.innerHTML, /AI 社媒内容创作助手/)
+  assert.equal(el.querySelector('.omnimux-welcome-subtitle'), null)
 })
 
 test('syncWelcomeGreeting mounts header in split mode and unhides in full mode', () => {

@@ -257,7 +257,7 @@ export function installComputerUseCommand(ctx: Context, profileDir: string): Com
         if (shouldRegisterCommand && !disposeCommand) {
           disposeCommand = registerCommand({
             name: COMPUTER_USE_COMMAND_NAME,
-            description: '开启或关闭 Computer Use（Next）',
+            description: '开启或关闭电脑操作',
             input: {
               hint: '[off|message]',
               attachments: true,
@@ -277,7 +277,7 @@ export function installComputerUseCommand(ctx: Context, profileDir: string): Com
                 reconcileAll()
                 return {
                   kind: 'success',
-                  text: '已关闭 Computer Use（Next）。',
+                  text: '已关闭电脑操作。',
                 }
               }
               sessionStates.set(agent.session, true)
@@ -296,7 +296,7 @@ export function installComputerUseCommand(ctx: Context, profileDir: string): Com
               }
               return {
                 kind: 'success',
-                text: '已开启 Computer Use（Next），输入 /computer-use off 关闭。',
+                text: '已开启电脑操作，输入 /computer-use off 关闭。',
               }
             },
           })

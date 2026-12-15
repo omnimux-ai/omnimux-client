@@ -195,17 +195,17 @@ export const ProductSlotMenu: React.FC<ProductSlotMenuProps> = ({
         zIndex: 9999,
       }}
       role="menu"
-      aria-label="选择产品选项"
+      aria-label="选择商品"
     >
       <div className="omx-product-slot-menu__header">
         <span className="omx-product-slot-menu__header-title">
-          {slot?.placeholder || '选择产品'}
+          {slot?.placeholder || '选择商品'}
         </span>
       </div>
 
       <div className="omx-product-slot-menu__quick-list">
         {loading ? (
-          <div className="omx-product-slot-menu__loading">正在加载产品...</div>
+          <div className="omx-product-slot-menu__loading">正在加载商品…</div>
         ) : quickProducts.length > 0 ? (
           quickProducts.map((p) => {
             const thumbUrl = resolveProductThumbUrl(p);
@@ -260,7 +260,7 @@ export const ProductSlotMenu: React.FC<ProductSlotMenuProps> = ({
           })
         ) : (
           <div className="omx-product-slot-menu__empty-hint">
-            暂无已有产品，可从下方快捷输入或添加
+            暂无已有商品，可从下方输入或添加
           </div>
         )}
       </div>
@@ -279,7 +279,7 @@ export const ProductSlotMenu: React.FC<ProductSlotMenuProps> = ({
           <span className="omx-product-slot-menu__action-icon">
             <LibraryIcon size={14} />
           </span>
-          <span className="omx-product-slot-menu__action-text">从产品库导入...</span>
+          <span className="omx-product-slot-menu__action-text">从商品库导入…</span>
         </button>
 
         <button /* exempt-ui01: 自定义输入操作项 */
@@ -307,7 +307,7 @@ export const ProductSlotMenu: React.FC<ProductSlotMenuProps> = ({
           <span className="omx-product-slot-menu__action-icon">
             <LinkIcon size={14} />
           </span>
-          <span className="omx-product-slot-menu__action-text">从 URL 添加...</span>
+          <span className="omx-product-slot-menu__action-text">从 URL 添加…</span>
         </button>
       </div>
     </div>,

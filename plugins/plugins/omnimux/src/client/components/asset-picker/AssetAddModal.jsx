@@ -262,7 +262,7 @@ export function AssetAddModal({
             disabled={busy}
             onChange={setType}
           />
-          <span className="omx-asset-add-type-sep" aria-hidden="true">|</span>
+          <span className="omx-asset-add-type-sep" aria-hidden="true" />
           <InputField
             className="omx-asset-add-desc-field"
             value={description}
@@ -319,11 +319,6 @@ export function AssetAddModal({
                 <li key={file.real_path}>
                   {isFolder ? <FolderIcon size={14} /> : <FileIcon size={14} />}
                   <span className="omx-asset-add-filelist-name">{file.real_path}</span>
-                  {isFolder ? (
-                    <Badge size="sm" shape="capsule" variant="neutral">
-                      {t ? t('composerAdd.folderBadge') : '文件夹'}
-                    </Badge>
-                  ) : null}
                   <IconButton
                     variant="ghost"
                     size="xs"
@@ -361,7 +356,20 @@ export function AssetAddModal({
               setTagsOpen(!tagsOpen);
             }}
           >
-            {tagsOpen ? '▾' : '▸'} {t ? t('composerAdd.addTagsOptional') : '添加标签 (可选)'}
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points={tagsOpen ? '6 9 12 15 18 9' : '9 6 15 12 9 18'} />
+            </svg>
+            {t ? t('composerAdd.addTagsOptional') : '添加标签（可选）'}
           </Button>
           {tagsOpen ? (
             <div className="omx-asset-add-tags-wrap">

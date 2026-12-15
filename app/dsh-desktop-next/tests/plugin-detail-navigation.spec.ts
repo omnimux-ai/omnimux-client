@@ -213,9 +213,9 @@ it('labels the Computer Use (Next) item in the active language', () => {
   }
   registerPluginControls(ctx as unknown as Context)
   const item = items.find(options => options.name === 'plugins.item')!
-  expect(item.label?.()).toBe('Computer Use（Next）')
+  expect(item.label?.()).toBe('电脑操作')
   language = 'en'
-  expect(item.label?.()).toBe('Computer Use (Next)')
+  expect(item.label?.()).toBe('Computer Use')
 })
 
 it('preserves ordinary official cards and their navigation when no overview entries are hidden', () => {
@@ -472,11 +472,11 @@ it('seeds PluginControls, RemoteControlSettings, and ComputerUseSettings from th
   expect(remoteSwitch.props.disabled).toBe(false)
 
   const cuaCard = nodes(tree).find(
-    node => typeof node.type === 'function' && node.type.name === 'PluginCard' && node.props.title === 'Computer Use（Next）',
+    node => typeof node.type === 'function' && node.type.name === 'PluginCard' && node.props.title === '电脑操作',
   )!
   expect(typeof cuaCard.props.icon.type === 'function' && cuaCard.props.icon.type.name).toBe('ComputerUsePluginArtwork')
   const cuaNode = render(component(tree, 'ComputerUseSettings')!)
-  const cuaSwitch = nodes(cuaNode).find(node => node.type === 'input' && node.props.label === '启用 Computer Use（Next）')!
+  const cuaSwitch = nodes(cuaNode).find(node => node.type === 'input' && node.props.label === '启用电脑操作')!
   expect(cuaSwitch.props.checked).toBe(true)
   expect(cuaSwitch.props.disabled).toBe(false)
 })
@@ -521,8 +521,8 @@ it('renders the on-demand /computer-use command sub-switch on the Computer Use d
 
   hooks.cursor = 0
   pageTree = ComputerUseSettings({ context: ctx as Context, zh: true, mode: 'page' }) as unknown as Node
-  const sectionCount = nodes(pageTree).find(node => node.props.className === 'dshNextComponentSectionCount')!
-  expect(sectionCount.props.children).toBe('共 1 个，1 运行中')
+  const sectionCount = nodes(pageTree).find(node => node.props.className === 'dshNextComponentSectionCount')
+  expect(sectionCount).toBeUndefined()
   const rowNode = nodes(pageTree).find(node => node.props['data-plugin-row'] === 'computer-use-command')!
   expect(rowNode.props['data-state']).toBeUndefined()
   const rowIcon = nodes(rowNode).find(

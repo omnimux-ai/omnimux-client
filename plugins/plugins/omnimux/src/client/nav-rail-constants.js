@@ -41,7 +41,7 @@ export const NAV_RAIL_TOP_ITEMS = Object.freeze([
   }),
   Object.freeze({
     id: 'market',
-    label: '技能/专家',
+    label: '技能专家',
     entryId: 'omnimux-market-entry',
     tabId: 'omnimux-market:plaza',
     iconSvg: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="5.5" height="5.5" rx="1.4"/><rect x="10" y="2.5" width="5.5" height="5.5" rx="1.4"/><rect x="2.5" y="10" width="5.5" height="5.5" rx="1.4"/><rect x="10" y="10" width="5.5" height="5.5" rx="1.4"/></svg>',

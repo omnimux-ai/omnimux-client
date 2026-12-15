@@ -49,16 +49,6 @@ export function DiscoverView(props: {
   )
   return (
     <div className="dshMarketContent">
-      {props.metadata !== undefined && (
-        <div className="dshMarketIndexMeta" role="status">
-          <span>{props.t('scannedAt')}: {props.metadata.scannedAt}</span>
-          <span>{props.t('cacheExpiresAt')}: {props.metadata.expiresAt}</span>
-          {props.metadata.providerRevision !== undefined && (
-            <span>{props.t('providerRevision')}: {props.metadata.providerRevision}</span>
-          )}
-          <span>{props.metadata.cacheStatus === 'fresh' ? props.t('freshScan') : props.t('cachedScan')}</span>
-        </div>
-      )}
       <form className="dshMarketToolbar" onSubmit={event => { event.preventDefault(); props.onSearch() }}>
         <Input
           className="dshMarketSearch"
@@ -80,9 +70,8 @@ export function DiscoverView(props: {
             onClick={props.onRefresh}
           />
         </Tooltip>
-        <Pill>{props.items.length}</Pill>
       </form>
-      {props.categoryOptions.length > 0 && (
+      {props.categoryOptions.length >= 2 && (
         <div className="dshMarketCategories" role="group" aria-label={props.t('categories')}>
           <span>{props.t('categories')}</span>
           {props.categoryOptions.map(category => (

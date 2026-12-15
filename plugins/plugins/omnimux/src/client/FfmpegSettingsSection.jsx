@@ -246,17 +246,17 @@ export function FfmpegSettingsSection({ t }) {
           </div>
         ) : null}
 
-        <p
-          className={`omnimux-ffmpeg-feedback${inlineError ? ' omnimux-ffmpeg-feedback--error' : ''}`}
-          role={inlineError ? 'alert' : 'status'}
-        >
-          {inlineError
-            || (ready
-              ? t('ffmpeg.readyHint')
-              : trimmedDraft
+        {(inlineError || !ready) ? (
+          <p
+            className={`omnimux-ffmpeg-feedback${inlineError ? ' omnimux-ffmpeg-feedback--error' : ''}`}
+            role={inlineError ? 'alert' : 'status'}
+          >
+            {inlineError
+              || (trimmedDraft
                 ? t('ffmpeg.customHint')
                 : t('ffmpeg.missingHint'))}
-        </p>
+          </p>
+        ) : null}
 
         <div className="omnimux-ffmpeg-actions">
           <div className="omnimux-ffmpeg-actions__secondary">

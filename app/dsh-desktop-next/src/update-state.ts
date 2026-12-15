@@ -27,7 +27,7 @@ export function updateLabel(state: NextUpdateState, language: string): string {
       return t(`正在下载更新 ${progress}`, `Downloading update ${progress}`)
     }
     case 'preparing': return t('正在校验并准备安装…', 'Verifying and preparing update…')
-    case 'ready': return t(`${state.version} 已就绪，安装并重启`, `${state.version} ready — Install and restart`)
+    case 'ready': return t(`${state.version} 已就绪，安装并重启`, `${state.version} ready to install and restart`)
     case 'installing': return t('正在安装并重启…', 'Installing and restarting…')
     case 'error':
       return updateErrorLabel(state, language)

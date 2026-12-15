@@ -237,10 +237,6 @@ function SignedIn({ t, profile, onTopUp, onSignOut, onOpen }) {
           <span className="omnimux-profile-name">{name || '—'}</span>
           <span className="omnimux-profile-username">{profile.username || '—'}</span>
         </div>
-        <span className="omnimux-profile-status">
-          <span className="omnimux-profile-status-dot" />
-          {t('profile.signedIn')}
-        </span>
       </div>
 
       {avatarError && !editing ? (
