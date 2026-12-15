@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-15T03:34:15.291Z",
+  "updatedAt": "2026-12-15T17:43:51.938Z",
   "topology": {
     "tiers": [
       {
@@ -504,7 +504,7 @@
     {
       "id": "omnimux-analytics",
       "name": "omnimux-analytics",
-      "version": "0.2.4",
+      "version": "0.2.5",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1161,7 +1161,7 @@
           },
           {
             "name": "clip_templates",
-            "summary": "列出内置及资产库图形模板、一键包装模板与文字动效预设",
+            "summary": "列出内置及资产库图形模板、包装模板与文字动效预设",
             "category": "clip",
             "isWriteOperation": false,
             "requiresAuth": false
@@ -1334,7 +1334,7 @@
       "entrypoint": "src/index.js",
       "status": "active",
       "displayName": "Character Studio",
-      "description": "Design virtual characters, derive multi-view turnarounds, plan prompts, and generate motion transfer, object swap, and recreate videos via OmniMux Execution Hub.",
+      "description": "Design virtual characters, derive multi-view turnarounds, plan prompts, and generate motion transfer, object replace, and viral recreate videos.",
       "capabilities": {
         "tools": [
           {
@@ -1346,42 +1346,42 @@
           },
           {
             "name": "influencer_set_model_config",
-            "summary": "按角色槽位更新或重置执行中枢图像、视频与多模态规划模型及渠道分组",
+            "summary": "按角色槽位更新或重置图像、视频与多模态规划模型及渠道分组",
             "category": "media",
             "isWriteOperation": true,
             "requiresAuth": false
           },
           {
             "name": "influencer_generate_character",
-            "summary": "依据特征选择、类型档位、参考图与补充描述生成角色定妆照（经 Hub imageGenerate）",
+            "summary": "依据特征选择、类型档位、参考图与补充描述生成角色定妆照（imageGenerate）",
             "category": "media",
             "isWriteOperation": true,
             "requiresAuth": true
           },
           {
             "name": "influencer_generate_multiview",
-            "summary": "为已完成的角色定妆照生成 16:9 多视图设定图（经 Hub imageGenerate）",
+            "summary": "为已完成的角色定妆照生成 16:9 多视图设定图（imageGenerate）",
             "category": "media",
             "isWriteOperation": true,
             "requiresAuth": true
           },
           {
             "name": "influencer_plan_motion_prompt",
-            "summary": "调用 Hub headlessSkill 反推动作视频提示词或改写动作迁移/物品替换提示词",
+            "summary": "调用 headlessSkill 反推动作视频提示词或改写动作迁移/对象替换提示词",
             "category": "media",
             "isWriteOperation": true,
             "requiresAuth": true
           },
           {
             "name": "influencer_plan_recreate",
-            "summary": "执行或取消三阶段同款复刻 AI 规划链路（解析视频、重绘首帧图、合成 @图 提示词）",
+            "summary": "执行或取消三阶段爆款复刻 AI 规划链路（解析视频、重绘首帧图、合成 @图 提示词）",
             "category": "media",
             "isWriteOperation": true,
             "requiresAuth": true
           },
           {
             "name": "influencer_generate_motion",
-            "summary": "提交动作迁移、物品替换或同款复刻动态视频任务（经 Hub videoGenerate）",
+            "summary": "提交动作迁移、对象替换或爆款复刻动态视频任务（videoGenerate）",
             "category": "media",
             "isWriteOperation": true,
             "requiresAuth": true
@@ -1876,7 +1876,7 @@
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
-      "description": "管理实物与数字商品的规格、卖点和素材，供创作调用。",
+      "description": "管理实物与数字产品的规格、卖点和素材，供创作调用。",
       "tags": [
         "products",
         "ecommerce",
@@ -1889,7 +1889,7 @@
         "tools": [
           {
             "name": "products_create",
-            "summary": "创建新的商品标品对象",
+            "summary": "创建新的产品对象",
             "category": "ecommerce",
             "isWriteOperation": true,
             "requiresAuth": false
@@ -2552,7 +2552,7 @@
     {
       "id": "omnimux-video",
       "name": "omnimux-video",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "tier": "tier-2-vertical",
       "entrypoint": "src/index.js",
       "status": "active",
