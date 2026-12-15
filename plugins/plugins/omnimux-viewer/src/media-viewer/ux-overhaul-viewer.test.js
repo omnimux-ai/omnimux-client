@@ -10,6 +10,13 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(HERE, rel), 'utf8');
 
 describe('UX overhaul regression: omnimux-viewer', () => {
+  it('keeps the reference limits legible as plain text', () => {
+    const [, declarations] = read('./styles.js').match(/\.omx-ref-picker-contract-chip\s*\{([^}]+)\}/) ?? [];
+    assert.ok(declarations);
+    assert.match(declarations, /color:\s*var\(--dsw-alias-label-secondary\)/);
+    assert.doesNotMatch(declarations, /(?:background|border):/);
+  });
+
   it('ReferencePickerPopover removes fake 1x1 PNG presets and exposes retryable error + outside dismiss + tab-scoped filter', () => {
     const src = read('./ReferencePickerPopover.jsx');
     assert.doesNotMatch(src, /PRESET_REFERENCE_ASSETS/, 'must not fall back to fake 1x1 PNG presets on error');

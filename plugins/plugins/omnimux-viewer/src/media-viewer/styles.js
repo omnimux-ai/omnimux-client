@@ -2233,7 +2233,7 @@ button.omx-slot-add:hover,
 }
 
 .omx-ref-picker-contract-chip {
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
