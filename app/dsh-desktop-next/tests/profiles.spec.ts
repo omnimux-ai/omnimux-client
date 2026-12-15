@@ -417,6 +417,81 @@ it.each([
   expect(readFileSync(patch, 'utf8')).toBe(saved)
 })
 
+const legacyCuaBundle = '@deepseek-ai/dsh-cua-bundle'
+const cuaPatchFile = 'cordis.patch.yml'
+
+function seedLegacyComputerUse(dir: string, patch: string, selected = true): string {
+  const manifestPath = join(dir, 'package.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  if (selected) manifest.dsh.profile.bundles.push(legacyCuaBundle)
+  manifest.dependencies = { ...manifest.dependencies, [legacyCuaBundle]: '0.3.0-alpha.1' }
+  writeFileSync(manifestPath, JSON.stringify(manifest))
+  const patchPath = join(dir, cuaPatchFile)
+  writeFileSync(patchPath, patch)
+  return patchPath
+}
+
+function effectiveComputerUse(patches: Parameters<typeof composeEntries>[0]) {
+  return composeEntries(patches).find(row => row.id === 'ui-cua')?.config
+}
+
+it.each([
+  { input: 'an alias to a shared mapping', text: '- id: unrelated\n  config: &prefs {blockPreview: true}\n- id: ui-cua\n  config: *prefs\n', expected: { blockPreview: true, enabled: true } },
+  { input: 'an aliased explicit opt-out', text: '- id: unrelated\n  config: &prefs {blockPreview: true, enabled: false}\n- id: ui-cua\n  config: *prefs\n', expected: { blockPreview: true, enabled: false } },
+  { input: 'a null default', text: '- id: ui-cua\n  config: null\n', expected: { enabled: true } },
+])('migrates a legacy Computer Use config with $input', ({ text, expected }) => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const patch = seedLegacyComputerUse(dir, text)
+  const first = loadNextProfile(dir, manager.home)
+  const saved = readFileSync(patch, 'utf8')
+  expect(effectiveComputerUse([...first.layers.map(layer => layer.patches), first.patches])).toEqual(expected)
+  expect(effectiveComputerUse([readNextProfilePatches(dir, manager.home, [])])).toEqual(expected)
+  expect(readFileSync(patch, 'utf8')).toBe(saved)
+  if (text.includes('&prefs')) {
+    const existing = first.patches.find(row => row.id === 'unrelated')
+    expect(existing?.config).toEqual({ blockPreview: true, ...expected.enabled ? {} : { enabled: false } })
+  }
+})
+
+it.each(['config: []', 'config: "unexpected"', 'config: *missing'])('rejects invalid Computer Use %s before consuming the old selection', value => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const input = '- id: ui-cua\n  ' + value + '\n'
+  const patch = seedLegacyComputerUse(dir, input)
+  expect(() => loadNextProfile(dir, manager.home)).toThrow(/expected a mapping/u)
+  expect(readFileSync(patch, 'utf8')).toBe(input)
+  expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dsh.profile.bundles).toContain(legacyCuaBundle)
+})
+
+it.each([
+  { profileConfig: {}, homeConfig: { blockPreview: true }, overlayConfig: undefined, enabled: true },
+  { profileConfig: { enabled: false }, homeConfig: { blockPreview: true }, overlayConfig: undefined, enabled: false },
+  { profileConfig: {}, homeConfig: { enabled: false }, overlayConfig: { blockPreview: true }, enabled: false },
+  { profileConfig: {}, homeConfig: { blockPreview: true }, overlayConfig: { enabled: false }, enabled: false },
+])('preserves legacy Computer Use through global and launch overrides %j', ({ profileConfig, homeConfig, overlayConfig, enabled }) => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const patch = (config: Record<string, boolean>) => JSON.stringify([{ id: 'ui-cua', config }])
+  seedLegacyComputerUse(dir, patch(profileConfig))
+  const homePath = join(manager.home, cuaPatchFile)
+  const overlayPath = join(manager.home, 'launch.patch.yml')
+  writeFileSync(homePath, patch(homeConfig))
+  const overlays = overlayConfig === undefined ? [] : [overlayPath]
+  if (overlayConfig !== undefined) writeFileSync(overlayPath, patch(overlayConfig))
+
+  const first = loadNextProfile(dir, manager.home)
+  const expected = { ...(overlayConfig ?? homeConfig), enabled }
+  expect(effectiveComputerUse([readNextProfilePatches(dir, manager.home, overlays, first.patches)])).toEqual(expected)
+  expect(effectiveComputerUse([readNextProfilePatches(dir, manager.home, overlays)])).toEqual(expected)
+  expect(readFileSync(homePath, 'utf8')).toBe(patch(homeConfig))
+  if (overlayConfig !== undefined) expect(readFileSync(overlayPath, 'utf8')).toBe(patch(overlayConfig))
+
+  const another = manager.ensure('another')
+  seedLegacyComputerUse(another, patch({}), false)
+  expect(effectiveComputerUse([readNextProfilePatches(another, manager.home, overlays)])).toEqual(overlayConfig ?? homeConfig)
+})
+
 it('composes optional AA and Market while retaining the official Web layout', () => {
   const manager = profiles()
   const dir = manager.ensure('desktop')
