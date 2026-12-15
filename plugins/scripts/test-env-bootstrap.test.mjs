@@ -610,3 +610,200 @@ test('property #586: a declared runtime bundle absent from Dev uses the packaged
     }
   }
 });
+
+function nextAsarSmokeFixture({ includeInspiration = true, includeOmniPresets = true, includeNextMarkers = true, extractSucceeds = true } = {}) {
+  const f = fixture();
+  const resources = '/Applications/OmniMux Dev.app/Contents/Resources';
+  const appRoot = join(resources, 'app.asar');
+  const seed = join(root, 'plugins/tests/fixtures/qa-workspace-media');
+  const appManifest = {
+    name: 'dsh-desktop-next',
+    dependencies: {
+      '@deepseek-ai/dsh-base': '0.3.0-alpha.1',
+      '@deepseek-ai/dsh-web-app': '0.3.0-alpha.1',
+      'dsh-better-sidebar': '0.28.1',
+      omnimux: '0.1.11',
+      'omnimux-assets': '0.2.5',
+      ...(includeInspiration ? { 'omnimux-inspiration': '0.1.5' } : {}),
+      'omnimux-bots': '0.1.0',
+    },
+  };
+  const nextCordisPatch = [
+    { id: 'ui-sidebar-browser', disabled: false },
+    {
+      insert: [
+        { id: 'desktop-next-capabilities', name: 'dsh-desktop-next' },
+        { id: 'computer-use', name: '@deepseek-ai/dsh-computer-use' },
+      ],
+    },
+    { id: 'client-hmr', name: '@deepseek-ai/dsh-client-hmr', disabled: true },
+  ];
+  const nodeModules = {
+    '@deepseek-ai': { files: { 'dsh-base': { files: { 'package.json': { size: 1 } } }, 'dsh-web-app': { files: { 'package.json': { size: 1 } } } } },
+    'dsh-better-sidebar': { files: { 'package.json': { size: 1 } } },
+    omnimux: {
+      files: {
+        'package.json': { size: 1 },
+        ...(includeOmniPresets ? { presets: { files: { 'omni-agent.patch.yml': { size: 10 } } } } : {}),
+      },
+    },
+    'omnimux-assets': { files: { 'package.json': { size: 1 } } },
+    ...(includeInspiration ? { 'omnimux-inspiration': { files: { 'package.json': { size: 1 } } } } : {}),
+  };
+  const tree = {
+    files: {
+      lib: { files: { 'desktop-cli.js': { size: 1 } } },
+      ...(includeNextMarkers ? { 'desktop-runtime.json': { size: 1 }, 'cordis.patch.yml': { size: 1 } } : {}),
+      'package.json': { size: 1 },
+      node_modules: { files: nodeModules },
+    },
+  };
+  const archiveFiles = new Map([
+    ['package.json', Buffer.from(JSON.stringify(appManifest))],
+    ...(includeNextMarkers ? [['cordis.patch.yml', Buffer.from(stringifyFiles(nextCordisPatch))]] : []),
+  ]);
+  f.files.set(join(seed, 'project.json'), '{}');
+  f.files.set(join(root, 'app/config/plugin-tiers.json'), JSON.stringify({
+    tiers: {
+      infrastructure: ['dsh-better-sidebar'],
+      preview: ['omnimux', 'omnimux-assets', 'omnimux-inspiration'],
+      beta: ['omnimux-bots'],
+      alpha: [],
+      retired: [],
+    },
+  }));
+  const io = f.deps.fs;
+  const origExists = io.existsSync;
+  io.existsSync = (path) => f.files.has(path) || [...f.files.keys()].some((k) => k.startsWith(path + '/')) || origExists(path);
+  io.cpSync = (src, dst) => {
+    if (f.files.has(src)) f.files.set(dst, f.files.get(src));
+    for (const [k, v] of [...f.files]) {
+      if (k.startsWith(src + '/')) f.files.set(dst + k.slice(src.length), v);
+    }
+  };
+  const extractedBatches = [];
+  f.deps.extractArchivedPackages = ({ packages }) => {
+    extractedBatches.push(packages.map((p) => p.packageName));
+    if (!extractSucceeds) return false;
+    for (const { packageName, destination } of packages) {
+      f.files.set(join(destination, 'package.json'), JSON.stringify({ name: packageName }));
+    }
+    return true;
+  };
+  f.deps.hostLayout = () => ({
+    bundle: '/Applications/OmniMux Dev.app',
+    executable: '/Applications/OmniMux Dev.app/Contents/MacOS/OmniMux',
+    wrapper: join(appRoot, 'lib', 'desktop-cli.js'),
+    appRoot,
+    layout: 'app.asar',
+    candidates: [],
+  });
+  f.deps.resolveUnpackedPath = () => null;
+  f.deps.hasShippedPresetRoot = () => false;
+  f.deps.readAsarTree = () => tree;
+  f.deps.readAsarFile = (_archive, rel) => archiveFiles.get(String(rel).replace(/^\/+/, '')) ?? null;
+  return { ...f, appRoot, extractedBatches };
+}
+
+function stringifyFiles(rows) {
+  return rows.map((row) => '- ' + JSON.stringify(row)).join('\n') + '\n';
+}
+
+test('fresh UI smoke stages Next app.asar profile cleanly when legacy preset/skeleton is absent', async () => {
+  const { createTestEnvironmentStarter } = await load();
+  const f = nextAsarSmokeFixture();
+  const run = await createTestEnvironmentStarter(f.deps)({ root, freshSmoke: true });
+  try {
+    const { args, options: { env } } = f.spawned[0];
+    const [profileName] = args.slice(args.indexOf('--profile') + 1);
+    const profileDir = join(env.DSH_HOME, 'profiles', profileName);
+    const localManifest = JSON.parse(f.files.get(join(profileDir, 'package.json')));
+    assert.deepEqual(localManifest.dsh.profile.bundles, [
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-web-app',
+      'omnimux',
+      'dsh-better-sidebar',
+      'omnimux-assets',
+      'omnimux-inspiration',
+    ]);
+    assert.equal(f.extractedBatches.length, 1);
+    const nonCore = ['omnimux', 'dsh-better-sidebar', 'omnimux-assets', 'omnimux-inspiration'];
+    assert.deepEqual(f.extractedBatches[0], nonCore);
+    assert.deepEqual(
+      localManifest.dependencies,
+      Object.fromEntries(nonCore.map((name) => [name, `file:${join(profileDir, 'node_modules', name)}`])),
+    );
+    for (const name of nonCore) {
+      assert.equal(f.files.has(join(profileDir, 'node_modules', name, 'package.json')), true);
+    }
+    const localPatch = parse(f.files.get(join(profileDir, 'cordis.patch.yml')));
+    assert.equal(localPatch.find((row) => row.id === 'client-hmr')?.disabled, true);
+    assert.equal(localPatch.find((row) => row.id === 'omnimux')?.config.media.providers.omnimux.baseUrl, `${env.OMNIMUX_BASE_URL}`);
+    const insertItems = localPatch.flatMap((row) => Array.isArray(row.insert) ? row.insert : []);
+    assert.equal(insertItems.some((item) => item.name === 'dsh-desktop-next'), false);
+    assert.equal(insertItems.some((item) => item.name === '@deepseek-ai/dsh-computer-use'), true);
+    assert.equal(run.summary.profileSource, 'packaged-smoke');
+    assert.equal(run.summary.seededWorkspace, 'ws_qa_media');
+  } finally {
+    await run.cleanup();
+  }
+});
+
+test('fresh UI smoke rejects missing Inspiration bundle or missing Next archive markers or missing archive presets or failed extraction', async () => {
+  const { createTestEnvironmentStarter } = await load();
+  const missingBundle = nextAsarSmokeFixture({ includeInspiration: false });
+  await assert.rejects(createTestEnvironmentStarter(missingBundle.deps)({ root, freshSmoke: true }), { code: 'TEST_ENV_SMOKE_BUNDLE_MISSING' });
+  assert.equal(missingBundle.spawned.length, 0);
+  assert.equal(missingBundle.removed.length, 1);
+
+  const missingMarkers = nextAsarSmokeFixture({ includeNextMarkers: false });
+  await assert.rejects(createTestEnvironmentStarter(missingMarkers.deps)({ root, freshSmoke: true }), { code: 'TEST_ENV_SMOKE_PROFILE_MISSING' });
+  assert.equal(missingMarkers.spawned.length, 0);
+
+  const missingPresets = nextAsarSmokeFixture({ includeOmniPresets: false });
+  await assert.rejects(createTestEnvironmentStarter(missingPresets.deps)({ root, freshSmoke: true }), { code: 'TEST_ENV_PRESET_ROOT_MISSING' });
+  assert.equal(missingPresets.spawned.length, 0);
+
+  const failedExtract = nextAsarSmokeFixture({ extractSucceeds: false });
+  await assert.rejects(createTestEnvironmentStarter(failedExtract.deps)({ root, freshSmoke: true }), { code: 'TEST_ENV_SMOKE_BUNDLE_MISSING' });
+  assert.equal(failedExtract.spawned.length, 0);
+});
+
+test('enableExplore extracts Next app.asar omnimux-inspiration into isolated profile node_modules and registers file dependency', async () => {
+  const { createTestEnvironmentStarter } = await load();
+  const f = nextAsarSmokeFixture();
+  const devProfile = join(process.env.HOME || '', '.omnimux-dev/profiles/omnimux');
+  f.files.set(join(devProfile, 'package.json'), JSON.stringify({
+    dependencies: { omnimux: 'file:/dev/omnimux' },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'omnimux'] } },
+  }));
+  f.files.set(join(devProfile, 'node_modules/omnimux/package.json'), JSON.stringify({ name: 'omnimux' }));
+  f.files.set(join(devProfile, 'cordis.patch.yml'), '[]\n');
+  const io = f.deps.fs;
+  io.readdirSync = (path) => [...new Set([...f.files.keys()]
+    .filter((file) => file.startsWith(path + '/'))
+    .map((file) => file.slice(path.length + 1).split('/')[0]))];
+  io.symlinkSync = io.cpSync;
+
+  const run = await createTestEnvironmentStarter(f.deps)({ root, enableExplore: true });
+  try {
+    const profileDir = join(f.spawned[0].options.env.DSH_HOME, 'profiles', 'omnimux');
+    const localManifest = JSON.parse(f.files.get(join(profileDir, 'package.json')));
+    assert.deepEqual(localManifest.dsh.profile.bundles, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'omnimux', 'omnimux-inspiration']);
+    const installedDir = join(profileDir, 'node_modules', 'omnimux-inspiration');
+    assert.equal(f.files.has(join(installedDir, 'package.json')), true);
+    assert.equal(localManifest.dependencies['omnimux-inspiration'], `file:${installedDir}`);
+    assert.deepEqual(f.extractedBatches, [['omnimux-inspiration']]);
+  } finally {
+    await run.cleanup();
+  }
+
+  const failedExplore = nextAsarSmokeFixture({ extractSucceeds: false });
+  failedExplore.files.set(join(devProfile, 'package.json'), f.files.get(join(devProfile, 'package.json')));
+  failedExplore.files.set(join(devProfile, 'node_modules/omnimux/package.json'), JSON.stringify({ name: 'omnimux' }));
+  failedExplore.files.set(join(devProfile, 'cordis.patch.yml'), '[]\n');
+  failedExplore.deps.fs.readdirSync = io.readdirSync;
+  failedExplore.deps.fs.symlinkSync = io.symlinkSync;
+  await assert.rejects(createTestEnvironmentStarter(failedExplore.deps)({ root, enableExplore: true }), { code: 'TEST_ENV_SMOKE_BUNDLE_MISSING' });
+  assert.equal(failedExplore.spawned.length, 0);
+});

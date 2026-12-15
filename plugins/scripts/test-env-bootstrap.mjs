@@ -11,7 +11,21 @@ import { stopOwnedChild } from './lib/child-lifecycle.mjs';
 import { captureCandidate } from './evidence-contract.mjs';
 import { runPnpm, privatePnpmEnvironment, prepareFiles, payloadManifest, hashFile, readJson, stable } from './isolated-pnpm.mjs';
 import { createTaskPnpmTool, installTaskRuntime } from './task-runtime-install.mjs';
-import { resolveHostRuntimeLayout, defaultHostLayout, composeAgentPresetRows, hasShippedPresetRoot, stringifyStructuredFile, readAsarTree, archiveResolvable, resolveUnpackedPath, upstreamPresetIds } from './host-runtime-layout.mjs';
+import {
+  archiveBundleHasPresets,
+  archiveResolvable,
+  asarEntry,
+  composeAgentPresetRows,
+  defaultHostLayout,
+  hasShippedPresetRoot,
+  isNextArchiveTree,
+  readAsarFile,
+  readAsarTree,
+  resolveHostRuntimeLayout,
+  resolveUnpackedPath,
+  stringifyStructuredFile,
+  upstreamPresetIds,
+} from './host-runtime-layout.mjs';
 
 /**
  * 宿主布局按实际安装探测（asar:false 的 `Resources/app` 优先，旧 `app.asar` 回退）。
@@ -32,16 +46,17 @@ const hostLayout = (io) => {
 };
 
 /**
- * Copy a runtime-bundled package out of an Electron `.asar` archive using the
- * host Electron binary under `ELECTRON_RUN_AS_NODE=1`, because plain Node cannot
+ * Copy one or more runtime-bundled packages out of an Electron `.asar` archive using a
+ * single host Electron invocation under `ELECTRON_RUN_AS_NODE=1`, because plain Node cannot
  * traverse inside `.asar` archives. Always inherits parent `process.env` per repo policy.
  */
-function extractArchivedPackage({ executable, archiveRoot, packageName, destination, spawnSyncFn = spawnSync }) {
-  const srcDir = join(archiveRoot, 'node_modules', packageName);
+function extractArchivedPackages({ executable, archiveRoot, packages, spawnSyncFn = spawnSync }) {
+  if (!Array.isArray(packages) || packages.length === 0) return true;
+  const pairs = packages.map(({ packageName, destination }) => [packageName, destination]);
   const inlineCopy = [
     'const fs=require("node:fs"),path=require("node:path");',
-    'const [src,dst]=process.argv.slice(1);',
-    'if(!fs.existsSync(path.join(src,"package.json")))process.exit(2);',
+    'const [archiveRoot,rawPairs]=process.argv.slice(1);',
+    'const pairs=JSON.parse(rawPairs);',
     'function copyTree(s,d){',
     'fs.mkdirSync(d,{recursive:true,mode:0o700});',
     'for(const name of fs.readdirSync(s)){',
@@ -49,14 +64,52 @@ function extractArchivedPackage({ executable, archiveRoot, packageName, destinat
     'if(fs.statSync(sp).isDirectory())copyTree(sp,dp);',
     'else fs.copyFileSync(sp,dp);',
     '}}',
+    'for(const [pkg,dst] of pairs){',
+    'const src=path.join(archiveRoot,"node_modules",pkg);',
+    'if(!fs.existsSync(path.join(src,"package.json")))process.exit(2);',
     'copyTree(src,dst);',
+    '}',
   ].join('');
   const res = spawnSyncFn(
     executable,
-    ['-e', inlineCopy, srcDir, destination],
-    { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', timeout: 30000 },
+    ['-e', inlineCopy, archiveRoot, JSON.stringify(pairs)],
+    { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', timeout: 60000 },
   );
   return res?.status === 0;
+}
+
+/**
+ * Copy a runtime-bundled package out of an Electron `.asar` archive using the
+ * host Electron binary under `ELECTRON_RUN_AS_NODE=1`.
+ */
+function extractArchivedPackage({ executable, archiveRoot, packageName, destination, spawnSyncFn = spawnSync }) {
+  return extractArchivedPackages({
+    executable,
+    archiveRoot,
+    packages: [{ packageName, destination }],
+    spawnSyncFn,
+  });
+}
+
+function materializeArchivedSmokeBundles({ io, layout, deps, packages }) {
+  if (!Array.isArray(packages) || packages.length === 0) return true;
+  if (typeof deps?.extractArchivedPackages === 'function') {
+    return Boolean(deps.extractArchivedPackages({ executable: layout.executable, archiveRoot: layout.appRoot, packages }));
+  }
+  if (typeof deps?.extractArchivedPackage === 'function') {
+    return packages.every(({ packageName, destination }) => Boolean(
+      deps.extractArchivedPackage({ executable: layout.executable, archiveRoot: layout.appRoot, packageName, destination }),
+    ));
+  }
+  if (io === fs) {
+    return extractArchivedPackages({
+      executable: layout.executable,
+      archiveRoot: layout.appRoot,
+      packages,
+      spawnSyncFn: deps?.spawnSync ?? spawnSync,
+    });
+  }
+  return false;
 }
 
 /**
@@ -815,6 +868,25 @@ export function agentPresetPatchText(layout, deps = {}) {
       && upstreamPresetIds(layout.appRoot, { directory: null, extraDirectories: extraPresetDirectories }).size > 0) {
       return '';
     }
+    if (deps.presetRoot === undefined && layout.layout === 'app.asar' && deps.profileDir) {
+      const profileReader = deps.fs ?? fs;
+      const manifestPath = join(deps.profileDir, 'package.json');
+      if (profileReader.existsSync(manifestPath)) {
+        try {
+          const manifest = JSON.parse(profileReader.readFileSync(manifestPath, 'utf8'));
+          const bundles = manifest?.dsh?.profile?.bundles;
+          const tree = (deps.readAsarTree ?? readAsarTree)(layout.appRoot);
+          if (isNextArchiveTree(tree) && archiveBundleHasPresets(tree, bundles)) {
+            return '';
+          }
+        } catch (error) {
+          throw Object.assign(
+            failure('PRESET_ROOT_MISSING', `无法校验归档布局内置预设：${error?.message ?? error}`),
+            { cause: error },
+          );
+        }
+      }
+    }
     throw failure('PRESET_ROOT_MISSING', `宿主缺少 preset/agent-presets 目录：${deps.presetRoot ?? layout.appRoot}`);
   }
   let composition;
@@ -1069,26 +1141,167 @@ export async function prepareTaskRuntime(options = {}) {
 }
 
 const EXPLORE_BUNDLE = 'omnimux-inspiration';
+const SMOKE_BUNDLE_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 
-function registerExploreBundle(registry, nodeModules) {
-  const bundles = registry.dsh?.profile?.bundles;
+function ensureExploreBundleInList(registry) {
+  const bundles = registry?.dsh?.profile?.bundles;
   if (!Array.isArray(bundles)) throw failure('SMOKE_PROFILE_INVALID', '冒烟测试配置缺少插件启用清单。');
   if (!bundles.includes(EXPLORE_BUNDLE)) bundles.push(EXPLORE_BUNDLE);
+  return bundles;
+}
+
+function registerExploreBundle(registry, nodeModules) {
+  ensureExploreBundleInList(registry);
   registry.dependencies ??= {};
   registry.dependencies[EXPLORE_BUNDLE] = `file:${join(nodeModules, EXPLORE_BUNDLE)}`;
 }
 
-function stagePackagedSmokeProfile({ io, presetRoot, profile }) {
+function loadPluginTiers({ io, root, deps }, hint) {
+  if (deps?.pluginTiers) return deps.pluginTiers;
+  const candidates = [
+    ...(root ? [join(root, 'app', 'config', 'plugin-tiers.json')] : []),
+    join(deps?.repositoryRoot ?? repositoryRoot, 'app', 'config', 'plugin-tiers.json'),
+  ];
+  for (const candidate of candidates) {
+    if (!io.existsSync(candidate)) continue;
+    try {
+      return JSON.parse(io.readFileSync(candidate, 'utf8'));
+    } catch (error) {
+      throw Object.assign(failure('SMOKE_PROFILE_INVALID', hint), { cause: error });
+    }
+  }
+  throw failure('SMOKE_PROFILE_INVALID', hint);
+}
+
+function filterNextSmokePatchRows(rawRows, hint) {
+  if (!Array.isArray(rawRows)) throw failure('SMOKE_PROFILE_INVALID', hint);
+  const rows = [];
+  for (const row of rawRows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+    if (Array.isArray(row.insert)) {
+      const filteredInsert = row.insert.filter((item) => item && typeof item === 'object' && item.name !== 'dsh-desktop-next');
+      if (filteredInsert.length > 0) rows.push({ ...row, insert: filteredInsert });
+      continue;
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+function stageNextPackagedSmokeProfile({ io, layout, deps, profile, root }) {
   const hint = '浏览器冒烟需要已安装的 OmniMux Dev App 提供完整的打包预设。';
-  if (!presetRoot) throw failure('SMOKE_PROFILE_MISSING', hint);
-  const skeleton = join(presetRoot, 'skeleton');
-  const manifestPath = join(skeleton, 'package.json');
-  const patchPath = join(skeleton, 'cordis.patch.yml');
-  if (!io.existsSync(manifestPath) || !io.existsSync(patchPath)) throw failure('SMOKE_PROFILE_MISSING', hint);
+  const readTree = deps?.readAsarTree ?? readAsarTree;
+  const readArchiveFile = deps?.readAsarFile ?? readAsarFile;
+  let tree;
+  try {
+    tree = readTree(layout.appRoot);
+  } catch (error) {
+    throw Object.assign(failure('SMOKE_PROFILE_MISSING', hint), { cause: error });
+  }
+  if (!isNextArchiveTree(tree)) throw failure('SMOKE_PROFILE_MISSING', hint);
+
+  const rawAppPkg = readArchiveFile(layout.appRoot, 'package.json');
+  const rawPatch = readArchiveFile(layout.appRoot, 'cordis.patch.yml');
+  if (!rawAppPkg || !rawPatch) throw failure('SMOKE_PROFILE_MISSING', hint);
+
+  let appManifest;
+  try {
+    appManifest = JSON.parse(rawAppPkg.toString('utf8'));
+  } catch (error) {
+    throw Object.assign(failure('SMOKE_PROFILE_INVALID', hint), { cause: error });
+  }
+  const appDeps = appManifest?.dependencies;
+  if (appManifest?.name !== 'dsh-desktop-next'
+    || !appDeps || typeof appDeps !== 'object' || Array.isArray(appDeps)
+    || !Object.hasOwn(appDeps, '@deepseek-ai/dsh-base')
+    || !Object.hasOwn(appDeps, '@deepseek-ai/dsh-web-app')) {
+    throw failure('SMOKE_PROFILE_INVALID', hint);
+  }
+
+  const tiers = loadPluginTiers({ io, root, deps }, hint);
+  const infra = tiers?.tiers?.infrastructure;
+  const preview = tiers?.tiers?.preview;
+  if (!Array.isArray(infra) || !Array.isArray(preview)
+    || [...infra, ...preview].some((name) => typeof name !== 'string')) {
+    throw failure('SMOKE_PROFILE_INVALID', hint);
+  }
+
+  const productBundles = [...new Set([...infra, ...preview])]
+    .filter((name) => Object.hasOwn(appDeps, name))
+    .sort((left, right) => (left === 'omnimux' ? -1 : right === 'omnimux' ? 1 : left.localeCompare(right)));
+  const bundles = [];
+  const seen = new Set();
+  for (const name of ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...productBundles, EXPLORE_BUNDLE]) {
+    if (!seen.has(name)) {
+      seen.add(name);
+      bundles.push(name);
+    }
+  }
+  if (!bundles.every((name) => typeof name === 'string' && SMOKE_BUNDLE_RE.test(name))) {
+    throw failure('SMOKE_PROFILE_INVALID', hint);
+  }
+  for (const name of bundles) {
+    if (name.startsWith('@deepseek-ai/')) continue;
+    const pkgNode = asarEntry(tree, `node_modules/${name}/package.json`);
+    if (!pkgNode || pkgNode.files) {
+      throw failure('SMOKE_BUNDLE_MISSING', `打包预设缺少冒烟所需插件 ${name}。请更新 OmniMux Dev App。`);
+    }
+  }
+
+  const patchDoc = parseDocument(rawPatch.toString('utf8'));
+  if (patchDoc.errors.length > 0) throw failure('SMOKE_PROFILE_INVALID', hint);
+  const smokePatchRows = filterNextSmokePatchRows(patchDoc.toJS(), hint);
+
+  const nodeModules = join(profile, 'node_modules');
+  const nonCoreBundles = bundles.filter((name) => !name.startsWith('@deepseek-ai/'));
+  const dependencies = {};
+  io.mkdirSync(profile, { recursive: true, mode: 0o700 });
+  io.mkdirSync(nodeModules, { recursive: true, mode: 0o700 });
+  const extracted = materializeArchivedSmokeBundles({
+    io,
+    layout,
+    deps,
+    packages: nonCoreBundles.map((packageName) => ({ packageName, destination: join(nodeModules, packageName) })),
+  });
+  for (const name of nonCoreBundles) {
+    const destination = join(nodeModules, name);
+    if (!extracted || !io.existsSync(join(destination, 'package.json'))) {
+      throw failure('SMOKE_BUNDLE_MISSING', `打包预设缺少冒烟所需插件 ${name}。请更新 OmniMux Dev App。`);
+    }
+    dependencies[name] = `file:${destination}`;
+  }
+
+  const registry = {
+    name: 'dsh-profile-omnimux',
+    private: true,
+    dependencies,
+    dsh: {
+      desktopNextOnboarding: { version: 1, outcome: 'skipped' },
+      desktopNextScheduleBundle: 2,
+      profile: { bundles },
+    },
+  };
+  io.writeFileSync(join(profile, 'package.json'), JSON.stringify(registry, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+  const isolatedPatch = join(profile, 'cordis.patch.yml');
+  io.writeFileSync(isolatedPatch, stringifyStructuredFile(smokePatchRows), { mode: 0o600, flag: 'wx' });
+  return isolatedPatch;
+}
+
+function stagePackagedSmokeProfile({ io, presetRoot, layout, deps, profile, root }) {
+  const hint = '浏览器冒烟需要已安装的 OmniMux Dev App 提供完整的打包预设。';
+  const skeleton = presetRoot ? join(presetRoot, 'skeleton') : null;
+  const manifestPath = skeleton ? join(skeleton, 'package.json') : null;
+  const patchPath = skeleton ? join(skeleton, 'cordis.patch.yml') : null;
+  if (!presetRoot || !io.existsSync(manifestPath) || !io.existsSync(patchPath)) {
+    if (layout?.layout === 'app.asar') {
+      return stageNextPackagedSmokeProfile({ io, layout, deps, profile, root });
+    }
+    throw failure('SMOKE_PROFILE_MISSING', hint);
+  }
 
   const registry = JSON.parse(io.readFileSync(manifestPath, 'utf8'));
   const bundles = registry.dsh?.profile?.bundles;
-  if (!Array.isArray(bundles) || !bundles.every(name => typeof name === 'string' && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name))) {
+  if (!Array.isArray(bundles) || !bundles.every(name => typeof name === 'string' && SMOKE_BUNDLE_RE.test(name))) {
     throw failure('SMOKE_PROFILE_INVALID', hint);
   }
   const packagedPlugins = join(presetRoot, 'plugins');
@@ -1319,7 +1532,10 @@ export function createTestEnvironmentStarter(deps = {}) {
         patchPathForPresets = stagePackagedSmokeProfile({
           io,
           presetRoot: packagedPreset,
+          layout,
+          deps,
           profile: join(env.DSH_HOME, 'profiles', profileName),
+          root: options.root,
         });
       }
 
@@ -1607,7 +1823,14 @@ export function createTestEnvironmentStarter(deps = {}) {
         const manifestPath = join(profile, 'package.json');
         if (!io.existsSync(manifestPath)) {
           // A journey can run in a fresh checkout with no Dev profile to overlay.
-          patchPathForPresets = stagePackagedSmokeProfile({ io, presetRoot: packagedPreset, profile });
+          patchPathForPresets = stagePackagedSmokeProfile({
+            io,
+            presetRoot: packagedPreset,
+            layout,
+            deps,
+            profile,
+            root: options.root,
+          });
           profileName = 'omnimux';
           packagedSmoke = true;
           evidenceLevel = 'full';
@@ -1617,10 +1840,35 @@ export function createTestEnvironmentStarter(deps = {}) {
           const installed = join(nodeModules, EXPLORE_BUNDLE);
           if (!io.existsSync(join(installed, 'package.json'))) {
             const source = packagedPreset && join(packagedPreset, 'plugins', EXPLORE_BUNDLE);
-            if (!source || !io.existsSync(join(source, 'package.json'))) {
-              throw failure('SMOKE_BUNDLE_MISSING', '打包预设缺少「灵感」插件。请更新 OmniMux Dev App。');
+            if (source && io.existsSync(join(source, 'package.json'))) {
+              io.cpSync(source, installed, { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
+            } else {
+              let bundledInNext = false;
+              if (layout.layout === 'app.asar') {
+                try {
+                  const tree = (deps.readAsarTree ?? readAsarTree)(layout.appRoot);
+                  const entry = asarEntry(tree, `node_modules/${EXPLORE_BUNDLE}/package.json`);
+                  bundledInNext = isNextArchiveTree(tree) && Boolean(entry && !entry.files);
+                } catch (error) {
+                  throw Object.assign(
+                    failure('SMOKE_BUNDLE_MISSING', '打包预设缺少「灵感」插件。请更新 OmniMux Dev App。'),
+                    { cause: error },
+                  );
+                }
+                if (bundledInNext) {
+                  io.mkdirSync(nodeModules, { recursive: true, mode: 0o700 });
+                  materializeArchivedSmokeBundles({
+                    io,
+                    layout,
+                    deps,
+                    packages: [{ packageName: EXPLORE_BUNDLE, destination: installed }],
+                  });
+                }
+              }
+              if (!bundledInNext || !io.existsSync(join(installed, 'package.json'))) {
+                throw failure('SMOKE_BUNDLE_MISSING', '打包预设缺少「灵感」插件。请更新 OmniMux Dev App。');
+              }
             }
-            io.cpSync(source, installed, { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
           }
           const registry = JSON.parse(io.readFileSync(manifestPath, 'utf8'));
           registerExploreBundle(registry, nodeModules);
