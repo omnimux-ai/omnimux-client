@@ -23,6 +23,9 @@
  */
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
+import { lstatSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { inspectDevUpgradeLock } from './dev-upgrade-lock.mjs';
 import { launchApp } from './dev-launch-env.mjs';
 
@@ -34,6 +37,21 @@ const DEV_APP_NAME = 'OmniMux Dev';
 const DEV_APP_INNER = `${DEV_APP_BUNDLE}/Contents/`;
 const DEV_APP_MAIN = `${DEV_APP_BUNDLE}/Contents/MacOS/`;
 const PROD_APP_BUNDLE = '/Applications/OmniMux.app';
+const DEFAULT_HEALTH_FILE = join(homedir(), '.omnimux-dev', 'runtime-health.json');
+const MAX_HEALTH_BYTES = 1024 * 1024;
+
+function readLiveHealthManifest(healthFile = DEFAULT_HEALTH_FILE) {
+  try {
+    const info = lstatSync(healthFile);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_HEALTH_BYTES) return null;
+    const parsed = JSON.parse(readFileSync(healthFile, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (parsed.schemaVersion !== 1 || !Number.isInteger(parsed.pid) || parsed.pid <= 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -167,6 +185,8 @@ export async function restartDevApp(opts = {}) {
   }
   const run = opts.run ?? defaultRun;
   const probePort = opts.probePort ?? defaultProbePort;
+  const healthFile = opts.healthFile ?? DEFAULT_HEALTH_FILE;
+  const readHealthManifest = opts.readHealthManifest ?? (() => readLiveHealthManifest(healthFile));
   const wait = opts.sleep ?? sleep;
   const port = opts.port ?? CDP_PORT;
   const quitTimeoutMs = opts.quitTimeoutMs ?? 20_000;
@@ -178,19 +198,29 @@ export async function restartDevApp(opts = {}) {
   if (instances.length === 0) {
     return { restarted: false, reason: 'not-running', detail: '开发版实例未运行，未启动任何进程' };
   }
-  const targetPid = cdpListenerPids(port, run).find((pid) => instances.includes(pid));
-  if (!targetPid) {
-    return {
-      restarted: false,
-      reason: 'no-target',
-      detail: `端口 ${port} 上没有已核实的开发版实例（未就绪或该端口被其他程序占用），未启动任何进程`,
-    };
-  }
   if (instances.length > 1) {
     return {
       restarted: false,
       reason: 'shared-instance',
       detail: `检测到 ${instances.length} 个开发版实例同时运行，存在并发占用，已放弃重启，请先协调该冲突`,
+    };
+  }
+
+  const singlePid = instances[0];
+  const initialManifest = readHealthManifest();
+  const manifestMatched = Boolean(
+    initialManifest
+    && initialManifest.status !== 'exiting'
+    && (!initialManifest.releaseChannel || initialManifest.releaseChannel === 'development')
+    && Number(initialManifest.pid) === Number(singlePid),
+  );
+  const cdpPid = manifestMatched ? undefined : cdpListenerPids(port, run).find((pid) => instances.includes(pid));
+  const targetPid = manifestMatched ? singlePid : cdpPid;
+  if (!targetPid) {
+    return {
+      restarted: false,
+      reason: 'no-target',
+      detail: `端口 ${port} 与运行态清单均未匹配到已核实的开发版实例（${singlePid}），未启动任何进程`,
     };
   }
 
@@ -216,9 +246,24 @@ export async function restartDevApp(opts = {}) {
 
   const readyDeadline = Date.now() + readyTimeoutMs;
   while (Date.now() < readyDeadline) {
-    const targets = await probePort(port);
-    if (Array.isArray(targets) && targets.some((t) => t && t.type === 'page' && t.webSocketDebuggerUrl)) {
-      return { restarted: true, waitedMs: Date.now() - started };
+    if (manifestMatched) {
+      const next = readHealthManifest();
+      if (
+        next
+        && (!next.releaseChannel || next.releaseChannel === 'development')
+        && Number(next.pid) !== Number(targetPid)
+        && next.status === 'ready'
+        && next.rendererHealthy === true
+        && Number(next.bootErrorCount ?? 0) === 0
+        && isAlive(String(next.pid), run)
+      ) {
+        return { restarted: true, mode: 'health-manifest', waitedMs: Date.now() - started };
+      }
+    } else {
+      const targets = await probePort(port);
+      if (Array.isArray(targets) && targets.some((t) => t && t.type === 'page' && t.webSocketDebuggerUrl)) {
+        return { restarted: true, mode: 'cdp', waitedMs: Date.now() - started };
+      }
     }
     await wait(pollMs);
   }

@@ -302,6 +302,11 @@ export class NextDesktopRuntime {
     return this.hostProcess !== undefined && this.backend.state.phase === 'ready'
   }
 
+  /** Active child Host PID while spawned, or null when idle. */
+  get hostPid(): number | null {
+    return this.hostProcess?.pid ?? null
+  }
+
   /** Whether update handoff has locked a running Host so shutdown must wait for graceful teardown. */
   get requiresGracefulUpdateShutdown(): boolean {
     return this.gracefulUpdateShutdown

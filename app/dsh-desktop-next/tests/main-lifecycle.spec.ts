@@ -3168,3 +3168,48 @@ it('preserves foreground launch behavior when OMNIMUX_E2E_BACKGROUND=0 on macOS'
     vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true })
   }
 })
+
+it('writes runtime-health.json across startup, renderer ready, and shutdown transitions', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'next-runtime-health-'))
+  vi.stubEnv('DSH_DESKTOP_NEXT_HOME', home)
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  try {
+    fixture.hostReady = false
+    fixture.phase = 'starting' as 'ready' | 'error'
+    Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' })
+    const electron = await import('electron')
+    await import('../src/main.ts')
+    await vi.waitFor(() => expect(fixture.windows).toHaveLength(1))
+
+    const healthFile = join(home, 'runtime-health.json')
+    await vi.waitFor(() => expect(existsSync(healthFile)).toBe(true))
+    const initial = JSON.parse(readFileSync(healthFile, 'utf8'))
+    expect(initial.schemaVersion).toBe(1)
+    expect(initial.status).toBe('starting')
+    expect(initial.rendererHealthy).toBe(false)
+
+    const window = fixture.windows[0]!
+    const sender = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
+    fixture.hostReady = true
+    fixture.phase = 'ready'
+    fixture.runtimeOptions!.onChange()
+    const { documentId } = await fixture.handlers.get('dsh-next:boot')!(sender)
+    await fixture.handlers.get('dsh-next:renderer-status')!(sender, documentId, 'healthy')
+
+    const ready = JSON.parse(readFileSync(healthFile, 'utf8'))
+    expect(ready.status).toBe('ready')
+    expect(ready.hostPhase).toBe('ready')
+    expect(ready.rendererHealthy).toBe(true)
+    expect(typeof ready.firstPaintAt).toBe('string')
+
+    fixture.inspectQuit.mockResolvedValue({ activeTasks: false, scheduledTasks: false })
+    electron.app.quit()
+    await vi.waitFor(() => {
+      const exiting = JSON.parse(readFileSync(healthFile, 'utf8'))
+      expect(exiting.status).toBe('exiting')
+    })
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+    vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true })
+  }
+})

@@ -72,6 +72,7 @@ import {
 } from './relaunch.ts'
 import { resolveDesktopIdentity } from './release-channel.ts'
 import { RollingRendererEvidence } from './renderer-evidence.ts'
+import { DesktopRuntimeHealthWriter } from './runtime-health.ts'
 import { DESKTOP_RUNTIME_FILE, readInstalledPackageVersion, verifyPackagedRuntimeIdentity } from './runtime-tree.ts'
 import { createSandboxLaunchReporter, gpuLaunchFailure, lowIntegrityLaunchDialog, rendererLaunchFailure } from './sandbox-launch.ts'
 import { resolveDesktopShellEnvironment, type DesktopShellEnvironmentResolution } from './shell-environment.ts'
@@ -210,6 +211,24 @@ const version = manifest.version
 let dshVersion: string | undefined
 try { dshVersion = readInstalledPackageVersion(root, '@deepseek-ai/dsh') } catch { /* Not installed beside the shell; only diagnostics lose the field. */ }
 
+const runtimeHealth = ownsInstance && !safeModeRequested
+  ? new DesktopRuntimeHealthWriter({
+    home,
+    releaseChannel: identity.releaseChannel,
+    appVersion: version,
+    dshVersion: dshVersion ?? null,
+    warn: message => runtime.diagnostics.append(message, 'warn'),
+  })
+  : undefined
+
+function activeProfileDirectory(): string | undefined {
+  try {
+    return runtime.profiles.directory(runtime.selected)
+  } catch {
+    return undefined
+  }
+}
+
 // Local-only Crashpad, started before any child process exists, so renderers, the GPU process and the
 // Node-mode Host inherit its handler. Dumps stay beside the normal launch, never in Safe Mode's
 // disposable state.
@@ -306,13 +325,33 @@ const runtime = new NextDesktopRuntime({
     }
   },
   onFailure: () => {
+    runtimeHealth?.recordHostPhase({
+      profile: runtime.selected,
+      profileDir: activeProfileDirectory(),
+      hostPhase: 'error',
+      hostPid: runtime.hostPid ?? null,
+      safeMode: runtime.safeMode,
+      recoveryMode: true,
+      error: runtime.failure || 'Desktop runtime failure',
+    })
     if (!app.isReady()) return
     if (displayless) displaylessLifecycle.stop()
     else windows.openControls('recovery')
   },
   onChange: () => {
+    const phase = runtime.backend.state.phase
+    const hostError = phase === 'error' ? (runtime.failure || 'Host failed') : undefined
+    runtimeHealth?.recordHostPhase({
+      profile: runtime.selected,
+      profileDir: activeProfileDirectory(),
+      hostPhase: phase,
+      hostPid: runtime.hostPid ?? null,
+      safeMode: runtime.safeMode,
+      recoveryMode: runtime.recoveryMode,
+      ...(hostError === undefined ? {} : { error: hostError }),
+    })
     if (!app.isReady()) return
-    if (runtime.backend.state.phase === 'ready') windows.notifyRendererBooted()
+    if (phase === 'ready') windows.notifyRendererBooted()
     native.refresh()
     displaylessLifecycle.announce()
   },
@@ -438,6 +477,12 @@ const windows = createWindowController({
   refreshNative: () => native.refresh(),
   systemDark,
   e2eBackgroundMode,
+  onRendererHealthy: () => {
+    runtimeHealth?.recordRendererHealthy()
+  },
+  onRendererFailure: detail => {
+    runtimeHealth?.recordRendererFailure(detail)
+  },
 })
 
 const dataDirectoryFlows = createDataDirectoryFlows({
@@ -544,6 +589,9 @@ const shutdown = createShutdownController({
   disposeRecoveryRunner: () => recoveryActions.disposeRunner(),
   disposeFileDrag: () => disposeFileDrag?.(),
   isDisplaylessFailed: () => displaylessLifecycle.hasFailed(),
+  onShutdownStart: () => {
+    runtimeHealth?.recordExiting()
+  },
 })
 shutdown.installBeforeQuitHandler()
 
@@ -788,6 +836,14 @@ async function main(): Promise<void> {
       runtime.report(error, 'profile-composition')
     }
   }
+  runtimeHealth?.recordStartup({
+    profile: runtime.selected,
+    profileDir: activeProfileDirectory(),
+    safeMode: runtime.safeMode,
+    recoveryMode: runtime.recoveryMode,
+    hostPhase: runtime.recoveryMode ? 'error' : runtime.backend.state.phase,
+    hostPid: runtime.hostPid ?? null,
+  })
   // Without a display the tray's GTK fallback ends the process, and nothing could show an update either.
   if (!displayless) {
     if (e2eBackgroundMode === 'off') native.createTray()
@@ -872,7 +928,10 @@ if (ownsInstance) {
     }
   })
   // Every way out leaves a current readable copy, not one up to five seconds old.
-  app.once('will-quit', () => runtime.diagnostics.flush(true))
+  app.once('will-quit', () => {
+    runtimeHealth?.recordExiting()
+    runtime.diagnostics.flush(true)
+  })
   const { elevation, kept, error, win32Code } = startupElevationState
   const hadPreviousRun = runtime.diagnostics.begin({
     version,

@@ -2,28 +2,25 @@
 /**
  * scripts/dev-smoke.mjs
  *
- * 物化后开发版冒烟：确认运行中的 OmniMux Dev 窗口真实可达、页面健康，
- * 并对本次物化的插件做「运行中版本 vs 物化版本」时差检测。
- *
- * 设计原则：CDP 只读（不写 localStorage、不提交表单、不触发业务）；
- * 绝不自动重启应用——检测到「运行中进程早于物化写入」时输出 needs-restart 提示。
+ * 物化后开发版冒烟：
+ * - 默认无 CDP 模式（health-manifest）：只读校验桌面壳落盘的 runtime-health.json，
+ *   验证文件完整性、OS 进程存活与 lstart 防 PID 复用、Host/渲染首帧就绪、
+ *   以及物化插件 SHA-256 / mtime 与运行中进程的一致性；零调试端口连接。
+ * - 可选传统 CDP 模式（--cdp，或注入 probeCdp 的历史单测桩）。
  *
  * 用法：
- *   node scripts/dev-smoke.mjs                      # 只验 Dev 可达与页面健康
- *   node scripts/dev-smoke.mjs --plugins omnimux-assets
- *   node scripts/dev-smoke.mjs --plugins a,b --expect-restart
+ *   node scripts/dev-smoke.mjs                      # 默认校验 ~/.omnimux-dev/runtime-health.json
+ *   node scripts/dev-smoke.mjs --plugins omnimux,omnimux-bots
+ *   node scripts/dev-smoke.mjs --health-file /path/runtime-health.json --profile-plugins /path/node_modules
+ *   node scripts/dev-smoke.mjs --cdp                # 显式启用传统 CDP 探测
  *
- * 环境变量（都可选，非法值会被忽略并告警，不会变成无界等待）：
- *   OMNIMUX_SMOKE_HEALTH_TIMEOUT_MS  页面首帧等待预算，默认 30000
- *   OMNIMUX_SMOKE_HEALTH_POLL_MS     轮询间隔，默认 250
- *
- * 退出码：0=PASS / 1=FAIL / 0 且 needsRestart=true=待人工重启 / 2=BLOCKED（应用未运行或调试口不可达）
+ * 退出码：0=PASS / 1=FAIL / 0 且 needsRestart=true=待人工重启 / 2=BLOCKED
  */
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 
@@ -41,9 +38,240 @@ const defaultEvidenceRoot = resolveDefaultEvidenceRoot(sourceRoot);
 const CDP_PORT = Number(process.env.OMNIMUX_CDP_PORT || process.env.OMNIMUX_DEV_CDP_PORT || 9229);
 const DEV_PAGE_PORT = 45120;
 const DEV_MAIN_BUNDLE = '/Applications/OmniMux Dev.app/Contents/MacOS/OmniMux';
-const DEV_PROFILE_PLUGINS = join(homedir(), '.omnimux-dev', 'profiles', 'omnimux', 'node_modules');
+const PROD_MAIN_BUNDLE = '/Applications/OmniMux.app';
+const DEFAULT_DEV_HOME = join(homedir(), '.omnimux-dev');
+const DEFAULT_HEALTH_FILE = join(DEFAULT_DEV_HOME, 'runtime-health.json');
+const DEV_PROFILE_PLUGINS = join(DEFAULT_DEV_HOME, 'profiles', 'omnimux', 'node_modules');
+
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+const MAX_PLUGIN_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_PLUGIN_JSON_BYTES = 256 * 1024;
+const MAX_MTIME_SCAN_FILES = 2000;
+const SAFE_PLUGIN_NAME = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/iu;
+const SAFE_PROFILE_NAME = /^[a-z0-9._-]+$/iu;
+const HOST_ENTRY_CANDIDATES = ['src/index.js', 'lib/index.js', 'dist/index.js'];
+const CLIENT_ENTRY_CANDIDATES = ['lib/client.js', 'dist/client.js'];
+const MTIME_SCAN_DIRS = ['src', 'lib', 'dist'];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function hasUnsafePathToken(value) {
+  return !value || value.includes('..') || value.includes('\\') || isAbsolute(value);
+}
+
+function isWithinDirectory(rootDir, candidatePath) {
+  const rel = relative(rootDir, candidatePath);
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && !rel.split(sep).includes('..');
+}
+
+function safeRegularFileInside(rootDir, relPath, maxBytes, io) {
+  const cleanRel = String(relPath ?? '').replace(/^\.\//u, '').trim();
+  if (hasUnsafePathToken(cleanRel)) return null;
+  const resolved = resolve(rootDir, cleanRel);
+  if (!isWithinDirectory(rootDir, resolved)) return null;
+  try {
+    const info = io.lstatSync(resolved);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > maxBytes) return null;
+    return { path: resolved, size: info.size, mtimeMs: info.mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+/** 安全读取并校验 runtime-health.json（拒绝符号链接与超限文件）。 */
+export function readRuntimeHealthManifest(
+  healthFile = DEFAULT_HEALTH_FILE,
+  io = { lstatSync, readFileSync },
+) {
+  let info;
+  try {
+    info = io.lstatSync(healthFile);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      return { status: 'missing', error: `运行态健康清单不存在: ${basename(healthFile)}` };
+    }
+    return { status: 'invalid', error: error?.message || String(error) };
+  }
+  if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_MANIFEST_BYTES) {
+    return { status: 'invalid', error: 'runtime-health.json 必须是小于 1MB 的普通非链接文件' };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(io.readFileSync(healthFile, 'utf8'));
+  } catch (error) {
+    return { status: 'invalid', error: `runtime-health.json JSON 解析失败: ${error?.message || String(error)}` };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { status: 'invalid', error: 'runtime-health.json 根节点必须是对象' };
+  }
+  if (
+    parsed.schemaVersion !== 1
+    || !Number.isInteger(parsed.pid)
+    || parsed.pid <= 0
+    || typeof parsed.status !== 'string'
+    || !Number.isFinite(parsed.processStartEpochSec)
+    || parsed.processStartEpochSec < 0
+  ) {
+    return { status: 'invalid', error: 'runtime-health.json schemaVersion/pid/processStartEpochSec/status 字段不合法' };
+  }
+  return { status: 'ok', manifest: parsed };
+}
+
+/** 采集目标 Profile 内已物化插件的版本、SHA-256 指纹与最新文件 mtime。 */
+export function inspectMaterializedPlugin(
+  plugin,
+  profilePlugins = DEV_PROFILE_PLUGINS,
+  io = { lstatSync, statSync, readdirSync, readFileSync, realpathSync },
+) {
+  if (
+    typeof plugin !== 'string'
+    || !SAFE_PLUGIN_NAME.test(plugin)
+    || plugin.includes('..')
+    || plugin.includes('\\')
+    || plugin.split('/').some((seg) => !seg || seg === '.' || seg === '..')
+  ) {
+    return null;
+  }
+  const pkgLinkPath = join(profilePlugins, ...plugin.split('/'));
+  let realPkgDir;
+  try {
+    realPkgDir = io.realpathSync ? io.realpathSync(pkgLinkPath) : pkgLinkPath;
+    if (!io.statSync(realPkgDir).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+
+  const pkgFile = safeRegularFileInside(realPkgDir, 'package.json', MAX_PLUGIN_JSON_BYTES, io);
+  if (!pkgFile) return null;
+  let pkg = {};
+  try {
+    const candidate = JSON.parse(io.readFileSync(pkgFile.path, 'utf8'));
+    if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) pkg = candidate;
+  } catch {
+    return null;
+  }
+
+  const version = typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : null;
+  const declaredMain = typeof pkg.main === 'string' ? pkg.main.replace(/^\.\//u, '').trim() : '';
+  const entry = (declaredMain && safeRegularFileInside(realPkgDir, declaredMain, MAX_PLUGIN_FILE_BYTES, io) ? declaredMain : null)
+    ?? HOST_ENTRY_CANDIDATES.find((candidate) => safeRegularFileInside(realPkgDir, candidate, MAX_PLUGIN_FILE_BYTES, io) !== null)
+    ?? null;
+  const shaOf = (relPath) => {
+    if (!relPath) return null;
+    const f = safeRegularFileInside(realPkgDir, relPath, MAX_PLUGIN_FILE_BYTES, io);
+    if (!f) return null;
+    try {
+      return createHash('sha256').update(io.readFileSync(f.path)).digest('hex');
+    } catch {
+      return null;
+    }
+  };
+  const entrySha256 = shaOf(entry);
+  const clientEntry = CLIENT_ENTRY_CANDIDATES.find((candidate) => safeRegularFileInside(realPkgDir, candidate, MAX_PLUGIN_FILE_BYTES, io) !== null) ?? null;
+  const clientSha256 = shaOf(clientEntry);
+
+  let newestMs = pkgFile.mtimeMs || 0;
+  for (const rel of [entry, clientEntry]) {
+    if (!rel) continue;
+    const f = safeRegularFileInside(realPkgDir, rel, MAX_PLUGIN_FILE_BYTES, io);
+    if (f && f.mtimeMs > newestMs) newestMs = f.mtimeMs;
+  }
+  const stack = MTIME_SCAN_DIRS
+    .map((dir) => resolve(realPkgDir, dir))
+    .filter((dir) => {
+      if (!isWithinDirectory(realPkgDir, dir)) return false;
+      try {
+        const st = io.lstatSync(dir);
+        return st.isDirectory() && !st.isSymbolicLink();
+      } catch {
+        return false;
+      }
+    });
+  let visited = 0;
+  while (stack.length > 0 && visited < MAX_MTIME_SCAN_FILES) {
+    const current = stack.pop();
+    let entries;
+    try { entries = io.readdirSync(current, { withFileTypes: true }); } catch { continue; }
+    for (const item of entries) {
+      if (visited >= MAX_MTIME_SCAN_FILES) break;
+      if (item.name.startsWith('.') || item.name === 'node_modules' || item.isSymbolicLink()) continue;
+      const full = join(current, item.name);
+      if (!isWithinDirectory(realPkgDir, full)) continue;
+      if (item.isDirectory()) {
+        stack.push(full);
+      } else if (item.isFile()) {
+        visited += 1;
+        try {
+          const st = io.lstatSync(full);
+          if (st.mtimeMs > newestMs) newestMs = st.mtimeMs;
+        } catch { continue; }
+      }
+    }
+  }
+
+  return {
+    name: plugin,
+    version,
+    entry,
+    entrySha256,
+    clientEntry,
+    clientSha256,
+    mtimeSec: newestMs > 0 ? Math.floor(newestMs / 1000) : null,
+  };
+}
+
+/** 核验清单声明的 PID 是否仍存活、属于 Dev 包且启动时间匹配（防 PID 复用与陈旧清单）。 */
+export function verifyHealthProcessLiveness(manifest, opts = {}) {
+  const spawnImpl = opts.spawnSync ?? spawnSync;
+  const allowAnyProcess = opts.allowAnyProcess ?? false;
+  const devBundle = opts.devMainBundle ?? DEV_MAIN_BUNDLE;
+  const maxDriftSec = opts.maxClockDriftSec ?? 15;
+
+  const pid = Number(manifest?.pid);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return { alive: false, reason: '清单缺少合法 PID', detail: { pid: manifest?.pid ?? null } };
+  }
+
+  const cmdRes = spawnImpl('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
+  const command = String(cmdRes?.stdout || '').trim();
+  if ((cmdRes?.status ?? 1) !== 0 || !command) {
+    return { alive: false, reason: `Dev 进程 ${pid} 未运行（runtime-health.json 可能为残留状态）`, detail: { pid } };
+  }
+  if (!allowAnyProcess) {
+    if (!command.includes(devBundle) || command.includes(PROD_MAIN_BUNDLE) || command.includes('--type=')) {
+      return {
+        alive: false,
+        reason: `PID ${pid} 不是运行中的 OmniMux Dev 主进程`,
+        detail: { pid, matchesDevBundle: false },
+      };
+    }
+  }
+
+  const lstartRes = spawnImpl('ps', ['-p', String(pid), '-o', 'lstart='], {
+    encoding: 'utf8',
+    env: { ...process.env, LC_ALL: 'C' },
+  });
+  const lstartRaw = String(lstartRes?.stdout || '').trim();
+  const osStartMs = lstartRaw ? Date.parse(lstartRaw) : Number.NaN;
+  const osStartEpochSec = Number.isFinite(osStartMs) ? Math.floor(osStartMs / 1000) : null;
+  if (
+    osStartEpochSec !== null
+    && Number.isFinite(manifest?.processStartEpochSec)
+    && Math.abs(osStartEpochSec - manifest.processStartEpochSec) > maxDriftSec
+  ) {
+    return {
+      alive: false,
+      reason: `PID ${pid} 进程启动时间与清单不一致（相差 ${Math.abs(osStartEpochSec - manifest.processStartEpochSec)}s），判定为陈旧或 PID 复用`,
+      detail: { pid, osStartEpochSec, manifestStartEpochSec: manifest.processStartEpochSec },
+    };
+  }
+
+  return {
+    alive: true,
+    reason: `pid ${pid} active`,
+    detail: { pid, osStartEpochSec, manifestStartEpochSec: manifest?.processStartEpochSec ?? null },
+  };
+}
 
 /** @returns {Promise<unknown[] | null>} */
 function probeCdpTargets(port = CDP_PORT, io = { get: (u, cb) => http.get(u, cb) }) {
@@ -69,15 +297,12 @@ function evaluateInPage(wsUrl, expression, timeoutMs = 5000) {
       const ws = new WebSocket(wsUrl);
       let settled = false;
       const finish = (value) => { if (!settled) { settled = true; clearTimeout(timer); try { ws.close(); } catch {} resolve(value); } };
-      // kind 决定调用方能否重试：'timeout' 可能是渲染进程忙着解析/执行（正是重启窗口的
-      // 典型症状），可以继续等；'transport'/'decode' 属于连接或协议坏了，重试无意义。
       const timer = setTimeout(() => finish({ ok: false, kind: 'timeout', error: 'CDP evaluate timed out' }), timeoutMs);
       ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(String(event.data));
           if (data.error) {
-            // 协议层错误回复（目标消失、上下文失效等）：重试无意义，别把它拖到预算耗尽。
             finish({ ok: false, kind: 'protocol', error: `CDP error: ${JSON.stringify(data.error).slice(0, 200)}` });
             return;
           }
@@ -85,8 +310,6 @@ function evaluateInPage(wsUrl, expression, timeoutMs = 5000) {
         } catch (e) { finish({ ok: false, kind: 'decode', error: e.message }); }
       };
       ws.onerror = (e) => finish({ ok: false, kind: 'transport', error: e?.message || 'WebSocket error' });
-      // 页面目标在等待期间被销毁时只会触发 close：按 transport 立即判负，而不是等 5 s
-      // 超时再被误标成「渲染进程忙」。
       ws.onclose = () => finish({ ok: false, kind: 'transport', error: 'CDP socket closed' });
     } catch (e) { resolve({ ok: false, kind: 'transport', error: e?.message || String(e) }); }
   });
@@ -116,7 +339,10 @@ function devProcessStartEpochSec(spawnImpl = spawnSync) {
   const out = spawnImpl('pgrep', ['-f', DEV_MAIN_BUNDLE], { encoding: 'utf8' });
   const pid = String(out.stdout || '').split('\n').filter(Boolean)[0];
   if (!pid) return null;
-  const ps = spawnImpl('ps', ['-p', pid, '-o', 'lstart='], { encoding: 'utf8' });
+  const ps = spawnImpl('ps', ['-p', pid, '-o', 'lstart='], {
+    encoding: 'utf8',
+    env: { ...process.env, LC_ALL: 'C' },
+  });
   const str = String(ps.stdout || '').trim();
   if (!str) return null;
   const t = Date.parse(str);
@@ -129,7 +355,7 @@ function pluginMaterializedMtimeSec(plugin, profilePlugins = DEV_PROFILE_PLUGINS
   let newest = 0;
   const stack = [dir];
   let visited = 0;
-  while (stack.length && visited < 2000) {
+  while (stack.length && visited < MAX_MTIME_SCAN_FILES) {
     const cur = stack.pop();
     let entries;
     try { entries = io.readdirSync(cur, { withFileTypes: true }); } catch { continue; }
@@ -142,25 +368,13 @@ function pluginMaterializedMtimeSec(plugin, profilePlugins = DEV_PROFILE_PLUGINS
         try {
           const m = io.statSync(p).mtimeMs;
           if (m > newest) newest = m;
-        } catch {}
+        } catch { continue; }
       }
     }
   }
   return newest ? Math.floor(newest / 1000) : null;
 }
 
-/**
- * 页面首帧的有界等待预算。
- *
- * dev 模式从进程启动到首帧约 10–25 s（Issue #3610：166 份历史截图中 4.2% 的
- * 白屏帧全部落在启动后 9.6–10.6 s，即 `reload-dev-app` 只确认到「page 目标可达」
- * 就报就绪的那一刻）。单点采样会把健康的应用判成 FAIL，所以改成有界轮询。
- *
- * 预算从探针开始计时；探针通常在 page 目标出现后才启动，所以默认给 30 s，
- * 覆盖「启动后 25 s 才首帧」的长尾。可用 `OMNIMUX_SMOKE_HEALTH_TIMEOUT_MS` 覆盖；
- * 空串 / 非有限数 / 负数一律回退默认值并告警——空串绝不能当成 0（那会把等待关掉，
- * 等于退回单点采样），NaN 也绝不能让它变成无界循环（那会卡死 worktree.sh ship）。
- */
 export function finiteNonNegative(value, fallback, label = 'value') {
   if (value === undefined || value === null) return fallback;
   if (typeof value === 'string' && value.trim() === '') return fallback;
@@ -173,25 +387,8 @@ export function finiteNonNegative(value, fallback, label = 'value') {
 const HEALTH_TIMEOUT_MS = finiteNonNegative(process.env.OMNIMUX_SMOKE_HEALTH_TIMEOUT_MS, 30000, 'OMNIMUX_SMOKE_HEALTH_TIMEOUT_MS');
 const HEALTH_POLL_MS = finiteNonNegative(process.env.OMNIMUX_SMOKE_HEALTH_POLL_MS, 250, 'OMNIMUX_SMOKE_HEALTH_POLL_MS');
 const PAGE_HEALTH_EXPR = 'JSON.stringify({title:document.title, bodyLen:(document.body?.innerText||\'\').length, readyState:document.readyState})';
-/** 单次 evaluate 的上限；等待预算更小时按剩余预算收窄，避免超出预算。 */
 const EVALUATE_TIMEOUT_MS = 5000;
 
-/**
- * 有界等待页面首帧。
- *
- * - `ok:false` 且 `kind === 'timeout'`（渲染进程忙/未响应）→ 在预算内继续等；
- * - `ok:false` 其它情况（连接断开、协议解码失败）→ 立即判负，重试没有意义；
- * - 连接正常但 `readyState !== 'complete'` 或正文为空 → 继续轮询；
- * - 预算耗尽仍不就绪 → 判负，detail 保留最后一次观测与 attempts/waitedMs。
- *
- * `timeoutMs: 0` 是合法值：只采样一次（测试与显式 opt-in 用）。
- *
- * 预算耗尽只在一次 evaluate 之后判定，因此实际耗时最多超出预算 `pollMs` + 单次
- * evaluate 上限：这是有意取舍（不中途截断等待，保持「一就绪就通过」），默认预算下
- * 最坏约 30.3 s，且 dev-smoke 失败只告警、不阻断 ship。
- *
- * @returns {Promise<{ pass: boolean, detail: Record<string, unknown> }>}
- */
 export async function waitForPageHealth(evalPage, wsUrl, opts = {}) {
   const timeoutMs = finiteNonNegative(opts.timeoutMs, HEALTH_TIMEOUT_MS, 'timeoutMs');
   const pollMs = finiteNonNegative(opts.pollMs, HEALTH_POLL_MS, 'pollMs');
@@ -240,90 +437,335 @@ export async function waitForPageHealth(evalPage, wsUrl, opts = {}) {
   }
 }
 
+/** 有界等待运行态健康清单从 starting/host-ready 收敛到 ready。 */
+export async function waitForRuntimeHealth(readManifest, healthFile, opts = {}) {
+  const timeoutMs = finiteNonNegative(opts.timeoutMs, HEALTH_TIMEOUT_MS, 'timeoutMs');
+  const pollMs = finiteNonNegative(opts.pollMs, HEALTH_POLL_MS, 'pollMs');
+  const wait = opts.wait ?? sleep;
+  const expectedPid = opts.expectedPid;
+  const started = Date.now();
+  let attempts = 0;
+  let lastManifest = opts.initialManifest ?? null;
+
+  for (;;) {
+    attempts += 1;
+    let current = lastManifest;
+    if (attempts > 1 || !current) {
+      const readRes = readManifest(healthFile);
+      if (readRes.status !== 'ok') {
+        return {
+          pass: false,
+          kind: readRes.status,
+          manifest: current,
+          detail: { attempts, waitedMs: Date.now() - started, error: readRes.error },
+        };
+      }
+      current = readRes.manifest;
+      lastManifest = current;
+    }
+
+    if (expectedPid !== undefined && current.pid !== expectedPid) {
+      return {
+        pass: false,
+        kind: 'pid-changed',
+        manifest: current,
+        detail: { attempts, waitedMs: Date.now() - started, expectedPid, actualPid: current.pid, error: '运行中 PID 已切换' },
+      };
+    }
+
+    const waitedMs = Date.now() - started;
+    if (current.status === 'exiting') {
+      return {
+        pass: false,
+        kind: 'exiting',
+        manifest: current,
+        detail: { attempts, waitedMs, status: current.status, error: 'Dev 应用正在退出' },
+      };
+    }
+    if (current.safeMode === true) {
+      return {
+        pass: false,
+        kind: 'safe-mode',
+        manifest: current,
+        detail: { attempts, waitedMs, status: current.status, error: 'Dev 当前处于 Safe Mode，非正常开发版运行态' },
+      };
+    }
+    const errors = Number(current.bootErrorCount ?? 0);
+    if (current.status === 'error' || current.recoveryMode === true || current.hostPhase === 'error' || errors > 0) {
+      return {
+        pass: false,
+        kind: 'runtime-error',
+        manifest: current,
+        detail: {
+          attempts,
+          waitedMs,
+          status: current.status,
+          hostPhase: current.hostPhase,
+          recoveryMode: Boolean(current.recoveryMode),
+          bootErrorCount: errors,
+          lastError: current.lastError ?? null,
+          error: current.lastError || `运行态健康异常（status=${current.status}, hostPhase=${current.hostPhase}）`,
+        },
+      };
+    }
+    if (current.status === 'ready' && current.hostPhase === 'ready' && current.rendererHealthy === true && Boolean(current.firstPaintAt)) {
+      return {
+        pass: true,
+        kind: 'ready',
+        manifest: current,
+        detail: {
+          status: current.status,
+          releaseChannel: current.releaseChannel,
+          appVersion: current.appVersion,
+          dshVersion: current.dshVersion ?? null,
+          profile: current.profile,
+          hostPhase: current.hostPhase,
+          rendererHealthy: current.rendererHealthy,
+          firstPaintAt: current.firstPaintAt,
+          bootErrorCount: errors,
+          attempts,
+          waitedMs,
+        },
+      };
+    }
+    if (waitedMs >= timeoutMs) {
+      return {
+        pass: false,
+        kind: 'timeout',
+        manifest: current,
+        detail: {
+          attempts,
+          waitedMs,
+          status: current.status,
+          hostPhase: current.hostPhase,
+          rendererHealthy: Boolean(current.rendererHealthy),
+          error: `运行态健康清单在 ${timeoutMs}ms 内未就绪（status=${current.status}, hostPhase=${current.hostPhase}, rendererHealthy=${String(current.rendererHealthy)}）`,
+        },
+      };
+    }
+    await wait(pollMs);
+  }
+}
+
+function resolveProfilePluginsDir(healthFile, manifest, explicitProfilePlugins, io) {
+  if (explicitProfilePlugins) return explicitProfilePlugins;
+  const profileName = typeof manifest?.profile === 'string' && SAFE_PROFILE_NAME.test(manifest.profile) ? manifest.profile : null;
+  if (profileName) {
+    const candidate = join(dirname(healthFile), 'profiles', profileName, 'node_modules');
+    if (io.existsSync ? io.existsSync(candidate) : existsSync(candidate)) return candidate;
+  }
+  return DEV_PROFILE_PLUGINS;
+}
+
 export function createDevSmoke(deps = {}) {
-  const io = deps.io ?? { statSync, readdirSync, existsSync, mkdirSync, writeFileSync };
+  const io = deps.io ?? { statSync, lstatSync, readdirSync, readFileSync, realpathSync, existsSync, mkdirSync, writeFileSync };
   const fetchTargets = deps.probeCdp ?? probeCdpTargets;
   const evalPage = deps.evaluateInPage ?? evaluateInPage;
   const shoot = deps.captureScreenshot ?? captureScreenshot;
   const psStart = deps.devProcessStart ?? devProcessStartEpochSec;
   const mtimeOf = deps.pluginMtime ?? pluginMaterializedMtimeSec;
+  const readManifest = deps.readHealthManifest ?? ((filePath) => readRuntimeHealthManifest(filePath, io));
+  const verifyProcess = deps.verifyHealthProcess ?? verifyHealthProcessLiveness;
+  const inspectPlugin = deps.inspectMaterializedPlugin ?? ((name, dir) => inspectMaterializedPlugin(name, dir, io));
   const uuid = deps.uuid ?? randomUUID;
   const now = deps.now ?? (() => new Date());
   const wait = deps.wait ?? sleep;
   const healthTimeoutMs = deps.healthTimeoutMs ?? HEALTH_TIMEOUT_MS;
   const healthPollMs = deps.healthPollMs ?? HEALTH_POLL_MS;
+  const defaultMode = deps.mode ?? (deps.probeCdp !== undefined && deps.readHealthManifest === undefined ? 'cdp' : 'health-manifest');
 
-  return async function runDevSmoke({ plugins = [], evidenceRoot = defaultEvidenceRoot } = {}) {
+  return async function runDevSmoke({
+    plugins = [],
+    evidenceRoot = defaultEvidenceRoot,
+    mode = defaultMode,
+    healthFile = DEFAULT_HEALTH_FILE,
+    profilePlugins,
+    allowAnyProcess = false,
+  } = {}) {
     const runId = uuid();
     const smokeRoot = join(evidenceRoot, '.workbuddy', 'evidence', 'dev-smoke');
     const evidenceDir = join(smokeRoot, `dev-smoke-${runId}`);
     const reportPath = join(smokeRoot, 'dev-smoke-report.json');
     const report = {
       runId, startedAt: now().toISOString(), completedAt: null,
-      cdpPort: CDP_PORT, pageUrl: null, plugins,
+      probeMode: mode,
+      cdpPort: mode === 'cdp' ? CDP_PORT : null,
+      healthFile: mode === 'health-manifest' ? healthFile : null,
+      pageUrl: null, plugins,
       status: 'failed', needsRestart: false, blockedReason: null,
       assertions: [], screenshot: null, restartHint: null,
     };
     const push = (name, pass, detail) => { report.assertions.push({ name, pass, detail }); return pass; };
 
     try {
-      const targets = await fetchTargets(CDP_PORT);
-      if (!Array.isArray(targets) || targets.length === 0) {
-        report.status = 'blocked';
-        report.blockedReason = `CDP ${CDP_PORT} 无目标：Dev 应用未运行或调试口未开（不算 PASS，也不误报失败）`;
-        push('cdp-targets', false, report.blockedReason);
-        return report;
-      }
-      push('cdp-targets', true, `${targets.length} targets`);
-      // 只认 :45120 页面——别的 page 不能冒充 Dev 窗口。
-      const page = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl && String(t.url).includes(`:${DEV_PAGE_PORT}`));
-      if (!page) {
-        report.status = 'blocked';
-        report.blockedReason = 'CDP 有目标但无 :45120 页面';
-        push('dev-page', false, report.blockedReason);
-        return report;
-      }
-      report.pageUrl = page.url;
+      if (mode === 'cdp') {
+        const targets = await fetchTargets(CDP_PORT);
+        if (!Array.isArray(targets) || targets.length === 0) {
+          report.status = 'blocked';
+          report.blockedReason = `CDP ${CDP_PORT} 无目标：Dev 应用未运行或调试口未开（不算 PASS，也不误报失败）`;
+          push('cdp-targets', false, report.blockedReason);
+          return report;
+        }
+        push('cdp-targets', true, `${targets.length} targets`);
+        const page = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl && String(t.url).includes(`:${DEV_PAGE_PORT}`));
+        if (!page) {
+          report.status = 'blocked';
+          report.blockedReason = 'CDP 有目标但无 :45120 页面';
+          push('dev-page', false, report.blockedReason);
+          return report;
+        }
+        report.pageUrl = page.url;
 
-      const health = await waitForPageHealth(evalPage, page.webSocketDebuggerUrl, {
-        timeoutMs: healthTimeoutMs, pollMs: healthPollMs, wait,
+        const health = await waitForPageHealth(evalPage, page.webSocketDebuggerUrl, {
+          timeoutMs: healthTimeoutMs, pollMs: healthPollMs, wait,
+        });
+        push('page-health', health.pass, health.detail);
+
+        const shot = await shoot(page.webSocketDebuggerUrl);
+        if (shot.ok && shot.data) {
+          const png = Buffer.from(shot.data, 'base64');
+          io.mkdirSync(evidenceDir, { recursive: true });
+          const shotPath = join(evidenceDir, 'dev-page.png');
+          io.writeFileSync(shotPath, png);
+          report.screenshot = { path: shotPath, bytes: png.length };
+          push('screenshot', png.length > 1000, { bytes: png.length });
+        } else {
+          push('screenshot', false, shot.error || 'no data');
+        }
+
+        const startSec = psStart();
+        push('dev-process', startSec !== null, startSec ? `pid lstart ${new Date(startSec * 1000).toISOString()}` : 'Dev 主进程未找到');
+
+        const stale = [];
+        for (const plugin of plugins) {
+          const mtime = mtimeOf(plugin);
+          if (mtime === null) { push(`plugin:${plugin}:materialized`, false, '物化包不存在'); continue; }
+          push(`plugin:${plugin}:materialized`, true, { mtime });
+          if (startSec !== null && mtime > startSec) stale.push(plugin);
+        }
+        if (stale.length > 0) {
+          report.needsRestart = true;
+          report.status = 'needs-restart';
+          report.restartHint = `物化版本晚于运行中进程：${stale.join(', ')}。开发版有更新，请退出并重新打开 OmniMux Dev 生效（Agent 不自动重启）。`;
+          push('version-freshness', false, report.restartHint);
+        } else {
+          push('version-freshness', true, plugins.length ? '所有物化插件均早于进程启动' : '未指定插件，跳过版本时差');
+        }
+
+        const allPass = report.assertions.every((a) => a.pass);
+        if (report.status === 'failed') report.status = allPass ? 'pass' : 'fail';
+        if (report.status === 'pass' && report.needsRestart) report.status = 'needs-restart';
+        return report;
+      }
+
+      // 默认无 CDP 模式（health-manifest）
+      const initialRead = readManifest(healthFile);
+      if (initialRead.status === 'missing') {
+        report.status = 'blocked';
+        report.blockedReason = 'Dev 运行态健康清单不存在（runtime-health.json）：Dev 未运行或当前版本尚未升级支持无 CDP 健康清单';
+        push('health-manifest', false, report.blockedReason);
+        return report;
+      }
+      if (initialRead.status === 'invalid') {
+        report.status = 'fail';
+        push('health-manifest', false, initialRead.error);
+        return report;
+      }
+      const initialManifest = initialRead.manifest;
+      if (initialManifest.status === 'exiting') {
+        report.status = 'blocked';
+        report.blockedReason = `Dev 正在退出（status=exiting, pid=${initialManifest.pid}）`;
+        push('health-manifest', false, report.blockedReason);
+        return report;
+      }
+      push('health-manifest', true, {
+        schemaVersion: initialManifest.schemaVersion,
+        releaseChannel: initialManifest.releaseChannel,
+        appVersion: initialManifest.appVersion,
+        pid: initialManifest.pid,
       });
-      push('page-health', health.pass, health.detail);
 
-      const shot = await shoot(page.webSocketDebuggerUrl);
-      if (shot.ok && shot.data) {
-        const png = Buffer.from(shot.data, 'base64');
-        io.mkdirSync(evidenceDir, { recursive: true });
-        const shotPath = join(evidenceDir, 'dev-page.png');
-        io.writeFileSync(shotPath, png);
-        report.screenshot = { path: shotPath, bytes: png.length };
-        push('screenshot', png.length > 1000, { bytes: png.length });
-      } else {
-        push('screenshot', false, shot.error || 'no data');
+      const liveness = verifyProcess(initialManifest, { allowAnyProcess });
+      if (!liveness.alive) {
+        report.status = 'blocked';
+        report.blockedReason = liveness.reason;
+        push('dev-process', false, liveness.detail);
+        return report;
       }
+      push('dev-process', true, liveness.detail);
 
-      const startSec = psStart();
-      push('dev-process', startSec !== null, startSec ? `pid lstart ${new Date(startSec * 1000).toISOString()}` : 'Dev 主进程未找到');
+      const readiness = await waitForRuntimeHealth(readManifest, healthFile, {
+        initialManifest,
+        expectedPid: initialManifest.pid,
+        timeoutMs: healthTimeoutMs,
+        pollMs: healthPollMs,
+        wait,
+      });
+      push('runtime-health', readiness.pass, readiness.detail);
+      const finalManifest = readiness.manifest ?? initialManifest;
 
+      const resolvedPluginsDir = resolveProfilePluginsDir(healthFile, finalManifest, profilePlugins, io);
+      const manifestPlugins = new Map(
+        (Array.isArray(finalManifest.plugins) ? finalManifest.plugins : [])
+          .filter((entry) => entry && typeof entry.name === 'string')
+          .map((entry) => [entry.name, entry]),
+      );
+
+      let missingPluginCount = 0;
       const stale = [];
       for (const plugin of plugins) {
-        const mtime = mtimeOf(plugin);
-        if (mtime === null) { push(`plugin:${plugin}:materialized`, false, '物化包不存在'); continue; }
-        push(`plugin:${plugin}:materialized`, true, { mtime });
-        if (startSec !== null && mtime > startSec) stale.push(plugin);
-      }
-      if (stale.length > 0) {
-        report.needsRestart = true;
-        report.status = 'needs-restart';
-        report.restartHint = `物化版本晚于运行中进程：${stale.join(', ')}。开发版有更新，请退出并重新打开 OmniMux Dev 生效（Agent 不自动重启）。`;
-        push('version-freshness', false, report.restartHint);
-      } else {
-        push('version-freshness', true, plugins.length ? '所有物化插件均早于进程启动' : '未指定插件，跳过版本时差');
+        const inspected = deps.inspectMaterializedPlugin
+          ? inspectPlugin(plugin, resolvedPluginsDir)
+          : (deps.pluginMtime ? null : inspectPlugin(plugin, resolvedPluginsDir));
+        const fallbackMtime = inspected ? inspected.mtimeSec : (deps.pluginMtime ? mtimeOf(plugin, resolvedPluginsDir) : null);
+
+        if (!inspected && fallbackMtime === null) {
+          missingPluginCount += 1;
+          push(`plugin:${plugin}:materialized`, false, '物化包不存在');
+          continue;
+        }
+        const mat = inspected ?? { name: plugin, version: null, entrySha256: null, clientSha256: null, mtimeSec: fallbackMtime };
+        push(`plugin:${plugin}:materialized`, true, {
+          version: mat.version,
+          entrySha256: mat.entrySha256,
+          clientSha256: mat.clientSha256,
+          mtimeSec: mat.mtimeSec,
+        });
+
+        const loaded = manifestPlugins.get(plugin);
+        const startEpoch = Number.isFinite(finalManifest.processStartEpochSec) ? finalManifest.processStartEpochSec : null;
+        if (!loaded) {
+          stale.push(`${plugin}(未在运行清单中加载)`);
+          continue;
+        }
+        if ((mat.entrySha256 ?? null) !== (loaded.entrySha256 ?? null)) {
+          stale.push(`${plugin}(宿主入口哈希变更)`);
+          continue;
+        }
+        if ((mat.clientSha256 ?? null) !== (loaded.clientSha256 ?? null)) {
+          stale.push(`${plugin}(客户端产物哈希变更)`);
+          continue;
+        }
+        if (mat.mtimeSec !== null && startEpoch !== null && mat.mtimeSec > startEpoch) {
+          stale.push(`${plugin}(物化时间晚于进程启动)`);
+        }
       }
 
-      const allPass = report.assertions.every((a) => a.pass);
-      if (report.status === 'failed') report.status = allPass ? 'pass' : 'fail';
-      if (report.status === 'pass' && report.needsRestart) report.status = 'needs-restart';
+      if (stale.length > 0) {
+        report.needsRestart = true;
+        report.restartHint = `物化版本与运行中进程不一致：${stale.join(', ')}。请重启 OmniMux Dev 生效。`;
+        push('version-freshness', false, report.restartHint);
+      } else {
+        push('version-freshness', true, plugins.length ? '运行态清单与全部物化插件哈希及启动时间一致' : '未指定插件，跳过版本时差');
+      }
+
+      if (!readiness.pass || missingPluginCount > 0) {
+        report.status = 'fail';
+      } else if (report.needsRestart) {
+        report.status = 'needs-restart';
+      } else {
+        report.status = 'pass';
+      }
     } catch (error) {
       report.status = 'fail';
       report.blockedReason = error?.message ?? String(error);
@@ -339,16 +781,27 @@ export function createDevSmoke(deps = {}) {
 
 export const runDevSmoke = createDevSmoke();
 
+function readCliArg(argv, flag) {
+  const eq = argv.find((a) => a.startsWith(`${flag}=`));
+  if (eq) return eq.slice(flag.length + 1);
+  const idx = argv.indexOf(flag);
+  return idx >= 0 ? argv[idx + 1] : undefined;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const argv = process.argv.slice(2);
-  const pluginsArg = argv.find((a) => a.startsWith('--plugins='))?.split('=')[1]
-    ?? (argv.includes('--plugins') ? argv[argv.indexOf('--plugins') + 1] : null);
+  const pluginsArg = readCliArg(argv, '--plugins');
   const plugins = pluginsArg ? pluginsArg.split(',').map((s) => s.trim()).filter(Boolean) : [];
-  const report = await runDevSmoke({ plugins });
+  const healthFile = readCliArg(argv, '--health-file') ?? DEFAULT_HEALTH_FILE;
+  const profilePlugins = readCliArg(argv, '--profile-plugins');
+  const evidenceRoot = readCliArg(argv, '--evidence-root') ?? defaultEvidenceRoot;
+  const mode = argv.includes('--cdp') ? 'cdp' : 'health-manifest';
+  const allowAnyProcess = argv.includes('--allow-any-process');
+  const report = await runDevSmoke({ plugins, evidenceRoot, mode, healthFile, profilePlugins, allowAnyProcess });
   const tag = { pass: '✅', 'needs-restart': '⏳', blocked: '🚫', fail: '❌' }[report.status] ?? '❌';
-  console.log(`${tag} dev-smoke status=${report.status}（${report.assertions.filter((a) => a.pass).length}/${report.assertions.length} 断言通过）`);
+  console.log(`${tag} dev-smoke status=${report.status} mode=${report.probeMode}（${report.assertions.filter((a) => a.pass).length}/${report.assertions.length} 断言通过）`);
   if (report.screenshot) console.log(`   截图: ${report.screenshot.path} (${report.screenshot.bytes}B)`);
-  console.log(`   报告: ${join(defaultEvidenceRoot, '.workbuddy', 'evidence', 'dev-smoke', 'dev-smoke-report.json')}`);
+  console.log(`   报告: ${join(evidenceRoot, '.workbuddy', 'evidence', 'dev-smoke', 'dev-smoke-report.json')}`);
   if (report.restartHint) console.warn(`   ${report.restartHint}`);
   if (report.blockedReason) console.warn(`   ${report.blockedReason}`);
   process.exitCode = { pass: 0, 'needs-restart': 0, blocked: 2, fail: 1 }[report.status] ?? 1;

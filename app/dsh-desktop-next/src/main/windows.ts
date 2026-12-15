@@ -65,6 +65,8 @@ export interface WindowControllerDeps {
   refreshNative: () => void
   systemDark: () => boolean
   e2eBackgroundMode?: E2eBackgroundMode
+  onRendererHealthy?: () => void
+  onRendererFailure?: (detail: string) => void
 }
 
 export interface DesktopWindowController {
@@ -462,11 +464,17 @@ export function createWindowController(deps: WindowControllerDeps): DesktopWindo
     rendererRecovery = new NextRendererRecovery({
       available: () => !deps.isQuitting() && !deps.runtime.recoveryMode && mainWindow === owner && !owner.isDestroyed() && deps.runtime.backend.state.phase !== 'error',
       reload: () => loadMainDocument(owner, 'recovery'),
-      exhausted: detail => deps.runtime.report(
-        new Error(`Renderer recovery exhausted: ${detail}`),
-        rendererHealthy ? 'renderer-runtime' : 'renderer-startup',
-      ),
-      healthy: () => { rendererHealthy = true },
+      exhausted: detail => {
+        deps.onRendererFailure?.(`Renderer recovery exhausted: ${detail}`)
+        deps.runtime.report(
+          new Error(`Renderer recovery exhausted: ${detail}`),
+          rendererHealthy ? 'renderer-runtime' : 'renderer-startup',
+        )
+      },
+      healthy: () => {
+        rendererHealthy = true
+        deps.onRendererHealthy?.()
+      },
       record: (event, fields) => {
         // A scheduled or exhausted recovery means the page failed; the report it leads to records the failure itself.
         const level = event === 'renderer.recovery.scheduled' || event === 'renderer.recovery.exhausted' ? 'warn' : 'info'
@@ -544,9 +552,13 @@ export function createWindowController(deps: WindowControllerDeps): DesktopWindo
       })
       if (details.reason === 'clean-exit') return
       deps.runtime.memory.incident({ process: 'renderer', reason: details.reason, exitCode: details.exitCode })
+      deps.onRendererFailure?.(`Renderer: ${details.reason}`)
       failRenderer(owner, new Error(`Renderer: ${details.reason}`))
     })
-    mainWindow.webContents.on('preload-error', (_event, _path, error) => failRenderer(owner, error))
+    mainWindow.webContents.on('preload-error', (_event, _path, error) => {
+      deps.onRendererFailure?.(error instanceof Error ? error.message : String(error))
+      failRenderer(owner, error)
+    })
     mainWindow.webContents.on('did-fail-load', (_event, code, message, _url, isMain) => {
       if (isMain && code !== -3) failRenderer(owner, new Error(message))
     })

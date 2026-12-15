@@ -1370,3 +1370,54 @@ test('清理失败与「索引不属于该路径」必须给出不同输出（Is
     assert.doesNotMatch(skipRun.stderr, /清理失败/, '跳过不是失败，不该刷失败警告')
   } finally { f.cleanup() }
 })
+
+test('restartDevApp: 通过 runtime-health.json 在无 CDP 监听时完成受控重启并等待新 PID 就绪 (#1025)', async () => {
+  const calls = []
+  let aliveOld = true
+  let relaunched = false
+  const run = (cmd, args) => {
+    const line = `${cmd} ${args.join(' ')}`
+    calls.push(line)
+    if (cmd === 'pgrep') return { status: 0, stdout: '4242\n' }
+    if (cmd === 'ps' && args.includes('command=')) return { status: 0, stdout: `${DEV_MAIN_CMD}\n` }
+    if (cmd === 'ps' && args.includes('pid=')) {
+      if (relaunched && args[1] === '5555') return { status: 0, stdout: '5555\n' }
+      return { status: 0, stdout: aliveOld ? '4242\n' : '' }
+    }
+    if (cmd === 'osascript') {
+      aliveOld = false
+      return { status: 0, stdout: '' }
+    }
+    if (cmd === 'open') {
+      relaunched = true
+      return { status: 0, stdout: '' }
+    }
+    // 故意让 lsof（无 CDP 监听）返回空，验证不走 CDP 端口
+    if (cmd === 'lsof') return { status: 1, stdout: '' }
+    return { status: 0, stdout: '' }
+  }
+
+  let postChecks = 0
+  const result = await restartDevApp({
+    run,
+    sleep: async () => {},
+    inspectUpgradeLock: () => ({ busy: false }),
+    probePort: async () => { throw new Error('must not probe CDP when runtime-health matches') },
+    readHealthManifest: () => {
+      if (!relaunched) {
+        return { schemaVersion: 1, pid: 4242, status: 'ready', rendererHealthy: true, bootErrorCount: 0 }
+      }
+      postChecks += 1
+      if (postChecks === 1) {
+        return { schemaVersion: 1, pid: 5555, status: 'starting', rendererHealthy: false, bootErrorCount: 0 }
+      }
+      return { schemaVersion: 1, pid: 5555, status: 'ready', rendererHealthy: true, bootErrorCount: 0 }
+    },
+    readyTimeoutMs: 5000,
+    pollMs: 1,
+  })
+  assert.equal(result.restarted, true)
+  assert.equal(result.mode, 'health-manifest')
+  assert.equal(postChecks, 2)
+  assert.ok(!calls.some((line) => line.startsWith('lsof ')), '命中健康清单时不应再扫描 CDP 端口')
+})
