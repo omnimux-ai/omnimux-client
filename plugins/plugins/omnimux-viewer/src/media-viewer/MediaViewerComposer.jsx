@@ -1,4 +1,3 @@
-import { resolveCatalogReference } from './picker-asset-mime.js';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { MediaConfigControls, useMediaGenerationConfig } from './MediaConfigControls.jsx';
 import { MediaSlotGroup, readDuration } from './MediaSlotGroup.jsx';
@@ -992,7 +991,7 @@ export function MediaViewerComposer({
     setUserPromptSuffix(cleanAnnotationPrefix(val, savedAnnotations));
   }, [savedAnnotations]);
 
-  const handleSend = useCallback(async () => {
+  const handleSend = useCallback(() => {
     const trimmed = prompt.trim();
     if (!trimmed || disabled || submittingRef.current) return;
     if (config.catalogStatus && (config.catalogStatus[mode] !== 'ready' || !model)) {
@@ -1165,25 +1164,6 @@ export function MediaViewerComposer({
     });
 
     submittingRef.current = true;
-    let resolvedAssets = assets;
-    if (assets.some((asset) => asset.catalogRef)) {
-      const currentBuckets = bucketsRef.current;
-      try {
-        resolvedAssets = await Promise.all(assets.map(async (asset) => {
-          if (!asset.catalogRef) return asset;
-          const { catalogRef, ...item } = asset;
-          return { ...item, url: await resolveCatalogReference(catalogRef) };
-        }));
-      } catch (error) {
-        submittingRef.current = false;
-        setNotice('公共素材不可用，请重新选择');
-        return;
-      }
-      if (currentBuckets !== bucketsRef.current || currentDraftRef.current !== prompt) {
-        submittingRef.current = false;
-        return;
-      }
-    }
     const submission = onDirectSubmit?.({
       onAccepted: () => {
         submittingRef.current = false;
@@ -1201,7 +1181,7 @@ export function MediaViewerComposer({
       model: model?.id,
       channel: config.channel?.id,
       params: paramsRef.current,
-      assets: resolvedAssets,
+      assets,
       annotations: annotationsPayload,
     });
     Promise.resolve(submission).finally(() => { submittingRef.current = false; });

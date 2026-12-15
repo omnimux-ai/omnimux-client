@@ -132,6 +132,14 @@ export async function resolveCatalogReference(ref, fetchImpl = fetch) {
   return media.url;
 }
 
+export function withCatalogVariant(asset, variant) {
+  const catalogRef = { ...asset.catalogRef, variant: variant.key };
+  const params = new URLSearchParams({
+    id: catalogRef.id, which: 'media', revision: catalogRef.revision, variant: catalogRef.variant,
+  });
+  return { ...asset, catalogRef, url: `/omnimux/assets/cloud/media?${params}`, mime: pickerMimeOf(variant.url) || asset.mime };
+}
+
 /** Map one `/omnimux/assets/cloud/search` row. Media MIME must come from the media file, never the cover. */
 export function mapCloudAsset(c) {
   const usage = c.usages?.find((value) => CREATIVE_USAGES.has(value)) || (c.usages?.includes('share') ? 'share' : '');
@@ -157,7 +165,7 @@ export function mapCloudAsset(c) {
       : mediaUrl,
     thumbUrl: catalogRef ? coverUrl : coverUrl || mediaUrl,
     hasImageCover: Boolean(coverUrl && coverUrl !== mediaUrl),
-    ...(catalogRef ? { catalogRef } : {}),
+    ...(catalogRef ? { catalogRef, variants: c.variants ?? [] } : {}),
     type: pickerKindOf(mime, c.media_type),
     mime: mime || undefined,
     ...(Number.isFinite(c.size_bytes) ? { size: c.size_bytes } : (Number.isFinite(c.size) ? { size: c.size } : {})),

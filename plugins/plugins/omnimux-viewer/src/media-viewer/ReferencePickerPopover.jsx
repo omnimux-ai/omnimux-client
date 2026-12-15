@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, SearchField } from 'dsh-ui-kit';
 import { REFERENCE_TABS } from './reference-constants.js';
 import { readDuration } from './MediaSlotGroup.jsx';
 import {
@@ -9,7 +10,7 @@ import {
   resolveDesktopFilePath,
   sizeOf,
 } from './media-slot.js';
-import { CREATIVE_USAGES, assetForSlot, mapArtifactAsset, mapCloudAsset, mapLocalAsset, mapProductAsset } from './picker-asset-mime.js';
+import { CREATIVE_USAGES, assetForSlot, mapArtifactAsset, mapCloudAsset, mapLocalAsset, mapProductAsset, withCatalogVariant } from './picker-asset-mime.js';
 import {
   ensureReferenceTab,
   peekReferenceTab,
@@ -19,6 +20,19 @@ import {
 
 /** 首次加载骨架卡数量：铺满两行可视格 */
 const SKELETON_COUNT = 8;
+const VARIANT_LABELS = { front: '正面', back: '背面', side: '侧面', left: '左侧', right: '右侧' };
+
+async function fetchCloudReferences(query = '', signal) {
+  const search = new URLSearchParams({
+    limit: '24',
+    usage: [...CREATIVE_USAGES, 'share'].join(','),
+    ...(query ? { q: query } : {}),
+  });
+  const res = await fetch(`/omnimux/assets/cloud/search?${search}`, { signal });
+  if (!res.ok) throw new Error('Unable to load public references');
+  const data = await res.json();
+  return (data.items || []).map(mapCloudAsset).filter((item) => item.url);
+}
 
 function formatDurationBadge(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return '';
@@ -121,6 +135,14 @@ export function ReferencePickerPopover({
 }) {
   const [activeTab, setActiveTab] = useState('local');
   const [onlyMine, setOnlyMine] = useState(false);
+  const [cloudQuery, setCloudQuery] = useState('');
+  const [cloudSearch, setCloudSearch] = useState(null);
+  const [searchAttempt, setSearchAttempt] = useState(0);
+  const [variantAsset, setVariantAsset] = useState(null);
+  const handleCloudQuery = useCallback((value) => {
+    setCloudQuery(value);
+    setVariantAsset(null);
+  }, []);
   const [multiMode, setMultiMode] = useState(false);
   const [selectedEntries, setSelectedEntries] = useState([]);
   const [, setCacheTick] = useState(0);
@@ -163,6 +185,8 @@ export function ReferencePickerPopover({
   useEffect(() => {
     uploadGenerationRef.current += 1;
     setSelectedEntriesSynced([]);
+    setVariantAsset(null);
+    if (!open) setCloudQuery('');
     if (!open || !canMultiSelect) {
       setMultiMode(false);
     }
@@ -174,7 +198,8 @@ export function ReferencePickerPopover({
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       e.preventDefault();
       e.stopPropagation();
-      onClose?.();
+      if (variantAsset) setVariantAsset(null);
+      else onClose?.();
     };
     const handlePointerDown = (e) => {
       if (!panelRef.current || panelRef.current.contains(e.target)) return;
@@ -186,7 +211,7 @@ export function ReferencePickerPopover({
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('pointerdown', handlePointerDown);
     };
-  }, [open, onClose]);
+  }, [open, onClose, variantAsset]);
 
   // 缓存数据变化时触发重渲染（数据未变的静默刷新不会通知）
   useEffect(() => subscribeReferenceAssets(() => {
@@ -210,16 +235,7 @@ export function ReferencePickerPopover({
         }
         return null;
       }
-      if (tab === 'cloud') {
-        const search = new URLSearchParams({ limit: '24', usage: [...CREATIVE_USAGES, 'share'].join(',') });
-        const res = await fetch(`/omnimux/assets/cloud/search?${search}`);
-        if (res.ok) {
-          const data = await res.json();
-          const items = (data.items || []).map(mapCloudAsset).filter((item) => item.url);
-          return items;
-        }
-        return null;
-      }
+      if (tab === 'cloud') return await fetchCloudReferences();
       if (tab === 'product') {
         const res = await fetch('/omnimux/products/state');
         if (res.ok) {
@@ -252,12 +268,27 @@ export function ReferencePickerPopover({
     return undefined;
   }, [open, activeTab]);
 
-  const tabSnapshot = peekReferenceTab(activeTab);
+  const activeQuery = activeTab === 'cloud' ? cloudQuery.trim() : '';
+  useEffect(() => {
+    if (!open || !activeQuery) return undefined;
+    const controller = new AbortController();
+    setCloudSearch({ query: activeQuery, items: null, status: 'loading' });
+    fetchCloudReferences(activeQuery, controller.signal).then((items) => {
+      if (!controller.signal.aborted) setCloudSearch({ query: activeQuery, items, status: 'ready' });
+    }).catch(() => {
+      if (!controller.signal.aborted) setCloudSearch({ query: activeQuery, items: null, status: 'error' });
+    });
+    return () => controller.abort();
+  }, [open, activeQuery, searchAttempt]);
+
+  const tabSnapshot = activeQuery
+    ? (cloudSearch?.query === activeQuery ? cloudSearch : { items: null, status: 'loading' })
+    : peekReferenceTab(activeTab);
   const hasItems = tabSnapshot.items !== null && tabSnapshot.items !== undefined;
   const isError = !hasItems && tabSnapshot.status === 'error';
   const showSkeleton = !hasItems && !isError;
   const currentList = hasItems ? tabSnapshot.items : [];
-  const showOnlyMineToggle = activeTab !== 'local' && activeTab !== 'generations';
+  const showOnlyMineToggle = activeTab === 'product';
   const rawList = showOnlyMineToggle && onlyMine ? currentList.filter((item) => item.isMine ?? true) : currentList;
   const displayList = useMemo(() => {
     if (!targetSlot || rawList.length <= 1) return rawList;
@@ -512,10 +543,20 @@ export function ReferencePickerPopover({
     }
   };
 
-  const handlePresetSelect = async (asset) => {
+  const handlePresetSelect = async (asset, forMulti = false, variant) => {
     if (selectingRef.current) return;
-    if (isMultiSelecting) {
-      toggleSelectedAsset(asset, `${activeTab}:${asset.id}`);
+    const selectionKey = `${activeTab}:${asset.id}`;
+    const selected = selectedEntriesRef.current.some((entry) => entry.key === selectionKey);
+    if (!variant && !selected && asset.variants?.length > 1 && isAssetCompatibleWithSlot(asset, targetSlot)) {
+      setVariantAsset({ asset, forMulti });
+      return;
+    }
+    if (variant) {
+      setVariantAsset(null);
+      asset = withCatalogVariant(asset, variant);
+    }
+    if (isMultiSelecting || forMulti) {
+      toggleSelectedAsset(asset, selectionKey, { enableMulti: forMulti });
       return;
     }
     selectingRef.current = true;
@@ -546,7 +587,10 @@ export function ReferencePickerPopover({
               role="tab"
               aria-selected={activeTab === tab.id}
               className={`omx-ref-picker-tab${activeTab === tab.id ? ' is-active' : ''}`}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => {
+                setActiveTab(tab.id);
+                setVariantAsset(null);
+              }}
             >
               {tab.label}
             </button>
@@ -590,6 +634,33 @@ export function ReferencePickerPopover({
         </div>
       </div>
 
+      {activeTab === 'cloud' ? (
+        <div className="omx-ref-picker-cloud-search">
+          <SearchField
+            placeholder="搜索公共素材"
+            aria-label="搜索公共素材"
+            defaultValue={cloudQuery}
+            onValueChange={handleCloudQuery}
+          />
+        </div>
+      ) : null}
+
+      {variantAsset ? (
+        <div className="omx-ref-picker-cloud-search" role="group" aria-label="选择素材视图">
+          {variantAsset.asset.variants.map((variant) => (
+            <Button
+              key={variant.key}
+              variant="outline"
+              size="sm"
+              onClick={() => void handlePresetSelect(variantAsset.asset, variantAsset.forMulti, variant)}
+            >
+              {VARIANT_LABELS[variant.angle || variant.key] || variant.label || variant.key}
+            </Button>
+          ))}
+          <Button variant="ghost" size="sm" onClick={() => setVariantAsset(null)}>取消</Button>
+        </div>
+      ) : null}
+
       {/* 内容区：本地 Tab 左侧固定「从本地上传」，右侧网格独立纵向滚动（两行可视高度） */}
       <div className="omx-ref-picker-body">
         {/* 左侧固定：从本地上传（仅本地 Tab 呈现，脱离网格不随其滚动） */}
@@ -625,7 +696,7 @@ export function ReferencePickerPopover({
                   <button
                     type="button"
                     className="omx-ref-picker-retry-btn"
-                    onClick={() => ensureReferenceTab(activeTab, fetchTabAssets)}
+                    onClick={() => activeQuery ? setSearchAttempt((n) => n + 1) : ensureReferenceTab(activeTab, fetchTabAssets)}
                   >
                     重试
                   </button>
@@ -668,7 +739,7 @@ export function ReferencePickerPopover({
                           aria-pressed={isSelected}
                           onClick={(e) => {
                             e.stopPropagation();
-                            toggleSelectedAsset(asset, selectionKey, { enableMulti: true });
+                            void handlePresetSelect(asset, true);
                           }}
                         >
                           {isSelected ? selectedOrder : ''}
