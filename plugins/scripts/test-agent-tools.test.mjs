@@ -99,6 +99,56 @@ describe('DSH Agent Tools Unified Test Suite', async () => {
     assert.equal(falseMissingRes.phase, 'argument_consumption');
     assert.ok(falseMissingRes.error.includes('targetId'));
   });
+
+  test('Layer 2 隔离沙箱必须阻断外网 fetch 并在调用结束后恢复', async () => {
+    const originalFetch = globalThis.fetch;
+    const spyCalls = [];
+    globalThis.fetch = async (...args) => {
+      spyCalls.push(args);
+      return new Response('{}', { status: 200 });
+    };
+    try {
+      const fetchTool = {
+        name: 'mock_outbound_fetch_tool',
+        parameters: { type: 'object', properties: {} },
+        execute: async () => {
+          await globalThis.fetch('https://example.invalid/api/v1/skills');
+          return { ok: true };
+        },
+      };
+      const res = await testToolExecution(fetchTool);
+      assert.equal(res.ok, true);
+      assert.equal(spyCalls.length, 0, '沙箱内不应穿透调用外部 globalThis.fetch');
+    } finally {
+      assert.equal(typeof globalThis.fetch, 'function');
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('omnimux-market 工具在隔离沙箱与默认加载配置下不穿透真实外网', async () => {
+    const originalFetch = globalThis.fetch;
+    const spyUrls = [];
+    globalThis.fetch = async (input) => {
+      spyUrls.push(typeof input === 'string' ? input : input?.url || String(input));
+      throw new Error('unexpected real fetch');
+    };
+    try {
+      for (const toolName of ['skillhub_search', 'skillhub_install', 'plugin_search']) {
+        const tool = allToolsMap.get(toolName);
+        assert.ok(tool, `应加载工具 ${toolName}`);
+        const res = await testToolExecution(tool);
+        assert.equal(res.ok, true, `${toolName} 沙箱执行失败: ${res.error}`);
+      }
+      assert.deepEqual(spyUrls, [], 'testToolExecution 不得将市场工具请求穿透到真实 fetch');
+
+      const searchTool = allToolsMap.get('skillhub_search');
+      const directResult = await searchTool.execute({ query: 'pdf', limit: 2 }, { signal: AbortSignal.timeout(1500) });
+      assert.equal(Array.isArray(directResult.items), true);
+      assert.deepEqual(spyUrls, [], 'loader 应为 omnimux-market 注入离线渠道配置，禁止默认访问 api.skillhub.cn');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
 
 describe('Layer 5: 上下文预算棘轮', () => {
