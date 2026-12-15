@@ -62,7 +62,31 @@ export function apply(ctx) {
     }, 'omnimux-bots: layout panelInfo')
   })
 
-  const openSession = sessionId => ctx.uiWorkspace.openSession(sessionId)
+  // Bots can restore their roster before the first Host session list arrives.
+  // A retained session can already open even if it has no catalog row yet.
+  let navigation = 0
+  function openSession(sessionId) {
+    const request = ++navigation
+    const sessions = sessionsSnapshot
+    try {
+      return ctx.uiWorkspace.openSession(sessionId)
+    } catch (error) {
+      if (error?.message !== 'sessions.retain: unknown session ' + sessionId || !sessions?.refresh) throw error
+    }
+
+    const signal = layoutRef?.beginNavigation?.()
+    const current = () => request === navigation && sessionsSnapshot === sessions && !signal?.aborted
+    const unavailable = () => {
+      if (current()) ctx.get('contextMenus')?.notify(t('unavailable'))
+      return false
+    }
+    return sessions.refresh().then(() => {
+      if (!current()) return false
+      if (!Object.hasOwn(sessions.list.getSnapshot().byId, sessionId)) return unavailable()
+      ctx.uiWorkspace.openSession(sessionId)
+      return true
+    }, unavailable)
+  }
   const openWorkspace = (workspaceId, adopt) => ctx.uiWorkspace?.openWorkspace?.(workspaceId, adopt)
   let sessionsSnapshot = null
   const sessionsListeners = new Set()
@@ -241,8 +265,12 @@ export function apply(ctx) {
     function navigate(sessionId, { details, from } = {}) {
       const mounted = sidebar.mounted.getSnapshot()
       if (mounted === sessionId || (from !== undefined && mounted != null && mounted !== '' && mounted !== from)) return
-      pendingDetails = details ? { from, sessionId } : undefined
-      openSession(sessionId)
+      const pending = details ? { from, sessionId } : undefined
+      pendingDetails = pending
+      const recovery = openSession(sessionId)
+      if (pending && recovery) void recovery.then(opened => {
+        if (!opened && pendingDetails === pending) pendingDetails = undefined
+      })
     }
     function revealPendingDetails(sessionId) {
       if (pendingDetails?.sessionId !== sessionId || sidebar.mounted.getSnapshot() !== sessionId) return

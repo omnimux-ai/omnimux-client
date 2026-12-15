@@ -24,3 +24,12 @@ Reject a missing or skipped required bundle, profile selection loss, duplicate c
 - 撤回后失败：原有重建函数在 RC.2 依赖下将两条相同的已选记录全部过滤，实际返回空列表，断言要求保留一条。
 - 恢复后通过：同一输入保留一条，未选中与显式关闭场景保持关闭。普通加载和共享 Dev 重建两条路径均有覆盖。
 - 覆盖边界：固定输入检查旧状态迁移。操作系统权限授权、真实设备控制及外部模型服务不在这些用例中。
+
+### Bot 列表先于宿主会话目录恢复时首击失败
+
+- 输入范围：首次点击早于目录到达，已有保留引用，等待期间切换会话或面板、快速连点，刷新失败及目标在刷新后仍不存在。
+- 性质：允许已知会话立即打开。仅对宿主明确报告的未知会话复用目录刷新，确认目标存在且导航仍有效后再打开。不得回跳、伪造会话或隐藏其他错误。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js`
+- 撤回后失败：在原有导航函数上运行 Bot navigation waits，第一次点击抛出 `sessions.retain: unknown session cold`。隔离桌面 Golden 05 在中断重启后点击主助理也记录了同类页面异常。
+- 恢复后通过：同一用例按顺序只打开 cold、retained 和 last，失效及刷新失败均反馈不可用。BotInspector 轮换回归同时通过。
+- 兄弟路径：树、详情页和工具卡共用导航入口，群聊视图已单独处理会话目录延迟。
