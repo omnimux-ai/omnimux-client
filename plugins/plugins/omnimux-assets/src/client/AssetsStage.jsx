@@ -2,7 +2,7 @@ import { cloudSaveKey, isCloudAssetSaved } from './cloud-save-flight.js'
 import { permitsCloudAction } from './cloud-feed-helpers.js'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, ConfirmModal, Divider, EmptyState, FilterBar, IconButton, PageHeader, SearchField, Tabs } from 'dsh-ui-kit'
+import { Button, ConfirmModal, EmptyState, FilterBar, IconButton, PageHeader, SearchField, Tabs } from 'dsh-ui-kit'
 import { ChatIcon, GridIcon, ListIcon, PlusIcon } from './icons.jsx'
 import { AddAssetDialog, ASSET_TYPE_KEYS } from './AddAssetDialog.jsx'
 import { AssetBrowse } from './AssetBrowse.jsx'
@@ -14,6 +14,7 @@ import { isRecipeAsset } from './recipe-batch-helpers.js'
 import { RecipeBatchModal } from './RecipeBatchModal.jsx'
 import { AssetTextEditorModal } from './text-editor/AssetTextEditorModal.jsx'
 import { CloudAssetsView } from './CloudAssetsView.jsx'
+import { cleanCloudDisplayText } from './cloud-feed-helpers.js'
 import { cloudAssetToPreviewItem } from './cloud-preview.js'
 import { useCloudSave } from './use-cloud-save.js'
 import { computeEmptyState } from './feed-helpers.js'
@@ -59,7 +60,6 @@ function AssetsHeader(props) {
   return (
     <PageHeader
       title={t('stage.title')}
-      subtitle={t('stage.subtitle')}
     />
   )
 }
@@ -93,7 +93,7 @@ function AssetsActionRow(props) {
             leadingIcon={<ChatIcon />}
             onClick={onOpenProductConversation}
           >
-            {t('product.chatButton') || '对话中添加'}
+            {t('product.chatButton') || '加入对话'}
           </Button>
         </>
       ) : (
@@ -191,7 +191,7 @@ function AssetsFilterBar(props) {
             { id: 'local', label: t('source.local') },
             { id: 'cloud', label: t('source.cloud') },
             { id: 'product', label: t('source.product') || '产品库' },
-            { id: 'generations', label: t('source.generations') || 'AI生成' },
+            { id: 'generations', label: t('source.generations') || 'AI 生成' },
           ]}
           activeId={sourceTab}
           onChange={onSourceTabChange}
@@ -831,7 +831,13 @@ export function AssetsStage(props) {
   // id, which is what the modal's save needs.
   const openCloudPreview = useCallback((asset) => {
     const next = cloudAssetToPreviewItem(asset)
-    if (next) setPreviewTarget(next)
+    if (next) {
+      setPreviewTarget({
+        ...next,
+        title: cleanCloudDisplayText(next.title),
+        text: next.text ? cleanCloudDisplayText(next.text) : '',
+      })
+    }
   }, [])
 
   const selectPreviewVariant = useCallback((variant) => {
@@ -947,7 +953,6 @@ export function AssetsStage(props) {
         onOpenProductConversation={handleOpenProductConversation}
         onOpenImageGeneration={handleOpenImageGeneration}
       />
-      <Divider />
       {/* 吸附栈：一级 Tab + 二级分类行，随整页滚动到顶后固定（骨架契约 §二·补，Issue 1977） */}
       <div className="omx-stage-sticky" ref={railRef}>
       <AssetsFilterBar t={t} feed={feed} sourceTab={sourceTab} onSourceTabChange={setSourceTab} />

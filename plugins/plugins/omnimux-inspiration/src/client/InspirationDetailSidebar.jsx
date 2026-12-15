@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Badge, Button, CopyButton, IconButton } from 'dsh-ui-kit'
+import { Button, CopyButton, IconButton } from 'dsh-ui-kit'
 import { Maximize2, Share, X } from 'lucide-react'
 import { InspirationPostDetail } from './InspirationPostDetail.jsx'
 import { createShareLink, getLocalInspiration, shareRequestPayload } from './api.js'
@@ -191,8 +191,6 @@ export function InspirationDetailSidebar({
 
   if (!row || !item) return null
 
-  const variantLabel = variant !== 'empty' ? t(`variant.${variant}`) : ''
-
   return (
     <aside
       ref={sidebarRef}
@@ -203,7 +201,6 @@ export function InspirationDetailSidebar({
     >
       <div className="omnimux-inspiration-sidebar-header">
         <div className="omnimux-inspiration-sidebar-heading">
-          {variantLabel ? <Badge size="xs" variant="neutral">{variantLabel}</Badge> : null}
           <h2 title={data.title}>{data.title}</h2>
           <CopyButton
             text={data.title}

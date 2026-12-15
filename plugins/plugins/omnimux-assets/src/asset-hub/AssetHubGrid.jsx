@@ -23,15 +23,19 @@ export function AssetHubGrid({
   loading = false,
   error = null,
   isSearching = false,
+  isEn = false,
   onAttach,
   onRetry,
   onClearSearch,
   onPrimaryAction,
 }) {
+  const emptyDict = isEn ? (ASSET_HUB_I18N_SPEC.emptyEn || ASSET_HUB_I18N_SPEC.empty) : ASSET_HUB_I18N_SPEC.empty
+  const actionsDict = isEn ? (ASSET_HUB_I18N_SPEC.actionsEn || ASSET_HUB_I18N_SPEC.actions) : ASSET_HUB_I18N_SPEC.actions
+
   // 1. 全局加载中：骨架卡片波纹占位
   if (loading) {
     return (
-      <div className="omx-hub-grid omx-hub-grid--skeleton" aria-busy="true">
+      <div className="omx-hub-grid omx-hub-grid--skeleton" aria-busy="true" aria-label={isEn ? 'Loading…' : '正在加载…'}>
         {Array.from({ length: 6 }).map((_, i) => (
           <div key={i} className="omx-hub-skeleton-card">
             <div className="omx-hub-skeleton-cover" />
@@ -47,14 +51,14 @@ export function AssetHubGrid({
   if (error) {
     return (
       <div className="omx-hub-state" role="alert">
-        <p className="omx-hub-state__msg">{ASSET_HUB_I18N_SPEC.empty.error}</p>
+        <p className="omx-hub-state__msg">{emptyDict.error}</p>
         <button /* exempt-ui01: asset hub retry button */
           type="button"
           className="omx-hub-state__btn"
           onClick={onRetry}
         >
           <RefreshIcon />
-          <span>{ASSET_HUB_I18N_SPEC.actions.retry}</span>
+          <span>{actionsDict.retry}</span>
         </button>
       </div>
     )
@@ -64,13 +68,13 @@ export function AssetHubGrid({
   if (isSearching && items.length === 0) {
     return (
       <div className="omx-hub-state">
-        <p className="omx-hub-state__msg">{ASSET_HUB_I18N_SPEC.empty.search}</p>
+        <p className="omx-hub-state__msg">{emptyDict.search}</p>
         <button /* exempt-ui01: asset hub clear search button */
           type="button"
           className="omx-hub-state__btn"
           onClick={onClearSearch}
         >
-          <span>{ASSET_HUB_I18N_SPEC.actions.clearSearch}</span>
+          <span>{actionsDict.clearSearch}</span>
         </button>
       </div>
     )
@@ -78,17 +82,17 @@ export function AssetHubGrid({
 
   // 4. 空态
   if (items.length === 0) {
-    let emptyText = ASSET_HUB_I18N_SPEC.empty[activeTab] || '暂无素材'
+    let emptyText = emptyDict[activeTab] || (isEn ? 'No items yet' : '暂无素材')
     let actionBtnLabel = ''
 
     if (activeTab === 'assets') {
-      emptyText = ASSET_HUB_I18N_SPEC.empty.assets
-      actionBtnLabel = ASSET_HUB_I18N_SPEC.actions.upload
+      emptyText = emptyDict.assets
+      actionBtnLabel = actionsDict.upload
     } else if (activeTab === 'inspiration') {
-      emptyText = ASSET_HUB_I18N_SPEC.empty.inspiration
+      emptyText = emptyDict.inspiration
     } else if (activeTab === 'products') {
-      emptyText = ASSET_HUB_I18N_SPEC.empty.products
-      actionBtnLabel = ASSET_HUB_I18N_SPEC.actions.addProduct
+      emptyText = emptyDict.products
+      actionBtnLabel = actionsDict.addProduct
     }
 
     return (

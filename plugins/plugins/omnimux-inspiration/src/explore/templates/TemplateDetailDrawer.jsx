@@ -65,7 +65,7 @@ export function TemplateDetailDrawer({
   const sourceLabel = isEn ? 'Source' : '来源'
   const durationLabel = isEn ? 'Length' : '时长'
   const closeLabel = isEn ? 'Close' : '关闭'
-  const applyLabel = isEn ? 'Use this template' : '用这个模板'
+  const applyLabel = isEn ? 'Use template' : '使用模板'
   const promptLabel = isEn ? 'Prompt' : '提示词'
 
   return (
@@ -126,11 +126,11 @@ export function TemplateDetailDrawer({
                 </div>
               )}
             </div>
-            <div className="omnimux-tpl-drawer-r2-note">
-              {videoError
-                ? (isEn ? 'Preview unavailable' : '预览暂不可用')
-                : (isEn ? 'Template preview' : '模板预览')}
-            </div>
+            {videoError ? (
+              <div className="omnimux-tpl-drawer-r2-note">
+                {isEn ? 'Preview unavailable' : '预览暂不可用'}
+              </div>
+            ) : null}
           </div>
 
           <div className="omnimux-tpl-drawer-right">

@@ -76,9 +76,6 @@ function PopularStarterCard({ starter, t, onCardClick }) {
       </div>
       <div className="omnimux-popular-footer">
         <span className="omnimux-popular-card-title">{t(`guide.popular.${starter.id}.title`)}</span>
-        {starter.type === 'placeholder' && (
-          <span className="omnimux-popular-tag">Coming</span>
-        )}
       </div>
     </button>
   )
@@ -440,7 +437,7 @@ function BlankSessionGuide({
     if (!payload) return
     const id = payload.id || ''
     const title = payload.title || '热门视频'
-    const breakdown = payload.breakdown ? ` · 分镜拆解：${payload.breakdown}` : ''
+    const breakdown = payload.breakdown ? `，分镜拆解：${payload.breakdown}` : ''
     const prompt = `请基于灵感文件 #${id}（${title}${breakdown}），为我的产品对标还原其黄金节奏与分镜镜头。`
 
     handleUnifiedCardApply({

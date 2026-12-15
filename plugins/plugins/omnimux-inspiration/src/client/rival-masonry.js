@@ -651,7 +651,11 @@ function textBodyLines(card, columnWidth) {
  * 反向 import rival-filter.js（后者为 rivalCardTypeOf 引用本文件，
  * 反向即成循环依赖）。
  */
-export const rivalHasPill = (card) => rivalVelocityHasSignal(card?.velocity)
+export const rivalHasPill = (card) => {
+  const tier = String(card?.velocity?.tier || '')
+  if (tier === 'watch' || tier === 'average') return false
+  return rivalVelocityHasSignal(card?.velocity)
+}
 const hasPill = rivalHasPill
 
 /**

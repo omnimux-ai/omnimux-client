@@ -16,7 +16,7 @@ describe('Cloud category row layout and refresh shuffle cache contract', () => {
     assert.match(rowJsx, /omnimux-assets-cloud-row-section/)
     assert.match(rowJsx, /omnimux-assets-cloud-row-header/)
     assert.match(rowJsx, /omnimux-assets-cloud-row-title/)
-    assert.match(rowJsx, /omnimux-assets-cloud-row-desc/)
+    assert.doesNotMatch(rowJsx, /omnimux-assets-cloud-row-desc/)
     assert.match(rowJsx, /omnimux-assets-cloud-row-view-all/)
     assert.match(rowJsx, /omnimux-assets-cloud-row-cards/)
     assert.match(rowJsx, /omnimux-assets-cloud-row-arrow/)

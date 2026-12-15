@@ -122,7 +122,6 @@ ${targetAudience.trim() ? `目标受众：${targetAudience.trim()}\n` : ''}${key
           if (pos === 'hidden') return null
           return (
             <div key={ex.id} className="omnimux-u2v-card" data-pos={pos}>
-              <span className="omnimux-u2v-card-badge">{ex.tag}</span>
               <div className="omnimux-u2v-card-media">
                 <CarouselMedia example={ex} />
               </div>
@@ -133,10 +132,14 @@ ${targetAudience.trim() ? `目标受众：${targetAudience.trim()}\n` : ''}${key
           )
         })}
         <button key="prev-btn" type="button" className="omnimux-u2v-nav-btn prev" onClick={handlePrev} aria-label="Previous example" /* exempt-ui01: carousel nav button */>
-          ‹
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m15 18-6-6 6-6" />
+          </svg>
         </button>
         <button key="next-btn" type="button" className="omnimux-u2v-nav-btn next" onClick={handleNext} aria-label="Next example" /* exempt-ui01: carousel nav button */>
-          ›
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m9 18 6-6-6-6" />
+          </svg>
         </button>
       </div>
       <div className="omnimux-u2v-dots">

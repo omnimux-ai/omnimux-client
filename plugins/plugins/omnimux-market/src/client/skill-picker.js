@@ -404,14 +404,18 @@
         ),
         h("div", { className: "sh-picker-cats" },
           h("div", { className: "sh-picker-tabs", ref: tabsRef, role: "tablist" },
-            pickerTabs.map((tab) => h("button", {
-              key: tab.id,
-              type: "button",
-              role: "tab",
-              className: "sh-picker-tab" + (tabId === tab.id ? " on" : ""),
-              "aria-selected": tabId === tab.id,
-              onClick: () => { setTabId(tab.id); setActiveIndex(0); },
-            }, (tab.labelKey && tr(tab.labelKey)) || tab.name || tab.id)),
+            pickerTabs.map((tab) => {
+              const translated = tab.labelKey ? tr(tab.labelKey) : "";
+              const label = (translated && translated !== tab.labelKey) ? translated : (tab.name || tab.id);
+              return h("button", {
+                key: tab.id,
+                type: "button",
+                role: "tab",
+                className: "sh-picker-tab" + (tabId === tab.id ? " on" : ""),
+                "aria-selected": tabId === tab.id,
+                onClick: () => { setTabId(tab.id); setActiveIndex(0); },
+              }, label);
+            }),
           ),
           tabsOverflow ? h("button", {
             type: "button",
@@ -809,8 +813,8 @@
             className: "sh-active-skill-chip",
             title: activeSkill.name || activeSkill.title || activeSkill.slug
               ? (tr("locale") === "en"
-                ? `Skill: ${activeSkill.name || activeSkill.title || activeSkill.slug}${activeSkill.description || activeSkill.summary ? ` — ${activeSkill.description || activeSkill.summary}` : ""} (Click to remove)`
-                : `技能：${activeSkill.name || activeSkill.title || activeSkill.slug}${activeSkill.description || activeSkill.summary ? ` — ${activeSkill.description || activeSkill.summary}` : ""}（点击可移除）`)
+                ? `Skill: ${activeSkill.name || activeSkill.title || activeSkill.slug}${activeSkill.description || activeSkill.summary ? `: ${activeSkill.description || activeSkill.summary}` : ""} (Click to remove)`
+                : `技能：${activeSkill.name || activeSkill.title || activeSkill.slug}${activeSkill.description || activeSkill.summary ? `：${activeSkill.description || activeSkill.summary}` : ""}（点击可移除）`)
               : (activeSkill.description || activeSkill.summary || (tr("locale") === "en" ? "Active skill (Click to remove)" : "当前技能（点击可移除）")),
             onClick: (e) => {
               const doc = typeof document !== "undefined" ? document.documentElement : null;
@@ -842,8 +846,8 @@
             h("button", {
               type: "button",
               className: "sh-chip-close",
-              title: "移除技能",
-              "aria-label": "移除技能",
+              title: tr("picker.removeSkill") || (tr("locale") === "en" ? "Remove skill" : "移除技能"),
+              "aria-label": tr("picker.removeSkill") || (tr("locale") === "en" ? "Remove skill" : "移除技能"),
               onClick: (e) => {
                 e.stopPropagation();
                 clearActiveSkill();

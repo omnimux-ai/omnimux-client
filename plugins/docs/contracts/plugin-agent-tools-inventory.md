@@ -372,7 +372,7 @@ superseded_by: null
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 主对话或群成员会话可发起或分叉当前 Bot 的后台任务（≤60% 上下文且同目录自动分叉，支持额外 `workdir` 审批），完成后向核验过的目标回报。群成员退出或原目标失效时保留任务结果，不改投私聊 | Bots → 新建后台任务 / `POST /omnimux/bots` (`createTask`) | `omnimux_bot_start_task` | L1 | `Implemented` | 否 (外部目录走审批) |
-| 主对话或群成员会话向本 Bot 在当前对话中的后台任务继续投递，保留活跃子进程。普通委派先保存修订，调度器在原轮结束且允许继续时投递。相同请求重试核对原修订，其他后台任务核对原生会话回执 | 后台任务面板 → 继续发送 / `POST /omnimux/bots/tasks/:taskId/send`（可选 `requestId`） | `omnimux_bot_task_send` | L1 | `Implemented` | 否 |
+| 主对话或群成员会话向本 Bot 在当前对话中的后台任务继续投递（支持 `mode`：`queue` 排队 / `steer` 插话 / `interrupt` 仅打断当前回合再转向并保留运行中作业与收件箱），保留活跃子进程。普通委派先保存修订，调度器在原轮结束且允许继续时投递。相同请求重试核对原修订，其他后台任务核对原生会话回执 | 后台任务面板 → 继续发送 / `POST /omnimux/bots/tasks/:taskId/send`（可选 `requestId`、`mode`） | `omnimux_bot_task_send` | L1 | `Implemented` | 否 |
 | 主对话或群成员会话可停止本 Bot 在当前对话中的后台任务，清理待决审批与子进程并唤醒等待父任务 | 后台任务面板 → 停止任务 / `POST /omnimux/bots/tasks/:taskId/stop` | `omnimux_bot_task_stop` | L1 | `Implemented` | 否 |
 | 主对话或群成员会话可列出本 Bot 在当前对话中的任务 ID、标题、状态与开始时间 | 后台任务列表 / `GET /omnimux/bots/tasks` | `omnimux_bot_task_list` | L2 | `Implemented` | 否 |
 | 主对话或群成员会话可分页读取本 Bot 在当前对话中的后台任务最新回复或持久化报告 | 后台任务详情 → 读取报告 / `GET /omnimux/bots/tasks/:taskId/report` | `omnimux_bot_task_read` | L2 | `Implemented` | 否 |

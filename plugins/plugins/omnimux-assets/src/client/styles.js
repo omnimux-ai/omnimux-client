@@ -389,6 +389,10 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
 .omnimux-assets-list-badge {
   position: static !important;
 }
+.omnimux-assets-list-type {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
 .omnimux-assets-td-desc {
   color: var(--dsw-alias-label-secondary);
   overflow: hidden;
@@ -417,7 +421,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   gap: 4px;
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 16px;
   color: var(--dsw-alias-state-warn-label);
@@ -558,7 +562,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
 }
 .omnimux-assets-list-preview-type {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
 }
 .omnimux-assets-selection {
@@ -579,11 +583,38 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   align-items: center;
 }
 .omnimux-assets-error {
+  position: fixed;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 99999;
+  max-width: min(560px, calc(100vw - 48px));
   margin: 0;
-  padding: 6px 20px;
-  font-size: 12px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-state-error-primary);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-state-error-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  box-shadow: var(--dsw-shadow-lv3);
+  pointer-events: none;
   animation: omnimux-assets-fade-in var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
+}
+.omnimux-assets-form .omnimux-assets-error {
+  position: static;
+  top: auto;
+  left: auto;
+  transform: none;
+  max-width: none;
+  padding: 6px 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 400;
+  pointer-events: auto;
 }
 .omnimux-generations-toast {
   position: fixed;
@@ -850,7 +881,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
 }
 .omnimux-assets-card-progress-pct {
   position: absolute;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-primary);
@@ -873,7 +904,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   right: 10px;
   height: 22px;
   box-sizing: border-box;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 20px;
   padding: 0 8px;
   border-radius: 999px;
@@ -961,7 +992,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   position: absolute;
   bottom: 10px;
   left: 10px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   padding: 1px 7px;
   border-radius: 6px;
@@ -1226,7 +1257,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   white-space: nowrap;
 }
 .omnimux-assets-folder-badge {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
 }
 .omnimux-assets-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -1255,7 +1286,12 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   align-items: center;
   gap: 8px;
 }
-.omnimux-assets-type-sep { color: var(--dsw-alias-border-l2); }
+.omnimux-assets-type-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--dsw-alias-border-l2);
+  flex: none;
+}
 .omnimux-assets-desc-field { flex: 1; min-width: 0; }
 /* ── 表单输入「双重边框」防御 ──
    dsh-ui-kit 的 InputField 由外层 .dshUk-InputField-control 绘制圆角边框，并用
@@ -1412,7 +1448,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   white-space: nowrap;
 }
 .omnimux-assets-modal-badge {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   padding: 1px 7px;
   border-radius: 999px;
@@ -1722,7 +1758,7 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
 }
 .omnimux-assets-cloud-count {
   margin-left: 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-tertiary);
 }
@@ -2336,7 +2372,7 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
 
 .omnimux-assets-cloud-row-cards .omnimux-assets-cloud-desc {
   color: var(--dsw-alias-label-secondary) !important;
-  font-size: 11px;
+  font-size: 12px;
   text-shadow: 0 1px 4px var(--dsw-alias-bg-mask-1);
   margin: 2px 0 0;
   line-height: 1.2;
@@ -2484,6 +2520,10 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   align-items: start;
   width: 100%;
 }
+.omnimux-generations-type-select {
+  margin-left: 6px;
+  flex: none;
+}
 .omnimux-generations-nav-divider {
   width: 1px;
   height: 16px;
@@ -2561,17 +2601,19 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   font-size: 12px;
   text-align: center;
 }
+.omnimux-generation-card-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
 .omnimux-generation-badge {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  font-size: 11px;
+  flex: none;
+  font-size: 12px;
   line-height: 16px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--dsw-alias-bg-base);
-  border: 1px solid var(--dsw-alias-border-l2);
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
 }
 .omnimux-generation-card-meta {
   padding: 0 2px;
@@ -2597,7 +2639,7 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   gap: 6px;
 }
 .omnimux-generation-time {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2696,6 +2738,15 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   gap: 8px;
   flex-wrap: wrap;
 }
+.omnimux-recipe-batch-recipe-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .omnimux-recipe-batch-recipe-badge {
   max-width: 100%;
   overflow: hidden;
@@ -2736,32 +2787,35 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
 .omnimux-recipe-batch-queue-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
   max-height: 280px;
   overflow-y: auto;
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1);
+  padding: 2px 0;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  background: transparent;
 }
 .omnimux-recipe-batch-product-row {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-base);
+  border-radius: 6px;
+  border: none;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  background: transparent;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: background 120ms ease;
   min-width: 0;
+}
+.omnimux-recipe-batch-product-row:last-child {
+  border-bottom: none;
 }
 .omnimux-recipe-batch-product-row:hover {
   background: var(--dsw-alias-interactive-bg-hover);
 }
 .omnimux-recipe-batch-product-row[data-selected="true"] {
   background: var(--dsw-alias-interactive-bg-active);
-  border-color: var(--dsw-alias-brand-primary);
 }
 .omnimux-recipe-batch-checkbox {
   flex: none;
@@ -2814,24 +2868,17 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   align-items: center;
 }
 .omnimux-recipe-batch-media-pill {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 .omnimux-recipe-batch-warn-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--dsw-alias-state-warn-primary);
-  background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-state-warn-label);
 }
 .omnimux-recipe-batch-prefix-row {
@@ -2872,37 +2919,29 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
 .omnimux-recipe-batch-progress-stats {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 12px;
 }
 .omnimux-recipe-batch-stat {
   font-size: 12px;
   line-height: 16px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--dsw-alias-bg-base);
-  border: 1px solid var(--dsw-alias-border-l2);
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
 }
 .omnimux-recipe-batch-stat[data-tone="done"] {
   color: var(--dsw-alias-state-success-primary);
-  border-color: var(--dsw-alias-state-success-primary);
 }
 .omnimux-recipe-batch-stat[data-tone="running"] {
   color: var(--dsw-alias-brand-primary);
-  border-color: var(--dsw-alias-brand-primary);
 }
 .omnimux-recipe-batch-stat[data-tone="failed"] {
   color: var(--dsw-alias-state-error-primary);
-  border-color: var(--dsw-alias-state-error-primary);
 }
 .omnimux-recipe-batch-stat[data-tone="canceled"] {
   color: var(--dsw-alias-state-warn-label);
-  border-color: var(--dsw-alias-state-warn-primary);
 }
 .omnimux-recipe-batch-progress-track {
   width: 100%;
-  height: 6px;
+  height: 4px;
   border-radius: 999px;
   overflow: hidden;
   background: var(--dsw-alias-bg-layer-2);
@@ -2919,10 +2958,12 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   justify-content: space-between;
   gap: 10px;
   padding: 9px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-base);
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  background: transparent;
   min-width: 0;
+}
+.omnimux-recipe-batch-queue-row:last-child {
+  border-bottom: none;
 }
 .omnimux-recipe-batch-queue-main {
   flex: 1 1 auto;
@@ -2947,29 +2988,29 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
 }
 .omnimux-recipe-batch-status-pill {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-tertiary);
 }
 .omnimux-recipe-batch-status-pill[data-status="running"] {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-brand-primary);
   color: var(--dsw-alias-brand-primary);
-  border-color: var(--dsw-alias-brand-primary);
 }
 .omnimux-recipe-batch-status-pill[data-status="done"] {
   color: var(--dsw-alias-state-success-primary);
-  border-color: var(--dsw-alias-state-success-primary);
 }
 .omnimux-recipe-batch-status-pill[data-status="failed"] {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-state-error-primary);
   color: var(--dsw-alias-state-error-primary);
-  border-color: var(--dsw-alias-state-error-primary);
 }
 .omnimux-recipe-batch-status-pill[data-status="canceled"] {
   color: var(--dsw-alias-state-warn-label);
-  border-color: var(--dsw-alias-state-warn-primary);
 }
 .omnimux-recipe-batch-queue-project {
   font-size: 12px;
@@ -2979,12 +3020,12 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   white-space: nowrap;
 }
 .omnimux-recipe-batch-queue-warning {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--dsw-alias-state-warn-label);
 }
 .omnimux-recipe-batch-queue-error {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--dsw-alias-state-error-primary);
 }

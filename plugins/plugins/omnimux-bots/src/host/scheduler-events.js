@@ -17,6 +17,7 @@ export function createSchedulerEvents({
   getState,
   botOf,
   inputBlocked,
+  steeringInterrupts,
   isTaskFinishing,
   waitsForApproval,
   answerText,
@@ -305,6 +306,45 @@ export function createSchedulerEvents({
 
       if (!work || TERMINAL_WORK_STATUSES.has(work.status)) return
 
+      const ackDeliveredForActive = () => {
+        if (!Array.isArray(active.deliveredSeqs)) return active.throughSeq
+        const hasUnreadInterleavedNote = coordDb.listInbox(active.workId, { unreadOnly: true, includeNotes: true })
+          .some(m => m.kind === 'note' && m.seq <= (active.throughSeq ?? 0))
+        if (!hasUnreadInterleavedNote) return active.throughSeq
+        for (const seq of active.deliveredSeqs) {
+          if (Number.isInteger(seq)) {
+            try { coordDb.ackInboxSeq(active.workId, seq) } catch (err) {
+              ctx?.logger?.warn?.('omnimux-bots: failed to ack seq during yield', err)
+            }
+          }
+        }
+        return undefined
+      }
+
+      const steerTok = steeringInterrupts?.get(sessionId)
+      const isSteeringTurnInterrupt = reason?.kind === 'aborted'
+        && !isTaskFinishing?.(sessionId)
+        && (
+          (steerTok && (!steerTok.workId || steerTok.workId === active.workId))
+          || reason?.reason?.reason === 'omnimux-bots/turn-interrupt'
+        )
+      if (isSteeringTurnInterrupt) {
+        if (steerTok) steerTok.consumed = true
+        if (active.claimToken) {
+          coordDb.yieldWork({
+            workId: active.workId,
+            claimToken: active.claimToken,
+            nextStatus: undefined,
+            expectedRevision: active.claimedRevision,
+            expectedInboxSeq: active.claimedInboxSeq,
+            ackThroughSeq: ranForActive ? ackDeliveredForActive() : undefined,
+            releaseOnConflict: true,
+          })
+        }
+        queueMicrotask(() => { void kickScheduler({ workId: active.workId }) })
+        return
+      }
+
       // DSH 0.3 can put the claimed input back before publishing turn/end.
       // A failure of that attempt does not terminate the still-queued job.
       if (activeMsgPendingInInbox && !ranForActive && work.kind !== 'foreground' && work.status !== 'stopping' &&
@@ -315,19 +355,6 @@ export function createSchedulerEvents({
           detail: { sessionId, deliveryKey: active.deliveryKey },
         }))
         return
-      }
-
-      const ackDeliveredForActive = () => {
-        if (!Array.isArray(active.deliveredSeqs)) return active.throughSeq
-        const hasUnreadInterleavedNote = coordDb.listInbox(active.workId, { unreadOnly: true, includeNotes: true })
-          .some(m => m.kind === 'note' && m.seq <= (active.throughSeq ?? 0))
-        if (!hasUnreadInterleavedNote) return active.throughSeq
-        for (const seq of active.deliveredSeqs) {
-          if (Number.isInteger(seq)) {
-            try { coordDb.ackInboxSeq(active.workId, seq) } catch {}
-          }
-        }
-        return undefined
       }
 
       const failed = reason?.kind === 'error' || reason?.kind === 'blocked'

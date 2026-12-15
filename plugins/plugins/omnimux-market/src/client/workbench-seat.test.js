@@ -93,9 +93,9 @@ describe('market workbench seat (sidebar must not claim overlay)', () => {
     assert.match(source, /preserveAspectRatio:\s*"xMidYMid meet"/)
   })
 
-  it('plaza title is 技能/专家 / Skills & Experts', () => {
+  it('plaza title is 技能与专家 / Skills & Experts', () => {
     const source = readFileSync(join(here, 'i18n.js'), 'utf8')
-    assert.match(source, /"plaza.title": "技能\/专家"/)
+    assert.match(source, /"plaza.title": "技能与专家"/)
     assert.match(source, /"plaza.title": "Skills (&|\/) Experts"/)
     assert.doesNotMatch(source, /插件市场/)
     assert.doesNotMatch(source, /Plugin Market/)

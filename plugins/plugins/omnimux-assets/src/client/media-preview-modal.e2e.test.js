@@ -41,6 +41,13 @@ function dshKitStub() {
         title,
         'aria-label': rest['aria-label'],
       }, children)
+    export const DropdownSelect = ({ value, options, onChange, disabled, ...rest }) =>
+      React.createElement('select', {
+        value,
+        disabled,
+        'aria-label': rest['aria-label'],
+        onChange: (e) => onChange?.(e.target.value),
+      }, (options || []).map((o) => React.createElement('option', { key: o.value, value: o.value }, o.label)))
     export const EmptyState = ({ title, description }) =>
       React.createElement('div', { 'data-kit': 'EmptyState' }, title, description)
     export const MediaCard = ({ coverNode, title, subtitle, metaNode, badgeNode, actionsNode, onClick, className = '', ...rest }) =>
@@ -306,7 +313,8 @@ describe('E2E: local & generated video/audio preview modal workflow', () => {
 
       const audioCard = container.querySelector('article[aria-label="Doomer Girl.wav"]')
       assert.equal(audioCard.getAttribute('data-media-kind'), 'audio')
-      assert.equal(audioCard.querySelector('.omnimux-assets-badge')?.textContent, '音频')
+      assert.equal(audioCard.querySelector('.omnimux-assets-badge'), null)
+      assert.ok(audioCard.querySelector('.omnimux-assets-card-placeholder svg'))
 
       await React.act(async () => {
         audioCard.click()

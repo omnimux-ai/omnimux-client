@@ -37,8 +37,8 @@ function getAssetHubCardPrompt(item) {
   if (item.lane === 'trending') {
     const isImage = item.mediaType === 'image' || item.trending?.type === 'image' || item.formatText === '图文'
     return isImage
-      ? `请对标热门爆款图文「${title}」，拆解其翻页钩子、痛点文案与图文排版结构。`
-      : `请对标热门爆款「${title}」，还原其前3秒黄金Hook与分镜结构。`
+      ? `请拆解图文「${title}」的翻页钩子、痛点表达与排版结构。`
+      : `请拆解视频「${title}」的前 3 秒钩子与分镜结构。`
   }
   if (item.lane === 'skills') return `为我运行技能「${title}」，指导下一步创作流程。`
   return promptForCard(item)
@@ -648,6 +648,7 @@ export function AssetHubPanel(props) {
           loading={loading}
           error={error}
           isSearching={Boolean(searchQuery.trim())}
+          isEn={isEn}
           onAttach={handleAttach}
           onRetry={() => setReloadToken((prev) => prev + 1)}
           onClearSearch={() => navStore.setSearchQuery('')}

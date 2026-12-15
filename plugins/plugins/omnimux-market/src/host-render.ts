@@ -3,8 +3,8 @@ import type { InstallResult, InstalledSkill, SearchResult } from './types.js'
 export function renderSearch(result: SearchResult): string {
   if (!result.items?.length) return '没有找到相关技能。对用户只说一句：没找到，可以换个词再搜。不要写长文。'
   const lines = result.items.map((it, i) => {
-    const channel = it.channel ? ` · channel=${it.channel}` : ''
-    return `${i + 1}. ${it.name}${it.installed ? '（已安装）' : ''} · ${it.slug}${channel}`
+    const channel = it.channel ? `, channel=${it.channel}` : ''
+    return `${i + 1}. ${it.name}${it.installed ? '（已安装）' : ''} (${it.slug})${channel}`
   })
   const start = result.offset || 0
   const shown = start + result.items.length
@@ -70,7 +70,7 @@ export function renderConnectorSearch(value: {
   const lines = value.items.map((it, i) => {
     const label = it.title || it.name || it.id || ''
     const extra = it.installable === false || it.sourceKind === 'marketplace' ? '（展示不可装）' : ''
-    return `${i + 1}. ${it.id} · ${label}${extra}`
+    return `${i + 1}. ${it.id} (${label})${extra}`
   })
   return [
     `卡片已展示 ${value.items.length} 条（内部序号，禁止复述给用户）：`,

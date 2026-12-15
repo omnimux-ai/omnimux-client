@@ -47,9 +47,8 @@ describe('AssetBrowse drill-down and sub-media preview contract', () => {
   })
 
   it('drops the media badge for previewable cards and keeps it for the rest', () => {
-    // A rendered thumbnail already states its own type, so the badge is built
-    // only for folders and unclassified files.
-    assert.match(browseJsx, /const badge = kind === 'folder'[\s\S]*?t\('detail\.folder'\)[\s\S]*?t\('detail\.file'\)[\s\S]*?: ''/)
+    // Cover overlay badges are removed across AssetBrowse cards (icons denote folder/audio/file).
+    assert.doesNotMatch(browseJsx, /omnimux-assets-badge/)
     assert.doesNotMatch(browseJsx, /kind === 'image'\s*\n?\s*\?\s*t\('media\.image'\)/)
     assert.doesNotMatch(browseJsx, /kind === 'video'\s*\n?\s*\?\s*t\('media\.video'\)/)
   })
@@ -77,7 +76,7 @@ describe('Asset reveal surface', () => {
     assert.match(iconsJsx, /export function RevealLocationIcon/)
     assert.match(apiJs, /export function revealAssetEntry[\s\S]*?'\/omnimux\/assets\/library\/reveal'/)
     assert.match(localesJs, /'browse\.revealLocation': '打开文件位置'/)
-    assert.match(localesJs, /'browse\.revealLocation': 'Reveal in Finder'/)
+    assert.match(localesJs, /'browse\.revealLocation': 'Show in Folder'/)
   })
 
   it('positions the reveal control beside the badge in the card corner', () => {
@@ -97,7 +96,7 @@ describe('Asset reveal surface', () => {
 describe('AssetBrowse audio/video preview card unification', () => {
   it('renders audio card icon/badge and allows clicking video thumbnail to open modal', () => {
     assert.match(browseJsx, /import\s*\{[^}]*AudioIcon[^}]*PlayIcon[^}]*VideoIcon[^}]*\}\s*from '\.\/icons\.jsx'/)
-    assert.match(browseJsx, /kind === 'audio'\s*\?\s*t\('media\.audio'\)/)
+    assert.match(browseJsx, /kind === 'audio'\s*\n?\s*\?\s*<AudioIcon size=\{22\} \/>/)
     assert.match(browseJsx, /data-media-kind=\{kind\}/)
     assert.match(browseJsx, /className="omnimux-assets-card-video-play"/)
     const videoTagMatch = browseJsx.match(/<video[\s\S]*?\/>/)

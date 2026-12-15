@@ -401,7 +401,21 @@ export function createRuntimeConfig(ctx, { getState, isLocalAgentRoute, warn = (
         description: 'Workspace sandbox with approval prompts on uncertain actions.',
       })
     }
-    return { options: choices, defaultPreset }
+    let defaultPresetName
+    if (defaultPreset) {
+      const matched = choices.find(opt => opt?.value === defaultPreset)
+        ?? rawOptions.find(opt => opt?.value === defaultPreset)
+      defaultPresetName = matched?.name || undefined
+      if (!defaultPresetName && typeof service.resolve === 'function') {
+        try {
+          defaultPresetName = service.resolve(defaultPreset)?.name || undefined
+        } catch (err) {
+          warn(`omnimux-bots: could not resolve default permission preset "${defaultPreset}"`, err)
+        }
+      }
+      if (!defaultPresetName) defaultPresetName = defaultPreset
+    }
+    return { options: choices, defaultPreset, ...(defaultPresetName ? { defaultPresetName } : {}) }
   }
 
   function isNeverApprovalPreset(name) {

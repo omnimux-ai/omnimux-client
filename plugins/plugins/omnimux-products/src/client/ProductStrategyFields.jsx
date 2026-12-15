@@ -142,9 +142,9 @@ function priorityOptions(t) {
   ]
 }
 
-/** `角度 01` — zero-padded from the current position, so a removal reshuffles it. */
+/** `角度 1` — sequentially numbered from 1. */
 function angleIndexText(t, index) {
-  return `${t('strategy.angleIndex')} ${String(index + 1).padStart(2, '0')}`
+  return `${t('strategy.angleIndex')} ${index + 1}`
 }
 
 /**
@@ -414,7 +414,7 @@ export function SegmentRow(props) {
       <IconButton
         variant="ghost"
         size="xs"
-        aria-label={t('remove.confirm')}
+        aria-label={t('strategy.removeItem')}
         onClick={onRemove}
       >
         <CloseIcon size={14} />
@@ -450,7 +450,7 @@ export function CompetitorRow(props) {
       <IconButton
         variant="ghost"
         size="xs"
-        aria-label={t('remove.confirm')}
+        aria-label={t('strategy.removeItem')}
         onClick={onRemove}
       >
         <CloseIcon size={14} />

@@ -107,12 +107,11 @@ export function PostMediaCarousel({
   </article>
 
   return <article className="omnimux-post-media omnimux-post-carousel" data-media-count={assets.length}>
-    <div className="omnimux-post-carousel-head">
-      <span className="omnimux-post-carousel-chip">{copy('carousel')} {assets.length}</span>
-      {someFailed
-        ? <span className="omnimux-post-carousel-warning">{copy('carouselPartial')} {failedCount}</span>
-        : null}
-    </div>
+    {someFailed ? (
+      <div className="omnimux-post-carousel-head">
+        <span className="omnimux-post-carousel-warning">{copy('carouselPartial')} {failedCount}</span>
+      </div>
+    ) : null}
     <div
       className="omnimux-post-carousel-viewport"
       role="group"

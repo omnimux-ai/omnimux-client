@@ -190,28 +190,33 @@ export const TrendingFilterBar = React.memo(function TrendingFilterBar({
           options={toOptions(TRENDING_SORTS, t)}
         />
 
-        <div className="omnimux-trending-view-switch" role="group" aria-label={t('trending.layout.switch') || '浏览格式'}>
-          <button /* exempt-ui01: session-guide 子树不引入 UI Kit，使用等效原生卡片动作按钮 */
-            type="button"
-            className={`omnimux-trending-view-btn${layoutMode === 'grid' ? ' is-active' : ''}`}
-            aria-label={t('trending.layout.grid') || '网格视图'}
-            title={t('trending.layout.grid') || '网格视图'}
-            aria-pressed={layoutMode === 'grid' ? 'true' : 'false'}
-            onClick={() => onLayoutModeChange?.('grid')}
-          >
-            {ICON_VIEW_GRID}
-          </button>
-          <button /* exempt-ui01: session-guide 子树不引入 UI Kit，使用等效原生卡片动作按钮 */
-            type="button"
-            className={`omnimux-trending-view-btn${layoutMode === 'carousel' ? ' is-active' : ''}`}
-            aria-label={t('trending.layout.carousel') || '轮播视图'}
-            title={t('trending.layout.carousel') || '轮播视图'}
-            aria-pressed={layoutMode === 'carousel' ? 'true' : 'false'}
-            onClick={() => onLayoutModeChange?.('carousel')}
-          >
-            {ICON_VIEW_CAROUSEL}
-          </button>
-        </div>
+        {(() => {
+          const isEn = t?.('skills.locale') === 'en' || t?.('locale') === 'en'
+          return (
+            <div className="omnimux-trending-view-switch" role="group" aria-label={t('trending.layout.switch') || (isEn ? 'View format' : '浏览格式')}>
+              <button /* exempt-ui01: session-guide 子树不引入 UI Kit，使用等效原生卡片动作按钮 */
+                type="button"
+                className={`omnimux-trending-view-btn${layoutMode === 'grid' ? ' is-active' : ''}`}
+                aria-label={t('trending.layout.grid') || (isEn ? 'Grid view' : '网格视图')}
+                title={t('trending.layout.grid') || (isEn ? 'Grid view' : '网格视图')}
+                aria-pressed={layoutMode === 'grid' ? 'true' : 'false'}
+                onClick={() => onLayoutModeChange?.('grid')}
+              >
+                {ICON_VIEW_GRID}
+              </button>
+              <button /* exempt-ui01: session-guide 子树不引入 UI Kit，使用等效原生卡片动作按钮 */
+                type="button"
+                className={`omnimux-trending-view-btn${layoutMode === 'carousel' ? ' is-active' : ''}`}
+                aria-label={t('trending.layout.carousel') || (isEn ? 'Carousel view' : '轮播视图')}
+                title={t('trending.layout.carousel') || (isEn ? 'Carousel view' : '轮播视图')}
+                aria-pressed={layoutMode === 'carousel' ? 'true' : 'false'}
+                onClick={() => onLayoutModeChange?.('carousel')}
+              >
+                {ICON_VIEW_CAROUSEL}
+              </button>
+            </div>
+          )
+        })()}
       </div>
     </div>
   )

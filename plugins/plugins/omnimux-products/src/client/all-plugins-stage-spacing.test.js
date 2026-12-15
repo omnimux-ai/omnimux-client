@@ -8,13 +8,14 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, '../../../../plugins')
 
 describe('All Plugins Stage Spacing & Hierarchy Contract (Issue #307)', () => {
-  it('omnimux-inspiration defines subtitle, ActionRow, and 0 20px 24px stage padding', () => {
+  it('omnimux-inspiration defines PageHeader, ActionRow, and 0 20px 24px stage padding', () => {
     const zh = readFileSync(join(ROOT, 'omnimux-inspiration/src/client/locales.js'), 'utf8')
     const stage = readFileSync(join(ROOT, 'omnimux-inspiration/src/client/InspirationStage.jsx'), 'utf8')
     const styles = readFileSync(join(ROOT, 'omnimux-inspiration/src/client/styles.js'), 'utf8')
 
     assert.match(zh, /'subtitle':/)
-    assert.match(stage, /subtitle=\{t\('subtitle'\)\}/)
+    assert.match(stage, /<PageHeader/)
+    assert.doesNotMatch(stage, /subtitle=\{t\('subtitle'\)\}/)
     assert.match(styles, /padding:\s*0 20px 24px/)
     assert.match(styles, /\.omnimux-inspiration-action-row\s*\{[^}]*padding-top:\s*8px/)
   })

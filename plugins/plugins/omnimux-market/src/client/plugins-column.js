@@ -156,7 +156,7 @@ function resolvePluginBadge(plugin, isEn, tr) {
     };
   }
   return {
-    className: "sh-tag green",
+    className: "sh-tag builtin-quiet",
     text: translateSafe(tr, "pluginsColumn.builtinBadge", isEn ? "Built-in" : "已内置"),
   };
 }

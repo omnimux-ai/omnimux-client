@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, EmptyState } from 'dsh-ui-kit'
+import { Button, DropdownSelect, EmptyState } from 'dsh-ui-kit'
 import { CheckIcon, CopyIcon, ChatIcon, PlayIcon, AudioIcon, PlusIcon, GridIcon } from './icons.jsx'
 import { listArtifacts, artifactPreviewUrl, createAsset } from './api.js'
 import { ASSETS_CHANGED_EVENT, subscribeAssetsChanged } from './assets-events.js'
@@ -41,6 +41,12 @@ export function GenerationsCategoryNav(props) {
     onTypeChange,
   } = props
 
+  const typeOptions = GENERATION_TYPES.map((item) => ({
+    value: item.id,
+    label: t(item.labelKey) || item.defaultLabel,
+  }))
+  const typeLabel = t('generations.typeLabel') || '格式'
+
   return (
     <div className="omnimux-assets-local-nav" role="group" aria-label={t('generations.nav.label') || '生成素材分类'}>
       <div className="omnimux-assets-local-nav-row">
@@ -60,23 +66,14 @@ export function GenerationsCategoryNav(props) {
           )
         })}
 
-        <div className="omnimux-generations-nav-divider" role="separator" />
-
-        {GENERATION_TYPES.map((item) => {
-          const label = t(item.labelKey) || item.defaultLabel
-          return (
-            <Button
-              key={item.id}
-              variant="ghost"
-              size="sm"
-              className="omnimux-assets-cloud-chip"
-              aria-pressed={filterType === item.id ? 'true' : 'false'}
-              onClick={() => onTypeChange?.(item.id)}
-            >
-              {label}
-            </Button>
-          )
-        })}
+        <DropdownSelect
+          className="omnimux-generations-type-select"
+          prefix={typeLabel}
+          aria-label={typeLabel}
+          value={filterType}
+          options={typeOptions}
+          onChange={(val) => onTypeChange?.(val)}
+        />
       </div>
     </div>
   )
@@ -194,9 +191,6 @@ export function GenerationCard({
             }}
           />
         )}
-        <span className={`omnimux-generation-badge omnimux-generation-badge-${sourceKey}`}>
-          {sourceLabel}
-        </span>
       </div>
 
       <div className="omnimux-generation-card-meta">
@@ -204,9 +198,14 @@ export function GenerationCard({
           {artifact.title || t('generations.untitled') || '未命名生成物'}
         </h4>
         <div className="omnimux-generation-card-footer">
-          <span className="omnimux-generation-time">
-            {formatRelative(artifact.created_at)}
-          </span>
+          <div className="omnimux-generation-card-sub">
+            <span className="omnimux-generation-time">
+              {formatRelative(artifact.created_at)}
+            </span>
+            <span className={`omnimux-generation-badge omnimux-generation-badge-${sourceKey}`}>
+              {sourceLabel}
+            </span>
+          </div>
           <div
             className="omnimux-generation-actions"
             onClick={(e) => e.stopPropagation()}
@@ -644,7 +643,7 @@ export function GenerationsView(props) {
       <div className="omnimux-assets-empty-wrap">
         <EmptyState
           title={t('generations.empty.title') || '暂无生成的素材'}
-          description={t('generations.empty.desc') || '来自智能体助手、独立生图与创作画布的生成物将自动收敛到这里。'}
+          description={t('generations.empty.desc') || '对话、生图和画布产出的作品会自动汇总在这里。'}
         />
       </div>
     )

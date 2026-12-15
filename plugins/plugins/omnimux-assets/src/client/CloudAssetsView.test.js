@@ -93,8 +93,8 @@ describe('Cloud second level follows the catalog data', () => {
   })
 
   it('names the new 素材 category in both dictionaries', () => {
-    assert.equal(zh['cloud.category.material'], '素材')
-    assert.equal(en['cloud.category.material'], 'Material')
+    assert.equal(zh['cloud.category.material'], '特效素材')
+    assert.equal(en['cloud.category.material'], 'Elements')
     assert.equal(zh['cloud.subcategory.green-screen'], '绿幕')
     assert.equal(zh['cloud.subcategory.hook'], '钩子')
     assert.equal(zh['cloud.subcategory.graphic-design'], '平面设计')
@@ -203,7 +203,7 @@ describe('every shelf in the shipped catalog has a label', () => {
 describe('Cloud text card renders the text, not a placeholder plate', () => {
   it('branches the card body on the row kind', () => {
     // 导入行现在也带上取图阶梯的两个纯函数（#3879）。
-    assert.match(viewJsx, /import \{ cloudAudioTheme, cloudCardKind, coverLadderOf, isOfficialVoicePreviewAsset, isOfficialVoicePreviewPlayable, nextLadderStep, permitsCloudAction \} from '\.\/cloud-feed-helpers\.js'/)
+    assert.match(viewJsx, /import \{ cleanCloudDisplayText, cloudAudioTheme, cloudCardKind, coverLadderOf, isOfficialVoicePreviewAsset, isOfficialVoicePreviewPlayable, nextLadderStep, permitsCloudAction \} from '\.\/cloud-feed-helpers\.js'/)
     assert.match(viewJsx, /const kind = cloudCardKind\(asset\)/)
     assert.match(viewJsx, /className=\{`omnimux-assets-card omnimux-assets-cloud-card omnimux-assets-cloud-card--\$\{kind\}`\}/)
     assert.match(viewJsx, /data-kind=\{kind\}/)
@@ -215,8 +215,8 @@ describe('Cloud text card renders the text, not a placeholder plate', () => {
   })
 
   it('shows the description on text and voice rows only', () => {
-    assert.match(viewJsx, /\{kind === 'media' \|\| asset\.description === '' \? null : \(/)
-    assert.match(viewJsx, /<p className="omnimux-assets-cloud-desc" title=\{asset\.description\}>\{asset\.description\}<\/p>/)
+    assert.match(viewJsx, /\{kind === 'media' \|\| displayDescription === '' \? null : \(/)
+    assert.match(viewJsx, /<p className="omnimux-assets-cloud-desc" title=\{displayDescription\}>\{displayDescription\}<\/p>/)
     assert.doesNotMatch(viewJsx, /showsDescription/)
   })
 
@@ -497,7 +497,7 @@ describe('Cloud card hover cluster holds the two product actions', () => {
     assert.equal(en['cloud.action.saved'], undefined)
     assert.equal(en['cloud.save.saved'], undefined)
     assert.equal(zh['card.saveToLocal'], '收藏到本地')
-    assert.equal(en['card.saveToLocal'], 'Save to Local')
+    assert.equal(en['card.saveToLocal'], 'Save to local')
     assert.equal(zh['card.savedToLocal'], '已收藏')
     assert.equal(en['card.savedToLocal'], 'Saved')
     assert.equal(typeof zh['error.saveFailed'], 'string')
@@ -550,7 +550,7 @@ describe('Cloud card opens the preview', () => {
     assert.match(viewJsx, /onClick=\{openPreview\}/)
     assert.match(viewJsx, /aria-label=\{previewLabel\}/)
     assert.match(viewJsx, /onKeyDown=\{activateRowKeydown\(openPreview\)\}/)
-    assert.match(viewJsx, /const previewLabel = `\$\{asset\.name\} \$\{t\('card\.view'\)\}`/)
+    assert.match(viewJsx, /const previewLabel = `\$\{displayName\} \$\{t\('card\.view'\)\}`/)
   })
 
   it('hands the preview handler down from the view to every card', () => {
@@ -766,7 +766,7 @@ describe('Cloud card play surface tooltip (Issue #3058 PM copy fix)', () => {
   it('mirrors the approved aria template onto title so hover shows 名称 · 试听/停止', () => {
     // PM 核定：title 与 aria-label 同一逐字模板 `${name} · 试听|停止`，
     // 播放中模板切「停止」，未出播放键的行不带 title。
-    assert.match(viewJsx, /aria-label=\{canPlay \? `\$\{asset\.name\} \$\{playing \? t\('cloud\.action\.pause'\) : t\('cloud\.action\.play'\)\}` : undefined\}/)
-    assert.match(viewJsx, /title=\{canPlay \? `\$\{asset\.name\} \$\{playing \? t\('cloud\.action\.pause'\) : t\('cloud\.action\.play'\)\}` : undefined\}/)
+    assert.match(viewJsx, /aria-label=\{canPlay \? `\$\{displayName\} \$\{playing \? t\('cloud\.action\.pause'\) : t\('cloud\.action\.play'\)\}` : undefined\}/)
+    assert.match(viewJsx, /title=\{canPlay \? `\$\{displayName\} \$\{playing \? t\('cloud\.action\.pause'\) : t\('cloud\.action\.play'\)\}` : undefined\}/)
   })
 })

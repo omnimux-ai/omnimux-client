@@ -356,18 +356,20 @@ describe('rival-masonry — rivalPlacements 最短列放置', () => {
 describe('rival-masonry — R4 胶囊行判据收敛（复审 ①）', () => {
 
   it('velocity 结构化描述（vph/multiplier 无 text）→ 也判为可渲染胶囊（#3113 服务端事实形态）', () => {
-    assert.equal(rivalHasPill({ card_type: 'text', velocity: { tier: 'watch', confidence: 'measured', vph: 320 } }), true,
-      'structured hourly descriptor renders a pill')
+    assert.equal(rivalHasPill({ card_type: 'text', velocity: { tier: 'rising', confidence: 'measured', vph: 320 } }), true,
+      'structured high-signal hourly descriptor renders a pill')
+    assert.equal(rivalHasPill({ card_type: 'text', velocity: { tier: 'watch', confidence: 'measured', vph: 320 } }), false,
+      'routine watch tier omits the cover pill')
     assert.equal(rivalHasPill({ card_type: 'text', velocity: { tier: 'relative', confidence: 'relative', multiplier: 4.2 } }), true,
       'relative tier renders a pill too')
-    assert.equal(rivalHasPill({ card_type: 'text', velocity: { tier: 'watch' } }), false,
+    assert.equal(rivalHasPill({ card_type: 'text', velocity: { tier: 'hot' } }), false,
       'a descriptor with no numbers reads as no pill')
     assert.equal(rivalHasPill({ card_type: 'text', velocity: {} }), false,
       'an empty object still reserves nothing')
     assert.equal(rivalHasPill({ card_type: 'text', velocity: null }), false)
-    const structured = rivalCardHeightPx({ card_type: 'text', title: TEXT_SHORT, velocity: { tier: 'watch', confidence: 'measured', vph: 320 } }, 220)
+    const structured = rivalCardHeightPx({ card_type: 'text', title: TEXT_SHORT, velocity: { tier: 'rising', confidence: 'measured', vph: 320 } }, 220)
     const baseline = rivalCardHeightPx({ card_type: 'text', title: TEXT_SHORT }, 220)
-    assert.ok(structured > baseline || (structured === baseline && rivalCardHeightPx({ card_type: 'text', title: TEXT_LONG, velocity: { tier: 'watch', vph: 320 } }, 220) > rivalCardHeightPx({ card_type: 'text', title: TEXT_LONG }, 220)),
+    assert.ok(structured > baseline || (structured === baseline && rivalCardHeightPx({ card_type: 'text', title: TEXT_LONG, velocity: { tier: 'rising', vph: 320 } }, 220) > rivalCardHeightPx({ card_type: 'text', title: TEXT_LONG }, 220)),
       'the predicate and the height estimator must agree on a structured pill')
   })
 
@@ -394,8 +396,10 @@ describe('rival-masonry — R4 胶囊行判据收敛（复审 ①）', () => {
       assert.equal(rivalHasPill({ ...bare, velocity }), false,
         `predicate agrees: ${JSON.stringify(velocity)} has no pill`)
     }
-    assert.equal(rivalHasPill({ ...bare, velocity: { tier: 'average', confidence: 'average', vph: 200 } }), true,
-      'vph=200 is the inclusive floor of the rate family')
+    assert.equal(rivalHasPill({ ...bare, velocity: { tier: 'rising', confidence: 'measured', vph: 200 } }), true,
+      'vph=200 is the inclusive floor of the rate family for high-signal tiers')
+    assert.equal(rivalHasPill({ ...bare, velocity: { tier: 'average', confidence: 'average', vph: 200 } }), false,
+      'routine average tier omits cover pill')
   })
 
   it('velocity.text 非空 → 预留 36px（正向钉住，防反向回归）', () => {

@@ -196,7 +196,7 @@ test('popular starters render 4 cards and marketing insight modal flows draft in
     const reqTags = document.querySelectorAll('.omnimux-insight-required-tag')
     assert.ok(reqTags.length >= 1, 'required tags should be rendered')
     const optTags = document.querySelectorAll('.omnimux-insight-optional-tag')
-    assert.ok(optTags.length >= 1, 'optional tags should be rendered')
+    assert.equal(optTags.length, 0, 'optional pills should be omitted')
 
     // 4. 未填必填项直接提交，触发校验提示
     await click('.omnimux-insight-submit')
@@ -278,7 +278,7 @@ test('marketing insight modal flows draft into input when mounted directly', asy
     const reqTags = document.querySelectorAll('.omnimux-insight-required-tag')
     assert.ok(reqTags.length >= 1, 'required tags should be rendered')
     const optTags = document.querySelectorAll('.omnimux-insight-optional-tag')
-    assert.ok(optTags.length >= 1, 'optional tags should be rendered')
+    assert.equal(optTags.length, 0, 'optional pills should be omitted')
 
     await click('.omnimux-insight-submit')
     await render()

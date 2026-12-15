@@ -342,7 +342,7 @@ export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved
               <h3 className="omnimux-assets-modal-title" title={item.title}>
                 {item.title}
               </h3>
-              {item.extension ? (
+              {item.extension && !String(item.title || '').toLowerCase().endsWith(`.${String(item.extension).toLowerCase()}`) ? (
                 <span className="omnimux-assets-modal-badge">
                   {String(item.extension).toUpperCase()}
                 </span>

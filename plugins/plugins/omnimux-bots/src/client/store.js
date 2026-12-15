@@ -585,8 +585,9 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     applyGroupGoal(roomId, payload) {
       return mutateSubroute(`groups/${encodeURIComponent(roomId)}/goal`, payload ?? {}, 'POST')
     },
-    sendTask(taskId, { text, steer = true } = {}) {
-      return sendMutation({ text, steer }, `tasks/${encodeURIComponent(taskId)}/send`)
+    sendTask(taskId, { text, steer = true, mode } = {}) {
+      const payload = mode !== undefined ? { text, steer, mode } : { text, steer }
+      return sendMutation(payload, `tasks/${encodeURIComponent(taskId)}/send`)
     },
     stopTask(taskId, { reason } = {}) {
       return postSubroute(`tasks/${encodeURIComponent(taskId)}/stop`, reason !== undefined ? { reason } : {})
@@ -743,6 +744,86 @@ export function isNeverPermissionPreset(preset) {
   }
   const clean = String(preset ?? '').trim()
   return clean === 'danger-full-access' || clean === 'never'
+}
+
+/**
+ * Format the default permission option label with the host-resolved default preset name when known.
+ */
+export function formatDefaultPermissionLabel(permissionsCatalog, t) {
+  const defaultPreset = permissionsCatalog?.defaultPreset
+  const options = Array.isArray(permissionsCatalog?.options) ? permissionsCatalog.options : empty
+  const matched = defaultPreset ? options.find(opt => opt?.value === defaultPreset) : undefined
+  const name = permissionsCatalog?.defaultPresetName || matched?.name || defaultPreset
+  if (!name || String(name).trim().toLowerCase() === 'default') return t('permissionDefault')
+  return t('permissionDefaultNamed', { name })
+}
+
+/**
+ * Filter active works to exclude entries already backed by a task in `tasks`, preventing duplicate counts and cards.
+ */
+export function dedupWorksForTasks(works, tasks) {
+  const workList = Array.isArray(works) ? works : empty
+  const taskList = Array.isArray(tasks) ? tasks : empty
+  if (workList.length === 0 || taskList.length === 0) return workList
+  const workIds = new Set()
+  const sessionIds = new Set()
+  for (const task of taskList) {
+    if (!task) continue
+    if (task.workId) workIds.add(task.workId)
+    if (task.id) workIds.add(`task:${task.id}`)
+    if (task.sessionId) sessionIds.add(task.sessionId)
+  }
+  return workList.filter(work => {
+    if (!work) return false
+    if (work.workId && workIds.has(work.workId)) return false
+    if (work.sessionId && sessionIds.has(work.sessionId)) return false
+    return true
+  })
+}
+
+/**
+ * Partition a Bot's valid tasks into expanded items (active + latest terminal + selected historical)
+ * and folded older terminal task count.
+ */
+export function partitionSidebarTasks(tasks, selectedSessionId, { limit = 3, expanded = false } = {}) {
+  const list = Array.isArray(tasks) ? tasks.filter(Boolean) : empty
+  const active = []
+  const indexedTerminal = []
+  list.forEach((task, index) => {
+    if (isActiveTask(task)) active.push(task)
+    else indexedTerminal.push({ task, index })
+  })
+  indexedTerminal.sort((a, b) => {
+    const tsDiff = (b.task.endedAt ?? b.task.updatedAt ?? b.task.startedAt ?? 0)
+      - (a.task.endedAt ?? a.task.updatedAt ?? a.task.startedAt ?? 0)
+    return tsDiff !== 0 ? tsDiff : (b.index - a.index)
+  })
+  const sortedTerminal = indexedTerminal.map(item => item.task)
+  const recentTerminal = sortedTerminal.slice(0, limit)
+  const olderTerminal = sortedTerminal.slice(limit)
+  const isSelectedTask = task => Boolean(selectedSessionId && (
+    task.sessionId === selectedSessionId
+    || (task.segments ?? []).some(part => part?.sessionId === selectedSessionId)
+  ))
+  if (expanded) {
+    return { visible: [...active, ...sortedTerminal], hiddenCount: 0, totalOlderCount: olderTerminal.length }
+  }
+  const keptOlder = olderTerminal.filter(isSelectedTask)
+  return {
+    visible: [...active, ...recentTerminal, ...keptOlder],
+    hiddenCount: olderTerminal.length - keptOlder.length,
+    totalOlderCount: olderTerminal.length,
+  }
+}
+
+/**
+ * Format elapsed waiting time since `sinceMs` using localized sec/min units.
+ */
+export function formatWaitingDuration(sinceMs, t, nowMs = Date.now()) {
+  if (typeof sinceMs !== 'number' || !Number.isFinite(sinceMs) || sinceMs <= 0) return ''
+  const seconds = Math.max(0, Math.floor((nowMs - sinceMs) / 1000))
+  if (seconds < 60) return t('waitingElapsedSec', { seconds })
+  return t('waitingElapsedMin', { minutes: Math.floor(seconds / 60) })
 }
 
 export function ownSession(bots, sessionId) {

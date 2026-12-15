@@ -305,9 +305,9 @@ test('E2E 旅程二（平铺仓库）：详情只挂「技能」块，52 条中�
   assert.equal(AMAZON.source.path, '.')
   assert.equal(byClass(view, 'ws-detail-source-value')[0].children[0], AMAZON.source.repo)
 
-  // 规则 / Agent 为空 → 只剩「技能」一块，空块连标题一起不渲染
+  // 规则 / Agent 为空 → 只剩「技能」一块，且省略冗长辅助提示文案
   assert.deepEqual(texts(byClass(view, 'ws-suite-block-title')), [lookup('suite.section.skills')])
-  assert.deepEqual(texts(byClass(view, 'ws-suite-block-hint')), [lookup('suite.section.skillsHint')])
+  assert.deepEqual(texts(byClass(view, 'ws-suite-block-hint')), [])
   assert.equal(byClass(view, 'ws-suite-item').length, AMAZON.suite.skills.length)
 
   // 每条技能卡渲染中文标题 + 中文说明，逐条与目录数据一致

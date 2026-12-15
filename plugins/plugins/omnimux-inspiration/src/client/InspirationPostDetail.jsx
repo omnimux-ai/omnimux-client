@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Badge, Button, CopyButton, Drawer, IconButton, InputField, Tabs, createPortalSafe } from 'dsh-ui-kit'
+import { Button, CopyButton, Drawer, IconButton, InputField, Tabs, createPortalSafe } from 'dsh-ui-kit'
 import { ArrowRight, Check, ChevronLeft, ChevronRight, ExternalLink, FileText, Film, Minus, Plus, RotateCcw, Sparkles, X, ZoomIn } from 'lucide-react'
 import { getPostBody, getPostMedia, analysisTargetKey, getTargetAnalysis, hasLegacyAnalysis, getBodyTranslation, analysisDirections, hasRunningAnalysis, decideAnalysisPollOutcome, detectPostVariant, headlessStageLocaleKey, matchHeadlessSkillEvent, samePostIdentity, stablePostKey, isTargetMediaCompatible, assessPromotionDraft } from './post-detail.js'
 import { getInspirationPreviewData, parseDocAnalysis, renderPlainBreakdownText, scriptCopyText, deconstructionCopyText } from './inspiration-preview-data.js'
@@ -680,7 +680,7 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
   const stageText = t(headlessStageLocaleKey(liveStage?.stage, liveStage?.status))
 
   const safeSourceHref = safeExternalHttpHref(item.source_url)
-  const authorNode = <div className="omnimux-post-author"><div className="omnimux-post-avatar" aria-hidden="true">{(preview.creator.name || preview.title).slice(0, 1)}</div><div><strong>{preview.creator.name || copy('unknownAuthor')}</strong><div className="omnimux-post-meta">{preview.creator.handle && <span>@{preview.creator.handle}</span>}<Badge size="xs" variant="neutral">{formatPlatformName(preview.platform, t)}</Badge><span>{preview.publishedAt || preview.createdAt}</span></div></div>{safeSourceHref && <a className="omnimux-post-source-link" href={safeSourceHref} target="_blank" rel="noopener noreferrer" aria-label={copy('openSource')}><ExternalLink size={16} /></a>}</div>
+  const authorNode = <div className="omnimux-post-author"><div className="omnimux-post-avatar" aria-hidden="true">{(preview.creator.name || preview.title).slice(0, 1)}</div><div><strong>{preview.creator.name || copy('unknownAuthor')}</strong><div className="omnimux-post-meta">{preview.creator.handle && <span>@{preview.creator.handle}</span>}<span className="omnimux-post-platform-text">{formatPlatformName(preview.platform, t)}</span><span>{preview.publishedAt || preview.createdAt}</span></div></div>{safeSourceHref && <a className="omnimux-post-source-link" href={safeSourceHref} target="_blank" rel="noopener noreferrer" aria-label={copy('openSource')}><ExternalLink size={16} /></a>}</div>
 
   const bodyNode = body ? <article className="omnimux-post-original" data-reference="body">
     <div className={`omnimux-post-body ${expanded ? 'is-expanded' : ''}`}>{expanded || displayedBody.length <= 420 ? displayedBody : `${displayedBody.slice(0, 420)}…`}</div>
@@ -757,7 +757,6 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
           {[{ scope: 'post' }, ...(body ? [{ scope: 'body' }] : []), ...media.map(asset => ({ scope: 'media', media_index: asset.index }))].map(value => <Button key={analysisTargetKey(value)} size="sm" variant={key === analysisTargetKey(value) ? 'secondary' : 'ghost'} aria-pressed={key === analysisTargetKey(value)} onClick={() => chooseTarget(value)}>{targetLabel(value)}</Button>)}
         </div>
         <div className="omnimux-post-analysis-scroll">
-          <h2 className="omnimux-post-scope-title">{targetLabel(target)}</h2>
           {analysisService?.unavailable && <p className="omnimux-post-help" role="status">{copy('serviceReadFailed')}</p>}
           {servicePending && <div className="omnimux-post-service-recovery">
             <p className="omnimux-post-help" role="status">{copy('servicePending')}</p>
@@ -781,7 +780,7 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
           {analyzing && <div role="status" className="omnimux-post-live-stage" data-stage={liveStage?.stage || 'running'}><span className="omnimux-post-live-dot" aria-hidden="true" /><span>{stageText}</span></div>}
           {record?.status === 'partial' && <p className="omnimux-post-warning" role="status">{copy('partial')}</p>}
           {selectedResult && <div className="omnimux-post-result" data-analysis-scope={key}>
-            <div className="omnimux-post-section-heading omnimux-inspiration-deconstruct-heading"><span className="omnimux-post-meta"><span>{cloudCatalogResult ? copy('cloudCatalogResult') : historicalResult ? copy('historical') : copy('modelResult')}</span>{!cloudCatalogResult && !historicalResult && record?.model ? <span className="omnimux-post-model-tag">{record.model}</span> : null}</span><CopyButton text={deconstructionCopyText(getInspirationPreviewData({ analysis: selectedResult })) || selectedResult.summary || ''} label={t('modal.deconstruction.copy')} size="sm" variant="ghost" /></div>
+            <div className="omnimux-post-section-heading omnimux-inspiration-deconstruct-heading"><span className="omnimux-post-meta"><span>{cloudCatalogResult ? copy('cloudCatalogResult') : historicalResult ? copy('historical') : copy('modelResult')}</span></span><CopyButton text={deconstructionCopyText(getInspirationPreviewData({ analysis: selectedResult })) || selectedResult.summary || ''} label={t('modal.deconstruction.copy')} size="sm" variant="ghost" /></div>
             <AnalysisResult result={selectedResult} t={t} onSeek={seconds => seek(seconds)} />
             {record?.status === 'done' && record?.source === 'live' && <ReferenceButton disabled={saving} t={t} selected={hasReference({ kind: 'analysis', ...target })} onClick={() => toggleReference({ kind: 'analysis', ...target, input_fingerprint: record.input_fingerprint, result_snapshot: record.result })} />}
           </div>}

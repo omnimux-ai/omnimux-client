@@ -18,7 +18,8 @@ import {
 import { MemoryPanel } from './MemoryPanel.jsx'
 import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
 import {
-  approvalsForChat, askStateLabelKey, cancelCauseLabelKey, isActiveTask, isMainBot, isNeverPermissionPreset, ownSession,
+  approvalsForChat, askStateLabelKey, cancelCauseLabelKey, formatDefaultPermissionLabel,
+  formatWaitingDuration, isActiveTask, isMainBot, isNeverPermissionPreset, ownSession,
   pausedWorksForBot, resolveApprovalReason, stoppedWorksForBot, worksForBot,
 } from './store.js'
 import {
@@ -38,6 +39,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const statuses = useSessionStatus(state => state)
   const status = statuses?.get?.(sessionId)
   const botsClient = botsClientProp ?? hooks?.bots
+  const resolvedReadCatalogs = readCatalogs ?? botsClient?.readCatalogs
 
   const [activeTab, setActiveTab] = useState('overview')
   const [newTask, setNewTask] = useState(false)
@@ -95,15 +97,15 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   }
 
   useEffect(() => {
-    if (activeTab !== 'settings' || typeof readCatalogs !== 'function') return
+    if (activeTab !== 'settings' || typeof resolvedReadCatalogs !== 'function') return
     let cancelled = false
-    readCatalogs({ fresh: true, fit: true }).then(data => {
+    resolvedReadCatalogs({ fresh: true, fit: true }).then(data => {
       if (!cancelled && data) setCatalogs(data)
     }).catch(err => {
       if (!cancelled) console.debug?.('omnimux-bots: inspector catalog load skipped', err?.code ?? err?.message)
     })
     return () => { cancelled = true }
-  }, [activeTab, readCatalogs])
+  }, [activeTab, resolvedReadCatalogs])
 
   const modelOptions = useMemo(
     () => buildModelOptions(catalogs.models, match?.bot?.model, t),
@@ -157,7 +159,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     const raw = catalogs.permissions?.options?.length
       ? catalogs.permissions.options
       : PERMISSION_PRESETS.map(value => ({ value, name: value }))
-    const opts = [{ value: '', label: t('permissionDefault') }]
+    const opts = [{ value: '', label: formatDefaultPermissionLabel(catalogs.permissions, t) }]
     const seen = new Set([''])
     const isBotPrivate = match?.bot?.private === true
     for (const item of raw) {
@@ -655,9 +657,27 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       {(botWorks.length > 0 || (waitingEntry?.waits?.length ?? 0) > 0) && <div className="omx-bot-card">
         <span className="omx-task-section-title">{t('delegations')}</span>
         {waitingEntry?.waits?.length > 0 && (
-          <p className="omx-bot-caption">
-            {`${t('waitingFor')}: ${waitingEntry.waits.map(w => w.name ?? w.to ?? w.room ?? w.id).join(', ')}`}
-          </p>
+          <div className="omx-waiting-detail-list">
+            {waitingEntry.waits.map(wait => {
+              const targetLabel = wait.name ?? wait.to ?? wait.room ?? wait.id
+              const summary = wait.kind === 'approval'
+                ? t('waitingApprovalItem', { reason: wait.title || targetLabel })
+                : t('waitingWorkItem', { target: targetLabel })
+              const dur = formatWaitingDuration(wait.since, t)
+              return (
+                <div key={wait.id} className="omx-close-guard-row">
+                  <span className="omx-bot-caption">
+                    {[summary, wait.ref ? `#${wait.ref}` : '', dur].filter(Boolean).join(' ')}
+                  </span>
+                  {wait.sessionId && wait.sessionId !== sessionId && (
+                    <Button size="xs" variant="ghost" onClick={() => openSession(wait.sessionId, { details: true, from: sessionId })}>
+                      {t('openTaskSession')}
+                    </Button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
         )}
         {botWorks.map(work => {
           const askKey = askStateLabelKey(work.askState)

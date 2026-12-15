@@ -39,6 +39,7 @@ export function createBotTasksService(ctx, {
   mintId,
   onSideChatFailureAlert,
   onStateChanged,
+  steeringInterrupts = new Map(),
   warn = () => {},
 } = {}) {
   const botsDir = join(dshHome, 'omnimux', 'bots')
@@ -297,6 +298,7 @@ export function createBotTasksService(ctx, {
     settling,
     stopPendingSessions,
     delivering,
+    steeringInterrupts,
     pendingAutoHandoffMsgs,
     claimedAutoHandoffMsgs,
     pendingStripAutoHandoffMsgs,
@@ -373,6 +375,7 @@ export function createBotTasksService(ctx, {
     warn,
     runtime,
     settling,
+    stopPendingSessions,
     delivering,
     handoffing,
     pendingAutoHandoffMsgs,
@@ -382,6 +385,7 @@ export function createBotTasksService(ctx, {
     turnEndDepth,
     activeTurnEndPromises,
     deferredSettledBySession,
+    steeringInterrupts,
     pendingReconciles,
     replacedIds,
     skipInterceptIds,
@@ -455,6 +459,7 @@ export function createBotTasksService(ctx, {
     turnEndDepth.clear()
     activeTurnEndPromises.clear()
     deferredSettledBySession.clear()
+    steeringInterrupts.clear()
     replacedIds.clear()
     skipInterceptIds.clear()
     startCallMemo.clear()

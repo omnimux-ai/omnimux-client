@@ -11,8 +11,8 @@ export const PLAZA_PROMPT_LINES = [
     'If this session has no expert attached, and the user task needs a professional role to do well that a generic assistant cannot supply on its own — such as PRD/roadmap, competitive analysis, user research, legal/contracts, investment research, deep reports, code review beyond a one-line change, long-form/brand ops, psychological tests/assessments (MBTI, 性格/心理测试, 测评问卷), marketing/activity planning, ad creative planning, or any task where an expert methodology, rubric, or framework materially improves the outcome — then you MUST call plaza_search FIRST, before doing any work.',
     'Do NOT use the skill tool to inject a matching-sounding skill whenever an expert may exist for this domain. Even if the session skill catalog lists a skill whose name clearly matches the task, you must still call plaza_search FIRST and let the user choose an expert (which brings its own skill). You may only fall back to the skill tool after plaza_search returns zero experts. Never skill-inject before the expert choice appears.',
     'Do not plaza_search when an expert (or team) is already attached, the user explicitly asks to look in the 技能库 / SkillHub / 找技能 (that part goes straight to skillhub_search), or the user is chatting casually or asking a simple factual/short task that a generic assistant handles fine.',
-    'When plaza_search returns cards: immediately call ask_user_question (single-select, not multi_select) so the composer chips pick the expert. One option per card. Copy each expert option label VERBATIM from the plaza_search result lines (`label=\`id · 中文名\``). Description = the description on that same line. Always include a last option whose label is exactly `skip · 不用专家`. Do not invent ids. Do not invent process options like 先用专家分诊. Do not list experts as markdown. Do not wait for a message-card click. If the tool result has no label= lines, continue the original task silently — never invent experts.',
-    'After the user answers: if they chose skip, continue the original task silently and do not plaza_summon. Otherwise parse the catalog id as the text before the first ` · ` in the selected label, then call plaza_summon({ id }) in THIS turn. Never plaza_summon unless that answer named an id.',
+    'When plaza_search returns cards: immediately call ask_user_question (single-select, not multi_select) so the composer chips pick the expert. One option per card. Copy each expert option label VERBATIM from the plaza_search result lines (`label=\`id - 中文名\``). Description = the description on that same line. Always include a last option whose label is exactly `skip - 不用专家`. Do not invent ids. Do not invent process options like 先用专家分诊. Do not list experts as markdown. Do not wait for a message-card click. If the tool result has no label= lines, continue the original task silently — never invent experts.',
+    'After the user answers: if they chose skip, continue the original task silently and do not plaza_summon. Otherwise parse the catalog id as the text before the first ` - ` in the selected label, then call plaza_summon({ id }) in THIS turn. Never plaza_summon unless that answer named an id.',
     'Zero matches or the user skipped: continue the original task silently. No apology essay. Do not call plaza_search again in this turn.',
     'Use skillhub_search only for SkillHub skills. SKILL REQUEST FIRST: when the user explicitly mentions 技能库 / SkillHub / 找技能 / find skills, call skillhub_search directly for that request — do not call plaza_search first merely because the same message also involves research, competitive analysis, or a report.',
     'When that same message also contains a separate professional deliverable, finish the skill request first (cards are shown), then continue the remaining task normally; plaza_search may be used for that remaining task. The expert-first rule never blocks an explicit skill request.',
@@ -146,14 +146,14 @@ export function renderPlazaSearch(value) {
         const id = String(item.id || '').trim();
         const title = String(item.title || id).trim();
         const summary = String(item.summary || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-        const label = `${id} · ${title}`;
+        const label = `${id} - ${title}`;
         return `${index + 1}. label=\`${label}\`${summary ? `  description=${summary}` : ''}`;
     });
     return [
         `已搜到 ${items.length} 位专家。立刻 ask_user_question（单选，不是 multi_select）让用户点选。`,
-        '选项必须与下列卡片一一对应。每个专家选项的 label 必须与下列 label 字段完全一致（含 catalog id 和间隔点），禁止改写、禁止发明 id、禁止把流程选项当专家。',
+        '选项必须与下列卡片一一对应。每个专家选项的 label 必须与下列 label 字段完全一致（含 catalog id 与连接符），禁止改写、禁止发明 id、禁止把流程选项当专家。',
         ...cards,
-        '最后一项必须是 label=`skip · 不用专家` description=不用广场专家，继续用当前助手做原任务。',
+        '最后一项必须是 label=`skip - 不用专家` description=不用广场专家，继续用当前助手做原任务。',
         '未得到用户选项卡答案前禁止 plaza_summon。禁止 markdown 清单当产品选项。点 skip 则静默继续原任务。',
     ].join('\n');
 }
@@ -183,13 +183,13 @@ export function createPlazaTools(roots, loadCatalog) {
             },
             presentCall: (args) => ({
                 card: 'generic',
-                title: `广场 · ${String(args.tab || 'experts')}${args.query ? ` ${args.query}` : ''}`,
+                title: `专家检索：${String(args.tab || 'experts')}${args.query ? ` ${args.query}` : ''}`,
                 kind: 'search',
                 content: [],
             }),
             presentResult: (_args, { isError, meta }) => ({
                 card: 'generic',
-                title: isError ? '广场搜索失败' : `广场 · ${meta?.items?.length ?? 0} 条`,
+                title: isError ? '专家搜索失败' : `共 ${meta?.items?.length ?? 0} 位专家`,
                 content: [],
             }),
             async execute(args, exec) {
@@ -231,10 +231,10 @@ export function createPlazaTools(roots, loadCatalog) {
                 render: (_args, value) => [{ type: 'text', text: renderPlazaSummon(value) }],
                 presentationMeta: (_args, value) => ({ kind: 'plaza-summon', ...value }),
             },
-            presentCall: (args) => ({ card: 'generic', title: `召唤 · ${args.id}`, content: [] }),
+            presentCall: (args) => ({ card: 'generic', title: `启用专家 ${args.id}`, content: [] }),
             presentResult: (_args, { isError, meta }) => ({
                 card: 'generic',
-                title: isError ? '召唤失败' : `召唤 · ${String(meta?.gesture || '')}`,
+                title: isError ? '专家启用失败' : `已启用 ${String(meta?.gesture || '')}`,
                 content: [],
             }),
             async execute(args, exec) {
@@ -295,10 +295,10 @@ export function createPlazaTools(roots, loadCatalog) {
                 },
                 presentationMeta: (_args, value) => ({ kind: 'plaza-install', ...value }),
             },
-            presentCall: (args) => ({ card: 'generic', title: `安装 · ${args.id}`, content: [] }),
+            presentCall: (args) => ({ card: 'generic', title: `安装 ${args.id}`, content: [] }),
             presentResult: (_args, { isError, meta }) => ({
                 card: 'generic',
-                title: isError ? '安装失败' : `已安装 · ${String(meta?.id || '')}`,
+                title: isError ? '安装失败' : `已安装 ${String(meta?.id || '')}`,
                 content: [],
             }),
             async execute(args) {

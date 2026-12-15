@@ -32,6 +32,7 @@ export const TrendingCarousel = React.memo(function TrendingCarousel({ items = [
   const [canScrollLeft, setCanScrollLeft] = useState(false)
   const [canScrollRight, setCanScrollRight] = useState(true)
 
+  const isEn = t?.('skills.locale') === 'en' || t?.('locale') === 'en'
   const updateScrollState = useCallback(() => {
     const el = trackRef.current
     if (!el) return
@@ -71,12 +72,12 @@ export const TrendingCarousel = React.memo(function TrendingCarousel({ items = [
     <div
       className="omnimux-trending-carousel-wrapper"
       role="region"
-      aria-label={t?.('trending.layout.carousel') || '爆款视频轮播'}
+      aria-label={t?.('trending.layout.carousel') || (isEn ? 'Trending video carousel' : '热门视频轮播')}
     >
       <button /* exempt-ui01: session-guide 子树不引入 UI Kit，使用等效原生动作按钮 */
         type="button"
         className="omnimux-trending-carousel-nav is-prev"
-        aria-label={t?.('trending.carousel.prev') || '向左滑动'}
+        aria-label={t?.('trending.carousel.prev') || (isEn ? 'Scroll left' : '向左滑动')}
         disabled={!canScrollLeft}
         onClick={() => scrollByStep('left')}
       >
@@ -99,7 +100,7 @@ export const TrendingCarousel = React.memo(function TrendingCarousel({ items = [
       <button /* exempt-ui01: session-guide 子树不引入 UI Kit，使用等效原生动作按钮 */
         type="button"
         className="omnimux-trending-carousel-nav is-next"
-        aria-label={t?.('trending.carousel.next') || '向右滑动'}
+        aria-label={t?.('trending.carousel.next') || (isEn ? 'Scroll right' : '向右滑动')}
         disabled={!canScrollRight}
         onClick={() => scrollByStep('right')}
       >

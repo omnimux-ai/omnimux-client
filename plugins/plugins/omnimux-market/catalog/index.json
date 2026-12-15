@@ -430,7 +430,7 @@
       "kind": "skill",
       "title": "生成电商套图",
       "subtitle": "图片和静态广告",
-      "summary": "保留商品外观，一键生成主图、卖点与场景图",
+      "summary": "基于商品图生成主图、卖点与场景图",
       "category": "image-static",
       "tags": [
         "图片和静态广告",
@@ -450,7 +450,7 @@
       },
       "titleZh": "生成电商套图",
       "titleEn": "E-commerce Product Images",
-      "summaryZh": "保留商品外观，一键生成主图、卖点与场景图",
+      "summaryZh": "基于商品图生成主图、卖点与场景图",
       "summaryEn": "Generate platform-compliant hero, white-background, lifestyle, and PDP product image sets from real photos.",
       "isHot": false,
       "isNew": true,
@@ -749,7 +749,7 @@
       "kind": "skill",
       "title": "生成社媒配文",
       "subtitle": "UGC 和用户评价",
-      "summary": "一键生成适配各平台调性的高互动正文与标签",
+      "summary": "生成适配各平台调性的高互动正文与标签",
       "category": "ugc-testimonial",
       "tags": [
         "UGC 和用户评价",
@@ -768,7 +768,7 @@
       },
       "titleZh": "生成社媒配文",
       "titleEn": "Social Caption",
-      "summaryZh": "一键生成适配各平台调性的高互动正文与标签",
+      "summaryZh": "生成适配各平台调性的高互动正文与标签",
       "summaryEn": "Write platform-native social captions with hook, payoff, CTA, and hashtag specs for visual posts.",
       "isHot": false,
       "isNew": false,
@@ -2562,8 +2562,8 @@
       "tab": "experts",
       "kind": "expert",
       "title": "DevOps自动化工程师",
-      "subtitle": "一键达",
-      "summary": "将一切手动运维自动化，从CI/CD到基础设施即代码，部署一键搞定",
+      "subtitle": "快速发布",
+      "summary": "将手动运维流程自动化，覆盖 CI/CD 到基础设施即代码与发布部署",
       "category": "exp-dev",
       "tags": [
         "DevOps自动化",
@@ -2911,7 +2911,7 @@
       "kind": "expert",
       "title": "网页发布与前端调试专家",
       "subtitle": "贝锐花生壳",
-      "summary": "零配置公网预览专家，擅长内网穿透、文件托管与项目部署，支持前台/后台双模式保活，跨 Windows/macOS/Linux 平台一键将本地服务暴露到公网。",
+      "summary": "零配置公网预览专家，支持内网穿透、文件托管与项目部署，跨 Windows/macOS/Linux 快速将本地服务暴露至公网。",
       "category": "exp-dev",
       "tags": [
         "内网穿透",
@@ -3221,7 +3221,7 @@
       "kind": "team",
       "title": "营销增长专家团",
       "subtitle": "",
-      "summary": "fCMO 级全栈营销增长团队：转化率优化、SEO 与内容策略、增长工程、数据归因分析与策略规划，全方位助力 SaaS 产品增长",
+      "summary": "全栈营销增长团队：转化率优化、SEO 与内容策略、增长工程、数据归因分析与策略规划，系统助力 SaaS 产品增长",
       "category": "exp-growth",
       "tags": [
         "SaaS 增长策略",
@@ -3429,7 +3429,7 @@
       "kind": "expert",
       "title": "PPT制作专家",
       "subtitle": "",
-      "summary": "智能 PPT 生成助手，一键将您的想法转化为精美演示文稿",
+      "summary": "PPT 生成助手，将大纲与想法直接转化为结构化演示文稿",
       "category": "exp-video",
       "tags": [],
       "avatar": "",
@@ -3703,7 +3703,7 @@
       "kind": "expert",
       "title": "安全工程师",
       "subtitle": "盾甲甲",
-      "summary": "全方位保障系统安全，在黑客之前发现并修复安全漏洞",
+      "summary": "系统安全审计专家，上线前主动排查并修复潜在安全漏洞",
       "category": "exp-dev",
       "tags": [
         "安全工程",
@@ -3911,7 +3911,7 @@
       "kind": "team",
       "title": "社媒互动增长专家团",
       "subtitle": "",
-      "summary": "通过智能化互动自动化、AI评论运营、高转化信号挖掘和品牌舆情监控，安全高效提升社交媒体互动效果，覆盖14+全球主流平台",
+      "summary": "提供社媒互动自动化、评论运营、转化信号挖掘与品牌舆情监控，覆盖 14+ 全球主流平台",
       "category": "exp-platform",
       "tags": [
         "互动自动化",
@@ -4320,7 +4320,7 @@
       "tab": "experts",
       "kind": "expert",
       "title": "VibeKnow PPT/PDF讲解大师",
-      "subtitle": "逐页讲解，一键成片",
+      "subtitle": "逐页讲解，自动化成片",
       "summary": "讲师做内训、医生讲病理、投标专员讲方案，PPT/PDF 逐页配音成讲解视频，原页原版式不用重做。",
       "category": "exp-video",
       "tags": [
@@ -4375,7 +4375,7 @@
       "kind": "team",
       "title": "AI视频创作团队",
       "subtitle": "苍何视频生成团队",
-      "summary": "三位一体的AI视频创作团队：灵阅负责采集AI/科技热点，灵枢负责策划选题与脚本，灵映负责渲染MP4视频成品（配音+字幕）。全流程自动化，60秒短视频一键生成。",
+      "summary": "三位一体的 AI 视频创作团队：采集 AI/科技热点、策划选题脚本并渲染带配音与字幕的 MP4 成片。",
       "category": "exp-topic",
       "tags": [
         "AI视频",
@@ -5164,27 +5164,27 @@
         "agents": [
           {
             "name": "brand-analyst",
-            "title": "品牌分析师 · 品析",
+            "title": "品牌分析师 品析",
             "desc": "品牌声音审核与竞争定位分析"
           },
           {
             "name": "campaign-planner",
-            "title": "活动策划师 · 策略",
+            "title": "活动策划师 策略",
             "desc": "受众定向、渠道组合与预算分配"
           },
           {
             "name": "content-creator",
-            "title": "内容创作者 · 笔达",
+            "title": "内容创作者 笔达",
             "desc": "博客、邮件序列与社媒内容写作"
           },
           {
             "name": "marketing-director",
-            "title": "营销总监 · 江增量",
+            "title": "营销总监 江增量",
             "desc": "统筹内容、战役、SEO 与品牌分析"
           },
           {
             "name": "seo-expert",
-            "title": "SEO 专家 · 优搜",
+            "title": "SEO 专家 优搜",
             "desc": "技术 SEO 审计与关键词策略"
           }
         ]
@@ -5717,7 +5717,7 @@
           {
             "name": "replicate-viral-video",
             "title": "复刻爆款视频",
-            "desc": "参考爆款视频结构，为你的产品一键生成同款带货视频。",
+            "desc": "基于参考爆款视频结构，按品牌商品调性生成同款带货视频。",
             "content": ""
           },
           {
@@ -5777,13 +5777,13 @@
           {
             "name": "generate-detail-grid-images",
             "title": "生成细节特写四宫格",
-            "desc": "细节特写四宫格可基于产品图，智能或自定义挑选 4 个关键工艺 / 材质 / 结构部位，一键生成 2×2 微距特写组图，高清展示材质细节。",
+            "desc": "细节特写四宫格可基于产品图自动或自定义挑选 4 个关键工艺、材质或结构部位，生成 2×2 微距特写组图。",
             "content": ""
           },
           {
             "name": "one-click-buyer-show",
-            "title": "一键买家秀",
-            "desc": "一键买家秀可基于产品图，智能生成真实消费者风格的 UGC 买家实拍图，支持智能匹配或自定义买家人种、年龄与生活场景。",
+            "title": "买家实拍秀",
+            "desc": "基于产品图生成真实消费者风格的 UGC 买家实拍图，支持自定义买家人群特征与使用场景。",
             "content": ""
           },
           {
@@ -5795,7 +5795,7 @@
           {
             "name": "generate-try-on-outfit",
             "title": "生成试穿套装",
-            "desc": "基于服装参考图智能生成真人模特上身成片，一比一还原服装细节，支持模特形象自定义，快速产出服饰类上身展示图。",
+            "desc": "基于服装参考图生成真人模特上身成片，精准还原服装细节，支持自定义模特形象。",
             "content": ""
           },
           {
@@ -5807,7 +5807,7 @@
           {
             "name": "remove-image-background",
             "title": "去除图片背景",
-            "desc": "一键操作，精准消除图片背景。支持批量上传多张图片，系统自动识别主体轮廓，快速生成纯净透明背景。",
+            "desc": "精准去除图片背景并支持批量上传，自动识别主体轮廓并生成透明底图。",
             "content": ""
           },
           {
@@ -5819,7 +5819,7 @@
           {
             "name": "product-image-set",
             "title": "商品套图",
-            "desc": "为商品一键生成一套高质量主图。",
+            "desc": "基于商品图生成一套高清白底主图与场景图。",
             "content": ""
           },
           {

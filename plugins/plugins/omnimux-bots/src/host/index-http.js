@@ -192,7 +192,16 @@ export function createRuntimeHttpHandler({ snapshot, run, getRoomRelay, services
     }
     const taskSendMatch = /^tasks\/([^/]+)\/send$/.exec(cleanSubpath)
     if (taskSendMatch && method === 'POST') {
-      return botTasks.deliverToTask(decodePathParam(taskSendMatch[1]), { text: body?.text, steer: body?.steer !== false, requestId, signal })
+      if (body?.mode !== undefined && body?.mode !== null && typeof body?.mode !== 'string') {
+        throw new BotError('invalid', 'Task send mode must be a string.')
+      }
+      return botTasks.deliverToTask(decodePathParam(taskSendMatch[1]), {
+        text: body?.text,
+        steer: body?.steer !== false,
+        ...(body?.mode !== undefined && body?.mode !== null ? { mode: body.mode } : {}),
+        requestId,
+        signal,
+      })
     }
     const taskStopMatch = /^tasks\/([^/]+)\/stop$/.exec(cleanSubpath)
     if (taskStopMatch && method === 'POST') {

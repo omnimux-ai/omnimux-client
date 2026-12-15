@@ -197,11 +197,11 @@ describe('UX overhaul regression: omnimux-assets', () => {
     assert.equal(GENERATION_SOURCES[0].defaultLabel, '全部')
     assert.equal(GENERATION_TYPES[0].defaultLabel, '全部')
     assert.equal(en['dim.opt.fantasy_genrex'], 'Fantasy')
-    assert.match(en['product.empty'], /Add Product/)
+    assert.match(en['product.empty'], /Add product/)
     assert.equal(zh['card.addToConversation'], '加入对话')
     assert.equal(zh['card.addedToConversation'], '已加入')
     assert.equal(zh['modal.addToConversation'], '加入对话')
-    assert.equal(en['modal.addToConversation'], 'Add to Chat')
+    assert.equal(en['modal.addToConversation'], 'Add to chat')
     assert.equal('import.notice' in zh, false)
     assert.equal('import.button' in zh, false)
     assert.match(ASSETS_CSS, /\.omnimux-generations-skeleton-card\b/)
@@ -1157,7 +1157,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
         await flush()
       })
       assert.equal(container.querySelector('.omnimux-assets-name-field')?.value, 'Brand.v2', 'directory pick must keep .v2 suffix intact')
-      assert.ok(container.querySelector('.omnimux-assets-folder-badge'), 'directory row must display folder badge')
+      assert.equal(container.querySelector('.omnimux-assets-folder-badge'), null, 'directory row omits redundant folder pill next to FolderIcon')
       const submitBtn = Array.from(container.querySelectorAll('.footer button')).find((b) => b.textContent === zh['add.submit'])
       await React.act(async () => {
         submitBtn?.click()
@@ -1642,7 +1642,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
           assert.ok(detail?.includes(firstName), 'the single-item message must preserve the literal name')
         } else {
           assert.equal(title, english ? `Remove these ${count} items from library?` : `确认从资产库移除这 ${count} 项？`)
-          assert.ok(detail?.includes(english ? `${count} managed library copies` : `这 ${count} 项`))
+          assert.ok(detail?.includes(english ? `${count} asset library copies` : `这 ${count} 项`))
           assert.equal(detail.includes(firstName), false)
         }
         const confirm = container.querySelector('[data-confirm-ok]')
@@ -1811,7 +1811,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
       })
       assert.equal(
         container.querySelector('[data-confirm-message]')?.textContent,
-        '会回收资产库里的受管副本，不删除你电脑上的原始文件。（关联资产：角色 $& 01）',
+        '会回收资产库副本，不删除本机原始文件。（关联资产：角色 $& 01）',
       )
     } finally {
       await React.act(async () => { root.unmount() })

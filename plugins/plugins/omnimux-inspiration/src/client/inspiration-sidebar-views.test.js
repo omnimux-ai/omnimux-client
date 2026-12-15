@@ -276,7 +276,8 @@ describe('InspirationSection gallery/list dual views & docked polymorphic sideba
       sidebar = container.querySelector('.omnimux-inspiration-detail-sidebar')
       assert.ok(sidebar)
       assert.equal(sidebar.getAttribute('data-post-variant'), 'carousel')
-      assert.equal(sidebar.querySelector('.omnimux-post-carousel-chip')?.textContent, `${zh['post.carousel']} 2`)
+      assert.equal(sidebar.querySelector('.omnimux-post-carousel-chip'), null)
+      assert.equal(sidebar.querySelector('.omnimux-post-carousel-counter')?.textContent, '1 / 2')
 
       // 6. Click expand-to-modal button -> promotes to InspirationPreviewModal cleanly
       const expandBtn = sidebar.querySelector(`button[aria-label="${zh['sidebar.expandModal']}"]`)

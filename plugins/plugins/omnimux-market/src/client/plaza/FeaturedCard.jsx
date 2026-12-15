@@ -61,20 +61,7 @@ export function renderFeaturedHoverActions(item, opts) {
   );
 }
 
-// 纯矢量火苗 (Hot)
-function renderFireSvg() {
-  return h('svg', {
-    width: 13,
-    height: 13,
-    viewBox: '0 0 24 24',
-    fill: 'currentColor',
-    'aria-hidden': 'true',
-  },
-    h('path', {
-      d: 'M12 2c-.6 1.8-1.5 3.3-2.6 4.7C8.1 8.2 6.8 9.9 6.8 12c0 3.3 2.7 6 6 6s6-2.7 6-6c0-1.8-1.1-4-2.8-5.7-1.1-1.1-2.1-2.4-2.7-4.3z',
-    }),
-  );
-}
+  // 清理已移除装饰点阵与角标的冗余辅助函数
 
 const CATEGORY_NAMES_ZH = {
   'ugc-testimonial': '口碑测评',
@@ -157,7 +144,7 @@ export function renderFeaturedCard(item, opts, onOpenArg, onPinArg, onTryArg) {
   };
 
   const title = resolveItemTitle(item, tr);
-  const desc = resolveItemDesc(item, tr) || (isEn ? 'No description' : '暂无描述');
+  const desc = resolveItemDesc(item, tr) || '';
 
   const aurora = resolveSkillAuroraStyle(item);
   // 保留封面与图标路径契约供详情弹窗与既有用例读取
@@ -165,8 +152,6 @@ export function renderFeaturedCard(item, opts, onOpenArg, onPinArg, onTryArg) {
   const coverSvgFallback = !customCover && item.icon ? 'featured-cover-svg' : '';
   const iconSrc = typeof item?.icon === 'string' ? resolveIconSrc(item.icon) : '';
 
-  const isHot = Boolean(item.isHot || item.tags?.includes('热门精选'));
-  const isNew = Boolean(item.isNew || item.tags?.includes('新品上市'));
   const checkExternal = typeof isExternalCatalogSkill === 'function'
     ? isExternalCatalogSkill
     : (it) => Boolean(it && (it.origin === 'third-party' || (it.source && it.source.type === 'git')));
@@ -180,13 +165,9 @@ export function renderFeaturedCard(item, opts, onOpenArg, onPinArg, onTryArg) {
   const onInstallExternal = typeof safeOpts.onInstallExternal === 'function' ? safeOpts.onInstallExternal : null;
   const installing = Boolean(safeOpts.installingSlugs && slugKey && safeOpts.installingSlugs[slugKey]);
   const categoryLabel = extPlatform || resolveCategoryLabel(item.scenario || item.category, isEn, tr);
-  const newBadgeText = safeTr('workshop.badgeNew', undefined, isEn ? 'NEW' : '新');
   const enabledBadgeText = safeTr('workshop.badgeEnabled', undefined, isEn ? 'Enabled' : '已启用');
-  const externalBadgeText = (typeof item.license === 'string' && item.license.trim())
-    || safeTr('workshop.badgeExternal', undefined, 'MIT');
   const installNowText = safeTr('workshop.installNow', undefined, isEn ? 'Install' : '安装');
   const installingShortText = safeTr('workshop.installingShort', undefined, isEn ? 'Installing…' : '安装中…');
-  const hotBadgeTitle = safeTr('workshop.hotPicks', undefined, isEn ? 'HOT PICKS' : '热门精选');
   const tryButtonText = safeTr('workshop.try', undefined, isEn ? 'Try in Chat' : '去对话中试试');
   const tryShortText = safeTr('workshop.tryShort', undefined, isEn ? 'Try' : '去试试');
   const tryTooltip = safeTr('workshop.tryTooltip', undefined, isEn ? 'Try in Chat' : '去对话试试');
@@ -201,7 +182,7 @@ export function renderFeaturedCard(item, opts, onOpenArg, onPinArg, onTryArg) {
     if (!installing && onInstallExternal) onInstallExternal(item);
   };
   const showExternalCta = isExternal && !isInstalled && onInstallExternal;
-  const hasBadges = isHot || isNew || isExternal;
+  const showEnabledBadge = isExternal && isInstalled;
 
   return h('div', {
     key: item.slug || item.id,
@@ -220,9 +201,7 @@ export function renderFeaturedCard(item, opts, onOpenArg, onPinArg, onTryArg) {
       style: { background: aurora.bg },
       'aria-hidden': 'true',
     }),
-    // 2. 局部微孔光栅（仅映衬微光区）
-    h('div', { className: 'omnimux-creatify-dot-overlay', 'aria-hidden': 'true' }),
-    // 2.5 整卡语义化详情触发按钮（铺满卡片，避免 role="button" 嵌套 <button>）
+    // 2. 整卡语义化详情触发按钮（铺满卡片，避免 role="button" 嵌套 <button>）
     h('button', {
       type: 'button',
       className: 'omx-skill-card-open-trigger',
@@ -232,16 +211,13 @@ export function renderFeaturedCard(item, opts, onOpenArg, onPinArg, onTryArg) {
         onCardClick();
       },
     }),
-    // 3. 顶行：左对齐标题 + 轻量状态角标
+    // 3. 顶行：左对齐标题 + 轻量已启用状态文本（仅外部已安装技能显示）
     h('div', { className: 'omx-skill-card-header' },
       h('h3', { className: 'omnimux-creatify-center-title omx-skill-card-title' },
         h('span', null, title),
       ),
-      hasBadges ? h('div', { className: 'omnimux-creatify-card-top-left omx-skill-card-badges' },
-        isHot ? h('span', { className: 'omnimux-creatify-badge-hot', title: hotBadgeTitle }, renderFireSvg()) : null,
-        isNew ? h('span', { className: 'omnimux-creatify-badge-new' }, newBadgeText) : null,
-        isExternal && isInstalled ? h('span', { className: 'omx-skill-card-badge-enabled' }, enabledBadgeText) : null,
-        isExternal && !isInstalled ? h('span', { className: 'omx-skill-card-badge-external' }, externalBadgeText) : null,
+      showEnabledBadge ? h('div', { className: 'omnimux-creatify-card-top-left omx-skill-card-badges' },
+        h('span', { className: 'omx-skill-card-badge-enabled' }, enabledBadgeText),
       ) : null,
     ),
     // 4. 中部：常驻 2 行简介

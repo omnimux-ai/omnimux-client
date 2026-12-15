@@ -63,13 +63,13 @@ export function createPluginTools(deps: PluginToolDeps): MarketToolSpec[] {
       },
       presentCall: (args) => ({
         card: 'generic',
-        title: `插件 · ${String(args.query || args.category || '浏览')}`,
+        title: `插件检索：${String(args.query || args.category || '浏览')}`,
         kind: 'search',
         content: [],
       }),
       presentResult: (_args, { isError, meta }) => ({
         card: 'generic',
-        title: isError ? '插件搜索失败' : `插件 · ${(meta as { items?: unknown[] } | undefined)?.items?.length ?? 0} 条`,
+        title: isError ? '插件搜索失败' : `共 ${(meta as { items?: unknown[] } | undefined)?.items?.length ?? 0} 个插件`,
         content: [],
       }),
       async execute(args) {
@@ -116,10 +116,10 @@ export function createPluginTools(deps: PluginToolDeps): MarketToolSpec[] {
         render: text((value) => renderPluginInstall(value as { fullName?: string })),
         presentationMeta: (_args, value) => ({ kind: 'plugin-install', ...(value as object) }),
       },
-      presentCall: (args) => ({ card: 'generic', title: `安装插件 · ${args.owner}/${args.name}`, content: [] }),
+      presentCall: (args) => ({ card: 'generic', title: `安装插件 ${args.owner}/${args.name}`, content: [] }),
       presentResult: (_args, { isError, meta }) => ({
         card: 'generic',
-        title: isError ? '插件安装失败' : `已安装 · ${(meta as { fullName?: string } | undefined)?.fullName || ''}`,
+        title: isError ? '插件安装失败' : `已安装 ${(meta as { fullName?: string } | undefined)?.fullName || ''}`,
         content: [],
       }),
       timeoutMs: deps.cfg().timeoutMs + INSTALL_TIMEOUT_MS,
@@ -152,10 +152,10 @@ export function createPluginTools(deps: PluginToolDeps): MarketToolSpec[] {
         render: text((value) => renderPluginUninstall(value as { name?: string })),
         presentationMeta: (_args, value) => ({ kind: 'plugin-uninstall', ...(value as object) }),
       },
-      presentCall: (args) => ({ card: 'generic', title: `卸载插件 · ${args.name}`, content: [] }),
+      presentCall: (args) => ({ card: 'generic', title: `卸载插件 ${args.name}`, content: [] }),
       presentResult: (_args, { isError, meta }) => ({
         card: 'generic',
-        title: isError ? '插件卸载失败' : `已卸载 · ${(meta as { name?: string } | undefined)?.name || ''}`,
+        title: isError ? '插件卸载失败' : `已卸载 ${(meta as { name?: string } | undefined)?.name || ''}`,
         content: [],
       }),
       async execute(args) {
@@ -183,7 +183,7 @@ export function createPluginTools(deps: PluginToolDeps): MarketToolSpec[] {
       presentCall: () => ({ card: 'generic', title: '已装插件', content: [] }),
       presentResult: (_args, { isError, meta }) => ({
         card: 'generic',
-        title: isError ? '列出失败' : `已装插件 · ${(meta as { items?: unknown[] } | undefined)?.items?.length ?? 0} 个`,
+        title: isError ? '列出失败' : `已安装 ${(meta as { items?: unknown[] } | undefined)?.items?.length ?? 0} 个插件`,
         content: [],
       }),
       async execute() {

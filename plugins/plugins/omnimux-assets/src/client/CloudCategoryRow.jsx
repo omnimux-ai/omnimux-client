@@ -247,9 +247,6 @@ export function CloudCategoryRow(props) {
   }
 
   const categoryTitle = cloudCatalogLabel(category, `cloud.category.${category.id}`, t)
-  const descKey = `cloud.categoryDesc.${category.id}`
-  const translatedDesc = t(descKey)
-  const categoryDesc = translatedDesc === descKey ? '' : translatedDesc
   const showSkeleton = !activated || (loading && items.length === 0)
 
   return (
@@ -271,9 +268,6 @@ export function CloudCategoryRow(props) {
           >
             {categoryTitle}
           </h2>
-          {categoryDesc ? (
-            <p className="omnimux-assets-cloud-row-desc">{categoryDesc}</p>
-          ) : null}
         </div>
         <Button
           variant="ghost"

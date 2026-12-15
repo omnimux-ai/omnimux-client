@@ -146,7 +146,7 @@ test('PlazaCardGrid 平台二级筛选与未安装/已安装外部卡片 CTA 表
   const ozonCards = collectNodes(ozonOnly, (n) => typeof n.props?.className === 'string' && n.props.className.includes('omx-skill-card-install-btn'));
   assert.equal(ozonCards.length, researchMerged.filter((i) => i.subtitle === 'OZON').length);
   const headerCounts = collectNodes(ozonOnly, (n) => n.props?.className === 'regular-title-count');
-  assert.equal(collectText(headerCounts[0]), String(ozonCards.length), '单平台筛选头部总数必须仅统计当前可见卡片，不得计入隐藏官方技能');
+  assert.equal(headerCounts.length, 0, '分区头部不再显示冗余统计角标，仅渲染过滤后的可见卡片');
 
   // 标记已安装后应出现已启用角标与去试试按钮，不再展示安装按钮
   const installedResearch = researchMerged.map((i) => (
@@ -172,13 +172,11 @@ test('DetailCard 不得对未安装外部技能展示伪造视频脚手架步骤
   assert.ok(skillsUiSrc.includes('omx-external-preview-card'), 'DetailCard 必须包含外部技能诚实预览面板');
 });
 
-test('Chromium 实测：外部卡片安装按钮 pointer-events 与层叠命中优先于平铺触发器，MIT 徽章不使用未定义 Token', () => {
+test('Chromium 实测：外部卡片安装按钮 pointer-events 与层叠命中优先于平铺触发器，且卡片去除许可角标', () => {
   const cssFileSrc = readFileSync(new URL('../../src/client/css.js', import.meta.url), 'utf8');
   const marketCss = /const CSS = `([\s\S]*?)`\s*;/.exec(cssFileSrc)?.[1] || '';
   assert.ok(marketCss.includes('.omx-skill-card-install-btn'), 'css.js 必须包含外部安装按钮规则');
-  const extBadgeMatch = /\.omx-skill-card-badge-external\s*\{([^}]*)\}/.exec(marketCss);
-  assert.ok(extBadgeMatch, 'css.js 必须包含 .omx-skill-card-badge-external 规则');
-  assert.equal(extBadgeMatch[1].includes('--dsw-alias-bg-elevated'), false, '.omx-skill-card-badge-external 不得引用宿主未定义的 --dsw-alias-bg-elevated');
+  assert.equal(/\.omx-skill-card-badge-external\s*\{/.test(marketCss), false, 'css.js 应移除外部开源许可装饰胶囊规则');
 
   const html = `
     <style>
@@ -195,11 +193,9 @@ test('Chromium 实测：外部卡片安装按钮 pointer-events 与层叠命中�
         <div class="featured-grid cards-grid">
           <div class="featured-card omnimux-creatify-card omx-skill-card">
             <div class="omnimux-creatify-card-bg-img omx-skill-card-aura"></div>
-            <div class="omnimux-creatify-dot-overlay"></div>
             <button type="button" class="omx-skill-card-open-trigger" aria-label="Shopify 爆品发现"></button>
             <div class="omx-skill-card-header">
               <h3 class="omnimux-creatify-center-title omx-skill-card-title"><span>Shopify 爆品发现</span></h3>
-              <div class="omx-skill-card-badges"><span class="omx-skill-card-badge-external">MIT</span></div>
             </div>
             <p class="omx-skill-card-desc">多维度分析 Shopify 利基市场与爆品潜力</p>
             <div class="omx-skill-card-footer">
@@ -218,20 +214,17 @@ test('Chromium 实测：外部卡片安装按钮 pointer-events 与层叠命中�
     measure: () => {
       const btn = document.querySelector('.omx-skill-card-install-btn');
       const desc = document.querySelector('.omx-skill-card-desc');
-      const badge = document.querySelector('.omx-skill-card-badge-external');
       const bRect = btn.getBoundingClientRect();
       const dRect = desc.getBoundingClientRect();
       const btnHit = document.elementFromPoint(bRect.left + bRect.width / 2, bRect.top + bRect.height / 2);
       const descHit = document.elementFromPoint(dRect.left + dRect.width / 2, dRect.top + dRect.height / 2);
       const btnCs = getComputedStyle(btn);
-      const badgeCs = getComputedStyle(badge);
       return {
         pointerEvents: btnCs.pointerEvents,
         zIndex: btnCs.zIndex,
         btnHeight: Math.round(bRect.height),
         btnHitsInstallBtn: Boolean(btnHit && btnHit.closest && btnHit.closest('.omx-skill-card-install-btn')),
         descHitsOpenTrigger: Boolean(descHit && descHit.classList && descHit.classList.contains('omx-skill-card-open-trigger')),
-        badgeBg: badgeCs.backgroundColor,
       };
     },
   });
@@ -241,7 +234,6 @@ test('Chromium 实测：外部卡片安装按钮 pointer-events 与层叠命中�
   assert.ok(probe.btnHeight >= 28, `按钮高度应 >= 28px，实际为 ${probe.btnHeight}`);
   assert.equal(probe.btnHitsInstallBtn, true, '点击外部安装按钮中心点必须命中 .omx-skill-card-install-btn');
   assert.equal(probe.descHitsOpenTrigger, true, '点击简介区必须命中平铺详情按钮');
-  assert.equal(probe.badgeBg, 'rgb(36, 38, 45)', 'MIT 徽章底色必须走已定义的 --dsw-alias-bg-layer-2');
 });
 
 test('updatePlazaItemInstalled 卸载时同步清理 providerSlugs，DetailCard 从我的 Skill 卸载后保留外部预览元数据', async () => {

@@ -486,7 +486,7 @@ export function AssetTextEditorModal({ item, t, onClose, onSaved, onBatchReplica
             <h2 className="omnimux-ate-title" title={fileName}>
               {fileName}
             </h2>
-            {fileExt ? (
+            {fileExt && !String(fileName || '').toLowerCase().endsWith(`.${String(fileExt).toLowerCase()}`) ? (
               <span className="omnimux-ate-ext-badge">{fileExt}</span>
             ) : null}
             {!loading && !loadError && !editable ? (

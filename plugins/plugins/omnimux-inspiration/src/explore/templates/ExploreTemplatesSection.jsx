@@ -570,7 +570,7 @@ export function ExploreTemplatesSection({
       {/* 一级导航与二级分类工具条 */}
       <div ref={filterBarRef} className="omnimux-explore-filter-bar">
         {/* 一级主库按钮栏：圆角矩形、无边框、无背景、无数量、带专属图标、激活显深底 */}
-        <div className="omnimux-explore-primary-tabs" role="tablist" aria-label="一级核心库">
+        <div className="omnimux-explore-primary-tabs" role="tablist" aria-label={isEn ? 'Primary libraries' : '一级核心库'}>
           {EXPLORE_PRIMARY_TABS.map((tab) => {
             const isActive = activePrimaryTab === tab.id;
             const displayName = isEn ? tab.nameEn : tab.nameZh;
@@ -593,7 +593,7 @@ export function ExploreTemplatesSection({
         </div>
 
         {/* 二级场景与类目选项卡：极简下划线文本选项卡（Underline Tabs） */}
-        <div className="omnimux-explore-sub-tabs" role="tablist" aria-label="二级细分分类">
+        <div className="omnimux-explore-sub-tabs" role="tablist" aria-label={isEn ? 'Subcategories' : '二级细分分类'}>
           {currentSubCategories.map((sub) => {
             const isActive = selectedSubCategory === sub.id;
             const displayName = isEn ? sub.nameEn : sub.nameZh;
