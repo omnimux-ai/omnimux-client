@@ -82,7 +82,6 @@ export const MAX_PNPM_SMART_UNPACK_BYTES = 32 * 1024 * 1024
 
 /** Package roots electron-builder may smart-unpack as one indivisible unit. */
 export const ALLOWED_SMART_UNPACK_PACKAGE_ROOTS = [
-  'node_modules/fs-ext',
   'node_modules/koffi',
   'node_modules/node-addon-require-builtin',
   'node_modules/node-pty',
@@ -197,18 +196,6 @@ export const REQUIRED_WINDOWS_X64_NODE_PTY_ENTRIES = [
   'node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe',
   'node_modules/node-pty/prebuilds/win32-x64/conpty/conpty.dll',
 ] as const
-
-/** ABI-pinned fs-ext bindings selected by non-universal macOS and Linux packages. */
-export const REQUIRED_POSIX_FS_EXT_ENTRIES = {
-  darwin: {
-    x64: 'node_modules/fs-ext/prebuilds/darwin-x64/electron.abi149.node',
-    arm64: 'node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node',
-  },
-  linux: {
-    x64: 'node_modules/fs-ext/prebuilds/linux-x64/electron.abi149.node',
-    arm64: 'node_modules/fs-ext/prebuilds/linux-arm64/electron.abi149.node',
-  },
-} as const
 
 /** CPU-specific runtime assets that must coexist in a universal macOS application. */
 export const REQUIRED_MACOS_UNIVERSAL_ENTRIES = [
@@ -799,14 +786,6 @@ export function verifyPackagedRuntime(
   const desktopPhysicalEntries = context.electronPlatformName === 'darwin'
     ? REQUIRED_MACOS_UNPACKED_RUNTIME_ENTRIES
     : REQUIRED_NON_MACOS_UNPACKED_RUNTIME_ENTRIES
-  const posixFsExtEntry = context.electronPlatformName === 'darwin'
-    || context.electronPlatformName === 'linux'
-    ? context.arch === 1
-      ? REQUIRED_POSIX_FS_EXT_ENTRIES[context.electronPlatformName].x64
-      : context.arch === 3
-        ? REQUIRED_POSIX_FS_EXT_ENTRIES[context.electronPlatformName].arm64
-        : undefined
-    : undefined
   const requiredPhysicalEntries = context.electronPlatformName === 'win32'
     ? [
         ...desktopPhysicalEntries,
@@ -814,9 +793,7 @@ export function verifyPackagedRuntime(
       ]
     : context.electronPlatformName === 'darwin' && context.arch === 4
       ? [...desktopPhysicalEntries, ...REQUIRED_MACOS_UNIVERSAL_ENTRIES]
-      : posixFsExtEntry === undefined
-        ? desktopPhysicalEntries
-        : [...desktopPhysicalEntries, posixFsExtEntry]
+      : desktopPhysicalEntries
   const runtimeRoot = hasAsar ? resolvePackagedUnpackedRoot(context) : resolvePackagedApplicationRoot(context)
   const requiredEntries = hasAsar
     ? requiredPhysicalEntries

@@ -8,7 +8,7 @@ import {
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -29,7 +29,6 @@ import {
   REQUIRED_MACOS_UNPACKED_RUNTIME_ENTRIES,
   REQUIRED_MACOS_UNIVERSAL_ENTRIES,
   REQUIRED_NON_MACOS_UNPACKED_RUNTIME_ENTRIES,
-  REQUIRED_POSIX_FS_EXT_ENTRIES,
   REQUIRED_UNPACKED_RUNTIME_ENTRIES,
   REQUIRED_WINDOWS_X64_NODE_PTY_ENTRIES,
   resolvePackagedApplicationRoot,
@@ -136,8 +135,6 @@ function completeArchiveEntries(): string[] {
     ...DESKTOP_RUNTIME_ENTRIES,
     ...REQUIRED_UNPACKED_RUNTIME_ENTRIES,
     ...REQUIRED_WINDOWS_X64_NODE_PTY_ENTRIES,
-    ...Object.values(REQUIRED_POSIX_FS_EXT_ENTRIES.darwin),
-    ...Object.values(REQUIRED_POSIX_FS_EXT_ENTRIES.linux),
     ...REQUIRED_MACOS_UNIVERSAL_ENTRIES,
   ])]
 }
@@ -154,15 +151,6 @@ function requiredPhysicalEntries(runtimeContext: PackagedRuntimeContext): string
   }
   if (runtimeContext.electronPlatformName === 'darwin' && runtimeContext.arch === 4) {
     return [...desktopAssets, ...REQUIRED_MACOS_UNIVERSAL_ENTRIES]
-  }
-  if ((runtimeContext.electronPlatformName === 'darwin'
-      || runtimeContext.electronPlatformName === 'linux')
-    && (runtimeContext.arch === 1 || runtimeContext.arch === 3)) {
-    const architecture = runtimeContext.arch === 1 ? 'x64' : 'arm64'
-    return [
-      ...desktopAssets,
-      REQUIRED_POSIX_FS_EXT_ENTRIES[runtimeContext.electronPlatformName][architecture],
-    ]
   }
   return [...desktopAssets]
 }
@@ -565,7 +553,6 @@ describe('packaged desktop runtime verification', () => {
     const windows = context('/build', 'win32', 1)
     expect(requiredPhysicalEntries(mac)).toEqual([
       ...REQUIRED_MACOS_UNPACKED_RUNTIME_ENTRIES,
-      REQUIRED_POSIX_FS_EXT_ENTRIES.darwin.arm64,
     ])
     expect(requiredPhysicalEntries(windows)).toEqual([
       ...REQUIRED_NON_MACOS_UNPACKED_RUNTIME_ENTRIES,
@@ -610,7 +597,6 @@ describe('packaged desktop runtime verification', () => {
   })
 
   it('keeps the reviewed smart-unpack surface explicit', () => {
-    expect(ALLOWED_SMART_UNPACK_PACKAGE_ROOTS).toContain('node_modules/fs-ext')
     expect(ALLOWED_SMART_UNPACK_PACKAGE_ROOTS).toContain('node_modules/node-pty')
     expect(ALLOWED_SMART_UNPACK_PACKAGE_ROOTS).toContain('node_modules/pnpm')
     expect(ALLOWED_SMART_UNPACK_PACKAGE_PREFIXES).toContain('node_modules/@vscode/ripgrep-')
@@ -741,24 +727,6 @@ describe('packaged desktop runtime verification', () => {
     )).toThrow(`missing required physical entries: ${missing}`)
   })
 
-  it.each([
-    ['darwin', 1, REQUIRED_POSIX_FS_EXT_ENTRIES.darwin.x64],
-    ['darwin', 3, REQUIRED_POSIX_FS_EXT_ENTRIES.darwin.arm64],
-    ['linux', 1, REQUIRED_POSIX_FS_EXT_ENTRIES.linux.x64],
-    ['linux', 3, REQUIRED_POSIX_FS_EXT_ENTRIES.linux.arm64],
-  ] as const)('requires the %s architecture %s fs-ext binding', (platform, arch, missing) => {
-    const runtimeContext = context('/build', platform, arch, platform === 'linux'
-      ? 'dsh-plugin-desktop'
-      : undefined)
-    const fixture = physicalFixture(runtimeContext, { missing })
-    expect(() => verifyPackagedRuntime(
-      runtimeContext,
-      headerReader(completeArchiveEntries(), requiredPhysicalEntries(runtimeContext)),
-      fixture.exists,
-      () => fixture.files,
-    )).toThrow(`missing required physical entries: ${missing}`)
-  })
-
   it('runs every logical ASAR entry through the packaged Electron executable', () => {
     const runtimeContext = context(
       '/build',
@@ -831,28 +799,5 @@ describe('packaged desktop runtime verification', () => {
 
     expect(() => smokePackagedElectronRuntime(context('/build', process.platform), run))
       .toThrow('status null; signal=SIGTERM')
-  })
-
-  // `prepare-fs-ext.ts` names its output after the ABI of whichever Electron is
-  // actually installed (`electron.abi${abi}.node`), but the manifests above spell that
-  // number out. Bumping the Electron pin across an ABI boundary therefore makes the two
-  // disagree, and nothing fails until a packaging job goes looking for a file that was
-  // never built — on macOS that surfaced only as "universal macOS runtime is missing 2
-  // native file(s)" at the very end of a 14-minute job. Reading electron's own
-  // `abi_version` here turns that into an immediate, every-platform unit failure.
-  it('pins fs-ext ABI manifests to the ABI of the installed Electron', () => {
-    const abi = readFileSync(
-      join(dirname(createRequire(import.meta.url).resolve('electron/package.json')), 'abi_version'),
-      'utf8',
-    ).trim()
-    expect(abi).toMatch(/^\d+$/)
-
-    const manifestPaths = [
-      ...Object.values(REQUIRED_POSIX_FS_EXT_ENTRIES).flatMap(byArch => Object.values(byArch)),
-      ...REQUIRED_MACOS_UNIVERSAL_ENTRIES,
-    ].filter(path => path.includes('/fs-ext/'))
-
-    expect(manifestPaths.length).toBeGreaterThan(0)
-    expect(manifestPaths.filter(path => !path.endsWith(`/electron.abi${abi}.node`))).toEqual([])
   })
 })

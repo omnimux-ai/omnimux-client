@@ -78,7 +78,7 @@ This log records upstream synchronization decisions between OmniMux (`app/`) and
 - **12 DSH runtime patches upgraded to `@0.2.2-rc.5.patch`** (matching upstream `v2.0.24-next` verbatim):
   `dsh@0.2.2-rc.5.patch`, `dsh-app-boot@0.2.2-rc.5.patch`, `dsh-client-ui-conversation@0.2.2-rc.5.patch`, `dsh-client-ui-plugin-manager@0.2.2-rc.5.patch`, `dsh-experimental-computer-use-cua-driver-native@0.2.2-rc.5.patch`, `dsh-experimental-inspector@0.2.2-rc.5.patch`, `dsh-fs-local@0.2.2-rc.5.patch`, `dsh-host-directory-picker-browse@0.2.2-rc.5.patch`, `dsh-host-open-in-app@0.2.2-rc.5.patch`, `dsh-plugin-manager@0.2.2-rc.5.patch`, `dsh-sandbox-windows-acl@0.2.2-rc.5.patch`, `dsh-web-app@0.2.2-rc.5.patch`.
 - **1 third-party patch upgraded**: `pi-ai@1.3.0.patch` (replaces `pi-ai@1.1.0.patch` for `0.2.2-rc.5`; `pi-ai@1.1.0.patch` kept only for frozen `0.2.1-rc.3` resolutions).
-- **7 third-party patches retained verbatim**: `@electron__osx-sign@1.3.3.patch`, `app-builder-lib@26.15.7.patch`, `fs-ext@2.1.1.patch`, `node-pty@1.2.0-beta.15.patch`, `open@11.0.4.patch`, `pnpm@11.28.5.patch`, `vscode-ripgrep@1.18.0.patch`.
+- **7 third-party patches retained verbatim (at DSH 0.2 sync time)**: `@electron__osx-sign@1.3.3.patch`, `app-builder-lib@26.15.7.patch`, `fs-ext@2.1.1.patch` *(historical DSH 0.2 record — retired after DSH 0.3.0 replaced `fs-ext` with `@deepseek-ai/node-addon-system`, see #974)*, `node-pty@1.2.0-beta.15.patch`, `open@11.0.4.patch`, `pnpm@11.28.5.patch`, `vscode-ripgrep@1.18.0.patch`.
 
 #### 4.3 Upstream `v2.0.24-next` New Patches Adopted (16 + 1 Frozen Legacy Sync)
 

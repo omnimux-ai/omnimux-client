@@ -12708,8 +12708,6 @@ __metadata:
       built: false
     esbuild:
       built: true
-    fs-ext:
-      built: true
     koffi:
       built: true
     node-pty:

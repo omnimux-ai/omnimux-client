@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -9,29 +8,6 @@ import {
 } from '../../scripts/mac-universal.ts'
 
 describe('universal macOS native runtime preparation', () => {
-  // fs-ext is the only universal entry whose filename moves with the Electron ABI. Spelling
-  // that number out made this spec the last thing standing between an ABI bump and a green
-  // `check` job, and it lost: bumping Electron turned a previously green job red instead of
-  // catching the drift. Derive the number so the assertion survives the next bump.
-  it('tracks the fs-ext binding for both CPU architectures at the installed Electron ABI', () => {
-    const abi = readFileSync(
-      join(dirname(createRequire(import.meta.url).resolve('electron/package.json')), 'abi_version'),
-      'utf8',
-    ).trim()
-    expect(abi).toMatch(/^\d+$/)
-
-    expect(MACOS_UNIVERSAL_NATIVE_ENTRIES).toEqual(expect.arrayContaining([
-      {
-        arch: 'arm64',
-        path: `node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi${abi}.node`,
-      },
-      {
-        arch: 'x86_64',
-        path: `node_modules/fs-ext/prebuilds/darwin-x64/electron.abi${abi}.node`,
-      },
-    ]))
-  })
-
   it('keeps one sharp version across the manifest, the lockfile and the native entries', () => {
     const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
       devDependencies?: Record<string, string>
