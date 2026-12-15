@@ -278,6 +278,31 @@ test('durable room append rejects an unmanaged target and a read-only ledger', a
   await assert.rejects(appendDurable(ledger, book, row), { code: 'readonly' })
 })
 
+test('cold ledger keeps the confirmed view after a failed append and rollback', async t => {
+  const dshHome = mkdtempSync(join(tmpdir(), 'omx-ledger-history-'))
+  const book = 'group-history'
+  let fail = false
+  const ledger = createLedgerService({
+    dshHome,
+    async openAppendFile(path, flags, mode) {
+      const file = await open(path, flags, mode)
+      if (!fail) return file
+      const fault = async () => { throw Object.assign(new Error('Uncertain write'), { code: 'EIO' }) }
+      file.sync = fault
+      file.truncate = fault
+      return file
+    },
+  })
+  t.after(async () => {
+    await ledger.close()
+    rmSync(dshHome, { recursive: true, force: true })
+  })
+  await ledger.appendDurable(book, { seq: 1, text: 'confirmed' })
+  fail = true
+  await assert.rejects(ledger.appendDurable(book, { seq: 2, text: 'unconfirmed' }), { code: 'unknown-delivery' })
+  assert.deepEqual(ledger.records(book).map(row => row.seq), [1])
+})
+
 test('cold ledger history reads leave a torn file to the pending durable repair', async t => {
   const dshHome = mkdtempSync(join(tmpdir(), 'omx-ledger-read-'))
   const book = 'group-repair'

@@ -7,6 +7,7 @@ import { createGroupTurns } from './groups-turns.js'
 import { createGroupRecovery } from './groups-recovery.js'
 import { registerInvitations } from './room-posts.js'
 import { createRoomReportsService } from './room-reports.js'
+import { createHandoffsReceipts } from './handoffs-receipts.js'
 import { openCoordinationDb } from '../vendor/coordination-db.js'
 
 function reportHarness(t, callerTasks = []) {
@@ -140,6 +141,46 @@ test('older group report cannot wake a replacement turn in the same room even wi
     assert.equal(db.listInbox(newer.workId).some(message => message.payload.renderedText), false)
     assert.equal(db.getWork(report.workId).status, 'stopped')
   }
+})
+
+test('older group report checks ownership before writing long replies and after attachment storage', async t => {
+  for (const stage of ['before', 'during', 'valid']) {
+    const { db, room } = reportHarness(t)
+    const parent = db.createWork({ workId: 'task:old', kind: 'task', botId: 'caller' }).work
+    const report = db.createWork({
+      workId: 'room-report:long', botId: 'caller', kind: 'room_work', roomId: room.id,
+      parentWorkId: parent.workId, status: 'waiting', meta: { fromTaskId: 'old', fromSeq: 2 },
+    }).work
+    let saves = 0
+    const attachments = {
+      async saveFile() {
+        saves++
+        if (stage === 'during') db.stopWork(parent.workId)
+        return { id: 'saved' }
+      },
+    }
+    const reports = createRoomReportsService({
+      getCoordDb: () => db, roomOf: () => room, botOf: id => ({ id, name: id }),
+      ledger: { range: () => [{ from: 'worker', text: 'x'.repeat(21_000) }] },
+      handoffs: createHandoffsReceipts({ ctx: { get: name => name === 'attachments' ? attachments : undefined } }),
+    })
+    if (stage === 'before') db.stopWork(parent.workId)
+    await reports.settleRoomReports(room.id)
+    assert.equal(saves, stage === 'before' ? 0 : 1)
+    assert.equal(db.getWork(report.workId).status, stage === 'valid' ? 'done' : 'stopped')
+    assert.equal(db.listInbox(parent.workId).length, stage === 'valid' ? 1 : 0)
+  }
+})
+
+test('recovered group report archives an existing call when the correctly bound task has finished', async t => {
+  const { db, room, reports, register } = reportHarness(t)
+  const parent = db.createWork({ workId: 'task:old', kind: 'task', botId: 'caller' }).work
+  const report = register('finish-later', { fromTaskId: 'old', parentWorkId: parent.workId })
+  db.settleWork({ workId: parent.workId, outcome: 'done', force: true })
+  await reports.settleRoomReports(room.id)
+  assert.equal(db.getWork(report).status, 'done')
+  assert.equal(db.listCalls({ childWorkId: report })[0].deliveryStatus, 'archived')
+  assert.equal(db.listInbox(parent.workId, { unreadOnly: true }).length, 0)
 })
 
 test('older group report already linked to the wrong foreground cannot wake it or expose the reply', async t => {

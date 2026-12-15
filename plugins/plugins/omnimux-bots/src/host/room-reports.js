@@ -418,6 +418,20 @@ export function createRoomReportsService({
     return !origin?.fromTaskId || origin.fromTaskId === report.fromTaskId
   }
 
+  function reportTarget(handle, report) {
+    const calls = handle.listCalls({ childWorkId: report.workId, limit: -1 })
+    const parent = resolveCallerParentWork(handle, report.botId, {
+      parentWorkId: report.parentWorkId ?? calls[0]?.parentWorkId,
+      fromTaskId: report.fromTaskId,
+      fromRoomId: report.fromRoomId,
+    }, { bound: calls.length > 0 })
+    if (!parent || !matchesOpeningPost(report, parent) || calls.some(call => call.parentWorkId !== parent.workId)) {
+      handle.stopWork(report.workId, { reason: MISSING_REPORT_CALLER, notifyParents: false })
+      return
+    }
+    return { parent, bound: calls.length > 0 }
+  }
+
   async function deliverRoomReport(room, report, { deleted = false, neverStarted = false } = {}) {
     const handle = writableDb()
     const bot = botOf?.(report.botId)
@@ -499,24 +513,19 @@ export function createRoomReportsService({
       ].filter(Boolean).join('\n\n') || 'Nobody replied to your post.'
     }
 
-    const long = handoffs?.spillLongMessage
-      ? await handoffs.spillLongMessage(text, `Group report from ${room.name}.txt`)
-      : { text, spilled: false }
-    const body = long?.text ?? text
-
     if (!handle) return
-    // Recheck after the asynchronous spill. Older reports may already have
-    // been linked to a foreground call despite a recorded background origin.
-    const calls = handle.listCalls({ childWorkId: report.workId, limit: -1 })
-    const parent = resolveCallerParentWork(handle, report.botId, {
-      parentWorkId: report.parentWorkId ?? calls[0]?.parentWorkId,
-      fromTaskId: report.fromTaskId,
-      fromRoomId: report.fromRoomId,
-    }, { bound: calls.length > 0 })
-    if (!parent || !matchesOpeningPost(report, parent) || calls.some(call => call.parentWorkId !== parent.workId)) {
-      handle.stopWork(report.workId, { reason: MISSING_REPORT_CALLER, notifyParents: false })
-      return
+    // Validate before creating an attachment and again after the await.
+    let target = reportTarget(handle, report)
+    if (!target) return
+    let long
+    if (handoffs?.spillLongMessage) {
+      long = await handoffs.spillLongMessage(text, `Group report from ${room.name}.txt`)
+      if (disposed || writableDb() !== handle) return
+      target = reportTarget(handle, report)
+      if (!target) return
     }
+    const { parent, bound } = target
+    const body = long?.text ?? text
     const outcome = deleted || report.stopped === true ? 'stopped' : 'done'
     const renderedText = `[Group chat "${room.name}" | replies to your post]\n${body}`
     const resultMeta = {
@@ -544,7 +553,7 @@ export function createRoomReportsService({
         kickIds.add(call.parentWorkId)
       }
     }
-    if (!calls.length) {
+    if (!bound) {
       const recv = handle.receiveMessage({
         workId: parent.workId,
         kind: 'result',
