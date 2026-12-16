@@ -969,11 +969,12 @@ describe('Real catalog sub-category routing', () => {
         assert.equal(response.status, 200, scope)
         assert.equal(response.body.page, page)
         assert.equal(response.body.version, realManifest.version)
-        for (const key of ['scope', 'pageSize', 'totalPages', 'total']) {
-          assert.equal(response.body[key], original[key], scope + ':' + key)
-        }
+        assert.equal(response.body.scope, original.scope, scope)
+        assert.equal(response.body.pageSize, original.pageSize, scope)
+        assert.equal(response.body.totalPages, original.totalPages, scope)
+        assert.equal(response.body.total, original.total, scope)
         assert.equal(response.body.items.length, original.items.length, scope + ':' + page)
-        actual.push(...response.body.items)
+        for (const row of response.body.items) actual.push(row)
       }
       const ids = (rows) => rows.map((item) => item.id).toSorted()
       assert.deepEqual(ids(actual), ids(originals), scope)
