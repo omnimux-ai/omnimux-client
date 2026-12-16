@@ -296,8 +296,19 @@ describe('omnimux-influencer thin cloud service, 10 tools, and HTTP routes', () 
     assert.equal(runningList.q.status, 'running')
     assert.equal(runningList.q.parent_task_id, undefined)
 
-    // 5. HTTP routes: config, sync-cloud, chat-handoff, cache retrieval + traversal rejection
-    const prefixHandler = routes.find((r) => r.kind === 'prefix').handler
+    // 5. HTTP routes: DSH prefix contract (no trailing slash), config, sync-cloud, chat-handoff, cache retrieval + traversal rejection
+    assert.equal(routes.length, 1)
+    assert.equal(routes[0].kind, 'prefix')
+    assert.equal(routes[0].path, '/omnimux/influencer')
+    assert.equal(routes[0].auth, 'required')
+    const matchesDshPrefix = (pathname) => pathname === routes[0].path || pathname.startsWith(`${routes[0].path}/`)
+    assert.equal(matchesDshPrefix('/omnimux/influencer'), true)
+    assert.equal(matchesDshPrefix('/omnimux/influencer/config'), true)
+    assert.equal(matchesDshPrefix('/omnimux/influencer/assets/sync-cloud'), true)
+    assert.equal(matchesDshPrefix('/omnimux/influencer/chat-handoff'), true)
+    assert.equal(matchesDshPrefix('/omnimux/influencer/cache/good-card.png'), true)
+    assert.equal(matchesDshPrefix('/omnimux/influencer-other'), false)
+    const prefixHandler = routes[0].handler
 
     const cfgRes = createHttpRes()
     await prefixHandler(createReq('GET', '/omnimux/influencer/config'), cfgRes, { signal: {} })
@@ -379,7 +390,7 @@ describe('omnimux-influencer thin cloud service, 10 tools, and HTTP routes', () 
       }),
       tools: { register: () => () => {} },
       systemPrompt: { section: () => () => {} },
-      effect: () => {},
+      effect: (fn) => (typeof fn === 'function' ? fn() : () => {}),
       logger: { info: () => {}, warn: () => {}, error: () => {} },
     }
 

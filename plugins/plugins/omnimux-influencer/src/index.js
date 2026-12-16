@@ -29,17 +29,18 @@ export function apply(ctx, config = {}) {
     ctx.provide('influencerService', service)
   }
 
-  if (typeof ctx.inject === 'function') {
-    ctx.inject(['webServer'], (inner) => {
-      const server = inner.webServer ?? inner.get?.('webServer')
-      if (!server || typeof server.register !== 'function') return
-      const disposer = registerInfluencerRoutes(server, service, {
-        getConnection: () => inner.get?.('connection') ?? ctx.get?.('connection'),
-      })
-      if (typeof inner.effect === 'function') inner.effect(() => disposer, 'omnimux-influencer: http')
-      else if (typeof ctx.effect === 'function') ctx.effect(() => disposer, 'omnimux-influencer: http')
+  const mountHttp = (httpCtx) => {
+    const server = httpCtx.webServer ?? httpCtx.get?.('webServer')
+    if (!server || typeof server.register !== 'function') return
+    const mount = () => registerInfluencerRoutes(server, service, {
+      getConnection: () => httpCtx.get?.('connection') ?? ctx.get?.('connection'),
     })
+    if (typeof httpCtx.effect === 'function') httpCtx.effect(mount, 'omnimux-influencer: http')
+    else if (typeof ctx.effect === 'function') ctx.effect(mount, 'omnimux-influencer: http')
+    else mount()
   }
+  if (typeof ctx.inject === 'function') ctx.inject(['webServer'], mountHttp)
+  else mountHttp(ctx)
 
   const tools = ctx.tools
   if (tools && typeof tools.register === 'function') {
