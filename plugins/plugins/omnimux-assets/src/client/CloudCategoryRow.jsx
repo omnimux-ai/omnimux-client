@@ -160,8 +160,8 @@ export function CloudCategoryRow(props) {
 
     setLoading(true)
     const useHotPool = Boolean(shuffleSeed) || refreshKey === 0
-    // Managed pages are already shuffled by the Host. A retry keeps their sample across midnight.
-    const dayBucket = shuffleSeed ? 'managed' : undefined
+    // A seeded browse keeps the same sample when retried after midnight.
+    const dayBucket = shuffleSeed ? 'browse' : undefined
     const cloudPage = (scope, page) => fetchCloudPage(scope, page, version, shuffleSeed)
     void (async () => {
       try {

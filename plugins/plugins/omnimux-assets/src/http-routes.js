@@ -434,12 +434,11 @@ export function createAssetsDispatcher(deps) {
   /**
    * `/omnimux/assets/cloud/<category>/[<sub_category>/]page-NNNN.json`
    *
-   * Served as a stream rather than parsed JSON so the page file is forwarded
-   * byte-for-byte: the client is the only thing that needs its shape, and a
-   * large page never has to be materialized in the Host.
+   * Unseeded bundled pages are forwarded byte-for-byte. Seeded bundled
+   * pages are assembled in the Host from a bounded set of existing shards.
    * @param {string} pathname
    */
-  function cloudPageRoute(pathname, params) {
+  async function cloudPageRoute(pathname, params) {
     const version = params.get('version')
     const shuffleSeed = catalogShuffleSeed(params)
     if (!cloud) throw new AssetsError('catalog-unavailable', 'cloud catalog is not mounted')
@@ -449,8 +448,13 @@ export function createAssetsDispatcher(deps) {
     const file = resolveCatalogPagePath(cloud.catalogDir, segments)
     const parts = segments.filter(Boolean)
     const page = Number(CATALOG_PAGE_RE.exec(parts.pop())[1])
-    const managed = cloud.gatewayPage?.(parts.join('/'), page, version, shuffleSeed)
+    const scope = parts.join('/')
+    const managed = cloud.gatewayPage?.(scope, page, version, shuffleSeed)
     if (managed) return { status: 200, body: managed, headers: { 'Cache-Control': 'no-cache' } }
+    if (shuffleSeed && cloud.bundledPage) {
+      const body = await cloud.bundledPage(scope, page, shuffleSeed)
+      return { status: 200, body, headers: { 'Cache-Control': 'no-cache' } }
+    }
     const status = statStatus(file, 'file')
     if (status !== 'ok') throw new AssetsError('catalog-not-found', 'catalog page not found')
     return {
@@ -803,7 +807,7 @@ export function createAssetsDispatcher(deps) {
       }
 
       if (cloud && method === 'GET' && path.startsWith('/omnimux/assets/cloud/')) {
-        return cloudPageRoute(path, url.searchParams)
+        return await cloudPageRoute(path, url.searchParams)
       }
 
       if (method === 'POST' && path === '/omnimux/assets/cloud/save') {
