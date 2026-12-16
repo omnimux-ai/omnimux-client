@@ -28,6 +28,8 @@ import type { NativeLocaleStore } from '../native-locale.ts'
 import type { createNativePermissions } from '../electron-permissions.ts'
 import { PLATFORM_IPC } from '../platform-ipc.ts'
 import { platformBounds, type DesktopPlatformView } from '../platform-view.ts'
+import { OMNIMUX_WEB_IPC, parseOmniMuxWebBounds, type OmniMuxWebOpenOptions } from '../omnimux-web-ipc.ts'
+import type { DesktopOmniMuxWebView } from '../omnimux-web-view.ts'
 import { pickOutsideProgramDirectory, refusedProgramDirectoryOverlap } from '../program-directory.ts'
 import { isDesktopRendererStatus, type DesktopRendererStatus } from '../renderer-recovery.ts'
 import { installDesktopFileDrag, installFileActions } from '../upstream-family.ts'
@@ -49,6 +51,7 @@ export interface DesktopProtocolAndIpcDeps {
   runtime: NextDesktopRuntime
   nativeLocale: NativeLocaleStore
   platformView: DesktopPlatformView
+  omniMuxWebView: DesktopOmniMuxWebView
   browserGuests: DesktopBrowserGuests
   permissions: ReturnType<typeof createNativePermissions>
   dialogs: MainDialogs
@@ -251,6 +254,61 @@ export function registerDesktopProtocolAndIpc(deps: DesktopProtocolAndIpcDeps): 
     deps.platformView.close()
   })
 
+  // Embedded OmniMux web workbench view: bidirectional IPC between the embedded frame preload,
+  // main window renderer, and the Desktop main process.
+  ipcMain.on(OMNIMUX_WEB_IPC.bootstrap, (event) => {
+    try { event.returnValue = deps.omniMuxWebView.bootstrap(event) } catch { event.returnValue = null }
+  })
+  ipcMain.handle(OMNIMUX_WEB_IPC.requestSsoTicket, (event) => deps.omniMuxWebView.requestSsoTicket(event))
+  ipcMain.handle(OMNIMUX_WEB_IPC.saveToAssets, (event, payload: unknown) =>
+    deps.omniMuxWebView.saveToDesktopAssets(event, payload))
+  ipcMain.handle(OMNIMUX_WEB_IPC.sendToChat, (event, payload: unknown) =>
+    deps.omniMuxWebView.sendToChat(event, payload))
+  ipcMain.on(OMNIMUX_WEB_IPC.openExternal, (event, url: unknown) => {
+    try { deps.omniMuxWebView.openExternal(event, url) } catch { /* rejected untrusted frame */ }
+  })
+
+  ipcMain.handle(OMNIMUX_WEB_IPC.open, (event, bounds: unknown, options?: unknown) => {
+    const mainWindow = deps.getMainWindow()
+    assertSender(event, mainWindow, APP_URL)
+    if (deps.isQuitting() || !mainWindow) return { ok: false, error: 'Main window unavailable' }
+    const parsedBounds = parseOmniMuxWebBounds(bounds)
+    const parsedOptions: OmniMuxWebOpenOptions | undefined = typeof options === 'object' && options !== null && !Array.isArray(options)
+      ? {
+          ...(typeof (options as Record<string, unknown>).siteBaseUrl === 'string'
+            ? { siteBaseUrl: (options as Record<string, unknown>).siteBaseUrl as string } : {}),
+          ...(typeof (options as Record<string, unknown>).recreate === 'string'
+            ? { recreate: (options as Record<string, unknown>).recreate as string } : {}),
+          ...(typeof (options as Record<string, unknown>).visible === 'boolean'
+            ? { visible: (options as Record<string, unknown>).visible as boolean } : {}),
+        }
+      : undefined
+    return deps.omniMuxWebView.open(mainWindow, parsedBounds, parsedOptions)
+  })
+  ipcMain.handle(OMNIMUX_WEB_IPC.setBounds, (event, bounds: unknown) => {
+    assertSender(event, deps.getMainWindow(), APP_URL)
+    deps.omniMuxWebView.setBounds(parseOmniMuxWebBounds(bounds))
+  })
+  ipcMain.handle(OMNIMUX_WEB_IPC.setVisible, (event, visible: unknown) => {
+    assertSender(event, deps.getMainWindow(), APP_URL)
+    if (typeof visible !== 'boolean') throw new Error('Invalid visibility flag')
+    deps.omniMuxWebView.setVisible(visible)
+  })
+  ipcMain.handle(OMNIMUX_WEB_IPC.reload, (event, bounds?: unknown) => {
+    const mainWindow = deps.getMainWindow()
+    assertSender(event, mainWindow, APP_URL)
+    if (!mainWindow) return { ok: false, error: 'Main window unavailable' }
+    return deps.omniMuxWebView.reload(mainWindow, bounds === undefined ? undefined : parseOmniMuxWebBounds(bounds))
+  })
+  ipcMain.handle(OMNIMUX_WEB_IPC.close, (event) => {
+    assertSender(event, deps.getMainWindow(), APP_URL)
+    deps.omniMuxWebView.close()
+  })
+  ipcMain.handle(OMNIMUX_WEB_IPC.notifyTaskEvent, (event, taskEvent: unknown) => {
+    assertSender(event, deps.getMainWindow(), APP_URL)
+    deps.omniMuxWebView.notifyTaskEvent(taskEvent)
+  })
+
   ipcMain.handle(IPC.permissionQuery, (event, permission: unknown) => {
     assertDesktopSender(event)
     return deps.permissions.query(permission)
@@ -379,6 +437,7 @@ export function registerDesktopProtocolAndIpc(deps: DesktopProtocolAndIpcDeps): 
     if (language === deps.getWindowsLanguage()) return
     deps.setWindowsLanguage(language)
     deps.platformView.notifyLocaleChanged()
+    deps.omniMuxWebView.notifyLocaleChanged()
     deps.refreshNative()
   })
 

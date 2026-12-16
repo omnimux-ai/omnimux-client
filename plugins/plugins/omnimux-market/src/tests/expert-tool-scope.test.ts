@@ -380,7 +380,7 @@ test('closes all 59 previously unmanaged bots/influencer/browser/clip tools whil
     ['omnimux_bot_approve_cli_action', 'bots'],
     ['influencer_get_overview', 'influencer'],
     ['influencer_generate_character', 'influencer'],
-    ['influencer_delete_task', 'influencer'],
+    ['influencer_upscale', 'influencer'],
     ['browser_screenshot', 'browser'],
     ['browser_clipboard', 'browser'],
     ['browser_upload', 'browser'],
@@ -405,13 +405,13 @@ test('closes all 59 previously unmanaged bots/influencer/browser/clip tools whil
   assert.equal(resolveManagedToolDomain('browser_playwright_eval'), null)
 
   const denied = computeDeniedTools(
-    ['products_list', 'omnimux_models_list', 'omnimux_bot_approve_cli_action', 'influencer_delete_task', 'browser_console_eval', 'clip_analyze', 'browser_playwright_eval'],
+    ['products_list', 'omnimux_models_list', 'omnimux_bot_approve_cli_action', 'influencer_upscale', 'browser_console_eval', 'clip_analyze', 'browser_playwright_eval'],
     ['products', 'viewer'],
   )
   assert.deepEqual(denied, [
     'browser_console_eval',
     'clip_analyze',
-    'influencer_delete_task',
+    'influencer_upscale',
     'omnimux_bot_approve_cli_action',
   ])
 

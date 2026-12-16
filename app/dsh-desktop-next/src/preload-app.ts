@@ -11,6 +11,7 @@ import { permissionBridge } from './preload-permissions.ts'
 import { onOpenSettings } from './preload-settings.ts'
 import { createDesktopKeyboardBridge } from './preload-keyboard.ts'
 import { createDesktopBrowserBridge } from './preload-browser.ts'
+import { OMNIMUX_WEB_IPC, type OmniMuxWebBounds, type OmniMuxWebChatHandoffEvent, type OmniMuxWebOpenOptions, type OmniMuxWebTaskEvent } from './omnimux-web-ipc.ts'
 import { createDesktopFileActionsBridge, createDesktopFileDragBridge } from './upstream-family-preload.ts'
 import { createNativeFilePickerBridge } from './native-file-picker-contract.ts'
 
@@ -55,7 +56,33 @@ if (location.protocol === 'dsh-app:' && location.hostname === 'app') {
   })
   // dsh 0.1.7 implements the native Sidebar browser itself and reads its transport from this
   // carrier; without `browser` the official plugin silently falls back to the sandboxed iframe.
-  contextBridge.exposeInMainWorld('dshDesktop', { protocolVersion: 1, browser: createDesktopBrowserBridge(), ...createDesktopKeyboardBridge(), ...createDesktopFileActionsBridge?.(), ...createDesktopFileDragBridge?.(), filePicker: createNativeFilePickerBridge((channel, request) => ipcRenderer.invoke(channel, request)) })
+  const omniMuxActionListeners = new Set<(event: OmniMuxWebChatHandoffEvent) => void>()
+  ipcRenderer.on(OMNIMUX_WEB_IPC.actionEvent, (_event, payload: unknown) => {
+    if (typeof payload !== 'object' || payload === null || !('type' in payload) || payload.type !== 'send-to-chat') return
+    const action = payload as OmniMuxWebChatHandoffEvent
+    for (const listener of [...omniMuxActionListeners]) {
+      try { listener(action) } catch (error) { console.error('OmniMux web embed action listener failed', error) }
+    }
+  })
+  const omnimuxWeb = {
+    open: (bounds: OmniMuxWebBounds, options?: OmniMuxWebOpenOptions) =>
+      ipcRenderer.invoke(OMNIMUX_WEB_IPC.open, bounds, options),
+    setBounds: (bounds: OmniMuxWebBounds) =>
+      ipcRenderer.invoke(OMNIMUX_WEB_IPC.setBounds, bounds),
+    setVisible: (visible: boolean) =>
+      ipcRenderer.invoke(OMNIMUX_WEB_IPC.setVisible, visible),
+    reload: (bounds?: OmniMuxWebBounds) =>
+      ipcRenderer.invoke(OMNIMUX_WEB_IPC.reload, bounds),
+    close: () =>
+      ipcRenderer.invoke(OMNIMUX_WEB_IPC.close),
+    notifyTaskEvent: (event: OmniMuxWebTaskEvent) =>
+      ipcRenderer.invoke(OMNIMUX_WEB_IPC.notifyTaskEvent, event),
+    onAction: (listener: (event: OmniMuxWebChatHandoffEvent) => void): (() => void) => {
+      omniMuxActionListeners.add(listener)
+      return () => { omniMuxActionListeners.delete(listener) }
+    },
+  }
+  contextBridge.exposeInMainWorld('dshDesktop', { protocolVersion: 1, browser: createDesktopBrowserBridge(), omnimuxWeb, ...createDesktopKeyboardBridge(), ...createDesktopFileActionsBridge?.(), ...createDesktopFileDragBridge?.(), filePicker: createNativeFilePickerBridge((channel, request) => ipcRenderer.invoke(channel, request)) })
   contextBridge.exposeInMainWorld('dshDesktopBoot', {
     ready: async () => {
       const boot = await ipcRenderer.invoke(IPC.boot)

@@ -600,6 +600,18 @@ export class ScriptedGateway {
       return
     }
 
+    if (method === 'GET' && (pathname === '/influencer' || pathname.startsWith('/influencer/'))) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end('<!doctype html><html><head><link rel="icon" href="data:,"></head><body>Scripted Influencer Workbench</body></html>')
+      return
+    }
+
+    if (method === 'GET' && pathname === '/favicon.ico') {
+      res.writeHead(204)
+      res.end()
+      return
+    }
+
     if (method === 'GET' && pathname === '/v1/models') {
       sendJson(res, 200, {
         object: 'list',

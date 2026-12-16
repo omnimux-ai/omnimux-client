@@ -4,6 +4,7 @@ import { getSeats, listAccounts } from './accounts.js'
 import { getDailyMetrics, getPostAnalytics } from './analytics.js'
 import { createInspirationCatalogApi } from './inspiration.js'
 import { createInspirationShareApi } from './inspiration-share.js'
+import { createInfluencerApi } from './influencer.js'
 
 /**
  * Normalize a string or parameter-bag lookup into `{ url, id, ...extras }`
@@ -60,6 +61,11 @@ export function provideOfficialSeams(ctx, { client, gate, deps, env, guardedSoci
     resolveApiKey: deps.resolveApiKey ?? (() => resolveExplicitOfficialApiKey({ env, credentials: deps.credentials })),
   }))
   ctx.provide('inspirationCatalog', createInspirationCatalogApi({ client }))
+  ctx.provide('omnimuxInfluencer', createInfluencerApi({
+    client,
+    siteBaseUrl: deps.siteBaseUrl,
+    fetcher: deps.fetcher,
+  }))
   ctx.provide('socialData', {
     // Same capability assertion the tool wrapper runs, so a consumer of the
     // seam cannot reach the upstream while `omnimux_social_data` is disabled.

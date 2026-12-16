@@ -2,13 +2,11 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
-import { writePluginGenerationCoreBundle } from '../../../packages/generation-capabilities/scripts/bundle.mjs'
 import { writePluginHostKitBundle } from '../../../packages/host-kit/scripts/bundle.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const outFile = join(root, 'lib', 'client.js')
 
-await writePluginGenerationCoreBundle(root, { fallbackEsbuild: esbuild })
 await writePluginHostKitBundle(root, { fallbackEsbuild: esbuild })
 
 const result = await esbuild.build({

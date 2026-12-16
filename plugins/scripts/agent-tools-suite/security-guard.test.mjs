@@ -17,7 +17,7 @@ describe('agent-tools-suite security-guard', () => {
     ]) {
       assert.equal(policies.get(name), 'required', `${name} should be required`)
     }
-    assert.equal(policies.get('influencer_save_asset'), 'conditional')
+    assert.equal(policies.get('influencer_save_asset'), 'none')
     assert.equal(policies.get('social_accounts_manage'), 'conditional')
     assert.equal(policies.get('workflow_node_remove'), 'none')
     assert.equal(policies.get('plugin_uninstall'), 'none')

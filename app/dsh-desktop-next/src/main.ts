@@ -57,6 +57,7 @@ import { NativeDesktop, appWindowIcon } from './native-desktop.ts'
 import { NativeLocaleStore } from './native-locale.ts'
 import { PlatformLoginWindow } from './platform-login-window.ts'
 import { DesktopPlatformView } from './platform-view.ts'
+import { DesktopOmniMuxWebView } from './omnimux-web-view.ts'
 import { applyDesktopPackageManagerPolicy } from './pnpm-policy.ts'
 import { privateDirectory } from './private-files.ts'
 import type { DesktopProductIdentity } from './product-identity.ts'
@@ -272,6 +273,14 @@ const platformView = new DesktopPlatformView(
   process.platform === 'darwin' || process.platform === 'win32' ? process.platform : null,
   dshVersion,
 )
+const omniMuxWebView = new DesktopOmniMuxWebView({
+  preload: join(root, 'lib', 'preload-omnimux-web.cjs'),
+  getLocale: () => dialogs.language(),
+  getHostAuth: () => runtime.auth,
+  downloadsDir: () => app.getPath('downloads'),
+  attachInput: (owner, contents) => desktopShortcuts?.attachEmbeddedView(owner, contents, 'omnimux-web-influencer'),
+  warn: (message) => runtime.diagnostics.append(message, 'warn'),
+})
 /** The bundled interpreter payload of this CPU: beside the archive when packaged, prepared by `prepare:runtime` in development. */
 const primaryRuntime = join(
   app.isPackaged ? join(process.resourcesPath, 'runtime') : join(root, '.desktop-build', 'runtime'),
@@ -584,6 +593,7 @@ const shutdown = createShutdownController({
   closeNative: () => native.close(),
   closePlatformLogin: () => platformLogin.close(),
   disposePlatformView: () => platformView.dispose(),
+  disposeOmniMuxWebView: () => omniMuxWebView.dispose(),
   disposeUpdates: installing => updateCoordinator.dispose(installing),
   launchUpdateInstaller: () => updateCoordinator.launchInstaller(),
   disposeRecoveryRunner: () => recoveryActions.disposeRunner(),
@@ -778,6 +788,7 @@ async function main(): Promise<void> {
     runtime,
     nativeLocale,
     platformView,
+    omniMuxWebView,
     browserGuests,
     permissions,
     dialogs,

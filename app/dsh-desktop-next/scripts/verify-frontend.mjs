@@ -231,4 +231,61 @@ assert.equal(loadPlatformPreload({ mainFrame: false, response: platformGrant }).
 assert.equal(loadPlatformPreload({ origin: 'https://other.example', response: platformGrant }).bridge, undefined, 'Another origin must not receive the credential bridge')
 assert.throws(() => loadPlatformPreload({ response: { ...platformGrant, origin: 'https://other.example' } }).bridge.getAuthToken(), /initialization failed/)
 assert.throws(() => loadPlatformPreload({ response: null }).bridge.getAuthToken(), /initialization failed/)
+
+function loadOmniMuxWebPreload({ mainFrame = true, origin = 'https://omnimux.ai', response }) {
+  const bridges = new Map()
+  const listeners = new Map()
+  const invocations = []
+  const sent = []
+  runInNewContext(readFileSync(join(root, 'lib', 'preload-omnimux-web.cjs'), 'utf8'), {
+    require: name => {
+      assert.equal(name, 'electron', 'The OmniMux Web preload may not require local chunks or Node modules')
+      return {
+        contextBridge: { exposeInMainWorld: (key, value) => bridges.set(key, value) },
+        ipcRenderer: {
+          sendSync: (channel) => { assert.equal(channel, 'omnimux-web:bootstrap'); return response },
+          invoke: (...args) => { invocations.push(args); return Promise.resolve(null) },
+          send: (...args) => { sent.push(args) },
+          on: (channel, listener) => listeners.set(channel, listener),
+        },
+      }
+    },
+    process: { isMainFrame: mainFrame, argv: ['--omnimux-web-origin=https://omnimux.ai'] },
+    location: new URL('/influencer?embed=desktop', origin), console,
+  }, { filename: 'preload-omnimux-web.cjs' })
+  return { bridge: bridges.get('omnimuxDesktopEmbed'), listeners, invocations, sent }
+}
+
+const omnimuxEmbedGrant = { origin: 'https://omnimux.ai', locale: 'zh', expectedUserId: 42 }
+{
+  const { bridge, listeners, invocations, sent } = loadOmniMuxWebPreload({ response: omnimuxEmbedGrant })
+  assert.equal(bridge.protocolVersion, 1)
+  assert.equal(bridge.surface, 'influencer')
+  assert.equal(bridge.getExpectedUserId(), 42)
+  assert.equal(bridge.getLocale(), 'zh')
+  const locales = []
+  const stopLocale = bridge.onLocaleChange(next => locales.push(next))
+  listeners.get('omnimux-web:locale-changed')({}, 'en')
+  assert.equal(bridge.getLocale(), 'en')
+  stopLocale()
+  listeners.get('omnimux-web:locale-changed')({}, 'zh')
+  assert.deepEqual(locales, ['en'])
+  listeners.get('omnimux-web:expected-user-changed')({}, 99)
+  assert.equal(bridge.getExpectedUserId(), 99)
+  const taskEvents = []
+  bridge.onTaskEvent(ev => taskEvents.push(ev))
+  listeners.get('omnimux-web:task-event')({}, { type: 'task-created', taskId: 'task_1' })
+  assert.deepEqual(JSON.parse(JSON.stringify(taskEvents)), [{ type: 'task-created', taskId: 'task_1' }])
+  await bridge.requestSsoTicket()
+  await bridge.saveToDesktopAssets({ taskId: 't1', kind: 'sheet', imageUrl: 'https://cdn.example/a.png' })
+  await bridge.sendToChat({ kind: 'image', url: 'https://cdn.example/a.png' })
+  bridge.openExternal('https://omnimux.ai/wallet')
+  assert.equal(invocations.length, 3)
+  assert.deepEqual(sent.at(-1), ['omnimux-web:open-external', 'https://omnimux.ai/wallet'])
+}
+assert.equal(loadOmniMuxWebPreload({ mainFrame: false, response: omnimuxEmbedGrant }).bridge, undefined)
+assert.equal(loadOmniMuxWebPreload({ origin: 'https://other.example', response: omnimuxEmbedGrant }).bridge, undefined)
+assert.equal(loadOmniMuxWebPreload({ response: { ...omnimuxEmbedGrant, origin: 'https://other.example' } }).bridge, undefined)
+assert.equal(loadOmniMuxWebPreload({ response: null }).bridge, undefined)
+
 console.log(`Next frontend check passed: official ${upstreamVersion} entry and independent sandboxed preloads for macOS, Windows and Linux.`)

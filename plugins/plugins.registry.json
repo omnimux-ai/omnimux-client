@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-16T02:04:10.374Z",
+  "updatedAt": "2026-12-16T11:16:10.144Z",
   "topology": {
     "tiers": [
       {
@@ -1334,90 +1334,85 @@
       "entrypoint": "src/index.js",
       "status": "active",
       "displayName": "Character Studio",
-      "description": "Design virtual characters, derive multi-view turnarounds, plan prompts, and generate motion transfer, object replace, and viral recreate videos.",
+      "description": "Cloud-connected Character Studio for virtual characters, multi-view turnarounds, styling, video inspection, upscaling, and motion videos.",
       "capabilities": {
         "tools": [
           {
             "name": "influencer_get_overview",
-            "summary": "获取角色工作台特征词表、预设模板、模型适配目录、当前角色模型配置与任务概览",
+            "summary": "读取云端角色工作台模型能力选项、特征词表、造型模板分类与近期任务概览",
             "category": "media",
             "isWriteOperation": false,
-            "requiresAuth": false
-          },
-          {
-            "name": "influencer_set_model_config",
-            "summary": "按角色槽位更新或重置图像、视频与多模态规划模型及渠道分组",
-            "category": "media",
-            "isWriteOperation": true,
-            "requiresAuth": false
+            "requiresAuth": true
           },
           {
             "name": "influencer_generate_character",
-            "summary": "依据特征选择、类型档位、参考图与补充描述生成角色定妆照（imageGenerate）",
+            "summary": "调用云端接口生成角色定妆照或设定图（自动上传本地/资产库参考图，默认等待并入库）",
             "category": "media",
             "isWriteOperation": true,
             "requiresAuth": true
           },
           {
             "name": "influencer_generate_multiview",
-            "summary": "为已完成的角色定妆照生成 16:9 多视图设定图（imageGenerate）",
+            "summary": "基于已完成的角色任务在云端生成 16:9 多视图设定图并追加到角色资产",
             "category": "media",
             "isWriteOperation": true,
             "requiresAuth": true
           },
           {
-            "name": "influencer_plan_motion_prompt",
-            "summary": "调用 headlessSkill 反推动作视频提示词或改写动作迁移/对象替换提示词",
+            "name": "influencer_generate_styling",
+            "summary": "为 1 至 3 张主体图片生成云端换装/造型/场景渲染图（自动上传本地素材并同步至资产库）",
             "category": "media",
             "isWriteOperation": true,
             "requiresAuth": true
           },
           {
             "name": "influencer_plan_recreate",
-            "summary": "执行或取消三阶段爆款复刻 AI 规划链路（解析视频、重绘首帧图、合成 @图 提示词）",
+            "summary": "分析参考视频与角色图片并在云端编译爆款同款复刻提示词",
             "category": "media",
             "isWriteOperation": true,
             "requiresAuth": true
           },
           {
+            "name": "influencer_inspect_video",
+            "summary": "按动作迁移、物品替换或复刻模式预检参考视频与云端视频任务",
+            "category": "media",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
             "name": "influencer_generate_motion",
-            "summary": "提交动作迁移、对象替换或爆款复刻动态视频任务（videoGenerate）",
+            "summary": "提交云端动作迁移、物品替换或同款复刻动态视频任务",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "influencer_upscale",
+            "summary": "在云端对角色工作台图片或视频执行高清放大/画质增强",
             "category": "media",
             "isWriteOperation": true,
             "requiresAuth": true
           },
           {
             "name": "influencer_list_tasks",
-            "summary": "查询角色与动态视频任务历史、单任务详情与可用参考素材",
+            "summary": "查询云端角色工作台任务列表、单任务详情与产物地址",
             "category": "media",
             "isWriteOperation": false,
-            "requiresAuth": false
+            "requiresAuth": true
           },
           {
             "name": "influencer_save_asset",
-            "summary": "将角色生成结果保存至资产库角色资产（type: character）或增删本地预设",
+            "summary": "显式将云端角色工作台产物（角色、造型或视频）同步保存至本地桌面资产库",
             "category": "media",
             "isWriteOperation": true,
-            "requiresAuth": false
-          },
-          {
-            "name": "influencer_delete_task",
-            "summary": "删除指定角色工作台历史任务记录（破坏性操作需 confirm: true）",
-            "category": "media",
-            "isWriteOperation": true,
-            "requiresAuth": false
+            "requiresAuth": true
           }
         ],
         "seamsProvided": [],
         "seamsConsumed": [
-          "modelCatalog",
-          "imageGenerate",
-          "videoGenerate",
-          "headlessSkill",
+          "omnimuxInfluencer",
           "hubEvents",
           "identity",
-          "mediaInspect",
-          "nativeFilePicker",
           "assetLibrary"
         ],
         "slots": [
@@ -1431,54 +1426,14 @@
           }
         ],
         "storageDomains": [
-          "$DSH_HOME/omnimux/influencer/"
+          "$DSH_HOME/omnimux/influencer/cache/"
         ]
       },
-      "skills": [
-        "skills/influencer-motion-reverse/SKILL.md",
-        "skills/influencer-motion-rewrite/SKILL.md",
-        "skills/influencer-object-swap/SKILL.md",
-        "skills/influencer-recreate-analysis/SKILL.md",
-        "skills/influencer-recreate-image/SKILL.md",
-        "skills/influencer-recreate-compose/SKILL.md"
-      ],
       "dependencies": {
         "requiredPlugins": [
           "omnimux"
         ],
         "systemBinaries": []
-      },
-      "skillMetadata": {
-        "influencer-motion-reverse": {
-          "origin": "first-party",
-          "license": "SEE LICENSE IN LICENSE",
-          "owner": "omnimux-influencer"
-        },
-        "influencer-motion-rewrite": {
-          "origin": "first-party",
-          "license": "SEE LICENSE IN LICENSE",
-          "owner": "omnimux-influencer"
-        },
-        "influencer-object-swap": {
-          "origin": "first-party",
-          "license": "SEE LICENSE IN LICENSE",
-          "owner": "omnimux-influencer"
-        },
-        "influencer-recreate-analysis": {
-          "origin": "first-party",
-          "license": "SEE LICENSE IN LICENSE",
-          "owner": "omnimux-influencer"
-        },
-        "influencer-recreate-image": {
-          "origin": "first-party",
-          "license": "SEE LICENSE IN LICENSE",
-          "owner": "omnimux-influencer"
-        },
-        "influencer-recreate-compose": {
-          "origin": "first-party",
-          "license": "SEE LICENSE IN LICENSE",
-          "owner": "omnimux-influencer"
-        }
       },
       "path": "plugins/omnimux-influencer"
     },

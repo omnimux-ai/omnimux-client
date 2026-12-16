@@ -1,6 +1,11 @@
 {
   "meta": {
     "title": "Character Studio (Beta)",
-    "description": "Design virtual characters, multi-view turnarounds, and motion videos."
-  }
+    "description": "Cloud-connected Character Studio for virtual characters, multi-view turnarounds, styling, and motion videos."
+  },
+  "nav": "Character Studio (Beta)",
+  "loading": "Connecting to cloud Character Studio...",
+  "retry": "Retry",
+  "openInBrowser": "Open in Browser",
+  "embedError": "Unable to load Character Studio"
 }

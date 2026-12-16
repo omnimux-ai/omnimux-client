@@ -1,0 +1,239 @@
+# Desktop 角色工作台统一云端嵌入方案规格（Scheme A）
+
+## 背景与目标
+
+`omnimux-gateway` 的 Web 端 `/influencer` 与桌面端插件 `omnimux-influencer` 长期承担同一套角色工作台业务（角色设定图、多视角三视图、换装造型、爆款复刻分析、动作视频生成、高清放大与任务历史）。为消除双端长期并行维护与行为漂移，并保持桌面 AI Agent 直接创建与跟踪云端角色工作台任务的能力，桌面端收敛为统一方案 A：
+
+1. **客户端 UI 统一至云端工作台**：Electron 桌面壳新增按账号隔离的 `WebContentsView` 容器（`DesktopOmniMuxWebView`），以 `?embed=desktop` 模式直接承载云端 `/influencer`；非 Electron 浏览器运行态保留「在浏览器中打开」降级入口。
+2. **宿主与通信统一经官方 `omnimux` Hub**：`plugins/plugins/omnimux` 提供 `omnimuxInfluencer` 官方 Cordis seam 与 `POST /omnimux/auth/desktop-embed-ticket` Host 路由，在主进程侧通过一次性单用途 SSO 票据为嵌入式 `WebContentsView` 完成登录态交换，并负责本地媒体安全上传与生成产物下载缓存。
+3. **薄云端服务与精确 10 个 Agent 工具**：`plugins/plugins/omnimux-influencer` 移除重复的本地三栏 UI、本地 LLM 规划器、本地状态轮询与本地预设/分类词表，保留薄云端服务 `gateway-service.js`、`asset-sync.js` 与以下 10 个 Agent 工具：
+   - `influencer_get_overview`
+   - `influencer_generate_character`
+   - `influencer_generate_multiview`
+   - `influencer_generate_styling`
+   - `influencer_plan_recreate`
+   - `influencer_inspect_video`
+   - `influencer_generate_motion`
+   - `influencer_upscale`
+   - `influencer_list_tasks`
+   - `influencer_save_asset`
+
+## 架构契约与安全边界
+
+- **WebContentsView 安全与保活**：
+  - 按 `siteBaseUrl` + `userId` 计算持久化隔离 `partition`（`persist:omnimux-web-<hash>`），禁止匿名共享跨账号 Cookie。
+  - 使用独立沙箱化 preload（`preload-omnimux-web.ts`），仅暴露 `window.omnimuxDesktopEmbed`（语言同步、由嵌入页调用 `requestSsoTicket()` 经主进程向 Hub 中继 `POST /omnimux/auth/desktop-embed-ticket` 获取单次票据、任务事件通知、逆向动作与安全外链）。
+  - 账号切换防串号：若 `requestSsoTicket()` 检测到 Hub 登录用户已切换为新的正整数 `user_id`，立即销毁原访客或旧账号 `WebContentsView` 并按新账号 `persist:omnimux-web-<hash>` 分区重建隔离视图，同时向旧视图返回 `null`，绝不把新账号票据写入旧分区。
+  - 严格限制嵌入式视图导航范围，仅允许同源白名单路径；外部域名、`/wallet`、`/sign-in` 等交由 `shell.openExternal` 打开。
+  - `InfluencerStage.jsx` 遵循 Stage 保活约定：`everOpened` 在首次可见前不挂载视图，挂载后切离页面通过 `display: 'none'` 与 `hidden` 隐藏并调用 `omnimuxWeb.setVisible(false)` 保活而不销毁视图。
+- **逆向协同与资产同步**：
+  - 嵌入式 Web 页面触发「保存到桌面资产」后，通过 Host 下载落盘至 Vault 资产库并幂等去重；触发「添加到对话」后经 `__omnimuxReference` / `__omnimuxAttachments` 投递至主聊天。
+  - 角色设定图、多视角与换装造型自动入库，动作视频与放大产物不自动写入资产库（可通过界面「保存到桌面资产」或显式调用 `influencer_save_asset` 入库），保持清晰明确的资产策略。
+- **既有契约回归**：
+  - `app/docs/architecture.md` 定义的 `dshDesktop.filePicker.open` 原生文件选择契约保持不变；新增的 `dshDesktop.omnimuxWeb` 运行于独立 IPC 通道，不复用或改变文件选择器接口。
+  - `plugins/docs/contracts/plugin-agent-tools-inventory.md` 同步更新为 `omnimux-influencer` 的 10 个云端工具契约；删除本地预设删除确认后，`influencer_save_asset` 不再承担高危删除分支，对应 `confirmPolicy` 在清单与 `security-guard.test.mjs` 中同步调整为 `none`。
+
+## 旧标准变更
+
+本次按架构统一方案彻底退役桌面端本地角色工作台实现（本地规划器、本地三栏 React UI、本地预设库与本地分类数据）并替换为云端 `WebContentsView` + `omnimuxInfluencer` 薄网关工具，因此以下已退役测试文件与跨插件断言按新架构退役或迁移。
+
+- `plugins/plugins/omnimux-influencer/src/client/stage-contract.test.js` :: `*`
+  - 原断言：验证已退役的本地三栏工作台 DOM、本地分类筛选、本地模型配置页签与本地 React 状态测试（基线含 3 条未归因顶层断言）。
+  - 必须改的理由：本地三栏 UI 与本地模型选择/历史面板已由云端 `/influencer?embed=desktop` 接管并整体删除源码，`InfluencerStage.jsx` 收敛为薄 Electron `WebContentsView` 宿主与浏览器降级壳。
+  - 新期望证据：新增独立测试文件 `plugins/plugins/omnimux-influencer/src/client/embed-stage.test.js`，验证 `everOpened` 延迟首开、`display: 'none'` 保活、弹窗遮挡隐藏、Hub 任务事件转发、逆向 `send-to-chat` 投递与非 Electron 降级，以及零中点本地化词条。
+- `plugins/plugins/omnimux-influencer/src/service-http-tools.test.js` :: `*`
+  - 原断言：验证旧本地队列调度、本地 SQLite/JSON 预设存储、旧 `http-routes.js` 本地同源校验/媒体安全响应头/`secretGuard`/`Content-Length` 上限，以及旧 `uploads.js` 的 SSRF/DNS 固定/重定向/魔数嗅探与缓存 LRU 淘汰（基线含 8 条未归因顶层断言）。
+  - 必须改的理由：本地队列调度器、`generation-core.js`、本地预设删除与本地规划器已全部删除，后端与工具整体迁移至 `gateway-service.js` + `media-security.js` + `http-routes.js` + `omnimuxInfluencer` 官方 seam。
+  - 新期望证据：由新建独立测试文件 `plugins/plugins/omnimux-influencer/src/gateway-tools.test.js` 与 `plugins/plugins/omnimux/src/official/influencer.test.js` 共同承接并扩充覆盖：包括精确 10 个工具、本地与 Vault 文件的 `lstat`/祖先符号链接/敏感路径/魔数上传校验、SSRF（私网/元数据/非标端口/非同源 loopback/跨源跳转剥离 PAT 跳数上限/流式超限 413）、`requestRejection` CSRF（`same-site`/`cross-site`/异常 Origin/缺失 `connection` 返回 503）、`GET /cache/*` 安全响应头与非安全文件 `attachment` 降级、`secretGuard` 脱敏、`Content-Length` 413 拒绝与 `pruneCacheDir` 有界 LRU 清理。
+- `plugins/plugins/omnimux-influencer/src/concurrent-submit.property.test.js` :: `*`
+  - 原断言：属性测试本地任务运行器并发提交与取消。
+  - 必须改的理由：本地队列运行器已随云端化彻底退役，任务排队与并发调度统一由云端网关负责。
+  - 新期望证据：`gateway-tools.test.js` 验证工具层直接透传独立 `request_id` 至云端创建任务且无客户端并发上限。
+- `plugins/plugins/omnimux-influencer/src/client/button-state-contrast.e2e.test.js` :: `#588 property: selected character options keep their selected surface and readable foreground when hovered or pressed`
+  - 原断言：检查旧本地字符选项按钮在悬停/按下时的对比度样式。
+  - 必须改的理由：对应本地 `BuilderPanel.jsx` 等组件已全部删除，界面由云端 `/influencer` 提供。
+  - 新期望证据：嵌入壳组件精简为加载状态/报错重试/浏览器打开 3 个状态，由 `embed-stage.test.js` 与 `verify:stage-scroll` / `verify:dsw-tokens` 验证样式与对比度。
+- `plugins/plugins/omnimux-influencer/src/domain/model-eligibility.test.js` :: `aggregates multi-variant object effectiveOperations, exposes motionPlanner video slot, and formats single-sided hints`
+  - 原断言：验证已删除的本地 `domain/model-eligibility.js` 模型配对求解。
+  - 必须改的理由：`src/domain/` 已随本地规划器一起删除，模型可用性与参数约束由云端 `/api/influencer/options` 与云端页面统一判定。
+  - 新期望证据：`plugins/plugins/omnimux/src/official/influencer.test.js` 与 `gateway-tools.test.js` 覆盖云端配置读取与参数透传。
+- `plugins/plugins/omnimux-influencer/src/domain/model-eligibility.test.js` :: `clamps out-of-range resolution and unsupported parameters against group constraints`
+  - 原断言：本地模型组约束分辨率裁剪。
+  - 必须改的理由：同上，模型参数校验收敛至云端接口。
+  - 新期望证据：`plugins/plugins/omnimux/src/official/influencer.test.js` 验证上游云端创建接口调用与错误语义透传。
+- `plugins/plugins/omnimux-influencer/src/domain/model-eligibility.test.js` :: `derives accurate per-model image/video slot limits and probe intersections without hardcoded 4/10 fallbacks`
+  - 原断言：本地衍生每模型图片/视频槽位上限。
+  - 必须改的理由：同上，`src/domain/` 已整体删除。
+  - 新期望证据：由云端 `/influencer` 与 `omnimux` 官方 seam 响应驱动。
+- `plugins/plugins/omnimux-influencer/src/domain/model-eligibility.test.js` :: `enforces maxSizeExclusive and validates drafts non-destructively when switching models`
+  - 原断言：本地草稿切换模型非破坏校验。
+  - 必须改的理由：同上，草稿与模型切换状态在云端工作台内部维护。
+  - 新期望证据：由 `gateway-tools.test.js` 校验云端参数直传。
+- `plugins/plugins/omnimux-influencer/src/domain/model-eligibility.test.js` :: `excludes unselectable/unsupported rows and prioritizes vision models for recreatePlanner`
+  - 原断言：本地 `recreatePlanner` 模型优先级过滤。
+  - 必须改的理由：本地 `recreatePlanner` 已删除，复刻分析交由云端 `/api/influencer/recreate/analyze`。
+  - 新期望证据：`gateway-tools.test.js` 覆盖 `influencer_plan_recreate` 调用云端分析并轮询结果。
+- `plugins/plugins/omnimux-influencer/src/domain/model-eligibility.test.js` :: `intersects recreate 3-role contracts correctly while keeping recreateImage max=1 from clamping cast count`
+  - 原断言：本地 3 角色约束交集求解。
+  - 必须改的理由：同上，`src/domain/` 已整体删除。
+  - 新期望证据：由云端后端与 Web 端统一负责角色组合校验。
+- `plugins/plugins/omnimux-influencer/src/domain/model-eligibility.test.js` :: `omnimux-influencer Hub model eligibility & resolution`
+  - 原断言：本地 Hub 模型准入测试套件分组。
+  - 必须改的理由：同上，文件随已退役目录整体删除。
+  - 新期望证据：由 `omnimux/src/official/influencer.test.js` 与 `gateway-tools.test.js` 替代。
+- `plugins/plugins/omnimux-influencer/src/domain/model-eligibility.test.js` :: `omnimux-influencer dynamic media contract solver`
+  - 原断言：本地动态媒体契约求解套件分组。
+  - 必须改的理由：同上，文件随已退役目录整体删除。
+  - 新期望证据：由云端接口统一提供动态配置。
+- `plugins/plugins/omnimux-influencer/src/domain/model-eligibility.test.js` :: `reads canonical duration.range min/max and delegates normalizeMime to generation-core`
+  - 原断言：调用已删除的 `lib/generation-core.js` 解析时长区间。
+  - 必须改的理由：`lib/generation-core.js` 与本地时长求解已随方案 A 删除。
+  - 新期望证据：云端接口直接返回合法时长选项与校验。
+- `plugins/plugins/omnimux-influencer/src/domain/model-eligibility.test.js` :: `respects channelGroups.effectiveOperations string lists and empty overrides without leaking inputCapability`
+  - 原断言：本地读取 `channelGroups.effectiveOperations`。
+  - 必须改的理由：本地模型配对与目录读取模块已删除。
+  - 新期望证据：`omnimux/src/official/influencer.test.js` 验证通过 `/api/influencer/options` 拉取云端目录。
+- `plugins/plugins/omnimux-influencer/src/domain/model-eligibility.test.js` :: `surfaces delisted status with recommended fallback when saved model disappears from catalog`
+  - 原断言：本地保存模型下线降级提示。
+  - 必须改的理由：本地模型预设保存已由云端页面接管并删除源码。
+  - 新期望证据：云端工作台直接展示下线提示。
+- `plugins/plugins/omnimux-influencer/src/domain/prompt-builder.property.test.js` :: `integration: runner sends distinct 16:9 trait prompts and threads parent traits into 8-panel multi-view execution`
+  - 原断言：本地 prompt 拼接与 runner 发送 8 格多视角提示词。
+  - 必须改的理由：本地特征词表 `data/presets.json`、`data/taxonomy.json` 与 `prompt-builder` 已整体删除，提示词编排在云端完成。
+  - 新期望证据：`gateway-tools.test.js` 验证 `influencer_generate_character` / `influencer_generate_multiview` 将结构化参数完整发送至云端。
+- `plugins/plugins/omnimux-influencer/src/domain/prompt-builder.property.test.js` :: `omnimux-influencer prompt assembly parity properties`
+  - 原断言：本地提示词拼接一致性属性套件。
+  - 必须改的理由：同上，`src/domain/` 与 `data/` 已删除。
+  - 新期望证据：桌面通过 `WebContentsView` 直接访问云端唯一真源页面。
+- `plugins/plugins/omnimux-influencer/src/domain/prompt-builder.property.test.js` :: `property: every visible option across all 5 tiers and 21 categories resolves from nested prompt_map into character prompts`
+  - 原断言：校验已删除的本地 5 档 21 类 `prompt_map`。
+  - 必须改的理由：同上，分类目录与提示词映射仅保留在云端。
+  - 新期望证据：`gateway-tools.test.js` 验证 `influencer_get_overview` 动态查询 `/api/influencer/taxonomy`。
+- `plugins/plugins/omnimux-influencer/src/domain/prompt-builder.property.test.js` :: `property: reference prompts follow cloud priority rules and multi-view prompts embed 8 panels plus parent character traits`
+  - 原断言：本地多视角与参考提示词属性测试。
+  - 必须改的理由：同上，本地提示词构建器已删除。
+  - 新期望证据：由 `gateway-tools.test.js` 验证参数直传云端执行。
+- `plugins/plugins/omnimux-influencer/src/domain/prompt-builder.property.test.js` :: `property: seeded randomized selections across all tiers produce distinct, complete 16:9 prompts without losing traits`
+  - 原断言：本地随机组合特征提示词属性测试。
+  - 必须改的理由：同上，随机化与拼接由云端工作台完成。
+  - 新期望证据：桌面与浏览器访问同一 `/influencer` 云端前端，天然零漂移。
+- `plugins/plugins/omnimux-influencer/src/domain/taxonomy-rules.test.js` :: `compiles human, animal, reference, and multi-view prompts cleanly`
+  - 原断言：本地人物/动物分类提示词编译测试。
+  - 必须改的理由：`src/domain/taxonomy-rules` 已随方案 A 删除。
+  - 新期望证据：工具通过 `/api/influencer/taxonomy` 读取云端分类规则并提交云端生成。
+- `plugins/plugins/omnimux-influencer/src/domain/taxonomy-rules.test.js` :: `enforces facial hair gender gate and accessory acc_none mutual exclusion`
+  - 原断言：本地分类互斥规则测试。
+  - 必须改的理由：同上，分类约束统一在云端维护。
+  - 新期望证据：云端 `/influencer` 直接承担交互与参数校验。
+- `plugins/plugins/omnimux-influencer/src/domain/taxonomy-rules.test.js` :: `filters visible categories between human tiers and animal tiers cleanly`
+  - 原断言：本地人类与动物档位显隐过滤测试。
+  - 必须改的理由：同上，本地分类规则模块已删除。
+  - 新期望证据：同上。
+- `plugins/plugins/omnimux-influencer/src/domain/taxonomy-rules.test.js` :: `omnimux-influencer taxonomy & prompt rules`
+  - 原断言：本地分类与提示词规则套件。
+  - 必须改的理由：同上，文件随已退役模块删除。
+  - 新期望证据：同上。
+- `plugins/plugins/omnimux-influencer/src/domain/taxonomy-rules.test.js` :: `parses and validates @image / @图 mentions within bounds`
+  - 原断言：本地解析 `@image` / `@图` 引用范围。
+  - 必须改的理由：同上，提及解析由云端与 `gateway-service` 云端任务接口统一处理。
+  - 新期望证据：`gateway-tools.test.js` 验证 `image_urls` / `subject_images` 本地路径上传并按云端约定提交。
+- `plugins/plugins/omnimux-influencer/src/domain/taxonomy-rules.test.js` :: `randomizeSelection respects locked categories and returns conflict-free traits`
+  - 原断言：本地随机锁定特征选择函数测试。
+  - 必须改的理由：同上，本地随机选择器已删除。
+  - 新期望证据：云端 `/influencer` 直接提供唯一随机配置实现。
+- `plugins/plugins/omnimux-influencer/src/domain/taxonomy-rules.test.js` :: `rejects cross-category conflicts (heavy_no_tall, ultra_no_longneck, longneck_no_buckteeth)`
+  - 原断言：本地跨分类互斥规则测试。
+  - 必须改的理由：同上，局部规则不再在桌面端复制维护。
+  - 新期望证据：同上。
+- `plugins/plugins/omnimux-influencer/src/planners.test.js` :: `executes 3-stage recreate pipeline, redraws slot, repairs failed gate, and respects abort`
+  - 原断言：本地 3 阶段爆款复刻规划管线测试。
+  - 必须改的理由：本地 `planners.js` 与 `skills/influencer-*` 已随云端统一方案删除，复刻管线收敛至云端接口。
+  - 新期望证据：`gateway-tools.test.js` 覆盖 `influencer_plan_recreate` 调用云端分析并支持轮询/返回结构化草稿。
+- `plugins/plugins/omnimux-influencer/src/planners.test.js` :: `loads all 6 SKILL.md entries with disable-model-invocation: true (0 global token cost)`
+  - 原断言：校验已随薄插件删除的 6 份 `plugins/plugins/omnimux-influencer/skills/`。
+  - 必须改的理由：6 个复刻/动作/重写随包技能已全部随方案 A 退役移除。
+  - 新期望证据：`verify-skill-hygiene` 与 `verify-global-skills` 通过并确认零孤儿技能。
+- `plugins/plugins/omnimux-influencer/src/planners.test.js` :: `omits minimal reasoning when headlessSkill receives multimodal references and serializes input as string`
+  - 原断言：本地调用 `headlessSkill` 的多模态入参测试。
+  - 必须改的理由：插件侧已不再直接调用本地 `headlessSkill`，改调云端 `recreateAnalyze`。
+  - 新期望证据：`gateway-tools.test.js` 覆盖多模态引用本地路径上传后请求 `analyzeRecreate`。
+- `plugins/plugins/omnimux-influencer/src/planners.test.js` :: `omnimux-influencer bundled skills & planners`
+  - 原断言：本地随包技能与规划器测试套件。
+  - 必须改的理由：同上，文件随已退役规划器删除。
+  - 新期望证据：同上。
+- `plugins/plugins/omnimux-influencer/src/planners.test.js` :: `passes all 10 character images through recreate pipeline under max=10 contract without slicing to 4 and rejects 11 images`
+  - 原断言：本地 `planners.js` 10 张图不截断测试。
+  - 必须改的理由：本地 `planners.js` 已删除。
+  - 新期望证据：`gateway-tools.test.js` 验证多参考图片上传透传给 `analyzeRecreate`。
+- `plugins/plugins/omnimux-influencer/src/planners.test.js` :: `passes valid reasoning "minimal" for text-only planMotionPrompt without references`
+  - 原断言：本地 `planMotionPrompt` reasoning 参数测试。
+  - 必须改的理由：同上，动作提示词与视频分析由云端 `/api/influencer/video/inspect` 等接口负责。
+  - 新期望证据：`gateway-tools.test.js` 验证 `influencer_inspect_video` 与 `influencer_generate_motion`。
+- `plugins/plugins/omnimux-influencer/src/planners.test.js` :: `rejects forbidden video/caption phrases in recreate prompt gate and appends clean-frame clause`
+  - 原断言：本地 `recreate` 违禁词过滤测试。
+  - 必须改的理由：同上，提示词安全门控在云端统一维护。
+  - 新期望证据：同上。
+- `plugins/plugins/omnimux-influencer/src/preset-delete-confirm.test.js` :: `omnimux-influencer local preset delete confirm guard`
+  - 原断言：本地预设删除确认套件。
+  - 必须改的理由：本地预设存储（`delete_local_preset`）已删除，对应 `influencer_save_asset` 不再提供本地预设删除操作。
+  - 新期望证据：`security-guard.test.mjs` 与 `gateway-tools.test.js` 确认 `influencer_save_asset` 为只读/非破坏性同步云端产物入 Vault，不触发破坏性删除分支。
+- `plugins/plugins/omnimux-influencer/src/preset-delete-confirm.test.js` :: `requires confirm: true only when target is delete_local_preset`
+  - 原断言：校验仅在 `target === 'delete_local_preset'` 时强制 `confirm: true`。
+  - 必须改的理由：同上，本地预设功能已彻底移除。
+  - 新期望证据：同上。
+- `plugins/plugins/omnimux-influencer/src/asset-sync.test.js` :: `builds safe UTF-16 character names and collision candidates across tiers`
+  - 原断言：针对旧本地任务对象导出 `buildCharacterAssetName` / `clampUtf16Safe` 等函数。
+  - 必须改的理由：`asset-sync.js` 重构为 `createCloudAssetSync` 云端产物同步服务，函数名与入参结构随云端 `task_id` / `output_url` 模型对齐。
+  - 新期望证据：`asset-sync.test.js` 新用例 `downloads character sheet, attaches multiview to root asset, and handles idempotency & name conflicts` 验证了基于云端 `buildNameCandidates` 的重名候选、UTF-8 字节落盘对比及幂等回查。
+- `plugins/plugins/omnimux-influencer/src/asset-sync.test.js` :: `isolates missing or failing assetLibrary so completed character & multiview jobs stay SUCCESS`
+  - 原断言：针对旧本地 runner `task.status === 'SUCCESS'` 与 `assetLibrary` 故障隔离。
+  - 必须改的理由：本地 runner 与大写状态已收敛为云端小写 `succeeded` 状态与 `syncCloudArtifact`。
+  - 新期望证据：`asset-sync.test.js` 验证无 `assetLibrary` 或保存失败时优雅降级返回不中断主任务状态。
+- `plugins/plugins/omnimux-influencer/src/asset-sync.test.js` :: `omnimux-influencer asset-sync unit & fault-isolation contracts`
+  - 原断言：旧套件标题下的断言集合。
+  - 必须改的理由：随 `createCharacterAssetSync` 重构为 `createCloudAssetSync` 而更新。
+  - 新期望证据：`asset-sync.test.js` 通过。
+- `plugins/plugins/omnimux-influencer/src/asset-sync.test.js` :: `serializes concurrent saves for the same root task and retries name-conflict suffixes cleanly`
+  - 原断言：针对旧 `createCharacterAssetSync` 接口的并发锁测试。
+  - 必须改的理由：`createCloudAssetSync` 保留了同名冲突后缀重试与 `inFlight` 并发序列化并替换旧签名。
+  - 新期望证据：`asset-sync.test.js` 验证并发调用与 `name-conflict` 后缀去重。
+- `plugins/plugins/omnimux/src/auth/http-routes.test.js` :: `apply mounts auth routes when webServer arrives through inject`
+  - 原断言：断言 auth HTTP 路由挂载表不含 `/omnimux/auth/desktop-embed-ticket`。
+  - 必须改的理由：方案 A 在官方认证路由中新增了桌面端嵌入式单次 SSO 票据路由 `POST /omnimux/auth/desktop-embed-ticket`。
+  - 新期望证据：保留原路由列表断言并追加 `/omnimux/auth/desktop-embed-ticket` 精确匹配及失败/未登录状态回归用例。
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `disables all gated capabilities when gate.enabled is false`
+  - 原断言：`provided` seam 列表为 20 项（不含 `omnimuxInfluencer`）。
+  - 必须改的理由：官方 Hub 现额外提供非门控云端 API 桥梁 `omnimuxInfluencer` seam（未登录/受限时由网关 HTTP 状态控制，而非禁用插件注册）。
+  - 新期望证据：断言 `provided` 完整包含新增的 `omnimuxInfluencer` 且门控工具数仍严格为 5 项。
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `fine-grained disables media, text models, and official tools via gate`
+  - 原断言：`provided` 列表在细粒度禁用后不含 `omnimuxInfluencer`。
+  - 必须改的理由：同上，`omnimux` 官方 seam 列表新增了 `omnimuxInfluencer`。
+  - 新期望证据：断言细粒度禁用媒体生成与文本模型时，官方非门控 seam 列表精确匹配包含 `omnimuxInfluencer`。
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `registers all 56 tools and every provided seam by default`
+  - 原断言：默认提供的官方 seam 列表不含 `omnimuxInfluencer`。
+  - 必须改的理由：同上，官方 Hub 默认装配并导出 `omnimuxInfluencer` seam。
+  - 新期望证据：断言默认提供全量 seam 精确包含 `omnimuxInfluencer` 且全部 56 个 Hub 工具不变。
+- `plugins/plugins/omnimux/src/official/social-seams.test.js` :: `mountOfficial provides all 9 seams, preserves all 42 tool names, and enforces capability gates on seams`
+  - 原断言：精确断言 `mountOfficial` 提供的 `ctx.provide` 名称清单（不含 `omnimuxInfluencer`）。
+  - 必须改的理由：`mountOfficial` 新增挂载 `mountInfluencerSeam` 提供 `omnimuxInfluencer`。
+  - 新期望证据：保留全部 9 个社交/基础 seam 与 42 个工具断言，并验证新增的 `omnimuxInfluencer` 与 `plugins/plugins/omnimux/src/official/influencer.test.js` 独立测试全通过。
+- `plugins/scripts/agent-tools-suite/security-guard.test.mjs` :: `derives required, conditional, and non-destructive confirm policies from inventory SSOT`
+  - 原断言：断言 `policies.get('influencer_save_asset') === 'conditional'`。
+  - 必须改的理由：删除本地预设存储与 `delete_local_preset` 分支后，`influencer_save_asset` 仅用于保存云端产物入 Vault 资产库，不再包含破坏性删除能力，与 `plugin-agent-tools-inventory.md` 同步更新为 `none`。
+  - 新期望证据：`security-guard.test.mjs` 精确断言 `policies.get('influencer_save_asset') === 'none'`，其余破坏性工具门禁策略全量保留并通过。
+- `plugins/tests/integration/influencer-assets-sync.test.mjs` :: `Character Studio -> real omnimux-assets Character Library integration`
+  - 原断言：旧集成套件调用已删除的本地 `apply` 签名（含本地轮询参数与旧 `target: 'asset_library'`/`characterUrls` 入参）。
+  - 必须改的理由：插件工具与同步层已整体迁移至基于 `omnimuxInfluencer` 云端 API 与 Vault 资产库的同步模型。
+  - 新期望证据：集成测试改为绑定真实 `omnimux-assets` 服务与云端 `omnimuxInfluencer` 契约，验证角色设定图、多视角、换装造型自动入库、幂等保存、删除后按 `taskId` 恢复及动作视频禁止自动入库与磁盘字节校验。
+- `plugins/tests/integration/influencer-assets-sync.test.mjs` :: `auto-ingests sheets, disambiguates duplicate names, attaches multiviews, supports preview reference round-trips & delete recovery`
+  - 原断言：旧集成用例使用本地旧工具入参 `characterUrls` 与旧 `target` 参数，以及大写 `SUCCESS` 状态。
+  - 必须改的理由：同上，随云端接口统一迁移为 `image_url` / `image_urls` / `subject_images` 与小写 `succeeded` 状态。
+  - 新期望证据：真实 `omnimux-assets` 集成测试全路径通过，确认二进制 PNG 落盘内容、重名后缀消歧、多视角追加与删除后重建完全正确。
+- `plugins/scripts/verify-skill-quality.test.mjs` :: `real repository passes verifySkillQuality with full Q1-Q6 coverage and zero errors`
+  - 原断言：断言全仓随包技能总数下限 `>= 60`（旧基线共 62 个技能）。
+  - 必须改的理由：方案 A 退役并移除 `plugins/plugins/omnimux-influencer/skills/` 下 6 份冗余本地角色技能，全仓随包技能数按设计由 62 收敛为 56，同步将空转防线阈值调整为 `>= 55`。
+  - 新期望证据：`node --test plugins/scripts/verify-skill-quality.test.mjs` 与 `node plugins/scripts/verify-skill-quality.mjs` 对剩余 56 份技能执行 Q1-Q6 全量零错误校验通过。
+- `plugins/scripts/verify-skill-quality.test.mjs` :: `CLI supports --plugins-root and --json with deterministic exit codes`
+  - 原断言：CLI `--json` 回归断言检查 `parsed.summary.skillCount >= 60`。
+  - 必须改的理由：同上，退役 `omnimux-influencer` 本地 6 份随包技能后总技能数为 56，阈值调整为 `>= 55`。
+  - 新期望证据：`verify-skill-quality.test.mjs` 与 `verify-skill-quality.mjs` 全通过，`exit 0` 且错误退出路径断言保持不变。

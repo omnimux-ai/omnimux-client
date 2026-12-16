@@ -1,240 +1,210 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { describe, it } from 'node:test'
-import { apply as applyInfluencer } from './index.js'
-import {
-  ASSET_NAME_MAX,
-  buildCharacterAssetName,
-  buildNameCandidates,
-  characterAssetSourceKey,
-  clampUtf16Safe,
-  createCharacterAssetSync,
-} from './asset-sync.js'
+import { buildNameCandidates, createCloudAssetSync } from './asset-sync.js'
 
-const VALID_PNG_BYTES = Buffer.from(
+const PNG_BYTES = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
   'base64',
 )
 
-function rmWithRetry(dir) {
-  for (let i = 0; i < 4; i += 1) {
-    try {
-      rmSync(dir, { recursive: true, force: true })
-      return
-    } catch {
-      // retry transient ENOTEMPTY
-    }
-  }
-}
-
-function buildIsolatedHarness(tmpRoot, assetLibraryImpl) {
-  const services = {
-    identity: { status: async () => ({ logged_in: true, base_url: 'https://omnimux.ai' }) },
-    modelCatalog: {
-      list: () => ({
-        image: [{
-          id: 'gpt-image-2.6',
-          label: 'GPT Image 2.6',
-          source: 'gateway',
-          executionStatus: 'ready',
-          operations: [
-            { id: 'text_to_image', parameters: { resolution: { options: [{ value: '2k' }] } } },
-            { id: 'image_to_image', parameters: { resolution: { options: [{ value: '2k' }] } } },
-          ],
-          inputCapability: {
-            modalities: ['text', 'image'],
-            referenceImages: { max: 16, allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'], maxSizeMb: 20 },
-          },
-          channelGroups: [{ id: 'default', label: '标准版', default: true }],
-        }],
-        video: [],
-        text: [],
-        defaults: { image: 'gpt-image-2.6' },
-      }),
+function createMockAssetLibrary() {
+  const assets = new Map()
+  let seq = 0
+  return {
+    assets,
+    findBySource(sourceKey) {
+      for (const a of assets.values()) {
+        if (a.source === sourceKey && Array.isArray(a.files) && a.files.length > 0) return a
+      }
+      return null
     },
-    hubEvents: { emit: () => {} },
-    imageGenerate: {
-      execute: async (req) => {
-        writeFileSync(req.dest, VALID_PNG_BYTES)
-        return { mode: 'live', taskId: 'upstream_unit', dest: req.dest }
-      },
+    getAsset(id) {
+      return assets.get(id) || null
     },
-    ...(assetLibraryImpl !== undefined ? { assetLibrary: assetLibraryImpl } : {}),
-  }
-
-  const ctx = {
-    tools: { register: () => () => {} },
-    webServer: { register: () => () => {} },
-    systemPrompt: { section: () => () => {} },
-    skills: { registerProvider: () => () => {} },
-    get: (name) => services[name],
-    inject: () => {},
-    effect: (fn) => (typeof fn === 'function' ? fn() : () => {}),
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
-  }
-
-  return applyInfluencer(ctx, { home: join(tmpRoot, 'inf'), releaseChannel: 'development' }).service
-}
-
-describe('omnimux-influencer asset-sync unit & fault-isolation contracts', () => {
-  it('builds safe UTF-16 character names and collision candidates across tiers', () => {
-    const emojiPrompt = '🌟'.repeat(30)
-    const clampedEmoji = clampUtf16Safe(emojiPrompt, ASSET_NAME_MAX)
-    assert.ok(clampedEmoji.length <= ASSET_NAME_MAX)
-    assert.equal(clampedEmoji.endsWith('\ud83c'), false, 'must not split surrogate pair')
-
-    const animalName = buildCharacterAssetName({
-      meta: { tier: 'cats', selection: { animal_breed: ['cat_british_shorthair'], coat_color: ['coat_white'] } },
-      task: { task_id: 'inf_abc123' },
-      taxonomy: {
-        categories: [
-          { id: 'animal_breed', options: [{ id: 'cat_british_shorthair', label_en: 'British shorthair' }] },
-          { id: 'coat_color', options: [{ id: 'coat_white', label_en: 'White' }] },
-        ],
-      },
-      localeLabels: { 'British shorthair': '英国短毛猫', White: '白色' },
-    })
-    assert.equal(animalName, '猫咪角色 英国短毛猫 白色')
-
-    const sanitized = buildCharacterAssetName({ explicitName: 'Hero / Look\u0007 Name   Extra' })
-    assert.equal(sanitized, 'Hero Look Name Extra')
-
-    const editFallback = buildCharacterAssetName({
-      meta: { tier: 'normal', image_mode: 'edit', selection: {} },
-      task: { task_id: 'inf_123456' },
-    })
-    assert.equal(editFallback, '参考角色 123456')
-
-    const candidates = buildNameCandidates('角色 女性 成年 亚洲裔 超级长补充名称测试长度上限', 'inf_z9y8x7')
-    assert.equal(candidates.length, 21)
-    for (const c of candidates) {
-      assert.ok(c.length <= ASSET_NAME_MAX, `candidate exceeded 40 chars: ${c.length}`)
-    }
-    assert.equal(characterAssetSourceKey('inf_xyz'), 'influencer:inf_xyz')
-  })
-
-  it('serializes concurrent saves for the same root task and retries name-conflict suffixes cleanly', async (t) => {
-    const tmpRoot = mkdtempSync(join(tmpdir(), 'inf-sync-unit-'))
-    t.after(() => rmWithRetry(tmpRoot))
-
-    const sheetPath = join(tmpRoot, 'inf_root1.png')
-    const mvPath = join(tmpRoot, 'inf_mv1.png')
-    writeFileSync(sheetPath, VALID_PNG_BYTES)
-    writeFileSync(mvPath, VALID_PNG_BYTES)
-
-    const records = new Map([
-      ['inf_root1', {
-        id: 1,
-        task_id: 'inf_root1',
-        kind: 'sheet',
-        status: 'SUCCESS',
-        outputPath: sheetPath,
-        properties: { input: JSON.stringify({ tier: 'normal', selection: { gender: ['female'] }, brief: '' }) },
-      }],
-      ['inf_mv1', {
-        id: 2,
-        task_id: 'inf_mv1',
-        parent_task_id: 'inf_root1',
-        kind: 'multiview',
-        status: 'SUCCESS',
-        outputPath: mvPath,
-        properties: { input: JSON.stringify({ tier: 'normal' }) },
-      }],
-    ])
-
-    const taskStore = {
-      getTask: (id) => records.get(id) || null,
-      listTasks: ({ parentTaskId } = {}) => [...records.values()].filter((r) => !parentTaskId || r.parent_task_id === parentTaskId),
-      updateTask: (id, patch) => {
-        const cur = records.get(id)
-        const next = { ...cur, ...patch }
-        records.set(id, next)
-        return next
-      },
-    }
-
-    const usedNames = new Set(['角色 女性'])
-    const assets = []
-    let createCalls = 0
-    const mockAssetLib = {
-      getAsset: (id) => assets.find((a) => a.id === id) || null,
-      findBySource: (source) => assets.find((a) => a.source === source) || null,
-      saveTypedAsset: async (payload) => {
-        await new Promise((r) => setTimeout(r, 10))
-        if (usedNames.has(payload.name)) {
-          const err = new Error('an asset with this name already exists')
+    async saveTypedAsset(input) {
+      for (const existing of assets.values()) {
+        if (existing.name === input.name) {
+          const err = new Error('name-conflict')
           err.code = 'name-conflict'
           throw err
         }
-        createCalls += 1
-        usedNames.add(payload.name)
-        const asset = {
-          id: `ast_${createCalls}`,
-          ...payload,
-          files: payload.files.map((f, idx) => ({
-            id: `fil_${idx + 1}`,
-            real_path: f.real_path,
-            original_name: f.original_name || basename(f.real_path),
-            kind: 'image',
-          })),
+      }
+      const id = `asset_${++seq}`
+      const record = {
+        id,
+        type: input.type,
+        name: input.name,
+        description: input.description,
+        tags: input.tags,
+        source: input.source,
+        files: (input.files || []).map((f, idx) => ({ id: `${id}_f${idx}`, ...f })),
+      }
+      record.cover = record.files[0]
+      assets.set(id, record)
+      return { asset: record, filesAttached: true }
+    },
+    async attachFiles({ assetId, files }) {
+      const existing = assets.get(assetId)
+      if (!existing) throw new Error('asset not found')
+      const added = files.map((f, idx) => ({ id: `${assetId}_f${existing.files.length + idx}`, ...f }))
+      existing.files = [...existing.files, ...added]
+      return { asset: existing }
+    },
+  }
+}
+
+describe('createCloudAssetSync', () => {
+  it('downloads character sheet, attaches multiview to root asset, and handles idempotency & name conflicts', async (t) => {
+    const cacheDir = mkdtempSync(join(tmpdir(), 'inf-asset-sync-'))
+    t.after(() => rmSync(cacheDir, { recursive: true, force: true }))
+
+    const lib = createMockAssetLibrary()
+    let downloadCalls = 0
+    const api = {
+      async getTask(taskId) {
+        if (taskId === 'task_mv1') {
+          return {
+            task_id: 'task_mv1',
+            kind: 'multiview',
+            parent_task_id: 'task_char1',
+            status: 'succeeded',
+            artifacts: [{ key: 'image', type: 'image', mime_type: 'image/png', content_url: 'https://cdn.example/mv1.png' }],
+          }
         }
-        assets.push(asset)
-        return { asset }
+        if (taskId === 'task_up_vid1') {
+          return {
+            task_id: 'task_up_vid1',
+            kind: 'video_upscale',
+            status: 'succeeded',
+            artifacts: [{ key: 'video', type: 'video', mime_type: 'video/mp4', content_url: 'https://cdn.example/up_vid1.mp4' }],
+          }
+        }
+        return {
+          task_id: taskId,
+          kind: 'character',
+          status: 'succeeded',
+          input: {
+            tier: 'normal',
+            brief: 'Cyberpunk Hero',
+          },
+          artifacts: [{ key: 'image', type: 'image', mime_type: 'image/png', content_url: `https://cdn.example/${taskId}.png` }],
+        }
       },
-      attachFiles: async ({ assetId, files }) => {
-        const asset = assets.find((a) => a.id === assetId)
-        for (const f of files) {
-          asset.files.push({ id: `fil_${asset.files.length + 1}`, real_path: f.real_path, original_name: f.original_name, kind: 'image' })
+      async downloadArtifact(url) {
+        downloadCalls += 1
+        if (String(url || '').endsWith('.mp4')) {
+          return {
+            buffer: Buffer.from('00000018667479706d703432000000006d70343269736f6d', 'hex'),
+            contentType: 'video/mp4',
+            fileName: basename(url),
+          }
         }
-        return { asset }
+        return { buffer: PNG_BYTES, contentType: 'image/png', fileName: basename(url) }
       },
     }
 
-    const sync = createCharacterAssetSync({
-      taskStore,
-      getService: (n) => (n === 'assetLibrary' ? mockAssetLib : null),
-      taxonomy: { categories: [{ id: 'gender', options: [{ id: 'female', label_en: 'Female' }] }] },
-      localeLabels: { Female: '女性' },
-    })
-
-    const [a, b] = await Promise.all([
-      sync.autoIngestTask(records.get('inf_root1')),
-      sync.autoIngestTask(records.get('inf_mv1')),
+    const serviceMap = new Map([
+      ['assetLibrary', lib],
+      ['omnimuxInfluencer', api],
     ])
-    assert.equal(createCalls, 1, 'root lock serializes concurrent sheet + multiview saves')
-    assert.equal(assets[0].name, '角色 女性 (2)', 'retries next suffix on name-conflict')
-    assert.equal(assets[0].files.length, 2)
-    assert.equal(a.asset.id, b.asset.id)
-  })
+    const sync = createCloudAssetSync({ getService: (name) => serviceMap.get(name), cacheDir })
 
-  it('isolates missing or failing assetLibrary so completed character & multiview jobs stay SUCCESS', async (t) => {
-    const tmpMissing = mkdtempSync(join(tmpdir(), 'inf-assets-missing-'))
-    t.after(() => rmWithRetry(tmpMissing))
-    const svcMissing = buildIsolatedHarness(tmpMissing, undefined)
-
-    const resSheet = await svcMissing.generateCharacterSheet({ tier: 'normal', selection: { gender: ['male'] } })
-    assert.equal(resSheet.status, 'SUCCESS')
-    assert.equal(resSheet.assetId, '')
-    assert.equal(existsSync(resSheet.outputPath), true)
-
-    const resMv = await svcMissing.generateMultiView({ parentTaskId: resSheet.task_id })
-    assert.equal(resMv.status, 'SUCCESS')
-    assert.equal(resMv.assetId, '')
-
-    const tmpFail = mkdtempSync(join(tmpdir(), 'inf-assets-fail-'))
-    t.after(() => rmWithRetry(tmpFail))
-    const svcFail = buildIsolatedHarness(tmpFail, {
-      listAssets: async () => [],
-      getAsset: () => null,
-      findBySource: () => null,
-      saveTypedAsset: async () => { throw new Error('EIO: simulated disk write error') },
+    // 1. Auto-ingest character sheet using real TaskArtifactDto content_url
+    const first = await sync.autoIngestCloudTask({
+      task_id: 'task_char1',
+      kind: 'character',
+      status: 'succeeded',
+      input: { tier: 'normal', brief: 'Cyberpunk Hero' },
+      artifacts: [{ key: 'image', type: 'image', mime_type: 'image/png', content_url: 'https://cdn.example/task_char1.png' }],
     })
+    assert.equal(first.ok, true)
+    assert.equal(first.alreadySaved, false)
+    assert.equal(first.asset.type, 'character')
+    assert.equal(first.asset.name, 'Cyberpunk Hero')
+    assert.equal(first.asset.files.length, 1)
+    assert.equal(basename(first.asset.files[0].original_name), 'task_char1-sheet.png')
+    assert.equal(Buffer.compare(readFileSync(first.asset.files[0].real_path), PNG_BYTES), 0)
 
-    const resFailSheet = await svcFail.generateCharacterSheet({ tier: 'normal', selection: { gender: ['female'] } })
-    assert.equal(resFailSheet.status, 'SUCCESS')
-    assert.equal(resFailSheet.assetId, '')
-    assert.equal(existsSync(resFailSheet.outputPath), true)
+    // 2. Idempotent re-sync does not re-download
+    const downloadsBefore = downloadCalls
+    const repeat = await sync.syncCloudArtifact({ taskId: 'task_char1' })
+    assert.equal(repeat.alreadySaved, true)
+    assert.equal(downloadCalls, downloadsBefore)
+
+    // 3. Multiview attaches as 2nd file to root character asset without replacing cover
+    const mv = await sync.autoIngestCloudTask({
+      task_id: 'task_mv1',
+      parent_task_id: 'task_char1',
+      kind: 'multiview',
+      status: 'succeeded',
+      artifacts: [{ key: 'image', type: 'image', mime_type: 'image/png', content_url: 'https://cdn.example/mv1.png' }],
+    })
+    assert.equal(mv.asset.id, first.asset.id)
+    assert.equal(mv.asset.files.length, 2)
+    assert.equal(basename(mv.asset.files[1].original_name), 'task_mv1-multiview.png')
+    assert.equal(lib.assets.size, 1)
+
+    // 4. Duplicate brief disambiguates name cleanly
+    const second = await sync.autoIngestCloudTask({
+      task_id: 'task_char2',
+      kind: 'character',
+      status: 'succeeded',
+      input: { tier: 'normal', brief: 'Cyberpunk Hero' },
+      artifacts: [{ key: 'image', type: 'image', mime_type: 'image/png', content_url: 'https://cdn.example/task_char2.png' }],
+    })
+    assert.equal(second.asset.name, 'Cyberpunk Hero (2)')
+    assert.equal(lib.assets.size, 2)
+
+    // 5. Styling auto-ingests; motion/video NEVER auto-ingests
+    const styling = await sync.autoIngestCloudTask({
+      task_id: 'task_style1',
+      kind: 'styling',
+      status: 'succeeded',
+      artifacts: [{ key: 'image', type: 'image', mime_type: 'image/png', content_url: 'https://cdn.example/style1.png' }],
+    })
+    assert.equal(styling.ok, true)
+    assert.equal(lib.assets.size, 3)
+
+    const motionSkip = await sync.autoIngestCloudTask({
+      task_id: 'task_vid1',
+      kind: 'video',
+      status: 'succeeded',
+      artifacts: [{ key: 'video', type: 'video', mime_type: 'video/mp4', content_url: 'https://cdn.example/vid1.mp4' }],
+    })
+    assert.equal(motionSkip, null)
+    assert.equal(lib.assets.size, 3)
+
+    // Explicit manual save works for videos too (normalizing to custom)
+    const manualVid = await sync.syncCloudArtifact({
+      taskId: 'task_vid1',
+      kind: 'motion',
+      videoUrl: 'https://cdn.example/vid1.mp4',
+      name: 'Dance Clip',
+    })
+    assert.equal(manualVid.ok, true)
+    assert.equal(manualVid.asset.type, 'custom')
+
+    const legacyMaterialVid = await sync.syncCloudArtifact({
+      taskId: 'task_vid2',
+      kind: 'motion',
+      videoUrl: 'https://cdn.example/vid2.mp4',
+      assetType: 'material',
+      name: 'Legacy Material Clip',
+    })
+    assert.equal(legacyMaterialVid.ok, true)
+    assert.equal(legacyMaterialVid.asset.type, 'custom')
+
+    const upscaledVid = await sync.syncCloudArtifact({
+      taskId: 'task_up_vid1',
+      name: 'Upscaled Video',
+    })
+    assert.equal(upscaledVid.ok, true)
+    assert.equal(upscaledVid.asset.type, 'custom')
+    assert.equal(upscaledVid.asset.cover.original_name, 'task_up_vid1-video.mp4')
+
+    assert.ok(buildNameCandidates('Long'.repeat(20), 't1').every((c) => c.length <= 40))
   })
 })

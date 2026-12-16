@@ -460,21 +460,21 @@ superseded_by: null
 
 ### 3.19 `omnimux-influencer`（角色工作台）
 
-- **功能域**：虚拟角色外观设计、16:9 多视图设定图派生、动作迁移 / 物品替换 / 同款复刻动态视频创作、三阶段 AI 复刻规划与提示词反推/改写（经 Hub `headlessSkill` / `imageGenerate` / `videoGenerate`）、以及右侧独立「模型配置」Tab 与资产库角色/本地预设保存。
-- **存储**：`$DSH_HOME/omnimux/influencer/`（模型职责配置 `config.json`、本地预设 `local-presets.json`、任务记录 `tasks.json`、本地上传 `uploads/`、产物 `outputs/` 与远端媒体缓存 `cache/`）。
+- **功能域**：云端统一角色工作台（Electron 桌面端内嵌 `omnimux.ai/influencer?embed=desktop` WebContentsView 并通过 SSO 票据免密登录），并提供 10 个云端驱动的 Agent 工具覆盖角色定妆、16:9 多视图、换装造型、同款复刻分析、视频预检、动作视频、图片/视频超分、任务查询及本地资产库双向同步（经 Hub `omnimuxInfluencer` seam 直连 `/api/influencer/*` 与 `/api/influencer/v1/*`）。
+- **存储**：`$DSH_HOME/omnimux/influencer/cache/`（仅缓存同步入库与「加入对话」交付时的云端媒体文件；本地历史任务、预设与 5 槽模型配置已全面下线并迁移至云端）。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 读取角色特征词表、预设模板、模型能力目录、当前 5 角色槽位模型配置、动态参考素材契约与任务概览 | 工作台初始化 / `GET /omnimux/influencer/overview` | `influencer_get_overview` | L1 | `Implemented` | 否 |
-| 按角色槽位更新或重置执行中枢图像、视频与多模态规划模型及渠道分组 | 模型配置 Tab / `PUT /omnimux/influencer/model-config` / `POST .../reset` | `influencer_set_model_config` | L1 | `Implemented` | 否 |
-| 根据特征选择、档位、可选参考图（按当前角色设计模型契约校验）与补充描述创建并执行角色定妆照任务（HTTP 默认非阻塞创建并支持无上限并发提交；`wait=true` 或工具默认等待完成后自动入库至资产库角色分类） | 角色设计 → 生成角色 / `POST /omnimux/influencer/generate/character` | `influencer_generate_character` | L2 | `Implemented` | 否 |
-| 为已完成的角色定妆照任务创建并执行 16:9 多视图设定图任务（HTTP 默认非阻塞提交，完成后自动追加至对应角色资产；支持 `wait`） | 历史卡片 / 预览 → 多视图 / `POST /omnimux/influencer/generate/multiview` | `influencer_generate_multiview` | L2 | `Implemented` | 否 |
-| 反推动作视频提示词或改写动作迁移 / 物品替换提示词（按激活模式契约校验参考素材） | 动态视频 → AI 反推/改写 / `POST /omnimux/influencer/plan/motion` | `influencer_plan_motion_prompt` | L1 | `Implemented` | 否 |
-| 执行或取消三阶段同款复刻规划（解析视频 → 重绘首帧参考图 → 合成提示词，按多角色交集契约校验数量/格式/大小） | 复刻同款 → AI 生成提示词 / `POST /omnimux/influencer/plan/recreate` | `influencer_plan_recreate` | L2 | `Implemented` | 否 |
-| 提交动作迁移、物品替换或同款复刻动态视频生成任务（按模型、模式与 `onlyText` 契约校验参考素材并自动对齐参数；HTTP 默认非阻塞并发提交，工具支持可选 `wait=false`） | 动态视频 → 生成视频 / `POST /omnimux/influencer/generate/motion` | `influencer_generate_motion` | L2 | `Implemented` | 否 |
-| 查询历史生成任务列表、单任务详情与参考图/视频清单 | 历史记录 / 选取浮层 / `GET /omnimux/influencer/tasks` | `influencer_list_tasks` | L1 | `Implemented` | 否 |
-| 幂等同步或手动保存角色定妆照与多视图设定图至 `assetLibrary`（`character` 类型）或管理本地预设 | 历史卡片 → 保存到资产库 / 存为本地预设 / `POST /omnimux/influencer/assets/save` | `influencer_save_asset` | L1 | `Implemented` | 条件 (`target=delete_local_preset` 需 `confirm: true`) |
-| 删除指定角色工作台历史任务记录 | 历史记录 → 删除 / `DELETE /omnimux/influencer/tasks/:taskId` | `influencer_delete_task` | L2 | `Implemented` | 是 (`confirm: true`) |
+| 读取云端角色工作台模型选项、特征词表、造型模板分类与近期任务概览 | 云端工作台初始化 / `GET /omnimux/influencer/overview` | `influencer_get_overview` | L1 | `Implemented` | 否 |
+| 调用 `/api/influencer/v1/characters` 创建角色定妆照/设定图任务（自动上传本地路径或 `asset:<id>`；`wait=true` 完成后自动同步至本地资产库） | 云端工作台角色生成（SSO 嵌入视图） | `influencer_generate_character` | L2 | `Implemented` | 否 |
+| 为已完成的角色任务在云端生成 16:9 多视图设定图并自动追加至对应角色资产 | 云端工作台历史预览 → 多视图 | `influencer_generate_multiview` | L2 | `Implemented` | 否 |
+| 为 1 至 3 张主体图片提交云端换装造型任务（`wait=true` 完成后自动同步至本地资产库） | 云端工作台换装造型 | `influencer_generate_styling` | L2 | `Implemented` | 否 |
+| 分析参考视频与主体图片并在云端编译爆款同款复刻提示词 | 云端工作台复刻分析 | `influencer_plan_recreate` | L2 | `Implemented` | 否 |
+| 按动作迁移、物品替换或复刻模式预检参考视频与云端视频任务 | 云端工作台视频上传前校验 | `influencer_inspect_video` | L1 | `Implemented` | 否 |
+| 提交云端动作迁移、物品替换或同款复刻动态视频任务 | 云端工作台动态视频生成 | `influencer_generate_motion` | L2 | `Implemented` | 否 |
+| 在云端对角色工作台图片或视频执行高清放大/画质增强 | 云端工作台超分增强 | `influencer_upscale` | L2 | `Implemented` | 否 |
+| 查询云端角色工作台任务列表、单任务详情与产物 URL | `GET /omnimux/influencer/tasks` / `GET .../tasks/:taskId` | `influencer_list_tasks` | L1 | `Implemented` | 否 |
+| 显式下载云端产物并幂等保存至本地桌面 `assetLibrary`（含预览「保存到桌面资产」） | 历史预览 → 保存到桌面资产 / `POST /omnimux/influencer/assets/sync-cloud` | `influencer_save_asset` | L1 | `Implemented` | 否 |
 
 ---
 
