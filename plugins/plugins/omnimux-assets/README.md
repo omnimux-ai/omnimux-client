@@ -48,9 +48,10 @@ npm run build:cloud-catalog   # 重扫本地素材库 → cloud-catalog/ 静态�
 ## 云端素材中心（cloud tab）
 
 「公共」标签从资产 Host 读取目录。Host 缓存 Gateway 快照，并提供 `manifest.json` 和
-`{category}[/{sub_category}]/page-NNNN.json`，页面按需读取，每页 24 条。托管目录在每次打开或整页重载时
-换一套顺序，翻页、切换分类或重试时沿用种子及目录版本。Host 先对整个匹配范围排序再取一页，断网时也能
-使用已缓存的快照。搜索和省略 `shuffle_seed` 的请求沿用目录顺序。没有快照时按原顺序读取随包分类分片。
+`{category}[/{sub_category}]/page-NNNN.json`，页面按需读取，每页 24 条。每次打开或整页重载时换序，
+翻页、切换分类或重试沿用种子与目录版本。Host 优先从托管快照排序。没有快照时，Host 按同样的种子协议重排随包目录，
+每个逻辑页最多异步读取三个原始分片，保留短尾和完整素材字段。角色维度先筛选再排序。搜索和省略
+`shuffle_seed` 的调用沿用原顺序。
 
 随包目录 `cloud-catalog/`（随插件提交，`package.json` 的 `files` 已列入）：
 

@@ -15,9 +15,9 @@
  * that built the catalog.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
-import { dirname, extname, join, resolve } from 'node:path'
+import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { open, readFile, realpath } from 'node:fs/promises'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { atomicWriteFileSync } from '../lib/host-kit.js'
 import { checkCatalogFilePath, createGatewayCatalog, fetchPublishedMedia, readPublishedBody } from './gateway-catalog.js'
@@ -36,6 +36,7 @@ const CHARACTER_CATEGORY = 'character'
 /** Saving a remote asset to the local library is bounded so one click cannot
  *  pull a multi-gigabyte clip; local copies are trusted and not size-checked. */
 const MAX_REMOTE_SAVE_BYTES = 512 * 1024 * 1024
+const MAX_BUNDLED_PAGE_BYTES = 1024 * 1024
 const REMOTE_FETCH_TIMEOUT_MS = 120_000
 /** A staging slice left behind by a crashed save is swept once it is this old.
  *  A running save cannot reach that age: both of its downloads are bounded by
@@ -525,7 +526,7 @@ export function createCloudCatalog(deps = {}) {
       offset,
       limit,
       totalPages: Math.max(1, Math.ceil(total / limit)),
-      items: browseRows(rows, catalog, query.shuffleSeed).slice(offset, offset + limit),
+      items: browseRows(rows, catalog?.manifest.version ?? manifest?.version, query.shuffleSeed).slice(offset, offset + limit),
     }
   }
 
@@ -799,9 +800,92 @@ export function createCloudCatalog(deps = {}) {
     removeDirIfEmpty(root)
   }
 
-  function browseRows(rows, catalog, seed) {
-    if (!catalog || !seed) return rows
-    return shuffleArray(rows, createSeededRandom(`${catalog.manifest.version}:${seed}`))
+  function browseRows(rows, version, seed) {
+    return seed ? shuffleArray(rows, createSeededRandom(`${version}:${seed}`)) : rows
+  }
+
+  async function readBundledShard(scope, shard, pageSize, total, totalPages) {
+    const file = join(catalogDir, scope, `page-${String(shard).padStart(4, '0')}.json`)
+    try {
+      await checkCatalogFilePath(file, catalogDir)
+      const canonicalRoot = await realpath(catalogDir)
+      if (await realpath(file) !== join(canonicalRoot, scope, basename(file))) {
+        throw new AssetsError('catalog-unavailable', 'invalid bundled catalog shard')
+      }
+      const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+      try {
+        const stat = await handle.stat()
+        if (!stat.isFile() || stat.size > MAX_BUNDLED_PAGE_BYTES) {
+          throw new AssetsError('catalog-unavailable', 'invalid bundled catalog shard')
+        }
+        const buffer = Buffer.allocUnsafe(stat.size)
+        for (let offset = 0; offset < buffer.length;) {
+          const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset)
+          if (bytesRead === 0) throw new AssetsError('catalog-unavailable', 'invalid bundled catalog shard')
+          offset += bytesRead
+        }
+        const parsed = JSON.parse(buffer.toString('utf8'))
+        const expectedLength = Math.min(pageSize, total - shard * pageSize)
+        if (parsed?.scope !== scope || parsed.page !== shard || parsed.pageSize !== pageSize ||
+          parsed.total !== total || parsed.totalPages !== totalPages ||
+          !Array.isArray(parsed.items) || parsed.items.length !== expectedLength) {
+          throw new AssetsError('catalog-unavailable', 'invalid bundled catalog shard')
+        }
+        return parsed.items
+      } finally {
+        await handle.close()
+      }
+    } catch (error) {
+      if (error instanceof AssetsError) throw error
+      if (error?.code === 'ENOENT') throw new AssetsError('catalog-not-found', 'catalog page not found')
+      throw new AssetsError('catalog-unavailable', 'invalid bundled catalog shard')
+    }
+  }
+
+  async function bundledPage(scope, page, seed) {
+    if (!loadManifest() || !manifest) throw new AssetsError('catalog-unavailable', 'bundled asset catalog is unavailable')
+    const [category, subCategory] = scope.split('/')
+    const section = manifest.categories?.find((item) => item.id === category)
+    const total = scope === ALL_CATEGORY ? manifest.totalAssets
+      : subCategory ? section?.sub_categories?.find((item) => item.id === subCategory)?.total
+      : section?.total
+    const { pageSize, version } = manifest
+    if (!Number.isSafeInteger(total) || total < 0 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 200 ||
+      total > 1_000_000 * pageSize) {
+      throw new AssetsError('catalog-not-found', 'catalog page not found')
+    }
+    const totalPages = Math.max(1, Math.ceil(total / pageSize))
+    if (page >= totalPages) throw new AssetsError('catalog-not-found', 'catalog page not found')
+    const out = { version, scope, page, pageSize, total, totalPages, items: [] }
+    if (total === 0) return out
+
+    // Keep the short shard last while permuting complete shards and their rows.
+    // A cyclic offset then lets the short shard appear anywhere. Each resulting
+    // page spans at most two complete shards and, at wraparound, one short shard.
+    const key = `${version}:${scope}:${seed}`
+    const rng = createSeededRandom(key)
+    const shards = shuffleArray(Array.from({ length: Math.floor(total / pageSize) }, (_, idx) => idx), rng)
+    let cursor = (page * pageSize + Math.floor(rng() * total)) % total
+    let remaining = Math.min(pageSize, total - page * pageSize)
+    const parts = []
+    while (remaining > 0) {
+      const logicalShard = Math.floor(cursor / pageSize)
+      const originalShard = shards[logicalShard] ?? logicalShard
+      const start = cursor % pageSize
+      const count = Math.min(remaining, pageSize - start, total - cursor)
+      parts.push({ shard: originalShard, start, count })
+      remaining -= count
+      cursor = (cursor + count) % total
+    }
+    const reads = new Map()
+    out.items = (await Promise.all(parts.map(async ({ shard, start, count }) => {
+      if (!reads.has(shard)) {
+        reads.set(shard, readBundledShard(scope, shard, pageSize, total, totalPages)
+          .then((rows) => browseRows(rows, key, String(shard))))
+      }
+      return (await reads.get(shard)).slice(start, start + count)
+    }))).flat()
+    return out
   }
 
   function gatewayPage(scope, page, version, shuffleSeed) {
@@ -816,7 +900,7 @@ export function createCloudCatalog(deps = {}) {
     const totalPages = Math.ceil(rows.length / pageSize)
     if (page >= Math.max(1, totalPages)) throw new AssetsError('catalog-not-found', 'catalog page not found')
     return { version: activeVersion, scope, page, pageSize, total: rows.length, totalPages,
-      items: browseRows(rows, catalog, shuffleSeed).slice(page * pageSize, (page + 1) * pageSize) }
+      items: browseRows(rows, activeVersion, shuffleSeed).slice(page * pageSize, (page + 1) * pageSize) }
   }
 
   return {
@@ -835,6 +919,7 @@ export function createCloudCatalog(deps = {}) {
     clearStaging,
     catalogDir,
     gatewayPage,
+    bundledPage,
     gatewayRows: () => gateway?.current()?.scopes.get('all') ?? null,
     gatewayEnabled: gatewayConfigured,
     refreshGateway: () => gateway?.refresh(),
