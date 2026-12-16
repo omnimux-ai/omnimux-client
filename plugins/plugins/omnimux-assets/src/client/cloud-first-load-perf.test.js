@@ -424,6 +424,8 @@ test('公共 → 全部首屏性能契约：零无用 all/page-0、离屏行不�
 
 test('public catalog keeps its browse seed while paging and switching categories, then renews it on reopen', async (t) => {
   const priorFetch = globalThis.fetch
+  let entropy = 0
+  t.mock.method(globalThis.crypto, 'getRandomValues', (words) => words.fill(++entropy))
   const { window } = installDom(createMockObserverController())
   const React = pluginRequire('react')
   const { createRoot } = pluginRequire('react-dom/client')
@@ -431,7 +433,7 @@ test('public catalog keeps its browse seed while paging and switching categories
   const scratch = await mkdtemp(join(tmpdir(), 'desktop-browse-'))
   t.after(() => rm(scratch, { recursive: true, force: true }))
   t.after(() => { globalThis.fetch = priorFetch })
-  const rows = Array.from({ length: 55 }, (_, index) => ({
+  const rows = Array.from({ length: 240 }, (_, index) => ({
     id: `coat-${index}`, revision: 'r1', category: 'costume',
     title: `Coat ${index}`, media_type: 'image', surfaces: ['desktop'], usages: [],
     variants: [{ key: 'front', url: 'https://media.example/coat.webp' }],
@@ -446,6 +448,7 @@ test('public catalog keeps its browse seed while paging and switching categories
         version: '1'.repeat(64), items: rows, collections: [], categories: [
           { id: 'costume', zh: '服饰', en: 'Costumes' },
           { id: 'pose', zh: '姿势', en: 'Poses' },
+          { id: 'scene', zh: '场景', en: 'Scenes' },
         ],
       },
     }),
@@ -453,9 +456,16 @@ test('public catalog keeps its browse seed while paging and switching categories
   await catalog.refreshGateway()
   const dispatcher = createAssetsDispatcher({ cloud: catalog }).dispatch
   const requests = []
+  let sceneUnavailable = true
   globalThis.fetch = async (url) => {
+    const parsed = new URL(url, 'http://test.invalid')
+    if (sceneUnavailable && parsed.pathname.includes('/scene/page-')) {
+      sceneUnavailable = false
+      requests.push({ url: parsed, status: 503 })
+      return Response.json({ error: 'catalog-unavailable' }, { status: 503 })
+    }
     const { status, body } = await dispatcher({ method: 'GET', url })
-    requests.push({ url: new URL(url, 'http://test.invalid'), status, body })
+    requests.push({ url: parsed, status, body })
     return Response.json(body ?? {}, { status })
   }
 
@@ -477,9 +487,33 @@ test('public catalog keeps its browse seed while paging and switching categories
   const titles = () => [...container.querySelectorAll('.omnimux-assets-card-title')].map((node) => node.textContent)
 
   await render(true)
+  const overview = container.querySelector('section[data-category="costume"]')
+  assert.ok(overview)
+  const overviewRequests = requests.filter(({ url }) => url.pathname.includes('/costume/page-'))
+  assert.equal(overviewRequests.length, 2, 'the overview fetches two bounded sample pages')
+  assert.equal(new Set(overviewRequests.map(({ url }) => url.searchParams.get('shuffle_seed'))).size, 1)
+  assert.ok(overviewRequests[0].url.searchParams.get('shuffle_seed'), 'the overview samples a shuffled Host scope')
+  assert.ok(
+    [...overview.querySelectorAll('.omnimux-assets-card-title')].some((card) => {
+      const index = Number(card.textContent.replace('Coat ', ''))
+      return index >= 48 && index < 192
+    }),
+    'visible sample includes a template outside the leading and trailing hot pages of the original catalog',
+  )
+  const overviewSeed = overviewRequests[0].url.searchParams.get('shuffle_seed')
+  await render(false)
+  assert.equal(requests.filter(({ url }) => url.pathname.includes('/costume/page-')).length, 2, 'closing the view issues no requests')
+  await render(true)
+  const reopened = requests.filter(({ url }) => url.pathname.includes('/costume/page-'))
+  const reopenSeed = reopened.at(-1).url.searchParams.get('shuffle_seed')
+  assert.equal(reopened.length, 4)
+  assert.notEqual(reopenSeed, overviewSeed)
+
+  requests.length = 0
   await click(tab('Costumes'))
   assert.equal(browse().length, 1)
   const seed = browse()[0].url.searchParams.get('shuffle_seed')
+  assert.equal(seed, reopenSeed)
   assert.equal(titles().length, 24)
   const firstPage = titles()
   await click(container.querySelector('.omnimux-assets-cloud-more button'))
@@ -491,6 +525,12 @@ test('public catalog keeps its browse seed while paging and switching categories
   await click(tab('Costumes'))
   assert.deepEqual(titles(), firstPage)
   assert.equal(browse().length, 2, 'switching back within the same browse should reuse the first page')
+  await click(tab('Scenes'))
+  await click(container.querySelector('.omnimux-assets-error button'))
+  const sceneRequests = requests.filter(({ url }) => url.pathname.includes('/scene/page-'))
+  assert.deepEqual(sceneRequests.map(({ status }) => status), [503, 200])
+  assert.deepEqual(sceneRequests.map(({ url }) => url.searchParams.get('shuffle_seed')), [seed, seed])
+  await click(tab('Costumes'))
 
   await render(true, 'Coat 5')
   await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 320)) })

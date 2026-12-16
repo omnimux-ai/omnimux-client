@@ -354,6 +354,7 @@ export function CloudAssetsView(props) {
             category={cat}
             rowIndex={index}
             eager={index < 2}
+            open={open}
             t={t}
             onSelectCategory={feed.selectCategory}
             onTogglePlay={onTogglePlay}

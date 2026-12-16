@@ -72,6 +72,7 @@ function scopePageCountsOf(category, scopes) {
  *   category: { id: string, zh?: string, en?: string, total?: number, pages?: number, sub_categories?: any[] },
  *   rowIndex?: number,
  *   eager?: boolean,
+ *   open?: boolean,
  *   t: (key: string) => string,
  *   onSelectCategory: (categoryId: string) => void,
  *   onTogglePlay: (asset: any, explicit?: boolean) => void,
@@ -91,6 +92,7 @@ export function CloudCategoryRow(props) {
     category,
     rowIndex = 0,
     eager = true,
+    open = true,
     t,
     onSelectCategory,
     onTogglePlay,
@@ -144,10 +146,11 @@ export function CloudCategoryRow(props) {
   useEffect(() => {
     let cancelled = false
     const catId = category?.id
-    if (!catId || !activated) return undefined
+    if (!open || !catId || !activated) return undefined
 
     // Check session shuffle cache first
-    const cacheKey = `${version}:${catId}:${shuffleSeed}`
+    const scopeKey = version ? `${version}:${catId}` : catId
+    const cacheKey = shuffleSeed ? `${scopeKey}:${shuffleSeed}` : scopeKey
     const cached = globalShuffleCache.get(cacheKey)
     if (cached !== undefined && cached.length > 0) {
       setItems(cached)
@@ -155,8 +158,8 @@ export function CloudCategoryRow(props) {
     }
 
     setLoading(true)
-    const useHotPool = refreshKey === 0
-    const cloudPage = (scope, page) => fetchCloudPage(scope, page, version)
+    const useHotPool = Boolean(shuffleSeed) || refreshKey === 0
+    const cloudPage = (scope, page) => fetchCloudPage(scope, page, version, shuffleSeed)
     void (async () => {
       try {
         const scopes = ROW_SAMPLE_SCOPES[catId]
@@ -197,7 +200,7 @@ export function CloudCategoryRow(props) {
     })()
 
     return () => { cancelled = true }
-  }, [category?.id, category?.pages, category?.sub_categories, refreshKey, shuffleSeed, activated, version])
+  }, [category?.id, category?.pages, category?.sub_categories, refreshKey, shuffleSeed, activated, version, open])
 
   const visibleItems = useMemo(
     () => (items.length > visibleCount ? items.slice(0, visibleCount) : items),

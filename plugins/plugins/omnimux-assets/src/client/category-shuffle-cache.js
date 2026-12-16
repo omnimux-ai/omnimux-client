@@ -112,7 +112,7 @@ export async function fetchCategoryRandomSample(
   const useHotPool = options?.useHotPool === true
   const dayBucket = options?.dayBucket || (useHotPool ? dailyHotPoolBucket() : '')
   const seedSalt = options?.seedSalt ?? 0
-  const rng = useHotPool || options?.seedSalt !== undefined
+  const rng = useHotPool
     ? createSeededRandom(`${dayBucket}:${categoryId}:${seedSalt}`)
     : Math.random
 
@@ -219,7 +219,7 @@ export async function fetchScopesRandomSample(
   const useHotPool = options?.useHotPool === true
   const dayBucket = options?.dayBucket || (useHotPool ? dailyHotPoolBucket() : '')
   const seedSalt = options?.seedSalt ?? 0
-  const rng = useHotPool || options?.seedSalt !== undefined
+  const rng = useHotPool
     ? createSeededRandom(`${dayBucket}:${activeScopes.join('|')}:${seedSalt}`)
     : Math.random
 
