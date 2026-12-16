@@ -12,12 +12,13 @@
  *     dependencies/optionalDependencies/peerDependencies 不得使用 file:/link:/
  *     workspace:/相对路径说明符（npm publish 会原样写进 tarball）；
  *  3. verify-publish-source（已提交版本 = 工作区版本、包内无未提交改动）；
- *  4. npm 上该 version 尚未发布（404 = 可发；已存在 = 失败，除非 --allow-published）；
- *  5. actionlint 可用时顺带校验 publish.yml，缺失时明确提示跳过。
+ *  4. 真实 tarball 载荷审计（npm pack --dry-run --json：必含文件、禁入缓存/凭据、体积上限与文本密钥扫描）；
+ *  5. npm 上该 version 尚未发布（404 = 可发；已存在 = 失败，除非 --allow-published）；
+ *  6. actionlint 可用时顺带校验 publish.yml，缺失时明确提示跳过。
  *
  * 用法：
- *   node scripts/release-check.mjs [omnimux|plugins/omnimux] [--allow-published]
- *   node scripts/release-check.mjs --all [--allow-published]   逐包校验全部可发布包
+ *   node scripts/release-check.mjs [omnimux|plugins/omnimux] [--allow-published] [--require-built]
+ *   node scripts/release-check.mjs --all [--allow-published] [--require-built]   逐包校验全部可发布包
  *   node scripts/release-check.mjs --list [--json]             只列可发布包目录
  * 退出码：0 = 全部通过（--allow-published 下已发布仅为提示）；1 = 存在失败项；2 = 参数错误。
  */
@@ -30,6 +31,39 @@ import { verifyPublishSource } from './verify-publish-source.mjs'
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 const DEFAULT_PACKAGE = 'omnimux'
 const WORKFLOW_PATH = '.github/workflows/publish.yml'
+
+export const MAX_TARBALL_BYTES = 25 * 1024 * 1024
+export const MAX_UNPACKED_BYTES = 80 * 1024 * 1024
+const MAX_SECRET_SCAN_FILE_BYTES = 5 * 1024 * 1024
+
+export const FORBIDDEN_PACK_PATTERNS = [
+  [/(^|\/)\.env(?:\.(?!example$).+)?$/i, 'environment file'],
+  [/(^|\/)\.npmrc$/i, '.npmrc (may hold registry credentials)'],
+  [/(^|\/)credentials\.json$/i, 'credentials file'],
+  [/\.tgz$/i, 'nested tarball'],
+  [/(^|\/)node_modules\//, 'node_modules'],
+  [/(^|\/)(?:\.esbuild-cache|node-compile-cache|\.cache)(?:\/|$)|\.tsbuildinfo$/i, 'local build cache'],
+  [/(^|\/)\.DS_Store$/, 'macOS .DS_Store'],
+  [/(^|\/)(?:\.agent-reports|docs\/evidence)(?:\/|$)/, 'runtime QA evidence'],
+]
+
+const BINARY_PACK_FILE_RE = /\.(?:png|jpe?g|webp|gif|avif|bmp|woff2?|ttf|otf|zip|ico|icns|gz|tgz|pdf|mp4|mov|webm|mkv|mp3|wav|ogg|glb|gltf|wasm)$/i
+const TEST_PACK_PATH_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i
+const TEST_PACK_DIR_RE = /(?:^|\/)(?:__tests__|tests|test-support)\//
+
+const ALWAYS_SECRET_PATTERNS = [
+  [/-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/, 'private key block'],
+  [/\bnpm_[A-Za-z0-9]{36}\b/, 'npm token'],
+  [/\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b/, 'GitHub token'],
+  [/\bAKIA[0-9A-Z]{16}\b/, 'AWS access key id'],
+]
+
+const NON_TEST_SECRET_PATTERNS = [
+  [/\bsk-ant-api03-[A-Za-z0-9_-]{20,}\b/, 'Anthropic API key'],
+  [/\bsk-(?:proj|svcacct)-[A-Za-z0-9_-]{24,}\b/, 'OpenAI project/service API key'],
+]
+const GENERIC_SK_RE = /\bsk-(?!omx-|tk-|ant-|proj-|svcacct-)[A-Za-z0-9]{32,}\b/g
+const PLACEHOLDER_SECRET_WORDS_RE = /(?:synthetic|example|dummy|placeholder|0123456|not-a-real-key|smoke)/i
 
 /** npm publish 不会重写这些说明符，它们会原样出现在 tarball 里。 */
 const LOCAL_SPECIFIER = /^(?:file|link|portal|workspace):|^\.{1,2}\//
@@ -67,19 +101,24 @@ function normalizeDirectory(raw) {
 
 /**
  * @param {string[]} argv
- * @returns {{ mode: 'single', packageDir: string, allowPublished: boolean, json: false }
- *   | { mode: 'all', packageDir: null, allowPublished: boolean, json: false }
- *   | { mode: 'list', packageDir: null, allowPublished: boolean, json: boolean }}
+ * @returns {{ mode: 'single', packageDir: string, allowPublished: boolean, requireBuilt: boolean, json: false }
+ *   | { mode: 'all', packageDir: null, allowPublished: boolean, requireBuilt: boolean, json: false }
+ *   | { mode: 'list', packageDir: null, allowPublished: boolean, requireBuilt: boolean, json: boolean }}
  */
 export function parseArguments(argv) {
   let packageArg = null
   let allowPublished = false
+  let requireBuilt = false
   let all = false
   let list = false
   let json = false
   for (const arg of argv) {
     if (arg === '--allow-published') {
       allowPublished = true
+      continue
+    }
+    if (arg === '--require-built') {
+      requireBuilt = true
       continue
     }
     if (arg === '--all') {
@@ -101,8 +140,8 @@ export function parseArguments(argv) {
   if (all && list) throw new Error('--all 与 --list 不能同时使用')
   if ((all || list) && packageArg !== null) throw new Error('--all/--list 不接受包参数')
   if (json && !list) throw new Error('--json 只能与 --list 一起使用')
-  if (list) return { mode: 'list', packageDir: null, allowPublished, json }
-  if (all) return { mode: 'all', packageDir: null, allowPublished, json: false }
+  if (list) return { mode: 'list', packageDir: null, allowPublished, requireBuilt, json }
+  if (all) return { mode: 'all', packageDir: null, allowPublished, requireBuilt, json: false }
   const target = packageArg ?? DEFAULT_PACKAGE
   const packageDir = normalizeDirectory(
     SHARED_PACKAGE_DIRS[target] ?? (target.includes('/') ? target : `plugins/plugins/${target}`),
@@ -110,7 +149,7 @@ export function parseArguments(argv) {
   if (!PUBLISHABLE_DIR_PATTERN.test(packageDir)) {
     throw new Error(`包路径必须是 plugins/plugins/<name> 或 plugins/packages/<name>：${target}`)
   }
-  return { mode: 'single', packageDir, allowPublished, json: false }
+  return { mode: 'single', packageDir, allowPublished, requireBuilt, json: false }
 }
 
 /**
@@ -297,12 +336,228 @@ export function classifyPublishState({ name, version, view = {} }) {
   return { state: 'unknown', detail: `无法确认 npm 发布状态：${firstLine}` }
 }
 
+export function normalizePackPath(raw) {
+  return String(raw ?? '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+}
+
+function formatMiB(bytes) {
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`
+}
+
+/**
+ * 解析 `npm pack --dry-run --json` 或 `npm pack --json` 的标准输出（兼容前置非 JSON 警告行）。
+ * @param {string} stdout
+ * @returns {{ ok: true, pack: { name?: string, version?: string, size: number, unpackedSize: number, files: Array<{ path: string, size?: number }> } } | { ok: false, error: string }}
+ */
+export function parseNpmPackJson(stdout) {
+  const raw = String(stdout ?? '').trim()
+  if (!raw) return { ok: false, error: 'npm pack --json 输出为空' }
+  const candidates = [raw]
+  const lineStartIdx = raw.lastIndexOf('\n[')
+  if (lineStartIdx !== -1) candidates.push(raw.slice(lineStartIdx + 1).trim())
+  const firstBracket = raw.indexOf('[')
+  if (firstBracket > 0) candidates.push(raw.slice(firstBracket).trim())
+
+  let parsed = null
+  for (const candidate of candidates) {
+    try {
+      parsed = JSON.parse(candidate)
+      break
+    } catch {
+      // try next slice
+    }
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    return { ok: false, error: '无法从 npm pack --json 输出中解析有效的包数组' }
+  }
+  const pack = parsed[0]
+  if (
+    !pack
+    || typeof pack !== 'object'
+    || typeof pack.size !== 'number'
+    || typeof pack.unpackedSize !== 'number'
+    || !Array.isArray(pack.files)
+  ) {
+    return { ok: false, error: 'npm pack --json 缺少 size / unpackedSize / files 字段' }
+  }
+  return { ok: true, pack }
+}
+
+/**
+ * 扫描包内文本文件的硬编码密钥与私钥块（报错绝不回显密钥明文）。
+ * 测试目录与测试文件跳过易误报的合成 API key 前缀，但所有文件都拦截 PEM/npm/gh/AWS 凭据。
+ * @param {string} relPath
+ * @param {string} content
+ * @returns {string[]}
+ */
+export function scanTextForSecrets(relPath, content) {
+  const rel = normalizePackPath(relPath)
+  const text = String(content ?? '')
+  const findings = []
+  for (const [pattern, label] of ALWAYS_SECRET_PATTERNS) {
+    if (pattern.test(text)) {
+      findings.push(`${rel}: contains ${label}`)
+    }
+  }
+  const isTestPath = TEST_PACK_PATH_RE.test(rel) || TEST_PACK_DIR_RE.test(rel)
+  if (!isTestPath) {
+    for (const [pattern, label] of NON_TEST_SECRET_PATTERNS) {
+      if (pattern.test(text)) {
+        findings.push(`${rel}: contains ${label}`)
+      }
+    }
+    for (const match of text.matchAll(GENERIC_SK_RE)) {
+      if (!PLACEHOLDER_SECRET_WORDS_RE.test(match[0])) {
+        findings.push(`${rel}: contains sk- API key`)
+        break
+      }
+    }
+  }
+  return findings
+}
+
+function resolveExportTargets(entry) {
+  if (typeof entry === 'string') return [entry]
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return []
+  const out = []
+  for (const key of ['import', 'default', 'node']) {
+    if (typeof entry[key] === 'string') out.push(entry[key])
+  }
+  return out
+}
+
+function collectBundlePatches(bundle) {
+  const out = []
+  if (!bundle) return out
+  const items = Array.isArray(bundle) ? bundle : [bundle]
+  for (const item of items) {
+    if (typeof item === 'string') {
+      out.push(item)
+    } else if (item && typeof item === 'object') {
+      const patches = Array.isArray(item.patch) ? item.patch : item.patch ? [item.patch] : []
+      for (const patch of patches) {
+        if (typeof patch === 'string') out.push(patch)
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * 审计真实 npm pack 载荷：必含清单文件、禁入敏感/缓存路径、体积上限与文本密钥扫描。
+ * @param {{
+ *   pack: { size: number, unpackedSize: number, files: Array<{ path: string, size?: number }> },
+ *   manifest: object,
+ *   packagePath: string,
+ *   readFile: (path: string) => string,
+ *   requireBuilt?: boolean,
+ *   maxTarballBytes?: number,
+ *   maxUnpackedBytes?: number,
+ * }} input
+ * @returns {string[]}
+ */
+export function auditPackPayload({
+  pack,
+  manifest,
+  packagePath,
+  readFile,
+  requireBuilt = false,
+  maxTarballBytes = MAX_TARBALL_BYTES,
+  maxUnpackedBytes = MAX_UNPACKED_BYTES,
+}) {
+  const problems = []
+  const fileEntries = pack.files.map(file => ({
+    path: normalizePackPath(file.path),
+    size: typeof file.size === 'number' ? file.size : null,
+  }))
+  const fileSet = new Set(fileEntries.map(file => file.path))
+
+  const declaredFiles = Array.isArray(manifest?.files)
+    ? new Set(manifest.files.map(normalizePackPath))
+    : null
+  const required = new Set(['package.json'])
+  if (manifest?.dsh || declaredFiles?.has('LICENSE')) {
+    required.add('LICENSE')
+  } else if (!fileSet.has('LICENSE') && !fileSet.has('NOTICE')) {
+    problems.push('tarball 缺少许可声明文件：LICENSE 或 NOTICE')
+  }
+  for (const patch of collectBundlePatches(manifest?.dsh?.bundle)) {
+    const norm = normalizePackPath(patch)
+    if (norm && !norm.includes('*')) required.add(norm)
+  }
+  if (typeof manifest?.main === 'string' && manifest.main.trim()) {
+    const normMain = normalizePackPath(manifest.main)
+    if (requireBuilt || !/^(?:dist|lib)\//.test(normMain)) {
+      required.add(normMain)
+    }
+  }
+  if (requireBuilt) {
+    for (const exportKey of ['.', './client']) {
+      for (const target of resolveExportTargets(manifest?.exports?.[exportKey])) {
+        const norm = normalizePackPath(target)
+        if (norm && !norm.includes('*')) required.add(norm)
+      }
+    }
+    if (Array.isArray(manifest?.files) && manifest.files.some(item => normalizePackPath(item) === 'NOTICE')) {
+      required.add('NOTICE')
+    }
+  }
+
+  for (const rel of required) {
+    if (!fileSet.has(rel)) {
+      problems.push(`tarball 缺少必需文件：${rel}`)
+    }
+  }
+
+  for (const file of fileEntries) {
+    for (const [pattern, reason] of FORBIDDEN_PACK_PATTERNS) {
+      if (pattern.test(file.path)) {
+        problems.push(`tarball 包含禁止打入的文件 ${file.path}（${reason}）`)
+        break
+      }
+    }
+  }
+
+  const topLarge = [...fileEntries]
+    .filter(file => typeof file.size === 'number')
+    .sort((a, b) => b.size - a.size)
+    .slice(0, 5)
+    .map(file => `${file.path}(${formatMiB(file.size)})`)
+    .join(', ')
+
+  if (pack.size > maxTarballBytes) {
+    problems.push(`tarball 压缩体积 ${formatMiB(pack.size)} 超出上限 ${formatMiB(maxTarballBytes)}（最大文件：${topLarge || 'unknown'}）`)
+  }
+  if (pack.unpackedSize > maxUnpackedBytes) {
+    problems.push(`tarball 解包体积 ${formatMiB(pack.unpackedSize)} 超出上限 ${formatMiB(maxUnpackedBytes)}（最大文件：${topLarge || 'unknown'}）`)
+  }
+
+  for (const file of fileEntries) {
+    if (BINARY_PACK_FILE_RE.test(file.path)) continue
+    if (file.size !== null && file.size > MAX_SECRET_SCAN_FILE_BYTES) continue
+    let content
+    try {
+      content = readFile(join(packagePath, file.path))
+    } catch {
+      continue
+    }
+    for (const finding of scanTextForSecrets(file.path, content)) {
+      problems.push(`tarball 密钥扫描命中：${finding}`)
+    }
+  }
+
+  return problems
+}
+
 /**
  * 执行全部检查。所有外部副作用（git / npm / 文件系统 / actionlint）都从 deps 注入，
  * 因此单测不需要网络、真实 git 仓库或安装 actionlint。
  * @returns {{ ok: boolean, results: Array<{ id: string, status: 'pass'|'fail'|'skip'|'info', message: string }> }}
  */
-export function runReleaseCheck({ packageDir, repoRoot, allowPublished = false, deps }) {
+export function runReleaseCheck({ packageDir, repoRoot, allowPublished = false, requireBuilt = false, deps }) {
   const results = []
   const add = (id, status, message) => results.push({ id, status, message })
   const packagePath = resolve(repoRoot, packageDir)
@@ -352,6 +607,40 @@ export function runReleaseCheck({ packageDir, repoRoot, allowPublished = false, 
     for (const problem of source.problems ?? ['verify-publish-source 未通过']) add('source', 'fail', problem)
   }
 
+  if (manifest) {
+    if (typeof deps.npmPackDryRun !== 'function') {
+      add('pack', 'fail', '缺少 npmPackDryRun 实现，无法审计真实 tarball 载荷（fail-closed）')
+    } else {
+      const packCmd = deps.npmPackDryRun(packageDir)
+      if (packCmd.errorCode === 'ENOENT' || packCmd.status !== 0) {
+        const detail = `${packCmd.stderr ?? ''}\n${packCmd.stdout ?? ''}`.trim() || packCmd.errorCode || 'unknown error'
+        add('pack', 'fail', `npm pack --dry-run --json 失败：${detail}`)
+      } else {
+        const parsedPack = parseNpmPackJson(packCmd.stdout)
+        if (!parsedPack.ok) {
+          add('pack', 'fail', parsedPack.error)
+        } else {
+          const payloadProblems = auditPackPayload({
+            pack: parsedPack.pack,
+            manifest,
+            packagePath,
+            readFile: deps.readFile,
+            requireBuilt,
+          })
+          if (payloadProblems.length === 0) {
+            add(
+              'pack',
+              'pass',
+              `tarball 载荷通过（${parsedPack.pack.files.length} 个文件，${formatMiB(parsedPack.pack.size)}，解包 ${formatMiB(parsedPack.pack.unpackedSize)}）`,
+            )
+          } else {
+            for (const problem of payloadProblems) add('pack', 'fail', problem)
+          }
+        }
+      }
+    }
+  }
+
   const name = typeof manifest?.name === 'string' ? manifest.name : null
   const version = typeof manifest?.version === 'string' ? manifest.version : null
   if (name && version) {
@@ -380,10 +669,10 @@ export function runReleaseCheck({ packageDir, repoRoot, allowPublished = false, 
  * @param {{ packageDirs: string[], repoRoot: string, allowPublished?: boolean, deps: object }} input
  * @returns {{ ok: boolean, packages: Array<{ packageDir: string, ok: boolean, results: Array<object> }> }}
  */
-export function runReleaseCheckAll({ packageDirs, repoRoot, allowPublished = false, deps }) {
+export function runReleaseCheckAll({ packageDirs, repoRoot, allowPublished = false, requireBuilt = false, deps }) {
   const packages = packageDirs.map(packageDir => ({
     packageDir,
-    ...runReleaseCheck({ packageDir, repoRoot, allowPublished, deps }),
+    ...runReleaseCheck({ packageDir, repoRoot, allowPublished, requireBuilt, deps }),
   }))
   return { ok: packages.every(item => item.ok), packages }
 }
@@ -400,8 +689,8 @@ function indent(text) {
 }
 
 /** 跑一条只读命令；非零退出与缺失可执行文件都作为结果返回，不抛异常、不伪造成功。 */
-function runCommand(command, args) {
-  const result = spawnSync(command, args, { encoding: 'utf8' })
+function runCommand(command, args, options = {}) {
+  const result = spawnSync(command, args, { encoding: 'utf8', ...options })
   return {
     status: typeof result.status === 'number' ? result.status : null,
     stdout: result.stdout ?? '',
@@ -414,16 +703,17 @@ function defaultDeps(repoRoot) {
   return {
     fileExists: path => existsSync(path),
     readFile: path => readFileSync(path, 'utf8'),
-    gitBranch: () => runCommand('git', ['--no-optional-locks', 'rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim() || null,
-    gitStatus: () => runCommand('git', ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no']).stdout,
+    gitBranch: () => runCommand('git', ['--no-optional-locks', 'rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoRoot }).stdout.trim() || null,
+    gitStatus: () => runCommand('git', ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no'], { cwd: repoRoot }).stdout,
     gitRemoteUrl: () => {
-      const result = runCommand('git', ['remote', 'get-url', 'origin'])
+      const result = runCommand('git', ['remote', 'get-url', 'origin'], { cwd: repoRoot })
       return result.status === 0 ? result.stdout.trim() : ''
     },
     verifySource: packageDir => verifyPublishSource(resolve(repoRoot, packageDir)),
-    npmView: ({ name, version }) => runCommand('npm', ['view', `${name}@${version}`, 'version']),
+    npmPackDryRun: packageDir => runCommand('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: resolve(repoRoot, packageDir) }),
+    npmView: ({ name, version }) => runCommand('npm', ['view', `${name}@${version}`, 'version'], { cwd: repoRoot }),
     actionlint: () => {
-      const result = runCommand('actionlint', ['-no-color', join(repoRoot, WORKFLOW_PATH)])
+      const result = runCommand('actionlint', ['-no-color', join(repoRoot, WORKFLOW_PATH)], { cwd: repoRoot })
       if (result.errorCode === 'ENOENT') return { status: 'skip' }
       return { status: result.status === 0 ? 'pass' : 'fail', output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
     },
@@ -472,6 +762,7 @@ export function main(argv = process.argv.slice(2), options = {}) {
       packageDirs,
       repoRoot,
       allowPublished: parsed.allowPublished,
+      requireBuilt: parsed.requireBuilt,
       deps,
     })
     for (const item of packages) {
@@ -487,6 +778,7 @@ export function main(argv = process.argv.slice(2), options = {}) {
     packageDir: parsed.packageDir,
     repoRoot,
     allowPublished: parsed.allowPublished,
+    requireBuilt: parsed.requireBuilt,
     deps,
   })
   console.log(`release-check: ${parsed.packageDir}`)

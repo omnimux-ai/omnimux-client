@@ -42,6 +42,8 @@ plugins/    产品插件；仓库根单一 pnpm workspace；含共享包（如 p
 6. **i18n 与子模块**：i18n 走脚本，不手改多语言 JSON；密钥不入库、不入日志、不入群。子模块 `app/deepseek-harness` 的 pin 改动必须同时更新 `PROVENANCE.json`，并在 PR 里说明升级原因。
 7. **文档随改动复核**：凡改变结构、工具契约、构建脚本或发布边界的 PR，必须同步核查并更新受影响的 `README.md`、`app/docs/`、`plugins/docs/contracts/` 或 `specs/`；文档严格区分「当前已实现」与「规划中」。涉及试点子系统时，改前从[子系统索引](docs/subsystems.md)定位主文档与源码。开 PR 前核对行为并记录文档影响。独立评审 Agent 对照实际改动、文档和证据，协调 Agent 核对当前提交的通过结果后入队。
 8. **运行时回归与异步交接边界**：插件入口与运行时契约回归须挂接真实宿主包、代理或所依赖的运行时（覆盖延迟 `inject` 与真实加载顺序），不得用宽松假桩掩盖契约漂移；跨会话、跨节点及后台委派的异步交接须带作用域、代际取消与可验证回执，重启恢复隔离已停止或已替代上下文，Host 主线程严禁同步文件 I/O。
+9. **依赖源与发布载荷守卫**：禁提交 `.npmrc`，`pnpm-lock.yaml`、`app/yarn.lock` 与 `app/.yarnrc.yml` 仅允许官方 npm registry（[锁文件源门禁](scripts/verify-lockfile-registry.mjs)）；npm 发布包须通过 [发布前置自检](plugins/scripts/release-check.mjs) 与 [隔离解包冒烟](plugins/scripts/release-smoke.mjs) 的真实 tarball 载荷、禁入缓存/凭据与入口语法校验。
+10. **二进制媒体零新增**：PR 验收截图（`docs/evidence/**`、`plugins/docs/evidence/**`、`ui-demo/**`）与新增展示媒体不得进 Git，改用 PR 评论附件、本地 `.workbuddy/evidence/` 或官方 R2 不可变 CDN（[静态资源上传脚本](app/scripts/upload-market-assets.mjs) `--immutable`），由 [媒体零新增门禁](plugins/scripts/verify-tracked-media.mjs) 在暂存区与 CI 增量拦截。
 
 ## 验证（按改动边界选最小集）
 

@@ -40,6 +40,8 @@ on:
       - 'app/scripts/cf-purge-cache.mjs'
       - 'app/scripts/r2-dist-sync.mjs'
       - 'app/scripts/r2-dist-sync.test.mjs'
+      - 'app/scripts/upload-market-assets.mjs'
+      - 'app/scripts/upload-market-assets.test.mjs'
       - 'app/scripts/verify-version-advance.mjs'
       - 'app/scripts/verify-version-advance.test.mjs'
       - 'dsh-version.json'
@@ -118,6 +120,7 @@ jobs:
             app/scripts/verify-version.test.mjs \
             app/scripts/build-release-metadata.test.mjs \
             app/scripts/r2-dist-sync.test.mjs \
+            app/scripts/upload-market-assets.test.mjs \
             app/scripts/verify-plugin-index.test.mjs
       - name: Rehearse Manifest v2 generation and Ed25519 signing
         working-directory: app

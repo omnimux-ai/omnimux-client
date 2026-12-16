@@ -111,6 +111,8 @@ jobs:
           node --check packages/host-kit/scripts/bundle.mjs
           node --check scripts/verify-host-kit-bundles.mjs
           node --check scripts/i18n-lint.mjs
+          node --check scripts/release-smoke.mjs
+          node --check scripts/verify-tracked-media.mjs
           node scripts/verify-plugin-agent-tools.mjs
 
       # 三分栏收起布局契约门禁：列宽胜负取决于 CSS 层叠（重要性→特异性→顺序），
@@ -133,6 +135,7 @@ jobs:
           node --test scripts/verify-next-shell-selectors.test.mjs
           node scripts/verify-silent-catch.mjs
           node --test scripts/verify-silent-catch.test.mjs
+          node --test scripts/verify-tracked-media.test.mjs
           node scripts/verify-message-source-kinds.mjs
           node --test scripts/verify-message-source-kinds.test.mjs
           node --test scripts/lib/silent-catch-delta.test.mjs scripts/report-blocker.test.mjs
@@ -216,6 +219,14 @@ jobs:
             silent_catch_base="${QA_HEAD}^1"
           fi
           node scripts/verify-silent-catch.mjs --diff --base "$silent_catch_base" --head "$QA_HEAD"
+
+      - name: Tracked media zero-net-increase gate
+        run: |
+          media_base="$QA_BASE"
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            media_base="${QA_HEAD}^1"
+          fi
+          node scripts/verify-tracked-media.mjs --diff --base "$media_base" --head "$QA_HEAD"
 
       # 侧栏契约门禁：真实装配 8 个 Stage + market 全生命周期（JSDOM + 真实
       # dsh-ui-kit 缝位）。file: 依赖在全仓 install 下可解析、kit lib 产物已
@@ -335,6 +346,11 @@ jobs:
           test -s plugins/omnimux-workflow/dist/index.js
           test -s plugins/omnimux-workflow/lib/canvas.js
           test -s plugins/omnimux-workflow/lib/director.js
+
+      - name: Release tarball payload & isolated smoke gate
+        run: |
+          node --test scripts/release-smoke.test.mjs
+          node scripts/release-smoke.mjs --all
 
       # [client-port] Omitted: "Agent tool context budget ratchet" targets a legacy package
       # not present in this repository.

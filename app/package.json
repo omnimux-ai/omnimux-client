@@ -967,7 +967,7 @@
     "check:bilingual-docs": "yarn test:bilingual-docs && node scripts/verify-bilingual-docs.mjs",
     "test:architecture-gates": "node --test scripts/market-dependency-direction.test.mjs scripts/verify-desktop-boundaries.test.mjs scripts/desktop-e2e-plan.test.mjs scripts/verify-desktop-golden-policy.test.mjs",
     "test:script-paths": "node --test scripts/omnimux-paths.test.mjs scripts/normalize-inspector-regions.test.mjs",
-    "test:release-guards": "node --test scripts/plugin-tiers.test.mjs scripts/sign-release-manifest.test.mjs scripts/verify-version-advance.test.mjs scripts/verify-version.test.mjs scripts/build-release-metadata.test.mjs scripts/r2-dist-sync.test.mjs",
+    "test:release-guards": "node --test scripts/plugin-tiers.test.mjs scripts/sign-release-manifest.test.mjs scripts/verify-version-advance.test.mjs scripts/verify-version.test.mjs scripts/build-release-metadata.test.mjs scripts/r2-dist-sync.test.mjs scripts/upload-market-assets.test.mjs",
     "check:architecture": "yarn test:architecture-gates && node scripts/verify-market-dependency-direction.mjs && node scripts/verify-desktop-boundaries.mjs && node scripts/verify-desktop-golden-policy.mjs",
     "check:vendored-runtime": "node scripts/sync-vendored-runtime.mjs --check",
     "check:layout": "yarn check:bilingual-docs && yarn check:architecture && yarn check:vendored-runtime && node scripts/better-sidebar/build-patched-sidebar.mts --check && node scripts/verify-layout.mjs",
