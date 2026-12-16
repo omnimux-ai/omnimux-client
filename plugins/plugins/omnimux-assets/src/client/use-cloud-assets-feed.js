@@ -356,11 +356,10 @@ export function useCloudAssetsFeed(options) {
   const [searchResult, setSearchResult] = useState(/** @type {any} */ (null))
   const [searching, setSearching] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
-  const [sessionSeed, setSessionSeed] = useState(newBrowseSeed)
-  const shuffleSeed = manifest?.source === 'gateway' ? sessionSeed : ''
+  const [shuffleSeed, setShuffleSeed] = useState(newBrowseSeed)
 
   useEffect(() => {
-    if (!open) setSessionSeed(newBrowseSeed())
+    if (!open) setShuffleSeed(newBrowseSeed())
   }, [open])
 
   useEffect(() => {

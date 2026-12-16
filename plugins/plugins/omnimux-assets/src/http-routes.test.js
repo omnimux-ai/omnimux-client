@@ -947,6 +947,76 @@ describe('Real catalog sub-category routing', () => {
     }
   })
 
+  it('shuffles bundled scopes across all pages with no duplicates, short pages, or discarded fields', async () => {
+    const dispatcher = makeRealCatalogDispatcher()
+    for (const scope of ['all', 'scene', 'scene/city', 'style']) {
+      const physical = (page) => readFileSync(join(REAL_CATALOG_DIR, scope, `page-${String(page).padStart(4, '0')}.json`), 'utf8')
+      const { totalPages } = JSON.parse(physical(0))
+      const expectedPages = Array.from({ length: totalPages }, (_, page) => JSON.parse(physical(page)))
+      const originals = expectedPages.flatMap((page) => page.items)
+      const get = (page, seed) => dispatcher.dispatch({
+        method: 'GET', url: `/omnimux/assets/cloud/${scope}/page-${page}.json?version=1&shuffle_seed=${seed}`,
+      })
+      const first = await get(0, 'session-a')
+      assert.equal(first.status, 200)
+      assert.ok(first.body?.items, 'seeded pages use the shuffled page envelope')
+      assert.deepEqual((await get(0, 'session-a')).body, first.body)
+      assert.notDeepEqual((await get(0, 'session-b')).body.items, first.body.items)
+      assert.notDeepEqual(first.body.items, expectedPages[0].items)
+      const actual = []
+      for (const [page, original] of expectedPages.entries()) {
+        const response = await get(page, 'session-a')
+        assert.equal(response.status, 200, scope)
+        assert.equal(response.body.page, page)
+        assert.equal(response.body.version, realManifest.version)
+        for (const key of ['scope', 'pageSize', 'totalPages', 'total']) {
+          assert.equal(response.body[key], original[key], scope + ':' + key)
+        }
+        assert.equal(response.body.items.length, original.items.length, scope + ':' + page)
+        actual.push(...response.body.items)
+      }
+      const ids = (rows) => rows.map((item) => item.id).toSorted()
+      assert.deepEqual(ids(actual), ids(originals), scope)
+      assert.deepEqual(actual.toSorted((a, b) => a.id.localeCompare(b.id)), originals.toSorted((a, b) => a.id.localeCompare(b.id)), scope)
+      if (scope === 'scene') {
+        assert.notDeepEqual(ids(first.body.items), ids(expectedPages[0].items))
+        assert.equal((await get(totalPages, 'session-a')).status, 404)
+        const stale = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/cloud/scene/page-0.json?version=stale&shuffle_seed=session-a' })
+        assert.equal(stale.status, 409)
+        const unseeded = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/cloud/scene/page-0.json?version=1' })
+        assert.equal(unseeded.status, 200)
+        assert.equal(readFileSync(unseeded.stream.absolutePath, 'utf8'), physical(0))
+      }
+    }
+  })
+
+  it('randomizes only seeded character filtering on the bundled index', async () => {
+    const dispatcher = makeRealCatalogDispatcher()
+    const query = '/omnimux/assets/cloud/filter?dims=1female&version=1&limit=17'
+    const list = async (seed) => {
+      const ids = []
+      for (let offset = 0, total = 1; offset < total; offset += 17) {
+        const result = await dispatcher.dispatch({ method: 'GET', url: query + '&offset=' + offset + seed })
+        assert.equal(result.status, 200)
+        total = result.body.total
+        for (const row of result.body.items) {
+          assert.equal(row.category, 'character')
+          ids.push(row.id)
+        }
+      }
+      return ids
+    }
+    const original = await list('')
+    const seeded = await list('&shuffle_seed=a')
+    assert.ok(original.length > 17)
+    assert.deepEqual(seeded.toSorted(), original.toSorted())
+    assert.notDeepEqual(seeded, original)
+    assert.deepEqual(await list('&shuffle_seed=a'), seeded)
+    const search = '/omnimux/assets/cloud/search?category=character&dims=1female&q='
+    const baseline = await dispatcher.dispatch({ method: 'GET', url: search })
+    assert.deepEqual(await dispatcher.dispatch({ method: 'GET', url: search + '&shuffle_seed=a' }), baseline)
+  })
+
   it('keeps refusing traversal and non-id scope segments', async () => {
     const dispatcher = makeRealCatalogDispatcher()
     const refused = [
