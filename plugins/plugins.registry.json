@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-15T17:43:51.938Z",
+  "updatedAt": "2026-12-16T02:04:10.374Z",
   "topology": {
     "tiers": [
       {
@@ -551,7 +551,7 @@
     {
       "id": "omnimux-assets",
       "name": "omnimux-assets",
-      "version": "0.2.5",
+      "version": "0.2.6",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
