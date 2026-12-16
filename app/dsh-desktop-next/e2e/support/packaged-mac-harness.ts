@@ -17,10 +17,17 @@ import {
 } from './electron-harness.ts'
 import {
   attachRuntimeOracle,
-  assertDiagnosticsClean,
+  readDiagnosticsSummary,
   type RuntimeOracle,
   type RuntimeOracleOptions,
 } from './runtime-oracle.ts'
+import {
+  PackagedSmokeFailureError,
+  assertSanitizedDiagnostics,
+  assertSanitizedRuntimeOracle,
+  collectBestEffortCloseContext,
+  sanitizeSurvivingProcessNames,
+} from './packaged-smoke-diagnostics.ts'
 
 export interface PackagedBuildInfo {
   product?: string
@@ -54,6 +61,7 @@ export interface PackagedMacSession {
   readonly page: Page
   readonly oracle: RuntimeOracle
   readonly mainPid: number | undefined
+  readonly lastQuitElapsedMs?: number
   dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
   captureFailureArtifacts(label: string): Promise<string>
   killSigkill(options?: { skipOracleAssert?: boolean }): Promise<void>
@@ -447,6 +455,7 @@ export async function launchPackagedMacApp(
       }
     }
 
+    let lastQuitElapsedMs: number | undefined
     const close: PackagedMacSession['close'] = async (closeOptions = {}) => {
       if (closed) return
       closed = true
@@ -467,6 +476,7 @@ export async function launchPackagedMacApp(
         // Ignore CDP close errors.
       }
 
+      const quitStartedAt = Date.now()
       if (child.exitCode === null) {
         try {
           child.kill('SIGTERM')
@@ -488,19 +498,35 @@ export async function launchPackagedMacApp(
         }
         leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 3_000)
       }
+      const quitElapsedMs = Math.max(0, Date.now() - quitStartedAt)
+      lastQuitElapsedMs = quitElapsedMs
 
       mounted.dispose()
+      const readDiagnostics = () => readDiagnosticsSummary(sandbox.desktopNextHome, {
+        allowedPatterns: closeOptions.allowedDiagnosticPatterns,
+      })
       if (leftover.length > 0) {
-        throw new Error(`Orphan packaged OmniMux process(es) survived shutdown: ${leftover.join(', ')}`)
+        const extra = collectBestEffortCloseContext({
+          oracle,
+          skipOracle: closeOptions.skipOracleAssert,
+          skipDiagnostics: closeOptions.skipDiagnosticsAssert,
+          readDiagnostics,
+        })
+        throw new PackagedSmokeFailureError('orphan-processes', {
+          quitElapsedMs,
+          orphanProcessNames: sanitizeSurvivingProcessNames(leftover),
+          ...extra,
+        })
       }
 
       if (!closeOptions.skipOracleAssert) {
-        oracle.assertClean(`packaged session ${sandbox.name}`)
+        assertSanitizedRuntimeOracle(oracle, `packaged session ${sandbox.name}`, quitElapsedMs)
       }
       if (!closeOptions.skipDiagnosticsAssert) {
-        assertDiagnosticsClean(sandbox.desktopNextHome, {
-          allowedPatterns: closeOptions.allowedDiagnosticPatterns,
+        assertSanitizedDiagnostics(readDiagnostics, {
           requireNonEmpty: closeOptions.requireDiagnosticsNonEmpty ?? true,
+          emptyPredicate: summary => summary.logFiles.length === 0,
+          quitElapsedMs,
         })
       }
     }
@@ -513,6 +539,9 @@ export async function launchPackagedMacApp(
       page,
       oracle,
       mainPid,
+      get lastQuitElapsedMs() {
+        return lastQuitElapsedMs
+      },
       dismissPreviewNoticeIfPresent,
       captureFailureArtifacts,
       killSigkill,
