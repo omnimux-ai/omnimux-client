@@ -52,7 +52,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-influencer",
       "spec": "link:../../plugins/plugins/omnimux-influencer",
-      "contentHash": "sha256:ad4bb347eadd12502121204d303e43d8eb02027422d02f96c07c32b00a33a43b"
+      "contentHash": "sha256:6144ea00cf212e6d64d12b918d8db029df8dc0660b3bb7e1fe2c36f793b43391"
     },
     {
       "name": "omnimux-inspiration",

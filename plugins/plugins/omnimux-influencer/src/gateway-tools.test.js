@@ -53,6 +53,7 @@ describe('omnimux-influencer thin cloud service, 10 tools, and HTTP routes', () 
     const calls = []
     const emitted = []
     const routes = []
+    const promptSections = []
     const tools = new Map()
     const savedAssets = new Map()
     let taskStatusCalls = 0
@@ -187,13 +188,33 @@ describe('omnimux-influencer thin cloud service, 10 tools, and HTTP routes', () 
           return () => tools.delete(def.name)
         },
       },
-      systemPrompt: { section: () => () => {} },
-      effect: () => {},
+      systemPrompt: {
+        section(section) {
+          if (typeof section?.name !== 'string' || section.name.trim().length === 0) {
+            throw new TypeError(`prompt section name must be a non-empty string, got ${JSON.stringify(section?.name)}`)
+          }
+          if (typeof section?.order !== 'number' || !Number.isFinite(section.order)) {
+            throw new TypeError(`prompt section "${section.name}" order must be a finite number`)
+          }
+          if (typeof section?.text !== 'string' || section.text.trim().length === 0) {
+            throw new TypeError(`prompt section "${section.name}" text must be a non-empty string`)
+          }
+          promptSections.push(section)
+          return () => {}
+        },
+      },
+      effect: (fn) => (typeof fn === 'function' ? fn() : () => {}),
       logger: { info: () => {}, warn: () => {}, error: () => {} },
     }
 
     const homeDir = join(tmpDir, 'dsh-home')
     const { service } = applyInfluencer(ctx, { home: homeDir, pollIntervalMs: 5 })
+
+    // 0. System prompt section uses DSH Host { name, order, text } contract
+    assert.equal(promptSections.length, 1)
+    assert.equal(promptSections[0].name, 'influencer:ops')
+    assert.equal(promptSections[0].order, 65)
+    assert.match(promptSections[0].text, /omnimux-influencer/)
 
     // 1. Exact 10 tools
     assert.deepEqual([...tools.keys()], [...INFLUENCER_TOOL_NAMES])
@@ -275,8 +296,19 @@ describe('omnimux-influencer thin cloud service, 10 tools, and HTTP routes', () 
     assert.equal(runningList.q.status, 'running')
     assert.equal(runningList.q.parent_task_id, undefined)
 
-    // 5. HTTP routes: config, sync-cloud, chat-handoff, cache retrieval + traversal rejection
-    const prefixHandler = routes.find((r) => r.kind === 'prefix').handler
+    // 5. HTTP routes: DSH prefix contract (no trailing slash), config, sync-cloud, chat-handoff, cache retrieval + traversal rejection
+    assert.equal(routes.length, 1)
+    assert.equal(routes[0].kind, 'prefix')
+    assert.equal(routes[0].path, '/omnimux/influencer')
+    assert.equal(routes[0].auth, 'required')
+    const matchesDshPrefix = (pathname) => pathname === routes[0].path || pathname.startsWith(`${routes[0].path}/`)
+    assert.equal(matchesDshPrefix('/omnimux/influencer'), true)
+    assert.equal(matchesDshPrefix('/omnimux/influencer/config'), true)
+    assert.equal(matchesDshPrefix('/omnimux/influencer/assets/sync-cloud'), true)
+    assert.equal(matchesDshPrefix('/omnimux/influencer/chat-handoff'), true)
+    assert.equal(matchesDshPrefix('/omnimux/influencer/cache/good-card.png'), true)
+    assert.equal(matchesDshPrefix('/omnimux/influencer-other'), false)
+    const prefixHandler = routes[0].handler
 
     const cfgRes = createHttpRes()
     await prefixHandler(createReq('GET', '/omnimux/influencer/config'), cfgRes, { signal: {} })
@@ -358,7 +390,7 @@ describe('omnimux-influencer thin cloud service, 10 tools, and HTTP routes', () 
       }),
       tools: { register: () => () => {} },
       systemPrompt: { section: () => () => {} },
-      effect: () => {},
+      effect: (fn) => (typeof fn === 'function' ? fn() : () => {}),
       logger: { info: () => {}, warn: () => {}, error: () => {} },
     }
 

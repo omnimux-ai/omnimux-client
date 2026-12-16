@@ -29,17 +29,18 @@ export function apply(ctx, config = {}) {
     ctx.provide('influencerService', service)
   }
 
-  if (typeof ctx.inject === 'function') {
-    ctx.inject(['webServer'], (inner) => {
-      const server = inner.webServer ?? inner.get?.('webServer')
-      if (!server || typeof server.register !== 'function') return
-      const disposer = registerInfluencerRoutes(server, service, {
-        getConnection: () => inner.get?.('connection') ?? ctx.get?.('connection'),
-      })
-      if (typeof inner.effect === 'function') inner.effect(() => disposer, 'omnimux-influencer: http')
-      else if (typeof ctx.effect === 'function') ctx.effect(() => disposer, 'omnimux-influencer: http')
+  const mountHttp = (httpCtx) => {
+    const server = httpCtx.webServer ?? httpCtx.get?.('webServer')
+    if (!server || typeof server.register !== 'function') return
+    const mount = () => registerInfluencerRoutes(server, service, {
+      getConnection: () => httpCtx.get?.('connection') ?? ctx.get?.('connection'),
     })
+    if (typeof httpCtx.effect === 'function') httpCtx.effect(mount, 'omnimux-influencer: http')
+    else if (typeof ctx.effect === 'function') ctx.effect(mount, 'omnimux-influencer: http')
+    else mount()
   }
+  if (typeof ctx.inject === 'function') ctx.inject(['webServer'], mountHttp)
+  else mountHttp(ctx)
 
   const tools = ctx.tools
   if (tools && typeof tools.register === 'function') {
@@ -258,9 +259,15 @@ export function apply(ctx, config = {}) {
       '- 角色定妆、多视图、换装造型完成后（`wait=true`）会自动同步到本地资产库 `character` 分类；动作视频仅在显式调用 `influencer_save_asset` 或用户点击保存时入库。',
       '- 如需从同款视频复刻动作：先调用 `influencer_plan_recreate` 编译提示词，再将返回结果传入 `influencer_generate_motion(mode="recreate")`；本地文件与 `asset:<id>` 会自动上传。',
     ].join('\n')
-    const stopPrompt = systemPrompt.section({ id: 'omnimux-influencer', priority: 35, body: promptBody })
-    if (typeof stopPrompt === 'function' && typeof ctx.effect === 'function') {
-      ctx.effect(() => stopPrompt, 'omnimux-influencer: prompt')
+    const registerPrompt = () => systemPrompt.section({
+      name: 'influencer:ops',
+      order: 65,
+      text: promptBody,
+    })
+    if (typeof ctx.effect === 'function') {
+      ctx.effect(registerPrompt, 'omnimux-influencer: prompt')
+    } else {
+      registerPrompt()
     }
   }
 

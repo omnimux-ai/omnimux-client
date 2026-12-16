@@ -153,20 +153,13 @@ export function createInfluencerHttpHandler(service, opts = {}) {
 
 export function registerInfluencerRoutes(webServer, service, opts = {}) {
   const handler = createInfluencerHttpHandler(service, opts)
-  const stopExact = webServer.register({
-    kind: 'exact',
-    path: '/omnimux/influencer',
-    auth: 'required',
-    handler,
-  })
   const stopPrefix = webServer.register({
     kind: 'prefix',
-    path: '/omnimux/influencer/',
+    path: '/omnimux/influencer',
     auth: 'required',
     handler,
   })
   return () => {
     stopPrefix?.()
-    stopExact?.()
   }
 }

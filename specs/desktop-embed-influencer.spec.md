@@ -237,3 +237,23 @@
   - 原断言：CLI `--json` 回归断言检查 `parsed.summary.skillCount >= 60`。
   - 必须改的理由：同上，退役 `omnimux-influencer` 本地 6 份随包技能后总技能数为 56，阈值调整为 `>= 55`。
   - 新期望证据：`verify-skill-quality.test.mjs` 与 `verify-skill-quality.mjs` 全通过，`exit 0` 且错误退出路径断言保持不变。
+
+## 回归验证
+
+### systemPrompt.section 遵循 DSH Host `{ name, order, text }` 注册契约
+
+- 输入范围：调用 `plugins/plugins/omnimux-influencer/src/index.js` 的 `apply(ctx, config)`，向 `ctx.effect` 传入立即执行回调并向 `ctx.systemPrompt.section` 注入与真实 DSH Host 一致的严格校验桩（要求非空字符串 `name`、有限数值 `order` 与非空字符串 `text`）。
+- 性质：`omnimux-influencer` 激活时必须在 `ctx.effect` 中以 `{ name: 'influencer:ops', order: 65, text: promptBody }` 调用 `systemPrompt.section`，防止真宿主抛出 `TypeError: prompt section "undefined" order must be a finite number` 导致插件启动失败（`fiberPhase: "failed"`）。
+- 属性用例：`plugins/plugins/omnimux-influencer/src/gateway-tools.test.js`
+- 撤回后失败：在旧实现传递 `{ id: 'omnimux-influencer', priority: 35, body: promptBody }` 时，`node --test plugins/plugins/omnimux-influencer/src/gateway-tools.test.js` 被严格契约桩拒绝并抛出 `TypeError: prompt section name must be a non-empty string, got undefined`（真实 DSH Electron 宿主在 `Desktop Golden E2E` 中报错 `TypeError: prompt section "undefined" order must be a finite number`），退出码为 1。
+- 恢复后通过：修复为 `{ name: 'influencer:ops', order: 65, text: promptBody }` 后，运行 `node --test plugins/plugins/omnimux-influencer/src/gateway-tools.test.js` 2/2 用例通过且断言 `promptSections[0]` 精确匹配契约，退出码为 0。
+- 覆盖边界：单元测试覆盖插件入口 `apply` 调用参数与 10 个云端工具注册；真实 Electron 宿主内的插件激活态 (`fiberPhase: "active"`) 需由合并后的 `Desktop Golden E2E` (`internal-plugin-records.spec.ts`) 实跑确认。
+
+### `/omnimux/influencer` 前缀路由不得携带尾部斜杠
+
+- 输入范围：通过 `apply(ctx, config)` 注册 HTTP 路由，按 `@deepseek-ai/dsh-host-webserver` 的前缀匹配语义 `` pathname === prefix || pathname.startsWith(`${prefix}/`) `` 检验 `/omnimux/influencer`、`/omnimux/influencer/config`、`/omnimux/influencer/assets/sync-cloud`、`/omnimux/influencer/chat-handoff`、`/omnimux/influencer/cache/good-card.png` 及越界路径 `/omnimux/influencer-other`。
+- 性质：`registerInfluencerRoutes` 必须注册 `kind: 'prefix'`、`path: '/omnimux/influencer'`（无尾部斜杠）与 `auth: 'required'`，并在 `ctx.effect` 内挂载清理函数，确保 `dsh-host-webserver` 转发所有子路径且不产生双斜杠 404。
+- 属性用例：`plugins/plugins/omnimux-influencer/src/gateway-tools.test.js`
+- 撤回后失败：当恢复为带尾部斜杠的 `{ kind: 'prefix', path: '/omnimux/influencer/' }` 时，`routes.length === 1` 与 `routes[0].path === '/omnimux/influencer'` 断言失败，且按真实 DSH WebServer 规则 `${prefix}/` 拼接为 `'/omnimux/influencer//'` 导致 `/omnimux/influencer/config` 匹配为 `false`（在 PR #1049 实跑 Golden E2E 中返回 HTTP 404 空响应并抛出 `Unexpected end of JSON input`），退出码为 1。
+- 恢复后通过：移除尾部斜杠并改用单一 `/omnimux/influencer` 前缀注册后，运行 `node --test plugins/plugins/omnimux-influencer/src/gateway-tools.test.js` 2/2 用例全部通过，退出码为 0。
+- 覆盖边界：单元测试在桩对象中镜像了 `dsh-host-webserver` 前缀匹配公式并覆盖全部子路由；端到端 `dsh-app://app/omnimux/influencer/config` 与渲染进程通信由 PR #1049 `Desktop Golden E2E` (`internal-plugin-records.spec.ts`) 实跑验证。
