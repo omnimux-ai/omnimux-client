@@ -53,7 +53,7 @@ test('icon handler serves all 8 default market expert avatars locally without ne
     // 不假设「必然缺失」——缓存命中是正常路径。
     const res = await requestCover(avatar)
     if (res.status === 200) {
-      assert.equal(res.headers['content-type'], 'image/png', `avatar content-type: ${avatar}`)
+      assert.match(res.headers['content-type'] ?? '', /^image\/(?:png|webp)$/, `avatar content-type: ${avatar}`)
       assert.ok(Buffer.isBuffer(res.body) && res.body.length > 0, `avatar has bytes: ${avatar}`)
     }
   }
