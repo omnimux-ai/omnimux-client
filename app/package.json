@@ -1028,5 +1028,5 @@
     "test:next-compat": "node --test scripts/next-conversation-draft-compat.test.mjs scripts/next-inspector-compat.test.mjs scripts/protected-bundles-compat.test.mjs scripts/cli-reasoning-compat.test.mjs scripts/discovery-reasoning-compat.test.mjs",
     "test:storage-json-compat": "node --test scripts/storage-json-compat.test.mjs"
   },
-  "version": "2.0.33"
+  "version": "2.0.34"
 }

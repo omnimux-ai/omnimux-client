@@ -21,10 +21,10 @@
     },
     {
       "name": "omnimux-assets",
-      "version": "0.2.5",
+      "version": "0.2.6",
       "path": "plugins/plugins/omnimux-assets",
       "spec": "link:../../plugins/plugins/omnimux-assets",
-      "contentHash": "sha256:d1cc095e80da80b08d5f7fad86b83ca9027e9878874ea0d4ca7d137a3a5220f0"
+      "contentHash": "sha256:d8fdad87213460242cc3064acd103636510fc49b84eb8d603c987e3c5cecf8bf"
     },
     {
       "name": "omnimux-bots",
