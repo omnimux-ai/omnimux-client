@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "omnimux-influencer",
   "name": "omnimux-influencer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "tier": "tier-1-app",
   "entrypoint": "src/index.js",
   "status": "active",

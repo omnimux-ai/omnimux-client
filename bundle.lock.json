@@ -49,10 +49,10 @@
     },
     {
       "name": "omnimux-influencer",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "path": "plugins/plugins/omnimux-influencer",
       "spec": "link:../../plugins/plugins/omnimux-influencer",
-      "contentHash": "sha256:6144ea00cf212e6d64d12b918d8db029df8dc0660b3bb7e1fe2c36f793b43391"
+      "contentHash": "sha256:deb623348d650dd4d8519db98bf94d51802efa379b0b62fa2a698c8d7533eb78"
     },
     {
       "name": "omnimux-inspiration",
