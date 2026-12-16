@@ -11,6 +11,10 @@
  */
 import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { createCloudCatalog } from '../cloud-catalog.js'
+import { createAssetsDispatcher } from '../http-routes.js'
 import test from 'node:test'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -416,6 +420,148 @@ test('公共 → 全部首屏性能契约：零无用 all/page-0、离屏行不�
     cardRoot.unmount()
     root.unmount()
   })
+})
+
+test('public catalog keeps its browse seed while paging and switching categories, then renews it on reopen', async (t) => {
+  const priorFetch = globalThis.fetch
+  let entropy = 0
+  t.mock.method(globalThis.crypto, 'getRandomValues', (words) => words.fill(++entropy))
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 16, 12).getTime() })
+  const observer = createMockObserverController()
+  const { window } = installDom(observer)
+  const React = pluginRequire('react')
+  const { createRoot } = pluginRequire('react-dom/client')
+  const { CloudAssetsView } = await bundleModule('CloudAssetsView.jsx')
+  const scratch = await mkdtemp(join(tmpdir(), 'desktop-browse-'))
+  t.after(() => rm(scratch, { recursive: true, force: true }))
+  t.after(() => { globalThis.fetch = priorFetch })
+  const rows = Array.from({ length: 240 }, (_, index) => ({
+    id: `coat-${index}`, revision: 'r1', category: 'costume',
+    title: `Coat ${index}`, media_type: 'image', surfaces: ['desktop'], usages: [],
+    variants: [{ key: 'front', url: 'https://media.example/coat.webp' }],
+    default_variant: 'front',
+  }))
+  const scenes = rows.slice(0, 96).map((row, index) => ({
+    ...row, id: `scene-${index}`, title: `Scene ${index}`, category: 'scene',
+  }))
+  const catalog = createCloudCatalog({
+    gateway: 'https://gateway.example',
+    trustedRoot: scratch,
+    cacheFile: join(scratch, 'cache.json'),
+    fetchImpl: async () => Response.json({
+      success: true, data: {
+        version: '1'.repeat(64), items: [...rows, ...scenes], collections: [], categories: [
+          { id: 'costume', zh: '服饰', en: 'Costumes' },
+          { id: 'pose', zh: '姿势', en: 'Poses' },
+          { id: 'scene', zh: '场景', en: 'Scenes' },
+        ],
+      },
+    }),
+  })
+  await catalog.refreshGateway()
+  const dispatcher = createAssetsDispatcher({ cloud: catalog }).dispatch
+  const requests = []
+  let sceneUnavailable = false
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url, 'http://test.invalid')
+    if (sceneUnavailable && parsed.pathname.includes('/scene/page-')) {
+      sceneUnavailable = false
+      requests.push({ url: parsed, status: 503 })
+      return Response.json({ error: 'catalog-unavailable' }, { status: 503 })
+    }
+    const { status, body } = await dispatcher({ method: 'GET', url })
+    requests.push({ url: parsed, status, body })
+    return Response.json(body ?? {}, { status })
+  }
+
+  const translate = (key) => key === 'cloud.catalog.locale' ? 'en' : key
+  const container = window.document.getElementById('root')
+  const root = createRoot(container)
+  t.after(async () => React.act(async () => root.unmount()))
+  const render = (open, query = '') => React.act(async () => {
+    root.render(React.createElement(CloudAssetsView, { open, t: translate, query }))
+  })
+  const click = (button) => React.act(async () => {
+    assert.ok(button)
+    button.click()
+  })
+  const tab = (name) => [...container.querySelectorAll('.omnimux-assets-cloud-nav-row button')]
+    .find((button) => button.textContent.trim() === name)
+  const browse = () => requests.filter(({ url }) =>
+    url.pathname.includes('/costume/page-') && url.searchParams.has('shuffle_seed'))
+  const titles = () => [...container.querySelectorAll('.omnimux-assets-card-title')].map((node) => node.textContent)
+
+  await render(true)
+  const overview = container.querySelector('section[data-category="costume"]')
+  assert.ok(overview)
+  const overviewRequests = requests.filter(({ url }) => url.pathname.includes('/costume/page-'))
+  assert.equal(overviewRequests.length, 2, 'the overview fetches two bounded sample pages')
+  assert.equal(new Set(overviewRequests.map(({ url }) => url.searchParams.get('shuffle_seed'))).size, 1)
+  assert.ok(overviewRequests[0].url.searchParams.get('shuffle_seed'), 'the overview samples a shuffled Host scope')
+  assert.ok(
+    [...overview.querySelectorAll('.omnimux-assets-card-title')].some((card) => {
+      const index = Number(card.textContent.replace('Coat ', ''))
+      return index >= 48 && index < 192
+    }),
+    'visible sample includes a template outside the leading and trailing hot pages of the original catalog',
+  )
+  const overviewSeed = overviewRequests[0].url.searchParams.get('shuffle_seed')
+  const sceneRow = () => container.querySelector('section[data-category="scene"]')
+  const scenePages = () => requests.filter(({ url }) => url.pathname.includes('/scene/page-'))
+  assert.equal(scenePages().length, 0, 'the third row starts offscreen')
+  await React.act(async () => assert.ok(observer.trigger(sceneRow())))
+  assert.equal(scenePages().length, 2)
+  assert.ok(sceneRow().querySelector('.omnimux-assets-card-title'))
+  await render(false)
+  assert.equal(requests.filter(({ url }) => url.pathname.includes('/costume/page-')).length, 2, 'closing the view issues no requests')
+  await render(true)
+  const reopened = requests.filter(({ url }) => url.pathname.includes('/costume/page-'))
+  const reopenSeed = reopened.at(-1).url.searchParams.get('shuffle_seed')
+  assert.equal(reopened.length, 4)
+  assert.notEqual(reopenSeed, overviewSeed)
+  assert.equal(scenePages().length, 2, 'a previously visited offscreen row waits for the new viewport')
+  assert.equal(sceneRow().querySelector('.omnimux-assets-card-title'), null)
+  await React.act(async () => assert.ok(observer.trigger(sceneRow())))
+  assert.deepEqual(scenePages().slice(2).map(({ url }) => url.searchParams.get('shuffle_seed')), [reopenSeed, reopenSeed])
+  const overviewTitles = () => [...container.querySelectorAll('section[data-category="costume"] .omnimux-assets-card-title')].map((node) => node.textContent)
+  const reopenedOverview = overviewTitles()
+
+  requests.length = 0
+  await click(tab('Costumes'))
+  assert.equal(browse().length, 1)
+  const seed = browse()[0].url.searchParams.get('shuffle_seed')
+  assert.equal(seed, reopenSeed)
+  assert.equal(titles().length, 24)
+  const firstPage = titles()
+  await click(container.querySelector('.omnimux-assets-cloud-more button'))
+  assert.equal(titles().length, 48)
+  assert.equal(new Set(titles()).size, 48)
+  assert.equal(browse()[1].url.searchParams.get('shuffle_seed'), seed)
+  assert.equal(browse()[1].url.searchParams.get('version'), '1'.repeat(64))
+  await click(tab('Poses'))
+  await click(tab('Costumes'))
+  assert.deepEqual(titles(), firstPage)
+  assert.equal(browse().length, 2, 'switching back within the same browse should reuse the first page')
+  sceneUnavailable = true
+  await click(tab('Scenes'))
+  await click(container.querySelector('.omnimux-assets-error button'))
+  const sceneRequests = requests.filter(({ url }) => url.pathname.includes('/scene/page-'))
+  assert.deepEqual(sceneRequests.map(({ status }) => status), [503, 200])
+  assert.deepEqual(sceneRequests.map(({ url }) => url.searchParams.get('shuffle_seed')), [seed, seed])
+  t.mock.timers.setTime(new Date(2026, 11, 17, 12).getTime())
+  await click(tab('All'))
+  assert.deepEqual(overviewTitles(), reopenedOverview, 'same-version retry preserves overview order across midnight')
+  await click(tab('Costumes'))
+
+  await render(true, 'Coat 5')
+  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 320)) })
+  const search = requests.find(({ url }) => url.pathname.endsWith('/search'))
+  assert.equal(search.url.searchParams.has('shuffle_seed'), false)
+
+  await render(false)
+  await render(true)
+  assert.notEqual(browse().at(-1).url.searchParams.get('shuffle_seed'), seed)
+  assert.notDeepEqual(browse().at(-1).body.items.map((item) => item.id), browse()[0].body.items.map((item) => item.id))
 })
 
 test('CloudTileMedia 切换 asset.id 与 broken=true 时不泄漏旧视口状态或占用并发槽位', async () => {

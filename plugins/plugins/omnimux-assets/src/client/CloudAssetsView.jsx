@@ -349,11 +349,12 @@ export function CloudAssetsView(props) {
       <div className="omnimux-assets-cloud-scroll omnimux-assets-cloud-rows-scroll">
         {rowCategories.map((cat, index) => (
           <CloudCategoryRow
-            key={`${feed.manifest?.version ?? ''}:${cat.id}`}
+            key={`${feed.manifest?.version ?? ''}:${feed.shuffleSeed}:${cat.id}`}
             version={feed.manifest?.version}
             category={cat}
             rowIndex={index}
             eager={index < 2}
+            open={open}
             t={t}
             onSelectCategory={feed.selectCategory}
             onTogglePlay={onTogglePlay}
@@ -361,6 +362,7 @@ export function CloudAssetsView(props) {
             playingId={audition.playingId}
             suppressedIds={audition.suppressedIds}
             refreshKey={feed.refreshKey}
+            shuffleSeed={feed.shuffleSeed}
             savedIds={savedIds}
             savingIds={savingIds}
             onSave={onSave}

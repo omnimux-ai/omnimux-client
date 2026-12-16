@@ -385,10 +385,14 @@ export function cloudManifest(options = {}) {
  * @param {string} scope category or category/subcategory
  * @param {number} page zero-based
  * @param {string} [version] manifest version for this browse session
+ * @param {string} [shuffleSeed] stable seed for this browse session
  */
-export function cloudPage(scope, page, version) {
+export function cloudPage(scope, page, version, shuffleSeed) {
   const safeScope = String(scope).split('/').map(encodeURIComponent).join('/')
-  const suffix = version ? `?${new URLSearchParams({ version })}` : ''
+  const params = new URLSearchParams()
+  if (version) params.set('version', version)
+  if (shuffleSeed) params.set('shuffle_seed', shuffleSeed)
+  const suffix = params.size ? `?${params}` : ''
   const url = `${CLOUD_ROUTE}/${safeScope}/page-${String(page).padStart(4, '0')}.json${suffix}`
   return defaultRequestCoalescer.coalesce(url, () => assetsRequest(url))
 }
@@ -420,7 +424,7 @@ export function cloudSearch(query) {
  * combinations, so there is no shard set to point a gateway at and the index the
  * Host holds is the only place the query can be answered. The envelope is the
  * same one a page shard carries, so the pager treats both the same way.
- * @param {{ tokens: string[], limit?: number, offset?: number, version?: string }} query
+ * @param {{ tokens: string[], limit?: number, offset?: number, version?: string, shuffleSeed?: string }} query
  */
 export function cloudFilter(query) {
   const params = new URLSearchParams()
@@ -428,6 +432,7 @@ export function cloudFilter(query) {
   if (Number.isFinite(query.limit)) params.set('limit', String(query.limit))
   if (Number.isFinite(query.offset)) params.set('offset', String(query.offset))
   if (query.version) params.set('version', query.version)
+  if (query.shuffleSeed) params.set('shuffle_seed', query.shuffleSeed)
   const url = `/omnimux/assets/cloud/filter?${params}`
   return defaultRequestCoalescer.coalesce(url, () => assetsRequest(url))
 }

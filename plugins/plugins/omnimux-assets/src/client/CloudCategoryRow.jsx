@@ -72,6 +72,7 @@ function scopePageCountsOf(category, scopes) {
  *   category: { id: string, zh?: string, en?: string, total?: number, pages?: number, sub_categories?: any[] },
  *   rowIndex?: number,
  *   eager?: boolean,
+ *   open?: boolean,
  *   t: (key: string) => string,
  *   onSelectCategory: (categoryId: string) => void,
  *   onTogglePlay: (asset: any, explicit?: boolean) => void,
@@ -79,6 +80,7 @@ function scopePageCountsOf(category, scopes) {
  *   playingId?: string,
  *   suppressedIds?: Set<string>,
  *   refreshKey?: number,
+ *   shuffleSeed?: string,
  *   version?: string,
  *   savedIds?: Set<string>,
  *   savingIds?: Set<string>,
@@ -90,6 +92,7 @@ export function CloudCategoryRow(props) {
     category,
     rowIndex = 0,
     eager = true,
+    open = true,
     t,
     onSelectCategory,
     onTogglePlay,
@@ -97,6 +100,7 @@ export function CloudCategoryRow(props) {
     playingId,
     suppressedIds = NO_IDS,
     refreshKey = 0,
+    shuffleSeed = '',
     version = '',
     savedIds = NO_IDS,
     savingIds = NO_IDS,
@@ -114,6 +118,7 @@ export function CloudCategoryRow(props) {
 
   // 首屏行立即激活；离屏行保留定高骨架占位，待接近视口时再触发分片请求与卡片挂载。
   useEffect(() => {
+    if (!open) return undefined
     if (eager) {
       setActivated(true)
       return undefined
@@ -132,20 +137,21 @@ export function CloudCategoryRow(props) {
     }, { rootMargin: ROW_OBSERVER_MARGIN })
     observer.observe(node)
     return () => { observer.disconnect() }
-  }, [eager, activated])
+  }, [eager, activated, open])
 
   useEffect(() => {
     setVisibleCount(INITIAL_ROW_CARDS)
-  }, [category?.id, refreshKey])
+  }, [category?.id, refreshKey, shuffleSeed])
 
   // Fetch or retrieve cached shuffled items for this category once activated
   useEffect(() => {
     let cancelled = false
     const catId = category?.id
-    if (!catId || !activated) return undefined
+    if (!open || !catId || !activated) return undefined
 
     // Check session shuffle cache first
-    const cacheKey = version ? `${version}:${catId}` : catId
+    const scopeKey = version ? `${version}:${catId}` : catId
+    const cacheKey = shuffleSeed ? `${scopeKey}:${shuffleSeed}` : scopeKey
     const cached = globalShuffleCache.get(cacheKey)
     if (cached !== undefined && cached.length > 0) {
       setItems(cached)
@@ -153,8 +159,10 @@ export function CloudCategoryRow(props) {
     }
 
     setLoading(true)
-    const useHotPool = refreshKey === 0
-    const cloudPage = (scope, page) => fetchCloudPage(scope, page, version)
+    const useHotPool = Boolean(shuffleSeed) || refreshKey === 0
+    // Managed pages are already shuffled by the Host. A retry keeps their sample across midnight.
+    const dayBucket = shuffleSeed ? 'managed' : undefined
+    const cloudPage = (scope, page) => fetchCloudPage(scope, page, version, shuffleSeed)
     void (async () => {
       try {
         const scopes = ROW_SAMPLE_SCOPES[catId]
@@ -168,7 +176,8 @@ export function CloudCategoryRow(props) {
             {
               totalPagesByScope: scopePageCountsOf(category, scopes),
               useHotPool,
-              seedSalt: refreshKey,
+              dayBucket,
+              seedSalt: shuffleSeed || refreshKey,
             },
           )
           : await fetchCategoryRandomSample(
@@ -179,7 +188,8 @@ export function CloudCategoryRow(props) {
             {
               totalPages: category?.pages,
               useHotPool,
-              seedSalt: refreshKey,
+              dayBucket,
+              seedSalt: shuffleSeed || refreshKey,
             },
           )
         if (cancelled) return
@@ -195,7 +205,7 @@ export function CloudCategoryRow(props) {
     })()
 
     return () => { cancelled = true }
-  }, [category?.id, category?.pages, category?.sub_categories, refreshKey, activated, version])
+  }, [category?.id, category?.pages, category?.sub_categories, refreshKey, shuffleSeed, activated, version, open])
 
   const visibleItems = useMemo(
     () => (items.length > visibleCount ? items.slice(0, visibleCount) : items),

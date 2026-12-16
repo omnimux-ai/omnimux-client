@@ -93,6 +93,15 @@ const CLOUD_INDEX_PATHS = new Set([
 
 /** A catalog page name is `page-NNNN` or `page-NNNN.json`; nothing else is read. */
 const CATALOG_PAGE_RE = /^page-(\d{1,6})(?:\.json)?$/
+
+function catalogShuffleSeed(params) {
+  const seeds = params.getAll('shuffle_seed')
+  if (seeds.length === 0) return undefined
+  if (seeds.length !== 1 || !/^[a-zA-Z0-9_-]{1,64}$/.test(seeds[0])) {
+    throw new AssetsError('catalog-filter-invalid', 'invalid asset shuffle seed')
+  }
+  return seeds[0]
+}
 /**
  * A catalog scope segment is a lowercase id: no `.`, `/`, or `%`. The digits,
  * underscores, and hyphens the taxonomy uses are part of it: a filtered scope
@@ -430,7 +439,9 @@ export function createAssetsDispatcher(deps) {
    * large page never has to be materialized in the Host.
    * @param {string} pathname
    */
-  function cloudPageRoute(pathname, version) {
+  function cloudPageRoute(pathname, params) {
+    const version = params.get('version')
+    const shuffleSeed = catalogShuffleSeed(params)
     if (!cloud) throw new AssetsError('catalog-unavailable', 'cloud catalog is not mounted')
     assertCatalogVersion(version)
     const rest = pathname.slice('/omnimux/assets/cloud/'.length)
@@ -438,7 +449,7 @@ export function createAssetsDispatcher(deps) {
     const file = resolveCatalogPagePath(cloud.catalogDir, segments)
     const parts = segments.filter(Boolean)
     const page = Number(CATALOG_PAGE_RE.exec(parts.pop())[1])
-    const managed = cloud.gatewayPage?.(parts.join('/'), page, version)
+    const managed = cloud.gatewayPage?.(parts.join('/'), page, version, shuffleSeed)
     if (managed) return { status: 200, body: managed, headers: { 'Cache-Control': 'no-cache' } }
     const status = statStatus(file, 'file')
     if (status !== 'ok') throw new AssetsError('catalog-not-found', 'catalog page not found')
@@ -747,6 +758,7 @@ export function createAssetsDispatcher(deps) {
         return {
           status: 200,
           body: cloud.filter({
+            shuffleSeed: catalogShuffleSeed(url.searchParams),
             dims: url.searchParams.getAll('dims'),
             limit: url.searchParams.get('limit'),
             offset: url.searchParams.get('offset'),
@@ -791,7 +803,7 @@ export function createAssetsDispatcher(deps) {
       }
 
       if (cloud && method === 'GET' && path.startsWith('/omnimux/assets/cloud/')) {
-        return cloudPageRoute(path, url.searchParams.get('version'))
+        return cloudPageRoute(path, url.searchParams)
       }
 
       if (method === 'POST' && path === '/omnimux/assets/cloud/save') {

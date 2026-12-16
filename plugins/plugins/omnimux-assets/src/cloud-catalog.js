@@ -21,6 +21,7 @@ import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { atomicWriteFileSync } from '../lib/host-kit.js'
 import { checkCatalogFilePath, createGatewayCatalog, fetchPublishedMedia, readPublishedBody } from './gateway-catalog.js'
+import { createSeededRandom, shuffleArray } from './catalog-shuffle.js'
 import { AssetsError } from './mappings.js'
 import { NAME_MAX, clampUtf16Safe, sanitizePromotedAssetName } from './library.js'
 
@@ -512,7 +513,8 @@ export function createCloudCatalog(deps = {}) {
     }
     const limit = Math.min(200, Math.max(1, Number(query.limit) || 24))
     const offset = Math.max(0, Number(query.offset) || 0)
-    const rows = [...(gateway?.current()?.index ?? index).values()]
+    const catalog = gateway?.current()
+    const rows = [...(catalog?.index ?? index).values()]
       .filter((row) => row.category === CHARACTER_CATEGORY)
       // Every selected dimension must match: the eight chips narrow one query,
       // so a row has to satisfy all of them, not any one of them.
@@ -523,7 +525,7 @@ export function createCloudCatalog(deps = {}) {
       offset,
       limit,
       totalPages: Math.max(1, Math.ceil(total / limit)),
-      items: rows.slice(offset, offset + limit),
+      items: browseRows(rows, catalog, query.shuffleSeed).slice(offset, offset + limit),
     }
   }
 
@@ -797,7 +799,12 @@ export function createCloudCatalog(deps = {}) {
     removeDirIfEmpty(root)
   }
 
-  function gatewayPage(scope, page, version) {
+  function browseRows(rows, catalog, seed) {
+    if (!catalog || !seed) return rows
+    return shuffleArray(rows, createSeededRandom(`${catalog.manifest.version}:${seed}`))
+  }
+
+  function gatewayPage(scope, page, version, shuffleSeed) {
     const catalog = gateway?.current()
     if (!catalog) return null
     if (version && catalog.manifest.version !== version) {
@@ -809,7 +816,7 @@ export function createCloudCatalog(deps = {}) {
     const totalPages = Math.ceil(rows.length / pageSize)
     if (page >= Math.max(1, totalPages)) throw new AssetsError('catalog-not-found', 'catalog page not found')
     return { version: activeVersion, scope, page, pageSize, total: rows.length, totalPages,
-      items: rows.slice(page * pageSize, (page + 1) * pageSize) }
+      items: browseRows(rows, catalog, shuffleSeed).slice(page * pageSize, (page + 1) * pageSize) }
   }
 
   return {

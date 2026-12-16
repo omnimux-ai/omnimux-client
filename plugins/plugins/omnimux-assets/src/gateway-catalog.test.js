@@ -91,6 +91,50 @@ test('one Gateway snapshot feeds pages, search, original variants and restart of
   await assert.rejects(offline.resolveCloudMedia('coat'), { code: 'catalog-unavailable' })
 })
 
+test('browse seeds shuffle the full managed scope before slicing, including from the offline cache', async (t) => {
+  const coats = Array.from({ length: 55 }, (_, index) => ({
+    ...COAT, aliases: [], id: `coat-${index}`, title_zh: `礼服 ${index}`,
+  }))
+  const deps = await fixture(t, async () => json(snapshot([...coats, SCENE]), '"published-v1"'))
+  const cloud = deps.make()
+  await cloud.refreshGateway()
+
+  function getPage(dispatch, seed, page, version = A) {
+    const params = new URLSearchParams({ version })
+    if (seed !== undefined) params.set('shuffle_seed', seed)
+    return dispatch({
+      method: 'GET',
+      url: `/omnimux/assets/cloud/costume/formal/page-${page}.json?${params}`,
+    })
+  }
+  async function getIDs(dispatch, seed) {
+    const pages = await Promise.all([0, 1, 2].map((page) => getPage(dispatch, seed, page)))
+    assert.deepEqual(pages.map((page) => page.status), [200, 200, 200])
+    assert.deepEqual(pages.map((page) => page.body.items.length), [24, 24, 7])
+    return pages.flatMap((page) => page.body.items.map((item) => item.id))
+  }
+
+  const dispatch = createAssetsDispatcher({ cloud }).dispatch
+  const original = coats.map((item) => item.id)
+  const shuffled = await getIDs(dispatch, 'session-a')
+  assert.deepEqual([...shuffled].sort(), [...original].sort())
+  assert.notDeepEqual(shuffled.slice(0, 24).sort(), original.slice(0, 24).sort())
+  assert.deepEqual(await getIDs(dispatch, 'session-a'), shuffled)
+  assert.notDeepEqual(await getIDs(dispatch, 'session-b'), shuffled)
+  assert.deepEqual(await getIDs(dispatch), original)
+  assert.equal((await getPage(dispatch, 'session-a', 1, B)).status, 409)
+  for (const query of ['', '%ZZ', 'valid&shuffle_seed=again', 'a'.repeat(65)]) {
+    const url = '/omnimux/assets/cloud/costume/page-0.json?shuffle_seed=' + query
+    assert.equal((await dispatch({ method: 'GET', url })).status, 400)
+  }
+
+  const search = await dispatch({ method: 'GET', url: '/omnimux/assets/cloud/search?q=礼服&limit=200&shuffle_seed=session-a' })
+  assert.deepEqual(search.body.items.map((item) => item.id), original)
+  const offline = deps.make(async () => { throw new TypeError('offline') })
+  await offline.readyGatewayCache()
+  assert.deepEqual(await getIDs(createAssetsDispatcher({ cloud: offline }).dispatch, 'session-a'), shuffled)
+})
+
 test('save and sharing check the pinned variant and reject withdrawn or denied assets', async (t) => {
   let data = snapshot()
   const history = []
