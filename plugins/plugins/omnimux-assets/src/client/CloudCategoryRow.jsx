@@ -118,6 +118,7 @@ export function CloudCategoryRow(props) {
 
   // 首屏行立即激活；离屏行保留定高骨架占位，待接近视口时再触发分片请求与卡片挂载。
   useEffect(() => {
+    if (!open) return undefined
     if (eager) {
       setActivated(true)
       return undefined
@@ -136,7 +137,7 @@ export function CloudCategoryRow(props) {
     }, { rootMargin: ROW_OBSERVER_MARGIN })
     observer.observe(node)
     return () => { observer.disconnect() }
-  }, [eager, activated])
+  }, [eager, activated, open])
 
   useEffect(() => {
     setVisibleCount(INITIAL_ROW_CARDS)
@@ -159,6 +160,8 @@ export function CloudCategoryRow(props) {
 
     setLoading(true)
     const useHotPool = Boolean(shuffleSeed) || refreshKey === 0
+    // Managed pages are already shuffled by the Host. A retry keeps their sample across midnight.
+    const dayBucket = shuffleSeed ? 'managed' : undefined
     const cloudPage = (scope, page) => fetchCloudPage(scope, page, version, shuffleSeed)
     void (async () => {
       try {
@@ -173,6 +176,7 @@ export function CloudCategoryRow(props) {
             {
               totalPagesByScope: scopePageCountsOf(category, scopes),
               useHotPool,
+              dayBucket,
               seedSalt: shuffleSeed || refreshKey,
             },
           )
@@ -184,6 +188,7 @@ export function CloudCategoryRow(props) {
             {
               totalPages: category?.pages,
               useHotPool,
+              dayBucket,
               seedSalt: shuffleSeed || refreshKey,
             },
           )

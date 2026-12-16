@@ -52,3 +52,19 @@ Host 已持有托管目录的全部素材 ID 与分类索引。现有快照可�
 - 属性用例：`plugins/plugins/omnimux-assets/src/client/cloud-first-load-perf.test.js`
 - 撤回后失败：撤回分类行向 Host 转发种子的参数，运行 `node --test --test-name-pattern='public catalog keeps' plugins/plugins/omnimux-assets/src/client/cloud-first-load-perf.test.js`，分类行请求缺少种子，断言失败。
 - 恢复后通过：同一命令通过。分类行从两页中显示原目录中段素材，关闭时请求数不增加，重开换种子，重试保留种子。
+
+### 重开后已访问的离屏行提前加载
+
+- 输入范围：托管「全部」的第三行进入视口后返回首屏，在同一组件关闭再打开。
+- 性质：新种子只立即加载首屏行。第三行再次进入视口后才取该版本下的新种子样本。
+- 属性用例：`plugins/plugins/omnimux-assets/src/client/cloud-first-load-perf.test.js`
+- 撤回后失败：在重新进入视口之前，旧代码累计向 Host 发出四次场景分页请求，预期为累计两次。
+- 恢复后通过：重开后累计请求仍为两次。再次触发第三行的视口观察后才新增两次请求，均携带新种子。
+
+### 托管分类在午夜后的同版重试改变顺序
+
+- 输入范围：固定快照与种子下的 240 套服饰，在同版错误重试清缓存后跨日返回「全部」。
+- 性质：托管目录的取样顺序在同一浏览内可复现。随包目录的首开热池继续按本地日历取样。
+- 属性用例：`plugins/plugins/omnimux-assets/src/client/cloud-first-load-perf.test.js`
+- 撤回后失败：保留离屏修复并撤回托管日期命名空间后，跨日重试获得的分类行与重试前顺序不同。
+- 恢复后通过：同一版本和种子跨日重试后，前十张可见服饰保持原顺序。

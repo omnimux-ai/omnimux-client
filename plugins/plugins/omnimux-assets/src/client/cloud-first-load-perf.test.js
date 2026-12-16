@@ -426,7 +426,9 @@ test('public catalog keeps its browse seed while paging and switching categories
   const priorFetch = globalThis.fetch
   let entropy = 0
   t.mock.method(globalThis.crypto, 'getRandomValues', (words) => words.fill(++entropy))
-  const { window } = installDom(createMockObserverController())
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 16, 12).getTime() })
+  const observer = createMockObserverController()
+  const { window } = installDom(observer)
   const React = pluginRequire('react')
   const { createRoot } = pluginRequire('react-dom/client')
   const { CloudAssetsView } = await bundleModule('CloudAssetsView.jsx')
@@ -439,13 +441,16 @@ test('public catalog keeps its browse seed while paging and switching categories
     variants: [{ key: 'front', url: 'https://media.example/coat.webp' }],
     default_variant: 'front',
   }))
+  const scenes = rows.slice(0, 96).map((row, index) => ({
+    ...row, id: `scene-${index}`, title: `Scene ${index}`, category: 'scene',
+  }))
   const catalog = createCloudCatalog({
     gateway: 'https://gateway.example',
     trustedRoot: scratch,
     cacheFile: join(scratch, 'cache.json'),
     fetchImpl: async () => Response.json({
       success: true, data: {
-        version: '1'.repeat(64), items: rows, collections: [], categories: [
+        version: '1'.repeat(64), items: [...rows, ...scenes], collections: [], categories: [
           { id: 'costume', zh: '服饰', en: 'Costumes' },
           { id: 'pose', zh: '姿势', en: 'Poses' },
           { id: 'scene', zh: '场景', en: 'Scenes' },
@@ -456,7 +461,7 @@ test('public catalog keeps its browse seed while paging and switching categories
   await catalog.refreshGateway()
   const dispatcher = createAssetsDispatcher({ cloud: catalog }).dispatch
   const requests = []
-  let sceneUnavailable = true
+  let sceneUnavailable = false
   globalThis.fetch = async (url) => {
     const parsed = new URL(url, 'http://test.invalid')
     if (sceneUnavailable && parsed.pathname.includes('/scene/page-')) {
@@ -501,6 +506,12 @@ test('public catalog keeps its browse seed while paging and switching categories
     'visible sample includes a template outside the leading and trailing hot pages of the original catalog',
   )
   const overviewSeed = overviewRequests[0].url.searchParams.get('shuffle_seed')
+  const sceneRow = () => container.querySelector('section[data-category="scene"]')
+  const scenePages = () => requests.filter(({ url }) => url.pathname.includes('/scene/page-'))
+  assert.equal(scenePages().length, 0, 'the third row starts offscreen')
+  await React.act(async () => assert.ok(observer.trigger(sceneRow())))
+  assert.equal(scenePages().length, 2)
+  assert.ok(sceneRow().querySelector('.omnimux-assets-card-title'))
   await render(false)
   assert.equal(requests.filter(({ url }) => url.pathname.includes('/costume/page-')).length, 2, 'closing the view issues no requests')
   await render(true)
@@ -508,6 +519,12 @@ test('public catalog keeps its browse seed while paging and switching categories
   const reopenSeed = reopened.at(-1).url.searchParams.get('shuffle_seed')
   assert.equal(reopened.length, 4)
   assert.notEqual(reopenSeed, overviewSeed)
+  assert.equal(scenePages().length, 2, 'a previously visited offscreen row waits for the new viewport')
+  assert.equal(sceneRow().querySelector('.omnimux-assets-card-title'), null)
+  await React.act(async () => assert.ok(observer.trigger(sceneRow())))
+  assert.deepEqual(scenePages().slice(2).map(({ url }) => url.searchParams.get('shuffle_seed')), [reopenSeed, reopenSeed])
+  const overviewTitles = () => [...container.querySelectorAll('section[data-category="costume"] .omnimux-assets-card-title')].map((node) => node.textContent)
+  const reopenedOverview = overviewTitles()
 
   requests.length = 0
   await click(tab('Costumes'))
@@ -525,11 +542,15 @@ test('public catalog keeps its browse seed while paging and switching categories
   await click(tab('Costumes'))
   assert.deepEqual(titles(), firstPage)
   assert.equal(browse().length, 2, 'switching back within the same browse should reuse the first page')
+  sceneUnavailable = true
   await click(tab('Scenes'))
   await click(container.querySelector('.omnimux-assets-error button'))
   const sceneRequests = requests.filter(({ url }) => url.pathname.includes('/scene/page-'))
   assert.deepEqual(sceneRequests.map(({ status }) => status), [503, 200])
   assert.deepEqual(sceneRequests.map(({ url }) => url.searchParams.get('shuffle_seed')), [seed, seed])
+  t.mock.timers.setTime(new Date(2026, 11, 17, 12).getTime())
+  await click(tab('All'))
+  assert.deepEqual(overviewTitles(), reopenedOverview, 'same-version retry preserves overview order across midnight')
   await click(tab('Costumes'))
 
   await render(true, 'Coat 5')
