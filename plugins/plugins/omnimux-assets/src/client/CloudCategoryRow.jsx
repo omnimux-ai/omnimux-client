@@ -79,6 +79,7 @@ function scopePageCountsOf(category, scopes) {
  *   playingId?: string,
  *   suppressedIds?: Set<string>,
  *   refreshKey?: number,
+ *   shuffleSeed?: string,
  *   version?: string,
  *   savedIds?: Set<string>,
  *   savingIds?: Set<string>,
@@ -97,6 +98,7 @@ export function CloudCategoryRow(props) {
     playingId,
     suppressedIds = NO_IDS,
     refreshKey = 0,
+    shuffleSeed = '',
     version = '',
     savedIds = NO_IDS,
     savingIds = NO_IDS,
@@ -136,7 +138,7 @@ export function CloudCategoryRow(props) {
 
   useEffect(() => {
     setVisibleCount(INITIAL_ROW_CARDS)
-  }, [category?.id, refreshKey])
+  }, [category?.id, refreshKey, shuffleSeed])
 
   // Fetch or retrieve cached shuffled items for this category once activated
   useEffect(() => {
@@ -145,7 +147,7 @@ export function CloudCategoryRow(props) {
     if (!catId || !activated) return undefined
 
     // Check session shuffle cache first
-    const cacheKey = version ? `${version}:${catId}` : catId
+    const cacheKey = `${version}:${catId}:${shuffleSeed}`
     const cached = globalShuffleCache.get(cacheKey)
     if (cached !== undefined && cached.length > 0) {
       setItems(cached)
@@ -168,7 +170,7 @@ export function CloudCategoryRow(props) {
             {
               totalPagesByScope: scopePageCountsOf(category, scopes),
               useHotPool,
-              seedSalt: refreshKey,
+              seedSalt: shuffleSeed || refreshKey,
             },
           )
           : await fetchCategoryRandomSample(
@@ -179,7 +181,7 @@ export function CloudCategoryRow(props) {
             {
               totalPages: category?.pages,
               useHotPool,
-              seedSalt: refreshKey,
+              seedSalt: shuffleSeed || refreshKey,
             },
           )
         if (cancelled) return
@@ -195,7 +197,7 @@ export function CloudCategoryRow(props) {
     })()
 
     return () => { cancelled = true }
-  }, [category?.id, category?.pages, category?.sub_categories, refreshKey, activated, version])
+  }, [category?.id, category?.pages, category?.sub_categories, refreshKey, shuffleSeed, activated, version])
 
   const visibleItems = useMemo(
     () => (items.length > visibleCount ? items.slice(0, visibleCount) : items),

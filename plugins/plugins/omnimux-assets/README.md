@@ -47,11 +47,12 @@ npm run build:cloud-catalog   # 重扫本地素材库 → cloud-catalog/ 静态�
 
 ## 云端素材中心（cloud tab）
 
-一级页「云端」标签是一个只读的**静态分片清单**，加载模型照搬 OmniMux 灵感社区：
-`manifest.json` + `{category}[/{sub_category}]/page-NNNN.json`，另加一份跨分类的 `all/` 分片（一级栏
-「全部」读它），每页 24 条，前端按需拉取而不是一次载入整个库。
+「公共」标签从资产 Host 读取目录。Host 缓存 Gateway 快照，并提供 `manifest.json` 和
+`{category}[/{sub_category}]/page-NNNN.json`，页面按需读取，每页 24 条。托管目录在每次打开或刷新时
+换一套顺序，翻页和切换分类时沿用种子及目录版本。Host 先对整个匹配范围排序再取一页，断网时也能
+使用已缓存的快照。搜索和省略 `shuffle_seed` 的请求沿用目录顺序。没有快照时按原顺序读取随包分类分片。
 
-产物目录 `cloud-catalog/`（随插件提交，`package.json` 的 `files` 已列入）：
+随包目录 `cloud-catalog/`（随插件提交，`package.json` 的 `files` 已列入）：
 
 ```
 cloud-catalog/

@@ -11,6 +11,10 @@
  */
 import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { createCloudCatalog } from '../cloud-catalog.js'
+import { createAssetsDispatcher } from '../http-routes.js'
 import test from 'node:test'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -416,6 +420,87 @@ test('公共 → 全部首屏性能契约：零无用 all/page-0、离屏行不�
     cardRoot.unmount()
     root.unmount()
   })
+})
+
+test('public catalog keeps its browse seed while paging and switching categories, then renews it on reopen', async (t) => {
+  const priorFetch = globalThis.fetch
+  const { window } = installDom(createMockObserverController())
+  const React = pluginRequire('react')
+  const { createRoot } = pluginRequire('react-dom/client')
+  const { CloudAssetsView } = await bundleModule('CloudAssetsView.jsx')
+  const scratch = await mkdtemp(join(tmpdir(), 'desktop-browse-'))
+  t.after(() => rm(scratch, { recursive: true, force: true }))
+  t.after(() => { globalThis.fetch = priorFetch })
+  const rows = Array.from({ length: 55 }, (_, index) => ({
+    id: `coat-${index}`, revision: 'r1', category: 'costume',
+    title: `Coat ${index}`, media_type: 'image', surfaces: ['desktop'], usages: [],
+    variants: [{ key: 'front', url: 'https://media.example/coat.webp' }],
+    default_variant: 'front',
+  }))
+  const catalog = createCloudCatalog({
+    gateway: 'https://gateway.example',
+    trustedRoot: scratch,
+    cacheFile: join(scratch, 'cache.json'),
+    fetchImpl: async () => Response.json({
+      success: true, data: {
+        version: '1'.repeat(64), items: rows, collections: [], categories: [
+          { id: 'costume', zh: '服饰', en: 'Costumes' },
+          { id: 'pose', zh: '姿势', en: 'Poses' },
+        ],
+      },
+    }),
+  })
+  await catalog.refreshGateway()
+  const dispatcher = createAssetsDispatcher({ cloud: catalog }).dispatch
+  const requests = []
+  globalThis.fetch = async (url) => {
+    const { status, body } = await dispatcher({ method: 'GET', url })
+    requests.push({ url: new URL(url, 'http://test.invalid'), status, body })
+    return Response.json(body ?? {}, { status })
+  }
+
+  const translate = (key) => key === 'cloud.catalog.locale' ? 'en' : key
+  const container = window.document.getElementById('root')
+  const root = createRoot(container)
+  t.after(async () => React.act(async () => root.unmount()))
+  const render = (open, query = '') => React.act(async () => {
+    root.render(React.createElement(CloudAssetsView, { open, t: translate, query }))
+  })
+  const click = (button) => React.act(async () => {
+    assert.ok(button)
+    button.click()
+  })
+  const tab = (name) => [...container.querySelectorAll('.omnimux-assets-cloud-nav-row button')]
+    .find((button) => button.textContent.trim() === name)
+  const browse = () => requests.filter(({ url }) =>
+    url.pathname.includes('/costume/page-') && url.searchParams.has('shuffle_seed'))
+  const titles = () => [...container.querySelectorAll('.omnimux-assets-card-title')].map((node) => node.textContent)
+
+  await render(true)
+  await click(tab('Costumes'))
+  assert.equal(browse().length, 1)
+  const seed = browse()[0].url.searchParams.get('shuffle_seed')
+  assert.equal(titles().length, 24)
+  const firstPage = titles()
+  await click(container.querySelector('.omnimux-assets-cloud-more button'))
+  assert.equal(titles().length, 48)
+  assert.equal(new Set(titles()).size, 48)
+  assert.equal(browse()[1].url.searchParams.get('shuffle_seed'), seed)
+  assert.equal(browse()[1].url.searchParams.get('version'), '1'.repeat(64))
+  await click(tab('Poses'))
+  await click(tab('Costumes'))
+  assert.deepEqual(titles(), firstPage)
+  assert.equal(browse().length, 2, 'switching back within the same browse should reuse the first page')
+
+  await render(true, 'Coat 5')
+  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 320)) })
+  const search = requests.find(({ url }) => url.pathname.endsWith('/search'))
+  assert.equal(search.url.searchParams.has('shuffle_seed'), false)
+
+  await render(false)
+  await render(true)
+  assert.notEqual(browse().at(-1).url.searchParams.get('shuffle_seed'), seed)
+  assert.notDeepEqual(browse().at(-1).body.items.map((item) => item.id), browse()[0].body.items.map((item) => item.id))
 })
 
 test('CloudTileMedia 切换 asset.id 与 broken=true 时不泄漏旧视口状态或占用并发槽位', async () => {

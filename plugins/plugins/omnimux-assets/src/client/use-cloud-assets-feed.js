@@ -315,6 +315,10 @@ export function useCloudAudition(options = {}) {
  */
 const pageCache = new LruCache(240)
 
+function newBrowseSeed() {
+  return [...globalThis.crypto.getRandomValues(new Uint32Array(2))].map((word) => word.toString(36)).join('-')
+}
+
 /**
  * @param {{
  *   t: (key: string) => string,
@@ -352,6 +356,11 @@ export function useCloudAssetsFeed(options) {
   const [searchResult, setSearchResult] = useState(/** @type {any} */ (null))
   const [searching, setSearching] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [shuffleSeed, setShuffleSeed] = useState(newBrowseSeed)
+
+  useEffect(() => {
+    if (!open) setShuffleSeed(newBrowseSeed())
+  }, [open])
 
   useEffect(() => {
     if (typeof externalQuery === 'string') {
@@ -435,11 +444,11 @@ export function useCloudAssetsFeed(options) {
     try {
       // 命中分页缓存就直接用，来回切分类不会二次请求；键含筛选条件，不同
       // 筛选组合不会互相污染。错误结果不入缓存（见下方各失败分支）。
-      const cacheKey = LruCache.keyOf(version, scope, filtering ? filterTokens : '', page, batchSize)
+      const cacheKey = LruCache.keyOf(version, scope, filtering ? filterTokens : '', page, batchSize, shuffleSeed)
       const cached = pageCache.get(cacheKey)
       const result = cached ?? (filtering
-        ? await cloudFilter({ tokens: filterTokens, limit: batchSize, offset: page * batchSize, version })
-        : await cloudPage(scope, page, version))
+        ? await cloudFilter({ tokens: filterTokens, limit: batchSize, offset: page * batchSize, version, shuffleSeed })
+        : await cloudPage(scope, page, version, shuffleSeed))
       if (cached === undefined && result.ok === true) pageCache.set(cacheKey, result)
       if (requestRef.current !== token) return
       if (!result.ok) {
@@ -471,7 +480,7 @@ export function useCloudAssetsFeed(options) {
     } finally {
       if (requestRef.current === token) setLoadingPage(false)
     }
-  }, [category, subCategory, filtering, filterTokens, t, batchSize, version, reloadOnVersionConflict])
+  }, [category, subCategory, filtering, filterTokens, t, batchSize, version, shuffleSeed, reloadOnVersionConflict])
 
   const isRowLayoutScope = category === CLOUD_ALL_CATEGORY && !filtering
 
@@ -641,6 +650,7 @@ export function useCloudAssetsFeed(options) {
     globalShuffleCache.clear()
     pageCache.clear()
     setRefreshKey((k) => k + 1)
+    setShuffleSeed(newBrowseSeed())
     await reloadManifest(true)
   }, [reloadManifest])
 
@@ -673,6 +683,7 @@ export function useCloudAssetsFeed(options) {
     loadMore,
     refresh,
     refreshKey,
+    shuffleSeed,
     audition,
   }
 }

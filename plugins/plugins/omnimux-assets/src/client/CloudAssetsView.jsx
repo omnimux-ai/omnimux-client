@@ -361,6 +361,7 @@ export function CloudAssetsView(props) {
             playingId={audition.playingId}
             suppressedIds={audition.suppressedIds}
             refreshKey={feed.refreshKey}
+            shuffleSeed={feed.shuffleSeed}
             savedIds={savedIds}
             savingIds={savingIds}
             onSave={onSave}
