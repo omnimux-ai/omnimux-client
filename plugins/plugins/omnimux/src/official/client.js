@@ -167,6 +167,7 @@ export function createOfficialClient(deps) {
     const method = opts.method || 'GET'
     const response = await fetcher(`${siteBaseUrl}${path}`, {
       method,
+      redirect: 'manual',
       ...(opts.signal ? { signal: opts.signal } : {}),
       headers: { ...headers, ...opts.headers },
     })

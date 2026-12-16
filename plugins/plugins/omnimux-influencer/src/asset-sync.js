@@ -1,38 +1,62 @@
-import { existsSync } from 'node:fs'
-import { basename, extname } from 'node:path'
+import { basename, join } from 'node:path'
+import { atomicWriteFile } from '../lib/host-kit.js'
 import { InfluencerError } from './errors.js'
-import {
-  ASSET_NAME_MAX,
-  clampUtf16Safe,
-  cleanRawAssetText,
-  buildCharacterAssetName,
-} from './domain/history-helpers.js'
+import { pruneCacheDir, sniffMediaFormat } from './media-security.js'
 
-export { ASSET_NAME_MAX, clampUtf16Safe, buildCharacterAssetName }
+export const ASSET_NAME_MAX = 40
 export const ASSET_DESCRIPTION_MAX = 4000
+
+const AUTO_INGEST_KINDS = new Set(['character', 'sheet', 'multiview', 'styling'])
+const VALID_ASSET_TYPES = new Set(['character', 'scene', 'style', 'prop', 'knowledge', 'custom'])
+
+function resolveLocalAssetType(explicitType, isVideoKind) {
+  const raw = typeof explicitType === 'string' ? explicitType.trim().toLowerCase() : ''
+  if (raw === 'material') return 'custom'
+  if (raw && VALID_ASSET_TYPES.has(raw)) return raw
+  return isVideoKind ? 'custom' : 'character'
+}
 
 export function characterAssetSourceKey(taskId) {
   return `influencer:${String(taskId || '').trim()}`
 }
 
-function parseTaskInputMeta(task, logger = null) {
-  if (!task?.properties?.input) return {}
-  try {
-    const parsed = JSON.parse(task.properties.input)
-    return parsed && typeof parsed === 'object' ? parsed : {}
-  } catch (err) {
-    logger?.warn?.('omnimux-influencer: parse task input meta failed', { taskId: task.task_id, error: err?.message })
-    return {}
+export function clampUtf16Safe(value, max = ASSET_NAME_MAX) {
+  const raw = typeof value === 'string' ? value : String(value ?? '')
+  const limit = Number.isInteger(max) && max > 0 ? max : 0
+  if (!raw || limit <= 0) return ''
+  if (raw.length <= limit) return raw
+  let out = ''
+  for (const ch of raw) {
+    if (out.length + ch.length > limit) break
+    out += ch
   }
+  return out
 }
 
-/**
- * Generate bounded name candidates (`base`, `stem (2)..(20)`, `stem-tail`) all within 40 UTF-16 units.
- *
- * @param {string} baseName
- * @param {string} [taskId]
- * @returns {string[]}
- */
+export function cleanRawAssetText(raw) {
+  return String(raw ?? '')
+    .replace(/[/\u0000-\u001f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export function buildCharacterAssetName({ explicitName, brief, prompt, tier, kind, taskId } = {}) {
+  const explicit = clampUtf16Safe(cleanRawAssetText(explicitName), ASSET_NAME_MAX).trim()
+  if (explicit) return explicit
+
+  const cleanBrief = clampUtf16Safe(cleanRawAssetText(brief), ASSET_NAME_MAX).trim()
+  if (cleanBrief) return cleanBrief
+
+  const cleanPrompt = clampUtf16Safe(cleanRawAssetText(prompt), ASSET_NAME_MAX).trim()
+  if (cleanPrompt) return cleanPrompt
+
+  const tail = String(taskId || '').replace(/^inf_/, '').slice(-6) || 'asset'
+  if (tier === 'cats') return clampUtf16Safe(`猫咪角色 ${tail}`, ASSET_NAME_MAX)
+  if (tier === 'dogs') return clampUtf16Safe(`狗狗角色 ${tail}`, ASSET_NAME_MAX)
+  if (kind === 'styling') return clampUtf16Safe(`换装定妆 ${tail}`, ASSET_NAME_MAX)
+  return clampUtf16Safe(`角色 ${tail}`, ASSET_NAME_MAX)
+}
+
 export function buildNameCandidates(baseName, taskId = '') {
   const cleanedBase = clampUtf16Safe(cleanRawAssetText(baseName), ASSET_NAME_MAX).trim() || '角色'
   const firstCodePoint = Array.from(cleanedBase)[0] || '角'
@@ -78,25 +102,83 @@ function existingAssetFileTokens(existing) {
   return { origNames, baseNames }
 }
 
-function isFileSpecAlreadyAttached(spec, tokens) {
-  const orig = String(spec?.original_name || '').trim()
-  const realBase = spec?.real_path ? basename(spec.real_path) : ''
-  if (orig && (tokens.origNames.has(orig) || tokens.baseNames.has(orig))) return true
-  if (realBase && (tokens.origNames.has(realBase) || tokens.baseNames.has(realBase))) return true
-  return false
+function isFileAlreadyAttached(originalName, tokens) {
+  const orig = String(originalName || '').trim()
+  return Boolean(orig && (tokens.origNames.has(orig) || tokens.baseNames.has(orig)))
 }
 
 function isNameConflictError(err) {
   return err?.code === 'name-conflict' || String(err?.message || '').toLowerCase().includes('name-conflict')
 }
 
-export function createCharacterAssetSync({
-  taskStore,
+function sanitizeToken(value, fallback = 'item') {
+  const cleaned = String(value || '').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '')
+  return cleaned || fallback
+}
+
+export function extractPrimaryArtifactUrl(taskOrArtifacts) {
+  if (Array.isArray(taskOrArtifacts)) {
+    for (const entry of taskOrArtifacts) {
+      if (typeof entry === 'string' && entry.trim()) return entry.trim()
+      if (entry && typeof entry === 'object') {
+        const u = entry.content_url
+          || entry.contentUrl
+          || entry.url
+          || entry.output_url
+          || entry.download_url
+          || entry.image_url
+          || entry.video_url
+        if (typeof u === 'string' && u.trim()) return u.trim()
+      }
+    }
+    return ''
+  }
+  if (!taskOrArtifacts || typeof taskOrArtifacts !== 'object') return ''
+  const direct = [
+    taskOrArtifacts.content_url,
+    taskOrArtifacts.contentUrl,
+    taskOrArtifacts.output_url,
+    taskOrArtifacts.outputUrl,
+    taskOrArtifacts.download_url,
+    taskOrArtifacts.downloadUrl,
+    taskOrArtifacts.image_url,
+    taskOrArtifacts.imageUrl,
+    taskOrArtifacts.video_url,
+    taskOrArtifacts.videoUrl,
+    taskOrArtifacts.artifact_url,
+    taskOrArtifacts.url,
+  ]
+  for (const candidate of direct) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim()
+  }
+  const arrays = [
+    taskOrArtifacts.artifacts,
+    taskOrArtifacts.outputs,
+    taskOrArtifacts.items,
+    taskOrArtifacts.task?.artifacts,
+  ]
+  for (const list of arrays) {
+    if (!Array.isArray(list)) continue
+    for (const entry of list) {
+      if (typeof entry === 'string' && entry.trim()) return entry.trim()
+      if (entry && typeof entry === 'object') {
+        const u = entry.content_url
+          || entry.contentUrl
+          || entry.url
+          || entry.output_url
+          || entry.download_url
+          || entry.image_url
+          || entry.video_url
+        if (typeof u === 'string' && u.trim()) return u.trim()
+      }
+    }
+  }
+  return ''
+}
+
+export function createCloudAssetSync({
   getService,
-  uploads = null,
-  configStore = null,
-  taxonomy = null,
-  localeLabels = null,
+  cacheDir,
   logger = null,
 }) {
   const inFlightByRoot = new Map()
@@ -114,151 +196,136 @@ export function createCharacterAssetSync({
     })
   }
 
-  function resolveRootAndChild(task) {
-    if (!task) return { rootTask: null, childTask: null }
-    if (task.kind === 'multiview' && task.parent_task_id) {
-      const parent = taskStore.getTask(task.parent_task_id)
-      if (parent) return { rootTask: parent, childTask: task }
-    }
-    return { rootTask: task, childTask: null }
-  }
-
-  function collectFileSpecs({ latestRoot, allowLocalPath, input }) {
-    const fileSpecs = []
-    const seenPaths = new Set()
-    const pushFile = (absPath, originalName) => {
-      if (!absPath || !existsSync(absPath) || seenPaths.has(absPath)) return
-      seenPaths.add(absPath)
-      fileSpecs.push({
-        real_path: absPath,
-        original_name: originalName || basename(absPath),
-      })
-    }
-
-    if (latestRoot?.outputPath && existsSync(latestRoot.outputPath)) {
-      const ext = extname(latestRoot.outputPath) || '.png'
-      const roleTag = latestRoot.kind === 'multiview' ? 'multiview' : 'sheet'
-      pushFile(latestRoot.outputPath, `${latestRoot.task_id}-${roleTag}${ext}`)
-    }
-
-    if (latestRoot) {
-      const children = taskStore.listTasks({ parentTaskId: latestRoot.task_id })
-        .slice()
-        .sort((a, b) => (a.id || 0) - (b.id || 0))
-      for (const mv of children) {
-        const mvDone = ['SUCCESS', 'SUCCEEDED'].includes(String(mv.status || '').toUpperCase())
-        if (mvDone && mv.outputPath && existsSync(mv.outputPath)) {
-          const ext = extname(mv.outputPath) || '.png'
-          pushFile(mv.outputPath, `${mv.task_id}-multiview${ext}`)
-        }
-      }
-    }
-
-    if (allowLocalPath && input.filePath && existsSync(input.filePath)) {
-      pushFile(input.filePath, basename(input.filePath))
-    } else if (typeof input.mediaUrl === 'string' && input.mediaUrl.startsWith('/omnimux/influencer/media/') && uploads) {
-      const siteOrigin = configStore?.readConfig?.()?.siteOrigin
-      const resolvedLocal = uploads.resolveRefToLocalOrUrl(input.mediaUrl, siteOrigin)
-      if (resolvedLocal && existsSync(resolvedLocal)) {
-        pushFile(resolvedLocal, basename(resolvedLocal))
-      }
-    }
-
-    return fileSpecs
-  }
-
-  function persistAssetId(assetId, latestRoot, latestChild) {
-    if (!assetId) return
-    if (latestRoot && latestRoot.assetId !== assetId) {
-      taskStore.updateTask(latestRoot.task_id, { assetId })
-    }
-    if (latestChild && latestChild.assetId !== assetId) {
-      taskStore.updateTask(latestChild.task_id, { assetId })
-    }
-  }
-
-  async function syncCharacterTask(input = {}, options = {}) {
-    const allowLocalPath = options.allowLocalPath === true
+  async function syncCloudArtifact(input = {}, options = {}) {
     const throwOnUnavailable = options.throwOnUnavailable !== false
-    const taskId = String(input.taskId || '').trim()
-    const task = taskId ? taskStore.getTask(taskId) : null
-    if (taskId && !task) {
-      throw new InfluencerError('not-found', `Task "${taskId}" not found`, 404)
-    }
-    if (input.filePath && !allowLocalPath) {
-      throw new InfluencerError('not-local', 'Arbitrary local filePath is not allowed over HTTP', 403)
-    }
-
+    const influencerApi = getService?.('omnimuxInfluencer')
     const assetLibrary = getService?.('assetLibrary')
     if (!assetLibrary || typeof assetLibrary.saveTypedAsset !== 'function') {
       if (!throwOnUnavailable) return null
       throw new InfluencerError('hub-unavailable', 'Asset Library service is offline or unavailable (needs-hub)', 503)
     }
 
-    const { rootTask, childTask } = resolveRootAndChild(task)
-    const lockKey = rootTask
-      ? rootTask.task_id
-      : `__ad_hoc__:${String(input.filePath || input.mediaUrl || 'direct')}`
+    const taskId = String(input.taskId || '').trim()
+    let taskDetail = input.task && typeof input.task === 'object' ? input.task : null
+    if (!taskDetail && taskId && influencerApi?.getTask && !input.imageUrl && !input.videoUrl) {
+      taskDetail = await influencerApi.getTask(taskId)
+    }
+
+    const taskInput = taskDetail?.input && typeof taskDetail.input === 'object' ? taskDetail.input : null
+    const kind = String(input.kind || taskDetail?.kind || taskDetail?.task_kind || 'sheet').trim().toLowerCase()
+    const parentTaskId = String(
+      input.parentTaskId
+      || taskDetail?.parent_task_id
+      || taskDetail?.parentTaskId
+      || taskInput?.parent_task_id
+      || '',
+    ).trim()
+    const rootTaskId = (kind === 'multiview' && parentTaskId) ? parentTaskId : taskId
+
+    let mediaUrl = String(input.imageUrl || input.videoUrl || '').trim()
+    if (!mediaUrl && taskDetail) {
+      mediaUrl = extractPrimaryArtifactUrl(taskDetail)
+    }
+    if (!mediaUrl && taskId && influencerApi?.getTaskArtifacts) {
+      const artifactsRes = await influencerApi.getTaskArtifacts(taskId)
+      mediaUrl = extractPrimaryArtifactUrl(artifactsRes)
+    }
+    if (!mediaUrl) {
+      if (!throwOnUnavailable) return null
+      throw new InfluencerError('invalid-input', 'Cloud task artifact URL is unavailable', 400)
+    }
+
+    if (!influencerApi || typeof influencerApi.downloadArtifact !== 'function') {
+      if (!throwOnUnavailable) return null
+      throw new InfluencerError('hub-unavailable', 'OmniMux cloud influencer seam is unavailable', 503)
+    }
+
+    const hasVideoArtifact = Array.isArray(taskDetail?.artifacts)
+      && taskDetail.artifacts.some((a) => String(a?.type || '').toLowerCase() === 'video' && Boolean(a?.content_url || a?.url))
+    const isVideoKind = Boolean(input.videoUrl)
+      || ['video', 'motion', 'replace', 'recreate', 'video_upscale'].includes(kind)
+      || String(taskDetail?.media_type || taskInput?.media_type || '').toLowerCase() === 'video'
+      || Boolean(taskDetail?.video_url)
+      || hasVideoArtifact
+    const lockKey = rootTaskId || `ad_hoc:${mediaUrl}`
 
     return await withRootLock(lockKey, async () => {
-      const latestRoot = rootTask ? (taskStore.getTask(rootTask.task_id) || rootTask) : null
-      const latestChild = childTask ? (taskStore.getTask(childTask.task_id) || childTask) : null
-      const fileSpecs = collectFileSpecs({ latestRoot, allowLocalPath, input })
-
-      if (fileSpecs.length === 0) {
-        if (!throwOnUnavailable) return null
-        throw new InfluencerError('invalid-input', 'Local generated file not found to save to Asset Library', 400)
-      }
-
-      const sourceKey = latestRoot ? characterAssetSourceKey(latestRoot.task_id) : ''
+      const sourceKey = rootTaskId ? characterAssetSourceKey(rootTaskId) : ''
       let existing = null
-
-      if (latestRoot?.assetId && typeof assetLibrary.getAsset === 'function') {
-        const byId = await assetLibrary.getAsset(latestRoot.assetId)
-        if (byId && (!Array.isArray(byId.files) || byId.files.length > 0)) {
-          existing = byId
-        }
-      }
-
-      if (!existing && sourceKey && typeof assetLibrary.findBySource === 'function') {
+      if (sourceKey && typeof assetLibrary.findBySource === 'function') {
         const bySrc = await assetLibrary.findBySource(sourceKey, { requireFiles: true })
         if (bySrc?.id) {
           existing = (typeof assetLibrary.getAsset === 'function' ? await assetLibrary.getAsset(bySrc.id) : null) || bySrc
         }
       }
 
+      const roleTag = kind === 'multiview'
+        ? 'multiview'
+        : kind === 'styling'
+          ? 'styling'
+          : isVideoKind
+            ? 'video'
+            : 'sheet'
+
+      // Check already-attached before downloading binary bytes for fast idempotency.
       if (existing) {
-        let finalAsset = existing
-        let attachedMore = false
-        if (Array.isArray(existing.files) && typeof assetLibrary.attachFiles === 'function') {
-          const tokens = existingAssetFileTokens(existing)
-          const missing = fileSpecs.filter((spec) => !isFileSpecAlreadyAttached(spec, tokens))
-          if (missing.length > 0) {
-            const attached = await assetLibrary.attachFiles({ assetId: existing.id, files: missing })
-            finalAsset = attached?.asset && typeof attached.asset === 'object' ? attached.asset : existing
-            attachedMore = true
-          }
+        const tokens = existingAssetFileTokens(existing)
+        const expectedPrefix = taskId ? `${sanitizeToken(taskId)}-${roleTag}` : ''
+        const alreadyHasRole = expectedPrefix
+          && ([...tokens.origNames].some((n) => n.startsWith(expectedPrefix))
+            || [...tokens.baseNames].some((n) => n.startsWith(expectedPrefix)))
+        if (alreadyHasRole || (!input.imageUrl && !input.videoUrl && tokens.origNames.size > 0 && kind !== 'multiview')) {
+          return { ok: true, asset: existing, alreadySaved: true }
         }
-        persistAssetId(finalAsset.id || existing.id, latestRoot, latestChild)
-        return { ok: true, asset: finalAsset, alreadySaved: !attachedMore }
       }
 
-      const meta = parseTaskInputMeta(latestRoot || latestChild, logger)
+      const downloaded = await influencerApi.downloadArtifact(mediaUrl)
+      const sniffed = sniffMediaFormat(downloaded.buffer)
+      if (!sniffed) {
+        throw new InfluencerError('unsupported-media-type', 'Downloaded artifact failed media signature inspection', 415)
+      }
+      const effectiveIsVideo = isVideoKind || sniffed.kind === 'video'
+      const effectiveAssetType = resolveLocalAssetType(input.assetType, effectiveIsVideo)
+      const finalRoleTag = effectiveIsVideo && roleTag === 'sheet' ? 'video' : roleTag
+      const ext = sniffed.ext
+      const baseTag = taskId ? sanitizeToken(taskId) : sanitizeToken(input.name || Date.now(), 'artifact')
+      const originalName = `${baseTag}-${finalRoleTag}${ext}`
+      const localPath = join(cacheDir, `${baseTag}-${finalRoleTag}-${Date.now()}${ext}`)
+      await atomicWriteFile(localPath, downloaded.buffer)
+      pruneCacheDir(cacheDir, { logger })
+
+      if (existing) {
+        const tokens = existingAssetFileTokens(existing)
+        if (isFileAlreadyAttached(originalName, tokens)) {
+          return { ok: true, asset: existing, alreadySaved: true }
+        }
+        if (typeof assetLibrary.attachFiles === 'function') {
+          const attached = await assetLibrary.attachFiles({
+            assetId: existing.id,
+            files: [{ real_path: localPath, original_name: originalName }],
+          })
+          const finalAsset = attached?.asset && typeof attached.asset === 'object' ? attached.asset : existing
+          return { ok: true, asset: finalAsset, alreadySaved: false }
+        }
+        return { ok: true, asset: existing, alreadySaved: true }
+      }
+
       const assetName = buildCharacterAssetName({
         explicitName: input.name,
-        meta,
-        task: latestRoot || latestChild,
-        taxonomy,
-        localeLabels,
+        brief: input.brief || taskDetail?.brief || taskInput?.brief,
+        prompt: taskDetail?.prompt || taskInput?.prompt,
+        tier: taskDetail?.tier || taskInput?.tier,
+        kind,
+        taskId: rootTaskId || taskId,
       })
-      const candidates = buildNameCandidates(assetName, latestRoot?.task_id || input.taskId || '')
+      const candidates = buildNameCandidates(assetName, rootTaskId || taskId)
       const description = clampUtf16Safe(
-        String(input.description || meta.brief || latestRoot?.prompt || latestChild?.prompt || ''),
+        String(input.description || taskDetail?.brief || taskInput?.brief || taskDetail?.prompt || taskInput?.prompt || ''),
         ASSET_DESCRIPTION_MAX,
       )
       const tags = Array.isArray(input.tags)
         ? input.tags
-        : [meta.tier || 'normal', 'influencer'].filter(Boolean)
+        : [taskDetail?.tier || taskInput?.tier, kind, 'influencer'].filter(Boolean)
 
       let saved = null
       let lastConflictError = null
@@ -266,11 +333,11 @@ export function createCharacterAssetSync({
         try {
           saved = await assetLibrary.saveTypedAsset({
             name: candidateName,
-            type: 'character',
+            type: effectiveAssetType,
             description,
             tags,
             source: sourceKey || 'omnimux-influencer',
-            files: fileSpecs,
+            files: [{ real_path: localPath, original_name: originalName }],
           })
           lastConflictError = null
           break
@@ -293,28 +360,37 @@ export function createCharacterAssetSync({
         && !saved?.filesAttached
         && !createdAsset?.filesAttached
         && !(Array.isArray(createdAsset?.files) && createdAsset.files.length > 0)
+        && existsSync(localPath)
       ) {
-        const attached = await assetLibrary.attachFiles({ assetId: createdAsset.id, files: fileSpecs })
+        const attached = await assetLibrary.attachFiles({
+          assetId: createdAsset.id,
+          files: [{ real_path: localPath, original_name: originalName }],
+        })
         if (attached?.asset && typeof attached.asset === 'object') {
-          persistAssetId(attached.asset.id, latestRoot, latestChild)
           return { ok: true, asset: attached.asset, alreadySaved: false }
         }
       }
 
-      persistAssetId(createdAsset?.id || '', latestRoot, latestChild)
       return { ok: true, asset: createdAsset, alreadySaved: false }
     })
   }
 
-  async function autoIngestTask(task) {
-    if (!task || !['sheet', 'multiview'].includes(task.kind)) return null
-    const st = String(task.status || '').toUpperCase()
-    if (st !== 'SUCCESS' && st !== 'SUCCEEDED') return null
+  async function autoIngestCloudTask(task) {
+    if (!task || typeof task !== 'object') return null
+    const kind = String(task.kind || task.task_kind || '').trim().toLowerCase()
+    if (!AUTO_INGEST_KINDS.has(kind)) return null
+    const st = String(task.status || '').trim().toUpperCase()
+    if (st !== 'SUCCEEDED' && st !== 'SUCCESS') return null
     try {
-      return await syncCharacterTask({ taskId: task.task_id }, { throwOnUnavailable: false })
+      return await syncCloudArtifact({
+        taskId: String(task.task_id || task.id || '').trim(),
+        parentTaskId: String(task.parent_task_id || task.parentTaskId || '').trim(),
+        kind,
+        task,
+      }, { throwOnUnavailable: false })
     } catch (err) {
       logger?.warn?.('omnimux-influencer: auto asset-library ingest failed', {
-        taskId: task.task_id,
+        taskId: task.task_id || task.id,
         code: err?.code,
         error: err?.message,
       })
@@ -323,7 +399,7 @@ export function createCharacterAssetSync({
   }
 
   return {
-    syncCharacterTask,
-    autoIngestTask,
+    syncCloudArtifact,
+    autoIngestCloudTask,
   }
 }

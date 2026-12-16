@@ -446,6 +446,7 @@ describe('auth http dispatcher', () => {
       'exact:/omnimux/auth/login',
       'exact:/omnimux/auth/poll',
       'exact:/omnimux/auth/logout',
+      'exact:/omnimux/auth/desktop-embed-ticket',
       'exact:/omnimux/auth/model-keys',
       'exact:/omnimux/auth/model-key',
       'exact:/omnimux/capabilities',

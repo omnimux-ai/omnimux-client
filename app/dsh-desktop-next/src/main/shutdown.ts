@@ -25,6 +25,7 @@ export interface ShutdownControllerDeps {
   closeNative: () => void
   closePlatformLogin: () => void
   disposePlatformView: () => Promise<void>
+  disposeOmniMuxWebView?: () => void
   disposeUpdates: (installingUpdate: boolean) => Promise<void>
   launchUpdateInstaller: () => Promise<void>
   disposeRecoveryRunner: () => Promise<void>
@@ -173,6 +174,7 @@ export function createShutdownController(deps: ShutdownControllerDeps): Shutdown
     deps.hideAllWindows()
     deps.closeNative()
     deps.closePlatformLogin()
+    deps.disposeOmniMuxWebView?.()
     const updatesDone = deps.runtime.diagnostics.operation('electron', 'updates.dispose')
     const recoveryDone = deps.runtime.diagnostics.operation('electron', 'recovery.dispose')
     // Clears the Platform page's sign-in before exit or an installer handoff; a failed cleanup is recorded,

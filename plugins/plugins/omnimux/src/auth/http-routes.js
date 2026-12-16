@@ -1,6 +1,7 @@
 import { readJsonBody, requestRejection, SECRET_PATTERN, sendJson } from '../http/server.js'
 import { createIdentity } from './identity.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
+import { createOfficialClient } from '../official/client.js'
 import {
   CLIENT_NAME,
   fetchSelf,
@@ -21,6 +22,7 @@ export { readJsonBody, SECRET_PATTERN, sendJson }
  *   clientName?: string,
  *   fetcher?: typeof fetch,
  *   identity?: ReturnType<typeof import('./identity.js').createIdentity>,
+ *   officialClient?: { withPat: Function },
  *   modelKeys?: ReturnType<typeof import('./model-key.js').createAccountModelKeyService>,
  *   onIdentityChanged?: () => void,
  *   onCloudAuthChanged?: (reason: string) => void | Promise<void>,
@@ -48,6 +50,18 @@ export function createAuthDispatcher(deps) {
       console.warn(`[omnimux] cloud auth sync failed (${reason}):`, error instanceof Error ? error.message : String(error))
     }
   }
+
+  const officialClient = deps.officialClient ?? createOfficialClient({
+    fetcher,
+    siteBaseUrl,
+    resolveApiKey: () => undefined,
+    async resolveAccess() {
+      const profile = await identity.require()
+      const token = await deps.store?.resolve?.()
+      if (!token) throw new OmnimuxError('needs-omnimux', 'sign in to OmniMux')
+      return { token, userId: profile.id }
+    },
+  })
 
   function deviceRequestSignal(signal, timeoutMs = 10_000) {
     const deadline = AbortSignal.timeout(timeoutMs)
@@ -211,6 +225,49 @@ export function createAuthDispatcher(deps) {
       return { status, body: { kind: polled.kind, error: polled.message } }
     }
 
+    if (method === 'POST' && path === '/omnimux/auth/desktop-embed-ticket') {
+      try {
+        const revBefore = typeof identity.getRevision === 'function' ? identity.getRevision() : null
+        const profile = typeof identity.require === 'function' ? await identity.require() : null
+        const res = await officialClient.withPat('/api/user/auth/desktop-embed/ticket', {
+          method: 'POST',
+          body: {},
+          signal: deviceRequestSignal(req.signal),
+        })
+        if (revBefore !== null && typeof identity.getRevision === 'function' && identity.getRevision() !== revBefore) {
+          return { status: 409, body: { ok: false, error: 'identity-changed' } }
+        }
+        const data = res && typeof res === 'object' && 'success' in res ? res.data : res
+        if (!data || typeof data.ticket !== 'string' || !data.ticket) {
+          return { status: 502, body: { ok: false, error: 'desktop-embed-ticket-missing' } }
+        }
+        const rawUserId = data.user_id ?? profile?.id ?? null
+        const parsedUserId = Number(rawUserId)
+        const userId = Number.isSafeInteger(parsedUserId) && parsedUserId > 0 ? parsedUserId : null
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            ticket: data.ticket,
+            expires_in: data.expires_in ?? 30,
+            user_id: userId,
+            site_base_url: siteBaseUrl,
+          },
+        }
+      } catch (error) {
+        const err = error && typeof error === 'object' ? /** @type {{ code?: unknown, status?: unknown }} */ (error) : null
+        const status = typeof err?.status === 'number' ? err.status : undefined
+        const code = typeof err?.code === 'string' ? err.code : undefined
+        if (status === 404) {
+          return { status: 404, body: { ok: false, supported: false, error: 'desktop-embed-sso-unsupported' } }
+        }
+        if (code === 'needs-omnimux' || status === 401 || status === 403) {
+          return { status: 401, body: { ok: false, error: 'needs-omnimux' } }
+        }
+        return { status: status || 502, body: { ok: false, error: code || 'desktop-embed-ticket-failed' } }
+      }
+    }
+
     if (method === 'POST' && path === '/omnimux/auth/logout') {
       loginGeneration++
       identity.invalidate()
@@ -237,6 +294,7 @@ export function registerAuthRoutes(webServer, dispatcher, deps = {}) {
     '/omnimux/auth/login',
     '/omnimux/auth/poll',
     '/omnimux/auth/logout',
+    '/omnimux/auth/desktop-embed-ticket',
     '/omnimux/auth/model-keys',
     '/omnimux/auth/model-key',
     '/omnimux/capabilities',

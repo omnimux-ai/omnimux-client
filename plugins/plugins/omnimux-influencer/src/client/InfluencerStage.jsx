@@ -1,971 +1,418 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Badge, Button, IconButton, Tabs } from 'dsh-ui-kit'
-import { api, normalizeApiErrorMessage } from './api.js'
+import { createElement, useCallback, useEffect, useRef, useState } from 'react'
 import { injectInfluencerStyles } from './styles.js'
-import { useBuilder } from './hooks/useBuilder.js'
-import { useMotion } from './hooks/useMotion.js'
-import { BuilderPanel } from './components/BuilderPanel.jsx'
-import { MotionPanel } from './components/MotionPanel.jsx'
-import { ExplorePanel } from './components/ExplorePanel.jsx'
-import { HistoryPanel } from './components/HistoryPanel.jsx'
-import { ModelConfigPanel } from './components/ModelConfigPanel.jsx'
-import {
-  DeleteConfirmDialog,
-  FullscreenPreviewDialog,
-  HistoryPreviewDialog,
-  MotionPresetDialog,
-  MotionStyleDialog,
-  MultiViewDialog,
-  PresetPreviewDialog,
-  ReferencePickerModal,
-} from './components/Dialogs.jsx'
-import { isTerminalStatus, parseTaskMeta, partitionTasks } from './domain/history-helpers.js'
-import {
-  formatContractErrorMessage,
-  resolveSurfaceMediaContracts,
-  validateMediaAsset,
-  validateMediaSelection,
-} from './domain/media-contract.js'
-import { IconAlert, IconClose } from './icons.jsx'
 
-const EMPTY_TAXONOMY = { tier_group: { options: [] }, categories: [], prompt_map: {} }
+const MODAL_OCCLUSION_SELECTOR = [
+  '[role="dialog"]',
+  '[aria-modal="true"]',
+  '[data-slot="dialog-content"]',
+  '.dsh-modal',
+  '[data-omnimux-modal]',
+].join(', ')
 
-function formatT(t, key, vars = {}) {
-  let out = String(t(key) || key)
-  for (const [k, v] of Object.entries(vars)) {
-    out = out.replaceAll(`{{${k}}}`, String(v))
-  }
-  return out
+function normalizeBounds(rect) {
+  if (!rect) return null
+  const x = Math.max(0, Math.round(rect.left))
+  const y = Math.max(0, Math.round(rect.top))
+  const width = Math.max(0, Math.round(rect.width))
+  const height = Math.max(0, Math.round(rect.height))
+  return { x, y, width, height }
 }
 
-function readFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result || ''))
-    reader.onerror = () => reject(reader.error || new Error('File read failed'))
-    reader.readAsDataURL(file)
-  })
-}
-
-export function formatTaskError(t, err, fallbackKey = 'Request failed') {
-  if (!err || err?.code === 'cancelled' || err?.handledByGate === true) return ''
-  const normalized = normalizeApiErrorMessage(err?.code, err?.message)
-  if (normalized === 'Please sign in to OmniMux and try again.' || normalized === 'Insufficient user quota') {
-    return t(normalized)
-  }
-  return normalized || t(fallbackKey)
-}
-
-export function InfluencerStage({ t, store, visible = true }) {
-  useEffect(() => {
-    injectInfluencerStyles()
-  }, [])
-
-  useEffect(() => {
-    const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
-    if (!wb || typeof wb.attachStore !== 'function' || !store) return undefined
-    wb.attachStore(store)
-    return () => {
-      wb.detachStore?.(store)
+function hasVisibleModalOverlay() {
+  if (typeof document === 'undefined') return false
+  const candidates = document.querySelectorAll(MODAL_OCCLUSION_SELECTOR)
+  for (const el of candidates) {
+    if (!(el instanceof HTMLElement)) continue
+    if (el.hidden || el.getAttribute('aria-hidden') === 'true') continue
+    const style = window.getComputedStyle?.(el)
+    if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) {
+      continue
     }
-  }, [store])
+    const r = el.getBoundingClientRect?.()
+    if (r && r.width > 0 && r.height > 0) return true
+  }
+  return false
+}
 
-  const [surface, setSurface] = useState('design') // design | motion
-  const [rightTab, setRightTab] = useState('explore') // explore | history | models
-  const [mobilePane, setMobilePane] = useState('sidebar') // sidebar | main
-  const [overview, setOverview] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [busySheet, setBusySheet] = useState(false)
-  const [busyMotion, setBusyMotion] = useState(false)
-  const [busyMultiView, setBusyMultiView] = useState(false)
-  const [busyPlan, setBusyPlan] = useState(false)
-  const [busyModelSave, setBusyModelSave] = useState(false)
-  const [busyDelete, setBusyDelete] = useState(false)
+function deliverActionToChat(action) {
+  if (!action || action.type !== 'send-to-chat' || typeof window === 'undefined') return
+  const title = action.title || action.fileName || 'Character Studio'
+  const attachmentPayload = {
+    source: 'influencer',
+    kind: action.kind,
+    title,
+    fileName: action.fileName,
+    name: action.fileName,
+    mimeType: action.mimeType,
+    localPath: action.localPath,
+    path: action.localPath,
+    previewUrl: action.previewUrl,
+    entityId: action.taskId || action.fileName,
+    metadata: {
+      task_id: action.taskId,
+      kind: action.kind,
+      file_name: action.fileName,
+      local_path: action.localPath,
+    },
+  }
 
-  const overviewSeqRef = useRef(0)
-  const overviewActiveCountRef = useRef(0)
-  const submittingMvRef = useRef(new Set())
-  const retryingTaskIdsRef = useRef(new Set())
+  const refApi = window.__omnimuxReference
+  if (refApi && typeof refApi.deliver === 'function') {
+    try {
+      const extMatch = /\.([A-Za-z0-9]+)$/.exec(action.fileName || '')
+      refApi.deliver({
+        id: String(action.taskId || action.fileName),
+        source: 'influencer',
+        title,
+        kind: action.kind,
+        file: {
+          relativePath: action.localPath,
+          previewUrl: action.previewUrl || '',
+          extension: (extMatch ? extMatch[1] : 'PNG').toUpperCase(),
+        },
+        context: {
+          scene: 'influencer',
+          summary: title,
+          metadata: attachmentPayload.metadata,
+        },
+      })
+      return
+    } catch (err) {
+      console.warn('omnimux-influencer: reference delivery failed, falling back', err?.message)
+    }
+  }
 
-  const [pickerState, setPickerState] = useState(null) // { kind: 'image' | 'video', target: 'builderRef' | 'motionChar' | 'motionVideo' }
-  const pickerSessionRef = useRef(0)
-  const updatePickerState = useCallback((nextState) => {
-    pickerSessionRef.current += 1
-    setPickerState(nextState)
-  }, [])
-  const [previewTarget, setPreviewTarget] = useState(null)
-  const [mvTarget, setMvTarget] = useState(null)
-  const [presetModal, setPresetModal] = useState(null)
-  const [motionPresetModal, setMotionPresetModal] = useState(null)
-  const [styleModalOpen, setStyleModalOpen] = useState(false)
-  const [deleteTargetId, setDeleteTargetId] = useState('')
-  const [fullscreenMedia, setFullscreenMedia] = useState(null)
-  const [uploadedMetaMap, setUploadedMetaMap] = useState({})
-  const [toast, setToast] = useState(null)
-  const toastTimerRef = useRef(null)
+  const wb = window.__omnimuxWorkbench
+  if (wb) {
+    if (typeof wb.setConversationCollapsed === 'function') {
+      try {
+        wb.setConversationCollapsed(false)
+      } catch (err) {
+        console.warn('omnimux-influencer: expand conversation failed', err?.message)
+      }
+    }
+    if (typeof wb.setFocus === 'function') {
+      try {
+        wb.setFocus('split')
+      } catch (err) {
+        console.warn('omnimux-influencer: setFocus failed', err?.message)
+      }
+    }
+  }
 
-  const [everOpened, setEverOpened] = useState(visible)
+  const store = window.__omnimuxAttachments
+  if (store && typeof store.addAttachment === 'function') {
+    try {
+      const activeSessionId = store.getActiveSessionId?.() || ''
+      store.addAttachment(activeSessionId, attachmentPayload)
+    } catch (err) {
+      console.warn('omnimux-influencer: addAttachment failed', err?.message)
+    }
+  }
+
+  if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('omnimux:add-to-conversation', { detail: attachmentPayload }))
+  }
+}
+
+export function InfluencerStage({ t, visible = true }) {
+  injectInfluencerStyles()
+
+  const translate = useCallback(
+    (key, fallback) => {
+      if (typeof t === 'function') {
+        const res = t(key)
+        if (res && res !== key) return res
+      }
+      return fallback
+    },
+    [t],
+  )
+
+  const viewportRef = useRef(null)
+  const openedRef = useRef(false)
+  const visibleRef = useRef(Boolean(visible))
+  visibleRef.current = Boolean(visible)
+  const translateRef = useRef(translate)
+  translateRef.current = translate
+  const [everOpened, setEverOpened] = useState(Boolean(visible))
+  const [status, setStatus] = useState('loading')
+  const [errorMessage, setErrorMessage] = useState('')
+  const [config, setConfig] = useState({
+    siteBaseUrl: 'https://omnimux.ai',
+    embedUrl: 'https://omnimux.ai/influencer?embed=desktop',
+  })
+
   useEffect(() => {
     if (visible) setEverOpened(true)
   }, [visible])
 
-  useEffect(() => () => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
-  }, [])
+  const omnimuxWeb = typeof window !== 'undefined' ? window.dshDesktop?.omnimuxWeb : undefined
+  const isElectronEmbed = Boolean(omnimuxWeb && typeof omnimuxWeb.open === 'function')
 
-  const notify = useCallback((message, isError = false) => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
-    setToast({ message, isError })
-    toastTimerRef.current = setTimeout(() => {
-      toastTimerRef.current = null
-      setToast((cur) => (cur?.message === message ? null : cur))
-    }, 3500)
-  }, [])
+  const syncBoundsAndVisibility = useCallback(() => {
+    if (!isElectronEmbed) return
+    const el = viewportRef.current
+    if (!visibleRef.current || !el || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) {
+      if (openedRef.current) void omnimuxWeb.setVisible?.(false)
+      return
+    }
+    const rect = normalizeBounds(el.getBoundingClientRect?.())
+    const occluded = hasVisibleModalOverlay()
+    if (!rect || rect.width < 20 || rect.height < 20 || occluded) {
+      if (openedRef.current) void omnimuxWeb.setVisible?.(false)
+      return
+    }
+    void omnimuxWeb.setBounds?.(rect)
+    if (openedRef.current) {
+      void omnimuxWeb.setVisible?.(true)
+    }
+  }, [isElectronEmbed, omnimuxWeb])
 
-  const notifyError = useCallback((err, fallbackKey = 'Request failed') => {
-    const message = formatTaskError(t, err, fallbackKey)
-    if (message) notify(message, true)
-  }, [notify, t])
+  const syncBoundsRef = useRef(syncBoundsAndVisibility)
+  syncBoundsRef.current = syncBoundsAndVisibility
 
-  const loadOverview = useCallback(async ({ silent = false, coalesce = false } = {}) => {
-    if (coalesce && overviewActiveCountRef.current > 0) return
-    const reqSeq = ++overviewSeqRef.current
-    overviewActiveCountRef.current += 1
+  const openEmbedded = useCallback(async (forceReload = false) => {
+    let nextConfig = {
+      siteBaseUrl: 'https://omnimux.ai',
+      embedUrl: 'https://omnimux.ai/influencer?embed=desktop',
+    }
     try {
-      const data = await api.getOverview()
-      if (reqSeq === overviewSeqRef.current) {
-        setOverview(data)
-      }
-    } catch (err) {
-      if (!silent) notifyError(err, 'Request failed')
-    } finally {
-      overviewActiveCountRef.current = Math.max(0, overviewActiveCountRef.current - 1)
-      setLoading(false)
-    }
-  }, [notifyError])
-
-  useEffect(() => {
-    if (visible) loadOverview()
-  }, [visible, loadOverview])
-
-  const ensureHistoryTab = useCallback(() => {
-    setRightTab('history')
-    setMobilePane('main')
-  }, [])
-
-  const canSwitchHistoryImmediately = useCallback(
-    () => typeof window === 'undefined' || window.__omnimuxAuth?.isLoggedIn?.() !== false,
-    [],
-  )
-
-  const mergeCreatedTask = useCallback((task) => {
-    if (!task?.task_id) return
-    overviewSeqRef.current += 1
-    setOverview((prev) => (prev ? { ...prev, tasks: [task, ...(prev.tasks || []).filter((x) => x.task_id !== task.task_id)] } : prev))
-  }, [])
-
-  const taxonomy = overview?.taxonomy || EMPTY_TAXONOMY
-  const handleTierTrimmed = useCallback(() => {}, [])
-  const mediaContracts = useMemo(
-    () => overview?.modelConfig?.mediaContracts || overview?.mediaContracts || resolveSurfaceMediaContracts(overview?.modelConfig?.roles),
-    [overview],
-  )
-  const assetMetaByUrl = useMemo(() => {
-    const map = { ...uploadedMetaMap }
-    for (const group of [overview?.references?.uploaded, overview?.references?.library]) {
-      for (const ref of group || []) {
-        if (ref?.url && (ref.mime || ref.sizeBytes != null)) {
-          map[ref.url] = { mime: ref.mime || '', sizeBytes: ref.sizeBytes ?? undefined }
-        }
-      }
-    }
-    return map
-  }, [overview?.references?.uploaded, overview?.references?.library, uploadedMetaMap])
-
-  const builder = useBuilder({ taxonomy, onTierTrimmed: handleTierTrimmed })
-  const designImageContract = mediaContracts.design?.image
-  const designMediaValidation = useMemo(
-    () => validateMediaSelection(
-      { images: builder.referenceImage ? [builder.referenceImage] : [], metaByUrl: assetMetaByUrl },
-      mediaContracts.design,
-    ),
-    [builder.referenceImage, assetMetaByUrl, mediaContracts.design],
-  )
-
-  const motion = useMotion({
-    motionRole: overview?.modelConfig?.roles?.motionVideo,
-    roles: overview?.modelConfig?.roles,
-    mediaContracts,
-    assetMetaByUrl,
-    visualStyles: overview?.visualStyles || [],
-    motionPresets: overview?.motionExplore?.presets || [],
-  })
-  const { setRecreateStage } = motion
-
-  useEffect(() => {
-    const events = typeof window !== 'undefined' ? window.__omnimuxHubEvents : undefined
-    if (!events || typeof events.subscribe !== 'function') return undefined
-    const unsubs = [
-      events.subscribe('influencer:task-updated', () => {
-        loadOverview({ silent: true })
-      }),
-      events.subscribe('omnimux:assets:changed', () => {
-        loadOverview({ silent: true })
-      }),
-      events.subscribe('influencer:recreate-progress', (payload) => {
-        const nextStage = payload?.stage ?? payload?.payload?.stage
-        if (nextStage) setRecreateStage(nextStage)
-      }),
-      events.subscribe('omnimux:model-catalog-updated', () => {
-        loadOverview({ silent: true })
-      }),
-      events.subscribe('omnimux:connected', () => {
-        loadOverview({ silent: true })
-      }),
-    ]
-    return () => {
-      for (const unsub of unsubs) {
-        if (typeof unsub === 'function') unsub()
-      }
-    }
-  }, [loadOverview, setRecreateStage])
-
-  const tasks = useMemo(() => overview?.tasks || [], [overview])
-  const { childByParent } = useMemo(() => partitionTasks(tasks), [tasks])
-  const hasActiveTasks = useMemo(
-    () => tasks.some((item) => !isTerminalStatus(item?.status)),
-    [tasks],
-  )
-
-  useEffect(() => {
-    if (!visible || !hasActiveTasks) return undefined
-    const timer = setInterval(() => {
-      void loadOverview({ silent: true, coalesce: true })
-    }, 2500)
-    return () => clearInterval(timer)
-  }, [visible, hasActiveTasks, loadOverview])
-
-  const livePreviewTarget = useMemo(() => {
-    if (!previewTarget?.task?.task_id) return null
-    const liveTask = tasks.find((item) => item.task_id === previewTarget.task.task_id) || previewTarget.task
-    const liveChild = childByParent.get(previewTarget.task.task_id) ?? previewTarget.child ?? null
-    return { task: liveTask, child: liveChild }
-  }, [previewTarget, tasks, childByParent])
-
-  const liveMvTarget = useMemo(() => {
-    if (!mvTarget?.parent?.task_id) return null
-    const liveParent = tasks.find((item) => item.task_id === mvTarget.parent.task_id) || mvTarget.parent
-    const liveChild = childByParent.get(mvTarget.parent.task_id) ?? mvTarget.child ?? null
-    return { parent: liveParent, child: liveChild }
-  }, [mvTarget, tasks, childByParent])
-
-  const handleGenerateCharacter = async () => {
-    if (!designMediaValidation.valid || busySheet) return
-    if (canSwitchHistoryImmediately()) ensureHistoryTab()
-    setBusySheet(true)
-    try {
-      const res = await api.generateCharacter({
-        tier: builder.tier,
-        selection: builder.selection,
-        brief: builder.brief,
-        referenceImage: builder.referenceImage,
-      })
-      builder.markSubmitted()
-      mergeCreatedTask(res.task)
-      ensureHistoryTab()
-      void loadOverview({ silent: true })
-    } catch (err) {
-      notifyError(err, 'Could not submit the task. Please try again.')
-    } finally {
-      setBusySheet(false)
-    }
-  }
-
-  const handleGenerateMultiView = async (parentTaskId) => {
-    if (!parentTaskId || submittingMvRef.current.has(parentTaskId)) return
-    submittingMvRef.current.add(parentTaskId)
-    if (canSwitchHistoryImmediately()) ensureHistoryTab()
-    setBusyMultiView(true)
-    try {
-      const res = await api.generateMultiView({ parentTaskId })
-      mergeCreatedTask(res.task)
-      ensureHistoryTab()
-      setMvTarget((prev) => (prev ? { ...prev, child: res.task } : prev))
-      void loadOverview({ silent: true })
-    } catch (err) {
-      notifyError(err, 'Could not submit the multi-view task. Please try again.')
-    } finally {
-      submittingMvRef.current.delete(parentTaskId)
-      setBusyMultiView(submittingMvRef.current.size > 0)
-    }
-  }
-
-  const handlePlanMotion = async (action) => {
-    setBusyPlan(true)
-    try {
-      const res = await api.planMotion({
-        mode: motion.mode === 'replace' ? 'replace' : 'motion',
-        action,
-        userPrompt: motion.draft.prompt,
-        stylePrompt: motion.selectedStyle?.prompt || '',
-        characterUrls: motion.draft.characterUrls,
-        videoUrl: motion.draft.videoUrl,
-        animalTier: ['cats', 'dogs'].includes(builder.tier) ? builder.tier : '',
-      })
-      if (res?.prompt) {
-        motion.updateCurrent({ prompt: res.prompt })
-      }
-    } catch (err) {
-      notifyError(err, 'Request failed')
-    } finally {
-      setBusyPlan(false)
-    }
-  }
-
-  const handlePlanRecreate = async () => {
-    if (!motion.mediaValidation.valid) return
-    setBusyPlan(true)
-    setRecreateStage('analyzing')
-    const ctrl = new AbortController()
-    motion.recreateAbortRef.current = ctrl
-    const runId = `rec-${Date.now()}`
-    motion.setActiveRunId(runId)
-    try {
-      const res = await api.planRecreate({
-        runId,
-        videoUrl: motion.draft.videoUrl,
-        characterUrls: motion.draft.characterUrls,
-        userPrompt: motion.draft.prompt,
-        onlyText: motion.draft.onlyText,
-        aspectRatio: motion.effectiveParams.aspectRatio,
-      }, ctrl.signal)
-      motion.updateCurrent({
-        prompt: res.prompt || motion.draft.prompt,
-        characterUrls: Array.isArray(res.redrawnImages) && res.redrawnImages.length ? res.redrawnImages : motion.draft.characterUrls,
-      })
-      setRecreateStage('ready')
-    } catch (err) {
-      notifyError(err, 'Could not analyze the reference video. Please try again.')
-      setRecreateStage('idle')
-    } finally {
-      setBusyPlan(false)
-      motion.setActiveRunId('')
-    }
-  }
-
-  const handleCancelRecreate = async () => {
-    motion.recreateAbortRef.current?.abort()
-    if (motion.activeRunId) {
-      try {
-        await api.cancelRecreate(motion.activeRunId)
-      } catch (err) {
-        notifyError(err, 'Request failed')
-      }
-    }
-    setBusyPlan(false)
-    setRecreateStage('idle')
-  }
-
-  const handleGenerateMotion = async () => {
-    if (!motion.mediaValidation.valid || busyMotion) return
-    if (canSwitchHistoryImmediately()) ensureHistoryTab()
-    setBusyMotion(true)
-    try {
-      const res = await api.generateMotion({
-        mode: motion.mode,
-        onlyText: motion.mode === 'recreate' ? Boolean(motion.draft.onlyText) : false,
-        characterUrls: motion.draft.characterUrls,
-        videoUrl: motion.mode === 'recreate' ? '' : motion.draft.videoUrl,
-        prompt: motion.draft.prompt,
-        stylePrompt: motion.mode !== 'recreate' ? (motion.selectedStyle?.prompt || '') : '',
-        aspectRatio: motion.effectiveParams.aspectRatio,
-        durationSec: motion.effectiveParams.durationSec,
-        resolution: motion.effectiveParams.resolution,
-        sound: motion.effectiveParams.sound,
-      })
-      mergeCreatedTask(res.task)
-      ensureHistoryTab()
-      void loadOverview({ silent: true })
-    } catch (err) {
-      notifyError(err, 'Could not submit the video task. Please try again.')
-    } finally {
-      setBusyMotion(false)
-    }
-  }
-
-  const handleRegenerateVideo = async (task) => {
-    const meta = parseTaskMeta(task)
-    const targetMode = ['motion', 'replace', 'recreate'].includes(task.kind) ? task.kind : 'motion'
-    const rawDuration = meta.duration_sec ?? meta.duration
-    const durationNum = rawDuration === undefined || rawDuration === null || rawDuration === '' ? NaN : Number(rawDuration)
-    motion.applyModeDraft(targetMode, {
-      prompt: task.prompt || meta.prompt || '',
-      aspectRatio: meta.aspect_ratio || motion.effectiveParams.aspectRatio,
-      resolution: meta.resolution || motion.effectiveParams.resolution,
-      ...(Number.isFinite(durationNum) ? { durationSec: durationNum } : {}),
-      ...(typeof meta.sound === 'boolean' ? { sound: meta.sound } : {}),
-      ...(Array.isArray(meta.subject_image_urls) ? { characterUrls: meta.subject_image_urls } : {}),
-      ...(targetMode !== 'recreate' && typeof meta.video_url === 'string' ? { videoUrl: meta.video_url } : {}),
-    })
-    setSurface('motion')
-    setMobilePane('sidebar')
-  }
-
-  const handleModelUpdate = async (role, modelId, groupId) => {
-    setBusyModelSave(true)
-    try {
-      const updated = await api.updateModelConfig({ roles: { [role]: { model: modelId, group: groupId } } })
-      setOverview((prev) => (prev
-        ? { ...prev, modelConfig: updated, ...(updated.mediaContracts ? { mediaContracts: updated.mediaContracts } : {}) }
-        : prev))
-    } catch (err) {
-      notifyError(err, 'Request failed')
-    } finally {
-      setBusyModelSave(false)
-    }
-  }
-
-  const handleModelReset = async (roles) => {
-    setBusyModelSave(true)
-    try {
-      const updated = await api.resetModelConfig(roles)
-      setOverview((prev) => (prev
-        ? { ...prev, modelConfig: updated, ...(updated.mediaContracts ? { mediaContracts: updated.mediaContracts } : {}) }
-        : prev))
-    } catch (err) {
-      notifyError(err, 'Request failed')
-    } finally {
-      setBusyModelSave(false)
-    }
-  }
-
-  const activePickerContext = useMemo(() => {
-    if (!pickerState) return null
-    if (pickerState.target === 'builderRef') {
-      return {
-        target: 'design',
-        onlyText: false,
-        slotContract: designImageContract,
-      }
-    }
-    return {
-      target: motion.mode,
-      onlyText: motion.mode === 'recreate' ? Boolean(motion.draft.onlyText) : false,
-      slotContract: pickerState.kind === 'video' ? motion.surfaceContract?.video : motion.surfaceContract?.image,
-    }
-  }, [pickerState, designImageContract, motion.mode, motion.draft.onlyText, motion.surfaceContract])
-
-  const applyPickedItemsForTarget = (target, items = []) => {
-    const list = Array.isArray(items) ? items.filter((item) => item?.url) : []
-    if (!target || !list.length) return
-    const metaEntries = list.filter((item) => item.mime || item.sizeBytes != null || item.size != null)
-    if (metaEntries.length > 0) {
-      setUploadedMetaMap((prev) => {
-        const next = { ...prev }
-        for (const item of metaEntries) {
-          next[item.url] = {
-            mime: item.mime || '',
-            sizeBytes: item.sizeBytes ?? item.size ?? undefined,
+      const res = await fetch('/omnimux/influencer/config', { cache: 'no-store' })
+      if (res.ok) {
+        const json = await res.json()
+        if (json?.siteBaseUrl) {
+          nextConfig = {
+            siteBaseUrl: json.siteBaseUrl,
+            embedUrl: json.embedUrl || `${json.siteBaseUrl}/influencer?embed=desktop`,
           }
+          setConfig(nextConfig)
         }
-        return next
-      })
-    }
-    if (target === 'builderRef') {
-      builder.setReferenceImage(list[0].url)
-    } else if (target === 'motionVideo') {
-      motion.updateCurrent({ videoUrl: list[0].url })
-    } else if (target === 'motionChar') {
-      const batchRes = motion.addCharacterUrls(list.map((item) => item.url))
-      if (batchRes?.errorResult?.code) {
-        notify(formatContractErrorMessage(t, batchRes.errorResult), true)
-      }
-    }
-  }
-
-  const handlePickResult = (url, itemMeta = null) => {
-    if (!url) return
-    applyPickedItemsForTarget(pickerState?.target, [{ ...(itemMeta || {}), url }])
-  }
-
-  const handlePickItems = (items = []) => {
-    applyPickedItemsForTarget(pickerState?.target, items)
-  }
-
-  const handleUseInMotion = (url) => {
-    const res = motion.addCharacterUrl(url)
-    setSurface('motion')
-    setMobilePane('sidebar')
-    if (res?.added === false && res.code) {
-      notify(formatContractErrorMessage(t, res), true)
-    }
-  }
-
-  const handleNativeFilePick = async (kind, fallbackOpenInput = null) => {
-    const sessionId = pickerSessionRef.current
-    const targetAtStart = pickerState?.target
-    const pickerContextAtStart = activePickerContext
-    try {
-      const res = await api.pickFile(kind, pickerContextAtStart ? {
-        target: pickerContextAtStart.target,
-        onlyText: pickerContextAtStart.onlyText,
-      } : {})
-      if (pickerSessionRef.current !== sessionId) return
-      if (!res?.cancelled && res?.item?.url) {
-        applyPickedItemsForTarget(targetAtStart, [res.item])
-        updatePickerState(null)
-        loadOverview()
       }
     } catch (err) {
-      if (pickerSessionRef.current !== sessionId) return
-      const shouldFallbackBrowser = err?.status === 503 || [
-        'hub-unavailable',
-        'picker-unavailable',
-        'picker-update-required',
-      ].includes(err?.code)
-      if (shouldFallbackBrowser && typeof fallbackOpenInput === 'function') {
-        fallbackOpenInput()
-        return
-      }
-      notifyError(err, 'File upload failed. Please try again.')
-    }
-  }
-
-  const handleDirectUpload = async (filesOrFile, kind) => {
-    const rawFiles = Array.isArray(filesOrFile) ? filesOrFile : [filesOrFile]
-    const files = rawFiles.filter(Boolean)
-    if (!files.length) return
-    const sessionId = pickerSessionRef.current
-    const targetAtStart = pickerState?.target
-    const pickerContextAtStart = activePickerContext
-    const isMultiTarget = targetAtStart === 'motionChar'
-    const cap = isMultiTarget ? pickerContextAtStart?.slotContract?.max : 1
-    const occupiedAtStart = isMultiTarget ? (motion.draft.characterUrls || []).length : 0
-    const remaining = cap == null ? files.length : Math.max(0, cap - occupiedAtStart)
-
-    let lastErrorMsg = ''
-    const validFiles = []
-    for (const file of files) {
-      if (pickerContextAtStart?.slotContract) {
-        const preCheck = validateMediaAsset(
-          { mime: file.type, name: file.name, sizeBytes: file.size },
-          pickerContextAtStart.slotContract,
-          { kind, viaBrowserUpload: true },
-        )
-        if (!preCheck.valid) {
-          if (!lastErrorMsg) lastErrorMsg = formatContractErrorMessage(t, preCheck)
-          continue
-        }
-      }
-      validFiles.push(file)
+      console.warn('omnimux-influencer: config fetch failed', err?.message)
     }
 
-    if (isMultiTarget && remaining <= 0) {
-      notify(formatContractErrorMessage(t, {
-        code: 'image-count-exceeded',
-        params: { count: occupiedAtStart + Math.max(1, validFiles.length), max: cap },
-      }), true)
+    if (!isElectronEmbed) {
+      setStatus('browser-fallback')
       return
     }
 
-    if (isMultiTarget && cap != null && validFiles.length > remaining && !lastErrorMsg) {
-      lastErrorMsg = formatContractErrorMessage(t, {
-        code: 'image-count-exceeded',
-        params: { count: occupiedAtStart + validFiles.length, max: cap },
-      })
-    }
-
-    const queuedFiles = isMultiTarget ? validFiles.slice(0, remaining) : validFiles.slice(0, 1)
-    const uploadedItems = []
-    for (const file of queuedFiles) {
-      if (pickerSessionRef.current !== sessionId) return
-      try {
-        const dataUrlOrBase64 = await readFileAsDataUrl(file)
-        if (pickerSessionRef.current !== sessionId) return
-        const res = await api.uploadFile({
-          dataUrlOrBase64,
-          mimeType: file.type,
-          filename: file.name,
-          kind,
-          ...(pickerContextAtStart ? {
-            target: pickerContextAtStart.target,
-            onlyText: pickerContextAtStart.onlyText,
-          } : {}),
-        })
-        if (pickerSessionRef.current !== sessionId) return
-        if (res?.item?.url) {
-          uploadedItems.push(res.item)
+    const rawRect = normalizeBounds(viewportRef.current?.getBoundingClientRect?.())
+    const rect = rawRect && rawRect.width >= 20 && rawRect.height >= 20
+      ? rawRect
+      : {
+          x: 0,
+          y: 0,
+          width: 960,
+          height: 700,
         }
-      } catch (err) {
-        if (pickerSessionRef.current !== sessionId) return
-        lastErrorMsg = err?.message || t('Upload failed. Please try again.')
+    setStatus('loading')
+    setErrorMessage('')
+    try {
+      const result = forceReload && openedRef.current
+        ? (visibleRef.current && rawRect && rawRect.width >= 20 && rawRect.height >= 20
+            ? await omnimuxWeb.reload(rawRect)
+            : await omnimuxWeb.reload())
+        : await omnimuxWeb.open(rect, {
+            siteBaseUrl: nextConfig.siteBaseUrl,
+            visible: visibleRef.current && !hasVisibleModalOverlay(),
+          })
+      if (result && result.ok === false) {
+        setStatus('error')
+        setErrorMessage(result.error || translateRef.current('embedError', '无法加载角色工作台'))
+        return
+      }
+      openedRef.current = true
+      setStatus('ready')
+      syncBoundsRef.current()
+    } catch (err) {
+      setStatus('error')
+      setErrorMessage(err instanceof Error ? err.message : translateRef.current('embedError', '无法加载角色工作台'))
+    }
+  }, [isElectronEmbed, omnimuxWeb])
+
+  useEffect(() => {
+    if (!everOpened) return undefined
+    void openEmbedded(false)
+    return () => {
+      if (isElectronEmbed && openedRef.current) {
+        void omnimuxWeb.setVisible?.(false)
       }
     }
-    if (pickerSessionRef.current !== sessionId) return
-    if (uploadedItems.length > 0) {
-      applyPickedItemsForTarget(targetAtStart, uploadedItems)
-      updatePickerState(null)
-      loadOverview()
-    }
-    if (lastErrorMsg) {
-      notify(lastErrorMsg, true)
-    }
-  }
+  }, [everOpened, openEmbedded, isElectronEmbed, omnimuxWeb])
 
-  const handleSaveToAssetLibrary = async (task) => {
-    try {
-      await api.saveToAssetLibrary({ taskId: task.task_id })
-      void loadOverview()
-      notify(t('Saved to asset library'), false)
-    } catch (err) {
-      notifyError(err, 'Request failed')
-    }
-  }
+  useEffect(() => {
+    if (!everOpened) return
+    syncBoundsAndVisibility()
+  }, [everOpened, visible, syncBoundsAndVisibility])
 
-  const handleSaveLocalPreset = async (task) => {
-    try {
-      const meta = parseTaskMeta(task)
-      const res = await api.saveLocalPreset({
-        name: meta.brief || task.prompt?.slice(0, 32) || task.task_id,
-        tier: meta.tier || 'normal',
-        selection: meta.selection || {},
-        brief: meta.brief || '',
-        previewUrl: task.outputUrl || '',
-        outputPath: task.outputPath || '',
+  useEffect(() => {
+    if (!isElectronEmbed || !everOpened) return undefined
+
+    let rafId = 0
+    const scheduleSync = () => {
+      if (rafId) return
+      rafId = typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(() => {
+            rafId = 0
+            syncBoundsAndVisibility()
+          })
+        : setTimeout(() => {
+            rafId = 0
+            syncBoundsAndVisibility()
+          }, 0)
+    }
+
+    const el = viewportRef.current
+    const ro = typeof ResizeObserver === 'function' && el
+      ? new ResizeObserver(scheduleSync)
+      : null
+    if (ro && el) ro.observe(el)
+
+    const io = typeof IntersectionObserver === 'function' && el
+      ? new IntersectionObserver(scheduleSync)
+      : null
+    if (io && el) io.observe(el)
+
+    const mo = typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.body
+      ? new MutationObserver(scheduleSync)
+      : null
+    if (mo && document.body) {
+      mo.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['open', 'aria-modal', 'aria-hidden', 'hidden', 'style', 'class'],
       })
-      if (res?.preset) {
-        setOverview((prev) => (prev ? { ...prev, localPresets: [res.preset, ...(prev.localPresets || [])] } : prev))
-        notify(t('Saved as local preset'), false)
+    }
+
+    window.addEventListener('resize', scheduleSync)
+    document.addEventListener('visibilitychange', scheduleSync)
+
+    return () => {
+      if (rafId) {
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
+        else clearTimeout(rafId)
       }
-    } catch (err) {
-      notifyError(err, 'Request failed')
+      ro?.disconnect()
+      io?.disconnect()
+      mo?.disconnect()
+      window.removeEventListener('resize', scheduleSync)
+      document.removeEventListener('visibilitychange', scheduleSync)
     }
-  }
+  }, [isElectronEmbed, everOpened, syncBoundsAndVisibility])
 
-  const handleDeleteLocalPreset = async (id) => {
-    try {
-      await api.deleteLocalPreset(id)
-      setOverview((prev) => (prev ? { ...prev, localPresets: (prev.localPresets || []).filter((p) => p.id !== id) } : prev))
-    } catch (err) {
-      notifyError(err, 'Request failed')
+  useEffect(() => {
+    if (!isElectronEmbed || typeof window === 'undefined') return undefined
+
+    const stopAction = typeof omnimuxWeb.onAction === 'function'
+      ? omnimuxWeb.onAction((action) => deliverActionToChat(action))
+      : undefined
+
+    const hubEvents = window.__omnimuxHubEvents
+    const unsubCreate = hubEvents?.subscribe?.('omnimux:influencer:task-created', (ev) => {
+      void omnimuxWeb.notifyTaskEvent?.({
+        type: 'task-created',
+        ...(ev?.payload?.taskId ? { taskId: String(ev.payload.taskId) } : {}),
+        ...(ev?.payload?.kind ? { action: String(ev.payload.kind) } : {}),
+      })
+    })
+    const unsubUpdate = hubEvents?.subscribe?.('omnimux:influencer:task-updated', (ev) => {
+      void omnimuxWeb.notifyTaskEvent?.({
+        type: 'task-updated',
+        ...(ev?.payload?.taskId ? { taskId: String(ev.payload.taskId) } : {}),
+        ...(ev?.payload?.kind ? { action: String(ev.payload.kind) } : {}),
+      })
+    })
+
+    const unsubAuth = window.__omnimuxAuth?.subscribeIdentity?.(() => {
+      if (!openedRef.current) return
+      void openEmbedded(true)
+    })
+
+    return () => {
+      stopAction?.()
+      unsubCreate?.()
+      unsubUpdate?.()
+      unsubAuth?.()
     }
-  }
+  }, [isElectronEmbed, omnimuxWeb, openEmbedded])
 
-  const handleDeleteConfirm = async (taskId) => {
-    setBusyDelete(true)
-    try {
-      await api.deleteTask(taskId)
-      setDeleteTargetId('')
-      if (previewTarget?.task?.task_id === taskId) setPreviewTarget(null)
-      if (mvTarget?.parent?.task_id === taskId) setMvTarget(null)
-      overviewSeqRef.current += 1
-      setOverview((prev) => (prev ? { ...prev, tasks: (prev.tasks || []).filter((x) => x.task_id !== taskId && x.parent_task_id !== taskId) } : prev))
-    } catch (err) {
-      notifyError(err, 'Request failed')
-    } finally {
-      setBusyDelete(false)
-    }
-  }
+  const browserUrl = `${String(config.siteBaseUrl || 'https://omnimux.ai').replace(/\/+$/, '')}/influencer`
 
-  const handleRetryTask = async (taskId) => {
-    if (!taskId || retryingTaskIdsRef.current.has(taskId)) return
-    retryingTaskIdsRef.current.add(taskId)
-    if (canSwitchHistoryImmediately()) ensureHistoryTab()
-    try {
-      const res = await api.retryTask(taskId)
-      mergeCreatedTask(res.task)
-      ensureHistoryTab()
-      void loadOverview({ silent: true })
-    } catch (err) {
-      notifyError(err, 'Request failed')
-    } finally {
-      retryingTaskIdsRef.current.delete(taskId)
-    }
-  }
+  if (!everOpened) return null
 
-  if (!everOpened && !visible) return null
-
-  const delistedCount = Object.values(overview?.modelConfig?.roles || {}).filter((r) => r.status === 'delisted').length
-  const auth = overview?.auth
-  const authSignedIn = Boolean(auth?.logged_in ?? auth?.authenticated)
-
-  const tabItems = [
-    { id: 'explore', label: t('Explore') },
-    { id: 'history', label: t('History') },
-    { id: 'models', label: t('Model settings'), badge: delistedCount > 0 ? delistedCount : undefined },
-  ]
-
-  return (
-    <div
-      className="omnimux-influencer-stage"
-      data-visible={visible ? 'true' : 'false'}
-      style={everOpened && !visible ? { display: 'none' } : undefined}
-    >
-      <div className="omnimux-influencer-stage-body" data-mobile-pane={mobilePane}>
-        {/* Left Sidebar Shell */}
-        <aside className="inf-sidebar" aria-label={t('title')}>
-          <div className="inf-side-head">
-            <div className="inf-side-heading-row">
-              <h2 className="inf-side-heading">{t('Character studio')}</h2>
-              {auth && !authSignedIn ? (
-                <Badge variant="warning" size="sm">{t('Hub not signed in')}</Badge>
-              ) : null}
-            </div>
-            <div className="inf-seg" role="radiogroup" aria-label={t('Creation mode')}>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="inf-seg-btn"
-                data-active={surface === 'design' ? 'true' : 'false'}
-                role="radio"
-                aria-checked={surface === 'design'}
-                onClick={() => setSurface('design')}
-              >
-                {t('Character design')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="inf-seg-btn"
-                data-active={surface === 'motion' ? 'true' : 'false'}
-                role="radio"
-                aria-checked={surface === 'motion'}
-                onClick={() => setSurface('motion')}
-              >
-                {t('Motion video')}
-              </Button>
-            </div>
-          </div>
-
-          {surface === 'design' ? (
-            <BuilderPanel
-              t={t}
-              builder={builder}
-              taxonomy={taxonomy}
-              busy={busySheet || loading}
-              designImageContract={designImageContract}
-              designMediaValidation={designMediaValidation}
-              onPickReference={() => updatePickerState({ kind: 'image', target: 'builderRef' })}
-              onGenerate={handleGenerateCharacter}
-            />
-          ) : (
-            <MotionPanel
-              t={t}
-              motion={motion}
-              busy={busyMotion || loading}
-              planningBusy={busyPlan}
-              onOpenCharPicker={() => updatePickerState({ kind: 'image', target: 'motionChar' })}
-              onOpenVideoPicker={() => updatePickerState({ kind: 'video', target: 'motionVideo' })}
-              onOpenStyleModal={() => setStyleModalOpen(true)}
-              onPlanMotion={handlePlanMotion}
-              onPlanRecreate={handlePlanRecreate}
-              onCancelRecreate={handleCancelRecreate}
-              onGenerateMotion={handleGenerateMotion}
-            />
-          )}
-        </aside>
-
-        {/* Right Main Stage */}
-        <main className="inf-main">
-          <div className="inf-tabs-bar omx-stage-sticky">
-            <Tabs
-              variant="pill"
-              size="sm"
-              items={tabItems}
-              activeId={rightTab}
-              onChange={(id) => setRightTab(id)}
-            />
-          </div>
-
-          <div className="inf-main-scroll">
-            {rightTab === 'explore' ? (
-              <ExplorePanel
-                t={t}
-                presets={overview?.presets}
-                motionExplore={overview?.motionExplore}
-                localPresets={overview?.localPresets || []}
-                onSelectPreset={(preset) => setPresetModal(preset)}
-                onSelectMotionExplore={(item) => setMotionPresetModal(item)}
-              />
-            ) : null}
-
-            {rightTab === 'history' ? (
-              <HistoryPanel
-                t={t}
-                tasks={tasks}
-                taxonomy={taxonomy}
-                onOpenPreview={(task, child) => setPreviewTarget({ task, child })}
-                onOpenMultiView={(task, child) => setMvTarget({ parent: task, child })}
-                onGenerateMultiView={handleGenerateMultiView}
-                onUseInMotion={handleUseInMotion}
-                onDeleteTask={(id) => setDeleteTargetId(id)}
-                onRetryTask={handleRetryTask}
-              />
-            ) : null}
-
-            {rightTab === 'models' ? (
-              <ModelConfigPanel
-                t={t}
-                auth={overview?.auth}
-                modelConfig={overview?.modelConfig}
-                saving={busyModelSave}
-                onSelectRoleModel={handleModelUpdate}
-                onSelectRoleGroup={handleModelUpdate}
-                onResetDefaults={handleModelReset}
-              />
-            ) : null}
-          </div>
-        </main>
-
-        {/* Responsive 4-Tab Mobile Bottom Nav (<768px) */}
-        <nav className="inf-mobile-nav" aria-label={t('Navigation')}>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="inf-mobile-btn"
-            data-active={mobilePane === 'sidebar' ? 'true' : 'false'}
-            onClick={() => setMobilePane('sidebar')}
-          >
-            {t('Create')}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="inf-mobile-btn"
-            data-active={mobilePane === 'main' && rightTab === 'explore' ? 'true' : 'false'}
-            onClick={() => { setRightTab('explore'); setMobilePane('main') }}
-          >
-            {t('Explore')}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="inf-mobile-btn"
-            data-active={mobilePane === 'main' && rightTab === 'history' ? 'true' : 'false'}
-            onClick={() => { setRightTab('history'); setMobilePane('main') }}
-          >
-            {t('History')}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="inf-mobile-btn"
-            data-active={mobilePane === 'main' && rightTab === 'models' ? 'true' : 'false'}
-            onClick={() => { setRightTab('models'); setMobilePane('main') }}
-          >
-            {t('Model settings')}
-          </Button>
-        </nav>
-      </div>
-
-      {/* Dialogs & Pickers */}
-      <ReferencePickerModal
-        t={t}
-        open={Boolean(pickerState)}
-        kind={pickerState?.kind || 'image'}
-        slotContract={activePickerContext?.slotContract}
-        references={overview?.references}
-        multiple={pickerState?.target === 'motionChar'}
-        maxSelect={pickerState?.target === 'motionChar' ? (activePickerContext?.slotContract?.max ?? undefined) : 1}
-        alreadySelectedUrls={pickerState?.target === 'motionChar' ? (motion.draft.characterUrls || []) : []}
-        onClose={() => updatePickerState(null)}
-        onPickUrl={handlePickResult}
-        onConfirmItems={handlePickItems}
-        onTriggerNativePick={handleNativeFilePick}
-        onDirectUpload={handleDirectUpload}
-      />
-
-      <HistoryPreviewDialog
-        t={t}
-        open={Boolean(livePreviewTarget)}
-        task={livePreviewTarget?.task}
-        multiViewChild={livePreviewTarget?.child}
-        onClose={() => setPreviewTarget(null)}
-        onGenerateMultiView={handleGenerateMultiView}
-        onUseInMotion={handleUseInMotion}
-        onRegenerate={handleRegenerateVideo}
-        onSaveToAssetLibrary={handleSaveToAssetLibrary}
-        onSaveLocalPreset={handleSaveLocalPreset}
-        onDeleteTask={(id) => setDeleteTargetId(id)}
-        onFullscreen={(url, video) => setFullscreenMedia({ url, video })}
-      />
-
-      <PresetPreviewDialog
-        t={t}
-        taxonomy={taxonomy}
-        open={Boolean(presetModal)}
-        preset={presetModal}
-        onClose={() => setPresetModal(null)}
-        onApply={(preset) => {
-          builder.applyPreset(preset)
-          setSurface('design')
-          setMobilePane('sidebar')
-        }}
-        onRemoveLocal={handleDeleteLocalPreset}
-      />
-
-      <MotionPresetDialog
-        t={t}
-        open={Boolean(motionPresetModal)}
-        item={motionPresetModal}
-        onClose={() => setMotionPresetModal(null)}
-        onApplyMotion={(item) => {
-          motion.applyMotionPreset(item)
-          setSurface('motion')
-          setMobilePane('sidebar')
-        }}
-        onApplyRecreate={(item) => {
-          motion.applyRecreatePreset(item)
-          setSurface('motion')
-          setMobilePane('sidebar')
-        }}
-      />
-
-      <MotionStyleDialog
-        t={t}
-        open={styleModalOpen}
-        styles={overview?.visualStyles || []}
-        selectedId={motion.draft.styleId}
-        onClose={() => setStyleModalOpen(false)}
-        onSelect={(id) => motion.updateCurrent({ styleId: id })}
-      />
-
-      <MultiViewDialog
-        t={t}
-        open={Boolean(liveMvTarget)}
-        parentTask={liveMvTarget?.parent}
-        childTask={liveMvTarget?.child}
-        busy={busyMultiView}
-        onClose={() => setMvTarget(null)}
-        onGenerate={handleGenerateMultiView}
-        onUseInMotion={handleUseInMotion}
-        onSaveToAssetLibrary={handleSaveToAssetLibrary}
-      />
-
-      <DeleteConfirmDialog
-        t={t}
-        taskId={deleteTargetId}
-        busy={busyDelete}
-        onClose={() => setDeleteTargetId('')}
-        onConfirm={handleDeleteConfirm}
-      />
-
-      <FullscreenPreviewDialog
-        t={t}
-        open={Boolean(fullscreenMedia)}
-        media={fullscreenMedia}
-        onClose={() => setFullscreenMedia(null)}
-      />
-
-      {toast ? (
-        <div className="inf-toast" role="status" data-error={toast.isError ? 'true' : 'false'}>
-          <IconAlert size={14} />
-          <span>{toast.message}</span>
-          <IconButton size="xs" variant="ghost" aria-label={t('Close')} onClick={() => setToast(null)}>
-            <IconClose size={11} />
-          </IconButton>
-        </div>
-      ) : null}
-    </div>
+  return createElement(
+    'div',
+    {
+      className: 'omnimux-influencer-stage',
+      'data-testid': 'omnimux-influencer-stage',
+      'data-visible': visible ? 'true' : 'false',
+      hidden: !visible,
+      style: visible ? undefined : { display: 'none' },
+    },
+    createElement('div', { className: 'omx-stage-sticky omnimux-influencer-stage-header' }),
+    createElement(
+      'div',
+      {
+        ref: viewportRef,
+        className: 'omnimux-influencer-stage-body',
+        'data-testid': 'omnimux-influencer-viewport',
+      },
+      status === 'loading'
+        ? createElement(
+            'div',
+            { className: 'omnimux-influencer-status-box', role: 'status', 'aria-busy': 'true' },
+            createElement('div', { className: 'omnimux-influencer-status-text' }, translate('loading', '正在连接云端角色工作台...')),
+          )
+        : status === 'error'
+          ? createElement(
+              'div',
+              { className: 'omnimux-influencer-status-box', role: 'alert' },
+              createElement(
+                'div',
+                { className: 'omnimux-influencer-status-text' },
+                errorMessage || translate('embedError', '无法加载角色工作台'),
+              ),
+              createElement(
+                'div',
+                { className: 'omnimux-influencer-actions' },
+                createElement(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'omnimux-influencer-btn omnimux-influencer-btn-primary',
+                    onClick: () => { void openEmbedded(true) },
+                  },
+                  translate('retry', '重试'),
+                ),
+                createElement(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'omnimux-influencer-btn',
+                    onClick: () => { window.open(browserUrl, '_blank', 'noopener,noreferrer') },
+                  },
+                  translate('openInBrowser', '在浏览器中打开'),
+                ),
+              ),
+            )
+          : status === 'browser-fallback'
+            ? createElement(
+                'div',
+                { className: 'omnimux-influencer-status-box' },
+                createElement(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'omnimux-influencer-btn omnimux-influencer-btn-primary',
+                    onClick: () => { window.open(browserUrl, '_blank', 'noopener,noreferrer') },
+                  },
+                  translate('openInBrowser', '在浏览器中打开'),
+                ),
+              )
+            : null,
+    ),
   )
 }

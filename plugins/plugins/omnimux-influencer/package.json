@@ -18,13 +18,9 @@
   "files": [
     "src",
     "lib/client.js",
-    "lib/generation-core.js",
     "lib/host-kit.js",
-    "assets",
-    "data",
     "locale",
     "scripts/build-client.mjs",
-    "skills",
     "cordis.patch.yml",
     "dsh.manifest.json",
     "README.md",
@@ -34,7 +30,7 @@
   "scripts": {
     "build": "node scripts/build-client.mjs",
     "prepare": "npm run build",
-    "test": "node --test src/*.test.js src/domain/*.test.js src/client/*.test.js ../../tests/integration/influencer-assets-sync.test.mjs",
+    "test": "node --test src/*.test.js src/client/*.test.js ../../tests/integration/influencer-assets-sync.test.mjs",
     "prepublishOnly": "node ../../scripts/verify-publish-source.mjs ."
   },
   "dsh": {
@@ -72,5 +68,5 @@
     "esbuild": "^0.25.0"
   },
   "license": "SEE LICENSE IN LICENSE",
-  "description": "Design virtual characters, multi-view turnarounds, and motion videos."
+  "description": "Cloud-connected Character Studio for virtual characters, multi-view turnarounds, styling, and motion videos."
 }

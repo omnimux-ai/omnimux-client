@@ -124,7 +124,7 @@ test('real repository passes verifySkillQuality with full Q1-Q6 coverage and zer
   const result = verifySkillQuality({ pluginsRoot: REPO_PLUGINS_ROOT })
   assert.equal(result.ok, true, `unexpected errors: ${JSON.stringify(result.errors, null, 2)}`)
   assert.equal(result.errors.length, 0)
-  assert.ok(result.summary.skillCount >= 60, `expected >= 60 skills, got ${result.summary.skillCount}`)
+  assert.ok(result.summary.skillCount >= 55, `expected >= 55 skills, got ${result.summary.skillCount}`)
   assert.ok(result.summary.expertCount >= 10, `expected >= 10 experts, got ${result.summary.expertCount}`)
   assert.ok(result.summary.domainCount >= 15, `expected >= 15 domains, got ${result.summary.domainCount}`)
   assert.ok(result.summary.registeredToolCount >= 200)
@@ -380,7 +380,7 @@ test('CLI supports --plugins-root and --json with deterministic exit codes', () 
   assert.equal(passRun.status, 0, passRun.stderr)
   const parsed = JSON.parse(passRun.stdout)
   assert.equal(parsed.ok, true)
-  assert.ok(parsed.summary.skillCount >= 60)
+  assert.ok(parsed.summary.skillCount >= 55)
 
   const failRoot = createSyntheticPluginsRoot({
     skillMarkdown: '---\nname: mismatch\ndescription: fail\n---\n# Fail\n',

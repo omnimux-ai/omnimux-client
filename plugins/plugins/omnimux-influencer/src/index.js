@@ -1,256 +1,266 @@
-import { InfluencerError } from './errors.js'
-import { createInfluencerService } from './service.js'
-import { registerInfluencerRoutes } from './http-routes.js'
-import { registerInfluencerSkills } from './skills-registry.js'
 import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
+import { createInfluencerGatewayService } from './gateway-service.js'
+import { registerInfluencerRoutes } from './http-routes.js'
 
 export const name = 'omnimux-influencer'
 export const inject = ['tools', 'systemPrompt']
 
 export const INFLUENCER_TOOL_NAMES = Object.freeze([
   'influencer_get_overview',
-  'influencer_set_model_config',
   'influencer_generate_character',
   'influencer_generate_multiview',
-  'influencer_plan_motion_prompt',
+  'influencer_generate_styling',
   'influencer_plan_recreate',
+  'influencer_inspect_video',
   'influencer_generate_motion',
+  'influencer_upscale',
   'influencer_list_tasks',
   'influencer_save_asset',
-  'influencer_delete_task',
 ])
 
-const INFLUENCER_SYSTEM_PROMPT = `This workspace includes OmniMux Character Studio (omnimux-influencer).
-Use influencer_* tools to inspect character taxonomy & Hub model eligibility, configure per-role models/channel groups, generate character sheets (auto-saved to Asset Library type: character) and 16:9 multi-view turnarounds (auto-attached to the character asset), plan motion/replace/recreate prompts via Hub headlessSkill, render motion videos, idempotently sync or save local presets, and manage task history.
-Deleting history tasks with influencer_delete_task requires confirm: true.`
-
 export function apply(ctx, config = {}) {
-  const getService = (serviceName) => ctx.get?.(serviceName)
-  const service = createInfluencerService({
-    home: config.home,
-    rootDir: config.rootDir,
-    getService,
-    logger: ctx.logger,
-    resolver: config.resolver,
+  const service = createInfluencerGatewayService({
+    ...config,
+    getService: (serviceName) => ctx.get?.(serviceName),
+    logger: ctx.logger ?? console,
   })
 
-  if (typeof service.runner?.startRecoverySubscription === 'function') {
-    const disposeRecovery = service.runner.startRecoverySubscription()
-    if (typeof ctx.effect === 'function' && typeof disposeRecovery === 'function') {
-      ctx.effect(() => disposeRecovery, 'omnimux-influencer: hubEvents recovery')
-    }
-  }
-  if (typeof ctx.effect === 'function' && typeof service.runner?.cancelAll === 'function') {
-    ctx.effect(() => () => service.runner.cancelAll(), 'omnimux-influencer: runner cleanup')
+  if (typeof ctx.provide === 'function') {
+    ctx.provide('influencerService', service)
   }
 
-  const mountHttp = (httpCtx) => {
-    const webServer = httpCtx.webServer ?? httpCtx.get?.('webServer')
-    if (!webServer || typeof webServer.register !== 'function') return
-    const mount = () => registerInfluencerRoutes(webServer, service, ctx.logger, {
-      getConnection: () => httpCtx.get?.('connection') ?? ctx.get?.('connection'),
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['webServer'], (inner) => {
+      const server = inner.webServer ?? inner.get?.('webServer')
+      if (!server || typeof server.register !== 'function') return
+      const disposer = registerInfluencerRoutes(server, service, {
+        getConnection: () => inner.get?.('connection') ?? ctx.get?.('connection'),
+      })
+      if (typeof inner.effect === 'function') inner.effect(() => disposer, 'omnimux-influencer: http')
+      else if (typeof ctx.effect === 'function') ctx.effect(() => disposer, 'omnimux-influencer: http')
     })
-    if (typeof httpCtx.effect === 'function') httpCtx.effect(mount, 'omnimux-influencer: http routes')
-    else mount()
   }
 
-  if (typeof ctx.inject === 'function') ctx.inject(['webServer'], mountHttp)
-  else mountHttp(ctx)
-
-  registerInfluencerSkills(ctx)
-
-  const promptService = ctx.systemPrompt ?? ctx.get?.('systemPrompt')
-  if (promptService && typeof promptService.section === 'function') {
-    const regPrompt = () => promptService.section({
-      name: 'influencer:ops',
-      order: 74,
-      text: INFLUENCER_SYSTEM_PROMPT,
-    })
-    if (typeof ctx.effect === 'function') ctx.effect(regPrompt, 'influencer.ops')
-    else regPrompt()
-  }
-
-  const tools = ctx.tools ?? ctx.get?.('tools')
+  const tools = ctx.tools
   if (tools && typeof tools.register === 'function') {
-    const toolDisposers = []
-    const track = (dispose) => {
-      if (typeof dispose === 'function') toolDisposers.push(dispose)
+    const track = (disposer, toolName) => {
+      if (typeof disposer === 'function' && typeof ctx.effect === 'function') {
+        ctx.effect(() => disposer, `omnimux-influencer: ${toolName}`)
+      }
     }
 
     track(tools.register({
       name: 'influencer_get_overview',
-      description: 'Get Character Studio taxonomy, presets, motion explore catalogue, Hub model catalog eligibility, active 5-role model config, local presets, and tasks.',
+      description: 'Read cloud Character Studio options, trait taxonomy, styling categories, and recent cloud tasks.',
       parameters: objectParams({
-        section: { type: 'string', enum: ['all', 'model_config'], description: 'Optional slice filter' },
+        tier: { type: 'string', description: 'Optional character tier filter (normal | freak | total | cats | dogs)' },
+        locale: { type: 'string', description: 'Optional taxonomy locale (zh | en)' },
+        includeStyles: { type: 'boolean', description: 'Also fetch cloud styling categories/templates' },
+        includeRecentTasks: { type: 'boolean', description: 'Also fetch recent cloud tasks (default true)' },
       }),
       output: jsonOut,
-      execute: async (args) => (
-        args?.section === 'model_config' ? service.getModelConfig() : service.getOverview()
-      ),
-    }))
-
-    track(tools.register({
-      name: 'influencer_set_model_config',
-      description: 'Update or reset per-role model & channel group selections (sheetImage, motionVideo, recreateImage, motionPlanner, recreatePlanner).',
-      parameters: objectParams({
-        reset: { type: 'boolean', description: 'Reset specified or all roles to Hub defaults' },
-        roles: { type: 'object', description: 'Map of role -> { model, group }' },
-        resetRoles: { type: 'array', items: { type: 'string' }, description: 'Role names to reset when reset=true' },
-        siteOrigin: { type: 'string', description: 'Optional OmniMux site origin for resolving catalog media paths' },
-      }),
-      output: jsonOut,
-      execute: async (args) => (
-        args?.reset === true
-          ? service.resetModelConfig(args.resetRoles)
-          : service.updateModelConfig({ roles: args?.roles, siteOrigin: args?.siteOrigin })
-      ),
-    }))
+      execute: (args, exec) => service.getOverview(args, exec),
+    }), 'influencer_get_overview')
 
     track(tools.register({
       name: 'influencer_generate_character',
-      description: 'Generate a character sheet (studio portrait + full body) via Hub imageGenerate and automatically ingest it into Asset Library (type: character).',
+      description: 'Create a cloud character design or turnaround sheet via /api/influencer/v1/characters (uploads local paths or asset:<id> references automatically; waits & auto-syncs completed character sheets to local Asset Library by default).',
       parameters: objectParams({
-        tier: { type: 'string', enum: ['normal', 'freak', 'total', 'cats', 'dogs'] },
-        selection: { type: 'object', description: 'Category -> option ID array selection map' },
-        brief: { type: 'string', description: 'Additional direction prompt' },
-        referenceImage: { type: 'string', description: 'Optional reference image path or URL' },
-        wait: { type: 'boolean', description: 'Wait for completion (true by default); pass false to return immediately with the created RUNNING task' },
+        tier: { type: 'string', description: 'Character tier: normal | freak | total | cats | dogs' },
+        selection: { type: 'object', description: 'Trait selection map (categoryId -> optionId[])' },
+        brief: { type: 'string', description: 'Character brief description' },
+        prompt: { type: 'string', description: 'Prompt text when using design model flow' },
+        image_url: { type: 'string', description: 'Single reference image URL, local path, or asset:<id>' },
+        reference_images: {
+          type: 'array',
+          description: 'Up to 4 reference images with optional slot (front | half | full | side_full)',
+          items: { type: 'object' },
+        },
+        model: { type: 'string', description: 'Cloud image model identifier' },
+        model_version: { type: 'string', description: 'flare | sunburst (only for gpt-image-2.6)' },
+        view_mode: { type: 'string', description: 'portrait | expression_4 | dual_sheet | turnaround_3 | multiview_8' },
+        aspect_ratio: { type: 'string', description: 'Aspect ratio compatible with view_mode' },
+        framing: { type: 'string', description: 'closeup | half_body | full_body (only for portrait view_mode)' },
+        resolution: { type: 'string', description: '1K | 1.5K | 2K' },
+        identity_lock: { type: 'boolean', description: 'Preserve facial identity across reference edits' },
+        request_id: { type: 'string', description: 'Optional idempotency key (auto-generated if omitted)' },
+        wait: { type: 'boolean', description: 'Wait for cloud completion and auto-ingest into local Asset Library (default true)' },
+        timeoutSec: { type: 'number', description: 'Maximum wait seconds when wait=true (default 600)' },
       }),
       output: jsonOut,
-      execute: async (args) => ({ task: await service.generateCharacterSheet(args) }),
-    }))
+      execute: (args, exec) => service.generateCharacter(args, exec),
+    }), 'influencer_generate_character')
 
     track(tools.register({
       name: 'influencer_generate_multiview',
-      description: 'Generate a 16:9 multi-view turnaround sheet (5 full-body views and 3 close-up portraits) derived from a completed character sheet task and automatically attach it to the character asset.',
+      description: 'Derive a 16:9 multi-view turnaround sheet from a completed character task and attach it to the character in Asset Library.',
       parameters: objectParams({
-        parentTaskId: { type: 'string', required: true, description: 'Completed root character sheet task_id' },
-        wait: { type: 'boolean', description: 'Wait for completion (true by default); pass false to return immediately with the created RUNNING task' },
-      }),
+        parentTaskId: { type: 'string', description: 'Source character task ID' },
+        request_id: { type: 'string', description: 'Optional idempotency key' },
+        wait: { type: 'boolean', description: 'Wait for completion and attach to character asset (default true)' },
+        timeoutSec: { type: 'number', description: 'Maximum wait seconds when wait=true (default 600)' },
+      }, ['parentTaskId']),
       output: jsonOut,
-      execute: async (args) => ({ task: await service.generateMultiView(args) }),
-    }))
+      execute: (args, exec) => service.generateMultiView(args, exec),
+    }), 'influencer_generate_multiview')
 
     track(tools.register({
-      name: 'influencer_plan_motion_prompt',
-      description: 'Use Hub headlessSkill to reverse-analyze a motion clip or rewrite a motion/object-swap prompt.',
+      name: 'influencer_generate_styling',
+      description: 'Create a cloud look/costume/pose/scene styling image for 1-3 subject images (uploads local/asset inputs automatically; auto-syncs completed styling outputs to local Asset Library).',
       parameters: objectParams({
-        mode: { type: 'string', enum: ['motion', 'replace'] },
-        action: { type: 'string', enum: ['reverse', 'rewrite'] },
-        userPrompt: { type: 'string' },
-        stylePrompt: { type: 'string' },
-        characterUrls: { type: 'array', items: { type: 'string' } },
-        videoUrl: { type: 'string' },
-        animalTier: { type: 'string' },
-      }),
+        subject_images: {
+          type: 'array',
+          description: '1 to 3 subject image URLs, local paths, or asset:<id> references',
+          items: { type: 'string' },
+        },
+        references: {
+          type: 'array',
+          description: 'Styling slot references ({ slot: costume|pose|scene|style|accessory|furniture|animal, url?, template_id?, revision?, variant? })',
+          items: { type: 'object' },
+        },
+        selection: { type: 'object', description: 'Styling selection map' },
+        preset_id: { type: 'string', description: 'Cloud styling preset identifier' },
+        prompt: { type: 'string', description: 'Styling prompt override/addition' },
+        model: { type: 'string', description: 'Cloud image model identifier' },
+        model_version: { type: 'string', description: 'flare | sunburst (only for gpt-image-2.6)' },
+        resolution: { type: 'string', description: '1K | 2K' },
+        aspect_ratio: { type: 'string', description: '3:4 | 9:16 | 1:1 | 16:9' },
+        framing: { type: 'string', description: 'closeup | half_body | full_body' },
+        request_id: { type: 'string', description: 'Optional idempotency key' },
+        wait: { type: 'boolean', description: 'Wait for completion and auto-ingest to Asset Library (default true)' },
+        timeoutSec: { type: 'number', description: 'Maximum wait seconds when wait=true (default 600)' },
+      }, ['subject_images']),
       output: jsonOut,
-      execute: async (args) => service.planMotion(args),
-    }))
+      execute: (args, exec) => service.generateStyling(args, exec),
+    }), 'influencer_generate_styling')
 
     track(tools.register({
       name: 'influencer_plan_recreate',
-      description: 'Run or cancel the 3-stage AI Recreate pipeline (analyze video, optionally redraw cast keyframes, compose clean @image prompt).',
+      description: 'Analyze a reference video and 1-30 subject images in OmniMux cloud to compile a recreation prompt before calling influencer_generate_motion(mode="recreate").',
       parameters: objectParams({
-        action: { type: 'string', enum: ['run', 'cancel'] },
-        runId: { type: 'string' },
-        videoUrl: { type: 'string' },
-        characterUrls: { type: 'array', items: { type: 'string' } },
-        userPrompt: { type: 'string' },
-        onlyText: { type: 'boolean' },
-        aspectRatio: { type: 'string' },
+        video_url: { type: 'string', description: 'Reference video URL, local path, or asset:<id> (max 64MB)' },
+        image_urls: {
+          type: 'array',
+          description: '1 to 30 subject/reference image URLs, local paths, or asset:<id>',
+          items: { type: 'string' },
+        },
+        image_tags: {
+          type: 'array',
+          description: 'Optional short labels matching image_urls',
+          items: { type: 'string' },
+        },
+        prompt: { type: 'string', description: 'Optional guidance note for recreation analysis' },
+        resolution: { type: 'string', description: '480p | 720p | 1080p (default 720p)' },
+        wait: { type: 'boolean', description: 'Wait for compiled prompt result (default true)' },
+        timeoutSec: { type: 'number', description: 'Maximum wait seconds when wait=true (default 600)' },
+      }, ['video_url', 'image_urls']),
+      output: jsonOut,
+      execute: (args, exec) => service.planRecreate(args, exec),
+    }), 'influencer_plan_recreate')
+
+    track(tools.register({
+      name: 'influencer_inspect_video',
+      description: 'Pre-validate a reference video or video task against OmniMux cloud motion/replace/recreate requirements.',
+      parameters: objectParams({
+        mode: { type: 'string', description: 'motion | replace | recreate (default motion)' },
+        video_url: { type: 'string', description: 'Video URL or local path' },
+        video_task_id: { type: 'string', description: 'Existing cloud video task ID' },
       }),
       output: jsonOut,
-      execute: async (args) => (
-        args?.action === 'cancel'
-          ? service.cancelRecreate({ runId: args.runId })
-          : service.planRecreate(args)
-      ),
-    }))
+      execute: (args, exec) => service.inspectVideo(args, exec),
+    }), 'influencer_inspect_video')
 
     track(tools.register({
       name: 'influencer_generate_motion',
-      description: 'Generate motion transfer, object swap, or recreate video via Hub videoGenerate.',
+      description: 'Submit a cloud motion-transfer, character-replace, or compiled recreate video task via /api/influencer/v1/videos.',
       parameters: objectParams({
-        mode: { type: 'string', enum: ['motion', 'replace', 'recreate'], required: true },
-        onlyText: { type: 'boolean' },
-        characterUrls: { type: 'array', items: { type: 'string' } },
-        videoUrl: { type: 'string' },
-        prompt: { type: 'string' },
-        stylePrompt: { type: 'string' },
-        aspectRatio: { type: 'string' },
-        durationSec: { type: 'number' },
-        resolution: { type: 'string' },
-        sound: { type: 'boolean' },
-        wait: { type: 'boolean', description: 'Wait for completion (true by default); pass false to return immediately with the created RUNNING task' },
+        mode: { type: 'string', description: 'motion | replace | recreate (default motion)' },
+        character_task_id: { type: 'string', description: 'Existing character task ID' },
+        image_urls: {
+          type: 'array',
+          description: 'Ordered image URLs, local paths, or asset:<id> references',
+          items: { type: 'string' },
+        },
+        video_url: { type: 'string', description: 'Driving video URL or local path (required for motion/replace unless video_task_id set)' },
+        video_task_id: { type: 'string', description: 'Existing cloud video task ID for driving video' },
+        prompt: { type: 'string', description: 'Motion or compiled recreate prompt' },
+        resolution: { type: 'string', description: '480p | 720p | 1080p (default 720p)' },
+        aspect_ratio: { type: 'string', description: '16:9 | 9:16 | 1:1 | 4:3 | 3:4 | 21:9' },
+        duration_sec: { type: 'number', description: '5-30 integer seconds (only for mode="recreate")' },
+        request_id: { type: 'string', description: 'Optional idempotency key' },
+        wait: { type: 'boolean', description: 'Wait for video completion (default true)' },
+        timeoutSec: { type: 'number', description: 'Maximum wait seconds when wait=true (default 600)' },
       }),
       output: jsonOut,
-      execute: async (args) => ({ task: await service.generateMotionVideo(args) }),
-    }))
+      execute: (args, exec) => service.generateMotion(args, exec),
+    }), 'influencer_generate_motion')
+
+    track(tools.register({
+      name: 'influencer_upscale',
+      description: 'Upscale a Character Studio image or video in OmniMux cloud via /api/influencer/v1/upscales.',
+      parameters: objectParams({
+        media_type: { type: 'string', description: 'image | video' },
+        model: { type: 'string', description: 'Image: nano-banana-3 | volc-image-upscale; Video: volc-video-upscale-gen | volc-video-upscale-standard | volc-video-upscale-fast' },
+        source_task_id: { type: 'string', description: 'Source cloud task ID to upscale' },
+        image_url: { type: 'string', description: 'Single image URL, local path, or asset:<id>' },
+        image_urls: { type: 'array', description: 'Array of image URLs/paths for nano-banana-3', items: { type: 'string' } },
+        video_url: { type: 'string', description: 'Video URL or local path' },
+        resolution: { type: 'string', description: 'Target resolution (e.g. 2K/4K/8K for image; 720p/1080p/2k/4k for video)' },
+        resolution_limit: { type: 'number', description: 'Video short-side pixel limit (128-2160)' },
+        output_format: { type: 'string', description: 'png | jpeg (nano-banana-3 only)' },
+        fps: { type: 'number', description: 'Target video FPS (15-120)' },
+        bitrate_level: { type: 'string', description: 'low | medium | high' },
+        bitrate: { type: 'number', description: 'Target bitrate kbps (10-150000)' },
+        scene: { type: 'string', description: 'common | ugc | short_series | aigc | old_film' },
+        enhance_style: { type: 'string', description: 'hd | natural' },
+        request_id: { type: 'string', description: 'Optional idempotency key' },
+        wait: { type: 'boolean', description: 'Wait for upscale completion (default true)' },
+        timeoutSec: { type: 'number', description: 'Maximum wait seconds when wait=true (default 600)' },
+      }),
+      output: jsonOut,
+      execute: (args, exec) => service.upscale(args, exec),
+    }), 'influencer_upscale')
 
     track(tools.register({
       name: 'influencer_list_tasks',
-      description: 'List Character Studio tasks, inspect one task by taskId, or list available reference media.',
+      description: 'List cloud Character Studio tasks or fetch single task details and artifact URLs by taskId.',
       parameters: objectParams({
-        taskId: { type: 'string', description: 'Optional task_id for single task lookup' },
-        kind: { type: 'string', description: 'Optional filter: sheet|multiview|motion|replace|recreate' },
-        limit: { type: 'number' },
-        includeReferences: { type: 'boolean' },
+        taskId: { type: 'string', description: 'Optional task ID for single-task detail and artifacts' },
+        kind: { type: 'string', description: 'Optional filter: character | multiview | styling | video | image_upscale | video_upscale' },
+        status: { type: 'string', description: 'Optional filter: waiting | submitting | reconciling | queued | running | succeeded | failed | unknown' },
+        parentTaskId: { type: 'string', description: 'Optional completed character task ID to fetch its detail and child multiview tasks' },
+        page: { type: 'number', description: 'Page number (1-based)' },
+        pageSize: { type: 'number', description: 'Items per page' },
       }),
       output: jsonOut,
-      execute: async (args) => {
-        if (args?.taskId) return service.getTask(args.taskId)
-        if (args?.includeReferences) {
-          return { ...service.listTasks(args), references: await service.listReferences() }
-        }
-        return service.listTasks(args)
-      },
-    }))
+      execute: (args, exec) => service.listTasks(args, exec),
+    }), 'influencer_list_tasks')
 
     track(tools.register({
       name: 'influencer_save_asset',
-      description: 'Idempotently sync/save a generated character sheet/multi-view into Asset Library (type: character) or save/delete a local preset.',
+      description: 'Explicitly sync and save a cloud Character Studio task artifact (character sheet, multiview, styling, or video) to the local Desktop Asset Library.',
       parameters: objectParams({
-        target: { type: 'string', enum: ['asset_library', 'local_preset', 'delete_local_preset'], required: true },
-        taskId: { type: 'string' },
-        presetId: { type: 'string' },
-        name: { type: 'string' },
-        description: { type: 'string' },
-        tier: { type: 'string' },
-        selection: { type: 'object' },
-        brief: { type: 'string' },
-        tags: { type: 'array', items: { type: 'string' } },
-        confirm: { type: 'boolean', description: 'Required (must be true) when target is delete_local_preset' },
-      }),
+        taskId: { type: 'string', description: 'Cloud task ID whose artifact should be saved locally' },
+        name: { type: 'string', description: 'Optional local asset display name (max 40 chars)' },
+        description: { type: 'string', description: 'Optional asset description' },
+        assetType: { type: 'string', description: 'character | custom (defaults to character for images, custom for videos; legacy material maps to custom)' },
+      }, ['taskId']),
       output: jsonOut,
-      execute: async (args) => {
-        if (args?.target === 'delete_local_preset') {
-          if (args?.confirm !== true) {
-            throw new InfluencerError('confirm-required', 'Deleting a local preset requires confirm: true', 400)
-          }
-          return { deleted: service.deleteLocalPreset(args.presetId) }
-        }
-        if (args?.target === 'local_preset') {
-          return { preset: service.saveLocalPreset(args) }
-        }
-        return service.saveToAssetLibrary(args)
-      },
-    }))
+      execute: (args) => service.saveAsset(args),
+    }), 'influencer_save_asset')
+  }
 
-    track(tools.register({
-      name: 'influencer_delete_task',
-      description: 'Delete a Character Studio task record (destructive; requires confirm: true).',
-      parameters: objectParams({
-        taskId: { type: 'string', required: true },
-        confirm: { type: 'boolean', required: true, description: 'Must be true to confirm deletion' },
-      }),
-      output: jsonOut,
-      execute: async (args) => service.deleteTask({ taskId: args?.taskId, confirm: args?.confirm }),
-    }))
-
-    if (typeof ctx.effect === 'function' && toolDisposers.length > 0) {
-      ctx.effect(() => () => {
-        for (const dispose of toolDisposers) dispose()
-      }, 'omnimux-influencer: tools')
+  const systemPrompt = ctx.systemPrompt
+  if (systemPrompt && typeof systemPrompt.section === 'function') {
+    const promptBody = [
+      '## 角色工作台（omnimux-influencer 云端统一版）',
+      '- Character Studio 界面直连云端工作台，所有生成任务、历史与模型配置均以云端服务为唯一真源。',
+      '- 角色定妆、多视图、换装造型完成后（`wait=true`）会自动同步到本地资产库 `character` 分类；动作视频仅在显式调用 `influencer_save_asset` 或用户点击保存时入库。',
+      '- 如需从同款视频复刻动作：先调用 `influencer_plan_recreate` 编译提示词，再将返回结果传入 `influencer_generate_motion(mode="recreate")`；本地文件与 `asset:<id>` 会自动上传。',
+    ].join('\n')
+    const stopPrompt = systemPrompt.section({ id: 'omnimux-influencer', priority: 35, body: promptBody })
+    if (typeof stopPrompt === 'function' && typeof ctx.effect === 'function') {
+      ctx.effect(() => stopPrompt, 'omnimux-influencer: prompt')
     }
   }
 

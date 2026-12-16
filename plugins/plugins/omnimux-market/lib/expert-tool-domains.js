@@ -193,15 +193,15 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
     influencer: Object.freeze({
         exact: Object.freeze([
             'influencer_get_overview',
-            'influencer_set_model_config',
             'influencer_generate_character',
             'influencer_generate_multiview',
-            'influencer_plan_motion_prompt',
+            'influencer_generate_styling',
             'influencer_plan_recreate',
+            'influencer_inspect_video',
             'influencer_generate_motion',
+            'influencer_upscale',
             'influencer_list_tasks',
             'influencer_save_asset',
-            'influencer_delete_task',
         ]),
     }),
     viewer: Object.freeze({

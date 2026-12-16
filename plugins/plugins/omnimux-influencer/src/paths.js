@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { resolveDshHome } from '../lib/host-kit.js'
 import { InfluencerError } from './errors.js'
 
@@ -13,43 +13,29 @@ export function resolveInfluencerRoot(options = {}) {
 
 export function ensureInfluencerDirs(options = {}) {
   const root = resolveInfluencerRoot(options)
-  const uploadsDir = join(root, 'uploads')
-  const outputsDir = join(root, 'outputs')
   const cacheDir = join(root, 'cache')
-  for (const dir of [root, uploadsDir, outputsDir, cacheDir]) {
+  for (const dir of [root, cacheDir]) {
     if (!existsSync(dir)) {
       mkdirSync(dir, { recursive: true, mode: 0o700 })
     }
   }
-  return {
-    root,
-    configFile: join(root, 'config.json'),
-    presetsFile: join(root, 'local-presets.json'),
-    tasksFile: join(root, 'tasks.json'),
-    uploadsDir,
-    outputsDir,
-    cacheDir,
-  }
+  return { root, cacheDir }
 }
 
 /**
- * Resolve a path strictly confined under one of the allowed base directories.
+ * Resolve a basename-only file strictly contained within `cacheDir`.
  */
-export function resolveContainedPath(candidatePath, allowedDirs) {
-  const raw = String(candidatePath || '').trim()
-  if (!raw) {
-    throw new InfluencerError('invalid-input', 'Missing file path', 400)
+export function resolveCacheFilePath(cacheDir, rawFileName) {
+  const name = basename(String(rawFileName || '')).trim()
+  if (!name || name === '.' || name === '..' || name !== String(rawFileName || '').trim()) {
+    throw new InfluencerError('invalid-input', 'Invalid cache file name', 400)
   }
-  const absCandidate = isAbsolute(raw) ? resolve(raw) : resolve(allowedDirs[0], raw)
-  const realCandidate = existsSync(absCandidate) ? realpathSync(absCandidate) : absCandidate
-
-  for (const dir of allowedDirs) {
-    if (!dir) continue
-    const realDir = existsSync(dir) ? realpathSync(dir) : resolve(dir)
-    const rel = relative(realDir, realCandidate)
-    if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel) && !rel.startsWith(`..${sep}`))) {
-      return realCandidate
-    }
+  const candidate = resolve(cacheDir, name)
+  const realBase = existsSync(cacheDir) ? realpathSync(cacheDir) : resolve(cacheDir)
+  const realCandidate = existsSync(candidate) ? realpathSync(candidate) : candidate
+  const rel = relative(realBase, realCandidate)
+  if (rel === '' || rel.startsWith('..') || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new InfluencerError('invalid-input', 'Cache file escapes permitted boundary', 403)
   }
-  throw new InfluencerError('invalid-input', 'Path escapes permitted storage boundary', 403)
+  return realCandidate
 }

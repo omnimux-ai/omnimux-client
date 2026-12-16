@@ -18,7 +18,6 @@ import { ScriptedGateway } from '../support/scripted-gateway.ts'
 const WAIT_MS = 20_000
 const SOCIAL_HANDLE = 'golden_draft_account'
 const DRAFT_NAME = 'Golden Unpublished Draft'
-const PRESET_NAME = 'Golden Character Preset'
 const SELECTION_NAME = 'Golden Test Product'
 const ANALYTICS_SITE_ID = '00000000-0000-4000-8000-000000000001'
 
@@ -61,12 +60,8 @@ async function openStage(page: Page, name: RegExp, stage: string): Promise<void>
 
 async function writeInternalRecords(page: Page) {
   await openStage(page, /^(?:角色工作台（内测版）|Character Studio \(Beta\))$/u, '.omnimux-influencer-stage')
-  const { preset } = await hostJson<{ preset: { id: string; name: string } }>(page, '/omnimux/influencer/local-presets', {
-    name: PRESET_NAME,
-    brief: 'A fictional character in a blue coat',
-    selection: {},
-  })
-  expect(preset.name).toBe(PRESET_NAME)
+  const config = await hostJson<{ siteBaseUrl: string; embedUrl: string }>(page, '/omnimux/influencer/config')
+  expect(config.embedUrl).toContain('/influencer?embed=desktop')
 
   await openStage(page, /^(?:社媒运营（内测版）|Social Ops \(Beta\))$/u, '.omnimux-social-stage')
   const { account } = await hostJson<{ account: { id: string; handle: string } }>(page, '/omnimux/social/accounts', {
@@ -101,12 +96,13 @@ async function writeInternalRecords(page: Page) {
   expect(rank).toMatchObject({ source: 'snapshot', items: [expect.objectContaining(product)] })
   const ingest = await hostJson(page, '/omnimux/tiktok-selection/library/ingest', { products: [product, product] })
   expect(ingest).toMatchObject({ addedCount: 1, duplicatedCount: 1, blockedCount: 0 })
-  return { preset, account, record, product }
+  return { influencerConfig: config, account, record, product }
 }
 
 async function assertInternalRecords(page: Page, records: Awaited<ReturnType<typeof writeInternalRecords>>): Promise<void> {
-  const influencer = await hostJson<{ localPresets: unknown[] }>(page, '/omnimux/influencer/overview')
-  expect(influencer.localPresets).toContainEqual(expect.objectContaining({ id: records.preset.id, name: PRESET_NAME }))
+  const influencerConfig = await hostJson<{ siteBaseUrl: string; embedUrl: string }>(page, '/omnimux/influencer/config')
+  expect(influencerConfig.siteBaseUrl).toBeTruthy()
+  expect(influencerConfig.embedUrl).toContain('/influencer?embed=desktop')
   const social = await hostJson<{ accounts: unknown[] }>(page, '/omnimux/social/accounts')
   expect(social.accounts).toContainEqual(expect.objectContaining({ id: records.account.id, handle: records.account.handle }))
   const draft = await hostJson(page, `/omnimux/social/publish/records/${encodeURIComponent(records.record.id)}`)

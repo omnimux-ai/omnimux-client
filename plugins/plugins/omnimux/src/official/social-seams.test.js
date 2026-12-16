@@ -65,6 +65,7 @@ describe('official social-seams & mount modularization', () => {
       [
         'inspirationShare',
         'inspirationCatalog',
+        'omnimuxInfluencer',
         'socialData',
         'youtube',
         'tiktok',

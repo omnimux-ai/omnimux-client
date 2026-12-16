@@ -35,6 +35,10 @@ export function installDesktopShortcuts(
    * @returns idempotent listener disposer.
    */
   attachGuest(window: BrowserWindow, guest: WebContents, name: DesktopBrowserLeaseId): () => void
+  /**
+   * Intercept an embedded web view's keys so global shortcuts and editing actions still reach the desktop shell.
+   */
+  attachEmbeddedView(window: BrowserWindow, contents: WebContents, name: string): () => void
   dispose(): void
 } {
   let definitions: readonly ShortcutDefinition[] = []
@@ -249,6 +253,7 @@ export function installDesktopShortcuts(
     },
     attach(window) { attachInput(window, window.webContents) },
     attachGuest: attachInput,
+    attachEmbeddedView: (window, contents, name) => attachInput(window, contents, name as DesktopBrowserLeaseId),
     dispose() {
       for (const dispose of disposers) dispose()
       persistence.dispose()
