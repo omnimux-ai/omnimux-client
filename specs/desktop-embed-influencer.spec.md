@@ -237,3 +237,14 @@
   - 原断言：CLI `--json` 回归断言检查 `parsed.summary.skillCount >= 60`。
   - 必须改的理由：同上，退役 `omnimux-influencer` 本地 6 份随包技能后总技能数为 56，阈值调整为 `>= 55`。
   - 新期望证据：`verify-skill-quality.test.mjs` 与 `verify-skill-quality.mjs` 全通过，`exit 0` 且错误退出路径断言保持不变。
+
+## 回归验证
+
+### systemPrompt.section 遵循 DSH Host `{ name, order, text }` 注册契约
+
+- 输入范围：调用 `plugins/plugins/omnimux-influencer/src/index.js` 的 `apply(ctx, config)`，向 `ctx.effect` 传入立即执行回调并向 `ctx.systemPrompt.section` 注入与真实 DSH Host 一致的严格校验桩（要求非空字符串 `name`、有限数值 `order` 与非空字符串 `text`）。
+- 性质：`omnimux-influencer` 激活时必须在 `ctx.effect` 中以 `{ name: 'influencer:ops', order: 65, text: promptBody }` 调用 `systemPrompt.section`，防止真宿主抛出 `TypeError: prompt section "undefined" order must be a finite number` 导致插件启动失败（`fiberPhase: "failed"`）。
+- 属性用例：`plugins/plugins/omnimux-influencer/src/gateway-tools.test.js`
+- 撤回后失败：在旧实现传递 `{ id: 'omnimux-influencer', priority: 35, body: promptBody }` 时，`node --test plugins/plugins/omnimux-influencer/src/gateway-tools.test.js` 被严格契约桩拒绝并抛出 `TypeError: prompt section name must be a non-empty string, got undefined`（真实 DSH Electron 宿主在 `Desktop Golden E2E` 中报错 `TypeError: prompt section "undefined" order must be a finite number`），退出码为 1。
+- 恢复后通过：修复为 `{ name: 'influencer:ops', order: 65, text: promptBody }` 后，运行 `node --test plugins/plugins/omnimux-influencer/src/gateway-tools.test.js` 2/2 用例通过且断言 `promptSections[0]` 精确匹配契约，退出码为 0。
+- 覆盖边界：单元测试覆盖插件入口 `apply` 调用参数与 10 个云端工具注册；真实 Electron 宿主内的插件激活态 (`fiberPhase: "active"`) 需由合并后的 `Desktop Golden E2E` (`internal-plugin-records.spec.ts`) 实跑确认。
