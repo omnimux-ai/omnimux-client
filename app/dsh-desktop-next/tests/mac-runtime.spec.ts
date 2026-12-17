@@ -1,8 +1,8 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { assertMacPackagesRunnable, DEFAULT_MAC_RELEASE_ARCHS, macDmgArch, macPackageCpus, macReleaseArchs, macReleaseNotarization, nextMacNativeEntries, PACKAGED_RUNTIME_DIR, stagePackagedRuntime } from '../scripts/mac-runtime.ts'
+import { assertMacPackagesRunnable, DEFAULT_MAC_RELEASE_ARCHS, macDmgArch, macPackageCpus, macReleaseArchs, macReleaseNotarization, nextMacNativeEntries, PACKAGED_RUNTIME_DIR, packagedRuntimeDir, stagePackagedRuntime } from '../scripts/mac-runtime.ts'
 
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
@@ -20,6 +20,17 @@ it('builds a DMG per CPU and the universal one older installations update to, un
   expect(macReleaseArchs({ DSH_MAC_RELEASE_ARCHS: 'universal, x64' })).toEqual(['universal', 'x64'])
   for (const value of ['arm64,arm64', 'amd64', 'arm64,,x64', 'mac-arm64']) {
     expect(() => macReleaseArchs({ DSH_MAC_RELEASE_ARCHS: value }), value).toThrow('DSH_MAC_RELEASE_ARCHS must list arm64, x64 or universal')
+  }
+})
+
+it('falls back to single-architecture DSH_MAC_RELEASE_ARCH while keeping DSH_MAC_RELEASE_ARCHS priority', () => {
+  for (const arch of ['arm64', 'x64', 'universal'] as const) {
+    expect(macReleaseArchs({ DSH_MAC_RELEASE_ARCH: arch })).toEqual([arch])
+  }
+  expect(macReleaseArchs({ DSH_MAC_RELEASE_ARCH: 'arm64', DSH_MAC_RELEASE_ARCHS: 'x64' })).toEqual(['x64'])
+  expect(macReleaseArchs({ DSH_MAC_RELEASE_ARCH: 'x64', DSH_MAC_RELEASE_ARCHS: ' ' })).toEqual(['x64'])
+  for (const invalid of ['ia32', 'mac-arm64']) {
+    expect(() => macReleaseArchs({ DSH_MAC_RELEASE_ARCH: invalid })).toThrow('DSH_MAC_RELEASE_ARCH must be universal, arm64, or x64')
   }
 })
 
@@ -76,6 +87,35 @@ it('stages the payloads of the package CPUs from the prepared tree, keeping link
   rmSync(join(runtime, 'x64'), { recursive: true })
   expect(() => stagePackagedRuntime(desktopRoot, runtime, ['x64'])).toThrow('no prepared x64 payload')
   expect(existsSync(join(staged, 'x64'))).toBe(false)
+})
+
+it('isolates arm64 and x64 staged runtimes into per-architecture directories for parallel builds', () => {
+  const desktopRoot = mkdtempSync(join(tmpdir(), 'desktop-parallel-stage-'))
+  roots.push(desktopRoot)
+  const armRuntime = join(desktopRoot, '.desktop-build', 'targets', 'arm64', 'runtime')
+  const x64Runtime = join(desktopRoot, '.desktop-build', 'targets', 'x64', 'runtime')
+  for (const [cpu, root] of [['arm64', armRuntime], ['x64', x64Runtime]] as const) {
+    const bin = join(root, cpu, 'primary-runtime', 'dependencies', 'python', 'bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'python3.12'), cpu)
+  }
+
+  expect(packagedRuntimeDir('arm64')).toBe('.desktop-build/targets/arm64/package-runtime')
+  expect(packagedRuntimeDir('x64')).toBe('.desktop-build/targets/x64/package-runtime')
+  expect(packagedRuntimeDir('universal')).toBe(PACKAGED_RUNTIME_DIR)
+  expect(packagedRuntimeDir()).toBe(PACKAGED_RUNTIME_DIR)
+
+  const armStaged = stagePackagedRuntime(desktopRoot, armRuntime, ['arm64'], 'arm64')
+  const x64Staged = stagePackagedRuntime(desktopRoot, x64Runtime, ['x64'], 'x64')
+  expect(armStaged).not.toBe(x64Staged)
+  expect(readdirSync(armStaged)).toEqual(['arm64'])
+  expect(readdirSync(x64Staged)).toEqual(['x64'])
+  // Restaging x64 leaves the concurrent arm64 staging directory untouched.
+  stagePackagedRuntime(desktopRoot, x64Runtime, ['x64'], 'x64')
+  expect(existsSync(join(armStaged, 'arm64', 'primary-runtime', 'dependencies', 'python', 'bin', 'python3.12'))).toBe(true)
+
+  const packageEntry = readFileSync(new URL('../scripts/package.ts', import.meta.url), 'utf8')
+  expect(packageEntry).toContain('stagePackagedRuntime(desktopRoot, runtime, cpus, macArch)')
 })
 
 it('builds a package only where its final checks can start it', () => {

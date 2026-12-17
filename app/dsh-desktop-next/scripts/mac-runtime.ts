@@ -60,12 +60,21 @@ export const DEFAULT_MAC_RELEASE_ARCHS: readonly MacPackageArch[] = ['arm64', 'x
  */
 export function macReleaseArchs(env: NodeJS.ProcessEnv): readonly MacPackageArch[] {
   const value = env.DSH_MAC_RELEASE_ARCHS
-  if (value === undefined || value.trim() === '') return DEFAULT_MAC_RELEASE_ARCHS
-  const archs = value.split(',').map(item => item.trim())
-  if (archs.some(arch => !['arm64', 'x64', 'universal'].includes(arch)) || new Set(archs).size !== archs.length) {
-    throw new Error(`DSH_MAC_RELEASE_ARCHS must list arm64, x64 or universal, each at most once; received ${JSON.stringify(value)}`)
+  if (value !== undefined && value.trim() !== '') {
+    const archs = value.split(',').map(item => item.trim())
+    if (archs.some(arch => !['arm64', 'x64', 'universal'].includes(arch)) || new Set(archs).size !== archs.length) {
+      throw new Error(`DSH_MAC_RELEASE_ARCHS must list arm64, x64 or universal, each at most once; received ${JSON.stringify(value)}`)
+    }
+    return archs as MacPackageArch[]
   }
-  return archs as MacPackageArch[]
+  const single = env.DSH_MAC_RELEASE_ARCH?.trim()
+  if (single !== undefined && single !== '') {
+    if (single !== 'arm64' && single !== 'x64' && single !== 'universal') {
+      throw new Error(`DSH_MAC_RELEASE_ARCH must be universal, arm64, or x64; received ${JSON.stringify(env.DSH_MAC_RELEASE_ARCH)}`)
+    }
+    return [single]
+  }
+  return DEFAULT_MAC_RELEASE_ARCHS
 }
 
 /**
@@ -112,16 +121,31 @@ export function assertMacPackagesRunnable(archs: readonly MacPackageArch[], host
 export const PACKAGED_RUNTIME_DIR = '.desktop-build/package-runtime'
 
 /**
+ * Directory, relative to the package root, where `stagePackagedRuntime` copies
+ * the interpreter payload for a package. Single-CPU macOS builds use an
+ * isolated target directory so parallel arm64/x64 builds never race; universal
+ * and unsplit builds retain {@link PACKAGED_RUNTIME_DIR}.
+ * @param arch - Optional macOS package architecture.
+ * @returns Relative staging directory path.
+ */
+export function packagedRuntimeDir(arch?: MacPackageArch): string {
+  return arch === 'arm64' || arch === 'x64'
+    ? `.desktop-build/targets/${arch}/package-runtime`
+    : PACKAGED_RUNTIME_DIR
+}
+
+/**
  * Stage the interpreter payloads one macOS package carries. The prepared runtime tree holds every CPU a packaging
  * run needs and is signed in place, so each package copies the payloads of its own CPUs from it, as clones where the
  * volume supports them; links are copied as they are.
  * @param desktopRoot - Desktop package root.
  * @param runtimeRoot - Prepared runtime tree with one directory per CPU.
  * @param cpus - CPUs the package carries.
+ * @param arch - Optional macOS package architecture for parallel staging isolation.
  * @returns The staged directory.
  */
-export function stagePackagedRuntime(desktopRoot: string, runtimeRoot: string, cpus: readonly MacPackageCpu[]): string {
-  const staged = join(desktopRoot, ...PACKAGED_RUNTIME_DIR.split('/'))
+export function stagePackagedRuntime(desktopRoot: string, runtimeRoot: string, cpus: readonly MacPackageCpu[], arch?: MacPackageArch): string {
+  const staged = join(desktopRoot, ...packagedRuntimeDir(arch).split('/'))
   rmSync(staged, { recursive: true, force: true })
   for (const cpu of cpus) {
     const source = join(runtimeRoot, cpu)

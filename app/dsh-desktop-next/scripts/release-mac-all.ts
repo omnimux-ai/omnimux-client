@@ -31,6 +31,7 @@ function childEnvironment(arch: NextRuntimeArch, outputRoot: string, runRoot: st
     DSH_AA_USE_VENDORED: '1',
     DSH_MARKET_USE_VENDORED: '1',
     DSH_MAC_RELEASE_ARCH: arch,
+    DSH_MAC_RELEASE_ARCHS: arch,
     DSH_MAC_RELEASE_OUTPUT: join(outputRoot, arch),
     DSH_DESKTOP_PACKAGING_RUN_DIR: join(runRoot, arch),
     DSH_MAC_RELEASE_COMMON_PREP: '1',

@@ -4,7 +4,47 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DATA_LOCATION_ROOT_VARIABLE } from '../src/data-directory.ts'
 import { E2E_BACKGROUND_ENV } from '../src/e2e-background.ts'
+
+/** Isolated paths and environment passed to packaged macOS GUI smoke launches. */
+export interface IsolatedMacSmokeEnvironment {
+  readonly home: string
+  readonly dshHome: string
+  readonly locationRoot: string
+  readonly tmp: string
+  readonly env: NodeJS.ProcessEnv
+}
+
+/**
+ * Build an isolated directory and environment map for packaged macOS GUI smokes.
+ * Setting {@link DATA_LOCATION_ROOT_VARIABLE} keeps Electron from reading the host
+ * user's Application Support history and blocking on a data-directory prompt.
+ * @param root - Temporary root dedicated to one smoke launch.
+ * @param baseEnv - Inherited environment before smoke isolation overrides.
+ * @returns Subdirectories and sanitized child environment.
+ */
+export function smokeMacAppEnvironment(
+  root: string,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): IsolatedMacSmokeEnvironment {
+  const home = join(root, 'home')
+  const dshHome = join(root, 'dsh-home')
+  const locationRoot = join(root, 'location-root')
+  const tmp = join(root, 'tmp')
+  const env: NodeJS.ProcessEnv = {
+    ...baseEnv,
+    HOME: home,
+    TMPDIR: tmp,
+    DSH_HOME: dshHome,
+    DSH_DESKTOP_NEXT_HOME: home,
+    [DATA_LOCATION_ROOT_VARIABLE]: locationRoot,
+    DSH_TELEMETRY_DISABLED: '1',
+  }
+  delete env.ELECTRON_RUN_AS_NODE
+  delete env[E2E_BACKGROUND_ENV]
+  return { home, dshHome, locationRoot, tmp, env }
+}
 
 /** Options for the isolated GUI startup smoke. */
 export interface MacAppSmokeOptions {
@@ -176,24 +216,13 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
 export async function smokeMacApp(appPath: string, options: MacAppSmokeOptions = {}): Promise<void> {
   const executable = join(appPath, 'Contents', 'MacOS', 'OmniMux')
   const root = options.tempRoot ?? mkdtempSync(join(tmpdir(), 'omnimux-gui-smoke-'))
-  const home = join(root, 'home')
-  const dshHome = join(root, 'dsh-home')
-  const tmp = join(root, 'tmp')
+  const { home, dshHome, locationRoot, tmp, env } = smokeMacAppEnvironment(root)
   mkdirSync(home, { recursive: true })
   mkdirSync(dshHome, { recursive: true })
+  mkdirSync(locationRoot, { recursive: true })
   mkdirSync(tmp, { recursive: true })
   writeIsolatedPreferences(home)
   const settleMs = options.settleMs ?? 20_000
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    HOME: home,
-    TMPDIR: tmp,
-    DSH_HOME: dshHome,
-    DSH_DESKTOP_NEXT_HOME: home,
-    DSH_TELEMETRY_DISABLED: '1',
-  }
-  delete env.ELECTRON_RUN_AS_NODE
-  delete env[E2E_BACKGROUND_ENV]
   const started = Date.now()
   let child: ChildProcess | undefined
   try {
