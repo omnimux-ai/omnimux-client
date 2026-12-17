@@ -44,7 +44,7 @@ models:
       seam: "speechToText"
       notes: "按 #744 指定状态登记；本轮仅离线验证，不声明独立真实调用成功"
 
-  # #1789：seedasr-auc 是上游独立在售的语音识别型号（官方直连-火山 渠道 43，upstream_id 与公开 ID 相同），
+  # #1789：seedasr-auc 是独立在售的语音识别型号（官方直连路线，upstream_id 与公开 ID 相同），
   # 与 doubao-asr-bigmodel 不是同一模型，二者互不归一（bigasr-auc 档案 notes 明写「不要与 seedasr-auc 混用」）。
   # 本 ID 只以 canonical 身份登记，且不得出现在任何模型的 aliases[] 中。
   # 2026-10-21 网关对账 #3516：上游渠道全部停用，仅登记不开放。
@@ -296,7 +296,7 @@ models:
       seam: "audioGenerate"
       notes: "通过本地 opencli gemini tts 驱动（CLI 原生直通）"
 
-  # #3063：Index TTS 声音克隆，上游契约已升级为 indextts-2（AutoDL 任务通道），
+  # #3063：Index TTS 声音克隆，上游契约已升级为 indextts-2（托管任务通道），
   # 旧型号 index-tts 已从上游模型列表下线，保留为 alias 兼容存量画布与账本记录。
   # 文档硬约束（zh/api-reference/audio-series/models/index-tts.mdx，2026-10-04 复核）：
   # POST /v1/tasks/autodl，必填 model=prompt_text（朗读文稿）/prompt_simple（参考音
@@ -326,10 +326,10 @@ models:
       status: "verified"
       docUrl: "https://docs.omnimux.ai/zh/api-reference/audio-series/models/index-tts"
       verifiedAt: "2026-10-04"
-      notes: "渠道官方文档 zh/api-reference/audio-series/models/index-tts.mdx（OmniMux-docs 仓，2026-10-04 离线复核）：canonical 型号 indextts-2；POST /v1/tasks/autodl；必填 prompt_text（文稿）、prompt_simple（参考音 URL，不得 data: URI）、emo_control_method（推荐「与音色参考音频相同」）；可选 emo_happy/emo_sad/emo_angry ∈ [0,1]；轮询 GET /v1/tasks/{id}，产物 GET /v1/tasks/{id}/artifacts 取 WAV。旧型号 index-tts 已下线，保留 alias 兼容存量画布/账本。参考素材限制差异登记：上游合同 4b4e2aff3500ec80 的 reference_audios 为 {max:2, formats:[wav,mp3]}，本仓 voice_sample 声明 max=1 且不声明 maxSizeMb/maxDurationSec——max=1 因 AutoDL 契约只有单值 prompt_simple（参考音公网 URL），多值无落点；上游未公布 max_bytes_each 与 max_seconds_each，故不声明体积与时长上限；formats 转写为 MIME 并双写 audio/mp3 与 audio/mpeg，覆盖画布探测（audio/mpeg）与中枢探针归一（audio/mp3）两条通路。"
+      notes: "渠道官方文档 zh/api-reference/audio-series/models/index-tts.mdx（OmniMux-docs 仓，2026-10-04 离线复核）：canonical 型号 indextts-2；POST /v1/tasks/autodl；必填 prompt_text（文稿）、prompt_simple（参考音 URL，不得 data: URI）、emo_control_method（推荐「与音色参考音频相同」）；可选 emo_happy/emo_sad/emo_angry ∈ [0,1]；轮询 GET /v1/tasks/{id}，产物 GET /v1/tasks/{id}/artifacts 取 WAV。旧型号 index-tts 已下线，保留 alias 兼容存量画布/账本。参考素材限制差异登记：上游合同 4b4e2aff3500ec80 的 reference_audios 为 {max:2, formats:[wav,mp3]}，本仓 voice_sample 声明 max=1 且不声明 maxSizeMb/maxDurationSec——max=1 因托管任务契约只有单值 prompt_simple（参考音公网 URL），多值无落点；上游未公布 max_bytes_each 与 max_seconds_each，故不声明体积与时长上限；formats 转写为 MIME 并双写 audio/mp3 与 audio/mpeg，覆盖画布探测（audio/mpeg）与中枢探针归一（audio/mp3）两条通路。"
     implementation:
-      # 2026-10-21 网关对账 #3516 曾判「上游渠道全部停用」；2026-11-02 复核渠道 70/71/72
-      # 在架（AutoDL 任务通道），经 indextts-2 真实任务跑通声音克隆，误标已纠。
+      # 2026-10-21 网关对账 #3516 曾判「上游渠道全部停用」；2026-11-02 复核托管任务泳道
+      # 在架（托管任务通道），经 indextts-2 真实任务跑通声音克隆，误标已纠。
       status: "ready"
       profileId: "audioGenerate"
       seam: "audioGenerate"
@@ -364,7 +364,7 @@ models:
       status: "verified"
       docUrl: "docs/evidence/2026-10-21-model-suno-text_to_music.md"
       verifiedAt: "2026-10-21"
-      notes: "2026-10-21 #3516：网关渠道 32 default 现役，按渠道文档与 Video 任务端点证据上架；未发真实生成请求，execution 保持 stub"
+      notes: "2026-10-21 #3516：default 线路现役，按渠道文档与 Video 任务端点证据上架；未发真实生成请求，execution 保持 stub"
     implementation:
       status: "ready"
       profileId: "audioGenerate"
@@ -448,7 +448,7 @@ models:
       status: "verified"
       docUrl: "docs/evidence/2026-10-21-model-whisper-1-speech_to_text.md"
       verifiedAt: "2026-10-21"
-      notes: "2026-10-21 #3516：网关渠道 31 default 现役，canonical + listed；离线文档证据见 research.docUrl，未发真实转写请求"
+      notes: "2026-10-21 #3516：default 线路现役，canonical + listed；离线文档证据见 research.docUrl，未发真实转写请求"
     implementation:
       status: "ready"
       profileId: "speechToText"

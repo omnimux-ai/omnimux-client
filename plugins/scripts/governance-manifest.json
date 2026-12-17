@@ -28,6 +28,8 @@
     "auto-qa-scan.mjs",
     "auto-qa-scan.test.mjs",
     "build-all.mjs",
+    "check-pr-body.mjs",
+    "check-pr-body.test.mjs",
     "check-tracked-artifacts.mjs",
     "check-tracked-artifacts.test.mjs",
     "ci-verdict.mjs",

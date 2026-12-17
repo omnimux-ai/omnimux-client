@@ -1,5 +1,5 @@
 # 视频模型能力契约 (Video Models Capability Contract)
-# #530 的七款型号固定走 APIMart；模式、输入和参数上限来自对应官方接口页。
+# #530 的七款型号固定走托管视频路由；模式、输入和参数上限来自公开能力契约。
 # 文档支持、实现就绪与历史真实执行分别记录；本轮不发真实生成请求。
 # 其他历史型号保留原状态，不纳入本阶段接入范围。
 schemaVersion: "1.1"
@@ -7,7 +7,7 @@ managementGroup: "video"
 modality: "video"
 
 models:
-  # 本阶段固定 APIMart；产品 id 与渠道 wire model 分离，不自动切换渠道。
+  # 本阶段固定单路由；产品 id 与 wire model 分离，不自动切换路由。
   - id: seedance-2-0-fast
     label: Seedance 2.0 Fast
     family: bytedance
@@ -16,7 +16,7 @@ models:
     aliases:
       - seedance-2.0-fast
     routing:
-      channel: apimart
+      channel: managed
       wireModel: seedance-2.0-fast
       endpoint: /v1/videos/generations
       automaticFallback: false
@@ -72,7 +72,7 @@ models:
             max: 1
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         execution:
           status: stub
           profileId: videoGenerate
@@ -100,7 +100,7 @@ models:
             max: 1
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: last_frame
             type: image
             role: last_frame
@@ -109,7 +109,7 @@ models:
             max: 1
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
       - id: video_multi_ref
         label: 全能参考
         research:
@@ -137,7 +137,7 @@ models:
             max: 9
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_videos
             type: video
             role: reference
@@ -150,7 +150,7 @@ models:
             totalMaxExclusive: true
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_audios
             type: audio
             role: reference
@@ -160,7 +160,7 @@ models:
             totalMaxDurationSec: 15
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         inputGroups:
           - slots:
               - reference_images
@@ -222,15 +222,15 @@ models:
         defaultValue: false
     research:
       status: draft
-      docUrl: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+      docUrl: https://docs.omnimux.ai/en/api-reference/video-series
       verifiedAt: 2026-09-05
-      notes: 能力和约束取 APIMart 官方 Seedance 2.0 文档；未知上限不以历史测试补齐
+      notes: 能力和约束取 公开视频 Seedance 2.0 文档；未知上限不以历史测试补齐
     implementation:
       status: ready
       profileId: videoGenerate
       seam: videoGenerate
       verifiedAt: 2026-09-05
-      notes: 按 APIMart 官方文档完成映射与离线合同验证；不代表真实生成历史
+      notes: 按 公开视频文档完成映射与离线合同验证；不代表真实生成历史
     execution:
       status: none
       notes: 本轮未发起真实生成请求
@@ -243,7 +243,7 @@ models:
     aliases:
       - seedance-2.0-mini
     routing:
-      channel: apimart
+      channel: managed
       wireModel: seedance-2.0-mini
       endpoint: /v1/videos/generations
       automaticFallback: false
@@ -299,7 +299,7 @@ models:
             max: 1
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         execution:
           status: stub
           profileId: videoGenerate
@@ -327,7 +327,7 @@ models:
             max: 1
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: last_frame
             type: image
             role: last_frame
@@ -336,7 +336,7 @@ models:
             max: 1
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
       - id: video_multi_ref
         label: 全能参考
         research:
@@ -364,7 +364,7 @@ models:
             max: 9
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_videos
             type: video
             role: reference
@@ -377,7 +377,7 @@ models:
             totalMaxExclusive: true
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_audios
             type: audio
             role: reference
@@ -387,7 +387,7 @@ models:
             totalMaxDurationSec: 15
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         inputGroups:
           - slots:
               - reference_images
@@ -445,15 +445,15 @@ models:
         defaultValue: false
     research:
       status: draft
-      docUrl: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+      docUrl: https://docs.omnimux.ai/en/api-reference/video-series
       verifiedAt: 2026-09-05
-      notes: 能力和约束取 APIMart 官方 Seedance 2.0 文档；未知上限不以历史测试补齐
+      notes: 能力和约束取 公开视频 Seedance 2.0 文档；未知上限不以历史测试补齐
     implementation:
       status: ready
       profileId: videoGenerate
       seam: videoGenerate
       verifiedAt: 2026-09-05
-      notes: 按 APIMart 官方文档完成映射与离线合同验证；不代表真实生成历史
+      notes: 按 公开视频文档完成映射与离线合同验证；不代表真实生成历史
     execution:
       status: none
       notes: 本轮未发起真实生成请求
@@ -466,7 +466,7 @@ models:
     aliases:
       - seedance-2.5
     routing:
-      channel: apimart
+      channel: managed
       wireModel: seedance-2.5
       endpoint: /v1/videos/generations
       automaticFallback: false
@@ -525,7 +525,7 @@ models:
             maxSizeExclusive: true
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-5/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         parameters:
           aspectRatio:
             options:
@@ -562,7 +562,7 @@ models:
             maxSizeExclusive: true
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-5/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: last_frame
             type: image
             role: last_frame
@@ -574,7 +574,7 @@ models:
             maxSizeExclusive: true
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-5/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         parameters:
           aspectRatio:
             options:
@@ -606,7 +606,7 @@ models:
             maxSizeExclusive: true
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-5/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_videos
             type: video
             role: reference
@@ -622,7 +622,7 @@ models:
             totalMaxDurationSec: 30
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-5/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_audios
             type: audio
             role: reference
@@ -639,7 +639,7 @@ models:
             totalMaxDurationSec: 30
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-5/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         inputGroups:
           - slots:
               - reference_images
@@ -687,7 +687,7 @@ models:
             totalMaxDurationSec: 30
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-5/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_images
             type: image
             role: reference
@@ -699,7 +699,7 @@ models:
             maxSizeExclusive: true
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-5/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_audios
             type: audio
             role: reference
@@ -716,7 +716,7 @@ models:
             totalMaxDurationSec: 30
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-5/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         parameters:
           aspectRatio:
             options:
@@ -771,7 +771,7 @@ models:
             totalMaxDurationSec: 30
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-5/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_images
             type: image
             role: reference
@@ -783,7 +783,7 @@ models:
             maxSizeExclusive: true
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-5/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_audios
             type: audio
             role: reference
@@ -800,7 +800,7 @@ models:
             totalMaxDurationSec: 30
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-5/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         parameters:
           aspectRatio:
             options:
@@ -883,15 +883,15 @@ models:
         defaultValue: false
     research:
       status: verified
-      docUrl: https://docs.apimart.ai/en/api-reference/videos/seedance-2-5/generation.md
+      docUrl: https://docs.omnimux.ai/en/api-reference/video-series
       verifiedAt: 2026-09-05
-      notes: "能力和约束取 APIMart 官方 Seedance 2.5 文档；编辑、延长和首尾帧组合约束写入 operation。reference_images.min 差异登记：上游合同为模型级 min=1，本仓按操作声明 min=0——video_multi_ref 的下限由 inputGroups min=1 承担，video_edit / video_extend 的 reference_images 是源视频之外的可选补充；改为 1 会让「仅源视频」路径被门禁拒收，故保持 0 不改，差异待上游按操作细分或人工裁定。"
+      notes: "能力和约束取 公开视频 Seedance 2.5 文档；编辑、延长和首尾帧组合约束写入 operation。reference_images.min 差异登记：上游合同为模型级 min=1，本仓按操作声明 min=0——video_multi_ref 的下限由 inputGroups min=1 承担，video_edit / video_extend 的 reference_images 是源视频之外的可选补充；改为 1 会让「仅源视频」路径被门禁拒收，故保持 0 不改，差异待上游按操作细分或人工裁定。"
     implementation:
       status: ready
       profileId: videoGenerate
       seam: videoGenerate
       verifiedAt: 2026-09-05
-      notes: 按 APIMart 官方文档完成映射与离线合同验证；不代表真实生成历史
+      notes: 按 公开视频文档完成映射与离线合同验证；不代表真实生成历史
     execution:
       status: none
       notes: 本轮未发起真实生成请求
@@ -903,7 +903,7 @@ models:
     aliases:
       - seedance-2.0
     routing:
-      channel: apimart
+      channel: managed
       wireModel: seedance-2.0
       endpoint: /v1/videos/generations
       automaticFallback: false
@@ -949,7 +949,7 @@ models:
             max: 1
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         execution:
           status: stub
           profileId: videoGenerate
@@ -977,7 +977,7 @@ models:
             max: 1
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: last_frame
             type: image
             role: last_frame
@@ -986,7 +986,7 @@ models:
             max: 1
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
       - id: video_multi_ref
         label: 全能参考
         output:
@@ -1009,7 +1009,7 @@ models:
             max: 9
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_videos
             type: video
             role: reference
@@ -1022,7 +1022,7 @@ models:
             totalMaxExclusive: true
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_audios
             type: audio
             role: reference
@@ -1032,7 +1032,7 @@ models:
             totalMaxDurationSec: 15
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         inputGroups:
           - slots:
               - reference_images
@@ -1096,15 +1096,15 @@ models:
         defaultValue: false
     research:
       status: verified
-      docUrl: https://docs.apimart.ai/en/api-reference/videos/seedance-2-0/generation.md
+      docUrl: https://docs.omnimux.ai/en/api-reference/video-series
       verifiedAt: 2026-09-05
-      notes: 能力和约束取 APIMart 官方 Seedance 2.0 文档；未知上限不以历史测试补齐
+      notes: 能力和约束取 公开视频 Seedance 2.0 文档；未知上限不以历史测试补齐
     implementation:
       status: ready
       profileId: videoGenerate
       seam: videoGenerate
       verifiedAt: 2026-09-05
-      notes: 按 APIMart 官方文档完成映射与离线合同验证；不代表真实生成历史
+      notes: 按 公开视频文档完成映射与离线合同验证；不代表真实生成历史
     execution:
       status: none
       notes: 本轮未发起真实生成请求
@@ -1320,7 +1320,7 @@ models:
     aliases:
       - grok-imagine-video-1.5
     routing:
-      channel: apimart
+      channel: managed
       wireModel: grok-imagine-video-1.5
       endpoint: /v1/videos/generations
       automaticFallback: false
@@ -1404,22 +1404,22 @@ models:
         defaultValue: false
     research:
       status: draft
-      docUrl: https://docs.apimart.ai/en/api-reference/videos/grok-imagine/official.md
+      docUrl: https://docs.omnimux.ai/en/api-reference/video-series
       verifiedAt: 2026-09-05
-      notes: 仅接 APIMart 官方 grok-imagine-video-1.5；不混入 EXT 或基础版视频编辑能力
+      notes: 仅接 公开视频 grok-imagine-video-1.5；不混入 EXT 或基础版视频编辑能力
     implementation:
       status: ready
       profileId: videoGenerate
       seam: videoGenerate
       verifiedAt: 2026-09-05
-      notes: 按 APIMart 官方文档完成映射与离线合同验证；不代表真实生成历史
+      notes: 按 公开视频文档完成映射与离线合同验证；不代表真实生成历史
     execution:
       status: stub
       profileId: videoGenerate
       seam: videoGenerate
       notes: 仅离线替身/历史 stub，不是渠道真实生成
 
-  # APIMart Wan 3.0：包含帧、全模态、文档和网页参考。
+  # 视频协议Wan 3.0：包含帧、全模态、文档和网页参考。
   - id: wan-3.0
     label: Wan 3.0
     family: wan
@@ -1431,7 +1431,7 @@ models:
       - wan-3.0-ref
       - wan-3.0-prime-ref
     routing:
-      channel: apimart
+      channel: managed
       wireModel: wan3.0-video
       endpoint: /v1/videos/generations
       automaticFallback: false
@@ -1478,7 +1478,7 @@ models:
             maxSizeMb: 20
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/wan3.0-video/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         parameters:
           generationType:
             options:
@@ -1513,7 +1513,7 @@ models:
             maxSizeMb: 20
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/wan3.0-video/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: last_frame
             type: image
             role: last_frame
@@ -1528,7 +1528,7 @@ models:
             maxSizeMb: 20
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/wan3.0-video/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         parameters:
           generationType:
             options:
@@ -1563,7 +1563,7 @@ models:
             maxSizeMb: 20
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/wan3.0-video/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_videos
             type: video
             role: reference
@@ -1580,7 +1580,7 @@ models:
             combinedOutputMaxDurationSec: 30
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/wan3.0-video/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
           - slot: reference_audios
             type: audio
             role: reference
@@ -1597,7 +1597,7 @@ models:
             totalMaxDurationSec: 15
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/wan3.0-video/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
         inputGroups:
           - slots:
               - reference_images
@@ -1645,10 +1645,10 @@ models:
               - application/vnd.apple.numbers
               - text/markdown
             maxSizeMb: 100
-            hint: 文档最多 50 页；页数由 APIMart 在提交时校验
+            hint: 文档最多 50 页；页数由 视频协议在提交时校验
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/wan3.0-video/generation.md
+              url: https://docs.omnimux.ai/en/api-reference/video-series
       - id: webpage_to_video
         label: 网页参考
         output:
@@ -1722,15 +1722,15 @@ models:
         defaultValue: false
     research:
       status: draft
-      docUrl: https://docs.apimart.ai/en/api-reference/videos/wan3.0-video/generation.md
+      docUrl: https://docs.omnimux.ai/en/api-reference/video-series
       verifiedAt: 2026-09-05
-      notes: 文生、首帧、首尾帧、全模态参考、文档和网页模式均取 APIMart Wan 3.0 官方文档
+      notes: 文生、首帧、首尾帧、全模态参考、文档和网页模式均取 视频协议Wan 3.0 官方文档
     implementation:
       status: ready
       profileId: videoGenerate
       seam: videoGenerate
       verifiedAt: 2026-09-05
-      notes: 按 APIMart 官方文档完成映射与离线合同验证；不代表真实生成历史
+      notes: 按 公开视频文档完成映射与离线合同验证；不代表真实生成历史
     execution:
       status: stub
       profileId: videoGenerate
@@ -1893,7 +1893,7 @@ models:
       status: "none"
       notes: "已解封（#1751）：无执行证据，不挂 profile"
 
-  # APIMart MiniMax H3：一个产品模型覆盖五种官方模式。
+  # 视频协议MiniMax H3：一个产品模型覆盖五种官方模式。
   # 2026-10-21 网关对账 #3516：上游渠道全部停用，仅登记不开放。
   # 2026-10-21 网关对账 #3516：上游渠道全部停用，仅登记不开放。
   - id: minimax-h3
@@ -1911,7 +1911,7 @@ models:
       - minimax/h3-max-turbo
       - h3-max-turbo
     routing:
-      channel: apimart
+      channel: managed
       wireModel: MiniMax-H3
       endpoint: /v1/videos/generations
       automaticFallback: false
@@ -1975,8 +1975,8 @@ models:
             maxSizeMb: 30
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/minimax-h3/generation.md
-              note: "限制值取自 APIMart 渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
+              url: https://docs.omnimux.ai/en/api-reference/video-series
+              note: "限制值取自 视频协议渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
         parameters:
           aspectRatio:
             options:
@@ -2012,8 +2012,8 @@ models:
             maxSizeMb: 30
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/minimax-h3/generation.md
-              note: "限制值取自 APIMart 渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
+              url: https://docs.omnimux.ai/en/api-reference/video-series
+              note: "限制值取自 视频协议渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
         parameters:
           aspectRatio:
             options:
@@ -2049,8 +2049,8 @@ models:
             maxSizeMb: 30
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/minimax-h3/generation.md
-              note: "限制值取自 APIMart 渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
+              url: https://docs.omnimux.ai/en/api-reference/video-series
+              note: "限制值取自 视频协议渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
           - slot: last_frame
             type: image
             role: last_frame
@@ -2066,8 +2066,8 @@ models:
             maxSizeMb: 30
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/minimax-h3/generation.md
-              note: "限制值取自 APIMart 渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
+              url: https://docs.omnimux.ai/en/api-reference/video-series
+              note: "限制值取自 视频协议渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
         parameters:
           aspectRatio:
             options:
@@ -2103,8 +2103,8 @@ models:
             maxSizeMb: 30
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/minimax-h3/generation.md
-              note: "限制值取自 APIMart 渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
+              url: https://docs.omnimux.ai/en/api-reference/video-series
+              note: "限制值取自 视频协议渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
           - slot: reference_videos
             type: video
             role: reference
@@ -2120,8 +2120,8 @@ models:
             totalMaxDurationSec: 15
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/minimax-h3/generation.md
-              note: "限制值取自 APIMart 渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
+              url: https://docs.omnimux.ai/en/api-reference/video-series
+              note: "限制值取自 视频协议渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
           - slot: reference_audios
             type: audio
             role: reference
@@ -2138,8 +2138,8 @@ models:
             totalMaxDurationSec: 15
             limitSource:
               kind: official_docs
-              url: https://docs.apimart.ai/en/api-reference/videos/minimax-h3/generation.md
-              note: "限制值取自 APIMart 渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
+              url: https://docs.omnimux.ai/en/api-reference/video-series
+              note: "限制值取自 视频协议渠道文档（聚合渠道页），非 omnimux.ai 模型合同；该模型合同只公布 min/max，不含 formats 与 max_bytes_each"
         inputGroups:
           - slots:
               - reference_images
@@ -2165,7 +2165,7 @@ models:
                 label: "9:16"
             defaultValue: adaptive
       # 口型版分组（lipsync）唯一生成方式：人像图片 + 驱动音频 → 唇形对齐视频。
-      # 上游为网关渠道 44 的独立公开型号 minimax-h3-lip-sync（fal.ai 官方直连，
+      # 独立公开型号 minimax-h3-lip-sync（fal.ai 官方直连，
       # minimax/h3-max/lip-sync/image-to-video），经渠道分组 wireModel 路由，不改动本模型既有操作的路由。
       - id: digital_human
         label: 对口型
@@ -2229,7 +2229,7 @@ models:
           status: verified
           docUrl: https://fal.ai/models/fal-ai/minimax/h3-max/lip-sync/image-to-video
           verifiedAt: 2026-09-20
-          notes: 能力与约束取 fal.ai 官方对口型图生视频模型页与网关生产配置基线（渠道 44，image_url + audio_url 必填、无需 prompt）
+          notes: 能力与约束取 fal.ai 官方对口型图生视频模型页与公开模型契约（image_url + audio_url 必填、无需 prompt）
         implementation:
           # 2026-10-21 网关对账 #3516：上游渠道全部停用，仅登记不开放。
           status: "none"
@@ -2241,7 +2241,7 @@ models:
           status: stub
           profileId: videoDigitalHuman
           seam: videoGenerate
-          notes: 网关侧已生产上架（渠道 44 minimax-h3-lip-sync）；本仓未新增真实生成请求
+          notes: 网关侧已公开上架 minimax-h3-lip-sync；本仓未新增真实生成请求
     parameters:
       prompt:
         minLength: 1
@@ -2283,7 +2283,7 @@ models:
         defaultValue: false
     research:
       status: verified
-      docUrl: https://docs.apimart.ai/en/api-reference/videos/minimax-h3/generation.md
+      docUrl: https://docs.omnimux.ai/en/api-reference/video-series
       verifiedAt: 2026-09-05
       notes: MiniMax-H3 为单一产品模型，覆盖文生、首帧、尾帧、首尾帧和全模态参考
     implementation:
@@ -2292,27 +2292,27 @@ models:
       profileId: videoGenerate
       seam: videoGenerate
       verifiedAt: 2026-09-05
-      notes: 按 APIMart 官方文档完成映射与离线合同验证；不代表真实生成历史
+      notes: 按 公开视频文档完成映射与离线合同验证；不代表真实生成历史
     execution:
       status: stub
       profileId: videoGenerate
       seam: videoGenerate
       notes: 仅离线替身/历史 stub，不是渠道真实生成
 
-  # AutoDL ComfyUI 直发泳道（渠道 70/71/72，上游 minimax_h3_image_audio_to_video）：
-  # 与上方 APIMart `minimax-h3` 是同族两条独立上架线路——APIMart 条目上游全停保持
+  # 托管异步任务直发泳道（minimax_h3_image_audio_to_video）：
+  # 与上方 视频协议`minimax-h3` 是同族两条独立上架线路——视频协议条目上游全停保持
   # 登记，本条是网关在架可售泳道。提交 POST /v1/tasks/autodl，全部素材槽经顶层
   # `metadata.ref_image_N / ref_audio_N / first_frame / last_frame / audio_duration`
   # 透传，网关 collectSlots 从 metadata 收槽并 detectShape；禁走
   # image_with_roles / image_urls / video_urls / file_url / link_url 字段族。
   # prompt 走 prompt 字段——写 prompt_text 会被 detectShape 误判为 text-to-speech。
   - id: minimax-h3-video
-    label: MiniMax H3 视频（AutoDL）
+    label: MiniMax H3 视频（托管异步任务）
     family: minimax
     badge: H3
-    subtitle: AutoDL · 对口型/首尾帧/多参考 · $0.025/s
+    subtitle: 托管异步任务 · 对口型/首尾帧/多参考 · $0.025/s
     routing:
-      channel: autodl
+      channel: managed-task
       wireModel: minimax_h3_image_audio_to_video
       endpoint: /v1/tasks/autodl
       automaticFallback: false
@@ -2333,9 +2333,9 @@ models:
             max: 1
         research:
           status: verified
-          docUrl: https://autodl.art/docs/comfyui_api/
+          docUrl: https://docs.omnimux.ai/en/api-reference/video-series
           verifiedAt: 2026-11-02
-          notes: AutoDL ComfyUI 任务合同；prompt 走 prompt（禁 prompt_text，会触发 text-to-speech 形状）
+          notes: 托管异步任务 ComfyUI 任务合同；prompt 走 prompt（禁 prompt_text，会触发 text-to-speech 形状）
         implementation:
           status: "ready"
           profileId: videoGenerate
@@ -2383,7 +2383,7 @@ models:
               - image/webp
         research:
           status: verified
-          docUrl: https://autodl.art/docs/comfyui_api/
+          docUrl: https://docs.omnimux.ai/en/api-reference/video-series
           verifiedAt: 2026-11-02
           notes: 槽经 metadata.first_frame/last_frame；detectShape first-last-frame
         implementation:
@@ -2423,7 +2423,7 @@ models:
               - image/webp
         research:
           status: verified
-          docUrl: https://autodl.art/docs/comfyui_api/
+          docUrl: https://docs.omnimux.ai/en/api-reference/video-series
           verifiedAt: 2026-11-02
           notes: 多图参考经 metadata.ref_image_0..8；detectShape image-reference
         implementation:
@@ -2475,7 +2475,7 @@ models:
             unit: s
         research:
           status: verified
-          docUrl: https://autodl.art/docs/comfyui_api/
+          docUrl: https://docs.omnimux.ai/en/api-reference/video-series
           verifiedAt: 2026-11-02
           notes: 对口型经 metadata.ref_image_0 + ref_audio_0 + audio_duration；detectShape lip-sync；真实 E2E 已通（任务 8fed5047-9d01-4147-9dcf-bf001e964a55，¥0.04）
         implementation:
@@ -2515,15 +2515,15 @@ models:
         defaultValue: 768p
     research:
       status: verified
-      docUrl: https://autodl.art/docs/comfyui_api/
+      docUrl: https://docs.omnimux.ai/en/api-reference/video-series
       verifiedAt: 2026-11-02
-      notes: AutoDL ComfyUI 任务泳道，按秒计费 $0.025/s；OFFERED_RESOLUTIONS 无 1080p
+      notes: 托管异步任务 ComfyUI 任务泳道，按秒计费 $0.025/s；OFFERED_RESOLUTIONS 无 1080p
     implementation:
       status: "ready"
       profileId: videoGenerate
       seam: videoGenerate
       verifiedAt: 2026-11-02
-      notes: AutoDL 泳道映射合同完成；素材槽统一经 metadata 透传
+      notes: 托管异步任务 泳道映射合同完成；素材槽统一经 metadata 透传
     execution:
       status: stub
       profileId: videoGenerate

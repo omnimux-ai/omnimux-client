@@ -733,7 +733,7 @@ models:
         defaultValue: "auto-4K"
     research:
       status: "draft"
-      notes: "2026-09-14 #1751：canonical 改为上游在册的连字符形 nano-banana-2（SRC-1 在册 + SRC-4 文档页 + SRC-2 渠道 46/54/57）；旧下划线写法 nano_banana_2 进 aliases[]；tokens-flow 403 修复中（2026-08-16 证据记录）"
+      notes: "2026-09-14 #1751：canonical 改为在册连字符形 nano-banana-2；旧下划线写法 nano_banana_2 进 aliases[]"
     implementation:
       status: "none"
     execution:
@@ -797,7 +797,7 @@ models:
         defaultValue: "auto-4K"
     research:
       status: "draft"
-      notes: "2026-09-14 #1751：canonical 改为上游在册的连字符形 nano-banana-pro（SRC-1 在册 + SRC-4 文档页 + SRC-2 渠道 33/37/46/54）；旧下划线写法 nano_banana_pro 进 aliases[]"
+      notes: "2026-09-14 #1751：canonical 改为在册连字符形 nano-banana-pro；旧下划线写法 nano_banana_pro 进 aliases[]"
     implementation:
       status: "none"
     execution:
