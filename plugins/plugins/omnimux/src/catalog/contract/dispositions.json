@@ -5,7 +5,7 @@
       "id": "seedance-2-0-fast",
       "disposition": "canonical",
       "batch": "A",
-      "reason": "APIMart 官方文档确认 Fast 接口和四种模式；适配与离线合同已补齐；历史真实执行独立保留",
+      "reason": "公开能力契约确认 Fast 接口和四种模式；适配与离线合同已补齐；历史真实执行独立保留",
       "evidence": [
         "docs/evidence/2026-08-14-omnimux-video.md",
         "docs/evidence/2026-09-05-model-seedance-2-0-fast-video_multi_ref.md",
@@ -17,7 +17,7 @@
     {
       "id": "seedance-2-0-mini",
       "disposition": "canonical",
-      "reason": "APIMart 官方文档确认 Mini 接口和四种模式；适配与离线合同已补齐；历史真实执行独立保留",
+      "reason": "公开能力契约确认 Mini 接口和四种模式；适配与离线合同已补齐；历史真实执行独立保留",
       "evidence": [
         "docs/evidence/2026-09-05-model-seedance-2-0-mini-text_to_video.md",
         "docs/evidence/2026-09-05-model-seedance-2-0-mini-first_frame.md",
@@ -231,7 +231,7 @@
     {
       "id": "seedance-2-5",
       "disposition": "canonical",
-      "reason": "APIMart 官方文档确认 2.5 的生成、参考、编辑与延长模式；适配与离线合同已补齐；历史真实执行独立保留",
+      "reason": "公开能力契约确认 2.5 的生成、参考、编辑与延长模式；适配与离线合同已补齐；历史真实执行独立保留",
       "notes": "产品 id 精确映射 seedance-2.5；参考上限 30 图/10 视频/10 音频；不自动切换渠道",
       "evidence": [
         "docs/evidence/2026-09-05-model-seedance-2-5-text_to_video.md",
@@ -243,7 +243,7 @@
     {
       "id": "seedance-2-0",
       "disposition": "canonical",
-      "reason": "APIMart 官方文档确认 2.0 接口和四种模式；适配与离线合同已补齐；历史真实执行独立保留",
+      "reason": "公开能力契约确认 2.0 接口和四种模式；适配与离线合同已补齐；历史真实执行独立保留",
       "evidence": [
         "docs/evidence/2026-09-05-model-seedance-2-0-text_to_video.md",
         "docs/evidence/2026-09-05-model-seedance-2-0-first_frame.md",
@@ -264,7 +264,7 @@
     {
       "id": "grok-imagine-video-1-5",
       "disposition": "canonical",
-      "reason": "APIMart 官方文档确认 Grok Imagine Video 1.5 文生和有序参考图模式；适配与离线合同已补齐",
+      "reason": "公开能力契约确认 Grok Imagine Video 1.5 文生和有序参考图模式；适配与离线合同已补齐",
       "notes": "精确映射 grok-imagine-video-1.5；参考图上限官方未公布，保持 unknown；不混入 EXT",
       "evidence": [
         "docs/specs/2026-09-05-video-phase-one-scope.md"
@@ -273,7 +273,7 @@
     {
       "id": "wan-3.0",
       "disposition": "canonical",
-      "reason": "APIMart 官方文档确认 Wan 3.0 的帧、全模态、文档和网页模式；适配与离线合同已补齐",
+      "reason": "公开能力契约确认 Wan 3.0 的帧、全模态、文档和网页模式；适配与离线合同已补齐",
       "notes": "产品 id 精确映射 wan3.0-video；参考图上限 10；不扩成 Prime 派生型号",
       "evidence": [
         "docs/specs/2026-09-05-video-phase-one-scope.md"
@@ -300,7 +300,7 @@
     {
       "id": "minimax-h3",
       "disposition": "canonical",
-      "reason": "APIMart 官方文档确认 MiniMax H3 的首帧、尾帧、首尾帧与全能参考模式；适配与离线合同已补齐",
+      "reason": "公开能力契约确认 MiniMax H3 的首帧、尾帧、首尾帧与全能参考模式；适配与离线合同已补齐",
       "notes": "单一产品 id 精确映射 MiniMax-H3；不保留 minimax-h3-endframe 伪型号",
       "evidence": [
         "docs/specs/2026-09-05-video-phase-one-scope.md"
@@ -309,8 +309,8 @@
     {
       "id": "minimax-h3-video",
       "disposition": "canonical",
-      "reason": "2026-11-02：AutoDL ComfyUI 任务泳道（渠道 70/71/72，上游 minimax_h3_image_audio_to_video）在架可售；对口型/首尾帧/多参考槽经 metadata 透传，POST /v1/tasks/autodl 提交",
-      "notes": "与 APIMart minimax-h3 为同族独立泳道；网关侧对口型任务已真实跑通（8fed5047-9d01-4147-9dcf-bf001e964a55，¥0.04）"
+      "reason": "2026-11-02：托管异步任务泳道在架可售；对口型/首尾帧/多参考槽经 metadata 透传至任务提交端点",
+      "notes": "与标准 minimax-h3 为同族独立泳道；网关侧对口型任务已实测跑通"
     },
     {
       "id": "seed-audio-1.0",
@@ -350,7 +350,7 @@
     {
       "id": "suno",
       "disposition": "canonical",
-      "reason": "2026-10-21 #3516：网关渠道 32 default 现役（/v1/video/generations 任务通道），text_to_music 上架；未发真实生成请求"
+      "reason": "2026-10-21 #3516：default 线路现役（/v1/video/generations 任务通道），text_to_music 上架；未发真实生成请求"
     },
     {
       "id": "gpt-4o-mini-tts",
@@ -360,7 +360,7 @@
     {
       "id": "indextts-2",
       "disposition": "canonical",
-      "reason": "2026-10-04 #3063 更新：上游官方文档 docs/zh/api-reference/audio-series/models/index-tts.mdx 已将 canonical 型号升级为 indextts-2（POST /v1/tasks/autodl + prompt_text/prompt_simple/emo_control_method；旧型号 index-tts 已从上游模型列表下线，保留为 alias）",
+      "reason": "2026-10-04 #3063 更新：上游官方文档 docs/zh/api-reference/audio-series/models/index-tts.mdx 已将 canonical 型号升级为 indextts-2（托管任务提交端点 + prompt_text/prompt_simple/emo_control_method；旧型号 index-tts 已从上游模型列表下线，保留为 alias）",
       "notes": "文档证据充分故 listed；execution 保持 stub，未取得真实执行证据前不声明 live"
     },
     {
@@ -371,7 +371,7 @@
     {
       "id": "nano-banana-2",
       "disposition": "canonical",
-      "reason": "2026-09-14 #1751 改名：canonical 换为上游在册的连字符形 nano-banana-2（生产渠道目录在册、公开文档有 nano-banana-2 页、生产配置基线渠道 46/54/57 绑定）。网关不做下划线归一闪查，方向须以连字符形为准",
+      "reason": "2026-09-14 #1751 改名：canonical 换为上游在册的连字符形 nano-banana-2（网关公开目录在册、公开文档有 nano-banana-2 页）。网关不做下划线归一闪查，方向须以连字符形为准",
       "notes": "旧下划线写法 nano_banana_2 已登记为 alias；hyphen-less 形 nanobanana-2 同为 alias，禁止双列"
     },
     {
@@ -383,7 +383,7 @@
     {
       "id": "nano-banana-pro",
       "disposition": "canonical",
-      "reason": "2026-09-14 #1751 改名：canonical 换为上游在册的连字符形 nano-banana-pro（生产渠道目录在册、公开文档有对应页、生产配置基线渠道 33/37/46/54 绑定）",
+      "reason": "2026-09-14 #1751 改名：canonical 换为上游在册的连字符形 nano-banana-pro（网关公开目录在册、公开文档有对应页）",
       "notes": "旧下划线写法 nano_banana_pro 已登记为 alias；hyphen-less 形 nanobanana-pro 同为 alias，禁止双列"
     },
     {
@@ -419,37 +419,37 @@
       "id": "seedance-2.0",
       "disposition": "alias",
       "target": "seedance-2-0",
-      "reason": "APIMart wire model；产品目录只展示 canonical id"
+      "reason": "托管视频协议 wire model；产品目录只展示 canonical id"
     },
     {
       "id": "seedance-2.0-fast",
       "disposition": "alias",
       "target": "seedance-2-0-fast",
-      "reason": "APIMart wire model；产品目录只展示 canonical id"
+      "reason": "托管视频协议 wire model；产品目录只展示 canonical id"
     },
     {
       "id": "seedance-2.0-mini",
       "disposition": "alias",
       "target": "seedance-2-0-mini",
-      "reason": "APIMart wire model；产品目录只展示 canonical id"
+      "reason": "托管视频协议 wire model；产品目录只展示 canonical id"
     },
     {
       "id": "seedance-2.5",
       "disposition": "alias",
       "target": "seedance-2-5",
-      "reason": "APIMart wire model；产品目录只展示 canonical id"
+      "reason": "托管视频协议 wire model；产品目录只展示 canonical id"
     },
     {
       "id": "wan3.0-video",
       "disposition": "alias",
       "target": "wan-3.0",
-      "reason": "APIMart wire model；产品目录只展示 canonical id"
+      "reason": "托管视频协议 wire model；产品目录只展示 canonical id"
     },
     {
       "id": "MiniMax-H3",
       "disposition": "alias",
       "target": "minimax-h3",
-      "reason": "APIMart wire model 大小写敏感；产品目录只展示 canonical id"
+      "reason": "托管视频协议 wire model 大小写敏感；产品目录只展示 canonical id"
     },
     {
       "id": "minimax/h3-max",
@@ -479,7 +479,7 @@
       "id": "grok-imagine-video-1.5",
       "disposition": "alias",
       "target": "grok-imagine-video-1-5",
-      "reason": "APIMart wire model；产品目录只展示 canonical id"
+      "reason": "托管视频协议 wire model；产品目录只展示 canonical id"
     },
     {
       "id": "doubao-asr-bigmodel",
@@ -493,12 +493,12 @@
     {
       "id": "seedasr-auc",
       "disposition": "canonical",
-      "reason": "2026-09-14 #1789：上游独立在售型号（models.json 独立在册、model-channel-catalog 独立一行、绑渠道 43「[官方直连-火山] Seed Audio 豆包语音」，upstream_id 与公开 ID 相同）。#1751 把它误作 doubao-asr-bigmodel 别名的归一已撤销，本 ID 以独立 canonical 身份登记",
+      "reason": "2026-09-14 #1789：上游独立在售型号（官方直连语音识别路线独立在册，upstream_id 与公开 ID 相同）。#1751 把它误作 doubao-asr-bigmodel 别名的归一已撤销，本 ID 以独立 canonical 身份登记",
       "evidence": [
-        "docs/model-governance/specs/seedasr-auc.json (OmniMux repo)",
-        "scripts/ops/config-baseline/models.json (OmniMux repo)",
-        "scripts/ops/config-baseline/channels.json (OmniMux repo)",
-        "docs/ops/model-channel-catalog.json (OmniMux repo)",
+        "docs/model-governance/specs/seedasr-auc.json",
+        "公开网关模型目录契约",
+        "公开网关路由分组契约",
+        "公开模型能力目录",
         "https://docs.byteplus.com/en/docs/byteplusvoice/asraudiofilesubmittask"
       ],
       "notes": "与 doubao-asr-bigmodel 双向互不归一：本 ID 不是它的别名，它也不是本 ID 的别名；官方资源 ID volc.seedasr.auc（Seed ASR 2.0 标准模式），单文件 < 512MB、时长 < 5 小时。speech_to_text 产出 text，不进 audio 产出桶"
@@ -506,8 +506,8 @@
     {
       "id": "whisper-1",
       "disposition": "canonical",
-      "reason": "2026-10-21 网关对账 #3516：网关渠道 31（APIMart 语音识别专线）status=1，default 分组可达 whisper-1；中枢 speechToText profile/seam 已挂载，按现役在售上架。",
-      "notes": "2026-10-21 #3516：渠道 31 default 现役；speech_to_text 已上架，未发真实转写请求",
+      "reason": "2026-10-21 网关对账 #3516：语音识别专线 status=1，default 分组可达 whisper-1；中枢 speechToText profile/seam 已挂载，按现役在售上架。",
+      "notes": "2026-10-21 #3516：default 线路现役；speech_to_text 已上架，未发真实转写请求",
       "evidence": [
         "docs/evidence/2026-10-21-model-whisper-1-speech_to_text.md"
       ]
@@ -515,13 +515,13 @@
     {
       "id": "kling-o3",
       "disposition": "canonical",
-      "reason": "2026-09-14 #1751 解封：上游生产渠道目录在册 + 生产配置基线渠道 34 绑定 + 公开接口文档有 kling-o3 文档页，quarantine 理由（无官方证据）已被上游在册事实推翻",
+      "reason": "2026-09-14 #1751 解封：网关公开目录在册 + 公开接口文档有 kling-o3 文档页，quarantine 理由（无官方证据）已被上游在册事实推翻",
       "notes": "解封仅撤销隔离口径；未取得 dated live 探测证据，execution 保持 none，不自动上架"
     },
     {
       "id": "kling-v3-motion-control",
       "disposition": "canonical",
-      "reason": "2026-09-14 #1751 解封：上游生产渠道目录在册 + 生产配置基线渠道 32/34 双绑定 + 公开接口文档有对应文档页，quarantine 理由（无官方证据）已被上游在册事实推翻",
+      "reason": "2026-09-14 #1751 解封：网关公开目录在册 + 公开接口文档有对应文档页，quarantine 理由（无官方证据）已被上游在册事实推翻",
       "notes": "解封仅撤销隔离口径；未取得 dated live 探测证据，execution 保持 none，不自动上架"
     },
     {

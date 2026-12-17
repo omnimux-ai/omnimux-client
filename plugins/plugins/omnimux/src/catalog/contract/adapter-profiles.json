@@ -73,7 +73,7 @@
           "require": ["audio_urls"]
         }
       },
-      "notes": "APIMart 文档字段；帧输入使用 image_with_roles，参考输入按 image/video/audio_urls 分组；文档与网页互斥。digital_human 仅供 minimax-h3-video AutoDL 泳道：素材槽统一经 metadata 透传，顶层 audio_urls 仅满足 require（网关 RESERVED）。"
+      "notes": "视频协议文档字段；帧输入使用 image_with_roles，参考输入按 image/video/audio_urls 分组；文档与网页互斥。digital_human 仅供 minimax-h3-video 托管异步任务泳道：素材槽统一经 metadata 透传，顶层 audio_urls 仅满足 require（网关 RESERVED）。"
     },
     {
       "id": "audioGenerate",
@@ -102,7 +102,7 @@
           "require": ["prompt_text", "prompt_simple", "emo_control_method"]
         }
       },
-      "notes": "同步语音使用 input/voice/speed/response_format；音乐与音效保留异步任务载荷；声音克隆（indextts-2）使用 prompt_text/prompt_simple/emo_control_method 走 AutoDL 任务通道 tasks/autodl（Issue #3063）"
+      "notes": "同步语音使用 input/voice/speed/response_format；音乐与音效保留异步任务载荷；声音克隆（indextts-2）使用 prompt_text/prompt_simple/emo_control_method 走托管任务通道 /v1/tasks/autodl（Issue #3063）"
     },
     {
       "id": "speechToText",

@@ -167,7 +167,7 @@
         "minimax-h3-video"
       ],
       "upstreamWireId": "minimax_h3_image_audio_to_video",
-      "note": "2026-11-02：AutoDL ComfyUI 任务泳道（渠道 70/71/72）在架可售；与 APIMart minimax-h3 同族独立，对口型/首尾帧/多参考经 metadata 透传。画布可见性由网关公开列表决定，不再使用本地可见性排除。"
+      "note": "2026-11-02：托管异步任务泳道在架可售；与同族标准线独立，对口型/首尾帧/多参考经 metadata 透传。画布可见性由网关公开列表决定，不再使用本地可见性排除。"
     },
     {
       "productId": "grok-imagine-video-1-5",
@@ -199,7 +199,7 @@
       "gatewayIds": [
         "indextts-2"
       ],
-      "note": "2026-11-02：AutoDL ComfyUI 任务泳道（渠道 73）在架可售；voice_clone 走 tasks/autodl 泳道，音频不进生成器主选择路径。2026-10-21 的「渠道全部停用」记录已被 AutoDL 泳道推翻。"
+      "note": "2026-11-02：托管异步任务泳道在架可售；voice_clone 走托管任务泳道，音频不进生成器主选择路径。2026-10-21 的「渠道全部停用」记录已被新泳道推翻。"
     },
     {
       "productId": "gemini-3.8-flash-tts",
@@ -217,7 +217,7 @@
       "gatewayIds": [
         "suno"
       ],
-      "note": "2026-10-21 网关对账 #3516：渠道 32 default 现役；text_to_music 上架"
+      "note": "2026-10-21 网关对账 #3516：default 线路现役；text_to_music 上架"
     },
     {
       "productId": "gpt-4o-mini-tts",
@@ -235,7 +235,7 @@
       "gatewayIds": [
         "seedasr-auc"
       ],
-      "note": "2026-09-14 #1789：独立在售的语音识别型号（官方直连-火山 渠道 43，upstream_id 与公开 ID 相同），以独立 canonical 登记；speech_to_text 产出 text，不属于任何画布产出桶，故不进入生成器主选择路径。登记只声明网关注册名，不改变默认语音识别型号（仍为 doubao-asr-bigmodel，见 catalog-defaults.json）。"
+      "note": "2026-09-14 #1789：独立在售的语音识别型号（官方直连路线，upstream_id 与公开 ID 相同），以独立 canonical 登记；speech_to_text 产出 text，不属于任何画布产出桶，故不进入生成器主选择路径。登记只声明网关注册名，不改变默认语音识别型号（仍为 doubao-asr-bigmodel，见 catalog-defaults.json）。"
     },
     {
       "productId": "whisper-1",
@@ -244,8 +244,8 @@
       "gatewayIds": [
         "whisper-1"
       ],
-      "gatewayMembershipExempt": "2026-10-25 #3763：匿名随包快照不发布任何转写型号（whisper-1 走账户专线，渠道 31 default），套用「不在快照即下架」会拒绝已上架的默认转写型号；只放宽网关成员资格这一道闸，操作契约准入不变。复核时间 2026-11-25，或账户视图/刷新后的快照发布 speech_to_text 型号时立即回收。",
-      "note": "2026-10-21 网关对账 #3516：渠道 31 default 现役语音识别能力模型；经 speechToText seam 进入画布，不进入文本生成白名单"
+      "gatewayMembershipExempt": "2026-10-25 #3763：匿名随包快照不发布任何转写型号（whisper-1 走账户专线 default 分组），套用「不在快照即下架」会拒绝已上架的默认转写型号；只放宽网关成员资格这一道闸，操作契约准入不变。复核时间 2026-11-25，或账户视图/刷新后的快照发布 speech_to_text 型号时立即回收。",
+      "note": "2026-10-21 网关对账 #3516：default 线路现役语音识别能力模型；经 speechToText seam 进入画布，不进入文本生成白名单"
     }
   ],
   "snapshotDropAcknowledged": [

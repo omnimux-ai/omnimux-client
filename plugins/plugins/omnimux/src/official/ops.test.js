@@ -58,7 +58,7 @@ describe('official social ops', () => {
 
   it('unsigned account tools throw needs-omnimux', async () => {
     const tools = {}
-    const home = mkdtempSync(join(tmpdir(), 'omnimux-ops-'))
+    const home = mkdtempSync(join(tmpdir(), 'omnimux-official-ops-'))
     const previousHome = process.env.DSH_HOME
 const previousKey = process.env.OMNIMUX_API_KEY
     const previousToken = process.env.OMNIMUX_TOKEN

@@ -111,3 +111,36 @@ test('index scan enforces all three boundaries and only reports repository locat
   assert.ok(errors.some(error => error.includes(sourcePath) && error.includes('explicit auth')))
   assert.ok(errors.every(error => !error.includes(homePath) && !error.includes('../../external-file')))
 })
+
+test('blocks private ops refs, signing identities, Keychain services, bundled resellers, and supports --staged', t => {
+  const root = mkdtempSync(join(tmpdir(), 'public-boundaries-extra-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const git = args => execFileSync('git', args, { cwd: root, stdio: 'ignore' })
+  const write = (path, contents) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), contents)
+  }
+  git(['init', '--quiet'])
+  write('README.md', `Ref: ${['omnimux', 'ops'].join('-')}\n`)
+  write('package.json', `Developer ID Application: Test Dev (${['XYZ', '9876543'].join('')})\n`)
+  write('app/tests/sign.spec.ts', `Developer ID Application: Example (${['EXAMPLE', '123'].join('')})\n`)
+  write('docs/kc.md', `service ${['omnimux', 'production', 'admin_password'].join('/')}\n`)
+  const bundledPath = 'plugins/plugins/omnimux/src/catalog/cloud/bundled/pricing.json'
+  write(bundledPath, `{"note": "via ${['api', 'mart'].join('')}", "route": "/v1/tasks/autodl"}\n`)
+  write('plugins/plugins/omnimux/src/catalog/specs/video-models.yaml', 'endpoint: /v1/tasks/autodl\n')
+  git(['add', 'README.md', 'package.json', 'app/tests/sign.spec.ts', 'docs/kc.md', bundledPath, 'plugins/plugins/omnimux/src/catalog/specs/video-models.yaml'])
+
+  const errors = verifyPublicBoundaries(root)
+  assert.equal(errors.length, 4)
+  assert.ok(errors.some(e => e.includes('README.md')))
+  assert.ok(errors.some(e => e.includes('package.json')))
+  assert.ok(errors.some(e => e.includes('docs/kc.md')))
+  assert.ok(errors.some(e => e.includes('pricing.json')))
+  assert.ok(errors.every(e => !e.includes('video-models.yaml')))
+
+  // --staged restricts to staged changes only
+  git(['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init', '--quiet'])
+  write('clean.txt', 'ok\n')
+  git(['add', 'clean.txt'])
+  assert.deepEqual(verifyPublicBoundaries(root, { staged: true }), [])
+})

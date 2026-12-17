@@ -82,7 +82,7 @@ jobs:
         run: node scripts/workspace-check.mjs --check
 
       - name: Test public-boundary checks
-        run: node --test scripts/verify-public-boundaries.test.mjs
+        run: node --test scripts/verify-public-boundaries.test.mjs scripts/check-pr-body.test.mjs
 
       - name: Install desktop app
         working-directory: app
@@ -143,11 +143,24 @@ jobs:
     name: Privacy scan
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ github.sha }}
+
+      - name: Check PR body public boundaries
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          LIVE_BODY="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.body // ""' 2>/dev/null || printf '%s' "$PR_BODY")"
+          printf '%s' "$LIVE_BODY" | node scripts/check-pr-body.mjs --file -
 
       # A public repository must never carry a credential, an internal endpoint
       # or an operator home path. The reviewed allowlist lives in .gitleaks.toml.

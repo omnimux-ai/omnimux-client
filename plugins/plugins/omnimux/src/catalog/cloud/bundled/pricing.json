@@ -29,7 +29,7 @@
       "wan-3.0-standard": 1
     },
     "usable": {
-      "Omni-Beta": "Omni 专属（仅 tokens-flow omni 模型）",
+      "Omni-Beta": "Omni 专属模型分组",
       "auto": "自动（推荐：一把密钥全模型，按顺序选组计费）",
       "cheap": "特惠版（三方特惠 / 经济走量）",
       "claude-max-cc": "Claude Max（仅限CC）",
@@ -278,7 +278,7 @@
         "modelPrice": 0,
         "modelRatio": 2,
         "quotaType": 0,
-        "expr": "p * 1.7 + c * 8.5 + cr * 0.086 < 10000.0 / 68 ? tier(\"evolink_minimum\", fixed(0.00014705882352941177)) : tier(\"evolink_token\", p * 1.7 + c * 8.5 + cr * 0.086)"
+        "expr": "tier(\"base\", token_tiered)"
       },
       "contract": {
         "model_id": "gemini-4-argon",
@@ -1192,7 +1192,7 @@
                 "default": 1,
                 "limitSource": {
                   "kind": "policy_conservative",
-                  "note": "本服务 muse2api 的 ImageGenerationRequest 限制 n 为 1–4"
+                  "note": "本服务图片生成接口限制 n 为 1–4"
                 }
               },
               {
@@ -1293,7 +1293,7 @@
                 "default": 1,
                 "limitSource": {
                   "kind": "policy_conservative",
-                  "note": "本服务 muse2api 的 ImageGenerationRequest 限制 n 为 1–4"
+                  "note": "本服务图片生成接口限制 n 为 1–4"
                 }
               },
               {

@@ -229,11 +229,36 @@ export function routeAuthErrors(file, source, pairingSource) {
   return errors
 }
 
-export function verifyPublicBoundaries(root = ROOT) {
+export function verifyPublicBoundaries(root = ROOT, { staged = false } = {}) {
   const errors = []
+  const SELF_BOUNDARY_EXEMPT = new Set([
+    'scripts/verify-public-boundaries.mjs',
+    'scripts/verify-public-boundaries.test.mjs',
+    'scripts/check-pr-body.mjs',
+    'scripts/check-pr-body.test.mjs',
+  ])
+  const BUNDLED_CATALOG_SURFACE_RE =
+    /^plugins\/plugins\/omnimux\/src\/(?:catalog\/(?:cloud\/bundled\/pricing\.json|contract\/(?:auto-serving-manifest|dispositions|adapter-profiles)\.json|specs\/[^/]+\.yaml)|media\/mount\.js)$/
+  const SYNTHETIC_TEAM_IDS = new Set(['EXAMPLE123', 'TEAM123456', 'TEAMID1234', 'ABC1234567'])
+  const APPLE_SIGNING_ID_RE =
+    /(?:Developer ID Application:\s*[^\n"']*?|CSC_NAME\s*[:=]\s*['"][^$'"]+)\(([A-Z0-9]{10})\)/g
+  const GLOBAL_PRIVATE_RE =
+    /omnimux-ops|railway-verify=[0-9a-f]{32,}|\/Volumes\/[^/\s]+\/[^/\s]+\/backups\/|omnimux\/(?:production|staging)\/[A-Za-z0-9_.-]+|cloudflare\/omnimux-[A-Za-z0-9_.-]+|omnimux-cloudflare-[A-Za-z0-9_.-]+|\b\d+%\s*(?:approved\s+)?margin\b|margin\s+pricing|(?<!产品)毛利率?\s*[:：]?\s*\d+%|上游参考成本|上游成本\s*[:：=]?\s*[$¥￥]?\s*\d+|采购底价/i
+  const BUNDLED_HYGIENE_RE =
+    /\b(?:pidoi|weijinapi|weijin|apikeyfun|evolink|apimart|goeasyapi|runninghub|tikhub|tokens-flow|muse2api|geelark|autodl)\b|渠道\s*\d+|scripts\/ops\/(?:config-baseline|pricing-ledger|model-audit-ledger)/i
+
+  const stagedSet = staged
+    ? new Set(
+        git(root, ['diff', '--cached', '--diff-filter=ACMR', '--name-only', '-z'])
+          .split('\0')
+          .filter(Boolean),
+      )
+    : null
+
   const entries = git(root, ['ls-files', '--stage', '-z']).split('\0').filter(Boolean)
   const trackedSources = new Map()
   const trackedLinks = new Map()
+  const allEntries = new Map()
   for (const entry of entries) {
     const tab = entry.indexOf('\t')
     const [mode, oid, stage] = entry.slice(0, tab).split(' ')
@@ -242,6 +267,7 @@ export function verifyPublicBoundaries(root = ROOT) {
       errors.push(`${JSON.stringify(file)}: unresolved index entry`)
       continue
     }
+    allEntries.set(file, { mode, oid })
     if (mode === '120000') trackedLinks.set(file, git(root, ['cat-file', 'blob', oid]))
     if (mode.startsWith('100') && SOURCE_EXTENSION.test(file) && !TEST_EXTENSION.test(file)) {
       trackedSources.set(file, oid)
@@ -249,6 +275,7 @@ export function verifyPublicBoundaries(root = ROOT) {
   }
 
   for (const [file, target] of trackedLinks) {
+    if (stagedSet && !stagedSet.has(file)) continue
     if (isOutsideLink(file, target, trackedLinks)) {
       errors.push(`${JSON.stringify(file)}: tracked symlink points outside the repository or cannot be resolved`)
     }
@@ -256,28 +283,65 @@ export function verifyPublicBoundaries(root = ROOT) {
 
   const homeHits = git(root, ['grep', '--cached', '--no-recurse-submodules', '-I', '-n', '-z', '-Ei', '-e', HOME_CANDIDATES], true)
   for (const [, file, line, body] of homeHits.matchAll(/([^\0]+)\0(\d+)\0([^\n]*)\n/g)) {
+    if (stagedSet && !stagedSet.has(file)) continue
     if (hasOperatorHome(file, body)) errors.push(`${JSON.stringify(file)}:${line}: operator home path in tracked text`)
   }
 
   const candidateFiles = git(root, ['grep', '--cached', '--no-recurse-submodules', '-I', '-l', '-z', '-F', '-e', 'webServer', '--', SOURCE_PATHSPEC], true)
   for (const file of candidateFiles.split('\0')) {
+    if (stagedSet && !stagedSet.has(file)) continue
     const oid = trackedSources.get(file)
     if (!oid) continue
     const pairingOid = file === BROWSER_ENTRY ? trackedSources.get(BROWSER_PAIRING) : undefined
     const pairingSource = pairingOid ? git(root, ['cat-file', 'blob', pairingOid]) : undefined
     errors.push(...routeAuthErrors(file, git(root, ['cat-file', 'blob', oid]), pairingSource))
   }
+
+  const globalGrepPattern =
+    'omnimux-ops|railway-verify=|/Volumes/|Developer ID Application:|CSC_NAME|omnimux/production/|omnimux/staging/|cloudflare/omnimux-|omnimux-cloudflare-|approved[[:space:]]+margin|margin[[:space:]]+pricing|毛利|采购底价|上游参考成本|上游成本'
+  const globalHitFiles = git(root, ['grep', '--cached', '--no-recurse-submodules', '-I', '-l', '-z', '-Ei', '-e', globalGrepPattern], true)
+  for (const file of globalHitFiles.split('\0')) {
+    if (!file || SELF_BOUNDARY_EXEMPT.has(file)) continue
+    if (stagedSet && !stagedSet.has(file)) continue
+    const entry = allEntries.get(file)
+    if (!entry) continue
+    const content = git(root, ['cat-file', 'blob', entry.oid])
+    const lines = content.split('\n')
+    for (let i = 0; i < lines.length; i += 1) {
+      const m = lines[i].match(GLOBAL_PRIVATE_RE)
+      if (m) errors.push(`${JSON.stringify(file)}:${i + 1}: public-boundary violation (${m[0]})`)
+      APPLE_SIGNING_ID_RE.lastIndex = 0
+      for (const sm of lines[i].matchAll(APPLE_SIGNING_ID_RE)) {
+        if (TEST_EXTENSION.test(file) && SYNTHETIC_TEAM_IDS.has(sm[1])) continue
+        errors.push(`${JSON.stringify(file)}:${i + 1}: public-boundary violation (Apple signing identity / Team ID)`)
+      }
+    }
+  }
+
+  for (const [file, entry] of allEntries) {
+    if (stagedSet && !stagedSet.has(file)) continue
+    if (!BUNDLED_CATALOG_SURFACE_RE.test(file)) continue
+    const content = git(root, ['cat-file', 'blob', entry.oid])
+    const lines = content.split('\n')
+    for (let i = 0; i < lines.length; i += 1) {
+      const scrubbed = lines[i].replaceAll('/v1/tasks/autodl', '<route>')
+      const m = scrubbed.match(BUNDLED_HYGIENE_RE)
+      if (m) errors.push(`${JSON.stringify(file)}:${i + 1}: bundled catalog/schema boundary violation (${m[0]})`)
+    }
+  }
+
   return errors
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const staged = process.argv.includes('--staged')
   let errors
   try {
-    errors = verifyPublicBoundaries()
+    errors = verifyPublicBoundaries(ROOT, { staged })
   } catch (error) {
     errors = [error.message]
   }
   for (const error of errors) console.error(`verify-public-boundaries: ${error}`)
   if (errors.length) process.exitCode = 1
-  else console.log('verify-public-boundaries: OK — explicit plugin route auth and public path boundaries')
+  else console.log(`verify-public-boundaries: OK (${staged ? 'staged' : 'tracked'}) — explicit plugin route auth and public path boundaries`)
 }
