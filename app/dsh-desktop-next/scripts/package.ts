@@ -148,7 +148,7 @@ const prepareRuntime = (platform: NodeJS.Platform = process.platform, macArch: M
     verifyNextRuntimeTree(runtime, platform, buildVersion)
   }
   if (platform === 'darwin') {
-    packagingStepSync('runtime:stage-package', () => verifyPackagedNextRuntime(stagePackagedRuntime(desktopRoot, runtime, cpus), platform, buildVersion, cpus))
+    packagingStepSync('runtime:stage-package', () => verifyPackagedNextRuntime(stagePackagedRuntime(desktopRoot, runtime, cpus, macArch), platform, buildVersion, cpus))
   }
   if (process.env.DSH_WINDOWS_REUSE_UNPACKED === '1' && existsSync(join(desktopRoot, '.desktop-build', 'payload', DESKTOP_RUNTIME_FILE))) {
     console.log('Reusing prepared payload for unpacked Windows application directory.')

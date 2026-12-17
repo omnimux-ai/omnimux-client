@@ -617,3 +617,37 @@ test('real acquireDesktopDataOperationLock interoperates end-to-end with dev-upg
     rmSync(scratch, { recursive: true, force: true })
   }
 })
+
+test('release:mac scripts export vendored pins and both arch env variables to dist:mac', () => {
+  const pkg = JSON.parse(readFileSync(join(appDir, 'package.json'), 'utf8'))
+  const scripts = pkg.scripts ?? {}
+  for (const [arch, scriptName, command] of [
+    ['arm64', 'release:mac:arm64', scripts['release:mac:arm64']],
+    ['x64', 'release:mac:x64', scripts['release:mac:x64']],
+  ]) {
+    assert.equal(typeof command, 'string', `missing app/package.json script ${scriptName}`)
+    const distSegment = command
+      .split('&&')
+      .map(segment => segment.trim())
+      .find(segment => /\byarn\s+workspace\s+dsh-desktop-next\s+dist:mac\b/u.test(segment))
+    assert.ok(distSegment, `${scriptName} must invoke yarn workspace dsh-desktop-next dist:mac`)
+    for (const token of [
+      'DSH_AA_USE_VENDORED=1',
+      'DSH_MARKET_USE_VENDORED=1',
+      `DSH_MAC_RELEASE_ARCH=${arch}`,
+      `DSH_MAC_RELEASE_ARCHS=${arch}`,
+      `DSH_MAC_RELEASE_OUTPUT=dist/release-assets/${arch}`,
+    ]) {
+      assert.ok(
+        distSegment.split(/\s+/u).includes(token),
+        `${scriptName} dist:mac segment must include ${token}; got: ${distSegment}`,
+      )
+    }
+  }
+
+  const releaseAllSource = readFileSync(join(appDir, 'dsh-desktop-next', 'scripts', 'release-mac-all.ts'), 'utf8')
+  assert.match(releaseAllSource, /DSH_AA_USE_VENDORED:\s*'1'/u)
+  assert.match(releaseAllSource, /DSH_MARKET_USE_VENDORED:\s*'1'/u)
+  assert.match(releaseAllSource, /DSH_MAC_RELEASE_ARCH:\s*arch\b/u)
+  assert.match(releaseAllSource, /DSH_MAC_RELEASE_ARCHS:\s*arch\b/u)
+})
