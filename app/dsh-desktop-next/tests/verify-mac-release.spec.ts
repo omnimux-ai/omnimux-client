@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { smokeMacAppEnvironment } from '../scripts/smoke-mac-app.ts'
 import { expectedMacDmgs } from '../scripts/verify-mac-release.ts'
@@ -47,15 +47,17 @@ it('isolates DSH_DESKTOP_NEXT_LOCATION_ROOT from host Application Support histor
     reachable: true,
   })
 
+  expect(DATA_LOCATION_ROOT_VARIABLE).toBe('DSH_DESKTOP_NEXT_LOCATION_ROOT')
+
   // First smoke launch (e.g. Rosetta warmup): overrides host appData and any inherited env override.
   const run1 = smokeMacAppEnvironment(smokeRoot1, {
-    [DATA_LOCATION_ROOT_VARIABLE]: hostLocationRoot,
+    DSH_DESKTOP_NEXT_LOCATION_ROOT: hostLocationRoot,
     ELECTRON_RUN_AS_NODE: '1',
   })
-  expect(run1.env[DATA_LOCATION_ROOT_VARIABLE]).toBe(join(smokeRoot1, 'location-root'))
+  expect(run1.env.DSH_DESKTOP_NEXT_LOCATION_ROOT).toBe(join(smokeRoot1, 'location-root'))
   expect(run1.env.DSH_DESKTOP_NEXT_HOME).toBe(run1.home)
   expect(run1.env.ELECTRON_RUN_AS_NODE).toBeUndefined()
-  const resolvedRoot1 = dataDirectoryLocationRoot(true, () => hostAppData, '/app', 'OmniMux', run1.env[DATA_LOCATION_ROOT_VARIABLE])
+  const resolvedRoot1 = dataDirectoryLocationRoot(true, () => hostAppData, '/app', 'OmniMux', run1.env.DSH_DESKTOP_NEXT_LOCATION_ROOT)
   mkdirSync(resolvedRoot1, { recursive: true })
   mkdirSync(run1.home, { recursive: true })
   writeFileSync(join(run1.home, 'desktop-next.json'), '{"selected":"omnimux"}\n')
@@ -64,9 +66,34 @@ it('isolates DSH_DESKTOP_NEXT_LOCATION_ROOT from host Application Support histor
 
   // Second consecutive smoke launch (warm smoke after deleting run1): still never prompts.
   rmSync(smokeRoot1, { recursive: true, force: true })
-  const run2 = smokeMacAppEnvironment(smokeRoot2, { [DATA_LOCATION_ROOT_VARIABLE]: hostLocationRoot })
-  const resolvedRoot2 = dataDirectoryLocationRoot(true, () => hostAppData, '/app', 'OmniMux', run2.env[DATA_LOCATION_ROOT_VARIABLE])
+  const run2 = smokeMacAppEnvironment(smokeRoot2, { DSH_DESKTOP_NEXT_LOCATION_ROOT: hostLocationRoot })
+  const resolvedRoot2 = dataDirectoryLocationRoot(true, () => hostAppData, '/app', 'OmniMux', run2.env.DSH_DESKTOP_NEXT_LOCATION_ROOT)
   mkdirSync(resolvedRoot2, { recursive: true })
   expect(dataDirectoryChange(resolvedRoot2, run2.home, run2.env.DSH_DESKTOP_NEXT_HOME)).toBeUndefined()
   expect(readFileSync(join(hostLocationRoot, 'desktop-next-last-home.json'), 'utf8')).toContain(hostPrevHome)
+})
+
+it('resolves a relative smoke root so DSH_DESKTOP_NEXT_LOCATION_ROOT stays absolute and honors override', () => {
+  const hostRoot = mkdtempSync(join(tmpdir(), 'omnimux-host-rel-appdata-'))
+  const smokeRoot = mkdtempSync(join(tmpdir(), 'omnimux-smoke-rel-'))
+  smokeRoots.push(hostRoot, smokeRoot)
+
+  const relativeRoot = relative(process.cwd(), smokeRoot)
+  expect(isAbsolute(relativeRoot)).toBe(false)
+
+  const hostAppData = join(hostRoot, 'Application Support')
+  const expectedRoot = resolve(relativeRoot)
+  const isolated = smokeMacAppEnvironment(relativeRoot, {
+    DSH_DESKTOP_NEXT_LOCATION_ROOT: join(hostAppData, 'OmniMux', 'home'),
+  })
+
+  expect(isolated.home).toBe(join(expectedRoot, 'home'))
+  expect(isolated.dshHome).toBe(join(expectedRoot, 'dsh-home'))
+  expect(isolated.locationRoot).toBe(join(expectedRoot, 'location-root'))
+  expect(isolated.tmp).toBe(join(expectedRoot, 'tmp'))
+  expect(isAbsolute(isolated.locationRoot)).toBe(true)
+  expect(isolated.env.DSH_DESKTOP_NEXT_LOCATION_ROOT).toBe(isolated.locationRoot)
+  expect(
+    dataDirectoryLocationRoot(true, () => hostAppData, '/app', 'OmniMux', isolated.env.DSH_DESKTOP_NEXT_LOCATION_ROOT),
+  ).toBe(isolated.locationRoot)
 })
