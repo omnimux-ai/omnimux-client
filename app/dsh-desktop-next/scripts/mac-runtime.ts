@@ -54,7 +54,8 @@ export const DEFAULT_MAC_RELEASE_ARCHS: readonly MacPackageArch[] = ['arm64', 'x
 
 /**
  * DMGs a signed release builds: `DSH_MAC_RELEASE_ARCHS`, a comma-separated selection of `arm64`, `x64` and
- * `universal`, else {@link DEFAULT_MAC_RELEASE_ARCHS}.
+ * `universal`, else a single `DSH_MAC_RELEASE_ARCH` (`arm64`, `x64` or `universal`), else
+ * {@link DEFAULT_MAC_RELEASE_ARCHS}.
  * @param env - Packaging environment.
  * @returns Packages in build order.
  */

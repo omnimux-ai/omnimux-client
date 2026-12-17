@@ -3,7 +3,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { DATA_LOCATION_ROOT_VARIABLE } from '../src/data-directory.ts'
 import { E2E_BACKGROUND_ENV } from '../src/e2e-background.ts'
 
@@ -28,10 +28,11 @@ export function smokeMacAppEnvironment(
   root: string,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): IsolatedMacSmokeEnvironment {
-  const home = join(root, 'home')
-  const dshHome = join(root, 'dsh-home')
-  const locationRoot = join(root, 'location-root')
-  const tmp = join(root, 'tmp')
+  const resolvedRoot = resolve(root)
+  const home = join(resolvedRoot, 'home')
+  const dshHome = join(resolvedRoot, 'dsh-home')
+  const locationRoot = join(resolvedRoot, 'location-root')
+  const tmp = join(resolvedRoot, 'tmp')
   const env: NodeJS.ProcessEnv = {
     ...baseEnv,
     HOME: home,
@@ -215,7 +216,7 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
  */
 export async function smokeMacApp(appPath: string, options: MacAppSmokeOptions = {}): Promise<void> {
   const executable = join(appPath, 'Contents', 'MacOS', 'OmniMux')
-  const root = options.tempRoot ?? mkdtempSync(join(tmpdir(), 'omnimux-gui-smoke-'))
+  const root = resolve(options.tempRoot ?? mkdtempSync(join(tmpdir(), 'omnimux-gui-smoke-')))
   const { home, dshHome, locationRoot, tmp, env } = smokeMacAppEnvironment(root)
   mkdirSync(home, { recursive: true })
   mkdirSync(dshHome, { recursive: true })

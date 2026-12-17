@@ -10,7 +10,7 @@
 
 - 决策级别：L2-Heavy
 - 决策类型：workflow
-- 决策边界：消除 `release:mac:all` 并行暂存目录竞态、补齐单架构本地发版命令环境变量透传与 `macReleaseArchs` 回退、隔离 `smokeMacApp` 的 `DSH_DESKTOP_NEXT_LOCATION_ROOT`；保持既有 `PACKAGED_RUNTIME_DIR` 导出与 universal/Windows/Linux 打包路径兼容，不引入新的打包依赖。
+- 决策边界：消除 `release:mac:all` 并行暂存目录竞态、补齐单架构本地发版命令环境变量透传与 `macReleaseArchs` 回退及 JSDoc 注释、并在 `smokeMacApp`/`smokeMacAppEnvironment` 通过 `resolve(root)` 保证 `DSH_DESKTOP_NEXT_LOCATION_ROOT` 始终为绝对路径且单测使用静态字面量环境变量键；保持既有 `PACKAGED_RUNTIME_DIR` 导出与 universal/Windows/Linux 打包路径兼容，不引入新的打包依赖。
 
 ### 对标 1：electron-builder 多架构目录隔离
 
@@ -27,10 +27,10 @@
 
 - 来源：electron/electron 与本仓 E2E harness
 - 固定版本：electron@44.11.5
-- 证据引用：electron/electron.d.ts:1392（`app.getPath('appData')`）及 `app/dsh-desktop-next/e2e/support/electron-harness.ts:333-334`、`app/dsh-desktop-next/e2e/support/packaged-windows-harness.ts:252-253`
+- 证据引用：electron/electron.d.ts:1392（`app.getPath('appData')`）、`app/dsh-desktop-next/src/data-directory.ts:40`（`isAbsolute(locationRootOverride)` 仅采纳绝对路径覆盖）及 `app/dsh-desktop-next/e2e/support/electron-harness.ts:333-334`、`app/dsh-desktop-next/e2e/support/packaged-windows-harness.ts:252-253`
 - 证据等级：source-read
 - 许可证核验：MIT；复用本仓既有的环境变量契约 `DSH_DESKTOP_NEXT_LOCATION_ROOT`，未复制外部代码。
-- 借鉴点：在冒烟进程启动前显式注入 `DSH_DESKTOP_NEXT_LOCATION_ROOT` 到每次运行独享的临时子目录 `location-root`，彻底切断与宿主用户 Application Support 历史记录的耦合。
+- 借鉴点：在冒烟进程启动前显式通过 `resolve(root)` 构造绝对路径并注入 `DSH_DESKTOP_NEXT_LOCATION_ROOT` 到每次运行独享的临时子目录 `location-root`，确保即使传入相对 `tempRoot` 也能彻底切断与宿主用户 Application Support 历史记录的耦合。
 - 不采用及原因：不通过修改应用主进程 `src/main.ts` 或减弱 `confirmDataDirectory()` 数据安全检查来迁就测试脚本，避免掩盖真实用户数据目录变更保护。
 - 反面样本或已知限制：调用方若直接手工拉起 `.app` 而非通过 `smokeMacApp()`，仍需自主传入或复用真实的 `locationRoot`。
 
@@ -39,12 +39,12 @@
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
 | 方案 A（仅改外层串行与人工传参，保持现状） | 零代码改动 | 无法恢复 `release:mac:all` 并行打包，且每次运行 `release:mac:arm64` / `x64` 易因漏传环境变量在验证阶段失败 | 开发机有历史 `Application Support/OmniMux` 记录或未手动传三个环境变量时即触发阻塞与报错 | 放弃 |
-| 方案 B（按架构隔离暂存目录 + 环境变量补全/回退 + 冒烟 `LOCATION_ROOT` 隔离） | 恢复 `release:mac:all` 并行安全、`release:mac:arm64`/`x64` 开箱可用，且不改动应用主进程行为 | 改动集中在 4 个脚本与 `app/package.json`，不触及应用运行时与插件锁文件 | 若外部工具覆盖子进程清理 `DSH_DESKTOP_NEXT_LOCATION_ROOT` 或传入非法 `DSH_MAC_RELEASE_ARCH`，会在解析与隔离校验阶段立即显式失败 | 采用 |
+| 方案 B（按架构隔离暂存目录 + 环境变量补全/回退 + 冒烟绝对化 `LOCATION_ROOT` 隔离） | 恢复 `release:mac:all` 并行安全、`release:mac:arm64`/`x64` 开箱可用，相对 `tempRoot` 下也满足 `isAbsolute` 覆盖契约且不改动应用主进程行为 | 改动集中在 4 个脚本、`app/package.json` 与对应单测，不触及应用运行时与插件锁文件 | 若外部工具覆盖子进程清理 `DSH_DESKTOP_NEXT_LOCATION_ROOT` 或传入非法 `DSH_MAC_RELEASE_ARCH`，会在解析与隔离校验阶段立即显式失败 | 采用 |
 
 ### 证伪条件与最小验证
 
-- 推翻条件：引入改动后出现 `tsc -p tsconfig.packaging.json --noEmit` 失败、并行暂存仍互相删除对端目录、`macReleaseArchs` 无法区分显式 `DSH_MAC_RELEASE_ARCHS` 与单架构 `DSH_MAC_RELEASE_ARCH`，或 `smokeMacAppEnvironment` 仍读取宿主 `Application Support/OmniMux/home`。
-- 最小实验：分别独立撤回三项修复后运行 `tests/mac-runtime.spec.ts`、`scripts/omnimux-paths.test.mjs` 与 `tests/verify-mac-release.spec.ts` 确认业务断言按预期失败，恢复后全量通过并运行 `corepack yarn typecheck` 与仓内门禁。
+- 推翻条件：引入改动后出现 `tsc -p tsconfig.packaging.json --noEmit` 失败、并行暂存仍互相删除对端目录、`macReleaseArchs` 无法区分显式 `DSH_MAC_RELEASE_ARCHS` 与单架构 `DSH_MAC_RELEASE_ARCH`，或传入相对 `root` 时 `smokeMacAppEnvironment` 未产出绝对 `DSH_DESKTOP_NEXT_LOCATION_ROOT` 导致 `dataDirectoryLocationRoot` 退回宿主目录。
+- 最小实验：分别独立撤回修复（包含撤回 `smokeMacAppEnvironment` 的 `resolve(root)` 归一化）后运行 `tests/mac-runtime.spec.ts`、`scripts/omnimux-paths.test.mjs` 与 `tests/verify-mac-release.spec.ts` 确认业务断言按预期失败，恢复后全量通过并运行 `corepack yarn typecheck` 与仓内门禁。
 - 原创与许可证声明：全部改动均为原创实现，未复制第三方代码、文本或图标资产。
 
 ## 兄弟路径排查
@@ -86,3 +86,11 @@
 - 属性用例：`app/dsh-desktop-next/tests/verify-mac-release.spec.ts`
 - 撤回后失败：运行 `cd app && corepack yarn workspace dsh-desktop-next test tests/verify-mac-release.spec.ts`，用例 `isolates DSH_DESKTOP_NEXT_LOCATION_ROOT from host Application Support history across consecutive smokes` 报错 `AssertionError`，实际读到宿主 `.../Application Support/OmniMux/home` 而非预期隔离目录 `<tmp>/location-root`，退出码为 1。
 - 恢复后通过：同一命令 3/3 用例全部通过，退出码为 0。
+
+### smokeMacAppEnvironment 相对 tempRoot 绝对路径归一化
+
+- 输入范围：传入相对路径 `relative(process.cwd(), smokeRoot)` 与继承宿主 `DSH_DESKTOP_NEXT_LOCATION_ROOT` 的环境映射。
+- 性质：`smokeMacAppEnvironment` 与 `smokeMacApp` 先对 `root` 调用 `resolve(root)` 归一化，保证 `home`、`dshHome`、`locationRoot`、`tmp` 及 `DSH_DESKTOP_NEXT_LOCATION_ROOT` 均为绝对路径且被 `dataDirectoryLocationRoot()` 采纳，避免因 `isAbsolute()` 检查失败回退到宿主 `Application Support`。
+- 属性用例：`app/dsh-desktop-next/tests/verify-mac-release.spec.ts`
+- 撤回后失败：运行 `cd app && corepack yarn workspace dsh-desktop-next test tests/verify-mac-release.spec.ts`，用例 `resolves a relative smoke root so DSH_DESKTOP_NEXT_LOCATION_ROOT stays absolute and honors override` 在 `isolated.home` 断言报错 `AssertionError: expected '../../../../../../../../../var/folders/.../home' to be '/var/folders/.../home'`，退出码为 1。
+- 恢复后通过：同一命令 4/4 用例全部通过，退出码为 0。
