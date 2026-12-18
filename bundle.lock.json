@@ -10,7 +10,7 @@
       "version": "0.1.12",
       "path": "plugins/plugins/omnimux",
       "spec": "link:../../plugins/plugins/omnimux",
-      "contentHash": "sha256:221aeec92e22acb36147f549dbd55a61b7b67e2b10e21819960f08e12970c360"
+      "contentHash": "sha256:e7f3cf19adaacc494b372aa2cd0bd010c7a394f4d0c698bd6c9d8d88d0daab26"
     },
     {
       "name": "omnimux-analytics",
@@ -45,7 +45,7 @@
       "version": "0.1.5",
       "path": "plugins/plugins/omnimux-clip",
       "spec": "link:../../plugins/plugins/omnimux-clip",
-      "contentHash": "sha256:542cd38d9dfa8616599edc93103388957c818aae90fe499eff53de9fdfe34762"
+      "contentHash": "sha256:effc3707424d262e02a4706568ba87e885d2e0c3194cc8e2d0e46035838846e4"
     },
     {
       "name": "omnimux-influencer",
@@ -66,7 +66,7 @@
       "version": "0.2.13-omni.6",
       "path": "plugins/plugins/omnimux-market",
       "spec": "link:../../plugins/plugins/omnimux-market",
-      "contentHash": "sha256:a474c8eaec1d6bfc2d63ab5d7bdee3d17691971708226b4f742ea08ee1960460"
+      "contentHash": "sha256:8b52b4f437c90f9087edf7557b2ba87848307f3602c0b083e601dc3ab37cef57"
     },
     {
       "name": "omnimux-products",
@@ -80,7 +80,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-social",
       "spec": "link:../../plugins/plugins/omnimux-social",
-      "contentHash": "sha256:bb473be4dd636a1039f4f7bad6429cc001e210635ed5fb09c5d7cfa8b92f13b5"
+      "contentHash": "sha256:51f3ad2e8df987accbc8984411b609de78654a6df27f33e75a539b4245f4d22c"
     },
     {
       "name": "omnimux-tiktok-selection",
@@ -108,7 +108,7 @@
       "version": "1.0.0-rc.6",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:b0dedc6aecde0923688c583df877279c491dd92fa202df845cb7d9d4c5d3fbc6"
+      "contentHash": "sha256:e1e60aaf325356077f66826b320c2505872597ddda79d6edfeac30c95bcf0df6"
     }
   ]
 }

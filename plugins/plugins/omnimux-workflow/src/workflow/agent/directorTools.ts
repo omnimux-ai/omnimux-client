@@ -149,6 +149,108 @@ const statusArgs = z.strictObject({ action: z.literal('status'), ...targetFields
   operation_id: readArgs.shape.node_id.optional(),
 });
 const argsSchema = z.discriminatedUnion('action', [createArgs, readArgs, saveArgs, openArgs, exportArgs, statusArgs]);
+
+const targetSchemaProps = { workspace_id: { type: 'string' }, workspace_name: { type: 'string' } };
+const compactArray = { type: 'array' };
+const compactSceneSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string' },
+    version: { type: 'integer' },
+    title: { type: 'string' },
+    background: { type: 'string' },
+    environmentIntensity: { type: 'number' },
+    gridVisible: { type: 'boolean' },
+    gridSnap: { type: 'boolean' },
+    ground: { type: 'object' },
+    stageTransform: { type: 'object' },
+    labelsVisible: { type: 'boolean' },
+    aspectRatio: { type: 'string' },
+    panorama: { type: 'object' },
+    panoramaRotation: { type: 'number' },
+    panoramaRadius: { type: 'number' },
+    objects: compactArray,
+    groups: compactArray,
+    cameras: compactArray,
+    lights: compactArray,
+    shots: compactArray,
+    activeShotId: { type: 'string' },
+    createdAt: { type: 'string' },
+    updatedAt: { type: 'string' },
+  },
+};
+const publishedDirectorParameters = {
+  type: 'object',
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        action: { type: 'string', const: 'create' },
+        ...targetSchemaProps,
+        title: { type: 'string' },
+        description: { type: 'string' },
+        position: { type: 'object', additionalProperties: false, properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] },
+        scene: { type: 'object' },
+      },
+      required: ['action'],
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: { action: { type: 'string', const: 'read' }, ...targetSchemaProps, node_id: { type: 'string' } },
+      required: ['action', 'node_id'],
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        action: { type: 'string', const: 'save' },
+        ...targetSchemaProps,
+        node_id: { type: 'string' },
+        expected_revision: { type: 'integer' },
+        scene: compactSceneSchema,
+      },
+      required: ['action', 'node_id', 'expected_revision', 'scene'],
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        action: { type: 'string', const: 'open' },
+        ...targetSchemaProps,
+        node_id: { type: 'string' },
+        expected_revision: { type: 'integer' },
+      },
+      required: ['action', 'node_id', 'expected_revision'],
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        action: { type: 'string', const: 'export' },
+        ...targetSchemaProps,
+        node_id: { type: 'string' },
+        expected_revision: { type: 'integer' },
+        kind: { type: 'string', enum: ['image', 'video'] },
+        shot_id: { type: 'string' },
+      },
+      required: ['action', 'node_id', 'expected_revision', 'kind'],
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        action: { type: 'string', const: 'status' },
+        ...targetSchemaProps,
+        node_id: { type: 'string' },
+        operation_id: { type: 'string' },
+      },
+      required: ['action', 'node_id'],
+    },
+  ],
+};
 function unavailable() {
   return { ...errorBody('director-operations-unavailable', '浏览器导演操作尚未接通；保存场景不代表已打开或已导出'),
     status: 'unavailable', next: 'connect-director-browser-operations' };
@@ -180,8 +282,8 @@ function failure(error: unknown) {
 
 /** Public Agent boundary; scene authority remains the same project document used by the UI. */
 export function createDirectorTools(deps: DirectorToolsDeps): AgentToolSpec[] {
-  return [{ name: 'workflow_director', description: '在当前项目画布创建、读取、保存导演场景，打开导演台、显式导出构图图或白膜视频并查询操作状态。save提交完整scene与expected_revision；open/export交给浏览器，pending不等于完成，缺浏览器桥明确不可用。只使用项目主机权威场景，不接受任意data、路径或脚本写入。',
-    parameters: { ...z.toJSONSchema(argsSchema, { unrepresentable: 'any' }), type: 'object' }, output: jsonOut,
+  return [{ name: 'workflow_director', description: '创建/读取/保存画布导演场景，打开/导出构图图或白膜视频并查状态。save传read完整scene与expected_revision；open/export交浏览器，缺桥不可用，禁传路径脚本。',
+    parameters: publishedDirectorParameters, output: jsonOut,
     async execute(input, exec) {
       const parsed = argsSchema.safeParse(input);
       if (!parsed.success || hasUnknownFields(input, parsed.data)) return errorBody('invalid-args', '导演操作参数不符合公开场景格式');

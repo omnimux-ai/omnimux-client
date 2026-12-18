@@ -314,6 +314,18 @@ export const EDIT_FIELDS = {
   },
 }
 export const editUnion = oneOf(...Object.entries(EDIT_FIELDS).map(([type, fields]) => objectParams({ type: required(choices(type)), ...fields })))
+export const clipEditModelOperations = {
+  type: 'array',
+  description: '1-100 atomic edit objects; see clip-craft skill or clip_analyze(mode="plan"|"improve") for per-op field contracts.',
+  items: {
+    type: 'object',
+    properties: {
+      type: choices(...Object.keys(EDIT_FIELDS)),
+    },
+    required: ['type'],
+    additionalProperties: true,
+  },
+}
 
 const domainSchemaKeywords = ['minimum', 'maximum', 'exclusiveMinimum', 'minLength', 'maxLength', 'minItems', 'maxItems']
 
