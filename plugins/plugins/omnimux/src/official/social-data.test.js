@@ -626,5 +626,24 @@ describe('research video routing and fallback in fetchSocialData', () => {
       }, { platform: 'tiktok', capability: 'video', url: 'https://www.tiktok.com/@u/video/7555186216296008990' }),
       (err) => err instanceof OmnimuxError && err.code === 'omnimux-unconfigured',
     )
+
+    // Non-recoverable withSk errors must NOT trigger research fallback
+    for (const nonRetryCode of ['quota-exceeded', 'client-version-too-old', 'needs-omnimux']) {
+      let patCalled = false
+      await assert.rejects(
+        () => fetchSocialData({
+          siteBaseUrl: 'https://omnimux.ai',
+          async withSk() {
+            throw new OmnimuxError(nonRetryCode, `error:${nonRetryCode}`)
+          },
+          async withPat() {
+            patCalled = true
+            return { success: true, data: {} }
+          },
+        }, { platform: 'tiktok', capability: 'video', url: 'https://www.tiktok.com/@u/video/7555186216296008990' }),
+        (err) => err instanceof OmnimuxError && err.code === nonRetryCode,
+      )
+      assert.equal(patCalled, false, `${nonRetryCode} must not fall back to withPat`)
+    }
   })
 })

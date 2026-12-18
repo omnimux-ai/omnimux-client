@@ -121,6 +121,8 @@ describe('dsh-ui-kit/social-platforms dialect converters & URL extractors', () =
     assert.equal(extractWeChatChannelsCode('https://weixin.qq.com/sph/AB6yttD4dj'), 'AB6yttD4dj')
     assert.equal(extractWeChatChannelsCode('https://mp.weixin.qq.com/sph/AB6yttD4dj'), '')
     assert.equal(extractWeChatChannelsCode('https://weixin.qq.com/other/AB6yttD4dj'), '')
+    assert.equal(urlMatchesDomains('https://weixin.qq.com/sph/AB6yttD4dj', PLATFORM_HOST_DOMAINS['wechat-channels']), true)
+    assert.equal(urlMatchesDomains('https://mp.weixin.qq.com/s/abcdef', PLATFORM_HOST_DOMAINS['wechat-channels']), false)
 
     assert.equal(extractKuaishouVideoId('https://www.kuaishou.com/short-video/3xabcde987654'), '3xabcde987654')
     assert.equal(extractKuaishouVideoId('https://www.chenzhongtech.com/fw/photo/3xabcde987654'), '3xabcde987654')

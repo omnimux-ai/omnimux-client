@@ -920,7 +920,7 @@ describe('rival-identity: upstream 9-platform content compatibility & short-link
     }
     const randCode = (len, alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789_-') => {
       let out = ''
-      for (let i = 0; i < len; i += 1) out += alphabet[nextInt(alphabet.length)]
+      for (let i = 0; i < len; i += 1) out += alphabet.charAt(nextInt(alphabet.length))
       return out
     }
     const randDigits = (len) => {

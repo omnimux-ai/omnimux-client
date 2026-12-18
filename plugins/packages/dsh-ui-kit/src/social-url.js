@@ -191,7 +191,7 @@ export function urlMatchesDomains(rawUrl, domains, opts = {}) {
   if (!Array.isArray(domains) || domains.length === 0) return false
   const parsed = parseHttpUrl(rawUrl, opts.allowSchemeless === true)
   if (!parsed) return false
-  return domains.some((domain) => hostMatchesDomain(parsed.hostname, domain))
+  return domains.some((domain) => domainMatchesHost(parsed.hostname, domain))
 }
 
 /**
