@@ -6,14 +6,17 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
+  auditPackPayload,
   checkManifest,
   classifyPublishState,
   formatResults,
   listPublishablePackages,
   normalizeRepositoryUrl,
   parseArguments,
+  parseNpmPackJson,
   runReleaseCheck,
   runReleaseCheckAll,
+  scanTextForSecrets,
 } from './release-check.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -40,14 +43,32 @@ const VALID_TIERS = {
   },
 }
 
+const DEFAULT_PACK = [{
+  name: 'omnimux',
+  version: '0.1.8',
+  size: 12_345,
+  unpackedSize: 45_678,
+  files: [
+    { path: 'package.json', size: 1200 },
+    { path: 'LICENSE', size: 1000 },
+    { path: 'src/index.js', size: 500 },
+  ],
+}]
+
 function makeDeps(overrides = {}) {
+  const manifest = overrides.manifest ?? MANIFEST
   return {
     fileExists: () => true,
-    readFile: path => JSON.stringify(path.endsWith('plugin-tiers.json') ? VALID_TIERS : (overrides.manifest ?? MANIFEST)),
+    readFile: path => {
+      if (path.endsWith('plugin-tiers.json')) return JSON.stringify(VALID_TIERS)
+      if (path.endsWith('package.json')) return JSON.stringify(manifest)
+      return 'export const ok = true\n'
+    },
     gitBranch: () => 'main',
     gitStatus: () => '',
     gitRemoteUrl: () => 'https://github.com/omnimux-ai/omnimux-client.git',
     verifySource: () => ({ ok: true, problems: [] }),
+    npmPackDryRun: () => overrides.pack ?? { status: 0, stdout: JSON.stringify(DEFAULT_PACK), stderr: '' },
     npmView: () => overrides.view ?? NOT_PUBLISHED,
     actionlint: () => overrides.lint ?? { status: 'pass', output: '' },
     ...overrides.deps,
@@ -66,18 +87,19 @@ function runCheck(overrides = {}) {
 const failedIds = result => result.results.filter(item => item.status === 'fail').map(item => item.id)
 
 test('parseArguments defaults to plugins/plugins/omnimux and accepts a package name or a path', () => {
-  assert.deepEqual(parseArguments([]), { mode: 'single', packageDir: 'plugins/plugins/omnimux', allowPublished: false, json: false })
-  assert.deepEqual(parseArguments(['omnimux']), { mode: 'single', packageDir: 'plugins/plugins/omnimux', allowPublished: false, json: false })
-  assert.deepEqual(parseArguments(['plugins/plugins/omnimux']), { mode: 'single', packageDir: 'plugins/plugins/omnimux', allowPublished: false, json: false })
-  assert.deepEqual(parseArguments(['./plugins/plugins/omnimux/']), { mode: 'single', packageDir: 'plugins/plugins/omnimux', allowPublished: false, json: false })
-  assert.deepEqual(parseArguments(['omnimux', '--allow-published']), { mode: 'single', packageDir: 'plugins/plugins/omnimux', allowPublished: true, json: false })
+  assert.deepEqual(parseArguments([]), { mode: 'single', packageDir: 'plugins/plugins/omnimux', allowPublished: false, requireBuilt: false, json: false })
+  assert.deepEqual(parseArguments(['omnimux']), { mode: 'single', packageDir: 'plugins/plugins/omnimux', allowPublished: false, requireBuilt: false, json: false })
+  assert.deepEqual(parseArguments(['plugins/plugins/omnimux']), { mode: 'single', packageDir: 'plugins/plugins/omnimux', allowPublished: false, requireBuilt: false, json: false })
+  assert.deepEqual(parseArguments(['./plugins/plugins/omnimux/']), { mode: 'single', packageDir: 'plugins/plugins/omnimux', allowPublished: false, requireBuilt: false, json: false })
+  assert.deepEqual(parseArguments(['omnimux', '--allow-published']), { mode: 'single', packageDir: 'plugins/plugins/omnimux', allowPublished: true, requireBuilt: false, json: false })
+  assert.deepEqual(parseArguments(['omnimux', '--require-built']), { mode: 'single', packageDir: 'plugins/plugins/omnimux', allowPublished: false, requireBuilt: true, json: false })
 })
 
 test('parseArguments supports --all and --list for the whole release set', () => {
-  assert.deepEqual(parseArguments(['--all']), { mode: 'all', packageDir: null, allowPublished: false, json: false })
-  assert.deepEqual(parseArguments(['--all', '--allow-published']), { mode: 'all', packageDir: null, allowPublished: true, json: false })
-  assert.deepEqual(parseArguments(['--list']), { mode: 'list', packageDir: null, allowPublished: false, json: false })
-  assert.deepEqual(parseArguments(['--list', '--json']), { mode: 'list', packageDir: null, allowPublished: false, json: true })
+  assert.deepEqual(parseArguments(['--all']), { mode: 'all', packageDir: null, allowPublished: false, requireBuilt: false, json: false })
+  assert.deepEqual(parseArguments(['--all', '--allow-published', '--require-built']), { mode: 'all', packageDir: null, allowPublished: true, requireBuilt: true, json: false })
+  assert.deepEqual(parseArguments(['--list']), { mode: 'list', packageDir: null, allowPublished: false, requireBuilt: false, json: false })
+  assert.deepEqual(parseArguments(['--list', '--json']), { mode: 'list', packageDir: null, allowPublished: false, requireBuilt: false, json: true })
   assert.throws(() => parseArguments(['--all', '--list']), /不能同时使用/)
   assert.throws(() => parseArguments(['--all', 'omnimux']), /不接受包参数/)
   assert.throws(() => parseArguments(['--json']), /只能与 --list/)
@@ -222,7 +244,7 @@ test('runReleaseCheck passes when the tree is clean, metadata matches and the ve
   const result = runCheck()
   assert.equal(result.ok, true)
   assert.deepEqual(failedIds(result), [])
-  assert.deepEqual(result.results.filter(item => item.status === 'pass').map(item => item.id), ['tree', 'manifest', 'source', 'npm', 'actionlint'])
+  assert.deepEqual(result.results.filter(item => item.status === 'pass').map(item => item.id), ['tree', 'manifest', 'source', 'pack', 'npm', 'actionlint'])
   assert.deepEqual(result.results.find(item => item.id === 'branch'), { id: 'branch', status: 'info', message: '当前分支：main' })
 })
 
@@ -463,12 +485,14 @@ test('parseArguments and listPublishablePackages support shared dsh-ui-kit packa
     mode: 'single',
     packageDir: 'plugins/packages/dsh-ui-kit',
     allowPublished: false,
+    requireBuilt: false,
     json: false,
   })
   assert.deepEqual(parseArguments(['plugins/packages/dsh-ui-kit']), {
     mode: 'single',
     packageDir: 'plugins/packages/dsh-ui-kit',
     allowPublished: false,
+    requireBuilt: false,
     json: false,
   })
 
@@ -489,4 +513,115 @@ test('parseArguments and listPublishablePackages support shared dsh-ui-kit packa
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('parseNpmPackJson parses dry-run JSON even with preceding npm notice lines', () => {
+  const parsed = parseNpmPackJson(`npm notice Publishing dry run\n${JSON.stringify(DEFAULT_PACK)}`)
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.pack.files.length, 3)
+  assert.equal(parseNpmPackJson('').ok, false)
+  assert.equal(parseNpmPackJson('not json').ok, false)
+})
+
+test('scanTextForSecrets blocks real credentials without echoing plaintext and spares omnimux skill IDs and test fixtures', () => {
+  const fakeNpm = ['npm_', 'a'.repeat(36)].join('')
+  const fakeGh = ['ghp_', 'b'.repeat(36)].join('')
+  const fakeAnthropic = ['sk-ant-api03-', 'c'.repeat(24)].join('')
+  const fakeOpenAi = ['sk-proj-', 'd'.repeat(28)].join('')
+  const pemBlock = ['-----BEGIN', ' PRIVATE KEY-----'].join('')
+
+  const prodFindings = scanTextForSecrets(
+    'lib/host.js',
+    `const a="${fakeNpm}"; const b="${fakeGh}"; const c="${fakeAnthropic}"; const d="${fakeOpenAi}"; const e="${pemBlock}";`,
+  )
+  assert.equal(prodFindings.length, 5)
+  assert.ok(prodFindings.every(msg => !msg.includes(fakeNpm) && !msg.includes(fakeGh) && !msg.includes(fakeAnthropic) && !msg.includes(fakeOpenAi)))
+
+  assert.deepEqual(
+    scanTextForSecrets('catalog/index.json', '{"skillId":"sk-omx-replicate-video-ad-0123456789abcdef","slug":"sk-sealeap-shopify-product-selection"}'),
+    [],
+  )
+  const fakeLegacyOpenAi = ['sk-', 'AbCdEf1234567890'.repeat(3)].join('')
+  assert.equal(scanTextForSecrets('lib/host.js', `const k = "${fakeLegacyOpenAi}"`).length, 1)
+  assert.deepEqual(
+    scanTextForSecrets('src/agents/auth.test.js', `const testKey = "${fakeAnthropic}";`),
+    [],
+  )
+  assert.ok(scanTextForSecrets('src/agents/auth.test.js', `const bad = "${fakeNpm}";`).length === 1)
+})
+
+test('auditPackPayload catches missing required files, forbidden caches/dotenv, oversized packages, and secrets', () => {
+  const baseManifest = {
+    ...MANIFEST,
+    main: 'dist/index.js',
+    exports: { '.': './dist/index.js', './client': { default: './lib/client.js' } },
+    dsh: { bundle: { patch: ['./cordis.patch.yml'] } },
+    files: ['dist/index.js', 'lib/client.js', 'cordis.patch.yml', 'LICENSE', 'NOTICE'],
+  }
+  const unbuiltOk = auditPackPayload({
+    pack: {
+      size: 1000,
+      unpackedSize: 2000,
+      files: [{ path: 'package.json', size: 100 }, { path: 'LICENSE', size: 100 }, { path: 'cordis.patch.yml', size: 100 }],
+    },
+    manifest: baseManifest,
+    packagePath: '/pkg',
+    readFile: () => 'export const ok = true\n',
+    requireBuilt: false,
+  })
+  assert.deepEqual(unbuiltOk, [])
+
+  const builtMissing = auditPackPayload({
+    pack: {
+      size: 1000,
+      unpackedSize: 2000,
+      files: [{ path: 'package.json', size: 100 }, { path: 'LICENSE', size: 100 }, { path: 'cordis.patch.yml', size: 100 }],
+    },
+    manifest: baseManifest,
+    packagePath: '/pkg',
+    readFile: () => 'export const ok = true\n',
+    requireBuilt: true,
+  })
+  assert.ok(builtMissing.some(msg => msg.includes('dist/index.js')))
+  assert.ok(builtMissing.some(msg => msg.includes('lib/client.js')))
+  assert.ok(builtMissing.some(msg => msg.includes('NOTICE')))
+
+  const fakeAws = ['AKIA', '1234567890ABCDEF'].join('')
+  const badPayload = auditPackPayload({
+    pack: {
+      size: 30 * 1024 * 1024,
+      unpackedSize: 90 * 1024 * 1024,
+      files: [
+        { path: 'package.json', size: 100 },
+        { path: 'LICENSE', size: 100 },
+        { path: '.npmrc', size: 50 },
+        { path: '.env.production', size: 50 },
+        { path: 'src/client/.esbuild-cache/chunk.mjs', size: 100 },
+        { path: 'bundle.tgz', size: 1024 },
+        { path: 'src/index.js', size: 100 },
+      ],
+    },
+    manifest: MANIFEST,
+    packagePath: '/pkg',
+    readFile: path => (path.endsWith('src/index.js') ? `export const k = "${fakeAws}"\n` : ''),
+    requireBuilt: true,
+  })
+  assert.ok(badPayload.some(msg => msg.includes('.npmrc')))
+  assert.ok(badPayload.some(msg => msg.includes('.env.production')))
+  assert.ok(badPayload.some(msg => msg.includes('.esbuild-cache')))
+  assert.ok(badPayload.some(msg => msg.includes('bundle.tgz')))
+  assert.ok(badPayload.some(msg => msg.includes('tarball 压缩体积')))
+  assert.ok(badPayload.some(msg => msg.includes('tarball 解包体积')))
+  assert.ok(badPayload.some(msg => msg.includes('AWS access key id')))
+  assert.ok(badPayload.every(msg => !msg.includes(fakeAws)))
+})
+
+test('runReleaseCheck fails closed when npmPackDryRun is omitted or fails', () => {
+  const noDep = runCheck({ deps: { npmPackDryRun: undefined } })
+  assert.equal(noDep.ok, false)
+  assert.deepEqual(failedIds(noDep), ['pack'])
+
+  const failedDryRun = runCheck({ deps: { npmPackDryRun: () => ({ status: 1, stdout: '', stderr: 'pack boom' }) } })
+  assert.equal(failedDryRun.ok, false)
+  assert.deepEqual(failedIds(failedDryRun), ['pack'])
 })
