@@ -1,7 +1,7 @@
 import { HTMLAttributes, MouseEventHandler, ReactNode } from "react";
 type SocialCardArchetype = "article" | "social-post" | "short-video" | "photo-feed" | "landscape-video" | "web-link" | "raw-media";
 type SocialCardDensity = "default" | "compact";
-type SocialCardPlatform = "x" | "tiktok" | "instagram" | "youtube" | "bilibili" | "xiaohongshu" | "douyin" | "threads" | "linkedin" | "substack" | "web";
+type SocialCardPlatform = "x" | "tiktok" | "instagram" | "youtube" | "bilibili" | "xiaohongshu" | "douyin" | "kuaishou" | "wechat-channels" | "threads" | "linkedin" | "substack" | "web";
 type SocialCardOutlierTone = "blue" | "violet" | "amber" | "green";
 interface SocialCardOutlierBadge {
   label: string;

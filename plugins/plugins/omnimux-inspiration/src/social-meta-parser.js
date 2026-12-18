@@ -7,10 +7,20 @@ const MEDIA_CONTAINER_RE = /\.(mp4|m4v|webm|mov)$/i
 /** Manifest and page containers that are never a downloadable video file. */
 const NON_MEDIA_CONTAINER_RE = /\.(m3u8|mpd|html?)$/i
 /** Video CDNs whose stream URL carries no media file extension. */
-const VIDEO_CDN_HOST_RE = /(^|\.)(googlevideo\.com|tiktokcdn(-[a-z0-9]+)?\.com|tiktokv\.com|muscdn\.com|byteoversea\.com|ibytedtos\.com|musical\.ly|snssdk\.com|douyinvod\.com|douyincdn\.com|xhscdn\.com|cdninstagram\.com|fbcdn\.net|twimg\.com)$/i
+const VIDEO_CDN_HOST_RE = /(^|\.)(googlevideo\.com|tiktokcdn(-[a-z0-9]+)?\.com|tiktokv\.com|muscdn\.com|byteoversea\.com|ibytedtos\.com|musical\.ly|snssdk\.com|douyinvod\.com|douyincdn\.com|xhscdn\.com|bilivideo\.com|bilivideo\.cn|kwaicdn\.com|yximgs\.com|wxapp\.tc\.qq\.com|finder\.video\.qq\.com|cdninstagram\.com|fbcdn\.net|twimg\.com)$/i
 
 /** Cloud `capability` pair per platform (`omnimux_social_data` contract). */
-export const CAPABILITY = { x: 'tweet', instagram: 'post', youtube: 'video', tiktok: 'video' }
+export const CAPABILITY = {
+  x: 'tweet',
+  instagram: 'post',
+  youtube: 'video',
+  tiktok: 'video',
+  douyin: 'video',
+  xiaohongshu: 'video',
+  kuaishou: 'video',
+  bilibili: 'video',
+  'wechat-channels': 'video',
+}
 
 /**
  * Resolve the cloud capability pair for a platform (defaults to `video`).
@@ -245,6 +255,9 @@ function mediaLikeUrl(value) {
   if (MEDIA_CONTAINER_RE.test(pathname)) return url
   if (!URL.canParse(url)) return ''
   const parsed = new URL(url)
+  if (parsed.pathname === '/api/research/v1/media' && parsed.searchParams.get('t') === 'video') {
+    return url
+  }
   if (VIDEO_CDN_HOST_RE.test(parsed.hostname)) return url
   const mime = parsed.searchParams.get('mime_type')
   if (mime && /^video[/_](mp4|webm|quicktime)/i.test(mime)) return url
@@ -273,6 +286,7 @@ function videoUrlFromLayer(layer) {
     mediaLikeUrl(layer.play_url),
     mediaLikeUrl(layer.play),
     mediaLikeUrl(layer.download_url),
+    mediaLikeUrl(layer.stream_url),
     // Nested `url_list` streams carry no file extension on TikTok/Instagram, so
     // only the private/protocol layer applies here — the download entry point
     // still enforces the full policy.

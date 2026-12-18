@@ -997,4 +997,33 @@ describe('import landing — unchanged behaviour', () => {
       mounted.close()
     }
   })
+
+  it('classifies and imports wechat-channels and share copy URLs cleanly in the import dialog (#1075)', async () => {
+    for (const [input, platform] of [
+      ['https://weixin.qq.com/sph/AB6yttD4dj', 'wechat-channels'],
+      ['快来看这条视频 https://weixin.qq.com/sph/AB6yttD4dj ！', 'wechat-channels'],
+    ]) {
+      const id = `local-${platform}-${Math.random().toString(36).slice(2, 6)}`
+      const host = createHost({
+        classify: jsonResponse(200, { success: true, data: { kind: 'content', platform } }),
+        contentImport: jsonResponse(202, {
+          success: true,
+          data: { id, title: '视频号样片', source_platform: platform, is_local: true, import_status: 'importing' },
+        }),
+        localItems: [],
+      })
+      const mounted = await mountSection(host)
+      try {
+        await paste(mounted, input)
+        const submitBtn = button(mounted.container, L.submit)
+        assert.equal(submitBtn.disabled, false, `submit must be enabled for ${input}`)
+        await click(submitBtn)
+        await settle(mounted.container, () => firstCard(mounted.container)?.getAttribute('data-inspiration-id') === id)
+        assert.equal(mounted.requestsTo(IMPORT_URL_PATH).length, 1)
+      } finally {
+        await mounted.unmount()
+        mounted.close()
+      }
+    }
+  })
 })

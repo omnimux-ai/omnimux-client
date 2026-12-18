@@ -75,10 +75,10 @@ describe('URL Normalizer & Canonical Key Extraction', () => {
   })
 
   it('extracts canonical key and self-registers unknown platforms dynamically', () => {
-    const biliUrl = 'https://www.bilibili.com/video/BV1xx411c7mD?utm_source=copy'
-    const keyBili = getCanonicalItemKey(biliUrl)
-    assert.equal(keyBili.platform, 'bilibili')
-    assert.equal(keyBili.key, 'bilibili:url:https://www.bilibili.com/video/BV1xx411c7mD')
+    const vimeoUrl = 'https://vimeo.com/123456?utm_source=copy'
+    const keyVimeo = getCanonicalItemKey(vimeoUrl)
+    assert.equal(keyVimeo.platform, 'vimeo')
+    assert.equal(keyVimeo.key, 'vimeo:url:https://vimeo.com/123456')
 
     // Threads is a known platform, so the structured post key wins over the
     // self-registered `threads:url:` fallback.
@@ -298,5 +298,45 @@ describe('URL Normalizer & Canonical Key Extraction', () => {
 
     const spoofed = getCanonicalItemKey(`https://xiaohongshu.com.evil.net/explore/${noteId}`)
     assert.notEqual(spoofed.key, `xiaohongshu:note:${noteId}`)
+  })
+
+  it('extracts structured canonical keys for WeChat Channels, Kuaishou, Bilibili, Douyin modal_id, XHS profile notes, instagr.am, and X web status', () => {
+    const wx = getCanonicalItemKey('https://weixin.qq.com/sph/AB6yttD4dj')
+    assert.equal(wx.platform, 'wechat-channels')
+    assert.equal(wx.key, 'wechat-channels:video:AB6yttD4dj')
+    assert.equal(wx.canonicalUrl, 'https://weixin.qq.com/sph/AB6yttD4dj')
+
+    const ks1 = getCanonicalItemKey('https://www.kuaishou.com/short-video/3xabcde987654')
+    const ks2 = getCanonicalItemKey('https://www.chenzhongtech.com/fw/photo/3xabcde987654')
+    assert.equal(ks1.platform, 'kuaishou')
+    assert.equal(ks1.key, 'kuaishou:video:3xabcde987654')
+    assert.equal(ks2.key, 'kuaishou:video:3xabcde987654')
+
+    const biliP1 = getCanonicalItemKey('https://www.bilibili.com/video/BV1xx411c7mD?utm_source=copy')
+    const biliP2 = getCanonicalItemKey('https://www.bilibili.com/video/BV1xx411c7mD?p=2')
+    const biliAv = getCanonicalItemKey('https://www.bilibili.com/video/AV170001/')
+    assert.equal(biliP1.platform, 'bilibili')
+    assert.equal(biliP1.key, 'bilibili:video:BV1xx411c7mD')
+    assert.equal(biliP2.key, 'bilibili:video:BV1xx411c7mD:p2')
+    assert.equal(biliP2.canonicalUrl, 'https://www.bilibili.com/video/BV1xx411c7mD?p=2')
+    assert.equal(biliAv.key, 'bilibili:video:av170001')
+
+    const dyModal = getCanonicalItemKey('https://www.douyin.com/user/MS4wLjABAAAA123?modal_id=7126745726494825736')
+    assert.equal(dyModal.platform, 'douyin')
+    assert.equal(dyModal.key, 'douyin:video:7126745726494825736')
+
+    const xhsProfileNote = getCanonicalItemKey('https://www.xiaohongshu.com/user/profile/5f3a1b2c3d4e5f60718293a4/66abcdef0123456789abcdef?xsec_token=tok')
+    assert.equal(xhsProfileNote.platform, 'xiaohongshu')
+    assert.equal(xhsProfileNote.key, 'xiaohongshu:note:66abcdef0123456789abcdef')
+
+    const igShort = getCanonicalItemKey('https://instagr.am/reel/C1234567890/')
+    assert.equal(igShort.platform, 'instagram')
+    assert.equal(igShort.key, 'instagram:media:C1234567890')
+
+    const xWeb = getCanonicalItemKey('https://x.com/i/web/status/1234567890123456789')
+    assert.equal(xWeb.platform, 'x')
+    assert.equal(xWeb.key, 'x:tweet:1234567890123456789')
+
+    assert.notEqual(detectPlatformFromUrl('https://mp.weixin.qq.com/s/abcdef123456'), 'wechat-channels')
   })
 })

@@ -11,6 +11,19 @@
  * `{ kind: 'unknown' }` rather than being stored under an invented key.
  */
 
+import {
+  extractBilibiliVideoId,
+  extractDouyinVideoId,
+  extractInstagramPost,
+  extractKuaishouVideoId,
+  extractUrlFromShareText,
+  extractWeChatChannelsCode,
+  extractXhsNoteId,
+  hostMatchesDomain,
+  isBilibiliShortUrl,
+  isKuaishouShortUrl,
+  isTikTokShortUrl,
+} from 'dsh-ui-kit/social-platforms'
 import { detectPlatformFromUrl, normalizeUrl } from '../url-normalizer.js'
 
 /** Path segments that are pages, not profile handles. */
@@ -109,7 +122,8 @@ function externalIdFor(platform, handle) {
  * @returns {{ kind: 'account' | 'content' | 'unknown', platform: string, identity?: RivalIdentity }}
  */
 export function detectInputKind(url) {
-  const raw = typeof url === 'string' ? url.trim() : ''
+  const extracted = extractUrlFromShareText(url)
+  const raw = typeof extracted === 'string' ? extracted.trim() : ''
   if (!raw) return { kind: 'unknown', platform: 'unknown' }
   let parsed
   try {
@@ -120,7 +134,8 @@ export function detectInputKind(url) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return { kind: 'unknown', platform: 'unknown' }
   }
-  const platform = detectPlatformFromUrl(raw)
+  const normalizedUrl = parsed.toString()
+  const platform = detectPlatformFromUrl(normalizedUrl)
   const segments = parsed.pathname.split('/').map((part) => decodeURIComponent(part)).filter(Boolean)
 
   if (platform === 'youtube') {
@@ -129,12 +144,49 @@ export function detectInputKind(url) {
     return { kind: 'content', platform }
   }
 
-  // 抖音/小红书：主页按固定路径 + 不透明 uid 解析；短链与作品页没有可解析的
-  // 本地身份，一律按作品交给灵感库，host 不做任何网络解析。
+  if (platform === 'wechat-channels') {
+    return extractWeChatChannelsCode(normalizedUrl)
+      ? { kind: 'content', platform: 'wechat-channels' }
+      : { kind: 'unknown', platform }
+  }
+
+  if (platform === 'kuaishou') {
+    return extractKuaishouVideoId(normalizedUrl) || isKuaishouShortUrl(normalizedUrl)
+      ? { kind: 'content', platform: 'kuaishou' }
+      : { kind: 'unknown', platform }
+  }
+
+  if (platform === 'bilibili') {
+    return extractBilibiliVideoId(normalizedUrl) || isBilibiliShortUrl(normalizedUrl)
+      ? { kind: 'content', platform: 'bilibili' }
+      : { kind: 'unknown', platform }
+  }
+
+  // 抖音/小红书：作品或带 `?modal_id=` / `/user/profile/<uid>/<noteId>` 的作品 URL 优先判作内容；
+  // 其余固定路径 + 不透明 uid 解析为对标账号；短链与其余页面作为作品交给灵感库。
   if (UID_PLATFORM_META[platform]) {
+    if (platform === 'douyin' && extractDouyinVideoId(normalizedUrl, { minDigits: 5 })) {
+      return { kind: 'content', platform }
+    }
+    if (platform === 'xiaohongshu' && extractXhsNoteId(normalizedUrl)) {
+      return { kind: 'content', platform }
+    }
     const uidIdentity = parseUidProfile(platform, segments)
     if (uidIdentity) return { kind: 'account', platform, identity: uidIdentity }
     return { kind: 'content', platform }
+  }
+
+  if (platform === 'tiktok' && isTikTokShortUrl(normalizedUrl)) {
+    return { kind: 'content', platform }
+  }
+
+  if (platform === 'instagram') {
+    if (extractInstagramPost(normalizedUrl)) {
+      return { kind: 'content', platform }
+    }
+    if (hostMatchesDomain(parsed.hostname, 'instagr.am')) {
+      return { kind: 'unknown', platform }
+    }
   }
 
   const meta = PLATFORM_META[platform]

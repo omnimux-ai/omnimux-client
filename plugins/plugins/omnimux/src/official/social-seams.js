@@ -70,6 +70,11 @@ export function provideOfficialSeams(ctx, { client, gate, deps, env, guardedSoci
     // Same capability assertion the tool wrapper runs, so a consumer of the
     // seam cannot reach the upstream while `omnimux_social_data` is disabled.
     fetch: (args, exec) => guardedSocialFetch('omnimux_social_data', args, exec),
+    fetchVideo: (args, exec) => guardedSocialFetch(
+      'omnimux_social_data',
+      { ...args, capability: args?.capability || 'video' },
+      exec,
+    ),
   })
   ctx.provide('youtube', {
     getVideo: (args, exec) => guardedSocialFetch(

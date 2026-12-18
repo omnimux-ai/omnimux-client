@@ -28,14 +28,16 @@ describe('Inspiration Platform Formatting & Dynamic Registration', () => {
     assert.equal(formatPlatformName('youtube', tZh), 'YouTube')
     assert.equal(formatPlatformName('youtube', tEn), 'YouTube')
 
-    // #3454: douyin/xiaohongshu are known platforms with their own locale name,
+    // #3454 / #1075: known Chinese platforms use their locale name,
     // while genuinely self-registered slugs keep the first-letter rule.
     assert.equal(formatPlatformName('douyin', tZh), '抖音')
     assert.equal(formatPlatformName('douyin', tEn), 'Douyin')
     assert.equal(formatPlatformName('xiaohongshu', tZh), '小红书')
-    assert.equal(formatPlatformName('bilibili', tZh), 'Bilibili')
+    assert.equal(formatPlatformName('bilibili', tZh), '哔哩哔哩')
+    assert.equal(formatPlatformName('kuaishou', tZh), '快手')
+    assert.equal(formatPlatformName('wechat-channels', tZh), '微信视频号')
     assert.equal(formatPlatformName('threads', tZh), 'Threads')
-    assert.equal(formatPlatformName('kuaishou', tZh), 'Kuaishou')
+    assert.equal(formatPlatformName('vimeo', tZh), 'Vimeo')
 
     // Fallback for empty/null
     assert.equal(formatPlatformName('', tZh), '')
@@ -71,6 +73,7 @@ describe('Inspiration Platform Formatting & Dynamic Registration', () => {
     // under the first-letter rule.
     assert.deepEqual(buildPlatformFilterOptions(['tiktok', 'douyin'], tZh)[2], { value: 'douyin', label: '抖音' })
     assert.deepEqual(buildPlatformFilterOptions(['tiktok', 'bilibili'], tEn)[2], { value: 'bilibili', label: 'Bilibili' })
+    assert.deepEqual(buildPlatformFilterOptions(['tiktok', 'vimeo'], tEn)[2], { value: 'vimeo', label: 'Vimeo' })
   })
 
   // The "does the section actually render the dropdown" half of this gate lives in

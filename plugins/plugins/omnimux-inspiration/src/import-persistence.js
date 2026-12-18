@@ -1,5 +1,5 @@
 import { existsSync, unlinkSync } from 'node:fs'
-import { alignMediaExtension, downloadMedia, isKnownUnrenderableCover } from './downloader.js'
+import { alignMediaExtension, detectExt, downloadMedia, isKnownUnrenderableCover } from './downloader.js'
 import { analyzeInspirationVideo } from './analyzer.js'
 import { prepareAnalysis, runHeadlessVideoDeconstruct } from './scoped-analysis.js'
 import { extractVideoPoster } from './media-export.js'
@@ -172,6 +172,7 @@ async function downloadCoverBestEffort(args, meta, localPaths) {
   try {
     const saved = await downloadMedia(meta.cover_url, args.paths.coversDir, {
       prefix: 'cover_',
+      ext: detectExt(meta.cover_url, '.jpg'),
       fetcher: args.fetcher,
       resolver: args.resolver,
       allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,

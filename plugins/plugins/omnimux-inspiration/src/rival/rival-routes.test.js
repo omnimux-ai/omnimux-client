@@ -281,13 +281,25 @@ describe('E1/E2/E3 + G4: import, dedup and classification', () => {
     const world = makeWorld()
     for (const url of [
       'https://www.tiktok.com/@foo/video/7321234567890123456',
+      'https://vt.tiktok.com/ZS2abc123/',
       'https://www.instagram.com/reel/CxYz123ab/',
+      'https://instagr.am/reel/CxYz123ab/',
       'https://x.com/foo/status/1700000000000000000',
+      'https://weixin.qq.com/sph/AB6yttD4dj',
+      '分享视频号 https://weixin.qq.com/sph/AB6yttD4dj ！',
+      'https://www.kuaishou.com/short-video/3xabcde987654',
+      'https://www.bilibili.com/video/BV1xx411c7mD?p=2',
     ]) {
       const result = await call(world.dispatcher, 'POST', `${RIVAL_PREFIX}/classify`, { url })
       assert.equal(result.status, 200, url)
       assert.equal(result.body.data.kind, 'content', url)
     }
+
+    const mpRejected = await call(world.dispatcher, 'POST', `${RIVAL_PREFIX}/classify`, {
+      url: 'https://mp.weixin.qq.com/s/abcdef123456',
+    })
+    assert.equal(mpRejected.status, 400)
+    assert.equal(mpRejected.body.code, RIVAL_ERROR_CODES.UNRECOGNIZED_URL)
   })
 
   it('dedups a mixed-prefix import of one account (E2, requirement 3)', async () => {

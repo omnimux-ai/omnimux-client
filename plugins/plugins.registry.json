@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-18T08:50:52.091Z",
+  "updatedAt": "2026-12-18T12:38:30.089Z",
   "topology": {
     "tiers": [
       {
@@ -1997,7 +1997,7 @@
           },
           {
             "name": "social_devices_manage",
-            "summary": "发现、接入、连接检测、投屏反控、唤起应用与推送暂存素材到本地 iOS 设备（USB/Wi-Fi）",
+            "summary": "发现、探测、接入、连接检测、5步诊断、事件日志、维护隔离、批量运维、投屏反控与推送素材到本地 iOS 设备",
             "category": "devices",
             "isWriteOperation": true,
             "requiresAuth": false
