@@ -115,7 +115,11 @@ export function buildMarketExpertPluginRows(persona, opts = {}) {
             group: true,
             isolate: { compaction: true, toolResultPruner: true },
             config: [
-                { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' },
+                {
+                    id: 'compaction-basic',
+                    name: '@deepseek-ai/dsh-compaction-basic',
+                    config: { compactionRetries: 0 },
+                },
                 { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
                 {
                     id: 'tool-result-pruner',
