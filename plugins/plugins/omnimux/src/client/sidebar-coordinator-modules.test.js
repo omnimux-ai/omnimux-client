@@ -100,8 +100,10 @@ describe('sidebar-coordinator split modules', () => {
   })
 
   it('validates, deduplicates, filters by channel, and resets explore registry records', () => {
-    assert.equal(registry.isAlphaEntry('omnimux-device'), true)
-    assert.equal(registry.isAlphaEntry('omnimux-device-entry'), true)
+    assert.equal(registry.isAlphaEntry('omnimux-device'), false)
+    assert.equal(registry.isAlphaEntry('omnimux-device-entry'), false)
+    assert.equal(registry.isAlphaEntry('omnimux-analytics'), true)
+    assert.equal(registry.isAlphaEntry('omnimux-avatar'), true)
     assert.equal(registry.isAlphaEntry(''), false)
     assert.equal(registry.isAlphaEntry(null), false)
     assert.equal(registry.isPinnedSidebarEntry('omnimux-workflow-entry'), true)
@@ -137,23 +139,35 @@ describe('sidebar-coordinator split modules', () => {
     })
     assert.equal(notifications, 2)
 
+    const disposeAlpha = registry.registerExploreItemRecord({
+      id: 'analytics',
+      label: '数据分析',
+      iconSvg: SAMPLE_ICON_SVG,
+      tabId: 'omnimux-analytics:library',
+    })
+    assert.equal(notifications, 3)
+
     registry.setReleaseChannelForTests('development')
     const devItems = registry.resolveExploreMenuItemsFromRegistry()
     const partnerItem = devItems.find((item) => item.id === 'partner-plugin')
     assert.equal(partnerItem?.label, 'Second Label')
     assert.equal(Object.hasOwn(partnerItem || {}, 'entryId'), false)
-    assert.equal(devItems.some((item) => item.id === 'device'), true)
+    assert.equal(devItems.some((item) => item.id === 'device'), false)
+    assert.equal(devItems.some((item) => item.id === 'analytics'), true)
 
     registry.setReleaseChannelForTests('production')
     const prodItems = registry.resolveExploreMenuItemsFromRegistry()
     assert.equal(prodItems.some((item) => item.id === 'device'), false)
+    assert.equal(prodItems.some((item) => item.id === 'analytics'), false)
     assert.equal(prodItems.some((item) => item.id === 'partner-plugin'), true)
 
     disposeFirst()
-    assert.equal(notifications, 2)
-    disposeSecond()
-    disposeSecond()
     assert.equal(notifications, 3)
+    disposeAlpha()
+    assert.equal(notifications, 4)
+    disposeSecond()
+    disposeSecond()
+    assert.equal(notifications, 5)
 
     unsub()
     registry.resetExploreRegistryForTests()

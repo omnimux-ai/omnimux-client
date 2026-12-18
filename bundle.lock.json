@@ -7,10 +7,10 @@
   "plugins": [
     {
       "name": "omnimux",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "path": "plugins/plugins/omnimux",
       "spec": "link:../../plugins/plugins/omnimux",
-      "contentHash": "sha256:25bb8a1acf2e8e3831a6361f30429b4564f3c19bd1514af1aa0edbe2bfd42d2d"
+      "contentHash": "sha256:094199854d0e68b1a6b0eefa03a424a496332fde4b4088f453e2924c1040b939"
     },
     {
       "name": "omnimux-analytics",
@@ -63,10 +63,10 @@
     },
     {
       "name": "omnimux-market",
-      "version": "0.2.13-omni.5",
+      "version": "0.2.13-omni.6",
       "path": "plugins/plugins/omnimux-market",
       "spec": "link:../../plugins/plugins/omnimux-market",
-      "contentHash": "sha256:30e2373fc2e273267112f7e78cc78b80398a2bff0dd7cf78b72e99ede406c612"
+      "contentHash": "sha256:a474c8eaec1d6bfc2d63ab5d7bdee3d17691971708226b4f742ea08ee1960460"
     },
     {
       "name": "omnimux-products",
@@ -80,7 +80,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-social",
       "spec": "link:../../plugins/plugins/omnimux-social",
-      "contentHash": "sha256:dc884bb7cdd97aa996d78fca53b9dfa68554fc24f85ab65d272707d43353cf73"
+      "contentHash": "sha256:1aef147d299deaeee00e1cf23aeaa25451474cf767f2dd9a23655bfb0bb20478"
     },
     {
       "name": "omnimux-tiktok-selection",

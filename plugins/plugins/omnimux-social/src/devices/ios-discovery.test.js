@@ -4,7 +4,10 @@ import { describe, it } from 'node:test'
 import {
   checkIosHostToolchain,
   discoverLocalIosDevices,
+  formatUrlHost,
+  isAllowedCoreDeviceIpv6Ula,
   parseDevicectlDevicesPayload,
+  resolvePrivateLanHost,
   validateDevicePort,
   validateLanHost,
 } from './ios-discovery.js'
@@ -173,5 +176,82 @@ describe('ios-discovery security & parsing', () => {
     assert.equal(first.reachable, true)
     assert.equal(second.source, 'idevice_id')
     assert.equal(second.reachable, true)
+  })
+
+  it('supports RFC 4193 IPv6 ULA tunnels for CoreDevice while keeping strict SSRF boundaries', async () => {
+    assert.equal(validateLanHost('fd00:1234:5678::1'), 'fd00:1234:5678::1')
+    assert.equal(validateLanHost('FC00::1'), 'fc00::1')
+    assert.equal(isAllowedCoreDeviceIpv6Ula('fd00:1234:5678::1'), true)
+    assert.equal(formatUrlHost('fd00:1234:5678::1'), '[fd00:1234:5678::1]')
+    assert.equal(formatUrlHost('192.168.1.10'), '192.168.1.10')
+
+    for (const badIpv6OrTunnel of [
+      '2001:db8::1',
+      'fe80::1',
+      '::1',
+      '::ffff:192.168.1.1',
+      'fd00::1%en0',
+      '198.18.0.10',
+      '[fd00::1]',
+    ]) {
+      assert.throws(() => validateLanHost(badIpv6OrTunnel), { code: 'invalid-input' }, `must reject ${badIpv6OrTunnel}`)
+    }
+
+    // CoreDevice .coredevice.local prioritizes family:6 ULA even when A record returns TUN Fake-IP 198.18.x.x
+    const lookedUpFamilies = []
+    const resolved = await resolvePrivateLanHost('test-iphone.coredevice.local', {
+      lookupImpl: async (_host, opts) => {
+        lookedUpFamilies.push(opts.family)
+        if (opts.family === 4) return [{ address: '198.18.0.10', family: 4 }]
+        if (opts.family === 6) return [{ address: 'fd00:1234:5678::1', family: 6 }]
+        return []
+      },
+    })
+    assert.equal(resolved.resolvedIp, 'fd00:1234:5678::1')
+    assert.equal(resolved.family, 6)
+    assert.deepEqual(lookedUpFamilies, [6])
+
+    // Fail-closed if family:6 resolves to non-ULA global IPv6
+    await assert.rejects(
+      () =>
+        resolvePrivateLanHost('evil-iphone.coredevice.local', {
+          lookupImpl: async (_host, opts) => (opts.family === 6 ? [{ address: '2001:4860:4860::8888', family: 6 }] : []),
+        }),
+      { code: 'invalid-input' },
+    )
+
+    // Extracts valid tunnelIpAddress and filters public tunnelIPAddress in devicectl payloads
+    const parsed = parseDevicectlDevicesPayload({
+      result: {
+        devices: [
+          {
+            identifier: 'CD-ULA',
+            hardwareProperties: { reality: 'physical', platform: 'iOS', udid: '00008101-ULA-1' },
+            connectionProperties: {
+              transportType: 'localNetwork',
+              tunnelState: 'connected',
+              pairingState: 'paired',
+              tunnelIPAddress: 'FD00:1234:5678::1',
+              localHostnames: ['iPhone.coredevice.local'],
+            },
+            deviceProperties: { name: 'ULA Phone', developerModeStatus: 'enabled' },
+          },
+          {
+            identifier: 'CD-PUB',
+            hardwareProperties: { reality: 'physical', platform: 'iOS', udid: '00008101-PUB-2' },
+            connectionProperties: {
+              transportType: 'localNetwork',
+              tunnelState: 'connected',
+              pairingState: 'paired',
+              tunnelIPAddress: '8.8.8.8',
+            },
+            deviceProperties: { name: 'Public Reject', developerModeStatus: 'enabled' },
+          },
+        ],
+      },
+    })
+    assert.equal(parsed[0].tunnelIpAddress, 'fd00:1234:5678::1')
+    assert.deepEqual(parsed[0].potentialHostnames, ['iPhone.coredevice.local'])
+    assert.equal(parsed[1].tunnelIpAddress, null)
   })
 })

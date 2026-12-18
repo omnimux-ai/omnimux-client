@@ -573,13 +573,17 @@ test('Chromium E2E：「更多」菜单固定按钮对齐/分隔线保留、左�
       e2e.flushSync(() => {
         reactRoot.render(e2e.React.createElement(Content, {
           onDismiss: () => {},
-          entries: [{ id: 'schedules', label: '自动化任务', active: false }],
+          entries: [
+            { id: 'plugins', label: '插件', active: false },
+            { id: 'schedules', label: '自动化任务', active: false },
+          ],
           onOpen: () => {},
         }))
       })
 
       // 验证未固定态：默认隐藏（opacity 0）且分组分隔线可见（未受 :first-child 规则误藏）
       const hasDeadAppsRow = Boolean(material.querySelector('[data-omnimux-more-item="apps"]'))
+      const hasRetiredDeviceRow = Boolean(material.querySelector('[data-omnimux-more-item="device"]'))
       const firstMoreRow = material.querySelector('[data-omnimux-more-item="image-generation"]')
       const firstMoreSep = firstMoreRow.querySelector('[role="separator"]')
       const firstMoreBtn = firstMoreRow.querySelector('button[role="menuitem"]')
@@ -593,7 +597,7 @@ test('Chromium E2E：「更多」菜单固定按钮对齐/分隔线保留、左�
       const firstMorePadRight = getComputedStyle(firstMoreBtn).paddingRight
 
       // 点击 4 项固定（验证菜单内固定后常显 + 左侧栏「更多」下方可滚动且不挤出底部系统按钮）
-      for (const pinId of ['panel:schedules', 'image-generation', 'clip', 'device']) {
+      for (const pinId of ['panel:plugins', 'panel:schedules', 'image-generation', 'clip']) {
         const btn = material.querySelector(`[data-omnimux-pin-toggle="${pinId}"]`)
         if (btn) btn.click()
       }
@@ -634,6 +638,7 @@ test('Chromium E2E：「更多」菜单固定按钮对齐/分隔线保留、左�
 
       return {
         hasDeadAppsRow,
+        hasRetiredDeviceRow,
         firstMoreSepDisplay,
         unpinnedOpacity,
         firstMorePinnedOpacity,
@@ -647,6 +652,7 @@ test('Chromium E2E：「更多」菜单固定按钮对齐/分隔线保留、左�
   })
 
   assert.equal(metrics.hasDeadAppsRow, false, '官方「更多」菜单不得再渲染已下线的 apps 死入口')
+  assert.equal(metrics.hasRetiredDeviceRow, false, '官方「更多」菜单不得再渲染已归档的 device 入口')
   assert.equal(metrics.firstMoreSepDisplay, 'block', '外包行后分组分隔线必须保持可见')
   assert.equal(metrics.unpinnedOpacity, '0', '未固定图钉在默认未悬停态下必须隐藏')
   assert.equal(metrics.firstMorePinnedOpacity, '1', '固定后即使带分隔线的行图钉也必须常显')

@@ -126,6 +126,8 @@ ${indentedPersona}
   config:
     - id: compaction-basic
       name: '@deepseek-ai/dsh-compaction-basic'
+      config:
+        compactionRetries: 0
 
     - id: command-compact
       name: '@deepseek-ai/dsh-command-compact'

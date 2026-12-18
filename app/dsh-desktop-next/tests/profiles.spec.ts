@@ -1016,6 +1016,56 @@ it('retires legacy omnimux-accounts, omnimux-publish, and omnimux-pibrowse from 
   expect(JSON.parse(readFileSync(file, 'utf8')).dsh.profile.bundles).toContain('omnimux-accounts')
 })
 
+it('retires omnimux-device from upgraded and legacy profiles unless profile-installed', () => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const file = join(dir, 'package.json')
+  const manifest = JSON.parse(readFileSync(file, 'utf8')) as {
+    dependencies?: Record<string, string>
+    dsh: { profile: { bundles: string[] } }
+  }
+  manifest.dsh.profile.bundles.push('omnimux-device', 'omnimux-social', 'third-party-plugin')
+  writeFileSync(file, JSON.stringify(manifest, null, 2) + '\n')
+
+  manager.ensure('desktop')
+  const migrated = JSON.parse(readFileSync(file, 'utf8'))
+  expect(migrated.dsh.profile.bundles).not.toContain('omnimux-device')
+  expect(migrated.dsh.profile.bundles).toContain('omnimux-social')
+  expect(migrated.dsh.profile.bundles).toContain('third-party-plugin')
+
+  const legacyDir = join(manager.home, 'profiles', 'omnimux')
+  mkdirSync(legacyDir, { recursive: true })
+  const legacyManifest = {
+    name: 'dsh-profile-omnimux',
+    private: true,
+    dependencies: {
+      omnimux: 'file:.materialize-snapshots/plugins/omnimux',
+      'omnimux-device': 'file:.materialize-snapshots/plugins/omnimux-device',
+      'omnimux-social': 'file:.materialize-snapshots/plugins/omnimux-social',
+    },
+    dsh: {
+      profile: {
+        bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'omnimux', 'omnimux-device', 'omnimux-social'],
+      },
+    },
+  }
+  const legacyFile = join(legacyDir, 'package.json')
+  writeFileSync(legacyFile, JSON.stringify(legacyManifest, null, 2) + '\n')
+
+  manager.ensure('omnimux')
+  const updatedLegacy = JSON.parse(readFileSync(legacyFile, 'utf8')) as typeof legacyManifest
+  expect(updatedLegacy.dsh.profile.bundles).not.toContain('omnimux-device')
+  expect(updatedLegacy.dsh.profile.bundles).toContain('omnimux-social')
+  expect(Object.hasOwn(updatedLegacy.dependencies, 'omnimux-device')).toBe(false)
+  expect(Object.hasOwn(updatedLegacy.dependencies, 'omnimux-social')).toBe(true)
+
+  migrated.dependencies = { ...(migrated.dependencies ?? {}), 'omnimux-device': '0.1.0' }
+  migrated.dsh.profile.bundles.push('omnimux-device')
+  writeFileSync(file, JSON.stringify(migrated, null, 2) + '\n')
+  manager.ensure('desktop')
+  expect(JSON.parse(readFileSync(file, 'utf8')).dsh.profile.bundles).toContain('omnimux-device')
+})
+
 it('defaults session-log-deepseek enabled to false without disabling the Settings row and preserves explicit user opt-in', () => {
   const manager = profiles()
   const dir = manager.ensure('desktop')

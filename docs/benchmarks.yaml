@@ -1,5 +1,5 @@
 version: 1
-updated_at: "2026-12-15"
+updated_at: "2026-12-18"
 schema_notes: >-
   领域对标种子索引：只记录公开可访问的产品页、开源仓库或本仓基准入口；
   开源仓库条目须绑定固定 commit SHA 或明确版本号，严禁写入私有地址、内网端点或本机路径。
@@ -113,6 +113,29 @@ domains:
         acceptance_questions:
           - 接手的 Agent 能否独立找到实测版本、复走关键步骤、识别未验项，并从失败处继续？
         boundary_notes: 仅吸收追溯链与证据交接模式，测试与发布基线以本仓 AGENTS.md 为准。
+
+  - id: ios-device-automation-latency
+    scope: iOS 设备自动化控制、低延迟感知与批量手势执行、动作可信度与高风险闸门
+    decision_types:
+      - architecture
+      - contract
+    benchmarks:
+      - name: DanielOu1208/stardive
+        kind: oss-repo
+        status: active
+        pinned_ref: "815b8255fb0d6743f9f96d72a867d6915a1f0058"
+        urls:
+          - https://github.com/DanielOu1208/stardive/blob/815b8255fb0d6743f9f96d72a867d6915a1f0058/Core/AgentLoop/Sources/AgentLoop/AgentLoop.swift
+          - https://github.com/DanielOu1208/stardive/blob/815b8255fb0d6743f9f96d72a867d6915a1f0058/Core/AgentLoop/Sources/AgentLoop/ScreenTrust.swift
+          - https://github.com/DanielOu1208/stardive/blob/815b8255fb0d6743f9f96d72a867d6915a1f0058/Core/AgentLoop/Sources/AgentLoop/ScreenSettling.swift
+          - https://github.com/DanielOu1208/stardive/blob/815b8255fb0d6743f9f96d72a867d6915a1f0058/Core/RunnerClient/Sources/RunnerClient/ElementList.swift
+          - https://github.com/DanielOu1208/stardive/blob/815b8255fb0d6743f9f96d72a867d6915a1f0058/vendor/VENDORED.md
+        focus: 1x 低体积 JPEG 截屏与精简编号可见元素树（ElementList）、ScreenTrust 三态可信度控制单次观察多步批处理、合并连续点击为单次触控 RPC（tap_points 与流式攒批）、ElementListSettling.settledLook 零多余抓图稳态检测，以及高风险点击语义闸门（RiskGate）。
+        acceptance_questions:
+          - 同一次屏幕观察能否在安全边界内合并连续输入或点击，减少多余截屏、无障碍树读取与模型往返？
+          - 动作后的界面等待能否在稳定时直接复用观察帧，并在切页或高风险按钮前显式截断并交由人工确认？
+          - 提速改造是否仍满足本仓 WDA 生态、社媒拟人操作节奏与设备租约及 agent_usable 权限红线？
+        boundary_notes: Apache-2.0 许可，仅吸收架构与低延迟工程思路，严禁复制第三方代码或资产；本仓面向桌面端多设备社媒矩阵，不照搬端侧语音抢跑（startsWhileSpeaking）与机械等间隔高频连点，且短期保持现有 WDA 生态（/wda/import-media 与 MJPEG 投屏），不直接替换为强依赖私有 XCTest API 的 iCTRL Runner。
 
   - id: product-problem-baseline
     scope: 本仓任务基线、必要性判定与共享组件约束

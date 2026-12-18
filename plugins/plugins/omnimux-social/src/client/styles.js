@@ -2866,8 +2866,8 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 }
 .omnimux-social-device-screen-layout {
   display: grid;
-  grid-template-columns: minmax(220px, 310px) minmax(240px, 1fr);
-  gap: 16px;
+  grid-template-columns: minmax(188px, 212px) minmax(280px, 1fr);
+  gap: 14px;
   align-items: start;
 }
 .omnimux-social-device-viewport-wrap {
@@ -2885,8 +2885,9 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 }
 .omnimux-social-device-frame {
   position: relative;
-  width: min(220px, 100%);
-  max-height: 440px;
+  width: auto;
+  height: min(46vh, 396px);
+  max-width: 100%;
   aspect-ratio: 9 / 19.5;
   border-radius: var(--dsw-radius-lg);
   border: 2px solid var(--dsw-alias-border-l2);
@@ -2946,6 +2947,9 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 .omnimux-social-device-input-row > :first-child {
   flex: 1 1 auto;
   min-width: 0;
+}
+.omnimux-social-device-input-row > button {
+  flex-shrink: 0;
 }
 .omnimux-social-cover-empty {
   border: 1px dashed var(--dsw-alias-border-l2);
@@ -3723,6 +3727,13 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   .omnimux-social-device-grid-3,
   .omnimux-social-runtime-provider-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .omnimux-social-device-frame {
+    height: min(50vh, 380px);
+    margin: 0 auto;
+  }
+  .omnimux-social-device-input-row {
+    flex-wrap: wrap;
   }
 }
 @media (prefers-reduced-motion: reduce) {

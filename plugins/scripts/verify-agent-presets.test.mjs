@@ -301,3 +301,25 @@ test('omnimux bundle declaratively ships omni-agent.patch.yml with a DSH-version
   equal(res.status, 0, res.stderr || res.stdout)
   equal(read(patchRel), beforePatch, 'build-agent-presets.mjs must be idempotent for omni-agent.patch.yml')
 })
+
+test('omni-agent disables extra synchronous compaction retries via compactionRetries: 0 across generator and shipped forms', () => {
+  const generator = read('scripts/build-agent-presets.mjs')
+  ok(
+    /- id: compaction-basic\n\s+name: '@deepseek-ai\/dsh-compaction-basic'\n\s+config:\n\s+compactionRetries: 0\b/.test(generator),
+    'generator must configure compactionRetries: 0 on compaction-basic',
+  )
+
+  const cordisRows = parsePresetDocuments('presets/omni-agent/agent.cordis.yml', read('presets/omni-agent/agent.cordis.yml'))[0]
+  const patchDocs = parsePresetDocuments('plugins/omnimux/presets/omni-agent.patch.yml', read('plugins/omnimux/presets/omni-agent.patch.yml'))[0]
+  const patchRows = patchDocs[0]?.insert?.[0]?.config?.plugins
+  ok(Array.isArray(patchRows), 'omni-agent.patch.yml must define config.plugins array')
+
+  for (const [label, rows] of [['agent.cordis.yml', cordisRows], ['omni-agent.patch.yml', patchRows]]) {
+    const compactionGroup = rows.find((row) => row?.id === 'compaction')
+    ok(compactionGroup && Array.isArray(compactionGroup.config), `${label} must declare compaction group`)
+    const basic = compactionGroup.config.find((row) => row?.id === 'compaction-basic')
+    ok(basic, `${label} must declare compaction-basic inside compaction group`)
+    equal(basic.name, '@deepseek-ai/dsh-compaction-basic', `${label} compaction-basic must keep official package name`)
+    equal(basic.config?.compactionRetries, 0, `${label} compaction-basic must configure compactionRetries: 0`)
+  }
+})

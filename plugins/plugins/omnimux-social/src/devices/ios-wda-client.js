@@ -1,12 +1,35 @@
 import { readFile } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { SocialError } from '../errors.js'
-import { resolvePrivateLanHost, validateDevicePort } from './ios-discovery.js'
+import { formatUrlHost, resolvePrivateLanHost, validateDevicePort } from './ios-discovery.js'
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_IMPORT_MEDIA_BYTES = 350 * 1024 * 1024
 const MAX_WDA_JSON_BYTES = 4 * 1024 * 1024
 const MAX_WDA_SCREENSHOT_JSON_BYTES = 20 * 1024 * 1024
+
+export const WDA_LOW_LATENCY_SETTINGS = Object.freeze({
+  waitForIdleTimeout: 0,
+  animationCoolOffTimeout: 0,
+  snapshotMaxDepth: 40,
+  boundElementsByIndex: true,
+  shouldUseCompactResponses: true,
+  screenshotQuality: 2,
+  includeHittableInPageSource: false,
+})
+
+function clampInt(value, min, max, fallback) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return fallback
+  return Math.max(min, Math.min(max, Math.round(num)))
+}
+
+function pickInt(min, max, rng = Math.random) {
+  if (max <= min) return Math.round(min)
+  const r = Number(rng())
+  const unit = Number.isFinite(r) ? Math.max(0, Math.min(1, r)) : 0.5
+  return Math.round(min + unit * (max - min))
+}
 
 function isPngMagic(buf) {
   return Boolean(buf && buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47)
@@ -63,6 +86,19 @@ function isInvalidSessionError(status, detailText) {
   return /invalid session|session does not exist|no such driver|sessionid/i.test(String(detailText || ''))
 }
 
+export function isLikelyWdaStatus(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false
+  if (typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0) return true
+  const val = payload.value
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return false
+  return Boolean(
+    val.ready === true ||
+      val.state === 'success' ||
+      (val.build && typeof val.build === 'object') ||
+      (val.os && typeof val.os === 'object'),
+  )
+}
+
 export function createWdaClient({
   host = '127.0.0.1',
   wdaPort = 8100,
@@ -70,17 +106,21 @@ export function createWdaClient({
   fetchImpl = fetch,
   lookupImpl,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  lowLatencySettings = WDA_LOW_LATENCY_SETTINGS,
+  applyLowLatencyOnSession = true,
   logger,
 } = {}) {
   const cleanPort = validateDevicePort(wdaPort, 'wdaPort')
   const cleanMjpegPort = validateDevicePort(mjpegPort, 'mjpegPort')
   let sessionId = null
+  let settingsAppliedSessionId = null
 
   async function resolveEndpoints() {
     const { resolvedIp } = await resolvePrivateLanHost(host, { lookupImpl })
+    const hostToken = formatUrlHost(resolvedIp)
     return {
-      wdaBase: `http://${resolvedIp}:${cleanPort}`,
-      mjpegBase: `http://${resolvedIp}:${cleanMjpegPort}`,
+      wdaBase: `http://${hostToken}:${cleanPort}`,
+      mjpegBase: `http://${hostToken}:${cleanMjpegPort}`,
     }
   }
 
@@ -141,8 +181,42 @@ export function createWdaClient({
     return payload
   }
 
+  async function applyLowLatencySettings(sid, overrideSettings = lowLatencySettings) {
+    if (
+      !applyLowLatencyOnSession ||
+      !overrideSettings ||
+      typeof overrideSettings !== 'object' ||
+      Array.isArray(overrideSettings) ||
+      Object.keys(overrideSettings).length === 0
+    ) {
+      return { applied: false, skipped: true }
+    }
+    if (settingsAppliedSessionId === sid) {
+      return { applied: true, cached: true }
+    }
+    try {
+      await requestJson(`/session/${encodeURIComponent(sid)}/appium/settings`, {
+        method: 'POST',
+        timeoutMs: Math.min(timeoutMs, 4000),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ settings: overrideSettings }),
+      })
+      settingsAppliedSessionId = sid
+      return { applied: true, settings: overrideSettings }
+    } catch (err) {
+      // Cache attempt per session so unsupported WDA builds do not pay an extra round trip per action
+      settingsAppliedSessionId = sid
+      logger?.warn?.('omnimux-social: WDA low-latency settings ignored', {
+        sessionId: sid,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return { applied: false, warning: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
   async function ensureSession(forceNew = false) {
     if (sessionId && !forceNew) return sessionId
+    settingsAppliedSessionId = null
     const payload = await requestJson('/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -153,16 +227,21 @@ export function createWdaClient({
       throw new SocialError('wda-unavailable', 'WDA did not return a valid sessionId')
     }
     sessionId = String(created)
+    await applyLowLatencySettings(sessionId, lowLatencySettings)
     return sessionId
   }
 
   async function requestSessionJson(buildPath, options = {}) {
     const sid = await ensureSession(false)
+    if (settingsAppliedSessionId !== sid) {
+      await applyLowLatencySettings(sid, lowLatencySettings)
+    }
     try {
       return await requestJson(buildPath(sid), options)
     } catch (err) {
       if (isInvalidSessionError(err?.httpStatus, err?.rawDetail || err?.message)) {
         sessionId = null
+        settingsAppliedSessionId = null
         const nextSid = await ensureSession(true)
         return await requestJson(buildPath(nextSid), options)
       }
@@ -170,9 +249,29 @@ export function createWdaClient({
     }
   }
 
+  async function updateSettings(settings = WDA_LOW_LATENCY_SETTINGS) {
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings) || Object.keys(settings).length === 0) {
+      throw new SocialError('invalid-input', 'settings must be a non-empty object')
+    }
+    const payload = await requestSessionJson((sid) => `/session/${encodeURIComponent(sid)}/appium/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings }),
+    })
+    settingsAppliedSessionId = sessionId
+    return { ok: true, settings, value: payload.value ?? null }
+  }
+
   async function getScreenInfo() {
     const payload = await requestJson('/wda/screen')
-    return payload.value || payload
+    const raw = payload?.value && typeof payload.value === 'object' ? payload.value : payload
+    const sizeObj = raw?.screenSize && typeof raw.screenSize === 'object' ? raw.screenSize : raw
+    const width = Number(raw?.width ?? sizeObj?.width)
+    const height = Number(raw?.height ?? sizeObj?.height)
+    if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+      return { ...raw, width, height }
+    }
+    return raw
   }
 
   async function getScreenshot() {
@@ -235,12 +334,70 @@ export function createWdaClient({
     return { ok: true }
   }
 
-  async function tap({ x, y }) {
-    const px = Math.round(Number(x))
-    const py = Math.round(Number(y))
-    if (!Number.isFinite(px) || !Number.isFinite(py) || px < 0 || py < 0) {
-      throw new SocialError('invalid-input', 'Tap coordinates x and y must be non-negative numbers')
+  async function tapPoints({
+    points,
+    minGapMs = 110,
+    maxGapMs = 210,
+    pressMinMs = 45,
+    pressMaxMs = 85,
+    jitterPx = 2,
+    humanize = true,
+    rng = Math.random,
+  } = {}) {
+    if (!Array.isArray(points) || points.length === 0 || points.length > 20) {
+      throw new SocialError('invalid-input', 'tapPoints requires between 1 and 20 points')
     }
+    const safeMinGap = clampInt(minGapMs, 50, 1000, 110)
+    const safeMaxGap = clampInt(maxGapMs, safeMinGap, 1500, Math.max(safeMinGap, 210))
+    const safePressMin = clampInt(pressMinMs, 30, 300, 45)
+    const safePressMax = clampInt(pressMaxMs, safePressMin, 400, Math.max(safePressMin, 85))
+    const safeJitter = humanize ? clampInt(jitterPx, 0, 8, 2) : 0
+
+    const pointerActions = []
+    const resolved = []
+
+    for (let i = 0; i < points.length; i += 1) {
+      const pt = points[i]
+      const rawX = Number(pt?.x)
+      const rawY = Number(pt?.y)
+      if (!Number.isFinite(rawX) || !Number.isFinite(rawY) || rawX < 0 || rawY < 0) {
+        throw new SocialError('invalid-input', `Tap point at index ${i} must have non-negative x and y`)
+      }
+      let px = Math.round(rawX)
+      let py = Math.round(rawY)
+      if (safeJitter > 0) {
+        px += pickInt(-safeJitter, safeJitter, rng)
+        py += pickInt(-safeJitter, safeJitter, rng)
+      }
+      const b = pt?.bounds
+      if (b && Number(b.width) >= 8 && Number(b.height) >= 8) {
+        const minX = Math.max(0, Math.round(Number(b.x) + 2))
+        const maxX = Math.max(minX, Math.round(Number(b.x) + Number(b.width) - 2))
+        const minY = Math.max(0, Math.round(Number(b.y) + 2))
+        const maxY = Math.max(minY, Math.round(Number(b.y) + Number(b.height) - 2))
+        px = Math.max(minX, Math.min(maxX, px))
+        py = Math.max(minY, Math.min(maxY, py))
+      } else {
+        px = Math.max(0, px)
+        py = Math.max(0, py)
+      }
+
+      if (i > 0) {
+        const gapDuration = pt?.gapMs != null
+          ? clampInt(pt.gapMs, 50, 1000, safeMinGap)
+          : humanize
+            ? pickInt(safeMinGap, safeMaxGap, rng)
+            : safeMinGap
+        pointerActions.push({ type: 'pause', duration: gapDuration })
+      }
+      const pressDuration = humanize ? pickInt(safePressMin, safePressMax, rng) : safePressMin
+      pointerActions.push({ type: 'pointerMove', duration: 0, x: px, y: py, origin: 'viewport' })
+      pointerActions.push({ type: 'pointerDown', button: 0 })
+      pointerActions.push({ type: 'pause', duration: pressDuration })
+      pointerActions.push({ type: 'pointerUp', button: 0 })
+      resolved.push({ x: px, y: py })
+    }
+
     await requestSessionJson((sid) => `/session/${encodeURIComponent(sid)}/actions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -250,17 +407,17 @@ export function createWdaClient({
             type: 'pointer',
             id: 'finger1',
             parameters: { pointerType: 'touch' },
-            actions: [
-              { type: 'pointerMove', duration: 0, x: px, y: py, origin: 'viewport' },
-              { type: 'pointerDown', button: 0 },
-              { type: 'pause', duration: 60 },
-              { type: 'pointerUp', button: 0 },
-            ],
+            actions: pointerActions,
           },
         ],
       }),
     })
-    return { ok: true, x: px, y: py }
+    return { ok: true, count: resolved.length, points: resolved }
+  }
+
+  async function tap({ x, y }) {
+    const res = await tapPoints({ points: [{ x, y }], humanize: false, pressMinMs: 60, pressMaxMs: 60 })
+    return { ok: true, x: res.points[0].x, y: res.points[0].y }
   }
 
   async function swipe({ startX, startY, endX, endY, durationMs = 280 }) {
@@ -303,6 +460,15 @@ export function createWdaClient({
       body: JSON.stringify({ value: Array.from(str) }),
     })
     return { ok: true, length: str.length }
+  }
+
+  async function pressEnter() {
+    await requestSessionJson((sid) => `/session/${encodeURIComponent(sid)}/wda/keys`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: ['\n'] }),
+    })
+    return { ok: true }
   }
 
   async function setPasteboard({ content }) {
@@ -352,8 +518,14 @@ export function createWdaClient({
     }
   }
 
-  async function getPageSource() {
-    const payload = await requestJson('/source?format=json')
+  async function getPageSource(options = {}) {
+    const excluded = Array.isArray(options?.excludedAttributes)
+      ? options.excludedAttributes.map((attr) => String(attr || '').trim()).filter((attr) => /^[A-Za-z][A-Za-z0-9_]*$/.test(attr))
+      : []
+    const pathname = excluded.length > 0
+      ? `/source?format=json&excluded_attributes=${encodeURIComponent(excluded.join(','))}`
+      : '/source?format=json'
+    const payload = await requestJson(pathname)
     return payload.value ?? payload
   }
 
@@ -404,6 +576,7 @@ export function createWdaClient({
   return {
     getStatus,
     ensureSession,
+    updateSettings,
     getScreenInfo,
     getScreenshot,
     openMjpegStream,
@@ -412,8 +585,10 @@ export function createWdaClient({
     unlock,
     pressHome,
     tap,
+    tapPoints,
     swipe,
     typeText,
+    pressEnter,
     setPasteboard,
     launchApp,
     getActiveApp,

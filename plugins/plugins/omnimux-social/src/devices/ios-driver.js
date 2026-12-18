@@ -1,5 +1,5 @@
 import { execFile as nodeExecFile, spawn as nodeSpawn } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -7,7 +7,10 @@ import { IOS_PLATFORM_BUNDLE_IDS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { buildFiveStepDiagnostics } from './diagnostics.js'
 import { checkIosHostToolchain, discoverLocalIosDevices, resolvePrivateLanHost, validateDevicePort, validateLanHost } from './ios-discovery.js'
-import { createWdaClient } from './ios-wda-client.js'
+import { createIosObserveAndBatch } from './ios-observe-batch.js'
+import { createWdaClient, isLikelyWdaStatus } from './ios-wda-client.js'
+
+const COMMON_WDA_PROBE_PORTS = Object.freeze([8100, 8101, 8200])
 
 const execFileAsync = promisify(nodeExecFile)
 
@@ -50,6 +53,18 @@ export function createIosDeviceDriver({
   const clients = new Map()
   const leases = new Map()
   let disposed = false
+
+  const observeBatch = createIosObserveAndBatch({
+    devicesStore,
+    platform,
+    execFileImpl,
+    ensureUsbTunnels,
+    clientFor,
+    getScreenshot,
+    performAction,
+    launchPlatformApp,
+    logger,
+  })
 
   function getLease(deviceId) {
     return leases.get(deviceId) || null
@@ -202,16 +217,18 @@ export function createIosDeviceDriver({
     return child
   }
 
-  async function ensureUsbTunnels(device) {
+  async function ensureUsbTunnels(device, remoteWdaPort = device.deviceWdaPort || 8100) {
     if (device.transport !== 'usb' || !device.udid) return { started: false, skipped: true }
     const inflight = tunnelLocks.get(device.id)
     if (inflight) return inflight
+    const targetRemoteWdaPort = Number(remoteWdaPort) || 8100
     const task = (async () => {
       const existing = usbTunnels.get(device.id)
       if (
         existing &&
         existing.udid === device.udid &&
         existing.wdaPort === device.wdaPort &&
+        existing.remoteWdaPort === targetRemoteWdaPort &&
         existing.mjpegPort === device.mjpegPort &&
         existing.wdaChild?.exitCode == null &&
         existing.wdaChild?.killed !== true
@@ -226,11 +243,12 @@ export function createIosDeviceDriver({
           reason: toolchain.supported ? 'iproxy-missing' : 'unsupported-host',
         }
       }
-      const wdaChild = spawnIproxy(device.wdaPort, 8100, device.udid, device.id)
+      const wdaChild = spawnIproxy(device.wdaPort, targetRemoteWdaPort, device.udid, device.id)
       const mjpegChild = spawnIproxy(device.mjpegPort, 9100, device.udid, device.id)
       usbTunnels.set(device.id, {
         udid: device.udid,
         wdaPort: device.wdaPort,
+        remoteWdaPort: targetRemoteWdaPort,
         mjpegPort: device.mjpegPort,
         wdaChild,
         mjpegChild,
@@ -280,16 +298,22 @@ export function createIosDeviceDriver({
       })
     }
 
-    const client = clientFor(device)
+    let activeDevice = device
+    let client = clientFor(activeDevice)
     let wdaStatus = null
     let locked = null
     let screenInfo = null
     let activeApp = null
     let batteryInfo = null
     let wdaError = null
+    let primaryErrCode = null
 
     try {
-      wdaStatus = await client.getStatus()
+      const candidateStatus = await client.getStatus()
+      if (!isLikelyWdaStatus(candidateStatus)) {
+        throw new SocialError('wda-unavailable', 'Endpoint did not return a valid WebDriverAgent status')
+      }
+      wdaStatus = candidateStatus
       const [lockedRes, screenRes, activeRes, batteryRes] = await Promise.all([
         client.isLocked().catch((err) => {
           logger?.warn?.('omnimux-social: wda isLocked fallback', { deviceId: device.id, error: err?.message })
@@ -312,7 +336,112 @@ export function createIosDeviceDriver({
       activeApp = activeRes
       batteryInfo = batteryRes
     } catch (err) {
+      primaryErrCode = err?.code || null
       wdaError = err instanceof Error ? err.message : String(err)
+    }
+
+    let detectedHost = null
+    let detectedWdaPort = null
+    let detectedDeviceWdaPort = null
+
+    if (!wdaStatus) {
+      const probeCandidate = async (candHost, candPort) => {
+        const probeClient = wdaClientFactory({
+          host: candHost,
+          wdaPort: candPort,
+          mjpegPort: device.mjpegPort || 9100,
+          fetchImpl,
+          lookupImpl,
+          timeoutMs: 1800,
+          logger,
+        })
+        const statusPayload = await probeClient.getStatus()
+        if (!isLikelyWdaStatus(statusPayload)) {
+          throw new SocialError('wda-unavailable', 'Endpoint did not return a valid WebDriverAgent status')
+        }
+        return { candHost, candPort, statusPayload }
+      }
+
+      if (device.transport === 'wifi' && device.host) {
+        const resolveFailure = primaryErrCode === 'device-offline' || primaryErrCode === 'invalid-input'
+        const candidates = []
+        if (!resolveFailure) {
+          for (const port of COMMON_WDA_PROBE_PORTS) {
+            if (port !== device.wdaPort) candidates.push({ candHost: device.host, candPort: port })
+          }
+        } else if (discoveredMatch?.tunnelIpAddress && discoveredMatch.tunnelIpAddress !== device.host) {
+          const portSet = new Set([device.wdaPort || 8100, ...COMMON_WDA_PROBE_PORTS])
+          for (const port of portSet) {
+            candidates.push({ candHost: discoveredMatch.tunnelIpAddress, candPort: port })
+          }
+        }
+        if (candidates.length > 0) {
+          const results = await Promise.allSettled(
+            candidates.map((c) => probeCandidate(c.candHost, c.candPort)),
+          )
+          const hit = results.find((r) => r.status === 'fulfilled')?.value || null
+          if (hit) {
+            detectedWdaPort = hit.candPort
+            if (hit.candHost !== device.host) detectedHost = hit.candHost
+            activeDevice = {
+              ...device,
+              host: detectedHost || device.host,
+              wdaPort: detectedWdaPort,
+            }
+            client = clientFor(activeDevice)
+            wdaStatus = hit.statusPayload
+            wdaError = null
+            const [lockedRes, screenRes, activeRes, batteryRes] = await Promise.all([
+              client.isLocked().catch(() => null),
+              client.getScreenInfo().catch(() => null),
+              client.getActiveApp().catch(() => null),
+              typeof client.getBatteryInfo === 'function' ? client.getBatteryInfo() : Promise.resolve(null),
+            ])
+            locked = lockedRes
+            screenInfo = screenRes
+            activeApp = activeRes
+            batteryInfo = batteryRes
+          }
+        }
+      } else if (device.transport === 'usb' && toolchain.supported && discoveredMatch?.tunnelIpAddress) {
+        const currentRemote = device.deviceWdaPort || 8100
+        const candidatePorts = COMMON_WDA_PROBE_PORTS.filter((p) => p !== currentRemote)
+        const results = await Promise.allSettled(
+          candidatePorts.map((port) => probeCandidate(discoveredMatch.tunnelIpAddress, port)),
+        )
+        const hit = results.find((r) => r.status === 'fulfilled')?.value || null
+        if (hit) {
+          await ensureUsbTunnels(device, hit.candPort).catch((err) => {
+            logger?.warn?.('omnimux-social: ensureUsbTunnels fallback port warning', {
+              deviceId: device.id,
+              remotePort: hit.candPort,
+              error: err?.message,
+            })
+          })
+          try {
+            wdaStatus = await client.getStatus()
+            if (isLikelyWdaStatus(wdaStatus)) {
+              detectedDeviceWdaPort = hit.candPort
+              wdaError = null
+              const [lockedRes, screenRes, activeRes, batteryRes] = await Promise.all([
+                client.isLocked().catch(() => null),
+                client.getScreenInfo().catch(() => null),
+                client.getActiveApp().catch(() => null),
+                typeof client.getBatteryInfo === 'function' ? client.getBatteryInfo() : Promise.resolve(null),
+              ])
+              locked = lockedRes
+              screenInfo = screenRes
+              activeApp = activeRes
+              batteryInfo = batteryRes
+            } else {
+              wdaStatus = null
+            }
+          } catch (err) {
+            wdaStatus = null
+            wdaError = err instanceof Error ? err.message : String(err)
+          }
+        }
+      }
     }
 
     const batteryLevel =
@@ -344,7 +473,7 @@ export function createIosDeviceDriver({
         problem = `设备处于 ${discoveredMatch.connectionState || 'disconnected'} 状态`
       }
     } else {
-      status = device.transport === 'wifi' ? 'offline' : 'offline'
+      status = 'offline'
       problem = wdaError || '未检测到物理设备或 WDA 端口不可达'
     }
 
@@ -354,6 +483,9 @@ export function createIosDeviceDriver({
       lastCheckedAt: checkedAt,
       lastError: problem,
       ...(batteryLevel !== null ? { batteryLevel } : {}),
+      ...(detectedHost ? { host: detectedHost } : {}),
+      ...(detectedWdaPort ? { wdaPort: detectedWdaPort } : {}),
+      ...(detectedDeviceWdaPort ? { deviceWdaPort: detectedDeviceWdaPort } : {}),
       ...(discoveredMatch?.osVersion ? { osVersion: discoveredMatch.osVersion } : {}),
       ...(discoveredMatch?.model ? { model: discoveredMatch.model } : {}),
       ...(discoveredMatch?.coreDeviceId ? { coreDeviceId: discoveredMatch.coreDeviceId } : {}),
@@ -396,6 +528,7 @@ export function createIosDeviceDriver({
     }
     await stopUsbTunnels(device.id)
     leases.delete(device.id)
+    observeBatch.clearDeviceState(device.id)
     const updated = await devicesStore.update(device.id, { status: 'offline', wdaReady: false })
     return { ok: true, device: updated }
   }
@@ -407,7 +540,7 @@ export function createIosDeviceDriver({
     const tmpDir = await mkdtemp(join(tmpdir(), 'omx-ios-cap-'))
     const pngPath = join(tmpDir, 'screen.png')
     try {
-      await execFileImpl('xcrun', ['devicectl', 'device', 'capture', 'screenshot', '--device', target, pngPath], {
+      await execFileImpl('xcrun', ['devicectl', 'device', 'capture', 'screenshot', '--device', target, '--destination', pngPath], {
         timeout: 8000,
       })
       return await readFile(pngPath)
@@ -465,8 +598,23 @@ export function createIosDeviceDriver({
     const kind = String(action.action || action.type || '').trim()
 
     switch (kind) {
-      case 'tap':
+      case 'tap': {
+        if (action.elementIndex != null) {
+          const target = observeBatch.resolveElementTap(device.id, action.elementIndex, action.observationId)
+          const tapped = await client.tap({ x: target.x, y: target.y })
+          return {
+            ...tapped,
+            elementIndex: Number(action.elementIndex),
+            label: target.element?.label || '',
+            observationId: target.observationId,
+          }
+        }
         return client.tap({ x: action.x, y: action.y })
+      }
+      case 'enter':
+        return client.pressEnter()
+      case 'update_settings':
+        return client.updateSettings(action.settings)
       case 'swipe':
         return client.swipe({
           startX: action.startX,
@@ -483,14 +631,21 @@ export function createIosDeviceDriver({
         } catch (wdaErr) {
           const rawTarget = device.coreDeviceId || device.udid
           if (platform === 'darwin' && rawTarget) {
+            const target = validateCliIdentifier(rawTarget, 'device target')
+            const tmpDir = await mkdtemp(join(tmpdir(), 'omx-ios-pb-'))
+            const txtPath = join(tmpDir, 'pasteboard.txt')
             try {
-              const target = validateCliIdentifier(rawTarget, 'device target')
+              await writeFile(txtPath, String(action.text ?? action.content ?? ''), { encoding: 'utf8', mode: 0o600 })
               await execFileImpl('xcrun', [
-                'devicectl', 'device', 'pasteboard', 'set', '--device', target, `--text=${String(action.text ?? action.content ?? '')}`,
+                'devicectl', 'device', 'pasteboard', 'copy', '--device', target, '--file', txtPath,
               ], { timeout: 6000 })
               return { ok: true, via: 'devicectl', wdaReady: false }
             } catch (devErr) {
               logger?.warn?.('omnimux-social: devicectl pasteboard fallback failed', { error: devErr?.message })
+            } finally {
+              await rm(tmpDir, { recursive: true, force: true }).catch((rmErr) => {
+                logger?.warn?.('omnimux-social: devicectl pasteboard temp dir cleanup warning', { error: rmErr?.message })
+              })
             }
           }
           throw wdaErr
@@ -623,8 +778,10 @@ export function createIosDeviceDriver({
 
     try {
       const statusPayload = await probeClient.getStatus()
-      wdaReady = Boolean(statusPayload)
-      if (wdaReady) {
+      wdaReady = isLikelyWdaStatus(statusPayload)
+      if (!wdaReady) {
+        problem = 'Endpoint did not return a valid WebDriverAgent status'
+      } else {
         const [lockedRes, screenRes, activeRes, batteryRes] = await Promise.all([
           probeClient.isLocked().catch((err) => {
             logger?.warn?.('omnimux-social: probeEndpoint isLocked warning', { host: validHost, error: err?.message })
@@ -699,10 +856,21 @@ export function createIosDeviceDriver({
     }
   }
 
+  async function updateWdaSettings(deviceId, settings) {
+    const device = await devicesStore.getById(deviceId)
+    if (device.transport === 'usb') {
+      await ensureUsbTunnels(device).catch((err) => {
+        logger?.warn?.('omnimux-social: usb tunnel ensure warning on updateWdaSettings', { error: err?.message })
+      })
+    }
+    return clientFor(device).updateSettings(settings)
+  }
+
   async function dispose() {
     if (disposed) return
     disposed = true
     leases.clear()
+    observeBatch.clearAll()
     const ids = [...usbTunnels.keys()]
     await Promise.allSettled(ids.map((id) => stopUsbTunnels(id)))
     clients.clear()
@@ -719,6 +887,9 @@ export function createIosDeviceDriver({
     diagnose,
     getScreenshot,
     openMjpegStream,
+    observe: observeBatch.observe,
+    performBatchActions: observeBatch.performBatchActions,
+    updateWdaSettings,
     performAction,
     launchPlatformApp,
     importStagedMedia,

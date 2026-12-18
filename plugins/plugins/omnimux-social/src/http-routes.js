@@ -400,7 +400,7 @@ export function createHttpHandler(dispatcher, logger) {
         if (res?.accepted) return { status: 202, body: res }
         return withConfirmStatus(res)
       }
-      const devActionMatch = /^\/devices\/([^/]+)\/(connect|disconnect|health|diagnose|events|maintenance|release-lease|action|launch-app|import-media)$/.exec(pathname)
+      const devActionMatch = /^\/devices\/([^/]+)\/(connect|disconnect|health|diagnose|events|maintenance|release-lease|action|observe|batch-actions|launch-app|import-media)$/.exec(pathname)
       if (devActionMatch) {
         const deviceId = decodeURIComponent(devActionMatch[1])
         const op = devActionMatch[2]
@@ -413,13 +413,46 @@ export function createHttpHandler(dispatcher, logger) {
         if (method === 'GET' && op === 'events') {
           return { status: 200, body: await dispatcher.manageDevices({ action: 'events', deviceId, limit: query.limit }, { caller: 'ui' }) }
         }
-        if (method === 'POST' && !['health', 'diagnose', 'events'].includes(op)) {
+        if ((method === 'GET' || method === 'POST') && op === 'observe') {
+          const rawInclude = body?.includeImage ?? query.includeImage
+          const includeImage = rawInclude === undefined
+            ? undefined
+            : typeof rawInclude === 'boolean'
+              ? rawInclude
+              : !/^(0|false|no|off)$/i.test(String(rawInclude).trim())
+          const rawCompress = body?.compressImage ?? query.compressImage
+          const compressImage = rawCompress === undefined
+            ? undefined
+            : typeof rawCompress === 'boolean'
+              ? rawCompress
+              : !/^(0|false|no|off)$/i.test(String(rawCompress).trim())
+          const rawMaxElements = body?.maxElements ?? query.maxElements
+          const maxElements = rawMaxElements !== undefined && rawMaxElements !== '' ? Number(rawMaxElements) : undefined
+          const rawQuality = body?.imageQuality ?? query.imageQuality
+          const imageQuality = rawQuality !== undefined && rawQuality !== '' ? Number(rawQuality) : undefined
+          return {
+            status: 200,
+            body: await dispatcher.manageDevices(
+              {
+                action: 'observe',
+                deviceId,
+                ...(includeImage !== undefined ? { includeImage } : {}),
+                ...(compressImage !== undefined ? { compressImage } : {}),
+                ...(Number.isFinite(maxElements) ? { maxElements } : {}),
+                ...(Number.isFinite(imageQuality) ? { imageQuality } : {}),
+              },
+              { caller: 'ui' },
+            ),
+          }
+        }
+        if (method === 'POST' && !['health', 'diagnose', 'events', 'observe'].includes(op)) {
           const actionMap = {
             connect: 'connect',
             disconnect: 'disconnect',
             maintenance: 'set_maintenance',
             'release-lease': 'release_lease',
             action: 'remote_action',
+            'batch-actions': 'batch_actions',
             'launch-app': 'launch_app',
             'import-media': 'import_media',
           }

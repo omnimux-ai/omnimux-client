@@ -443,3 +443,34 @@ test('closes all 59 previously unmanaged bots/influencer/browser/clip tools whil
   }
   assert.deepEqual(escaping, [], `Managed plugin tools escaping resolveManagedToolDomain: ${escaping.join(', ')}`)
 })
+
+test('market expert dynamic preset configures compactionRetries: 0 on compaction-basic', () => {
+  const cases = [
+    buildMarketExpertPresetDefinition({
+      id: 'default-expert',
+      name: '默认专家',
+      description: '测试默认配置',
+      order: 1,
+    }),
+    buildMarketExpertPresetDefinition({
+      id: 'scoped-expert',
+      name: '受限专家',
+      description: '测试带技能与工具域限制的配置',
+      order: 2,
+      skills: ['tiktok-growth'],
+      toolDomains: ['products', 'viewer'],
+    }, {
+      resolvesSpecifier: () => true,
+    }),
+  ]
+
+  for (const preset of cases) {
+    const compactionGroup = preset.plugins.find((row) => row.id === 'compaction')
+    assert.ok(compactionGroup && Array.isArray(compactionGroup.config), `${preset.id} must declare compaction group`)
+    const basic = (compactionGroup.config as Array<{ id: string; name: string; config?: Record<string, unknown> }>)
+      .find((row) => row.id === 'compaction-basic')
+    assert.ok(basic, `${preset.id} must include compaction-basic`)
+    assert.equal(basic.name, '@deepseek-ai/dsh-compaction-basic')
+    assert.equal(basic.config?.compactionRetries, 0, `${preset.id} must set compactionRetries: 0`)
+  }
+})

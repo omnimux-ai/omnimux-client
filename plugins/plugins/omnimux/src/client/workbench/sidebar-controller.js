@@ -511,6 +511,8 @@ const RETIRED_WORKBENCH_TAB_TYPES = Object.freeze([
   'omnimux-accounts:library',
   'omnimux-publish:library',
   'omnimux-pibrowse:workbench',
+  'omnimux-device:library',
+  'omnimux-device:workbench',
 ])
 
 /**

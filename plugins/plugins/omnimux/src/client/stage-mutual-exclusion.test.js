@@ -60,7 +60,7 @@ describe('Stage Mutual Exclusion & Host Chrome Rules', () => {
     assert.equal(STAGE_CSS_CLASS_MAP['omnimux-products'], 'omnimux-products-stage')
     assert.equal(STAGE_CSS_CLASS_MAP['omnimux-inspiration'], 'omnimux-inspiration-stage')
     assert.equal(STAGE_CSS_CLASS_MAP['omnimux-workflow'], 'omnimux-workflow-stage')
-    assert.equal(STAGE_CSS_CLASS_MAP['omnimux-device'], 'omnimux-device-stage')
+    assert.equal(Object.hasOwn(STAGE_CSS_CLASS_MAP, 'omnimux-device'), false)
     assert.equal(STAGE_CSS_CLASS_MAP['omnimux-clip'], 'omnimux-clip-stage')
     assert.equal(STAGE_CSS_CLASS_MAP['omnimux-apps'], 'omnimux-apps-stage')
     assert.ok(Object.keys(STAGE_CSS_CLASS_MAP).length >= 8)

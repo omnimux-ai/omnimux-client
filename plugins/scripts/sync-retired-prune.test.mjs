@@ -151,4 +151,8 @@ describe('Full sync-stable.sh run prunes tiers.retired plugins from Dev profiles
       .flatMap(kind => [`fixture-retired-${kind}`, `@fixture/retired-${kind}`])
     assertFullSyncPrunesRetired(t, [...RETIRED_PLUGINS, ...names], 2)
   })
+
+  it('prunes retired omnimux-device from Dev profiles while preserving omnimux-social', t => {
+    assertFullSyncPrunesRetired(t, ['omnimux-device'])
+  })
 })

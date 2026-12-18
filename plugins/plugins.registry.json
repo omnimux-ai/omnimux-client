@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-16T13:48:56.872Z",
+  "updatedAt": "2026-12-18T08:50:52.091Z",
   "topology": {
     "tiers": [
       {
@@ -32,7 +32,7 @@
     {
       "id": "omnimux",
       "name": "omnimux",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "tier": "tier-0-hub",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1556,7 +1556,7 @@
     {
       "id": "omnimux-market",
       "name": "omnimux-market",
-      "version": "0.2.13-omni.5",
+      "version": "0.2.13-omni.6",
       "tier": "tier-1-app",
       "entrypoint": "lib/host.js",
       "status": "active",
