@@ -51,3 +51,13 @@
 - 推翻条件：若在全量可发布包上运行 `release-smoke.mjs --all` 出现无法通过白名单/精确正则修正的合法包阻断，或 `verify-lockfile-registry.mjs` / `verify-tracked-media.mjs` 在干净主干或纯代码 PR 上发生存量误报，则需修正规则范围后重新评审。
 - 最小实验：在隔离 worktree 内先对主干真实 `pnpm-lock.yaml`（含 `deprecated` 外链）和 `app/yarn.lock`、全部 11 个可发布插件的真实 `npm pack` 产物及临时 Git 仓正反用例实测通过。
 - 原创与许可证声明：全部新增门禁脚本与测试用例均为本仓原创实现（零外部新增 npm 依赖），未复制第三方源码或视觉资产。
+
+## 旧标准变更
+
+- `plugins/scripts/release-check.test.mjs` :: `parseArguments defaults to plugins/plugins/omnimux and accepts a package name or a path`
+- `plugins/scripts/release-check.test.mjs` :: `parseArguments supports --all and --list for the whole release set`
+- `plugins/scripts/release-check.test.mjs` :: `parseArguments and listPublishablePackages support shared dsh-ui-kit package`
+- `plugins/scripts/release-check.test.mjs` :: `runReleaseCheck passes when the tree is clean, metadata matches and the version is unpublished`
+
+原断言检验 `parseArguments` 仅返回 `{ mode, packageDir, allowPublished, json }`，并检验 `runReleaseCheck` 通过列表仅为 `['tree', 'manifest', 'source', 'npm', 'actionlint']`。本次 P0-2 为 `release-check.mjs` 新增 `--require-built` 参数（返回结构新增布尔字段 `requireBuilt`）以及强制执行真实 `npm pack --dry-run --json` 载荷审计步骤（`id: 'pack'`），属于严格扩充校验而非放松标准，因此同步更新上述 4 条既有断言以匹配扩展后的契约与新增 `--require-built` 用例。
+
