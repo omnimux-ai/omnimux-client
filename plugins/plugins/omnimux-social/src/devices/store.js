@@ -155,6 +155,9 @@ export function createDevicesStore({ devicesFile, now = () => new Date().toISOSt
       const mjpegPort = input.mjpegPort !== undefined
         ? validateDevicePort(input.mjpegPort, 'mjpegPort')
         : cur?.mjpegPort || defaultMjpegPort
+      const deviceWdaPort = input.deviceWdaPort !== undefined && input.deviceWdaPort !== null
+        ? validateDevicePort(input.deviceWdaPort, 'deviceWdaPort')
+        : (cur?.deviceWdaPort ?? null)
 
       const record = {
         id: cur?.id || input.id || `dev_${randomUUID().slice(0, 8)}`,
@@ -170,6 +173,7 @@ export function createDevicesStore({ devicesFile, now = () => new Date().toISOSt
         host: cleanHost,
         wdaPort,
         mjpegPort,
+        ...(deviceWdaPort ? { deviceWdaPort } : {}),
         networkNote: input.networkNote !== undefined ? (cleanOptionalText(input.networkNote, 160) || '') : (cur?.networkNote || ''),
         exitTag: input.exitTag !== undefined ? cleanOptionalText(input.exitTag, 64) : (cur?.exitTag ?? null),
         status: cleanOptionalText(input.status, 32) || cur?.status || 'offline',
@@ -203,6 +207,11 @@ export function createDevicesStore({ devicesFile, now = () => new Date().toISOSt
       if (patch.host !== undefined) next.host = validateLanHost(patch.host)
       if (patch.wdaPort !== undefined) next.wdaPort = validateDevicePort(patch.wdaPort, 'wdaPort')
       if (patch.mjpegPort !== undefined) next.mjpegPort = validateDevicePort(patch.mjpegPort, 'mjpegPort')
+      if (patch.deviceWdaPort !== undefined) {
+        next.deviceWdaPort = patch.deviceWdaPort === null
+          ? null
+          : validateDevicePort(patch.deviceWdaPort, 'deviceWdaPort')
+      }
       if (patch.name !== undefined) next.name = cleanOptionalText(patch.name, 80) || cur.name
       if (patch.model !== undefined) next.model = cleanOptionalText(patch.model, 80) || cur.model
       if (patch.productType !== undefined) next.productType = cleanOptionalText(patch.productType, 48)

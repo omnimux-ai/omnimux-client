@@ -573,4 +573,63 @@ describe('iOS device React client components', () => {
       'singleLaunchableWarnAccount for device account must display Open Screen label',
     )
   })
+
+  it('launches platform app without setActiveApp crash and maps nested screenSize tap coordinates in DeviceScreenModal', async () => {
+    const requests = []
+    const notifications = []
+    globalThis.fetch = async (url, init = {}) => {
+      requests.push({ url: String(url), method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null })
+      if (String(url).includes('/connect')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            wdaReady: true,
+            screenInfo: { screenSize: { width: 430, height: 932 }, scale: 3 },
+            device: { id: 'dev_nested', wdaReady: true },
+          }),
+          { status: 200 },
+        )
+      }
+      if (String(url).includes('/launch-app')) {
+        return new Response(JSON.stringify({ ok: true, bundleId: 'com.zhiliaoapp.musically' }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }
+
+    const container = mount(
+      h(DeviceScreenModal, {
+        open: true,
+        onClose: () => {},
+        device: { id: 'dev_nested', name: 'Pro Max', transport: 'wifi', wdaReady: true },
+        account: { id: 'acc_n', handle: '@nested_user', platform: 'tiktok', deviceId: 'dev_nested' },
+        onNotify: (msg, isError) => notifications.push({ msg, isError }),
+        t,
+      }),
+    )
+    await flushUi()
+
+    const launchBtn = [...container.querySelectorAll('button')].find((el) => el.textContent.trim() === zh.deviceScreenLaunchApp)
+    assert.ok(launchBtn)
+    await act(async () => {
+      launchBtn.click()
+    })
+    await flushUi()
+
+    assert.equal(notifications.some((n) => n.isError), false, 'clicking Open App must not trigger an error notification')
+    assert.ok(requests.some((r) => r.url.includes('/launch-app') && r.body?.platform === 'tiktok'))
+
+    const frame = container.querySelector('.omnimux-social-device-frame')
+    assert.ok(frame)
+    frame.getBoundingClientRect = () => ({ left: 0, top: 0, width: 215, height: 466 })
+    await act(async () => {
+      frame.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 200 }))
+      frame.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 100, clientY: 200 }))
+    })
+    await flushUi()
+
+    const tapCall = requests.find((r) => r.url.includes('/action') && r.body?.action === 'tap')
+    assert.ok(tapCall)
+    assert.equal(tapCall.body.x, 200)
+    assert.equal(tapCall.body.y, 400)
+  })
 })

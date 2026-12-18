@@ -349,7 +349,11 @@
       gap: 14px;
     }
     .modal.modal-wide {
-      max-width: 680px;
+      max-width: 640px;
+    }
+    .modal-body-scroll {
+      max-height: min(56vh, 480px);
+      overflow: auto;
     }
 
     .modal-head {
@@ -402,29 +406,50 @@
 
     .screen-shell {
       display: grid;
-      grid-template-columns: 240px 1fr;
+      grid-template-columns: minmax(188px, 212px) minmax(280px, 1fr);
       gap: 14px;
       align-items: start;
     }
     html[data-viewport="mobile"] .screen-shell {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
 
     .phone-frame {
-      width: 240px;
-      height: 460px;
+      width: auto;
+      height: min(46vh, 396px);
+      max-width: 100%;
+      aspect-ratio: 9 / 19.5;
       margin: 0 auto;
-      border-radius: 24px;
+      border-radius: 22px;
       border: 2px solid var(--dsw-alias-border-l3);
       background: #0b0d12;
       color: #f4f6fa;
-      padding: 14px;
+      padding: 12px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       position: relative;
       cursor: crosshair;
       user-select: none;
+    }
+    html[data-viewport="mobile"] .phone-frame {
+      height: min(50vh, 380px);
+    }
+    .screen-input-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: nowrap;
+    }
+    .screen-input-row > input {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .screen-input-row > .btn {
+      flex-shrink: 0;
+    }
+    html[data-viewport="mobile"] .screen-input-row {
+      flex-wrap: wrap;
     }
 
     .tap-ring {
@@ -620,44 +645,50 @@
         <button class="btn" onclick="closeModals()">断开释放</button>
       </div>
 
-      <div class="screen-shell">
-        <div class="phone-frame" id="phone-frame" onclick="simulateTap(event)">
-          <div class="row" style="justify-content: space-between; font-size: 11px; color: #a4acb9;">
-            <span id="screen-app-label">TikTok</span>
-            <span>WDA 8100</span>
-          </div>
-          <div style="text-align: center;">
-            <div style="font-size: 14px; font-weight: 600; margin-bottom: 6px;" id="screen-account-label">@studio_ios_01</div>
-            <div style="font-size: 12px; color: #a4acb9;" id="screen-hint">点击画布测试触控坐标</div>
-          </div>
-          <div style="display: flex; justify-content: center;">
-            <span style="width: 72px; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.28);"></span>
-          </div>
-        </div>
-
-        <div style="display: flex; flex-direction: column; gap: 10px;">
-          <div class="row">
-            <button class="btn" onclick="showToast('已拉起目标平台 App')">打开应用</button>
-            <button class="btn" onclick="showToast('已发送 Home 指令')">返回桌面</button>
-            <button class="btn" onclick="showToast('已唤醒屏幕')">唤醒屏幕</button>
-          </div>
-          <div class="field">
-            <label>快捷输入或剪贴板</label>
-            <div class="row">
-              <input class="input" id="remote-text" value="#daily #vlog" style="flex: 1;" />
-              <button class="btn" onclick="showToast('已写入设备剪贴板')">复制</button>
+      <div class="modal-body-scroll">
+        <div class="screen-shell">
+          <div class="phone-frame" id="phone-frame" onclick="simulateTap(event)">
+            <div class="row" style="justify-content: space-between; font-size: 11px; color: #a4acb9;">
+              <span id="screen-app-label">TikTok</span>
+              <span id="screen-wda-badge">WDA 8101</span>
+            </div>
+            <div style="text-align: center;">
+              <div style="font-size: 14px; font-weight: 600; margin-bottom: 6px;" id="screen-account-label">@studio_ios_01</div>
+              <div style="font-size: 12px; color: #a4acb9;" id="screen-hint">已通过 CoreDevice ULA 隧道自动探测 WDA</div>
+            </div>
+            <div style="display: flex; justify-content: center;">
+              <span style="width: 72px; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.28);"></span>
             </div>
           </div>
-          <div id="screen-login-bar" class="card" hidden>
-            <div style="font-size: 12px; font-weight: 600;">确认设备登录</div>
-            <input class="input" id="login-confirm-handle" value="@studio_ios_02" />
-            <button class="btn btn-primary" onclick="confirmDemoLogin()">确认已登录</button>
-          </div>
-          <div id="screen-publish-bar" class="card" hidden>
-            <div style="font-size: 12px; font-weight: 600;">发布确认</div>
-            <div class="kv"><span>相册素材</span><strong>已推送 1 项</strong></div>
-            <div class="kv"><span>发布文案</span><strong>已写剪贴板</strong></div>
-            <button class="btn btn-primary" onclick="confirmDemoPublish()">确认已发布</button>
+
+          <div style="display: flex; flex-direction: column; gap: 10px; min-width: 0;">
+            <div class="row">
+              <button class="btn" onclick="showToast('已拉起目标平台 App')">打开 App</button>
+              <button class="btn" onclick="showToast('已发送 Home 指令')">主屏</button>
+              <button class="btn" onclick="showToast('已唤醒屏幕')">唤醒</button>
+              <button class="btn" onclick="showToast('已刷新实时画面与 WDA 端口状态')">刷新画面</button>
+            </div>
+            <div class="field">
+              <label>快捷输入或剪贴板</label>
+              <div class="screen-input-row">
+                <input class="input" id="remote-text" placeholder="输入发送到手机的文字" />
+                <button class="btn" onclick="showToast('已写入设备剪贴板')">复制</button>
+                <button class="btn btn-primary" onclick="showToast('已键入文字到手机')">键入</button>
+              </div>
+            </div>
+            <div id="screen-login-bar" class="card" hidden>
+              <div style="font-size: 12px; font-weight: 600;">请在手机端完成登录</div>
+              <div class="screen-input-row">
+                <input class="input" id="login-confirm-handle" placeholder="输入账号昵称或 @handle" />
+                <button class="btn btn-primary" onclick="confirmDemoLogin()">确认已完成登录</button>
+              </div>
+            </div>
+            <div id="screen-publish-bar" class="card" hidden>
+              <div style="font-size: 12px; font-weight: 600;">发布确认</div>
+              <div class="kv"><span>相册素材</span><strong>已推送 1 项</strong></div>
+              <div class="kv"><span>发布文案</span><strong>已写剪贴板</strong></div>
+              <button class="btn btn-primary" onclick="confirmDemoPublish()">确认已发布</button>
+            </div>
           </div>
         </div>
       </div>
