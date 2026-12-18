@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-18T12:38:30.089Z",
+  "updatedAt": "2026-12-18T14:38:15.932Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 230,
+      "totalTools": 231,
       "totalSeams": 17
     }
   },
@@ -438,6 +438,13 @@
             "summary": "打开或切换右侧工作台指定功能选项卡",
             "category": "workbench",
             "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "omnimux_activate_tools",
+            "summary": "按需激活指定 OmniMux 业务领域工具组，保持会话上下文精简",
+            "category": "tools",
+            "isWriteOperation": false,
             "requiresAuth": false
           }
         ],

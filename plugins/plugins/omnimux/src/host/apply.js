@@ -13,6 +13,7 @@ import { resolvePricingUrl } from '../catalog/cloud/config.js'
 import { setCurrentSnapshotResolver } from '../catalog/cloud/current.js'
 import { createGenerationProducts } from '../catalog/generation-products.js'
 import { mountCatalogModelsTool } from '../catalog/models-tool.js'
+import { mountToolActivationCoordinator } from '../tools/activation.js'
 import { parseHubConfig } from '../config.js'
 import { mountDecisions } from '../decisions/mount.js'
 import { createHubEventBus } from '../events/hub-event-bus.js'
@@ -362,6 +363,7 @@ export function apply(ctx, config = {}) {
     ctx.provide('mediaResolver', createMediaResolver())
   }
   mountCatalogModelsTool(ctx, { listCatalog, gate: hub.gate, jsonOut })
+  mountToolActivationCoordinator(ctx, { mailbox, jsonOut })
   mountTweetWriter(ctx, {
     hub,
     siteBaseUrl,
