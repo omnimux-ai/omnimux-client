@@ -1,18 +1,41 @@
-import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
-import { Badge, Button, IconButton, IconEllipsisOutline16 } from 'dsh-ui-kit'
+import { Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconButton, IconEllipsisOutline16 } from 'dsh-ui-kit'
 import { useRef, useState } from 'react'
 import { SelectionCheckbox } from './AccountCard.jsx'
-import { formatEndpointSummary, getBoundAccountsForDevice, resolveDeviceDisplayState } from './device-view-model.js'
 import {
+  formatEndpointSummary,
+  getBoundAccountsForDevice,
+  resolveDeviceDisplayState,
+} from './device-view-model.js'
+import {
+  AlertTriangleIcon,
   BatteryIcon,
-  FolderTagIcon,
+  CheckCircleIcon,
   GlobePinIcon,
+  InfoCircleIcon,
   MaintenanceWrenchIcon,
-  PhoneDeviceIcon,
+  OfflineSlashIcon,
+  PulseActivityIcon,
+  ScreenMirrorIcon,
   UsbIcon,
   WifiIcon,
 } from './icons.jsx'
-import { formatGroupLabel, PlatformBadge } from './platforms.js'
+import { PlatformBadge } from './platforms.js'
+
+function renderStateGlyph(stateKey, size = 12) {
+  switch (stateKey) {
+    case 'ready':
+      return <CheckCircleIcon size={size} />
+    case 'in_use':
+      return <PulseActivityIcon size={size} />
+    case 'needs_action':
+      return <AlertTriangleIcon size={size} />
+    case 'maintenance':
+      return <MaintenanceWrenchIcon size={size} />
+    default:
+      return <OfflineSlashIcon size={size} />
+  }
+}
 
 export function DeviceCard({
   device,
@@ -35,11 +58,18 @@ export function DeviceCard({
 
   const state = resolveDeviceDisplayState(device, t)
   const boundAccounts = getBoundAccountsForDevice(device.id, accounts)
-  const displayGroup = formatGroupLabel(device.group, t)
+  const displayName = device.name || device.model || device.id
   const isWifi = device.transport === 'wifi'
   const endpoint = formatEndpointSummary(device)
+  const netInfo = device.networkNote || device.exitTag || ''
   const hasAlertStrip =
     state.key === 'maintenance' || state.key === 'needs_action' || state.key === 'in_use'
+
+  const alertText = state.key === 'maintenance'
+    ? (device.maintenanceReason || t('deviceMaintenanceBannerDefault'))
+    : state.key === 'in_use'
+      ? `${t('deviceBusyWith')}${state.reasonText || ''}`
+      : (state.reasonText || state.label)
 
   const menuItems = [
     { id: 'screen', label: t('deviceOpenScreenBtn') },
@@ -85,7 +115,9 @@ export function DeviceCard({
     <article
       className="omnimux-social-card omnimux-social-card-interactive omnimux-social-device-card"
       data-device-card={device.id}
+      data-device-state={state.key}
       data-selected={selected ? 'true' : undefined}
+      data-selecting={selecting ? 'true' : undefined}
       data-maintenance={device.maintenance ? 'true' : undefined}
       data-menu-open={menuOpen ? 'true' : undefined}
       onClick={(e) => {
@@ -96,62 +128,20 @@ export function DeviceCard({
         onInspect?.(device)
       }}
     >
-      {/* Row 1: Lead Checkbox + Name/Model + Unique Status + Menu */}
-      <div className="omnimux-social-card-head">
-        <div className="omnimux-social-device-card-lead">
-          {onToggleSelect && (
-            <div
-              className="omnimux-social-acc-lead"
-              data-selectable="true"
-              data-selecting={selecting ? 'true' : undefined}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <span className="omnimux-social-acc-lead-glyph" aria-hidden="true">
-                <span className="omnimux-social-device-icon-box">
-                  <PhoneDeviceIcon size={16} />
-                </span>
-              </span>
-              <span className="omnimux-social-acc-lead-check">
-                <SelectionCheckbox
-                  checked={selected}
-                  label={`${t('deviceSelectItem')} ${device.name || device.id}`}
-                  dataProps={{ 'data-device-check': device.id }}
-                  onToggle={(shiftKey) => onToggleSelect(device, shiftKey)}
-                />
-              </span>
-            </div>
-          )}
-          <div className="omnimux-social-device-info">
-            <div className="omnimux-social-device-title-row">
-              <span className="omnimux-social-card-title" title={device.name || device.model || device.id}>
-                {device.name || device.model || device.id}
-              </span>
-              <span
-                className="omnimux-social-muted-tag omnimux-social-device-transport-tag"
-                title={isWifi ? t('deviceTransportWifi') : t('deviceTransportUsb')}
-              >
-                {isWifi ? <WifiIcon size={11} /> : <UsbIcon size={11} />}
-                <span>{isWifi ? t('deviceTransportWifi') : t('deviceTransportUsb')}</span>
-              </span>
-            </div>
-            <div className="omnimux-social-subline omnimux-social-device-hw-line">
-              <span>{device.model || 'iPhone'}</span>
-              {device.osVersion && (
-                <>
-                  <span>/</span>
-                  <span>iOS {device.osVersion}</span>
-                </>
-              )}
-              <span>/</span>
-              <span className="omnimux-social-mono-inline">{endpoint}</span>
-            </div>
+      {/* Phone-First Hardware Stage: click bezel to launch Screen Mirroring */}
+      <div className="omnimux-social-phone-stage">
+        {onToggleSelect && (
+          <div className="omnimux-social-phone-corner-left" onClick={(e) => e.stopPropagation()}>
+            <SelectionCheckbox
+              checked={selected}
+              label={`${t('deviceSelectItem')} ${displayName}`}
+              dataProps={{ 'data-device-check': device.id }}
+              onToggle={(shiftKey) => onToggleSelect(device, shiftKey)}
+            />
           </div>
-        </div>
+        )}
 
-        <div className="omnimux-social-device-card-right" onClick={(e) => e.stopPropagation()}>
-          <Badge variant={state.badgeVariant} size="sm">
-            {state.label}
-          </Badge>
+        <div className="omnimux-social-phone-corner-right" onClick={(e) => e.stopPropagation()}>
           <Menu
             open={menuOpen}
             portal
@@ -177,81 +167,121 @@ export function DeviceCard({
             }
           />
         </div>
-      </div>
 
-      {/* Row 2: Compact Group, Network/Exit, Battery & Bound Accounts */}
-      <div className="omnimux-social-device-meta-grid">
-        <div className="omnimux-social-device-meta-item" title={displayGroup}>
-          <FolderTagIcon size={12} />
-          <span className="omnimux-social-truncate">{displayGroup}</span>
-        </div>
-        <div
-          className="omnimux-social-device-meta-item"
-          title={device.networkNote || device.exitTag || t('deviceNoNetNote')}
-        >
-          <GlobePinIcon size={12} />
-          <span className="omnimux-social-truncate">
-            {device.networkNote || device.exitTag || t('deviceNoNetNote')}
-          </span>
-        </div>
-        <div className="omnimux-social-device-meta-item">
-          <BatteryIcon size={12} />
-          <span>{typeof device.batteryLevel === 'number' ? `${device.batteryLevel}%` : '—'}</span>
-        </div>
-        <div className="omnimux-social-device-meta-item omnimux-social-device-accounts-pill">
-          {boundAccounts.length > 0 ? (
-            <span className="omnimux-social-device-plat-stack">
-              {boundAccounts.slice(0, 3).map((acc) => (
-                <PlatformBadge key={acc.id} platform={acc.platform} size={15} shape="rounded" showTitle />
-              ))}
-              <span className="omnimux-social-device-acct-count">
-                {boundAccounts.length}
-                {t('deviceBoundUnit')}
-              </span>
-            </span>
-          ) : (
-            <span>0 {t('deviceBoundUnit')}</span>
-          )}
-        </div>
-      </div>
-
-      {/* Row 3: Conditional Alert Strip Only When Needed */}
-      {hasAlertStrip && (
-        <div
-          className="omnimux-social-device-alert-strip"
-          data-tone={state.key === 'in_use' ? 'info' : 'warn'}
-        >
-          {state.key === 'maintenance' && <MaintenanceWrenchIcon size={12} />}
-          <span className="omnimux-social-truncate">
-            {state.key === 'maintenance'
-              ? (device.maintenanceReason || t('deviceMaintenanceBannerDefault'))
-              : state.key === 'in_use'
-                ? `${t('deviceBusyWith')}${state.reasonText || ''}`
-                : (state.reasonText || state.label)}
-          </span>
-        </div>
-      )}
-
-      {/* Row 4: Primary/Secondary Footer Actions */}
-      <div className="omnimux-social-toolbar-row" onClick={(e) => e.stopPropagation()}>
         <Button
-          variant="secondary"
-          size="xs"
+          variant="ghost"
+          staticScale
+          className="omnimux-social-phone-stage-btn"
           disabled={busy}
           data-device-screen-btn={device.id}
-          onClick={() => onOpenScreen?.(device)}
+          aria-label={`${t('deviceOpenScreenBtn')} ${displayName}`}
+          title={t('deviceOpenScreenBtn')}
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpenScreen?.(device)
+          }}
         >
-          {t('deviceOpenScreenBtn')}
+          <span className="omnimux-social-phone-bezel" data-state={state.key}>
+            <span className="omnimux-social-phone-island" aria-hidden="true" />
+            <span className="omnimux-social-phone-screen">
+              {state.key === 'maintenance' ? (
+                <MaintenanceWrenchIcon size={20} />
+              ) : state.key === 'needs_action' ? (
+                <AlertTriangleIcon size={20} />
+              ) : boundAccounts.length > 0 ? (
+                <span
+                  className="omnimux-social-phone-app-grid"
+                  data-count={Math.min(boundAccounts.length, 4)}
+                >
+                  {boundAccounts.slice(0, 4).map((acc) => (
+                    <PlatformBadge
+                      key={acc.id}
+                      platform={acc.platform}
+                      size={boundAccounts.length === 1 ? 26 : 18}
+                      shape="rounded"
+                      showTitle
+                    />
+                  ))}
+                </span>
+              ) : state.key === 'offline' ? (
+                <OfflineSlashIcon size={18} />
+              ) : (
+                <ScreenMirrorIcon size={20} />
+              )}
+            </span>
+            <span className="omnimux-social-phone-home-bar" aria-hidden="true" />
+          </span>
+          <span className="omnimux-social-phone-mirror-cue" aria-hidden="true">
+            <ScreenMirrorIcon size={12} />
+          </span>
         </Button>
-        <Button
-          variant="outline"
-          size="xs"
-          disabled={busy}
-          data-device-inspect-btn={device.id}
-          onClick={() => onInspect?.(device)}
-        >
-          {t('inspectAction')}
-        </Button>
+      </div>
+
+      {/* Minimal Borderless Card Footer */}
+      <div className="omnimux-social-device-card-foot">
+        <div className="omnimux-social-device-foot-head">
+          <span className="omnimux-social-card-title omnimux-social-truncate" title={displayName}>
+            {displayName}
+          </span>
+          <div className="omnimux-social-device-foot-actions" onClick={(e) => e.stopPropagation()}>
+            <IconButton
+              variant="ghost"
+              size="xs"
+              disabled={busy}
+              data-device-inspect-btn={device.id}
+              aria-label={t('inspectAction')}
+              title={t('inspectAction')}
+              onClick={() => onInspect?.(device)}
+            >
+              <InfoCircleIcon size={14} />
+            </IconButton>
+          </div>
+        </div>
+
+        <div className="omnimux-social-device-foot-meta">
+          <span className="omnimux-social-device-state" data-state={state.key}>
+            {renderStateGlyph(state.key, 12)}
+            <span>{state.label}</span>
+          </span>
+
+          <div className="omnimux-social-device-meta-icons" onClick={(e) => e.stopPropagation()}>
+            <Tooltip label={`${isWifi ? t('deviceTransportWifi') : t('deviceTransportUsb')} ${endpoint}`} side="top" delayMs={240}>
+              <span
+                className="omnimux-social-device-meta-icon"
+                aria-label={`${isWifi ? t('deviceTransportWifi') : t('deviceTransportUsb')} ${endpoint}`}
+              >
+                {isWifi ? <WifiIcon size={13} /> : <UsbIcon size={13} />}
+              </span>
+            </Tooltip>
+
+            {typeof device.batteryLevel === 'number' && (
+              <Tooltip label={`${t('deviceColBattery')} ${device.batteryLevel}%`} side="top" delayMs={240}>
+                <span className="omnimux-social-device-meta-chip">
+                  <BatteryIcon size={13} level={device.batteryLevel} />
+                  <span>{device.batteryLevel}%</span>
+                </span>
+              </Tooltip>
+            )}
+
+            {netInfo && (
+              <Tooltip label={netInfo} side="top" delayMs={240}>
+                <span className="omnimux-social-device-meta-icon" aria-label={netInfo}>
+                  <GlobePinIcon size={13} />
+                </span>
+              </Tooltip>
+            )}
+          </div>
+        </div>
+
+        {hasAlertStrip && (
+          <div
+            className="omnimux-social-device-hint-line"
+            data-tone={state.key === 'in_use' ? 'info' : 'warn'}
+            title={alertText}
+          >
+            <span className="omnimux-social-truncate">{alertText}</span>
+          </div>
+        )}
       </div>
     </article>
   )

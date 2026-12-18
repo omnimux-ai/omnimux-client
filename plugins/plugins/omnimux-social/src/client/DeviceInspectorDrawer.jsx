@@ -5,6 +5,8 @@ import {
   copyToClipboard,
   Drawer,
   DropdownSelect,
+  IconButton,
+  IconRefreshOutline16,
   InputField,
   Tabs,
 } from 'dsh-ui-kit'
@@ -16,9 +18,18 @@ import {
   summarizeDeviceConsistency,
 } from './device-view-model.js'
 import {
+  AlertTriangleIcon,
   BatteryIcon,
+  CheckCircleIcon,
+  FolderTagIcon,
+  HomeButtonIcon,
   MaintenanceWrenchIcon,
+  OfflineSlashIcon,
+  PhoneDeviceIcon,
+  PulseActivityIcon,
+  ScreenMirrorIcon,
   StethoscopeIcon,
+  UnlockIcon,
   UsbIcon,
   WifiIcon,
 } from './icons.jsx'
@@ -240,22 +251,39 @@ export function DeviceInspectorDrawer({
         width="min(520px, 94vw)"
       >
         <div className="omnimux-social-device-drawer-body" data-device-inspector={device.id}>
-          {/* Fixed Drawer Context Strip */}
+          {/* Fixed Apple Hero Summary Strip */}
           <div className="omnimux-social-device-drawer-summary">
             <div className="omnimux-social-row">
-              <Badge variant={state.badgeVariant} size="sm">
-                {state.label}
-              </Badge>
-              <span className="omnimux-social-muted-tag">
-                {device.transport === 'wifi' ? <WifiIcon size={11} /> : <UsbIcon size={11} />}
+              <span className="omnimux-social-device-drawer-phone" aria-hidden="true">
+                <PhoneDeviceIcon size={18} />
+              </span>
+              <span className="omnimux-social-device-state" data-state={state.key}>
+                {state.key === 'ready' ? (
+                  <CheckCircleIcon size={13} />
+                ) : state.key === 'in_use' ? (
+                  <PulseActivityIcon size={13} />
+                ) : state.key === 'needs_action' ? (
+                  <AlertTriangleIcon size={13} />
+                ) : state.key === 'maintenance' ? (
+                  <MaintenanceWrenchIcon size={13} />
+                ) : (
+                  <OfflineSlashIcon size={13} />
+                )}
+                <span>{state.label}</span>
+              </span>
+              <span className="omnimux-social-muted-tag omnimux-social-device-meta-chip">
+                {device.transport === 'wifi' ? <WifiIcon size={12} /> : <UsbIcon size={12} />}
                 <span>{device.transport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}</span>
               </span>
-              <span className="omnimux-social-muted-tag">
-                {formatGroupLabel(device.group, t)}
-              </span>
+              {device.group && device.group !== 'default' && (
+                <span className="omnimux-social-muted-tag omnimux-social-device-meta-chip">
+                  <FolderTagIcon size={12} />
+                  <span>{formatGroupLabel(device.group, t)}</span>
+                </span>
+              )}
               {typeof device.batteryLevel === 'number' && (
-                <span className="omnimux-social-muted-tag">
-                  <BatteryIcon size={11} />
+                <span className="omnimux-social-muted-tag omnimux-social-device-meta-chip">
+                  <BatteryIcon size={12} level={device.batteryLevel} />
                   <span>{device.batteryLevel}%</span>
                 </span>
               )}
@@ -264,19 +292,42 @@ export function DeviceInspectorDrawer({
               <Button
                 variant="secondary"
                 size="xs"
+                leadingIcon={<ScreenMirrorIcon size={13} />}
                 disabled={busy}
                 onClick={() => onOpenScreen?.(device)}
               >
                 {t('deviceOpenScreenBtn')}
               </Button>
-              <Button
-                variant="outline"
+              <IconButton
+                variant="ghost"
                 size="xs"
                 disabled={busy}
+                aria-label={t('deviceCheckHealthAction')}
+                title={t('deviceCheckHealthAction')}
                 onClick={() => runAction(() => api.getDeviceHealth(device.id))}
               >
-                {t('deviceCheckHealthAction')}
-              </Button>
+                <IconRefreshOutline16 size={14} />
+              </IconButton>
+              <IconButton
+                variant="ghost"
+                size="xs"
+                disabled={busy || !device.wdaReady}
+                aria-label={t('deviceScreenWake')}
+                title={t('deviceScreenWake')}
+                onClick={() => runAction(() => api.deviceAction(device.id, { action: 'wake' }))}
+              >
+                <UnlockIcon size={14} />
+              </IconButton>
+              <IconButton
+                variant="ghost"
+                size="xs"
+                disabled={busy || !device.wdaReady}
+                aria-label={t('deviceScreenHome')}
+                title={t('deviceScreenHome')}
+                onClick={() => runAction(() => api.deviceAction(device.id, { action: 'home' }))}
+              >
+                <HomeButtonIcon size={14} />
+              </IconButton>
             </div>
           </div>
 

@@ -151,11 +151,86 @@ export function UnlockIcon({ size = 14 }) {
   )
 }
 
-export function BatteryIcon({ size = 14 }) {
+export function BatteryIcon({ size = 14, level = null }) {
+  const fillWidth = typeof level === 'number'
+    ? Math.max(1, Math.min(8, Math.round((Math.max(0, Math.min(100, level)) / 100) * 8)))
+    : null
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="1.8" y="4.5" width="10.8" height="7" rx="1.4" />
-      <path d="M13.8 6.8v2.4M4.2 6.8v2.4M6.8 6.8v2.4" />
+      <path d="M13.8 6.8v2.4" />
+      {fillWidth != null ? (
+        <rect x="3.2" y="5.9" width={fillWidth} height="4.2" rx="0.6" fill="currentColor" stroke="none" />
+      ) : (
+        <path d="M4.2 6.8v2.4M6.8 6.8v2.4" />
+      )}
+    </svg>
+  )
+}
+
+export function ScreenMirrorIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="2.8" width="12" height="8.8" rx="1.6" />
+      <path d="M5.5 13.5h5" />
+    </svg>
+  )
+}
+
+export function SlidersInfoIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2.5 4.8h11M2.5 8h11M2.5 11.2h11" />
+      <circle cx="5.5" cy="4.8" r="1.2" fill="currentColor" />
+      <circle cx="10.5" cy="8" r="1.2" fill="currentColor" />
+      <circle cx="6.5" cy="11.2" r="1.2" fill="currentColor" />
+    </svg>
+  )
+}
+
+export function InfoCircleIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.8" />
+      <path d="M8 7.4v3.4" />
+      <circle cx="8" cy="5.2" r="0.7" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function CheckCircleIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.8" />
+      <path d="m5.6 8.2 1.6 1.6 3.2-3.3" />
+    </svg>
+  )
+}
+
+export function PulseActivityIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.8" />
+      <circle cx="8" cy="8" r="2.1" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function AlertTriangleIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 2.6 14 13H2L8 2.6Z" />
+      <path d="M8 6.4v3" />
+      <circle cx="8" cy="11.1" r="0.6" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function OfflineSlashIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.8" />
+      <path d="M5.5 8h5" />
     </svg>
   )
 }
