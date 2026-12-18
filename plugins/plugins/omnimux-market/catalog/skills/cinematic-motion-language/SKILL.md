@@ -1,11 +1,11 @@
 ---
 name: cinematic-motion-language
-description: "Convert a cinematic brief into precise camera, motion-physics, spatial-zoning, lens/focus, negative-space, and negative-prompt language. Use when a video prompt needs controlled movement, atmosphere, depth, or composition. Prompt-only requests stay prompt-only; generation requires authorization and an available compatible capability."
+description: "Convert a video or motion brief into precise camera contracts, motion physics, spatial zoning, lens/focus sequences, handheld UGC/POV realism, beat-coded transitions, and audio constraints. Use when a video prompt needs controlled movement, photographic texture, timing, or composition. Prompt-only requests stay prompt-only; generation requires authorization and an available compatible capability."
 ---
 
 # Cinematic Motion Language
 
-Replace vague adjectives with observable camera behavior, physical analogies, spatial coordinates, timing, and constraints.
+Replace vague adjectives with observable camera behavior, physical analogies, spatial coordinates, timing, optical texture, and constraints.
 
 ## Intake
 
@@ -13,7 +13,9 @@ Reuse all supplied information. Ask only for unresolved facts that materially ch
 
 - what happens;
 - aspect ratio and duration when the target requires them;
-- style/mood and attached references;
+- style/mood, optical register (cinema, smartphone UGC, flash editorial, or period film), and attached references;
+- reference lock (whether a supplied first frame or reference image owns subject appearance);
+- audio mode (default silent unless ambient sound or synced dialogue is requested);
 - target model only when model-specific syntax or limits matter;
 - prompt-only vs generation.
 
@@ -21,17 +23,27 @@ Do not require a full form. If a field is not applicable, omit it rather than fi
 
 ## Five pillars
 
-1. **Camera contract:** name allowed movement, scale, direction, and cuts.
+1. **Camera contract:** name allowed movement, scale, direction, body coupling, and cuts.
 2. **Motion physics:** pair a physical analogy with a measurable time or distance.
 3. **Spatial zoning:** assign behaviors and exclusions to concrete frame regions.
 4. **Lens sequence:** describe trigger → focus shift → held state → return.
 5. **Negative space:** name intentional empty regions and reinforce them as exclusions.
 
-Load references/vocabulary.md only when detailed wording, examples, or a full prompt scaffold is needed.
+## Load references on demand
+
+Load only the reference needed for the current brief:
+
+| Reference | Load when |
+|---|---|
+| [references/vocabulary.md](references/vocabulary.md) | Core five-pillar cinema vocabulary, full scaffold, or worked example is needed |
+| [references/ugc-and-realism.md](references/ugc-and-realism.md) | Brief needs front-camera/POV coupling, photographic realism packs, I2V identity lock, or anti-artifact negative sets |
+| [references/rhythm-and-audio.md](references/rhythm-and-audio.md) | Brief needs zero-wait beat timelines, BPM choreography, physical one-take transitions, multi-clip continuity, or silent vs native-dialogue audio rules |
 
 ## Reference handling
 
-Inspect attached frames, storyboards, or mood boards with an available media-reading capability before naming spatial zones. Use actual regions from the composition. If no readable reference exists, state that zoning is brief-derived.
+- Inspect attached frames, storyboards, or mood boards with an available media-reading capability before naming spatial zones. Use actual regions from the composition. If no readable reference exists, state that zoning is brief-derived.
+- For reference-locked I2V briefs, bind identity, wardrobe, and layout once to the reference frame and spend the prompt body on camera behavior, motion endpoints, micro-expressions, lighting shifts, and timing. Avoid bloated frame-by-frame dumps that exceed model attention limits.
+- When generation is authorized for an identity-locked brief without a supplied reference image, note that generating and locking a first frame before video generation improves consistency.
 
 ## Prompt assembly
 
@@ -39,15 +51,16 @@ Include only applicable sections:
 
 - camera contract;
 - aspect ratio / duration;
-- style and narrative;
-- subject and primary/secondary motion;
+- style, optical register, and narrative;
+- subject, reference lock, and primary/secondary motion;
+- beat timeline (contiguous `0s` to `Ns` windows when multi-beat pacing matters);
 - lens/focus behavior;
 - lighting;
 - spatial zones and intentional voids;
-- audio when requested;
+- audio mode (silent/ambient default, or duration-budgeted synced dialogue);
 - negative constraints.
 
-Every included field must be concrete. Avoid slow, cinematic, subtle, dramatic, or beautiful without a physical, temporal, optical, or compositional definition.
+Every included field must be concrete. Avoid slow, cinematic, photorealistic, hd, stunning, subtle, dramatic, or beautiful without an explicit optical, physical, temporal, or compositional definition.
 
 ## Generation boundary
 
