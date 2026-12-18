@@ -67,6 +67,28 @@ export function resolveDeviceDisplayState(device, t = null) {
   }
 }
 
+export const DEVICE_STATE_PRIORITY = Object.freeze({
+  in_use: 0,
+  ready: 1,
+  needs_action: 2,
+  maintenance: 3,
+  offline: 4,
+})
+
+/**
+ * Stably order phones so active and ready physical devices surface ahead of maintenance/offline entries.
+ */
+export function sortDevicesPhoneFirst(devices = []) {
+  return [...devices]
+    .map((dev, index) => ({
+      dev,
+      index,
+      rank: DEVICE_STATE_PRIORITY[resolveDeviceDisplayState(dev).key] ?? 99,
+    }))
+    .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.index - b.index))
+    .map((entry) => entry.dev)
+}
+
 export function getBoundAccountsForDevice(deviceId, accounts = []) {
   if (!deviceId) return []
   return accounts.filter(
@@ -85,7 +107,7 @@ export function filterDevices(devices = [], accounts = [], { search = '', status
     }
   }
 
-  return devices.filter((dev) => {
+  const filtered = devices.filter((dev) => {
     if (!dev) return false
     if (status && status !== 'all') {
       const state = resolveDeviceDisplayState(dev)
@@ -118,6 +140,8 @@ export function filterDevices(devices = [], accounts = [], { search = '', status
     }
     return true
   })
+
+  return sortDevicesPhoneFirst(filtered)
 }
 
 export function summarizeDeviceConsistency(device, accounts = [], devices = []) {

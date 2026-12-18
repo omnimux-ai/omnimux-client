@@ -15,6 +15,7 @@ import { apply } from '../index.js'
 import {
   filterDevices,
   resolveDeviceDisplayState,
+  sortDevicesPhoneFirst,
   summarizeDeviceConsistency,
 } from './device-view-model.js'
 import { zh } from './locales.js'
@@ -154,6 +155,23 @@ describe('device-view-model pure helpers', () => {
     assert.equal(risk.level, 'high')
     assert.equal(risk.samePlatformConflicts.length, 1)
     assert.equal(risk.exitTagCollisions.length, 1)
+
+    const unordered = [
+      { id: 'off', status: 'disconnected' },
+      { id: 'maint', status: 'ready', maintenance: true },
+      { id: 'warn', status: 'needs_trust' },
+      { id: 'ready1', status: 'ready' },
+      { id: 'busy1', status: 'ready', lease: { purpose: 'publish' } },
+      { id: 'ready2', status: 'ready' },
+    ]
+    assert.equal(
+      sortDevicesPhoneFirst(unordered).map((d) => d.id).join(','),
+      'busy1,ready1,ready2,warn,maint,off',
+    )
+    assert.equal(
+      filterDevices(unordered, []).map((d) => d.id).join(','),
+      'busy1,ready1,ready2,warn,maint,off',
+    )
   })
 })
 
@@ -313,6 +331,16 @@ describe('End-to-end Devices workbench UI & real backend integration', () => {
     const createdList = await applied.devicesStore.list()
     assert.equal(createdList.length, 1)
     const devId = createdList[0].id
+    // Default card face must hide empty placeholders and raw loopback/endpoint strings
+    const cardEl = hostEl.querySelector(`[data-device-card="${devId}"]`)
+    assert.ok(cardEl)
+    assert.equal(cardEl.textContent.includes(zh.deviceNoNetNote), false)
+    assert.equal(cardEl.textContent.includes(zh.envDefaultGroupName), false)
+    assert.equal(cardEl.textContent.includes('192.168.1.88:8100'), false)
+    assert.ok(hostEl.querySelector('[data-device-view="table"]')?.getAttribute('aria-label'))
+    assert.ok(hostEl.querySelector('[data-device-check-all="true"]')?.getAttribute('aria-label'))
+    assert.ok(cardEl.querySelector(`[data-device-screen-btn="${devId}"]`)?.getAttribute('aria-label'))
+    assert.ok(cardEl.querySelector(`[data-device-inspect-btn="${devId}"]`)?.getAttribute('aria-label'))
 
     // Switch Grid <-> Table view
     await act(async () => { hostEl.querySelector('[data-device-view="table"]')?.click() })

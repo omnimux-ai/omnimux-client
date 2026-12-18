@@ -915,6 +915,10 @@ export const zh = {
   deviceScreenPushMediaBtn: '推入相册',
   deviceViewDetailsBtn: '查看设备',
   deviceMaintenanceAddWarn: '该设备处于维护模式，暂无法用于账号环境拉起或自动发布。',
+  deviceAddShortBtn: '添加',
+  deviceOptionalMetaTitle: '自定义名称、分组与出口备注（可选）',
+  deviceQuickControlsAria: '设备快捷控制',
+  deviceScreenMirrorHint: '点击投屏',
 }
 
 export const en = {
@@ -1828,4 +1832,8 @@ export const en = {
   deviceScreenPushMediaBtn: 'Push media',
   deviceViewDetailsBtn: 'Inspect',
   deviceMaintenanceAddWarn: 'Device is in maintenance mode and cannot run account launches or publishes.',
+  deviceAddShortBtn: 'Add',
+  deviceOptionalMetaTitle: 'Name, group & network note (optional)',
+  deviceQuickControlsAria: 'Device quick controls',
+  deviceScreenMirrorHint: 'Mirror screen',
 }

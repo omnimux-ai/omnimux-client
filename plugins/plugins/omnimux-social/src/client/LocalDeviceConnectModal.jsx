@@ -509,62 +509,65 @@ export function LocalDeviceConnectModal({
             </div>
           </div>
         ) : (
-          <>
-            <div className="omnimux-social-device-grid-2">
-              <div className="omnimux-social-field-group">
-                <label className="omnimux-social-field-label" htmlFor={`${baseId}-dev-name`}>{t('deviceNameLabel')}</label>
-                <InputField
-                  id={`${baseId}-dev-name`}
-                  value={deviceName}
-                  placeholder={t('deviceNamePlaceholder')}
-                  disabled={submitting}
-                  onChange={(e) => setDeviceName(e.target.value)}
-                />
+          <details className="omnimux-social-disclosure" open={Boolean(exitTagConflicts.length > 0 || deviceName || deviceGroup || exitTag || networkNote)}>
+            <summary>{t('deviceOptionalMetaTitle')}</summary>
+            <div className="omnimux-social-disclosure-body">
+              <div className="omnimux-social-device-grid-2">
+                <div className="omnimux-social-field-group">
+                  <label className="omnimux-social-field-label" htmlFor={`${baseId}-dev-name`}>{t('deviceNameLabel')}</label>
+                  <InputField
+                    id={`${baseId}-dev-name`}
+                    value={deviceName}
+                    placeholder={t('deviceNamePlaceholder')}
+                    disabled={submitting}
+                    onChange={(e) => setDeviceName(e.target.value)}
+                  />
+                </div>
+                <div className="omnimux-social-field-group">
+                  <label className="omnimux-social-field-label" htmlFor={`${baseId}-dev-group`}>{t('deviceGroupLabel')}</label>
+                  <InputField
+                    id={`${baseId}-dev-group`}
+                    value={deviceGroup}
+                    placeholder={t('deviceGroupPlaceholder')}
+                    disabled={submitting}
+                    onChange={(e) => setDeviceGroup(e.target.value)}
+                  />
+                </div>
               </div>
-              <div className="omnimux-social-field-group">
-                <label className="omnimux-social-field-label" htmlFor={`${baseId}-dev-group`}>{t('deviceGroupLabel')}</label>
-                <InputField
-                  id={`${baseId}-dev-group`}
-                  value={deviceGroup}
-                  placeholder={t('deviceGroupPlaceholder')}
-                  disabled={submitting}
-                  onChange={(e) => setDeviceGroup(e.target.value)}
-                />
-              </div>
-            </div>
 
-            <div className="omnimux-social-device-grid-2">
-              <div className="omnimux-social-field-group">
-                <label className="omnimux-social-field-label" htmlFor={`${baseId}-exit-tag`}>{t('deviceExitTagLabel')}</label>
-                <InputField
-                  id={`${baseId}-exit-tag`}
-                  value={exitTag}
-                  placeholder={t('deviceExitTagPlaceholder')}
-                  disabled={submitting}
-                  onChange={(e) => setExitTag(e.target.value)}
-                />
-                {exitTagConflicts.length > 0 && (
-                  <span className="omnimux-social-field-hint" data-tone="warn">
-                    {t('deviceExitTagInputConflict').replace('{n}', String(exitTagConflicts.length))}
-                  </span>
-                )}
+              <div className="omnimux-social-device-grid-2">
+                <div className="omnimux-social-field-group">
+                  <label className="omnimux-social-field-label" htmlFor={`${baseId}-exit-tag`}>{t('deviceExitTagLabel')}</label>
+                  <InputField
+                    id={`${baseId}-exit-tag`}
+                    value={exitTag}
+                    placeholder={t('deviceExitTagPlaceholder')}
+                    disabled={submitting}
+                    onChange={(e) => setExitTag(e.target.value)}
+                  />
+                  {exitTagConflicts.length > 0 && (
+                    <span className="omnimux-social-field-hint" data-tone="warn">
+                      {t('deviceExitTagInputConflict').replace('{n}', String(exitTagConflicts.length))}
+                    </span>
+                  )}
+                </div>
+                <div className="omnimux-social-field-group">
+                  <label className="omnimux-social-field-label" htmlFor={`${baseId}-net-note`}>{t('deviceNetworkNoteLabel')}</label>
+                  <InputField
+                    id={`${baseId}-net-note`}
+                    value={networkNote}
+                    placeholder={t('deviceNetworkNotePlaceholder')}
+                    disabled={submitting}
+                    onChange={(e) => setNetworkNote(e.target.value)}
+                  />
+                </div>
               </div>
-              <div className="omnimux-social-field-group">
-                <label className="omnimux-social-field-label" htmlFor={`${baseId}-net-note`}>{t('deviceNetworkNoteLabel')}</label>
-                <InputField
-                  id={`${baseId}-net-note`}
-                  value={networkNote}
-                  placeholder={t('deviceNetworkNotePlaceholder')}
-                  disabled={submitting}
-                  onChange={(e) => setNetworkNote(e.target.value)}
-                />
-              </div>
-            </div>
 
-            <div className="omnimux-social-notice" data-tone="info">
-              <span>{t('deviceNoProxyNote')}</span>
+              <div className="omnimux-social-notice" data-tone="info">
+                <span>{t('deviceNoProxyNote')}</span>
+              </div>
             </div>
-          </>
+          </details>
         )}
       </div>
     </ModalDialog>

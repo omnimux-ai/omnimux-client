@@ -1,7 +1,25 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Badge, Button, DropdownSelect, InputField, ModalDialog } from 'dsh-ui-kit'
+import {
+  Badge,
+  Button,
+  DropdownSelect,
+  IconButton,
+  IconCopyOutline16,
+  IconRefreshOutline16,
+  IconSendOutline16,
+  InputField,
+  ModalDialog,
+} from 'dsh-ui-kit'
 import { api } from './api.js'
-import { DownloadIcon, HomeButtonIcon, PhoneDeviceIcon, PhotoPushIcon, UnlockIcon } from './icons.jsx'
+import {
+  DownloadIcon,
+  HomeButtonIcon,
+  PhoneDeviceIcon,
+  PhotoPushIcon,
+  UnlockIcon,
+  UsbIcon,
+  WifiIcon,
+} from './icons.jsx'
 import { resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
 
 export function DeviceScreenModal({
@@ -326,19 +344,8 @@ export function DeviceScreenModal({
     >
       <div className="omnimux-social-device-screen-layout">
         <div className="omnimux-social-device-viewport-wrap">
-          <div className="omnimux-social-list-row omnimux-social-device-frame-head">
-            {feedMode === 'mjpeg' || feedMode === 'snapshot' ? (
-              <span className="omnimux-social-status-dot" data-tone={feedMode === 'mjpeg' ? 'success' : 'neutral'}>
-                <span className="omnimux-social-dot" aria-hidden="true" />
-                <span>
-                  {connecting
-                    ? t('deviceScreenConnecting')
-                    : feedMode === 'mjpeg'
-                      ? t('deviceScreenLiveMjpeg')
-                      : t('deviceScreenSnapshotMode')}
-                </span>
-              </span>
-            ) : (
+          <div className="omnimux-social-device-frame-head">
+            {(connecting || feedMode === 'offline') && (
               <Badge variant="warning">
                 {connecting ? t('deviceScreenConnecting') : t('deviceStatusWdaMissing')}
               </Badge>
@@ -423,8 +430,9 @@ export function DeviceScreenModal({
               <div className="omnimux-social-device-title-row">
                 <span className="omnimux-social-device-name">{device?.name || deviceId}</span>
                 {device?.transport && (
-                  <span className="omnimux-social-muted-tag">
-                    {device.transport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}
+                  <span className="omnimux-social-muted-tag omnimux-social-device-meta-chip">
+                    {device.transport === 'wifi' ? <WifiIcon size={12} /> : <UsbIcon size={12} />}
+                    <span>{device.transport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}</span>
                   </span>
                 )}
                 {account?.handle && <span className="omnimux-social-muted-tag">{account.handle}</span>}
@@ -457,60 +465,68 @@ export function DeviceScreenModal({
                   {t('deviceScreenLaunchApp')}
                 </Button>
               </div>
-              <Button
-                variant="secondary"
-                size="xs"
-                disabled={actionBusy || !wdaReady}
-                onClick={() => void sendAction({ action: 'home' })}
-              >
-                <HomeButtonIcon size={13} />
-                <span>{t('deviceScreenHome')}</span>
-              </Button>
-              <Button
-                variant="secondary"
-                size="xs"
-                disabled={actionBusy || !wdaReady}
-                onClick={() => void sendAction({ action: 'wake' })}
-              >
-                <UnlockIcon size={13} />
-                <span>{t('deviceScreenWake')}</span>
-              </Button>
-              <Button
-                variant="secondary"
-                size="xs"
-                disabled={actionBusy || !deviceId || !wdaReady}
-                data-screen-save-png="true"
-                onClick={() => void handleSaveScreenshot()}
-              >
-                <DownloadIcon size={13} />
-                <span>{t('deviceScreenSavePngBtn')}</span>
-              </Button>
-              <Button
-                variant="secondary"
-                size="xs"
-                loading={uploadingMedia}
-                disabled={actionBusy || uploadingMedia || !deviceId || !wdaReady}
-                data-screen-push-media="true"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <PhotoPushIcon size={13} />
-                <span>{t('deviceScreenPushMediaBtn')}</span>
-              </Button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*,video/*"
-                className="omnimux-social-hidden-input"
-                onChange={handleImportMediaFile}
-              />
-              <Button
-                variant="secondary"
-                size="xs"
-                loading={connecting}
-                onClick={() => void probeDevice()}
-              >
-                {t('deviceScreenRefresh')}
-              </Button>
+              <div className="omnimux-social-device-hw-rail" role="toolbar" aria-label={t('deviceQuickControlsAria')}>
+                <IconButton
+                  variant="outline"
+                  size="sm"
+                  disabled={actionBusy || !wdaReady}
+                  aria-label={t('deviceScreenHome')}
+                  title={t('deviceScreenHome')}
+                  onClick={() => void sendAction({ action: 'home' })}
+                >
+                  <HomeButtonIcon size={14} />
+                </IconButton>
+                <IconButton
+                  variant="outline"
+                  size="sm"
+                  disabled={actionBusy || !wdaReady}
+                  aria-label={t('deviceScreenWake')}
+                  title={t('deviceScreenWake')}
+                  onClick={() => void sendAction({ action: 'wake' })}
+                >
+                  <UnlockIcon size={14} />
+                </IconButton>
+                <IconButton
+                  variant="outline"
+                  size="sm"
+                  disabled={actionBusy || !deviceId || !wdaReady}
+                  data-screen-save-png="true"
+                  aria-label={t('deviceScreenSavePngBtn')}
+                  title={t('deviceScreenSavePngBtn')}
+                  onClick={() => void handleSaveScreenshot()}
+                >
+                  <DownloadIcon size={14} />
+                </IconButton>
+                <IconButton
+                  variant="outline"
+                  size="sm"
+                  loading={uploadingMedia}
+                  disabled={actionBusy || uploadingMedia || !deviceId || !wdaReady}
+                  data-screen-push-media="true"
+                  aria-label={t('deviceScreenPushMediaBtn')}
+                  title={t('deviceScreenPushMediaBtn')}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <PhotoPushIcon size={14} />
+                </IconButton>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*,video/*"
+                  className="omnimux-social-hidden-input"
+                  onChange={handleImportMediaFile}
+                />
+                <IconButton
+                  variant="outline"
+                  size="sm"
+                  loading={connecting}
+                  aria-label={t('deviceScreenRefresh')}
+                  title={t('deviceScreenRefresh')}
+                  onClick={() => void probeDevice()}
+                >
+                  <IconRefreshOutline16 size={14} />
+                </IconButton>
+              </div>
             </div>
 
             <div className="omnimux-social-device-input-row">
@@ -522,22 +538,26 @@ export function DeviceScreenModal({
                 onChange={(e) => setTextInput(e.target.value)}
                 aria-label={t('deviceScreenSendTextPlaceholder')}
               />
-              <Button
-                variant="secondary"
-                size="xs"
+              <IconButton
+                variant="outline"
+                size="sm"
                 disabled={actionBusy || !wdaReady || !textInput}
+                aria-label={t('deviceScreenPasteBtn')}
+                title={t('deviceScreenPasteBtn')}
                 onClick={() => void handleSendText('pasteboard')}
               >
-                {t('deviceScreenPasteBtn')}
-              </Button>
-              <Button
+                <IconCopyOutline16 size={14} />
+              </IconButton>
+              <IconButton
                 variant="primary"
-                size="xs"
+                size="sm"
                 disabled={actionBusy || !wdaReady || !textInput}
+                aria-label={t('deviceScreenSendBtn')}
+                title={t('deviceScreenSendBtn')}
                 onClick={() => void handleSendText('type')}
               >
-                {t('deviceScreenSendBtn')}
-              </Button>
+                <IconSendOutline16 size={14} />
+              </IconButton>
             </div>
           </div>
 

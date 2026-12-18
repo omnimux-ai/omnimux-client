@@ -1,11 +1,14 @@
-import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   Button,
   ConfirmModal,
   DropdownSelect,
   EmptyState,
   FilterBar,
-  IconChevronDownOutline14,
+  IconButton,
+  IconCloseOutline16,
+  IconEllipsisOutline16,
+  IconPlusOutline16,
   IconRefreshOutline16,
   InputField,
   ModalDialog,
@@ -17,7 +20,16 @@ import { DeviceCard } from './DeviceCard.jsx'
 import { DeviceInspectorDrawer } from './DeviceInspectorDrawer.jsx'
 import { DeviceTable } from './DeviceTable.jsx'
 import { filterDevices, getBoundAccountsForDevice } from './device-view-model.js'
-import { GridViewIcon, PhoneDeviceIcon, TableViewIcon } from './icons.jsx'
+import {
+  FolderTagIcon,
+  GlobePinIcon,
+  GridViewIcon,
+  HomeButtonIcon,
+  MaintenanceWrenchIcon,
+  PhoneDeviceIcon,
+  TableViewIcon,
+  UnlockIcon,
+} from './icons.jsx'
 import { LocalDeviceConnectModal } from './LocalDeviceConnectModal.jsx'
 import { formatGroupLabel } from './platforms.js'
 
@@ -113,6 +125,7 @@ export function DevicesTab({
     [devices, inspectDeviceId],
   )
 
+  const showStatusFilter = devices.length > 0 || statusFilter !== 'all'
   const distinctTransports = useMemo(
     () => new Set(devices.map((d) => d.transport).filter(Boolean)),
     [devices],
@@ -130,9 +143,9 @@ export function DevicesTab({
   const statusOptions = [
     { value: 'all', label: t('filterAll') },
     { value: 'ready', label: t('deviceStatusReady') },
-    { value: 'maintenance', label: t('deviceStatusMaintenance') },
     { value: 'in_use', label: t('deviceStatusBusy') },
     { value: 'needs_action', label: t('deviceStatusNeedsAction') },
+    { value: 'maintenance', label: t('deviceStatusMaintenance') },
     { value: 'offline', label: t('deviceStatusOffline') },
   ]
 
@@ -216,10 +229,6 @@ export function DevicesTab({
     }
   }
 
-  const hasFilters = Boolean(
-    search.trim() || statusFilter !== 'all' || transportFilter !== 'all' || groupFilter !== 'all',
-  )
-
   const emptyStateNode = overviewError && devices.length === 0 ? (
     <EmptyState
       icon={<PhoneDeviceIcon size={24} />}
@@ -285,13 +294,15 @@ export function DevicesTab({
         }
         filters={
           <>
-            <DropdownSelect
-              prefix={t('filterPrefixStatus')}
-              value={statusFilter}
-              options={statusOptions}
-              onChange={setStatusFilter}
-              aria-label={t('colStatus')}
-            />
+            {showStatusFilter && (
+              <DropdownSelect
+                prefix={t('filterPrefixStatus')}
+                value={statusFilter}
+                options={statusOptions}
+                onChange={setStatusFilter}
+                aria-label={t('colStatus')}
+              />
+            )}
             {showTransportFilter && (
               <DropdownSelect
                 value={transportFilter}
@@ -313,40 +324,46 @@ export function DevicesTab({
         }
         actions={
           <div className="omnimux-social-row">
-            <div className="omnimux-social-seg-group" role="group" aria-label={t('deviceViewModeLabel')}>
-              <Button
-                variant="ghost"
-                size="xs"
-                staticScale
-                className="omnimux-social-seg-btn"
-                data-device-view="grid"
-                data-active={viewMode === 'grid' ? 'true' : 'false'}
-                aria-pressed={viewMode === 'grid'}
-                onClick={() => setViewMode('grid')}
-              >
-                <GridViewIcon size={13} />
-                <span>{t('viewCards')}</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="xs"
-                staticScale
-                className="omnimux-social-seg-btn"
-                data-device-view="table"
-                data-active={viewMode === 'table' ? 'true' : 'false'}
-                aria-pressed={viewMode === 'table'}
-                onClick={() => setViewMode('table')}
-              >
-                <TableViewIcon size={13} />
-                <span>{t('viewTable')}</span>
-              </Button>
+            <div className="omnimux-social-seg-group omnimux-social-seg-icons" role="group" aria-label={t('deviceViewModeLabel')}>
+              <Tooltip label={t('viewCards')} side="bottom" delayMs={260}>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  staticScale
+                  className="omnimux-social-seg-btn omnimux-social-seg-icon-btn"
+                  data-device-view="grid"
+                  data-active={viewMode === 'grid' ? 'true' : 'false'}
+                  aria-label={t('viewCards')}
+                  aria-pressed={viewMode === 'grid'}
+                  onClick={() => setViewMode('grid')}
+                >
+                  <GridViewIcon size={14} />
+                </Button>
+              </Tooltip>
+              <Tooltip label={t('viewTable')} side="bottom" delayMs={260}>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  staticScale
+                  className="omnimux-social-seg-btn omnimux-social-seg-icon-btn"
+                  data-device-view="table"
+                  data-active={viewMode === 'table' ? 'true' : 'false'}
+                  aria-label={t('viewTable')}
+                  aria-pressed={viewMode === 'table'}
+                  onClick={() => setViewMode('table')}
+                >
+                  <TableViewIcon size={14} />
+                </Button>
+              </Tooltip>
             </div>
             {devices.length > 0 && (
-              <Button
+              <IconButton
                 variant="outline"
                 size="sm"
                 disabled={batchBusy}
                 data-device-check-all="true"
+                aria-label={t('deviceBatchHealthAllBtn')}
+                title={t('deviceBatchHealthAllBtn')}
                 onClick={() =>
                   runBatch({
                     operation: 'health',
@@ -355,17 +372,18 @@ export function DevicesTab({
                   })
                 }
               >
-                <IconRefreshOutline16 />
-                <span>{t('deviceBatchHealthAllBtn')}</span>
-              </Button>
+                <IconRefreshOutline16 size={15} />
+              </IconButton>
             )}
             <Button
               variant="primary"
               size="sm"
+              leadingIcon={<IconPlusOutline16 size={14} />}
               data-device-add-btn="true"
+              aria-label={t('deviceAttachBtn')}
               onClick={() => setConnectOpen(true)}
             >
-              {t('deviceAttachBtn')}
+              {t('deviceAddShortBtn')}
             </Button>
           </div>
         }
@@ -397,7 +415,7 @@ export function DevicesTab({
         />
       ) : (
         <div
-          className="omnimux-social-card-grid"
+          className="omnimux-social-card-grid omnimux-social-device-grid"
           data-selecting={selectedIds.length > 0 ? 'true' : undefined}
         >
           {filteredDevices.map((dev) => (
@@ -430,81 +448,100 @@ export function DevicesTab({
         </div>
       )}
 
-      {/* Floating Multi-Select Operations Bar */}
+      {/* Apple Floating Pill Multi-Select Bar */}
       {selectedIds.length > 0 && (
-        <div className="omnimux-social-batch-bar" data-batch-bar="true" role="region" aria-label={t('deviceBatchBarAria')}>
+        <div
+          className="omnimux-social-batch-bar omnimux-social-device-batch-pill"
+          data-batch-bar="true"
+          role="region"
+          aria-label={t('deviceBatchBarAria')}
+        >
           <span className="omnimux-social-batch-count">
             {t('deviceSelectedCount').replace('{n}', String(selectedIds.length))}
           </span>
-          <Button
+          <IconButton
             variant="ghost"
             size="xs"
+            aria-label={t('deviceClearSelectionBtn')}
+            title={t('deviceClearSelectionBtn')}
             onClick={() => setSelectedIds([])}
           >
-            {t('deviceClearSelectionBtn')}
-          </Button>
+            <IconCloseOutline16 size={14} />
+          </IconButton>
           <span className="omnimux-social-batch-divider" />
-          <Button
-            variant="secondary"
+          <IconButton
+            variant="ghost"
             size="xs"
             disabled={batchBusy}
             data-batch-op="health"
+            aria-label={t('deviceBatchHealthBtn')}
+            title={t('deviceBatchHealthBtn')}
             onClick={() => runBatch({ operation: 'health', deviceIds: selectedIds, async: true })}
           >
-            {t('deviceBatchHealthBtn')}
-          </Button>
-          <Button
-            variant="outline"
+            <IconRefreshOutline16 size={15} />
+          </IconButton>
+          <IconButton
+            variant="ghost"
             size="xs"
             disabled={batchBusy}
             data-batch-op="wake"
+            aria-label={t('deviceScreenWake')}
+            title={t('deviceScreenWake')}
             onClick={() => runBatch({ operation: 'wake', deviceIds: selectedIds })}
           >
-            {t('deviceScreenWake')}
-          </Button>
-          <Button
-            variant="outline"
+            <UnlockIcon size={15} />
+          </IconButton>
+          <IconButton
+            variant="ghost"
             size="xs"
             disabled={batchBusy}
             data-batch-op="home"
+            aria-label={t('deviceScreenHome')}
+            title={t('deviceScreenHome')}
             onClick={() => runBatch({ operation: 'home', deviceIds: selectedIds })}
           >
-            {t('deviceScreenHome')}
-          </Button>
-          <Button
-            variant="outline"
+            <HomeButtonIcon size={15} />
+          </IconButton>
+          <IconButton
+            variant="ghost"
             size="xs"
             disabled={batchBusy}
+            aria-label={t('deviceBatchGroupBtn')}
+            title={t('deviceBatchGroupBtn')}
             onClick={() => {
               setBatchInput('')
               setBatchModal('group')
             }}
           >
-            {t('deviceBatchGroupBtn')}
-          </Button>
-          <Button
-            variant="outline"
+            <FolderTagIcon size={15} />
+          </IconButton>
+          <IconButton
+            variant="ghost"
             size="xs"
             disabled={batchBusy}
+            aria-label={t('deviceBatchExitBtn')}
+            title={t('deviceBatchExitBtn')}
             onClick={() => {
               setBatchInput('')
               setBatchModal('exitTag')
             }}
           >
-            {t('deviceBatchExitBtn')}
-          </Button>
-          <Button
-            variant="outline"
+            <GlobePinIcon size={15} />
+          </IconButton>
+          <IconButton
+            variant="ghost"
             size="xs"
             disabled={batchBusy}
+            aria-label={t('deviceBatchMaintBtn')}
+            title={t('deviceBatchMaintBtn')}
             onClick={() => {
               setBatchInput('')
               setBatchMaintEnabled(true)
               setBatchModal('maintenance')
             }}
           >
-            {t('deviceBatchMaintBtn')}
-          </Button>
+            <MaintenanceWrenchIcon size={15} />
+          </IconButton>
           <Menu
             open={moreMenuOpen}
             portal
@@ -527,16 +564,17 @@ export function DevicesTab({
             }}
             onClose={() => setMoreMenuOpen(false)}
             anchor={
-              <Button
+              <IconButton
                 ref={moreMenuAnchorRef}
-                variant="outline"
+                variant="ghost"
                 size="xs"
+                aria-label={t('deviceBatchMoreBtn')}
+                title={t('deviceBatchMoreBtn')}
                 aria-expanded={moreMenuOpen}
                 onClick={() => setMoreMenuOpen((v) => !v)}
               >
-                <span>{t('deviceBatchMoreBtn')}</span>
-                <IconChevronDownOutline14 />
-              </Button>
+                <IconEllipsisOutline16 size={15} />
+              </IconButton>
             }
           />
         </div>
