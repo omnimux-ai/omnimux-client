@@ -61,9 +61,60 @@ export function isAllowedPrivateLanIpv4(raw) {
 }
 
 /**
- * Validate a Wi-Fi / LAN device host. Allows only strict private IPv4 ranges,
- * loopback `127.0.0.1`, `localhost`, or `.local` mDNS hostnames.
- * Rejects public IPs, link-local `169.254.0.0/16`, credentials, ports, and paths.
+ * Parse a strict 8-hextet IPv6 address literal (no brackets, no zone IDs, no dotted-quad IPv4 tail).
+ * Returns an array of 8 16-bit integer hextets or null if invalid.
+ */
+export function parseStrictIpv6Hextets(raw) {
+  if (typeof raw !== 'string') return null
+  const s = raw.trim().toLowerCase()
+  if (!s || /[\s%[\].]/.test(s)) return null
+  const dblParts = s.split('::')
+  if (dblParts.length > 2) return null
+
+  const parseGroups = (seg) => {
+    if (!seg) return []
+    const parts = seg.split(':')
+    const out = []
+    for (const part of parts) {
+      if (!/^[0-9a-f]{1,4}$/.test(part)) return null
+      out.push(Number.parseInt(part, 16))
+    }
+    return out
+  }
+
+  if (dblParts.length === 1) {
+    const groups = parseGroups(s)
+    return groups && groups.length === 8 ? groups : null
+  }
+
+  const left = parseGroups(dblParts[0])
+  const right = parseGroups(dblParts[1])
+  if (!left || !right) return null
+  const missing = 8 - (left.length + right.length)
+  if (missing < 1) return null
+  return [...left, ...Array(missing).fill(0), ...right]
+}
+
+/**
+ * Allow only RFC 4193 IPv6 Unique Local Addresses (`fc00::/7`, e.g. CoreDevice `fd...` tunnels).
+ * Rejects loopback `::1`, link-local `fe80::/10`, multicast `ff00::/8`, and global `2000::/3`.
+ */
+export function isAllowedCoreDeviceIpv6Ula(raw) {
+  const hextets = parseStrictIpv6Hextets(raw)
+  if (!hextets) return false
+  return (hextets[0] & 0xfe00) === 0xfc00
+}
+
+export function formatUrlHost(ip) {
+  const s = String(ip || '').trim()
+  if (s.includes(':') && !s.startsWith('[')) return `[${s}]`
+  return s
+}
+
+/**
+ * Validate a Wi-Fi / LAN device host. Allows strict private IPv4 ranges,
+ * loopback `127.0.0.1`, `localhost`, RFC 4193 IPv6 ULA (`fc00::/7`), or `.local` mDNS hostnames.
+ * Rejects public IPs, link-local `169.254.0.0/16` / `fe80::/10`, `::1`, credentials, ports, and paths.
  */
 export function validateLanHost(rawHost) {
   if (typeof rawHost !== 'string') {
@@ -73,10 +124,19 @@ export function validateLanHost(rawHost) {
   if (!host || host.length > 253) {
     throw new SocialError('invalid-input', 'Device host must not be empty')
   }
-  if (/[\s\0\r\n@/?#:\\[\]]/.test(host)) {
+  if (/[\s\0\r\n@/?#\\[\]%]/.test(host)) {
     throw new SocialError('invalid-input', 'Device host contains forbidden characters or inline port/credentials')
   }
   if (host.toLowerCase() === 'localhost') return 'localhost'
+  if (isAllowedCoreDeviceIpv6Ula(host)) {
+    return host.toLowerCase()
+  }
+  if (host.includes(':')) {
+    throw new SocialError(
+      'invalid-input',
+      `Device host "${host}" must be a private LAN IPv4, RFC 4193 IPv6 ULA, localhost, or .local mDNS hostname`,
+    )
+  }
   const ipv4Octets = parseStrictIpv4Octets(host)
   if (ipv4Octets) {
     if (!isAllowedPrivateLanIpv4(host)) {
@@ -93,7 +153,7 @@ export function validateLanHost(rawHost) {
   if (!LOCAL_MDNS_RE.test(host)) {
     throw new SocialError(
       'invalid-input',
-      `Device host "${host}" must be a private LAN IPv4, localhost, or .local mDNS hostname`,
+      `Device host "${host}" must be a private LAN IPv4, RFC 4193 IPv6 ULA, localhost, or .local mDNS hostname`,
     )
   }
   return host.toLowerCase()
@@ -107,30 +167,51 @@ export function validateDevicePort(rawPort, label = 'port') {
   return num
 }
 
+function isAllowedResolvedIp(ip) {
+  if (parseStrictIpv4Octets(ip)) return isAllowedPrivateLanIpv4(ip)
+  return isAllowedCoreDeviceIpv6Ula(ip)
+}
+
 export async function resolvePrivateLanHost(rawHost, { lookupImpl = dnsLookup } = {}) {
   const host = validateLanHost(rawHost)
-  if (host === 'localhost') return { host, resolvedIp: '127.0.0.1' }
-  if (parseStrictIpv4Octets(host)) return { host, resolvedIp: host }
+  if (host === 'localhost') return { host, resolvedIp: '127.0.0.1', family: 4 }
+  if (parseStrictIpv4Octets(host)) return { host, resolvedIp: host, family: 4 }
+  if (isAllowedCoreDeviceIpv6Ula(host)) return { host, resolvedIp: host, family: 6 }
 
-  let records
-  try {
-    records = await lookupImpl(host, { family: 4, all: true })
-  } catch (err) {
-    throw new SocialError(
-      'device-offline',
-      `Unable to resolve local mDNS host "${host}": ${err instanceof Error ? err.message : String(err)}`,
-    )
-  }
-  const addrs = Array.isArray(records) ? records.map((r) => r?.address).filter(Boolean) : []
-  if (addrs.length === 0) {
-    throw new SocialError('device-offline', `Local mDNS host "${host}" did not resolve to any IPv4 address`)
-  }
-  for (const ip of addrs) {
-    if (!isAllowedPrivateLanIpv4(ip)) {
-      throw new SocialError('invalid-input', `Resolved IP "${ip}" for "${host}" is outside private LAN ranges`)
+  const families = host.endsWith('.coredevice.local') ? [6, 4] : [4, 6]
+  let lastError = null
+
+  for (const family of families) {
+    let records
+    try {
+      records = await lookupImpl(host, { family, all: true })
+    } catch (err) {
+      lastError = err
+      continue
+    }
+    const addrs = Array.isArray(records) ? records.map((r) => r?.address).filter(Boolean) : []
+    if (addrs.length === 0) continue
+    for (const ip of addrs) {
+      if (!isAllowedResolvedIp(ip)) {
+        throw new SocialError('invalid-input', `Resolved IP "${ip}" for "${host}" is outside private LAN ranges`)
+      }
+    }
+    const resolvedIp = addrs[0]
+    const resolvedFamily = parseStrictIpv4Octets(resolvedIp) ? 4 : 6
+    return {
+      host,
+      resolvedIp: resolvedFamily === 6 ? resolvedIp.toLowerCase() : resolvedIp,
+      family: resolvedFamily,
     }
   }
-  return { host, resolvedIp: addrs[0] }
+
+  if (lastError) {
+    throw new SocialError(
+      'device-offline',
+      `Unable to resolve local mDNS host "${host}": ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+    )
+  }
+  throw new SocialError('device-offline', `Local mDNS host "${host}" did not resolve to any allowed LAN address`)
 }
 
 async function runBinProbe(execFileImpl, bin, args = ['--version'], timeout = 3000) {
@@ -259,9 +340,27 @@ export function parseDevicectlDevicesPayload(payload) {
     const pairingState = String(conn.pairingState || legacyConn.pairingState || 'unknown')
     const developerModeEnabled = readDeveloperMode(state, legacyDev)
     const osVersion = readOsVersion(sw, legacyDev)
-    const potentialHostnames = Array.isArray(legacyConn.potentialHostnames)
-      ? legacyConn.potentialHostnames.filter((h) => typeof h === 'string' && h.trim())
-      : []
+    const hostnameSet = new Set()
+    for (const candidateList of [
+      conn.potentialHostnames,
+      legacyConn.potentialHostnames,
+      conn.localHostnames,
+      legacyConn.localHostnames,
+    ]) {
+      if (!Array.isArray(candidateList)) continue
+      for (const h of candidateList) {
+        if (typeof h === 'string' && h.trim()) hostnameSet.add(h.trim())
+      }
+    }
+    const potentialHostnames = [...hostnameSet]
+    const rawTunnelIp = typeof conn.tunnelIPAddress === 'string'
+      ? conn.tunnelIPAddress.trim()
+      : typeof legacyConn.tunnelIPAddress === 'string'
+        ? legacyConn.tunnelIPAddress.trim()
+        : ''
+    const tunnelIpAddress = rawTunnelIp && isAllowedResolvedIp(rawTunnelIp)
+      ? (parseStrictIpv4Octets(rawTunnelIp) ? rawTunnelIp : rawTunnelIp.toLowerCase())
+      : null
 
     out.push({
       udid,
@@ -276,6 +375,7 @@ export function parseDevicectlDevicesPayload(payload) {
       pairingState,
       developerModeEnabled,
       potentialHostnames,
+      tunnelIpAddress,
       reachable: connectionState === 'connected' || connectionState === 'available',
       source: 'devicectl',
     })

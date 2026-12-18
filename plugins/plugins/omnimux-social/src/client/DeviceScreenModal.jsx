@@ -22,6 +22,7 @@ export function DeviceScreenModal({
   const baseId = useId()
   const pointerDownRef = useRef(null)
   const frameRef = useRef(null)
+  const connectingRef = useRef(false)
 
   const [connecting, setConnecting] = useState(false)
   const [wdaReady, setWdaReady] = useState(Boolean(device?.wdaReady))
@@ -43,14 +44,17 @@ export function DeviceScreenModal({
 
   const probeDevice = async () => {
     if (!deviceId) return
+    connectingRef.current = true
     setConnecting(true)
     setProblem('')
     try {
       const res = await api.connectDevice(deviceId)
       const ready = Boolean(res?.wdaReady)
       setWdaReady(ready)
-      if (res?.screenInfo?.width && res?.screenInfo?.height) {
-        setScreenInfo({ width: res.screenInfo.width, height: res.screenInfo.height })
+      const sw = Number(res?.screenInfo?.width ?? res?.screenInfo?.screenSize?.width)
+      const sh = Number(res?.screenInfo?.height ?? res?.screenInfo?.screenSize?.height)
+      if (Number.isFinite(sw) && sw > 0 && Number.isFinite(sh) && sh > 0) {
+        setScreenInfo({ width: sw, height: sh })
       }
       setProblem(res?.problem || '')
       setFeedMode(ready ? 'mjpeg' : 'snapshot')
@@ -62,6 +66,7 @@ export function DeviceScreenModal({
       setFeedMode('offline')
       setProblem(err instanceof Error ? err.message : t('errorOperation'))
     } finally {
+      connectingRef.current = false
       setConnecting(false)
     }
   }
@@ -110,7 +115,6 @@ export function DeviceScreenModal({
     try {
       const res = await api.launchDeviceApp(deviceId, { platform: targetPlatform })
       if (res?.warning) setProblem(res.warning)
-      if (res?.bundleId) setActiveApp(res.bundleId)
       if (feedMode === 'snapshot') setSnapTick((v) => v + 1)
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorOperation')
@@ -272,6 +276,7 @@ export function DeviceScreenModal({
                 src={api.deviceScreenshotUrl(deviceId, snapTick)}
                 alt={device?.name || t('deviceScreenTitle')}
                 onError={() => {
+                  if (connectingRef.current) return
                   setWdaReady(false)
                   setFeedMode('offline')
                 }}

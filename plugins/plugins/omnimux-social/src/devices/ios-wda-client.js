@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { SocialError } from '../errors.js'
-import { resolvePrivateLanHost, validateDevicePort } from './ios-discovery.js'
+import { formatUrlHost, resolvePrivateLanHost, validateDevicePort } from './ios-discovery.js'
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_IMPORT_MEDIA_BYTES = 350 * 1024 * 1024
@@ -63,6 +63,19 @@ function isInvalidSessionError(status, detailText) {
   return /invalid session|session does not exist|no such driver|sessionid/i.test(String(detailText || ''))
 }
 
+export function isLikelyWdaStatus(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false
+  if (typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0) return true
+  const val = payload.value
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return false
+  return Boolean(
+    val.ready === true ||
+      val.state === 'success' ||
+      (val.build && typeof val.build === 'object') ||
+      (val.os && typeof val.os === 'object'),
+  )
+}
+
 export function createWdaClient({
   host = '127.0.0.1',
   wdaPort = 8100,
@@ -78,9 +91,10 @@ export function createWdaClient({
 
   async function resolveEndpoints() {
     const { resolvedIp } = await resolvePrivateLanHost(host, { lookupImpl })
+    const hostToken = formatUrlHost(resolvedIp)
     return {
-      wdaBase: `http://${resolvedIp}:${cleanPort}`,
-      mjpegBase: `http://${resolvedIp}:${cleanMjpegPort}`,
+      wdaBase: `http://${hostToken}:${cleanPort}`,
+      mjpegBase: `http://${hostToken}:${cleanMjpegPort}`,
     }
   }
 
@@ -172,7 +186,14 @@ export function createWdaClient({
 
   async function getScreenInfo() {
     const payload = await requestJson('/wda/screen')
-    return payload.value || payload
+    const raw = payload?.value && typeof payload.value === 'object' ? payload.value : payload
+    const sizeObj = raw?.screenSize && typeof raw.screenSize === 'object' ? raw.screenSize : raw
+    const width = Number(raw?.width ?? sizeObj?.width)
+    const height = Number(raw?.height ?? sizeObj?.height)
+    if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+      return { ...raw, width, height }
+    }
+    return raw
   }
 
   async function getScreenshot() {

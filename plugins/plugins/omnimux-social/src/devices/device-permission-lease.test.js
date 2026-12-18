@@ -393,9 +393,10 @@ describe('iOS device #857 permissions, lease caller isolation, and driver/WDA ha
       { code: 'invalid-input' },
     )
     await driver.performAction(usbDevice.id, { action: 'pasteboard', text: '--evil-flag' })
-    const pasteCall = execCalls.find((c) => c.cmd === 'xcrun' && c.args.some((a) => a.startsWith('--text=')))
+    const pasteCall = execCalls.find((c) => c.cmd === 'xcrun' && c.args.includes('pasteboard'))
     if (pasteCall) {
-      assert.equal(pasteCall.args.includes('--text=--evil-flag'), true)
+      assert.equal(pasteCall.args.includes('copy'), true)
+      assert.equal(pasteCall.args.includes('--file'), true)
       assert.equal(pasteCall.args.includes('--evil-flag'), false)
     }
 
