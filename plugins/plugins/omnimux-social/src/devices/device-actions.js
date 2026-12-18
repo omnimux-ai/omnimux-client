@@ -166,10 +166,41 @@ export function createDeviceActions({
         if (!remoteKind) {
           throw new SocialError(
             'invalid-input',
-            'remoteAction is required (tap, swipe, type, pasteboard, home, wake, unlock, active_app, screen_info)',
+            'remoteAction is required (tap, swipe, type, enter, pasteboard, home, wake, unlock, active_app, source, screen_info)',
           )
         }
         return deviceDriver.performAction(deviceId, { ...params, action: remoteKind })
+      }
+      case 'observe': {
+        const deviceId = params.deviceId || params.id
+        await ctx.assertDeviceIdsUsableForCaller([deviceId], caller)
+        if (typeof deviceDriver.observe !== 'function') {
+          throw new SocialError('runtime-unavailable', 'iOS device observe capability is not available')
+        }
+        return deviceDriver.observe(deviceId, {
+          includeImage: params.includeImage,
+          compressImage: params.compressImage,
+          maxElements: params.maxElements,
+          imageQuality: params.imageQuality,
+        })
+      }
+      case 'batch_actions': {
+        const deviceId = params.deviceId || params.id
+        await ctx.assertDeviceIdsUsableForCaller([deviceId], caller)
+        if (caller === 'agent') {
+          const lease = deviceDriver.getLease?.(deviceId)
+          if (lease && (lease.ownerCaller === 'ui' || lease.purpose === 'publish')) {
+            throw new SocialError(
+              'device-busy',
+              `设备当前由账号 ${lease.accountId} 的用户界面或发布任务占用，AI 不可执行批量操作`,
+              { deviceId, currentAccountId: lease.accountId, purpose: lease.purpose },
+            )
+          }
+        }
+        if (typeof deviceDriver.performBatchActions !== 'function') {
+          throw new SocialError('runtime-unavailable', 'iOS device batch_actions capability is not available')
+        }
+        return deviceDriver.performBatchActions(deviceId, params)
       }
       case 'import_media': {
         const deviceId = params.deviceId || params.id

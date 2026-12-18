@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { IOS_PLATFORM_BUNDLE_IDS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { checkIosHostToolchain, discoverLocalIosDevices } from './ios-discovery.js'
+import { createIosObserveAndBatch } from './ios-observe-batch.js'
 import { createWdaClient, isLikelyWdaStatus } from './ios-wda-client.js'
 
 const COMMON_WDA_PROBE_PORTS = Object.freeze([8100, 8101, 8200])
@@ -51,6 +52,18 @@ export function createIosDeviceDriver({
   const clients = new Map()
   const leases = new Map()
   let disposed = false
+
+  const observeBatch = createIosObserveAndBatch({
+    devicesStore,
+    platform,
+    execFileImpl,
+    ensureUsbTunnels,
+    clientFor,
+    getScreenshot,
+    performAction,
+    launchPlatformApp,
+    logger,
+  })
 
   function getLease(deviceId) {
     return leases.get(deviceId) || null
@@ -473,6 +486,7 @@ export function createIosDeviceDriver({
     }
     await stopUsbTunnels(device.id)
     leases.delete(device.id)
+    observeBatch.clearDeviceState(device.id)
     const updated = await devicesStore.update(device.id, { status: 'offline', wdaReady: false })
     return { ok: true, device: updated }
   }
@@ -542,8 +556,23 @@ export function createIosDeviceDriver({
     const kind = String(action.action || action.type || '').trim()
 
     switch (kind) {
-      case 'tap':
+      case 'tap': {
+        if (action.elementIndex != null) {
+          const target = observeBatch.resolveElementTap(device.id, action.elementIndex, action.observationId)
+          const tapped = await client.tap({ x: target.x, y: target.y })
+          return {
+            ...tapped,
+            elementIndex: Number(action.elementIndex),
+            label: target.element?.label || '',
+            observationId: target.observationId,
+          }
+        }
         return client.tap({ x: action.x, y: action.y })
+      }
+      case 'enter':
+        return client.pressEnter()
+      case 'update_settings':
+        return client.updateSettings(action.settings)
       case 'swipe':
         return client.swipe({
           startX: action.startX,
@@ -652,10 +681,21 @@ export function createIosDeviceDriver({
     })
   }
 
+  async function updateWdaSettings(deviceId, settings) {
+    const device = await devicesStore.getById(deviceId)
+    if (device.transport === 'usb') {
+      await ensureUsbTunnels(device).catch((err) => {
+        logger?.warn?.('omnimux-social: usb tunnel ensure warning on updateWdaSettings', { error: err?.message })
+      })
+    }
+    return clientFor(device).updateSettings(settings)
+  }
+
   async function dispose() {
     if (disposed) return
     disposed = true
     leases.clear()
+    observeBatch.clearAll()
     const ids = [...usbTunnels.keys()]
     await Promise.allSettled(ids.map((id) => stopUsbTunnels(id)))
     clients.clear()
@@ -669,6 +709,9 @@ export function createIosDeviceDriver({
     getHealth,
     getScreenshot,
     openMjpegStream,
+    observe: observeBatch.observe,
+    performBatchActions: observeBatch.performBatchActions,
+    updateWdaSettings,
     performAction,
     launchPlatformApp,
     importStagedMedia,

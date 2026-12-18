@@ -617,7 +617,7 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_devices_manage',
-    description: 'Discover, register, connect, health-check, remote-control, launch apps, push staged media by SHA-256 hash, release leases, or remove local iOS USB/Wi-Fi devices (confirm: true required for remove; cloud devices remain disabled placeholder).',
+    description: 'Discover, register, connect, health-check, observe (1x JPEG + numbered visible elements), remote-control, execute ScreenTrust-bounded batch_actions, launch apps, push staged media by SHA-256 hash, release leases, or remove local iOS USB/Wi-Fi devices (confirm: true required for remove; cloud devices remain disabled placeholder).',
     parameters: objectParams({
       action: {
         type: 'string',
@@ -635,6 +635,8 @@ export function apply(ctx, config = {}) {
           'release_lease',
           'launch_app',
           'remote_action',
+          'observe',
+          'batch_actions',
           'import_media',
           'remove',
         ],
@@ -661,9 +663,23 @@ export function apply(ctx, config = {}) {
       bundleId: { type: 'string', description: 'Optional custom iOS bundle ID for launch_app' },
       remoteAction: {
         type: 'string',
-        enum: ['tap', 'swipe', 'type', 'pasteboard', 'home', 'wake', 'unlock', 'active_app', 'source', 'screen_info'],
+        enum: ['tap', 'swipe', 'type', 'enter', 'pasteboard', 'home', 'wake', 'unlock', 'active_app', 'source', 'screen_info'],
         description: 'Remote device interaction command when action=remote_action',
       },
+      elementIndex: { type: 'number', description: '1-based element index from the latest observe response for tap' },
+      observationId: { type: 'string', description: 'Observation ID returned by observe for stale-screen protection' },
+      includeImage: { type: 'boolean', description: 'Include screenshot image in observe or observeAfter result (default true)' },
+      compressImage: { type: 'boolean', description: 'Downscale observe screenshot to 1x JPEG on macOS host (default true)' },
+      maxElements: { type: 'number', description: 'Maximum visible elements returned by observe (1-500, default 200)' },
+      imageQuality: { type: 'number', description: 'JPEG quality 20-90 for compressed observe screenshot (default 55)' },
+      actions: {
+        type: 'array',
+        items: { type: 'object' },
+        description: 'Ordered list of steps (tap, type, pasteboard, enter, swipe, wait, home, launch_app) for action=batch_actions',
+      },
+      observeAfter: { type: 'boolean', description: 'Capture a fresh observe snapshot after batch_actions finishes' },
+      humanize: { type: 'boolean', description: 'Apply subtle coordinate jitter and inter-tap pause randomization inside safe bounds (default true)' },
+      maxTapsTogether: { type: 'number', description: 'Maximum consecutive trusted taps coalesced into one W3C actions RPC (1-20, default 8)' },
       x: { type: 'number', description: 'Tap X coordinate' },
       y: { type: 'number', description: 'Tap Y coordinate' },
       startX: { type: 'number', description: 'Swipe start X coordinate' },
