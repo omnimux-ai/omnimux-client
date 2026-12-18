@@ -47,8 +47,8 @@ superseded_by: null
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
 | **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
-| **已注册 Agent 工具总数** | 230 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
-| **中枢与核心域插件** | 5 个 | `omnimux` (56 tools), `omnimux-bots` (28 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (13 tools), `omnimux-clip` (18 tools) |
+| **已注册 Agent 工具总数** | 231 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **中枢与核心域插件** | 5 个 | `omnimux` (57 tools), `omnimux-bots` (28 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (13 tools), `omnimux-clip` (18 tools) |
 | **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-inspiration` (12), `omnimux-social` (11), `omnimux-influencer` (10), `omnimux-assets` (8), `omnimux-products` (7), `omnimux-video` (4), `omnimux-analytics` (2), `omnimux-viewer` (1) |
 
 ---
@@ -122,6 +122,7 @@ superseded_by: null
 | TypeSafe Jev 结构化决策与量化评估 | 智能体决策路由器与评估门禁 | `omnimux_jev_decision` | L2 | `Implemented` | 否 |
 | 读取右侧工作台的 Tab、视图和选中项 | 右侧工作台视口 | `workbench_get_active_view` | L2 | `Implemented` | 否 |
 | 打开或切换右侧工作台 Tab | 左栏 / Tab 条 / 对话内「打开」 | `workbench_open_tab` | L1 | `Implemented` | 否（受工作台设置、配额及撤销约束） |
+| 按需激活指定 OmniMux 领域工具组，保持基础对话精简 | 中枢 `omni-agent` 动态域协调器 | `omnimux_activate_tools` | L1 | `Implemented` | 否 |
 
 ---
 

@@ -19,6 +19,16 @@ export function createWorkbenchMailbox(options = {}) {
   /** Most recently updated session (fallback when caller omits sessionId). */
   let lastSessionId = null
   const pendingRpcs = new Map() // requestId -> { resolve, timer }
+  /** @type {Set<(envelope: object) => void>} */
+  const viewportListeners = new Set()
+
+  function onViewportUpdate(fn) {
+    if (typeof fn !== 'function') return () => {}
+    viewportListeners.add(fn)
+    return () => {
+      viewportListeners.delete(fn)
+    }
+  }
 
   function resolveSessionId(envelopeOrId) {
     if (typeof envelopeOrId === 'string' && envelopeOrId) return envelopeOrId
@@ -40,6 +50,13 @@ export function createWorkbenchMailbox(options = {}) {
     })
     viewportsBySession.set(sessionId, stored)
     lastSessionId = sessionId
+    for (const listener of viewportListeners) {
+      try {
+        listener(stored)
+      } catch (err) {
+        console.warn('[omnimux/workbench] viewport observer failed:', err instanceof Error ? err.message : String(err))
+      }
+    }
     return { ok: true, sessionId }
   }
 
@@ -132,6 +149,7 @@ export function createWorkbenchMailbox(options = {}) {
 
   return {
     updateViewport,
+    onViewportUpdate,
     getActiveView,
     handleRpcAck,
     sendRpc,

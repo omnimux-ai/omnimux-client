@@ -59,6 +59,7 @@ describe('hub apply composition', () => {
       'omnimux_creative_templates_search',
       'omnimux_creative_template_get',
       'omnimux_models_list',
+      'omnimux_activate_tools',
     ])
   })
 
@@ -95,8 +96,9 @@ describe('hub apply composition', () => {
       get() { return undefined },
     })
 
-    assert.equal(names.length, 56)
+    assert.equal(names.length, 57)
     assert.ok(names.includes('omnimux_models_list'))
+    assert.ok(names.includes('omnimux_activate_tools'))
     assert.ok(names.includes('omnimux_video_submit'))
     assert.ok(names.includes('omnimux_image_submit'))
     assert.ok(names.includes('omnimux_audio_submit'))
@@ -142,8 +144,8 @@ describe('hub apply composition', () => {
       get() { return undefined },
     }, { gate: { enabled: false } })
 
-    // Local attachment preparation, workbench, presets and templates do not invoke gated providers.
-    assert.equal(names.length, 5)
+    // Local attachment preparation, workbench, presets, templates, and tool-domain activation do not invoke gated providers.
+    assert.equal(names.length, 6)
     assert.deepEqual(provided, ['identity', 'hubEvents', 'workbenchMailbox', 'ffmpegResolver', 'composerAttachments', 'inspirationShare', 'inspirationCatalog', 'omnimuxInfluencer', 'socialData', 'youtube', 'tiktok', 'instagram', 'x', 'decisions', 'modelCatalog', 'generationProducts', 'mediaInspect', 'nativeFilePicker', 'mediaResolver', 'tweetWriter'])
     assert.equal(typeof attachments.registerSource, 'function')
     assert.equal(typeof attachments.materializeProduced, 'function')

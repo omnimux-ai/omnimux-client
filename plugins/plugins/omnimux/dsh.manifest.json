@@ -64,7 +64,8 @@
       { "name": "omnimux_creative_templates_search", "summary": "检索全量短视频创意灵感模板", "category": "templates", "isWriteOperation": false, "requiresAuth": false },
       { "name": "omnimux_creative_template_get", "summary": "读取指定短视频创意模板的提示词、分镜与工作流结构", "category": "templates", "isWriteOperation": false, "requiresAuth": false },
       { "name": "workbench_get_active_view", "summary": "读取当前右侧工作台激活标签、视图与选中实体", "category": "workbench", "isWriteOperation": false, "requiresAuth": false },
-      { "name": "workbench_open_tab", "summary": "打开或切换右侧工作台指定功能选项卡", "category": "workbench", "isWriteOperation": true, "requiresAuth": false }
+      { "name": "workbench_open_tab", "summary": "打开或切换右侧工作台指定功能选项卡", "category": "workbench", "isWriteOperation": true, "requiresAuth": false },
+      { "name": "omnimux_activate_tools", "summary": "按需激活指定 OmniMux 业务领域工具组，保持会话上下文精简", "category": "tools", "isWriteOperation": false, "requiresAuth": false }
     ],
     "seamsProvided": [
       { "name": "identity", "interfaceDoc": "ctx.get('identity').status / .require() / .getSnapshot()" },
