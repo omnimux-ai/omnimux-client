@@ -85,10 +85,19 @@ const { SocialStage } = loadClientModule('./SocialStage.jsx')
 const tZh = (key) => (typeof zh[key] === 'string' ? zh[key] : key)
 const originalFetch = globalThis.fetch
 
-async function flushUi() {
-  for (let i = 0; i < 6; i += 1) {
+async function flushUi(rounds = 10) {
+  for (let i = 0; i < rounds; i += 1) {
     await act(async () => {
       await new Promise((resolveFn) => setTimeout(resolveFn, 0))
+    })
+  }
+}
+
+async function waitForText(el, needle, maxRounds = 40) {
+  for (let i = 0; i < maxRounds; i += 1) {
+    if (el.textContent.includes(needle)) return
+    await act(async () => {
+      await new Promise((resolveFn) => setTimeout(resolveFn, 5))
     })
   }
 }
@@ -414,19 +423,19 @@ describe('End-to-end iOS local device account, login, publish, and UI flow', () 
         }),
       )
     })
-    await flushUi()
-
+    await waitForText(hostEl, 'Bench Creator 1')
     assert.ok(hostEl.textContent.includes('Bench Creator 1'))
     assert.ok(hostEl.textContent.includes('Bench iPhone 14'))
 
-    const runtimeTab = [...hostEl.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
-    assert.ok(runtimeTab)
-    await act(async () => { runtimeTab.click() })
+    const devicesTab = [...hostEl.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabDevices))
+    assert.ok(devicesTab)
+    await act(async () => { devicesTab.click() })
     await flushUi()
+    await waitForText(hostEl, 'Bench iPhone 14')
 
-    assert.ok(hostEl.textContent.includes(zh.deviceRuntimeSectionTitle))
     assert.ok(hostEl.textContent.includes('Bench iPhone 14'))
-    assert.equal(hostEl.textContent.includes(zh.deviceProviderCloud), false)
+    assert.equal(hostEl.textContent.includes(zh.sidecarStoppedBannerTitle), false, 'devices tab must suppress PiBrowse sidecar stopped banner')
+    assert.equal(hostEl.textContent.includes(zh.deviceCloudSectionTitle), false)
 
     // 7. Device delete conflict when bound, then clean detach delete
     const delConflict = await http.dispatch({

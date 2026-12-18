@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { IOS_PLATFORM_BUNDLE_IDS } from '../constants.js'
 import { SocialError } from '../errors.js'
-import { checkIosHostToolchain, discoverLocalIosDevices } from './ios-discovery.js'
+import { buildFiveStepDiagnostics } from './diagnostics.js'
+import { checkIosHostToolchain, discoverLocalIosDevices, resolvePrivateLanHost, validateDevicePort, validateLanHost } from './ios-discovery.js'
 import { createWdaClient } from './ios-wda-client.js'
 
 const execFileAsync = promisify(nodeExecFile)
@@ -283,16 +284,40 @@ export function createIosDeviceDriver({
     let locked = null
     let screenInfo = null
     let activeApp = null
+    let batteryInfo = null
     let wdaError = null
 
     try {
       wdaStatus = await client.getStatus()
-      locked = await client.isLocked().catch(() => null)
-      screenInfo = await client.getScreenInfo().catch(() => null)
-      activeApp = await client.getActiveApp().catch(() => null)
+      const [lockedRes, screenRes, activeRes, batteryRes] = await Promise.all([
+        client.isLocked().catch((err) => {
+          logger?.warn?.('omnimux-social: wda isLocked fallback', { deviceId: device.id, error: err?.message })
+          return null
+        }),
+        client.getScreenInfo().catch((err) => {
+          logger?.warn?.('omnimux-social: wda getScreenInfo fallback', { deviceId: device.id, error: err?.message })
+          return null
+        }),
+        client.getActiveApp().catch((err) => {
+          logger?.warn?.('omnimux-social: wda getActiveApp fallback', { deviceId: device.id, error: err?.message })
+          return null
+        }),
+        typeof client.getBatteryInfo === 'function'
+          ? client.getBatteryInfo()
+          : Promise.resolve(null),
+      ])
+      locked = lockedRes
+      screenInfo = screenRes
+      activeApp = activeRes
+      batteryInfo = batteryRes
     } catch (err) {
       wdaError = err instanceof Error ? err.message : String(err)
     }
+
+    const batteryLevel =
+      typeof batteryInfo?.level === 'number' && Number.isFinite(batteryInfo.level)
+        ? batteryInfo.level
+        : null
 
     const wdaReady = Boolean(wdaStatus)
     let status = 'offline'
@@ -327,6 +352,7 @@ export function createIosDeviceDriver({
       wdaReady,
       lastCheckedAt: checkedAt,
       lastError: problem,
+      ...(batteryLevel !== null ? { batteryLevel } : {}),
       ...(discoveredMatch?.osVersion ? { osVersion: discoveredMatch.osVersion } : {}),
       ...(discoveredMatch?.model ? { model: discoveredMatch.model } : {}),
       ...(discoveredMatch?.coreDeviceId ? { coreDeviceId: discoveredMatch.coreDeviceId } : {}),
@@ -341,6 +367,7 @@ export function createIosDeviceDriver({
       locked,
       screenInfo,
       activeApp,
+      batteryLevel: batteryLevel ?? updated.batteryLevel ?? null,
       lease: getLease(device.id),
       problem,
     }
@@ -540,6 +567,137 @@ export function createIosDeviceDriver({
     })
   }
 
+  async function getTunnelStatus(deviceId) {
+    const device = await devicesStore.getById(deviceId)
+    if (device.transport !== 'usb') {
+      return {
+        ok: true,
+        deviceId: device.id,
+        transport: device.transport,
+        applicable: false,
+        wdaAlive: false,
+        mjpegAlive: false,
+        wdaPort: device.wdaPort || 8100,
+        mjpegPort: device.mjpegPort || 9100,
+      }
+    }
+    const entry = usbTunnels.get(device.id) || null
+    const wdaAlive = Boolean(entry?.wdaChild && !entry.wdaChild.killed && entry.wdaChild.exitCode === null)
+    const mjpegAlive = Boolean(entry?.mjpegChild && !entry.mjpegChild.killed && entry.mjpegChild.exitCode === null)
+    return {
+      ok: true,
+      deviceId: device.id,
+      transport: 'usb',
+      applicable: true,
+      wdaAlive,
+      mjpegAlive,
+      wdaPort: entry?.wdaPort || device.wdaPort || 8100,
+      mjpegPort: entry?.mjpegPort || device.mjpegPort || 9100,
+      udid: entry?.udid || device.udid || null,
+    }
+  }
+
+  async function probeEndpoint({ transport = 'wifi', host, wdaPort = 8100, mjpegPort = 9100 } = {}) {
+    const normalizedTransport = String(transport || 'wifi').trim().toLowerCase() || 'wifi'
+    const validHost = validateLanHost(host || '')
+    const { resolvedIp } = await resolvePrivateLanHost(validHost, { lookupImpl })
+    const validWdaPort = validateDevicePort(wdaPort, 'wdaPort')
+    const validMjpegPort = validateDevicePort(mjpegPort, 'mjpegPort')
+    const probeClient = wdaClientFactory({
+      host: validHost,
+      wdaPort: validWdaPort,
+      mjpegPort: validMjpegPort,
+      fetchImpl,
+      lookupImpl,
+      logger,
+    })
+
+    const startedAt = Date.now()
+    let wdaReady = false
+    let screenInfo = null
+    let locked = null
+    let activeApp = null
+    let batteryLevel = null
+    let problem = null
+
+    try {
+      const statusPayload = await probeClient.getStatus()
+      wdaReady = Boolean(statusPayload)
+      if (wdaReady) {
+        const [lockedRes, screenRes, activeRes, batteryRes] = await Promise.all([
+          probeClient.isLocked().catch((err) => {
+            logger?.warn?.('omnimux-social: probeEndpoint isLocked warning', { host: validHost, error: err?.message })
+            return null
+          }),
+          probeClient.getScreenInfo().catch((err) => {
+            logger?.warn?.('omnimux-social: probeEndpoint getScreenInfo warning', { host: validHost, error: err?.message })
+            return null
+          }),
+          probeClient.getActiveApp().catch((err) => {
+            logger?.warn?.('omnimux-social: probeEndpoint getActiveApp warning', { host: validHost, error: err?.message })
+            return null
+          }),
+          typeof probeClient.getBatteryInfo === 'function' ? probeClient.getBatteryInfo() : Promise.resolve(null),
+        ])
+        locked = lockedRes
+        screenInfo = screenRes
+        activeApp = activeRes
+        batteryLevel = typeof batteryRes?.level === 'number' && Number.isFinite(batteryRes.level) ? batteryRes.level : null
+      }
+    } catch (err) {
+      wdaReady = false
+      problem = err instanceof Error ? err.message : String(err)
+    }
+
+    return {
+      ok: true,
+      transport: normalizedTransport,
+      host: validHost,
+      resolvedIp,
+      wdaPort: validWdaPort,
+      mjpegPort: validMjpegPort,
+      wdaReady,
+      latencyMs: Math.max(0, Date.now() - startedAt),
+      screenInfo,
+      locked,
+      activeApp,
+      batteryLevel,
+      problem,
+    }
+  }
+
+  async function diagnose(deviceId) {
+    const health = await getHealth(deviceId)
+    const tunnelState = await getTunnelStatus(deviceId)
+    const diag = buildFiveStepDiagnostics({
+      device: health.device,
+      toolchain: health.toolchain,
+      discovered: health.discovered,
+      tunnelState,
+      wdaProbe: {
+        ready: Boolean(health.wdaReady),
+        error: health.problem,
+        host: health.device?.host || null,
+      },
+      locked: health.locked,
+      batteryLevel: health.batteryLevel ?? health.device?.batteryLevel ?? null,
+      activeApp: health.activeApp,
+      errorText: health.problem,
+    })
+    const diagnosedAt = new Date().toISOString()
+    const device = await devicesStore.update(health.device.id, {
+      lastDiagnosedAt: diagnosedAt,
+    })
+    return {
+      ok: true,
+      device,
+      health,
+      tunnelState,
+      diagnosedAt,
+      ...diag,
+    }
+  }
+
   async function dispose() {
     if (disposed) return
     disposed = true
@@ -555,6 +713,9 @@ export function createIosDeviceDriver({
     connect,
     disconnect,
     getHealth,
+    getTunnelStatus,
+    probeEndpoint,
+    diagnose,
     getScreenshot,
     openMjpegStream,
     performAction,

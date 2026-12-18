@@ -479,6 +479,8 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
     assert.equal(zh.tabAccounts.length, 4)
     assert.equal(zh.tabAccounts, '账号环境')
+    assert.equal(zh.tabDevices.length, 4)
+    assert.equal(zh.tabDevices, '手机设备')
     assert.equal(zh.pubGoAccounts, '前往账号环境')
     assert.equal(zh.anaGoAccounts, '前往账号环境')
     assert.ok(zh.anaEmptyNoAccountsDesc.includes('账号环境'))

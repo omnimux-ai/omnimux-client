@@ -334,6 +334,24 @@ export function createWdaClient({
     return payload.value || payload
   }
 
+  async function getBatteryInfo() {
+    try {
+      const payload = await requestJson('/wda/batteryInfo', { timeoutMs: 3000 })
+      const val = payload?.value ?? payload
+      const rawLevel = typeof val?.level === 'number' ? val.level : null
+      if (rawLevel === null || !Number.isFinite(rawLevel)) return null
+      const pct = rawLevel >= 0 && rawLevel <= 1 ? Math.round(rawLevel * 100) : Math.round(rawLevel)
+      return {
+        level: Math.max(0, Math.min(100, pct)),
+        state: typeof val?.state === 'number' ? val.state : null,
+      }
+    } catch (err) {
+      // Optional WDA endpoint: ignore unsupported responses and return null cleanly.
+      if (err && typeof err === 'object' && err.name === 'AbortError') return null
+      return null
+    }
+  }
+
   async function getPageSource() {
     const payload = await requestJson('/source?format=json')
     return payload.value ?? payload
@@ -399,6 +417,7 @@ export function createWdaClient({
     setPasteboard,
     launchApp,
     getActiveApp,
+    getBatteryInfo,
     getPageSource,
     importMedia,
   }

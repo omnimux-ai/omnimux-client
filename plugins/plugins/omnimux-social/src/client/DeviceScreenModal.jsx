@@ -1,14 +1,15 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { Badge, Button, InputField, ModalDialog } from 'dsh-ui-kit'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Badge, Button, DropdownSelect, InputField, ModalDialog } from 'dsh-ui-kit'
 import { api } from './api.js'
-import { HomeButtonIcon, PhoneDeviceIcon, UnlockIcon } from './icons.jsx'
-import { resolvePlatformInfo } from './platforms.js'
+import { DownloadIcon, HomeButtonIcon, PhoneDeviceIcon, PhotoPushIcon, UnlockIcon } from './icons.jsx'
+import { resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
 
 export function DeviceScreenModal({
   open,
   onClose,
   device,
   account = null,
+  accounts = [],
   loginSession = null,
   loginConfirming = false,
   onConfirmLogin,
@@ -29,6 +30,9 @@ export function DeviceScreenModal({
   const [streamBust, setStreamBust] = useState(0)
   const [snapTick, setSnapTick] = useState(0)
   const [screenInfo, setScreenInfo] = useState({ width: 390, height: 844 })
+  const [activeApp, setActiveApp] = useState(null)
+  const [selectedPlatform, setSelectedPlatform] = useState('')
+  const [uploadingMedia, setUploadingMedia] = useState(false)
   const [problem, setProblem] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
   const [textInput, setTextInput] = useState('')
@@ -36,10 +40,43 @@ export function DeviceScreenModal({
   const [confirmingLogin, setConfirmingLogin] = useState(false)
   const [publishUrl, setPublishUrl] = useState('')
   const [confirmingPublish, setConfirmingPublish] = useState(false)
+  const fileInputRef = useRef(null)
 
   const isConfirmingLogin = Boolean(loginConfirming || confirmingLogin)
   const deviceId = device?.id || account?.deviceId || ''
   const targetPlatform = loginSession?.platform || publishContext?.platform || account?.platform || ''
+
+  const boundPlatforms = useMemo(() => {
+    const out = []
+    const seen = new Set()
+    if (targetPlatform) {
+      seen.add(targetPlatform)
+      out.push(targetPlatform)
+    }
+    for (const acc of accounts) {
+      if (acc && acc.status !== 'archived' && acc.runtimeKind === 'device' && acc.deviceId === deviceId && acc.platform && !seen.has(acc.platform)) {
+        seen.add(acc.platform)
+        out.push(acc.platform)
+      }
+    }
+    return out
+  }, [accounts, deviceId, targetPlatform])
+
+  const appOptions = useMemo(() => {
+    const seen = new Set()
+    const items = []
+    for (const pid of boundPlatforms) {
+      const info = resolvePlatformInfo(pid)
+      seen.add(info.id)
+      items.push({ value: info.id, label: info.label })
+    }
+    for (const p of SOCIAL_PLATFORMS) {
+      if (seen.has(p.id)) continue
+      seen.add(p.id)
+      items.push({ value: p.id, label: p.label })
+    }
+    return items
+  }, [boundPlatforms])
 
   const probeDevice = async () => {
     if (!deviceId) return
@@ -51,6 +88,9 @@ export function DeviceScreenModal({
       setWdaReady(ready)
       if (res?.screenInfo?.width && res?.screenInfo?.height) {
         setScreenInfo({ width: res.screenInfo.width, height: res.screenInfo.height })
+      }
+      if (res?.activeApp) {
+        setActiveApp(res.activeApp.bundleId || res.activeApp.name || null)
       }
       setProblem(res?.problem || '')
       setFeedMode(ready ? 'mjpeg' : 'snapshot')
@@ -70,6 +110,8 @@ export function DeviceScreenModal({
     if (!open || !deviceId) return
     setWdaReady(Boolean(device?.wdaReady))
     setFeedMode(device?.wdaReady ? 'mjpeg' : 'snapshot')
+    setActiveApp(null)
+    setSelectedPlatform(targetPlatform || boundPlatforms[0] || SOCIAL_PLATFORMS[0]?.id || 'tiktok')
     setTextInput('')
     setLoginHandle(account?.handle || '')
     setConfirmingLogin(false)
@@ -104,11 +146,12 @@ export function DeviceScreenModal({
     }
   }
 
-  const handleLaunchApp = async () => {
-    if (!deviceId || !targetPlatform || actionBusy) return
+  const handleLaunchApp = async (explicitPlatform = null) => {
+    const plat = explicitPlatform || selectedPlatform || targetPlatform
+    if (!deviceId || !plat || actionBusy) return
     setActionBusy(true)
     try {
-      const res = await api.launchDeviceApp(deviceId, { platform: targetPlatform })
+      const res = await api.launchDeviceApp(deviceId, { platform: plat })
       if (res?.warning) setProblem(res.warning)
       if (res?.bundleId) setActiveApp(res.bundleId)
       if (feedMode === 'snapshot') setSnapTick((v) => v + 1)
@@ -118,6 +161,53 @@ export function DeviceScreenModal({
       onNotify?.(msg, true)
     } finally {
       setActionBusy(false)
+    }
+  }
+
+  const handleSaveScreenshot = async () => {
+    if (!deviceId || actionBusy) return
+    setActionBusy(true)
+    try {
+      const res = await fetch(api.deviceScreenshotUrl(deviceId, Date.now()), { credentials: 'same-origin' })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const blob = await res.blob()
+      const objectUrl = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = objectUrl
+      anchor.download = `${device?.name || deviceId}-screen-${Date.now()}.png`
+      document.body.appendChild(anchor)
+      anchor.click()
+      document.body.removeChild(anchor)
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('errorOperation')
+      setProblem(msg)
+      onNotify?.(msg, true)
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  const handleImportMediaFile = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !deviceId) return
+    setUploadingMedia(true)
+    try {
+      const uploaded = await api.uploadPublishMedia(file)
+      const mediaHash = uploaded?.media?.sha256 || uploaded?.sha256 || uploaded?.mediaHash
+      if (!mediaHash) {
+        throw new Error(t('errorOperation'))
+      }
+      await api.importDeviceMedia(deviceId, { mediaHash })
+      setProblem('')
+      if (feedMode === 'snapshot') setSnapTick((v) => v + 1)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('errorOperation')
+      setProblem(msg)
+      onNotify?.(msg, true)
+    } finally {
+      setUploadingMedia(false)
     }
   }
 
@@ -248,6 +338,38 @@ export function DeviceScreenModal({
                 {connecting ? t('deviceScreenConnecting') : t('deviceStatusWdaMissing')}
               </Badge>
             )}
+            <div className="omnimux-social-seg-group">
+              <Button
+                variant="ghost"
+                size="xs"
+                staticScale
+                className="omnimux-social-seg-btn"
+                data-active={feedMode === 'mjpeg' ? 'true' : 'false'}
+                disabled={!deviceId || connecting || !wdaReady}
+                data-screen-mode="mjpeg"
+                onClick={() => {
+                  setStreamBust((v) => v + 1)
+                  setFeedMode('mjpeg')
+                }}
+              >
+                {t('deviceScreenLiveMjpeg')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                staticScale
+                className="omnimux-social-seg-btn"
+                data-active={feedMode === 'snapshot' ? 'true' : 'false'}
+                disabled={!deviceId || connecting}
+                data-screen-mode="snapshot"
+                onClick={() => {
+                  setSnapTick((v) => v + 1)
+                  setFeedMode('snapshot')
+                }}
+              >
+                {t('deviceScreenSnapshotMode')}
+              </Button>
+            </div>
           </div>
 
           <div
@@ -301,20 +423,34 @@ export function DeviceScreenModal({
                 )}
                 {account?.handle && <span className="omnimux-social-muted-tag">{account.handle}</span>}
               </div>
-              {platInfo && <span className="omnimux-social-muted-tag">{platInfo.label}</span>}
+              {activeApp ? (
+                <span className="omnimux-social-muted-tag omnimux-social-mono-inline" data-screen-active-app={activeApp}>
+                  {activeApp}
+                </span>
+              ) : (
+                platInfo && <span className="omnimux-social-muted-tag">{platInfo.label}</span>
+              )}
             </div>
 
             <div className="omnimux-social-device-toolbar">
-              {targetPlatform && (
+              <div className="omnimux-social-device-app-picker">
+                <DropdownSelect
+                  value={selectedPlatform || targetPlatform || appOptions[0]?.value || 'tiktok'}
+                  options={appOptions}
+                  disabled={actionBusy}
+                  onChange={setSelectedPlatform}
+                  aria-label={t('deviceScreenLaunchApp')}
+                />
                 <Button
                   variant="secondary"
                   size="xs"
                   disabled={actionBusy}
+                  data-screen-launch-app="true"
                   onClick={() => void handleLaunchApp()}
                 >
                   {t('deviceScreenLaunchApp')}
                 </Button>
-              )}
+              </div>
               <Button
                 variant="secondary"
                 size="xs"
@@ -333,6 +469,34 @@ export function DeviceScreenModal({
                 <UnlockIcon size={13} />
                 <span>{t('deviceScreenWake')}</span>
               </Button>
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={actionBusy || !deviceId || !wdaReady}
+                data-screen-save-png="true"
+                onClick={() => void handleSaveScreenshot()}
+              >
+                <DownloadIcon size={13} />
+                <span>{t('deviceScreenSavePngBtn')}</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="xs"
+                loading={uploadingMedia}
+                disabled={actionBusy || uploadingMedia || !deviceId || !wdaReady}
+                data-screen-push-media="true"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <PhotoPushIcon size={13} />
+                <span>{t('deviceScreenPushMediaBtn')}</span>
+              </Button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,video/*"
+                className="omnimux-social-hidden-input"
+                onChange={handleImportMediaFile}
+              />
               <Button
                 variant="secondary"
                 size="xs"

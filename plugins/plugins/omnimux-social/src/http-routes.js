@@ -392,17 +392,32 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/devices') {
         return { status: 200, body: await dispatcher.manageDevices({ ...body, action: 'register' }, { caller: 'ui' }) }
       }
-      const devActionMatch = /^\/devices\/([^/]+)\/(connect|disconnect|health|release-lease|action|launch-app|import-media)$/.exec(pathname)
+      if (method === 'POST' && pathname === '/devices/probe') {
+        return { status: 200, body: await dispatcher.manageDevices({ ...body, action: 'probe' }, { caller: 'ui' }) }
+      }
+      if (method === 'POST' && pathname === '/devices/batch') {
+        const res = await dispatcher.manageDevices({ ...body, action: 'batch' }, { caller: 'ui' })
+        if (res?.accepted) return { status: 202, body: res }
+        return withConfirmStatus(res)
+      }
+      const devActionMatch = /^\/devices\/([^/]+)\/(connect|disconnect|health|diagnose|events|maintenance|release-lease|action|launch-app|import-media)$/.exec(pathname)
       if (devActionMatch) {
         const deviceId = decodeURIComponent(devActionMatch[1])
         const op = devActionMatch[2]
         if (method === 'GET' && op === 'health') {
           return { status: 200, body: await dispatcher.manageDevices({ action: 'health', deviceId }, { caller: 'ui' }) }
         }
-        if (method === 'POST' && op !== 'health') {
+        if ((method === 'GET' || method === 'POST') && op === 'diagnose') {
+          return { status: 200, body: await dispatcher.manageDevices({ action: 'diagnose', deviceId }, { caller: 'ui' }) }
+        }
+        if (method === 'GET' && op === 'events') {
+          return { status: 200, body: await dispatcher.manageDevices({ action: 'events', deviceId, limit: query.limit }, { caller: 'ui' }) }
+        }
+        if (method === 'POST' && !['health', 'diagnose', 'events'].includes(op)) {
           const actionMap = {
             connect: 'connect',
             disconnect: 'disconnect',
+            maintenance: 'set_maintenance',
             'release-lease': 'release_lease',
             action: 'remote_action',
             'launch-app': 'launch_app',

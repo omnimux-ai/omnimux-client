@@ -38,6 +38,7 @@ const CODE_HTTP_STATUS = Object.freeze({
   conflict: 409,
   'profile-locked': 409,
   'device-busy': 409,
+  'device-in-maintenance': 409,
   'proxy-in-use': 409,
   'rollback-detected': 409,
   'exit-ip-busy': 409,

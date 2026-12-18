@@ -51,6 +51,7 @@ export function createSocialDispatcher(deps) {
     deviceDriver,
     accountsStore,
     publishOrchestrator,
+    progressHub,
     logger,
   })
 
@@ -146,7 +147,9 @@ export function createSocialDispatcher(deps) {
       devicesSummary: {
         supported: deviceHostStatus?.supported ?? process.platform === 'darwin',
         total: devices.length,
-        ready: devices.filter((d) => d.status === 'ready').length,
+        ready: devices.filter((d) => d.status === 'ready' && !d.maintenance).length,
+        maintenance: devices.filter((d) => Boolean(d.maintenance)).length,
+        needsAction: devices.filter((d) => !d.maintenance && d.status && !['ready', 'offline'].includes(d.status)).length,
         toolchain: deviceHostStatus,
       },
       ...(riskOverview ? { riskSummary: riskOverview.summary } : {}),

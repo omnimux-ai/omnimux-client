@@ -209,6 +209,9 @@ describe('iOS device #857 permissions, lease caller isolation, and driver/WDA ha
       { action: 'disconnect', deviceId: lockedDev.id },
       { action: 'health', deviceId: lockedDev.id },
       { action: 'release_lease', deviceId: lockedDev.id },
+      { action: 'diagnose', deviceId: lockedDev.id },
+      { action: 'events', deviceId: lockedDev.id },
+      { action: 'set_maintenance', deviceId: lockedDev.id, maintenance: true },
       { action: 'launch_app', deviceId: lockedDev.id, platform: 'tiktok' },
       { action: 'remote_action', deviceId: lockedDev.id, remoteAction: 'home' },
       { action: 'import_media', deviceId: lockedDev.id, mediaHash: env.staged.sha256 },
@@ -248,6 +251,15 @@ describe('iOS device #857 permissions, lease caller isolation, and driver/WDA ha
       }),
       { code: 'account-not-usable' },
     )
+
+    // Batch health gracefully skips #857-restricted device with account-not-usable instead of halting
+    const batchSkipped = await env.dispatcher.manageDevices(
+      { action: 'batch_health', deviceIds: [lockedDev.id] },
+      { caller: 'agent' },
+    )
+    assert.equal(batchSkipped.skipped, 1)
+    assert.equal(batchSkipped.succeeded, 0)
+    assert.equal(batchSkipped.results[0]?.reasonCode, 'account-not-usable')
 
     // UI caller remains allowed on the same device
     const uiHealth = await env.dispatcher.manageDevices({ action: 'health', deviceId: lockedDev.id }, { caller: 'ui' })

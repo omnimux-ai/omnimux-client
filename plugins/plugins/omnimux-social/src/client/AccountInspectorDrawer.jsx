@@ -20,6 +20,7 @@ export function AccountInspectorDrawer({
   reloginRequest,
   onReloginHandled,
   onOpenDeviceScreen,
+  onNavigateDevice,
   onLaunchAccount,
   onClose,
   onNotify,
@@ -178,7 +179,7 @@ export function AccountInspectorDrawer({
     { value: 'none', label: t('deviceUnboundLabel') },
     ...devices.map((d) => ({
       value: d.id,
-      label: `${d.name || d.model || d.id} (${d.transport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')})`,
+      label: `${d.name || d.model || d.id} (${d.transport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')})${d.maintenance ? ` (${t('deviceStatusMaintenance')})` : ''}`,
     })),
   ]
 
@@ -391,10 +392,35 @@ export function AccountInspectorDrawer({
                 />
               </div>
               {selectedDevice && (
-                <div className="omnimux-social-kv">
-                  <span className="omnimux-social-kv-k">{t('devicePeerAccounts')}</span>
-                  <span className="omnimux-social-kv-v">{peerAccountCount}</span>
-                </div>
+                <>
+                  <div className="omnimux-social-kv">
+                    <span className="omnimux-social-kv-k">{t('devicePeerAccounts')}</span>
+                    <div className="omnimux-social-row">
+                      <span className="omnimux-social-kv-v">{peerAccountCount}</span>
+                      {onNavigateDevice && (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          onClick={() => {
+                            onNavigateDevice(selectedDevice.id)
+                            onClose?.()
+                          }}
+                        >
+                          {t('deviceViewDetailsBtn')}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {selectedDevice.maintenance && (
+                    <div className="omnimux-social-notice" data-tone="warn">
+                      <span>
+                        {selectedDevice.maintenanceReason
+                          ? `${t('deviceStatusMaintenance')}: ${selectedDevice.maintenanceReason}`
+                          : t('deviceMaintenanceAddWarn')}
+                      </span>
+                    </div>
+                  )}
+                </>
               )}
               <div className="omnimux-social-notice" data-tone="info">
                 <span>{t('deviceNoProxyNote')}</span>
