@@ -144,12 +144,13 @@ export function createIosDeviceDriver({
   }
 
   function clientFor(device) {
-    const key = `${device.id}:${device.host}:${device.wdaPort}:${device.mjpegPort}`
+    const resolvedHost = device.transport === 'usb' ? '127.0.0.1' : (device.host || '127.0.0.1')
+    const key = `${device.id}:${device.transport}:${resolvedHost}:${device.wdaPort}:${device.mjpegPort}`
     if (!clients.has(key)) {
       clients.set(
         key,
         wdaClientFactory({
-          host: device.host || '127.0.0.1',
+          host: resolvedHost,
           wdaPort: device.wdaPort || 8100,
           mjpegPort: device.mjpegPort || 9100,
           fetchImpl,

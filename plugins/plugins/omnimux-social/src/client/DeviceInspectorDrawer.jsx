@@ -192,7 +192,7 @@ export function DeviceInspectorDrawer({
         networkNote: networkNote.trim(),
         exitTag: exitTag.trim() || null,
         transport,
-        ...(transport === 'wifi' ? { host: host.trim() } : {}),
+        host: transport === 'wifi' ? host.trim() : '127.0.0.1',
         wdaPort: Number(wdaPort) || 8100,
         mjpegPort: Number(mjpegPort) || 9100,
       }),

@@ -108,10 +108,13 @@ export function buildFiveStepDiagnostics({
   let step1Status = 'pass'
   let step1Detail = '宿主机 iOS 工具链就绪'
   let step1Remediation = null
-  if (!hostSupported) {
+  if (!hostSupported && transport !== 'wifi') {
     step1Status = 'fail'
     step1Detail = '当前宿主机不是 macOS，无法接管本地 USB iOS 设备'
     step1Remediation = '请切换至 macOS 工作站连接真机，或改用 Wi-Fi 局域网 WDA 端点'
+  } else if (!hostSupported && transport === 'wifi') {
+    step1Status = 'skip'
+    step1Detail = 'Wi-Fi 局域网设备，不依赖 macOS 本地 USB 工具链'
   } else if (transport === 'usb' && !hasIproxy) {
     step1Status = 'fail'
     step1Detail = '缺少 iproxy（libimobiledevice），无法建立 USB 端口转发'

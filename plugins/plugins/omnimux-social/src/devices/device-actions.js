@@ -97,7 +97,7 @@ export function createDeviceActions({
     }
     let releasedLease = false
     if (enabled && lease) {
-      const rel = deviceDriver.releaseLease({ deviceId, caller })
+      const rel = deviceDriver.releaseLease({ deviceId, accountId: lease.accountId, caller })
       releasedLease = Boolean(rel?.released)
     }
     const cleanReason = enabled && typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 160) : null
@@ -294,10 +294,13 @@ export function createDeviceActions({
       case 'update': {
         const deviceId = params.deviceId || params.id
         await ctx.assertDeviceIdsUsableForCaller([deviceId], caller)
+        const updatePatch = { ...params }
         if (params.maintenance !== undefined) {
           await applyMaintenanceState(deviceId, Boolean(params.maintenance), params.reason ?? params.maintenanceReason, caller)
+          delete updatePatch.maintenance
+          delete updatePatch.maintenanceReason
         }
-        const updated = await devicesStore.update(deviceId, params)
+        const updated = await devicesStore.update(deviceId, updatePatch)
         recordEvent(deviceId, {
           kind: 'update',
           level: 'info',
@@ -684,6 +687,8 @@ export function createDeviceActions({
       case 'remove': {
         const deviceId = params.deviceId || params.id
         await ctx.assertDeviceIdsUsableForCaller([deviceId], caller)
+        const guard = requireConfirm(params.confirm, 'device_remove')
+        if (guard) return guard
         return removeDeviceInternal(deviceId, {
           caller,
           detachAccounts: params.detachAccounts === true,

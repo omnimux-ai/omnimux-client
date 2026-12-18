@@ -99,6 +99,18 @@ describe('device diagnostics & redacted event ring buffer', () => {
     })
     assert.equal(offline.overall, 'offline')
     assert.equal(offline.steps[0].status, 'fail')
+
+    const wifiNonMac = buildFiveStepDiagnostics({
+      device: { id: 'dev_wifi_win', transport: 'wifi', host: '192.168.1.99', wdaPort: 8100, mjpegPort: 9100 },
+      toolchain: { supported: false, platform: 'win32', tools: { devicectl: { available: false }, iproxy: { available: false } } },
+      discovered: null,
+      tunnelState: null,
+      wdaProbe: { ready: true, latencyMs: 12 },
+      locked: false,
+      batteryLevel: 76,
+    })
+    assert.equal(wifiNonMac.overall, 'ready')
+    assert.equal(wifiNonMac.steps[0].status, 'skip')
   })
 
   it('caps device event log at 50 items per device and scrubs sensitive entries', () => {

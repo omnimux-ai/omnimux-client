@@ -3,13 +3,14 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
+import { createLoginFlowManager } from '../accounts/login-flow.js'
 import { createAccountsStore } from '../accounts/store.js'
 import { createSocialDispatcher } from '../dispatcher.js'
 import { createProgressHub } from '../engine/progress-hub.js'
 import { SocialError } from '../errors.js'
 import { createHttpHandler } from '../http-routes.js'
 import { resolveSocialPaths } from '../paths.js'
-import { preflightDeviceTask } from '../publish/device-runner.js'
+import { preflightDeviceTask, prepareDevicePublish } from '../publish/device-runner.js'
 import { createMediaStore } from '../publish/media-store.js'
 import { createPublishRecordsStore } from '../publish/records-store.js'
 import { createRiskController } from '../risk/controller.js'
@@ -60,7 +61,15 @@ async function createBatchTestHarness({ healthDelayMs = 15, probeWdaReady = true
       leases.set(deviceId, lease)
       return lease
     },
-    releaseLease({ deviceId }) {
+    releaseLease({ deviceId, accountId, caller = 'agent' }) {
+      const current = leases.get(deviceId)
+      if (!current) return { released: false }
+      if (caller === 'agent' && !accountId) {
+        throw new SocialError('invalid-input', 'accountId is required when releasing a device lease as an agent')
+      }
+      if (caller === 'agent' && current.ownerCaller === 'ui' && current.purpose !== 'publish') {
+        throw new SocialError('device-busy', 'Owned by UI')
+      }
       const existed = leases.delete(deviceId)
       return { released: existed }
     },
@@ -140,11 +149,19 @@ async function createBatchTestHarness({ healthDelayMs = 15, probeWdaReady = true
     openMediaPreview: async (sha256) => mediaStore.openMediaPreview(sha256),
   }
 
+  const loginFlow = createLoginFlowManager({
+    driver,
+    deviceDriver,
+    devicesStore,
+    accountsStore,
+  })
+
   const dispatcher = createSocialDispatcher({
     driver,
     devicesStore,
     deviceDriver,
     accountsStore,
+    loginFlow,
     riskController,
     publishOrchestrator,
     progressHub,
@@ -232,19 +249,52 @@ describe('device maintenance mode, bounded batch concurrency, and probe validati
       () => env.dispatcher.manageAccount({ action: 'launch_browser', accountId: acc.id }, { caller: 'ui' }),
       { code: 'device-in-maintenance' },
     )
+    // Blocks start_login onto maintenance device
+    await assert.rejects(
+      () => env.dispatcher.manageAccount({ action: 'start_login', accountId: acc.id }, { caller: 'agent' }),
+      { code: 'device-in-maintenance' },
+    )
+    // Blocks prepareDevicePublish even if device entered maintenance after preflight
+    const prepMaint = await prepareDevicePublish({
+      account: acc,
+      device: maintRes.device,
+      record: { platform: 'tiktok', media: [] },
+      deviceDriver: env.deviceDriver,
+      adapter: { studioUrl: 'https://www.tiktok.com/creator-center/upload' },
+    })
+    assert.equal(prepMaint.ok, false)
+    assert.equal(prepMaint.reasonCode, 'device-in-maintenance')
+
+    // Action update clearing maintenance ignores stale maintenanceReason in payload
+    const clearedViaUpdate = await env.dispatcher.manageDevices(
+      { action: 'update', deviceId: dev.id, maintenance: false, maintenanceReason: 'stale reason' },
+      { caller: 'ui' },
+    )
+    assert.equal(clearedViaUpdate.device.maintenance, false)
+    assert.equal(clearedViaUpdate.device.maintenanceReason, null)
+
+    // Agent entering maintenance passes lease.accountId cleanly for agent-owned interactive lease
+    env.deviceDriver.acquireLease({ deviceId: dev.id, accountId: acc.id, purpose: 'interactive', caller: 'agent' })
+    const agentMaint = await env.dispatcher.manageDevices(
+      { action: 'set_maintenance', deviceId: dev.id, maintenance: true, reason: 'Agent swap' },
+      { caller: 'agent' },
+    )
+    assert.equal(agentMaint.ok, true)
+    assert.equal(agentMaint.releasedLease, true)
+    assert.equal(env.deviceDriver.getLease(dev.id), null)
 
     // Blocks publish preflight before connecting
     let driverConnectCalled = false
     const preflight = await preflightDeviceTask({
       account: acc,
-      device: maintRes.device,
+      device: agentMaint.device,
       allAccounts: [acc],
-      allDevices: [maintRes.device],
+      allDevices: [agentMaint.device],
       deviceDriver: {
         ...env.deviceDriver,
         connect: async () => {
           driverConnectCalled = true
-          return { ok: true, wdaReady: true, device: maintRes.device }
+          return { ok: true, wdaReady: true, device: agentMaint.device }
         },
       },
       riskController: env.riskController,
@@ -255,9 +305,31 @@ describe('device maintenance mode, bounded batch concurrency, and probe validati
     assert.equal(preflight.reasonCode, 'device-in-maintenance')
     assert.equal(driverConnectCalled, false)
 
-    // Exit maintenance clears reason and restores usability
+    // Single remove requires confirm: true and succeeds when confirmed
+    const singleNeedConfirm = await env.dispatcher.manageDevices(
+      { action: 'remove', deviceId: dev.id, detachAccounts: true },
+      { caller: 'ui' },
+    )
+    assert.equal(singleNeedConfirm.ok, false)
+    assert.equal(singleNeedConfirm.error, 'confirmation-required')
+
+    const singleConfirmed = await env.dispatcher.manageDevices(
+      { action: 'remove', deviceId: dev.id, detachAccounts: true, confirm: true },
+      { caller: 'ui' },
+    )
+    assert.equal(singleConfirmed.ok, true)
+
+    // Exit maintenance assertion on a fresh device
+    const dev2 = await env.devicesStore.upsert({
+      provider: 'local',
+      os: 'ios',
+      transport: 'usb',
+      udid: '00008110-MAINT-02',
+      name: 'Maint Phone 2',
+    })
+    await env.dispatcher.manageDevices({ action: 'set_maintenance', deviceId: dev2.id, maintenance: true, reason: 'Check' }, { caller: 'ui' })
     const clearRes = await env.dispatcher.manageDevices(
-      { action: 'set_maintenance', deviceId: dev.id, maintenance: false },
+      { action: 'set_maintenance', deviceId: dev2.id, maintenance: false },
       { caller: 'ui' },
     )
     assert.equal(clearRes.device.maintenance, false)

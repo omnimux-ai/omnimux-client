@@ -730,7 +730,16 @@ export function createLoginFlowManager({
     if (!deviceId) {
       throw new SocialError('invalid-input', 'Please select or connect a local iOS device first')
     }
-    await devicesStore.getById(deviceId)
+    const dev = await devicesStore.getById(deviceId)
+    if (dev?.maintenance) {
+      throw new SocialError(
+        'device-in-maintenance',
+        dev.maintenanceReason
+          ? `设备「${dev.name || dev.id}」处于维护模式（${dev.maintenanceReason}），暂不可执行登录操作`
+          : `设备「${dev.name || dev.id}」处于维护模式，暂不可执行登录操作`,
+        { deviceId: dev.id },
+      )
+    }
     if (callerRole === 'agent') {
       const allAccounts = await accountsStore.list()
       assertDevicesAgentUsable(allAccounts, [deviceId], callerRole)

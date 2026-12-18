@@ -89,18 +89,6 @@
 
 - 输入范围：`DeviceScreenModal` 打开态且 `wdaReady=true`、`targetPlatform='tiktok'` 时点击 `launchApp` 按钮（`[data-screen-launch-app="true"]`），模拟 `/devices/:id/launch-app` 返回 `{ ok: true, bundleId: 'com.zhiliaoapp.musically' }`。
 - 性质：`DeviceScreenModal` 必须声明 `activeApp` / `setActiveApp` React 状态并在启动 App 或探测设备时安全更新前台应用标识，任何场景下不得触发 `setActiveApp is not defined` 或未捕获错误回调。
-- 属性用例：`plugins/plugins/omnimux-social/src/client/ios-device-ui.test.js` :: `safely updates activeApp in DeviceScreenModal when handleLaunchApp succeeds`
-- 撤回后失败：
-  ```text
-  node --test --test-name-pattern="safely updates activeApp" src/client/ios-device-ui.test.js
-  ✖ safely updates activeApp in DeviceScreenModal when handleLaunchApp succeeds (41.589667ms)
-  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
-  + [ 'setActiveApp is not defined' ]
-  - []
-  ```
-- 恢复后通过：
-  ```text
-  node --test --test-name-pattern="safely updates activeApp" src/client/ios-device-ui.test.js
-  ✔ safely updates activeApp in DeviceScreenModal when handleLaunchApp succeeds (42.8915ms)
-  ℹ tests 1 | pass 1 | fail 0
-  ```
+- 属性用例：`plugins/plugins/omnimux-social/src/client/ios-device-ui.test.js`
+- 撤回后失败：运行 `node --test --test-name-pattern="safely updates activeApp" src/client/ios-device-ui.test.js`，`safely updates activeApp in DeviceScreenModal when handleLaunchApp succeeds` 断言失败，收集到错误 `['setActiveApp is not defined']` 而预期 `[]`。
+- 恢复后通过：同一命令和输入在修复后全部通过（tests 1, pass 1, fail 0），退出码为 0。

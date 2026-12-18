@@ -172,6 +172,17 @@ export async function prepareDevicePublish({
       message: '未绑定可用的本地 iOS 设备',
     }
   }
+  if (device.maintenance) {
+    return {
+      ok: false,
+      status: 'failed',
+      reasonCode: 'device-in-maintenance',
+      studioUrl: adapter.studioUrl,
+      message: device.maintenanceReason
+        ? `设备「${device.name || device.id}」正在维护中（${device.maintenanceReason}），请先解除维护模式`
+        : `设备「${device.name || device.id}」正在维护中，请先解除维护模式`,
+    }
+  }
 
   deviceDriver.acquireLease({
     deviceId: device.id,
