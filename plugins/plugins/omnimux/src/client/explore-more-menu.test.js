@@ -311,13 +311,35 @@ describe('官方「更多」菜单内容', () => {
           assert.equal(typeof row.children, 'string', '非 Alpha 行内容仍是纯字符串（零变化）')
         }
       })
-      assert.deepEqual(alphaLabels, ['移动设备'], 'Alpha 项按菜单顺序命中')
+      assert.deepEqual(alphaLabels, [], '内置清单已归档移动设备，不含 Alpha 项')
       assert.deepEqual(plainLabels, ['图像生成', '视频剪辑'], '仅图像生成与视频剪辑保持非 Alpha 纯文本')
       assert.deepEqual(alphaLabels, TRUTH.filter((item) => isAlphaEntry(item.entryId)).map((item) => item.label), 'Alpha 项按菜单顺序命中')
       assert.deepEqual(plainLabels, TRUTH.filter((item) => !isAlphaEntry(item.entryId)).map((item) => item.label), '其余项不带标识')
-      assert.equal(menu.container.querySelectorAll('.omnimux-explore-more-alpha').length, alphaLabels.length)
+      assert.equal(menu.container.querySelectorAll('.omnimux-explore-more-alpha').length, 0)
     } finally {
       menu.cleanup()
+    }
+
+    // 动态注册的 Alpha 插件（如 omnimux-analytics）仍必须渲染行内 Alpha 标识与统一说明
+    const { dom, api } = loadMenuBundle()
+    try {
+      const registry = installRuntimeRegistry(dom, api)
+      const runtimeMenu = createMenuRenderer(dom, api, { onDismiss: () => {} })
+      const unregister = registry.registerExploreItem({
+        id: 'analytics',
+        label: '数据分析',
+        iconSvg: '<svg viewBox="0 0 16 16"></svg>',
+        tabId: 'omnimux-analytics:library',
+      })
+      await runtimeMenu.render()
+      const alphaBadges = runtimeMenu.container.querySelectorAll('.omnimux-explore-more-alpha')
+      assert.equal(alphaBadges.length, 1, '动态注册的 Alpha 项必须渲染行内标识')
+      assert.equal(alphaBadges.item(0)?.getAttribute('title'), ALPHA_DESCRIPTION)
+      assert.equal(runtimeMenu.container.querySelector('[data-omnimux-more-item="device"]'), null)
+      unregister()
+      runtimeMenu.unmount()
+    } finally {
+      closeMenuBundle(dom, api)
     }
   })
 
@@ -587,7 +609,6 @@ describe('更多菜单当前激活项绑定（D9）', () => {
           fc.constantFrom(
             { id: 'image-generation', zhLabel: '图像生成', expectedEn: 'Image Generation' },
             { id: 'clip', zhLabel: '视频剪辑', expectedEn: 'Video Editing' },
-            { id: 'device', zhLabel: '移动设备', expectedEn: 'Devices' },
             { id: 'custom-tool', zhLabel: '自定义工具', expectedEn: '自定义工具' },
           ),
           (lang, entry) => {

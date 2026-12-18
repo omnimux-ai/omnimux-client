@@ -22,9 +22,9 @@
  * 架构收敛（Architecture Convergence）：
  * 1. 排除核心常驻项：`omnimux-workflow`（项目）、`omnimux-assets`（资产库）、`omnimux-inspiration`（灵感社区）以及 inline 的新建项目，继续挂载在侧栏；
  * 2. 排除技能专家（`omnimux-market`，在底部 footer）；
- * 3. 其余所有插件（包括 Alpha 插件 analytics、social 以及垂直插件 video, products, device, clip, apps 等）全部收敛，不再作为独立行渲染在侧边栏；
+ * 3. 其余所有插件（包括 Alpha 插件 analytics 以及垂直插件 video, products, clip, apps 等）全部收敛，不再作为独立行渲染在侧边栏；
  * 4. 收敛项的渲染面是官方「更多」菜单（seat `sidebar.panellist.actions`，注册点在 `explore-more-menu.jsx`）：本模块只提供清单真源与激活委托，不再自绘侧栏行或浮动菜单；
- * 5. 清单严格按照产品 Spec 白名单（3 项内置：图像生成、视频剪辑、移动设备；社媒运营 `omnimux-social` 由插件动态注册为统一入口，内含账号矩阵/内容发布/数据分析/风控守卫/运行环境），带纯矢量 SVG 图标；旧 accounts / publish / pibrowse / forms / social-harvest / apps 已退役，数据分析独立入口已合并入社媒运营，产品库已并入资产库，均不再单列；
+ * 5. 清单严格按照产品 Spec 白名单（2 项内置：图像生成、视频剪辑；社媒运营 `omnimux-social` 由插件动态注册为统一入口，内含账号矩阵/内容发布/数据分析/风控守卫/运行环境/本地移动设备管理），带纯矢量 SVG 图标；旧 accounts / publish / pibrowse / forms / social-harvest / apps / device 已退役，数据分析独立入口已合并入社媒运营，产品库已并入资产库，均不再单列；
  * 6. 入口可见性按发布渠道区分：开发版（development）全部保留；正式版（production）只过滤 `isAlphaEntry()` 标为 Alpha 的测试版入口（含 `plugin-lifecycle.json` 与仓外内测入口补集）。
  */
 

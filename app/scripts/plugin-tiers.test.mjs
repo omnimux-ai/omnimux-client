@@ -58,6 +58,7 @@ describe('plugin release tiers', () => {
     assert.deepEqual(devOnlyPlugins(), [])
     assert.ok(tiers.retired.includes('omnimux-accounts'))
     assert.ok(tiers.retired.includes('omnimux-automation'))
+    assert.ok(tiers.retired.includes('omnimux-device'))
     assert.ok(tiers.retired.includes('omnimux-forms'))
     assert.ok(tiers.retired.includes('omnimux-pibrowse'))
     assert.ok(tiers.retired.includes('omnimux-publish'))

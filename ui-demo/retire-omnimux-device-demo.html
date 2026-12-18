@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="zh-CN" data-ds-theme-source="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>归档旧「移动设备」入口并统一至「社媒运营」前后对比演示</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #ffffff;
+    --dsw-alias-bg-layer-1: #f5f6f8;
+    --dsw-alias-bg-layer-2: #ffffff;
+    --dsw-alias-card-fill: #fafafa;
+    --dsw-specific-sidebar-fill: #f5f6f8;
+    --dsw-alias-label-primary: #111318;
+    --dsw-alias-label-secondary: #4a505a;
+    --dsw-alias-label-tertiary: #5a606b;
+    --dsw-alias-border-l1: rgba(17, 19, 24, 0.08);
+    --dsw-alias-border-l2: rgba(17, 19, 24, 0.12);
+    --dsw-alias-border-l3: rgba(17, 19, 24, 0.2);
+    --dsw-alias-interactive-bg-hover: rgba(17, 19, 24, 0.06);
+    --dsw-alias-interactive-bg-active: rgba(17, 19, 24, 0.11);
+    --dsw-alias-bg-mask-1: rgba(17, 19, 24, 0.14);
+    --dsw-alias-status-danger: #c62828;
+    --dsw-alias-status-success: #067647;
+    --dsw-alias-brand-primary: #111318;
+  }
+
+  body[data-ds-dark-theme] {
+    --dsw-alias-bg-base: #151517;
+    --dsw-alias-bg-layer-1: #1b1b1d;
+    --dsw-alias-bg-layer-2: #222225;
+    --dsw-alias-card-fill: #202024;
+    --dsw-specific-sidebar-fill: #1b1b1c;
+    --dsw-alias-label-primary: #f9fafb;
+    --dsw-alias-label-secondary: #cfd3d6;
+    --dsw-alias-label-tertiary: #a1a7b0;
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.08);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.13);
+    --dsw-alias-border-l3: rgba(255, 255, 255, 0.22);
+    --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+    --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+    --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.36);
+    --dsw-alias-status-danger: #ff7a70;
+    --dsw-alias-status-success: #47cd89;
+    --dsw-alias-brand-primary: #f9fafb;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .demo-bar {
+    position: sticky;
+    top: 0;
+    z-index: 200;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+    font-size: 13px;
+  }
+  .demo-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .demo-btn {
+    min-height: 40px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .demo-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+  .demo-btn.active {
+    background: var(--dsw-alias-interactive-bg-active);
+    border-color: var(--dsw-alias-border-l3);
+    color: var(--dsw-alias-label-primary);
+    font-weight: 500;
+  }
+
+  .stage {
+    padding: 20px 16px;
+    display: flex;
+    justify-content: center;
+  }
+  .shell {
+    width: 1080px;
+    max-width: 100%;
+    min-height: 600px;
+    display: flex;
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--dsw-alias-bg-base);
+    transition: width 180ms ease;
+  }
+  .shell.narrow {
+    width: 390px;
+  }
+
+  .nav-rail {
+    width: 52px;
+    flex: none;
+    background: var(--dsw-specific-sidebar-fill);
+    border-right: 1px solid var(--dsw-alias-border-l1);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 0;
+  }
+  .rail-top, .rail-bottom {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+  }
+  .rail-item {
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    position: relative;
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+  .rail-item:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+  .rail-item.active {
+    background: var(--dsw-alias-interactive-bg-active);
+    color: var(--dsw-alias-label-primary);
+  }
+  .rail-item[data-dead="true"] {
+    box-shadow: inset 0 0 0 1px var(--dsw-alias-status-danger);
+    color: var(--dsw-alias-status-danger);
+  }
+  .rail-divider {
+    width: 24px;
+    height: 1px;
+    background: var(--dsw-alias-border-l1);
+    margin: 4px auto;
+  }
+
+  .workbench {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 16px 18px;
+    gap: 14px;
+    background: var(--dsw-alias-bg-base);
+  }
+  .workbench-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .workbench-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.4;
+    text-wrap: balance;
+  }
+  .head-note {
+    font-size: 13px;
+    color: var(--dsw-alias-label-secondary);
+  }
+  .head-note[data-kind="dead"] {
+    color: var(--dsw-alias-status-danger);
+  }
+  .head-note[data-kind="ok"] {
+    color: var(--dsw-alias-status-success);
+  }
+
+  .stage-body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .shell.narrow .stage-body {
+    grid-template-columns: 1fr;
+  }
+  .more-menu {
+    width: 100%;
+    padding: 6px;
+    border-radius: 10px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    box-shadow: 0 10px 28px var(--dsw-alias-bg-mask-1);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .more-menu[hidden] {
+    display: none;
+  }
+  .menu-sep {
+    height: 1px;
+    margin: 4px 6px;
+    background: var(--dsw-alias-border-l1);
+  }
+  .menu-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 140ms ease;
+  }
+  .menu-row:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .menu-row[data-dead="true"] {
+    color: var(--dsw-alias-status-danger);
+  }
+  .menu-row[data-selected="true"] {
+    background: var(--dsw-alias-interactive-bg-active);
+    font-weight: 500;
+  }
+  .menu-alpha {
+    margin-left: auto;
+    padding: 0 6px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: 4px;
+    color: var(--dsw-alias-label-secondary);
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .preview-pane {
+    padding: 16px;
+    border-radius: 10px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-card-fill);
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .preview-pane h2 {
+    margin: 0 0 8px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .preview-desc {
+    margin: 0;
+    color: var(--dsw-alias-label-secondary);
+    text-wrap: pretty;
+  }
+  .preview-log {
+    margin: 12px 0 0;
+    padding: 12px;
+    border-radius: 8px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l1);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--dsw-alias-label-secondary);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  @media (max-width: 600px) {
+    .stage-body {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="demo-bar">
+    <div class="demo-controls">
+      <button type="button" class="demo-btn" data-mode-btn="before" aria-label="归档前（含旧移动设备入口）">归档前</button>
+      <button type="button" class="demo-btn active" data-mode-btn="after" aria-label="归档后（统一至社媒运营）">归档后</button>
+    </div>
+    <div class="demo-controls">
+      <button type="button" class="demo-btn active" data-theme-btn="light">浅色主题</button>
+      <button type="button" class="demo-btn" data-theme-btn="dark">深色主题</button>
+      <button type="button" class="demo-btn active" data-width-btn="desktop">桌面宽度</button>
+      <button type="button" class="demo-btn" data-width-btn="narrow" aria-label="窄屏 390px 视图">窄屏视图</button>
+      <button type="button" class="demo-btn active" id="toggle-menu-btn">收起菜单</button>
+    </div>
+  </div>
+
+  <main class="stage">
+    <div class="shell" id="shell" data-mode="after">
+      <aside class="nav-rail" aria-label="左侧固定导航轨">
+        <div class="rail-top">
+          <button type="button" class="rail-item" title="首页" aria-label="首页">
+            <svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.2 9 2.8l6.5 5.4"/><path d="M4.2 7.2V15h3.5v-4.2h2.6V15h3.5V7.2"/></svg>
+          </button>
+          <button type="button" class="rail-item active" id="more-trigger" title="更多" aria-label="更多">
+            <svg viewBox="0 0 18 18" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="9" r="1.4"/><circle cx="9" cy="9" r="1.4"/><circle cx="14" cy="9" r="1.4"/></svg>
+          </button>
+          <div class="rail-divider" aria-hidden="true"></div>
+          <div id="pinned-rail" style="display:flex;flex-direction:column;align-items:center;gap:6px;"></div>
+        </div>
+        <div class="rail-bottom">
+          <div class="rail-divider" aria-hidden="true"></div>
+          <button type="button" class="rail-item" id="remote-control-btn" title="远程控制" aria-label="远程控制">
+            <svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2.4" width="8" height="13.2" rx="2"/><circle cx="9" cy="12.6" r="0.8" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <button type="button" class="rail-item" id="settings-btn" title="账号设置" aria-label="账号设置">
+            <svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="6.2" r="2.7"/><path d="M3.6 14.8a5.4 5.4 0 0 1 10.8 0"/></svg>
+          </button>
+        </div>
+      </aside>
+
+      <section class="workbench">
+        <div class="workbench-head">
+          <h1 class="workbench-title" id="mode-heading">归档后已移除旧移动设备入口</h1>
+          <span class="head-note" id="action-status" data-kind="ok">等待操作</span>
+        </div>
+
+        <div class="stage-body">
+          <div class="more-menu" id="more-menu" role="menu" aria-label="更多菜单"></div>
+          <div class="preview-pane">
+            <h2 id="preview-title">导航验证结果</h2>
+            <p class="preview-desc" id="preview-desc">点击左侧更多菜单或底部远程控制图标，核对历史残留页签收编与统一入口行为。</p>
+            <pre class="preview-log" id="preview-log"></pre>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+<script>
+  const ICON_IMAGE = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2"/><circle cx="5.5" cy="6" r="1.2"/><path d="m2.5 12 3.8-3.8 2.6 2.6 2.2-2.2 2.4 2.4"/></svg>';
+  const ICON_CLIP = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.75"/><path d="M6.4 5.6v4.8L10.6 8 6.4 5.6Z" fill="currentColor" stroke="none"/></svg>';
+  const ICON_DEVICE = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="2"/><circle cx="8" cy="11.5" r="0.75" fill="currentColor" stroke="none"/></svg>';
+  const ICON_SOCIAL = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="3.5" r="2"/><circle cx="4" cy="8" r="2"/><circle cx="12" cy="12.5" r="2"/><path d="M5.7 7l4.6-2.5M5.7 9l4.6 2.5"/></svg>';
+  const ICON_TIKTOK = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5v7.2a2.7 2.7 0 1 1-2.1-2.6"/><path d="M9.5 4.2c1 1.2 2.2 1.8 3.8 1.9"/></svg>';
+  const ICON_PANEL = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2"/><path d="M1.75 6.25h12.5"/></svg>';
+
+  const PANELS = [
+    { id: 'plugins', label: '插件', panel: true },
+    { id: 'schedules', label: '自动化任务', panel: true }
+  ];
+
+  const BUILTIN_ITEMS_BEFORE = [
+    { id: 'image-generation', label: '图像生成', icon: ICON_IMAGE, tabId: 'omnimux:media-viewer' },
+    { id: 'clip', label: '视频剪辑', icon: ICON_CLIP, tabId: 'omnimux-clip:studio', dividerAfter: true },
+    { id: 'device', label: '移动设备', icon: ICON_DEVICE, tabId: 'omnimux-device:library', alpha: true, dead: true, dividerAfter: true }
+  ];
+
+  const BUILTIN_ITEMS_AFTER = [
+    { id: 'image-generation', label: '图像生成', icon: ICON_IMAGE, tabId: 'omnimux:media-viewer' },
+    { id: 'clip', label: '视频剪辑', icon: ICON_CLIP, tabId: 'omnimux-clip:studio', dividerAfter: true }
+  ];
+
+  const DYNAMIC_ITEMS = [
+    { id: 'social', label: '社媒运营（内测版）', icon: ICON_SOCIAL, tabId: 'omnimux-social:workbench', unifiedDevice: true },
+    { id: 'tiktok-selection', label: '跟爆选品（内测版）', icon: ICON_TIKTOK, tabId: 'omnimux-tiktok-selection:workbench' }
+  ];
+
+  const PINNED_STORAGE = ['clip', 'device'];
+  const state = { mode: 'after', menuOpen: true, selectedId: 'social' };
+
+  function currentItems() {
+    const builtins = state.mode === 'before' ? BUILTIN_ITEMS_BEFORE : BUILTIN_ITEMS_AFTER;
+    return [...builtins, ...DYNAMIC_ITEMS];
+  }
+
+  function handleActivate(item) {
+    state.selectedId = item.id;
+    const pill = document.getElementById('action-status');
+    const title = document.getElementById('preview-title');
+    const desc = document.getElementById('preview-desc');
+
+    if (item.dead) {
+      pill.dataset.kind = 'dead';
+      pill.textContent = '插件未加载';
+      title.textContent = '点击旧入口显示插件未加载';
+      desc.textContent = '仓内不存在 omnimux-device 插件源码，点击仅打开孤立页签。';
+    } else if (item.id === 'remote-control') {
+      pill.dataset.kind = 'ok';
+      pill.textContent = '已保留远程控制';
+      title.textContent = '底部远程控制保持独立可用';
+      desc.textContent = '左侧栏底部手机图标对应 Agents Anywhere 远程控制，不属于旧插件范围。';
+    } else if (item.unifiedDevice) {
+      pill.dataset.kind = 'ok';
+      pill.textContent = '设备功能已合入';
+      title.textContent = '社媒运营统一承载移动设备管理';
+      desc.textContent = '本地 iOS 设备发现、投屏控制、账号绑定登录与辅助发布已集中到账号环境与发布流程。';
+    } else {
+      pill.dataset.kind = 'ok';
+      pill.textContent = '已打开 ' + item.label;
+      title.textContent = '当前打开：' + item.label;
+      desc.textContent = item.panel
+        ? '通过官方面板通道切换至「' + item.label + '」。'
+        : '通过工作台路由打开「' + (item.tabId || item.id) + '」。';
+    }
+    render();
+  }
+
+  function render() {
+    const shell = document.getElementById('shell');
+    shell.dataset.mode = state.mode;
+    const items = currentItems();
+    const menu = document.getElementById('more-menu');
+    menu.hidden = !state.menuOpen;
+    menu.innerHTML = '';
+
+    for (const panel of PANELS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'menu-row';
+      if (state.selectedId === panel.id) btn.dataset.selected = 'true';
+      btn.innerHTML = ICON_PANEL + '<span>' + panel.label + '</span>';
+      btn.onclick = () => handleActivate(panel);
+      menu.appendChild(btn);
+    }
+
+    items.forEach((item, index) => {
+      if (index === 0 || (index > 0 && items[index - 1].dividerAfter)) {
+        const sep = document.createElement('div');
+        sep.className = 'menu-sep';
+        sep.setAttribute('role', 'separator');
+        menu.appendChild(sep);
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'menu-row';
+      if (item.dead) btn.dataset.dead = 'true';
+      if (state.selectedId === item.id) btn.dataset.selected = 'true';
+      btn.innerHTML = item.icon + '<span>' + item.label + '</span>' + (item.alpha ? '<span class="menu-alpha">Alpha</span>' : '');
+      btn.onclick = () => handleActivate(item);
+      menu.appendChild(btn);
+    });
+
+    const rail = document.getElementById('pinned-rail');
+    rail.innerHTML = '';
+    const resolvedPinned = PINNED_STORAGE
+      .map((id) => items.find((item) => item.id === id))
+      .filter(Boolean);
+    for (const entry of resolvedPinned) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rail-item';
+      btn.title = entry.label;
+      btn.setAttribute('aria-label', entry.label);
+      if (entry.dead) btn.dataset.dead = 'true';
+      btn.innerHTML = entry.icon;
+      btn.onclick = () => handleActivate(entry);
+      rail.appendChild(btn);
+    }
+
+    document.getElementById('mode-heading').textContent = state.mode === 'before'
+      ? '归档前包含旧移动设备入口'
+      : '归档后已移除旧移动设备入口';
+
+    document.getElementById('preview-log').textContent =
+      '内置白名单数：' + (state.mode === 'before' ? 3 : 2) + '\n' +
+      '历史固定记录：' + JSON.stringify(PINNED_STORAGE) + '\n' +
+      '当前渲染固定项：' + JSON.stringify(resolvedPinned.map((x) => x.id)) + '\n' +
+      '自动收编旧页签：omnimux-device:library, omnimux-device:workbench\n' +
+      '统一管理入口：omnimux-social:workbench';
+  }
+
+  document.querySelectorAll('[data-mode-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.mode = btn.dataset.modeBtn;
+      document.querySelectorAll('[data-mode-btn]').forEach((b) => b.classList.toggle('active', b === btn));
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const dark = btn.dataset.themeBtn === 'dark';
+      document.body.toggleAttribute('data-ds-dark-theme', dark);
+      document.querySelectorAll('[data-theme-btn]').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  document.querySelectorAll('[data-width-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const narrow = btn.dataset.widthBtn === 'narrow';
+      document.getElementById('shell').classList.toggle('narrow', narrow);
+      document.querySelectorAll('[data-width-btn]').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  document.getElementById('toggle-menu-btn').addEventListener('click', (event) => {
+    state.menuOpen = !state.menuOpen;
+    event.currentTarget.textContent = state.menuOpen ? '收起菜单' : '展开菜单';
+    event.currentTarget.classList.toggle('active', state.menuOpen);
+    render();
+  });
+
+  document.getElementById('remote-control-btn').addEventListener('click', () => {
+    handleActivate({ id: 'remote-control', label: '远程控制' });
+  });
+
+  render();
+</script>
+</body>
+</html>

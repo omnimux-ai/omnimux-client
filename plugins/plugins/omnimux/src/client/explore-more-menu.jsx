@@ -103,7 +103,6 @@ const isEnLocale = (doc) => Boolean((doc || (typeof document !== 'undefined' ? d
 const EN_MORE_ITEM_LABELS_BY_ID = {
   'image-generation': 'Image Generation',
   clip: 'Video Editing',
-  device: 'Devices',
 }
 export const localizeMoreLabel = (id, label, doc) => (isEnLocale(doc) && id && EN_MORE_ITEM_LABELS_BY_ID[id]) || label
 

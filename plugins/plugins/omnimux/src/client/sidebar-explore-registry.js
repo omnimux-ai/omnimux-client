@@ -21,7 +21,6 @@ export const ALPHA_DESCRIPTION = 'Alpha 内测：开发阶段优先完善非 Alp
  * 共享同一套 Alpha 判定与正式版渠道过滤。
  */
 const EXTERNAL_ALPHA_PLUGINS = new Set([
-  'omnimux-device',
   'omnimux-avatar',
 ])
 
@@ -79,8 +78,8 @@ export function isConvergedEntry(id) {
 }
 
 /**
- * 探索菜单项白名单（3 项内置：图像生成、视频剪辑、移动设备；社媒运营由 omnimux-social 动态注册，内含账号矩阵/内容发布/数据分析/风控守卫/运行环境）。
- * （legacy accounts / publish / pibrowse、自动化、任务表单、社交采收已退役/下线；数据分析独立入口已合并入社媒运营；产品库已并入资产库，均不再单列）
+ * 探索菜单项白名单（2 项内置：图像生成、视频剪辑；社媒运营由 omnimux-social 动态注册，内含账号矩阵、内容发布、数据分析、风控守卫、运行环境与本地 iOS 移动设备统一管理）。
+ * （legacy accounts / publish / pibrowse、自动化、任务表单、社交采收、移动设备 omnimux-device 已退役归档；数据分析独立入口已合并入社媒运营，产品库已并入资产库，均不再单列）
  * 统一带纯矢量 SVG 图标，严禁 Emoji、零冗余徽章、零副标题、零同义重复。
  * 产品库已并入资产库（specs/products-into-assets.spec.md），不再单独占一项。
  */
@@ -98,15 +97,6 @@ export const EXPLORE_MENU_ITEMS = [
     label: '视频剪辑',
     tabId: 'omnimux-clip:studio',
     iconSvg: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.75"/><path d="M6.4 5.6v4.8L10.6 8 6.4 5.6Z" fill="currentColor" stroke="none"/></svg>',
-    dividerAfter: true,
-  },
-  {
-    id: 'device',
-    pluginId: 'omnimux-device',
-    entryId: 'omnimux-device-entry',
-    label: '移动设备',
-    tabId: 'omnimux-device:library',
-    iconSvg: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="2"/><circle cx="8" cy="11.5" r="0.75" fill="currentColor" stroke="none"/></svg>',
     dividerAfter: true,
   },
 ]

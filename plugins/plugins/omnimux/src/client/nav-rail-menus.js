@@ -32,7 +32,6 @@ const EN_RAIL_LABELS = {
   '更多': 'More',
   '图像生成': 'Image Generation',
   '视频剪辑': 'Video Editing',
-  '移动设备': 'Devices',
 }
 const isEnRailLocale = (doc) => Boolean(doc?.documentElement?.lang?.toLowerCase().startsWith('en'))
 const localizeRailLabel = (label, doc) => (isEnRailLocale(doc) && EN_RAIL_LABELS[label]) || label
