@@ -28,6 +28,7 @@
     "retired": [
       "omnimux-accounts",
       "omnimux-automation",
+      "omnimux-device",
       "omnimux-forms",
       "omnimux-pibrowse",
       "omnimux-publish",

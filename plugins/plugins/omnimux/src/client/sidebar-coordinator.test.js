@@ -368,7 +368,7 @@ test('开发版：Alpha 内测项不挂 DOM，核心常驻项挂回侧栏', asyn
 test('发布渠道过滤：开发版保留全部入口，正式版只过滤 Alpha 测试版', () => {
   const dev = filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'development')
   assert.deepEqual(dev.map((item) => item.label), [
-    '图像生成', '视频剪辑', '移动设备',
+    '图像生成', '视频剪辑',
   ])
   const prod = filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'production')
   assert.deepEqual(prod.map((item) => item.label), ['图像生成', '视频剪辑'])
@@ -377,13 +377,14 @@ test('发布渠道过滤：开发版保留全部入口，正式版只过滤 Alph
   const localItems = [
     { id: 'social', label: '社媒运营（内测版）', tabId: 'omnimux-social:workbench' },
     { id: 'tiktok-selection', label: 'TikTok 选品（内测版）', tabId: 'omnimux-tiktok-selection:workbench' },
-    { id: 'device', label: '移动设备', tabId: 'omnimux-device:workbench' },
+    { id: 'analytics', label: '数据分析', tabId: 'omnimux-analytics:library' },
     { id: 'omnimux-clip', label: '视频剪辑', tabId: 'omnimux-clip:workbench' },
   ]
   assert.equal(isAlphaExploreItem(localItems[0]), false)
   assert.equal(isAlphaExploreItem(localItems[1]), false)
   assert.equal(isAlphaExploreItem(localItems[2]), true)
   assert.equal(isAlphaExploreItem(localItems[3]), false)
+  assert.equal(isAlphaExploreItem({ id: 'device', label: '移动设备', tabId: 'omnimux-device:library' }), false)
   assert.deepEqual(
     filterExploreItemsForChannel(localItems, 'production').map((item) => item.id),
     ['social', 'tiktok-selection', 'omnimux-clip'],
@@ -405,7 +406,7 @@ test('正式版渠道：Alpha 行注册不创建元素、不进收敛集合，�
       return document.createElement('button')
     },
   })
-  const alphaNames = ['analytics', 'device', 'avatar']
+  const alphaNames = ['analytics', 'avatar']
   const alphaDisposers = alphaNames.map(makeRow)
   let betaAndClipCreated = 0
   const disposeClip = ['clip', 'social', 'tiktok-selection'].map((name) => api.register({
@@ -445,8 +446,8 @@ test('侧栏全局 seam 暴露 Alpha 判定与统一说明，供插件自注册�
   assert.equal(api.isAlphaEntry('omnimux-influencer'), false, '角色工作台已升级至 Beta，不再列为 Alpha')
   assert.equal(api.isAlphaEntry('omnimux-bots'), false, 'Bots 已升级至 Beta，不再列为 Alpha')
   assert.equal(api.isAlphaEntry('omnimux-analytics'), true, 'omnimux-analytics 仍保留在 lifecycle Alpha 清单')
-  assert.equal(api.isAlphaEntry('omnimux-device'), true, '手机管理（omnimux-device）已列为 Alpha')
-  assert.equal(api.isAlphaEntry('omnimux-device-entry'), true, '手机管理入口 id 已列为 Alpha')
+  assert.equal(api.isAlphaEntry('omnimux-device'), false, '已归档的 omnimux-device 不再列为 Alpha')
+  assert.equal(api.isAlphaEntry('omnimux-device-entry'), false, '已归档的 omnimux-device 入口 id 不再列为 Alpha')
   assert.equal(api.isAlphaEntry('omnimux-social-harvest'), false, '社交采收（omnimux-social-harvest）已下线移除')
   assert.equal(api.isAlphaEntry('omnimux-forms'), false, '任务表单（omnimux-forms）已下线移除')
   assert.equal(api.isAlphaEntry('omnimux-avatar'), true, 'AI 网红工作室（omnimux-avatar）已列为 Alpha')

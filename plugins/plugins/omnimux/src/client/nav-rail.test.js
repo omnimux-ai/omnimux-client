@@ -776,22 +776,29 @@ describe('nav-rail 固定左侧导航轨', () => {
     const coordinator = installSidebarGlobal()
     const disposeActivation = installSidebarActivation({ document: doc, notify: () => {} })
     const disposeRail = installNavRail(doc)
+    let unregisterAnalytics = () => {}
     try {
       const section = doc.querySelector('[data-omnimux-rail-pinned-section="1"]')
       assert.ok(section)
       assert.equal(section.hidden, true, '无固定项时隐藏分隔线与快捷区')
 
-      // 预写入已固定：clip（内置工具）、async-tool（晚到动态插件）、panel:schedules（官方面板）、device（Alpha）
+      // 预写入已固定：clip（内置工具）、async-tool（晚到动态插件）、panel:schedules（官方面板）、analytics（Alpha）
       setReleaseChannelForTests('development')
+      unregisterAnalytics = coordinator.registerExploreItem({
+        id: 'analytics',
+        label: '数据分析',
+        iconSvg: '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M2 14h12"/></svg>',
+        tabId: 'omnimux-analytics:library',
+      })
       setPinnedMoreItem('clip', true)
       setPinnedMoreItem('async-tool', true)
       setPinnedMoreItem('panel:schedules', true)
-      setPinnedMoreItem('device', true)
+      setPinnedMoreItem('analytics', true)
 
       const listButtons = () => [...doc.querySelectorAll('.omnimux-nav-rail-pinned-list [data-omnimux-rail-pinned]')]
       assert.deepEqual(
         listButtons().map((b) => b.getAttribute('data-omnimux-rail-pinned')),
-        ['clip', 'panel:schedules', 'device'],
+        ['clip', 'panel:schedules', 'analytics'],
         '未注册的异步插件暂不渲染空白占位按钮',
       )
       assert.equal(section.hidden, false)
@@ -805,7 +812,7 @@ describe('nav-rail 固定左侧导航轨', () => {
       })
       assert.deepEqual(
         listButtons().map((b) => b.getAttribute('data-omnimux-rail-pinned')),
-        ['clip', 'async-tool', 'panel:schedules', 'device'],
+        ['clip', 'async-tool', 'panel:schedules', 'analytics'],
       )
 
       // 正式版过滤 Alpha 项，但保留持久化记录
@@ -815,7 +822,7 @@ describe('nav-rail 固定左侧导航轨', () => {
         listButtons().map((b) => b.getAttribute('data-omnimux-rail-pinned')),
         ['clip', 'async-tool', 'panel:schedules'],
       )
-      assert.ok(JSON.parse(win.localStorage.getItem(NAV_RAIL_PINNED_MORE_STORAGE_KEY)).includes('device'))
+      assert.ok(JSON.parse(win.localStorage.getItem(NAV_RAIL_PINNED_MORE_STORAGE_KEY)).includes('analytics'))
 
       // 点击已固定 clip → 一键打开并直接高亮左侧栏 clip 图标，互斥熄灭「更多」
       const clipBtn = doc.querySelector('[data-omnimux-rail-pinned="clip"]')
@@ -841,11 +848,13 @@ describe('nav-rail 固定左侧导航轨', () => {
       assert.equal(doc.querySelector('[data-omnimux-rail-item="more"]')?.getAttribute('data-active'), 'true')
 
       unregisterAsync()
+      unregisterAnalytics()
       setPinnedMoreItem('clip', false)
       setPinnedMoreItem('async-tool', false)
-      setPinnedMoreItem('device', false)
+      setPinnedMoreItem('analytics', false)
       assert.equal(section.hidden, true, '全部取消固定后自动隐藏分隔线与快捷区')
     } finally {
+      unregisterAnalytics()
       delete win.__omnimuxWorkbench
       disposeRail()
       disposeActivation()
@@ -1586,10 +1595,10 @@ describe('nav-rail 固定左侧导航轨', () => {
     // For either visible launch path to a registered tool, the real store opens that tab with GUI focus.
     const launch = fc.constantFrom('menu', 'pinned')
     const entry = fc.constantFrom(
-      { id: 'clip', tabId: 'omnimux-clip:studio' },
-      { id: 'device', tabId: 'omnimux-device:workbench' },
+      { id: 'clip', tabId: 'omnimux-clip:studio', dynamic: false },
+      { id: 'social', tabId: 'omnimux-social:workbench', dynamic: true },
     )
-    fc.assert(fc.property(launch, entry, (path, { id, tabId }) => {
+    fc.assert(fc.property(launch, entry, (path, { id, tabId, dynamic }) => {
       const { doc, win } = setupDom({ withOfficialMore: false })
       installSidebarGlobal()
       const opened = []
@@ -1597,7 +1606,18 @@ describe('nav-rail 固定左侧导航轨', () => {
       const trigger = doc.createElement('button')
       const store = createWorkbenchSidebarStore({ tabId, title: id })
       trigger.addEventListener('click', () => store.open())
-      const unregister = SIDEBAR_GLOBAL().register({ id: `omnimux-${id}-entry`, rank: 6, create: () => trigger })
+      const unregister = dynamic
+        ? SIDEBAR_GLOBAL().registerExploreItem({
+            id,
+            label: id,
+            iconSvg: '<svg viewBox="0 0 16 16"></svg>',
+            tabId,
+            action: () => {
+              store.open()
+              return true
+            },
+          })
+        : SIDEBAR_GLOBAL().register({ id: `omnimux-${id}-entry`, rank: 6, create: () => trigger })
       const disposeActivation = installSidebarActivation({ document: doc, notify: () => {} })
       const disposeRail = installNavRail(doc)
       try {
@@ -1618,7 +1638,7 @@ describe('nav-rail 固定左侧导航轨', () => {
         unregister()
         resetNavFixture()
       }
-    }), { seed: 511, numRuns: 8, examples: [['pinned', { id: 'clip', tabId: 'omnimux-clip:studio' }]] })
+    }), { seed: 511, numRuns: 8, examples: [['pinned', { id: 'clip', tabId: 'omnimux-clip:studio', dynamic: false }]] })
   })
 
   it('首页分栏打开触发同步 notifyWorkbenchChange 时先锁重入与 prevSplit，不发生栈溢出与重复点击', () => {
@@ -1736,12 +1756,12 @@ describe('nav-rail 固定左侧导航轨', () => {
   })
 
   it('restored pinned preferences render only supported entries in saved order', () => {
-    // For saved preferences containing retired apps interspersed with live pins, only the live pins can render and their order is preserved.
-    const livePins = fc.shuffledSubarray(['clip', 'image-generation', 'device'])
-    fc.assert(fc.property(livePins, fc.nat({ max: 3 }), (allowed, offset) => {
+    // For saved preferences containing retired apps/device interspersed with live pins, only the live pins can render and their order is preserved.
+    const livePins = fc.shuffledSubarray(['clip', 'image-generation'])
+    fc.assert(fc.property(livePins, fc.nat({ max: 2 }), (allowed, offset) => {
       const { win, doc } = setupDom()
       const insertion = Math.min(offset, allowed.length)
-      const saved = [...allowed.slice(0, insertion), 'apps', ...allowed.slice(insertion)]
+      const saved = [...allowed.slice(0, insertion), 'apps', 'device', ...allowed.slice(insertion)]
       win.localStorage.setItem(NAV_RAIL_PINNED_MORE_STORAGE_KEY, JSON.stringify(saved))
       const disposeActivation = installSidebarActivation({ document: doc, notify: () => {} })
       const disposeRail = installNavRail(doc)

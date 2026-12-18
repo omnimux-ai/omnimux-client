@@ -23,9 +23,9 @@ test('E2E: retired plugins have zero active UI/runtime entry while session-prefi
   assert.equal(Object.hasOwn(WORKBENCH_TAB_TITLE_FALLBACKS, 'omnimux-forms:tasks'), false)
   assert.equal(Object.hasOwn(WORKBENCH_TAB_TITLE_FALLBACKS_EN, 'omnimux-forms:tasks'), false)
 
-  assert.equal(EXPLORE_MENU_ITEMS.some((item) => item.pluginId === 'omnimux-forms' || item.pluginId === 'omnimux-social-harvest'), false)
+  assert.equal(EXPLORE_MENU_ITEMS.some((item) => item.pluginId === 'omnimux-forms' || item.pluginId === 'omnimux-social-harvest' || item.pluginId === 'omnimux-device'), false)
   assert.deepEqual(filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'development').map((item) => item.label), [
-    '图像生成', '视频剪辑', '移动设备',
+    '图像生成', '视频剪辑',
   ])
   assert.deepEqual(filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'production').map((item) => item.label), ['图像生成', '视频剪辑'])
   assert.equal(resolveExploreMenuItems().some((item) => item.pluginId === 'omnimux-forms' || item.pluginId === 'omnimux-social-harvest'), false)

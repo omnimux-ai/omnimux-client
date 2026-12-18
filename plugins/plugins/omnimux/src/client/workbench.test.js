@@ -544,6 +544,30 @@ test('sweepRetiredWorkbenchTabs: 自动关闭已退役的 accounts/publish/pibro
   assert.equal(closed.length, 3)
 })
 
+test('sweepRetiredWorkbenchTabs: 自动关闭已归档的 omnimux-device 残留 Tab，不误伤 omnimux-social 与活跃 Tab', () => {
+  const closed = []
+  const snapshot = {
+    sessionId: 's-retired-device-tabs',
+    state: makeState([
+      { id: 'tab:dev-lib', type: 'omnimux-device:library', title: '移动设备' },
+      { id: 'tab:dev-wb', type: 'omnimux-device:workbench', title: '移动设备' },
+      { id: 'tab:soc', type: 'omnimux-social:workbench', title: '社媒运营' },
+      { id: 'tab:ast', type: 'omnimux-assets:library', title: '资产库' },
+    ]),
+  }
+  const service = {
+    getSnapshot() { return snapshot },
+    closeTab(id, scope) { closed.push({ id, scope }) },
+  }
+  assert.equal(sweepRetiredWorkbenchTabs(service), 2)
+  assert.deepEqual(closed, [
+    { id: 'tab:dev-lib', scope: { sessionId: 's-retired-device-tabs' } },
+    { id: 'tab:dev-wb', scope: { sessionId: 's-retired-device-tabs' } },
+  ])
+  assert.equal(sweepRetiredWorkbenchTabs(service), 0)
+  assert.equal(closed.length, 2)
+})
+
 test('default seed cleanup is a safe no-op when storage or service capabilities are unavailable', () => {
   const win = setupWindow()
   const api = installWorkbenchGlobal(win)

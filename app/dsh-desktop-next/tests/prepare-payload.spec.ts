@@ -142,7 +142,7 @@ it('collects a complete production closure from the installed application for th
 
 it.each([
   { buildChannel: undefined, hostChannel: 'production', alphaEntries: [] },
-  { buildChannel: 'package-dev', hostChannel: 'development', alphaEntries: ['omnimux-device'] },
+  { buildChannel: 'package-dev', hostChannel: 'development', alphaEntries: ['analytics'] },
 ])('keeps the Host and More menu on the same channel for $hostChannel', async ({ buildChannel, hostChannel, alphaEntries }) => {
   const { root, desktop } = workspace()
   const hubSource = fileURLToPath(new URL('../../../plugins/plugins/omnimux/', import.meta.url))
@@ -175,8 +175,17 @@ it.each([
   // Evaluate the packaged menu with an empty registration list, before any profile overrides.
   const menu = bundle.match(/^\/\/ src\/plugin-lifecycle\.json\n[\s\S]+?(?=^\/\/ src\/client\/workbench\/workspace-layout-store\.js$)/m)
   expect(menu).not.toBeNull()
-  const entries = runInNewContext(`${menu![0]}\nJSON.stringify(resolveExploreMenuItems().filter(isAlphaExploreItem).map(item => item.pluginId))`)
-  expect(JSON.parse(entries)).toEqual(alphaEntries)
+  const entries = runInNewContext([
+    menu![0],
+    "const builtinAlpha = resolveExploreMenuItems().filter(isAlphaExploreItem).map(item => item.pluginId);",
+    "registerExploreItemRecord({ id: 'analytics', label: '数据分析', iconSvg: '<svg></svg>', tabId: 'omnimux-analytics:library' });",
+    "const runtimeAlpha = resolveExploreMenuItems().filter(isAlphaExploreItem).map(item => item.id);",
+    "JSON.stringify({ channel: RELEASE_CHANNEL, builtinAlpha, runtimeAlpha });",
+  ].join('\n'))
+  const parsed = JSON.parse(entries) as { channel: string; builtinAlpha: string[]; runtimeAlpha: string[] }
+  expect(parsed.channel).toBe(hostChannel)
+  expect(parsed.builtinAlpha).toEqual([])
+  expect(parsed.runtimeAlpha).toEqual(alphaEntries)
   expect(JSON.parse(readFileSync(join(preparedHub, marker), 'utf8')).channel).toBe(hostChannel)
   expect(JSON.parse(readFileSync(join(hub, marker), 'utf8')).channel).toBe('development')
   expect(readFileSync(join(hub, client), 'utf8')).toBe(readFileSync(join(hubSource, client), 'utf8'))

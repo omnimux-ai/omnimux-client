@@ -43,12 +43,12 @@ test('E2E: retired legacy social plugins have zero active entries while omnimux-
   assert.equal(STAGE_CSS_CLASS_MAP['omnimux-social'], 'omnimux-social-stage')
 
   assert.equal(
-    EXPLORE_MENU_ITEMS.some((item) => ['omnimux-accounts', 'omnimux-publish', 'omnimux-pibrowse'].includes(item.pluginId)),
+    EXPLORE_MENU_ITEMS.some((item) => ['omnimux-accounts', 'omnimux-publish', 'omnimux-pibrowse', 'omnimux-device'].includes(item.pluginId)),
     false,
   )
   assert.deepEqual(
     filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'development').map((item) => item.label),
-    ['图像生成', '视频剪辑', '移动设备'],
+    ['图像生成', '视频剪辑'],
   )
   assert.equal(isAlphaEntry('omnimux-social'), false)
   assert.equal(isAlphaEntry('omnimux-accounts'), false)
