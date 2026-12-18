@@ -92,33 +92,92 @@ export function mountMedia(ctx, opts) {
   }
 
   const destHint = kind === 'video'
-    ? 'Absolute file path for the mp4'
+    ? 'Absolute output mp4 path'
     : kind === 'audio'
-      ? 'Absolute file path for the audio'
-      : 'Absolute file path for the image'
+      ? 'Absolute output audio path'
+      : 'Absolute output image path'
+
+  const toolDescription = kind === 'audio'
+    ? 'Generate audio/speech to dest. Waits by default (mode live); synchronous speech returns live with dest. Pass task_id+dest to resume.'
+    : `Generate ${kind} to dest. Waits by default (mode live); wait=false returns taskId. Pass task_id+dest to resume.`
 
   const operationDescription = kind === 'video'
-    ? 'Contract operation id (e.g. text_to_video, first_frame, first_last_frame, video_multi_ref, digital_human). Required when the model has multiple listed ops or inputs are ambiguous; optional when uniquely inferable.'
-    : 'Contract operation id (e.g. text_to_video, first_frame, text_to_image). Required when the model has multiple listed ops or inputs are ambiguous; optional when uniquely inferable.'
+    ? 'Operation id (e.g. text_to_video, first_frame, first_last_frame, video_multi_ref, digital_human); required if ambiguous.'
+    : kind === 'image'
+      ? 'Operation id (e.g. text_to_image, image_edit); required if ambiguous.'
+      : 'Operation id (e.g. text_to_speech, text_to_music); required if ambiguous.'
   const referencesDescription = kind === 'video'
-    ? 'Additional typed media references. For reference-video generation (e.g. operation "video_multi_ref"), pass video entries as { type: "video", role: "reference", pathOrUrl } (local file path or URL; local files are hosted automatically). Check the model totalMaxDurationSec limit first and trim overlong clips via video_process(capability="video_trim") before submit.'
+    ? 'Typed media refs; for video_multi_ref use { type: "video", role: "reference", pathOrUrl }, checking totalMaxDurationSec and trimming via video_process(capability="video_trim") first.'
     : 'Additional typed media references.'
+
+  const mediaFields = kind === 'image'
+    ? {
+        image: { type: 'string', description: 'Reference image URL or data URI' },
+        aspectRatio: { type: 'string', description: 'Output aspect ratio' },
+        resolution: { type: 'string', description: 'Output resolution tier' },
+        size: { type: 'string', description: 'Image size tier' },
+        quality: { type: 'string', description: 'Image quality tier' },
+        n: { type: 'number', description: 'Image count' },
+        version: { type: 'string', description: 'Model variant (e.g. flare, sunburst)' },
+        complexity: { type: 'string', description: 'Detail complexity tier' },
+        background: { type: 'string', description: 'Background style (e.g. opaque, transparent)' },
+        outputFormat: { type: 'string', description: 'Output image format' },
+        webSearch: { type: 'boolean', description: 'Enable web_search when supported' },
+        nsfwCheck: { type: 'boolean', description: 'Enable content moderation' },
+      }
+    : kind === 'video'
+      ? {
+          duration: { type: 'number' },
+          image: { type: 'string', description: 'First/reference image URL or data URI' },
+          image_tail: { type: 'string', description: 'Last-frame image URL or data URI' },
+          audioTrack: {
+            type: 'object',
+            properties: {
+              type: { type: 'string' },
+              role: { type: 'string' },
+              pathOrUrl: { type: 'string' },
+            },
+            required: ['type', 'pathOrUrl'],
+            additionalProperties: false,
+            description: 'Audio track reference',
+          },
+          aspectRatio: { type: 'string', description: 'Output aspect ratio' },
+          resolution: { type: 'string', description: 'Output resolution tier' },
+          sound: { type: 'boolean', description: 'Generate synchronized sound' },
+          outputFormat: { type: 'string', description: 'Output container (e.g. mp4, mov)' },
+          referenceTaskType: { type: 'string', description: 'Reference/edit/extend video task type' },
+          generationType: { type: 'string', description: 'Frame/reference generation type' },
+          returnLastFrame: { type: 'boolean', description: 'Return generated final frame' },
+          webSearch: { type: 'boolean', description: 'Enable web_search when supported' },
+          nsfwCheck: { type: 'boolean', description: 'Enable content moderation' },
+          fileUrl: { type: 'string', description: 'Document URL for document_to_video' },
+          linkUrl: { type: 'string', description: 'Page URL for webpage_to_video' },
+          speech: { type: 'string', description: 'Spoken text for talking-head' },
+          audio: { type: 'string', description: 'Reference audio URL' },
+          voice: { type: 'string', description: 'Contract voice ID' },
+        }
+      : {
+          duration: { type: 'number' },
+          speech: { type: 'string', description: 'Spoken text' },
+          audio: { type: 'string', description: 'Reference audio URL' },
+          voice: { type: 'string', description: 'Contract voice ID' },
+          format: { type: 'string', description: 'Audio format: mp3, wav, pcm (default mp3)' },
+          style: { type: 'string', description: 'Music/audio style prompt' },
+          instrumental: { type: 'boolean', description: 'Instrumental only' },
+          speed: { type: 'number', description: 'Speech speed multiplier' },
+        }
 
   ctx.tools.register({
     name: toolName,
-    description:
-      `Generate one ${kind} to dest. Default waits until the file is on disk (mode live). wait false returns mode submitted plus taskId for asynchronous models; synchronous speech always returns mode live with dest. Pass task_id with dest to poll and download an existing task. Uses OMNIMUX_API_KEY / OMNIMUX_TOKEN.`,
+    description: toolDescription,
     parameters: objectParams({
-      prompt: { type: 'string', description: 'Prompt text. Required only when the selected model operation declares it.' },
+      prompt: { type: 'string', description: 'Prompt text when operation requires it' },
       dest: { type: 'string', required: true, description: destHint },
-      model: { type: 'string', description: 'Optional model ID. Omit to use the configured default or live gateway recommendation. Call omnimux_models_list to inspect available models and channel groups.' },
+      model: { type: 'string', description: 'Model ID; omit for default. See omnimux_models_list.' },
       operation: {
         type: 'string',
         description: operationDescription,
       },
-      duration: { type: 'number' },
-      image: { type: 'string', description: 'Reference image URL or data URI' },
-      image_tail: { type: 'string', description: 'Last-frame image URL or data URI for compatible video operations.' },
       references: {
         type: 'array',
         items: {
@@ -134,66 +193,30 @@ export function mountMedia(ctx, opts) {
         },
         description: referencesDescription,
       },
-      audioTrack: {
-        type: 'object',
-        properties: {
-          type: { type: 'string' },
-          role: { type: 'string' },
-          pathOrUrl: { type: 'string' },
-        },
-        required: ['type', 'pathOrUrl'],
-        additionalProperties: false,
-        description: 'Typed audio track for compatible video operations.',
-      },
-      aspectRatio: { type: 'string', description: 'Requested aspect ratio for compatible media operations.' },
-      resolution: { type: 'string', description: 'Requested resolution for compatible media operations.' },
-      ...(kind === 'image' ? {
-        size: { type: 'string', description: 'Requested image size tier when declared by the model contract.' },
-        quality: { type: 'string', description: 'Requested image quality tier when declared by the model contract.' },
-        n: { type: 'number', description: 'Requested number of generated images when supported by the model.' },
-        version: { type: 'string', description: 'Requested model variant version when declared (e.g. flare, sunburst).' },
-        complexity: { type: 'string', description: 'Requested reasoning/detail complexity tier when declared.' },
-        background: { type: 'string', description: 'Requested background style when declared (e.g. opaque, transparent).' },
-      } : {}),
-      sound: { type: 'boolean', description: 'Generate synchronized sound when the model supports it.' },
-      seed: { type: 'number', description: 'Generation seed when supported by the model.' },
-      watermark: { type: 'boolean', description: 'Watermark switch when supported by the model.' },
-      outputFormat: { type: 'string', description: 'Output container such as mp4 or mov.' },
-      referenceTaskType: { type: 'string', description: 'Explicit reference/edit/extend video task type.' },
-      generationType: { type: 'string', description: 'Explicit frame/reference video generation type.' },
-      returnLastFrame: { type: 'boolean', description: 'Return the generated final frame when supported.' },
-      webSearch: { type: 'boolean', description: 'Enable the documented web_search tool.' },
-      nsfwCheck: { type: 'boolean', description: 'Enable request content moderation when supported.' },
-      fileUrl: { type: 'string', description: 'Public document URL for document_to_video.' },
-      linkUrl: { type: 'string', description: 'Public login-free page URL for webpage_to_video.' },
-      speech: { type: 'string', description: 'Talking-head / spoken text. Optional.' },
-      audio: { type: 'string', description: 'Reference audio URL. Optional.' },
-      voice: { type: 'string', description: 'Voice ID from the selected model contract; omitted uses its default voice.' },
+      ...mediaFields,
+      seed: { type: 'number', description: 'Generation seed' },
+      watermark: { type: 'boolean', description: 'Watermark toggle' },
       strategy: {
         type: 'string',
         enum: ['auto', 'stability_first', 'cost_first'],
-        description: 'Routing strategy: auto (balanced default), stability_first (highest 24h stability SLA), cost_first (lowest points cost).',
+        description: 'Routing strategy',
       },
       group: {
         type: 'string',
-        description: 'Channel group from the current model catalog. Choose a group if the model has no usable default line.',
+        description: 'Channel group from model catalog',
       },
       allowed_groups: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Optional list of allowed channel groups to filter the candidate pool.',
+        description: 'Allowed channel group filter',
       },
-      ...(kind === 'audio' ? { format: { type: 'string', description: 'Speech audio format: mp3, wav or pcm. Default mp3.' } } : {}),
-      style: { type: 'string', description: 'Music/audio style prompt. Optional.' },
-      instrumental: { type: 'boolean', description: 'Instrumental only music generation. Optional.' },
-      speed: { type: 'number', description: 'Speech speed multiplier. Optional.' },
-      wait: { type: 'boolean', description: 'If false, return after submit. Default true.' },
-      dry_run: { type: 'boolean', description: 'When true, validate parameters and derive estimated points without charging or sending upstream requests.' },
-      max_points: { type: 'number', description: 'Optional hard ceiling on estimated points. Submission is rejected before sending if estimated points exceed this limit.' },
-      allow_unknown_cost: { type: 'boolean', description: 'Allow submission with max_points even when the gateway pricing snapshot has no single numeric estimate.' },
-      request_key: { type: 'string', description: 'Optional idempotency key for deduplicating retries of the same intent.' },
-      task_id: { type: 'string', description: 'Resume poll and download; skips submit and initial asset guard' },
-      task_ref: { type: 'string', description: 'Opaque task reference issued by the hub on submit; resumes poll and download.' },
+      wait: { type: 'boolean', description: 'Wait for completion (default true)' },
+      dry_run: { type: 'boolean', description: 'Validate and quote points without charging or submitting' },
+      max_points: { type: 'number', description: 'Reject if estimated points exceed limit' },
+      allow_unknown_cost: { type: 'boolean', description: 'Allow max_points when estimate is unavailable' },
+      request_key: { type: 'string', description: 'Idempotency key' },
+      task_id: { type: 'string', description: 'Existing task ID to resume polling' },
+      task_ref: { type: 'string', description: 'Opaque task ref to resume polling' },
     }),
     output: jsonOut,
     async execute(args, exec) {

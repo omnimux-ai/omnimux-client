@@ -128,6 +128,8 @@ ${indentedPersona}
       name: '@deepseek-ai/dsh-compaction-basic'
       config:
         compactionRetries: 0
+        headroomTokens: 24576
+        maxTokens: 24576
 
     - id: command-compact
       name: '@deepseek-ai/dsh-command-compact'

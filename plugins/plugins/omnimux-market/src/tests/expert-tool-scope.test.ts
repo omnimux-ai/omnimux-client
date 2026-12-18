@@ -472,5 +472,7 @@ test('market expert dynamic preset configures compactionRetries: 0 on compaction
     assert.ok(basic, `${preset.id} must include compaction-basic`)
     assert.equal(basic.name, '@deepseek-ai/dsh-compaction-basic')
     assert.equal(basic.config?.compactionRetries, 0, `${preset.id} must set compactionRetries: 0`)
+    assert.equal(basic.config?.headroomTokens, 24576, `${preset.id} must set headroomTokens: 24576`)
+    assert.equal(basic.config?.maxTokens, 24576, `${preset.id} must set maxTokens: 24576`)
   }
 })

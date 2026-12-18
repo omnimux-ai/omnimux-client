@@ -29,6 +29,7 @@ import {
   bindingArgs,
   boolean,
   choices,
+  clipEditModelOperations,
   clipMediaSelectorFields,
   draftArgs,
   editUnion,
@@ -216,9 +217,9 @@ export function createClipTools({
     live,
   })
 
-  function tool(name, description, timeoutMs, fields, run, output = jsonOut) {
+  function tool(name, description, timeoutMs, fields, run, output = jsonOut, modelFields = undefined) {
     const validationSchema = objectParams(fields)
-    return { name, description, timeoutMs, parameters: toHarnessParameters(validationSchema), output, async execute(args, exec) {
+    return { name, description, timeoutMs, parameters: toHarnessParameters(objectParams(modelFields ?? fields)), output, async execute(args, exec) {
       validateValue(args, validationSchema, name)
       return run(args, exec)
     } }
@@ -459,6 +460,14 @@ export function createClipTools({
             signal: exec?.signal,
           }),
         })
+      }, jsonOut, {
+        ...targetArgs,
+        ...revisionArgs,
+        description: required(string(300)),
+        operations: clipEditModelOperations,
+        draft: draftArgs,
+        validateOnly: boolean,
+        confirmDestructive: boolean,
       }),
     tool('clip_view', 'Control playback and selection in the visible editor. seek uses toSec and select_clips uses clipIds.', 12_000,
       { ...targetArgs, action: required(choices('seek', 'play', 'pause', 'select_clips')), toSec: seconds, fromSec: seconds,
