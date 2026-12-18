@@ -3,7 +3,7 @@
  * 纯函数、无 React 依赖，供组件、工具栏与 node:test 共用。
  */
 
-import { detectPlatformFromUrl } from 'dsh-ui-kit/social-platforms';
+import { detectPlatformFromUrl, extractWeChatChannelsCode } from 'dsh-ui-kit/social-platforms';
 
 export interface SupportedSocialPlatform {
   key: string;
@@ -30,14 +30,14 @@ export const SUPPORTED_SOCIAL_PLATFORMS: readonly SupportedSocialPlatform[] = Ob
     key: 'kuaishou',
     name: '快手',
     patterns: [
-      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:www\.|v\.|m\.)?(?:kuaishou|kwai)\.com\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
+      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:www\.|v\.|m\.)?(?:kuaishou|kwai|chenzhongtech|gifshow)\.com\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
     ],
   },
   {
     key: 'xiaohongshu',
     name: '小红书',
     patterns: [
-      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:www\.)?(?:xiaohongshu\.com|xhslink\.com)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
+      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:www\.)?(?:xiaohongshu\.com|xhslink\.(?:com|cn))\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
     ],
   },
   {
@@ -65,14 +65,14 @@ export const SUPPORTED_SOCIAL_PLATFORMS: readonly SupportedSocialPlatform[] = Ob
     key: 'instagram',
     name: 'Instagram',
     patterns: [
-      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:www\.|m\.)?instagram\.com\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
+      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:(?:www\.|m\.)?instagram\.com|instagr\.am)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
     ],
   },
   {
     key: 'wechat_channels',
     name: '视频号',
     patterns: [
-      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:channels\.weixin\.qq\.com|weixin\.qq\.com)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
+      /(?:https?:\/\/)?(?<![A-Za-z0-9.-])(?:channels\.weixin\.qq\.com|weixin\.qq\.com\/sph)\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i,
     ],
   },
 ]);
@@ -137,6 +137,7 @@ export function extractSocialVideoUrl(text: unknown): ExtractedSocialVideoUrl | 
     try {
       const host = new URL(candidateUrl).hostname.toLowerCase();
       if (host !== 'channels.weixin.qq.com' && host !== 'weixin.qq.com') return null;
+      if (host === 'weixin.qq.com' && !extractWeChatChannelsCode(candidateUrl)) return null;
     } catch {
       return null;
     }

@@ -855,3 +855,103 @@ describe('rival-identity: douyin and xiaohongshu (six-platform classification, #
     assert.deepEqual(Array.from(RIVAL_PLATFORMS).slice(4), ['douyin', 'xiaohongshu'])
   })
 })
+
+describe('rival-identity: upstream 9-platform content compatibility & short-link fixes (#1075)', () => {
+  it('classifies all newly supported upstream video/short-link/share-text forms as content', () => {
+    const cases = [
+      ['https://weixin.qq.com/sph/AB6yttD4dj', 'wechat-channels'],
+      ['看看视频号作品 https://weixin.qq.com/sph/AB6yttD4dj ！', 'wechat-channels'],
+      ['https://vt.tiktok.com/ZS2abc123/', 'tiktok'],
+      ['https://vm.tiktok.com/ZM8abc123/', 'tiktok'],
+      ['https://www.tiktok.com/t/ZT8abc123/', 'tiktok'],
+      ['https://www.xiaohongshu.com/user/profile/5f3a1b2c3d4e5f60718293a4/66abcdef0123456789abcdef?xsec_token=tok', 'xiaohongshu'],
+      ['https://xhslink.cn/o/abc123', 'xiaohongshu'],
+      ['https://www.douyin.com/user/MS4wLjABAAAA123?modal_id=7321234567890123456', 'douyin'],
+      ['5.38 复制打开抖音 https://v.douyin.com/iJabc123/ 复制此链接！', 'douyin'],
+      ['https://www.kuaishou.com/short-video/3xabcde987654', 'kuaishou'],
+      ['https://www.chenzhongtech.com/fw/photo/3xabcde987654', 'kuaishou'],
+      ['https://www.gifshow.com/photo/3xabcde987654', 'kuaishou'],
+      ['https://v.kuaishou.com/aBc123', 'kuaishou'],
+      ['https://www.kuaishou.com/f/X-abc123', 'kuaishou'],
+      ['https://www.bilibili.com/video/BV1xx411c7mD', 'bilibili'],
+      ['https://www.bilibili.com/video/BV1xx411c7mD?p=2', 'bilibili'],
+      ['https://www.bilibili.com/video/av170001/', 'bilibili'],
+      ['https://b23.tv/ab12CD', 'bilibili'],
+      ['https://instagr.am/reel/CxYz123ab/', 'instagram'],
+      ['https://x.com/i/web/status/1234567890123456789', 'x'],
+    ]
+
+    for (const [input, expectedPlatform] of cases) {
+      const res = detectInputKind(input)
+      assert.equal(res.kind, 'content', input)
+      assert.equal(res.platform, expectedPlatform, input)
+      assert.equal(parseRivalIdentity(input), null, input)
+    }
+  })
+
+  it('rejects unsupported wechat/bare-home/invalid-page inputs as unknown (fail-closed)', () => {
+    const rejected = [
+      'https://mp.weixin.qq.com/s/abcdef123456',
+      'https://weixin.qq.com/',
+      'https://weixin.qq.com/other/AB6yttD4dj',
+      'https://channels.weixin.qq.com/web/pages/feed',
+      'https://www.kuaishou.com/',
+      'https://www.bilibili.com/',
+      'https://space.bilibili.com/12345',
+      'https://www.bilibili.com/video/BV1xx411c7mD?p=0',
+      'https://www.bilibili.com/video/BV1xx411c7mD?p=1000',
+      'https://instagr.am/somehandle',
+      'https://www.facebook.com/watch/?v=123456789',
+      'https://www.threads.net/@creator',
+    ]
+
+    for (const url of rejected) {
+      const res = detectInputKind(url)
+      assert.equal(res.kind, 'unknown', url)
+      assert.equal(parseRivalIdentity(url), null, url)
+    }
+  })
+
+  it('property (seed=1075): deterministic classification invariants hold across valid 9-platform inputs and rejected shapes', () => {
+    let state = 1075
+    const nextInt = (max) => {
+      state = (state * 1664525 + 1013904223) >>> 0
+      return state % max
+    }
+    const randCode = (len, alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789_-') => {
+      let out = ''
+      for (let i = 0; i < len; i += 1) out += alphabet.charAt(nextInt(alphabet.length))
+      return out
+    }
+    const randDigits = (len) => {
+      let out = ''
+      for (let i = 0; i < len; i += 1) out += String(1 + nextInt(9))
+      return out
+    }
+
+    for (let i = 0; i < 60; i += 1) {
+      const sphCode = randCode(6 + (i % 10), 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-')
+      const digits19 = randDigits(19)
+      const note24 = randCode(24, '0123456789abcdef')
+      const ksCode = randCode(12, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-')
+      const bvSuffix = randCode(10, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789')
+      const ttShort = randCode(8, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789')
+      const validUrls = [
+        `https://weixin.qq.com/sph/${sphCode}`,
+        `https://www.douyin.com/user/MS4wLjAB${sphCode}?modal_id=${digits19}`,
+        `https://www.xiaohongshu.com/user/profile/5f3a1b2c3d4e5f60718293a4/${note24}`,
+        `https://www.kuaishou.com/short-video/${ksCode}`,
+        `https://www.bilibili.com/video/BV${bvSuffix}?p=${(i % 9) + 1}`,
+        `https://vt.tiktok.com/${ttShort}/`,
+        `https://instagr.am/reel/${ksCode}/`,
+        `https://x.com/i/web/status/${digits19}`,
+      ]
+      for (const target of validUrls) {
+        assert.equal(detectInputKind(target).kind, 'content', target)
+        assert.equal(detectInputKind(`分享 ${target} ，请查看`).kind, 'content', target)
+      }
+      assert.equal(detectInputKind(`https://mp.weixin.qq.com/s/${sphCode}`).kind, 'unknown')
+      assert.equal(detectInputKind(`https://channels.weixin.qq.com/sph/${sphCode}`).kind, 'unknown')
+    }
+  })
+})

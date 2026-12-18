@@ -75,6 +75,8 @@ describe('official social-seams & mount modularization', () => {
         'omnimuxAnalytics',
       ],
     )
+    assert.equal(typeof enabled.provided.get('socialData').fetch, 'function')
+    assert.equal(typeof enabled.provided.get('socialData').fetchVideo, 'function')
     assert.equal(enabled.names.length, 42)
     assert.equal(enabled.names[0], 'omnimux_social_data')
     assert.equal(enabled.names[19], 'omnimux_accounts_list')

@@ -53,9 +53,19 @@ export { RIVAL_TOOL_NAMES }
  * so the cloud call is skipped and the user gets an actionable message instead
  * of an internal `unsupported social data pair …` error.
  */
-const SUPPORTED_CLOUD_PLATFORMS = new Set(['tiktok', 'instagram', 'youtube', 'x'])
+const SUPPORTED_CLOUD_PLATFORMS = new Set([
+  'tiktok',
+  'instagram',
+  'youtube',
+  'x',
+  'douyin',
+  'xiaohongshu',
+  'kuaishou',
+  'bilibili',
+  'wechat-channels',
+])
 
-const SUPPORTED_PLATFORM_HINT = 'TikTok / Instagram / YouTube / X'
+const SUPPORTED_PLATFORM_HINT = 'TikTok / Instagram / YouTube / X / 抖音 / 小红书 / 快手 / 哔哩哔哩 / 微信视频号'
 
 /**
  * Human-readable label for a platform slug, falling back to the slug itself.
@@ -573,7 +583,10 @@ export function apply(ctx) {
     description: 'Search local and cloud inspiration items by keyword, platform, tag, or favorites.',
     parameters: objectParams({
       query: { type: 'string', description: 'Search term for title, content, hook or tags' },
-      platform: { type: 'string', description: 'tiktok | instagram | youtube | x' },
+      platform: {
+        type: 'string',
+        description: 'tiktok | instagram | youtube | x | douyin | xiaohongshu | kuaishou | bilibili | wechat-channels',
+      },
       type: { type: 'string', description: 'video | image | link' },
       tag: { type: 'string', description: 'Filter by specific tag' },
       is_favorite: { type: 'boolean', description: 'Only return favorite items' },
@@ -639,7 +652,11 @@ export function apply(ctx) {
     name: 'inspiration_create',
     description: 'Save a social media video URL to the local inspiration library with automatic media download. For instant video breakdown and shots analysis, use video_analyze.',
     parameters: objectParams({
-      url: { type: 'string', required: true, description: 'Social URL (TikTok, Instagram, YouTube, X)' },
+      url: {
+        type: 'string',
+        required: true,
+        description: 'Social URL or share text (TikTok, Instagram, YouTube, X, Douyin, Xiaohongshu, Kuaishou, Bilibili, WeChat Channels)',
+      },
       tags: { type: 'array', items: { type: 'string' }, description: 'Custom tags' },
       auto_analyze: { type: 'boolean', description: 'Run AI five-dimension deconstruction (default true)' },
     }),

@@ -489,3 +489,161 @@ describe('social data catalog', () => {
     assert.equal(resolveSocialDataModel({ platform: 'tiktok', capability: 'creator_search_trend', id: 'qid_123' }).model, 'tiktok-creator-search-trend')
     assert.equal(resolveSocialDataModel({ platform: 'tiktok', capability: 'creator_search_videos', query: 'fitness' }).model, 'tiktok-creator-search-videos')
   })
+
+describe('research video routing and fallback in fetchSocialData', () => {
+  it('routes all 5 primary research platforms and dialect aliases to POST /api/research/v1/video', async () => {
+    const cases = [
+      ['wechat-channels', 'https://weixin.qq.com/sph/AB6yttD4dj', 'wechat-channels'],
+      ['wechat_channels', 'https://weixin.qq.com/sph/AB6yttD4dj', 'wechat-channels'],
+      ['douyin', 'https://v.douyin.com/iJabc123/', 'douyin'],
+      ['xiaohongshu', 'https://xhslink.cn/o/abc123', 'xiaohongshu'],
+      ['xhs', 'https://www.xiaohongshu.com/user/profile/u1/64a1b2c3d4e5f6a7b8c9d0e1', 'xiaohongshu'],
+      ['kuaishou', 'https://www.kuaishou.com/short-video/3xabcde987654', 'kuaishou'],
+      ['bilibili', 'https://www.bilibili.com/video/BV1xx411c7mD?p=2', 'bilibili'],
+    ]
+
+    for (const [platform, url, expectedPlatform] of cases) {
+      const patCalls = []
+      const skCalls = []
+      const client = {
+        siteBaseUrl: 'https://omnimux.ai',
+        async withSk(path, opts) {
+          skCalls.push({ path, opts })
+          throw new Error('must not call withSk')
+        },
+        async withPat(path, opts) {
+          patCalls.push({ path, opts })
+          return {
+            success: true,
+            data: {
+              platform: expectedPlatform,
+              id: 'id_1',
+              url,
+              title: `样本 ${expectedPlatform}`,
+              download_url: `/api/research/v1/media?p=${expectedPlatform}&t=video&s=sig`,
+              cover_url: `/api/research/v1/media?p=${expectedPlatform}&t=image&s=cov`,
+            },
+          }
+        },
+      }
+      const res = await fetchSocialData(client, { platform, capability: 'video', url })
+      assert.equal(skCalls.length, 0)
+      assert.equal(patCalls.length, 1)
+      assert.equal(patCalls[0].path, '/api/research/v1/video')
+      assert.equal(patCalls[0].opts.body.url, url)
+      assert.equal(res.source, 'research-video')
+      assert.equal(res.platform, expectedPlatform)
+      assert.equal(res.data.download_url, `https://omnimux.ai/api/research/v1/media?p=${expectedPlatform}&t=video&s=sig`)
+    }
+
+    // Account/search capabilities for research platforms stay unsupported cleanly
+    await assert.rejects(
+      () => fetchSocialData({ withSk: async () => ({}), withPat: async () => ({}) }, { platform: 'douyin', capability: 'user', id: 'u1' }),
+      (err) => err instanceof OmnimuxError && err.code === 'omnimux-invalid-request',
+    )
+  })
+
+  it('routes TikTok short links and instagr.am links to research-video first when PAT is signed in', async () => {
+    for (const [platform, capability, url] of [
+      ['tiktok', 'video', 'https://vt.tiktok.com/ZS2abc123/'],
+      ['tiktok', 'video', 'https://vm.tiktok.com/ZM8abc123/'],
+      ['tiktok', 'video', 'https://www.tiktok.com/t/ZT8abc123/'],
+      ['instagram', 'post', 'https://instagr.am/reel/C1234567890/'],
+    ]) {
+      const seenPat = []
+      const res = await fetchSocialData({
+        siteBaseUrl: 'https://omnimux.ai',
+        async withSk() {
+          throw new Error('must not call withSk when withPat succeeds')
+        },
+        async withPat(path, opts) {
+          seenPat.push({ path, opts })
+          return {
+            success: true,
+            data: {
+              platform,
+              url,
+              title: '短链解析成功',
+              download_url: '/api/research/v1/media?p=tiktok&t=video&s=ok',
+            },
+          }
+        },
+      }, { platform, capability, url })
+      assert.equal(seenPat.length, 1)
+      assert.equal(res.source, 'research-video')
+      assert.equal(res.data.title, '短链解析成功')
+    }
+  })
+
+  it('falls back to research-video on recoverable withSk errors while preserving original error when PAT also fails', async () => {
+    const recovered = await fetchSocialData({
+      siteBaseUrl: 'https://omnimux.ai',
+      async withSk() {
+        throw new OmnimuxError('omnimux-unconfigured', 'set OMNIMUX_API_KEY')
+      },
+      async withPat() {
+        return {
+          success: true,
+          data: {
+            platform: 'instagram',
+            url: 'https://www.instagram.com/reel/C1234567890/',
+            title: 'IG 兜底成功',
+            download_url: '/api/research/v1/media?p=instagram&t=video&s=ig',
+          },
+        }
+      },
+    }, { platform: 'instagram', capability: 'post', url: 'https://www.instagram.com/reel/C1234567890/' })
+    assert.equal(recovered.source, 'research-video')
+    assert.equal(recovered.data.title, 'IG 兜底成功')
+
+    // TikTok photo posts must NOT fall back to research video endpoint
+    let patCalledForPhoto = false
+    await assert.rejects(
+      () => fetchSocialData({
+        siteBaseUrl: 'https://omnimux.ai',
+        async withSk() {
+          throw new OmnimuxError('CHANNEL_UNAVAILABLE', 'unavailable', { status: 503, retryable: true })
+        },
+        async withPat() {
+          patCalledForPhoto = true
+          return { success: true, data: {} }
+        },
+      }, { platform: 'tiktok', capability: 'video', url: 'https://www.tiktok.com/@u/photo/7555186216296008990' }),
+      (err) => err instanceof OmnimuxError && err.code === 'CHANNEL_UNAVAILABLE',
+    )
+    assert.equal(patCalledForPhoto, false)
+
+    // When PAT is unauthenticated, preserve the original withSk error code/message
+    await assert.rejects(
+      () => fetchSocialData({
+        siteBaseUrl: 'https://omnimux.ai',
+        async withSk() {
+          throw new OmnimuxError('omnimux-unconfigured', 'set OMNIMUX_API_KEY')
+        },
+        async withPat() {
+          throw new OmnimuxError('needs-omnimux', 'sign in')
+        },
+      }, { platform: 'tiktok', capability: 'video', url: 'https://www.tiktok.com/@u/video/7555186216296008990' }),
+      (err) => err instanceof OmnimuxError && err.code === 'omnimux-unconfigured',
+    )
+
+    // Non-recoverable withSk errors must NOT trigger research fallback
+    for (const nonRetryCode of ['quota-exceeded', 'client-version-too-old', 'needs-omnimux']) {
+      let patCalled = false
+      await assert.rejects(
+        () => fetchSocialData({
+          siteBaseUrl: 'https://omnimux.ai',
+          async withSk() {
+            throw new OmnimuxError(nonRetryCode, `error:${nonRetryCode}`)
+          },
+          async withPat() {
+            patCalled = true
+            return { success: true, data: {} }
+          },
+        }, { platform: 'tiktok', capability: 'video', url: 'https://www.tiktok.com/@u/video/7555186216296008990' }),
+        (err) => err instanceof OmnimuxError && err.code === nonRetryCode,
+      )
+      assert.equal(patCalled, false, `${nonRetryCode} must not fall back to withPat`)
+    }
+  })
+})

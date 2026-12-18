@@ -14,6 +14,8 @@ const KNOWN_PLATFORMS = new Set<SocialCardPlatform>([
   "bilibili",
   "xiaohongshu",
   "douyin",
+  "kuaishou",
+  "wechat-channels",
   "threads",
   "linkedin",
   "substack",
@@ -100,7 +102,7 @@ export function resolveSocialCardArchetype(item: SocialPostCardItem): SocialCard
     return "article";
   }
 
-  if (platform === "tiktok" || platform === "douyin") {
+  if (platform === "tiktok" || platform === "douyin" || platform === "kuaishou" || platform === "wechat-channels") {
     return "short-video";
   }
 

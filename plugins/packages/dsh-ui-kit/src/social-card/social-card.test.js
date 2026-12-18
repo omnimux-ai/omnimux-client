@@ -62,6 +62,36 @@ describe('dsh-ui-kit/social-card archetype resolution', () => {
 
     assert.equal(
       resolveSocialCardArchetype({
+        id: 'dy-1',
+        platform: 'douyin',
+        mediaType: 'video',
+        sourceUrl: 'https://www.douyin.com/video/7123456789012345678',
+      }),
+      'short-video',
+    )
+
+    assert.equal(
+      resolveSocialCardArchetype({
+        id: 'ks-1',
+        platform: 'kuaishou',
+        mediaType: 'video',
+        sourceUrl: 'https://www.kuaishou.com/short-video/3xabcde987654',
+      }),
+      'short-video',
+    )
+
+    assert.equal(
+      resolveSocialCardArchetype({
+        id: 'wx-1',
+        platform: 'wechat-channels',
+        mediaType: 'video',
+        sourceUrl: 'https://weixin.qq.com/sph/AB6yttD4dj',
+      }),
+      'short-video',
+    )
+
+    assert.equal(
+      resolveSocialCardArchetype({
         id: 'yt-short',
         platform: 'youtube',
         mediaType: 'video',
@@ -136,6 +166,10 @@ describe('dsh-ui-kit/social-card archetype resolution', () => {
     assert.equal(extractHostname('https://www.anthropic.com/engineering'), 'anthropic.com')
     assert.equal(normalizeSocialPlatform('twitter'), 'x')
     assert.equal(normalizeSocialPlatform('xhs'), 'xiaohongshu')
+    assert.equal(normalizeSocialPlatform('wechat_channels'), 'wechat-channels')
+    assert.equal(normalizeSocialPlatform('kuaishou'), 'kuaishou')
+    assert.equal(normalizeSocialPlatform(undefined, 'https://weixin.qq.com/sph/AB6yttD4dj'), 'wechat-channels')
+    assert.equal(normalizeSocialPlatform(undefined, 'https://mp.weixin.qq.com/s/abc123'), 'web')
     assert.equal(normalizeSocialPlatform(undefined, 'https://b23.tv/abc'), 'bilibili')
     assert.equal(normalizeSocialPlatform(undefined, 'https://www.iesdouyin.com/share/video/7123456789012345678/'), 'douyin')
     assert.equal(normalizeSocialPlatform(undefined, 'https://evil-tiktok.com/@u/video/1'), 'web')

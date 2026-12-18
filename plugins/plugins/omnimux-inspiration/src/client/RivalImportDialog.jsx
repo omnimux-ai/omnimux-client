@@ -166,7 +166,7 @@ export function RivalImportDialog({ open, t, onClose, onImported, onAccountImpor
         </>
       )}
     >
-      <form className="omnimux-rival-import-body" onSubmit={handleSubmit}>
+      <form className="omnimux-rival-import-body" noValidate onSubmit={handleSubmit}>
         {error ? <div className="omnimux-inspiration-error-text" role="alert">{error}</div> : null}
         <InputField
           type="url"

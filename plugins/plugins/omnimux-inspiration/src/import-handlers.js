@@ -1,5 +1,6 @@
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { extractUrlFromShareText } from 'dsh-ui-kit/social-platforms'
 import { EXPORT_KIND, exportMediaFile, resolveDownloadsDir } from './media-export.js'
 import {
   IMPORT_STAGES,
@@ -90,7 +91,7 @@ export function sweepStaleImports(store, liveIds = activeJobs) {
 
 function parseImportBody(ctx) {
   const body = ctx.req.body || {}
-  const rawUrl = String(body.url || '').trim()
+  const rawUrl = extractUrlFromShareText(String(body.url || ''))
   const rawCloudId = typeof body.cloud_id === 'string' ? body.cloud_id.trim() : ''
   return {
     rawUrl,
@@ -290,7 +291,7 @@ async function markImportFailed(store, id, reason) {
  */
 export async function handleFetchMedia(ctx) {
   const body = ctx.req?.body || {}
-  const rawUrl = String(body.url || '').trim()
+  const rawUrl = extractUrlFromShareText(String(body.url || ''))
   const kind = String(body.kind || '').trim()
   if (!rawUrl) return fail(400, 'url is required')
   if (kind !== EXPORT_KIND.video && kind !== EXPORT_KIND.audio) {

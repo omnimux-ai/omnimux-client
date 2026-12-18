@@ -6,10 +6,13 @@
 import {
   PLATFORM_HOST_DOMAINS,
   detectPlatformFromHost,
+  extractBilibiliVideoId,
   extractDouyinVideoId,
   extractInstagramShortcode,
+  extractKuaishouVideoId,
   extractTikTokPost,
   extractTweetId,
+  extractWeChatChannelsCode,
   extractXhsNoteId,
   extractYouTubeVideoId,
   hostMatchesDomain,
@@ -42,7 +45,19 @@ const TRACKING_PARAMS = new Set([
 ])
 
 const INSPIRATION_KNOWN_PLATFORMS = Object.freeze(
-  new Set(['tiktok', 'instagram', 'youtube', 'x', 'douyin', 'xiaohongshu', 'facebook', 'threads']),
+  new Set([
+    'tiktok',
+    'instagram',
+    'youtube',
+    'x',
+    'douyin',
+    'xiaohongshu',
+    'kuaishou',
+    'bilibili',
+    'wechat-channels',
+    'facebook',
+    'threads',
+  ]),
 )
 
 /**
@@ -55,6 +70,9 @@ export const PLATFORM_PATTERNS = Object.freeze([
   ...PLATFORM_HOST_DOMAINS.x.map((test) => ({ test, platform: 'x' })),
   ...PLATFORM_HOST_DOMAINS.douyin.map((test) => ({ test, platform: 'douyin' })),
   ...PLATFORM_HOST_DOMAINS.xhs.map((test) => ({ test, platform: 'xiaohongshu' })),
+  ...PLATFORM_HOST_DOMAINS.kuaishou.map((test) => ({ test, platform: 'kuaishou' })),
+  ...PLATFORM_HOST_DOMAINS.bilibili.map((test) => ({ test, platform: 'bilibili' })),
+  ...PLATFORM_HOST_DOMAINS['wechat-channels'].map((test) => ({ test, platform: 'wechat-channels' })),
   ...PLATFORM_HOST_DOMAINS.facebook.map((test) => ({ test, platform: 'facebook' })),
   ...PLATFORM_HOST_DOMAINS.threads.map((test) => ({ test, platform: 'threads' })),
 ])
@@ -300,7 +318,7 @@ export function getCanonicalItemKey(rawUrl) {
     }
   }
 
-  // 8. Xiaohongshu: /explore/<note_id>, /discovery/item/<id>, /item/<id>
+  // 8. Xiaohongshu: /explore/<note_id>, /discovery/item/<id>, /item/<id>, /user/profile/<uid>/<id>
   // query 里的 xsec_token / xsec_source 只用于签名，不进 canonical key。
   const xhsId = extractXhsNoteId(clean)
   if (xhsId) {
@@ -311,7 +329,39 @@ export function getCanonicalItemKey(rawUrl) {
     }
   }
 
-  // 9. Dynamic self-registered platform from URL (known platforms above take precedence)
+  // 9. WeChat Channels: weixin.qq.com/sph/<code>
+  const wechatCode = extractWeChatChannelsCode(clean)
+  if (wechatCode) {
+    return {
+      platform: 'wechat-channels',
+      key: `wechat-channels:video:${wechatCode}`,
+      canonicalUrl: `https://weixin.qq.com/sph/${wechatCode}`,
+    }
+  }
+
+  // 10. Kuaishou: /short-video/<id>, /fw/photo/<id>, /photo/<id>
+  const kuaishouId = extractKuaishouVideoId(clean)
+  if (kuaishouId) {
+    return {
+      platform: 'kuaishou',
+      key: `kuaishou:video:${kuaishouId}`,
+      canonicalUrl: `https://www.kuaishou.com/short-video/${kuaishouId}`,
+    }
+  }
+
+  // 11. Bilibili: /video/BV... or /video/av... (with optional ?p=1..999)
+  const bili = extractBilibiliVideoId(clean)
+  if (bili) {
+    const suffix = bili.page > 1 ? `:p${bili.page}` : ''
+    const querySuffix = bili.page > 1 ? `?p=${bili.page}` : ''
+    return {
+      platform: 'bilibili',
+      key: `bilibili:video:${bili.id}${suffix}`,
+      canonicalUrl: `https://www.bilibili.com/video/${bili.id}${querySuffix}`,
+    }
+  }
+
+  // 12. Dynamic self-registered platform from URL (known platforms above take precedence)
   const detected = detectPlatformFromUrl(clean || rawUrl)
   if (detected && detected !== 'unknown') {
     return {

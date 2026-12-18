@@ -182,7 +182,7 @@ export function createOfficialClient(deps) {
     return response
   }
 
-  return { withSk, withSkSite, withPat, withPatRaw }
+  return { siteBaseUrl, withSk, withSkSite, withPat, withPatRaw }
 }
 
 /**

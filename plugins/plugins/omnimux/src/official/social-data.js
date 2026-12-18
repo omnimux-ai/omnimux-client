@@ -5,10 +5,15 @@ import {
 import {
   extractTikTokVideoId,
   extractTweetId as extractTweetIdCore,
+  extractUrlFromShareText,
   extractYouTubeChannelId as extractYouTubeChannelIdCore,
   extractYouTubeVideoId as extractYouTubeVideoIdCore,
+  hostMatchesDomain,
+  isTikTokShortUrl,
+  toContentPlatformId,
 } from 'dsh-ui-kit/social-platforms'
 import { fetchPublicTweet } from './public-tweet.js'
+import { RESEARCH_PRIMARY_PLATFORMS, fetchResearchVideo } from './research-video.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 
@@ -306,12 +311,87 @@ function extractDigitsId(value) {
   return /^\d{5,}$/.test(raw) ? raw : ''
 }
 
+const RETRY_WITH_RESEARCH_CODES = new Set([
+  'omnimux-unconfigured',
+  'CHANNEL_UNAVAILABLE',
+  'omnimux-request-failed',
+])
+
+function isPublicHttpTarget(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 /**
- * @param {{ withSk: Function }} client
- * @param {{ platform?: string, capability?: string, id?: string, url?: string, query?: string, region?: string }} args
+ * @param {{ withSk: Function, withPat?: Function, siteBaseUrl?: string }} client
+ * @param {{ platform?: string, capability?: string, id?: string, url?: string, query?: string, region?: string, quality?: string }} args
  * @param {{ fetcher?: typeof fetch, signal?: AbortSignal, allowPublicTweet?: boolean, group?: string }} [options]
  */
 export async function fetchSocialData(client, args, options = {}) {
+  options.signal?.throwIfAborted()
+  const normalizedPlatform = toContentPlatformId(args?.platform)
+  const rawCapability = String(args?.capability || '').trim()
+  const capabilityOrDefault = rawCapability || 'video'
+  const cleanUrl = extractUrlFromShareText(args?.url || '')
+
+  if (
+    RESEARCH_PRIMARY_PLATFORMS.has(normalizedPlatform)
+    && (capabilityOrDefault === 'video' || capabilityOrDefault === 'post')
+  ) {
+    return fetchResearchVideo(
+      client,
+      {
+        ...args,
+        platform: normalizedPlatform,
+        capability: rawCapability || 'video',
+        url: cleanUrl || args?.url || args?.id,
+      },
+      options,
+    )
+  }
+
+  const hasExplicitId = Boolean(String(args?.id || '').trim())
+  let cleanHostname = ''
+  if (cleanUrl) {
+    try {
+      cleanHostname = new URL(cleanUrl).hostname.toLowerCase()
+    } catch {
+      cleanHostname = ''
+    }
+  }
+  const isResearchPreferredShortUrl = !hasExplicitId && Boolean(cleanUrl) && (
+    (normalizedPlatform === 'tiktok' && capabilityOrDefault === 'video' && isTikTokShortUrl(cleanUrl))
+    || (normalizedPlatform === 'instagram'
+      && (capabilityOrDefault === 'post' || capabilityOrDefault === 'video')
+      && hostMatchesDomain(cleanHostname, 'instagr.am'))
+  )
+  if (isResearchPreferredShortUrl && typeof client?.withPat === 'function') {
+    try {
+      return await fetchResearchVideo(
+        client,
+        {
+          ...args,
+          platform: normalizedPlatform,
+          capability: rawCapability || (normalizedPlatform === 'instagram' ? 'post' : 'video'),
+          url: cleanUrl,
+        },
+        options,
+      )
+    } catch (error) {
+      if (options.signal?.aborted || error?.name === 'AbortError' || error?.code === 'ABORT_ERR') throw error
+      if (error?.code !== 'needs-omnimux' && error?.code !== 'omnimux-unconfigured') {
+        throw error
+      }
+      // Allow callers without an active PAT session (`needs-omnimux`) to keep
+      // falling back through the legacy relay or workflow extractor.
+    }
+  }
+
   const { model, platform, capability, field, value, extras } = resolveSocialDataModel(args)
   if (platform === 'x' && capability === 'tweet' && options.allowPublicTweet !== false) {
     try {
@@ -325,9 +405,8 @@ export async function fetchSocialData(client, args, options = {}) {
   }
   options.signal?.throwIfAborted()
   const explicitGroup = typeof options.group === 'string' ? options.group.trim() : ''
-  let raw
   try {
-    raw = await client.withSk('/v1/chat/completions', {
+    const raw = await client.withSk('/v1/chat/completions', {
       method: 'POST',
       ...(explicitGroup ? { headers: { 'X-Omnimux-Group': explicitGroup } } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
@@ -338,23 +417,42 @@ export async function fetchSocialData(client, args, options = {}) {
         ...(extras && typeof extras === 'object' ? extras : {}),
       },
     })
-  } catch (error) {
-    if (error?.code === 'CHANNEL_UNAVAILABLE') {
-      throw new OmnimuxError('CHANNEL_UNAVAILABLE', SOCIAL_DATA_CHANNEL_UNAVAILABLE_MESSAGE, {
-        status: error.status || 503,
-        retryable: true,
-      })
+    return {
+      platform,
+      capability,
+      model,
+      field,
+      value,
+      extras: extras || {},
+      data: pickSocialPayload(raw),
     }
-    throw error
-  }
-  return {
-    platform,
-    capability,
-    model,
-    field,
-    value,
-    extras: extras || {},
-    data: pickSocialPayload(raw),
+  } catch (error) {
+    if (options.signal?.aborted || error?.name === 'AbortError' || error?.code === 'ABORT_ERR') {
+      throw error
+    }
+    const normalizedErr = error?.code === 'CHANNEL_UNAVAILABLE'
+      ? new OmnimuxError('CHANNEL_UNAVAILABLE', SOCIAL_DATA_CHANNEL_UNAVAILABLE_MESSAGE, {
+          status: error.status || 503,
+          retryable: true,
+        })
+      : error
+    const canFallbackToResearch = RETRY_WITH_RESEARCH_CODES.has(normalizedErr?.code)
+      && (platform === 'tiktok' || platform === 'instagram' || platform === 'x')
+      && (capability === 'video' || capability === 'post' || capability === 'tweet')
+      && isPublicHttpTarget(cleanUrl)
+      && !(platform === 'tiktok' && /\/photo\/\d+/i.test(cleanUrl))
+      && typeof client?.withPat === 'function'
+    if (canFallbackToResearch) {
+      try {
+        return await fetchResearchVideo(client, { ...args, platform, capability, url: cleanUrl }, options)
+      } catch (researchErr) {
+        if (options.signal?.aborted || researchErr?.name === 'AbortError' || researchErr?.code === 'ABORT_ERR') {
+          throw researchErr
+        }
+        // Preserve the original `withSk` error if the PAT fallback also fails.
+      }
+    }
+    throw normalizedErr
   }
 }
 

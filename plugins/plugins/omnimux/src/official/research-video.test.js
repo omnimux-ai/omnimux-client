@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { createOfficialClient } from './client.js'
+import {
+  RESEARCH_PRIMARY_PLATFORMS,
+  RESEARCH_VIDEO_PLATFORMS,
+  fetchResearchVideo,
+  normalizeResearchVideoPayload,
+  resolveResearchMediaUrl,
+} from './research-video.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
+
+describe('official research-video adapter', () => {
+  it('exposes the 8 upstream research platforms and resolves same-origin signed media URLs only', () => {
+    for (const p of ['wechat-channels', 'douyin', 'xiaohongshu', 'kuaishou', 'bilibili', 'tiktok', 'instagram', 'x']) {
+      assert.equal(RESEARCH_VIDEO_PLATFORMS.has(p), true, `expected ${p} in RESEARCH_VIDEO_PLATFORMS`)
+    }
+    assert.equal(RESEARCH_VIDEO_PLATFORMS.has('youtube'), false)
+    assert.equal(RESEARCH_PRIMARY_PLATFORMS.has('wechat-channels'), true)
+    assert.equal(RESEARCH_PRIMARY_PLATFORMS.has('tiktok'), false)
+
+    assert.equal(
+      resolveResearchMediaUrl('/api/research/v1/media?p=wechat_channels&t=video&s=sig', 'https://omnimux.ai'),
+      'https://omnimux.ai/api/research/v1/media?p=wechat_channels&t=video&s=sig',
+    )
+    assert.equal(
+      resolveResearchMediaUrl('https://omnimux.ai/api/research/v1/media?p=bilibili&t=image&s=sig', 'https://omnimux.ai/v1/'),
+      'https://omnimux.ai/api/research/v1/media?p=bilibili&t=image&s=sig',
+    )
+
+    // Reject cross-origin, protocol-relative, credentialed, or unexpected path targets
+    assert.equal(resolveResearchMediaUrl('https://evil.example/api/research/v1/media?s=sig', 'https://omnimux.ai'), '')
+    assert.equal(resolveResearchMediaUrl('//evil.example/api/research/v1/media?s=sig', 'https://omnimux.ai'), '')
+    assert.equal(resolveResearchMediaUrl('https://user:pass@omnimux.ai/api/research/v1/media', 'https://omnimux.ai'), '')
+    assert.equal(resolveResearchMediaUrl('/api/other/route?s=sig', 'https://omnimux.ai'), '')
+    assert.equal(resolveResearchMediaUrl('http://127.0.0.1/api/research/v1/media', 'https://omnimux.ai'), '')
+  })
+
+  it('normalizes upstream Research Video DTO into inspiration & workflow compatible fields', () => {
+    const normalized = normalizeResearchVideoPayload(
+      {
+        platform: 'wechat_channels',
+        id: 'AB6yttD4dj',
+        url: 'https://weixin.qq.com/sph/AB6yttD4dj',
+        title: '视频号样片',
+        description: '视频号样片正文描述',
+        author_name: '创作者甲',
+        author_handle: '@creator_a',
+        published_at: '2026-12-01T10:00:00Z',
+        duration_sec: 28,
+        likes: 120,
+        comments: 14,
+        shares: 9,
+        collects: 31,
+        cover_url: '/api/research/v1/media?p=wechat_channels&t=image&s=cov',
+        download_url: '/api/research/v1/media?p=wechat_channels&t=video&s=dl',
+        stream_url: '/api/research/v1/media?p=wechat_channels&t=video&s=st',
+        selected_quality: '720p',
+        width: 720,
+        height: 1280,
+        codec: 'h264',
+        bitrate_kbps: 1400,
+        file_size_bytes: 4_800_000,
+        variants: [
+          {
+            quality: '720p',
+            label: '720p',
+            download_url: '/api/research/v1/media?p=wechat_channels&t=video&s=dl',
+            stream_url: '/api/research/v1/media?p=wechat_channels&t=video&s=st',
+            width: 720,
+            height: 1280,
+            codec: 'h264',
+            bitrate_kbps: 1400,
+          },
+          {
+            quality: 'evil',
+            download_url: 'https://evil.example/api/research/v1/media?t=video',
+            stream_url: 'https://evil.example/api/research/v1/media?t=video',
+          },
+        ],
+        warnings: [],
+        import_id: 'imp_123',
+      },
+      { siteBaseUrl: 'https://omnimux.ai' },
+    )
+
+    assert.equal(normalized.platform, 'wechat-channels')
+    assert.equal(normalized.id, 'AB6yttD4dj')
+    assert.equal(normalized.url, 'https://weixin.qq.com/sph/AB6yttD4dj')
+    assert.equal(normalized.title, '视频号样片')
+    assert.equal(normalized.text, '视频号样片正文描述')
+    assert.equal(normalized.desc, '视频号样片正文描述')
+    assert.equal(normalized.cover_url, 'https://omnimux.ai/api/research/v1/media?p=wechat_channels&t=image&s=cov')
+    assert.equal(normalized.download_url, 'https://omnimux.ai/api/research/v1/media?p=wechat_channels&t=video&s=dl')
+    assert.equal(normalized.video_url, 'https://omnimux.ai/api/research/v1/media?p=wechat_channels&t=video&s=dl')
+    assert.equal(normalized.stream_url, 'https://omnimux.ai/api/research/v1/media?p=wechat_channels&t=video&s=st')
+    assert.equal(normalized.duration, 28)
+    assert.deepEqual(normalized.author, {
+      name: '创作者甲',
+      nickname: '创作者甲',
+      handle: 'creator_a',
+      username: 'creator_a',
+      screen_name: 'creator_a',
+    })
+    assert.deepEqual(normalized.stats, { likes: 120, comments: 14, shares: 9, collects: 31 })
+    assert.equal(normalized.video_versions.length, 1)
+    assert.equal(normalized.video_versions[0].bitrate, 1_400_000)
+    assert.equal(normalized.video_versions[0].content_type, 'video/mp4')
+  })
+
+  it('calls POST /api/research/v1/video via withPat and enforces PAT + quota + abort contracts', async () => {
+    const requests = []
+    const client = createOfficialClient({
+      siteBaseUrl: 'https://site.example',
+      apiBaseUrl: 'https://api.example',
+      resolveApiKey: () => '',
+      resolveAccess: async () => ({ token: 'pat-tok', userId: 42 }),
+      fetcher: async (url, init) => {
+        requests.push({ url, init })
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              platform: 'wechat_channels',
+              id: 'AB6yttD4dj',
+              url: 'https://weixin.qq.com/sph/AB6yttD4dj',
+              title: '实测微信视频号',
+              cover_url: '/api/research/v1/media?p=wechat_channels&t=image&s=c',
+              download_url: '/api/research/v1/media?p=wechat_channels&t=video&s=d',
+              stream_url: '/api/research/v1/media?p=wechat_channels&t=video&s=s',
+            },
+          }),
+        }
+      },
+    })
+
+    assert.equal(client.siteBaseUrl, 'https://site.example')
+    const result = await fetchResearchVideo(client, {
+      platform: 'wechat-channels',
+      url: '看看这个视频 https://weixin.qq.com/sph/AB6yttD4dj ！',
+    })
+
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].url, 'https://site.example/api/research/v1/video')
+    assert.equal(requests[0].init.headers.authorization, 'Bearer pat-tok')
+    assert.equal(requests[0].init.headers['New-Api-User'], '42')
+    assert.deepEqual(JSON.parse(requests[0].init.body), {
+      url: 'https://weixin.qq.com/sph/AB6yttD4dj',
+      quality: 'highest',
+    })
+    assert.equal(result.source, 'research-video')
+    assert.equal(result.platform, 'wechat-channels')
+    assert.equal(result.data.download_url, 'https://site.example/api/research/v1/media?p=wechat_channels&t=video&s=d')
+
+    const unauthClient = createOfficialClient({
+      siteBaseUrl: 'https://site.example',
+      resolveApiKey: () => '',
+      resolveAccess: async () => ({ token: '' }),
+    })
+    await assert.rejects(
+      () => fetchResearchVideo(unauthClient, { platform: 'bilibili', url: 'https://www.bilibili.com/video/BV1xx411c7mD' }),
+      (err) => err instanceof OmnimuxError && err.code === 'needs-omnimux',
+    )
+
+    const aborted = new AbortController()
+    const reason = new Error('cancelled')
+    aborted.abort(reason)
+    await assert.rejects(
+      () => fetchResearchVideo(client, { url: 'https://weixin.qq.com/sph/AB6yttD4dj' }, { signal: aborted.signal }),
+      (err) => err === reason,
+    )
+  })
+})

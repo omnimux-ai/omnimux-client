@@ -9,11 +9,11 @@ export const PLATFORM_HOST_DOMAINS = Object.freeze({
   tiktok: Object.freeze(['tiktok.com']),
   x: Object.freeze(['x.com', 'twitter.com']),
   youtube: Object.freeze(['youtube.com', 'youtu.be']),
-  instagram: Object.freeze(['instagram.com']),
+  instagram: Object.freeze(['instagram.com', 'instagr.am']),
   facebook: Object.freeze(['facebook.com', 'fb.watch', 'fb.com']),
   douyin: Object.freeze(['douyin.com', 'iesdouyin.com']),
-  xhs: Object.freeze(['xiaohongshu.com', 'xhslink.com']),
-  kuaishou: Object.freeze(['kuaishou.com', 'kwai.com']),
+  xhs: Object.freeze(['xiaohongshu.com', 'xhslink.com', 'xhslink.cn']),
+  kuaishou: Object.freeze(['kuaishou.com', 'kwai.com', 'chenzhongtech.com', 'gifshow.com']),
   'wechat-channels': Object.freeze(['channels.weixin.qq.com', 'weixin.qq.com']),
   bilibili: Object.freeze(['bilibili.com', 'b23.tv']),
   threads: Object.freeze(['threads.net', 'threads.com']),
@@ -157,6 +157,15 @@ export function hostMatchesDomain(hostname, domain) {
   return host === target || host.endsWith(`.${target}`)
 }
 
+/** Domains that must match on exact host only (so `mp.weixin.qq.com` never matches `wechat-channels`). */
+const EXACT_MATCH_ONLY_DOMAINS = new Set(['weixin.qq.com'])
+
+function domainMatchesHost(host, domain) {
+  return EXACT_MATCH_ONLY_DOMAINS.has(domain)
+    ? normalizeSocialHostname(host) === domain
+    : hostMatchesDomain(host, domain)
+}
+
 function parseHttpUrl(rawUrl, allowSchemeless = false) {
   if (typeof rawUrl !== 'string') return null
   const raw = rawUrl.trim()
@@ -182,7 +191,7 @@ export function urlMatchesDomains(rawUrl, domains, opts = {}) {
   if (!Array.isArray(domains) || domains.length === 0) return false
   const parsed = parseHttpUrl(rawUrl, opts.allowSchemeless === true)
   if (!parsed) return false
-  return domains.some((domain) => hostMatchesDomain(parsed.hostname, domain))
+  return domains.some((domain) => domainMatchesHost(parsed.hostname, domain))
 }
 
 /**
@@ -200,7 +209,7 @@ export function detectPlatformFromHost(hostname, opts = {}) {
     : null
 
   for (const [socialId, domains] of Object.entries(PLATFORM_HOST_DOMAINS)) {
-    if (!domains.some((domain) => hostMatchesDomain(host, domain))) continue
+    if (!domains.some((domain) => domainMatchesHost(host, domain))) continue
     const mapped = applyPlatformDialect(socialId, dialect)
     if (allowed && !allowed.has(mapped)) return ''
     return mapped
@@ -312,7 +321,7 @@ export function extractTweetId(value, opts = {}) {
   )
   if (!parsed) return ''
 
-  const match = parsed.pathname.match(/^\/[^/]+\/status(?:es)?\/(\d+)(?:\/|$)/i)
+  const match = parsed.pathname.match(/^\/(?:[^/]+|i\/web)\/status(?:es)?\/(\d+)(?:\/|$)/i)
   if (match?.[1] && hasLengthInRange(match[1], minDigits, maxDigits)) {
     return match[1]
   }
@@ -401,11 +410,11 @@ export function extractInstagramPost(value) {
   if (!raw) return null
   const parsed = parsePlatformUrl(
     raw,
-    /^(?:[a-z0-9-]+\.)*instagram\.com(?:\/|\?|$)/i,
+    /^(?:[a-z0-9-]+\.)*(?:instagram\.com|instagr\.am)(?:\/|\?|$)/i,
     PLATFORM_HOST_DOMAINS.instagram,
   )
   if (!parsed) return null
-  const match = parsed.pathname.match(/(?:^|\/)(p|reel|reels|tv)\/([A-Za-z0-9_-]+)(?:\/|$)/i)
+  const match = parsed.pathname.match(/(?:^|\/)(?:[^/]+\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]+)(?:\/|$)/i)
   if (!match?.[1] || !match[2]) return null
   const kind = /** @type {'p' | 'reel' | 'reels' | 'tv'} */ (match[1].toLowerCase())
   return { type: kind, shortcode: match[2] }
@@ -442,11 +451,16 @@ export function extractDouyinVideoId(value, opts = {}) {
   if (match?.[1] && hasLengthInRange(match[1], minDigits, maxDigits)) {
     return match[1]
   }
+  const modalId = String(parsed.searchParams.get('modal_id') || '').trim()
+  if (/^\d+$/.test(modalId) && hasLengthInRange(modalId, minDigits, maxDigits)) {
+    return modalId
+  }
   return ''
 }
 
 /**
- * Extract Xiaohongshu note ID from `/explore/<id>`, `/discovery/item/<id>`, or `/item/<id>`.
+ * Extract Xiaohongshu note ID from `/explore/<id>`, `/discovery/item/<id>`,
+ * `/item/<id>`, or `/user/profile/<uid>/<id>`.
  * @param {unknown} value
  * @param {{ pattern?: RegExp }} [opts]
  * @returns {string}
@@ -461,11 +475,199 @@ export function extractXhsNoteId(value, opts = {}) {
     PLATFORM_HOST_DOMAINS.xhs,
   )
   if (!parsed) return ''
-  const match = parsed.pathname.match(/\/(?:explore|discovery\/item|item)\/([A-Za-z0-9]+)(?:\/|$)/i)
+  const match = parsed.pathname.match(
+    /(?:\/(?:explore|discovery\/item|item)|^\/user\/profile\/[^/]+)\/([A-Za-z0-9]+)(?:\/|$)/i,
+  )
   const noteId = match?.[1] || ''
   if (!noteId) return ''
   if (opts.pattern && !opts.pattern.test(noteId)) return ''
   return noteId
+}
+
+/**
+ * Extract WeChat Channels share code from exact `weixin.qq.com/sph/<code>`.
+ * Rejects other subdomains (such as `mp.weixin.qq.com` or `channels.weixin.qq.com`) and non-`/sph/` paths.
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function extractWeChatChannelsCode(value) {
+  if (typeof value !== 'string') return ''
+  const raw = value.trim()
+  if (!raw) return ''
+  const parsed = parseHttpUrl(raw, /^weixin\.qq\.com(?:\/|\?|$)/i.test(raw))
+  if (!parsed) return ''
+  if (normalizeSocialHostname(parsed.hostname) !== 'weixin.qq.com') return ''
+  const match = parsed.pathname.match(/^\/sph\/([A-Za-z0-9_-]{4,64})\/?$/)
+  return match?.[1] || ''
+}
+
+/**
+ * Extract Kuaishou video ID from `/short-video/<id>`, `/fw/photo/<id>`, or `/photo/<id>`.
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function extractKuaishouVideoId(value) {
+  if (typeof value !== 'string') return ''
+  const raw = value.trim()
+  if (!raw) return ''
+  const parsed = parsePlatformUrl(
+    raw,
+    /^(?:[a-z0-9-]+\.)*(?:kuaishou|kwai|chenzhongtech|gifshow)\.com(?:\/|\?|$)/i,
+    PLATFORM_HOST_DOMAINS.kuaishou,
+  )
+  if (!parsed) return ''
+  const match = parsed.pathname.match(/^\/(?:short-video|fw\/photo|photo)\/([A-Za-z0-9_-]{6,32})(?:\/|$)/i)
+  return match?.[1] || ''
+}
+
+/**
+ * Extract Bilibili video ID (`BV...` or `av<digits>`) and optional part page (`1..999`).
+ * Returns `null` for non-video URLs or out-of-range `?p=` parameters.
+ * @param {unknown} value
+ * @returns {{ id: string, page: number } | null}
+ */
+export function extractBilibiliVideoId(value) {
+  if (typeof value !== 'string') return null
+  const raw = value.trim()
+  if (!raw) return null
+  const parsed = parsePlatformUrl(
+    raw,
+    /^(?:[a-z0-9-]+\.)*bilibili\.com(?:\/|\?|$)/i,
+    ['bilibili.com'],
+  )
+  if (!parsed) return null
+  let id = ''
+  const bv = parsed.pathname.match(/^\/video\/(BV[A-Za-z0-9]{10})(?:\/|$)/)
+  if (bv?.[1]) {
+    id = bv[1]
+  } else {
+    const av = parsed.pathname.match(/^\/video\/av(\d{1,16})(?:\/|$)/i)
+    if (av?.[1]) id = `av${av[1]}`
+  }
+  if (!id) return null
+  const rawPage = String(parsed.searchParams.get('p') ?? '').trim()
+  let page = 1
+  if (rawPage) {
+    if (!/^[1-9]\d{0,2}$/.test(rawPage)) return null
+    page = Number(rawPage)
+    if (page < 1 || page > 999) return null
+  }
+  return { id, page }
+}
+
+/**
+ * Whether `value` is a TikTok share short link (`vm.tiktok.com/...`, `vt.tiktok.com/...`, or `tiktok.com/t/...`).
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isTikTokShortUrl(value) {
+  if (typeof value !== 'string') return false
+  const raw = value.trim()
+  if (!raw) return false
+  const parsed = parsePlatformUrl(
+    raw,
+    /^(?:[a-z0-9-]+\.)*tiktok\.com(?:\/|\?|$)/i,
+    PLATFORM_HOST_DOMAINS.tiktok,
+  )
+  if (!parsed) return false
+  const host = normalizeSocialHostname(parsed.hostname)
+  const trimmedPath = parsed.pathname.replace(/^\/+|\/+$/g, '')
+  if (!trimmedPath) return false
+  if (host === 'vm.tiktok.com' || host === 'vt.tiktok.com') return true
+  return /^\/t\/[^/]+/i.test(parsed.pathname)
+}
+
+/**
+ * Whether `value` is a Douyin short share link (`v.douyin.com/<code>`).
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isDouyinShortUrl(value) {
+  if (typeof value !== 'string') return false
+  const raw = value.trim()
+  if (!raw) return false
+  const parsed = parseHttpUrl(raw, /^v\.douyin\.com(?:\/|\?|$)/i.test(raw))
+  if (!parsed) return false
+  return normalizeSocialHostname(parsed.hostname) === 'v.douyin.com'
+    && /^\/[A-Za-z0-9_-]{4,32}\/?$/.test(parsed.pathname)
+}
+
+/**
+ * Whether `value` is a Xiaohongshu short link (`xhslink.com/...` or `xhslink.cn/...`).
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isXhsShortUrl(value) {
+  if (typeof value !== 'string') return false
+  const raw = value.trim()
+  if (!raw) return false
+  const parsed = parseHttpUrl(raw, /^(?:xhslink\.(?:com|cn))(?:\/|\?|$)/i.test(raw))
+  if (!parsed) return false
+  const host = normalizeSocialHostname(parsed.hostname)
+  return (host === 'xhslink.com' || host === 'xhslink.cn')
+    && parsed.pathname.replace(/\//g, '').length > 0
+}
+
+/**
+ * Whether `value` is a Kuaishou short share link (`v.kuaishou.com/...` or `/f/...`).
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isKuaishouShortUrl(value) {
+  if (typeof value !== 'string') return false
+  const raw = value.trim()
+  if (!raw) return false
+  const parsed = parsePlatformUrl(
+    raw,
+    /^(?:[a-z0-9-]+\.)*(?:kuaishou|kwai|chenzhongtech|gifshow)\.com(?:\/|\?|$)/i,
+    PLATFORM_HOST_DOMAINS.kuaishou,
+  )
+  if (!parsed) return false
+  const host = normalizeSocialHostname(parsed.hostname)
+  const trimmedPath = parsed.pathname.replace(/^\/+|\/+$/g, '')
+  if (!trimmedPath) return false
+  if (host === 'v.kuaishou.com') return true
+  return parsed.pathname.startsWith('/f/') && trimmedPath.length > 2
+}
+
+/**
+ * Whether `value` is a Bilibili short link (`b23.tv/<code>`).
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isBilibiliShortUrl(value) {
+  if (typeof value !== 'string') return false
+  const raw = value.trim()
+  if (!raw) return false
+  const parsed = parseHttpUrl(raw, /^b23\.tv(?:\/|\?|$)/i.test(raw))
+  if (!parsed) return false
+  return normalizeSocialHostname(parsed.hostname) === 'b23.tv'
+    && /^\/[A-Za-z0-9_-]{4,32}\/?$/.test(parsed.pathname)
+}
+
+/**
+ * Extract the embedded HTTP(S) URL from pasted social share copy (while leaving
+ * standalone URLs or non-URL strings untouched).
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function extractUrlFromShareText(value) {
+  if (typeof value !== 'string') return ''
+  const raw = value.trim()
+  if (!raw) return ''
+  if (/^https?:\/\/\S+$/i.test(raw)) {
+    try {
+      const parsed = new URL(raw)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return raw
+    } catch {
+      // fall through to embedded extraction
+    }
+  }
+  const match = raw.match(/https?:\/\/[^\s\u4e00-\u9fa5<>'"()[\]{}]+/i)
+  if (match?.[0]) {
+    return match[0].replace(/[.,;!?)>。，；！？）》]+$/, '')
+  }
+  return raw
 }
 
 /**
