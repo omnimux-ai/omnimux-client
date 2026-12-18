@@ -150,3 +150,47 @@ export function UnlockIcon({ size = 14 }) {
     </svg>
   )
 }
+
+export function BatteryIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="1.8" y="4.5" width="10.8" height="7" rx="1.4" />
+      <path d="M13.8 6.8v2.4M4.2 6.8v2.4M6.8 6.8v2.4" />
+    </svg>
+  )
+}
+
+export function MaintenanceWrenchIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9.8 3.2a3.3 3.3 0 0 0-3.4 4.3L3.1 10.8a1.2 1.2 0 0 0 1.7 1.7l3.3-3.3a3.3 3.3 0 0 0 4.3-3.4l-1.9 1.9-1.5-.4-.4-1.5 1.9-1.9Z" />
+    </svg>
+  )
+}
+
+export function StethoscopeIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 2.5v3.8a3 3 0 0 0 6 0V2.5M7 9.3v1.9a2.6 2.6 0 0 0 5.2 0V9" />
+      <circle cx="12.2" cy="7.8" r="1.1" />
+    </svg>
+  )
+}
+
+export function DownloadIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 2.5v7.8M5.2 7.6 8 10.4l2.8-2.8M2.8 12.8h10.4" />
+    </svg>
+  )
+}
+
+export function PhotoPushIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2.2" y="3" width="11.6" height="10" rx="1.6" />
+      <circle cx="5.6" cy="6.2" r="1" />
+      <path d="m3.6 11.4 3.2-3 2.1 1.9 1.6-1.4 2.1 2.5" />
+    </svg>
+  )
+}

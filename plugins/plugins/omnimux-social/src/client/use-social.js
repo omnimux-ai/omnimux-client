@@ -46,6 +46,7 @@ export function useSocialData({ visible, t }) {
   const [blocklists, setBlocklists] = useState([])
   const [extensions, setExtensions] = useState([])
   const [devices, setDevices] = useState([])
+  const [deviceGroups, setDeviceGroups] = useState([])
   const [deviceToolchain, setDeviceToolchain] = useState(null)
   const [deviceLeases, setDeviceLeases] = useState({})
   const [progressTasks, setProgressTasks] = useState([])
@@ -250,6 +251,7 @@ export function useSocialData({ visible, t }) {
       }
       if (!devRes?.__failed) {
         setDevices(Array.isArray(devRes?.devices) ? devRes.devices : [])
+        setDeviceGroups(Array.isArray(devRes?.groups) ? devRes.groups : [])
         setDeviceToolchain(devRes?.toolchain || null)
         setDeviceLeases(devRes?.leases && typeof devRes.leases === 'object' ? devRes.leases : {})
       }
@@ -598,6 +600,7 @@ export function useSocialData({ visible, t }) {
     blocklists,
     extensions,
     devices,
+    deviceGroups,
     deviceToolchain,
     deviceLeases,
     progressTasks,

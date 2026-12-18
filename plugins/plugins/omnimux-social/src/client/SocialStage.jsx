@@ -3,6 +3,7 @@ import { Badge, Button, PageHeader, Tabs } from 'dsh-ui-kit'
 import { AccountsMatrixTab } from './AccountsMatrixTab.jsx'
 import { ActivityCenterPopover } from './ActivityCenterPopover.jsx'
 import { AnalyticsTab } from './analytics/AnalyticsTab.jsx'
+import { DevicesTab } from './DevicesTab.jsx'
 import { DeviceScreenModal } from './DeviceScreenModal.jsx'
 import { PublishHubTab } from './PublishHubTab.jsx'
 import { RiskGuardTab } from './RiskGuardTab.jsx'
@@ -96,6 +97,9 @@ export function SocialStage({ t, store, visible = true }) {
   if (activeTab === 'publish' && !publishMounted) {
     setPublishMounted(true)
   }
+  const [focusedDeviceId, setFocusedDeviceId] = useState(null)
+  const [focusedAccountId, setFocusedAccountId] = useState(null)
+  const [pendingAddAccountDevice, setPendingAddAccountDevice] = useState(null)
 
   useEffect(() => {
     if (visible) setEverOpened(true)
@@ -113,6 +117,7 @@ export function SocialStage({ t, store, visible = true }) {
     blocklists,
     extensions,
     devices,
+    deviceGroups,
     deviceToolchain,
     progressTasks,
     progressTransport,
@@ -136,6 +141,7 @@ export function SocialStage({ t, store, visible = true }) {
   const riskAlertCount = Number(riskOverview?.summary?.restricted || 0) + Number(riskOverview?.summary?.openBreakers || 0)
   const tabItems = [
     { id: 'accounts', label: t('tabAccounts') },
+    { id: 'devices', label: t('tabDevices') },
     { id: 'publish', label: t('tabPublish') },
     { id: 'analytics', label: t('tabAnalytics') },
     { id: 'risk', label: t('tabRisk'), badge: riskAlertCount || undefined },
@@ -146,15 +152,17 @@ export function SocialStage({ t, store, visible = true }) {
   const missingCore = Boolean(overview?.core && overview.agent?.installed && !overview.core.installed)
   const instStage = resolveInstallerStage(overview, t, bootstrapping)
   const unsupportedMissing = Boolean(overview && !overview.platform?.prebuiltSupported && overview.agent && !overview.agent.installed)
-  const setupBannerText = !overview || instStage.active
+  const isDeviceTab = activeTab === 'devices'
+  const isBrowserSetupSuppressed = activeTab === 'runtime' || isDeviceTab
+  const setupBannerText = !overview || instStage.active || isDeviceTab
     ? null
     : unsupportedMissing
       ? overview.platform.unsupportedGuidance
       : overview.bootstrap?.error
         ? overview.bootstrap.error
-        : missingAgent && activeTab !== 'runtime'
+        : missingAgent && !isBrowserSetupSuppressed
           ? t('setupReadyHint')
-          : missingCore && activeTab !== 'runtime'
+          : missingCore && !isBrowserSetupSuppressed
             ? t('setupNeedCoreHint')
             : null
   const runtimeErrorDetail =
@@ -163,6 +171,7 @@ export function SocialStage({ t, store, visible = true }) {
     (typeof overview?.agent?.problem === 'string' && overview.agent.problem.trim()) ||
     null
   const showSidecarStoppedBanner = Boolean(
+    !isDeviceTab &&
     !overviewError &&
     !overviewLoading &&
     !instStage.active &&
@@ -246,7 +255,7 @@ export function SocialStage({ t, store, visible = true }) {
             </div>
           )}
 
-          {!overviewError && instStage.active && activeTab !== 'runtime' && (
+          {!overviewError && instStage.active && activeTab !== 'runtime' && activeTab !== 'devices' && (
             <div className="omnimux-social-notice" data-tone="info" role="status">
               <div className="omnimux-social-notice-col">
                 <span>
@@ -325,6 +334,14 @@ export function SocialStage({ t, store, visible = true }) {
               devices={devices}
               deviceToolchain={deviceToolchain}
               onOpenDeviceScreen={setDeviceScreenState}
+              focusedAccountId={focusedAccountId}
+              onClearFocusedAccount={() => setFocusedAccountId(null)}
+              pendingAddAccountDevice={pendingAddAccountDevice}
+              onClearPendingAddAccountDevice={() => setPendingAddAccountDevice(null)}
+              onNavigateDevice={(deviceId) => {
+                setFocusedDeviceId(deviceId)
+                setActiveTab('devices')
+              }}
               overviewLoading={overviewLoading}
               overviewError={overviewError}
               pollError={pollError}
@@ -333,6 +350,34 @@ export function SocialStage({ t, store, visible = true }) {
               t={t}
               notify={notify}
               reloadAll={reloadAll}
+            />
+          )}
+
+          {activeTab === 'devices' && (
+            <DevicesTab
+              devices={devices}
+              deviceGroups={deviceGroups}
+              deviceToolchain={deviceToolchain}
+              accounts={accounts}
+              progressTasks={progressTasks}
+              loading={overviewLoading}
+              overviewError={overviewError}
+              focusedDeviceId={focusedDeviceId}
+              onClearFocusedDevice={() => setFocusedDeviceId(null)}
+              onOpenDeviceScreen={(devOrState) =>
+                setDeviceScreenState(devOrState?.device ? devOrState : { device: devOrState })
+              }
+              onNavigateAccount={(accountId) => {
+                setFocusedAccountId(accountId)
+                setActiveTab('accounts')
+              }}
+              onAddAccountForDevice={(deviceId) => {
+                setPendingAddAccountDevice(deviceId)
+                setActiveTab('accounts')
+              }}
+              onReload={reloadAll}
+              onNotify={notify}
+              t={t}
             />
           )}
 
@@ -386,9 +431,6 @@ export function SocialStage({ t, store, visible = true }) {
               blocklists={blocklists}
               extensions={extensions}
               accounts={accounts}
-              devices={devices}
-              deviceToolchain={deviceToolchain}
-              onOpenDeviceScreen={setDeviceScreenState}
               bootstrapping={bootstrapping}
               onAutoSetup={triggerAutoSetup}
               onCancelSetup={cancelSetup}
@@ -419,6 +461,7 @@ export function SocialStage({ t, store, visible = true }) {
             : null
         }
         account={deviceScreenState?.account || null}
+        accounts={accounts}
         loginSession={deviceScreenState?.loginSession || null}
         loginConfirming={Boolean(deviceScreenState?.loginConfirming)}
         onConfirmLogin={deviceScreenState?.onConfirmLogin}

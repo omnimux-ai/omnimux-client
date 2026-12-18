@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
@@ -79,5 +79,61 @@ describe('devicesStore ledger', () => {
     await store.remove(d2.id)
     assert.equal((await store.list()).length, 2)
     await assert.rejects(() => store.getById(d2.id), { code: 'not-found' })
+  })
+
+  it('reads legacy devices.json without new fields and normalizes group, maintenance, and batteryLevel filters', async () => {
+    const dir = await makeTempDir()
+    const file = join(dir, 'devices.json')
+    await writeFile(
+      file,
+      JSON.stringify({
+        version: 1,
+        devices: [
+          {
+            id: 'dev_legacy',
+            provider: 'local',
+            os: 'ios',
+            transport: 'usb',
+            udid: '00008110-LEGACY-1',
+            name: 'Legacy iPhone',
+            host: '127.0.0.1',
+            wdaPort: 8100,
+            mjpegPort: 9100,
+            status: 'ready',
+          },
+        ],
+      }),
+      { mode: 0o600 },
+    )
+
+    const store = createDevicesStore({ devicesFile: file })
+    const legacyList = await store.list()
+    assert.equal(legacyList.length, 1)
+    assert.equal(legacyList[0].group, 'default')
+    assert.equal(legacyList[0].maintenance, false)
+    assert.equal(legacyList[0].maintenanceReason, null)
+    assert.equal(legacyList[0].batteryLevel, null)
+    assert.equal(legacyList[0].lastDiagnosedAt, null)
+
+    const updated = await store.update('dev_legacy', {
+      group: '  VIP组  ',
+      maintenance: true,
+      maintenanceReason: 'Swap SIM',
+      batteryLevel: 105,
+    })
+    assert.equal(updated.group, 'VIP组')
+    assert.equal(updated.maintenance, true)
+    assert.equal(updated.maintenanceReason, 'Swap SIM')
+    assert.equal(updated.batteryLevel, 100)
+
+    assert.equal((await store.list({ group: 'VIP组' })).length, 1)
+    assert.equal((await store.list({ group: 'default' })).length, 0)
+    assert.equal((await store.list({ maintenance: 'true' })).length, 1)
+    assert.equal((await store.list({ maintenance: 'false' })).length, 0)
+
+    const cleared = await store.update('dev_legacy', { maintenance: false, group: '   ' })
+    assert.equal(cleared.maintenance, false)
+    assert.equal(cleared.maintenanceReason, null)
+    assert.equal(cleared.group, 'default')
   })
 })

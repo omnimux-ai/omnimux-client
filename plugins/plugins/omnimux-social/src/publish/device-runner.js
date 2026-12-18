@@ -40,6 +40,17 @@ export async function preflightDeviceTask({
       message: '请先为该账号绑定本地 iOS 设备后再发布',
     }
   }
+  if (device.maintenance === true) {
+    return {
+      ok: false,
+      status: 'failed',
+      reasonCode: 'device-in-maintenance',
+      studioUrl: adapter.studioUrl,
+      message: device.maintenanceReason
+        ? `设备处于维护模式（${device.maintenanceReason}），请先解除维护或改绑其他设备`
+        : '设备处于维护模式，请先解除维护或改绑其他设备',
+    }
+  }
   if (!deviceDriver) {
     return {
       ok: false,
@@ -159,6 +170,17 @@ export async function prepareDevicePublish({
       reasonCode: 'device-required',
       studioUrl: adapter.studioUrl,
       message: '未绑定可用的本地 iOS 设备',
+    }
+  }
+  if (device.maintenance) {
+    return {
+      ok: false,
+      status: 'failed',
+      reasonCode: 'device-in-maintenance',
+      studioUrl: adapter.studioUrl,
+      message: device.maintenanceReason
+        ? `设备「${device.name || device.id}」正在维护中（${device.maintenanceReason}），请先解除维护模式`
+        : `设备「${device.name || device.id}」正在维护中，请先解除维护模式`,
     }
   }
 

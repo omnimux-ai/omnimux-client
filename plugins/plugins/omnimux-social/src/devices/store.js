@@ -59,6 +59,18 @@ function allocateFreePort(usedPorts, basePort) {
 export function createDevicesStore({ devicesFile, now = () => new Date().toISOString(), logger }) {
   const filePath = resolve(devicesFile)
 
+  function cleanGroup(value) {
+    const text = cleanOptionalText(value, 64)
+    return text || null
+  }
+
+  function cleanBatteryLevel(value) {
+    if (value === null || value === undefined || value === '') return null
+    const num = Number(value)
+    if (!Number.isFinite(num)) return null
+    return Math.max(0, Math.min(100, Math.round(num)))
+  }
+
   async function readAll() {
     const parsed = await readJsonFile(filePath, { version: 1, devices: [] })
     const items = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.devices) ? parsed.devices : null
@@ -66,7 +78,16 @@ export function createDevicesStore({ devicesFile, now = () => new Date().toISOSt
       logger?.warn?.('omnimux-social: devices.json had invalid format; refusing read')
       throw new SocialError('runtime-unavailable', 'Invalid devices ledger format')
     }
-    return items.filter((d) => d && typeof d === 'object')
+    return items
+      .filter((d) => d && typeof d === 'object')
+      .map((d) => ({
+        ...d,
+        group: cleanGroup(d.group) || 'default',
+        maintenance: Boolean(d.maintenance),
+        maintenanceReason: cleanOptionalText(d.maintenanceReason, 160),
+        batteryLevel: cleanBatteryLevel(d.batteryLevel),
+        lastDiagnosedAt: d.lastDiagnosedAt ?? null,
+      }))
   }
 
   async function mutate(update) {
@@ -92,6 +113,11 @@ export function createDevicesStore({ devicesFile, now = () => new Date().toISOSt
       if (filter.transport && filter.transport !== 'all' && dev.transport !== filter.transport) return false
       if (filter.os && filter.os !== 'all' && dev.os !== filter.os) return false
       if (filter.status && filter.status !== 'all' && dev.status !== filter.status) return false
+      if (filter.group && filter.group !== 'all' && (dev.group || 'default') !== filter.group) return false
+      if (filter.maintenance !== undefined && filter.maintenance !== null && filter.maintenance !== '' && filter.maintenance !== 'all') {
+        const wantMaint = filter.maintenance === true || filter.maintenance === 'true' || filter.maintenance === '1'
+        if (Boolean(dev.maintenance) !== wantMaint) return false
+      }
       return true
     })
   }
@@ -176,9 +202,14 @@ export function createDevicesStore({ devicesFile, now = () => new Date().toISOSt
         ...(deviceWdaPort ? { deviceWdaPort } : {}),
         networkNote: input.networkNote !== undefined ? (cleanOptionalText(input.networkNote, 160) || '') : (cur?.networkNote || ''),
         exitTag: input.exitTag !== undefined ? cleanOptionalText(input.exitTag, 64) : (cur?.exitTag ?? null),
+        group: input.group !== undefined ? (cleanGroup(input.group) || 'default') : (cur?.group || 'default'),
+        maintenance: typeof input.maintenance === 'boolean' ? input.maintenance : Boolean(cur?.maintenance),
+        maintenanceReason: input.maintenanceReason !== undefined ? cleanOptionalText(input.maintenanceReason, 160) : (cur?.maintenanceReason ?? null),
+        batteryLevel: input.batteryLevel !== undefined ? cleanBatteryLevel(input.batteryLevel) : (cur?.batteryLevel ?? null),
         status: cleanOptionalText(input.status, 32) || cur?.status || 'offline',
         wdaReady: typeof input.wdaReady === 'boolean' ? input.wdaReady : Boolean(cur?.wdaReady),
         lastCheckedAt: input.lastCheckedAt ?? cur?.lastCheckedAt ?? null,
+        lastDiagnosedAt: input.lastDiagnosedAt !== undefined ? input.lastDiagnosedAt : (cur?.lastDiagnosedAt ?? null),
         lastError: input.lastError !== undefined ? cleanOptionalText(input.lastError, 240) : (cur?.lastError ?? null),
         createdAt: cur?.createdAt || ts,
         updatedAt: ts,
@@ -220,9 +251,18 @@ export function createDevicesStore({ devicesFile, now = () => new Date().toISOSt
       if (patch.coreDeviceId !== undefined) next.coreDeviceId = cleanOptionalText(patch.coreDeviceId, 128)
       if (patch.networkNote !== undefined) next.networkNote = cleanOptionalText(patch.networkNote, 160) || ''
       if (patch.exitTag !== undefined) next.exitTag = cleanOptionalText(patch.exitTag, 64)
+      if (patch.group !== undefined) next.group = cleanGroup(patch.group) || 'default'
+      if (patch.maintenance !== undefined) next.maintenance = Boolean(patch.maintenance)
+      if (patch.maintenanceReason !== undefined) {
+        next.maintenanceReason = cleanOptionalText(patch.maintenanceReason, 160)
+      } else if (patch.maintenance === false) {
+        next.maintenanceReason = null
+      }
+      if (patch.batteryLevel !== undefined) next.batteryLevel = cleanBatteryLevel(patch.batteryLevel)
       if (patch.status !== undefined) next.status = cleanOptionalText(patch.status, 32) || cur.status
       if (patch.wdaReady !== undefined) next.wdaReady = Boolean(patch.wdaReady)
       if (patch.lastCheckedAt !== undefined) next.lastCheckedAt = patch.lastCheckedAt
+      if (patch.lastDiagnosedAt !== undefined) next.lastDiagnosedAt = patch.lastDiagnosedAt
       if (patch.lastError !== undefined) next.lastError = cleanOptionalText(patch.lastError, 240)
       next.updatedAt = now()
       devices[idx] = next

@@ -81,6 +81,7 @@ function loadClientModule(relPath) {
 const { AddAccountModal } = loadClientModule('./AddAccountModal.jsx')
 const { LocalDeviceConnectModal } = loadClientModule('./LocalDeviceConnectModal.jsx')
 const { DeviceScreenModal } = loadClientModule('./DeviceScreenModal.jsx')
+const { DevicesTab } = loadClientModule('./DevicesTab.jsx')
 const { AccountCard, buildAccountCardMenuItems } = loadClientModule('./AccountCard.jsx')
 const { RuntimeEnvTab } = loadClientModule('./RuntimeEnvTab.jsx')
 const { PublishRecordList } = loadClientModule('./PublishRecordList.jsx')
@@ -424,7 +425,54 @@ describe('iOS device React client components', () => {
     assert.ok(String(snapImg.getAttribute('src')).includes('/devices/dev_snap/screenshot'))
   })
 
-  it('renders lease handle and non-suppressed ConfirmModal switch in RuntimeEnvTab delete flow', async () => {
+  it('safely updates activeApp in DeviceScreenModal when handleLaunchApp succeeds', async () => {
+    let launchCalled = 0
+    const notifyErrors = []
+    globalThis.fetch = async (url, init) => {
+      if (String(url).includes('/devices/dev_snap/connect')) {
+        return new Response(JSON.stringify({
+          ok: true,
+          wdaReady: true,
+          activeApp: { bundleId: 'com.apple.springboard' },
+          device: { id: 'dev_snap', name: 'Snap Phone', transport: 'usb', wdaReady: true },
+        }), { status: 200 })
+      }
+      if (String(url).includes('/devices/dev_snap/launch-app') && init?.method === 'POST') {
+        launchCalled += 1
+        return new Response(JSON.stringify({ ok: true, bundleId: 'com.zhiliaoapp.musically' }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }
+
+    mount(
+      h(DeviceScreenModal, {
+        open: true,
+        onClose: () => {},
+        device: { id: 'dev_snap', name: 'Snap Phone', transport: 'usb', wdaReady: true },
+        account: { id: 'acc_tt', platform: 'tiktok', handle: '@screen_tt', runtimeKind: 'device', deviceId: 'dev_snap' },
+        onNotify: (msg, isError) => {
+          if (isError) notifyErrors.push(msg)
+        },
+        t,
+      }),
+    )
+    await flushUi()
+
+    const launchBtn = document.body.querySelector('[data-screen-launch-app="true"]')
+    assert.ok(launchBtn, 'launch app button must render inside DeviceScreenModal')
+    await act(async () => {
+      launchBtn.click()
+    })
+    await flushUi()
+    assert.equal(launchCalled, 1)
+    assert.deepEqual(notifyErrors, [])
+    assert.equal(
+      document.body.querySelector('[data-screen-active-app="com.zhiliaoapp.musically"]')?.textContent?.trim(),
+      'com.zhiliaoapp.musically',
+    )
+  })
+
+  it('removes legacy device card from RuntimeEnvTab while preserving disclosures and renders detach switch in DevicesTab drawer', async () => {
     let deleteBody = null
     globalThis.fetch = async (url, init) => {
       if (String(url).includes('/devices/dev_rt') && init?.method === 'DELETE') {
@@ -434,35 +482,63 @@ describe('iOS device React client components', () => {
       return new Response(JSON.stringify({ ok: true }), { status: 200 })
     }
 
-    const container = mount(
+    const runtimeContainer = mount(
       h(RuntimeEnvTab, {
         overview: { agent: { installed: true }, core: { installed: true }, sidecar: { running: true, state: 'running' } },
         profiles: [],
         proxies: [],
         blocklists: [],
         extensions: [],
-        accounts: [{ id: 'acc_holder', handle: '@lease_holder', displayName: 'Holder' }],
-        devices: [
-          {
-            id: 'dev_rt',
-            name: 'Bench iPhone',
-            transport: 'usb',
-            wdaPort: 8100,
-            wdaReady: true,
-            boundAccountCount: 2,
-            lease: { accountId: 'acc_holder', purpose: 'interactive' },
-          },
-        ],
-        deviceToolchain: { supported: true },
+        accounts: [],
         t,
         notify: () => {},
         reloadAll: async () => {},
       }),
     )
     await flushUi()
+    assert.equal(runtimeContainer.textContent.includes(zh.deviceRuntimeSectionTitle), false)
+    assert.equal(runtimeContainer.querySelectorAll('details.omnimux-social-disclosure').length, 2)
 
-    assert.ok(container.textContent.includes('@lease_holder'), 'must resolve lease accountId to handle')
-    const delBtn = [...container.querySelectorAll('button')].find((el) => el.textContent.trim() === zh.proxyDelete)
+    const devContainer = mount(
+      h(DevicesTab, {
+        devices: [
+          {
+            id: 'dev_rt',
+            name: 'Bench iPhone',
+            transport: 'usb',
+            wdaPort: 8100,
+            status: 'ready',
+            wdaReady: true,
+            boundAccountCount: 2,
+            lease: { accountId: 'acc_holder', purpose: 'interactive' },
+          },
+        ],
+        accounts: [
+          { id: 'acc_holder', handle: '@lease_holder', displayName: 'Holder', platform: 'tiktok', runtimeKind: 'device', deviceId: 'dev_rt' },
+        ],
+        deviceToolchain: { supported: true, tools: { devicectl: { available: true }, iproxy: { available: true } } },
+        t,
+        onNotify: () => {},
+        onReload: async () => {},
+      }),
+    )
+    await flushUi()
+
+    const inspectBtn = devContainer.querySelector('[data-device-inspect-btn="dev_rt"]')
+    assert.ok(inspectBtn)
+    await act(async () => {
+      inspectBtn.click()
+    })
+    await flushUi()
+
+    const netTab = [...document.body.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.deviceDrawerTabNetwork))
+    assert.ok(netTab)
+    await act(async () => {
+      netTab.click()
+    })
+    await flushUi()
+
+    const delBtn = document.body.querySelector('[data-device-drawer-delete="dev_rt"]')
     assert.ok(delBtn)
     await act(async () => {
       delBtn.click()
@@ -472,13 +548,8 @@ describe('iOS device React client components', () => {
     const dialog = document.body.querySelector('[role="dialog"]')
     assert.ok(dialog)
     assert.equal(dialog.querySelector('input[type="checkbox"]'), null, 'must use dsh-ui-kit switch instead of raw checkbox')
-    const detachSwitch = dialog.querySelector('button[role="switch"]')
+    const detachSwitch = dialog.querySelector('[data-device-detach-switch="dev_rt"]')
     assert.ok(detachSwitch, 'ConfirmModal children with detach switch must render rather than being suppressed by message prop')
-    assert.equal(detachSwitch.getAttribute('aria-checked'), 'true')
-    await act(async () => {
-      detachSwitch.click()
-    })
-    await flushUi()
     assert.equal(detachSwitch.getAttribute('aria-checked'), 'false')
     await act(async () => {
       detachSwitch.click()
@@ -486,7 +557,7 @@ describe('iOS device React client components', () => {
     await flushUi()
     assert.equal(detachSwitch.getAttribute('aria-checked'), 'true')
 
-    const confirmBtns = [...dialog.querySelectorAll('button')].filter((el) => el.textContent.trim() === zh.proxyDelete)
+    const confirmBtns = [...dialog.querySelectorAll('button')].filter((el) => el.textContent.trim() === zh.deviceDeleteAction)
     const confirmDeleteBtn = confirmBtns[confirmBtns.length - 1]
     assert.ok(confirmDeleteBtn)
     await act(async () => {
