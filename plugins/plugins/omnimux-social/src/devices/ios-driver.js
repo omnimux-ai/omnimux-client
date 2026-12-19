@@ -397,6 +397,7 @@ export function createIosDeviceDriver({
     const updated = await devicesStore.update(device.id, {
       status,
       wdaReady,
+      activeBackend: 'wda_direct',
       lastCheckedAt: checkedAt,
       lastError: problem,
       ...(batteryLevel !== null ? { batteryLevel } : {}),

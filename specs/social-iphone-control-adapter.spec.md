@@ -22,7 +22,7 @@
 ## 开源对标与方案决策
 
 - 决策级别：L2-Heavy
-- 决策类型：architecture | contract | security
+- 决策类型：architecture
 - 决策边界：在 `provider: 'local'` 下新增向后兼容的可选字段 `driverBackend` 与外部 Unix Socket 适配器，严守零 Rust 代码入仓、零凭据接触（Apple ID / 2FA / 锁屏密码）与 Fail-Closed 套接字信任校验，阶段 1 完成后端 IPC、多实例注册表、适配器、路由器、契约文档与模拟守护进程全链路单测。
 
 ### 对标 1：`Derrors/iphone-control`
@@ -51,7 +51,7 @@
 
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
-| 方案 A（仅维持现有 `wda_direct`） | 零新模块、零外部进程协议维护成本 | 强依赖 Xcode 手动编译签名，Linux 无法 USB 控机，面对 iOS 27+ 缺少原生零 WDA 路线 | 无 Xcode 环境或 iOS 27+ 设备无法接入 | 放弃（保留为回退后端） |
+| 方案 A（基于现状最小改动：仅维持现有 `wda_direct`） | 零新模块、零外部进程协议维护成本 | 强依赖 Xcode 手动编译签名，Linux 无法 USB 控机，面对 iOS 27+ 缺少原生零 WDA 路线 | 无 Xcode 环境或 iOS 27+ 设备无法接入 | 放弃（保留为回退后端） |
 | 方案 B（内嵌/vendoring Rust 代码或直接调用 CLI `spawn`） | 单体部署表面看似完整 | 触及 MPL-2.0 混编与打包体积膨胀，CLI 频繁 `spawn` 延迟高且难以透传 `MjpegStream`/`WdaForward` | 高频观测/投屏卡顿，构建链复杂化 | 放弃 |
 | 方案 C（外部独立二进制 + Unix Socket NDJSON 适配器 + 组合路由器） | 零 Rust 入仓、保留既有 22 方法与安全门禁、支持热回退与双模式能力映射 | 需维护 NDJSON 分帧、外部套接字安全校验与多实例只读路由 | 若上游调整 `WdaForward` 或 `TypeText` 握手语义须按版本探测修正 | 采用 |
 

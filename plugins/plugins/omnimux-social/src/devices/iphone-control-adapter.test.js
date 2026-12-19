@@ -83,6 +83,7 @@ async function startFakeDaemon({
     sock.on('close', () => activeSockets.delete(sock))
     let buf = Buffer.alloc(0)
     let rawMode = null
+    let customHandled = false
 
     const handleRawWda = (data) => {
       const headEnd = data.indexOf('\r\n\r\n')
@@ -127,6 +128,7 @@ async function startFakeDaemon({
     }
 
     sock.on('data', async (chunk) => {
+      if (customHandled) return
       const cBuf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
       buf = Buffer.concat([buf, cBuf])
 
@@ -150,7 +152,10 @@ async function startFakeDaemon({
 
       if (onRequest) {
         const custom = await onRequest(req, sock)
-        if (custom === 'HANDLED') return
+        if (custom === 'HANDLED') {
+          customHandled = true
+          return
+        }
         if (custom && typeof custom === 'object') {
           sock.write(`${JSON.stringify(custom)}\n`)
           sock.end()
@@ -307,25 +312,30 @@ async function startFakeDaemon({
 function makeSnapshot({
   udid = '00008130-AAAA11112222',
   name = 'iPhone 15 Pro',
-  model = 'iPhone16,1',
-  iosVersion = '18.2',
+  productType = 'iPhone16,1',
+  productVersion = '18.2',
   state = { state: 'ready' },
   native = false,
   instanceName = 'default',
+  deviceProfile = undefined,
   profileExpires = Math.floor(Date.now() / 1000) + 5 * 86400,
+  display = { id: 'disp-1', width: 393, height: 852, rotation: 0 },
   devices = null,
+  links = null,
   elsewhere = {},
   pinned = null,
 } = {}) {
-  const dev = { udid, name, model, ios_version: iosVersion, link: 'usb' }
+  const dev = { udid, name, product_type: productType, product_version: productVersion }
   return {
     version: '0.5.2',
     state,
     device: dev,
     link: 'usb',
+    links: links ?? { [udid]: ['usb'] },
     devices: devices ?? [dev],
+    display,
     pinned,
-    device_profile: { Expires: profileExpires },
+    device_profile: deviceProfile !== undefined ? deviceProfile : { Expires: profileExpires },
     persisted: { profile_expires: profileExpires },
     native,
     instance: { name: instanceName, id: instanceName, socket: '/tmp/fake.sock', data_dir: '/tmp', root: '/tmp', boot_id: 'b1', selection_generation: 1 },
@@ -579,6 +589,9 @@ describe('iphone-control external driver adapter', () => {
     assert.equal(health.wdaReady, true)
     assert.equal(health.controlMode, 'wda')
     assert.equal(health.activeBackend, 'iphone_control')
+    assert.equal(health.device.osVersion, '18.2')
+    assert.equal(health.device.model, 'iPhone16,1')
+    assert.equal(health.device.productType, 'iPhone16,1')
     assert.ok(health.profileExpiresAt)
     assert.equal(health.device.status, 'ready')
 
@@ -646,11 +659,10 @@ describe('iphone-control external driver adapter', () => {
     assert.ok(body.indexOf(JPEG_HEADER) !== body.lastIndexOf(JPEG_HEADER), 'expected 2 JPEG frames relayed')
   })
 
-  it('handles split-chunk MJPEG headers and abort signal cleanup', async () => {
+  it('handles split-chunk MJPEG headers, AbortController cancel, and abrupt socket destroy', async () => {
     const root = await makeTempRoot()
-    const sockDir = join(root, 'split')
     const daemon = await startFakeDaemon({
-      dir: sockDir,
+      dir: join(root, 'split'),
       snapshot: makeSnapshot({ udid: 'UDID-SPLIT', native: false }),
       mjpegMode: 'split',
     })
@@ -661,6 +673,114 @@ describe('iphone-control external driver adapter', () => {
     assert.match(stream.headers.get('content-type') || '', /^multipart\/x-mixed-replace/i)
     const body = await readStreamAll(stream.body)
     assert.ok(body.includes(JPEG_HEADER))
+
+    // Verify AbortController terminates an open stream cleanly.
+    const hangDaemon = await startFakeDaemon({
+      dir: join(root, 'hang'),
+      snapshot: makeSnapshot({ udid: 'UDID-HANG', native: false }),
+      onRequest: (req, sock) => {
+        if (req.op === 'mjpeg_stream') {
+          sock.write(`${JSON.stringify({ kind: 'text', text: 'streaming' })}\n`)
+          sock.write('HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=--b\r\n\r\n')
+          return 'HANDLED'
+        }
+        return null
+      },
+    })
+    servers.push(hangDaemon)
+    const ac = new AbortController()
+    const abortStream = await ipc.openMjpegStream(hangDaemon.socketPath, { expectUdid: 'UDID-HANG', signal: ac.signal })
+    const abortPromise = readStreamAll(abortStream.body).catch(() => Buffer.alloc(0))
+    setTimeout(() => ac.abort(), 25)
+    await abortPromise
+
+    // Verify abrupt server socket.destroy() ends consumer stream instead of hanging.
+    const crashDaemon = await startFakeDaemon({
+      dir: join(root, 'crash'),
+      snapshot: makeSnapshot({ udid: 'UDID-CRASH', native: false }),
+      onRequest: (req, sock) => {
+        if (req.op === 'mjpeg_stream') {
+          sock.write(`${JSON.stringify({ kind: 'text', text: 'streaming' })}\n`)
+          sock.write('HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=--b\r\n\r\n')
+          setTimeout(() => sock.destroy(), 25)
+          return 'HANDLED'
+        }
+        return null
+      },
+    })
+    servers.push(crashDaemon)
+    const crashStream = await ipc.openMjpegStream(crashDaemon.socketPath, { expectUdid: 'UDID-CRASH' })
+    const crashEnded = await Promise.race([
+      readStreamAll(crashStream.body).then(() => 'ended', () => 'errored'),
+      new Promise((r) => setTimeout(() => r('timeout'), 1500)),
+    ])
+    assert.notEqual(crashEnded, 'timeout', 'abrupt socket destroy must not hang MJPEG stream')
+  })
+
+  it('hardens WdaForward against smuggling, truncated bodies, malformed chunks, HEAD/204, and oversized responses', async () => {
+    const root = await makeTempRoot()
+    let mode = 'normal'
+    const daemon = await startFakeDaemon({
+      dir: join(root, 'wda-sec'),
+      snapshot: makeSnapshot({ udid: 'UDID-SEC', native: false }),
+      onRequest: (req, sock) => {
+        if (req.op === 'wda_forward') {
+          sock.write(`${JSON.stringify({ kind: 'text', text: 'streaming' })}\n`)
+          sock.once('data', () => {
+            if (mode === 'truncated') {
+              sock.write('HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort')
+            } else if (mode === 'head') {
+              sock.write('HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n')
+            } else if (mode === 'bad_chunk_trailer') {
+              sock.write('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloXX0\r\n\r\n')
+            } else if (mode === 'te_and_cl') {
+              sock.write('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n')
+            } else if (mode === 'oversize') {
+              sock.write('HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n' + 'x'.repeat(64))
+            } else if (mode === 'chunked_ok') {
+              sock.write('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n')
+            }
+            sock.end()
+          })
+          return 'HANDLED'
+        }
+        return null
+      },
+    })
+    servers.push(daemon)
+    const ipc = createIphoneControlIpc({ home: root, uid: TEST_UID })
+    const f = ipc.createWdaForwardFetch(daemon.socketPath, 'UDID-SEC', { maxResponseBytes: 32, defaultTimeoutMs: 1000 })
+
+    // Invalid method / protocol rejected before socket connection.
+    await assert.rejects(
+      () => f('http://127.0.0.1:8100/status', { method: 'GET\r\nEvil: 1' }),
+      (err) => err instanceof SocialError && err.code === 'invalid-input',
+    )
+    await assert.rejects(
+      () => f('file:///etc/passwd'),
+      (err) => err instanceof SocialError && err.code === 'invalid-input',
+    )
+
+    mode = 'truncated'
+    await assert.rejects(() => f('http://127.0.0.1:8100/status'), (err) => err instanceof SocialError && err.code === 'wda-unavailable')
+
+    mode = 'head'
+    const headRes = await f('http://127.0.0.1:8100/status', { method: 'HEAD' })
+    assert.equal(headRes.status, 200)
+
+    mode = 'bad_chunk_trailer'
+    await assert.rejects(() => f('http://127.0.0.1:8100/status'), (err) => err instanceof SocialError && err.code === 'wda-unavailable')
+
+    mode = 'te_and_cl'
+    await assert.rejects(() => f('http://127.0.0.1:8100/status'), (err) => err instanceof SocialError && err.code === 'wda-unavailable')
+
+    mode = 'oversize'
+    await assert.rejects(() => f('http://127.0.0.1:8100/status'), (err) => err instanceof SocialError && err.code === 'wda-unavailable')
+
+    mode = 'chunked_ok'
+    const okRes = await f('http://127.0.0.1:8100/status', { headers: { 'transfer-encoding': 'chunked' } })
+    assert.equal(okRes.headers.get('transfer-encoding'), null)
+    assert.equal(await okRes.text(), 'hello')
   })
 
   it('reports explicit graceful fallbacks on iOS 27+ Native mode (native: true)', async () => {
@@ -669,7 +789,7 @@ describe('iphone-control external driver adapter', () => {
     const udid = '00008140-NATIVE27'
     const daemon = await startFakeDaemon({
       dir: join(runtimeDir, 'iphone-control'),
-      snapshot: makeSnapshot({ udid, native: true, iosVersion: '27.0' }),
+      snapshot: makeSnapshot({ udid, native: true, productVersion: '27.0', deviceProfile: 'Missing' }),
       native: true,
     })
     servers.push(daemon)
@@ -693,6 +813,32 @@ describe('iphone-control external driver adapter', () => {
     assert.equal(health.device.status, 'ready')
     assert.equal(health.wdaReady, true)
     assert.equal(health.controlMode, 'native')
+    assert.equal(health.profileExpiresAt, null)
+
+    // Non-JPEG screenshot payload must be rejected.
+    const badShotDaemon = await startFakeDaemon({
+      dir: join(root, 'bad-shot'),
+      snapshot: makeSnapshot({ udid: 'UDID-BAD-SHOT', native: false }),
+      onRequest: (req) => (req.op === 'screenshot' ? { kind: 'image', jpeg_base64: Buffer.from('not-a-jpeg').toString('base64'), caption: '' } : null),
+    })
+    servers.push(badShotDaemon)
+    const badShotEnv = { HOME: root, XDG_RUNTIME_DIR: join(root, 'bad-shot-run'), PATH: '' }
+    await mkdir(join(badShotEnv.XDG_RUNTIME_DIR, 'iphone-control'), { recursive: true })
+    await writeFile(join(root, '.local', 'share', 'iphone-control', 'registry-anchor.json'), JSON.stringify({ registry: join(root, 'bad-reg'), root }))
+      .catch(async () => {
+        await mkdir(join(root, '.local', 'share', 'iphone-control'), { recursive: true })
+        await writeFile(join(root, '.local', 'share', 'iphone-control', 'registry-anchor.json'), JSON.stringify({ registry: join(root, 'bad-reg'), root }))
+      })
+    await mkdir(join(root, 'bad-reg'), { recursive: true })
+    await writeFile(join(root, 'bad-reg', 'badshot.env'), `SOCKET=${badShotDaemon.socketPath}\nUDID=UDID-BAD-SHOT\n`)
+    const badIpc = createIphoneControlIpc({ home: root, env: badShotEnv, uid: TEST_UID })
+    const badReg = createIphoneControlRegistry({ ipc: badIpc, home: root, env: badShotEnv, uid: TEST_UID })
+    const badAdapter = createIphoneControlAdapter({ devicesStore, registry: badReg, ipc: badIpc, platform: 'linux' })
+    const badDev = await devicesStore.upsert({ provider: 'local', os: 'ios', transport: 'usb', udid: 'UDID-BAD-SHOT', name: 'Bad Shot' })
+    await assert.rejects(
+      () => badAdapter.getScreenshot(badDev.id),
+      (err) => err instanceof SocialError && err.code === 'wda-unavailable',
+    )
 
     const settingsRes = await adapter.updateWdaSettings(dev.id, { waitForIdleTimeout: 0 })
     assert.equal(settingsRes.skipped, true)
@@ -737,29 +883,48 @@ describe('iphone-control external driver adapter', () => {
         udid: 'UDID-PHONE-B',
         name: 'Phone B',
         instanceName: 'phone-b',
+        links: { 'UDID-PHONE-B': ['wifi'] },
         elsewhere: { 'UDID-PHONE-C': { controlled: 'phone-c' } },
       }),
     })
     servers.push(daemonA, daemonB)
 
+    // Tampered 0666 socket configured for UDID-TAMPER must fail closed even while phone-a/phone-b are healthy.
+    const tamperedDaemon = await startFakeDaemon({
+      dir: join(root, 'inst-tamper'),
+      mode: 0o666,
+      snapshot: makeSnapshot({ udid: 'UDID-TAMPER', name: 'Tampered', instanceName: 'phone-t' }),
+    })
+    servers.push(tamperedDaemon)
+
     await writeFile(
       join(dataHome, 'registry-anchor.json'),
       JSON.stringify({ registry: registryDir, root: join(root, 'data-root') }),
     )
-    await writeFile(join(registryDir, 'phone-a.env'), `SOCKET="${daemonA.socketPath}"\nUDID=UDID-PHONE-A\nINSTANCE_ID=id-a\n`)
+    await writeFile(join(registryDir, 'phone-a.env'), `export SOCKET="${daemonA.socketPath}"\nUDID=UDID-PHONE-A\nINSTANCE_ID=id-a\n`)
     await writeFile(join(registryDir, 'phone-b.env'), `SOCKET=${daemonB.socketPath}\nUDID=UDID-PHONE-B\nINSTANCE_ID=id-b\n`)
+    await writeFile(join(registryDir, 'phone-t.env'), `SOCKET=${tamperedDaemon.socketPath}\nUDID=UDID-TAMPER\nINSTANCE_ID=id-t\n`)
     await writeFile(join(registryDir, 'bad_name.env'), `SOCKET=${daemonA.socketPath}\nUDID=UDID-BAD\n`)
     await symlink(join(registryDir, 'phone-a.env'), join(registryDir, 'sym-inst.env'))
 
     const env = { HOME: root, PATH: '' }
     const configured = await discoverConfiguredInstances({ env, home: root })
     const names = configured.map((i) => i.name)
-    assert.deepEqual(names, ['default', 'phone-a', 'phone-b'])
+    assert.deepEqual(names, ['default', 'phone-a', 'phone-b', 'phone-t'])
 
     const ipc = createIphoneControlIpc({ home: root, env, uid: TEST_UID })
     const registry = createIphoneControlRegistry({ ipc, home: root, env, uid: TEST_UID })
     const devicesStore = createDevicesStore({ devicesFile: join(root, 'devices.json') })
     const adapter = createIphoneControlAdapter({ devicesStore, registry, ipc })
+
+    const disc = await adapter.discover()
+    const wifiDev = disc.devices.find((d) => d.udid === 'UDID-PHONE-B')
+    assert.equal(wifiDev?.transport, 'wifi')
+
+    const tamperedRes = await registry.resolveInstanceForUdid('UDID-TAMPER', { allowDefaultUnpinned: true })
+    assert.equal(tamperedRes.ok, false)
+    assert.equal(tamperedRes.reason, 'insecure_socket')
+    assert.equal(await adapter.canHandleDevice({ udid: 'UDID-TAMPER' }), true)
 
     const devA = await devicesStore.upsert({ provider: 'local', os: 'ios', transport: 'usb', udid: 'UDID-PHONE-A', name: 'A' })
     const devB = await devicesStore.upsert({ provider: 'local', os: 'ios', transport: 'usb', udid: 'UDID-PHONE-B', name: 'B' })
@@ -910,7 +1075,18 @@ describe('iphone-control external driver adapter', () => {
       (err) => err instanceof SocialError && err.code === 'device-in-maintenance',
     )
 
-    // Ensure caller cannot spoof activeBackend or iphoneControlPath via update.
+    // Ensure caller cannot spoof activeBackend or iphoneControlPath via register or update.
+    const registered = await actions.manageDevices({
+      action: 'register',
+      autoConnect: false,
+      provider: 'local',
+      os: 'ios',
+      transport: 'usb',
+      udid: 'UDID-SPOOF-REG',
+      activeBackend: 'iphone_control',
+      iphoneControlPath: '/evil/reg',
+    }, { caller: 'agent' })
+    assert.equal(registered.device.activeBackend, null)
     const updated = await actions.manageDevices({
       action: 'update',
       deviceId: devAuto.id,
@@ -919,5 +1095,12 @@ describe('iphone-control external driver adapter', () => {
     }, { caller: 'agent' })
     assert.equal(updated.device.activeBackend, 'iphone_control')
     assert.equal((await configStore.load()).iphoneControlPath, null)
+
+    // Cross-backend disconnect tears down opposite wda_direct backend unconditionally even without activeBackend flag.
+    await devicesStore.update(devAuto.id, { activeBackend: null, driverBackend: 'iphone_control' })
+    wdaCalls.length = 0
+    router.releaseLease({ deviceId: devAuto.id, accountId: 'acc_1', caller: 'ui' })
+    await router.disconnect(devAuto.id, { caller: 'ui' })
+    assert.ok(wdaCalls.includes(`wda.disconnect:${devAuto.id}`))
   })
 })

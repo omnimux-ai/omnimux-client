@@ -1,4 +1,4 @@
-import { lstat as fsLstat } from 'node:fs/promises'
+import { lstat as fsLstat, realpath as fsRealpath } from 'node:fs/promises'
 import net from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, resolve, sep } from 'node:path'
@@ -11,9 +11,12 @@ const DEFAULT_TIMEOUT_MS = 15_000
 const DEFAULT_MAX_LINE_BYTES = 16 * 1024 * 1024
 const DEFAULT_HANDSHAKE_MAX_BYTES = 64 * 1024
 const DEFAULT_HEADER_MAX_BYTES = 32 * 1024
+const DEFAULT_WDA_FORWARD_MAX_REQUEST_BYTES = 500 * 1024 * 1024
 const DEFAULT_WDA_FORWARD_MAX_RESPONSE_BYTES = 20 * 1024 * 1024
+const DEFAULT_WDA_WRITE_CHUNK_BYTES = 256 * 1024
 const DEFAULT_MJPEG_CONNECT_TIMEOUT_MS = 5_000
 const HEADER_TERMINATOR = Buffer.from('\r\n\r\n')
+const HTTP_METHOD_RE = /^[A-Z]+$/
 
 function scrubErr(msg, maxLen = 280) {
   const cleaned = redactLogLine(String(msg || '').trim())
@@ -131,27 +134,54 @@ export async function verifyExternalSocketTrust(socketPath, opts = {}) {
     )
   }
 
-  // Walk intermediate ancestors strictly inside user-controlled roots (avoids flagging OS symlinks like /tmp -> /private/tmp).
+  // Walk intermediate ancestors strictly inside user-controlled roots (and XDG_RUNTIME_DIR itself).
   const userRoots = normalizeUserRoots({ home: opts.home, xdgRoots: opts.xdgRoots, env: opts.env })
+  const sourceEnv = opts.env ?? process.env
+  const xdgRuntimeResolved = typeof sourceEnv?.XDG_RUNTIME_DIR === 'string' && sourceEnv.XDG_RUNTIME_DIR.trim() && isAbsolute(sourceEnv.XDG_RUNTIME_DIR.trim())
+    ? resolve(sourceEnv.XDG_RUNTIME_DIR.trim())
+    : ''
   const normalizedParent = resolve(parentDir)
+  const realpathFn = opts.realpathImpl ?? fsRealpath
+  const checkedAncestors = new Set()
+
   for (const root of userRoots) {
-    const prefix = root.endsWith(sep) ? root : `${root}${sep}`
-    if (!normalizedParent.startsWith(prefix)) continue
+    const candidates = [root]
+    const realRoot = await realpathFn(root).catch(() => null)
+    if (realRoot && realRoot !== root) candidates.push(realRoot)
+
+    const matchedRoot = candidates.find((c) => {
+      const pfx = c.endsWith(sep) ? c : `${c}${sep}`
+      return normalizedParent.startsWith(pfx) || normalizedParent === c
+    })
+    if (!matchedRoot) continue
+
+    const includeRootItself = xdgRuntimeResolved && (root === xdgRuntimeResolved || matchedRoot === xdgRuntimeResolved)
     let cur = dirname(normalizedParent)
-    while (cur !== root && cur.startsWith(prefix)) {
-      let ancStat
-      try {
-        ancStat = await lstatFn(cur)
-      } catch (err) {
-        const code = err && typeof err === 'object' && 'code' in err ? err.code : undefined
-        throw new SocialError('insecure-socket', 'Failed to inspect ancestor directory under user root', { code })
+    while (cur !== dirname(cur)) {
+      const inside = cur.startsWith(matchedRoot.endsWith(sep) ? matchedRoot : `${matchedRoot}${sep}`)
+      const isRootBoundary = cur === matchedRoot
+      if (!inside && !(isRootBoundary && includeRootItself)) break
+      if (!checkedAncestors.has(cur)) {
+        checkedAncestors.add(cur)
+        let ancStat
+        try {
+          ancStat = await lstatFn(cur)
+        } catch (err) {
+          const code = err && typeof err === 'object' && 'code' in err ? err.code : undefined
+          throw new SocialError('insecure-socket', 'Failed to inspect ancestor directory under user root', { code })
+        }
+        if (ancStat.isSymbolicLink() || !ancStat.isDirectory()) {
+          throw new SocialError('insecure-socket', 'External iphone-control socket path must not traverse symlinks inside user directories')
+        }
+        if (ancStat.uid !== expectedUid) {
+          throw new SocialError('insecure-socket', `External iphone-control ancestor UID (${ancStat.uid}) does not match current user (${expectedUid})`)
+        }
+        if (((ancStat.mode & 0o777) & 0o022) !== 0) {
+          throw new SocialError('insecure-socket', 'External iphone-control ancestor directory must not allow group or world write access')
+        }
       }
-      if (ancStat.isSymbolicLink()) {
-        throw new SocialError('insecure-socket', 'External iphone-control socket path must not traverse symlinks inside user directories')
-      }
-      const next = dirname(cur)
-      if (next === cur) break
-      cur = next
+      if (isRootBoundary) break
+      cur = dirname(cur)
     }
   }
 
@@ -169,10 +199,11 @@ function buildEnvelope(request, { expectUdid, cancelOnClose = true, lang = 'zh' 
 function classifyIpcErrorCode(resp) {
   const msg = String(resp?.message || '')
   if (/timed?\s*out|超时/i.test(msg)) return 'ipc-timeout'
-  if (/手机未连接|正在控制的设备或连接变了|not connected|absent|offline|claimed_elsewhere|由实例.+控制|device.*changed/i.test(msg)) {
+  if (/WDA\s*桥接仅支持\s*USB|USB\s*only/i.test(msg)) return 'capability-unsupported'
+  if (/手机未连接|正在控制的设备(?:或连接)?变了|这个实例没有在控制|not connected|absent|offline|claimed_elsewhere|由实例.+控制|device.*changed/i.test(msg)) {
     return 'device-offline'
   }
-  if (/WDA.*未就绪|WDA.*not ready|WDA.*超时|wda_forward|task is active|任务正在运行/i.test(msg)) {
+  if (/WDA.*未就绪|WDA.*not ready|WDA.*超时|wda_forward|task is active|任务正在运行|有任务进行中/i.test(msg)) {
     return 'wda-unavailable'
   }
   return 'ipc-error'
@@ -219,15 +250,19 @@ function parseHttpHead(headBuf) {
   const status = Number(statusMatch[1])
   const statusText = statusMatch[2] || ''
   const headers = new Headers()
+  const contentLengths = []
   for (const line of lines) {
     const colon = line.indexOf(':')
     if (colon <= 0) continue
     const key = line.slice(0, colon).trim()
     const val = line.slice(colon + 1).trim()
     if (!key) continue
+    if (key.toLowerCase() === 'content-length') {
+      contentLengths.push(val)
+    }
     headers.append(key, val)
   }
-  return { status, statusText, headers }
+  return { status, statusText, headers, contentLengths }
 }
 
 function decodeChunkedBody(rawBuf, maxBytes) {
@@ -246,10 +281,24 @@ function decodeChunkedBody(rawBuf, maxBytes) {
     const chunkSize = Number.parseInt(sizeToken, 16)
     offset = lineEnd + 2
     if (chunkSize === 0) {
+      // Require closing CRLF after terminal 0-size chunk (or optional trailers ending with CRLFCRLF).
+      if (offset + 2 > rawBuf.length) {
+        throw new SocialError('wda-unavailable', 'Unterminated final chunk in WDA forward HTTP response')
+      }
+      if (rawBuf[offset] === 0x0d && rawBuf[offset + 1] === 0x0a) {
+        return Buffer.concat(parts, total)
+      }
+      const trailerEnd = rawBuf.indexOf(HEADER_TERMINATOR, offset)
+      if (trailerEnd === -1) {
+        throw new SocialError('wda-unavailable', 'Malformed trailing headers in chunked WDA forward HTTP response')
+      }
       return Buffer.concat(parts, total)
     }
     if (offset + chunkSize + 2 > rawBuf.length) {
       throw new SocialError('wda-unavailable', 'Incomplete chunk payload from WDA forward tunnel')
+    }
+    if (rawBuf[offset + chunkSize] !== 0x0d || rawBuf[offset + chunkSize + 1] !== 0x0a) {
+      throw new SocialError('wda-unavailable', 'Missing CRLF terminator after chunk payload in WDA forward HTTP response')
     }
     total += chunkSize
     if (total > maxBytes) {
@@ -259,6 +308,32 @@ function decodeChunkedBody(rawBuf, maxBytes) {
     offset += chunkSize + 2
   }
   throw new SocialError('wda-unavailable', 'Unterminated chunked HTTP response from WDA forward tunnel')
+}
+
+async function writeBufferWithBackpressure(socket, buf, isCancelled) {
+  let offset = 0
+  while (offset < buf.length) {
+    if (isCancelled() || socket.destroyed) return
+    const end = Math.min(buf.length, offset + DEFAULT_WDA_WRITE_CHUNK_BYTES)
+    const slice = buf.subarray(offset, end)
+    offset = end
+    if (!socket.write(slice)) {
+      await new Promise((resolveDrain) => {
+        const cleanup = () => {
+          socket.off('drain', onDone)
+          socket.off('close', onDone)
+          socket.off('error', onDone)
+        }
+        const onDone = () => {
+          cleanup()
+          resolveDrain()
+        }
+        socket.once('drain', onDone)
+        socket.once('close', onDone)
+        socket.once('error', onDone)
+      })
+    }
+  }
 }
 
 function mapSocketError(err) {
@@ -563,14 +638,22 @@ export function createIphoneControlIpc({
         if (!settled) failHandshake(mapSocketError(err))
       })
       socket.on('close', () => {
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort)
         if (!settled) {
           failHandshake(new SocialError('wda-unavailable', 'iphone-control closed MJPEG stream before sending HTTP headers'))
+          return
+        }
+        if (passThrough && !passThrough.destroyed && !passThrough.writableEnded) {
+          passThrough.destroy()
         }
       })
     })
   }
 
   function createWdaForwardFetch(socketPath, udid, factoryOpts = {}) {
+    const maxRequestBytes = Number.isFinite(Number(factoryOpts.maxRequestBytes))
+      ? Number(factoryOpts.maxRequestBytes)
+      : DEFAULT_WDA_FORWARD_MAX_REQUEST_BYTES
     const maxResponseBytes = Number.isFinite(Number(factoryOpts.maxResponseBytes))
       ? Number(factoryOpts.maxResponseBytes)
       : DEFAULT_WDA_FORWARD_MAX_RESPONSE_BYTES
@@ -582,9 +665,19 @@ export function createIphoneControlIpc({
       await verifyExternalSocketTrust(socketPath, mergeTrustOpts(factoryOpts.trustOpts))
 
       const parsedUrl = new URL(String(url))
+      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+        throw new SocialError('invalid-input', `Unsupported protocol "${parsedUrl.protocol}" in WDA forward request`)
+      }
       const method = String(init.method || 'GET').toUpperCase()
+      if (!HTTP_METHOD_RE.test(method)) {
+        throw new SocialError('invalid-input', `Invalid HTTP method "${method}" in WDA forward request`)
+      }
       const requestPath = `${parsedUrl.pathname || '/'}${parsedUrl.search || ''}`
+      if (!requestPath.startsWith('/') || /[\s\r\n\0]/.test(requestPath)) {
+        throw new SocialError('invalid-input', 'Invalid request path in WDA forward request')
+      }
       const hdrs = new Headers(init.headers || undefined)
+      hdrs.delete('transfer-encoding')
       hdrs.set('Host', '127.0.0.1')
       hdrs.set('Connection', 'close')
 
@@ -593,7 +686,12 @@ export function createIphoneControlIpc({
         if (Buffer.isBuffer(init.body)) bodyBuf = init.body
         else if (init.body instanceof Uint8Array) bodyBuf = Buffer.from(init.body)
         else bodyBuf = Buffer.from(String(init.body), 'utf8')
+        if (bodyBuf.length > maxRequestBytes) {
+          throw new SocialError('payload-too-large', `WDA forward request body exceeds ${maxRequestBytes} byte limit`)
+        }
         hdrs.set('Content-Length', String(bodyBuf.length))
+      } else {
+        hdrs.delete('content-length')
       }
 
       const reqLines = [`${method} ${requestPath} HTTP/1.1`]
@@ -644,21 +742,27 @@ export function createIphoneControlIpc({
         }
 
         const finalizeHttpResponse = () => {
+          const nullBodyStatus = httpHead.status === 204 || httpHead.status === 304 || method === 'HEAD'
+          if (!nullBodyStatus && !isChunked && declaredContentLength !== null && bodyBytes < declaredContentLength) {
+            finish(new SocialError('wda-unavailable', 'Truncated HTTP response from WDA forward tunnel'))
+            return
+          }
           const rawBody = bodyParts.length === 1 ? bodyParts[0] : Buffer.concat(bodyParts, bodyBytes)
           let finalBody = rawBody
-          if (isChunked) {
+          const outHeaders = new Headers(httpHead.headers)
+          if (isChunked && !nullBodyStatus) {
             try {
               finalBody = decodeChunkedBody(rawBody, maxResponseBytes)
             } catch (decodeErr) {
               finish(decodeErr)
               return
             }
+            outHeaders.delete('transfer-encoding')
           }
-          const nullBodyStatus = httpHead.status === 204 || httpHead.status === 304 || method === 'HEAD'
           finish(null, new Response(nullBodyStatus ? null : finalBody, {
             status: httpHead.status,
             statusText: httpHead.statusText,
-            headers: httpHead.headers,
+            headers: outHeaders,
           }))
         }
 
@@ -740,7 +844,9 @@ export function createIphoneControlIpc({
             stage = 'headers'
             socket.write(reqHeadBuf)
             if (bodyBuf && bodyBuf.length > 0) {
-              socket.write(bodyBuf)
+              writeBufferWithBackpressure(socket, bodyBuf, () => settled).catch((writeErr) => {
+                finish(mapSocketError(writeErr))
+              })
             }
           }
 
@@ -761,13 +867,31 @@ export function createIphoneControlIpc({
               finish(err)
               return
             }
+            const nullBodyStatus = httpHead.status === 204 || httpHead.status === 304 || method === 'HEAD'
             const te = (httpHead.headers.get('transfer-encoding') || '').toLowerCase()
             isChunked = te.includes('chunked')
-            const clHeader = httpHead.headers.get('content-length')
-            if (!isChunked && clHeader !== null && /^\d+$/.test(clHeader.trim())) {
-              declaredContentLength = Number(clHeader.trim())
+            if (httpHead.contentLengths.length > 0) {
+              if (isChunked) {
+                finish(new SocialError('wda-unavailable', 'Conflicting Transfer-Encoding and Content-Length in WDA forward response'))
+                return
+              }
+              const distinct = new Set(httpHead.contentLengths.map((v) => v.trim()))
+              if (distinct.size > 1) {
+                finish(new SocialError('wda-unavailable', 'Conflicting Content-Length headers in WDA forward response'))
+                return
+              }
+              const onlyCl = [...distinct][0]
+              if (!/^\d+$/.test(onlyCl)) {
+                finish(new SocialError('wda-unavailable', 'Malformed Content-Length header in WDA forward response'))
+                return
+              }
+              declaredContentLength = Number(onlyCl)
             }
             stage = 'body'
+            if (nullBodyStatus) {
+              finalizeHttpResponse()
+              return
+            }
             if (leftover.length > 0) {
               bodyBytes += leftover.length
               if (bodyBytes > maxResponseBytes) {

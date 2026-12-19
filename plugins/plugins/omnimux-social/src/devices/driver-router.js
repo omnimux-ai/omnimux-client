@@ -154,9 +154,10 @@ export function createDeviceDriverRouter({
     leaseManager.assertCanDisconnect(device.id, opts)
     const { backend, driver } = await resolveDriverForDevice(device)
     const result = await driver.disconnect(device.id, { ...opts, force: true })
-    if (backend === 'iphone_control' && device.activeBackend === 'wda_direct') {
+    // Tear down opposite backend state unconditionally so switching backends never orphans iproxy tunnels or caches.
+    if (backend === 'iphone_control' && wdaDriver?.disconnect) {
       await wdaDriver.disconnect(device.id, { ...opts, force: true }).catch(() => {})
-    } else if (backend === 'wda_direct' && device.activeBackend === 'iphone_control' && iphoneControlAdapter) {
+    } else if (backend === 'wda_direct' && iphoneControlAdapter?.disconnect) {
       await iphoneControlAdapter.disconnect(device.id, { ...opts, force: true }).catch(() => {})
     }
     leaseManager.deleteLease(device.id)

@@ -4,10 +4,12 @@ import { access as fsAccess, lstat as fsLstat, readdir as fsReaddir, readFile as
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { resolveCurrentUid } from '../paths.js'
 import { redactLogLine } from '../redact.js'
 
 const execFileAsync = promisify(nodeExecFile)
-const VALID_INSTANCE_NAME_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
+const VALID_INSTANCE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
+const MAX_REGISTRY_FILE_BYTES = 64 * 1024
 const DEFAULT_FALLBACK_BIN_PATHS = Object.freeze([
   '/opt/homebrew/bin/iphone-control',
   '/usr/local/bin/iphone-control',
@@ -32,8 +34,11 @@ function parseInstanceEnv(content) {
   const result = {}
   const lines = String(content || '').split(/\r?\n/)
   for (const rawLine of lines) {
-    const line = rawLine.trim()
+    let line = rawLine.trim()
     if (!line || line.startsWith('#')) continue
+    if (line.startsWith('export ')) {
+      line = line.slice('export '.length).trim()
+    }
     const eqIdx = line.indexOf('=')
     if (eqIdx <= 0) continue
     const key = line.slice(0, eqIdx).trim()
@@ -41,6 +46,13 @@ function parseInstanceEnv(content) {
     result[key] = unquoteEnvValue(line.slice(eqIdx + 1))
   }
   return result
+}
+
+function isTrustedUserFile(stat, expectedUid) {
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) return false
+  if (stat.size > MAX_REGISTRY_FILE_BYTES) return false
+  if (expectedUid !== null && stat.uid !== expectedUid) return false
+  return ((stat.mode & 0o777) & 0o022) === 0
 }
 
 function parseDaemonSnapshot(resp) {
@@ -100,6 +112,7 @@ export async function detectIphoneControlBinary({
       await accessImpl(cand.path, fsConstants.X_OK)
       const st = await statImpl(cand.path)
       if (!st.isFile()) continue
+      if (((st.mode & 0o777) & 0o022) !== 0) continue
       let version = null
       try {
         const out = await execFileImpl(cand.path, ['--version'], { timeout: 2000 })
@@ -131,11 +144,13 @@ export async function discoverConfiguredInstances({
   env = process.env,
   home = env?.HOME || homedir(),
   platform = process.platform,
+  uid,
   readFileImpl = fsReadFile,
   readdirImpl = fsReaddir,
   lstatImpl = fsLstat,
 } = {}) {
   if (platform === 'win32') return []
+  const expectedUid = resolveCurrentUid({ platform, uid })
   const resolvedHome = isSafeAbsolutePath(home) ? resolve(home) : ''
   const xdgRuntime = isSafeAbsolutePath(env?.XDG_RUNTIME_DIR) ? resolve(env.XDG_RUNTIME_DIR) : ''
   const xdgData = isSafeAbsolutePath(env?.XDG_DATA_HOME) ? resolve(env.XDG_DATA_HOME) : ''
@@ -162,20 +177,32 @@ export async function discoverConfiguredInstances({
   }
 
   // Match ictl-protocol instance.rs: anchor ignores XDG_* under $HOME/.local/share/iphone-control/registry-anchor.json.
+  // If anchor exists but is corrupt or untrusted, fail closed for named instances instead of falling back silently.
   let registryDir = ''
   if (resolvedHome) {
     const anchorPath = join(resolvedHome, '.local', 'share', 'iphone-control', 'registry-anchor.json')
+    let anchorStat = null
     try {
-      const anchorStat = await lstatImpl(anchorPath)
-      if (!anchorStat.isSymbolicLink() && anchorStat.isFile()) {
+      anchorStat = await lstatImpl(anchorPath)
+    } catch (err) {
+      if (err?.code !== 'ENOENT') {
+        return instances
+      }
+    }
+    if (anchorStat) {
+      if (!isTrustedUserFile(anchorStat, expectedUid)) {
+        return instances
+      }
+      try {
         const rawAnchor = await readFileImpl(anchorPath, 'utf8')
         const parsed = JSON.parse(rawAnchor)
-        if (isSafeAbsolutePath(parsed?.registry)) {
-          registryDir = resolve(parsed.registry)
+        if (!isSafeAbsolutePath(parsed?.registry)) {
+          return instances
         }
+        registryDir = resolve(parsed.registry)
+      } catch {
+        return instances
       }
-    } catch {
-      registryDir = ''
     }
   }
   if (!registryDir) {
@@ -191,6 +218,8 @@ export async function discoverConfiguredInstances({
   try {
     const dirStat = await lstatImpl(registryDir)
     if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return instances
+    if (expectedUid !== null && dirStat.uid !== expectedUid) return instances
+    if (((dirStat.mode & 0o777) & 0o022) !== 0) return instances
     entries = await readdirImpl(registryDir)
   } catch {
     return instances
@@ -204,7 +233,7 @@ export async function discoverConfiguredInstances({
     const envPath = join(registryDir, entry)
     try {
       const st = await lstatImpl(envPath)
-      if (st.isSymbolicLink() || !st.isFile()) continue
+      if (!isTrustedUserFile(st, expectedUid)) continue
       const content = await readFileImpl(envPath, 'utf8')
       const kv = parseInstanceEnv(content)
       if (!isSafeAbsolutePath(kv.SOCKET)) continue
@@ -274,6 +303,7 @@ export function createIphoneControlRegistry({
       env,
       home,
       platform,
+      uid,
       readFileImpl,
       readdirImpl,
       lstatImpl,
@@ -435,6 +465,21 @@ export function createIphoneControlRegistry({
           snapshot: inst.snapshot,
           probeResult: probed,
         }
+      }
+    }
+
+    // Priority 3b: Do not mask a tampered socket configured specifically for this UDID.
+    const untrustedMatch = (probed.untrustedSockets || []).find(
+      (inst) => normalizeUdid(inst.configuredUdid) === targetLower,
+    )
+    if (untrustedMatch) {
+      return {
+        ok: false,
+        reason: 'insecure_socket',
+        socketPath: null,
+        instanceName: untrustedMatch.name,
+        snapshot: null,
+        probeResult: probed,
       }
     }
 

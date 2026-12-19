@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import { atomicWriteJson } from '../../lib/host-kit.js'
 import { SocialError } from '../errors.js'
 
@@ -45,7 +46,10 @@ function normalizeConfigDoc(raw = {}) {
     ? rawStrategy
     : DEFAULT_CONFIG.backgroundWindowStrategy
   const rawIphoneControlPath = typeof src.iphoneControlPath === 'string' ? src.iphoneControlPath.trim() : ''
-  const iphoneControlPath = rawIphoneControlPath && !rawIphoneControlPath.includes('\0')
+  const iphoneControlPath = rawIphoneControlPath &&
+    !rawIphoneControlPath.includes('\0') &&
+    isAbsolute(rawIphoneControlPath) &&
+    !rawIphoneControlPath.split(/[\\/]+/).includes('..')
     ? rawIphoneControlPath
     : null
   const rawDriverBackend = typeof src.defaultDeviceDriverBackend === 'string'

@@ -37,8 +37,15 @@ function normalizeUdid(udid) {
   return typeof udid === 'string' && udid.trim() ? udid.trim().toLowerCase() : ''
 }
 
+function isJpegMagic(buf) {
+  return Boolean(buf && buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff)
+}
+
 function extractProfileExpiresAt(snapshot) {
   const rawProfile = snapshot?.device_profile
+  if (rawProfile === 'Missing') {
+    return null
+  }
   let unixSecs = null
   if (rawProfile && typeof rawProfile === 'object' && typeof rawProfile.Expires === 'number') {
     unixSecs = rawProfile.Expires
@@ -52,12 +59,36 @@ function extractProfileExpiresAt(snapshot) {
 }
 
 function extractScreenSize(statusData, snapshot, fallbackDevice) {
-  const sw = Number(statusData?.width ?? snapshot?.display?.points_width ?? fallbackDevice?.screenWidth)
-  const sh = Number(statusData?.height ?? snapshot?.display?.points_height ?? fallbackDevice?.screenHeight)
+  const sw = Number(
+    statusData?.width ??
+    snapshot?.display?.width ??
+    snapshot?.display?.points_width ??
+    fallbackDevice?.width ??
+    fallbackDevice?.screenWidth,
+  )
+  const sh = Number(
+    statusData?.height ??
+    snapshot?.display?.height ??
+    snapshot?.display?.points_height ??
+    fallbackDevice?.height ??
+    fallbackDevice?.screenHeight,
+  )
   if (Number.isFinite(sw) && sw > 0 && Number.isFinite(sh) && sh > 0) {
     return { width: Math.round(sw), height: Math.round(sh) }
   }
   return null
+}
+
+function extractOsVersion(devInfo) {
+  return devInfo?.product_version || devInfo?.ios_version || devInfo?.os_version || null
+}
+
+function extractProductType(devInfo) {
+  return devInfo?.product_type || devInfo?.productType || null
+}
+
+function extractDeviceModel(devInfo) {
+  return devInfo?.model || devInfo?.product_type || devInfo?.productType || null
 }
 
 function mapControlState(snapshot, statusData) {
@@ -215,6 +246,14 @@ function mapElementsFromData(data, screen) {
 }
 
 function extractDeviceInfoTransport(snapshot, devInfo) {
+  const targetLower = normalizeUdid(devInfo?.udid)
+  if (targetLower && snapshot?.links && typeof snapshot.links === 'object') {
+    for (const [k, links] of Object.entries(snapshot.links)) {
+      if (normalizeUdid(k) !== targetLower || !Array.isArray(links)) continue
+      if (links.some((l) => typeof l === 'string' && /usb/i.test(l))) return 'usb'
+      if (links.some((l) => typeof l === 'string' && /wifi/i.test(l))) return 'wifi'
+    }
+  }
   const link = snapshot?.link || devInfo?.link || null
   if (typeof link === 'string' && /wifi/i.test(link)) return 'wifi'
   if (link && typeof link === 'object' && ('WiFi' in link || /wifi/i.test(String(link.kind || link.type || '')))) {
@@ -372,7 +411,7 @@ export function createIphoneControlAdapter({
     if (!device.udid) return false
     const resolved = await registry.resolveInstanceForUdid(device.udid, { allowDefaultUnpinned: true }).catch(() => null)
     if (resolved?.ok) return true
-    if (resolved?.reason === 'claimed_elsewhere') return true
+    if (resolved?.reason === 'claimed_elsewhere' || resolved?.reason === 'insecure_socket') return true
     return false
   }
 
@@ -401,13 +440,13 @@ export function createIphoneControlAdapter({
         if (!key) continue
         const existing = merged.get(key)
         if (existing && existing.controlled && !controlled) continue
-        const transport = extractDeviceInfoTransport(controlled ? snap : null, info)
+        const transport = extractDeviceInfoTransport(snap, info)
         merged.set(key, {
           udid: info.udid,
-          name: info.name || info.model || 'iPhone',
-          model: info.model || info.product_type || info.productType || 'iPhone',
-          productType: info.product_type || info.productType || null,
-          osVersion: info.ios_version || info.os_version || info.osVersion || null,
+          name: info.name || extractDeviceModel(info) || 'iPhone',
+          model: extractDeviceModel(info) || 'iPhone',
+          productType: extractProductType(info),
+          osVersion: extractOsVersion(info),
           transport,
           connectionState: 'connected',
           pairingState: snap.state?.state === 'needs_trust' && controlled ? 'unpaired' : 'paired',
@@ -480,6 +519,10 @@ export function createIphoneControlAdapter({
       ? snapshot.device
       : null
 
+    const resolvedOsVersion = extractOsVersion(devInfo)
+    const resolvedModel = extractDeviceModel(devInfo)
+    const resolvedProductType = extractProductType(devInfo)
+
     const updated = await devicesStore.update(device.id, {
       status: mapped.status,
       wdaReady: mapped.wdaReady,
@@ -489,8 +532,9 @@ export function createIphoneControlAdapter({
       instanceName: resolved?.instanceName || null,
       lastCheckedAt: checkedAt,
       lastError: problem,
-      ...(devInfo?.ios_version || devInfo?.os_version ? { osVersion: devInfo.ios_version || devInfo.os_version } : {}),
-      ...(devInfo?.model ? { model: devInfo.model } : {}),
+      ...(resolvedOsVersion ? { osVersion: resolvedOsVersion } : {}),
+      ...(resolvedModel ? { model: resolvedModel } : {}),
+      ...(resolvedProductType ? { productType: resolvedProductType } : {}),
     })
 
     return {
@@ -500,8 +544,9 @@ export function createIphoneControlAdapter({
       discovered: devInfo ? {
         udid: devInfo.udid,
         name: devInfo.name,
-        model: devInfo.model || null,
-        osVersion: devInfo.ios_version || devInfo.os_version || null,
+        model: resolvedModel,
+        productType: resolvedProductType,
+        osVersion: resolvedOsVersion,
         transport: extractDeviceInfoTransport(snapshot, devInfo),
         connectionState: 'connected',
         reachable: true,
@@ -543,6 +588,8 @@ export function createIphoneControlAdapter({
       wdaReady: false,
       activeBackend: null,
       controlMode: null,
+      instanceName: null,
+      profileExpiresAt: null,
     })
     return { ok: true, device: updated }
   }
@@ -617,9 +664,7 @@ export function createIphoneControlAdapter({
     }
   }
 
-  async function getScreenshot(deviceId) {
-    const device = await devicesStore.getById(deviceId)
-    const resolved = await resolveTarget(device, { requireReady: false })
+  async function getScreenshotWithTarget(device, resolved) {
     const resp = await ipc.sendRequest(
       resolved.socketPath,
       { op: 'screenshot', region: null },
@@ -628,12 +673,22 @@ export function createIphoneControlAdapter({
     if (resp?.kind !== 'image' || typeof resp.jpeg_base64 !== 'string' || !resp.jpeg_base64) {
       throw new SocialError('wda-unavailable', 'iphone-control screenshot returned an unexpected payload')
     }
+    const buffer = Buffer.from(resp.jpeg_base64, 'base64')
+    if (!isJpegMagic(buffer)) {
+      throw new SocialError('wda-unavailable', 'iphone-control screenshot payload is not a valid JPEG image')
+    }
     return {
-      buffer: Buffer.from(resp.jpeg_base64, 'base64'),
+      buffer,
       mimeType: 'image/jpeg',
       via: 'iphone_control',
       geometry: resp.geometry || null,
     }
+  }
+
+  async function getScreenshot(deviceId) {
+    const device = await devicesStore.getById(deviceId)
+    const resolved = await resolveTarget(device, { requireReady: false })
+    return getScreenshotWithTarget(device, resolved)
   }
 
   async function openMjpegStream(deviceId, signal) {
@@ -652,9 +707,7 @@ export function createIphoneControlAdapter({
     })
   }
 
-  async function observe(deviceId, options = {}) {
-    const device = await devicesStore.getById(deviceId)
-    const resolved = await resolveTarget(device, { requireReady: false })
+  async function observeWithTarget(device, resolved, options = {}) {
     const includeImage = options.includeImage !== false
     const maxElements = Math.max(1, Math.min(500, Math.round(Number(options.maxElements) || 200)))
 
@@ -669,7 +722,7 @@ export function createIphoneControlAdapter({
         { op: 'status' },
         { expectUdid: device.udid, timeoutMs: 5000, cancelOnClose: true },
       ).catch(() => null),
-      includeImage ? getScreenshot(device.id) : Promise.resolve(null),
+      includeImage ? getScreenshotWithTarget(device, resolved) : Promise.resolve(null),
     ])
 
     const statusData = statusResp?.kind === 'text' && statusResp.data?.type === 'status' ? statusResp.data : null
@@ -720,18 +773,26 @@ export function createIphoneControlAdapter({
     }
   }
 
-  async function updateWdaSettings(deviceId, settings) {
+  async function observe(deviceId, options = {}) {
     const device = await devicesStore.getById(deviceId)
     const resolved = await resolveTarget(device, { requireReady: false })
+    return observeWithTarget(device, resolved, options)
+  }
+
+  async function updateWdaSettingsWithTarget(device, resolved, settings) {
     if (resolved.snapshot?.native === true) {
       return { ok: true, skipped: true, reason: 'native-mode-no-wda' }
     }
     return getWdaForwardClient(device.id, resolved.socketPath, device.udid).updateSettings(settings)
   }
 
-  async function performAction(deviceId, action = {}) {
+  async function updateWdaSettings(deviceId, settings) {
     const device = await devicesStore.getById(deviceId)
     const resolved = await resolveTarget(device, { requireReady: false })
+    return updateWdaSettingsWithTarget(device, resolved, settings)
+  }
+
+  async function performActionWithTarget(device, resolved, action = {}) {
     const isNative = resolved.snapshot?.native === true
     const kind = String(action.action || action.type || '').trim()
 
@@ -866,20 +927,24 @@ export function createIphoneControlAdapter({
         return { ok: true, source: { elements: resp?.data?.elements || [], native: true } }
       }
       case 'update_settings':
-        return updateWdaSettings(deviceId, action.settings)
+        return updateWdaSettingsWithTarget(device, resolved, action.settings)
       default:
         throw new SocialError('invalid-input', `Unsupported iOS device action "${kind}"`)
     }
   }
 
-  async function launchPlatformApp(deviceId, targetPlatform, customBundleId) {
+  async function performAction(deviceId, action = {}) {
     const device = await devicesStore.getById(deviceId)
+    const resolved = await resolveTarget(device, { requireReady: false })
+    return performActionWithTarget(device, resolved, action)
+  }
+
+  async function launchPlatformAppWithTarget(device, resolved, targetPlatform, customBundleId) {
     const rawBundleId = customBundleId || IOS_PLATFORM_BUNDLE_IDS[targetPlatform]
     if (!rawBundleId) {
       throw new SocialError('platform-unsupported', `No iOS App bundle ID configured for platform "${targetPlatform}"`)
     }
     const bundleId = validateBundleId(rawBundleId)
-    const resolved = await resolveTarget(device, { requireReady: false })
     await ipc.sendRequest(
       resolved.socketPath,
       { op: 'launch_app', app: bundleId },
@@ -892,6 +957,12 @@ export function createIphoneControlAdapter({
       wdaReady: true,
       controlMode: resolved.snapshot?.native ? 'native' : 'wda',
     }
+  }
+
+  async function launchPlatformApp(deviceId, targetPlatform, customBundleId) {
+    const device = await devicesStore.getById(deviceId)
+    const resolved = await resolveTarget(device, { requireReady: false })
+    return launchPlatformAppWithTarget(device, resolved, targetPlatform, customBundleId)
   }
 
   async function performBatchActions(deviceId, params = {}) {
@@ -957,7 +1028,7 @@ export function createIphoneControlAdapter({
         case 'enter':
         case 'swipe':
         case 'home': {
-          const res = await performAction(device.id, step)
+          const res = await performActionWithTarget(device, resolved, step)
           stepsOut.push({ index, action: step.action, ok: true, result: res })
           break
         }
@@ -966,7 +1037,7 @@ export function createIphoneControlAdapter({
           stepsOut.push({ index, action: 'wait', ok: true, durationMs: step.durationMs })
           break
         case 'launch_app': {
-          const res = await launchPlatformApp(device.id, step.platform, step.bundleId)
+          const res = await launchPlatformAppWithTarget(device, resolved, step.platform, step.bundleId)
           stepsOut.push({ index, action: 'launch_app', ok: true, result: res })
           break
         }
@@ -980,7 +1051,7 @@ export function createIphoneControlAdapter({
     }
 
     const observation = params.observeAfter === true
-      ? await observe(device.id, {
+      ? await observeWithTarget(device, resolved, {
           includeImage: params.includeImage !== false,
           compressImage: params.compressImage !== false,
           maxElements: params.maxElements,
