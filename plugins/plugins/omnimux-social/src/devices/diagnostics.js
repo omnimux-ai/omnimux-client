@@ -58,6 +58,56 @@ export const IOS_FAILURE_RULES = Object.freeze([
   }),
 ])
 
+export const IPHONE_CONTROL_FAILURE_RULES = Object.freeze([
+  Object.freeze({
+    code: 'needs_signing',
+    pattern: /needs_signing|尚未签名安装|iphone-control sign/i,
+    summary: 'WDA 尚未通过 iphone-control 签名安装',
+    remediation: '请在终端运行 iphone-control sign 完成签名与安装后重新检测',
+  }),
+  Object.freeze({
+    code: 'needs_automation_pin',
+    pattern: /needs_automation_pin|Enable UI Automation|自动化.*密码框/i,
+    summary: '手机正在等待「Enable UI Automation」锁屏密码确认',
+    remediation: '请直接在 iPhone 屏幕上输入锁屏密码确认授权，切勿通过插件传入密码',
+  }),
+  Object.freeze({
+    code: 'claimed_elsewhere',
+    pattern: /claimed_elsewhere|由实例.+控制|由.*实例.*占用/i,
+    summary: '设备当前由另一个 iphone-control 实例独占控制',
+    remediation: '请确认目标设备归属的命名实例，待原实例释放后再接入',
+  }),
+  Object.freeze({
+    code: 'profile_expiring',
+    pattern: /profile_expiring|描述文件.*即将过期|签名.*过期/i,
+    summary: 'WDA 描述文件即将过期或已失效',
+    remediation: '请确认 iphone-control 后台续签正常，或在终端运行 iphone-control sign 更新签名',
+  }),
+  Object.freeze({
+    code: 'daemon_offline',
+    pattern: /daemon_offline|未检测到.*iphone-control.*守护|ctl\.sock.*不存在/i,
+    summary: '未检测到运行中的 iphone-control 守护进程',
+    remediation: '请在宿主机安装并启动 iphone-control，或将设备驱动切换为自动/直连 WDA',
+  }),
+])
+
+function diagnoseIphoneControlError(rawError) {
+  const rawText = rawError instanceof Error ? rawError.message : String(rawError || '')
+  const cleaned = scrubText(rawText, 320)
+  if (!cleaned) return null
+  for (const rule of IPHONE_CONTROL_FAILURE_RULES) {
+    if (rule.pattern.test(cleaned)) {
+      return {
+        code: rule.code,
+        summary: rule.summary,
+        remediation: rule.remediation,
+        rawSnippet: cleaned,
+      }
+    }
+  }
+  return diagnoseIosDeviceError(rawError)
+}
+
 function scrubText(value, maxLen = 280) {
   if (typeof value !== 'string') return ''
   const scrubbed = redactLogLine(value.trim())
@@ -248,6 +298,200 @@ export function buildFiveStepDiagnostics({
     batteryLevel: normalizedBattery,
     activeApp: activeApp || null,
     steps,
+    redactedSnapshot,
+  }
+}
+
+export function buildIphoneControlFiveStepDiagnostics({
+  device = null,
+  hostStatus = null,
+  snapshot = null,
+  doctorText = null,
+  locked = null,
+  batteryLevel = null,
+  activeApp = null,
+  profileExpiresAt = null,
+  errorText = null,
+} = {}) {
+  const rawProblem = scrubText(errorText || device?.lastError || '', 320)
+  const classified = diagnoseIphoneControlError(rawProblem)
+  const stateTag = snapshot?.state?.state || null
+  const isNative = Boolean(snapshot?.native || device?.controlMode === 'native')
+  const runningInstances = Number(hostStatus?.runningInstances ?? 0)
+  const binaryInstalled = Boolean(hostStatus?.binary?.installed)
+
+  // Step 1: Host runtime & daemon availability
+  let step1Status = 'pass'
+  let step1Detail = binaryInstalled
+    ? `iphone-control 已就绪（运行实例 ${Math.max(runningInstances, snapshot ? 1 : 0)} 个）`
+    : '已连接活跃 iphone-control 守护进程'
+  let step1Remediation = null
+  if (!binaryInstalled && !snapshot && runningInstances === 0) {
+    step1Status = 'fail'
+    step1Detail = '未检测到可用的 iphone-control 二进制或活跃守护进程'
+    step1Remediation = '请先在本机安装并启动 iphone-control，或切换设备驱动为直连 WDA'
+  } else if (hostStatus?.supported === false) {
+    step1Status = 'fail'
+    step1Detail = '当前宿主机平台不支持 iphone-control Unix Socket IPC'
+    step1Remediation = '请在 macOS 或 Linux 宿主机运行，或改用 Wi-Fi 直连 WDA'
+  } else if (Number(hostStatus?.untrustedSocketCount || 0) > 0 && !snapshot) {
+    step1Status = 'fail'
+    step1Detail = '检测到不安全的 iphone-control 套接字权限或属主，已拒绝连接'
+    step1Remediation = '请确认 ctl.sock 属主为当前用户且权限为 0600，父目录不可被组或其他用户写入'
+  }
+
+  // Step 2: Instance routing & physical presence
+  let step2Status = 'pass'
+  let step2Detail = snapshot?.instance?.name
+    ? `已路由至实例「${snapshot.instance.name}」`
+    : '已定位设备所属 iphone-control 实例'
+  let step2Remediation = null
+  if (!snapshot) {
+    step2Status = 'fail'
+    step2Detail = classified?.code === 'claimed_elsewhere'
+      ? classified.summary
+      : '未在活跃 iphone-control 实例中发现该设备'
+    step2Remediation = classified?.remediation || '请检查手机连接、命名实例配置或启动 iphone-control 守护进程'
+  } else if (stateTag === 'claimed_elsewhere') {
+    step2Status = 'fail'
+    step2Detail = `设备当前由实例「${snapshot.state.by || 'other'}」独占控制`
+    step2Remediation = '请待原实例释放后再接入，或在实例注册表中核对设备归属'
+  } else if (stateTag === 'absent') {
+    step2Status = 'fail'
+    step2Detail = '守护进程当前未检测到物理设备连接'
+    step2Remediation = '请重新插拔 USB 数据线或确认 Wi-Fi 同一局域网可达'
+  } else if (stateTag === 'needs_selection') {
+    step2Status = 'warn'
+    step2Detail = '默认实例当前未选定目标设备'
+    step2Remediation = '请点击「连接设备」显式选定目标设备'
+  }
+
+  // Step 3: Trust, Developer Mode & Lock state
+  let step3Status = 'pass'
+  let step3Detail = '设备已信任当前宿主机且处于可调试态'
+  let step3Remediation = null
+  if (stateTag === 'needs_trust') {
+    step3Status = 'fail'
+    step3Detail = '设备尚未完成电脑信任配对'
+    step3Remediation = '请解锁手机点击「信任此电脑」，或在终端运行 iphone-control setup'
+  } else if (stateTag === 'developer_mode_off') {
+    step3Status = 'fail'
+    step3Detail = 'iPhone 尚未开启开发者模式'
+    step3Remediation = '请在手机「设置 > 隐私与安全性 > 开发者模式」开启并重启后重试'
+  } else if (stateTag === 'needs_unlock') {
+    step3Status = 'warn'
+    step3Detail = '手机重启后尚未首次解锁（BFU），隧道暂时无法建立'
+    step3Remediation = '请直接在手机端解锁屏幕后再试'
+  } else if (stateTag === 'needs_automation_pin') {
+    step3Status = 'warn'
+    step3Detail = 'WDA 正在等待「Enable UI Automation」密码确认'
+    step3Remediation = '请直接在 iPhone 屏幕输入锁屏密码完成确认'
+  } else if (locked === true) {
+    step3Status = 'warn'
+    step3Detail = '设备当前处于锁屏状态，部分自动化操作可能受限'
+    step3Remediation = '建议在手机端解锁并适当延长自动锁定时间'
+  }
+
+  // Step 4: Signing / Provisioning profile
+  let step4Status = 'pass'
+  let step4Detail = 'WDA 签名与描述文件状态正常'
+  let step4Remediation = null
+  if (isNative) {
+    step4Status = 'skip'
+    step4Detail = 'Native 零 WDA 模式，免 WDA 签名证书'
+  } else if (stateTag === 'needs_signing') {
+    step4Status = 'fail'
+    step4Detail = 'WDA 尚未签名安装'
+    step4Remediation = '请在终端运行 iphone-control sign 完成签名与安装'
+  } else if (profileExpiresAt) {
+    const msLeft = Date.parse(profileExpiresAt) - Date.now()
+    if (Number.isFinite(msLeft) && msLeft <= 0) {
+      step4Status = 'fail'
+      step4Detail = 'WDA 描述文件已过期'
+      step4Remediation = '请在终端运行 iphone-control sign 重新签名'
+    } else if (Number.isFinite(msLeft) && msLeft < 24 * 3600 * 1000) {
+      const hoursLeft = Math.max(1, Math.round(msLeft / (3600 * 1000)))
+      step4Status = 'warn'
+      step4Detail = `WDA 描述文件将在约 ${hoursLeft} 小时内过期`
+      step4Remediation = '请留意自动续签状态，或手动运行 iphone-control sign 更新'
+    } else if (Number.isFinite(msLeft)) {
+      const daysLeft = Math.floor(msLeft / (24 * 3600 * 1000))
+      step4Detail = `WDA 签名有效（剩余约 ${daysLeft} 天）`
+    }
+  } else if (snapshot?.device_profile === 'Missing') {
+    step4Status = 'fail'
+    step4Detail = '设备上未检测到 WDA 描述文件'
+    step4Remediation = '请在终端运行 iphone-control sign 安装并签名 WDA'
+  }
+
+  // Step 5: Control plane readiness
+  const controlReady = stateTag === 'ready'
+  let step5Status = controlReady ? 'pass' : 'fail'
+  let step5Detail = controlReady
+    ? (isNative ? 'Native 原生控制面就绪（remoteAX + HID）' : 'WDA 托管控制面就绪')
+    : (classified?.summary || snapshot?.state_reason || '控制面尚未就绪')
+  let step5Remediation = controlReady
+    ? null
+    : (classified?.remediation || (stateTag === 'wda_starting' || stateTag === 'preparing' ? '驱动正在准备或重连，请稍候再次巡检' : '请参考上述诊断项修复后重试'))
+
+  const steps = [
+    { id: 'toolchain', label: '宿主机与守护进程', status: step1Status, detail: scrubText(step1Detail), remediation: step1Remediation ? scrubText(step1Remediation) : null },
+    { id: 'transport', label: '实例路由与物理连接', status: step2Status, detail: scrubText(step2Detail), remediation: step2Remediation ? scrubText(step2Remediation) : null },
+    { id: 'trust_dev_mode', label: '信任与开发者模式', status: step3Status, detail: scrubText(step3Detail), remediation: step3Remediation ? scrubText(step3Remediation) : null },
+    { id: 'signing', label: '签名与控制模式', status: step4Status, detail: scrubText(step4Detail), remediation: step4Remediation ? scrubText(step4Remediation) : null },
+    { id: 'control_plane', label: isNative ? 'Native 控制服务' : 'WDA 控制服务', status: step5Status, detail: scrubText(step5Detail), remediation: step5Remediation ? scrubText(step5Remediation) : null },
+  ]
+
+  let overall = 'ready'
+  if (step2Status === 'fail' && !controlReady) {
+    overall = 'offline'
+  } else if (steps.some((s) => s.status === 'fail' || s.status === 'warn')) {
+    overall = 'needs_action'
+  }
+
+  const normalizedBattery = typeof batteryLevel === 'number' && Number.isFinite(batteryLevel)
+    ? Math.max(0, Math.min(100, Math.round(batteryLevel)))
+    : (typeof device?.batteryLevel === 'number' ? device.batteryLevel : null)
+  const udidSuffix = device?.udid ? `***${String(device.udid).slice(-6)}` : null
+  const doctorSnippet = doctorText ? scrubText(String(doctorText), 600) : null
+
+  const redactedSnapshot = redactAny({
+    checkedAt: new Date().toISOString(),
+    backend: 'iphone_control',
+    controlMode: isNative ? 'native' : 'wda',
+    instanceName: snapshot?.instance?.name || device?.instanceName || null,
+    daemonState: stateTag,
+    profileExpiresAt: profileExpiresAt || null,
+    device: device ? {
+      id: device.id,
+      name: scrubText(device.name || '', 80),
+      model: device.model || null,
+      osVersion: device.osVersion || null,
+      transport: device.transport || 'usb',
+      group: device.group || 'default',
+      status: device.status || null,
+      maintenance: Boolean(device.maintenance),
+      exitTag: device.exitTag ? scrubText(device.exitTag, 64) : null,
+      batteryLevel: normalizedBattery,
+      udidSuffix,
+    } : null,
+    wdaReady: controlReady,
+    locked: typeof locked === 'boolean' ? locked : null,
+    activeApp: activeApp?.bundleId || activeApp?.name || null,
+    overall,
+    problem: classified || null,
+    doctorSnippet,
+    steps,
+  })
+
+  return {
+    overall,
+    summary: steps.find((s) => s.status === 'fail' || s.status === 'warn')?.detail || '全部 5 项链路检查已通过',
+    problem: classified,
+    batteryLevel: normalizedBattery,
+    activeApp: activeApp || null,
+    steps,
+    doctorSnippet,
     redactedSnapshot,
   }
 }

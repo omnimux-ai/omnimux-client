@@ -8,6 +8,7 @@ import { createAnalyticsService } from './analytics/service.js'
 import { createAnalyticsStore } from './analytics/store.js'
 import { createTargetDataCollector } from './analytics/target-collector.js'
 import {
+  DEVICE_DRIVER_BACKENDS,
   DEVICE_OS_LIST,
   DEVICE_PROVIDERS,
   DEVICE_TRANSPORTS,
@@ -19,7 +20,12 @@ import {
   SOCIAL_TOOL_NAMES,
   SUPPORTED_PLATFORMS,
 } from './constants.js'
+import { createDeviceDriverRouter } from './devices/driver-router.js'
 import { createIosDeviceDriver } from './devices/ios-driver.js'
+import { createIphoneControlAdapter } from './devices/iphone-control-adapter.js'
+import { createIphoneControlIpc } from './devices/iphone-control-ipc.js'
+import { createIphoneControlRegistry } from './devices/iphone-control-registry.js'
+import { createDeviceLeaseManager } from './devices/lease-manager.js'
 import { createDevicesStore } from './devices/store.js'
 import { createSocialDispatcher } from './dispatcher.js'
 import { createConfigStore } from './engine/config-store.js'
@@ -146,16 +152,58 @@ export function apply(ctx, config = {}) {
   })
 
   const devicesStore = config.devicesStore ?? createDevicesStore({ devicesFile: paths.devicesFile, logger: ctx.logger })
-  const deviceDriver = config.deviceDriver ?? createIosDeviceDriver({
-    devicesStore,
-    platform: config.platform,
-    execFileImpl: config.execFileImpl,
-    spawnImpl: config.spawnImpl,
-    fetchImpl: config.fetchImpl,
-    lookupImpl: config.lookupImpl,
-    wdaClientFactory: config.wdaClientFactory,
-    logger: ctx.logger,
-  })
+  let deviceDriver
+  if (config.deviceDriver) {
+    deviceDriver = config.deviceDriver
+  } else {
+    const deviceLeaseManager = createDeviceLeaseManager()
+    const wdaDriver = createIosDeviceDriver({
+      devicesStore,
+      platform: config.platform,
+      execFileImpl: config.execFileImpl,
+      spawnImpl: config.spawnImpl,
+      fetchImpl: config.fetchImpl,
+      lookupImpl: config.lookupImpl,
+      wdaClientFactory: config.wdaClientFactory,
+      leaseManager: deviceLeaseManager,
+      logger: ctx.logger,
+    })
+    const iphoneControlIpc = config.iphoneControlIpc ?? createIphoneControlIpc({
+      platform: config.platform,
+      uid: config.uid,
+      home: config.home,
+      env: config.env,
+      lstatImpl: config.lstatImpl,
+    })
+    const iphoneControlRegistry = config.iphoneControlRegistry ?? createIphoneControlRegistry({
+      configStore,
+      ipc: iphoneControlIpc,
+      env: config.env,
+      home: config.home,
+      platform: config.platform,
+      uid: config.uid,
+      lstatImpl: config.lstatImpl,
+      execFileImpl: config.execFileImpl,
+      logger: ctx.logger,
+    })
+    const iphoneControlAdapter = createIphoneControlAdapter({
+      devicesStore,
+      registry: iphoneControlRegistry,
+      ipc: iphoneControlIpc,
+      platform: config.platform,
+      execFileImpl: config.execFileImpl,
+      wdaClientFactory: config.wdaClientFactory,
+      logger: ctx.logger,
+    })
+    deviceDriver = createDeviceDriverRouter({
+      devicesStore,
+      configStore,
+      wdaDriver,
+      iphoneControlAdapter,
+      leaseManager: deviceLeaseManager,
+      logger: ctx.logger,
+    })
+  }
 
   const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile, logger: ctx.logger })
   const loginFlow = config.loginFlow ?? createLoginFlowManager({
@@ -657,6 +705,7 @@ export function apply(ctx, config = {}) {
         description: 'Operation when action=batch',
       },
       provider: { type: 'string', enum: [...DEVICE_PROVIDERS], description: 'local supported' },
+      driverBackend: { type: 'string', enum: [...DEVICE_DRIVER_BACKENDS], description: 'Local iOS driver backend (auto, iphone_control, wda_direct)' },
       os: { type: 'string', enum: [...DEVICE_OS_LIST] },
       transport: { type: 'string', enum: [...DEVICE_TRANSPORTS] },
       udid: { type: 'string' },
