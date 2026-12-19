@@ -11,6 +11,7 @@ import {
   ModalDialog,
 } from 'dsh-ui-kit'
 import { api } from './api.js'
+import { isNativeControlMode } from './device-view-model.js'
 import {
   DownloadIcon,
   HomeButtonIcon,
@@ -45,6 +46,10 @@ export function DeviceScreenModal({
 
   const [connecting, setConnecting] = useState(false)
   const [wdaReady, setWdaReady] = useState(Boolean(device?.wdaReady))
+  const [activeBackend, setActiveBackend] = useState(device?.activeBackend || null)
+  const [controlMode, setControlMode] = useState(device?.controlMode || null)
+  const [nativeMediaNotice, setNativeMediaNotice] = useState(false)
+  const probeGenRef = useRef(0)
   const [feedMode, setFeedMode] = useState('mjpeg')
   const [streamBust, setStreamBust] = useState(0)
   const [snapTick, setSnapTick] = useState(0)
@@ -99,13 +104,22 @@ export function DeviceScreenModal({
 
   const probeDevice = async () => {
     if (!deviceId) return
+    const gen = ++probeGenRef.current
     connectingRef.current = true
     setConnecting(true)
     setProblem('')
     try {
       const res = await api.connectDevice(deviceId)
+      if (gen !== probeGenRef.current) return
       const ready = Boolean(res?.wdaReady)
+      const nextBackend = res?.activeBackend ?? res?.device?.activeBackend ?? device?.activeBackend ?? null
+      const nextMode = nextBackend === 'wda_direct'
+        ? null
+        : (res?.controlMode ?? res?.device?.controlMode ?? device?.controlMode ?? null)
+      const nextIsNative = isNativeControlMode({ activeBackend: nextBackend, controlMode: nextMode })
       setWdaReady(ready)
+      setActiveBackend(nextBackend)
+      setControlMode(nextMode)
       const sw = Number(res?.screenInfo?.width ?? res?.screenInfo?.screenSize?.width)
       const sh = Number(res?.screenInfo?.height ?? res?.screenInfo?.screenSize?.height)
       if (Number.isFinite(sw) && sw > 0 && Number.isFinite(sh) && sh > 0) {
@@ -115,24 +129,34 @@ export function DeviceScreenModal({
         setActiveApp(res.activeApp.bundleId || res.activeApp.name || null)
       }
       setProblem(res?.problem || '')
-      setFeedMode(ready ? 'mjpeg' : 'snapshot')
+      setFeedMode(ready && !nextIsNative ? 'mjpeg' : 'snapshot')
       setStreamBust((v) => v + 1)
       setSnapTick((v) => v + 1)
       await onDeviceUpdated?.({ silent: true })
     } catch (err) {
+      if (gen !== probeGenRef.current) return
       setWdaReady(false)
       setFeedMode('offline')
       setProblem(err instanceof Error ? err.message : t('errorOperation'))
     } finally {
-      connectingRef.current = false
-      setConnecting(false)
+      if (gen === probeGenRef.current) {
+        connectingRef.current = false
+        setConnecting(false)
+      }
     }
   }
 
   useEffect(() => {
-    if (!open || !deviceId) return
+    if (!open || !deviceId) {
+      probeGenRef.current += 1
+      return undefined
+    }
+    const initialNative = isNativeControlMode(device)
     setWdaReady(Boolean(device?.wdaReady))
-    setFeedMode(device?.wdaReady ? 'mjpeg' : 'snapshot')
+    setActiveBackend(device?.activeBackend || null)
+    setControlMode(device?.activeBackend === 'wda_direct' ? null : (device?.controlMode || null))
+    setNativeMediaNotice(false)
+    setFeedMode(device?.wdaReady && !initialNative ? 'mjpeg' : 'snapshot')
     setActiveApp(null)
     setSelectedPlatform(targetPlatform || boundPlatforms[0] || SOCIAL_PLATFORMS[0]?.id || 'tiktok')
     setTextInput('')
@@ -142,6 +166,9 @@ export function DeviceScreenModal({
     setStreamBust((v) => v + 1)
     setSnapTick((v) => v + 1)
     void probeDevice()
+    return () => {
+      probeGenRef.current += 1
+    }
   }, [open, deviceId])
 
   useEffect(() => {
@@ -318,6 +345,7 @@ export function DeviceScreenModal({
   }
 
   const platInfo = targetPlatform ? resolvePlatformInfo(targetPlatform) : null
+  const isNative = isNativeControlMode({ activeBackend, controlMode })
 
   return (
     <ModalDialog
@@ -350,38 +378,44 @@ export function DeviceScreenModal({
                 {connecting ? t('deviceScreenConnecting') : t('deviceStatusWdaMissing')}
               </Badge>
             )}
-            <div className="omnimux-social-seg-group">
-              <Button
-                variant="ghost"
-                size="xs"
-                staticScale
-                className="omnimux-social-seg-btn"
-                data-active={feedMode === 'mjpeg' ? 'true' : 'false'}
-                disabled={!deviceId || connecting || !wdaReady}
-                data-screen-mode="mjpeg"
-                onClick={() => {
-                  setStreamBust((v) => v + 1)
-                  setFeedMode('mjpeg')
-                }}
-              >
-                {t('deviceScreenLiveMjpeg')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="xs"
-                staticScale
-                className="omnimux-social-seg-btn"
-                data-active={feedMode === 'snapshot' ? 'true' : 'false'}
-                disabled={!deviceId || connecting}
-                data-screen-mode="snapshot"
-                onClick={() => {
-                  setSnapTick((v) => v + 1)
-                  setFeedMode('snapshot')
-                }}
-              >
-                {t('deviceScreenSnapshotMode')}
-              </Button>
-            </div>
+            {isNative ? (
+              <span className="omnimux-social-device-native-mode-label" data-screen-native-mode="true">
+                {t('deviceScreenNativeSnapshotLabel')}
+              </span>
+            ) : (
+              <div className="omnimux-social-seg-group">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  staticScale
+                  className="omnimux-social-seg-btn"
+                  data-active={feedMode === 'mjpeg' ? 'true' : 'false'}
+                  disabled={!deviceId || connecting || !wdaReady}
+                  data-screen-mode="mjpeg"
+                  onClick={() => {
+                    setStreamBust((v) => v + 1)
+                    setFeedMode('mjpeg')
+                  }}
+                >
+                  {t('deviceScreenLiveMjpeg')}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  staticScale
+                  className="omnimux-social-seg-btn"
+                  data-active={feedMode === 'snapshot' ? 'true' : 'false'}
+                  disabled={!deviceId || connecting}
+                  data-screen-mode="snapshot"
+                  onClick={() => {
+                    setSnapTick((v) => v + 1)
+                    setFeedMode('snapshot')
+                  }}
+                >
+                  {t('deviceScreenSnapshotMode')}
+                </Button>
+              </div>
+            )}
           </div>
 
           <div
@@ -479,9 +513,9 @@ export function DeviceScreenModal({
                 <IconButton
                   variant="outline"
                   size="sm"
-                  disabled={actionBusy || !wdaReady}
-                  aria-label={t('deviceScreenWake')}
-                  title={t('deviceScreenWake')}
+                  disabled={actionBusy || !wdaReady || isNative}
+                  aria-label={isNative ? t('deviceNativeWakeUnsupported') : t('deviceScreenWake')}
+                  title={isNative ? t('deviceNativeWakeUnsupported') : t('deviceScreenWake')}
                   onClick={() => void sendAction({ action: 'wake' })}
                 >
                   <UnlockIcon size={14} />
@@ -505,7 +539,13 @@ export function DeviceScreenModal({
                   data-screen-push-media="true"
                   aria-label={t('deviceScreenPushMediaBtn')}
                   title={t('deviceScreenPushMediaBtn')}
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => {
+                    if (isNative) {
+                      setNativeMediaNotice(true)
+                      return
+                    }
+                    fileInputRef.current?.click()
+                  }}
                 >
                   <PhotoPushIcon size={14} />
                 </IconButton>
@@ -560,6 +600,12 @@ export function DeviceScreenModal({
               </IconButton>
             </div>
           </div>
+
+          {nativeMediaNotice && (
+            <div className="omnimux-social-notice" data-tone="warn" data-screen-native-media-notice="true">
+              <span>{t('deviceNativeManualMediaHint')}</span>
+            </div>
+          )}
 
           {problem && feedMode !== 'offline' && (
             <div className="omnimux-social-notice" role="status">

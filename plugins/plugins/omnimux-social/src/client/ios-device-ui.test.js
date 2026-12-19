@@ -80,12 +80,21 @@ function loadClientModule(relPath) {
 
 const { AddAccountModal } = loadClientModule('./AddAccountModal.jsx')
 const { LocalDeviceConnectModal } = loadClientModule('./LocalDeviceConnectModal.jsx')
+const { DeviceInspectorDrawer } = loadClientModule('./DeviceInspectorDrawer.jsx')
 const { DeviceScreenModal } = loadClientModule('./DeviceScreenModal.jsx')
 const { DevicesTab } = loadClientModule('./DevicesTab.jsx')
 const { AccountCard, buildAccountCardMenuItems } = loadClientModule('./AccountCard.jsx')
 const { RuntimeEnvTab } = loadClientModule('./RuntimeEnvTab.jsx')
 const { PublishRecordList } = loadClientModule('./PublishRecordList.jsx')
 const { PublishComposer } = loadClientModule('./PublishComposer.jsx')
+const {
+  formatControlModeLabel,
+  formatProfileExpiryText,
+  getProfileRemainingHours,
+  isDeviceNeedsSigning,
+  isNativeControlMode,
+  sortDevicesList,
+} = loadClientModule('./device-view-model.js')
 
 const t = (key) => (typeof zh[key] === 'string' ? zh[key] : key)
 const originalFetch = globalThis.fetch
@@ -702,5 +711,431 @@ describe('iOS device React client components', () => {
     assert.ok(tapCall)
     assert.equal(tapCall.body.x, 200)
     assert.equal(tapCall.body.y, 400)
+  })
+
+  it('computes Stage 2 driver view-model helpers cleanly', () => {
+    const nowMs = Date.parse('2026-12-20T00:00:00.000Z')
+    const nativeDev = {
+      id: 'dev_native',
+      name: 'Studio 17 Pro',
+      activeBackend: 'iphone_control',
+      controlMode: 'native',
+      profileExpiresAt: '2026-12-20T02:00:00.000Z',
+      lastError: 'needs_signing',
+    }
+    const expiringDev = {
+      id: 'dev_wda',
+      name: '主力 15 Pro',
+      activeBackend: 'iphone_control',
+      controlMode: 'wda',
+      profileExpiresAt: '2026-12-20T06:00:00.000Z',
+    }
+    const healthyDev = {
+      id: 'dev_ok',
+      name: '备用 14',
+      activeBackend: 'iphone_control',
+      controlMode: 'wda',
+      profileExpiresAt: '2026-12-25T00:00:00.000Z',
+    }
+    const expiredDev = {
+      id: 'dev_exp',
+      name: '测试 16',
+      activeBackend: 'iphone_control',
+      controlMode: 'wda',
+      profileExpiresAt: '2026-12-19T23:00:00.000Z',
+      lastError: 'WDA 尚未签名安装，请运行 iphone-control sign',
+    }
+
+    assert.equal(isNativeControlMode(nativeDev), true)
+    assert.equal(isNativeControlMode(expiringDev), false)
+    assert.equal(isDeviceNeedsSigning(nativeDev), false)
+    assert.equal(isDeviceNeedsSigning(expiredDev), true)
+    assert.equal(getProfileRemainingHours(nativeDev, nowMs), null)
+    assert.equal(getProfileRemainingHours(expiringDev, nowMs), 6)
+    assert.equal(getProfileRemainingHours(healthyDev, nowMs), null)
+    assert.equal(getProfileRemainingHours(expiredDev, nowMs), 0)
+    assert.equal(formatProfileExpiryText(nativeDev, t, nowMs), null)
+    assert.equal(formatProfileExpiryText(expiringDev, t, nowMs), zh.deviceProfileHoursLeft.replace('{h}', '6'))
+    assert.equal(formatProfileExpiryText(healthyDev, t, nowMs), zh.deviceProfileDaysLeft.replace('{d}', '5'))
+    assert.equal(formatControlModeLabel(nativeDev, t), zh.deviceDriverControlNative)
+    assert.equal(formatControlModeLabel(expiringDev, t), zh.deviceDriverControlWdaManaged)
+    assert.equal(formatControlModeLabel({ id: 'd', activeBackend: 'wda_direct' }, t), zh.deviceDriverControlWdaDirect)
+
+    const sortedByName = sortDevicesList([
+      { id: '2', name: 'Zeta', status: 'ready' },
+      { id: '1', name: 'Alpha', status: 'offline' },
+    ], 'name')
+    assert.deepEqual(sortedByName.map((d) => d.id), ['1', '2'])
+  })
+
+  it('supports Apple split workbench interactions in DevicesTab (sidebar, multi-select sync, expiry popover, recovery, native dock, add slot)', async () => {
+    const expiringIso = new Date(Date.now() + 6 * 3600 * 1000).toISOString()
+    const devices = [
+      {
+        id: 'dev_native',
+        name: 'Studio 17 Pro',
+        transport: 'usb',
+        status: 'ready',
+        wdaReady: true,
+        activeBackend: 'iphone_control',
+        controlMode: 'native',
+        batteryLevel: 92,
+        osVersion: '27.0',
+        group: 'studio',
+      },
+      {
+        id: 'dev_expiring',
+        name: '主力 15 Pro',
+        transport: 'usb',
+        status: 'ready',
+        wdaReady: true,
+        activeBackend: 'iphone_control',
+        controlMode: 'wda',
+        profileExpiresAt: expiringIso,
+        batteryLevel: 78,
+        osVersion: '18.2',
+        group: 'studio',
+      },
+      {
+        id: 'dev_sign',
+        name: '测试 16',
+        transport: 'usb',
+        status: 'connected_no_wda',
+        wdaReady: false,
+        activeBackend: 'iphone_control',
+        controlMode: 'wda',
+        lastError: 'needs_signing: iphone-control sign',
+        batteryLevel: 51,
+        osVersion: '18.1',
+        group: 'qa',
+      },
+    ]
+
+    let sawDiagnose = false
+    globalThis.fetch = async (url) => {
+      const u = String(url)
+      if (u.includes('/diagnose')) {
+        sawDiagnose = true
+        return new Response(JSON.stringify({
+          ok: true,
+          steps: [{ id: 'wda', status: 'fail', label: 'WDA', detail: 'unsigned', remediation: 'iphone-control sign' }],
+          doctorSnippet: '[doctor] profile=missing udid=0000***1234',
+        }), { status: 200 })
+      }
+      if (u.includes('/events')) {
+        return new Response(JSON.stringify({ ok: true, events: [] }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true, devices: [], device: devices[0] }), { status: 200 })
+    }
+
+    const container = mount(
+      h(DevicesTab, {
+        devices,
+        deviceGroups: ['studio', 'qa'],
+        deviceToolchain: {
+          supported: true,
+          tools: { iproxy: { available: false }, devicectl: { available: false } },
+          iphoneControl: { runningInstances: 1, binary: { installed: true } },
+        },
+        accounts: [],
+        t,
+      }),
+    )
+    await flushUi()
+
+    // Suppresses legacy iproxy/devicectl banner when iphone-control is available
+    assert.equal(container.textContent.includes(zh.deviceToolchainMissingIproxy), false)
+    assert.equal(container.textContent.includes(zh.deviceToolchainMissingDevicectl), false)
+
+    // Sidebar toggle sets aria-hidden when collapsed
+    const sidebar = container.querySelector('[data-device-sidebar="true"]')
+    const toggleBtn = container.querySelector('[data-device-sidebar-toggle="true"]')
+    assert.equal(sidebar.getAttribute('data-collapsed'), 'false')
+    assert.equal(sidebar.getAttribute('aria-hidden'), null)
+    await act(async () => { toggleBtn.click() })
+    await flushUi()
+    assert.equal(sidebar.getAttribute('data-collapsed'), 'true')
+    assert.equal(sidebar.getAttribute('aria-hidden'), 'true')
+    await act(async () => { toggleBtn.click() })
+    await flushUi()
+
+    // Row click activates corresponding phone window
+    const row = container.querySelector('[data-device-list-row="dev_expiring"]')
+    assert.ok(row)
+    await act(async () => { row.click() })
+    await flushUi()
+    assert.equal(container.querySelector('[data-device-card="dev_expiring"]').getAttribute('data-active'), 'true')
+
+    // Native device dock Wake button is disabled with native accessible label
+    const nativeWakeBtn = container.querySelector('[data-device-dock-wake="dev_native"]')
+    assert.ok(nativeWakeBtn)
+    assert.equal(nativeWakeBtn.disabled, true)
+    assert.equal(nativeWakeBtn.getAttribute('aria-label'), zh.deviceNativeWakeUnsupported)
+
+    // Recovery screen for unsigned device displays sign command and diagnostics CTA
+    const recovery = container.querySelector('[data-device-recovery="dev_sign"]')
+    assert.ok(recovery)
+    assert.ok(recovery.textContent.includes('iphone-control sign'))
+    assert.ok(recovery.querySelector('[data-device-open-diag="dev_sign"]'))
+
+    // Multi-select mode syncs circular checks across sidebar, wall, and batch button
+    await act(async () => { container.querySelector('[data-device-select-mode="true"]').click() })
+    await flushUi()
+    await act(async () => { container.querySelector('[data-device-sidebar-check="dev_native"]').click() })
+    await flushUi()
+    await act(async () => { container.querySelector('[data-device-check="dev_expiring"]').click() })
+    await flushUi()
+    assert.equal(container.querySelector('[data-device-check="dev_native"]').getAttribute('aria-checked'), 'true')
+    assert.equal(container.querySelector('[data-device-sidebar-check="dev_expiring"]').getAttribute('aria-checked'), 'true')
+    assert.ok(container.querySelector('[data-batch-trigger="true"]').textContent.includes('2'))
+
+    // Expiry popover opens and routes straight into diagnostics tab
+    const expiryBtn = container.querySelector('[data-device-expiry-trigger="dev_expiring"]')
+    assert.ok(expiryBtn)
+    await act(async () => { expiryBtn.click() })
+    await flushUi()
+    const popover = container.querySelector('[data-device-expiry-popover="dev_expiring"]')
+    assert.ok(popover)
+    assert.ok(popover.textContent.includes('iphone-control sign'))
+    await act(async () => { popover.querySelector('[data-device-expiry-diag="dev_expiring"]').click() })
+    await flushUi()
+    assert.ok(document.body.querySelector('[data-device-inspector="dev_expiring"]'))
+    assert.equal(sawDiagnose, true)
+    const doctorDetails = document.body.querySelector('[data-device-doctor-output="true"]')
+    assert.ok(doctorDetails)
+    assert.ok(doctorDetails.textContent.includes('[doctor] profile=missing'))
+
+    // Add slot opens LocalDeviceConnectModal
+    await act(async () => { container.querySelector('[data-device-add-slot="true"]').click() })
+    await flushUi()
+    assert.ok(document.body.querySelector('[data-device-noxcode-guide="true"]'))
+  })
+
+  it('shows no-Xcode guide in LocalDeviceConnectModal and submits driverBackend', async () => {
+    let postedBody = null
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url)
+      if (u.includes('/devices/discover')) {
+        return new Response(JSON.stringify({
+          ok: true,
+          devices: [
+            { udid: '00008110-STAGE2', name: 'Lab iPhone', model: 'iPhone 15', osVersion: '18.2', transport: 'usb', paired: true, controlMode: 'native', instanceName: 'rack-a' },
+          ],
+        }), { status: 200 })
+      }
+      if (u.includes('/devices/probe')) {
+        return new Response(JSON.stringify({ ok: true, wdaReady: true }), { status: 200 })
+      }
+      if (u.endsWith('/devices') && init.method === 'POST') {
+        postedBody = JSON.parse(String(init.body || '{}'))
+        return new Response(JSON.stringify({ ok: true, device: { id: 'dev_created', ...postedBody } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }
+
+    const container = mount(
+      h(LocalDeviceConnectModal, {
+        open: true,
+        onClose: () => {},
+        onAdded: () => {},
+        onNotify: () => {},
+        t,
+      }),
+    )
+    await flushUi()
+
+    const guide = document.body.querySelector('[data-device-noxcode-guide="true"]')
+    assert.ok(guide)
+    assert.equal(guide.querySelectorAll('.omnimux-social-device-cmd-row').length, 3)
+    assert.ok(document.body.querySelector('[data-device-connect-backend="true"]'))
+    assert.ok(document.body.textContent.includes(zh.deviceDiscoverNativeTag))
+
+    // Attach discovered USB device directly -> verify driverBackend is included without setter.call
+    const attachBtn = [...document.body.querySelectorAll('button')].find(
+      (el) => el.textContent.trim() === zh.deviceAttachBtn && !el.disabled,
+    )
+    assert.ok(attachBtn)
+    await act(async () => { attachBtn.click() })
+    await flushUi()
+    assert.equal(postedBody?.driverBackend, 'auto')
+    assert.ok(container)
+  })
+
+  it('hides sidebar group filter when no custom groups exist', async () => {
+    globalThis.fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200 })
+    const container = mount(
+      h(DevicesTab, {
+        devices: [{ id: 'dev_only', name: 'Solo Phone', transport: 'usb', status: 'ready', wdaReady: true }],
+        deviceGroups: [],
+        accounts: [],
+        t,
+      }),
+    )
+    await flushUi()
+    const sidebar = container.querySelector('[data-device-sidebar="true"]')
+    assert.ok(sidebar)
+    assert.equal(sidebar.querySelector(`[aria-label="${zh.deviceColGroup}"]`), null)
+  })
+
+  it('hides profile expiry for Native mode, hides WDA/MJPEG ports for managed USB, and consumes autoDiagnose once in DeviceInspectorDrawer', async () => {
+    let diagnoseCalls = 0
+    globalThis.fetch = async (url) => {
+      const u = String(url)
+      if (u.includes('/diagnose')) {
+        diagnoseCalls += 1
+        return new Response(JSON.stringify({
+          ok: true,
+          steps: [{ id: 'wda', status: 'pass', label: 'WDA', detail: 'ok' }],
+          doctorSnippet: 'doctor redacted output',
+        }), { status: 200 })
+      }
+      if (u.includes('/events')) {
+        return new Response(JSON.stringify({ ok: true, events: [] }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }
+
+    const nativeDev = {
+      id: 'dev_nat_drawer',
+      name: 'Studio 17 Pro',
+      transport: 'usb',
+      status: 'ready',
+      wdaReady: true,
+      driverBackend: 'iphone_control',
+      activeBackend: 'iphone_control',
+      controlMode: 'native',
+      instanceName: 'rack-1',
+      profileExpiresAt: '2026-12-20T05:00:00.000Z',
+    }
+    const container = mount(
+      h(DeviceInspectorDrawer, {
+        device: nativeDev,
+        accounts: [],
+        devices: [nativeDev],
+        open: true,
+        initialTab: 'diagnostics',
+        autoDiagnose: true,
+        onClose: () => {},
+        onNotify: () => {},
+        t,
+      }),
+    )
+    await flushUi()
+    assert.equal(diagnoseCalls, 1)
+    assert.equal(document.body.textContent.includes('127.0.0.1:8100'), false)
+
+    // Revisiting Diagnostics tab does not re-trigger POST /diagnose
+    const ovTab = [...document.body.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.deviceDrawerTabOverview))
+    const diagTab = [...document.body.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.deviceDrawerTabDiagnostics))
+    assert.ok(ovTab && diagTab)
+    await act(async () => { ovTab.click() })
+    await flushUi()
+    const summary = document.body.querySelector('[data-device-driver-summary="true"]')
+    assert.ok(summary)
+    assert.equal(document.body.querySelector('[data-device-profile-expiry-row="true"]'), null)
+    assert.ok(summary.textContent.includes('rack-1'))
+    await act(async () => { diagTab.click() })
+    await flushUi()
+    assert.equal(diagnoseCalls, 1)
+
+    // Network config hides WDA/MJPEG ports for iphone_control + USB and exposes wrapper marker
+    const netTab = [...document.body.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.deviceDrawerTabNetwork))
+    assert.ok(netTab)
+    await act(async () => { netTab.click() })
+    await flushUi()
+    assert.ok(document.body.querySelector('[data-device-config-backend="true"]'))
+    assert.ok(document.body.querySelector('[data-device-usb-managed-notice="true"]'))
+    assert.equal(document.body.textContent.includes(zh.deviceWdaPortLabel), false)
+    assert.ok(container)
+  })
+
+  it('exits stale Native mode in DeviceScreenModal when connect returns device.activeBackend wda_direct without top-level fields', async () => {
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/connect')) {
+        return new Response(JSON.stringify({
+          ok: true,
+          wdaReady: true,
+          device: { id: 'dev_switch', name: 'Studio 17 Pro', transport: 'usb', wdaReady: true, activeBackend: 'wda_direct' },
+        }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }
+
+    const container = mount(
+      h(DeviceScreenModal, {
+        open: true,
+        onClose: () => {},
+        device: {
+          id: 'dev_switch',
+          name: 'Studio 17 Pro',
+          transport: 'usb',
+          wdaReady: true,
+          activeBackend: 'iphone_control',
+          controlMode: 'native',
+        },
+        onNotify: () => {},
+        t,
+      }),
+    )
+    await flushUi()
+    assert.equal(document.body.querySelector('[data-screen-native-mode="true"]'), null)
+    assert.ok(document.body.querySelector('[data-screen-mode="mjpeg"]'))
+    const wakeBtn = [...document.body.querySelectorAll('button')].find(
+      (b) => b.getAttribute('aria-label') === zh.deviceScreenWake,
+    )
+    assert.ok(wakeBtn)
+    assert.equal(wakeBtn.disabled, false)
+    assert.ok(container)
+  })
+
+  it('locks DeviceScreenModal to snapshot mode, disables Wake, and shows inline notice for media push in Native mode', async () => {
+    const requests = []
+    globalThis.fetch = async (url, init = {}) => {
+      requests.push(String(url))
+      if (String(url).includes('/connect')) {
+        return new Response(JSON.stringify({
+          ok: true,
+          wdaReady: true,
+          activeBackend: 'iphone_control',
+          controlMode: 'native',
+          device: { id: 'dev_nat_scr', name: 'Studio 17 Pro', transport: 'usb', wdaReady: true, activeBackend: 'iphone_control', controlMode: 'native' },
+        }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true, method: init.method || 'GET' }), { status: 200 })
+    }
+
+    const container = mount(
+      h(DeviceScreenModal, {
+        open: true,
+        onClose: () => {},
+        device: {
+          id: 'dev_nat_scr',
+          name: 'Studio 17 Pro',
+          transport: 'usb',
+          wdaReady: true,
+          activeBackend: 'iphone_control',
+          controlMode: 'native',
+        },
+        onNotify: () => {},
+        t,
+      }),
+    )
+    await flushUi()
+
+    assert.ok(document.body.querySelector('[data-screen-native-mode="true"]'))
+    assert.equal(document.body.querySelector('[data-screen-mode="mjpeg"]'), null)
+    const wakeBtn = [...document.body.querySelectorAll('button')].find(
+      (b) => b.getAttribute('aria-label') === zh.deviceNativeWakeUnsupported,
+    )
+    assert.ok(wakeBtn)
+    assert.equal(wakeBtn.disabled, true)
+
+    const pushMediaBtn = document.body.querySelector('[data-screen-push-media="true"]')
+    assert.ok(pushMediaBtn)
+    await act(async () => { pushMediaBtn.click() })
+    await flushUi()
+    assert.ok(document.body.querySelector('[data-screen-native-media-notice="true"]'))
+    assert.equal(requests.some((u) => u.includes('/media/push') || u.includes('/media/import')), false)
+    assert.ok(container)
   })
 })

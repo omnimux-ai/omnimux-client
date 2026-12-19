@@ -349,13 +349,21 @@ describe('End-to-end Devices workbench UI & real backend integration', () => {
     await act(async () => { hostEl.querySelector('[data-device-view="grid"]')?.click() })
     await flushUi()
 
-    // Select device -> trigger async 202 batch health check
+    // Select device -> trigger async 202 batch health check via batch menu
     const checkBox = hostEl.querySelector(`[data-device-check="${devId}"]`)
     assert.ok(checkBox)
     await act(async () => { checkBox.click() })
     await flushUi()
     assert.ok(hostEl.querySelector('[data-batch-bar="true"]'))
-    await act(async () => { hostEl.querySelector('[data-batch-op="health"]')?.click() })
+    const batchTrigger = hostEl.querySelector('[data-batch-trigger="true"]')
+    assert.ok(batchTrigger)
+    await act(async () => { batchTrigger.click() })
+    await flushUi()
+    const healthItem = [...document.body.querySelectorAll('[role="menuitem"]')].find((el) =>
+      el.textContent.includes(zh.deviceBatchHealthBtn),
+    )
+    assert.ok(healthItem)
+    await act(async () => { healthItem.click() })
     await flushUi()
     assert.equal(sawBatch202, true)
 

@@ -10,10 +10,14 @@ import {
   InputField,
   Tabs,
 } from 'dsh-ui-kit'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import {
+  formatControlModeLabel,
   formatEndpointSummary,
+  formatProfileExpiryText,
+  getProfileRemainingHours,
+  isNativeControlMode,
   resolveDeviceDisplayState,
   summarizeDeviceConsistency,
 } from './device-view-model.js'
@@ -47,6 +51,8 @@ export function DeviceInspectorDrawer({
   accounts = [],
   devices = [],
   open,
+  initialTab = 'overview',
+  autoDiagnose = false,
   onClose,
   onOpenScreen,
   onReload,
@@ -56,13 +62,14 @@ export function DeviceInspectorDrawer({
   t,
 }) {
   const baseId = useId()
-  const [subTab, setSubTab] = useState('overview')
+  const [subTab, setSubTab] = useState(initialTab || 'overview')
   const [busy, setBusy] = useState(false)
   const [maintReason, setMaintReason] = useState('')
   const [name, setName] = useState('')
   const [group, setGroup] = useState('')
   const [networkNote, setNetworkNote] = useState('')
   const [exitTag, setExitTag] = useState('')
+  const [driverBackend, setDriverBackend] = useState('auto')
   const [transport, setTransport] = useState('usb')
   const [host, setHost] = useState('')
   const [wdaPort, setWdaPort] = useState('8100')
@@ -74,48 +81,63 @@ export function DeviceInspectorDrawer({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [detachOnDelete, setDetachOnDelete] = useState(false)
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false)
+  const diagGenRef = useRef(0)
+  const autoDiagConsumedRef = useRef(false)
 
   useEffect(() => {
     if (!device) return
-    setSubTab('overview')
+    diagGenRef.current += 1
+    autoDiagConsumedRef.current = false
+    setSubTab(initialTab || 'overview')
     setMaintReason(device.maintenanceReason || '')
     setName(device.name || '')
     setGroup(device.group && device.group !== 'default' ? device.group : '')
     setNetworkNote(device.networkNote || '')
     setExitTag(device.exitTag || '')
+    setDriverBackend(device.driverBackend || 'auto')
     setTransport(device.transport || 'usb')
     setHost(device.host || '127.0.0.1')
     setWdaPort(String(device.wdaPort || 8100))
     setMjpegPort(String(device.mjpegPort || 9100))
     setDiagnostics(null)
     setEvents([])
+    setLoadingEvents(false)
     setDeleteConfirmOpen(false)
     setDetachOnDelete(false)
     setDiscardConfirmOpen(false)
-  }, [device?.id])
+    return () => {
+      diagGenRef.current += 1
+    }
+  }, [device?.id, open, initialTab])
 
   const loadDiagnosticsAndEvents = async (runCheck = false) => {
     if (!device?.id) return
+    const gen = ++diagGenRef.current
     setLoadingEvents(true)
     try {
       if (runCheck) {
         const res = await api.diagnoseDevice(device.id)
+        if (gen !== diagGenRef.current) return
         setDiagnostics(res)
         await onReload?.()
       }
       const evRes = await api.getDeviceEvents(device.id, { limit: 50 })
+      if (gen !== diagGenRef.current) return
       setEvents(Array.isArray(evRes?.events) ? evRes.events : [])
     } catch (err) {
+      if (gen !== diagGenRef.current) return
       onNotify?.(err?.message || String(err), true)
     } finally {
-      setLoadingEvents(false)
+      if (gen === diagGenRef.current) setLoadingEvents(false)
     }
   }
 
   useEffect(() => {
     if (!open || !device?.id || subTab !== 'diagnostics') return
-    void loadDiagnosticsAndEvents(false)
-  }, [open, device?.id, subTab])
+    const shouldRun = Boolean(autoDiagnose && !autoDiagConsumedRef.current)
+    if (shouldRun) autoDiagConsumedRef.current = true
+    void loadDiagnosticsAndEvents(shouldRun)
+  }, [open, device?.id, subTab, autoDiagnose])
 
   const networkDirty = useMemo(() => {
     if (!device) return false
@@ -125,12 +147,13 @@ export function DeviceInspectorDrawer({
       group !== origGroup ||
       networkNote !== (device.networkNote || '') ||
       exitTag !== (device.exitTag || '') ||
+      driverBackend !== (device.driverBackend || 'auto') ||
       transport !== (device.transport || 'usb') ||
       host !== (device.host || '127.0.0.1') ||
       wdaPort !== String(device.wdaPort || 8100) ||
       mjpegPort !== String(device.mjpegPort || 9100)
     )
-  }, [device, name, group, networkNote, exitTag, transport, host, wdaPort, mjpegPort])
+  }, [device, name, group, networkNote, exitTag, driverBackend, transport, host, wdaPort, mjpegPort])
 
   const consistency = useMemo(
     () => summarizeDeviceConsistency(device, accounts, devices),
@@ -159,6 +182,10 @@ export function DeviceInspectorDrawer({
   if (!device) return null
 
   const state = resolveDeviceDisplayState(device, t)
+  const isNative = isNativeControlMode(device)
+  const expiryHours = getProfileRemainingHours(device)
+  const expiryText = formatProfileExpiryText(device, t)
+  const showPorts = !(driverBackend === 'iphone_control' && transport === 'usb')
 
   const runAction = async (fn, { reload = true } = {}) => {
     setBusy(true)
@@ -202,6 +229,7 @@ export function DeviceInspectorDrawer({
         group: group.trim() || 'default',
         networkNote: networkNote.trim(),
         exitTag: exitTag.trim() || null,
+        driverBackend,
         transport,
         host: transport === 'wifi' ? host.trim() : '127.0.0.1',
         wdaPort: Number(wdaPort) || 8100,
@@ -247,7 +275,11 @@ export function DeviceInspectorDrawer({
         open={open}
         onClose={handleRequestClose}
         title={device.name || device.model || device.id}
-        description={`${device.model || 'iPhone'}${device.osVersion ? ` / iOS ${device.osVersion}` : ''} / ${formatEndpointSummary(device)}`}
+        description={
+          device.activeBackend === 'iphone_control' && device.transport === 'usb'
+            ? `${device.model || 'iPhone'}${device.osVersion ? ` / iOS ${device.osVersion}` : ''} / ${t('deviceTransportUsb')} (${t('deviceDriverBackendIphoneControl')})`
+            : `${device.model || 'iPhone'}${device.osVersion ? ` / iOS ${device.osVersion}` : ''} / ${formatEndpointSummary(device)}`
+        }
         width="min(520px, 94vw)"
       >
         <div className="omnimux-social-device-drawer-body" data-device-inspector={device.id}>
@@ -311,9 +343,9 @@ export function DeviceInspectorDrawer({
               <IconButton
                 variant="ghost"
                 size="xs"
-                disabled={busy || !device.wdaReady}
-                aria-label={t('deviceScreenWake')}
-                title={t('deviceScreenWake')}
+                disabled={busy || !device.wdaReady || isNative}
+                aria-label={isNative ? t('deviceNativeWakeUnsupported') : t('deviceScreenWake')}
+                title={isNative ? t('deviceNativeWakeUnsupported') : t('deviceScreenWake')}
                 onClick={() => runAction(() => api.deviceAction(device.id, { action: 'wake' }))}
               >
                 <UnlockIcon size={14} />
@@ -336,6 +368,33 @@ export function DeviceInspectorDrawer({
           {/* Subtab 1: 概览控制 */}
           {subTab === 'overview' && (
             <div className="omnimux-social-drawer-section omnimux-social-device-drawer-panel">
+              <div className="omnimux-social-device-driver-box" data-device-driver-summary="true">
+                <div className="omnimux-social-field-label">{t('deviceDriverSectionTitle')}</div>
+                <div className="omnimux-social-device-driver-rows">
+                  <div className="omnimux-social-kv">
+                    <span className="omnimux-social-kv-k">{t('deviceDriverCurrentLabel')}</span>
+                    <span className="omnimux-social-kv-v">{formatControlModeLabel(device, t)}</span>
+                  </div>
+                  {device.instanceName && (
+                    <div className="omnimux-social-kv">
+                      <span className="omnimux-social-kv-k">{t('deviceDriverInstanceLabel')}</span>
+                      <span className="omnimux-social-kv-v omnimux-social-mono-inline">{device.instanceName}</span>
+                    </div>
+                  )}
+                  {device.activeBackend === 'iphone_control' && !isNative && expiryText && (
+                    <div className="omnimux-social-kv" data-device-profile-expiry-row="true">
+                      <span className="omnimux-social-kv-k">{t('deviceDriverProfileExpiryLabel')}</span>
+                      <span
+                        className="omnimux-social-kv-v"
+                        data-tone={expiryHours !== null ? 'warn' : undefined}
+                      >
+                        {expiryText}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
               <div className="omnimux-social-device-subsection">
                 <div className="omnimux-social-field-label">{t('deviceQuickLaunchTitle')}</div>
                 {boundPlatforms.length > 0 ? (
@@ -590,6 +649,24 @@ export function DeviceInspectorDrawer({
               </div>
 
               <div className="omnimux-social-field-group">
+                <label className="omnimux-social-field-label" htmlFor={`${baseId}-backend`}>{t('deviceDriverModeLabel')}</label>
+                <div data-device-config-backend="true">
+                  <DropdownSelect
+                    id={`${baseId}-backend`}
+                    value={driverBackend}
+                    options={[
+                      { value: 'auto', label: t('deviceDriverBackendAuto') },
+                      { value: 'iphone_control', label: t('deviceDriverBackendIphoneControl') },
+                      { value: 'wda_direct', label: t('deviceDriverBackendWdaDirect') },
+                    ]}
+                    disabled={busy}
+                    onChange={setDriverBackend}
+                    aria-label={t('deviceDriverModeLabel')}
+                  />
+                </div>
+              </div>
+
+              <div className="omnimux-social-field-group">
                 <label className="omnimux-social-field-label" htmlFor={`${baseId}-transport`}>{t('deviceColTransport')}</label>
                 <DropdownSelect
                   id={`${baseId}-transport`}
@@ -604,40 +681,46 @@ export function DeviceInspectorDrawer({
                 />
               </div>
 
-              <div className="omnimux-social-device-grid-3">
-                {transport === 'wifi' && (
+              {showPorts ? (
+                <div className="omnimux-social-device-grid-3">
+                  {transport === 'wifi' && (
+                    <div className="omnimux-social-field-group">
+                      <label className="omnimux-social-field-label" htmlFor={`${baseId}-host`}>{t('deviceHostLabel')}</label>
+                      <InputField
+                        id={`${baseId}-host`}
+                        value={host}
+                        placeholder={t('deviceHostPlaceholder')}
+                        disabled={busy}
+                        onChange={(e) => setHost(e.target.value)}
+                      />
+                    </div>
+                  )}
                   <div className="omnimux-social-field-group">
-                    <label className="omnimux-social-field-label" htmlFor={`${baseId}-host`}>{t('deviceHostLabel')}</label>
+                    <label className="omnimux-social-field-label" htmlFor={`${baseId}-wda`}>{t('deviceWdaPortLabel')}</label>
                     <InputField
-                      id={`${baseId}-host`}
-                      value={host}
-                      placeholder={t('deviceHostPlaceholder')}
+                      id={`${baseId}-wda`}
+                      type="number"
+                      value={wdaPort}
                       disabled={busy}
-                      onChange={(e) => setHost(e.target.value)}
+                      onChange={(e) => setWdaPort(e.target.value)}
                     />
                   </div>
-                )}
-                <div className="omnimux-social-field-group">
-                  <label className="omnimux-social-field-label" htmlFor={`${baseId}-wda`}>{t('deviceWdaPortLabel')}</label>
-                  <InputField
-                    id={`${baseId}-wda`}
-                    type="number"
-                    value={wdaPort}
-                    disabled={busy}
-                    onChange={(e) => setWdaPort(e.target.value)}
-                  />
+                  <div className="omnimux-social-field-group">
+                    <label className="omnimux-social-field-label" htmlFor={`${baseId}-mjpeg`}>{t('deviceMjpegPortLabel')}</label>
+                    <InputField
+                      id={`${baseId}-mjpeg`}
+                      type="number"
+                      value={mjpegPort}
+                      disabled={busy}
+                      onChange={(e) => setMjpegPort(e.target.value)}
+                    />
+                  </div>
                 </div>
-                <div className="omnimux-social-field-group">
-                  <label className="omnimux-social-field-label" htmlFor={`${baseId}-mjpeg`}>{t('deviceMjpegPortLabel')}</label>
-                  <InputField
-                    id={`${baseId}-mjpeg`}
-                    type="number"
-                    value={mjpegPort}
-                    disabled={busy}
-                    onChange={(e) => setMjpegPort(e.target.value)}
-                  />
+              ) : (
+                <div className="omnimux-social-notice" data-tone="info" data-device-usb-managed-notice="true">
+                  <span>{t('deviceDriverUsbManagedNotice')}</span>
                 </div>
-              </div>
+              )}
 
               <div className="omnimux-social-notice" data-tone="info">
                 <span>{t('deviceNoProxyNote')}</span>
@@ -662,6 +745,7 @@ export function DeviceInspectorDrawer({
                       setGroup(device.group && device.group !== 'default' ? device.group : '')
                       setNetworkNote(device.networkNote || '')
                       setExitTag(device.exitTag || '')
+                      setDriverBackend(device.driverBackend || 'auto')
                       setTransport(device.transport || 'usb')
                       setHost(device.host || '127.0.0.1')
                       setWdaPort(String(device.wdaPort || 8100))
@@ -750,6 +834,15 @@ export function DeviceInspectorDrawer({
                 </div>
               ) : (
                 <div className="omnimux-social-inline-empty">{t('deviceDiagPrompt')}</div>
+              )}
+
+              {diagnostics?.doctorSnippet && (
+                <details className="omnimux-social-disclosure" data-device-doctor-output="true">
+                  <summary>{t('deviceDoctorOutputTitle')}</summary>
+                  <div className="omnimux-social-disclosure-body">
+                    <pre className="omnimux-social-device-doctor-pre">{diagnostics.doctorSnippet}</pre>
+                  </div>
+                </details>
               )}
 
               <div className="omnimux-social-device-subsection">

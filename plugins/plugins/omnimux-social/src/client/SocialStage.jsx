@@ -362,6 +362,8 @@ export function SocialStage({ t, store, visible = true }) {
               progressTasks={progressTasks}
               loading={overviewLoading}
               overviewError={overviewError}
+              stageVisible={visible}
+              screenOpen={Boolean(deviceScreenState)}
               focusedDeviceId={focusedDeviceId}
               onClearFocusedDevice={() => setFocusedDeviceId(null)}
               onOpenDeviceScreen={(devOrState) =>
