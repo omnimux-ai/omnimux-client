@@ -61,3 +61,13 @@
 - 推翻条件：若真实宿主或窄屏渲染中出现无框机身焦点环裁切、气泡弹窗透底或越界、缩略图轮询导致 IPC 积压或任何既有 `omnimux-social` 回归失败，须立即修正或调整布局细节。
 - 最小实验：执行 `omnimux-social` 全量单测与 E2E（含新增分栏工作台与外部驱动 UI 回归）、`build:all`、`test:ui`、`verify:dsw-tokens`、`guard:popover`、`lint:i18n`、`verify:stages`、`verify-anti-slop`、`verify-decision-research`、`verify-tracked-media`、`workspace-check --check`，并在 `ego-browser` 中对真实 React 组件进行亮/暗双主题、气泡/菜单打开态、抽屉/弹窗与 `390px` 窄屏实测截图核查。
 - 原创与许可证声明：本阶段新增与修改源码、样式、测试均为本仓原创实现，无第三方源码或二进制拷贝。
+
+## 回归验证
+
+### DeviceScreenModal 切回 wda_direct 残留 Native 状态
+
+- 输入范围：`DeviceScreenModal` 初始设备为 `activeBackend: 'iphone_control'`、`controlMode: 'native'`，随后 `POST /devices/:id/connect` 返回仅含 `device: { activeBackend: 'wda_direct' }`（无顶层 `activeBackend` 与 `controlMode`）的响应。
+- 性质：切换至 `wda_direct` 后必须立即退出 Native 快照锁定、恢复 MJPEG 切换控件并重新启用唤醒按钮。
+- 属性用例：`plugins/plugins/omnimux-social/src/client/ios-device-ui.test.js`
+- 撤回后失败：仅撤回 `DeviceScreenModal.jsx` 的 `res?.device?.activeBackend` 回退与 `wda_direct` 清空 `controlMode` 分支后运行 `node --test plugins/plugins/omnimux-social/src/client/ios-device-ui.test.js`，16 项中 15 项通过、1 项失败（`exits stale Native mode in DeviceScreenModal` 未通过，模态框残留 Native 状态）。
+- 恢复后通过：恢复修复后运行同一命令，17/17 全部通过，退出码为 0。
