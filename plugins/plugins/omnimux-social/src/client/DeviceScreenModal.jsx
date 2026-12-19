@@ -11,6 +11,7 @@ import {
   ModalDialog,
 } from 'dsh-ui-kit'
 import { api } from './api.js'
+import { isNativeControlMode } from './device-view-model.js'
 import {
   DownloadIcon,
   HomeButtonIcon,
@@ -48,6 +49,7 @@ export function DeviceScreenModal({
   const [activeBackend, setActiveBackend] = useState(device?.activeBackend || null)
   const [controlMode, setControlMode] = useState(device?.controlMode || null)
   const [nativeMediaNotice, setNativeMediaNotice] = useState(false)
+  const probeGenRef = useRef(0)
   const [feedMode, setFeedMode] = useState('mjpeg')
   const [streamBust, setStreamBust] = useState(0)
   const [snapTick, setSnapTick] = useState(0)
@@ -102,15 +104,19 @@ export function DeviceScreenModal({
 
   const probeDevice = async () => {
     if (!deviceId) return
+    const gen = ++probeGenRef.current
     connectingRef.current = true
     setConnecting(true)
     setProblem('')
     try {
       const res = await api.connectDevice(deviceId)
+      if (gen !== probeGenRef.current) return
       const ready = Boolean(res?.wdaReady)
-      const nextBackend = res?.activeBackend ?? device?.activeBackend ?? null
-      const nextMode = res?.controlMode ?? device?.controlMode ?? null
-      const nextIsNative = nextBackend === 'iphone_control' && nextMode === 'native'
+      const nextBackend = res?.activeBackend ?? res?.device?.activeBackend ?? device?.activeBackend ?? null
+      const nextMode = nextBackend === 'wda_direct'
+        ? null
+        : (res?.controlMode ?? res?.device?.controlMode ?? device?.controlMode ?? null)
+      const nextIsNative = isNativeControlMode({ activeBackend: nextBackend, controlMode: nextMode })
       setWdaReady(ready)
       setActiveBackend(nextBackend)
       setControlMode(nextMode)
@@ -128,21 +134,27 @@ export function DeviceScreenModal({
       setSnapTick((v) => v + 1)
       await onDeviceUpdated?.({ silent: true })
     } catch (err) {
+      if (gen !== probeGenRef.current) return
       setWdaReady(false)
       setFeedMode('offline')
       setProblem(err instanceof Error ? err.message : t('errorOperation'))
     } finally {
-      connectingRef.current = false
-      setConnecting(false)
+      if (gen === probeGenRef.current) {
+        connectingRef.current = false
+        setConnecting(false)
+      }
     }
   }
 
   useEffect(() => {
-    if (!open || !deviceId) return
-    const initialNative = device?.activeBackend === 'iphone_control' && device?.controlMode === 'native'
+    if (!open || !deviceId) {
+      probeGenRef.current += 1
+      return undefined
+    }
+    const initialNative = isNativeControlMode(device)
     setWdaReady(Boolean(device?.wdaReady))
     setActiveBackend(device?.activeBackend || null)
-    setControlMode(device?.controlMode || null)
+    setControlMode(device?.activeBackend === 'wda_direct' ? null : (device?.controlMode || null))
     setNativeMediaNotice(false)
     setFeedMode(device?.wdaReady && !initialNative ? 'mjpeg' : 'snapshot')
     setActiveApp(null)
@@ -154,6 +166,9 @@ export function DeviceScreenModal({
     setStreamBust((v) => v + 1)
     setSnapTick((v) => v + 1)
     void probeDevice()
+    return () => {
+      probeGenRef.current += 1
+    }
   }, [open, deviceId])
 
   useEffect(() => {
@@ -330,7 +345,7 @@ export function DeviceScreenModal({
   }
 
   const platInfo = targetPlatform ? resolvePlatformInfo(targetPlatform) : null
-  const isNative = activeBackend === 'iphone_control' && controlMode === 'native'
+  const isNative = isNativeControlMode({ activeBackend, controlMode })
 
   return (
     <ModalDialog

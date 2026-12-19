@@ -818,7 +818,7 @@ describe('iOS device React client components', () => {
         sawDiagnose = true
         return new Response(JSON.stringify({
           ok: true,
-          steps: [{ id: 'wda', status: 'fail', title: 'WDA', detail: 'unsigned', remediation: 'iphone-control sign' }],
+          steps: [{ id: 'wda', status: 'fail', label: 'WDA', detail: 'unsigned', remediation: 'iphone-control sign' }],
           doctorSnippet: '[doctor] profile=missing udid=0000***1234',
         }), { status: 200 })
       }
@@ -847,13 +847,15 @@ describe('iOS device React client components', () => {
     assert.equal(container.textContent.includes(zh.deviceToolchainMissingIproxy), false)
     assert.equal(container.textContent.includes(zh.deviceToolchainMissingDevicectl), false)
 
-    // Sidebar toggle
+    // Sidebar toggle sets aria-hidden when collapsed
     const sidebar = container.querySelector('[data-device-sidebar="true"]')
     const toggleBtn = container.querySelector('[data-device-sidebar-toggle="true"]')
     assert.equal(sidebar.getAttribute('data-collapsed'), 'false')
+    assert.equal(sidebar.getAttribute('aria-hidden'), null)
     await act(async () => { toggleBtn.click() })
     await flushUi()
     assert.equal(sidebar.getAttribute('data-collapsed'), 'true')
+    assert.equal(sidebar.getAttribute('aria-hidden'), 'true')
     await act(async () => { toggleBtn.click() })
     await flushUi()
 
@@ -917,7 +919,7 @@ describe('iOS device React client components', () => {
         return new Response(JSON.stringify({
           ok: true,
           devices: [
-            { udid: '00008110-STAGE2', name: 'Lab iPhone', model: 'iPhone 15', osVersion: '18.2', controlMode: 'native', instanceName: 'rack-a' },
+            { udid: '00008110-STAGE2', name: 'Lab iPhone', model: 'iPhone 15', osVersion: '18.2', transport: 'usb', paired: true, controlMode: 'native', instanceName: 'rack-a' },
           ],
         }), { status: 200 })
       }
@@ -945,33 +947,45 @@ describe('iOS device React client components', () => {
     const guide = document.body.querySelector('[data-device-noxcode-guide="true"]')
     assert.ok(guide)
     assert.equal(guide.querySelectorAll('.omnimux-social-device-cmd-row').length, 3)
+    assert.ok(document.body.querySelector('[data-device-connect-backend="true"]'))
+    assert.ok(document.body.textContent.includes(zh.deviceDiscoverNativeTag))
 
-    // Switch to Wi-Fi tab and submit -> verify driverBackend is included
-    const wifiTab = [...document.body.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.deviceTransportWifi))
-    assert.ok(wifiTab)
-    await act(async () => { wifiTab.click() })
-    await flushUi()
-    const hostInput = [...document.body.querySelectorAll('input')].find((el) => el.placeholder === zh.deviceHostPlaceholder)
-    assert.ok(hostInput)
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-      setter.call(hostInput, '192.168.1.99')
-      hostInput.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await flushUi()
-    await act(async () => { document.body.querySelector('[data-device-wifi-submit="true"]').click() })
+    // Attach discovered USB device directly -> verify driverBackend is included without setter.call
+    const attachBtn = [...document.body.querySelectorAll('button')].find(
+      (el) => el.textContent.trim() === zh.deviceAttachBtn && !el.disabled,
+    )
+    assert.ok(attachBtn)
+    await act(async () => { attachBtn.click() })
     await flushUi()
     assert.equal(postedBody?.driverBackend, 'auto')
     assert.ok(container)
   })
 
-  it('hides profile expiry for Native mode and hides WDA/MJPEG ports for managed USB in DeviceInspectorDrawer', async () => {
+  it('hides sidebar group filter when no custom groups exist', async () => {
+    globalThis.fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200 })
+    const container = mount(
+      h(DevicesTab, {
+        devices: [{ id: 'dev_only', name: 'Solo Phone', transport: 'usb', status: 'ready', wdaReady: true }],
+        deviceGroups: [],
+        accounts: [],
+        t,
+      }),
+    )
+    await flushUi()
+    const sidebar = container.querySelector('[data-device-sidebar="true"]')
+    assert.ok(sidebar)
+    assert.equal(sidebar.querySelector(`[aria-label="${zh.deviceColGroup}"]`), null)
+  })
+
+  it('hides profile expiry for Native mode, hides WDA/MJPEG ports for managed USB, and consumes autoDiagnose once in DeviceInspectorDrawer', async () => {
+    let diagnoseCalls = 0
     globalThis.fetch = async (url) => {
       const u = String(url)
       if (u.includes('/diagnose')) {
+        diagnoseCalls += 1
         return new Response(JSON.stringify({
           ok: true,
-          steps: [{ id: 'wda', status: 'pass', title: 'WDA', detail: 'ok' }],
+          steps: [{ id: 'wda', status: 'pass', label: 'WDA', detail: 'ok' }],
           doctorSnippet: 'doctor redacted output',
         }), { status: 200 })
       }
@@ -999,26 +1013,78 @@ describe('iOS device React client components', () => {
         accounts: [],
         devices: [nativeDev],
         open: true,
-        initialTab: 'overview',
+        initialTab: 'diagnostics',
+        autoDiagnose: true,
         onClose: () => {},
         onNotify: () => {},
         t,
       }),
     )
     await flushUi()
+    assert.equal(diagnoseCalls, 1)
+    assert.equal(document.body.textContent.includes('127.0.0.1:8100'), false)
 
+    // Revisiting Diagnostics tab does not re-trigger POST /diagnose
+    const ovTab = [...document.body.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.deviceDrawerTabOverview))
+    const diagTab = [...document.body.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.deviceDrawerTabDiagnostics))
+    assert.ok(ovTab && diagTab)
+    await act(async () => { ovTab.click() })
+    await flushUi()
     const summary = document.body.querySelector('[data-device-driver-summary="true"]')
     assert.ok(summary)
     assert.equal(document.body.querySelector('[data-device-profile-expiry-row="true"]'), null)
     assert.ok(summary.textContent.includes('rack-1'))
+    await act(async () => { diagTab.click() })
+    await flushUi()
+    assert.equal(diagnoseCalls, 1)
 
-    // Network config hides WDA/MJPEG ports for iphone_control + USB
+    // Network config hides WDA/MJPEG ports for iphone_control + USB and exposes wrapper marker
     const netTab = [...document.body.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.deviceDrawerTabNetwork))
     assert.ok(netTab)
     await act(async () => { netTab.click() })
     await flushUi()
+    assert.ok(document.body.querySelector('[data-device-config-backend="true"]'))
     assert.ok(document.body.querySelector('[data-device-usb-managed-notice="true"]'))
     assert.equal(document.body.textContent.includes(zh.deviceWdaPortLabel), false)
+    assert.ok(container)
+  })
+
+  it('exits stale Native mode in DeviceScreenModal when connect returns device.activeBackend wda_direct without top-level fields', async () => {
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/connect')) {
+        return new Response(JSON.stringify({
+          ok: true,
+          wdaReady: true,
+          device: { id: 'dev_switch', name: 'Studio 17 Pro', transport: 'usb', wdaReady: true, activeBackend: 'wda_direct' },
+        }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }
+
+    const container = mount(
+      h(DeviceScreenModal, {
+        open: true,
+        onClose: () => {},
+        device: {
+          id: 'dev_switch',
+          name: 'Studio 17 Pro',
+          transport: 'usb',
+          wdaReady: true,
+          activeBackend: 'iphone_control',
+          controlMode: 'native',
+        },
+        onNotify: () => {},
+        t,
+      }),
+    )
+    await flushUi()
+    assert.equal(document.body.querySelector('[data-screen-native-mode="true"]'), null)
+    assert.ok(document.body.querySelector('[data-screen-mode="mjpeg"]'))
+    const wakeBtn = [...document.body.querySelectorAll('button')].find(
+      (b) => b.getAttribute('aria-label') === zh.deviceScreenWake,
+    )
+    assert.ok(wakeBtn)
+    assert.equal(wakeBtn.disabled, false)
     assert.ok(container)
   })
 

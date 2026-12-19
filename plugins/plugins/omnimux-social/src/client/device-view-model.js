@@ -210,7 +210,7 @@ export function getProfileRemainingHours(device, nowMs = Date.now()) {
   if (!Number.isFinite(expiresMs)) return null
   const msLeft = expiresMs - nowMs
   if (msLeft <= 0) return 0
-  if (msLeft <= 24 * 3600 * 1000) {
+  if (msLeft < 24 * 3600 * 1000) {
     return Math.max(1, Math.round(msLeft / (3600 * 1000)))
   }
   return null

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Badge, Button, copyToClipboard, DropdownSelect, InputField, ModalDialog, Tabs } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { CloudIcon, PhoneDeviceIcon, UsbIcon, WifiIcon } from './icons.jsx'
@@ -55,24 +55,31 @@ export function LocalDeviceConnectModal({
   const [networkNote, setNetworkNote] = useState('')
   const [exitTag, setExitTag] = useState('')
   const [driverBackend, setDriverBackend] = useState('auto')
+  const discoverGenRef = useRef(0)
 
   const runDiscover = async () => {
+    const gen = ++discoverGenRef.current
     setScanning(true)
     setScanError('')
     try {
       const res = await api.discoverDevices()
+      if (gen !== discoverGenRef.current) return
       if (res?.toolchain) setToolchain(res.toolchain)
       setDiscovered(Array.isArray(res?.devices) ? res.devices : [])
       setScanWarning(res?.warning || '')
     } catch (err) {
+      if (gen !== discoverGenRef.current) return
       setScanError(err instanceof Error ? err.message : t('errorOperation'))
     } finally {
-      setScanning(false)
+      if (gen === discoverGenRef.current) setScanning(false)
     }
   }
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      discoverGenRef.current += 1
+      return undefined
+    }
     setTab(initialTransport === 'wifi' ? 'wifi' : 'usb')
     setToolchain(initialToolchain)
     setHost('')
@@ -87,6 +94,9 @@ export function LocalDeviceConnectModal({
     setScanError('')
     setAttachingId('')
     void runDiscover()
+    return () => {
+      discoverGenRef.current += 1
+    }
   }, [open])
 
   const usbDevices = discovered.filter(
@@ -559,19 +569,20 @@ export function LocalDeviceConnectModal({
             <div className="omnimux-social-disclosure-body">
               <div className="omnimux-social-field-group">
                 <label className="omnimux-social-field-label" htmlFor={`${baseId}-driver-backend`}>{t('deviceDriverModeLabel')}</label>
-                <DropdownSelect
-                  id={`${baseId}-driver-backend`}
-                  data-device-connect-backend="true"
-                  value={driverBackend}
-                  options={[
-                    { value: 'auto', label: t('deviceDriverBackendAuto') },
-                    { value: 'iphone_control', label: t('deviceDriverBackendIphoneControl') },
-                    { value: 'wda_direct', label: t('deviceDriverBackendWdaDirect') },
-                  ]}
-                  disabled={submitting}
-                  onChange={setDriverBackend}
-                  aria-label={t('deviceDriverModeLabel')}
-                />
+                <div data-device-connect-backend="true">
+                  <DropdownSelect
+                    id={`${baseId}-driver-backend`}
+                    value={driverBackend}
+                    options={[
+                      { value: 'auto', label: t('deviceDriverBackendAuto') },
+                      { value: 'iphone_control', label: t('deviceDriverBackendIphoneControl') },
+                      { value: 'wda_direct', label: t('deviceDriverBackendWdaDirect') },
+                    ]}
+                    disabled={submitting}
+                    onChange={setDriverBackend}
+                    aria-label={t('deviceDriverModeLabel')}
+                  />
+                </div>
               </div>
               <div className="omnimux-social-device-grid-2">
                 <div className="omnimux-social-field-group">

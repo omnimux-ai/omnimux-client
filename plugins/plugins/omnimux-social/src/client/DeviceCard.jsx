@@ -3,6 +3,7 @@ import { Button, copyToClipboard, IconButton, IconRefreshOutline16 } from 'dsh-u
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import {
+  getBoundAccountsForDevice,
   getProfileRemainingHours,
   isDeviceNeedsSigning,
   isNativeControlMode,
@@ -58,11 +59,9 @@ export function DeviceCard({
   const expiryHours = getProfileRemainingHours(device)
   const displayName = device.name || device.model || device.id
   const isWifi = device.transport === 'wifi'
-  const boundAccounts = accounts.filter(
-    (acc) => acc && acc.status !== 'archived' && acc.runtimeKind === 'device' && acc.deviceId === device.id,
-  )
+  const boundAccounts = getBoundAccountsForDevice(device.id, accounts)
   const canPollScreen = Boolean(
-    device?.id && device.wdaReady && (state.key === 'ready' || state.key === 'in_use') && !pausePolling && inView,
+    device?.id && device.wdaReady && !imgFailed && (state.key === 'ready' || state.key === 'in_use') && !pausePolling && inView,
   )
 
   useEffect(() => {
@@ -92,6 +91,10 @@ export function DeviceCard({
     }, intervalMs)
     return () => clearInterval(timer)
   }, [canPollScreen, tileIndex])
+
+  useEffect(() => {
+    if (expiryHours === null) setExpiryOpen(false)
+  }, [device?.id, expiryHours])
 
   useEffect(() => {
     setExpiryOpen(false)

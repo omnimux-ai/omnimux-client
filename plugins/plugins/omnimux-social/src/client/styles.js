@@ -3966,6 +3966,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   border-width: 0;
   overflow: hidden;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
 }
 .omnimux-social-device-sidebar-head {
@@ -4141,6 +4142,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   min-width: 0;
 }
 .omnimux-social-phone-caption {
+  position: relative;
   width: 100%;
   display: flex;
   align-items: center;
@@ -4231,9 +4233,13 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   filter: brightness(1.06);
 }
 .omnimux-social-popover-anchor {
-  position: relative;
+  position: static;
   display: inline-flex;
   align-items: center;
+}
+.omnimux-social-phone-col:first-child .omnimux-social-expiry-popover {
+  right: auto;
+  left: 0;
 }
 .omnimux-social-expiry-popover {
   position: absolute;
@@ -4553,6 +4559,17 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   font-weight: 500;
 }
 
+@container (max-width: 1180px) {
+  .omnimux-social-apple-wall[data-cols="5"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (max-width: 1020px) {
+  .omnimux-social-apple-wall[data-cols="4"],
+  .omnimux-social-apple-wall[data-cols="5"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @container (max-width: 860px) {
   .omnimux-social-apple-wall[data-cols="4"],
   .omnimux-social-apple-wall[data-cols="5"] {
@@ -4579,6 +4596,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
     width: 100%;
     max-height: 0;
     border-width: 0;
+    visibility: hidden;
   }
   .omnimux-social-device-wall-pane {
     padding: 18px 12px 32px;

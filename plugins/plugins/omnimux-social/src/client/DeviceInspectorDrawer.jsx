@@ -10,7 +10,7 @@ import {
   InputField,
   Tabs,
 } from 'dsh-ui-kit'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import {
   formatControlModeLabel,
@@ -81,9 +81,13 @@ export function DeviceInspectorDrawer({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [detachOnDelete, setDetachOnDelete] = useState(false)
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false)
+  const diagGenRef = useRef(0)
+  const autoDiagConsumedRef = useRef(false)
 
   useEffect(() => {
     if (!device) return
+    diagGenRef.current += 1
+    autoDiagConsumedRef.current = false
     setSubTab(initialTab || 'overview')
     setMaintReason(device.maintenanceReason || '')
     setName(device.name || '')
@@ -97,32 +101,42 @@ export function DeviceInspectorDrawer({
     setMjpegPort(String(device.mjpegPort || 9100))
     setDiagnostics(null)
     setEvents([])
+    setLoadingEvents(false)
     setDeleteConfirmOpen(false)
     setDetachOnDelete(false)
     setDiscardConfirmOpen(false)
+    return () => {
+      diagGenRef.current += 1
+    }
   }, [device?.id, open, initialTab])
 
   const loadDiagnosticsAndEvents = async (runCheck = false) => {
     if (!device?.id) return
+    const gen = ++diagGenRef.current
     setLoadingEvents(true)
     try {
       if (runCheck) {
         const res = await api.diagnoseDevice(device.id)
+        if (gen !== diagGenRef.current) return
         setDiagnostics(res)
         await onReload?.()
       }
       const evRes = await api.getDeviceEvents(device.id, { limit: 50 })
+      if (gen !== diagGenRef.current) return
       setEvents(Array.isArray(evRes?.events) ? evRes.events : [])
     } catch (err) {
+      if (gen !== diagGenRef.current) return
       onNotify?.(err?.message || String(err), true)
     } finally {
-      setLoadingEvents(false)
+      if (gen === diagGenRef.current) setLoadingEvents(false)
     }
   }
 
   useEffect(() => {
     if (!open || !device?.id || subTab !== 'diagnostics') return
-    void loadDiagnosticsAndEvents(Boolean(autoDiagnose))
+    const shouldRun = Boolean(autoDiagnose && !autoDiagConsumedRef.current)
+    if (shouldRun) autoDiagConsumedRef.current = true
+    void loadDiagnosticsAndEvents(shouldRun)
   }, [open, device?.id, subTab, autoDiagnose])
 
   const networkDirty = useMemo(() => {
@@ -261,7 +275,11 @@ export function DeviceInspectorDrawer({
         open={open}
         onClose={handleRequestClose}
         title={device.name || device.model || device.id}
-        description={`${device.model || 'iPhone'}${device.osVersion ? ` / iOS ${device.osVersion}` : ''} / ${formatEndpointSummary(device)}`}
+        description={
+          device.activeBackend === 'iphone_control' && device.transport === 'usb'
+            ? `${device.model || 'iPhone'}${device.osVersion ? ` / iOS ${device.osVersion}` : ''} / ${t('deviceTransportUsb')} (${t('deviceDriverBackendIphoneControl')})`
+            : `${device.model || 'iPhone'}${device.osVersion ? ` / iOS ${device.osVersion}` : ''} / ${formatEndpointSummary(device)}`
+        }
         width="min(520px, 94vw)"
       >
         <div className="omnimux-social-device-drawer-body" data-device-inspector={device.id}>
@@ -632,19 +650,20 @@ export function DeviceInspectorDrawer({
 
               <div className="omnimux-social-field-group">
                 <label className="omnimux-social-field-label" htmlFor={`${baseId}-backend`}>{t('deviceDriverModeLabel')}</label>
-                <DropdownSelect
-                  id={`${baseId}-backend`}
-                  data-device-config-backend="true"
-                  value={driverBackend}
-                  options={[
-                    { value: 'auto', label: t('deviceDriverBackendAuto') },
-                    { value: 'iphone_control', label: t('deviceDriverBackendIphoneControl') },
-                    { value: 'wda_direct', label: t('deviceDriverBackendWdaDirect') },
-                  ]}
-                  disabled={busy}
-                  onChange={setDriverBackend}
-                  aria-label={t('deviceDriverModeLabel')}
-                />
+                <div data-device-config-backend="true">
+                  <DropdownSelect
+                    id={`${baseId}-backend`}
+                    value={driverBackend}
+                    options={[
+                      { value: 'auto', label: t('deviceDriverBackendAuto') },
+                      { value: 'iphone_control', label: t('deviceDriverBackendIphoneControl') },
+                      { value: 'wda_direct', label: t('deviceDriverBackendWdaDirect') },
+                    ]}
+                    disabled={busy}
+                    onChange={setDriverBackend}
+                    aria-label={t('deviceDriverModeLabel')}
+                  />
+                </div>
               </div>
 
               <div className="omnimux-social-field-group">

@@ -46,6 +46,8 @@ export function DevicesTab({
   progressTasks = [],
   loading = false,
   overviewError = null,
+  stageVisible = true,
+  screenOpen = false,
   focusedDeviceId = null,
   onClearFocusedDevice,
   onOpenDeviceScreen,
@@ -162,6 +164,7 @@ export function DevicesTab({
     }
     return [...set].sort((a, b) => a.localeCompare(b, 'zh-CN'))
   }, [devices, deviceGroups])
+  const showGroupFilter = customGroups.length > 0 || groupFilter !== 'all'
 
   const statusOptions = [
     { value: 'all', label: t('filterAll') },
@@ -240,7 +243,10 @@ export function DevicesTab({
   const handleFocusRow = (dev) => {
     setActiveDeviceId(dev.id)
     if (typeof document !== 'undefined') {
-      const target = document.querySelector(`[data-device-card="${dev.id}"]`)
+      const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(dev.id)
+        : String(dev.id).replace(/"/g, '\\"')
+      const target = document.querySelector(`[data-device-card="${escaped}"]`)
       target?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
     }
   }
@@ -378,18 +384,17 @@ export function DevicesTab({
       <div className="omnimux-social-device-wb-bar">
         <div className="omnimux-social-device-wb-left">
           {viewMode === 'grid' && devices.length > 0 && (
-            <Tooltip label={t('deviceSidebarToggle')} side="bottom" delayMs={240}>
-              <IconButton
-                variant="outline"
-                size="sm"
-                data-device-sidebar-toggle="true"
-                aria-label={t('deviceSidebarToggle')}
-                aria-expanded={sidebarOpen}
-                onClick={() => setSidebarOpen((v) => !v)}
-              >
-                <SidebarPanelIcon size={15} />
-              </IconButton>
-            </Tooltip>
+            <IconButton
+              variant="outline"
+              size="sm"
+              tooltipSide="bottom"
+              data-device-sidebar-toggle="true"
+              aria-label={t('deviceSidebarToggle')}
+              aria-expanded={sidebarOpen}
+              onClick={() => setSidebarOpen((v) => !v)}
+            >
+              <SidebarPanelIcon size={15} />
+            </IconButton>
           )}
           <div className="omnimux-social-device-wb-search">
             <SearchField
@@ -575,31 +580,33 @@ export function DevicesTab({
             className="omnimux-social-device-sidebar"
             data-device-sidebar="true"
             data-collapsed={sidebarOpen ? 'false' : 'true'}
+            aria-hidden={!sidebarOpen || undefined}
             aria-label={t('deviceSidebarListAria')}
           >
             <div className="omnimux-social-device-sidebar-head">
               <div className="omnimux-social-device-sidebar-head-left">
-                <DropdownSelect
-                  value={groupFilter}
-                  options={groupOptions}
-                  onChange={setGroupFilter}
-                  aria-label={t('deviceColGroup')}
-                />
+                {showGroupFilter && (
+                  <DropdownSelect
+                    value={groupFilter}
+                    options={groupOptions}
+                    onChange={setGroupFilter}
+                    aria-label={t('deviceColGroup')}
+                  />
+                )}
                 <span className="omnimux-social-device-sidebar-count">
                   {t('deviceSidebarCount').replace('{n}', String(filteredDevices.length))}
                 </span>
               </div>
-              <Tooltip label={sortBy === 'status' ? t('deviceSortByName') : t('deviceSortByStatus')} side="top" delayMs={240}>
-                <IconButton
-                  variant="ghost"
-                  size="xs"
-                  data-device-sort-toggle="true"
-                  aria-label={sortBy === 'status' ? t('deviceSortByName') : t('deviceSortByStatus')}
-                  onClick={() => setSortBy((v) => (v === 'status' ? 'name' : 'status'))}
-                >
-                  <SortOrderIcon size={14} />
-                </IconButton>
-              </Tooltip>
+              <IconButton
+                variant="ghost"
+                size="xs"
+                tooltipSide="top"
+                data-device-sort-toggle="true"
+                aria-label={sortBy === 'status' ? t('deviceSortByName') : t('deviceSortByStatus')}
+                onClick={() => setSortBy((v) => (v === 'status' ? 'name' : 'status'))}
+              >
+                <SortOrderIcon size={14} />
+              </IconButton>
             </div>
 
             <div className="omnimux-social-device-sidebar-list">
@@ -710,7 +717,7 @@ export function DevicesTab({
                   active={activeDeviceId === dev.id}
                   selected={selectedIds.includes(dev.id)}
                   selecting={selectMode || selectedIds.length > 0}
-                  pausePolling={Boolean(connectOpen || inspectDeviceId)}
+                  pausePolling={Boolean(connectOpen || inspectDeviceId || screenOpen || !stageVisible)}
                   busy={busyDeviceId === dev.id}
                   t={t}
                   onFocus={(d) => setActiveDeviceId(d.id)}
