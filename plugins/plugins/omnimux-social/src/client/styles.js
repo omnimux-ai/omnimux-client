@@ -24,20 +24,20 @@ export const STYLES = `
     color-mix(in srgb, var(--dsw-alias-border-l4) 85%, var(--dsw-alias-bg-base)) 50%,
     color-mix(in srgb, var(--dsw-alias-label-secondary) 44%, var(--dsw-alias-bg-layer-3)) 100%
   );
-  --omnimux-social-iphone-bezel: #08090c;
-  --omnimux-social-iphone-glass: #0d1016;
-  --omnimux-social-iphone-glass-fg: #f3f4f6;
-  --omnimux-social-iphone-island: #000000;
-  --omnimux-social-iphone-home: rgba(255, 255, 255, 0.36);
-  --omnimux-social-iphone-shadow: 0 20px 44px rgba(0, 0, 0, 0.24), 0 4px 12px rgba(0, 0, 0, 0.14);
-  --omnimux-social-dock-shadow: 0 8px 20px rgba(0, 0, 0, 0.16);
+  --omnimux-social-iphone-bezel: var(--dsw-static-neutral-bluish-950);
+  --omnimux-social-iphone-glass: var(--dsw-static-neutral-bluish-900);
+  --omnimux-social-iphone-glass-fg: var(--dsw-static-neutral-50);
+  --omnimux-social-iphone-island: var(--dsw-static-neutral-1000);
+  --omnimux-social-iphone-home: color-mix(in srgb, var(--dsw-static-neutral-00) 36%, transparent);
+  --omnimux-social-iphone-shadow: var(--dsw-elevation-prominent);
+  --omnimux-social-dock-shadow: var(--dsw-elevation-panel);
   --omnimux-social-brand-tint: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
-  --omnimux-social-recovery-bg: linear-gradient(170deg, #1b1e25 0%, #12141a 100%);
-  --omnimux-social-recovery-fg: #f9fafb;
-  --omnimux-social-recovery-cmd-bg: rgba(255, 255, 255, 0.08);
-  --omnimux-social-recovery-border: rgba(255, 255, 255, 0.18);
-  --omnimux-social-recovery-warn-bg: rgba(251, 191, 36, 0.16);
-  --omnimux-social-recovery-warn-fg: #fcd34d;
+  --omnimux-social-recovery-bg: linear-gradient(170deg, var(--dsw-static-neutral-bluish-850) 0%, var(--dsw-static-neutral-bluish-950) 100%);
+  --omnimux-social-recovery-fg: var(--dsw-static-neutral-00);
+  --omnimux-social-recovery-cmd-bg: color-mix(in srgb, var(--dsw-static-neutral-00) 10%, transparent);
+  --omnimux-social-recovery-border: color-mix(in srgb, var(--dsw-static-neutral-00) 18%, transparent);
+  --omnimux-social-recovery-warn-bg: color-mix(in srgb, var(--dsw-static-amber-400) 18%, transparent);
+  --omnimux-social-recovery-warn-fg: var(--dsw-static-amber-400);
   position: relative;
   width: 100%;
   height: 100%;
