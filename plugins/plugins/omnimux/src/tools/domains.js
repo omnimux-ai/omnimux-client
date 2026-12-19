@@ -461,7 +461,7 @@ export function extractDomainsFromDeclaredTools(declaredTools) {
 }
 
 const RENDERED_DOMAIN_CATALOG = [
-  'Domain tools start unloaded to keep context lean. Before calling tools in a domain below that are not loaded yet, call `omnimux_activate_tools` with the needed domain name(s); they become callable on the next step and stay active for this session:',
+  'Domain tools start unloaded. Call `omnimux_activate_tools` for domains below; `workbench_open_tab` and `skill` also auto-activate with an activation notice. Ready next step, kept for session:',
   ...LAZY_OMNI_AGENT_DOMAINS.map((domain) => `- \`${domain}\`: ${DOMAIN_CATALOG_SUMMARIES[domain]}`),
 ].join('\n')
 
