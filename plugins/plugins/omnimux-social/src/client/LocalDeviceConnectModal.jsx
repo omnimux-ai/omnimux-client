@@ -1,7 +1,13 @@
 import { useEffect, useId, useMemo, useState } from 'react'
-import { Badge, Button, InputField, ModalDialog, Tabs } from 'dsh-ui-kit'
+import { Badge, Button, copyToClipboard, DropdownSelect, InputField, ModalDialog, Tabs } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { CloudIcon, PhoneDeviceIcon, UsbIcon, WifiIcon } from './icons.jsx'
+
+const NO_XCODE_COMMANDS = [
+  { key: 'deviceNoXcodeStep1', cmd: 'brew install Derrors/tap/iphone-control' },
+  { key: 'deviceNoXcodeStep2', cmd: 'iphone-control setup' },
+  { key: 'deviceNoXcodeStep3', cmd: 'iphone-control sign' },
+]
 
 function isSamePhysicalDevice(discovered, saved) {
   if (!discovered || !saved) return false
@@ -48,6 +54,7 @@ export function LocalDeviceConnectModal({
   const [deviceGroup, setDeviceGroup] = useState('')
   const [networkNote, setNetworkNote] = useState('')
   const [exitTag, setExitTag] = useState('')
+  const [driverBackend, setDriverBackend] = useState('auto')
 
   const runDiscover = async () => {
     setScanning(true)
@@ -75,6 +82,7 @@ export function LocalDeviceConnectModal({
     setDeviceGroup('')
     setNetworkNote('')
     setExitTag('')
+    setDriverBackend('auto')
     setProbeResult(null)
     setScanError('')
     setAttachingId('')
@@ -144,6 +152,7 @@ export function LocalDeviceConnectModal({
         group: deviceGroup.trim() || undefined,
         networkNote: networkNote.trim() || undefined,
         exitTag: exitTag.trim() || undefined,
+        driverBackend,
         autoConnect: true,
       })
       if (res?.warning) {
@@ -203,6 +212,7 @@ export function LocalDeviceConnectModal({
         group: deviceGroup.trim() || undefined,
         networkNote: networkNote.trim() || undefined,
         exitTag: exitTag.trim() || undefined,
+        driverBackend,
         autoConnect: true,
       })
       if (res?.warning) {
@@ -248,6 +258,10 @@ export function LocalDeviceConnectModal({
                 </div>
                 <div className="omnimux-social-device-sub">
                   {dev.model && <span>{dev.model}</span>}
+                  {dev.controlMode === 'native' && <span>{t('deviceDiscoverNativeTag')}</span>}
+                  {dev.controlMode !== 'native' && dev.instanceName && (
+                    <span>{t('deviceDiscoverInstanceTag').replace('{name}', dev.instanceName)}</span>
+                  )}
                   {shortId && <span className="omnimux-social-mono">{shortId}</span>}
                 </div>
                 {needsSetupHint && (
@@ -408,7 +422,38 @@ export function LocalDeviceConnectModal({
           </div>
         )}
 
-        {tab === 'usb' && renderUsbBuckets()}
+        {tab === 'usb' && (
+          <>
+            {renderUsbBuckets()}
+            <details className="omnimux-social-disclosure" data-device-noxcode-guide="true">
+              <summary>{t('deviceNoXcodeGuideTitle')}</summary>
+              <div className="omnimux-social-disclosure-body">
+                {NO_XCODE_COMMANDS.map((item) => (
+                  <div key={item.cmd} className="omnimux-social-device-cmd-row">
+                    <div className="omnimux-social-device-cmd-wrap">
+                      <span className="omnimux-social-device-cmd-step">{t(item.key)}</span>
+                      <span className="omnimux-social-mono omnimux-social-device-cmd-code">{item.cmd}</span>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      data-copy-cmd={item.cmd}
+                      onClick={async () => {
+                        const ok = await copyToClipboard(item.cmd)
+                        onNotify?.(ok ? t('deviceCmdCopiedOk') : t('deviceDiagCopyFail'), !ok)
+                      }}
+                    >
+                      {t('deviceCopyCmdBtn')}
+                    </Button>
+                  </div>
+                ))}
+                <div className="omnimux-social-notice" data-tone="info">
+                  <span>{t('deviceNoXcodePrivacyNote')}</span>
+                </div>
+              </div>
+            </details>
+          </>
+        )}
 
         {tab === 'wifi' && (
           <>
@@ -509,9 +554,25 @@ export function LocalDeviceConnectModal({
             </div>
           </div>
         ) : (
-          <details className="omnimux-social-disclosure" open={Boolean(exitTagConflicts.length > 0 || deviceName || deviceGroup || exitTag || networkNote)}>
+          <details className="omnimux-social-disclosure" open={Boolean(exitTagConflicts.length > 0 || deviceName || deviceGroup || exitTag || networkNote || driverBackend !== 'auto')}>
             <summary>{t('deviceOptionalMetaTitle')}</summary>
             <div className="omnimux-social-disclosure-body">
+              <div className="omnimux-social-field-group">
+                <label className="omnimux-social-field-label" htmlFor={`${baseId}-driver-backend`}>{t('deviceDriverModeLabel')}</label>
+                <DropdownSelect
+                  id={`${baseId}-driver-backend`}
+                  data-device-connect-backend="true"
+                  value={driverBackend}
+                  options={[
+                    { value: 'auto', label: t('deviceDriverBackendAuto') },
+                    { value: 'iphone_control', label: t('deviceDriverBackendIphoneControl') },
+                    { value: 'wda_direct', label: t('deviceDriverBackendWdaDirect') },
+                  ]}
+                  disabled={submitting}
+                  onChange={setDriverBackend}
+                  aria-label={t('deviceDriverModeLabel')}
+                />
+              </div>
               <div className="omnimux-social-device-grid-2">
                 <div className="omnimux-social-field-group">
                   <label className="omnimux-social-field-label" htmlFor={`${baseId}-dev-name`}>{t('deviceNameLabel')}</label>

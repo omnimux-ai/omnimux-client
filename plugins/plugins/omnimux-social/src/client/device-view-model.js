@@ -188,3 +188,70 @@ export function formatEndpointSummary(device) {
   }
   return `127.0.0.1:${device.wdaPort || 8100}`
 }
+
+export function isNativeControlMode(device) {
+  return Boolean(device && device.activeBackend === 'iphone_control' && device.controlMode === 'native')
+}
+
+export function isDeviceNeedsSigning(device) {
+  if (!device || isNativeControlMode(device)) return false
+  const err = String(device.lastError || '')
+  return /needs_signing|尚未签名|iphone-control sign|missing profile|描述文件/i.test(err)
+}
+
+/**
+ * Returns remaining hours (0 if expired, 1..24 if expiring within 24h), or null when healthy (>24h),
+ * native zero-WDA, or not managed by iphone-control.
+ */
+export function getProfileRemainingHours(device, nowMs = Date.now()) {
+  if (!device || device.activeBackend !== 'iphone_control' || isNativeControlMode(device)) return null
+  if (!device.profileExpiresAt) return null
+  const expiresMs = Date.parse(device.profileExpiresAt)
+  if (!Number.isFinite(expiresMs)) return null
+  const msLeft = expiresMs - nowMs
+  if (msLeft <= 0) return 0
+  if (msLeft <= 24 * 3600 * 1000) {
+    return Math.max(1, Math.round(msLeft / (3600 * 1000)))
+  }
+  return null
+}
+
+export function formatProfileExpiryText(device, t = null, nowMs = Date.now()) {
+  const tr = typeof t === 'function' ? t : (k) => k
+  if (!device || device.activeBackend !== 'iphone_control' || isNativeControlMode(device)) return null
+  if (!device.profileExpiresAt) {
+    return tr('deviceProfileMissingText')
+  }
+  const expiresMs = Date.parse(device.profileExpiresAt)
+  if (!Number.isFinite(expiresMs)) return null
+  const msLeft = expiresMs - nowMs
+  if (msLeft <= 0) return tr('deviceProfileExpiredShort')
+  if (msLeft < 24 * 3600 * 1000) {
+    const hours = Math.max(1, Math.round(msLeft / (3600 * 1000)))
+    return tr('deviceProfileHoursLeft').replace('{h}', String(hours))
+  }
+  const days = Math.max(1, Math.floor(msLeft / (24 * 3600 * 1000)))
+  return tr('deviceProfileDaysLeft').replace('{d}', String(days))
+}
+
+export function formatControlModeLabel(device, t = null) {
+  const tr = typeof t === 'function' ? t : (k) => k
+  if (!device || device.activeBackend === 'wda_direct' || !device.activeBackend) {
+    return tr('deviceDriverControlWdaDirect')
+  }
+  return device.controlMode === 'native'
+    ? tr('deviceDriverControlNative')
+    : tr('deviceDriverControlWdaManaged')
+}
+
+export function sortDevicesList(devices = [], sortBy = 'status') {
+  if (sortBy === 'name') {
+    return [...devices].sort((a, b) =>
+      String(a?.name || a?.model || a?.id || '').localeCompare(
+        String(b?.name || b?.model || b?.id || ''),
+        'zh-CN',
+      ),
+    )
+  }
+  return sortDevicesPhoneFirst(devices)
+}

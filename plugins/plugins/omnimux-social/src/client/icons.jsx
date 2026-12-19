@@ -269,3 +269,61 @@ export function PhotoPushIcon({ size = 14 }) {
     </svg>
   )
 }
+
+export function SidebarPanelIcon({ size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="2.6" width="12" height="10.8" rx="2" />
+      <path d="M6 2.6v10.8" />
+    </svg>
+  )
+}
+
+export function ExpandWindowIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9.8 2.2h4v4M6.2 13.8h-4v-4M13.8 2.2 9.2 6.8M2.2 13.8l4.6-4.6" />
+    </svg>
+  )
+}
+
+export function SortOrderIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 10.2 8 13l3-2.8M5 5.8 8 3l3 2.8" />
+    </svg>
+  )
+}
+
+export function FilterFunnelIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2.5 4h11M4.6 8h6.8M6.6 12h2.8" />
+    </svg>
+  )
+}
+
+export function BatchLayersIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="5.2" y="5.2" width="8.6" height="8.6" rx="1.8" />
+      <path d="M10.8 5.2V3.8A1.6 1.6 0 0 0 9.2 2.2H3.8A1.6 1.6 0 0 0 2.2 3.8v5.4a1.6 1.6 0 0 0 1.6 1.6h1.4" />
+    </svg>
+  )
+}
+
+export function CheckMiniIcon({ size = 11 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m3.4 8.5 3.1 3.1 6.1-6.5" />
+    </svg>
+  )
+}
+
+export function DisconnectLinkIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12.2 3.8 3.8 12.2M5.8 5.8 7.5 4.1a2.6 2.6 0 0 1 3.7 3.7L9.5 9.5M10.2 10.2 8.5 11.9a2.6 2.6 0 0 1-3.7-3.7L6.5 6.5" />
+    </svg>
+  )
+}
