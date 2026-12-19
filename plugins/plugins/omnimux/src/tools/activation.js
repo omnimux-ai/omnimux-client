@@ -12,6 +12,7 @@
  *   4. Persisted session `requestHeader().tools` restore & parent subagent inheritance
  */
 
+import { randomUUID } from 'node:crypto'
 import {
   computeOmniAgentDeniedTools,
   extractDomainsFromDeclaredTools,
@@ -26,12 +27,61 @@ import { JSON_TOOL_OUTPUT, objectParams } from './schema.js'
 
 export const ACTIVATE_TOOLS_NAME = 'omnimux_activate_tools'
 
+export const IMPLICIT_ACTIVATION_CONTEXT_KIND = 'omnimux-tool-activation'
+export const IMPLICIT_ACTIVATION_CONTEXT_FORM = 'notice'
+const CONTEXT_SUMMARY_MAX_CHARS = 120
+
 export const TOOL_DOMAINS_PROMPT_SECTION = Object.freeze({
   name: 'omnimux:tool-domains',
   order: 35,
 })
 
 const LAZY_DOMAIN_SET = new Set(LAZY_OMNI_AGENT_DOMAINS)
+
+function boundContextSummary(summary) {
+  return summary.length <= CONTEXT_SUMMARY_MAX_CHARS
+    ? summary
+    : `${summary.slice(0, CONTEXT_SUMMARY_MAX_CHARS - 1)}…`
+}
+
+/**
+ * Format the single-line reminder injected when `skill` or `workbench_open_tab`
+ * unlocks one or more OmniMux lazy tool domains.
+ * @param {{ trigger: string, domains: readonly string[], addedToolsCount: number }} params
+ * @returns {string}
+ */
+export function formatImplicitActivationNotice({ trigger, domains, addedToolsCount }) {
+  return `<system-reminder>\nOmniMux auto-activated domain(s) [${domains.join(', ')}] via ${trigger} (+${addedToolsCount} tools now callable on the next step).\n</system-reminder>`
+}
+
+/**
+ * Build a deeply frozen non-user `UserMessage` accepted by DSH `additionalContexts`
+ * and classified by `ui-chat` as a collapsed `NoticeBody` row (`form: 'notice'` + `summary`).
+ * @param {{ trigger: string, domains: readonly string[], addedToolsCount: number }} params
+ */
+export function createImplicitActivationContext({ trigger, domains, addedToolsCount }) {
+  const domainList = Object.freeze([...domains])
+  const summary = boundContextSummary(
+    `auto-activated [${domainList.join(', ')}] via ${trigger} (+${addedToolsCount} tools)`,
+  )
+  return Object.freeze({
+    id: randomUUID(),
+    role: 'user',
+    source: Object.freeze({
+      kind: IMPLICIT_ACTIVATION_CONTEXT_KIND,
+      form: IMPLICIT_ACTIVATION_CONTEXT_FORM,
+      summary,
+      trigger,
+      domains: domainList,
+    }),
+    content: Object.freeze([
+      Object.freeze({
+        type: 'text',
+        text: formatImplicitActivationNotice({ trigger, domains: domainList, addedToolsCount }),
+      }),
+    ]),
+  })
+}
 
 function readService(targetCtx, name) {
   if (!targetCtx || typeof targetCtx !== 'object') return undefined
@@ -225,6 +275,26 @@ export function mountToolActivationCoordinator(ctx, deps = {}) {
     }
   }
 
+  function listManagedToolsForDomains(domains) {
+    const domainSet = new Set(domains)
+    if (domainSet.size === 0) return []
+    return readGlobalToolNames().filter((name) => {
+      const domain = resolveManagedToolDomain(name)
+      return domain !== null && domainSet.has(domain)
+    }).sort()
+  }
+
+  function resolveImplicitToolDomains(exec, value) {
+    if (exec?.name === 'skill' && typeof exec.arguments?.name === 'string') {
+      return resolveDomainsForSkill(exec.arguments.name)
+    }
+    if (exec?.name === 'workbench_open_tab' && typeof exec.arguments?.tabId === 'string') {
+      if (value && typeof value === 'object' && value.applied === false) return []
+      return resolveDomainsForTabId(exec.arguments.tabId)
+    }
+    return []
+  }
+
   function activateDomainsForAgent(agent, rawDomains) {
     const state = ensureState(agent)
     const { valid, unknown } = normalizeRequestedDomains(rawDomains)
@@ -242,13 +312,7 @@ export function mountToolActivationCoordinator(ctx, deps = {}) {
 
     reconcileAgent(agent)
 
-    const newlySet = new Set(newlyActivated)
-    const addedTools = newlySet.size === 0
-      ? []
-      : readGlobalToolNames().filter((name) => {
-        const domain = resolveManagedToolDomain(name)
-        return domain !== null && newlySet.has(domain)
-      }).sort()
+    const addedTools = listManagedToolsForDomains(newlyActivated)
 
     return {
       newlyActivated,
@@ -403,19 +467,54 @@ export function mountToolActivationCoordinator(ctx, deps = {}) {
       }
     })
 
+    // Attach a collapsed context receipt only for newly unlocked domains;
+    // actual restriction lift waits for authoritative `tools/result` so a
+    // downstream `block` or caller abort cannot unlock domains prematurely.
+    on('tools/post-execute', async (exec, result, next) => {
+      const decision = typeof next === 'function' ? await next() : { kind: 'accept' }
+      if (
+        disposed
+        || !exec?.agent
+        || result?.isError
+        || exec.signal?.aborted
+        || !decision
+        || decision.kind !== 'accept'
+      ) {
+        return decision
+      }
+      if (!isManagedOmniAgent(exec.agent)) return decision
+
+      const effectiveValue = Object.hasOwn(decision, 'value') ? decision.value : result?.value
+      const candidateDomains = resolveImplicitToolDomains(exec, effectiveValue)
+      if (candidateDomains.length === 0) return decision
+
+      const state = ensureState(exec.agent)
+      const pendingDomains = normalizeRequestedDomains(candidateDomains).valid
+        .filter((domain) => !state.activated.has(domain))
+      if (pendingDomains.length === 0) return decision
+
+      const addedTools = listManagedToolsForDomains(pendingDomains)
+      if (addedTools.length === 0) return decision
+
+      const activeDomainsWithTools = pendingDomains.filter((domain) =>
+        addedTools.some((name) => resolveManagedToolDomain(name) === domain))
+      const notice = createImplicitActivationContext({
+        trigger: exec.name,
+        domains: activeDomainsWithTools,
+        addedToolsCount: addedTools.length,
+      })
+      const existingContexts = Array.isArray(decision.additionalContexts) ? decision.additionalContexts : []
+      return {
+        ...decision,
+        additionalContexts: [...existingContexts, notice],
+      }
+    })
+
     on('tools/result', (exec, result) => {
       if (disposed || !exec?.agent || result?.isError) return
       if (!isManagedOmniAgent(exec.agent)) return
-      if (exec.name === 'skill' && typeof exec.arguments?.name === 'string') {
-        const domains = resolveDomainsForSkill(exec.arguments.name)
-        if (domains.length > 0) activateDomainsForAgent(exec.agent, domains)
-        return
-      }
-      if (exec.name === 'workbench_open_tab' && typeof exec.arguments?.tabId === 'string') {
-        if (result?.value?.applied === false) return
-        const domains = resolveDomainsForTabId(exec.arguments.tabId)
-        if (domains.length > 0) activateDomainsForAgent(exec.agent, domains)
-      }
+      const domains = resolveImplicitToolDomains(exec, result?.value)
+      if (domains.length > 0) activateDomainsForAgent(exec.agent, domains)
     })
 
     on('session/event', (session, event) => {

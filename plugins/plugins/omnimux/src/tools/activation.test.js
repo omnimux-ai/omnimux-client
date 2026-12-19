@@ -8,6 +8,10 @@ import { WORKBENCH_OCCUPANTS } from '../workbench/contract.js'
 import { createWorkbenchMailbox } from '../workbench/mailbox.js'
 import {
   ACTIVATE_TOOLS_NAME,
+  createImplicitActivationContext,
+  formatImplicitActivationNotice,
+  IMPLICIT_ACTIVATION_CONTEXT_FORM,
+  IMPLICIT_ACTIVATION_CONTEXT_KIND,
   mountToolActivationCoordinator,
   TOOL_DOMAINS_PROMPT_SECTION,
 } from './activation.js'
@@ -55,6 +59,61 @@ function createCoordinatorHostHarness({ initialTools = [] } = {}) {
     for (const fn of [...(listeners.get(eventName) ?? [])]) {
       fn(...args)
     }
+  }
+
+  async function completeToolCall(exec, initialResult, { downstreamDecision = { kind: 'accept' }, onAfterPostExecute = undefined } = {}) {
+    const chain = [...(listeners.get('tools/post-execute') ?? [])]
+    const run = chain.reduceRight(
+      (next, listener) => () => listener(exec, initialResult, next),
+      async () => downstreamDecision,
+    )
+    const decision = await run()
+    onAfterPostExecute?.(decision)
+    if (decision.kind === 'accept') {
+      assert.equal(
+        Object.hasOwn(decision, 'content') && Object.hasOwn(decision, 'value'),
+        false,
+        'tools/post-execute accept decision must never set both content and value',
+      )
+    }
+    const decisionContexts = decision.additionalContexts ?? []
+    let finalResult
+    if (decision.kind === 'block') {
+      finalResult = {
+        isError: true,
+        content: decision.feedback,
+        error: { message: 'blocked by policy' },
+        ...(decisionContexts.length > 0 ? { additionalContexts: decisionContexts } : {}),
+      }
+    } else {
+      const mergedContexts = [...(initialResult.additionalContexts ?? []), ...decisionContexts]
+      if (Object.hasOwn(decision, 'value')) {
+        if (initialResult.isError) {
+          throw new TypeError('tools/post-execute cannot replace the value of a failed result')
+        }
+        finalResult = {
+          isError: false,
+          value: decision.value,
+          ...(mergedContexts.length > 0 ? { additionalContexts: mergedContexts } : {}),
+        }
+      } else {
+        finalResult = {
+          ...initialResult,
+          ...(decision.content !== undefined ? { content: decision.content } : {}),
+          ...(mergedContexts.length > 0 ? { additionalContexts: mergedContexts } : {}),
+        }
+      }
+    }
+    if (exec.signal?.aborted && !finalResult.isError) {
+      finalResult = {
+        isError: true,
+        content: [{ type: 'text', text: 'Error: tool aborted' }],
+        error: { message: 'tool aborted', info: { name: 'AbortError', code: 'ABORTED' } },
+        ...(finalResult.additionalContexts ? { additionalContexts: finalResult.additionalContexts } : {}),
+      }
+    }
+    emit('tools/result', exec, finalResult)
+    return { decision, finalResult }
   }
 
   function registerTool(def) {
@@ -213,6 +272,7 @@ function createCoordinatorHostHarness({ initialTools = [] } = {}) {
     createAgent,
     disposeAgent,
     emit,
+    completeToolCall,
     disposeAll,
   }
 }
@@ -590,5 +650,295 @@ describe('OmniMux Tool Activation Coordinator', () => {
     assert.equal(agentA.getActiveRestrictionsCount(), 0)
     assert.equal(h.registeredTools.has(ACTIVATE_TOOLS_NAME), false)
     assert.equal(h.promptSections.length, 0)
+  })
+
+  it('attaches collapsed activation notice on implicit skill and workbench_open_tab unlocks without duplicates', async () => {
+    const sampleTools = [
+      'display_file',
+      'workbench_get_active_view',
+      'workbench_open_tab',
+      'products_list',
+      'products_get',
+      'assets_list',
+      'assets_create',
+      'clip_list',
+      'clip_edit',
+      'workflow_list',
+      'workflow_run',
+      'omnimux_image_submit',
+      'omnimux_social_data',
+      'omnimux_tiktok_posts',
+      'social_accounts_list',
+      'publish_submit',
+      'analytics_get_summary',
+      'skillhub_search',
+      'inspiration_search',
+    ]
+    const h = createCoordinatorHostHarness({ initialTools: sampleTools })
+    const dispose = mountToolActivationCoordinator(h.ctx, { mailbox: h.mailbox })
+
+    // System prompt documents implicit auto-activation clearly.
+    const catalog = formatToolDomainsPromptSection()
+    assert.ok(catalog.includes('workbench_open_tab'))
+    assert.ok(catalog.includes('skill'))
+    assert.ok(catalog.includes('activation notice'))
+    assert.equal(catalog.includes('·'), false)
+
+    // Helper checks DSH UserMessage / ui-chat NoticeBody contract (form: 'notice' requires bounded summary).
+    const assertNoticeMessage = (msg, { trigger, expectedDomains, expectedCount }) => {
+      assert.equal(Object.isFrozen(msg), true)
+      assert.equal(Object.isFrozen(msg.source), true)
+      assert.equal(Object.isFrozen(msg.source.domains), true)
+      assert.equal(Object.isFrozen(msg.content), true)
+      assert.equal(Object.isFrozen(msg.content[0]), true)
+      assert.equal(msg.role, 'user')
+      assert.match(msg.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+      assert.equal(msg.source.kind, IMPLICIT_ACTIVATION_CONTEXT_KIND)
+      assert.notEqual(msg.source.kind, 'user')
+      assert.equal(msg.source.form, IMPLICIT_ACTIVATION_CONTEXT_FORM)
+      assert.equal(typeof msg.source.summary, 'string')
+      assert.ok(msg.source.summary.length > 0 && msg.source.summary.length <= 120, `summary out of bounds: ${msg.source.summary.length}`)
+      assert.equal(msg.source.summary.includes('·'), false)
+      assert.equal(msg.source.trigger, trigger)
+      assert.deepEqual([...msg.source.domains], [...expectedDomains])
+      assert.equal(msg.content.length, 1)
+      assert.equal(msg.content[0].type, 'text')
+      assert.equal(
+        msg.content[0].text,
+        formatImplicitActivationNotice({ trigger, domains: expectedDomains, addedToolsCount: expectedCount }),
+      )
+      assert.ok(msg.content[0].text.startsWith('<system-reminder>\n'))
+      assert.ok(msg.content[0].text.includes(`+${expectedCount} tools`))
+      assert.equal(msg.content[0].text.includes('·'), false)
+    }
+
+    // Direct helper sanity check including >120 char summary truncation.
+    const direct = createImplicitActivationContext({ trigger: 'skill', domains: ['social_data'], addedToolsCount: 2 })
+    assertNoticeMessage(direct, { trigger: 'skill', expectedDomains: ['social_data'], expectedCount: 2 })
+    assert.equal(direct.source.summary, 'auto-activated [social_data] via skill (+2 tools)')
+    const longNotice = createImplicitActivationContext({
+      trigger: 'skill',
+      domains: [...LAZY_OMNI_AGENT_DOMAINS],
+      addedToolsCount: 180,
+    })
+    assert.equal(longNotice.source.summary.length, 120)
+    assert.ok(longNotice.source.summary.endsWith('…'))
+
+    // Property across representative skills: first call emits exact notice & unlocks; repeat call emits 0 notices.
+    const skillCases = [
+      { name: 'omnimux-social-data', domains: ['social_data'], count: 2, sentinel: 'omnimux_social_data' },
+      { name: 'products-physical-import', domains: ['products'], count: 2, sentinel: 'products_list' },
+      { name: 'clip-craft', domains: ['clip', 'media_gen'], count: 3, sentinel: 'clip_list' },
+      { name: 'workflow-director-analyze', domains: ['workflow', 'media_gen', 'assets'], count: 5, sentinel: 'workflow_list' },
+      { name: 'ad-creative', domains: ['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen'], count: 10, sentinel: 'inspiration_search' },
+    ]
+    for (const tc of skillCases) {
+      const ag = h.createAgent({ sessionId: `ses_skill_${tc.name}`, presetId: 'omni-agent' })
+      assert.equal(ag.visibleToolNames().includes(tc.sentinel), false)
+      const exec = { agent: ag, name: 'skill', arguments: { name: tc.name } }
+      const first = await h.completeToolCall(exec, { isError: false, value: {} }, {
+        onAfterPostExecute: () => {
+          assert.equal(
+            ag.visibleToolNames().includes(tc.sentinel),
+            false,
+            `post-execute must not lift restrict before tools/result for skill(${tc.name})`,
+          )
+        },
+      })
+      assert.equal(first.finalResult.additionalContexts?.length, 1, `first skill(${tc.name}) must attach 1 notice`)
+      assertNoticeMessage(first.finalResult.additionalContexts[0], {
+        trigger: 'skill',
+        expectedDomains: tc.domains,
+        expectedCount: tc.count,
+      })
+      assert.equal(ag.visibleToolNames().includes(tc.sentinel), true)
+
+      const repeat = await h.completeToolCall(exec, { isError: false, value: {} })
+      assert.equal(repeat.finalResult.additionalContexts, undefined, `repeat skill(${tc.name}) must not duplicate notice`)
+      h.disposeAgent(ag)
+    }
+
+    // Property across workbench tabs + overlapping delta calculation.
+    const tabCases = [
+      { tabId: 'omnimux-assets:library', domains: ['assets', 'media_gen'], count: 3, sentinel: 'assets_list' },
+      { tabId: 'omnimux-social:workbench', domains: ['social_ops', 'publish_accounts', 'analytics', 'social_data'], count: 5, sentinel: 'social_accounts_list' },
+      { tabId: 'omnimux-workflow:library', domains: ['workflow', 'products'], count: 4, sentinel: 'workflow_list' },
+      { tabId: 'omnimux-market:plaza', domains: ['market'], count: 1, sentinel: 'skillhub_search' },
+    ]
+    for (const tc of tabCases) {
+      const ag = h.createAgent({ sessionId: `ses_tab_${tc.tabId}`, presetId: 'omni-agent' })
+      const exec = { agent: ag, name: 'workbench_open_tab', arguments: { tabId: tc.tabId } }
+      const first = await h.completeToolCall(exec, { isError: false, value: { ok: true, applied: true, code: 'opened' } })
+      assert.equal(first.finalResult.additionalContexts?.length, 1)
+      assertNoticeMessage(first.finalResult.additionalContexts[0], {
+        trigger: 'workbench_open_tab',
+        expectedDomains: tc.domains,
+        expectedCount: tc.count,
+      })
+      assert.equal(ag.visibleToolNames().includes(tc.sentinel), true)
+
+      const repeat = await h.completeToolCall(exec, { isError: false, value: { ok: true, applied: true, code: 'opened' } })
+      assert.equal(repeat.finalResult.additionalContexts, undefined)
+      h.disposeAgent(ag)
+    }
+
+    // Overlapping sequential tabs announce only newly unlocked delta domains.
+    const overlapAgent = h.createAgent({ sessionId: 'ses_overlap', presetId: 'omni-agent' })
+    const openAssets = await h.completeToolCall(
+      { agent: overlapAgent, name: 'workbench_open_tab', arguments: { tabId: 'omnimux-assets:library' } },
+      { isError: false, value: { ok: true, applied: true, code: 'opened' } },
+    )
+    assertNoticeMessage(openAssets.finalResult.additionalContexts[0], {
+      trigger: 'workbench_open_tab',
+      expectedDomains: ['assets', 'media_gen'],
+      expectedCount: 3,
+    })
+    const openClip = await h.completeToolCall(
+      { agent: overlapAgent, name: 'workbench_open_tab', arguments: { tabId: 'omnimux-clip:studio' } },
+      { isError: false, value: { ok: true, applied: true, code: 'opened' } },
+    )
+    assertNoticeMessage(openClip.finalResult.additionalContexts[0], {
+      trigger: 'workbench_open_tab',
+      expectedDomains: ['clip'],
+      expectedCount: 2,
+    })
+
+    // Guard boundaries: block, isError, applied:false (original and post-execute replaced), non-omni-agent, omnimux_activate_tools, zero registered tools.
+    const guardAgent = h.createAgent({ sessionId: 'ses_guard', presetId: 'omni-agent' })
+    const blocked = await h.completeToolCall(
+      { agent: guardAgent, name: 'skill', arguments: { name: 'omnimux-social-data' } },
+      { isError: false, value: {} },
+      { downstreamDecision: { kind: 'block', feedback: [{ type: 'text', text: 'blocked' }] } },
+    )
+    assert.equal(blocked.finalResult.isError, true)
+    assert.equal(blocked.finalResult.additionalContexts, undefined)
+    assert.equal(guardAgent.visibleToolNames().includes('omnimux_social_data'), false, 'post-execute block must not unlock')
+
+    const failed = await h.completeToolCall(
+      { agent: guardAgent, name: 'skill', arguments: { name: 'omnimux-social-data' } },
+      { isError: true, content: [{ type: 'text', text: 'not available' }] },
+    )
+    assert.equal(failed.finalResult.additionalContexts, undefined)
+    assert.equal(guardAgent.visibleToolNames().includes('omnimux_social_data'), false)
+
+    const collapsed = await h.completeToolCall(
+      { agent: guardAgent, name: 'workbench_open_tab', arguments: { tabId: 'omnimux-assets:library' } },
+      { isError: false, value: { ok: true, applied: false, code: 'panel-collapsed' } },
+      { downstreamDecision: { kind: 'accept', content: [{ type: 'text', text: 'collapsed' }] } },
+    )
+    assert.equal(collapsed.finalResult.additionalContexts, undefined)
+    assert.equal(guardAgent.visibleToolNames().includes('assets_list'), false)
+
+    // Caller abort settling during post-execute must not attach a misleading unlock notice.
+    const abortController = new AbortController()
+    abortController.abort()
+    const aborted = await h.completeToolCall(
+      { agent: guardAgent, name: 'skill', arguments: { name: 'omnimux-social-data' }, signal: abortController.signal },
+      { isError: false, value: {} },
+    )
+    assert.equal(aborted.finalResult.isError, true)
+    assert.equal(aborted.finalResult.additionalContexts, undefined)
+    assert.equal(guardAgent.visibleToolNames().includes('omnimux_social_data'), false)
+
+    // Uppercase/padded skill name still resolves cleanly.
+    const paddedAgent = h.createAgent({ sessionId: 'ses_padded_skill', presetId: 'omni-agent' })
+    const padded = await h.completeToolCall(
+      { agent: paddedAgent, name: 'skill', arguments: { name: '  OMNIMUX-SOCIAL-DATA  ' } },
+      { isError: false, value: {} },
+    )
+    assert.equal(padded.finalResult.additionalContexts?.length, 1)
+    assertNoticeMessage(padded.finalResult.additionalContexts[0], {
+      trigger: 'skill',
+      expectedDomains: ['social_data'],
+      expectedCount: 2,
+    })
+    h.disposeAgent(paddedAgent)
+
+    // Partial tool registration lists only domains that actually added registered tools.
+    const partialHost = createCoordinatorHostHarness({ initialTools: ['display_file', 'workbench_open_tab', 'assets_list'] })
+    const disposePartial = mountToolActivationCoordinator(partialHost.ctx, { mailbox: partialHost.mailbox })
+    const partialAgent = partialHost.createAgent({ sessionId: 'ses_partial', presetId: 'omni-agent' })
+    const partialRes = await partialHost.completeToolCall(
+      { agent: partialAgent, name: 'workbench_open_tab', arguments: { tabId: 'omnimux-assets:library' } },
+      { isError: false, value: { ok: true, applied: true, code: 'opened' } },
+    )
+    assert.equal(partialRes.finalResult.additionalContexts?.length, 1)
+    assertNoticeMessage(partialRes.finalResult.additionalContexts[0], {
+      trigger: 'workbench_open_tab',
+      expectedDomains: ['assets'],
+      expectedCount: 1,
+    })
+    disposePartial()
+    partialHost.disposeAll()
+
+    const replacedFalse = await h.completeToolCall(
+      { agent: guardAgent, name: 'workbench_open_tab', arguments: { tabId: 'omnimux-assets:library' } },
+      { isError: false, value: { ok: true, applied: true, code: 'opened' } },
+      { downstreamDecision: { kind: 'accept', value: { ok: true, applied: false, code: 'denied-by-policy' } } },
+    )
+    assert.equal(replacedFalse.finalResult.additionalContexts, undefined)
+    assert.equal(guardAgent.visibleToolNames().includes('assets_list'), false)
+
+    // Preserves downstream content + prior additionalContexts without setting value.
+    const existingCtx = { id: 'prior-1', role: 'user', source: { kind: 'prior' }, content: [{ type: 'text', text: 'prior' }] }
+    const withContent = await h.completeToolCall(
+      { agent: guardAgent, name: 'skill', arguments: { name: 'omnimux-social-data' } },
+      { isError: false, value: {} },
+      { downstreamDecision: { kind: 'accept', content: [{ type: 'text', text: 'kept' }], additionalContexts: [existingCtx] } },
+    )
+    assert.equal(Object.hasOwn(withContent.decision, 'value'), false)
+    assert.deepEqual(withContent.decision.content, [{ type: 'text', text: 'kept' }])
+    assert.equal(withContent.finalResult.additionalContexts.length, 2)
+    assert.equal(withContent.finalResult.additionalContexts[0], existingCtx)
+    assertNoticeMessage(withContent.finalResult.additionalContexts[1], {
+      trigger: 'skill',
+      expectedDomains: ['social_data'],
+      expectedCount: 2,
+    })
+
+    // Preserves downstream value replacement without setting content.
+    const withValue = await h.completeToolCall(
+      { agent: guardAgent, name: 'workbench_open_tab', arguments: { tabId: 'omnimux-workflow:library' } },
+      { isError: false, value: { ok: true, applied: false, code: 'stale' } },
+      { downstreamDecision: { kind: 'accept', value: { ok: true, applied: true, code: 'opened' } } },
+    )
+    assert.equal(Object.hasOwn(withValue.decision, 'content'), false)
+    assert.deepEqual(withValue.decision.value, { ok: true, applied: true, code: 'opened' })
+    assert.equal(withValue.finalResult.additionalContexts.length, 1)
+    assertNoticeMessage(withValue.finalResult.additionalContexts[0], {
+      trigger: 'workbench_open_tab',
+      expectedDomains: ['workflow', 'products'],
+      expectedCount: 4,
+    })
+
+    // Explicit omnimux_activate_tools does not emit duplicate implicit context notice.
+    const explicit = await h.completeToolCall(
+      { agent: guardAgent, name: ACTIVATE_TOOLS_NAME, arguments: { domains: ['analytics'] } },
+      { isError: false, value: { ok: true } },
+    )
+    assert.equal(explicit.finalResult.additionalContexts, undefined)
+
+    // Non-omni-agent preset receives zero implicit notices.
+    const otherAgent = h.createAgent({ sessionId: 'ses_other', presetId: 'ecom-visual-studio' })
+    const otherCall = await h.completeToolCall(
+      { agent: otherAgent, name: 'skill', arguments: { name: 'omnimux-social-data' } },
+      { isError: false, value: {} },
+    )
+    assert.equal(otherCall.finalResult.additionalContexts, undefined)
+
+    // Mapped domain with zero globally registered tools emits zero notices.
+    const emptyHost = createCoordinatorHostHarness({ initialTools: ['display_file', 'workbench_open_tab'] })
+    const disposeEmpty = mountToolActivationCoordinator(emptyHost.ctx, { mailbox: emptyHost.mailbox })
+    const emptyAgent = emptyHost.createAgent({ sessionId: 'ses_empty', presetId: 'omni-agent' })
+    const emptyRes = await emptyHost.completeToolCall(
+      { agent: emptyAgent, name: 'skill', arguments: { name: 'omnimux-social-data' } },
+      { isError: false, value: {} },
+    )
+    assert.equal(emptyRes.finalResult.additionalContexts, undefined)
+
+    disposeEmpty()
+    emptyHost.disposeAll()
+    dispose()
+    h.disposeAll()
   })
 })
