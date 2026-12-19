@@ -60,3 +60,14 @@
 - 推翻条件：若真机测试中 `Request::WdaForward` 首行握手或流断开行为与 `v0.5.2` 源码声明不符导致相册导入截断，或 `Request::TypeText { text: '', submit: true }` 不触发回车，则按实测结果修订桥接或显式标为不支持；若用户要求内置托管下载器或 `instance add/start/stop` 编排，须在阶段 2 重估范围与权限边界。
 - 最小实验：通过 `src/devices/iphone-control-adapter.test.js` 启动真实 Unix Domain Socket Fake Daemon，完整跑通套接字安全、iOS 17-26 WDA + `WdaForward` + `MjpegStream`、iOS 27+ Native 降级、多实例路由与路由器回退/租约隔离矩阵。
 - 原创与许可证声明：本阶段新增 JavaScript 代码与测试均为本仓原创实现，未复制 `Derrors/iphone-control` 任何源码或二进制产物；协议字段对照来源已记录于本规格与工单 #1081。
+
+## 回归验证
+
+### 上游协议字段对齐与安全边界修复（评审提交 `90d5d12fd`）
+
+- 输入范围：符合 `Derrors/iphone-control` `v0.5.2`（`b876d4d4`）`ictl-types` 与 `snapshot.rs` 协议格式的模拟快照（`DeviceInfo { udid, name, product_type, product_version }`、`DisplayGeometry { id, width, height, rotation }`、`links: { [udid]: ['usb' | 'wifi'] }`、`device_profile: 'Missing'`）以及篡改权限的多实例 Unix Socket。
+- 性质：`getHealth` 与 `discover` 正确映射 `osVersion`/`model`/`productType`/`transport`，`device_profile: 'Missing'` 不回退陈旧 `persisted.profile_expires`，异常/篡改套接字与 `WdaForward` 走私载荷在 Fail-Closed 边界下被拒绝。
+- 属性用例：`plugins/plugins/omnimux-social/src/devices/iphone-control-adapter.test.js`
+- 撤回后失败：将 `plugins/plugins/omnimux-social/src/devices/iphone-control-adapter.js` 临时回退至 `6d584a5a` 后运行 `node --test plugins/plugins/omnimux-social/src/devices/iphone-control-adapter.test.js`，退出码 1（5 pass / 3 fail）：`osVersion` 返回 `null`（预期 `'18.2'`），`DeviceProfile: 'Missing'` 误返回陈旧 `profileExpiresAt` `'2026-12-24T12:16:44.000Z'`（预期 `null`），`links` Wi-Fi 设备误报 `'usb'`（预期 `'wifi'`）。
+- 恢复后通过：恢复 `90d5d12fd` 后同一命令全部通过（`tests 8, pass 8, fail 0, skipped 0`，退出码 0）。
+
