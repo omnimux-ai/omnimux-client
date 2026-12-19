@@ -63,11 +63,11 @@ function createCoordinatorHostHarness({ initialTools = [] } = {}) {
 
   async function completeToolCall(exec, initialResult, { downstreamDecision = { kind: 'accept' }, onAfterPostExecute = undefined } = {}) {
     const chain = [...(listeners.get('tools/post-execute') ?? [])]
-    const runAt = async (index) => {
-      if (index >= chain.length) return downstreamDecision
-      return chain[index](exec, initialResult, () => runAt(index + 1))
-    }
-    const decision = await runAt(0)
+    const run = chain.reduceRight(
+      (next, listener) => () => listener(exec, initialResult, next),
+      async () => downstreamDecision,
+    )
+    const decision = await run()
     onAfterPostExecute?.(decision)
     if (decision.kind === 'accept') {
       assert.equal(
