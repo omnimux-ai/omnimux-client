@@ -876,6 +876,9 @@ export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
             ok: false,
             error: err instanceof SocialError ? err.code : 'internal',
             message: safeMessage,
+            ...(err instanceof SocialError && err.code === 'stream-fallback-snapshot' && err.details?.mode
+              ? { mode: err.details.mode }
+              : {}),
           },
           { logger, route: routeLabel },
         )

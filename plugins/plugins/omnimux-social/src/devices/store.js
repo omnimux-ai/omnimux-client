@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import { DEVICE_OS_LIST, DEVICE_PROVIDERS, DEVICE_TRANSPORTS } from '../constants.js'
+import { DEVICE_DRIVER_BACKENDS, DEVICE_OS_LIST, DEVICE_PROVIDERS, DEVICE_TRANSPORTS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
 import { validateDevicePort, validateLanHost } from './ios-discovery.js'
@@ -8,6 +8,9 @@ import { validateDevicePort, validateLanHost } from './ios-discovery.js'
 const PROVIDER_SET = new Set(DEVICE_PROVIDERS)
 const OS_SET = new Set(DEVICE_OS_LIST)
 const TRANSPORT_SET = new Set(DEVICE_TRANSPORTS)
+const DRIVER_BACKEND_SET = new Set(DEVICE_DRIVER_BACKENDS)
+const ACTIVE_BACKEND_SET = new Set(['iphone_control', 'wda_direct'])
+const CONTROL_MODE_SET = new Set(['native', 'wda'])
 const writeTails = new Map()
 
 function cleanOptionalText(val, maxLen = 160) {
@@ -42,6 +45,35 @@ function normalizeTransport(raw) {
     throw new SocialError('invalid-input', `Unsupported device transport "${raw}". Allowed: ${DEVICE_TRANSPORTS.join(', ')}`)
   }
   return transport
+}
+
+function normalizeDriverBackend(raw) {
+  if (raw === undefined || raw === null || raw === '') return 'auto'
+  const backend = String(raw).trim().toLowerCase()
+  if (!DRIVER_BACKEND_SET.has(backend)) {
+    throw new SocialError('invalid-input', `Unsupported device driverBackend "${raw}". Allowed: ${DEVICE_DRIVER_BACKENDS.join(', ')}`)
+  }
+  return backend
+}
+
+function normalizeActiveBackend(raw) {
+  if (raw === undefined || raw === null || raw === '') return null
+  const backend = String(raw).trim().toLowerCase()
+  return ACTIVE_BACKEND_SET.has(backend) ? backend : null
+}
+
+function normalizeControlMode(raw) {
+  if (raw === undefined || raw === null || raw === '') return null
+  const mode = String(raw).trim().toLowerCase()
+  return CONTROL_MODE_SET.has(mode) ? mode : null
+}
+
+function normalizeIsoTimestamp(raw) {
+  if (raw === undefined || raw === null || raw === '') return null
+  const text = String(raw).trim()
+  if (!text) return null
+  const parsed = Date.parse(text)
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null
 }
 
 function allocateFreePort(usedPorts, basePort) {
@@ -83,6 +115,13 @@ export function createDevicesStore({ devicesFile, now = () => new Date().toISOSt
       .map((d) => ({
         ...d,
         group: cleanGroup(d.group) || 'default',
+        driverBackend: typeof d.driverBackend === 'string' && DRIVER_BACKEND_SET.has(d.driverBackend.trim().toLowerCase())
+          ? d.driverBackend.trim().toLowerCase()
+          : 'auto',
+        activeBackend: normalizeActiveBackend(d.activeBackend),
+        controlMode: normalizeControlMode(d.controlMode),
+        profileExpiresAt: normalizeIsoTimestamp(d.profileExpiresAt),
+        instanceName: cleanOptionalText(d.instanceName, 64),
         maintenance: Boolean(d.maintenance),
         maintenanceReason: cleanOptionalText(d.maintenanceReason, 160),
         batteryLevel: cleanBatteryLevel(d.batteryLevel),
@@ -114,6 +153,7 @@ export function createDevicesStore({ devicesFile, now = () => new Date().toISOSt
       if (filter.os && filter.os !== 'all' && dev.os !== filter.os) return false
       if (filter.status && filter.status !== 'all' && dev.status !== filter.status) return false
       if (filter.group && filter.group !== 'all' && (dev.group || 'default') !== filter.group) return false
+      if (filter.driverBackend && filter.driverBackend !== 'all' && (dev.driverBackend || 'auto') !== filter.driverBackend) return false
       if (filter.maintenance !== undefined && filter.maintenance !== null && filter.maintenance !== '' && filter.maintenance !== 'all') {
         const wantMaint = filter.maintenance === true || filter.maintenance === 'true' || filter.maintenance === '1'
         if (Boolean(dev.maintenance) !== wantMaint) return false
@@ -203,6 +243,21 @@ export function createDevicesStore({ devicesFile, now = () => new Date().toISOSt
         networkNote: input.networkNote !== undefined ? (cleanOptionalText(input.networkNote, 160) || '') : (cur?.networkNote || ''),
         exitTag: input.exitTag !== undefined ? cleanOptionalText(input.exitTag, 64) : (cur?.exitTag ?? null),
         group: input.group !== undefined ? (cleanGroup(input.group) || 'default') : (cur?.group || 'default'),
+        driverBackend: input.driverBackend !== undefined
+          ? normalizeDriverBackend(input.driverBackend)
+          : (cur?.driverBackend || 'auto'),
+        activeBackend: input.activeBackend !== undefined
+          ? normalizeActiveBackend(input.activeBackend)
+          : (cur?.activeBackend ?? null),
+        controlMode: input.controlMode !== undefined
+          ? normalizeControlMode(input.controlMode)
+          : (cur?.controlMode ?? null),
+        profileExpiresAt: input.profileExpiresAt !== undefined
+          ? normalizeIsoTimestamp(input.profileExpiresAt)
+          : (cur?.profileExpiresAt ?? null),
+        instanceName: input.instanceName !== undefined
+          ? cleanOptionalText(input.instanceName, 64)
+          : (cur?.instanceName ?? null),
         maintenance: typeof input.maintenance === 'boolean' ? input.maintenance : Boolean(cur?.maintenance),
         maintenanceReason: input.maintenanceReason !== undefined ? cleanOptionalText(input.maintenanceReason, 160) : (cur?.maintenanceReason ?? null),
         batteryLevel: input.batteryLevel !== undefined ? cleanBatteryLevel(input.batteryLevel) : (cur?.batteryLevel ?? null),
@@ -252,6 +307,11 @@ export function createDevicesStore({ devicesFile, now = () => new Date().toISOSt
       if (patch.networkNote !== undefined) next.networkNote = cleanOptionalText(patch.networkNote, 160) || ''
       if (patch.exitTag !== undefined) next.exitTag = cleanOptionalText(patch.exitTag, 64)
       if (patch.group !== undefined) next.group = cleanGroup(patch.group) || 'default'
+      if (patch.driverBackend !== undefined) next.driverBackend = normalizeDriverBackend(patch.driverBackend)
+      if (patch.activeBackend !== undefined) next.activeBackend = normalizeActiveBackend(patch.activeBackend)
+      if (patch.controlMode !== undefined) next.controlMode = normalizeControlMode(patch.controlMode)
+      if (patch.profileExpiresAt !== undefined) next.profileExpiresAt = normalizeIsoTimestamp(patch.profileExpiresAt)
+      if (patch.instanceName !== undefined) next.instanceName = cleanOptionalText(patch.instanceName, 64)
       if (patch.maintenance !== undefined) next.maintenance = Boolean(patch.maintenance)
       if (patch.maintenanceReason !== undefined) {
         next.maintenanceReason = cleanOptionalText(patch.maintenanceReason, 160)

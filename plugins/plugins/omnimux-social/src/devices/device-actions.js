@@ -190,6 +190,11 @@ export function createDeviceActions({
         const enriched = devices.map((d) => ({
           ...d,
           group: d.group || 'default',
+          driverBackend: d.driverBackend || 'auto',
+          activeBackend: d.activeBackend ?? null,
+          controlMode: d.controlMode ?? null,
+          profileExpiresAt: d.profileExpiresAt ?? null,
+          instanceName: d.instanceName ?? null,
           maintenance: Boolean(d.maintenance),
           maintenanceReason: d.maintenanceReason || null,
           batteryLevel: typeof d.batteryLevel === 'number' ? d.batteryLevel : null,
@@ -232,7 +237,14 @@ export function createDeviceActions({
         return deviceDriver.discover()
       case 'register':
       case 'upsert': {
-        const payload = params.device || params
+        const rawPayload = params.device || params
+        const payload = { ...rawPayload }
+        delete payload.activeBackend
+        delete payload.controlMode
+        delete payload.profileExpiresAt
+        delete payload.instanceName
+        delete payload.iphoneControlPath
+        delete payload.defaultDeviceDriverBackend
         if (caller === 'agent') {
           const existing = await findExistingMatchingDevice(payload)
           if (existing) {
@@ -295,6 +307,12 @@ export function createDeviceActions({
         const deviceId = params.deviceId || params.id
         await ctx.assertDeviceIdsUsableForCaller([deviceId], caller)
         const updatePatch = { ...params }
+        delete updatePatch.activeBackend
+        delete updatePatch.controlMode
+        delete updatePatch.profileExpiresAt
+        delete updatePatch.instanceName
+        delete updatePatch.iphoneControlPath
+        delete updatePatch.defaultDeviceDriverBackend
         if (params.maintenance !== undefined) {
           await applyMaintenanceState(deviceId, Boolean(params.maintenance), params.reason ?? params.maintenanceReason, caller)
           delete updatePatch.maintenance

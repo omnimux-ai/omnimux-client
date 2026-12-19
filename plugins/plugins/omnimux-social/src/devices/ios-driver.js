@@ -9,6 +9,7 @@ import { buildFiveStepDiagnostics } from './diagnostics.js'
 import { checkIosHostToolchain, discoverLocalIosDevices, resolvePrivateLanHost, validateDevicePort, validateLanHost } from './ios-discovery.js'
 import { createIosObserveAndBatch } from './ios-observe-batch.js'
 import { createWdaClient, isLikelyWdaStatus } from './ios-wda-client.js'
+import { createDeviceLeaseManager } from './lease-manager.js'
 
 const COMMON_WDA_PROBE_PORTS = Object.freeze([8100, 8101, 8200])
 
@@ -46,12 +47,12 @@ export function createIosDeviceDriver({
   fetchImpl = fetch,
   lookupImpl,
   wdaClientFactory = createWdaClient,
+  leaseManager = createDeviceLeaseManager(),
   logger,
 } = {}) {
   const usbTunnels = new Map()
   const tunnelLocks = new Map()
   const clients = new Map()
-  const leases = new Map()
   let disposed = false
 
   const observeBatch = createIosObserveAndBatch({
@@ -66,97 +67,13 @@ export function createIosDeviceDriver({
     logger,
   })
 
-  function getLease(deviceId) {
-    return leases.get(deviceId) || null
-  }
-
-  function getAllLeases() {
-    return Object.fromEntries([...leases.entries()])
-  }
-
-  function acquireLease({ deviceId, accountId, purpose = 'interactive', forceSwitch = false, allowDowngrade = false, caller = 'ui' } = {}) {
-    if (!deviceId) throw new SocialError('invalid-input', 'deviceId is required for device lease')
-    if (!accountId) throw new SocialError('invalid-input', 'accountId is required for device lease')
-    const callerRole = caller === 'agent' ? 'agent' : 'ui'
-    const cur = leases.get(deviceId)
-    if (cur && cur.accountId !== accountId) {
-      if (cur.purpose === 'publish') {
-        throw new SocialError(
-          'device-busy',
-          `设备正在执行账号 ${cur.accountId} 的发布任务，当前不可切换占用`,
-          { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
-        )
-      }
-      if (callerRole === 'agent' && cur.ownerCaller === 'ui') {
-        throw new SocialError(
-          'device-busy',
-          `设备当前由账号 ${cur.accountId} 的用户界面交互占用，AI 不可切换占用`,
-          { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
-        )
-      }
-      if (!forceSwitch) {
-        throw new SocialError(
-          'device-busy',
-          `设备正被账号 ${cur.accountId} 占用，请确认是否切换接管该设备`,
-          { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: true },
-        )
-      }
-    }
-    const nextPurpose =
-      cur && cur.accountId === accountId && cur.purpose === 'publish' && !allowDowngrade
-        ? 'publish'
-        : purpose
-    const nextOwnerCaller =
-      cur && cur.accountId === accountId && cur.ownerCaller === 'ui'
-        ? 'ui'
-        : callerRole
-    const next = {
-      deviceId,
-      accountId,
-      purpose: nextPurpose,
-      ownerCaller: nextOwnerCaller,
-      acquiredAt: cur && cur.accountId === accountId ? cur.acquiredAt : new Date().toISOString(),
-    }
-    leases.set(deviceId, next)
-    return next
-  }
-
-  function releaseLease({ deviceId, accountId, caller = 'ui' } = {}) {
-    if (!deviceId) return { released: false }
-    const cur = leases.get(deviceId)
-    if (!cur) return { released: false }
-    const callerRole = caller === 'agent' ? 'agent' : 'ui'
-    if (callerRole === 'agent') {
-      if (!accountId || typeof accountId !== 'string' || !accountId.trim()) {
-        throw new SocialError('invalid-input', 'accountId is required when releasing a device lease as an agent')
-      }
-      if (cur.purpose === 'publish') {
-        throw new SocialError('device-busy', '设备正在执行发布任务，AI 不可提前释放发布租约')
-      }
-      if (cur.ownerCaller === 'ui') {
-        throw new SocialError('device-busy', '设备当前由用户界面持有，AI 不可释放用户租约')
-      }
-      if (cur.accountId !== accountId.trim()) {
-        return { released: false, reason: 'held_by_other_account', holder: cur.accountId }
-      }
-    } else if (accountId && cur.accountId !== accountId) {
-      return { released: false, reason: 'held_by_other_account', holder: cur.accountId }
-    }
-    leases.delete(deviceId)
-    return { released: true, previous: cur }
-  }
-
-  function releaseLeasesForAccount(accountId) {
-    if (!accountId) return 0
-    let count = 0
-    for (const [deviceId, cur] of leases.entries()) {
-      if (cur.accountId === accountId) {
-        leases.delete(deviceId)
-        count += 1
-      }
-    }
-    return count
-  }
+  const {
+    getLease,
+    getAllLeases,
+    acquireLease,
+    releaseLease,
+    releaseLeasesForAccount,
+  } = leaseManager
 
   function clientFor(device) {
     const resolvedHost = device.transport === 'usb' ? '127.0.0.1' : (device.host || '127.0.0.1')
@@ -480,6 +397,7 @@ export function createIosDeviceDriver({
     const updated = await devicesStore.update(device.id, {
       status,
       wdaReady,
+      activeBackend: 'wda_direct',
       lastCheckedAt: checkedAt,
       lastError: problem,
       ...(batteryLevel !== null ? { batteryLevel } : {}),
@@ -516,18 +434,9 @@ export function createIosDeviceDriver({
 
   async function disconnect(deviceId, { caller = 'ui', force = false } = {}) {
     const device = await devicesStore.getById(deviceId)
-    const cur = leases.get(device.id)
-    const callerRole = caller === 'agent' ? 'agent' : 'ui'
-    if (cur && !force) {
-      if (cur.purpose === 'publish') {
-        throw new SocialError('device-busy', `设备正在执行账号 ${cur.accountId} 的发布任务，当前不可断开连接`)
-      }
-      if (callerRole === 'agent' && cur.ownerCaller === 'ui') {
-        throw new SocialError('device-busy', '设备当前由用户界面持有，AI 不可断开设备连接')
-      }
-    }
+    leaseManager.assertCanDisconnect(device.id, { caller, force })
     await stopUsbTunnels(device.id)
-    leases.delete(device.id)
+    leaseManager.deleteLease(device.id)
     observeBatch.clearDeviceState(device.id)
     const updated = await devicesStore.update(device.id, { status: 'offline', wdaReady: false })
     return { ok: true, device: updated }
@@ -869,7 +778,7 @@ export function createIosDeviceDriver({
   async function dispose() {
     if (disposed) return
     disposed = true
-    leases.clear()
+    leaseManager.clearAll()
     observeBatch.clearAll()
     const ids = [...usbTunnels.keys()]
     await Promise.allSettled(ids.map((id) => stopUsbTunnels(id)))

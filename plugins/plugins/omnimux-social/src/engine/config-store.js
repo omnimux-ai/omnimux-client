@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import { atomicWriteJson } from '../../lib/host-kit.js'
 import { SocialError } from '../errors.js'
 
@@ -15,11 +16,14 @@ const DEFAULT_CONFIG = Object.freeze({
   agentPath: null,
   corePath: null,
   geoipPath: null,
+  iphoneControlPath: null,
+  defaultDeviceDriverBackend: 'auto',
   teamServerUrl: null,
   orkGenerations: {},
 })
 
 const VALID_WINDOW_STRATEGIES = new Set(['auto', 'minimized', 'offscreen'])
+const VALID_DEVICE_DRIVER_BACKENDS = new Set(['auto', 'iphone_control', 'wda_direct'])
 
 function normalizeConfigDoc(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {}
@@ -41,6 +45,19 @@ function normalizeConfigDoc(raw = {}) {
   const backgroundWindowStrategy = VALID_WINDOW_STRATEGIES.has(rawStrategy)
     ? rawStrategy
     : DEFAULT_CONFIG.backgroundWindowStrategy
+  const rawIphoneControlPath = typeof src.iphoneControlPath === 'string' ? src.iphoneControlPath.trim() : ''
+  const iphoneControlPath = rawIphoneControlPath &&
+    !rawIphoneControlPath.includes('\0') &&
+    isAbsolute(rawIphoneControlPath) &&
+    !rawIphoneControlPath.split(/[\\/]+/).includes('..')
+    ? rawIphoneControlPath
+    : null
+  const rawDriverBackend = typeof src.defaultDeviceDriverBackend === 'string'
+    ? src.defaultDeviceDriverBackend.trim().toLowerCase()
+    : DEFAULT_CONFIG.defaultDeviceDriverBackend
+  const defaultDeviceDriverBackend = VALID_DEVICE_DRIVER_BACKENDS.has(rawDriverBackend)
+    ? rawDriverBackend
+    : DEFAULT_CONFIG.defaultDeviceDriverBackend
   const rawModes = src.collectionTransportModes
   const collectionTransportModes = {}
   if (rawModes && typeof rawModes === 'object' && !Array.isArray(rawModes)) {
@@ -58,6 +75,8 @@ function normalizeConfigDoc(raw = {}) {
     maxLiveProfiles,
     publishUploadTimeoutSeconds,
     backgroundWindowStrategy,
+    iphoneControlPath,
+    defaultDeviceDriverBackend,
     collectionTransportModes,
     orkGenerations:
       src.orkGenerations && typeof src.orkGenerations === 'object'
