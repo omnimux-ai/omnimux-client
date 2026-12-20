@@ -57,5 +57,15 @@
 ### 证伪条件与最小验证
 
 - 推翻条件：若真实桌面壳中 `omnimux-market` 无法经 `ctx.get('pluginNavigation')` 获取到 `ui-plugin-manager` 提供的导航服务，或 `client-seams.mjs --only dsh-client-ui-plugin-manager` 导致其他补丁或锁文件异常改动，或 `listed` 列表意外暴露 `omnimux` / `dsh-better-sidebar`，即推翻当前实现并重新设计桥接方案。
-- 最小实验：先通过仓外高保真 HTML 演示在真实浏览器验证卡片点击、键盘激活、hover/focus 与详情页交互，再以 `client-seams.mjs --only dsh-client-ui-plugin-manager` 单独重生成补丁并运行 `plugin-detail-navigation.spec.ts`、`ux-overhaul-market.test.js`、`apply-inject.test.js` 与 `plugins-column.e2e.test.js`。
+- 最小实验：先通过仓外高保真 HTML 演示在真实浏览器验证卡片点击、键盘激活、hover/focus 与详情页交互，再以 `client-seams.mjs --only dsh-client-ui-plugin-manager` 单独重生成补丁并运行 `plugin-detail-navigation.spec.ts`、`ux-overhaul-market.test.js`、`plugins-column-nav.test.js` 与 `plugins-column-nav.e2e.test.js`。
 - 原创与许可证声明：全部新增代码与演示均为原创实现，复用本仓既有 DSH `pluginNavigation` 服务契约与 `dsh-ui-kit` / `--dsw-alias-*` 语义 Token，未复制第三方代码或视觉资产。
+
+## 回归验证
+
+### 跳转详情前提前释放产品舞台（提交 `8deb773829ad` 评审修复）
+
+- 输入范围：`openHostPluginDetail(packageName, options)` 收到有效包名、`dataset.dshProductStage = 'omnimux-market'` 及成功或抛错的 `pluginNavigation.openBundle`；同时覆盖显式传入 `{ pluginNavigation: undefined }`。
+- 性质：`openBundle` 必须在 `releaseActiveProductStage` 之前调用；`openBundle` 抛错时必须保留 `dshProductStage` 且不派发释放事件；显式 `{ pluginNavigation: undefined }` 不得回退读取全局 `marketRuntime.getPluginNavigation`。
+- 属性用例：`plugins/plugins/omnimux-market/src/client/ux-overhaul-market.test.js`
+- 撤回后失败：仅将 `openHostPluginDetail` 中 `nav.openBundle(pkg)` 与 `releaseActiveProductStage(...)` 对调回修复前顺序后运行 `node --test plugins/plugins/omnimux-market/src/client/ux-overhaul-market.test.js`，用例 `M-03` 在 `ux-overhaul-market.test.js:388` 抛出 `AssertionError [ERR_ASSERTION]`：`actual: ['release:omnimux-market', 'open:omnimux']`，`expected: ['open:omnimux', 'release:omnimux-market']`（tests 6, pass 5, fail 1）。
+- 恢复后通过：恢复 `nav.openBundle(pkg)` 在前的顺序后，重跑同一命令 `node --test plugins/plugins/omnimux-market/src/client/ux-overhaul-market.test.js` 全部通过（tests 6, pass 6, fail 0，退出码 0）。
