@@ -76,7 +76,7 @@ Select the minimal sufficient checks for the changed surfaces using plugin QA ·
 | Agent tools / schema | `pnpm test:agent-tools` |
 | DSH contracts / inject | `pnpm verify:plugin-load` + `pnpm test:plugin-load` |
 | Model contracts | `pnpm verify:model-contracts` (incl. cross-plugin) + `pnpm catalog:snapshot:check`; refresh `pnpm hub:interfaces` |
-| Client / Stage / sidebar | Read design.md, UI guidelines, and copy standards first; `pnpm verify:stages` + `node --test scripts/verify-anti-slop.test.mjs`, then worktree browser evidence |
+| Client / Stage / sidebar | Read [DESIGN.md](../DESIGN.md), UI guidelines, and copy standards first; `pnpm verify:stages` + `node --test scripts/verify-anti-slop.test.mjs`, then worktree browser evidence |
 
 - **Quality Loop (Spec → Code → Verify → Test → Green)**: Apply the [research and design process](../AGENTS.md#从需求到方案) in the task spec before choosing a solution. The existing `scripts/guard-quality-loop.mjs` checks for an active spec on business changes and prior verification evidence for E2E tests.
 - **Specs** live in the task's own worktree (`specs/<feature>.spec.md`, uncommitted or ahead of `origin/main`); never mirror drafts into the primary checkout, which stays a read-only mirror.
