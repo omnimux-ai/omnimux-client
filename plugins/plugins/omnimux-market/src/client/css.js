@@ -760,6 +760,12 @@ body[data-ds-dark-theme] .omx-skill-card-category {
   }
 }
 .sh-plugin-card {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  appearance: none;
+  -webkit-appearance: none;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -775,8 +781,18 @@ body[data-ds-dark-theme] .omx-skill-card-category {
   background: var(--dsw-alias-bg-layer-2, rgba(255, 255, 255, 0.07));
   border-color: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.22));
 }
-.sh-plugin-card.is-locked {
+.sh-plugin-card.is-locked:not(.is-clickable) {
   cursor: default;
+}
+.sh-plugin-card.is-clickable {
+  cursor: pointer;
+}
+.sh-plugin-card.is-clickable:active {
+  background: var(--dsw-alias-bg-layer-3, rgba(255, 255, 255, 0.1));
+}
+.sh-plugin-card.is-clickable:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
 }
 .sh-plugin-icon-wrap {
   width: 36px;
@@ -819,6 +835,19 @@ body[data-ds-dark-theme] .omx-skill-card-category {
   margin-left: 8px;
   display: flex;
   align-items: center;
+  gap: 8px;
+}
+.sh-plugin-chevron {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--dsw-alias-label-tertiary, rgba(255, 255, 255, 0.45));
+  transition: color 180ms ease, transform 180ms ease;
+}
+.sh-plugin-card.is-clickable:hover .sh-plugin-chevron,
+.sh-plugin-card.is-clickable:focus-visible .sh-plugin-chevron {
+  color: var(--dsw-alias-label-secondary, rgba(255, 255, 255, 0.72));
+  transform: translateX(2px);
 }
 .sh-plugin-card.is-locked .toggle-wrap {
   opacity: 0.75;
@@ -1086,6 +1115,7 @@ body[data-ds-dark-theme] .omx-skill-card-category {
   .expert-card-action,
   .expert-pill-btn,
   .sh-plugin-card,
+  .sh-plugin-chevron,
   .omx-platform-chip,
   .omx-skill-card-install-btn {
     transition: none;
@@ -1094,6 +1124,8 @@ body[data-ds-dark-theme] .omx-skill-card-category {
   .sh-mkt-more:active,
   .expert-card:hover,
   .omx-skill-card:hover,
+  .sh-plugin-card.is-clickable:hover .sh-plugin-chevron,
+  .sh-plugin-card.is-clickable:focus-visible .sh-plugin-chevron,
   .omx-platform-chip:active:not(:disabled),
   .omx-skill-card-install-btn:active:not(:disabled) {
     transform: none;

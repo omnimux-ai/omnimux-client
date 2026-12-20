@@ -409,7 +409,7 @@ patchPackage('dsh-client-ui-plugin-manager', ({ once, append }) => {
   // A Desktop group names its member bundles, in page order, through the face its registration injects.
   once('bundles:keysOf(`plugins.bundle.config`)', 'groups:ctx.slots.entries(`plugins.group`).map(entry=>({id:entry.options.id??``,label:(0,_deepseek_ai_dsh_client_ui_slots_client.resolveSlotLabel)(entry.options.label)??``,bundles:[...entry.inject?.().bundles??[]]})),hiddenBundles:keysOf(`plugins.bundle.hidden`),listedBundles:keysOf(`plugins.bundle.listed`),hiddenItems:keysOf(`plugins.item.hidden`),bundles:keysOf(`plugins.bundle.config`)')
   once('const listed=state.packages.filter(pkg=>!HIDDEN_BUNDLES', 'const available=state.packages.filter(pkg=>!HIDDEN_BUNDLES')
-  once('&&(pkg.installed||pkg.official||pkg.error!==void 0)', '&&(pkg.installed||pkg.official||(pkg.availability===`installation`&&ledger.listedBundles.has(pkg.name))||pkg.error!==void 0)')
+  once('&&(pkg.installed||pkg.official||pkg.error!==void 0)', '&&(pkg.installed||pkg.official||(pkg.availability===`installation`&&(ledger.listedBundles.has(pkg.name)||ledger.hiddenBundles.has(pkg.name)))||pkg.error!==void 0)')
   once('const mine=listed.filter', 'const desktopGroupBundles=new Set(ledger.groups.flatMap(group=>group.bundles));const listed=available.filter(pkg=>!ledger.hiddenBundles.has(pkg.name));const mine=listed.filter')
   // Group members leave the official groups and More list; a group's own section and More page draw the official cards.
   once('const official=listed.filter(pkg=>pkg.official)', 'const official=listed.filter(pkg=>pkg.official&&!desktopGroupBundles.has(pkg.name))')

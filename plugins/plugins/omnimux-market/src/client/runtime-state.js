@@ -11,5 +11,6 @@ export const marketRuntime = {
   plazaUiWorkspace: null,
   plazaRemote: null,
   plazaWorkspaces: null,
+  getPluginNavigation: null,
   locale: null,
 };

@@ -2,7 +2,7 @@
     import { Drawer, Overlay } from "./skills-ui.js";
     import { API_CACHE_TTL_MS, api, apiCache, apiCacheKey } from "./api.js";
     import { createSkillSession } from "./session-create.js";
-    import { PluginsColumnTab } from "./plugins-column.js";
+    import { PluginsColumnTab, openHostPluginDetail } from "./plugins-column.js";
     import { marketRuntime } from "./runtime-state.js";
     import { lookup, useTr } from "./i18n.js";
     import * as plazaUtils from "./plaza/plazaUtils.js";
@@ -320,7 +320,7 @@
     }
 
     function resolvePlazaSectionsData(opts) {
-      const { state, tr, onToggleSwitch, onToggleExp, onInstallExternal } = opts;
+      const { state, tr, onToggleSwitch, onToggleExp, onInstallExternal, onOpenPlugin } = opts;
       const sessions = marketRuntime.plazaSessions ?? null;
       const activePreset = SkillShelf.resolveActivePreset({ sessions });
       const presetBinding = SkillShelf.getPresetSkillBinding(activePreset, undefined, {
@@ -375,6 +375,7 @@
         releaseChannel: state.pluginsReleaseChannel,
         Button: typeof Button !== "undefined" ? Button : undefined,
         onRetryPlugins,
+        onOpenPlugin,
         mainTab: state.mainTab, filteredMine, setOpen: state.setOpen, handleSwitchToggle: onToggleSwitch, category: state.category, hasQuery, hasMore: effectiveHasMore,
         onMore: () => state.setPage(state.page + 1),
         featuredItems,
@@ -636,7 +637,22 @@
       };
       const onConfirm = () => handleConfirmInstall(state.confirmInstallItem, state, mark, apiFn);
       const onConfirmUninstall = () => executeConfirmUninstall(state.confirmUninstallItem, state, updateInstalledItemsList, apiFn);
-      const sections = resolvePlazaSectionsData({ state, tr, onToggleSwitch, onToggleExp, onInstallExternal, apiFn });
+      const onOpenPlugin = (plugin) => {
+        const packageName = typeof plugin === "string" ? plugin : plugin?.id;
+        if (!packageName) return;
+        const result = openHostPluginDetail(packageName);
+        if (result.ok) {
+          if (state.installError) state.setInstallError("");
+          return;
+        }
+        const isEnUi = typeof tr === "function" && tr("locale") === "en";
+        const val = typeof tr === "function" ? tr("pluginsColumn.openDetailUnavailable") : "";
+        const unavailableText = (val && val !== "pluginsColumn.openDetailUnavailable")
+          ? val
+          : (isEnUi ? "Plugin details are unavailable in this session" : "当前环境暂无法打开插件详情页");
+        state.setInstallError(result.message || unavailableText);
+      };
+      const sections = resolvePlazaSectionsData({ state, tr, onToggleSwitch, onToggleExp, onInstallExternal, onOpenPlugin, apiFn });
       const onCloseModal = () => { if (!state.confirmInstalling) { state.setConfirmInstallItem(null); state.setConfirmInstallError(""); } };
       const onCloseUninstallModal = () => { if (!state.confirmUninstalling) { state.setConfirmUninstallItem(null); state.setConfirmUninstallError(""); } };
       const workspaces = marketRuntime.plazaWorkspaces ?? null;

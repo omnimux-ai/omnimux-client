@@ -25,8 +25,33 @@
         // 不直接读 ctx.uiWorkspace：Cordis 客户端 Proxy 对未 inject 的服务会 throw。
         // uiWorkspace 是可选能力，懒取不到就保留 null，由 createReadySkillSession 回落 sessions.open。
         marketRuntime.plazaUiWorkspace = (typeof ctx.get === "function" ? ctx.get("uiWorkspace") : null) ?? marketRuntime.plazaUiWorkspace;
-      } catch {
+      } catch (err) {
         // 老壳没有 uiWorkspace：保留 null，由 createReadySkillSession 回落 sessions.open。
+        console.debug("[omnimux-market] lazy uiWorkspace lookup failed:", err);
+      }
+      // pluginNavigation 仅在当前 Peer 具备 pluginManager/listBundles 权限时由 ui-plugin-manager 提供；
+      // 严禁写入顶层 inject 或直接读 ctx.pluginNavigation，避免受限 Peer 卡在 waiting for activation。
+      const getPluginNavigation = () => {
+        if (typeof ctx.get !== "function") return undefined;
+        try {
+          return ctx.get("pluginNavigation") ?? undefined;
+        } catch (err) {
+          console.debug("[omnimux-market] lazy pluginNavigation lookup failed:", err);
+          return undefined;
+        }
+      };
+      const bindPluginNavigation = () => {
+        marketRuntime.getPluginNavigation = getPluginNavigation;
+        return () => {
+          if (marketRuntime.getPluginNavigation === getPluginNavigation) {
+            marketRuntime.getPluginNavigation = null;
+          }
+        };
+      };
+      if (typeof ctx.effect === "function") {
+        ctx.effect(bindPluginNavigation, "omnimux-market-plugin-navigation");
+      } else {
+        bindPluginNavigation();
       }
       if (typeof ctx.inject === "function") {
         // 可选服务只能 ctx.inject 懒挂：写进顶层 inject 会让老壳整个插件停在 waiting for activation。

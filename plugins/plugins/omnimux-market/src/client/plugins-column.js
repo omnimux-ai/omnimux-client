@@ -4,6 +4,7 @@
  */
 
 import { h } from "./boot.js";
+import { marketRuntime } from "./runtime-state.js";
 import {
   OMNIMUX_PLUGIN_CATEGORIES,
   OMNIMUX_PLUGINS_CATALOG,
@@ -185,20 +186,82 @@ function resolveDisplayedPlugins(opts) {
   return [];
 }
 
+function renderPluginChevronSvg() {
+  return h("svg", {
+    className: "sh-plugin-chevron",
+    width: 14,
+    height: 14,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: "2",
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    "aria-hidden": "true",
+  }, h("path", { d: "m9 18 6-6-6-6" }));
+}
+
+function releaseActiveProductStage(win, doc) {
+  const targetWin = win ?? (typeof window !== "undefined" ? window : undefined);
+  const targetDoc = doc ?? (typeof document !== "undefined" ? document : undefined);
+  const dataset = targetDoc?.documentElement?.dataset;
+  const current = dataset?.dshProductStage;
+  if (!current) return false;
+  try {
+    targetWin?.__omnimuxStage?.release?.(current);
+  } catch (err) {
+    console.debug("[omnimux-market] release product stage failed:", err);
+  }
+  try {
+    if (dataset.dshProductStage === current) delete dataset.dshProductStage;
+  } catch (err) {
+    console.debug("[omnimux-market] clear product stage dataset failed:", err);
+  }
+  try {
+    if (targetWin && typeof targetWin.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      targetWin.dispatchEvent(new CustomEvent("dsh-product-stage", { detail: { id: null } }));
+    }
+  } catch (err) {
+    console.debug("[omnimux-market] dispatch product stage release event failed:", err);
+  }
+  return true;
+}
+
+function openHostPluginDetail(packageName, options = {}) {
+  const pkg = typeof packageName === "string" ? packageName.trim() : "";
+  if (!pkg) return { ok: false, reason: "invalid" };
+  const nav = Object.prototype.hasOwnProperty.call(options, "pluginNavigation")
+    ? options.pluginNavigation
+    : (typeof marketRuntime.getPluginNavigation === "function"
+      ? marketRuntime.getPluginNavigation()
+      : undefined);
+  if (typeof nav?.openBundle !== "function") {
+    return { ok: false, reason: "unavailable" };
+  }
+  try {
+    nav.openBundle(pkg);
+    releaseActiveProductStage(options.win, options.doc);
+    return { ok: true };
+  } catch (err) {
+    console.warn("[omnimux-market] openBundle failed:", err);
+    return {
+      ok: false,
+      reason: "error",
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 function renderPluginRowCard(plugin, opts) {
-  const { isEn, tr } = opts;
+  const { isEn, tr, onOpenPlugin } = opts;
   const isZh = !isEn;
   const title = isZh ? plugin.titleZh : plugin.titleEn;
   const desc = isZh ? plugin.descZh : plugin.descEn;
   const isLocked = Boolean(plugin.isProtected);
+  const canOpen = typeof onOpenPlugin === "function";
   const badge = resolvePluginBadge(plugin, isEn, tr);
-
-  return h("div", {
-    key: plugin.id,
-    className: "sh-plugin-card" + (isLocked ? " is-locked" : ""),
-    "data-plugin-id": plugin.id,
-    "data-plugin-tier": plugin.tier,
-  },
+  const openDetailHint = translateSafe(tr, "pluginsColumn.openDetail", isEn ? "View plugin details" : "查看插件详情");
+  const children = [
     h("div", { className: "sh-plugin-icon-wrap" },
       renderPluginIconSvg(plugin.iconKey),
     ),
@@ -208,8 +271,29 @@ function renderPluginRowCard(plugin, opts) {
     ),
     h("div", { className: "sh-plugin-switch-cell" },
       h("span", { className: badge.className }, badge.text),
+      canOpen ? renderPluginChevronSvg() : null,
     ),
-  );
+  ];
+
+  if (canOpen) {
+    // exempt-ui01 clickable plugin detail card
+    return h("button", {
+      key: plugin.id,
+      type: "button",
+      className: "sh-plugin-card is-clickable" + (isLocked ? " is-locked" : ""),
+      "data-plugin-id": plugin.id,
+      "data-plugin-tier": plugin.tier,
+      title: openDetailHint,
+      onClick: () => onOpenPlugin(plugin),
+    }, ...children);
+  }
+
+  return h("div", {
+    key: plugin.id,
+    className: "sh-plugin-card" + (isLocked ? " is-locked" : ""),
+    "data-plugin-id": plugin.id,
+    "data-plugin-tier": plugin.tier,
+  }, ...children);
 }
 
 function renderSkeletonCards() {
@@ -300,7 +384,7 @@ function PluginsColumnTab(opts = {}) {
       h("div", { key: grp.id, className: "sh-plugins-category-group" },
         h("h3", { className: "sh-plugins-category-title" }, isEn ? grp.titleEn : grp.titleZh),
         h("div", { className: "sh-plugins-grid" },
-          ...grp.plugins.map((plg) => renderPluginRowCard(plg, { isEn, tr })),
+          ...grp.plugins.map((plg) => renderPluginRowCard(plg, { isEn, tr, onOpenPlugin: opts.onOpenPlugin })),
         ),
       ),
     ),
@@ -316,5 +400,6 @@ export {
   OMNIMUX_PLUGINS_CATALOG,
   PREVIEW_PLUGINS_CATALOG,
   PluginsColumnTab,
+  openHostPluginDetail,
   renderPluginsColumnTab,
 };
