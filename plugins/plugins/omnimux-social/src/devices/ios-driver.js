@@ -73,30 +73,74 @@ export function createIosDeviceDriver({
     return Object.fromEntries([...leases.entries()])
   }
 
+  function normalizeCallerRole(caller) {
+    if (caller === 'agent') return 'agent'
+    if (caller === 'automation') return 'automation'
+    return 'ui'
+  }
+
   function acquireLease({ deviceId, accountId, purpose = 'interactive', forceSwitch = false, allowDowngrade = false, caller = 'ui' } = {}) {
     if (!deviceId) throw new SocialError('invalid-input', 'deviceId is required for device lease')
     if (!accountId) throw new SocialError('invalid-input', 'accountId is required for device lease')
-    const callerRole = caller === 'agent' ? 'agent' : 'ui'
+    const callerRole = normalizeCallerRole(caller)
     const cur = leases.get(deviceId)
-    if (cur && cur.accountId !== accountId) {
-      if (cur.purpose === 'publish') {
+    if (cur) {
+      if (cur.purpose === 'publish' && cur.accountId !== accountId) {
         throw new SocialError(
           'device-busy',
           `设备正在执行账号 ${cur.accountId} 的发布任务，当前不可切换占用`,
           { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
         )
       }
-      if (callerRole === 'agent' && cur.ownerCaller === 'ui') {
+      if (callerRole === 'automation') {
+        if (cur.purpose === 'publish') {
+          throw new SocialError(
+            'device-busy',
+            `设备正在执行账号 ${cur.accountId} 的发布任务，当前不可执行自动化任务`,
+            { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
+          )
+        }
+        if (cur.ownerCaller === 'ui') {
+          throw new SocialError(
+            'device-busy',
+            `设备当前由账号 ${cur.accountId} 的用户界面交互占用，自动化任务不可抢占`,
+            { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
+          )
+        }
+        if (cur.purpose === 'automation') {
+          throw new SocialError(
+            'device-busy',
+            `设备正在执行账号 ${cur.accountId} 的自动化任务，不可并发占用`,
+            { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
+          )
+        }
+      }
+      if (callerRole === 'agent' && cur.purpose === 'automation') {
         throw new SocialError(
           'device-busy',
-          `设备当前由账号 ${cur.accountId} 的用户界面交互占用，AI 不可切换占用`,
+          `设备正在执行账号 ${cur.accountId} 的自动化任务，AI 不可抢占控制`,
           { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
         )
       }
-      if (!forceSwitch) {
+      if (cur.accountId !== accountId) {
+        if (callerRole === 'agent' && cur.ownerCaller === 'ui') {
+          throw new SocialError(
+            'device-busy',
+            `设备当前由账号 ${cur.accountId} 的用户界面交互占用，AI 不可切换占用`,
+            { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
+          )
+        }
+        if (!forceSwitch) {
+          throw new SocialError(
+            'device-busy',
+            `设备正被账号 ${cur.accountId} 占用，请确认是否切换接管该设备`,
+            { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: true },
+          )
+        }
+      } else if (cur.purpose === 'automation' && callerRole === 'ui' && !forceSwitch) {
         throw new SocialError(
           'device-busy',
-          `设备正被账号 ${cur.accountId} 占用，请确认是否切换接管该设备`,
+          `设备正在执行账号 ${cur.accountId} 的自动化任务，请确认是否中断切换控制`,
           { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: true },
         )
       }
@@ -114,7 +158,7 @@ export function createIosDeviceDriver({
       accountId,
       purpose: nextPurpose,
       ownerCaller: nextOwnerCaller,
-      acquiredAt: cur && cur.accountId === accountId ? cur.acquiredAt : new Date().toISOString(),
+      acquiredAt: cur && cur.accountId === accountId && cur.purpose === nextPurpose ? cur.acquiredAt : new Date().toISOString(),
     }
     leases.set(deviceId, next)
     return next
@@ -124,7 +168,7 @@ export function createIosDeviceDriver({
     if (!deviceId) return { released: false }
     const cur = leases.get(deviceId)
     if (!cur) return { released: false }
-    const callerRole = caller === 'agent' ? 'agent' : 'ui'
+    const callerRole = normalizeCallerRole(caller)
     if (callerRole === 'agent') {
       if (!accountId || typeof accountId !== 'string' || !accountId.trim()) {
         throw new SocialError('invalid-input', 'accountId is required when releasing a device lease as an agent')
@@ -132,8 +176,27 @@ export function createIosDeviceDriver({
       if (cur.purpose === 'publish') {
         throw new SocialError('device-busy', '设备正在执行发布任务，AI 不可提前释放发布租约')
       }
+      if (cur.purpose === 'automation') {
+        throw new SocialError('device-busy', '设备正在执行自动化任务，AI 不可提前释放自动化租约')
+      }
       if (cur.ownerCaller === 'ui') {
         throw new SocialError('device-busy', '设备当前由用户界面持有，AI 不可释放用户租约')
+      }
+      if (cur.accountId !== accountId.trim()) {
+        return { released: false, reason: 'held_by_other_account', holder: cur.accountId }
+      }
+    } else if (callerRole === 'automation') {
+      if (!accountId || typeof accountId !== 'string' || !accountId.trim()) {
+        throw new SocialError('invalid-input', 'accountId is required when releasing an automation device lease')
+      }
+      if (cur.purpose === 'publish') {
+        throw new SocialError('device-busy', '设备正在执行发布任务，自动化不可释放发布租约')
+      }
+      if (cur.ownerCaller === 'ui') {
+        throw new SocialError('device-busy', '设备当前由用户界面持有，自动化不可释放用户租约')
+      }
+      if (cur.purpose !== 'automation') {
+        return { released: false, reason: 'not_automation_lease', holder: cur.accountId, purpose: cur.purpose }
       }
       if (cur.accountId !== accountId.trim()) {
         return { released: false, reason: 'held_by_other_account', holder: cur.accountId }
@@ -475,10 +538,13 @@ export function createIosDeviceDriver({
   async function disconnect(deviceId, { caller = 'ui', force = false } = {}) {
     const device = await devicesStore.getById(deviceId)
     const cur = leases.get(device.id)
-    const callerRole = caller === 'agent' ? 'agent' : 'ui'
+    const callerRole = normalizeCallerRole(caller)
     if (cur && !force) {
       if (cur.purpose === 'publish') {
         throw new SocialError('device-busy', `设备正在执行账号 ${cur.accountId} 的发布任务，当前不可断开连接`)
+      }
+      if (callerRole === 'agent' && cur.purpose === 'automation') {
+        throw new SocialError('device-busy', '设备正在执行自动化任务，AI 不可断开设备连接')
       }
       if (callerRole === 'agent' && cur.ownerCaller === 'ui') {
         throw new SocialError('device-busy', '设备当前由用户界面持有，AI 不可断开设备连接')

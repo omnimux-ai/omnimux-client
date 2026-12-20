@@ -31,6 +31,7 @@ import { resolveAgentBinary } from './engine/platform.js'
 import { createProgressHub } from './engine/progress-hub.js'
 import { createResidentSessionPool } from './engine/resident-session-pool.js'
 import { createSidecarSupervisor } from './engine/sidecar.js'
+import { createSocialAutomationSubsystem } from './automation/index.js'
 import { createTeamClient } from './engine/team-client.js'
 import { SocialError } from './errors.js'
 import { registerSocialRoutes } from './http-routes.js'
@@ -218,10 +219,27 @@ export function apply(ctx, config = {}) {
     onPublishedAccount: ({ accountId }) => analyticsService.schedulePostPublishRefresh({ accountId }),
     logger: ctx.logger,
   })
+  let disposed = false
+  const automation =
+    config.automation ??
+    createSocialAutomationSubsystem({
+      paths,
+      accountsStore,
+      devicesStore,
+      deviceDriver,
+      riskController,
+      logger: ctx.logger,
+      maxTimerSliceMs: config.automationMaxTimerSliceMs,
+    })
   Promise.resolve()
-    .then(() => publishOrchestrator.reconcileOrphanedTasks())
+    .then(async () => {
+      await publishOrchestrator.reconcileOrphanedTasks()
+      if (!disposed) {
+        await automation.start()
+      }
+    })
     .catch((err) => {
-      ctx.logger?.warn?.('omnimux-social: reconcileOrphanedTasks startup warning', {
+      ctx.logger?.warn?.('omnimux-social: startup reconciliation warning', {
         error: redactLogLine(err instanceof Error ? err.message : String(err)),
       })
     })
@@ -259,8 +277,6 @@ export function apply(ctx, config = {}) {
       collectPost: (args = {}) => dispatcher.collectPost(args, { caller: 'agent' }),
     }))
   }
-
-  let disposed = false
 
   const mcpPermissionGuard = createMcpBrowserPermissionGuard({
     accountsStore,
@@ -335,6 +351,12 @@ export function apply(ctx, config = {}) {
           .then(() => Promise.resolve(driver.dispose()))
           .catch((err) => {
             ctx.logger?.warn?.('omnimux-social: driver dispose failed', {
+              error: redactLogLine(err instanceof Error ? err.message : String(err)),
+            })
+          })
+          .then(() => Promise.resolve(automation.dispose({ waitMs: 1000 })))
+          .catch((err) => {
+            ctx.logger?.warn?.('omnimux-social: automation dispose failed', {
               error: redactLogLine(err instanceof Error ? err.message : String(err)),
             })
           })
@@ -935,6 +957,7 @@ export function apply(ctx, config = {}) {
     mediaStore,
     publishRecordsStore,
     publishOrchestrator,
+    automation,
     dispatcher,
     autoStartPromise,
   }
