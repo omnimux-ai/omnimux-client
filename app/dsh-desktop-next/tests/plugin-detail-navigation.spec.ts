@@ -669,6 +669,18 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   expect(groups(prodList)).toEqual(['bundles'])
   expect(packageNames(prodList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-bots', 'community-demo-plugin'])
 
+  // Core hidden bundle (omnimux) stays out of the main list on fresh install (installed=false),
+  // yet pluginNavigation.openBundle('omnimux') opens its read-only PackageDetail with disabled switch and no Uninstall button.
+  app.actions.setView({ kind: 'package', name: 'omnimux' })
+  const coreDetail = component(app.page(), 'PackageDetail')!
+  expect(coreDetail).toBeDefined()
+  expect(coreDetail.props.pkg.name).toBe('omnimux')
+  const coreTop = component(render(coreDetail), 'DetailTop')!
+  expect(nodes(coreTop.props.actions).some(node => node.props?.children === 'uninstall')).toBe(false)
+  expect(switchOf(component(coreTop.props.actions, 'EnableSwitch')!).props.disabled).toBe(true)
+  coreTop.props.onBack()
+  expect(packageNames(app.page())).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-bots', 'community-demo-plugin'])
+
   const botsCard = nodes(prodList).find(
     node => typeof node.type === 'function' && node.type.name === 'PackageCard' && node.props.pkg.name === 'omnimux-bots',
   )!

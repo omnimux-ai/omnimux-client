@@ -206,8 +206,12 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
   })
 
   it('M-03: PluginsColumnTab removes fake localStorage switches and uses honest 4-char categories', () => {
-    const { PluginsColumnTab, OMNIMUX_PLUGIN_CATEGORIES, OMNIMUX_PLUGINS_CATALOG, PREVIEW_PLUGINS_CATALOG } = loadClientModule('./plugins-column.js', {
-      modules: { './boot.js': { h } },
+    const { PluginsColumnTab, openHostPluginDetail, OMNIMUX_PLUGIN_CATEGORIES, OMNIMUX_PLUGINS_CATALOG, PREVIEW_PLUGINS_CATALOG } = loadClientModule('./plugins-column.js', {
+      globals: { CustomEvent: globalThis.CustomEvent },
+      modules: {
+        './boot.js': { h },
+        './runtime-state.js': { marketRuntime: { getPluginNavigation: null } },
+      },
     })
     const tr = (k) => (k === 'locale' ? 'zh' : '')
 
@@ -259,6 +263,7 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     const { PluginsColumnTab: PluginsColumnWithAlpha } = loadClientModule('./plugins-column.js', {
       modules: {
         './boot.js': { h },
+        './runtime-state.js': { marketRuntime: { getPluginNavigation: null } },
         '../builtin-plugins-catalog.js': {
           OMNIMUX_PLUGIN_CATEGORIES,
           OMNIMUX_PLUGINS_CATALOG: alphaCatalog,
@@ -326,13 +331,71 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     assert.equal(retryBtn.type, ForwardButton, 'forwardRef Button component must not fall back to plain DOM button')
     retryBtn.props.onClick()
     assert.equal(retried, 1)
+
+    const clickedIds = []
+    const clickableTree = PluginsColumnTab({
+      searchQuery: '',
+      tr,
+      isEn: false,
+      pluginsStatus: 'ready',
+      releaseChannel: 'development',
+      installedPlugins: OMNIMUX_PLUGINS_CATALOG,
+      onOpenPlugin: (plg) => clickedIds.push(plg.id),
+    })
+    const clickableCards = collectNodes(clickableTree, (n) => n.type === 'button' && n.props?.className?.includes('sh-plugin-card is-clickable'))
+    assert.equal(clickableCards.length, OMNIMUX_PLUGINS_CATALOG.length)
+    assert.equal(collectNodes(clickableTree, (n) => n.props?.className === 'sh-plugin-chevron').length, OMNIMUX_PLUGINS_CATALOG.length)
+    for (const id of ['omnimux-assets', 'omnimux-tiktok-selection', 'omnimux', 'omnimux-market']) {
+      const target = clickableCards.find((n) => n.props?.['data-plugin-id'] === id)
+      assert.ok(target, `expected clickable card for ${id}`)
+      target.props.onClick()
+    }
+    assert.deepEqual(clickedIds, ['omnimux-assets', 'omnimux-tiktok-selection', 'omnimux', 'omnimux-market'])
+
+    const releasedStages = []
+    const dispatched = []
+    const dataset = { dshProductStage: 'omnimux-market' }
+    const openedBundles = []
+    const fakeWin = {
+      __omnimuxStage: { release: (id) => releasedStages.push(id) },
+      dispatchEvent: (ev) => dispatched.push(ev),
+    }
+    const fakeDoc = { documentElement: { dataset } }
+    assert.deepEqual({ ...openHostPluginDetail('', { pluginNavigation: { openBundle: () => {} } }) }, { ok: false, reason: 'invalid' })
+    assert.deepEqual({ ...openHostPluginDetail('omnimux-assets', { pluginNavigation: undefined }) }, { ok: false, reason: 'unavailable' })
+    assert.deepEqual(
+      {
+        ...openHostPluginDetail('omnimux', {
+          pluginNavigation: { openBundle: (pkg) => openedBundles.push(pkg) },
+          win: fakeWin,
+          doc: fakeDoc,
+        }),
+      },
+      { ok: true },
+    )
+    assert.deepEqual(openedBundles, ['omnimux'])
+    assert.deepEqual(releasedStages, ['omnimux-market'])
+    assert.equal(dataset.dshProductStage, undefined)
+    assert.equal(dispatched.length, 1)
+    const failingResult = openHostPluginDetail('omnimux-assets', {
+      pluginNavigation: { openBundle: () => { throw new Error('boom') } },
+    })
+    assert.equal(failingResult.ok, false)
+    assert.equal(failingResult.reason, 'error')
+    assert.equal(failingResult.message, 'boom')
   })
 
   it('M-03b: SkillPlaza drives PluginsColumnTab from api(installedPlugins) and recovers via Retry button', async () => {
     const apiCalls = []
     let pluginsCallSeq = 0
+    const openedBundles = []
+    let activePluginNav = { openBundle: (pkg) => openedBundles.push(pkg) }
+    const runtimeMock = { plazaSessions: [], plazaWorkspaces: [], getPluginNavigation: () => activePluginNav }
     const { OMNIMUX_PLUGINS_CATALOG } = loadClientModule('./plugins-column.js', {
-      modules: { './boot.js': { h } },
+      modules: {
+        './boot.js': { h },
+        './runtime-state.js': { marketRuntime: runtimeMock },
+      },
     })
     const apiMock = async (method, payload, opts) => {
       apiCalls.push({ method, payload, opts })
@@ -408,7 +471,7 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
         },
         './skills-ui.js': { Drawer: () => null, Overlay: () => null },
         './session-create.js': { createSkillSession: () => {} },
-        './runtime-state.js': { marketRuntime: { plazaSessions: [], plazaWorkspaces: [] } },
+        './runtime-state.js': { marketRuntime: runtimeMock },
       },
     })
 
@@ -488,6 +551,20 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     assert.equal(cards.length, OMNIMUX_PLUGINS_CATALOG.length)
     const badges = collectNodes(recoveredTree, (n) => n.props?.className?.includes('sh-tag')).map((n) => n.children[0])
     assert.ok(badges.includes('内测版'))
+
+    const assetCard = collectNodes(recoveredTree, (n) => n.type === 'button' && n.props?.['data-plugin-id'] === 'omnimux-assets')[0]
+    const coreCard = collectNodes(recoveredTree, (n) => n.type === 'button' && n.props?.['data-plugin-id'] === 'omnimux')[0]
+    assert.ok(assetCard && coreCard, 'SkillPlaza plugin cards must be clickable buttons')
+    assetCard.props.onClick()
+    coreCard.props.onClick()
+    assert.deepEqual(openedBundles, ['omnimux-assets', 'omnimux'])
+
+    activePluginNav = undefined
+    assetCard.props.onClick()
+    const toastTree = renderOnce()
+    const toastNode = collectNodes(toastTree, (n) => n.props?.className === 'expert-error-toast')[0]
+    assert.ok(toastNode, 'missing pluginNavigation must surface an error toast')
+    assert.equal(toastNode.props.role, 'alert')
   })
 
   it('M-04/M-05: MineToolbar hides volatile autoUpdate, uses 全部, and MineCard replaces destructive switch with Uninstall button', async () => {

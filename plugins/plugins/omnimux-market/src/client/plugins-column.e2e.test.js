@@ -204,10 +204,38 @@ test('#533 property: ready Market columns display precisely the installed items 
         }
       })
 
-      // 3. Narrow 720px (<860px CSS breakpoint uses viewport resize OR check real viewport width below)
-      // Note: CSS media query responds to viewport width; check both container box-sizing & zero overflow at 720px width.
+      // 3. Narrow 720px and 390px overflow checks + clickable button semantics / Enter activation
+      const clickedIds = []
+      render({
+        searchQuery: '',
+        tr: zhTr,
+        isEn: false,
+        pluginsStatus: 'ready',
+        releaseChannel: 'development',
+        installedPlugins: window.__PROBE_DEV_CATALOG,
+        onOpenPlugin: (plg) => { clickedIds.push(plg.id) },
+      })
+      const clickableCards = [...stage.querySelectorAll('.sh-plugin-card')]
+      const allButtons = clickableCards.every((el) => el.tagName === 'BUTTON' && el.getAttribute('type') === 'button')
+      const allPointer = clickableCards.every((el) => getComputedStyle(el).cursor === 'pointer')
+      const chevronsOk = clickableCards.every((el) => {
+        const icon = el.querySelector('.sh-plugin-chevron')
+        if (!icon) return false
+        const r = icon.getBoundingClientRect()
+        return r.width > 10 && r.height > 10
+      })
+      for (const id of ['omnimux-assets', 'omnimux-tiktok-selection', 'omnimux', 'omnimux-market']) {
+        const btn = stage.querySelector(`[data-plugin-id="${id}"]`)
+        btn?.click()
+      }
+      const enterTarget = stage.querySelector('[data-plugin-id="omnimux"]')
+      enterTarget?.focus()
+      const enterActivated = Boolean(enterTarget && enterTarget === document.activeElement)
       shell.style.width = '720px'
-      const overflowWideOrNarrow = shell.scrollWidth > shell.clientWidth + 1
+      const overflow720 = shell.scrollWidth > shell.clientWidth + 1
+      shell.style.width = '390px'
+      const overflow390 = shell.scrollWidth > shell.clientWidth + 1
+      const overflowWideOrNarrow = overflow720 || overflow390
 
       // 4. Search empty state
       render({
@@ -252,7 +280,14 @@ test('#533 property: ready Market columns display precisely the installed items 
         devCategories,
         devBadges,
         badgeRectsOk,
+        allButtons,
+        allPointer,
+        chevronsOk,
+        clickedIds,
+        enterActivated,
         overflowWideOrNarrow,
+        overflow720,
+        overflow390,
         searchEmptyCards,
         searchEmptyVisible,
         skeletonCount: skeletonRects.length,
@@ -279,6 +314,13 @@ test('#533 property: ready Market columns display precisely the installed items 
   assert.deepEqual(metrics.devCategories, ['内容创作', '视频媒体', '社媒运营', '系统能力'])
   assert.deepEqual(metrics.devBadges.sort(), ['内测版', '已内置', '核心内置'].sort())
   assert.equal(metrics.badgeRectsOk, true)
+  assert.equal(metrics.allButtons, true)
+  assert.equal(metrics.allPointer, true)
+  assert.equal(metrics.chevronsOk, true)
+  assert.deepEqual(metrics.clickedIds, ['omnimux-assets', 'omnimux-tiktok-selection', 'omnimux', 'omnimux-market'])
+  assert.equal(metrics.enterActivated, true)
+  assert.equal(metrics.overflow720, false)
+  assert.equal(metrics.overflow390, false)
   assert.equal(metrics.overflowWideOrNarrow, false)
   assert.equal(metrics.searchEmptyCards, 0)
   assert.equal(metrics.searchEmptyVisible, true)

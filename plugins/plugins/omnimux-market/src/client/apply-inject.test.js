@@ -9,6 +9,7 @@ function loadApply(extraContext = {}) {
     plazaUiWorkspace: null,
     plazaWorkspaces: null,
     plazaRemote: null,
+    getPluginNavigation: null,
   }
   const mod = loadClientModule('./apply.js', {
     globals: {
@@ -76,4 +77,47 @@ test('uiWorkspace 服务可用时懒挂到 plazaUiWorkspace', () => {
   const mod = loadApply()
   assert.doesNotThrow(() => mod.apply(ctx))
   assert.equal(mod.runtime.plazaUiWorkspace, ui)
+})
+
+test('顶层 inject 不硬依赖 pluginNavigation，严格 Proxy 下延迟解析并在 dispose 后清理', () => {
+  const services = new Map()
+  const cleanups = []
+  const rawCtx = {
+    slots: {
+      inject: () => {},
+      register: () => () => {},
+    },
+    sessions: {},
+    effect: (fn) => {
+      const cleanup = fn()
+      if (typeof cleanup === 'function') cleanups.push(cleanup)
+      return () => cleanup?.()
+    },
+    inject: () => {},
+    get: (name) => services.get(name),
+  }
+  const strictCtx = new Proxy(rawCtx, {
+    get(target, prop) {
+      if (prop === 'pluginNavigation' || prop === 'uiWorkspace') {
+        throw new Error(`cannot get property "${String(prop)}" without inject`)
+      }
+      return target[prop]
+    },
+  })
+
+  const mod = loadApply()
+  assert.equal(mod.inject.includes('pluginNavigation'), false)
+  assert.doesNotThrow(() => mod.apply(strictCtx))
+  assert.equal(typeof mod.runtime.getPluginNavigation, 'function')
+  assert.equal(mod.runtime.getPluginNavigation(), undefined)
+
+  const opened = []
+  const nav = { openBundle: (pkg) => opened.push(pkg) }
+  services.set('pluginNavigation', nav)
+  assert.equal(mod.runtime.getPluginNavigation(), nav)
+  mod.runtime.getPluginNavigation().openBundle('omnimux-assets')
+  assert.deepEqual(opened, ['omnimux-assets'])
+
+  for (const cleanup of cleanups.reverse()) cleanup()
+  assert.equal(mod.runtime.getPluginNavigation, null)
 })
