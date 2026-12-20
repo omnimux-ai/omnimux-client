@@ -531,4 +531,79 @@ describe('omnimux-social RunExecutor lease isolation, retries, cancel, and lifec
       await deviceDriver.dispose()
     }
   })
+
+  it('logs a warning when rolling back manualRetriesTriggered fails after enqueueBatch throws', async () => {
+    const dir = await makeTempDir('omx-run-rollback-')
+    const paths = resolveSocialPaths({ dshHome: join(dir, 'dsh'), home: join(dir, 'home') })
+    await ensureSocialDirs(paths)
+
+    const warnings = []
+    const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile })
+    const devicesStore = createDevicesStore({ devicesFile: paths.devicesFile })
+    const dictStore = createKeywordDictStore({ paths })
+    const runLogStore = createRunLogStore({ paths })
+    const riskController = createRiskController({ paths })
+    const deviceDriver = buildMockWdaDriver(devicesStore)
+    const scriptRegistry = createDefaultScriptRegistry()
+    const runExecutor = createRunExecutor({
+      scriptRegistry,
+      runLogStore,
+      dictStore,
+      accountsStore,
+      devicesStore,
+      deviceDriver,
+      riskController,
+      logger: {
+        info: () => {},
+        debug: () => {},
+        error: () => {},
+        warn: (msg, meta) => warnings.push({ msg, meta }),
+      },
+      sleep: async () => {},
+    })
+    try {
+      const dev = await devicesStore.upsert({ name: 'iPhone Rollback', udid: 'rb_u1', transport: 'usb' })
+      const acc = await accountsStore.create({
+        platform: 'tiktok',
+        handle: 'rb_acc',
+        deviceId: dev.id,
+        runtimeKind: 'device',
+        loginState: 'logged_in',
+        agent_usable: true,
+      })
+      const seeded = await runLogStore.createRun({
+        scriptId: 'missing.script',
+        status: 'failed',
+        manualRetryCount: 0,
+        tasks: [{ accountId: acc.id, deviceId: dev.id, status: 'failed' }],
+      })
+
+      const origUpdateRun = runLogStore.updateRun
+      let updateCalls = 0
+      runLogStore.updateRun = async (id, patch) => {
+        updateCalls += 1
+        if (updateCalls === 2) {
+          throw new Error('disk write failed on rollback')
+        }
+        return origUpdateRun(id, patch)
+      }
+
+      await assert.rejects(
+        () => runExecutor.retryRun(seeded.run.id),
+        (err) => err?.code === 'not-found',
+      )
+      assert.ok(
+        warnings.some(
+          (w) =>
+            w.msg === 'omnimux-social: rollback manualRetriesTriggered warning' &&
+            w.meta?.runId === seeded.run.id &&
+            String(w.meta?.error).includes('disk write failed on rollback'),
+        ),
+        'expected logger.warn on manualRetriesTriggered rollback failure',
+      )
+    } finally {
+      await runExecutor.dispose()
+      await deviceDriver.dispose()
+    }
+  })
 })

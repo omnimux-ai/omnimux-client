@@ -767,7 +767,12 @@ export function createRunExecutor({
       } catch (err) {
         await runLogStore.updateRun(prev.id, {
           manualRetriesTriggered: prev.manualRetriesTriggered ?? currentRetryCount,
-        }).catch(() => {})
+        }).catch((rollbackErr) => {
+          logger?.warn?.('omnimux-social: rollback manualRetriesTriggered warning', {
+            runId: prev.id,
+            error: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr),
+          })
+        })
         throw err
       }
     } finally {

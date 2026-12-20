@@ -476,4 +476,15 @@ describe('omnimux-social Slice 2 dual-surface automation contracts', () => {
       await h.dispose()
     }
   })
+
+  it('keeps social_auto_dicts confirm description scoped to action=delete without run_now', async () => {
+    const h = await buildSurfaceHarness()
+    try {
+      const desc = h.registeredTools.get('social_auto_dicts')?.parameters?.properties?.confirm?.description
+      assert.equal(desc, 'Required true for action=delete')
+      assert.equal(String(desc).includes('run_now'), false)
+    } finally {
+      await h.dispose()
+    }
+  })
 })
