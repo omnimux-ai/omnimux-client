@@ -425,3 +425,31 @@ test('videoExtraction: TikTok short links survive local id parsing failure, neve
     assert.deepEqual(requests, []);
   }
 });
+
+test('videoExtraction: resolves research-primary platforms and signed /api/research/v1/media URLs (#1075)', async (t) => {
+  for (const [platform, url] of [
+    ['wechat_channels', 'https://weixin.qq.com/sph/AB6yttD4dj'],
+    ['bilibili', 'https://www.bilibili.com/video/BV1xx411c7mD'],
+    ['kuaishou', 'https://v.chenzhongtech.com/fw/photo/3xabc'],
+    ['xiaohongshu', 'http://xhslink.cn/o/5abc123'],
+  ]) {
+    const downloads = [];
+    const signedMedia = 'https://cdn.example.com/api/research/v1/media?tok=sig123';
+    const h = harness(t, {
+      fetchSocial: async () => ({
+        platform,
+        capability: 'video',
+        data: { title: 'upstream research', video_url: signedMedia, cover_url: '', duration: 12 },
+      }),
+      fetcher: async (source) => {
+        downloads.push(String(source));
+        return createMockFetcher()(source);
+      },
+    });
+    const response = await h.request({ url });
+    assert.deepEqual(h.socialCalls, [{ platform, capability: 'video', url }]);
+    assert.equal(response.status, 200);
+    assert.deepEqual(downloads, [signedMedia]);
+    assert.equal(readFileSync(response.body.videoPath, 'utf8'), 'fake mp4 video content');
+  }
+});

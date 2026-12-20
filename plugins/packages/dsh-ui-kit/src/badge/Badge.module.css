@@ -20,6 +20,7 @@
 /* Shapes */
 .capsule {
   border-radius: 9999px;
+  corner-shape: round;
 }
 
 .square {
@@ -28,6 +29,7 @@
 
 .dotShape {
   border-radius: 9999px;
+  corner-shape: round;
   padding: 0;
   min-width: 0;
 }
@@ -76,6 +78,7 @@
   width: 6px;
   height: 6px;
   border-radius: 9999px;
+  corner-shape: round;
   background-color: currentColor;
   flex-shrink: 0;
 }
@@ -87,51 +90,51 @@
   flex-shrink: 0;
 }
 
-/* Semantic Variants */
+/* Semantic Variants (Tonal borderless style per DESIGN.md §3.4) */
 .default {
-  background-color: var(--dsw-alias-bg-layer-2);
-  border-color: var(--dsw-alias-border-l1);
+  background-color: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2));
+  border-color: transparent;
   color: var(--dsw-alias-label-secondary);
 }
 
 .neutral {
-  background-color: var(--dsw-alias-bg-layer-1);
+  background-color: var(--dsw-alias-card-fill);
   border-color: var(--dsw-alias-border-l2);
   color: var(--dsw-alias-label-secondary);
 }
 
 .brand {
-  background-color: var(--dsw-alias-interactive-bg-active);
-  border-color: var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-brand-primary);
+  background-color: var(--omnimux-accent-container, var(--dsw-alias-interactive-bg-active));
+  border-color: transparent;
+  color: var(--omnimux-accent-on-container, var(--dsw-alias-brand-primary));
 }
 
 .success {
   background-color: var(--dsw-alias-state-success-tertiary);
-  border-color: var(--dsw-alias-state-success-primary);
+  border-color: transparent;
   color: var(--dsw-alias-state-success-primary);
 }
 
 .warning {
   background-color: var(--dsw-alias-state-warn-tertiary);
-  border-color: var(--dsw-alias-state-warn-label);
+  border-color: transparent;
   color: var(--dsw-alias-state-warn-label);
 }
 
 .error {
   background-color: var(--dsw-alias-interactive-bg-hover-danger);
-  border-color: var(--dsw-alias-state-error-primary);
+  border-color: transparent;
   color: var(--dsw-alias-state-error-primary);
 }
 
 .info {
   background-color: var(--dsw-alias-state-business-tertiary);
-  border-color: var(--dsw-alias-state-business-primary);
+  border-color: transparent;
   color: var(--dsw-alias-state-business-primary);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .badge {
-    transition: none;
+    transition: var(--omnimux-motion-reduced-opacity-transition, opacity 120ms linear);
   }
 }

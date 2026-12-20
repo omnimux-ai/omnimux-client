@@ -38,6 +38,11 @@ export function AccountsMatrixTab({
   devices = [],
   deviceToolchain = null,
   onOpenDeviceScreen,
+  focusedAccountId = null,
+  onClearFocusedAccount,
+  pendingAddAccountDevice = null,
+  onClearPendingAddAccountDevice,
+  onNavigateDevice,
   overviewLoading = false,
   overviewError = null,
   pollError = null,
@@ -54,7 +59,23 @@ export function AccountsMatrixTab({
   const [viewMode, setViewMode] = useState('cards')
   const [selectedId, setSelectedId] = useState(null)
   const [addOpen, setAddOpen] = useState(false)
+  const [addDefaults, setAddDefaults] = useState({ runtimeKind: 'browser', deviceId: '' })
   const [forceSwitchTarget, setForceSwitchTarget] = useState(null)
+
+  useEffect(() => {
+    if (!focusedAccountId) return
+    if (accounts.some((a) => a.id === focusedAccountId)) {
+      setSelectedId(focusedAccountId)
+      onClearFocusedAccount?.()
+    }
+  }, [focusedAccountId, accounts, onClearFocusedAccount])
+
+  useEffect(() => {
+    if (!pendingAddAccountDevice) return
+    setAddDefaults({ runtimeKind: 'device', deviceId: pendingAddAccountDevice })
+    setAddOpen(true)
+    onClearPendingAddAccountDevice?.()
+  }, [pendingAddAccountDevice, onClearPendingAddAccountDevice])
   const [submittingAdd, setSubmittingAdd] = useState(false)
   const [busyCounts, setBusyCounts] = useState({})
   const [auditing, setAuditing] = useState(false)
@@ -696,10 +717,14 @@ export function AccountsMatrixTab({
 
       <AddAccountModal
         open={addOpen}
-        onClose={() => setAddOpen(false)}
+        onClose={() => {
+          setAddOpen(false)
+          setAddDefaults({ runtimeKind: 'browser', deviceId: '' })
+        }}
         onSubmit={handleCreateAccount}
         onLoggedIn={() => {
           setAddOpen(false)
+          setAddDefaults({ runtimeKind: 'browser', deviceId: '' })
           void reloadAll({ silent: true })
         }}
         onNotify={notify}
@@ -707,6 +732,8 @@ export function AccountsMatrixTab({
         devices={devices}
         accounts={accounts}
         deviceToolchain={deviceToolchain}
+        initialRuntimeKind={addDefaults.runtimeKind}
+        initialDeviceId={addDefaults.deviceId}
         onReloadDevices={() => reloadAll({ silent: true })}
         onOpenDeviceScreen={onOpenDeviceScreen}
         t={t}
@@ -719,6 +746,7 @@ export function AccountsMatrixTab({
         devices={devices}
         accounts={accounts}
         onOpenDeviceScreen={onOpenDeviceScreen}
+        onNavigateDevice={onNavigateDevice}
         onLaunchAccount={handleLaunchBrowser}
         t={t}
         reloginRequest={reloginRequest}

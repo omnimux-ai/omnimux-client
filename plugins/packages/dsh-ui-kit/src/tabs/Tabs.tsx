@@ -3,6 +3,7 @@ import type { HTMLAttributes, KeyboardEvent, MutableRefObject, ReactNode } from 
 import { cssClass } from '../internal/cssClass.ts'
 import { cx } from '../internal/cx.ts'
 import '../motion/tokens.ts'
+import '../theme/accent.ts'
 import css from './Tabs.module.css'
 
 export interface PageHeaderTabItem {

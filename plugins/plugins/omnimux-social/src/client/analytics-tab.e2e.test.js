@@ -268,7 +268,9 @@ describe('Analytics HTTP routes, social_analytics tool & 5-tab <SocialStage /> i
       })
 
       const tabs = [...mount.querySelectorAll('[role="tab"]')]
-      assert.equal(tabs.length, 6)
+      assert.equal(tabs.length, 7)
+      assert.ok(tabs.some((btn) => btn.textContent.includes(dictZh.tabDevices)), 'Devices tab must be present in SocialStage')
+      assert.ok(tabs.some((btn) => btn.textContent.includes(dictZh.tabAutomation)), 'Automation tab must be present in SocialStage')
       const analyticsTabBtn = tabs.find((btn) => btn.textContent.includes(dictZh.tabAnalytics))
       assert.ok(analyticsTabBtn, 'Analytics tab must be present in SocialStage')
 

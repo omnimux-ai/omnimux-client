@@ -12,6 +12,34 @@
 
 const THINKING_LEVELS = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 
+const LARGE_WINDOW_THRESHOLD = 500_000;
+const LARGE_WINDOW_DEFAULT_MAX_TOKENS = 65_536;
+const MEDIUM_WINDOW_DEFAULT_MAX_TOKENS = 32_768;
+const MEDIUM_WINDOW_MAX_OUTPUT_RATIO = 0.2;
+
+/**
+ * Bound a gateway capability `maxOutputTokens` into a safe per-request default
+ * `maxTokens` for `llm-pi-ai`, preventing large capability ceilings (e.g. 128K
+ * on a 272K window) from over-reserving completion headroom inside compaction.
+ *
+ * @param {unknown} maxOutputTokens
+ * @param {unknown} contextWindowTokens
+ * @returns {number | undefined}
+ */
+export function resolveComposerMaxTokens(maxOutputTokens, contextWindowTokens) {
+  if (typeof maxOutputTokens !== 'number' || !Number.isFinite(maxOutputTokens) || maxOutputTokens <= 0) {
+    return undefined;
+  }
+  if (typeof contextWindowTokens === 'number' && Number.isFinite(contextWindowTokens) && contextWindowTokens > 0) {
+    if (contextWindowTokens >= LARGE_WINDOW_THRESHOLD) {
+      return Math.floor(Math.min(maxOutputTokens, LARGE_WINDOW_DEFAULT_MAX_TOKENS));
+    }
+    const ratioCap = Math.max(1, Math.floor(contextWindowTokens * MEDIUM_WINDOW_MAX_OUTPUT_RATIO));
+    return Math.floor(Math.min(maxOutputTokens, MEDIUM_WINDOW_DEFAULT_MAX_TOKENS, ratioCap));
+  }
+  return Math.floor(Math.min(maxOutputTokens, MEDIUM_WINDOW_DEFAULT_MAX_TOKENS));
+}
+
 function nonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
 }
@@ -162,9 +190,10 @@ function hubOnlyModelRow(id, hubRow) {
  * apply, and the catalog row keeps its `unverified` status for UI decisions.
  *
  * @param {unknown} hubRow
+ * @param {unknown} [fallbackContextWindow]
  * @returns {Record<string, unknown>}
  */
-function profileFields(hubRow) {
+function profileFields(hubRow, fallbackContextWindow) {
   const row = hubRow && typeof hubRow === 'object' ? /** @type {Record<string, unknown>} */ (hubRow) : null;
   const profile = row?.executionProfile;
   if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return {};
@@ -173,8 +202,10 @@ function profileFields(hubRow) {
   if (typeof input.contextWindowTokens === 'number' && Number.isFinite(input.contextWindowTokens)) {
     out.contextWindow = input.contextWindowTokens;
   }
-  if (typeof input.maxOutputTokens === 'number' && Number.isFinite(input.maxOutputTokens)) {
-    out.maxTokens = input.maxOutputTokens;
+  const effectiveContextWindow = out.contextWindow ?? fallbackContextWindow;
+  const resolvedMaxTokens = resolveComposerMaxTokens(input.maxOutputTokens, effectiveContextWindow);
+  if (resolvedMaxTokens !== undefined) {
+    out.maxTokens = resolvedMaxTokens;
   }
   if (Array.isArray(input.inputModalities)) {
     const modalities = [...new Set(input.inputModalities.filter((item) => item === 'text' || item === 'image'))];
@@ -254,7 +285,8 @@ export function composeComposerModels(input) {
     if (!id || emitted.has(id) || !inHub.has(id) || hidden.has(id)) continue;
     emitted.add(id);
     const hubRow = byId.get(id);
-    const nextRow = { ...structuredClone(record), ...profileFields(hubRow) };
+    const fallbackContextWindow = typeof record.contextWindow === 'number' ? record.contextWindow : undefined;
+    const nextRow = { ...structuredClone(record), ...profileFields(hubRow, fallbackContextWindow) };
     if (hubRow?.executionProfile?.source === 'gateway' && !sanitizeReasoningEfforts(hubRow.executionProfile.reasoningEfforts)) {
       delete nextRow.reasoningEfforts;
     }

@@ -8,12 +8,12 @@ DeepSeek Harness 插件共用 UI 包。扩容结构性组件与原子控件：Bu
 
 | 项 | 约定与裁定 |
 |---|---|
-| **一级 Stage 主标题** | **`20px / 600 / 28px`**（唯一真源：`design.md` §4.2 "Display / Page Title"） |
+| **一级 Stage 主标题** | **`20px / 600 / 28px`**（唯一真源：[DESIGN.md](../../../DESIGN.md) §5 "Page Title"） |
 | **页头几何** | `padding: 12px 20px`、`min-height: 56px`、`border-bottom: none`、`-webkit-app-region: no-drag` |
 | **副标题** | `13px / 400 / 18px`，色值 `var(--dsw-alias-label-secondary)` |
-| **颜色** | 只写 `var(--dsw-alias-*)` / `var(--dsw-specific-*)`，**严禁 Hex / rgba 字面量** |
+| **颜色** | 底层中性色与状态色只写 `var(--dsw-alias-*)` / `var(--dsw-specific-*)`，动态强调色与 L1 材质统一消费 `var(--omnimux-accent-*)` / `var(--omnimux-surface-l1-*)`；`.module.css` 与 `.tsx` **严禁 Hex / rgba 字面量** |
 | **高度** | Button / Search / Input / DropdownSelect / Tabs = 32px；`sm` 28px；`xs` 24px |
-| **圆角** | 基础控件 8px（`sm`/`xs` 6px）；Dialog 16px |
+| **圆角** | 骨架容器 Squircle 8/12/16/20/28px（`MediaCard tray` 遵守 `20px = 12px + 8px` 同心圆角）；`Button` 主操作 `primary` / `ink` / `tonal` / `danger`、非复合 `ghost`、`Tabs pill` 与 `Badge capsule` 为 `9999px`（显式 `corner-shape: round`） |
 | **图标** | 官方 primitives `Icon*` 组件，**严禁 emoji / 字符图标** |
 | **下拉** | 官方 `Menu`，**严禁裸 `<select>`** |
 | **弹窗** | 官方 `Modal` 外壳 |
@@ -79,6 +79,7 @@ import { PageHeader } from 'dsh-ui-kit'
 | `refreshTitle` | `string` | 刷新按钮 Tooltip（默认 'Refresh'） |
 | `onClose` | `() => void` | 关闭回调（自动渲染 IconButton + IconCloseOutline16） |
 | `closeTitle` | `string` | 关闭按钮 Tooltip（默认 'Close'） |
+| `surface` | `'transparent' \| 'glass'` | 可选材质，`'glass'` 启用 L1 光学磨砂（自动带 `data-omnimux-surface="l1-glass"` 与 reduced-transparency 降级） |
 
 ---
 
@@ -184,8 +185,9 @@ import { IconPlusOutline16, IconRefreshOutline16 } from '@deepseek-ai/dsh-client
 
 | Prop | 值 |
 |---|---|
-| `variant` | `primary` `secondary`（默认）`ghost` `outline` `danger` |
-| `size` | `default` 32px · `sm` 28px · `xs` 24px |
+| `variant` | `primary`（动态强调色 Pill）`ink`（暗房中性高对比 Pill）`tonal`（柔和无框 Pill）`secondary`（默认，8px）`ghost`（非复合 Pill）`outline`（8px）`danger`（Pill） |
+| `shape` | 可选 `default`（8px Squircle）或 `pill`（9999px + `corner-shape: round`） |
+| `size` | `default` 32px / `sm` 28px / `xs` 24px |
 | `loading` | 内置 `IconLoadingOutline16` 旋转；同时 disabled |
 | `leadingIcon` / `trailingIcon` | 16px 图标槽 |
 | 复合多子元素 | 传入 2 个及以上 React 元素子节点时自动启用 `display: contents` 标签槽，避免外层 `flex-direction` / `gap` / `justify-content` 失效；单标签保持常规盒模型与截断 |
@@ -393,8 +395,17 @@ node --test src/kit-export.test.js
 ## 统一动效语言与状态原语
 
 - **`--omnimux-motion-*` 动效 Token**（`src/motion/tokens.ts`，首次导入自动注入 `<style data-dsh-ui-kit="omnimux-motion-tokens">`）：
-  - 曲线：`--omnimux-motion-ease-out`（`cubic-bezier(0.16, 1, 0.3, 1)`，微交互/浮层入场与原地淡出）、`--omnimux-motion-ease-spatial`（`cubic-bezier(0.32, 0.72, 0, 1)`，Tabs 滑块/抽屉/开关）、`--omnimux-motion-ease-exit`（`cubic-bezier(0.32, 0, 0.67, 0)`，视口边缘退场）、`--omnimux-motion-ease-linear`（旋转加载与线性进度条）。
-  - 时长：`--omnimux-motion-dur-press`（`90ms`）、`--omnimux-motion-dur-fast`（`140ms`）、`--omnimux-motion-dur-base`（`200ms`）、`--omnimux-motion-dur-sheet`（`260ms`）；在 `prefers-reduced-motion: reduce` 下自动折叠为 `0ms` 与 `scale = 1`，加载态保持低频轻呼吸而不冻死。
+  - 曲线：`--omnimux-motion-ease-out`（`cubic-bezier(0.16, 1, 0.3, 1)`，微交互/浮层入场与原地淡出）、`--omnimux-motion-ease-spatial`（`cubic-bezier(0.32, 0.72, 0, 1)`，抽屉/开关空间过渡）、`--omnimux-motion-ease-spring`（CSS `linear()` 轻阻尼弹簧，320ms，用于 `Tabs` 滑块与 `IconSwap`）、`--omnimux-motion-ease-exit`（`cubic-bezier(0.32, 0, 0.67, 0)`，视口边缘退场）、`--omnimux-motion-ease-linear`（旋转加载与线性进度条）。
+  - 时长：`--omnimux-motion-dur-press`（`90ms`）、`--omnimux-motion-dur-fast`（`140ms`）、`--omnimux-motion-dur-base`（`200ms`）、`--omnimux-motion-dur-sheet`（`260ms`）、`--omnimux-motion-dur-spring`（`320ms`）、`--omnimux-motion-dur-reduced-opacity`（`120ms`）；在 `prefers-reduced-motion: reduce` 下折叠为 `0ms`、`ease-spring: linear` 与 `scale = 1`，统一提供 `--omnimux-motion-reduced-opacity-transition`（`opacity 120ms linear`），加载态保持低频轻呼吸而不冻死。
+
+## 动态强调色与 L1 光学材质
+
+- **`--omnimux-accent-*` 动态强调色层**（`src/theme/accent.ts`，自动注入 `<style data-dsh-ui-kit="omnimux-accent-tokens">`）：
+  - 默认种子色为 `indigo`（电光紫靛：Light `#4F46E5` / Dark `#B0B2FF`），内置 `sky`（晴空靛蓝）、`mint`（青柠森翠）、`coral`（暖光珊瑚）3 套同对比度标准预设。
+  - 导出 `ACCENT_PRESETS`、`applyAccentPreset`、`readAccentPreset`、`initAccentPreference`、`subscribeAccentPreset` 等接缝；完全依赖纯 CSS `body[data-ds-dark-theme]` 级联切换明暗。
+- **`--omnimux-surface-l1-*` 光学磨砂材质层**（`src/theme/materials.ts`，自动注入 `<style data-dsh-ui-kit="omnimux-material-tokens">`）：
+  - 为 `PageHeader surface="glass"` 与 `ComposerCard surface="glass"` 提供 `rgba(255, 255, 255, 0.78)` / `rgba(27, 27, 29, 0.76)` 与 `blur(20px) saturate(180%)`，并在 `prefers-reduced-transparency: reduce` 下退回 `--dsw-alias-bg-base` 与 `none`。
+  - `Badge` 语义状态变体采用无硬边框 tonal 风格并显式声明 `corner-shape: round`。
 - **共享原语**：
   - `usePresence(open, exitMs)`：可打断双帧入场与定时退场生命周期（滚动锁、焦点陷阱与 `Escape` 必须绑定 `open` 而非 `mounted`）。
   - `IconSwap`：纯合成层 `scale(0.65 -> 1) + opacity` 原地双态切换（无 `blur` 滤镜，零宽度跳动）。
@@ -413,7 +424,7 @@ node --test src/kit-export.test.js
 
 ### 15. 浮动输入卡（`ComposerCard`）
 
-对齐宿主对话输入框视觉与交互语义的可复用浮动输入卡容器：默认渲染 `--dsw-radius-panel`（`28px`）圆角卡片与无边框可滚动输入视口，右侧内置 `32px` 圆形主行动点按钮（支持 `"send"` / `"stop"` / `"sending"` 三态），点击卡片空白处自动聚焦输入区。根元素使用 `data-dsh-ui-kit-composer-card` 以避免与单会话压缩器样式勾连。
+对齐宿主对话输入框视觉与交互语义的可复用浮动输入卡容器：默认渲染 `--dsw-radius-panel`（`28px`）圆角卡片与无边框可滚动输入视口，支持 `surface="solid" | "glass"`（`glass` 启用 L1 磨砂玻璃与 `data-omnimux-surface="l1-glass"`），聚焦叠加微弱 `--omnimux-accent-halo`，右侧内置 `32px` 圆形主行动点按钮（支持 `"send"` / `"stop"` / `"sending"` 三态，消费 `--omnimux-accent-solid`），点击卡片空白处自动聚焦输入区。根元素使用 `data-dsh-ui-kit-composer-card` 以避免与单会话压缩器样式勾连。
 
 ```tsx
 import { ComposerCard } from 'dsh-ui-kit'

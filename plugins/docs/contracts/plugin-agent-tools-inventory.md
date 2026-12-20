@@ -47,8 +47,8 @@ superseded_by: null
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
 | **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
-| **已注册 Agent 工具总数** | 234 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
-| **中枢与核心域插件** | 5 个 | `omnimux` (56 tools), `omnimux-bots` (28 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (13 tools), `omnimux-clip` (18 tools) |
+| **已注册 Agent 工具总数** | 235 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **中枢与核心域插件** | 5 个 | `omnimux` (57 tools), `omnimux-bots` (28 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (13 tools), `omnimux-clip` (18 tools) |
 | **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (8), `omnimux-products` (7), `omnimux-video` (4), `omnimux-analytics` (2), `omnimux-viewer` (1) |
 
 ---
@@ -122,6 +122,7 @@ superseded_by: null
 | TypeSafe Jev 结构化决策与量化评估 | 智能体决策路由器与评估门禁 | `omnimux_jev_decision` | L2 | `Implemented` | 否 |
 | 读取右侧工作台的 Tab、视图和选中项 | 右侧工作台视口 | `workbench_get_active_view` | L2 | `Implemented` | 否 |
 | 打开或切换右侧工作台 Tab | 左栏 / Tab 条 / 对话内「打开」 | `workbench_open_tab` | L1 | `Implemented` | 否（受工作台设置、配额及撤销约束） |
+| 按需激活指定 OmniMux 领域工具组，保持基础对话精简 | 中枢 `omni-agent` 动态域协调器 | `omnimux_activate_tools` | L1 | `Implemented` | 否 |
 
 ---
 
@@ -173,7 +174,7 @@ superseded_by: null
 |---|---|---|---|---|---|
 | 模糊搜索与标签过滤灵感 | 灵感社区一级页瀑布流 | `inspiration_search` | L1 | `Implemented` | 否 |
 | 获取指定灵感 5D 结构化拆解详情 | 灵感详情模态框 | `inspiration_get` | L1 | `Implemented` | 否 |
-| 从社媒 URL 抓取并入库新灵感 | 采集导入弹窗 | `inspiration_create` | L1 | `Implemented` | 否 |
+| 从社媒链接或分享文案抓取并入库新灵感（支持 TikTok、Instagram、YouTube、X、抖音、小红书、快手、哔哩哔哩与微信视频号） | 采集导入弹窗 | `inspiration_create` | L1 | `Implemented` | 否 |
 | 更新灵感笔记、标签与结构化字段 | 灵感编辑面板 | `inspiration_update` | L1 | `Implemented` | 否 |
 | 删除指定灵感条目及其本地缓存 | 灵感卡片删除操作 | `inspiration_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
 | 收藏/取消收藏灵感条目 | 卡片爱心图标点赞 | `inspiration_favorite` | L2 | `Implemented` | 否 |
@@ -489,7 +490,7 @@ superseded_by: null
 |---|---|---|---|---|---|
 | 查询 10 平台社媒账号实体、绑定浏览器环境或手机设备、代理出口与一致性评级 | 账号环境列表 / `GET /omnimux/social/accounts` | `social_accounts_list` | L2 | `Implemented` | 否 |
 | 新建（浏览器环境 1:1 分配或绑定本地 iOS 设备）/更新（同步代理或切换绑定设备）10 平台账号、初始化环境、浏览器自动导入与手机真机辅助登录（`start_login`/`login_status`/`confirm_device_login`/`cancel_login`）、启停浏览窗或打开手机投屏（`launch_browser` 支持 `forceSwitch` 抢占设备租约）、单/批量代理测活（`check_network`）及多账号批量操作（`batch`）或归档删除（同步永久清理未被他号共享的专属浏览器环境） | 账号弹窗、手机投屏弹窗、详情抽屉、多选悬浮批量栏 / `{GET,POST,PATCH,DELETE} /omnimux/social/accounts*`、`POST /omnimux/social/accounts/batch` | `social_accounts_manage` | L1 | `Implemented` | 条件 (`action=delete` 或 `batchAction=delete` 需 `confirm: true`) |
-| 发现本机已信任 USB/Wi-Fi iOS 设备、登记与更新本地手机、建立 WDA/MJPEG 连通与释放独占租约、WDA 会话低延迟 settings 调优、复合 `observe`（1x JPEG 压缩截图与编号可见元素树）、受 `ScreenTrust` 状态机约束的 `batch_actions`（W3C 单次多点合批与点击元素索引解析）、向真机发送点击/滑动/键入/回车/剪贴板/唤醒/回主屏指令、打开目标平台 App 及推入暂存媒体到手机相册（不支持或未开放 `cloud` 云设备且拦截非私网 SSRF IP） | 运行环境「本地 iOS 设备」卡片、连接设备弹窗、手机投屏弹窗 / `{GET,POST,PATCH,DELETE} /omnimux/social/devices*`（含 `observe` 与 `batch-actions`） | `social_devices_manage` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
+| 发现本机已信任 USB/Wi-Fi iOS 设备、登记/分组与更新本地手机（支持可选 `driverBackend`: `auto`/`iphone_control`/`wda_direct`，外部 `iphone-control` 仅走本地只读多实例 Unix Socket IPC 接入）、Wi-Fi 预检（`probe`）、5 步链路自检与脱敏事件流（`diagnose`/`events`）、维护隔离模式（`set_maintenance`）、受限有界批量运维（`batch`/`batch_health`，支持 `async` 进度）、建立 WDA/MJPEG 连通与释放独占租约、WDA 会话低延迟 settings 调优、复合 `observe`（1x JPEG 压缩截图与编号可见元素树）、受 `ScreenTrust` 状态机约束的 `batch_actions`（W3C 单次多点合批与点击元素索引解析）、向真机发送点击/滑动/键入/回车/剪贴板/唤醒/回主屏指令、打开目标平台 App 及推入暂存媒体到手机相册（不支持或未开放 `cloud` 云设备且拦截非私网 SSRF IP；iOS 27+ 原生模式对不支持的自动导相册与 MJPEG 流返回明确降级错误） | 「手机设备」工作台、添加设备向导、单机运维抽屉（`概览控制`/`账号风控`/`配置网络`/`诊断日志`）、手机投屏弹窗 / `{GET,POST,PATCH,DELETE} /omnimux/social/devices*`、`POST /omnimux/social/devices/{probe,batch}`、`GET /omnimux/social/devices/:id/{diagnose,events}`、`POST /omnimux/social/devices/:id/{maintenance,observe,batch-actions}` | `social_devices_manage` | L1 | `Implemented` | 条件 (`action=remove`/`delete` 或批量移除需 `confirm: true`) |
 | 静态校验账号与代理出口的时区、语言一致性和同平台共享出口密度 | 矩阵预检与详情抽屉 / `POST /omnimux/social/accounts/consistency` | `social_consistency_check` | L2 | `Implemented` | 否 |
 | 查询浏览器驱动兼容态、Sidecar、Chromium Core、Widevine、MCP 与账号/团队总览 | 运行环境总览 / `GET /omnimux/social/overview` | `social_runtime_status` | L2 | `Implemented` | 否 |
 | 启停/自动就绪（`ensure_ready`）Sidecar、生成脱敏运行诊断（`diagnostics`）、按需安装组件、管理指纹容器、代理测活/换 IP、手动释放常驻后台会话（`release_sessions`）、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}`、`GET /runtime/sessions`、`POST /runtime/sessions/release`、`GET /runtime/diagnostics` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |

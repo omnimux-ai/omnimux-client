@@ -402,6 +402,7 @@ test('closes all 59 previously unmanaged bots/influencer/browser/clip tools whil
   }
 
   assert.equal(resolveManagedToolDomain('omnimux_models_list'), null)
+  assert.equal(resolveManagedToolDomain('omnimux_activate_tools'), null)
   assert.equal(resolveManagedToolDomain('browser_playwright_eval'), null)
 
   const denied = computeDeniedTools(
@@ -416,6 +417,7 @@ test('closes all 59 previously unmanaged bots/influencer/browser/clip tools whil
   ])
 
   const INTENTIONALLY_UNMANAGED_HUB_UTILITIES = new Set([
+    'omnimux_activate_tools',
     'omnimux_models_list',
     'omnimux_page_fetch',
     'omnimux_text_complete',
@@ -472,5 +474,7 @@ test('market expert dynamic preset configures compactionRetries: 0 on compaction
     assert.ok(basic, `${preset.id} must include compaction-basic`)
     assert.equal(basic.name, '@deepseek-ai/dsh-compaction-basic')
     assert.equal(basic.config?.compactionRetries, 0, `${preset.id} must set compactionRetries: 0`)
+    assert.equal(basic.config?.headroomTokens, 24576, `${preset.id} must set headroomTokens: 24576`)
+    assert.equal(basic.config?.maxTokens, 24576, `${preset.id} must set maxTokens: 24576`)
   }
 })

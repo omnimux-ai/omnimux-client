@@ -130,3 +130,26 @@ test('extractSocialVideoUrl: 过滤非社媒网址与纯文本，安全返回 nu
   assert.ok(mDouyin);
   assert.equal(mDouyin.platform, 'douyin');
 });
+
+test('extractSocialVideoUrl: 兼容上游 9 平台新增域名与严格微信视频号 /sph/ 路径 (#1075)', () => {
+  const wechatShare = '推荐视频 https://weixin.qq.com/sph/AB6yttD4dj 点击观看';
+  const resWechat = extractSocialVideoUrl(wechatShare);
+  assert.ok(resWechat);
+  assert.equal(resWechat.platform, 'wechat_channels');
+  assert.equal(resWechat.url, 'https://weixin.qq.com/sph/AB6yttD4dj');
+
+  assert.equal(extractSocialVideoUrl('https://mp.weixin.qq.com/s/abcdef'), null);
+  assert.equal(extractSocialVideoUrl('https://weixin.qq.com/'), null);
+  assert.equal(extractSocialVideoUrl('https://weixin.qq.com/cgi-bin/readtemplate'), null);
+
+  for (const [input, expectedPlatform] of [
+    ['http://xhslink.cn/o/5abc123', 'xiaohongshu'],
+    ['https://v.chenzhongtech.com/fw/photo/3xabc', 'kuaishou'],
+    ['https://www.gifshow.com/fw/photo/3xabc', 'kuaishou'],
+    ['https://instagr.am/p/C8abc123/', 'instagram'],
+  ]) {
+    const res = extractSocialVideoUrl(input);
+    assert.ok(res, `Expected supported URL for ${input}`);
+    assert.equal(res.platform, expectedPlatform);
+  }
+});

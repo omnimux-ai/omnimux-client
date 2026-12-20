@@ -56,6 +56,7 @@ export const RUNTIME_KINDS = Object.freeze(['browser', 'device'])
 export const DEVICE_PROVIDERS = Object.freeze(['local', 'cloud'])
 export const DEVICE_OS_LIST = Object.freeze(['ios'])
 export const DEVICE_TRANSPORTS = Object.freeze(['usb', 'wifi'])
+export const DEVICE_DRIVER_BACKENDS = Object.freeze(['auto', 'iphone_control', 'wda_direct'])
 export const DEVICE_STATUSES = Object.freeze([
   'ready',
   'connected_no_wda',

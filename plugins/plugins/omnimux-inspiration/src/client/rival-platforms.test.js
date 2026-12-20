@@ -69,4 +69,18 @@ describe('account-monitor platform filter exposes douyin and xiaohongshu', () =>
     assert.equal(RIVAL_PLATFORMS.includes('douyin'), true)
     assert.equal(RIVAL_PLATFORMS.includes('xiaohongshu'), true)
   })
+
+  it('provides distinct 16x16 icons and synced zh/en locale labels for all 9 importable platforms', () => {
+    for (const slug of ['wechat-channels', 'kuaishou', 'bilibili']) {
+      const path = platformMarkPath(slug)
+      assert.ok(path.length > 20, `${slug} must define a hand-written SVG path`)
+      assert.notEqual(path, RIVAL_PLATFORM_PATHS.unknown, `${slug} must not fall back to unknown globe`)
+    }
+    assert.equal(zh['platform.wechat-channels'], '微信视频号')
+    assert.equal(zh['platform.kuaishou'], '快手')
+    assert.equal(zh['platform.bilibili'], '哔哩哔哩')
+    assert.equal(en['platform.wechat-channels'], 'WeChat Channels')
+    assert.equal(en['platform.kuaishou'], 'Kuaishou')
+    assert.equal(en['platform.bilibili'], 'Bilibili')
+  })
 })

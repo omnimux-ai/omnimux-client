@@ -2,8 +2,6 @@ import { useEffect, useId, useState } from 'react'
 import { Badge, Button, ConfirmModal, copyToClipboard, DropdownSelect, InputField, ModalDialog } from 'dsh-ui-kit'
 import { requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { api } from './api.js'
-import { PhoneDeviceIcon } from './icons.jsx'
-import { LocalDeviceConnectModal } from './LocalDeviceConnectModal.jsx'
 
 function formatBinarySource(source, t) {
   if (source === 'configured') return t('sourceConfigured')
@@ -24,9 +22,6 @@ export function RuntimeEnvTab({
   blocklists,
   extensions,
   accounts = [],
-  devices = [],
-  deviceToolchain = null,
-  onOpenDeviceScreen,
   bootstrapping = false,
   onAutoSetup,
   onCancelSetup,
@@ -43,13 +38,6 @@ export function RuntimeEnvTab({
   const [clearCacheOpen, setClearCacheOpen] = useState(false)
   const [deleteProxyTarget, setDeleteProxyTarget] = useState(null)
   const [disconnectOpen, setDisconnectOpen] = useState(false)
-  const [deviceConnectOpen, setDeviceConnectOpen] = useState(false)
-  const [editingDevice, setEditingDevice] = useState(null)
-  const [deviceEditName, setDeviceEditName] = useState('')
-  const [deviceEditNetNote, setDeviceEditNetNote] = useState('')
-  const [deviceEditExitTag, setDeviceEditExitTag] = useState('')
-  const [deleteDeviceTarget, setDeleteDeviceTarget] = useState(null)
-  const [detachAccountsOnDelete, setDetachAccountsOnDelete] = useState(true)
 
   const [agentPathInput, setAgentPathInput] = useState(overview?.config?.agentPath || '')
   const [corePathInput, setCorePathInput] = useState(overview?.config?.corePath || '')
@@ -81,9 +69,6 @@ export function RuntimeEnvTab({
       setClearCacheOpen(false)
       setDeleteProxyTarget(null)
       setDisconnectOpen(false)
-      setDeviceConnectOpen(false)
-      setEditingDevice(null)
-      setDeleteDeviceTarget(null)
     }
   }, [stageVisible])
 
@@ -534,131 +519,6 @@ export function RuntimeEnvTab({
             {t('envCopyDiagBtn')}
           </Button>
         </div>
-      </div>
-
-      <div className="omnimux-social-card">
-        <div className="omnimux-social-card-head">
-          <span className="omnimux-social-row">
-            <PhoneDeviceIcon size={16} />
-            <h2 className="omnimux-social-card-title">{t('deviceRuntimeSectionTitle')}</h2>
-            <span className="omnimux-social-muted-tag">{devices.length}</span>
-          </span>
-          <Button variant="primary" size="sm" onClick={() => setDeviceConnectOpen(true)}>
-            {t('deviceConnectBtn')}
-          </Button>
-        </div>
-
-        {deviceToolchain && deviceToolchain.supported === false && (
-          <div className="omnimux-social-notice" role="status">
-            <span>{t('deviceToolchainWarnTitle')}</span>
-          </div>
-        )}
-
-        {devices.length === 0 ? (
-          <div className="omnimux-social-subline">{t('deviceNoneConnected')}</div>
-        ) : (
-          <div className="omnimux-social-device-list">
-            {devices.map((dev) => {
-              const boundCount = Number(dev.boundAccountCount || 0)
-              const endpointText = dev.transport === 'wifi'
-                ? `${dev.host || ''}:${dev.wdaPort || 8100}`
-                : `${t('deviceTransportUsb')} :${dev.wdaPort || 8100}`
-              const leaseOwner = dev.lease?.accountId
-                ? accounts.find((a) => a.id === dev.lease.accountId)
-                : null
-              const leaseLabel = leaseOwner
-                ? (leaseOwner.handle || leaseOwner.displayName || leaseOwner.id)
-                : dev.lease?.accountId
-              return (
-                <div key={dev.id} className="omnimux-social-device-row">
-                  <div className="omnimux-social-device-row-main">
-                    <span className="omnimux-social-device-icon-box" aria-hidden="true">
-                      <PhoneDeviceIcon size={16} />
-                    </span>
-                    <div className="omnimux-social-device-info">
-                      <div className="omnimux-social-device-title-row">
-                        <span className="omnimux-social-device-name">{dev.name || dev.model || dev.id}</span>
-                        <span className="omnimux-social-muted-tag">
-                          {dev.transport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}
-                        </span>
-                        {dev.wdaReady ? (
-                          <span className="omnimux-social-muted-tag">{t('deviceStatusOnline')}</span>
-                        ) : (
-                          <Badge variant={dev.lease ? 'info' : 'warning'}>
-                            {dev.lease ? t('deviceStatusBusy') : t('deviceStatusWdaMissing')}
-                          </Badge>
-                        )}
-                        <span className="omnimux-social-muted-tag">
-                          {t('deviceBoundCount').replace('{n}', String(boundCount))}
-                        </span>
-                      </div>
-                      <div className="omnimux-social-device-sub">
-                        <span className="omnimux-social-mono">{endpointText}</span>
-                        {dev.osVersion && <span>{`iOS ${dev.osVersion}`}</span>}
-                        {dev.networkNote && <span>{dev.networkNote}</span>}
-                        {dev.exitTag && <span className="omnimux-social-mono">{dev.exitTag}</span>}
-                        <span>
-                          {dev.lease?.accountId
-                            ? t('deviceLeaseInUseBy').replace('{name}', leaseLabel)
-                            : t('deviceIdle')}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="omnimux-social-device-actions">
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      onClick={() => onOpenDeviceScreen?.({ device: dev })}
-                    >
-                      {t('deviceOpenScreenBtn')}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      loading={busyKey === `dev_chk_${dev.id}`}
-                      onClick={() => void runAction(`dev_chk_${dev.id}`, () => api.connectDevice(dev.id))}
-                    >
-                      {t('deviceCheckHealthAction')}
-                    </Button>
-                    {dev.lease && (
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        loading={busyKey === `dev_rel_${dev.id}`}
-                        onClick={() => void runAction(`dev_rel_${dev.id}`, () => api.releaseDeviceLease(dev.id))}
-                      >
-                        {t('deviceReleaseLeaseBtn')}
-                      </Button>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => {
-                        setEditingDevice(dev)
-                        setDeviceEditName(dev.name || '')
-                        setDeviceEditNetNote(dev.networkNote || '')
-                        setDeviceEditExitTag(dev.exitTag || '')
-                      }}
-                    >
-                      {t('proxyEdit')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => {
-                        setDetachAccountsOnDelete(boundCount > 0)
-                        setDeleteDeviceTarget(dev)
-                      }}
-                    >
-                      {t('proxyDelete')}
-                    </Button>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
       </div>
 
       <div className="omnimux-social-card">
@@ -1164,118 +1024,12 @@ export function RuntimeEnvTab({
         }}
       />
 
-      <LocalDeviceConnectModal
-        open={deviceConnectOpen}
-        onClose={() => setDeviceConnectOpen(false)}
-        toolchain={deviceToolchain}
-        onNotify={notify}
-        onConnected={() => reloadAll({ silent: true })}
-        t={t}
-      />
 
-      <ModalDialog
-        open={Boolean(editingDevice)}
-        onClose={() => {
-          if (busyKey !== 'dev_edit') setEditingDevice(null)
-        }}
-        title={t('deviceEditModalTitle')}
-        footer={(
-          <div className="omnimux-social-row">
-            <Button variant="secondary" disabled={busyKey === 'dev_edit'} onClick={() => setEditingDevice(null)}>
-              {t('cancel')}
-            </Button>
-            <Button
-              variant="primary"
-              loading={busyKey === 'dev_edit'}
-              onClick={async () => {
-                if (!editingDevice) return
-                const ok = await runAction('dev_edit', () =>
-                  api.updateDevice(editingDevice.id, {
-                    name: deviceEditName.trim() || editingDevice.name,
-                    networkNote: deviceEditNetNote.trim() || null,
-                    exitTag: deviceEditExitTag.trim() || null,
-                  }),
-                )
-                if (ok) setEditingDevice(null)
-              }}
-            >
-              {t('save')}
-            </Button>
-          </div>
-        )}
-      >
-        <div className="omnimux-social-kv-list">
-          <div className="omnimux-social-field-group">
-            <label className="omnimux-social-field-label" htmlFor={`${baseId}-edit-dev-name`}>{t('deviceNameLabel')}</label>
-            <InputField
-              id={`${baseId}-edit-dev-name`}
-              value={deviceEditName}
-              onChange={(e) => setDeviceEditName(e.target.value)}
-            />
-          </div>
-          <div className="omnimux-social-field-group">
-            <label className="omnimux-social-field-label" htmlFor={`${baseId}-edit-dev-note`}>{t('deviceNetworkNoteLabel')}</label>
-            <InputField
-              id={`${baseId}-edit-dev-note`}
-              value={deviceEditNetNote}
-              placeholder={t('deviceNetworkNotePlaceholder')}
-              onChange={(e) => setDeviceEditNetNote(e.target.value)}
-            />
-          </div>
-          <div className="omnimux-social-field-group">
-            <label className="omnimux-social-field-label" htmlFor={`${baseId}-edit-dev-tag`}>{t('deviceExitTagLabel')}</label>
-            <InputField
-              id={`${baseId}-edit-dev-tag`}
-              value={deviceEditExitTag}
-              placeholder={t('deviceExitTagPlaceholder')}
-              onChange={(e) => setDeviceEditExitTag(e.target.value)}
-            />
-          </div>
-        </div>
-      </ModalDialog>
 
-      <ConfirmModal
-        open={Boolean(deleteDeviceTarget)}
-        onClose={() => {
-          if (busyKey !== 'del_device') setDeleteDeviceTarget(null)
-        }}
-        title={t('deviceDeleteConfirmTitle')}
-        confirmVariant="danger"
-        confirmLabel={t('proxyDelete')}
-        cancelLabel={t('cancel')}
-        confirmLoading={busyKey === 'del_device'}
-        onConfirm={async () => {
-          const target = deleteDeviceTarget
-          if (!target) return
-          const ok = await runAction('del_device', () =>
-            api.deleteDevice(target.id, true, { detachAccounts: detachAccountsOnDelete }),
-          )
-          if (ok) setDeleteDeviceTarget(null)
-        }}
-      >
-        <div className="omnimux-social-kv-list">
-          <p className="omnimux-social-subline">{t('deviceDeleteConfirmDesc')}</p>
-          {Number(deleteDeviceTarget?.boundAccountCount || 0) > 0 && (
-            <div className="omnimux-social-inline-switch-wrap">
-              <span>
-                {t('deviceDeleteDetachLabel').replace('{n}', String(deleteDeviceTarget.boundAccountCount))}
-              </span>
-              <Button
-                variant="ghost"
-                size="xs"
-                staticScale
-                className="omnimux-social-switch"
-                role="switch"
-                aria-checked={detachAccountsOnDelete}
-                aria-label={t('deviceDeleteDetachLabel').replace('{n}', String(deleteDeviceTarget.boundAccountCount))}
-                onClick={() => setDetachAccountsOnDelete((v) => !v)}
-              >
-                <span className="omnimux-social-switch-thumb" />
-              </Button>
-            </div>
-          )}
-        </div>
-      </ConfirmModal>
+
+
+
+
     </>
   )
 }

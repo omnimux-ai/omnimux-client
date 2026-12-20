@@ -7,6 +7,7 @@ import {
   isRouteReasoningCompatible,
   modelSupportsReasoningEffort,
   modelSupportsRequestReasoningEffort,
+  resolveComposerMaxTokens,
   sameModelList,
   sanitizeReasoningEfforts,
 } from './composer-list.js'
@@ -281,5 +282,48 @@ describe('reasoning effort sanitization & compatibility', () => {
     assert.equal(modelSupportsRequestReasoningEffort(gemini38, 'high'), true)
     assert.equal(modelSupportsRequestReasoningEffort(gemini38, 'max'), false)
     assert.equal(modelSupportsRequestReasoningEffort(gemini38, 'off'), false)
+  })
+})
+
+describe('resolveComposerMaxTokens', () => {
+  it('bounds capability maxOutputTokens per window tier so compaction thresholds stay healthy', () => {
+    const cases = [
+      { id: '128k-64k', cw: 128_000, maxOut: 65_536, expectedMaxTokens: 25_600 },
+      { id: '200k-64k', cw: 200_000, maxOut: 64_000, expectedMaxTokens: 32_768 },
+      { id: '202k-131k', cw: 202_752, maxOut: 131_072, expectedMaxTokens: 32_768 },
+      { id: '262k-262k', cw: 262_144, maxOut: 262_144, expectedMaxTokens: 32_768 },
+      { id: '272k-128k', cw: 272_000, maxOut: 128_000, expectedMaxTokens: 32_768 },
+      { id: '1m-64k', cw: 1_048_576, maxOut: 65_536, expectedMaxTokens: 65_536 },
+      { id: '1m-262k', cw: 1_048_576, maxOut: 262_144, expectedMaxTokens: 65_536 },
+      { id: '1m-384k', cw: 1_000_000, maxOut: 384_000, expectedMaxTokens: 65_536 },
+    ]
+    const headroomTokens = 24_576
+    const retainRatio = 0.16
+
+    for (const item of cases) {
+      const resolved = resolveComposerMaxTokens(item.maxOut, item.cw)
+      assert.equal(resolved, item.expectedMaxTokens, item.id)
+      assert.ok(resolved <= item.maxOut, `${item.id}: must not exceed capability`)
+      const messageBudget = item.cw - resolved
+      assert.ok(messageBudget > 0, `${item.id}: positive messageBudget`)
+      const thresholdTokens = Math.floor(Math.min(item.cw * 0.8, messageBudget - headroomTokens))
+      const retainTokens = Math.floor(messageBudget * retainRatio)
+      assert.ok(thresholdTokens > retainTokens, `${item.id}: threshold must exceed retain`)
+      assert.ok(thresholdTokens >= Math.floor(item.cw * 0.6), `${item.id}: threshold >= 60% of window (${thresholdTokens})`)
+    }
+
+    assert.equal(resolveComposerMaxTokens(262_144, undefined), 32_768)
+    assert.equal(resolveComposerMaxTokens(undefined, 1_000_000), undefined)
+    assert.equal(resolveComposerMaxTokens(0, 1_000_000), undefined)
+
+    const composed = composeComposerModels({
+      hubText: [
+        { id: 'gpt-5.5', label: 'GPT 5.5', executionProfile: { contextWindowTokens: 272_000, maxOutputTokens: 128_000 } },
+        { id: 'shipped-200k', label: 'Shipped', executionProfile: { maxOutputTokens: 128_000 } },
+      ],
+      shippedModels: [{ id: 'shipped-200k', name: 'Shipped 200K', contextWindow: 200_000 }],
+    })
+    assert.equal(composed.find((row) => row.id === 'gpt-5.5')?.maxTokens, 32_768)
+    assert.equal(composed.find((row) => row.id === 'shipped-200k')?.maxTokens, 32_768)
   })
 })

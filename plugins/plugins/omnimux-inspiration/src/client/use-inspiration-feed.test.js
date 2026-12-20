@@ -811,7 +811,8 @@ describe('formatPlatformName', () => {
   })
 
   it('keeps the first-letter rule for self-registered platforms', () => {
-    assert.equal(formatPlatformName('bilibili'), 'Bilibili')
+    assert.equal(formatPlatformName('bilibili'), '哔哩哔哩')
+    assert.equal(formatPlatformName('vimeo'), 'Vimeo')
     assert.equal(formatPlatformName(''), '')
     assert.equal(formatPlatformName(undefined), '')
   })

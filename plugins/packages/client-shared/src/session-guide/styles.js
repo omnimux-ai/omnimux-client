@@ -2373,6 +2373,13 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
   border-bottom:1px solid transparent;
   transition:border-color 200ms ease-out, box-shadow 200ms ease-out;
 }
+@media (prefers-reduced-transparency: reduce) {
+  .omnimux-trending-sticky-header {
+    background:var(--dsw-alias-bg-base);
+    -webkit-backdrop-filter:none;
+    backdrop-filter:none;
+  }
+}
 /* 边缘柔化：吸顶栏与卡片之间不留硬切线，只做 12px 的渐隐过渡 */
 .omnimux-trending-sticky-header::after {
   content:''; position:absolute; left:0; right:0; top:100%; height:12px;

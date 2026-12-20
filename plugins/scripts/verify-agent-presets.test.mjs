@@ -321,5 +321,7 @@ test('omni-agent disables extra synchronous compaction retries via compactionRet
     ok(basic, `${label} must declare compaction-basic inside compaction group`)
     equal(basic.name, '@deepseek-ai/dsh-compaction-basic', `${label} compaction-basic must keep official package name`)
     equal(basic.config?.compactionRetries, 0, `${label} compaction-basic must configure compactionRetries: 0`)
+    equal(basic.config?.headroomTokens, 24576, `${label} compaction-basic must configure headroomTokens: 24576`)
+    equal(basic.config?.maxTokens, 24576, `${label} compaction-basic must configure maxTokens: 24576`)
   }
 })

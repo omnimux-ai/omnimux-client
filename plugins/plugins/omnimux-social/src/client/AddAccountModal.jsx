@@ -14,6 +14,8 @@ export function AddAccountModal({
   devices = [],
   accounts = [],
   deviceToolchain = null,
+  initialRuntimeKind = 'browser',
+  initialDeviceId = '',
   onReloadDevices,
   onOpenDeviceScreen,
   t,
@@ -64,8 +66,8 @@ export function AddAccountModal({
   useEffect(() => {
     if (open) {
       setMode('login')
-      setRuntimeKind('browser')
-      setDeviceId(devices[0]?.id || '')
+      setRuntimeKind(initialRuntimeKind === 'device' ? 'device' : 'browser')
+      setDeviceId(initialDeviceId || devices[0]?.id || '')
       setConnectModalOpen(false)
       setPlatform('tiktok')
       setHandle('')
@@ -100,7 +102,7 @@ export function AddAccountModal({
   const deviceOptions = devices.length > 0
     ? devices.map((d) => ({
         value: d.id,
-        label: `${d.name || d.model || d.id} (${d.transport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')})`,
+        label: `${d.name || d.model || d.id} (${d.transport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')})${d.maintenance ? ` (${t('deviceStatusMaintenance')})` : ''}`,
       }))
     : [{ value: '', label: t('deviceNoneConnected') }]
 
@@ -465,6 +467,16 @@ export function AddAccountModal({
             </div>
           )}
 
+          {runtimeKind === 'device' && selectedDevice?.maintenance && (
+            <div className="omnimux-social-notice" data-tone="warn">
+              <span>
+                {selectedDevice.maintenanceReason
+                  ? `${t('deviceStatusMaintenance')}: ${selectedDevice.maintenanceReason}`
+                  : t('deviceMaintenanceAddWarn')}
+              </span>
+            </div>
+          )}
+
           {busyConflict && (
             <div className="omnimux-social-notice" role="alert">
               <div className="omnimux-social-notice-col">
@@ -582,6 +594,7 @@ export function AddAccountModal({
         open={connectModalOpen}
         onClose={() => setConnectModalOpen(false)}
         toolchain={deviceToolchain}
+        existingDevices={devices}
         onNotify={onNotify}
         onConnected={async (res) => {
           if (res?.device?.id) setDeviceId(res.device.id)

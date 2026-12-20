@@ -184,6 +184,9 @@ export function createAccountActions({
         deviceWdaPort: device?.wdaPort || null,
         deviceStatus: device?.status || null,
         deviceWdaReady: Boolean(device?.wdaReady),
+        deviceMaintenance: Boolean(device?.maintenance),
+        deviceMaintenanceReason: device?.maintenanceReason || null,
+        deviceGroup: device?.group || 'default',
         deviceNetworkNote: device?.networkNote || null,
         deviceExitTag: device?.exitTag || null,
         deviceLeaseAccountId: lease?.accountId || null,
@@ -377,6 +380,16 @@ export function createAccountActions({
           }
           if (caller === 'agent') {
             await ctx.assertDeviceIdsUsableForCaller([acc.deviceId], caller)
+          }
+          const boundDevice = devicesStore ? await devicesStore.getById(acc.deviceId) : null
+          if (boundDevice?.maintenance === true) {
+            throw new SocialError(
+              'device-in-maintenance',
+              boundDevice.maintenanceReason
+                ? `设备「${boundDevice.name || boundDevice.id}」处于维护模式（${boundDevice.maintenanceReason}），请先解除维护后再打开账号环境`
+                : `设备「${boundDevice.name || boundDevice.id}」处于维护模式，请先解除维护后再打开账号环境`,
+              { deviceId: boundDevice.id, accountId: acc.id },
+            )
           }
           deviceDriver.acquireLease({
             deviceId: acc.deviceId,

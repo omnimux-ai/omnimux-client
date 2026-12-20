@@ -1,7 +1,7 @@
 /**
  * scripts/scan-ui-gates.test.mjs
  * Test Suite for Static UI Gate Scanner (scripts/scan-ui-gates.mjs)
- * Contract: docs/system_design.md (T04), design.md (L1)
+ * Contract: docs/system_design.md (T04), DESIGN.md (L1)
  */
 
 import { describe, it } from 'node:test'

@@ -325,7 +325,7 @@ export function InspirationInlineImportDialog({ open, t, onClose, onImported, on
         )
       )}
     >
-      <form className="omnimux-inspiration-import-body" onSubmit={handleSubmit}>
+      <form className="omnimux-inspiration-import-body" noValidate onSubmit={handleSubmit}>
         {error ? <div className="omnimux-inspiration-error-text" role="alert">{error}</div> : null}
         {notice ? (
           <div className="omnimux-inspiration-import-notice" role="status">

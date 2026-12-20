@@ -92,6 +92,37 @@ describe('tools-schema helpers', () => {
     assert.doesNotThrow(() => validateValue({ type: 'split_clip', clipId: 'c1', atSec: 1.5 }, editUnion, 'op'))
     assert.throws(() => validateValue({ type: 'unsupported_op' }, editUnion, 'op'), ClipDomainError)
   })
+
+  it('keeps clip_edit published schema compact while still validating operations strictly at runtime', async () => {
+    const tools = createClipTools({
+      store: { paths: { rootDir: '/tmp/clip-r' } },
+      mediaNotes: {},
+      mediaIndex: {},
+    })
+    const clipEdit = tools.find((t) => t.name === 'clip_edit')
+    assert.ok(clipEdit)
+    const serializedChars = JSON.stringify({
+      name: clipEdit.name,
+      description: clipEdit.description,
+      parameters: clipEdit.parameters,
+    }).length
+    assert.ok(serializedChars <= 3000, `clip_edit schema exceeded 3000 chars budget: ${serializedChars}`)
+
+    await assert.rejects(
+      () => clipEdit.execute({
+        description: 'bad field check',
+        operations: [{ type: 'split_clip', clipId: 'c1', atSec: 1.5, unexpectedField: true }],
+      }, {}),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+    )
+    await assert.rejects(
+      () => clipEdit.execute({
+        description: 'motion expression check',
+        operations: [{ type: 'split_clip', clipId: 'c1', atSec: 1.5, sourceCode: 'alert(1)' }],
+      }, {}),
+      (err) => err instanceof ClipDomainError && err.code === 'motion-expression-denied',
+    )
+  })
 })
 
 describe('tools-receipts validators', () => {

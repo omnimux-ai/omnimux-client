@@ -120,4 +120,40 @@ describe('WorkbenchMailbox', () => {
     assert.equal(freshest.sessionId, 'ses_b')
     assert.equal(freshest.uiContext.surface.tabId, 'omnimux-workflow:canvas')
   })
+
+  it('notifies onViewportUpdate listeners without emitting SSE and isolates listener errors', () => {
+    const bus = createHubEventBus()
+    const emitted = []
+    bus.subscribe((ev) => emitted.push(ev))
+
+    const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+    const seen = []
+    const offGood = mailbox.onViewportUpdate((env) => {
+      seen.push(env?.surface?.tabId ?? null)
+    })
+    mailbox.onViewportUpdate(() => {
+      throw new Error('listener-boom')
+    })
+
+    const res1 = mailbox.updateViewport({
+      schemaVersion: 1,
+      ok: true,
+      capturedAt: Date.now(),
+      sessionId: 'ses_v1',
+      surface: { tabId: 'omnimux-clip:studio', panelOpen: true },
+    })
+    assert.equal(res1.ok, true)
+    assert.deepEqual(seen, ['omnimux-clip:studio'])
+    assert.deepEqual(emitted, [])
+
+    offGood()
+    mailbox.updateViewport({
+      schemaVersion: 1,
+      ok: true,
+      capturedAt: Date.now(),
+      sessionId: 'ses_v1',
+      surface: { tabId: 'omnimux-assets:library', panelOpen: true },
+    })
+    assert.deepEqual(seen, ['omnimux-clip:studio'])
+  })
 })

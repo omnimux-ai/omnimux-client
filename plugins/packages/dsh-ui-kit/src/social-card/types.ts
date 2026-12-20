@@ -19,6 +19,8 @@ export type SocialCardPlatform =
   | "bilibili"
   | "xiaohongshu"
   | "douyin"
+  | "kuaishou"
+  | "wechat-channels"
   | "threads"
   | "linkedin"
   | "substack"

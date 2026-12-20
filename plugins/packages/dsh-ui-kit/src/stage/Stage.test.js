@@ -528,6 +528,15 @@ describe('StageContainer & StageHeader/PageHeader components', () => {
     }
   })
 
+  it('PageHeader supports opt-in glass surface with L1 material tokens and data attribute', () => {
+    const src = readFileSync(join(here, 'PageHeader.tsx'), 'utf8')
+    const css = readFileSync(join(here, 'PageHeader.module.css'), 'utf8')
+    assert.match(src, /surface\?:\s*PageHeaderSurface/)
+    assert.match(src, /data-omnimux-surface=\{isGlass \? L1_SURFACE_VALUE : undefined\}/)
+    assert.match(css, /\.glass\s*\{[^}]*var\(--omnimux-surface-l1-bg\)/s)
+    assert.match(css, /\.glass\s*\{[^}]*var\(--omnimux-surface-l1-backdrop\)/s)
+  })
+
   it('StageHeader forwards to PageHeader for backward compatibility', () => {
     const src = readFileSync(join(here, 'StageHeader.tsx'), 'utf8')
     assert.match(src, /PageHeader/, 'StageHeader must forward to PageHeader')

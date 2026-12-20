@@ -26,12 +26,13 @@ export type { CompatIconProps } from "./icons/compat-icons.tsx";
 export { ComposerCard } from "./composer/ComposerCard.tsx";
 export type {
   ComposerCardProps,
+  ComposerCardSurface,
   ComposerPrimaryAction,
   ComposerPrimaryActionMode,
 } from "./composer/ComposerCard.tsx";
 
 export { Button, IconButton } from "./button/Button.tsx";
-export type { ButtonProps, ButtonSize, ButtonVariant, IconButtonProps } from "./button/Button.tsx";
+export type { ButtonProps, ButtonShape, ButtonSize, ButtonVariant, IconButtonProps } from "./button/Button.tsx";
 
 export { CopyButton } from "./button/CopyButton.tsx";
 export type { CopyButtonProps, CopyState } from "./button/CopyButton.tsx";
@@ -112,7 +113,7 @@ export { StageHeader } from "./stage/StageHeader.tsx";
 export type { StageHeaderProps } from "./stage/StageHeader.tsx";
 
 export { PageHeader } from "./stage/PageHeader.tsx";
-export type { PageHeaderProps, PageHeaderTabItem } from "./stage/PageHeader.tsx";
+export type { PageHeaderProps, PageHeaderSurface, PageHeaderTabItem } from "./stage/PageHeader.tsx";
 
 export { Tabs } from "./tabs/Tabs.tsx";
 export type { TabsProps, TabsVariant } from "./tabs/Tabs.tsx";
@@ -159,3 +160,36 @@ export { ensureMotionTokens, MOTION_TOKENS_CSS, MOTION_VARS } from "./motion/tok
 export { getPrefersReducedMotion, usePrefersReducedMotion } from "./motion/usePrefersReducedMotion.ts";
 export { usePresence } from "./motion/usePresence.ts";
 export type { PresencePhase, PresenceState } from "./motion/usePresence.ts";
+
+export {
+  ACCENT_CHANGE_EVENT,
+  ACCENT_DATA_ATTR,
+  ACCENT_PRESET_IDS,
+  ACCENT_PRESETS,
+  ACCENT_STORAGE_KEY,
+  ACCENT_TOKENS_CSS,
+  applyAccentPreset,
+  DEFAULT_ACCENT_PRESET,
+  ensureAccentTokens,
+  initAccentPreference,
+  isAccentPresetId,
+  normalizeAccentPreset,
+  readAccentPreset,
+  subscribeAccentPreset,
+} from "./theme/accent.ts";
+export type {
+  AccentPalette,
+  AccentPresetId,
+  AccentPresetSpec,
+  AccentStorageLike,
+  AccentTargetLike,
+  ApplyAccentOptions,
+} from "./theme/accent.ts";
+
+export {
+  ensureMaterialTokens,
+  L1_SURFACE_ATTR,
+  L1_SURFACE_VALUE,
+  MATERIAL_TOKENS_CSS,
+  MATERIAL_VARS,
+} from "./theme/materials.ts";

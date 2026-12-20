@@ -333,7 +333,7 @@ describe('createSocialFetcher — cloud contract and differentiated failures', (
       () => socialFetcher({ platform: 'facebook', capability: 'video', url: 'https://www.facebook.com/watch/?v=123456789' }),
       (err) => {
         assert.match(err.message, /Facebook 暂不支持云端解析/)
-        assert.match(err.message, /请改用受支持平台（TikTok \/ Instagram \/ YouTube \/ X）的链接导入/)
+        assert.match(err.message, /请改用受支持平台（TikTok \/ Instagram \/ YouTube \/ X \/ 抖音 \/ 小红书 \/ 快手 \/ 哔哩哔哩 \/ 微信视频号）的链接导入/)
         // No import path accepts a bare media URL, so the message must not offer one.
         assert.doesNotMatch(err.message, /公开直链/)
         return true
@@ -353,7 +353,7 @@ describe('createSocialFetcher — cloud contract and differentiated failures', (
       () => socialFetcher({ platform: 'threads', capability: 'video', url: 'https://www.threads.net/@a/post/xyz' }),
       (err) => {
         assert.match(err.message, /Threads 暂不支持云端解析/)
-        assert.match(err.message, /请改用受支持平台（TikTok \/ Instagram \/ YouTube \/ X）的链接导入/)
+        assert.match(err.message, /请改用受支持平台（TikTok \/ Instagram \/ YouTube \/ X \/ 抖音 \/ 小红书 \/ 快手 \/ 哔哩哔哩 \/ 微信视频号）的链接导入/)
         assert.doesNotMatch(err.message, /公开直链/)
         return true
       },
@@ -395,9 +395,9 @@ describe('createSocialFetcher — cloud contract and differentiated failures', (
     })
 
     await assert.rejects(
-      () => socialFetcher({ platform: 'bilibili', capability: 'video', url: 'https://www.bilibili.com/video/BV1' }),
+      () => socialFetcher({ platform: 'vimeo', capability: 'video', url: 'https://vimeo.com/123456' }),
       (err) => {
-        assert.match(err.message, /bilibili 暂不支持云端解析/)
+        assert.match(err.message, /vimeo 暂不支持云端解析/)
         assert.match(err.message, /TikTok \/ Instagram \/ YouTube \/ X/)
         assert.doesNotMatch(err.message, /unsupported social data pair/)
         return true
@@ -1325,5 +1325,59 @@ describe('TikTok photo carousel & cloud catalog localization (#454)', () => {
 
     assert.equal(res.status, 502)
     assert.match(String(res.body.error || ''), /拒绝下载本机\/内网地址/)
+  })
+
+  it('imports wechat-channels, douyin, xiaohongshu, kuaishou, bilibili and share copy via signed /api/research/v1/media (#1075)', async () => {
+    const MP4_BYTES = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 0x00, 0x00, 0x00, 0x00])
+    for (const [input, expectedPlatform] of [
+      ['https://weixin.qq.com/sph/AB6yttD4dj', 'wechat-channels'],
+      ['分享给你这个视频号 https://weixin.qq.com/sph/XY9123abcd ！', 'wechat-channels'],
+      ['https://www.kuaishou.com/short-video/3xabcde987654', 'kuaishou'],
+      ['https://www.bilibili.com/video/BV1xx411c7mD?p=2', 'bilibili'],
+      ['https://www.douyin.com/video/7321234567890123456', 'douyin'],
+      ['https://www.xiaohongshu.com/explore/66abcdef0123456789abcdef', 'xiaohongshu'],
+    ]) {
+      const seenFetch = []
+      const socialFetcher = createSocialFetcher({
+        resolveSocialData: () => ({
+          async fetch({ platform, capability, url }) {
+            seenFetch.push({ platform, capability, url })
+            return {
+              platform,
+              capability,
+              source: 'research-video',
+              data: {
+                platform,
+                title: `测试 ${platform} 视频`,
+                text: `正文 ${platform}`,
+                cover_url: `https://omnimux.ai/api/research/v1/media?p=${platform}&t=image&s=cov`,
+                download_url: `https://omnimux.ai/api/research/v1/media?p=${platform}&t=video&s=vid`,
+                stream_url: `https://omnimux.ai/api/research/v1/media?p=${platform}&t=video&s=vid`,
+              },
+            }
+          },
+        }),
+        fallback: async () => null,
+      })
+
+      const { res } = await importUrl({
+        socialFetcher,
+        paths,
+        url: input,
+        fetcher: async (target) => ({
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => (String(target).includes('t=image') ? JPEG_BYTES : MP4_BYTES),
+        }),
+      })
+
+      assert.equal(res.status, 200, input)
+      assert.equal(res.body.data.import_status, 'ready', input)
+      assert.equal(res.body.data.source_platform, expectedPlatform, input)
+      assert.equal(seenFetch.length, 1, input)
+      assert.equal(seenFetch[0].platform, expectedPlatform, input)
+      assert.match(String(res.body.data.local_paths?.video || ''), /\.mp4$/)
+      assert.match(String(res.body.data.local_paths?.cover || ''), /\.jpe?g$/)
+    }
   })
 })

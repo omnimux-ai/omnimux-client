@@ -5,9 +5,11 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { IOS_PLATFORM_BUNDLE_IDS } from '../constants.js'
 import { SocialError } from '../errors.js'
-import { checkIosHostToolchain, discoverLocalIosDevices } from './ios-discovery.js'
+import { buildFiveStepDiagnostics } from './diagnostics.js'
+import { checkIosHostToolchain, discoverLocalIosDevices, resolvePrivateLanHost, validateDevicePort, validateLanHost } from './ios-discovery.js'
 import { createIosObserveAndBatch } from './ios-observe-batch.js'
 import { createWdaClient, isLikelyWdaStatus } from './ios-wda-client.js'
+import { createDeviceLeaseManager } from './lease-manager.js'
 
 const COMMON_WDA_PROBE_PORTS = Object.freeze([8100, 8101, 8200])
 
@@ -45,12 +47,12 @@ export function createIosDeviceDriver({
   fetchImpl = fetch,
   lookupImpl,
   wdaClientFactory = createWdaClient,
+  leaseManager = createDeviceLeaseManager(),
   logger,
 } = {}) {
   const usbTunnels = new Map()
   const tunnelLocks = new Map()
   const clients = new Map()
-  const leases = new Map()
   let disposed = false
 
   const observeBatch = createIosObserveAndBatch({
@@ -65,168 +67,22 @@ export function createIosDeviceDriver({
     logger,
   })
 
-  function getLease(deviceId) {
-    return leases.get(deviceId) || null
-  }
-
-  function getAllLeases() {
-    return Object.fromEntries([...leases.entries()])
-  }
-
-  function normalizeCallerRole(caller) {
-    if (caller === 'agent') return 'agent'
-    if (caller === 'automation') return 'automation'
-    return 'ui'
-  }
-
-  function acquireLease({ deviceId, accountId, purpose = 'interactive', forceSwitch = false, allowDowngrade = false, caller = 'ui' } = {}) {
-    if (!deviceId) throw new SocialError('invalid-input', 'deviceId is required for device lease')
-    if (!accountId) throw new SocialError('invalid-input', 'accountId is required for device lease')
-    const callerRole = normalizeCallerRole(caller)
-    const cur = leases.get(deviceId)
-    if (cur) {
-      if (cur.purpose === 'publish' && cur.accountId !== accountId) {
-        throw new SocialError(
-          'device-busy',
-          `设备正在执行账号 ${cur.accountId} 的发布任务，当前不可切换占用`,
-          { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
-        )
-      }
-      if (callerRole === 'automation') {
-        if (cur.purpose === 'publish') {
-          throw new SocialError(
-            'device-busy',
-            `设备正在执行账号 ${cur.accountId} 的发布任务，当前不可执行自动化任务`,
-            { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
-          )
-        }
-        if (cur.ownerCaller === 'ui') {
-          throw new SocialError(
-            'device-busy',
-            `设备当前由账号 ${cur.accountId} 的用户界面交互占用，自动化任务不可抢占`,
-            { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
-          )
-        }
-        if (cur.purpose === 'automation') {
-          throw new SocialError(
-            'device-busy',
-            `设备正在执行账号 ${cur.accountId} 的自动化任务，不可并发占用`,
-            { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
-          )
-        }
-      }
-      if (callerRole === 'agent' && cur.purpose === 'automation') {
-        throw new SocialError(
-          'device-busy',
-          `设备正在执行账号 ${cur.accountId} 的自动化任务，AI 不可抢占控制`,
-          { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
-        )
-      }
-      if (cur.accountId !== accountId) {
-        if (callerRole === 'agent' && cur.ownerCaller === 'ui') {
-          throw new SocialError(
-            'device-busy',
-            `设备当前由账号 ${cur.accountId} 的用户界面交互占用，AI 不可切换占用`,
-            { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
-          )
-        }
-        if (!forceSwitch) {
-          throw new SocialError(
-            'device-busy',
-            `设备正被账号 ${cur.accountId} 占用，请确认是否切换接管该设备`,
-            { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: true },
-          )
-        }
-      } else if (cur.purpose === 'automation' && callerRole === 'ui' && !forceSwitch) {
-        throw new SocialError(
-          'device-busy',
-          `设备正在执行账号 ${cur.accountId} 的自动化任务，请确认是否中断切换控制`,
-          { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: true },
-        )
-      }
-    }
-    const nextPurpose =
-      cur && cur.accountId === accountId && cur.purpose === 'publish' && !allowDowngrade
-        ? 'publish'
-        : purpose
-    const nextOwnerCaller =
-      cur && cur.accountId === accountId && cur.ownerCaller === 'ui'
-        ? 'ui'
-        : callerRole
-    const next = {
-      deviceId,
-      accountId,
-      purpose: nextPurpose,
-      ownerCaller: nextOwnerCaller,
-      acquiredAt: cur && cur.accountId === accountId && cur.purpose === nextPurpose ? cur.acquiredAt : new Date().toISOString(),
-    }
-    leases.set(deviceId, next)
-    return next
-  }
-
-  function releaseLease({ deviceId, accountId, caller = 'ui' } = {}) {
-    if (!deviceId) return { released: false }
-    const cur = leases.get(deviceId)
-    if (!cur) return { released: false }
-    const callerRole = normalizeCallerRole(caller)
-    if (callerRole === 'agent') {
-      if (!accountId || typeof accountId !== 'string' || !accountId.trim()) {
-        throw new SocialError('invalid-input', 'accountId is required when releasing a device lease as an agent')
-      }
-      if (cur.purpose === 'publish') {
-        throw new SocialError('device-busy', '设备正在执行发布任务，AI 不可提前释放发布租约')
-      }
-      if (cur.purpose === 'automation') {
-        throw new SocialError('device-busy', '设备正在执行自动化任务，AI 不可提前释放自动化租约')
-      }
-      if (cur.ownerCaller === 'ui') {
-        throw new SocialError('device-busy', '设备当前由用户界面持有，AI 不可释放用户租约')
-      }
-      if (cur.accountId !== accountId.trim()) {
-        return { released: false, reason: 'held_by_other_account', holder: cur.accountId }
-      }
-    } else if (callerRole === 'automation') {
-      if (!accountId || typeof accountId !== 'string' || !accountId.trim()) {
-        throw new SocialError('invalid-input', 'accountId is required when releasing an automation device lease')
-      }
-      if (cur.purpose === 'publish') {
-        throw new SocialError('device-busy', '设备正在执行发布任务，自动化不可释放发布租约')
-      }
-      if (cur.ownerCaller === 'ui') {
-        throw new SocialError('device-busy', '设备当前由用户界面持有，自动化不可释放用户租约')
-      }
-      if (cur.purpose !== 'automation') {
-        return { released: false, reason: 'not_automation_lease', holder: cur.accountId, purpose: cur.purpose }
-      }
-      if (cur.accountId !== accountId.trim()) {
-        return { released: false, reason: 'held_by_other_account', holder: cur.accountId }
-      }
-    } else if (accountId && cur.accountId !== accountId) {
-      return { released: false, reason: 'held_by_other_account', holder: cur.accountId }
-    }
-    leases.delete(deviceId)
-    return { released: true, previous: cur }
-  }
-
-  function releaseLeasesForAccount(accountId) {
-    if (!accountId) return 0
-    let count = 0
-    for (const [deviceId, cur] of leases.entries()) {
-      if (cur.accountId === accountId) {
-        leases.delete(deviceId)
-        count += 1
-      }
-    }
-    return count
-  }
+  const {
+    getLease,
+    getAllLeases,
+    acquireLease,
+    releaseLease,
+    releaseLeasesForAccount,
+  } = leaseManager
 
   function clientFor(device) {
-    const key = `${device.id}:${device.host}:${device.wdaPort}:${device.mjpegPort}`
+    const resolvedHost = device.transport === 'usb' ? '127.0.0.1' : (device.host || '127.0.0.1')
+    const key = `${device.id}:${device.transport}:${resolvedHost}:${device.wdaPort}:${device.mjpegPort}`
     if (!clients.has(key)) {
       clients.set(
         key,
         wdaClientFactory({
-          host: device.host || '127.0.0.1',
+          host: resolvedHost,
           wdaPort: device.wdaPort || 8100,
           mjpegPort: device.mjpegPort || 9100,
           fetchImpl,
@@ -365,6 +221,7 @@ export function createIosDeviceDriver({
     let locked = null
     let screenInfo = null
     let activeApp = null
+    let batteryInfo = null
     let wdaError = null
     let primaryErrCode = null
 
@@ -374,9 +231,27 @@ export function createIosDeviceDriver({
         throw new SocialError('wda-unavailable', 'Endpoint did not return a valid WebDriverAgent status')
       }
       wdaStatus = candidateStatus
-      locked = await client.isLocked().catch(() => null)
-      screenInfo = await client.getScreenInfo().catch(() => null)
-      activeApp = await client.getActiveApp().catch(() => null)
+      const [lockedRes, screenRes, activeRes, batteryRes] = await Promise.all([
+        client.isLocked().catch((err) => {
+          logger?.warn?.('omnimux-social: wda isLocked fallback', { deviceId: device.id, error: err?.message })
+          return null
+        }),
+        client.getScreenInfo().catch((err) => {
+          logger?.warn?.('omnimux-social: wda getScreenInfo fallback', { deviceId: device.id, error: err?.message })
+          return null
+        }),
+        client.getActiveApp().catch((err) => {
+          logger?.warn?.('omnimux-social: wda getActiveApp fallback', { deviceId: device.id, error: err?.message })
+          return null
+        }),
+        typeof client.getBatteryInfo === 'function'
+          ? client.getBatteryInfo()
+          : Promise.resolve(null),
+      ])
+      locked = lockedRes
+      screenInfo = screenRes
+      activeApp = activeRes
+      batteryInfo = batteryRes
     } catch (err) {
       primaryErrCode = err?.code || null
       wdaError = err instanceof Error ? err.message : String(err)
@@ -433,9 +308,16 @@ export function createIosDeviceDriver({
             client = clientFor(activeDevice)
             wdaStatus = hit.statusPayload
             wdaError = null
-            locked = await client.isLocked().catch(() => null)
-            screenInfo = await client.getScreenInfo().catch(() => null)
-            activeApp = await client.getActiveApp().catch(() => null)
+            const [lockedRes, screenRes, activeRes, batteryRes] = await Promise.all([
+              client.isLocked().catch(() => null),
+              client.getScreenInfo().catch(() => null),
+              client.getActiveApp().catch(() => null),
+              typeof client.getBatteryInfo === 'function' ? client.getBatteryInfo() : Promise.resolve(null),
+            ])
+            locked = lockedRes
+            screenInfo = screenRes
+            activeApp = activeRes
+            batteryInfo = batteryRes
           }
         }
       } else if (device.transport === 'usb' && toolchain.supported && discoveredMatch?.tunnelIpAddress) {
@@ -458,9 +340,16 @@ export function createIosDeviceDriver({
             if (isLikelyWdaStatus(wdaStatus)) {
               detectedDeviceWdaPort = hit.candPort
               wdaError = null
-              locked = await client.isLocked().catch(() => null)
-              screenInfo = await client.getScreenInfo().catch(() => null)
-              activeApp = await client.getActiveApp().catch(() => null)
+              const [lockedRes, screenRes, activeRes, batteryRes] = await Promise.all([
+                client.isLocked().catch(() => null),
+                client.getScreenInfo().catch(() => null),
+                client.getActiveApp().catch(() => null),
+                typeof client.getBatteryInfo === 'function' ? client.getBatteryInfo() : Promise.resolve(null),
+              ])
+              locked = lockedRes
+              screenInfo = screenRes
+              activeApp = activeRes
+              batteryInfo = batteryRes
             } else {
               wdaStatus = null
             }
@@ -471,6 +360,11 @@ export function createIosDeviceDriver({
         }
       }
     }
+
+    const batteryLevel =
+      typeof batteryInfo?.level === 'number' && Number.isFinite(batteryInfo.level)
+        ? batteryInfo.level
+        : null
 
     const wdaReady = Boolean(wdaStatus)
     let status = 'offline'
@@ -503,8 +397,10 @@ export function createIosDeviceDriver({
     const updated = await devicesStore.update(device.id, {
       status,
       wdaReady,
+      activeBackend: 'wda_direct',
       lastCheckedAt: checkedAt,
       lastError: problem,
+      ...(batteryLevel !== null ? { batteryLevel } : {}),
       ...(detectedHost ? { host: detectedHost } : {}),
       ...(detectedWdaPort ? { wdaPort: detectedWdaPort } : {}),
       ...(detectedDeviceWdaPort ? { deviceWdaPort: detectedDeviceWdaPort } : {}),
@@ -522,6 +418,7 @@ export function createIosDeviceDriver({
       locked,
       screenInfo,
       activeApp,
+      batteryLevel: batteryLevel ?? updated.batteryLevel ?? null,
       lease: getLease(device.id),
       problem,
     }
@@ -537,21 +434,9 @@ export function createIosDeviceDriver({
 
   async function disconnect(deviceId, { caller = 'ui', force = false } = {}) {
     const device = await devicesStore.getById(deviceId)
-    const cur = leases.get(device.id)
-    const callerRole = normalizeCallerRole(caller)
-    if (cur && !force) {
-      if (cur.purpose === 'publish') {
-        throw new SocialError('device-busy', `设备正在执行账号 ${cur.accountId} 的发布任务，当前不可断开连接`)
-      }
-      if (callerRole === 'agent' && cur.purpose === 'automation') {
-        throw new SocialError('device-busy', '设备正在执行自动化任务，AI 不可断开设备连接')
-      }
-      if (callerRole === 'agent' && cur.ownerCaller === 'ui') {
-        throw new SocialError('device-busy', '设备当前由用户界面持有，AI 不可断开设备连接')
-      }
-    }
+    leaseManager.assertCanDisconnect(device.id, { caller, force })
     await stopUsbTunnels(device.id)
-    leases.delete(device.id)
+    leaseManager.deleteLease(device.id)
     observeBatch.clearDeviceState(device.id)
     const updated = await devicesStore.update(device.id, { status: 'offline', wdaReady: false })
     return { ok: true, device: updated }
@@ -747,6 +632,139 @@ export function createIosDeviceDriver({
     })
   }
 
+  async function getTunnelStatus(deviceId) {
+    const device = await devicesStore.getById(deviceId)
+    if (device.transport !== 'usb') {
+      return {
+        ok: true,
+        deviceId: device.id,
+        transport: device.transport,
+        applicable: false,
+        wdaAlive: false,
+        mjpegAlive: false,
+        wdaPort: device.wdaPort || 8100,
+        mjpegPort: device.mjpegPort || 9100,
+      }
+    }
+    const entry = usbTunnels.get(device.id) || null
+    const wdaAlive = Boolean(entry?.wdaChild && !entry.wdaChild.killed && entry.wdaChild.exitCode === null)
+    const mjpegAlive = Boolean(entry?.mjpegChild && !entry.mjpegChild.killed && entry.mjpegChild.exitCode === null)
+    return {
+      ok: true,
+      deviceId: device.id,
+      transport: 'usb',
+      applicable: true,
+      wdaAlive,
+      mjpegAlive,
+      wdaPort: entry?.wdaPort || device.wdaPort || 8100,
+      mjpegPort: entry?.mjpegPort || device.mjpegPort || 9100,
+      udid: entry?.udid || device.udid || null,
+    }
+  }
+
+  async function probeEndpoint({ transport = 'wifi', host, wdaPort = 8100, mjpegPort = 9100 } = {}) {
+    const normalizedTransport = String(transport || 'wifi').trim().toLowerCase() || 'wifi'
+    const validHost = validateLanHost(host || '')
+    const { resolvedIp } = await resolvePrivateLanHost(validHost, { lookupImpl })
+    const validWdaPort = validateDevicePort(wdaPort, 'wdaPort')
+    const validMjpegPort = validateDevicePort(mjpegPort, 'mjpegPort')
+    const probeClient = wdaClientFactory({
+      host: validHost,
+      wdaPort: validWdaPort,
+      mjpegPort: validMjpegPort,
+      fetchImpl,
+      lookupImpl,
+      logger,
+    })
+
+    const startedAt = Date.now()
+    let wdaReady = false
+    let screenInfo = null
+    let locked = null
+    let activeApp = null
+    let batteryLevel = null
+    let problem = null
+
+    try {
+      const statusPayload = await probeClient.getStatus()
+      wdaReady = isLikelyWdaStatus(statusPayload)
+      if (!wdaReady) {
+        problem = 'Endpoint did not return a valid WebDriverAgent status'
+      } else {
+        const [lockedRes, screenRes, activeRes, batteryRes] = await Promise.all([
+          probeClient.isLocked().catch((err) => {
+            logger?.warn?.('omnimux-social: probeEndpoint isLocked warning', { host: validHost, error: err?.message })
+            return null
+          }),
+          probeClient.getScreenInfo().catch((err) => {
+            logger?.warn?.('omnimux-social: probeEndpoint getScreenInfo warning', { host: validHost, error: err?.message })
+            return null
+          }),
+          probeClient.getActiveApp().catch((err) => {
+            logger?.warn?.('omnimux-social: probeEndpoint getActiveApp warning', { host: validHost, error: err?.message })
+            return null
+          }),
+          typeof probeClient.getBatteryInfo === 'function' ? probeClient.getBatteryInfo() : Promise.resolve(null),
+        ])
+        locked = lockedRes
+        screenInfo = screenRes
+        activeApp = activeRes
+        batteryLevel = typeof batteryRes?.level === 'number' && Number.isFinite(batteryRes.level) ? batteryRes.level : null
+      }
+    } catch (err) {
+      wdaReady = false
+      problem = err instanceof Error ? err.message : String(err)
+    }
+
+    return {
+      ok: true,
+      transport: normalizedTransport,
+      host: validHost,
+      resolvedIp,
+      wdaPort: validWdaPort,
+      mjpegPort: validMjpegPort,
+      wdaReady,
+      latencyMs: Math.max(0, Date.now() - startedAt),
+      screenInfo,
+      locked,
+      activeApp,
+      batteryLevel,
+      problem,
+    }
+  }
+
+  async function diagnose(deviceId) {
+    const health = await getHealth(deviceId)
+    const tunnelState = await getTunnelStatus(deviceId)
+    const diag = buildFiveStepDiagnostics({
+      device: health.device,
+      toolchain: health.toolchain,
+      discovered: health.discovered,
+      tunnelState,
+      wdaProbe: {
+        ready: Boolean(health.wdaReady),
+        error: health.problem,
+        host: health.device?.host || null,
+      },
+      locked: health.locked,
+      batteryLevel: health.batteryLevel ?? health.device?.batteryLevel ?? null,
+      activeApp: health.activeApp,
+      errorText: health.problem,
+    })
+    const diagnosedAt = new Date().toISOString()
+    const device = await devicesStore.update(health.device.id, {
+      lastDiagnosedAt: diagnosedAt,
+    })
+    return {
+      ok: true,
+      device,
+      health,
+      tunnelState,
+      diagnosedAt,
+      ...diag,
+    }
+  }
+
   async function updateWdaSettings(deviceId, settings) {
     const device = await devicesStore.getById(deviceId)
     if (device.transport === 'usb') {
@@ -760,7 +778,7 @@ export function createIosDeviceDriver({
   async function dispose() {
     if (disposed) return
     disposed = true
-    leases.clear()
+    leaseManager.clearAll()
     observeBatch.clearAll()
     const ids = [...usbTunnels.keys()]
     await Promise.allSettled(ids.map((id) => stopUsbTunnels(id)))
@@ -773,6 +791,9 @@ export function createIosDeviceDriver({
     connect,
     disconnect,
     getHealth,
+    getTunnelStatus,
+    probeEndpoint,
+    diagnose,
     getScreenshot,
     openMjpegStream,
     observe: observeBatch.observe,

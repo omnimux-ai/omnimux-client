@@ -239,7 +239,8 @@ describe('Auto Ops UI pure helpers & end-to-end SocialStage flows', () => {
     })
 
     const topTabs = [...mount.querySelectorAll('[role="tab"]')]
-    assert.equal(topTabs.length, 6)
+    assert.equal(topTabs.length, 7)
+    assert.ok(topTabs.some((el) => el.textContent.includes(dictZh.tabDevices)), 'Devices tab missing')
     const autoTab = topTabs.find((el) => el.textContent.includes(dictZh.tabAutomation))
     assert.ok(autoTab, 'Auto Ops tab missing')
 

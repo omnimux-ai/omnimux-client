@@ -704,4 +704,24 @@ describe('fetchWebOgMetadata', () => {
     assert.equal(seenHeaders[1].headers['X-Api-Key'], undefined)
     assert.equal(seenHeaders[1].headers['X-Trace'], 'keep-me')
   })
+
+  it('accepts signed /api/research/v1/media video streams while rejecting t=image or private targets (#1075)', () => {
+    const valid = parseSocialMeta({
+      title: '视频号测试',
+      cover_url: 'https://omnimux.ai/api/research/v1/media?p=wechat_channels&t=image&s=cov',
+      download_url: 'https://omnimux.ai/api/research/v1/media?p=wechat_channels&t=video&s=vid',
+    })
+    assert.equal(valid.video_url, 'https://omnimux.ai/api/research/v1/media?p=wechat_channels&t=video&s=vid')
+    assert.equal(valid.cover_url, 'https://omnimux.ai/api/research/v1/media?p=wechat_channels&t=image&s=cov')
+
+    const imageOnly = parseSocialMeta({
+      download_url: 'https://omnimux.ai/api/research/v1/media?p=wechat_channels&t=image&s=cov',
+    })
+    assert.equal(imageOnly.video_url, '')
+
+    const ssrf = parseSocialMeta({
+      download_url: 'http://127.0.0.1/api/research/v1/media?p=wechat_channels&t=video&s=vid',
+    })
+    assert.equal(ssrf.video_url, '')
+  })
 })

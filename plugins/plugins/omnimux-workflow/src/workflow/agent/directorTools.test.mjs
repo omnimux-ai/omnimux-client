@@ -322,6 +322,16 @@ test('published argument JSON schema exposes only six strict actions and documen
   assert.match(h.tool.description, /导出/);
   assert.match(h.tool.description, /状态/);
   assert.match(h.tool.description, /浏览器/);
+  const serializedChars = JSON.stringify({ name: h.tool.name, description: h.tool.description, parameters: h.tool.parameters }).length;
+  assert.ok(serializedChars <= 3000, `workflow_director schema exceeded 3000 chars budget: ${serializedChars}`);
+});
+
+test('runtime argsSchema still rejects malformed nested scene payloads on save', async t => {
+  const h = fixture(t);
+  const created = await h.execute({ action: 'create', title: '嵌套校验' });
+  const badScene = { ...created.document.scene, objects: [{ badField: true }] };
+  const invalid = await h.execute({ action: 'save', node_id: created.nodeId, expected_revision: 1, scene: badScene });
+  assert.equal(invalid.error, 'invalid-args');
 });
 
 test('missing or incomplete browser capability and absent project or canvas fail closed without creating another authority', async t => {

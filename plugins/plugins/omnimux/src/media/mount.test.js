@@ -421,4 +421,28 @@ describe('mountMedia capability gate', () => {
     )
     assert.equal(vendorCalls, 0)
   })
+
+  it('scopes kind-specific schema parameters and keeps combined media submit schema within 9500 chars', () => {
+    const tools = []
+    for (const kind of ['image', 'video', 'audio']) {
+      mountMedia(
+        { tools: { register: (t) => tools.push(t) }, provide() {} },
+        { kind, execute: async () => ({ mode: 'live' }), media: {}, jsonOut: {} },
+      )
+    }
+    const byName = new Map(tools.map((t) => [t.name, t]))
+    const imageProps = byName.get('omnimux_image_submit').parameters.properties
+    for (const key of ['image_tail', 'audioTrack', 'style', 'instrumental', 'speed']) {
+      assert.equal(key in imageProps, false, `omnimux_image_submit must omit ${key}`)
+    }
+    const audioProps = byName.get('omnimux_audio_submit').parameters.properties
+    for (const key of ['image_tail', 'aspectRatio', 'resolution', 'fileUrl']) {
+      assert.equal(key in audioProps, false, `omnimux_audio_submit must omit ${key}`)
+    }
+    const totalChars = tools.reduce(
+      (sum, t) => sum + JSON.stringify({ name: t.name, description: t.description, parameters: t.parameters }).length,
+      0,
+    )
+    assert.ok(totalChars <= 9500, `combined media submit schema chars exceeded 9500: ${totalChars}`)
+  })
 })

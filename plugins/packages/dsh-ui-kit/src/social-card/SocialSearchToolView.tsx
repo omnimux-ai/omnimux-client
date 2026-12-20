@@ -42,6 +42,8 @@ const PLATFORM_NAMES: Readonly<Record<SocialCardPlatform, { zh: string; en: stri
   bilibili: { zh: "B站", en: "Bilibili" },
   xiaohongshu: { zh: "小红书", en: "Xiaohongshu" },
   douyin: { zh: "抖音", en: "Douyin" },
+  kuaishou: { zh: "快手", en: "Kuaishou" },
+  "wechat-channels": { zh: "微信视频号", en: "WeChat Channels" },
   threads: { zh: "Threads", en: "Threads" },
   linkedin: { zh: "LinkedIn", en: "LinkedIn" },
   substack: { zh: "Substack", en: "Substack" },

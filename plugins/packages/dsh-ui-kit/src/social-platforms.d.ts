@@ -154,6 +154,11 @@ export declare function extractYouTubeChannelId(
   value: unknown,
   opts?: ExtractYouTubeChannelIdOptions | undefined,
 ): string;
+export interface ExtractBilibiliVideoResult {
+  id: string;
+  page: number;
+}
+
 export declare function extractInstagramPost(value: unknown): InstagramPostExtractResult | null;
 export declare function extractInstagramShortcode(value: unknown): string;
 export declare function extractDouyinVideoId(
@@ -164,4 +169,13 @@ export declare function extractXhsNoteId(
   value: unknown,
   opts?: ExtractXhsNoteIdOptions | undefined,
 ): string;
+export declare function extractWeChatChannelsCode(value: unknown): string;
+export declare function extractKuaishouVideoId(value: unknown): string;
+export declare function extractBilibiliVideoId(value: unknown): ExtractBilibiliVideoResult | null;
+export declare function isTikTokShortUrl(value: unknown): boolean;
+export declare function isDouyinShortUrl(value: unknown): boolean;
+export declare function isXhsShortUrl(value: unknown): boolean;
+export declare function isKuaishouShortUrl(value: unknown): boolean;
+export declare function isBilibiliShortUrl(value: unknown): boolean;
+export declare function extractUrlFromShareText(value: unknown): string;
 export declare function synthesizedPostUrl(platform: unknown, rawId: unknown): string;
