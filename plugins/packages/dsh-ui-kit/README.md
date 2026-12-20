@@ -8,7 +8,7 @@ DeepSeek Harness 插件共用 UI 包。扩容结构性组件与原子控件：Bu
 
 | 项 | 约定与裁定 |
 |---|---|
-| **一级 Stage 主标题** | **`20px / 600 / 28px`**（唯一真源：`design.md` §4.2 "Display / Page Title"） |
+| **一级 Stage 主标题** | **`20px / 600 / 28px`**（唯一真源：[DESIGN.md](../../../DESIGN.md) §5 "Page Title"） |
 | **页头几何** | `padding: 12px 20px`、`min-height: 56px`、`border-bottom: none`、`-webkit-app-region: no-drag` |
 | **副标题** | `13px / 400 / 18px`，色值 `var(--dsw-alias-label-secondary)` |
 | **颜色** | 只写 `var(--dsw-alias-*)` / `var(--dsw-specific-*)`，**严禁 Hex / rgba 字面量** |
