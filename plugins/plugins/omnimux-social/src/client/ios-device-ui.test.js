@@ -1227,15 +1227,19 @@ describe('iOS device React client components', () => {
       return new Response(JSON.stringify({ ok: true }), { status: 200 })
     }
 
-    const container = mount(
-      h(DeviceScreenModal, {
-        open: true,
-        onClose: () => {},
+    let setModalOpen
+    function ModalHarness() {
+      const [isOpen, setIsOpen] = React.useState(true)
+      setModalOpen = setIsOpen
+      return h(DeviceScreenModal, {
+        open: isOpen,
+        onClose: () => setIsOpen(false),
         device: { id: 'dev_rail', name: 'Studio iPhone', transport: 'wifi', wdaReady: true },
         onNotify: () => {},
         t,
-      }),
-    )
+      })
+    }
+    const container = mount(h(ModalHarness))
     await flushUi()
 
     // No redundant bottom text Close button during normal mirroring
@@ -1261,18 +1265,47 @@ describe('iOS device React client components', () => {
     assert.equal(zoomOut.disabled, true)
 
     // App picker popover switches platform and launches selected app
-    await act(async () => { document.body.querySelector('[data-screen-app-picker-toggle="true"]').click() })
+    const pickerToggle = document.body.querySelector('[data-screen-app-picker-toggle="true"]')
+    assert.equal(pickerToggle.getAttribute('aria-haspopup'), 'menu')
+    await act(async () => { pickerToggle.click() })
     await flushUi()
     const popover = document.body.querySelector('[data-screen-app-popover="true"]')
     assert.ok(popover)
-    const xhsOpt = popover.querySelector('[data-screen-app-option="xhs"]')
-    assert.ok(xhsOpt)
-    await act(async () => { xhsOpt.click() })
-    await flushUi()
-    assert.equal(document.body.querySelector('[data-screen-app-popover="true"]'), null)
-    await act(async () => { document.body.querySelector('[data-screen-launch-app="true"]').click() })
-    await flushUi()
-    assert.ok(requests.some((r) => r.url.includes('/launch-app') && r.body?.platform === 'xhs'))
+    // Escape dismisses popover and stops propagation without closing modal
+    let bubbledEsc = 0
+    const onBubbleEsc = (e) => { if (e.key === 'Escape') bubbledEsc += 1 }
+    document.addEventListener('keydown', onBubbleEsc)
+    try {
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      await flushUi()
+      assert.equal(document.body.querySelector('[data-screen-app-popover="true"]'), null)
+      assert.ok(document.body.querySelector('[data-screen-modal="true"]'))
+      assert.equal(bubbledEsc, 0)
+      // Outside pointerdown dismisses popover
+      await act(async () => { pickerToggle.click() })
+      await flushUi()
+      assert.ok(document.body.querySelector('[data-screen-app-popover="true"]'))
+      await act(async () => {
+        document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+      })
+      await flushUi()
+      assert.equal(document.body.querySelector('[data-screen-app-popover="true"]'), null)
+      // Re-open, select xhs, and launch
+      await act(async () => { pickerToggle.click() })
+      await flushUi()
+      const xhsOpt = document.body.querySelector('[data-screen-app-popover="true"] [data-screen-app-option="xhs"]')
+      assert.ok(xhsOpt)
+      await act(async () => { xhsOpt.click() })
+      await flushUi()
+      assert.equal(document.body.querySelector('[data-screen-app-popover="true"]'), null)
+      await act(async () => { document.body.querySelector('[data-screen-launch-app="true"]').click() })
+      await flushUi()
+      assert.ok(requests.some((r) => r.url.includes('/launch-app') && r.body?.platform === 'xhs'))
+    } finally {
+      document.removeEventListener('keydown', onBubbleEsc)
+    }
 
     // Expandable text tray sends pasteboard and type actions (type clears input)
     await act(async () => { document.body.querySelector('[data-screen-text-toggle="true"]').click() })
@@ -1297,9 +1330,41 @@ describe('iOS device React client components', () => {
     await flushUi()
     assert.ok(requests.some((r) => r.url.includes('/action') && r.body?.action === 'type' && r.body?.text === 'hello phone'))
     assert.equal(textInput.value, '')
+    // Pressing Enter in text tray dispatches type action and clears input
+    await act(async () => {
+      textInput.value = 'enter text'
+      textInput._valueTracker?.setValue('')
+      textInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await flushUi()
+    await act(async () => {
+      textInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flushUi()
+    assert.ok(requests.some((r) => r.url.includes('/action') && r.body?.action === 'type' && r.body?.text === 'enter text'))
+    assert.equal(textInput.value, '')
+    // Closing modal while appPickerOpen is true must release capture-phase Escape listener
+    await act(async () => { document.body.querySelector('[data-screen-app-picker-toggle="true"]').click() })
+    await flushUi()
+    assert.ok(document.body.querySelector('[data-screen-app-popover="true"]'))
+    await act(async () => { setModalOpen(false) })
+    await flushUi()
+    assert.equal(document.body.querySelector('[data-screen-modal="true"]'), null)
+    let postCloseEsc = 0
+    const onPostCloseEsc = (e) => { if (e.key === 'Escape') postCloseEsc += 1 }
+    document.addEventListener('keydown', onPostCloseEsc)
+    try {
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      assert.equal(postCloseEsc, 1)
+    } finally {
+      document.removeEventListener('keydown', onPostCloseEsc)
+    }
     assert.ok(container)
 
-    // DESIGN.md v3.0.0 CSS contracts (portal token scope, concentric radii, round pills, opaque popover)
+    // DESIGN.md v3.0.0 CSS contracts (shared device panel, portal token scope, concentric radii, round pills, opaque popover)
+    assert.match(STYLES, /\.omnimux-social-device-panel\s*\{[^}]*border-radius:\s*var\(--dsw-radius-md\);/)
     assert.match(STYLES, /\.omnimux-social-stage,\s*\.omnimux-social-screen-modal\s*\{[^}]*--omnimux-social-iphone-rim:/)
     assert.match(STYLES, /\.omnimux-social-screen-chassis\s*\{[^}]*border-radius:\s*40px;/)
     assert.match(STYLES, /\.omnimux-social-screen-bezel\s*\{[^}]*border-radius:\s*37px;/)
@@ -1310,6 +1375,7 @@ describe('iOS device React client components', () => {
     const popMatch = STYLES.match(/\.omnimux-social-screen-popover\s*\{([^}]*)\}/)
     assert.ok(popMatch)
     assert.match(popMatch[1], /background:\s*var\(--dsw-alias-bg-layer-2\);/)
+    assert.match(popMatch[1], /overflow-y:\s*auto;/)
     assert.equal(/backdrop-filter/i.test(popMatch[1]), false)
   })
 })

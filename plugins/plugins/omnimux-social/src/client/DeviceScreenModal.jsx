@@ -161,6 +161,8 @@ export function DeviceScreenModal({
   useEffect(() => {
     if (!open || !deviceId) {
       probeGenRef.current += 1
+      setAppPickerOpen(false)
+      setTextDrawerOpen(false)
       return undefined
     }
     const initialNative = isNativeControlMode(device)
@@ -195,7 +197,7 @@ export function DeviceScreenModal({
   }, [open, deviceId, feedMode])
 
   useEffect(() => {
-    if (!appPickerOpen) return undefined
+    if (!open || !appPickerOpen) return undefined
     const onPointerDown = (e) => {
       if (appPickerRef.current && !appPickerRef.current.contains(e.target)) {
         setAppPickerOpen(false)
@@ -213,7 +215,7 @@ export function DeviceScreenModal({
       document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [appPickerOpen])
+  }, [open, appPickerOpen])
 
   const sendAction = async (payload) => {
     if (!deviceId || actionBusy) return
@@ -630,6 +632,7 @@ export function DeviceScreenModal({
                 data-screen-app-picker-toggle="true"
                 data-active={appPickerOpen ? 'true' : undefined}
                 aria-expanded={appPickerOpen}
+                aria-haspopup="menu"
                 disabled={actionBusy}
                 onClick={() => {
                   setAppPickerOpen((v) => !v)
@@ -659,9 +662,11 @@ export function DeviceScreenModal({
                   fileInputRef.current?.click()
                 }}
               >
-                <span className="omnimux-social-screen-rail-icon" aria-hidden="true">
-                  <PhotoPushIcon size={16} />
-                </span>
+                {!uploadingMedia && (
+                  <span className="omnimux-social-screen-rail-icon" aria-hidden="true">
+                    <PhotoPushIcon size={16} />
+                  </span>
+                )}
                 <span className="omnimux-social-screen-rail-label">{t('deviceScreenPushMediaBtn')}</span>
               </Button>
               <input
