@@ -645,7 +645,7 @@
           if (state.installError) state.setInstallError("");
           return;
         }
-        const isEnUi = tr("locale") === "en";
+        const isEnUi = typeof tr === "function" && tr("locale") === "en";
         const val = typeof tr === "function" ? tr("pluginsColumn.openDetailUnavailable") : "";
         const unavailableText = (val && val !== "pluginsColumn.openDetailUnavailable")
           ? val

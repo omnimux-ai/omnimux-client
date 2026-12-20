@@ -17,7 +17,7 @@
 
 1. 静态与单测：若 `apply.js` 顶层 `inject` 包含 `pluginNavigation` 或直接访问 `ctx.pluginNavigation`，严格 Proxy 回归测试必须失败；若 `openHostPluginDetail` 在服务缺失或抛出异常时未返回 `{ ok: false }` 或未记录日志，单测必须失败。
 2. 桌面壳补丁回归：若 `app/dsh-desktop-next/tests/plugin-detail-navigation.spec.ts` 在 fresh production install 快照（`omnimux` 为 `installed: false, availability: 'installation', readOnlyReason: 'management-required'`）下，主列表意外出现 `omnimux` 或 `setView({ kind: 'package', name: 'omnimux' })` 无法渲染只读 `PackageDetail`（或误显示卸载按钮 / 可用开关），测试必须失败。
-3. 浏览器渲染探针：在真实 Chromium（`plugins-column.e2e.test.js`）中，若任意可点击卡片（含 `.is-locked`）不是 `BUTTON`、计算样式 `cursor` 不是 `pointer`、箭头无正向几何尺寸、键盘 Enter 不触发回调、窄屏 `390px` / `720px` 出现水平溢出，或亮/暗主题对比度低于阈值，探针必须失败。
+3. 浏览器渲染与键盘探针：在真实 Chromium（`plugins-column.e2e.test.js`）中，若任意可点击卡片（含 `.is-locked`）不是 `BUTTON`、计算样式 `cursor` 不是 `pointer`、箭头无正向几何尺寸、亮/暗主题对比度不足、真实 CDP `Enter`/`Space` 按键不触发回调，或在真实视口 `390px` / `720px` 下未切换单列或出现水平溢出，探针必须失败。
 
 ## 开源对标与方案决策
 
@@ -43,7 +43,7 @@
 - 证据引用：plugins/plugins/omnimux/src/client/chrome.js:94-110; plugins/plugins/omnimux/src/client/nav-rail-host.js:261-272; app/dsh-desktop-next/scripts/upstream-family/client-seams.mjs:403-416; app/dsh-desktop-next/src/client/plugin-controls.tsx:31-36,96-99
 - 证据等级：source-read
 - 许可证核验：同仓自有代码（AGPL-3.0），遵循既有的懒服务查找与桌面补丁接缝规范。
-- 借鉴点：沿用 `chrome.js` 的懒加载 `ctx.get('pluginNavigation')` + `ctx.effect` 绑定与清理模式，以及 `nav-rail-host.js` 在跳转前释放 `dshProductStage` 的顺序，保证从任意工作台或舞台态切入插件详情页均不遮挡。
+- 借鉴点：沿用 `chrome.js` 的懒加载 `ctx.get('pluginNavigation')` + `ctx.effect` 绑定与清理模式，以及 `nav-rail-host.js` 先调 `openBundle(...)` 成功后才释放 `dshProductStage` 的顺序，保证从任意工作台或舞台态切入插件详情页均不遮挡，且 `openBundle` 异常时保留当前视图以承载错误提示。
 - 不采用及原因：不把 `omnimux` 从 `plugins.bundle.hidden` 移入 `plugins.bundle.listed`，避免核心底座插件暴露在用户日常插件主列表中引发误解或误操作。
 - 反面样本或已知限制：`client-seams.mjs` 当前只让 `listedBundles` 中的随安装包进入 `available` 集合，导致正式安装包首次安装时 `omnimux`（`installed: false, availability: 'installation'`）无法通过 `openBundle('omnimux')` 打开详情页；仅在 Dev `omnimux:sync` 覆盖（`installed: true`）下偶然可用。
 

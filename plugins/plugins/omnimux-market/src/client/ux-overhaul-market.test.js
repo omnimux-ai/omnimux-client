@@ -356,17 +356,28 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     const dispatched = []
     const dataset = { dshProductStage: 'omnimux-market' }
     const openedBundles = []
+    const events = []
     const fakeWin = {
-      __omnimuxStage: { release: (id) => releasedStages.push(id) },
+      __omnimuxStage: { release: (id) => { releasedStages.push(id); events.push(`release:${id}`) } },
       dispatchEvent: (ev) => dispatched.push(ev),
     }
     const fakeDoc = { documentElement: { dataset } }
     assert.deepEqual({ ...openHostPluginDetail('', { pluginNavigation: { openBundle: () => {} } }) }, { ok: false, reason: 'invalid' })
     assert.deepEqual({ ...openHostPluginDetail('omnimux-assets', { pluginNavigation: undefined }) }, { ok: false, reason: 'unavailable' })
+    // Explicit { pluginNavigation: undefined } must NOT fall back to marketRuntime.getPluginNavigation().
+    const { openHostPluginDetail: openWithFallbackRuntime } = loadClientModule('./plugins-column.js', {
+      globals: { CustomEvent: globalThis.CustomEvent },
+      modules: {
+        './boot.js': { h },
+        './runtime-state.js': { marketRuntime: { getPluginNavigation: () => ({ openBundle: () => { throw new Error('must not be called') } }) } },
+      },
+    })
+    assert.deepEqual({ ...openWithFallbackRuntime('omnimux-assets', { pluginNavigation: undefined }) }, { ok: false, reason: 'unavailable' })
+
     assert.deepEqual(
       {
         ...openHostPluginDetail('omnimux', {
-          pluginNavigation: { openBundle: (pkg) => openedBundles.push(pkg) },
+          pluginNavigation: { openBundle: (pkg) => { openedBundles.push(pkg); events.push(`open:${pkg}`) } },
           win: fakeWin,
           doc: fakeDoc,
         }),
@@ -374,15 +385,28 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
       { ok: true },
     )
     assert.deepEqual(openedBundles, ['omnimux'])
+    assert.deepEqual(events, ['open:omnimux', 'release:omnimux-market'])
     assert.deepEqual(releasedStages, ['omnimux-market'])
     assert.equal(dataset.dshProductStage, undefined)
     assert.equal(dispatched.length, 1)
+
+    const failDataset = { dshProductStage: 'omnimux-market' }
+    const failReleased = []
+    const failDispatched = []
     const failingResult = openHostPluginDetail('omnimux-assets', {
       pluginNavigation: { openBundle: () => { throw new Error('boom') } },
+      win: {
+        __omnimuxStage: { release: (id) => failReleased.push(id) },
+        dispatchEvent: (ev) => failDispatched.push(ev),
+      },
+      doc: { documentElement: { dataset: failDataset } },
     })
     assert.equal(failingResult.ok, false)
     assert.equal(failingResult.reason, 'error')
     assert.equal(failingResult.message, 'boom')
+    assert.equal(failDataset.dshProductStage, 'omnimux-market', 'failed openBundle must NOT release active product stage')
+    assert.deepEqual(failReleased, [])
+    assert.deepEqual(failDispatched, [])
   })
 
   it('M-03b: SkillPlaza drives PluginsColumnTab from api(installedPlugins) and recovers via Retry button', async () => {

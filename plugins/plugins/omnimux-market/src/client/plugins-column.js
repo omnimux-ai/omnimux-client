@@ -230,17 +230,17 @@ function releaseActiveProductStage(win, doc) {
 function openHostPluginDetail(packageName, options = {}) {
   const pkg = typeof packageName === "string" ? packageName.trim() : "";
   if (!pkg) return { ok: false, reason: "invalid" };
-  const nav = options.pluginNavigation ?? (
-    typeof marketRuntime.getPluginNavigation === "function"
+  const nav = Object.prototype.hasOwnProperty.call(options, "pluginNavigation")
+    ? options.pluginNavigation
+    : (typeof marketRuntime.getPluginNavigation === "function"
       ? marketRuntime.getPluginNavigation()
-      : undefined
-  );
+      : undefined);
   if (typeof nav?.openBundle !== "function") {
     return { ok: false, reason: "unavailable" };
   }
   try {
-    releaseActiveProductStage(options.win, options.doc);
     nav.openBundle(pkg);
+    releaseActiveProductStage(options.win, options.doc);
     return { ok: true };
   } catch (err) {
     console.warn("[omnimux-market] openBundle failed:", err);

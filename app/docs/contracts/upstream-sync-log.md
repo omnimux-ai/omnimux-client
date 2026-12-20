@@ -143,5 +143,12 @@ Auditing the pinned `0.2.2-rc.5` submodule (`9c2670d3bce5275e0d1610272958121af87
 | --- | --- | --- |
 | `app/dsh-desktop-next/package.json#dsh.protectedBundles` + `app/patches/dsh-plugin-manager@0.2.2-rc.5.patch` | **`user-confirm` → OmniMux extension** | Protects shipped core base bundles (`omnimux`, `dsh-better-sidebar`) at both the Host bundle seam (`protectsManager()`) and plugin-row seam (`listPlugins()` / `setPluginEnabled()`) so they report `readOnlyReason: 'management-required'` and refuse bundle or row disable/remove (including via Agent `plugin_manager` tool) across fresh installs and Dev syncs. |
 | `app/dsh-desktop-next/scripts/upstream-family/client-seams.mjs` → `app/patches/dsh-client-ui-plugin-manager@0.2.2-rc.5.patch` | **`user-confirm` → OmniMux extension** | Adds symmetric `plugins.bundle.listed` keyed slot beside `plugins.bundle.hidden` so shipped OmniMux business bundles (`availability === 'installation'`) render in the sidebar "Installed plugins" list for enable/disable and detail navigation on fresh installs without exposing an Uninstall button (even when Dev `omnimux:sync` overrides them). Adds `--only <pkg>` to `client-seams.mjs` so regenerating `dsh-client-ui-plugin-manager` never overwrites custom `dsh-client-ui-settings-account` hunks. |
-| `app/dsh-desktop-next/scripts/upstream-family/client-seams.mjs` → `app/patches/dsh-client-ui-plugin-manager@0.3.0-alpha.1.patch` | **`user-confirm` → OmniMux extension** | Extends `available` to include `ledger.hiddenBundles` for `availability === 'installation'` bundles (such as `omnimux`) so `pluginNavigation.openBundle` can open their read-only `PackageDetail` view on fresh installs while `listed` keeps them hidden from the main Plugins list. |
 | `plugins/plugins/omnimux-{accounts,analytics,publish,video}/package.json#dsh.bundle.listedByDefault` | **`auto-merge` (native DSH contract)** | Sets `listedByDefault: false` on withheld `beta` tier bundles so fresh production installs never surface unreleased beta plugins while Dev environments with beta enabled/synced still manage them cleanly. |
+
+---
+
+## 2026-12-20 — Hidden Installation Bundles Detail Navigation
+
+| Surface / Patch | Decision | Rationale & Guardrail |
+| --- | --- | --- |
+| `app/dsh-desktop-next/scripts/upstream-family/client-seams.mjs` → `app/patches/dsh-client-ui-plugin-manager@0.3.0-alpha.1.patch` | **`user-confirm` → OmniMux extension** | Extends `available` to include `ledger.hiddenBundles` for `availability === 'installation'` bundles (all `plugins.bundle.hidden` keys that ship with the installation, such as `omnimux`) so `pluginNavigation.openBundle` can open their read-only `PackageDetail` view on fresh installs while `listed` keeps them hidden from the main Plugins list. |
