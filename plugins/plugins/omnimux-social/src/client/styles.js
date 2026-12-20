@@ -3997,7 +3997,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 12px 10px 8px 12px;
+  padding: 12px 12px 8px;
   flex-shrink: 0;
 }
 .omnimux-social-device-sidebar-head-left {
@@ -4485,16 +4485,15 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   border: 1px dashed var(--dsw-alias-border-l2);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
-  opacity: 0.72;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  transition: opacity 150ms ease, border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
 }
-.omnimux-social-stage .omnimux-social-apple-add-slot:hover:not(:disabled) {
-  opacity: 1;
+.omnimux-social-stage .omnimux-social-apple-add-slot:hover:not(:disabled),
+.omnimux-social-stage .omnimux-social-apple-add-slot:focus-visible {
   border-color: var(--dsw-alias-border-l4);
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
@@ -4503,10 +4502,15 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   width: 44px;
   height: 44px;
   border-radius: 999px;
-  background: var(--dsw-alias-bg-layer-3);
+  background: var(--dsw-alias-interactive-bg-hover);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: background-color 150ms ease;
+}
+.omnimux-social-stage .omnimux-social-apple-add-slot:hover:not(:disabled) .omnimux-social-apple-add-icon,
+.omnimux-social-stage .omnimux-social-apple-add-slot:focus-visible .omnimux-social-apple-add-icon {
+  background: var(--dsw-alias-interactive-bg-active);
 }
 .omnimux-social-apple-add-label {
   font-size: 13px;
@@ -4624,7 +4628,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
     visibility: hidden;
   }
   .omnimux-social-device-wall-pane {
-    padding: 18px 16px 32px;
+    padding: 18px 12px 32px;
   }
   .omnimux-social-apple-wall,
   .omnimux-social-apple-wall[data-cols="2"],
@@ -4637,6 +4641,21 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   }
   .omnimux-social-apple-add-spacer {
     display: none;
+  }
+}
+@media (max-width: 820px) {
+  .omnimux-social-content[data-active-tab="devices"] > .omnimux-social-banner,
+  .omnimux-social-content[data-active-tab="devices"] > .omnimux-social-notice {
+    margin: 12px 12px 0;
+  }
+  .omnimux-social-device-wb-bar {
+    padding: 10px 12px;
+  }
+  .omnimux-social-device-pad-pane {
+    padding: 12px;
+  }
+  .omnimux-social-device-pad-pane + .omnimux-social-device-pad-pane {
+    padding-top: 0;
   }
 }
 

@@ -860,11 +860,12 @@ describe('iOS device React client components', () => {
     await act(async () => { toggleBtn.click() })
     await flushUi()
 
-    // Row click activates corresponding phone window
+    // Row click activates corresponding phone window and sidebar row
     const row = container.querySelector('[data-device-list-row="dev_expiring"]')
     assert.ok(row)
     await act(async () => { row.click() })
     await flushUi()
+    assert.equal(row.getAttribute('data-active'), 'true')
     assert.equal(container.querySelector('[data-device-card="dev_expiring"]').getAttribute('data-active'), 'true')
 
     // Native device dock Wake button is disabled with native accessible label
@@ -978,6 +979,7 @@ describe('iOS device React client components', () => {
     assert.equal(sidebar.querySelector(`[aria-label="${zh.deviceColGroup}"]`), null)
     assert.equal(sidebar.querySelector('[data-device-sort-toggle="true"]'), null)
     assert.equal(container.querySelector('[data-batch-trigger="true"]'), null)
+    assert.equal(container.querySelector('[data-device-list-row="dev_only"]').getAttribute('data-active'), null)
     assert.equal(container.querySelector('[data-device-card="dev_only"]').getAttribute('data-active'), null)
     await act(async () => { container.querySelector('[data-device-select-mode="true"]').click() })
     await flushUi()
@@ -991,6 +993,57 @@ describe('iOS device React client components', () => {
     assert.match(STYLES, /\.omnimux-social-iphone-chassis\s*\{[^}]*aspect-ratio:\s*9\s*\/\s*19\.5;/)
     assert.match(STYLES, /\.omnimux-social-stage\s+\.omnimux-social-apple-add-slot\s*\{[^}]*aspect-ratio:\s*9\s*\/\s*19\.5;/)
     assert.match(STYLES, /\.omnimux-social-phone-live-img\s*\{[^}]*object-fit:\s*contain;/)
+    const addSlotMatch = STYLES.match(/\.omnimux-social-stage\s+\.omnimux-social-apple-add-slot\s*\{([^}]*)\}/)
+    assert.ok(addSlotMatch)
+    assert.equal(/\bopacity\s*:/.test(addSlotMatch[1]), false)
+    assert.match(STYLES, /\.omnimux-social-apple-add-icon\s*\{[^}]*background:\s*var\(--dsw-alias-interactive-bg-hover\);/)
+    assert.match(STYLES, /@media\s*\(max-width:\s*820px\)\s*\{[\s\S]*?\.omnimux-social-device-wb-bar\s*\{[^}]*padding:\s*10px\s+12px;/)
+    assert.match(STYLES, /@media\s*\(max-width:\s*820px\)\s*\{[\s\S]*?\.omnimux-social-device-pad-pane\s*\{[^}]*padding:\s*12px;/)
+  })
+
+  it('resets selectMode, closes batch menu, and hides batch trigger when devices transitions to empty', async () => {
+    globalThis.fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200 })
+    const soloDevice = { id: 'dev_only', name: 'Solo Phone', transport: 'usb', status: 'ready', wdaReady: true }
+    let updateDevices = null
+    function Harness() {
+      const [devs, setDevs] = React.useState([soloDevice])
+      updateDevices = setDevs
+      return h(DevicesTab, {
+        devices: devs,
+        deviceGroups: [],
+        accounts: [],
+        t,
+      })
+    }
+
+    const container = mount(h(Harness))
+    await flushUi()
+
+    await act(async () => { container.querySelector('[data-device-select-mode="true"]').click() })
+    await flushUi()
+    await act(async () => { container.querySelector('[data-device-sidebar-check="dev_only"]').click() })
+    await flushUi()
+
+    const batchTrigger = container.querySelector('[data-batch-trigger="true"]')
+    assert.ok(batchTrigger)
+    assert.ok(batchTrigger.textContent.includes('1'))
+    await act(async () => { batchTrigger.click() })
+    await flushUi()
+    assert.ok(container.querySelector('[role="menu"]'))
+
+    // Transition to empty device list -> selectMode & batchMenuOpen reset and triggers disappear
+    await act(async () => { updateDevices([]) })
+    await flushUi()
+    assert.equal(container.querySelector('[data-batch-trigger="true"]'), null)
+    assert.equal(container.querySelector('[data-device-select-mode="true"]'), null)
+    assert.equal(container.querySelector('[role="menu"]'), null)
+
+    // Restoring device list keeps selectMode false, batch trigger hidden, and menu closed
+    await act(async () => { updateDevices([soloDevice]) })
+    await flushUi()
+    assert.equal(container.querySelector('[data-device-select-mode="true"]').getAttribute('aria-pressed'), 'false')
+    assert.equal(container.querySelector('[data-batch-trigger="true"]'), null)
+    assert.equal(container.querySelector('[role="menu"]'), null)
   })
 
   it('hides profile expiry for Native mode, hides WDA/MJPEG ports for managed USB, and consumes autoDiagnose once in DeviceInspectorDrawer', async () => {
