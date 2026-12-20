@@ -150,7 +150,7 @@ body[data-ds-dark-theme] {
 `
 
 function buildFixtureMarkup(kit) {
-  const { Badge, Button, ComposerCard, MediaCard, PageHeader, Tabs } = kit
+  const { Badge, Button, ComposerCard, IconButton, MediaCard, PageHeader, Tabs } = kit
   return renderToStaticMarkup(
     h(
       'div',
@@ -168,6 +168,14 @@ function buildFixtureMarkup(kit) {
         h(Button, { variant: 'tonal', 'data-probe': 'btn-tonal' }, '次级'),
         h(Button, { variant: 'danger', 'data-probe': 'btn-danger' }, '删除'),
         h(Button, { variant: 'secondary', 'data-probe': 'btn-secondary' }, '兼容'),
+        h(Button, { variant: 'ghost', shape: 'default', 'data-probe': 'btn-ghost-squircle' }, '方角幽灵'),
+        h(IconButton, { variant: 'primary', shape: 'default', 'aria-label': '方角图标', 'data-probe': 'icon-primary-squircle' }, '+'),
+      ),
+      h(
+        'div',
+        { 'data-surface': 'platform', style: { display: 'flex', gap: 8 } },
+        h(Button, { variant: 'tonal', 'aria-pressed': 'true', 'data-probe': 'btn-tonal-pressed-platform' }, '平台选中'),
+        h(Button, { variant: 'tonal', 'data-probe': 'btn-tonal-idle-platform' }, '平台未选'),
       ),
       h(Tabs, {
         variant: 'pill',
@@ -237,17 +245,40 @@ function measurePhase2() {
   primaryBtn.style.transition = prevTransition
   void primaryBtn.offsetHeight
 
+  const rootBodyDarkThemeProbe = (() => {
+    const prevAttr = document.body.getAttribute('data-ds-dark-theme')
+    const prevDataTheme = document.body.getAttribute('data-theme')
+    document.body.removeAttribute('data-ds-dark-theme')
+    document.body.setAttribute('data-theme', 'dark')
+    document.documentElement.setAttribute('data-omnimux-accent', 'sky')
+    const htmlRootBodyDataTheme = getComputedStyle(document.body).getPropertyValue('--omnimux-accent-solid').trim()
+    document.body.removeAttribute('data-theme')
+    document.body.setAttribute('data-ds-dark-theme', '')
+    document.documentElement.removeAttribute('data-omnimux-accent')
+    document.body.setAttribute('data-omnimux-accent', 'sky')
+    const bodyBothAttrs = getComputedStyle(document.body).getPropertyValue('--omnimux-accent-solid').trim()
+    document.body.removeAttribute('data-omnimux-accent')
+    if (prevAttr === null) document.body.removeAttribute('data-ds-dark-theme')
+    if (prevDataTheme !== null) document.body.setAttribute('data-theme', prevDataTheme)
+    return { htmlRootBodyDataTheme, bodyBothAttrs }
+  })()
+
   return {
     defaultPrimaryBg,
     accentSolidByPreset,
     accentVarByPreset,
+    darkCascadeEdges: rootBodyDarkThemeProbe,
     radii: {
       primary: byProbe('btn-primary').borderRadius,
       ink: byProbe('btn-ink').borderRadius,
       tonal: byProbe('btn-tonal').borderRadius,
       danger: byProbe('btn-danger').borderRadius,
       secondary: byProbe('btn-secondary').borderRadius,
+      ghostSquircle: byProbe('btn-ghost-squircle').borderRadius,
+      iconPrimarySquircle: byProbe('icon-primary-squircle').borderRadius,
     },
+    tonalPlatformPressedBg: byProbe('btn-tonal-pressed-platform').backgroundColor,
+    tonalPlatformIdleBg: byProbe('btn-tonal-idle-platform').backgroundColor,
     heights: {
       primary: byProbe('btn-primary').height,
       ink: byProbe('btn-ink').height,
@@ -339,6 +370,11 @@ describe('dsh-ui-kit Phase 2 real Chromium primitive contracts (e2e)', () => {
       assert.equal(m.radii.tonal, '9999px')
       assert.equal(m.radii.danger, '9999px')
       assert.equal(m.radii.secondary, '8px')
+      assert.equal(m.radii.ghostSquircle, '8px')
+      assert.equal(m.radii.iconPrimarySquircle, '8px')
+      assert.notEqual(m.tonalPlatformPressedBg, m.tonalPlatformIdleBg)
+      assert.equal(m.darkCascadeEdges.htmlRootBodyDataTheme, '#8cc2ff')
+      assert.equal(m.darkCascadeEdges.bodyBothAttrs, '#8cc2ff')
       assert.equal(m.heights.primary, '32px')
       assert.equal(m.heights.ink, '32px')
       assert.equal(m.heights.tonal, '32px')

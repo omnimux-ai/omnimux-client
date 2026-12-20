@@ -142,7 +142,7 @@ if (isMain) {
     console.log(`\n✗ 发现 ${errors.length} 处严重违规 (FAIL):`)
     for (const [code, n] of summarize(errors)) console.log(`  ${code}: ${n} 处`)
     errors.forEach((e) => console.log(`    ${e}`))
-    console.log('\n📖 必读文档：请阅读项目根目录 [DESIGN.md](DESIGN.md)（§2 Token 单一真源、§3 色彩与动态强调色、§4.2 L1/L2 材质分层、§5.2 八档字阶规范、§6.3 控件基准高与圆角体系）')
+    console.log('\n📖 必读文档：请阅读项目根目录 [DESIGN.md](DESIGN.md)（§2 Token 单一真源、§3 色彩与动态强调色、§4.2 L1/L2 材质分层、§5.2 八档字阶规范、§6.2 双轨圆角体系、§6.3 控件基准高）')
     console.log('👉 修复指引：原生控件改用 dsh-ui-kit，硬编码色值改用 var(--dsw-alias-*)，特化场景使用 // exempt-ui0* 显式豁免。')
     process.exit(1)
   } else {

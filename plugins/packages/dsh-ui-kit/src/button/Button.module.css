@@ -130,7 +130,7 @@
   color: var(--omnimux-accent-on-container, var(--dsw-alias-label-primary));
 }
 
-[data-surface="platform"] .tonal {
+[data-surface="platform"] .tonal:not([aria-pressed="true"]) {
   background: var(--dsw-alias-bg-base);
   box-shadow: var(--dsw-elevation-stroke);
 }
@@ -191,7 +191,7 @@
   color: var(--dsw-alias-label-primary);
 }
 
-.ghost:not(.composite) {
+.ghost:not(.composite):not(.squircle) {
   border-radius: 9999px;
   corner-shape: round;
 }
@@ -242,11 +242,11 @@
   border-radius: 6px;
 }
 
-.iconOnly.primary,
-.iconOnly.ink,
-.iconOnly.tonal,
-.iconOnly.danger,
-.iconOnly.ghost,
+.iconOnly.primary:not(.squircle),
+.iconOnly.ink:not(.squircle),
+.iconOnly.tonal:not(.squircle),
+.iconOnly.danger:not(.squircle),
+.iconOnly.ghost:not(.squircle),
 .iconOnly.pill {
   padding: 0;
   border-radius: 9999px;

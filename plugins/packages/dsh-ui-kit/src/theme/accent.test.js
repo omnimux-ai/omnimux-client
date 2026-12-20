@@ -85,12 +85,18 @@ describe('dsh-ui-kit dynamic accent and L1 material theme modules', () => {
         const composited = compositeOver(parseRgba(preset.light.container), bg)
         const ratio = contrastRatio(parseHex(preset.light.onContainer), composited)
         assert.ok(ratio >= 4.5, `${id} light onContainer on ${bg} contrast ${ratio.toFixed(2)} < 4.5`)
+        const ringComposited = compositeOver(parseRgba(preset.light.ring), bg)
+        const ringRatio = contrastRatio(ringComposited, parseHex(bg))
+        assert.ok(ringRatio >= 3.0, `${id} light ring on ${bg} contrast ${ringRatio.toFixed(2)} < 3.0`)
       }
 
       for (const bg of darkHostSurfaces) {
         const composited = compositeOver(parseRgba(preset.dark.container), bg)
         const ratio = contrastRatio(parseHex(preset.dark.onContainer), composited)
         assert.ok(ratio >= 4.5, `${id} dark onContainer on ${bg} contrast ${ratio.toFixed(2)} < 4.5`)
+        const ringComposited = compositeOver(parseRgba(preset.dark.ring), bg)
+        const ringRatio = contrastRatio(ringComposited, parseHex(bg))
+        assert.ok(ringRatio >= 3.0, `${id} dark ring on ${bg} contrast ${ringRatio.toFixed(2)} < 3.0`)
       }
     }
   })
@@ -101,6 +107,8 @@ describe('dsh-ui-kit dynamic accent and L1 material theme modules', () => {
     assert.match(ACCENT_TOKENS_CSS, /--omnimux-accent-solid:\s*#b0b2ff/)
     for (const id of ACCENT_PRESET_IDS) {
       assert.ok(ACCENT_TOKENS_CSS.includes(`:root[${ACCENT_DATA_ATTR}="${id}"] body[data-ds-dark-theme]`))
+      assert.ok(ACCENT_TOKENS_CSS.includes(`:root[${ACCENT_DATA_ATTR}="${id}"] [data-theme="dark"]`))
+      assert.ok(ACCENT_TOKENS_CSS.includes(`body[data-ds-dark-theme][${ACCENT_DATA_ATTR}="${id}"]`))
       assert.ok(ACCENT_TOKENS_CSS.includes(`[data-theme="dark"][${ACCENT_DATA_ATTR}="${id}"]`))
     }
   })

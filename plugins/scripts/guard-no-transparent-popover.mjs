@@ -89,16 +89,31 @@ function extractStylesheetBlocks(content, canvas, offset = 0) {
       const prelude = source.slice(start, index)
       const selector = prelude.trim()
       const containerKeys = styleContainerKeys(selector, canvas, current?.containerKeys)
-      const l1Glass = !selector.startsWith('@')
-        ? (containerKeys.length === 0 && isL1GlassSurfaceSelector(selector))
-        : Boolean(current?.l1Glass && NESTED_STYLE_GROUP.test(selector) && containerKeys.length === 0)
+      const reducedTransparency = Boolean(current?.reducedTransparency || REDUCED_TRANSPARENCY_MEDIA_RE.test(selector))
+      let l1Glass = false
+      let l1Keys = []
+      if (selector.startsWith('@')) {
+        l1Glass = Boolean(current?.l1Glass && NESTED_STYLE_GROUP.test(selector) && containerKeys.length === 0)
+        l1Keys = l1Glass ? (current?.l1Keys ?? []) : []
+      } else if (containerKeys.length === 0) {
+        const branches = splitSelectorSubjects(selector, canvas, current?.containerKeys)
+        const hasAmpersandSubject = branches.some((subject) => subject.includes('&'))
+        if (current?.l1Glass && hasAmpersandSubject) {
+          l1Glass = true
+          l1Keys = current.l1Keys ?? []
+        } else if (isL1GlassSurfaceSelector(selector)) {
+          l1Glass = true
+          l1Keys = extractL1TargetKeys(selector)
+        }
+      }
       const nestedOverride = current?.containerKeys.some((key) => containerKeys.includes(key)) ?? false
       const startingStyle = Boolean(current?.startingStyle || /^@starting-style(?![\w-])/i.test(selector))
       // Keep the client's existing flat-rule scope. Inside a floating rule,
-      // evaluate the nested rule against its resolved subject. Also audit L1 glass rules.
-      const scanRule = canvas || l1Glass || Boolean(containerKeys.length || current?.containerKeys.length || floatingContainerKey(content.slice(start, index)))
+      // evaluate the nested rule against its resolved subject. Also audit L1 glass
+      // and prefers-reduced-transparency reset blocks.
+      const scanRule = canvas || l1Glass || reducedTransparency || Boolean(containerKeys.length || current?.containerKeys.length || floatingContainerKey(content.slice(start, index)))
       openRules.push({
-        selector, containerKeys, l1Glass, nestedOverride, startingStyle, scanRule,
+        selector, containerKeys, l1Glass, l1Keys, reducedTransparency, nestedOverride, startingStyle, scanRule,
         declarations: [], index: offset + start + prelude.search(/\S/),
       })
     } else if (token === ';') {
@@ -205,23 +220,46 @@ function subjectMatchesL1Allowlist(subject) {
   )
 }
 
+function splitSelectorSubjects(selector, canvas = false, parentKeys = []) {
+  return projectStyleSelector(selector, canvas, parentKeys)
+    .split(',')
+    .map((part) => part.trim().split(/(?:[\s>+~]|\|\|)+/).at(-1) ?? '')
+    .filter(Boolean)
+}
+
+function extractL1TargetKeys(selector) {
+  const subjects = splitSelectorSubjects(selector)
+  const keys = []
+  for (const subject of subjects) {
+    if (!subject || subject.includes('::') || subjectHasL2FloatingClass(subject)) continue
+    if (!subjectMatchesL1Allowlist(subject)) continue
+    const names = (subject.match(/\.[\w-]+/g) ?? []).map((k) => k.slice(1).split('--')[0])
+    const matchedClass = names.find((name) =>
+      L1_EXACT_CLASS_SET.has(name) ||
+      L1_FROSTED_GLASS_ALLOWLIST.classSuffixes.some(
+        (suffix) => name === suffix || name.endsWith(`-${suffix}`) || name.endsWith(`_${suffix}`)
+      )
+    )
+    if (matchedClass) keys.push(`.${matchedClass}`)
+    else if (L1_FROSTED_GLASS_ALLOWLIST.attrSelectorRe.test(subject)) keys.push('[data-omnimux-surface="l1-glass"]')
+  }
+  return [...new Set(keys)]
+}
+
 /**
- * Only return true when every selector branch targets an explicitly allowlisted
- * L1 frosted-glass surface and none contains an L2 floating container class.
+ * Return true when no selector branch contains an L2 floating container class
+ * and at least one branch targets an explicitly allowlisted L1 frosted-glass surface.
+ * Uses projectStyleSelector so commas inside attribute quotes never split a branch.
  * @param {string} selector
  * @returns {boolean}
  */
 export function isL1GlassSurfaceSelector(selector) {
   const trimmed = String(selector ?? '').trim()
   if (!trimmed || trimmed.startsWith('@')) return false
-  const branches = trimmed.split(',').map((part) => part.trim()).filter(Boolean)
-  if (branches.length === 0) return false
-  return branches.every((branch) => {
-    const subject = branch.split(/(?:[\s>+~]|\|\|)+/).at(-1) ?? ''
-    if (!subject || subject.includes('::')) return false
-    if (subjectHasL2FloatingClass(subject)) return false
-    return subjectMatchesL1Allowlist(subject)
-  })
+  const subjects = splitSelectorSubjects(trimmed)
+  if (subjects.length === 0) return false
+  if (subjects.some((subject) => !subject || subjectHasL2FloatingClass(subject))) return false
+  return subjects.some((subject) => !subject.includes('::') && subjectMatchesL1Allowlist(subject))
 }
 
 // Canvas surfaces with a painted background. The cascade, slot preview and
@@ -362,6 +400,7 @@ function readSurfaceDeclarations(body) {
   const backgrounds = []
   const backdropFilters = []
   let hasBackdropFilter = false
+  let resetsBackdropFilter = false
   let hasLowOpacity = false
   let braceDepth = 0
   let start = 0
@@ -381,12 +420,17 @@ function readSurfaceDeclarations(body) {
       backgrounds.push(value)
     } else if (property === 'opacity') {
       hasLowOpacity ||= (parseCssAlpha(value) ?? 1) < 1
-    } else if (!/^(?:none|initial|unset|revert(?:-layer)?)$/i.test(value)) {
+    } else if (/^none$/i.test(value)) {
+      resetsBackdropFilter = true
+      hasBackdropFilter = false
+      backdropFilters.length = 0
+    } else if (!/^(?:initial|unset|revert(?:-layer)?)$/i.test(value)) {
+      resetsBackdropFilter = false
       hasBackdropFilter = true
       backdropFilters.push(value)
     }
   }
-  return { backgrounds, backdropFilters, hasBackdropFilter, hasLowOpacity }
+  return { backgrounds, backdropFilters, hasBackdropFilter, resetsBackdropFilter, hasLowOpacity }
 }
 
 function extractCustomProperties(content) {
@@ -394,9 +438,23 @@ function extractCustomProperties(content) {
   const source = blankCssComments(content)
   for (const match of source.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;{}]+?)\s*(?:;|\})/gi)) {
     const name = match[1].toLowerCase()
-    if (!props.has(name)) props.set(name, match[2].trim())
+    const value = match[2].trim()
+    if (!props.has(name)) props.set(name, [])
+    props.get(name).push(value)
   }
   return props
+}
+
+function resolveWorstLocalAlpha(token, customProps, depth) {
+  const defs = customProps?.get(token)
+  if (!defs || defs.length === 0) return null
+  let min = Infinity
+  for (const def of defs) {
+    const alpha = extractColorAlpha(def, customProps, depth + 1)
+    if (alpha === null) return 0
+    min = Math.min(min, alpha)
+  }
+  return Number.isFinite(min) ? min : null
 }
 
 function extractColorAlpha(value, customProps, depth = 0) {
@@ -407,17 +465,30 @@ function extractColorAlpha(value, customProps, depth = 0) {
   const varMatch = v.match(/^var\(\s*(--[a-z0-9-]+)\s*(?:,\s*([\s\S]+))?\)$/)
   if (varMatch) {
     const token = varMatch[1]
-    if (!varMatch[2]) {
-      if (KNOWN_UNDEFINED_TOKENS.has(token)) return 0
-      const resolved = customProps?.get(token)
-      return resolved ? extractColorAlpha(resolved, customProps, depth + 1) : null
+    if (KNOWN_UNDEFINED_TOKENS.has(token)) {
+      return varMatch[2] ? extractColorAlpha(varMatch[2], customProps, depth + 1) : 0
     }
-    return extractColorAlpha(varMatch[2], customProps, depth + 1)
+    const localAlpha = resolveWorstLocalAlpha(token, customProps, depth)
+    if (varMatch[2]) {
+      const fallbackAlpha = extractColorAlpha(varMatch[2], customProps, depth + 1)
+      if (localAlpha !== null) return Math.min(localAlpha, fallbackAlpha ?? 0)
+      return fallbackAlpha
+    }
+    if (localAlpha !== null) return localAlpha
+    return /^--dsw-[a-z0-9-]+$/.test(token) && !OVERLAY_BG.test(token) ? 1 : null
   }
-  const mixTransparent = v.match(/^color-mix\([^,]+,\s*[^,]*?([0-9]+(?:\.[0-9]+)?)%\s*,\s*transparent\s*\)$/)
-  if (mixTransparent) return Number.parseFloat(mixTransparent[1]) / 100
-  const mixLeadingTransparent = v.match(/^color-mix\([^,]+,\s*transparent\s*,\s*[^,]*?([0-9]+(?:\.[0-9]+)?)%\s*\)$/)
-  if (mixLeadingTransparent) return Number.parseFloat(mixLeadingTransparent[1]) / 100
+  const mixTransparent = v.match(/^color-mix\(\s*[^,]+,\s*([\s\S]+?)\s+([0-9]+(?:\.[0-9]+)?)%\s*,\s*transparent\s*\)$/)
+  if (mixTransparent) {
+    const operandAlpha = extractColorAlpha(mixTransparent[1].trim(), customProps, depth + 1)
+    if (operandAlpha === null) return 0
+    return operandAlpha * (Number.parseFloat(mixTransparent[2]) / 100)
+  }
+  const mixLeadingTransparent = v.match(/^color-mix\(\s*[^,]+,\s*transparent\s*,\s*([\s\S]+?)\s+([0-9]+(?:\.[0-9]+)?)%\s*\)$/)
+  if (mixLeadingTransparent) {
+    const operandAlpha = extractColorAlpha(mixLeadingTransparent[1].trim(), customProps, depth + 1)
+    if (operandAlpha === null) return 0
+    return operandAlpha * (Number.parseFloat(mixLeadingTransparent[2]) / 100)
+  }
   if (/^#[0-9a-f]{8}$/.test(v)) return Number.parseInt(v.slice(-2), 16) / 255
   if (/^#[0-9a-f]{4}$/.test(v)) return Number.parseInt(v.slice(-1).repeat(2), 16) / 255
   if (/^#[0-9a-f]{3}$|^#[0-9a-f]{6}$/.test(v)) return 1
@@ -433,15 +504,16 @@ function isValidL1Backdrop(value, customProps) {
   const v = String(value).trim().toLowerCase()
   if (!v || EXPLICIT_TRANSPARENT_BG.test(v)) return false
   if (BARE_BG_ELEVATED.test(v) || OVERLAY_BG.test(v)) return false
-  if (/var\(\s*--omnimux-surface-l1-bg\b/.test(v)) return true
+  if (/^var\(\s*--omnimux-surface-l1-bg(?![a-z0-9-])\s*\)$/.test(v)) {
+    const shadowed = resolveWorstLocalAlpha('--omnimux-surface-l1-bg', customProps, 0)
+    return shadowed === null || shadowed >= 0.65
+  }
   const alpha = extractColorAlpha(v, customProps)
-  if (alpha !== null) return alpha >= 0.65
-  const hostVar = v.match(/^var\(\s*(--dsw-[a-z0-9-]+)\s*\)$/)?.[1]
-  return Boolean(hostVar && !KNOWN_UNDEFINED_TOKENS.has(hostVar))
+  return alpha !== null && alpha >= 0.65
 }
 
 const REDUCED_TRANSPARENCY_MEDIA_RE = /@media[^{]*prefers-reduced-transparency\s*:\s*reduce/i
-const SHARED_L1_BACKDROP_TOKEN_RE = /var\(\s*--omnimux-surface-l1-backdrop\b/i
+const SHARED_L1_BACKDROP_TOKEN_RE = /^var\(\s*--omnimux-surface-l1-backdrop(?![a-z0-9-])\s*\)$/i
 
 /** 判断规则体中是否有提供不透明底色的 background 或 background-color 声明。 */
 export function hasOpaqueBackdrop(body) {
@@ -495,8 +567,16 @@ export function checkContentForTransparencyViolations(content, filePath = 'snipp
 
   // 同组变体可以复用基础底色，改写表面的规则仍须逐块检查。
   const groups = new Map()
-  const hasReducedTransparencyFallback = REDUCED_TRANSPARENCY_MEDIA_RE.test(blankCssComments(content))
   const customProps = extractCustomProperties(content)
+  const reducedTransparencyCoveredKeys = new Set()
+  for (const block of ruleBlocks) {
+    if (!block.reducedTransparency || block.selector.startsWith('@')) continue
+    const surface = readSurfaceDeclarations(block.body)
+    const effectiveBg = surface.backgrounds.at(-1)
+    if (surface.resetsBackdropFilter && effectiveBg && isValidL1Backdrop(effectiveBg, customProps)) {
+      for (const k of block.l1Keys ?? []) reducedTransparencyCoveredKeys.add(k)
+    }
+  }
   for (const block of ruleBlocks) {
     const keys = block.containerKeys
     if (keys.length === 0) {
@@ -533,7 +613,8 @@ export function checkContentForTransparencyViolations(content, filePath = 'snipp
         })
       }
       if (surface.hasBackdropFilter) {
-        if (!surface.backgrounds.some((value) => isValidL1Backdrop(value, customProps))) {
+        const effectiveBg = surface.backgrounds.at(-1)
+        if (!effectiveBg || !isValidL1Backdrop(effectiveBg, customProps)) {
           violations.push({
             rule: 'L1_GLASS_INSUFFICIENT_BACKDROP',
             file: filePath,
@@ -543,13 +624,15 @@ export function checkContentForTransparencyViolations(content, filePath = 'snipp
           })
         }
         const usesSharedFallbackToken = surface.backdropFilters.every((value) => SHARED_L1_BACKDROP_TOKEN_RE.test(value))
-        if (!usesSharedFallbackToken && !hasReducedTransparencyFallback) {
+        const targetKeys = block.l1Keys ?? []
+        const hasScopedFallback = targetKeys.length > 0 && targetKeys.every((k) => reducedTransparencyCoveredKeys.has(k))
+        if (!usesSharedFallbackToken && !hasScopedFallback) {
           violations.push({
             rule: 'L1_GLASS_MISSING_REDUCED_TRANSPARENCY_FALLBACK',
             file: filePath,
             line: lineNum,
             fatal: true,
-            message: `L1 磨砂容器 [${trimmed}] 未引用 var(--omnimux-surface-l1-backdrop) 且文件缺少 @media (prefers-reduced-transparency: reduce) 降级回退。`,
+            message: `L1 磨砂容器 [${trimmed}] 未引用 var(--omnimux-surface-l1-backdrop) 且缺少针对该选择器的 @media (prefers-reduced-transparency: reduce) 降级回退。`,
           })
         }
       }

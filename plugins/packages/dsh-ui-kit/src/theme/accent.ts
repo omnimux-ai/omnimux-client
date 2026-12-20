@@ -37,7 +37,7 @@ export const ACCENT_PRESETS: Readonly<Record<AccentPresetId, AccentPresetSpec>> 
       onSolid: "#ffffff",
       container: "rgba(79, 70, 229, 0.11)",
       onContainer: "#4338ca",
-      ring: "rgba(79, 70, 229, 0.45)",
+      ring: "rgba(79, 70, 229, 0.75)",
       halo: "rgba(99, 102, 241, 0.16)",
     },
     dark: {
@@ -60,7 +60,7 @@ export const ACCENT_PRESETS: Readonly<Record<AccentPresetId, AccentPresetSpec>> 
       onSolid: "#ffffff",
       container: "rgba(37, 99, 235, 0.11)",
       onContainer: "#1d4ed8",
-      ring: "rgba(37, 99, 235, 0.45)",
+      ring: "rgba(37, 99, 235, 0.75)",
       halo: "rgba(59, 130, 246, 0.16)",
     },
     dark: {
@@ -83,7 +83,7 @@ export const ACCENT_PRESETS: Readonly<Record<AccentPresetId, AccentPresetSpec>> 
       onSolid: "#ffffff",
       container: "rgba(4, 120, 87, 0.11)",
       onContainer: "#065f46",
-      ring: "rgba(4, 120, 87, 0.45)",
+      ring: "rgba(4, 120, 87, 0.75)",
       halo: "rgba(16, 185, 129, 0.16)",
     },
     dark: {
@@ -106,7 +106,7 @@ export const ACCENT_PRESETS: Readonly<Record<AccentPresetId, AccentPresetSpec>> 
       onSolid: "#ffffff",
       container: "rgba(194, 65, 12, 0.11)",
       onContainer: "#9a3412",
-      ring: "rgba(194, 65, 12, 0.45)",
+      ring: "rgba(194, 65, 12, 0.75)",
       halo: "rgba(234, 88, 12, 0.16)",
     },
     dark: {
@@ -146,7 +146,7 @@ function buildAccentTokensCss(): string {
       `:root[${ACCENT_DATA_ATTR}="${id}"],\n[${ACCENT_DATA_ATTR}="${id}"] {\n${paletteToCssDecls(spec.light)}\n}`,
     );
     blocks.push(
-      `:root[${ACCENT_DATA_ATTR}="${id}"] body[data-ds-dark-theme],\n:root[${ACCENT_DATA_ATTR}="${id}"][data-theme="dark"],\nbody[data-ds-dark-theme] [${ACCENT_DATA_ATTR}="${id}"],\n[data-theme="dark"] [${ACCENT_DATA_ATTR}="${id}"],\n[data-theme="dark"][${ACCENT_DATA_ATTR}="${id}"] {\n${paletteToCssDecls(spec.dark)}\n}`,
+      `:root[${ACCENT_DATA_ATTR}="${id}"] body[data-ds-dark-theme],\n:root[${ACCENT_DATA_ATTR}="${id}"] [data-theme="dark"],\n:root[${ACCENT_DATA_ATTR}="${id}"][data-theme="dark"],\nbody[data-ds-dark-theme][${ACCENT_DATA_ATTR}="${id}"],\nbody[data-ds-dark-theme] [${ACCENT_DATA_ATTR}="${id}"],\n[data-theme="dark"] [${ACCENT_DATA_ATTR}="${id}"],\n[data-theme="dark"][${ACCENT_DATA_ATTR}="${id}"] {\n${paletteToCssDecls(spec.dark)}\n}`,
     );
   }
 

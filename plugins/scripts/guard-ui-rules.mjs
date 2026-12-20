@@ -294,7 +294,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
         lineText,
         message: '侧边栏条目严禁使用 stage.toggle() 非幂等反选，必须使用 stageStore.open() 保证幂等激活',
         fix: '改用 stageStore.open() 或 createWorkbenchSidebarEntry',
-        designSection: '[DESIGN.md](DESIGN.md) §8.2 & §10 (侧边栏导航幂等规范)',
+        designSection: '[DESIGN.md](DESIGN.md) §10 & [AGENTS.md](AGENTS.md) (侧边栏导航幂等规范)',
       })
     }
 

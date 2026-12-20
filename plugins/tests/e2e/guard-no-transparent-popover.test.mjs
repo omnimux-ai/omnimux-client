@@ -524,4 +524,64 @@ test('L1 白名单不可被 L2 浮层伪装或混合选择器绕过', () => {
     checkContentForTransparencyViolations(mixedSelector, clientStylesheet)
       .some((v) => v.rule === 'POPOVER_NO_BACKDROP_BLUR' && v.fatal),
   )
+
+  const l1Bypasses = [
+    [
+      'bg-weak suffix',
+      '.omx-page-header { background: var(--omnimux-surface-l1-bg-weak); backdrop-filter: var(--omnimux-surface-l1-backdrop); }',
+      'L1_GLASS_INSUFFICIENT_BACKDROP',
+    ],
+    [
+      'l1-bg transparent fallback',
+      '.omx-page-header { background: var(--omnimux-surface-l1-bg, transparent); backdrop-filter: var(--omnimux-surface-l1-backdrop); }',
+      'L1_GLASS_INSUFFICIENT_BACKDROP',
+    ],
+    [
+      'shadowed l1-bg low alpha',
+      ':root { --omnimux-surface-l1-bg: rgba(255, 255, 255, 0.05); }\n.omx-page-header { background: var(--omnimux-surface-l1-bg); backdrop-filter: var(--omnimux-surface-l1-backdrop); }',
+      'L1_GLASS_INSUFFICIENT_BACKDROP',
+    ],
+    [
+      'backdrop-custom suffix',
+      '.omx-page-header { background: var(--omnimux-surface-l1-bg); backdrop-filter: var(--omnimux-surface-l1-backdrop-custom); }',
+      'L1_GLASS_MISSING_REDUCED_TRANSPARENCY_FALLBACK',
+    ],
+    [
+      'color-mix transparent operand',
+      '.omx-sticky-header { background: color-mix(in srgb, #0000 90%, transparent); backdrop-filter: var(--omnimux-surface-l1-backdrop); }',
+      'L1_GLASS_INSUFFICIENT_BACKDROP',
+    ],
+    [
+      'nested & override',
+      '.omx-page-header { background: var(--omnimux-surface-l1-bg); &[data-scrolled="true"] { background: rgba(255,255,255,0.1); backdrop-filter: blur(20px); } }',
+      'L1_GLASS_INSUFFICIENT_BACKDROP',
+    ],
+    [
+      'unrelated reduced-transparency media',
+      '.omx-floating-toolbar { background: rgba(255,255,255,0.8); backdrop-filter: blur(20px); }\n@media (prefers-reduced-transparency: reduce) { .unrelated { color: red; } }',
+      'L1_GLASS_MISSING_REDUCED_TRANSPARENCY_FALLBACK',
+    ],
+    [
+      'later low-alpha background overrides earlier opaque background',
+      '.omx-page-header { background: rgba(255,255,255,0.8); background-color: rgba(255,255,255,0.1); backdrop-filter: var(--omnimux-surface-l1-backdrop); }',
+      'L1_GLASS_INSUFFICIENT_BACKDROP',
+    ],
+    [
+      'attribute comma selector',
+      '.omx-page-header[data-foo="a, b"] { background: rgba(255,255,255,0.1); backdrop-filter: var(--omnimux-surface-l1-backdrop); }',
+      'L1_GLASS_INSUFFICIENT_BACKDROP',
+    ],
+    [
+      'mixed L1 and non-L2 card',
+      '.omx-page-header, .some-card { background: rgba(255,255,255,0.1); backdrop-filter: var(--omnimux-surface-l1-backdrop); }',
+      'L1_GLASS_INSUFFICIENT_BACKDROP',
+    ],
+  ]
+  for (const [label, snippet, expectedRule] of l1Bypasses) {
+    const hits = checkContentForTransparencyViolations(snippet, clientStylesheet)
+    assert.ok(
+      hits.some((v) => v.rule === expectedRule && v.fatal),
+      `Expected ${expectedRule} for "${label}", got: ${JSON.stringify(hits)}`,
+    )
+  }
 })

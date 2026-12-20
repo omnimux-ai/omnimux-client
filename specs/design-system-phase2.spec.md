@@ -62,3 +62,15 @@
 - 推翻条件：任一动态预设在 Light/Dark 任一宿主底面上不满足 WCAG AA `4.5:1`，或 `Button`/`Tabs` 既有布局契约回归失败，或 L2 浮层可通过附加 `data-omnimux-surface="l1-glass"` 绕过 `POPOVER_NO_BACKDROP_BLUR`。
 - 最小实验：先完成 `dsh-ui-kit` 构建与 `accent.test.js`、`guard-no-transparent-popover.test.mjs`、`phase2-primitives.e2e.test.js` 验证，再执行全插件 `build:all`、`typecheck` 与无头浏览器截图巡检。
 - 原创与许可证声明：全部新增代码与样式均为本仓原创实现，未复制第三方源码或视觉资产；无新增第三方依赖。
+
+## 旧标准变更
+
+- `plugins/scripts/guard-ui-design.test.mjs` :: `UI01: 拦截原生 <button> 控件并附带 design.md 修复引导`
+  - 原断言：用例标题及断言要求 `out.permissionReason` 包含旧小写引用 `[design.md](design.md)`。
+  - 变更理由：Phase 1（PR #1087）已在仓库根目录落地权威设计真源 `DESIGN.md`（v3.0.0），Phase 2 同步将门禁诊断与修复引导从旧小写 `design.md` 更新为 `[DESIGN.md](DESIGN.md)`，用例标题与断言同步对齐。
+  - 新期望证据：同文件改写为 `UI01: 拦截原生 <button> 控件并附带 DESIGN.md 修复引导`，断言 `out.permissionReason.includes('[DESIGN.md](DESIGN.md)')` 且拦截决策仍为 `deny`（本地 `node --test plugins/scripts/guard-ui-design.test.mjs` 通过）。
+
+- `plugins/scripts/guard-ui-design.test.mjs` :: `UI02: 拦截内联业务样式属性`
+  - 原断言：断言 `out.permissionReason` 包含旧小写引用 `[design.md](design.md)`。
+  - 变更理由：根目录设计真源已更名为 `DESIGN.md`（v3.0.0），诊断引导须指向真实存在的文件路径。
+  - 新期望证据：保持 `permissionDecision === 'deny'` 与 `UI02` 规则码断言，引用断言更新为 `out.permissionReason.includes('[DESIGN.md](DESIGN.md)')`（本地 `node --test plugins/scripts/guard-ui-design.test.mjs` 通过）。

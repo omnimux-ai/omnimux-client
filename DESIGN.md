@@ -52,7 +52,7 @@ colors:
       on-solid: "#ffffff"
       container: "rgba(79, 70, 229, 0.11)"
       on-container: "#4338ca"
-      ring: "rgba(79, 70, 229, 0.45)"
+      ring: "rgba(79, 70, 229, 0.75)"
       halo: "rgba(99, 102, 241, 0.16)"
     dark:
       solid: "#b0b2ff"
