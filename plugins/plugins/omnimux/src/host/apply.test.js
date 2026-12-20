@@ -64,7 +64,7 @@ describe('hub apply composition', () => {
   })
 
   it('passes token store and credentials seam to media generators', async () => {
-    const provided = new Map()
+    const provided = {}
     const tools = {}
     const credMock = {
       resolve: async (ref) => (ref === 'OMNIMUX_ACCESS_TOKEN' ? { value: 'pat-from-ctx-cred' } : undefined),
@@ -220,7 +220,7 @@ describe('hub apply composition', () => {
 
 describe('#3272 current generation transport composition', () => {
   const create = (name, apiKey = 'test-token-unused') => {
-    const provided = new Map()
+    const provided = {}
     apply({ tools: { register() {} }, provide(key, api) { provided[key] = api }, get() { return undefined } }, {
       official: { mount: false }, media: { defaultProvider: name, providers: {
         [name]: { protocol: 'openai-media', baseUrl: 'https://transport.example.invalid/v1', apiKey,
