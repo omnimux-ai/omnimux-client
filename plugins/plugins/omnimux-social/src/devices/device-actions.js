@@ -88,10 +88,12 @@ export function createDeviceActions({
   async function applyMaintenanceState(deviceId, enabled, reason, caller) {
     await devicesStore.getById(deviceId)
     const lease = deviceDriver.getLease(deviceId)
-    if (enabled && lease && lease.purpose === 'publish') {
+    if (enabled && lease && (lease.purpose === 'publish' || lease.purpose === 'automation')) {
       throw new SocialError(
         'conflict',
-        '设备正在执行发布任务，请等待完成或取消后再切入维护模式',
+        lease.purpose === 'automation'
+          ? '设备正在执行自动化任务，请等待完成或取消后再切入维护模式'
+          : '设备正在执行发布任务，请等待完成或取消后再切入维护模式',
         { deviceId, lease },
       )
     }
@@ -474,10 +476,10 @@ export function createDeviceActions({
         assertNotInMaintenance(device, 'batch_actions', caller)
         if (caller === 'agent') {
           const lease = deviceDriver.getLease?.(deviceId)
-          if (lease && (lease.ownerCaller === 'ui' || lease.purpose === 'publish')) {
+          if (lease && (lease.ownerCaller === 'ui' || lease.purpose === 'publish' || lease.purpose === 'automation')) {
             throw new SocialError(
               'device-busy',
-              `设备当前由账号 ${lease.accountId} 的用户界面或发布任务占用，AI 不可执行批量操作`,
+              `设备当前由账号 ${lease.accountId} 的用户界面、发布或自动化任务占用，AI 不可执行批量操作`,
               { deviceId, currentAccountId: lease.accountId, purpose: lease.purpose },
             )
           }

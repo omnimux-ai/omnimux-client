@@ -3,6 +3,7 @@ import { Badge, Button, PageHeader, Tabs } from 'dsh-ui-kit'
 import { AccountsMatrixTab } from './AccountsMatrixTab.jsx'
 import { ActivityCenterPopover } from './ActivityCenterPopover.jsx'
 import { AnalyticsTab } from './analytics/AnalyticsTab.jsx'
+import { AutoOpsTab } from './automation/AutoOpsTab.jsx'
 import { DevicesTab } from './DevicesTab.jsx'
 import { DeviceScreenModal } from './DeviceScreenModal.jsx'
 import { PublishHubTab } from './PublishHubTab.jsx'
@@ -143,6 +144,7 @@ export function SocialStage({ t, store, visible = true }) {
     { id: 'accounts', label: t('tabAccounts') },
     { id: 'devices', label: t('tabDevices') },
     { id: 'publish', label: t('tabPublish') },
+    { id: 'automation', label: t('tabAutomation') },
     { id: 'analytics', label: t('tabAnalytics') },
     { id: 'risk', label: t('tabRisk'), badge: riskAlertCount || undefined },
     { id: 'runtime', label: t('tabEnv') },
@@ -153,7 +155,7 @@ export function SocialStage({ t, store, visible = true }) {
   const instStage = resolveInstallerStage(overview, t, bootstrapping)
   const unsupportedMissing = Boolean(overview && !overview.platform?.prebuiltSupported && overview.agent && !overview.agent.installed)
   const isDeviceTab = activeTab === 'devices'
-  const isBrowserSetupSuppressed = activeTab === 'runtime' || isDeviceTab
+  const isBrowserSetupSuppressed = activeTab === 'runtime' || isDeviceTab || activeTab === 'automation'
   const setupBannerText = !overview || instStage.active || isDeviceTab
     ? null
     : unsupportedMissing
@@ -398,6 +400,18 @@ export function SocialStage({ t, store, visible = true }) {
                 reloadAll={reloadAll}
               />
             </div>
+          )}
+
+          {activeTab === 'automation' && (
+            <AutoOpsTab
+              accounts={accounts}
+              devices={devices}
+              onOpenDeviceScreen={setDeviceScreenState}
+              onOpenAccounts={() => setActiveTab('accounts')}
+              t={t}
+              notify={notify}
+              reloadAll={reloadAll}
+            />
           )}
 
           {activeTab === 'analytics' && (

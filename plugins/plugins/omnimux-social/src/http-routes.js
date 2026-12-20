@@ -191,7 +191,9 @@ function withConfirmStatus(res) {
   }
   const queued = Boolean(
     res?.ok !== false &&
-    (res?.record?.status === 'queued' || (Array.isArray(res?.record?.tasks) && res.record.tasks.some((t) => t.status === 'queued'))),
+    (res?.record?.status === 'queued' ||
+      res?.run?.status === 'queued' ||
+      (Array.isArray(res?.record?.tasks) && res.record.tasks.some((t) => t.status === 'queued'))),
   )
   return {
     status: queued ? 202 : 200,
@@ -713,6 +715,104 @@ export function createHttpHandler(dispatcher, logger) {
       }
       if (method === 'POST' && pathname === '/data/collect-post') {
         return { status: 200, body: await dispatcher.collectPost(body, { caller: 'ui' }) }
+      }
+
+      // Local Automation Engine (scripts, keyword dicts, self-built plans, runs/diagnostics)
+      if (method === 'GET' && pathname === '/automation/scripts') {
+        return { status: 200, body: await dispatcher.manageAutoScripts({ ...query, action: query.action || 'list' }, { caller: 'ui' }) }
+      }
+      const autoScriptGetMatch = /^\/automation\/scripts\/([^/]+)$/.exec(pathname)
+      if (method === 'GET' && autoScriptGetMatch) {
+        return { status: 200, body: await dispatcher.manageAutoScripts({ action: 'get', scriptId: decodeURIComponent(autoScriptGetMatch[1]) }, { caller: 'ui' }) }
+      }
+
+      if (pathname === '/automation/dicts') {
+        if (method === 'GET') {
+          return { status: 200, body: await dispatcher.manageAutoDicts({ ...query, action: 'list' }, { caller: 'ui' }) }
+        }
+        if (method === 'POST') {
+          return { status: 201, body: await dispatcher.manageAutoDicts({ ...body, action: 'create' }, { caller: 'ui' }) }
+        }
+      }
+      const autoDictMatch = /^\/automation\/dicts\/([^/]+)$/.exec(pathname)
+      if (autoDictMatch) {
+        const dictId = decodeURIComponent(autoDictMatch[1])
+        if (method === 'GET') {
+          return { status: 200, body: await dispatcher.manageAutoDicts({ action: 'get', dictId }, { caller: 'ui' }) }
+        }
+        if (method === 'PATCH') {
+          return { status: 200, body: await dispatcher.manageAutoDicts({ ...body, action: 'update', dictId }, { caller: 'ui' }) }
+        }
+        if (method === 'DELETE') {
+          return withConfirmStatus(
+            await dispatcher.manageAutoDicts({ action: 'delete', dictId, confirm: body.confirm ?? query.confirm }, { caller: 'ui' }),
+          )
+        }
+      }
+
+      if (pathname === '/automation/plans') {
+        if (method === 'GET') {
+          return { status: 200, body: await dispatcher.manageAutoPlans({ ...query, action: 'list' }, { caller: 'ui' }) }
+        }
+        if (method === 'POST') {
+          return { status: 201, body: await dispatcher.manageAutoPlans({ ...body, action: 'create' }, { caller: 'ui' }) }
+        }
+      }
+      if (method === 'POST' && pathname === '/automation/plans/conflicts') {
+        return { status: 200, body: await dispatcher.manageAutoPlans({ ...body, action: 'detect_conflicts' }, { caller: 'ui' }) }
+      }
+      const autoPlanActionMatch = /^\/automation\/plans\/([^/]+)\/(pause|resume|run-now)$/.exec(pathname)
+      if (method === 'POST' && autoPlanActionMatch) {
+        const planId = decodeURIComponent(autoPlanActionMatch[1])
+        const op = autoPlanActionMatch[2]
+        const actionMap = { pause: 'pause', resume: 'resume', 'run-now': 'run_now' }
+        return withConfirmStatus(
+          await dispatcher.manageAutoPlans({ ...body, action: actionMap[op], planId }, { caller: 'ui' }),
+        )
+      }
+      const autoPlanMatch = /^\/automation\/plans\/([^/]+)$/.exec(pathname)
+      if (autoPlanMatch) {
+        const planId = decodeURIComponent(autoPlanMatch[1])
+        if (method === 'GET') {
+          return { status: 200, body: await dispatcher.manageAutoPlans({ action: 'get', planId }, { caller: 'ui' }) }
+        }
+        if (method === 'PATCH') {
+          return { status: 200, body: await dispatcher.manageAutoPlans({ ...body, action: 'update', planId }, { caller: 'ui' }) }
+        }
+        if (method === 'DELETE') {
+          return withConfirmStatus(
+            await dispatcher.manageAutoPlans({ action: 'delete', planId, confirm: body.confirm ?? query.confirm }, { caller: 'ui' }),
+          )
+        }
+      }
+
+      if (pathname === '/automation/runs') {
+        if (method === 'GET') {
+          return { status: 200, body: await dispatcher.manageAutoRuns({ ...query, action: 'list' }, { caller: 'ui' }) }
+        }
+        if (method === 'POST') {
+          return withConfirmStatus(
+            await dispatcher.manageAutoRuns({ ...body, action: 'run' }, { caller: 'ui' }),
+          )
+        }
+      }
+      const autoRunActionMatch = /^\/automation\/runs\/([^/]+)\/(cancel|retry|resume-human-auth|logs)$/.exec(pathname)
+      if (autoRunActionMatch) {
+        const runId = decodeURIComponent(autoRunActionMatch[1])
+        const op = autoRunActionMatch[2]
+        if (method === 'GET' && op === 'logs') {
+          return { status: 200, body: await dispatcher.manageAutoRuns({ action: 'logs', runId }, { caller: 'ui' }) }
+        }
+        if (method === 'POST' && op !== 'logs') {
+          const actionMap = { cancel: 'cancel', retry: 'retry', 'resume-human-auth': 'resume_human_auth' }
+          return withConfirmStatus(
+            await dispatcher.manageAutoRuns({ ...body, action: actionMap[op], runId }, { caller: 'ui' }),
+          )
+        }
+      }
+      const autoRunMatch = /^\/automation\/runs\/([^/]+)$/.exec(pathname)
+      if (method === 'GET' && autoRunMatch) {
+        return { status: 200, body: await dispatcher.manageAutoRuns({ action: 'detail', runId: decodeURIComponent(autoRunMatch[1]) }, { caller: 'ui' }) }
       }
 
       return { status: 404, body: { ok: false, error: 'not-found', message: `Unknown route: ${method} ${pathname}` } }
