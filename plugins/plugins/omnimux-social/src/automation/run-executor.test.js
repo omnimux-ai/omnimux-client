@@ -451,4 +451,84 @@ describe('omnimux-social RunExecutor lease isolation, retries, cancel, and lifec
       await new Promise((r) => setTimeout(r, 20))
     }
   })
+
+  it('preserves bufferedLogs on thrown script errors and serializes concurrent retryRun calls at the 5-retry cap', async () => {
+    const dir = await makeTempDir('omx-run-retry-')
+    const paths = resolveSocialPaths({ dshHome: join(dir, 'dsh'), home: join(dir, 'home') })
+    await ensureSocialDirs(paths)
+
+    const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile })
+    const devicesStore = createDevicesStore({ devicesFile: paths.devicesFile })
+    const dictStore = createKeywordDictStore({ paths })
+    const runLogStore = createRunLogStore({ paths })
+    const riskController = createRiskController({ paths })
+    const deviceDriver = buildMockWdaDriver(devicesStore)
+    const scriptRegistry = createDefaultScriptRegistry()
+    const runExecutor = createRunExecutor({
+      scriptRegistry,
+      runLogStore,
+      dictStore,
+      accountsStore,
+      devicesStore,
+      deviceDriver,
+      riskController,
+      sleep: async () => {},
+    })
+    try {
+      const dev = await devicesStore.upsert({ name: 'iPhone Log', udid: 'log_u1', transport: 'usb' })
+      const acc = await accountsStore.create({
+        platform: 'tiktok',
+        handle: 'log_acc',
+        deviceId: dev.id,
+        runtimeKind: 'device',
+        loginState: 'logged_in',
+        agent_usable: true,
+      })
+      scriptRegistry.register({
+        id: 'test.boom',
+        name: 'Boom',
+        platform: 'tiktok',
+        targetType: 'mobile',
+        version: '1.0.0',
+        paramSchema: { type: 'object', properties: {} },
+        validateParams: (p) => p || {},
+        preflight: async () => ({ ok: true, deviceId: dev.id, checks: [] }),
+        execute: async (ctx) => {
+          ctx.log?.('info', 'before_boom', 'step before failure')
+          throw new Error('boom after log')
+        },
+      })
+
+      const res = await runExecutor.enqueueBatch({
+        scriptId: 'test.boom',
+        accountIds: [acc.id],
+        params: {},
+        waitForCompletion: true,
+      })
+      assert.equal(res.run.status, 'failed')
+      assert.ok(
+        res.run.tasks[0].logs.some((l) => l.stage === 'before_boom' && l.message === 'step before failure'),
+        'buffered step log must be persisted when execute throws',
+      )
+
+      const nearCap = await runLogStore.createRun({
+        scriptId: 'test.boom',
+        status: 'failed',
+        manualRetryCount: 4,
+        tasks: [{ accountId: acc.id, deviceId: dev.id, status: 'failed' }],
+      })
+      const [r1, r2] = await Promise.allSettled([
+        runExecutor.retryRun(nearCap.run.id, { waitForCompletion: true }),
+        runExecutor.retryRun(nearCap.run.id, { waitForCompletion: true }),
+      ])
+      const fulfilled = [r1, r2].filter((r) => r.status === 'fulfilled')
+      const rejected = [r1, r2].filter((r) => r.status === 'rejected')
+      assert.equal(fulfilled.length, 1, 'only one concurrent retry may consume the 5th slot')
+      assert.equal(rejected.length, 1)
+      assert.equal(rejected[0].reason?.details?.errorCode, '48000')
+    } finally {
+      await runExecutor.dispose()
+      await deviceDriver.dispose()
+    }
+  })
 })

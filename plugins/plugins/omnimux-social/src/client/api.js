@@ -186,7 +186,7 @@ export const api = {
   updateAutoPlan: (id, body) => request(`/automation/plans/${encodeURIComponent(id)}`, { method: 'PATCH', body }),
   pauseAutoPlan: (id, body = {}) => request(`/automation/plans/${encodeURIComponent(id)}/pause`, { method: 'POST', body }),
   resumeAutoPlan: (id) => request(`/automation/plans/${encodeURIComponent(id)}/resume`, { method: 'POST', body: {} }),
-  runAutoPlanNow: (id, body = {}) => request(`/automation/plans/${encodeURIComponent(id)}/run-now`, { method: 'POST', body }),
+  runAutoPlanNow: (id, body = {}) => request(`/automation/plans/${encodeURIComponent(id)}/run-now`, { method: 'POST', body: { confirm: true, ...body } }),
   deleteAutoPlan: (id, confirm = true) =>
     request(`/automation/plans/${encodeURIComponent(id)}`, { method: 'DELETE', body: { confirm } }),
   detectAutoPlanConflicts: (body) => request('/automation/plans/conflicts', { method: 'POST', body }),
@@ -196,7 +196,8 @@ export const api = {
   runAutoBatch: (body) => request('/automation/runs', { method: 'POST', body }),
   cancelAutoRun: (id, confirm = true) =>
     request(`/automation/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: { confirm } }),
-  retryAutoRun: (id) => request(`/automation/runs/${encodeURIComponent(id)}/retry`, { method: 'POST', body: {} }),
-  resumeAutoRunHumanAuth: (id) =>
-    request(`/automation/runs/${encodeURIComponent(id)}/resume-human-auth`, { method: 'POST', body: {} }),
+  retryAutoRun: (id, confirm = true) =>
+    request(`/automation/runs/${encodeURIComponent(id)}/retry`, { method: 'POST', body: { confirm } }),
+  resumeAutoRunHumanAuth: (id, confirm = true) =>
+    request(`/automation/runs/${encodeURIComponent(id)}/resume-human-auth`, { method: 'POST', body: { confirm } }),
 }

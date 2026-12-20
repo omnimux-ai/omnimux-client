@@ -1,4 +1,4 @@
-import { assertAccountAgentUsable } from '../accounts/permission.js'
+import { assertAccountAgentUsable, assertDevicesAgentUsable } from '../accounts/permission.js'
 import { requireConfirm } from '../../lib/host-kit.js'
 import { SocialError } from '../errors.js'
 
@@ -21,22 +21,35 @@ export function createAutomationActions({
     return automation
   }
 
-  async function assertAccountsAgentUsable(accountIds, caller) {
+  async function assertAccountsAgentUsable(accountIds, caller, extraDeviceIds = []) {
     if (caller !== 'agent') return
     const ids = Array.isArray(accountIds) ? accountIds : []
-    for (const rawId of ids) {
-      const accountId = typeof rawId === 'string' ? rawId.trim() : ''
-      if (!accountId) continue
+    const cleanIds = ids.map((raw) => (typeof raw === 'string' ? raw.trim() : '')).filter(Boolean)
+    const cleanExtraDevices = (Array.isArray(extraDeviceIds) ? extraDeviceIds : [])
+      .map((raw) => (typeof raw === 'string' ? raw.trim() : ''))
+      .filter(Boolean)
+    if (cleanIds.length === 0 && cleanExtraDevices.length === 0) return
+    const allAccounts = await accountsStore.list()
+    const deviceIds = new Set(cleanExtraDevices)
+    for (const accountId of cleanIds) {
       const account = await accountsStore.getById(accountId)
       assertAccountAgentUsable(account, 'agent')
+      if ((account?.runtimeKind || 'browser') === 'device' && account?.deviceId) {
+        deviceIds.add(String(account.deviceId).trim())
+      }
+    }
+    if (deviceIds.size > 0) {
+      assertDevicesAgentUsable(allAccounts, [...deviceIds], 'agent')
     }
   }
 
   async function assertRunAccountsAgentUsable(run, caller) {
     if (caller !== 'agent' || !run) return
     const accountIds = new Set()
+    const deviceIds = new Set()
     for (const task of run.tasks || []) {
       if (task?.accountId) accountIds.add(task.accountId)
+      if (task?.deviceId) deviceIds.add(task.deviceId)
     }
     if (run.planId && automation?.planStore) {
       try {
@@ -44,14 +57,15 @@ export function createAutomationActions({
         for (const accId of plan?.accountIds || []) accountIds.add(accId)
       } catch (err) {
         if (err?.code !== 'not-found') {
-          logger?.warn?.('omnimux-social: automation plan permission lookup warning', {
+          logger?.warn?.('omnimux-social: automation plan permission lookup failed (fail-closed)', {
             planId: run.planId,
             error: err instanceof Error ? err.message : String(err),
           })
+          throw err
         }
       }
     }
-    await assertAccountsAgentUsable([...accountIds], 'agent')
+    await assertAccountsAgentUsable([...accountIds], 'agent', [...deviceIds])
   }
 
   async function collectTelemetry(auto) {
@@ -200,10 +214,16 @@ export function createAutomationActions({
         const existing = await auto.planStore.getById(params.planId)
         await assertAccountsAgentUsable(existing.accountIds, caller)
         const dryRun = params.dryRun === true || params.dry_run === true || params.dryRun === 'true' || params.dry_run === 'true'
+        if (!dryRun) {
+          const guard = requireConfirm(params.confirm, 'auto_plan_run_now')
+          if (guard) return guard
+        }
         const res = await auto.planScheduler.runPlanNow(params.planId, {
           dryRun,
           idempotencyKey: params.idempotencyKey,
           waitForCompletion: Boolean(params.waitForCompletion),
+          caller: caller === 'agent' ? 'agent' : 'automation',
+          trigger: params.trigger || (caller === 'agent' ? 'agent' : 'manual'),
         })
         return dryRun
           ? { ok: true, ...res }
@@ -292,6 +312,8 @@ export function createAutomationActions({
         return { ok: true, ...res }
       }
       case 'retry': {
+        const guard = requireConfirm(params.confirm, 'auto_run_retry')
+        if (guard) return guard
         const existing = await auto.runLogStore.getRunById(params.runId)
         await assertRunAccountsAgentUsable(existing, caller)
         const res = await auto.runExecutor.retryRun(params.runId, {
@@ -301,6 +323,8 @@ export function createAutomationActions({
         return { ok: true, deduplicated: Boolean(res.deduplicated), run: res.run }
       }
       case 'resume_human_auth': {
+        const guard = requireConfirm(params.confirm, 'auto_run_resume_human_auth')
+        if (guard) return guard
         const existing = await auto.runLogStore.getRunById(params.runId)
         await assertRunAccountsAgentUsable(existing, caller)
         const res = await auto.runExecutor.resumeHumanAuth(params.runId, {

@@ -397,15 +397,18 @@ export function createPlanScheduler({
     return removed
   }
 
-  async function runPlanNow(planId, { dryRun = false, idempotencyKey, waitForCompletion = false } = {}) {
+  async function runPlanNow(
+    planId,
+    { dryRun = false, idempotencyKey, waitForCompletion = false, caller = 'automation', trigger = 'manual' } = {},
+  ) {
     const plan = await planStore.getById(planId)
     return runExecutor.enqueueBatch({
       planId: plan.id,
       scriptId: plan.scriptId,
       accountIds: plan.accountIds,
       params: plan.params,
-      trigger: 'manual',
-      caller: 'automation',
+      trigger,
+      caller,
       stagger: plan.stagger,
       retryPolicy: plan.retryPolicy,
       dryRun,

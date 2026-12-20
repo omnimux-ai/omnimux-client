@@ -1038,7 +1038,7 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_auto_plans',
-    description: 'Manage self-built local automation plans (independent of DSH ctx.schedule). Validates agent_usable=true on all bound accounts for Agent calls; delete requires confirm=true.',
+    description: 'Manage self-built local automation plans (independent of DSH ctx.schedule). Validates account- and device-level agent_usable=true on all bound accounts for Agent calls; delete and non-dry-run run_now require confirm=true.',
     parameters: objectParams({
       action: {
         type: 'string',
@@ -1124,7 +1124,7 @@ export function apply(ctx, config = {}) {
       },
       confirm: {
         type: 'boolean',
-        description: 'Required true for action=delete',
+        description: 'Required true for action=delete and action=run_now (when dry_run is not true)',
       },
     }),
     output: jsonOut,
@@ -1133,7 +1133,7 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_auto_runs',
-    description: 'Trigger immediate/staggered automation runs, inspect run records and step logs, cancel active runs, retry failed runs (hard cap 5, error 48000), or resume after human auth. Actual run and cancel require confirm=true; dry_run=true previews safely without side effects.',
+    description: 'Trigger immediate/staggered automation runs, inspect run records and step logs, cancel active runs, retry failed runs (hard cap 5, error 48000), or resume after human auth. Actual run, cancel, retry, and resume_human_auth require confirm=true; dry_run=true previews safely without side effects.',
     parameters: objectParams({
       action: {
         type: 'string',
@@ -1202,7 +1202,7 @@ export function apply(ctx, config = {}) {
       },
       confirm: {
         type: 'boolean',
-        description: 'Required true for action=run (when dry_run is not true) and action=cancel',
+        description: 'Required true for action=run (when dry_run is not true), action=cancel, action=retry, and action=resume_human_auth',
       },
     }),
     output: jsonOut,
@@ -1243,7 +1243,7 @@ export function apply(ctx, config = {}) {
       },
       confirm: {
         type: 'boolean',
-        description: 'Required true for action=delete',
+        description: 'Required true for action=delete and action=run_now (when dry_run is not true)',
       },
     }),
     output: jsonOut,

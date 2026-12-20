@@ -83,10 +83,16 @@ describe('omnimux-social Slice 2 dual-surface automation contracts', () => {
         assert.ok(h.registeredTools.has(name), `missing tool ${name}`)
       }
 
-      // 1. Seed device + two TikTok accounts (one agent_usable=true, one agent_usable=false)
+      // 1. Seed two isolated devices + two TikTok accounts (one agent_usable=true, one agent_usable=false)
       const dev = await h.plugin.devicesStore.upsert({
         name: 'iPhone QA',
         udid: 'surf_u1',
+        transport: 'wifi',
+        host: '127.0.0.1',
+      })
+      const devLocked = await h.plugin.devicesStore.upsert({
+        name: 'iPhone QA Locked',
+        udid: 'surf_u2',
         transport: 'wifi',
         host: '127.0.0.1',
       })
@@ -101,7 +107,7 @@ describe('omnimux-social Slice 2 dual-surface automation contracts', () => {
       const lockedAcc = await h.plugin.accountsStore.create({
         platform: 'tiktok',
         handle: 'auto_locked',
-        deviceId: dev.id,
+        deviceId: devLocked.id,
         runtimeKind: 'device',
         loginState: 'logged_in',
         agent_usable: false,
@@ -267,16 +273,47 @@ describe('omnimux-social Slice 2 dual-surface automation contracts', () => {
       assert.equal(seamList.ok, true)
       assert.equal(seamList.plans.length, 1)
 
-      // Retry limit 48000 enforcement via tool
+      // run_now requires confirm when not dry_run
+      const unconfirmedRunNowTool = await h.registeredTools.get('social_auto_plans').execute({
+        action: 'run_now',
+        planId,
+      })
+      assert.equal(unconfirmedRunNowTool.ok, false)
+      assert.equal(unconfirmedRunNowTool.error, 'confirmation-required')
+
+      const dryRunNowTool = await h.registeredTools.get('social_auto_plans').execute({
+        action: 'run_now',
+        planId,
+        dry_run: true,
+      })
+      assert.equal(dryRunNowTool.ok, true)
+      assert.equal(dryRunNowTool.dryRun, true)
+
+      // Retry limit 48000 enforcement via tool (and confirm guard)
       const cappedSeed = await h.plugin.automation.runLogStore.createRun({
         scriptId: 'tiktok.warmup',
         status: 'failed',
         manualRetryCount: 5,
         tasks: [{ accountId: allowedAcc.id, deviceId: dev.id, status: 'failed', errorCode: 'wda-unavailable' }],
       })
+      const unconfirmedRetryTool = await h.registeredTools.get('social_auto_runs').execute({
+        action: 'retry',
+        runId: cappedSeed.run.id,
+      })
+      assert.equal(unconfirmedRetryTool.ok, false)
+      assert.equal(unconfirmedRetryTool.error, 'confirmation-required')
+
+      const unconfirmedResumeTool = await h.registeredTools.get('social_auto_runs').execute({
+        action: 'resume_human_auth',
+        runId: cappedSeed.run.id,
+      })
+      assert.equal(unconfirmedResumeTool.ok, false)
+      assert.equal(unconfirmedResumeTool.error, 'confirmation-required')
+
       const retryCapTool = await h.registeredTools.get('social_auto_runs').execute({
         action: 'retry',
         runId: cappedSeed.run.id,
+        confirm: true,
       })
       assert.equal(retryCapTool.ok, false)
       assert.equal(retryCapTool.error, 'quota-exceeded')
@@ -319,6 +356,122 @@ describe('omnimux-social Slice 2 dual-surface automation contracts', () => {
       })
       assert.equal(rejected.status, 403)
       assert.equal(rejected.body.error, 'not-local')
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it('blocks sibling agent_usable=true account on a device bound to an agent_usable=false account and isolates automation leases from device batch/maintenance', async () => {
+    const h = await buildSurfaceHarness()
+    try {
+      const sharedDev = await h.plugin.devicesStore.upsert({
+        name: 'iPhone Shared',
+        udid: 'surf_shared_u1',
+        transport: 'wifi',
+        host: '127.0.0.1',
+      })
+      const siblingAllowed = await h.plugin.accountsStore.create({
+        platform: 'tiktok',
+        handle: 'sibling_allowed',
+        deviceId: sharedDev.id,
+        runtimeKind: 'device',
+        loginState: 'logged_in',
+        agent_usable: true,
+      })
+      await h.plugin.accountsStore.create({
+        platform: 'tiktok',
+        handle: 'sibling_locked',
+        deviceId: sharedDev.id,
+        runtimeKind: 'device',
+        loginState: 'logged_in',
+        agent_usable: false,
+      })
+
+      const blockedSiblingPlan = await h.registeredTools.get('social_auto_plans').execute({
+        action: 'create',
+        name: 'Blocked Sibling Plan',
+        scriptId: 'tiktok.warmup',
+        accountIds: [siblingAllowed.id],
+        schedule: { type: 'daily', time: '10:00', timezone: 'UTC' },
+      })
+      assert.equal(blockedSiblingPlan.ok, false)
+      assert.equal(blockedSiblingPlan.error, 'account-not-usable')
+
+      const blockedSiblingDryRun = await h.registeredTools.get('social_auto_runs').execute({
+        action: 'run',
+        scriptId: 'tiktok.warmup',
+        accountIds: [siblingAllowed.id],
+        dry_run: true,
+      })
+      assert.equal(blockedSiblingDryRun.ok, false)
+      assert.equal(blockedSiblingDryRun.error, 'account-not-usable')
+
+      // Fail-closed planStore error propagation on assertRunAccountsAgentUsable
+      const failRun = await h.plugin.automation.runLogStore.createRun({
+        planId: 'plan_boom',
+        scriptId: 'tiktok.warmup',
+        status: 'failed',
+        tasks: [{ accountId: siblingAllowed.id, deviceId: sharedDev.id, status: 'failed' }],
+      })
+      const origGetById = h.plugin.automation.planStore.getById
+      h.plugin.automation.planStore.getById = async () => {
+        throw new Error('corrupt plan store')
+      }
+      try {
+        const failClosedRes = await h.registeredTools.get('social_auto_runs').execute({
+          action: 'cancel',
+          runId: failRun.run.id,
+          confirm: true,
+        })
+        assert.equal(failClosedRes.ok, false)
+      } finally {
+        h.plugin.automation.planStore.getById = origGetById
+      }
+
+      // Active automation lease blocks agent batch_actions and maintenance mode
+      const isolatedDev = await h.plugin.devicesStore.upsert({
+        name: 'iPhone Lease Guard',
+        udid: 'surf_lease_u1',
+        transport: 'wifi',
+        host: '127.0.0.1',
+      })
+      const isolatedAcc = await h.plugin.accountsStore.create({
+        platform: 'tiktok',
+        handle: 'lease_guard_acc',
+        deviceId: isolatedDev.id,
+        runtimeKind: 'device',
+        loginState: 'logged_in',
+        agent_usable: true,
+      })
+      h.plugin.deviceDriver.acquireLease({
+        deviceId: isolatedDev.id,
+        accountId: isolatedAcc.id,
+        purpose: 'automation',
+        caller: 'automation',
+      })
+
+      const blockedBatch = await h.registeredTools.get('social_devices_manage').execute({
+        action: 'batch_actions',
+        deviceId: isolatedDev.id,
+        actions: [{ action: 'tap', x: 10, y: 10 }],
+      })
+      assert.equal(blockedBatch.ok, false)
+      assert.equal(blockedBatch.error, 'device-busy')
+
+      const blockedMaintenance = await h.registeredTools.get('social_devices_manage').execute({
+        action: 'set_maintenance',
+        deviceId: isolatedDev.id,
+        maintenance: true,
+        reason: 'check',
+      })
+      assert.equal(blockedMaintenance.ok, false)
+      assert.equal(blockedMaintenance.error, 'conflict')
+
+      h.plugin.deviceDriver.releaseLease({
+        deviceId: isolatedDev.id,
+        accountId: isolatedAcc.id,
+        caller: 'automation',
+      })
     } finally {
       await h.dispose()
     }

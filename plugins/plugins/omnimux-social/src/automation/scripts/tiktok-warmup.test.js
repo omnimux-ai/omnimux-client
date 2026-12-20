@@ -350,5 +350,20 @@ describe('omnimux-social tiktok.warmup script', () => {
         ),
       (err) => err?.details?.errorCode === '20002',
     )
+
+    // Missing/cleared automation lease fails closed immediately
+    const noLeaseDriver = makeFakeDeviceDriver({ lease: null })
+    await assert.rejects(
+      () =>
+        tiktokWarmupScript.execute({
+          account,
+          device,
+          deviceDriver: noLeaseDriver,
+          sleep: async () => {},
+          params: { browseDurationMinutes: { min: 1, max: 1 } },
+        }),
+      (err) => err?.code === 'device-busy' && err?.details?.errorCode === '20002',
+    )
+    assert.equal(noLeaseDriver.actions.length, 0)
   })
 })

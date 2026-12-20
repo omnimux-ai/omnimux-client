@@ -547,8 +547,8 @@ export const tiktokWarmupScript = Object.freeze({
       }
       if (typeof deviceDriver.getLease === 'function') {
         const lease = deviceDriver.getLease(deviceId)
-        if (lease && (lease.purpose !== 'automation' || lease.accountId !== account.id)) {
-          throw new SocialError('device-busy', '设备控制权已被用户界面或更高优先级任务接管，自动化任务已终止', {
+        if (!lease || lease.purpose !== 'automation' || lease.accountId !== account.id) {
+          throw new SocialError('device-busy', '设备自动化租约已释放或被更高优先级任务接管，自动化任务已终止', {
             errorCode: AUTOMATION_ERROR_CODES.CANCELLED,
             lease,
           })

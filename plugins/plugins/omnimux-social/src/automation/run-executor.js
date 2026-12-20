@@ -114,6 +114,7 @@ export function createRunExecutor({
   let disposing = false
   const deviceQueues = new Map()
   const activeRuns = new Map()
+  const retryLocks = new Map()
   const settleListeners = new Set()
   if (typeof onRunSettled === 'function') {
     settleListeners.add(onRunSettled)
@@ -350,6 +351,7 @@ export function createRunExecutor({
 
       let leaseAcquired = false
       const deviceId = target.deviceId || preflight.deviceId
+      const bufferedLogs = []
       try {
         deviceDriver.acquireLease({
           deviceId,
@@ -359,7 +361,6 @@ export function createRunExecutor({
         })
         leaseAcquired = true
 
-        const bufferedLogs = []
         const result = await script.execute(
           {
             runId,
@@ -431,7 +432,8 @@ export function createRunExecutor({
       } catch (err) {
         const failure = classifyFailureError(err)
         if (failure.status === 'cancelled') {
-          await runLogStore.updateTask(runId, task.id, {
+          await runLogStore.updateTask(runId, task.id, (prev) => ({
+            ...prev,
             status: 'cancelled',
             errorCode: AUTOMATION_ERROR_CODES.CANCELLED,
             errorMessage: failure.message,
@@ -439,13 +441,15 @@ export function createRunExecutor({
             stepsCompleted: latestSteps,
             autoRetriesUsed: attempt,
             finishedAt: new Date(now()).toISOString(),
-          })
+            logs: [...(prev.logs || []), ...bufferedLogs],
+          }))
           await writeLog('warn', 'cancel', failure.message)
           return
         }
 
         if (failure.status === 'needs_human_auth') {
-          await runLogStore.updateTask(runId, task.id, {
+          await runLogStore.updateTask(runId, task.id, (prev) => ({
+            ...prev,
             status: 'needs_human_auth',
             errorCode: failure.errorCode,
             errorMessage: failure.message,
@@ -453,12 +457,19 @@ export function createRunExecutor({
             stepsCompleted: latestSteps,
             autoRetriesUsed: attempt,
             finishedAt: new Date(now()).toISOString(),
-          })
+            logs: [...(prev.logs || []), ...bufferedLogs],
+          }))
           await writeLog('warn', 'guard', failure.message)
           return
         }
 
         if (failure.retryable && attempt < maxAutoRetries) {
+          if (bufferedLogs.length > 0) {
+            await runLogStore.updateTask(runId, task.id, (prev) => ({
+              ...prev,
+              logs: [...(prev.logs || []), ...bufferedLogs],
+            }))
+          }
           await writeLog('warn', 'retry', `执行遇到可恢复错误（第 ${attempt + 1} 次自动重试）：${failure.message}`)
           try {
             await sleep(backoffMs * (attempt + 1), runSignal)
@@ -476,7 +487,8 @@ export function createRunExecutor({
           continue
         }
 
-        await runLogStore.updateTask(runId, task.id, {
+        await runLogStore.updateTask(runId, task.id, (prev) => ({
+          ...prev,
           status: 'failed',
           errorCode: failure.errorCode || failure.code,
           errorMessage: failure.message,
@@ -484,7 +496,8 @@ export function createRunExecutor({
           stepsCompleted: latestSteps,
           autoRetriesUsed: attempt,
           finishedAt: new Date(now()).toISOString(),
-        })
+          logs: [...(prev.logs || []), ...bufferedLogs],
+        }))
         await writeLog('error', 'execute', failure.message)
         return
       } finally {
@@ -689,57 +702,80 @@ export function createRunExecutor({
    * Manually retry failed/cancelled tasks of an existing run (hard cap: 5 retries -> 48000).
    */
   async function retryRun(runId, { caller = 'automation', waitForCompletion = false } = {}) {
-    const prev = await runLogStore.getRunById(runId)
-    if (['queued', 'running'].includes(prev.status)) {
-      throw new SocialError('conflict', '运行中的任务不可直接重跑，请先等待完成或取消')
-    }
+    const previousLock = retryLocks.get(runId) || Promise.resolve()
+    let releaseLock
+    const currentLock = new Promise((resolve) => {
+      releaseLock = resolve
+    })
+    const lockChain = previousLock.then(() => currentLock, () => currentLock)
+    retryLocks.set(runId, lockChain)
 
-    const currentRetryCount = Math.max(
-      Number(prev.manualRetryCount || 0),
-      Number(prev.manualRetriesTriggered || 0),
-    )
-    if (currentRetryCount >= AUTOMATION_LIMITS.MAX_MANUAL_RETRIES) {
-      throw new SocialError(
-        'quota-exceeded',
-        `人工重跑次数已达上限（最多 ${AUTOMATION_LIMITS.MAX_MANUAL_RETRIES} 次）`,
-        {
-          errorCode: AUTOMATION_ERROR_CODES.RETRY_LIMIT_EXCEEDED,
-          maxManualRetries: AUTOMATION_LIMITS.MAX_MANUAL_RETRIES,
-          currentRetryCount,
-          runId: prev.id,
-        },
+    await previousLock.catch(() => {})
+    try {
+      const prev = await runLogStore.getRunById(runId)
+      if (['queued', 'running'].includes(prev.status)) {
+        throw new SocialError('conflict', '运行中的任务不可直接重跑，请先等待完成或取消')
+      }
+
+      const currentRetryCount = Math.max(
+        Number(prev.manualRetryCount || 0),
+        Number(prev.manualRetriesTriggered || 0),
       )
+      if (currentRetryCount >= AUTOMATION_LIMITS.MAX_MANUAL_RETRIES) {
+        throw new SocialError(
+          'quota-exceeded',
+          `人工重跑次数已达上限（最多 ${AUTOMATION_LIMITS.MAX_MANUAL_RETRIES} 次）`,
+          {
+            errorCode: AUTOMATION_ERROR_CODES.RETRY_LIMIT_EXCEEDED,
+            maxManualRetries: AUTOMATION_LIMITS.MAX_MANUAL_RETRIES,
+            currentRetryCount,
+            runId: prev.id,
+          },
+        )
+      }
+
+      const retryAccountIds = prev.tasks
+        .filter((t) => t.status !== 'succeeded')
+        .map((t) => t.accountId)
+      if (retryAccountIds.length === 0) {
+        throw new SocialError('conflict', '该次运行全部子任务均已成功，无需重跑')
+      }
+
+      const retryParams = prev.params || {}
+      const retryStagger = prev.stagger || { mode: 'none', fixedSeconds: 0, minSeconds: 0, maxSeconds: 0 }
+      const retryPolicy = prev.retryPolicy || { maxAutoRetries: 0, backoffMs: 5000 }
+
+      const nextManualRetryCount = currentRetryCount + 1
+      await runLogStore.updateRun(prev.id, {
+        manualRetriesTriggered: nextManualRetryCount,
+      })
+
+      try {
+        return await enqueueBatch({
+          planId: prev.planId,
+          scriptId: prev.scriptId,
+          accountIds: retryAccountIds,
+          params: retryParams,
+          stagger: retryStagger,
+          retryPolicy,
+          trigger: 'retry',
+          caller,
+          manualRetryCount: nextManualRetryCount,
+          parentRunId: prev.id,
+          waitForCompletion,
+        })
+      } catch (err) {
+        await runLogStore.updateRun(prev.id, {
+          manualRetriesTriggered: prev.manualRetriesTriggered ?? currentRetryCount,
+        }).catch(() => {})
+        throw err
+      }
+    } finally {
+      releaseLock()
+      if (retryLocks.get(runId) === lockChain) {
+        retryLocks.delete(runId)
+      }
     }
-
-    const retryAccountIds = prev.tasks
-      .filter((t) => t.status !== 'succeeded')
-      .map((t) => t.accountId)
-    if (retryAccountIds.length === 0) {
-      throw new SocialError('conflict', '该次运行全部子任务均已成功，无需重跑')
-    }
-
-    const retryParams = prev.params || {}
-    const retryStagger = prev.stagger || { mode: 'none', fixedSeconds: 0, minSeconds: 0, maxSeconds: 0 }
-    const retryPolicy = prev.retryPolicy || { maxAutoRetries: 0, backoffMs: 5000 }
-
-    const nextManualRetryCount = currentRetryCount + 1
-    await runLogStore.updateRun(prev.id, {
-      manualRetriesTriggered: nextManualRetryCount,
-    })
-
-    return enqueueBatch({
-      planId: prev.planId,
-      scriptId: prev.scriptId,
-      accountIds: retryAccountIds,
-      params: retryParams,
-      stagger: retryStagger,
-      retryPolicy,
-      trigger: 'retry',
-      caller,
-      manualRetryCount: nextManualRetryCount,
-      parentRunId: prev.id,
-      waitForCompletion,
-    })
   }
 
   /**

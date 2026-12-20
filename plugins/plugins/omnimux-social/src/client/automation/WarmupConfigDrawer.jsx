@@ -137,9 +137,17 @@ export function WarmupConfigDrawer({
             }
           : { mode: 'none' }
 
+    let onceIso = ''
+    if (freq === 'once') {
+      const parsedMs = Date.parse(runAtLocal)
+      if (!Number.isFinite(parsedMs)) {
+        throw new Error(t('autoWarmupInvalidRunAt') || '请填写有效的执行时间')
+      }
+      onceIso = new Date(parsedMs).toISOString()
+    }
     const schedule =
       freq === 'once'
-        ? { type: 'once', runAt: new Date(runAtLocal).toISOString(), timezone: timezone.trim() || 'UTC' }
+        ? { type: 'once', runAt: onceIso, timezone: timezone.trim() || 'UTC' }
         : freq === 'weekly'
           ? { type: 'weekly', daysOfWeek, time: timeHHMM, timezone: timezone.trim() || 'UTC' }
           : { type: 'daily', time: timeHHMM, timezone: timezone.trim() || 'UTC' }
@@ -606,15 +614,17 @@ export function WarmupConfigDrawer({
             {freq === 'weekly' && (
               <div className="omnimux-social-auto-days">
                 {weekdayLabels.map((label, idx) => (
-                  <button
+                  <Button
                     key={label}
-                    type="button"
+                    variant={daysOfWeek.includes(idx) ? 'primary' : 'secondary'}
+                    size="sm"
                     className="omnimux-social-auto-day-btn"
                     data-active={daysOfWeek.includes(idx) ? 'true' : 'false'}
+                    aria-pressed={daysOfWeek.includes(idx)}
                     onClick={() => toggleWeekday(idx)}
                   >
                     {label}
-                  </button>
+                  </Button>
                 ))}
               </div>
             )}

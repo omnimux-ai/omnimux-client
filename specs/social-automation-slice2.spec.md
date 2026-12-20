@@ -6,19 +6,19 @@
 
 1. 在 `SocialDispatcher` 内新增 `createAutomationActions`，统一承载脚本查询、词库管理、自建定时计划与运行调度/诊断语义，确保 UI（HTTP）与 Agent（`ctx.tools`）共享同一持久化与权限边界。
 2. 在 `/omnimux/social/automation/*` 挂载受宿主鉴权与同源写校验保护的 REST 路由。
-3. 在 `ctx.tools`、`dsh.manifest.json`、`omnimuxSocial` Cordis Seam 与 `plugins/docs/contracts/plugin-agent-tools-inventory.md` 同步注册 4 个工具：`social_auto_scripts`、`social_auto_plans`、`social_auto_runs`、`social_auto_dicts`（全仓工具总数 230 -> 234，`omnimux-social` 11 -> 15）。
-4. 在 `SocialStage` 顶栏新增第 6 个页签 `自动运营`（位于 `内容发布` 与 `数据分析` 之间），交付三段子视图（`脚本库` / `定时计划` / `执行记录`）、`TikTok 自动养号` 配置抽屉、`词库` 弹窗与 `查看诊断` 抽屉，完全复用 `dsh-ui-kit` 与官方语义 Token。
+3. 在 `ctx.tools`、`dsh.manifest.json`、`omnimuxSocial` Cordis Seam 与 `plugins/docs/contracts/plugin-agent-tools-inventory.md` 同步注册 4 个工具：`social_auto_scripts`、`social_auto_plans`、`social_auto_runs`、`social_auto_dicts`（合入最新 `main` 后全仓工具总数 231 -> 235，`omnimux-social` 11 -> 15）。
+4. 在 `SocialStage` 顶栏新增第 7 个页签 `自动运营`（位于 `内容发布` 与 `数据分析` 之间，与 `手机设备` 并列），交付三段子视图（`脚本库` / `定时计划` / `执行记录`）、`TikTok 自动养号` 配置抽屉、`词库` 弹窗与 `查看诊断` 抽屉，完全复用 `dsh-ui-kit` 与官方语义 Token。
 
 ## 假设
 
 1. 将 HTTP 路由、4 个 `social_auto_*` Agent 工具与 `omnimuxSocial` Seam 全部收敛到单一 `createAutomationActions` 领域动作层后，所有 `agent_usable=false` 拦截、`confirm: true` 破坏性守卫、参数校验与 `48000` 重试上限均不会在 UI 与 Agent 双面产生漂移。
-2. 在 `SocialStage` 中把 `自动运营` 作为第 6 个等宽 4 字页签（`账号环境` / `内容发布` / `自动运营` / `数据分析` / `风控守卫` / `运行环境`），借助 `dsh-ui-kit` 原生 `Tabs`、`Drawer`、`ModalDialog`、`ConfirmModal` 与语义 CSS Token，能够在桌面 1440px 与移动端 390px 以及亮/暗双主题下保持零横向溢出、可测对比度与无冗余状态播报。
+2. 在 `SocialStage` 中把 `自动运营` 作为第 7 个等宽 4 字页签（`账号环境` / `手机设备` / `内容发布` / `自动运营` / `数据分析` / `风控守卫` / `运行环境`），借助 `dsh-ui-kit` 原生 `Tabs`、`Drawer`、`ModalDialog`、`ConfirmModal` 与语义 CSS Token，能够在桌面 1440px 与移动端 390px 以及亮/暗双主题下保持零横向溢出、可测对比度与无冗余状态播报。
 3. 在不引入第三方状态管理库或新运行时依赖的前提下，围绕 `api.js` 与组件内局部刷新状态机（含按需加载脚本/词库/计划/运行列表及抽屉动作回拉）即可满足 Slice 2 交互闭环，且对未打开 `自动运营` 页签的用户零额外轮询开销。
 
 ## 证伪方式
 
-1. 双面契约一致性与权限隔离验证：编写 `src/automation/automation-surface.test.js`，覆盖 `/omnimux/social/automation/*` 全部路由状态码（200/201/400/403/404/409）、`requireConfirm` 门禁（`delete` / `run` / `cancel` 未传 `confirm: true` 返回确认阻断）、`agent_usable=false` 账号硬拦截（`social_auto_plans` 与 `social_auto_runs` 全写入及操控路径）、`dry_run: true` 无副作用预检、`48000` 重试上限，并执行 `corepack pnpm --dir plugins run verify:tools` 验证 234 个工具清单与 `dsh.manifest.json` 零误差对齐。
-2. 前端交互回归与零杂质文案验证：更新并执行 `social-stage.e2e.test.js`、`analytics-tab.e2e.test.js` 与新增 `src/client/auto-ops-tab.e2e.test.js`，验证 6 页签切换、三子视图渲染、养号配置抽屉预检与冲突避让 `+15 分钟`、词库弹窗 CRUD、诊断抽屉联动真机投屏回调、以及中英文文案零中点与全量键值对齐；运行 `copy-lint.mjs` 复核文案质量。
+1. 双面契约一致性与权限隔离验证：编写 `src/automation/automation-surface.test.js`，覆盖 `/omnimux/social/automation/*` 全部路由状态码（200/201/400/403/404/409）、`requireConfirm` 门禁（`delete` / `run` / `run_now` / `cancel` / `retry` / `resume_human_auth` 未传 `confirm: true` 返回确认阻断）、账号与设备级 `agent_usable=false` 硬拦截（`social_auto_plans` 与 `social_auto_runs` 全写入及操控路径）、`dry_run: true` 无副作用预检、`48000` 重试上限，并执行 `corepack pnpm --dir plugins run verify:tools` 验证 235 个工具清单与 `dsh.manifest.json` 零误差对齐。
+2. 前端交互回归与零杂质文案验证：更新并执行 `social-stage.e2e.test.js`、`analytics-tab.e2e.test.js` 与新增 `src/client/auto-ops-tab.e2e.test.js`，验证 7 页签切换、三子视图渲染、养号配置抽屉预检与冲突避让 `+15 分钟`、词库弹窗 CRUD、诊断抽屉联动真机投屏回调、以及中英文文案零中点与全量键值对齐；运行 `copy-lint.mjs` 复核文案质量。
 3. 真实浏览器渲染验收：在仓外临时目录构建独立 QA 页面，以 `ui-gate.mjs` 在 `1440x900` 与 `390x844`、亮色与暗色主题下截图并人工逐张复查（含配置抽屉与诊断抽屉展开态），确认无 `console-error`、无横向溢出、无低对比度文字或截断按钮。
 
 ## 开源对标与方案决策
@@ -54,10 +54,10 @@
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
 | 方案 A（基于现状最小改动：并入 `social_devices_manage` 并在 `运行环境` 内嵌简化表单） | 不改工具总数，页签数量保持 5 个 | `social_devices_manage` 参数膨胀易误调；计划启停、词库维护与运行诊断被埋在基础设施页签下难以发现与扩展 | 后续接入更多本地脚本或多设备错峰排期时，`运行环境` 页签信息过载且难以承载日志筛选与 CSV 导出 | 放弃 |
-| 方案 B（推荐方案：独立 4 个 `social_auto_*` 工具 + `/automation/*` 路由 + `自动运营` 独立页签） | 资源职责正交、Schema 清晰、UI 与 Agent 严格同源且与 PRD/Demo 1:1 对齐 | 触发 `L2-Heavy` 公共工具清单变更，需同步更新 `dsh.manifest.json`、`inventory.md` 及两项既有断言 | 若部分小屏场景顶栏 6 页签横向空间偏紧，需确保 `Tabs` 在 `390px` 下可横向滚动且零整页溢出 | 采用 |
+| 方案 B（推荐方案：独立 4 个 `social_auto_*` 工具 + `/automation/*` 路由 + `自动运营` 独立页签） | 资源职责正交、Schema 清晰、UI 与 Agent 严格同源且与 PRD/Demo 1:1 对齐 | 触发 `L2-Heavy` 公共工具清单变更，需同步更新 `dsh.manifest.json`、`inventory.md` 及两项既有断言 | 若部分小屏场景顶栏 7 页签横向空间偏紧，需确保 `Tabs` 在 `390px` 下可横向滚动且零整页溢出 | 采用 |
 
 ### 证伪条件与最小验证
 
 - 推翻条件：若新增 4 个工具导致 `verify:tools` 契约校验失败、双面接口在 `agent_usable=false` 或 `confirm: true` 上出现绕过漏洞，或 `自动运营` 页签在 `390x844` / 亮暗双主题渲染下产生横向溢出与不可读对比度且无法通过 `styles.js` 局部修复，则须回退调整方案。
-- 最小实验：先打通 `automation-actions.js`、`http-routes.js` 与 4 个工具并跑通 `automation-surface.test.js` + `verify:tools`（234 工具对齐），再完成 `AutoOpsTab` 与抽屉组件并经 `auto-ops-tab.e2e.test.js`、`copy-lint.mjs` 与 `ui-gate.mjs` 实测截图核验。
+- 最小实验：先打通 `automation-actions.js`、`http-routes.js` 与 4 个工具并跑通 `automation-surface.test.js` + `verify:tools`（235 工具对齐），再完成 `AutoOpsTab` 与抽屉组件并经 `auto-ops-tab.e2e.test.js`、`copy-lint.mjs` 与 `ui-gate.mjs` 实测截图核验。
 - 原创与许可证声明：全部代码、样式、文案与规格均为本仓库原创实现，未复制任何第三方或闭源软件源码、图标及静态文案资产；视觉样式 100% 消费 `dsh-ui-kit` 与宿主 `--dsw-alias-*` / `--dsw-specific-*` 语义 Token。
