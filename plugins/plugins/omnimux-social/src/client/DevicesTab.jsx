@@ -104,6 +104,7 @@ export function DevicesTab({
       const next = prev.filter((id) => valid.has(id))
       return next.length === prev.length ? prev : next
     })
+    if (devices.length === 0) setSelectMode(false)
     setActiveDeviceId((prev) => (prev && valid.has(prev) ? prev : (devices[0]?.id || null)))
   }, [devices])
 
@@ -151,7 +152,7 @@ export function DevicesTab({
     [devices, inspectDeviceId],
   )
 
-  const showStatusFilter = devices.length > 0 || statusFilter !== 'all'
+  const showStatusFilter = devices.length > 1 || statusFilter !== 'all'
   const distinctTransports = useMemo(
     () => new Set(devices.map((d) => d.transport).filter(Boolean)),
     [devices],
@@ -441,7 +442,7 @@ export function DevicesTab({
         </div>
 
         <div className="omnimux-social-device-wb-right">
-          {devices.length > 0 && (
+          {devices.length > 0 && (selectMode || selectedIds.length > 0) && (
             <div data-batch-bar={selectedIds.length > 0 ? 'true' : undefined}>
               <Menu
                 open={batchMenuOpen}
@@ -551,29 +552,35 @@ export function DevicesTab({
       </div>
 
       {toolchainWarning && (
-        <div className="omnimux-social-banner" data-tone="warn" role="status">
-          <div className="omnimux-social-banner-copy">
-            <div className="omnimux-social-banner-title">{toolchainWarning}</div>
+        <div className="omnimux-social-device-pad-pane">
+          <div className="omnimux-social-banner" data-tone="warn" role="status">
+            <div className="omnimux-social-banner-copy">
+              <div className="omnimux-social-banner-title">{toolchainWarning}</div>
+            </div>
           </div>
         </div>
       )}
 
       {filteredDevices.length === 0 ? (
-        emptyStateNode
+        <div className="omnimux-social-device-pad-pane">
+          {emptyStateNode}
+        </div>
       ) : viewMode === 'table' ? (
-        <DeviceTable
-          devices={filteredDevices}
-          accounts={accounts}
-          selectedIds={selectedIds}
-          isDeviceBusy={(id) => busyDeviceId === id}
-          loading={loading}
-          emptyContent={emptyStateNode}
-          t={t}
-          onToggleSelect={handleToggleSelect}
-          onToggleSelectAll={handleToggleSelectAll}
-          onInspect={(dev) => openInspector(dev, 'overview', false)}
-          onOpenScreen={(dev) => onOpenDeviceScreen?.(dev)}
-        />
+        <div className="omnimux-social-device-pad-pane">
+          <DeviceTable
+            devices={filteredDevices}
+            accounts={accounts}
+            selectedIds={selectedIds}
+            isDeviceBusy={(id) => busyDeviceId === id}
+            loading={loading}
+            emptyContent={emptyStateNode}
+            t={t}
+            onToggleSelect={handleToggleSelect}
+            onToggleSelectAll={handleToggleSelectAll}
+            onInspect={(dev) => openInspector(dev, 'overview', false)}
+            onOpenScreen={(dev) => onOpenDeviceScreen?.(dev)}
+          />
+        </div>
       ) : (
         <div className="omnimux-social-device-wb-body">
           <aside
@@ -597,16 +604,18 @@ export function DevicesTab({
                   {t('deviceSidebarCount').replace('{n}', String(filteredDevices.length))}
                 </span>
               </div>
-              <IconButton
-                variant="ghost"
-                size="xs"
-                tooltipSide="top"
-                data-device-sort-toggle="true"
-                aria-label={sortBy === 'status' ? t('deviceSortByName') : t('deviceSortByStatus')}
-                onClick={() => setSortBy((v) => (v === 'status' ? 'name' : 'status'))}
-              >
-                <SortOrderIcon size={14} />
-              </IconButton>
+              {devices.length > 1 && (
+                <IconButton
+                  variant="ghost"
+                  size="xs"
+                  tooltipSide="top"
+                  data-device-sort-toggle="true"
+                  aria-label={sortBy === 'status' ? t('deviceSortByName') : t('deviceSortByStatus')}
+                  onClick={() => setSortBy((v) => (v === 'status' ? 'name' : 'status'))}
+                >
+                  <SortOrderIcon size={14} />
+                </IconButton>
+              )}
             </div>
 
             <div className="omnimux-social-device-sidebar-list">
@@ -714,7 +723,7 @@ export function DevicesTab({
                   device={dev}
                   accounts={accounts}
                   tileIndex={index}
-                  active={activeDeviceId === dev.id}
+                  active={filteredDevices.length > 1 && activeDeviceId === dev.id}
                   selected={selectedIds.includes(dev.id)}
                   selecting={selectMode || selectedIds.length > 0}
                   pausePolling={Boolean(connectOpen || inspectDeviceId || screenOpen || !stageVisible)}
