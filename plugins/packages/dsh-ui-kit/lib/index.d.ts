@@ -36,16 +36,64 @@ declare const MOTION_VARS: {
   readonly easeSpatial: "cubic-bezier(0.32, 0.72, 0, 1)";
   readonly easeExit: "cubic-bezier(0.32, 0, 0.67, 0)";
   readonly easeLinear: "linear";
+  readonly easeSpring: "linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.3%, 1.044 21.8%, 1.048 24.5%, 1.038 27.9%, 1.011 36.1%, 0.998 44.6%, 1.001 58.6%, 1)";
   readonly durPress: "90ms";
   readonly durFast: "140ms";
   readonly durBase: "200ms";
   readonly durSheet: "260ms";
+  readonly durSpring: "320ms";
+  readonly durReducedOpacity: "120ms";
   readonly pressScale: "0.96";
   readonly pressScaleSubtle: "0.985";
 };
 declare const MOTION_TOKENS_CSS: string;
 declare function ensureMotionTokens(): void;
+type AccentPresetId = "indigo" | "sky" | "mint" | "coral";
+interface AccentPalette {
+  readonly solid: string;
+  readonly hover: string;
+  readonly onSolid: string;
+  readonly container: string;
+  readonly onContainer: string;
+  readonly ring: string;
+  readonly halo: string;
+}
+interface AccentPresetSpec {
+  readonly id: AccentPresetId;
+  readonly label: string;
+  readonly labelEn: string;
+  readonly light: AccentPalette;
+  readonly dark: AccentPalette;
+}
+declare const DEFAULT_ACCENT_PRESET: AccentPresetId;
+declare const ACCENT_PRESET_IDS: readonly AccentPresetId[];
+declare const ACCENT_STORAGE_KEY = "omnimux.ui.accent";
+declare const ACCENT_DATA_ATTR = "data-omnimux-accent";
+declare const ACCENT_CHANGE_EVENT = "omnimux-accent-change";
+declare const ACCENT_PRESETS: Readonly<Record<AccentPresetId, AccentPresetSpec>>;
+declare const ACCENT_TOKENS_CSS: string;
+interface AccentStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+interface AccentTargetLike {
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+}
+interface ApplyAccentOptions {
+  root?: AccentTargetLike | null;
+  storage?: AccentStorageLike | null;
+  persist?: boolean;
+}
+declare function isAccentPresetId(value: unknown): value is AccentPresetId;
+declare function normalizeAccentPreset(value: unknown): AccentPresetId;
+declare function readAccentPreset(storage?: AccentStorageLike | null): AccentPresetId;
+declare function applyAccentPreset(preset: AccentPresetId | string, options?: ApplyAccentOptions): AccentPresetId;
+declare function initAccentPreference(options?: Omit<ApplyAccentOptions, "persist">): AccentPresetId;
+declare function subscribeAccentPreset(listener: (preset: AccentPresetId) => void): () => void;
+declare function ensureAccentTokens(): void;
 type ComposerPrimaryActionMode = "send" | "stop" | "sending";
+type ComposerCardSurface = "solid" | "glass";
 interface ComposerPrimaryAction {
   mode: ComposerPrimaryActionMode;
   label: string;
@@ -56,6 +104,7 @@ interface ComposerCardProps {
   cardRef?: Ref<HTMLDivElement> | undefined;
   cardClassName?: string | undefined;
   toolbarClassName?: string | undefined;
+  surface?: ComposerCardSurface | undefined;
   accessory?: ReactNode | undefined;
   leadingTools?: ReactNode | undefined;
   trailingTools?: ReactNode | undefined;
@@ -68,12 +117,14 @@ interface ComposerCardProps {
  * Uses `data-dsh-ui-kit-composer-card` so host single-session density hooks
  * targeting `[data-composer-card]` do not collide with custom plugin slots.
  */
-declare function ComposerCard({ cardRef, cardClassName, toolbarClassName, accessory, leadingTools, trailingTools, primaryAction, onFocusRequest, children }: ComposerCardProps): import("react").JSX.Element;
-type ButtonVariant = "primary" | "secondary" | "ghost" | "outline" | "danger";
+declare function ComposerCard({ cardRef, cardClassName, toolbarClassName, surface, accessory, leadingTools, trailingTools, primaryAction, onFocusRequest, children }: ComposerCardProps): import("react").JSX.Element;
+type ButtonVariant = "primary" | "ink" | "tonal" | "secondary" | "ghost" | "outline" | "danger";
 type ButtonSize = "default" | "sm" | "xs";
+type ButtonShape = "default" | "pill";
 interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  shape?: ButtonShape;
   loading?: boolean;
   /** Disable `:active` tactile press scale on dense toolbar/inline controls. */
   staticScale?: boolean;
@@ -589,6 +640,7 @@ interface TabsProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange'> {
   className?: string;
 }
 declare const Tabs: import("react").ForwardRefExoticComponent<TabsProps & import("react").RefAttributes<HTMLDivElement>>;
+type PageHeaderSurface = 'transparent' | 'glass';
 interface PageHeaderProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
   title: ReactNode;
   subtitle?: ReactNode;
@@ -605,6 +657,7 @@ interface PageHeaderProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
   onClose?: () => void;
   closeTitle?: string;
   breadcrumb?: ReactNode;
+  surface?: PageHeaderSurface;
 }
 /**
  * Standard Layer 1 Page Header for OmniMux first-level product stages.
@@ -789,5 +842,23 @@ interface PresenceState {
  * keeping `mounted` solely for preserving DOM nodes during exit animation.
  */
 declare function usePresence(open: boolean, exitMs?: number): PresenceState;
-export { ActionRow, type ActionRowProps, AnimatedNumber, type AnimatedNumberProps, Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonSize, type ButtonVariant, CardGrid, type CardGridProps, type CellContext, type ColumnDef, type CompatIconProps, ComposerCard, type ComposerCardProps, type ComposerPrimaryAction, type ComposerPrimaryActionMode, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, DataTable, type DataTableProps, type DialogSize, Divider, type DividerProps, Drawer, type DrawerPlacement, DrawerPortal, type DrawerPortalProps, type DrawerProps, type DropdownOption, DropdownSelect, type DropdownSelectProps, EmptyState, type EmptyStateProps, FilterBar, type FilterBarProps, GenWaveCard, type GenWaveCardProps, type HeaderContext, IconButton, type IconButtonProps, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSendOutline16, IconStopFill16, IconSwap, type IconSwapProps, IconTrashOutline16, InputField, type InputFieldProps, MOTION_TOKENS_CSS, MOTION_VARS, type MediaAspectRatio, MediaCard, type MediaCardProps, type MediaCardVariant, ModalDialog, type ModalDialogProps, PageHeader, type PageHeaderProps, type PageHeaderTabItem, type PluginAccess, type PortalContainer, type PresencePhase, type PresenceState, SearchField, type SearchFieldHandle, type SearchFieldProps, SelectableTile, type SelectableTileProps, type SidebarCoordinatorApi, type SidebarEntryOptions, type SortDirection, type StageBox, StageContainer, type StageContainerProps, StageHeader, type StageHeaderProps, type StageHostSingleton, type StageStore, StatBar, type StatBarProps, type StatItem, Table, TableBody, type TableBodyProps, TableCell, type TableCellProps, TableHead, type TableHeadProps, TableHeader, type TableHeaderProps, type TableProps, TableRow, type TableRowProps, Tabs, type TabsProps, type TabsVariant, type TileSelectionMode, Toolbar, type ToolbarProps, type WorkbenchSidebarEntryOptions, type WorkbenchStageStoreOptions, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, ensureMotionTokens, focusFirstDescendant, getPrefersReducedMotion, resolvePortalContainer, trapFocus, usePrefersReducedMotion, usePresence };
+declare const L1_SURFACE_ATTR = "data-omnimux-surface";
+declare const L1_SURFACE_VALUE = "l1-glass";
+/**
+ * Shared L1 optical frosted glass surface variables (--omnimux-surface-l1-*).
+ * Raw rgba() values live here rather than in .module.css so dsh-ui-kit CSS
+ * modules stay strictly token-only. Reduced transparency collapses cleanly to
+ * the opaque host base canvas without blur.
+ */
+declare const MATERIAL_VARS: {
+  readonly l1LightBg: "rgba(255, 255, 255, 0.78)";
+  readonly l1DarkBg: "rgba(27, 27, 29, 0.76)";
+  readonly l1LightBorder: "rgba(0, 0, 0, 0.06)";
+  readonly l1DarkBorder: "rgba(255, 255, 255, 0.08)";
+  readonly l1Backdrop: "blur(20px) saturate(180%)";
+  readonly l1Shadow: "var(--dsw-elevation-soft, 0 1px 2px rgba(0, 0, 0, 0.04))";
+};
+declare const MATERIAL_TOKENS_CSS: string;
+declare function ensureMaterialTokens(): void;
+export { ACCENT_CHANGE_EVENT, ACCENT_DATA_ATTR, ACCENT_PRESETS, ACCENT_PRESET_IDS, ACCENT_STORAGE_KEY, ACCENT_TOKENS_CSS, type AccentPalette, type AccentPresetId, type AccentPresetSpec, type AccentStorageLike, type AccentTargetLike, ActionRow, type ActionRowProps, AnimatedNumber, type AnimatedNumberProps, type ApplyAccentOptions, Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonShape, type ButtonSize, type ButtonVariant, CardGrid, type CardGridProps, type CellContext, type ColumnDef, type CompatIconProps, ComposerCard, type ComposerCardProps, type ComposerCardSurface, type ComposerPrimaryAction, type ComposerPrimaryActionMode, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, DEFAULT_ACCENT_PRESET, DataTable, type DataTableProps, type DialogSize, Divider, type DividerProps, Drawer, type DrawerPlacement, DrawerPortal, type DrawerPortalProps, type DrawerProps, type DropdownOption, DropdownSelect, type DropdownSelectProps, EmptyState, type EmptyStateProps, FilterBar, type FilterBarProps, GenWaveCard, type GenWaveCardProps, type HeaderContext, IconButton, type IconButtonProps, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSendOutline16, IconStopFill16, IconSwap, type IconSwapProps, IconTrashOutline16, InputField, type InputFieldProps, L1_SURFACE_ATTR, L1_SURFACE_VALUE, MATERIAL_TOKENS_CSS, MATERIAL_VARS, MOTION_TOKENS_CSS, MOTION_VARS, type MediaAspectRatio, MediaCard, type MediaCardProps, type MediaCardVariant, ModalDialog, type ModalDialogProps, PageHeader, type PageHeaderProps, type PageHeaderSurface, type PageHeaderTabItem, type PluginAccess, type PortalContainer, type PresencePhase, type PresenceState, SearchField, type SearchFieldHandle, type SearchFieldProps, SelectableTile, type SelectableTileProps, type SidebarCoordinatorApi, type SidebarEntryOptions, type SortDirection, type StageBox, StageContainer, type StageContainerProps, StageHeader, type StageHeaderProps, type StageHostSingleton, type StageStore, StatBar, type StatBarProps, type StatItem, Table, TableBody, type TableBodyProps, TableCell, type TableCellProps, TableHead, type TableHeadProps, TableHeader, type TableHeaderProps, type TableProps, TableRow, type TableRowProps, Tabs, type TabsProps, type TabsVariant, type TileSelectionMode, Toolbar, type ToolbarProps, type WorkbenchSidebarEntryOptions, type WorkbenchStageStoreOptions, applyAccentPreset, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, ensureAccentTokens, ensureMaterialTokens, ensureMotionTokens, focusFirstDescendant, getPrefersReducedMotion, initAccentPreference, isAccentPresetId, normalizeAccentPreset, readAccentPreset, resolvePortalContainer, subscribeAccentPreset, trapFocus, usePrefersReducedMotion, usePresence };
 //# sourceMappingURL=index.d.ts.map

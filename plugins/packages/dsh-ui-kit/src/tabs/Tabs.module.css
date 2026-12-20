@@ -23,38 +23,48 @@
   gap: 2px;
   padding: 2px;
   height: 32px;
-  background: var(--dsw-alias-bg-layer-1);
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 8px;
+  background: var(--dsw-alias-bg-module-platform);
+  border: none;
+  box-shadow: var(--dsw-elevation-stroke);
+  border-radius: 9999px;
+  corner-shape: round;
+}
+
+body[data-ds-dark-theme] .pill,
+[data-theme="dark"] .pill {
+  background: var(--dsw-alias-card-fill);
 }
 
 .pill.sm {
   height: 28px;
   padding: 2px;
-  border-radius: 6px;
+  border-radius: 9999px;
+  corner-shape: round;
 }
 
 .pill .indicator {
   top: 2px;
   left: 0;
   height: calc(100% - 4px);
-  border-radius: 6px;
+  border-radius: 9999px;
+  corner-shape: round;
   background: var(--dsw-alias-bg-layer-3);
-  box-shadow: 0 1px 2px var(--dsw-alias-border-l1);
+  box-shadow: var(--dsw-elevation-soft);
   transform: translate3d(var(--ind-x, 2px), 0, 0);
   width: var(--ind-w, 0px);
   z-index: 0;
 }
 
 .pill.sm .indicator {
-  border-radius: 4px;
+  border-radius: 9999px;
+  corner-shape: round;
 }
 
 .pill[data-indicator="ready"] .indicator {
   opacity: 1;
   transition:
-    transform var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-spatial, cubic-bezier(0.32, 0.72, 0, 1)),
-    width var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-spatial, cubic-bezier(0.32, 0.72, 0, 1));
+    transform var(--omnimux-motion-dur-spring, 320ms) var(--omnimux-motion-ease-spring, cubic-bezier(0.32, 0.72, 0, 1)),
+    width var(--omnimux-motion-dur-spring, 320ms) var(--omnimux-motion-ease-spring, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
 .pill .tabItem {
@@ -65,8 +75,9 @@
   justify-content: center;
   gap: 6px;
   height: 26px;
-  padding: 0 10px;
-  border-radius: 6px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  corner-shape: round;
   border: none;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
@@ -85,8 +96,9 @@
 
 .pill.sm .tabItem {
   height: 22px;
-  padding: 0 8px;
-  border-radius: 4px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  corner-shape: round;
   font-size: 12px;
   line-height: 16px;
   gap: 4px;
@@ -102,7 +114,7 @@
 }
 
 .pill .tabItem:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
   outline-offset: 1px;
 }
 
@@ -138,6 +150,7 @@
   padding: 0 5px;
   box-sizing: border-box;
   border-radius: 9999px;
+  corner-shape: round;
   font-size: 12px;
   font-weight: 600;
   line-height: 1;
@@ -157,8 +170,8 @@
 }
 
 .pill .tabItem.active .badge {
-  background: var(--dsw-alias-interactive-bg-active);
-  color: var(--dsw-alias-label-primary);
+  background: var(--omnimux-accent-container, var(--dsw-alias-interactive-bg-active));
+  color: var(--omnimux-accent-on-container, var(--dsw-alias-label-primary));
 }
 
 /* Underline variant (pure text + 2px bottom highlight line) */
@@ -189,7 +202,7 @@
   left: 0;
   height: 2px;
   border-radius: 1px;
-  background: var(--dsw-alias-label-primary);
+  background: var(--omnimux-accent-solid, var(--dsw-alias-label-primary));
   transform: translate3d(var(--ind-x, 0px), 0, 0);
   width: var(--ind-w, 0px);
 }
@@ -197,8 +210,8 @@
 .underline[data-indicator="ready"] .indicator {
   opacity: 1;
   transition:
-    transform var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-spatial, cubic-bezier(0.32, 0.72, 0, 1)),
-    width var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-spatial, cubic-bezier(0.32, 0.72, 0, 1));
+    transform var(--omnimux-motion-dur-spring, 320ms) var(--omnimux-motion-ease-spring, cubic-bezier(0.32, 0.72, 0, 1)),
+    width var(--omnimux-motion-dur-spring, 320ms) var(--omnimux-motion-ease-spring, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
 .underline .tabItem {
@@ -240,7 +253,7 @@
 }
 
 .underline .tabItem:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
   outline-offset: 2px;
 }
 
@@ -263,7 +276,7 @@
   left: var(--underline-tab-pad-x);
   right: var(--underline-tab-pad-x);
   height: 2px;
-  background: var(--dsw-alias-label-primary);
+  background: var(--omnimux-accent-solid, var(--dsw-alias-label-primary));
   border-radius: 1px;
 }
 
@@ -280,6 +293,7 @@
   padding: 0 5px;
   box-sizing: border-box;
   border-radius: 9999px;
+  corner-shape: round;
   font-size: 12px;
   font-weight: 600;
   line-height: 1;
@@ -299,8 +313,8 @@
 }
 
 .underline .tabItem.active .badge {
-  background: var(--dsw-alias-interactive-bg-active);
-  color: var(--dsw-alias-label-primary);
+  background: var(--omnimux-accent-container, var(--dsw-alias-interactive-bg-active));
+  color: var(--omnimux-accent-on-container, var(--dsw-alias-label-primary));
 }
 
 /* Shared element styles — zero bold-weight horizontal width jitter via CSS ::after (no DOM text duplication) */

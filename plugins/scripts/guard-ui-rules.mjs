@@ -1,7 +1,7 @@
 /**
  * scripts/guard-ui-rules.mjs
  * UI01~UI12 Detection & Target Scope Engine for PreToolUse Hook & Scanner
- * Contract: design.md (L1), docs/contracts/ui-design-guidelines.md
+ * Contract: DESIGN.md (L1), docs/contracts/ui-design-guidelines.md
  */
 
 import { relative, extname } from 'node:path'
@@ -164,7 +164,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
           lineText,
           message: '使用了原生 <button> 控件，必须使用 dsh-ui-kit (Button/IconButton) 替代',
           fix: "改用 `dsh-ui-kit` 的 `<Button>` 或 `<IconButton>`",
-          designSection: '[design.md](design.md) §2.1 (32px 控件高基准) & §2.4 (严禁裸用原生控件)',
+          designSection: '[DESIGN.md](DESIGN.md) §6.3 (32px 控件高基准) & §8.2 (关键组件引用表)',
         })
       }
     }
@@ -178,7 +178,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
           lineText,
           message: '使用了原生 <select> 控件，必须使用 dsh-ui-kit (DropdownSelect) 替代',
           fix: "改用 `dsh-ui-kit` 的 `<DropdownSelect>`",
-          designSection: '[design.md](design.md) §2.4 (严禁裸用原生控件) & §5.1 (下拉选择菜单规范)',
+          designSection: '[DESIGN.md](DESIGN.md) §8.2 (下拉选择菜单规范) & §10 (严禁裸用原生控件)',
         })
       }
     }
@@ -204,7 +204,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
             lineText,
             message: `禁止在 JSX 中使用内联业务样式属性 [${p}]，仅允许 CSS 变量 (--stage-*) 与关页保活 display:none`,
             fix: "将业务样式移至样式表/CSS Modules，或仅通过 CSS 变量传参",
-            designSection: '[design.md](design.md) §1.1 (彻底弃用私有样式) & §2 (核心交互与几何铁律)',
+            designSection: '[DESIGN.md](DESIGN.md) §2 (Token 规范) & §10 (严禁内联业务样式)',
           })
         }
       }
@@ -237,14 +237,14 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
             lineText,
             message: `存在未经 CSS 变量封装的裸色硬编码 [${detected.join(', ')}]，必须使用官方 --dsw-alias-* Token`,
             fix: "使用官方语义 Token 包装，例如 `var(--dsw-alias-bg-base)`、`var(--dsw-alias-label-primary)`",
-            designSection: '[design.md](design.md) §1.1 (Token 规范) & §3 (色彩映射表与 Token 矩阵)',
+            designSection: '[DESIGN.md](DESIGN.md) §2 (Token 单一真源) & §3 (色彩系统与动态强调色)',
           })
         }
       }
     }
 
     // ─────────────────────────────────────────────────────────────
-    // UI04: 严禁使用 Emoji / 字符充当图标 (design.md §2.5, ui-design-guidelines.md §2)
+    // UI04: 严禁使用 Emoji / 字符充当图标 (DESIGN.md §10, ui-design-guidelines.md §2)
     // ─────────────────────────────────────────────────────────────
     const isExcludedDataFile = filePath.includes('presets/catalog') || filePath.includes('locales.')
     if (!isExcludedDataFile && !lineText.includes('exempt-ui04')) {
@@ -261,7 +261,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
           lineText,
           message: `检测到使用 Emoji 表情或 Unicode 字符 [${detected}] 充当图标/状态，必须统一使用矢量 SVG 图标`,
           fix: "改用 `@deepseek-ai/dsh-client-ui-primitives` 原生图标（如 `IconCloseOutline16`）或 `lucide-react` 矢量 SVG 组件",
-          designSection: '[design.md](design.md) §2.5 (严禁使用字符与 Emoji 充当图标) & [docs/contracts/icon-design-standards.md](docs/contracts/icon-design-standards.md)',
+          designSection: '[DESIGN.md](DESIGN.md) §10 (单图标家族与禁用字符图标) & [docs/contracts/icon-design-standards.md](docs/contracts/icon-design-standards.md)',
         })
       }
     }
@@ -277,8 +277,8 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
         lineNum,
         lineText,
         message: '侧边栏协调器浮层严禁使用 backdrop-filter 伪毛玻璃滤镜，避免透出底层内容',
-        fix: '使用不透明 --dsw-alias-bg-elevated Token，移除 backdrop-filter',
-        designSection: '[design.md](design.md) §1.1 & §3 (浮层防透光规范)',
+        fix: '使用不透明 --dsw-specific-menu 或 --dsw-alias-bg-layer-2（配不透明回退），移除 backdrop-filter',
+        designSection: '[DESIGN.md](DESIGN.md) §4.2 (L1/L2 材质分层与浮层防透底规范)',
       })
     }
 
@@ -294,7 +294,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
         lineText,
         message: '侧边栏条目严禁使用 stage.toggle() 非幂等反选，必须使用 stageStore.open() 保证幂等激活',
         fix: '改用 stageStore.open() 或 createWorkbenchSidebarEntry',
-        designSection: '[design.md](design.md) §2 (侧边栏导航幂等规范)',
+        designSection: '[DESIGN.md](DESIGN.md) §10 & [AGENTS.md](AGENTS.md) (侧边栏导航幂等规范)',
       })
     }
 
@@ -314,7 +314,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
           lineText,
           message: `禁止私建 Stage 页头样式类 [${stageHeaderClassMatch[0]}]，必须消费 dsh-ui-kit 的 PageHeader/StageHeader 统一排版`,
           fix: "移除私有页头样式类，改用 `dsh-ui-kit` 的 `<PageHeader>` 或 `<StageHeader>`",
-          designSection: '[design.md](design.md) §4 (PageHeader 单一真源)',
+          designSection: '[DESIGN.md](DESIGN.md) §8.2 (PageHeader 单一真源)',
         })
       }
     }
@@ -332,7 +332,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
           lineText,
           message: `一级 Stage 页面禁止直接手写 <h1> 页头，必须从 'dsh-ui-kit' 导入 PageHeader/StageHeader`,
           fix: "从 'dsh-ui-kit' 导入 `<PageHeader>` 或 `<StageHeader>` 替代裸 `<h1>`",
-          designSection: '[design.md](design.md) §4 (PageHeader 单一真源)',
+          designSection: '[DESIGN.md](DESIGN.md) §8.2 (PageHeader 单一真源)',
         })
       }
     }
@@ -354,7 +354,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
           lineText,
           message: `非标字号 [${matchedSize}px]，合规字阶白名单为 [${FONT_SIZE_WHITELIST.join(', ')}]px`,
           fix: `调整为标准字阶（如 Display 20px, Title 16px, Body 13px, Caption 12px）`,
-          designSection: '[design.md](design.md) §4.2 (字阶与层级阶梯)',
+          designSection: '[DESIGN.md](DESIGN.md) §5.2 (八档字阶规范)',
         })
       }
     }
@@ -383,7 +383,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
           lineText,
           message: `检测到试图破坏输入框 680px 紧凑黄金宽度的非法声明 [${detected}]`,
           fix: '新会话顶部未吸底态与滚动吸底态输入框必须严格锁定为 680px（max-width: min(680px, calc(100% - 24px))!important），严禁擅自拉宽至 780px、952px 或 100%',
-          designSection: '[design.md](design.md) (新会话欢迎页输入框 680px 宽度铁律) & Issue #2830',
+          designSection: '[DESIGN.md](DESIGN.md) §6.3 (新会话欢迎页输入框 680px 宽度铁律) & Issue #2830',
         })
       }
     }
@@ -460,7 +460,7 @@ export function findUi12Violations(content, { lineOffset = 0, requireDshUiKitImp
             lineText,
             message: '禁止在 dsh-ui-kit <Button> 内嵌套 <div>，应改用 phrasing 元素（<span>）或结构组件（SelectableTile）',
             fix: '将 <Button> 内部的 <div> 改为 <span>（或改用 SelectableTile），多元素布局由 dsh-ui-kit Button 自动展开',
-            designSection: '[design.md](design.md) & Issue #538',
+            designSection: '[DESIGN.md](DESIGN.md) §8.2 & §10 (Issue #538)',
           })
         }
       }
@@ -556,7 +556,7 @@ export function findUi12Violations(content, { lineOffset = 0, requireDshUiKitImp
               lineText: lines[rawLineNum - 1] ?? '',
               message: `目标 [${token}] 同时使用 .hidden 显隐与显式 display 布局，但缺少 ${token}[hidden] { display: none; } 守卫，会导致隐藏元素子内容仍绘制在视口内`,
               fix: `补充 ${token}[hidden] { display: none; }，或将显式布局选择器改写为 ${token}:not([hidden]) { display: ... }`,
-              designSection: '[design.md](design.md) & Issue #538',
+              designSection: '[DESIGN.md](DESIGN.md) §9 & §10 (Issue #538)',
             })
           }
         }

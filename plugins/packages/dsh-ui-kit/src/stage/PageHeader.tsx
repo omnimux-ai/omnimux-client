@@ -10,9 +10,12 @@ import type { PageHeaderTabItem } from '../tabs/Tabs.tsx'
 import { cssClass } from '../internal/cssClass.ts'
 import { cx } from '../internal/cx.ts'
 import { resolveKitLocale } from '../internal/locale.ts'
+import { L1_SURFACE_VALUE } from '../theme/materials.ts'
 import css from './PageHeader.module.css'
 
 export type { PageHeaderTabItem } from '../tabs/Tabs.tsx'
+
+export type PageHeaderSurface = 'transparent' | 'glass'
 
 export interface PageHeaderProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
   title: ReactNode
@@ -26,9 +29,11 @@ export interface PageHeaderProps extends Omit<HTMLAttributes<HTMLElement>, 'titl
   onClose?: () => void
   closeTitle?: string
   breadcrumb?: ReactNode
+  surface?: PageHeaderSurface
 }
 
 const PAGE_HEADER_CLASS = cssClass(css.pageHeader, 'pageHeader')
+const GLASS_CLASS = cssClass(css.glass, 'glass')
 const HEADING_CLASS = cssClass(css.heading, 'heading')
 const BREADCRUMB_CLASS = cssClass(css.breadcrumb, 'breadcrumb')
 const TITLE_ROW_CLASS = cssClass(css.titleRow, 'titleRow')
@@ -56,6 +61,7 @@ export const PageHeader = forwardRef<HTMLElement, PageHeaderProps>(function Page
     onClose,
     closeTitle,
     breadcrumb,
+    surface = 'transparent',
     className,
     ...rest
   },
@@ -64,9 +70,15 @@ export const PageHeader = forwardRef<HTMLElement, PageHeaderProps>(function Page
   const isEn = resolveKitLocale() === 'en'
   const resolvedRefreshTitle = refreshTitle ?? (isEn ? 'Refresh' : '刷新')
   const resolvedCloseTitle = closeTitle ?? (isEn ? 'Close' : '关闭')
+  const isGlass = surface === 'glass'
 
   return (
-    <header {...rest} ref={ref} className={cx(PAGE_HEADER_CLASS, className)}>
+    <header
+      {...rest}
+      ref={ref}
+      className={cx(PAGE_HEADER_CLASS, isGlass && GLASS_CLASS, className)}
+      data-omnimux-surface={isGlass ? L1_SURFACE_VALUE : undefined}
+    >
       <div className={HEADING_CLASS}>
         {breadcrumb && (
           <div className={BREADCRUMB_CLASS}>

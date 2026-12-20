@@ -49,4 +49,13 @@ describe('Badge component contract', () => {
     assert.match(css, /font-size:\s*12px/)
     assert.match(css, /font-size:\s*13px/)
   });
+
+  it('uses round corner-shape and borderless tonal semantic variants', () => {
+    assert.match(css, /\.capsule\s*\{[^}]*corner-shape:\s*round/s)
+    assert.match(css, /\.dotShape\s*\{[^}]*corner-shape:\s*round/s)
+    assert.match(css, /\.brand\s*\{[^}]*var\(--omnimux-accent-container/s)
+    for (const cls of ['default', 'brand', 'success', 'warning', 'error', 'info']) {
+      assert.match(css, new RegExp(`\\.${cls}\\s*\\{[^}]*border-color:\\s*transparent`, 's'))
+    }
+  });
 })

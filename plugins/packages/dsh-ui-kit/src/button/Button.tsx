@@ -8,14 +8,17 @@ import { IconLoadingOutline16 } from "../icons/compat-icons.tsx";
 import { cssClass } from "../internal/cssClass.ts";
 import { cx } from "../internal/cx.ts";
 import "../motion/tokens.ts";
+import "../theme/accent.ts";
 import css from "./Button.module.css";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "outline" | "danger";
+export type ButtonVariant = "primary" | "ink" | "tonal" | "secondary" | "ghost" | "outline" | "danger";
 export type ButtonSize = "default" | "sm" | "xs";
+export type ButtonShape = "default" | "pill";
 
 export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  shape?: ButtonShape;
   loading?: boolean;
   /** Disable `:active` tactile press scale on dense toolbar/inline controls. */
   staticScale?: boolean;
@@ -26,6 +29,8 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
 
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
   primary: cssClass(css.primary, "primary"),
+  ink: cssClass(css.ink, "ink"),
+  tonal: cssClass(css.tonal, "tonal"),
   secondary: cssClass(css.secondary, "secondary"),
   ghost: cssClass(css.ghost, "ghost"),
   outline: cssClass(css.outline, "outline"),
@@ -88,6 +93,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   {
     variant = "secondary",
     size = "default",
+    shape,
     loading = false,
     staticScale = false,
     leadingIcon,
@@ -102,6 +108,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 ) {
   const isDisabled = Boolean(disabled) || loading;
   const multiElementChildren = hasMultipleElementChildren(children);
+  const hasText = children != null && children !== "";
+  const hasLeading = (loading || leadingIcon != null) && hasText;
+  const hasTrailing = !loading && trailingIcon != null && hasText;
   return (
     <button
       {...rest}
@@ -111,6 +120,11 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         css.button,
         VARIANT_CLASS[variant],
         SIZE_CLASS[size],
+        shape === "pill" && css.pill,
+        shape === "default" && css.squircle,
+        multiElementChildren && css.composite,
+        hasLeading && css.hasLeading,
+        hasTrailing && css.hasTrailing,
         staticScale && css.staticScale,
         className,
       )}
@@ -161,6 +175,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   {
     variant = "ghost",
     size = "default",
+    shape,
     loading = false,
     staticScale = false,
     type = "button",
@@ -185,6 +200,8 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
         css.button,
         VARIANT_CLASS[variant],
         SIZE_CLASS[size],
+        shape === "pill" && css.pill,
+        shape === "default" && css.squircle,
         css.iconOnly,
         staticScale && css.staticScale,
         className,

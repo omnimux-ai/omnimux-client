@@ -1,7 +1,7 @@
 /**
  * scripts/guard-ui-formatter.mjs
  * High-Impact Denial Reason Formatter for PreToolUse UI Design Guard
- * Contract: docs/system_design.md §5, design.md (L1)
+ * Contract: docs/system_design.md §5, DESIGN.md (L1)
  */
 
 /**
@@ -29,7 +29,7 @@ export function formatDenyReason(violations, filePath) {
   })
 
   parts.push('────────────────────────────────────────────────────────')
-  parts.push('📖 必读文档：请阅读项目根目录 [design.md](design.md) 并按违规项的「正解」修正代码。')
+  parts.push('📖 必读文档：请阅读项目根目录 [DESIGN.md](DESIGN.md) 并按违规项的「正解」修正代码。')
   parts.push('👉 强制动作：按上方每条违规的正解改写代码后重试；禁止以旁路注释或脚本绕过门禁。')
 
   return parts.join('\n')

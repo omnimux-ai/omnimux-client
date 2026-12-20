@@ -1,7 +1,7 @@
 /**
  * scripts/guard-ui-design.test.mjs
  * Unit & Integration Test Suite for PreToolUse UI Design Guard
- * Contract: docs/system_design.md (T04), design.md (L1)
+ * Contract: docs/system_design.md (T04), DESIGN.md (L1)
  */
 
 import { describe, it } from 'node:test'
@@ -14,10 +14,10 @@ describe('PreToolUse UI Design Guard (guard-ui-design.mjs)', () => {
   const UI_TARGET_FILE = 'plugins/omnimux/src/client/components/CustomToolbar.tsx'
 
   // ─────────────────────────────────────────────────────────────
-  // 1) UI 违规代码被成功 deny，且 permissionReason 包含 [design.md](design.md) 与修复引导
+  // 1) UI 违规代码被成功 deny，且 permissionReason 包含 [DESIGN.md](DESIGN.md) 与修复引导
   // ─────────────────────────────────────────────────────────────
   describe('1) 核心违规检测与阻断 (Deny on UI violations)', () => {
-    it('UI01: 拦截原生 <button> 控件并附带 design.md 修复引导', () => {
+    it('UI01: 拦截原生 <button> 控件并附带 DESIGN.md 修复引导', () => {
       const payload = JSON.stringify({
         hook_event_name: 'PreToolUse',
         tool_name: 'write',
@@ -31,7 +31,7 @@ describe('PreToolUse UI Design Guard (guard-ui-design.mjs)', () => {
 
       assert.equal(out.permissionDecision, 'deny')
       assert.ok(out.permissionReason.includes('UI01'), '应包含 UI01 规则码')
-      assert.ok(out.permissionReason.includes('[design.md](design.md)'), '应包含 [design.md](design.md) 链接')
+      assert.ok(out.permissionReason.includes('[DESIGN.md](DESIGN.md)'), '应包含 [DESIGN.md](DESIGN.md) 链接')
       assert.ok(out.permissionReason.includes('dsh-ui-kit'), '应引导使用 dsh-ui-kit')
       assert.equal(out.permissionDecisionReason, out.permissionReason)
     })
@@ -67,7 +67,7 @@ describe('PreToolUse UI Design Guard (guard-ui-design.mjs)', () => {
 
       assert.equal(out.permissionDecision, 'deny')
       assert.ok(out.permissionReason.includes('UI02'), '应包含 UI02 规则码')
-      assert.ok(out.permissionReason.includes('[design.md](design.md)'), '应包含 design.md 引用')
+      assert.ok(out.permissionReason.includes('[DESIGN.md](DESIGN.md)'), '应包含 DESIGN.md 引用')
     })
 
     it('UI03: 拦截裸色硬编码 (#hex 与 rgb/rgba)', () => {
@@ -540,6 +540,8 @@ export function SafeComponent() {
       const out = handle(payload).hookSpecificOutput
       assert.equal(out.permissionDecision, 'deny')
       assert.ok(out.permissionReason.includes('UI05'))
+      assert.ok(out.permissionReason.includes('--dsw-specific-menu'))
+      assert.equal(out.permissionReason.includes('--dsw-alias-bg-elevated'), false)
     })
 
     it('UI07: 拦截 sidebar-entry 中调用 stage.toggle()', () => {
