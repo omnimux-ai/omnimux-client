@@ -167,4 +167,31 @@ export const api = {
   getAnalyticsWorkHistory: (workId) => request(`/analytics/works/${encodeURIComponent(String(workId || ''))}/history`),
   compareAnalyticsWorks: (workIds) => request('/analytics/compare', { method: 'POST', body: { workIds } }),
   listAnalyticsSnapshots: (query) => request(`/analytics/snapshots${buildQuery(query)}`),
+
+  listAutoScripts: (query) => request(`/automation/scripts${buildQuery(query)}`),
+  getAutoScript: (id) => request(`/automation/scripts/${encodeURIComponent(id)}`),
+  listAutoDicts: (query) => request(`/automation/dicts${buildQuery(query)}`),
+  createAutoDict: (body) => request('/automation/dicts', { method: 'POST', body }),
+  updateAutoDict: (id, body) => request(`/automation/dicts/${encodeURIComponent(id)}`, { method: 'PATCH', body }),
+  deleteAutoDict: (id, confirm = true) =>
+    request(`/automation/dicts/${encodeURIComponent(id)}`, { method: 'DELETE', body: { confirm } }),
+  listAutoPlans: (query) => request(`/automation/plans${buildQuery(query)}`),
+  getAutoPlan: (id) => request(`/automation/plans/${encodeURIComponent(id)}`),
+  createAutoPlan: (body) => request('/automation/plans', { method: 'POST', body }),
+  updateAutoPlan: (id, body) => request(`/automation/plans/${encodeURIComponent(id)}`, { method: 'PATCH', body }),
+  pauseAutoPlan: (id, body = {}) => request(`/automation/plans/${encodeURIComponent(id)}/pause`, { method: 'POST', body }),
+  resumeAutoPlan: (id) => request(`/automation/plans/${encodeURIComponent(id)}/resume`, { method: 'POST', body: {} }),
+  runAutoPlanNow: (id, body = {}) => request(`/automation/plans/${encodeURIComponent(id)}/run-now`, { method: 'POST', body }),
+  deleteAutoPlan: (id, confirm = true) =>
+    request(`/automation/plans/${encodeURIComponent(id)}`, { method: 'DELETE', body: { confirm } }),
+  detectAutoPlanConflicts: (body) => request('/automation/plans/conflicts', { method: 'POST', body }),
+  listAutoRuns: (query) => request(`/automation/runs${buildQuery(query)}`),
+  getAutoRun: (id) => request(`/automation/runs/${encodeURIComponent(id)}`),
+  getAutoRunLogs: (id) => request(`/automation/runs/${encodeURIComponent(id)}/logs`),
+  runAutoBatch: (body) => request('/automation/runs', { method: 'POST', body }),
+  cancelAutoRun: (id, confirm = true) =>
+    request(`/automation/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: { confirm } }),
+  retryAutoRun: (id) => request(`/automation/runs/${encodeURIComponent(id)}/retry`, { method: 'POST', body: {} }),
+  resumeAutoRunHumanAuth: (id) =>
+    request(`/automation/runs/${encodeURIComponent(id)}/resume-human-auth`, { method: 'POST', body: {} }),
 }

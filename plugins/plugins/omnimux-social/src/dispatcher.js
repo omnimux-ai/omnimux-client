@@ -7,6 +7,7 @@ import { resolveExitKey } from './risk/controller.js'
 import { requireConfirm } from '../lib/host-kit.js'
 import { createDispatcherContext } from './dispatcher-helpers.js'
 import { createAccountActions } from './accounts/account-actions.js'
+import { createAutomationActions } from './automation/automation-actions.js'
 import { createDeviceActions } from './devices/device-actions.js'
 import { createRuntimeActions } from './engine/runtime-actions.js'
 
@@ -25,6 +26,7 @@ export function createSocialDispatcher(deps) {
     configStore,
     riskController,
     publishOrchestrator,
+    automation = null,
     analyticsService,
     targetCollector,
     sessionPool,
@@ -51,6 +53,12 @@ export function createSocialDispatcher(deps) {
     deviceDriver,
     accountsStore,
     publishOrchestrator,
+    logger,
+  })
+  const automationActions = createAutomationActions({
+    automation,
+    accountsStore,
+    devicesStore,
     logger,
   })
 
@@ -621,6 +629,10 @@ export function createSocialDispatcher(deps) {
     collectProfile,
     collectPost,
     manageDataCollection,
+    manageAutoScripts: automationActions.manageAutoScripts,
+    manageAutoPlans: automationActions.manageAutoPlans,
+    manageAutoRuns: automationActions.manageAutoRuns,
+    manageAutoDicts: automationActions.manageAutoDicts,
     configStore,
   }
 }

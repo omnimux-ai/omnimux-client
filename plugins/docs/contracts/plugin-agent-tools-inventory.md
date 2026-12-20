@@ -47,9 +47,9 @@ superseded_by: null
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
 | **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
-| **已注册 Agent 工具总数** | 230 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **已注册 Agent 工具总数** | 234 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
 | **中枢与核心域插件** | 5 个 | `omnimux` (56 tools), `omnimux-bots` (28 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (13 tools), `omnimux-clip` (18 tools) |
-| **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-inspiration` (12), `omnimux-social` (11), `omnimux-influencer` (10), `omnimux-assets` (8), `omnimux-products` (7), `omnimux-video` (4), `omnimux-analytics` (2), `omnimux-viewer` (1) |
+| **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (8), `omnimux-products` (7), `omnimux-video` (4), `omnimux-analytics` (2), `omnimux-viewer` (1) |
 
 ---
 
@@ -482,7 +482,7 @@ superseded_by: null
 
 - **功能域**：10 平台社媒账号矩阵（TikTok / X / YouTube / Instagram / Facebook / 抖音 / 小红书 / 快手 / 微信视频号 / B 站，支持 `browser` 指纹浏览器与 `device` 本地 iOS USB/Wi-Fi 真机双通道；云端设备池预留禁用占位）、交互式登录导入与手机端授权确认、静态防关联一致性预检（`ConsistencyGuard`）、动态跨号风控与出口 IP 熔断（`RiskController`）、内容寻址暂存与四阶段/后台一键 CDP 及手机真机辅助发布（`PublishOrchestrator`）、10 平台浏览器账号内无外部 API 本地数据采集与趋势分析（`AnalyticsService`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
 - **存储**：`$DSH_HOME/omnimux/social/`（Stage 1/2 独立隔离于 legacy 插件存储）。
-- **状态**：已实装 11 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
+- **状态**：已实装 15 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
 - **挂载计数**：运行环境通过 DSH 0.3 的 `ctx.tools.getAll()` 读取当前工具，仅统计 `mcp__omnimux-social-browser__` 命名空间。预期数量与实时数量分开。注册表缺失或暂不可读时桥接返回 `unavailable`，下次查询重新读取。服务运行中，摘要和详情在此状态显示“运行异常”。只有读到真实空列表才显示零挂载，服务未启动时保留停用提示。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
@@ -498,6 +498,10 @@ superseded_by: null
 | 查询跨号风控配额与 900s 出口熔断器、切换三档风控预设（`apply_preset`: `conservative`/`balanced`/`high_volume`）、设置非受限非冷却阶段、触发 0/3→3/3 只读恢复探针或释放写锁 | 风控守卫工作区 / `GET /omnimux/social/risk/overview`、`POST /omnimux/social/risk/{preset,stage,probe,clear-lock}` | `social_risk_manage` | L1 | `Implemented` | 条件 (`action=clear_lock` 需 `confirm: true`) |
 | 查询 10 平台本地采集分析看板（含交集粉丝净增与健康诊断）/作品明细/单作增长轨迹（`work_history`）/2–5 作对比（`compare_works`）/日快照，或触发无头隔离浏览器账号内采集同步（无外部 API，遵循熔断器） | 数据分析工作区 / `{GET,POST} /omnimux/social/analytics/*`（含 `/works/:id/history`、`/compare`） | `social_analytics` | L1 | `Implemented` | 否 |
 | 探查目标采集支持平台、传输能力矩阵与脱敏隔离概况（`transport_matrix`），或零浏览器直连（YouTube）/30 分钟常驻池浏览器只读采集外部博主主页与单帖详情 | 跨插件 `omnimuxSocial` Seam / `{GET,POST} /omnimux/social/data/*` | `social_data_collect` | L1 | `Implemented` | 否 |
+| 查询本地自动化脚本注册表（含 `tiktok.warmup` 参数 Schema）与自建 `PlanScheduler` 运行状态遥测（零 LLM 定时唤醒） | 自动运营「脚本库」 / `GET /omnimux/social/automation/scripts*` | `social_auto_scripts` | L2 | `Implemented` | 否 |
+| 管理自建本地定时自动化计划（增删改查、启停、`run_now` 立即触发与时间窗口冲突检测；Agent 路径全量校验 `agent_usable=true`） | 自动运营「定时计划」、养号配置抽屉 / `{GET,POST,PATCH,DELETE} /omnimux/social/automation/plans*` | `social_auto_plans` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
+| 触发立即/错峰自动化运行（`dry_run: true` 无副作用预检）、查询执行记录与日志、取消活动运行、人工重跑（上限 5 次，超限返回 `48000`）与 `needs_human_auth` 验证后恢复 | 自动运营「执行记录」、诊断抽屉 / `{GET,POST} /omnimux/social/automation/runs*` | `social_auto_runs` | L1 | `Implemented` | 条件 (`action=run` 非 `dry_run` 与 `action=cancel` 需 `confirm: true`) |
+| 管理自动化脚本复用的关键词与话术词库（名称唯一、去重上限 500 条、阻止删除被计划引用的词库） | 自动运营「词库」弹窗 / `{GET,POST,PATCH,DELETE} /omnimux/social/automation/dicts*` | `social_auto_dicts` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
 | 切换账号 `agent_usable` Owner 授权开关、自定义二进制路径与审计级风控强制覆盖 `manualOverride`（新建账号默认开启 `agent_usable: true`，开关调整永久仅限 UI，关闭后拦截所有 `social_*` 与 `mcp__omnimux-social-browser__fury_*` Agent 调用） | 界面 `agent_usable` 开关 / `POST /omnimux/social/runtime/paths` / `POST /omnimux/social/risk/override` | — | UI-Only | `UI-Only` | 强制 (`manualOverride` 需 Owner UI + `confirm: true` + 审计原因) |
 
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范

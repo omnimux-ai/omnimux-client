@@ -93,6 +93,10 @@ export const SOCIAL_TOOL_NAMES = Object.freeze([
   'social_risk_manage',
   'social_analytics',
   'social_data_collect',
+  'social_auto_scripts',
+  'social_auto_plans',
+  'social_auto_runs',
+  'social_auto_dicts',
 ])
 
 export const RISK_STAGES = Object.freeze(['new', 'warming', 'active', 'cooling', 'restricted'])

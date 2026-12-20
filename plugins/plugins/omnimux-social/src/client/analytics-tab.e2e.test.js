@@ -176,7 +176,7 @@ describe('Analytics HTTP routes, social_analytics tool & 5-tab <SocialStage /> i
     assert.deepEqual(snapsRes.body.snapshots, [])
   })
 
-  it('renders 5 workspaces with Data Analytics tab, unwraps { ok, dashboard }, and emits zero middot (·)', async (t) => {
+  it('renders 6 workspaces with Auto Ops and Data Analytics tabs, unwraps { ok, dashboard }, and emits zero middot (·)', async (t) => {
     const sampleDashboard = {
       meta: { timeRange: '30d', platform: 'all', accountId: 'all', boundAccountCount: 1, supportedPlatforms: ['tiktok'], filterAccounts: [] },
       syncStatus: { lastSyncedAt: new Date().toISOString(), source: 'local_browser', accountsSynced: 1, lastError: null, accountStates: {} },
@@ -268,7 +268,7 @@ describe('Analytics HTTP routes, social_analytics tool & 5-tab <SocialStage /> i
       })
 
       const tabs = [...mount.querySelectorAll('[role="tab"]')]
-      assert.equal(tabs.length, 5)
+      assert.equal(tabs.length, 6)
       const analyticsTabBtn = tabs.find((btn) => btn.textContent.includes(dictZh.tabAnalytics))
       assert.ok(analyticsTabBtn, 'Analytics tab must be present in SocialStage')
 
