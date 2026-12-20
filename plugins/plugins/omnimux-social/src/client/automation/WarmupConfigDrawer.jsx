@@ -110,7 +110,7 @@ export function WarmupConfigDrawer({
     })
   }
 
-  const buildPayload = () => {
+  const buildPayload = ({ requireSchedule = runMode === 'scheduled' } = {}) => {
     const params = {
       browseDurationMinutes: {
         min: Math.min(Number(browseMin) || 1, Number(browseMax) || 1),
@@ -137,20 +137,23 @@ export function WarmupConfigDrawer({
             }
           : { mode: 'none' }
 
-    let onceIso = ''
-    if (freq === 'once') {
-      const parsedMs = Date.parse(runAtLocal)
-      if (!Number.isFinite(parsedMs)) {
-        throw new Error(t('autoWarmupInvalidRunAt') || '请填写有效的执行时间')
+    let schedule = null
+    if (requireSchedule) {
+      let onceIso = ''
+      if (freq === 'once') {
+        const parsedMs = Date.parse(runAtLocal)
+        if (!Number.isFinite(parsedMs)) {
+          throw new Error(t('autoWarmupInvalidRunAt') || '请填写有效的执行时间')
+        }
+        onceIso = new Date(parsedMs).toISOString()
       }
-      onceIso = new Date(parsedMs).toISOString()
+      schedule =
+        freq === 'once'
+          ? { type: 'once', runAt: onceIso, timezone: timezone.trim() || 'UTC' }
+          : freq === 'weekly'
+            ? { type: 'weekly', daysOfWeek, time: timeHHMM, timezone: timezone.trim() || 'UTC' }
+            : { type: 'daily', time: timeHHMM, timezone: timezone.trim() || 'UTC' }
     }
-    const schedule =
-      freq === 'once'
-        ? { type: 'once', runAt: onceIso, timezone: timezone.trim() || 'UTC' }
-        : freq === 'weekly'
-          ? { type: 'weekly', daysOfWeek, time: timeHHMM, timezone: timezone.trim() || 'UTC' }
-          : { type: 'daily', time: timeHHMM, timezone: timezone.trim() || 'UTC' }
 
     return {
       params,
@@ -183,7 +186,7 @@ export function WarmupConfigDrawer({
     setChecking(true)
     setErrorMsg('')
     try {
-      const payload = buildPayload()
+      const payload = buildPayload({ requireSchedule: runMode === 'scheduled' && !overrideSchedule })
       const dry = await api.runAutoBatch({
         scriptId: 'tiktok.warmup',
         accountIds: selectedAccountIds,

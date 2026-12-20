@@ -1243,7 +1243,7 @@ export function apply(ctx, config = {}) {
       },
       confirm: {
         type: 'boolean',
-        description: 'Required true for action=delete and action=run_now (when dry_run is not true)',
+        description: 'Required true for action=delete',
       },
     }),
     output: jsonOut,

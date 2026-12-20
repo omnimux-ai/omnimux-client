@@ -346,4 +346,146 @@ describe('Auto Ops UI pure helpers & end-to-end SocialStage flows', () => {
       dom.window.close()
     }
   })
+
+  it('validates empty runAtLocal only in scheduled mode and skips hidden schedule validation in immediate mode', async () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="mount"></div></body></html>', {
+      url: 'http://127.0.0.1/',
+      runScripts: 'dangerously',
+    })
+    let root = null
+    let React = null
+    try {
+      dom.window.requestAnimationFrame = (fn) => setTimeout(() => fn(Date.now()), 0)
+      dom.window.cancelAnimationFrame = (id) => clearTimeout(id)
+      dom.window.IS_REACT_ACT_ENVIRONMENT = true
+      dom.window.MessageChannel = class {
+        port1 = { onmessage: null }
+        port2 = { postMessage: () => setImmediate(() => this.port1.onmessage?.()) }
+      }
+      const calls = []
+      dom.window.fetch = async (url, opts = {}) => {
+        const target = String(url)
+        const method = String(opts.method || 'GET').toUpperCase()
+        const body = opts.body ? JSON.parse(opts.body) : {}
+        calls.push({ method, target, body })
+        let payload = { ok: true }
+        let status = 200
+        if (target.includes('/overview')) {
+          payload = { driver: 'pibrowse', sidecar: { running: true }, platform: { prebuiltSupported: true }, agent: { installed: true }, core: { installed: true } }
+        } else if (target.includes('/accounts')) {
+          payload = {
+            ok: true,
+            accounts: [{ id: 'acc_tk_1', platform: 'tiktok', handle: '@us_beauty', runtimeKind: 'device', deviceId: 'dev_1', status: 'active', loginState: 'logged_in', agent_usable: true }],
+            groups: [],
+          }
+        } else if (target.includes('/devices')) {
+          payload = { ok: true, devices: [{ id: 'dev_1', name: 'iPhone 15', status: 'ready', wdaReady: true, transport: 'usb' }], toolchain: { supported: true } }
+        } else if (target.includes('/automation/scripts')) {
+          payload = {
+            ok: true,
+            scripts: [{ id: 'tiktok.warmup', name: 'TikTok 自动养号', version: '1.0.0', platform: 'tiktok', targetType: 'mobile', description: 'warmup', tags: [], paramSchema: { type: 'object', properties: {} } }],
+            status: { scriptCount: 1, readyDeviceCount: 1, dictCount: 0, enabledPlanCount: 0, scheduler: { running: true } },
+          }
+        } else if (target.includes('/automation/dicts')) {
+          payload = { ok: true, dicts: [] }
+        } else if (target.includes('/automation/plans')) {
+          payload = { ok: true, plans: [] }
+        } else if (target.includes('/automation/runs')) {
+          if (method === 'POST') {
+            status = 202
+            payload = { ok: true, run: { id: 'run_imm_1', status: 'queued', tasks: [] } }
+          } else {
+            payload = { ok: true, runs: [], total: 0 }
+          }
+        }
+        return { ok: true, status, text: async () => JSON.stringify(payload) }
+      }
+
+      const scriptEl = dom.window.document.createElement('script')
+      scriptEl.textContent = STAGE_BUNDLE
+      dom.window.document.body.appendChild(scriptEl)
+
+      const testApi = dom.window.__OMX_AUTO_TEST
+      React = testApi.React
+      const { ReactDOMClient, SocialStage, zh: dictZh } = testApi
+      const zhMap = new Map(Object.entries(dictZh))
+      const mount = dom.window.document.getElementById('mount')
+      root = ReactDOMClient.createRoot(mount)
+
+      await React.act(async () => {
+        root.render(React.createElement(SocialStage, { t: (k) => zhMap.get(k) || k, visible: true }))
+      })
+      await React.act(async () => {
+        await new Promise((r) => setTimeout(r, 20))
+      })
+
+      const autoTab = [...mount.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(dictZh.tabAutomation))
+      await React.act(async () => {
+        autoTab.click()
+        await new Promise((r) => setTimeout(r, 25))
+      })
+
+      const cfgBtn = [...mount.querySelectorAll('button')].find((b) => b.textContent.includes(dictZh.autoConfigureWarmup))
+      await React.act(async () => {
+        cfgBtn.click()
+        await new Promise((r) => setTimeout(r, 20))
+      })
+
+      const doc = dom.window.document
+      const freqTrigger = doc.querySelector(`[aria-label="${dictZh.autoWarmupFreqLabel}"]`)
+      assert.ok(freqTrigger, 'frequency dropdown trigger missing')
+      await React.act(async () => {
+        freqTrigger.click()
+      })
+      const onceOption = [...doc.querySelectorAll('[role="menuitem"]')].find((el) =>
+        el.textContent.includes(dictZh.autoWarmupFreqOnce),
+      )
+      assert.ok(onceOption, 'once frequency menuitem missing')
+      await React.act(async () => {
+        onceOption.click()
+      })
+
+      const runAtInput = doc.querySelector(`[aria-label="${dictZh.autoWarmupDateTimeLabel}"]`)
+      assert.ok(runAtInput, 'datetime-local input missing')
+      await React.act(async () => {
+        setInputValue(dom.window, runAtInput, '')
+        setInputValue(dom.window, doc.querySelector(`[aria-label="${dictZh.autoWarmupPlanNameLabel}"]`), 'Once Schedule')
+      })
+
+      const savePlanBtn = [...doc.querySelectorAll('button')].find((b) => b.textContent.includes(dictZh.autoWarmupSubmitPlan))
+      await React.act(async () => {
+        savePlanBtn.click()
+        await new Promise((r) => setTimeout(r, 20))
+      })
+
+      assert.ok(doc.body.textContent.includes(dictZh.autoWarmupInvalidRunAt), 'expected autoWarmupInvalidRunAt in scheduled mode')
+      assert.equal(calls.some((c) => c.method === 'POST' && c.target.endsWith('/automation/plans')), false)
+
+      const immTab = [...doc.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(dictZh.autoWarmupRunOnce))
+      assert.ok(immTab, 'immediate run mode tab missing')
+      await React.act(async () => {
+        immTab.click()
+        await new Promise((r) => setTimeout(r, 15))
+      })
+
+      const submitImmBtn = [...doc.querySelectorAll('button')].find((b) => b.textContent.trim() === dictZh.autoWarmupSubmitRun)
+      assert.ok(submitImmBtn, 'immediate submit button missing')
+      await React.act(async () => {
+        submitImmBtn.click()
+        await new Promise((r) => setTimeout(r, 25))
+      })
+
+      assert.ok(
+        calls.some((c) => c.method === 'POST' && c.target.endsWith('/automation/runs') && c.body.confirm === true),
+        'immediate run should submit even when hidden runAtLocal is empty',
+      )
+    } finally {
+      if (root && React) {
+        await React.act(async () => {
+          root.unmount()
+        })
+      }
+      dom.window.close()
+    }
+  })
 })
