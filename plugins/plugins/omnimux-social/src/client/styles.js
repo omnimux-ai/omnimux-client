@@ -16,14 +16,12 @@ export const STYLES = `
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  display: flex;
-  flex-direction: column;
 }
 .omnimux-social-stage {
   --omnimux-social-iphone-rim: linear-gradient(
     155deg,
     color-mix(in srgb, var(--dsw-alias-border-l4) 92%, var(--dsw-alias-bg-layer-3)) 0%,
-    color-mix(in srgb, var(--dsw-alias-border-l2) 100%, var(--dsw-alias-bg-base)) 52%,
+    var(--dsw-alias-border-l2) 52%,
     color-mix(in srgb, var(--dsw-alias-border-l3) 95%, var(--dsw-alias-bg-layer-3)) 100%
   );
   --omnimux-social-iphone-bezel: var(--dsw-static-neutral-bluish-950);
@@ -89,7 +87,7 @@ export const STYLES = `
 .omnimux-social-content[data-active-tab="devices"] {
   padding: 0;
   gap: 0;
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   min-height: 0;
 }
 .omnimux-social-content[data-active-tab="devices"] > .omnimux-social-banner,
@@ -3921,7 +3919,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 }
 /* Stage 2 Apple-style Split Devices Workbench */
 .omnimux-social-device-workbench {
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   min-height: 0;
   gap: 0;
   min-width: 0;
@@ -3930,6 +3928,9 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   padding: 20px;
   flex: 0 0 auto;
   min-width: 0;
+}
+.omnimux-social-device-pad-pane + .omnimux-social-device-pad-pane {
+  padding-top: 0;
 }
 .omnimux-social-device-wb-bar {
   display: flex;
@@ -3941,6 +3942,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   border: none;
   border-bottom: 1px solid var(--dsw-alias-border-l1);
   border-radius: 0;
+  flex-shrink: 0;
   flex-wrap: wrap;
 }
 .omnimux-social-device-wb-left,
@@ -3964,7 +3966,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 .omnimux-social-device-wb-body {
   display: flex;
   align-items: stretch;
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   min-height: 0;
   min-width: 0;
   position: relative;
@@ -4592,6 +4594,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   }
 }
 @container (max-width: 860px) {
+  .omnimux-social-apple-wall[data-cols="3"],
   .omnimux-social-apple-wall[data-cols="4"],
   .omnimux-social-apple-wall[data-cols="5"] {
     grid-template-columns: repeat(2, minmax(0, 260px));
@@ -4603,7 +4606,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
     display: none;
   }
 }
-@media (max-width: 720px) {
+@container (max-width: 720px) {
   .omnimux-social-device-wb-body {
     flex-direction: column;
   }

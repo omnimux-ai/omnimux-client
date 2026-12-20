@@ -982,7 +982,14 @@ describe('iOS device React client components', () => {
     await act(async () => { container.querySelector('[data-device-select-mode="true"]').click() })
     await flushUi()
     assert.ok(container.querySelector('[data-batch-trigger="true"]'))
-    assert.ok(STYLES.includes('aspect-ratio: 9 / 19.5;'))
+    // Toggling multi-select off hides batch trigger again
+    await act(async () => { container.querySelector('[data-device-select-mode="true"]').click() })
+    await flushUi()
+    assert.equal(container.querySelector('[data-batch-trigger="true"]'), null)
+    // Status filter hidden on single unfiltered device
+    assert.equal(container.querySelector(`[aria-label="${zh.colStatus}"]`), null)
+    assert.match(STYLES, /\.omnimux-social-iphone-chassis\s*\{[^}]*aspect-ratio:\s*9\s*\/\s*19\.5;/)
+    assert.match(STYLES, /\.omnimux-social-stage\s+\.omnimux-social-apple-add-slot\s*\{[^}]*aspect-ratio:\s*9\s*\/\s*19\.5;/)
     assert.match(STYLES, /\.omnimux-social-phone-live-img\s*\{[^}]*object-fit:\s*contain;/)
   })
 

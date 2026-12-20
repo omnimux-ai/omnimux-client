@@ -104,6 +104,7 @@ export function DevicesTab({
       const next = prev.filter((id) => valid.has(id))
       return next.length === prev.length ? prev : next
     })
+    if (devices.length === 0) setSelectMode(false)
     setActiveDeviceId((prev) => (prev && valid.has(prev) ? prev : (devices[0]?.id || null)))
   }, [devices])
 
@@ -441,7 +442,7 @@ export function DevicesTab({
         </div>
 
         <div className="omnimux-social-device-wb-right">
-          {(selectMode || selectedIds.length > 0) && (
+          {devices.length > 0 && (selectMode || selectedIds.length > 0) && (
             <div data-batch-bar={selectedIds.length > 0 ? 'true' : undefined}>
               <Menu
                 open={batchMenuOpen}
