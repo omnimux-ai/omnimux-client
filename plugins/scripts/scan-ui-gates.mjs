@@ -2,7 +2,7 @@
 /**
  * scripts/scan-ui-gates.mjs
  * UI01~UI12 Static Scanner for OmniMux UI Design Guidelines
- * Contract: design.md (L1), docs/contracts/ui-design-guidelines.md, Issue #20
+ * Contract: DESIGN.md (L1), docs/contracts/ui-design-guidelines.md, Issue #20
  *
  * Delegates all UI01~UI12 rule evaluation to guard-ui-rules.mjs (single engine SSOT).
  * UI01~UI07, UI10, UI12 FATAL 违规导致 process.exit(1) 阻断 CI 与构建；UI08/UI09 为告警。
@@ -142,7 +142,7 @@ if (isMain) {
     console.log(`\n✗ 发现 ${errors.length} 处严重违规 (FAIL):`)
     for (const [code, n] of summarize(errors)) console.log(`  ${code}: ${n} 处`)
     errors.forEach((e) => console.log(`    ${e}`))
-    console.log('\n📖 必读文档：请阅读项目根目录 [design.md](design.md)（§1.1 官方 Token 体系、§2.1 32px 控件基准高、§2.2 8px 圆角体系、§3 色彩映射表、§4.2 字阶白名单）')
+    console.log('\n📖 必读文档：请阅读项目根目录 [DESIGN.md](DESIGN.md)（§2 Token 单一真源、§3 色彩与动态强调色、§4.2 L1/L2 材质分层、§5.2 八档字阶规范、§6.3 控件基准高与圆角体系）')
     console.log('👉 修复指引：原生控件改用 dsh-ui-kit，硬编码色值改用 var(--dsw-alias-*)，特化场景使用 // exempt-ui0* 显式豁免。')
     process.exit(1)
   } else {

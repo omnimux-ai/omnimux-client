@@ -3,9 +3,12 @@ import { IconLoadingOutline16, IconSendOutline16, IconStopFill16 } from "../icon
 import { cssClass } from "../internal/cssClass.ts";
 import { cx } from "../internal/cx.ts";
 import "../motion/tokens.ts";
+import "../theme/accent.ts";
+import { L1_SURFACE_VALUE } from "../theme/materials.ts";
 import css from "./ComposerCard.module.css";
 
 export type ComposerPrimaryActionMode = "send" | "stop" | "sending";
+export type ComposerCardSurface = "solid" | "glass";
 
 export interface ComposerPrimaryAction {
   mode: ComposerPrimaryActionMode;
@@ -18,6 +21,7 @@ export interface ComposerCardProps {
   cardRef?: Ref<HTMLDivElement> | undefined;
   cardClassName?: string | undefined;
   toolbarClassName?: string | undefined;
+  surface?: ComposerCardSurface | undefined;
   accessory?: ReactNode | undefined;
   leadingTools?: ReactNode | undefined;
   trailingTools?: ReactNode | undefined;
@@ -38,6 +42,7 @@ function findTargetElement(target: EventTarget | null): Element | null {
 
 const CLASSES = {
   card: cssClass(css.card, "card"),
+  glass: cssClass(css.glass, "glass"),
   accessory: cssClass(css.accessory, "accessory"),
   scroll: cssClass(css.scroll, "scroll"),
   row: cssClass(css.row, "row"),
@@ -58,6 +63,7 @@ export function ComposerCard({
   cardRef,
   cardClassName,
   toolbarClassName,
+  surface = "solid",
   accessory,
   leadingTools,
   trailingTools,
@@ -68,6 +74,7 @@ export function ComposerCard({
   const isSending = primaryAction.mode === "sending";
   const isStop = primaryAction.mode === "stop";
   const isDisabled = Boolean(primaryAction.disabled) || isSending;
+  const isGlass = surface === "glass";
 
   function handleCardMouseDown(event: MouseEvent<HTMLDivElement>): void {
     if (!onFocusRequest) return;
@@ -82,8 +89,9 @@ export function ComposerCard({
   return (
     <div
       ref={cardRef}
-      className={cx(CLASSES.card, cardClassName)}
+      className={cx(CLASSES.card, isGlass && CLASSES.glass, cardClassName)}
       data-dsh-ui-kit-composer-card=""
+      data-omnimux-surface={isGlass ? L1_SURFACE_VALUE : undefined}
       onMouseDown={handleCardMouseDown}
     >
       {accessory != null ? <div className={CLASSES.accessory}>{accessory}</div> : null}

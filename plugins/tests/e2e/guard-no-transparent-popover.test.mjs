@@ -399,3 +399,129 @@ test('画布扫描允许入场关键帧和过渡起始状态中的瞬时 opacity
   ].join('\n')
   assert.deepEqual(checkContentForTransparencyViolations(stylesheet, canvasStylesheet), [])
 })
+
+test('L1 磨砂白名单：允许共享 Token 或高密度+降级回退，拒绝低密度或缺失回退', () => {
+  const sharedL1 = [
+    '.dshUk-PageHeader-glass {',
+    '  background: var(--omnimux-surface-l1-bg);',
+    '  backdrop-filter: var(--omnimux-surface-l1-backdrop);',
+    '}',
+  ].join('\n')
+  assert.deepEqual(checkContentForTransparencyViolations(sharedL1, clientStylesheet), [])
+
+  const customValidL1 = [
+    '.omx-floating-toolbar {',
+    '  background: rgba(255, 255, 255, 0.78);',
+    '  backdrop-filter: blur(20px) saturate(180%);',
+    '}',
+    '@media (prefers-reduced-transparency: reduce) {',
+    '  .omx-floating-toolbar { background: var(--dsw-alias-bg-base); backdrop-filter: none; }',
+    '}',
+  ].join('\n')
+  assert.deepEqual(checkContentForTransparencyViolations(customValidL1, clientStylesheet), [])
+
+  const lowAlphaL1 = [
+    '.omx-sticky-header {',
+    '  background: rgba(255, 255, 255, 0.35);',
+    '  backdrop-filter: var(--omnimux-surface-l1-backdrop);',
+    '}',
+  ].join('\n')
+  assert.deepEqual(
+    checkContentForTransparencyViolations(lowAlphaL1, clientStylesheet).map((v) => [v.rule, v.fatal]),
+    [['L1_GLASS_INSUFFICIENT_BACKDROP', true]],
+  )
+
+  const missingFallbackL1 = [
+    '.omx-floating-dock {',
+    '  background: rgba(27, 27, 29, 0.78);',
+    '  backdrop-filter: blur(20px);',
+    '}',
+  ].join('\n')
+  assert.deepEqual(
+    checkContentForTransparencyViolations(missingFallbackL1, clientStylesheet).map((v) => [v.rule, v.fatal]),
+    [['L1_GLASS_MISSING_REDUCED_TRANSPARENCY_FALLBACK', true]],
+  )
+
+  const transparentL1 = [
+    '.omx-composer-dock {',
+    '  background: transparent;',
+    '  backdrop-filter: var(--omnimux-surface-l1-backdrop);',
+    '}',
+  ].join('\n')
+  assert.deepEqual(
+    checkContentForTransparencyViolations(transparentL1, clientStylesheet).map((v) => [v.rule, v.fatal]),
+    [
+      ['POPOVER_EXPLICIT_TRANSPARENT_BG', true],
+      ['L1_GLASS_INSUFFICIENT_BACKDROP', true],
+    ],
+  )
+
+  const colorMixOkL1 = [
+    '.omx-root { --sticky-solid: color-mix(in srgb, var(--dsw-alias-bg-base) 94%, transparent); }',
+    '.omx-sticky-header {',
+    '  background: var(--sticky-solid);',
+    '  backdrop-filter: blur(12px);',
+    '}',
+    '@media (prefers-reduced-transparency: reduce) {',
+    '  .omx-sticky-header { background: var(--dsw-alias-bg-base); backdrop-filter: none; }',
+    '}',
+  ].join('\n')
+  assert.deepEqual(checkContentForTransparencyViolations(colorMixOkL1, clientStylesheet), [])
+
+  const colorMixWeakL1 = [
+    '.omx-root { --sticky-weak: color-mix(in srgb, var(--dsw-alias-bg-base) 35%, transparent); }',
+    '.omx-sticky-header {',
+    '  background: var(--sticky-weak);',
+    '  backdrop-filter: blur(12px);',
+    '}',
+    '@media (prefers-reduced-transparency: reduce) {',
+    '  .omx-sticky-header { background: var(--dsw-alias-bg-base); backdrop-filter: none; }',
+    '}',
+  ].join('\n')
+  assert.deepEqual(
+    checkContentForTransparencyViolations(colorMixWeakL1, clientStylesheet).map((v) => [v.rule, v.fatal]),
+    [['L1_GLASS_INSUFFICIENT_BACKDROP', true]],
+  )
+
+  const reducedTransparencyReset = [
+    '@media (prefers-reduced-transparency: reduce) {',
+    '  .omx-sticky-header { background: var(--dsw-alias-bg-base); backdrop-filter: none; }',
+    '}',
+  ].join('\n')
+  assert.deepEqual(checkContentForTransparencyViolations(reducedTransparencyReset, clientStylesheet), [])
+})
+
+test('L1 白名单不可被 L2 浮层伪装或混合选择器绕过', () => {
+  const disguisedMenu = [
+    '.omnimux-sample-menu[data-omnimux-surface="l1-glass"] {',
+    '  background: var(--omnimux-surface-l1-bg);',
+    '  backdrop-filter: var(--omnimux-surface-l1-backdrop);',
+    '}',
+  ].join('\n')
+  assert.ok(
+    checkContentForTransparencyViolations(disguisedMenu, clientStylesheet)
+      .some((v) => v.rule === 'POPOVER_NO_BACKDROP_BLUR' && v.fatal),
+  )
+
+  const disguisedCanvasPopover = [
+    '.wf-video-param-popover[data-omnimux-surface="l1-glass"] {',
+    '  background: var(--omnimux-surface-l1-bg);',
+    '  backdrop-filter: var(--omnimux-surface-l1-backdrop);',
+    '}',
+  ].join('\n')
+  assert.ok(
+    checkContentForTransparencyViolations(disguisedCanvasPopover, canvasStylesheet)
+      .some((v) => v.rule === 'POPOVER_NO_BACKDROP_BLUR' && v.fatal),
+  )
+
+  const mixedSelector = [
+    '.omx-page-header, .omx-sample-popover {',
+    '  background: var(--omnimux-surface-l1-bg);',
+    '  backdrop-filter: var(--omnimux-surface-l1-backdrop);',
+    '}',
+  ].join('\n')
+  assert.ok(
+    checkContentForTransparencyViolations(mixedSelector, clientStylesheet)
+      .some((v) => v.rule === 'POPOVER_NO_BACKDROP_BLUR' && v.fatal),
+  )
+})

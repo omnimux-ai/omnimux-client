@@ -3,6 +3,7 @@ import type { HTMLAttributes, ReactNode } from "react";
 
 import { cssClass } from "../internal/cssClass.ts";
 import { cx } from "../internal/cx.ts";
+import "../theme/accent.ts";
 import css from "./Badge.module.css";
 
 export type BadgeVariant =

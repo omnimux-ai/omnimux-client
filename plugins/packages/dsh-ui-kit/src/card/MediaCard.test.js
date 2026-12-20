@@ -51,6 +51,10 @@ describe('MediaCard and CardGrid contract', () => {
     assert.match(cardCss, /var\(--dsw-alias-border-l2\)/)
     assert.match(cardCss, /var\(--dsw-alias-border-l3\)/)
     assert.match(cardCss, /var\(--dsw-alias-brand-primary\)/)
+    assert.match(cardCss, /var\(--dsw-alias-card-fill/)
+    assert.match(cardCss, /var\(--dsw-radius-xl,\s*20px\)/)
+    assert.match(cardCss, /var\(--dsw-radius-md,\s*12px\)/)
+    assert.match(cardCss, /var\(--omnimux-accent-solid/)
 
     assert.doesNotMatch(cardCss, /#[0-9a-fA-F]{3,8}/)
     assert.doesNotMatch(cardCss, /rgba?\(/)
