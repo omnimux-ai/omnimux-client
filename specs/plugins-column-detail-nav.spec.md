@@ -17,7 +17,7 @@
 
 1. 静态与单测：若 `apply.js` 顶层 `inject` 包含 `pluginNavigation` 或直接访问 `ctx.pluginNavigation`，严格 Proxy 回归测试必须失败；若 `openHostPluginDetail` 在服务缺失或抛出异常时未返回 `{ ok: false }` 或未记录日志，单测必须失败。
 2. 桌面壳补丁回归：若 `app/dsh-desktop-next/tests/plugin-detail-navigation.spec.ts` 在 fresh production install 快照（`omnimux` 为 `installed: false, availability: 'installation', readOnlyReason: 'management-required'`）下，主列表意外出现 `omnimux` 或 `setView({ kind: 'package', name: 'omnimux' })` 无法渲染只读 `PackageDetail`（或误显示卸载按钮 / 可用开关），测试必须失败。
-3. 浏览器渲染与键盘探针：在真实 Chromium（`plugins-column.e2e.test.js`）中，若任意可点击卡片（含 `.is-locked`）不是 `BUTTON`、计算样式 `cursor` 不是 `pointer`、箭头无正向几何尺寸、亮/暗主题对比度不足、真实 CDP `Enter`/`Space` 按键不触发回调，或在真实视口 `390px` / `720px` 下未切换单列或出现水平溢出，探针必须失败。
+3. 浏览器渲染与键盘探针：在真实 Chromium（`plugins-column-nav.e2e.test.js`）中，若任意可点击卡片（含 `.is-locked`）不是 `BUTTON`、计算样式 `cursor` 不是 `pointer`、箭头无正向几何尺寸、亮/暗主题对比度不足、真实 CDP `Enter`/`Space` 按键不触发回调，或在真实视口 `390px` / `720px` 下未切换单列或出现水平溢出，探针必须失败。
 
 ## 开源对标与方案决策
 
