@@ -8,6 +8,7 @@ import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { zh } from './locales.js'
+import { STYLES } from './styles.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
@@ -975,6 +976,14 @@ describe('iOS device React client components', () => {
     const sidebar = container.querySelector('[data-device-sidebar="true"]')
     assert.ok(sidebar)
     assert.equal(sidebar.querySelector(`[aria-label="${zh.deviceColGroup}"]`), null)
+    assert.equal(sidebar.querySelector('[data-device-sort-toggle="true"]'), null)
+    assert.equal(container.querySelector('[data-batch-trigger="true"]'), null)
+    assert.equal(container.querySelector('[data-device-card="dev_only"]').getAttribute('data-active'), null)
+    await act(async () => { container.querySelector('[data-device-select-mode="true"]').click() })
+    await flushUi()
+    assert.ok(container.querySelector('[data-batch-trigger="true"]'))
+    assert.ok(STYLES.includes('aspect-ratio: 9 / 19.5;'))
+    assert.match(STYLES, /\.omnimux-social-phone-live-img\s*\{[^}]*object-fit:\s*contain;/)
   })
 
   it('hides profile expiry for Native mode, hides WDA/MJPEG ports for managed USB, and consumes autoDiagnose once in DeviceInspectorDrawer', async () => {

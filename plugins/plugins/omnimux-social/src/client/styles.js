@@ -16,13 +16,15 @@ export const STYLES = `
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
 }
 .omnimux-social-stage {
   --omnimux-social-iphone-rim: linear-gradient(
     155deg,
-    color-mix(in srgb, var(--dsw-alias-label-secondary) 52%, var(--dsw-alias-bg-layer-3)) 0%,
-    color-mix(in srgb, var(--dsw-alias-border-l4) 85%, var(--dsw-alias-bg-base)) 50%,
-    color-mix(in srgb, var(--dsw-alias-label-secondary) 44%, var(--dsw-alias-bg-layer-3)) 100%
+    color-mix(in srgb, var(--dsw-alias-border-l4) 92%, var(--dsw-alias-bg-layer-3)) 0%,
+    color-mix(in srgb, var(--dsw-alias-border-l2) 100%, var(--dsw-alias-bg-base)) 52%,
+    color-mix(in srgb, var(--dsw-alias-border-l3) 95%, var(--dsw-alias-bg-layer-3)) 100%
   );
   --omnimux-social-iphone-bezel: var(--dsw-static-neutral-bluish-950);
   --omnimux-social-iphone-glass: var(--dsw-static-neutral-bluish-900);
@@ -83,6 +85,16 @@ export const STYLES = `
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+}
+.omnimux-social-content[data-active-tab="devices"] {
+  padding: 0;
+  gap: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.omnimux-social-content[data-active-tab="devices"] > .omnimux-social-banner,
+.omnimux-social-content[data-active-tab="devices"] > .omnimux-social-notice {
+  margin: 12px 20px 0;
 }
 .omnimux-social-two-col {
   display: grid;
@@ -3909,7 +3921,14 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 }
 /* Stage 2 Apple-style Split Devices Workbench */
 .omnimux-social-device-workbench {
+  flex: 1 1 auto;
+  min-height: 0;
   gap: 0;
+  min-width: 0;
+}
+.omnimux-social-device-pad-pane {
+  padding: 20px;
+  flex: 0 0 auto;
   min-width: 0;
 }
 .omnimux-social-device-wb-bar {
@@ -3917,10 +3936,11 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 9px 14px;
-  background: var(--dsw-alias-bg-layer-1);
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-lg) var(--dsw-radius-lg) 0 0;
+  padding: 10px 20px;
+  background: var(--dsw-alias-bg-base);
+  border: none;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 0;
   flex-wrap: wrap;
 }
 .omnimux-social-device-wb-left,
@@ -3944,18 +3964,19 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 .omnimux-social-device-wb-body {
   display: flex;
   align-items: stretch;
-  min-height: 460px;
+  flex: 1 1 auto;
+  min-height: 0;
   min-width: 0;
   position: relative;
-  border-radius: 0 0 var(--dsw-radius-lg) var(--dsw-radius-lg);
+  border-radius: 0;
 }
 .omnimux-social-device-sidebar {
-  width: 244px;
+  width: 232px;
   flex-shrink: 0;
   background: var(--dsw-alias-bg-layer-1);
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-top: none;
-  border-radius: 0 0 0 var(--dsw-radius-lg);
+  border: none;
+  border-right: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -4109,32 +4130,32 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 .omnimux-social-device-wall-pane {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 24px 24px 40px;
+  padding: 24px 28px 40px;
   background: var(--dsw-alias-bg-base);
 }
 .omnimux-social-apple-wall {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 32px 24px;
+  grid-template-columns: repeat(4, minmax(0, 252px));
+  gap: 28px 24px;
   align-items: start;
-  justify-items: center;
+  justify-content: start;
+  justify-items: stretch;
 }
 .omnimux-social-apple-wall[data-cols="2"] {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 320px));
 }
 .omnimux-social-apple-wall[data-cols="3"] {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 284px));
 }
 .omnimux-social-apple-wall[data-cols="4"] {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 252px));
 }
 .omnimux-social-apple-wall[data-cols="5"] {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 216px));
 }
 
 .omnimux-social-phone-col {
   width: 100%;
-  max-width: 248px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -4279,19 +4300,26 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 
 .omnimux-social-iphone-chassis {
   width: 100%;
-  aspect-ratio: 9 / 18.4;
-  border-radius: 38px;
-  padding: 4px;
+  aspect-ratio: 9 / 19.5;
+  border-radius: 36px;
+  padding: 2.5px;
   background: var(--omnimux-social-iphone-rim);
   box-shadow: var(--omnimux-social-iphone-shadow);
   position: relative;
   transition: transform 180ms ease, box-shadow 180ms ease;
 }
+.omnimux-social-phone-col:hover .omnimux-social-iphone-chassis {
+  transform: translateY(-2px);
+}
 .omnimux-social-phone-col[data-active="true"] .omnimux-social-iphone-chassis,
 .omnimux-social-iphone-chassis[data-active="true"] {
   box-shadow:
-    0 0 0 2.5px var(--dsw-alias-bg-base),
-    0 0 0 4.5px var(--dsw-alias-brand-primary),
+    0 0 0 1px color-mix(in srgb, var(--dsw-alias-label-primary) 30%, transparent),
+    var(--omnimux-social-iphone-shadow);
+}
+.omnimux-social-phone-col[data-selected="true"] .omnimux-social-iphone-chassis {
+  box-shadow:
+    0 0 0 2px var(--dsw-alias-brand-primary),
     var(--omnimux-social-iphone-shadow);
 }
 .omnimux-social-phone-col[data-device-state="offline"] .omnimux-social-iphone-chassis {
@@ -4300,8 +4328,8 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 .omnimux-social-iphone-bezel {
   width: 100%;
   height: 100%;
-  border-radius: 34px;
-  padding: 6px;
+  border-radius: 33.5px;
+  padding: 4px;
   background: var(--omnimux-social-iphone-bezel);
   display: flex;
   flex-direction: column;
@@ -4311,7 +4339,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 .omnimux-social-iphone-glass {
   width: 100%;
   height: 100%;
-  border-radius: 28px;
+  border-radius: 29.5px;
   background: var(--omnimux-social-iphone-glass);
   color: var(--omnimux-social-iphone-glass-fg);
   display: flex;
@@ -4324,7 +4352,8 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 .omnimux-social-phone-live-img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  background: var(--omnimux-social-iphone-glass);
   display: block;
 }
 .omnimux-social-phone-standby {
@@ -4428,26 +4457,16 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 .omnimux-social-phone-dock {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px 5px;
+  gap: 4px;
+  padding: 4px 8px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 86%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
   box-shadow: var(--omnimux-social-dock-shadow);
-}
-@media (prefers-reduced-transparency: reduce) {
-  .omnimux-social-phone-dock {
-    background: var(--dsw-alias-bg-layer-1);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
 }
 
 .omnimux-social-apple-add-col {
   width: 100%;
-  max-width: 248px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -4459,20 +4478,22 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 .omnimux-social-stage .omnimux-social-apple-add-slot {
   width: 100%;
   height: auto;
-  aspect-ratio: 9 / 18.4;
-  border-radius: 38px;
-  border: 1.5px dashed var(--dsw-alias-border-l3);
+  aspect-ratio: 9 / 19.5;
+  border-radius: 36px;
+  border: 1px dashed var(--dsw-alias-border-l2);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
+  opacity: 0.72;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+  transition: opacity 150ms ease, border-color 150ms ease, background-color 150ms ease, color 150ms ease;
 }
 .omnimux-social-stage .omnimux-social-apple-add-slot:hover:not(:disabled) {
-  border-color: var(--dsw-alias-brand-primary);
+  opacity: 1;
+  border-color: var(--dsw-alias-border-l4);
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
 }
@@ -4561,19 +4582,19 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 
 @container (max-width: 1180px) {
   .omnimux-social-apple-wall[data-cols="5"] {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 284px));
   }
 }
 @container (max-width: 1020px) {
   .omnimux-social-apple-wall[data-cols="4"],
   .omnimux-social-apple-wall[data-cols="5"] {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 284px));
   }
 }
 @container (max-width: 860px) {
   .omnimux-social-apple-wall[data-cols="4"],
   .omnimux-social-apple-wall[data-cols="5"] {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 260px));
   }
   .omnimux-social-device-sidebar {
     width: 210px;
@@ -4589,7 +4610,8 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   .omnimux-social-device-sidebar {
     width: 100%;
     border-radius: 0;
-    border-right: 1px solid var(--dsw-alias-border-l1);
+    border-right: none;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
     max-height: 220px;
   }
   .omnimux-social-device-sidebar[data-collapsed="true"] {
@@ -4599,14 +4621,15 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
     visibility: hidden;
   }
   .omnimux-social-device-wall-pane {
-    padding: 18px 12px 32px;
+    padding: 18px 16px 32px;
   }
   .omnimux-social-apple-wall,
   .omnimux-social-apple-wall[data-cols="2"],
   .omnimux-social-apple-wall[data-cols="3"],
   .omnimux-social-apple-wall[data-cols="4"],
   .omnimux-social-apple-wall[data-cols="5"] {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 280px);
+    justify-content: center;
     gap: 24px;
   }
   .omnimux-social-apple-add-spacer {

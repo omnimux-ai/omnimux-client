@@ -210,7 +210,7 @@ export function SocialStage({ t, store, visible = true }) {
           <Tabs items={tabItems} activeId={activeTab} onChange={setActiveTab} />
         </div>
 
-        <div className="omnimux-social-content">
+        <div className="omnimux-social-content" data-active-tab={activeTab}>
           {overviewError && (
             <div className="omnimux-social-banner" data-tone="error" role="alert">
               <div className="omnimux-social-banner-copy">
