@@ -102,6 +102,34 @@
         "category": "analytics",
         "isWriteOperation": false,
         "requiresAuth": false
+      },
+      {
+        "name": "social_auto_scripts",
+        "summary": "查询本地自动化脚本注册表（含 tiktok.warmup 参数约束）与自建 PlanScheduler 运行遥测",
+        "category": "automation",
+        "isWriteOperation": false,
+        "requiresAuth": false
+      },
+      {
+        "name": "social_auto_plans",
+        "summary": "管理自建本地定时自动化计划（增删改查、启停、立即触发与冲突检测；delete 须 confirm=true）",
+        "category": "automation",
+        "isWriteOperation": true,
+        "requiresAuth": false
+      },
+      {
+        "name": "social_auto_runs",
+        "summary": "触发立即/错峰自动化运行（支持 dry_run 预检）、查询执行记录与日志、取消、重跑（上限 5 次）及恢复人机校验",
+        "category": "automation",
+        "isWriteOperation": true,
+        "requiresAuth": false
+      },
+      {
+        "name": "social_auto_dicts",
+        "summary": "管理自动化脚本复用的关键词与话术词库（去重与 500 条上限、引用删除保护；delete 须 confirm=true）",
+        "category": "automation",
+        "isWriteOperation": true,
+        "requiresAuth": false
       }
     ],
     "mcpServers": [
@@ -116,7 +144,7 @@
     "seamsProvided": [
       {
         "name": "omnimuxSocial",
-        "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .listDevices() / .manageDevices() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish() / .getAnalyticsDashboard() / .syncAnalytics() / .getDataCollectionCapabilities() / .collectProfile() / .collectPost()"
+        "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .listDevices() / .manageDevices() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish() / .getAnalyticsDashboard() / .syncAnalytics() / .getDataCollectionCapabilities() / .collectProfile() / .collectPost() / .manageAutoScripts() / .manageAutoPlans() / .manageAutoRuns() / .manageAutoDicts()"
       }
     ],
     "seamsConsumed": [],

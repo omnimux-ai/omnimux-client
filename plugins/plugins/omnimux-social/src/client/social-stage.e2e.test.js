@@ -136,12 +136,20 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     assert.equal(typeof socialSeam.collectProfile, 'function')
     assert.equal(typeof socialSeam.collectPost, 'function')
     assert.deepEqual([...registeredTools.keys()].sort(), [...SOCIAL_TOOL_NAMES].sort())
-    assert.equal(SOCIAL_TOOL_NAMES.length, 11)
+    assert.equal(SOCIAL_TOOL_NAMES.length, 15)
     assert.equal(registeredTools.has('social_devices_manage'), true)
     assert.ok(SOCIAL_TOOL_NAMES.includes('social_publish_manage'))
     assert.ok(SOCIAL_TOOL_NAMES.includes('social_analytics'))
     assert.ok(SOCIAL_TOOL_NAMES.includes('social_data_collect'))
     assert.ok(SOCIAL_TOOL_NAMES.includes('social_risk_manage'))
+    for (const toolName of ['social_auto_scripts', 'social_auto_plans', 'social_auto_runs', 'social_auto_dicts']) {
+      assert.ok(SOCIAL_TOOL_NAMES.includes(toolName), `missing ${toolName}`)
+      assert.equal(registeredTools.has(toolName), true, `${toolName} not registered`)
+    }
+    assert.equal(typeof socialSeam.manageAutoScripts, 'function')
+    assert.equal(typeof socialSeam.manageAutoPlans, 'function')
+    assert.equal(typeof socialSeam.manageAutoRuns, 'function')
+    assert.equal(typeof socialSeam.manageAutoDicts, 'function')
 
     const capsFromSeam = socialSeam.getDataCollectionCapabilities()
     assert.equal(capsFromSeam.ok, true)
@@ -168,6 +176,14 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     const runtimeSchema = registeredTools.get('social_runtime_manage').parameters.properties
     for (const k of ['host', 'port', 'kind', 'username', 'password', 'persona_id', 'blocklists', 'sourceProfileId', 'targetProfileIds', 'profileIds', 'typing', 'detectUrl']) {
       assert.ok(k in runtimeSchema, `social_runtime_manage missing schema property "${k}"`)
+    }
+    const autoRunsSchema = registeredTools.get('social_auto_runs').parameters.properties
+    for (const k of ['action', 'runId', 'scriptId', 'accountIds', 'params', 'stagger', 'retryPolicy', 'dry_run', 'confirm']) {
+      assert.ok(k in autoRunsSchema, `social_auto_runs missing schema property "${k}"`)
+    }
+    const autoPlansSchema = registeredTools.get('social_auto_plans').parameters.properties
+    for (const k of ['action', 'planId', 'name', 'scriptId', 'accountIds', 'schedule', 'stagger', 'confirm']) {
+      assert.ok(k in autoPlansSchema, `social_auto_plans missing schema property "${k}"`)
     }
 
     const http = createHttpHandler(handle.dispatcher, mockCtx.logger)
@@ -485,6 +501,8 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     assert.equal(zh.anaGoAccounts, '前往账号环境')
     assert.ok(zh.anaEmptyNoAccountsDesc.includes('账号环境'))
     assert.equal(zh.tabPublish.length, 4)
+    assert.equal(zh.tabAutomation.length, 4)
+    assert.equal(zh.tabAutomation, '自动运营')
     assert.equal(zh.tabAnalytics.length, 4)
     assert.equal(zh.tabRisk.length, 4)
     assert.equal(zh.tabEnv.length, 4)

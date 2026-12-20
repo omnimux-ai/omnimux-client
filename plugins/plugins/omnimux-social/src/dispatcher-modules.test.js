@@ -43,6 +43,10 @@ const EXPECTED_DISPATCHER_KEYS = [
   'listPublishRecords',
   'manageAccount',
   'manageAnalytics',
+  'manageAutoDicts',
+  'manageAutoPlans',
+  'manageAutoRuns',
+  'manageAutoScripts',
   'manageDataCollection',
   'manageDevices',
   'managePublish',
@@ -57,7 +61,7 @@ const EXPECTED_DISPATCHER_KEYS = [
 ]
 
 describe('SocialDispatcher facade contract', () => {
-  it('exports createSocialDispatcher only and preserves all 35 facade keys', () => {
+  it('exports createSocialDispatcher only and preserves all 39 facade keys', () => {
     assert.deepEqual(Object.keys(dispatcherModule).sort(), ['createSocialDispatcher'])
     const dispatcher = createSocialDispatcher({})
     assert.deepEqual(Object.keys(dispatcher).sort(), EXPECTED_DISPATCHER_KEYS)

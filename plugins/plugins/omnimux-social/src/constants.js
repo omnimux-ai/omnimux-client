@@ -94,6 +94,10 @@ export const SOCIAL_TOOL_NAMES = Object.freeze([
   'social_risk_manage',
   'social_analytics',
   'social_data_collect',
+  'social_auto_scripts',
+  'social_auto_plans',
+  'social_auto_runs',
+  'social_auto_dicts',
 ])
 
 export const RISK_STAGES = Object.freeze(['new', 'warming', 'active', 'cooling', 'restricted'])
@@ -223,3 +227,61 @@ export const ARGON2_PARAMS = Object.freeze({
   parallelism: 1,
   dkLen: 32,
 })
+
+export const AUTOMATION_TARGET_TYPES = Object.freeze(['mobile', 'browser'])
+
+export const AUTOMATION_PLATFORMS = Object.freeze(['tiktok'])
+
+export const AUTOMATION_PLAN_FREQUENCIES = Object.freeze(['once', 'daily', 'weekly', 'custom_dates'])
+
+export const AUTOMATION_PLAN_STATUSES = Object.freeze(['enabled', 'paused', 'completed'])
+
+export const AUTOMATION_RUN_STATUSES = Object.freeze([
+  'queued',
+  'running',
+  'succeeded',
+  'failed',
+  'cancelled',
+  'needs_human_auth',
+])
+
+export const AUTOMATION_TASK_STATUSES = Object.freeze([
+  'queued',
+  'running',
+  'succeeded',
+  'failed',
+  'cancelled',
+  'needs_human_auth',
+  'skipped',
+])
+
+export const AUTOMATION_ERROR_CODES = Object.freeze({
+  CANCELLED: '20002',
+  NON_ENGLISH_TEXT: '20008',
+  CAPTCHA_REQUIRED: '20115',
+  HUMAN_AUTH_REQUIRED: '20133',
+  RETRY_LIMIT_EXCEEDED: '48000',
+})
+
+export const AUTOMATION_LIMITS = Object.freeze({
+  MAX_MANUAL_RETRIES: 5,
+  MAX_AUTO_RETRIES: 3,
+  DEFAULT_CIRCUIT_BREAKER_THRESHOLD: 3,
+  MAX_TIMER_SLICE_MS: 3_600_000,
+  MAX_RUNS_RETAINED: 500,
+  MAX_DICT_ITEMS: 500,
+  MAX_ACCOUNT_BATCH: 100,
+})
+
+export const TIKTOK_WARMUP_ACTIONS = Object.freeze([
+  'browse_feed',
+  'search_video',
+  'search_profile',
+])
+
+export const TIKTOK_WARMUP_INTERACTION_MODES = Object.freeze([
+  'like_video',
+  'collect_video',
+  'follow_author',
+  'browse_comments',
+])

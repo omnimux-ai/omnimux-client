@@ -304,6 +304,10 @@ export function resolveSocialPaths(opts = {}) {
     riskStateFile: join(rootDir, 'risk-state.json'),
     teamSessionFile: join(rootDir, 'team-session.json'),
     teamLocksFile: join(rootDir, 'team-locks.json'),
+    automationDir: join(rootDir, 'automation'),
+    automationPlansFile: join(rootDir, 'automation', 'plans.json'),
+    automationRunsFile: join(rootDir, 'automation', 'runs.json'),
+    automationDictsFile: join(rootDir, 'automation', 'dicts.json'),
     socketPath,
   })
 }
@@ -319,6 +323,7 @@ export async function ensureSocialDirs(paths, opts = {}) {
     mkdir(paths.downloadsDir, { recursive: true, mode: 0o700 }),
     mkdir(paths.cacheDir, { recursive: true, mode: 0o700 }),
     mkdir(paths.mediaDir, { recursive: true, mode: 0o700 }),
+    ...(paths.automationDir ? [mkdir(paths.automationDir, { recursive: true, mode: 0o700 })] : []),
     ensurePrivateSocketDir(paths.socketPath, opts),
   ])
 }

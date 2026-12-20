@@ -542,9 +542,16 @@ window.__cdpRender({
     try { cdp?.close() } catch (err) { console.debug('cdp close ignored:', err) }
     if (proc.exitCode === null) {
       await new Promise((resolve) => {
-        proc.once('exit', resolve)
+        const killTimer = setTimeout(() => {
+          try { proc.kill('SIGKILL') } catch (err) { console.debug('chrome kill ignored:', err) }
+          resolve()
+        }, 3000)
+        killTimer.unref?.()
+        proc.once('exit', () => {
+          clearTimeout(killTimer)
+          resolve()
+        })
         proc.kill('SIGTERM')
-        setTimeout(() => { try { proc.kill('SIGKILL') } catch (err) { console.debug('chrome kill ignored:', err) } resolve() }, 3000)
       })
     }
     removeDirWithRetry(workDir)

@@ -37,6 +37,7 @@ import { resolveAgentBinary } from './engine/platform.js'
 import { createProgressHub } from './engine/progress-hub.js'
 import { createResidentSessionPool } from './engine/resident-session-pool.js'
 import { createSidecarSupervisor } from './engine/sidecar.js'
+import { createSocialAutomationSubsystem } from './automation/index.js'
 import { createTeamClient } from './engine/team-client.js'
 import { SocialError } from './errors.js'
 import { registerSocialRoutes } from './http-routes.js'
@@ -52,7 +53,7 @@ export const name = PLUGIN_ID
 export const inject = ['tools']
 export { SOCIAL_TOOL_NAMES }
 
-const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts across isolated fingerprint browsers and local iOS devices (USB/Wi-Fi WDA), static anti-association checks, dynamic risk controls, browser-safe and device-assisted publishing, 10-platform local in-browser analytics collection (social_analytics), read-only external target profile/post collection (social_data_collect), and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Newly created accounts default to AI-enabled (agent_usable: true); when the owner disables agent_usable in the UI, all social_* and mcp__omnimux-social-browser__fury_* operations on that account, its bound browser profile, or bound device are denied until re-enabled in the UI. Use social_* tools for accounts, local iOS devices (social_devices_manage), consistency checks, staged publishing workflows, local browser analytics/sync, read-only target profile/post collection, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never blindly retry uncertain publish tasks, and never expose secrets.`
+const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts across isolated fingerprint browsers and local iOS devices (USB/Wi-Fi WDA), static anti-association checks, dynamic risk controls, browser-safe and device-assisted publishing, local device automation scripts and self-built scheduled plans (social_auto_scripts, social_auto_plans, social_auto_runs, social_auto_dicts; zero LLM calls on scheduler ticks), 10-platform local in-browser analytics collection (social_analytics), read-only external target profile/post collection (social_data_collect), and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Newly created accounts default to AI-enabled (agent_usable: true); when the owner disables agent_usable in the UI, all social_* and mcp__omnimux-social-browser__fury_* operations on that account, its bound browser profile, or bound device are denied until re-enabled in the UI. Use social_* tools for accounts, local iOS devices (social_devices_manage), consistency checks, staged publishing workflows, local automation scripts/plans/dicts/runs (always confirm before actual run, cancel, or delete), local browser analytics/sync, read-only target profile/post collection, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never attempt to bypass CAPTCHA/verification challenges, never blindly retry uncertain publish tasks, and never expose secrets.`
 
 export function apply(ctx, config = {}) {
   const paths = resolveSocialPaths({
@@ -266,10 +267,27 @@ export function apply(ctx, config = {}) {
     onPublishedAccount: ({ accountId }) => analyticsService.schedulePostPublishRefresh({ accountId }),
     logger: ctx.logger,
   })
+  let disposed = false
+  const automation =
+    config.automation ??
+    createSocialAutomationSubsystem({
+      paths,
+      accountsStore,
+      devicesStore,
+      deviceDriver,
+      riskController,
+      logger: ctx.logger,
+      maxTimerSliceMs: config.automationMaxTimerSliceMs,
+    })
   Promise.resolve()
-    .then(() => publishOrchestrator.reconcileOrphanedTasks())
+    .then(async () => {
+      await publishOrchestrator.reconcileOrphanedTasks()
+      if (!disposed) {
+        await automation.start()
+      }
+    })
     .catch((err) => {
-      ctx.logger?.warn?.('omnimux-social: reconcileOrphanedTasks startup warning', {
+      ctx.logger?.warn?.('omnimux-social: startup reconciliation warning', {
         error: redactLogLine(err instanceof Error ? err.message : String(err)),
       })
     })
@@ -283,6 +301,7 @@ export function apply(ctx, config = {}) {
     configStore,
     riskController,
     publishOrchestrator,
+    automation,
     analyticsService,
     targetCollector,
     sessionPool,
@@ -305,10 +324,12 @@ export function apply(ctx, config = {}) {
       getDataCollectionCapabilities: () => dispatcher.getDataCollectionCapabilities(),
       collectProfile: (args = {}) => dispatcher.collectProfile(args, { caller: 'agent' }),
       collectPost: (args = {}) => dispatcher.collectPost(args, { caller: 'agent' }),
+      manageAutoScripts: (args = {}) => dispatcher.manageAutoScripts(args, { caller: 'agent' }),
+      manageAutoPlans: (args = {}) => dispatcher.manageAutoPlans(args, { caller: 'agent' }),
+      manageAutoRuns: (args = {}) => dispatcher.manageAutoRuns(args, { caller: 'agent' }),
+      manageAutoDicts: (args = {}) => dispatcher.manageAutoDicts(args, { caller: 'agent' }),
     }))
   }
-
-  let disposed = false
 
   const mcpPermissionGuard = createMcpBrowserPermissionGuard({
     accountsStore,
@@ -383,6 +404,12 @@ export function apply(ctx, config = {}) {
           .then(() => Promise.resolve(driver.dispose()))
           .catch((err) => {
             ctx.logger?.warn?.('omnimux-social: driver dispose failed', {
+              error: redactLogLine(err instanceof Error ? err.message : String(err)),
+            })
+          })
+          .then(() => Promise.resolve(automation.dispose({ waitMs: 1000 })))
+          .catch((err) => {
+            ctx.logger?.warn?.('omnimux-social: automation dispose failed', {
               error: redactLogLine(err instanceof Error ? err.message : String(err)),
             })
           })
@@ -978,6 +1005,251 @@ export function apply(ctx, config = {}) {
     execute: (args) => safeTool((a) => dispatcher.manageDataCollection(a, { caller: 'agent' }), args),
   })
 
+  ctx.tools.register({
+    name: 'social_auto_scripts',
+    description: 'List or inspect built-in local automation scripts (e.g. tiktok.warmup) and self-built PlanScheduler runtime telemetry (zero LLM calls on ticks).',
+    parameters: objectParams({
+      action: {
+        type: 'string',
+        enum: ['list', 'get', 'status'],
+        description: 'Operation: list scripts with status (default), get single script schema, or status telemetry only',
+      },
+      scriptId: {
+        type: 'string',
+        description: 'Target script identifier for action=get (e.g. tiktok.warmup)',
+      },
+      platform: {
+        type: 'string',
+        description: 'Optional platform filter (e.g. tiktok)',
+      },
+      targetType: {
+        type: 'string',
+        enum: ['mobile', 'browser'],
+        description: 'Optional runtime target filter',
+      },
+      tag: {
+        type: 'string',
+        description: 'Optional script tag filter',
+      },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.manageAutoScripts(a, { caller: 'agent' }), args),
+  })
+
+  ctx.tools.register({
+    name: 'social_auto_plans',
+    description: 'Manage self-built local automation plans (independent of DSH ctx.schedule). Validates account- and device-level agent_usable=true on all bound accounts for Agent calls; delete and non-dry-run run_now require confirm=true.',
+    parameters: objectParams({
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['list', 'get', 'create', 'update', 'pause', 'resume', 'run_now', 'delete', 'detect_conflicts'],
+        description: 'Plan management operation',
+      },
+      planId: {
+        type: 'string',
+        description: 'Plan identifier for get/update/pause/resume/run_now/delete',
+      },
+      name: {
+        type: 'string',
+        description: 'Human-readable plan name for create/update',
+      },
+      scriptId: {
+        type: 'string',
+        description: 'Registered script ID (e.g. tiktok.warmup)',
+      },
+      targetType: {
+        type: 'string',
+        enum: ['mobile', 'browser'],
+        description: 'Execution target type (default mobile)',
+      },
+      accountIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Target managed account IDs (all must have agent_usable=true for Agent calls)',
+      },
+      params: {
+        type: 'object',
+        description: 'Script parameter object validated by the target script',
+      },
+      dictIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Optional referenced keyword dictionary IDs',
+      },
+      schedule: {
+        type: 'object',
+        description: 'Schedule config: { type: once|daily|weekly|custom_dates, time?: HH:mm, timezone?: IANA, daysOfWeek?: number[], dates?: string[], runAt?: ISO }',
+      },
+      stagger: {
+        type: 'object',
+        description: 'Batch stagger config: { mode: none|fixed|random, fixedSeconds?, minSeconds?, maxSeconds? }',
+      },
+      status: {
+        type: 'string',
+        enum: ['all', 'enabled', 'paused', 'completed'],
+        description: 'Filter or initial/updated plan status',
+      },
+      retryPolicy: {
+        type: 'object',
+        description: 'Auto-retry config: { maxAutoRetries: 0-3, backoffMs?: number }',
+      },
+      circuitBreakerThreshold: {
+        type: 'number',
+        description: 'Consecutive all-failed scheduled batches before auto-pause (default 3)',
+      },
+      reason: {
+        type: 'string',
+        description: 'Optional pause reason',
+      },
+      nextRunAt: {
+        type: 'string',
+        description: 'Optional ISO candidate timestamp for detect_conflicts',
+      },
+      windowMinutes: {
+        type: 'number',
+        description: 'Conflict overlap detection window in minutes (default 30)',
+      },
+      dryRun: {
+        type: 'boolean',
+        description: 'Preview preflight checks without running (for run_now)',
+      },
+      dry_run: {
+        type: 'boolean',
+        description: 'Alias for dryRun',
+      },
+      idempotencyKey: {
+        type: 'string',
+        description: 'Optional idempotency key for run_now',
+      },
+      confirm: {
+        type: 'boolean',
+        description: 'Required true for action=delete and action=run_now (when dry_run is not true)',
+      },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.manageAutoPlans(a, { caller: 'agent' }), args),
+  })
+
+  ctx.tools.register({
+    name: 'social_auto_runs',
+    description: 'Trigger immediate/staggered automation runs, inspect run records and step logs, cancel active runs, retry failed runs (hard cap 5, error 48000), or resume after human auth. Actual run, cancel, retry, and resume_human_auth require confirm=true; dry_run=true previews safely without side effects.',
+    parameters: objectParams({
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['list', 'get', 'detail', 'logs', 'run', 'cancel', 'retry', 'resume_human_auth'],
+        description: 'Execution run operation',
+      },
+      runId: {
+        type: 'string',
+        description: 'Run identifier for get/detail/logs/cancel/retry/resume_human_auth',
+      },
+      planId: {
+        type: 'string',
+        description: 'Optional plan filter or association',
+      },
+      scriptId: {
+        type: 'string',
+        description: 'Registered script ID (e.g. tiktok.warmup) for action=run or list filter',
+      },
+      accountIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Target managed account IDs for action=run (all must have agent_usable=true)',
+      },
+      params: {
+        type: 'object',
+        description: 'Script parameters for action=run',
+      },
+      stagger: {
+        type: 'object',
+        description: 'Batch stagger settings for action=run',
+      },
+      retryPolicy: {
+        type: 'object',
+        description: 'Auto-retry policy (maxAutoRetries 0-3) for action=run',
+      },
+      status: {
+        type: 'string',
+        enum: ['all', 'queued', 'running', 'succeeded', 'failed', 'cancelled', 'needs_human_auth'],
+        description: 'Status filter for action=list',
+      },
+      trigger: {
+        type: 'string',
+        enum: ['manual', 'schedule', 'retry', 'agent'],
+        description: 'Optional trigger source tag',
+      },
+      limit: {
+        type: 'number',
+        description: 'Page size for action=list (1-200)',
+      },
+      offset: {
+        type: 'number',
+        description: 'Pagination offset for action=list',
+      },
+      dryRun: {
+        type: 'boolean',
+        description: 'Run non-mutating preflight and device-queue conflict check without acquiring leases',
+      },
+      dry_run: {
+        type: 'boolean',
+        description: 'Alias for dryRun',
+      },
+      idempotencyKey: {
+        type: 'string',
+        description: 'Optional idempotency key to prevent duplicate execution',
+      },
+      confirm: {
+        type: 'boolean',
+        description: 'Required true for action=run (when dry_run is not true), action=cancel, action=retry, and action=resume_human_auth',
+      },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.manageAutoRuns(a, { caller: 'agent' }), args),
+  })
+
+  ctx.tools.register({
+    name: 'social_auto_dicts',
+    description: 'Manage reusable keyword and copy dictionaries for local automation scripts (enforces unique names, 500-item bound, and prevents deleting dictionaries referenced by active plans).',
+    parameters: objectParams({
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['list', 'get', 'create', 'update', 'delete'],
+        description: 'Dictionary operation',
+      },
+      dictId: {
+        type: 'string',
+        description: 'Dictionary identifier for get/update/delete',
+      },
+      name: {
+        type: 'string',
+        description: 'Dictionary name (unique, up to 80 chars)',
+      },
+      category: {
+        type: 'string',
+        enum: ['warmup_keyword', 'comment_copy', 'general'],
+        description: 'Dictionary category',
+      },
+      keywords: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'List of keyword entries (deduplicated, trimmed, max 500)',
+      },
+      description: {
+        type: 'string',
+        description: 'Optional dictionary description',
+      },
+      confirm: {
+        type: 'boolean',
+        description: 'Required true for action=delete and action=run_now (when dry_run is not true)',
+      },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.manageAutoDicts(a, { caller: 'agent' }), args),
+  })
+
   return {
     paths,
     configStore,
@@ -1000,6 +1272,7 @@ export function apply(ctx, config = {}) {
     mediaStore,
     publishRecordsStore,
     publishOrchestrator,
+    automation,
     dispatcher,
     autoStartPromise,
   }
