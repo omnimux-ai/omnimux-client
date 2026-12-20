@@ -4,7 +4,13 @@ export const DEFAULT_RANK_QUERIES = Object.freeze([
   'Phones & Electronics',
 ])
 
-export const TERMINAL_SOCIAL_ERROR_CODES = new Set(['needs-omnimux', 'quota-exceeded', 'CHANNEL_UNAVAILABLE'])
+export const TERMINAL_SOCIAL_ERROR_CODES = new Set([
+  'needs-omnimux',
+  'omnimux-unconfigured',
+  'official-credential-required',
+  'quota-exceeded',
+  'CHANNEL_UNAVAILABLE',
+])
 
 export const DEFAULT_CACHE_LIMITS = Object.freeze({
   maxEntries: 100,
@@ -19,6 +25,10 @@ const SELECTION_CHANNEL_UNAVAILABLE_QUERY_MESSAGE =
   '实时选品数据源暂不可用，请稍后重试或先导入 CSV/JSON 快照'
 const SELECTION_CHANNEL_UNAVAILABLE_DETAIL_MESSAGE =
   '实时选品数据源暂不可用，请稍后重试'
+const SELECTION_UNCONFIGURED_QUERY_MESSAGE =
+  '请先登录 OmniMux 账号或配置 API 密钥后重试，或先导入 CSV/JSON 快照'
+const SELECTION_UNCONFIGURED_DETAIL_MESSAGE =
+  '请先登录 OmniMux 账号或配置 API 密钥后重试'
 
 /**
  * Sort normalized product items by metric field, falling back to totalSales
@@ -102,6 +112,14 @@ export function formatSocialDataErrorMessage(err, fallback, { suggestSnapshot = 
     return suggestSnapshot
       ? SELECTION_CHANNEL_UNAVAILABLE_QUERY_MESSAGE
       : SELECTION_CHANNEL_UNAVAILABLE_DETAIL_MESSAGE
+  }
+  if (err?.code === 'omnimux-unconfigured') {
+    return suggestSnapshot
+      ? SELECTION_UNCONFIGURED_QUERY_MESSAGE
+      : SELECTION_UNCONFIGURED_DETAIL_MESSAGE
+  }
+  if (err?.code === 'official-credential-required') {
+    return err.message || (suggestSnapshot ? SELECTION_UNCONFIGURED_QUERY_MESSAGE : SELECTION_UNCONFIGURED_DETAIL_MESSAGE)
   }
   return err?.message || fallback
 }

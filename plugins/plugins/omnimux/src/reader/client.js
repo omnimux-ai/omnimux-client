@@ -25,15 +25,16 @@ export function resolveReaderBaseUrl(raw) {
  *   fetcher?: typeof fetch,
  *   env?: Record<string, string | undefined>,
  *   credentials?: { resolve?: (ref: string) => Promise<{ value?: unknown } | undefined> },
- *   resolveApiKey?: () => Promise<string | undefined> | string | undefined,
+ *   resolveApiKey?: (options?: { env?: Record<string, string | undefined>, baseUrl?: string }) => Promise<string | undefined> | string | undefined,
  * }} deps
  * @param {{ url: string }} args
  * @returns {Promise<string>}
  */
 export async function postReader(deps, args) {
   const env = deps.env ?? process.env
+  const base = resolveReaderBaseUrl(env.OMNIMUX_BASE_URL)
   const resolved = typeof deps.resolveApiKey === 'function'
-    ? await deps.resolveApiKey()
+    ? await deps.resolveApiKey({ env, baseUrl: base })
     : await resolveExplicitOfficialApiKey({ env, credentials: deps.credentials })
   const key = String(resolved || '').trim()
   if (!key) {
@@ -41,7 +42,6 @@ export async function postReader(deps, args) {
   }
 
   const fetcher = deps.fetcher ?? fetch
-  const base = resolveReaderBaseUrl(env.OMNIMUX_BASE_URL)
   const response = await fetcher(`${base}/reader`, {
     method: 'POST',
     headers: {

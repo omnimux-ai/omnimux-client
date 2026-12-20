@@ -29,6 +29,10 @@ import {
 
 export { parseCsvRows, parseSnapshotPayload }
 
+function isSelectionAuthError(code) {
+  return code === 'needs-omnimux' || code === 'omnimux-unconfigured' || code === 'official-credential-required'
+}
+
 /**
  * Create the dual-mode DataSource adapter (Hub live socialData + imported CSV/JSON snapshots).
  */
@@ -145,7 +149,7 @@ export function createDataSourceAdapter({ store, getService, logger, cacheConfig
               error: err?.message,
             })
             if (TERMINAL_SOCIAL_ERROR_CODES.has(err?.code) || category || qIdx === candidateQueries.length - 1) {
-              const code = err?.code === 'needs-omnimux' ? 'needs-omnimux' : 'upstream-failed'
+              const code = isSelectionAuthError(err?.code) ? 'needs-omnimux' : 'upstream-failed'
               const message = formatSocialDataErrorMessage(err, 'TikTok Shop rank query failed', { suggestSnapshot: true })
               throw new SelectionError(code, message)
             }
@@ -153,7 +157,7 @@ export function createDataSourceAdapter({ store, getService, logger, cacheConfig
           }
         }
         if (!rawRes && lastError) {
-          const code = lastError?.code === 'needs-omnimux' ? 'needs-omnimux' : 'upstream-failed'
+          const code = isSelectionAuthError(lastError?.code) ? 'needs-omnimux' : 'upstream-failed'
           const message = formatSocialDataErrorMessage(lastError, 'TikTok Shop rank query failed', { suggestSnapshot: true })
           throw new SelectionError(code, message)
         }
@@ -247,7 +251,7 @@ export function createDataSourceAdapter({ store, getService, logger, cacheConfig
           })
         } catch (err) {
           logger?.warn?.('omnimux-tiktok-selection: search query failed', { code: err?.code, error: err?.message })
-          const code = err?.code === 'needs-omnimux' ? 'needs-omnimux' : 'upstream-failed'
+          const code = isSelectionAuthError(err?.code) ? 'needs-omnimux' : 'upstream-failed'
           const message = formatSocialDataErrorMessage(err, 'TikTok Shop search failed', { suggestSnapshot: true })
           throw new SelectionError(code, message)
         }

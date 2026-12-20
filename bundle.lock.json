@@ -10,7 +10,7 @@
       "version": "0.1.13",
       "path": "plugins/plugins/omnimux",
       "spec": "link:../../plugins/plugins/omnimux",
-      "contentHash": "sha256:16d3e40924be35be9631732cb09b0a859289c6559f9cffed6d93b3e195282aa4"
+      "contentHash": "sha256:bb14e3a1c5e5903b7afd9ca957eba6b0c4346979b245d70595c937026187f3dc"
     },
     {
       "name": "omnimux-analytics",
@@ -87,7 +87,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-tiktok-selection",
       "spec": "link:../../plugins/plugins/omnimux-tiktok-selection",
-      "contentHash": "sha256:dd99677ba5324ff0e1040aa1509b34f728715889ac61ac9439e108816a23bb35"
+      "contentHash": "sha256:6ef11966278d1b91311a88db797f3db8157be3ebf284bf7dc0cca99281cec5fa"
     },
     {
       "name": "omnimux-video",

@@ -58,6 +58,9 @@ export function pickBestUsableToken(rows, nowSec = Date.now() / 1000) {
   return usable[0]
 }
 
+/** Default display name for the single auto-provisioned gateway key on 0-key accounts. */
+export const DEFAULT_MANAGED_KEY_NAME = 'OmniMux Desktop'
+
 /** Private reference: the site and account own the selected execution key. */
 export function accountModelKeyRef(origin, userId) {
   const binding = JSON.stringify([new URL(origin).origin, String(userId)])
@@ -93,8 +96,10 @@ function parseStored(value) {
 }
 
 /**
- * Explicitly selects an existing account key. Never creates or changes a cloud key.
- * The account token is used only by the site client, never by a model request.
+ * Selects an existing account key, or auto-creates one default enabled key when
+ * an account has zero non-deleted keys (never recreates disabled, expired, or
+ * exhausted keys). The account token is used only by the site client, never by
+ * a model request.
  */
 export function createAccountModelKeyService(deps) {
   const origin = new URL(deps.siteBaseUrl).origin
@@ -160,7 +165,7 @@ export function createAccountModelKeyService(deps) {
     return parseStored(hit?.value)
   }
 
-  async function request(account, path, method = 'GET') {
+  async function request(account, path, method = 'GET', payload = undefined) {
     const client = createOfficialClient({
       siteBaseUrl: origin, fetcher: deps.fetcher,
       resolveApiKey: () => undefined,
@@ -171,7 +176,10 @@ export function createAccountModelKeyService(deps) {
     })
     let response, body
     try {
-      response = await client.withPatRaw(path, { method })
+      response = await client.withPatRaw(path, {
+        method,
+        ...(payload !== undefined ? { body: payload } : {}),
+      })
       body = await response.json()
     } catch (error) {
       if (error instanceof OmnimuxError) throw error
@@ -251,9 +259,11 @@ export function createAccountModelKeyService(deps) {
 
   /**
    * Resolve a chat-ready gateway API key for the current signed-in account.
-   * Never creates new cloud keys; returns structured outcomes so callers can
-   * sync or clear managed chat credentials safely.
-   * @param {{ autoSelect?: boolean, verify?: boolean, env?: Record<string, string | undefined> }} [options]
+   * When an account has zero existing keys and `autoCreate !== false`, creates
+   * one default enabled unlimited key via `POST /api/token/` (serialized per
+   * service instance and re-checked against fresh server rows). Accounts that
+   * already hold disabled, expired, or exhausted keys are never auto-recreated.
+   * @param {{ autoSelect?: boolean, autoCreate?: boolean, verify?: boolean, env?: Record<string, string | undefined> }} [options]
    */
   async function resolveChatKey(options = {}) {
     try {
@@ -306,6 +316,55 @@ export function createAccountModelKeyService(deps) {
       if (code === 'needs-omnimux' || (error instanceof OmnimuxError && error.status === 401)) return { kind: 'signed-out' }
       console.warn('[omnimux] resolveChatKey token listing failed:', code)
       return { kind: 'unavailable', code }
+    }
+
+    // Only brand-new 0-key accounts trigger auto-provisioning. Do not call
+    // `selectWithKey` inside `exclusive` because `exclusive` is non-reentrant.
+    if (Array.isArray(rawRows) && rawRows.length === 0 && options.autoCreate !== false) {
+      let provisioned
+      try {
+        provisioned = await exclusive(async () => {
+          await assertCurrent(account)
+          let alreadySaved = null
+          try {
+            alreadySaved = await read(account)
+          } catch (error) {
+            const readCode = error instanceof OmnimuxError ? error.code : 'official-credential-unavailable'
+            if (readCode !== 'official-credential-invalid') throw error
+          }
+          if (alreadySaved) return { kind: 'already-saved', selected: alreadySaved }
+          const latestRows = await fetchRawTokenRows(account, { allowTruncated: true })
+          if (latestRows.length > 0) return { kind: 'rows', rows: latestRows }
+          await request(account, '/api/token/', 'POST', {
+            name: DEFAULT_MANAGED_KEY_NAME,
+            expired_time: -1,
+            remain_quota: 0,
+            unlimited_quota: true,
+            model_limits_enabled: false,
+            model_limits: '',
+            group: '',
+          })
+          await assertCurrent(account)
+          const createdRows = await fetchRawTokenRows(account, { allowTruncated: true })
+          return { kind: 'rows', rows: createdRows }
+        })
+      } catch (error) {
+        const code = error instanceof OmnimuxError ? error.code : 'official-key-request-failed'
+        const status = error instanceof OmnimuxError ? error.status : undefined
+        if (status === 401 || (code === 'needs-omnimux' && status !== 403)) {
+          return { kind: 'signed-out' }
+        }
+        if (code !== 'official-account-changed' && (status === 400 || status === 403 || status === 409)) {
+          console.warn('[omnimux] resolveChatKey default key creation rejected:', code, status)
+          return { kind: 'no-usable-key', userId: account.userId }
+        }
+        console.warn('[omnimux] resolveChatKey default key creation failed:', code)
+        return { kind: 'unavailable', code }
+      }
+      if (provisioned.kind === 'already-saved') {
+        return { kind: 'account', userId: account.userId, selectedId: provisioned.selected.id, key: provisioned.selected.key }
+      }
+      rawRows = provisioned.rows
     }
 
     const candidates = []

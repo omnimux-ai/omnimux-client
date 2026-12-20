@@ -16,7 +16,7 @@ import {
  *   fetcher?: typeof fetch,
  *   siteBaseUrl: string,
  *   apiBaseUrl?: string,
- *   resolveApiKey: () => Promise<string | undefined> | string | undefined,
+ *   resolveApiKey: (options?: { baseUrl?: string }) => Promise<string | undefined> | string | undefined,
  *   resolveAccess: () => Promise<{ token: string, userId?: string | number }>,
  * }} deps
  */
@@ -99,8 +99,8 @@ export function createOfficialClient(deps) {
     return json
   }
 
-  async function gatewayKeyHeader() {
-    const key = await deps.resolveApiKey()
+  async function gatewayKeyHeader(targetBaseUrl) {
+    const key = await deps.resolveApiKey(targetBaseUrl ? { baseUrl: targetBaseUrl } : undefined)
     if (!key || !String(key).trim()) {
       throw new OmnimuxError('omnimux-unconfigured', 'set OMNIMUX_API_KEY or OMNIMUX_TOKEN')
     }
@@ -110,7 +110,7 @@ export function createOfficialClient(deps) {
   async function withSk(path, opts = {}) {
     return request(apiBaseUrl, path, {
       ...opts,
-      headers: { ...(await gatewayKeyHeader()), ...opts.headers },
+      headers: { ...(await gatewayKeyHeader(apiBaseUrl)), ...opts.headers },
     })
   }
 
@@ -126,7 +126,7 @@ export function createOfficialClient(deps) {
   async function withSkSite(path, opts = {}) {
     return request(siteBaseUrl, path, {
       ...opts,
-      headers: { ...(await gatewayKeyHeader()), ...opts.headers },
+      headers: { ...(await gatewayKeyHeader(siteBaseUrl)), ...opts.headers },
     })
   }
 
@@ -152,7 +152,7 @@ export function createOfficialClient(deps) {
    * JSON-parses the body. 401/403 still throw needs-omnimux so the Host
    * surface can open the login gate.
    * @param {string} path
-   * @param {{ method?: string, headers?: Record<string, string>, signal?: AbortSignal }} [opts]
+   * @param {{ method?: string, headers?: Record<string, string>, body?: unknown, signal?: AbortSignal }} [opts]
    */
   async function withPatRaw(path, opts = {}) {
     const access = await deps.resolveAccess()
@@ -165,11 +165,17 @@ export function createOfficialClient(deps) {
       headers['New-Api-User'] = String(access.userId)
     }
     const method = opts.method || 'GET'
+    const hasJsonBody = opts.body !== undefined
     const response = await fetcher(`${siteBaseUrl}${path}`, {
       method,
       redirect: 'manual',
       ...(opts.signal ? { signal: opts.signal } : {}),
-      headers: { ...headers, ...opts.headers },
+      headers: {
+        ...headers,
+        ...(hasJsonBody ? { 'content-type': 'application/json' } : {}),
+        ...opts.headers,
+      },
+      ...(hasJsonBody ? { body: JSON.stringify(opts.body) } : {}),
     })
     if (response.status === 402) {
       throw new OmnimuxError('quota-exceeded', '当前操作需要更多额度，充值后即可继续使用 OmniMux。')
@@ -195,7 +201,7 @@ export function createOfficialClient(deps) {
  *   apiBaseUrl?: string,
  *   env?: Record<string, string | undefined>,
  *   credentials?: { resolve?: (ref: string) => Promise<{ value?: unknown } | undefined> },
- *   resolveApiKey?: () => Promise<string | undefined> | string | undefined,
+ *   resolveApiKey?: (options?: { baseUrl?: string }) => Promise<string | undefined> | string | undefined,
  *   identity?: { require?: Function },
  *   store?: { resolve?: () => Promise<string | undefined> },
  * }} [deps]

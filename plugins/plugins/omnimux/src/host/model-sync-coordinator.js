@@ -53,6 +53,7 @@ export function createModelSyncCoordinator(ctx, deps) {
   let registeredScope = null
   let stopScopeWatch = null
   let injectedConfigEditor = null
+  let injectedCredentials = null
   let adapterRefresh = null
   let composerRetryTimer = null
   let cloudSyncRetryTimer = null
@@ -60,6 +61,9 @@ export function createModelSyncCoordinator(ctx, deps) {
   const getConfigEditor = () => (typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined)
     ?? ctx.get?.('settings')?.ownerContext?.configEditor
     ?? injectedConfigEditor
+
+  const getCredentials = () => (typeof ctx.get === 'function' ? ctx.get('credentials') : undefined)
+    ?? injectedCredentials
 
   const readOmnimuxSettings = () => {
     if (registeredScope && typeof registeredScope.get === 'function') return registeredScope.get()
@@ -170,7 +174,7 @@ export function createModelSyncCoordinator(ctx, deps) {
     modelKeys,
     siteBaseUrl,
     catalogGatewayBaseUrl: siteBaseUrl === DEFAULT_SITE ? DEFAULT_MEDIA.providers.omnimux.baseUrl : siteBaseUrl,
-    getCredentials: () => (typeof ctx.get === 'function' ? ctx.get('credentials') : undefined),
+    getCredentials,
     getSettings: () => (typeof ctx.get === 'function' ? ctx.get('settings') : undefined),
     getConfigEditor,
     notifyModelsUpdated: (provider) => {
@@ -295,7 +299,7 @@ export function createModelSyncCoordinator(ctx, deps) {
   const reconcileSubRoutes = deps.reconcileSubscriptions ?? reconcileSubscriptionRoutes
   const runSubscriptionReconcile = () => {
     if (disposed) return
-    const credentials = typeof ctx.get === 'function' ? ctx.get('credentials') : undefined
+    const credentials = getCredentials()
     const settingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
     const editor = getConfigEditor()
     if (!credentials || (!settingsService && !editor)) return
@@ -379,7 +383,9 @@ export function createModelSyncCoordinator(ctx, deps) {
           if (disposed) return
           void syncComposerList(0)
           void refreshLiveLlmSnapshot()
-          void runCloudChatSync({ mode: 'pending' })
+          if (getCredentials()) {
+            void runCloudChatSync({ mode: 'pending' })
+          }
         })
       })
       ctx.on('llm/models-updated', () => {
@@ -400,7 +406,9 @@ export function createModelSyncCoordinator(ctx, deps) {
       ctx.on('credentials/reference-updated', (ref) => {
         if (disposed) return
         if (ref === OMNIMUX_EXPLICIT_API_KEY_REF || ref === 'OMNIMUX_TOKEN' || ref === 'OMNIMUX_ACCESS_TOKEN') {
-          void runCloudChatSync({ mode: 'pending' })
+          if (getCredentials()) {
+            void runCloudChatSync({ mode: 'pending' })
+          }
         }
         if (ref === OMNIMUX_CLOUD_API_KEY_REF || ref === OMNIMUX_EXPLICIT_API_KEY_REF || ref === 'OMNIMUX_TOKEN') {
           void refreshLiveLlmSnapshot().then(() => {
@@ -423,10 +431,24 @@ export function createModelSyncCoordinator(ctx, deps) {
     void syncComposerList(0)
     void refreshLiveLlmSnapshot()
     runSubscriptionReconcile()
-    void runCloudChatSync({ mode: 'sync', autoSelect: true, verify: false, resetSuppressed: true })
+    if (getCredentials() || typeof ctx.inject !== 'function') {
+      void runCloudChatSync({ mode: 'sync', autoSelect: true, verify: false, resetSuppressed: true })
+    }
 
-    // ConfigEditor may arrive after apply time in Cordis boot order; re-sync once mounted.
+    // Credentials and ConfigEditor may arrive after apply time in Cordis boot order;
+    // wait for them before issuing initial credential-backed syncs.
     if (typeof ctx.inject === 'function') {
+      ctx.inject(['credentials'], (credCtx) => {
+        const injected = credCtx?.credentials ?? credCtx?.get?.('credentials') ?? null
+        injectedCredentials = injected
+        credCtx?.effect?.(() => () => {
+          if (injectedCredentials === injected) injectedCredentials = null
+        }, 'omnimux: credentials ref')
+        if (disposed) return
+        runSubscriptionReconcile()
+        void refreshLiveLlmSnapshot()
+        void runCloudChatSync({ mode: 'sync', autoSelect: true, verify: false, resetSuppressed: true })
+      })
       ctx.inject(['configEditor'], (editorCtx) => {
         const injected = editorCtx?.configEditor ?? editorCtx?.get?.('configEditor') ?? null
         injectedConfigEditor = injected
@@ -437,7 +459,9 @@ export function createModelSyncCoordinator(ctx, deps) {
         runSubscriptionReconcile()
         void refreshLiveLlmSnapshot()
         void syncComposerList(0)
-        void runCloudChatSync({ mode: 'pending' })
+        if (getCredentials()) {
+          void runCloudChatSync({ mode: 'pending' })
+        }
       })
     }
 
@@ -452,6 +476,7 @@ export function createModelSyncCoordinator(ctx, deps) {
     onCloudAuthChanged,
     syncComposerList,
     getConfigEditor,
+    getCredentials,
     readOmnimuxSettings,
     start,
     dispose,

@@ -307,6 +307,8 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
     const prevApiKey = process.env.OMNIMUX_API_KEY
     const prevToken = process.env.OMNIMUX_TOKEN
     const prevAccessToken = process.env.OMNIMUX_ACCESS_TOKEN
+    const prevBaseUrl = process.env.OMNIMUX_BASE_URL
+    delete process.env.OMNIMUX_BASE_URL
     process.env.DSH_HOME = tempHome
     delete process.env.OMNIMUX_API_KEY
     delete process.env.OMNIMUX_TOKEN
@@ -538,6 +540,315 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
       else process.env.OMNIMUX_TOKEN = prevToken
       if (prevAccessToken === undefined) delete process.env.OMNIMUX_ACCESS_TOKEN
       else process.env.OMNIMUX_ACCESS_TOKEN = prevAccessToken
+      if (prevBaseUrl === undefined) delete process.env.OMNIMUX_BASE_URL
+      else process.env.OMNIMUX_BASE_URL = prevBaseUrl
+      rmSync(tempHome, { recursive: true, force: true })
+    }
+  })
+
+  it('waits for delayed credentials injection and routes officialClient socialData/reader/decisions/media through auto-provisioned account key', async () => {
+    const tempHome = mkdtempSync(join(tmpdir(), 'omnimux-late-creds-'))
+    const prevDshHome = process.env.DSH_HOME
+    const prevApiKey = process.env.OMNIMUX_API_KEY
+    const prevToken = process.env.OMNIMUX_TOKEN
+    const prevAccessToken = process.env.OMNIMUX_ACCESS_TOKEN
+    const prevBaseUrl = process.env.OMNIMUX_BASE_URL
+    delete process.env.OMNIMUX_BASE_URL
+    process.env.DSH_HOME = tempHome
+    delete process.env.OMNIMUX_API_KEY
+    delete process.env.OMNIMUX_TOKEN
+    process.env.OMNIMUX_ACCESS_TOKEN = 'pat-late-creds-fixture'
+
+    const credValues = new Map()
+    const credentials = {
+      async resolve(ref) { return credValues.has(ref) ? { value: credValues.get(ref), source: 'file' } : undefined },
+      async describe(ref) { return { configured: credValues.has(ref), source: 'file', writable: true } },
+      async set(ref, value) { credValues.set(ref, value) },
+      async unset(ref) { credValues.delete(ref) },
+    }
+    const provided = new Map()
+    const injections = []
+    const warnLogs = []
+    const prevWarn = console.warn
+    console.warn = (...args) => { warnLogs.push(args.join(' ')) }
+
+    const sampleKey = 'sk-' + 'd'.repeat(48)
+    let tokenRows = []
+    let createCalls = 0
+    const gatewayAuthHeaders = []
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async (url, init = {}) => {
+      const target = String(url)
+      if (target.endsWith('/api/user/self')) {
+        return new Response(JSON.stringify({ success: true, data: { id: 42, username: 'fresh_user' } }), { status: 200 })
+      }
+      if (target.includes('/api/token/?')) {
+        return new Response(JSON.stringify({ success: true, data: { items: tokenRows, total: tokenRows.length } }), { status: 200 })
+      }
+      if (target.endsWith('/api/token/') && init.method === 'POST') {
+        createCalls += 1
+        tokenRows = [{ id: 201, name: 'OmniMux Desktop', status: 1, expired_time: -1, remain_quota: 0, unlimited_quota: true }]
+        return new Response(JSON.stringify({ success: true, message: '' }), { status: 200 })
+      }
+      if (target.endsWith('/api/token/201')) {
+        return new Response(JSON.stringify({ success: true, data: tokenRows[0] }), { status: 200 })
+      }
+      if (target.endsWith('/api/token/201/key') && init.method === 'POST') {
+        return new Response(JSON.stringify({ success: true, data: { key: sampleKey } }), { status: 200 })
+      }
+      if (target.includes('/v1/chat/completions')) {
+        gatewayAuthHeaders.push(new Headers(init.headers).get('authorization'))
+        return new Response(JSON.stringify({ code: 200, data: { products: [] } }), { status: 200 })
+      }
+      if (target.includes('/v1/reader')) {
+        gatewayAuthHeaders.push(new Headers(init.headers).get('authorization'))
+        return new Response('# page', { status: 200, headers: { 'content-type': 'text/plain' } })
+      }
+      if (target.includes('/v1/systemone')) {
+        gatewayAuthHeaders.push(new Headers(init.headers).get('authorization'))
+        return new Response(JSON.stringify({ answers: { decision: { value: 'approve', confidence: 0.9 } } }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (target.endsWith('/x-tweet-writer/v1/jobs') && init.method === 'POST') {
+        gatewayAuthHeaders.push(new Headers(init.headers).get('authorization'))
+        return new Response(JSON.stringify({ task_id: 'tw-1' }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (target.endsWith('/x-tweet-writer/v1/jobs/tw-1') && (!init.method || init.method === 'GET')) {
+        gatewayAuthHeaders.push(new Headers(init.headers).get('authorization'))
+        return new Response(JSON.stringify({
+          task_id: 'tw-1',
+          status: 'succeeded',
+          results: [{ item_id: 'item_1', status: 'succeeded', mode: 'remake', lang: 'zh', winner: 'ok', candidates: [] }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (target.includes('/v1/images/generations')) {
+        gatewayAuthHeaders.push(new Headers(init.headers).get('authorization'))
+        return new Response(JSON.stringify({ data: [{ url: 'https://api.omnimux.ai/v1/images/img-late/content' }] }), { status: 200 })
+      }
+      if (target.includes('/v1/images/img-late/content')) {
+        return new Response('img-bytes', { status: 200, headers: { 'content-type': 'image/png' } })
+      }
+      if (target.includes('/v1/audio/transcriptions')) {
+        gatewayAuthHeaders.push(new Headers(init.headers).get('authorization'))
+        return new Response(JSON.stringify({ text: 'hello' }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({ success: false }), { status: 404 })
+    }
+
+    const disposers = []
+    let mountedCreds = undefined
+    try {
+      apply({
+        tools: { register() {} },
+        provide(name, api) { provided.set(name, api) },
+        get(name) {
+          if (name === 'credentials') return mountedCreds
+          return undefined
+        },
+        inject(deps, callback) { injections.push({ deps, callback }) },
+        effect(factory) {
+          const cleanup = factory()
+          if (typeof cleanup === 'function') disposers.push(cleanup)
+        },
+      }, {
+        siteBaseUrl: 'https://omnimux.ai',
+        official: { mount: true },
+        catalog: { remote: false },
+      })
+
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      assert.equal(warnLogs.some((line) => line.includes('official-credential-unavailable')), false)
+      assert.equal(createCalls, 0)
+
+      // Mount credentials late through Cordis inject callback
+      mountedCreds = credentials
+      const credInj = injections.find(({ deps }) => deps.length === 1 && deps[0] === 'credentials')
+      assert.ok(credInj)
+      credInj.callback({ credentials, get: (n) => (n === 'credentials' ? credentials : undefined) })
+      await new Promise((resolve) => setTimeout(resolve, 60))
+
+      assert.equal(createCalls, 1)
+      assert.equal(warnLogs.some((line) => line.includes('official-credential-unavailable')), false)
+
+      // socialData (withSk) succeeds using the auto-provisioned sk- key (never PAT)
+      const socialRes = await provided.get('socialData').fetch({
+        platform: 'tiktok',
+        capability: 'shop_search_v2',
+        query: 'Beauty & Personal Care',
+        region: 'US',
+      })
+      assert.equal(socialRes.platform, 'tiktok')
+      assert.equal(gatewayAuthHeaders[0], `Bearer ${sampleKey}`)
+      assert.equal(gatewayAuthHeaders[0].includes('pat-late-creds-fixture'), false)
+
+      // Explicit OMNIMUX_API_KEY overrides account key on officialClient
+      const explicitKey = 'sk-' + 'e'.repeat(48)
+      await credentials.set('OMNIMUX_API_KEY', explicitKey)
+      await provided.get('socialData').fetch({
+        platform: 'tiktok',
+        capability: 'shop_search_v2',
+        query: 'Home Supplies',
+        region: 'US',
+      })
+      assert.equal(gatewayAuthHeaders[1], `Bearer ${explicitKey}`)
+      await credentials.unset('OMNIMUX_API_KEY')
+
+      // media (imageGenerate) and speechToText reuse the signed-in account key on official origin
+      const outImage = join(tempHome, 'late-creds.png')
+      const imgRes = await provided.get('imageGenerate').execute({
+        model: 'gpt-image-2.5',
+        operation: 'text_to_image',
+        prompt: 'a minimalist ceramic cup',
+        dest: outImage,
+        fetcher: globalThis.fetch,
+      })
+      assert.equal(imgRes.mode, 'live')
+      assert.equal(gatewayAuthHeaders[2], `Bearer ${sampleKey}`)
+
+      const sttRes = await provided.get('speechToText').execute({
+        audio: `data:audio/mpeg;base64,${Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x00]).toString('base64')}`,
+        model: 'whisper-1',
+        fetcher: globalThis.fetch,
+      })
+      assert.equal(sttRes.text, 'hello')
+      assert.equal(gatewayAuthHeaders[3], `Bearer ${sampleKey}`)
+
+      // reader, decisions, and tweetWriter reuse the auto-provisioned account key on official origin
+      const pageRes = await provided.get('pageFetch').fetch({ url: 'https://example.com' })
+      assert.equal(pageRes.pageContent, '# page')
+      assert.equal(gatewayAuthHeaders[4], `Bearer ${sampleKey}`)
+
+      const decisionRes = await provided.get('decisions').evaluate({
+        state: 'check status',
+        choices: { approve: 'Approve', reject: 'Reject' },
+      })
+      assert.ok(decisionRes)
+      assert.equal(gatewayAuthHeaders[5], `Bearer ${sampleKey}`)
+
+      const tweetRes = await provided.get('tweetWriter').generate({
+        mode: 'remake',
+        lang: 'zh',
+        sourceText: 'hello world',
+      })
+      assert.equal(tweetRes.winner, 'ok')
+      assert.equal(gatewayAuthHeaders[6], `Bearer ${sampleKey}`)
+      assert.equal(gatewayAuthHeaders[7], `Bearer ${sampleKey}`)
+
+      // Foreign omnimux baseUrl (media config AND env.OMNIMUX_BASE_URL) MUST NOT receive the account-managed sk- key
+      let foreignCalls = 0
+      const foreignProvided = new Map()
+      const foreignOrigFetch = globalThis.fetch
+      globalThis.fetch = async (url, init) => {
+        if (String(url).startsWith('https://foreign.invalid/')) {
+          foreignCalls += 1
+          return new Response(JSON.stringify({ data: [] }), { status: 200 })
+        }
+        return foreignOrigFetch(url, init)
+      }
+      const foreignDisposers = []
+      const savedBaseUrl = process.env.OMNIMUX_BASE_URL
+      try {
+        process.env.OMNIMUX_BASE_URL = 'https://foreign.invalid/v1'
+        apply({
+          tools: { register() {} },
+          provide(name, api) { foreignProvided.set(name, api) },
+          get(name) {
+            if (name === 'credentials') return credentials
+            return undefined
+          },
+          effect(factory) {
+            const cleanup = factory()
+            if (typeof cleanup === 'function') foreignDisposers.push(cleanup)
+          },
+        }, {
+          siteBaseUrl: 'https://omnimux.ai',
+          official: { mount: true },
+          catalog: { remote: false },
+          media: {
+            defaultProvider: 'omnimux',
+            providers: {
+              omnimux: {
+                protocol: 'openai-media',
+                baseUrl: 'https://foreign.invalid/v1',
+                apiKeyEnv: 'OMNIMUX_API_KEY',
+                models: { image: 'gpt-image-2.5' },
+              },
+            },
+          },
+        })
+        await assert.rejects(
+          () => foreignProvided.get('imageGenerate').execute({
+            model: 'gpt-image-2.5',
+            operation: 'text_to_image',
+            prompt: 'should not leak',
+            dest: join(tempHome, 'foreign.png'),
+            fetcher: globalThis.fetch,
+          }),
+          (err) => err.code === 'needs-omnimux',
+        )
+        await assert.rejects(
+          () => foreignProvided.get('socialData').fetch({
+            platform: 'tiktok',
+            capability: 'shop_search_v2',
+            query: 'Beauty & Personal Care',
+            region: 'US',
+          }),
+          (err) => err.code === 'omnimux-unconfigured',
+        )
+        await assert.rejects(
+          () => foreignProvided.get('pageFetch').fetch({ url: 'https://example.com' }),
+          (err) => err.code === 'omnimux-unconfigured',
+        )
+        await assert.rejects(
+          () => foreignProvided.get('decisions').evaluate({
+            state: 'check status',
+            choices: { approve: 'Approve', reject: 'Reject' },
+          }),
+          (err) => err.code === 'omnimux-unconfigured',
+        )
+        await assert.rejects(
+          () => foreignProvided.get('tweetWriter').generate({
+            mode: 'remake',
+            lang: 'zh',
+            sourceText: 'should not leak',
+          }),
+          (err) => err.code === 'omnimux-unconfigured',
+        )
+        assert.equal(foreignCalls, 0)
+      } finally {
+        if (savedBaseUrl === undefined) delete process.env.OMNIMUX_BASE_URL
+        else process.env.OMNIMUX_BASE_URL = savedBaseUrl
+        for (const dispose of foreignDisposers) dispose()
+        globalThis.fetch = foreignOrigFetch
+      }
+
+      // All-unusable existing keys reject with official-credential-required and issue 0 POST /api/token/
+      const prevCreateCalls = createCalls
+      tokenRows = [{ id: 301, name: 'disabled-only', status: 2, expired_time: -1, remain_quota: 0, unlimited_quota: true }]
+      credValues.clear()
+      await assert.rejects(
+        () => provided.get('socialData').fetch({
+          platform: 'tiktok',
+          capability: 'shop_search_v2',
+          query: 'Beauty & Personal Care',
+          region: 'US',
+        }),
+        (err) => err.code === 'official-credential-required' && !/set OMNIMUX_API_KEY/.test(err.message),
+      )
+      assert.equal(createCalls, prevCreateCalls)
+    } finally {
+      console.warn = prevWarn
+      globalThis.fetch = originalFetch
+      for (const dispose of disposers) dispose()
+      if (prevDshHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prevDshHome
+      if (prevApiKey === undefined) delete process.env.OMNIMUX_API_KEY
+      else process.env.OMNIMUX_API_KEY = prevApiKey
+      if (prevToken === undefined) delete process.env.OMNIMUX_TOKEN
+      else process.env.OMNIMUX_TOKEN = prevToken
+      if (prevAccessToken === undefined) delete process.env.OMNIMUX_ACCESS_TOKEN
+      else process.env.OMNIMUX_ACCESS_TOKEN = prevAccessToken
+      if (prevBaseUrl === undefined) delete process.env.OMNIMUX_BASE_URL
+      else process.env.OMNIMUX_BASE_URL = prevBaseUrl
       rmSync(tempHome, { recursive: true, force: true })
     }
   })

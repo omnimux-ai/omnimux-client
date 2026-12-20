@@ -356,6 +356,24 @@ export async function resolveMediaAuth(route, deps = {}) {
     }
   }
 
+  // Official gateway callers can opt into the signed-in account's managed `sk-`
+  // key when no explicit OMNIMUX_API_KEY / OMNIMUX_TOKEN is configured. Login
+  // PATs are still rejected by `isUsableKey`.
+  if (route.providerId === 'omnimux' && typeof deps.resolveOfficialApiKey === 'function') {
+    let accountKey
+    try {
+      accountKey = await deps.resolveOfficialApiKey({ env, baseUrl: route.baseUrl })
+    } catch (error) {
+      if (error instanceof OmnimuxError && error.code === 'official-credential-required') {
+        throw new OmnimuxError('needs-omnimux', error.message, { status: 409, cause: error })
+      }
+      throw error
+    }
+    if (isUsableKey(accountKey)) {
+      return { apiKey: accountKey.trim(), authType: 'api-key' }
+    }
+  }
+
   // 4. 若均未获取到：
   if (route.providerId === 'omnimux') {
     if (deps.allowMissingOfficialKey === true) return { apiKey: '', authType: 'none' }

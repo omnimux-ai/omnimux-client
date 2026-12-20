@@ -25,22 +25,25 @@ export function resolveDecisionsBaseUrl(raw) {
  * 3. DSH credentials store service (`OMNIMUX_API_KEY` / `OMNIMUX_TOKEN`)
  *
  * @param {{
- *   resolveApiKey?: () => Promise<string | undefined> | string | undefined,
+ *   resolveApiKey?: (options?: { env?: Record<string, string | undefined>, baseUrl?: string }) => Promise<string | undefined> | string | undefined,
  *   env?: Record<string, string | undefined>,
  *   credentials?: { resolve: (ref: string) => Promise<{ value?: string } | undefined> },
  * }} deps
+ * @param {{ env?: Record<string, string | undefined>, baseUrl?: string }} [options]
  * @returns {Promise<string>}
  */
-export async function resolveGatewayApiKey(deps = {}) {
+export async function resolveGatewayApiKey(deps = {}, options = undefined) {
+  const env = options?.env ?? (deps.env !== undefined ? deps.env : process.env)
+  const baseUrl = options?.baseUrl ?? resolveDecisionsBaseUrl(env?.OMNIMUX_BASE_URL)
   if (typeof deps.resolveApiKey === 'function') {
-    const fromResolver = await deps.resolveApiKey()
+    const fromResolver = await deps.resolveApiKey({ env, baseUrl })
     if (fromResolver && typeof fromResolver === 'string' && fromResolver.trim()) {
       return fromResolver.trim()
     }
   }
 
   const key = await resolveExplicitOfficialApiKey({
-    env: deps.env !== undefined ? deps.env : process.env,
+    env,
     credentials: deps.credentials,
   })
   if (key) return key
@@ -58,7 +61,7 @@ export async function resolveGatewayApiKey(deps = {}) {
  *   fetcher?: typeof fetch,
  *   env?: Record<string, string | undefined>,
  *   credentials?: { resolve: (ref: string) => Promise<{ value?: string } | undefined> },
- *   resolveApiKey?: () => Promise<string | undefined> | string | undefined,
+ *   resolveApiKey?: (options?: { env?: Record<string, string | undefined>, baseUrl?: string }) => Promise<string | undefined> | string | undefined,
  * }} deps
  * @param {{
  *   model?: string,
@@ -68,10 +71,10 @@ export async function resolveGatewayApiKey(deps = {}) {
  * @param {{ signal?: AbortSignal }} [options]
  */
 export async function postDecisions(deps, body, options = {}) {
-  const apiKey = await resolveGatewayApiKey(deps)
-  const fetchFn = deps?.fetcher || globalThis.fetch
   const env = deps?.env ?? process.env
   const base = resolveDecisionsBaseUrl(env?.OMNIMUX_BASE_URL)
+  const apiKey = await resolveGatewayApiKey(deps, { env, baseUrl: base })
+  const fetchFn = deps?.fetcher || globalThis.fetch
   // System One path on the hub upstream; `/decisions` answers "Invalid URL" (docs/evidence/jev-systemone-endpoint/probe.json).
   const endpoint = `${base}/systemone`
 

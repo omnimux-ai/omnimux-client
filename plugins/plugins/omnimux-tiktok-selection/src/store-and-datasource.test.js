@@ -1241,4 +1241,39 @@ describe('DataSourceAdapter CSV/JSON snapshot parsing & live socialData', () => 
       cleanup()
     }
   })
+
+  it('stops on first rank query for omnimux-unconfigured and official-credential-required with Chinese actionable messages', async () => {
+    const { store, cleanup } = makeTempStore()
+    try {
+      for (const scenario of [
+        { code: 'omnimux-unconfigured', raw: 'set OMNIMUX_API_KEY or OMNIMUX_TOKEN', expectPattern: /请先登录 OmniMux 账号或配置 API 密钥/ },
+        { code: 'official-credential-required', raw: '当前 OmniMux 账号没有可用接口密钥，请前往控制台启用或新建密钥后重试', expectPattern: /没有可用接口密钥/ },
+      ]) {
+        let calls = 0
+        const adapter = createDataSourceAdapter({
+          store,
+          getService: (name) => (name === 'socialData'
+            ? {
+                async fetch() {
+                  calls += 1
+                  const err = new Error(scenario.raw)
+                  err.code = scenario.code
+                  throw err
+                },
+              }
+            : null),
+        })
+        await assert.rejects(
+          () => adapter.queryRank({ region: 'US' }),
+          (err) => err.name === 'SelectionError'
+            && err.code === 'needs-omnimux'
+            && scenario.expectPattern.test(err.message)
+            && !/set OMNIMUX_API_KEY/.test(err.message),
+        )
+        assert.equal(calls, 1, `${scenario.code} must fail fast without retrying all 3 default rank queries`)
+      }
+    } finally {
+      cleanup()
+    }
+  })
 })

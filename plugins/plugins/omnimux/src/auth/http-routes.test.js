@@ -302,7 +302,7 @@ describe('auth http dispatcher', () => {
           assert.deepEqual(deps, ['llm', 'settings'])
           return // The CLI adapter waits for the LLM service in this HTTP-only fixture.
         }
-        // sessionQuery / settings / commands / configEditor / agentPresets are optional for this scenario:
+        // sessionQuery / settings / commands / credentials / configEditor / agentPresets are optional for this scenario:
         // model the services as absent, but never swallow an unknown dependency.
         if (deps[0] === 'sessionQuery') {
           assert.deepEqual(deps, ['sessionQuery'])
@@ -311,6 +311,7 @@ describe('auth http dispatcher', () => {
         if (
           deps[0] === 'settings' ||
           deps[0] === 'commands' ||
+          deps[0] === 'credentials' ||
           deps[0] === 'configEditor' ||
           deps[0] === 'agentPresets'
         ) return
@@ -435,6 +436,7 @@ describe('auth http dispatcher', () => {
         if (
           deps[0] === 'settings' ||
           deps[0] === 'commands' ||
+          deps[0] === 'credentials' ||
           deps[0] === 'configEditor' ||
           deps[0] === 'agentPresets'
         ) return
