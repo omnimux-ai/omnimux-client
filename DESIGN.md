@@ -20,9 +20,7 @@ colors:
     bg-layer-3: "#ffffff"
     label-primary: "#0f1115"
     label-secondary: "#61666b"
-    label-secondary-aa: "#4e545f"
     label-tertiary: "#81858c"
-    label-tertiary-aa: "#606772"
     border-l1: "rgba(0, 0, 0, 0.04)"
     border-l2: "rgba(0, 0, 0, 0.10)"
     border-l3: "rgba(0, 0, 0, 0.12)"
@@ -92,6 +90,9 @@ colors:
     error-container: "--dsw-alias-interactive-bg-hover-danger"
     info: "--dsw-alias-state-business-primary"
     info-container: "--dsw-alias-state-business-tertiary"
+  aa-recommendations:
+    light-label-secondary: "#4e545f"
+    light-label-tertiary: "#606772"
 
 materials:
   l0-solid:
@@ -199,6 +200,7 @@ components:
     padding: "12px 20px"
     borderBottom: "none"
     material: "{materials.l1-frosted-glass}"
+    materialStatus: "planned-phase-2"
   button-primary-accent:
     backgroundLight: "{colors.accent-default.light.solid}"
     textLight: "{colors.accent-default.light.on-solid}"
@@ -294,7 +296,7 @@ components:
 | 全局连续曲率 `corner-shape: superellipse(1.5)` 与 `round` 胶囊规范 | 已实现 | 宿主 `ui-theme` `corner-shape.css` 注入，胶囊与正圆需显式配 `corner-shape: round` |
 | `dsh-ui-kit` 基础原语（`PageHeader`、`Button`、`Tabs`、`MediaCard`、`ComposerCard`、`ModalDialog`） | 已实现 | [dsh-ui-kit README](plugins/packages/dsh-ui-kit/README.md)（现阶段基础控件默认仍为 `8px` 圆角、`32px` 高度） |
 | 减速动效 Token 与状态原语（`--omnimux-motion-*`、`usePresence`、`IconSwap`、`AnimatedNumber`） | 已实现 | [motion/tokens.ts](plugins/packages/dsh-ui-kit/src/motion/tokens.ts) |
-| 静态门禁与命名契约（`UI01–UI12`、浮层防透底、UI 文案命名规范） | 已实现 | [guard-ui-design.mjs](plugins/scripts/guard-ui-design.mjs)、[guard-no-transparent-popover.mjs](plugins/scripts/guard-no-transparent-popover.mjs)、[ui-copy-naming.md](plugins/docs/contracts/ui-copy-naming.md) |
+| 静态门禁与命名契约（`UI01–UI05`、`UI07–UI12`、浮层防透底、UI 文案命名规范） | 已实现 | [guard-ui-design.mjs](plugins/scripts/guard-ui-design.mjs)、[guard-no-transparent-popover.mjs](plugins/scripts/guard-no-transparent-popover.mjs)、[ui-copy-naming.md](plugins/docs/contracts/ui-copy-naming.md) |
 | `--omnimux-accent-*` 动态强调色层（默认 `indigo` 电光紫靛，含 `sky`/`mint`/`coral` 预设） | 规划中（Phase 2） | 将在 `dsh-ui-kit` 中以 `--omnimux-accent-*` 合法命名空间扩展，不改动 `--dsw-*` |
 | L1 光学磨砂玻璃白名单（吸顶页头、浮动 Dock、浮动工具条） | 规划中（Phase 2） | 需先同步扩展 [guard-no-transparent-popover.mjs](plugins/scripts/guard-no-transparent-popover.mjs) 白名单；门禁放行前禁止在受检浮层绕过该规则 |
 | `dsh-ui-kit` 默认主 CTA / Tabs 胶囊化（Pill + `round`）与 Tonal 按钮变体 | 规划中（Phase 2） | 逐步迁移并同步更新相关视觉回归与 E2E 断言 |
@@ -355,7 +357,7 @@ components:
 | `--omnimux-accent-hover` | `{colors.accent-default.light.hover}` | `{colors.accent-default.dark.hover}` | 主行动胶囊 Hover 态 |
 | `--omnimux-accent-on-solid` | `{colors.accent-default.light.on-solid}`（`6.29:1`） | `{colors.accent-default.dark.on-solid}`（`9.86:1`） | 实心主按钮内文字与图标（深色模式用深墨 `#0B0D12`，避免刺眼白字） |
 | `--omnimux-accent-container` | `{colors.accent-default.light.container}` | `{colors.accent-default.dark.container}` | 柔和色块容器：选中侧栏项、激活筛选胶囊、选中下拉项 |
-| `--omnimux-accent-on-container` | `{colors.accent-default.light.on-container}`（约 `7.07:1`） | `{colors.accent-default.dark.on-container}`（约 `8.74:1`） | 柔和色块容器内前景文字与图标 |
+| `--omnimux-accent-on-container` | `{colors.accent-default.light.on-container}`（在 `bg-base` `6.70:1`、`card-fill` `6.43:1`、`module-platform` `6.22:1`） | `{colors.accent-default.dark.on-container}`（在 `bg-base` `8.63:1`、`sidebar-fill` `8.03:1`、`card-fill` `7.44:1`） | 柔和色块容器内前景文字与图标 |
 | `--omnimux-accent-ring` | `{colors.accent-default.light.ring}` | `{colors.accent-default.dark.ring}` | 键盘 `:focus-visible` 外环、选中媒体卡高亮框 |
 | `--omnimux-accent-halo` | `{colors.accent-default.light.halo}` | `{colors.accent-default.dark.halo}` | 浮动主输入卡底缘微弱环境光晕（严禁铺满全屏或作为大面积背景光斑） |
 
@@ -402,7 +404,7 @@ components:
 | --- | --- | --- | --- | --- |
 | **L0** | 实体画布与托盘 | 100% 不透明中性表面，无阴影，按需叠加 `--dsw-elevation-stroke` | Stage 画布、内容卡片、表单分区、数据表 | 现行可用 |
 | **L1** | 光学磨砂玻璃 | `backdrop-filter: blur(20px) saturate(180%)`；Light `rgba(255,255,255,0.78)`、Dark `rgba(27,27,29,0.76)`；叠加 `0.5px` 亮边与 `--dsw-elevation-soft`；`@media (prefers-reduced-transparency: reduce)` 自动退回实底 `--dsw-alias-bg-base` | 吸顶 `PageHeader`、底部浮动 `ComposerCard` Dock、画布悬浮工具条、全屏媒体悬浮控条 | **Phase 2 启用**（须先在 [guard-no-transparent-popover.mjs](plugins/scripts/guard-no-transparent-popover.mjs) 登记明确白名单） |
-| **L2** | 高可读交互浮层 | ≥ 94% 不透明背板（对齐宿主 macOS `--dsw-specific-menu` 策略），叠加 `--dsw-elevation-panel` / `--dsw-elevation-prominent`，不使用低透明假毛玻璃 | 下拉菜单、右键菜单、Popover、Modal Dialog、Toast | 现行强制执行（严禁透明穿透与 `POPOVER_NO_BACKDROP_BLUR` 违规） |
+| **L2** | 高可读交互浮层 | 高不透明背板（对齐宿主 macOS `--dsw-specific-menu` 实值 `rgba(..., 0.94)`，且满足门禁对画布与嵌套覆写规则的 `alpha >= 1` 要求），叠加 `--dsw-elevation-panel` / `--dsw-elevation-prominent`，不使用低透明假毛玻璃 | 下拉菜单、右键菜单、Popover、Modal Dialog、Toast | 现行强制执行（严禁透明穿透与 `POPOVER_NO_BACKDROP_BLUR` 违规） |
 
 ## 5. Typography & CJK Legibility Floor
 
@@ -412,7 +414,7 @@ components:
 - **代码与技术参数等宽栈**：`{typography.mono}`（刻意省略裸 `monospace` 尾部，防止 Windows 中文回退宋体）。
 - **数字等宽策略**：凡动态变化或需纵向对齐的数字（KPI、余额、耗时、计数、时间戳）统一加 `font-variant-numeric: tabular-nums`，不为了数字单独引入第三套字体。
 
-### 5.2 七档字阶规范
+### 5.2 八档字阶规范
 
 | 语义角色 | 字号 / 行高 | 字重 | 字距 | 适用场景 |
 | --- | --- | --- | --- | --- |
@@ -470,10 +472,10 @@ components:
 | --- | --- | --- | --- |
 | **Layer 1 瞬时触觉层** | `90ms` `{motion.ease-out}`，`scale(0.96)`（卡片 `0.985`） | 所有高频点击、Hover 与按压反馈（零初速度弹簧禁止用于此层，避免首帧发粘） | 已实现（[motion/tokens.ts](plugins/packages/dsh-ui-kit/src/motion/tokens.ts)） |
 | **Layer 2 轻阻尼弹簧层** | `320ms` `{motion.ease-spring}`（CSS `linear()`，约 4.8% 柔和过冲） | 仅限白名单：Tabs 滑块滑动、Switch 开关滑块、筛选胶囊选中切换、`IconSwap`、Popover/Toast 弹出进场 | 规划中（Phase 2） |
-| **Layer 3 静默快收层** | `140–180ms` `{motion.ease-exit}` | 所有浮层与弹窗退场（比进场快 30% 以上，退场零弹跳） | 已实现 |
+| **Layer 3 静默快收层** | `140ms` `--omnimux-motion-dur-fast`（需要更舒缓的抽屉/面板退出可选 `200ms` `--omnimux-motion-dur-base`）`{motion.ease-exit}` | 所有浮层与弹窗退场（比进场快 30% 以上，退场零弹跳） | 已实现（[motion/tokens.ts](plugins/packages/dsh-ui-kit/src/motion/tokens.ts)） |
 
 - **光学微细节**：图标加文字按钮的图标侧内边距比文本侧少 `2px`；播放三角等非对称图形视觉右移 `+2px`。
-- **减弱动效降级**：在 `@media (prefers-reduced-motion: reduce)` 下剥离位移、缩放与弹跳，保留 `120ms` 原地温和 `opacity` 过渡及 `1.6s` 低频加载呼吸。
+- **减弱动效降级**：在 `@media (prefers-reduced-motion: reduce)` 下，当前 [motion/tokens.ts](plugins/packages/dsh-ui-kit/src/motion/tokens.ts) 实现将 `--omnimux-motion-dur-*` 折叠为 `0ms`、`press-scale` 折叠为 `1`，`Button` 与 `PageHeader` 等加载态组件各自保留 `1.6s` 低频呼吸；Phase 2 计划将位移/缩放剥离与 `120ms` 原地温和 `opacity` 过渡统一收口至共享层。
 
 ### 7.2 反馈纪律（Show, Don't Tell）
 
@@ -571,7 +573,7 @@ components:
 ### 11.3 Known Gaps（Phase 2 待落地项）
 
 1. **`--omnimux-accent-*` 导出**：尚未在 `plugins/packages/dsh-ui-kit` 中新增默认 `indigo`（`#4F46E5` / `#B0B2FF`）及 3 套可选预设（`sky`、`mint`、`coral`）的 CSS/TS 注入模块与用户偏好持久化接缝。
-2. **L1 光学磨砂门禁白名单**：[guard-no-transparent-popover.mjs](plugins/scripts/guard-no-transparent-popover.mjs) 目前一刀切拦截浮层 `backdrop-filter`，需在 Phase 2 明确区分 L1 悬浮导航白名单与 L2 菜单/弹窗禁令，并在 macOS Electron 原生 vibrancy 合成环境下完成实机双主题对比度验收。
+2. **L1 光学磨砂门禁白名单**：[guard-no-transparent-popover.mjs](plugins/scripts/guard-no-transparent-popover.mjs) 目前默认拦截浮层容器的 `backdrop-filter`（仅非画布客户端支持 `exempt-popover-blur` 等注释豁免），需在 Phase 2 明确区分 L1 悬浮导航白名单与 L2 菜单/弹窗禁令，并在 macOS Electron 原生 vibrancy 合成环境下完成实机双主题对比度验收。
 3. **`dsh-ui-kit` 形状与弹簧曲线升级**：`Button`、`Tabs`、`Badge` 与 `motion/tokens.ts` 尚未全面切换至 Pill 主操作胶囊、Tonal 次级变体与 CSS `linear()` 阻尼弹簧曲线，迁移时须同步回归既有单测与 E2E 断言。
 4. **门禁诊断文案路径对齐**：[guard-ui-formatter.mjs](plugins/scripts/guard-ui-formatter.mjs) 与部分历史源码注释仍指向小写 `design.md` 与旧章节号，将在后续代码 PR 中统一更新为根目录 `DESIGN.md` 新章节号。
 5. **macOS Electron 真机材质验证**：`corner-shape: superellipse(1.5)` 与 `backdrop-filter: saturate(180%) blur(20px)` 在不同 GPU 驱动及 Electron 版本下的渲染一致性，尚待 Phase 2 实机复核。
