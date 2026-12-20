@@ -402,10 +402,11 @@ describe('End-to-end Devices workbench UI & real backend integration', () => {
     await flushUi(12)
     assert.equal(importedMediaCount, 1)
 
-    // Close Screen modal -> delete device from drawer Network tab
-    const closeScreenBtns = [...document.body.querySelectorAll('[role="dialog"] button')].filter((b) => b.textContent.trim() === zh.close)
-    assert.ok(closeScreenBtns.length >= 1, 'screen modal close button must exist')
-    await act(async () => { closeScreenBtns[closeScreenBtns.length - 1].click() })
+    // Close Screen modal via top-right icon button -> delete device from drawer Network tab
+    const closeScreenBtn = document.body.querySelector('[data-screen-close="true"]')
+    assert.ok(closeScreenBtn, 'screen modal close button must exist')
+    assert.equal(closeScreenBtn.getAttribute('aria-label'), zh.close)
+    await act(async () => { closeScreenBtn.click() })
     await flushUi()
 
     const netTab = [...document.body.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.deviceDrawerTabNetwork))

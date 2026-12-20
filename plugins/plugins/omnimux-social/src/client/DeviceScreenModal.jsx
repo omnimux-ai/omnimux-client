@@ -1,27 +1,35 @@
+import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Badge,
   Button,
-  DropdownSelect,
   IconButton,
+  IconCheckOutline16,
+  IconCloseOutline16,
   IconCopyOutline16,
   IconRefreshOutline16,
   IconSendOutline16,
   InputField,
-  ModalDialog,
 } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { isNativeControlMode } from './device-view-model.js'
 import {
+  AppLaunchIcon,
   DownloadIcon,
+  GridViewIcon,
   HomeButtonIcon,
+  KeyboardTextIcon,
   PhoneDeviceIcon,
   PhotoPushIcon,
   UnlockIcon,
   UsbIcon,
   WifiIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
 } from './icons.jsx'
 import { resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
+
+const ZOOM_LEVELS = ['compact', 'normal', 'large']
 
 export function DeviceScreenModal({
   open,
@@ -43,6 +51,8 @@ export function DeviceScreenModal({
   const pointerDownRef = useRef(null)
   const frameRef = useRef(null)
   const connectingRef = useRef(false)
+  const appPickerRef = useRef(null)
+  const fileInputRef = useRef(null)
 
   const [connecting, setConnecting] = useState(false)
   const [wdaReady, setWdaReady] = useState(Boolean(device?.wdaReady))
@@ -64,7 +74,9 @@ export function DeviceScreenModal({
   const [confirmingLogin, setConfirmingLogin] = useState(false)
   const [publishUrl, setPublishUrl] = useState('')
   const [confirmingPublish, setConfirmingPublish] = useState(false)
-  const fileInputRef = useRef(null)
+  const [zoomPreset, setZoomPreset] = useState('normal')
+  const [appPickerOpen, setAppPickerOpen] = useState(false)
+  const [textDrawerOpen, setTextDrawerOpen] = useState(false)
 
   const isConfirmingLogin = Boolean(loginConfirming || confirmingLogin)
   const deviceId = device?.id || account?.deviceId || ''
@@ -149,6 +161,8 @@ export function DeviceScreenModal({
   useEffect(() => {
     if (!open || !deviceId) {
       probeGenRef.current += 1
+      setAppPickerOpen(false)
+      setTextDrawerOpen(false)
       return undefined
     }
     const initialNative = isNativeControlMode(device)
@@ -163,6 +177,9 @@ export function DeviceScreenModal({
     setLoginHandle(account?.handle || '')
     setConfirmingLogin(false)
     setPublishUrl('')
+    setZoomPreset('normal')
+    setAppPickerOpen(false)
+    setTextDrawerOpen(false)
     setStreamBust((v) => v + 1)
     setSnapTick((v) => v + 1)
     void probeDevice()
@@ -178,6 +195,27 @@ export function DeviceScreenModal({
     }, 1500)
     return () => clearInterval(timer)
   }, [open, deviceId, feedMode])
+
+  useEffect(() => {
+    if (!open || !appPickerOpen) return undefined
+    const onPointerDown = (e) => {
+      if (appPickerRef.current && !appPickerRef.current.contains(e.target)) {
+        setAppPickerOpen(false)
+      }
+    }
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setAppPickerOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [open, appPickerOpen])
 
   const sendAction = async (payload) => {
     if (!deviceId || actionBusy) return
@@ -344,51 +382,65 @@ export function DeviceScreenModal({
     onClose?.()
   }
 
+  const stepZoom = (delta) => {
+    setZoomPreset((prev) => {
+      const idx = ZOOM_LEVELS.indexOf(prev)
+      const next = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, (idx === -1 ? 1 : idx) + delta))
+      return ZOOM_LEVELS[next]
+    })
+  }
+
   const platInfo = targetPlatform ? resolvePlatformInfo(targetPlatform) : null
   const isNative = isNativeControlMode({ activeBackend, controlMode })
+  const currentPlatform = selectedPlatform || targetPlatform || appOptions[0]?.value || 'tiktok'
+  const selectedAppLabel = appOptions.find((opt) => opt.value === currentPlatform)?.label || currentPlatform
+  const modalTitle = device?.name ? `${t('deviceScreenTitle')} ${device.name}` : t('deviceScreenTitle')
 
   return (
-    <ModalDialog
+    <Modal
       open={open}
       onClose={handleCloseClick}
-      title={device?.name ? `${t('deviceScreenTitle')} ${device.name}` : t('deviceScreenTitle')}
-      size="lg"
-      footer={(
-        <div className="omnimux-social-row">
-          {loginSession && onCancelLogin && (
-            <Button
-              variant="outline"
-              disabled={isConfirmingLogin}
-              onClick={() => void onCancelLogin()}
-            >
-              {t('cancelLogin')}
-            </Button>
-          )}
-          <Button variant="secondary" disabled={isConfirmingLogin || confirmingPublish} onClick={handleCloseClick}>
-            {t('close')}
-          </Button>
-        </div>
-      )}
+      title={modalTitle}
+      headless
+      className="omnimux-social-screen-modal"
     >
-      <div className="omnimux-social-device-screen-layout">
-        <div className="omnimux-social-device-viewport-wrap">
-          <div className="omnimux-social-device-frame-head">
+      <div className="omnimux-social-screen-shell" data-screen-modal="true" data-zoom={zoomPreset}>
+        <div className="omnimux-social-screen-topbar">
+          <div className="omnimux-social-screen-top-id">
+            <h2 className="omnimux-social-screen-title">{device?.name || deviceId || t('deviceScreenTitle')}</h2>
+            {device?.transport && (
+              <span className="omnimux-social-screen-meta">
+                {device.transport === 'wifi' ? <WifiIcon size={13} /> : <UsbIcon size={13} />}
+                <span>{device.transport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}</span>
+              </span>
+            )}
+            {account?.handle && <span className="omnimux-social-screen-meta">{account.handle}</span>}
+            {activeApp ? (
+              <span className="omnimux-social-screen-app-tag omnimux-social-mono-inline" data-screen-active-app={activeApp}>
+                {activeApp}
+              </span>
+            ) : (
+              platInfo && <span className="omnimux-social-screen-meta">{platInfo.label}</span>
+            )}
             {(connecting || feedMode === 'offline') && (
               <Badge variant="warning">
                 {connecting ? t('deviceScreenConnecting') : t('deviceStatusWdaMissing')}
               </Badge>
             )}
+          </div>
+
+          <div className="omnimux-social-screen-top-actions">
             {isNative ? (
-              <span className="omnimux-social-device-native-mode-label" data-screen-native-mode="true">
+              <span className="omnimux-social-screen-native-pill" data-screen-native-mode="true">
                 {t('deviceScreenNativeSnapshotLabel')}
               </span>
             ) : (
-              <div className="omnimux-social-seg-group">
+              <div className="omnimux-social-screen-seg">
                 <Button
                   variant="ghost"
                   size="xs"
                   staticScale
-                  className="omnimux-social-seg-btn"
+                  className="omnimux-social-screen-seg-btn"
                   data-active={feedMode === 'mjpeg' ? 'true' : 'false'}
                   disabled={!deviceId || connecting || !wdaReady}
                   data-screen-mode="mjpeg"
@@ -403,7 +455,7 @@ export function DeviceScreenModal({
                   variant="ghost"
                   size="xs"
                   staticScale
-                  className="omnimux-social-seg-btn"
+                  className="omnimux-social-screen-seg-btn"
                   data-active={feedMode === 'snapshot' ? 'true' : 'false'}
                   disabled={!deviceId || connecting}
                   data-screen-mode="snapshot"
@@ -416,166 +468,298 @@ export function DeviceScreenModal({
                 </Button>
               </div>
             )}
-          </div>
 
-          <div
-            ref={frameRef}
-            className="omnimux-social-device-frame"
-            onPointerDown={handlePointerDown}
-            onPointerUp={handlePointerUp}
-            role="application"
-            aria-label={t('deviceScreenTitle')}
-          >
-            {feedMode === 'mjpeg' && deviceId && wdaReady && (
-              <img
-                className="omnimux-social-device-feed"
-                src={api.deviceStreamUrl(deviceId, streamBust)}
-                alt={device?.name || t('deviceScreenTitle')}
-                onError={() => setFeedMode('snapshot')}
-              />
-            )}
-            {feedMode === 'snapshot' && deviceId && (
-              <img
-                className="omnimux-social-device-feed"
-                src={api.deviceScreenshotUrl(deviceId, snapTick)}
-                alt={device?.name || t('deviceScreenTitle')}
-                onError={() => {
-                  if (connectingRef.current) return
-                  setWdaReady(false)
-                  setFeedMode('offline')
-                }}
-              />
-            )}
-            {(feedMode === 'offline' || (!deviceId)) && (
-              <div className="omnimux-social-device-offline-box">
-                <PhoneDeviceIcon size={24} />
-                <span>{(problem && problem !== 'wda-unavailable') ? problem : t('deviceScreenOfflineHint')}</span>
-                <Button variant="secondary" size="xs" loading={connecting} onClick={() => void probeDevice()}>
-                  {t('deviceScreenRetryWda')}
-                </Button>
-              </div>
-            )}
+            <div className="omnimux-social-screen-zoom-group">
+              <IconButton
+                variant="ghost"
+                size="xs"
+                data-screen-zoom-out="true"
+                disabled={zoomPreset === 'compact'}
+                aria-label={t('deviceScreenZoomOut')}
+                title={t('deviceScreenZoomOut')}
+                onClick={() => stepZoom(-1)}
+              >
+                <ZoomOutIcon size={14} />
+              </IconButton>
+              <IconButton
+                variant="ghost"
+                size="xs"
+                data-screen-zoom-in="true"
+                disabled={zoomPreset === 'large'}
+                aria-label={t('deviceScreenZoomIn')}
+                title={t('deviceScreenZoomIn')}
+                onClick={() => stepZoom(1)}
+              >
+                <ZoomInIcon size={14} />
+              </IconButton>
+            </div>
+
+            <IconButton
+              variant="ghost"
+              size="sm"
+              className="omnimux-social-screen-close-btn"
+              data-screen-close="true"
+              disabled={isConfirmingLogin || confirmingPublish}
+              aria-label={t('close')}
+              title={t('close')}
+              onClick={handleCloseClick}
+            >
+              <IconCloseOutline16 size={15} />
+            </IconButton>
           </div>
         </div>
 
-        <div className="omnimux-social-device-controls">
-          <div className="omnimux-social-device-panel">
-            <div className="omnimux-social-list-row">
-              <div className="omnimux-social-device-title-row">
-                <span className="omnimux-social-device-name">{device?.name || deviceId}</span>
-                {device?.transport && (
-                  <span className="omnimux-social-muted-tag omnimux-social-device-meta-chip">
-                    {device.transport === 'wifi' ? <WifiIcon size={12} /> : <UsbIcon size={12} />}
-                    <span>{device.transport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}</span>
-                  </span>
-                )}
-                {account?.handle && <span className="omnimux-social-muted-tag">{account.handle}</span>}
-              </div>
-              {activeApp ? (
-                <span className="omnimux-social-muted-tag omnimux-social-mono-inline" data-screen-active-app={activeApp}>
-                  {activeApp}
-                </span>
-              ) : (
-                platInfo && <span className="omnimux-social-muted-tag">{platInfo.label}</span>
-              )}
+        <div className="omnimux-social-screen-stage">
+          {nativeMediaNotice && (
+            <div className="omnimux-social-notice omnimux-social-screen-notice" data-tone="warn" data-screen-native-media-notice="true">
+              <span>{t('deviceNativeManualMediaHint')}</span>
             </div>
+          )}
 
-            <div className="omnimux-social-device-toolbar">
-              <div className="omnimux-social-device-app-picker">
-                <DropdownSelect
-                  value={selectedPlatform || targetPlatform || appOptions[0]?.value || 'tiktok'}
-                  options={appOptions}
-                  disabled={actionBusy}
-                  onChange={setSelectedPlatform}
-                  aria-label={t('deviceScreenLaunchApp')}
-                />
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  disabled={actionBusy}
-                  data-screen-launch-app="true"
-                  onClick={() => void handleLaunchApp()}
-                >
-                  {t('deviceScreenLaunchApp')}
-                </Button>
+          {problem && feedMode !== 'offline' && (
+            <div className="omnimux-social-notice omnimux-social-screen-notice" role="status">
+              <span>{problem}</span>
+            </div>
+          )}
+
+          <div className="omnimux-social-screen-stage-row">
+            <div className="omnimux-social-screen-phone-col">
+              <div className="omnimux-social-screen-chassis">
+                <div className="omnimux-social-screen-bezel">
+                  <div
+                    ref={frameRef}
+                    className="omnimux-social-device-frame"
+                    onPointerDown={handlePointerDown}
+                    onPointerUp={handlePointerUp}
+                    role="application"
+                    aria-label={t('deviceScreenTitle')}
+                  >
+                    {feedMode === 'mjpeg' && deviceId && wdaReady && (
+                      <img
+                        className="omnimux-social-device-feed"
+                        src={api.deviceStreamUrl(deviceId, streamBust)}
+                        alt={device?.name || t('deviceScreenTitle')}
+                        onError={() => setFeedMode('snapshot')}
+                      />
+                    )}
+                    {feedMode === 'snapshot' && deviceId && (
+                      <img
+                        className="omnimux-social-device-feed"
+                        src={api.deviceScreenshotUrl(deviceId, snapTick)}
+                        alt={device?.name || t('deviceScreenTitle')}
+                        onError={() => {
+                          if (connectingRef.current) return
+                          setWdaReady(false)
+                          setFeedMode('offline')
+                        }}
+                      />
+                    )}
+                    {(feedMode === 'offline' || !deviceId) && (
+                      <div className="omnimux-social-device-offline-box">
+                        <PhoneDeviceIcon size={24} />
+                        <span>{(problem && problem !== 'wda-unavailable') ? problem : t('deviceScreenOfflineHint')}</span>
+                        <Button variant="secondary" size="xs" loading={connecting} onClick={() => void probeDevice()}>
+                          {t('deviceScreenRetryWda')}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
-              <div className="omnimux-social-device-hw-rail" role="toolbar" aria-label={t('deviceQuickControlsAria')}>
+
+              <div className="omnimux-social-screen-bottom-dock" role="toolbar" aria-label={t('deviceQuickControlsAria')}>
                 <IconButton
-                  variant="outline"
+                  variant="ghost"
                   size="sm"
+                  className="omnimux-social-screen-dock-btn"
                   disabled={actionBusy || !wdaReady}
                   aria-label={t('deviceScreenHome')}
                   title={t('deviceScreenHome')}
                   onClick={() => void sendAction({ action: 'home' })}
                 >
-                  <HomeButtonIcon size={14} />
+                  <HomeButtonIcon size={15} />
                 </IconButton>
                 <IconButton
-                  variant="outline"
+                  variant="ghost"
                   size="sm"
+                  className="omnimux-social-screen-dock-btn"
                   disabled={actionBusy || !wdaReady || isNative}
                   aria-label={isNative ? t('deviceNativeWakeUnsupported') : t('deviceScreenWake')}
                   title={isNative ? t('deviceNativeWakeUnsupported') : t('deviceScreenWake')}
                   onClick={() => void sendAction({ action: 'wake' })}
                 >
-                  <UnlockIcon size={14} />
+                  <UnlockIcon size={15} />
                 </IconButton>
                 <IconButton
-                  variant="outline"
+                  variant="ghost"
                   size="sm"
-                  disabled={actionBusy || !deviceId || !wdaReady}
-                  data-screen-save-png="true"
-                  aria-label={t('deviceScreenSavePngBtn')}
-                  title={t('deviceScreenSavePngBtn')}
-                  onClick={() => void handleSaveScreenshot()}
-                >
-                  <DownloadIcon size={14} />
-                </IconButton>
-                <IconButton
-                  variant="outline"
-                  size="sm"
-                  loading={uploadingMedia}
-                  disabled={actionBusy || uploadingMedia || !deviceId || !wdaReady}
-                  data-screen-push-media="true"
-                  aria-label={t('deviceScreenPushMediaBtn')}
-                  title={t('deviceScreenPushMediaBtn')}
-                  onClick={() => {
-                    if (isNative) {
-                      setNativeMediaNotice(true)
-                      return
-                    }
-                    fileInputRef.current?.click()
-                  }}
-                >
-                  <PhotoPushIcon size={14} />
-                </IconButton>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*,video/*"
-                  className="omnimux-social-hidden-input"
-                  onChange={handleImportMediaFile}
-                />
-                <IconButton
-                  variant="outline"
-                  size="sm"
+                  className="omnimux-social-screen-dock-btn"
                   loading={connecting}
                   aria-label={t('deviceScreenRefresh')}
                   title={t('deviceScreenRefresh')}
                   onClick={() => void probeDevice()}
                 >
-                  <IconRefreshOutline16 size={14} />
+                  <IconRefreshOutline16 size={15} />
                 </IconButton>
               </div>
             </div>
 
-            <div className="omnimux-social-device-input-row">
+            <div
+              ref={appPickerRef}
+              className="omnimux-social-screen-rail"
+              role="toolbar"
+              aria-label={t('deviceScreenToolsAria')}
+            >
+              <Button
+                variant="ghost"
+                staticScale
+                className="omnimux-social-screen-rail-btn"
+                data-screen-launch-app="true"
+                disabled={actionBusy}
+                title={`${t('deviceScreenLaunchApp')} (${selectedAppLabel})`}
+                onClick={() => void handleLaunchApp()}
+              >
+                <span className="omnimux-social-screen-rail-icon" aria-hidden="true">
+                  <AppLaunchIcon size={16} />
+                </span>
+                <span className="omnimux-social-screen-rail-label">{t('deviceScreenLaunchApp')}</span>
+              </Button>
+
+              <Button
+                variant="ghost"
+                staticScale
+                className="omnimux-social-screen-rail-btn"
+                data-screen-app-picker-toggle="true"
+                data-active={appPickerOpen ? 'true' : undefined}
+                aria-expanded={appPickerOpen}
+                aria-haspopup="menu"
+                disabled={actionBusy}
+                onClick={() => {
+                  setAppPickerOpen((v) => !v)
+                  setTextDrawerOpen(false)
+                }}
+              >
+                <span className="omnimux-social-screen-rail-icon" aria-hidden="true">
+                  <GridViewIcon size={16} />
+                </span>
+                <span className="omnimux-social-screen-rail-label">{t('deviceScreenSwitchApp')}</span>
+              </Button>
+
+              <Button
+                variant="ghost"
+                staticScale
+                className="omnimux-social-screen-rail-btn"
+                data-screen-push-media="true"
+                loading={uploadingMedia}
+                disabled={actionBusy || uploadingMedia || !deviceId || !wdaReady}
+                aria-label={t('deviceScreenPushMediaBtn')}
+                title={t('deviceScreenPushMediaBtn')}
+                onClick={() => {
+                  if (isNative) {
+                    setNativeMediaNotice(true)
+                    return
+                  }
+                  fileInputRef.current?.click()
+                }}
+              >
+                {!uploadingMedia && (
+                  <span className="omnimux-social-screen-rail-icon" aria-hidden="true">
+                    <PhotoPushIcon size={16} />
+                  </span>
+                )}
+                <span className="omnimux-social-screen-rail-label">{t('deviceScreenPushMediaBtn')}</span>
+              </Button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,video/*"
+                className="omnimux-social-hidden-input"
+                onChange={handleImportMediaFile}
+              />
+
+              <Button
+                variant="ghost"
+                staticScale
+                className="omnimux-social-screen-rail-btn"
+                data-screen-save-png="true"
+                disabled={actionBusy || !deviceId || !wdaReady}
+                aria-label={t('deviceScreenSavePngBtn')}
+                title={t('deviceScreenSavePngBtn')}
+                onClick={() => void handleSaveScreenshot()}
+              >
+                <span className="omnimux-social-screen-rail-icon" aria-hidden="true">
+                  <DownloadIcon size={16} />
+                </span>
+                <span className="omnimux-social-screen-rail-label">{t('deviceScreenSavePngBtn')}</span>
+              </Button>
+
+              <Button
+                variant="ghost"
+                staticScale
+                className="omnimux-social-screen-rail-btn"
+                data-screen-text-toggle="true"
+                data-active={textDrawerOpen ? 'true' : undefined}
+                aria-expanded={textDrawerOpen}
+                disabled={actionBusy || !wdaReady}
+                onClick={() => {
+                  setTextDrawerOpen((v) => !v)
+                  setAppPickerOpen(false)
+                }}
+              >
+                <span className="omnimux-social-screen-rail-icon" aria-hidden="true">
+                  <KeyboardTextIcon size={16} />
+                </span>
+                <span className="omnimux-social-screen-rail-label">{t('deviceScreenTextInputBtn')}</span>
+              </Button>
+
+              {appPickerOpen && (
+                <div className="omnimux-social-screen-popover" role="menu" data-screen-app-popover="true">
+                  {appOptions.map((opt) => {
+                    const active = currentPlatform === opt.value
+                    return (
+                      <Button
+                        key={opt.value}
+                        variant="ghost"
+                        size="sm"
+                        staticScale
+                        role="menuitemradio"
+                        aria-checked={active}
+                        className="omnimux-social-screen-app-option"
+                        data-active={active ? 'true' : undefined}
+                        data-screen-app-option={opt.value}
+                        onClick={() => {
+                          setSelectedPlatform(opt.value)
+                          setAppPickerOpen(false)
+                        }}
+                      >
+                        <span className="omnimux-social-screen-app-option-label">{opt.label}</span>
+                        {active && (
+                          <span className="omnimux-social-screen-app-option-check" aria-hidden="true">
+                            <IconCheckOutline16 size={13} />
+                          </span>
+                        )}
+                      </Button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {textDrawerOpen && (
+            <div className="omnimux-social-screen-text-tray" data-screen-text-tray="true">
               <InputField
                 id={`${baseId}-type-input`}
                 value={textInput}
                 placeholder={t('deviceScreenSendTextPlaceholder')}
                 disabled={actionBusy || !wdaReady}
                 onChange={(e) => setTextInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && textInput) {
+                    e.preventDefault()
+                    void handleSendText('type')
+                  }
+                }}
                 aria-label={t('deviceScreenSendTextPlaceholder')}
               />
               <IconButton
@@ -591,6 +775,7 @@ export function DeviceScreenModal({
               <IconButton
                 variant="primary"
                 size="sm"
+                className="omnimux-social-screen-send-btn"
                 disabled={actionBusy || !wdaReady || !textInput}
                 aria-label={t('deviceScreenSendBtn')}
                 title={t('deviceScreenSendBtn')}
@@ -599,78 +784,78 @@ export function DeviceScreenModal({
                 <IconSendOutline16 size={14} />
               </IconButton>
             </div>
-          </div>
-
-          {nativeMediaNotice && (
-            <div className="omnimux-social-notice" data-tone="warn" data-screen-native-media-notice="true">
-              <span>{t('deviceNativeManualMediaHint')}</span>
-            </div>
-          )}
-
-          {problem && feedMode !== 'offline' && (
-            <div className="omnimux-social-notice" role="status">
-              <span>{problem}</span>
-            </div>
-          )}
-
-          {loginSession && (
-            <div className="omnimux-social-device-panel">
-              <div className="omnimux-social-list-row">
-                <span className="omnimux-social-device-name">{t('loginStateWaitingDevice')}</span>
-              </div>
-              <div className="omnimux-social-device-input-row">
-                <InputField
-                  id={`${baseId}-login-handle`}
-                  value={loginHandle}
-                  placeholder={t('deviceLoginConfirmHandlePlaceholder')}
-                  disabled={isConfirmingLogin}
-                  onChange={(e) => setLoginHandle(e.target.value)}
-                  aria-label={t('fieldHandle')}
-                />
-                <Button
-                  variant="primary"
-                  size="sm"
-                  loading={isConfirmingLogin}
-                  disabled={!loginHandle.trim()}
-                  onClick={() => void handleConfirmLoginClick()}
-                >
-                  {t('deviceLoginConfirmBtn')}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {publishContext && (
-            <div className="omnimux-social-device-panel">
-              <div className="omnimux-social-notice" data-tone={publishContext.warningCode === 'device_media_import_manual' ? undefined : 'info'}>
-                <span>
-                  {publishContext.warningCode === 'device_media_import_manual'
-                    ? t('devicePublishManualMediaHint')
-                    : t('devicePublishBarHint')}
-                </span>
-              </div>
-              <div className="omnimux-social-device-input-row">
-                <InputField
-                  id={`${baseId}-publish-url`}
-                  value={publishUrl}
-                  placeholder={t('devicePublishUrlPlaceholder')}
-                  disabled={confirmingPublish}
-                  onChange={(e) => setPublishUrl(e.target.value)}
-                  aria-label={t('devicePublishUrlPlaceholder')}
-                />
-                <Button
-                  variant="primary"
-                  size="sm"
-                  loading={confirmingPublish}
-                  onClick={() => void handleConfirmPublishClick()}
-                >
-                  {t('devicePublishConfirmBtn')}
-                </Button>
-              </div>
-            </div>
           )}
         </div>
+
+        {(loginSession || publishContext) && (
+          <div className="omnimux-social-screen-workflow-bar">
+            {loginSession && (
+              <div className="omnimux-social-screen-wf-block">
+                <span className="omnimux-social-screen-wf-title">{t('loginStateWaitingDevice')}</span>
+                <div className="omnimux-social-device-input-row">
+                  <InputField
+                    id={`${baseId}-login-handle`}
+                    value={loginHandle}
+                    placeholder={t('deviceLoginConfirmHandlePlaceholder')}
+                    disabled={isConfirmingLogin}
+                    onChange={(e) => setLoginHandle(e.target.value)}
+                    aria-label={t('fieldHandle')}
+                  />
+                  {onCancelLogin && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={isConfirmingLogin}
+                      onClick={() => void onCancelLogin()}
+                    >
+                      {t('cancelLogin')}
+                    </Button>
+                  )}
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={isConfirmingLogin}
+                    disabled={!loginHandle.trim()}
+                    onClick={() => void handleConfirmLoginClick()}
+                  >
+                    {t('deviceLoginConfirmBtn')}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {publishContext && (
+              <div className="omnimux-social-screen-wf-block">
+                <div className="omnimux-social-notice omnimux-social-screen-notice" data-tone={publishContext.warningCode === 'device_media_import_manual' ? undefined : 'info'}>
+                  <span>
+                    {publishContext.warningCode === 'device_media_import_manual'
+                      ? t('devicePublishManualMediaHint')
+                      : t('devicePublishBarHint')}
+                  </span>
+                </div>
+                <div className="omnimux-social-device-input-row">
+                  <InputField
+                    id={`${baseId}-publish-url`}
+                    value={publishUrl}
+                    placeholder={t('devicePublishUrlPlaceholder')}
+                    disabled={confirmingPublish}
+                    onChange={(e) => setPublishUrl(e.target.value)}
+                    aria-label={t('devicePublishUrlPlaceholder')}
+                  />
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={confirmingPublish}
+                    onClick={() => void handleConfirmPublishClick()}
+                  >
+                    {t('devicePublishConfirmBtn')}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
-    </ModalDialog>
+    </Modal>
   )
 }

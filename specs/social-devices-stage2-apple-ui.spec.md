@@ -71,3 +71,26 @@
 - 属性用例：`plugins/plugins/omnimux-social/src/client/ios-device-ui.test.js`
 - 撤回后失败：仅撤回 `DeviceScreenModal.jsx` 的 `res?.device?.activeBackend` 回退与 `wda_direct` 清空 `controlMode` 分支后运行 `node --test plugins/plugins/omnimux-social/src/client/ios-device-ui.test.js`，16 项中 15 项通过、1 项失败（`exits stale Native mode in DeviceScreenModal` 未通过，模态框残留 Native 状态）。
 - 恢复后通过：恢复修复后运行同一命令，17/17 全部通过，退出码为 0。
+
+### DeviceScreenModal 关闭后残留捕获阶段 Escape 监听
+
+- 输入范围：通过 `ModalHarness` 挂载常驻 `DeviceScreenModal`，打开选应用浮层（`appPickerOpen: true`）后将 `open` 切为 `false`，再向 `document` 派发 `keydown` `Escape` 事件；同目录排查显示 `DeviceScreenModal.jsx` 是唯一注册捕获阶段（`true`）`keydown` 监听的组件。
+- 性质：弹窗关闭时必须重置 `appPickerOpen` 与 `textDrawerOpen` 并卸载捕获阶段 `Escape` 与 `pointerdown` 监听，后续全局 `Escape` 必须正常到达冒泡阶段监听。
+- 属性用例：`plugins/plugins/omnimux-social/src/client/ios-device-ui.test.js`
+- 撤回后失败：仅撤回 `DeviceScreenModal.jsx` 中 `!open || !deviceId` 的 `setAppPickerOpen(false)` / `setTextDrawerOpen(false)` 重置及 `!open || !appPickerOpen` 监听守卫后运行 `node --test plugins/plugins/omnimux-social/src/client/ios-device-ui.test.js`，19 项中 18 项通过、1 项失败（`ios-device-ui.test.js:1360` 触发 `AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 0 !== 1`，`postCloseEsc` 为 `0` 而非 `1`）。
+- 恢复后通过：恢复 `DeviceScreenModal.jsx` 后重跑同一命令，19/19 全部通过，退出码为 0。
+
+### 共享样式类 .omnimux-social-device-panel 恢复防回归
+
+- 输入范围：`plugins/plugins/omnimux-social/src/client/styles.js` 导出的样式字符串 `STYLES`，以及引用该类的 `AccountInspectorDrawer.jsx`、`AddAccountModal.jsx`、`LocalDeviceConnectModal.jsx` 共 3 个兄弟组件。
+- 性质：顶层 `.omnimux-social-device-panel` 样式规则（含 `border-radius: var(--dsw-radius-md)` 等基线声明）必须持续存在，避免投屏弹窗改版误删影响其他设备登录与手动探活面板。
+- 属性用例：`plugins/plugins/omnimux-social/src/client/ios-device-ui.test.js`
+- 撤回后失败：仅撤回 `styles.js` 中 `.omnimux-social-device-panel` 规则块后运行 `node --test plugins/plugins/omnimux-social/src/client/ios-device-ui.test.js`，`ios-device-ui.test.js:1367` 触发 `ERR_ASSERTION`（`operator: 'match'`，未匹配到 `/\.omnimux-social-device-panel\s*\{[^}]*border-radius:\s*var\(--dsw-radius-md\);/`）。
+- 恢复后通过：恢复 `styles.js` 后重跑同一命令，19/19 全部通过，退出码为 0。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-social/src/client/devices-workbench.e2e.test.js` :: `completes empty -> Wi-Fi probe & register -> table toggle -> batch 202 -> drawer maintenance/diagnose -> screen media push -> remove`
+  - 原断言：在 `DeviceScreenModal` 的 `document.body` 范围查找文本等于 `zh.close` 的底部页脚按钮并点击关闭弹窗。
+  - 变更理由：按根目录 `DESIGN.md` v3.0.0 与居中手机投屏改版要求，常态投屏窗口已移除底部重复文字「关闭」页脚栏，仅保留顶栏右上角关闭图标按钮（`[data-screen-close="true"]`），其 `aria-label` 仍保持为 `zh.close`。
+  - 新期望证据：断言改为定位 `[data-screen-close="true"]` 并校验 `getAttribute('aria-label') === zh.close` 后点击关闭弹窗，继续走完后续抽屉网络页签删除确认链路；运行 `node --test plugins/plugins/omnimux-social/src/client/devices-workbench.e2e.test.js` 结果 2/2 全部通过。

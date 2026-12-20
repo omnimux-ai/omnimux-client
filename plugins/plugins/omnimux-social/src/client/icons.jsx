@@ -327,3 +327,39 @@ export function DisconnectLinkIcon({ size = 14 }) {
     </svg>
   )
 }
+
+export function ZoomInIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M5 7h4M7 5v4M10.5 10.5 14 14" />
+    </svg>
+  )
+}
+
+export function ZoomOutIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M5 7h4M10.5 10.5 14 14" />
+    </svg>
+  )
+}
+
+export function KeyboardTextIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="1.8" y="3.5" width="12.4" height="9" rx="1.8" />
+      <path d="M4.5 6.5h1M7.5 6.5h1M10.5 6.5h1M5 9.8h6" />
+    </svg>
+  )
+}
+
+export function AppLaunchIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2.5" y="2.5" width="11" height="11" rx="2.5" />
+      <path d="M6.5 9.5 10 6M7 6h3v3" />
+    </svg>
+  )
+}
