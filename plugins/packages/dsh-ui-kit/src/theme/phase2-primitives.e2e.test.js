@@ -277,6 +277,10 @@ function measurePhase2() {
       ghostSquircle: byProbe('btn-ghost-squircle').borderRadius,
       iconPrimarySquircle: byProbe('icon-primary-squircle').borderRadius,
     },
+    iconPrimarySquircleBox: {
+      padding: byProbe('icon-primary-squircle').padding,
+      width: byProbe('icon-primary-squircle').width,
+    },
     tonalPlatformPressedBg: byProbe('btn-tonal-pressed-platform').backgroundColor,
     tonalPlatformIdleBg: byProbe('btn-tonal-idle-platform').backgroundColor,
     heights: {
@@ -372,6 +376,8 @@ describe('dsh-ui-kit Phase 2 real Chromium primitive contracts (e2e)', () => {
       assert.equal(m.radii.secondary, '8px')
       assert.equal(m.radii.ghostSquircle, '8px')
       assert.equal(m.radii.iconPrimarySquircle, '8px')
+      assert.equal(m.iconPrimarySquircleBox.padding, '0px')
+      assert.equal(m.iconPrimarySquircleBox.width, '32px')
       assert.notEqual(m.tonalPlatformPressedBg, m.tonalPlatformIdleBg)
       assert.equal(m.darkCascadeEdges.htmlRootBodyDataTheme, '#8cc2ff')
       assert.equal(m.darkCascadeEdges.bodyBothAttrs, '#8cc2ff')

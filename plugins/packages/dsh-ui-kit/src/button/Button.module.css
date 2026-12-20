@@ -242,13 +242,21 @@
   border-radius: 6px;
 }
 
+.iconOnly.primary,
+.iconOnly.ink,
+.iconOnly.tonal,
+.iconOnly.danger,
+.iconOnly.ghost,
+.iconOnly.pill {
+  padding: 0;
+}
+
 .iconOnly.primary:not(.squircle),
 .iconOnly.ink:not(.squircle),
 .iconOnly.tonal:not(.squircle),
 .iconOnly.danger:not(.squircle),
 .iconOnly.ghost:not(.squircle),
 .iconOnly.pill {
-  padding: 0;
   border-radius: 9999px;
   corner-shape: round;
 }

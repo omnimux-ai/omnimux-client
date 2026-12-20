@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import {
   scanPopoverOpacity,
   checkContentForTransparencyViolations,
+  isL1GlassSurfaceSelector,
 } from '../../scripts/guard-no-transparent-popover.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -576,6 +577,46 @@ test('L1 白名单不可被 L2 浮层伪装或混合选择器绕过', () => {
       '.omx-page-header, .some-card { background: rgba(255,255,255,0.1); backdrop-filter: var(--omnimux-surface-l1-backdrop); }',
       'L1_GLASS_INSUFFICIENT_BACKDROP',
     ],
+    [
+      'L2 blur with webkit none override',
+      '.omx-sample-menu { background: #1c1c1f; backdrop-filter: blur(20px); -webkit-backdrop-filter: none; }',
+      'POPOVER_NO_BACKDROP_BLUR',
+    ],
+    [
+      'L2 webkit blur with standard none override',
+      '.omx-sample-menu { background: #1c1c1f; -webkit-backdrop-filter: blur(20px); backdrop-filter: none; }',
+      'POPOVER_NO_BACKDROP_BLUR',
+    ],
+    [
+      'L1 blur with webkit none override',
+      '.omx-page-header { background: rgba(255,255,255,0.1); backdrop-filter: blur(20px); -webkit-backdrop-filter: none; }',
+      'L1_GLASS_INSUFFICIENT_BACKDROP',
+    ],
+    [
+      'fake reduced-transparency reset leaving standard blur active',
+      '.omx-floating-toolbar { background: rgba(255,255,255,0.8); backdrop-filter: blur(20px); }\n@media (prefers-reduced-transparency: reduce) { .omx-floating-toolbar { background: var(--dsw-alias-bg-base); backdrop-filter: blur(20px); -webkit-backdrop-filter: none; } }',
+      'L1_GLASS_MISSING_REDUCED_TRANSPARENCY_FALLBACK',
+    ],
+    [
+      'fake reduced-transparency reset with webkit none only',
+      '.omx-floating-toolbar { background: rgba(255,255,255,0.8); backdrop-filter: blur(20px); }\n@media (prefers-reduced-transparency: reduce) { .omx-floating-toolbar { background: var(--dsw-alias-bg-base); -webkit-backdrop-filter: none; } }',
+      'L1_GLASS_MISSING_REDUCED_TRANSPARENCY_FALLBACK',
+    ],
+    [
+      'fake reduced-transparency reset inside nested hover',
+      '.omx-floating-toolbar { background: rgba(255,255,255,0.8); backdrop-filter: blur(20px); }\n@media (prefers-reduced-transparency: reduce) { .omx-floating-toolbar { &:hover { background: var(--dsw-alias-bg-base); backdrop-filter: none; } } }',
+      'L1_GLASS_MISSING_REDUCED_TRANSPARENCY_FALLBACK',
+    ],
+    [
+      'standalone l1-glass attribute low alpha',
+      '[data-omnimux-surface="l1-glass"] { background: rgba(255,255,255,0.1); backdrop-filter: blur(20px); }',
+      'L1_GLASS_INSUFFICIENT_BACKDROP',
+    ],
+    [
+      'custom class with l1-glass attribute low alpha',
+      '.custom-bar[data-omnimux-surface="l1-glass"] { background: rgba(255,255,255,0.1); backdrop-filter: blur(20px); }',
+      'L1_GLASS_INSUFFICIENT_BACKDROP',
+    ],
   ]
   for (const [label, snippet, expectedRule] of l1Bypasses) {
     const hits = checkContentForTransparencyViolations(snippet, clientStylesheet)
@@ -584,4 +625,13 @@ test('L1 白名单不可被 L2 浮层伪装或混合选择器绕过', () => {
       `Expected ${expectedRule} for "${label}", got: ${JSON.stringify(hits)}`,
     )
   }
+
+  assert.equal(isL1GlassSurfaceSelector('[data-omnimux-surface="l1-glass"]'), true)
+  const validAttrL1 = [
+    '[data-omnimux-surface="l1-glass"] {',
+    '  background: var(--omnimux-surface-l1-bg);',
+    '  backdrop-filter: var(--omnimux-surface-l1-backdrop);',
+    '}',
+  ].join('\n')
+  assert.deepEqual(checkContentForTransparencyViolations(validAttrL1, clientStylesheet), [])
 })

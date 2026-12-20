@@ -221,7 +221,7 @@ function subjectMatchesL1Allowlist(subject) {
 }
 
 function splitSelectorSubjects(selector, canvas = false, parentKeys = []) {
-  return projectStyleSelector(selector, canvas, parentKeys)
+  return projectStyleSelector(selector, canvas, parentKeys, true)
     .split(',')
     .map((part) => part.trim().split(/(?:[\s>+~]|\|\|)+/).at(-1) ?? '')
     .filter(Boolean)
@@ -249,7 +249,7 @@ function extractL1TargetKeys(selector) {
 /**
  * Return true when no selector branch contains an L2 floating container class
  * and at least one branch targets an explicitly allowlisted L1 frosted-glass surface.
- * Uses projectStyleSelector so commas inside attribute quotes never split a branch.
+ * Preserves [data-omnimux-surface="l1-glass"] while still projecting out quoted commas.
  * @param {string} selector
  * @returns {boolean}
  */
@@ -293,7 +293,7 @@ const NESTED_STYLE_GROUP = /^@(?:container|layer|media|scope|starting-style|supp
 
 // Keep a placeholder for each attribute or predicate so `.menu > [role]`
 // retains its separate subject. Follow subject alternatives in :is() and :where().
-function projectStyleSelector(selector, canvas, parentKeys) {
+function projectStyleSelector(selector, canvas, parentKeys, preserveL1Attr = false) {
   const tokens = /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\[\s\S]|[()[\]]/g
   let projected = ''
   let start = 0
@@ -309,9 +309,20 @@ function projectStyleSelector(selector, canvas, parentKeys) {
       const prefix = selector.slice(start, argumentStart)
       projected += prefix
       if (token === ')' && /(?<!:):(?:is|where)$/i.test(prefix)) {
-        projected += styleContainerKeys(selector.slice(argumentStart + 1, index), canvas, parentKeys).join('')
+        const inner = selector.slice(argumentStart + 1, index)
+        const l2Keys = styleContainerKeys(inner, canvas, parentKeys)
+        if (l2Keys.length > 0) {
+          projected += l2Keys.join('')
+        } else if (preserveL1Attr && isL1GlassSurfaceSelector(inner)) {
+          projected += extractL1TargetKeys(inner).join('')
+        }
+      } else if (token === ']') {
+        const rawAttr = selector.slice(argumentStart, index + 1)
+        projected += (preserveL1Attr && L1_FROSTED_GLASS_ALLOWLIST.attrSelectorRe.test(rawAttr))
+          ? '[data-omnimux-surface="l1-glass"]'
+          : '[]'
       } else {
-        projected += token === ']' ? '[]' : '()'
+        projected += '()'
       }
       start = index + 1
     }
@@ -398,9 +409,8 @@ function parseCssAlpha(value) {
 function readSurfaceDeclarations(body) {
   const source = `${blankCssComments(body)};`
   const backgrounds = []
-  const backdropFilters = []
-  let hasBackdropFilter = false
-  let resetsBackdropFilter = false
+  let backdropFilterValue = null
+  let webkitBackdropFilterValue = null
   let hasLowOpacity = false
   let braceDepth = 0
   let start = 0
@@ -420,16 +430,21 @@ function readSurfaceDeclarations(body) {
       backgrounds.push(value)
     } else if (property === 'opacity') {
       hasLowOpacity ||= (parseCssAlpha(value) ?? 1) < 1
-    } else if (/^none$/i.test(value)) {
-      resetsBackdropFilter = true
-      hasBackdropFilter = false
-      backdropFilters.length = 0
-    } else if (!/^(?:initial|unset|revert(?:-layer)?)$/i.test(value)) {
-      resetsBackdropFilter = false
-      hasBackdropFilter = true
-      backdropFilters.push(value)
+    } else if (property === 'backdrop-filter') {
+      backdropFilterValue = value
+    } else if (property === '-webkit-backdrop-filter') {
+      webkitBackdropFilterValue = value
     }
   }
+  const isInactiveFilter = (v) => v === null || /^(?:none|initial|unset|revert(?:-layer)?)$/i.test(v)
+  const backdropFilters = []
+  if (!isInactiveFilter(backdropFilterValue)) backdropFilters.push(backdropFilterValue)
+  if (!isInactiveFilter(webkitBackdropFilterValue)) backdropFilters.push(webkitBackdropFilterValue)
+  const hasBackdropFilter = backdropFilters.length > 0
+  const resetsBackdropFilter =
+    backdropFilterValue !== null &&
+    /^none$/i.test(backdropFilterValue) &&
+    (webkitBackdropFilterValue === null || /^none$/i.test(webkitBackdropFilterValue))
   return { backgrounds, backdropFilters, hasBackdropFilter, resetsBackdropFilter, hasLowOpacity }
 }
 
@@ -570,7 +585,7 @@ export function checkContentForTransparencyViolations(content, filePath = 'snipp
   const customProps = extractCustomProperties(content)
   const reducedTransparencyCoveredKeys = new Set()
   for (const block of ruleBlocks) {
-    if (!block.reducedTransparency || block.selector.startsWith('@')) continue
+    if (!block.reducedTransparency || block.selector.startsWith('@') || /:(?:hover|active|focus(?:-within|-visible)?)\b/i.test(block.selector)) continue
     const surface = readSurfaceDeclarations(block.body)
     const effectiveBg = surface.backgrounds.at(-1)
     if (surface.resetsBackdropFilter && effectiveBg && isValidL1Backdrop(effectiveBg, customProps)) {
