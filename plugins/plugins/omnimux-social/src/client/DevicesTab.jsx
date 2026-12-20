@@ -104,9 +104,16 @@ export function DevicesTab({
       const next = prev.filter((id) => valid.has(id))
       return next.length === prev.length ? prev : next
     })
-    if (devices.length === 0) setSelectMode(false)
+    if (devices.length === 0) {
+      setSelectMode(false)
+      setBatchMenuOpen(false)
+    }
     setActiveDeviceId((prev) => (prev && valid.has(prev) ? prev : (devices[0]?.id || null)))
   }, [devices])
+
+  useEffect(() => {
+    if (selectedIds.length === 0) setBatchMenuOpen(false)
+  }, [selectedIds.length])
 
   useEffect(() => {
     if (!trackedBatchTaskId) return
@@ -431,7 +438,10 @@ export function DevicesTab({
               onClick={() => {
                 setSelectMode((prev) => {
                   const next = !prev
-                  if (!next) setSelectedIds([])
+                  if (!next) {
+                    setSelectedIds([])
+                    setBatchMenuOpen(false)
+                  }
                   return next
                 })
               }}
@@ -637,7 +647,7 @@ export function DevicesTab({
                     key={dev.id}
                     className="omnimux-social-device-sidebar-row"
                     data-device-list-row={dev.id}
-                    data-active={activeDeviceId === dev.id ? 'true' : undefined}
+                    data-active={filteredDevices.length > 1 && activeDeviceId === dev.id ? 'true' : undefined}
                     tabIndex={0}
                     onClick={() => handleFocusRow(dev)}
                     onKeyDown={(e) => {
