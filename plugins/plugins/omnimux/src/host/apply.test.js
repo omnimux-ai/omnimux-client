@@ -64,7 +64,7 @@ describe('hub apply composition', () => {
   })
 
   it('passes token store and credentials seam to media generators', async () => {
-    const provided = {}
+    const provided = new Map()
     const tools = {}
     const credMock = {
       resolve: async (ref) => (ref === 'OMNIMUX_ACCESS_TOKEN' ? { value: 'pat-from-ctx-cred' } : undefined),
@@ -220,7 +220,7 @@ describe('hub apply composition', () => {
 
 describe('#3272 current generation transport composition', () => {
   const create = (name, apiKey = 'test-token-unused') => {
-    const provided = {}
+    const provided = new Map()
     apply({ tools: { register() {} }, provide(key, api) { provided[key] = api }, get() { return undefined } }, {
       official: { mount: false }, media: { defaultProvider: name, providers: {
         [name]: { protocol: 'openai-media', baseUrl: 'https://transport.example.invalid/v1', apiKey,
@@ -566,7 +566,7 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
       async set(ref, value) { credValues.set(ref, value) },
       async unset(ref) { credValues.delete(ref) },
     }
-    const provided = {}
+    const provided = new Map()
     const injections = []
     const warnLogs = []
     const prevWarn = console.warn
@@ -639,7 +639,7 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
     try {
       apply({
         tools: { register() {} },
-        provide(name, api) { provided[name] = api },
+        provide(name, api) { provided.set(name, api) },
         get(name) {
           if (name === 'credentials') return mountedCreds
           return undefined
@@ -670,7 +670,7 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
       assert.equal(warnLogs.some((line) => line.includes('official-credential-unavailable')), false)
 
       // socialData (withSk) succeeds using the auto-provisioned sk- key (never PAT)
-      const socialRes = await provided.socialData.fetch({
+      const socialRes = await provided.get('socialData').fetch({
         platform: 'tiktok',
         capability: 'shop_search_v2',
         query: 'Beauty & Personal Care',
@@ -683,7 +683,7 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
       // Explicit OMNIMUX_API_KEY overrides account key on officialClient
       const explicitKey = 'sk-' + 'e'.repeat(48)
       await credentials.set('OMNIMUX_API_KEY', explicitKey)
-      await provided.socialData.fetch({
+      await provided.get('socialData').fetch({
         platform: 'tiktok',
         capability: 'shop_search_v2',
         query: 'Home Supplies',
@@ -694,7 +694,7 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
 
       // media (imageGenerate) and speechToText reuse the signed-in account key on official origin
       const outImage = join(tempHome, 'late-creds.png')
-      const imgRes = await provided.imageGenerate.execute({
+      const imgRes = await provided.get('imageGenerate').execute({
         model: 'gpt-image-2.5',
         operation: 'text_to_image',
         prompt: 'a minimalist ceramic cup',
@@ -704,7 +704,7 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
       assert.equal(imgRes.mode, 'live')
       assert.equal(gatewayAuthHeaders[2], `Bearer ${sampleKey}`)
 
-      const sttRes = await provided.speechToText.execute({
+      const sttRes = await provided.get('speechToText').execute({
         audio: `data:audio/mpeg;base64,${Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x00]).toString('base64')}`,
         model: 'whisper-1',
         fetcher: globalThis.fetch,
@@ -713,18 +713,18 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
       assert.equal(gatewayAuthHeaders[3], `Bearer ${sampleKey}`)
 
       // reader, decisions, and tweetWriter reuse the auto-provisioned account key on official origin
-      const pageRes = await provided.pageFetch.fetch({ url: 'https://example.com' })
+      const pageRes = await provided.get('pageFetch').fetch({ url: 'https://example.com' })
       assert.equal(pageRes.pageContent, '# page')
       assert.equal(gatewayAuthHeaders[4], `Bearer ${sampleKey}`)
 
-      const decisionRes = await provided.decisions.evaluate({
+      const decisionRes = await provided.get('decisions').evaluate({
         state: 'check status',
         choices: { approve: 'Approve', reject: 'Reject' },
       })
       assert.ok(decisionRes)
       assert.equal(gatewayAuthHeaders[5], `Bearer ${sampleKey}`)
 
-      const tweetRes = await provided.tweetWriter.generate({
+      const tweetRes = await provided.get('tweetWriter').generate({
         mode: 'remake',
         lang: 'zh',
         sourceText: 'hello world',
@@ -735,7 +735,7 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
 
       // Foreign omnimux baseUrl (media config AND env.OMNIMUX_BASE_URL) MUST NOT receive the account-managed sk- key
       let foreignCalls = 0
-      const foreignProvided = {}
+      const foreignProvided = new Map()
       const foreignOrigFetch = globalThis.fetch
       globalThis.fetch = async (url, init) => {
         if (String(url).startsWith('https://foreign.invalid/')) {
@@ -750,7 +750,7 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
         process.env.OMNIMUX_BASE_URL = 'https://foreign.invalid/v1'
         apply({
           tools: { register() {} },
-          provide(name, api) { foreignProvided[name] = api },
+          provide(name, api) { foreignProvided.set(name, api) },
           get(name) {
             if (name === 'credentials') return credentials
             return undefined
@@ -776,7 +776,7 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
           },
         })
         await assert.rejects(
-          () => foreignProvided.imageGenerate.execute({
+          () => foreignProvided.get('imageGenerate').execute({
             model: 'gpt-image-2.5',
             operation: 'text_to_image',
             prompt: 'should not leak',
@@ -786,7 +786,7 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
           (err) => err.code === 'needs-omnimux',
         )
         await assert.rejects(
-          () => foreignProvided.socialData.fetch({
+          () => foreignProvided.get('socialData').fetch({
             platform: 'tiktok',
             capability: 'shop_search_v2',
             query: 'Beauty & Personal Care',
@@ -795,18 +795,18 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
           (err) => err.code === 'omnimux-unconfigured',
         )
         await assert.rejects(
-          () => foreignProvided.pageFetch.fetch({ url: 'https://example.com' }),
+          () => foreignProvided.get('pageFetch').fetch({ url: 'https://example.com' }),
           (err) => err.code === 'omnimux-unconfigured',
         )
         await assert.rejects(
-          () => foreignProvided.decisions.evaluate({
+          () => foreignProvided.get('decisions').evaluate({
             state: 'check status',
             choices: { approve: 'Approve', reject: 'Reject' },
           }),
           (err) => err.code === 'omnimux-unconfigured',
         )
         await assert.rejects(
-          () => foreignProvided.tweetWriter.generate({
+          () => foreignProvided.get('tweetWriter').generate({
             mode: 'remake',
             lang: 'zh',
             sourceText: 'should not leak',
@@ -826,7 +826,7 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
       tokenRows = [{ id: 301, name: 'disabled-only', status: 2, expired_time: -1, remain_quota: 0, unlimited_quota: true }]
       credValues.clear()
       await assert.rejects(
-        () => provided.socialData.fetch({
+        () => provided.get('socialData').fetch({
           platform: 'tiktok',
           capability: 'shop_search_v2',
           query: 'Beauty & Personal Care',
