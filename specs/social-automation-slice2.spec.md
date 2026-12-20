@@ -61,3 +61,59 @@
 - 推翻条件：若新增 4 个工具导致 `verify:tools` 契约校验失败、双面接口在 `agent_usable=false` 或 `confirm: true` 上出现绕过漏洞，或 `自动运营` 页签在 `390x844` / 亮暗双主题渲染下产生横向溢出与不可读对比度且无法通过 `styles.js` 局部修复，则须回退调整方案。
 - 最小实验：先打通 `automation-actions.js`、`http-routes.js` 与 4 个工具并跑通 `automation-surface.test.js` + `verify:tools`（235 工具对齐），再完成 `AutoOpsTab` 与抽屉组件并经 `auto-ops-tab.e2e.test.js`、`copy-lint.mjs` 与 `ui-gate.mjs` 实测截图核验。
 - 原创与许可证声明：全部代码、样式、文案与规格均为本仓库原创实现，未复制任何第三方或闭源软件源码、图标及静态文案资产；视觉样式 100% 消费 `dsh-ui-kit` 与宿主 `--dsw-alias-*` / `--dsw-specific-*` 语义 Token。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-social/src/client/analytics-tab.e2e.test.js` :: `renders 5 workspaces with Data Analytics tab, unwraps { ok, dashboard }, and emits zero middot (·)`
+  - 原断言：`tabs.length === 6` 且用例标题沿用旧版 5 工作区描述。
+  - 理由：本 PR 新增 `自动运营`（`tabAutomation`）页签并与 `origin/main` 新增的 `手机设备`（`tabDevices`）页签并存，工作区总数按产品范围从 6 增至 7。
+  - 新期望证据：断言 `tabs.length === 7`、同时包含 `dictZh.tabDevices` 与 `dictZh.tabAutomation`，保留全部数据分析解包与零中点断言（已随 `omnimux-social` 367/367 测试通过）。
+- `plugins/plugins/omnimux-social/src/client/social-stage.e2e.test.js` :: `runs complete account lifecycle through HTTP routes backed by plugin apply dispatcher`
+  - 原断言：`SOCIAL_TOOL_NAMES.length === 11`。
+  - 理由：本 PR 按双面同源契约在 `omnimux-social` 新增 4 个自动化工具（`social_auto_scripts`、`social_auto_plans`、`social_auto_runs`、`social_auto_dicts`）及对应 `omnimuxSocial` Seam 方法。
+  - 新期望证据：断言 `SOCIAL_TOOL_NAMES.length === 15`，逐项校验 4 个工具注册、4 个 Seam 方法存在及 `social_auto_runs`/`social_auto_plans` 关键 schema 属性齐全（已随 `omnimux-social` 367/367 与 `verify:tools` 235/235 通过）。
+- `plugins/plugins/omnimux-social/src/dispatcher-modules.test.js` :: `exports createSocialDispatcher only and preserves all 35 facade keys`
+  - 原断言：用例标题与 `EXPECTED_DISPATCHER_KEYS` 固定为 35 个 facade 键。
+  - 理由：本 PR 在 `SocialDispatcher` 新增 4 个自动化领域门面方法（`manageAutoDicts`、`manageAutoPlans`、`manageAutoRuns`、`manageAutoScripts`）以供 HTTP 与 Agent 工具同源调用。
+  - 新期望证据：保留原有全部 35 个键并追加 4 个 `manageAuto*` 键（合计 39 键），完整 `assert.deepEqual` 严格校验导出键集合（已随 `omnimux-social` 367/367 通过）。
+
+## 回归验证
+
+### 设备级 `agent_usable=false` 隔离与 `planStore` fail-closed
+
+- 输入范围：同一物理设备上同时绑定 `agent_usable=true` 与 `agent_usable=false` 两个 TikTok 账号的 `social_auto_plans(create)` 与 `social_auto_runs(run, dry_run:true)` Agent 调用，以及 `planStore.getById` 抛出非 `not-found` 异常的 `cancel` 调用。
+- 性质：任一关联设备存在 `agent_usable=false` 账号或权限查询异常时，Agent 调用必须拒绝。
+- 属性用例：`plugins/plugins/omnimux-social/src/automation/automation-surface.test.js`
+- 撤回后失败：回退 `automation-actions.js`、`plan-scheduler.js`、`device-actions.js` 至 `84ffab0afc48` 并运行 `node --test src/automation/automation-surface.test.js`，用例 `blocks sibling agent_usable=true account on a device bound to an agent_usable=false account and isolates automation leases from device batch/maintenance` 失败（`AssertionError: actual: true, expected: false`，`pass 1, fail 2`）。
+- 恢复后通过：恢复修复代码后同一测试文件及合并运行三文件全部通过（`tests 11, pass 11, fail 0`，退出码 0）。
+
+### `run_now` / `retry` / `resume_human_auth` 确认门禁与调用方归属
+
+- 输入范围：未传 `confirm: true` 的 `social_auto_plans(run_now)`（非 `dry_run`）、`social_auto_runs(retry)`、`social_auto_runs(resume_human_auth)` 及带 `dry_run: true` 的 `run_now`。
+- 性质：非 `dry_run` 实际执行与恢复必须返回 `confirmation-required`，`dry_run: true` 正常预检且 `runPlanNow` 保留调用方 `caller`/`trigger`。
+- 属性用例：`plugins/plugins/omnimux-social/src/automation/automation-surface.test.js`
+- 撤回后失败：回退 `automation-actions.js`、`plan-scheduler.js`、`device-actions.js` 至 `84ffab0afc48` 并运行 `node --test src/automation/automation-surface.test.js`，用例 `exposes /automation/* HTTP routes, 4 social_auto_* tools, and omnimuxSocial seam with shared store and confirm guards` 失败（`AssertionError: actual: true, expected: false`，`pass 1, fail 2`）。
+- 恢复后通过：恢复修复代码后同一测试文件及合并运行三文件全部通过（`tests 11, pass 11, fail 0`，退出码 0）。
+
+### `automation` 租约与设备维护/批量操作隔离及空租约 fail-closed
+
+- 输入范围：设备持有 `purpose='automation'` 租约时的 Agent `batch_actions` 与 `set_maintenance`，以及 `getLease(deviceId)` 返回 `null` 时的 `tiktokWarmupScript.execute`。
+- 性质：`automation` 租约持有期间拒绝 Agent 批量操作与切入维护模式；脚本检测到租约丢失或非本人持有时立即终止且不发送任何 WDA 动作。
+- 属性用例：`plugins/plugins/omnimux-social/src/automation/scripts/tiktok-warmup.test.js`
+- 撤回后失败：回退 `tiktok-warmup.js` 至 `84ffab0afc48` 并运行 `node --test src/automation/scripts/tiktok-warmup.test.js`，用例 `halts immediately on captcha/login screen without bypassing and stops cleanly on AbortSignal` 失败（`AssertionError: Missing expected rejection`，`pass 3, fail 1`）。
+- 恢复后通过：恢复修复代码后同一测试文件及合并运行三文件全部通过（`tests 11, pass 11, fail 0`，退出码 0）。
+
+### 异常抛出保留 `bufferedLogs` 与并发 `retryRun` 上限串行化
+
+- 输入范围：执行前已写日志随后抛错的脚本运行，以及 `manualRetryCount=4` 的两次并发 `retryRun` 调用。
+- 性质：抛错任务仍保留失败前 `bufferedLogs`；两次并发重跑仅允许一次占用第 5 次额度，另一次返回 `48000`。
+- 属性用例：`plugins/plugins/omnimux-social/src/automation/run-executor.test.js`
+- 撤回后失败：回退 `run-executor.js` 至 `84ffab0afc48` 并运行 `node --test src/automation/run-executor.test.js`，用例 `preserves bufferedLogs on thrown script errors and serializes concurrent retryRun calls at the 5-retry cap` 失败（`AssertionError: buffered step log must be persisted when execute throws`，`actual: false, expected: true`，`pass 3, fail 1`）。
+- 恢复后通过：恢复修复代码后同一测试文件及合并运行三文件全部通过（`tests 11, pass 11, fail 0`，退出码 0）。
+
+### `WarmupConfigDrawer` 周视图 `UI01` 控件规范
+
+- 输入范围：包含 `WarmupConfigDrawer.jsx` 周频次按钮在内的全仓客户端视图源码。
+- 性质：全部交互按钮消费 `dsh-ui-kit` `<Button>`，`scan-ui-gates.mjs` 无 `UI01` 严重违规。
+- 原回归：`plugins/scripts/scan-ui-gates.test.mjs`
+- 覆盖边界：该静态扫描验证 `UI01` 规则零严重违规（本机 11/11 通过）；具体视觉间距与亮暗对比度需在真实桌面窗口复核。
