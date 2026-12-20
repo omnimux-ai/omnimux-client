@@ -971,6 +971,11 @@ export const zh = {
   deviceDisconnectBatchDone: '已断开所选设备会话',
   deviceSidebarListAria: '设备列表',
   devicePhoneWallAria: '手机窗口墙',
+  deviceScreenZoomIn: '放大画面',
+  deviceScreenZoomOut: '缩小画面',
+  deviceScreenSwitchApp: '选应用',
+  deviceScreenTextInputBtn: '输入文字',
+  deviceScreenToolsAria: '投屏快捷工具',
 }
 
 export const en = {
@@ -1940,4 +1945,9 @@ export const en = {
   deviceDisconnectBatchDone: 'Disconnected selected devices',
   deviceSidebarListAria: 'Device list',
   devicePhoneWallAria: 'Phone window wall',
+  deviceScreenZoomIn: 'Zoom in',
+  deviceScreenZoomOut: 'Zoom out',
+  deviceScreenSwitchApp: 'Apps',
+  deviceScreenTextInputBtn: 'Text',
+  deviceScreenToolsAria: 'Screen tools',
 }

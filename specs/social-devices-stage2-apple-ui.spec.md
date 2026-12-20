@@ -71,3 +71,10 @@
 - 属性用例：`plugins/plugins/omnimux-social/src/client/ios-device-ui.test.js`
 - 撤回后失败：仅撤回 `DeviceScreenModal.jsx` 的 `res?.device?.activeBackend` 回退与 `wda_direct` 清空 `controlMode` 分支后运行 `node --test plugins/plugins/omnimux-social/src/client/ios-device-ui.test.js`，16 项中 15 项通过、1 项失败（`exits stale Native mode in DeviceScreenModal` 未通过，模态框残留 Native 状态）。
 - 恢复后通过：恢复修复后运行同一命令，17/17 全部通过，退出码为 0。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-social/src/client/devices-workbench.e2e.test.js` :: `completes empty -> Wi-Fi probe & register -> table toggle -> batch 202 -> drawer maintenance/diagnose -> screen media push -> remove`
+  - 原断言：在 `DeviceScreenModal` 的 `document.body` 范围查找文本等于 `zh.close` 的底部页脚按钮并点击关闭弹窗。
+  - 变更理由：按根目录 `DESIGN.md` v3.0.0 与居中手机投屏改版要求，常态投屏窗口已移除底部重复文字「关闭」页脚栏，仅保留顶栏右上角关闭图标按钮（`[data-screen-close="true"]`），其 `aria-label` 仍保持为 `zh.close`。
+  - 新期望证据：断言改为定位 `[data-screen-close="true"]` 并校验 `getAttribute('aria-label') === zh.close` 后点击关闭弹窗，继续走完后续抽屉网络页签删除确认链路；运行 `node --test plugins/plugins/omnimux-social/src/client/devices-workbench.e2e.test.js` 结果 2/2 全部通过。

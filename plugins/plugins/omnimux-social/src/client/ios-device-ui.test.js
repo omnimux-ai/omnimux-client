@@ -1207,4 +1207,109 @@ describe('iOS device React client components', () => {
     assert.equal(requests.some((u) => u.includes('/media/push') || u.includes('/media/import')), false)
     assert.ok(container)
   })
+
+  it('supports centered floating-rail interactions (zoom presets, app picker popover, expandable text tray, no redundant close footer) and DESIGN.md CSS contracts', async () => {
+    const requests = []
+    globalThis.fetch = async (url, init = {}) => {
+      requests.push({ url: String(url), method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null })
+      if (String(url).includes('/connect')) {
+        return new Response(JSON.stringify({
+          ok: true,
+          wdaReady: true,
+          screenInfo: { width: 390, height: 844 },
+          activeApp: { bundleId: 'com.zhiliaoapp.musically' },
+          device: { id: 'dev_rail', name: 'Studio iPhone', transport: 'wifi', wdaReady: true },
+        }), { status: 200 })
+      }
+      if (String(url).includes('/launch-app')) {
+        return new Response(JSON.stringify({ ok: true, bundleId: 'com.xingin.discover' }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }
+
+    const container = mount(
+      h(DeviceScreenModal, {
+        open: true,
+        onClose: () => {},
+        device: { id: 'dev_rail', name: 'Studio iPhone', transport: 'wifi', wdaReady: true },
+        onNotify: () => {},
+        t,
+      }),
+    )
+    await flushUi()
+
+    // No redundant bottom text Close button during normal mirroring
+    const closeTextBtns = [...document.body.querySelectorAll('button')].filter((el) => el.textContent.trim() === zh.close)
+    assert.equal(closeTextBtns.length, 0)
+    assert.ok(document.body.querySelector('[data-screen-close="true"]'))
+
+    // Zoom controls cycle normal -> large -> normal -> compact with boundary disables
+    const shell = document.body.querySelector('[data-screen-modal="true"]')
+    const zoomIn = document.body.querySelector('[data-screen-zoom-in="true"]')
+    const zoomOut = document.body.querySelector('[data-screen-zoom-out="true"]')
+    assert.equal(shell.getAttribute('data-zoom'), 'normal')
+    await act(async () => { zoomIn.click() })
+    await flushUi()
+    assert.equal(shell.getAttribute('data-zoom'), 'large')
+    assert.equal(zoomIn.disabled, true)
+    await act(async () => { zoomOut.click() })
+    await flushUi()
+    assert.equal(shell.getAttribute('data-zoom'), 'normal')
+    await act(async () => { zoomOut.click() })
+    await flushUi()
+    assert.equal(shell.getAttribute('data-zoom'), 'compact')
+    assert.equal(zoomOut.disabled, true)
+
+    // App picker popover switches platform and launches selected app
+    await act(async () => { document.body.querySelector('[data-screen-app-picker-toggle="true"]').click() })
+    await flushUi()
+    const popover = document.body.querySelector('[data-screen-app-popover="true"]')
+    assert.ok(popover)
+    const xhsOpt = popover.querySelector('[data-screen-app-option="xhs"]')
+    assert.ok(xhsOpt)
+    await act(async () => { xhsOpt.click() })
+    await flushUi()
+    assert.equal(document.body.querySelector('[data-screen-app-popover="true"]'), null)
+    await act(async () => { document.body.querySelector('[data-screen-launch-app="true"]').click() })
+    await flushUi()
+    assert.ok(requests.some((r) => r.url.includes('/launch-app') && r.body?.platform === 'xhs'))
+
+    // Expandable text tray sends pasteboard and type actions (type clears input)
+    await act(async () => { document.body.querySelector('[data-screen-text-toggle="true"]').click() })
+    await flushUi()
+    const tray = document.body.querySelector('[data-screen-text-tray="true"]')
+    assert.ok(tray)
+    const textInput = tray.querySelector(`input[placeholder="${zh.deviceScreenSendTextPlaceholder}"]`)
+    assert.ok(textInput)
+    await act(async () => {
+      textInput.value = 'hello phone'
+      textInput._valueTracker?.setValue('')
+      textInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await flushUi()
+    const copyBtn = [...tray.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === zh.deviceScreenPasteBtn)
+    const sendBtn = [...tray.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === zh.deviceScreenSendBtn)
+    assert.ok(copyBtn && sendBtn)
+    await act(async () => { copyBtn.click() })
+    await flushUi()
+    assert.ok(requests.some((r) => r.url.includes('/action') && r.body?.action === 'pasteboard' && r.body?.text === 'hello phone'))
+    await act(async () => { sendBtn.click() })
+    await flushUi()
+    assert.ok(requests.some((r) => r.url.includes('/action') && r.body?.action === 'type' && r.body?.text === 'hello phone'))
+    assert.equal(textInput.value, '')
+    assert.ok(container)
+
+    // DESIGN.md v3.0.0 CSS contracts (portal token scope, concentric radii, round pills, opaque popover)
+    assert.match(STYLES, /\.omnimux-social-stage,\s*\.omnimux-social-screen-modal\s*\{[^}]*--omnimux-social-iphone-rim:/)
+    assert.match(STYLES, /\.omnimux-social-screen-chassis\s*\{[^}]*border-radius:\s*40px;/)
+    assert.match(STYLES, /\.omnimux-social-screen-bezel\s*\{[^}]*border-radius:\s*37px;/)
+    assert.match(STYLES, /\.omnimux-social-device-frame\s*\{[^}]*border-radius:\s*32px;/)
+    assert.match(STYLES, /\.omnimux-social-screen-rail\s*\{[^}]*border-radius:\s*20px;/)
+    assert.match(STYLES, /\.omnimux-social-screen-rail-btn\s*\{[^}]*border-radius:\s*14px;/)
+    assert.match(STYLES, /\.omnimux-social-screen-bottom-dock\s*\{[^}]*corner-shape:\s*round;/)
+    const popMatch = STYLES.match(/\.omnimux-social-screen-popover\s*\{([^}]*)\}/)
+    assert.ok(popMatch)
+    assert.match(popMatch[1], /background:\s*var\(--dsw-alias-bg-layer-2\);/)
+    assert.equal(/backdrop-filter/i.test(popMatch[1]), false)
+  })
 })
