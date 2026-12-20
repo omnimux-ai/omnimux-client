@@ -751,4 +751,161 @@ describe('cloud chat route synchronization', () => {
       h.dispose()
     }
   })
+
+  it('auto-provisions exactly one default key for 0-key accounts, serializes concurrent syncs, and refuses recreation when all keys are unusable', async () => {
+    const h = createHarness({
+      initialCreds: [['OMNIMUX_ACCESS_TOKEN', 'pat-zero-key']],
+    })
+    let rows = []
+    let createCalls = 0
+    let createdPayload = null
+    let nextId = 500
+    const fetcher = async (url, init = {}) => {
+      const target = String(url)
+      if (target.endsWith('/api/user/self')) return jsonRes(200, { success: true, data: { id: 91, username: 'fresh' } })
+      if (target.includes('/api/token/?')) return jsonRes(200, { success: true, data: { items: rows, total: rows.length } })
+      if (target.endsWith('/api/token/') && init.method === 'POST') {
+        createCalls += 1
+        createdPayload = JSON.parse(String(init.body || '{}'))
+        await new Promise((resolve) => setTimeout(resolve, 15))
+        rows = [{ id: nextId++, name: createdPayload.name, status: 1, expired_time: -1, remain_quota: 0, unlimited_quota: true }]
+        return jsonRes(200, { success: true, message: '' })
+      }
+      if (/\/api\/token\/\d+$/.test(target)) {
+        const id = Number(target.split('/').pop())
+        const match = rows.find((item) => item.id === id)
+        return match ? jsonRes(200, { success: true, data: match }) : jsonRes(404, { success: false })
+      }
+      if (/\/api\/token\/\d+\/key$/.test(target) && init.method === 'POST') {
+        return jsonRes(200, { success: true, data: { key: KEY_1 } })
+      }
+      return jsonRes(404, { success: false })
+    }
+    try {
+      const identity = createIdentity({ store: h.store, siteBaseUrl: 'https://omnimux.ai', fetcher })
+      const modelKeys = createAccountModelKeyService({
+        store: h.store,
+        identity,
+        siteBaseUrl: 'https://omnimux.ai',
+        catalogGatewayBaseUrl: 'https://api.omnimux.ai',
+        credentials: h.credentials,
+        env: {},
+        fetcher,
+      })
+      const sync = createCloudChatRouteSync({
+        modelKeys,
+        siteBaseUrl: 'https://omnimux.ai',
+        catalogGatewayBaseUrl: 'https://api.omnimux.ai',
+        getCredentials: () => h.credentials,
+        getSettings: () => h.settings,
+        getConfigEditor: () => undefined,
+      })
+
+      const [r1, r2] = await Promise.all([
+        modelKeys.resolveChatKey({ verify: false }),
+        modelKeys.resolveChatKey({ verify: false }),
+      ])
+      assert.equal(createCalls, 1)
+      assert.deepEqual(createdPayload, {
+        name: 'OmniMux Desktop',
+        expired_time: -1,
+        remain_quota: 0,
+        unlimited_quota: true,
+        model_limits_enabled: false,
+        model_limits: '',
+        group: '',
+      })
+      assert.equal(r1.kind, 'account')
+      assert.equal(r2.kind, 'account')
+      assert.equal(r1.key, KEY_1)
+      assert.equal(r2.key, KEY_1)
+
+      const synced = await sync.sync({ verify: false })
+      assert.equal(synced.ok, true)
+      assert.equal(synced.state, 'cloud')
+      assert.equal(createCalls, 1)
+      assert.equal(h.creds.get(OMNIMUX_CLOUD_API_KEY_REF), KEY_1)
+      assert.equal(h.settings.describe()[0].value.providers.omnimux.apiKeyEnv, OMNIMUX_CLOUD_API_KEY_REF)
+
+      // All existing keys unusable (disabled / expired / depleted) -> 0 POST /api/token/ calls
+      const unusableCases = [
+        [{ id: 1, name: 'disabled', status: 2, expired_time: -1, remain_quota: 0, unlimited_quota: true }],
+        [{ id: 2, name: 'expired', status: 1, expired_time: 100, remain_quota: 0, unlimited_quota: true }],
+        [{ id: 3, name: 'depleted', status: 1, expired_time: -1, remain_quota: 0, unlimited_quota: false }],
+      ]
+      for (const caseRows of unusableCases) {
+        rows = caseRows
+        const h2 = createHarness({ initialCreds: [['OMNIMUX_ACCESS_TOKEN', 'pat-unusable']] })
+        try {
+          const id2 = createIdentity({ store: h2.store, siteBaseUrl: 'https://omnimux.ai', fetcher })
+          const mk2 = createAccountModelKeyService({
+            store: h2.store,
+            identity: id2,
+            siteBaseUrl: 'https://omnimux.ai',
+            catalogGatewayBaseUrl: 'https://api.omnimux.ai',
+            credentials: h2.credentials,
+            env: {},
+            fetcher,
+          })
+          const beforeCreate = createCalls
+          const res = await mk2.resolveChatKey({ verify: false })
+          assert.equal(res.kind, 'no-usable-key')
+          assert.equal(createCalls, beforeCreate)
+        } finally {
+          h2.dispose()
+        }
+      }
+
+      // 403 on POST /api/token/ degrades to no-usable-key and suppresses repeat scans
+      rows = []
+      const h403 = createHarness({ initialCreds: [['OMNIMUX_ACCESS_TOKEN', 'pat-no-write']] })
+      let deniedListCalls = 0
+      let deniedCreateCalls = 0
+      const fetcher403 = async (url, init = {}) => {
+        const target = String(url)
+        if (target.endsWith('/api/user/self')) return jsonRes(200, { success: true, data: { id: 92, username: 'legacy' } })
+        if (target.includes('/api/token/?')) {
+          deniedListCalls += 1
+          return jsonRes(200, { success: true, data: { items: [], total: 0 } })
+        }
+        if (target.endsWith('/api/token/') && init.method === 'POST') {
+          deniedCreateCalls += 1
+          return jsonRes(403, { success: false, message: 'forbidden' })
+        }
+        return jsonRes(404, { success: false })
+      }
+      try {
+        const id403 = createIdentity({ store: h403.store, siteBaseUrl: 'https://omnimux.ai', fetcher: fetcher403 })
+        const mk403 = createAccountModelKeyService({
+          store: h403.store,
+          identity: id403,
+          siteBaseUrl: 'https://omnimux.ai',
+          catalogGatewayBaseUrl: 'https://api.omnimux.ai',
+          credentials: h403.credentials,
+          env: {},
+          fetcher: fetcher403,
+        })
+        const sync403 = createCloudChatRouteSync({
+          modelKeys: mk403,
+          siteBaseUrl: 'https://omnimux.ai',
+          catalogGatewayBaseUrl: 'https://api.omnimux.ai',
+          getCredentials: () => h403.credentials,
+          getSettings: () => h403.settings,
+          getConfigEditor: () => undefined,
+        })
+        const first403 = await sync403.sync({ verify: false })
+        assert.equal(first403.state, 'no-usable-key')
+        assert.equal(deniedCreateCalls, 1)
+        const listAfterFirst = deniedListCalls
+        const second403 = await sync403.syncIfPending()
+        assert.equal(second403.state, 'no-usable-key')
+        assert.equal(deniedListCalls, listAfterFirst)
+        assert.equal(deniedCreateCalls, 1)
+      } finally {
+        h403.dispose()
+      }
+    } finally {
+      h.dispose()
+    }
+  })
 })

@@ -88,6 +88,7 @@ export async function resolveTaskAuth(route, input, accountView) {
     env: input.env,
     store: input.store,
     credentials: input.credentials,
+    ...(input.resolveOfficialApiKey ? { resolveOfficialApiKey: input.resolveOfficialApiKey } : {}),
     allowMissingOfficialKey: typeof resolveGenerationKey === 'function',
   })
   if (typeof resolveGenerationKey !== 'function') return auth
@@ -133,6 +134,7 @@ export async function finishMediaTask(capability, route, input) {
       env: input.env,
       store: input.store,
       credentials: input.credentials,
+      ...(input.resolveOfficialApiKey ? { resolveOfficialApiKey: input.resolveOfficialApiKey } : {}),
     })
     apiKey = auth.apiKey
   }

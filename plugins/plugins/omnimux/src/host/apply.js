@@ -18,6 +18,7 @@ import { parseHubConfig } from '../config.js'
 import { mountDecisions } from '../decisions/mount.js'
 import { createHubEventBus } from '../events/hub-event-bus.js'
 import { createFfmpegResolver } from '../ffmpeg/resolver.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { mountHeadlessSkill } from '../headless/mount.js'
 import { executeOmnimuxAudio } from '../media/audio.js'
 import { createGenerationMapping } from '../media/generation-mapping.js'
@@ -88,13 +89,16 @@ export function apply(ctx, config = {}) {
     credentials: ctx.get?.('credentials'),
     homeDir,
   })
+  // Late-bound after modelSync creation; avoids invoking before initialization while still notifying composer on refresh.
+  let modelSync = null
+  const getCredentials = () => modelSync?.getCredentials?.() ?? ctx.get?.('credentials')
   const identity = createIdentity({ store, siteBaseUrl })
   const modelKeys = createAccountModelKeyService({
     store,
     identity,
     siteBaseUrl,
     catalogGatewayBaseUrl: siteBaseUrl === DEFAULT_SITE ? DEFAULT_MEDIA.providers.omnimux.baseUrl : siteBaseUrl,
-    getCredentials: () => ctx.get?.('credentials'),
+    getCredentials,
   })
   ctx.provide('identity', { status: identity.status, require: identity.require, getSnapshot: identity.getSnapshot })
 
@@ -111,8 +115,6 @@ export function apply(ctx, config = {}) {
   appsStore.maybeRefresh()
 
   const hubEvents = createHubEventBus()
-  // Late-bound after modelSync creation; avoids invoking before initialization while still notifying composer on refresh.
-  let modelSync = null
   const accountCatalog = createAccountCatalog({
     home: homeDir,
     bundledDir: hub.catalog.bundledDir || undefined,
@@ -186,16 +188,55 @@ export function apply(ctx, config = {}) {
   })
   const listCatalog = modelSync.listCatalog
 
-  const resolveOfficialApiKey = () => resolveExplicitOfficialApiKey({
-    env: process.env,
-    credentials: ctx.get?.('credentials'),
-    onCredentialError: (ref, error) => {
-      ctx.logger?.warn?.('omnimux: credential resolve failed', {
-        ref,
-        message: error instanceof Error ? error.message : String(error),
-      })
-    },
-  })
+  const allowedOfficialOrigins = new Set([
+    new URL(siteBaseUrl).origin,
+    new URL(siteBaseUrl === DEFAULT_SITE ? DEFAULT_MEDIA.providers.omnimux.baseUrl : siteBaseUrl).origin,
+  ])
+  const resolveOfficialApiKey = async (options = {}) => {
+    const env = options.env ?? process.env
+    const fromExplicit = await resolveExplicitOfficialApiKey({
+      env,
+      credentials: getCredentials(),
+      onCredentialError: (ref, error) => {
+        ctx.logger?.warn?.('omnimux: credential resolve failed', {
+          ref,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      },
+    })
+    if (fromExplicit) return fromExplicit
+    const candidateBaseUrl = options.baseUrl !== undefined && String(options.baseUrl).trim()
+      ? String(options.baseUrl).trim()
+      : String(env.OMNIMUX_BASE_URL || '').trim()
+    if (candidateBaseUrl) {
+      let targetOrigin = ''
+      try {
+        targetOrigin = new URL(candidateBaseUrl).origin
+      } catch {
+        return undefined
+      }
+      if (!allowedOfficialOrigins.has(targetOrigin)) return undefined
+    }
+    const probe = await modelKeys.resolveChatKey({ autoSelect: false, verify: false, env })
+    if (probe.kind === 'account') return probe.key
+    if (probe.kind === 'signed-out' || probe.kind === 'unavailable') return undefined
+    const NO_USABLE_MESSAGE = '当前 OmniMux 账号没有可用接口密钥（已有密钥可能已停用、过期或额度用尽），请前往控制台启用或新建密钥后重试'
+    if (probe.kind === 'no-usable-key') {
+      throw new OmnimuxError('official-credential-required', NO_USABLE_MESSAGE, { status: 409 })
+    }
+    if (probe.kind === 'missing') {
+      const synced = await modelSync.runCloudChatSync({ mode: 'pending' })
+      if (synced?.state === 'no-usable-key') {
+        throw new OmnimuxError('official-credential-required', NO_USABLE_MESSAGE, { status: 409 })
+      }
+      if (synced?.state === 'signed-out' || synced?.state === 'unavailable') {
+        return undefined
+      }
+      const reprobed = await modelKeys.resolveChatKey({ autoSelect: false, verify: false, env })
+      if (reprobed.kind === 'account') return reprobed.key
+    }
+    return undefined
+  }
   const officialClient = createHubOfficialClient({
     siteBaseUrl,
     identity,
@@ -251,6 +292,7 @@ export function apply(ctx, config = {}) {
     settings: ctx.get?.('settings'),
     readReferenceStorageConfig,
     credentials: ctx.get?.('credentials'),
+    getCredentials,
     getFfmpegResolver: () => ffmpegResolver,
     getNativeFilePicker: () => nativeFilePicker,
     readFfmpegConfig: () => modelSync.readOmnimuxSettings(),
@@ -290,14 +332,24 @@ export function apply(ctx, config = {}) {
     sessionModel: sessionModelPreference,
     readReferenceStorageConfig,
     ffmpegResolver,
+    getCredentials,
+    resolveOfficialApiKey,
   }
   mountMedia(ctx, { kind: 'video', execute: executeOmnimuxVideo, ...mediaDeps })
   mountMedia(ctx, { kind: 'image', execute: executeOmnimuxImage, ...mediaDeps })
   mountMedia(ctx, { kind: 'audio', execute: executeOmnimuxAudio, ...mediaDeps })
   mountAudioVoices(ctx, { gate: hub.gate, jsonOut })
-  mountSpeechToText(ctx, { execute: executeOmnimuxSpeechToText, media: hub.media, gate: hub.gate, store, jsonOut })
+  mountSpeechToText(ctx, {
+    execute: executeOmnimuxSpeechToText,
+    media: hub.media,
+    gate: hub.gate,
+    store,
+    jsonOut,
+    getCredentials,
+    resolveOfficialApiKey,
+  })
   const textCompleteApi = mountTextComplete(ctx, hub, jsonOut, rethrow, {
-    resolveOfficialApiKey: (env) => modelKeys.resolve({ env }),
+    resolveOfficialApiKey: (env) => resolveOfficialApiKey({ env }),
   })
   if (textCompleteApi) {
     mountHeadlessSkill(ctx, { hubEvents, textComplete: textCompleteApi })
@@ -367,6 +419,6 @@ export function apply(ctx, config = {}) {
   mountTweetWriter(ctx, {
     hub,
     siteBaseUrl,
-    resolveApiKey: () => modelKeys.resolve(),
+    resolveApiKey: (options) => resolveOfficialApiKey(options),
   })
 }

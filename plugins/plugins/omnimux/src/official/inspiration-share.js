@@ -326,7 +326,7 @@ export function createInspirationShareApi(deps) {
 
       let apiKey = ''
       try {
-        apiKey = String((await deps.resolveApiKey()) || '').trim()
+        apiKey = String((await deps.resolveApiKey({ baseUrl: deps.siteBaseUrl })) || '').trim()
       } catch {
         apiKey = ''
       }
@@ -379,7 +379,7 @@ export function createInspirationShareApi(deps) {
       if (!id) throw new OmnimuxError('omnimux-share-no-id', '缺少灵感编号，无法生成分享链接')
       let apiKey = ''
       try {
-        apiKey = String((await deps.resolveApiKey()) || '').trim()
+        apiKey = String((await deps.resolveApiKey({ baseUrl: deps.siteBaseUrl })) || '').trim()
       } catch {
         apiKey = ''
       }
@@ -440,7 +440,7 @@ export function createInspirationShareApi(deps) {
 
       let apiKey = ''
       try {
-        apiKey = String((await deps.resolveApiKey()) || '').trim()
+        apiKey = String((await deps.resolveApiKey({ baseUrl: deps.siteBaseUrl })) || '').trim()
       } catch {
         apiKey = ''
       }

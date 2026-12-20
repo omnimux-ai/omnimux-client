@@ -38,7 +38,8 @@ export function mountSpeechToText(ctx, opts) {
         ...req,
         media,
         store,
-        credentials: ctx.get?.('credentials'),
+        credentials: opts.getCredentials?.() ?? ctx.get?.('credentials'),
+        ...(opts.resolveOfficialApiKey ? { resolveOfficialApiKey: opts.resolveOfficialApiKey } : {}),
       })
     },
   }

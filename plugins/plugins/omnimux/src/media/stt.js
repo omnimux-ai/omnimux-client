@@ -101,6 +101,7 @@ export async function executeOmnimuxSpeechToText(input) {
     env: input.env,
     store: input.store,
     credentials: input.credentials,
+    ...(input.resolveOfficialApiKey ? { resolveOfficialApiKey: input.resolveOfficialApiKey } : {}),
   })
   const result = await transcribeSpeechToTextRequest({
     route: { ...route, modelId: guardPlan.modelId },
