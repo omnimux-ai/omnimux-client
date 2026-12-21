@@ -19,7 +19,7 @@
 
 1. 静态与目录契约校验：`character-dimensions.test.js` 验证维度顺序、token 与双语词典全量对齐；`character-filter-catalog.test.js` 验证真实 `cloud-catalog` 中 353/353 数字人覆盖、70 条非数字人省略 `region`、`region.total === 423`、五个 token 筛选结果与计数逐一一致，且 `q: '亚洲'` 搜索可命中并受当前维度收窄。
 2. 网关投影单测：`gateway-catalog.test.js` 验证新网关快照下 `region` 选项按 `亚洲 / 欧美 / 非洲 / 拉美 / 中东` 固定顺序聚合且 `filter?dims=1asia` 正确过滤，旧快照缺 `region` 时自动隐藏。
-3. 真实浏览器验收：在无头 Chromium 挂载真实打包的 `CloudAssetsView.jsx`，覆盖亮/暗双主题及 390px 窄屏，验证展开 `地区` 下拉浮层（无透底、展示 `全部` 与 5 项真实计数）、选中 `亚洲` 后请求带 `dims=1asia` 且胶囊呈反白态 `地区: 亚洲`、点击 `重置筛选` 后恢复。
+3. 端到端与视觉验收：`character-region-filter.e2e.test.js` 分为两项：① 通过 `runStyleDomProbe`（无头 Chromium + 真实 `ASSETS_CSS` + 主题变量夹具）覆盖亮/暗双主题及 390px 窄屏，验证 `地区` 下拉浮层不透底、展示 `全部` 与 5 项真实计数、菜单不越出容器宽度；② 在 JSDOM 中挂载 esbuild 打包的真实 `CloudAssetsView.jsx`（模拟含 `Asia` 的 2 条样本），验证点击 `角色 -> 地区 -> 亚洲` 后请求带 `dims=1asia` 且胶囊呈反白态 `地区: 亚洲`、点击 `重置筛选` 后恢复。
 4. 若撤回 `character-dimensions.js`、`gateway-catalog.js` 或 `cloud-catalog.js` 中的任一处 `region` 支持，对应契约测试与 E2E 断言必须失败。
 
 ## 免调研声明
