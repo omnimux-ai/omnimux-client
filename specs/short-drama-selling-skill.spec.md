@@ -75,17 +75,33 @@
 
 ## 旧标准变更
 
-因新增一方官方货架技能 `sk-omx-short-drama-selling`（官方货架技能总数由 `38` 增至 `39`，探索更多由 `28` 增至 `29`，热门精选 `5` 与新品上市 `5` 保持守恒，`scene-video` 官方成员由 `5` 增至 `6`），同步更新以下既有测试中的目录计数断言与说明注释：
+因新增一方官方货架技能 `sk-omx-short-drama-selling`（官方货架技能总数由 `38` 增至 `39`，探索更多由 `28` 增至 `29`，热门精选 `5` 与新品上市 `5` 保持守恒，`scene-video` 官方成员由 `5` 增至 `6`），同步更新以下既有测试中的目录计数断言与说明注释（每条声明格式严格对齐 `verify-test-standard-declarations.mjs`）：
 
-- `plugins/plugins/omnimux-market/src/client/skill-plaza.js`（注释：`38 -> 39`、`28 -> 29`）
-- `plugins/scripts/generate-featured-skills.test.mjs` :: `GEN-04`（`38 -> 39`）
-- `plugins/scripts/verify-skill-bilingual.test.mjs` :: `GATE-01`、`GATE-03`、`GATE-06`（`38 -> 39`、`38/38 -> 39/39`）
-- `plugins/plugins/omnimux-inspiration/src/explore/skills/skills-tab.test.js` :: `featured-skills-data: 快照文件格式与约束`（`38 -> 39`）
-- `plugins/plugins/omnimux-inspiration/tests/e2e/creatify-skills-library-refactor.e2e.test.mjs` :: `默认呈现全部技能，置顶热门精选(3)、新品上市(6)与探索更多(103)分区`（`28 -> 29`、`38 -> 39`）
-- `plugins/plugins/omnimux-market/src/client/skill-recommendations.test.js`（`38 -> 39`、`28 -> 29`）
-- `plugins/plugins/omnimux-market/src/client/skill-scenario.test.js`（`38 -> 39`）
-- `plugins/plugins/omnimux-market/tests/e2e/market-hot-picks-new-arrivals-5.spec.js`（`38 -> 39`、`28 -> 29`）
-- `plugins/plugins/omnimux-market/tests/e2e/market-creatify-cards.spec.js`（`38 -> 39`）
-- `plugins/plugins/omnimux-market/tests/e2e/sealeap-external-skills.spec.js`（`38 -> 39`）
-- `plugins/plugins/omnimux-market/tests/e2e/social-media-external-skills.spec.js`（`scene-video` 的 `officialCount`: `5 -> 6`）
-- `plugins/plugins/omnimux/tests/e2e/debrand-skills-library.e2e.test.mjs`（`38 -> 39`）
+- `plugins/plugins/omnimux-inspiration/src/explore/skills/skills-tab.test.js` :: `featured-skills-data: 快照文件格式与约束`
+  原断言：`snapshot.skills.length === 38`。理由：新增一方货架技能 `sk-omx-short-drama-selling` 并重算精选快照。新期望：`snapshot.skills.length === 39`，其余格式与 6 场景分类约束不变。
+- `plugins/plugins/omnimux-inspiration/tests/e2e/creatify-skills-library-refactor.e2e.test.mjs` :: `默认呈现全部技能，置顶热门精选(3)、新品上市(6)与探索更多(103)分区`
+  原断言：`exploreCards.length === 28`（5+5+28=38）。理由：新增技能落入「探索更多」分区，热门与新品保持 5+5 守恒。新期望：`exploreCards.length === 29`（5+5+29=39）。
+- `plugins/plugins/omnimux-market/src/client/skill-recommendations.test.js` :: `shipped configuration covers every recommended skill and validates clean`
+  原断言：`config.featuredSkills.length === 38`。理由：`skill-recommendations.json` 纳入 `sk-omx-short-drama-selling`。新期望：`config.featuredSkills.length === 39`，且首页精选仍为其子集。
+- `plugins/plugins/omnimux-market/src/client/skill-scenario.test.js` :: `场景 taxonomy：6 个垂直场景，每个都有成员，36 个技能无未映射孤儿`
+  原断言：`counts.total === 38`。理由：新增官方技能归属 `scene-video`。新期望：`counts.total === 39`，6 个场景均无未映射孤儿。
+- `plugins/plugins/omnimux-market/src/client/skill-scenario.test.js` :: `场景分类栏：全部 + 6 个垂直场景，数量为真实目录计数`
+  原断言：`categories[0].count === 38`。理由：「全部」分类计数来自真实目录。新期望：`categories[0].count === 39`。
+- `plugins/plugins/omnimux-market/tests/e2e/market-creatify-cards.spec.js` :: `buildWorkshopCategories() 返回 6 个垂直场景分类，默认全部`
+  原断言：`cats[0].count === 38`。理由：工坊分类汇总包含新增官方技能。新期望：`cats[0].count === 39`。
+- `plugins/plugins/omnimux-market/tests/e2e/market-hot-picks-new-arrivals-5.spec.js` :: `E2E-3 新品上市专区严格限制为 5 个技能且不与热门精选重叠，总数严格守恒 36`
+  原断言：`items.length === 38` 且探索更多剩余数 `28`。理由：官方技能总数增至 39，热门 5 与新品 5 不变。新期望：`items.length === 39` 且探索更多剩余数 `29`。
+- `plugins/plugins/omnimux-market/tests/e2e/sealeap-external-skills.spec.js` :: `广场「全部」视图严格守恒 36 项，零外部技能泄露；单场景官方置顶在先`
+  原断言：`totalInAll.size === 38`。理由：广场「全部」视图新增 `sk-omx-short-drama-selling`，零外部技能泄露约束不变。新期望：`totalInAll.size === 39`。
+- `plugins/plugins/omnimux/tests/e2e/debrand-skills-library.e2e.test.mjs` :: `验证全量快照与目录中零品牌残留，author均为Official且tags无原厂词汇`
+  原断言：`snapshot.skills.length === 38` 与 `activeSkills.length === 38`。理由：新增一方原创 MIT 技能纳入快照与激活目录。新期望：`snapshot.skills.length === 39` 与 `activeSkills.length === 39`，去品牌化与归属校验不变。
+- `plugins/scripts/generate-featured-skills.test.mjs` :: `GEN-04：真实目录生成的快照仍是 36 条精选 / 6 个场景分类，且与磁盘快照逐字节一致`
+  原断言：`snapshot.skills.length === 38`。理由：从真实目录重算的精选快照增加 1 项。新期望：`snapshot.skills.length === 39`，与磁盘快照逐字节一致。
+- `plugins/scripts/verify-skill-bilingual.test.mjs` :: `GATE-01：市场目录 36/36 官方货架技能双语齐备（门禁验收证据）`
+  原断言：`checked === 38`、`passed === 38` 且格式输出匹配 `/38\/38/`。理由：新增技能双语字段齐全并纳入双语门禁。新期望：`checked === 39`、`passed === 39` 且输出匹配 `/39\/39/`。
+- `plugins/scripts/verify-skill-bilingual.test.mjs` :: `GATE-03（故障注入）：缺失字段被定位到 id 与字段名，且不通过`
+  原断言：`report.checked === 38`。理由：真实目录总技能数增加 1 项。新期望：`report.checked === 39`，故障注入定位行为不变。
+- `plugins/scripts/verify-skill-bilingual.test.mjs` :: `GATE-06：CLI 端到端——正常目录 exit 0，故障目录 exit 1 且不空转`
+  原断言：输出匹配 `/38\/38/`，`report.checked === 38`、`report.passed === 38`。理由：CLI 扫描真实目录总技能数增加 1 项。新期望：输出匹配 `/39\/39/`，`report.checked === 39`、`report.passed === 39`。
+
+其余两处非受阻同步变更：`plugins/plugins/omnimux-market/src/client/skill-plaza.js` 注释更新为 `39` / `29`；`plugins/plugins/omnimux-market/tests/e2e/social-media-external-skills.spec.js` 中 `scene-video` 的 `officialCount` 由 `5` 更新为 `6`。
