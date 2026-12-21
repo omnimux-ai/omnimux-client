@@ -42,7 +42,7 @@
 - 来源：tttg2010/tj-short
 - 固定版本：1cfa9a346161
 - 证据引用：https://github.com/tttg2010/tj-short/blob/1cfa9a346161/docs/methodology.md 与 https://github.com/tttg2010/tj-short/blob/1cfa9a346161/docs/comparison.md
-- 证据等级：source-read / issue-postmortem
+- 证据等级：source-read
 - 许可证核验：MIT；仅吸收方法论原则，未复制任何代码、脚本或示例文案。
 - 借鉴点：吸收「角色/场景/商品道具/电商证据四库先于分镜提示词建立」「多视图设定板用于设计建档、视频直出时改用拆出的洁净单人参考图」「先用 3 个关键镜头试生验证人物与商品再扩量」「商品作为破局证据而非硬广口播」。
 - 不采用及原因：不采用其单一中转站 `salpx` 与 `wan3.0` 硬绑定客户端，以保持模型选择完全由 OmniMux 实时目录驱动。
@@ -53,7 +53,7 @@
 - 来源：gaoxu470638184/drama-commerce 与 anyhui/douyin-drama-commerce-skill
 - 固定版本：db21bab7fdc5 与 aa91b823d88c
 - 证据引用：https://github.com/gaoxu470638184/drama-commerce/blob/db21bab7fdc5/SKILL.md 与 https://github.com/gaoxu470638184/drama-commerce/blob/db21bab7fdc5/references/delivery-checklist.md 与 https://github.com/anyhui/douyin-drama-commerce-skill/blob/aa91b823d88c/references/workflows.md
-- 证据等级：source-read / issue-postmortem
+- 证据等级：source-read
 - 许可证核验：均为 MIT；仅吸收合规分级、成本分层与钩子验证思路，未复制文档原文或脚本。
 - 借鉴点：吸收「输入/证据/假设/待核验」四级事实标注与每句卖点绑定证据编号的前置合规框架、「反精致原生感与成本分级（静态原图合成不烧视频模型）」、「交付附 2 个备选 3 秒开场钩子变体思路」。
 - 不采用及原因：两仓均偏重文稿策划脚手架，缺少可视化画布编排、多模态生成前报价拦截、素材抽检及多轨时间轴成片交付。
@@ -105,3 +105,17 @@
   原断言：输出匹配 `/38\/38/`，`report.checked === 38`、`report.passed === 38`。理由：CLI 扫描真实目录总技能数增加 1 项。新期望：输出匹配 `/39\/39/`，`report.checked === 39`、`report.passed === 39`。
 
 其余两处非受阻同步变更：`plugins/plugins/omnimux-market/src/client/skill-plaza.js` 注释更新为 `39` / `29`；`plugins/plugins/omnimux-market/tests/e2e/social-media-external-skills.spec.js` 中 `scene-video` 的 `officialCount` 由 `5` 更新为 `6`。
+
+## 回归验证
+
+### PR 评审补交触发的 skill-plaza 注释行改动
+
+- 输入范围：PR #1104 内唯一命中产品源码路径的文件 `plugins/plugins/omnimux-market/src/client/skill-plaza.js`（仅第 336 行注释计数 `38/28 -> 39/29`，无可执行代码变更），以及评审整改提交 `ffff0ddcc731` 对 `plugins/plugins/omnimux-market/catalog/skills/short-drama-selling/scripts/validate_drama_selling_plan.mjs` 与目录计数测试的完善。
+- 性质：`skill-plaza.js` 仅同步说明注释，不改变任何运行时逻辑；`short-drama-selling` 校验脚本的 8 类门禁与否定语境边界由 `plugins/plugins/omnimux-market/tests/e2e/short-drama-selling-skill.spec.js` 全量覆盖，货架 39 款守恒由 `plugins/plugins/omnimux-market/tests/e2e/market-hot-picks-new-arrivals-5.spec.js` 等测试覆盖。
+- 覆盖边界：本 PR 为新增一方内置技能的 `feat` 变更而非缺陷修复；`skill-plaza.js` 无可执行逻辑变更，不存在可构造撤回后断言失败的源码回归用例，替代验收为上述双语、目录守恒与校验脚本双向测试全绿。
+
+## 无回归测试声明
+
+### PR 评审补交触发的 skill-plaza 注释行改动
+
+本 PR 为 `feat(market): add built-in short-drama-selling skill` 新增功能变更，仅因评审整改提交 `ffff0ddcc731` 使用了 `fix(market):` 前缀且主提交曾更新 `plugins/plugins/omnimux-market/src/client/skill-plaza.js` 单行注释（`38/28 -> 39/29`）而触发一坑一测试门禁。该源码文件零运行时逻辑改动，无法构造撤回后失败的源码回归；评审整改实际修改的校验脚本与计数断言已由 `plugins/plugins/omnimux-market/tests/e2e/short-drama-selling-skill.spec.js` 与 `plugins/plugins/omnimux-inspiration/tests/e2e/creatify-skills-library-refactor.e2e.test.mjs` 完整覆盖。
