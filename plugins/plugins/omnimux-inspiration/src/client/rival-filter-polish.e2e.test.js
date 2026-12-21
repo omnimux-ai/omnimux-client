@@ -253,6 +253,7 @@ async function runProbe() {
     writeFileSync(page, probePageHtml())
     const out = spawnSync(CHROME_PATH, [
       '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+      '--use-mock-keychain', '--password-store=basic',
       '--window-size=1200,1000', '--virtual-time-budget=8000', '--dump-dom', `file://${page}`,
     ], { encoding: 'utf8', timeout: 120000 })
     const stdout = out.stdout ?? ''
@@ -389,6 +390,7 @@ test('时间线靠左对齐且 hover 不再改变条目背景 (#3565)', () => {
 </script></body></html>`)
     const out = spawnSync(CHROME_PATH, [
       '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+      '--use-mock-keychain', '--password-store=basic',
       '--window-size=1200,900', '--virtual-time-budget=3000', '--dump-dom', `file://${page}`,
     ], { encoding: 'utf8', timeout: 120_000 })
     const stdout = out.stdout || ''
@@ -470,6 +472,7 @@ test('X 原生时间线行无蓝色背景框且行内播放容器不溢出 (#855
 </script></body></html>`)
     const out = spawnSync(CHROME_PATH, [
       '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+      '--use-mock-keychain', '--password-store=basic',
       '--window-size=480,800', '--virtual-time-budget=3000', '--dump-dom', `file://${page}`,
     ], { encoding: 'utf8', timeout: 120_000 })
     const stdout = out.stdout || ''

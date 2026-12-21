@@ -122,7 +122,7 @@ test('success keeps the original JSON and arguments with independent temporary p
   for (const call of calls) {
     assert.equal(call.binary, 'synthetic-chrome')
     assert.equal(call.profile, join(dirname(call.page), 'profile'))
-    assert.deepEqual(call.args, ['--headless=new', '--incognito', `--user-data-dir=${call.profile}`, '--disable-gpu', '--disable-extensions', '--no-first-run', '--no-default-browser-check', '--window-size=1600,800', '--virtual-time-budget=1500', '--dump-dom', `file://${call.page}`])
+    assert.deepEqual(call.args, ['--headless=new', '--incognito', `--user-data-dir=${call.profile}`, '--disable-gpu', '--disable-extensions', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--password-store=basic', '--window-size=1600,800', '--virtual-time-budget=1500', '--dump-dom', `file://${call.page}`])
     assert.deepEqual(call.options, { encoding: 'utf8', timeout: 30000, stdio: ['ignore', call.options.stdio[1], call.options.stdio[2]] })
     assert.equal(call.child.stdout, null, 'measurement comes from owned files, not returned pipe text')
     assert.equal(call.child.stderr, null)

@@ -53,7 +53,7 @@ async function main() {
     const cookieValue = rawCookie.split(';')[0].slice(cookieName.length + 1);
     if (!cookieName || !cookieValue) throw new Error('login-cookie-missing');
     chrome = spawn(findChromePath(), ['--headless=new', '--remote-debugging-port=0', '--no-first-run',
-      '--no-default-browser-check', '--disable-gpu', '--window-size=1440,900', 'about:blank']);
+      '--no-default-browser-check', '--use-mock-keychain', '--password-store=basic', '--disable-gpu', '--window-size=1440,900', 'about:blank']);
     const cdpPort = await new Promise((yes, no) => {
       const timer = setTimeout(() => no(new Error('chrome-start-timeout')), 15000);
       let buffer = '';

@@ -182,6 +182,8 @@ async function launchHeadlessChrome(profileDir) {
     `--user-data-dir=${profileDir}`,
     '--no-first-run',
     '--no-default-browser-check',
+    '--use-mock-keychain',
+    '--password-store=basic',
     '--disable-gpu',
     '--hide-scrollbars',
     '--window-size=1440,900',

@@ -192,6 +192,8 @@ describe('@omnimux/host-kit chrome locator & args', () => {
   it('builds standardized headless args for both basic proxy and hardened airgap modes', () => {
     const basicArgs = buildHeadlessChromeArgs('/tmp/profile-a', { proxyServer: 'http://127.0.0.1:8888' })
     assert.ok(basicArgs.includes('--headless=new'))
+    assert.ok(basicArgs.includes('--use-mock-keychain'))
+    assert.ok(basicArgs.includes('--password-store=basic'))
     assert.ok(basicArgs.includes('--user-data-dir=/tmp/profile-a'))
     assert.ok(basicArgs.includes('--window-size=1440,900'))
     assert.ok(basicArgs.includes('--disable-gpu'))
@@ -213,6 +215,8 @@ describe('@omnimux/host-kit chrome locator & args', () => {
       extraArgs: ['--custom-flag'],
     })
     assert.ok(airgapArgs.includes('--window-size=1080,1920'))
+    assert.ok(airgapArgs.includes('--use-mock-keychain'))
+    assert.ok(airgapArgs.includes('--password-store=basic'))
     assert.ok(airgapArgs.includes('--disable-dev-shm-usage'))
     assert.ok(airgapArgs.includes('--use-gl=angle'))
     assert.ok(airgapArgs.includes('--use-angle=swiftshader'))
