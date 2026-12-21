@@ -755,6 +755,7 @@ export const HUMAN_ARCHETYPES_ATTRIBUTES = {
 
 export const CHARACTER_DIMENSIONS = [
   { id: 'type', zh: '类型', en: 'Type', defaults: ['digital-human'] },
+  { id: 'region', zh: '地区', en: 'Region', defaults: [] },
   { id: 'gender', zh: '性别', en: 'Gender', defaults: [] },
   { id: 'age', zh: '年龄', en: 'Age', defaults: [] },
   { id: 'figure', zh: '体型', en: 'Figure', defaults: [] },
@@ -764,6 +765,34 @@ export const CHARACTER_DIMENSIONS = [
   { id: 'pose', zh: '姿势', en: 'Pose', defaults: ['Frontal'] },
   { id: 'outfit', zh: '服装风格', en: 'Outfit style', defaults: ['Casual/Lifestyle'] },
 ]
+
+const CHARACTER_REGIONS_FILE = join(dirname(fileURLToPath(import.meta.url)), 'character-regions.json')
+/** @type {Record<string, string>} */
+const CHARACTER_REGIONS = existsSync(CHARACTER_REGIONS_FILE)
+  ? JSON.parse(readFileSync(CHARACTER_REGIONS_FILE, 'utf8'))
+  : {}
+
+/**
+ * Insert the curated `region` label directly after `type` when an asset id
+ * carries one, leaving unmapped or non-digital-human rows without the field.
+ * @param {string} id
+ * @param {Record<string, string>} dims
+ * @returns {Record<string, string>}
+ */
+function withCharacterRegion(id, dims) {
+  const region = Object.hasOwn(CHARACTER_REGIONS, id) ? CHARACTER_REGIONS[id] : ''
+  if (!region) return dims
+  /** @type {Record<string, string>} */
+  const out = {}
+  for (const dimension of CHARACTER_DIMENSIONS) {
+    if (dimension.id === 'region') {
+      out.region = region
+      continue
+    }
+    if (Object.hasOwn(dims, dimension.id)) out[dimension.id] = dims[dimension.id]
+  }
+  return out
+}
 
 /** How many 姓名 options the manifest carries, ranked by avatar count. */
 const NAME_OPTION_LIMIT = 40
@@ -848,7 +877,8 @@ const INDUSTRY_SIGNALS = [
 ]
 
 /** The order a dimension's options are listed in, its default last. */
-const DIMENSION_OPTIONS = {
+export const DIMENSION_OPTIONS = {
+  region: ['Asia', 'Europe & America', 'Africa', 'Latin America', 'Middle East'],
   gender: ['Female', 'Male'],
   age: ['Youth', 'Middle-aged'],
   figure: ['Slim', 'Average', 'Curvy'],
@@ -969,7 +999,7 @@ export function dimensionFacetsOf(items) {
       const order = DIMENSION_OPTIONS[dimension.id] ?? []
       options.sort((a, b) => order.indexOf(a.value) - order.indexOf(b.value))
     }
-    return { id: dimension.id, zh: dimension.zh, en: dimension.en, total: values.length, options }
+    return { id: dimension.id, zh: dimension.zh, en: dimension.en, total: items.length, options }
   })
 }
 
@@ -1012,8 +1042,10 @@ export function characterFilterScopes(items) {
   for (const row of items) {
     const dims = row.meta?.dims
     if (!dims || typeof dims !== 'object') continue
-    const values = CHARACTER_DIMENSIONS.map((dimension) => text(/** @type {Record<string, unknown>} */ (dims)[dimension.id]))
-    if (values.some((value) => value === '')) continue
+    const values = CHARACTER_DIMENSIONS
+      .map((dimension) => text(/** @type {Record<string, unknown>} */ (dims)[dimension.id]))
+      .filter((value) => value !== '')
+    if (values.length === 0) continue
     const key = characterFilterKey(values)
     scopes.set(key, (scopes.get(key) ?? 0) + 1)
   }
@@ -1085,9 +1117,9 @@ export function collectCharacter(ctx, add) {
         total: Number(meta.total) || null,
         gender: gender || null,
         scene: scene || null,
-        // The eight professional dimensions, one value each. Kept on the row so
-        // the client can filter a page it already holds without another request.
-        dims: profile.values,
+        // The professional dimensions, one value each (region is curated only
+        // for digital humans). Kept on the row so the client can filter fast.
+        dims: withCharacterRegion(`character${gender ? `-${gender}` : ''}-${shortId(`pippit/${entry.name}`)}`, profile.values),
       },
     }))
   }
@@ -1154,7 +1186,7 @@ export function collectFreeAiAvatars(ctx, add) {
         category: rawCategory,
         index: item.index_num || null,
         duration: Number(item.audio_duration_seconds) || null,
-        dims: {
+        dims: withCharacterRegion(`character-${subCategory}-${shortId(`free-ai-avatars/${item.id}`)}`, {
           type: isHuman ? 'digital-human' : rawCategory,
           gender: assignedDims.gender,
           age: assignedDims.age,
@@ -1164,7 +1196,7 @@ export function collectFreeAiAvatars(ctx, add) {
           scene: assignedDims.scene,
           pose: assignedDims.pose,
           outfit: assignedDims.outfit,
-        },
+        }),
       },
     }))
   }

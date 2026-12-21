@@ -189,15 +189,19 @@ function projectSnapshot(data, origin, bundledManifest) {
       id: sub.id, zh: sub.zh, en: sub.en, ...counts(category.id + '/' + sub.id),
     })),
     ...(category.id === 'character' && dimensions.length ? {
-      dimensions: dimensions.map(({ id, zh, en }) => {
+      dimensions: dimensions.map(({ id, zh, en, options: canonicalOptions = [] }) => {
         const byValue = new Map()
         for (const row of characters) {
           const value = row.meta?.dims?.[id]
           if (typeof value === 'string' && value) byValue.set(value, (byValue.get(value) ?? 0) + 1)
         }
+        const order = new Map(canonicalOptions.map((option, index) => [option?.value, index]))
+        const options = [...byValue]
+          .map(([value, total]) => ({ value, total }))
+          .sort((a, b) => (order.get(a.value) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.value) ?? Number.MAX_SAFE_INTEGER))
         return {
           id, zh, en, total: characters.length,
-          options: [...byValue].map(([value, total]) => ({ value, total })),
+          options,
         }
       }),
     } : {}),

@@ -208,7 +208,7 @@ OmniMux ships with a **6,382-item built-in public cloud asset catalog** directly
 
 | Category | Built-in Items | Sub-Categories & Key Highlights |
 | --- | :---: | --- |
-| **Characters & Digital Humans** | **423** | **353 Digital Humans** filterable across **9 dimensions** (Type, Gender, Age, Figure, Name, Industry, Scene, Pose, Outfit Style), plus Meme (25), Fantasy (25), and Animal (20) characters |
+| **Characters & Digital Humans** | **423** | **353 Digital Humans** filterable across **10 dimensions** (Type, Region, Gender, Age, Figure, Name, Industry, Scene, Pose, Outfit Style), plus Meme (25), Fantasy (25), and Animal (20) characters |
 | **Real-World Scenes** | **3,396** | Leisure (1,051), Nature (538), City Streets (511), Travel & Car (504), Indoor Living (449), and Workplace (343) environments |
 | **Product & Commerce Props** | **940** | Books & Stationery (488), 3C Digital (172), Food & Drinks (124), Beauty & Care (114), and Instruments & Toys (42) |
 | **Hooks & Video Materials** | **855** | **705 First-3-Second Viral Hooks** and **150 Dynamic Green-Screen Clips** ready for drop-in openings |
@@ -216,10 +216,10 @@ OmniMux ships with a **6,382-item built-in public cloud asset catalog** directly
 | **Visual Style Packs** | **151** | Live Action (35), 2D Anime (35), 3D Render (35), Mood & Tone (35), Photography (7), and Traditional Art (4) |
 
 <p align="center">
-  <img src="docs/readme/ui/omnimux-cloud-digital-humans.jpg" width="100%" alt="OmniMux Built-in Cloud Digital Humans — 353+ digital humans with 9-dimension filters, live video audition, one-click save to local, and attach to chat">
+  <img src="docs/readme/ui/omnimux-cloud-digital-humans.jpg" width="100%" alt="OmniMux Built-in Cloud Digital Humans — 353+ digital humans with 10-dimension filters, live video audition, one-click save to local, and attach to chat">
 </p>
 <p align="center">
-  <sub><strong>Built-in Digital Humans (Public → Characters):</strong> Filter 353+ realistic speaking avatars across 9 attributes, audition on hover, save to local library, or send straight to Agent chat.</sub>
+  <sub><strong>Built-in Digital Humans (Public → Characters):</strong> Filter 353+ realistic speaking avatars across 10 attributes, audition on hover, save to local library, or send straight to Agent chat.</sub>
 </p>
 
 <table width="100%">

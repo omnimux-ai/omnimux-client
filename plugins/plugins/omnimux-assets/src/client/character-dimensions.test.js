@@ -47,10 +47,10 @@ describe('The character dimensions are the builder\u2019s dimensions, in the bui
     assert.deepEqual([...CHARACTER_DIMENSION_IDS], built)
   })
 
-  it('keeps 姓名 between 体型 and 行业', () => {
+  it('keeps 地区 between 类型 and 性别 and 姓名 between 体型 and 行业', () => {
     assert.deepEqual(
       [...CHARACTER_DIMENSION_IDS],
-      ['type', 'gender', 'age', 'figure', 'name', 'industry', 'scene', 'pose', 'outfit'],
+      ['type', 'region', 'gender', 'age', 'figure', 'name', 'industry', 'scene', 'pose', 'outfit'],
     )
   })
 
@@ -193,8 +193,9 @@ describe('Chip labels come from the dictionary, the catalog label is the fallbac
 })
 
 describe('Both dictionaries carry every dimension and every option', () => {
-  const DIMENSION_TITLES = ['gender', 'age', 'figure', 'name', 'industry', 'scene', 'pose', 'outfit']
+  const DIMENSION_TITLES = ['region', 'gender', 'age', 'figure', 'name', 'industry', 'scene', 'pose', 'outfit']
   const OPTION_KEYS = [
+    'asia', 'europe_america', 'africa', 'latin_america', 'middle_east',
     'female', 'male', 'youth', 'middle', 'slim', 'average', 'curvy',
     'marketing', 'beauty', 'podcast', 'gaming', 'education', 'lifestyle',
     'car', 'living', 'bedroom', 'outdoor', 'bathroom', 'office', 'kitchen', 'cafe', 'indoor',
@@ -203,9 +204,9 @@ describe('Both dictionaries carry every dimension and every option', () => {
     'casual', 'fashion', 'business', 'holiday',
   ]
 
-  it('titles all eight dimensions in Chinese and English', () => {
-    const expectedZh = ['性别', '年龄', '体型', '姓名', '行业', '场景', '姿势', '服装风格']
-    const expectedEn = ['Gender', 'Age', 'Figure', 'Name', 'Industry', 'Scene', 'Pose', 'Outfit style']
+  it('titles all nine non-type dimensions in Chinese and English', () => {
+    const expectedZh = ['地区', '性别', '年龄', '体型', '姓名', '行业', '场景', '姿势', '服装风格']
+    const expectedEn = ['Region', 'Gender', 'Age', 'Figure', 'Name', 'Industry', 'Scene', 'Pose', 'Outfit style']
     DIMENSION_TITLES.forEach((id, index) => {
       assert.equal(zh[`dim.${id}`], expectedZh[index])
       assert.equal(en[`dim.${id}`], expectedEn[index])
