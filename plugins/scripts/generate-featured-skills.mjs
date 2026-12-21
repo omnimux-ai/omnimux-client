@@ -31,7 +31,7 @@ export const PINNED_TOP_SKILL_IDS = [
   'sk-omx-replicate-viral-video',
   'sk-omx-create-selling-video',
   'sk-omx-video-hook-analysis',
-  'sk-omx-reverse-video-prompt',
+  'sk-omx-short-drama-selling',
   'sk-omx-replicate-carousel',
   'sk-omx-stickman-video-director',
   'sk-omx-shoppable-carousel',
