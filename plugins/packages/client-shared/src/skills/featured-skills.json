@@ -846,6 +846,36 @@
       }
     },
     {
+      "id": "sk-omx-short-drama-selling",
+      "title": "短剧带货创作",
+      "titleZh": "短剧带货创作",
+      "titleEn": "Short-Drama Selling Video",
+      "summary": "用冲突反转短剧自然植入商品卖点，联动画布分镜与剪辑原图叠层出片",
+      "summaryZh": "用冲突反转短剧自然植入商品卖点，联动画布分镜与剪辑原图叠层出片",
+      "summaryEn": "Script conflict-driven short-drama ads with grounded product proof, canvas DAG storyboards, and Clip product overlays.",
+      "category": "video-ads",
+      "scenario": "scene-video",
+      "tags": [
+        "视频创作",
+        "短剧漫剧",
+        "电商",
+        "AIGC 创作"
+      ],
+      "cover": "catalog/covers/skills/skill-card-12.webp",
+      "avatar": "",
+      "badge": "",
+      "skill": "short-drama-selling",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 12,
+      "coverFile": "skill-card-12.webp",
+      "downloads": 170,
+      "sourceRef": {
+        "repo": "",
+        "path": "catalog/skills/short-drama-selling"
+      }
+    },
+    {
       "id": "sk-omx-skill-creator",
       "title": "创建自定义技能",
       "titleZh": "创建自定义技能",
@@ -1108,7 +1138,7 @@
     {
       "id": "scene-video",
       "title": "视频创作",
-      "count": 5
+      "count": 6
     },
     {
       "id": "scene-replicate",

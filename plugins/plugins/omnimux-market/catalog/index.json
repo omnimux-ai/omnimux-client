@@ -1864,6 +1864,53 @@
       "scenario": "scene-replicate"
     },
     {
+      "id": "sk-omx-short-drama-selling",
+      "tab": "skills",
+      "kind": "skill",
+      "title": "短剧带货创作",
+      "subtitle": "视频创作",
+      "summary": "用冲突反转短剧自然植入商品卖点，联动画布分镜与剪辑原图叠层出片",
+      "category": "video-ads",
+      "tags": [
+        "视频创作",
+        "短剧漫剧",
+        "电商",
+        "AIGC 创作"
+      ],
+      "skill": "short-drama-selling",
+      "source": {
+        "type": "bundled",
+        "path": "catalog/skills/short-drama-selling"
+      },
+      "recommended": true,
+      "downloads": 170,
+      "cover": {
+        "asset": "catalog/covers/skills/skill-card-12.webp",
+        "alt": "短剧带货创作"
+      },
+      "titleZh": "短剧带货创作",
+      "titleEn": "Short-Drama Selling Video",
+      "summaryZh": "用冲突反转短剧自然植入商品卖点，联动画布分镜与剪辑原图叠层出片",
+      "summaryEn": "Script conflict-driven short-drama ads with grounded product proof, canvas DAG storyboards, and Clip product overlays.",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 12,
+      "coverFile": "skill-card-12.webp",
+      "badge": "",
+      "installFlow": "session-guide",
+      "sessionPrefill": "/short-drama-selling\n请运行 短剧带货创作 (Short-Drama Selling Video) 技能，结合我的商品真源策划短剧带货方案，并在工作流画布与剪辑工坊落地成片。",
+      "homeCover": {
+        "asset": "catalog/covers/skills/skill-card-12.webp",
+        "alt": "短剧带货创作"
+      },
+      "author": "OmniMux",
+      "origin": "first-party",
+      "license": "MIT",
+      "owner": "omnimux-market",
+      "installType": "marketplace",
+      "scenario": "scene-video"
+    },
+    {
       "id": "exp-ad-creative-strategist",
       "tab": "experts",
       "kind": "expert",
