@@ -2,7 +2,7 @@
 
 ## 目标与范围
 
-1. 新增一方内置货架技能 `short-drama-selling`（中文名：`短剧带货创作` / 英文名：`Short-Drama Selling Video`，目录 ID：`sk-omx-short-drama-selling`），登记至 `plugins/plugins/omnimux-market/catalog/index.json` 的「视频创作（`scene-video`）」探索区（官方货架技能总数由 `38` 增至 `39`，保持热门精选 `5` 与新品上市 `5` 守恒，探索更多由 `28` 增至 `29`，`scene-video` 官方数由 `5` 增至 `6`）。
+1. 新增一方内置货架技能 `short-drama-selling`（中文名：`短剧带货创作` / 英文名：`Short-Drama Selling Video`，目录 ID：`sk-omx-short-drama-selling`），登记至 `plugins/plugins/omnimux-market/catalog/index.json` 的「视频创作（`scene-video`）」热门精选，替换 `sk-omx-reverse-video-prompt`（官方货架技能总数由 `38` 增至 `39`，保持热门精选 `5` 与新品上市 `5` 守恒，探索更多由 `28` 增至 `29`，`scene-video` 官方数由 `5` 增至 `6`）。
 2. 首发范围聚焦两种可扩展模式：
    - **模式 A（`drama-long`）**：45–75 秒、10–14 镜的后置植入反转短剧，前 50% 镜头严禁硬广推销品牌名、价格或促销口播，商品以破局证据或关键道具形式登场。
    - **模式 B（`feed-short`）**：15–30 秒、4–7 镜的信息流短平快剧情反转带货广告，以场景错位或情绪反转切入并在尾帧收束购买理由。
@@ -105,6 +105,9 @@
   原断言：输出匹配 `/38\/38/`，`report.checked === 38`、`report.passed === 38`。理由：CLI 扫描真实目录总技能数增加 1 项。新期望：输出匹配 `/39\/39/`，`report.checked === 39`、`report.passed === 39`。
 
 其余两处非受阻同步变更：`plugins/plugins/omnimux-market/src/client/skill-plaza.js` 注释更新为 `39` / `29`；`plugins/plugins/omnimux-market/tests/e2e/social-media-external-skills.spec.js` 中 `scene-video` 的 `officialCount` 由 `5` 更新为 `6`。
+
+- `plugins/plugins/omnimux-market/tests/e2e/short-drama-selling-skill.spec.js` :: `short-drama-selling: 货架注册、推荐清单、精选快照与 create-selling-video 分工一致`
+  原断言：`item.isHot === false`。理由：按运营配置将 `sk-omx-short-drama-selling` 提升为热门精选并取消 `sk-omx-reverse-video-prompt` 的热门精选，热门精选维持 5 款守恒。新期望：`sk-omx-short-drama-selling` 为 `isHot === true`、`badge === 'HOT'` 且含「热门精选」标签，`sk-omx-reverse-video-prompt` 为 `isHot === false`、`badge === ''` 且不含「热门精选」标签。
 
 ## 回归验证
 
