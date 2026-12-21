@@ -146,6 +146,8 @@ export async function launchExtensionBrowser(options = {}) {
     `--user-data-dir=${profileDir}`,
     `--load-extension=${extensionDir}`,
     `--disable-extensions-except=${extensionDir}`,
+    '--use-mock-keychain',
+    '--password-store=basic',
     `about:blank`,
   ]
   if (/for Testing/i.test(chromePath)) args.splice(5, 0, '--enable-unsafe-extension-debugging')

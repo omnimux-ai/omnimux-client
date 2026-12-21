@@ -221,6 +221,8 @@ export function runStyleDomProbe({ name, styles, html, measure, viewportHeight =
         '--disable-extensions',
         '--no-first-run',
         '--no-default-browser-check',
+        '--use-mock-keychain',
+        '--password-store=basic',
         `--window-size=1600,${viewportHeight}`,
         '--virtual-time-budget=1500',
         '--dump-dom',

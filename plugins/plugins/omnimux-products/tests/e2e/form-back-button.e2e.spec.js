@@ -434,6 +434,8 @@ describe('ProductFormPage breadcrumb back button clickability E2E', () => {
         `--user-data-dir=${profileDir}`,
         '--no-first-run',
         '--no-default-browser-check',
+        '--use-mock-keychain',
+        '--password-store=basic',
         '--disable-gpu',
         '--window-size=1280,800',
         'about:blank',

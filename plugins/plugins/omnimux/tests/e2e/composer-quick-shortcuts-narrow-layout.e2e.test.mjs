@@ -289,6 +289,7 @@ async function startChrome(chromePath) {
   const profileDir = mkdtempSync(join(tmpdir(), 'omx-narrow-layout-chrome-'))
   const chrome = spawn(chromePath, [
     '--headless=new', '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
+    '--use-mock-keychain', '--password-store=basic',
     '--disable-gpu', `--user-data-dir=${profileDir}`,
     `--window-size=${SWEEP.from},${VIEWPORT_HEIGHT}`, 'about:blank',
   ], { stdio: ['ignore', 'pipe', 'pipe'] })

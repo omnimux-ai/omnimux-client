@@ -179,6 +179,8 @@ async function launchChrome(profileDir) {
     `--user-data-dir=${profileDir}`,
     '--no-first-run',
     '--no-default-browser-check',
+    '--use-mock-keychain',
+    '--password-store=basic',
     '--disable-gpu',
     '--hide-scrollbars',
     '--window-size=920,820',

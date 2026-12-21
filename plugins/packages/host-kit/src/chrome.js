@@ -333,6 +333,8 @@ export function buildHeadlessChromeArgs(userDataDir, opts = {}) {
     `--user-data-dir=${userDataDir}`,
     '--no-first-run',
     '--no-default-browser-check',
+    '--use-mock-keychain',
+    '--password-store=basic',
     '--disable-extensions',
     '--disable-sync',
     '--disable-background-networking',

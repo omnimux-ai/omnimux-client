@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: 58e36bda171fe8b3675dd15a3b5f36f9fe626a3336c7d7d35ce8b68e04aaddd6
+// Generated from @omnimux/host-kit; source-sha256: 73f71a205c88396b0fd15e42a757532f648ee159792db8a9aa711571b37765d1
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -1207,6 +1207,8 @@ function buildHeadlessChromeArgs(userDataDir, opts = {}) {
     `--user-data-dir=${userDataDir}`,
     "--no-first-run",
     "--no-default-browser-check",
+    "--use-mock-keychain",
+    "--password-store=basic",
     "--disable-extensions",
     "--disable-sync",
     "--disable-background-networking",

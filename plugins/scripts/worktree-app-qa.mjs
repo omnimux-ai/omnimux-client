@@ -656,7 +656,7 @@ async function driveRealBrowser({ origin, cookie, evidenceDir, seededWorkspace, 
     fs.chmodSync(privateDir, 0o700);
     chrome = spawn(chromePath, [
       '--headless=new', '--remote-debugging-port=0', '--no-first-run',
-      `--user-data-dir=${privateDir}`, '--no-default-browser-check', '--disable-gpu', '--window-size=1280,800',
+      `--user-data-dir=${privateDir}`, '--no-default-browser-check', '--use-mock-keychain', '--password-store=basic', '--disable-gpu', '--window-size=1280,800',
       '--enable-logging=stderr', '--v=0',
       'about:blank',
     ], { env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: privateDir, TMPDIR: privateDir }, stdio: ['ignore', 'ignore', 'pipe'] });

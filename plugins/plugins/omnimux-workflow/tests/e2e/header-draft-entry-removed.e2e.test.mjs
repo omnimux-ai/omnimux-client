@@ -62,7 +62,7 @@ test('#3619 顶栏不再渲染「检查生成输入」，画布与顶栏控件�
     assert.equal(ready, true, '画布 harness 必须在超时前就绪');
 
     chrome = spawn(findChromePath(), ['--headless=new', '--remote-debugging-port=0', '--no-first-run',
-      '--no-default-browser-check', '--disable-gpu', '--window-size=1440,900', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+      '--no-default-browser-check', '--use-mock-keychain', '--password-store=basic', '--disable-gpu', '--window-size=1440,900', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
     const cdpPort = await new Promise((yes, no) => {
       const timer = setTimeout(() => no(new Error('chrome-start-timeout')), 20000);
       let buffer = '';

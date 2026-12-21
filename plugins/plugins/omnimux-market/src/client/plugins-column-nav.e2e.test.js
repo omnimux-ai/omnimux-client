@@ -190,6 +190,8 @@ window.__cdpRender({
     '--disable-gpu',
     '--no-first-run',
     '--no-default-browser-check',
+    '--use-mock-keychain',
+    '--password-store=basic',
     '--disable-dev-shm-usage',
     '--remote-debugging-port=0',
     `--user-data-dir=${userDataDir}`,

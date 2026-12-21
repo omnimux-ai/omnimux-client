@@ -214,6 +214,8 @@ export async function runCdpMediaProbe({ name, styles, html, steps, timeoutMs = 
       '--incognito',
       '--no-first-run',
       '--no-default-browser-check',
+      '--use-mock-keychain',
+      '--password-store=basic',
       '--hide-scrollbars',
       '--window-size=1280,800',
       `--user-data-dir=${profileDir}`,
