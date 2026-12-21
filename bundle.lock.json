@@ -24,7 +24,7 @@
       "version": "0.2.6",
       "path": "plugins/plugins/omnimux-assets",
       "spec": "link:../../plugins/plugins/omnimux-assets",
-      "contentHash": "sha256:99cb372f2ac762d011f578e23d81f15ec1a3dd78535f4c861a8f5ba0ea75eea5"
+      "contentHash": "sha256:11fdca07675932e359397affb84b396b94ccc84f5418831bcbbc6a91bca6cd6b"
     },
     {
       "name": "omnimux-bots",

@@ -25,3 +25,18 @@
 ## 免调研声明
 
 本改动属于既有 `omnimux-assets` 角色筛选栏（基准提交 `fc6196f81` 中的 `plugins/plugins/omnimux-assets/src/client/character-dimensions.js` 与 `plugins/plugins/omnimux-assets/scripts/build-cloud-assets-catalog.mjs`）上的 L2-Light 向后兼容增量扩展，沿用既有 `meta.dims` 架构、`1<slug>` 查询 token 与 `dsh-ui-kit` 下拉胶囊交互，不引入新依赖、新组件体系、新路由或破坏性协议变更，故跳过外部开源项目对标调研。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-assets/src/client/character-dimensions.test.js` :: `keeps 姓名 between 体型 and 行业`
+  - 原断言：断言 9 维顺序 `['type', 'gender', 'age', 'figure', 'name', 'industry', 'scene', 'pose', 'outfit']`。
+  - 修改理由：按需求在 `type` 与 `gender` 之间新增第 10 维 `region`（地区），同时保留 `name` 位于 `figure` 与 `industry` 之间。
+  - 新期望证据：重命名为 `keeps 地区 between 类型 and 性别 and 姓名 between 体型 and 行业` 并断言 10 维完整顺序。
+- `plugins/plugins/omnimux-assets/src/client/character-dimensions.test.js` :: `titles all eight dimensions in Chinese and English`
+  - 原断言：断言 8 个非 `type` 维度的中英文标题列表。
+  - 修改理由：新增 `region` 维度及其 `Asia` / `Europe & America` / `Africa` / `Latin America` / `Middle East` 选项双语标题。
+  - 新期望证据：重命名为 `titles all nine non-type dimensions in Chinese and English` 并断言 9 个非 `type` 维度与新增 5 项地区选项的中英文文案。
+- `plugins/plugins/omnimux-assets/src/client/character-filter-catalog.test.js` :: `records the eight values on each character row`
+  - 原断言：要求全部 423 行 `meta.dims` 键集合固定等于旧 9 维且非空。
+  - 修改理由：`region` 仅标注 353 位人类数字人（`type === 'digital-human'`），70 位非人类角色（动物拟人 / 奇幻世界 / 流行网梗）须显式省略 `region` 以免误归属。
+  - 新期望证据：断言 353 位数字人含全部 10 维键且非空，70 位非数字人含其余 9 维键且显式 `Object.hasOwn(row.meta.dims, 'region') === false`；运行 `node --test plugins/plugins/omnimux-assets/src/client/character-filter-catalog.test.js` 18/18 通过。
