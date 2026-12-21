@@ -1,0 +1,297 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://omnimux.dev/schemas/short-drama-selling/drama-selling-plan.schema.json",
+  "title": "OmniMux Short-Drama Selling Plan",
+  "description": "Machine-readable contract shared across briefing, scripting, validation, workflow canvas DAG orchestration, and Clip multi-track assembly for short-drama commerce videos.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "mode",
+    "archetypeId",
+    "language",
+    "aspectRatio",
+    "targetPlatform",
+    "audioRoute",
+    "nativeAudioTimbreNotice",
+    "product",
+    "evidence",
+    "subjects",
+    "shots",
+    "canvasPlan",
+    "clipPlan"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["drama-long", "feed-short"]
+    },
+    "archetypeId": {
+      "type": "string",
+      "minLength": 2,
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "language": {
+      "type": "string",
+      "enum": ["zh", "en"]
+    },
+    "aspectRatio": {
+      "type": "string",
+      "enum": ["9:16", "16:9", "3:4"]
+    },
+    "targetPlatform": {
+      "type": "string",
+      "minLength": 1
+    },
+    "audioRoute": {
+      "type": "string",
+      "enum": ["native-av", "unified-dub", "voiceover-broll"]
+    },
+    "nativeAudioTimbreNotice": {
+      "type": "boolean"
+    },
+    "product": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "brand", "category", "referenceImages", "sellingPoints", "forbiddenClaims"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "brand": { "type": "string", "minLength": 1 },
+        "category": { "type": "string", "minLength": 1 },
+        "productId": { "type": "string" },
+        "priceCueTerms": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "referenceImages": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "sellingPoints": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "text", "evidenceIds"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "text": { "type": "string", "minLength": 1 },
+              "evidenceIds": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        },
+        "forbiddenClaims": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "claim", "source", "verified"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "claim": { "type": "string", "minLength": 1 },
+          "source": { "type": "string", "minLength": 1 },
+          "verified": { "type": "boolean" }
+        }
+      }
+    },
+    "subjects": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["roles", "scenes", "productProps", "proofObjects"],
+      "properties": {
+        "roles": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "identityAnchor"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "name": { "type": "string", "minLength": 1 },
+              "roleType": { "type": "string" },
+              "identityAnchor": { "type": "string", "minLength": 8 },
+              "wardrobe": { "type": "string" },
+              "voiceProfileId": { "type": "string" },
+              "isMinor": { "type": "boolean" },
+              "assetId": { "type": "string" },
+              "referenceImage": { "type": "string" }
+            }
+          }
+        },
+        "scenes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "anchorDescription"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "name": { "type": "string", "minLength": 1 },
+              "anchorDescription": { "type": "string", "minLength": 6 },
+              "lightingTone": { "type": "string" },
+              "timeOfDay": { "type": "string" },
+              "assetId": { "type": "string" }
+            }
+          }
+        },
+        "productProps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "appearanceLock"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "name": { "type": "string", "minLength": 1 },
+              "appearanceLock": { "type": "string", "minLength": 4 },
+              "sizeRatioNote": { "type": "string" },
+              "handlingRule": { "type": "string" },
+              "mustNotChange": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            }
+          }
+        },
+        "proofObjects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "evidenceId"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "name": { "type": "string", "minLength": 1 },
+              "evidenceId": { "type": "string", "minLength": 1 },
+              "overturnsMisunderstanding": { "type": "string" },
+              "visualDescription": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "shots": {
+      "type": "array",
+      "minItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "shotId",
+          "act",
+          "durationSec",
+          "roleIds",
+          "sceneId",
+          "productMode",
+          "productFidelity",
+          "hasVisibleLipSync",
+          "dialogue",
+          "imagePrompt",
+          "videoPrompt",
+          "evidenceIds"
+        ],
+        "properties": {
+          "shotId": { "type": "string", "minLength": 1 },
+          "act": {
+            "type": "string",
+            "enum": ["hook", "tension", "reversal", "bridge", "proof", "ending"]
+          },
+          "shotSize": { "type": "string" },
+          "cameraMove": { "type": "string" },
+          "durationSec": { "type": "number", "minimum": 1, "maximum": 30 },
+          "roleIds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "sceneId": { "type": "string", "minLength": 1 },
+          "productMode": {
+            "type": "string",
+            "enum": ["none", "prop_ambient", "proof_reveal", "hard_sell", "cta"]
+          },
+          "productFidelity": {
+            "type": "string",
+            "enum": ["none", "real_overlay_corner", "real_overlay_full", "real_footage", "i2v_anchored"]
+          },
+          "hasVisibleLipSync": { "type": "boolean" },
+          "dialogue": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["speaker", "text", "isVoiceover"],
+              "properties": {
+                "speaker": { "type": "string" },
+                "text": { "type": "string", "minLength": 1 },
+                "isVoiceover": { "type": "boolean" },
+                "emotion": { "type": "string" }
+              }
+            }
+          },
+          "imagePrompt": { "type": "string", "minLength": 1 },
+          "videoPrompt": { "type": "string", "minLength": 1 },
+          "evidenceIds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "isPilot": { "type": "boolean" }
+        }
+      }
+    },
+    "canvasPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workspaceTitle", "pilotShotIds", "maxParallel"],
+      "properties": {
+        "workspaceTitle": { "type": "string", "minLength": 1 },
+        "pilotShotIds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "maxParallel": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "maxPoints": { "type": "number", "minimum": 0 },
+        "tableNodeTitles": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "clipPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deliverSubtitled", "deliverClean", "preserveDramaticPauses", "bgmEnabled"],
+      "properties": {
+        "deliverSubtitled": { "type": "boolean" },
+        "deliverClean": { "type": "boolean" },
+        "preserveDramaticPauses": { "type": "boolean" },
+        "bgmEnabled": { "type": "boolean" },
+        "hookAbVariants": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

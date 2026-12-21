@@ -1,0 +1,22 @@
+display-name-zh: 短剧带货创作
+version: 1.0.0
+tag-en: "Video Creation / Short-Drama Commerce"
+tag-cn: "视频创作 / 短剧带货"
+complete-tags-en:
+  - "Video Creation"
+  - "Short Drama"
+  - "E-Commerce"
+complete-tags-cn:
+  - "视频创作"
+  - "短剧漫剧"
+  - "电商"
+summary-en: "Script conflict-driven short-drama ads with grounded product proof, canvas DAG storyboards, and Clip product overlays."
+summary-cn: "用冲突反转短剧自然植入商品卖点，联动画布分镜与剪辑原图叠层出片"
+desc-en: "End-to-end OmniMux built-in workflow for short-drama commerce videos across two extensible modes: Mode A (45-75s delayed-reveal twist mini-dramas) and Mode B (15-30s fast scenario-mismatch feed ads). Combines grounded product facts and compliance ledgers, reusable four-subject libraries, a zero-dependency pre-generation validator, four-column workflow canvas Swimlane DAG orchestration with dry-run quoting and 3-shot pilot runs, and Clip multi-track real product image overlays with dual-version subtitle/clean export."
+desc-cn: "面向内容电商与短视频投放团队的一方内置短剧带货工作流，首发覆盖模式 A（45-75 秒后置植入反转短剧）与模式 B（15-30 秒信息流短平快错位反转广告），并采用可扩展的数据化原型结构。串联商品事实证据台账、合规预检脚本、四主体跨剧资产库、无限画布 .htable 分镜表与四列 DAG 编排、生前报价与三镜黄金试生，以及剪辑工坊真实商品原图叠层、客观质检与带字幕/无字幕双版本交付。"
+cover: ""
+author-en: "OmniMux Team"
+author-cn: "OmniMux 团队"
+origin: first-party
+license: MIT
+owner: omnimux-market
