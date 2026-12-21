@@ -21,6 +21,7 @@
     "cloud-catalog",
     "scripts/build-client.mjs",
     "scripts/build-cloud-assets-catalog.mjs",
+    "scripts/character-regions.json",
     "locale",
     "cordis.patch.yml",
     "README.md",

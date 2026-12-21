@@ -21,7 +21,9 @@ const character = manifest.categories.find((row) => row.id === 'character')
 const index = JSON.parse(readFileSync(join(catalogDir, 'index.json'), 'utf8'))
 const characterRows = index.filter((row) => row.category === 'character')
 
-const DIMENSION_IDS = ['type', 'gender', 'age', 'figure', 'name', 'industry', 'scene', 'pose', 'outfit']
+const DIMENSION_IDS = ['type', 'region', 'gender', 'age', 'figure', 'name', 'industry', 'scene', 'pose', 'outfit']
+const DIGITAL_HUMAN_ONLY_DIMS = new Set(['region'])
+const REGION_VALUES = ['Asia', 'Europe & America', 'Africa', 'Latin America', 'Middle East']
 
 /** The wire token for one option value, mirrored from the build script. */
 const token = (value) => `1${String(value).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(/-/g, '_')}`
@@ -49,9 +51,18 @@ describe('The character catalog publishes its eight dimensions', () => {
   it('partitions the same rows on every dimension whose options are exhaustive', () => {
     for (const dimension of character.dimensions) {
       assert.ok(dimension.options.length > 0, `${dimension.id} must offer at least one option`)
-      // 姓名 is the one open list: it is capped at the most-used names, so its
-      // options describe a subset of the rows rather than all of them.
+      // 姓名 is an open list capped at the most-used names, and 地区 covers the
+      // 353 digital humans while omitting non-human personas.
       if (dimension.id === 'name') continue
+      if (dimension.id === 'region') {
+        assert.deepEqual(dimension.options.map((option) => option.value), REGION_VALUES)
+        const digitalHumans = characterRows.filter((row) => row.meta.dims.type === 'digital-human').length
+        const sum = dimension.options.reduce((total, option) => total + option.total, 0)
+        assert.equal(sum, digitalHumans, 'region options must sum to all digital-human rows')
+        assert.equal(dimension.total, character.total, 'region total must match all character rows for 全部')
+        for (const option of dimension.options) assert.ok(option.total > 0, `${option.value} must have >0 rows`)
+        continue
+      }
       const sum = dimension.options.reduce((total, option) => total + option.total, 0)
       assert.equal(sum, character.total, `${dimension.id} options must sum to the category total`)
     }
@@ -86,9 +97,13 @@ describe('The character catalog publishes its eight dimensions', () => {
     assert.equal(characterRows.length, character.total)
     for (const row of characterRows) {
       assert.ok(row.meta && row.meta.dims, `${row.id} must carry meta.dims`)
-      assert.deepEqual(Object.keys(row.meta.dims), DIMENSION_IDS)
-      for (const id of DIMENSION_IDS) {
+      const expectedKeys = DIMENSION_IDS.filter((id) => !DIGITAL_HUMAN_ONLY_DIMS.has(id) || row.meta.dims.type === 'digital-human')
+      assert.deepEqual(Object.keys(row.meta.dims), expectedKeys)
+      for (const id of expectedKeys) {
         assert.notEqual(String(row.meta.dims[id]), '', `${row.id}.${id} must not be empty`)
+      }
+      if (row.meta.dims.type !== 'digital-human') {
+        assert.equal(Object.hasOwn(row.meta.dims, 'region'), false, `${row.id} must omit region`)
       }
     }
   })
@@ -115,7 +130,7 @@ describe('Every declared option agrees with the rows and with the filter route',
   })
 
   it('serves a page per single-option selection, containing exactly those rows', () => {
-    for (const id of ['gender', 'age', 'industry', 'scene', 'pose', 'outfit']) {
+    for (const id of ['region', 'gender', 'age', 'industry', 'scene', 'pose', 'outfit']) {
       const dimension = character.dimensions.find((row) => row.id === id)
       for (const option of dimension.options) {
         const body = filterBy([token(option.value)])
@@ -229,5 +244,27 @@ describe('A search and the two Podcast shelves stay inside their own scope', () 
     const body = cloud.search({ q: '', category: 'all', dims: [token('Car')], limit: 200, offset: 0 })
     assert.ok(body.total > 0)
     assert.equal(body.items.every((row) => row.category === 'character'), true)
+  })
+
+  it('matches localized region keywords via search while respecting active dims', () => {
+    const cloud = createCloudCatalog({ catalogDir })
+    const asiaExpected = characterRows.filter((row) => row.meta.dims.region === 'Asia')
+    const body = cloud.search({ q: '亚洲', category: 'character', limit: 200, offset: 0 })
+    assert.equal(body.total, asiaExpected.length)
+    assert.equal(body.items.every((row) => row.meta.dims.region === 'Asia'), true)
+
+    const narrowed = cloud.search({ q: '亚洲', category: 'character', dims: [token('Africa')], limit: 200, offset: 0 })
+    assert.equal(narrowed.total, 0)
+
+    const shortIn = cloud.search({ q: 'in', category: 'character', dims: [token('Latin America')], limit: 200, offset: 0 })
+    const latinRows = characterRows.filter((row) => row.meta.dims.region === 'Latin America')
+    const expectedShortIn = latinRows.filter((row) =>
+      row.name.toLowerCase().includes('in')
+      || row.description.toLowerCase().includes('in')
+      || (row.tags ?? []).some((tag) => String(tag).toLowerCase().includes('in'))
+      || String(row.meta?.voice_type ?? '').toLowerCase().includes('in'),
+    )
+    assert.equal(shortIn.total, expectedShortIn.length)
+    assert.ok(shortIn.total < latinRows.length, 'short ASCII query must not match every Latin America row')
   })
 })

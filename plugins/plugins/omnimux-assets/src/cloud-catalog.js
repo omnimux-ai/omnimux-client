@@ -369,6 +369,7 @@ export function createCloudCatalog(deps = {}) {
         // 音色按其稳定标识可搜：display name 之外，voice_type（代号/别名键）是
         // 画布与资产库共用的同一身份。
         || String(row.meta?.voice_type ?? '').toLowerCase().includes(needle)
+        || matchesRegionKeyword(row.meta?.dims?.region, needle)
       )
     })
 
@@ -959,6 +960,31 @@ function checkPublishedMedia(bytes, expected, digest) {
   }
   if (!ext) throw new AssetsError('remote-fetch-failed', 'public asset is not a supported media file')
   return ext
+}
+
+/**
+ * Localized keyword aliases for `meta.dims.region` so users can search 亚洲 /
+ * 欧美 / 非洲 / 拉美 / 中东 directly in the cloud search box.
+ * @type {Record<string, string[]>}
+ */
+const REGION_SEARCH_KEYWORDS = {
+  Asia: ['asia', 'asian', '亚洲', '亚裔'],
+  'Europe & America': ['europe & america', 'europe', 'america', 'western', '欧美', '欧洲', '北美'],
+  Africa: ['africa', 'african', '非洲', '非裔'],
+  'Latin America': ['latin america', 'latin', 'latino', '拉美', '拉丁'],
+  'Middle East': ['middle east', 'arab', '中东', '阿拉伯'],
+}
+
+/** @param {unknown} region @param {string} needle */
+function matchesRegionKeyword(region, needle) {
+  if (typeof region !== 'string' || region === '' || needle === '') return false
+  const keywords = REGION_SEARCH_KEYWORDS[region]
+  if (!Array.isArray(keywords)) return false
+  return keywords.some((word) => {
+    if (/[^\x00-\x7f]/.test(word)) return needle === word || needle.includes(word)
+    const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return needle === word || new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`).test(needle)
+  })
 }
 
 /** @param {unknown} value */

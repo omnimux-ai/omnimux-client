@@ -325,3 +325,43 @@ test('invalid or seed snapshots stay out of the cache and invalid replacement ke
     { reason: 'cache-write', usingCachedSnapshot: false },
   ])
 })
+
+test('gateway snapshot orders character region options canonically and omits region on older snapshots', async (t) => {
+  const charRow = (id, region) => ({
+    id, revision: 'r1', category: 'character', sub_category: 'digital-human',
+    sub_categories: ['digital-human'], title_zh: id, media_type: 'video',
+    thumb_url: THUMB, cover_url: FILE, media_url: FILE, default_variant: 'default',
+    variants: [{ key: 'default', url: FILE, format: 'mp4' }],
+    usages: ['preview', 'save', 'share'], surfaces: ['desktop'], tags: [],
+    meta: { dims: { type: 'digital-human', ...(region ? { region } : {}), gender: 'Female' } },
+  })
+  const makeSnapshot = (items, version) => ({
+    version, items, collections: [],
+    categories: [{ id: 'character', zh: '角色', en: 'Characters', sub_categories: [{ id: 'digital-human', zh: '数字人', en: 'Digital Human' }] }],
+  })
+  let data = makeSnapshot([
+    charRow('char-me', 'Middle East'),
+    charRow('char-af', 'Africa'),
+    charRow('char-as', 'Asia'),
+    charRow('char-la', 'Latin America'),
+    charRow('char-eu', 'Europe & America'),
+    charRow('char-none', ''),
+  ], A)
+  const deps = await fixture(t, async () => json(data, `"${data.version}"`))
+  const cloud = deps.make()
+  await cloud.refreshGateway()
+  const regionDim = cloud.getManifest().categories[0].dimensions.find((row) => row.id === 'region')
+  assert.deepEqual(regionDim.options.map((option) => option.value), [
+    'Asia', 'Europe & America', 'Africa', 'Latin America', 'Middle East',
+  ])
+  assert.equal(regionDim.total, 6)
+  const dispatch = createAssetsDispatcher({ cloud }).dispatch
+  const filtered = await dispatch({ method: 'GET', url: `/omnimux/assets/cloud/filter?dims=1asia&version=${A}` })
+  assert.equal(filtered.status, 200)
+  assert.deepEqual(filtered.body.items.map((item) => item.id), ['char-as'])
+
+  data = makeSnapshot([charRow('char-legacy', '')], B)
+  await cloud.refreshGateway()
+  const legacyRegion = cloud.getManifest().categories[0].dimensions.find((row) => row.id === 'region')
+  assert.deepEqual(legacyRegion.options, [])
+})

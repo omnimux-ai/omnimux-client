@@ -21,6 +21,7 @@
  */
 export const CHARACTER_DIMENSION_IDS = [
   'type',
+  'region',
   'gender',
   'age',
   'figure',
@@ -174,6 +175,13 @@ const OPTION_KEYS = {
     'Meme Characters': 'meme_characters',
     'Animal Character': 'animal_character',
     'Fantasy_GenreX': 'fantasy_genrex',
+  },
+  region: {
+    Asia: 'asia',
+    'Europe & America': 'europe_america',
+    Africa: 'africa',
+    'Latin America': 'latin_america',
+    'Middle East': 'middle_east',
   },
   gender: { Female: 'female', Male: 'male' },
   age: { Youth: 'youth', 'Middle-aged': 'middle' },
