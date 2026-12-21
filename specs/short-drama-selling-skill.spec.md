@@ -31,7 +31,7 @@
 - 来源：wangcanyu/daihuo-fanpai
 - 固定版本：3de5fbcbab60
 - 证据引用：https://github.com/wangcanyu/daihuo-fanpai/blob/3de5fbcbab60/DESIGN.md 与 https://github.com/wangcanyu/daihuo-fanpai/blob/3de5fbcbab60/SKILL.md 与 https://github.com/wangcanyu/daihuo-fanpai/blob/3de5fbcbab60/TYPE_LIBRARY.md 及 Issue #2 https://github.com/wangcanyu/daihuo-fanpai/issues/2
-- 证据等级：source-read
+- 证据等级：source-read / issue-postmortem
 - 许可证核验：MIT；仅借鉴分层设计、结构标签分类与剪辑分流原则，未复制第三方代码、提示词原文或媒体资产。
 - 借鉴点：吸收「结构型（T1-T4）与雷点修饰词（M1-M7）正交矩阵」「阶段间 JSON 文件契约解耦」「剧情喜剧保留动作呼吸感不做盲目静音裁切，同步交付净声主档与包装版」等工程化方法论。
 - 不采用及原因：不采用其 21 个独立本地 Python 执行脚本及 LibTV/豆包/即梦专用 CLI 通道；OmniMux 已具备统一网关模型目录、React Flow 无限画布与多轨剪辑工坊，在 Skill 内重造平行执行器会割裂单一调用面并带来跨平台依赖风险。
@@ -42,7 +42,7 @@
 - 来源：tttg2010/tj-short
 - 固定版本：1cfa9a346161
 - 证据引用：https://github.com/tttg2010/tj-short/blob/1cfa9a346161/docs/methodology.md 与 https://github.com/tttg2010/tj-short/blob/1cfa9a346161/docs/comparison.md
-- 证据等级：source-read
+- 证据等级：source-read / issue-postmortem
 - 许可证核验：MIT；仅吸收方法论原则，未复制任何代码、脚本或示例文案。
 - 借鉴点：吸收「角色/场景/商品道具/电商证据四库先于分镜提示词建立」「多视图设定板用于设计建档、视频直出时改用拆出的洁净单人参考图」「先用 3 个关键镜头试生验证人物与商品再扩量」「商品作为破局证据而非硬广口播」。
 - 不采用及原因：不采用其单一中转站 `salpx` 与 `wan3.0` 硬绑定客户端，以保持模型选择完全由 OmniMux 实时目录驱动。
@@ -53,7 +53,7 @@
 - 来源：gaoxu470638184/drama-commerce 与 anyhui/douyin-drama-commerce-skill
 - 固定版本：db21bab7fdc5 与 aa91b823d88c
 - 证据引用：https://github.com/gaoxu470638184/drama-commerce/blob/db21bab7fdc5/SKILL.md 与 https://github.com/gaoxu470638184/drama-commerce/blob/db21bab7fdc5/references/delivery-checklist.md 与 https://github.com/anyhui/douyin-drama-commerce-skill/blob/aa91b823d88c/references/workflows.md
-- 证据等级：source-read
+- 证据等级：source-read / issue-postmortem
 - 许可证核验：均为 MIT；仅吸收合规分级、成本分层与钩子验证思路，未复制文档原文或脚本。
 - 借鉴点：吸收「输入/证据/假设/待核验」四级事实标注与每句卖点绑定证据编号的前置合规框架、「反精致原生感与成本分级（静态原图合成不烧视频模型）」、「交付附 2 个备选 3 秒开场钩子变体思路」。
 - 不采用及原因：两仓均偏重文稿策划脚手架，缺少可视化画布编排、多模态生成前报价拦截、素材抽检及多轨时间轴成片交付。
@@ -64,7 +64,7 @@
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
 | 方案 A（基于现状最小改动）：扩展现有 `create-selling-video` 追加短剧章节 | 改动面最小，无需更新市场货架计数与快照测试 | 现有技能职责聚焦常规卖点短视频；强塞多角色四主体库、模式 A 后置植入、画布四列 DAG 与 Clip 叠层规则会导致入口膨胀并突破单文件职责边界，易引起误触发 | 用户仅需 15 秒常规商品展示时被强拉入四主体建档流程；或做 60 秒反转短剧时缺乏前 50% 无硬广硬门禁 | 放弃 |
-| 方案 B（推荐方案）：新增独立一方内置 Skill `short-drama-selling`（薄总控 + 5 份模块化 `references/` + Schema + 零依赖校验脚本） | 与现有 38 个货架技能职责清晰互斥；原生适配 `omnimux-workflow`（`.htable`、DAG、`dry_run` 报价、3 镜试生）与 `omnimux-clip`（真实原图叠层、双版本导出）；新增题材与模型无需改写主干 | 需同步注册市场目录、重算精选快照并更新 10 个既有计数测试文件及 `bundle.lock.json` | 当用户仅需纯剧本/策划方案，或当前账号目录暂无可用视频线路时，必须显式走「剧本 + 画布分镜表」降级交付，不得阻塞于生片阶段 | 采用 |
+| 方案 B（推荐方案）：新增独立一方内置 Skill `short-drama-selling`（薄总控 + 5 份模块化 `references/` + Schema + 零依赖校验脚本） | 与现有 38 个货架技能职责清晰互斥；原生适配 `omnimux-workflow`（`.htable`、DAG、`dry_run` 报价、3 镜试生）与 `omnimux-clip`（真实原图叠层、双版本导出）；新增题材与模型无需改写主干 | 需同步注册市场目录、重算精选快照并更新 11 个既有计数测试文件及 `bundle.lock.json` | 当用户仅需纯剧本/策划方案，或当前账号目录暂无可用视频线路时，必须显式走「剧本 + 画布分镜表」降级交付，不得阻塞于生片阶段 | 采用 |
 | 方案 C（重插件方案）：新建独立插件 `omnimux-short-drama` 与专属前端页面 | 可定制专用短剧表单界面与状态存储 | 与 `omnimux-workflow`、`omnimux-assets`、`omnimux-products`、`omnimux-clip` 形成平行入口，违反单一调用面原则，维护成本显著高于收益 | 当画布节点协议或网关模型目录演进时，专属插件需维护双份适配逻辑 | 放弃 |
 
 ### 证伪条件与最小验证
@@ -81,6 +81,7 @@
 - `plugins/scripts/generate-featured-skills.test.mjs` :: `GEN-04`（`38 -> 39`）
 - `plugins/scripts/verify-skill-bilingual.test.mjs` :: `GATE-01`、`GATE-03`、`GATE-06`（`38 -> 39`、`38/38 -> 39/39`）
 - `plugins/plugins/omnimux-inspiration/src/explore/skills/skills-tab.test.js` :: `featured-skills-data: 快照文件格式与约束`（`38 -> 39`）
+- `plugins/plugins/omnimux-inspiration/tests/e2e/creatify-skills-library-refactor.e2e.test.mjs` :: `默认呈现全部技能，置顶热门精选(3)、新品上市(6)与探索更多(103)分区`（`28 -> 29`、`38 -> 39`）
 - `plugins/plugins/omnimux-market/src/client/skill-recommendations.test.js`（`38 -> 39`、`28 -> 29`）
 - `plugins/plugins/omnimux-market/src/client/skill-scenario.test.js`（`38 -> 39`）
 - `plugins/plugins/omnimux-market/tests/e2e/market-hot-picks-new-arrivals-5.spec.js`（`38 -> 39`、`28 -> 29`）

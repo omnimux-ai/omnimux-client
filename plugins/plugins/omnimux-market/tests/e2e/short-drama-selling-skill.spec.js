@@ -404,14 +404,35 @@ test('validate_drama_selling_plan: 模式 A 与模式 B 合法计划及否定语
   assert.equal(reportB.ok, true, JSON.stringify(reportB.errors))
   const cliB = runCli(planB)
   assert.equal(cliB.status, 0, cliB.stdout + cliB.stderr)
+
+  // 真实被扫描字段中的否定语境与日常量词边界不应误杀
+  const edgeOk = makeModeAPlan()
+  edgeOk.shots[0].dialogue[0].text = '我刚吃了3块饼干，你别抢。'
+  edgeOk.shots[7].dialogue[0].text = '包装没写根治失眠，别乱说。'
+  edgeOk.shots[7].imagePrompt += '. NEGATIVE PROMPT: burn subtitles on screen, 美白抗衰'
+  const edgeReport = validateDramaSellingPlan(edgeOk)
+  assert.equal(edgeReport.ok, true, `否定语境与正常量词不应误报: ${JSON.stringify(edgeReport.errors)}`)
 })
 
-test('validate_drama_selling_plan: 双向证伪拦截全部 8 类缺陷', () => {
+test('validate_drama_selling_plan: 双向证伪拦截全部 8 类缺陷与评审回归边界', () => {
   const cases = [
     {
       name: '1. 未解析占位符',
       mutate: (p) => { p.title = '待定 {{product_name}}' },
       code: 'unresolved-placeholder',
+    },
+    {
+      name: '1b. Schema 漂移拦截（缺 clipPlan / workspaceTitle / maxParallel / 非法 archetypeId / 重复 pilotShotId）',
+      mutate: (p) => {
+        p.targetPlatform = ''
+        p.archetypeId = 'INVALID_UPPER!'
+        p.clipPlan = {}
+        p.canvasPlan = { pilotShotIds: ['shot_01', 'shot_01'] }
+        delete p.subjects.scenes[0].anchorDescription
+        delete p.subjects.productProps
+        delete p.subjects.proofObjects
+      },
+      code: 'schema-required-missing',
     },
     {
       name: '2a. 未核验证据引用',
@@ -424,13 +445,51 @@ test('validate_drama_selling_plan: 双向证伪拦截全部 8 类缺陷', () => 
       code: 'forbidden-compliance-claim',
     },
     {
+      name: '2c. 单字「无」「非」不得误触发否定豁免',
+      mutate: (p) => { p.shots[7].dialogue[0].text = '无糖配方，喝完根治失眠。' },
+      code: 'forbidden-compliance-claim',
+    },
+    {
+      name: '2d. 「非常」不得误触发否定豁免',
+      mutate: (p) => { p.shots[7].dialogue[0].text = '味道非常不错，绝对有效。' },
+      code: 'forbidden-compliance-claim',
+    },
+    {
+      name: '2e. product.forbiddenClaims 反向过滤',
+      mutate: (p) => {
+        p.product.forbiddenClaims.push('美白抗衰')
+        p.shots[7].dialogue[0].text = '喝这个还能美白抗衰。'
+      },
+      code: 'forbidden-compliance-claim',
+    },
+    {
+      name: '2f. proofObjects.evidenceId 必须存在且 verified',
+      mutate: (p) => { p.subjects.proofObjects[0].evidenceId = 'ev-missing' },
+      code: 'unverified-evidence-ref',
+    },
+    {
+      name: '2g. proof_reveal 必须绑定至少 1 条证据',
+      mutate: (p) => { p.shots[7].evidenceIds = [] },
+      code: 'unverified-evidence-ref',
+    },
+    {
       name: '3a. 模式 A 前 50% 硬广/CTA',
       mutate: (p) => { p.shots[1].productMode = 'hard_sell'; p.shots[1].productFidelity = 'real_overlay_corner' },
       code: 'drama-long-early-hard-sell',
     },
     {
-      name: '3b. 模式 A 前 50% 提前泄露品牌或促销价格',
+      name: '3b. 模式 A 前 50% 禁止 proof_reveal',
+      mutate: (p) => { p.shots[0].productMode = 'proof_reveal'; p.shots[0].productFidelity = 'real_overlay_corner'; p.shots[0].evidenceIds = ['ev-01'] },
+      code: 'drama-long-early-hard-sell',
+    },
+    {
+      name: '3c. 模式 A 前 50% 提前泄露品牌或促销价格',
       mutate: (p) => { p.shots[2].dialogue[0].text = '山雾茶社今天 19 元快下单。' },
+      code: 'drama-long-early-product-leak',
+    },
+    {
+      name: '3d. 模式 A 前 50% videoPrompt 提前泄露品牌/折扣',
+      mutate: (p) => { p.shots[0].videoPrompt = 'Zoom into 山雾茶社 清萃冷泡茶 bottle, 50% discount $19 buy now' },
       code: 'drama-long-early-product-leak',
     },
     {
@@ -473,6 +532,11 @@ test('validate_drama_selling_plan: 双向证伪拦截全部 8 类缺陷', () => 
     {
       name: '7b. 提示词要求视频模型烧录字幕',
       mutate: (p) => { p.shots[0].videoPrompt = 'Slow push in and burn subtitles on screen' },
+      code: 'prompt-burned-subtitle-request',
+    },
+    {
+      name: '7c. NEGATIVE PROMPT 后切回 Positive 不得吞掉违规',
+      mutate: (p) => { p.shots[7].imagePrompt = 'NEGATIVE PROMPT: blurry. Positive: burn subtitles on screen, 绝对有效' },
       code: 'prompt-burned-subtitle-request',
     },
     {

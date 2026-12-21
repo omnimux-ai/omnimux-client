@@ -2,14 +2,14 @@
 /**
  * Zero-dependency deterministic pre-generation validator for short-drama-selling plans.
  *
- * Enforces 8 defect gates before creating paid canvas generation runs:
- * 1. Schema completeness, mode/route enums, and unresolved placeholders.
- * 2. Evidence grounding and forbidden compliance claims (with negation-context exemption).
- * 3. Mode A (drama-long) delayed product reveal and no early hard sell/price/promo leak.
+ * Enforces 8 defect gates aligned with schemas/drama-selling-plan.schema.json:
+ * 1. Schema completeness, types, enums, patterns, unique IDs, and unresolved placeholders.
+ * 2. Evidence grounding, forbidden compliance claims, and product.forbiddenClaims filtering.
+ * 3. Mode A (drama-long) delayed product reveal (first 50% story-only, no proof/promo/brand leak).
  * 4. Dialogue speed vs shot duration (zh <= 4.5 chars/sec, en <= 3.0 words/sec).
  * 5. Role registration, identityAnchor presence, and <= 2 visible roles per shot.
  * 6. Product fidelity strategy, reference images, and full-overlay vs lip-sync conflict guard.
- * 7. Prompt contamination (paths/vendor leftovers/source IDs) and burned-subtitle requests.
+ * 7. Prompt/media contamination (paths/vendor leftovers/source IDs) and burned-subtitle requests.
  * 8. Audio route contract (unified-dub voiceProfileId / native-av notice + speaker tags).
  *
  * Usage:
@@ -33,6 +33,7 @@ const VALID_FIDELITY_MODES = new Set([
   'real_footage',
   'i2v_anchored',
 ])
+const ARCHETYPE_ID_RE = /^[a-z0-9][a-z0-9-]*$/
 
 const ZH_MAX_CHARS_PER_SEC = 4.5
 const EN_MAX_WORDS_PER_SEC = 3.0
@@ -45,10 +46,13 @@ const COMPLIANCE_FORBIDDEN_EN_RE = /\b(?:cure[sd]?|miracle\s+cure|guaranteed\s+r
 
 const MINOR_ADULT_SALES_RE = /(?:重生复仇|宫斗|权谋|稳赚|马上抢购|赶紧下单|点击小黄车|限时秒杀|buy\s+now|limited\s+time\s+deal|click\s+the\s+cart)/i
 
-const NEGATION_LEAD_RE = /(?:禁止|不得|严禁|切勿|避免|不要|不写|不包含|不含|无|非|do\s+not|don't|never|avoid|without|no\s+)/i
-const NEGATIVE_PROMPT_SPLIT_RE = /\b(?:NEGATIVE\s+PROMPT|DO\s+NOT\s+GENERATE)\s*:/i
+// Explicit prohibition phrases only (never bare single-char "无" or "非", which match "无糖" / "非常").
+const NEGATION_LEAD_RE = /(?:禁止(?:声称|写|说|宣传|出现|生成|提及|添加)?|不得(?:声称|写|说|宣传|出现|生成|提及|添加)?|严禁(?:声称|写|说|宣传|出现|生成|提及|添加)?|没(?:有)?(?:写|说|提|宣称|声称)|切勿|避免|不要|不写|不包含|不含|do\s+not|don't|never|avoid|without|\bno\s+)$/i
+const NEGATIVE_PROMPT_CLAUSE_RE = /(?:^|[\r\n.;；。])\s*(?:NEGATIVE\s+PROMPT|DO\s+NOT\s+GENERATE)\s*:/i
+const POSITIVE_RESUME_RE = /(?:^|[\r\n.;；。])\s*(?:POSITIVE(?:\s+PROMPT)?|正向(?:提示词)?|正片)\s*:/i
+const FORBIDDEN_CLAIM_PREFIX_RE = /^(?:禁止|不得|严禁|切勿|避免|不要|不写|do\s+not|don't|never|avoid)\s*(?:声称|宣传|宣称|承诺|提及|写|说|使用|出现|claim|mention|say|use|show)?\s*[:：]?\s*/i
 
-const EARLY_PROMO_ZH_RE = /(?:下单|抢购|秒杀|立减|到手价|领券|点击左下角|点击小黄车|link\s*in\s*bio|买一送一|限时优惠|优惠价|\d+\s*(?:元|块|折))/i
+const EARLY_PROMO_ZH_RE = /(?:下单|抢购|秒杀|立减|到手价|领券|点击左下角|点击小黄车|买一送一|限时优惠|优惠价|只要\s*\d+\s*(?:元|块)|仅售\s*\d+\s*(?:元|块)|\d+\s*元|\d+\s*块钱|打\s*\d+(?:\.\d+)?\s*折|\d+(?:\.\d+)?\s*折(?:优惠|促销|秒杀|立减|特惠))/i
 const EARLY_PROMO_EN_RE = /\b(?:buy\s+now|order\s+now|limited\s+offer|discount|promo\s+code|checkout|flash\s+sale|click\s+the\s+link|link\s+in\s+bio)\b|\$\s*\d+/i
 
 const PROMPT_CONTAMINATION_RE = /(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\|~\/\.claude|~\/\.codex|WorkBuddy|\bsalpx\b|\bagnes-(?:image|video)\b|\bsource_id\b|\bsourceId\b)/i
@@ -59,53 +63,78 @@ function nonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0
 }
 
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 function addIssue(list, code, path, message, fix) {
   list.push({ code, path, message, fix })
 }
 
-function stripNegativePromptClause(text) {
-  if (typeof text !== 'string') return ''
-  const parts = text.split(NEGATIVE_PROMPT_SPLIT_RE)
-  return parts[0] ?? ''
-}
-
-function hasComplianceViolation(rawText) {
-  const positive = stripNegativePromptClause(rawText)
-  if (!positive.trim()) return null
-
-  for (const regex of [COMPLIANCE_FORBIDDEN_ZH_RE, COMPLIANCE_FORBIDDEN_EN_RE]) {
-    regex.lastIndex = 0
-    for (const match of positive.matchAll(regex)) {
-      const idx = match.index ?? 0
-      const lead = positive.slice(Math.max(0, idx - 16), idx)
-      if (NEGATION_LEAD_RE.test(lead)) continue
-      return match[0]
-    }
+/**
+ * Strip only explicit negative-prompt clause(s) from image/video prompts,
+ * preserving any text that explicitly switches back to a positive section.
+ * Never call this on dialogue, evidence claims, or selling points.
+ */
+function extractPositivePromptText(rawText) {
+  if (typeof rawText !== 'string') return ''
+  const match = rawText.match(NEGATIVE_PROMPT_CLAUSE_RE)
+  if (!match || match.index === undefined) return rawText
+  const before = rawText.slice(0, match.index)
+  const after = rawText.slice(match.index + match[0].length)
+  const resume = after.match(POSITIVE_RESUME_RE)
+  if (resume && resume.index !== undefined) {
+    return `${before}\n${after.slice(resume.index + resume[0].length)}`
   }
-  return null
+  return before
 }
 
-function hasPositiveMatch(rawText, regex) {
-  const positive = stripNegativePromptClause(rawText)
-  if (!positive.trim()) return null
+function isNegatedAt(text, index) {
+  const lead = text.slice(Math.max(0, index - 16), index)
+  return NEGATION_LEAD_RE.test(lead)
+}
+
+function findUnnegatedMatch(text, regex) {
+  if (!text || !text.trim()) return null
   const flags = regex.flags.includes('g') ? regex.flags : `${regex.flags}g`
   const scanner = new RegExp(regex.source, flags)
-  for (const match of positive.matchAll(scanner)) {
-    const idx = match.index ?? 0
-    const lead = positive.slice(Math.max(0, idx - 16), idx)
-    if (NEGATION_LEAD_RE.test(lead)) continue
+  for (const match of text.matchAll(scanner)) {
+    if (isNegatedAt(text, match.index ?? 0)) continue
     return match[0]
   }
   return null
 }
 
-function countSpokenUnits(text, language) {
-  const cleaned = String(text ?? '')
-    .replace(/[\s，。！？；：、“”‘’（）()【】\[\]{}<>—…,.!?;:"'`~@#$%^&*+=|\\/\-_]/g, '')
-  if (language === 'en') {
-    const words = String(text ?? '').trim().split(/\s+/).filter(Boolean)
-    return words.length
+function normalizeForbiddenClaimTerms(forbiddenClaims) {
+  if (!Array.isArray(forbiddenClaims)) return []
+  const terms = []
+  for (const raw of forbiddenClaims) {
+    if (!nonEmptyString(raw)) continue
+    const stripped = raw.trim().replace(FORBIDDEN_CLAIM_PREFIX_RE, '').trim()
+    if (stripped.length >= 2) terms.push(stripped)
   }
+  return [...new Set(terms)]
+}
+
+function findComplianceViolation(text, customForbiddenTerms = []) {
+  if (!text || !text.trim()) return null
+  const builtinHit =
+    findUnnegatedMatch(text, COMPLIANCE_FORBIDDEN_ZH_RE) ||
+    findUnnegatedMatch(text, COMPLIANCE_FORBIDDEN_EN_RE)
+  if (builtinHit) return builtinHit
+  for (const term of customForbiddenTerms) {
+    const customHit = findUnnegatedMatch(text, new RegExp(escapeRegExp(term), 'gi'))
+    if (customHit) return customHit
+  }
+  return null
+}
+
+function countSpokenUnits(text, language) {
+  if (language === 'en') {
+    return String(text ?? '').trim().split(/\s+/).filter(Boolean).length
+  }
+  const cleaned = String(text ?? '')
+    .replace(/[\s，。！？；：、“”‘’（）()【】\[\]{}<>《》「」『』—…～,.!?;:"'`~@#$%^&*+=|\\/\-_]/g, '')
   return Array.from(cleaned).length
 }
 
@@ -148,7 +177,7 @@ export function validateDramaSellingPlan(plan) {
     return { ok: false, errors, warnings, summary: { mode: null, shotCount: 0, totalDurationSec: 0 } }
   }
 
-  // 1. Schema completeness & enums
+  // 1. Schema completeness, types, enums, and patterns
   const requiredTop = [
     'schemaVersion',
     'mode',
@@ -183,11 +212,14 @@ export function validateDramaSellingPlan(plan) {
   if (!VALID_ASPECT_RATIOS.has(plan.aspectRatio)) {
     addIssue(errors, 'schema-required-missing', 'aspectRatio', `Unsupported aspectRatio "${plan.aspectRatio}".`, 'Set aspectRatio to "9:16", "16:9", or "3:4".')
   }
+  if (!nonEmptyString(plan.targetPlatform)) {
+    addIssue(errors, 'schema-required-missing', 'targetPlatform', 'targetPlatform must be a non-empty string.', 'Specify a target platform such as TikTok, Reels, or Shorts.')
+  }
   if (!VALID_AUDIO_ROUTES.has(plan.audioRoute)) {
     addIssue(errors, 'invalid-audio-route', 'audioRoute', `Unsupported audioRoute "${plan.audioRoute}".`, 'Use "native-av", "unified-dub", or "voiceover-broll".')
   }
-  if (!nonEmptyString(plan.archetypeId)) {
-    addIssue(errors, 'schema-required-missing', 'archetypeId', 'archetypeId must be a non-empty string.', 'Select an archetypeId from references/02-archetypes-and-pacing.md.')
+  if (!nonEmptyString(plan.archetypeId) || !ARCHETYPE_ID_RE.test(plan.archetypeId.trim())) {
+    addIssue(errors, 'schema-required-missing', 'archetypeId', `archetypeId "${plan.archetypeId ?? ''}" must match /^[a-z0-9][a-z0-9-]*$/.`, 'Select a valid kebab-case archetypeId from references/02-archetypes-and-pacing.md.')
   }
   if (typeof plan.nativeAudioTimbreNotice !== 'boolean') {
     addIssue(errors, 'schema-required-missing', 'nativeAudioTimbreNotice', 'nativeAudioTimbreNotice must be a boolean.', 'Set true after confirming native audio timbre notice with the user, or false otherwise.')
@@ -201,11 +233,22 @@ export function validateDramaSellingPlan(plan) {
   if (!nonEmptyString(product.name) || !nonEmptyString(product.brand) || !nonEmptyString(product.category)) {
     addIssue(errors, 'schema-required-missing', 'product', 'product requires non-empty name, brand, and category.', 'Populate product metadata from products_get.')
   }
+  if (!Array.isArray(product.forbiddenClaims)) {
+    addIssue(errors, 'schema-required-missing', 'product.forbiddenClaims', 'product.forbiddenClaims must be an array of strings.', 'Provide forbiddenClaims[] (empty array if none).')
+  }
   if (productRefs.length === 0) {
     addIssue(errors, 'missing-product-reference-image', 'product.referenceImages', 'product.referenceImages must contain at least one grounded image.', 'Attach a real product image path or asset reference from products_read_media.')
+  } else {
+    productRefs.forEach((ref, i) => {
+      const contam = ref.match(PROMPT_CONTAMINATION_RE)
+      if (contam) {
+        addIssue(errors, 'prompt-contamination-leak', `product.referenceImages[${i}]`, `Reference image leaks forbidden path or vendor "${contam[0]}".`, 'Use workspace-relative paths or asset IDs instead.')
+      }
+    })
   }
+  const customForbiddenTerms = normalizeForbiddenClaimTerms(product.forbiddenClaims)
 
-  // 2. Evidence registry
+  // 2. Evidence registry (with duplicate ID check)
   const evidenceList = Array.isArray(plan.evidence) ? plan.evidence : []
   const evidenceById = new Map()
   if (evidenceList.length === 0) {
@@ -217,8 +260,12 @@ export function validateDramaSellingPlan(plan) {
       addIssue(errors, 'schema-required-missing', path, 'Each evidence item requires id, claim, source, and boolean verified.', 'Complete all evidence entry fields.')
       return
     }
-    evidenceById.set(ev.id, ev)
-    const claimHit = hasComplianceViolation(ev.claim)
+    if (evidenceById.has(ev.id)) {
+      addIssue(errors, 'schema-required-missing', `${path}.id`, `Duplicate evidence id "${ev.id}".`, 'Assign unique IDs to each evidence entry.')
+    } else {
+      evidenceById.set(ev.id, ev)
+    }
+    const claimHit = findComplianceViolation(ev.claim, customForbiddenTerms)
     if (claimHit) {
       addIssue(errors, 'forbidden-compliance-claim', `${path}.claim`, `Evidence claim contains forbidden promise "${claimHit}".`, 'Rewrite as an objective, verifiable product attribute.')
     }
@@ -230,9 +277,13 @@ export function validateDramaSellingPlan(plan) {
   }
   sellingPoints.forEach((sp, i) => {
     const path = `product.sellingPoints[${i}]`
-    const spHit = hasComplianceViolation(sp?.text)
-    if (spHit) {
-      addIssue(errors, 'forbidden-compliance-claim', `${path}.text`, `Selling point contains forbidden promise "${spHit}".`, 'Remove medical/absolute claims and ground in verifiable specs.')
+    if (!sp || !nonEmptyString(sp.id) || !nonEmptyString(sp.text)) {
+      addIssue(errors, 'schema-required-missing', path, 'Each selling point requires non-empty id and text.', 'Complete selling point id and text.')
+    } else {
+      const spHit = findComplianceViolation(sp.text, customForbiddenTerms)
+      if (spHit) {
+        addIssue(errors, 'forbidden-compliance-claim', `${path}.text`, `Selling point contains forbidden promise "${spHit}".`, 'Remove prohibited claims and ground in verifiable specs.')
+      }
     }
     const refs = Array.isArray(sp?.evidenceIds) ? sp.evidenceIds : []
     if (refs.length === 0) {
@@ -246,7 +297,7 @@ export function validateDramaSellingPlan(plan) {
     }
   })
 
-  // Subjects registry
+  // Subjects registry (roles, scenes, productProps, proofObjects)
   const subjects = plan.subjects && typeof plan.subjects === 'object' ? plan.subjects : {}
   const roles = Array.isArray(subjects.roles) ? subjects.roles : []
   const scenes = Array.isArray(subjects.scenes) ? subjects.scenes : []
@@ -263,20 +314,90 @@ export function validateDramaSellingPlan(plan) {
       addIssue(errors, 'schema-required-missing', path, 'Role requires non-empty id and name.', 'Provide id and name for each role.')
       return
     }
-    if (!nonEmptyString(role.identityAnchor) || role.identityAnchor.trim().length < 8) {
-      addIssue(errors, 'missing-identity-anchor', `${path}.identityAnchor`, `Role "${role.id}" lacks a concrete identityAnchor.`, 'Add a stable English appearance anchor reused verbatim across shots.')
+    if (rolesById.has(role.id)) {
+      addIssue(errors, 'schema-required-missing', `${path}.id`, `Duplicate role id "${role.id}".`, 'Make every role id unique.')
+    } else {
+      rolesById.set(role.id, role)
     }
-    rolesById.set(role.id, role)
-    roleByName.set(role.name, role)
+    if (!roleByName.has(role.name)) {
+      roleByName.set(role.name, role)
+    } else {
+      warnings.push({
+        code: 'duplicate-role-name',
+        path: `${path}.name`,
+        message: `Duplicate role name "${role.name}"; dialogue speakers should reference unique roleId.`,
+        fix: 'Use distinct role names or reference role.id in dialogue[].speaker.',
+      })
+    }
+    if (!nonEmptyString(role.identityAnchor) || role.identityAnchor.trim().length < 8) {
+      addIssue(errors, 'missing-identity-anchor', `${path}.identityAnchor`, `Role "${role.id}" lacks a concrete identityAnchor (min 8 chars).`, 'Add a stable English appearance anchor reused verbatim across shots.')
+    }
+    if (nonEmptyString(role.referenceImage)) {
+      const refContam = role.referenceImage.match(PROMPT_CONTAMINATION_RE)
+      if (refContam) {
+        addIssue(errors, 'prompt-contamination-leak', `${path}.referenceImage`, `Role referenceImage leaks forbidden path or vendor "${refContam[0]}".`, 'Use workspace-relative paths or asset IDs instead.')
+      }
+    }
   })
 
   if (scenes.length === 0) {
     addIssue(errors, 'schema-required-missing', 'subjects.scenes', 'At least one scene anchor is required.', 'Define at least one scene anchor in subjects.scenes[].')
   }
   scenes.forEach((scene, i) => {
-    if (scene && nonEmptyString(scene.id)) sceneIds.add(scene.id)
-    else addIssue(errors, 'schema-required-missing', `subjects.scenes[${i}]`, 'Scene requires non-empty id.', 'Provide scene id and anchorDescription.')
+    const path = `subjects.scenes[${i}]`
+    if (!scene || !nonEmptyString(scene.id) || !nonEmptyString(scene.name)) {
+      addIssue(errors, 'schema-required-missing', path, 'Scene requires non-empty id and name.', 'Provide scene id, name, and anchorDescription.')
+      return
+    }
+    if (sceneIds.has(scene.id)) {
+      addIssue(errors, 'schema-required-missing', `${path}.id`, `Duplicate scene id "${scene.id}".`, 'Make every scene id unique.')
+    } else {
+      sceneIds.add(scene.id)
+    }
+    if (!nonEmptyString(scene.anchorDescription) || scene.anchorDescription.trim().length < 6) {
+      addIssue(errors, 'schema-required-missing', `${path}.anchorDescription`, `Scene "${scene.id}" requires anchorDescription (min 6 chars).`, 'Describe stable spatial and lighting cues.')
+    }
   })
+
+  if (!Array.isArray(subjects.productProps)) {
+    addIssue(errors, 'schema-required-missing', 'subjects.productProps', 'subjects.productProps must be an array.', 'Provide productProps[] (empty array if unused).')
+  } else {
+    const propIds = new Set()
+    subjects.productProps.forEach((prop, i) => {
+      const path = `subjects.productProps[${i}]`
+      if (!prop || !nonEmptyString(prop.id) || !nonEmptyString(prop.name) || !nonEmptyString(prop.appearanceLock) || prop.appearanceLock.trim().length < 4) {
+        addIssue(errors, 'schema-required-missing', path, 'Each productProp requires id, name, and appearanceLock (min 4 chars).', 'Complete subjects.productProps[] entries.')
+        return
+      }
+      if (propIds.has(prop.id)) {
+        addIssue(errors, 'schema-required-missing', `${path}.id`, `Duplicate productProp id "${prop.id}".`, 'Make every productProp id unique.')
+      } else {
+        propIds.add(prop.id)
+      }
+    })
+  }
+
+  if (!Array.isArray(subjects.proofObjects)) {
+    addIssue(errors, 'schema-required-missing', 'subjects.proofObjects', 'subjects.proofObjects must be an array.', 'Provide proofObjects[] (empty array if unused).')
+  } else {
+    const proofIds = new Set()
+    subjects.proofObjects.forEach((obj, i) => {
+      const path = `subjects.proofObjects[${i}]`
+      if (!obj || !nonEmptyString(obj.id) || !nonEmptyString(obj.name) || !nonEmptyString(obj.evidenceId)) {
+        addIssue(errors, 'schema-required-missing', path, 'Each proofObject requires id, name, and evidenceId.', 'Complete subjects.proofObjects[] entries.')
+        return
+      }
+      if (proofIds.has(obj.id)) {
+        addIssue(errors, 'schema-required-missing', `${path}.id`, `Duplicate proofObject id "${obj.id}".`, 'Make every proofObject id unique.')
+      } else {
+        proofIds.add(obj.id)
+      }
+      const ev = evidenceById.get(obj.evidenceId)
+      if (!ev || ev.verified !== true) {
+        addIssue(errors, 'unverified-evidence-ref', `${path}.evidenceId`, `proofObject "${obj.id}" references missing or unverified evidenceId "${obj.evidenceId}".`, 'Link to a verified entry in evidence[].')
+      }
+    })
+  }
 
   // 8. Audio route top-level check
   if (plan.audioRoute === 'native-av' && plan.nativeAudioTimbreNotice !== true) {
@@ -314,7 +435,7 @@ export function validateDramaSellingPlan(plan) {
   const firstHalfLimit = Math.floor(shots.length / 2)
   const brandToken = nonEmptyString(product.brand) ? product.brand.trim() : ''
   const productNameToken = nonEmptyString(product.name) ? product.name.trim() : ''
-  const extraPriceTerms = Array.isArray(product.priceCueTerms) ? product.priceCueTerms.filter(nonEmptyString) : []
+  const extraPriceTerms = Array.isArray(product.priceCueTerms) ? product.priceCueTerms.filter(nonEmptyString).map((t) => t.trim()) : []
   const shotIds = new Set()
   let hasProductReveal = false
   let totalDurationSec = 0
@@ -342,6 +463,23 @@ export function validateDramaSellingPlan(plan) {
     } else {
       totalDurationSec += durationSec
     }
+    if (typeof shot.hasVisibleLipSync !== 'boolean') {
+      addIssue(errors, 'schema-required-missing', `${path}.hasVisibleLipSync`, `Shot "${shot.shotId}" requires boolean hasVisibleLipSync.`, 'Set true when the speaker face/mouth is visible, false otherwise.')
+    }
+    if (!Array.isArray(shot.roleIds)) {
+      addIssue(errors, 'schema-required-missing', `${path}.roleIds`, `Shot "${shot.shotId}" requires roleIds array.`, 'Set roleIds[] (empty array for faceless product shots).')
+    }
+    if (!nonEmptyString(shot.sceneId)) {
+      addIssue(errors, 'schema-required-missing', `${path}.sceneId`, `Shot "${shot.shotId}" requires sceneId.`, 'Reference a registered scene in subjects.scenes[].')
+    } else if (!sceneIds.has(shot.sceneId)) {
+      addIssue(errors, 'schema-required-missing', `${path}.sceneId`, `Shot "${shot.shotId}" references unknown sceneId "${shot.sceneId}".`, 'Register this scene in subjects.scenes[].')
+    }
+    if (!Array.isArray(shot.evidenceIds)) {
+      addIssue(errors, 'schema-required-missing', `${path}.evidenceIds`, `Shot "${shot.shotId}" requires evidenceIds array.`, 'Set evidenceIds[] (empty array when shot makes no product claim).')
+    }
+    if (!Array.isArray(shot.dialogue)) {
+      addIssue(errors, 'schema-required-missing', `${path}.dialogue`, `Shot "${shot.shotId}" requires dialogue array.`, 'Set dialogue[] (empty array for silent shots).')
+    }
 
     if (!VALID_PRODUCT_MODES.has(shot.productMode)) {
       addIssue(errors, 'schema-required-missing', `${path}.productMode`, `Invalid productMode "${shot.productMode}".`, 'Use none, prop_ambient, proof_reveal, hard_sell, or cta.')
@@ -349,6 +487,8 @@ export function validateDramaSellingPlan(plan) {
     if (!VALID_FIDELITY_MODES.has(shot.productFidelity)) {
       addIssue(errors, 'schema-required-missing', `${path}.productFidelity`, `Invalid productFidelity "${shot.productFidelity}".`, 'Use none, real_overlay_corner, real_overlay_full, real_footage, or i2v_anchored.')
     }
+
+    const shotEvIds = Array.isArray(shot.evidenceIds) ? shot.evidenceIds : []
     if (shot.productMode === 'proof_reveal' || shot.productMode === 'hard_sell' || shot.productMode === 'cta') {
       hasProductReveal = true
       if (shot.productFidelity === 'none') {
@@ -358,6 +498,15 @@ export function validateDramaSellingPlan(plan) {
           `${path}.productFidelity`,
           `Shot "${shot.shotId}" displays the product (${shot.productMode}) but productFidelity is "none".`,
           'Choose real_overlay_corner, real_overlay_full, real_footage, or i2v_anchored.',
+        )
+      }
+      if (shot.productMode === 'proof_reveal' && shotEvIds.length === 0) {
+        addIssue(
+          errors,
+          'unverified-evidence-ref',
+          `${path}.evidenceIds`,
+          `proof_reveal shot "${shot.shotId}" must cite at least one verified evidenceId.`,
+          'Bind evidenceIds[] to verified evidence entries.',
         )
       }
     }
@@ -393,12 +542,8 @@ export function validateDramaSellingPlan(plan) {
         hasMinorRole = true
       }
     }
-    if (nonEmptyString(shot.sceneId) && !sceneIds.has(shot.sceneId)) {
-      addIssue(errors, 'schema-required-missing', `${path}.sceneId`, `Shot "${shot.shotId}" references unknown sceneId "${shot.sceneId}".`, 'Register this scene in subjects.scenes[].')
-    }
 
     // 2. Evidence refs on shot
-    const shotEvIds = Array.isArray(shot.evidenceIds) ? shot.evidenceIds : []
     for (const evId of shotEvIds) {
       const ev = evidenceById.get(evId)
       if (!ev || ev.verified !== true) {
@@ -406,14 +551,19 @@ export function validateDramaSellingPlan(plan) {
       }
     }
 
-    // 3. Mode A first-half delayed-reveal gate
     const dialogueList = Array.isArray(shot.dialogue) ? shot.dialogue : []
     const combinedDialogue = dialogueList.map((d) => String(d?.text ?? '')).join(' ')
-    const positiveImagePrompt = stripNegativePromptClause(shot.imagePrompt)
-    const positiveVideoPrompt = stripNegativePromptClause(shot.videoPrompt)
+    const positiveImagePrompt = extractPositivePromptText(shot.imagePrompt)
+    const positiveVideoPrompt = extractPositivePromptText(shot.videoPrompt)
+    const positiveSurfaceTexts = [
+      ['dialogue', combinedDialogue],
+      ['imagePrompt', positiveImagePrompt],
+      ['videoPrompt', positiveVideoPrompt],
+    ]
 
+    // 3. Mode A first-half delayed-reveal gate
     if (plan.mode === 'drama-long' && i < firstHalfLimit) {
-      if (shot.productMode === 'hard_sell' || shot.productMode === 'cta') {
+      if (shot.productMode === 'proof_reveal' || shot.productMode === 'hard_sell' || shot.productMode === 'cta') {
         addIssue(
           errors,
           'drama-long-early-hard-sell',
@@ -422,30 +572,33 @@ export function validateDramaSellingPlan(plan) {
           'Keep early shots story-only ("none" or silent "prop_ambient") and delay product reveal to the second half.',
         )
       }
-      const earlyHit =
-        hasPositiveMatch(combinedDialogue, EARLY_PROMO_ZH_RE) ||
-        hasPositiveMatch(combinedDialogue, EARLY_PROMO_EN_RE) ||
-        extraPriceTerms.find((term) => combinedDialogue.includes(term) || positiveImagePrompt.includes(term) || positiveVideoPrompt.includes(term))
-      if (earlyHit) {
-        addIssue(
-          errors,
-          'drama-long-early-product-leak',
-          path,
-          `Mode A (drama-long) early shot "${shot.shotId}" leaks promo/price cue "${earlyHit}".`,
-          'Remove pricing, promo, and CTA cues from the first 50% of shots.',
-        )
-      }
-      const brandLeak =
-        (brandToken && (combinedDialogue.includes(brandToken) || hasPositiveMatch(positiveImagePrompt, new RegExp(brandToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')))) ||
-        (productNameToken && combinedDialogue.includes(productNameToken))
-      if (brandLeak) {
-        addIssue(
-          errors,
-          'drama-long-early-product-leak',
-          path,
-          `Mode A (drama-long) early shot "${shot.shotId}" names the brand or product before the midpoint.`,
-          'Delay explicit brand/product naming until the bridge/proof act.',
-        )
+      for (const [surfaceName, text] of positiveSurfaceTexts) {
+        if (!text) continue
+        const promoHit =
+          findUnnegatedMatch(text, EARLY_PROMO_ZH_RE) ||
+          findUnnegatedMatch(text, EARLY_PROMO_EN_RE) ||
+          extraPriceTerms.map((term) => findUnnegatedMatch(text, new RegExp(escapeRegExp(term), 'gi'))).find(Boolean)
+        if (promoHit) {
+          addIssue(
+            errors,
+            'drama-long-early-product-leak',
+            `${path}.${surfaceName}`,
+            `Mode A (drama-long) early shot "${shot.shotId}" leaks promo/price cue "${promoHit}" in ${surfaceName}.`,
+            'Remove pricing, promo, and CTA cues from the first 50% of shots.',
+          )
+        }
+        const brandHit =
+          (brandToken ? findUnnegatedMatch(text, new RegExp(escapeRegExp(brandToken), 'gi')) : null) ||
+          (productNameToken ? findUnnegatedMatch(text, new RegExp(escapeRegExp(productNameToken), 'gi')) : null)
+        if (brandHit) {
+          addIssue(
+            errors,
+            'drama-long-early-product-leak',
+            `${path}.${surfaceName}`,
+            `Mode A (drama-long) early shot "${shot.shotId}" names the brand or product ("${brandHit}") in ${surfaceName} before the midpoint.`,
+            'Delay explicit brand/product naming until the bridge/proof act.',
+          )
+        }
       }
     }
 
@@ -453,13 +606,14 @@ export function validateDramaSellingPlan(plan) {
     let spokenUnitsTotal = 0
     dialogueList.forEach((line, dIdx) => {
       const dPath = `${path}.dialogue[${dIdx}]`
-      if (!line || !nonEmptyString(line.text)) {
-        addIssue(errors, 'schema-required-missing', dPath, 'Dialogue entry requires non-empty text.', 'Remove empty lines or fill text.')
+      if (!line || !nonEmptyString(line.text) || typeof line.isVoiceover !== 'boolean') {
+        addIssue(errors, 'schema-required-missing', dPath, 'Dialogue entry requires non-empty text and boolean isVoiceover.', 'Fix dialogue item fields.')
         return
       }
       spokenUnitsTotal += countSpokenUnits(line.text, plan.language)
 
-      const lineViolation = hasComplianceViolation(line.text)
+      // Never strip negative prompt markers from dialogue
+      const lineViolation = findComplianceViolation(line.text, customForbiddenTerms)
       if (lineViolation) {
         addIssue(errors, 'forbidden-compliance-claim', `${dPath}.text`, `Dialogue contains forbidden claim "${lineViolation}".`, 'Rewrite with neutral, verifiable phrasing.')
       }
@@ -469,7 +623,7 @@ export function validateDramaSellingPlan(plan) {
       }
 
       if (plan.audioRoute === 'native-av' && !nonEmptyString(line.speaker)) {
-        addIssue(errors, 'native-av-missing-notice-or-speaker', `${dPath}.speaker`, 'audioRoute "native-av" requires an explicit speaker on every dialogue line.', 'Assign speaker matching a role name or "narrator".')
+        addIssue(errors, 'native-av-missing-notice-or-speaker', `${dPath}.speaker`, 'audioRoute "native-av" requires an explicit speaker on every dialogue line.', 'Assign speaker matching a role name or id.')
       }
 
       if (plan.audioRoute === 'unified-dub') {
@@ -518,7 +672,10 @@ export function validateDramaSellingPlan(plan) {
           'Remove local paths, vendor names, and internal source IDs from generation prompts.',
         )
       }
-      const subHit = hasPositiveMatch(text, BURNED_SUBTITLE_ZH_RE) || hasPositiveMatch(text, BURNED_SUBTITLE_EN_RE)
+      const positiveText = extractPositivePromptText(text)
+      const subHit =
+        findUnnegatedMatch(positiveText, BURNED_SUBTITLE_ZH_RE) ||
+        findUnnegatedMatch(positiveText, BURNED_SUBTITLE_EN_RE)
       if (subHit) {
         addIssue(
           errors,
@@ -528,7 +685,7 @@ export function validateDramaSellingPlan(plan) {
           'Keep generated frames text-free and render captions in omnimux-clip.',
         )
       }
-      const pViolation = hasComplianceViolation(text)
+      const pViolation = findComplianceViolation(positiveText, customForbiddenTerms)
       if (pViolation) {
         addIssue(
           errors,
@@ -536,6 +693,15 @@ export function validateDramaSellingPlan(plan) {
           pPath,
           `${fieldName} contains forbidden compliance claim "${pViolation}".`,
           'Remove prohibited claims from prompts.',
+        )
+      }
+      if (hasMinorRole && findUnnegatedMatch(positiveText, MINOR_ADULT_SALES_RE)) {
+        addIssue(
+          errors,
+          'forbidden-compliance-claim',
+          pPath,
+          `${fieldName} on a minor-role shot contains adult/sales framing.`,
+          'Keep minor-role prompts age-appropriate.',
         )
       }
     }
@@ -551,16 +717,34 @@ export function validateDramaSellingPlan(plan) {
     )
   }
 
-  // Canvas plan check
+  // Canvas plan check (aligned with schema required fields & uniqueness)
   const canvasPlan = plan.canvasPlan && typeof plan.canvasPlan === 'object' ? plan.canvasPlan : {}
+  if (!nonEmptyString(canvasPlan.workspaceTitle)) {
+    addIssue(errors, 'schema-required-missing', 'canvasPlan.workspaceTitle', 'canvasPlan.workspaceTitle must be a non-empty string.', 'Provide a canvas workspace title.')
+  }
+  if (!Number.isInteger(canvasPlan.maxParallel) || canvasPlan.maxParallel < 1 || canvasPlan.maxParallel > 16) {
+    addIssue(errors, 'schema-required-missing', 'canvasPlan.maxParallel', 'canvasPlan.maxParallel must be an integer between 1 and 16.', 'Set maxParallel (default 4).')
+  }
   const pilotIds = Array.isArray(canvasPlan.pilotShotIds) ? canvasPlan.pilotShotIds : []
   if (pilotIds.length === 0 || pilotIds.length > 3) {
     addIssue(errors, 'schema-required-missing', 'canvasPlan.pilotShotIds', 'canvasPlan.pilotShotIds must specify 1 to 3 shots for pilot generation.', 'Pick Hook, Reversal, and Product Reveal shotIds.')
   } else {
+    const seenPilot = new Set()
     for (const pid of pilotIds) {
       if (!shotIds.has(pid)) {
         addIssue(errors, 'schema-required-missing', 'canvasPlan.pilotShotIds', `pilotShotId "${pid}" does not match any shot.`, 'Use valid shotIds from shots[].')
+      } else if (seenPilot.has(pid)) {
+        addIssue(errors, 'schema-required-missing', 'canvasPlan.pilotShotIds', `Duplicate pilotShotId "${pid}".`, 'Select distinct shotIds for pilot runs.')
       }
+      seenPilot.add(pid)
+    }
+  }
+
+  // Clip plan check (aligned with schema required booleans)
+  const clipPlan = plan.clipPlan && typeof plan.clipPlan === 'object' ? plan.clipPlan : {}
+  for (const field of ['deliverSubtitled', 'deliverClean', 'preserveDramaticPauses', 'bgmEnabled']) {
+    if (typeof clipPlan[field] !== 'boolean') {
+      addIssue(errors, 'schema-required-missing', `clipPlan.${field}`, `clipPlan.${field} must be a boolean.`, `Set boolean clipPlan.${field}.`)
     }
   }
 

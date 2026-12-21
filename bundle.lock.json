@@ -59,14 +59,14 @@
       "version": "0.1.6",
       "path": "plugins/plugins/omnimux-inspiration",
       "spec": "link:../../plugins/plugins/omnimux-inspiration",
-      "contentHash": "sha256:465d7c60c4eae9936c08af5763b4122cc7d28bf5c7214d9a46fcdf2db981c1c1"
+      "contentHash": "sha256:75cecfdd88a8f2e620aa7cb592f88f199796c3bccb94a29ac546359bde8ea550"
     },
     {
       "name": "omnimux-market",
       "version": "0.2.13-omni.7",
       "path": "plugins/plugins/omnimux-market",
       "spec": "link:../../plugins/plugins/omnimux-market",
-      "contentHash": "sha256:e796df88607ad5021dd59ecf96a14cd2e7e7987c329b81406dc56ee670fd63af"
+      "contentHash": "sha256:2803be7fd6fe0680fd37490c2de49984f1e989008d1e08e7508ab9d8c002d9d1"
     },
     {
       "name": "omnimux-products",
