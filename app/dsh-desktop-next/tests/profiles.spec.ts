@@ -625,7 +625,7 @@ it.each([
   const { selected, optOut } = testCase
   const original = 'anchor' in testCase
     ? `- id: ui-cua\n  ${testCase.anchor}\n- id: unrelated\n  ${testCase.reference}\n`
-    : 'local' in testCase ? `- id: ui-cua\n  ${testCase.local}\n` : '[]\n'
+    : testCase.local !== undefined ? `- id: ui-cua\n  ${testCase.local}\n` : '[]\n'
   const manager = profiles()
   const legacy = manager.ensure('desktop')
   const unselected = manager.ensure('another')
@@ -705,7 +705,7 @@ it.each([
     if (optOut === 'none') {
       // Removing a shared preference must reveal only the Profile's own settings.
       writeFileSync(homePatch, '[]\n')
-      const local = 'local' in testCase
+      const local = testCase.local !== undefined
         ? { blockPreview: testCase.local.includes('!!js') ? { __jsExpr: 'false' } : false }
         : 'anchor' in testCase ? { blockPreview: true } : {}
       expect(reread()).toEqual({ ...local, enabled: false })
