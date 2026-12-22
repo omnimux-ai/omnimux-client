@@ -219,8 +219,8 @@ async function makeRuntime(t, model = fixture(), options) {
 test('the Host entry rejects a same-version DSH build with a different Session append implementation', async t => {
   const { ctx, state } = fixture()
   t.after(() => rmSync(state.dshHome, { recursive: true, force: true }))
-  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: 'ffe65ce' } }) }
-  await assert.rejects(apply(ctx, { releaseChannel: 'development' }), /requires DSH 0\.3\.0-alpha\.1 \(741a7ae\)/u)
+  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-rc.4', commit: 'ffe65ce' } }) }
+  await assert.rejects(apply(ctx, { releaseChannel: 'development' }), /requires DSH 0\.3\.0-rc\.4 \(22a53e1\)/u)
   assert.equal(state.opens, 0)
   assert.equal(state.handlers.has('internal/dispatch'), false)
 })
@@ -233,7 +233,7 @@ test('the Host entry mounts runtime and domain service in production release cha
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup?.()
     rmSync(state.dshHome, { recursive: true, force: true })
   })
-  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: '741a7ae' } }) }
+  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-rc.4', commit: '22a53e1' } }) }
   ctx.tools.include = () => () => {}
   ctx.systemPrompt = { section: () => () => {} }
   ctx.effect = fn => { cleanups.push(fn?.()) }

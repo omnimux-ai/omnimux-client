@@ -1,4 +1,4 @@
-/** Publish the official Windows Computer Use helper for the Windows packages that ship the official bundle, and check what they carry. */
+/** Publish the official Windows Computer Use helper for the Windows packages that ship the web composition, and check what they carry. */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -14,8 +14,9 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-const BUNDLE = '@deepseek-ai/dsh-cua-bundle'
+const COMPOSITION = '@deepseek-ai/dsh-web-app'
 const PROVIDER = '@deepseek-ai/dsh-cua-windows'
+const NESTED_PROVIDER = ['node_modules', COMPOSITION, 'node_modules', PROVIDER]
 const HELPER_FILES = ['dsh-cua-windows.exe', 'CuaProtocol.dll', 'System.CommandLine.dll']
 
 function temporary(prefix: string): string {
@@ -29,15 +30,15 @@ function write(path: string, content: string | Buffer): void {
   writeFileSync(path, content)
 }
 
-/** A Desktop package root, with the official bundle as a dependency and its Windows provider installed unless omitted. */
-function desktop(options: { bundle?: boolean; provider?: boolean } = {}): string {
+/** A Desktop package root, with the web composition as a dependency and its Windows provider installed unless omitted. */
+function desktop(options: { composition?: boolean; provider?: boolean } = {}): string {
   const root = temporary('desktop-cua-windows-')
-  const bundle = options.bundle ?? true
-  write(join(root, 'package.json'), JSON.stringify({ name: 'dsh-desktop-next', dependencies: bundle ? { [BUNDLE]: '0.3.0-alpha.1' } : {} }))
-  if (bundle) write(join(root, 'node_modules', BUNDLE, 'package.json'), JSON.stringify({ name: BUNDLE, version: '0.3.0-alpha.1' }))
-  if (bundle && (options.provider ?? true)) {
-    write(join(root, 'node_modules', PROVIDER, 'package.json'), JSON.stringify({ name: PROVIDER, version: '0.3.0-alpha.1' }))
-    write(join(root, 'node_modules', PROVIDER, 'src', 'index.ts'), 'export const name = "cua-windows"\n')
+  const composition = options.composition ?? true
+  write(join(root, 'package.json'), JSON.stringify({ name: 'dsh-desktop-next', dependencies: composition ? { [COMPOSITION]: '0.3.0-rc.4' } : {} }))
+  if (composition) write(join(root, 'node_modules', COMPOSITION, 'package.json'), JSON.stringify({ name: COMPOSITION, version: '0.3.0-rc.4' }))
+  if (composition && (options.provider ?? true)) {
+    write(join(root, ...NESTED_PROVIDER, 'package.json'), JSON.stringify({ name: PROVIDER, version: '0.3.0-rc.4' }))
+    write(join(root, ...NESTED_PROVIDER, 'src', 'index.ts'), 'export const name = "cua-windows"\n')
   }
   return root
 }
@@ -45,7 +46,7 @@ function desktop(options: { bundle?: boolean; provider?: boolean } = {}): string
 /** The provider's copy in an upstream checkout: the same release, plus the helper sources the package omits. */
 function checkout(options: { version?: string; index?: string } = {}): string {
   const root = temporary('upstream-cua-windows-')
-  write(join(root, 'package.json'), JSON.stringify({ name: PROVIDER, version: options.version ?? '0.3.0-alpha.1' }))
+  write(join(root, 'package.json'), JSON.stringify({ name: PROVIDER, version: options.version ?? '0.3.0-rc.4' }))
   write(join(root, 'src', 'index.ts'), options.index ?? 'export const name = "cua-windows"\n')
   write(join(root, 'native', 'Directory.Build.props'), '<Project />\n')
   write(join(root, 'native', 'protocol.schema.json'), '{}\n')
@@ -83,7 +84,7 @@ it('publishes the helper from a copy of the pinned sources with the provider\'s 
   const scratch = join(root, '.desktop-build', 'cua-windows', 'x64')
   expect(run).toHaveBeenCalledExactlyOnceWith(['publish', join(scratch, 'src', 'entry', 'CuaWindows.csproj'), '--configuration', 'Release',
     '--runtime', 'win-x64', '--self-contained', 'true', '--output', join(scratch, 'publish'), '-p:EnableWindowsTargeting=true', '-p:RestoreLockedMode=true'])
-  expect(helper).toBe(join(root, 'node_modules', PROVIDER, 'native', 'bin', 'win-x64', 'dsh-cua-windows.exe'))
+  expect(helper).toBe(join(root, ...NESTED_PROVIDER, 'native', 'bin', 'win-x64', 'dsh-cua-windows.exe'))
   expect(readFileSync(helper!, 'utf8')).toBe('helper x64')
   expect(readFileSync(join(dirname(helper!), 'dsh-cua-windows.exe.config'), 'utf8')).toBe('<configuration />')
   expect(existsSync(join(dirname(helper!), 'cs', 'System.CommandLine.resources.dll'))).toBe(true)
@@ -99,7 +100,7 @@ it('reuses the earlier publish until an input of the helper changes', () => {
   const run = publisher(() => bytes)
   const [helper] = prepareCuaWindowsNative(root, ['arm64'], run, source)
   bytes = 'second'
-  rmSync(join(root, 'node_modules', PROVIDER, 'native'), { recursive: true })
+  rmSync(join(root, ...NESTED_PROVIDER, 'native'), { recursive: true })
   expect(prepareCuaWindowsNative(root, ['arm64'], run, source)).toEqual([helper])
   expect(run).toHaveBeenCalledOnce()
   // The installed copy comes back from the earlier publish.
@@ -119,13 +120,13 @@ it('reuses the earlier publish until an input of the helper changes', () => {
   expect(existsSync(join(dirname(helper!), 'CuaProtocol.dll'))).toBe(true)
 })
 
-it('builds nothing for a package that does not ship the official bundle', () => {
+it('builds nothing for a package that does not ship the web composition', () => {
   const run = publisher()
-  expect(prepareCuaWindowsNative(desktop({ bundle: false }), ['x64'], run, checkout())).toEqual([])
+  expect(prepareCuaWindowsNative(desktop({ composition: false }), ['x64'], run, checkout())).toEqual([])
   expect(run).not.toHaveBeenCalled()
 })
 
-it('fails when the package ships the bundle but its Windows provider is not installed', () => {
+it('fails when Desktop ships the web composition but its Windows provider is not installed', () => {
   const run = publisher()
   expect(() => prepareCuaWindowsNative(desktop({ provider: false }), ['x64'], run, checkout())).toThrow(PROVIDER)
   expect(run).not.toHaveBeenCalled()
@@ -253,8 +254,8 @@ it('rejects a packaged helper that does not start its runtime', () => {
   expect(() => verifyCuaWindowsHelper(root, 'x64', desktop(), () => ({ status: 0, stderr: '' }))).toThrow('did not start')
 })
 
-it('checks nothing in a package that does not ship the official bundle', () => {
+it('checks nothing in a package that does not ship the web composition', () => {
   const start = vi.fn<StartHelper>(refusing)
-  expect(verifyCuaWindowsHelper(temporary('app-asar-unpacked-'), 'x64', desktop({ bundle: false }), start)).toBeUndefined()
+  expect(verifyCuaWindowsHelper(temporary('app-asar-unpacked-'), 'x64', desktop({ composition: false }), start)).toBeUndefined()
   expect(start).not.toHaveBeenCalled()
 })

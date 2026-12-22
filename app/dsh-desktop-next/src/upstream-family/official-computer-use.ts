@@ -1,20 +1,18 @@
 /**
- * The official Computer Use bundle (`@deepseek-ai/dsh-cua-bundle`; macOS 14 and later, and from dsh 0.2.3 Windows) beside
- * Computer Use (Next): the Agents it serves, whether this installation can run it, and the per-Agent `/computer-use` that
+ * Built-in Computer Use (macOS 14 and later, and Windows) beside Computer Use (Next):
+ * the Agents it serves, whether this installation can run it, and the per-Agent `/computer-use` that
  * leaves those Agents. src/host/computer-use-command.ts consumes it as `officialComputerUse` from src/upstream-family.ts.
  */
 import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { release } from 'node:os'
-import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandDefinition } from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-computer-use'
 import type {} from '@deepseek-ai/dsh-tools'
-import { OFFICIAL_CUA_WINDOWS_PROVIDER_PACKAGE, officialCuaWindowsHelper } from './official-cua.ts'
+import { OFFICIAL_CUA_WINDOWS_PROVIDER_PACKAGE, officialCuaPackageDir, officialCuaWindowsHelper } from './official-cua.ts'
 
-/** Name the official provider (`@deepseek-ai/dsh-cua`) takes in the computer-use registry of the official bundle. */
+/** Name the official provider (`@deepseek-ai/dsh-cua`) takes in the computer-use registry of built-in Computer Use. */
 export const OFFICIAL_COMPUTER_USE_PROVIDER = 'dsh-cua'
 /** Tool the official provider registers in the scope of each Agent on its configured preset, PTC by default. */
 export const OFFICIAL_CUA_TOOL = 'cua'
@@ -33,44 +31,42 @@ export function officialHelperUnsupported(platform: NodeJS.Platform = process.pl
   return platform === 'darwin' && Number.parseInt(osRelease, 10) < 23
 }
 
-/** The platforms the official bundle has a provider for, as the Computer Use (Next) page names them. */
+/** The platforms with a built-in Computer Use provider, as reported by the command service. */
 export type OfficialComputerUsePlatform = 'macos' | 'windows'
 
 /**
- * The platform whose provider the official bundle loads here.
+ * The platform whose built-in provider loads here.
  * @param platform - Host platform.
- * @returns undefined on platforms the bundle has no provider for, such as Linux.
+ * @returns undefined on platforms without a provider, such as Linux.
  */
 export function officialComputerUsePlatform(platform: NodeJS.Platform = process.platform): OfficialComputerUsePlatform | undefined {
   return platform === 'darwin' ? 'macos' : platform === 'win32' ? 'windows' : undefined
 }
 
 /**
- * Whether this installation carries the helper the official Windows provider starts for the Host's CPU. The release
- * publishes the provider without one; Desktop's Windows packages publish it from the pinned upstream source.
+ * Whether this installation carries the helper the official Windows provider starts for the Host's CPU.
  * @param arch - CPU of the Host process.
- * @param resolveProvider - Finds the provider's package directory as the official bundle resolves it.
- * @returns false when the bundle, its Windows provider or the helper is missing.
+ * @param resolveProvider - Finds the provider's package directory as the web composition resolves it.
+ * @returns false when the composition, its Windows provider or the helper is missing.
  */
 export function officialWindowsHelperInstalled(arch: string = process.arch, resolveProvider: () => string = installedWindowsProvider): boolean {
   let provider: string
   try {
     provider = resolveProvider()
   } catch {
-    // The runtime ships no official bundle, or no Windows provider for it: no helper either.
+    // Without the composition or its Windows provider, the helper is unavailable.
     return false
   }
   return existsSync(officialCuaWindowsHelper(provider, arch))
 }
 
 function installedWindowsProvider(): string {
-  const bundle = createRequire(import.meta.url).resolve('@deepseek-ai/dsh-cua-bundle/package.json')
-  return dirname(createRequire(bundle).resolve(`${OFFICIAL_CUA_WINDOWS_PROVIDER_PACKAGE}/package.json`))
+  return officialCuaPackageDir(import.meta.url, OFFICIAL_CUA_WINDOWS_PROVIDER_PACKAGE)
 }
 
 /**
  * Whether the official Computer Use can run here at all: on macOS 14 (Darwin 23) or later, or on Windows when the
- * installation carries the helper. The Computer Use (Next) page offers its switch only then.
+ * installation carries the helper. The command service reports availability separately from the built-in setting.
  * @param platform - Host platform.
  * @param osRelease - Kernel release as `os.release()` reports it.
  * @param windowsHelper - Whether a Windows installation carries the helper.
@@ -101,7 +97,7 @@ export function officialComputerUseServes(ctx: Context, agent: Agent): boolean {
 
 /**
  * Register one command in each Agent's own command layer, except in the Agents the official Computer Use serves.
- * Enabling or disabling the official bundle and switching a session's mode change the provider's tools; the
+ * Enabling or disabling built-in Computer Use and switching a session's mode change the provider's tools; the
  * `tools/change` that follows adds or removes the command, and the client refreshes its `/` menu on
  * `commands/change`.
  * @param ctx - context with the agents, tools and computer-use services.
