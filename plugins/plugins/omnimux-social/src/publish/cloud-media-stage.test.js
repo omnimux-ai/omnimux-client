@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { resolvePublicHost } from '../../lib/host-kit.js'
 import { createSocialDispatcher } from '../dispatcher.js'
 import { httpStatusForError } from '../errors.js'
-import { createCloudMediaStager, downloadPublicMediaBytes } from './cloud-media-stage.js'
+import { createCloudMediaStager, downloadPublicMediaBytes, isReviewedCloudMediaProxyHost } from './cloud-media-stage.js'
 import { createMediaStore } from './media-store.js'
 import { createPublishOrchestrator } from './orchestrator.js'
 
@@ -305,5 +305,63 @@ describe('omnimux-social cloud media staging & security boundaries', () => {
       (e) => httpStatusForError(e) === 400 && e.code === 'media-invalid',
     )
     assert.equal(storeWriteCount, 0)
+  })
+
+  it('allows 198.18.0.0/15 fake-IP only for reviewed apex and catalog media hosts', async () => {
+    const fakeProxyLookup = async () => [{ address: '198.18.31.188', family: 4 }]
+    const fakeResolve = (u, opts) => resolvePublicHost(u, { ...opts, lookup: fakeProxyLookup })
+    const { requestImpl, calls } = makeMockRequestImpl({ statusCode: 200, body: MP4_BYTES })
+
+    for (const host of ['omnimux.ai', 'assets.omnimux.ai', 'files.omnimux.ai', 'media.aftermark.ai', 'media.aftermark.workers.dev']) {
+      assert.equal(isReviewedCloudMediaProxyHost(host), true)
+    }
+    for (const host of [
+      'evil.example',
+      'attacker.workers.dev',
+      'notomnimux.ai',
+      '198.18.31.188',
+      '.omnimux.ai',
+      '..omnimux.ai',
+      'foo..omnimux.ai',
+      'omnimux.ai%evil.com',
+      'omnimux.ai...',
+      'foo.omnimux.ai\n',
+      null,
+      undefined,
+    ]) {
+      assert.equal(isReviewedCloudMediaProxyHost(host), false)
+    }
+
+    const apexOut = await downloadPublicMediaBytes('https://omnimux.ai/api/reference-templates/portrait/asset/front', {
+      resolveHostImpl: fakeResolve,
+      requestImpl,
+    })
+    assert.equal(apexOut.bytes.equals(MP4_BYTES), true)
+    assert.equal(calls[0].options.servername, 'omnimux.ai')
+    let pinnedIp = null
+    calls[0].options.lookup('omnimux.ai', { all: false }, (_err, ip) => { pinnedIp = ip })
+    assert.equal(pinnedIp, '198.18.31.188')
+
+    const workerOut = await downloadPublicMediaBytes('https://media.aftermark.workers.dev/clip.mp4', {
+      resolveHostImpl: fakeResolve,
+      requestImpl,
+    })
+    assert.equal(workerOut.bytes.equals(MP4_BYTES), true)
+
+    await assert.rejects(
+      () => downloadPublicMediaBytes('https://evil.example/clip.mp4', { resolveHostImpl: fakeResolve, requestImpl }),
+      (e) => httpStatusForError(e) === 403,
+    )
+    await assert.rejects(
+      () => downloadPublicMediaBytes('https://198.18.31.188/clip.mp4', { resolveHostImpl: fakeResolve, requestImpl }),
+      (e) => httpStatusForError(e) === 403,
+    )
+    await assert.rejects(
+      () => downloadPublicMediaBytes('https://omnimux.ai/clip.mp4', {
+        resolveHostImpl: (u, opts) => resolvePublicHost(u, { ...opts, lookup: async () => [{ address: '127.0.0.1', family: 4 }] }),
+        requestImpl,
+      }),
+      (e) => httpStatusForError(e) === 403,
+    )
   })
 })

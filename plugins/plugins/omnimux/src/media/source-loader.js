@@ -302,9 +302,29 @@ export async function readLocalMediaFile(source, opts = {}) {
   }
 }
 
+const REVIEWED_OFFICIAL_MEDIA_PROXY_HOSTS = new Set([
+  'omnimux.ai',
+  'media.aftermark.ai',
+  'media.aftermark.workers.dev',
+  'lf3-static.bytednsdoc.com',
+])
+
+function isReviewedOfficialMediaProxyHost(hostname) {
+  if (typeof hostname !== 'string') return false
+  const raw = hostname.toLowerCase()
+  if (!raw || /[\s[\]%]/.test(raw) || raw.startsWith('.') || raw.includes('..') || /\.{2,}$/.test(raw)) return false
+  const clean = normalizeHostname(raw)
+  if (!clean || isIP(clean) !== 0 || isPrivateHostname(clean, { allowPublicIpv6Literal: true })) return false
+  return REVIEWED_OFFICIAL_MEDIA_PROXY_HOSTS.has(clean) || clean.endsWith('.omnimux.ai')
+}
+
 async function resolveSafeTarget(rawUrl, lookup = dnsLookup, { label, errorCode }) {
   try {
-    return await resolvePublicHost(rawUrl, { lookup, requireDotInHostname: true })
+    return await resolvePublicHost(rawUrl, {
+      lookup,
+      requireDotInHostname: true,
+      allowSyntheticProxy: isReviewedOfficialMediaProxyHost,
+    })
   } catch (err) {
     if (err?.code === 'dns-lookup-failed') {
       throw new OmnimuxError(errorCode, `${label} host DNS resolution failed: ${err.host || rawUrl}`, { cause: err })

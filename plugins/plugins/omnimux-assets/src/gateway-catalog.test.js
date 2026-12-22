@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { createCloudCatalog } from './cloud-catalog.js'
+import { fetchPublishedMedia, isReviewedPublicAssetHost, resolveCatalogHost } from './gateway-catalog.js'
 import { createAssetsDispatcher } from './http-routes.js'
 import { createLibraryStore } from './library.js'
 
@@ -364,4 +365,107 @@ test('gateway snapshot orders character region options canonically and omits reg
   await cloud.refreshGateway()
   const legacyRegion = cloud.getManifest().categories[0].dimensions.find((row) => row.id === 'region')
   assert.deepEqual(legacyRegion.options, [])
+})
+
+test('resolveCatalogHost allows 198.18.0.0/15 fake-IP only for reviewed public asset hosts', async () => {
+  const reviewedHosts = [
+    'omnimux.ai',
+    'assets.omnimux.ai',
+    'files.omnimux.ai',
+    'media.aftermark.ai',
+    'media.aftermark.workers.dev',
+    'lf3-static.bytednsdoc.com',
+    'ASSETS.OMNIMUX.AI.',
+  ]
+  const fakeIps = ['198.18.0.1', '198.18.31.188', '198.19.255.254']
+  for (const host of reviewedHosts) {
+    assert.equal(isReviewedPublicAssetHost(host), true, `expected reviewed host: ${host}`)
+    for (const ip of fakeIps) {
+      const controller = new AbortController()
+      const resolved = await resolveCatalogHost(new URL(`https://${host}/asset`), controller.signal, {
+        lookup: async () => [{ address: ip, family: 4 }],
+      })
+      assert.deepEqual(resolved.addresses, [{ address: ip, family: 4 }])
+    }
+  }
+
+  for (const host of [
+    'evil.example',
+    'notomnimux.ai',
+    'attacker.workers.dev',
+    'omnimux.ai.evil.com',
+    'gateway.example',
+    'other.bytednsdoc.com',
+    '198.18.31.188',
+    '.omnimux.ai',
+    '..omnimux.ai',
+    'foo..omnimux.ai',
+    'omnimux.ai%evil.com',
+    'omnimux.ai...',
+    'foo.omnimux.ai\n',
+    null,
+    undefined,
+  ]) {
+    assert.equal(isReviewedPublicAssetHost(host), false, `expected rejected host: ${String(host)}`)
+  }
+
+  for (const host of [
+    'evil.example',
+    'notomnimux.ai',
+    'attacker.workers.dev',
+    'omnimux.ai.evil.com',
+    'gateway.example',
+  ]) {
+    await assert.rejects(
+      () => resolveCatalogHost(new URL(`https://${host}/api/assets/v1/snapshot`), new AbortController().signal, {
+        lookup: async () => [{ address: '198.18.31.188', family: 4 }],
+      }),
+      { code: 'non-public-ip' },
+    )
+  }
+
+  await assert.rejects(
+    () => resolveCatalogHost(new URL('https://198.18.31.188/api/assets/v1/snapshot'), new AbortController().signal, {
+      lookup: async () => [{ address: '198.18.31.188', family: 4 }],
+    }),
+    { code: 'private-host' },
+  )
+
+  const blockedAnswers = [
+    [{ address: '127.0.0.1', family: 4 }],
+    [{ address: '10.0.0.1', family: 4 }],
+    [{ address: '169.254.169.254', family: 4 }],
+    [{ address: '172.16.0.1', family: 4 }],
+    [{ address: '192.168.1.1', family: 4 }],
+    [{ address: '100.64.0.1', family: 4 }],
+    [{ address: '::1', family: 6 }],
+    [{ address: 'fc00::1', family: 6 }],
+    [{ address: '::ffff:198.18.31.188', family: 6 }],
+    [{ address: '198.18.31.188', family: 4 }, { address: '127.0.0.1', family: 4 }],
+  ]
+  for (const answers of blockedAnswers) {
+    await assert.rejects(
+      () => resolveCatalogHost(new URL('https://assets.omnimux.ai/a.webp'), new AbortController().signal, {
+        lookup: async () => answers,
+      }),
+      { code: 'non-public-ip' },
+    )
+  }
+
+  const visited = []
+  await assert.rejects(
+    () => fetchPublishedMedia(
+      'https://assets.omnimux.ai/a.webp',
+      { signal: new AbortController().signal },
+      async (target, init) => {
+        await resolveCatalogHost(new URL(target), init.signal, {
+          lookup: async () => [{ address: '198.18.31.188', family: 4 }],
+        })
+        visited.push(target)
+        return new Response(null, { status: 302, headers: { location: 'https://evil.example/b.webp' } })
+      },
+    ),
+    { code: 'non-public-ip' },
+  )
+  assert.deepEqual(visited, ['https://assets.omnimux.ai/a.webp'])
 })

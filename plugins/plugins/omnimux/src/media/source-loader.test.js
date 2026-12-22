@@ -292,4 +292,74 @@ describe('media/source-loader unification & SSRF hardening (#875)', () => {
     })
     assert.equal(uploadedInputs.length, afterFill + 1)
   })
+
+  it('allows 198.18.0.0/15 fake-IP only for reviewed official and catalog media hosts', async () => {
+    const fakeProxyLookup = async () => [{ address: '198.18.31.188', family: 4 }]
+    const makePinnedPngImpl = (onIp) => makeMockRequest((_url, opts, incoming) => {
+      opts.lookup('assets.omnimux.ai', { all: false }, (_err, ip) => { onIp(ip) })
+      incoming.statusCode = 200
+      incoming.headers = { 'content-type': 'image/png' }
+      incoming.end(PNG)
+    })
+
+    for (const url of [
+      'https://omnimux.ai/api/reference-templates/portrait/asset/front',
+      'https://assets.omnimux.ai/scenes/a.png',
+      'https://files.omnimux.ai/asset-catalog/v1/media/a.png',
+      'https://lf3-static.bytednsdoc.com/obj/sample/preview.png',
+      'https://media.aftermark.ai/a.png',
+      'https://media.aftermark.workers.dev/a.png',
+    ]) {
+      let pinnedIp = null
+      const res = await probeTextImage(url, {
+        attachments: {},
+        fetcher: globalThis.fetch,
+        lookup: fakeProxyLookup,
+        requestImpl: makePinnedPngImpl((ip) => { pinnedIp = ip }),
+      })
+      assert.equal(pinnedIp, '198.18.31.188', `expected fake-IP pinned for ${url}`)
+      assert.equal(res.mediaType, 'image/png')
+    }
+
+    await assert.rejects(
+      () => probeTextImage('https://evil.example/a.png', {
+        attachments: {},
+        fetcher: globalThis.fetch,
+        lookup: fakeProxyLookup,
+      }),
+      /non-public IP/i,
+    )
+    await assert.rejects(
+      () => probeTextImage('https://notomnimux.ai/a.png', {
+        attachments: {},
+        fetcher: globalThis.fetch,
+        lookup: fakeProxyLookup,
+      }),
+      /non-public IP/i,
+    )
+    await assert.rejects(
+      () => probeTextImage('https://198.18.31.188/a.png', {
+        attachments: {},
+        fetcher: globalThis.fetch,
+        lookup: fakeProxyLookup,
+      }),
+      /not a public|not allowed/i,
+    )
+    await assert.rejects(
+      () => probeTextImage('https://attacker.workers.dev/a.png', {
+        attachments: {},
+        fetcher: globalThis.fetch,
+        lookup: fakeProxyLookup,
+      }),
+      /non-public IP/i,
+    )
+    await assert.rejects(
+      () => probeTextImage('https://omnimux.ai/a.png', {
+        attachments: {},
+        fetcher: globalThis.fetch,
+        lookup: async () => [{ address: '127.0.0.1', family: 4 }],
+      }),
+      /non-public IP/i,
+    )
+  })
 })

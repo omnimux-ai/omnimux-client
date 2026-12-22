@@ -204,4 +204,35 @@ describe('omnimux-video materializeInput, FFmpeg protocol whitelist, and capabil
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('allows 198.18.0.0/15 fake-IP only for reviewed official and catalog media hosts', async () => {
+    const fakeProxyLookup = async () => [{ address: '198.18.31.188', family: 4 }]
+    for (const url of [
+      'https://omnimux.ai/media/demo.mp4',
+      'https://assets.omnimux.ai/public-avatars/pippit/demo.mp4',
+      'https://files.omnimux.ai/videos/demo.mp4',
+      'https://media.aftermark.workers.dev/clip.mp4',
+      'https://media.aftermark.ai/clip.mp4',
+    ]) {
+      const target = await assertSafeRemoteMediaUrl(url, fakeProxyLookup)
+      assert.deepEqual(target.addresses, [{ address: '198.18.31.188', family: 4 }])
+    }
+
+    await assert.rejects(
+      () => assertSafeRemoteMediaUrl('https://evil.example/v.mp4', fakeProxyLookup),
+      /non-public IP/i,
+    )
+    await assert.rejects(
+      () => assertSafeRemoteMediaUrl('https://attacker.workers.dev/v.mp4', fakeProxyLookup),
+      /non-public IP/i,
+    )
+    await assert.rejects(
+      () => assertSafeRemoteMediaUrl('https://198.18.31.188/v.mp4', fakeProxyLookup),
+      /not public|not allowed/i,
+    )
+    await assert.rejects(
+      () => assertSafeRemoteMediaUrl('https://assets.omnimux.ai/v.mp4', async () => [{ address: '127.0.0.1', family: 4 }]),
+      /non-public IP/i,
+    )
+  })
 })

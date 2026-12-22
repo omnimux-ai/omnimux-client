@@ -1,9 +1,26 @@
 import { request } from 'node:https'
+import { isIP } from 'node:net'
 import { readFile, lstat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { atomicWriteFile, createPinnedLookup, isPrivateHostname, resolvePublicHost } from '../lib/host-kit.js'
+import { atomicWriteFile, createPinnedLookup, isPrivateHostname, normalizeHostname, resolvePublicHost } from '../lib/host-kit.js'
 import { AssetsError } from './mappings.js'
+
+const REVIEWED_PUBLIC_ASSET_PROXY_HOSTS = new Set([
+  'omnimux.ai',
+  'media.aftermark.ai',
+  'media.aftermark.workers.dev',
+  'lf3-static.bytednsdoc.com',
+])
+
+export function isReviewedPublicAssetHost(hostname) {
+  if (typeof hostname !== 'string') return false
+  const raw = hostname.toLowerCase()
+  if (!raw || /[\s[\]%]/.test(raw) || raw.startsWith('.') || raw.includes('..') || /\.{2,}$/.test(raw)) return false
+  const clean = normalizeHostname(raw)
+  if (!clean || isIP(clean) !== 0 || isPrivateHostname(clean, { allowPublicIpv6Literal: true })) return false
+  return REVIEWED_PUBLIC_ASSET_PROXY_HOSTS.has(clean) || clean.endsWith('.omnimux.ai')
+}
 
 const MAX_BYTES = 64 * 1024 * 1024
 const REFRESH_MS = 2 * 60_000
@@ -41,11 +58,19 @@ export async function checkCatalogFilePath(file, trustedRoot) {
   }
 }
 
-function resolveCatalogHost(url, signal) {
-  signal.throwIfAborted()
+export function resolveCatalogHost(url, signal, options = {}) {
+  signal?.throwIfAborted()
   let abort
+  const lookupOpt = typeof options.lookup === 'function' ? { lookup: options.lookup } : {}
+  const pending = resolvePublicHost(url.href, {
+    enforceStandardPort: true,
+    requireDotInHostname: true,
+    allowSyntheticProxy: isReviewedPublicAssetHost,
+    ...lookupOpt,
+  })
+  if (!signal) return pending
   return Promise.race([
-    resolvePublicHost(url.href, { enforceStandardPort: true, requireDotInHostname: true }),
+    pending,
     new Promise((_resolve, reject) => {
       abort = () => reject(signal.reason)
       signal.addEventListener('abort', abort, { once: true })
@@ -53,15 +78,18 @@ function resolveCatalogHost(url, signal) {
   ]).finally(() => signal.removeEventListener('abort', abort))
 }
 
-async function fetchPublicAsset(input, options) {
+async function fetchPublicAsset(input, options = {}) {
   const parsed = new URL(input)
   if (parsed.protocol !== 'https:') throw new Error('public asset requests require HTTPS')
-  const { url, addresses } = await resolveCatalogHost(parsed, options.signal)
+  const { url, host, addresses } = await resolveCatalogHost(parsed, options.signal, { lookup: options.lookup })
   return new Promise((resolveResponse, reject) => {
     const req = request(url, {
       method: options.method ?? 'GET',
       headers: { ...options.headers, 'Accept-Encoding': 'identity' },
-      signal: options.signal, agent: false, lookup: createPinnedLookup(addresses),
+      signal: options.signal,
+      agent: false,
+      lookup: createPinnedLookup(addresses),
+      ...(isIP(host) === 0 ? { servername: host } : {}),
     }, (incoming) => {
       try {
         const status = incoming.statusCode
