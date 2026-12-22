@@ -57,6 +57,8 @@ export function createModelSyncCoordinator(ctx, deps) {
   let adapterRefresh = null
   let composerRetryTimer = null
   let cloudSyncRetryTimer = null
+  let reconcileInFlight = null
+  let reconcilePending = false
 
   const getConfigEditor = () => (typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined)
     ?? ctx.get?.('settings')?.ownerContext?.configEditor
@@ -64,6 +66,15 @@ export function createModelSyncCoordinator(ctx, deps) {
 
   const getCredentials = () => (typeof ctx.get === 'function' ? ctx.get('credentials') : undefined)
     ?? injectedCredentials
+
+  const getSettings = () => (typeof ctx.get === 'function' ? ctx.get('settings') : undefined)
+
+  // Exit DSH Hmr.executing explicitly rather than snapshotting an ambient store at
+  // module load time, so reloads imported inside an active transaction still escape.
+  const runOutsideHmr = (fn) => {
+    const hmr = typeof ctx.get === 'function' ? ctx.get('hmr') : undefined
+    return typeof hmr?.executing?.exit === 'function' ? hmr.executing.exit(fn) : fn()
+  }
 
   const readOmnimuxSettings = () => {
     if (registeredScope && typeof registeredScope.get === 'function') return registeredScope.get()
@@ -185,7 +196,7 @@ export function createModelSyncCoordinator(ctx, deps) {
     log: logHubSync,
   })
 
-  const runCloudChatSync = async (options = {}) => {
+  const runCloudChatSync = (options = {}) => runOutsideHmr(async () => {
     if (cloudSyncRetryTimer) {
       clearTimeout(cloudSyncRetryTimer)
       cloudSyncRetryTimer = null
@@ -222,7 +233,7 @@ export function createModelSyncCoordinator(ctx, deps) {
       })
       return { ok: false, state: 'unavailable' }
     }
-  }
+  })
 
   const onCloudAuthChanged = async (reason) => {
     if (reason === 'logout' || reason === 'token-invalid') {
@@ -250,7 +261,7 @@ export function createModelSyncCoordinator(ctx, deps) {
     log: logHubSync,
   })
 
-  const syncComposerList = async (retryStep = 0) => {
+  const syncComposerList = (retryStep = 0) => runOutsideHmr(async () => {
     if (composerRetryTimer) {
       clearTimeout(composerRetryTimer)
       composerRetryTimer = null
@@ -294,31 +305,51 @@ export function createModelSyncCoordinator(ctx, deps) {
         message: error instanceof Error ? error.message : String(error),
       })
     }
-  }
+  })
 
   const reconcileSubRoutes = deps.reconcileSubscriptions ?? reconcileSubscriptionRoutes
   const runSubscriptionReconcile = () => {
     if (disposed) return
     const credentials = getCredentials()
-    const settingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
+    const settingsService = getSettings()
     const editor = getConfigEditor()
     if (!credentials || (!settingsService && !editor)) return
-    void reconcileSubRoutes({
-      settings: settingsService,
-      configEditor: editor,
-      credentials,
-    }).then((removed) => {
-      if (!disposed && Array.isArray(removed) && removed.length > 0) {
-        hubEvents.emit({ type: 'omnimux:model-catalog-updated' })
-        ctx.emit?.('omnimux/model-catalog-updated')
-      }
-    }).catch((error) => {
-      console.warn('[omnimux] subscription route reconcile failed:', error instanceof Error ? error.message : String(error))
+    if (reconcileInFlight) {
+      reconcilePending = true
+      return
+    }
+    runOutsideHmr(() => {
+      reconcileInFlight = Promise.resolve().then(() => {
+        if (disposed) return []
+        const cred = getCredentials()
+        const s = getSettings()
+        const ed = getConfigEditor()
+        if (!cred || (!s && !ed)) return []
+        return reconcileSubRoutes({
+          settings: s,
+          configEditor: ed,
+          credentials: cred,
+        })
+      }).then((removed) => {
+        if (!disposed && Array.isArray(removed) && removed.length > 0) {
+          hubEvents.emit({ type: 'omnimux:model-catalog-updated' })
+          ctx.emit?.('omnimux/model-catalog-updated')
+        }
+      }).catch((error) => {
+        console.warn('[omnimux] subscription route reconcile failed:', error instanceof Error ? error.message : String(error))
+      }).finally(() => {
+        reconcileInFlight = null
+        if (!disposed && reconcilePending) {
+          reconcilePending = false
+          runSubscriptionReconcile()
+        }
+      })
     })
   }
 
   const dispose = () => {
     disposed = true
+    reconcilePending = false
     if (adapterRefresh) {
       clearImmediate(adapterRefresh)
       adapterRefresh = null
@@ -378,7 +409,7 @@ export function createModelSyncCoordinator(ctx, deps) {
         // Cordis emits once per provider, including while tearing down the app.
         // Read the settled registry once, or cancel the work if the hub also unloads.
         if (disposed || adapterRefresh) return
-        adapterRefresh = setImmediate(() => {
+        adapterRefresh = runOutsideHmr(() => setImmediate(() => {
           adapterRefresh = null
           if (disposed) return
           void syncComposerList(0)
@@ -386,7 +417,7 @@ export function createModelSyncCoordinator(ctx, deps) {
           if (getCredentials()) {
             void runCloudChatSync({ mode: 'pending' })
           }
-        })
+        }))
       })
       ctx.on('llm/models-updated', () => {
         void refreshLiveLlmSnapshot()

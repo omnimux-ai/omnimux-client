@@ -157,14 +157,28 @@ export function mountHubHttp(httpCtx, deps) {
       getConnection: deps.getConnection,
     })
     const getAgentLlm = () => deps.getLlm?.() ?? httpCtx.get?.('llm')
+    const resolveComposerCatalog = () => {
+      const modelController = httpCtx.get?.('modelController')
+      if (typeof modelController?.catalog === 'function') {
+        return { controller: modelController, method: modelController.catalog }
+      }
+      const sessionController = httpCtx.get?.('sessionController')
+      if (typeof sessionController?.modelCatalog === 'function') {
+        return { controller: sessionController, method: sessionController.modelCatalog }
+      }
+      return null
+    }
     const stopAgents = registerAgentRoutes(webServer, {
       getSettings: () => deps.settings ?? httpCtx.get?.('settings'),
       getConfigEditor: () => deps.getConfigEditor?.() ?? httpCtx.get?.('configEditor'),
       getCredentials: () => deps.credentials ?? httpCtx.get?.('credentials'),
       getAuthorization: () => deps.getAuthorization?.() ?? httpCtx.get?.('authorization'),
       getLlm: getAgentLlm,
-      getComposerCatalog: () => httpCtx.get?.('sessionController')?.modelCatalog(),
-      getComposerLlm: () => typeof httpCtx.get?.('sessionController')?.modelCatalog === 'function' ? getAgentLlm() : undefined,
+      getComposerCatalog: () => {
+        const target = resolveComposerCatalog()
+        return target ? target.method.call(target.controller) : undefined
+      },
+      getComposerLlm: () => (resolveComposerCatalog() ? getAgentLlm() : undefined),
       getComposerDefaultEditor: () => deps.getConfigEditor?.() ?? httpCtx.get?.('configEditor') ?? null,
       onComposerSelection: typeof httpCtx.on === 'function'
         ? (listener) => httpCtx.on('session/event', (session, event) => {

@@ -233,4 +233,102 @@ describe('llm-route-sync · reconcile resilience on transient credential errors'
     assert.deepEqual(removed, [])
     assert.deepEqual(settings.userProviders['openai-codex'], { displayName: 'Codex', transport: 'sse' })
   })
+
+  it('skips providers whose activateSubscriptionRoute is still committing credentials.modifyRecord', async () => {
+    const settings = createFakePiAiSettings({
+      'kimi-coding': { displayName: 'Kimi Code' },
+    })
+    const records = new Map()
+    const modifyEntered = Promise.withResolvers()
+    const releaseModify = Promise.withResolvers()
+    const credentials = {
+      describeRecord: async (key) => ({ configured: records.has(key) }),
+      readRecord: async (key) => records.get(key),
+      modifyRecord: async (key, mutate) => {
+        modifyEntered.resolve()
+        await releaseModify.promise
+        const next = await mutate(records.get(key))
+        if (next !== undefined) records.set(key, next)
+        return next
+      },
+    }
+    const cliGrant = { kind: 'grant', payload: { type: 'oauth', access: 'tok', refresh: 'rt', accountId: 'acct-1' } }
+    const activation = activateSubscriptionRoute({
+      settings,
+      credentials,
+      llm: { listModels: async () => [{ id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' }] },
+      agentId: 'codex',
+      cliModels: [{ id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' }],
+      cliGrant,
+      previousGrant: undefined,
+    })
+
+    await modifyEntered.promise
+    // Route is written while the grant is not yet committed; orphan kimi-coding is still cleaned up.
+    assert.ok(settings.userProviders['openai-codex'])
+    const removedDuringActivation = await reconcileSubscriptionRoutes({ settings, credentials })
+    assert.deepEqual(removedDuringActivation, ['kimi-coding'])
+    assert.ok(settings.userProviders['openai-codex'], 'in-flight route must not be deleted by reconcile')
+
+    releaseModify.resolve()
+    const result = await activation
+    assert.equal(result.ok, true)
+    assert.equal(result.providerId, 'openai-codex')
+    assert.equal(records.has('llm-pi-ai/openai-codex'), true)
+
+    // Once activation completes and if its grant is later deleted externally, reconcile resumes cleanup.
+    records.delete('llm-pi-ai/openai-codex')
+    const removedAfterDelete = await reconcileSubscriptionRoutes({ settings, credentials })
+    assert.deepEqual(removedAfterDelete, ['openai-codex'])
+    assert.equal('openai-codex' in settings.userProviders, false)
+  })
+
+  it('re-checks active activation after describeRecord resolves to prevent TOCTOU deletion', async () => {
+    const settings = createFakePiAiSettings({
+      'openai-codex': { displayName: 'Codex', transport: 'sse' },
+    })
+    const describeEntered = Promise.withResolvers()
+    const releaseDescribe = Promise.withResolvers()
+    const modifyEntered = Promise.withResolvers()
+    const releaseModify = Promise.withResolvers()
+    const records = new Map()
+    const credentials = {
+      describeRecord: async () => {
+        describeEntered.resolve()
+        await releaseDescribe.promise
+        return { configured: false }
+      },
+      readRecord: async (key) => records.get(key),
+      modifyRecord: async (key, mutate) => {
+        modifyEntered.resolve()
+        await releaseModify.promise
+        const next = await mutate(records.get(key))
+        if (next !== undefined) records.set(key, next)
+        return next
+      },
+    }
+
+    const reconcilePromise = reconcileSubscriptionRoutes({ settings, credentials })
+    await describeEntered.promise
+
+    const activationPromise = activateSubscriptionRoute({
+      settings,
+      credentials,
+      llm: { listModels: async () => [{ id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' }] },
+      agentId: 'codex',
+      cliModels: [{ id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' }],
+      cliGrant: { kind: 'grant', payload: { type: 'oauth', access: 'tok', refresh: 'rt', accountId: 'acct-1' } },
+      previousGrant: undefined,
+    })
+    await modifyEntered.promise
+
+    releaseDescribe.resolve()
+    const removed = await reconcilePromise
+    assert.deepEqual(removed, [])
+    assert.ok(settings.userProviders['openai-codex'], 'reconcile must re-check active activations after await')
+
+    releaseModify.resolve()
+    const activated = await activationPromise
+    assert.equal(activated.ok, true)
+  })
 })

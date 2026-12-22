@@ -87,7 +87,7 @@ it('adapts the published 0.1.5-rc.3 Gateway and Connection without a Peer or upl
   const lookup = call('session.modelCatalog', {})
   await expect(api.call(lookup)).resolves.toEqual({ ok: true, value: { groups: [] } })
   expect(invoke).toHaveBeenCalledExactlyOnceWith({
-    namespace: 'session', method: 'modelCatalog', args: {}, signal: lookup.signal,
+    namespace: 'models', method: 'catalog', args: {}, signal: lookup.signal,
   })
 
   const abort = new AbortController()
@@ -203,33 +203,66 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
     }))
   })
 
-  it('maps session.modelCatalog to a no-args session invoke, with or without a payload', async () => {
+  it('maps session.modelCatalog to models/catalog on DSH 0.2.3-alpha.3+ and falls back to session/modelCatalog only when models/catalog is absent', async () => {
     const catalog = {
       default: { provider: 'chatgpt', model: 'gpt-5.5' },
       routableProviders: ['chatgpt'],
       groups: [{ id: 'chatgpt', name: 'ChatGPT (Codex)', models: [{ id: 'gpt-5.5', name: 'GPT-5.5' }] }],
       failures: [],
     }
-    const { api, invoke, peer } = harness({
+    // 1. Modern DSH 0.2.3-alpha.3+ / 0.3.0-alpha.1 Host exporting models/catalog.
+    const modern = harness({
       invoke: async ({ namespace, method }) => {
+        if (`${namespace}/${method}` === 'models/catalog') return catalog
+        return { accepted: true }
+      },
+    })
+    await expect(modern.api.call(call('session.modelCatalog', {}))).resolves.toEqual({
+      ok: true, value: catalog,
+    })
+    await expect(modern.api.call(call('session.modelCatalog', undefined))).resolves.toEqual({
+      ok: true, value: catalog,
+    })
+    expect(modern.invoke).toHaveBeenCalledTimes(2)
+    expect(modern.invoke).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      namespace: 'models', method: 'catalog', args: {}, peer: modern.peer,
+    }))
+    expect(modern.invoke).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      namespace: 'models', method: 'catalog', args: {}, peer: modern.peer,
+    }))
+
+    // 2. Legacy Host (pre-0.2.3-alpha.3) lacking models/catalog falls back to session/modelCatalog.
+    const legacy = harness({
+      invoke: async ({ namespace, method }) => {
+        if (`${namespace}/${method}` === 'models/catalog') {
+          throw Object.assign(new Error('no active Remote method exports this endpoint'), {
+            code: 'gateway/invocation-unavailable',
+          })
+        }
         if (`${namespace}/${method}` === 'session/modelCatalog') return catalog
         return { accepted: true }
       },
     })
+    await expect(legacy.api.call(call('session.modelCatalog', {}))).resolves.toEqual({
+      ok: true, value: catalog,
+    })
+    expect(legacy.invoke).toHaveBeenCalledTimes(2)
+    expect(legacy.invoke).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      namespace: 'models', method: 'catalog', args: {}, peer: legacy.peer,
+    }))
+    expect(legacy.invoke).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      namespace: 'session', method: 'modelCatalog', args: {}, peer: legacy.peer,
+    }))
 
-    await expect(api.call(call('session.modelCatalog', {}))).resolves.toEqual({
-      ok: true, value: catalog,
+    // 3. Non-missing-endpoint errors (e.g. access denied or owner-only rejection) never fall back.
+    const denied = harness({
+      invoke: async () => {
+        throw Object.assign(new Error('access denied'), { code: 'remote-access/denied' })
+      },
     })
-    await expect(api.call(call('session.modelCatalog', undefined))).resolves.toEqual({
-      ok: true, value: catalog,
-    })
-    expect(invoke).toHaveBeenCalledTimes(2)
-    expect(invoke).toHaveBeenNthCalledWith(1, expect.objectContaining({
-      namespace: 'session', method: 'modelCatalog', args: {}, peer,
-    }))
-    expect(invoke).toHaveBeenNthCalledWith(2, expect.objectContaining({
-      namespace: 'session', method: 'modelCatalog', args: {}, peer,
-    }))
+    const deniedRes = await denied.api.call(call('session.modelCatalog', {}))
+    expect(deniedRes.ok).toBe(false)
+    expect(denied.invoke).toHaveBeenCalledTimes(1)
   })
 
   it('uses a session/follow snapshot for history and keeps that iterator for live events', async () => {
