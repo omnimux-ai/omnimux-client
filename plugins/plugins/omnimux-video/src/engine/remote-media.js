@@ -10,6 +10,7 @@ import { Readable } from 'node:stream'
 import {
   REDIRECT_STATUSES,
   createPinnedLookup,
+  normalizeHostname,
   resolvePublicHost,
 } from '../../lib/host-kit.js'
 import { VideoError } from '../errors.js'
@@ -18,9 +19,24 @@ export const MAX_REMOTE_MEDIA_BYTES = 512 * 1024 * 1024
 export const DEFAULT_REMOTE_FETCH_TIMEOUT_MS = 60_000
 const MAX_REDIRECTS = 5
 
+const REVIEWED_OFFICIAL_VIDEO_MEDIA_HOSTS = new Set([
+  'omnimux.ai',
+  'media.aftermark.ai',
+  'media.aftermark.workers.dev',
+])
+
+function isReviewedOfficialVideoMediaHost(hostname) {
+  const clean = normalizeHostname(hostname)
+  if (!clean || isIP(clean) !== 0) return false
+  return REVIEWED_OFFICIAL_VIDEO_MEDIA_HOSTS.has(clean) || clean.endsWith('.omnimux.ai')
+}
+
 export async function assertSafeRemoteMediaUrl(rawUrl, lookup = dnsLookup) {
   try {
-    return await resolvePublicHost(rawUrl, { lookup })
+    return await resolvePublicHost(rawUrl, {
+      lookup,
+      allowSyntheticProxy: isReviewedOfficialVideoMediaHost,
+    })
   } catch (err) {
     if (err?.code === 'disallowed-protocol') {
       throw new VideoError('video-invalid-input', `remote media URL must use http(s): ${rawUrl}`)

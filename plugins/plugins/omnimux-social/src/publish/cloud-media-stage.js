@@ -1,8 +1,20 @@
 import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
-import { createPinnedLookup, REDIRECT_STATUSES, resolvePublicHost } from '../../lib/host-kit.js'
+import { createPinnedLookup, normalizeHostname, REDIRECT_STATUSES, resolvePublicHost } from '../../lib/host-kit.js'
 import { SocialError } from '../errors.js'
 import { MAX_UPLOAD_BYTES, sniffSafeMedia } from './media-store.js'
+
+const REVIEWED_CLOUD_MEDIA_PROXY_HOSTS = new Set([
+  'omnimux.ai',
+  'media.aftermark.ai',
+  'media.aftermark.workers.dev',
+])
+
+export function isReviewedCloudMediaProxyHost(hostname) {
+  const clean = normalizeHostname(hostname)
+  if (!clean || isIP(clean) !== 0) return false
+  return REVIEWED_CLOUD_MEDIA_PROXY_HOSTS.has(clean) || clean.endsWith('.omnimux.ai')
+}
 
 const MAX_REDIRECTS = 5
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 60_000
@@ -69,7 +81,7 @@ async function resolveWithTimeout(resolveHostImpl, targetUrl, timeoutMs) {
       Promise.resolve().then(() => resolveHostImpl(targetUrl, {
         enforceStandardPort: true,
         requireDotInHostname: true,
-        allowSyntheticProxy: (host) => host === 'assets.omnimux.ai' || host.endsWith('.omnimux.ai'),
+        allowSyntheticProxy: isReviewedCloudMediaProxyHost,
       })),
       new Promise((_, reject) => {
         timer = setTimeout(() => {
