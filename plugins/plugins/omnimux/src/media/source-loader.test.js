@@ -307,6 +307,7 @@ describe('media/source-loader unification & SSRF hardening (#875)', () => {
       'https://assets.omnimux.ai/scenes/a.png',
       'https://files.omnimux.ai/asset-catalog/v1/media/a.png',
       'https://lf3-static.bytednsdoc.com/obj/sample/preview.png',
+      'https://media.aftermark.ai/a.png',
       'https://media.aftermark.workers.dev/a.png',
     ]) {
       let pinnedIp = null
@@ -327,6 +328,22 @@ describe('media/source-loader unification & SSRF hardening (#875)', () => {
         lookup: fakeProxyLookup,
       }),
       /non-public IP/i,
+    )
+    await assert.rejects(
+      () => probeTextImage('https://notomnimux.ai/a.png', {
+        attachments: {},
+        fetcher: globalThis.fetch,
+        lookup: fakeProxyLookup,
+      }),
+      /non-public IP/i,
+    )
+    await assert.rejects(
+      () => probeTextImage('https://198.18.31.188/a.png', {
+        attachments: {},
+        fetcher: globalThis.fetch,
+        lookup: fakeProxyLookup,
+      }),
+      /not a public|not allowed/i,
     )
     await assert.rejects(
       () => probeTextImage('https://attacker.workers.dev/a.png', {

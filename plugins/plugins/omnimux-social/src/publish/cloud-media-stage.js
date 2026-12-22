@@ -1,6 +1,6 @@
 import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
-import { createPinnedLookup, normalizeHostname, REDIRECT_STATUSES, resolvePublicHost } from '../../lib/host-kit.js'
+import { createPinnedLookup, isPrivateHostname, normalizeHostname, REDIRECT_STATUSES, resolvePublicHost } from '../../lib/host-kit.js'
 import { SocialError } from '../errors.js'
 import { MAX_UPLOAD_BYTES, sniffSafeMedia } from './media-store.js'
 
@@ -11,8 +11,11 @@ const REVIEWED_CLOUD_MEDIA_PROXY_HOSTS = new Set([
 ])
 
 export function isReviewedCloudMediaProxyHost(hostname) {
-  const clean = normalizeHostname(hostname)
-  if (!clean || isIP(clean) !== 0) return false
+  if (typeof hostname !== 'string') return false
+  const raw = hostname.toLowerCase()
+  if (!raw || /[\s[\]%]/.test(raw) || raw.startsWith('.') || raw.includes('..') || /\.{2,}$/.test(raw)) return false
+  const clean = normalizeHostname(raw)
+  if (!clean || isIP(clean) !== 0 || isPrivateHostname(clean, { allowPublicIpv6Literal: true })) return false
   return REVIEWED_CLOUD_MEDIA_PROXY_HOSTS.has(clean) || clean.endsWith('.omnimux.ai')
 }
 

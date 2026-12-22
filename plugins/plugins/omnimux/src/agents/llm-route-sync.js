@@ -11,6 +11,10 @@ import {
 
 export { readPiAiProviderProfile }
 
+// Tracks in-flight subscription route activations per providerId so background
+// reconciliation never deletes a keyless route before credentials.modifyRecord commits.
+const activeSubscriptionActivations = new Map()
+
 const BYOK_DISPLAY_NAMES = Object.freeze({
   anthropic: 'Anthropic (BYOK)',
   openai: 'OpenAI (BYOK)',
@@ -311,6 +315,8 @@ export async function activateSubscriptionRoute({
     }
     if (!current) throw Object.assign(new Error('cli-models-not-registered'), { status: 409 })
   }
+  const activeCount = (activeSubscriptionActivations.get(spec.providerId) ?? 0) + 1
+  activeSubscriptionActivations.set(spec.providerId, activeCount)
   try {
     signal?.throwIfAborted()
     const written = await mutatePiAiProviderRoute({ ...route, value: profile })
@@ -362,15 +368,21 @@ export async function activateSubscriptionRoute({
     complete = true
     return { ok: true, providerId: spec.providerId, models: liveModels.map((item) => item.id), defaultModel }
   } finally {
-    if (!complete && cliModels) {
-      try {
-        await rollbackBinding?.({ preserveSource })
-      } finally {
-        if (routeWritten) {
-          const restored = await mutatePiAiProviderRoute({ ...route, value: existing ?? undefined })
-          if (!restored.ok && restored.reason !== 'api-key-route-exists') throw new Error('cli-catalog-rollback-failed')
+    try {
+      if (!complete && cliModels) {
+        try {
+          await rollbackBinding?.({ preserveSource })
+        } finally {
+          if (routeWritten) {
+            const restored = await mutatePiAiProviderRoute({ ...route, value: existing ?? undefined })
+            if (!restored.ok && restored.reason !== 'api-key-route-exists') throw new Error('cli-catalog-rollback-failed')
+          }
         }
       }
+    } finally {
+      const remaining = (activeSubscriptionActivations.get(spec.providerId) ?? 1) - 1
+      if (remaining > 0) activeSubscriptionActivations.set(spec.providerId, remaining)
+      else activeSubscriptionActivations.delete(spec.providerId)
     }
   }
 }
@@ -470,10 +482,12 @@ export async function reconcileSubscriptionRoutes({ settings, configEditor, cred
   if (!credentials) return []
   const removed = []
   for (const spec of Object.values(SUBSCRIPTION_PROVIDERS)) {
+    if ((activeSubscriptionActivations.get(spec.providerId) ?? 0) > 0) continue
     const existing = readPiAiProviderProfile(settings, configEditor, spec.providerId)
     if (!existing || nonEmptyString(existing.apiKeyEnv)) continue
     const recordState = await querySubscriptionRecordState(credentials, spec.recordKey)
     if (recordState !== 'missing') continue
+    if ((activeSubscriptionActivations.get(spec.providerId) ?? 0) > 0) continue
     const res = await mutatePiAiProviderRoute({
       settings,
       configEditor,

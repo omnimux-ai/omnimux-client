@@ -14,8 +14,11 @@ const REVIEWED_PUBLIC_ASSET_PROXY_HOSTS = new Set([
 ])
 
 export function isReviewedPublicAssetHost(hostname) {
-  const clean = normalizeHostname(hostname)
-  if (!clean || isIP(clean) !== 0) return false
+  if (typeof hostname !== 'string') return false
+  const raw = hostname.toLowerCase()
+  if (!raw || /[\s[\]%]/.test(raw) || raw.startsWith('.') || raw.includes('..') || /\.{2,}$/.test(raw)) return false
+  const clean = normalizeHostname(raw)
+  if (!clean || isIP(clean) !== 0 || isPrivateHostname(clean, { allowPublicIpv6Literal: true })) return false
   return REVIEWED_PUBLIC_ASSET_PROXY_HOSTS.has(clean) || clean.endsWith('.omnimux.ai')
 }
 

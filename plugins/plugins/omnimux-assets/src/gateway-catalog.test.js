@@ -397,8 +397,16 @@ test('resolveCatalogHost allows 198.18.0.0/15 fake-IP only for reviewed public a
     'gateway.example',
     'other.bytednsdoc.com',
     '198.18.31.188',
+    '.omnimux.ai',
+    '..omnimux.ai',
+    'foo..omnimux.ai',
+    'omnimux.ai%evil.com',
+    'omnimux.ai...',
+    'foo.omnimux.ai\n',
+    null,
+    undefined,
   ]) {
-    assert.equal(isReviewedPublicAssetHost(host), false, `expected rejected host: ${host}`)
+    assert.equal(isReviewedPublicAssetHost(host), false, `expected rejected host: ${String(host)}`)
   }
 
   for (const host of [

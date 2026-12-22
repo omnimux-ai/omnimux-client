@@ -97,3 +97,25 @@ test('Config Standard Schema rejects a text model outside the chat directory', (
   assert.ok('issues' in result)
   assert.match(result.issues[0]?.message ?? '', /not in the chat directory/)
 })
+
+test('Config Standard Schema preserves schemastery vendor metadata for in-place volatile updates', () => {
+  assert.equal(Config['~standard'].vendor, 'schemastery')
+  assert.equal(Config['~standard'].version, 1)
+  const before = Config['~standard'].validate({ productName: 'OmniMux' })
+  const after = Config['~standard'].validate({
+    productName: 'OmniMux',
+    runtimeAgentId: 'codex',
+    runtimeAgentVerified: true,
+    runtimeAgentSetupPending: true,
+    runtimeAgentModel: 'gpt-6.3-astra',
+    cliCatalogSources: { codex: 'cli' },
+  })
+  assert.ok('value' in before)
+  assert.ok('value' in after)
+  assert.equal(after.value.productName, before.value.productName)
+  assert.equal(after.value.runtimeAgentId.get(), 'codex')
+  assert.equal(after.value.runtimeAgentVerified.get(), true)
+  assert.equal(after.value.runtimeAgentSetupPending.get(), true)
+  assert.equal(after.value.runtimeAgentModel.get(), 'gpt-6.3-astra')
+  assert.deepEqual(after.value.cliCatalogSources.get(), { codex: 'cli' })
+})

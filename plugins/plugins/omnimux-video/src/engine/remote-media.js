@@ -10,6 +10,7 @@ import { Readable } from 'node:stream'
 import {
   REDIRECT_STATUSES,
   createPinnedLookup,
+  isPrivateHostname,
   normalizeHostname,
   resolvePublicHost,
 } from '../../lib/host-kit.js'
@@ -26,8 +27,11 @@ const REVIEWED_OFFICIAL_VIDEO_MEDIA_HOSTS = new Set([
 ])
 
 function isReviewedOfficialVideoMediaHost(hostname) {
-  const clean = normalizeHostname(hostname)
-  if (!clean || isIP(clean) !== 0) return false
+  if (typeof hostname !== 'string') return false
+  const raw = hostname.toLowerCase()
+  if (!raw || /[\s[\]%]/.test(raw) || raw.startsWith('.') || raw.includes('..') || /\.{2,}$/.test(raw)) return false
+  const clean = normalizeHostname(raw)
+  if (!clean || isIP(clean) !== 0 || isPrivateHostname(clean, { allowPublicIpv6Literal: true })) return false
   return REVIEWED_OFFICIAL_VIDEO_MEDIA_HOSTS.has(clean) || clean.endsWith('.omnimux.ai')
 }
 
