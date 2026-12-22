@@ -113,7 +113,7 @@ function createMountedRoutes(services, { models = [{ id: 'gpt-6.3-astra', name: 
   }
 }
 
-describe('host/http composer catalog resolution on DSH 0.3.0-alpha.1', () => {
+describe('host/http composer catalog resolution on the installed DSH', () => {
   it('prefers modelController.catalog() when sessionController lacks modelCatalog()', async () => {
     let calls = 0
     const modelController = {

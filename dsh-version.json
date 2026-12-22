@@ -3,14 +3,14 @@
   "dsh": {
     "channel": "next",
     "repository": "https://github.com/deepseek-ai/deepseek-harness.git",
-    "commit": "741a7ae1a55f760398cf93ae3fd9dbd97cb07e90",
-    "sourceVersion": "0.3.0-alpha.1",
-    "runtimePackageVersion": "0.3.0-alpha.1",
-    "runtimeSource": "vendor/dsh-runtime/0.3.0-alpha.1/manifest.json"
+    "commit": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+    "sourceVersion": "0.3.0-rc.4",
+    "runtimePackageVersion": "0.3.0-rc.4",
+    "runtimeSource": "vendor/dsh-runtime/0.3.0-rc.4/manifest.json"
   },
   "submodule": {
     "path": "app/deepseek-harness",
-    "commit": "741a7ae1a55f760398cf93ae3fd9dbd97cb07e90",
+    "commit": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
     "status": "pinned"
   }
 }

@@ -37,6 +37,8 @@ function history(desktopHome: string): LogRecord[] {
 }
 
 async function readyHost(page: Page, sandbox: GoldenSandbox, mainPid: number): Promise<LogRecord> {
+  // The shell document is ready before Host plugins have mounted the onboarding controls.
+  await page.locator('[data-omnimux-native-runtime]').waitFor({ state: 'visible', timeout: 45_000 })
   await page.getByRole('button', { name: /^(?:跳过|Skip)$/u }).click({ timeout: 15_000 })
   await page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 20_000 })
   const state = await page.evaluate(async () => {

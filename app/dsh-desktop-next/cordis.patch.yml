@@ -6,7 +6,7 @@
     - id: desktop-next-capabilities
       name: dsh-desktop-next
     # Computer Use (Next) keeps its registry in a realm of its own, so the
-    # official Computer Use bundle can mount its registry beside it.
+    # built-in Computer Use runtime can mount its registry beside it.
     - id: computer-use
       name: '@deepseek-ai/dsh-computer-use'
       isolate:

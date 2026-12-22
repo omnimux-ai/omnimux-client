@@ -1,4 +1,4 @@
-/** Build the official Computer Use helpers for the Desktop packages that ship the official bundle, and only for them. */
+/** Build the official Computer Use helpers for the Desktop packages that ship the web composition, and only for them. */
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,26 +12,26 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-const BUNDLE = '@deepseek-ai/dsh-cua-bundle'
+const COMPOSITION = '@deepseek-ai/dsh-web-app'
 const PROVIDER = '@deepseek-ai/dsh-cua-macos'
 const COMPANION = '@deepseek-ai/dsh-app-cast'
 
-/** A Desktop package root, with the official bundle as a dependency and its provider installed unless omitted. */
-function desktop(options: { bundle?: boolean; provider?: boolean } = {}): string {
+/** A Desktop package root, with the web composition as a dependency and its provider installed unless omitted. */
+function desktop(options: { composition?: boolean; provider?: boolean } = {}): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'desktop-cua-native-')))
   roots.push(root)
-  const bundle = options.bundle ?? true
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'dsh-desktop-next', dependencies: bundle ? { [BUNDLE]: '0.2.3-alpha.2' } : {} }))
-  for (const [name, installed] of [[BUNDLE, bundle], [PROVIDER, bundle && (options.provider ?? true)]] as const) {
+  const composition = options.composition ?? true
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'dsh-desktop-next', dependencies: composition ? { [COMPOSITION]: '0.3.0-rc.4' } : {} }))
+  for (const [name, installed] of [[COMPOSITION, composition], [PROVIDER, composition && (options.provider ?? true)]] as const) {
     if (!installed) continue
     mkdirSync(join(root, 'node_modules', name), { recursive: true })
     writeFileSync(join(root, 'node_modules', name, 'package.json'), JSON.stringify({ name }))
   }
-  if (bundle && (options.provider ?? true)) {
+  if (composition && (options.provider ?? true)) {
     const native = join(root, 'node_modules', PROVIDER, 'native')
     mkdirSync(native)
     writeFileSync(join(native, 'build_app.py'), 'upstream CUA builder')
-    const companion = join(root, 'node_modules', BUNDLE, 'node_modules', COMPANION)
+    const companion = join(root, 'node_modules', COMPOSITION, 'node_modules', COMPANION)
     mkdirSync(join(companion, 'native'), { recursive: true })
     writeFileSync(join(companion, 'package.json'), JSON.stringify({ name: COMPANION }))
     writeFileSync(join(companion, 'native', 'build.mjs'), 'upstream app-cast builder')
@@ -61,7 +61,7 @@ it('uses the official application builder for both CPUs and inventories the rece
     const builder = args[1]!
     expect(readFileSync(builder, 'utf8')).toBe('upstream CUA builder')
     expect(realpathSync(join(dirname(builder), '..', '..', 'app-cast', 'native', 'build.mjs')))
-      .toBe(join(root, 'node_modules', BUNDLE, 'node_modules', COMPANION, 'native', 'build.mjs'))
+      .toBe(join(root, 'node_modules', COMPOSITION, 'node_modules', COMPANION, 'native', 'build.mjs'))
     publish(args)
   })
   const helpers = prepareCuaNative(root, ['arm64', 'x64'], run)
@@ -106,14 +106,14 @@ it.each(['../escape', '', 'not-a-digest'])('rejects an invalid application recei
   expect(run).not.toHaveBeenCalled()
 })
 
-it('builds nothing for a package that does not ship the official bundle', () => {
-  const root = desktop({ bundle: false })
+it('builds nothing for a package that does not ship the web composition', () => {
+  const root = desktop({ composition: false })
   const run = applicationBuilder(() => 'unused')
   expect(prepareCuaNative(root, ['arm64', 'x64'], run)).toEqual([])
   expect(run).not.toHaveBeenCalled()
 })
 
-it('fails when the package ships the bundle but its macOS provider is not installed', () => {
+it('fails when Desktop ships the web composition but its macOS provider is not installed', () => {
   const root = desktop({ provider: false })
   const run = applicationBuilder(() => 'unused')
   expect(() => prepareCuaNative(root, ['arm64'], run)).toThrow(PROVIDER)

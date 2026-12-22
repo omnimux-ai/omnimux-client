@@ -3824,7 +3824,8 @@ test('edit dialog does not overwrite an avatar changed elsewhere while it is ope
   assert.equal(h.db.bots[0].avatar.shape, 'g1:octo.crown.bowtie.focus')
 })
 
-test('M5 navigate preserves session rotation and BotInspector reveal when archiveSession unmounts from -> undefined, while blocking hijack of another mounted session', async t => {
+async function mountBotNavigation(t, { beforeOpen, onColdOpen, sessions, layout } = {}) {
+  const notices = []
   const h = mountHarness(t, {
     initialSnapshot: {
       revision: 1,
@@ -3882,7 +3883,19 @@ test('M5 navigate preserves session rotation and BotInspector reveal when archiv
       return () => {}
     },
     omnimuxHubEventClient: h.events,
-    uiWorkspace: { openSession: id => { openedSessions.push(id) } },
+    uiWorkspace: {
+      openSession: id => {
+        beforeOpen?.(id)
+        openedSessions.push(id)
+        layout?.selectPanel?.(null)
+      },
+      openSessionAfterCatalogRefresh: onColdOpen && (async id => {
+        const result = await onColdOpen(id)
+        if (result === 'opened') openedSessions.push(id)
+        return result
+      }),
+    },
+    get: key => key === 'contextMenus' ? { notify: message => notices.push(message) } : undefined,
     reflect: { provide: () => () => {} },
     slots: fakeSlots,
     inject: (_deps, fn) => {
@@ -3893,6 +3906,7 @@ test('M5 navigate preserves session rotation and BotInspector reveal when archiv
           return () => {}
         },
         locale: fakeLocale,
+        layout,
         conversation: {
           blocks: {
             storeFor: () => ({ getSnapshot: () => undefined, subscribe: () => () => {} }),
@@ -3903,7 +3917,7 @@ test('M5 navigate preserves session rotation and BotInspector reveal when archiv
           views: { register: () => () => {} },
           binding: () => ({ activate: () => {} }),
         },
-        sessions: {
+        sessions: sessions ?? {
           binding: () => undefined,
           list: { subscribe: () => () => {} },
         },
@@ -3940,6 +3954,78 @@ test('M5 navigate preserves session rotation and BotInspector reveal when archiv
     for (const listener of [...mountedListeners]) listener()
   }
 
+  const openSession = slotEntries.find(e => e.slotName === 'omnimux.bots.tree').entry.inject().openSession
+  return { navigate, setMounted, openedContents, openedSessions, notices, slotEntries, openSession }
+}
+
+test('Bot navigation waits for a cold catalog once and never overrides a newer selection', async t => {
+  let pull = Promise.withResolvers()
+  const known = new Set(['retained'])
+  let navigation
+  const layout = {
+    beginNavigation() {
+      navigation?.abort()
+      navigation = new AbortController()
+      return navigation.signal
+    },
+    selectPanel() { navigation?.abort() },
+  }
+  const sessions = {
+    binding: () => undefined,
+    list: {
+      subscribe: () => () => {},
+      getSnapshot: () => ({ byId: Object.fromEntries([...known].filter(id => id !== 'retained').map(id => [id, { id }])) }),
+    },
+    refresh: () => pull.promise,
+  }
+  const { openSession, openedSessions, notices } = await mountBotNavigation(t, {
+    sessions, layout,
+    async onColdOpen(id) {
+      // The desktop contract suite exercises the installed Workspace service.
+      // This fixture drives its outcomes through the Bot entry point.
+      const signal = layout.beginNavigation()
+      const ready = await sessions.refresh().then(() => true, () => false)
+      if (signal.aborted) return 'superseded'
+      return ready && Object.hasOwn(sessions.list.getSnapshot().byId, id) ? 'opened' : 'unavailable'
+    },
+    beforeOpen(id) {
+      if (id === 'broken') throw new Error('unrelated navigation failure')
+      if (!known.has(id)) throw new Error('sessions.retain: unknown session ' + id)
+    },
+  })
+  const first = openSession('cold')
+  assert.deepEqual(openedSessions, [])
+  known.add('cold')
+  pull.resolve()
+  await first
+  assert.deepEqual(openedSessions, ['cold'])
+
+  for (const action of ['session', 'panel', 'rapid']) {
+    pull = Promise.withResolvers()
+    const waiting = openSession(action)
+    if (action === 'session') openSession('retained')
+    if (action === 'panel') layout.selectPanel('other')
+    const latest = action === 'rapid' && openSession('last')
+    known.add(action)
+    if (latest) known.add('last')
+    pull.resolve()
+    await Promise.all([waiting, latest])
+  }
+  assert.deepEqual(openedSessions, ['cold', 'retained', 'last'])
+  assert.deepEqual(notices, [])
+
+  await openSession('removed')
+  pull = Promise.withResolvers()
+  const failed = openSession('offline')
+  pull.reject(new Error('offline'))
+  await failed
+  assert.deepEqual(notices, ['unavailable', 'unavailable'])
+  assert.deepEqual(openedSessions, ['cold', 'retained', 'last'])
+  assert.throws(() => openSession('broken'), /unrelated navigation failure/)
+})
+
+test('M5 navigate preserves session rotation and BotInspector reveal when archiveSession unmounts from -> undefined, while blocking hijack of another mounted session', async t => {
+  const { navigate, setMounted, openedContents, openedSessions, slotEntries } = await mountBotNavigation(t)
   // Case 1: archiveSession unmounts 's-old' to undefined while updateBot HTTP response is in flight
   setMounted(undefined)
   navigate('s-new', { details: true, from: 's-old' })

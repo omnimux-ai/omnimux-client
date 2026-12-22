@@ -263,7 +263,9 @@ export function computeNextProfileBundles(
   for (const core of CORE_BUNDLE_PREFIX) add(core)
   for (const bundle of productBundles) add(bundle)
   for (const existing of existingBundles) {
-    if (OPTIONAL_BUNDLES_CARRIED_OVER.has(existing) && bundledDeps.has(existing)) {
+    // The first RC.2 Host load consumes the previous selection before resolving
+    // packages. Keep the marker only, never reinstall the retired bundle.
+    if (existing === '@deepseek-ai/dsh-cua-bundle' || (OPTIONAL_BUNDLES_CARRIED_OVER.has(existing) && bundledDeps.has(existing))) {
       add(existing)
     }
   }

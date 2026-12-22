@@ -1,0 +1,13 @@
+diff --git a/lib/index.js b/lib/index.js
+index c3b4c59..0013a82 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -3900,7 +3900,7 @@
+ }
+ /** Expose the switches through the standard profile configuration form. */
+ const Config = Schema.object({
+-	enabled: Schema.boolean().default(true).volatile(),
++	enabled: Schema.boolean().default(false).volatile(),
+ 	blockSystemInput: Schema.boolean().default(true).volatile(),
+ 	blockPreview: Schema.boolean().default(false).volatile(),
+ 	blockAnimations: Schema.boolean().default(false).volatile()

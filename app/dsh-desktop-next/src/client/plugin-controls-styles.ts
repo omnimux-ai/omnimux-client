@@ -53,7 +53,6 @@ button.dshNextSettingsGear { width: 28px; padding: 0; }
 .dshNextComponentSection { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
 .dshNextComponentSectionHead { display: flex; align-items: baseline; gap: 10px; }
 .dshNextComponentSectionTitle { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); }
-.dshNextComponentSectionCount { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
 .dshNextComponentRows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .dshNextComponentRow { padding: 12px 2px; border-bottom: .5px solid var(--dsw-alias-border-l2); }
 .dshNextComponentRow:last-child { border-bottom: 0; }

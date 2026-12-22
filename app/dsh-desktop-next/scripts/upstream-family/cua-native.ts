@@ -1,13 +1,10 @@
-/** Provide the macOS helper of the official Computer Use bundle where its provider starts it, compiling it when the release ships none. */
+/** Provide the macOS helper for built-in Computer Use where its provider starts it, compiling it when the release ships none. */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { accessSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
-import { OFFICIAL_CUA_PROVIDER_PACKAGE } from '../../src/upstream-family/official-cua.ts'
+import { join } from 'node:path'
+import { OFFICIAL_CUA_COMPOSITION_PACKAGE, OFFICIAL_CUA_PROVIDER_PACKAGE, officialCuaPackageDir } from '../../src/upstream-family/official-cua.ts'
 
-/** The official Computer Use bundle; a Desktop package that depends on it ships the bundle's macOS provider. */
-export const OFFICIAL_COMPUTER_USE_BUNDLE = '@deepseek-ai/dsh-cua-bundle'
 const APP_CAST_PACKAGE = '@deepseek-ai/dsh-app-cast'
 
 /** CPUs as the provider names its helper directories. */
@@ -25,27 +22,31 @@ const runXcrun: RunXcrun = (args) => {
 }
 
 /**
- * Locate the installed macOS provider when this Desktop package ships the official bundle.
+ * Locate the installed macOS provider when Desktop ships the web composition.
  * @param desktopRoot - Desktop package root.
- * @returns The provider's package directory, or undefined when the package does not depend on the bundle.
- * @throws When the bundle is a dependency but its provider is not installed, as on other platforms.
+ * @returns The provider's package directory, or undefined when Desktop does not ship the web composition.
+ * @throws When the web composition ships but its provider is missing, as on other platforms.
  */
 export function cuaNativePackageDir(desktopRoot: string): string | undefined {
   return officialProviderPackageDir(desktopRoot, OFFICIAL_CUA_PROVIDER_PACKAGE)
 }
 
 /**
- * Locate one of the official bundle's platform providers as the bundle resolves it, when this Desktop package ships the bundle.
+ * Locate a package used by built-in Computer Use as the web composition resolves it.
  * @param desktopRoot - Desktop package root.
- * @param provider - Package name of the platform provider.
- * @returns The provider's package directory, or undefined when the package does not depend on the bundle.
- * @throws When the bundle is a dependency but the provider is not installed, as on a platform its manifest excludes.
+ * @param packageName - A platform provider or companion package.
+ * @returns The provider's package directory, or undefined when Desktop does not ship the web composition.
+ * @throws When the web composition ships but the package is missing, as on a platform its manifest excludes.
  */
-export function officialProviderPackageDir(desktopRoot: string, provider: string): string | undefined {
+export function officialProviderPackageDir(desktopRoot: string, packageName: string): string | undefined {
+  if (!shipsOfficialComputerUse(desktopRoot)) return undefined
+  return officialCuaPackageDir(join(desktopRoot, 'package.json'), packageName)
+}
+
+/** Desktop includes built-in Computer Use through the web composition. */
+export function shipsOfficialComputerUse(desktopRoot: string): boolean {
   const manifest = JSON.parse(readFileSync(join(desktopRoot, 'package.json'), 'utf8')) as { dependencies?: Record<string, string> }
-  if (manifest.dependencies?.[OFFICIAL_COMPUTER_USE_BUNDLE] === undefined) return undefined
-  const bundle = createRequire(join(desktopRoot, 'package.json')).resolve(`${OFFICIAL_COMPUTER_USE_BUNDLE}/package.json`)
-  return dirname(createRequire(bundle).resolve(`${provider}/package.json`))
+  return manifest.dependencies?.[OFFICIAL_CUA_COMPOSITION_PACKAGE] !== undefined
 }
 
 /**

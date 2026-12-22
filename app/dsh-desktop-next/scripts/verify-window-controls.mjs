@@ -484,7 +484,7 @@ try {
       `Market choices retain their stylesheet ${stage}`)
   }
   await assertMarketStyles('on initial load')
-  await communityChoice.getByText('DSH Desktop 内置的开放插件市场，支持添加和选择自定义插件数据源。').waitFor()
+  await communityChoice.getByText('OmniMux 内置的开放插件市场，支持添加和选择自定义插件数据源。').waitFor()
   assert.equal(await dshChoice.getByRole('link', { name: 'awesome-dsh-plugin', exact: true }).count(), 1)
   const waitSelected = async choice => {
     try {
@@ -527,7 +527,7 @@ try {
   await assertMarketStyles('after unloading the first dsh-market instance')
   await marketFooter.waitFor()
   const remote = controls.getByRole('switch', { name: /启用远程控制|Enable remote control/ })
-  const remoteGear = controls.locator('[data-next-remote-control]').getByRole('button', { name: /^(打开面板|Open panel)$/ })
+  const remoteGear = controls.locator('[data-next-remote-control]').getByRole('button', { name: /^(打开远程控制|Open remote control)$/ })
   assert.equal(await remote.isChecked(), false)
   assert.equal(await remoteGear.isDisabled(), true)
   await remote.click()
@@ -588,7 +588,7 @@ try {
   const cuaSettings = controls.locator('[data-next-computer-use]')
   // The overview now uses compact plugin rows; runtime status lives on the detail page.
   const checkCuaStatus = async status => {
-    await controls.getByRole('button', { name: /^Computer Use(（Next）| \(Next\)) — / }).click()
+    await controls.getByRole('button', { name: /^(电脑操作|Computer Use) — / }).click()
     await page.locator('[data-next-computer-use]').getByRole('status').getByText(status).waitFor()
     await page.getByRole('button', { name: /^(返回插件(?:列表)?|Back to plugins)$/ }).click()
     await controls.waitFor({ state: 'visible' })
@@ -598,7 +598,7 @@ try {
     })
   }
   await checkCuaStatus(/^(已停用|Disabled)$/)
-  const cuaSwitch = cuaSettings.getByRole('switch', { name: /启用 Computer Use（Next）|Enable Computer Use \(Next\)/ })
+  const cuaSwitch = cuaSettings.getByRole('switch', { name: /^(启用电脑操作|Enable Computer Use)$/ })
   assert.equal(await cuaSwitch.isChecked(), false)
   assert.equal(await cuaSwitch.isDisabled(), false)
   const firstGroup = page.locator('[data-plugin-group]').first()
@@ -607,10 +607,15 @@ try {
   assert.ok(topBox.y + topBox.height <= groupBox.y, 'Special controls belong above ordinary plugin groups')
   assert.ok(Math.abs(topBox.x - groupBox.x) < 1 && Math.abs(topBox.width - groupBox.width) < 1,
     'Overview controls must fill the same content width as the official plugin list')
+  const cards = controls.locator('[data-next-plugin-card]')
+  const remoteCard = await cards.filter({ has: page.locator('[data-next-remote-control]') }).boundingBox()
+  const cuaCard = await cards.filter({ has: page.locator('[data-next-computer-use]') }).boundingBox()
+  assert.equal(cuaCard.x, remoteCard.x)
+  assert.equal(cuaCard.width, remoteCard.width)
+  assert.ok(cuaCard.y >= remoteCard.y + remoteCard.height, 'Remote control and Computer Use must be stacked vertically')
   const remoteBox = await controls.locator('[data-next-remote-control]').boundingBox()
   const cuaBox = await cuaSettings.boundingBox()
-  assert.ok(cuaBox.y >= remoteBox.y + remoteBox.height, 'Remote control and Computer Use must be stacked vertically')
-  assert.equal(cuaBox.x, remoteBox.x)
+  assert.equal(cuaBox.x + cuaBox.width, remoteBox.x + remoteBox.width, 'Plugin actions share their right edge')
   const permissionGear = cuaSettings.getByRole('button', { name: /^(权限设置|Permission settings)$/ })
   assert.match((await permissionGear.textContent()).trim(), /^(权限设置|Permission settings)$/, 'Permissions uses a visible, accessible action label')
   const switchBox = await cuaSwitch.boundingBox()
@@ -840,7 +845,7 @@ try {
   await openSettingsPanel()
   // Native shortcuts appear on every official Settings section, like the original Desktop.
   const actions = page.locator('.dshDesktopNativeActions[data-placement="settings"]')
-  await actions.getByRole('button', { name: /^(打开 DSH 终端|Open DSH Terminal)$/ }).click()
+  await actions.getByRole('button', { name: /^(打开终端|Open Terminal)$/ }).click()
   assert.equal(controlCommands.at(-1).type, 'terminal')
   const restartOptions = actions.getByRole('button', { name: /^(重启|Restart)$/ })
   await restartOptions.click()
@@ -848,7 +853,7 @@ try {
   assert.equal(await actions.getByRole('menu').count(), 0)
   assert.equal(await restartOptions.evaluate(element => element === document.activeElement), true)
   await restartOptions.press('ArrowDown')
-  await actions.getByRole('menuitem', { name: /^(重启到恢复模式|Restart in Recovery Mode)$/ }).click()
+  await actions.getByRole('menuitem', { name: /^(重启到恢复模式|Restart in recovery mode)$/ }).click()
   assert.equal(controlCommands.at(-1).type, 'restart-recovery')
   // The navigation row shows the Desktop display glyph instead of the settings gear, through the settings shell's
   // icon slot where the release has one and through the shell's Yarn patch otherwise.
@@ -884,7 +889,7 @@ try {
     assert.fail(`Timed out waiting for control command ${type}; saw: ${JSON.stringify(controlCommands.slice(afterLength))}`)
   }
   const updateSection = settings.locator('[data-next-updates]')
-  const releaseNotes = updateSection.getByRole('link', { name: /^(更新公告|Release notes)$/ })
+  const releaseNotes = updateSection.getByRole('link', { name: /^(更新日志|Release notes)$/ })
   assert.equal(await releaseNotes.getAttribute('href'), `https://github.com/omnimux-ai/omnimux-client/releases/tag/v${controlState.version}`)
   assert.equal(await releaseNotes.getAttribute('target'), '_blank')
   assert.equal(await releaseNotes.getAttribute('rel'), 'noopener noreferrer')
@@ -1002,9 +1007,9 @@ try {
   const startupLimit = settings.locator('[data-next-startup-limit]')
   const startupLimitValue = () => page.evaluate(() => document.querySelector('[data-next-startup-limit] .dshDesktopSettingsSelect')?.textContent)
   assert.equal(await startupLimitValue(), '60 秒（默认）')
-  await startupLimit.getByText('插件服务（Host）启动时限', { exact: true }).waitFor()
+  await startupLimit.getByText('插件服务启动时限', { exact: true }).waitFor()
   assert.equal(await startupLimit.getByText(/官方/).count(), 0)
-  await startupLimit.getByRole('button', { name: /^(插件服务（Host）启动时限|Plugin service \(Host\) startup limit)$/ }).click()
+  await startupLimit.getByRole('button', { name: /^(插件服务启动时限|Plugin service startup limit)$/ }).click()
   await page.getByRole('menu').getByRole('menuitem', { name: '不限时', exact: true }).click()
   await page.waitForFunction(() => document.querySelector('[data-next-startup-limit] .dshDesktopSettingsSelect')?.textContent === '不限时')
   await page.waitForFunction(() => !document.querySelector('[data-next-startup-limit] .dshDesktopSettingsSelect')?.disabled)
@@ -1028,7 +1033,7 @@ try {
   assert.ok(controlCommands.some(command => command.type === 'preferences' && !command.preferences.closeToTray))
   assert.equal(await settings.getByRole('heading', { name: /^(端口设置|Port settings)$/ }).count(), 0)
   assert.equal(await settings.getByRole('spinbutton').count(), 0)
-  const notifications = settings.getByRole('switch', { name: /启用桌面通知|Enable Desktop notifications/ })
+  const notifications = settings.getByRole('switch', { name: /启用桌面通知|Enable desktop notifications/ })
   const notificationsExpander = settings.locator('[aria-labelledby="dsh-desktop-notifications-title"] .dshDesktopSettingsExpander')
   assert.equal(await notificationsExpander.getAttribute('aria-expanded'), 'false')
   assert.equal(await settings.getByRole('switch', { name: /本轮任务完成|Current turn completed/ }).count(), 0)
@@ -1036,7 +1041,7 @@ try {
   assert.equal(await notificationsExpander.getAttribute('aria-expanded'), 'true')
   assert.equal(await settings.getByRole('switch', { name: /后台任务|Background job/ }).count(), 0)
   const permissions = settings.getByRole('region', { name: /系统权限|System permissions/ })
-  await permissions.getByRole('button', { name: /^(授权设置|Permissions)$/ }).click()
+  await permissions.getByRole('button', { name: /^(权限设置|Permissions)$/ }).click()
   const permissionSettings = page.getByRole('dialog', { name: /^(系统权限|System permissions)$/ })
   const microphone = permissionSettings.getByRole('group', { name: /麦克风|Microphone/ })
   await microphone.getByRole('button', { name: /请求授权|Request access/ }).waitFor()
@@ -1062,9 +1067,9 @@ try {
   // Windows offers no window material, so the material selector disappears entirely.
   assert.equal(await settings.locator('[data-desktop-material-row]').count(), 0)
   controlState.platform = 'linux'
-  await actions.getByRole('button', { name: /打开 DSH 终端|Open DSH Terminal/ }).waitFor({ state: 'hidden' })
+  await actions.getByRole('button', { name: /打开终端|Open Terminal/ }).waitFor({ state: 'hidden' })
   controlState.platform = 'darwin'
-  await actions.getByRole('button', { name: /打开 DSH 终端|Open DSH Terminal/ }).waitFor({ state: 'visible' })
+  await actions.getByRole('button', { name: /打开终端|Open Terminal/ }).waitFor({ state: 'visible' })
   // Each local/LAN login link has its own row and native open/copy target.
   await openSettingsTab('远程访问')
   const webSettings = settings.locator('section[aria-labelledby="dsh-desktop-web-title"]')
@@ -1181,7 +1186,7 @@ try {
   controlState.hostStartupTimeout = 200
   await recoveryPage.getByRole('tab', { name: '快速恢复' }).click()
   const recoveryLimit = recoveryPage.locator('[data-next-startup-limit]')
-  await recoveryLimit.getByRole('heading', { name: '插件服务（Host）启动时限' }).waitFor()
+  await recoveryLimit.getByRole('heading', { name: '插件服务启动时限' }).waitFor()
   await recoveryLimit.getByText('200 秒', { exact: true }).waitFor()
   assert.equal(await recoveryLimit.getByRole('link').count(), 6)
   assert.equal(await recoveryLimit.getByText(/官方/).count(), 0)
@@ -1192,7 +1197,7 @@ try {
   assert.deepEqual(controlCommands.at(-1), { type: 'recovery-action', action: 'host-startup-timeout', id: 'none' })
   // A start that ran out of time adds what it was still loading to the same card (#1617).
   controlState.failureTimeout = { seconds: 60, pending: [{ id: 'magpie-mcp-deepwiki', name: '@deepseek-ai/dsh-mcp-client', phase: 'starting', waitedMs: 46_700 }] }
-  await recoveryLimit.getByText('这次启动在 60 秒内没有就绪，仍在加载 magpie-mcp-deepwiki。可以延长时限后点击“退出并重启”，也可以在“插件管理”页停用拖慢启动的插件。', { exact: true }).waitFor()
+  await recoveryLimit.getByText('这次启动在 60 秒内没有就绪，仍在加载 magpie-mcp-deepwiki。可以延长时限后点击“退出并重启”，也可以在“插件”页停用拖慢启动的插件。', { exact: true }).waitFor()
   await recoveryLimit.scrollIntoViewIfNeeded()
   await recoveryPage.screenshot({ path: join(screenshots, 'recovery-startup-timeout.png'), animations: 'disabled' })
   await recoveryLimit.getByRole('link', { name: '180 秒', exact: true }).click()
@@ -1299,7 +1304,7 @@ try {
   await webPage.getByRole('button', { name: /^(插件|Plugins)$/ }).click()
   await webPage.locator('[data-next-plugin-controls]').waitFor()
   await webPage.locator('[data-next-computer-use]').getByRole('button', { name: /^(权限设置|Permission settings)$/ }).click()
-  await webPage.getByRole('dialog', { name: /^(系统权限|System permissions)$/ }).getByText(/请在运行 DSH 的桌面应用中管理系统权限/).waitFor()
+  await webPage.getByRole('dialog', { name: /^(系统权限|System permissions)$/ }).getByText(/请在 OmniMux 桌面应用中管理系统权限/).waitFor()
   await webPage.getByRole('dialog', { name: /^(系统权限|System permissions)$/ }).press('Escape')
   await verifyWebBrowserFallback(webPage)
   await webContext.close()

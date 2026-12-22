@@ -205,8 +205,9 @@ describe('02 First BYOK streaming chat and persistence across restart (Golden E2
 
       const restoredReply = session2.page.locator('[data-chat-group-part="response"]').filter({ hasText: fullExpectedReply })
       if (!await restoredReply.first().isVisible()) {
+        // Better Sidebar exposes sessions as tree items. The stock sidebar uses links or buttons.
         const sessionCandidate = session2.page
-          .locator('[data-slot="sidebar"] a, [data-slot="sidebar"] button, nav a, nav button')
+          .locator('[role="treeitem"][data-row-key^="session:"], [data-slot="sidebar"] a, [data-slot="sidebar"] button, nav a, nav button')
           .filter({ hasText: /(?:Golden E2E Session|E2E_GOLDEN_PROMPT_02|Hello from golden test)/iu })
           .first()
         await sessionCandidate.waitFor({ state: 'visible', timeout: 15_000 })
