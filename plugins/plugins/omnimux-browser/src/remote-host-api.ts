@@ -169,12 +169,14 @@ class RemoteHostApi implements BrowserHostApi {
         const sessionId = sessionIdOf(call.payload)
         if (sessionId !== undefined) await this.activeEvents?.ensureSessionFollow(sessionId, call.signal)
       }
-      const value = await this.gateway.invoke({
-        namespace: target.namespace,
-        method: target.method,
-        args: target.args,
-        signal: call.signal,
-      })
+      const value = call.method === 'session.modelCatalog'
+        ? await this.invokeModelCatalog(call.signal)
+        : await this.gateway.invoke({
+          namespace: target.namespace,
+          method: target.method,
+          args: target.args,
+          signal: call.signal,
+        })
       // Only claim ownership after a successful create/prompt. A failed prompt
       // against a Desktop session must not steal later ask_user_question away
       // from the native waterfall.
@@ -442,6 +444,26 @@ class RemoteHostApi implements BrowserHostApi {
       return { ok: true, value: execution }
     } catch (error: unknown) {
       return { ok: false, error: this.failure(error) }
+    }
+  }
+
+  private async invokeModelCatalog(signal: AbortSignal): Promise<unknown> {
+    try {
+      return await this.gateway.invoke({
+        namespace: 'models',
+        method: 'catalog',
+        args: {},
+        signal,
+      })
+    } catch (error: unknown) {
+      if (!isMissingModelsCatalogEndpoint(error)) throw error
+      // Pre-0.2.3-alpha.3 Hosts export this read on session/modelCatalog.
+      return await this.gateway.invoke({
+        namespace: 'session',
+        method: 'modelCatalog',
+        args: {},
+        signal,
+      })
     }
   }
 
@@ -915,6 +937,13 @@ class AsyncEventQueue {
   }
 }
 
+function isMissingModelsCatalogEndpoint(error: unknown): boolean {
+  if (!isRecord(error)) return false
+  return error.code === 'gateway/invocation-unavailable'
+    && typeof error.message === 'string'
+    && error.message.includes('no active Remote method exports this endpoint')
+}
+
 function invokeTarget(call: HostRpcCall): InvokeTarget | { readonly error: HostRpcFailure } {
   // No-argument Host methods are whitelisted before the record check so an
   // absent payload is legal; a present one must still be an object.
@@ -922,7 +951,7 @@ function invokeTarget(call: HostRpcCall): InvokeTarget | { readonly error: HostR
     if (call.payload !== undefined && !isRecord(call.payload)) {
       return { error: badRequestFailure('session.modelCatalog payload must be an object') }
     }
-    return { namespace: 'session', method: 'modelCatalog', args: {} }
+    return { namespace: 'models', method: 'catalog', args: {} }
   }
   if (!isRecord(call.payload)) return { error: badRequestFailure(`${call.method} payload must be an object`) }
   switch (call.method) {

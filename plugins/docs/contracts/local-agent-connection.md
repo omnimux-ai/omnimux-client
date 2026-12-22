@@ -8,7 +8,7 @@ Terminal 回退沿用 Host HOME 和 CLI Profile 设置，清除 Host 未设置�
 
 ## 授权和主聊天连接
 
-首次引导可以复用本机 CLI 授权，也可以在应用内登录。复用授权时先注册对应账号的 CLI 模型。Hub 读取 DSH `sessionController.modelCatalog()`，核对目标渠道至少有一个可选模型后才完成连接。 [Host 模型目录](../../plugins/omnimux/src/host/http.js) [CLI 模型来源](../../../specs/cli-model-catalog.spec.md)
+首次引导可以复用本机 CLI 授权，也可以在应用内登录。复用授权时先注册对应账号的 CLI 模型。Hub 优先读取 DSH `modelController.catalog()`（旧宿主兼容回退 `sessionController.modelCatalog()`），核对目标渠道至少有一个可选模型后才完成连接。 [Host 模型目录](../../plugins/omnimux/src/host/http.js) [CLI 模型来源](../../../specs/cli-model-catalog.spec.md)
 
 | 入口 | 成功结果 | 可恢复失败 |
 | --- | --- | --- |

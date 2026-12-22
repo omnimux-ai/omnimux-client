@@ -68,10 +68,10 @@ for (const [key, fallback] of Object.entries(SETTINGS_DEFAULTS)) {
   fields[key] = field.default(fallback).volatile()
 }
 const formSchema = z.object(fields)
+const standardSchema = formSchema['~standard']
 export const Config = formSchema
 Object.defineProperty(Config, '~standard', { value: {
-  version: 1,
-  vendor: 'omnimux',
+  ...standardSchema,
   validate(value) {
     try {
       const parsed = formSchema(value)
