@@ -122,6 +122,41 @@ async function findDraggableStripPoint(session: GoldenElectronSession): Promise<
   })
 }
 
+async function verifyComputerUseSettings(session: GoldenElectronSession): Promise<void> {
+  const { page } = session
+  await page.locator('[data-omnimux-rail-item="more"]').click({ timeout: 15_000 })
+  await page.getByRole('menuitem', { name: /^(?:浏览更多插件|插件|Browse (?:more|other) plugins|Plugins)$/iu })
+    .click({ timeout: 10_000 })
+
+  const panel = page.locator('[data-plugin-panel]')
+  await panel.waitFor({ state: 'visible', timeout: 15_000 })
+  const installed = panel.getByRole('tab', { name: /^(?:已安装|Installed)$/iu })
+  if (await installed.isVisible()) await installed.click()
+
+  await panel.getByRole('button', { name: /^Computer Use ?[（(]Next[）)]/iu })
+    .click({ timeout: 15_000 })
+  const next = panel.locator('[data-plugin-item-detail="desktop-next-computer-use"]')
+  await next.locator('[data-plugin-row="computer-use-command"]').waitFor({ state: 'visible', timeout: 15_000 })
+  expect(await next.locator('[data-plugin-row]').count()).toBe(1)
+  await next.locator('.dshNextPermissionList').waitFor({ state: 'visible', timeout: 15_000 })
+  await next.getByRole('button', { name: /^(?:返回插件|Back to plugins)$/iu }).click({ timeout: 10_000 })
+
+  const builtIn = panel.locator('[data-plugin-group="basic"] [data-plugin-item="ui-cua"]')
+  if (process.platform !== 'darwin' && process.platform !== 'win32') {
+    await panel.getByRole('button', { name: /^Computer Use ?[（(]Next[）)]/iu })
+      .waitFor({ state: 'visible', timeout: 15_000 })
+    expect(await builtIn.count()).toBe(0)
+    return
+  }
+
+  await builtIn.getByRole('button', { name: /^(?:查看 自动电脑操作|View Computer Use)$/iu }).click({ timeout: 15_000 })
+  const official = panel.locator('[data-plugin-item-detail="ui-cua"]')
+  const toggle = official.getByRole('switch', { name: /^(?:启用自动电脑操作|Enable Computer Use)$/iu })
+  await toggle.waitFor({ state: 'visible', timeout: 15_000 })
+  expect(await toggle.getAttribute('aria-checked')).toBe('false')
+  expect(await official.locator('[data-plugin-row="computer-use-command"]').count()).toBe(0)
+}
+
 describe('03 Left nav rail fullscreen, drag regions, and overlay z-index (Golden E2E)', () => {
   const sandboxes: GoldenSandbox[] = []
   const gateways: ScriptedGateway[] = []
@@ -144,7 +179,7 @@ describe('03 Left nav rail fullscreen, drag regions, and overlay z-index (Golden
     }
   })
 
-  it('switches cleanly between Home and fullscreen business views, preserves app-region hit targets, toggles sidebar, and opens unoccluded Settings', async () => {
+  it('switches cleanly between Home and fullscreen business views, preserves app-region hit targets, toggles the sidebar, and opens Settings and Computer Use plugin details', async () => {
     const gateway = await ScriptedGateway.start({ pollIntervalSeconds: 1 })
     gateways.push(gateway)
     gateway.setNextDeviceFlow({ autoApproveAfterPolls: 1 })
@@ -348,6 +383,8 @@ describe('03 Left nav rail fullscreen, drag regions, and overlay z-index (Golden
 
       await session.page.keyboard.press('Escape')
       await settingsDialog.waitFor({ state: 'hidden', timeout: 10_000 })
+
+      await verifyComputerUseSettings(session)
 
       expect(gateway.getUnexpectedRequests()).toEqual([])
       failed = false

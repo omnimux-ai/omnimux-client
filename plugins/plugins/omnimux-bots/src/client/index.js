@@ -62,7 +62,21 @@ export function apply(ctx) {
     }, 'omnimux-bots: layout panelInfo')
   })
 
-  const openSession = sessionId => ctx.uiWorkspace.openSession(sessionId)
+  // The roster can restore before the Host session list. Workspace owns the
+  // retry so its automatic startup navigation can wait for this selection.
+  function openSession(sessionId) {
+    const workspace = ctx.uiWorkspace
+    try {
+      return workspace.openSession(sessionId)
+    } catch (error) {
+      if (error?.message !== 'sessions.retain: unknown session ' + sessionId
+        || typeof workspace.openSessionAfterCatalogRefresh !== 'function') throw error
+    }
+    return workspace.openSessionAfterCatalogRefresh(sessionId).then(result => {
+      if (result === 'unavailable') ctx.get('contextMenus')?.notify(t('unavailable'))
+      return result === 'opened'
+    })
+  }
   const openWorkspace = (workspaceId, adopt) => ctx.uiWorkspace?.openWorkspace?.(workspaceId, adopt)
   let sessionsSnapshot = null
   const sessionsListeners = new Set()
@@ -241,8 +255,12 @@ export function apply(ctx) {
     function navigate(sessionId, { details, from } = {}) {
       const mounted = sidebar.mounted.getSnapshot()
       if (mounted === sessionId || (from !== undefined && mounted != null && mounted !== '' && mounted !== from)) return
-      pendingDetails = details ? { from, sessionId } : undefined
-      openSession(sessionId)
+      const pending = details ? { from, sessionId } : undefined
+      pendingDetails = pending
+      const recovery = openSession(sessionId)
+      if (pending && recovery) void recovery.then(opened => {
+        if (!opened && pendingDetails === pending) pendingDetails = undefined
+      })
     }
     function revealPendingDetails(sessionId) {
       if (pendingDetails?.sessionId !== sessionId || sidebar.mounted.getSnapshot() !== sessionId) return

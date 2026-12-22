@@ -35,6 +35,10 @@ async function verifySelectedProfile(openSession: GoldenElectronSession): Promis
   if (await skip.isVisible()) await skip.click({ timeout: 10_000 })
   await rail.locator('[data-omnimux-rail-item="projects"]').waitFor({ timeout: 15_000 })
   await rail.locator('[data-omnimux-rail-item="assets"]').waitFor({ timeout: 15_000 })
+  // The rail can appear before the first session. Its onboarding handoff closes
+  // open settings, so verify the selected Profile from the restored workbench.
+  await page.locator('[data-conversation-session] [data-composer-card] [contenteditable="true"]')
+    .first().waitFor({ state: 'visible', timeout: 15_000 })
   await rail.locator('[data-omnimux-rail-item="settings"]').click({ timeout: 15_000 })
   await page.getByRole('menuitem').filter({ hasText: /^(?:设置|Settings)/u }).first().click({ timeout: 10_000 })
 

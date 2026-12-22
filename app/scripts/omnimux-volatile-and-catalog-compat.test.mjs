@@ -86,7 +86,7 @@ test('real cordis-plugin-loader commits omnimux volatile runtime settings in pla
   assert.deepEqual(entry.fiber.effectiveConfig.cliCatalogSources.get(), { codex: 'cli' })
 })
 
-test('mountHubHttp serves Codex composer models through real DSH 0.3.0-alpha.1 ModelController without sessionController.modelCatalog', async (t) => {
+test('mountHubHttp serves Codex composer models through the installed DSH ModelController without sessionController.modelCatalog', async (t) => {
   assert.ok(
     cordisEntry && llmEntry && piAiEntry && settingsControllerEntry,
     'DSH Next runtime packages must be installed in app/dsh-desktop-next',
