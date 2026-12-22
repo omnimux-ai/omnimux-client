@@ -14,6 +14,7 @@ interface DragHitResult {
 
 async function signInViaDeviceCode(session: GoldenElectronSession, gateway: ScriptedGateway): Promise<void> {
   await session.dismissPreviewNoticeIfPresent()
+  await session.page.locator('[data-omnimux-native-runtime]').waitFor({ state: 'visible', timeout: 45_000 })
   const signInBtn = session.page.locator('button.omnimux-native-runtime-signin')
   await signInBtn.waitFor({ state: 'visible', timeout: 30_000 })
   await signInBtn.click()
@@ -133,8 +134,8 @@ async function verifyComputerUseSettings(session: GoldenElectronSession): Promis
   const installed = panel.getByRole('tab', { name: /^(?:已安装|Installed)$/iu })
   if (await installed.isVisible()) await installed.click()
 
-  await panel.getByRole('button', { name: /^Computer Use ?[（(]Next[）)]/iu })
-    .click({ timeout: 15_000 })
+  const desktopItem = panel.locator('[data-next-plugin-controls]').getByRole('button', { name: /^(?:电脑操作|Computer Use) — /u })
+  await desktopItem.click({ timeout: 15_000 })
   const next = panel.locator('[data-plugin-item-detail="desktop-next-computer-use"]')
   await next.locator('[data-plugin-row="computer-use-command"]').waitFor({ state: 'visible', timeout: 15_000 })
   expect(await next.locator('[data-plugin-row]').count()).toBe(1)
@@ -143,8 +144,7 @@ async function verifyComputerUseSettings(session: GoldenElectronSession): Promis
 
   const builtIn = panel.locator('[data-plugin-group="basic"] [data-plugin-item="ui-cua"]')
   if (process.platform !== 'darwin' && process.platform !== 'win32') {
-    await panel.getByRole('button', { name: /^Computer Use ?[（(]Next[）)]/iu })
-      .waitFor({ state: 'visible', timeout: 15_000 })
+    await desktopItem.waitFor({ state: 'visible', timeout: 15_000 })
     expect(await builtIn.count()).toBe(0)
     return
   }
@@ -155,6 +155,25 @@ async function verifyComputerUseSettings(session: GoldenElectronSession): Promis
   await toggle.waitFor({ state: 'visible', timeout: 15_000 })
   expect(await toggle.getAttribute('aria-checked')).toBe('false')
   expect(await official.locator('[data-plugin-row="computer-use-command"]').count()).toBe(0)
+
+  // The shell clips its grid, so document scrollWidth alone cannot detect a clipped switch.
+  const originalSize = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  try {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await toggle.click({ trial: true, timeout: 10_000 })
+    const bounds = await toggle.evaluate(button => {
+      const rect = button.getBoundingClientRect()
+      const panel = button.closest('[data-plugin-panel]')!.getBoundingClientRect()
+      return { width: innerWidth, panelRight: panel.right, switchRight: rect.right, switchLeft: rect.left }
+    })
+    expect(bounds.width).toBe(390)
+    expect(bounds.panelRight).toBeLessThanOrEqual(bounds.width)
+    expect(bounds.switchRight).toBeLessThanOrEqual(bounds.panelRight)
+    expect(bounds.switchLeft).toBeGreaterThanOrEqual(0)
+    expect(await toggle.getAttribute('aria-checked')).toBe('false')
+  } finally {
+    await page.setViewportSize(originalSize)
+  }
 }
 
 describe('03 Left nav rail fullscreen, drag regions, and overlay z-index (Golden E2E)', () => {

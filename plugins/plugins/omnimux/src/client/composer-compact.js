@@ -68,7 +68,8 @@ export const COMPOSER_COMPACT_CSS = `
 html:not([data-omnimux-conversation-collapsed]) [class*="centerCol"]{
   min-width:${COMPOSER_COMPACT_CONVERSATION_MIN_PX}px!important;
 }
-/* Group chat main panel adapts below 360px on 390px viewports (390 - 52 nav rail = 338px). */
+/* The plugin manager and group chat replace the conversation. A 390px viewport leaves 338px beside the rail. */
+html:not([data-omnimux-conversation-collapsed]) [class*="centerCol"]:has([data-plugin-panel]),
 html:not([data-omnimux-conversation-collapsed]) [class*="centerCol"]:has([data-panel-id="omnimux-bots:room"]){
   min-width:0!important;
 }

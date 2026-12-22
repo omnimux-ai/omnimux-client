@@ -12,6 +12,7 @@ import {
   cancelScheduledPlaceMentionMenu,
   captureComposerSelection,
   composerDensityForWidth,
+  ensureComposerCompactChrome,
   placeMentionMenu,
   resetComposerCompactForTests,
   sanitizeThumbnailUrl,
@@ -61,6 +62,24 @@ afterEach(() => {
 })
 
 describe('composer-compact extracted modules', () => {
+  it('allows the plugin panel to fit the space beside the rail and restores the chat minimum on return', () => {
+    const { window } = new JSDOM('<div class="centerCol"><main></main></div>')
+    try {
+      const { document } = window
+      ensureComposerCompactChrome(document)
+      const column = document.querySelector('.centerCol')
+      const content = column.querySelector('main')
+      const minimum = () => window.getComputedStyle(column).minWidth
+      assert.equal(minimum(), '360px')
+      content.innerHTML = '<section data-plugin-panel><div data-plugin-item-detail="ui-cua"></div></section>'
+      assert.equal(minimum(), '0px')
+      content.replaceChildren()
+      assert.equal(minimum(), '360px')
+    } finally {
+      window.close()
+    }
+  })
+
   it('preserves identity parity across barrel re-exports and extracted submodules', () => {
     assert.strictEqual(COMPOSER_COMPACT_DENSITY, LAYOUT_DENSITY)
     assert.equal(COMPOSER_COMPACT_FULL_MIN_PX, LAYOUT_FULL_MIN_PX)

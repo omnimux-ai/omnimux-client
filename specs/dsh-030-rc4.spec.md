@@ -148,6 +148,31 @@ Reject a missing or skipped required bundle, profile selection loss, duplicate c
 - 恢复后通过：仅将 `dsh-cua` 的 `enabled` 默认值改为 `false`。在 `app/` 运行 `corepack yarn workspace dsh-desktop-next vitest run tests/profiles.spec.ts -t "mounts the real Computer Use"`，4 项全部通过，另有 99 项未匹配此筛选。
 - 覆盖边界：实际 DSH Loader 载入内置设置入口，不启动原生设备驱动。系统权限和真实设备操作不属于这组用例。
 
+### 插件详情在窄屏中被裁切
+
+- 输入范围：同一中间栏依次显示聊天、插件管理器中的内置电脑操作详情、再返回聊天。390px 视口扣除 52px 导航轨，可用宽度为 338px。
+- 性质：插件管理器按可用空间收缩，开关完整可见且可点击，调整大小不改变选择。退出插件页后聊天栏恢复 360px 下限。
+- 属性用例：`plugins/plugins/omnimux/src/client/composer-compact-modules.test.js`
+- 撤回后失败：运行未修复版本的样式用例，插件页最小宽度期望 0px，实际 360px。在 390px 桌面渲染视口，面板右边缘为 412px，开关右边缘为 392px。外层网格裁切了内容，根元素的滚动宽度没有增加。
+- 恢复后通过：在 Hub 中使用网络隔离预载运行 composer-compact-modules 和 composer-compact 两个测试文件，32 项通过。最小宽度依次为 360px、0px、360px。桌面 390px 亮暗主题下，面板右边缘均为 390px，详情与开关右边缘均为 370px，开关仍为关闭。
+- 兄弟路径：目录、独立驱动、内置电脑操作及其他插件详情共用插件面板。群聊已有单独的窄屏规则，聊天拖拽的最小宽度不变。
+
+### 桌面验收仍依赖旧的插件和设置名称
+
+- 输入范围：桌面「更多」下的插件目录、社区市场、远程控制、电脑操作、设置与恢复页，包括同一页面上两个电脑操作入口。
+- 性质：以当前真实名称和所在区域区分控件。两张卡片占用相同横向范围，操作区按右边缘对齐，允许按钮按文案使用不同宽度。
+- 属性用例：`app/dsh-desktop-next/e2e/golden/03-nav-rail-fullscreen-and-drag.spec.ts`
+- 撤回后失败：原脚本等不到旧社区市场说明和恢复页的「插件管理」。远控按钮文字变长后，两组操作左缘分别为 1094px 和 1118px。旧导航用例等待带 Next 后缀的标题超时。
+- 恢复后通过：窗口控件冒烟覆盖市场切换、失败回退、卡片几何、电脑操作详情、权限及恢复页面。双语名称按当前桌面控件核对，权限 IPC 使用隔离夹具。导航用例从桌面插件卡片进入独立驱动详情，再从内置项进入官方详情，在 390px 下校验开关可见、可命中且默认关闭。
+- 兄弟路径：`app/dsh-desktop-next/scripts/verify-window-controls.mjs` 同时核对主界面、恢复页面和浏览器回退入口。初次授权与实际设备操作不在该测试的覆盖范围内。
+
+### 冷启动时引导页尚未挂载
+
+- 输入范围：初次加载、Host 异常退出后从恢复页重启、经设备码登录后访问插件设置。
+- 性质：独立等待引导插件挂载，再执行原有的登录、跳过和 Host 状态断言。
+- 原回归：`app/dsh-desktop-next/e2e/golden/host-crash-recovery.spec.ts`
+- 覆盖边界：实际插件装载速度受并发构建影响，静态页面不能重放进程重启。冷启动仍显示插件加载画面时，跳过和登录操作分别超时。等待挂载后，两条 Electron 用例通过，重启后核对相同 Profile、新 Host 进程与原进程退出。
+
 ## 旧标准变更
 
 - `app/dsh-desktop-next/tests/upstream-family/official-computer-use-row.spec.ts` :: `*`
