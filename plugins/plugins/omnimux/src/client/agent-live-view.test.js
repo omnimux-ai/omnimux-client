@@ -7,7 +7,9 @@ import {
   AGENT_SKELETON_COUNT,
   agentCardSubtitle,
   agentConnectionBadge,
+  agentFastScanUrl,
   agentModelSource,
+  agentModelsUrl,
   agentScanUrl,
   agentStatusText,
   agentUpdatesUrl,
@@ -17,6 +19,7 @@ import {
   resolveAgentFooterPlan,
   resolveAgentPanelViewState,
   shouldAutoRefresh,
+  shouldBackgroundProbeAgent,
 } from './agent-live-view.js'
 
 function t(key, params) {
@@ -41,6 +44,12 @@ describe('agentScanUrl', () => {
     assert.equal(agentScanUrl(true), '/omnimux/agents?refresh=1')
     assert.equal(agentUpdatesUrl(true), '/omnimux/agents/updates?refresh=1')
     assert.equal(agentUpdatesUrl(), '/omnimux/agents/updates')
+    assert.equal(agentFastScanUrl(), '/omnimux/agents?models=cached')
+    assert.equal(agentFastScanUrl(false), '/omnimux/agents?models=cached')
+    assert.equal(agentFastScanUrl(true), '/omnimux/agents?models=cached&refresh=1')
+    assert.equal(agentModelsUrl('codex'), '/omnimux/agents/models?id=codex')
+    assert.equal(agentModelsUrl('codex', true), '/omnimux/agents/models?id=codex&refresh=1')
+    assert.equal(agentModelsUrl('a b/c'), '/omnimux/agents/models?id=a%20b%2Fc')
   })
 })
 
@@ -63,12 +72,47 @@ describe('agentStatusText', () => {
 })
 
 describe('agentModelSource', () => {
-  it('maps only the two Host-declared provenances', () => {
+  it('maps only Host-declared provenances', () => {
     assert.equal(agentModelSource({ modelsSource: 'live' }), 'live')
+    assert.equal(agentModelSource({ modelsSource: 'pending' }), 'pending')
     assert.equal(agentModelSource({ modelsSource: 'unavailable' }), 'unavailable')
     assert.equal(agentModelSource({ modelsSource: 'preset' }), '')
     assert.equal(agentModelSource({}), '')
     assert.equal(agentModelSource(null), '')
+  })
+})
+
+describe('shouldBackgroundProbeAgent', () => {
+  it('targets only installed pending non-file ACP CLI rows', () => {
+    assert.equal(shouldBackgroundProbeAgent({
+      installed: true,
+      modelsSource: 'pending',
+      auth: { method: 'none' },
+      subscription: { usesLocalCli: true },
+    }), true)
+    assert.equal(shouldBackgroundProbeAgent({
+      installed: true,
+      cliModelsSource: 'pending',
+      auth: { method: 'file' },
+      subscription: { usesLocalCli: true },
+    }), false)
+    assert.equal(shouldBackgroundProbeAgent({
+      installed: true,
+      modelsSource: 'pending',
+      auth: { method: 'command' },
+      subscription: { supported: true, usesLocalCli: false },
+    }), false)
+    assert.equal(shouldBackgroundProbeAgent({
+      installed: false,
+      modelsSource: 'pending',
+      subscription: { usesLocalCli: true },
+    }), false)
+    assert.equal(shouldBackgroundProbeAgent({
+      installed: true,
+      modelsSource: 'live',
+      cliModelsSource: 'live',
+      subscription: { usesLocalCli: true },
+    }), false)
   })
 })
 

@@ -63,10 +63,35 @@ export function registerAgentRoutes(webServer, deps = {}) {
       if (!authorize(req, res, peer)) return
       try {
         const url = new URL(req.url || '/', 'http://localhost')
-        const result = await service.scanAgents({ refresh: url.searchParams.get('refresh') === '1' })
+        const modelsMode = url.searchParams.get('models') === 'cached' ? 'cached' : undefined
+        const result = await service.scanAgents({
+          refresh: url.searchParams.get('refresh') === '1',
+          ...(modelsMode ? { modelsMode } : {}),
+        })
         sendJson(res, result.status, result.body)
       } catch (error) {
         sendJson(res, 500, { error: typeof error?.message === 'string' ? error.message : String(error) })
+      }
+    },
+  })
+
+  const stopModels = webServer.register({
+    kind: 'exact',
+    path: '/omnimux/agents/models',
+    auth: 'required',
+    async handler(req, res, peer) {
+      if (rejectDisallowedMethod(req, res, 'GET')) return
+      if (!authorize(req, res, peer)) return
+      try {
+        const url = new URL(req.url || '/', 'http://localhost')
+        const id = (url.searchParams.get('id') || '').trim()
+        const result = await service.scanAgentModels({
+          id,
+          refresh: url.searchParams.get('refresh') === '1',
+        })
+        sendJson(res, result.status, result.body)
+      } catch (error) {
+        sendRouteError(res, error, { warnLabel: 'models' })
       }
     },
   })
@@ -262,9 +287,14 @@ export function registerAgentRoutes(webServer, deps = {}) {
     },
   })
 
+  if (deps.prewarm === true) {
+    service.startPrewarm({ delayMs: deps.prewarmDelayMs })
+  }
+
   return () => {
     service.dispose()
     stopScan()
+    stopModels()
     stopUpdates()
     stopLogin()
     stopImportAuth()

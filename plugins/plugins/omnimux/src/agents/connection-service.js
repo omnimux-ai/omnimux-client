@@ -19,7 +19,7 @@ import {
   pickSubscriptionModel,
   saveSubscriptionDefault,
 } from './llm-route-sync.js'
-import { getAgentCliCatalog, isSafeAgentModel, probeLocalAgent, resolveBinPath, scanLocalAgents } from './local.js'
+import { getAgentCliCatalog, isSafeAgentModel, probeLocalAgent, resolveBinPath, scanLocalAgent, scanLocalAgents } from './local.js'
 import { createAgentOAuthManager } from './oauth-session.js'
 import {
   AGENT_SETTINGS_NAMESPACE as NAMESPACE,
@@ -174,6 +174,7 @@ export function createAgentConnectionService(deps = {}) {
   }
 
   const scan = typeof deps.scan === 'function' ? deps.scan : (options = {}) => scanLocalAgents(undefined, options)
+  const scanOne = typeof deps.scanOne === 'function' ? deps.scanOne : (id, options = {}) => scanLocalAgent(id, undefined, options)
   const probe = (agent) => typeof deps.probe === 'function' ? deps.probe(agent.bin) : probeLocalAgent(agent.id)
   const authProbe = typeof deps.authProbe === 'function' ? deps.authProbe : probeAgentAuth
   const probeModels = deps.probeModels ?? getAgentCliCatalog
@@ -196,6 +197,10 @@ export function createAgentConnectionService(deps = {}) {
   const updating = new Set()
   const connectionMutations = new Map()
   const latestCatalogScans = new Map()
+  let disposed = false
+  let prewarmScheduled = false
+  let prewarmTimer = null
+  let prewarmAbort = null
 
   function withConnectionMutation(id, mutate) {
     const next = (connectionMutations.get(id) ?? Promise.resolve()).then(mutate, mutate)
@@ -239,7 +244,7 @@ export function createAgentConnectionService(deps = {}) {
   })
 
   /** Sign-in state is only asked of CLIs that are actually installed; subscription status is always reported. */
-  async function withAuthAndSubscription(rows, catalogScans) {
+  async function withAuthAndSubscription(rows, catalogScans, { skipPendingAcpAuth = false } = {}) {
     const settings = getSettings()
     const configEditor = getConfigEditor()
     const credentials = getCredentials()
@@ -253,24 +258,31 @@ export function createAgentConnectionService(deps = {}) {
       const agent = getKnownAgent(row?.id)
       const acp = getAcpAgent(agent?.id)
       const loginSupported = Boolean(agent && agent.login)
+      const cliModelsPending = row?.installed === true && row?.modelsSource === 'pending'
       let auth = { state: 'unknown', method: 'none', loginSupported }
       if (agent && row?.installed === true) {
-        let probed = null
-        try {
-          probed = cliAuthState ? { state: cliAuthState, method: 'acp' } : await authProbe(agent.id)
-        } catch {
-          probed = null
-        }
-        auth = {
-          state: typeof probed?.state === 'string' ? probed.state : 'unknown',
-          method: typeof probed?.method === 'string' ? probed.method : 'none',
-          loginSupported,
+        if (skipPendingAcpAuth && agent.auth?.kind === 'acp' && !cliAuthState && cliModelsPending) {
+          auth = { state: 'unknown', method: 'none', loginSupported }
+        } else {
+          let probed = null
+          try {
+            probed = cliAuthState ? { state: cliAuthState, method: 'acp' } : await authProbe(agent.id)
+          } catch {
+            probed = null
+          }
+          auth = {
+            state: typeof probed?.state === 'string' ? probed.state : 'unknown',
+            method: typeof probed?.method === 'string' ? probed.method : 'none',
+            loginSupported,
+          }
         }
       }
 
       const cliAuthorized = !acp || hasAcpChatAuthorization(acp, auth)
-      const cliModels = cliAuthorized ? row.models : []
-      const cliModelsSource = cliAuthorized ? row.modelsSource : 'unavailable'
+      const cliModels = cliModelsPending ? [] : (cliAuthorized ? row.models : [])
+      const cliModelsSource = cliModelsPending
+        ? 'pending'
+        : (cliAuthorized ? row.modelsSource : 'unavailable')
       const cliCatalog = row.installed === true ? { cliModels, cliModelsSource } : {}
       const spec = agent ? subscriptionSpecFor(agent.id) : null
       if (!spec) {
@@ -285,8 +297,10 @@ export function createAgentConnectionService(deps = {}) {
         return {
           ...scanRow,
           ...cliCatalog,
-          ...(!cliAuthorized ? { models: cliModels, modelsSource: cliModelsSource } : {}),
-          ...(routeConfigured ? { models: liveModels, modelsSource: liveModels.length ? 'live' : 'unavailable' } : {}),
+          ...(cliModelsPending && !routeConfigured
+            ? { models: [], modelsSource: 'pending' }
+            : (!cliAuthorized ? { models: cliModels, modelsSource: cliModelsSource } : {})),
+          ...(routeConfigured ? { models: liveModels, modelsSource: liveModels.length ? 'live' : (cliModelsPending && !locallyAvailable ? 'pending' : 'unavailable') } : {}),
           auth: cliReady && acp.allowUnverifiedAuth
             ? { state: 'signed-in', method: 'acp', loginSupported }
             : auth,
@@ -309,7 +323,8 @@ export function createAgentConnectionService(deps = {}) {
       const credentialStored = await hasStoredSubscriptionRecord(credentials, spec.recordKey)
       const cliOwned = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
       const catalogScan = catalogScans.get(agent.id)
-      if (cliOwned && credentialStored) {
+      // Pending cached reads carry no live model verdict yet; never deactivate an active route from them.
+      if (cliOwned && credentialStored && !cliModelsPending) {
         const changed = await withConnectionMutation(agent.id, async () => {
           const active = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
           if (!active) return false
@@ -357,7 +372,9 @@ export function createAgentConnectionService(deps = {}) {
       return {
         ...scanRow,
         ...cliCatalog,
-        ...(replaceCliModels ? { models: liveModels, modelsSource: liveModels.length ? 'live' : 'unavailable' } : {}),
+        ...(replaceCliModels
+          ? { models: liveModels, modelsSource: liveModels.length ? 'live' : 'unavailable' }
+          : (cliModelsPending ? { models: [], modelsSource: 'pending' } : {})),
         auth,
         subscription: {
           supported: true,
@@ -374,27 +391,99 @@ export function createAgentConnectionService(deps = {}) {
     }))
   }
 
-  return {
-    async scanAgents({ refresh = false } = {}) {
-      const catalogScans = new Map()
-      if (refresh) {
-        const token = Symbol()
-        const sources = findDescriptor(getSettings()?.describe?.(), NAMESPACE)?.value?.cliCatalogSources
-        for (const { id } of KNOWN_AGENTS) {
-          if (sources?.[id] !== 'cli') continue
-          latestCatalogScans.set(id, token)
-          const before = readCliGrant(id, { cliSignedIn: false })
-          catalogScans.set(id, { grant: before?.ok ? before.grant : null, token })
-        }
+  function notifyCliAgents(agents, refresh) {
+    for (const { auth, subscription } of agents) {
+      if (subscription?.usesLocalCli && subscription.providerId
+        && (refresh || (subscription.routeConfigured && auth.state === 'signed-out'))) {
+        deps.notifyLlmModelsUpdated?.(subscription.providerId)
       }
-      const agents = await withAuthAndSubscription(await scan({ refresh }), catalogScans)
-      for (const { auth, subscription } of agents) {
-        if (subscription?.usesLocalCli && subscription.providerId
-          && (refresh || (subscription.routeConfigured && auth.state === 'signed-out'))) {
-          deps.notifyLlmModelsUpdated?.(subscription.providerId)
-        }
-      }
+    }
+  }
+
+  function recordCatalogScan(id, catalogScans) {
+    const sources = findDescriptor(getSettings()?.describe?.(), NAMESPACE)?.value?.cliCatalogSources
+    if (sources?.[id] !== 'cli') return
+    const token = Symbol()
+    latestCatalogScans.set(id, token)
+    const before = readCliGrant(id, { cliSignedIn: false })
+    catalogScans.set(id, { grant: before?.ok ? before.grant : null, token })
+  }
+
+  async function scanAgents({ refresh = false, modelsMode = 'full' } = {}) {
+    if (modelsMode === 'cached') {
+      const rows = await scan({ refresh, modelsMode: 'cached' })
+      const agents = await withAuthAndSubscription(rows, new Map(), { skipPendingAcpAuth: true })
+      notifyCliAgents(agents, false)
       return { status: 200, body: { agents } }
+    }
+    const catalogScans = new Map()
+    if (refresh) {
+      for (const { id } of KNOWN_AGENTS) recordCatalogScan(id, catalogScans)
+    }
+    const agents = await withAuthAndSubscription(await scan({ refresh }), catalogScans)
+    notifyCliAgents(agents, refresh)
+    return { status: 200, body: { agents } }
+  }
+
+  async function scanAgentModels({ id, refresh = false, signal } = {}) {
+    const agent = getKnownAgent(id)
+    if (!agent) return { status: 400, body: { ok: false, error: 'unknown-agent' } }
+    if (disposed || signal?.aborted) return { status: 499, body: { ok: false, error: 'aborted' } }
+    const catalogScans = new Map()
+    if (refresh) recordCatalogScan(agent.id, catalogScans)
+    const row = await scanOne(agent.id, { refresh, signal })
+    if (disposed || signal?.aborted) return { status: 499, body: { ok: false, error: 'aborted' } }
+    if (!row) return { status: 400, body: { ok: false, error: 'unknown-agent' } }
+    const [enriched] = await withAuthAndSubscription([row], catalogScans)
+    if (disposed || signal?.aborted) return { status: 499, body: { ok: false, error: 'aborted' } }
+    notifyCliAgents([enriched], refresh)
+    return { status: 200, body: { ok: true, agent: enriched } }
+  }
+
+  async function runPrewarm() {
+    if (disposed) return
+    const abort = new AbortController()
+    prewarmAbort = abort
+    try {
+      const { body } = await scanAgents({ refresh: false, modelsMode: 'cached' })
+      if (disposed || abort.signal.aborted) return
+      const configuredAgentId = findDescriptor(getSettings()?.describe?.(), NAMESPACE)?.value?.runtimeAgentId
+      const targets = (body?.agents ?? []).filter((row) => {
+        if (row?.installed !== true) return false
+        const pending = row.modelsSource === 'pending' || row.cliModelsSource === 'pending'
+        if (!pending) return false
+        return getKnownAgent(row.id)?.auth?.kind === 'acp'
+          || row.auth?.state === 'signed-in'
+          || row.subscription?.cliImport?.importable === true
+          || row.id === configuredAgentId
+      })
+      if (!targets.length) return
+      await Promise.allSettled(targets.map((row) => scanAgentModels({
+        id: row.id,
+        refresh: false,
+        signal: abort.signal,
+      })))
+    } catch (error) {
+      if (process.env.OMNIMUX_DEBUG) {
+        console.debug('[omnimux] agent prewarm failed:', error instanceof Error ? error.message : String(error))
+      }
+    } finally {
+      if (prewarmAbort === abort) prewarmAbort = null
+    }
+  }
+
+  return {
+    scanAgents,
+    scanAgentModels,
+    startPrewarm({ delayMs = 600 } = {}) {
+      if (disposed || prewarmScheduled) return
+      prewarmScheduled = true
+      const waitMs = Number.isFinite(delayMs) && delayMs >= 0 ? delayMs : 600
+      prewarmTimer = setTimeout(() => {
+        prewarmTimer = null
+        void runPrewarm()
+      }, waitMs)
+      prewarmTimer.unref?.()
     },
 
     async checkUpdates({ refresh = false } = {}) {
@@ -808,6 +897,13 @@ export function createAgentConnectionService(deps = {}) {
     },
 
     dispose() {
+      disposed = true
+      if (prewarmTimer) {
+        clearTimeout(prewarmTimer)
+        prewarmTimer = null
+      }
+      prewarmAbort?.abort()
+      prewarmAbort = null
       oauthManager.dispose()
       stopComposerSelection?.()
     },

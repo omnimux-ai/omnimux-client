@@ -90,7 +90,7 @@ window.fetch = async (path, init = {}) => {
   requests.push(attempt)
   const permitted = (path === '/omnimux/byok/config' && (method === 'GET' || method === 'PUT'))
     || (path === '/omnimux/byok/test' && method === 'POST')
-    || (['/omnimux/model-catalog', '/omnimux/model-catalog?view=diagnostics', '/omnimux/agents', '/omnimux/agents/updates', '/omnimux/auth/status'].includes(path) && method === 'GET')
+    || (['/omnimux/model-catalog', '/omnimux/model-catalog?view=diagnostics', '/omnimux/agents', '/omnimux/agents?models=cached', '/omnimux/agents/updates', '/omnimux/auth/status'].includes(path) && method === 'GET')
   if (!permitted) { unexpectedRequests.push(attempt); throw new Error('unexpected synthetic request') }
   let body = null
   try { body = init.body ? JSON.parse(init.body) : null }
@@ -146,7 +146,7 @@ window.fetch = async (path, init = {}) => {
         video: { modelId: 'known-video', operationId: 'recommended-video-op' } }, tools: [],
     })
   }
-  if (path === '/omnimux/agents' && method === 'GET') return response({ agents: [] })
+  if ((path === '/omnimux/agents' || path === '/omnimux/agents?models=cached') && method === 'GET') return response({ agents: [] })
   if (path === '/omnimux/agents/updates' && method === 'GET') return response({ updates: {} })
   if (path === '/omnimux/auth/status' && method === 'GET') return response({ logged_in: false })
   unexpectedRequests.push({ method, path })

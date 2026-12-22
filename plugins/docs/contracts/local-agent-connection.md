@@ -4,6 +4,8 @@
 
 Host 从当前 PATH 和常见的用户安装目录解析 CLI。版本检查、授权探测、CLI 模型探测、登录和文字执行使用相同的可执行文件解析与扩展 PATH。macOS 后台登录直接传递程序和参数。 [启动配置](../../plugins/omnimux/src/agents/local.js) [登录启动](../../plugins/omnimux/src/agents/auth.js)
 
+列表发现与慢速模型探测分离：`GET /omnimux/agents?models=cached` 仅返回安装状态、版本、轻量非 ACP 登录态与未过期的内存缓存模型（ACP 展示缓存上限 30 秒），缓存未命中时标记 `modelsSource: 'pending'` 且不启动模型或 ACP 子进程，也不会凭 `pending` 状态停用已有的 `cliOwned` 订阅路由。单项按需探测走 `GET /omnimux/agents/models?id=<id>[&refresh=1]`，与既有鉴权和源校验一致，并发读取共享同一个在途探测；Host 挂载后延迟预热已安装的 ACP、已登录、可复用或已配置品牌，并在卸载时取消定时器与中止信号。默认 `GET /omnimux/agents` 仍保持完整探测语义。
+
 Terminal 回退沿用 Host HOME 和 CLI Profile 设置，清除 Host 未设置的 Profile 覆盖项。Codex 文字执行在临时工作目录启动，关闭标准输入，完成后清理工作目录。
 
 ## 授权和主聊天连接

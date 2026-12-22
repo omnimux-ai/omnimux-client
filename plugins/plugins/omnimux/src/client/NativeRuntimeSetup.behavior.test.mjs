@@ -150,7 +150,11 @@ function installFetch({ agents = [], beforeAgentCheck, onAgentsRequest, modeErro
     const body = init.body ? JSON.parse(init.body) : {}
     calls.push({ path, method: init.method ?? 'GET', body })
     if (path.startsWith('/omnimux/auth/status')) return Response.json({ logged_in: signedIn })
-    if (path.startsWith('/omnimux/agents?refresh=1') || path === '/omnimux/agents') {
+    if (
+      path === '/omnimux/agents'
+      || path.startsWith('/omnimux/agents?refresh=1')
+      || path.startsWith('/omnimux/agents?models=cached')
+    ) {
       agentScanCount += 1
       if (typeof onAgentsRequest === 'function') {
         return await onAgentsRequest(path, agentScanCount)
@@ -475,7 +479,7 @@ test('agent scans, selects and tests an installed agent before writing runtimeMo
   const headerActions = document.querySelector('.omx-agent-head-actions')
   assert.deepEqual([...headerActions.children].map((node) => node.textContent.trim()), ['扫描'])
   await click(byText(document, '扫描'))
-  assert.ok(calls.some((call) => call.path === '/omnimux/agents?refresh=1'))
+  assert.ok(calls.some((call) => call.path === '/omnimux/agents?models=cached&refresh=1'))
   assert.equal(headerActions.children.length, 1)
   const card = [...document.querySelectorAll('.omx-agent-card')].find((node) => node.textContent.includes('Claude'))
   await click(card)
@@ -1440,7 +1444,7 @@ test('initial scan failure renders recoverable alert instead of empty state and 
     assert.ok(retryBtn, 'error banner exposes retry button')
     await click(retryBtn)
 
-    assert.ok(calls.some((call) => call.path === '/omnimux/agents?refresh=1'))
+    assert.ok(calls.some((call) => call.path === '/omnimux/agents?models=cached&refresh=1'))
     assert.equal(document.querySelector('[role="alert"][data-agent-scan-state="error"]'), null)
     assert.equal(document.querySelectorAll('.omx-agent-card').length, 1)
     assert.ok(document.body.textContent.includes('Claude'))
@@ -1631,7 +1635,7 @@ test('Settings AgentPanel hides the install-count status pill and updates Codex 
     assert.equal(document.querySelector('#omx-agent-model-codex')?.disabled, true)
 
     await click(byText(document, '扫描'))
-    assert.ok(calls.some((call) => call.path === '/omnimux/agents?refresh=1'))
+    assert.ok(calls.some((call) => call.path === '/omnimux/agents?models=cached&refresh=1'))
     assert.equal(document.querySelector('.omx-agent-status'), null)
     assert.equal(document.body.textContent.includes('未取得模型，请重新扫描'), false)
     const select = document.querySelector('#omx-agent-model-codex')

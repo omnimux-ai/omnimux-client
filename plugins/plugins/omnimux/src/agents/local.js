@@ -132,6 +132,7 @@ export function isSafeAgentModel(model) {
 
 const MODEL_CACHE_TTL_MS = 5 * 60 * 1000
 const ACP_ACCOUNT_CACHE_TTL_MS = 5000
+const ACP_DISPLAY_CACHE_TTL_MS = 30_000
 const CODEX_MODELS_MAX_BUFFER = 8 * 1024 * 1024
 const CODEX_MODELS_ENDPOINT = 'https://chatgpt.com/backend-api/codex/models'
 const CODEX_MODELS_HTTP_TIMEOUT_MS = 15_000
@@ -344,7 +345,7 @@ export function createAgentModelResolver({ now = Date.now, ttlMs = MODEL_CACHE_T
     }
     const operation = Promise.resolve().then(() => probe(id, { ...options, command })).then((result) => {
       const details = Array.isArray(result) ? { models: result, authState: 'unknown' } : result
-      if (pending.get(key) === operation) cache.set(key, { details, at: now() })
+      if (pending.get(key) === operation && !options.signal?.aborted) cache.set(key, { details, at: now() })
       return details
     }).finally(() => {
       if (pending.get(key) === operation) pending.delete(key)
@@ -352,8 +353,23 @@ export function createAgentModelResolver({ now = Date.now, ttlMs = MODEL_CACHE_T
     pending.set(key, operation)
     return operation
   }
+  async function peekDetails(id, options = {}) {
+    const command = options.command || await resolveVerifiedAgentCliCommand(id, options)
+    if (!command) return null
+    const cached = cache.get(launchContextKey(id, command))
+    if (!cached) return null
+    const usesAcpAccount = getKnownAgent(id)?.auth?.kind === 'acp'
+    const maxAgeMs = Number.isFinite(options.maxAgeMs) && options.maxAgeMs > 0
+      ? options.maxAgeMs
+      : usesAcpAccount
+        ? Math.min(ttlMs, ACP_ACCOUNT_CACHE_TTL_MS)
+        : (cached.details.models.length ? ttlMs : PROBE_TIMEOUT_MS)
+    const effectiveMaxAge = cached.details.models.length ? maxAgeMs : Math.min(maxAgeMs, PROBE_TIMEOUT_MS)
+    return now() - cached.at < effectiveMaxAge ? cached.details : null
+  }
   return {
     resolveDetails,
+    peekDetails,
     async resolve(id, options) {
       return (await resolveDetails(id, options)).models
     },
@@ -364,6 +380,10 @@ const defaultModelResolver = createAgentModelResolver()
 
 export function getAgentCliCatalog(id, options = {}) {
   return defaultModelResolver.resolve(id, options)
+}
+
+export function peekAgentCliDetails(id, options = {}) {
+  return defaultModelResolver.peekDetails(id, options)
 }
 
 /** Return the vendor's sanitized ACP authentication verdict, without another model probe. */
@@ -472,32 +492,89 @@ export async function probeLocalAgent(id, run = execFileAsync, options = {}) {
   return agent ? (await inspectLocalAgent(agent, run, options)).probe : MISSING_AGENT
 }
 
-/** Scan installed agents and return the model IDs their CLI makes available. */
-export async function scanLocalAgents(run = execFileAsync, options = {}) {
-  const resolver = options.resolveModels ?? defaultModelResolver
-  return Promise.all(KNOWN_AGENTS.map(async (agent) => {
-    const { probe, command } = await inspectLocalAgent(agent, run, options)
-    const probeOptions = {
-      command,
-      cliVersion: probe.version,
-      refresh: options.refresh === true,
-      verifyAccount: true,
-      spawnProcess: options.spawnProcess,
-    }
-    const details = !command || options.includeModels === false ? EMPTY_AGENT_DETAILS
-      : typeof resolver.resolveDetails === 'function' ? await resolver.resolveDetails(agent.id, probeOptions)
-        : { models: await resolver.resolve(agent.id, probeOptions) }
-    const { models, authState } = details
+function buildScannedAgentRow(agent, probe, command, details, options = {}) {
+  if (details === null) {
     return {
       id: agent.id,
       name: agent.name,
       installed: probe.installed,
       version: probe.version,
-      models: models.map((model) => model.id),
-      modelEntries: models,
-      modelsSource: models.length ? 'live' : 'unavailable',
-      ...(command && options.includeModels !== false && agent.auth?.kind === 'acp' && authState ? { cliAuthState: authState } : {}),
+      models: [],
+      modelEntries: [],
+      modelsSource: 'pending',
     }
+  }
+  const { models = [], authState } = details
+  return {
+    id: agent.id,
+    name: agent.name,
+    installed: probe.installed,
+    version: probe.version,
+    models: models.map((model) => model.id),
+    modelEntries: models,
+    modelsSource: models.length ? 'live' : 'unavailable',
+    ...(command && options.includeModels !== false && agent.auth?.kind === 'acp' && authState ? { cliAuthState: authState } : {}),
+  }
+}
+
+/**
+ * Probe one known CLI's install state, version, and model/ACP account details.
+ * Normal on-demand reads reuse fresh ACP results within ACP_ACCOUNT_CACHE_TTL_MS
+ * and coalesce concurrent probes started by background pre-warming.
+ */
+export async function scanLocalAgent(id, run = execFileAsync, options = {}) {
+  const agent = getKnownAgent(id)
+  if (!agent) return null
+  const resolver = options.resolveModels ?? defaultModelResolver
+  const { probe, command } = await inspectLocalAgent(agent, run, options)
+  if (!command || options.includeModels === false) {
+    return buildScannedAgentRow(agent, probe, command, EMPTY_AGENT_DETAILS, options)
+  }
+  const probeOptions = {
+    command,
+    cliVersion: probe.version,
+    refresh: options.refresh === true,
+    verifyAccount: options.refresh === true || options.verifyAccount === true,
+    signal: options.signal,
+    spawnProcess: options.spawnProcess,
+  }
+  const details = typeof resolver.resolveDetails === 'function'
+    ? await resolver.resolveDetails(agent.id, probeOptions)
+    : { models: await resolver.resolve(agent.id, probeOptions) }
+  return buildScannedAgentRow(agent, probe, command, details, options)
+}
+
+/** Scan installed agents and return the model IDs their CLI makes available. */
+export async function scanLocalAgents(run = execFileAsync, options = {}) {
+  const resolver = options.resolveModels ?? defaultModelResolver
+  const cachedOnly = options.modelsMode === 'cached'
+  return Promise.all(KNOWN_AGENTS.map(async (agent) => {
+    const { probe, command } = await inspectLocalAgent(agent, run, options)
+    if (!command || options.includeModels === false) {
+      return buildScannedAgentRow(agent, probe, command, EMPTY_AGENT_DETAILS, options)
+    }
+    if (cachedOnly) {
+      // Explicit refresh in fast list mode returns pending so selected cards re-probe without blocking the grid.
+      const details = options.refresh === true || typeof resolver.peekDetails !== 'function'
+        ? null
+        : await resolver.peekDetails(agent.id, {
+            command,
+            maxAgeMs: agent.auth?.kind === 'acp' ? ACP_DISPLAY_CACHE_TTL_MS : MODEL_CACHE_TTL_MS,
+          })
+      return buildScannedAgentRow(agent, probe, command, details, options)
+    }
+    const probeOptions = {
+      command,
+      cliVersion: probe.version,
+      refresh: options.refresh === true,
+      verifyAccount: options.verifyAccount ?? true,
+      signal: options.signal,
+      spawnProcess: options.spawnProcess,
+    }
+    const details = typeof resolver.resolveDetails === 'function'
+      ? await resolver.resolveDetails(agent.id, probeOptions)
+      : { models: await resolver.resolve(agent.id, probeOptions) }
+    return buildScannedAgentRow(agent, probe, command, details, options)
   }))
 }
 

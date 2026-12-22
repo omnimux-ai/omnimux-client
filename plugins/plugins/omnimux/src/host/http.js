@@ -189,6 +189,7 @@ export function mountHubHttp(httpCtx, deps) {
       getConnection: deps.getConnection,
       refreshLiveLlmSnapshot: deps.refreshLiveLlmSnapshot,
       hubEvents: deps.hubEvents,
+      prewarm: deps.prewarmAgents !== false,
     })
     const stopTemplates = registerTemplatesRoutes(webServer, createTemplatesDispatcher(), { getConnection: deps.getConnection })
     return () => {

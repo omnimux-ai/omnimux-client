@@ -133,6 +133,13 @@ describe('omnimux hub HTTP route Host session auth (issue #355)', () => {
       mount: (ws, getConnection) => registerAgentRoutes(ws, { scan: async () => [], getConnection }),
     },
     {
+      name: 'GET /omnimux/agents/models',
+      path: '/omnimux/agents/models',
+      method: 'GET',
+      url: '/omnimux/agents/models?id=codex',
+      mount: (ws, getConnection) => registerAgentRoutes(ws, { scanOne: async () => null, getConnection }),
+    },
+    {
       name: 'POST /omnimux/agents/update',
       path: '/omnimux/agents/update',
       method: 'POST',

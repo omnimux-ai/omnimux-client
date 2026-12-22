@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { agentTextCommand, createAgentModelResolver, isSafeAgentModel, probeAgentBin, probeLocalAgent, resolveBinPath, resolveVerifiedAgentCliCommand, runAgentText, scanLocalAgents } from './local.js'
+import { agentTextCommand, createAgentModelResolver, isSafeAgentModel, probeAgentBin, probeLocalAgent, resolveBinPath, resolveVerifiedAgentCliCommand, runAgentText, scanLocalAgent, scanLocalAgents } from './local.js'
 
 describe('resolveBinPath with a minimal GUI PATH', () => {
   it('finds nvm and kimi user-bin installs outside process PATH', () => {
@@ -333,4 +333,92 @@ it('revalidates ACP account-backed catalog reads after five seconds and coalesce
   resume.resolve()
   assert.deepEqual(await Promise.all([account, models]), [expired, []])
   assert.equal(calls, 2)
+})
+
+it('supports peekDetails, cached-only fast scans without spawning model probes, and coalesced single-agent scans', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-fast-scan-'))
+  try {
+    const codexBin = path.join(home, 'codex')
+    const agyBin = path.join(home, 'agy')
+    fs.writeFileSync(codexBin, '', { mode: 0o700 })
+    fs.writeFileSync(agyBin, '', { mode: 0o700 })
+    const options = { home, platform: 'darwin', env: { HOME: home, PATH: home } }
+    const run = async (bin) => ({ stdout: bin.endsWith('codex') ? 'codex-cli 0.167.0' : '1.5.31' })
+    let now = 1_000
+    const probed = []
+    const resolver = createAgentModelResolver({
+      now: () => now,
+      probe: async (id) => {
+        probed.push(id)
+        return id === 'codex'
+          ? { models: [{ id: 'gpt-6.3-astra' }], authState: 'unknown' }
+          : { models: [{ id: 'agy-pro' }], authState: 'signed-in' }
+      },
+    })
+
+    // Cold fast scan returns pending for installed CLIs with zero model probes.
+    const coldRows = await scanLocalAgents(run, { ...options, resolveModels: resolver, modelsMode: 'cached' })
+    assert.deepEqual(probed, [])
+    assert.equal(coldRows.find((r) => r.id === 'codex').modelsSource, 'pending')
+    assert.equal(coldRows.find((r) => r.id === 'antigravity').modelsSource, 'pending')
+    assert.equal(coldRows.find((r) => r.id === 'antigravity').cliAuthState, undefined)
+
+    // Unknown single-agent scan returns null.
+    assert.equal(await scanLocalAgent('nonexistent-cli', run, { ...options, resolveModels: resolver }), null)
+
+    // Concurrent single-agent scans coalesce into one probe.
+    const [codexA, codexB, agy] = await Promise.all([
+      scanLocalAgent('codex', run, { ...options, resolveModels: resolver }),
+      scanLocalAgent('codex', run, { ...options, resolveModels: resolver }),
+      scanLocalAgent('antigravity', run, { ...options, resolveModels: resolver }),
+    ])
+    assert.deepEqual(probed.sort(), ['antigravity', 'codex'])
+    assert.equal(codexA.modelsSource, 'live')
+    assert.deepEqual(codexB.models, ['gpt-6.3-astra'])
+    assert.equal(agy.cliAuthState, 'signed-in')
+
+    // Warm fast scan serves ACP cache within 30s display TTL without re-probing (even past 5s account TTL).
+    now += 15_000
+    assert.equal(await resolver.peekDetails('antigravity', { command: { bin: fs.realpathSync(agyBin), env: options.env } }), null)
+    const warmRows = await scanLocalAgents(run, { ...options, resolveModels: resolver, modelsMode: 'cached' })
+    assert.equal(probed.length, 2)
+    assert.equal(warmRows.find((r) => r.id === 'codex').modelsSource, 'live')
+    assert.equal(warmRows.find((r) => r.id === 'antigravity').modelsSource, 'live')
+    assert.equal(warmRows.find((r) => r.id === 'antigravity').cliAuthState, 'signed-in')
+
+    // Explicit refresh in cached mode returns pending so selected cards re-probe without blocking the grid.
+    const refreshRows = await scanLocalAgents(run, { ...options, resolveModels: resolver, modelsMode: 'cached', refresh: true })
+    assert.equal(probed.length, 2)
+    assert.equal(refreshRows.find((r) => r.id === 'codex').modelsSource, 'pending')
+
+    // Past 30s ACP display TTL, cached mode falls back to pending while codex stays warm (5m TTL).
+    now += 20_000
+    const expiredAcpRows = await scanLocalAgents(run, { ...options, resolveModels: resolver, modelsMode: 'cached' })
+    assert.equal(expiredAcpRows.find((r) => r.id === 'codex').modelsSource, 'live')
+    assert.equal(expiredAcpRows.find((r) => r.id === 'antigravity').modelsSource, 'pending')
+
+    // Empty-model results expire after PROBE_TIMEOUT_MS (5s) even when peekDetails passes a longer maxAgeMs,
+    // and aborted signals never write poisoned entries into the resolver cache.
+    const emptyAbort = new AbortController()
+    let edgeCalls = 0
+    const edgeResolver = createAgentModelResolver({
+      now: () => now,
+      probe: async (id, probeOpts) => {
+        edgeCalls += 1
+        if (probeOpts.signal?.aborted) return { models: [], authState: 'unknown' }
+        return { models: [], authState: 'unknown' }
+      },
+    })
+    const codexCommand = { bin: fs.realpathSync(codexBin), env: options.env }
+    emptyAbort.abort()
+    await edgeResolver.resolveDetails('codex', { command: codexCommand, signal: emptyAbort.signal })
+    assert.equal(await edgeResolver.peekDetails('codex', { command: codexCommand, maxAgeMs: 300_000 }), null)
+    await edgeResolver.resolveDetails('codex', { command: codexCommand })
+    assert.deepEqual((await edgeResolver.peekDetails('codex', { command: codexCommand, maxAgeMs: 300_000 }))?.models, [])
+    now += 5_001
+    assert.equal(await edgeResolver.peekDetails('codex', { command: codexCommand, maxAgeMs: 300_000 }), null)
+    assert.equal(edgeCalls, 2)
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
 })

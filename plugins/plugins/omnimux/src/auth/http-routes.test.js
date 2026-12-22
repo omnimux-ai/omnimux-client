@@ -473,6 +473,7 @@ describe('auth http dispatcher', () => {
       'exact:/omnimux/ffmpeg/detect',
       'exact:/omnimux/ffmpeg/pick',
       'exact:/omnimux/agents',
+      'exact:/omnimux/agents/models',
       // #3178: sign-in state, account sign-in and version/upgrade routes
       'exact:/omnimux/agents/updates',
       'exact:/omnimux/agents/login',
