@@ -132,7 +132,11 @@ function buildHarnessHtml() {
       notify();
       return json({ ok: true });
     }
-    if (path === '/omnimux/agents') {
+    if (
+      path === '/omnimux/agents'
+      || path.startsWith('/omnimux/agents?models=cached')
+      || path.startsWith('/omnimux/agents?refresh=1')
+    ) {
       return json({ agents: demoAgents.map((item) => (item.id === 'claude' && claudeSignedIn
         ? { ...item, auth: { ...item.auth, state: 'signed-in' } }
         : item)) });

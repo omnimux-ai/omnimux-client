@@ -4,13 +4,15 @@ import { useOmnimuxAuth } from './use-omnimux-auth.js'
 import { ScenarioSelection } from './ScenarioSelection.jsx'
 import { ProviderConfigPanel } from './ProviderConfigPanel.jsx'
 import {
+  agentFastScanUrl,
   agentModelSource,
-  agentScanUrl,
+  agentModelsUrl,
   agentUpdatesUrl,
   hasAgentChatSetup,
   resolveAgentFooterPlan,
   resolveAgentPanelViewState,
   shouldAutoRefresh,
+  shouldBackgroundProbeAgent,
 } from './agent-live-view.js'
 import {
   api,
@@ -191,16 +193,24 @@ function AgentPanel({
   const [importingId, setImportingId] = useState('')
   const [disconnectingId, setDisconnectingId] = useState('')
   const [confirmDisconnectTarget, setConfirmDisconnectTarget] = useState(null)
+  const [loadingModelIds, setLoadingModelIds] = useState(() => new Set())
   const lastAutoRefreshRef = useRef(0)
   const aliveRef = useRef(true)
   const scanSeqRef = useRef(0)
   const agentsCountRef = useRef(0)
+  const agentsRef = useRef([])
+  const selectedAgentRef = useRef(value.runtimeAgentId || '')
   const scanningRef = useRef(true)
+  const inFlightModelProbesRef = useRef(new Map())
+  const modelProbeSeqRef = useRef(new Map())
+  const probedScanByAgentRef = useRef(new Map())
   const tRef = useRef(t)
   const setErrorRef = useRef(setError)
   tRef.current = t
   setErrorRef.current = setError
   agentsCountRef.current = agents.length
+  agentsRef.current = agents
+  selectedAgentRef.current = selectedAgent
   scanningRef.current = scanning
 
   useEffect(() => {
@@ -212,8 +222,93 @@ function AgentPanel({
 
   const applyAgents = useCallback((list) => {
     agentsCountRef.current = list.length
+    agentsRef.current = list
     setAgents(list)
   }, [])
+
+  const updateLoadingModel = useCallback((id, active) => {
+    if (!aliveRef.current) return
+    setLoadingModelIds((prev) => {
+      if (active ? prev.has(id) : !prev.has(id)) return prev
+      const next = new Set(prev)
+      if (active) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }, [])
+
+  const mergeAgentRow = useCallback((nextRow) => {
+    if (!aliveRef.current || !nextRow?.id) return
+    setAgents((prev) => {
+      const idx = prev.findIndex((item) => item && item.id === nextRow.id)
+      const next = idx === -1 ? [...prev, nextRow] : prev.map((item, i) => (i === idx ? nextRow : item))
+      agentsCountRef.current = next.length
+      agentsRef.current = next
+      return next
+    })
+  }, [])
+
+  const markAgentModelsUnavailable = useCallback((id) => {
+    if (!aliveRef.current) return
+    setAgents((prev) => {
+      let changed = false
+      const next = prev.map((item) => {
+        if (!item || item.id !== id) return item
+        const patch = {}
+        if (item.modelsSource === 'pending') patch.modelsSource = 'unavailable'
+        if (item.cliModelsSource === 'pending') patch.cliModelsSource = 'unavailable'
+        if (!Object.keys(patch).length) return item
+        changed = true
+        return { ...item, ...patch }
+      })
+      if (!changed) return prev
+      agentsRef.current = next
+      return next
+    })
+  }, [])
+
+  const probeAgentModels = useCallback((id, options = {}) => {
+    if (!id) return Promise.resolve(null)
+    const refresh = options.refresh === true
+    const currentScanSeq = scanSeqRef.current
+    if (!refresh && options.onlyIfUnprobedForScan === true && probedScanByAgentRef.current.get(id) === currentScanSeq) {
+      return Promise.resolve(null)
+    }
+    if (!refresh) {
+      const existing = inFlightModelProbesRef.current.get(id)
+      if (existing) return existing
+    }
+    probedScanByAgentRef.current.set(id, currentScanSeq)
+    const seq = (modelProbeSeqRef.current.get(id) ?? 0) + 1
+    modelProbeSeqRef.current.set(id, seq)
+    updateLoadingModel(id, true)
+    const task = (async () => {
+      try {
+        const data = await api(agentModelsUrl(id, refresh))
+        if (!aliveRef.current || modelProbeSeqRef.current.get(id) !== seq) return null
+        if (data?.agent && data.agent.id === id) {
+          mergeAgentRow(data.agent)
+          return data.agent
+        }
+        markAgentModelsUnavailable(id)
+        return null
+      } catch {
+        if (aliveRef.current && modelProbeSeqRef.current.get(id) === seq) {
+          markAgentModelsUnavailable(id)
+        }
+        return null
+      } finally {
+        if (inFlightModelProbesRef.current.get(id) === task) {
+          inFlightModelProbesRef.current.delete(id)
+        }
+        if (aliveRef.current && modelProbeSeqRef.current.get(id) === seq) {
+          updateLoadingModel(id, false)
+        }
+      }
+    })()
+    inFlightModelProbesRef.current.set(id, task)
+    return task
+  }, [markAgentModelsUnavailable, mergeAgentRow, updateLoadingModel])
 
   const refreshAgents = useCallback(async (options = {}) => {
     const silent = options.silent === true
@@ -228,7 +323,7 @@ function AgentPanel({
       }
     }
     try {
-      const data = await api(agentScanUrl(options.refresh === true))
+      const data = await api(agentFastScanUrl(options.refresh === true))
       if (!aliveRef.current || seq !== scanSeqRef.current) return null
       if (!Array.isArray(data?.agents)) {
         throw new Error(tRef.current('runtime.scanFailed'))
@@ -236,6 +331,18 @@ function AgentPanel({
       applyAgents(data.agents)
       setScanPhase('ready')
       setScanError('')
+      const activeId = selectedAgentRef.current
+      if (options.refresh === true && activeId) {
+        const selectedRow = data.agents.find((item) => item && item.id === activeId)
+        if (selectedRow?.installed === true && (selectedRow.modelsSource === 'pending' || selectedRow.cliModelsSource === 'pending')) {
+          void probeAgentModels(selectedRow.id, { refresh: true })
+        }
+      }
+      for (const row of data.agents) {
+        if (shouldBackgroundProbeAgent(row) && !(options.refresh === true && row.id === activeId)) {
+          void probeAgentModels(row.id, { refresh: options.refresh === true })
+        }
+      }
       return data.agents
     } catch (err) {
       if (!aliveRef.current || seq !== scanSeqRef.current) return null
@@ -254,7 +361,7 @@ function AgentPanel({
         setScanning(false)
       }
     }
-  }, [applyAgents])
+  }, [applyAgents, probeAgentModels])
 
   const refreshUpdates = useCallback(async (options = {}) => {
     try {
@@ -369,18 +476,29 @@ function AgentPanel({
 
   const waitForSignedIn = async (id) => {
     const deadline = Date.now() + 120000
+    const target = agentsRef.current.find((item) => item && item.id === id)
+    const pollSingleAcp = target?.subscription?.usesLocalCli === true && target?.auth?.method !== 'file'
     while (Date.now() < deadline && aliveRef.current) {
       const seq = ++scanSeqRef.current
       try {
-        const data = await api('/omnimux/agents')
-        if (!aliveRef.current) return false
-        if (Array.isArray(data?.agents)) {
-          if (seq === scanSeqRef.current) {
-            applyAgents(data.agents)
-            setScanPhase('ready')
+        if (pollSingleAcp) {
+          const data = await api(agentModelsUrl(id, true))
+          if (!aliveRef.current) return false
+          if (data?.agent && data.agent.id === id) {
+            mergeAgentRow(data.agent)
+            if (data.agent.auth?.state === 'signed-in') return true
           }
-          const row = data.agents.find((item) => item && item.id === id)
-          if (row && row.auth && row.auth.state === 'signed-in') return true
+        } else {
+          const data = await api(agentFastScanUrl(false))
+          if (!aliveRef.current) return false
+          if (Array.isArray(data?.agents)) {
+            if (seq === scanSeqRef.current) {
+              applyAgents(data.agents)
+              setScanPhase('ready')
+            }
+            const row = data.agents.find((item) => item && item.id === id)
+            if (row && row.auth && row.auth.state === 'signed-in') return true
+          }
         }
       } catch {
         // Poll best-effort; a transient scan failure must not abort login.
@@ -605,13 +723,19 @@ function AgentPanel({
     ? { models: selected.cliModels, modelsSource: selected.cliModelsSource }
     : selected
   const modelSource = agentModelSource(selectorCatalog)
+  const modelsLoading = Boolean(selected && (modelSource === 'pending' || loadingModelIds.has(selected.id)))
   const agentModels = Array.isArray(selectorCatalog?.models)
     ? [...new Set(selectorCatalog.models.filter((model) => typeof model === 'string' && model.trim()))]
     : []
   const stagedModel = isOnboarding || agentModels.includes(agentModel) ? agentModel : ''
   const selectedModel = chatOnlyFooter ? chatOnlyModel : stagedModel
   const modelOptions = [
-    { value: '', label: t(chatOnlyFooter ? 'runtime.chatModelAutomatic' : 'runtime.cliDefaultSetting') },
+    {
+      value: '',
+      label: modelsLoading
+        ? t('runtime.modelsLoading')
+        : t(chatOnlyFooter ? 'runtime.chatModelAutomatic' : 'runtime.cliDefaultSetting'),
+    },
     ...agentModels.map((model) => ({ value: model, label: model })),
   ]
   if (selectedModel && !agentModels.includes(selectedModel)) {
@@ -621,6 +745,12 @@ function AgentPanel({
       disabled: true,
     })
   }
+
+  useEffect(() => {
+    if (!selected || selected.installed !== true) return
+    if (modelSource !== 'pending' && selected.cliModelsSource !== 'pending') return
+    void probeAgentModels(selected.id, { onlyIfUnprobedForScan: true })
+  }, [selected?.id, selected?.installed, selected?.cliModelsSource, modelSource, probeAgentModels])
 
   const viewState = resolveAgentPanelViewState({
     scanPhase,
@@ -674,21 +804,25 @@ function AgentPanel({
               <div className="omx-agent-model-label">
                 <span>{t('runtime.modelLabel')}</span>
                 <span className="omx-agent-model-target">{selected.name}</span>
-                {modelSource === 'live' && !subConnected ? (
+                {modelsLoading ? (
+                  <span className="omx-agent-source" data-source="loading" role="status">
+                    {t('runtime.modelsLoading')}
+                  </span>
+                ) : modelSource === 'live' && !subConnected ? (
                   <span className="omx-agent-source" data-source="live">
                     {t('runtime.modelsLive')}
                   </span>
                 ) : null}
               </div>
-              {modelSource === 'unavailable' ? (
+              {!modelsLoading && modelSource === 'unavailable' ? (
                 <p className="omx-agent-source-hint">{t('runtime.cliModelsUnavailable')}</p>
               ) : null}
               <DropdownSelect
                 id={`omx-agent-model-${selected.id}`}
                 value={selectedModel}
-                placeholder={chatOnlyFooter ? t('runtime.cliModelUnavailable') : undefined}
+                placeholder={modelsLoading ? t('runtime.modelsLoading') : (chatOnlyFooter ? t('runtime.cliModelUnavailable') : undefined)}
                 options={modelOptions}
-                disabled={busy || agentModels.length === 0}
+                disabled={busy || modelsLoading || agentModels.length === 0}
                 onChange={handleModelChange}
               />
             </>

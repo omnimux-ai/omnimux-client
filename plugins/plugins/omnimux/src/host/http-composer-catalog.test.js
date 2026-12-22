@@ -103,6 +103,7 @@ function createMountedRoutes(services, { models = [{ id: 'gpt-6.3-astra', name: 
     settings,
     credentials,
     getLlm: () => llm,
+    prewarmAgents: false,
   })
   return {
     routes,

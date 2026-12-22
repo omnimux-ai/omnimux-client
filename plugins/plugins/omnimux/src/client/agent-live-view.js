@@ -34,6 +34,39 @@ export function agentScanUrl(refresh) {
 }
 
 /**
+ * Fast list-only scan URL that returns install state, version, lightweight auth,
+ * and cached model lists without blocking on slow model/ACP subprocess probes.
+ * @param {boolean} [refresh] bypass cached model lists so selected cards re-probe
+ * @returns {string}
+ */
+export function agentFastScanUrl(refresh) {
+  return refresh === true ? '/omnimux/agents?models=cached&refresh=1' : '/omnimux/agents?models=cached'
+}
+
+/**
+ * Single-agent on-demand model/auth probe URL.
+ * @param {string} id
+ * @param {boolean} [refresh]
+ * @returns {string}
+ */
+export function agentModelsUrl(id, refresh) {
+  const query = `id=${encodeURIComponent(String(id || ''))}`
+  return refresh === true ? `/omnimux/agents/models?${query}&refresh=1` : `/omnimux/agents/models?${query}`
+}
+
+/**
+ * Whether an installed local CLI row should probe in the background after fast list load
+ * (targets ACP-auth CLIs so card badges resolve without blocking the grid or spawning file-config CLIs).
+ * @param {{ installed?: boolean, modelsSource?: string, cliModelsSource?: string, auth?: { method?: string }, subscription?: { usesLocalCli?: boolean } } | null} row
+ * @returns {boolean}
+ */
+export function shouldBackgroundProbeAgent(row) {
+  if (!row || row.installed !== true || row.subscription?.usesLocalCli !== true) return false
+  if (row.auth?.method === 'file') return false
+  return row.modelsSource === 'pending' || row.cliModelsSource === 'pending'
+}
+
+/**
  * @param {boolean} [refresh] bypass the update-check cache
  * @returns {string}
  */
@@ -68,11 +101,12 @@ export function agentStatusText(t, agent) {
  * Which provenance marker a row carries, or an empty string when the Host did
  * not say. Never invent one.
  * @param {{ modelsSource?: string } | null} agent
- * @returns {'live'|'unavailable'|''}
+ * @returns {'live'|'pending'|'unavailable'|''}
  */
 export function agentModelSource(agent) {
   if (!agent) return ''
   if (agent.modelsSource === 'live') return 'live'
+  if (agent.modelsSource === 'pending') return 'pending'
   if (agent.modelsSource === 'unavailable') return 'unavailable'
   return ''
 }
