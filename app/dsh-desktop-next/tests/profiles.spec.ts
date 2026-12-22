@@ -617,13 +617,15 @@ it.each([
   { selected: false, optOut: 'none' },
   { selected: false, optOut: 'home' },
   { selected: false, optOut: 'launch' },
+  { selected: false, optOut: 'none', local: 'config: {blockPreview: false}\n- id: ui-cua\n  disabled: false' },
+  { selected: false, optOut: 'none', local: "config: {blockPreview: !!js 'false'}" },
   { selected: false, optOut: 'none', anchor: 'config: &prefs {blockPreview: true}', reference: 'config: *prefs' },
   { selected: false, optOut: 'none', anchor: 'config: {blockPreview: &flag true}', reference: 'config: {blockPreview: *flag}' },
 ])('edits Computer Use through ConfigEditor %j', async testCase => {
   const { selected, optOut } = testCase
   const original = 'anchor' in testCase
     ? `- id: ui-cua\n  ${testCase.anchor}\n- id: unrelated\n  ${testCase.reference}\n`
-    : '[]\n'
+    : 'local' in testCase ? `- id: ui-cua\n  ${testCase.local}\n` : '[]\n'
   const manager = profiles()
   const legacy = manager.ensure('desktop')
   const unselected = manager.ensure('another')
@@ -700,6 +702,14 @@ it.each([
     expect(readFileSync(homePatch, 'utf8')).toBe(homeText)
     expect(readFileSync(otherPath, 'utf8')).toBe(otherBefore)
     expect(readFileSync(overlay, 'utf8')).toBe(overlayText)
+    if (optOut === 'none') {
+      // Removing a shared preference must reveal only the Profile's own settings.
+      writeFileSync(homePatch, '[]\n')
+      const local = 'local' in testCase
+        ? { blockPreview: testCase.local.includes('!!js') ? { __jsExpr: 'false' } : false }
+        : 'anchor' in testCase ? { blockPreview: true } : {}
+      expect(reread()).toEqual({ ...local, enabled: false })
+    }
   } finally {
     await ctx.fiber.dispose()
   }

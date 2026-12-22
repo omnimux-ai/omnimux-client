@@ -1,5 +1,5 @@
 diff --git a/lib/index.js b/lib/index.js
-index 739c341..92223b5 100644
+index 739c341..d507070 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -98,7 +98,9 @@
@@ -13,13 +13,20 @@ index 739c341..92223b5 100644
  			layer: loaded.home,
  			below: [...bundles, loaded.profile.patches]
  		};
-@@ -211,7 +213,18 @@
+@@ -211,8 +213,25 @@
  					const patch = rows[index];
  					return isMap(item) && matchesOverride(patch, entry);
  				};
 -				const index = items.items.findLastIndex(matches);
+-				if (isDeepStrictEqual(next, base)) for (let index = items.items.length - 1; index >= 0; index--) {
 +				let index = items.items.findLastIndex(matches);
-+				const switchEdit = profileComputerUse(entry) && typeof next.enabled === "boolean" && next.enabled !== current.enabled;
++				const switchEdit = profileComputerUse(entry) && typeof next.enabled === "boolean" && next.enabled !== entry.options.config?.enabled;
++				// The effective config may include preferences owned by Home or a launch overlay.
++				// Only the last local config (which can precede a disabled-only row) belongs here.
++				const stored = switchEdit ? {
++					...rows.findLast((row) => overridesConfig(row, entry))?.config,
++					enabled: next.enabled
++				} : next;
 +				// An anchor on the row, config or a nested preference may supply other
 +				// settings. Leave that tree intact and append a separate override once.
 +				if (switchEdit && index >= 0) {
@@ -30,23 +37,29 @@ index 739c341..92223b5 100644
 +						}
 +					} });
 +				}
- 				if (isDeepStrictEqual(next, base)) for (let index = items.items.length - 1; index >= 0; index--) {
++				if (!switchEdit && isDeepStrictEqual(next, base)) for (let index = items.items.length - 1; index >= 0; index--) {
  					const row = items.items[index];
  					if (!isMap(row) || !row.has("config") || !matches(row, index)) continue;
-@@ -224,6 +237,12 @@
- 					config: next
+ 					row.delete("config");
+@@ -221,9 +240,15 @@
+ 				else if (index < 0) document.add(document.createNode({
+ 					id,
+ 					name: entry.options.name,
+-					config: next
++					config: stored
  				}));
- 				else document.setIn([index, "config"], document.createNode(next));
+-				else document.setIn([index, "config"], document.createNode(next));
++				else document.setIn([index, "config"], document.createNode(stored));
 +				// Only a user change to this switch can record a new selection. Merely loading
 +				// the plugin, or editing a preview preference, must leave an opt-in absent.
-+				if (switchEdit && !isDeepStrictEqual(next, base)) {
++				if (switchEdit) {
 +					const written = index < 0 ? items.items.length - 1 : index;
 +					document.setIn([written, "omnimuxProfileCuaSelection"], true);
 +				}
  			}, home);
  		});
  	}
-@@ -328,6 +347,9 @@
+@@ -328,6 +353,9 @@
  		}
  	}
  };

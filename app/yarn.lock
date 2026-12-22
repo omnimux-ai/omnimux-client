@@ -3166,7 +3166,7 @@ __metadata:
 
 "@deepseek-ai/dsh-config-editor@patch:@deepseek-ai/dsh-config-editor@file%3Avendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-config-editor-0.3.0-rc.4.tgz#./patches/dsh-config-editor@0.3.0-rc.4.patch::locator=deepseek-harness-desktop%40workspace%3A.":
   version: 0.3.0-rc.4
-  resolution: "@deepseek-ai/dsh-config-editor@patch:@deepseek-ai/dsh-config-editor@file%3Avendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-config-editor-0.3.0-rc.4.tgz%23vendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-config-editor-0.3.0-rc.4.tgz%3A%3Ahash=948371&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-config-editor@0.3.0-rc.4.patch::version=0.3.0-rc.4&hash=3cce82&locator=deepseek-harness-desktop%40workspace%3A."
+  resolution: "@deepseek-ai/dsh-config-editor@patch:@deepseek-ai/dsh-config-editor@file%3Avendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-config-editor-0.3.0-rc.4.tgz%23vendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-config-editor-0.3.0-rc.4.tgz%3A%3Ahash=948371&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-config-editor@0.3.0-rc.4.patch::version=0.3.0-rc.4&hash=fa0934&locator=deepseek-harness-desktop%40workspace%3A."
   dependencies:
     "@deepseek-ai/dsh-atomic-write": "npm:0.3.0-rc.4"
     yaml: "npm:^2.8.1"
@@ -3179,7 +3179,7 @@ __metadata:
   peerDependenciesMeta:
     "@deepseek-ai/dsh-hmr":
       optional: true
-  checksum: 10c0/c6124a69a5bac50f89162a21d00b30f865ca1ec5f77016138d29036561382e1d22215a80f1e25750c6242920a4498b5cb2d7ff22b86423d8e0dc0b61cffb4cf3
+  checksum: 10c0/8b4f5882670494b0fc851b036a7724acfbd8e854bbe9be4ac71566d1a23e6b603a14d1a3ebcbe23b7bdbc0c9c7162c94b93affd6d55ff4507251a9f9fddf5b41
   languageName: node
   linkType: hard
 
