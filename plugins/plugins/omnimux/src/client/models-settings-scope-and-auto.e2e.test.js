@@ -164,7 +164,7 @@ window.fetch = async (url) => {
   if (path === '/omnimux/byok/config') {
     return new Response(JSON.stringify({ revision: 1, providers: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
-  if (path === '/omnimux/agents') {
+  if (path === '/omnimux/agents' || path === '/omnimux/agents?models=cached') {
     return new Response(JSON.stringify({ agents: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   if (path === '/omnimux/agents/updates') {
