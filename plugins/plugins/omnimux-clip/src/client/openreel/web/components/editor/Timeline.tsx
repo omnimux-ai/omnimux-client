@@ -1021,9 +1021,8 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
     () =>
       computeMarkerLabelLayouts(project.timeline.markers, {
         pixelsPerSecond,
-        originX: timelineInset,
       }),
-    [project.timeline.markers, pixelsPerSecond, timelineInset],
+    [project.timeline.markers, pixelsPerSecond],
   );
   // Keep each stored row height intact; its last two pixels form the authored
   // boundary between visual and audio sections in both synchronized columns.
@@ -1569,7 +1568,7 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
             >
               <div
                 style={{
-                  width: `${timelineDuration * pixelsPerSecond + timelineInset * 2}px`,
+                  width: `${timelineDuration * pixelsPerSecond}px`,
                   height: `${markerStripLayout.stripHeight}px`,
                   transform: `translateX(${-scrollX}px)`,
                   position: "relative",

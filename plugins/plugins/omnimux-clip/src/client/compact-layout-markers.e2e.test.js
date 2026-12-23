@@ -5,6 +5,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
 import { runStyleDomProbe } from '../../../../scripts/test-fixtures/style-dom-probe.mjs'
+import { CLIP_CSS } from './styles.js'
 
 const clientDir = dirname(fileURLToPath(import.meta.url))
 const packageRoot = join(clientDir, '..', '..')
@@ -73,8 +74,9 @@ function buildPanelMarkup({ id, width, theme, markers, layout, pps, forceTouchTr
           </div>
         </div>`).join('')
 
+  // Build HTML markup with exact studio class so real CLIP_CSS rules apply.
   return `
-  <div id="${id}" class="openreel-studio-root" data-clip-ui-mode="simple" data-clip-editing="true" data-theme="${theme}" style="width:${width}px;height:640px;position:relative;overflow:hidden;margin-bottom:16px;">
+  <div id="${id}" class="openreel-studio-root omnimux-clip-stage" data-clip-mode="standalone" data-clip-ui-mode="simple" data-clip-editing="true" data-theme="${theme}" style="position:relative;width:${width}px;height:640px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
     <div class="editor-shell editor-compact flex flex-col" style="height:100%;width:100%;">
       <header class="workspace-topbar flex items-center border-b border-border shrink-0">
         <div class="workspace-project flex-1 min-w-0"><input value="Demo Project" readonly /></div>
@@ -191,17 +193,6 @@ test('E2E: built bundle styles keep compact preview controls unclipped, buttons 
   // border-box reset cannot mask container overflow defects (see LESSONS.md).
   const probeReset = `:where(.openreel-studio-root, .openreel-studio-root *) { box-sizing: content-box; }`
   const transitionCenterOverride = ''
-  const clipStageStyles = `
-    .openreel-studio-root .omnimux-clip-ai-edit,
-    .openreel-studio-root .omnimux-clip-export-recipe {
-      height: 30px;
-      padding-inline: 9px;
-      font-size: 12px;
-    }
-    .openreel-studio-root .workspace-export {
-      height: 30px;
-    }
-  `
   const txSource = readFileSync(join(clientDir, 'openreel', 'web', 'components', 'editor', 'timeline', 'TransitionHandle.tsx'), 'utf8')
   const hasTranslateCenter = /-translate-x-1\/2/.test(txSource)
   const hasLegacyMargin = txSource.includes('marginLeft: -(BADGE_SIZE / 2)')
@@ -215,18 +206,20 @@ test('E2E: built bundle styles keep compact preview controls unclipped, buttons 
   const txButtonPatch = hasLegacyMargin
     ? '.openreel-studio-root [data-timeline-transition] { margin-left: -9px !important; }'
     : ''
-  const styles = [probeReset, ...extracted, clipStageStyles, transitionCenterOverride, txWrapperPatch, txButtonPatch].join('\n')
+  // Load real CLIP_CSS from styles.js alongside the extracted bundle stylesheets.
+  const styles = [probeReset, ...extracted, CLIP_CSS, transitionCenterOverride, txWrapperPatch, txButtonPatch].join('\n')
 
   const html = [
     buildPanelMarkup({ id: 'panel-dark-760', width: 760, theme: 'dark', markers, layout, pps, usesStickyStrip }),
     buildPanelMarkup({ id: 'panel-light-760', width: 760, theme: 'light', markers, layout, pps, usesStickyStrip }),
     buildPanelMarkup({ id: 'panel-dark-480', width: 480, theme: 'dark', markers, layout, pps, usesStickyStrip }),
+    buildPanelMarkup({ id: 'panel-dark-390', width: 390, theme: 'dark', markers, layout, pps, usesStickyStrip }),
     buildPanelMarkup({ id: 'panel-touch-tx', width: 760, theme: 'dark', markers, layout, pps, forceTouchTransition: true, usesStickyStrip }),
   ].join('\n')
 
   const measured = runStyleDomProbe({
     name: 'clip-compact-ui-markers',
-    viewportHeight: 2800,
+    viewportHeight: 3500,
     styles,
     html,
     measure: () => {
@@ -249,7 +242,9 @@ test('E2E: built bundle styles keep compact preview controls unclipped, buttons 
         const badgeSpan = root.querySelector('span.workspace-track-badge')
         const cutLane = root.querySelector('[data-testid="cut-lane"]')
         const txBtn = root.querySelector('[data-timeline-transition]')
+        const stripHeader = root.querySelector('.workspace-timeline-marker-strip-header')
         const stripBody = root.querySelector('.workspace-timeline-marker-strip-body')
+        const ruler = root.querySelector('[data-timeline-ruler]')
         const firstClip = root.querySelector('[data-testid="first-track-clip"]')
         const laneBody = firstClip.parentElement.parentElement
         const pills = [...root.querySelectorAll('[data-marker-id]')].map((el) => ({
@@ -271,6 +266,8 @@ test('E2E: built bundle styles keep compact preview controls unclipped, buttons 
           cutLaneLeft: rectOf(cutLane).left,
           expectedCutX: 3.367 * ppsVal,
           txBtn: rectOf(txBtn),
+          ruler: rectOf(ruler),
+          stripHeader: rectOf(stripHeader),
           stripBody: rectOf(stripBody),
           laneBody: rectOf(laneBody),
           firstClip: rectOf(firstClip),
@@ -282,6 +279,7 @@ test('E2E: built bundle styles keep compact preview controls unclipped, buttons 
         dark760: inspectPanel('panel-dark-760', 32),
         light760: inspectPanel('panel-light-760', 32),
         dark480: inspectPanel('panel-dark-480', 32),
+        dark390: inspectPanel('panel-dark-390', 32),
         touchTx: inspectPanel('panel-touch-tx', 32),
       }
     },
@@ -289,7 +287,7 @@ test('E2E: built bundle styles keep compact preview controls unclipped, buttons 
 
   assert.equal(measured.windowWidth, 1600, 'Probe must run at desktop 1600px viewport width')
 
-  for (const key of ['dark760', 'light760', 'dark480']) {
+  for (const key of ['dark760', 'light760', 'dark480', 'dark390']) {
     const p = measured[key]
     // 1. Mute & Fullscreen reachable and unclipped
     for (const [name, rect] of [['mute', p.mute], ['fullscreen', p.fullscreen]]) {
@@ -317,7 +315,11 @@ test('E2E: built bundle styles keep compact preview controls unclipped, buttons 
     const txCenterX = (p.txBtn.left + p.txBtn.right) / 2 - p.cutLaneLeft
     assert.ok(Math.abs(txCenterX - p.expectedCutX) <= 1, `${key} txBtn center off cut: ${txCenterX} vs ${p.expectedCutX}`)
 
-    // 3. Markers inside strip: no left clip, zero 2D overlap, never cover first track clip
+    // 3. Markers inside strip: aligned with ruler, no left clip, zero 2D overlap, never cover first track clip
+    if (p.stripBody.width > 0) {
+      assert.ok(Math.abs(p.stripHeader.width - 108) <= 0.5, `${key} stripHeader width mismatch: ${p.stripHeader.width}`)
+      assert.ok(Math.abs(p.stripBody.left - p.ruler.left) <= 0.5, `${key} stripBody misaligned with ruler: ${p.stripBody.left} vs ${p.ruler.left}`)
+    }
     const markerBoundLeft = p.stripBody.width > 0 ? p.stripBody.left : p.laneBody.left
     for (const pill of p.pills) {
       assert.ok(pill.rect.left >= markerBoundLeft - 0.5, `${key} marker ${pill.id} clipped left: ${pill.rect.left} < ${markerBoundLeft}`)

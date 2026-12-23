@@ -1583,12 +1583,14 @@ button.workspace-track-badge:hover {
   font-family: ui-monospace, monospace;
 }
 .workspace-timeline-marker-strip {
+  box-sizing: border-box;
   display: flex;
   flex-shrink: 0;
   background: var(--bg-1);
   border-bottom: 1px solid var(--border);
 }
 .workspace-timeline-marker-strip-header {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 4px;

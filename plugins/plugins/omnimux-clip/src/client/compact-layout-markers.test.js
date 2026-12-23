@@ -156,7 +156,20 @@ test('source contracts enforce container queries, touch-only 44px rule, centered
   // MarkerIndicator & Timeline use sticky strip and non-interactive lane guide lines
   assert.match(markerTsx, /variant\?:\s*"lane"\s*\|\s*"ruler"\s*\|\s*"strip"\s*\|\s*"line"/)
   assert.match(markerTsx, /x\s*<\s*5\s*\?\s*"left-0"\s*:\s*"-translate-x-1\/2"/)
+  assert.match(markerTsx, /placement\.width\s*<\s*12\s*&&\s*!expandPill/)
   assert.match(timelineTsx, /data-testid="timeline-marker-strip"/)
   assert.match(timelineTsx, /variant="strip"/)
   assert.match(timelineTsx, /variant="line"/)
+  // Marker strip shares transform: translateX(-scrollX) with TimeRuler, so it must
+  // not double-apply timelineInset via originX or width padding.
+  assert.equal(
+    /computeMarkerLabelLayouts\([\s\S]*?originX:\s*timelineInset/.test(timelineTsx),
+    false,
+    'Timeline must not pass originX: timelineInset when strip already applies translateX(-scrollX)',
+  )
+  assert.match(
+    workspaceCss,
+    /\.workspace-timeline-marker-strip-header\s*\{[^}]*box-sizing:\s*border-box/,
+    'Marker strip header must explicitly declare box-sizing: border-box to stay aligned with ruler and track headers',
+  )
 })

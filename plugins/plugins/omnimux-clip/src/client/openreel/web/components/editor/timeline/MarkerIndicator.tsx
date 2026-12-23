@@ -306,15 +306,19 @@ export const MarkerIndicator: React.FC<MarkerIndicatorProps> = ({
     const pillMaxWidth = placement ? placement.width : 180;
     const isCompact = Boolean(placement?.compact) && !isHovered && !isEditing;
     const expandPill = isEditing || isHovered;
+    // Drop fully collided labels when more than maxRows share the same spot;
+    // the ruler flag and Markers panel keep them accessible without overlap.
+    if (placement && placement.width < 12 && !expandPill) return null;
     return (
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div
-            className="workspace-timeline-marker-pill absolute flex cursor-pointer items-center gap-1 rounded px-1.5 text-[10px] font-medium whitespace-nowrap shadow-sm transition-opacity"
+            className={`workspace-timeline-marker-pill absolute flex cursor-pointer items-center gap-1 rounded text-[10px] font-medium whitespace-nowrap shadow-sm transition-opacity ${isCompact ? "justify-center px-0" : "px-1.5"}`}
             style={{
               left: `${pillLeft}px`,
               top: `${pillTop}px`,
               height: `${pillHeight}px`,
+              width: isCompact ? `${pillMaxWidth}px` : undefined,
               maxWidth: expandPill ? "none" : `${pillMaxWidth}px`,
               overflow: expandPill ? "visible" : "hidden",
               zIndex: expandPill ? 40 : 10,
