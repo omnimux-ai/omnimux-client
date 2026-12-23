@@ -20,6 +20,7 @@ export class MasterTimelineClock {
   private pausedAt: number = 0;
 
   private duration: number = 0;
+  private reachedEnd: boolean = false;
   private loopEnabled: boolean = false;
   private loopStart: number = 0;
   private loopEnd: number = 0;
@@ -80,6 +81,10 @@ export class MasterTimelineClock {
     return this.state === "stopped";
   }
 
+  get ended(): boolean {
+    return this.reachedEnd;
+  }
+
   get rate(): number {
     return this.playbackRate;
   }
@@ -98,6 +103,12 @@ export class MasterTimelineClock {
 
   setDuration(duration: number): void {
     this.duration = duration;
+  }
+
+  setFrameRate(frameRate: number): void {
+    if (!Number.isFinite(frameRate) || frameRate <= 0) return;
+    this.frameRate = Math.min(240, frameRate);
+    this.frameDuration = 1000 / this.frameRate;
   }
 
   setLoop(enabled: boolean, start: number = 0, end: number = 0): void {
@@ -122,6 +133,25 @@ export class MasterTimelineClock {
       await this.audioContext.resume();
     }
 
+    const frameStep = this.frameDuration / 1000;
+    const epsilon = 1e-6;
+    if (this.loopEnabled && this.loopEnd > this.loopStart) {
+      const endTolerance =
+        Math.min(frameStep, this.loopEnd - this.loopStart) + epsilon;
+      if (
+        this.pausedAt < this.loopStart ||
+        this.pausedAt >= this.loopEnd - endTolerance
+      ) {
+        this.pausedAt = this.loopStart;
+      }
+    } else if (this.duration > 0) {
+      const endTolerance = Math.min(frameStep, this.duration) + epsilon;
+      if (this.reachedEnd || this.pausedAt >= this.duration - endTolerance) {
+        this.pausedAt = 0;
+      }
+    }
+    this.reachedEnd = false;
+
     this.startTimelineTime = this.pausedAt;
     this.startAudioContextTime = this.audioContext.currentTime;
     this.state = "playing";
@@ -135,6 +165,7 @@ export class MasterTimelineClock {
 
     this.pausedAt = this.currentTime;
     this.state = "paused";
+    this.reachedEnd = false;
 
     this.stopUpdateLoop();
     this.notifyStateChange();
@@ -143,6 +174,7 @@ export class MasterTimelineClock {
   stop(): void {
     this.pausedAt = 0;
     this.state = "stopped";
+    this.reachedEnd = false;
 
     this.stopUpdateLoop();
     this.notifyStateChange();
@@ -151,6 +183,7 @@ export class MasterTimelineClock {
 
   seek(time: number): void {
     const clampedTime = Math.max(0, Math.min(time, this.duration || Infinity));
+    this.reachedEnd = false;
 
     if (this.state === "playing") {
       this.startTimelineTime = clampedTime;
@@ -196,7 +229,18 @@ export class MasterTimelineClock {
       const time = this.currentTime;
 
       if (time >= this.duration && !this.loopEnabled) {
-        this.stop();
+        if (this.duration > 0) {
+          // Keep the clock parked at duration with reachedEnd set so consumers
+          // running later in the same rAF tick still observe natural completion.
+          this.reachedEnd = true;
+          this.pausedAt = this.duration;
+          this.state = "stopped";
+          this.stopUpdateLoop();
+          this.notifyStateChange();
+          this.notifyTimeUpdate(this.duration);
+        } else {
+          this.stop();
+        }
         return;
       }
 
@@ -238,6 +282,7 @@ export class MasterTimelineClock {
     this.stopUpdateLoop();
     this.subscribers.clear();
     this.state = "stopped";
+    this.reachedEnd = false;
   }
 }
 

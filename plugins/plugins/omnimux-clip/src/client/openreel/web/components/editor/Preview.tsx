@@ -163,7 +163,11 @@ import { createScrubVideoReleaser } from "./preview/scrub-video-release";
 import { createBitmapCache, followBitmapBudget, type PreviewBitmapCache } from "./preview/bitmap-cache";
 import { APPROXIMATION_DELAY_MS, APPROXIMATION_MAX_DISTANCE, PresentedFrameTracker, isPlainVideoClip } from "./preview/seek-approximation";
 import { LatestPreviewFrames, type PreviewFrameRequest, type PreviewFrameState } from "./preview/latest-preview-frames";
-import { resolvePlaybackLoop, resolvePlaybackStart } from "../../utils/playback-loop";
+import {
+  resolvePlaybackEndPosition,
+  resolvePlaybackLoop,
+  resolvePlaybackStart,
+} from "../../utils/playback-loop";
 import { ProcessingOverlay } from "./ProcessingOverlay";
 import { editingFrameDurationMs } from "./editing-frame-rate";
 import {
@@ -1964,6 +1968,7 @@ export const Preview: React.FC = () => {
 
   const rateRef = useRef(playbackRate);
   const startPositionRef = useRef(playheadPosition);
+  const wasPlayingRef = useRef(false);
 
   // MediaBunny playback resources - map of clipId to resources for multi-track playback
   const playbackDepsRef = useRef<Record<string, unknown> | null>(null);
@@ -4340,6 +4345,7 @@ export const Preview: React.FC = () => {
 
       const masterClock = getMasterClock();
       masterClock.setDuration(actualEndTime);
+      masterClock.setFrameRate(settings.frameRate);
       masterClock.seek(startPosition);
 
       if (!audioGraphRef.current) {
@@ -4507,11 +4513,17 @@ export const Preview: React.FC = () => {
 
         const currentPlayhead = masterClock.currentTime;
 
-        if (currentPlayhead >= actualEndTime) {
+        if (currentPlayhead >= actualEndTime || masterClock.ended) {
           cleanup();
-          setPlayheadPosition(0);
-          startPositionRef.current = 0;
-          onEnd();
+          if (!isScrubbingRef.current) {
+            const endPosition = resolvePlaybackEndPosition(
+              actualEndTime,
+              settings.frameRate,
+            );
+            setPlayheadPosition(endPosition);
+            startPositionRef.current = endPosition;
+            onEnd();
+          }
           return;
         }
 
@@ -5151,6 +5163,7 @@ export const Preview: React.FC = () => {
     [
       actualEndTime,
       editingFrameDuration,
+      settings.frameRate,
       allSubtitles,
       getMediaItem,
       failProxyPlayback,
@@ -5181,6 +5194,7 @@ export const Preview: React.FC = () => {
     }
 
     if (!isPlaying) {
+      wasPlayingRef.current = false;
       if (animationRef.current) {
         cancelAnimationFrame(animationRef.current);
         animationRef.current = null;
@@ -5190,6 +5204,7 @@ export const Preview: React.FC = () => {
     }
 
     if (actualEndTime <= 0) {
+      wasPlayingRef.current = false;
       pause();
       return;
     }
@@ -5212,10 +5227,16 @@ export const Preview: React.FC = () => {
       recordPlaybackEvent(`effect-start changed=${changed.join(",") || "none"}`, startPositionRef.current);
     }
 
+    if (!wasPlayingRef.current) {
+      startPositionRef.current = useTimelineStore.getState().playheadPosition;
+      wasPlayingRef.current = true;
+    }
+
     const startPosition = resolvePlaybackStart(
       startPositionRef.current,
       actualEndTime,
       resolvePlaybackLoop(useTimelineStore.getState(), actualEndTime),
+      settings.frameRate,
     );
     if (startPosition !== startPositionRef.current) {
       startPositionRef.current = startPosition;
@@ -5465,8 +5486,12 @@ export const Preview: React.FC = () => {
 
               if (currentPlayhead >= actualEndTime) {
                 if (!isScrubbingRef.current) {
-                  setPlayheadPosition(0);
-                  startPositionRef.current = 0;
+                  const endPosition = resolvePlaybackEndPosition(
+                    actualEndTime,
+                    settings.frameRate,
+                  );
+                  setPlayheadPosition(endPosition);
+                  startPositionRef.current = endPosition;
                   pause();
                 }
                 input[Symbol.dispose]?.();
@@ -5912,6 +5937,7 @@ export const Preview: React.FC = () => {
 
       const masterClock = getMasterClock();
       masterClock.setDuration(actualEndTime);
+      masterClock.setFrameRate(settings.frameRate);
       masterClock.seek(playbackStartPosition);
 
       audioGraph.seekTo(playbackStartPosition);
@@ -5955,14 +5981,20 @@ export const Preview: React.FC = () => {
         const currentPlayhead = masterClock.currentTime;
 
         try {
-          if (currentPlayhead >= actualEndTime) {
+          if (currentPlayhead >= actualEndTime || masterClock.ended) {
             isProcessingFrame = false;
             cleanupPlaybackResources();
             cleanupAudioResources();
             masterClock.stop();
-            setPlayheadPosition(0);
-            startPositionRef.current = 0;
-            pause();
+            if (!isScrubbingRef.current) {
+              const endPosition = resolvePlaybackEndPosition(
+                actualEndTime,
+                settings.frameRate,
+              );
+              setPlayheadPosition(endPosition);
+              startPositionRef.current = endPosition;
+              pause();
+            }
             return;
           }
 
@@ -6000,6 +6032,21 @@ export const Preview: React.FC = () => {
               if (!isActive || !masterClock.isPlaying) {
                 cachedBitmap.close();
                 isProcessingFrame = false;
+                if (!isActive) return;
+                cleanupPlaybackResources();
+                cleanupAudioResources();
+                if (masterClock.ended && !isScrubbingRef.current) {
+                  masterClock.stop();
+                  const endPosition = resolvePlaybackEndPosition(
+                    actualEndTime,
+                    settings.frameRate,
+                  );
+                  setPlayheadPosition(endPosition);
+                  startPositionRef.current = endPosition;
+                  pause();
+                } else if (!isScrubbingRef.current) {
+                  pause();
+                }
                 return;
               }
               try {
@@ -6093,8 +6140,12 @@ export const Preview: React.FC = () => {
               cleanupAudioResources();
               if (!isScrubbingRef.current) {
                 masterClock.stop();
-                setPlayheadPosition(0);
-                startPositionRef.current = 0;
+                const endPosition = resolvePlaybackEndPosition(
+                  actualEndTime,
+                  settings.frameRate,
+                );
+                setPlayheadPosition(endPosition);
+                startPositionRef.current = endPosition;
                 pause();
               }
               return;
@@ -7077,6 +7128,7 @@ export const Preview: React.FC = () => {
     previewRes.height,
     previewRes.scale,
     editingFrameDuration,
+    settings.frameRate,
     hasActiveMotionInstances,
     renderMotionInstancesForTrack,
     project,
