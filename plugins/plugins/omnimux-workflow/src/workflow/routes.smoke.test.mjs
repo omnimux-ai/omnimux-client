@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, linkSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, linkSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -60,6 +60,32 @@ function makeHarness({ hiddenWorkspaceRoot = false } = {}) {
   const registered = [];
   const captured = { handler: null, path: '' };
   const services = new Map();
+  const selections = new Map();
+  let pickerResult = [];
+  services.set('nativeFilePicker', {
+    async pick() {
+      const paths = pickerResult;
+      pickerResult = [];
+      return { path: paths[0] ?? null, paths };
+    },
+  });
+  services.set('assetImportSources', {
+    async remember(paths, scope) {
+      for (const path of paths) {
+        const { dev, ino } = statSync(path);
+        selections.set(path, { tree: { dev, ino }, scope: scope.selectionScope });
+      }
+    },
+    async prepare(paths, scope) {
+      if (!scope.regularFilesOnly) return [];
+      const approvals = paths.map(real_path => ({ real_path, grant: selections.get(real_path) }));
+      if (approvals.some(({ grant }) => !grant || grant.scope !== scope.selectionScope)) return [];
+      return approvals.map(({ real_path, grant }) => {
+        selections.delete(real_path);
+        return { real_path, tree: grant.tree };
+      });
+    },
+  });
   const webServer = {
     register(route) {
       registered.push({ path: route.path, handler: route.handler });
@@ -104,7 +130,17 @@ function makeHarness({ hiddenWorkspaceRoot = false } = {}) {
     }
     return { status: res.state.status, body: json, raw: res.state.body };
   };
-  return { dir, libraryRoot, workspacesDir, services, captured, registered, call, localHeaders, dispose };
+  const createWorkspace = (id, name) => call({
+    method: 'POST', url: '/omnimux-workflow/api/workspaces', headers: localHeaders, body: { id, name },
+  });
+  const pickFiles = (paths) => {
+    pickerResult = paths;
+    return call({ method: 'POST', url: '/omnimux-workflow/api/pick', headers: localHeaders, body: { kind: 'file' } });
+  };
+  return {
+    dir, libraryRoot, workspacesDir, services, captured, registered, call, request: call, createWorkspace, pickFiles,
+    localHeaders, dispose,
+  };
 }
 
 test('routes mount under /omnimux-workflow with the /dsh-workflow legacy alias', () => {
@@ -143,6 +179,7 @@ test('library source authorization resolves only registered managed Workflow med
   const registered = [
     'artifacts/generated.png',
     'assets/imported/selected.png',
+    'assets/imported/scan.tiff',
     'assets/subjects/reference/cover.png',
     'artifacts/linked.png',
     'artifacts/hard-linked.png',
@@ -163,19 +200,18 @@ test('library source authorization resolves only registered managed Workflow med
   }
   for (const root of [bound, external, unrelated, free, noCanvas]) seed(root);
   writeFileSync(join(h.libraryRoot, '.external-projects.json'), JSON.stringify([external]));
-  const created = await h.call({
-    method: 'POST', url: '/omnimux-workflow/api/workspaces',
-    headers: h.localHeaders, body: { id: 'ws_free', name: 'Free workspace' },
-  });
+  const created = await h.createWorkspace('ws_free', 'Free workspace');
   assert.equal(created.status, 200);
   assert.equal(created.body.workspace.id, 'ws_free');
   writeFileSync(join(bound, 'artifacts/document.png'), 'plain text sample');
+  writeFileSync(join(free, 'assets/imported/scan.tiff'), Buffer.from('49492a0008000000000000000000', 'hex'));
   symlinkSync(join(unrelated, 'artifacts/generated.png'), join(bound, 'artifacts/linked.png'));
   linkSync(join(unrelated, 'artifacts/generated.png'), join(bound, 'artifacts/hard-linked.png'));
   const allowed = [
     join(bound, 'artifacts/generated.png'),
     join(external, 'assets/imported/selected.png'),
     join(free, 'assets/subjects/reference/cover.png'),
+    join(free, 'assets/imported/scan.tiff'),
   ];
   const declined = [
     join(unrelated, 'artifacts/generated.png'),
@@ -190,6 +226,65 @@ test('library source authorization resolves only registered managed Workflow med
     const { dev, ino } = statSync(path);
     return { path, dev, ino };
   }));
+});
+
+test('registered path-import routes accept a picker selection once and verify the chosen inode', async (t) => {
+  const h = makeHarness();
+  t.after(() => {
+    h.dispose();
+    rmSync(h.dir, { recursive: true, force: true });
+  });
+
+  const wsid = 'ws_import_controls';
+  const ws = await h.createWorkspace(wsid, 'Import controls');
+  assert.equal(ws.status, 200);
+  const project = await h.request({
+    method: 'POST', url: '/omnimux-workflow/api/projects', headers: h.localHeaders,
+    body: { title: 'Import controls', canvasWorkspaceIds: [wsid] },
+  });
+  assert.equal(project.status, 200);
+
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+VhioAAAAASUVORK5CYII=', 'base64');
+  const source = join(h.dir, 'selected.png');
+  writeFileSync(source, png);
+  const paths = [source];
+  const requests = [
+    { url: `/omnimux-workflow/api/workspaces/${wsid}/assets/ingest`, body: { paths, expectedRev: 0 }, deniedStatus: 400 },
+    { url: `/dsh-workflow/api/workspaces/${wsid}/assets/index`, body: { paths, expectedRev: 0 }, deniedStatus: 400 },
+    { url: `/omnimux-workflow/api/projects/${project.body.project.id}/upload`, body: { paths, subpath: 'artifacts' }, deniedStatus: 403 },
+  ];
+  const submit = ({ url, body }) => h.request({ method: 'POST', url, body, headers: h.localHeaders });
+  for (const request of requests) {
+    const denied = await submit(request);
+    assert.equal(denied.status, request.deniedStatus);
+    assert.equal(denied.body.error, 'path-denied');
+  }
+  assert.equal(existsSync(join(project.body.project.path, 'assets', 'imported', 'selected.png')), false);
+  assert.equal(existsSync(join(project.body.project.path, 'artifacts', 'selected.png')), false);
+
+  const picked = await h.pickFiles(paths);
+  assert.equal(picked.status, 200);
+  assert.deepEqual(picked.body.paths, paths);
+  const ingested = await submit(requests[1]);
+  assert.equal(ingested.status, 200);
+  assert.equal(ingested.body.assets.items[0].relative_path, 'assets/imported/selected.png');
+  const replay = await submit({ ...requests[0], body: { paths, expectedRev: ingested.body.assets.rev } });
+  assert.equal(replay.status, 400);
+  assert.equal(replay.body.error, 'path-denied');
+
+  const pickedAgain = await h.pickFiles(paths);
+  assert.equal(pickedAgain.status, 200);
+  renameSync(source, join(h.dir, 'previous.png'));
+  writeFileSync(source, png);
+  const changed = await submit(requests[2]);
+  assert.equal(changed.status, 403);
+  assert.equal(changed.body.error, 'path-denied');
+
+  const pickedReplacement = await h.pickFiles(paths);
+  assert.equal(pickedReplacement.status, 200);
+  const uploaded = await submit(requests[2]);
+  assert.equal(uploaded.status, 200);
+  assert.equal(existsSync(join(project.body.project.path, 'artifacts', 'selected.png')), true);
 });
 
 test('workspace CRUD round-trip with optimistic lock', async () => {
@@ -416,6 +511,8 @@ test('project assets.json GET/PUT/mkdir via dispatcher (canonical + legacy)', as
 
     const source = join(h.dir, 'hero.png');
     writeFileSync(source, 'PNG-BYTES');
+    const picked = await h.pickFiles([source]);
+    assert.equal(picked.status, 200);
     const ingested = await h.call({
       method: 'POST',
       url: `/omnimux-workflow/api/workspaces/${ws.id}/assets/ingest`,

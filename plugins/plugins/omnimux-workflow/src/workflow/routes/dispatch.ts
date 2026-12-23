@@ -11,6 +11,7 @@ import type { ProjectAssetsStore } from '../workspace/ProjectAssetsStore';
 import type { TemplateStore } from '../templates/TemplateStore.ts';
 import type { ProjectStore } from '../../projects/ProjectStore';
 
+import type { WorkflowImportSelection } from '../library/importSelection.ts';
 import type { GenerationPreferencesStore } from '../workspace/GenerationPreferencesStore.ts';
 
 export interface WorkflowDispatcherDeps {
@@ -62,6 +63,8 @@ export interface WorkflowDispatchRequest {
   signal?: AbortSignal;
   /** The raw HTTP adapter verifies a media revision on the descriptor it streams. */
   streamFiles?: boolean;
+  /** Authorization emitted by the native picker or trusted browser Host. */
+  importSelection?: WorkflowImportSelection;
   /** Set only by the authenticated raw HTTP adapter, never an Agent argument. */
   browserOwner?: string;
   directorSession?: import('../director/directorSession.ts').DirectorSessionContext;

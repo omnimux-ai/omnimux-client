@@ -88,19 +88,21 @@ describe('fetchPage', () => {
   })
 
   const readerLimit = 2 * 1024 * 1024
-  for (const { label, status, declared } of [
-    { label: 'declared reader body size', status: 200, declared: String(readerLimit + 1) },
-    { label: 'streamed reader bytes despite a small header', status: 200, declared: '64' },
-    { label: 'streamed reader error bytes', status: 502 },
-  ]) {
-    it(`caps ${label} and cancels the response`, async () => {
+  it('caps declared and streamed reader bytes and cancels each oversized response', async () => {
+    for (const { status, declared } of [
+      { status: 200, declared: String(readerLimit + 1) },
+      { status: 200, declared: '64' },
+      { status: 502 },
+    ]) {
       let pulled = 0
       let cancelled = false
-      const chunks = [Buffer.alloc(readerLimit, 0x61), Buffer.from('b')]
+      const chunks = [Buffer.alloc(readerLimit, 0x61), Buffer.from('b')].values()
       const body = new ReadableStream({
         pull(controller) {
-          if (pulled === chunks.length) controller.close()
-          else controller.enqueue(chunks[pulled++])
+          const chunk = chunks.next()
+          if (chunk.done) return controller.close()
+          pulled++
+          controller.enqueue(chunk.value)
         },
         cancel() { cancelled = true },
       }, { highWaterMark: 0 })
@@ -116,9 +118,9 @@ describe('fetchPage', () => {
         { name: 'OmnimuxError', code: 'payload-too-large', status: 413 },
       )
       assert.equal(cancelled, true)
-      assert.equal(pulled, Number(declared) > readerLimit ? 0 : chunks.length)
-    })
-  }
+      assert.equal(pulled, Number(declared) > readerLimit ? 0 : 2)
+    }
+  })
 
   it('accepts the exact byte limit before clipping markdown', async () => {
     const heading = 'Title: Sample Page\n\n'

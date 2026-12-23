@@ -1,10 +1,15 @@
 import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { canonicalProjectStorageRoot, mapConcurrent, readCanonicalProjectJson, withCanonicalProjectFile } from '../../projects/asyncFiles.ts';
 import type { ProjectStore } from '../../projects/ProjectStore.ts';
-import { LOCAL_FILE_PROBE_LIMIT, materialTypeFromFilename, sniffMimeType } from '../../shared/localMedia.ts';
+import { extensionOf, LOCAL_FILE_PROBE_LIMIT, materialTypeFromFilename, sniffMimeType } from '../../shared/localMedia.ts';
 import { workspaceSnapshotSchema } from '../workspace/snapshotSchema.ts';
 
 type AssetSource = { path: string; dev: number; ino: number };
+
+function workflowMediaType(path: string) {
+  const extension = extensionOf(path);
+  return extension === 'tif' || extension === 'tiff' ? 'image' : materialTypeFromFilename(path);
+}
 
 function managedPaths(path: string): Array<{ root: string; rel: string }> {
   if (!isAbsolute(path) || path.length > 4096 || path !== resolve(path)) return [];
@@ -34,7 +39,7 @@ export function createWorkflowAssetSources(
       if (paths.length > LOCAL_FILE_PROBE_LIMIT) return [];
       const candidates = new Map<string, Map<string, string>>();
       for (const path of new Set(paths)) {
-        const type = materialTypeFromFilename(path);
+        const type = workflowMediaType(path);
         if (type !== 'image' && type !== 'video' && type !== 'audio') continue;
         for (const { root, rel } of managedPaths(path)) {
           let files = candidates.get(root);
@@ -69,11 +74,14 @@ export function createWorkflowAssetSources(
           const head = Buffer.alloc(512);
           const { bytesRead } = await handle.read(head, 0, head.length, 0);
           const mime = sniffMimeType(head.subarray(0, bytesRead));
-          if (!mime || mime === 'image/svg+xml' || mime.split('/')[0] !== materialTypeFromFilename(path)) return null;
+          if (!mime || mime === 'image/svg+xml' || mime.split('/')[0] !== workflowMediaType(path)) return null;
           const dev = Number(info.dev);
           const ino = Number(info.ino);
           if (!Number.isSafeInteger(dev) || !Number.isSafeInteger(ino)) return null;
           return { path, dev, ino };
+        }).catch(() => {
+          signal?.throwIfAborted();
+          return null;
         }), signal);
       return media.filter((source): source is AssetSource => source !== null);
     },

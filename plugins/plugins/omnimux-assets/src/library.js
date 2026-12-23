@@ -821,14 +821,16 @@ export function createLibraryStore(opts = {}) {
       changes.tags = normalizeTags(patch.tags)
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'files')) {
-      changes.files = await materializeIncomingFiles(id, patch.files, opts)
-      changes.cover_file_id = changes.files[0]?.id ?? null
+      const reserve = changes.handle && changes.handle !== current.handle
+      if (reserve) pendingHandles.add(changes.handle)
+      try {
+        changes.files = await materializeIncomingFiles(id, patch.files, opts)
+        changes.cover_file_id = changes.files[0]?.id ?? null
+      } finally {
+        if (reserve) pendingHandles.delete(changes.handle)
+      }
     }
     if (!state.assets.includes(current)) throw new AssetsError('asset-not-found', 'asset not found')
-    if (changes.handle && changes.handle !== current.handle &&
-      (state.assets.some(asset => asset.handle === changes.handle) || pendingHandles.has(changes.handle))) {
-      throw new AssetsError('name-conflict', 'an asset with this name already exists')
-    }
     changes.updated_at = new Date().toISOString()
     Object.assign(current, changes)
     state.revision += 1

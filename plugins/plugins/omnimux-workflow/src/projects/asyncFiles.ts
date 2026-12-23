@@ -49,18 +49,29 @@ export async function withCanonicalProjectFile<T>(
   signal: AbortSignal | undefined,
   read: (handle: FileHandle, info: BigIntStats) => Promise<T>,
 ): Promise<T | null> {
+  const matches = async (info: BigIntStats): Promise<boolean> => {
+    try {
+      return await realpath(path) === path && fileIdentity(await lstat(path, { bigint: true })) === fileIdentity(info);
+    } catch {
+      signal?.throwIfAborted();
+      return false;
+    }
+  };
+  let opened;
   try {
     if (await realpath(path) !== path) return null;
-    return await withRegularFile(path, signal, async (handle, info) => {
-      if (info.nlink !== 1n || await realpath(path) !== path
-        || fileIdentity(await lstat(path, { bigint: true })) !== fileIdentity(info)) return null;
-      const result = await read(handle, info);
-      if (await realpath(path) !== path || fileIdentity(await lstat(path, { bigint: true })) !== fileIdentity(info)) return null;
-      return result;
-    }, true);
+    opened = await openRegularFile(path, signal, true);
   } catch {
     signal?.throwIfAborted();
     return null;
+  }
+  const { handle, stat: info } = opened;
+  try {
+    if (info.nlink !== 1n || !await matches(info)) return null;
+    const result = await read(handle, info);
+    return await matches(info) ? result : null;
+  } finally {
+    await handle.close();
   }
 }
 
@@ -72,6 +83,9 @@ export function readCanonicalProjectJson(path: string, signal?: AbortSignal): Pr
     const bytes = Buffer.alloc(Number(info.size));
     const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
     return bytesRead === bytes.length ? JSON.parse(bytes.toString('utf8')) as unknown : null;
+  }).catch(() => {
+    signal?.throwIfAborted();
+    return null;
   });
 }
 

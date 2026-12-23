@@ -213,6 +213,10 @@ export function createLocalFileRoutes(deps: LocalFileRouteDeps = {}): { tryHandl
         const paths = Array.isArray(result.paths)
           ? result.paths.filter((row) => typeof row === 'string' && row !== '')
           : [];
+        if (kind === 'file') {
+          const picked = paths.length ? paths : typeof result.path === 'string' && result.path ? [result.path] : [];
+          if (picked.length) await req.importSelection?.remember(picked);
+        }
         return { status: 200, body: { path: paths[0] ?? result.path ?? null, paths } };
       } catch (error) {
         const code = pickerCode(error);

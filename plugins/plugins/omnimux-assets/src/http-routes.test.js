@@ -223,8 +223,25 @@ describe('AssetsDispatcher state', () => {
     await pick()
     assert.equal((await save('Wrong session', 'second')).body.error, 'path-denied')
     assert.equal((await save('Wrong peer', 'first', {})).body.error, 'path-denied')
+    await dispatcher.dispatch(post('/omnimux/assets/pick', { kind: 'file' }, { peer, selectionScope: 'second' }))
     const results = await Promise.all([save('First', 'first'), save('Retry', 'first')])
     assert.deepEqual(results.map(row => row.status).sort(), [200, 400])
+    assert.equal((await save('Second', 'second')).status, 200)
+  })
+
+  it('reserves the new name while a replacement checks and copies selected files', async () => {
+    const { dispatcher, library } = makeDispatcher({ picker: pickFixture })
+    const { id } = await library.add({ name: 'Existing' })
+    await dispatcher.dispatch(post('/omnimux/assets/pick', { kind: 'file' }))
+    const update = dispatcher.dispatch(post('/omnimux/assets/library/update', {
+      id, name: 'Replacement', files: [join(realDir, 'hero.png')],
+    }))
+    const duplicate = await dispatcher.dispatch(post('/omnimux/assets/library', { name: 'Replacement' }))
+    const result = await update
+    assert.equal(duplicate.status, 409)
+    assert.equal(result.status, 200)
+    assert.equal(readFileSync(result.body.asset.files[0].real_path, 'utf8'), 'png')
+    assert.equal(library.list().length, 1)
   })
 
   it('combines registered Workflow media and desktop selections without trusting extra submitted paths', async () => {

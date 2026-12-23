@@ -69,21 +69,20 @@ function checkManualPath(path, allowProfile = false) {
  * @typedef {{ dev: number, ino: number, size: number, children?: Map<string, SourceTree> }} SourceTree
  * @returns {Promise<SourceTree>}
  */
-async function inspectTree(path, expected, managed = false) {
-  checkManualPath(path, managed)
+async function inspectTree(path, expected, requireFile = false) {
   const info = await inspectSource(path, expected)
   const node = { dev: info.dev, ino: info.ino, size: info.size }
   if (info.isFile()) {
     if (info.nlink !== 1) throw denied()
     return node
   }
-  if (managed) throw denied()
+  if (requireFile) throw denied()
   const children = new Map()
   let size = 0
   const names = await readdir(storagePath(path)).catch(() => { throw denied() })
   for (const name of names) {
     if (name === '.DS_Store') continue
-    const child = await inspectTree(join(path, name))
+    const child = await inspectTree(checkManualPath(join(path, name)))
     children.set(name, child)
     size += child.size
   }
@@ -92,16 +91,25 @@ async function inspectTree(path, expected, managed = false) {
 
 /** The web picker and the native shell attest selections independently of the submitted JSON. */
 export function createImportSources({ getService, paths }) {
-  const selected = new Map()
+  const selected = new Set()
+
+  function selectionFor(path, req) {
+    if (!req) return
+    for (const record of selected) {
+      if (record.expires <= performance.now()) selected.delete(record)
+      else if (record.path === path && record.owner === req.peer && record.scope === req.selectionScope) return record
+    }
+  }
+
   async function remember(files, req) {
     if (files.length > MAX_SELECTIONS) throw denied()
     for (const path of files) {
       const key = checkManualPath(path)
       const info = await lstat(key).catch(() => null)
       if (!info || (!info.isFile() && !info.isDirectory()) || !Number.isSafeInteger(info.ino) || !Number.isSafeInteger(info.dev)) continue
-      selected.delete(key)
-      selected.set(key, { dev: info.dev, ino: info.ino, owner: req.peer, scope: req.selectionScope, expires: performance.now() + SELECTION_TTL })
-      if (selected.size > MAX_SELECTIONS) selected.delete(selected.keys().next().value)
+      selected.delete(selectionFor(key, req))
+      selected.add({ path: key, dev: info.dev, ino: info.ino, owner: req.peer, scope: req.selectionScope, expires: performance.now() + SELECTION_TTL })
+      if (selected.size > MAX_SELECTIONS) selected.delete(selected.values().next().value)
     }
   }
 
@@ -117,8 +125,8 @@ export function createImportSources({ getService, paths }) {
     const approved = new Map()
     const missing = []
     for (const path of requested.keys()) {
-      const grant = selected.get(path)
-      if (grant && grant.owner === req.peer && grant.scope === req.selectionScope && grant.expires > performance.now()) {
+      const grant = selectionFor(path, req)
+      if (grant) {
         approved.set(path, grant)
       } else {
         missing.push(path)
@@ -128,7 +136,7 @@ export function createImportSources({ getService, paths }) {
     if (missing.length) {
       const workflow = getService?.('workflowAssetSources')
       const originals = new Map(missing.map(path => [storagePath(path), path]))
-      for (const row of await workflow?.resolve([...originals.keys()], req.peer?.signal) ?? []) {
+      for (const row of await workflow?.resolve([...originals.keys()], req?.peer?.signal) ?? []) {
         const path = originals.get(row.path)
         if (!path) continue
         managed.add(path)
@@ -136,26 +144,27 @@ export function createImportSources({ getService, paths }) {
       }
       const native = missing.filter(path => !managed.has(path))
       if (native.length) {
-        for (const row of await req.takeSelectedFiles?.(native) ?? []) approved.set(row.path, row)
+        for (const row of await req?.takeSelectedFiles?.(native) ?? []) approved.set(row.path, row)
       }
     }
     const results = []
     for (const [path, name] of requested) {
       const grant = approved.get(path)
-      if (!grant || req.peer?.signal?.aborted) throw denied()
+      if (!grant || req?.peer?.signal?.aborted) throw denied()
       if (!managed.has(path) && paths?.trustedRoot) {
         const home = storagePath(paths.trustedRoot)
         const source = storagePath(path)
         if (source === home || source.startsWith(home + sep) || home.startsWith(source + sep)) throw denied()
       }
-      const tree = await inspectTree(path, grant, managed.has(path))
+      checkManualPath(path, managed.has(path))
+      const tree = await inspectTree(path, grant, managed.has(path) || req?.regularFilesOnly)
       results.push({ real_path: path, original_name: name || basename(path), tree })
     }
     // Reserve all web selections together, after validation and without yielding.
-    for (const [path, grant] of approved) {
-      if (grant.expires && (grant !== selected.get(path) || grant.expires <= performance.now())) throw denied()
+    for (const grant of approved.values()) {
+      if (grant.expires && (!selected.has(grant) || grant.expires <= performance.now())) throw denied()
     }
-    for (const [path, grant] of approved) if (grant.expires) selected.delete(path)
+    for (const grant of approved.values()) selected.delete(grant)
     return results
   }
   return { remember, prepare }

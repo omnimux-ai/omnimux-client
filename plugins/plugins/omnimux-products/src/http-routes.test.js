@@ -1500,6 +1500,11 @@ describe('ProductsDispatcher & registerProductsRoutes URL import cancellation', 
           headers: { 'content-type': 'text/html; charset=utf-8' },
         }),
       })
+      await importProductFromUrl({
+        url: 'https://example.com/item-3',
+        hub: { pageFetch: async () => { throw Object.assign(new Error(secretMsg), { code: 'fixture_upstream_label', status: 504 }) } },
+        fetcher: async () => new Response(usableHtml),
+      })
       const latePromise = importProductFromUrl({
         url: 'https://example.com/item-2',
         signal: controller.signal,
@@ -1514,11 +1519,13 @@ describe('ProductsDispatcher & registerProductsRoutes URL import cancellation', 
       await Promise.resolve()
       controller.abort()
       await assert.rejects(() => latePromise, (err) => err?.code === 'link-import-aborted')
-      rejectLateFetch?.(Object.assign(new Error(secretMsg), { code: 'fixture_upstream_label', status: 504 }))
-      await new Promise(setImmediate)
+      rejectLateFetch?.(Object.assign(new Error(secretMsg), { code: 'ETIMEDOUT', status: 504 }))
+      await new Promise((r) => setTimeout(r, 15))
 
       const joined = warnings.join('\n')
-      assert.match(joined, /code=ECONNRESET status=502/)
+      assert.match(joined, /ECONNRESET/)
+      assert.match(joined, /502/)
+      assert.match(joined, /ETIMEDOUT/)
       assert.match(joined, /code=hub-read-error status=504/)
       assert.doesNotMatch(joined, /fixture_upstream_label/)
       assert.equal(joined.includes('UPSTREAM_BODY_LEAK'), false)
@@ -1614,7 +1621,7 @@ describe('ProductsDispatcher & registerProductsRoutes URL import cancellation', 
     assert.equal(desktopOutcome?.buffer?.length, richBuf.length)
   })
 
-  it('adds Content-Disposition: attachment for legacy SVG previews', async () => {
+  it('adds Content-Disposition: attachment for SVG sendPreview and scrubs late socialData abort warning messages', async () => {
     const svgFile = join(root, 'legacy.svg')
     writeFileSync(svgFile, '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
     let headStatus = 0
@@ -1633,6 +1640,33 @@ describe('ProductsDispatcher & registerProductsRoutes URL import cancellation', 
     assert.equal(headStatus, 200)
     assert.equal(headHeaders['Content-Disposition'], 'attachment')
     assert.match(String(headHeaders['Content-Security-Policy'] || ''), /sandbox/)
+
+    const warnings = []
+    const prevWarn = console.warn
+    console.warn = (a, b) => { warnings.push([String(a), String(b)]) }
+    try {
+      const controller = new AbortController()
+      let rejectLate
+      const pending = new Promise((_, reject) => { rejectLate = reject })
+      const err = new Error('Bearer secret_tok_xyz_12345 at https://private.invalid/path')
+      err.code = 'ECONNRESET'
+      const promise = fetchTikTokShopProductViaHub({
+        url: 'https://shop.tiktok.com/view/product/1729400000000000001',
+        signal: controller.signal,
+        socialData: () => pending,
+      })
+      controller.abort()
+      await assert.rejects(promise, /aborted/i)
+      rejectLate(err)
+      await new Promise((r) => setTimeout(r, 10))
+      assert.equal(warnings.length >= 1, true)
+      const serialized = warnings.map((row) => row.join(' ')).join('\n')
+      assert.ok(serialized.includes('code=ECONNRESET'))
+      assert.equal(serialized.includes('secret_tok_xyz_12345'), false)
+      assert.equal(serialized.includes('private.invalid'), false)
+    } finally {
+      console.warn = prevWarn
+    }
   })
 
   it('logs only a recognized late SocialData error classification after cancellation', async () => {

@@ -439,15 +439,16 @@ describe('link importer · importProductFromUrl', () => {
 
   it('rejects a nonstandard port in a redirect before requesting its destination', async () => {
     const target = 'https://shop.example.com:8443/p/aurora-mug'
-    const { fetcher, calls } = stubFetcher({
-      [PAGE_URL]: { status: 302, redirect: target },
-      [target]: { html: PRODUCT_HTML },
-    })
+    const calls = []
+    const fetcher = async url => {
+      calls.push(String(url))
+      return String(url) === PAGE_URL ? Response.redirect(target, 302) : response(200, PRODUCT_HTML)
+    }
     await assert.rejects(importProductFromUrl({ url: PAGE_URL, fetcher }), {
       code: 'invalid-url',
       message: /standard HTTP/,
     })
-    assert.deepEqual(calls.map(({ url }) => url), [PAGE_URL])
+    assert.deepEqual(calls, [PAGE_URL])
   })
 
   it('refuses a page response without a readable stream', async () => {
@@ -547,7 +548,7 @@ describe('link importer · importProductFromUrl', () => {
   })
 
   it('returns a stable read failure without sending transport error text', async () => {
-    const { fetcher } = stubFetcher({ [PAGE_URL]: new Error('fixture_transport_detail') })
+    const fetcher = async () => { throw new Error('fixture_transport_detail') }
     await assert.rejects(importProductFromUrl({ url: PAGE_URL, fetcher }), {
       code: 'link-import-failed',
       message: 'the page could not be read',

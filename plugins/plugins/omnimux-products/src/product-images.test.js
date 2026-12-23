@@ -200,7 +200,7 @@ describe('product image remote boundary', () => {
       assert.equal(sniffRasterImageExt(signature), ext)
       for (const offset of offsets) {
         const invalid = Buffer.from(signature)
-        invalid[offset] ^= 0x80
+        invalid.writeUInt8(invalid.readUInt8(offset) ^ 0x80, offset)
         assert.equal(sniffRasterImageExt(invalid), null, `${ext} signature byte ${offset} must match exactly`)
       }
     }

@@ -26,7 +26,9 @@ OmniMux **创作资产库**（v0.2）：一条资产是有名字、类型、描�
 否则既有引用会被重拷、封面会被重置。`saveTypedAsset` / `attachFiles` 会发同一条
 `omnimux:assets:changed` 事件（op 分别为 `create` / `update`）。
 
-当前消费方：`omnimux-avatar`（形象建档与多视角目录归档）、`omnimux-browser`（`ingestDownloadedImage`）。
+Workflow 使用 Host 的 `assetImportSources` 记录文件选择并在导入前核对身份。画布转存通过 `workflowAssetSources` 核对登记媒体，不能消费其他入口的选择。
+
+当前消费方：`omnimux-workflow`（画布转存）、`omnimux-avatar`（形象建档与多视角目录归档）、`omnimux-browser`（`ingestDownloadedImage`）。
 
 ## 安装与验证
 

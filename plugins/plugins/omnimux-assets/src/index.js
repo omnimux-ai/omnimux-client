@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { createAssetsDispatcher, registerAssetsRoutes } from './http-routes.js'
+import { createImportSources } from './import-sources.js'
 import { createArtifactPromoter } from './artifact-promotion.js'
 import { createArtifactStore } from './artifacts.js'
 import { createCloudCatalog } from './cloud-catalog.js'
@@ -163,7 +164,9 @@ export function apply(ctx, config) {
     onAssetChanged: emitChanged,
   })
 
+  const importSources = createImportSources({ paths, getService: name => ctx.get?.(name) })
   const dispatcher = createAssetsDispatcher({
+    importSources,
     mappings,
     artifacts,
     library,
@@ -188,6 +191,7 @@ export function apply(ctx, config) {
     // 资产库窄写入面：浏览器图片入库（#3052）+ 带类型保存 / 追加文件 / 按来源
     // 查重（#3176）。调用方只经 ctx.get('assetLibrary') 使用，不触碰私有实现，
     // 也不另起一个库；服务缺失时调用方必须返回 unavailable。
+    ctx.provide('assetImportSources', importSources)
     ctx.provide('assetLibrary', {
       getAsset: (id) => library.getView(id),
       listAssets: (filter) => library.list(filter),
@@ -219,7 +223,9 @@ export function apply(ctx, config) {
           tags: input.tags,
           files: input.files,
           source: input.source,
-        })
+        }, input.source === 'workflow-canvas'
+          ? { prepareFiles: files => importSources.prepare(files, null), requireFiles: true }
+          : {})
         emitChanged('create', asset)
         return { asset }
       },

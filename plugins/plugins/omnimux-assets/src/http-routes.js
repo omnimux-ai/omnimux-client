@@ -413,6 +413,7 @@ function isPickerCode(error) {
  *   mappings: ReturnType<typeof import('./mappings.js').createMappingStore>,
  *   artifacts: ReturnType<typeof import('./artifacts.js').createArtifactStore>,
  *   library?: ReturnType<typeof import('./library.js').createLibraryStore>,
+ *   importSources?: ReturnType<typeof createImportSources>,
  *   picker?: (kind: 'file' | 'directory', options?: { prompt?: string }) => Promise<{ path: string | null, paths?: string[] }>,
  *   getService?: (name: string) => unknown,
  *   platform?: NodeJS.Platform,
@@ -424,7 +425,7 @@ export function createAssetsDispatcher(deps) {
   const textVersions = deps.textVersions
     ?? ((paths || library?.paths?.dir) ? createTextVersionStore({ paths: paths ?? library.paths }) : null)
   const onAssetChanged = typeof deps.onAssetChanged === 'function' ? deps.onAssetChanged : null
-  const sources = createImportSources({ getService: deps.getService, paths: paths ?? library?.paths })
+  const sources = deps.importSources ?? createImportSources({ getService: deps.getService, paths: paths ?? library?.paths })
   const picker = deps.picker ?? nativePickerFromSeam(deps.getService)
   const promoter = deps.promoter ?? createArtifactPromoter({ artifacts, library, paths, onAssetChanged })
 

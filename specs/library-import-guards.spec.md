@@ -69,6 +69,8 @@
 - 撤回后失败：基线运行 requires a user selection 和 rejects changed selections，未经选择和已被替换的文件均未返回 path-denied。
 - 恢复后通过：同一组注册路由拒绝上述文件，合法选择可读出原内容，并发重放只成功一次。
 
+创建和替换还覆盖同一文件被不同会话同时选择，以及替换文件期间的并发改名。候选版本首轮测试分别得到两次拒绝和重复名称创建成功，修复后各会话独立消费，重名请求得到 409。项目上传、素材导入、旧版索引和画布转存复用选择记录或已登记媒体校验。通过挂载后的 HTTP 入口联测，未选择的文件被拒绝，选中后文件字节一致，转存成功且重复提交失败。
+
 ### 网页响应上限
 
 - 输入范围：成功和失败响应、超限的声明长度、较小的声明长度配合过量流数据、恰好达到 2 MiB、没有可读流。
@@ -108,3 +110,20 @@
 - 属性用例：`plugins/plugins/omnimux-products/src/product-images.test.js`
 - 撤回后失败：基线运行 requires exact bytes，GIF 首字节高位翻转后仍识别为 gif，预期为 null。
 - 恢复后通过：各变体均未识别成相应位图，合法签名继续通过，原有 SVG 和 HTML 拒收用例保持通过。
+
+## 旧标准变更
+
+Reader 原用例在 assert.rejects 回调里返回仅实现 text() 的模拟对象，断言各 HTTP 状态对应的错误类型、重试标志和诊断消息。流式上限依赖真实的 Response.body，因此下列用例将响应夹具改为 Response.json，保留相同状态、内容和断言。新增空体 401 和超限响应来分别核对错误分类和提前取消读取。
+
+- `plugins/plugins/omnimux/src/reader/fetch.test.js` :: `keeps generic 503 without channel evidence as omnimux-request-failed`
+- `plugins/plugins/omnimux/src/reader/fetch.test.js` :: `maps 401 to needs-omnimux`
+- `plugins/plugins/omnimux/src/reader/fetch.test.js` :: `maps 402 to quota-exceeded`
+- `plugins/plugins/omnimux/src/reader/fetch.test.js` :: `maps 403 with quota evidence to quota-exceeded`
+- `plugins/plugins/omnimux/src/reader/fetch.test.js` :: `maps 503 distributor no-channel evidence to retryable CHANNEL_UNAVAILABLE`
+- `plugins/plugins/omnimux/src/reader/fetch.test.js` :: `maps JSON invalid_request to omnimux-invalid-request`
+- `plugins/plugins/omnimux/src/reader/fetch.test.js` :: `maps non-quota 403 to needs-omnimux while preserving diagnostic message`
+- `plugins/plugins/omnimux/src/reader/fetch.test.js` :: `sets status 401 and retryable false on 401 needs-omnimux`
+
+画布通过 Host 的资产库服务转存时，原断言要求直接透传同一对象。现在需要显式标注画布来源，才能使转存应用受管文件检查。新断言同时检查所有原始输入字段和来源字段，并保留返回对象及懒加载的检查。
+
+- `plugins/plugins/omnimux-workflow/src/workflow/library/libraryService.test.mjs` :: `library service resolves lazily and forwards reads and writes without HTTP`

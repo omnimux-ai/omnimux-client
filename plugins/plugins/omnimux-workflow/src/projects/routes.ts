@@ -32,6 +32,7 @@ import { createProjectStore, ProjectStoreError, validateTitle, type ProjectStore
 import { isEnsureProjectError, type EnsureProjectMode } from './ensureProject';
 import { ensureWorkspaceProjectBound } from './workspaceProjectBinding';
 import { sessionToWorkspaceId } from '../shared/sessionWorkspaceId';
+import type { SourceIdentity, WorkflowImportSelection } from '../workflow/library/importSelection.ts';
 import type { WorkspaceStore } from '../workflow/workspace/WorkspaceStore.ts';
 import { createProjectCoverService, createProjectListCoverService } from './ProjectCoverService.ts';
 import type { MediaRevision } from './mediaRevision.ts';
@@ -337,6 +338,7 @@ export interface ProjectDispatchRequest {
   secure?: boolean;
   body?: unknown;
   signal?: AbortSignal;
+  importSelection?: WorkflowImportSelection;
 }
 
 export type ProjectDispatchResult = { status: number; body?: unknown };
@@ -408,6 +410,7 @@ export function createProjectDispatcher(opts: {
     safeProjectRoot: string,
     blockedRoots: readonly string[],
     signal?: AbortSignal,
+    expected?: SourceIdentity,
   ): Promise<{ srcHandle: FileHandle; srcStat: BigIntStats; physicalSrc: string; safeDest: string }> {
     if (typeof rawSrc !== 'string' || rawSrc.trim() === '' || rawSrc.includes('\0') || !isAbsolute(rawSrc)) {
       throw new ProjectPathError('invalid-path', 'source path must be a non-empty absolute path');
@@ -459,6 +462,9 @@ export function createProjectDispatcher(opts: {
     const { handle: srcHandle, stat: srcStat } = await openSourceRegularNoFollow(physicalSrc, signal);
 
     try {
+      if (expected && (srcStat.dev !== BigInt(expected.dev) || srcStat.ino !== BigInt(expected.ino))) {
+        throw new ProjectPathError('path-denied', 'selected source file changed');
+      }
       const headBuf = new Uint8Array(SNIFF_HEAD_BYTES);
       const readRes = await srcHandle.read(headBuf, 0, headBuf.length, 0);
       if (!hasValidUploadMediaSignature(headBuf.subarray(0, readRes.bytesRead), ext, srcStat.size)) {
@@ -889,13 +895,21 @@ export function createProjectDispatcher(opts: {
           }
         }
         const paths = body.paths as string[];
+        let selection;
+        try {
+          selection = await req.importSelection?.prepare(paths);
+        } catch {
+          throw new ProjectPathError('path-denied', 'select the original files again');
+        }
         const projectRoot = resolve(project.path);
         const { safeProjectRoot, safeTargetDir } = await resolveSafeSubpathTarget(projectRoot, body.subpath, req.signal);
         const blockedRoots = await resolveSensitiveBlockedRoots();
         const prepared: Array<{ srcHandle: FileHandle; srcStat: BigIntStats; physicalSrc: string; safeDest: string }> = [];
         try {
           for (const src of paths) {
-            prepared.push(await prepareValidatedSourceFile(src, safeTargetDir, safeProjectRoot, blockedRoots, req.signal));
+            prepared.push(await prepareValidatedSourceFile(
+              src, safeTargetDir, safeProjectRoot, blockedRoots, req.signal, selection?.get(resolve(src)),
+            ));
           }
           req.signal?.throwIfAborted();
           await mkdir(safeTargetDir, { recursive: true });
