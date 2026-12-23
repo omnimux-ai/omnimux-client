@@ -158,7 +158,7 @@ interface StopOwnedWindowsResult {
   survivingProcessNames: string[]
 }
 
-async function stopOwnedWindowsApp(
+export async function stopOwnedWindowsApp(
   child: ChildProcess,
   appPath: string,
   tracked: Map<number, string>,
@@ -188,16 +188,19 @@ async function stopOwnedWindowsApp(
       return { forced: false, quitElapsedMs, survivingProcessNames: [] }
     }
 
-    const sanitizedRemaining = sanitizeSurvivingProcessNames(remaining.map(entry => entry.path ?? 'unknown'))
-    const survivingProcessNames = sanitizedRemaining.length > 0
-      ? sanitizedRemaining
-      : (hasExited(child) ? [] : ['omnimux'])
-
+    // A helper can exit between the grace-period scan and the pre-kill inventory.
+    // Count every termination attempt, even if the target exits before taskkill runs.
+    const targets: string[] = []
     if (child.pid && !hasExited(child)) {
+      targets.push('omnimux')
       killOwnedWindowsTree(child.pid)
       await waitForMainExit(child, 3_000)
     }
-    for (const entry of ownedWindowsProcesses(appPath, tracked)) killOwnedWindowsTree(entry.pid)
+    for (const entry of ownedWindowsProcesses(appPath, tracked)) {
+      targets.push(entry.path ?? 'unknown')
+      killOwnedWindowsTree(entry.pid)
+    }
+    const survivingProcessNames = sanitizeSurvivingProcessNames(targets)
     const stillRemaining = ownedWindowsProcesses(appPath, tracked)
     if (!hasExited(child) || stillRemaining.length > 0) {
       const remainingNames = sanitizeSurvivingProcessNames(stillRemaining.map(entry => entry.path ?? 'unknown'))
@@ -206,7 +209,7 @@ async function stopOwnedWindowsApp(
         survivingProcessNames: remainingNames.length > 0 ? remainingNames : survivingProcessNames,
       })
     }
-    return { forced: true, quitElapsedMs, survivingProcessNames }
+    return { forced: targets.length > 0, quitElapsedMs, survivingProcessNames }
   } catch (error) {
     if (child.pid && !hasExited(child)) {
       // A live ChildProcess handle identifies the launch root when process inventory fails.

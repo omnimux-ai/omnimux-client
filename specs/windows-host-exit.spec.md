@@ -80,3 +80,11 @@ Windows 首次正常退出时，桌面程序返回成功，Host 却报告异常�
 - 属性用例：`app/dsh-desktop-next/tests/shared/packaged-smoke-diagnostics.spec.ts`
 - 撤回后失败：基于 439cd27ab 的摘要逻辑，截断最后一条 exit 时，`corepack yarn vitest run tests/shared/packaged-smoke-diagnostics.spec.ts` 得到 undefined，预期保留 startMs、disposeMs、termMs 和 escalated，1 项失败。
 - 恢复后通过：同一命令 12 项通过，含主进程正常退出但曾强制清理辅助进程的固定反例。现有 macOS 信号退出入口保持不变。
+
+### Windows 进程自然结束被误记为强制清理
+
+- 输入范围：模拟 Windows 进程清单，先观察到同一辅助进程，再分别让它自然结束、由不同创建时间的进程复用 PID、被强制终止或始终存活。另测主进程强制终止和清点失败。
+- 性质：使用实际尝试终止的目标判定是否强制清理。未发出终止请求、主进程正常退出且最终清点为空才可通过。强制终止后即使列表为空仍失败。原有等待时间和进程归属判定保持不变。
+- 属性用例：`app/dsh-desktop-next/tests/shared/packaged-windows-exit.spec.ts`
+- 撤回后失败：在 1cd032563 的原清理逻辑仅导出测试入口，执行 `corepack yarn vitest run tests/shared/packaged-windows-exit.spec.ts`。自然结束和 PID 复用时都没有调用 taskkill，却返回 forced=true，2 项失败、3 项通过。
+- 恢复后通过：恢复按终止目标计数的逻辑，同一命令 5 项通过。模拟清单只能复现误判条件，无法确定历史运行是否实际发出终止请求。
