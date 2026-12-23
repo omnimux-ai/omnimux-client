@@ -204,7 +204,7 @@ test('5-point OpenReel vendor seam markers remain complete and aligned with Chin
     ['EditorActionRail.tsx', [/SIMPLE_RAIL_SECTIONS/, /data-clip-section=\{value\}/, /clip-rail-label/]],
     ['Preview.tsx', [/workspace-preview-header" data-clip-pro-only="true"/, /workspace-preview-meta" data-clip-pro-only="true"/]],
     ['PreviewTransportControls.tsx', [/data-clip-pro-only="true"/]],
-    ['preview/ProgramMonitorOverlays.tsx', [/data-clip-pro-only="true"/]],
+    ['preview/ProgramMonitorOverlays.tsx', [/data-clip-pro-only="true"/, /useClipUiMode/, /ProOnlyDroppedFrameIndicator/, /uiMode !== "pro"/, /<ProOnlyDroppedFrameIndicator\s*\/>/]],
     ['Timeline.tsx', [/proOnly/, /data-clip-pro-only="true"/]],
     ['timeline/TrackHeader.tsx', [/data-clip-pro-only="true"/]],
     ['AssetsPanel.tsx', [/missingAssetsCount === 0 \? "true" : undefined/, /data-clip-pro-only="true"/]],
