@@ -27,6 +27,7 @@ import {
   assertSanitizedRuntimeOracle,
   collectBestEffortCloseContext,
   existingPackagedRuns,
+  failPackagedLaunch,
   packagedDiagnostics,
   sanitizeSurvivingProcessNames,
   type HostExitSummary,
@@ -292,6 +293,7 @@ export async function launchPackagedMacApp(
   let spawnError: Error | undefined
   child.once('error', error => { spawnError = error })
   const mainPid = child.pid
+  const diagnostics = packagedDiagnostics(sandbox.desktopNextHome, mainPid, priorRuns)
   let browser: Browser | undefined
   let focusCdpSession: FocusEmulationCdpSession | undefined
   let closed = false
@@ -480,7 +482,6 @@ export async function launchPackagedMacApp(
     }
 
     let lastQuitElapsedMs: number | undefined
-    const diagnostics = packagedDiagnostics(sandbox.desktopNextHome, mainPid, priorRuns)
     const close: PackagedMacSession['close'] = async (closeOptions = {}) => {
       if (closed) return
       closed = true
@@ -561,26 +562,34 @@ export async function launchPackagedMacApp(
       close,
     }
   } catch (error) {
-    const trackedPids = mainPid ? collectDescendantPids(mainPid) : []
-    try {
-      await Promise.race([browser?.close(), new Promise(resolveTimeout => setTimeout(resolveTimeout, 2_000))])
-    } catch {
-      // The process-tree cleanup below is authoritative.
-    }
-    for (const pid of trackedPids) {
-      if (isPidAlive(pid)) {
-        try {
-          process.kill(pid, 'SIGKILL')
-        } catch {
-          // Already dead.
+    return failPackagedLaunch(error, child, diagnostics, async () => {
+      const startedAt = Date.now()
+      let forced = false
+      const trackedPids = mainPid ? collectDescendantPids(mainPid) : []
+      try {
+        await Promise.race([browser?.close(), new Promise(resolveTimeout => setTimeout(resolveTimeout, 2_000))])
+      } catch {
+        // The process-tree cleanup below is authoritative.
+      }
+      for (const pid of trackedPids) {
+        if (isPidAlive(pid)) {
+          try {
+            forced = true
+            process.kill(pid, 'SIGKILL')
+          } catch {
+            // Already dead.
+          }
         }
       }
-    }
-    const leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 8_000)
-    mounted.dispose()
-    if (leftover.length > 0) {
-      throw new AggregateError([error], `Orphan packaged OmniMux process(es) survived failed launch: ${leftover.join(', ')}`)
-    }
-    throw error
+      const leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 8_000)
+      mounted.dispose()
+      const quitElapsedMs = Math.max(0, Date.now() - startedAt)
+      if (leftover.length > 0) {
+        throw new PackagedSmokeFailureError('orphan-processes', {
+          quitElapsedMs, orphanProcessNames: sanitizeSurvivingProcessNames(leftover),
+        })
+      }
+      return { forced, quitElapsedMs }
+    })
   }
 }

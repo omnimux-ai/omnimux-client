@@ -400,6 +400,7 @@ describe('packaged smoke diagnostics', () => {
     expect(classifyPackagedSmokeError(unknownPrimaryWithCleanup)).toEqual({
       category: 'unknown',
       cleanupCategory: 'orphan-processes',
+      orphanProcessNames: ['omnimux-helper-renderer'],
     })
 
     // Cover formatting of exitCode, orphanProcessNames, diagnosticEvents, and oracle fields.
@@ -526,6 +527,29 @@ describe('installed Host shutdown evidence', () => {
     expect(() => assertCleanHostExit(exit)).toThrow('host-shutdown')
     if (mode === 'missing') expect(exit).toBeUndefined()
     else expect(exit).toMatchObject({ escalated: false })
+  })
+
+  it('reports a failed launch with the Host receipt even when no session was returned', async () => {
+    const hostExit = { escalated: true, termMs: 3900 }
+    const run = runPackagedProfileSmoke(async () => {
+      throw new PackagedSmokeFailureError('launch-renderer', { hostExit, quitElapsedMs: 4000 })
+    }, 'fixture')
+    await expect(run).rejects.toMatchObject({ stage: 'fresh:first:launch', attempts: [
+      { status: 'failed', failedStage: 'launch', hostExit, quitElapsedMs: 4000 },
+    ] })
+  })
+
+  it('preserves sanitized cleanup details with an earlier failure', () => {
+    const detail = classifyPackagedSmokeError(new AggregateError([
+      new Error('timeout 3000ms exceeded'),
+      new PackagedSmokeFailureError('forced-cleanup', {
+        quitElapsedMs: 4200, exitCode: 1, survivingProcessNames: ['conhost'],
+      }),
+    ]))
+    expect(detail).toMatchObject({
+      category: 'stage-timeout', cleanupCategory: 'forced-cleanup',
+      quitElapsedMs: 4200, exitCode: 1, survivingProcessNames: ['conhost'],
+    })
   })
 
   it('reports the Host receipt obtained while cleaning up an earlier scenario failure', async () => {

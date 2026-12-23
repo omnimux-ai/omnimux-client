@@ -117,6 +117,7 @@ export interface SanitizedGatewayRequest {
 }
 
 export interface PackagedSmokeFailureDetail {
+  readonly hostExit?: HostExitSummary
   readonly category: PackagedSmokeFailureCategory
   readonly exitCode?: number | null
   readonly quitElapsedMs?: number
@@ -624,6 +625,10 @@ export function classifyPackagedSmokeError(error: unknown, depth = 0): PackagedS
     if (error.errors.length > 1) {
       const secondary = classifyPackagedSmokeError(error.errors[1], depth + 1)
       return {
+        exitCode: secondary.exitCode,
+        quitElapsedMs: secondary.quitElapsedMs,
+        survivingProcessNames: secondary.survivingProcessNames,
+        orphanProcessNames: secondary.orphanProcessNames,
         ...primary,
         cleanupCategory: secondary.category,
       }
@@ -701,6 +706,33 @@ export interface CollectCloseContextOptions {
   readonly readDiagnostics?: () => DiagnosticsSummary
 }
 
+// No session is returned when launch fails. Read the current Host receipt only
+// after the native cleanup has finished, including when that cleanup throws.
+export async function failPackagedLaunch(
+  error: unknown,
+  child: { readonly exitCode: number | null },
+  diagnostics: { readonly hostExit?: HostExitSummary },
+  close: () => Promise<{ forced: boolean; quitElapsedMs: number; survivingProcessNames?: string[] }>,
+): Promise<never> {
+  const startedAt = Date.now()
+  let failure = error
+  let quitElapsedMs: number | undefined
+  try {
+    const result = await close()
+    quitElapsedMs = result.quitElapsedMs
+    assertCleanAppExit(child.exitCode, result, {})
+  } catch (cleanupError) {
+    failure = new AggregateError([error, cleanupError])
+  }
+  const detail = classifyPackagedSmokeError(failure)
+  throw new PackagedSmokeFailureError(detail.category, {
+    ...detail,
+    exitCode: child.exitCode,
+    quitElapsedMs: detail.quitElapsedMs ?? quitElapsedMs ?? Math.max(0, Date.now() - startedAt),
+    hostExit: diagnostics.hostExit,
+  }, failure)
+}
+
 /** An empty process list after forced cleanup is not a normal application exit. */
 export function assertCleanAppExit(
   exitCode: number | null,
@@ -710,7 +742,8 @@ export function assertCleanAppExit(
   if (!result.forced && exitCode === 0) return
   throw new PackagedSmokeFailureError(result.forced ? 'forced-cleanup' : 'nonzero-exit', {
     quitElapsedMs: result.quitElapsedMs,
-    ...(result.forced ? { survivingProcessNames: result.survivingProcessNames } : { exitCode }),
+    exitCode,
+    ...(result.forced ? { survivingProcessNames: result.survivingProcessNames } : {}),
     ...collectBestEffortCloseContext(context),
   })
 }

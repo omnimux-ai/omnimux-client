@@ -13,6 +13,7 @@ import {
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
   existingPackagedRuns,
+  failPackagedLaunch,
   packagedDiagnostics,
   sanitizeSurvivingProcessNames,
   type HostExitSummary,
@@ -339,6 +340,7 @@ export async function launchPackagedWindowsApp(
   let spawnFailed = false
   child.on('error', () => { spawnFailed = true })
   const mainPid = child.pid
+  const diagnostics = packagedDiagnostics(sandbox.desktopNextHome, mainPid, priorRuns)
   const timeoutMs = options.launchTimeoutMs ?? 50_000
   let browser: Browser | undefined
   let page: Page | undefined
@@ -376,7 +378,6 @@ export async function launchPackagedWindowsApp(
     ), undefined, { timeout: timeoutMs })
 
     let closed = false
-    const diagnostics = packagedDiagnostics(sandbox.desktopNextHome, mainPid, priorRuns)
     return {
       page: target,
       get hostExit() { return diagnostics.hostExit },
@@ -423,13 +424,8 @@ export async function launchPackagedWindowsApp(
     const failure = error instanceof PackagedSmokeFailureError || (error instanceof Error && error.name === 'TimeoutError')
       ? error
       : new PackagedSmokeFailureError(page ? 'launch-renderer' : 'launch-cdp', {}, error)
-    if (mainPid && !spawnFailed) {
-      try { await closeApp() } catch (cleanupError) {
-        throw new AggregateError([failure, cleanupError], 'Windows packaged app launch and shutdown failed')
-      }
-    } else {
-      installation.active = false
-    }
+    if (mainPid) return failPackagedLaunch(failure, child, diagnostics, closeApp)
+    installation.active = false
     throw failure
   }
 }

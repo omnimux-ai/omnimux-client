@@ -280,9 +280,10 @@ export async function runPackagedProfileSmoke(
                 cleanupFailure = new AggregateError([error, cleanupError])
               }
             }
-            const quitElapsedMs = closeQuitElapsedMs ?? session?.lastQuitElapsedMs ?? classifyPackagedSmokeError(error).quitElapsedMs
+            const detail = classifyPackagedSmokeError(cleanupFailure ?? error)
+            const quitElapsedMs = closeQuitElapsedMs ?? session?.lastQuitElapsedMs ?? detail.quitElapsedMs
             const failedAttempt: PackagedProfileAttemptTiming = {
-              hostExit: hostExit ?? session?.hostExit,
+              hostExit: hostExit ?? session?.hostExit ?? detail.hostExit,
               profile,
               boot,
               status: 'failed',

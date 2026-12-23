@@ -2,6 +2,7 @@ import { ChildProcess } from 'node:child_process'
 import { basename, join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { readCdpPort, stopOwnedWindowsApp, waitForPage } from '../../e2e/support/packaged-windows-harness.ts'
+import { classifyPackagedSmokeError, failPackagedLaunch, PackagedSmokeFailureError } from '../../e2e/support/packaged-smoke-diagnostics.ts'
 
 const readPort = vi.hoisted(() => vi.fn())
 vi.mock('node:fs', async importOriginal => ({
@@ -103,4 +104,32 @@ it('distinguishes spawn failure from early exit without restarting the app', asy
   const launch = (failed: boolean) => waitForPage(child, () => failed, 'fixture', 500, () => {})
   await expect(launch(true)).rejects.toMatchObject({ detail: { category: 'launch-spawn' } })
   await expect(launch(false)).rejects.toMatchObject({ detail: { category: 'launch-exit', exitCode: 0 } })
+})
+
+it('keeps the launch category and the actual forced stop when CDP never connects', async () => {
+  const { child, killed } = fixture([[main], [main], [], []], true)
+  const receipt = { escalated: false, expected: false, acknowledged: false, exitCode: 1 }
+  const failure = await failPackagedLaunch(
+    new PackagedSmokeFailureError('launch-cdp'), child,
+    { get hostExit() { return killed.length ? receipt : undefined } },
+    () => stopOwnedWindowsApp(child, app, new Map()),
+  ).catch(classifyPackagedSmokeError)
+  expect(killed).toEqual([main.pid])
+  expect(failure).toMatchObject({
+    category: 'launch-cdp', cleanupCategory: 'forced-cleanup', exitCode: 1,
+    survivingProcessNames: ['omnimux'], hostExit: receipt, quitElapsedMs: expect.any(Number),
+  })
+})
+
+it('keeps a late Host receipt even if launch cleanup fails its final inventory', async () => {
+  const { child } = fixture([[main, helper], [helper], [helper], [helper], [helper]])
+  const hostExit = { escalated: false, expected: true, acknowledged: true, exitCode: 0 }
+  const failure = await failPackagedLaunch(
+    new PackagedSmokeFailureError('launch-renderer'), child, { hostExit },
+    () => stopOwnedWindowsApp(child, app, new Map()),
+  ).catch(classifyPackagedSmokeError)
+  expect(failure).toMatchObject({
+    category: 'launch-renderer', cleanupCategory: 'process-survived', exitCode: 0,
+    survivingProcessNames: ['conhost'], hostExit, quitElapsedMs: expect.any(Number),
+  })
 })
