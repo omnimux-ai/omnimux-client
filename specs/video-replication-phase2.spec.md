@@ -95,3 +95,10 @@ Phase 1（#1139 / #1140）已将换主体动作适配、原帧重绘与去字门
 - `plugins/plugins/omnimux-market/catalog/kernel-checksums.json`
 - `plugins/plugins/omnimux-market/src/tests/skill-plan-validators.test.ts`
 - `bundle.lock.json`
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-video/src/engine/capabilities.test.js` :: `registry: exactly 12 slugs`
+  - 原断言：校验 `SLUGS.length === 12` 及原 12 个能力 slug 列表。
+  - 变更理由：Phase 2（#1141）在 `video_process` 能力注册表新增 `video_unit_split`、`video_retime`、`video_compare` 三个本地 FFmpeg 子能力，既有注册表精确数量断言必须同步更新。
+  - 新期望证据：用例更名为 `registry: exactly 15 slugs`，断言 `SLUGS.length === 15` 且原 12 个 slug 全部保留并包含 3 个新增 slug，同时新增独立测试文件 `capabilities-phase2.test.js` 与 `ffmpeg-phase2.live.test.js` 覆盖新增能力。

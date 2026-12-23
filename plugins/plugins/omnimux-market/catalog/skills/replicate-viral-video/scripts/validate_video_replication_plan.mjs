@@ -44,14 +44,14 @@ const NEGATION_RE = /(?:\b(?:no|not|never|avoid|forbid|forbidden|without|zero|do
 // 1-based explicit image reference tags (avoid matching compounds like 截图3/构图2/地图3 or specs like "image 16:9", "image 1080p60", "image 4K60", "image 2,000px").
 const IMAGE_TAG_RES = [
   /@图片(\d+)(?!\d)/g,
-  /@image\s*(\d+)(?![\d,]|\s*(?:[:：]\s*\d|x\d|px\b|p\d*\b|[kK]\d*\b|fps\b|hz\b|bit\b|mb\b|gb\b))/gi,
+  /@image\s*(\d+)(?![\d,]|x\b|\s*(?:[:：]\s*\d|x\d|px\b|p\d*\b|[kK]\d*\b|fps\b|hz\b|bit\b|mb\b|gb\b))/gi,
   /@element\s*(\d+)\b/gi,
   /@subject\s*(\d+)\b/gi,
-  /(?<![@<\p{Script=Han}])图片\s*(\d+)(?![\d,]|\s*(?:[:：]\s*\d|x\d|px\b|p\d*\b|[kK]\d*\b)|\.\d)/gu,
-  /参考图片\s*(\d+)(?![\d,]|\s*(?:[:：]\s*\d|x\d|px\b|p\d*\b|[kK]\d*\b)|\.\d)/gu,
-  /(?<![@<\p{Script=Han}a-zA-Z0-9])图(\d+)(?![\d,]|\s*(?:[:：]\s*\d|x\d|px\b|p\d*\b|[kK]\d*\b)|\.\d)/gu,
-  /参考图(\d+)(?![\d,]|\s*(?:[:：]\s*\d|x\d|px\b|p\d*\b|[kK]\d*\b)|\.\d)/gu,
-  /\bimage\s+(\d+)(?![\d,]|\s*(?:[:：]\s*\d|x\d|px\b|p\d*\b|[kK]\d*\b|fps\b|hz\b|bit\b|mb\b|gb\b))/gi,
+  /(?<![@<\p{Script=Han}])图片\s*(\d+)(?![\d,]|x\b|\s*(?:[:：]\s*\d|x\d|px\b|p\d*\b|[kK]\d*\b)|\.\d)/gu,
+  /参考图片\s*(\d+)(?![\d,]|x\b|\s*(?:[:：]\s*\d|x\d|px\b|p\d*\b|[kK]\d*\b)|\.\d)/gu,
+  /(?<![@<\p{Script=Han}a-zA-Z0-9])图(\d+)(?![\d,]|x\b|\s*(?:[:：]\s*\d|x\d|px\b|p\d*\b|[kK]\d*\b)|\.\d)/gu,
+  /参考图(\d+)(?![\d,]|x\b|\s*(?:[:：]\s*\d|x\d|px\b|p\d*\b|[kK]\d*\b)|\.\d)/gu,
+  /\bimage\s+(\d+)(?![\d,]|x\b|\s*(?:[:：]\s*\d|x\d|px\b|p\d*\b|[kK]\d*\b|fps\b|hz\b|bit\b|mb\b|gb\b))/gi,
 ]
 const ZERO_BASED_IMAGE_TAG_RE = /<image_(\d+)>/gi
 // 1-based explicit video reference tags (avoid matching resolutions/rates like 视频1080p / 视频4K / video 1080p60 / video 2x / video 16:9).

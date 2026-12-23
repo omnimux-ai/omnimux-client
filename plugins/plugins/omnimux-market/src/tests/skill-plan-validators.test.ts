@@ -328,7 +328,7 @@ test('validate_video_replication_plan enforces swaps/adapt, clean/redrawn refs, 
     2,
   )
   assert.equal(
-    mod.lintPromptForModel('Crisp image 1080p, image 4K60, image 2,000px and video 1080p60 / video 2x replay.', { refImageCount: 1, refVideoCount: 1 }).errors.some((e) => e.code === 'prompt-ref-index-out-of-bounds'),
+    mod.lintPromptForModel('Crisp image 1080p, image 4K60, image 2,000px, image 2X upscale and video 1080p60 / video 2x replay.', { refImageCount: 1, refVideoCount: 1 }).errors.some((e) => e.code === 'prompt-ref-index-out-of-bounds'),
     false,
   )
   assert.equal(

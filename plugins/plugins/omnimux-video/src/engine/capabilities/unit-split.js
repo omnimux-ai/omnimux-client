@@ -238,7 +238,10 @@ export async function execute(input, ctx) {
           `clip duration ${effectiveDurationSec.toFixed(1)}s exceeds frame analysis budget (${maxBudgetFrames} frames)`,
         )
       }
-      const totalFallbackFrames = Math.max(shots.length, info.nbFrames > 0 ? info.nbFrames : Math.round(effectiveDurationSec * fps))
+      const capFrames = trimToSeconds !== null
+        ? Math.min(info.nbFrames > 0 ? info.nbFrames : Number.POSITIVE_INFINITY, Math.round(effectiveDurationSec * fps))
+        : (info.nbFrames > 0 ? info.nbFrames : Math.round(effectiveDurationSec * fps))
+      const totalFallbackFrames = Math.max(shots.length, capFrames)
       const { refDur } = resolvePlannedWeights(shots)
       const spans = buildProportionalSpans(totalFallbackFrames, refDur)
       const round3 = (v) => Math.round(v * 1000) / 1000

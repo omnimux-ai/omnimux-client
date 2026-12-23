@@ -35,8 +35,8 @@ export function validate(input) {
   }
   if (hasTargetSec) {
     const v = Number(input.targetDurationSeconds)
-    if (!Number.isFinite(v) || v <= 0) {
-      throw new VideoError('video-invalid-input', 'targetDurationSeconds must be finite > 0')
+    if (!Number.isFinite(v) || v <= 0 || v > 600) {
+      throw new VideoError('video-invalid-input', 'targetDurationSeconds must be finite in (0, 600]')
     }
   }
   if (hasTargetFrames) {
@@ -301,6 +301,9 @@ export async function execute(input, ctx) {
     const targetFrames = input.targetFrames !== undefined && input.targetFrames !== null
       ? Number(input.targetFrames)
       : Math.max(1, Math.round(Number(input.targetDurationSeconds) * fps))
+    if (!Number.isInteger(targetFrames) || targetFrames < 1 || targetFrames > 18000) {
+      throw new VideoError('video-invalid-input', 'derived targetFrames must be an integer in [1, 18000]')
+    }
     const zoomPerSecond = Number(input.zoomPerSecond ?? 0.03)
     const panXPerSecond = Number(input.panXPerSecond ?? 0)
     const panYPerSecond = Number(input.panYPerSecond ?? 0)
@@ -349,6 +352,9 @@ export async function execute(input, ctx) {
   const targetFrames = input.targetFrames !== undefined && input.targetFrames !== null
     ? Number(input.targetFrames)
     : Math.max(1, Math.round(Number(input.targetDurationSeconds) * fps))
+  if (!Number.isInteger(targetFrames) || targetFrames < 1 || targetFrames > 18000) {
+    throw new VideoError('video-invalid-input', 'derived targetFrames must be an integer in [1, 18000]')
+  }
   const targetSeconds = targetFrames / fps
   const requestedMode = input.mode ?? 'smooth'
   const keepAudio = input.keepAudio === true
