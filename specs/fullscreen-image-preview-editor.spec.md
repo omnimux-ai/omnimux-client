@@ -97,10 +97,26 @@
   - 原断言：点击普通生成图片尾卡打开右侧分栏。
   - 变更理由：无全屏宿主场景仍保持打开右侧分栏（行为不变），若挂载宿主则开全屏预览。
   - 新期望证据：保留无宿主分栏断言，在 `fullscreen-image-preview.e2e.test.js` 覆盖有宿主全屏路径。
-- `plugins/plugins/omnimux-viewer/src/media-viewer/media-viewer-composer.test.js` & `plugins/plugins/omnimux-viewer/src/media-viewer/viewer-generation-recovery-3054.test.js` :: `materializeAssetFile` / `handleDirectSubmit` 源码校验
-  - 原断言：直接读取 `MediaViewerTab.jsx` 函数体源码字符串并用 `new Function` 切片执行。
-  - 变更理由：按方案将 `materializeAssetFile` 与直连提交逻辑抽取到共享模块 `direct-submit.js`，供 `MediaViewerTab` 与 `FullscreenImagePreview` 复用（避免逻辑重复）。
-  - 新期望证据：检查目标同步指向 `direct-submit.js`（保留全部安全与失败边界断言），`MediaViewerComposer` 保留 `const rawUrl = activeItemUrl || ''`、`const expectedUrl = isAllowedReferenceUrl(rawUrl) ? rawUrl : ''` 安全校验语句。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/media-viewer-composer.test.js` :: `MediaViewerComposer 模特原图注入增加空 URL 阻断防污染契约`
+  - 原断言：校验 `MediaViewerComposer.jsx` 中精确字符串 `if (!expectedUrl) {`。
+  - 变更理由：全屏预览模式允许将本地 `blob:` 原图作为 `effectiveUrl` 注入 Slot 1 并于提交前物化，分支守卫更新为 `if (!effectiveUrl) {`，但仍保留 `const rawUrl = activeItemUrl || ''` 与 `const expectedUrl = isAllowedReferenceUrl(rawUrl) ? rawUrl : ''` 的严格校验。
+  - 新期望证据：测试断言接受 `if (!effectiveUrl) {` 并继续核验 `expectedUrl` 的 `isAllowedReferenceUrl` 校验与空值清理分支。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/media-viewer-composer.test.js` :: `审秋毫 12 项整改专项闭环验证`
+  - 原断言：直接读取 `MediaViewerTab.jsx` 中的 `materializeAssetFile` 函数体源码字符串进行校验。
+  - 变更理由：`materializeAssetFile` 与直连提交逻辑已抽取到共享模块 `direct-submit.js` 供 `MediaViewerTab` 与 `FullscreenImagePreview` 复用，避免双端逻辑漂移。
+  - 新期望证据：测试改为读取 `direct-submit.js`（及 `MediaViewerTab.jsx` 复用点），保留全部 `asset.type === 'image'` 与 `5MB` 安全边界断言。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/viewer-generation-recovery-3054.test.js` :: `real Tab rejection releases composer lock and retains draft for a subsequent accepted attempt`
+  - 原断言：从 `MediaViewerTab.jsx` 源码切片构造 `handleDirectSubmit` 执行验证。
+  - 变更理由：直连提交流程已抽取至共享模块 `direct-submit.js` 的 `submitDirectMediaGeneration`，`MediaViewerTab.jsx` 与 `FullscreenImagePreview.jsx` 共同调用该函数。
+  - 新期望证据：测试直接导入 `submitDirectMediaGeneration`（注入 `materializeImpl`）验证拒绝后释放锁并保留草稿的完整行为。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/viewer-generation-recovery-3054.test.js` :: `real composer asynchronous double click produces one task and clears only accepted draft`
+  - 原断言：从 `MediaViewerTab.jsx` 源码切片构造 `handleDirectSubmit` 执行验证。
+  - 变更理由：直连提交流程已抽取至共享模块 `direct-submit.js` 的 `submitDirectMediaGeneration`，避免双端实现重复。
+  - 新期望证据：测试直接导入 `submitDirectMediaGeneration` 验证异步双击只产生一个任务且仅清理已接受草稿。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/viewer-generation-recovery-3054.test.js` :: `real composer asynchronous double click produces one task and preserves newer draft`
+  - 原断言：从 `MediaViewerTab.jsx` 源码切片构造 `handleDirectSubmit` 执行验证。
+  - 变更理由：直连提交流程已抽取至共享模块 `direct-submit.js` 的 `submitDirectMediaGeneration`，避免双端实现重复。
+  - 新期望证据：测试直接导入 `submitDirectMediaGeneration` 验证异步双击只产生一个任务且保留提交期间新输入的草稿。
 
 ## 回归验证与双向证伪
 
