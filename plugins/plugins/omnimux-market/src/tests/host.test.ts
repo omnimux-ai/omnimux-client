@@ -97,7 +97,7 @@ test('renderInstall does not print install commands', () => {
   assert.doesNotMatch(text, /skillhub install|curl/)
 })
 
-test('plaza-experts prompt resolves explicit skill requests without dual-search MUST conflict', () => {
+test('plaza-experts prompt forbids proactive role guidance and keeps explicit summon flow', () => {
   const text = PLAZA_PROMPT_LINES.join(' ')
   assert.match(text, /Do NOT proactively/)
   assert.match(text, /MUST NOT call plaza_search or plaza_summon/)
