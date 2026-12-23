@@ -375,6 +375,7 @@ test('command-broker: unpinned mid-flight session switch degrades clip_open to q
   assert.equal(consumed.opens.length, 1)
   assert.equal(consumed.opens[0].requestId, 'req-switch-unpinned')
   assert.equal(consumed.opens[0].view.clip.projectId, 'proj-switch')
+  assert.equal(broker.consumePendingOpens(win).opens.length, 0)
 
   // Pinned windowInstanceId must still fail loudly with EDITOR_NOT_VISIBLE.
   const pinnedPromise = broker.open({
@@ -389,5 +390,31 @@ test('command-broker: unpinned mid-flight session switch degrades clip_open to q
   await assert.rejects(
     () => pinnedPromise,
     (err) => err instanceof ClipDomainError && err.code === 'EDITOR_NOT_VISIBLE',
+  )
+
+  // Unpinned mid-flight session switch with no alive windows left fails cleanly with EDITOR_OFFLINE.
+  win.setViewport({ ...win.getViewport(), sessionId: 'sess-a' })
+  let noAliveWindows = false
+  const offlineBroker = createClipCommandBroker({
+    pollMs: 10,
+    getHubEvents: () => ({
+      getWindows: (sid) => (!noAliveWindows && win.getViewport()?.sessionId === sid ? [win] : []),
+      getAllWindows: () => (!noAliveWindows && win.isAlive() ? [win] : []),
+    }),
+  })
+  t.after(() => offlineBroker.dispose())
+  const offlineSwitchPromise = offlineBroker.open({
+    sessionId: 'sess-a',
+    selector: { projectId: 'proj-switch-offline' },
+    presentation: 'foreground',
+    requestId: 'req-switch-offline',
+    timeoutMs: 2000,
+    resolveTarget: () => ({ projectId: 'proj-switch-offline', mode: 'standalone', title: 'Offline Video', revision: 1 }),
+  })
+  noAliveWindows = true
+  win.setViewport({ ...win.getViewport(), sessionId: 'sess-b' })
+  await assert.rejects(
+    () => offlineSwitchPromise,
+    (err) => err instanceof ClipDomainError && err.code === 'EDITOR_OFFLINE',
   )
 })

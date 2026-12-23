@@ -22,6 +22,7 @@ export function createLiveChannel({ session, storage, native, execute, window, s
   const pending = new Map()
   const inFlight = new Set()
   const handledQueuedOpens = new Set()
+  const deferredVisibleOpens = new Map()
   const handlers = new Map()
   let catalogRegistration = null
   let events
@@ -371,6 +372,15 @@ export function createLiveChannel({ session, storage, native, execute, window, s
     }
   }
 
+  function rememberDeferredVisibleOpen(entry) {
+    if (deferredVisibleOpens.has(entry.requestId)) deferredVisibleOpens.delete(entry.requestId)
+    if (deferredVisibleOpens.size >= 64) {
+      const oldest = deferredVisibleOpens.keys().next().value
+      if (oldest !== undefined) deferredVisibleOpens.delete(oldest)
+    }
+    deferredVisibleOpens.set(entry.requestId, entry)
+  }
+
   async function openQueued({ requestId, sessionId, presentation, view } = {}) {
     const clip = view?.clip
     if (!TOKEN.test(requestId ?? '')
@@ -382,11 +392,18 @@ export function createLiveChannel({ session, storage, native, execute, window, s
       assertProjectId(clip.projectId)
       if (clip.mode === 'canvas' && (!isCanvasClipBinding(clip) || view.workspaceId !== clip.workspaceId)) return
       const isActiveSession = sessionId === activeSessionId()
-      rememberHandledQueuedOpen(requestId)
-      if (presentation !== 'background' && isActiveSession && window.document.visibilityState !== 'hidden') {
-        await open({ requestId, sessionId, view })
+      if (presentation !== 'background' && isActiveSession) {
+        if (window.document.visibilityState !== 'hidden') {
+          deferredVisibleOpens.delete(requestId)
+          // Delegate handledQueuedOpens recording to open() so failed wb.open retries cleanly.
+          await open({ requestId, sessionId, view })
+          return
+        }
+        rememberDeferredVisibleOpen({ requestId, sessionId, presentation, view })
         return
       }
+      deferredVisibleOpens.delete(requestId)
+      rememberHandledQueuedOpen(requestId)
       const sidebar = getBetterSidebar?.()
       if (clip.mode === 'standalone') {
         const tabId = `omnimux-clip:studio:${clip.projectId}`
@@ -494,6 +511,14 @@ export function createLiveChannel({ session, storage, native, execute, window, s
       const hub = events
       const windowId = hub?.getWindowId?.()
       const sessionId = activeSessionId()
+      if (sessionId && sessionId !== 'default' && deferredVisibleOpens.size > 0) {
+        for (const [id, entry] of [...deferredVisibleOpens]) {
+          if (entry.sessionId !== sessionId || window.document.visibilityState !== 'hidden') {
+            deferredVisibleOpens.delete(id)
+            void openQueued(entry)
+          }
+        }
+      }
       if (!windowId || !sessionId || sessionId === 'default') return
       const stillConnected = () => active && window.__omnimuxHubEvents === hub
         && hub.getWindowId() === windowId && activeSessionId() === sessionId
@@ -575,6 +600,7 @@ export function createLiveChannel({ session, storage, native, execute, window, s
       active = false
       presence.clear()
       native.clearShadowDrafts?.()
+      deferredVisibleOpens.clear()
       clearTimeout(pulseTimer)
       window.clearInterval(interval)
       stopContext()

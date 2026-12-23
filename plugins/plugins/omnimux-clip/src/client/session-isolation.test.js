@@ -301,6 +301,51 @@ test('live-channel + editor-session: background open-queued never calls wb.open 
   })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(wbOpenCalls, 3, 'successful wb.open must deduplicate subsequent open-queued')
+
+  // open-queued -> open() returning false must NOT poison requestId
+  wbReturn = false
+  listeners.get('omnimux:clip:open-queued')({
+    payload: {
+      requestId: 'req-queued-retry',
+      sessionId: 'sess-a',
+      presentation: 'foreground',
+      view: { clip: { mode: 'standalone', projectId: 'proj-a-qretry', title: 'QRetry', sessionId: 'sess-a' } },
+    },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(wbOpenCalls, 4)
+  wbReturn = true
+  listeners.get('omnimux:clip:open-queued')({
+    payload: {
+      requestId: 'req-queued-retry',
+      sessionId: 'sess-a',
+      presentation: 'foreground',
+      view: { clip: { mode: 'standalone', projectId: 'proj-a-qretry', title: 'QRetry', sessionId: 'sess-a' } },
+    },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(wbOpenCalls, 5, 'open-queued whose wb.open returned false must remain retryable')
+
+  // Foreground open-queued arriving while active window is hidden defers cleanly until visible
+  win.document.visibilityState = 'hidden'
+  listeners.get('omnimux:clip:open-queued')({
+    payload: {
+      requestId: 'req-hidden-fg-canvas',
+      sessionId: 'sess-a',
+      presentation: 'foreground',
+      view: {
+        workspaceId: 'ws_demo',
+        clip: { mode: 'canvas', workspaceId: 'ws_demo', nodeId: 'node-hidden', projectId: 'clip_hidden_fg', sessionId: 'sess-a' },
+      },
+    },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(wbOpenCalls, 5, 'hidden active window must defer foreground open-queued instead of firing immediately')
+  assert.equal(stage.getSnapshot('sess-a'), false)
+  win.document.visibilityState = 'visible'
+  await channel.renew()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(wbOpenCalls, 6, 'deferred foreground open-queued must flush once window becomes visible')
 })
 
 test('editor-session: selectStudioProject and new project do not snap back on tabs opened with meta.clip', async (t) => {
