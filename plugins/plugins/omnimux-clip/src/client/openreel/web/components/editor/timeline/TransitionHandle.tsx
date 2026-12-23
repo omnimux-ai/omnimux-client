@@ -133,7 +133,7 @@ export const TransitionHandle: React.FC<TransitionHandleProps> = ({
 
   return (
     <div
-      className="absolute top-0 bottom-0 z-30 flex items-center pointer-events-none"
+      className="absolute top-0 bottom-0 z-30 flex items-center -translate-x-1/2 pointer-events-none"
       style={{ left: centerX }}
     >
       <DropdownMenu
@@ -172,7 +172,6 @@ export const TransitionHandle: React.FC<TransitionHandleProps> = ({
             style={{
               width: BADGE_SIZE,
               height: transition ? 34 : 18,
-              marginLeft: -(BADGE_SIZE / 2),
             }}
           >
             {transition ? <X size={12} /> : <Plus size={12} />}

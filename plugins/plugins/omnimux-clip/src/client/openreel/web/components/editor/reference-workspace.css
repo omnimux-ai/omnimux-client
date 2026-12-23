@@ -730,7 +730,7 @@
 .workspace-preview-header .workspace-preview-options {
   flex-shrink: 0;
 }
-@media (max-width: 1100px) {
+@container clip-stage (max-width: 1100px) {
   /* The sequence name yields to the monitor controls; the timeline tab still shows it. */
   .workspace-preview-header > span {
     display: none;
@@ -913,8 +913,11 @@
   .workspace-preview-controls [data-preview-transport] {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: 24px 48px;
-    height: 80px;
+    grid-template-rows: auto auto;
+    height: auto;
+    min-height: 76px;
+    padding: 6px 10px;
+    gap: 4px 8px;
   }
   .workspace-preview-controls [data-preview-timecode] {
     grid-column: 1 / -1;
@@ -1122,13 +1125,17 @@
     gap: 4px;
   }
 }
-@media (max-width: 1100px) {
+@container clip-stage (min-width: 560px) and (max-width: 1100px) {
   .editor-compact .workspace-preview-controls [data-preview-timecode] input {
-    font-size: 13px;
-    width: 100px;
+    font-size: 14px;
+    width: calc(11ch + 0.6em);
+    min-width: 108px;
   }
   .editor-compact .workspace-preview-controls [data-preview-transport] {
     display: flex;
+    align-items: center;
+    height: auto;
+    min-height: 48px;
   }
   .editor-compact .workspace-preview-controls [data-preview-tools] {
     grid-column: auto;
@@ -1448,7 +1455,7 @@
   flex-shrink: 1;
   min-width: 48px;
 }
-@media (max-width: 1100px) {
+@container clip-stage (max-width: 1100px) {
   /* The track / clip count gives its room to the zoom slider so neither runs off the panel. */
   .workspace-timeline-summary {
     display: none;
@@ -1574,6 +1581,40 @@ button.workspace-track-badge:hover {
 }
 .workspace-time-ruler {
   font-family: ui-monospace, monospace;
+}
+.workspace-timeline-marker-strip {
+  box-sizing: border-box;
+  display: flex;
+  flex-shrink: 0;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--border);
+}
+.workspace-timeline-marker-strip-header {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-right: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 10px;
+  font-weight: 500;
+  flex-shrink: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.workspace-timeline-marker-strip-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.workspace-timeline-marker-pill {
+  box-sizing: border-box;
+}
+.workspace-timeline-marker-pill .workspace-timeline-marker-remove {
+  min-width: 0;
+  min-height: 0;
 }
 .workspace-timeline-range-actions {
   height: 100%;
@@ -3308,13 +3349,15 @@ button.workspace-track-badge:hover {
     font-size: 11px;
   }
   .workspace-preview-controls {
-    height: 102px;
+    height: auto;
+    min-height: 102px;
     padding: 8px 8px 0;
   }
   .workspace-preview-controls [data-preview-transport] {
     display: grid;
     grid-template-columns: 1fr auto;
-    height: 84px;
+    height: auto;
+    min-height: 84px;
     gap: 0 4px;
   }
   .workspace-preview-controls [data-preview-timecode] {
