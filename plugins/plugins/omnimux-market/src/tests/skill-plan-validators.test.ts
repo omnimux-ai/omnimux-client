@@ -284,21 +284,147 @@ test('validate_video_replication_plan enforces swaps/adapt, clean/redrawn refs, 
   }
   assert.equal(mod.validateVideoReplicationPlan(shortPlan).warnings.some((w) => w.code === 'short-unit-unstable'), true)
 
-  // Direct lintPromptForModel checks
-  const s25Remix = mod.lintPromptForModel('@图片1 替换原瓶子', { model: 'seedance-2.5', strategy: 'remix', refImageCount: 1 })
-  assert.equal(s25Remix.warnings.some((w) => w.code === 'prompt-seedance-edit-trigger-word'), true)
-  const s25Edit = mod.lintPromptForModel('@图片1 替换原瓶子', { model: 'seedance-2.5', strategy: 'edit', refImageCount: 1 })
-  assert.equal(s25Edit.warnings.some((w) => w.code === 'prompt-seedance-edit-trigger-word'), false)
-  const s25Len = mod.lintPromptForModel('中'.repeat(505), { model: 'seedance-2.5' })
-  assert.equal(s25Len.warnings.some((w) => w.code === 'prompt-model-length-exceeded'), true)
+  // Direct lintPromptForModel checks (dot and hyphen catalog IDs, false positives, case/zero-index guards, <d> linear strip)
+  for (const modelId of ['seedance-2.5', 'seedance-2-5', 'seedance-2-5-720p']) {
+    const s25Remix = mod.lintPromptForModel('@图片1 替换原瓶子', { model: modelId, strategy: 'remix', refImageCount: 1 })
+    assert.equal(s25Remix.warnings.some((w) => w.code === 'prompt-seedance-edit-trigger-word'), true, `expected warn for ${modelId}`)
+    const s25Frames = mod.lintPromptForModel('换成新商品外观', { model: modelId, strategy: 'frames' })
+    assert.equal(s25Frames.warnings.some((w) => w.code === 'prompt-seedance-edit-trigger-word'), true, `expected frames warn for ${modelId}`)
+    const s25Edit = mod.lintPromptForModel('@图片1 替换原瓶子', { model: modelId, strategy: 'edit', refImageCount: 1 })
+    assert.equal(s25Edit.warnings.some((w) => w.code === 'prompt-seedance-edit-trigger-word'), false, `expected no warn on edit for ${modelId}`)
+    const s25Len = mod.lintPromptForModel('中'.repeat(505), { model: modelId })
+    assert.equal(s25Len.warnings.some((w) => w.code === 'prompt-model-length-exceeded'), true, `expected length warn for ${modelId}`)
+  }
+
+  for (const modelId of ['seedance-2.0', 'seedance-2-0', 'seedance-2-0-fast']) {
+    const s20Sec = mod.lintPromptForModel('镜头1（3s）：推近。', { model: modelId })
+    assert.equal(s20Sec.errors.some((e) => e.code === 'prompt-seedance20-forbid-seconds'), true, `expected seconds err for ${modelId}`)
+    const s20Len = mod.lintPromptForModel('中'.repeat(505), { model: modelId })
+    assert.equal(s20Len.warnings.some((w) => w.code === 'prompt-model-length-exceeded'), true, `expected length warn for ${modelId}`)
+  }
+
+  // False-positive regression: compounds, resolutions, aspect ratios must not trigger out-of-bounds
+  const noFalsePos = mod.lintPromptForModel(
+    '展示截图3、构图2、地图3，导出视频1080p 与视频4K，保持 image 16:9 画幅。',
+    { refImageCount: 0, refVideoCount: 0, expectedShotCount: 1 },
+  )
+  assert.equal(noFalsePos.errors.length, 0, JSON.stringify(noFalsePos.errors))
+
+  // Case-insensitivity, 0-based <IMAGE_K>, and 1-based index 0 rejections
+  assert.equal(
+    mod.lintPromptForModel('@image3 with @video2 and @element3', { refImageCount: 1, refVideoCount: 1 }).errors.filter((e) => e.code === 'prompt-ref-index-out-of-bounds').length,
+    2,
+  )
+  assert.equal(
+    mod.lintPromptForModel('<image_1> closeup', { refImageCount: 1 }).errors.some((e) => e.code === 'prompt-ref-index-out-of-bounds'),
+    true,
+  )
+  assert.equal(
+    mod.lintPromptForModel('<image_0> closeup', { refImageCount: 1 }).errors.some((e) => e.code === 'prompt-ref-index-out-of-bounds'),
+    false,
+  )
+  assert.equal(
+    mod.lintPromptForModel('@图片0 与 @视频0', { refImageCount: 2, refVideoCount: 2 }).errors.filter((e) => e.code === 'prompt-ref-index-out-of-bounds').length,
+    2,
+  )
+  assert.equal(
+    mod.lintPromptForModel('shot 2 reveals bottle', { expectedShotCount: 1 }).errors.some((e) => e.code === 'prompt-shot-count-mismatch'),
+    true,
+  )
 
   const klingRes = mod.lintPromptForModel('Masterpiece 8k product reveal', { model: 'kling-4.0' })
   assert.equal(klingRes.warnings.some((w) => w.code === 'prompt-abstract-quality-buzzword'), true)
 
   const veoCjkBody = mod.lintPromptForModel('镜头缓慢推近桌面的不锈钢保温杯并停留三秒', { model: 'veo-3.1' })
   assert.equal(veoCjkBody.warnings.some((w) => w.code === 'prompt-model-prefers-english'), true)
+  const runwayCjkBody = mod.lintPromptForModel('镜头缓慢推近桌面的不锈钢保温杯并停留三秒', { model: 'runway-gen-4.5' })
+  assert.equal(runwayCjkBody.warnings.some((w) => w.code === 'prompt-model-prefers-english'), true)
   const veoQuotedCjk = mod.lintPromptForModel('Medium close-up presenter says "这个保温杯能保冷一整天" while smiling.', { model: 'veo-3.1' })
   assert.equal(veoQuotedCjk.warnings.some((w) => w.code === 'prompt-model-prefers-english'), false)
+  const veoDTag = mod.lintPromptForModel('Medium close-up <d>你好世界，欢迎来到直播间看这个保温杯</d> smiling.', { model: 'veo-3.1' })
+  assert.equal(veoDTag.warnings.some((w) => w.code === 'prompt-model-prefers-english'), false)
+  // Unmatched <d> tags must not hang or blow up
+  const unmatchedD = mod.lintPromptForModel(`${'<d>'.repeat(2000)} clean english prompt`, { model: 'veo-3.1' })
+  assert.equal(Array.isArray(unmatchedD.warnings), true)
+
+  // Partial generationUnits coverage, motion-drive video ref slot, overlayAnchors, invalid unit limits, non-contiguous adapt span, b-roll depth bypass
+  const edgePlan = {
+    schemaVersion: 1,
+    targetModel: 'seedance-2-0',
+    source: { referenceKind: 'local-video', durationSec: 12, aspectRatio: '9:16' },
+    targetProduct: { name: 'Tumbler', confirmedFacts: [], forbiddenClaims: ['OldBrand'] },
+    swaps: [{ from: 'Old Mug', to: 'New Tumbler' }],
+    adapt: [{ atSec: 6.0, adaptedAction: 'Hold cleanly' }],
+    shots: [
+      {
+        id: 's1',
+        startSec: 0,
+        endSec: 4,
+        route: 'b-roll',
+        productionClass: 'bad-class',
+        usesSourceReference: true,
+        usesDepthDrive: true,
+        forbidMouthMovement: true,
+        characterIds: ['a'],
+        sceneId: 'sc1',
+        overlayAnchors: [{ kind: 'bad-kind', text: 'OldBrand {{todo}}' }],
+        prompt: 'Clean product shot.',
+      },
+      {
+        id: 's2',
+        startSec: 4,
+        endSec: 8,
+        route: 'motion-drive',
+        references: ['driver.mp4'],
+        prompt: '镜头1（3s）：@Video2 drives dancer.',
+      },
+      {
+        id: 's3',
+        startSec: 8,
+        endSec: 12,
+        route: 'still-motion',
+        characterIds: ['b'],
+        sceneId: 'sc2',
+      },
+    ],
+    generationUnits: [
+      {
+        id: 'G1',
+        shotIds: ['s1', 's3'],
+        strategy: 'frames',
+        prompt: 'Two shots with unit limit checks.',
+        refImageCount: -2,
+        maxRefImages: -1,
+        maxRefVideoSec: Number.NaN,
+        maxHardcutSec: -5,
+      },
+      {
+        id: 'G1',
+        shotIds: [],
+        strategy: 'bad-strategy',
+        prompt: '',
+      },
+    ],
+    qaCheckpointsSec: [1, 6, 11],
+  }
+  const edgeRes = mod.validateVideoReplicationPlan(edgePlan)
+  const edgeErrs = new Set(edgeRes.errors.map((e) => e.code))
+  const edgeWarns = new Set(edgeRes.warnings.map((w) => w.code))
+  for (const code of [
+    'invalid-production-class',
+    'stale-unredrawn-source-frame',
+    'invalid-overlay-anchor',
+    'prompt-seedance20-forbid-seconds',
+    'prompt-ref-index-out-of-bounds',
+    'invalid-unit-limit',
+    'duplicate-unit-id',
+    'missing-unit-shots',
+    'invalid-unit-strategy',
+    'missing-unit-prompt',
+  ]) {
+    assert.equal(edgeErrs.has(code), true, `expected edge error ${code}, got ${[...edgeErrs].join(',')}`)
+  }
+  assert.equal(edgeWarns.has('adapt-time-unmapped'), true, `expected adapt-time-unmapped for non-contiguous unit span, got ${[...edgeWarns].join(',')}`)
 
   // CLI exit codes
   const dir = mkdtempSync(join(tmpdir(), 'omx-vid-p1-'))

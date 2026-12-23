@@ -19,7 +19,7 @@
 
 1. **换主体必先重绘（防中段变形）**：只要声明了 `swaps` 且镜头使用原片帧作参考（`usesSourceReference: true`），必须先用 `omnimux_image_submit` 把新主体画进干净无字幕的首帧（`redrawnFirstFrame`）；跨镜复现同一角色时，把首镜生成的定妆帧作为后续镜头基准参考图，禁止直接拿含原主体的源帧去生视频。
 2. **剪辑镜头与生成单元解耦（`generationUnits`）**：
-   - 将同场景、同角色且连续的 AI 镜头合并进同一个 `generationUnits` 条目一次生成，降低跨镜漂移与调用次数；单单元连续硬切建议控制在 8 至 10 秒以内（`maxHardcutSec`），且总时长不得超过 `omnimux_models_list` 返回的 `maxRefVideoSec`。
+   - 将同场景、同角色且连续的 AI 镜头合并进同一个 `generationUnits` 条目一次生成，降低跨镜漂移与调用次数；单单元连续硬切建议控制在 8 至 10 秒以内（`maxHardcutSec`），且总时长不得超过根据 `omnimux_models_list` 返回的 `totalMaxDurationSec` 填入的 `maxRefVideoSec`。
    - 每个 `shotId` 只能归属一个生成单元并严格按时间顺序排列；包含 3 个以上无共享角色且跨场景跳切的离散蒙太奇镜头时，不要塞进无时间戳的 `keyframes` 多图池，改用逐镜 `frames` 锁首尾帧或 `edit`。
    - 有 `adapt[]` 动作改写条目时，确认其 `atSec` 唯一落入对应生成单元时间窗并写入该单元提示词。
 

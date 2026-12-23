@@ -57,7 +57,7 @@
       "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["id", "startSec", "endSec", "route", "prompt"],
+        "required": ["id", "startSec", "endSec", "route"],
         "properties": {
           "id": { "type": "string", "minLength": 1 },
           "startSec": { "type": "number", "minimum": 0 },

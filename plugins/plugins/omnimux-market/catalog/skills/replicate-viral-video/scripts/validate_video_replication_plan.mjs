@@ -31,6 +31,7 @@ const VALID_PRODUCTION_CLASSES = new Set([
   'static-hold',
 ])
 const VALID_UNIT_STRATEGIES = new Set(['remix', 'edit', 'keyframes', 'frames', 'text', 'motion-drive'])
+const VALID_OVERLAY_KINDS = new Set(['subtitle', 'huazi', 'title', 'sticker', 'badge'])
 const AI_GENERATION_ROUTES = new Set(['talking-head', 'b-roll', 'motion-drive'])
 const PROMPT_OPTIONAL_ROUTES = new Set(['product-real', 'still-motion'])
 const REAL_MATERIAL_CLASSES = new Set(['screen-capture', 'film-footage'])
@@ -40,28 +41,32 @@ const PERSON_MENTION_RE = /\b(?:person|model|creator|host|woman|man|girl|boy|han
 const NO_TALKING_GUARD_RE = /(?:\b(?:no\s+(?:talking|speaking|speech|lip|mouth)|silent|mouth\s+closed|without\s+speaking)\b|禁止张嘴|不张嘴|无口播|闭口|静音)/i
 const NEGATION_RE = /(?:\b(?:no|not|never|avoid|forbid|forbidden|without|zero|do\s+not|don['’]t)\b|禁止|严禁|不得|不要|不出现|不含|切勿)/i
 
+// 1-based explicit image reference tags (avoid matching compounds like 截图3/构图2/地图3 or aspect ratios like "image 16:9").
 const IMAGE_TAG_RES = [
-  /@图片(\d+)/g,
-  /@Image(\d+)/g,
-  /@Element(\d+)/g,
-  /@Subject(\d+)/g,
-  /(?<![@<])图片(\d+)/g,
-  /(?<![@<])图(\d+)/g,
-  /\b[Ii]mage\s+(\d+)\b/g,
+  /@图片(\d+)(?!\d)/g,
+  /@image\s*(\d+)(?!\d|\s*(?:[:：]|x\d|px\b))/gi,
+  /@element\s*(\d+)\b/gi,
+  /@subject\s*(\d+)\b/gi,
+  /(?<![@<\p{Script=Han}])图片\s*(\d+)(?!\d|\s*(?:[:：]|x\d|px\b|p\b|[kK]\b)|\.)/gu,
+  /(?<![@<\p{Script=Han}a-zA-Z0-9])图(\d+)(?!\d|\s*(?:[:：]|x\d|px\b|p\b|[kK]\b)|\.)/gu,
+  /\bimage\s+(\d+)(?!\d|\s*(?:[:：]|x\d|px\b))/gi,
 ]
-const ZERO_BASED_IMAGE_TAG_RE = /<IMAGE_(\d+)>/g
+const ZERO_BASED_IMAGE_TAG_RE = /<image_(\d+)>/gi
+// 1-based explicit video reference tags (avoid matching resolutions like 视频1080p / 视频4K or ratios like video 16:9).
 const VIDEO_TAG_RES = [
-  /@视频(\d+)/g,
-  /@Video(\d+)/g,
-  /(?<![@<])视频(\d+)/g,
-  /\b[Vv]ideo\s+(\d+)\b/g,
+  /@视频(\d+)(?!\d)/g,
+  /@video\s*(\d+)(?!\d|\s*(?:[:：]|p\b|[kK]\b|fps\b|x\d))/gi,
+  /(?<![@<\p{Script=Han}])视频(\d+)(?!\d|\s*(?:[:：]|p\b|[kK]\b|fps\b|x\d))/gu,
+  /\bvideo\s+(\d+)(?!\d|\s*(?:[:：]|p\b|[kK]\b|fps\b|x\d))/gi,
 ]
 const SHOT_NUM_RES = [
-  /\[Shot\s+(\d+)\]/g,
+  /\[shot\s+(\d+)\]/gi,
   /镜头\s*(\d+)/g,
   /第\s*(\d+)\s*个镜头/g,
-  /\bShot\s+(\d+)\b/g,
+  /\bshot\s+(\d+)\b/gi,
 ]
+const SEEDANCE_25_RE = /^seedance[-_]?2[._-]5(?:\b|[-_])/i
+const SEEDANCE_20_RE = /^seedance[-_]?2[._-]0(?:\b|[-_])/i
 const SEEDANCE_EDIT_TRIGGER_RE = /编辑视频|增加|加上|删除|去掉|修改|替换|改成|换成|延长|延续|续写/
 const SEEDANCE20_SECONDS_RE = /镜头\s*\d+\s*[（(]\s*\d|从\s*\d+(?:\.\d+)?\s*秒起/
 const KLING_BUZZWORD_RE = /\b(?:premium look|masterpiece|8k|best quality|cinematic masterpiece)\b/i
@@ -73,6 +78,14 @@ function isRecord(v) {
 
 function nonEmptyString(v) {
   return typeof v === 'string' && v.trim().length > 0
+}
+
+function isNonNegInt(v) {
+  return Number.isInteger(v) && v >= 0
+}
+
+function isPosFinite(v) {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0
 }
 
 function escapeRegExp(v) {
@@ -101,16 +114,45 @@ function countCjk(text) {
   return (text.match(CJK_RE) || []).length
 }
 
-function maxCapturedIndex(text, regexes) {
-  let maxIdx = 0
+/**
+ * Strip matched `<d>...</d>` spans linearly (avoids quadratic backtracking on unmatched `<d>` tags)
+ * plus quoted dialogue spans so English-body model checks keep quoted dialogue intact.
+ */
+function stripQuotedDialogue(text) {
+  let out = ''
+  let pos = 0
+  while (pos < text.length) {
+    const open = text.indexOf('<d>', pos)
+    if (open === -1) {
+      out += text.slice(pos)
+      break
+    }
+    const close = text.indexOf('</d>', open + 3)
+    if (close === -1) {
+      out += text.slice(pos)
+      break
+    }
+    out += text.slice(pos, open)
+    pos = close + 4
+  }
+  return out.replace(/"[^"]*"|“[^”]*”|「[^」]*」/g, '')
+}
+
+function collectCapturedIndices(text, regexes) {
+  const indices = []
   for (const base of regexes) {
     const re = new RegExp(base.source, base.flags)
     for (const match of text.matchAll(re)) {
       const idx = Number.parseInt(match[1], 10)
-      if (Number.isFinite(idx) && idx > maxIdx) maxIdx = idx
+      if (Number.isFinite(idx)) indices.push(idx)
     }
   }
-  return maxIdx
+  return indices
+}
+
+function maxCapturedIndex(text, regexes) {
+  const indices = collectCapturedIndices(text, regexes)
+  return indices.length > 0 ? Math.max(...indices) : 0
 }
 
 /**
@@ -129,19 +171,24 @@ export function lintPromptForModel(text, options = {}) {
 
   const model = typeof options.model === 'string' ? options.model.trim().toLowerCase() : ''
   const strategy = typeof options.strategy === 'string' ? options.strategy.trim().toLowerCase() : ''
-  const refImageCount = Number.isInteger(options.refImageCount) && options.refImageCount >= 0
-    ? options.refImageCount
-    : undefined
-  const refVideoCount = Number.isInteger(options.refVideoCount) && options.refVideoCount >= 0
-    ? options.refVideoCount
-    : undefined
+  const refImageCount = isNonNegInt(options.refImageCount) ? options.refImageCount : undefined
+  const refVideoCount = isNonNegInt(options.refVideoCount) ? options.refVideoCount : undefined
   const expectedShotCount = Number.isInteger(options.expectedShotCount) && options.expectedShotCount >= 1
     ? options.expectedShotCount
     : undefined
 
-  // Reference image tag bounds
+  // 1-based image reference tag bounds (flag index 0 as invalid too)
+  const oneBasedImgIndices = collectCapturedIndices(body, IMAGE_TAG_RES)
+  if (oneBasedImgIndices.some((idx) => idx === 0)) {
+    errors.push(makeProblem(
+      'prompt-ref-index-out-of-bounds',
+      at,
+      'prompt uses 1-based image tag index 0 (valid 1-based indices start at 1)',
+      'Start 1-based image tags at 1 (only <IMAGE_0> syntax is 0-based).',
+    ))
+  }
   if (refImageCount !== undefined) {
-    let maxImg = maxCapturedIndex(body, IMAGE_TAG_RES)
+    let maxImg = oneBasedImgIndices.length > 0 ? Math.max(...oneBasedImgIndices) : 0
     const zeroRe = new RegExp(ZERO_BASED_IMAGE_TAG_RE.source, ZERO_BASED_IMAGE_TAG_RE.flags)
     for (const match of body.matchAll(zeroRe)) {
       const idx = Number.parseInt(match[1], 10) + 1
@@ -157,9 +204,18 @@ export function lintPromptForModel(text, options = {}) {
     }
   }
 
-  // Reference video tag bounds
+  // 1-based video reference tag bounds (flag index 0 as invalid too)
+  const videoIndices = collectCapturedIndices(body, VIDEO_TAG_RES)
+  if (videoIndices.some((idx) => idx === 0)) {
+    errors.push(makeProblem(
+      'prompt-ref-index-out-of-bounds',
+      at,
+      'prompt uses 1-based video tag index 0 (valid indices start at 1)',
+      'Start video reference indices at 1.',
+    ))
+  }
   if (refVideoCount !== undefined) {
-    const maxVid = maxCapturedIndex(body, VIDEO_TAG_RES)
+    const maxVid = videoIndices.length > 0 ? Math.max(...videoIndices) : 0
     if (maxVid > refVideoCount) {
       errors.push(makeProblem(
         'prompt-ref-index-out-of-bounds',
@@ -170,23 +226,30 @@ export function lintPromptForModel(text, options = {}) {
     }
   }
 
-  // Multi-shot count parity
-  if (expectedShotCount !== undefined && expectedShotCount > 1) {
+  // Multi-shot count parity (also catches single-shot prompts numbering Shot 2+)
+  if (expectedShotCount !== undefined) {
     const maxShotNum = maxCapturedIndex(body, SHOT_NUM_RES)
-    if (maxShotNum > 0 && maxShotNum !== expectedShotCount) {
+    if (expectedShotCount > 1 && maxShotNum > 0 && maxShotNum !== expectedShotCount) {
       errors.push(makeProblem(
         'prompt-shot-count-mismatch',
         at,
         `prompt numbers up to shot ${maxShotNum}, but generation unit contains ${expectedShotCount} shot(s)`,
         `Align shot numbering in the prompt to cover exactly ${expectedShotCount} shots.`,
       ))
+    } else if (expectedShotCount === 1 && maxShotNum > 1) {
+      errors.push(makeProblem(
+        'prompt-shot-count-mismatch',
+        at,
+        `single-shot prompt numbers up to shot ${maxShotNum}`,
+        'Remove extra shot numbering or merge the additional shots into a multi-shot generation unit.',
+      ))
     }
   }
 
   const cjkLen = countCjk(body)
 
-  // Seedance 2.5 dialect checks
-  if (/^seedance[-_]?2\.5/i.test(model)) {
+  // Seedance 2.5 dialect checks (matches both seedance-2.5 and catalog seedance-2-5*)
+  if (SEEDANCE_25_RE.test(model)) {
     if (cjkLen > 500) {
       warnings.push(makeProblem(
         'prompt-model-length-exceeded',
@@ -195,7 +258,11 @@ export function lintPromptForModel(text, options = {}) {
         'Trim redundant appearance descriptions (keep them in the reference frame) to stay within 500 CJK characters.',
       ))
     }
-    const usesRefs = (refImageCount ?? 0) > 0 || (refVideoCount ?? 0) > 0 || strategy === 'remix' || strategy === 'keyframes'
+    const usesRefs = (refImageCount ?? 0) > 0
+      || (refVideoCount ?? 0) > 0
+      || strategy === 'remix'
+      || strategy === 'keyframes'
+      || strategy === 'frames'
     if (usesRefs && strategy !== 'edit') {
       const hit = body.match(SEEDANCE_EDIT_TRIGGER_RE)
       if (hit) {
@@ -209,8 +276,8 @@ export function lintPromptForModel(text, options = {}) {
     }
   }
 
-  // Seedance 2.0 dialect checks
-  if (/^seedance[-_]?2\.0/i.test(model)) {
+  // Seedance 2.0 dialect checks (matches both seedance-2.0 and catalog seedance-2-0*)
+  if (SEEDANCE_20_RE.test(model)) {
     if (cjkLen > 500) {
       warnings.push(makeProblem(
         'prompt-model-length-exceeded',
@@ -245,7 +312,7 @@ export function lintPromptForModel(text, options = {}) {
 
   // Veo / Runway English body preference (exempt quoted dialogue)
   if (/^(?:veo|runway)/i.test(model)) {
-    const stripped = body.replace(/<d>[\s\S]*?<\/d>|"[^"]*"|“[^”]*”|「[^」]*」/g, '')
+    const stripped = stripQuotedDialogue(body)
     const strippedCjk = countCjk(stripped)
     const strippedLen = stripped.replace(/\s+/g, '').length
     if (strippedCjk >= 6 && strippedLen > 0 && strippedCjk / strippedLen > 0.15) {
@@ -293,7 +360,7 @@ export function validateVideoReplicationPlan(plan) {
     if (!VALID_REF_KINDS.has(src.referenceKind)) {
       errors.push(makeProblem('invalid-reference-kind', 'source.referenceKind', `invalid referenceKind ${JSON.stringify(src.referenceKind)}`, 'Use one of: inspiration, local-video, url.'))
     }
-    if (typeof src.durationSec !== 'number' || !Number.isFinite(src.durationSec) || src.durationSec <= 0) {
+    if (!isPosFinite(src.durationSec)) {
       errors.push(makeProblem('invalid-duration', 'source.durationSec', 'source.durationSec must be a positive number', 'Measure exact reference seconds via video_process(media_metadata).'))
     } else {
       refDuration = src.durationSec
@@ -351,7 +418,7 @@ export function validateVideoReplicationPlan(plan) {
   let totalEndSec = 0
   const shotById = new Map()
   const shotOrder = new Map()
-  const hasGenerationUnits = Array.isArray(plan.generationUnits) && plan.generationUnits.length > 0
+  const validShots = []
   if (!Array.isArray(shots) || shots.length === 0) {
     errors.push(makeProblem('missing-shots', 'shots', 'shots must be a non-empty array', 'Add at least one shot entry with id, startSec, endSec, route, and prompt.'))
   } else {
@@ -372,10 +439,11 @@ export function validateVideoReplicationPlan(plan) {
         seenIds.add(s.id)
         shotById.set(s.id, s)
         shotOrder.set(s.id, i)
+        validShots.push({ shot: s, at })
       }
 
       const startValid = typeof s.startSec === 'number' && Number.isFinite(s.startSec) && s.startSec >= 0
-      const endValid = typeof s.endSec === 'number' && Number.isFinite(s.endSec) && s.endSec > 0
+      const endValid = isPosFinite(s.endSec)
       if (!startValid || !endValid || s.endSec <= s.startSec) {
         errors.push(makeProblem('invalid-shot-timing', at, 'startSec >= 0 and endSec > startSec are required', 'Use measured timestamps with endSec > startSec.'))
       } else {
@@ -442,7 +510,8 @@ export function validateVideoReplicationPlan(plan) {
         ))
       }
 
-      if (hasSwaps && s.usesSourceReference === true && AI_GENERATION_ROUTES.has(s.route) && !nonEmptyString(s.redrawnFirstFrame) && s.usesDepthDrive !== true) {
+      const depthBypassAllowed = s.route === 'motion-drive' && s.usesDepthDrive === true
+      if (hasSwaps && s.usesSourceReference === true && AI_GENERATION_ROUTES.has(s.route) && !nonEmptyString(s.redrawnFirstFrame) && !depthBypassAllowed) {
         errors.push(makeProblem(
           'stale-unredrawn-source-frame',
           `${at}.redrawnFirstFrame`,
@@ -451,20 +520,32 @@ export function validateVideoReplicationPlan(plan) {
         ))
       }
 
+      if (s.overlayAnchors !== undefined) {
+        if (!Array.isArray(s.overlayAnchors)) {
+          errors.push(makeProblem('invalid-overlay-anchors', `${at}.overlayAnchors`, 'overlayAnchors must be an array', 'Provide an array of { kind, text, anchorLine?, persistent? } entries.'))
+        } else {
+          for (let k = 0; k < s.overlayAnchors.length; k += 1) {
+            const ov = s.overlayAnchors[k]
+            const ovAt = `${at}.overlayAnchors[${k}]`
+            if (!isRecord(ov) || !VALID_OVERLAY_KINDS.has(ov.kind) || !nonEmptyString(ov.text)) {
+              errors.push(makeProblem(
+                'invalid-overlay-anchor',
+                ovAt,
+                'each overlayAnchor requires a valid kind and non-empty text',
+                `Use kind in [${[...VALID_OVERLAY_KINDS].join(', ')}] and a non-empty text string.`,
+              ))
+              continue
+            }
+            if (UNRESOLVED_PLACEHOLDER_RE.test(ov.text) || (typeof ov.anchorLine === 'string' && UNRESOLVED_PLACEHOLDER_RE.test(ov.anchorLine))) {
+              errors.push(makeProblem('unresolved-placeholder', ovAt, 'overlayAnchor contains unresolved {{...}} placeholder', 'Replace placeholders with concrete overlay copy or anchor line text.'))
+            }
+            checkForbiddenClaims(ov.text, forbiddenClaims, `${ovAt}.text`, errors)
+          }
+        }
+      }
+
       checkForbiddenClaims(promptText, forbiddenClaims, `${at}.prompt`, errors)
       checkForbiddenClaims(speechText, forbiddenClaims, `${at}.speechText`, errors)
-
-      if (targetModel && !hasGenerationUnits && nonEmptyString(promptText)) {
-        const lintRes = lintPromptForModel(promptText, {
-          model: targetModel,
-          strategy: s.route === 'motion-drive' ? 'motion-drive' : undefined,
-          refImageCount: Array.isArray(s.references) ? s.references.length : undefined,
-          expectedShotCount: 1,
-          at: `${at}.prompt`,
-        })
-        errors.push(...lintRes.errors)
-        warnings.push(...lintRes.warnings)
-      }
     }
   }
 
@@ -503,13 +584,13 @@ export function validateVideoReplicationPlan(plan) {
   }
 
   // Generation units validation
+  const assignedShots = new Map()
   if (plan.generationUnits !== undefined) {
     if (!Array.isArray(plan.generationUnits)) {
       errors.push(makeProblem('invalid-generation-units', 'generationUnits', 'generationUnits must be an array', 'Provide an array of generation unit definitions matching schemas/video-replication-plan.schema.json.'))
     } else {
       const seenUnitIds = new Set()
-      const assignedShots = new Map()
-      const unitSpans = []
+      const memberShotSpans = []
 
       for (let i = 0; i < plan.generationUnits.length; i += 1) {
         const u = plan.generationUnits[i]
@@ -536,6 +617,18 @@ export function validateVideoReplicationPlan(plan) {
             errors.push(makeProblem('unresolved-placeholder', `${at}.prompt`, 'generation unit prompt contains unresolved {{...}} placeholder', 'Replace all {{...}} placeholders with concrete directions.'))
           }
           checkForbiddenClaims(unitPrompt, forbiddenClaims, `${at}.prompt`, errors)
+        }
+
+        // Validate numeric limit fields on generationUnit
+        for (const intField of ['refImageCount', 'refVideoCount', 'maxRefImages']) {
+          if (u[intField] !== undefined && !isNonNegInt(u[intField])) {
+            errors.push(makeProblem('invalid-unit-limit', `${at}.${intField}`, `${intField} must be a non-negative integer`, `Set ${intField} to an integer >= 0.`))
+          }
+        }
+        for (const numField of ['maxRefVideoSec', 'maxHardcutSec']) {
+          if (u[numField] !== undefined && !isPosFinite(u[numField])) {
+            errors.push(makeProblem('invalid-unit-limit', `${at}.${numField}`, `${numField} must be a finite positive number`, `Set ${numField} to a finite number > 0.`))
+          }
         }
 
         const memberShots = []
@@ -567,20 +660,14 @@ export function validateVideoReplicationPlan(plan) {
         }
 
         let unitDur = 0
-        let unitStart = Infinity
-        let unitEnd = 0
         for (const ms of memberShots) {
           if (typeof ms.startSec === 'number' && typeof ms.endSec === 'number' && ms.endSec > ms.startSec) {
             unitDur += ms.endSec - ms.startSec
-            unitStart = Math.min(unitStart, ms.startSec)
-            unitEnd = Math.max(unitEnd, ms.endSec)
+            memberShotSpans.push({ start: ms.startSec, end: ms.endSec })
           }
         }
-        if (Number.isFinite(unitStart) && unitEnd > unitStart) {
-          unitSpans.push({ start: unitStart, end: unitEnd })
-        }
 
-        if (typeof u.maxRefImages === 'number' && typeof u.refImageCount === 'number' && u.refImageCount > u.maxRefImages) {
+        if (isNonNegInt(u.maxRefImages) && isNonNegInt(u.refImageCount) && u.refImageCount > u.maxRefImages) {
           errors.push(makeProblem(
             'unit-ref-images-exceeded',
             `${at}.refImageCount`,
@@ -588,7 +675,7 @@ export function validateVideoReplicationPlan(plan) {
             'Reduce attached images or split the unit into smaller generation calls based on omnimux_models_list.',
           ))
         }
-        if (typeof u.maxRefVideoSec === 'number' && unitDur > u.maxRefVideoSec + 1e-6 && ['remix', 'edit', 'motion-drive'].includes(u.strategy)) {
+        if (isPosFinite(u.maxRefVideoSec) && unitDur > u.maxRefVideoSec + 1e-6 && ['remix', 'edit', 'motion-drive'].includes(u.strategy)) {
           errors.push(makeProblem(
             'unit-ref-video-duration-exceeded',
             `${at}.maxRefVideoSec`,
@@ -596,7 +683,7 @@ export function validateVideoReplicationPlan(plan) {
             'Split the unit into shorter segments or trim reference clips before calling video_multi_ref.',
           ))
         }
-        const hardcutCap = typeof u.maxHardcutSec === 'number' && u.maxHardcutSec > 0 ? u.maxHardcutSec : 10
+        const hardcutCap = isPosFinite(u.maxHardcutSec) ? u.maxHardcutSec : 10
         if (Array.isArray(u.shotIds) && u.shotIds.length > 1 && ['remix', 'keyframes', 'text'].includes(u.strategy) && unitDur > hardcutCap + 1e-6) {
           warnings.push(makeProblem(
             'unit-hardcut-duration-exceeded',
@@ -632,12 +719,16 @@ export function validateVideoReplicationPlan(plan) {
 
         // Discontinuous montage guard: disjoint one-off characters packed into unpinned multi-ref pool
         if (u.strategy === 'keyframes' && memberShots.length >= 3) {
-          const charSets = memberShots.map((ms) => new Set(Array.isArray(ms.characterIds) ? ms.characterIds.filter(nonEmptyString) : []))
-          const populatedCount = charSets.filter((set) => set.size > 0).length
-          if (populatedCount >= 3) {
+          const populated = memberShots
+            .map((ms) => ({
+              chars: new Set(Array.isArray(ms.characterIds) ? ms.characterIds.filter(nonEmptyString) : []),
+              sceneId: nonEmptyString(ms.sceneId) ? ms.sceneId : '',
+            }))
+            .filter((item) => item.chars.size > 0)
+          if (populated.length >= 3) {
             const charFreq = new Map()
-            for (const set of charSets) {
-              for (const cid of set) charFreq.set(cid, (charFreq.get(cid) ?? 0) + 1)
+            for (const item of populated) {
+              for (const cid of item.chars) charFreq.set(cid, (charFreq.get(cid) ?? 0) + 1)
             }
             const hasRecurring = [...charFreq.values()].some((count) => count >= 2)
             if (!hasRecurring) {
@@ -645,20 +736,16 @@ export function validateVideoReplicationPlan(plan) {
               let disjointCount = 0
               let sceneJumpCount = 0
               let scenePairCount = 0
-              for (let k = 1; k < memberShots.length; k += 1) {
-                const prevSet = charSets[k - 1]
-                const curSet = charSets[k]
-                if (prevSet.size > 0 && curSet.size > 0) {
-                  pairCount += 1
-                  let shared = false
-                  for (const cid of curSet) {
-                    if (prevSet.has(cid)) { shared = true; break }
-                  }
-                  if (!shared) disjointCount += 1
+              for (let k = 1; k < populated.length; k += 1) {
+                pairCount += 1
+                let shared = false
+                for (const cid of populated[k].chars) {
+                  if (populated[k - 1].chars.has(cid)) { shared = true; break }
                 }
-                if (nonEmptyString(memberShots[k - 1].sceneId) && nonEmptyString(memberShots[k].sceneId)) {
+                if (!shared) disjointCount += 1
+                if (populated[k - 1].sceneId && populated[k].sceneId) {
                   scenePairCount += 1
-                  if (memberShots[k - 1].sceneId !== memberShots[k].sceneId) sceneJumpCount += 1
+                  if (populated[k - 1].sceneId !== populated[k].sceneId) sceneJumpCount += 1
                 }
               }
               const highDisjoint = pairCount >= 2 && disjointCount >= 0.75 * pairCount
@@ -679,8 +766,8 @@ export function validateVideoReplicationPlan(plan) {
           const lintRes = lintPromptForModel(unitPrompt, {
             model: nonEmptyString(u.model) ? u.model : targetModel,
             strategy: u.strategy,
-            refImageCount: Number.isInteger(u.refImageCount) ? u.refImageCount : undefined,
-            refVideoCount: Number.isInteger(u.refVideoCount) ? u.refVideoCount : undefined,
+            refImageCount: isNonNegInt(u.refImageCount) ? u.refImageCount : undefined,
+            refVideoCount: isNonNegInt(u.refVideoCount) ? u.refVideoCount : undefined,
             expectedShotCount: Array.isArray(u.shotIds) ? u.shotIds.length : undefined,
             at: `${at}.prompt`,
           })
@@ -689,22 +776,43 @@ export function validateVideoReplicationPlan(plan) {
         }
       }
 
-      if (unitSpans.length > 0) {
+      if (memberShotSpans.length > 0) {
         for (let j = 0; j < adaptEntries.length; j += 1) {
           const atSec = adaptEntries[j].atSec
           if (typeof atSec === 'number' && Number.isFinite(atSec)) {
-            const matched = unitSpans.some((span) => atSec >= span.start - 1e-3 && atSec <= span.end + 1e-6)
+            const matched = memberShotSpans.some((span) => atSec >= span.start - 1e-3 && atSec <= span.end + 1e-6)
             if (!matched) {
               warnings.push(makeProblem(
                 'adapt-time-unmapped',
                 `adapt[${j}].atSec`,
-                `adapt timestamp ${atSec}s does not fall within any generationUnit span`,
+                `adapt timestamp ${atSec}s does not fall within any shot covered by generationUnits`,
                 'Verify the adapt timestamp matches a shot covered by generationUnits, or carry the rewrite into the corresponding shot prompt.',
               ))
             }
           }
         }
       }
+    }
+  }
+
+  // Shot-level prompt linting for any shot not covered by a generationUnit
+  if (targetModel) {
+    for (const { shot: s, at } of validShots) {
+      if (assignedShots.has(s.id)) continue
+      const promptText = typeof s.prompt === 'string' ? s.prompt : ''
+      if (!nonEmptyString(promptText)) continue
+      const hasRefsArray = Array.isArray(s.references)
+      const isMotionDrive = s.route === 'motion-drive'
+      const lintRes = lintPromptForModel(promptText, {
+        model: targetModel,
+        strategy: isMotionDrive ? 'motion-drive' : undefined,
+        refImageCount: hasRefsArray && !isMotionDrive ? s.references.length : undefined,
+        refVideoCount: hasRefsArray && isMotionDrive ? s.references.length : undefined,
+        expectedShotCount: 1,
+        at: `${at}.prompt`,
+      })
+      errors.push(...lintRes.errors)
+      warnings.push(...lintRes.warnings)
     }
   }
 

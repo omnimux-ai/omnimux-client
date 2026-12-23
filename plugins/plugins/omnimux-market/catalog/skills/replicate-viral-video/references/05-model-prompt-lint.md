@@ -17,10 +17,10 @@
 
 | 检查范围 | 错误/告警码 | 触发规则与修复建议 |
 | --- | --- | --- |
-| 参考图与视频编号越界 | `prompt-ref-index-out-of-bounds`（error） | 提示词引用 `@图片N` / `@ImageN` / `@ElementN` / `<IMAGE_K>` 或 `@视频N` / `@VideoN` 超出声明的 `refImageCount` / `refVideoCount`；统一按实际上传顺序重新编号 |
-| 多镜编号数量对齐 | `prompt-shot-count-mismatch`（error） | 多镜生成单元（`shotIds.length > 1`）中出现了镜头编号且最大编号不等于 `shotIds.length`；按当前单元实际镜头数重写 |
-| Seedance 2.5 长度与触发词 | `prompt-model-length-exceeded` / `prompt-seedance-edit-trigger-word`（warn） | 中文超过 500 字建议精简静态描述；在参考生片模式（非 `edit`）下出现「编辑视频 / 增加 / 加上 / 删除 / 去掉 / 修改 / 替换 / 改成 / 换成 / 延长 / 延续 / 续写」容易误触发编辑或续写任务，改用正面描述目标画面 |
-| Seedance 2.0 禁写单镜秒数 | `prompt-seedance20-forbid-seconds`（error） | 出现「镜头1（3s）」或「从 2 秒起」等精确秒数指令会导致不稳定；改为仅用顺序镜头标记（镜头1、镜头2） |
+| 参考图与视频编号越界 | `prompt-ref-index-out-of-bounds`（error） | 提示词引用 `@图片N` / `@ImageN` / `@ElementN` / `@SubjectN` / `<IMAGE_K>`（注：`<IMAGE_K>` 按 0 基计数，`<IMAGE_0>` 对应第 1 张图）或 `@视频N` / `@VideoN` 超出声明的 `refImageCount` / `refVideoCount`，或 1 基标签出现 `0`；统一按实际上传顺序重新编号 |
+| 多镜编号数量对齐 | `prompt-shot-count-mismatch`（error） | 多镜生成单元（`shotIds.length > 1`）中出现了镜头编号且最大编号不等于 `shotIds.length`，或单镜出现编号 `> 1`；按当前单元实际镜头数重写 |
+| Seedance 2.5 长度与触发词 | `prompt-model-length-exceeded` / `prompt-seedance-edit-trigger-word`（warn） | 兼容网关 ID `seedance-2-5*` 与 `seedance-2.5*`；中文超过 500 字建议精简静态描述；在参考生片模式（含 `frames`/`keyframes`/`remix`，非 `edit`）下出现「编辑视频 / 增加 / 加上 / 删除 / 去掉 / 修改 / 替换 / 改成 / 换成 / 延长 / 延续 / 续写」容易误触发编辑或续写任务，改用正面描述目标画面 |
+| Seedance 2.0 禁写单镜秒数 | `prompt-seedance20-forbid-seconds`（error） | 兼容网关 ID `seedance-2-0*` 与 `seedance-2.0*`；出现「镜头1（3s）」或「从 2 秒起」等精确秒数指令会导致不稳定；改为仅用顺序镜头标记（镜头1、镜头2） |
 | Kling 系列抽象质量词 | `prompt-abstract-quality-buzzword`（warn） | 出现 `premium look`、`masterpiece`、`8k`、`best quality` 等空词；替换为具体光线方向、材质质感与物理运镜描述，多素材建议用 `[Asset Roles]` 分段说明每个参考图的职责 |
 | Veo / Runway 英文正文偏好 | `prompt-model-prefers-english`（warn） | 去除引号台词后剩余正文中文占比过高；画面与运镜描述改用简洁英文，保留台词原文在引号内 |
 
