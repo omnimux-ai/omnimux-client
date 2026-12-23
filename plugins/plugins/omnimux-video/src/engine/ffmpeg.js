@@ -702,6 +702,16 @@ function readStderrTail(state) {
   return Buffer.concat(state.chunks).toString('utf8')
 }
 
+function signalChild(child, sig, label) {
+  try {
+    child.kill(sig)
+  } catch (err) {
+    if (err?.code && err.code !== 'ESRCH') {
+      console.warn(`[omnimux-video] ${label} ${sig} warning:`, err?.code ?? err)
+    }
+  }
+}
+
 /**
  * Default binary stdout child runner with hard memory cap and bounded stderr tail.
  * @param {string} cmd
@@ -720,11 +730,11 @@ export function defaultRunChildBuffer(cmd, args, { maxStdoutBytes = DEFAULT_MAX_
 
   const terminateChild = () => {
     if (exited) return
-    try { child.kill('SIGTERM') } catch { /* already gone */ }
+    signalChild(child, 'SIGTERM', 'runChildBuffer')
     if (!escalateTimer) {
       escalateTimer = setTimeout(() => {
         if (!exited) {
-          try { child.kill('SIGKILL') } catch { /* already gone */ }
+          signalChild(child, 'SIGKILL', 'runChildBuffer')
         }
       }, 1000)
       if (typeof escalateTimer.unref === 'function') escalateTimer.unref()
@@ -819,11 +829,11 @@ export async function spawnFfmpegBuffer({
 
   const stopChild = () => {
     if (!child || childExited) return
-    try { child.kill('SIGTERM') } catch { /* already gone */ }
+    signalChild(child, 'SIGTERM', 'spawnFfmpegBuffer')
     if (escalateTimer) clearTimeout(escalateTimer)
     escalateTimer = setTimeout(() => {
       if (!childExited) {
-        try { child.kill('SIGKILL') } catch { /* already gone */ }
+        signalChild(child, 'SIGKILL', 'spawnFfmpegBuffer')
       }
     }, 1000)
     if (typeof escalateTimer.unref === 'function') escalateTimer.unref()
@@ -965,7 +975,7 @@ export async function spawnFfmpegRawPipe({
   try {
     encoder = spawn(cmd, encArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   } catch (err) {
-    try { decoder.kill('SIGKILL') } catch { /* already gone */ }
+    signalChild(decoder, 'SIGKILL', 'spawnFfmpegRawPipe:spawn-cleanup')
     throw new VideoError('video-ffmpeg-failed', `'${cmd}' encoder failed to spawn: ${truncateTail(String(err), 800)}`)
   }
   if (procs) {
@@ -989,10 +999,10 @@ export async function spawnFfmpegRawPipe({
 
   const stopProc = (child, isExitedFn) => {
     if (!child || isExitedFn()) return
-    try { child.kill('SIGTERM') } catch { /* already gone */ }
+    signalChild(child, 'SIGTERM', 'spawnFfmpegRawPipe')
     const esc = setTimeout(() => {
       if (!isExitedFn()) {
-        try { child.kill('SIGKILL') } catch { /* already gone */ }
+        signalChild(child, 'SIGKILL', 'spawnFfmpegRawPipe')
       }
     }, 1000)
     if (typeof esc.unref === 'function') esc.unref()

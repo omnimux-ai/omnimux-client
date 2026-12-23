@@ -20,8 +20,8 @@ Phase 1（#1139 / #1140）已将换主体动作适配、原帧重绘与去字门
 ## 证伪方式
 
 1. 运行 `frame-analysis.test.js`：验证合成 RGB 序列上硬切、等亮度纯色换色切点、1 帧白闪拒绝、黑场淡入淡出、线性叠化、跳剪、DP 归组、边缘毛刺裁剪与 DTW 曲线对齐全部命中预期；若等亮度换色漏检或 1 帧白闪误报即证伪算法假设。
-2. 运行 `capabilities.test.js` 与 `job-security.test.js`：验证参数校验、无损 JSON 序列化、向后兼容 `video_scene_detect`、SSRF/协议拦截（所有新输入字段含 `shots[].refImageUrl`、`imageUrl`、`refVideoUrl`、`originalUrl`、`remakeUrl` 均在 spawn 前拒绝）、`-protocol_whitelist file,pipe` 注入与 `maxStdoutBytes` 硬上限。
-3. 在真实 FFmpeg 环境下运行 `ffmpeg.live.test.js`：实测自适应切点检测、不等长 3 镜 `video_unit_split` 切点精度与等比回退、`video_retime` 的 `smooth`/`trim`/`seamTrim`/`warp`/`still_motion` 以及 `video_compare` 的 `side_by_side`/`top_bottom` 产物尺寸和时长；任一实测失败或产物无效即证伪实现假设。
+2. 运行 `capabilities.test.js`、`capabilities-phase2.test.js` 与 `job-security.test.js`：验证参数校验、无损 JSON 序列化、向后兼容 `video_scene_detect`、SSRF/协议拦截（所有新输入字段含 `shots[].refImageUrl`、`imageUrl`、`refVideoUrl`、`originalUrl`、`remakeUrl` 均在 spawn 前拒绝）、`-protocol_whitelist file,pipe` 注入与 `maxStdoutBytes` 硬上限。
+3. 在真实 FFmpeg 环境下运行 `ffmpeg-phase2.live.test.js`：实测自适应切点检测、不等长 3 镜 `video_unit_split` 切点精度与等比回退、`video_retime` 的 `smooth`/`trim`/`seamTrim`/`warp`/`still_motion` 以及 `video_compare` 的 `side_by_side`/`top_bottom` 产物尺寸和时长；任一实测失败或产物无效即证伪实现假设。
 4. 依次通过 `corepack pnpm --dir plugins run build:all`、`corepack pnpm --dir plugins run verify:skills`、`corepack pnpm --dir plugins run verify:skill-kernel`、`corepack pnpm --dir plugins run verify:tools`、`corepack pnpm --dir plugins run test:agent-tools`、`corepack pnpm --dir plugins run test:agent-tools -- --budget`、`corepack pnpm --dir plugins run verify:plugin-load`、`node plugins/scripts/verify-decision-research.mjs . origin/main`、`node scripts/bundle-lock.mjs --check` 与 `node scripts/workspace-check.mjs --check`。
 
 ## 开源对标与方案决策
@@ -80,9 +80,10 @@ Phase 1（#1139 / #1140）已将换主体动作适配、原帧重绘与去字门
 - `plugins/plugins/omnimux-video/src/index.js`
 - `plugins/plugins/omnimux-video/README.md`
 - `plugins/plugins/omnimux-video/src/engine/frame-analysis.test.js`（新增）
+- `plugins/plugins/omnimux-video/src/engine/capabilities-phase2.test.js`（新增）
 - `plugins/plugins/omnimux-video/src/engine/capabilities.test.js`
 - `plugins/plugins/omnimux-video/src/engine/job-security.test.js`
-- `plugins/plugins/omnimux-video/src/ffmpeg.live.test.js`
+- `plugins/plugins/omnimux-video/src/ffmpeg-phase2.live.test.js`（新增）
 - `plugins/scripts/verify-skill-hygiene.mjs`
 - `plugins/docs/contracts/plugin-agent-tools-inventory.md`
 - `plugins/plugins/omnimux-market/catalog/skills/replicate-viral-video/SKILL.md`
@@ -102,3 +103,29 @@ Phase 1（#1139 / #1140）已将换主体动作适配、原帧重绘与去字门
   - 原断言：校验 `SLUGS.length === 12` 及原 12 个能力 slug 列表。
   - 变更理由：Phase 2（#1141）在 `video_process` 能力注册表新增 `video_unit_split`、`video_retime`、`video_compare` 三个本地 FFmpeg 子能力，既有注册表精确数量断言必须同步更新。
   - 新期望证据：用例更名为 `registry: exactly 15 slugs`，断言 `SLUGS.length === 15` 且原 12 个 slug 全部保留并包含 3 个新增 slug，同时新增独立测试文件 `capabilities-phase2.test.js` 与 `ffmpeg-phase2.live.test.js` 覆盖新增能力。
+
+## 回归验证
+
+### compare drawtext 单引号与滤镜分隔符转义
+
+- 输入范围：`video_compare` 的 `originalLabel` 与 `remakeLabel` 含单引号、冒号、分号、百分号与反斜杠等 FFmpeg filtergraph 元字符（夹具 `"a:b'c%d"`）。
+- 性质：`escapeDrawtextText` 必须将单引号转义为 `'\\\''` 并配合 `:expansion=none`，避免破坏 `av_get_token` 单引号字面量解析或引发滤镜注入。
+- 属性用例：`plugins/plugins/omnimux-video/src/engine/capabilities-phase2.test.js`
+- 撤回后失败：在临时工作树仅将 `escapeDrawtextText` 的单引号替换改回 `\'` 后运行 `node --test plugins/plugins/omnimux-video/src/engine/capabilities-phase2.test.js`，退出码 1，`compare: validate, label sanitization, args, and drawtext-missing fallback` 触发 `AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value`（`actual: false, expected: true`）。
+- 恢复后通过：恢复 `plugins/plugins/omnimux-video/src/engine/capabilities/compare.js` 后执行同一命令 `node --test plugins/plugins/omnimux-video/src/engine/capabilities-phase2.test.js`，退出码 0。
+
+### 自适应场景检测解码前 128 MiB 预算上限
+
+- 输入范围：`video_scene_detect` 默认 `detector: "auto"` 处理 9:16 竖屏长视频（夹具 `1080x1920`、`30fps`、`120s`，满足 `maxAdaptiveDurationSeconds: 300` 但估算 RGB24 原始帧超 128 MiB）。
+- 性质：估算帧数超过 `maxBudgetFrames`（`DEFAULT_MAX_RAW_STDOUT_BYTES / frameBytes` 与 `DEFAULT_MAX_ADAPTIVE_FRAMES` 的较小值）时，必须在调用 `runFfmpegRaw` 前直接回退至 `detector: "ffmpeg"` 并标注 `degraded: ['adaptive-frame-budget-cap']`。
+- 属性用例：`plugins/plugins/omnimux-video/src/engine/capabilities-phase2.test.js`
+- 撤回后失败：在临时工作树仅将 `scene.js` 中 `if (estimatedFrames > maxBudgetFrames)` 改为 `if (false)` 后运行 `node --test plugins/plugins/omnimux-video/src/engine/capabilities-phase2.test.js`，退出码 1，用例触发 `Error: must not decode raw above 128 MiB budget`。
+- 恢复后通过：恢复 `plugins/plugins/omnimux-video/src/engine/capabilities/scene.js` 后执行同一命令 `node --test plugins/plugins/omnimux-video/src/engine/capabilities-phase2.test.js`，退出码 0。
+
+### detectFades 斜坡合并保留相邻硬切
+
+- 输入范围：纯 JS 自适应切点检测输入帧序列，包含 `frame 12` 处的亮度突变硬切（220 跌至 100）紧接黑场淡出与新镜头（夹具 `cutBeforeFade`）。
+- 性质：`detectFades` 向外扩展淡入淡出斜坡时仅吞并单帧亮度变化满足 `step > 2 && step <= 35` 的平滑单调渐变边界，不得吞并相邻硬切点。
+- 属性用例：`plugins/plugins/omnimux-video/src/engine/frame-analysis.test.js`
+- 撤回后失败：在临时工作树仅移除 `frame-analysis.js` 中两处 `step <= 35` 上界后运行 `node --test plugins/plugins/omnimux-video/src/engine/frame-analysis.test.js`，退出码 1，用例触发 `AssertionError [ERR_ASSERTION]: expected hard cut at 12 preserved, got [{"frame":19,"time":1.9,"kind":"fade","score":0.5}]`（`actual: false, expected: true`）。
+- 恢复后通过：恢复 `plugins/plugins/omnimux-video/src/engine/frame-analysis.js` 后执行同一命令 `node --test plugins/plugins/omnimux-video/src/engine/frame-analysis.test.js`，退出码 0。
