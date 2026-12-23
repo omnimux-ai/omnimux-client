@@ -61,3 +61,10 @@
 - 属性用例：`plugins/plugins/omnimux-clip/src/session-isolation.test.js`
 - 撤回后失败：撤回 `command-broker.js` 后运行 `node --test --test-name-pattern=#1137 plugins/plugins/omnimux-clip/src/session-isolation.test.js`，退出码 1，`Error [ClipDomainError]: The Clip window switched to another conversation. (code: 'EDITOR_NOT_VISIBLE', requestId: 'req-switch-unpinned')`。
 - 恢复后通过：同一命令与输入退出码 0，1/1 通过。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-clip/src/client/session-isolation.test.js` :: `live-channel + editor-session: background open-queued never calls wb.open and queues tab cleanly`
+  - 原断言：活动会话 `sess-a` 收到 `presentation: 'background'` 的 `open-queued` 时，断言 `openedTabs.some(item => item.seed.meta?.clip?.projectId === 'proj-a-bg' && item.seed.reveal === false)` 为 `true`。
+  - 理由：`dsh-better-sidebar` 对当前在屏会话新建页签会忽略 `reveal: false` 并立即展开聚焦，原断言固化了触发抢焦缺陷的调用路径。
+  - 新期望证据：活动会话 `sess-a` 收到 `presentation: 'background'` 的 `standalone` 或 `canvas` `open-queued` 时仍持久化 `rememberQueuedStudioProject('sess-a')` 为 `'proj-a-bg'`，但不调用 `wb.open`、`sidebar.openTab` 或 `stage.openFromCanvas`（`openedTabs.length` 与 `stage.getSnapshot('sess-a')` 保持不变）；非活动会话 `sess-b` 仍调用 `sidebar.openTab({ reveal: false }, { sessionId: 'sess-b' })`。

@@ -50,6 +50,7 @@ import {
 } from './workbench/focus-state.js'
 import {
   activeTabId,
+  bindWorkbenchDeps,
   collectTabs,
   isSeedFilesTab,
   tabIsOpen,
@@ -2160,7 +2161,7 @@ test('openWorkbench expands collapsed sidebarRight on preserveLayout reopen unle
     { id: 'omnimux-clip:studio', type: 'omnimux-clip:studio' },
     { id: 'omnimux-workflow:canvas', type: 'omnimux-workflow:canvas' },
   ], 780, false)
-  api.bind({
+  bindWorkbenchDeps({
     betterSidebar: {
       openTab() {},
       getTab(id) { return { id } },
