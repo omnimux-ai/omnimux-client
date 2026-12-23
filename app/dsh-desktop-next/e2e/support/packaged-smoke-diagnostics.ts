@@ -630,7 +630,7 @@ export function classifyPackagedSmokeError(error: unknown, depth = 0): PackagedS
         survivingProcessNames: secondary.survivingProcessNames,
         orphanProcessNames: secondary.orphanProcessNames,
         ...primary,
-        cleanupCategory: secondary.category,
+        cleanupCategory: primary.cleanupCategory ?? secondary.category,
       }
     }
     return primary

@@ -33,7 +33,7 @@ import {
   summarizeRuntimeOracle,
 } from '../../e2e/support/packaged-smoke-diagnostics.ts'
 import type { DiagnosticsSummary, RuntimeOracle } from '../../e2e/support/runtime-oracle.ts'
-import type { RecordedGatewayRequest } from '../../e2e/support/scripted-gateway.ts'
+import { ScriptedGateway, type RecordedGatewayRequest } from '../../e2e/support/scripted-gateway.ts'
 
 function createFakeOracle(overrides: Partial<RuntimeOracle> = {}, assertError?: Error): RuntimeOracle {
   return {
@@ -527,6 +527,45 @@ describe('installed Host shutdown evidence', () => {
     expect(() => assertCleanHostExit(exit)).toThrow('host-shutdown')
     if (mode === 'missing') expect(exit).toBeUndefined()
     else expect(exit).toMatchObject({ escalated: false })
+  })
+
+  it.each([false, true])('retains process evidence after a locked sandbox (gateway failure=%s)', async gatewayFails => {
+    const hostExit = { escalated: true, termMs: 3900 }
+    const sandbox = harness.createGoldenSandbox('locked-profile')
+    const locked = () => Object.assign(new Error('private fixture path'), { code: 'EBUSY' })
+    try {
+      vi.spyOn(harness, 'createGoldenSandbox').mockReturnValueOnce({
+        ...sandbox, cleanup: async () => { throw locked() },
+      })
+      if (gatewayFails) {
+        const close = ScriptedGateway.prototype.close
+        vi.spyOn(ScriptedGateway.prototype, 'close').mockImplementationOnce(async function (this: ScriptedGateway) {
+          await close.call(this)
+          throw locked()
+        })
+      }
+      const error = await runPackagedProfileSmoke(async () => {
+        throw new PackagedSmokeFailureError('launch-cdp', {
+          cleanupCategory: 'process-survived', survivingProcessNames: ['conhost'],
+          quitElapsedMs: 270, exitCode: 1, hostExit,
+        })
+      }, 'fixture').catch((cause: unknown) => cause)
+      expect(error).toBeInstanceOf(PackagedProfileSmokeError)
+      const suffix = gatewayFails ? ':gateway-cleanup' : ''
+      expect(error).toMatchObject({
+        stage: 'fresh:first:launch:sandbox-cleanup' + suffix,
+        attempts: [{ failedStage: 'launch', hostExit }],
+      })
+      const detail = classifyPackagedSmokeError(error)
+      expect(detail).toMatchObject({
+        category: 'launch-cdp', cleanupCategory: 'process-survived',
+        survivingProcessNames: ['conhost'], quitElapsedMs: 270, exitCode: 1, hostExit,
+      })
+      expect(JSON.stringify(detail)).not.toContain('private fixture path')
+    } finally {
+      vi.restoreAllMocks()
+      await sandbox.cleanup()
+    }
   })
 
   it('reports a failed launch with the Host receipt even when no session was returned', async () => {

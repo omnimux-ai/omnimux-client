@@ -103,6 +103,19 @@ export async function runPackagedProfileSmoke(
   )).length
   const results: PackagedProfileScenario[] = []
   const attempts: PackagedProfileAttemptTiming[] = []
+  // A surviving child can keep files locked. Cleanup must not replace the
+  // attempt that failed, even if the next resource also fails to close.
+  let failure: PackagedProfileSmokeError | undefined
+  async function release(stage: string, close: () => Promise<void>) {
+    try {
+      await close()
+    } catch (error) {
+      failure = failure
+        ? new PackagedProfileSmokeError(`${failure.stage}:${stage}`, new AggregateError([failure, error]), attempts)
+        : new PackagedProfileSmokeError(stage, error, attempts)
+      throw failure
+    }
+  }
   let freshDocumentLanguage: string | undefined
   try {
     for (const profile of ['fresh', 'upgraded'] as const) {
@@ -294,19 +307,18 @@ export async function runPackagedProfileSmoke(
             }
             attempts.push(failedAttempt)
             options?.onAttempt?.(failedAttempt)
-            if (cleanupFailure) {
-              throw new PackagedProfileSmokeError(`${profile}:${boot}:${stage}-and-cleanup`, cleanupFailure, attempts)
-            }
-            throw new PackagedProfileSmokeError(`${profile}:${boot}:${stage}`, error, attempts)
+            const failedStage = `${profile}:${boot}:${stage}${cleanupFailure ? '-and-cleanup' : ''}`
+            failure = new PackagedProfileSmokeError(failedStage, cleanupFailure ?? error, attempts)
+            throw failure
           }
         }
         results.push({ profile, launches })
       } finally {
-        await sandbox.cleanup()
+        await release('sandbox-cleanup', () => sandbox.cleanup())
       }
     }
   } finally {
-    await gateway.close()
+    await release('gateway-cleanup', () => gateway.close())
   }
   return results
 }

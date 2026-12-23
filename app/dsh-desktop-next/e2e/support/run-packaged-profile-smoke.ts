@@ -123,7 +123,7 @@ async function main(): Promise<void> {
       if (failure) {
         failure = `${failure}:artifact-cleanup`
         failureDetail = failureDetail
-          ? { ...failureDetail, cleanupCategory: disposeDetail.category }
+          ? { ...failureDetail, cleanupCategory: failureDetail.cleanupCategory ?? disposeDetail.category }
           : { category: 'unknown', cleanupCategory: disposeDetail.category }
       } else {
         failure = 'artifact-cleanup'

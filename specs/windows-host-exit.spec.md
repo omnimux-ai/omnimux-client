@@ -120,3 +120,11 @@ Windows 首次正常退出时，桌面程序返回成功，Host 却报告异常�
 - 属性用例：`app/dsh-desktop-next/tests/shared/packaged-smoke-diagnostics.spec.ts`
 - 撤回后失败：在 7f5e1f398 上运行 `corepack yarn vitest run tests/shared/packaged-smoke-diagnostics.spec.ts`。没有会话时缺少 Host 回执，同时出现清理错误时丢失清理详情，2 项失败、18 项通过。
 - 恢复后通过：同组 20 项通过。`app/dsh-desktop-next/tests/shared/packaged-windows-exit.spec.ts` 使用固定清单另测调试连接失败后终止主进程和渲染器失败后辅助进程残留，该组 10 项通过。模拟进程清单只验证错误处理，安装版正常退出另由原生机器验证。
+
+### 退出失败后测试目录仍被占用
+
+- 输入范围：启动失败并有残留进程，测试目录删除因文件锁报错，模拟网关随后正常关闭或也报错。
+- 性质：进程清理、目录清理和网关关闭各自的失败应使该轮停止。后续清理不得覆盖原始阶段、进程清理分类、耗时、主进程退出码、脱敏进程类型与当前 Host 回执，不得把原始文件锁错误放入报告。
+- 属性用例：`app/dsh-desktop-next/tests/shared/packaged-smoke-diagnostics.spec.ts`
+- 撤回后失败：在 fa5ee37b4 的流程中运行 `corepack yarn vitest run tests/shared/packaged-smoke-diagnostics.spec.ts`，两组均只收到文件占用异常，场景错误被覆盖，2 项失败、20 项通过。
+- 恢复后通过：同一命令和固定输入，22 项通过。使用受控的 EBUSY 异常，未在原生 Windows 上人为锁定文件。
