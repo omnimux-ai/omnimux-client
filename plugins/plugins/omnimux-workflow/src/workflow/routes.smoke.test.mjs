@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, linkSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -52,12 +52,14 @@ function fakeReq({ method = 'GET', url = '/', headers = {}, body = undefined }) 
   };
 }
 
-function makeHarness() {
-  const dir = mkdtempSync(join(tmpdir(), 'omnimux-workflow-test-'));
+function makeHarness({ hiddenWorkspaceRoot = false } = {}) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omnimux-workflow-test-')));
   const libraryRoot = join(dir, 'library');
+  const workspacesDir = hiddenWorkspaceRoot ? join(dir, '.workflow', 'workspaces') : join(dir, 'workspaces');
   mkdirSync(libraryRoot, { recursive: true });
   const registered = [];
   const captured = { handler: null, path: '' };
+  const services = new Map();
   const webServer = {
     register(route) {
       registered.push({ path: route.path, handler: route.handler });
@@ -67,11 +69,15 @@ function makeHarness() {
     },
   };
   const dispose = host.mountWorkflowHost(
-    { webServer, get: (name) => (name === 'connection' ? { requestRejection: () => undefined } : undefined) },
+    {
+      webServer,
+      get: (name) => (name === 'connection' ? { requestRejection: () => undefined } : services.get(name)),
+      provide: (name, service) => services.set(name, service),
+    },
     {
       paths: {
         root: dir,
-        workspacesDir: join(dir, 'workspaces'),
+        workspacesDir,
         executionsDir: join(dir, 'executions'),
         mediaDir: join(dir, 'media'),
       },
@@ -98,7 +104,7 @@ function makeHarness() {
     }
     return { status: res.state.status, body: json, raw: res.state.body };
   };
-  return { dir, captured, registered, call, localHeaders, dispose };
+  return { dir, libraryRoot, workspacesDir, services, captured, registered, call, localHeaders, dispose };
 }
 
 test('routes mount under /omnimux-workflow with the /dsh-workflow legacy alias', () => {
@@ -112,6 +118,78 @@ test('routes mount under /omnimux-workflow with the /dsh-workflow legacy alias',
     h.dispose();
     rmSync(h.dir, { recursive: true, force: true });
   }
+});
+
+test('library source authorization resolves only registered managed Workflow media', async (t) => {
+  const h = makeHarness({ hiddenWorkspaceRoot: true });
+  t.after(() => {
+    h.dispose();
+    rmSync(h.dir, { recursive: true, force: true });
+  });
+  const service = h.services.get('workflowAssetSources');
+  assert.equal(typeof service?.resolve, 'function');
+
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+VhioAAAAASUVORK5CYII=', 'base64');
+  const bound = join(h.libraryRoot, 'Bound');
+  const external = join(h.dir, 'External');
+  const unrelated = join(h.dir, 'Unknown');
+  const free = join(h.workspacesDir, 'ws_free');
+  const noCanvas = join(h.workspacesDir, 'ws_unregistered');
+  const metadata = {
+    schemaVersion: 2, id: 'p_test', title: 'Test', activePageId: 'page_1',
+    createdAt: '2026-01-01', updatedAt: '2026-01-01',
+    pages: [{ id: 'page_1', title: 'Test', createdAt: '2026-01-01', updatedAt: '2026-01-01', canvasWorkspaceId: 'ws_test' }],
+  };
+  const registered = [
+    'artifacts/generated.png',
+    'assets/imported/selected.png',
+    'assets/subjects/reference/cover.png',
+    'artifacts/linked.png',
+    'artifacts/hard-linked.png',
+    'artifacts/document.png',
+    'project-private.png',
+  ];
+  function seed(root) {
+    for (const name of ['.omnimux', 'artifacts', 'assets/imported', 'assets/subjects/reference']) {
+      mkdirSync(join(root, name), { recursive: true });
+    }
+    writeFileSync(join(root, '.omnimux', 'project.json'), JSON.stringify(metadata));
+    writeFileSync(join(root, '.omnimux', 'assets.json'), JSON.stringify({
+      items: registered.map((relative_path, i) => ({ id: 'asset_' + i, relative_path, type: 'image', name: 'Image' })),
+    }));
+    for (const name of [...registered.filter((path) => !['artifacts/linked.png', 'artifacts/hard-linked.png', 'artifacts/document.png'].includes(path)), 'artifacts/unregistered.png']) {
+      writeFileSync(join(root, name), png);
+    }
+  }
+  for (const root of [bound, external, unrelated, free, noCanvas]) seed(root);
+  writeFileSync(join(h.libraryRoot, '.external-projects.json'), JSON.stringify([external]));
+  const created = await h.call({
+    method: 'POST', url: '/omnimux-workflow/api/workspaces',
+    headers: h.localHeaders, body: { id: 'ws_free', name: 'Free workspace' },
+  });
+  assert.equal(created.status, 200);
+  assert.equal(created.body.workspace.id, 'ws_free');
+  writeFileSync(join(bound, 'artifacts/document.png'), 'plain text sample');
+  symlinkSync(join(unrelated, 'artifacts/generated.png'), join(bound, 'artifacts/linked.png'));
+  linkSync(join(unrelated, 'artifacts/generated.png'), join(bound, 'artifacts/hard-linked.png'));
+  const allowed = [
+    join(bound, 'artifacts/generated.png'),
+    join(external, 'assets/imported/selected.png'),
+    join(free, 'assets/subjects/reference/cover.png'),
+  ];
+  const declined = [
+    join(unrelated, 'artifacts/generated.png'),
+    join(noCanvas, 'artifacts/generated.png'),
+    join(bound, 'artifacts/unregistered.png'),
+    join(bound, 'artifacts/linked.png'),
+    join(bound, 'artifacts/hard-linked.png'),
+    join(bound, 'artifacts/document.png'),
+    join(bound, 'project-private.png'),
+  ];
+  assert.deepEqual(await service.resolve([...declined, ...allowed]), allowed.map((path) => {
+    const { dev, ino } = statSync(path);
+    return { path, dev, ino };
+  }));
 });
 
 test('workspace CRUD round-trip with optimistic lock', async () => {

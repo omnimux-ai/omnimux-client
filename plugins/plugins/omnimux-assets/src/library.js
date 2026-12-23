@@ -496,10 +496,12 @@ export function createLibraryStore(opts = {}) {
   /**
    * @param {string} assetId
    * @param {unknown} files
-   * @param {{ requireExisting?: boolean, verifiedFds?: Map<string, number> }} [opts]
+   * @param {{ requireExisting?: boolean, verifiedFds?: Map<string, number>, prepareFiles?: Function }} [opts]
    */
   async function materializeIncomingFiles(assetId, files, opts = {}) {
-    const sources = normalizeFiles(files, fs, { requireExisting: Boolean(opts.requireExisting) })
+    const sources = opts.prepareFiles
+      ? (await opts.prepareFiles(files)).map(file => ({ ...file, id: newRecordId('fil') }))
+      : normalizeFiles(files, fs, { requireExisting: Boolean(opts.requireExisting) })
     if (!filesDir || !vaultRoot) return sources
     const out = []
     for (const file of sources) {
@@ -512,6 +514,7 @@ export function createLibraryStore(opts = {}) {
         vaultRoot,
         trustedRoot,
         originalName: file.original_name,
+        tree: file.tree,
         ...(typeof verifiedFd === 'number' ? { sourceFd: verifiedFd } : {}),
         fs,
       })
@@ -733,7 +736,7 @@ export function createLibraryStore(opts = {}) {
 
   /**
    * @param {{ name: unknown, type?: unknown, description?: unknown, tags?: unknown, files?: unknown, source?: string }} input
-   * @param {{ requireExisting?: boolean, requireFiles?: boolean, verifiedFds?: Map<string, number> }} [addOpts]
+   * @param {{ requireExisting?: boolean, requireFiles?: boolean, verifiedFds?: Map<string, number>, prepareFiles?: Function }} [addOpts]
    */
   async function add(input, addOpts = {}) {
     const name = normalizeName(input?.name)
@@ -763,6 +766,7 @@ export function createLibraryStore(opts = {}) {
       asset.files = await materializeIncomingFiles(asset.id, input?.files, {
         requireExisting: Boolean(addOpts.requireExisting),
         verifiedFds: addOpts.verifiedFds,
+        prepareFiles: addOpts.prepareFiles,
       })
       if (addOpts.requireFiles && asset.files.length === 0) {
         recycleManagedDir(asset.id)
@@ -792,36 +796,44 @@ export function createLibraryStore(opts = {}) {
   /**
    * @param {string} id
    * @param {{ name?: unknown, type?: unknown, description?: unknown, tags?: unknown, files?: unknown }} patch
+   * @param {{ prepareFiles?: Function }} [opts]
    */
-  async function update(id, patch) {
-    const found = state.assets.find((asset) => asset.id === id)
-    if (!found) throw new AssetsError('asset-not-found', 'asset not found')
+  async function update(id, patch, opts = {}) {
+    const current = state.assets.find((asset) => asset.id === id)
+    if (!current) throw new AssetsError('asset-not-found', 'asset not found')
+    const changes = {}
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'name')) {
       const name = normalizeName(patch.name)
       const handle = handleOf(name)
-      if (handle !== found.handle && (state.assets.some((asset) => asset.handle === handle) || pendingHandles.has(handle))) {
+      if (handle !== current.handle && (state.assets.some((asset) => asset.handle === handle) || pendingHandles.has(handle))) {
         throw new AssetsError('name-conflict', 'an asset with this name already exists')
       }
-      found.name = name
-      found.handle = handle
+      changes.name = name
+      changes.handle = handle
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'type')) {
-      found.type = normalizeType(patch.type)
+      changes.type = normalizeType(patch.type)
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'description')) {
-      found.description = normalizeDescription(patch.description)
+      changes.description = normalizeDescription(patch.description)
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'tags')) {
-      found.tags = normalizeTags(patch.tags)
+      changes.tags = normalizeTags(patch.tags)
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'files')) {
-      found.files = await materializeIncomingFiles(found.id, patch.files)
-      found.cover_file_id = found.files[0]?.id ?? null
+      changes.files = await materializeIncomingFiles(id, patch.files, opts)
+      changes.cover_file_id = changes.files[0]?.id ?? null
     }
-    found.updated_at = new Date().toISOString()
+    if (!state.assets.includes(current)) throw new AssetsError('asset-not-found', 'asset not found')
+    if (changes.handle && changes.handle !== current.handle &&
+      (state.assets.some(asset => asset.handle === changes.handle) || pendingHandles.has(changes.handle))) {
+      throw new AssetsError('name-conflict', 'an asset with this name already exists')
+    }
+    changes.updated_at = new Date().toISOString()
+    Object.assign(current, changes)
     state.revision += 1
     persist()
-    return viewOf(found, fs, vaultRoot)
+    return viewOf(current, fs, vaultRoot)
   }
 
   /**
@@ -1218,6 +1230,6 @@ export function createLibraryStore(opts = {}) {
   return {
     list, get, getView, findBySource, add, appendFiles, update, remove, migrateMappings, revision,
     listFileEntries, resolvePreview, resolveEntryPath, resolveTextTarget, readTextFile, writeTextFile,
-    paths: { dir: vaultRoot, filesDir, textVersionsDir },
+    paths: { dir: vaultRoot, filesDir, textVersionsDir, trustedRoot },
   }
 }

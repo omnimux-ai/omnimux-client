@@ -16,6 +16,7 @@ import {
   buildProductImageName,
   persistProductImages,
   productImageUrls,
+  sniffRasterImageExt,
 } from './product-images.js'
 
 const roots = []
@@ -189,6 +190,22 @@ describe('products · persisting product images', () => {
 })
 
 describe('product image remote boundary', () => {
+  it('requires exact bytes for GIF, WebP and AVIF signatures', () => {
+    const formats = [
+      { ext: 'gif', signature: Buffer.from('GIF89a'), offsets: [0, 1, 2, 3, 4, 5] },
+      { ext: 'webp', signature: WEBP, offsets: [0, 1, 2, 3, 8, 9, 10, 11] },
+      { ext: 'avif', signature: Buffer.from('000000186674797061766966', 'hex'), offsets: [4, 5, 6, 7, 8, 9, 10, 11] },
+    ]
+    for (const { ext, signature, offsets } of formats) {
+      assert.equal(sniffRasterImageExt(signature), ext)
+      for (const offset of offsets) {
+        const invalid = Buffer.from(signature)
+        invalid[offset] ^= 0x80
+        assert.equal(sniffRasterImageExt(invalid), null, `${ext} signature byte ${offset} must match exactly`)
+      }
+    }
+  })
+
   it('checks every redirect target and preserves signed public CDN URLs', async () => {
     for (const status of [301, 302, 303, 307, 308]) {
       const calls = []

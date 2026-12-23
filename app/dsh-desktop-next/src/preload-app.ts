@@ -13,11 +13,18 @@ import { createDesktopKeyboardBridge } from './preload-keyboard.ts'
 import { createDesktopBrowserBridge } from './preload-browser.ts'
 import { OMNIMUX_WEB_IPC, type OmniMuxWebBounds, type OmniMuxWebChatHandoffEvent, type OmniMuxWebOpenOptions, type OmniMuxWebTaskEvent } from './omnimux-web-ipc.ts'
 import { createDesktopFileActionsBridge, createDesktopFileDragBridge } from './upstream-family-preload.ts'
-import { createNativeFilePickerBridge } from './native-file-picker-contract.ts'
+import { createNativeFilePickerBridge, DESKTOP_FILE_DROP_CHANNEL, MAX_DESKTOP_SELECTED_FILES } from './native-file-picker-contract.ts'
 
 if (location.protocol === 'dsh-app:' && location.hostname === 'app') {
   let documentId: string | undefined
   let profile = ''
+  window.addEventListener('drop', (event) => {
+    if (!event.isTrusted || !documentId) return
+    const files = event.dataTransfer?.files
+    if (!files?.length || files.length > MAX_DESKTOP_SELECTED_FILES) return
+    const paths = Array.from(files, file => webUtils.getPathForFile(file)).filter(Boolean)
+    if (paths.length > 0) ipcRenderer.send(DESKTOP_FILE_DROP_CHANNEL, documentId, paths)
+  }, true)
   // localStorage reads can reflect a draft long before Chromium commits the batch.
   // Bound the interval even during continuous edits. Never copy input data into IPC.
   let flushPending = false

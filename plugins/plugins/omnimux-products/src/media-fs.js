@@ -1,154 +1,101 @@
 import { randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
 import { chmod, link, lstat, mkdir, open, realpath, rm, unlink } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 
 export const MEDIA_DIR_MODE = 0o700
 export const MEDIA_FILE_MODE = 0o600
 
 const DIR_OPEN_FLAGS = constants.O_RDONLY | (constants.O_DIRECTORY || 0) | (constants.O_NOFOLLOW || 0)
 
-function isSubpath(parentReal, childReal) {
-  return childReal === parentReal || childReal.startsWith(parentReal.endsWith(sep) ? parentReal : parentReal + sep)
-}
-
-function chooseAnchorRoot(dirLexical, explicitTrustedRoot) {
-  if (typeof explicitTrustedRoot === 'string' && explicitTrustedRoot.trim()) {
-    return resolve(explicitTrustedRoot)
-  }
-  const tmpLexical = resolve(tmpdir())
-  const tmpRel = relative(tmpLexical, dirLexical)
-  if (tmpRel === '' || (!tmpRel.startsWith('..') && !isAbsolute(tmpRel))) {
-    return tmpLexical
-  }
-  const homeLexical = resolve(homedir())
-  const homeRel = relative(homeLexical, dirLexical)
-  if (homeRel === '' || (!homeRel.startsWith('..') && !isAbsolute(homeRel))) {
-    return homeLexical
-  }
-  return dirname(dirLexical)
-}
-
-function assertSafeRelativeSegments(anchorLexical, dirLexical) {
-  const rel = relative(anchorLexical, dirLexical)
-  if (rel.startsWith('..') || isAbsolute(rel)) {
-    throw new Error('media directory escapes trustedRoot')
-  }
-  return rel ? rel.split(sep).filter(Boolean) : []
-}
-
-async function ensureSegmentDirectory(current) {
+async function inspectDirectorySegment(current, create) {
   try {
-    const st = await lstat(current)
-    if (st.isSymbolicLink()) {
-      throw new Error('media directory ancestor must not be a symlink')
-    }
-    if (!st.isDirectory()) {
-      throw new Error('media directory ancestor is not a directory')
-    }
-    return
+    return await lstat(current)
   } catch (err) {
-    if (err?.code !== 'ENOENT') throw err
+    if (!create || err?.code !== 'ENOENT') throw err
+  }
+  const parent = dirname(current)
+  if (relative(parent, await realpath(parent)) !== '') {
+    throw new Error('media directory ancestor changed during setup')
   }
   try {
     await mkdir(current, { mode: MEDIA_DIR_MODE })
   } catch (err) {
     if (err?.code !== 'EEXIST') throw err
   }
-  const createdStat = await lstat(current)
-  if (createdStat.isSymbolicLink()) {
-    throw new Error('media directory ancestor must not be a symlink')
-  }
-  if (!createdStat.isDirectory()) {
-    throw new Error('media directory ancestor is not a directory')
-  }
+  return lstat(current)
 }
 
-async function checkSegmentsBeforeDir(anchorLexical, dirLexical) {
-  const segments = assertSafeRelativeSegments(anchorLexical, dirLexical)
-  let current = anchorLexical
-  for (let i = 0; i <= segments.length; i += 1) {
-    if (i > 0) current = join(current, segments[i - 1])
-    const st = await lstat(current)
-    if (i > 0 && st.isSymbolicLink()) {
-      throw new Error('media directory ancestor must not be a symlink')
+async function inspectMediaDir(dir, { trustedRoot, create = false } = {}) {
+  if (typeof dir !== 'string' || !dir.trim()) throw new Error('media directory is required')
+  const dirLexical = resolve(dir)
+  const root = parse(dirLexical).root
+  if (dirLexical === root) throw new Error('media directory must not be a filesystem root')
+  if (trustedRoot) {
+    const rel = relative(resolve(trustedRoot), dirLexical)
+    if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) {
+      throw new Error('media directory escapes trustedRoot')
     }
-    if (i > 0 && !st.isDirectory()) {
+  }
+
+  // A configured storage root can itself sit under a symlink. Walk from the
+  // filesystem root and verify the canonical path against the checked segments.
+  const segments = relative(root, dirLexical).split(sep)
+  let current = root
+  let st
+  for (const segment of segments) {
+    current = join(current, segment)
+    st = await inspectDirectorySegment(current, create)
+    if (st.isSymbolicLink()) {
+      const systemAlias = process.platform === 'darwin' && current !== dirLexical && (current === '/tmp' || current === '/var')
+      const expected = systemAlias ? '/private' + current : null
+      if (expected === null || await realpath(current) !== expected) {
+        throw new Error('media directory ancestor must not be a symlink')
+      }
+      current = expected
+      st = await lstat(current)
+    }
+    if (!st.isDirectory()) {
       throw new Error('media directory ancestor is not a directory')
     }
   }
+
+  const dirReal = await realpath(dirLexical)
+  const verified = await lstat(dirReal)
+  if (relative(current, dirReal) !== '' || !verified.isDirectory() || verified.dev !== st.dev || verified.ino !== st.ino) {
+    throw new Error('media directory identity changed during verification')
+  }
+  return { dirReal, dev: verified.dev, ino: verified.ino }
 }
 
 async function verifyExistingDirSafe(dir, opts = {}) {
-  const dirLexical = resolve(String(dir || ''))
-  const anchorLexical = chooseAnchorRoot(dirLexical, opts.trustedRoot)
-  await checkSegmentsBeforeDir(anchorLexical, dirLexical)
-
-  const [anchorReal, dirReal] = await Promise.all([realpath(anchorLexical), realpath(dirLexical)])
-  if (!isSubpath(anchorReal, dirReal)) {
-    throw new Error('media directory resolved outside trustedRoot')
-  }
-  const st = await lstat(dirReal)
-  if (st.isSymbolicLink() || !st.isDirectory()) {
-    throw new Error('media directory is not a safe directory')
-  }
-  if (opts.expectedIdentity && (st.dev !== opts.expectedIdentity.dev || st.ino !== opts.expectedIdentity.ino)) {
+  const verified = await inspectMediaDir(dir, opts)
+  if (opts.expectedIdentity && (verified.dev !== opts.expectedIdentity.dev || verified.ino !== opts.expectedIdentity.ino)) {
     throw new Error('media directory identity changed during write')
   }
-  return { dirReal, dev: st.dev, ino: st.ino }
+  return verified
 }
 
 /**
  * Ensure the media directory exists segment-by-segment at 0o700 without traversing or landing
- * inside symlinks below `trustedRoot` (setting permissions via open dir FD `chmod`).
+ * inside redirected ancestors (setting permissions via an open directory handle).
  *
  * @param {string} dir
  * @param {{ trustedRoot?: string }} [opts]
  * @returns {Promise<{ dirReal: string, dev: number | bigint, ino: number | bigint }>}
  */
 export async function ensureSafeMediaDir(dir, opts = {}) {
-  const dirLexical = resolve(String(dir || ''))
-  const anchorLexical = chooseAnchorRoot(dirLexical, opts.trustedRoot)
-  const segments = assertSafeRelativeSegments(anchorLexical, dirLexical)
-
-  try {
-    await lstat(anchorLexical)
-  } catch (err) {
-    if (err?.code === 'ENOENT') {
-      await mkdir(anchorLexical, { recursive: true, mode: MEDIA_DIR_MODE })
-    } else {
-      throw err
-    }
-  }
-
-  let current = anchorLexical
-  for (const segment of segments) {
-    current = join(current, segment)
-    await ensureSegmentDirectory(current)
-  }
-
+  const verified = await inspectMediaDir(dir, { trustedRoot: opts.trustedRoot, create: true })
   let dirHandle = null
   try {
-    dirHandle = await open(dirLexical, DIR_OPEN_FLAGS)
+    dirHandle = await open(verified.dirReal, DIR_OPEN_FLAGS)
     const fdStat = await dirHandle.stat()
-    if (!fdStat.isDirectory()) {
-      throw new Error('media directory is not a safe directory')
-    }
-    const [anchorReal, dirReal] = await Promise.all([realpath(anchorLexical), realpath(dirLexical)])
-    if (!isSubpath(anchorReal, dirReal)) {
-      throw new Error('media directory resolved outside trustedRoot')
-    }
-    const realStat = await lstat(dirReal)
-    if (realStat.isSymbolicLink() || !realStat.isDirectory() || realStat.dev !== fdStat.dev || realStat.ino !== fdStat.ino) {
+    if (!fdStat.isDirectory() || verified.dev !== fdStat.dev || verified.ino !== fdStat.ino) {
       throw new Error('media directory identity changed during setup')
     }
-    if (typeof dirHandle.chmod === 'function') {
-      await dirHandle.chmod(MEDIA_DIR_MODE)
-    } else {
-      await chmod(dirReal, MEDIA_DIR_MODE)
-    }
-    return { dirReal, dev: fdStat.dev, ino: fdStat.ino }
+    await verifyExistingDirSafe(dir, { trustedRoot: opts.trustedRoot, expectedIdentity: verified })
+    await dirHandle.chmod(MEDIA_DIR_MODE)
+    return verified
   } finally {
     if (dirHandle) {
       try {

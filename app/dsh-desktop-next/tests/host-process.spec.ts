@@ -188,6 +188,26 @@ describe('desktop host process', () => {
     await expect(host.setBrowserAccess(true)).rejects.toThrow('unavailable')
   })
 
+  it('waits for the owning Host to acknowledge native file selections', async () => {
+    const runtime = projectWithHost(HTTP_HOST.replace("  if (message.type === 'browser-access') {", `
+      if (message.type === 'selected-files') {
+        const error = message.paths[0].endsWith('.txt') ? undefined : 'fixture rejection';
+        process.send({ type: 'selected-files', requestId: message.requestId, error }); return;
+      }
+      if (message.type === 'browser-access') {`))
+    const host = hostProcess(runtime)
+    const valid = join(runtime, 'selected.txt')
+    const refused = join(runtime, 'other.png')
+    await expect(host.rememberSelectedFiles([valid])).rejects.toThrow('unavailable')
+    await host.start()
+    await expect(Promise.allSettled([
+      host.rememberSelectedFiles([refused]),
+      host.rememberSelectedFiles([valid]),
+    ])).resolves.toMatchObject([{ status: 'rejected', reason: new Error('fixture rejection') }, { status: 'fulfilled' }])
+    await host.stop()
+    await expect(host.rememberSelectedFiles([valid])).rejects.toThrow('unavailable')
+  })
+
   it('correlates task inspections and admission changes over private IPC', async () => {
     const host = hostProcess(projectWithHost())
     await expect(host.updateTasks('inspect')).rejects.toThrow('Host is unavailable')

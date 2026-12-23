@@ -29,8 +29,9 @@ import {
   writev as fsWritev,
 } from 'node:fs'
 import { statfsSync } from 'node:fs'
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { openVerifiedSource, storagePath } from './import-sources.js'
 import { AssetsError } from './mappings.js'
 
 export const DISK_HEADROOM_BYTES = 500 * 1024 * 1024
@@ -223,9 +224,10 @@ function assertExistingSegmentsNotSymlinks(dirAbs, rootAbs, fs, trustedRoot = ''
   const rootLex = resolve(rootAbs)
   const dirLex = resolve(dirAbs)
   const trustedLex = trustedRoot ? resolve(trustedRoot) : ''
-  const rootInsideTrusted = Boolean(trustedLex) && isInsideDir(rootLex, trustedLex)
-  const anchorLex = rootInsideTrusted ? trustedLex : rootLex
-  const rel = relative(anchorLex, dirLex)
+  if (trustedLex && !isInsideDir(rootLex, trustedLex)) throw new AssetsError('path-denied', 'vault escapes trusted storage root')
+  const physical = storagePath(dirLex)
+  const anchorLex = parse(physical).root
+  const rel = relative(anchorLex, physical)
   const segs = rel && rel !== '.' ? rel.split(sep).filter(Boolean) : []
   const toCheck = [anchorLex]
   let cur = anchorLex
@@ -265,7 +267,7 @@ function assertRealInsideVault(dirAbs, vaultRoot, fs, trustedRoot = '') {
   } catch (error) {
     throw new AssetsError('path-denied', error instanceof Error ? `destination escapes assets vault: ${error.message}` : 'destination escapes assets vault')
   }
-  if (!isInsideDir(dirReal, vaultReal)) {
+  if (!isInsideDir(dirReal, vaultReal) || relative(storagePath(dirAbs), dirReal) !== '') {
     throw new AssetsError('path-denied', 'destination escapes assets vault')
   }
   if (vaultInsideTrusted) {
@@ -605,7 +607,7 @@ async function copyOneFile(sourceAbs, destAbs, fs, opts = {}) {
  * @param {string} sourceAbs
  * @param {string} destAbs
  * @param {typeof DEFAULT_FS} fs
- * @param {{ sourceFd?: number, vaultRoot?: string, useCustomWriteStream?: boolean }} [opts]
+ * @param {{ sourceFd?: number, tree?: import('./import-sources.js').SourceTree, vaultRoot?: string, trustedRoot?: string, useCustomWriteStream?: boolean }} [opts]
  */
 async function copyTree(sourceAbs, destAbs, fs, opts = {}) {
   if (typeof opts.sourceFd === 'number') {
@@ -616,7 +618,19 @@ async function copyTree(sourceAbs, destAbs, fs, opts = {}) {
     await copyOneFile(sourceAbs, destAbs, fs, opts)
     return
   }
+  if (opts.tree && !opts.tree.children) {
+    const file = await openVerifiedSource(sourceAbs, opts.tree)
+    try {
+      await copyOneFile(sourceAbs, destAbs, fs, { ...opts, sourceFd: file.fd })
+    } finally {
+      await file.close()
+    }
+    return
+  }
   const info = fs.statSync(sourceAbs)
+  if (opts.tree && (!info.isDirectory() || opts.tree.dev !== info.dev || opts.tree.ino !== info.ino)) {
+    throw new AssetsError('path-denied', 'source directory changed')
+  }
   if (info.isFile()) {
     await copyOneFile(sourceAbs, destAbs, fs, opts)
     return
@@ -627,10 +641,10 @@ async function copyTree(sourceAbs, destAbs, fs, opts = {}) {
   if (opts.vaultRoot) assertExistingSegmentsNotSymlinks(destAbs, opts.vaultRoot, fs, opts.trustedRoot)
   fs.mkdirSync(destAbs, { recursive: true, mode: 0o700 })
   if (opts.vaultRoot) assertRealInsideVault(destAbs, opts.vaultRoot, fs, opts.trustedRoot)
-  const names = (fs.readdirSync || readdirSync)(sourceAbs)
+  const names = opts.tree ? opts.tree.children.keys() : (fs.readdirSync || readdirSync)(sourceAbs)
   for (const name of names) {
     if (name === '.' || name === '..' || name === '.DS_Store') continue
-    await copyTree(join(sourceAbs, name), join(destAbs, name), fs, opts)
+    await copyTree(join(sourceAbs, name), join(destAbs, name), fs, { ...opts, tree: opts.tree?.children.get(name) })
   }
 }
 
@@ -642,6 +656,7 @@ async function copyTree(sourceAbs, destAbs, fs, opts = {}) {
  *   vaultRoot: string,
  *   originalName?: string,
  *   sourceFd?: number,
+ *   tree?: import('./import-sources.js').SourceTree,
  *   fs?: Partial<typeof DEFAULT_FS>,
  *   statfs?: typeof statfsSync,
  * }} opts
@@ -672,7 +687,7 @@ export async function copyIntoVault(opts) {
   assertExistingSegmentsNotSymlinks(opts.destDir, opts.vaultRoot, fs, opts.trustedRoot)
   fs.mkdirSync(opts.destDir, { recursive: true, mode: 0o700 })
   assertRealInsideVault(opts.destDir, opts.vaultRoot, fs, opts.trustedRoot)
-  const incoming = useVerifiedFd ? (Number(info.size) || 0) : measureBytes(sourceAbs, fs)
+  const incoming = opts.tree ? opts.tree.size : useVerifiedFd ? (Number(info.size) || 0) : measureBytes(sourceAbs, fs)
   assertDiskSpace(opts.vaultRoot, incoming, opts.statfs ?? fs.statfsSync ?? statfsSync)
   const name = uniqueName(opts.destDir, opts.originalName || basename(sourceAbs.replace(/\/+$/, '')), fs)
   const destAbs = join(opts.destDir, name)
@@ -680,6 +695,7 @@ export async function copyIntoVault(opts) {
     throw new AssetsError('path-denied', 'destination escapes assets vault')
   }
   await copyTree(sourceAbs, destAbs, fs, {
+    tree: opts.tree,
     ...(useVerifiedFd ? { sourceFd: opts.sourceFd } : {}),
     vaultRoot: opts.vaultRoot,
     trustedRoot: opts.trustedRoot,

@@ -1,10 +1,14 @@
+import { lstat, mkdtemp, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { WebAuthRequest } from '@deepseek-ai/dsh-host-webserver'
 import { configureNextBrowserAccess } from '../src/desktop-browser-access.ts'
 import NextWebServer from '../src/webserver.ts'
 import type { WebRegistration } from '../src/upstream-family.ts'
+import { removeTemporaryDirectory } from './support/temporary-directory.ts'
 
 const RENDERER_TOKEN = Buffer.alloc(32, 9).toString('base64url')
 const contexts: Context[] = []
@@ -61,6 +65,52 @@ async function requestUpgrade(port: number, path: string, headers: Readonly<Reco
 }
 
 const ownerPeer = () => ({ principal: { kind: 'owner' }, signal: new AbortController().signal })
+
+it('offers selected file identities once and only to authenticated native requests', async () => {
+  const server = await startNextWebServer({ authorize: () => ({ kind: 'allow', peer: ownerPeer() }) })
+  const directory = await mkdtemp(join(tmpdir(), 'desktop-file-selection-'))
+  try {
+    const first = join(directory, 'photo.png')
+    const second = join(directory, 'notes.txt')
+    await Promise.all([writeFile(first, 'fixture image'), writeFile(second, 'fixture text')])
+    const info = await lstat(first)
+
+    server.register({
+      kind: 'exact',
+      path: '/omnimux/test-selection',
+      auth: 'required',
+      async handler(req, res) {
+        const paths = req.url?.includes('both=1') ? [first, second] : [first]
+        const files = await server.takeSelectedFiles(req, paths)
+        res.writeHead(files ? 200 : 403, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(files))
+      },
+    } as WebRegistration)
+
+    const url = new URL(`http://127.0.0.1:${server.port}/omnimux/test-selection`)
+    const native = { headers: { 'x-dsh-desktop-renderer': RENDERER_TOKEN } }
+    expect((await fetch(url, native)).status).toBe(403)
+    const remembered = server.rememberSelectedFiles([first])
+    expect((await fetch(url)).status).toBe(403)
+    url.searchParams.set('both', '1')
+    expect((await fetch(url, native)).status).toBe(403)
+    url.searchParams.delete('both')
+    const attempts = await Promise.all([fetch(url, native), fetch(url, native)])
+    expect(attempts.map(response => response.status).sort()).toEqual([200, 403])
+    const granted = attempts.find(response => response.ok)!
+    expect(await granted.json()).toEqual([{ path: first, dev: info.dev, ino: info.ino }])
+    await remembered
+
+    const now = vi.spyOn(performance, 'now').mockReturnValue(10)
+    try {
+      await server.rememberSelectedFiles([first])
+      now.mockReturnValue(20 * 60_000)
+      expect((await fetch(url, native)).status).toBe(403)
+    } finally { now.mockRestore() }
+  } finally {
+    await removeTemporaryDirectory(directory)
+  }
+})
 
 describe('NextWebServer route.auth enforcement', () => {
   it('enforces webserver/authorize and forwards Peer for routes declaring auth: required', async () => {

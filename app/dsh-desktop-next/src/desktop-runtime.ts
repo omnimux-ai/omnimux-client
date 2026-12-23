@@ -353,6 +353,17 @@ export class NextDesktopRuntime {
     }
   }
 
+  /** Capture the receiving Host before opening a native file dialog. */
+  selectedFilesReporter(): ((paths: readonly string[]) => Promise<void>) | undefined {
+    const host = this.hostProcess
+    if (host === undefined || !this.hasReadyHost) return undefined
+    return async paths => {
+      if (this.hostProcess !== host || !this.hasReadyHost) throw new Error('Next Host was superseded')
+      await host.rememberSelectedFiles(paths)
+      if (this.hostProcess !== host || !this.hasReadyHost) throw new Error('Next Host was superseded')
+    }
+  }
+
   /**
    * Ask the running Host to authorize a Session's workspace file for a native file drag.
    * @param address - Session-scoped file reference the application window supplied.

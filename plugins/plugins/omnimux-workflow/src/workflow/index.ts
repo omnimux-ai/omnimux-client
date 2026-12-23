@@ -44,6 +44,7 @@ import { createHeadlessExecutionSeam } from './execution/HeadlessExecutionSeam';
 import type { HeadlessExecutionSeam } from './execution/HeadlessExecutionSeam';
 import { persistGeneratedArtifact } from './execution/persistGeneratedArtifact';
 import { createLibraryServiceClient } from './library/libraryService';
+import { createWorkflowAssetSources } from './library/workflowAssetSources.ts';
 import { createWorkflowDispatcher, registerWorkflowRoutes } from './routes/canvasRoutes';
 import { DEV_FAILURE_FILE_NAME, withDevFailureRecorder } from './devFailureRecorder';
 import { registerWorkflowAgentSeats } from './agent/agentTools';
@@ -227,6 +228,7 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
 
   if (typeof ctx.provide === 'function') {
     ctx.provide('omnimux-workflow', headlessSeam);
+    ctx.provide('workflowAssetSources', createWorkflowAssetSources(projectStore, paths.workspacesDir));
     ctx.provide('workflowClip', createWorkflowClipService({
       store,
       assetsStore,

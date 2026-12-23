@@ -1,5 +1,6 @@
 import { constants, type BigIntStats } from 'node:fs';
-import { open, stat, type FileHandle } from 'node:fs/promises';
+import { lstat, open, realpath, stat, type FileHandle } from 'node:fs/promises';
+import { resolve } from 'node:path';
 
 export function fileIdentity(stat: BigIntStats): string {
   return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
@@ -31,6 +32,47 @@ export async function withRegularFile<T>(path: string, signal: AbortSignal | und
   } finally {
     await handle.close();
   }
+}
+
+/** Only the built-in macOS aliases may change a configured storage path. */
+export async function canonicalProjectStorageRoot(path: string): Promise<string | null> {
+  const configured = resolve(path);
+  const expected = process.platform === 'darwin' && /^\/(tmp|var)(\/|$)/u.test(configured)
+    ? '/private' + configured
+    : configured;
+  return await realpath(configured).catch(() => null) === expected ? expected : null;
+}
+
+/** Read a canonical project file and confirm its path still names the opened inode. */
+export async function withCanonicalProjectFile<T>(
+  path: string,
+  signal: AbortSignal | undefined,
+  read: (handle: FileHandle, info: BigIntStats) => Promise<T>,
+): Promise<T | null> {
+  try {
+    if (await realpath(path) !== path) return null;
+    return await withRegularFile(path, signal, async (handle, info) => {
+      if (info.nlink !== 1n || await realpath(path) !== path
+        || fileIdentity(await lstat(path, { bigint: true })) !== fileIdentity(info)) return null;
+      const result = await read(handle, info);
+      if (await realpath(path) !== path || fileIdentity(await lstat(path, { bigint: true })) !== fileIdentity(info)) return null;
+      return result;
+    }, true);
+  } catch {
+    signal?.throwIfAborted();
+    return null;
+  }
+}
+
+const MAX_PROJECT_METADATA_BYTES = 8n * 1024n * 1024n;
+
+export function readCanonicalProjectJson(path: string, signal?: AbortSignal): Promise<unknown> {
+  return withCanonicalProjectFile(path, signal, async (handle, info) => {
+    if (info.size <= 0n || info.size > MAX_PROJECT_METADATA_BYTES) return null;
+    const bytes = Buffer.alloc(Number(info.size));
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    return bytesRead === bytes.length ? JSON.parse(bytes.toString('utf8')) as unknown : null;
+  });
 }
 
 export async function mapConcurrent<T, R>(items: readonly T[], limit: number,

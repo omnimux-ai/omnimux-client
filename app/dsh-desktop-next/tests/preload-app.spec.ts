@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { DESKTOP_FILE_PICKER_CHANNEL, type NativeFilePickerBridge } from '../src/native-file-picker-contract.ts'
+import { DESKTOP_FILE_DROP_CHANNEL, DESKTOP_FILE_PICKER_CHANNEL, type NativeFilePickerBridge } from '../src/native-file-picker-contract.ts'
 
 const electron = vi.hoisted(() => ({
   contextBridge: { exposeInMainWorld: vi.fn<(name: string, api: unknown) => void>() },
   ipcRenderer: { invoke: vi.fn(), on: vi.fn(), send: vi.fn() },
+  webUtils: { getPathForFile: vi.fn() },
 }))
 
 vi.mock('electron', () => electron)
@@ -45,6 +46,26 @@ it('opens the shared picker channel only during user activation', async () => {
   electron.ipcRenderer.invoke.mockResolvedValueOnce(canceled)
   await expect(filePicker.open(request)).resolves.toEqual(canceled)
   expect(electron.ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith(DESKTOP_FILE_PICKER_CHANNEL, request)
+})
+
+it('reports only native file paths from a trusted drop in the active document', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+
+  const onDrop = vi.mocked(window.addEventListener).mock.calls.find(([name]) => name === 'drop')?.[1] as EventListener
+  const [native, inMemory] = [{ name: 'native.png' }, { name: 'clipboard.png' }]
+  electron.webUtils.getPathForFile.mockImplementation(file => file === native ? '/fixtures/native.png' : '')
+  const drop = (isTrusted: boolean) => onDrop({ isTrusted, dataTransfer: { files: [native, inMemory] } } as unknown as Event)
+  drop(true)
+  expect(electron.ipcRenderer.send).not.toHaveBeenCalled()
+
+  const [, boot] = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktopBoot')!
+  electron.ipcRenderer.invoke.mockResolvedValueOnce({ documentId: 'fixture-document' })
+  await (boot as { ready(): Promise<unknown> }).ready()
+  drop(false)
+  expect(electron.webUtils.getPathForFile).not.toHaveBeenCalled()
+  drop(true)
+  expect(electron.ipcRenderer.send).toHaveBeenCalledExactlyOnceWith(DESKTOP_FILE_DROP_CHANNEL, 'fixture-document', ['/fixtures/native.png'])
 })
 
 it('coalesces trusted edits into bounded storage flushes without sending user input', async () => {
