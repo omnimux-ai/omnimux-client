@@ -1,3 +1,4 @@
+import { readDiagnosticsSummary } from './runtime-oracle.ts'
 import type {
   DiagnosticsEntry,
   DiagnosticsErrorMatch,
@@ -124,7 +125,6 @@ export interface PackagedSmokeFailureDetail {
 }
 
 export interface HostExitSummary {
-  readonly progress?: Record<string, number | boolean>[]
   readonly exitCode?: number | null
   readonly signal?: 'SIGTERM' | 'SIGKILL' | null
   readonly expected?: boolean
@@ -158,17 +158,7 @@ export function summarizeHostExit(entries: DiagnosticsEntry[], mainPid: number):
     return ms >= 0 && ms <= 60_000 ? ms : undefined
   }
   const { exitCode, signal, expected, acknowledged } = exit.fields ?? {}
-  const progress = events.filter(e => e.source === 'host' && e.event === 'shutdown.progress').slice(-6).map(e => {
-    const result: Record<string, number | boolean> = {}
-    for (const key of ['ms', 'busy', 'root', 'pending', 'leaves', 'tcp', 'fs', 'tls', 'child', 'timer',
-      'web', 'storage', 'hub', 'bundled', 'auth', 'loader', 'shell', 'bridge']) {
-      const v = e.fields?.[key]
-      if (typeof v === 'boolean' || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 60000)) result[key] = v
-    }
-    return result
-  })
   return {
-    ...(progress.length ? { progress } : {}),
     exitCode: exitCode === null || (typeof exitCode === 'number' && Number.isInteger(exitCode)
       && exitCode >= -2147483648 && exitCode <= 4294967295) ? exitCode : undefined,
     signal: signal === null || signal === 'SIGTERM' || signal === 'SIGKILL' ? signal : undefined,
@@ -184,7 +174,27 @@ export function summarizeHostExit(entries: DiagnosticsEntry[], mainPid: number):
   }
 }
 
-export function assertCleanHostExit(exit: HostExitSummary | undefined, quitElapsedMs: number): void {
+export function packagedDiagnostics(home: string, mainPid: number | undefined) {
+  let hostExit: HostExitSummary | undefined
+  return {
+    get hostExit() { return hostExit },
+    read(allowedPatterns?: readonly RegExp[]): DiagnosticsSummary {
+      const lifecycle: DiagnosticsEntry[] = []
+      const summary = readDiagnosticsSummary(home, {
+        allowedPatterns,
+        onEntry(entry) {
+          if ((entry.source === 'electron' && entry.event === 'run.start')
+            || (entry.source === 'host' && typeof entry.event === 'string' && entry.event.startsWith('shutdown.'))
+            || entry.source === 'host.process') lifecycle.push(entry)
+        },
+      })
+      hostExit = mainPid === undefined ? undefined : summarizeHostExit(lifecycle, mainPid)
+      return summary
+    },
+  }
+}
+
+export function assertCleanHostExit(exit: HostExitSummary | undefined, quitElapsedMs?: number): void {
   if (!exit?.expected || !exit.acknowledged || exit.exitCode !== 0 || exit.signal !== null
     || exit.escalated || exit.closeMs === undefined) {
     throw new PackagedSmokeFailureError('host-shutdown', { quitElapsedMs })

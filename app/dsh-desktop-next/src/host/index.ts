@@ -1,7 +1,6 @@
 /** Shared Web profile runner, hosted by an Electron Node-mode child. */
 import { auditHostPlugins, configureHostLogging, hostHealth, hostLog, hostOperation } from './logging.ts'
 import { basename, join, resolve } from 'node:path'
-import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 import { loadLayeredEnv } from '@deepseek-ai/dsh-app-boot'
 import { runProfile } from '@deepseek-ai/dsh/profile-boot'
@@ -119,6 +118,9 @@ export async function main(): Promise<void> {
   const operations = hostOperationDiagnostics?.(send, (key, active) => { hostHealth.activity(key, active) })
   const application = runProfile({
     environment, profile: basename(projectDir),
+    // The Host owns this transport until the full plugin tree has finished disposal.
+    // An unconsumed response must not keep a retired Profile alive past the IPC deadline.
+    cancelPendingHttpOnShutdown: true,
     resolvedProfile: { profile, installAnchor: NEXT_PACKAGE,
       readPatches: profilePatches => readNextProfilePatches(projectDir, home,
         [join(runtimeDir, 'host.cordis.patch.yml'), join(projectDir, 'desktop-next.cordis.patch.json'), runtimePatch], profilePatches, releaseChannel) },
@@ -148,32 +150,9 @@ export async function main(): Promise<void> {
     await dragResources?.stop()
     const running = await application.catch(() => undefined)
     try {
-      if (running) await shutdownProfile(running.ctx.get('hmr'), async () => {
+      if (running) await shutdownProfile(running.ctx.get('hmr'), () => {
         hostLog({ source: 'host', event: 'shutdown.dispose' })
-        if (process.platform !== 'win32') return running.shutdown.shutdown(0)
-        // Snapshot before the registry removes unloading fibers. Sample counts only.
-        const fibers = [...running.ctx.registry.values()].flatMap(runtime => [...runtime.fibers])
-        const start = performance.now()
-        const utilization = performance.eventLoopUtilization()
-        const observe = () => {
-          const resources = process.getActiveResourcesInfo()
-          const pending = fibers.filter(fiber => fiber.inertia)
-          const leaves = pending.filter(fiber => ![...fiber.provisions].some(service => service.dependents.size))
-          const count = (name: string) => resources.filter(item => item.startsWith(name)).length
-          const has = (pattern: RegExp) => leaves.some(fiber => pattern.test(fiber.runtime?.name ?? ''))
-          hostLog({ source: 'host', event: 'shutdown.progress', fields: {
-            ms: Math.round(performance.now() - start),
-            busy: Math.round(performance.eventLoopUtilization(utilization).active),
-            root: Boolean(running.ctx.fiber.inertia), pending: pending.length, leaves: leaves.length,
-            tcp: count('TCP'), fs: count('FS'), tls: count('TLS'), child: count('Process'), timer: count('Timeout'),
-            web: has(/web|connection|device/i), storage: has(/storage|session|sqlite/i), hub: has(/^omnimux$/),
-            bundled: has(/^omnimux-/), auth: has(/auth|account/i), loader: has(/loader|hmr|registry|plugin/i),
-            shell: has(/shell|subprocess|terminal|bash/i), bridge: has(/bridge|remote/i),
-          } })
-        }
-        const timer = setInterval(observe, 750)
-        timer.unref()
-        try { await running.shutdown.shutdown(0) } finally { clearInterval(timer); observe() }
+        return running.shutdown.shutdown(0)
       }, disconnected.signal)
       end()
     } catch (error) { end(error); throw error }

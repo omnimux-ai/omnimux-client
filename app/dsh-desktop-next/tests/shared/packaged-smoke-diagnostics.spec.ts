@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { DesktopDiagnostics } from '../../src/diagnostics.ts'
 import {
   PackagedProfileSmokeError,
 } from '../../e2e/support/packaged-profile-smoke.ts'
@@ -14,6 +18,7 @@ import {
   classifyRequestFailure,
   collectBestEffortCloseContext,
   formatSanitizedFailureSummary,
+  packagedDiagnostics,
   sanitizeProcessName,
   sanitizeSurvivingProcessNames,
   sanitizeUrlForDiagnostic,
@@ -420,6 +425,28 @@ describe('packaged smoke diagnostics', () => {
 })
 
 describe('installed Host shutdown evidence', () => {
+  it('checks acknowledgements in actual log history independently of diagnostic severity', () => {
+    const home = mkdtempSync(join(tmpdir(), 'host-receipt-'))
+    try {
+      for (const acknowledged of [true, false]) {
+        const log = new DesktopDiagnostics(home)
+        log.begin({})
+        for (const event of ['spawn', 'shutdown.request']) log.record({ source: 'host.process', event, pid: 78 })
+        log.record({ source: 'host.process', event: 'exit', pid: 78,
+          fields: { exitCode: 0, signal: null, expected: true, acknowledged } })
+        log.end(true)
+        const diagnostics = packagedDiagnostics(home, process.pid)
+        expect(diagnostics.read().errors).toEqual([])
+        expect(diagnostics.hostExit?.acknowledged).toBe(acknowledged)
+        const check = () => assertCleanHostExit(diagnostics.hostExit)
+        if (acknowledged) expect(check).not.toThrow()
+        else expect(check).toThrow(PackagedSmokeFailureError)
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it('requires an acknowledged clean exit without escalation even if Electron exited normally', () => {
     const clean = { exitCode: 0, signal: null, expected: true, acknowledged: true, escalated: false, closeMs: 0 }
     expect(() => assertCleanHostExit(clean, 50)).not.toThrow()

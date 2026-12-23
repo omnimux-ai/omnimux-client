@@ -36,6 +36,12 @@ Windows 首次正常退出时，桌面程序返回成功，Host 却报告异常�
 - 不采用及原因：只重试失败测试会掩盖首次退出问题，也无法证明三轮使用了同一安装器。
 - 反面样本或已知限制：在同一宿主进程中循环会共享状态，需在每轮重新创建沙箱和进程。
 
+### 退出时序与修复范围
+
+- [安装包复现](https://github.com/omnimux-ai/omnimux-client/actions/runs/51210331439/job/158175136402) 中 Host 在收到请求后 1 ms 进入清理，在 3901 ms 被终止，未确认退出。[分阶段采样](https://github.com/omnimux-ai/omnimux-client/actions/runs/51211462497/job/158178887499) 显示 751–3755 ms 内根节点已无清理任务，仍有一个 TCP 资源。采样没有记录远端地址或请求内容，无法据此归因到具体请求方。
+- RC.4 的 `runProfile` 依次释放应用和 HTTP 连接池，见 `app/deepseek-harness/apps/cli/src/profile-boot.ts`。对照 [Undici 8.12.4 Dispatcher 契约](https://github.com/nodejs/undici/blob/v8.12.4/docs/docs/api/Dispatcher.md)，`close()` 会等待未完成响应，`destroy()` 会取消剩余请求。该版本 Agent 一旦开始 close 就移除池引用，延时后再调用 destroy 无法可靠地取消它们。
+- 桌面 Host 显式选择在插件树释放后取消自有连接池剩余请求，并等待连接池完成销毁。直连与代理分支均先恢复之前的 dispatcher，保留其他调用方的默认等待行为。独立创建的连接池仍由各自所有者释放。桌面与更新安装的退出时限、确认协议和失败判定保持不变。
+
 ### 备选方案与权衡
 
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
@@ -50,6 +56,14 @@ Windows 首次正常退出时，桌面程序返回成功，Host 却报告异常�
 - 原创与许可证声明：实现和回归夹具由项目自行编写，未引入第三方代码或资产，无新增许可通知。
 
 ## 回归验证
+
+### 已释放的 Profile 仍在等待 HTTP 响应
+
+- 输入范围：直连及本机代理转发的未结束响应、作用域之外的已有请求和正常结束的默认等待请求。
+- 性质：插件树清理期间可正常请求，随后桌面只取消自身连接池内的在途请求，恢复原连接池。默认调用仍读完整个响应。
+- 属性用例：`app/dsh-desktop-next/tests/shared/system-proxy-egress.spec.ts`
+- 撤回后失败：在 e1342e05b 的原依赖上运行 `corepack yarn vitest run tests/shared/system-proxy-egress.spec.ts`，半段响应的直连和代理样本都返回 still waiting，预期 cancelled，2 项失败、7 项通过。
+- 恢复后通过：在同一 RC.4 上应用两个运行时补丁，同一测试命令 9 项通过。补充 `app/dsh-desktop-next/scripts/verify-host.mjs` 用真实 Host 加载插件，插件保留半段响应并在清理时另发请求，要求收到退出确认。
 
 ### 重启后缺失退出回执
 

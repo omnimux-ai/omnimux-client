@@ -16,6 +16,7 @@ import {
 import type { RuntimeOracleOptions } from './runtime-oracle.ts'
 import {
   PackagedSmokeFailureError,
+  assertCleanHostExit,
   classifyPackagedSmokeError,
   summarizeGatewayRequests,
   type PackagedProfileAttemptTiming,
@@ -236,6 +237,7 @@ export async function runPackagedProfileSmoke(
             closeQuitElapsedMs = session.lastQuitElapsedMs
             hostExit = session.hostExit
             const quitElapsedMs = closeQuitElapsedMs
+            assertCleanHostExit(hostExit, quitElapsedMs)
             session = undefined
             enterStage('scripted-gateway')
             const unexpectedRequests = gateway.getUnexpectedRequests()

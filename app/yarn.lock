@@ -4699,12 +4699,12 @@ __metadata:
 
 "@deepseek-ai/dsh-http-proxy@patch:@deepseek-ai/dsh-http-proxy@file%3Avendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-http-proxy-0.3.0-rc.4.tgz#./patches/dsh-http-proxy@0.3.0-rc.4.patch::locator=deepseek-harness-desktop%40workspace%3A.":
   version: 0.3.0-rc.4
-  resolution: "@deepseek-ai/dsh-http-proxy@patch:@deepseek-ai/dsh-http-proxy@file%3Avendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-http-proxy-0.3.0-rc.4.tgz%23vendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-http-proxy-0.3.0-rc.4.tgz%3A%3Ahash=c7df28&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-http-proxy@0.3.0-rc.4.patch::version=0.3.0-rc.4&hash=174b0d&locator=deepseek-harness-desktop%40workspace%3A."
+  resolution: "@deepseek-ai/dsh-http-proxy@patch:@deepseek-ai/dsh-http-proxy@file%3Avendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-http-proxy-0.3.0-rc.4.tgz%23vendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-http-proxy-0.3.0-rc.4.tgz%3A%3Ahash=c7df28&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-http-proxy@0.3.0-rc.4.patch::version=0.3.0-rc.4&hash=b304ab&locator=deepseek-harness-desktop%40workspace%3A."
   dependencies:
     undici: "npm:8.12.4"
   peerDependencies:
     "@deepseek-ai/cordis": ~4.2.1
-  checksum: 10c0/497fcc3bc98bfc6f62ab4e3da269f1d9449bb0974e23b81cd79923fc5c0dede243ca7126eac674951467f3022c7acf1135df723736654448e9c4adf6dcc49e01
+  checksum: 10c0/e4e11d3ca28d97831b439f11c9dc200aee561cc8c21e7b45d5fbcb22a08a727f4318549d7d43e061a8d01d4df72a4feeed7ef7f734367c444f200d6ede8ba02f
   languageName: node
   linkType: hard
 
@@ -8403,7 +8403,7 @@ __metadata:
 
 "@deepseek-ai/dsh@patch:@deepseek-ai/dsh@file%3Avendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-0.3.0-rc.4.tgz#./patches/dsh@0.3.0-rc.4.patch::locator=deepseek-harness-desktop%40workspace%3A.":
   version: 0.3.0-rc.4
-  resolution: "@deepseek-ai/dsh@patch:@deepseek-ai/dsh@file%3Avendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-0.3.0-rc.4.tgz%23vendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-0.3.0-rc.4.tgz%3A%3Ahash=30d03e&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh@0.3.0-rc.4.patch::version=0.3.0-rc.4&hash=f0b943&locator=deepseek-harness-desktop%40workspace%3A."
+  resolution: "@deepseek-ai/dsh@patch:@deepseek-ai/dsh@file%3Avendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-0.3.0-rc.4.tgz%23vendor/dsh-runtime/0.3.0-rc.4/deepseek-ai-dsh-0.3.0-rc.4.tgz%3A%3Ahash=30d03e&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh@0.3.0-rc.4.patch::version=0.3.0-rc.4&hash=e3def6&locator=deepseek-harness-desktop%40workspace%3A."
   dependencies:
     "@deepseek-ai/cordis": "npm:~4.2.1"
     "@deepseek-ai/cordis-plugin-include": "npm:~1.2.1"
@@ -8505,7 +8505,7 @@ __metadata:
     node-addon-require-builtin: "npm:^0.1.10"
   bin:
     dsh: lib/bin.js
-  checksum: 10c0/ca7388d95c0aa7f3142b8d8761fd6294e61e859d4569b7155ef3095268f51fb9a766d818c415f8dade75879080bd4064b2e3e2dcd95c43471074e6b821b2565c
+  checksum: 10c0/e8bc1193c9ecd653692337afa3459e1d279ffcd4461a98b64f5b3653ab68157950bbda621ccd2807830cf0ac38ce91b75323a8c54172225fb7b5774916e45159
   languageName: node
   linkType: hard
 

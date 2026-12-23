@@ -17,7 +17,6 @@ import {
 } from './electron-harness.ts'
 import {
   attachRuntimeOracle,
-  readDiagnosticsSummary,
   type RuntimeOracle,
   type RuntimeOracleOptions,
 } from './runtime-oracle.ts'
@@ -26,7 +25,9 @@ import {
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
   collectBestEffortCloseContext,
+  packagedDiagnostics,
   sanitizeSurvivingProcessNames,
+  type HostExitSummary,
 } from './packaged-smoke-diagnostics.ts'
 
 export interface PackagedBuildInfo {
@@ -62,6 +63,7 @@ export interface PackagedMacSession {
   readonly oracle: RuntimeOracle
   readonly mainPid: number | undefined
   readonly lastQuitElapsedMs?: number
+  readonly hostExit?: HostExitSummary
   dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
   captureFailureArtifacts(label: string): Promise<string>
   killSigkill(options?: { skipOracleAssert?: boolean }): Promise<void>
@@ -456,6 +458,7 @@ export async function launchPackagedMacApp(
     }
 
     let lastQuitElapsedMs: number | undefined
+    const diagnostics = packagedDiagnostics(sandbox.desktopNextHome, mainPid)
     const close: PackagedMacSession['close'] = async (closeOptions = {}) => {
       if (closed) return
       closed = true
@@ -502,9 +505,7 @@ export async function launchPackagedMacApp(
       lastQuitElapsedMs = quitElapsedMs
 
       mounted.dispose()
-      const readDiagnostics = () => readDiagnosticsSummary(sandbox.desktopNextHome, {
-        allowedPatterns: closeOptions.allowedDiagnosticPatterns,
-      })
+      const readDiagnostics = () => diagnostics.read(closeOptions.allowedDiagnosticPatterns)
       if (leftover.length > 0) {
         const extra = collectBestEffortCloseContext({
           oracle,
@@ -539,6 +540,7 @@ export async function launchPackagedMacApp(
       page,
       oracle,
       mainPid,
+      get hostExit() { return diagnostics.hostExit },
       get lastQuitElapsedMs() {
         return lastQuitElapsedMs
       },

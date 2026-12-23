@@ -6,15 +6,14 @@ import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type Page } from 'playwright'
 import { installAndVerifyWindowsPayload } from '../../scripts/verify-win-installer.ts'
 import { assertSandboxIsolation, buildIsolatedSandboxEnv, type GoldenSandbox } from './electron-harness.ts'
-import { attachRuntimeOracle, readDiagnosticsSummary, type DiagnosticsEntry, type RuntimeOracle, type RuntimeOracleOptions } from './runtime-oracle.ts'
+import { attachRuntimeOracle, type RuntimeOracle, type RuntimeOracleOptions } from './runtime-oracle.ts'
 import {
   PackagedSmokeFailureError,
-  assertCleanHostExit,
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
   collectBestEffortCloseContext,
   sanitizeSurvivingProcessNames,
-  summarizeHostExit,
+  packagedDiagnostics,
   type HostExitSummary,
 } from './packaged-smoke-diagnostics.ts'
 
@@ -364,10 +363,10 @@ export async function launchPackagedWindowsApp(
     ), undefined, { timeout: timeoutMs })
 
     let closed = false
-    let hostExit: HostExitSummary | undefined
+    const diagnostics = packagedDiagnostics(sandbox.desktopNextHome, mainPid)
     return {
       page: target,
-      get hostExit() { return hostExit },
+      get hostExit() { return diagnostics.hostExit },
       get lastQuitElapsedMs() {
         return lastQuitElapsedMs
       },
@@ -387,19 +386,7 @@ export async function launchPackagedWindowsApp(
         closed = true
         sessionOracle.detach()
         const closeResult = await closeApp()
-        const readDiagnostics = () => {
-          const lifecycle: DiagnosticsEntry[] = []
-          const summary = readDiagnosticsSummary(sandbox.desktopNextHome, {
-            allowedPatterns: closeOptions.allowedDiagnosticPatterns,
-            onEntry(entry) {
-              if ((entry.source === 'electron' && entry.event === 'run.start')
-                || (entry.source === 'host' && typeof entry.event === 'string' && entry.event.startsWith('shutdown.'))
-                || entry.source === 'host.process') lifecycle.push(entry)
-            },
-          })
-          hostExit = summarizeHostExit(lifecycle, mainPid)
-          return summary
-        }
+        const readDiagnostics = () => diagnostics.read(closeOptions.allowedDiagnosticPatterns)
         if (closeResult.forced) {
           const extra = collectBestEffortCloseContext({
             oracle: sessionOracle,
@@ -435,7 +422,6 @@ export async function launchPackagedWindowsApp(
             emptyPredicate: summary => summary.totalEntries === 0,
             quitElapsedMs: closeResult.quitElapsedMs,
           })
-          assertCleanHostExit(hostExit, closeResult.quitElapsedMs)
         }
       },
     }

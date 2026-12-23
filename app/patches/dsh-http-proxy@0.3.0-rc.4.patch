@@ -17,3 +17,54 @@ index ef4f70f..aa0bcd4 100644
  		if (previousPolicy === void 0) {
  			active = policy;
  			return () => {
+@@ -448,12 +456,12 @@ async function installGlobalProxy(policy, options = {}) {
+ 		undici.setGlobalDispatcher(direct);
+ 		active = policy;
+ 		installed = void 0;
+-		return async () => {
++		return async (cancelPending = false) => {
+ 			undici.setGlobalDispatcher(previous);
+ 			active = previousPolicy;
+ 			installed = previousInstalled;
+ 			restoreEnv?.();
+-			await direct.close();
++			await (cancelPending === true ? direct.destroy() : direct.close());
+ 		};
+ 	}
+ 	const restoreEnv = applyPolicyEnv(policy);
+@@ -464,12 +472,12 @@ async function installGlobalProxy(policy, options = {}) {
+ 	setGlobalDispatcher(agent);
+ 	active = policy;
+ 	installed = agent;
+-	return async () => {
++	return async (cancelPending = false) => {
+ 		setGlobalDispatcher(previousDispatcher);
+ 		active = previousPolicy;
+ 		installed = previousInstalled;
+ 		restoreEnv();
+-		await agent.close();
++		await (cancelPending === true ? agent.destroy() : agent.close());
+ 	};
+ }
+ /**
+diff --git a/lib/types/install.d.ts b/lib/types/install.d.ts
+--- a/lib/types/install.d.ts
++++ b/lib/types/install.d.ts
+@@ -15,6 +15,6 @@
+  * disposal landing between the two would send the request somewhere the branch did not clear. The
+  * proxied arm therefore carries the dispatcher already routing by this policy: it is process-wide
+- * and long-lived, so a caller uses it and never closes it. Disposal closes that dispatcher rather
+- * than destroying it, so a request already dispatched when a policy is unmounted still finishes.
++ * and long-lived, so a caller uses it and never closes it. Disposal waits for outstanding requests
++ * unless the owner explicitly cancels them at the end of the application lifetime.
+  */
+ export type ProxyRoute = {
+@@ -90,7 +90,7 @@
+  * @param options - optional dispatcher overrides; `allowH2` unset keeps undici's own default.
+  * @returns a disposer restoring the previous dispatcher, policy, and environment.
+  */
+-export declare function installProxyFromEnvironment(env: EnvLookup, report: (message: string) => void, options?: DispatcherOptions): Promise<() => Promise<void>>;
++export declare function installProxyFromEnvironment(env: EnvLookup, report: (message: string) => void, options?: DispatcherOptions): Promise<(cancelPending?: boolean) => Promise<void>>;
+ /**
+  * Build a dispatcher for callers that need their own transport choices without replacing the
+  * process-wide dispatcher. It routes by the environment's resolved policy and carries the same
