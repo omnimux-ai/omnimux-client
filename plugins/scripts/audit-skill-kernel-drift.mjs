@@ -90,7 +90,10 @@ export function parseCliArgs(argv) {
 
 function runGatewayDirection(gatewayAbs, clientAbs) {
   const verifierPath = path.join(gatewayAbs, PEER_VERIFIER_REL)
-  if (!fs.existsSync(verifierPath) || !fs.statSync(verifierPath).isFile()) {
+  let stat
+  try {
+    stat = fs.lstatSync(verifierPath)
+  } catch {
     return {
       ok: false,
       checkedKernels: 0,
@@ -98,8 +101,24 @@ function runGatewayDirection(gatewayAbs, clientAbs) {
       errors: [`missing gateway verifier: ${PEER_VERIFIER_REL}`],
     }
   }
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    return {
+      ok: false,
+      checkedKernels: 0,
+      summary: `unsafe or non-file gateway verifier: ${PEER_VERIFIER_REL}`,
+      errors: [`unsafe or non-file gateway verifier: ${PEER_VERIFIER_REL}`],
+    }
+  }
+  const minimalEnv = {
+    PATH: process.env.PATH || '',
+    NODE_ENV: process.env.NODE_ENV || '',
+    HOME: process.env.HOME || '',
+    TMPDIR: process.env.TMPDIR || '',
+    LANG: process.env.LANG || 'C.UTF-8',
+  }
   const proc = spawnSync(process.execPath, [verifierPath, '--against', clientAbs], {
     cwd: gatewayAbs,
+    env: minimalEnv,
     encoding: 'utf8',
     timeout: 60000,
   })
@@ -115,7 +134,9 @@ function runGatewayDirection(gatewayAbs, clientAbs) {
       errors: [],
     }
   }
-  const rawErr = stderr || stdout || `gateway verifier exited with code ${proc.status}`
+  const rawErr = stderr
+    || stdout
+    || (proc.error ? `gateway verifier failed: ${proc.error.message}` : `gateway verifier exited with code ${proc.status}`)
   const errors = rawErr.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
   return {
     ok: false,
@@ -146,11 +167,11 @@ export function runSkillKernelDriftAudit({
   const clientReal = fs.realpathSync(clientAbs)
   const gatewayReal = fs.realpathSync(gatewayAbs)
   const replacements = [
-    [clientReal, '<omnimux-client>'],
-    [clientAbs, '<omnimux-client>'],
     [gatewayReal, '<omnimux-gateway>'],
     [gatewayAbs, '<omnimux-gateway>'],
-  ]
+    [clientReal, '<omnimux-client>'],
+    [clientAbs, '<omnimux-client>'],
+  ].sort((a, b) => b[0].length - a[0].length)
 
   const clientSha = resolveGitSha(clientAbs)
   const gatewaySha = resolveGitSha(gatewayAbs)

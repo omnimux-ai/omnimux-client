@@ -34,6 +34,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Checkout omnimux-gateway
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -61,7 +62,7 @@ jobs:
       - name: Upsert single skill-kernel-drift issue when drifted
         if: >-
           steps.audit.outputs.drifted == 'true' &&
-          (github.event_name == 'schedule' || inputs.open_issue == true)
+          (github.event_name == 'schedule' || (inputs.open_issue == true && inputs.gateway_ref == 'main'))
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -95,7 +96,7 @@ jobs:
       - name: Close open skill-kernel-drift issue on recovery
         if: >-
           steps.audit.outputs.drifted == 'false' &&
-          (github.event_name == 'schedule' || inputs.open_issue == true)
+          (github.event_name == 'schedule' || (inputs.open_issue == true && inputs.gateway_ref == 'main'))
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}

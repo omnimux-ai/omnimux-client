@@ -232,6 +232,10 @@ test('workflow meta-gate: skill-kernel-sync-audit.yml enforces safe schedule, pi
     }
   }
 
+  const clientCheckout = steps.find(s => s.name === 'Checkout omnimux-client')
+  assert.ok(clientCheckout)
+  assert.equal(clientCheckout.with?.['persist-credentials'], false)
+
   const gwCheckout = steps.find(s => s.with?.repository === 'omnimux-ai/omnimux-gateway')
   assert.ok(gwCheckout, 'must checkout omnimux-ai/omnimux-gateway')
   assert.equal(gwCheckout.with?.path, '.peer-gateway')
@@ -241,7 +245,9 @@ test('workflow meta-gate: skill-kernel-sync-audit.yml enforces safe schedule, pi
   assert.ok(auditStep)
   assert.equal(auditStep.run, 'node plugins/scripts/audit-skill-kernel-drift.mjs --gateway .peer-gateway --no-fail')
 
-  assert.ok(steps.some(s => String(s.run || '').includes('gh issue create') && String(s.run || '').includes('gh issue edit')))
-  assert.ok(steps.some(s => String(s.run || '').includes('gh issue close')))
+  const upsertStep = steps.find(s => String(s.run || '').includes('gh issue create') && String(s.run || '').includes('gh issue edit'))
+  const closeStep = steps.find(s => String(s.run || '').includes('gh issue close'))
+  assert.ok(upsertStep && String(upsertStep.if || '').includes("inputs.gateway_ref == 'main'"))
+  assert.ok(closeStep && String(closeStep.if || '').includes("inputs.gateway_ref == 'main'"))
   assert.ok(steps.some(s => s.if === "steps.audit.outputs.drifted == 'true'" && s.run === 'exit 1'))
 })
