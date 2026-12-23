@@ -1,18 +1,23 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type Page } from 'playwright'
 import { installAndVerifyWindowsPayload } from '../../scripts/verify-win-installer.ts'
 import { assertSandboxIsolation, buildIsolatedSandboxEnv, type GoldenSandbox } from './electron-harness.ts'
-import { attachRuntimeOracle, readDiagnosticsSummary, type RuntimeOracle, type RuntimeOracleOptions } from './runtime-oracle.ts'
+import { attachRuntimeOracle, type RuntimeOracle, type RuntimeOracleOptions } from './runtime-oracle.ts'
 import {
   PackagedSmokeFailureError,
+  assertCleanAppExit,
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
-  collectBestEffortCloseContext,
+  classifyPackagedSmokeError,
+  existingPackagedRuns,
+  failPackagedLaunch,
+  packagedDiagnostics,
   sanitizeSurvivingProcessNames,
+  type HostExitSummary,
 } from './packaged-smoke-diagnostics.ts'
 
 interface LaunchPackagedWindowsOptions {
@@ -26,6 +31,7 @@ interface LaunchPackagedWindowsOptions {
 interface PackagedWindowsSession {
   readonly page: Page
   readonly lastQuitElapsedMs?: number
+  readonly hostExit?: HostExitSummary
   dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
   close(options?: {
     skipOracleAssert?: boolean
@@ -155,7 +161,7 @@ interface StopOwnedWindowsResult {
   survivingProcessNames: string[]
 }
 
-async function stopOwnedWindowsApp(
+export async function stopOwnedWindowsApp(
   child: ChildProcess,
   appPath: string,
   tracked: Map<number, string>,
@@ -163,8 +169,20 @@ async function stopOwnedWindowsApp(
   page?: Page,
   onQuitElapsed?: (elapsedMs: number) => void,
 ): Promise<StopOwnedWindowsResult> {
+  const startedAt = Date.now()
+  let quitElapsedMs: number | undefined
+  const targets: string[] = []
+  function inventory() {
+    try { return ownedWindowsProcesses(appPath, tracked) } catch (error) {
+      throw new PackagedSmokeFailureError('process-inventory', {}, error)
+    }
+  }
+  function forceStop(pid: number, name: string) {
+    targets.push(name)
+    killOwnedWindowsTree(pid)
+  }
   try {
-    ownedWindowsProcesses(appPath, tracked)
+    inventory()
     const quitStartedAt = Date.now()
 
     if (!hasExited(child) && page && !page.isClosed()) {
@@ -172,45 +190,52 @@ async function stopOwnedWindowsApp(
       void page.evaluate(() => window.desktopNext?.command({ type: 'quit' })).catch(() => {})
       await waitForMainExit(child, QUIT_GRACE_MS)
     }
-    const quitElapsedMs = Math.max(0, Date.now() - quitStartedAt)
+    quitElapsedMs = Math.max(0, Date.now() - quitStartedAt)
     onQuitElapsed?.(quitElapsedMs)
 
     // Retain descendants which are already reparented after the app exits.
-    let remaining = ownedWindowsProcesses(appPath, tracked)
+    let remaining = inventory()
     if (hasExited(child) && remaining.length > 0) {
       await delay(1_000)
-      remaining = ownedWindowsProcesses(appPath, tracked)
+      remaining = inventory()
     }
     if (remaining.length === 0 && hasExited(child)) {
       return { forced: false, quitElapsedMs, survivingProcessNames: [] }
     }
 
-    const sanitizedRemaining = sanitizeSurvivingProcessNames(remaining.map(entry => entry.path ?? 'unknown'))
-    const survivingProcessNames = sanitizedRemaining.length > 0
-      ? sanitizedRemaining
-      : (hasExited(child) ? [] : ['omnimux'])
-
+    // A helper can exit between the grace-period scan and the pre-kill inventory.
+    // Count every termination attempt, even if the target exits before taskkill runs.
     if (child.pid && !hasExited(child)) {
-      killOwnedWindowsTree(child.pid)
+      forceStop(child.pid, 'omnimux')
       await waitForMainExit(child, 3_000)
     }
-    for (const entry of ownedWindowsProcesses(appPath, tracked)) killOwnedWindowsTree(entry.pid)
-    const stillRemaining = ownedWindowsProcesses(appPath, tracked)
+    for (const entry of inventory()) {
+      forceStop(entry.pid, entry.path ?? 'unknown')
+    }
+    const survivingProcessNames = sanitizeSurvivingProcessNames(targets)
+    const stillRemaining = inventory()
     if (!hasExited(child) || stillRemaining.length > 0) {
       const remainingNames = sanitizeSurvivingProcessNames(stillRemaining.map(entry => entry.path ?? 'unknown'))
       throw new PackagedSmokeFailureError('process-survived', {
+        exitCode: child.exitCode,
         quitElapsedMs,
         survivingProcessNames: remainingNames.length > 0 ? remainingNames : survivingProcessNames,
       })
     }
-    return { forced: true, quitElapsedMs, survivingProcessNames }
+    return { forced: targets.length > 0, quitElapsedMs, survivingProcessNames }
   } catch (error) {
     if (child.pid && !hasExited(child)) {
       // A live ChildProcess handle identifies the launch root when process inventory fails.
-      killOwnedWindowsTree(child.pid)
+      forceStop(child.pid, 'omnimux')
       await waitForMainExit(child, 3_000)
     }
-    throw error
+    const detail = classifyPackagedSmokeError(error)
+    throw new PackagedSmokeFailureError(detail.category, {
+      ...detail,
+      exitCode: child.exitCode,
+      quitElapsedMs: quitElapsedMs ?? Math.max(0, Date.now() - startedAt),
+      forcedProcessNames: sanitizeSurvivingProcessNames(targets),
+    }, error)
   } finally {
     const closing = browser?.close().catch(() => {})
     if (closing) await Promise.race([closing, delay(2_000, undefined, { ref: false })])
@@ -263,15 +288,23 @@ function buildWindowsSandboxEnv(sandbox: GoldenSandbox, options: LaunchPackagedW
   return Object.assign(env, overrides)
 }
 
-function readCdpPort(portFile: string): number | undefined {
-  if (!existsSync(portFile)) return undefined
-  const firstLine = readFileSync(portFile, 'utf8').split(/\r?\n/u, 1)[0]
-  if (firstLine === undefined || !/^\d+$/u.test(firstLine)) return undefined
+export function readCdpPort(portFile: string): number | undefined {
+  let text: string
+  try {
+    text = readFileSync(portFile, 'utf8')
+  } catch (error) {
+    // Chromium may still be creating the file. Use the existing launch deadline.
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'EBUSY') return undefined
+    throw new PackagedSmokeFailureError('launch-port-file', {}, error)
+  }
+  const firstLine = /^(\d+)\r?\n/u.exec(text)?.[1]
+  if (!firstLine) return undefined
   const port = Number(firstLine)
   return port > 0 && port <= 65535 ? port : undefined
 }
 
-async function waitForPage(
+export async function waitForPage(
   child: ChildProcess,
   spawnFailure: () => boolean,
   portFile: string,
@@ -281,10 +314,10 @@ async function waitForPage(
   const deadline = Date.now() + timeoutMs
   let browser: Browser | undefined
   while (Date.now() < deadline) {
-    if (spawnFailure()) throw new Error('Unable to spawn the installed Windows application')
-    if (hasExited(child)) throw new Error(`Installed Windows application exited before CDP was ready (${String(child.exitCode)})`)
-    const port = readCdpPort(portFile)
-    if (!browser && port !== undefined) {
+    if (spawnFailure()) throw new PackagedSmokeFailureError('launch-spawn')
+    if (hasExited(child)) throw new PackagedSmokeFailureError('launch-exit', { exitCode: child.exitCode })
+    const port = browser ? undefined : readCdpPort(portFile)
+    if (port !== undefined) {
       try {
         browser = await chromium.connectOverCDP(`http://127.0.0.1:${String(port)}`, { timeout: 1_000 })
         setBrowser(browser)
@@ -314,6 +347,7 @@ export async function launchPackagedWindowsApp(
   const appPath = dirname(executablePath)
   const portFile = join(sandbox.desktopNextHome, 'electron-user-data', 'DevToolsActivePort')
   rmSync(portFile, { force: true })
+  const priorRuns = existingPackagedRuns(sandbox.desktopNextHome)
   const child = spawn(executablePath, ['--remote-debugging-port=0'], {
     cwd: sandbox.tmpDir,
     env: buildWindowsSandboxEnv(sandbox, options),
@@ -323,6 +357,7 @@ export async function launchPackagedWindowsApp(
   let spawnFailed = false
   child.on('error', () => { spawnFailed = true })
   const mainPid = child.pid
+  const diagnostics = packagedDiagnostics(sandbox.desktopNextHome, mainPid, priorRuns)
   const timeoutMs = options.launchTimeoutMs ?? 50_000
   let browser: Browser | undefined
   let page: Page | undefined
@@ -350,7 +385,7 @@ export async function launchPackagedWindowsApp(
 
   try {
     page = await waitForPage(child, () => spawnFailed, portFile, timeoutMs, value => { browser = value })
-    if (!browser || !mainPid) throw new Error('Installed Windows app has no owned CDP session')
+    if (!browser || !mainPid) throw new PackagedSmokeFailureError('launch-cdp')
     const target = page
     const sessionOracle = attachRuntimeOracle(target, options.oracleOptions)
     oracle = sessionOracle
@@ -362,6 +397,7 @@ export async function launchPackagedWindowsApp(
     let closed = false
     return {
       page: target,
+      get hostExit() { return diagnostics.hostExit },
       get lastQuitElapsedMs() {
         return lastQuitElapsedMs
       },
@@ -381,35 +417,13 @@ export async function launchPackagedWindowsApp(
         closed = true
         sessionOracle.detach()
         const closeResult = await closeApp()
-        const readDiagnostics = () => readDiagnosticsSummary(sandbox.desktopNextHome, {
-          allowedPatterns: closeOptions.allowedDiagnosticPatterns,
+        const readDiagnostics = () => diagnostics.read(closeOptions.allowedDiagnosticPatterns)
+        assertCleanAppExit(child.exitCode, closeResult, {
+          oracle: sessionOracle,
+          skipOracle: closeOptions.skipOracleAssert,
+          skipDiagnostics: closeOptions.skipDiagnosticsAssert,
+          readDiagnostics,
         })
-        if (closeResult.forced) {
-          const extra = collectBestEffortCloseContext({
-            oracle: sessionOracle,
-            skipOracle: closeOptions.skipOracleAssert,
-            skipDiagnostics: closeOptions.skipDiagnosticsAssert,
-            readDiagnostics,
-          })
-          throw new PackagedSmokeFailureError('forced-cleanup', {
-            quitElapsedMs: closeResult.quitElapsedMs,
-            survivingProcessNames: closeResult.survivingProcessNames,
-            ...extra,
-          })
-        }
-        if (child.exitCode !== 0) {
-          const extra = collectBestEffortCloseContext({
-            oracle: sessionOracle,
-            skipOracle: closeOptions.skipOracleAssert,
-            skipDiagnostics: closeOptions.skipDiagnosticsAssert,
-            readDiagnostics,
-          })
-          throw new PackagedSmokeFailureError('nonzero-exit', {
-            exitCode: child.exitCode,
-            quitElapsedMs: closeResult.quitElapsedMs,
-            ...extra,
-          })
-        }
         if (!closeOptions.skipOracleAssert) {
           assertSanitizedRuntimeOracle(sessionOracle, undefined, closeResult.quitElapsedMs)
         }
@@ -424,13 +438,11 @@ export async function launchPackagedWindowsApp(
     }
   } catch (error) {
     oracle?.detach()
-    if (mainPid && !spawnFailed) {
-      try { await closeApp() } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], 'Windows packaged app launch and shutdown failed')
-      }
-    } else {
-      installation.active = false
-    }
-    throw error
+    const failure = error instanceof PackagedSmokeFailureError || (error instanceof Error && error.name === 'TimeoutError')
+      ? error
+      : new PackagedSmokeFailureError(page ? 'launch-renderer' : 'launch-cdp', {}, error)
+    if (mainPid) return failPackagedLaunch(failure, child, diagnostics, closeApp)
+    installation.active = false
+    throw failure
   }
 }

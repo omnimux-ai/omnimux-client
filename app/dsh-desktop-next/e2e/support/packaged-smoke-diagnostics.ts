@@ -1,3 +1,4 @@
+import { readDiagnosticsSummary } from './runtime-oracle.ts'
 import type {
   DiagnosticsEntry,
   DiagnosticsErrorMatch,
@@ -13,13 +14,20 @@ const MAX_URL_PATH_SEGMENTS = 8
 const MAX_URL_PATH_LENGTH = 128
 
 export type PackagedSmokeFailureCategory =
+  | 'launch-spawn'
+  | 'launch-exit'
+  | 'launch-port-file'
+  | 'launch-cdp'
+  | 'launch-renderer'
   | 'forced-cleanup'
+  | 'process-inventory'
   | 'process-survived'
   | 'nonzero-exit'
   | 'orphan-processes'
   | 'runtime-oracle'
   | 'diagnostics-empty'
   | 'diagnostics-errors'
+  | 'host-shutdown'
   | 'scripted-gateway-unexpected'
   | 'stage-assertion'
   | 'stage-timeout'
@@ -110,9 +118,11 @@ export interface SanitizedGatewayRequest {
 }
 
 export interface PackagedSmokeFailureDetail {
+  readonly hostExit?: HostExitSummary
   readonly category: PackagedSmokeFailureCategory
   readonly exitCode?: number | null
   readonly quitElapsedMs?: number
+  readonly forcedProcessNames?: string[]
   readonly survivingProcessNames?: string[]
   readonly orphanProcessNames?: string[]
   readonly diagnosticsTotalEntries?: number
@@ -122,7 +132,109 @@ export interface PackagedSmokeFailureDetail {
   readonly cleanupCategory?: PackagedSmokeFailureCategory
 }
 
+export interface HostExitSummary {
+  readonly exitCode?: number | null
+  readonly signal?: 'SIGTERM' | 'SIGKILL' | null
+  readonly expected?: boolean
+  readonly acknowledged?: boolean
+  readonly escalated: boolean
+  readonly startMs?: number
+  readonly disposeMs?: number
+  readonly completeMs?: number
+  readonly termMs?: number
+  readonly killMs?: number
+  readonly closeMs?: number
+}
+
+// Capture before spawn. A restarted Electron can reuse its predecessor's PID,
+// and log file order is not a reliable ordering of desktop launches.
+export function existingPackagedRuns(home: string): ReadonlySet<string> {
+  const ids = new Set<string>()
+  readDiagnosticsSummary(home, {
+    onEntry(entry) {
+      if (typeof entry.runId === 'string' && entry.runId) ids.add(entry.runId)
+    },
+  })
+  return ids
+}
+
+export function summarizeHostExit(
+  entries: DiagnosticsEntry[],
+  mainPid: number,
+  priorRuns: ReadonlySet<string>,
+): HostExitSummary | undefined {
+  const starts = entries.filter(e => e.source === 'electron' && e.event === 'run.start' && e.pid === mainPid
+    && typeof e.runId === 'string' && e.runId && !priorRuns.has(e.runId))
+  const [run] = starts
+  if (starts.length !== 1 || !run) return
+  const ordered = entries.filter(e => e.runId === run.runId && Number.isSafeInteger(e.sequence))
+    .sort((a, b) => a.sequence! - b.sequence!)
+  const spawn = ordered.findLast(e => e.source === 'host.process' && e.event === 'spawn')
+  if (!spawn || !Number.isSafeInteger(spawn.pid)) return
+  const events = ordered.filter(e => e.pid === spawn.pid && e.sequence! > spawn.sequence!)
+  const exit = events.find(e => e.source === 'host.process' && e.event === 'exit')
+  const request = events.findLast(e => e.source === 'host.process' && e.event === 'shutdown.request')
+  if (!exit && !request) return
+  function sinceRequest(source: string, event: string, signal?: string): number | undefined {
+    if (!request?.time) return
+    const entry = events.find(e => e.sequence! > request.sequence! && e.source === source && e.event === event
+      && (!signal || e.fields?.signal === signal))
+    const ms = Date.parse(entry?.time ?? '') - Date.parse(request.time)
+    return ms >= 0 && ms <= 60_000 ? ms : undefined
+  }
+  const { exitCode, signal, expected, acknowledged } = exit?.fields ?? {}
+  return {
+    exitCode: exitCode === null || (typeof exitCode === 'number' && Number.isInteger(exitCode)
+      && exitCode >= -2147483648 && exitCode <= 4294967295) ? exitCode : undefined,
+    signal: signal === null || signal === 'SIGTERM' || signal === 'SIGKILL' ? signal : undefined,
+    expected: typeof expected === 'boolean' ? expected : undefined,
+    acknowledged: typeof acknowledged === 'boolean' ? acknowledged : undefined,
+    escalated: events.some(e => e.source === 'host.process' && e.event === 'shutdown.escalate'),
+    startMs: sinceRequest('host', 'shutdown.start'),
+    disposeMs: sinceRequest('host', 'shutdown.dispose'),
+    completeMs: sinceRequest('host', 'shutdown.complete'),
+    termMs: sinceRequest('host.process', 'shutdown.escalate', 'SIGTERM'),
+    killMs: sinceRequest('host.process', 'shutdown.escalate', 'SIGKILL'),
+    closeMs: sinceRequest('host.process', 'exit'),
+  }
+}
+
+export function packagedDiagnostics(home: string, mainPid: number | undefined, priorRuns: ReadonlySet<string>) {
+  let hostExit: HostExitSummary | undefined
+  return {
+    get hostExit() {
+      // Process cleanup can fail before the regular diagnostics check. A failed
+      // fallback read must preserve the original shutdown error.
+      if (!hostExit && mainPid !== undefined) {
+        try { this.read() } catch { return undefined }
+      }
+      return hostExit
+    },
+    read(allowedPatterns?: readonly RegExp[]): DiagnosticsSummary {
+      const lifecycle: DiagnosticsEntry[] = []
+      const summary = readDiagnosticsSummary(home, {
+        allowedPatterns,
+        onEntry(entry) {
+          if ((entry.source === 'electron' && entry.event === 'run.start')
+            || (entry.source === 'host' && typeof entry.event === 'string' && entry.event.startsWith('shutdown.'))
+            || entry.source === 'host.process') lifecycle.push(entry)
+        },
+      })
+      hostExit = mainPid === undefined ? undefined : summarizeHostExit(lifecycle, mainPid, priorRuns)
+      return summary
+    },
+  }
+}
+
+export function assertCleanHostExit(exit: HostExitSummary | undefined, quitElapsedMs?: number): void {
+  if (!exit?.expected || !exit.acknowledged || exit.exitCode !== 0 || exit.signal !== null
+    || exit.escalated || exit.closeMs === undefined) {
+    throw new PackagedSmokeFailureError('host-shutdown', { quitElapsedMs })
+  }
+}
+
 export interface PackagedProfileAttemptTiming {
+  readonly hostExit?: HostExitSummary
   readonly profile: string
   readonly boot: 'first' | 'restart'
   readonly status: 'passed' | 'failed'
@@ -515,8 +627,13 @@ export function classifyPackagedSmokeError(error: unknown, depth = 0): PackagedS
     if (error.errors.length > 1) {
       const secondary = classifyPackagedSmokeError(error.errors[1], depth + 1)
       return {
+        exitCode: secondary.exitCode,
+        quitElapsedMs: secondary.quitElapsedMs,
+        forcedProcessNames: secondary.forcedProcessNames,
+        survivingProcessNames: secondary.survivingProcessNames,
+        orphanProcessNames: secondary.orphanProcessNames,
         ...primary,
-        cleanupCategory: secondary.category,
+        cleanupCategory: primary.cleanupCategory ?? secondary.category,
       }
     }
     return primary
@@ -540,6 +657,9 @@ export function formatSanitizedFailureSummary(detail: PackagedSmokeFailureDetail
   }
   if (detail.quitElapsedMs !== undefined) {
     parts.push(`quitElapsedMs=${String(Math.round(detail.quitElapsedMs))}`)
+  }
+  if (detail.forcedProcessNames?.length) {
+    parts.push(`forced=[${detail.forcedProcessNames.join(',')}]`)
   }
   if (detail.survivingProcessNames && detail.survivingProcessNames.length > 0) {
     parts.push(`procs=[${detail.survivingProcessNames.join(',')}]`)
@@ -590,6 +710,48 @@ export interface CollectCloseContextOptions {
   readonly skipOracle?: boolean
   readonly skipDiagnostics?: boolean
   readonly readDiagnostics?: () => DiagnosticsSummary
+}
+
+// No session is returned when launch fails. Read the current Host receipt only
+// after the native cleanup has finished, including when that cleanup throws.
+export async function failPackagedLaunch(
+  error: unknown,
+  child: { readonly exitCode: number | null },
+  diagnostics: { readonly hostExit?: HostExitSummary },
+  close: () => Promise<{ forced: boolean; quitElapsedMs: number; survivingProcessNames?: string[] }>,
+): Promise<never> {
+  const startedAt = Date.now()
+  let failure = error
+  let quitElapsedMs: number | undefined
+  try {
+    const result = await close()
+    quitElapsedMs = result.quitElapsedMs
+    assertCleanAppExit(child.exitCode, result, {})
+  } catch (cleanupError) {
+    failure = new AggregateError([error, cleanupError])
+  }
+  const detail = classifyPackagedSmokeError(failure)
+  throw new PackagedSmokeFailureError(detail.category, {
+    ...detail,
+    exitCode: child.exitCode,
+    quitElapsedMs: detail.quitElapsedMs ?? quitElapsedMs ?? Math.max(0, Date.now() - startedAt),
+    hostExit: diagnostics.hostExit,
+  }, failure)
+}
+
+/** An empty process list after forced cleanup is not a normal application exit. */
+export function assertCleanAppExit(
+  exitCode: number | null,
+  result: { forced: boolean; quitElapsedMs: number; survivingProcessNames?: string[] },
+  context: CollectCloseContextOptions,
+): void {
+  if (!result.forced && exitCode === 0) return
+  throw new PackagedSmokeFailureError(result.forced ? 'forced-cleanup' : 'nonzero-exit', {
+    quitElapsedMs: result.quitElapsedMs,
+    exitCode,
+    ...(result.forced ? { survivingProcessNames: result.survivingProcessNames } : {}),
+    ...collectBestEffortCloseContext(context),
+  })
 }
 
 export function collectBestEffortCloseContext(

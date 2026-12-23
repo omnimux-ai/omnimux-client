@@ -2,6 +2,15 @@ diff --git a/lib/profile-boot-CNviJeja.js b/lib/profile-boot-CNviJeja.js
 index ff81d4b..dc1790a 100644
 --- a/lib/profile-boot-CNviJeja.js
 +++ b/lib/profile-boot-CNviJeja.js
+@@ -273,7 +273,7 @@ async function runProfile(options) {
+ 	let disposal;
+ 	const dispose = () => disposal ??= (async () => {
+ 		const failures = [];
+-		for (const release of [() => app.current?.fiber.dispose(), disposeProxy]) try {
++		for (const release of [() => app.current?.fiber.dispose(), () => disposeProxy(options.cancelPendingHttpOnShutdown)]) try {
+ 			await release();
+ 		} catch (error) {
+ 			failures.push(error);
 @@ -303,6 +303,7 @@ async function runProfile(options) {
  		const profileContext = {
  			name: options.profile,
@@ -14,7 +23,7 @@ diff --git a/lib/types/profile-boot.d.ts b/lib/types/profile-boot.d.ts
 index b4131a6..9b729a7 100644
 --- a/lib/types/profile-boot.d.ts
 +++ b/lib/types/profile-boot.d.ts
-@@ -65,6 +65,8 @@ export interface ResolvedProfileRuntime {
+@@ -65,9 +65,13 @@ export interface ResolvedProfileRuntime {
      profile: Profile;
      /** Absolute package.json path of the application's dsh installation. */
      installAnchor: string;
@@ -23,3 +32,8 @@ index b4131a6..9b729a7 100644
  }
  /** Options for {@link runProfile}. */
  export interface RunProfileOptions {
++    /** Cancel leftover requests on this run's transport once its application has been disposed. */
++    cancelPendingHttpOnShutdown?: boolean;
+     /** This run's frozen environment snapshot, provided before any entry mounts. */
+     environment: LaunchEnvironmentSnapshot;
+     /** The profile name to boot. */

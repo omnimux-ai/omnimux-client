@@ -118,6 +118,9 @@ export async function main(): Promise<void> {
   const operations = hostOperationDiagnostics?.(send, (key, active) => { hostHealth.activity(key, active) })
   const application = runProfile({
     environment, profile: basename(projectDir),
+    // The Host owns this transport until the full plugin tree has finished disposal.
+    // An unconsumed response must not keep a retired Profile alive past the IPC deadline.
+    cancelPendingHttpOnShutdown: true,
     resolvedProfile: { profile, installAnchor: NEXT_PACKAGE,
       readPatches: profilePatches => readNextProfilePatches(projectDir, home,
         [join(runtimeDir, 'host.cordis.patch.yml'), join(projectDir, 'desktop-next.cordis.patch.json'), runtimePatch], profilePatches, releaseChannel) },
@@ -147,7 +150,10 @@ export async function main(): Promise<void> {
     await dragResources?.stop()
     const running = await application.catch(() => undefined)
     try {
-      if (running) await shutdownProfile(running.ctx.get('hmr'), () => running.shutdown.shutdown(0), disconnected.signal)
+      if (running) await shutdownProfile(running.ctx.get('hmr'), () => {
+        hostLog({ source: 'host', event: 'shutdown.dispose' })
+        return running.shutdown.shutdown(0)
+      }, disconnected.signal)
       end()
     } catch (error) { end(error); throw error }
     await send({ type: 'shutdown-complete' })

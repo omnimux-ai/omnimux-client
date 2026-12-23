@@ -1,6 +1,7 @@
 /** Exercise the actual pinned upstream Host, credentials, Market routes and AA manifest without Electron UI. */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { createServer } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -54,6 +55,45 @@ async function boot(name) {
   return { origin: url.origin, cookie }
 }
 async function stop() { await host.stop(true); host = undefined }
+
+/** An unfinished response must not strand the Host, but plugin cleanup still needs its transport. */
+async function verifyShutdownWithOpenResponse() {
+  const seen = []
+  const server = createServer((req, res) => {
+    seen.push(req.url)
+    if (req.url === '/pending') res.write('partial')
+    else res.end('ok')
+  })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  try {
+    const origin = `http://127.0.0.1:${server.address().port}`
+    manager.create('shutdown')
+    const dir = manager.directory('shutdown')
+    const plugin = join(dir, 'node_modules', 'fixture-stream')
+    mkdirSync(plugin, { recursive: true })
+    writeFileSync(join(plugin, 'package.json'), JSON.stringify({
+      name: 'fixture-stream', type: 'module', main: 'index.js', version: '1.0.0',
+    }))
+    writeFileSync(join(plugin, 'index.js'), `
+      export default async function pendingResponse(ctx) {
+        const held = await fetch("${origin}/pending")
+        void held.text().catch(() => {})
+        ctx.effect(() => async () => { await (await fetch("${origin}/cleanup")).text() }, 'test cleanup')
+      }
+    `)
+    writeFileSync(join(dir, 'cordis.patch.yml'), '- insert:\n    - id: fixture-stream\n      name: fixture-stream\n')
+    await boot('shutdown')
+    await stop()
+    assert.deepEqual(seen, ['/pending', '/cleanup'])
+  } finally {
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
+  }
+}
+
 try {
   const dir = manager.ensure('desktop')
   writeFileSync(join(dir, 'pnpm-workspace.yaml'), `storeDir: ${JSON.stringify(join(home, 'store'))}\n`)
@@ -549,6 +589,7 @@ try {
     await stop()
     console.log('Onboarding Cua native provider activation and teardown passed without capturing screens, sending input or prompting for OS permissions.')
   }
+  await verifyShutdownWithOpenResponse()
   manager.create('core-disabled')
   writeFileSync(join(manager.directory('core-disabled'), 'cordis.patch.yml'), '- id: storage-domain\n  disabled: true\n')
   await assert.rejects(boot('core-disabled'), /Desktop core services unavailable:.*storageDomain/u,

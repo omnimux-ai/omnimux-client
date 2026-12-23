@@ -1,5 +1,5 @@
 diff --git a/lib/index.js b/lib/index.js
-index ef4f70f..086d623 100644
+index ef4f70f..980ef4e 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -305,13 +305,20 @@ let inheritedProxyEnv;
@@ -52,7 +52,7 @@ index ef4f70f..086d623 100644
  			});
  		}
  	});
-@@ -433,18 +440,14 @@ async function createPolicyDispatcher(policy, options = {}) {
+@@ -433,27 +440,23 @@ async function createPolicyDispatcher(policy, options = {}) {
  async function installGlobalProxy(policy, options = {}) {
  	const previousPolicy = active;
  	if (policy.source === "none") {
@@ -75,6 +75,32 @@ index ef4f70f..086d623 100644
  		undici.setGlobalDispatcher(direct);
  		active = policy;
  		installed = void 0;
+-		return async () => {
++		return async (cancelPending = false) => {
+ 			undici.setGlobalDispatcher(previous);
+ 			active = previousPolicy;
+ 			installed = previousInstalled;
+ 			restoreEnv?.();
+-			await direct.close();
++			await (cancelPending === true ? direct.destroy() : direct.close());
+ 		};
+ 	}
+ 	const restoreEnv = applyPolicyEnv(policy);
+@@ -464,12 +467,12 @@ async function installGlobalProxy(policy, options = {}) {
+ 	setGlobalDispatcher(agent);
+ 	active = policy;
+ 	installed = agent;
+-	return async () => {
++	return async (cancelPending = false) => {
+ 		setGlobalDispatcher(previousDispatcher);
+ 		active = previousPolicy;
+ 		installed = previousInstalled;
+ 		restoreEnv();
+-		await agent.close();
++		await (cancelPending === true ? agent.destroy() : agent.close());
+ 	};
+ }
+ /**
 @@ -556,7 +559,7 @@ async function createRouteDispatcher(env, options = {}) {
  	const { policy } = resolveProxyPolicy(env);
  	return policy.source === "none" ? await (async () => {
@@ -85,9 +111,20 @@ index ef4f70f..086d623 100644
  }
  /**
 diff --git a/lib/types/install.d.ts b/lib/types/install.d.ts
-index 9fd328c..bdc46f5 100644
+index 9fd328c..2046cc5 100644
 --- a/lib/types/install.d.ts
 +++ b/lib/types/install.d.ts
+@@ -14,8 +14,8 @@ import { type EnvLookup } from './policy.ts';
+  * A caller that branches on the answer needs the transport that answer assumed, or an install or
+  * disposal landing between the two would send the request somewhere the branch did not clear. The
+  * proxied arm therefore carries the dispatcher already routing by this policy: it is process-wide
+- * and long-lived, so a caller uses it and never closes it. Disposal closes that dispatcher rather
+- * than destroying it, so a request already dispatched when a policy is unmounted still finishes.
++ * and long-lived, so a caller uses it and never closes it. Disposal waits for outstanding requests
++ * unless the owner explicitly cancels them at the end of the application lifetime.
+  */
+ export type ProxyRoute = {
+     readonly proxied: true;
 @@ -31,6 +31,14 @@ export interface DispatcherOptions {
       * for a caller that cannot tolerate an idle h2 session's informational `UND_ERR_INFO` error.
       */
@@ -103,3 +140,12 @@ index 9fd328c..bdc46f5 100644
  }
  /**
   * Decide how to send one request, and hand back the transport that decision assumed.
+@@ -90,7 +98,7 @@ export declare function proxyEnvironmentForChild(): Readonly<Record<string, stri
+  * @param options - optional dispatcher overrides; `allowH2` unset keeps undici's own default.
+  * @returns a disposer restoring the previous dispatcher, policy, and environment.
+  */
+-export declare function installProxyFromEnvironment(env: EnvLookup, report: (message: string) => void, options?: DispatcherOptions): Promise<() => Promise<void>>;
++export declare function installProxyFromEnvironment(env: EnvLookup, report: (message: string) => void, options?: DispatcherOptions): Promise<(cancelPending?: boolean) => Promise<void>>;
+ /**
+  * Build a dispatcher for callers that need their own transport choices without replacing the
+  * process-wide dispatcher. It routes by the environment's resolved policy and carries the same

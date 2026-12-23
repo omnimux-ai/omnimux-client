@@ -96,6 +96,60 @@ async function fetchAway(url: string): Promise<void> {
 }
 
 describe('system proxy egress', () => {
+  it.each(['direct', 'proxied'] as const)('cancels only retired %s requests after owner teardown', async mode => {
+    const local = createServer((_request, response) => {
+      response.writeHead(200)
+      response.write('partial')
+    })
+    const address = await new Promise<AddressInfo>(resolve => {
+      local.listen(0, '127.0.0.1', () => resolve(local.address() as AddressInfo))
+    })
+    const url = `http://127.0.0.1:${address.port}/`
+    const env = mode === 'direct' ? noEnv() : {
+      get: (key: string) => key === 'HTTP_PROXY' ? { value: url } : undefined,
+    }
+    const outer = await installProxyFromEnvironment(noEnv(), () => {})
+    let deadline: ReturnType<typeof setTimeout> | undefined
+    try {
+      const original = await fetch(url)
+      const dispose = await installProxyFromEnvironment(env, () => {})
+      const pending = await fetch(mode === 'direct' ? url : 'http://example.invalid/probe')
+      const outcome = pending.text().then(() => 'finished', () => 'cancelled')
+      const closed = dispose(true).then(() => outcome)
+      const timedOut = new Promise<string>(resolve => {
+        deadline = setTimeout(() => resolve('still waiting'), 1500)
+      })
+      expect(await Promise.race([closed, timedOut])).toBe('cancelled')
+      await original.body?.cancel()
+      const restored = await fetch(url)
+      await restored.body?.cancel()
+    } finally {
+      clearTimeout(deadline)
+      local.closeAllConnections()
+      await new Promise<void>(resolve => local.close(() => resolve()))
+      await outer()
+    }
+  })
+
+  it('waits for a pending response by default', async () => {
+    const local = createServer((_request, response) => {
+      response.write('first')
+      setTimeout(() => response.end('second'), 100)
+    })
+    const address = await new Promise<AddressInfo>(resolve => {
+      local.listen(0, '127.0.0.1', () => resolve(local.address() as AddressInfo))
+    })
+    const dispose = await installProxyFromEnvironment(noEnv(), () => {})
+    try {
+      const pending = await fetch(`http://127.0.0.1:${address.port}/`)
+      const [body] = await Promise.all([pending.text(), dispose()])
+      expect(body).toBe('firstsecond')
+    } finally {
+      local.closeAllConnections()
+      await new Promise<void>(resolve => local.close(() => resolve()))
+    }
+  })
+
   it('sends an HTTPS request through the proxy the system configuration named', async () => {
     const observed = await observe(noEnv(), { http: proxyUrl, https: proxyUrl }, [],
       () => fetchAway('https://example.invalid/'))

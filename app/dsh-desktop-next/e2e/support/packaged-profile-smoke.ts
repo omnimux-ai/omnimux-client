@@ -16,6 +16,7 @@ import {
 import type { RuntimeOracleOptions } from './runtime-oracle.ts'
 import {
   PackagedSmokeFailureError,
+  assertCleanHostExit,
   classifyPackagedSmokeError,
   summarizeGatewayRequests,
   type PackagedProfileAttemptTiming,
@@ -25,6 +26,7 @@ import { ScriptedGateway } from './scripted-gateway.ts'
 interface PackagedProfileSession {
   readonly page: Page
   readonly lastQuitElapsedMs?: number
+  readonly hostExit?: PackagedProfileAttemptTiming['hostExit']
   dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
   close(options?: { skipOracleAssert?: boolean; skipDiagnosticsAssert?: boolean }): Promise<void>
 }
@@ -101,6 +103,19 @@ export async function runPackagedProfileSmoke(
   )).length
   const results: PackagedProfileScenario[] = []
   const attempts: PackagedProfileAttemptTiming[] = []
+  // A surviving child can keep files locked. Cleanup must not replace the
+  // attempt that failed, even if the next resource also fails to close.
+  let failure: PackagedProfileSmokeError | undefined
+  async function release(stage: string, close: () => Promise<void>) {
+    try {
+      await close()
+    } catch (error) {
+      failure = failure
+        ? new PackagedProfileSmokeError(`${failure.stage}:${stage}`, new AggregateError([failure, error]), attempts)
+        : new PackagedProfileSmokeError(stage, error, attempts)
+      throw failure
+    }
+  }
   let freshDocumentLanguage: string | undefined
   try {
     for (const profile of ['fresh', 'upgraded'] as const) {
@@ -117,6 +132,7 @@ export async function runPackagedProfileSmoke(
         for (const boot of ['first', 'restart'] as const) {
           let session: PackagedProfileSession | undefined
           let closeQuitElapsedMs: number | undefined
+          let hostExit: PackagedProfileAttemptTiming['hostExit']
           let stage = 'launch'
           const attemptStartedAt = Date.now()
           let stageStartedAt = attemptStartedAt
@@ -232,7 +248,9 @@ export async function runPackagedProfileSmoke(
             enterStage('shutdown')
             await session.close()
             closeQuitElapsedMs = session.lastQuitElapsedMs
+            hostExit = session.hostExit
             const quitElapsedMs = closeQuitElapsedMs
+            assertCleanHostExit(hostExit, quitElapsedMs)
             session = undefined
             enterStage('scripted-gateway')
             const unexpectedRequests = gateway.getUnexpectedRequests()
@@ -244,6 +262,7 @@ export async function runPackagedProfileSmoke(
             }
             finishCurrentStage()
             const passedAttempt: PackagedProfileAttemptTiming = {
+              hostExit,
               profile,
               boot,
               status: 'passed',
@@ -265,8 +284,19 @@ export async function runPackagedProfileSmoke(
             })
           } catch (error) {
             finishCurrentStage()
-            const quitElapsedMs = closeQuitElapsedMs ?? session?.lastQuitElapsedMs ?? classifyPackagedSmokeError(error).quitElapsedMs
+            let cleanupFailure: AggregateError | undefined
+            if (session && stage !== 'shutdown') {
+              try {
+                await session.close({ skipOracleAssert: true, skipDiagnosticsAssert: true })
+                assertCleanHostExit(session.hostExit, session.lastQuitElapsedMs)
+              } catch (cleanupError) {
+                cleanupFailure = new AggregateError([error, cleanupError])
+              }
+            }
+            const detail = classifyPackagedSmokeError(cleanupFailure ?? error)
+            const quitElapsedMs = closeQuitElapsedMs ?? session?.lastQuitElapsedMs ?? detail.quitElapsedMs
             const failedAttempt: PackagedProfileAttemptTiming = {
+              hostExit: hostExit ?? session?.hostExit ?? detail.hostExit,
               profile,
               boot,
               status: 'failed',
@@ -277,25 +307,18 @@ export async function runPackagedProfileSmoke(
             }
             attempts.push(failedAttempt)
             options?.onAttempt?.(failedAttempt)
-            try {
-              await session?.close({ skipOracleAssert: true, skipDiagnosticsAssert: true })
-            } catch (cleanupError) {
-              throw new PackagedProfileSmokeError(
-                `${profile}:${boot}:${stage}-and-cleanup`,
-                new AggregateError([error, cleanupError]),
-                attempts,
-              )
-            }
-            throw new PackagedProfileSmokeError(`${profile}:${boot}:${stage}`, error, attempts)
+            const failedStage = `${profile}:${boot}:${stage}${cleanupFailure ? '-and-cleanup' : ''}`
+            failure = new PackagedProfileSmokeError(failedStage, cleanupFailure ?? error, attempts)
+            throw failure
           }
         }
         results.push({ profile, launches })
       } finally {
-        await sandbox.cleanup()
+        await release('sandbox-cleanup', () => sandbox.cleanup())
       }
     }
   } finally {
-    await gateway.close()
+    await release('gateway-cleanup', () => gateway.close())
   }
   return results
 }

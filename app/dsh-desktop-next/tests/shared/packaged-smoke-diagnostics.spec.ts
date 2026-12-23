@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { waitForPackagedMacExit } from '../../e2e/support/packaged-mac-harness.ts'
+import * as harness from '../../e2e/support/electron-harness.ts'
+import { DesktopDiagnostics } from '../../src/diagnostics.ts'
 import {
   PackagedProfileSmokeError,
+  runPackagedProfileSmoke,
 } from '../../e2e/support/packaged-profile-smoke.ts'
 import {
   PackagedSmokeFailureError,
+  assertCleanAppExit,
+  assertCleanHostExit,
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
   classifyConsoleError,
@@ -13,15 +22,18 @@ import {
   classifyRequestFailure,
   collectBestEffortCloseContext,
   formatSanitizedFailureSummary,
+  existingPackagedRuns,
+  packagedDiagnostics,
   sanitizeProcessName,
   sanitizeSurvivingProcessNames,
   sanitizeUrlForDiagnostic,
   summarizeDiagnosticsErrors,
+  summarizeHostExit,
   summarizeGatewayRequests,
   summarizeRuntimeOracle,
 } from '../../e2e/support/packaged-smoke-diagnostics.ts'
 import type { DiagnosticsSummary, RuntimeOracle } from '../../e2e/support/runtime-oracle.ts'
-import type { RecordedGatewayRequest } from '../../e2e/support/scripted-gateway.ts'
+import { ScriptedGateway, type RecordedGatewayRequest } from '../../e2e/support/scripted-gateway.ts'
 
 function createFakeOracle(overrides: Partial<RuntimeOracle> = {}, assertError?: Error): RuntimeOracle {
   return {
@@ -388,6 +400,7 @@ describe('packaged smoke diagnostics', () => {
     expect(classifyPackagedSmokeError(unknownPrimaryWithCleanup)).toEqual({
       category: 'unknown',
       cleanupCategory: 'orphan-processes',
+      orphanProcessNames: ['omnimux-helper-renderer'],
     })
 
     // Cover formatting of exitCode, orphanProcessNames, diagnosticEvents, and oracle fields.
@@ -414,5 +427,220 @@ describe('packaged smoke diagnostics', () => {
     expect(richFormatted).toBe(
       'orphan-processes exitCode=7 orphans=[omnimux,omnimux-helper-renderer] diagEvents=[hub:http.failed:error:403] oracle=[page:1(type-error);console:1(http-status-error);http5xx:1(GET:/v1/fail:500);http4xx:1(POST:/omnimux/workbench/viewport:403);net:1(GET:/api/pricing:timed-out)]',
     )
+  })
+})
+
+describe('installed Host shutdown evidence', () => {
+  it('rejects forced cleanup even when the final process inventory is empty', () => {
+    const readDiagnostics = vi.fn(() => ({ logsDir: '', logFiles: [], errors: [], totalEntries: 2, warnCount: 0 }))
+    const verify = (forced: boolean, exitCode: number | null) => assertCleanAppExit(
+      exitCode, { forced, quitElapsedMs: 400 }, { readDiagnostics },
+    )
+    verify(false, 0)
+    expect(readDiagnostics).not.toHaveBeenCalled()
+    expect(() => verify(true, 0)).toThrow('forced-cleanup')
+    expect(() => verify(true, null)).toThrow('forced-cleanup')
+    expect(() => verify(false, 2)).toThrow('nonzero-exit')
+    expect(() => verify(false, null)).toThrow('nonzero-exit')
+    expect(readDiagnostics).toHaveBeenCalledTimes(4)
+  })
+
+  it.each([false, true])('counts a macOS force attempt only for a still-live PID (alive=%s)', async alive => {
+    const kill = vi.spyOn(process, 'kill').mockReturnValue(true)
+    try {
+      vi.spyOn(harness, 'waitForProcessesToExit').mockResolvedValueOnce(['pid:34']).mockResolvedValueOnce([])
+      vi.spyOn(harness, 'isPidAlive').mockReturnValue(alive)
+      const result = await waitForPackagedMacExit([34], 'fixture')
+      expect(kill).toHaveBeenCalledTimes(alive ? 1 : 0)
+      expect(result).toEqual({ forced: alive, leftover: [] })
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('retains the current Host receipt when process cleanup throws before diagnostics validation', () => {
+    const home = mkdtempSync(join(tmpdir(), 'host-cleanup-'))
+    try {
+      const priorRuns = existingPackagedRuns(home)
+      const log = new DesktopDiagnostics(home)
+      log.begin({})
+      for (const event of ['spawn', 'shutdown.request']) log.record({ source: 'host.process', event, pid: 34 })
+      log.record({ source: 'host.process', event: 'exit', pid: 34,
+        fields: { exitCode: 0, signal: null, expected: true, acknowledged: true } })
+      log.end(true)
+      const diagnostics = packagedDiagnostics(home, process.pid, priorRuns)
+      expect(diagnostics.hostExit).toMatchObject({ exitCode: 0, acknowledged: true, escalated: false })
+
+      const unreadable = packagedDiagnostics(home, process.pid, priorRuns)
+      rmSync(join(home, 'logs'), { recursive: true, force: true })
+      writeFileSync(join(home, 'logs'), '')
+      expect(unreadable.hostExit).toBeUndefined()
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('checks acknowledgements in actual log history independently of diagnostic severity', () => {
+    const home = mkdtempSync(join(tmpdir(), 'host-receipt-'))
+    try {
+      for (const acknowledged of [true, false]) {
+        const priorRuns = existingPackagedRuns(home)
+        const log = new DesktopDiagnostics(home)
+        log.begin({})
+        for (const event of ['spawn', 'shutdown.request']) log.record({ source: 'host.process', event, pid: 78 })
+        log.record({ source: 'host.process', event: 'exit', pid: 78,
+          fields: { exitCode: 0, signal: null, expected: true, acknowledged } })
+        log.end(true)
+        const diagnostics = packagedDiagnostics(home, process.pid, priorRuns)
+        expect(diagnostics.read().errors).toEqual([])
+        expect(diagnostics.hostExit?.acknowledged).toBe(acknowledged)
+        const check = () => assertCleanHostExit(diagnostics.hostExit)
+        if (acknowledged) expect(check).not.toThrow()
+        else expect(check).toThrow(PackagedSmokeFailureError)
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('requires an acknowledged clean exit without escalation even if Electron exited normally', () => {
+    const clean = { exitCode: 0, signal: null, expected: true, acknowledged: true, escalated: false, closeMs: 0 }
+    expect(() => assertCleanHostExit(clean, 50)).not.toThrow()
+    for (const delta of [{ exitCode: 1 }, { signal: 'SIGTERM' as const }, { expected: false },
+      { acknowledged: false }, { escalated: true }, { closeMs: undefined }]) {
+      expect(() => assertCleanHostExit({ ...clean, ...delta }, 50)).toThrow(PackagedSmokeFailureError)
+    }
+    expect(() => assertCleanHostExit(undefined, 50)).toThrow(PackagedSmokeFailureError)
+  })
+
+  it.each(['missing', 'reordered'])('excludes prior launches on Electron PID reuse (%s start)', mode => {
+    const launch = { source: 'electron', event: 'run.start', pid: 32, sequence: 1 }
+    const host = [
+      { source: 'host.process', event: 'spawn', pid: 40, sequence: 2 },
+      { source: 'host.process', event: 'shutdown.request', pid: 40, sequence: 3 },
+    ]
+    const prior = [launch, ...host, { source: 'host.process', event: 'exit', pid: 40, sequence: 4,
+      fields: { expected: true, acknowledged: true, signal: null, exitCode: 0 } }]
+      .map(row => ({ ...row, runId: 'first', time: new Date(row.sequence).toISOString() }))
+    const current = (mode === 'missing' ? host : [launch, ...host]).map(row => ({ ...row, runId: 'second' }))
+    const exit = summarizeHostExit([...current, ...prior], 32, new Set(['first']))
+    expect(() => assertCleanHostExit(exit)).toThrow('host-shutdown')
+    if (mode === 'missing') expect(exit).toBeUndefined()
+    else expect(exit).toMatchObject({ escalated: false })
+  })
+
+  it.each([false, true])('retains process evidence after a locked sandbox (gateway failure=%s)', async gatewayFails => {
+    const hostExit = { escalated: true, termMs: 3900 }
+    const sandbox = harness.createGoldenSandbox('locked-profile')
+    const locked = () => Object.assign(new Error('private fixture path'), { code: 'EBUSY' })
+    try {
+      vi.spyOn(harness, 'createGoldenSandbox').mockReturnValueOnce({
+        ...sandbox, cleanup: async () => { throw locked() },
+      })
+      if (gatewayFails) {
+        const close = ScriptedGateway.prototype.close
+        vi.spyOn(ScriptedGateway.prototype, 'close').mockImplementationOnce(async function (this: ScriptedGateway) {
+          await close.call(this)
+          throw locked()
+        })
+      }
+      const error = await runPackagedProfileSmoke(async () => {
+        throw new PackagedSmokeFailureError('launch-cdp', {
+          cleanupCategory: 'process-survived', survivingProcessNames: ['conhost'],
+          quitElapsedMs: 270, exitCode: 1, hostExit,
+        })
+      }, 'fixture').catch((cause: unknown) => cause)
+      expect(error).toBeInstanceOf(PackagedProfileSmokeError)
+      const suffix = gatewayFails ? ':gateway-cleanup' : ''
+      expect(error).toMatchObject({
+        stage: 'fresh:first:launch:sandbox-cleanup' + suffix,
+        attempts: [{ failedStage: 'launch', hostExit }],
+      })
+      const detail = classifyPackagedSmokeError(error)
+      expect(detail).toMatchObject({
+        category: 'launch-cdp', cleanupCategory: 'process-survived',
+        survivingProcessNames: ['conhost'], quitElapsedMs: 270, exitCode: 1, hostExit,
+      })
+      expect(JSON.stringify(detail)).not.toContain('private fixture path')
+    } finally {
+      vi.restoreAllMocks()
+      await sandbox.cleanup()
+    }
+  })
+
+  it('reports a failed launch with the Host receipt even when no session was returned', async () => {
+    const hostExit = { escalated: true, termMs: 3900 }
+    const run = runPackagedProfileSmoke(async () => {
+      throw new PackagedSmokeFailureError('launch-renderer', { hostExit, quitElapsedMs: 4000 })
+    }, 'fixture')
+    await expect(run).rejects.toMatchObject({ stage: 'fresh:first:launch', attempts: [
+      { status: 'failed', failedStage: 'launch', hostExit, quitElapsedMs: 4000 },
+    ] })
+  })
+
+  it('preserves sanitized cleanup details with an earlier failure', () => {
+    const detail = classifyPackagedSmokeError(new AggregateError([
+      new Error('timeout 3000ms exceeded'),
+      new PackagedSmokeFailureError('forced-cleanup', {
+        quitElapsedMs: 4200, exitCode: 1, survivingProcessNames: ['conhost'],
+      }),
+    ]))
+    expect(detail).toMatchObject({
+      category: 'stage-timeout', cleanupCategory: 'forced-cleanup',
+      quitElapsedMs: 4200, exitCode: 1, survivingProcessNames: ['conhost'],
+    })
+  })
+
+  it('reports the Host receipt obtained while cleaning up an earlier scenario failure', async () => {
+    const receipt = { exitCode: 0, signal: null, expected: true, acknowledged: true, escalated: false, closeMs: 2 }
+    let closed = false
+    const run = runPackagedProfileSmoke(async () => ({
+      page: {} as import('playwright').Page,
+      async dismissPreviewNoticeIfPresent() { throw new Error('onboarding unavailable') },
+      async close() { closed = true },
+      get hostExit() { return closed ? receipt : undefined },
+    }), 'fixture')
+    await expect(run).rejects.toMatchObject({ stage: 'fresh:first:onboarding', attempts: [
+      { status: 'failed', failedStage: 'onboarding', hostExit: receipt },
+    ] })
+  })
+
+  it('does not credit the prior process when the latest Host has no exit record', () => {
+    const rows = [
+      { source: 'electron', event: 'run.start', pid: 32 },
+      { source: 'host.process', event: 'spawn', pid: 40 },
+      { source: 'host.process', event: 'shutdown.request', pid: 40 },
+      { source: 'host.process', event: 'exit', pid: 40, fields: { expected: true, acknowledged: true, signal: null, exitCode: 0 } },
+      { source: 'host.process', event: 'spawn', pid: 40 },
+    ].map((row, index) => ({ runId: 'one', sequence: index + 1, time: new Date(1000 + index).toISOString(), ...row }))
+    expect(summarizeHostExit(rows.slice(0, -1), 32, new Set())?.acknowledged).toBe(true)
+    expect(summarizeHostExit(rows, 32, new Set())).toBeUndefined()
+  })
+
+  it('selects the last Host in this launch and publishes only bounded timing and exit fields', () => {
+    const row = (sequence: number, source: string, event: string, fields = {}) => ({
+      runId: 'fixture-run', pid: 72, sequence, source, event, fields,
+      time: new Date(1000 + sequence * 10).toISOString(),
+    })
+    const launch = { ...row(1, 'electron', 'run.start'), pid: 32 }
+    const log = [
+      launch, row(2, 'host.process', 'spawn'), row(3, 'host.process', 'shutdown.request'),
+      row(4, 'host', 'shutdown.start'), row(5, 'host', 'shutdown.dispose'),
+      { ...row(6, 'host.process', 'shutdown.escalate', { signal: 'SIGKILL' }), pid: 71 },
+      row(7, 'host.process', 'shutdown.escalate', { signal: 'SIGTERM' }),
+      row(8, 'host.process', 'exit', { exitCode: null, signal: 'SIGTERM', expected: true, acknowledged: false, extra: 'private' }),
+      { ...row(9, 'host.process', 'exit', { exitCode: 0 }), runId: 'previous' },
+    ]
+    expect(summarizeHostExit([...log].reverse(), 32, new Set())).toEqual({
+      exitCode: null, signal: 'SIGTERM', expected: true, acknowledged: false, escalated: true,
+      startMs: 10, disposeMs: 20, termMs: 40, closeMs: 50,
+    })
+    const interrupted = summarizeHostExit(log.slice(0, 7), 32, new Set())
+    expect(interrupted).toEqual({ startMs: 10, disposeMs: 20, escalated: true, termMs: 40 })
+    expect(() => assertCleanHostExit(interrupted)).toThrow('host-shutdown')
+    expect(summarizeHostExit(log, 33, new Set())).toBeUndefined()
+    const polluted = { exitCode: 'private', signal: 'private', expected: 'private', acknowledged: {} }
+    expect(summarizeHostExit([launch, row(2, 'host.process', 'spawn'), row(3, 'host.process', 'exit', polluted)], 32, new Set()))
+      .toEqual({ escalated: false })
   })
 })
