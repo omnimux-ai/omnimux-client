@@ -10,7 +10,7 @@
       "version": "0.1.15",
       "path": "plugins/plugins/omnimux",
       "spec": "link:../../plugins/plugins/omnimux",
-      "contentHash": "sha256:6366dd219a043504f5f673576487b3b69321500fdc1548128d26371dcfa615de"
+      "contentHash": "sha256:7224a2c1cb8a4816eb5605474733d2fb66e1e8d1beb714c56443999087132439"
     },
     {
       "name": "omnimux-analytics",
@@ -45,7 +45,7 @@
       "version": "0.1.7",
       "path": "plugins/plugins/omnimux-clip",
       "spec": "link:../../plugins/plugins/omnimux-clip",
-      "contentHash": "sha256:110ff0e2d9ef6b6f8d4a4abf22dfd5a119d9790542f14d93065d52f770440f03"
+      "contentHash": "sha256:741149695a3060dbde5461cfcf81f4d7f17f9de36ad03fcd7e4b8ffaf44a020e"
     },
     {
       "name": "omnimux-influencer",

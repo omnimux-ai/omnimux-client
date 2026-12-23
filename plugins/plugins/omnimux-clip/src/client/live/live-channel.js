@@ -345,6 +345,15 @@ export function createLiveChannel({ session, storage, native, execute, window, s
     }
   }
 
+  function rememberHandledQueuedOpen(requestId) {
+    if (handledQueuedOpens.has(requestId)) return
+    if (handledQueuedOpens.size >= 64) {
+      const oldest = handledQueuedOpens.values().next().value
+      if (oldest !== undefined) handledQueuedOpens.delete(oldest)
+    }
+    handledQueuedOpens.add(requestId)
+  }
+
   async function open({ requestId, sessionId, view } = {}) {
     const wb = window.__omnimuxWorkbench
     const clip = view?.clip
@@ -353,8 +362,9 @@ export function createLiveChannel({ session, storage, native, execute, window, s
     try {
       assertProjectId(clip.projectId)
       if (clip.mode === 'canvas' && (!clip.workspaceId || !clip.nodeId || view.workspaceId !== clip.workspaceId)) return
-      await wb.open({ tabId: clip.mode === 'canvas' ? CANVAS_TAB : STUDIO_TAB, sessionId,
+      const opened = await wb.open({ tabId: clip.mode === 'canvas' ? CANVAS_TAB : STUDIO_TAB, sessionId,
         view: { ...view, clip: { ...clip, requestId } }, preserveLayout: true })
+      if (opened !== false) rememberHandledQueuedOpen(requestId)
       session.reconcile()
     } catch (error) {
       console.warn('[Clip] Could not navigate to the requested project.', error.code)
@@ -371,12 +381,9 @@ export function createLiveChannel({ session, storage, native, execute, window, s
     try {
       assertProjectId(clip.projectId)
       if (clip.mode === 'canvas' && (!isCanvasClipBinding(clip) || view.workspaceId !== clip.workspaceId)) return
-      if (handledQueuedOpens.size >= 64) {
-        const oldest = handledQueuedOpens.values().next().value
-        if (oldest !== undefined) handledQueuedOpens.delete(oldest)
-      }
-      handledQueuedOpens.add(requestId)
-      if (presentation !== 'background' && sessionId === activeSessionId() && window.document.visibilityState !== 'hidden') {
+      const isActiveSession = sessionId === activeSessionId()
+      rememberHandledQueuedOpen(requestId)
+      if (presentation !== 'background' && isActiveSession && window.document.visibilityState !== 'hidden') {
         await open({ requestId, sessionId, view })
         return
       }
@@ -385,7 +392,8 @@ export function createLiveChannel({ session, storage, native, execute, window, s
         const tabId = `omnimux-clip:studio:${clip.projectId}`
         storage.rememberStudioProject?.(JSON.stringify([sessionId, tabId]), clip.projectId)
         storage.rememberQueuedStudioProject?.(sessionId, clip.projectId)
-        if (typeof sidebar?.openTab === 'function') {
+        // dsh-better-sidebar ignores reveal:false for brand-new tabs on the mounted session.
+        if (!isActiveSession && typeof sidebar?.openTab === 'function') {
           sidebar.openTab({
             id: tabId,
             type: STUDIO_TAB,
@@ -397,21 +405,23 @@ export function createLiveChannel({ session, storage, native, execute, window, s
         return
       }
       const targetStage = stage ?? window.__omnimuxClipStageStore
-      targetStage?.openFromCanvas?.({
-        ...clip,
-        sessionId,
-        source: 'canvas',
-        queued: true,
-        ...(clip.title ? { nodeTitle: clip.title } : {}),
-      })
-      if (typeof sidebar?.openTab === 'function') {
-        sidebar.openTab({
-          id: `${CANVAS_TAB}:${clip.workspaceId}`,
-          type: CANVAS_TAB,
-          title: clip.title || 'Canvas',
-          meta: { workspaceId: clip.workspaceId },
-          reveal: false,
-        }, { sessionId })
+      if (!isActiveSession) {
+        targetStage?.openFromCanvas?.({
+          ...clip,
+          sessionId,
+          source: 'canvas',
+          queued: true,
+          ...(clip.title ? { nodeTitle: clip.title } : {}),
+        })
+        if (typeof sidebar?.openTab === 'function') {
+          sidebar.openTab({
+            id: `${CANVAS_TAB}:${clip.workspaceId}`,
+            type: CANVAS_TAB,
+            title: clip.title || 'Canvas',
+            meta: { workspaceId: clip.workspaceId },
+            reveal: false,
+          }, { sessionId })
+        }
       }
     } catch (error) {
       console.warn('[Clip] Could not queue the background project open.', error.code)

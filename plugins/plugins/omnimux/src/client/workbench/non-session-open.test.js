@@ -497,14 +497,18 @@ test('installHubChrome 通过可选 inject 与懒 ctx.get 绑定 workspaces/uiWo
   })
 
   try {
+    let pushViewportCalls = 0
+    globalThis.window.__omnimuxHubEvents = { pushViewport: () => { pushViewportCalls += 1 } }
     installHubChrome(strictCtx)
     assert.equal(getLastMountedSessionId(), 's-initial')
     assert.equal(getWorkbenchWorkspaces(), workspacesSvc)
     assert.equal(getWorkbenchUiWorkspace(), uiWorkspaceSvc)
 
-    // 切入新会话后离开到非会话页：记忆应停在最新非空会话 s-second，且可通过 uiWorkspace 导航
+    // 切入新会话后离开到非会话页：记忆应停在最新非空会话 s-second，且立刻推送 viewport
     mounted.set('s-second')
+    assert.equal(pushViewportCalls, 1)
     mounted.set(undefined)
+    assert.equal(pushViewportCalls, 2)
     assert.equal(getLastMountedSessionId(), 's-second')
     assert.equal(currentSessionId(), undefined)
     assert.equal(navigateToWorkbenchSession('s-second'), true)
@@ -526,6 +530,7 @@ test('installHubChrome 通过可选 inject 与懒 ctx.get 绑定 workspaces/uiWo
     pluginNavGetter().openBundle('@agents-anywhere/dsh-bridge-next')
     assert.deepEqual(openedBundles, ['@agents-anywhere/dsh-bridge-next'])
   } finally {
+    delete globalThis.window.__omnimuxHubEvents
     for (const dispose of disposers.reverse()) dispose()
     resetSidebarCoordinatorForTests()
     bindWorkbenchDeps({ sidebarRight: null })

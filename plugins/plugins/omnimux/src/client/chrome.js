@@ -169,6 +169,7 @@ export function installHubChrome(ctx) {
               requestRailActivationSync()
               notifyWorkbenchChange()
               reconcileRightbarFromRatio(undefined, { doc: document })
+              if (typeof window !== 'undefined') void window.__omnimuxHubEvents?.pushViewport?.()
             })
           : () => {}
         return () => {
