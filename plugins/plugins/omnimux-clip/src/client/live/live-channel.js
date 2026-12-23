@@ -22,6 +22,7 @@ export function createLiveChannel({ session, storage, native, execute, window, s
   const pending = new Map()
   const inFlight = new Set()
   const handledQueuedOpens = new Set()
+  const deferredVisibleOpens = new Map()
   const handlers = new Map()
   let catalogRegistration = null
   let events
@@ -345,6 +346,15 @@ export function createLiveChannel({ session, storage, native, execute, window, s
     }
   }
 
+  function rememberHandledQueuedOpen(requestId) {
+    if (handledQueuedOpens.has(requestId)) return
+    if (handledQueuedOpens.size >= 64) {
+      const oldest = handledQueuedOpens.values().next().value
+      if (oldest !== undefined) handledQueuedOpens.delete(oldest)
+    }
+    handledQueuedOpens.add(requestId)
+  }
+
   async function open({ requestId, sessionId, view } = {}) {
     const wb = window.__omnimuxWorkbench
     const clip = view?.clip
@@ -353,12 +363,22 @@ export function createLiveChannel({ session, storage, native, execute, window, s
     try {
       assertProjectId(clip.projectId)
       if (clip.mode === 'canvas' && (!clip.workspaceId || !clip.nodeId || view.workspaceId !== clip.workspaceId)) return
-      await wb.open({ tabId: clip.mode === 'canvas' ? CANVAS_TAB : STUDIO_TAB, sessionId,
+      const opened = await wb.open({ tabId: clip.mode === 'canvas' ? CANVAS_TAB : STUDIO_TAB, sessionId,
         view: { ...view, clip: { ...clip, requestId } }, preserveLayout: true })
+      if (opened !== false) rememberHandledQueuedOpen(requestId)
       session.reconcile()
     } catch (error) {
       console.warn('[Clip] Could not navigate to the requested project.', error.code)
     }
+  }
+
+  function rememberDeferredVisibleOpen(entry) {
+    if (deferredVisibleOpens.has(entry.requestId)) deferredVisibleOpens.delete(entry.requestId)
+    if (deferredVisibleOpens.size >= 64) {
+      const oldest = deferredVisibleOpens.keys().next().value
+      if (oldest !== undefined) deferredVisibleOpens.delete(oldest)
+    }
+    deferredVisibleOpens.set(entry.requestId, entry)
   }
 
   async function openQueued({ requestId, sessionId, presentation, view } = {}) {
@@ -371,21 +391,26 @@ export function createLiveChannel({ session, storage, native, execute, window, s
     try {
       assertProjectId(clip.projectId)
       if (clip.mode === 'canvas' && (!isCanvasClipBinding(clip) || view.workspaceId !== clip.workspaceId)) return
-      if (handledQueuedOpens.size >= 64) {
-        const oldest = handledQueuedOpens.values().next().value
-        if (oldest !== undefined) handledQueuedOpens.delete(oldest)
-      }
-      handledQueuedOpens.add(requestId)
-      if (presentation !== 'background' && sessionId === activeSessionId() && window.document.visibilityState !== 'hidden') {
-        await open({ requestId, sessionId, view })
+      const isActiveSession = sessionId === activeSessionId()
+      if (presentation !== 'background' && isActiveSession) {
+        if (window.document.visibilityState !== 'hidden') {
+          deferredVisibleOpens.delete(requestId)
+          // Delegate handledQueuedOpens recording to open() so failed wb.open retries cleanly.
+          await open({ requestId, sessionId, view })
+          return
+        }
+        rememberDeferredVisibleOpen({ requestId, sessionId, presentation, view })
         return
       }
+      deferredVisibleOpens.delete(requestId)
+      rememberHandledQueuedOpen(requestId)
       const sidebar = getBetterSidebar?.()
       if (clip.mode === 'standalone') {
         const tabId = `omnimux-clip:studio:${clip.projectId}`
         storage.rememberStudioProject?.(JSON.stringify([sessionId, tabId]), clip.projectId)
         storage.rememberQueuedStudioProject?.(sessionId, clip.projectId)
-        if (typeof sidebar?.openTab === 'function') {
+        // dsh-better-sidebar ignores reveal:false for brand-new tabs on the mounted session.
+        if (!isActiveSession && typeof sidebar?.openTab === 'function') {
           sidebar.openTab({
             id: tabId,
             type: STUDIO_TAB,
@@ -397,21 +422,23 @@ export function createLiveChannel({ session, storage, native, execute, window, s
         return
       }
       const targetStage = stage ?? window.__omnimuxClipStageStore
-      targetStage?.openFromCanvas?.({
-        ...clip,
-        sessionId,
-        source: 'canvas',
-        queued: true,
-        ...(clip.title ? { nodeTitle: clip.title } : {}),
-      })
-      if (typeof sidebar?.openTab === 'function') {
-        sidebar.openTab({
-          id: `${CANVAS_TAB}:${clip.workspaceId}`,
-          type: CANVAS_TAB,
-          title: clip.title || 'Canvas',
-          meta: { workspaceId: clip.workspaceId },
-          reveal: false,
-        }, { sessionId })
+      if (!isActiveSession) {
+        targetStage?.openFromCanvas?.({
+          ...clip,
+          sessionId,
+          source: 'canvas',
+          queued: true,
+          ...(clip.title ? { nodeTitle: clip.title } : {}),
+        })
+        if (typeof sidebar?.openTab === 'function') {
+          sidebar.openTab({
+            id: `${CANVAS_TAB}:${clip.workspaceId}`,
+            type: CANVAS_TAB,
+            title: clip.title || 'Canvas',
+            meta: { workspaceId: clip.workspaceId },
+            reveal: false,
+          }, { sessionId })
+        }
       }
     } catch (error) {
       console.warn('[Clip] Could not queue the background project open.', error.code)
@@ -484,6 +511,14 @@ export function createLiveChannel({ session, storage, native, execute, window, s
       const hub = events
       const windowId = hub?.getWindowId?.()
       const sessionId = activeSessionId()
+      if (sessionId && sessionId !== 'default' && deferredVisibleOpens.size > 0) {
+        for (const [id, entry] of [...deferredVisibleOpens]) {
+          if (entry.sessionId !== sessionId || window.document.visibilityState !== 'hidden') {
+            deferredVisibleOpens.delete(id)
+            void openQueued(entry)
+          }
+        }
+      }
       if (!windowId || !sessionId || sessionId === 'default') return
       const stillConnected = () => active && window.__omnimuxHubEvents === hub
         && hub.getWindowId() === windowId && activeSessionId() === sessionId
@@ -565,6 +600,7 @@ export function createLiveChannel({ session, storage, native, execute, window, s
       active = false
       presence.clear()
       native.clearShadowDrafts?.()
+      deferredVisibleOpens.clear()
       clearTimeout(pulseTimer)
       window.clearInterval(interval)
       stopContext()

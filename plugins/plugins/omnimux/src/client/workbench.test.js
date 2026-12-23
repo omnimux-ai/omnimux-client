@@ -50,6 +50,7 @@ import {
 } from './workbench/focus-state.js'
 import {
   activeTabId,
+  bindWorkbenchDeps,
   collectTabs,
   isSeedFilesTab,
   tabIsOpen,
@@ -2149,4 +2150,54 @@ test('#610 viewport resize updates split limits and preserves focus and drag int
   win.dispatchEvent(new win.Event('resize'))
   assert.equal(state.width, width)
   assert.equal(win.document.documentElement.style.getPropertyValue('--omnimux-split-max'), ceiling)
+})
+
+test('openWorkbench expands collapsed sidebarRight on preserveLayout reopen unless reveal is false (#1137)', async () => {
+  const win = setupWindow()
+  const api = installWorkbenchGlobal(win)
+  let expanded = false
+  let toggles = 0
+  const state = makeState([
+    { id: 'omnimux-clip:studio', type: 'omnimux-clip:studio' },
+    { id: 'omnimux-workflow:canvas', type: 'omnimux-workflow:canvas' },
+  ], 780, false)
+  bindWorkbenchDeps({
+    betterSidebar: {
+      openTab() {},
+      getTab(id) { return { id } },
+      getSnapshot() { return { sessionId: 's-reopen', state } },
+    },
+    sidebarRight: {
+      isExpanded: () => expanded,
+      toggleExpanded: () => {
+        toggles += 1
+        expanded = !expanded
+      },
+    },
+    sessions: {
+      list: { getSnapshot: () => ({ current: 's-reopen' }) },
+    },
+  })
+
+  // Collapsed sidebar + existing studio tab expands automatically.
+  assert.equal(await api.open({ tabId: 'omnimux-clip:studio', timeoutMs: 0, preserveLayout: true }), true)
+  assert.equal(expanded, true)
+  assert.equal(toggles, 1)
+
+  // Already expanded does not toggle closed.
+  assert.equal(await api.open({ tabId: 'omnimux-clip:studio', timeoutMs: 0, preserveLayout: true }), true)
+  assert.equal(expanded, true)
+  assert.equal(toggles, 1)
+
+  // Collapsed sidebar + existing canvas tab expands automatically too.
+  expanded = false
+  assert.equal(await api.open({ tabId: 'omnimux-workflow:canvas', timeoutMs: 0, preserveLayout: true }), true)
+  assert.equal(expanded, true)
+  assert.equal(toggles, 2)
+
+  // Explicit reveal: false leaves collapsed sidebar closed.
+  expanded = false
+  assert.equal(await api.open({ tabId: 'omnimux-clip:studio', timeoutMs: 0, preserveLayout: true, reveal: false }), true)
+  assert.equal(expanded, false)
+  assert.equal(toggles, 2)
 })
