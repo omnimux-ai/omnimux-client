@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-21T04:30:55.247Z",
+  "updatedAt": "2026-12-23T01:57:45.782Z",
   "topology": {
     "tiers": [
       {
@@ -32,7 +32,7 @@
     {
       "id": "omnimux",
       "name": "omnimux",
-      "version": "0.1.14",
+      "version": "0.1.15",
       "tier": "tier-0-hub",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -558,7 +558,7 @@
     {
       "id": "omnimux-assets",
       "name": "omnimux-assets",
-      "version": "0.2.6",
+      "version": "0.2.7",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1563,7 +1563,7 @@
     {
       "id": "omnimux-market",
       "name": "omnimux-market",
-      "version": "0.2.13-omni.8",
+      "version": "0.2.13-omni.9",
       "tier": "tier-1-app",
       "entrypoint": "lib/host.js",
       "status": "active",
@@ -1834,7 +1834,7 @@
     {
       "id": "omnimux-products",
       "name": "omnimux-products",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -2347,7 +2347,7 @@
     {
       "id": "omnimux-workflow",
       "name": "omnimux-workflow",
-      "version": "1.0.0-rc.7",
+      "version": "1.0.0-rc.8",
       "tier": "tier-1-app",
       "entrypoint": "dist/index.js",
       "status": "active",
@@ -2542,7 +2542,7 @@
     {
       "id": "omnimux-video",
       "name": "omnimux-video",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "tier": "tier-2-vertical",
       "entrypoint": "src/index.js",
       "status": "active",
