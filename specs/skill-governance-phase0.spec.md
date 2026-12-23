@@ -79,3 +79,7 @@
   - 原断言：用例名与断言固定为 `33` 项技能。
   - 变更理由：同上，默认预设货架由 `33` 扩展为 `38` 项随包技能，且真实浏览器探测发现既有 `skill.desc.clip-craft` 长达 550px 会溢出 346px 行宽。
   - 新期望证据：用例更新为 `38` 项并同步收敛 `skill.desc.clip-craft` 短文案，实测 `360px` / `380px` 下 4 分类 Tab 零溢出且 38 项标题与描述全部零省略截断。
+- `plugins/plugins/omnimux-market/src/client/skill-linkage.test.js` :: `filterPresetSkills 按恢复后的分类归档：创作视频 7 款、创作图片 8 款`
+  - 原断言：写死 `videoSkills.length === 8` 与 `imageSkills.length === 6`。
+  - 变更理由：Phase 0 向默认预设货架补齐 `app-social-video`、`ugc-ad-replicate`、`short-drama-selling`、`clip-craft`（`创作视频` +4）与 `viral-slideshow-replicate`（`创作图片` +1）。
+  - 新期望证据：用例标题与断言同步更新为 `创作视频 12 款、创作图片 7 款`，保持 4 个快捷方式归属及取消分类返回空集断言不变。
