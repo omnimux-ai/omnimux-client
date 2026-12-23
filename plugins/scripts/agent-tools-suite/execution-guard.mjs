@@ -11,14 +11,22 @@ import { createMockToolContext } from './mock-context.mjs';
 const { projectId, title, trackId, clipId, mediaId } = CLIP_FIXTURE;
 const clipCases = {
   clip_list: {
-    args: { limit: 100 }, emptyError: null,
-    check(result) {
+    args: { limit: 100, scope: 'all' }, emptyError: null,
+    check(result, _tool, args) {
       assert.equal(result.count, result.projects.length);
-      const row = result.projects.find((item) => item.id === projectId);
-      assert.ok(row, 'The saved native project must appear in the list');
-      assert.deepEqual([row.projectName, row.mode, row.revision, row.durationSec], [title, 'standalone', 1, 2.5]);
       assert.deepEqual(result.unavailableProjects, []);
       assert.equal(result.unavailableCount, 0);
+      if (args.scope === 'all') {
+        assert.equal(result.scope, 'all');
+        assert.equal(result.otherProjectsCount, 0);
+        const row = result.projects.find((item) => item.id === projectId);
+        assert.ok(row, 'The saved native project must appear in the list');
+        assert.deepEqual([row.projectName, row.mode, row.revision, row.durationSec], [title, 'standalone', 1, 2.5]);
+      } else {
+        assert.equal(result.scope, 'session');
+        assert.equal(result.count, 0);
+        assert.ok(result.otherProjectsCount >= 1);
+      }
     },
   },
   clip_create: {
@@ -92,7 +100,7 @@ async function testClipExecution(tool, ctx, clipCase) {
   const expectResult = async (args) => {
     const result = await execute(args);
     assert.deepEqual(findUndefinedPaths(result), [], 'Clip must return lossless JSON');
-    clipCase.check(result, tool);
+    clipCase.check(result, tool, args);
   };
   try {
     if (clipCase.emptyError === null) await expectResult({});

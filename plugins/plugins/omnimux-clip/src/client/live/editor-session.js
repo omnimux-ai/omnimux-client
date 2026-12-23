@@ -33,6 +33,7 @@ export function createEditorSession({ storage, native, workbench, document, onEr
   const entries = new Map()
   const listeners = new Set()
   const studioProjects = new Map()
+  const retainedCanvases = new Map()
   let view = WAITING
   let desired = null
   let current = null
@@ -42,7 +43,6 @@ export function createEditorSession({ storage, native, workbench, document, onEr
   let disposed = false
   let failed = null
   let pendingNative = null
-  let retainedCanvas = null
 
   const activeSessionId = () => workbench()?.getActiveSurface?.()?.sessionId
   const inConversation = owner => activeSessionId() === owner.site.sessionId
@@ -112,13 +112,18 @@ export function createEditorSession({ storage, native, workbench, document, onEr
       const key = JSON.stringify([sessionId, tabInstanceId])
       const request = entry.getStudioRequest()
       let saved = studioProjects.get(key)
-      if (request?.projectId && ID.test(request.projectId) && (!saved || (request.key && request.key !== saved.requestKey))) {
-        saved = { projectId: request.projectId, requestKey: request.key,
-          mediaReturnId: request.mediaReturn === true && ID.test(request.key) ? request.key : undefined }
+      if (request?.projectId && ID.test(request.projectId) && (!saved || (request.key && request.key !== saved.consumedRequestKey))) {
+        saved = {
+          projectId: request.projectId,
+          consumedRequestKey: request.key,
+          mediaReturnId: request.mediaReturn === true && ID.test(request.key) ? request.key : undefined,
+        }
         studioProjects.set(key, saved)
+        storage.clearQueuedStudioProject?.(sessionId, request.projectId)
       }
       if (!saved) {
-        saved = { projectId: storage.studioProject?.(key) ?? undefined }
+        const remembered = storage.studioProject?.(key) ?? storage.consumeQueuedStudioProject?.(sessionId) ?? undefined
+        saved = { projectId: remembered, consumedRequestKey: request?.key }
         studioProjects.set(key, saved)
       }
       return { ...shared, projectId: saved.projectId, studioKey: key, mediaReturnId: saved.mediaReturnId }
@@ -325,17 +330,23 @@ export function createEditorSession({ storage, native, workbench, document, onEr
   }
 
   function rememberCanvas(site) {
-    if (site.mode !== 'canvas') return
+    if (site.mode !== 'canvas' || !site.sessionId) return
     const anchor = site.entry.getCanvasAnchor?.()
-    if (anchor) retainedCanvas = { site, anchor }
+    if (anchor) retainedCanvases.set(site.sessionId, { site, anchor })
+  }
+
+  function clearRetainedCanvas(sessionId) {
+    if (sessionId) retainedCanvases.delete(sessionId)
+    else retainedCanvases.clear()
   }
 
   function retainedCanvasBinding(sessionId) {
-    if (!retainedCanvas) return null
-    const { site, anchor } = retainedCanvas
+    const retained = sessionId ? retainedCanvases.get(sessionId) : null
+    if (!retained) return null
+    const { site, anchor } = retained
     if (entries.get(site.entry.id) !== site.entry || site.entry.getCanvasAnchor?.() !== anchor
       || !bindingMatches(site.entry.getCanvas(), site.binding)) {
-      retainedCanvas = null
+      retainedCanvases.delete(sessionId)
       return null
     }
     return site.sessionId === sessionId && activeSessionId() === sessionId ? site.binding : null
@@ -496,7 +507,15 @@ export function createEditorSession({ storage, native, workbench, document, onEr
     const id = native.projectId()
     if (owner.site.mode === 'standalone' && id && id !== owner.record?.project.id) {
       const snapshot = native.capture()
-      const created = { project: snapshot.project, media: snapshot.media, revision: 1, localBaseRevision: 0, updatedAt: new Date().toISOString() }
+      const ownerSessionId = owner.site.sessionId && owner.site.sessionId !== 'default' ? owner.site.sessionId : undefined
+      const created = {
+        project: snapshot.project,
+        media: snapshot.media,
+        revision: 1,
+        localBaseRevision: 0,
+        updatedAt: new Date().toISOString(),
+        ...(ownerSessionId ? { ownerSessionId } : {}),
+      }
       pendingNative = created
       void enqueue(async () => {
         if (!await storage.readLocal(id)) await storage.writeLocal(created)
@@ -762,6 +781,24 @@ export function createEditorSession({ storage, native, workbench, document, onEr
   }
 
   const unsubscribe = native.subscribe(projectChanged)
+  function selectStudioProject(projectId) {
+    const site = readSite()
+    if (!site || site.mode !== 'standalone' || !site.studioKey) return false
+    const consumedRequestKey = studioProjects.get(site.studioKey)?.consumedRequestKey ?? site.entry.getStudioRequest?.()?.key
+    if (projectId === null || projectId === undefined || projectId === '') {
+      studioProjects.set(site.studioKey, { projectId: undefined, consumedRequestKey })
+      storage.forgetStudioProject?.(site.studioKey)
+      reconcile()
+      return true
+    }
+    const cleanId = assertProjectId(projectId)
+    studioProjects.set(site.studioKey, { projectId: cleanId, consumedRequestKey })
+    storage.rememberStudioProject?.(site.studioKey, cleanId)
+    storage.clearQueuedStudioProject?.(site.sessionId, cleanId)
+    reconcile()
+    return true
+  }
+
   return {
     add(entry) {
       entries.set(entry.id, entry)
@@ -780,6 +817,7 @@ export function createEditorSession({ storage, native, workbench, document, onEr
     getWaiting: () => work,
     reconcile,
     save,
+    selectStudioProject,
     inspectMediaReconcile,
     applyMediaReconcile,
     async finishIngestion() {
@@ -800,6 +838,7 @@ export function createEditorSession({ storage, native, workbench, document, onEr
     needsReconnect,
     reconnect,
     retainedCanvasBinding,
+    clearRetainedCanvas,
     dispose() {
       if (disposed) return
       disposed = true
@@ -813,7 +852,7 @@ export function createEditorSession({ storage, native, workbench, document, onEr
         })
       }
       entries.clear()
-      retainedCanvas = null
+      retainedCanvases.clear()
       unsubscribe()
       cancelSave()
       listeners.clear()

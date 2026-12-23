@@ -1,4 +1,5 @@
 import { isClipRevision, isClipToken } from '../../errors.js'
+import { isCanvasClipBinding } from '../clip-events.js'
 import { CANVAS_TAB, STUDIO_TAB, assertProjectId } from './editor-session.js'
 import { LiveClipError, liveError, requestClip } from './persistence.js'
 import {
@@ -17,9 +18,10 @@ const TOKEN = /^[A-Za-z0-9_:-]{1,180}$/
 const bindingMatches = (left, right) => left?.workspaceId === right?.workspaceId
   && left?.nodeId === right?.nodeId && left?.projectId === right?.projectId
 
-export function createLiveChannel({ session, storage, native, execute, window, presence = agentPresenceStore }) {
+export function createLiveChannel({ session, storage, native, execute, window, stage, getBetterSidebar, presence = agentPresenceStore }) {
   const pending = new Map()
   const inFlight = new Set()
+  const handledQueuedOpens = new Set()
   const handlers = new Map()
   let catalogRegistration = null
   let events
@@ -30,6 +32,7 @@ export function createLiveChannel({ session, storage, native, execute, window, p
   let leaseRegistration
   let registeredViewport
   let recoveryKey
+  let consumedOpensKey
   let recovering
   let pulseTimer
   let active = true
@@ -358,6 +361,81 @@ export function createLiveChannel({ session, storage, native, execute, window, p
     }
   }
 
+  async function openQueued({ requestId, sessionId, presentation, view } = {}) {
+    const clip = view?.clip
+    if (!TOKEN.test(requestId ?? '')
+      || typeof sessionId !== 'string' || !sessionId || sessionId.length > 160 || sessionId === 'default' || sessionId === '__default__'
+      || !['canvas', 'standalone'].includes(clip?.mode)) return
+    if (clip.sessionId !== undefined && clip.sessionId !== sessionId) return
+    if (handledQueuedOpens.has(requestId)) return
+    try {
+      assertProjectId(clip.projectId)
+      if (clip.mode === 'canvas' && (!isCanvasClipBinding(clip) || view.workspaceId !== clip.workspaceId)) return
+      if (handledQueuedOpens.size >= 64) {
+        const oldest = handledQueuedOpens.values().next().value
+        if (oldest !== undefined) handledQueuedOpens.delete(oldest)
+      }
+      handledQueuedOpens.add(requestId)
+      if (presentation !== 'background' && sessionId === activeSessionId() && window.document.visibilityState !== 'hidden') {
+        await open({ requestId, sessionId, view })
+        return
+      }
+      const sidebar = getBetterSidebar?.()
+      if (clip.mode === 'standalone') {
+        const tabId = `omnimux-clip:studio:${clip.projectId}`
+        storage.rememberStudioProject?.(JSON.stringify([sessionId, tabId]), clip.projectId)
+        storage.rememberQueuedStudioProject?.(sessionId, clip.projectId)
+        if (typeof sidebar?.openTab === 'function') {
+          sidebar.openTab({
+            id: tabId,
+            type: STUDIO_TAB,
+            title: clip.title || 'Clip',
+            meta: { clip: { ...clip, requestId, sessionId } },
+            reveal: false,
+          }, { sessionId })
+        }
+        return
+      }
+      const targetStage = stage ?? window.__omnimuxClipStageStore
+      targetStage?.openFromCanvas?.({
+        ...clip,
+        sessionId,
+        source: 'canvas',
+        queued: true,
+        ...(clip.title ? { nodeTitle: clip.title } : {}),
+      })
+      if (typeof sidebar?.openTab === 'function') {
+        sidebar.openTab({
+          id: `${CANVAS_TAB}:${clip.workspaceId}`,
+          type: CANVAS_TAB,
+          title: clip.title || 'Canvas',
+          meta: { workspaceId: clip.workspaceId },
+          reveal: false,
+        }, { sessionId })
+      }
+    } catch (error) {
+      console.warn('[Clip] Could not queue the background project open.', error.code)
+    }
+  }
+
+  async function consumePendingOpens(windowId, sessionId) {
+    const key = JSON.stringify([windowId, sessionId])
+    if (!active || consumedOpensKey === key || !windowId || !sessionId || sessionId === 'default') return
+    consumedOpensKey = key
+    try {
+      const response = await post('consume-pending-opens', {}, windowId)
+      const opens = Array.isArray(response?.opens) ? response.opens : []
+      for (const entry of opens) {
+        if (entry?.sessionId === sessionId) await openQueued(entry)
+      }
+    } catch (error) {
+      if (consumedOpensKey === key) consumedOpensKey = undefined
+      if (!['EDITOR_OFFLINE', 'WINDOW_UNAUTHORIZED', 'VIEWPORT_NOT_REGISTERED'].includes(error.code)) {
+        console.warn('[Clip] Could not consume pending Clip opens.', error.code)
+      }
+    }
+  }
+
   function connect() {
     const candidate = window.__omnimuxHubEvents
     if (candidate === events) return
@@ -365,7 +443,7 @@ export function createLiveChannel({ session, storage, native, execute, window, p
     detachViewport?.()
     events = candidate
     leaseRegistration = undefined
-    registeredViewport = recoveryKey = undefined
+    registeredViewport = recoveryKey = consumedOpensKey = undefined
     detachViewport = events?.registerViewportContributor?.('clip', ({ sessionId }) => {
       const binding = session.retainedCanvasBinding(sessionId)
       return binding ? { retainedCanvas: binding } : null
@@ -373,16 +451,20 @@ export function createLiveChannel({ session, storage, native, execute, window, p
     detachEvents = !events?.subscribe ? [] : [
       events.subscribe('omnimux:clip:command', event => void receive(event.payload)),
       events.subscribe('omnimux:clip:open', event => void open(event.payload)),
+      events.subscribe('omnimux:clip:open-queued', event => void openQueued(event.payload)),
       events.subscribe('omnimux:window-ready', () => changed({ immediate: true })),
       events.subscribe('omnimux:viewport-registered', ({ payload }) => {
         if (!payload?.sessionId || payload.windowInstanceId !== events.getWindowId()) return
         registeredViewport = payload
-        if (payload.sessionId === activeSessionId()) void renew()
+        if (payload.sessionId === activeSessionId()) {
+          void consumePendingOpens(payload.windowInstanceId, payload.sessionId)
+          void renew()
+        }
       }),
       events.subscribe('omnimux:disconnected', () => {
         presence.clear()
         leaseRegistration = undefined
-        registeredViewport = recoveryKey = undefined
+        registeredViewport = recoveryKey = consumedOpensKey = undefined
         const owner = session.getOwner()
         if (owner?.lease) owner.lease = null
       }),
@@ -420,6 +502,7 @@ export function createLiveChannel({ session, storage, native, execute, window, p
         }
       })())
       if (!isRegistered(windowId, sessionId) && !await registerViewport()) return
+      void consumePendingOpens(windowId, sessionId)
       await recoverReceipts(windowId, sessionId, stillConnected)
       if (!stillConnected()) return
       for (const receipt of pending.values()) void sendReceipt(receipt)

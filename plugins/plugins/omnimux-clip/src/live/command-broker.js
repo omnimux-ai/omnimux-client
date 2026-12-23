@@ -5,6 +5,8 @@ import { assertProjectId } from '../paths.js'
 const TAB_IDS = { canvas: 'omnimux-workflow:canvas', standalone: 'omnimux-clip:studio' }
 const CLAIM_TTL_MS = 8000
 const RESULT_TTL_MS = 10 * 60_000
+const PENDING_OPEN_TTL_MS = 30 * 60_000
+const MAX_PENDING_OPENS = 128
 
 export function readCanvasBinding(projectId, value) {
   const { workspaceId, nodeId } = value ?? {}
@@ -136,6 +138,7 @@ export function createClipCommandBroker({
   const knownWindows = new Set()
   const observations = new WeakMap()
   const ledger = new Map()
+  const pendingOpens = new Map()
   const active = new Set()
   const completed = new Set()
   let timer = null
@@ -162,6 +165,9 @@ export function createClipCommandBroker({
   function sweep() {
     for (const [windowId, lease] of leases) {
       if (lease.expiresAt <= now() || !lease.window.isAlive()) leases.delete(windowId)
+    }
+    for (const [key, entry] of pendingOpens) {
+      if (entry.expiresAt <= now()) pendingOpens.delete(key)
     }
     for (const window of knownWindows) {
       if (!window?.isAlive?.()) knownWindows.delete(window)
@@ -390,7 +396,7 @@ export function createClipCommandBroker({
     if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_:-]{0,127}$/.test(id)) {
       throw ClipDomainError.invalidJson('requestId is not a valid Clip request ID.')
     }
-    const hash = fingerprint([options.operation, options.selector, options.args, options.baseRevision, options.baseRevisionEpoch])
+    const hash = fingerprint([options.operation, options.selector, options.args, options.baseRevision, options.baseRevisionEpoch, options.presentation ?? null])
     return { id, hash, previous: findExisting(id, options.sessionId, hash) }
   }
 
@@ -475,16 +481,122 @@ export function createClipCommandBroker({
   }
 
   function openValue(record, current) {
-    return { requestId: record.id, projectId: current.projectId, mode: current.mode,
+    return { status: 'opened', visible: true, requestId: record.id, sessionId: current.sessionId, projectId: current.projectId, mode: current.mode,
       windowInstanceId: current.window.windowInstanceId, revision: current.revision, ...(current.binding ? { binding: current.binding } : {}) }
   }
 
+  function queuePendingOpen(record, options, target) {
+    const allWindows = (getHubEvents?.()?.getAllWindows?.() ?? []).filter((window) => window?.isAlive?.())
+    if (!allWindows.length) {
+      throw new ClipDomainError('EDITOR_OFFLINE', 'No authenticated window is connected.')
+    }
+    const presentation = options.presentation === 'background' ? 'background' : 'foreground'
+    const createdAt = now()
+    const entry = {
+      requestId: record.id,
+      sessionId: options.sessionId,
+      projectId: target.projectId,
+      mode: target.mode,
+      presentation,
+      ...(target.binding ? { binding: target.binding } : {}),
+      ...(target.title ? { title: safeClipLabel(target.title, target.projectId) } : {}),
+      ...(isClipRevision(target.revision) ? { revision: target.revision } : {}),
+      createdAt,
+      expiresAt: createdAt + PENDING_OPEN_TTL_MS,
+    }
+    const pendingKey = `${options.sessionId}:${target.projectId}`
+    if (pendingOpens.size >= MAX_PENDING_OPENS && !pendingOpens.has(pendingKey)) {
+      const oldestKey = pendingOpens.keys().next().value
+      if (oldestKey !== undefined) pendingOpens.delete(oldestKey)
+    }
+    pendingOpens.set(pendingKey, entry)
+    const clip = {
+      ...target.binding,
+      projectId: target.projectId,
+      mode: target.mode,
+      sessionId: options.sessionId,
+      ...(entry.title ? { title: entry.title } : {}),
+      ...(entry.revision !== undefined ? { revision: entry.revision } : {}),
+    }
+    const payload = {
+      requestId: record.id,
+      sessionId: options.sessionId,
+      presentation,
+      view: { clip, ...(target.binding ? { workspaceId: target.binding.workspaceId } : {}) },
+    }
+    const sessionWindows = allWindows.filter((window) => window.getViewport?.()?.sessionId === options.sessionId)
+    const targets = sessionWindows.length > 0 ? sessionWindows : [allWindows[allWindows.length - 1]]
+    for (const window of targets) {
+      try {
+        window.send('omnimux:clip:open-queued', payload)
+      } catch (error) {
+        console.debug('[Clip] Queued open push failed; entry remains queued for viewport sync.', error?.message ?? error)
+      }
+    }
+    settle(record, 'succeeded', {
+      result: {
+        status: 'queued',
+        visible: false,
+        requestId: record.id,
+        sessionId: options.sessionId,
+        projectId: target.projectId,
+        mode: target.mode,
+        ...(entry.revision !== undefined ? { revision: entry.revision } : {}),
+        ...(target.binding ? { binding: target.binding } : {}),
+      },
+    })
+  }
+
+  function consumePendingOpens(window) {
+    assertWindow(window)
+    sweep()
+    const sessionId = window.getViewport()?.sessionId
+    if (typeof sessionId !== 'string' || !sessionId || sessionId === 'default') {
+      throw new ClipDomainError('VIEWPORT_NOT_REGISTERED', 'Register the authenticated viewport before consuming pending opens.', { retryable: true })
+    }
+    const opens = []
+    for (const [key, entry] of pendingOpens) {
+      if (entry.sessionId !== sessionId) continue
+      pendingOpens.delete(key)
+      opens.push({
+        requestId: entry.requestId,
+        sessionId: entry.sessionId,
+        presentation: entry.presentation ?? 'foreground',
+        view: {
+          clip: {
+            ...entry.binding,
+            projectId: entry.projectId,
+            mode: entry.mode,
+            sessionId: entry.sessionId,
+            ...(entry.title ? { title: entry.title } : {}),
+            ...(entry.revision !== undefined ? { revision: entry.revision } : {}),
+          },
+          ...(entry.binding ? { workspaceId: entry.binding.workspaceId } : {}),
+        },
+      })
+    }
+    return { sessionId, opens }
+  }
+
   async function open(options) {
-    const { id, hash, previous } = requestIdentity({ ...options, operation: 'clip_open' })
+    const presentation = options.presentation ?? 'foreground'
+    if (presentation !== 'foreground' && presentation !== 'background') {
+      throw ClipDomainError.invalidJson('presentation must be foreground or background.')
+    }
+    const { id, hash, previous } = requestIdentity({ ...options, operation: 'clip_open', presentation })
     if (previous) return wait(previous, options.signal)
     const target = options.resolveTarget()
     const context = scope(options.sessionId, { ...target, windowInstanceId: options.selector.windowInstanceId })
     const { matching, scoped } = context
+    if (presentation === 'background' || (!scoped.length && !options.selector.windowInstanceId)) {
+      const record = recordFor(options, id, hash, 'opening')
+      try {
+        queuePendingOpen(record, options, target)
+      } catch (error) {
+        settle(record, 'failed', { error })
+      }
+      return wait(record, options.signal)
+    }
     if (!scoped.length) throw new ClipDomainError('EDITOR_OFFLINE', 'No authenticated window is connected to this conversation.')
     if (matching.length > 1 || (!matching.length && scoped.length > 1)) throw ambiguous(context)
     const record = recordFor(options, id, hash, 'opening')
@@ -640,6 +752,17 @@ export function createClipCommandBroker({
     return statusValue(record)
   }
 
+  function getLiveLeaseSession(projectId) {
+    if (!projectId || disposed) return null
+    sweep()
+    for (const current of leases.values()) {
+      if (current.projectId !== projectId) continue
+      if (!current.window?.isAlive?.() || current.expiresAt <= now() || current.invalidated) continue
+      if (!liveError(current)) return current.sessionId
+    }
+    return null
+  }
+
   function hasLiveLease(projectId, { sessionId, includeRetained = true } = {}) {
     if (!projectId || disposed) return false
     sweep()
@@ -670,9 +793,10 @@ export function createClipCommandBroker({
     disposed = true
     for (const record of active) expire(record, new ClipDomainError('EDITOR_OFFLINE', 'The Clip Host stopped.'))
     leases.clear()
+    pendingOpens.clear()
     ledger.clear()
     completed.clear()
   }
 
-  return { lease, renew, release, claim, receipt, run, open, hasLiveLease, dispose }
+  return { lease, renew, release, claim, receipt, run, open, consumePendingOpens, hasLiveLease, getLiveLeaseSession, dispose }
 }

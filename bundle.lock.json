@@ -45,7 +45,7 @@
       "version": "0.1.7",
       "path": "plugins/plugins/omnimux-clip",
       "spec": "link:../../plugins/plugins/omnimux-clip",
-      "contentHash": "sha256:e2e32d6299d7b60147c6a20568416828fb7f32c9f206a7371bb3501815a3aac5"
+      "contentHash": "sha256:110ff0e2d9ef6b6f8d4a4abf22dfd5a119d9790542f14d93065d52f770440f03"
     },
     {
       "name": "omnimux-influencer",
@@ -108,7 +108,7 @@
       "version": "1.0.0-rc.8",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:e542dc2e765a41c609693ed5a000cbc510032ae717d3c5334d39e778b8368deb"
+      "contentHash": "sha256:9b1dd6d882d94a4ce8838aa209936da9bbb21331bff697407c94f9fcb906cf8b"
     }
   ]
 }

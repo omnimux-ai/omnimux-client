@@ -50,7 +50,7 @@ const PROJECT_PLAN_PATH = /^\/projects\/([^/]+)\/plan$/
 const PROJECT_IMPROVE_PATH = /^\/projects\/([^/]+)\/improve$/
 const MEDIA_NOTES_SHA_PATH = /^\/media\/notes\/([^/]+)$/
 const MEDIA_TRANSFER_PATH = /^\/media-transfer\/([A-Za-z0-9_-]{32,128})$/
-const LIVE_PATH = /^\/live\/(lease|renew|release|claim|receipt)$/
+const LIVE_PATH = /^\/live\/(lease|renew|release|claim|receipt|consume-pending-opens)$/
 const MAX_MOTION_RENDER_BYTES = 512 * 1024
 const MOTION_CLIP_PATH = /^\/motion-clips\/([^/]+)$/
 const MOTION_PREVIEW_PATH = /^\/motion-clips\/([^/]+)\/preview\/(0|mid|end)$/
@@ -215,7 +215,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
 
   function saveProject(id, input, sessionId) {
     assertProjectId(id)
-    const { project, expectedRevision, revision, binding: rawBinding, backupCurrent } = objectBody(input)
+    const { project, expectedRevision, revision, binding: rawBinding, backupCurrent, ownerSessionId: rawOwner } = objectBody(input)
     if (!isClipRevision(expectedRevision) || !isClipRevision(revision) || revision <= expectedRevision) {
       throw ClipDomainError.invalidJson('expectedRevision and a greater revision are required to save a project.')
     }
@@ -227,8 +227,25 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
       throw new ClipDomainError('clip-binding-mismatch', 'The Clip project belongs to another composition node.')
     }
     if (!binding && id.startsWith('clip_node_')) throw ClipDomainError.projectNotMaterialized(id)
+    let ownerSessionId
+    if (!previous && !binding) {
+      const validSessionId = typeof sessionId === 'string' && sessionId.length > 0 && sessionId !== 'default'
+        ? sessionId
+        : undefined
+      if (rawOwner !== undefined && rawOwner !== null && rawOwner !== '') {
+        if (typeof rawOwner !== 'string' || rawOwner === 'default' || rawOwner.length > 160) {
+          throw ClipDomainError.invalidJson('ownerSessionId must be a valid session token.')
+        }
+        if (!validSessionId || rawOwner !== validSessionId) {
+          throw new ClipDomainError('WINDOW_UNAUTHORIZED', 'ownerSessionId must match the active conversation.')
+        }
+        ownerSessionId = rawOwner
+      } else {
+        ownerSessionId = validSessionId
+      }
+    }
     const workflow = binding ? getWorkflow(binding, sessionId).workflow : undefined
-    const envelope = store.save(id, project, { expectedRevision, revision, binding, backupCurrent })
+    const envelope = store.save(id, project, { expectedRevision, revision, binding, backupCurrent, ownerSessionId })
     updateDraft(workflow, binding, envelope.revision)
     if (autoIndexer && typeof autoIndexer.enqueue === 'function') {
       const prevDigests = new Map()
@@ -333,7 +350,22 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
       const { path, searchParams } = routeUrl(req.url)
       if (method === 'OPTIONS') return { status: 204, body: {} }
       if (method === 'GET' && path === '/health') return { status: 200, body: { clip: true, version: CLIP_VERSION } }
-      if (method === 'GET' && path === '/projects') return { status: 200, body: store.list() }
+      if (method === 'GET' && path === '/projects') {
+        const rawScope = searchParams.get('scope')
+        if (rawScope !== null && rawScope !== 'session' && rawScope !== 'all') {
+          throw ClipDomainError.invalidJson('scope must be session or all.')
+        }
+        const rawLimit = searchParams.get('limit')
+        let limit
+        if (rawLimit !== null) {
+          limit = Number(rawLimit)
+          if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+            throw ClipDomainError.invalidJson('limit must be an integer from 1 to 100.')
+          }
+        }
+        const sessionId = req.window?.getViewport()?.sessionId
+        return { status: 200, body: store.list({ limit, sessionId, scope: rawScope ?? 'all' }) }
+      }
       if (method === 'GET' && path === '/templates') {
         const includeRaw = searchParams.get('includeAssetLibrary')
         if (includeRaw !== null && includeRaw !== 'true' && includeRaw !== 'false' && includeRaw !== '1' && includeRaw !== '0') {
@@ -375,7 +407,13 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
       if (live && method === 'POST') {
         if (!req.window?.isAlive?.()) throw new ClipDomainError('WINDOW_UNAUTHORIZED', 'An authenticated Clip window is required.')
         if (!broker) throw new ClipDomainError('EDITOR_OFFLINE', 'The Clip Host is offline.')
-        return { status: 200, body: await broker[live[1]](req.window, objectBody(req.body)) }
+        if (live[1] === 'consume-pending-opens') {
+          const body = typeof broker.consumePendingOpens === 'function'
+            ? await broker.consumePendingOpens(req.window)
+            : { opens: [] }
+          return { status: 200, body }
+        }
+        return { status: 200, body: await broker[live[1]](req.window, objectBody(req.body ?? {})) }
       }
 
       const mediaTransfer = path.match(MEDIA_TRANSFER_PATH)

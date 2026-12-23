@@ -138,6 +138,7 @@ export const CLIP_STATUS_BY_CODE = {
   EDITOR_NOT_VISIBLE: 409,
   EDITOR_OFFLINE: 503,
   EDITOR_LEASE_CONFLICT: 409,
+  EDITOR_LEASE_ACTIVE: 409,
   LEASE_INVALID: 409,
   WINDOW_UNAUTHORIZED: 403,
   VIEWPORT_NOT_REGISTERED: 409,
@@ -258,6 +259,7 @@ function safeDetails(value) {
   if (isClipRevision(value.frameIndex)) safe.frameIndex = value.frameIndex
   if (isClipRevision(value.blockedCount)) safe.blockedCount = value.blockedCount
   if (value.retryable === true) safe.retryable = true
+  if (value.heldByOtherSession === true) safe.heldByOtherSession = true
   if (isClipRevision(value.operationIndex)) safe.operationIndex = value.operationIndex
   if (isClipRevision(value.exportJobId) || isClipToken(value.exportJobId)) safe.exportJobId = value.exportJobId
   for (const key of ['requestId', 'reason', 'currentEtag', 'batchId', 'motionClipId', 'draftId']) {
