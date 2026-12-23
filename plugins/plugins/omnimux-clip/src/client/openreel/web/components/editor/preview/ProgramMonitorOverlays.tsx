@@ -22,6 +22,7 @@ import { refreshProgramFrame } from "./program-frame-control";
 import { DroppedFrameIndicator } from "./DroppedFrameIndicator";
 import { WhiteBalanceEyedropperLayer } from "./WhiteBalanceEyedropperLayer";
 import { useClipT } from "../../../../../i18n/index.js";
+import { useClipUiMode } from "../../../../../simple-mode/uiModeStore.js";
 
 /**
  * Program monitor overlays: the comparison view (side by side / wipe) and the
@@ -473,6 +474,18 @@ const EyedropperLayer: React.FC = () => {
   );
 };
 
+export const ProOnlyDroppedFrameIndicator: React.FC<{
+  source?: React.ComponentProps<typeof DroppedFrameIndicator>["source"];
+}> = ({ source }) => {
+  const { mode: uiMode } = useClipUiMode();
+  if (uiMode !== "pro") return null;
+  return (
+    <div className="contents" data-clip-pro-only="true">
+      <DroppedFrameIndicator source={source} />
+    </div>
+  );
+};
+
 export const ProgramMonitorOverlays: React.FC = () => {
   useSecondaryViewSync();
   useKeyPickerSync();
@@ -483,7 +496,7 @@ export const ProgramMonitorOverlays: React.FC = () => {
       <FalseColorToggle />
       <EyedropperLayer />
       <WhiteBalanceEyedropperLayer />
-      <DroppedFrameIndicator />
+      <ProOnlyDroppedFrameIndicator />
     </>
   );
 };
