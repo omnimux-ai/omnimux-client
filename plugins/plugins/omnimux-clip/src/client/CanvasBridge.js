@@ -29,20 +29,22 @@ export function createAndMountCanvasBridge({ stage, target = window, root = glob
   const handleOpen = (event) => {
     const detail = event instanceof CustomEvent ? event.detail : undefined
     if (!isOpenClipEditorPayload(detail) || detail.source !== 'canvas') return
-    if (!findCanvasHost(root, detail.workspaceId)) return
+    const sid = detail.sessionId ?? (typeof window !== 'undefined' ? window.__omnimuxWorkbench?.getCurrentSessionId?.() : undefined)
+    if (detail.queued !== true && !findCanvasHost(root, detail.workspaceId, sid)) return
     if (detail.mediaReturn && !acceptMediaReturn?.(detail)) return
-    stage.openFromCanvas(detail)
+    stage.openFromCanvas(sid && sid !== 'default' ? { ...detail, sessionId: sid } : detail)
   }
 
   const handleClose = (event) => {
     const detail = event instanceof CustomEvent ? event.detail : undefined
     if (!isCloseClipEditorPayload(detail)) return
-    const session = stage.getSessionSnapshot()
+    const sid = detail.sessionId ?? (typeof window !== 'undefined' ? window.__omnimuxWorkbench?.getCurrentSessionId?.() : undefined)
+    const session = stage.getSessionSnapshot(sid)
     if (session?.source === 'canvas'
       && session.workspaceId === detail.workspaceId
       && session.nodeId === detail.nodeId
       && session.projectId === detail.projectId) {
-      stage.set(false)
+      stage.set(false, sid)
     }
   }
 

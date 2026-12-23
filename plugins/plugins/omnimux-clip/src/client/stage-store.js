@@ -1,7 +1,9 @@
 /**
  * Overlay / canvas-portal store. Sidebar clicks MUST NOT call `open()`.
  * They go through `window.__omnimuxWorkbench` (see workbench-store.js).
- * `set(true)` still claims `omnimux-clip` for leftover overlay / tests.
+ * Canvas sessions are bucketed per `sessionId` so opening a composition node
+ * in Session A stays scoped to Session A and switching to Session B in the
+ * same workspace returns Session B to the canvas.
  *
  * @param {() => { claim: (id: string) => void, release: (id: string) => void, PRODUCT_STAGE_EVENT: string, readBox: () => { top: number, left: number, width: number, height: number } }} getStage
  */
@@ -16,25 +18,41 @@ import {
 
 const PRODUCT_STAGE_EVENT = 'dsh-product-stage'
 const STAGE_ID = 'omnimux-clip'
+const DEFAULT_SESSION_BUCKET = '__default__'
 const EMPTY_BOX = Object.freeze({ top: 0, left: 0, width: 0, height: 0 })
 
 let globalActiveStageStore = null
+
+function resolveSessionId(explicit) {
+  if (typeof explicit === 'string' && explicit && explicit !== 'default') return explicit
+  try {
+    const wbSid = typeof window !== 'undefined' ? window.__omnimuxWorkbench?.getCurrentSessionId?.() : undefined
+    if (typeof wbSid === 'string' && wbSid && wbSid !== 'default') return wbSid
+  } catch (error) {
+    console.debug('[Clip] Could not read active workbench session.', error?.name)
+  }
+  return DEFAULT_SESSION_BUCKET
+}
+
+function exportKey(sessionId, nodeId) {
+  return JSON.stringify([sessionId, nodeId])
+}
 
 export function getActiveClipStageStore() {
   return globalActiveStageStore
 }
 
-export function getActiveClipSession() {
-  return globalActiveStageStore?.getSessionSnapshot() ?? null
+export function getActiveClipSession(sessionId) {
+  return globalActiveStageStore?.getSessionSnapshot(sessionId) ?? null
 }
 
 export function createStageStore(getStage) {
   // Overlay is canvas-portal only. Do not restore a leftover product-stage
   // claim from localStorage — that chrome hides `[data-dsh-panel-host]`.
-  let open = false
+  let standaloneOpen = false
 
-  /** @type {null | { source: 'canvas' | 'sidebar' | 'agent', workspaceId?: string, nodeId?: string, nodeTitle?: string, projectId?: string, draftSchema?: unknown, upstreamInputs?: unknown, mediaReturn?: unknown }} */
-  let activeSession = null
+  /** @type {Map<string, { source: 'canvas' | 'sidebar' | 'agent', sessionId?: string, workspaceId?: string, nodeId?: string, nodeTitle?: string, projectId?: string, draftSchema?: unknown, upstreamInputs?: unknown, mediaReturn?: unknown, queued?: boolean }>} */
+  const canvasSessions = new Map()
 
   const listeners = new Set()
   // Legacy asynchronous progress callbacks carry only nodeId. Once a node id
@@ -47,8 +65,8 @@ export function createStageStore(getStage) {
 
   function retireUpload(upload) {
     pendingUploads.delete(upload)
-    const { nodeId } = upload.binding
-    if (pendingExports.get(nodeId) === upload.binding) pendingExports.delete(nodeId)
+    const key = exportKey(upload.sessionId, upload.binding.nodeId)
+    if (pendingExports.get(key)?.binding === upload.binding) pendingExports.delete(key)
   }
 
   function settleUpload(upload) {
@@ -57,7 +75,8 @@ export function createStageStore(getStage) {
     // requests for the same binding can no longer change the canvas.
     for (const earlier of pendingUploads) {
       const binding = earlier.binding
-      if (binding.workspaceId === workspaceId && binding.nodeId === nodeId && binding.projectId === projectId) {
+      if (earlier.sessionId === upload.sessionId
+        && binding.workspaceId === workspaceId && binding.nodeId === nodeId && binding.projectId === projectId) {
         retireUpload(earlier)
       }
       if (earlier === upload) break
@@ -70,21 +89,20 @@ export function createStageStore(getStage) {
 
   const handleStageEvent = (event) => {
     const id = event instanceof CustomEvent ? event.detail?.id : undefined
+    const sid = resolveSessionId()
     // 画布联动模式下与 omnimux-workflow 共存，不被工作流 Stage 声明关闭
-    if (activeSession?.source === 'canvas') {
+    if (canvasSessions.has(sid)) {
       if (id && id !== STAGE_ID && id !== 'omnimux-workflow') {
-        open = false
-        activeSession = null
+        canvasSessions.delete(sid)
         emit()
       }
       return
     }
-    if (id !== STAGE_ID && open) {
-      open = false
-      activeSession = null
+    if (id !== STAGE_ID && standaloneOpen) {
+      standaloneOpen = false
       emit()
-    } else if (id === STAGE_ID && !open) {
-      open = true
+    } else if (id === STAGE_ID && !standaloneOpen) {
+      standaloneOpen = true
       emit()
     }
   }
@@ -117,14 +135,16 @@ export function createStageStore(getStage) {
   }
 
   const store = {
-    getSnapshot: () => open,
-    getSessionSnapshot: () => activeSession,
-    beginCanvasExportUpload(projectId) {
+    getSnapshot: (sessionId) => canvasSessions.has(resolveSessionId(sessionId)) || standaloneOpen,
+    getSessionSnapshot: (sessionId) => canvasSessions.get(resolveSessionId(sessionId)) ?? null,
+    beginCanvasExportUpload(projectId, sessionId) {
+      const explicitSid = typeof sessionId === 'string' && sessionId && sessionId !== 'default' ? sessionId : undefined
       // The legacy upload names only a project. A reused project ID must not
-      // let the request borrow a different node or workspace's binding.
-      const matches = [...pendingExports.values()].filter((binding) => binding.projectId === projectId)
+      // let the request borrow a different node, workspace, or session binding.
+      const matches = [...pendingExports.values()].filter((entry) =>
+        entry.binding.projectId === projectId && (!explicitSid || entry.sessionId === explicitSid))
       if (matches.length !== 1) return null
-      const upload = { binding: matches[0], receipt: null }
+      const upload = { sessionId: matches[0].sessionId, binding: matches[0].binding, receipt: null }
       pendingUploads.add(upload)
       return (receipt) => {
         if (!pendingUploads.has(upload)) return
@@ -139,17 +159,20 @@ export function createStageStore(getStage) {
     resolveCanvasReply(type, payload) {
       const isProgress = type === OMNIMUX_CLIP_PROGRESS
       const isSave = type === OMNIMUX_CLIP_SAVE
+      const sid = resolveSessionId(payload?.sessionId)
       const output = isSave ? payload?.output : undefined
       const terminal = output != null || isProgress && ['completed', 'error', 'idle'].includes(payload?.status)
       // Timeline saves carry the host revision. The legacy motion callback
       // carries only the path, so it can use a single matching receipt.
-      const uploads = output == null ? [] : [...pendingUploads].filter(({ binding, receipt }) =>
-        receipt && binding.projectId === payload.projectId && receipt.path === output.videoPath
+      const uploads = output == null ? [] : [...pendingUploads].filter(({ sessionId: uploadSid, binding, receipt }) =>
+        receipt && uploadSid === sid && binding.projectId === payload.projectId && receipt.path === output.videoPath
         && (output.revision === undefined || receipt.revision === output.revision))
       if (uploads.length > 1 || (output?.revision !== undefined && uploads.length !== 1)) return null
       const [upload] = uploads
-      const pending = upload?.binding ?? (terminal ? pendingExports.get(payload.nodeId) : undefined)
-      const session = open && activeSession?.source === 'canvas' ? activeSession : null
+      const key = exportKey(sid, payload?.nodeId)
+      const pendingEntry = upload ? { sessionId: upload.sessionId, binding: upload.binding } : (terminal ? pendingExports.get(key) : undefined)
+      const pending = pendingEntry?.binding
+      const session = canvasSessions.get(sid) ?? null
       const binding = pending ?? session
       if (!isCanvasClipBinding(binding) || payload?.nodeId !== binding.nodeId) return null
       if (payload.workspaceId !== undefined && payload.workspaceId !== binding.workspaceId) return null
@@ -157,19 +180,25 @@ export function createStageStore(getStage) {
       if (type !== OMNIMUX_CLIP_CLOSE && !isCanvasClipBinding(payload) && seenBindings.get(binding.nodeId) === null) return null
 
       const { workspaceId, nodeId, projectId } = binding
-      const detail = { ...payload, workspaceId, nodeId, projectId }
+      const detail = {
+        ...payload,
+        workspaceId,
+        nodeId,
+        projectId,
+        ...(typeof payload?.sessionId === 'string' && payload.sessionId ? { sessionId: payload.sessionId } : {}),
+      }
       if (isSave && !isSaveClipEditorPayload(detail)) return null
       if (isProgress && !isProgressClipEditorPayload(detail)) return null
       if (isProgress && detail.status === 'rendering' && detail.renderProgress === 0) {
-        const previous = pendingExports.get(nodeId)
+        const previous = pendingExports.get(key)?.binding
         if (previous && (previous.workspaceId !== workspaceId || previous.projectId !== projectId)) return null
-        pendingExports.set(nodeId, { workspaceId, nodeId, projectId })
+        pendingExports.set(key, { sessionId: sid, binding: { workspaceId, nodeId, projectId } })
       }
       if (upload) {
         detail.output = { ...output, revision: upload.receipt.revision }
         settleUpload(upload)
       } else if (pending) {
-        pendingExports.delete(nodeId)
+        pendingExports.delete(key)
       }
       return detail
     },
@@ -183,45 +212,50 @@ export function createStageStore(getStage) {
     },
     /**
      * @param {boolean} next
+     * @param {string} [sessionId]
      */
-    set(next) {
-      if (activeSession?.source === 'canvas') {
+    set(next, sessionId) {
+      const sid = resolveSessionId(sessionId)
+      if (canvasSessions.has(sid)) {
         if (next === false) {
-          open = false
-          activeSession = null
+          canvasSessions.delete(sid)
           emit()
-        } else {
-          if (!open) {
-            open = true
-            emit()
-          }
         }
         return
       }
 
-      if (open === next) return
-      open = next
+      if (standaloneOpen === next) return
+      standaloneOpen = next
       const stage = getStage()
-      if (open) {
+      if (standaloneOpen) {
         if (stage && typeof stage.claim === 'function') stage.claim(STAGE_ID)
       } else {
         if (stage && typeof stage.release === 'function') stage.release(STAGE_ID)
-        activeSession = null
       }
       emit()
     },
     /**
-     * Open clip editor in canvas mode with node session.
-     * @param {{ workspaceId: string, nodeId: string, nodeTitle?: string, projectId: string, draftSchema?: unknown, upstreamInputs?: unknown, mediaReturn?: unknown }} payload
+     * Close the canvas clip editor only for the specified conversation.
+     * @param {string} sessionId
+     */
+    closeForSession(sessionId) {
+      if (!sessionId) return
+      if (canvasSessions.delete(resolveSessionId(sessionId))) emit()
+    },
+    /**
+     * Open clip editor in canvas mode bound to one conversation.
+     * @param {{ workspaceId: string, nodeId: string, nodeTitle?: string, projectId: string, sessionId?: string, draftSchema?: unknown, upstreamInputs?: unknown, mediaReturn?: unknown, queued?: boolean }} payload
      */
     openFromCanvas(payload) {
       if (!isCanvasClipBinding(payload)) return
-      const { workspaceId, nodeId, projectId, nodeTitle, draftSchema, upstreamInputs, mediaReturn } = payload
+      const { workspaceId, nodeId, projectId, nodeTitle, draftSchema, upstreamInputs, mediaReturn, queued } = payload
+      const sid = resolveSessionId(payload.sessionId)
       const bindingKey = `${workspaceId}/${projectId}`
       const previous = seenBindings.get(nodeId)
       seenBindings.set(nodeId, previous === undefined || previous === bindingKey ? bindingKey : null)
-      activeSession = {
+      canvasSessions.set(sid, {
         source: 'canvas',
+        sessionId: sid,
         workspaceId,
         nodeId,
         projectId,
@@ -229,16 +263,19 @@ export function createStageStore(getStage) {
         draftSchema,
         upstreamInputs,
         ...(mediaReturn ? { mediaReturn } : {}),
-      }
-      open = true
+        ...(queued ? { queued: true } : {}),
+      })
       emit()
     },
     /**
      * Set or clear active session context without changing visibility.
      * @param {any} session
+     * @param {string} [sessionId]
      */
-    setSession(session) {
-      activeSession = session
+    setSession(session, sessionId) {
+      const sid = resolveSessionId(sessionId ?? session?.sessionId)
+      if (session) canvasSessions.set(sid, { ...session, sessionId: sid })
+      else canvasSessions.delete(sid)
       emit()
     },
     /**
@@ -250,11 +287,11 @@ export function createStageStore(getStage) {
     /**
      * Standard StageStore close method.
      */
-    close() {
-      this.set(false)
+    close(sessionId) {
+      this.set(false, sessionId)
     },
-    toggle() {
-      this.set(!open)
+    toggle(sessionId) {
+      this.set(!this.getSnapshot(sessionId), sessionId)
     },
     /**
      * Unbind the product-stage listener and drop all subscribers.
@@ -269,8 +306,8 @@ export function createStageStore(getStage) {
       seenBindings.clear()
       pendingExports.clear()
       pendingUploads.clear()
-      activeSession = null
-      open = false
+      canvasSessions.clear()
+      standaloneOpen = false
       if (globalActiveStageStore === store) {
         globalActiveStageStore = null
       }

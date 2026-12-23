@@ -308,3 +308,65 @@ test('QA round 2: five canvas return/reopen cycles retain the same portal editor
   assert.equal(fixture.unmounts, 1)
   assert.equal(ui.lang.listeners.size, 0)
 })
+
+test('session isolation: switching active conversation hides Session A canvas editor and restores it on return', async () => {
+  fixture.mounts = 0
+  fixture.unmounts = 0
+  const listeners = new Set()
+  let currentSid = 'sess-a'
+  const prevWb = window.__omnimuxWorkbench
+  window.__omnimuxWorkbench = {
+    getCurrentSessionId: () => currentSid,
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+  }
+  const hostA = document.createElement('div')
+  hostA.setAttribute('data-omnimux-canvas-tab', '')
+  hostA.setAttribute('data-canvas-workspace-id', 'ws_shared')
+  hostA.setAttribute('data-canvas-session-id', 'sess-a')
+  hostA.getBoundingClientRect = () => ({ width: 900, height: 600 })
+  const hostB = document.createElement('div')
+  hostB.setAttribute('data-omnimux-canvas-tab', '')
+  hostB.setAttribute('data-canvas-workspace-id', 'ws_shared')
+  hostB.setAttribute('data-canvas-session-id', 'sess-b')
+  hostB.getBoundingClientRect = () => ({ width: 900, height: 600 })
+  document.body.append(hostA, hostB)
+  const stage = createStageStore(() => ({}))
+  stage.openFromCanvas({ workspaceId: 'ws_shared', nodeId: 'node-a', projectId: 'clip_node_a', sessionId: 'sess-a' })
+  const ui = await render(ClipStage, 'zh', { stage })
+  try {
+    const editor = document.querySelector('#editor-state')
+    assert.ok(editor)
+    assert.ok(hostA.contains(editor))
+    assert.equal(document.querySelector('.omnimux-clip-stage').dataset.visible, 'true')
+
+    await act(async () => {
+      currentSid = 'sess-b'
+      listeners.forEach((fn) => fn())
+    })
+    assert.equal(stage.getSnapshot('sess-b'), false)
+    assert.equal(stage.getSessionSnapshot('sess-b'), null)
+    const stageEl = document.querySelector('.omnimux-clip-stage')
+    assert.equal(stageEl.style.display, 'none')
+    assert.equal(stageEl.dataset.visible, 'false')
+    assert.equal(hostB.contains(editor), false)
+    assert.equal(fixture.unmounts, 0)
+
+    await act(async () => {
+      currentSid = 'sess-a'
+      listeners.forEach((fn) => fn())
+    })
+    assert.equal(document.querySelector('#editor-state'), editor)
+    assert.ok(hostA.contains(editor))
+    assert.equal(document.querySelector('.omnimux-clip-stage').dataset.visible, 'true')
+    assert.equal(document.querySelector('.omnimux-clip-stage').style.display, '')
+    assert.equal(fixture.mounts, 1)
+    assert.equal(fixture.unmounts, 0)
+  } finally {
+    await ui.cleanup()
+    stage.dispose()
+    hostA.remove()
+    hostB.remove()
+    if (prevWb === undefined) delete window.__omnimuxWorkbench
+    else window.__omnimuxWorkbench = prevWb
+  }
+})

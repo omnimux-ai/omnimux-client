@@ -4,13 +4,17 @@
  *
  * @param {{ querySelectorAll?: Function }} [root]
  * @param {string} [workspaceId]
+ * @param {string} [sessionId]
  * @returns {HTMLElement | null}
  */
-export function findCanvasHost(root = typeof document !== 'undefined' ? document : null, workspaceId) {
+export function findCanvasHost(root = typeof document !== 'undefined' ? document : null, workspaceId, sessionId) {
   if (!root || typeof root.querySelectorAll !== 'function') return null
   const nodes = root.querySelectorAll('[data-omnimux-canvas-tab], .omnimux-workflow-canvas-tab')
   for (const el of nodes) {
     if (workspaceId && el.getAttribute('data-canvas-workspace-id') !== workspaceId) continue
+    if (sessionId && sessionId !== 'default' && sessionId !== '__default__'
+      && typeof el.hasAttribute === 'function' && el.hasAttribute('data-canvas-session-id')
+      && el.getAttribute('data-canvas-session-id') !== sessionId) continue
     if (isVisibleCanvasHost(el)) return el
   }
   return null

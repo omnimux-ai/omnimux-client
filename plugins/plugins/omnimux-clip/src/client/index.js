@@ -35,6 +35,13 @@ const zh = {
   'tab.keepLocal': '保留本地草稿并保存',
   'tab.useSaved': '采用最新保存版本',
   'tab.saveCopy': '将本地草稿另存为新工程',
+  'tab.switchProject': '切换工程',
+  'tab.newProject': '新建剪辑工程',
+  'tab.openExisting': '已有工程',
+  'tab.scopeAll': '全部',
+  'tab.scopeSession': '本会话',
+  'tab.noProjects': '当前会话暂无工程',
+  'tab.emptyHint': '可切换至「全部」查看历史工程',
   'tab.saveToNode': '保存草稿至节点',
   'tab.savedToNode': '已保存至节点',
   'tab.canvasMode': '画布联动模式',
@@ -68,6 +75,13 @@ const en = {
   'tab.keepLocal': 'Keep and save local draft',
   'tab.useSaved': 'Use latest saved version',
   'tab.saveCopy': 'Save local draft as a new project',
+  'tab.switchProject': 'Switch project',
+  'tab.newProject': 'New clip project',
+  'tab.openExisting': 'Existing projects',
+  'tab.scopeAll': 'All',
+  'tab.scopeSession': 'This chat',
+  'tab.noProjects': 'No projects in this chat yet',
+  'tab.emptyHint': 'Switch to All to open older projects',
   'tab.saveToNode': 'Save draft to node',
   'tab.savedToNode': 'Saved to node',
   'tab.canvasMode': 'Canvas sync mode',
@@ -132,7 +146,10 @@ export function apply(ctx) {
     : (key) => zh[key] || key
 
   const stage = createStageStore(() => window.__omnimuxStage)
-  const runtime = typeof window !== 'undefined' ? createClipRuntime(window, stage) : undefined
+  let betterSidebarRef = null
+  const runtime = typeof window !== 'undefined'
+    ? createClipRuntime(window, stage, { getBetterSidebar: () => betterSidebarRef })
+    : undefined
   const stageFace = () => ({ t, stage, runtime, locale: ctx.locale })
 
   if (typeof ctx.effect === 'function') {
@@ -162,19 +179,34 @@ export function apply(ctx) {
 
   const registerStudio = (sidebar) => {
     if (!sidebar || typeof sidebar.registerTab !== 'function') return () => {}
+    const resolveTitle = () => {
+      try {
+        const value = t('tab.title')
+        if (value && value !== 'tab.title') return value
+      } catch { /* fall through */ }
+      return '视频剪辑'
+    }
+    const nextTabId = () => {
+      const uid = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      return `omnimux-clip:studio:${uid}`
+    }
     return sidebar.registerTab({
       id: 'omnimux-clip:studio',
-      title: () => {
-        try {
-          const value = t('tab.title')
-          if (value && value !== 'tab.title') return value
-        } catch { /* fall through */ }
-        return '视频剪辑'
-      },
+      title: resolveTitle,
       icon: renderClipIcon,
       order: 10,
       hidden: false,
-      single: true,
+      multiple: true,
+      dedupeKey: (tab) => {
+        const projectId = tab?.meta?.clip?.projectId
+        if (typeof projectId === 'string' && projectId) return `clip:${projectId}`
+        return typeof tab?.id === 'string' && tab.id ? `tab:${tab.id}` : 'clip:new'
+      },
+      createTab: () => ({
+        tab: { id: nextTabId(), title: resolveTitle() },
+      }),
       component: (props) => createElement(OpenReelStudioTab, { ...props, t, runtime, locale: ctx.locale }),
     })
   }
@@ -188,8 +220,12 @@ export function apply(ctx) {
   if (typeof ctx.inject === 'function') {
     ctx.inject(['betterSidebar'], (inner) => {
       const sidebar = inner.betterSidebar ?? inner.get?.('betterSidebar')
+      betterSidebarRef = sidebar
       bindWorkbench({ betterSidebar: sidebar })
       if (typeof ctx.effect === 'function') {
+        ctx.effect(() => () => {
+          if (betterSidebarRef === sidebar) betterSidebarRef = null
+        }, 'omnimux-clip: sidebar ref')
         ctx.effect(() => registerStudio(sidebar), 'omnimux-clip: studio tab')
       } else {
         registerStudio(sidebar)

@@ -107,15 +107,125 @@ export function createClipPersistence(window) {
     return events.windowFetch(path, init, id)
   }
   const studioKey = key => `omnimux-clip:studio:${key}`
+  const STUDIO_TABS_KEY = 'omnimux-clip:studio-tabs:v1'
+  const QUEUED_STUDIO_KEY = 'omnimux-clip:studio-queued:v1'
+  const MAX_STORED_SESSIONS = 200
+  const parseStudioKey = (key) => {
+    if (typeof key !== 'string' || !key.startsWith('[')) return null
+    try {
+      const parsed = JSON.parse(key)
+      if (Array.isArray(parsed) && typeof parsed[0] === 'string' && typeof parsed[1] === 'string') {
+        return { sessionId: parsed[0], tabInstanceId: parsed[1] }
+      }
+    } catch (error) {
+      console.debug('[Clip] Ignoring non-JSON Studio key.', error?.name)
+    }
+    return null
+  }
+  const readTabsMap = () => {
+    try {
+      const raw = window.localStorage?.getItem?.(STUDIO_TABS_KEY)
+      if (!raw) return {}
+      const parsed = JSON.parse(raw)
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+    } catch {
+      return {}
+    }
+  }
+  const writeTabsMap = (map) => {
+    try {
+      const entries = Object.entries(map)
+        .sort((a, b) => (Number(b[1]?.updatedAt) || 0) - (Number(a[1]?.updatedAt) || 0))
+        .slice(0, MAX_STORED_SESSIONS)
+      window.localStorage?.setItem?.(STUDIO_TABS_KEY, JSON.stringify(Object.fromEntries(entries)))
+    } catch (error) {
+      console.debug('[Clip] Could not persist Studio tab map.', error?.name)
+    }
+  }
+  const hasAuthenticatedWindow = () => Boolean(window.__omnimuxHubEvents?.getWindowId?.() && window.__omnimuxHubEvents?.windowFetch)
   return {
     writerId,
     studioProject(key) {
-      try { return window.sessionStorage.getItem(studioKey(key)) } catch { return null }
+      const parts = parseStudioKey(key)
+      if (parts) {
+        const entry = readTabsMap()[parts.sessionId]
+        const mapped = entry?.tabs?.[parts.tabInstanceId]
+        if (typeof mapped === 'string' && mapped) return mapped
+      }
+      try { return window.sessionStorage?.getItem?.(studioKey(key)) ?? null } catch { return null }
     },
     rememberStudioProject(key, projectId) {
-      try { window.sessionStorage.setItem(studioKey(key), projectId) } catch (error) {
-        console.debug('[Clip] Could not remember the current Studio project.', error.name)
+      const parts = parseStudioKey(key)
+      if (parts && typeof projectId === 'string' && projectId) {
+        const map = readTabsMap()
+        const prev = map[parts.sessionId]?.tabs && typeof map[parts.sessionId].tabs === 'object'
+          ? map[parts.sessionId].tabs
+          : {}
+        map[parts.sessionId] = {
+          updatedAt: Date.now(),
+          tabs: { ...prev, [parts.tabInstanceId]: projectId },
+        }
+        writeTabsMap(map)
       }
+      try {
+        if (typeof projectId === 'string' && projectId) window.sessionStorage?.setItem?.(studioKey(key), projectId)
+        else window.sessionStorage?.removeItem?.(studioKey(key))
+      } catch (error) {
+        console.debug('[Clip] Could not remember the current Studio project.', error?.name)
+      }
+    },
+    forgetStudioProject(key) {
+      const parts = parseStudioKey(key)
+      if (parts) {
+        const map = readTabsMap()
+        const entry = map[parts.sessionId]
+        if (entry?.tabs && Object.hasOwn(entry.tabs, parts.tabInstanceId)) {
+          const nextTabs = { ...entry.tabs }
+          delete nextTabs[parts.tabInstanceId]
+          if (Object.keys(nextTabs).length > 0) map[parts.sessionId] = { updatedAt: Date.now(), tabs: nextTabs }
+          else delete map[parts.sessionId]
+          writeTabsMap(map)
+        }
+      }
+      try { window.sessionStorage?.removeItem?.(studioKey(key)) } catch (error) {
+        console.debug('[Clip] Could not clear Studio sessionStorage entry.', error?.name)
+      }
+    },
+    rememberQueuedStudioProject(sessionId, projectId) {
+      if (!sessionId || !projectId) return
+      try {
+        const raw = window.localStorage?.getItem?.(QUEUED_STUDIO_KEY)
+        const map = raw ? JSON.parse(raw) : {}
+        const safe = map && typeof map === 'object' && !Array.isArray(map) ? map : {}
+        safe[sessionId] = { projectId, updatedAt: Date.now() }
+        const entries = Object.entries(safe)
+          .sort((a, b) => (Number(b[1]?.updatedAt) || 0) - (Number(a[1]?.updatedAt) || 0))
+          .slice(0, MAX_STORED_SESSIONS)
+        window.localStorage?.setItem?.(QUEUED_STUDIO_KEY, JSON.stringify(Object.fromEntries(entries)))
+      } catch (error) {
+        console.debug('[Clip] Could not persist queued Studio project.', error?.name)
+      }
+    },
+    consumeQueuedStudioProject(sessionId) {
+      if (!sessionId) return null
+      try {
+        const raw = window.localStorage?.getItem?.(QUEUED_STUDIO_KEY)
+        if (!raw) return null
+        const map = JSON.parse(raw)
+        const item = map?.[sessionId]
+        if (!item || typeof item.projectId !== 'string' || !item.projectId) return null
+        delete map[sessionId]
+        window.localStorage?.setItem?.(QUEUED_STUDIO_KEY, JSON.stringify(map))
+        return item.projectId
+      } catch {
+        return null
+      }
+    },
+    listProjects: ({ scope = 'session', limit = 50 } = {}) => {
+      const qs = new URLSearchParams({ scope: scope === 'all' ? 'all' : 'session', limit: String(limit) })
+      return requestClip(`/projects?${qs.toString()}`, {
+        ...(hasAuthenticatedWindow() ? { fetcher: withWindow } : {}),
+      })
     },
     async readLocal(id) {
       const own = await get(draftKey(id, writerId), db)
@@ -188,13 +298,14 @@ export function createClipPersistence(window) {
       })
     },
     writeHost: (record, options = {}) => requestClip(projectPath(record.project.id), {
-      ...(record.binding ? { fetcher: withWindow } : {}),
+      ...(record.binding || hasAuthenticatedWindow() ? { fetcher: withWindow } : {}),
       method: 'PUT',
       body: {
         project: record.project,
         expectedRevision: options.expectedRevision ?? record.localBaseRevision,
         revision: options.revision ?? record.revision,
         binding: record.binding,
+        ...(record.ownerSessionId && !record.binding ? { ownerSessionId: record.ownerSessionId } : {}),
         ...(options.backupCurrent ? { backupCurrent: true } : {}),
       },
     }),

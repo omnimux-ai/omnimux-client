@@ -11,7 +11,7 @@
  * 节点保留原有 ports、executorKey 和尺寸。
  */
 
-import { memo, useCallback, useContext, useEffect } from 'react';
+import { memo, useCallback, useContext, useEffect, useSyncExternalStore } from 'react';
 import { type NodeProps } from '@xyflow/react';
 import { Download, Film, Layers, Pencil, MessageSquarePlus } from 'lucide-react';
 import CanvasNodeShell from '../../editor/components/CanvasNodeShell';
@@ -52,16 +52,48 @@ function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value : undefined;
 }
 
+function subscribeClipStage(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const win = window as unknown as {
+    __omnimuxClipStageStore?: { subscribe?: (cb: () => void) => () => void };
+    __omnimuxWorkbench?: { subscribe?: (cb: () => void) => () => void };
+  };
+  const stopStage = win.__omnimuxClipStageStore?.subscribe?.(listener);
+  const stopWb = win.__omnimuxWorkbench?.subscribe?.(listener);
+  return () => {
+    stopStage?.();
+    stopWb?.();
+  };
+}
+
+function readActiveClipBinding(): string {
+  if (typeof window === 'undefined') return '';
+  const win = window as unknown as {
+    __omnimuxClipStageStore?: { getSessionSnapshot?: (sid?: string) => { source?: string; workspaceId?: string; nodeId?: string; projectId?: string } | null };
+    __omnimuxWorkbench?: { getCurrentSessionId?: () => string | undefined };
+  };
+  const sid = win.__omnimuxWorkbench?.getCurrentSessionId?.();
+  const snap = win.__omnimuxClipStageStore?.getSessionSnapshot?.(sid);
+  if (!snap || snap.source !== 'canvas') return '';
+  return JSON.stringify([snap.workspaceId ?? '', snap.nodeId ?? '', snap.projectId ?? '']);
+}
+
 const VideoCompositionNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const { workspaceId: runtimeWorkspaceId } = useCanvasRuntime();
   const nodeData = data as VideoCompositionNodeData;
   const workspaceId = asString(runtimeWorkspaceId) ?? asString(nodeData.__workspaceId);
   const launchClip = useContext(CanvasClipLauncher);
   const applyCanvasInputMutation = useCanvasStore((state) => state.applyCanvasInputMutation);
+  const activeClipKey = useSyncExternalStore(subscribeClipStage, readActiveClipBinding, () => '');
   const t = useT();
 
-  const status: VideoCompositionStatus = nodeData.status ?? 'idle';
+  const rawStatus: VideoCompositionStatus = nodeData.status ?? 'idle';
   const hasOutput = Boolean(nodeData.outputVideoUrl);
+  const isEditingInCurrentSession = rawStatus === 'editing'
+    && activeClipKey === JSON.stringify([workspaceId ?? '', id, nodeData.projectId ?? '']);
+  const status: VideoCompositionStatus = rawStatus === 'editing' && !isEditingInCurrentSession
+    ? (hasOutput ? 'completed' : 'idle')
+    : rawStatus;
   const title = nodeData.title || nodeData.label || t('node.type.video_composition');
 
   const view = mapVideoCompositionToView(status, hasOutput);

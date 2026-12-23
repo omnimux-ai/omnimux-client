@@ -46,6 +46,8 @@ export interface CanvasAppProps {
   onClose?: () => void;
   /** 宿主语言（island 边界纯数据 prop），变化时下发到 i18n 模块。 */
   locale?: Locale;
+  /** 打开该画布视图的宿主会话 ID（用于剪辑器按会话隔离）。 */
+  sessionId?: string;
   /** 专属工作区/画布 ID（实现各个项目与创作页之间 100% 独立的物理隔离） */
   workspaceId?: string;
   /** 「项目」页「AI应用」卡片「编辑」的目标工作流组 id（纯数据 prop）。 */
@@ -60,7 +62,7 @@ export interface CanvasAppProps {
 }
 
 const App: React.FC<CanvasAppProps> = ({
-  locale, workspaceId: propWorkspaceId, focusGroupId, onActivePageChange, clipNavigation, onClipNavigationHandled,
+  locale, sessionId, workspaceId: propWorkspaceId, focusGroupId, onActivePageChange, clipNavigation, onClipNavigationHandled,
   clipMediaFocus, existingWorkspaceOnly, registerMediaReturnCanvas,
 }) => {
   const [currentWorkspaceId, setCurrentWorkspaceId] = useState(propWorkspaceId);
@@ -110,8 +112,8 @@ const App: React.FC<CanvasAppProps> = ({
   });
 
   const clipOpenSequence = useRef(0);
-  const clipScope = useRef({ workspace, currentWorkspaceId, clipNavigation });
-  clipScope.current = { workspace, currentWorkspaceId, clipNavigation };
+  const clipScope = useRef({ workspace, currentWorkspaceId, clipNavigation, sessionId });
+  clipScope.current = { workspace, currentWorkspaceId, clipNavigation, sessionId };
   const handledClipNavigation = useRef<CanvasClipBinding | undefined>(undefined);
   const readyWorkspaceId = workspace?.id;
 
@@ -143,6 +145,7 @@ const App: React.FC<CanvasAppProps> = ({
       const binding = await openCanvasClipNode({
         workspaceId,
         nodeId,
+        sessionId: clipScope.current.sessionId,
         expectedProjectId: navigation?.projectId,
         readGraph: useCanvasStore.getState,
         updateNode: updateClipNodeData,
