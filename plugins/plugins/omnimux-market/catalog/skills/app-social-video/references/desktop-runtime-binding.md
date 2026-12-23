@@ -29,7 +29,7 @@
 | `light-pov`（轻实拍） | `workflow_*` DAG + `omnimux_image_submit` / `omnimux_video_submit` + `clip_edit` 真实 UI 合成 |
 | `talking`（口播出镜） | 按需 `omnimux_activate_tools` 启用 `influencer` 域 + `omnimux_audio_voices` / `omnimux_audio_submit` + `omnimux_speech_to_text`（词级 `verbose_json`）+ 分镜路由 `omnimux_video_submit` |
 
-- **`clip_motion_clip` 动效预检与渲染**：先调 `clip_motion_clip`（`action: "render", validateOnly: true`）校验语法与 Chromium/FFmpeg 环境；正式渲染返回 `motionClipId` 后检查 `previewFrames`，再进 `clip_edit` 通过 `import_media` 入轨。
+- **`clip_motion_clip` 动效契约、预检与渲染**：协同 `clip-motion-code` 规范编写单镜头场景；将标题、数字、主色等外置到 `window.__OMNIMUX_MOTION__.params` 以便热替换，通过 `window.__OMNIMUX_MOTION__` 确定性帧步进驱动（禁用 `setInterval` / 墙钟计时）；真实截图经 `assets: [{ alias, libraryAssetId }]` 注入并在页面引用 `/assets/<alias>`。先调 `clip_motion_clip`（`action: "render", validateOnly: true`）校验语法与 Chromium/FFmpeg 环境；正式渲染返回 `motionClipId` 后检查 `previewFrames`，再进 `clip_edit` 通过 `import_media` 入轨。
 - **无限画布 DAG 编排**：
   1. `workflow_list` 检查同名画布，缺失时用 `workflow_create` 新建；
   2. `canvas_write_table_node` 在左侧落盘分镜与钩子矩阵控制表（`.htable`），`canvas_get_table_node` 校验结构；
