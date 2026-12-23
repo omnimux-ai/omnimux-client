@@ -9,7 +9,7 @@
 | `talking-head` | 真人或虚拟角色出镜口播、对口型特写 | 协同 `ugc-ad-replicate`：先用 `omnimux_audio_voices` + `omnimux_audio_submit` 合成统一母带配音，再按词级时间窗切片驱动对口型模型 | 保持同一角色参考图与唯一音色母带；不得逐句独立合成导致音色跳变 |
 | `b-roll` | 产品展示、常规使用动作、情绪氛围空镜 | 先用 `video_reverse_prompt` 逆向动作与运镜提示词；若以参考视频驱动，先用 `video_process` 确认时长并按模型 `totalMaxDurationSec` 走 `video_trim` 后调 `omnimux_video_submit(operation: "video_multi_ref")` | 无声空镜含人物时必须写明禁止张嘴说话或口型变化（`forbidMouthMovement: true`）；有 `swaps` 时须先重绘首帧 |
 | `motion-drive` | 舞蹈、打斗、健身、卡点手势等大幅度全身动作 | 准备去字幕的干净驱动视频片段（`sourceFrameClean: true`）；若原背景杂乱、场景差异极大或需剥离原人物外观，先调用 `video_depth` 生成深度图驱动并标 `usesDepthDrive: true` | 深度图只保留空间与肢体动作，会丢失面部微表情；神态是看点时优先用干净原片直接参考 |
-| `still-motion` | 静图推拉、商品图缩放平移、卡片定格 | 用 `omnimux_image_submit` 或真实商品图出单张高清图，再在 Clip 中通过关键帧推拉与缩放重建 | 无需消耗视频生成配额；允许 `prompt` 留空 |
+| `still-motion` | 静图推拉、商品图缩放平移、卡片定格 | 用 `omnimux_image_submit` 或真实商品图出单张高清图，可用 `video_process`（`video_retime` 传 `imageUrl` 与 `zoomPerSecond`）直接生成本地推拉片段，或在 Clip 中通过关键帧重建 | 无需消耗视频生成配额；允许 `prompt` 留空 |
 | `motion-code` | 数据增长图表、SaaS/App UI 交互演示、轻 3D 镜头 | 协同 `clip-motion-code` 编写受虚拟时钟驱动的离线 HTML/GSAP/Three.js 场景，通过 `clip_motion_clip` 渲染后导入时间轴 | 参数外置至 `params` 方便局部热更新；不得依赖网络或实时定时器 |
 | `product-real` | 用户已提供的真实产品图、实拍视频、授权影视或屏幕录制 | 直接通过 `assets_get` / `products_read_media` 或 `clip_edit(import_media)` 上轨并加关键帧推拉 | 严禁把已有高质量商品实拍、录屏或授权素材硬重绘成 AI 失真画面 |
 
@@ -39,4 +39,4 @@
 ## 4. 工作流画布并发编排与关键帧抽检
 
 - 多镜头存在上下游参考依赖（如「人物定妆图 -> 重绘首帧 -> 多镜分流生片」）或需要可视化批量重跑时，使用 `workflow_create`、`workflow_node_add`、`workflow_node_update`、`workflow_connect` 建立 DAG 拓扑，再调 `workflow_run` 并发执行并用 `workflow_snapshot` 追踪状态。
-- 每个生成镜头落盘后，立即调用 `video_process`（`media_metadata` 与 `video_thumbnail_extract`）抽取首、中、尾帧：核对人物一致性、商品标签/结构、动作适配 `atSec` 瞬间是否穿帮、手部与文字是否畸变；单镜最多有上限修正重拍 2 次，仍存轻微瑕疵需在汇报中如实标注并转由 Clip 裁剪处理。
+- 每个生成镜头落盘后（多镜合批单元先用 `video_process` 的 `video_unit_split` 传 `shots[]` 与可选 `refImageUrl` 按像素硬切回切，切点不足时留意返回的 `degraded` 标记），立即调用 `video_process`（`media_metadata` 与 `video_thumbnail_extract`）抽取首、中、尾帧：核对人物一致性、商品标签/结构、动作适配 `atSec` 瞬间是否穿帮、手部与文字是否畸变；单镜最多有上限修正重拍 2 次，仍存轻微瑕疵需在汇报中如实标注并转由 Clip 裁剪处理。

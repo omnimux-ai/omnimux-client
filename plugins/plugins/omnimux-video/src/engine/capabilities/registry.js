@@ -6,6 +6,9 @@ import * as audio from './audio.js'
 import * as thumb from './thumb.js'
 import * as inline from './inline.js'
 import * as scene from './scene.js'
+import * as unitSplit from './unit-split.js'
+import * as retime from './retime.js'
+import * as compare from './compare.js'
 import * as slideshow from './slideshow.js'
 import * as videoExport from './export.js'
 import * as depth from './depth.js'
@@ -24,6 +27,9 @@ export const CAPABILITIES = {
   video_thumbnail_extract: thumb,
   video_inline_analysis_prepare: inline,
   video_scene_detect: scene,
+  video_unit_split: unitSplit,
+  video_retime: retime,
+  video_compare: compare,
   slideshow_export: slideshow,
   video_export: videoExport,
   video_depth: depth,

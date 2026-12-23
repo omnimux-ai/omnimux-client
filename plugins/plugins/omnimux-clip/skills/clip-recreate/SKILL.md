@@ -37,7 +37,7 @@ disable-model-invocation: true
 ### 4. 在 omnimux-clip 原子装配
 - 先用 `clip_list`、`clip_create`、`clip_get` 获取有效 `projectId`、`revision` 与 `revisionEpoch`。
 - 将同阶段意图收成清晰批次（大改前先 `validateOnly: true` 预演，通过后再落盘为单个可读 Undo 步）：
-  1. `import_media` 铺主视频、录屏、配音与背景音轨；非首尾帧超长生成片段（超出目标镜长 `1.35` 倍）优先以 `1.0x` 原速自然裁切而非强行快进；尾帧接首帧的接力片段在接缝处建议裁去前尾约 6 帧与后首 1 帧；
+  1. `import_media` 铺主视频、录屏、配音与背景音轨；需帧精确变速、自然裁切或接力接缝裁剪时先走 `video_process`（`video_retime`，支持 `bookend: false`、`seamTrimHeadFrames`/`seamTrimTailFrames` 与 `smooth`/`warp`，静图推拉可传 `imageUrl`）；
   2. 导入用户音频与字幕：对配音用 `import_subtitles` 导入词级 `transcriptJson` 或 `srt`，用 `clip_analyze(mode: "transcript")` 检查停顿与口癖并用 `cut_transcript_ranges` 做口播精剪；
   3. 节拍分析与音画对齐：对实时打开工程中的 BGM 跑 `clip_analyze(mode: "beats")`（或 `highlights`），用 `set_marker` 标出重拍切换点，再用 `sync_clips_to_beats` 对齐 B-roll / 分镜片段，并用 `set_audio_ducking` 配置人声与背景乐实时闪避；
   4. `add_graphic_instance` 落开场标题、标注卡、下三分之一与结尾 CTA，绑定品牌色与文案参数，花字与贴纸按新配音词级时间戳对齐而非照搬旧秒数；
@@ -46,7 +46,7 @@ disable-model-invocation: true
 
 ### 5. 双帧对照与诚实交付
 - 必跑 `clip_diagnostics`，清零时间轴黑场缝隙、片段重叠、片段越界与缺失素材问题。
-- 选 3 至 6 个关键停留点（开场钩子、核心揭示、字幕高亮、结尾 CTA）：用 `video_thumbnail_extract` 抽原片对应帧，再用 `clip_snapshot` 截复刻工程对应帧并逐一核对文字可读性、人物无遮挡、品牌色一致与节奏对齐。
+- 选 3 至 6 个关键停留点（开场钩子、核心揭示、字幕高亮、结尾 CTA）：用 `video_thumbnail_extract` 抽原片对应帧，再用 `clip_snapshot` 截复刻工程对应帧并逐一核对文字可读性、人物无遮挡、品牌色一致与节奏对齐；需检查动态节奏时可加跑 `video_process`（`video_compare`）导出左右对比审看视频。
 - 仅在用户明确要求成片时执行 `clip_export`（传 `confirm: true`）。汇报时分开列出已还原项与剩余差异，并提示用户可直接在右侧 OpenReel 时间轴微调图形模板参数。
 
 ## 复刻配方（可复用的 MotionSpec）

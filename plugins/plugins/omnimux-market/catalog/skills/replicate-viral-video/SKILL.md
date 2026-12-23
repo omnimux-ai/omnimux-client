@@ -39,7 +39,7 @@ description: 基于爆款参考视频或创作意图执行五维深度解构、1
 
 | 阶段 | 已注册工具 | 核心用途与约束 |
 | --- | --- | --- |
-| 参考与真源读取 | `inspiration_get`, `inspiration_search`, `video_analyze`, `video_process`, `video_depth`, `video_reverse_prompt`, `omnimux_speech_to_text`, `products_get`, `products_read_media`, `assets_list`, `assets_search`, `assets_get` | `video_process` 仅通过其子能力完成 `media_metadata`、`video_scene_detect`、`video_thumbnail_extract`、`video_trim` 与 `audio_extract`；大幅动作背景杂乱时用 `video_depth` 生成深度图驱动；口播词级时间戳传 `response_format: "verbose_json"` |
+| 参考与真源读取 | `inspiration_get`, `inspiration_search`, `video_analyze`, `video_process`, `video_depth`, `video_reverse_prompt`, `omnimux_speech_to_text`, `products_get`, `products_read_media`, `assets_list`, `assets_search`, `assets_get` | `video_process` 子能力覆盖 `media_metadata`、`video_scene_detect`（自适应 `shots[]`/`cuts[]`）、`video_unit_split`、`video_retime`、`video_compare`、`video_thumbnail_extract`、`video_trim` 与 `audio_extract`；大幅动作背景杂乱时用 `video_depth` 生成深度图驱动；口播词级时间戳传 `response_format: "verbose_json"` |
 | 模型与素材生成 | `omnimux_models_list`, `omnimux_image_submit`, `omnimux_video_submit`, `omnimux_audio_voices`, `omnimux_audio_submit` | 模型上限以 `omnimux_models_list` 返回的 `totalMaxDurationSec` 为准；换主体先用 `omnimux_image_submit` 重绘无字幕首帧再送视频模型 |
 | 画布编排（可选） | `workflow_create`, `workflow_node_add`, `workflow_node_update`, `workflow_connect`, `workflow_run`, `workflow_snapshot` | 多镜头依赖拓扑与并发批次调度时在无限画布落地 |
 | 剪辑、动效与配方 | `clip_list`, `clip_create`, `clip_get`, `clip_templates`, `clip_edit`, `clip_motion_clip`, `clip_look_media`, `clip_note_media`, `clip_analyze`, `clip_diagnostics`, `clip_snapshot`, `clip_export`, `clip_recipes`, `clip_recipe_save`, `clip_recipe_export`, `clip_recipe_batch` | `clip_export` 必须经诊断清零、双帧核验并传 `confirm: true`；成品入库用 `assets_create` |
@@ -52,9 +52,9 @@ description: 基于爆款参考视频或创作意图执行五维深度解构、1
    node <skill_dir>/scripts/validate_video_replication_plan.mjs --plan <work_dir>/video-replication-plan.json
    ```
    随后按 `references/02-route-and-asset-plan.md` 与 `references/05-model-prompt-lint.md` 向用户汇总呈现复刻结构、替换与动作适配、干净首帧与参考图以及费用范围，获确认后再生成付费素材。
-3. **分路由生片与素材核验**：按 `talking-head`、`b-roll`、`motion-drive`（含 `video_depth`）、`still-motion`、`motion-code`、`product-real` 六类路由并发生成或经画布执行；素材落盘后抽关键帧校验外观、商品与 `adapt` 瞬间动作一致性。
-4. **Clip 多轨原子装配**：读取 `references/03-clip-assembly-and-qa.md`，在 `omnimux-clip` 铺入镜头（非首尾帧超 `1.35` 倍长片段按 `1.0x` 原速自然裁切，接力接缝裁去前尾约 6 帧与后首 1 帧）、统一音频、词级字幕与按台词锚定的图形模板。
-5. **诊断清零、双帧对照与交付**：执行 `clip_diagnostics` 清零阻塞项，抽取 3 至 6 个关键时刻用 `video_process`（`video_thumbnail_extract`）与 `clip_snapshot` 并排对照；仅在用户明确要求导出时执行 `clip_export(confirm: true)`，并按 `references/04-batch-and-recipes.md` 沉淀配方与资产。
+3. **分路由生片与素材核验**：按 `talking-head`、`b-roll`、`motion-drive`（含 `video_depth`）、`still-motion`（可走 `video_retime` 本地 Ken Burns 推拉）、`motion-code`、`product-real` 六类路由并发生成或经画布执行；多镜合批返回视频先走 `video_process`（`video_unit_split`）按像素硬切拆回单镜，再抽关键帧校验外观、商品与 `adapt` 瞬间动作一致性。
+4. **Clip 多轨原子装配**：读取 `references/03-clip-assembly-and-qa.md`，需要帧精确变速、自然裁切或接力接缝去劣化时先调 `video_process`（`video_retime`，支持 `bookend: false`、`seamTrimHeadFrames`/`seamTrimTailFrames`、`smooth`/`warp`）；再在 `omnimux-clip` 铺入镜头、统一音频、词级字幕与按台词锚定的图形模板。
+5. **诊断清零、对照验收与交付**：执行 `clip_diagnostics` 清零阻塞项，抽取 3 至 6 个关键时刻用 `video_process`（`video_thumbnail_extract`）与 `clip_snapshot` 做静态双帧对照，需要动态节奏对照时调 `video_process`（`video_compare`）导出左右/上下对比 QA 视频；仅在用户明确要求导出时执行 `clip_export(confirm: true)`，并按 `references/04-batch-and-recipes.md` 沉淀配方与资产。
 
 ## 5. 硬红线
 

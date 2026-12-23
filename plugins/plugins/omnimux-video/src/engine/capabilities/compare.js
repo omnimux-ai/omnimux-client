@@ -1,0 +1,238 @@
+import { VideoError } from '../../errors.js'
+import { resolveInputPath } from '../remote-media.js'
+import { probeVideoStream } from '../frame-analysis.js'
+
+export const slug = 'video_compare'
+export const timeoutMs = 900_000
+export const destKind = 'single'
+
+const VALID_LAYOUTS = new Set(['side_by_side', 'top_bottom'])
+const VALID_AUDIO_SOURCES = new Set(['original', 'remake', 'none'])
+const VALID_DURATION_MODES = new Set(['shortest', 'longest'])
+
+function even(n) {
+  const v = Math.max(2, Math.round(n))
+  return v % 2 === 0 ? v : v + 1
+}
+
+export function validate(input) {
+  if (!String(input?.originalUrl || '').trim()) {
+    throw new VideoError('video-invalid-input', 'video_compare requires originalUrl')
+  }
+  if (!String(input?.remakeUrl || '').trim()) {
+    throw new VideoError('video-invalid-input', 'video_compare requires remakeUrl')
+  }
+  const layout = input?.layout ?? 'side_by_side'
+  if (!VALID_LAYOUTS.has(layout)) {
+    throw new VideoError('video-invalid-input', 'layout must be "side_by_side" or "top_bottom"')
+  }
+  const audioSource = input?.audioSource ?? 'original'
+  if (!VALID_AUDIO_SOURCES.has(audioSource)) {
+    throw new VideoError('video-invalid-input', 'audioSource must be "original", "remake", or "none"')
+  }
+  const durationMode = input?.durationMode ?? 'shortest'
+  if (!VALID_DURATION_MODES.has(durationMode)) {
+    throw new VideoError('video-invalid-input', 'durationMode must be "shortest" or "longest"')
+  }
+  for (const key of ['height', 'width']) {
+    if (input?.[key] !== undefined && input?.[key] !== null) {
+      const v = Number(input[key])
+      if (!Number.isFinite(v) || v < 16 || v > 7680) {
+        throw new VideoError('video-invalid-input', `${key} must be finite in [16, 7680]`)
+      }
+    }
+  }
+  if (input?.fps !== undefined && input?.fps !== null) {
+    const v = Number(input.fps)
+    if (!Number.isFinite(v) || v < 1 || v > 120) {
+      throw new VideoError('video-invalid-input', 'fps must be finite in [1, 120]')
+    }
+  }
+  if (input?.maxDurationSeconds !== undefined && input?.maxDurationSeconds !== null) {
+    const v = Number(input.maxDurationSeconds)
+    if (!Number.isFinite(v) || v <= 0) {
+      throw new VideoError('video-invalid-input', 'maxDurationSeconds must be finite > 0')
+    }
+  }
+}
+
+/** Strip control chars/newlines and cap length for overlay labels. */
+export function sanitizeCompareLabel(label, fallback) {
+  // eslint-disable-next-line no-control-regex
+  const cleaned = String(label ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()
+  return (cleaned || fallback).slice(0, 32)
+}
+
+/**
+ * Escape label text for FFmpeg `drawtext=text='...':expansion=none` inside a single-quoted
+ * filtergraph literal (`av_get_token` does not treat `\` as escaping `'`, so quotes must close,
+ * insert `\'`, and reopen with extra backslash escaping for option parsing).
+ */
+export function escapeDrawtextText(text) {
+  return String(text)
+    .replace(/\\/g, '\\\\\\\\')
+    .replace(/:/g, '\\:')
+    .replace(/,/g, '\\,')
+    .replace(/;/g, '\\;')
+    .replace(/\[/g, '\\[')
+    .replace(/\]/g, '\\]')
+    .replace(/'/g, "'\\\\\\''")
+}
+
+/** True when FFmpeg failed because `drawtext` / libfreetype is unavailable. */
+export function isDrawtextMissing(error) {
+  const text = `${String(error?.message ?? '')} ${String(error?.stderrTail ?? '')}`
+  return /No such filter:\s*'drawtext'|Error initializing filter 'drawtext'|Filter not found/i.test(text)
+}
+
+/**
+ * Pure argv for side-by-side or top-bottom comparison video.
+ */
+export function buildCompareArgs(originalPath, remakePath, {
+  layout = 'side_by_side',
+  height = 720,
+  width = 720,
+  fps = 30,
+  audioSource = 'original',
+  durationMode = 'shortest',
+  durationSeconds = 0,
+  originalLabel = 'original',
+  remakeLabel = 'remake',
+  showLabels = true,
+  dest,
+}) {
+  const scaleA = layout === 'top_bottom' ? `scale=${even(width)}:-2` : `scale=-2:${even(height)}`
+  const scaleB = layout === 'top_bottom' ? `scale=${even(width)}:-2` : `scale=-2:${even(height)}`
+  const stackFilter = layout === 'top_bottom' ? 'vstack=inputs=2' : 'hstack=inputs=2'
+  const labelA = showLabels
+    ? `,drawtext=text='${escapeDrawtextText(sanitizeCompareLabel(originalLabel, 'original'))}':expansion=none:x=10:y=10:fontcolor=white:box=1:boxcolor=black@0.5`
+    : ''
+  const labelB = showLabels
+    ? `,drawtext=text='${escapeDrawtextText(sanitizeCompareLabel(remakeLabel, 'remake'))}':expansion=none:x=10:y=10:fontcolor=white:box=1:boxcolor=black@0.5`
+    : ''
+  const padPart = durationMode === 'longest' && durationSeconds > 0
+    ? `,tpad=stop_mode=clone:stop_duration=${(durationSeconds + 0.5).toFixed(3)},trim=duration=${durationSeconds.toFixed(6)},setpts=PTS-STARTPTS`
+    : ''
+
+  const fc = [
+    `[0:v]${scaleA},setsar=1,fps=${fps}${padPart}${labelA}[a]`,
+    `[1:v]${scaleB},setsar=1,fps=${fps}${padPart}${labelB}[b]`,
+    `[a][b]${stackFilter}[v]`,
+  ].join(';')
+
+  const args = ['-i', String(originalPath), '-i', String(remakePath), '-filter_complex', fc, '-map', '[v]']
+  if (audioSource === 'original') {
+    args.push('-map', '0:a?', '-c:a', 'aac')
+  } else if (audioSource === 'remake') {
+    args.push('-map', '1:a?', '-c:a', 'aac')
+  } else {
+    args.push('-an')
+  }
+  if (durationSeconds > 0) {
+    args.push('-t', durationSeconds.toFixed(6))
+  } else if (durationMode === 'shortest') {
+    args.push('-shortest')
+  }
+  args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', String(dest))
+  return args
+}
+
+/**
+ * Execute comparison video export (side_by_side or top_bottom) with drawtext fallback.
+ */
+export async function execute(input, ctx) {
+  validate(input)
+  const localOrig = await resolveInputPath(input.originalUrl, 'compare-original', ctx)
+  const localRemake = await resolveInputPath(input.remakeUrl, 'compare-remake', ctx)
+  const origInfo = await probeVideoStream(localOrig, ctx)
+  const remakeInfo = await probeVideoStream(localRemake, ctx)
+
+  const layout = input.layout ?? 'side_by_side'
+  const audioSource = input.audioSource ?? 'original'
+  const durationMode = input.durationMode ?? 'shortest'
+  const fps = input.fps !== undefined && input.fps !== null ? Number(input.fps) : Math.min(origInfo.fps || 30, 60)
+  const defaultHeight = origInfo.height > 0 ? Math.min(720, origInfo.height) : 720
+  const defaultWidth = origInfo.width > 0 ? Math.min(720, origInfo.width) : 720
+  const height = even(Number(input.height ?? defaultHeight))
+  const width = even(Number(input.width ?? defaultWidth))
+
+  const origDur = origInfo.duration || 0
+  const remakeDur = remakeInfo.duration || 0
+  let outDur = 0
+  if (origDur > 0 && remakeDur > 0) {
+    outDur = durationMode === 'longest' ? Math.max(origDur, remakeDur) : Math.min(origDur, remakeDur)
+  } else {
+    outDur = origDur || remakeDur
+  }
+  if (input.maxDurationSeconds !== undefined && input.maxDurationSeconds !== null) {
+    const cap = Number(input.maxDurationSeconds)
+    outDur = outDur > 0 ? Math.min(outDur, cap) : cap
+  }
+
+  const wantLabels = input.showLabels !== false
+  const degraded = []
+  let labelsApplied = wantLabels
+  ctx.addFile(ctx.dest)
+
+  if (wantLabels) {
+    try {
+      await ctx.runFfmpeg(buildCompareArgs(localOrig, localRemake, {
+        layout,
+        height,
+        width,
+        fps,
+        audioSource,
+        durationMode,
+        durationSeconds: outDur,
+        originalLabel: input.originalLabel,
+        remakeLabel: input.remakeLabel,
+        showLabels: true,
+        dest: ctx.dest,
+      }))
+    } catch (error) {
+      if ((error instanceof VideoError && (error.code === 'video-canceled' || error.code === 'video-timeout')) || !isDrawtextMissing(error)) {
+        throw error
+      }
+      degraded.push('drawtext-missing')
+      labelsApplied = false
+      await ctx.runFfmpeg(buildCompareArgs(localOrig, localRemake, {
+        layout,
+        height,
+        width,
+        fps,
+        audioSource,
+        durationMode,
+        durationSeconds: outDur,
+        showLabels: false,
+        dest: ctx.dest,
+      }))
+    }
+  } else {
+    await ctx.runFfmpeg(buildCompareArgs(localOrig, localRemake, {
+      layout,
+      height,
+      width,
+      fps,
+      audioSource,
+      durationMode,
+      durationSeconds: outDur,
+      showLabels: false,
+      dest: ctx.dest,
+    }))
+  }
+
+  const round3 = (v) => Math.round(v * 1000) / 1000
+  return {
+    files: [{ path: ctx.dest, kind: 'video', meta: { layout, durationSeconds: round3(outDur) } }],
+    result: {
+      layout,
+      audioSource,
+      durationMode,
+      originalDurationSeconds: round3(origDur),
+      remakeDurationSeconds: round3(remakeDur),
+      durationSeconds: round3(outDur),
+      labelsApplied,
+      degraded,
+    },
+  }
+}

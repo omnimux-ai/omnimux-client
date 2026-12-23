@@ -677,3 +677,492 @@ export function killAll(procs) {
     }
   }
 }
+
+export const DEFAULT_MAX_RAW_STDOUT_BYTES = 128 * 1024 * 1024
+const MAX_BUFFER_STDERR_BYTES = 32 * 1024
+
+function appendStderrTail(state, chunk) {
+  const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk || ''), 'utf8')
+  if (buf.length === 0) return
+  state.chunks.push(buf)
+  state.bytes += buf.length
+  while (state.bytes > MAX_BUFFER_STDERR_BYTES && state.chunks.length > 1) {
+    const dropped = state.chunks.shift()
+    state.bytes -= dropped.length
+  }
+  if (state.bytes > MAX_BUFFER_STDERR_BYTES && state.chunks.length === 1) {
+    const single = state.chunks[0]
+    state.chunks[0] = single.subarray(single.length - MAX_BUFFER_STDERR_BYTES)
+    state.bytes = state.chunks[0].length
+  }
+}
+
+function readStderrTail(state) {
+  if (state.chunks.length === 0) return ''
+  return Buffer.concat(state.chunks).toString('utf8')
+}
+
+function signalChild(child, sig, label) {
+  try {
+    child.kill(sig)
+  } catch (err) {
+    if (err?.code && err.code !== 'ESRCH') {
+      console.warn(`[omnimux-video] ${label} ${sig} warning:`, err?.code ?? err)
+    }
+  }
+}
+
+/**
+ * Default binary stdout child runner with hard memory cap and bounded stderr tail.
+ * @param {string} cmd
+ * @param {string[]} args
+ * @param {{ maxStdoutBytes?: number }} [opts]
+ */
+export function defaultRunChildBuffer(cmd, args, { maxStdoutBytes = DEFAULT_MAX_RAW_STDOUT_BYTES } = {}) {
+  const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  /** @type {Buffer[]} */
+  const chunks = []
+  let totalBytes = 0
+  let overflowError = null
+  const stderrState = { chunks: [], bytes: 0 }
+  let exited = false
+  let escalateTimer = null
+
+  const terminateChild = () => {
+    if (exited) return
+    signalChild(child, 'SIGTERM', 'runChildBuffer')
+    if (!escalateTimer) {
+      escalateTimer = setTimeout(() => {
+        if (!exited) {
+          signalChild(child, 'SIGKILL', 'runChildBuffer')
+        }
+      }, 1000)
+      if (typeof escalateTimer.unref === 'function') escalateTimer.unref()
+    }
+  }
+
+  if (child.stdout) {
+    child.stdout.on('data', (d) => {
+      if (overflowError) return
+      const buf = Buffer.isBuffer(d) ? d : Buffer.from(d)
+      totalBytes += buf.length
+      if (totalBytes > maxStdoutBytes) {
+        overflowError = new VideoError(
+          'video-ffmpeg-failed',
+          `'${cmd}' raw stdout exceeded ${maxStdoutBytes} byte limit`,
+        )
+        chunks.length = 0
+        terminateChild()
+        return
+      }
+      chunks.push(buf)
+    })
+  }
+  if (child.stderr) {
+    child.stderr.on('data', (d) => appendStderrTail(stderrState, d))
+  }
+
+  const done = new Promise((resolve, reject) => {
+    child.on('error', (err) => {
+      exited = true
+      if (escalateTimer) { clearTimeout(escalateTimer); escalateTimer = null }
+      reject(overflowError || err)
+    })
+    child.on('close', (code) => {
+      exited = true
+      if (escalateTimer) { clearTimeout(escalateTimer); escalateTimer = null }
+      if (overflowError) {
+        reject(overflowError)
+        return
+      }
+      resolve({
+        code: code ?? -1,
+        stdout: chunks.length === 0 ? Buffer.alloc(0) : Buffer.concat(chunks, totalBytes),
+        stderr: readStderrTail(stderrState),
+      })
+    })
+  })
+  return { child, done }
+}
+
+/**
+ * Run ffmpeg and return raw binary stdout (Buffer), enforcing protocol whitelist,
+ * AbortSignal, timeout, process tracking, and maxStdoutBytes cap.
+ *
+ * @param {{
+ *   bin: { ffmpeg: string },
+ *   args: string[],
+ *   timeoutMs?: number,
+ *   signal?: AbortSignal | null,
+ *   procs?: Set<unknown>,
+ *   runChild?: (cmd: string, args: string[], opts?: { maxStdoutBytes?: number }) => { child: any, done: Promise<{ code: number | null, stdout: Buffer | string, stderr: string }> },
+ *   maxStdoutBytes?: number,
+ *   loglevel?: string,
+ * }} opts
+ * @returns {Promise<{ code: number, stdout: Buffer, stderr: string }>}
+ */
+export async function spawnFfmpegBuffer({
+  bin,
+  args,
+  timeoutMs = 0,
+  signal = null,
+  procs,
+  runChild,
+  maxStdoutBytes = DEFAULT_MAX_RAW_STDOUT_BYTES,
+  loglevel = 'error',
+}) {
+  const cmd = bin.ffmpeg ?? bin
+  const fullArgs = ['-hide_banner', '-loglevel', loglevel, '-y', ...applyInputProtocolWhitelist(args)]
+  if (signal?.aborted) {
+    throw new VideoError('video-canceled', `'${cmd}' canceled`)
+  }
+  const run = runChild || defaultRunChildBuffer
+  const { child, done } = run(cmd, fullArgs, { maxStdoutBytes })
+  if (child && procs) procs.add(child)
+
+  let timedOut = false
+  let aborted = Boolean(signal?.aborted)
+  let childExited = false
+  let timer = null
+  let escalateTimer = null
+  done.then(() => { childExited = true }).catch(() => { childExited = true })
+
+  const stopChild = () => {
+    if (!child || childExited) return
+    signalChild(child, 'SIGTERM', 'spawnFfmpegBuffer')
+    if (escalateTimer) clearTimeout(escalateTimer)
+    escalateTimer = setTimeout(() => {
+      if (!childExited) {
+        signalChild(child, 'SIGKILL', 'spawnFfmpegBuffer')
+      }
+    }, 1000)
+    if (typeof escalateTimer.unref === 'function') escalateTimer.unref()
+  }
+
+  const onAbort = () => { aborted = true; stopChild() }
+  if (typeof signal?.addEventListener === 'function') {
+    signal.addEventListener('abort', onAbort, { once: true })
+  }
+  if (signal?.aborted) stopChild()
+  if (timeoutMs > 0) {
+    timer = setTimeout(() => { timedOut = true; stopChild() }, timeoutMs)
+    if (typeof timer.unref === 'function') timer.unref()
+  }
+
+  try {
+    const { code, stdout, stderr } = await done
+    if (aborted) {
+      throw new VideoError('video-canceled', `'${cmd}' canceled`, { stderrTail: truncateTail(String(stderr), 800) })
+    }
+    if (timedOut) {
+      throw new VideoError('video-timeout', `'${cmd}' timed out after ${timeoutMs}ms`, {
+        stderrTail: truncateTail(String(stderr), 800),
+      })
+    }
+    if (code !== 0) {
+      throw new VideoError('video-ffmpeg-failed', `'${cmd}' exited (${code}): ${truncateTail(String(stderr), 800)}`, {
+        stderrTail: truncateTail(String(stderr), 800),
+      })
+    }
+    const buf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout || '')
+    if (buf.length > maxStdoutBytes) {
+      throw new VideoError('video-ffmpeg-failed', `'${cmd}' raw stdout exceeded ${maxStdoutBytes} byte limit`)
+    }
+    return { code: 0, stdout: buf, stderr: String(stderr || '') }
+  } catch (error) {
+    if (error instanceof VideoError && (error.code === 'video-canceled' || error.code === 'video-timeout')) {
+      throw error
+    }
+    if (aborted) {
+      throw new VideoError('video-canceled', `'${cmd}' canceled`)
+    }
+    if (timedOut) {
+      throw new VideoError('video-timeout', `'${cmd}' timed out after ${timeoutMs}ms`)
+    }
+    if (error instanceof VideoError) throw error
+    throw new VideoError('video-ffmpeg-failed', `'${cmd}' failed to run: ${truncateTail(String(error), 800)}`, {
+      stderrTail: truncateTail(String(error), 800),
+    })
+  } finally {
+    if (timer) clearTimeout(timer)
+    if (escalateTimer) clearTimeout(escalateTimer)
+    if (signal && typeof signal.removeEventListener === 'function') {
+      signal.removeEventListener('abort', onAbort)
+    }
+    if (child && procs) procs.delete(child)
+  }
+}
+
+function writeBufferWithBackpressure(stream, buf) {
+  if (!stream || stream.destroyed || stream.writableEnded) {
+    return Promise.resolve(false)
+  }
+  if (stream.write(buf)) return Promise.resolve(true)
+  return new Promise((resolve, reject) => {
+    const onDrain = () => { cleanup(); resolve(true) }
+    const onClose = () => { cleanup(); resolve(false) }
+    const onError = (err) => { cleanup(); reject(err) }
+    const cleanup = () => {
+      stream.off('drain', onDrain)
+      stream.off('close', onClose)
+      stream.off('error', onError)
+    }
+    stream.once('drain', onDrain)
+    stream.once('close', onClose)
+    stream.once('error', onError)
+  })
+}
+
+/**
+ * Stream rawvideo frames from a decoder ffmpeg into an encoder ffmpeg in O(1) memory,
+ * repeating/dropping each source frame according to a monotonic non-decreasing `frameMap`.
+ *
+ * @param {{
+ *   bin: { ffmpeg: string },
+ *   decodeArgs: string[],
+ *   encodeArgs: string[],
+ *   frameBytes: number,
+ *   frameMap: number[],
+ *   timeoutMs?: number,
+ *   signal?: AbortSignal | null,
+ *   procs?: Set<unknown>,
+ *   loglevel?: string,
+ * }} opts
+ */
+export async function spawnFfmpegRawPipe({
+  bin,
+  decodeArgs,
+  encodeArgs,
+  frameBytes,
+  frameMap,
+  timeoutMs = 0,
+  signal = null,
+  procs,
+  loglevel = 'error',
+}) {
+  if (!Number.isInteger(frameBytes) || frameBytes <= 0) {
+    throw new VideoError('video-invalid-input', 'spawnFfmpegRawPipe requires positive integer frameBytes')
+  }
+  if (!Array.isArray(frameMap) || frameMap.length === 0) {
+    throw new VideoError('video-invalid-input', 'spawnFfmpegRawPipe requires non-empty frameMap')
+  }
+  /** @type {Map<number, number>} */
+  const needCounts = new Map()
+  let prevIdx = -1
+  let maxNeededFrame = -1
+  for (let i = 0; i < frameMap.length; i += 1) {
+    const idx = frameMap[i]
+    if (!Number.isInteger(idx) || idx < 0) {
+      throw new VideoError('video-invalid-input', `frameMap[${i}] must be a non-negative integer`)
+    }
+    if (idx < prevIdx) {
+      throw new VideoError('video-invalid-input', 'frameMap must be monotonically non-decreasing')
+    }
+    prevIdx = idx
+    if (idx > maxNeededFrame) maxNeededFrame = idx
+    needCounts.set(idx, (needCounts.get(idx) ?? 0) + 1)
+  }
+
+  const cmd = bin.ffmpeg ?? bin
+  if (signal?.aborted) {
+    throw new VideoError('video-canceled', `'${cmd}' canceled`)
+  }
+
+  const decArgs = ['-hide_banner', '-loglevel', loglevel, '-y', ...applyInputProtocolWhitelist(decodeArgs)]
+  const encArgs = ['-hide_banner', '-loglevel', loglevel, '-y', ...applyInputProtocolWhitelist(encodeArgs)]
+  const decoder = spawn(cmd, decArgs, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  let encoder
+  try {
+    encoder = spawn(cmd, encArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  } catch (err) {
+    signalChild(decoder, 'SIGKILL', 'spawnFfmpegRawPipe:spawn-cleanup')
+    throw new VideoError('video-ffmpeg-failed', `'${cmd}' encoder failed to spawn: ${truncateTail(String(err), 800)}`)
+  }
+  if (procs) {
+    procs.add(decoder)
+    procs.add(encoder)
+  }
+
+  const decStderr = { chunks: [], bytes: 0 }
+  const encStderr = { chunks: [], bytes: 0 }
+  if (decoder.stderr) decoder.stderr.on('data', (d) => appendStderrTail(decStderr, d))
+  if (encoder.stderr) encoder.stderr.on('data', (d) => appendStderrTail(encStderr, d))
+  if (encoder.stdout) encoder.stdout.resume()
+
+  let decExited = false
+  let encExited = false
+  let aborted = Boolean(signal?.aborted)
+  let timedOut = false
+  let earlyStoppedDecoder = false
+  let pipeError = null
+  const escalators = []
+
+  const stopProc = (child, isExitedFn) => {
+    if (!child || isExitedFn()) return
+    signalChild(child, 'SIGTERM', 'spawnFfmpegRawPipe')
+    const esc = setTimeout(() => {
+      if (!isExitedFn()) {
+        signalChild(child, 'SIGKILL', 'spawnFfmpegRawPipe')
+      }
+    }, 1000)
+    if (typeof esc.unref === 'function') esc.unref()
+    escalators.push(esc)
+  }
+
+  const decDone = new Promise((resolve) => {
+    decoder.once('error', (err) => {
+      decExited = true
+      resolve({ code: -1, error: err })
+    })
+    decoder.once('close', (code) => {
+      decExited = true
+      resolve({ code: code ?? -1, error: null })
+    })
+  })
+  const encDone = new Promise((resolve) => {
+    encoder.once('error', (err) => {
+      encExited = true
+      resolve({ code: -1, error: err })
+    })
+    encoder.once('close', (code) => {
+      encExited = true
+      resolve({ code: code ?? -1, error: null })
+    })
+  })
+
+  if (encoder.stdin) {
+    encoder.stdin.on('error', (err) => {
+      if (!pipeError) pipeError = err
+    })
+  }
+
+  const stopBoth = () => {
+    stopProc(decoder, () => decExited)
+    stopProc(encoder, () => encExited)
+  }
+  const onAbort = () => { aborted = true; stopBoth() }
+  if (typeof signal?.addEventListener === 'function') {
+    signal.addEventListener('abort', onAbort, { once: true })
+  }
+  let timer = null
+  if (timeoutMs > 0) {
+    timer = setTimeout(() => { timedOut = true; stopBoth() }, timeoutMs)
+    if (typeof timer.unref === 'function') timer.unref()
+  }
+
+  try {
+    const frameBuf = Buffer.allocUnsafe(frameBytes)
+    let fill = 0
+    let srcIdx = 0
+    let written = 0
+    let encoderClosed = false
+    /** @type {Buffer | null} */
+    let lastFrame = null
+
+    try {
+      for await (const rawChunk of decoder.stdout) {
+        if (aborted || timedOut || earlyStoppedDecoder || encoderClosed || pipeError) break
+        const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk)
+        let cursor = 0
+        while (cursor < chunk.length) {
+          const take = Math.min(frameBytes - fill, chunk.length - cursor)
+          chunk.copy(frameBuf, fill, cursor, cursor + take)
+          fill += take
+          cursor += take
+          if (fill === frameBytes) {
+            fill = 0
+            const count = needCounts.get(srcIdx) ?? 0
+            if (count > 0) {
+              const snapshot = Buffer.from(frameBuf)
+              lastFrame = snapshot
+              for (let r = 0; r < count; r += 1) {
+                if (aborted || timedOut || pipeError) break
+                const ok = await writeBufferWithBackpressure(encoder.stdin, snapshot)
+                if (!ok) {
+                  encoderClosed = true
+                  earlyStoppedDecoder = true
+                  decoder.stdout.pause()
+                  stopProc(decoder, () => decExited)
+                  break
+                }
+                written += 1
+              }
+            }
+            if (encoderClosed || pipeError) break
+            srcIdx += 1
+            if (srcIdx > maxNeededFrame) {
+              earlyStoppedDecoder = true
+              decoder.stdout.pause()
+              stopProc(decoder, () => decExited)
+              break
+            }
+          }
+        }
+        if (earlyStoppedDecoder || encoderClosed || pipeError) break
+      }
+    } catch (err) {
+      if (!earlyStoppedDecoder && !aborted && !timedOut) {
+        pipeError = err
+        stopBoth()
+      }
+    }
+
+    if (!aborted && !timedOut && !pipeError && !encoderClosed && lastFrame !== null) {
+      while (written < frameMap.length && !aborted && !timedOut) {
+        const ok = await writeBufferWithBackpressure(encoder.stdin, lastFrame)
+        if (!ok) {
+          encoderClosed = true
+          break
+        }
+        written += 1
+      }
+    }
+
+    if (encoder.stdin && !encoder.stdin.destroyed && !encoder.stdin.writableEnded) {
+      encoder.stdin.end()
+    }
+
+    const [decRes, encRes] = await Promise.all([decDone, encDone])
+    if (aborted) {
+      throw new VideoError('video-canceled', `'${cmd}' canceled`, { stderrTail: truncateTail(readStderrTail(encStderr) || readStderrTail(decStderr), 800) })
+    }
+    if (timedOut) {
+      throw new VideoError('video-timeout', `'${cmd}' timed out after ${timeoutMs}ms`, {
+        stderrTail: truncateTail(readStderrTail(encStderr) || readStderrTail(decStderr), 800),
+      })
+    }
+    if (written === 0) {
+      const detail = readStderrTail(decStderr) || readStderrTail(encStderr) || String(decRes.error || pipeError || 'no frames decoded')
+      throw new VideoError('video-ffmpeg-failed', `'${cmd}' raw pipe produced 0 frames: ${truncateTail(detail, 800)}`, {
+        stderrTail: truncateTail(detail, 800),
+      })
+    }
+    if (!earlyStoppedDecoder && (decRes.error || decRes.code !== 0)) {
+      const detail = readStderrTail(decStderr) || String(decRes.error || '')
+      throw new VideoError('video-ffmpeg-failed', `'${cmd}' decoder exited (${decRes.code}): ${truncateTail(detail, 800)}`, {
+        stderrTail: truncateTail(detail, 800),
+      })
+    }
+    if (encRes.error || encRes.code !== 0) {
+      const detail = readStderrTail(encStderr) || String(encRes.error || pipeError || '')
+      throw new VideoError('video-ffmpeg-failed', `'${cmd}' encoder exited (${encRes.code}): ${truncateTail(detail, 800)}`, {
+        stderrTail: truncateTail(detail, 800),
+      })
+    }
+    if (written < frameMap.length) {
+      throw new VideoError('video-ffmpeg-failed', `'${cmd}' raw pipe wrote ${written}/${frameMap.length} frames`)
+    }
+    return { written, sourceFramesRead: srcIdx }
+  } finally {
+    if (timer) clearTimeout(timer)
+    for (const esc of escalators) clearTimeout(esc)
+    if (signal && typeof signal.removeEventListener === 'function') {
+      signal.removeEventListener('abort', onAbort)
+    }
+    stopBoth()
+    if (procs) {
+      procs.delete(decoder)
+      procs.delete(encoder)
+    }
+  }
+}

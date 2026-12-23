@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { VideoError } from '../errors.js'
-import { formatInstallHint, spawnFfmpeg, spawnFfprobe } from './ffmpeg.js'
+import { formatInstallHint, spawnFfmpeg, spawnFfmpegBuffer, spawnFfmpegRawPipe, spawnFfprobe } from './ffmpeg.js'
 import {
   MAX_REMOTE_MEDIA_BYTES,
   DEFAULT_REMOTE_FETCH_TIMEOUT_MS,
@@ -82,6 +82,26 @@ export async function executeVideoProcess({ capability, input, dest, signal, bin
     addFile(path) { written.add(String(path)) },
     runFfmpeg(args, opts = {}) {
       return spawnFfmpeg({ bin, args, timeoutMs: opts.timeoutMs ?? cap.timeoutMs, signal, procs, loglevel: opts.loglevel })
+    },
+    runFfmpegRaw(args, opts = {}) {
+      return spawnFfmpegBuffer({
+        bin,
+        args,
+        timeoutMs: opts.timeoutMs ?? cap.timeoutMs,
+        signal,
+        procs,
+        maxStdoutBytes: opts.maxStdoutBytes,
+        loglevel: opts.loglevel,
+      })
+    },
+    runFfmpegPipe(opts) {
+      return spawnFfmpegRawPipe({
+        bin,
+        ...opts,
+        timeoutMs: opts.timeoutMs ?? cap.timeoutMs,
+        signal,
+        procs,
+      })
     },
     runFprobe(args, opts = {}) {
       return spawnFfprobe({ bin, args, timeoutMs: opts.timeoutMs ?? Math.min(cap.timeoutMs, 120_000), signal, procs })
