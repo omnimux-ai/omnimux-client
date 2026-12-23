@@ -328,6 +328,36 @@
       }
     },
     {
+      "id": "sk-omx-app-social-video",
+      "title": "App 社媒短视频创作",
+      "titleZh": "App 社媒短视频创作",
+      "titleEn": "App Social Promo Video",
+      "summary": "面向移动 App 与软件产品，串联竞品取证、2 秒视觉爽点、1 核多钩矩阵与 Clip 动效出片",
+      "summaryZh": "面向移动 App 与软件产品，串联竞品取证、2 秒视觉爽点、1 核多钩矩阵与 Clip 动效出片",
+      "summaryEn": "Craft mobile app promo videos and launch carousels with evidence-backed teardowns, 2-second visual payoff, 1-demo multi-hook matrix, and Clip assembly.",
+      "category": "video-ads",
+      "scenario": "scene-video",
+      "tags": [
+        "视频创作",
+        "App 增长",
+        "社媒短视频",
+        "AIGC 创作"
+      ],
+      "cover": "catalog/covers/skills/skill-card-6.webp",
+      "avatar": "",
+      "badge": "",
+      "skill": "app-social-video",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 6,
+      "coverFile": "skill-card-6.webp",
+      "downloads": 165,
+      "sourceRef": {
+        "repo": "",
+        "path": "catalog/skills/app-social-video"
+      }
+    },
+    {
       "id": "sk-omx-character-scene-storyboard",
       "title": "生成分镜设定图",
       "titleZh": "生成分镜设定图",
@@ -1138,7 +1168,7 @@
     {
       "id": "scene-video",
       "title": "视频创作",
-      "count": 6
+      "count": 7
     },
     {
       "id": "scene-replicate",

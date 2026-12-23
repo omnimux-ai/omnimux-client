@@ -280,6 +280,7 @@ const EXACT_TAB_DOMAIN_MAP = Object.freeze({
 
 const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
   'ad-creative': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),
+  'app-social-video': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen', 'social_data', 'analytics']),
   'character-scene-storyboard': Object.freeze(['products', 'assets', 'workflow', 'media_gen']),
   'cinematic-motion-language': Object.freeze(['clip', 'media_gen']),
   'clip-craft': Object.freeze(['clip', 'media_gen']),
