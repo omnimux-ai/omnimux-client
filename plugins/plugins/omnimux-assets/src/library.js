@@ -805,7 +805,7 @@ export function createLibraryStore(opts = {}) {
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'name')) {
       const name = normalizeName(patch.name)
       const handle = handleOf(name)
-      if (handle !== current.handle && (state.assets.some((asset) => asset.handle === handle) || pendingHandles.has(handle))) {
+      if (pendingHandles.has(handle) || state.assets.some(asset => asset !== current && asset.handle === handle)) {
         throw new AssetsError('name-conflict', 'an asset with this name already exists')
       }
       changes.name = name
@@ -821,13 +821,13 @@ export function createLibraryStore(opts = {}) {
       changes.tags = normalizeTags(patch.tags)
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'files')) {
-      const reserve = changes.handle && changes.handle !== current.handle
-      if (reserve) pendingHandles.add(changes.handle)
+      // Another update may release the original name while the copy is in progress.
+      if (changes.handle) pendingHandles.add(changes.handle)
       try {
         changes.files = await materializeIncomingFiles(id, patch.files, opts)
         changes.cover_file_id = changes.files[0]?.id ?? null
       } finally {
-        if (reserve) pendingHandles.delete(changes.handle)
+        if (changes.handle) pendingHandles.delete(changes.handle)
       }
     }
     if (!state.assets.includes(current)) throw new AssetsError('asset-not-found', 'asset not found')

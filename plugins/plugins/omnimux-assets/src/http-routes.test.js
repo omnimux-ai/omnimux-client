@@ -244,6 +244,21 @@ describe('AssetsDispatcher state', () => {
     assert.equal(library.list().length, 1)
   })
 
+  it('holds a submitted name even if it initially matches the current asset during replacement', async () => {
+    const { dispatcher, library } = makeDispatcher({ picker: pickFixture })
+    const { id } = await library.add({ name: 'Original' })
+    await dispatcher.dispatch(post('/omnimux/assets/pick', { kind: 'file' }))
+    const update = dispatcher.dispatch(post('/omnimux/assets/library/update', {
+      id, name: 'Original', files: [join(realDir, 'hero.png')],
+    }))
+    await library.update(id, { name: 'Other' })
+    const duplicate = await dispatcher.dispatch(post('/omnimux/assets/library', { name: 'Original' }))
+    const result = await update
+    assert.equal(duplicate.status, 409)
+    assert.equal(result.status, 200)
+    assert.deepEqual(library.list().map(asset => asset.name), ['Original'])
+  })
+
   it('combines registered Workflow media and desktop selections without trusting extra submitted paths', async () => {
     const source = join(realDir, 'hero.png')
     const media = join(root, '.dsh', 'workspace', 'artifacts', 'media.jpg')
