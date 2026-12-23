@@ -16,6 +16,7 @@ import type { Marker } from "@openreel/core";
 import { MARKER_COLORS } from "../../../services/marker-commands";
 import { OPEN_COMMENT_COLOR, RESOLVED_COMMENT_COLOR } from "../../../services/review-commands";
 import { useClipT } from "../../../../../i18n/index.js";
+import type { MarkerLabelPlacement } from "./marker-layout";
 
 type DragMode = "move" | "start" | "end";
 
@@ -23,8 +24,13 @@ interface MarkerIndicatorProps {
   marker: Marker;
   pixelsPerSecond: number;
   scrollX: number;
-  /** "lane" draws the line and label over the tracks; "ruler" draws the draggable bar on the ruler. */
-  variant?: "lane" | "ruler";
+  /**
+   * "lane" draws the line and label over the tracks; "ruler" draws the draggable bar on the ruler;
+   * "strip" draws a non-overlapping label pill in the sticky marker strip; "line" draws only the
+   * non-interactive vertical guide line and range band across the track lanes.
+   */
+  variant?: "lane" | "ruler" | "strip" | "line";
+  placement?: MarkerLabelPlacement;
   selected?: boolean;
   frameRate?: number;
   onSeek?: (time: number) => void;
@@ -66,6 +72,7 @@ export const MarkerIndicator: React.FC<MarkerIndicatorProps> = ({
   pixelsPerSecond,
   scrollX,
   variant = "lane",
+  placement,
   selected = false,
   frameRate = 30,
   onSeek,
@@ -250,7 +257,7 @@ export const MarkerIndicator: React.FC<MarkerIndicatorProps> = ({
               </>
             ) : (
               <div
-                className="absolute bottom-0 h-[10px] w-[10px] -translate-x-1/2 rounded-b-[3px]"
+                className={`absolute bottom-0 h-[10px] w-[10px] rounded-b-[3px] ${x < 5 ? "left-0" : "-translate-x-1/2"}`}
                 style={{
                   backgroundColor: marker.color,
                   clipPath: "polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%)",
@@ -265,12 +272,109 @@ export const MarkerIndicator: React.FC<MarkerIndicatorProps> = ({
     );
   }
 
+  if (variant === "line") {
+    return (
+      <div
+        className="pointer-events-none absolute top-0 bottom-0 z-20"
+        style={{ left: `${x}px` }}
+        data-marker-guide-id={marker.id}
+        data-selected={selected || undefined}
+        aria-hidden="true"
+      >
+        {isRange && (
+          <div
+            data-testid="marker-range-band"
+            className="pointer-events-none absolute inset-y-0 left-0"
+            style={{ width: `${width}px`, backgroundColor: marker.color, opacity: selected ? 0.22 : 0.12 }}
+          />
+        )}
+        <div
+          className="h-full w-0.5 transition-opacity"
+          style={{
+            backgroundColor: marker.color,
+            opacity: selected ? 1 : 0.6,
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (variant === "strip") {
+    const pillLeft = placement ? placement.left - scrollX : Math.max(0, x);
+    const pillTop = placement?.top ?? 3;
+    const pillHeight = placement?.height ?? 18;
+    const pillMaxWidth = placement ? placement.width : 180;
+    const isCompact = Boolean(placement?.compact) && !isHovered && !isEditing;
+    const expandPill = isEditing || isHovered;
+    return (
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <div
+            className="workspace-timeline-marker-pill absolute flex cursor-pointer items-center gap-1 rounded px-1.5 text-[10px] font-medium whitespace-nowrap shadow-sm transition-opacity"
+            style={{
+              left: `${pillLeft}px`,
+              top: `${pillTop}px`,
+              height: `${pillHeight}px`,
+              maxWidth: expandPill ? "none" : `${pillMaxWidth}px`,
+              overflow: expandPill ? "visible" : "hidden",
+              zIndex: expandPill ? 40 : 10,
+              backgroundColor: marker.color,
+              color: "#fff",
+              opacity: resolvedComment ? 0.65 : 1,
+              outline: selected ? "1px solid var(--fg, #fff)" : undefined,
+            }}
+            data-marker-id={marker.id}
+            data-selected={selected || undefined}
+            title={tooltip || marker.label}
+            onMouseEnter={() => setIsHovered(true)}
+            onMouseLeave={() => setIsHovered(false)}
+            onClick={handleClick}
+            onDoubleClick={handleDoubleClick}
+          >
+            <Flag size={10} className="shrink-0" aria-hidden />
+            {isEditing ? (
+              <Input
+                aria-label={clipT("Marker label")}
+                className="h-4 w-[112px] px-1 text-[10px]"
+                value={editedLabel}
+                onChange={(event) => setEditedLabel(event.target.value)}
+                onKeyDown={handleLabelChange}
+                onBlur={() => {
+                  setEditedLabel(marker.label);
+                  setIsEditing(false);
+                }}
+                autoFocus
+                onClick={(e) => e.stopPropagation()}
+              />
+            ) : !isCompact ? (
+              <span className="min-w-0 truncate">{marker.label}</span>
+            ) : null}
+            {isHovered && onRemove && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={handleRemove}
+                type="button"
+                aria-label={clipT("Remove marker")}
+                title={clipT("Remove marker")}
+                className="workspace-timeline-marker-remove ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded p-0 text-white/90 hover:bg-black/25 hover:text-white"
+              >
+                <X size={10} aria-hidden />
+              </Button>
+            )}
+          </div>
+        </ContextMenuTrigger>
+        {menu}
+      </ContextMenu>
+    );
+  }
+
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <div
-          className="absolute top-0 bottom-0 flex flex-col items-center cursor-pointer z-20"
-          style={{ left: `${x}px` }}
+          className="absolute top-0 bottom-0 flex flex-col items-start cursor-pointer z-20"
+          style={{ left: `${Math.max(0, x)}px` }}
           data-marker-id={marker.id}
           data-selected={selected || undefined}
           onMouseEnter={() => setIsHovered(true)}

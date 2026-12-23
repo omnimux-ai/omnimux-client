@@ -45,6 +45,7 @@ import {
   Volume2,
   VolumeX,
   Pencil,
+  Flag,
 } from "@/icons/lucide-compat";
 import { cn } from "@openreel/ui";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@openreel/ui";
@@ -75,6 +76,7 @@ import {
   MarkerIndicator,
   getTrackInfo,
 } from "./timeline/index";
+import { computeMarkerLabelLayouts } from "./timeline/marker-layout";
 import {
   filterTrackLayerEntries,
   type TrackLayerFilter,
@@ -1015,6 +1017,14 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
   }, []);
 
   const visualOrderTracks = useMemo(() => tracks, [tracks]);
+  const markerStripLayout = useMemo(
+    () =>
+      computeMarkerLabelLayouts(project.timeline.markers, {
+        pixelsPerSecond,
+        originX: timelineInset,
+      }),
+    [project.timeline.markers, pixelsPerSecond, timelineInset],
+  );
   // Keep each stored row height intact; its last two pixels form the authored
   // boundary between visual and audio sections in both synchronized columns.
   const audioDividerTrackIds = useMemo(() => new Set(tracks.filter((track, index) => track.type !== "audio" && tracks[index + 1]?.type === "audio").map(track => track.id)), [tracks]);
@@ -1543,6 +1553,53 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
           </div>
         </div>
 
+        {markerStripLayout.rowCount > 0 && (
+          <div className="workspace-timeline-marker-strip" data-testid="timeline-marker-strip">
+            <div
+              hidden={phone}
+              className="workspace-timeline-marker-strip-header"
+              style={{ width: headerWidth, height: markerStripLayout.stripHeight }}
+            >
+              <Flag size={11} aria-hidden />
+              <span className="truncate">{clipT("Markers")}</span>
+            </div>
+            <div
+              className="workspace-timeline-marker-strip-body"
+              style={{ height: markerStripLayout.stripHeight }}
+            >
+              <div
+                style={{
+                  width: `${timelineDuration * pixelsPerSecond + timelineInset * 2}px`,
+                  height: `${markerStripLayout.stripHeight}px`,
+                  transform: `translateX(${-scrollX}px)`,
+                  position: "relative",
+                }}
+              >
+                {project.timeline.markers.map((marker) => (
+                  <MarkerIndicator
+                    key={marker.id}
+                    variant="strip"
+                    marker={marker}
+                    placement={markerStripLayout.placements.get(marker.id)}
+                    pixelsPerSecond={pixelsPerSecond}
+                    scrollX={0}
+                    selected={selectedMarkerId === marker.id}
+                    frameRate={project.settings.frameRate}
+                    onSeek={(time) => {
+                      const bridge = getPlaybackBridge();
+                      bridge.scrubTo(time);
+                    }}
+                    onSelect={setSelectedMarkerId}
+                    onEdit={editMarker}
+                    onRemove={removeMarker}
+                    onUpdate={updateMarker}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="flex-1 flex overflow-hidden">
           <div
             ref={trackHeadersRef}
@@ -1813,19 +1870,12 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
               {project.timeline.markers.map((marker) => (
                 <MarkerIndicator
                   key={marker.id}
+                  variant="line"
                   marker={marker}
                   pixelsPerSecond={pixelsPerSecond}
                   scrollX={-timelineInset}
                   selected={selectedMarkerId === marker.id}
                   frameRate={project.settings.frameRate}
-                  onSeek={(time) => {
-                    const bridge = getPlaybackBridge();
-                    bridge.scrubTo(time);
-                  }}
-                  onSelect={setSelectedMarkerId}
-                  onEdit={editMarker}
-                  onRemove={removeMarker}
-                  onUpdate={updateMarker}
                 />
               ))}
 
