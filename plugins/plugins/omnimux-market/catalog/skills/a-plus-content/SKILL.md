@@ -3,7 +3,7 @@ name: a-plus-content
 description: "Amazon A+ 与独立站商详模块规划：将商品真源与核心卖点拆解为可扫描、可信的详情页模块架构、标题/对比/品牌故事文案层级与视觉提示词包，并严格守卫绝对化宣称与合规边界。触发：A+ 内容、商详页、品牌故事模块、详情页排版、a plus content。"
 ---
 
-# 品牌 A Plus 商详图（Amazon A+ Content）
+# 品牌 A+ 商详图（Amazon A+ Content）
 
 围绕买家下单前核心疑问设计 Amazon A+、独立站详情页与品牌故事模块架构，统一产出模块清单、文案层级、视觉留白提示词与合规核查项。共享方法论内核来自 `omnimux-gateway` SSOT，本入口绑定 OmniMux 桌面端工具面。
 

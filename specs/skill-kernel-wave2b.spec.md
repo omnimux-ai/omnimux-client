@@ -103,3 +103,11 @@
   - 原断言：`res.checkedFiles >= 9`（Phase 1 基线）。
   - 变更理由：Wave 2A 与 Wave 2B 完成后仓库共享内核增至 15 个、43 份文件，收紧下界避免回归。
   - 新期望证据：`res.checkedFiles >= 43` 且 `res.ok === true`。
+- `plugins/plugins/omnimux-market/tests/e2e/social-media-external-skills.spec.js` :: `全 6 场景二级筛选胶囊、官方置顶排序、真实许可徽章与外部环境前置提示正常渲染`
+  - 原断言：`scene-visual` 的 `officialCount: 5`。
+  - 变更理由：Wave 2B 将 5 个官方视觉内核技能（`social-card`、`multi-angle-product-image`、`a-plus-content`、`image-recreation`、`infographic`）纳入 `scene-visual`，官方置顶数由 5 增至 10。
+  - 新期望证据：`scene-visual` 的 `firstExternal === 10`（全部 10 个官方技能置顶于外部技能之前）。
+- `plugins/plugins/omnimux-inspiration/src/explore/skills/skills-tab.test.js` :: `featured-skills-data: 快照文件格式与约束`
+  - 原断言：`snapshot.skills.length === 40`。
+  - 变更理由：Wave 2B 新增 5 个官方视觉技能进入精选推荐快照，总数由 40 增至 45。
+  - 新期望证据：`snapshot.skills.length === 45` 且与 `catalog/index.json` 生成结果逐项一致。

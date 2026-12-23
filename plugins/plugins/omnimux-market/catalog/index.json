@@ -2053,7 +2053,7 @@
       "id": "sk-omx-a-plus-content",
       "tab": "skills",
       "kind": "skill",
-      "title": "品牌 A Plus 商详图",
+      "title": "品牌 A+ 商详图",
       "subtitle": "商品视觉",
       "summary": "规划 Amazon A+ 与独立站商详模块结构、文案层级、视觉留白及合规核查",
       "category": "product-showcase",
@@ -2071,9 +2071,9 @@
       "downloads": 132,
       "cover": {
         "asset": "catalog/covers/skills/skill-card-4.webp",
-        "alt": "品牌 A Plus 商详图"
+        "alt": "品牌 A+ 商详图"
       },
-      "titleZh": "品牌 A Plus 商详图",
+      "titleZh": "品牌 A+ 商详图",
       "titleEn": "Amazon A Plus Content",
       "summaryZh": "规划 Amazon A+ 与独立站商详模块结构、文案层级、视觉留白及合规核查",
       "summaryEn": "Architect modular Amazon A+ and storefront detail pages with copy hierarchy, comparison layouts, and compliance checks.",
@@ -2083,10 +2083,10 @@
       "coverFile": "skill-card-4.webp",
       "badge": "",
       "installFlow": "session-guide",
-      "sessionPrefill": "/a-plus-content\n请运行 品牌 A Plus 商详图 (Amazon A Plus Content) 技能，为我的商品规划详情页模块架构、文案与视觉提示词。",
+      "sessionPrefill": "/a-plus-content\n请运行 品牌 A+ 商详图 (Amazon A Plus Content) 技能，为我的商品规划详情页模块架构、文案与视觉提示词。",
       "homeCover": {
         "asset": "catalog/covers/skills/skill-card-4.webp",
-        "alt": "品牌 A Plus 商详图"
+        "alt": "品牌 A+ 商详图"
       },
       "author": "OmniMux",
       "origin": "first-party",
