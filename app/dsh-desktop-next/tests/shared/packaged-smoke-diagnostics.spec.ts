@@ -8,6 +8,7 @@ import * as harness from '../../e2e/support/electron-harness.ts'
 import { DesktopDiagnostics } from '../../src/diagnostics.ts'
 import {
   PackagedProfileSmokeError,
+  runPackagedProfileSmoke,
 } from '../../e2e/support/packaged-profile-smoke.ts'
 import {
   PackagedSmokeFailureError,
@@ -21,6 +22,7 @@ import {
   classifyRequestFailure,
   collectBestEffortCloseContext,
   formatSanitizedFailureSummary,
+  existingPackagedRuns,
   packagedDiagnostics,
   sanitizeProcessName,
   sanitizeSurvivingProcessNames,
@@ -458,16 +460,17 @@ describe('installed Host shutdown evidence', () => {
   it('retains the current Host receipt when process cleanup throws before diagnostics validation', () => {
     const home = mkdtempSync(join(tmpdir(), 'host-cleanup-'))
     try {
+      const priorRuns = existingPackagedRuns(home)
       const log = new DesktopDiagnostics(home)
       log.begin({})
       for (const event of ['spawn', 'shutdown.request']) log.record({ source: 'host.process', event, pid: 34 })
       log.record({ source: 'host.process', event: 'exit', pid: 34,
         fields: { exitCode: 0, signal: null, expected: true, acknowledged: true } })
       log.end(true)
-      const diagnostics = packagedDiagnostics(home, process.pid)
+      const diagnostics = packagedDiagnostics(home, process.pid, priorRuns)
       expect(diagnostics.hostExit).toMatchObject({ exitCode: 0, acknowledged: true, escalated: false })
 
-      const unreadable = packagedDiagnostics(home, process.pid)
+      const unreadable = packagedDiagnostics(home, process.pid, priorRuns)
       rmSync(join(home, 'logs'), { recursive: true, force: true })
       writeFileSync(join(home, 'logs'), '')
       expect(unreadable.hostExit).toBeUndefined()
@@ -480,13 +483,14 @@ describe('installed Host shutdown evidence', () => {
     const home = mkdtempSync(join(tmpdir(), 'host-receipt-'))
     try {
       for (const acknowledged of [true, false]) {
+        const priorRuns = existingPackagedRuns(home)
         const log = new DesktopDiagnostics(home)
         log.begin({})
         for (const event of ['spawn', 'shutdown.request']) log.record({ source: 'host.process', event, pid: 78 })
         log.record({ source: 'host.process', event: 'exit', pid: 78,
           fields: { exitCode: 0, signal: null, expected: true, acknowledged } })
         log.end(true)
-        const diagnostics = packagedDiagnostics(home, process.pid)
+        const diagnostics = packagedDiagnostics(home, process.pid, priorRuns)
         expect(diagnostics.read().errors).toEqual([])
         expect(diagnostics.hostExit?.acknowledged).toBe(acknowledged)
         const check = () => assertCleanHostExit(diagnostics.hostExit)
@@ -508,6 +512,36 @@ describe('installed Host shutdown evidence', () => {
     expect(() => assertCleanHostExit(undefined, 50)).toThrow(PackagedSmokeFailureError)
   })
 
+  it.each(['missing', 'reordered'])('excludes prior launches on Electron PID reuse (%s start)', mode => {
+    const launch = { source: 'electron', event: 'run.start', pid: 32, sequence: 1 }
+    const host = [
+      { source: 'host.process', event: 'spawn', pid: 40, sequence: 2 },
+      { source: 'host.process', event: 'shutdown.request', pid: 40, sequence: 3 },
+    ]
+    const prior = [launch, ...host, { source: 'host.process', event: 'exit', pid: 40, sequence: 4,
+      fields: { expected: true, acknowledged: true, signal: null, exitCode: 0 } }]
+      .map(row => ({ ...row, runId: 'first', time: new Date(row.sequence).toISOString() }))
+    const current = (mode === 'missing' ? host : [launch, ...host]).map(row => ({ ...row, runId: 'second' }))
+    const exit = summarizeHostExit([...current, ...prior], 32, new Set(['first']))
+    expect(() => assertCleanHostExit(exit)).toThrow('host-shutdown')
+    if (mode === 'missing') expect(exit).toBeUndefined()
+    else expect(exit).toMatchObject({ escalated: false })
+  })
+
+  it('reports the Host receipt obtained while cleaning up an earlier scenario failure', async () => {
+    const receipt = { exitCode: 0, signal: null, expected: true, acknowledged: true, escalated: false, closeMs: 2 }
+    let closed = false
+    const run = runPackagedProfileSmoke(async () => ({
+      page: {} as import('playwright').Page,
+      async dismissPreviewNoticeIfPresent() { throw new Error('onboarding unavailable') },
+      async close() { closed = true },
+      get hostExit() { return closed ? receipt : undefined },
+    }), 'fixture')
+    await expect(run).rejects.toMatchObject({ stage: 'fresh:first:onboarding', attempts: [
+      { status: 'failed', failedStage: 'onboarding', hostExit: receipt },
+    ] })
+  })
+
   it('does not credit the prior process when the latest Host has no exit record', () => {
     const rows = [
       { source: 'electron', event: 'run.start', pid: 32 },
@@ -516,8 +550,8 @@ describe('installed Host shutdown evidence', () => {
       { source: 'host.process', event: 'exit', pid: 40, fields: { expected: true, acknowledged: true, signal: null, exitCode: 0 } },
       { source: 'host.process', event: 'spawn', pid: 40 },
     ].map((row, index) => ({ runId: 'one', sequence: index + 1, time: new Date(1000 + index).toISOString(), ...row }))
-    expect(summarizeHostExit(rows.slice(0, -1), 32)?.acknowledged).toBe(true)
-    expect(summarizeHostExit(rows, 32)).toBeUndefined()
+    expect(summarizeHostExit(rows.slice(0, -1), 32, new Set())?.acknowledged).toBe(true)
+    expect(summarizeHostExit(rows, 32, new Set())).toBeUndefined()
   })
 
   it('selects the last Host in this launch and publishes only bounded timing and exit fields', () => {
@@ -534,16 +568,16 @@ describe('installed Host shutdown evidence', () => {
       row(8, 'host.process', 'exit', { exitCode: null, signal: 'SIGTERM', expected: true, acknowledged: false, extra: 'private' }),
       { ...row(9, 'host.process', 'exit', { exitCode: 0 }), runId: 'previous' },
     ]
-    expect(summarizeHostExit([...log].reverse(), 32)).toEqual({
+    expect(summarizeHostExit([...log].reverse(), 32, new Set())).toEqual({
       exitCode: null, signal: 'SIGTERM', expected: true, acknowledged: false, escalated: true,
       startMs: 10, disposeMs: 20, termMs: 40, closeMs: 50,
     })
-    const interrupted = summarizeHostExit(log.slice(0, 7), 32)
+    const interrupted = summarizeHostExit(log.slice(0, 7), 32, new Set())
     expect(interrupted).toEqual({ startMs: 10, disposeMs: 20, escalated: true, termMs: 40 })
     expect(() => assertCleanHostExit(interrupted)).toThrow('host-shutdown')
-    expect(summarizeHostExit(log, 33)).toBeUndefined()
+    expect(summarizeHostExit(log, 33, new Set())).toBeUndefined()
     const polluted = { exitCode: 'private', signal: 'private', expected: 'private', acknowledged: {} }
-    expect(summarizeHostExit([launch, row(2, 'host.process', 'spawn'), row(3, 'host.process', 'exit', polluted)], 32))
+    expect(summarizeHostExit([launch, row(2, 'host.process', 'spawn'), row(3, 'host.process', 'exit', polluted)], 32, new Set()))
       .toEqual({ escalated: false })
   })
 })

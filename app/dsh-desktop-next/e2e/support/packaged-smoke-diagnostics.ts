@@ -138,10 +138,27 @@ export interface HostExitSummary {
   readonly closeMs?: number
 }
 
-/** A restart reuses the log directory. Process and run identifiers stay local to the lookup. */
-export function summarizeHostExit(entries: DiagnosticsEntry[], mainPid: number): HostExitSummary | undefined {
-  const run = entries.findLast(e => e.source === 'electron' && e.event === 'run.start' && e.pid === mainPid)
-  if (typeof run?.runId !== 'string' || !run.runId) return
+// Capture before spawn. A restarted Electron can reuse its predecessor's PID,
+// and log file order is not a reliable ordering of desktop launches.
+export function existingPackagedRuns(home: string): ReadonlySet<string> {
+  const ids = new Set<string>()
+  readDiagnosticsSummary(home, {
+    onEntry(entry) {
+      if (typeof entry.runId === 'string' && entry.runId) ids.add(entry.runId)
+    },
+  })
+  return ids
+}
+
+export function summarizeHostExit(
+  entries: DiagnosticsEntry[],
+  mainPid: number,
+  priorRuns: ReadonlySet<string>,
+): HostExitSummary | undefined {
+  const starts = entries.filter(e => e.source === 'electron' && e.event === 'run.start' && e.pid === mainPid
+    && typeof e.runId === 'string' && e.runId && !priorRuns.has(e.runId))
+  const [run] = starts
+  if (starts.length !== 1 || !run) return
   const ordered = entries.filter(e => e.runId === run.runId && Number.isSafeInteger(e.sequence))
     .sort((a, b) => a.sequence! - b.sequence!)
   const spawn = ordered.findLast(e => e.source === 'host.process' && e.event === 'spawn')
@@ -174,7 +191,7 @@ export function summarizeHostExit(entries: DiagnosticsEntry[], mainPid: number):
   }
 }
 
-export function packagedDiagnostics(home: string, mainPid: number | undefined) {
+export function packagedDiagnostics(home: string, mainPid: number | undefined, priorRuns: ReadonlySet<string>) {
   let hostExit: HostExitSummary | undefined
   return {
     get hostExit() {
@@ -195,7 +212,7 @@ export function packagedDiagnostics(home: string, mainPid: number | undefined) {
             || entry.source === 'host.process') lifecycle.push(entry)
         },
       })
-      hostExit = mainPid === undefined ? undefined : summarizeHostExit(lifecycle, mainPid)
+      hostExit = mainPid === undefined ? undefined : summarizeHostExit(lifecycle, mainPid, priorRuns)
       return summary
     },
   }

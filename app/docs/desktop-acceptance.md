@@ -52,7 +52,7 @@ node app/scripts/verify-desktop-acceptance.mjs \
 
 [Desktop Golden E2E](../../.github/workflows/desktop-e2e.yml) 从隔离的真实 Electron 运行用例。PR 只改已知 Golden 用例时执行对应文件。仅修改匹配的文档时跳过。共享代码、未识别路径、主干推送和手动运行执行全套。可在 `app/` 执行 `corepack yarn e2e:golden`，或在命令末尾附用例的相对路径。在 macOS 本机运行时，测试启动器默认启用 `OMNIMUX_E2E_BACKGROUND=hidden` 后台静默模式（不激活应用、不显示 Dock/托盘、不弹出窗口抢焦）；需要验证透明非聚焦可见窗口时可设为 `OMNIMUX_E2E_BACKGROUND=inactive`，需要前台显式弹窗调试时可设为 `OMNIMUX_E2E_BACKGROUND=0`（或 `off`）。
 
-[Desktop Packaged Smoke](../../.github/workflows/desktop-packaged-smoke.yml) 每日及按需运行。macOS 从实际 DMG 启动，Windows 从 NSIS 安装目录启动。两者各验证新旧 Profile 的首启、重启、宿主就绪和清理。每次退出均须有当前 Host 的关闭请求和完成确认，Host 与桌面主进程的退出码均为 0。出现 Host 终止信号升级、强制清理或遗留进程时均判失败。Windows 托管运行器在准备依赖前验证指定提交，构建时记录指定插件生成文件及安装包指纹。Windows 按实际尝试终止的目标记录强制清理。辅助进程在发出终止请求前自行结束时，仍须通过最终的进程清点和退出码检查。Windows 使用同一 NSIS 安装包连续验证三轮，每轮核对构建回执，并在独立的临时目录中安装和运行。任一轮失败即停止。工作流分别留存已执行轮次的脱敏报告，包含提交、构建输入和产物指纹以及各场景结果。
+[Desktop Packaged Smoke](../../.github/workflows/desktop-packaged-smoke.yml) 每日及按需运行。macOS 从实际 DMG 启动，Windows 从 NSIS 安装目录启动。两者各验证新旧 Profile 的首启、重启、宿主就绪和清理。启动前记录已有的运行标识，启动后只接受本次桌面进程唯一新增的启动记录。每次退出均须有当前 Host 的关闭请求和完成确认，Host 与桌面主进程的退出码均为 0。出现 Host 终止信号升级、强制清理或遗留进程时均判失败。Windows 托管运行器在准备依赖前验证指定提交，构建时记录指定插件生成文件及安装包指纹。Windows 按实际尝试终止的目标记录强制清理。辅助进程在发出终止请求前自行结束时，仍须通过最终的进程清点和退出码检查。Windows 使用同一 NSIS 安装包连续验证三轮，每轮核对构建回执，并在独立的临时目录中安装和运行。任一轮失败即停止。工作流分别留存已执行轮次的脱敏报告，包含提交、构建输入和产物指纹以及各场景结果。
 
 桌面 Host 等待配置重载和插件清理结束，再取消本次 Profile 的 HTTP 连接池里尚未结束的请求。其他调用方默认仍等待请求结束。运行 `corepack yarn workspace dsh-desktop-next verify:host` 可验证插件清理期间仍能发送请求，未结束的旧响应不会阻止 Host 确认退出。
 

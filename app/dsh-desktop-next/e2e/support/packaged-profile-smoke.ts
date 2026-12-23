@@ -271,6 +271,15 @@ export async function runPackagedProfileSmoke(
             })
           } catch (error) {
             finishCurrentStage()
+            let cleanupFailure: AggregateError | undefined
+            if (session && stage !== 'shutdown') {
+              try {
+                await session.close({ skipOracleAssert: true, skipDiagnosticsAssert: true })
+                assertCleanHostExit(session.hostExit, session.lastQuitElapsedMs)
+              } catch (cleanupError) {
+                cleanupFailure = new AggregateError([error, cleanupError])
+              }
+            }
             const quitElapsedMs = closeQuitElapsedMs ?? session?.lastQuitElapsedMs ?? classifyPackagedSmokeError(error).quitElapsedMs
             const failedAttempt: PackagedProfileAttemptTiming = {
               hostExit: hostExit ?? session?.hostExit,
@@ -284,14 +293,8 @@ export async function runPackagedProfileSmoke(
             }
             attempts.push(failedAttempt)
             options?.onAttempt?.(failedAttempt)
-            try {
-              await session?.close({ skipOracleAssert: true, skipDiagnosticsAssert: true })
-            } catch (cleanupError) {
-              throw new PackagedProfileSmokeError(
-                `${profile}:${boot}:${stage}-and-cleanup`,
-                new AggregateError([error, cleanupError]),
-                attempts,
-              )
+            if (cleanupFailure) {
+              throw new PackagedProfileSmokeError(`${profile}:${boot}:${stage}-and-cleanup`, cleanupFailure, attempts)
             }
             throw new PackagedProfileSmokeError(`${profile}:${boot}:${stage}`, error, attempts)
           }

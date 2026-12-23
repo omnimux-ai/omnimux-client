@@ -96,3 +96,11 @@ Windows 首次正常退出时，桌面程序返回成功，Host 却报告异常�
 - 属性用例：`app/dsh-desktop-next/tests/shared/packaged-smoke-diagnostics.spec.ts`
 - 撤回后失败：基于 464555321 提取原 macOS 清理步骤并保持原判定，运行 `corepack yarn vitest run tests/shared/packaged-smoke-diagnostics.spec.ts`。已有回执返回 undefined，未发送强制信号时返回 forced=true，2 项失败、13 项通过。
 - 恢复后通过：保留相同测试输入，同一命令 15 项通过。macOS 进程竞态由固定清单模拟。
+
+### 重启时桌面进程号复用与提前失败的回执归属
+
+- 输入范围：同一 Profile 的两次启动复用 Electron 进程号，首次正常退出，第二次缺少启动事件或日志分片顺序颠倒。另测引导失败后才产生退出回执。
+- 性质：排除启动前已有的运行标识，只接受本次进程唯一新增的启动记录。缺失或无法区分时拒绝通过。前序步骤失败也必须先清理，再将退出结果与原失败一起记录。
+- 属性用例：`app/dsh-desktop-next/tests/shared/packaged-smoke-diagnostics.spec.ts`
+- 撤回后失败：在 a96fe82fa 的逻辑上运行 `corepack yarn vitest run tests/shared/packaged-smoke-diagnostics.spec.ts`，两例本应拒绝的旧回执均通过，另有一例缺少清理回执，3 项失败、15 项通过。
+- 恢复后通过：相同命令及测试输入，18 项通过。进程号和运行标识仅在本地用于关联，不包含在安装包冒烟报告中。

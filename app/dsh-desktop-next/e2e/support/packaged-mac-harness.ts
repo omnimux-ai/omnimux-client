@@ -26,6 +26,7 @@ import {
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
   collectBestEffortCloseContext,
+  existingPackagedRuns,
   packagedDiagnostics,
   sanitizeSurvivingProcessNames,
   type HostExitSummary,
@@ -249,6 +250,7 @@ export async function launchPackagedMacApp(
     )
   }
 
+  const priorRuns = existingPackagedRuns(sandbox.desktopNextHome)
   const mounted = resolvePackagedAppBundle(options.appOrDmgPath)
   const launchTimeoutMs = options.launchTimeoutMs ?? 45_000
   const readyTimeoutMs = options.readyTimeoutMs ?? 45_000
@@ -478,7 +480,7 @@ export async function launchPackagedMacApp(
     }
 
     let lastQuitElapsedMs: number | undefined
-    const diagnostics = packagedDiagnostics(sandbox.desktopNextHome, mainPid)
+    const diagnostics = packagedDiagnostics(sandbox.desktopNextHome, mainPid, priorRuns)
     const close: PackagedMacSession['close'] = async (closeOptions = {}) => {
       if (closed) return
       closed = true

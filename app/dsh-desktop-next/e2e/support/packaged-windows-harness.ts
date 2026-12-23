@@ -12,6 +12,7 @@ import {
   assertCleanAppExit,
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
+  existingPackagedRuns,
   packagedDiagnostics,
   sanitizeSurvivingProcessNames,
   type HostExitSummary,
@@ -320,6 +321,7 @@ export async function launchPackagedWindowsApp(
   const appPath = dirname(executablePath)
   const portFile = join(sandbox.desktopNextHome, 'electron-user-data', 'DevToolsActivePort')
   rmSync(portFile, { force: true })
+  const priorRuns = existingPackagedRuns(sandbox.desktopNextHome)
   const child = spawn(executablePath, ['--remote-debugging-port=0'], {
     cwd: sandbox.tmpDir,
     env: buildWindowsSandboxEnv(sandbox, options),
@@ -366,7 +368,7 @@ export async function launchPackagedWindowsApp(
     ), undefined, { timeout: timeoutMs })
 
     let closed = false
-    const diagnostics = packagedDiagnostics(sandbox.desktopNextHome, mainPid)
+    const diagnostics = packagedDiagnostics(sandbox.desktopNextHome, mainPid, priorRuns)
     return {
       page: target,
       get hostExit() { return diagnostics.hostExit },
