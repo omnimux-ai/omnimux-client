@@ -28,7 +28,9 @@
       "ssotRepo": "omnimux-client",
       "canonicalSlug": "ugc-ad-replicate",
       "presetCategory": "创作视频",
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/kernel-methodology.md"
+      ]
     },
     {
       "slug": "app-social-video",
@@ -59,7 +61,9 @@
       "ssotRepo": "omnimux-client",
       "canonicalSlug": "create-selling-video",
       "presetCategory": "创作视频",
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/kernel-methodology.md"
+      ]
     },
     {
       "slug": "video-hook-analysis",
@@ -67,7 +71,9 @@
       "ssotRepo": "omnimux-client",
       "canonicalSlug": "video-hook-analysis",
       "presetCategory": "创作视频",
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/kernel-methodology.md"
+      ]
     },
     {
       "slug": "omnimux-ecom-video-script",
@@ -75,7 +81,9 @@
       "ssotRepo": "omnimux-client",
       "canonicalSlug": "omnimux-ecom-video-script",
       "presetCategory": "创作视频",
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/kernel-methodology.md"
+      ]
     },
     {
       "slug": "reverse-video-prompt",
@@ -91,7 +99,9 @@
       "ssotRepo": "omnimux-client",
       "canonicalSlug": "viral-slideshow-replicate",
       "presetCategory": "创作图片",
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/kernel-methodology.md"
+      ]
     },
     {
       "slug": "shoppable-carousel",
@@ -107,7 +117,9 @@
       "ssotRepo": "omnimux-client",
       "canonicalSlug": "omnimux-ecom-visual-qa",
       "presetCategory": "创作图片",
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/kernel-methodology.md"
+      ]
     },
     {
       "slug": "stickman-video-director",
@@ -171,7 +183,9 @@
       "ssotRepo": "omnimux-client",
       "canonicalSlug": "omnimux-ecom-platform-rules",
       "presetCategory": "文案运营",
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/platform-rules-kernel.md"
+      ]
     },
     {
       "slug": "omnimux-ecom-listing-copy",
@@ -267,7 +281,9 @@
       "ssotRepo": "omnimux-gateway",
       "canonicalSlug": "video-prompt-generation",
       "presetCategory": null,
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/kernel-methodology.md"
+      ]
     },
     {
       "slug": "video-storyboard-planning",
@@ -551,7 +567,7 @@
       "canonicalSlug": "ugc-ad-replicate",
       "presetCategory": null,
       "deprecatedTarget": "ugc-ad-replicate",
-      "status": "planned"
+      "status": "aligned"
     },
     {
       "slug": "ugc-unboxing-hook",
@@ -573,7 +589,7 @@
       "canonicalSlug": "create-selling-video",
       "presetCategory": null,
       "deprecatedTarget": "create-selling-video",
-      "status": "planned"
+      "status": "aligned"
     },
     {
       "slug": "video-analysis",
@@ -584,7 +600,7 @@
       "canonicalSlug": "video-hook-analysis",
       "presetCategory": null,
       "deprecatedTarget": "video-hook-analysis",
-      "status": "planned"
+      "status": "aligned"
     },
     {
       "slug": "omnimux-transcript-intelligence",
@@ -595,7 +611,7 @@
       "canonicalSlug": "video-hook-analysis",
       "presetCategory": "分析洞察",
       "deprecatedTarget": "video-hook-analysis",
-      "status": "planned"
+      "status": "aligned"
     },
     {
       "slug": "video-script-creation",
@@ -606,7 +622,7 @@
       "canonicalSlug": "omnimux-ecom-video-script",
       "presetCategory": null,
       "deprecatedTarget": "omnimux-ecom-video-script",
-      "status": "planned"
+      "status": "aligned"
     },
     {
       "slug": "cinematic-motion-language",
@@ -617,7 +633,7 @@
       "canonicalSlug": "video-prompt-generation",
       "presetCategory": "创作视频",
       "deprecatedTarget": "video-prompt-generation",
-      "status": "planned"
+      "status": "aligned"
     },
     {
       "slug": "video-storyboard",
@@ -628,7 +644,7 @@
       "canonicalSlug": "video-storyboard-planning",
       "presetCategory": null,
       "deprecatedTarget": "video-storyboard-planning",
-      "status": "planned"
+      "status": "aligned"
     },
     {
       "slug": "slideshow-creation",
@@ -639,7 +655,7 @@
       "canonicalSlug": "viral-slideshow-replicate",
       "presetCategory": null,
       "deprecatedTarget": "viral-slideshow-replicate",
-      "status": "planned"
+      "status": "aligned"
     },
     {
       "slug": "replicate-carousel",
@@ -650,7 +666,7 @@
       "canonicalSlug": "viral-slideshow-replicate",
       "presetCategory": "创作图片",
       "deprecatedTarget": "viral-slideshow-replicate",
-      "status": "planned"
+      "status": "aligned"
     },
     {
       "slug": "ecommerce-image",
@@ -661,7 +677,7 @@
       "canonicalSlug": "omnimux-ecom-visual-qa",
       "presetCategory": "创作图片",
       "deprecatedTarget": "omnimux-ecom-visual-qa",
-      "status": "planned"
+      "status": "aligned"
     },
     {
       "slug": "product-image-set",
@@ -672,7 +688,7 @@
       "canonicalSlug": "omnimux-ecom-visual-qa",
       "presetCategory": null,
       "deprecatedTarget": "omnimux-ecom-visual-qa",
-      "status": "planned"
+      "status": "aligned"
     }
   ]
 }

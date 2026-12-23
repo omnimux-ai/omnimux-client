@@ -35,6 +35,7 @@ Load only the reference needed for the current brief:
 
 | Reference | Load when |
 |---|---|
+| [references/kernel-methodology.md](references/kernel-methodology.md) | Shared cross-host prompt structure, conflict resolution, talking-head rules, and model adaptation baseline |
 | [references/vocabulary.md](references/vocabulary.md) | Core five-pillar cinema vocabulary, full scaffold, or worked example is needed |
 | [references/ugc-and-realism.md](references/ugc-and-realism.md) | Brief needs front-camera/POV coupling, photographic realism packs, I2V identity lock, or anti-artifact negative sets |
 | [references/rhythm-and-audio.md](references/rhythm-and-audio.md) | Brief needs zero-wait beat timelines, BPM choreography, physical one-take transitions, multi-clip continuity, or silent vs native-dialogue audio rules |

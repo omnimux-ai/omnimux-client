@@ -18,8 +18,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const PLUGINS_ROOT = path.resolve(__dirname, '..')
-export const DEFAULT_SKILL_ROOT = path.join(PLUGINS_ROOT, 'plugins', 'omnimux-market', 'catalog', 'skills')
-export const DEFAULT_MANIFEST_PATH = path.join(PLUGINS_ROOT, 'plugins', 'omnimux-market', 'catalog', 'kernel-checksums.json')
+export const DEFAULT_MARKET_ROOT = path.join(PLUGINS_ROOT, 'plugins', 'omnimux-market')
+export const DEFAULT_SKILL_ROOT = path.join(DEFAULT_MARKET_ROOT, 'catalog', 'skills')
+export const DEFAULT_MANIFEST_PATH = path.join(DEFAULT_MARKET_ROOT, 'catalog', 'kernel-checksums.json')
+export const ALLOWED_LOCAL_ROOTS = new Set(['catalog/skills', 'skills'])
 const PEER_MANIFEST_REL = path.join('cli', 'skill', 'kernel-checksums.json')
 const PEER_SKILLS_REL = path.join('cli', 'skill')
 
@@ -60,13 +62,24 @@ function assertSafeRelativePath(rel) {
   }
 }
 
+function resolveAllowedLocalSkillRoot(kernel, defaultSkillRoot, marketRoot) {
+  const raw = kernel?.localRoot
+  if (raw === undefined || raw === null || raw === '') {
+    return defaultSkillRoot
+  }
+  if (typeof raw !== 'string' || !ALLOWED_LOCAL_ROOTS.has(raw.trim())) {
+    throw new Error(`disallowed localRoot in kernel-checksums.json: ${String(raw)}`)
+  }
+  return path.join(marketRoot, raw.trim())
+}
+
 function resolveSafeKernelFile(skillRoot, slug, relPath) {
   assertSafeSlug(slug)
   assertSafeRelativePath(relPath)
   const rootAbs = path.resolve(skillRoot)
   const absPath = path.resolve(rootAbs, slug, relPath)
   const rel = path.relative(rootAbs, absPath)
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
     throw new Error(`unsafe resolved path outside skill root: ${slug}/${relPath}`)
   }
   return absPath
@@ -92,6 +105,7 @@ function indexKernelsByCanonical(kernels, label, errors) {
 export function verifyLocalChecksums({
   manifestPath = DEFAULT_MANIFEST_PATH,
   skillRoot = DEFAULT_SKILL_ROOT,
+  marketRoot = DEFAULT_MARKET_ROOT,
   write = false,
 } = {}) {
   const manifest = readJson(manifestPath)
@@ -118,8 +132,10 @@ export function verifyLocalChecksums({
       continue
     }
     seenCanonical.add(canonical)
+    let kernelSkillRoot
     try {
       assertSafeSlug(slug)
+      kernelSkillRoot = resolveAllowedLocalSkillRoot(kernel, skillRoot, marketRoot)
     } catch (err) {
       errors.push(`${slug}: ${err.message}`)
       failedKernels.add(canonical)
@@ -128,7 +144,7 @@ export function verifyLocalChecksums({
     for (const [logicalKey, meta] of Object.entries(kernel.files)) {
       let absPath
       try {
-        absPath = resolveSafeKernelFile(skillRoot, slug, meta?.localPath)
+        absPath = resolveSafeKernelFile(kernelSkillRoot, slug, meta?.localPath)
       } catch (err) {
         errors.push(`${slug}:${logicalKey}: ${err.message}`)
         failedKernels.add(canonical)
@@ -169,9 +185,14 @@ export function verifyLocalChecksums({
 export function verifyAgainstPeer({
   localManifestPath = DEFAULT_MANIFEST_PATH,
   localSkillRoot = DEFAULT_SKILL_ROOT,
+  localMarketRoot = DEFAULT_MARKET_ROOT,
   peerRepoRoot,
 } = {}) {
-  const local = verifyLocalChecksums({ manifestPath: localManifestPath, skillRoot: localSkillRoot })
+  const local = verifyLocalChecksums({
+    manifestPath: localManifestPath,
+    skillRoot: localSkillRoot,
+    marketRoot: localMarketRoot,
+  })
   const peerManifestPath = path.join(peerRepoRoot, PEER_MANIFEST_REL)
   const peerSkillRoot = path.join(peerRepoRoot, PEER_SKILLS_REL)
   if (!fs.existsSync(peerManifestPath)) {
@@ -226,11 +247,18 @@ export function verifyAgainstPeer({
       )
       continue
     }
+    let kernelLocalRoot
+    try {
+      kernelLocalRoot = resolveAllowedLocalSkillRoot(kernel, localSkillRoot, localMarketRoot)
+    } catch (err) {
+      errors.push(`${canonical}: ${err.message}`)
+      continue
+    }
     for (const logicalKey of localKeys) {
       let localAbs
       let peerAbs
       try {
-        localAbs = resolveSafeKernelFile(localSkillRoot, localSlug, kernel.files[logicalKey]?.localPath)
+        localAbs = resolveSafeKernelFile(kernelLocalRoot, localSlug, kernel.files[logicalKey]?.localPath)
         peerAbs = resolveSafeKernelFile(peerSkillRoot, peerSlug, peer.files[logicalKey]?.localPath)
       } catch (err) {
         errors.push(`${canonical}:${logicalKey}: ${err.message}`)

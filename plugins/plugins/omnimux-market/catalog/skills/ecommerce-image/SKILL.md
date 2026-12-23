@@ -5,7 +5,7 @@ description: "Plan, generate, and evaluate grounded e-commerce product images an
 
 # Ecommerce Image — E-Commerce Visual Director
 
-Design product images for a specific shopper, category, platform, and image job. The order is: buyer → platform → category → image type → execution specification.
+Design product images for a specific shopper, category, platform, and image job. The order is: buyer → platform → category → image type → execution specification. For 9-image listing stack planning and objective main-image pixel QA, pair with `omnimux-ecom-visual-qa`; this skill contributes deep 14-category photography playbooks.
 
 ## Non-negotiable truth boundary
 

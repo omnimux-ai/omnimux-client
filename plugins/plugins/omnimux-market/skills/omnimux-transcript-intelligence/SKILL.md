@@ -7,7 +7,7 @@ description: "把社媒视频的转写拆成 hook/setup/claim/evidence/payoff/CT
 # Transcript Intelligence（OmniMux 原生版）
 
 ## Overview
-从公开视频的转写里提炼信号：钩子、主张、故事、异议、CTA、可独立成篇的内容原子。数据层用 `omnimux-social-data`。
+从公开视频的转写里提炼信号：钩子、主张、故事、异议、CTA、可独立成篇的内容原子。数据层用 `omnimux-social-data`；如需完整五维画面与前 3 秒 Hook 诊断，改用 `video-hook-analysis`。
 
 ## When to Use
 - 用户给视频/账号要「拆这条/这几条视频讲了什么」

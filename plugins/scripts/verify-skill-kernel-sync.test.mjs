@@ -187,3 +187,95 @@ test('verify-skill-kernel-sync: rejects unsafe slugs, peer traversal, Windows dr
   assert.equal(badPeerPath.ok, false)
   assert.match(badPeerPath.errors.join('\n'), /unsafe relative path/)
 })
+
+test('verify-skill-kernel-sync: supports allowlisted localRoot=skills, rejects disallowed localRoot, and allows ..foo.md filename', () => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-kernel-root-'))
+  tempDirs.push(root)
+  const marketRoot = join(root, 'omnimux-market')
+  const catalogSkills = join(marketRoot, 'catalog', 'skills')
+  const internalSkills = join(marketRoot, 'skills')
+  const peerRepo = join(root, 'gateway')
+  const peerSkills = join(peerRepo, 'cli', 'skill')
+  mkdirSync(join(catalogSkills, 'dot-demo', 'references'), { recursive: true })
+  mkdirSync(join(internalSkills, 'pkg-skill', 'references'), { recursive: true })
+  mkdirSync(join(peerSkills, 'dot-demo', 'references'), { recursive: true })
+  mkdirSync(join(peerSkills, 'pkg-peer', 'references'), { recursive: true })
+  writeFileSync(join(catalogSkills, 'dot-demo', 'references', '..notes.md'), 'dotfile-ok\n')
+  writeFileSync(join(internalSkills, 'pkg-skill', 'references', 'kernel.md'), 'pkg-kernel\n')
+  writeFileSync(join(peerSkills, 'dot-demo', 'references', '..notes.md'), 'dotfile-ok\n')
+  writeFileSync(join(peerSkills, 'pkg-peer', 'references', 'kernel.md'), 'pkg-kernel\n')
+
+  const localManifest = join(root, 'client-kernel-checksums.json')
+  writeFileSync(localManifest, JSON.stringify({
+    schemaVersion: 1,
+    kernels: [
+      {
+        canonicalSlug: 'dot-demo',
+        localSlug: 'dot-demo',
+        ssotRepo: 'omnimux-client',
+        files: { 'references/..notes.md': { localPath: 'references/..notes.md', sha256: '' } },
+      },
+      {
+        canonicalSlug: 'pkg-skill',
+        localRoot: 'skills',
+        localSlug: 'pkg-skill',
+        ssotRepo: 'omnimux-client',
+        files: { 'references/kernel.md': { localPath: 'references/kernel.md', sha256: '' } },
+      },
+    ],
+  }))
+
+  const written = verifyLocalChecksums({
+    manifestPath: localManifest,
+    skillRoot: catalogSkills,
+    marketRoot,
+    write: true,
+  })
+  assert.equal(written.ok, true, written.errors.join('\n'))
+  assert.equal(written.updated, true)
+
+  const peerManifest = join(peerRepo, 'cli', 'skill', 'kernel-checksums.json')
+  writeFileSync(peerManifest, JSON.stringify({
+    schemaVersion: 1,
+    kernels: [
+      {
+        canonicalSlug: 'dot-demo',
+        localSlug: 'dot-demo',
+        ssotRepo: 'omnimux-client',
+        files: { 'references/..notes.md': { localPath: 'references/..notes.md', sha256: '' } },
+      },
+      {
+        canonicalSlug: 'pkg-skill',
+        localSlug: 'pkg-peer',
+        ssotRepo: 'omnimux-client',
+        files: { 'references/kernel.md': { localPath: 'references/kernel.md', sha256: '' } },
+      },
+    ],
+  }))
+
+  const synced = verifyAgainstPeer({
+    localManifestPath: localManifest,
+    localSkillRoot: catalogSkills,
+    localMarketRoot: marketRoot,
+    peerRepoRoot: peerRepo,
+  })
+  assert.equal(synced.ok, true, synced.errors.join('\n'))
+
+  writeFileSync(localManifest, JSON.stringify({
+    schemaVersion: 1,
+    kernels: [{
+      canonicalSlug: 'bad-root',
+      localRoot: '../outside',
+      localSlug: 'pkg-skill',
+      ssotRepo: 'omnimux-client',
+      files: { 'references/kernel.md': { localPath: 'references/kernel.md', sha256: '' } },
+    }],
+  }))
+  const badRoot = verifyLocalChecksums({
+    manifestPath: localManifest,
+    skillRoot: catalogSkills,
+    marketRoot,
+  })
+  assert.equal(badRoot.ok, false)
+  assert.match(badRoot.errors.join('\n'), /disallowed localRoot/)
+})
