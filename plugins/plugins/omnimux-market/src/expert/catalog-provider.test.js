@@ -193,6 +193,7 @@ test('registerCatalogSkillProvider no-ops when ctx.skills lacks registerProvider
 // validateDefinition 额外要求 content。这里把官方规则搬进单测，防止契约漂移静默回归。
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
+/** 目录技能子集镜像：上游 validateCandidate/validateDefinition 仅校验 path 类型，本测试额外收紧 resourceBase 契约。 */
 function validateResourceBase(resourceBase, subject) {
   if (resourceBase === undefined) return
   if (typeof resourceBase !== 'object' || resourceBase === null || Array.isArray(resourceBase)) {
@@ -206,7 +207,7 @@ function validateResourceBase(resourceBase, subject) {
   }
 }
 
-/** 镜像官方 renderResourceHint（@deepseek-ai/dsh-skill/lib/index.js）。 */
+/** 目录技能子集镜像：对应上游 renderResourceHint（@deepseek-ai/dsh-skill/lib/index.js）的 directory 分支与未定义回退。 */
 function renderResourceHint(skill) {
   const base = skill.resourceBase
   if (base === undefined) {

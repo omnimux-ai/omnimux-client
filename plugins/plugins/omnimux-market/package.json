@@ -19,6 +19,12 @@
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
+  "imports": {
+    "#host-kit": {
+      "types": "./src/host-kit.d.ts",
+      "default": "./lib/host-kit.js"
+    }
+  },
   "files": [
     "lib",
     "!lib/tests",

@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { resolvePhysicalDir } from '#host-kit'
 import { loadCatalog } from './catalog.js'
-import { packageRoot, resolveHome, resolvePhysicalDir, skillDir } from './paths.js'
+import { packageRoot, resolveHome, skillDir } from './paths.js'
 import { installItem, resolveLocalBundledSkillDir } from './install.js'
 
 /**
@@ -72,9 +73,10 @@ function extractDescription(content) {
 function resolveSkillLocation(rawFile) {
   const physDir = resolvePhysicalDir(dirname(rawFile))
   const unpackedFile = join(physDir, basename(rawFile))
+  const resolvedPath = existsSync(unpackedFile) ? unpackedFile : rawFile
   return {
-    path: existsSync(unpackedFile) ? unpackedFile : rawFile,
-    resourceBase: { kind: 'directory', path: physDir },
+    path: resolvedPath,
+    resourceBase: { kind: 'directory', path: dirname(resolvedPath) },
   }
 }
 
