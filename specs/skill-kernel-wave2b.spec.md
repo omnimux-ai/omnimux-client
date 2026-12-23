@@ -5,7 +5,7 @@
 
 ## 假设
 
-1. 对 `social-card` 仅同步纯文本自洽内核（7 份无外部/贴图断链的参考文档、2 套离线 HTML 模板、1 份 WebGL 辅助脚本与 `validate-social-deck.mjs`），桌面背景改用 CSS 令牌、`assets/magazine-bg-webgl.js`、资产库或经授权生图，既保留完整设计系统与校验脚本又严格满足零新增二进制媒体红线。
+1. 对 `social-card` 仅同步纯文本自洽内核（7 份无外部/贴图断链的参考文档、2 套 HTML 种子模板、1 份 WebGL 辅助脚本与校验脚本：网关 `validate-social-deck.mjs` 映射客户端 `scripts/validate_social_deck.mjs`），桌面背景改用 CSS 令牌、`assets/magazine-bg-webgl.js`、资产库或经授权生图，既保留完整设计系统与校验脚本又严格满足零新增二进制媒体红线。
 2. 对 `multi-angle-product-image`、`a-plus-content` 与 `image-recreation` 各自蒸馏宿主无关的 `references/kernel-methodology.md` 并同步核心 `schemas/`，避免把大量仅适合 CLI 离线文档浏览的样例目录搬入桌面包。
 3. 新引入的 5 个视觉技能按治理表登记为市场可选技能（`presetCategory: null`，预设货架维持 38 项不变），市场官方精选目录从 40 项增至 45 项并复用现有封面图 `skill-card-{2..6}.webp`。
 
@@ -39,7 +39,7 @@
 - 证据引用：https://github.com/omnimux-ai/omnimux-gateway/blob/6faa7bf7290856143914894294f87b2a988d2b74/cli/skill/social-card/SKILL.md ; https://github.com/omnimux-ai/omnimux-gateway/blob/6faa7bf7290856143914894294f87b2a988d2b74/cli/skill/multi-angle-product-image/SKILL.md ; https://github.com/omnimux-ai/omnimux-gateway/blob/6faa7bf7290856143914894294f87b2a988d2b74/cli/skill/a-plus-content/SKILL.md ; https://github.com/omnimux-ai/omnimux-gateway/blob/6faa7bf7290856143914894294f87b2a988d2b74/cli/skill/image-recreation/SKILL.md ; https://github.com/omnimux-ai/omnimux-gateway/blob/6faa7bf7290856143914894294f87b2a988d2b74/cli/skill/infographic/SKILL.md
 - 证据等级：source-read
 - 许可证核验：AGPL-3.0（公开网关仓 LICENSE 已核对，仅同步纯文本内核与蒸馏方法论，无二进制复制或非兼容引入）
-- 借鉴点：以网关 5 个视觉技能为 `ssotRepo: "omnimux-gateway"` 唯一真源，同时清理 `social-card/references/background-systems.md` 的遗留 `data-seed="workbuddy"` 与 `title-shortener.md` / `infographic/references/checklist.md` 中点字符。
+- 借鉴点：以网关 5 个视觉技能为 `ssotRepo: "omnimux-gateway"` 唯一真源，同时清理 `social-card/references/background-systems.md` 的遗留第三方 seed 标记、`platform-specs.md` 的特定宿主文案，以及 `title-shortener.md` / `template-*.html` / `validate_social_deck.mjs` / `infographic/references/checklist.md` 中点字符。
 - 不采用及原因：不搬运 `social-card/assets/screenshot-backgrounds/**/*.webp`（9 张贴图二进制）进客户端 Git。
 - 反面样本或已知限制：桌面端 `social-card` 若需贴图背景，须经资产库或用户授权后生图补充。
 

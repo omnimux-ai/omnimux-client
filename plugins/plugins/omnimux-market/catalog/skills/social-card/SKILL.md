@@ -18,7 +18,7 @@ description: "社交封面与多页卡片排版设计（小红书、公众号、
 | [`references/image-overlay.md`](references/image-overlay.md) | 图片压字可读性与局部遮罩规范 |
 | [`references/title-shortener.md`](references/title-shortener.md) | 封面短标题压缩公式（4 类结构） |
 | [`references/qa-checklist.md`](references/qa-checklist.md) | 交付前排版与可读性检查清单 |
-| `assets/template-editorial-card.html` / `assets/template-swiss-card.html` | Editorial 与 Swiss 两套离线 HTML 种子模板 |
+| `assets/template-editorial-card.html` / `assets/template-swiss-card.html` | Editorial 与 Swiss 两套 HTML 种子模板 |
 | `assets/magazine-bg-webgl.js` | 确定性水墨背景 WebGL 辅助脚本（非运行时执行入口） |
 | `scripts/validate_social_deck.mjs` | 卡片 HTML deck 结构与排版预检脚本（运行时依赖 Playwright） |
 
