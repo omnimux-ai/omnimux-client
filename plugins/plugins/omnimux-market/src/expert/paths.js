@@ -73,6 +73,17 @@ const PLUGIN_NAME_RE = /^[a-z0-9][a-z0-9-]*$/
 const PLUGIN_SKILL_PATH_RE = /^skills\/[a-z0-9][a-z0-9_-]*(?:\/SKILL\.md)?$/
 
 /**
+ * Prefer the unpacked sibling directory when a path sits inside an Electron `.asar` archive
+ * so external tools and Agent file reads receive a real physical filesystem directory.
+ * @param {string} dir
+ * @returns {string}
+ */
+export function resolvePhysicalDir(dir) {
+  const unpacked = dir.replace(/(^|[\\/])([^\\/]*\.asar)(?=[\\/]|$)/iu, '$1$2.unpacked')
+  return unpacked !== dir && existsSync(unpacked) ? unpacked : dir
+}
+
+/**
  * Resolve the physical SKILL.md path for a `source.type === 'plugin'` catalog entry
  * without copying files into $DSH_HOME/skills. Supports both repo workspace layouts
  * (`plugins/plugins/<plugin>`) and installed node_modules / app.asar.unpacked layouts.
