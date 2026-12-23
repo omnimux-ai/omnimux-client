@@ -1,32 +1,28 @@
 # 阶段 2：竞品取证、真实拆解与疑似投流陷阱审计
 
-写脚本前必须先看真实数据，严禁凭训练记忆臆造「某爆款 App 播放量很高、点赞率多少」。本阶段全部使用 OmniMux 已注册的社媒检索、灵感库、模板库与视频分析工具完成取证。
+写脚本前必须先看真实数据，严禁凭训练记忆臆造「某爆款 App 播放量很高、点赞率多少」。具体检索、模板读取与视频分析命令见所在宿主的运行时绑定文档。
 
 ## 1. 按目标渠道检索 2 至 4 条真实样本
 
 优先检索同品类或同交互骨架（输入->结果反馈路径相似）的高表现内容，不要只看同名竞品：
 
-- **TikTok**：调用 `omnimux_tiktok_search`、`omnimux_tiktok_posts`、`omnimux_tiktok_user` 或单条 `omnimux_tiktok_video` 获取真实公开元数据、播放与互动数据。
-- **Instagram Reels / 图文**：调用 `omnimux_instagram_search`、`omnimux_instagram_posts` 或 `omnimux_instagram_post` 读取近期高互动帖子与轮播页。
-- **YouTube Shorts / X**：调用 `omnimux_youtube_search`、`omnimux_youtube_video` 或 `omnimux_x_search` 补足跨平台演示视角。
-- **统一路由与沉淀**：跨平台对比或快速拉取时可结合 `omnimux_social_data`；已沉淀在灵感库或对标工作台的条目优先用 `inspiration_search`、`inspiration_get`、`inspiration_rival_accounts`、`inspiration_rival_posts` 与 `inspiration_rival_post` 读取，值得长期复用的新样本用 `inspiration_create` 或 `inspiration_rival_to_inspiration` 入库。
-- **如需账号内只读采集**：仅在用户授权且需要更多受限页面样本时，调用 `omnimux_activate_tools` 按需启用 `social_ops` 域后再使用 `social_data_collect`。
+- **TikTok**：获取公开视频元数据、账号近期帖子、播放与互动数据。
+- **Instagram Reels / 图文**：读取近期高互动帖子与轮播页结构。
+- **YouTube Shorts / X**：补足跨平台演示视角与问题切入方式。
+- **归档与复用**：值得长期复用的样本及时沉淀至灵感或参考库，便于团队复盘；受限页面采集仅在用户明确授权范围内进行。
 
-## 2. 检索内置软件创意模板与钩子预设
+## 2. 检索结构参考与钩子预设
 
-在确定分镜节奏前，交叉查阅 OmniMux 自带的结构参考（属于结构借鉴，不充当外部播放量证据）：
-
-- 调 `omnimux_creative_templates_search`（传 `category: "apps-software"`）筛出合适的实机演示或口播演示模板，选中后调 `omnimux_creative_template_get` 读完整提示词与节点链。
-- 调 `omnimux_marketing_presets_search`（传 `dimension: "hook"` 或 `"format"`）补充视觉冲突与前 3 秒构图备选。
+在确定分镜节奏前，交叉查阅可用的软件实机演示模板与钩子/格式预设（仅作结构借鉴，不充当外部播放量证据）。
 
 ## 3. 逐秒拆解与事实提取
 
 对选中的 2 至 4 条真实样本，按真实视频流而非标题猜内容：
 
-1. 调用 `video_process`（`capability: "media_metadata"` 与 `"video_scene_detect"`）提取原片画幅、总时长与真实转场切点；如需复核关键画面，用 `video_process`（`capability: "video_thumbnail_extract"`）抽首、中、尾帧。
-2. 调用 `video_analyze` 拆解前 3 秒开场画面、结果揭示秒数、文案节奏与收尾 CTA。
-3. 有口播的对标片调用 `omnimux_speech_to_text` 获取真实口播句式与时长；需复用镜头运动方式时调 `video_reverse_prompt`。
-4. 每条样本落入计划 JSON 的 `benchmarks[]`，记录真实可核查字段：`id`、`sourceUrl`（或灵感条目 ID）、`platform`、`plays`、`likeRatePct`、`boostSuspected`、`borrowedCraft` 与 `trapWarning`。
+1. 提取原片画幅、总时长、真实转场切点与首、中、尾代表帧。
+2. 拆解前 3 秒开场画面、结果揭示秒数、文案节奏与收尾 CTA。
+3. 有口播的对标片提取逐字转写与语速节奏；需要复用镜头运动时记录运镜骨架。
+4. 每条样本落入计划 JSON 的 `benchmarks[]`，记录真实可核查字段：`id`、`sourceUrl`（或参考条目 ID）、`platform`、`plays`、`likeRatePct`、`boostSuspected`、`borrowedCraft` 与 `trapWarning`。
 
 ## 4. 疑似投流陷阱审计（Boost Trap Audit）
 

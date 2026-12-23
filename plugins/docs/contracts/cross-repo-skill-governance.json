@@ -16,7 +16,11 @@
       "ssotRepo": "omnimux-client",
       "canonicalSlug": "replicate-viral-video",
       "presetCategory": "创作视频",
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/kernel-methodology.md",
+        "schemas/video-replication-plan.schema.json",
+        "scripts/validate_video_replication_plan.mjs"
+      ]
     },
     {
       "slug": "ugc-ad-replicate",
@@ -536,7 +540,7 @@
       "canonicalSlug": "replicate-viral-video",
       "presetCategory": null,
       "deprecatedTarget": "replicate-viral-video",
-      "status": "planned"
+      "status": "aligned"
     },
     {
       "slug": "ugc-commerce-video-skill",
