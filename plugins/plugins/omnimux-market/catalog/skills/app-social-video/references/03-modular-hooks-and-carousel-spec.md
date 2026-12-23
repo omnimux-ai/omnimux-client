@@ -14,7 +14,7 @@
 
 冷启动与投放测流最大的浪费是每次换开头都要重做整条视频。统一拆成模块化两段：
 
-1. **共享核心演示（`coreDemoShots[]`）**：只精做 1 套，覆盖 3 至 18 秒的核心交互演示。
+1. **共享核心演示（`coreDemoShots[]`）**：只精做 1 套，推荐覆盖 3 至 18 秒的核心交互演示（校验脚本上限：`social-video` `3..25s`，`evergreen-paid` `3..35s`）。
    - **视觉爽点时间点**：`visualPayoffAtSec <= 3.0`，确保观众刚看完钩子切入演示的前 3 秒内就能看到真实界面变化。
    - **必须包含真实 UI 镜头**：至少 1 个镜头满足 `showsDenseAppUi: true` 且 `uiFidelity` 为 `real-screen-recording`、`real-screenshot-overlay` 或 `motion-code-ui`。
    - **口播语速预算**：中文口播 ≤ `5.0` 字/秒，英文口播 ≤ `3.2` 词/秒；单镜时长不足时精简台词或拉长镜头，禁止硬塞加速配音。

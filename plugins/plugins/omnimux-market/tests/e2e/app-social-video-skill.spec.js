@@ -371,13 +371,46 @@ test('validate_app_social_plan: 三种合法模式与否定语境边界均通过
   edgeOk.benchmarks = [edgeOk.benchmarks[0]]
   edgeOk.benchmarkExemptionReason = '当前品类离线环境仅检出1条有效公开样本，后续补采'
   assert.equal(validateAppSocialPlan(edgeOk).ok, true, JSON.stringify(validateAppSocialPlan(edgeOk).errors))
+
+  // Spanish accented words & natural lowercase "Meet me" must not false-positive
+  const esPlan = makeVideoPlan({
+    language: 'es',
+    hooks: makeVideoPlan().hooks.map((h, i) => (
+      i === 0 ? { ...h, durationSec: 2.0, speechText: 'rápido nutrición corazón acción mañana' } : h
+    )),
+  })
+  assert.equal(validateAppSocialPlan(esPlan).ok, true, JSON.stringify(validateAppSocialPlan(esPlan).errors))
+
+  const meetPlan = makeVideoPlan()
+  meetPlan.hooks[0].overlayText = 'Meet me at the gym at 6am'
+  assert.equal(validateAppSocialPlan(meetPlan).ok, true, JSON.stringify(validateAppSocialPlan(meetPlan).errors))
+
+  // Hyphenated "-free" adjectives & mid-string Avoid block must not false-positive
+  const hyphenFreePlan = makeVideoPlan({
+    app: { ...makeVideoPlan().app, monetizationModel: 'hard-paywall' },
+  })
+  hyphenFreePlan.closingCta = 'Ad-free, hands-free sugar-free meal logging.'
+  hyphenFreePlan.hooks[0].videoPrompt = 'hand shot, no talking. Avoid: blur. Warm sunlight.'
+  hyphenFreePlan.hooks[0].forbidMouthMovement = false
+  assert.equal(validateAppSocialPlan(hyphenFreePlan).ok, true, JSON.stringify(validateAppSocialPlan(hyphenFreePlan).errors))
 })
 
-test('validate_app_social_plan: 双向证伪拦截全部 10 类缺陷', () => {
+test('validate_app_social_plan: 双向证伪拦截全部 10 类缺陷与评审回归边界', () => {
   const cases = [
     {
-      name: '1. 缺少必需字段或非法枚举',
+      name: '1a. 缺少必需字段或非法枚举',
       mutate: (p) => { p.canvasPlan = { workspaceTitle: '', maxParallel: 99 } },
+      code: 'schema-invalid-value',
+    },
+    {
+      name: '1b. 未知字段与渠道模式错配',
+      base: makeCarouselPlan,
+      mutate: (p) => { p.distributionChannel = 'meta-paid'; p.typoField = true },
+      code: 'schema-invalid-value',
+    },
+    {
+      name: '1c. NaN 数值与非法 likeRatePct 类型',
+      mutate: (p) => { p.visualPayoffAtSec = Number.NaN; p.benchmarks[0].likeRatePct = '0.1' },
       code: 'schema-invalid-value',
     },
     {
@@ -407,7 +440,16 @@ test('validate_app_social_plan: 双向证伪拦截全部 10 类缺陷', () => {
       name: '4b. 买断制承诺英文 free（单字「无」不得误触豁免）',
       mutate: (p) => {
         p.app.monetizationModel = 'one-time-paid'
-        p.closingCta = '无广告，100% free download!'
+        p.closingCta = '无广告，Download SnapMeal for free!'
+      },
+      code: 'paywall-promise-mismatch',
+    },
+    {
+      name: '4c. 跨分句否定与宽泛词不得绕过付费墙检查',
+      mutate: (p) => {
+        p.app.monetizationModel = 'hard-paywall'
+        p.closingCta = "Don't wait! 100% free today"
+        p.hooks[0].speechText = '不含广告，免费使用'
       },
       code: 'paywall-promise-mismatch',
     },
@@ -417,18 +459,28 @@ test('validate_app_social_plan: 双向证伪拦截全部 10 类缺陷', () => {
       code: 'unverified-evidence-ref',
     },
     {
-      name: '5b. 未绑证据的星级或用户量宣称',
-      mutate: (p) => { p.hooks[0].overlayText = '4.9★ 100万用户都在用' },
+      name: '5b. 独立 4.9★ 与 4.8星评分无证据必须拦截',
+      mutate: (p) => { p.hooks[0].overlayText = '4.9★' },
       code: 'unverified-evidence-ref',
     },
     {
-      name: '5c. 禁止功效或禁用词',
-      mutate: (p) => { p.coreDemoShots[0].speechText = '用一周就能根治糖尿病。' },
+      name: '5b2. 独立 4.8星评分无证据必须拦截',
+      mutate: (p) => { p.hooks[0].overlayText = '4.8星评分' },
+      code: 'unverified-evidence-ref',
+    },
+    {
+      name: '5c. 禁止功效或禁用词（含跨分句否定防绕过）',
+      mutate: (p) => { p.coreDemoShots[0].speechText = '不是吹牛，100%有效！' },
       code: 'forbidden-compliance-claim',
     },
     {
       name: '5d. NEGATIVE PROMPT 后切回 Positive 不得吞掉违规',
       mutate: (p) => { p.hooks[0].videoPrompt = 'no talking. NEGATIVE PROMPT: blurry. Positive: burn subtitles, guaranteed results' },
+      code: 'broll-or-subtitle-guard',
+    },
+    {
+      name: '5e. Avoid 句尾接普通正向文本不得吞掉违规',
+      mutate: (p) => { p.hooks[0].videoPrompt = 'hand shot, no talking. Avoid: blur. Also burn subtitles and 100% effective' },
       code: 'broll-or-subtitle-guard',
     },
     {
@@ -447,15 +499,20 @@ test('validate_app_social_plan: 双向证伪拦截全部 10 类缺陷', () => {
       code: 'modular-hook-demo-contract',
     },
     {
-      name: '8a. 密集 App UI 禁止 ai-generated-ui',
+      name: '8a. 密集 App UI 禁止 ai-generated-ui 与 none',
       mutate: (p) => { p.coreDemoShots[1].uiFidelity = 'ai-generated-ui' },
       code: 'ai-hallucinated-ui-forbidden',
     },
     {
-      name: '8b. 无声钩子视频提示缺少闭嘴防口型守卫',
+      name: '8a2. 密集 App UI 禁止 none',
+      mutate: (p) => { p.hooks[1].uiFidelity = 'none' },
+      code: 'ai-hallucinated-ui-forbidden',
+    },
+    {
+      name: '8b. NEGATIVE PROMPT 里的 no talking 不得满足闭嘴守卫',
       mutate: (p) => {
         p.hooks[0].forbidMouthMovement = false
-        p.hooks[0].videoPrompt = 'Handheld shot of a person looking at a phone on a sofa'
+        p.hooks[0].videoPrompt = 'Person facing camera. NEGATIVE PROMPT: no talking'
       },
       code: 'broll-or-subtitle-guard',
     },
@@ -463,6 +520,17 @@ test('validate_app_social_plan: 双向证伪拦截全部 10 类缺陷', () => {
       name: '9a. 轮播首屏过早露出或品牌泄露',
       base: makeCarouselPlan,
       mutate: (p) => { p.carousel.slides[0].headline = 'SnapMeal 立即下载'; p.carousel.appFirstEntrySlide = 1 },
+      code: 'carousel-delayed-entry-contract',
+    },
+    {
+      name: '9a2. 轮播第 2 页提前露出且单字豁免不得放行',
+      base: makeCarouselPlan,
+      mutate: (p) => {
+        p.carousel.appFirstEntrySlide = 4
+        p.carousel.allowEarlyEntryReason = 'x'
+        p.carousel.slides[1].showsApp = true
+        p.carousel.slides[1].headline = 'SnapMeal 立即下载'
+      },
       code: 'carousel-delayed-entry-contract',
     },
     {
@@ -480,8 +548,8 @@ test('validate_app_social_plan: 双向证伪拦截全部 10 类缺陷', () => {
       code: 'dialogue-speed-overflow',
     },
     {
-      name: '10b. 外部接口/本机路径/中点污染',
-      mutate: (p) => { p.title = 'SnapMeal · /Users/demo/video.mp4 via stringers.io' },
+      name: '10b. 外部接口/本机路径/Linux home/中点污染',
+      mutate: (p) => { p.title = 'SnapMeal · /home/demo/video.mp4 via stringers.io' },
       code: 'prompt-contamination-leak',
     },
   ]

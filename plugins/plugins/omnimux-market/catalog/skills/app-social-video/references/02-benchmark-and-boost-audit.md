@@ -23,7 +23,7 @@
 
 对选中的 2 至 4 条真实样本，按真实视频流而非标题猜内容：
 
-1. 调用 `video_process`（`capability: "media_metadata"` 与 `"video_scene_detect"`）提取原片画幅、总时长与真实转场切点；如需复核关键画面，用 `video_thumbnail_extract` 抽首、中、尾帧。
+1. 调用 `video_process`（`capability: "media_metadata"` 与 `"video_scene_detect"`）提取原片画幅、总时长与真实转场切点；如需复核关键画面，用 `video_process`（`capability: "video_thumbnail_extract"`）抽首、中、尾帧。
 2. 调用 `video_analyze` 拆解前 3 秒开场画面、结果揭示秒数、文案节奏与收尾 CTA。
 3. 有口播的对标片调用 `omnimux_speech_to_text` 获取真实口播句式与时长；需复用镜头运动方式时调 `video_reverse_prompt`。
 4. 每条样本落入计划 JSON 的 `benchmarks[]`，记录真实可核查字段：`id`、`sourceUrl`（或灵感条目 ID）、`platform`、`plays`、`likeRatePct`、`boostSuspected`、`borrowedCraft` 与 `trapWarning`。
