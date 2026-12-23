@@ -34,6 +34,23 @@ export interface GenerationTask {
   [key: string]: any;
 }
 
+export interface FullscreenPreviewState {
+  open: boolean;
+  items: MediaItem[];
+  activeId: string | null;
+  source: string;
+  sessionId: string | null;
+  hostCount: number;
+}
+
+export interface OpenFullscreenPreviewInput {
+  items?: Array<Partial<MediaItem> & { url?: string }>;
+  item?: Partial<MediaItem> & { url?: string };
+  activeId?: string | null;
+  source?: string;
+  sessionId?: string | null;
+}
+
 export interface MediaViewerState {
   mediaList: MediaItem[];
   activeId: string | null;
@@ -44,6 +61,7 @@ export interface MediaViewerState {
   generationTasks: GenerationTask[];
   isAnnotating: boolean;
   annotationsByMediaId: Record<string, AnnotationItem[]>;
+  fullscreenPreview: FullscreenPreviewState;
 }
 
 export interface MediaViewerStore {
@@ -51,6 +69,12 @@ export interface MediaViewerStore {
   subscribe(listener: (state: MediaViewerState) => void): () => void;
   addMedia(item: Partial<MediaItem> & { url?: string }): MediaItem;
   updateMedia(id: string, patch: Partial<MediaItem>): MediaItem | null;
+  registerFullscreenHost(): () => void;
+  hasFullscreenHost(): boolean;
+  openFullscreenPreview(payload?: OpenFullscreenPreviewInput): boolean;
+  closeFullscreenPreview(): void;
+  setFullscreenActiveId(id: string | null): void;
+  appendFullscreenItem(item: Partial<MediaItem> & { url?: string }, options?: { activate?: boolean }): MediaItem | null;
   getMediaList(targetSessionId?: string): MediaItem[];
   setActiveId(id: string | null): void;
   setLayoutMode(mode: '3col' | '2col' | string): void;

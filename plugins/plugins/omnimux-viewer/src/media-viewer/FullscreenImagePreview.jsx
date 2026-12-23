@@ -1,0 +1,994 @@
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
+import { getGlobalMediaViewerStore, MEDIA_VIEWER_TAB_ID } from '@omnimux/client-shared/media-viewer-store';
+import { GeneratingStateCard } from './GeneratingStateCard.jsx';
+import { MediaViewerComposer } from './MediaViewerComposer.jsx';
+import { injectMediaViewerStyles } from './styles.js';
+import { injectFullscreenPreviewStyles } from './fullscreen-preview-styles.js';
+import {
+  ANNOTATION_COLORS,
+  compositeAnnotatedImage,
+  renderStrokesToContext,
+} from './annotation-canvas.js';
+import { submitDirectMediaGeneration } from './direct-submit.js';
+import { canRetryGeneration, runGenerationTask } from './generation-runner.js';
+
+const ZOOM_PRESETS = Object.freeze([
+  { id: 'fit', label: '适应窗口', scale: 1 },
+  { id: '50', label: '50%', scale: 0.5 },
+  { id: '100', label: '100%', scale: 1 },
+  { id: '150', label: '150%', scale: 1.5 },
+  { id: '200', label: '200%', scale: 2 },
+]);
+
+function isEditableElement(target) {
+  if (!target) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
+}
+
+function getSafeExternalUrl(url) {
+  if (typeof url !== 'string' || !url.trim()) return '';
+  if (url.startsWith('/') || /^(?:https?:|blob:)/i.test(url)) return url;
+  return '';
+}
+
+function getSafeDownloadUrl(url) {
+  const ext = getSafeExternalUrl(url);
+  if (ext) return ext;
+  if (typeof url === 'string' && /^data:image\/(?:png|jpeg|webp|gif|bmp);base64,/i.test(url.trim())) {
+    return url.trim();
+  }
+  return '';
+}
+
+function formatDisplayTitle(rawTitle, fallback) {
+  if (typeof rawTitle !== 'string' || !rawTitle.trim()) return fallback;
+  const cleaned = rawTitle
+    .replace(/\s*\[(?:区域重绘|画面标注区域)[^\]]*\]?/g, '')
+    .trim();
+  return cleaned || fallback;
+}
+
+function FullscreenImagePreviewDialog({ t }) {
+  const store = getGlobalMediaViewerStore();
+  const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const fp = state.fullscreenPreview || { open: false, items: [], activeId: null, source: '', sessionId: null };
+  const items = Array.isArray(fp.items) ? fp.items : [];
+  const activeItem = items.find((item) => item.id === fp.activeId) || items[0] || null;
+  const activeItemId = activeItem?.id || null;
+
+  const restoreFocusRef = useRef(null);
+  const closeBtnRef = useRef(null);
+  const imageRef = useRef(null);
+  const canvasRef = useRef(null);
+  const overlayRef = useRef(null);
+  const zoomWrapRef = useRef(null);
+  const pointerDraggedRef = useRef(false);
+
+  const [toolMode, setToolMode] = useState('view'); // view | annotate | comment
+  const [drawKind, setDrawKind] = useState('freehand'); // freehand | rect
+  const [brushColor, setBrushColor] = useState(ANNOTATION_COLORS[0].value);
+  const [strokesById, setStrokesById] = useState({});
+  const [activeStroke, setActiveStroke] = useState(null);
+  const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
+  const [zoomScale, setZoomScale] = useState(1);
+  const [zoomMode, setZoomMode] = useState('fit');
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStartRef = useRef({ x: 0, y: 0 });
+  const [draftText, setDraftText] = useState('');
+  const [openPinId, setOpenPinId] = useState(null);
+  const [stageMediaError, setStageMediaError] = useState(false);
+  const [stageRetryTick, setStageRetryTick] = useState(0);
+  const [retryingIds, setRetryingIds] = useState(() => new Set());
+  const [canvasRevision, setCanvasRevision] = useState(0);
+
+  const tr = useCallback((key, fallback) => {
+    const val = typeof t === 'function' ? t(key) : '';
+    return val && val !== key ? val : fallback;
+  }, [t]);
+
+  const currentStrokes = useMemo(
+    () => (activeItemId && Array.isArray(strokesById[activeItemId]) ? strokesById[activeItemId] : []),
+    [strokesById, activeItemId],
+  );
+
+  const annotations = activeItemId ? store.getAnnotations(activeItemId) : [];
+  const savedAnnotations = useMemo(
+    () => annotations.filter((a) => a.status === 'saved'),
+    [annotations],
+  );
+
+  useEffect(() => {
+    if (!fp.open) return;
+    injectMediaViewerStyles();
+    injectFullscreenPreviewStyles();
+  }, [fp.open]);
+
+  // 打开时记录当前焦点并聚焦关闭按钮，关闭时恢复原焦点
+  useEffect(() => {
+    if (!fp.open) return undefined;
+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeBtnRef.current?.focus();
+    setToolMode('view');
+    setZoomMenuOpen(false);
+    setZoomScale(1);
+    setZoomMode('fit');
+    setPanOffset({ x: 0, y: 0 });
+    setOpenPinId(null);
+    setDraftText('');
+    setStrokesById({});
+    setActiveStroke(null);
+    setStageMediaError(false);
+    return () => {
+      const target = restoreFocusRef.current;
+      restoreFocusRef.current = null;
+      if (target && typeof target.focus === 'function' && target.isConnected) {
+        target.focus();
+      }
+    };
+  }, [fp.open]);
+
+  useEffect(() => {
+    setStageMediaError(false);
+    setOpenPinId(null);
+    setDraftText('');
+  }, [activeItemId, activeItem?.url]);
+
+  const handleClose = useCallback(() => {
+    store.setAnnotating(false);
+    store.closeFullscreenPreview();
+  }, [store]);
+
+  const setModeExclusive = useCallback((nextMode) => {
+    setToolMode((prev) => {
+      const resolved = prev === nextMode ? 'view' : nextMode;
+      store.setAnnotating(resolved === 'comment');
+      if (resolved !== 'comment' && activeItemId) {
+        store.cancelDraftAnnotation(activeItemId);
+        setDraftText('');
+      }
+      return resolved;
+    });
+  }, [store, activeItemId]);
+
+  const handleUndoStroke = useCallback(() => {
+    if (!activeItemId) return;
+    setStrokesById((prev) => {
+      const list = prev[activeItemId] || [];
+      if (list.length === 0) return prev;
+      return { ...prev, [activeItemId]: list.slice(0, -1) };
+    });
+    setCanvasRevision((v) => v + 1);
+  }, [activeItemId]);
+
+  const handleClearStrokes = useCallback(() => {
+    if (!activeItemId) return;
+    setStrokesById((prev) => ({ ...prev, [activeItemId]: [] }));
+    setCanvasRevision((v) => v + 1);
+  }, [activeItemId]);
+
+  const handleResetZoom = useCallback(() => {
+    setZoomMode('fit');
+    setZoomScale(1);
+    setPanOffset({ x: 0, y: 0 });
+    store.setZoom(100);
+  }, [store]);
+
+  const handleSelectZoom = useCallback((preset) => {
+    setZoomMode(preset.id);
+    setZoomScale(preset.scale);
+    if (preset.id === 'fit') setPanOffset({ x: 0, y: 0 });
+    store.setZoom(Math.round(preset.scale * 100));
+    setZoomMenuOpen(false);
+  }, [store]);
+
+  // 缩放菜单点击外部关闭
+  useEffect(() => {
+    if (!zoomMenuOpen) return undefined;
+    const onPointerDown = (event) => {
+      if (zoomWrapRef.current && !zoomWrapRef.current.contains(event.target)) {
+        setZoomMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [zoomMenuOpen]);
+
+  // Escape 逐级退出、Cmd/Ctrl+Z 撤销笔画、方向键切换版本
+  useEffect(() => {
+    if (!fp.open) return undefined;
+    const onKeyDown = (event) => {
+      if (event.defaultPrevented) return;
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && toolMode === 'annotate') {
+        if (!isEditableElement(event.target)) {
+          event.preventDefault();
+          handleUndoStroke();
+        }
+        return;
+      }
+      if (event.key === 'Escape') {
+        const hasDraft = annotations.some((a) => a.status === 'draft');
+        event.preventDefault();
+        event.stopPropagation();
+        if (hasDraft && activeItemId) {
+          store.cancelDraftAnnotation(activeItemId);
+          setDraftText('');
+          return;
+        }
+        if (openPinId) {
+          setOpenPinId(null);
+          return;
+        }
+        if (toolMode !== 'view') {
+          setToolMode('view');
+          store.setAnnotating(false);
+          return;
+        }
+        if (zoomMenuOpen) {
+          setZoomMenuOpen(false);
+          return;
+        }
+        handleClose();
+        return;
+      }
+      if (
+        (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown')
+        && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+        && !isEditableElement(event.target)
+        && items.length > 1
+      ) {
+        const idx = items.findIndex((item) => item.id === activeItemId);
+        const delta = (event.key === 'ArrowRight' || event.key === 'ArrowDown') ? 1 : -1;
+        const nextIdx = idx < 0 ? 0 : (idx + delta + items.length) % items.length;
+        if (nextIdx !== idx) {
+          event.preventDefault();
+          store.setFullscreenActiveId(items[nextIdx].id);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [fp.open, toolMode, zoomMenuOpen, openPinId, annotations, activeItemId, items, store, handleClose, handleUndoStroke]);
+
+  // 同步重绘 Canvas 标注层
+  const redrawCanvas = useCallback(() => {
+    const canvas = canvasRef.current;
+    const img = imageRef.current;
+    if (!canvas || !img) return;
+    const rect = img.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const dpr = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+    const targetW = Math.max(1, Math.round(rect.width * dpr));
+    const targetH = Math.max(1, Math.round(rect.height * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, rect.width, rect.height);
+    const all = activeStroke ? [...currentStrokes, activeStroke] : currentStrokes;
+    renderStrokesToContext(ctx, rect.width, rect.height, all);
+  }, [currentStrokes, activeStroke]);
+
+  useLayoutEffect(() => {
+    redrawCanvas();
+  }, [redrawCanvas, canvasRevision, zoomScale, activeItemId, activeItem?.url]);
+
+  useEffect(() => {
+    if (!fp.open || typeof ResizeObserver === 'undefined' || !imageRef.current) return undefined;
+    const observer = new ResizeObserver(() => redrawCanvas());
+    observer.observe(imageRef.current);
+    return () => observer.disconnect();
+  }, [fp.open, activeItemId, redrawCanvas]);
+
+  useEffect(() => {
+    const onMouseUp = () => setIsDragging(false);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => window.removeEventListener('mouseup', onMouseUp);
+  }, []);
+
+  // 计算当前绑定到输入框 Slot 1 的参考图（有画笔标注时实时尝试合成；跨域降级为原图 + 归一化坐标提示）
+  const compositeResult = useMemo(() => {
+    if (!fp.open || !activeItem?.url || activeItem.status !== 'completed' || currentStrokes.length === 0) {
+      return { dataUrl: null, mime: null, fallbackHint: '', tainted: false };
+    }
+    return compositeAnnotatedImage(imageRef.current, currentStrokes);
+  }, [fp.open, activeItem?.url, activeItem?.status, currentStrokes, canvasRevision]);
+
+  const pinnedPreviewAsset = useMemo(() => {
+    if (!activeItem?.url || activeItem.status === 'generating' || activeItem.status === 'failed') {
+      return null;
+    }
+    if (compositeResult.dataUrl) {
+      return {
+        id: `${activeItem.id}-annotated-${canvasRevision}`,
+        name: formatDisplayTitle(activeItem.title, '已标注图片'),
+        url: compositeResult.dataUrl,
+        mime: compositeResult.mime || 'image/png',
+        markBadge: undefined,
+      };
+    }
+    return {
+      id: activeItem.id,
+      name: formatDisplayTitle(activeItem.title, '当前原图'),
+      url: activeItem.url,
+      ...(activeItem.mime ? { mime: activeItem.mime } : {}),
+      ...(activeItem.localPath ? { localPath: activeItem.localPath } : {}),
+      markBadge: undefined,
+    };
+  }, [activeItem, compositeResult, canvasRevision, currentStrokes.length]);
+
+  const handleStageWheel = useCallback((event) => {
+    if (event.target.closest?.('.omx-fp-rail')) return;
+    event.preventDefault();
+    const factor = event.ctrlKey ? 0.04 : 0.0015;
+    const delta = -event.deltaY * factor;
+    setZoomScale((prev) => {
+      const next = Math.min(Math.max(prev * (1 + delta), 0.25), 5);
+      setZoomMode('custom');
+      store.setZoom(Math.round(next * 100));
+      return next;
+    });
+  }, [store]);
+
+  const handleStageMouseDown = useCallback((event) => {
+    pointerDraggedRef.current = false;
+    if (event.button !== 0 || toolMode !== 'view') return;
+    if (event.target.closest?.('.omx-fp-rail, .omx-fp-pin, .omx-fp-comment-popover, button')) return;
+    if (zoomScale <= 1.02) return;
+    setIsDragging(true);
+    dragStartRef.current = { x: event.clientX - panOffset.x, y: event.clientY - panOffset.y };
+  }, [toolMode, zoomScale, panOffset]);
+
+  const handleStageMouseMove = useCallback((event) => {
+    if (!isDragging) return;
+    pointerDraggedRef.current = true;
+    setPanOffset({
+      x: event.clientX - dragStartRef.current.x,
+      y: event.clientY - dragStartRef.current.y,
+    });
+  }, [isDragging]);
+
+  const handleStageBackdropClick = useCallback((event) => {
+    if (pointerDraggedRef.current) {
+      pointerDraggedRef.current = false;
+      return;
+    }
+    if (toolMode !== 'view') return;
+    if (event.target === event.currentTarget) {
+      handleClose();
+    }
+  }, [toolMode, handleClose]);
+
+  const handleImageDoubleClick = useCallback(() => {
+    if (toolMode !== 'view') return;
+    if (Math.abs(zoomScale - 1) < 0.08) {
+      setZoomScale(1.5);
+      setZoomMode('150');
+      store.setZoom(150);
+    } else {
+      handleResetZoom();
+    }
+  }, [toolMode, zoomScale, store, handleResetZoom]);
+
+  const handleImageClick = useCallback((event) => {
+    if (toolMode !== 'comment' || !activeItemId) return;
+    event.stopPropagation();
+    const img = imageRef.current;
+    if (!img) return;
+    const rect = img.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const xPercent = ((event.clientX - rect.left) / rect.width) * 100;
+    const yPercent = ((event.clientY - rect.top) / rect.height) * 100;
+    if (xPercent < 0 || xPercent > 100 || yPercent < 0 || yPercent > 100) return;
+    store.addDraftAnnotation(activeItemId, { xPercent, yPercent });
+    setDraftText('');
+    setOpenPinId(null);
+  }, [toolMode, activeItemId, store]);
+
+  const handleCanvasPointerDown = useCallback((event) => {
+    if (toolMode !== 'annotate' || !activeItemId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect || !rect.width || !rect.height) return;
+    const pt = {
+      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+    };
+    setActiveStroke({
+      kind: drawKind,
+      color: brushColor,
+      strokeWidth: 3,
+      points: drawKind === 'rect' ? [pt, pt] : [pt],
+    });
+    canvasRef.current?.setPointerCapture?.(event.pointerId);
+  }, [toolMode, activeItemId, drawKind, brushColor]);
+
+  const handleCanvasPointerMove = useCallback((event) => {
+    if (!activeStroke) return;
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect || !rect.width || !rect.height) return;
+    const pt = {
+      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+    };
+    setActiveStroke((prev) => {
+      if (!prev) return null;
+      return prev.kind === 'rect'
+        ? { ...prev, points: [prev.points[0], pt] }
+        : { ...prev, points: [...prev.points, pt] };
+    });
+  }, [activeStroke]);
+
+  const handleCanvasPointerUp = useCallback(() => {
+    if (!activeStroke || !activeItemId) return;
+    const finished = activeStroke;
+    setActiveStroke(null);
+    setStrokesById((prev) => ({
+      ...prev,
+      [activeItemId]: [...(prev[activeItemId] || []), finished],
+    }));
+    setCanvasRevision((v) => v + 1);
+  }, [activeStroke, activeItemId]);
+
+  const handleOpenExternal = useCallback(() => {
+    const safeUrl = getSafeExternalUrl(activeItem?.url);
+    if (safeUrl) window.open(safeUrl, '_blank', 'noopener,noreferrer');
+  }, [activeItem?.url]);
+
+  const handleDownload = useCallback(() => {
+    const safeUrl = getSafeDownloadUrl(activeItem?.url);
+    if (!safeUrl) return;
+    const anchor = document.createElement('a');
+    anchor.href = safeUrl;
+    anchor.download = formatDisplayTitle(activeItem?.title, 'image-export.png');
+    anchor.click();
+  }, [activeItem]);
+
+  const handleOpenInMediaTab = useCallback(() => {
+    if (activeItem?.url && activeItem.status !== 'generating' && activeItem.status !== 'failed') {
+      const saved = store.addMedia({
+        id: activeItem.id,
+        url: activeItem.url,
+        type: 'image',
+        title: activeItem.title || '',
+        sessionId: fp.sessionId || activeItem.sessionId || undefined,
+      });
+      store.setActiveId(saved.id);
+    }
+    const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined;
+    const openFn = wb?.openWorkbench || wb?.open;
+    if (typeof openFn === 'function') {
+      void openFn.call(wb, { tabId: MEDIA_VIEWER_TAB_ID, focus: 'split' });
+    }
+    handleClose();
+  }, [activeItem, fp.sessionId, store, handleClose]);
+
+  const handleRetryFailure = useCallback((item) => {
+    if (!item?.id || !canRetryGeneration(item) || retryingIds.has(item.id)) return;
+    setRetryingIds((prev) => new Set(prev).add(item.id));
+    Promise.resolve(runGenerationTask(item.id, { store })).finally(() => {
+      setRetryingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
+    });
+  }, [retryingIds, store]);
+
+  const handleDirectSubmit = useCallback(async (payload) => {
+    const sessionId = fp.sessionId || activeItem?.sessionId || undefined;
+    const result = await submitDirectMediaGeneration({
+      store,
+      sessionId,
+      payload,
+      appendToFullscreen: true,
+    });
+    if (result?.ok && activeItemId) {
+      setStrokesById((prev) => ({ ...prev, [activeItemId]: [] }));
+      setCanvasRevision((v) => v + 1);
+      setToolMode('view');
+      store.setAnnotating(false);
+    }
+    return result;
+  }, [store, fp.sessionId, activeItem?.sessionId, activeItemId]);
+
+  if (!fp.open || typeof document === 'undefined' || !document.body) {
+    return null;
+  }
+
+  const isCompletedImage = Boolean(activeItem?.url) && activeItem?.status !== 'generating' && activeItem?.status !== 'failed' && !stageMediaError;
+  const zoomLabel = zoomMode === 'fit'
+    ? tr('mediaViewer.fullscreen.fitWindow', '适应窗口')
+    : `${Math.round(zoomScale * 100)}%`;
+  const viewModified = zoomMode !== 'fit' || Math.abs(zoomScale - 1) >= 0.04 || Math.abs(panOffset.x) >= 2 || Math.abs(panOffset.y) >= 2;
+  const hasRail = items.length > 1;
+  const activeSafeUrl = getSafeExternalUrl(activeItem?.url);
+  const activeDownloadUrl = getSafeDownloadUrl(activeItem?.url);
+  const displayTitle = formatDisplayTitle(activeItem?.title, tr('title.image', '图片'));
+  const effectiveSrc = stageRetryTick > 0 && activeItem?.url && !activeItem.url.startsWith('blob:') && !activeItem.url.startsWith('data:')
+    ? `${activeItem.url}${activeItem.url.includes('?') ? '&' : '?'}r=${stageRetryTick}`
+    : activeItem?.url;
+
+  return createPortal(
+    <div
+      ref={overlayRef}
+      className="omx-fp-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={tr('mediaViewer.fullscreen.dialog', '全屏图片预览')}
+      data-tool-mode={toolMode}
+      data-source={fp.source || 'viewer'}
+    >
+      <header className="omx-fp-topbar">
+        <div className="omx-fp-title-group">
+          <div className="omx-fp-doc-pill" title={displayTitle}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="3" />
+              <circle cx="8.5" cy="8.5" r="1.5" />
+              <path d="m21 15-5-5L5 21" />
+            </svg>
+            <span className="omx-fp-doc-name">{displayTitle}</span>
+          </div>
+        </div>
+
+        <div className="omx-fp-top-actions">
+          <div className="omx-fp-zoom-wrap" ref={zoomWrapRef}>
+            <button // exempt-ui01: 全屏预览顶部胶囊缩放下拉触发器
+              type="button"
+              className="omx-fp-pill-btn"
+              aria-haspopup="menu"
+              aria-expanded={zoomMenuOpen}
+              aria-label={tr('mediaViewer.fullscreen.zoom', '缩放比例')}
+              onClick={() => setZoomMenuOpen((prev) => !prev)}
+            >
+              <span>{zoomLabel}</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+            {zoomMenuOpen ? (
+              <div className="omx-fp-zoom-menu" role="menu">
+                {ZOOM_PRESETS.map((preset) => (
+                  <button // exempt-ui01: 缩放菜单选项
+                    key={preset.id}
+                    type="button"
+                    role="menuitem"
+                    className={`omx-fp-zoom-item${zoomMode === preset.id ? ' is-active' : ''}`}
+                    onClick={() => handleSelectZoom(preset)}
+                  >
+                    {preset.id === 'fit' ? tr('mediaViewer.fullscreen.fitWindow', '适应窗口') : preset.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          <button // exempt-ui01: 全屏预览打开原图胶囊按钮
+            type="button"
+            className="omx-fp-pill-btn"
+            disabled={!activeSafeUrl}
+            aria-label={tr('mediaViewer.fullscreen.openOriginal', '打开')}
+            onClick={handleOpenExternal}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+              <path d="M15 3h6v6" />
+              <path d="M10 14 21 3" />
+            </svg>
+            <span className="omx-fp-pill-label">{tr('mediaViewer.fullscreen.openOriginal', '打开')}</span>
+          </button>
+
+          <button // exempt-ui01: 全屏预览下载图标按钮
+            type="button"
+            className="omx-fp-icon-btn"
+            disabled={!activeDownloadUrl}
+            title={tr('mediaViewer.fullscreen.download', '下载原图')}
+            aria-label={tr('mediaViewer.fullscreen.download', '下载原图')}
+            onClick={handleDownload}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <path d="m7 10 5 5 5-5" />
+              <path d="M12 15V3" />
+            </svg>
+          </button>
+
+          <button // exempt-ui01: 在图像生成面板打开图标按钮
+            type="button"
+            className="omx-fp-icon-btn"
+            title={tr('mediaViewer.fullscreen.openInTab', '在图像生成面板打开')}
+            aria-label={tr('mediaViewer.fullscreen.openInTab', '在图像生成面板打开')}
+            onClick={handleOpenInMediaTab}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="3" />
+              <path d="M15 3v18" />
+            </svg>
+          </button>
+
+          <button // exempt-ui01: 全屏预览关闭按钮
+            ref={closeBtnRef}
+            type="button"
+            className="omx-fp-icon-btn"
+            title={tr('action.close', '关闭')}
+            aria-label={tr('action.close', '关闭')}
+            onClick={handleClose}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div
+        className="omx-fp-stage"
+        data-has-rail={hasRail ? 'true' : 'false'}
+        onWheel={handleStageWheel}
+        onMouseDown={handleStageMouseDown}
+        onMouseMove={handleStageMouseMove}
+        onMouseUp={() => setIsDragging(false)}
+        onClick={handleStageBackdropClick}
+      >
+        {hasRail ? (
+          <div className="omx-fp-rail" role="tablist" aria-label={tr('mediaViewer.fullscreen.versions', '版本与图集')}>
+            {items.map((item) => {
+              const selected = item.id === activeItemId;
+              if (item.status === 'generating') {
+                return (
+                  <button // exempt-ui01: 缩略图条生成中项
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-label={item.title || '生成中'}
+                    className={`omx-fp-thumb${selected ? ' is-active' : ''}`}
+                    onClick={(e) => { e.stopPropagation(); store.setFullscreenActiveId(item.id); }}
+                  >
+                    <GeneratingStateCard />
+                  </button>
+                );
+              }
+              if (item.status === 'failed') {
+                return (
+                  <button // exempt-ui01: 缩略图条失败项
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-label={item.failure?.reason || '生成失败'}
+                    className={`omx-fp-thumb omx-fp-thumb--failed${selected ? ' is-active' : ''}`}
+                    onClick={(e) => { e.stopPropagation(); store.setFullscreenActiveId(item.id); }}
+                  >
+                    失败
+                  </button>
+                );
+              }
+              return (
+                <button // exempt-ui01: 缩略图条图片切换按钮
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-label={item.title || '切换图片'}
+                  className={`omx-fp-thumb${selected ? ' is-active' : ''}`}
+                  onClick={(e) => { e.stopPropagation(); store.setFullscreenActiveId(item.id); }}
+                >
+                  <img src={item.url} alt={item.title || '缩略图'} />
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
+        <div
+          className="omx-fp-media-shell"
+          style={{
+            transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoomScale})`,
+            cursor: isDragging ? 'grabbing' : (toolMode === 'view' && zoomScale > 1.02 ? 'grab' : 'default'),
+          }}
+        >
+          {activeItem?.status === 'generating' ? (
+            <div className="omx-fp-generating-card">
+              <GeneratingStateCard />
+            </div>
+          ) : activeItem?.status === 'failed' ? (
+            <div className="omx-fp-failure-card">
+              <p className="omx-fp-failure-reason">{activeItem.failure?.reason || '生成失败，请稍后重试'}</p>
+              {canRetryGeneration(activeItem) ? (
+                <button // exempt-ui01: 失败任务重试按钮
+                  type="button"
+                  className="omx-fp-pill-btn"
+                  disabled={retryingIds.has(activeItem.id)}
+                  onClick={() => handleRetryFailure(activeItem)}
+                >
+                  {tr('state.retry', '重试')}
+                </button>
+              ) : null}
+            </div>
+          ) : stageMediaError || !activeItem?.url ? (
+            <div className="omx-fp-failure-card">
+              <p className="omx-fp-failure-reason">{tr('state.loadFailed', '加载失败，点击重试')}</p>
+              <button // exempt-ui01: 预览加载失败重试按钮
+                type="button"
+                className="omx-fp-pill-btn"
+                onClick={() => {
+                  setStageMediaError(false);
+                  setStageRetryTick((v) => v + 1);
+                }}
+              >
+                {tr('mediaViewer.fullscreen.reload', '重新加载')}
+              </button>
+            </div>
+          ) : (
+            <div className="omx-fp-image-frame">
+              <img
+                key={`${activeItemId}-${stageRetryTick}`}
+                ref={imageRef}
+                className={`omx-fp-image${toolMode === 'comment' ? ' is-commenting' : ''}`}
+                src={effectiveSrc}
+                alt={activeItem.title || tr('title.image', '图片')}
+                onLoad={redrawCanvas}
+                onError={() => setStageMediaError(true)}
+                onDoubleClick={handleImageDoubleClick}
+                onClick={handleImageClick}
+              />
+              <canvas
+                ref={canvasRef}
+                className={`omx-fp-canvas${toolMode === 'annotate' ? ' is-drawing' : ''}`}
+                onPointerDown={handleCanvasPointerDown}
+                onPointerMove={handleCanvasPointerMove}
+                onPointerUp={handleCanvasPointerUp}
+                onPointerCancel={handleCanvasPointerUp}
+              />
+
+              {annotations.map((ann) => {
+                if (ann.status === 'draft') {
+                  const nearRight = ann.xPercent > 65;
+                  return (
+                    <div
+                      key={ann.id}
+                      className="omx-fp-comment-popover"
+                      style={{
+                        left: `${ann.xPercent}%`,
+                        top: `${ann.yPercent}%`,
+                        transform: nearRight ? 'translate(-85%, -115%)' : 'translate(-15%, -115%)',
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span className="omx-fp-comment-badge">{ann.index}</span>
+                      <input
+                        className="omx-fp-comment-input"
+                        autoFocus
+                        placeholder={tr('mediaViewer.fullscreen.commentPlaceholder', '添加评论')}
+                        value={draftText}
+                        onChange={(e) => setDraftText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            store.commitAnnotation(activeItemId, ann.id, draftText);
+                            setDraftText('');
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            store.cancelDraftAnnotation(activeItemId, ann.id);
+                            setDraftText('');
+                          }
+                        }}
+                      />
+                      {draftText.trim() ? (
+                        <button // exempt-ui01: 提交评论图标按钮
+                          type="button"
+                          className="omx-fp-comment-submit"
+                          aria-label={tr('mediaViewer.fullscreen.commitComment', '保存评论')}
+                          onClick={() => {
+                            store.commitAnnotation(activeItemId, ann.id, draftText);
+                            setDraftText('');
+                          }}
+                        >
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M12 19V5" />
+                            <path d="m5 12 7-7 7 7" />
+                          </svg>
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                }
+
+                const isOpen = openPinId === ann.id;
+                return (
+                  <div
+                    key={ann.id}
+                    style={{ position: 'absolute', left: `${ann.xPercent}%`, top: `${ann.yPercent}%` }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button // exempt-ui01: 已保存评论标点按钮
+                      type="button"
+                      className="omx-fp-pin"
+                      aria-label={`标记 ${ann.index}: ${ann.text}`}
+                      title={`标记 ${ann.index}: ${ann.text}`}
+                      onClick={() => setOpenPinId((prev) => (prev === ann.id ? null : ann.id))}
+                    >
+                      {ann.index}
+                    </button>
+                    {isOpen ? (
+                      <div className="omx-fp-pin-menu" role="tooltip">
+                        <span className="omx-fp-pin-text">{ann.text}</span>
+                        <button // exempt-ui01: 删除单条评论按钮
+                          type="button"
+                          className="omx-fp-pin-delete"
+                          onClick={() => {
+                            store.removeAnnotation(activeItemId, ann.id);
+                            setOpenPinId(null);
+                          }}
+                        >
+                          删除
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="omx-fp-bottom">
+        <div className="omx-fp-tool-pill" role="toolbar" aria-label={tr('mediaViewer.fullscreen.toolbar', '图片编辑工具')}>
+          <button // exempt-ui01: 图下标注模式切换按钮
+            type="button"
+            className={`omx-fp-tool-btn${toolMode === 'annotate' ? ' is-active' : ''}`}
+            aria-pressed={toolMode === 'annotate'}
+            disabled={!isCompletedImage}
+            onClick={() => setModeExclusive('annotate')}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+            <span>{tr('mediaViewer.fullscreen.annotate', '标注')}</span>
+          </button>
+
+          {savedAnnotations.length > 0 ? (
+            <>
+              <button // exempt-ui01: 继续添加评论按钮
+                type="button"
+                className={`omx-fp-tool-btn${toolMode === 'comment' ? ' is-active' : ''}`}
+                aria-pressed={toolMode === 'comment'}
+                disabled={!isCompletedImage}
+                onClick={() => setModeExclusive('comment')}
+              >
+                <span>{`已标记 ${savedAnnotations.length} 处`}</span>
+              </button>
+              <button // exempt-ui01: 清空全部评论按钮
+                type="button"
+                className="omx-fp-tool-btn"
+                aria-label={tr('mediaViewer.fullscreen.clearComments', '清空评论')}
+                title={tr('mediaViewer.fullscreen.clearComments', '清空评论')}
+                onClick={() => {
+                  if (activeItemId) store.clearAnnotations(activeItemId);
+                  setOpenPinId(null);
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M18 6 6 18" />
+                  <path d="m6 6 12 12" />
+                </svg>
+              </button>
+            </>
+          ) : (
+            <button // exempt-ui01: 图下添加评论切换按钮
+              type="button"
+              className={`omx-fp-tool-btn${toolMode === 'comment' ? ' is-active' : ''}`}
+              aria-pressed={toolMode === 'comment'}
+              disabled={!isCompletedImage}
+              onClick={() => setModeExclusive('comment')}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+              <span>{tr('mediaViewer.fullscreen.addComment', '添加评论')}</span>
+            </button>
+          )}
+
+          {toolMode === 'annotate' ? (
+            <>
+              <span className="omx-fp-tool-divider" aria-hidden="true" />
+              <button // exempt-ui01: 自由画笔工具按钮
+                type="button"
+                className={`omx-fp-tool-btn${drawKind === 'freehand' ? ' is-active' : ''}`}
+                aria-pressed={drawKind === 'freehand'}
+                onClick={() => setDrawKind('freehand')}
+              >
+                {tr('mediaViewer.fullscreen.brush', '画笔')}
+              </button>
+              <button // exempt-ui01: 框选矩形工具按钮
+                type="button"
+                className={`omx-fp-tool-btn${drawKind === 'rect' ? ' is-active' : ''}`}
+                aria-pressed={drawKind === 'rect'}
+                onClick={() => setDrawKind('rect')}
+              >
+                {tr('mediaViewer.fullscreen.rect', '框选')}
+              </button>
+              {ANNOTATION_COLORS.map((swatch) => (
+                <button // exempt-ui01: 画笔颜色选择圆点
+                  key={swatch.id}
+                  type="button"
+                  className={`omx-fp-swatch${brushColor === swatch.value ? ' is-active' : ''}`}
+                  style={{ '--fp-swatch-color': `var(${swatch.cssVar})` }}
+                  aria-label={`${swatch.label}色画笔`}
+                  aria-pressed={brushColor === swatch.value}
+                  onClick={() => setBrushColor(swatch.value)}
+                />
+              ))}
+              <button // exempt-ui01: 撤销上一笔按钮
+                type="button"
+                className="omx-fp-tool-btn"
+                disabled={currentStrokes.length === 0}
+                onClick={handleUndoStroke}
+              >
+                {tr('mediaViewer.fullscreen.undo', '撤销')}
+              </button>
+              <button // exempt-ui01: 清空全部涂鸦按钮
+                type="button"
+                className="omx-fp-tool-btn"
+                disabled={currentStrokes.length === 0}
+                onClick={handleClearStrokes}
+              >
+                {tr('mediaViewer.fullscreen.clear', '清空')}
+              </button>
+            </>
+          ) : null}
+
+          {viewModified ? (
+            <>
+              <span className="omx-fp-tool-divider" aria-hidden="true" />
+              <button // exempt-ui01: 还原视角按钮
+                type="button"
+                className="omx-fp-tool-btn"
+                onClick={handleResetZoom}
+              >
+                {tr('mediaViewer.fullscreen.resetView', '还原视角')}
+              </button>
+            </>
+          ) : null}
+        </div>
+
+        <div className="omx-fp-composer-dock">
+          <MediaViewerComposer
+            variant="fullscreen-preview"
+            pinnedPreviewAsset={pinnedPreviewAsset}
+            activeMediaIdOverride={activeItemId}
+            extraPromptHint={compositeResult.tainted ? compositeResult.fallbackHint : ''}
+            onDirectSubmit={handleDirectSubmit}
+            disabled={false}
+            t={t}
+          />
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * 订阅全屏预览状态，仅在 open === true 时挂载对话与 MediaViewerComposer，
+ * 确保未打开期间零多余网络请求与零冷启动开销。
+ */
+export function FullscreenImagePreview({ t }) {
+  const store = getGlobalMediaViewerStore();
+  const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  if (!state.fullscreenPreview?.open) return null;
+  return <FullscreenImagePreviewDialog t={t} />;
+}
+
+export default FullscreenImagePreview;

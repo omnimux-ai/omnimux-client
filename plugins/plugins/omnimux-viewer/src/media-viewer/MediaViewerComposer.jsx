@@ -97,15 +97,27 @@ export function MediaViewerComposer({
   disabled = false,
   externalPrefill = null,
   onExternalPrefillConsumed,
+  variant = 'default',
+  pinnedPreviewAsset = null,
+  activeMediaIdOverride = null,
+  extraPromptHint = '',
   t,
 }) {
+  const isFullscreenPreview = variant === 'fullscreen-preview';
   const store = getGlobalMediaViewerStore();
   const storeState = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const { activeId, mediaList } = storeState;
-  const activeItem = mediaList.find((m) => m.id === activeId) || mediaList[0];
-  const activeItemId = activeItem?.id;
-  const activeItemTitle = activeItem?.title;
-  const activeItemUrl = activeItem?.url;
+  const activeItem = activeMediaIdOverride
+    ? (storeState.fullscreenPreview?.items || []).find((m) => m.id === activeMediaIdOverride)
+      || mediaList.find((m) => m.id === activeMediaIdOverride)
+      || null
+    : (mediaList.find((m) => m.id === activeId) || mediaList[0]);
+  const activeItemId = activeMediaIdOverride || pinnedPreviewAsset?.id || activeItem?.id;
+  const activeItemTitle = pinnedPreviewAsset?.name || pinnedPreviewAsset?.title || activeItem?.title;
+  const activeItemUrl = pinnedPreviewAsset?.url || activeItem?.url;
+  const activeItemMime = pinnedPreviewAsset?.mime || activeItem?.mime;
+  const activeItemLocalPath = pinnedPreviewAsset?.localPath || activeItem?.localPath;
+  const activeItemMarkBadge = pinnedPreviewAsset?.markBadge;
   const mediaAnnotations = storeState.annotationsByMediaId?.[activeItemId] || [];
   const savedAnnotations = useMemo(
     () => mediaAnnotations.filter((a) => a.status === 'saved'),
@@ -328,27 +340,31 @@ export function MediaViewerComposer({
     setPickerOpen(false);
   }, []);
 
-  // 方案 C 双轨打点自适应机制：订阅 savedAnnotations
+  // 方案 C 双轨打点自适应与全屏预览原图绑定机制
   useEffect(() => {
     if (mode !== 'image') return;
     if (!slots || slots.length === 0) return;
 
     const firstSlot = slots[0];
     const key = bucketKey(firstSlot);
+    const shouldPinAsset = savedAnnotations.length > 0 || Boolean(pinnedPreviewAsset?.url);
 
-    if (savedAnnotations.length > 0) {
-      // 1. 画布保存打点时，自动将当前模特原图注入卡槽 Slot 1 并带上「标记 N」角标
-      const badgeText = `标记 ${savedAnnotations.length}`;
+    if (shouldPinAsset) {
+      // 1. 有打点评论或处于全屏预览时，自动将当前预览原图（或涂鸦合成图）注入 Slot 1
+      const badgeText = savedAnnotations.length > 0
+        ? `标记 ${savedAnnotations.length}`
+        : activeItemMarkBadge;
       const expectedId = `canvas-model-${activeItemId || 'default'}`;
       const expectedName = activeItemTitle || '当前原图';
       const rawUrl = activeItemUrl || '';
       const expectedUrl = isAllowedReferenceUrl(rawUrl) ? rawUrl : '';
+      const effectiveUrl = expectedUrl || (isFullscreenPreview && rawUrl.startsWith('blob:') ? rawUrl : '');
 
       const currentBuckets = bucketsRef.current || {};
       const currentList = currentBuckets[key] || [];
       const existingIdx = currentList.findIndex((item) => item.isCanvasModel);
 
-      if (!expectedUrl) {
+      if (!effectiveUrl) {
         // 当 expectedUrl 为空时，若卡槽内存在 isCanvasModel 模特项，不提前 return，而是穿透执行清理将其剔除，防止僵尸模特数据
         if (existingIdx >= 0) {
           const removed = currentList[existingIdx];
@@ -371,7 +387,9 @@ export function MediaViewerComposer({
         if (
           current.id === expectedId &&
           current.name === expectedName &&
-          current.url === expectedUrl &&
+          current.url === effectiveUrl &&
+          current.mime === activeItemMime &&
+          current.localPath === activeItemLocalPath &&
           current.markBadge === badgeText
         ) {
           // 状态未变化，不触发更新
@@ -379,7 +397,7 @@ export function MediaViewerComposer({
           if (
             current.isLocalUpload &&
             current.url?.startsWith('blob:') &&
-            current.url !== expectedUrl &&
+            current.url !== effectiveUrl &&
             current.url !== activeItemUrl &&
             !isUrlReferencedElsewhere(current.url, key, bucketsRef.current)
           ) {
@@ -394,7 +412,9 @@ export function MediaViewerComposer({
               ...list[idx],
               id: expectedId,
               name: expectedName,
-              url: expectedUrl,
+              url: effectiveUrl,
+              ...(activeItemMime ? { mime: activeItemMime } : {}),
+              ...(activeItemLocalPath ? { localPath: activeItemLocalPath } : {}),
               markBadge: badgeText,
             };
             return { ...prev, [key]: next };
@@ -409,7 +429,9 @@ export function MediaViewerComposer({
           const modelAsset = {
             id: expectedId,
             name: expectedName,
-            url: expectedUrl,
+            url: effectiveUrl,
+            ...(activeItemMime ? { mime: activeItemMime } : {}),
+            ...(activeItemLocalPath ? { localPath: activeItemLocalPath } : {}),
             isCanvasModel: true,
             markBadge: badgeText,
             type: 'image',
@@ -437,14 +459,17 @@ export function MediaViewerComposer({
         }
       }
 
-      // 2. 输入框自动同步「标记 1：...；标记 2：...」，保留用户补充描述
-      // 打点独立存在时剔除末尾多余的全角分号
-      const prefix = savedAnnotations.map((a) => `标记 ${a.index}：${a.text}`).join('；');
-      const suffix = userPromptSuffixRef.current;
-      const fullText = suffix ? `${prefix}；${suffix}` : prefix;
-      setPrompt(fullText);
+      if (savedAnnotations.length > 0) {
+        // 2. 输入框自动同步「标记 1：...；标记 2：...」，保留用户补充描述
+        const prefix = savedAnnotations.map((a) => `标记 ${a.index}：${a.text}`).join('；');
+        const suffix = userPromptSuffixRef.current;
+        const fullText = suffix ? `${prefix}；${suffix}` : prefix;
+        setPrompt(fullText);
+      } else {
+        setPrompt(userPromptSuffixRef.current || '');
+      }
     } else {
-      // 清空打点时，原图退槽，输入框打点前缀精准清除
+      // 清空打点且无全屏固定图时，原图退槽，输入框打点前缀精准清除
       const currentList = (bucketsRef.current || {})[key] || [];
       const hasCanvas = currentList.some((item) => item.isCanvasModel);
       if (hasCanvas) {
@@ -463,7 +488,7 @@ export function MediaViewerComposer({
       }
       setPrompt(userPromptSuffixRef.current || '');
     }
-  }, [savedAnnotations, activeItemId, activeItemTitle, activeItemUrl, mode, model?.id, slots, bucketKey]);
+  }, [savedAnnotations, pinnedPreviewAsset, isFullscreenPreview, activeItemId, activeItemTitle, activeItemUrl, activeItemMime, activeItemLocalPath, activeItemMarkBadge, mode, model?.id, slots, bucketKey]);
 
   const videoSlots = useMemo(() => {
     if (mode !== 'video' || !model) return [];
@@ -1105,6 +1130,7 @@ export function MediaViewerComposer({
         assetId: item.assetId,
         ...(item.catalogRef ? { catalogRef: item.catalogRef } : {}),
         file: item.file,
+        ...(item.isCanvasModel ? { isCanvasModel: true } : {}),
         ...(item.mime ? { mime: item.mime } : {}),
         ...(item.localPath ? { localPath: item.localPath } : {}),
       }));
@@ -1117,11 +1143,11 @@ export function MediaViewerComposer({
       return;
     }
     // 服务端只认可消费的地址，不能按 assetId 解析素材（normalize 遇无 URL 行会静默丢弃）。
-    // 因此仅本地 File（提交前物化成 data URL）可豁免地址校验；assetId 不能豁免，
-    // 否则「有 assetId 无 URL」的参考行会被服务端无声吃掉——参考图被忽略且无任何报错。
+    // 因此仅本地 File 与全屏预览自动绑定的 blob: 原图（提交前由 materializeAssetFile 物化成 data URL）可豁免地址校验。
     const hasInvalidFragment = assets.some((a) => {
       if (a.file) return false;
       const url = String(a.url || '');
+      if (a.isCanvasModel && a.type === 'image' && url.startsWith('blob:')) return false;
       return !isAllowedReferenceUrl(a.url) || url.startsWith('blob:');
     });
     if (hasInvalidFragment) {
@@ -1149,6 +1175,9 @@ export function MediaViewerComposer({
         return `[区域重绘 标记${a.index}: 坐标(x: ${x}%, y: ${y}%) 要求: "${safeText}"]`;
       }).join(' ');
       synthesizedPrompt = `${trimmed} ${formattedAnnotations}`;
+    }
+    if (extraPromptHint) {
+      synthesizedPrompt = `${synthesizedPrompt} ${extraPromptHint}`;
     }
 
     const annotationsPayload = savedAnnotations.map((a) => {
@@ -1202,6 +1231,7 @@ export function MediaViewerComposer({
     config.catalogStatus,
     config.catalogError,
     currentOperationId,
+    extraPromptHint,
   ]);
 
   const handleKeyDown = useCallback((e) => {
@@ -1218,8 +1248,9 @@ export function MediaViewerComposer({
   });
 
   return (
-    <div className="omx-mv-composer-outer">
-      {/* 1. 输入框左侧外置垂直胶囊切换器（上图像、下视频，间距 10px，对标图 4） */}
+    <div className={`omx-mv-composer-outer${isFullscreenPreview ? ' omx-mv-composer-outer--fullscreen' : ''}`}>
+      {/* 1. 输入框左侧外置垂直胶囊切换器（上图像、下视频，全屏预览编辑模式下隐藏） */}
+      {!isFullscreenPreview ? (
       <div className="omx-external-mode-rail" role="tablist" aria-label="生成类型切换">
         <button // exempt-ui01: 外置垂直模式切换按钮
           type="button"
@@ -1251,6 +1282,7 @@ export function MediaViewerComposer({
           <span className="omx-external-mode-text">视频</span>
         </button>
       </div>
+      ) : null}
 
       {/* 2. 输入框主卡片容器（捕获粘贴图片/视频/音频进素材卡槽；文本照常走原生粘贴） */}
       <div
@@ -1374,9 +1406,11 @@ export function MediaViewerComposer({
               value={prompt}
               onChange={handlePromptChange}
               onKeyDown={handleKeyDown}
-              placeholder={mode === 'image'
-                ? '描述要生成或修改的画面内容'
-                : '描述要生成的视频画面与动作节奏'}
+              placeholder={isFullscreenPreview
+                ? '描述想对当前图片做的修改'
+                : (mode === 'image'
+                  ? '描述要生成或修改的画面内容'
+                  : '描述要生成的视频画面与动作节奏')}
               rows={2}
               disabled={disabled}
             />

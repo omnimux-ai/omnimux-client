@@ -267,4 +267,17 @@ describe('AttachmentPreviewModal', () => {
       await cleanup();
     }
   });
+
+  it('elevates AttachmentPreviewModal above navigation chrome and routes plain image attachments to fullscreen host', async () => {
+    const { readFileSync } = await import('node:fs');
+    const modalStyles = readFileSync(join(here, 'modalStyles.ts'), 'utf8');
+    const stylesCss = readFileSync(join(here, 'styles.css'), 'utf8');
+    const traySrc = readFileSync(join(here, 'AttachmentTray.tsx'), 'utf8');
+
+    assert.match(modalStyles, /\.omx-att-preview\s*\{[^}]*z-index:\s*2147482400;[^}]*-webkit-app-region:\s*no-drag;/s);
+    assert.match(stylesCss, /\.omx-att-preview\s*\{[^}]*z-index:\s*2147482400;[^}]*-webkit-app-region:\s*no-drag;/s);
+    assert.match(traySrc, /hasFullscreenHost/);
+    assert.match(traySrc, /openFullscreenPreview/);
+    assert.match(traySrc, /hasSideMeta/);
+  });
 });

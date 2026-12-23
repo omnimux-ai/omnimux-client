@@ -14,8 +14,10 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store'
 import { READ_IMAGE_TOOL, classifyPath, formatBytes, type DisplayValue, type ViewerKind } from '../contract.ts'
 import { cardModel, type CardState } from './card-model.ts'
 import type { ViewerKey } from './locales.ts'
@@ -136,7 +138,7 @@ function Lightbox({ src, alt, closeLabel, onClose }: { src: string; alt: string;
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('keydown', onKey) }
   }, [onClose])
-  return (
+  const dialog = (
     // eslint-disable-next-line -- the overlay is a click target by design; Escape and close button cover keyboard and explicit dismissal.
     <div className={`${CSS}-lightbox`} role="dialog" aria-modal="true" aria-label={alt} onClick={onClose}>
       <button // exempt-ui01 bundle-purity contract forbids the value import that dsh-ui-kit needs
@@ -156,6 +158,7 @@ function Lightbox({ src, alt, closeLabel, onClose }: { src: string; alt: string;
       <img className={`${CSS}-lightboxImage`} src={src} alt={alt} />
     </div>
   )
+  return typeof document !== 'undefined' && document.body ? createPortal(dialog, document.body) : dialog
 }
 
 /** The element that plays one file, or the reason there is none. */
@@ -177,6 +180,40 @@ function Viewer({ value, injected, t }: { value: DisplayValue; injected: ViewerC
     retry()
   }, [retry])
 
+  const effectiveSrc = src !== undefined && mediaRetryTick > 0 && value.assetUrl !== undefined
+    ? `${src}${src.includes('?') ? '&' : '?'}r=${mediaRetryTick}`
+    : src
+
+  const handleOpenImage = useCallback(() => {
+    if (value.kind !== 'image' || !effectiveSrc) return
+    const store = getGlobalMediaViewerStore()
+    if (typeof store.hasFullscreenHost === 'function' && store.hasFullscreenHost()) {
+      const workbench = typeof window !== 'undefined' ? (window as { __omnimuxWorkbench?: { getCurrentSessionId?: () => string | undefined } }).__omnimuxWorkbench : undefined
+      let sessionId: string | null = null
+      try {
+        sessionId = workbench?.getCurrentSessionId?.() || null
+      } catch {
+        sessionId = null
+      }
+      store.openFullscreenPreview({
+        item: {
+          id: value.image?.attachmentId ? `att-${value.image.attachmentId}` : `viewer-${value.path}`,
+          url: effectiveSrc,
+          type: 'image',
+          status: 'completed',
+          title: label,
+          mime: value.image?.mediaType || value.mediaType,
+          ...(value.path ? { localPath: value.path } : {}),
+          ...(sessionId ? { sessionId } : {}),
+        },
+        source: 'viewer-card',
+        sessionId,
+      })
+      return
+    }
+    setZoomed(true)
+  }, [value.kind, value.image?.attachmentId, value.image?.mediaType, value.mediaType, value.path, effectiveSrc, label])
+
   if (failed || mediaLoadError) {
     // Native controls are required here: this client bundle admits only react,
     // relative files and type-only imports, so dsh-ui-kit cannot be imported.
@@ -191,19 +228,15 @@ function Viewer({ value, injected, t }: { value: DisplayValue; injected: ViewerC
     return <div className={`${CSS}-note`}>{t(value.kind === 'image' ? 'state.unsupported' : 'state.unavailable')}</div>
   }
 
-  const effectiveSrc = mediaRetryTick > 0 && value.assetUrl !== undefined
-    ? `${src}${src.includes('?') ? '&' : '?'}r=${mediaRetryTick}`
-    : src
-
   switch (value.kind) {
     case 'image':
       return (
         <>
           <button // exempt-ui01 bundle-purity contract forbids the value import that dsh-ui-kit needs
-            type="button" className={`${CSS}-imageButton`} title={t('action.open')} onClick={() => { setZoomed(true) }}>
+            type="button" className={`${CSS}-imageButton`} title={t('action.open')} onClick={handleOpenImage}>
             <img key={mediaRetryTick} className={`${CSS}-image`} src={effectiveSrc} alt={label} loading="lazy" onError={() => { setMediaLoadError(true) }} />
           </button>
-          {zoomed && <Lightbox src={effectiveSrc} alt={label} closeLabel={t('action.close')} onClose={closeZoom} />}
+          {zoomed && effectiveSrc !== undefined && <Lightbox src={effectiveSrc} alt={label} closeLabel={t('action.close')} onClose={closeZoom} />}
         </>
       )
     case 'video':

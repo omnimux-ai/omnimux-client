@@ -42,10 +42,11 @@ export const MODAL_STYLES = `
 .omx-att-preview {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: 2147482400;
   display: grid;
   place-items: center;
   padding: 40px;
+  -webkit-app-region: no-drag;
 }
 .omx-att-preview[hidden] {
   display: none !important;

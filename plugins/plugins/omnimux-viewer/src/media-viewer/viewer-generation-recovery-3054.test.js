@@ -140,21 +140,23 @@ test('local file references normalize once while public HTTP/blob/data URLs rema
   assert.equal(store.getSnapshot().mediaList[0].url, '/omnimux-workflow/api/local-file?path=%2Fvar%2Fcache%2Flegacy.png');
 });
 
-// Execute existing source function bodies, not a duplicate implementation; the real DOM journey is Lead-owned.
+import { materializeAssetFile, submitDirectMediaGeneration } from './direct-submit.js';
+
+// Execute existing shared direct-submit helpers; the real DOM journey is Lead-owned.
 test('FileReader failure creates existing failed-item outlet, preserves draft acknowledgment and submits nothing', async (t) => {
-  const source = await readFile(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf8');
-  const materialSource = source.slice(source.indexOf('const MAX_MATERIALIZE_FILE_SIZE'), source.indexOf('function FailureCard(')).replace('export async function', 'async function');
-  const materialize = new Function('isAllowedReferenceUrl', `${materialSource}; return materializeAssetFile;`)(isAllowedReferenceUrl);
   const previous = globalThis.FileReader;
   globalThis.FileReader = class { readAsDataURL() { this.onerror(new Error('fake FileReader failure')); } };
   t.after(() => { if (previous === undefined) delete globalThis.FileReader; else globalThis.FileReader = previous; });
   const store = createMediaViewerStore();
   let accepted = 0;
   let submitted = 0;
-  const handlerSource = source.slice(source.indexOf('  const handleDirectSubmit ='), source.indexOf('  // 缩放平移'));
-  const submit = new Function('store', 'sessionId', 'materializeAssetFile', 'serializeReferenceAssets', 'describeGenerationFailure', 'runGenerationTask', `${handlerSource}; return handleDirectSubmit;`)(store, 'session', materialize, serializeReferenceAssets, describeGenerationFailure, async () => { submitted += 1; });
   for (const file of [{ size: 10 }, { size: 6 * 1024 * 1024 }]) {
-    await submit({ prompt: 'draft retained', kind: 'image', params: { batch: 1 }, assets: [{ type: 'image', url: 'blob:fake', file }], onAccepted: () => { accepted += 1; } });
+    await submitDirectMediaGeneration({
+      store,
+      sessionId: 'session',
+      payload: { prompt: 'draft retained', kind: 'image', params: { batch: 1 }, assets: [{ type: 'image', url: 'blob:fake', file }], onAccepted: () => { accepted += 1; } },
+      fetchImpl: async () => { submitted += 1; return { ok: true, status: 200, json: async () => ({ ok: true }) }; },
+    });
   }
   assert.equal(accepted, 0);
   assert.equal(submitted, 0);
@@ -170,23 +172,32 @@ test('FileReader failure creates existing failed-item outlet, preserves draft ac
 
 async function composerSubmissionHarness({ materialize } = {}) {
   const composer = await readFile(new URL('./MediaViewerComposer.jsx', import.meta.url), 'utf8');
-  const tab = await readFile(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf8');
+  const directSrc = await readFile(new URL('./direct-submit.js', import.meta.url), 'utf8');
   const body = composer.slice(composer.indexOf('  const handleSend ='), composer.indexOf('  const handleKeyDown ='));
-  const direct = tab.slice(tab.indexOf('  const handleDirectSubmit ='), tab.indexOf('  // 缩放平移'));
-  assert.ok(body.includes('const handleSend =')); assert.ok(direct.includes('const handleDirectSubmit ='));
+  assert.ok(body.includes('const handleSend =')); assert.ok(directSrc.includes('export async function submitDirectMediaGeneration'));
   let release;
   let started;
   const held = new Promise(resolve => { release = resolve; });
   const entered = new Promise(resolve => { started = resolve; });
   const store = createMediaViewerStore();
   const calls = { materialize: 0, runner: [], pending: [] };
-  const submit = new Function('store', 'sessionId', 'materializeAssetFile', 'serializeReferenceAssets',
-    'describeGenerationFailure', 'runGenerationTask', `${direct}; return handleDirectSubmit;`)(store, 'session',
-    async asset => {
-      calls.materialize++; started(); await held;
-      return materialize ? materialize(asset, calls.materialize)
+  const submit = async (payload) => submitDirectMediaGeneration({
+    store,
+    sessionId: 'session',
+    payload,
+    materializeImpl: async (asset) => {
+      calls.materialize++;
+      started();
+      await held;
+      return materialize
+        ? materialize(asset, calls.materialize)
         : { ...asset, url: 'data:image/png;base64,AA==', file: undefined };
-    }, serializeReferenceAssets, describeGenerationFailure, async id => { calls.runner.push(id); });
+    },
+    fetchImpl: async () => {
+      calls.runner.push(store.getSnapshot().mediaList.at(-1)?.id);
+      return { ok: true, status: 200, json: async () => ({ ok: true, mode: 'live', url: 'https://example.test/out.png' }) };
+    },
+  });
   const model = { id: 'fixture', operations: [{ id: 'image_edit', inputs: [
     { type: 'image', role: 'reference', slot: 'reference_image', min: 1, max: 1 },
   ] }] };
@@ -201,6 +212,7 @@ async function composerSubmissionHarness({ materialize } = {}) {
     slots, buckets, bucketKey, savedAnnotations: [], setNotice: message => { throw new Error(message); },
     setPrompt: value => { draft = value; }, setUserPromptSuffix: value => { suffix = value; },
     onDirectSubmit: args => { const pending = submit(args); calls.pending.push(pending); return pending; },
+    extraPromptHint: '',
     makeBucketKey, activeOperation, deriveAdaptiveOperation, operationsOf, slotPlan, isAllowedReferenceUrl, ...refs };
   const render = () => {
     const scope = { ...dependencies, prompt: draft };

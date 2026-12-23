@@ -116,6 +116,33 @@ export function createMediaTailElement(
     void triggerOpenWorkbench(MEDIA_VIEWER_TAB_ID);
   };
 
+  const openImagePreview = (item: DetectedMedia) => {
+    const store = getGlobalMediaViewerStore();
+    if (item.type !== 'video' && typeof store.hasFullscreenHost === 'function' && store.hasFullscreenHost()) {
+      const imageItems = items.filter((entry) => entry && entry.type !== 'video' && entry.url);
+      const savedItems = imageItems.map((entry) => store.addMedia({
+        ...(entry.id ? { id: entry.id } : {}),
+        url: entry.url,
+        type: entry.type,
+        title: entry.title,
+        sessionId: entry.sessionId || currentSessionId(),
+        ...(entry.turn !== undefined ? { turn: entry.turn } : {}),
+        ...(entry.source ? { source: entry.source } : { source: 'chat' }),
+        ...(entry.canonicalKey ? { canonicalKey: entry.canonicalKey } : {}),
+        ...(entry.filename ? { filename: entry.filename } : {}),
+      }));
+      const activeMatch = savedItems.find((entry) => entry.url === item.url) || savedItems[0];
+      const opened = store.openFullscreenPreview({
+        items: savedItems,
+        activeId: activeMatch?.id,
+        source: 'chat-media-tail',
+        sessionId: activeMatch?.sessionId || currentSessionId() || null,
+      });
+      if (opened) return;
+    }
+    openInSidebar(item);
+  };
+
   const buildCardElement = (item: DetectedMedia): HTMLElement => {
     const card = doc.createElement('div');
     card.className = 'omx-chat-media-tail__card';
@@ -148,7 +175,7 @@ export function createMediaTailElement(
 
     card.addEventListener('click', (e) => {
       e.stopPropagation();
-      openInSidebar(item);
+      openImagePreview(item);
     });
 
     card.addEventListener('keydown', (e: KeyboardEvent) => {
@@ -156,7 +183,7 @@ export function createMediaTailElement(
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         e.stopPropagation();
-        openInSidebar(item);
+        openImagePreview(item);
       }
     });
 
@@ -194,14 +221,14 @@ export function createMediaTailElement(
     });
     mainStage.addEventListener('click', (e) => {
       e.stopPropagation();
-      openInSidebar(items[activeIndex]);
+      openImagePreview(items[activeIndex]);
     });
     mainStage.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.target !== mainStage) return;
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         e.stopPropagation();
-        openInSidebar(items[activeIndex]);
+        openImagePreview(items[activeIndex]);
       }
     });
     mainStage.appendChild(canvasBtn);

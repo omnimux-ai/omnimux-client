@@ -101,9 +101,10 @@ const SHEET = `
 .dshview-link:hover { text-decoration: underline; }
 
 .dshview-lightbox {
-  position: fixed; inset: 0; z-index: 2000; display: flex;
+  position: fixed; inset: 0; z-index: 2147482500; display: flex;
   align-items: center; justify-content: center;
   padding: 32px; background: var(--dsw-alias-bg-mask-1); cursor: zoom-out;
+  -webkit-app-region: no-drag;
   animation: dshview-enter var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
 .dshview-lightboxImage {
@@ -111,11 +112,12 @@ const SHEET = `
   animation: dshview-zoom var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
 .dshview-lightboxClose {
-  position: fixed; top: 16px; right: 16px; z-index: 2001;
+  position: fixed; top: 16px; right: 16px; z-index: 2147482501;
   display: inline-flex; align-items: center; justify-content: center;
   width: 32px; height: 32px; padding: 0; border-radius: 999px;
   border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary); font-size: 18px; line-height: 1; cursor: pointer;
+  -webkit-app-region: no-drag;
 }
 .dshview-lightboxClose:hover { background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2)); }
 
