@@ -18,7 +18,7 @@
 验证命令：
 
 - `corepack pnpm --dir plugins --filter omnimux-clip run build`
-- `node --test plugins/plugins/omnimux-clip/src/client/simple-mode-contract.test.js plugins/plugins/omnimux-clip/src/client/simple-mode.e2e.test.js`
+- `node --test plugins/plugins/omnimux-clip/src/client/simple-mode-contract.test.js plugins/plugins/omnimux-clip/src/client/simple-mode.e2e.test.js plugins/plugins/omnimux-clip/src/client/dropped-frame-simple-mode.e2e.test.js`
 - `corepack pnpm --dir plugins --filter omnimux-clip test`
 - `corepack pnpm --dir plugins run verify:dsw-tokens`
 - `corepack pnpm --dir plugins run verify:silent-catch:diff`
@@ -32,7 +32,7 @@
 ### 简易模式下丢帧指示器仍挂载并保持播放计数订阅
 
 - 输入范围：独立与画布共用的 `ProOnlyDroppedFrameIndicator` 组件，配合真实 `DroppedFrameIndicator`、`dropped-frame-indicator-state`、`DroppedFrameCounter` 与 `uiModeStore`，遍历 `enabled ∈ [true, false]` × `droppedFrames ∈ [0, 1, 5, 42]` 全 8 组组合，以及跨标签页 `storage` 事件切回简易模式；真实 Chromium CSS 探针覆盖 `standalone` / `canvas` × `dark` / `light` × `760px` / `390px`。
-- 性质：默认简易模式与切回简易模式（含跨标签页 `storage` 事件）下不挂载 `[data-testid="dropped-frame-indicator"]` 且 `subscribeDroppedFrames` 活跃订阅数为 `0`；专业模式下正常挂载、处于 `[data-clip-pro-only="true"]` 包装节点内、订阅数为 `1`，`data-tone` 与 `dropped-frame-count` 精确匹配 `(enabled, droppedFrames)`；来回切换不覆盖 `useDroppedFrameIndicatorPrefs.getState().enabled`。
-- 属性用例：`plugins/plugins/omnimux-clip/src/client/simple-mode.e2e.test.js`
-- 撤回后失败：临时撤回 `ProOnlyDroppedFrameIndicator` 的 `uiMode !== "pro"` 门控与 `[data-clip-pro-only="true"]` 包装后运行 `node --test plugins/plugins/omnimux-clip/src/client/simple-mode.e2e.test.js`，退出码 1：`AssertionError [ERR_ASSERTION]: simple mode must not mount indicator (enabled=true, drops=0)`（`true !== false`，490ms）。
-- 恢复后通过：恢复修复并重新执行 `corepack pnpm --dir plugins --filter omnimux-clip run build` 后运行 `node --test plugins/plugins/omnimux-clip/src/client/simple-mode-contract.test.js plugins/plugins/omnimux-clip/src/client/simple-mode.e2e.test.js`，退出码 0（10/10 通过，0 skip，1553ms）。
+- 性质：默认简易模式与切回简易模式（含跨标签页 `storage` 事件）下不挂载 `[data-testid="dropped-frame-indicator"]` 且 `subscribeDroppedFrames` 活跃订阅数为 `0`；专业模式下正常挂载、处于 `[data-clip-pro-only="true"]` 包装节点内、订阅数为 `1`，`data-tone` 与 `dropped-frame-count` 精确匹配 `(enabled, droppedFrames)`；来回切换不覆盖 `useDroppedFrameIndicatorPrefs.getState().enabled` 及 `localStorage["openreel-dropped-frame-indicator"]` 原始值；专业模式指示器几何边界落在预览容器四边内。
+- 属性用例：`plugins/plugins/omnimux-clip/src/client/dropped-frame-simple-mode.e2e.test.js`
+- 撤回后失败：临时撤回 `ProOnlyDroppedFrameIndicator` 的 `uiMode !== "pro"` 门控与 `[data-clip-pro-only="true"]` 包装后运行 `node --test plugins/plugins/omnimux-clip/src/client/dropped-frame-simple-mode.e2e.test.js`，退出码 1：`AssertionError [ERR_ASSERTION]: simple mode must not mount indicator (enabled=true, drops=0)`（`true !== false`，391ms）。
+- 恢复后通过：恢复修复并重新执行 `corepack pnpm --dir plugins --filter omnimux-clip run build` 后运行 `node --test plugins/plugins/omnimux-clip/src/client/simple-mode-contract.test.js plugins/plugins/omnimux-clip/src/client/simple-mode.e2e.test.js plugins/plugins/omnimux-clip/src/client/dropped-frame-simple-mode.e2e.test.js`，退出码 0（10/10 通过，0 skip）。
