@@ -887,6 +887,43 @@ cmd_run_build() {
 # ship 在快进之后，remove 在删除之后（正式版本已拉齐时也要补上这一次）。
 # ---------------------------------------------------------------------------
 
+# 插件根目录文档（AGENTS.md / README*.md 等）、docs/、测试目录与测试脚本不进开发版运行时，
+# 兼容单仓（plugins/plugins/<name>/...）与隔离夹具扁平布局（plugins/<name>/...）。
+# skills/、catalog/ 等运行时读取的 Markdown 不在此列。
+WORKTREE_NON_RUNTIME_PLUGIN_PATH_RE='^(plugins/plugins/[^/]+|plugins/[^/]+)/scripts/run-tests\.mjs$|^(plugins/plugins/[^/]+|plugins/[^/]+)/[^/]+\.md$|^(plugins/plugins/[^/]+|plugins/[^/]+)/(docs|tests?|test-support|__tests__)/|\.(test|spec)\.(js|mjs|ts|jsx|tsx|cjs)$'
+
+is_non_runtime_plugin_path() {
+  printf '%s\n' "$1" | grep -qE "${WORKTREE_NON_RUNTIME_PLUGIN_PATH_RE}"
+}
+
+plugin_repo_prefix() {
+  local plugin="$1"
+  if [ -d "${ROOT}/plugins/plugins" ]; then
+    printf 'plugins/plugins/%s\n' "${plugin}"
+  else
+    printf 'plugins/%s\n' "${plugin}"
+  fi
+}
+
+dev_snapshot_path_matches() {
+  local prefix="$1" dev_root="$2" target_ref="$3" repo_path="$4"
+  case "${repo_path}" in
+    "${prefix}/"*) ;;
+    *) return 0 ;;
+  esac
+  local src="${repo_path#${prefix}/}"
+  [ -n "${src}" ] || return 1
+  local dest="${dev_root}/${src}"
+  if git -C "${ROOT}" cat-file -e "${target_ref}:${repo_path}" 2>/dev/null; then
+    [ -f "${dest}" ] || return 1
+    git -C "${ROOT}" show "${target_ref}:${repo_path}" 2>/dev/null | cmp -s - "${dest}" || return 1
+  else
+    # 目标提交里已删除的文件，开发版里也不该还在。
+    [ -e "${dest}" ] && return 1
+  fi
+  return 0
+}
+
 # 开发版里这个插件是否已经包含给定范围的最终内容。
 # 范围可能跨过多次提交：必须拿目标提交的每个改动文件去比，不能只看最新一次。
 # 列不出文件、对不上内容，都算未一致，交给安装。一致才跳过。
@@ -894,47 +931,51 @@ dev_plugin_matches_range() {
   local plugin="$1" base_ref="$2" target_ref="$3"
   local dev_root="${OMNIMUX_DEV_SNAPSHOT:-${HOME}/.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/${plugin}}"
   [ -d "${dev_root}" ] || return 1
+  local prefix
+  prefix="$(plugin_repo_prefix "${plugin}")"
   # 逐次提交看，不能只看两端净差：同一范围里删了又加回来的文件，
   # 净差是空的，开发版却还留着旧内容。
   local commits
   commits="$(git -C "${ROOT}" rev-list --reverse "${base_ref}..${target_ref}" 2>/dev/null || true)"
   [ -n "${commits}" ] || return 1
-  local commit status path old_path src dest touched=0
+  local commit status field1 field2 old_path new_path touched=0
   while IFS= read -r commit; do
     [ -n "${commit}" ] || continue
     local changes
-    changes="$(git -C "${ROOT}" diff-tree --no-commit-id --name-status --find-renames -r -m --first-parent "${commit}" -- "plugins/${plugin}" 2>/dev/null || true)"
+    changes="$(git -C "${ROOT}" diff-tree --no-commit-id --name-status --find-renames -r -m --first-parent "${commit}" -- "${prefix}" 2>/dev/null || true)"
     [ -n "${changes}" ] || continue
-    while IFS=$'\t' read -r status path old_path; do
+    while IFS=$'\t' read -r status field1 field2; do
       [ -n "${status}" ] || continue
-      # This versioned entry is a package-test runner, not a shipped runtime input.
-      if [ "${path}" = "plugins/omnimux/scripts/run-tests.mjs" ]; then
-        case "${status}" in
-          R[0-9]*|C[0-9]*) [ "${old_path}" = "${path}" ] && continue ;;
-          *) continue ;;
-        esac
-      fi
-      touched=1
+      old_path=""
+      new_path=""
       case "${status}" in
-        R[0-9]*|C[0-9]*) ;;
-        *) old_path="" ;;
-      esac
-      [ -n "${path}" ] || return 1
-      src="${path#plugins/${plugin}/}"
-      dest="${dev_root}/${src}"
-      if git -C "${ROOT}" cat-file -e "${target_ref}:${path}" 2>/dev/null; then
-        [ -f "${dest}" ] || return 1
-        git -C "${ROOT}" show "${target_ref}:${path}" 2>/dev/null | cmp -s - "${dest}" || return 1
-      else
-        # 目标提交里已删除的文件，开发版里也不该还在。
-        [ -e "${dest}" ] && return 1
-      fi
-      case "${status}" in
-        R[0-9]*|C[0-9]*)
-          [ -n "${old_path}" ] || return 1
-          [ -e "${dev_root}/${old_path#plugins/${plugin}/}" ] && return 1
+        R[0-9]*)
+          old_path="${field1}"
+          new_path="${field2}"
+          ;;
+        C[0-9]*)
+          new_path="${field2}"
+          ;;
+        *)
+          new_path="${field1}"
           ;;
       esac
+      if [ -n "${old_path}" ] && ! is_non_runtime_plugin_path "${old_path}"; then
+        case "${old_path}" in
+          "${prefix}/"*)
+            touched=1
+            dev_snapshot_path_matches "${prefix}" "${dev_root}" "${target_ref}" "${old_path}" || return 1
+            ;;
+        esac
+      fi
+      if [ -n "${new_path}" ] && ! is_non_runtime_plugin_path "${new_path}"; then
+        case "${new_path}" in
+          "${prefix}/"*)
+            touched=1
+            dev_snapshot_path_matches "${prefix}" "${dev_root}" "${target_ref}" "${new_path}" || return 1
+            ;;
+        esac
+      fi
     done <<< "${changes}"
   done <<< "${commits}"
   [ "${touched}" -eq 1 ] || return 1
@@ -979,7 +1020,7 @@ auto_materialize_and_reload() {
   # 运行时不加载；测试文件（*.test.* 与 tests/、test/、test-support/、__tests__/）同样不进开发版运行时，
   # 两类改动都不物化也不触发重启。skills/、catalog/ 等运行时读取的 Markdown 不在此列。
   local source_paths
-  source_paths="$(printf '%s\n' "${changed_paths}" | grep -vE '^plugins/omnimux/scripts/run-tests\.mjs$|^(plugins/plugins/[^/]+|plugins/[^/]+)/[^/]+\.md$|^(plugins/plugins/[^/]+|plugins/[^/]+)/(docs|tests?|test-support|__tests__)/|\.test\.(js|mjs|ts|jsx|tsx|cjs)$' || true)"
+  source_paths="$(printf '%s\n' "${changed_paths}" | grep -vE "${WORKTREE_NON_RUNTIME_PLUGIN_PATH_RE}" || true)"
   if [ -n "${changed_paths}" ] && [ -z "${source_paths}" ]; then
     MATERIALIZE_STATUS="not-needed"
     say "ℹ️ 本次合入只改了插件文档或测试文件，无需物化。"
