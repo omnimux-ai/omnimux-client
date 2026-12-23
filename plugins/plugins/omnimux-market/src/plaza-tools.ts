@@ -190,7 +190,7 @@ export function createPlazaTools(roots: () => PlazaRoots, loadCatalog: () => Cat
     {
       name: 'plaza_search',
       description:
-        'Search the local OmniMux plaza catalog for experts and expert teams. Default tab is experts. Returns at most 3 cards. Use ONLY when the user explicitly asks to find, browse, choose, or summon an expert or expert team — never call proactively to suggest or guide role selection. Do not use for SkillHub skills (skillhub_search). There is no hub/online merge.',
+        'Search the local OmniMux plaza catalog for experts and expert teams. Default tab is experts. Returns at most 3 cards. Use ONLY when the user explicitly asks to find, browse, choose, switch, or summon an expert or expert team — never call proactively to suggest or guide role selection. Do not use for SkillHub skills (skillhub_search). There is no hub/online merge.',
       parameters: {
         query: { type: 'string', description: 'Keywords (space-separated or a short phrase). Matched as tokens, not as one substring. Optional to browse experts.' },
         tab: { type: 'string', description: 'experts (default). Only expert/team rows are returned.' },
