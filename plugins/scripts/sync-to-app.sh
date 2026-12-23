@@ -9,6 +9,8 @@
 #   plugins/scripts/sync-to-app.sh                     # 默认：构建并同步全部清单插件到 ~/.omnimux-dev
 #   plugins/scripts/sync-to-app.sh omnimux-assets       # 默认：只同步一个插件到 ~/.omnimux-dev
 #   plugins/scripts/sync-to-app.sh --isolated omnimux   # 从最新 origin/main 临时 detached worktree 隔离物化（不依赖主检出状态）
+#   plugins/scripts/sync-to-app.sh --isolated --wait omnimux  # 遇锁自动排队等待（默认 900s，可用 --wait=<秒> 指定）；目标已覆盖则跳过
+#   plugins/scripts/sync-to-app.sh --force omnimux      # 忽略来源 SHA 幂等跳过，强制重新物化
 #   plugins/scripts/sync-to-app.sh --prod               # 同步到正式版 ~/.omnimux
 #   plugins/scripts/sync-to-app.sh --all                # 广播同步到全部受管 Profile (~/.omnimux-dev, ~/.omnimux)
 #   plugins/scripts/sync-to-app.sh --target=dev,prod    # 自定义多目标同步
@@ -38,15 +40,124 @@ usage() {
   exit 1
 }
 
+is_non_negative_number() {
+  node -e 'const s = String(process.argv[1] ?? ""); const v = Number(s); process.exit(/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(s) && Number.isFinite(v) && Number.isFinite(v * 1000) && v >= 0 ? 0 : 1)' "${1:-}" 2>/dev/null
+}
+
+DEFAULT_LOCK_WAIT_SECONDS=900
+LOCK_WAIT_SECONDS=0
+if [ -n "${OMNIMUX_LOCK_WAIT_SECONDS:-}" ]; then
+  if ! is_non_negative_number "$OMNIMUX_LOCK_WAIT_SECONDS"; then
+    echo "❌ sync: OMNIMUX_LOCK_WAIT_SECONDS 必须是非负十进制数（当前: ${OMNIMUX_LOCK_WAIT_SECONDS}）。" >&2
+    exit 1
+  fi
+  LOCK_WAIT_SECONDS="$OMNIMUX_LOCK_WAIT_SECONDS"
+fi
+SYNC_FORCE=0
+if [ "${OMNIMUX_SYNC_FORCE:-0}" = "1" ]; then
+  SYNC_FORCE=1
+fi
+
+# Build JSON payload for profile-lock-archive.py check-sync-source / record-sync-source.
+sync_source_payload_json() {
+  local repo_root="$1" source_sha="$2" allow_unmerged="$3" explicit_scope="$4"
+  shift 4
+  python3 - "$repo_root" "$source_sha" "$allow_unmerged" "$explicit_scope" "$@" <<'PY'
+import json, sys
+repo_root, source_sha, allow_unmerged, explicit_scope = sys.argv[1:5]
+args = sys.argv[5:]
+split = args.index("--")
+profiles = []
+for entry in args[:split]:
+    prof, channel, plugins_csv = entry.split("\t", 2)
+    plugins = [p for p in plugins_csv.split(",") if p]
+    profiles.append({
+        "profile": prof,
+        "releaseChannel": channel,
+        "plugins": plugins,
+        "fullScope": explicit_scope == "0",
+    })
+print(json.dumps({
+    "repoRoot": repo_root,
+    "sourceSha": source_sha,
+    "allowUnmerged": bool(allow_unmerged),
+    "profiles": profiles,
+}))
+PY
+}
+
+# Compute per-profile effective plugin list (mirrors production Alpha/opt-in filtering).
+build_profile_provenance_specs() {
+  local explicit_scope="$1" alpha_csv="$2" requested_csv="$3"
+  shift 3
+  local prof channel effective
+  PROFILE_PROVENANCE_SPECS=()
+  for prof in "$@"; do
+    channel="$(resolve_omnimux_release_channel "$prof")"
+    effective="$(python3 - "$channel" "$explicit_scope" "$alpha_csv" "$requested_csv" <<'PY'
+import sys
+channel, explicit_scope, alpha_csv, requested_csv = sys.argv[1:5]
+alpha = set(p for p in alpha_csv.split(",") if p)
+requested = [p for p in requested_csv.split(",") if p]
+opt_in = {"omnimux-bots", "omnimux-influencer", "omnimux-social", "omnimux-tiktok-selection"}
+out = []
+for name in requested:
+    if channel == "production":
+        if name in alpha:
+            continue
+        if explicit_scope == "0" and name in opt_in:
+            continue
+    out.append(name)
+print(",".join(out))
+PY
+)"
+    PROFILE_PROVENANCE_SPECS+=("${prof}"$'\t'"${channel}"$'\t'"${effective}")
+  done
+}
+
 ISOLATED_REQUESTED=0
 ISOLATED_SKIP_BUILD=0
 MANAGED_REQUESTED=0
 ISOLATED_FORWARD_ARGS=()
+ISO_TARGET_SELECTION=()
+ISO_PLUGINS=()
 if [ "$#" -gt 0 ]; then
-  for arg in "$@"; do
+  _iso_args=("$@")
+  _iso_len="${#_iso_args[@]}"
+  _i=0
+  while [ "$_i" -lt "$_iso_len" ]; do
+    arg="${_iso_args[$_i]}"
     case "$arg" in
       -h|--help) usage ;;
       --isolated) ISOLATED_REQUESTED=1 ;;
+      --no-wait)
+        LOCK_WAIT_SECONDS=0
+        ISOLATED_FORWARD_ARGS+=("$arg")
+        ;;
+      --wait)
+        _next_i=$((_i + 1))
+        if [ "$_next_i" -lt "$_iso_len" ] && is_non_negative_number "${_iso_args[$_next_i]}"; then
+          LOCK_WAIT_SECONDS="${_iso_args[$_next_i]}"
+          ISOLATED_FORWARD_ARGS+=("$arg" "${_iso_args[$_next_i]}")
+          _i="$_next_i"
+        else
+          LOCK_WAIT_SECONDS="$DEFAULT_LOCK_WAIT_SECONDS"
+          ISOLATED_FORWARD_ARGS+=("$arg")
+        fi
+        ;;
+      --wait=*)
+        _wait_val="${arg#--wait=}"
+        if ! is_non_negative_number "$_wait_val"; then
+          echo "❌ sync: --wait 秒数无效（当前: ${_wait_val}）。" >&2
+          exit 1
+        fi
+        LOCK_WAIT_SECONDS="$_wait_val"
+        ISOLATED_FORWARD_ARGS+=("$arg")
+        ;;
+      --force)
+        SYNC_FORCE=1
+        ISOLATED_FORWARD_ARGS+=("$arg")
+        ;;
       --managed-tarball*|--expect-*|--recover-managed-tarball*)
         MANAGED_REQUESTED=1
         ISOLATED_FORWARD_ARGS+=("$arg")
@@ -55,8 +166,44 @@ if [ "$#" -gt 0 ]; then
         ISOLATED_SKIP_BUILD=1
         ISOLATED_FORWARD_ARGS+=("$arg")
         ;;
-      *) ISOLATED_FORWARD_ARGS+=("$arg") ;;
+      --dev|--omnimux-dev)
+        ISO_TARGET_SELECTION+=("dev")
+        ISOLATED_FORWARD_ARGS+=("$arg")
+        ;;
+      --prod|--omnimux)
+        ISO_TARGET_SELECTION+=("prod")
+        ISOLATED_FORWARD_ARGS+=("$arg")
+        ;;
+      --all|--broadcast|--all-profiles)
+        ISO_TARGET_SELECTION+=("all")
+        ISOLATED_FORWARD_ARGS+=("$arg")
+        ;;
+      --target=*|--profile=*)
+        IFS=',' read -ra _iso_parts <<< "${arg#*=}"
+        for _p in ${_iso_parts[@]+"${_iso_parts[@]}"}; do
+          [ -n "$_p" ] && ISO_TARGET_SELECTION+=("$_p")
+        done
+        ISOLATED_FORWARD_ARGS+=("$arg")
+        ;;
+      --target|--profile)
+        _next_i=$((_i + 1))
+        ISOLATED_FORWARD_ARGS+=("$arg")
+        if [ "$_next_i" -lt "$_iso_len" ]; then
+          IFS=',' read -ra _iso_parts <<< "${_iso_args[$_next_i]}"
+          for _p in ${_iso_parts[@]+"${_iso_parts[@]}"}; do
+            [ -n "$_p" ] && ISO_TARGET_SELECTION+=("$_p")
+          done
+          ISOLATED_FORWARD_ARGS+=("${_iso_args[$_next_i]}")
+          _i="$_next_i"
+        fi
+        ;;
+      --*) ISOLATED_FORWARD_ARGS+=("$arg") ;;
+      *)
+        ISO_PLUGINS+=("$arg")
+        ISOLATED_FORWARD_ARGS+=("$arg")
+        ;;
     esac
+    _i=$((_i + 1))
   done
 fi
 
@@ -77,6 +224,77 @@ if [ "$MANAGED_REQUESTED" -eq 1 ]; then
 fi
 
 if [ "$ISOLATED_REQUESTED" -eq 1 ]; then
+  source "$SCRIPT_ROOT/resolve-omnimux-profile.sh"
+  ISO_TARGET_HOMES=()
+  _iso_add_home() {
+    local h="$1" existing
+    if [ "${#ISO_TARGET_HOMES[@]}" -gt 0 ]; then
+      for existing in "${ISO_TARGET_HOMES[@]}"; do
+        [ "$existing" = "$h" ] && return 0
+      done
+    fi
+    ISO_TARGET_HOMES+=("$h")
+  }
+  if [ -n "${OMNIMUX_SYNC_TARGETS:-}" ]; then
+    _iso_cli_targets=(${ISO_TARGET_SELECTION[@]+"${ISO_TARGET_SELECTION[@]}"})
+    ISO_TARGET_SELECTION=()
+    IFS=',' read -ra _iso_env_targets <<< "$OMNIMUX_SYNC_TARGETS"
+    for _t in ${_iso_env_targets[@]+"${_iso_env_targets[@]}"}; do
+      _t="$(normalize_omnimux_sync_target "$_t")"
+      [ -n "$_t" ] && ISO_TARGET_SELECTION+=("$_t")
+    done
+    if [ "${#_iso_cli_targets[@]}" -gt 0 ]; then
+      ISO_TARGET_SELECTION+=("${_iso_cli_targets[@]}")
+    fi
+  fi
+  if [ "${#ISO_TARGET_SELECTION[@]}" -eq 0 ]; then
+    _iso_add_home "$HOME/.omnimux-dev"
+  else
+    for _item in "${ISO_TARGET_SELECTION[@]}"; do
+      _item="$(normalize_omnimux_sync_target "$_item")"
+      case "$_item" in
+        all|broadcast)
+          _iso_add_home "$HOME/.omnimux-dev"
+          _iso_add_home "$HOME/.omnimux"
+          ;;
+        dev|omnimux-dev) _iso_add_home "$HOME/.omnimux-dev" ;;
+        prod|omnimux|omnimux-prod) _iso_add_home "$HOME/.omnimux" ;;
+        /*|"~"|"~/"*)
+          _exp="$(expand_omnimux_sync_target_home "$_item")" || exit 1
+          _iso_add_home "$_exp"
+          ;;
+      esac
+    done
+  fi
+  ISO_TARGET_PROFILES=()
+  if [ "${#ISO_TARGET_HOMES[@]}" -gt 0 ]; then
+    for _home in "${ISO_TARGET_HOMES[@]}"; do
+      _prof="$(resolve_omnimux_profile_dir "$_home")" || exit 1
+      if [ -d "$_prof" ] || [ -d "$_home" ]; then
+        _dup=0
+        if [ "${#ISO_TARGET_PROFILES[@]}" -gt 0 ]; then
+          for _ep in "${ISO_TARGET_PROFILES[@]}"; do
+            [ "$_ep" = "$_prof" ] && { _dup=1; break; }
+          done
+        fi
+        [ "$_dup" -eq 0 ] && ISO_TARGET_PROFILES+=("$_prof")
+      fi
+    done
+  fi
+  ISO_LOCK_WAIT_ARGS=()
+  if node -e 'const v = Number(process.argv[1]); process.exit(Number.isFinite(v) && v > 0 ? 0 : 1)' "$LOCK_WAIT_SECONDS" 2>/dev/null; then
+    ISO_LOCK_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
+  fi
+  if [ "${#ISO_TARGET_PROFILES[@]}" -gt 0 ] && [ -f "$SCRIPT_ROOT/profile-lock-archive.py" ]; then
+    _iso_lock_status=0
+    python3 "$SCRIPT_ROOT/profile-lock-archive.py" check-locks ${ISO_LOCK_WAIT_ARGS[@]+"${ISO_LOCK_WAIT_ARGS[@]}"} "${ISO_TARGET_PROFILES[@]}" || _iso_lock_status=$?
+    if [ "$_iso_lock_status" -eq 10 ]; then
+      exec python3 "$SCRIPT_ROOT/profile-lock-archive.py" lock ${ISO_LOCK_WAIT_ARGS[@]+"${ISO_LOCK_WAIT_ARGS[@]}"} "${ISO_TARGET_PROFILES[@]}" -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+    elif [ "$_iso_lock_status" -ne 0 ]; then
+      exit 4
+    fi
+  fi
+
   if ! git -C "$ROOT" remote 2>/dev/null | grep -qx 'origin'; then
     echo '❌ sync --isolated: 无法找到 origin 远端，拒绝隔离物化。' >&2
     exit 1
@@ -89,6 +307,30 @@ if [ "$ISOLATED_REQUESTED" -eq 1 ]; then
     echo '❌ sync --isolated: 无法解析 origin/main 提交，拒绝隔离物化。' >&2
     exit 1
   }
+
+  # Idempotent skip before creating temp worktree / pnpm install when target already covers origin/main.
+  if [ "$SYNC_FORCE" -eq 0 ] && [ "$ISOLATED_SKIP_BUILD" -eq 0 ] && [ -z "${OMNIMUX_ALLOW_UNMERGED_TARGET:-}" ] && [ "${#ISO_TARGET_PROFILES[@]}" -gt 0 ] && [ -f "$SCRIPT_ROOT/profile-lock-archive.py" ]; then
+    _iso_alpha_csv=""
+    if _iso_alpha_out="$(node "$SCRIPT_ROOT/plugin-lifecycle.mjs" list-alpha-plugins 2>/dev/null)" && [ -n "$_iso_alpha_out" ]; then
+      _iso_alpha_csv="$(printf '%s' "$_iso_alpha_out" | paste -sd, -)"
+      _iso_explicit=0
+      if [ "${#ISO_PLUGINS[@]}" -gt 0 ]; then
+        _iso_explicit=1
+        _iso_req_csv="$(IFS=,; printf '%s' "${ISO_PLUGINS[*]}")"
+      else
+        _iso_req_csv="omnimux,omnimux-analytics,omnimux-assets,omnimux-clip,omnimux-influencer,omnimux-inspiration,omnimux-market,omnimux-products,omnimux-social,omnimux-tiktok-selection,omnimux-video,omnimux-workflow"
+      fi
+      build_profile_provenance_specs "$_iso_explicit" "$_iso_alpha_csv" "$_iso_req_csv" "${ISO_TARGET_PROFILES[@]}"
+      _iso_payload="$(sync_source_payload_json "$ROOT" "$target_commit" "" "$_iso_explicit" "${PROFILE_PROVENANCE_SPECS[@]}" --)"
+      if _iso_check="$(printf '%s' "$_iso_payload" | python3 "$SCRIPT_ROOT/profile-lock-archive.py" check-sync-source 2>/dev/null)"; then
+        if printf '%s' "$_iso_check" | node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync(0,"utf8"));process.exit(d.covered===true?0:1)'; then
+          echo "✓ 跳过重复物化：目标 Profile 已包含 ${target_commit:0:12}（跳过隔离工作树与构建；如需强刷请加 --force）"
+          exit 0
+        fi
+      fi
+    fi
+  fi
+
   iso_parent="$(mktemp -d "${TMPDIR:-/tmp}/omnimux-sync-isolated.XXXXXX")"
   iso_dir="$iso_parent/wt"
   _ISO_CLEANED=0
@@ -180,6 +422,24 @@ while [ $# -gt 0 ]; do
     -h|--help) usage ;;
     --isolated) shift ;;
     --skip-build) SKIP_BUILD=1; shift ;;
+    --no-wait) LOCK_WAIT_SECONDS=0; shift ;;
+    --wait)
+      if [ $# -ge 2 ] && is_non_negative_number "$2"; then
+        LOCK_WAIT_SECONDS="$2"
+        shift 2
+      else
+        LOCK_WAIT_SECONDS="$DEFAULT_LOCK_WAIT_SECONDS"
+        shift
+      fi ;;
+    --wait=*)
+      _wait_val="${1#--wait=}"
+      if ! is_non_negative_number "$_wait_val"; then
+        echo "❌ sync: --wait 秒数无效（当前: ${_wait_val}）。" >&2
+        exit 1
+      fi
+      LOCK_WAIT_SECONDS="$_wait_val"
+      shift ;;
+    --force) SYNC_FORCE=1; shift ;;
     --dev|--omnimux-dev)
       TARGET_SELECTION+=("dev")
       TARGET_FLAGS+=("$1")
@@ -312,11 +572,15 @@ for home_dir in "${TARGET_HOMES[@]}"; do
   fi
 done
 
+LOCK_WAIT_ARGS=()
+if node -e 'const v = Number(process.argv[1]); process.exit(Number.isFinite(v) && v > 0 ? 0 : 1)' "$LOCK_WAIT_SECONDS" 2>/dev/null; then
+  LOCK_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
+fi
 if [ "${#TARGET_PROFILES[@]}" -gt 0 ]; then
   lock_status=0
-  python3 "$SCRIPT_ROOT/profile-lock-archive.py" check-locks "${TARGET_PROFILES[@]}" || lock_status=$?
+  python3 "$SCRIPT_ROOT/profile-lock-archive.py" check-locks ${LOCK_WAIT_ARGS[@]+"${LOCK_WAIT_ARGS[@]}"} "${TARGET_PROFILES[@]}" || lock_status=$?
   if [ "$lock_status" -eq 10 ]; then
-    exec python3 "$SCRIPT_ROOT/profile-lock-archive.py" lock "${TARGET_PROFILES[@]}" -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+    exec python3 "$SCRIPT_ROOT/profile-lock-archive.py" lock ${LOCK_WAIT_ARGS[@]+"${LOCK_WAIT_ARGS[@]}"} "${TARGET_PROFILES[@]}" -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
   elif [ "$lock_status" -ne 0 ]; then
     exit 4
   fi
@@ -707,6 +971,20 @@ assert_dsh_ui_kit_scope_is_ready() {
   echo "  ✓ 命名插件所需受管 dsh-ui-kit 已就绪（未写 shared kit）"
 }
 
+SYNC_SOURCE_SHA="$(git -C "$ROOT" rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)"
+ALPHA_PLUGINS_CSV="${ALPHA_PLUGINS_LABEL// /,}"
+SYNC_PLUGINS_CSV="$(IFS=,; printf '%s' "${SYNC_PLUGINS[*]}")"
+if [ "$SYNC_FORCE" -eq 0 ] && [ "$SKIP_BUILD" -eq 0 ] && [ -z "$unmerged_target" ] && [ "${#TARGET_PROFILES[@]}" -gt 0 ] && [ -n "$SYNC_SOURCE_SHA" ] && [ -f "$SCRIPT_ROOT/profile-lock-archive.py" ]; then
+  build_profile_provenance_specs "$EXPLICIT_PLUGIN_SCOPE" "$ALPHA_PLUGINS_CSV" "$SYNC_PLUGINS_CSV" "${TARGET_PROFILES[@]}"
+  _sync_payload="$(sync_source_payload_json "$ROOT" "$SYNC_SOURCE_SHA" "" "$EXPLICIT_PLUGIN_SCOPE" "${PROFILE_PROVENANCE_SPECS[@]}" --)"
+  if _sync_check="$(printf '%s' "$_sync_payload" | python3 "$SCRIPT_ROOT/profile-lock-archive.py" check-sync-source 2>/dev/null)"; then
+    if printf '%s' "$_sync_check" | node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync(0,"utf8"));process.exit(d.covered===true?0:1)'; then
+      echo "✓ 跳过重复物化：目标 Profile 已包含 ${SYNC_SOURCE_SHA:0:12}（如需强刷请加 --force）"
+      exit 0
+    fi
+  fi
+fi
+
 if [ "$EXPLICIT_PLUGIN_SCOPE" -eq 1 ]; then
   assert_dsh_ui_kit_scope_is_ready
 else
@@ -791,6 +1069,14 @@ if [ "$EXPLICIT_PLUGIN_SCOPE" -eq 1 ]; then
 else
   echo "== 3/3 物化出厂 Agent Presets =="
   "$SCRIPT_ROOT/sync-agent-presets.sh" ${TARGET_FLAGS[@]+"${TARGET_FLAGS[@]}"}
+fi
+
+if [ "$SKIP_BUILD" -eq 0 ] && [ -z "$unmerged_target" ] && [ "${#TARGET_PROFILES[@]}" -gt 0 ] && [ -n "$SYNC_SOURCE_SHA" ] && [ -f "$SCRIPT_ROOT/profile-lock-archive.py" ]; then
+  build_profile_provenance_specs "$EXPLICIT_PLUGIN_SCOPE" "$ALPHA_PLUGINS_CSV" "$SYNC_PLUGINS_CSV" "${TARGET_PROFILES[@]}"
+  _record_payload="$(sync_source_payload_json "$ROOT" "$SYNC_SOURCE_SHA" "" "$EXPLICIT_PLUGIN_SCOPE" "${PROFILE_PROVENANCE_SPECS[@]}" --)"
+  if ! printf '%s' "$_record_payload" | python3 "$SCRIPT_ROOT/profile-lock-archive.py" record-sync-source >/dev/null; then
+    echo "⚠️ 无法写入物化来源记录 .materialize-source.json（物化本身已完成）。" >&2
+  fi
 fi
 
 cat <<EOF

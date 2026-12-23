@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { inspectDevUpgradeLock } from '../../plugins/scripts/dev-upgrade-lock.mjs'
+import { inspectDevUpgradeLock, waitForDevUpgradeLock } from '../../plugins/scripts/dev-upgrade-lock.mjs'
 
 const forkRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // `app/scripts` → two levels up is the repository root; the plugin workspace lives in `<repo>/plugins`.
@@ -87,13 +87,62 @@ function runProfile(args) {
   process.exit(result.status === null ? 1 : result.status)
 }
 
-function restartApp(target = 'prod') {
+function parseWaitSeconds(raw) {
+  const text = String(raw ?? '')
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text)) return null
+  const value = Number(text)
+  if (!Number.isFinite(value) || !Number.isFinite(value * 1000) || value < 0) return null
+  return value
+}
+
+function restartApp(args = []) {
+  const target = args[0] && !args[0].startsWith('-') ? args[0] : 'prod'
+  const extra = args[0] && !args[0].startsWith('-') ? args.slice(1) : args
+  let waitSeconds = 0
+  if (process.env.OMNIMUX_LOCK_WAIT_SECONDS) {
+    const envWait = parseWaitSeconds(process.env.OMNIMUX_LOCK_WAIT_SECONDS)
+    if (envWait === null) die(`OMNIMUX_LOCK_WAIT_SECONDS 无效: ${process.env.OMNIMUX_LOCK_WAIT_SECONDS}`)
+    waitSeconds = envWait
+  }
+  for (let i = 0; i < extra.length; i += 1) {
+    const token = extra[i]
+    if (token === '--no-wait') {
+      waitSeconds = 0
+    } else if (token === '--wait') {
+      const next = extra[i + 1]
+      if (next !== undefined && !next.startsWith('-')) {
+        const parsed = parseWaitSeconds(next)
+        if (parsed === null) die(`--wait 秒数无效: ${next}`)
+        waitSeconds = parsed
+        i += 1
+      } else {
+        waitSeconds = 900
+      }
+    } else if (token.startsWith('--wait=')) {
+      const parsed = parseWaitSeconds(token.slice('--wait='.length))
+      if (parsed === null) die(`--wait 秒数无效: ${token}`)
+      waitSeconds = parsed
+    } else {
+      die(`未知 restart 参数: ${token}`)
+    }
+  }
+
   if (target === 'prod' && (process.env.DSH_AGENT_SESSION || process.env.AGENT_ROLE || process.env.CI)) {
     die('Agent / 非交互式进程禁止强杀生产桌面应用 (/Applications/OmniMux.app)！生产应用重启由用户自主掌控。如需测试请使用: yarn omnimux:restart dev')
   }
 
   if (target === 'dev') {
-    const upgradeLock = inspectDevUpgradeLock()
+    const pollMsRaw = Number(process.env.OMNIMUX_LOCK_POLL_MS || '1000')
+    const pollMs = Number.isFinite(pollMsRaw) && pollMsRaw > 0 ? Math.max(10, Math.min(pollMsRaw, 5000)) : 1000
+    const upgradeLock = waitSeconds > 0
+      ? waitForDevUpgradeLock({
+        waitMs: waitSeconds * 1000,
+        pollMs,
+        onWait: (busy, remaining) => {
+          process.stderr.write(`⏳ 等待共享 Dev 锁释放（剩余上限 ${Math.ceil(remaining / 1000)}s）：${busy.detail}\n`)
+        },
+      })
+      : inspectDevUpgradeLock()
     if (upgradeLock.busy) {
       die(`共享 Dev 正在执行升级事务，禁止重启 Dev：${upgradeLock.detail}`)
     }
@@ -126,9 +175,10 @@ function printHelp() {
 插件源: ${pluginsRoot}
 
 命令:
-  sync [插件...] [--prod] [--skip-build]
+  sync [插件...] [--isolated] [--wait [秒]] [--no-wait] [--force] [--prod] [--skip-build]
                                   build + 物化进 profile（默认进 ~/.omnimux-dev 开发版，--prod 进生产）
-  restart [prod|dev]              手动重启 /Applications/OmniMux.app 或 OmniMux Dev
+  restart [prod|dev] [--wait [秒]] [--no-wait]
+                                  手动重启 /Applications/OmniMux.app 或 OmniMux Dev
   doctor                          三层环境合规自检
   profile rebuild --target dev --app <frozen-candidate.app>
                                   从冻结候选 App 全量重建 Dev Profile 依赖图
@@ -169,7 +219,7 @@ switch (cmd) {
     runProfile(rest)
     break
   case 'restart':
-    restartApp(rest[0] || 'prod')
+    restartApp(rest)
     break
   case 'path':
     requireProduct()

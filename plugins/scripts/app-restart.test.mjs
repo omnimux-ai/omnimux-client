@@ -320,3 +320,43 @@ test('app-restart allows dev target when upgrade control only contains active.js
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test('app-restart waits for active upgrade lock when waitLockMs is set and fails immediately on unsafe lock', () => {
+  const fake = probe({ launchPid: '900' });
+  let checks = 0;
+  let nowOffset = 0;
+  const waited = restartDesktopApp('dev', {
+    run: fake.run,
+    sleep: (ms) => { nowOffset += ms },
+    launch: fake.launch,
+    waitMs: 0,
+    launchWaitMs: 0,
+    waitLockMs: 5000,
+    waitLockPollMs: 100,
+    inspectUpgradeLock: () => {
+      checks += 1;
+      return checks < 3
+        ? { busy: true, reason: 'active-lock', detail: 'Dev profile upgrade' }
+        : { busy: false };
+    },
+  });
+  assert.deepEqual(waited, { ok: true, status: 'launched', pid: '900' });
+  assert.equal(checks, 3);
+  assert.ok(nowOffset >= 200);
+
+  let unsafeChecks = 0;
+  const unsafe = restartDesktopApp('dev', {
+    run: fake.run,
+    sleep: () => { throw new Error('must not sleep on unsafe lock') },
+    launch: fake.launch,
+    waitLockMs: 5000,
+    waitLockPollMs: 100,
+    inspectUpgradeLock: () => {
+      unsafeChecks += 1;
+      return { busy: true, reason: 'unsafe-lock', detail: 'symlink lock' };
+    },
+  });
+  assert.equal(unsafe.ok, false);
+  assert.equal(unsafe.status, 'dev-upgrade-in-progress');
+  assert.equal(unsafeChecks, 1);
+});
