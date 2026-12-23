@@ -860,6 +860,15 @@ export async function spawnFfmpegBuffer({
     }
     return { code: 0, stdout: buf, stderr: String(stderr || '') }
   } catch (error) {
+    if (error instanceof VideoError && (error.code === 'video-canceled' || error.code === 'video-timeout')) {
+      throw error
+    }
+    if (aborted) {
+      throw new VideoError('video-canceled', `'${cmd}' canceled`)
+    }
+    if (timedOut) {
+      throw new VideoError('video-timeout', `'${cmd}' timed out after ${timeoutMs}ms`)
+    }
     if (error instanceof VideoError) throw error
     throw new VideoError('video-ffmpeg-failed', `'${cmd}' failed to run: ${truncateTail(String(error), 800)}`, {
       stderrTail: truncateTail(String(error), 800),
@@ -952,7 +961,13 @@ export async function spawnFfmpegRawPipe({
   const decArgs = ['-hide_banner', '-loglevel', loglevel, '-y', ...applyInputProtocolWhitelist(decodeArgs)]
   const encArgs = ['-hide_banner', '-loglevel', loglevel, '-y', ...applyInputProtocolWhitelist(encodeArgs)]
   const decoder = spawn(cmd, decArgs, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
-  const encoder = spawn(cmd, encArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  let encoder
+  try {
+    encoder = spawn(cmd, encArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  } catch (err) {
+    try { decoder.kill('SIGKILL') } catch { /* already gone */ }
+    throw new VideoError('video-ffmpeg-failed', `'${cmd}' encoder failed to spawn: ${truncateTail(String(err), 800)}`)
+  }
   if (procs) {
     procs.add(decoder)
     procs.add(encoder)
@@ -1030,12 +1045,13 @@ export async function spawnFfmpegRawPipe({
     let fill = 0
     let srcIdx = 0
     let written = 0
+    let encoderClosed = false
     /** @type {Buffer | null} */
     let lastFrame = null
 
     try {
       for await (const rawChunk of decoder.stdout) {
-        if (aborted || timedOut || earlyStoppedDecoder) break
+        if (aborted || timedOut || earlyStoppedDecoder || encoderClosed || pipeError) break
         const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk)
         let cursor = 0
         while (cursor < chunk.length) {
@@ -1050,12 +1066,19 @@ export async function spawnFfmpegRawPipe({
               const snapshot = Buffer.from(frameBuf)
               lastFrame = snapshot
               for (let r = 0; r < count; r += 1) {
-                if (aborted || timedOut) break
+                if (aborted || timedOut || pipeError) break
                 const ok = await writeBufferWithBackpressure(encoder.stdin, snapshot)
-                if (!ok) break
+                if (!ok) {
+                  encoderClosed = true
+                  earlyStoppedDecoder = true
+                  decoder.stdout.pause()
+                  stopProc(decoder, () => decExited)
+                  break
+                }
                 written += 1
               }
             }
+            if (encoderClosed || pipeError) break
             srcIdx += 1
             if (srcIdx > maxNeededFrame) {
               earlyStoppedDecoder = true
@@ -1065,7 +1088,7 @@ export async function spawnFfmpegRawPipe({
             }
           }
         }
-        if (earlyStoppedDecoder) break
+        if (earlyStoppedDecoder || encoderClosed || pipeError) break
       }
     } catch (err) {
       if (!earlyStoppedDecoder && !aborted && !timedOut) {
@@ -1074,10 +1097,13 @@ export async function spawnFfmpegRawPipe({
       }
     }
 
-    if (!aborted && !timedOut && !pipeError && lastFrame !== null) {
+    if (!aborted && !timedOut && !pipeError && !encoderClosed && lastFrame !== null) {
       while (written < frameMap.length && !aborted && !timedOut) {
         const ok = await writeBufferWithBackpressure(encoder.stdin, lastFrame)
-        if (!ok) break
+        if (!ok) {
+          encoderClosed = true
+          break
+        }
         written += 1
       }
     }
@@ -1112,6 +1138,9 @@ export async function spawnFfmpegRawPipe({
       throw new VideoError('video-ffmpeg-failed', `'${cmd}' encoder exited (${encRes.code}): ${truncateTail(detail, 800)}`, {
         stderrTail: truncateTail(detail, 800),
       })
+    }
+    if (written < frameMap.length) {
+      throw new VideoError('video-ffmpeg-failed', `'${cmd}' raw pipe wrote ${written}/${frameMap.length} frames`)
     }
     return { written, sourceFramesRead: srcIdx }
   } finally {

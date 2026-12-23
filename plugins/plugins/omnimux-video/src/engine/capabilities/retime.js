@@ -41,8 +41,8 @@ export function validate(input) {
   }
   if (hasTargetFrames) {
     const v = Number(input.targetFrames)
-    if (!Number.isInteger(v) || v < 1) {
-      throw new VideoError('video-invalid-input', 'targetFrames must be an integer >= 1')
+    if (!Number.isInteger(v) || v < 1 || v > 18000) {
+      throw new VideoError('video-invalid-input', 'targetFrames must be an integer in [1, 18000]')
     }
   }
   const mode = input?.mode ?? (hasImage ? 'still_motion' : 'smooth')
@@ -73,9 +73,21 @@ export function validate(input) {
   for (const key of ['width', 'height']) {
     if (input?.[key] !== undefined && input?.[key] !== null) {
       const v = Number(input[key])
-      if (!Number.isFinite(v) || v <= 0) {
-        throw new VideoError('video-invalid-input', `${key} must be finite > 0`)
+      if (!Number.isFinite(v) || v < 16 || v > 7680) {
+        throw new VideoError('video-invalid-input', `${key} must be finite in [16, 7680]`)
       }
+    }
+  }
+  if (input?.refStartSeconds !== undefined && input?.refStartSeconds !== null) {
+    const v = Number(input.refStartSeconds)
+    if (!Number.isFinite(v) || v < 0) {
+      throw new VideoError('video-invalid-input', 'refStartSeconds must be finite >= 0')
+    }
+  }
+  if (input?.refDurationSeconds !== undefined && input?.refDurationSeconds !== null) {
+    const v = Number(input.refDurationSeconds)
+    if (!Number.isFinite(v) || v <= 0) {
+      throw new VideoError('video-invalid-input', 'refDurationSeconds must be finite > 0')
     }
   }
   for (const key of ['seamTrimHeadFrames', 'seamTrimTailFrames']) {
@@ -215,14 +227,20 @@ export function buildStillMotionArgs(imagePath, {
   const duration = targetFrames / fps
   const oversampleW = even(Math.min(3840, width * 2))
   const oversampleH = even(Math.min(3840, height * 2))
-  const baseZoom = 1 + Math.max(0, -zoomPerSecond * duration) + 0.02 + (Math.abs(panXPerSecond) + Math.abs(panYPerSecond)) * duration
-  const zStep = (baseZoom * zoomPerSecond) / fps
-  const xRate = panXPerSecond * duration
-  const yRate = panYPerSecond * duration
+  const zoomDelta = zoomPerSecond * duration
+  const panNeed = Math.max(Math.abs(panXPerSecond), Math.abs(panYPerSecond)) * duration
+  // Keep start/end zoom >= 1.0 and ensure enough margin for linear panning without hitting edge clamping.
+  const endMargin = Math.min(10, 1.02 + panNeed * 2)
+  const startZoom = Math.min(10, Math.max(endMargin, endMargin - zoomDelta))
+  const endZoom = Math.min(10, Math.max(endMargin, startZoom + zoomDelta))
   const denom = Math.max(1, targetFrames - 1)
-  const zExpr = `max(1.0,${baseZoom.toFixed(5)}+(${zStep.toFixed(6)})*on)`
-  const xExpr = `(iw-iw/zoom)/2+(${xRate.toFixed(5)}*iw)*(on/${denom}-0.5)`
-  const yExpr = `(ih-ih/zoom)/2+(${yRate.toFixed(5)}*ih)*(on/${denom}-0.5)`
+  const zStep = (endZoom - startZoom) / denom
+  const maxPanFractionX = Math.max(0, (1 - 1 / Math.min(startZoom, endZoom)) * 0.5)
+  const xSpan = Math.max(-maxPanFractionX * 2, Math.min(maxPanFractionX * 2, panXPerSecond * duration))
+  const ySpan = Math.max(-maxPanFractionX * 2, Math.min(maxPanFractionX * 2, panYPerSecond * duration))
+  const zExpr = `max(1.0,${startZoom.toFixed(5)}+(${zStep.toFixed(6)})*on)`
+  const xExpr = `(iw-iw/zoom)/2+(${xSpan.toFixed(5)}*iw)*(on/${denom}-0.5)`
+  const yExpr = `(ih-ih/zoom)/2+(${ySpan.toFixed(5)}*ih)*(on/${denom}-0.5)`
   const vf = [
     `scale=${oversampleW}:${oversampleH}:force_original_aspect_ratio=increase`,
     `crop=${oversampleW}:${oversampleH}`,
@@ -343,7 +361,7 @@ export async function execute(input, ctx) {
       const refDurationSeconds = input.refDurationSeconds !== undefined && input.refDurationSeconds !== null
         ? Number(input.refDurationSeconds)
         : targetSeconds
-      const analysisH = Math.max(16, Math.round((96 * height) / Math.max(1, width)))
+      const analysisH = Math.max(16, Math.min(192, Math.round((96 * height) / Math.max(1, width))))
       const refFrames = await decodeSmallFrames(localRef, {
         width: 96,
         height: analysisH,

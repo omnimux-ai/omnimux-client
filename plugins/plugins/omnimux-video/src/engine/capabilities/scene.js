@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { VideoError } from '../../errors.js'
+import { DEFAULT_MAX_RAW_STDOUT_BYTES } from '../ffmpeg.js'
 import { resolveInputPath } from '../remote-media.js'
 import {
   computeThumbDims,
@@ -140,20 +141,28 @@ export async function execute(input, ctx) {
 
   const analysisFps = Math.min(info.fps > 0 ? info.fps : 30, 30)
   const { width, height } = computeThumbDims(info.width, info.height, 96, 'width')
+  const frameBytes = width * height * 3
+  const maxBudgetFrames = Math.min(DEFAULT_MAX_ADAPTIVE_FRAMES, Math.floor(DEFAULT_MAX_RAW_STDOUT_BYTES / Math.max(1, frameBytes)))
+  const estimatedFrames = Math.ceil((info.duration || 0) * analysisFps)
+  if (estimatedFrames > maxBudgetFrames) {
+    return runLegacySceneDetect(input, videoUrl, ctx, ['adaptive-frame-budget-cap'])
+  }
+
   const frames = await decodeSmallFrames(videoUrl, {
     width,
     height,
     fps: analysisFps,
-    maxFrames: DEFAULT_MAX_ADAPTIVE_FRAMES,
+    maxFrames: maxBudgetFrames,
     pixFmt: 'rgb24',
   }, ctx)
 
-  const adaptiveThreshold = input?.threshold !== undefined && input?.threshold !== null
-    ? thresholdOf(input)
-    : DEFAULT_ADAPTIVE_THRESHOLD
+  const rawThreshold = input?.threshold !== undefined && input?.threshold !== null ? Number(input.threshold) : NaN
+  const adaptiveThreshold = Number.isFinite(rawThreshold) && rawThreshold >= 0 ? rawThreshold : DEFAULT_ADAPTIVE_THRESHOLD
+  const rawMinShot = input?.minShotSeconds !== undefined && input?.minShotSeconds !== null ? Number(input.minShotSeconds) : NaN
+  const minShotSeconds = Number.isFinite(rawMinShot) && rawMinShot >= 0 ? rawMinShot : 0.35
   const { cuts, shots } = detectAdaptiveCuts(frames, width, height, analysisFps, {
     threshold: adaptiveThreshold,
-    minShotSeconds: input?.minShotSeconds !== undefined ? Number(input.minShotSeconds) : 0.35,
+    minShotSeconds,
     detectDissolves: input?.detectDissolves !== false,
     detectFades: input?.detectFades !== false,
     detectJumpCuts: input?.detectJumpCuts !== false,

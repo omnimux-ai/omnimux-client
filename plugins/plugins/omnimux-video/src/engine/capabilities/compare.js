@@ -34,12 +34,24 @@ export function validate(input) {
   if (!VALID_DURATION_MODES.has(durationMode)) {
     throw new VideoError('video-invalid-input', 'durationMode must be "shortest" or "longest"')
   }
-  for (const key of ['height', 'width', 'fps', 'maxDurationSeconds']) {
+  for (const key of ['height', 'width']) {
     if (input?.[key] !== undefined && input?.[key] !== null) {
       const v = Number(input[key])
-      if (!Number.isFinite(v) || v <= 0) {
-        throw new VideoError('video-invalid-input', `${key} must be finite > 0`)
+      if (!Number.isFinite(v) || v < 16 || v > 7680) {
+        throw new VideoError('video-invalid-input', `${key} must be finite in [16, 7680]`)
       }
+    }
+  }
+  if (input?.fps !== undefined && input?.fps !== null) {
+    const v = Number(input.fps)
+    if (!Number.isFinite(v) || v < 1 || v > 120) {
+      throw new VideoError('video-invalid-input', 'fps must be finite in [1, 120]')
+    }
+  }
+  if (input?.maxDurationSeconds !== undefined && input?.maxDurationSeconds !== null) {
+    const v = Number(input.maxDurationSeconds)
+    if (!Number.isFinite(v) || v <= 0) {
+      throw new VideoError('video-invalid-input', 'maxDurationSeconds must be finite > 0')
     }
   }
 }
@@ -51,23 +63,26 @@ export function sanitizeCompareLabel(label, fallback) {
   return (cleaned || fallback).slice(0, 32)
 }
 
-/** Escape label text for FFmpeg `drawtext=text='...'`. */
+/**
+ * Escape label text for FFmpeg `drawtext=text='...':expansion=none` inside a single-quoted
+ * filtergraph literal (`av_get_token` does not treat `\` as escaping `'`, so quotes must close,
+ * insert `\'`, and reopen with extra backslash escaping for option parsing).
+ */
 export function escapeDrawtextText(text) {
   return String(text)
-    .replace(/\\/g, '\\\\')
-    .replace(/'/g, "\\'")
+    .replace(/\\/g, '\\\\\\\\')
     .replace(/:/g, '\\:')
-    .replace(/%/g, '\\%')
     .replace(/,/g, '\\,')
     .replace(/;/g, '\\;')
     .replace(/\[/g, '\\[')
     .replace(/\]/g, '\\]')
+    .replace(/'/g, "'\\\\\\''")
 }
 
 /** True when FFmpeg failed because `drawtext` / libfreetype is unavailable. */
 export function isDrawtextMissing(error) {
   const text = `${String(error?.message ?? '')} ${String(error?.stderrTail ?? '')}`
-  return /No such filter:\s*'drawtext'|Filter not found|drawtext.*not found|freetype/i.test(text)
+  return /No such filter:\s*'drawtext'|Error initializing filter 'drawtext'|Filter not found/i.test(text)
 }
 
 /**
@@ -90,10 +105,10 @@ export function buildCompareArgs(originalPath, remakePath, {
   const scaleB = layout === 'top_bottom' ? `scale=${even(width)}:-2` : `scale=-2:${even(height)}`
   const stackFilter = layout === 'top_bottom' ? 'vstack=inputs=2' : 'hstack=inputs=2'
   const labelA = showLabels
-    ? `,drawtext=text='${escapeDrawtextText(sanitizeCompareLabel(originalLabel, 'original'))}':x=10:y=10:fontcolor=white:box=1:boxcolor=black@0.5`
+    ? `,drawtext=text='${escapeDrawtextText(sanitizeCompareLabel(originalLabel, 'original'))}':expansion=none:x=10:y=10:fontcolor=white:box=1:boxcolor=black@0.5`
     : ''
   const labelB = showLabels
-    ? `,drawtext=text='${escapeDrawtextText(sanitizeCompareLabel(remakeLabel, 'remake'))}':x=10:y=10:fontcolor=white:box=1:boxcolor=black@0.5`
+    ? `,drawtext=text='${escapeDrawtextText(sanitizeCompareLabel(remakeLabel, 'remake'))}':expansion=none:x=10:y=10:fontcolor=white:box=1:boxcolor=black@0.5`
     : ''
   const padPart = durationMode === 'longest' && durationSeconds > 0
     ? `,tpad=stop_mode=clone:stop_duration=${(durationSeconds + 0.5).toFixed(3)},trim=duration=${durationSeconds.toFixed(6)},setpts=PTS-STARTPTS`
@@ -175,7 +190,9 @@ export async function execute(input, ctx) {
         dest: ctx.dest,
       }))
     } catch (error) {
-      if (!isDrawtextMissing(error)) throw error
+      if ((error instanceof VideoError && (error.code === 'video-canceled' || error.code === 'video-timeout')) || !isDrawtextMissing(error)) {
+        throw error
+      }
       degraded.push('drawtext-missing')
       labelsApplied = false
       await ctx.runFfmpeg(buildCompareArgs(localOrig, localRemake, {

@@ -328,8 +328,12 @@ test('validate_video_replication_plan enforces swaps/adapt, clean/redrawn refs, 
     2,
   )
   assert.equal(
-    mod.lintPromptForModel('Crisp image 1080p and image 4K output with video 2x replay.', { refImageCount: 1, refVideoCount: 1 }).errors.some((e) => e.code === 'prompt-ref-index-out-of-bounds'),
+    mod.lintPromptForModel('Crisp image 1080p, image 4K60, image 2,000px and video 1080p60 / video 2x replay.', { refImageCount: 1, refVideoCount: 1 }).errors.some((e) => e.code === 'prompt-ref-index-out-of-bounds'),
     false,
+  )
+  assert.equal(
+    mod.lintPromptForModel('按@参考图片3：保持构图，并对齐@参考视频2: 运镜', { refImageCount: 2, refVideoCount: 1 }).errors.filter((e) => e.code === 'prompt-ref-index-out-of-bounds').length,
+    2,
   )
   assert.equal(
     mod.lintPromptForModel('按参考图片3保持构图，并对齐参考视频2运镜', { refImageCount: 2, refVideoCount: 1 }).errors.filter((e) => e.code === 'prompt-ref-index-out-of-bounds').length,

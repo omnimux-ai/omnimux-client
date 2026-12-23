@@ -1056,10 +1056,11 @@ test('compare: validate, label sanitization, args, and drawtext-missing fallback
   assert.throws(() => compare.validate({ originalUrl: '/a.mp4' }), VideoError)
   assert.throws(() => compare.validate({ originalUrl: '/a.mp4', remakeUrl: '/b.mp4', layout: 'grid' }), VideoError)
   assert.equal(compare.sanitizeCompareLabel('hi\n\tthere', 'orig'), 'hi there')
-  assert.ok(compare.escapeDrawtextText("a:b'c%d").includes("\\:"))
-  assert.ok(compare.escapeDrawtextText("a:b'c%d").includes("\\%"))
+  assert.ok(compare.escapeDrawtextText("a:b'c%d").includes('\\:'))
+  assert.ok(compare.escapeDrawtextText("a:b'c%d").includes("'\\\\\\''"))
 
   const side = compare.buildCompareArgs('/a.mp4', '/b.mp4', { layout: 'side_by_side', height: 480, audioSource: 'remake', dest: '/c.mp4' })
+  assert.ok(side.join(' ').includes('expansion=none'))
   assert.ok(side.join(' ').includes('hstack=inputs=2'))
   assert.ok(side.join(' ').includes('1:a?'))
   const top = compare.buildCompareArgs('/a.mp4', '/b.mp4', { layout: 'top_bottom', width: 360, audioSource: 'none', dest: '/c.mp4' })
@@ -1132,6 +1133,20 @@ test('scene: adaptive detector returns cuts/shots/scenes and falls back on durat
   assert.equal(adaptiveOut.result.count, 1)
   assert.equal(adaptiveOut.result.shotCount, 2)
   assert.equal(isLosslessJson(adaptiveOut), true)
+
+  // Portrait 9:16 video > ~90s exceeds 128 MiB raw budget at 30fps and must fall back cleanly instead of throwing
+  const budgetOut = await scene.execute(
+    { videoUrl: '/portrait-long.mp4', maxAdaptiveDurationSeconds: 300, extractFrames: false },
+    {
+      dest: '/frames',
+      addFile() {},
+      runFprobe: async () => JSON.stringify({ streams: [{ codec_type: 'video', width: 1080, height: 1920, r_frame_rate: '30/1', duration: '120' }] }),
+      runFfmpegRaw: async () => { throw new Error('must not decode raw above 128 MiB budget') },
+      runFfmpeg: async () => ({ stderr: 'pts_time:10.0\n' }),
+    },
+  )
+  assert.equal(budgetOut.result.detector, 'ffmpeg')
+  assert.deepEqual(budgetOut.result.degraded, ['adaptive-frame-budget-cap'])
 })
 
 // ---------------------------------------------------------------------------

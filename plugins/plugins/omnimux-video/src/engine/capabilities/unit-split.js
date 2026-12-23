@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { VideoError } from '../../errors.js'
+import { DEFAULT_MAX_RAW_STDOUT_BYTES } from '../ffmpeg.js'
 import { resolveInputPath } from '../remote-media.js'
 import {
   computeStructVec,
@@ -103,13 +104,29 @@ export function validate(input) {
  */
 export function resolvePlannedWeights(shots) {
   const n = shots.length
-  const hasExplicitBounds = shots.every((s) => s.startSeconds !== null && s.endSeconds !== null)
+  const hasExplicitBounds = shots.every((s) => s.startSeconds !== null && s.endSeconds !== null && s.endSeconds > s.startSeconds)
   if (hasExplicitBounds) {
-    const u0 = shots[0].startSeconds
-    const span = Math.max(0.1, shots[n - 1].endSeconds - u0)
+    const ordered = shots.every((s, idx) => idx === 0 || s.startSeconds >= shots[idx - 1].startSeconds)
+    if (ordered) {
+      const u0 = shots[0].startSeconds
+      const maxEnd = Math.max(...shots.map((s) => s.endSeconds))
+      const span = Math.max(0.1, maxEnd - u0)
+      return {
+        refMid: shots.map((s) => (0.5 * (s.startSeconds + s.endSeconds) - u0) / span),
+        refDur: shots.map((s) => Math.max(0.02, (s.endSeconds - s.startSeconds) / span)),
+      }
+    }
+    const durs = shots.map((s) => s.endSeconds - s.startSeconds)
+    const total = durs.reduce((acc, v) => acc + v, 0) || 1
+    let cursor = 0
     return {
-      refMid: shots.map((s) => (0.5 * (s.startSeconds + s.endSeconds) - u0) / span),
-      refDur: shots.map((s) => Math.max(0.02, (s.endSeconds - s.startSeconds) / span)),
+      refMid: durs.map((d) => {
+        const w = d / total
+        const mid = cursor + w * 0.5
+        cursor += w
+        return mid
+      }),
+      refDur: durs.map((d) => Math.max(0.02, d / total)),
     }
   }
   const hasDurations = shots.every((s) => s.durationSeconds !== null && s.durationSeconds > 0)
@@ -203,33 +220,112 @@ export async function execute(input, ctx) {
   const info = await probeVideoStream(videoUrl, ctx)
   const fps = info.fps > 0 ? info.fps : 24
   const { width, height } = computeThumbDims(info.width, info.height, 96, 'short')
+  const frameBytes = width * height * 3
+  const maxBudgetFrames = Math.min(DEFAULT_MAX_ANALYSIS_FRAMES, Math.floor(DEFAULT_MAX_RAW_STDOUT_BYTES / Math.max(1, frameBytes)))
   const durationSeconds = trimToSeconds !== null ? trimToSeconds : undefined
+  const effectiveDurationSec = trimToSeconds !== null
+    ? (info.duration > 0 ? Math.min(info.duration, trimToSeconds) : trimToSeconds)
+    : (info.duration > 0 ? info.duration : (info.nbFrames > 0 ? info.nbFrames / fps : 0))
+
+  const degraded = []
+  let analysisFps = fps
+  if (effectiveDurationSec > 0 && Math.ceil(effectiveDurationSec * fps) > maxBudgetFrames) {
+    const downFps = Math.floor(maxBudgetFrames / effectiveDurationSec)
+    if (downFps < 2) {
+      if (fallback === 'none') {
+        throw new VideoError(
+          'video-unit-split-failed',
+          `clip duration ${effectiveDurationSec.toFixed(1)}s exceeds frame analysis budget (${maxBudgetFrames} frames)`,
+        )
+      }
+      const totalFallbackFrames = Math.max(shots.length, info.nbFrames > 0 ? info.nbFrames : Math.round(effectiveDurationSec * fps))
+      const { refDur } = resolvePlannedWeights(shots)
+      const spans = buildProportionalSpans(totalFallbackFrames, refDur)
+      const round3 = (v) => Math.round(v * 1000) / 1000
+      const files = []
+      const shotMeta = []
+      for (let i = 0; i < spans.length; i += 1) {
+        const span = spans[i]
+        const out = join(ctx.dest, shotFilename(i + 1))
+        ctx.addFile(out)
+        await ctx.runFfmpeg(buildUnitShotArgs(videoUrl, {
+          startFrame: span.startFrame,
+          endFrame: span.endFrame,
+          fps,
+          keepAudio,
+          hasAudio: info.hasAudio,
+          dest: out,
+        }))
+        const durationSec = round3((span.endFrame - span.startFrame) / fps)
+        files.push({
+          path: out,
+          kind: 'video',
+          meta: { index: i + 1, startFrame: span.startFrame, endFrame: span.endFrame, durationSeconds: durationSec },
+        })
+        shotMeta.push({
+          index: i + 1,
+          path: out,
+          startFrame: span.startFrame,
+          endFrame: span.endFrame,
+          startSeconds: round3(span.startFrame / fps),
+          endSeconds: round3(span.endFrame / fps),
+          durationSeconds: durationSec,
+          trimmedEdgeGlitch: false,
+          pieceCount: 1,
+        })
+      }
+      return {
+        files,
+        result: {
+          splitMode: 'proportional-fallback',
+          fps: round3(fps),
+          totalFrames: totalFallbackFrames,
+          effectiveFrames: totalFallbackFrames,
+          detectedCuts: [],
+          shots: shotMeta,
+          segmentCount: files.length,
+          degraded: ['analysis-frame-cap'],
+        },
+      }
+    }
+    analysisFps = downFps
+    degraded.push('analysis-fps-downsampled')
+  }
+
   const maxFrames = trimToSeconds !== null
-    ? Math.min(DEFAULT_MAX_ANALYSIS_FRAMES, Math.max(shots.length * 4, Math.round(trimToSeconds * fps)))
-    : DEFAULT_MAX_ANALYSIS_FRAMES
+    ? Math.min(maxBudgetFrames, Math.max(shots.length * 4, Math.round(trimToSeconds * analysisFps)))
+    : maxBudgetFrames
 
   const frames = await decodeSmallFrames(videoUrl, {
     width,
     height,
+    ...(analysisFps !== fps ? { fps: analysisFps } : {}),
     durationSeconds,
     maxFrames,
     pixFmt: 'rgb24',
   }, ctx)
 
-  const effectiveFrames = frames.length
-  const totalFrames = info.nbFrames > 0 ? info.nbFrames : effectiveFrames
-  if (effectiveFrames < shots.length) {
-    throw new VideoError('video-unit-split-failed', `decoded only ${effectiveFrames} frames for ${shots.length} shots`)
+  const effectiveAnalysisFrames = frames.length
+  const totalFrames = info.nbFrames > 0 ? info.nbFrames : Math.round(effectiveAnalysisFrames * (fps / analysisFps))
+  if (effectiveAnalysisFrames < shots.length) {
+    throw new VideoError('video-unit-split-failed', `decoded only ${effectiveAnalysisFrames} frames for ${shots.length} shots`)
   }
+  const frameScale = fps / analysisFps
+  const mapToSrc = (f) => Math.round(f * frameScale)
+  const effectiveSrcFrames = analysisFps === fps
+    ? effectiveAnalysisFrames
+    : Math.max(shots.length, Math.min(totalFrames, mapToSrc(effectiveAnalysisFrames)))
 
   const { refMid, refDur } = resolvePlannedWeights(shots)
-  const cuts = findUnitCuts(frames, width, height, fps, shots.length - 1, { minCutGapSeconds })
-  const degraded = []
+  const rawCuts = findUnitCuts(frames, width, height, analysisFps, shots.length - 1, { minCutGapSeconds })
+  const cuts = analysisFps === fps
+    ? rawCuts
+    : rawCuts.map((c) => ({ ...c, frame: mapToSrc(c.frame) }))
   let splitMode = 'pixel-cuts'
   let spans = null
 
-  if (cuts.length >= shots.length - 1) {
-    const bounds = [0, ...cuts.map((c) => c.frame), effectiveFrames]
+  if (rawCuts.length >= shots.length - 1) {
+    const bounds = [0, ...rawCuts.map((c) => c.frame), effectiveAnalysisFrames]
     /** @type {Array<[number, number]>} */
     const pieces = []
     for (let i = 0; i < bounds.length - 1; i += 1) {
@@ -237,8 +333,8 @@ export async function execute(input, ctx) {
     }
     if (pieces.length === shots.length) {
       spans = pieces.map(([startFrame, endFrame]) => ({
-        startFrame,
-        endFrame,
+        startFrame: mapToSrc(startFrame),
+        endFrame: endFrame === effectiveAnalysisFrames ? effectiveSrcFrames : mapToSrc(endFrame),
         trimmedEdgeGlitch: false,
         pieceCount: 1,
       }))
@@ -261,14 +357,21 @@ export async function execute(input, ctx) {
             pixFmt: 'rgb24',
           }, ctx)
           refVecs.push(refFrames[0] ? computeStructVec(rgbToGray(refFrames[0], width, height), width, height, 24) : null)
-        } catch {
+        } catch (error) {
+          if (error instanceof VideoError && (error.code === 'video-canceled' || error.code === 'video-timeout')) {
+            throw error
+          }
           refVecs.push(null)
         }
       }
       const groups = groupUnitPieces(pieces, shots.length, refMid, refDur, refVecs, pieceVecs)
       if (groups) {
-        const glitchFrames = Math.max(3, Math.round(glitchEdgeSeconds * fps))
-        spans = trimEdgeGlitches(groups, glitchFrames)
+        const glitchFrames = Math.max(3, Math.round(glitchEdgeSeconds * analysisFps))
+        spans = trimEdgeGlitches(groups, glitchFrames).map((sp) => ({
+          ...sp,
+          startFrame: mapToSrc(sp.startFrame),
+          endFrame: sp.endFrame === effectiveAnalysisFrames ? effectiveSrcFrames : mapToSrc(sp.endFrame),
+        }))
       }
     }
   }
@@ -282,7 +385,7 @@ export async function execute(input, ctx) {
     }
     splitMode = 'proportional-fallback'
     degraded.push('insufficient-pixel-cuts')
-    spans = buildProportionalSpans(effectiveFrames, refDur)
+    spans = buildProportionalSpans(effectiveSrcFrames, refDur)
   }
 
   const round3 = (v) => Math.round(v * 1000) / 1000
@@ -327,7 +430,7 @@ export async function execute(input, ctx) {
       splitMode,
       fps: round3(fps),
       totalFrames,
-      effectiveFrames,
+      effectiveFrames: effectiveSrcFrames,
       detectedCuts: cuts,
       shots: shotMeta,
       segmentCount: files.length,

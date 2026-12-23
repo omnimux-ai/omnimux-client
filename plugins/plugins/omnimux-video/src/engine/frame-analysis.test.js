@@ -190,7 +190,42 @@ test('frame-analysis: detectAdaptiveCuts catches hard cuts, same-luma flat flips
   ], w, h, fps)
   assert.equal(jumpRes.cuts.length, 1, `expected 1 jump cut, got ${JSON.stringify(jumpRes.cuts)}`)
   assert.equal(jumpRes.cuts[0].kind, 'jump')
+
+  // 7) Hard cut immediately before a fade-out must NOT be swallowed by fade ramp merging
+  const brightScene = solidFrame(w, h, 220, 220, 220)
+  const midScene = solidFrame(w, h, 100, 100, 100)
+  const cutBeforeFade = [
+    ...Array.from({ length: 12 }, () => brightScene),
+    midScene,
+    solidFrame(w, h, 70, 70, 70),
+    solidFrame(w, h, 40, 40, 40),
+    solidFrame(w, h, 15, 15, 15),
+    black,
+    black,
+    black,
+    ...Array.from({ length: 8 }, () => chkB),
+  ]
+  const cutFadeRes = detectAdaptiveCuts(cutBeforeFade, w, h, fps)
+  assert.ok(cutFadeRes.cuts.some((c) => c.frame === 12 && c.kind === 'cut'), `expected hard cut at 12 preserved, got ${JSON.stringify(cutFadeRes.cuts)}`)
+  assert.ok(cutFadeRes.cuts.some((c) => c.kind === 'fade'), `expected fade boundary preserved, got ${JSON.stringify(cutFadeRes.cuts)}`)
+
+  // 8) computeWarpMap clamps r <= 3 even when maxSpeedup > 3
+  const rC = computeBlockMotionCurve(makeMotionSeqForWarp(16, 4), 24, 16)
+  const gC = computeBlockMotionCurve(makeMotionSeqForWarp(32, 12), 24, 16)
+  const fastWarp = computeWarpMap(rC, gC, { maxSpeedup: 5 })
+  assert.ok(Array.isArray(fastWarp) && fastWarp.length === 16)
 })
+
+function makeMotionSeqForWarp(len, burstAt) {
+  const seq = []
+  for (let i = 0; i < len; i += 1) {
+    const box = i >= burstAt && i < burstAt + 3
+      ? { x0: 4 + (i - burstAt) * 4, y0: 4, x1: 10 + (i - burstAt) * 4, y1: 12 }
+      : { x0: 2, y0: 4, x1: 8, y1: 12 }
+    seq.push(rgbToGray(boxFrame(24, 16, [20, 20, 20], [220, 220, 220], box), 24, 16))
+  }
+  return seq
+}
 
 test('frame-analysis: findUnitCuts, groupUnitPieces, and trimEdgeGlitches', () => {
   const w = 24

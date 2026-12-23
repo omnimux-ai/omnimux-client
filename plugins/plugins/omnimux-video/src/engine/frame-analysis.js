@@ -41,6 +41,7 @@ export async function probeVideoStream(localPath, ctx) {
     'stream=codec_type,width,height,r_frame_rate,avg_frame_rate,duration,nb_frames:format=duration',
     '-of',
     'json',
+    '-i',
     String(localPath),
   ])
   let info = {}
@@ -484,7 +485,8 @@ export function computeWarpMap(
   }
   if (!refHas || !genHas) return null
 
-  const r = Math.max(1 / maxSlowdown, Math.min(maxSpeedup, m / n))
+  // Clamp r to the DP step ceiling (3) so end is always reachable even when maxSpeedup > 3.
+  const r = Math.max(1 / maxSlowdown, Math.min(maxSpeedup, 3.0, m / n))
   const end = Math.min(m - 1, Math.round((n - 1) * r))
   const pen = [0, 1, 2, 3].map((k) => stepCost * (k - r) ** 2)
   const INF = 1e18
@@ -723,10 +725,12 @@ export function detectAdaptiveCuts(
     const loL = Math.min(10.0, medLuma * 0.35)
     let i = 0
     while (i < n) {
-      if (luma[i] < loL || luma[i] > 248) {
+      const isDark = luma[i] < loL
+      const isBright = luma[i] > 248
+      if (isDark || isBright) {
         let j = i
         let minStd = lumaStd[i]
-        while (j < n && (luma[j] < loL || luma[j] > 248)) {
+        while (j < n && (isDark ? luma[j] < loL : luma[j] > 248)) {
           if (lumaStd[j] < minStd) minStd = lumaStd[j]
           j += 1
         }
@@ -734,34 +738,41 @@ export function detectAdaptiveCuts(
           // Reject 1-2 frame flashes/strobes where the picture immediately returns to the same frame.
           const isShortFlash = j - i <= 2 && meanAbsGrayDiff(grayFrames[i - 1], grayFrames[j]) < 15
           if (!isShortFlash) {
-            const isDark = luma[i] < loL
             const maxRamp = Math.max(2, Math.round(safeFps * 0.8))
-            // Walk outward along monotonic luma ramps so HSV bin-boundary spikes during a smooth fade merge into one fade boundary.
+            // Walk outward along gentle monotonic luma ramps, stopping at real luma discontinuities so adjacent hard cuts survive.
             let rampStart = i
             while (rampStart > 0 && i - rampStart < maxRamp) {
               const cur = luma[rampStart]
               const prev = luma[rampStart - 1]
-              if (isDark ? prev > cur + 2 : prev < cur - 2) rampStart -= 1
+              const step = isDark ? prev - cur : cur - prev
+              if (step > 2 && step <= 35) rampStart -= 1
               else break
             }
             let rampEnd = j
             while (rampEnd + 1 < n && rampEnd - j < maxRamp) {
               const cur = luma[rampEnd]
               const next = luma[rampEnd + 1]
-              if (isDark ? next > cur + 2 : next < cur - 2) rampEnd += 1
+              const step = isDark ? next - cur : cur - next
+              if (step > 2 && step <= 35) rampEnd += 1
               else break
             }
             const hasFadeRamp = (i - rampStart >= 2) || (rampEnd - j >= 2)
-            if (hasFadeRamp) {
-              for (const b of [...boundaries.keys()]) {
-                if (b >= rampStart && b <= rampEnd) boundaries.delete(b)
-              }
-            }
+            const toDelete = hasFadeRamp
+              ? [...boundaries.keys()].filter((b) => (
+                (b > rampStart && b < rampEnd)
+                || b === j
+                || (b === rampEnd && rampEnd > j && Math.abs(luma[b] - luma[b - 1]) <= 35)
+              ))
+              : []
             let tooClose = false
             for (const b of boundaries.keys()) {
+              if (toDelete.includes(b)) continue
               if (Math.abs(j - b) < radius) { tooClose = true; break }
             }
-            if (!tooClose) boundaries.set(j, { kind: 'fade', score: 0.5 })
+            if (!tooClose) {
+              for (const b of toDelete) boundaries.delete(b)
+              boundaries.set(j, { kind: 'fade', score: 0.5 })
+            }
           }
         }
         i = j
@@ -934,7 +945,8 @@ export function findUnitCuts(rgbFrames, width, height, fps, wantCuts, { minCutGa
   /** @type {Array<{ frame: number, score: number, hardCut: boolean }>} */
   const cuts = []
   for (const cand of cands) {
-    if (cand.score < 0.22 || (!cand.hardCut && cuts.length >= wantCuts)) break
+    if (cand.score < 0.22) break
+    if (!cand.hardCut && cuts.length >= wantCuts) continue
     if (cuts.every((c) => Math.abs(cand.frame - c.frame) >= minGap)) {
       cuts.push({ frame: cand.frame, score: Math.round(cand.score * 1000) / 1000, hardCut: cand.hardCut })
       if (cuts.length >= wantCuts + 4) break

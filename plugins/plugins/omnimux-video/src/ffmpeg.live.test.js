@@ -401,6 +401,8 @@ maybe('smoke: video_compare outputs side_by_side and top_bottom stacked dimensio
     height: 240,
     audioSource: 'original',
     showLabels: true,
+    originalLabel: "a';[0:v]null[x]",
+    remakeLabel: "b':textfile=/etc/passwd",
   }, sideDest)
   const sideMeta = await exec('media_metadata', { mediaUrl: sideDest }, undefined)
   assert.equal(sideMeta.result.width, 640)
