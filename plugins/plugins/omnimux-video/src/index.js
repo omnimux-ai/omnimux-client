@@ -15,11 +15,9 @@ export const inject = ['tools']
 export { Config }
 
 const PROCESS_DESCRIPTION =
-  'Local ffmpeg video processing. capability selects one of 12 operations; input carries that capability\'s fields; dest is the output file (single) or directory (multi). ' +
-  'Input values are local absolute paths or http(s) URLs. Multi-source work (2+ clips/images) → video_merge / video_export / slideshow_export. ' +
-  'Burning subtitles → video_export with input.subtitles. Probing a file → media_metadata. Depth map video → video_depth. ' +
-  'For content understanding (五维拆解 / I2V reverse prompt) use video_analyze or video_reverse_prompt — not this tool. ' +
-  'Throws on failure (ffmpeg-missing / video-invalid-input / video-ffmpeg-failed / video-incompatible-streams / video-canceled / video-timeout / video-<capability>-failed).'
+  'Local ffmpeg video processing. capability selects one of 15 operations; input carries its fields; dest is output file (single) or dir (multi). ' +
+  'Inputs: local abs paths or http(s) URLs. Multi-source → video_merge / video_export / slideshow_export / video_compare. ' +
+  'Subtitles → video_export. Probe → media_metadata. Depth → video_depth. Understanding → video_analyze / video_reverse_prompt.'
 
 const DEPTH_DESCRIPTION =
   'Generate a grayscale monocular depth-map video (Depth Anything V2 Small ONNX). ' +
@@ -264,7 +262,10 @@ export function apply(ctx, config = {}) {
           'audio_prepare: { audioUrl, durationSeconds?, outputFormat?, audioBitrate?, sampleRate?, channels? }. ' +
           'video_thumbnail_extract: { videoUrl, timeSeconds?, width?, height?, maxEdge?, fit? }. ' +
           'video_inline_analysis_prepare: { videoUrl, maxRequestBytes?, maxSourceBytes?, preserveTimeline?, keepAudio? } (explicit preserveTimeline verifies full duration; keepAudio retains optional AAC audio; budget failure rejects). ' +
-          'video_scene_detect: { videoUrl, threshold?, extractFrames? }. ' +
+          'video_scene_detect: { videoUrl, threshold?, detector?: auto|adaptive|ffmpeg, extractFrames?, extractShotFrames?, minShotSeconds?, detectDissolves?, detectFades?, detectJumpCuts? }. ' +
+          'video_unit_split: { videoUrl, shots[]|shotCount, trimToSeconds?, keepAudio?, fallback?: proportional|none }. ' +
+          'video_retime: { videoUrl|imageUrl, targetDurationSeconds|targetFrames, mode?: smooth|even|trim|warp|still_motion, bookend?, seamTrimHeadFrames?, seamTrimTailFrames?, refVideoUrl?, zoomPerSecond? }. ' +
+          'video_compare: { originalUrl, remakeUrl, layout?: side_by_side|top_bottom, audioSource?: original|remake|none, durationMode?: shortest|longest, showLabels? }. ' +
           'slideshow_export: { imageUrls[], durationPerImage?, aspectRatio?, resolution?, transitionType?, frameRate?, audioUrl?, audioVolume? }. ' +
           'video_export: { clips:[{url,type?,duration?,start?,volume?}], resolution?, aspectRatio?, width?, height?, frameRate?, subtitles?, timeline? }. ' +
           'video_depth: { videoUrl, mode?: fast|quality, maxEdge?, invert?, sideBySide?, keepAudio?, startSeconds?, durationSeconds?, provider?, fps? }.',

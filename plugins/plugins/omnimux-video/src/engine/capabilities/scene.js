@@ -1,12 +1,21 @@
 import { join } from 'node:path'
 import { VideoError } from '../../errors.js'
 import { resolveInputPath } from '../remote-media.js'
+import {
+  computeThumbDims,
+  decodeSmallFrames,
+  detectAdaptiveCuts,
+  probeVideoStream,
+} from '../frame-analysis.js'
 
 export const slug = 'video_scene_detect'
 export const timeoutMs = 300_000
 export const destKind = 'multi'
 
 const DEFAULT_THRESHOLD = 0.4
+const DEFAULT_ADAPTIVE_THRESHOLD = 0.3
+const DEFAULT_MAX_ADAPTIVE_DURATION_SECONDS = 300
+const DEFAULT_MAX_ADAPTIVE_FRAMES = 4500
 
 export function validate(input) {
   if (!String(input?.videoUrl || '').trim()) {
@@ -65,36 +74,117 @@ export function frameFilename(index) {
   return `frame-${String(index).padStart(3, '0')}.jpg`
 }
 
+/** @param {number} index @returns {string} */
+export function shotStartFilename(index) {
+  return `shot-${String(index).padStart(3, '0')}.jpg`
+}
+
+function buildScenesFromTimes(starts) {
+  return starts.map((start, i) => ({
+    start,
+    ...(i + 1 < starts.length ? { end: starts[i + 1] } : {}),
+  }))
+}
+
+async function extractFramesAt(videoUrl, times, nameFn, ctx) {
+  const files = []
+  for (let i = 0; i < times.length; i += 1) {
+    const out = join(ctx.dest, nameFn(i + 1))
+    ctx.addFile(out)
+    await ctx.runFfmpeg(buildFrameArgs({ videoUrl }, times[i], out))
+    files.push({ path: out, kind: 'image', meta: { timeSeconds: times[i] } })
+  }
+  return files
+}
+
+async function runLegacySceneDetect(input, videoUrl, ctx, degraded = []) {
+  const resolved = { ...input, videoUrl }
+  const { stderr } = await ctx.runFfmpeg(buildSceneArgs(resolved), { loglevel: 'info' })
+  const starts = parseSceneTimestamps(stderr)
+  const scenes = buildScenesFromTimes(starts)
+  const files = input?.extractFrames !== false
+    ? await extractFramesAt(videoUrl, starts, frameFilename, ctx)
+    : []
+  return {
+    mode: 'live',
+    files,
+    result: { scenes, count: scenes.length, detector: 'ffmpeg', degraded },
+  }
+}
+
 /**
- * Execute scene detection (ffmpeg `scene` filter approximation). Parses
- * `showinfo` pts_time from stderr; optionally extracts a jpg per cut into dest.
+ * Execute scene detection. Defaults to the pure-JS adaptive detector when
+ * `ctx.runFfmpegRaw` and `ctx.runFprobe` are available; falls back cleanly to
+ * the legacy ffmpeg `scene` filter approximation for `detector: "ffmpeg"`,
+ * videos exceeding `maxAdaptiveDurationSeconds`, or minimal mock contexts.
  *
- * NOTE: this is an ffmpeg scene approximation, NOT Python scenedetect.
- * `detectorType`/`returnBase64` are accepted but ignored in v1.
- *
- * The detection pass MUST run at `loglevel: 'info'` so `showinfo`'s
- * `pts_time` lines reach stderr (they are suppressed at `error`); the frame
- * extraction passes keep the default error level.
- * @param {object} input @param {{ dest: string, runFfmpeg: (args: string[], opts?: { loglevel?: string }) => Promise<{ stderr: string }>, runFfmpegText?: (args: string[]) => Promise<unknown> }} ctx
+ * @param {object} input
+ * @param {{ dest: string, runFfmpeg: (args: string[], opts?: { loglevel?: string }) => Promise<{ stderr: string }>, runFfmpegRaw?: (args: string[], opts?: object) => Promise<{ stdout: Buffer }>, runFprobe?: (args: string[]) => Promise<string>, addFile: (path: string) => void }} ctx
  */
 export async function execute(input, ctx) {
   validate(input)
   const videoUrl = await resolveInputPath(input.videoUrl, 'scene-input', ctx)
-  const resolved = { ...input, videoUrl }
-  const { stderr } = await ctx.runFfmpeg(buildSceneArgs(resolved), { loglevel: 'info' })
-  const starts = parseSceneTimestamps(stderr)
-  const scenes = starts.map((start, i) => ({
-    start,
-    ...(i + 1 < starts.length ? { end: starts[i + 1] } : {}),
-  }))
+  const rawDetector = String(input?.detector ?? input?.detectorType ?? 'auto').toLowerCase()
+  const canAdaptive = typeof ctx?.runFfmpegRaw === 'function' && typeof ctx?.runFprobe === 'function'
+  const wantAdaptive = rawDetector !== 'ffmpeg' && canAdaptive
+
+  if (!wantAdaptive) {
+    return runLegacySceneDetect(input, videoUrl, ctx)
+  }
+
+  const info = await probeVideoStream(videoUrl, ctx)
+  const maxDuration = Number(input?.maxAdaptiveDurationSeconds ?? DEFAULT_MAX_ADAPTIVE_DURATION_SECONDS)
+  if (Number.isFinite(maxDuration) && maxDuration > 0 && info.duration > maxDuration) {
+    return runLegacySceneDetect(input, videoUrl, ctx, ['adaptive-duration-cap'])
+  }
+
+  const analysisFps = Math.min(info.fps > 0 ? info.fps : 30, 30)
+  const { width, height } = computeThumbDims(info.width, info.height, 96, 'width')
+  const frames = await decodeSmallFrames(videoUrl, {
+    width,
+    height,
+    fps: analysisFps,
+    maxFrames: DEFAULT_MAX_ADAPTIVE_FRAMES,
+    pixFmt: 'rgb24',
+  }, ctx)
+
+  const adaptiveThreshold = input?.threshold !== undefined && input?.threshold !== null
+    ? thresholdOf(input)
+    : DEFAULT_ADAPTIVE_THRESHOLD
+  const { cuts, shots } = detectAdaptiveCuts(frames, width, height, analysisFps, {
+    threshold: adaptiveThreshold,
+    minShotSeconds: input?.minShotSeconds !== undefined ? Number(input.minShotSeconds) : 0.35,
+    detectDissolves: input?.detectDissolves !== false,
+    detectFades: input?.detectFades !== false,
+    detectJumpCuts: input?.detectJumpCuts !== false,
+  })
+
+  const cutTimes = cuts.map((c) => c.time)
+  const scenes = buildScenesFromTimes(cutTimes)
   const files = []
   if (input?.extractFrames !== false) {
-    for (let i = 0; i < starts.length; i += 1) {
-      const out = join(ctx.dest, frameFilename(i + 1))
-      ctx.addFile(out)
-      await ctx.runFfmpeg(buildFrameArgs(resolved, starts[i], out))
-      files.push({ path: out, kind: 'image', meta: { timeSeconds: starts[i] } })
-    }
+    files.push(...await extractFramesAt(videoUrl, cutTimes, frameFilename, ctx))
   }
-  return { mode: 'live', files, result: { scenes, count: scenes.length } }
+  if (input?.extractShotFrames === true) {
+    const shotTimes = shots.map((s) => s.start)
+    files.push(...await extractFramesAt(videoUrl, shotTimes, shotStartFilename, ctx))
+  }
+
+  const round3 = (v) => Math.round(v * 1000) / 1000
+  return {
+    mode: 'live',
+    files,
+    result: {
+      scenes,
+      count: scenes.length,
+      cuts,
+      shots,
+      shotCount: shots.length,
+      detector: 'adaptive',
+      fps: round3(analysisFps),
+      duration: round3(info.duration || frames.length / analysisFps),
+      frameCount: frames.length,
+      degraded: [],
+    },
+  }
 }

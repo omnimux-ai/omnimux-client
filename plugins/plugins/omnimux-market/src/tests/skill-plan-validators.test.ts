@@ -328,6 +328,32 @@ test('validate_video_replication_plan enforces swaps/adapt, clean/redrawn refs, 
     2,
   )
   assert.equal(
+    mod.lintPromptForModel('Crisp image 1080p and image 4K output with video 2x replay.', { refImageCount: 1, refVideoCount: 1 }).errors.some((e) => e.code === 'prompt-ref-index-out-of-bounds'),
+    false,
+  )
+  assert.equal(
+    mod.lintPromptForModel('按参考图片3保持构图，并对齐参考视频2运镜', { refImageCount: 2, refVideoCount: 1 }).errors.filter((e) => e.code === 'prompt-ref-index-out-of-bounds').length,
+    2,
+  )
+  const validOverlayPlan = {
+    schemaVersion: 1,
+    source: { referenceKind: 'local-video', durationSec: 8, aspectRatio: '9:16' },
+    targetProduct: { name: 'Tumbler', confirmedFacts: ['double-wall'], forbiddenClaims: ['OldBrand'] },
+    shots: [
+      {
+        id: 's1',
+        startSec: 0,
+        endSec: 8,
+        route: 'b-roll',
+        forbidMouthMovement: true,
+        overlayAnchors: [{ kind: 'huazi', text: '保冷一整天', anchorLine: '早上装的冰水到晚上还是冰的', persistent: false }],
+        prompt: 'Close-up insulated tumbler on sunny desk.',
+      },
+    ],
+    qaCheckpointsSec: [1, 4, 7],
+  }
+  assert.equal(mod.validateVideoReplicationPlan(validOverlayPlan).ok, true)
+  assert.equal(
     mod.lintPromptForModel('shot 2 reveals bottle', { expectedShotCount: 1 }).errors.some((e) => e.code === 'prompt-shot-count-mismatch'),
     true,
   )

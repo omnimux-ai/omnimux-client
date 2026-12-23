@@ -9,7 +9,7 @@ description: "UGC 广告逐镜复刻专家。打通「三轮确认门控 -> 统�
 
 ## 工具面与输入契约
 
-- 视频理解与本地预处理优先使用 `omnimux-video`：`video_analyze`、`video_reverse_prompt`、`video_depth`、`video_process`（子能力含 `media_metadata`、`video_scene_detect`、`video_split`、`video_thumbnail_extract`、`audio_extract`、`audio_prepare`、`video_trim`、`video_merge`、`video_export`）。
+- 视频理解与本地预处理优先使用 `omnimux-video`：`video_analyze`、`video_reverse_prompt`、`video_depth`、`video_process`（子能力含 `media_metadata`、`video_scene_detect`、`video_split`、`video_unit_split`、`video_retime`、`video_compare`、`video_thumbnail_extract`、`audio_extract`、`audio_prepare`、`video_trim`、`video_merge`、`video_export`）。
 - 若输入为 `@inspiration/...` 或 `@asset/...` 虚拟引用，可直接作为 `video_analyze` / `video_reverse_prompt` 的 `video` 入参；若需读取商品卖点或灵感元信息，先调用 `products_get`、`inspiration_get`、`assets_list` / `assets_get`。
 - 禁止使用任何中点符号或臆造不存在的工具名；真实语音、图像、视频与工作流工具统一走 Hub 已注册工具面（`omnimux_audio_voices`、`omnimux_audio_submit`、`omnimux_speech_to_text`、`omnimux_image_submit`、`omnimux_video_submit`、`workflow_create`、`workflow_node_add`、`workflow_connect`、`workflow_run`、`assets_create`）与 Clip 工具面（`clip_list`、`clip_create`、`clip_get`、`clip_edit`、`clip_snapshot`、`clip_diagnostics`、`clip_export`）。
 
@@ -64,7 +64,7 @@ description: "UGC 广告逐镜复刻专家。打通「三轮确认门控 -> 统�
 
 ### 2. 自动视觉抽检与有上限重拍（Visual QC）
 
-- 每个镜头生成完成后，立即调用 `video_process`（`capability: "media_metadata"` 与 `"video_thumbnail_extract"`）核查实际时长、分辨率与画幅，并抽取首、中、尾关键帧。
+- 每个镜头生成完成后（多镜合批生成视频先用 `video_process` 的 `video_unit_split` 切回单镜），立即调用 `video_process`（`capability: "media_metadata"` 与 `"video_thumbnail_extract"`）核查实际时长、分辨率与画幅，并抽取首、中、尾关键帧。
 - 对照定妆锚定图与原片分镜表执行视觉抽检：
   - 核对人物面容/服装/发色是否漂移；
   - 核对商品外观、文字标签、包装比例及动作适配点是否穿帮或畸变；
@@ -75,8 +75,8 @@ description: "UGC 广告逐镜复刻专家。打通「三轮确认门控 -> 统�
 
 - 快速预览拼接时可先用 `video_process`（`capability: "video_merge"`）产出无字幕粗剪样片供检查；标准交付遵守 `clip-craft` 与 `clip-recreate` 规范：
   1. 调用 `clip_list`、`clip_create`、`clip_get` 创建或读取 Clip 工程；
-  2. 通过 `clip_edit` 将全部达标镜头视频按锁定时间码依次上主轨：非首尾帧超长片段（超过目标镜长 `1.35` 倍）优先以 `1.0x` 原速自然裁切，禁止强行快进；相邻尾帧接首帧的接力片段在接缝处建议裁去前尾约 6 帧与后首 1 帧；在音频轨铺入**完整统一的母带配音**（严禁混入 B-roll 杂音），同时按 `omnimux_speech_to_text` 返回的词级时间戳导入动态字幕并对齐花字；
+  2. 通过 `clip_edit` 将全部达标镜头视频按锁定时间码依次上主轨：需精确匹配时长或去接力接缝时先调 `video_process`（`video_retime`，非首尾帧超 `1.35` 倍长自动 `1.0x` 原速裁切，接力链设 `seamTrimTailFrames: 6` 与后段 `seamTrimHeadFrames: 1`）；在音频轨铺入**完整统一的母带配音**（严禁混入 B-roll 杂音），同时按 `omnimux_speech_to_text` 返回的词级时间戳导入动态字幕并对齐花字；
   3. 必跑 `clip_diagnostics` 检查黑场缝隙、轨道重叠、素材越界与缺失引用，直至清零阻断项。
-- **双帧对照验收（第三轮门控 #3）**：
-  - 挑选开场钩子、核心卖点特写与结尾 CTA 等 3 至 6 个关键时间点，用 `video_process`（`video_thumbnail_extract`）抽取原片对应帧，再用 `clip_snapshot` 截取复刻工程同时间点画面帧做并排视觉对照；
+- **双帧与动态对比验收（第三轮门控 #3）**：
+  - 挑选开场钩子、核心卖点特写与结尾 CTA 等 3 至 6 个关键时间点，用 `video_process`（`video_thumbnail_extract`）抽取原片对应帧，再用 `clip_snapshot` 截取复刻工程同时间点画面帧做并排视觉对照；需核查节奏与口型动态时可加调 `video_process`（`video_compare`）产出并排对比审看视频；
   - 向用户展示对照结果、字幕同步检查与剩余微调点；仅当用户明确要求导出成片或已确认定稿时，执行 `clip_export`（显式传 `confirm: true`）输出最终成片。

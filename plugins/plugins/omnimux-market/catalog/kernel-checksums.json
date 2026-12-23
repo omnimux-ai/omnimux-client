@@ -47,7 +47,7 @@
         },
         "validator": {
           "localPath": "scripts/validate_video_replication_plan.mjs",
-          "sha256": "e0eaeddfc39a1e2c3763c2920174282aa3f02b0485a24dfbc805e582d4ca378f"
+          "sha256": "578d44c556ccc86cd24968d35b20fc538fcc628fac68df81649125af3f392320"
         }
       }
     },

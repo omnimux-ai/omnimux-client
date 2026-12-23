@@ -5,11 +5,14 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { applyInputProtocolWhitelist, spawnFfmpeg, spawnFfprobe } from './ffmpeg.js'
+import { applyInputProtocolWhitelist, spawnFfmpeg, spawnFfmpegBuffer, spawnFfprobe } from './ffmpeg.js'
 import { assertSafeRemoteMediaUrl, materializeInput } from './job.js'
 import * as probe from './capabilities/probe.js'
 import * as trim from './capabilities/trim.js'
 import * as split from './capabilities/split.js'
+import * as unitSplit from './capabilities/unit-split.js'
+import * as retime from './capabilities/retime.js'
+import * as compare from './capabilities/compare.js'
 import * as audio from './capabilities/audio.js'
 import * as scene from './capabilities/scene.js'
 import * as thumb from './capabilities/thumb.js'
@@ -234,5 +237,63 @@ describe('omnimux-video materializeInput, FFmpeg protocol whitelist, and capabil
       () => assertSafeRemoteMediaUrl('https://assets.omnimux.ai/v.mp4', async () => [{ address: '127.0.0.1', family: 4 }]),
       /non-public IP/i,
     )
+  })
+
+  it('blocks unsafe URLs across unit_split, retime, and compare secondary inputs before spawning and enforces spawnFfmpegBuffer limits', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-p2-sec-'))
+    try {
+      let spawned = 0
+      const makeCtx = () => ({
+        dest: join(dir, 'out.mp4'),
+        tmpDir: dir,
+        addFile() {},
+        materialize: (u, l) => materializeInput(u, dir, l),
+        runFprobe: async () => { spawned += 1; return '{}' },
+        runFfmpeg: async () => { spawned += 1; return { code: 0, stdout: '', stderr: '' } },
+        runFfmpegRaw: async () => { spawned += 1; return { code: 0, stdout: Buffer.alloc(0), stderr: '' } },
+        runFfmpegPipe: async () => { spawned += 1; return { written: 0, sourceFramesRead: 0 } },
+      })
+
+      await assert.rejects(() => unitSplit.execute({ videoUrl: 'http://127.0.0.1/v.mp4', shotCount: 2 }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => unitSplit.execute({
+        videoUrl: '/local/v.mp4',
+        shots: [{ refImageUrl: 'http://169.254.169.254/ref.png' }, {}],
+      }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => retime.execute({ videoUrl: 'http://127.0.0.1/v.mp4', targetDurationSeconds: 2 }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => retime.execute({ imageUrl: 'http://127.0.0.1/img.png', targetDurationSeconds: 2 }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => retime.execute({
+        videoUrl: '/local/v.mp4',
+        refVideoUrl: 'http://127.0.0.1/ref.mp4',
+        mode: 'warp',
+        targetDurationSeconds: 2,
+      }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => compare.execute({ originalUrl: 'http://127.0.0.1/a.mp4', remakeUrl: '/local/b.mp4' }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => compare.execute({ originalUrl: '/local/a.mp4', remakeUrl: 'http://127.0.0.1/b.mp4' }, makeCtx()), /not public|not allowed/i)
+      assert.equal(spawned, 0, 'no Phase 2 capability may spawn ffprobe/ffmpeg on unsafe primary or secondary URLs')
+
+      let seenArgs = null
+      await spawnFfmpegBuffer({
+        bin: { ffmpeg: 'ffmpeg' },
+        args: ['-i', '/a.mp4', '-i', '/b.mp4', 'pipe:1'],
+        maxStdoutBytes: 16,
+        runChild: (_cmd, args) => {
+          seenArgs = args
+          return { child: { kill() {} }, done: Promise.resolve({ code: 0, stdout: Buffer.alloc(8), stderr: '' }) }
+        },
+      })
+      assert.equal(seenArgs.filter((a) => a === '-protocol_whitelist').length, 2)
+
+      await assert.rejects(
+        () => spawnFfmpegBuffer({
+          bin: { ffmpeg: 'ffmpeg' },
+          args: ['-i', '/a.mp4', 'pipe:1'],
+          maxStdoutBytes: 4,
+          runChild: () => ({ child: { kill() {} }, done: Promise.resolve({ code: 0, stdout: Buffer.alloc(16), stderr: '' }) }),
+        }),
+        /exceeded 4 byte limit/i,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

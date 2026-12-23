@@ -60,6 +60,9 @@ export const NON_TOOL_IDENTIFIERS = new Set([
   'video_inline_analysis_prepare',
   'video_multi_ref',
   'video_scene_detect',
+  'video_unit_split',
+  'video_retime',
+  'video_compare',
   'video_export',
 ])
 
