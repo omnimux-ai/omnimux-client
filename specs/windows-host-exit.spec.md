@@ -88,3 +88,11 @@ Windows 首次正常退出时，桌面程序返回成功，Host 却报告异常�
 - 属性用例：`app/dsh-desktop-next/tests/shared/packaged-windows-exit.spec.ts`
 - 撤回后失败：在 1cd032563 的原清理逻辑仅导出测试入口，执行 `corepack yarn vitest run tests/shared/packaged-windows-exit.spec.ts`。自然结束和 PID 复用时都没有调用 taskkill，却返回 forced=true，2 项失败、3 项通过。
 - 恢复后通过：恢复按终止目标计数的逻辑，同一命令 5 项通过。模拟清单只能复现误判条件，无法确定历史运行是否实际发出终止请求。
+
+### 进程清点异常时缺少 Host 回执及 macOS 清理误判
+
+- 输入范围：已有 Host 正常退出记录但未执行诊断校验、日志不可读、macOS 首次清点后进程消失或仍然存活。
+- 性质：进程清理异常时尽力读取当前 Host 的脱敏回执，读取失败不能覆盖原异常。macOS 按实际发送强制终止请求的尝试判定，清点后自然退出仍须通过最终进程清点、主进程退出码及 Host 回执校验。
+- 属性用例：`app/dsh-desktop-next/tests/shared/packaged-smoke-diagnostics.spec.ts`
+- 撤回后失败：基于 464555321 提取原 macOS 清理步骤并保持原判定，运行 `corepack yarn vitest run tests/shared/packaged-smoke-diagnostics.spec.ts`。已有回执返回 undefined，未发送强制信号时返回 forced=true，2 项失败、13 项通过。
+- 恢复后通过：保留相同测试输入，同一命令 15 项通过。macOS 进程竞态由固定清单模拟。

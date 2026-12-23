@@ -177,7 +177,14 @@ export function summarizeHostExit(entries: DiagnosticsEntry[], mainPid: number):
 export function packagedDiagnostics(home: string, mainPid: number | undefined) {
   let hostExit: HostExitSummary | undefined
   return {
-    get hostExit() { return hostExit },
+    get hostExit() {
+      // Process cleanup can fail before the regular diagnostics check. A failed
+      // fallback read must preserve the original shutdown error.
+      if (!hostExit && mainPid !== undefined) {
+        try { this.read() } catch { return undefined }
+      }
+      return hostExit
+    },
     read(allowedPatterns?: readonly RegExp[]): DiagnosticsSummary {
       const lifecycle: DiagnosticsEntry[] = []
       const summary = readDiagnosticsSummary(home, {

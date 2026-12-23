@@ -218,6 +218,25 @@ export function resolvePackagedAppBundle(appOrDmgPath: string): MountedAppBundle
   }
 }
 
+export async function waitForPackagedMacExit(trackedPids: readonly number[], sandboxRoot: string) {
+  let leftover = await waitForProcessesToExit(trackedPids, sandboxRoot, 8_000)
+  let forced = false
+  if (leftover.length > 0) {
+    for (const pid of trackedPids) {
+      if (isPidAlive(pid)) {
+        forced = true
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {
+          // Already dead.
+        }
+      }
+    }
+    leftover = await waitForProcessesToExit(trackedPids, sandboxRoot, 3_000)
+  }
+  return { forced, leftover }
+}
+
 export async function launchPackagedMacApp(
   sandbox: GoldenSandbox,
   options: LaunchPackagedMacOptions,
@@ -489,20 +508,7 @@ export async function launchPackagedMacApp(
         }
       }
 
-      let leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 8_000)
-      const forced = leftover.length > 0
-      if (forced) {
-        for (const pid of trackedPids) {
-          if (isPidAlive(pid)) {
-            try {
-              process.kill(pid, 'SIGKILL')
-            } catch {
-              // Already dead.
-            }
-          }
-        }
-        leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 3_000)
-      }
+      const { forced, leftover } = await waitForPackagedMacExit(trackedPids, sandbox.rootDir)
       const quitElapsedMs = Math.max(0, Date.now() - quitStartedAt)
       lastQuitElapsedMs = quitElapsedMs
 

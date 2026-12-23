@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { waitForPackagedMacExit } from '../../e2e/support/packaged-mac-harness.ts'
+import * as harness from '../../e2e/support/electron-harness.ts'
 import { DesktopDiagnostics } from '../../src/diagnostics.ts'
 import {
   PackagedProfileSmokeError,
@@ -438,6 +440,40 @@ describe('installed Host shutdown evidence', () => {
     expect(() => verify(false, 2)).toThrow('nonzero-exit')
     expect(() => verify(false, null)).toThrow('nonzero-exit')
     expect(readDiagnostics).toHaveBeenCalledTimes(4)
+  })
+
+  it.each([false, true])('counts a macOS force attempt only for a still-live PID (alive=%s)', async alive => {
+    const kill = vi.spyOn(process, 'kill').mockReturnValue(true)
+    try {
+      vi.spyOn(harness, 'waitForProcessesToExit').mockResolvedValueOnce(['pid:34']).mockResolvedValueOnce([])
+      vi.spyOn(harness, 'isPidAlive').mockReturnValue(alive)
+      const result = await waitForPackagedMacExit([34], 'fixture')
+      expect(kill).toHaveBeenCalledTimes(alive ? 1 : 0)
+      expect(result).toEqual({ forced: alive, leftover: [] })
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('retains the current Host receipt when process cleanup throws before diagnostics validation', () => {
+    const home = mkdtempSync(join(tmpdir(), 'host-cleanup-'))
+    try {
+      const log = new DesktopDiagnostics(home)
+      log.begin({})
+      for (const event of ['spawn', 'shutdown.request']) log.record({ source: 'host.process', event, pid: 34 })
+      log.record({ source: 'host.process', event: 'exit', pid: 34,
+        fields: { exitCode: 0, signal: null, expected: true, acknowledged: true } })
+      log.end(true)
+      const diagnostics = packagedDiagnostics(home, process.pid)
+      expect(diagnostics.hostExit).toMatchObject({ exitCode: 0, acknowledged: true, escalated: false })
+
+      const unreadable = packagedDiagnostics(home, process.pid)
+      rmSync(join(home, 'logs'), { recursive: true, force: true })
+      writeFileSync(join(home, 'logs'), '')
+      expect(unreadable.hostExit).toBeUndefined()
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 
   it('checks acknowledgements in actual log history independently of diagnostic severity', () => {
