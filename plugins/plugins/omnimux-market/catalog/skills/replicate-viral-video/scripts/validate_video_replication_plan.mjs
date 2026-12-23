@@ -5,7 +5,9 @@
  * Pre-generation zero-dependency validator for replicate-viral-video plans.
  * Enforces shot timing monotonicity, duration parity against the reference,
  * placeholder cleanliness, B-roll anti-lip-flap rules, forbidden claim isolation,
- * and keyframe QA checkpoint coverage.
+ * subject-swap physical action adaptation, redrawn/overlay-free reference hygiene,
+ * motion-drive/still-motion routing, multi-shot generation unit packing guards,
+ * model-dialect prompt linting, and keyframe QA checkpoint coverage.
  */
 
 import { readFileSync } from 'node:fs'
@@ -14,11 +16,61 @@ import { fileURLToPath } from 'node:url'
 
 const VALID_REF_KINDS = new Set(['inspiration', 'local-video', 'url'])
 const VALID_RATIOS = new Set(['9:16', '16:9', '1:1', '4:5'])
-const VALID_ROUTES = new Set(['talking-head', 'b-roll', 'motion-code', 'product-real'])
+const VALID_ROUTES = new Set(['talking-head', 'b-roll', 'motion-drive', 'still-motion', 'motion-code', 'product-real'])
+const VALID_PRODUCTION_CLASSES = new Set([
+  'live-action',
+  'ai-video',
+  'avatar',
+  'cg-3d',
+  'anim-2d',
+  'stop-motion',
+  'film-footage',
+  'code-render',
+  'screen-capture',
+  'still-motion',
+  'static-hold',
+])
+const VALID_UNIT_STRATEGIES = new Set(['remix', 'edit', 'keyframes', 'frames', 'text', 'motion-drive'])
+const VALID_OVERLAY_KINDS = new Set(['subtitle', 'huazi', 'title', 'sticker', 'badge'])
+const AI_GENERATION_ROUTES = new Set(['talking-head', 'b-roll', 'motion-drive'])
+const PROMPT_OPTIONAL_ROUTES = new Set(['product-real', 'still-motion'])
+const REAL_MATERIAL_CLASSES = new Set(['screen-capture', 'film-footage'])
+
 const UNRESOLVED_PLACEHOLDER_RE = /\{\{[^{}]+\}\}/
 const PERSON_MENTION_RE = /\b(?:person|model|creator|host|woman|man|girl|boy|hand|actor|presenter)\b|人物|模特|主播|女生|男生|出镜/i
 const NO_TALKING_GUARD_RE = /(?:\b(?:no\s+(?:talking|speaking|speech|lip|mouth)|silent|mouth\s+closed|without\s+speaking)\b|禁止张嘴|不张嘴|无口播|闭口|静音)/i
 const NEGATION_RE = /(?:\b(?:no|not|never|avoid|forbid|forbidden|without|zero|do\s+not|don['’]t)\b|禁止|严禁|不得|不要|不出现|不含|切勿)/i
+
+// 1-based explicit image reference tags (avoid matching compounds like 截图3/构图2/地图3 or aspect ratios like "image 16:9").
+const IMAGE_TAG_RES = [
+  /@图片(\d+)(?!\d)/g,
+  /@image\s*(\d+)(?!\d|\s*(?:[:：]|x\d|px\b))/gi,
+  /@element\s*(\d+)\b/gi,
+  /@subject\s*(\d+)\b/gi,
+  /(?<![@<\p{Script=Han}])图片\s*(\d+)(?!\d|\s*(?:[:：]|x\d|px\b|p\b|[kK]\b)|\.)/gu,
+  /(?<![@<\p{Script=Han}a-zA-Z0-9])图(\d+)(?!\d|\s*(?:[:：]|x\d|px\b|p\b|[kK]\b)|\.)/gu,
+  /\bimage\s+(\d+)(?!\d|\s*(?:[:：]|x\d|px\b))/gi,
+]
+const ZERO_BASED_IMAGE_TAG_RE = /<image_(\d+)>/gi
+// 1-based explicit video reference tags (avoid matching resolutions like 视频1080p / 视频4K or ratios like video 16:9).
+const VIDEO_TAG_RES = [
+  /@视频(\d+)(?!\d)/g,
+  /@video\s*(\d+)(?!\d|\s*(?:[:：]|p\b|[kK]\b|fps\b|x\d))/gi,
+  /(?<![@<\p{Script=Han}])视频(\d+)(?!\d|\s*(?:[:：]|p\b|[kK]\b|fps\b|x\d))/gu,
+  /\bvideo\s+(\d+)(?!\d|\s*(?:[:：]|p\b|[kK]\b|fps\b|x\d))/gi,
+]
+const SHOT_NUM_RES = [
+  /\[shot\s+(\d+)\]/gi,
+  /镜头\s*(\d+)/g,
+  /第\s*(\d+)\s*个镜头/g,
+  /\bshot\s+(\d+)\b/gi,
+]
+const SEEDANCE_25_RE = /^seedance[-_]?2[._-]5(?:\b|[-_])/i
+const SEEDANCE_20_RE = /^seedance[-_]?2[._-]0(?:\b|[-_])/i
+const SEEDANCE_EDIT_TRIGGER_RE = /编辑视频|增加|加上|删除|去掉|修改|替换|改成|换成|延长|延续|续写/
+const SEEDANCE20_SECONDS_RE = /镜头\s*\d+\s*[（(]\s*\d|从\s*\d+(?:\.\d+)?\s*秒起/
+const KLING_BUZZWORD_RE = /\b(?:premium look|masterpiece|8k|best quality|cinematic masterpiece)\b/i
+const CJK_RE = /[\u3400-\u9fff]/g
 
 function isRecord(v) {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v)
@@ -28,12 +80,252 @@ function nonEmptyString(v) {
   return typeof v === 'string' && v.trim().length > 0
 }
 
+function isNonNegInt(v) {
+  return Number.isInteger(v) && v >= 0
+}
+
+function isPosFinite(v) {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0
+}
+
 function escapeRegExp(v) {
   return v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 function makeProblem(code, at, message, fix) {
   return { code, at, message, fix }
+}
+
+function checkForbiddenClaims(text, forbiddenClaims, at, errors) {
+  if (!text || forbiddenClaims.length === 0) return
+  const clauses = text.split(/[.\n;。；!！?？]+/)
+  for (const claim of forbiddenClaims) {
+    const re = new RegExp(escapeRegExp(claim), 'i')
+    for (const clause of clauses) {
+      if (re.test(clause) && !NEGATION_RE.test(clause)) {
+        errors.push(makeProblem('forbidden-claim-leak', at, `forbidden claim "${claim}" leaked in non-negative clause`, `Remove "${claim}" or restrict it to an explicit prohibition clause.`))
+        break
+      }
+    }
+  }
+}
+
+function countCjk(text) {
+  return (text.match(CJK_RE) || []).length
+}
+
+/**
+ * Strip matched `<d>...</d>` spans linearly (avoids quadratic backtracking on unmatched `<d>` tags)
+ * plus quoted dialogue spans so English-body model checks keep quoted dialogue intact.
+ */
+function stripQuotedDialogue(text) {
+  let out = ''
+  let pos = 0
+  while (pos < text.length) {
+    const open = text.indexOf('<d>', pos)
+    if (open === -1) {
+      out += text.slice(pos)
+      break
+    }
+    const close = text.indexOf('</d>', open + 3)
+    if (close === -1) {
+      out += text.slice(pos)
+      break
+    }
+    out += text.slice(pos, open)
+    pos = close + 4
+  }
+  return out.replace(/"[^"]*"|“[^”]*”|「[^」]*」/g, '')
+}
+
+function collectCapturedIndices(text, regexes) {
+  const indices = []
+  for (const base of regexes) {
+    const re = new RegExp(base.source, base.flags)
+    for (const match of text.matchAll(re)) {
+      const idx = Number.parseInt(match[1], 10)
+      if (Number.isFinite(idx)) indices.push(idx)
+    }
+  }
+  return indices
+}
+
+function maxCapturedIndex(text, regexes) {
+  const indices = collectCapturedIndices(text, regexes)
+  return indices.length > 0 ? Math.max(...indices) : 0
+}
+
+/**
+ * Lint a generation prompt against reference slot bounds, multi-shot count parity,
+ * and target model dialect conventions.
+ * @param {string} text
+ * @param {{ model?: string; strategy?: string; refImageCount?: number; refVideoCount?: number; expectedShotCount?: number; at?: string }} [options]
+ * @returns {{ errors: Array<{ code: string; at: string; message: string; fix: string }>; warnings: Array<{ code: string; at: string; message: string; fix: string }> }}
+ */
+export function lintPromptForModel(text, options = {}) {
+  const errors = []
+  const warnings = []
+  const body = typeof text === 'string' ? text : ''
+  const at = nonEmptyString(options.at) ? options.at : 'prompt'
+  if (!body.trim()) return { errors, warnings }
+
+  const model = typeof options.model === 'string' ? options.model.trim().toLowerCase() : ''
+  const strategy = typeof options.strategy === 'string' ? options.strategy.trim().toLowerCase() : ''
+  const refImageCount = isNonNegInt(options.refImageCount) ? options.refImageCount : undefined
+  const refVideoCount = isNonNegInt(options.refVideoCount) ? options.refVideoCount : undefined
+  const expectedShotCount = Number.isInteger(options.expectedShotCount) && options.expectedShotCount >= 1
+    ? options.expectedShotCount
+    : undefined
+
+  // 1-based image reference tag bounds (flag index 0 as invalid too)
+  const oneBasedImgIndices = collectCapturedIndices(body, IMAGE_TAG_RES)
+  if (oneBasedImgIndices.some((idx) => idx === 0)) {
+    errors.push(makeProblem(
+      'prompt-ref-index-out-of-bounds',
+      at,
+      'prompt uses 1-based image tag index 0 (valid 1-based indices start at 1)',
+      'Start 1-based image tags at 1 (only <IMAGE_0> syntax is 0-based).',
+    ))
+  }
+  if (refImageCount !== undefined) {
+    let maxImg = oneBasedImgIndices.length > 0 ? Math.max(...oneBasedImgIndices) : 0
+    const zeroRe = new RegExp(ZERO_BASED_IMAGE_TAG_RE.source, ZERO_BASED_IMAGE_TAG_RE.flags)
+    for (const match of body.matchAll(zeroRe)) {
+      const idx = Number.parseInt(match[1], 10) + 1
+      if (Number.isFinite(idx) && idx > maxImg) maxImg = idx
+    }
+    if (maxImg > refImageCount) {
+      errors.push(makeProblem(
+        'prompt-ref-index-out-of-bounds',
+        at,
+        `prompt references image #${maxImg}, but only ${refImageCount} reference image(s) are declared`,
+        'Renumber image references to match the uploaded reference slots or attach the missing image.',
+      ))
+    }
+  }
+
+  // 1-based video reference tag bounds (flag index 0 as invalid too)
+  const videoIndices = collectCapturedIndices(body, VIDEO_TAG_RES)
+  if (videoIndices.some((idx) => idx === 0)) {
+    errors.push(makeProblem(
+      'prompt-ref-index-out-of-bounds',
+      at,
+      'prompt uses 1-based video tag index 0 (valid indices start at 1)',
+      'Start video reference indices at 1.',
+    ))
+  }
+  if (refVideoCount !== undefined) {
+    const maxVid = videoIndices.length > 0 ? Math.max(...videoIndices) : 0
+    if (maxVid > refVideoCount) {
+      errors.push(makeProblem(
+        'prompt-ref-index-out-of-bounds',
+        at,
+        `prompt references video #${maxVid}, but only ${refVideoCount} reference video(s) are declared`,
+        'Renumber video references to match the uploaded video slots or attach the missing reference video.',
+      ))
+    }
+  }
+
+  // Multi-shot count parity (also catches single-shot prompts numbering Shot 2+)
+  if (expectedShotCount !== undefined) {
+    const maxShotNum = maxCapturedIndex(body, SHOT_NUM_RES)
+    if (expectedShotCount > 1 && maxShotNum > 0 && maxShotNum !== expectedShotCount) {
+      errors.push(makeProblem(
+        'prompt-shot-count-mismatch',
+        at,
+        `prompt numbers up to shot ${maxShotNum}, but generation unit contains ${expectedShotCount} shot(s)`,
+        `Align shot numbering in the prompt to cover exactly ${expectedShotCount} shots.`,
+      ))
+    } else if (expectedShotCount === 1 && maxShotNum > 1) {
+      errors.push(makeProblem(
+        'prompt-shot-count-mismatch',
+        at,
+        `single-shot prompt numbers up to shot ${maxShotNum}`,
+        'Remove extra shot numbering or merge the additional shots into a multi-shot generation unit.',
+      ))
+    }
+  }
+
+  const cjkLen = countCjk(body)
+
+  // Seedance 2.5 dialect checks (matches both seedance-2.5 and catalog seedance-2-5*)
+  if (SEEDANCE_25_RE.test(model)) {
+    if (cjkLen > 500) {
+      warnings.push(makeProblem(
+        'prompt-model-length-exceeded',
+        at,
+        `prompt has ${cjkLen} CJK characters, exceeding Seedance 2.5 guidance of 500 characters`,
+        'Trim redundant appearance descriptions (keep them in the reference frame) to stay within 500 CJK characters.',
+      ))
+    }
+    const usesRefs = (refImageCount ?? 0) > 0
+      || (refVideoCount ?? 0) > 0
+      || strategy === 'remix'
+      || strategy === 'keyframes'
+      || strategy === 'frames'
+    if (usesRefs && strategy !== 'edit') {
+      const hit = body.match(SEEDANCE_EDIT_TRIGGER_RE)
+      if (hit) {
+        warnings.push(makeProblem(
+          'prompt-seedance-edit-trigger-word',
+          at,
+          `Seedance 2.5 reference prompt contains edit/extend trigger word "${hit[0]}"`,
+          'Rephrase positively describing the target scene directly, or set strategy to "edit" if editing the source video.',
+        ))
+      }
+    }
+  }
+
+  // Seedance 2.0 dialect checks (matches both seedance-2.0 and catalog seedance-2-0*)
+  if (SEEDANCE_20_RE.test(model)) {
+    if (cjkLen > 500) {
+      warnings.push(makeProblem(
+        'prompt-model-length-exceeded',
+        at,
+        `prompt has ${cjkLen} CJK characters, exceeding Seedance 2.0 guidance of 500 characters`,
+        'Shorten the prompt to focus on actions, camera behavior, and transitions within 500 CJK characters.',
+      ))
+    }
+    const secHit = body.match(SEEDANCE20_SECONDS_RE)
+    if (secHit) {
+      errors.push(makeProblem(
+        'prompt-seedance20-forbid-seconds',
+        at,
+        `Seedance 2.0 prompt specifies per-shot seconds ("${secHit[0]}"), which is unstable on this model`,
+        'Use sequential shot markers (e.g., 镜头1 / 镜头2) without hard per-shot second timestamps.',
+      ))
+    }
+  }
+
+  // Kling dialect checks
+  if (/^kling/i.test(model)) {
+    const buzzHit = body.match(KLING_BUZZWORD_RE)
+    if (buzzHit) {
+      warnings.push(makeProblem(
+        'prompt-abstract-quality-buzzword',
+        at,
+        `Kling prompt contains abstract quality buzzword "${buzzHit[0]}"`,
+        'Replace abstract quality adjectives with concrete lighting direction, texture, lens behavior, and physical motion.',
+      ))
+    }
+  }
+
+  // Veo / Runway English body preference (exempt quoted dialogue)
+  if (/^(?:veo|runway)/i.test(model)) {
+    const stripped = stripQuotedDialogue(body)
+    const strippedCjk = countCjk(stripped)
+    const strippedLen = stripped.replace(/\s+/g, '').length
+    if (strippedCjk >= 6 && strippedLen > 0 && strippedCjk / strippedLen > 0.15) {
+      warnings.push(makeProblem(
+        'prompt-model-prefers-english',
+        at,
+        `model "${options.model}" performs better with English visual prompts (quoted dialogue may remain in source language)`,
+        'Translate visual, camera, and action descriptions to concise English while keeping spoken dialogue in quotes.',
+      ))
+    }
+  }
+
+  return { errors, warnings }
 }
 
 /**
@@ -57,6 +349,8 @@ export function validateVideoReplicationPlan(plan) {
     errors.push(makeProblem('invalid-schema-version', 'schemaVersion', `schemaVersion must be 1, got ${JSON.stringify(plan.schemaVersion)}`, 'Set "schemaVersion": 1.'))
   }
 
+  const targetModel = nonEmptyString(plan.targetModel) ? plan.targetModel.trim() : ''
+
   // Source validation
   const src = plan.source
   let refDuration = null
@@ -66,7 +360,7 @@ export function validateVideoReplicationPlan(plan) {
     if (!VALID_REF_KINDS.has(src.referenceKind)) {
       errors.push(makeProblem('invalid-reference-kind', 'source.referenceKind', `invalid referenceKind ${JSON.stringify(src.referenceKind)}`, 'Use one of: inspiration, local-video, url.'))
     }
-    if (typeof src.durationSec !== 'number' || !Number.isFinite(src.durationSec) || src.durationSec <= 0) {
+    if (!isPosFinite(src.durationSec)) {
       errors.push(makeProblem('invalid-duration', 'source.durationSec', 'source.durationSec must be a positive number', 'Measure exact reference seconds via video_process(media_metadata).'))
     } else {
       refDuration = src.durationSec
@@ -97,9 +391,34 @@ export function validateVideoReplicationPlan(plan) {
     }
   }
 
+  // Swaps validation
+  let hasSwaps = false
+  if (plan.swaps !== undefined) {
+    if (!Array.isArray(plan.swaps)) {
+      errors.push(makeProblem('invalid-swaps', 'swaps', 'swaps must be an array', 'Provide an array of { from, to, image? } entries.'))
+    } else {
+      hasSwaps = plan.swaps.length > 0
+      for (let i = 0; i < plan.swaps.length; i += 1) {
+        const sw = plan.swaps[i]
+        const at = `swaps[${i}]`
+        if (!isRecord(sw) || !nonEmptyString(sw.from) || !nonEmptyString(sw.to)) {
+          errors.push(makeProblem('invalid-swap', at, 'each swap entry requires non-empty "from" and "to" strings', 'Set both "from" (source subject) and "to" (target subject).'))
+          continue
+        }
+        if (UNRESOLVED_PLACEHOLDER_RE.test(sw.to)) {
+          errors.push(makeProblem('unresolved-placeholder', `${at}.to`, 'swap target contains unresolved {{...}} placeholder', 'Replace all {{...}} placeholders with concrete subject descriptions.'))
+        }
+        checkForbiddenClaims(sw.to, forbiddenClaims, `${at}.to`, errors)
+      }
+    }
+  }
+
   // Shots validation
   const shots = plan.shots
   let totalEndSec = 0
+  const shotById = new Map()
+  const shotOrder = new Map()
+  const validShots = []
   if (!Array.isArray(shots) || shots.length === 0) {
     errors.push(makeProblem('missing-shots', 'shots', 'shots must be a non-empty array', 'Add at least one shot entry with id, startSec, endSec, route, and prompt.'))
   } else {
@@ -118,10 +437,13 @@ export function validateVideoReplicationPlan(plan) {
         errors.push(makeProblem('duplicate-shot-id', `${at}.id`, `duplicate shot id "${s.id}"`, 'Give every shot a unique id.'))
       } else {
         seenIds.add(s.id)
+        shotById.set(s.id, s)
+        shotOrder.set(s.id, i)
+        validShots.push({ shot: s, at })
       }
 
       const startValid = typeof s.startSec === 'number' && Number.isFinite(s.startSec) && s.startSec >= 0
-      const endValid = typeof s.endSec === 'number' && Number.isFinite(s.endSec) && s.endSec > 0
+      const endValid = isPosFinite(s.endSec)
       if (!startValid || !endValid || s.endSec <= s.startSec) {
         errors.push(makeProblem('invalid-shot-timing', at, 'startSec >= 0 and endSec > startSec are required', 'Use measured timestamps with endSec > startSec.'))
       } else {
@@ -133,12 +455,16 @@ export function validateVideoReplicationPlan(plan) {
       }
 
       if (!VALID_ROUTES.has(s.route)) {
-        errors.push(makeProblem('invalid-shot-route', `${at}.route`, `invalid route ${JSON.stringify(s.route)}`, 'Use one of: talking-head, b-roll, motion-code, product-real.'))
+        errors.push(makeProblem('invalid-shot-route', `${at}.route`, `invalid route ${JSON.stringify(s.route)}`, 'Use one of: talking-head, b-roll, motion-drive, still-motion, motion-code, product-real.'))
+      }
+
+      if (s.productionClass !== undefined && !VALID_PRODUCTION_CLASSES.has(s.productionClass)) {
+        errors.push(makeProblem('invalid-production-class', `${at}.productionClass`, `invalid productionClass ${JSON.stringify(s.productionClass)}`, `Use one of: ${[...VALID_PRODUCTION_CLASSES].join(', ')}.`))
       }
 
       const promptText = typeof s.prompt === 'string' ? s.prompt : ''
       const speechText = typeof s.speechText === 'string' ? s.speechText : ''
-      if (s.route !== 'product-real' && !nonEmptyString(promptText)) {
+      if (!PROMPT_OPTIONAL_ROUTES.has(s.route) && !nonEmptyString(promptText)) {
         errors.push(makeProblem('missing-shot-prompt', `${at}.prompt`, `${s.route || 'generated'} shot requires a non-empty prompt`, 'Write the generation or scene prompt for this shot.'))
       }
 
@@ -159,20 +485,334 @@ export function validateVideoReplicationPlan(plan) {
         errors.push(makeProblem('talking-head-missing-speech', `${at}.speechText`, 'talking-head shot requires non-empty speechText for word-level alignment', 'Populate speechText with the exact spoken lines for this segment.'))
       }
 
-      // Check forbidden claims leak outside explicit negation clauses
-      for (const claim of forbiddenClaims) {
-        const re = new RegExp(escapeRegExp(claim), 'i')
-        for (const [field, text] of [['prompt', promptText], ['speechText', speechText]]) {
-          if (!text) continue
-          const clauses = text.split(/[.\n;。；!！?？]+/)
-          for (const clause of clauses) {
-            if (re.test(clause) && !NEGATION_RE.test(clause)) {
-              errors.push(makeProblem('forbidden-claim-leak', `${at}.${field}`, `forbidden claim "${claim}" leaked in non-negative clause`, `Remove "${claim}" or restrict it to an explicit prohibition clause.`))
-              break
+      if (s.route === 'motion-drive') {
+        const hasDriverRef = Array.isArray(s.references) && s.references.some(nonEmptyString)
+        if (!hasDriverRef && s.usesDepthDrive !== true) {
+          errors.push(makeProblem('motion-drive-missing-driver', at, 'motion-drive shot requires a clean reference clip in references or usesDepthDrive: true', 'Attach an overlay-free driver video reference or generate a depth map via video_depth and set usesDepthDrive: true.'))
+        }
+      }
+
+      if (REAL_MATERIAL_CLASSES.has(s.productionClass) && AI_GENERATION_ROUTES.has(s.route)) {
+        warnings.push(makeProblem(
+          'real-material-routed-to-ai',
+          `${at}.route`,
+          `shot marked as ${s.productionClass} is routed to AI generation (${s.route})`,
+          'Use product-real (user recording/authorized footage) or motion-code (rebuilt UI) instead of generating real pixels with video models.',
+        ))
+      }
+
+      if ((s.usesSourceReference === true || s.route === 'motion-drive') && s.sourceFrameClean === false) {
+        errors.push(makeProblem(
+          'unclean-reference-overlay',
+          `${at}.sourceFrameClean`,
+          'source reference frame or driver clip still contains burnt-in overlays/subtitles',
+          'Erase burnt-in subtitles, stickers, and watermarks before feeding the frame or clip to a generation model, then set sourceFrameClean: true.',
+        ))
+      }
+
+      const depthBypassAllowed = s.route === 'motion-drive' && s.usesDepthDrive === true
+      if (hasSwaps && s.usesSourceReference === true && AI_GENERATION_ROUTES.has(s.route) && !nonEmptyString(s.redrawnFirstFrame) && !depthBypassAllowed) {
+        errors.push(makeProblem(
+          'stale-unredrawn-source-frame',
+          `${at}.redrawnFirstFrame`,
+          'swaps are declared, but shot feeds a raw source frame without redrawnFirstFrame',
+          'Redraw the first frame with the swapped subject via omnimux_image_submit and record redrawnFirstFrame (or use video_depth with usesDepthDrive: true for motion-drive).',
+        ))
+      }
+
+      if (s.overlayAnchors !== undefined) {
+        if (!Array.isArray(s.overlayAnchors)) {
+          errors.push(makeProblem('invalid-overlay-anchors', `${at}.overlayAnchors`, 'overlayAnchors must be an array', 'Provide an array of { kind, text, anchorLine?, persistent? } entries.'))
+        } else {
+          for (let k = 0; k < s.overlayAnchors.length; k += 1) {
+            const ov = s.overlayAnchors[k]
+            const ovAt = `${at}.overlayAnchors[${k}]`
+            if (!isRecord(ov) || !VALID_OVERLAY_KINDS.has(ov.kind) || !nonEmptyString(ov.text)) {
+              errors.push(makeProblem(
+                'invalid-overlay-anchor',
+                ovAt,
+                'each overlayAnchor requires a valid kind and non-empty text',
+                `Use kind in [${[...VALID_OVERLAY_KINDS].join(', ')}] and a non-empty text string.`,
+              ))
+              continue
+            }
+            if (UNRESOLVED_PLACEHOLDER_RE.test(ov.text) || (typeof ov.anchorLine === 'string' && UNRESOLVED_PLACEHOLDER_RE.test(ov.anchorLine))) {
+              errors.push(makeProblem('unresolved-placeholder', ovAt, 'overlayAnchor contains unresolved {{...}} placeholder', 'Replace placeholders with concrete overlay copy or anchor line text.'))
+            }
+            checkForbiddenClaims(ov.text, forbiddenClaims, `${ovAt}.text`, errors)
+          }
+        }
+      }
+
+      checkForbiddenClaims(promptText, forbiddenClaims, `${at}.prompt`, errors)
+      checkForbiddenClaims(speechText, forbiddenClaims, `${at}.speechText`, errors)
+    }
+  }
+
+  const ceiling = totalEndSec > 0 ? totalEndSec : (refDuration ?? Infinity)
+
+  // Adapt validation (required whenever swaps are non-empty)
+  const adaptEntries = []
+  if (hasSwaps && !Array.isArray(plan.adapt)) {
+    errors.push(makeProblem(
+      'missing-swap-adapt-check',
+      'adapt',
+      'swaps are present without an explicit adapt action-physics review array',
+      'Audit every action touching a swapped subject and record rewrites in "adapt", or set "adapt": [] if all source actions still hold physically.',
+    ))
+  } else if (plan.adapt !== undefined && !Array.isArray(plan.adapt)) {
+    errors.push(makeProblem('invalid-adapt', 'adapt', 'adapt must be an array', 'Provide an array of { atSec?, sourceAction?, reason?, adaptedAction } entries.'))
+  } else if (Array.isArray(plan.adapt)) {
+    for (let i = 0; i < plan.adapt.length; i += 1) {
+      const entry = plan.adapt[i]
+      const at = `adapt[${i}]`
+      if (!isRecord(entry) || !nonEmptyString(entry.adaptedAction)) {
+        errors.push(makeProblem('invalid-adapt-entry', at, 'each adapt entry requires a non-empty adaptedAction string', 'Specify how the action is rewritten for the swapped subject.'))
+        continue
+      }
+      if (UNRESOLVED_PLACEHOLDER_RE.test(entry.adaptedAction)) {
+        errors.push(makeProblem('unresolved-placeholder', `${at}.adaptedAction`, 'adaptedAction contains unresolved {{...}} placeholder', 'Replace placeholders with concrete physical action descriptions.'))
+      }
+      checkForbiddenClaims(entry.adaptedAction, forbiddenClaims, `${at}.adaptedAction`, errors)
+      if (entry.atSec !== undefined) {
+        if (typeof entry.atSec !== 'number' || !Number.isFinite(entry.atSec) || entry.atSec < 0 || entry.atSec > ceiling + 1e-6) {
+          errors.push(makeProblem('adapt-time-out-of-range', `${at}.atSec`, `adapt atSec ${JSON.stringify(entry.atSec)} must be within [0, ${ceiling}]`, 'Use a timestamp inside the planned video duration.'))
+        }
+      }
+      adaptEntries.push(entry)
+    }
+  }
+
+  // Generation units validation
+  const assignedShots = new Map()
+  if (plan.generationUnits !== undefined) {
+    if (!Array.isArray(plan.generationUnits)) {
+      errors.push(makeProblem('invalid-generation-units', 'generationUnits', 'generationUnits must be an array', 'Provide an array of generation unit definitions matching schemas/video-replication-plan.schema.json.'))
+    } else {
+      const seenUnitIds = new Set()
+      const memberShotSpans = []
+
+      for (let i = 0; i < plan.generationUnits.length; i += 1) {
+        const u = plan.generationUnits[i]
+        const at = `generationUnits[${i}]`
+        if (!isRecord(u)) {
+          errors.push(makeProblem('invalid-generation-unit', at, 'generationUnit entry must be an object', 'Replace with a valid generationUnit object.'))
+          continue
+        }
+        if (!nonEmptyString(u.id)) {
+          errors.push(makeProblem('missing-unit-id', `${at}.id`, 'generation unit id must be non-empty', 'Set a unique id such as "G1".'))
+        } else if (seenUnitIds.has(u.id)) {
+          errors.push(makeProblem('duplicate-unit-id', `${at}.id`, `duplicate generation unit id "${u.id}"`, 'Give every generation unit a unique id.'))
+        } else {
+          seenUnitIds.add(u.id)
+        }
+        if (!VALID_UNIT_STRATEGIES.has(u.strategy)) {
+          errors.push(makeProblem('invalid-unit-strategy', `${at}.strategy`, `invalid strategy ${JSON.stringify(u.strategy)}`, `Use one of: ${[...VALID_UNIT_STRATEGIES].join(', ')}.`))
+        }
+        const unitPrompt = typeof u.prompt === 'string' ? u.prompt : ''
+        if (!nonEmptyString(unitPrompt)) {
+          errors.push(makeProblem('missing-unit-prompt', `${at}.prompt`, 'generation unit requires a non-empty prompt', 'Write the consolidated generation prompt for this unit.'))
+        } else {
+          if (UNRESOLVED_PLACEHOLDER_RE.test(unitPrompt)) {
+            errors.push(makeProblem('unresolved-placeholder', `${at}.prompt`, 'generation unit prompt contains unresolved {{...}} placeholder', 'Replace all {{...}} placeholders with concrete directions.'))
+          }
+          checkForbiddenClaims(unitPrompt, forbiddenClaims, `${at}.prompt`, errors)
+        }
+
+        // Validate numeric limit fields on generationUnit
+        for (const intField of ['refImageCount', 'refVideoCount', 'maxRefImages']) {
+          if (u[intField] !== undefined && !isNonNegInt(u[intField])) {
+            errors.push(makeProblem('invalid-unit-limit', `${at}.${intField}`, `${intField} must be a non-negative integer`, `Set ${intField} to an integer >= 0.`))
+          }
+        }
+        for (const numField of ['maxRefVideoSec', 'maxHardcutSec']) {
+          if (u[numField] !== undefined && !isPosFinite(u[numField])) {
+            errors.push(makeProblem('invalid-unit-limit', `${at}.${numField}`, `${numField} must be a finite positive number`, `Set ${numField} to a finite number > 0.`))
+          }
+        }
+
+        const memberShots = []
+        if (!Array.isArray(u.shotIds) || u.shotIds.length === 0) {
+          errors.push(makeProblem('missing-unit-shots', `${at}.shotIds`, 'generation unit requires a non-empty shotIds array', 'List the shot IDs generated by this unit.'))
+        } else {
+          let prevOrder = -1
+          let orderBroken = false
+          for (const sid of u.shotIds) {
+            if (!nonEmptyString(sid) || !shotById.has(sid)) {
+              errors.push(makeProblem('unknown-unit-shot', `${at}.shotIds`, `unit references unknown shotId ${JSON.stringify(sid)}`, 'Use only valid IDs declared in top-level shots[].'))
+              continue
+            }
+            if (assignedShots.has(sid)) {
+              errors.push(makeProblem('duplicate-shot-in-units', `${at}.shotIds`, `shot "${sid}" is already assigned to unit "${assignedShots.get(sid)}"`, 'Assign each shot to at most one generation unit.'))
+            } else {
+              assignedShots.set(sid, nonEmptyString(u.id) ? u.id : at)
+            }
+            const curOrder = shotOrder.get(sid)
+            if (curOrder !== undefined) {
+              if (curOrder <= prevOrder && !orderBroken) {
+                errors.push(makeProblem('unordered-unit-shots', `${at}.shotIds`, 'shotIds within a generation unit must follow strictly increasing timeline order', 'Sort shotIds to match their chronological order in shots[].'))
+                orderBroken = true
+              }
+              prevOrder = curOrder
+            }
+            memberShots.push(shotById.get(sid))
+          }
+        }
+
+        let unitDur = 0
+        for (const ms of memberShots) {
+          if (typeof ms.startSec === 'number' && typeof ms.endSec === 'number' && ms.endSec > ms.startSec) {
+            unitDur += ms.endSec - ms.startSec
+            memberShotSpans.push({ start: ms.startSec, end: ms.endSec })
+          }
+        }
+
+        if (isNonNegInt(u.maxRefImages) && isNonNegInt(u.refImageCount) && u.refImageCount > u.maxRefImages) {
+          errors.push(makeProblem(
+            'unit-ref-images-exceeded',
+            `${at}.refImageCount`,
+            `unit declares ${u.refImageCount} reference images, exceeding maxRefImages ${u.maxRefImages}`,
+            'Reduce attached images or split the unit into smaller generation calls based on omnimux_models_list.',
+          ))
+        }
+        if (isPosFinite(u.maxRefVideoSec) && unitDur > u.maxRefVideoSec + 1e-6 && ['remix', 'edit', 'motion-drive'].includes(u.strategy)) {
+          errors.push(makeProblem(
+            'unit-ref-video-duration-exceeded',
+            `${at}.maxRefVideoSec`,
+            `unit duration ${unitDur.toFixed(2)}s exceeds maxRefVideoSec ${u.maxRefVideoSec}s`,
+            'Split the unit into shorter segments or trim reference clips before calling video_multi_ref.',
+          ))
+        }
+        const hardcutCap = isPosFinite(u.maxHardcutSec) ? u.maxHardcutSec : 10
+        if (Array.isArray(u.shotIds) && u.shotIds.length > 1 && ['remix', 'keyframes', 'text'].includes(u.strategy) && unitDur > hardcutCap + 1e-6) {
+          warnings.push(makeProblem(
+            'unit-hardcut-duration-exceeded',
+            at,
+            `multi-shot unit spans ${unitDur.toFixed(2)}s across ${u.shotIds.length} shots, exceeding hardcut guideline ${hardcutCap}s`,
+            'Split consecutive multi-shot hard cuts around 8 to 10 seconds to reduce drift and extra glitches.',
+          ))
+        }
+        if (Array.isArray(u.shotIds) && u.shotIds.length === 1 && unitDur > 0 && unitDur < 1.5) {
+          warnings.push(makeProblem(
+            'short-unit-unstable',
+            at,
+            `single-shot unit duration is ${unitDur.toFixed(2)}s (<1.5s), which can be unstable`,
+            'Merge with an adjacent shot in the same scene, or generate at the model minimum duration and natural-trim in Clip.',
+          ))
+        }
+        if (hasSwaps && ['frames', 'keyframes'].includes(u.strategy) && u.redrawnFramesReady === false) {
+          errors.push(makeProblem(
+            'stale-unredrawn-source-frame',
+            `${at}.redrawnFramesReady`,
+            'unit uses source frames with active swaps before redrawn frames are ready',
+            'Redraw the swapped subject into every reference frame before generating and set redrawnFramesReady: true.',
+          ))
+        }
+        if (['remix', 'edit', 'motion-drive'].includes(u.strategy) && u.sourceClipClean === false) {
+          errors.push(makeProblem(
+            'unclean-reference-overlay',
+            `${at}.sourceClipClean`,
+            'unit feeds a source reference clip with burnt-in overlays/subtitles',
+            'Remove burnt-in subtitles, stickers, and watermarks from the driver clip before generation and set sourceClipClean: true.',
+          ))
+        }
+
+        // Discontinuous montage guard: disjoint one-off characters packed into unpinned multi-ref pool
+        if (u.strategy === 'keyframes' && memberShots.length >= 3) {
+          const populated = memberShots
+            .map((ms) => ({
+              chars: new Set(Array.isArray(ms.characterIds) ? ms.characterIds.filter(nonEmptyString) : []),
+              sceneId: nonEmptyString(ms.sceneId) ? ms.sceneId : '',
+            }))
+            .filter((item) => item.chars.size > 0)
+          if (populated.length >= 3) {
+            const charFreq = new Map()
+            for (const item of populated) {
+              for (const cid of item.chars) charFreq.set(cid, (charFreq.get(cid) ?? 0) + 1)
+            }
+            const hasRecurring = [...charFreq.values()].some((count) => count >= 2)
+            if (!hasRecurring) {
+              let pairCount = 0
+              let disjointCount = 0
+              let sceneJumpCount = 0
+              let scenePairCount = 0
+              for (let k = 1; k < populated.length; k += 1) {
+                pairCount += 1
+                let shared = false
+                for (const cid of populated[k].chars) {
+                  if (populated[k - 1].chars.has(cid)) { shared = true; break }
+                }
+                if (!shared) disjointCount += 1
+                if (populated[k - 1].sceneId && populated[k].sceneId) {
+                  scenePairCount += 1
+                  if (populated[k - 1].sceneId !== populated[k].sceneId) sceneJumpCount += 1
+                }
+              }
+              const highDisjoint = pairCount >= 2 && disjointCount >= 0.75 * pairCount
+              const allDisjointOrSceneJumps = disjointCount === pairCount || (scenePairCount > 0 && sceneJumpCount >= 0.5 * scenePairCount)
+              if (highDisjoint && allDisjointOrSceneJumps) {
+                warnings.push(makeProblem(
+                  'discontinuous-montage-pool-risk',
+                  at,
+                  'keyframes unit packs 3+ disjoint one-off character shots into an unpinned reference pool',
+                  'Switch to per-shot "frames" locking or "edit" strategy to prevent cross-shot identity bleed.',
+                ))
+              }
+            }
+          }
+        }
+
+        if (nonEmptyString(unitPrompt)) {
+          const lintRes = lintPromptForModel(unitPrompt, {
+            model: nonEmptyString(u.model) ? u.model : targetModel,
+            strategy: u.strategy,
+            refImageCount: isNonNegInt(u.refImageCount) ? u.refImageCount : undefined,
+            refVideoCount: isNonNegInt(u.refVideoCount) ? u.refVideoCount : undefined,
+            expectedShotCount: Array.isArray(u.shotIds) ? u.shotIds.length : undefined,
+            at: `${at}.prompt`,
+          })
+          errors.push(...lintRes.errors)
+          warnings.push(...lintRes.warnings)
+        }
+      }
+
+      if (memberShotSpans.length > 0) {
+        for (let j = 0; j < adaptEntries.length; j += 1) {
+          const atSec = adaptEntries[j].atSec
+          if (typeof atSec === 'number' && Number.isFinite(atSec)) {
+            const matched = memberShotSpans.some((span) => atSec >= span.start - 1e-3 && atSec <= span.end + 1e-6)
+            if (!matched) {
+              warnings.push(makeProblem(
+                'adapt-time-unmapped',
+                `adapt[${j}].atSec`,
+                `adapt timestamp ${atSec}s does not fall within any shot covered by generationUnits`,
+                'Verify the adapt timestamp matches a shot covered by generationUnits, or carry the rewrite into the corresponding shot prompt.',
+              ))
             }
           }
         }
       }
+    }
+  }
+
+  // Shot-level prompt linting for any shot not covered by a generationUnit
+  if (targetModel) {
+    for (const { shot: s, at } of validShots) {
+      if (assignedShots.has(s.id)) continue
+      const promptText = typeof s.prompt === 'string' ? s.prompt : ''
+      if (!nonEmptyString(promptText)) continue
+      const hasRefsArray = Array.isArray(s.references)
+      const isMotionDrive = s.route === 'motion-drive'
+      const lintRes = lintPromptForModel(promptText, {
+        model: targetModel,
+        strategy: isMotionDrive ? 'motion-drive' : undefined,
+        refImageCount: hasRefsArray && !isMotionDrive ? s.references.length : undefined,
+        refVideoCount: hasRefsArray && isMotionDrive ? s.references.length : undefined,
+        expectedShotCount: 1,
+        at: `${at}.prompt`,
+      })
+      errors.push(...lintRes.errors)
+      warnings.push(...lintRes.warnings)
     }
   }
 
@@ -194,7 +834,6 @@ export function validateVideoReplicationPlan(plan) {
   if (!Array.isArray(cps) || cps.length < 3) {
     errors.push(makeProblem('insufficient-qa-checkpoints', 'qaCheckpointsSec', 'at least 3 qaCheckpointsSec timestamps are required for dual-frame comparison', 'Provide 3–6 checkpoint seconds covering hook, mid-body, and CTA.'))
   } else {
-    const ceiling = totalEndSec > 0 ? totalEndSec : (refDuration ?? Infinity)
     for (let i = 0; i < cps.length; i += 1) {
       const t = cps[i]
       if (typeof t !== 'number' || !Number.isFinite(t) || t < 0 || t > ceiling + 1e-6) {

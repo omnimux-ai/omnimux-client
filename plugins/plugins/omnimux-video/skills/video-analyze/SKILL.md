@@ -27,12 +27,14 @@ description: 对本地短视频做五维结构化拆解（核心目标 / 影响�
 | `impact` | 是 | `explicit_selling_points` 明线卖点数组、`implicit_value` 暗线价值（identity/emotion/lifestyle/empowerment） |
 | `narrative` | 是 | `vehicle` 叙事载体、`persona` 人物原型、`performance_style` 表演风格、`vocal_dna`（tone/pacing/keywords）、`structure`（hook/body/cta） |
 | `visual` | 是 | `environment` 场景、`cinematography` 镜头语言、`character_sheet` 角色设定卡，可选 `color_palette` |
-| `replication` | 是 | `formula` 抽象公式、`soul` 必须复刻的灵魂数组、`shell` 可替换变量数组（`variable` / `meaning`） |
+| `replication` | 是 | `formula` 抽象公式、`soul` 必须复刻的灵魂数组、`shell` 可替换变量数组（`variable` / `meaning`；注明必须保留的真实录屏/截图与常驻角标/花字触发关系） |
 | `shots` | 是 | 分镜数组：`index`、`time_range`、`start_seconds`、`end_seconds`、`shot_type`、`description`、`action`、`script`、`prompt` |
 
 ## 分镜写法
 
 - 每一拍 = 景别/视角 + 画面描述 + 关键动作 + 可复用脚本或提示词；不要写「同上」。
+- `description` 须标明该拍可见的底层制作方式倾向（实拍 / AI 生成 / 数字人口播 / 3D 渲染 / 2D 动画 / 定格 / 影视片段 / 代码动效 / 录屏截图 / 静图推拉 / 静帧），区分**画面中嵌入的真实素材像素**（录屏、截图、照片）与**需准备的参考图**（商品、人物、Logo），并将**后期叠加的字幕/花字/贴纸/常驻角标**与物体表面印刷文字分开写明（同时注明花字/贴纸对应哪句台词或语义节点触发，不要只记秒数）。
+- `action` 必须具体写出人物与商品/服装/道具的物理接触与交互动作（如拉链是否闭合、手部捏持部位、开合方向、是否有大幅度全身位移），供下游替换主体时判断动作物理是否成立。
 - `prompt` 用英文标签描述该拍画面（角色设定卡 + 场景 + 光线 + 构图），可直接喂图像生成模型。
 - `script` 写该拍对应的口播/字幕文案；若视频无人声，写画面传达的信息点。
 - 时间码用秒或一位小数，例如 `0-2.5s`；`start_seconds`/`end_seconds` 与 `time_range` 一致。
@@ -41,5 +43,6 @@ description: 对本地短视频做五维结构化拆解（核心目标 / 影响�
 
 - 五个维度是否齐全，且每项都有视频内证据？
 - `shots` 是否覆盖 0 到片尾且时间码连续？
-- 是否混入了未出现的产品信息或台词？
-- 是否只输出了一个合法 JSON 对象、无多余字段？
+- `shots[].description` 是否分开标注了底层制作方式、真实素材边界与后期叠加文字，且 `shots[].action` 写清了物理交互？
+- 是否混入了未出现的产品信息、台词或 Schema 之外的多余字段？
+- 是否只输出了一个合法 JSON 对象？
