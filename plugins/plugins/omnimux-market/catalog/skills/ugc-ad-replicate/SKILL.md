@@ -5,7 +5,7 @@ description: "UGC 广告逐镜复刻专家。打通「三轮确认门控 -> 统�
 
 # UGC 广告逐镜复刻技能（UGC Ad Replication）
 
-负责将一条爆款或参考 UGC 广告视频，以三轮可控门控、统一音色母带与人物/商品一致性锁定为前提，高质量逐镜复刻为可直接在 `omnimux-clip` 微调与导出的成片工程。
+负责将一条爆款或参考 UGC 广告视频，以三轮可控门控、统一音色母带与人物/商品一致性锁定为前提，高质量逐镜复刻为可直接在 `omnimux-clip` 微调与导出的成片工程。跨宿主共享方法论见 [`references/kernel-methodology.md`](references/kernel-methodology.md)。
 
 ## 工具面与输入契约
 

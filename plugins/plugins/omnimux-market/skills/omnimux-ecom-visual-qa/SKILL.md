@@ -7,7 +7,7 @@ description: "跨境电商 9 图视觉矩阵规划、画布批量出图与主图
 # E-commerce 9-Image Visual Stack & Main Image Pixel QA
 
 ## Overview
-将商品库实拍参考图与唯一核心卖点转化为高转化 9 图视觉矩阵（含 A+ / Carousel），通过 OmniMux 创作画布批量生成素材，并用 `scripts/check_main_image.py` 执行客观像素级合规检查与 `--fix` 规范化输出。
+将商品库实拍参考图与唯一核心卖点转化为高转化 9 图视觉矩阵（含 A+ / Carousel；跨宿主共享方法论见 [`references/kernel-methodology.md`](references/kernel-methodology.md)），通过 OmniMux 创作画布批量生成素材，并用 `scripts/check_main_image.py` 执行客观像素级合规检查与 `--fix` 规范化输出。
 
 ## When to Use
 - 规划跨境商品 9 张主图与商详配图分工；

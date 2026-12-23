@@ -7,7 +7,7 @@ description: "跨境电商多平台规则与合规红线共享参考卡：覆盖
 # Cross-Border E-commerce Platform Rules & Compliance Guard
 
 ## Overview
-本技能是 OmniMux 跨境电商 SOP 专家体系的共享规则与合规底座。所有选品、定价、Listing 文案、主图视觉、短视频脚本、广告诊断与评论售后环节均须遵循本规则卡，防止跨平台规则混淆、参数虚标与账号合规风险。
+本技能是 OmniMux 跨境电商 SOP 专家体系的共享规则与合规底座（跨宿主同步内核见 [`references/platform-rules-kernel.md`](references/platform-rules-kernel.md)）。所有选品、定价、Listing 文案、主图视觉、短视频脚本、广告诊断与评论售后环节均须遵循本规则卡，防止跨平台规则混淆、参数虚标与账号合规风险。
 
 ## When to Use
 - 需要核对 Shopee / Amazon / TikTok Shop / Mercado Livre 任一平台的标题、主图、视频或类目规范；

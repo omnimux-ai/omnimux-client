@@ -5,7 +5,7 @@ description: 面向跨境电商与社媒短视频的五维度结构拆解与前 
 
 # 短视频五维拆解与前 3 秒 Hook 诊断（Video Breakdown & Hook Analysis）
 
-本技能用于拆解 TikTok、Instagram Reels、YouTube Shorts 或本地参考短视频的传播逻辑、黄金前 3 秒钩子（Hook）、叙事节奏、镜头语言与可迁移复刻结构。分析全程遵循**事实四级分类**（工具实测观察 / 用户提供输入 / 显式标注假设 / 未知项），严禁在未看到视频画面时编造镜头或台词，也不做保证爆款或转化率承诺。
+本技能用于拆解 TikTok、Instagram Reels、YouTube Shorts 或本地参考短视频的传播逻辑、黄金前 3 秒钩子（Hook）、叙事节奏、镜头语言与可迁移复刻结构。跨宿主共享方法论见 [`references/kernel-methodology.md`](references/kernel-methodology.md)。分析全程遵循**事实四级分类**（工具实测观察 / 用户提供输入 / 显式标注假设 / 未知项），严禁在未看到视频画面时编造镜头或台词，也不做保证爆款或转化率承诺。
 
 ## 适用场景
 

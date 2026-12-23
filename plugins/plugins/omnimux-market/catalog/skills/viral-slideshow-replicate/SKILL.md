@@ -25,6 +25,7 @@ description: 爆款图文深度拆解、模板逆向参数化与跨品类多页�
 
 | 文件 | 用途 |
 | --- | --- |
+| `references/kernel-methodology.md` | 跨宿主共享内核：多页图文层级、叙事弧线、平台差异与复刻隔离规范 |
 | `references/01-source-deconstruction-prompts.md` | Phase 1：全局叙事、四维度拆解、复刻 JSON、文本取证与生图规划提示词 |
 | `references/02-template-reverse-prompts.md` | Phase 2：图文内容逆向模板与帖子描述逆向模板（`{{placeholder}}` 参数化） |
 | `references/03-replication-planner-prompt.md` | Phase 3：统一跨品复刻规划系统提示词、数据结构规范与 7 角色叠字文案策略 |

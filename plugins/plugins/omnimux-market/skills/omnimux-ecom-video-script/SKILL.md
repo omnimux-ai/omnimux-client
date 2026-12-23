@@ -7,7 +7,7 @@ description: "跨境带货短视频策划、爆款结构复刻与口播时长/�
 # Shoppable Short-Video Script, Duration QA & SRT Export
 
 ## Overview
-将商品核心卖点与灵感爆款结构转化为 15s / 30s / 60s 可直接进 OmniMux 画布与剪辑工坊执行的带货视频分镜脚本，并用 `scripts/validate_video_script.py` 确定性校验前 3 秒 Hook、口播语速时长、合规禁用词与数字参数溯源，同时支持一键导出 `.srt` 字幕。
+将商品核心卖点与灵感爆款结构转化为 15s / 30s / 60s 可直接进 OmniMux 画布与剪辑工坊执行的带货视频分镜脚本（跨宿主共享方法论见 [`references/kernel-methodology.md`](references/kernel-methodology.md)），并用 `scripts/validate_video_script.py` 确定性校验前 3 秒 Hook、口播语速时长、合规禁用词与数字参数溯源，同时支持一键导出 `.srt` 字幕。
 
 ## When to Use
 - 为 TikTok / Reels / Shorts / Shopee / Amazon 编写 15s–60s 带货短视频分镜与口播；
