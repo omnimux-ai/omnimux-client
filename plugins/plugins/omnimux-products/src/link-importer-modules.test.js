@@ -172,3 +172,17 @@ test('page-source-fetcher normalizes URLs, blocks private hosts, and enforces ab
     (err) => err instanceof pageFetcher.LinkImportError && err.code === 'link-import-aborted',
   )
 })
+
+test('page-source-fetcher validates its URL before starting either reader', async () => {
+  const calls = []
+  await assert.rejects(pageFetcher.readPageSource({
+    url: 'https://shop.example.com:8443/product',
+    hub: { pageFetch: async (url) => { calls.push(url); return null } },
+    fetcher: async (url) => {
+      calls.push(url)
+      return new Response('<title>Sample product</title>')
+    },
+    timeoutMs: 1000,
+  }), { code: 'invalid-url' })
+  assert.deepEqual(calls, [])
+})

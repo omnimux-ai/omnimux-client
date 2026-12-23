@@ -12,6 +12,7 @@ import {
   statSync,
   unlinkSync,
 } from 'node:fs';
+import type { FileHandle } from 'node:fs/promises';
 import { statfsSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -86,6 +87,7 @@ export async function copyFileIntoDir(opts: {
   destDir: string;
   sourceAbs: string;
   originalName?: string;
+  source?: { handle: FileHandle; size: bigint };
   checkMedia?: boolean;
   statfs?: StatFsFn;
   signal?: AbortSignal;
@@ -101,14 +103,18 @@ export async function copyFileIntoDir(opts: {
       'source path is invalid',
     );
   }
-  let stat;
-  try {
-    stat = statSync(sourceAbs);
-  } catch {
-    throw new WorkflowStoreError('not-found', `path not found: ${sourceAbs}`);
-  }
-  if (stat.isDirectory() || !stat.isFile()) {
-    throw new WorkflowStoreError('not-a-file', 'path is not a regular file');
+  let size: number;
+  if (opts.source) {
+    size = Number(opts.source.size);
+  } else {
+    let stat;
+    try {
+      stat = statSync(sourceAbs);
+    } catch {
+      throw new WorkflowStoreError('not-found', `path not found: ${sourceAbs}`);
+    }
+    if (!stat.isFile()) throw new WorkflowStoreError('not-a-file', 'path is not a regular file');
+    size = stat.size;
   }
   if (opts.checkMedia !== false && !isAllowedImportedMedia(sourceAbs)) {
     throw new WorkflowStoreError('unsupported-media', 'file type is not an imported media');
@@ -116,14 +122,17 @@ export async function copyFileIntoDir(opts: {
 
   mkdirSync(destDir, { recursive: true });
   assertProjectWriteSafe(destDir, projectRoot);
-  assertDiskSpace(projectRoot, stat.size, statfs ?? statfsSync);
+  assertDiskSpace(projectRoot, size, statfs ?? statfsSync);
 
   const name = uniqueImportedName(destDir, opts.originalName || basename(sourceAbs));
   const destAbs = join(destDir, name);
   assertProjectWriteSafe(destAbs, projectRoot);
   const tmp = `${destAbs}.tmp-${process.pid}-${Date.now()}`;
   try {
-    await pipeline(createReadStream(sourceAbs), createWriteStream(tmp), { signal });
+    const read = opts.source
+      ? opts.source.handle.createReadStream({ start: 0, autoClose: false })
+      : createReadStream(sourceAbs);
+    await pipeline(read, createWriteStream(tmp), { signal });
     signal?.throwIfAborted();
     assertProjectWriteSafe(tmp, projectRoot);
     renameSync(tmp, destAbs);
@@ -141,7 +150,7 @@ export async function copyFileIntoDir(opts: {
   return {
     destAbs,
     relativePath: toProjectRelativePath(projectRoot, destAbs),
-    size: stat.size,
+    size,
     name,
   };
 }
@@ -173,6 +182,8 @@ export async function moveFileIntoDir(opts: {
 export async function copyFileIntoImported(opts: {
   projectRoot: string;
   sourceAbs: string;
+  source?: { handle: FileHandle; size: bigint };
+  signal?: AbortSignal;
   statfs?: StatFsFn;
 }): Promise<CopyIntoImportedResult> {
   const paths = resolveProjectPaths(opts.projectRoot);
@@ -180,6 +191,8 @@ export async function copyFileIntoImported(opts: {
     projectRoot: paths.projectRoot,
     destDir: paths.importedDir,
     sourceAbs: opts.sourceAbs,
+    source: opts.source,
+    signal: opts.signal,
     ...(opts.statfs ? { statfs: opts.statfs } : {}),
   });
 }

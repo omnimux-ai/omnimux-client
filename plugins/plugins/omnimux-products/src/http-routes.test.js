@@ -399,12 +399,7 @@ describe('ProductsDispatcher import-from-link', () => {
 
   it('reaches that 422 through the real importer and a chrome-only page', async () => {
     const originalFetch = globalThis.fetch
-    globalThis.fetch = async () => ({
-      ok: true,
-      status: 200,
-      headers: { get: () => 'text/html' },
-      text: async () => '<head><title>首页 | Example Store</title></head><body><ul><li>首页</li><li>登录</li><li>购物车</li></ul></body>',
-    })
+    globalThis.fetch = async () => new Response('<head><title>首页 | Example Store</title></head><body><ul><li>首页</li><li>登录</li><li>购物车</li></ul></body>')
     try {
       const { dispatcher } = makeDispatcher({ importFromUrl: (args) => importProductFromUrl({ ...args, fetcher: globalThis.fetch }) })
       const empty = await dispatcher.dispatch(post('/omnimux/products/import-from-link', { url: 'https://shop.example.com/p/1' }))
@@ -1505,6 +1500,11 @@ describe('ProductsDispatcher & registerProductsRoutes URL import cancellation', 
           headers: { 'content-type': 'text/html; charset=utf-8' },
         }),
       })
+      await importProductFromUrl({
+        url: 'https://example.com/item-3',
+        hub: { pageFetch: async () => { throw Object.assign(new Error(secretMsg), { code: 'fixture_upstream_label', status: 504 }) } },
+        fetcher: async () => new Response(usableHtml),
+      })
       const latePromise = importProductFromUrl({
         url: 'https://example.com/item-2',
         signal: controller.signal,
@@ -1526,6 +1526,8 @@ describe('ProductsDispatcher & registerProductsRoutes URL import cancellation', 
       assert.match(joined, /ECONNRESET/)
       assert.match(joined, /502/)
       assert.match(joined, /ETIMEDOUT/)
+      assert.match(joined, /code=hub-read-error status=504/)
+      assert.doesNotMatch(joined, /fixture_upstream_label/)
       assert.equal(joined.includes('UPSTREAM_BODY_LEAK'), false)
       assert.equal(joined.includes('topsecret123'), false)
       assert.equal(joined.includes('internal-secret.example'), false)
@@ -1662,6 +1664,37 @@ describe('ProductsDispatcher & registerProductsRoutes URL import cancellation', 
       assert.ok(serialized.includes('code=ECONNRESET'))
       assert.equal(serialized.includes('secret_tok_xyz_12345'), false)
       assert.equal(serialized.includes('private.invalid'), false)
+    } finally {
+      console.warn = prevWarn
+    }
+  })
+
+  it('logs only a recognized late SocialData error classification after cancellation', async () => {
+    const warnings = []
+    const prevWarn = console.warn
+    console.warn = (a, b) => { warnings.push([String(a), String(b)]) }
+    try {
+      const rows = [
+        [Object.assign(new Error('fixture-upstream-message'), { code: 'ECONNRESET' }), 'ECONNRESET'],
+        [Object.assign(new Error('fixture-upstream-message'), { code: 'fixture_upstream_code' }), 'unknown'],
+        [Object.assign(new Error('fixture-upstream-message'), { name: 'fixture_upstream_name' }), 'unknown'],
+      ]
+      for (const [error] of rows) {
+        const controller = new AbortController()
+        let rejectLate
+        const pending = new Promise((_, reject) => { rejectLate = reject })
+        const promise = fetchTikTokShopProductViaHub({
+          url: 'https://shop.tiktok.com/view/product/1729400000000000001',
+          signal: controller.signal,
+          socialData: () => pending,
+        })
+        controller.abort()
+        await assert.rejects(promise, /aborted/i)
+        rejectLate(error)
+        await new Promise(setImmediate)
+      }
+      assert.deepEqual(warnings.map((row) => row[1]), rows.map(([, code]) => `code=${code}`))
+      assert.doesNotMatch(warnings.join('\n'), /fixture[_-]upstream/)
     } finally {
       console.warn = prevWarn
     }

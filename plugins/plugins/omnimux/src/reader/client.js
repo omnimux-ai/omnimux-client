@@ -1,10 +1,12 @@
 import { resolveExplicitOfficialApiKey } from '../auth/api-key.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
+import { readBoundedBody } from '../media/read-bounded-body.js'
 
 export const READER_MODEL = 'jina-reader-v1'
 export const READER_GROUP = 'data-reader'
 export const DEFAULT_READER_BASE = 'https://api.omnimux.ai/v1'
+const MAX_READER_RESPONSE_BYTES = 2 * 1024 * 1024
 const USER_AGENT = 'OmniMuxHub/0.1.2 (omnimux_page_fetch; +https://omnimux.ai)'
 
 /**
@@ -87,18 +89,21 @@ export async function postReader(deps, args) {
 }
 
 /**
- * @param {{ text?: () => Promise<string>, json?: () => Promise<unknown> }} response
+ * @param {Response} response
  */
 async function readBodyText(response) {
-  if (typeof response.text === 'function') return response.text()
-  if (typeof response.json === 'function') {
-    try {
-      return JSON.stringify(await response.json())
-    } catch {
-      return ''
+  const message = `reader response exceeds ${MAX_READER_RESPONSE_BYTES} bytes`
+  try {
+    const bytes = await readBoundedBody(response, MAX_READER_RESPONSE_BYTES, { message })
+    return new TextDecoder().decode(bytes)
+  } catch (error) {
+    if (error instanceof Error && error.message === message) {
+      throw new OmnimuxError('payload-too-large', message, { status: 413 })
     }
+    // HTTP status still classifies responses with no body, such as an empty 401.
+    if (response.body === null) return ''
+    throw error
   }
-  return ''
 }
 
 /**

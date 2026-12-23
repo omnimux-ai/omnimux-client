@@ -102,7 +102,7 @@ describe('mountReader', () => {
           env: { OMNIMUX_API_KEY: 'sk-test' },
           fetcher: async (_url, init) => {
             seenGroup = String(init?.headers?.['X-Omnimux-Group'] || '')
-            return { ok: false, status: tc.status, text: async () => JSON.stringify(tc.body) }
+            return Response.json(tc.body, { status: tc.status })
           },
           objectParams,
           jsonOut: JSON_TOOL_OUTPUT,
@@ -157,7 +157,7 @@ describe('apply registers reader with official tools', () => {
       globalThis.fetch = async (_url, init) => {
         assert.match(String(init.headers.authorization), /^Bearer sk-yaml$/)
         assert.equal(init.headers['X-Omnimux-Group'], 'data-reader')
-        return { ok: true, status: 200, text: async () => markdown, json: async () => { throw new Error('no json') } }
+        return new Response(markdown, { status: 200 })
       }
       try {
         const result = await tools.omnimux_page_fetch.execute({ url: 'https://example.com' })

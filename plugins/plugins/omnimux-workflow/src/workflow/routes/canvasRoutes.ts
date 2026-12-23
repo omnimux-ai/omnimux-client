@@ -73,6 +73,7 @@ import { createLocalFileRoutes } from './localFileRoutes';
 import { createProjectAssetsRoutes } from './projectAssetsRoutes';
 import { createAudioBytesRoutes, assertAudioRequestOrigin } from './audioBytesRoutes.ts';
 import { createMediaBytesRoutes } from './mediaBytesRoutes.ts';
+import { createWorkflowImportSelection, type WorkflowImportScope } from '../library/importSelection.ts';
 import { createLibraryServiceClient } from '../library/libraryService';
 import { createProjectAssetsStore } from '../workspace/ProjectAssetsStore';
 import { createProjectStore } from '../../projects/ProjectStore';
@@ -391,7 +392,10 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     return refreshed?.epoch === session.epoch && deps.directorSessionFactory.isCurrent(session);
   };
   const accountCatalogScoped = () => Boolean((deps.getSeam?.('modelCatalog') as { isAccountScoped?: () => boolean } | undefined)?.isAccountScoped?.());
-  return { dispatch, versionedBundle: staticRoutes.versionedBundle, authorizeHostRequest, accountCatalogScoped, directorSession, directorSessionCurrent, handleAudioRequest: audioRoutes.handle, handleMediaBytesRequest: mediaBytesRoutes.handle, handleDirectorRequest: directorBytes.handle };
+  const importSelection = (scope: WorkflowImportScope) => createWorkflowImportSelection(
+    () => deps.getSeam?.('assetImportSources'), scope,
+  );
+  return { dispatch, importSelection, versionedBundle: staticRoutes.versionedBundle, authorizeHostRequest, accountCatalogScoped, directorSession, directorSessionCurrent, handleAudioRequest: audioRoutes.handle, handleMediaBytesRequest: mediaBytesRoutes.handle, handleDirectorRequest: directorBytes.handle };
 }
 
 /**
@@ -401,6 +405,7 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
  */
 export function registerWorkflowRoutes(
   webServer: {
+    takeSelectedFiles?: (req: IncomingMessage, paths: string[]) => ReturnType<NonNullable<WorkflowImportScope['takeSelectedFiles']>>;
     register: (route: {
       kind: string;
       path: string;
@@ -465,6 +470,12 @@ export function registerWorkflowRoutes(
           range: header(req, 'range'),
           signal: lifetime.signal,
           streamFiles: true,
+          importSelection: dispatcher.importSelection({
+            peer,
+            regularFilesOnly: true,
+            selectionScope: createHash('sha256').update(header(req, 'cookie') ?? '').digest('hex'),
+            takeSelectedFiles: (paths) => webServer.takeSelectedFiles?.(req, paths),
+          }),
           body,
           browserOwner: authenticatedDirectorSession?.owner,
           directorSession: authenticatedDirectorSession,

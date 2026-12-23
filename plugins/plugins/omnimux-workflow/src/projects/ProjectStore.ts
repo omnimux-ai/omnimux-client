@@ -24,7 +24,7 @@ import {
 import { readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { atomicWriteJsonSync } from '../../lib/host-kit.js';
-import { fileIdentity, mapConcurrent, SerialFileWork, SharedFileWork, statIfPresent, withRegularFile } from './asyncFiles.ts';
+import { canonicalProjectStorageRoot, fileIdentity, mapConcurrent, readCanonicalProjectJson, SerialFileWork, SharedFileWork, statIfPresent, withRegularFile } from './asyncFiles.ts';
 import { allocateUniqueProjectFolder, sanitizeFolderName } from './folderName.ts';
 import {
   assertProjectInsideLibrary,
@@ -77,6 +77,7 @@ export interface ProjectStore {
   list(): ProjectSummary[];
   listForRead(signal?: AbortSignal): Promise<ProjectListSnapshot>;
   findCanvasProjectForRead(workspaceId: string, signal?: AbortSignal): Promise<ProjectRecord | null>;
+  registeredRootsForRead(candidates: readonly string[], signal?: AbortSignal): Promise<Set<string>>;
   withCanvasProject<T>(workspaceId: string, record: ProjectRecord | null, resolve: () => T): T;
   /**
    * 种子写入。未传 projectRoot 时 Host 在默认库分配唯一文件夹。
@@ -797,6 +798,22 @@ export function createProjectStore(opts: {
 
     listForRead,
     findCanvasProjectForRead,
+
+    async registeredRootsForRead(candidates, signal) {
+      const canonicalLibrary = await canonicalProjectStorageRoot(libraryRoot);
+      if (!canonicalLibrary) return new Set();
+      const local = (candidate: string) => dirname(candidate) === canonicalLibrary;
+      const registry = candidates.some(candidate => !local(candidate))
+        ? await readCanonicalProjectJson(join(canonicalLibrary, basename(externalProjectsFile)), signal)
+        : null;
+      const external = new Set(directoryList(registry));
+      const matches = await mapConcurrent(candidates, 4, async (candidate) => {
+        if (!local(candidate) && !external.has(candidate)) return null;
+        const project = parseProject(await readCanonicalProjectJson(join(candidate, '.omnimux', 'project.json'), signal));
+        return project ? candidate : null;
+      }, signal);
+      return new Set(matches.filter((path): path is string => path !== null));
+    },
 
     withCanvasProject(workspaceId, record, resolve) {
       const previous = knownCanvas;

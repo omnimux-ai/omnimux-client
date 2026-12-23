@@ -78,7 +78,7 @@ export type { DesktopQuitInspection }
 /** Quit inspection deadline; a slower Host counts as unknown work and the shell asks before quitting. */
 export const QUIT_INSPECTION_DEADLINE_MS = 2_000
 
-type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | PlatformLoginEvent | InjectionsEvent | StartupEntriesEvent | QuitInspectionEvent | ({ readonly type: 'memory' } & HostMemoryUsage) | { type: 'permission'; requestId: number; action: DesktopPermissionAction; permission: DesktopPermission } | { type: 'logging-config'; requestId: number; error?: string } | { type: 'browser-access'; requestId: number; error?: string } | { type: 'notification'; notification: DesktopNotification } | { readonly type: 'shutdown-complete' } | { readonly type: 'desktop-action'; readonly action: 'restart' | 'terminal' } | {
+type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | PlatformLoginEvent | InjectionsEvent | StartupEntriesEvent | QuitInspectionEvent | ({ readonly type: 'memory' } & HostMemoryUsage) | { type: 'permission'; requestId: number; action: DesktopPermissionAction; permission: DesktopPermission } | { type: 'logging-config'; requestId: number; error?: string } | { type: 'browser-access'; requestId: number; error?: string } | { type: 'selected-files'; requestId: number; error?: string } | { type: 'notification'; notification: DesktopNotification } | { readonly type: 'shutdown-complete' } | { readonly type: 'desktop-action'; readonly action: 'restart' | 'terminal' } | {
   readonly type: 'update-tasks'
   readonly requestId: number
   readonly active?: boolean
@@ -140,6 +140,7 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
         && (typeof candidate.active === 'boolean' || typeof candidate.error === 'string')
     case 'logging-config':
     case 'browser-access':
+    case 'selected-files':
       return Number.isSafeInteger(candidate.requestId) && (candidate.error === undefined || typeof candidate.error === 'string')
     case 'injections':
       return Number.isSafeInteger(candidate.requestId) && (candidate.error === undefined || typeof candidate.error === 'string')
@@ -291,6 +292,7 @@ export class DesktopHostProcess {
   private nextControlId = 1
   private readonly taskQueries = new Map<number, { resolve: (active: boolean) => void; reject: (error: Error) => void }>()
   private readonly accessRequests = new Map<number, { resolve: () => void; reject: (error: Error) => void }>()
+  private readonly selectedFilesRequests = new Map<number, { resolve: () => void; reject: (error: Error) => void }>()
   private readonly loggingRequests = new Map<number, { resolve: () => void; reject: (error: Error) => void }>()
   private readonly injectionRequests = new Map<number, { resolve: (injections: readonly unknown[]) => void; reject: (error: Error) => void }>()
   private readonly startupQueries = new Map<number, { resolve: (entries: readonly DesktopStartupEntry[]) => void; reject: (error: Error) => void }>()
@@ -442,6 +444,11 @@ export class DesktopHostProcess {
         if (message.error === undefined) request?.resolve()
         else request?.reject(new Error(message.error))
       }
+      else if (message.type === 'selected-files') {
+        const request = this.selectedFilesRequests.get(message.requestId)
+        if (message.error === undefined) request?.resolve()
+        else request?.reject(new Error(message.error))
+      }
       else if (message.type === 'injections') {
         const request = this.injectionRequests.get(message.requestId)
         if (message.error === undefined && message.injections !== undefined) request?.resolve(message.injections)
@@ -527,6 +534,23 @@ export class DesktopHostProcess {
         child.send({ type: 'browser-access', requestId, enabled }, error => { if (error) reject(error) })
       }).catch(error => { end(error); throw error })
     } finally { end(); clearTimeout(timer); this.accessRequests.delete(requestId) }
+  }
+
+  async rememberSelectedFiles(paths: readonly string[]): Promise<void> {
+    const child = this.child
+    if (!child?.connected || this.stopping || this.failureReported) throw new Error('Next Host is unavailable')
+    const requestId = this.nextControlId++
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await new Promise<void>((resolve, reject) => {
+        this.selectedFilesRequests.set(requestId, { resolve, reject })
+        timer = setTimeout(() => reject(new Error('Desktop file selection timed out')), 5_000)
+        child.send({ type: 'selected-files', requestId, paths }, error => { if (error) reject(error) })
+      })
+    } finally {
+      clearTimeout(timer)
+      this.selectedFilesRequests.delete(requestId)
+    }
   }
 
   /**
@@ -657,6 +681,8 @@ export class DesktopHostProcess {
     this.taskQueries.clear()
     for (const request of this.accessRequests.values()) request.reject(error)
     this.accessRequests.clear()
+    for (const request of this.selectedFilesRequests.values()) request.reject(error)
+    this.selectedFilesRequests.clear()
     for (const request of this.loggingRequests.values()) request.reject(error)
     this.loggingRequests.clear()
     for (const request of this.injectionRequests.values()) request.reject(error)

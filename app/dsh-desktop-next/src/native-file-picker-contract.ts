@@ -1,5 +1,7 @@
 /** Versioned file and folder selection on the OmniMux application's own window. */
 export const DESKTOP_FILE_PICKER_CHANNEL = 'dsh-desktop:native-file-picker'
+export const DESKTOP_FILE_DROP_CHANNEL = 'dsh-desktop:native-file-drop'
+export const MAX_DESKTOP_SELECTED_FILES = 256
 
 export interface NativeFilePickerRequest {
   kind: 'file' | 'directory'

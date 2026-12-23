@@ -220,7 +220,20 @@ export async function main(): Promise<void> {
       }).catch(async () => { await send({ type: 'injections', requestId: query.requestId, error: 'Could not collect Web boot injections' }) }).catch(fatal)
       return
     }
-    if (typeof value !== 'object' || value === null || !('type' in value) || value.type !== 'browser-access') return
+    if (typeof value !== 'object' || value === null || !('type' in value)) return
+    if (value.type === 'selected-files') {
+      const request = value as { requestId?: unknown; paths?: unknown }
+      if (!Number.isSafeInteger(request.requestId)) return
+      void application.then(async ({ ctx }) => {
+        if (stopping) throw new Error('Next Host is stopping')
+        await (ctx.webServer as NextWebServer).rememberSelectedFiles(request.paths)
+        await send({ type: 'selected-files', requestId: request.requestId })
+      }).catch(async () => {
+        await send({ type: 'selected-files', requestId: request.requestId, error: 'Could not register Desktop file selection' })
+      }).catch(fatal)
+      return
+    }
+    if (value.type !== 'browser-access') return
     const request = value as { requestId?: unknown; enabled?: unknown }
     if (!Number.isSafeInteger(request.requestId) || typeof request.enabled !== 'boolean') return
     const enabled = request.enabled

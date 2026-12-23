@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, closeSync, constants, existsSync, fsyncSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, constants, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -54,6 +54,10 @@ function makeDispatcher(opts = {}) {
   return { dispatcher: createAssetsDispatcher(deps), mappings, artifacts, library }
 }
 
+async function pickFixture(kind) {
+  return { paths: [kind === 'file' ? join(realDir, 'hero.png') : realDir] }
+}
+
 /** POST with default local headers. */
 function post(path, body, extra = {}) {
   return { method: 'POST', url: path, body, ...extra }
@@ -91,9 +95,10 @@ function remoteOkResponse(url) {
  * The small webServer adapter is the same seat contract used by apply().
  * @param {{ dispatch: Function }} dispatcher
  */
-async function openRegisteredRoutes(dispatcher) {
+async function openRegisteredRoutes(dispatcher, takeSelectedFiles) {
   let registered
   const webServer = {
+    takeSelectedFiles,
     register(route) {
       registered = route
       return () => { registered = undefined }
@@ -174,8 +179,157 @@ describe('AssetsDispatcher state', () => {
     assert.equal(third.body.lrev, mrev)
   })
 
+  it('requires a user selection for every manual create and replacement over registered HTTP', async () => {
+    const events = []
+    const source = join(realDir, 'hero.png')
+    const { dispatcher, library } = makeDispatcher({
+      picker: async () => ({ paths: [source] }),
+      onAssetChanged: op => events.push(op),
+    })
+    const routes = await openRegisteredRoutes(dispatcher)
+    const send = (path, body) => requestJson(routes.port, { method: 'POST', path: '/omnimux/assets/' + path, body })
+    try {
+      const empty = await send('library', { name: 'Empty' })
+      const id = empty.body.asset.id
+      for (const ref of [source, { path: source }, { real_path: source }, realDir]) {
+        for (const route of ['library', 'library/update']) {
+          const rejected = await send(route, { id, name: 'Unselected', source: 'workflow-canvas', files: [ref] })
+          assert.equal(rejected.body.error, 'path-denied')
+          assert.equal(library.get(id).name, 'Empty')
+          assert.equal(library.revision(), 1)
+        }
+      }
+      assert.deepEqual(events, ['create'])
+      assert.equal((await send('pick', { kind: 'file' })).status, 200)
+      assert.equal((await send('library', { name: 'Empty', files: [source] })).status, 409)
+      const ok = await send('library/update', { id, files: [{ path: source }] })
+      assert.equal(ok.status, 200)
+      assert.equal(readFileSync(ok.body.asset.files[0].real_path, 'utf8'), 'png')
+      assert.equal((await send('library', { name: 'Replay', files: [source] })).body.error, 'path-denied')
+      assert.deepEqual(events, ['create', 'update'])
+    } finally {
+      await routes.close()
+    }
+  })
+
+  it('consumes only the selecting session’s files, once, even across concurrent submissions', async () => {
+    const { dispatcher } = makeDispatcher({ picker: pickFixture })
+    const source = join(realDir, 'hero.png')
+    const peer = {}
+    const pick = () => dispatcher.dispatch(post('/omnimux/assets/pick', { kind: 'file' }, { peer, selectionScope: 'first' }))
+    const save = (name, scope, requester = peer) => dispatcher.dispatch(post('/omnimux/assets/library', {
+      name, files: [source],
+    }, { peer: requester, selectionScope: scope }))
+    await pick()
+    assert.equal((await save('Wrong session', 'second')).body.error, 'path-denied')
+    assert.equal((await save('Wrong peer', 'first', {})).body.error, 'path-denied')
+    await dispatcher.dispatch(post('/omnimux/assets/pick', { kind: 'file' }, { peer, selectionScope: 'second' }))
+    const results = await Promise.all([save('First', 'first'), save('Retry', 'first')])
+    assert.deepEqual(results.map(row => row.status).sort(), [200, 400])
+    assert.equal((await save('Second', 'second')).status, 200)
+  })
+
+  it('reserves the new name while a replacement checks and copies selected files', async () => {
+    const { dispatcher, library } = makeDispatcher({ picker: pickFixture })
+    const { id } = await library.add({ name: 'Existing' })
+    await dispatcher.dispatch(post('/omnimux/assets/pick', { kind: 'file' }))
+    const update = dispatcher.dispatch(post('/omnimux/assets/library/update', {
+      id, name: 'Replacement', files: [join(realDir, 'hero.png')],
+    }))
+    const duplicate = await dispatcher.dispatch(post('/omnimux/assets/library', { name: 'Replacement' }))
+    const result = await update
+    assert.equal(duplicate.status, 409)
+    assert.equal(result.status, 200)
+    assert.equal(readFileSync(result.body.asset.files[0].real_path, 'utf8'), 'png')
+    assert.equal(library.list().length, 1)
+  })
+
+  it('holds a submitted name even if it initially matches the current asset during replacement', async () => {
+    const { dispatcher, library } = makeDispatcher({ picker: pickFixture })
+    const { id } = await library.add({ name: 'Original' })
+    await dispatcher.dispatch(post('/omnimux/assets/pick', { kind: 'file' }))
+    const update = dispatcher.dispatch(post('/omnimux/assets/library/update', {
+      id, name: 'Original', files: [join(realDir, 'hero.png')],
+    }))
+    await library.update(id, { name: 'Other' })
+    const duplicate = await dispatcher.dispatch(post('/omnimux/assets/library', { name: 'Original' }))
+    const result = await update
+    assert.equal(duplicate.status, 409)
+    assert.equal(result.status, 200)
+    assert.deepEqual(library.list().map(asset => asset.name), ['Original'])
+  })
+
+  it('combines registered Workflow media and desktop selections without trusting extra submitted paths', async () => {
+    const source = join(realDir, 'hero.png')
+    const media = join(root, '.dsh', 'workspace', 'artifacts', 'media.jpg')
+    mkdirSync(join(media, '..'), { recursive: true })
+    writeFileSync(media, 'managed')
+    const identify = path => ({ path, dev: lstatSync(path).dev, ino: lstatSync(path).ino })
+    const { dispatcher, library } = makeDispatcher({
+      getService: name => name === 'workflowAssetSources' ? {
+        resolve: async paths => paths.includes(media) ? [identify(media)] : [],
+      } : undefined,
+    })
+    const routes = await openRegisteredRoutes(dispatcher, async (_req, files) =>
+      files.length === 1 && files[0] === source ? [identify(source)] : null)
+    const save = files => requestJson(routes.port, {
+      method: 'POST', path: '/omnimux/assets/library', body: { name: 'Batch', files },
+    })
+    try {
+      assert.equal((await save([source, media, realDir])).body.error, 'path-denied')
+      assert.equal(library.revision(), 0)
+      assert.equal(existsSync(library.paths.filesDir), false)
+      const batch = await save([source, media])
+      assert.equal(batch.status, 200)
+      assert.deepEqual(batch.body.asset.files.map(file => readFileSync(file.real_path, 'utf8')), ['png', 'managed'])
+    } finally {
+      await routes.close()
+    }
+  })
+
+  it('rejects changed selections, redirected folder members and protected files before copying', async () => {
+    const source = join(realDir, 'hero.png')
+    const { dispatcher, library } = makeDispatcher({ picker: async kind => ({ paths: [kind === 'file' ? source : realDir] }) })
+    const pick = kind => dispatcher.dispatch(post('/omnimux/assets/pick', { kind }))
+    const save = path => dispatcher.dispatch(post('/omnimux/assets/library', { name: 'Picked', files: [path] }))
+    await pick('file')
+    renameSync(source, join(root, 'original.png'))
+    writeFileSync(source, 'replacement')
+    assert.equal((await save(source)).body.error, 'path-denied')
+    await pick('directory')
+    symlinkSync(join(root, 'original.png'), join(realDir, 'alias.png'))
+    assert.equal((await save(realDir)).body.error, 'path-denied')
+    unlinkSync(join(realDir, 'alias.png'))
+    linkSync(join(root, 'original.png'), join(realDir, 'link.png'))
+    await pick('directory')
+    assert.equal((await save(realDir)).body.error, 'path-denied')
+    unlinkSync(join(realDir, 'link.png'))
+    writeFileSync(join(realDir, '.env.local'), 'fixture')
+    await pick('directory')
+    assert.equal((await save(realDir)).body.error, 'path-denied')
+    assert.equal(library.revision(), 0)
+    assert.equal(existsSync(library.paths.filesDir), false)
+  })
+
+  it('refuses an ancestor redirected above the configured artifact store', async () => {
+    const external = join(root, 'external')
+    mkdirSync(external)
+    const link = join(root, 'redirect')
+    symlinkSync(external, link, 'dir')
+    const home = join(link, 'profile')
+    const storeDir = join(home, 'omnimux', 'assets')
+    const paths = { trustedRoot: home, dir: storeDir, artifactsDir: join(storeDir, 'artifacts') }
+    const { dispatcher, artifacts, library } = makeDispatcher({ storeDir, paths })
+    const artifact = artifacts.report(join(realDir, 'hero.png'), { agent: 'image_generate' }, 'Preview')
+    const promoted = await dispatcher.dispatch(post('/omnimux/assets/library', { artifact_id: artifact.id }))
+    assert.equal(promoted.body.error, 'path-denied')
+    assert.equal(library.revision(), 0)
+    assert.equal(existsSync(library.paths.filesDir), false)
+  })
+
   it('creates a creative asset over POST /library', async () => {
-    const { dispatcher, library } = makeDispatcher()
+    const { dispatcher, library } = makeDispatcher({ picker: pickFixture })
+    await dispatcher.dispatch(post('/omnimux/assets/pick', { kind: 'directory' }))
     const nested = join(realDir, 'looks')
     mkdirSync(nested)
     writeFileSync(join(nested, 'front.png'), 'png')
@@ -243,7 +397,8 @@ describe('AssetsDispatcher state', () => {
   })
 
   it('copies on POST /library and returns 413 when disk is short', async () => {
-    const { dispatcher, library } = makeDispatcher()
+    const { dispatcher, library } = makeDispatcher({ picker: pickFixture })
+    await dispatcher.dispatch(post('/omnimux/assets/pick', { kind: 'file' }))
     const created = await dispatcher.dispatch(post('/omnimux/assets/library', {
       name: '副本',
       type: 'character',
@@ -262,6 +417,7 @@ describe('AssetsDispatcher reveal route', () => {
   async function seedDirectoryAsset(dispatcher, name = '科技Vlogger') {
     mkdirSync(join(realDir, 'looks'), { recursive: true })
     writeFileSync(join(realDir, 'looks', 'front.png'), 'png')
+    await dispatcher.dispatch(post('/omnimux/assets/pick', { kind: 'directory' }))
     const created = await dispatcher.dispatch(post('/omnimux/assets/library', {
       name,
       type: 'custom',
@@ -274,6 +430,7 @@ describe('AssetsDispatcher reveal route', () => {
   it('opens a folder entry directly and selects a file entry in place', async () => {
     const calls = []
     const { dispatcher } = makeDispatcher({
+      picker: pickFixture,
       platform: 'darwin',
       run: async (command, args) => { calls.push({ command, args }) },
     })
@@ -298,6 +455,7 @@ describe('AssetsDispatcher reveal route', () => {
   it('refuses an escaping sub path without spawning a helper', async () => {
     const calls = []
     const { dispatcher } = makeDispatcher({
+      picker: pickFixture,
       platform: 'darwin',
       run: async (command, args) => { calls.push({ command, args }) },
     })
@@ -312,7 +470,7 @@ describe('AssetsDispatcher reveal route', () => {
   })
 
   it('answers 501 off macOS and 500 when the helper fails', async () => {
-    const foreign = makeDispatcher({ platform: 'linux', run: async () => {} })
+    const foreign = makeDispatcher({ picker: pickFixture, platform: 'linux', run: async () => {} })
     const seeded = await seedDirectoryAsset(foreign.dispatcher)
     const unsupported = await foreign.dispatcher.dispatch(post('/omnimux/assets/library/reveal', {
       id: seeded.id, file: seeded.fileId,
@@ -320,7 +478,7 @@ describe('AssetsDispatcher reveal route', () => {
     assert.equal(unsupported.status, 501)
     assert.equal(unsupported.body.error, 'reveal-unsupported')
 
-    const failing = makeDispatcher({ platform: 'darwin', run: async () => { throw new Error('boom') } })
+    const failing = makeDispatcher({ picker: pickFixture, platform: 'darwin', run: async () => { throw new Error('boom') } })
     const broken = await seedDirectoryAsset(failing.dispatcher, '科技Vlogger二')
     const failed = await failing.dispatcher.dispatch(post('/omnimux/assets/library/reveal', {
       id: broken.id, file: broken.fileId,
@@ -330,7 +488,7 @@ describe('AssetsDispatcher reveal route', () => {
   })
 
   it('reports an unknown asset and an unknown file ref', async () => {
-    const { dispatcher } = makeDispatcher({ platform: 'darwin', run: async () => {} })
+    const { dispatcher } = makeDispatcher({ picker: pickFixture, platform: 'darwin', run: async () => {} })
     const missingAsset = await dispatcher.dispatch(post('/omnimux/assets/library/reveal', {
       id: 'ast_deadbeef', file: 'f1',
     }))
@@ -559,9 +717,10 @@ describe('AssetsDispatcher unknown routes', () => {
 
 describe('Assets routes serialized response guard', () => {
   it('returns ordinary asset prose through registered HTTP create, update, list, state, and detail routes', async () => {
-    const { dispatcher } = makeDispatcher()
+    const { dispatcher } = makeDispatcher({ picker: pickFixture })
     const routes = await openRegisteredRoutes(dispatcher)
     try {
+      await requestJson(routes.port, { method: 'POST', path: '/omnimux/assets/pick', body: { kind: 'file' } })
       const created = await requestJson(routes.port, {
         method: 'POST',
         path: '/omnimux/assets/library',
@@ -581,6 +740,7 @@ describe('Assets routes serialized response guard', () => {
       assert.equal(created.body.asset.files[0].original_name, 'Task-owned-risk-taking.png')
 
       const id = created.body.asset.id
+      await requestJson(routes.port, { method: 'POST', path: '/omnimux/assets/pick', body: { kind: 'file' } })
       const updated = await requestJson(routes.port, {
         method: 'POST',
         path: '/omnimux/assets/library/update',
@@ -1486,6 +1646,7 @@ describe('AssetsDispatcher managed text document & version routes', () => {
       },
     })
     const dispatcher = createAssetsDispatcher({
+      picker: async () => ({ paths: [packDir] }),
       mappings,
       artifacts,
       library,
@@ -1494,6 +1655,7 @@ describe('AssetsDispatcher managed text document & version routes', () => {
 
     const routes = await openRegisteredRoutes(dispatcher)
     try {
+      await requestJson(routes.port, { method: 'POST', path: '/omnimux/assets/pick', body: { kind: 'directory' } })
       const created = await requestJson(routes.port, {
         method: 'POST',
         path: '/omnimux/assets/library',

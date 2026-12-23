@@ -9,5 +9,5 @@ test('library service resolves lazily and forwards reads and writes without HTTP
  const detail={id:'a',files:[{real_path:'/task/hero.png'}]};let saved;
  service={getAsset:id=>id==='a'?detail:null,saveTypedAsset:async input=>{saved=input;return {asset:detail};}};
  assert.equal(await client.fetchLibraryDetail('a'),detail);assert.equal(await client.fetchLibraryDetail('missing'),null);
- const input={name:'角色',files:[{real_path:'/task/hero.png'}]};assert.equal(await client.promoteToLibrary(input),detail);assert.equal(saved,input);
+ const input={name:'角色',files:[{real_path:'/task/hero.png'}]};assert.equal(await client.promoteToLibrary(input),detail);assert.deepEqual(saved,{...input,source:'workflow-canvas'});
 });

@@ -15,7 +15,30 @@ export default async function journey({send,sleep,evidenceDir,io}) {
  try {
   await observe('journey-start');
   const name='主体点击3307 · 两图合成验收';
-  const library=await request('/omnimux/assets/library','POST',{name,type:'character',tags:['合成验收'],files:proof.files.map((real_path,i)=>({real_path,original_name:`subject-${i}.png`}))});
+  const sourceWorkspace = 'ws_subject_media_seed_3307';
+  await request('/omnimux-workflow/api/workspaces', 'POST', { id: sourceWorkspace, name: '主体样本' });
+  const sources = [];
+  for (const [i, fixture] of proof.files.entries()) {
+    const originalName = `subject-${i}.png`;
+    const base64 = fs.readFileSync(fixture).toString('base64');
+    const endpoint = `/omnimux-workflow/api/workspaces/${sourceWorkspace}/assets/media-bytes`;
+    const uploaded = await evaluate(`(async () => {
+      const response = await fetch(${JSON.stringify(endpoint)}, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream', 'x-media-name': ${JSON.stringify(originalName)} },
+        body: Uint8Array.from(atob(${JSON.stringify(base64)}), character => character.charCodeAt(0)),
+      });
+      if (response.status !== 201) throw new Error('Workflow media upload failed: ' + response.status);
+      return response.json();
+    })()`);
+    assert.equal(uploaded.item.type, 'image');
+    assert.match(uploaded.item.relative_path, /^assets\/imported\/subject-\d-[a-f0-9]{8}\.png$/u);
+    sources.push({
+      real_path: join(proof.privateHome, 'omnimux', 'workflow', 'free', sourceWorkspace, uploaded.item.relative_path),
+      original_name: originalName,
+    });
+  }
+  const library=await request('/omnimux/assets/library','POST',{name,type:'character',tags:['合成验收'],files:sources});
   assert.equal(library.asset.files.length,2);assert.ok(library.asset.files.every(f=>fs.realpathSync(f.real_path).startsWith(proof.privateHome+'/')));
   const wsid='ws_subject_click_3307';
   const created=await request('/omnimux-workflow/api/workspaces','POST',{id:wsid,name:'主体点击 · 两图验收'});

@@ -5,6 +5,8 @@
  * JSON secret-emission and loopback-write guards stay local to this plugin;
  * domain plugins do not import hub internals.
  */
+import { createHash } from 'node:crypto'
+import { createImportSources } from './import-sources.js'
 import { spawn } from 'node:child_process'
 import { createReadStream, realpathSync } from 'node:fs'
 import { basename, join, resolve, sep } from 'node:path'
@@ -411,6 +413,7 @@ function isPickerCode(error) {
  *   mappings: ReturnType<typeof import('./mappings.js').createMappingStore>,
  *   artifacts: ReturnType<typeof import('./artifacts.js').createArtifactStore>,
  *   library?: ReturnType<typeof import('./library.js').createLibraryStore>,
+ *   importSources?: ReturnType<typeof createImportSources>,
  *   picker?: (kind: 'file' | 'directory', options?: { prompt?: string }) => Promise<{ path: string | null, paths?: string[] }>,
  *   getService?: (name: string) => unknown,
  *   platform?: NodeJS.Platform,
@@ -422,6 +425,7 @@ export function createAssetsDispatcher(deps) {
   const textVersions = deps.textVersions
     ?? ((paths || library?.paths?.dir) ? createTextVersionStore({ paths: paths ?? library.paths }) : null)
   const onAssetChanged = typeof deps.onAssetChanged === 'function' ? deps.onAssetChanged : null
+  const sources = deps.importSources ?? createImportSources({ getService: deps.getService, paths: paths ?? library?.paths })
   const picker = deps.picker ?? nativePickerFromSeam(deps.getService)
   const promoter = deps.promoter ?? createArtifactPromoter({ artifacts, library, paths, onAssetChanged })
 
@@ -1033,7 +1037,7 @@ export function createAssetsDispatcher(deps) {
         const manualBody = typeof body.source === 'string' && body.source.trim().toLowerCase().startsWith('artifact:')
           ? { ...body, source: undefined }
           : body
-        const asset = await library.add(manualBody)
+        const asset = await library.add(manualBody, { prepareFiles: files => sources.prepare(files, req) })
         if (asset && onAssetChanged) onAssetChanged('create', asset)
         return { status: 200, body: { asset, lrev: library.revision() } }
       }
@@ -1043,7 +1047,7 @@ export function createAssetsDispatcher(deps) {
         if (problem) return problem
         const body = /** @type {{ id?: string, name?: string, type?: string, description?: string, tags?: unknown, files?: unknown }} */ (req.body)
         const id = String(body.id ?? '')
-        const asset = await library.update(id, body)
+        const asset = await library.update(id, body, { prepareFiles: files => sources.prepare(files, req) })
         if (asset && onAssetChanged) onAssetChanged('update', asset)
         return { status: 200, body: { asset, lrev: library.revision() } }
       }
@@ -1115,6 +1119,7 @@ export function createAssetsDispatcher(deps) {
         const paths = Array.isArray(result?.paths)
           ? result.paths.filter((row) => typeof row === 'string' && row !== '')
           : (typeof result?.path === 'string' && result.path !== '' ? [result.path] : [])
+        await sources.remember(paths, req)
         return { status: 200, body: { path: paths[0] ?? result?.path ?? null, paths } }
       }
 
@@ -1234,6 +1239,10 @@ export function registerAssetsRoutes(webServer, dispatcher, deps = {}) {
           secFetchSite: header(req, 'sec-fetch-site'),
           host: header(req, 'host'),
           secure: Boolean(req.socket?.encrypted),
+          peer,
+          // The Host can assign several web sessions to the same browser peer.
+          selectionScope: method === 'POST' ? createHash('sha256').update(header(req, 'cookie') ?? '').digest('hex') : undefined,
+          takeSelectedFiles: paths => webServer.takeSelectedFiles?.(req, paths),
           body,
         })
         if (result.redirect) {

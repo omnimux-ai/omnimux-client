@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Locator, Page } from 'playwright'
 import { expect, it } from 'vitest'
@@ -196,18 +196,24 @@ async function assertLocalHostEntries(page: Page): Promise<void> {
   expect(browser).toEqual({ status: 200, connected: false, loopbackBridge: true })
 }
 
-async function createLocalRecords(session: GoldenElectronSession) {
-  const page = session.page
-  const image = await page.evaluate(() => {
+async function createLocalRecords(page: Page, projectPath: string, workspaceId: string) {
+  const imported = await page.evaluate(async workspace => {
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = 8
     const context = canvas.getContext('2d')!
     context.fillStyle = 'steelblue'
     context.fillRect(0, 0, 8, 8)
-    return canvas.toDataURL('image/png').split(',')[1]!
-  })
-  const imagePath = join(session.sandbox.tmpDir, 'golden-color.png')
-  await writeFile(imagePath, Buffer.from(image, 'base64'))
+    const image = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
+    if (!image) throw new Error('Could not encode the fixture image')
+    const response = await fetch(`/omnimux-workflow/api/workspaces/${encodeURIComponent(workspace)}/assets/media-bytes`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream', 'x-media-name': 'golden-color.png' },
+      body: image,
+    })
+    return { status: response.status, body: await response.json() as { item?: { relative_path: string } } }
+  }, workspaceId)
+  expect(imported.status).toBe(201)
+  const imagePath = await realpath(join(projectPath, imported.body.item!.relative_path))
   const { asset } = await hostJson<{ asset: { id: string; files: Array<{ id: string }> } }>(page, '/omnimux/assets/library', {
     name: ASSET_NAME,
     files: [{ real_path: imagePath }],
@@ -292,9 +298,9 @@ it('opens core preview stages from the signed-in desktop and reads their local H
     await assertInspiration(session.page, gateway)
     await assertClipAndGeneration(session.page)
     await assertLocalHostEntries(session.page)
-    const records = await createLocalRecords(session)
-    await createProductProject(session.page, PROJECT_NAME)
+    const project = await createProductProject(session.page, PROJECT_NAME)
     const workspaceId = await executeCanvasNode(session.page)
+    const records = await createLocalRecords(session.page, project.path, workspaceId)
     expect(await session.page.locator('[data-slot-error]').count()).toBe(0)
     expect(gateway.getUnexpectedRequests().map(({ method, pathname }) => ({ method, pathname }))).toEqual([])
     session.oracle.assertClean('core preview stages')
