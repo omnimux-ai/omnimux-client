@@ -46,6 +46,7 @@
       {
         "aliases": [
           "商品带货视频",
+          "一键带货视频",
           "带货全流程"
         ],
         "category": "创作视频",
@@ -198,6 +199,95 @@
       },
       {
         "aliases": [
+          "App推广视频",
+          "软件短视频",
+          "SaaS演示视频",
+          "1核多钩"
+        ],
+        "category": "创作视频",
+        "cover": "catalog/covers/skills/skill-card-6.webp",
+        "coverIndex": 6,
+        "description": "App 竞品取证、2 秒爽点与 1 核多钩出片",
+        "downloads": 165,
+        "id": "sk-omx-app-social-video",
+        "isHot": false,
+        "isNew": false,
+        "name": "App 社媒短视频",
+        "skill": "app-social-video",
+        "slug": "app-social-video",
+        "summary": "App 竞品取证、2 秒爽点与 1 核多钩出片",
+        "title": "App 社媒短视频",
+        "titleEn": "App Social Promo Video",
+        "titleZh": "App 社媒短视频创作"
+      },
+      {
+        "aliases": [
+          "UGC复刻",
+          "逐镜复刻",
+          "口播带货复刻"
+        ],
+        "category": "创作视频",
+        "cover": "catalog/covers/skills/skill-card-4.webp",
+        "coverIndex": 4,
+        "description": "统一母带配音、分镜生片与双帧对照复刻",
+        "downloads": 180,
+        "id": "sk-omx-ugc-ad-replicate",
+        "isHot": false,
+        "isNew": false,
+        "name": "UGC 逐镜复刻",
+        "skill": "ugc-ad-replicate",
+        "slug": "ugc-ad-replicate",
+        "summary": "统一母带配音、分镜生片与双帧对照复刻",
+        "title": "UGC 逐镜复刻",
+        "titleEn": "UGC Ad Shot-by-Shot Replicate",
+        "titleZh": "UGC 广告逐镜复刻"
+      },
+      {
+        "aliases": [
+          "短剧带货",
+          "反转短剧",
+          "剧情广告"
+        ],
+        "category": "创作视频",
+        "cover": "catalog/covers/skills/skill-card-12.webp",
+        "coverIndex": 12,
+        "description": "用冲突反转短剧植入卖点，联动画布出片",
+        "downloads": 170,
+        "id": "sk-omx-short-drama-selling",
+        "isHot": true,
+        "isNew": false,
+        "name": "短剧带货创作",
+        "skill": "short-drama-selling",
+        "slug": "short-drama-selling",
+        "summary": "用冲突反转短剧植入卖点，联动画布出片",
+        "title": "短剧带货创作",
+        "titleEn": "Short-Drama Selling Video",
+        "titleZh": "短剧带货创作"
+      },
+      {
+        "aliases": [
+          "智能剪辑",
+          "时间轴剪辑",
+          "视频剪辑"
+        ],
+        "category": "创作视频",
+        "cover": "catalog/covers/skills/skill-card-2.webp",
+        "coverIndex": 2,
+        "description": "修整时间轴、自动切片、加字幕花字与导出",
+        "downloads": 480,
+        "id": "sk-omx-clip-craft",
+        "isHot": false,
+        "isNew": false,
+        "name": "智能视频剪辑",
+        "skill": "clip-craft",
+        "slug": "clip-craft",
+        "summary": "修整时间轴、自动切片、加字幕花字与导出",
+        "title": "智能视频剪辑",
+        "titleEn": "Clip Craft Editor",
+        "titleZh": "智能视频剪辑"
+      },
+      {
+        "aliases": [
           "商品轮播图",
           "电商轮播图"
         ],
@@ -324,6 +414,28 @@
         "title": "生成分镜设定图",
         "titleEn": "Character & Scene Storyboard",
         "titleZh": "生成分镜设定图"
+      },
+      {
+        "aliases": [
+          "爆款图文",
+          "图文裂变",
+          "轮播裂变"
+        ],
+        "category": "创作图片",
+        "cover": "catalog/covers/skills/skill-card-5.webp",
+        "coverIndex": 5,
+        "description": "拆解爆款图文模板，批产反广告化多页笔记",
+        "downloads": 160,
+        "id": "sk-omx-viral-slideshow-replicate",
+        "isHot": false,
+        "isNew": false,
+        "name": "爆款图文裂变",
+        "skill": "viral-slideshow-replicate",
+        "slug": "viral-slideshow-replicate",
+        "summary": "拆解爆款图文模板，批产反广告化多页笔记",
+        "title": "爆款图文裂变",
+        "titleEn": "Viral Slideshow Replication",
+        "titleZh": "爆款图文裂变"
       },
       {
         "aliases": [
@@ -1414,6 +1526,7 @@
       {
         "aliases": [
           "商品带货视频",
+          "一键带货视频",
           "带货全流程"
         ],
         "category": "创作视频",
@@ -1566,6 +1679,95 @@
       },
       {
         "aliases": [
+          "App推广视频",
+          "软件短视频",
+          "SaaS演示视频",
+          "1核多钩"
+        ],
+        "category": "创作视频",
+        "cover": "catalog/covers/skills/skill-card-6.webp",
+        "coverIndex": 6,
+        "description": "App 竞品取证、2 秒爽点与 1 核多钩出片",
+        "downloads": 165,
+        "id": "sk-omx-app-social-video",
+        "isHot": false,
+        "isNew": false,
+        "name": "App 社媒短视频",
+        "skill": "app-social-video",
+        "slug": "app-social-video",
+        "summary": "App 竞品取证、2 秒爽点与 1 核多钩出片",
+        "title": "App 社媒短视频",
+        "titleEn": "App Social Promo Video",
+        "titleZh": "App 社媒短视频创作"
+      },
+      {
+        "aliases": [
+          "UGC复刻",
+          "逐镜复刻",
+          "口播带货复刻"
+        ],
+        "category": "创作视频",
+        "cover": "catalog/covers/skills/skill-card-4.webp",
+        "coverIndex": 4,
+        "description": "统一母带配音、分镜生片与双帧对照复刻",
+        "downloads": 180,
+        "id": "sk-omx-ugc-ad-replicate",
+        "isHot": false,
+        "isNew": false,
+        "name": "UGC 逐镜复刻",
+        "skill": "ugc-ad-replicate",
+        "slug": "ugc-ad-replicate",
+        "summary": "统一母带配音、分镜生片与双帧对照复刻",
+        "title": "UGC 逐镜复刻",
+        "titleEn": "UGC Ad Shot-by-Shot Replicate",
+        "titleZh": "UGC 广告逐镜复刻"
+      },
+      {
+        "aliases": [
+          "短剧带货",
+          "反转短剧",
+          "剧情广告"
+        ],
+        "category": "创作视频",
+        "cover": "catalog/covers/skills/skill-card-12.webp",
+        "coverIndex": 12,
+        "description": "用冲突反转短剧植入卖点，联动画布出片",
+        "downloads": 170,
+        "id": "sk-omx-short-drama-selling",
+        "isHot": true,
+        "isNew": false,
+        "name": "短剧带货创作",
+        "skill": "short-drama-selling",
+        "slug": "short-drama-selling",
+        "summary": "用冲突反转短剧植入卖点，联动画布出片",
+        "title": "短剧带货创作",
+        "titleEn": "Short-Drama Selling Video",
+        "titleZh": "短剧带货创作"
+      },
+      {
+        "aliases": [
+          "智能剪辑",
+          "时间轴剪辑",
+          "视频剪辑"
+        ],
+        "category": "创作视频",
+        "cover": "catalog/covers/skills/skill-card-2.webp",
+        "coverIndex": 2,
+        "description": "修整时间轴、自动切片、加字幕花字与导出",
+        "downloads": 480,
+        "id": "sk-omx-clip-craft",
+        "isHot": false,
+        "isNew": false,
+        "name": "智能视频剪辑",
+        "skill": "clip-craft",
+        "slug": "clip-craft",
+        "summary": "修整时间轴、自动切片、加字幕花字与导出",
+        "title": "智能视频剪辑",
+        "titleEn": "Clip Craft Editor",
+        "titleZh": "智能视频剪辑"
+      },
+      {
+        "aliases": [
           "商品轮播图",
           "电商轮播图"
         ],
@@ -1692,6 +1894,28 @@
         "title": "生成分镜设定图",
         "titleEn": "Character & Scene Storyboard",
         "titleZh": "生成分镜设定图"
+      },
+      {
+        "aliases": [
+          "爆款图文",
+          "图文裂变",
+          "轮播裂变"
+        ],
+        "category": "创作图片",
+        "cover": "catalog/covers/skills/skill-card-5.webp",
+        "coverIndex": 5,
+        "description": "拆解爆款图文模板，批产反广告化多页笔记",
+        "downloads": 160,
+        "id": "sk-omx-viral-slideshow-replicate",
+        "isHot": false,
+        "isNew": false,
+        "name": "爆款图文裂变",
+        "skill": "viral-slideshow-replicate",
+        "slug": "viral-slideshow-replicate",
+        "summary": "拆解爆款图文模板，批产反广告化多页笔记",
+        "title": "爆款图文裂变",
+        "titleEn": "Viral Slideshow Replication",
+        "titleZh": "爆款图文裂变"
       },
       {
         "aliases": [
