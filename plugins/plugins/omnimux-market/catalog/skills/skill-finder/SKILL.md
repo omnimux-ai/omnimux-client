@@ -25,7 +25,7 @@ description_en: "Discover installed and marketplace OmniMux skills matched to yo
 将用户诉求归纳到 6 大核心垂直场景之一或组合链路：
 1. **视频创作**：`create-selling-video`、`app-social-video`、`short-drama-selling`、`stickman-video-director`、`character-scene-storyboard`、`cinematic-motion-language`、`omnimux-ecom-video-script`
 2. **爆款复刻**：`replicate-viral-video`、`ugc-ad-replicate`、`video-hook-analysis`、`reverse-video-prompt`、`replicate-carousel`、`viral-slideshow-replicate`、`omnimux-content-repurposing`、`omnimux-transcript-intelligence`
-3. **商品视觉**：`shoppable-carousel`、`ecommerce-image`、`dynamic-poster`、`omnimux-ecom-visual-qa`、`omnimux-ecom-brand-curator`
+3. **商品视觉**：`shoppable-carousel`、`ecommerce-image`、`dynamic-poster`、`omnimux-ecom-visual-qa`、`omnimux-ecom-brand-curator`、`social-card`、`multi-angle-product-image`、`a-plus-content`、`image-recreation`、`infographic`
 4. **市场洞察**：`omnimux-ecom-market-research`、`omnimux-product-demand`、`omnimux-ecom-review-voc`、`omnimux-trend-discovery`、`omnimux-outlier-post-finder`、`omnimux-creator-teardown`、`omnimux-competitor-research`、`omnimux-social-listening`
 5. **营销增长**：`ad-creative`、`global-ad-localizer`、`omnimux-ecom-ads-diagnosis`、`omnimux-ecom-listing-copy`、`omnimux-ecom-pricing-strategy`、`content-strategy`、`social-caption`、`tiktok-growth`
 6. **效率工具**：`clip-craft`、`clip-export`、`skill-creator`、`skill-finder`

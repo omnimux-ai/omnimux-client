@@ -299,7 +299,19 @@
       "ssotRepo": "omnimux-gateway",
       "canonicalSlug": "social-card",
       "presetCategory": null,
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/style-system.md",
+        "references/platform-specs.md",
+        "references/theme-presets.md",
+        "references/background-systems.md",
+        "references/image-overlay.md",
+        "references/qa-checklist.md",
+        "references/title-shortener.md",
+        "assets/template-editorial-card.html",
+        "assets/template-swiss-card.html",
+        "assets/magazine-bg-webgl.js",
+        "scripts/validate_social_deck.mjs"
+      ]
     },
     {
       "slug": "multi-angle-product-image",
@@ -307,7 +319,12 @@
       "ssotRepo": "omnimux-gateway",
       "canonicalSlug": "multi-angle-product-image",
       "presetCategory": null,
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/kernel-methodology.md",
+        "schemas/input.schema.json",
+        "schemas/output.schema.json",
+        "schemas/plan.schema.json"
+      ]
     },
     {
       "slug": "a-plus-content",
@@ -315,7 +332,12 @@
       "ssotRepo": "omnimux-gateway",
       "canonicalSlug": "a-plus-content",
       "presetCategory": null,
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/kernel-methodology.md",
+        "schemas/input.schema.json",
+        "schemas/output.schema.json",
+        "schemas/plan.schema.json"
+      ]
     },
     {
       "slug": "image-creation",
@@ -331,7 +353,12 @@
       "ssotRepo": "omnimux-gateway",
       "canonicalSlug": "image-recreation",
       "presetCategory": null,
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/kernel-methodology.md",
+        "schemas/input.schema.json",
+        "schemas/output.schema.json",
+        "schemas/style-bible.schema.json"
+      ]
     },
     {
       "slug": "infographic",
@@ -339,7 +366,11 @@
       "ssotRepo": "omnimux-gateway",
       "canonicalSlug": "infographic",
       "presetCategory": null,
-      "kernelGlobs": []
+      "kernelGlobs": [
+        "references/checklist.md",
+        "references/layout-gallery.md",
+        "references/style-pairings.md"
+      ]
     },
     {
       "slug": "clip-craft",

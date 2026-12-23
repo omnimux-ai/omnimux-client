@@ -300,6 +300,35 @@
       }
     },
     {
+      "id": "sk-omx-a-plus-content",
+      "title": "品牌 A+ 商详图",
+      "titleZh": "品牌 A+ 商详图",
+      "titleEn": "Amazon A Plus Content",
+      "summary": "规划 Amazon A+ 与独立站商详模块结构、文案层级、视觉留白及合规核查",
+      "summaryZh": "规划 Amazon A+ 与独立站商详模块结构、文案层级、视觉留白及合规核查",
+      "summaryEn": "Architect modular Amazon A+ and storefront detail pages with copy hierarchy, comparison layouts, and compliance checks.",
+      "category": "product-showcase",
+      "scenario": "scene-visual",
+      "tags": [
+        "商品视觉",
+        "商详页",
+        "品牌故事"
+      ],
+      "cover": "catalog/covers/skills/skill-card-4.webp",
+      "avatar": "",
+      "badge": "",
+      "skill": "a-plus-content",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 4,
+      "coverFile": "skill-card-4.webp",
+      "downloads": 132,
+      "sourceRef": {
+        "repo": "",
+        "path": "catalog/skills/a-plus-content"
+      }
+    },
+    {
       "id": "sk-omx-ad-creative",
       "title": "生成广告文案",
       "titleZh": "生成广告文案",
@@ -820,6 +849,93 @@
       }
     },
     {
+      "id": "sk-omx-image-recreation",
+      "title": "参考图风格复刻",
+      "titleZh": "参考图风格复刻",
+      "titleEn": "Image Style Recreation",
+      "summary": "拆解参考图构图与光影逻辑，剥离竞品品牌元素并输出自有商品改编方案",
+      "summaryZh": "拆解参考图构图与光影逻辑，剥离竞品品牌元素并输出自有商品改编方案",
+      "summaryEn": "Adapt commercial reference images safely for your own product with originality boundaries and Style Bible consistency rules.",
+      "category": "product-showcase",
+      "scenario": "scene-visual",
+      "tags": [
+        "商品视觉",
+        "参考改编",
+        "风格统一"
+      ],
+      "cover": "catalog/covers/skills/skill-card-5.webp",
+      "avatar": "",
+      "badge": "",
+      "skill": "image-recreation",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 5,
+      "coverFile": "skill-card-5.webp",
+      "downloads": 128,
+      "sourceRef": {
+        "repo": "",
+        "path": "catalog/skills/image-recreation"
+      }
+    },
+    {
+      "id": "sk-omx-infographic",
+      "title": "信息图结构设计",
+      "titleZh": "信息图结构设计",
+      "titleEn": "Infographic Design",
+      "summary": "将复杂数据、流程与对比关系转化为信息图布局、风格搭配与质检清单",
+      "summaryZh": "将复杂数据、流程与对比关系转化为信息图布局、风格搭配与质检清单",
+      "summaryEn": "Structure data, processes, and comparisons into clear infographic layouts, style pairings, and prompt checklists.",
+      "category": "product-showcase",
+      "scenario": "scene-visual",
+      "tags": [
+        "商品视觉",
+        "信息图",
+        "数据可视化"
+      ],
+      "cover": "catalog/covers/skills/skill-card-6.webp",
+      "avatar": "",
+      "badge": "",
+      "skill": "infographic",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 6,
+      "coverFile": "skill-card-6.webp",
+      "downloads": 130,
+      "sourceRef": {
+        "repo": "",
+        "path": "catalog/skills/infographic"
+      }
+    },
+    {
+      "id": "sk-omx-multi-angle-product-image",
+      "title": "多角度商品图",
+      "titleZh": "多角度商品图",
+      "titleEn": "Multi Angle Product",
+      "summary": "基于商品实拍锁定外观锚点，补齐正侧背俯底与微距细节多视角方案",
+      "summaryZh": "基于商品实拍锁定外观锚点，补齐正侧背俯底与微距细节多视角方案",
+      "summaryEn": "Plan consistent front, side, back, top, bottom, detail, and packaging views anchored to real product references.",
+      "category": "product-showcase",
+      "scenario": "scene-visual",
+      "tags": [
+        "商品视觉",
+        "多角度",
+        "电商主图"
+      ],
+      "cover": "catalog/covers/skills/skill-card-3.webp",
+      "avatar": "",
+      "badge": "",
+      "skill": "multi-angle-product-image",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 3,
+      "coverFile": "skill-card-3.webp",
+      "downloads": 135,
+      "sourceRef": {
+        "repo": "",
+        "path": "catalog/skills/multi-angle-product-image"
+      }
+    },
+    {
       "id": "sk-omx-outlier-post-finder",
       "title": "找账号爆款帖",
       "titleZh": "找账号爆款帖",
@@ -987,6 +1103,35 @@
       "sourceRef": {
         "repo": "",
         "path": "catalog/skills/social-caption"
+      }
+    },
+    {
+      "id": "sk-omx-social-card",
+      "title": "社交卡片排版",
+      "titleZh": "社交卡片排版",
+      "titleEn": "Social Card Deck",
+      "summary": "Editorial 与 Swiss 双主题社交封面及多页信息卡片排版，附离线模板与预检脚本",
+      "summaryZh": "Editorial 与 Swiss 双主题社交封面及多页信息卡片排版，附离线模板与预检脚本",
+      "summaryEn": "Design editorial and Swiss-grid social covers and multi-page card decks with offline HTML templates and structural validation.",
+      "category": "product-showcase",
+      "scenario": "scene-visual",
+      "tags": [
+        "商品视觉",
+        "社媒排版",
+        "信息卡片"
+      ],
+      "cover": "catalog/covers/skills/skill-card-2.webp",
+      "avatar": "",
+      "badge": "",
+      "skill": "social-card",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 2,
+      "coverFile": "skill-card-2.webp",
+      "downloads": 140,
+      "sourceRef": {
+        "repo": "",
+        "path": "catalog/skills/social-card"
       }
     },
     {
@@ -1178,7 +1323,7 @@
     {
       "id": "scene-visual",
       "title": "商品视觉",
-      "count": 5
+      "count": 10
     },
     {
       "id": "scene-research",

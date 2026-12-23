@@ -1958,6 +1958,236 @@
       "scenario": "scene-video"
     },
     {
+      "id": "sk-omx-social-card",
+      "tab": "skills",
+      "kind": "skill",
+      "title": "社交卡片排版",
+      "subtitle": "商品视觉",
+      "summary": "Editorial 与 Swiss 双主题社交封面及多页信息卡片排版，附离线模板与预检脚本",
+      "category": "product-showcase",
+      "tags": [
+        "商品视觉",
+        "社媒排版",
+        "信息卡片"
+      ],
+      "skill": "social-card",
+      "source": {
+        "type": "bundled",
+        "path": "catalog/skills/social-card"
+      },
+      "recommended": true,
+      "downloads": 140,
+      "cover": {
+        "asset": "catalog/covers/skills/skill-card-2.webp",
+        "alt": "社交卡片排版"
+      },
+      "titleZh": "社交卡片排版",
+      "titleEn": "Social Card Deck",
+      "summaryZh": "Editorial 与 Swiss 双主题社交封面及多页信息卡片排版，附离线模板与预检脚本",
+      "summaryEn": "Design editorial and Swiss-grid social covers and multi-page card decks with offline HTML templates and structural validation.",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 2,
+      "coverFile": "skill-card-2.webp",
+      "badge": "",
+      "installFlow": "session-guide",
+      "sessionPrefill": "/social-card\n请运行 社交卡片排版 (Social Card Deck) 技能，为我的主题规划多页社媒卡片或杂志风封面方案并校验 HTML 结构。",
+      "homeCover": {
+        "asset": "catalog/covers/skills/skill-card-2.webp",
+        "alt": "社交卡片排版"
+      },
+      "author": "OmniMux",
+      "origin": "first-party",
+      "license": "MIT",
+      "owner": "omnimux-market",
+      "installType": "marketplace",
+      "scenario": "scene-visual"
+    },
+    {
+      "id": "sk-omx-multi-angle-product-image",
+      "tab": "skills",
+      "kind": "skill",
+      "title": "多角度商品图",
+      "subtitle": "商品视觉",
+      "summary": "基于商品实拍锁定外观锚点，补齐正侧背俯底与微距细节多视角方案",
+      "category": "product-showcase",
+      "tags": [
+        "商品视觉",
+        "多角度",
+        "电商主图"
+      ],
+      "skill": "multi-angle-product-image",
+      "source": {
+        "type": "bundled",
+        "path": "catalog/skills/multi-angle-product-image"
+      },
+      "recommended": true,
+      "downloads": 135,
+      "cover": {
+        "asset": "catalog/covers/skills/skill-card-3.webp",
+        "alt": "多角度商品图"
+      },
+      "titleZh": "多角度商品图",
+      "titleEn": "Multi Angle Product",
+      "summaryZh": "基于商品实拍锁定外观锚点，补齐正侧背俯底与微距细节多视角方案",
+      "summaryEn": "Plan consistent front, side, back, top, bottom, detail, and packaging views anchored to real product references.",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 3,
+      "coverFile": "skill-card-3.webp",
+      "badge": "",
+      "installFlow": "session-guide",
+      "sessionPrefill": "/multi-angle-product-image\n请运行 多角度商品图 (Multi Angle Product) 技能，基于我的实拍参考图输出一致的多视角矩阵与缺口清单。",
+      "homeCover": {
+        "asset": "catalog/covers/skills/skill-card-3.webp",
+        "alt": "多角度商品图"
+      },
+      "author": "OmniMux",
+      "origin": "first-party",
+      "license": "MIT",
+      "owner": "omnimux-market",
+      "installType": "marketplace",
+      "scenario": "scene-visual"
+    },
+    {
+      "id": "sk-omx-a-plus-content",
+      "tab": "skills",
+      "kind": "skill",
+      "title": "品牌 A+ 商详图",
+      "subtitle": "商品视觉",
+      "summary": "规划 Amazon A+ 与独立站商详模块结构、文案层级、视觉留白及合规核查",
+      "category": "product-showcase",
+      "tags": [
+        "商品视觉",
+        "商详页",
+        "品牌故事"
+      ],
+      "skill": "a-plus-content",
+      "source": {
+        "type": "bundled",
+        "path": "catalog/skills/a-plus-content"
+      },
+      "recommended": true,
+      "downloads": 132,
+      "cover": {
+        "asset": "catalog/covers/skills/skill-card-4.webp",
+        "alt": "品牌 A+ 商详图"
+      },
+      "titleZh": "品牌 A+ 商详图",
+      "titleEn": "Amazon A Plus Content",
+      "summaryZh": "规划 Amazon A+ 与独立站商详模块结构、文案层级、视觉留白及合规核查",
+      "summaryEn": "Architect modular Amazon A+ and storefront detail pages with copy hierarchy, comparison layouts, and compliance checks.",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 4,
+      "coverFile": "skill-card-4.webp",
+      "badge": "",
+      "installFlow": "session-guide",
+      "sessionPrefill": "/a-plus-content\n请运行 品牌 A+ 商详图 (Amazon A Plus Content) 技能，为我的商品规划详情页模块架构、文案与视觉提示词。",
+      "homeCover": {
+        "asset": "catalog/covers/skills/skill-card-4.webp",
+        "alt": "品牌 A+ 商详图"
+      },
+      "author": "OmniMux",
+      "origin": "first-party",
+      "license": "MIT",
+      "owner": "omnimux-market",
+      "installType": "marketplace",
+      "scenario": "scene-visual"
+    },
+    {
+      "id": "sk-omx-image-recreation",
+      "tab": "skills",
+      "kind": "skill",
+      "title": "参考图风格复刻",
+      "subtitle": "商品视觉",
+      "summary": "拆解参考图构图与光影逻辑，剥离竞品品牌元素并输出自有商品改编方案",
+      "category": "product-showcase",
+      "tags": [
+        "商品视觉",
+        "参考改编",
+        "风格统一"
+      ],
+      "skill": "image-recreation",
+      "source": {
+        "type": "bundled",
+        "path": "catalog/skills/image-recreation"
+      },
+      "recommended": true,
+      "downloads": 128,
+      "cover": {
+        "asset": "catalog/covers/skills/skill-card-5.webp",
+        "alt": "参考图风格复刻"
+      },
+      "titleZh": "参考图风格复刻",
+      "titleEn": "Image Style Recreation",
+      "summaryZh": "拆解参考图构图与光影逻辑，剥离竞品品牌元素并输出自有商品改编方案",
+      "summaryEn": "Adapt commercial reference images safely for your own product with originality boundaries and Style Bible consistency rules.",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 5,
+      "coverFile": "skill-card-5.webp",
+      "badge": "",
+      "installFlow": "session-guide",
+      "sessionPrefill": "/image-recreation\n请运行 参考图风格复刻 (Image Style Recreation) 技能，帮我拆解参考图商业结构并生成自有商品的安全改编方案。",
+      "homeCover": {
+        "asset": "catalog/covers/skills/skill-card-5.webp",
+        "alt": "参考图风格复刻"
+      },
+      "author": "OmniMux",
+      "origin": "first-party",
+      "license": "MIT",
+      "owner": "omnimux-market",
+      "installType": "marketplace",
+      "scenario": "scene-visual"
+    },
+    {
+      "id": "sk-omx-infographic",
+      "tab": "skills",
+      "kind": "skill",
+      "title": "信息图结构设计",
+      "subtitle": "商品视觉",
+      "summary": "将复杂数据、流程与对比关系转化为信息图布局、风格搭配与质检清单",
+      "category": "product-showcase",
+      "tags": [
+        "商品视觉",
+        "信息图",
+        "数据可视化"
+      ],
+      "skill": "infographic",
+      "source": {
+        "type": "bundled",
+        "path": "catalog/skills/infographic"
+      },
+      "recommended": true,
+      "downloads": 130,
+      "cover": {
+        "asset": "catalog/covers/skills/skill-card-6.webp",
+        "alt": "信息图结构设计"
+      },
+      "titleZh": "信息图结构设计",
+      "titleEn": "Infographic Design",
+      "summaryZh": "将复杂数据、流程与对比关系转化为信息图布局、风格搭配与质检清单",
+      "summaryEn": "Structure data, processes, and comparisons into clear infographic layouts, style pairings, and prompt checklists.",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 6,
+      "coverFile": "skill-card-6.webp",
+      "badge": "",
+      "installFlow": "session-guide",
+      "sessionPrefill": "/infographic\n请运行 信息图结构设计 (Infographic Design) 技能，帮我将资料或数据整理为清晰的信息图方案与生图提示词。",
+      "homeCover": {
+        "asset": "catalog/covers/skills/skill-card-6.webp",
+        "alt": "信息图结构设计"
+      },
+      "author": "OmniMux",
+      "origin": "first-party",
+      "license": "MIT",
+      "owner": "omnimux-market",
+      "installType": "marketplace",
+      "scenario": "scene-visual"
+    },
+    {
       "id": "exp-ad-creative-strategist",
       "tab": "experts",
       "kind": "expert",

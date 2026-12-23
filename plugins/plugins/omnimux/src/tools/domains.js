@@ -279,6 +279,7 @@ const EXACT_TAB_DOMAIN_MAP = Object.freeze({
 })
 
 const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
+  'a-plus-content': Object.freeze(['products', 'assets', 'workflow', 'media_gen']),
   'ad-creative': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),
   'app-social-video': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen', 'social_data', 'analytics']),
   'character-scene-storyboard': Object.freeze(['products', 'assets', 'workflow', 'media_gen']),
@@ -292,8 +293,11 @@ const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
   'dynamic-poster': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'media_gen']),
   'ecommerce-image': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'media_gen']),
   'global-ad-localizer': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen', 'social_data']),
+  'image-recreation': Object.freeze(['products', 'assets', 'workflow', 'media_gen']),
+  'infographic': Object.freeze(['products', 'assets', 'workflow', 'media_gen']),
   'inspiration-deconstruct': Object.freeze(['inspiration', 'media_gen']),
   'inspiration-translate': Object.freeze(['inspiration']),
+  'multi-angle-product-image': Object.freeze(['products', 'assets', 'workflow', 'media_gen']),
   'omnimux-competitor-research': Object.freeze(['products', 'inspiration', 'social_data', 'tiktok_selection']),
   'omnimux-content-repurposing': Object.freeze(['inspiration', 'workflow', 'clip', 'media_gen', 'social_data']),
   'omnimux-creator-teardown': Object.freeze(['products', 'inspiration', 'social_data', 'analytics']),
@@ -320,6 +324,7 @@ const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
   'short-drama-selling': Object.freeze(['products', 'assets', 'workflow', 'clip', 'media_gen']),
   'shoppable-carousel': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),
   'social-caption': Object.freeze(['products', 'social_data', 'publish_accounts', 'analytics']),
+  'social-card': Object.freeze(['products', 'assets', 'workflow', 'media_gen']),
   'tiktok-growth': Object.freeze(['social_data', 'analytics', 'publish_accounts']),
   'tiktok-selection-risk-audit': Object.freeze(['tiktok_selection', 'products']),
   'tiktok-selection-video-script': Object.freeze(['tiktok_selection', 'products', 'workflow', 'media_gen']),

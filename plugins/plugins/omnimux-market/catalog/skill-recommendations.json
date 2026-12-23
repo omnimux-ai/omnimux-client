@@ -39,7 +39,12 @@
     "sk-omx-ugc-ad-replicate",
     "sk-omx-viral-slideshow-replicate",
     "sk-omx-short-drama-selling",
-    "sk-omx-app-social-video"
+    "sk-omx-app-social-video",
+    "sk-omx-social-card",
+    "sk-omx-multi-angle-product-image",
+    "sk-omx-a-plus-content",
+    "sk-omx-image-recreation",
+    "sk-omx-infographic"
   ],
   "homeRecommendations": [
     "sk-omx-character-scene-storyboard",
