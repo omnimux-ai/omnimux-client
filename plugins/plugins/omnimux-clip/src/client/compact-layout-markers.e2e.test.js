@@ -172,6 +172,7 @@ test('E2E: built bundle styles keep compact preview controls unclipped, buttons 
   const bundle = readFileSync(bundlePath, 'utf8')
   const sheetOrder = [
     'openreel/web/components/editor/reference-workspace.css',
+    'openreel/web/components/editor/mobile/mobile-timeline.css',
     'openreel/web/components/editor/editor-responsive.css',
     'openreel/web/index.css',
     'theme/dsw-map.css',
@@ -209,17 +210,33 @@ test('E2E: built bundle styles keep compact preview controls unclipped, buttons 
   // Load real CLIP_CSS from styles.js alongside the extracted bundle stylesheets.
   const styles = [probeReset, ...extracted, CLIP_CSS, transitionCenterOverride, txWrapperPatch, txButtonPatch].join('\n')
 
+  const phoneTxMarkup = `
+  <div id="panel-phone-tx" class="openreel-studio-root omnimux-clip-stage" data-clip-mode="standalone" data-clip-ui-mode="simple" data-clip-editing="true" data-theme="dark" style="position:relative;width:390px;height:120px;overflow:hidden;top:0;left:0;">
+    <div class="editor-shell editor-compact editor-phone" style="width:100%;height:100%;">
+      <div data-phone-track style="position:relative;height:64px;" data-testid="phone-cut-lane">
+        <div
+          data-testid="phone-tx-wrapper"
+          class="absolute top-0 bottom-0 z-30 flex items-center -translate-x-1/2 pointer-events-none"
+          style="left:${3.367 * pps}px;"
+        >
+          <button type="button" data-timeline-transition class="flex items-center justify-center p-0">+</button>
+        </div>
+      </div>
+    </div>
+  </div>`
+
   const html = [
     buildPanelMarkup({ id: 'panel-dark-760', width: 760, theme: 'dark', markers, layout, pps, usesStickyStrip }),
     buildPanelMarkup({ id: 'panel-light-760', width: 760, theme: 'light', markers, layout, pps, usesStickyStrip }),
     buildPanelMarkup({ id: 'panel-dark-480', width: 480, theme: 'dark', markers, layout, pps, usesStickyStrip }),
     buildPanelMarkup({ id: 'panel-dark-390', width: 390, theme: 'dark', markers, layout, pps, usesStickyStrip }),
     buildPanelMarkup({ id: 'panel-touch-tx', width: 760, theme: 'dark', markers, layout, pps, forceTouchTransition: true, usesStickyStrip }),
+    phoneTxMarkup,
   ].join('\n')
 
   const measured = runStyleDomProbe({
     name: 'clip-compact-ui-markers',
-    viewportHeight: 3500,
+    viewportHeight: 3700,
     styles,
     html,
     measure: () => {
@@ -274,6 +291,9 @@ test('E2E: built bundle styles keep compact preview controls unclipped, buttons 
           pills,
         }
       }
+      const phoneRoot = document.getElementById('panel-phone-tx')
+      const phoneLane = phoneRoot.querySelector('[data-testid="phone-cut-lane"]')
+      const phoneTx = phoneRoot.querySelector('[data-timeline-transition]')
       return {
         windowWidth: window.innerWidth,
         dark760: inspectPanel('panel-dark-760', 32),
@@ -281,6 +301,11 @@ test('E2E: built bundle styles keep compact preview controls unclipped, buttons 
         dark480: inspectPanel('panel-dark-480', 32),
         dark390: inspectPanel('panel-dark-390', 32),
         touchTx: inspectPanel('panel-touch-tx', 32),
+        phoneTx: {
+          laneLeft: rectOf(phoneLane).left,
+          expectedCutX: 3.367 * 32,
+          btn: rectOf(phoneTx),
+        },
       }
     },
   })
@@ -340,5 +365,12 @@ test('E2E: built bundle styles keep compact preview controls unclipped, buttons 
   assert.ok(
     Math.abs(touchCenterX - measured.touchTx.expectedCutX) <= 1,
     `44px touch txBtn center off cut: ${touchCenterX} vs ${measured.touchTx.expectedCutX}`,
+  )
+
+  // Phone mode 44px transition handle must not double-offset left alongside -translate-x-1/2
+  const phoneCenterX = (measured.phoneTx.btn.left + measured.phoneTx.btn.right) / 2 - measured.phoneTx.laneLeft
+  assert.ok(
+    Math.abs(phoneCenterX - measured.phoneTx.expectedCutX) <= 1,
+    `phone txBtn center off cut: ${phoneCenterX} vs ${measured.phoneTx.expectedCutX}`,
   )
 })

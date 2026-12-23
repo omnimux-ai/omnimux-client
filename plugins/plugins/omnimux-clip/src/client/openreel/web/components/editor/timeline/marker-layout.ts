@@ -80,6 +80,7 @@ export function computeMarkerLabelLayouts(
   }
 
   const sorted: DraftItem[] = markers
+    .filter((marker) => Number.isFinite(marker.time))
     .map((marker) => ({
       id: marker.id,
       left: Math.max(0, marker.time * pixelsPerSecond + originX),
@@ -87,6 +88,10 @@ export function computeMarkerLabelLayouts(
       row: 0,
     }))
     .sort((a, b) => a.left - b.left || a.id.localeCompare(b.id));
+
+  if (sorted.length === 0) {
+    return { placements, rowCount: 0, stripHeight: 0 };
+  }
 
   const rows: DraftItem[][] = [];
   for (const item of sorted) {

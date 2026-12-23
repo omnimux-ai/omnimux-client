@@ -1913,7 +1913,7 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
           scrollX={scrollX}
           headerOffset={headerWidth}
           phone={phone}
-          phoneHeight={Math.max(166, totalTracksHeight + 6)}
+          phoneHeight={Math.max(166, totalTracksHeight + 6) + (phone ? markerStripLayout.stripHeight : 0)}
         />
       </div>
       {phone && project.timeline.duration > 0 && selectedClipIds.length === 0 && <div className="mobile-timeline-hint" style={{ top: Math.max(200, totalTracksHeight + 40) }}>{clipT("Tap a clip to edit it · Pinch to zoom")}</div>}

@@ -73,6 +73,10 @@ function assertLayoutInvariants(markers, layout, options = {}) {
 test('computeMarkerLabelLayouts satisfies non-overlap and left-clamp invariants across real and seeded samples', async () => {
   const { computeMarkerLabelLayouts } = await loadMarkerLayout()
 
+  // Non-finite marker timestamps are safely skipped instead of breaking sort/bounds
+  const nonFinite = [{ id: 'bad-nan', time: Number.NaN, label: 'NaN' }, { id: 'bad-inf', time: Number.POSITIVE_INFINITY, label: 'Inf' }]
+  assertLayoutInvariants([], computeMarkerLabelLayouts(nonFinite, { pixelsPerSecond: 32 }))
+
   // Empty
   assertLayoutInvariants([], computeMarkerLabelLayouts([], { pixelsPerSecond: 32 }))
 
@@ -129,15 +133,21 @@ test('source contracts enforce container queries, touch-only 44px rule, centered
   const markerTsx = readFileSync(join(editorDir, 'timeline', 'MarkerIndicator.tsx'), 'utf8')
   const timelineTsx = readFileSync(join(editorDir, 'Timeline.tsx'), 'utf8')
 
-  // 44px rule must stay inside coarse pointer query and exclude compact badges/transitions/marker remove
+  // 44px rule must stay inside coarse pointer query, keep (0,1,1) specificity via :where(), and exclude compact inline controls
   assert.match(
     responsiveCss,
-    /@media\s*\(\s*hover:\s*none\s*\)\s*and\s*\(\s*pointer:\s*coarse\s*\)\s*\{[\s\S]*?\.editor-compact\s+button:not\(\.workspace-track-badge\):not\(\[data-timeline-transition\]\):not\(\.workspace-timeline-marker-remove\)/,
+    /@media\s*\(\s*hover:\s*none\s*\)\s*and\s*\(\s*pointer:\s*coarse\s*\)\s*\{[\s\S]*?\.editor-compact\s+button:where\(:not\(\.workspace-track-badge\):not\(\[data-timeline-transition\]\):not\(\.workspace-timeline-marker-remove\):not\(\[data-testid="source-marker-tick"\]\)\)/,
   )
   assert.equal(
     /^\s*\.editor-compact\s+button\s*\{/m.test(responsiveCss),
     false,
     'unscoped .editor-compact button 44px rule must be removed',
+  )
+  const mobileTimelineCss = readFileSync(join(editorDir, 'mobile', 'mobile-timeline.css'), 'utf8')
+  assert.equal(
+    /\[data-timeline-transition\][^}]*margin-left\s*:\s*-22px/.test(mobileTimelineCss),
+    false,
+    'mobile-timeline.css must not double-offset [data-timeline-transition] alongside -translate-x-1/2',
   )
 
   // reference-workspace.css must use container query rather than window @media (max-width: 1100px) for compact controls

@@ -8,7 +8,7 @@
 .editor-compact .editor-panel,
 .editor-compact .editor-stage { border-radius: 8px; }
 @media (hover: none) and (pointer: coarse) {
-  .editor-compact button:not(.workspace-track-badge):not([data-timeline-transition]):not(.workspace-timeline-marker-remove) {
+  .editor-compact button:where(:not(.workspace-track-badge):not([data-timeline-transition]):not(.workspace-timeline-marker-remove):not([data-testid="source-marker-tick"])) {
     min-height: 44px;
     min-width: 44px;
   }

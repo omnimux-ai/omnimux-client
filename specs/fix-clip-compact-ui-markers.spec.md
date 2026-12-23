@@ -68,4 +68,4 @@
 - 性质：所有标记 `placement.left >= 0`，同行相邻标签满足 `a.left + a.width <= b.left`（零重叠），空标记时 `rowCount === 0 && stripHeight === 0`；真实 DOM 中 `pill.left >= strip.left`、胶囊两两零相交且 `pill.bottom <= firstTrackClip.top`。
 - 属性用例：`plugins/plugins/omnimux-clip/src/client/compact-layout-markers.test.js`
 - 撤回后失败：临时撤回 `marker-layout.ts` 行内宽度钳制并运行 `node --test src/client/compact-layout-markers.test.js`，退出码 1：`AssertionError [ERR_ASSERTION]: row 0 overlap between same-0 [48, 122] and same-3 [48, 122]`；单独撤回 `Timeline.tsx` 吸顶标记带并运行 `node --test src/client/compact-layout-markers.e2e.test.js`，退出码 1：`AssertionError [ERR_ASSERTION]: dark760 marker m1 clipped left: 35.65625 < 108`。
-- 恢复后通过：恢复修复并重编后同时运行 `node --test src/client/compact-layout-markers.test.js src/client/compact-layout-markers.e2e.test.js`，退出码 0（纯函数属性用例与 Chromium DOM 几何 E2E 全部通过）。
+- 恢复后通过：恢复修复并重编后同时运行 `node --test src/client/compact-layout-markers.test.js src/client/compact-layout-markers.e2e.test.js`，退出码 0（纯函数属性用例与 Chromium DOM 几何 E2E 全部通过；4 个以上完全同时间戳标记折叠后，标尺旗标与 Markers 面板仍保留访问入口，标尺旗标在同一点自然重合）。
