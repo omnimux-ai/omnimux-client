@@ -525,6 +525,7 @@ export async function launchPackagedMacApp(
       }
       if (leftover.length > 0) {
         throw new PackagedSmokeFailureError('orphan-processes', {
+          exitCode: child.exitCode,
           quitElapsedMs,
           orphanProcessNames: sanitizeSurvivingProcessNames(leftover),
           ...collectBestEffortCloseContext(context),
@@ -586,6 +587,7 @@ export async function launchPackagedMacApp(
       const quitElapsedMs = Math.max(0, Date.now() - startedAt)
       if (leftover.length > 0) {
         throw new PackagedSmokeFailureError('orphan-processes', {
+          exitCode: child.exitCode,
           quitElapsedMs, orphanProcessNames: sanitizeSurvivingProcessNames(leftover),
         })
       }

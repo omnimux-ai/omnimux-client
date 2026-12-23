@@ -133,3 +133,11 @@ it('keeps a late Host receipt even if launch cleanup fails its final inventory',
     survivingProcessNames: ['conhost'], hostExit, quitElapsedMs: expect.any(Number),
   })
 })
+
+it.each([0, 7])('records the main exit code %i even when a helper survives cleanup', async exitCode => {
+  const { child } = fixture([[main, helper], [helper], [helper], [helper], [helper]])
+  Object.assign(child, { exitCode })
+  await expect(stopOwnedWindowsApp(child, app, new Map())).rejects.toMatchObject({
+    detail: { category: 'process-survived', survivingProcessNames: ['conhost'], exitCode },
+  })
+})

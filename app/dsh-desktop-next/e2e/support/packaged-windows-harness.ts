@@ -207,6 +207,7 @@ export async function stopOwnedWindowsApp(
     if (!hasExited(child) || stillRemaining.length > 0) {
       const remainingNames = sanitizeSurvivingProcessNames(stillRemaining.map(entry => entry.path ?? 'unknown'))
       throw new PackagedSmokeFailureError('process-survived', {
+        exitCode: child.exitCode,
         quitElapsedMs,
         survivingProcessNames: remainingNames.length > 0 ? remainingNames : survivingProcessNames,
       })

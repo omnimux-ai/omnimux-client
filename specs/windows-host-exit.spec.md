@@ -128,3 +128,11 @@ Windows 首次正常退出时，桌面程序返回成功，Host 却报告异常�
 - 属性用例：`app/dsh-desktop-next/tests/shared/packaged-smoke-diagnostics.spec.ts`
 - 撤回后失败：在 fa5ee37b4 的流程中运行 `corepack yarn vitest run tests/shared/packaged-smoke-diagnostics.spec.ts`，两组均只收到文件占用异常，场景错误被覆盖，2 项失败、20 项通过。
 - 恢复后通过：同一命令和固定输入，22 项通过。使用受控的 EBUSY 异常，未在原生 Windows 上人为锁定文件。
+
+### 主进程退出后仍有辅助进程
+
+- 输入范围：主进程以 0 或 7 退出，最后一次进程清点仍发现已跟踪的辅助进程。
+- 性质：残留进程始终导致失败。保留主进程的实际退出码与脱敏后的进程类型，不因其中一项失败而丢弃另一项。
+- 属性用例：`app/dsh-desktop-next/tests/shared/packaged-windows-exit.spec.ts`
+- 撤回后失败：在 2b81e04b5 运行 `corepack yarn vitest run tests/shared/packaged-windows-exit.spec.ts`，两次残留报告都缺少主进程退出码，2 项失败、10 项通过。
+- 恢复后通过：相同清单和命令，12 项通过。macOS 两个残留分支也保留退出码，未在原生机器上强制制造残留。
