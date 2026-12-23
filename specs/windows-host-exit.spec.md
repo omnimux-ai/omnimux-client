@@ -117,6 +117,6 @@ Windows 首次正常退出时，桌面程序返回成功，Host 却报告异常�
 
 - 输入范围：进程已经创建，连接调试端口或等待渲染器失败，随后正常退出、尝试强制终止或在最终清点时仍有残留。测试不向真实进程发送信号。
 - 性质：启动失败不能因清理成功而通过。即使尚未返回会话，也要在清理后取本次可用的 Host 回执，保留最初错误和清理分类、退出码、耗时及脱敏进程类型。原始错误文本、进程号和路径不得进入公开报告。
-- 属性用例：`app/dsh-desktop-next/tests/shared/packaged-smoke-diagnostics.spec.ts`、`app/dsh-desktop-next/tests/shared/packaged-windows-exit.spec.ts`
+- 属性用例：`app/dsh-desktop-next/tests/shared/packaged-smoke-diagnostics.spec.ts`
 - 撤回后失败：在 7f5e1f398 上运行 `corepack yarn vitest run tests/shared/packaged-smoke-diagnostics.spec.ts`。没有会话时缺少 Host 回执，同时出现清理错误时丢失清理详情，2 项失败、18 项通过。
-- 恢复后通过：同组 20 项通过。Windows 固定清单另测调试连接失败后终止主进程和渲染器失败后辅助进程残留，该组 10 项通过。模拟进程清单只验证错误处理，安装版正常退出另由原生机器验证。
+- 恢复后通过：同组 20 项通过。`app/dsh-desktop-next/tests/shared/packaged-windows-exit.spec.ts` 使用固定清单另测调试连接失败后终止主进程和渲染器失败后辅助进程残留，该组 10 项通过。模拟进程清单只验证错误处理，安装版正常退出另由原生机器验证。
