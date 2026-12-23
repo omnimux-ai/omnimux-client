@@ -72,3 +72,11 @@ Windows 首次正常退出时，桌面程序返回成功，Host 却报告异常�
 - 属性用例：`app/dsh-desktop-next/tests/shared/packaged-smoke-diagnostics.spec.ts`
 - 撤回后失败：基于 2562acc34 运行 `corepack yarn vitest run tests/shared/packaged-smoke-diagnostics.spec.ts`，缺少第二次退出记录时仍返回第一次的 acknowledged=true，预期无回执，1 项失败。
 - 恢复后通过：保持同一输入，按最后一次 spawn 划定范围后，同命令 10 项通过，含正常退出、缺确认和升级信号。
+
+### 缺失关闭事件和主进程退出异常
+
+- 输入范围：Host 收到关闭请求后有清理阶段但缺失最终退出事件，或 Host 已确认但桌面主进程被信号终止、返回非零退出码，或辅助进程需要强制清理。
+- 性质：保留中断前的清理阶段和升级信号，缺少回执时拒绝通过。主进程必须正常返回 0，需要强制清理时即使最终没有残留也须失败。
+- 属性用例：`app/dsh-desktop-next/tests/shared/packaged-smoke-diagnostics.spec.ts`
+- 撤回后失败：基于 439cd27ab 的摘要逻辑，截断最后一条 exit 时，`corepack yarn vitest run tests/shared/packaged-smoke-diagnostics.spec.ts` 得到 undefined，预期保留 startMs、disposeMs、termMs 和 escalated，1 项失败。
+- 恢复后通过：同一命令 12 项通过，含主进程正常退出但曾强制清理辅助进程的固定反例。现有 macOS 信号退出入口保持不变。

@@ -148,8 +148,8 @@ export function summarizeHostExit(entries: DiagnosticsEntry[], mainPid: number):
   if (!spawn || !Number.isSafeInteger(spawn.pid)) return
   const events = ordered.filter(e => e.pid === spawn.pid && e.sequence! > spawn.sequence!)
   const exit = events.find(e => e.source === 'host.process' && e.event === 'exit')
-  if (!exit) return
   const request = events.findLast(e => e.source === 'host.process' && e.event === 'shutdown.request')
+  if (!exit && !request) return
   function sinceRequest(source: string, event: string, signal?: string): number | undefined {
     if (!request?.time) return
     const entry = events.find(e => e.sequence! > request.sequence! && e.source === source && e.event === event
@@ -157,7 +157,7 @@ export function summarizeHostExit(entries: DiagnosticsEntry[], mainPid: number):
     const ms = Date.parse(entry?.time ?? '') - Date.parse(request.time)
     return ms >= 0 && ms <= 60_000 ? ms : undefined
   }
-  const { exitCode, signal, expected, acknowledged } = exit.fields ?? {}
+  const { exitCode, signal, expected, acknowledged } = exit?.fields ?? {}
   return {
     exitCode: exitCode === null || (typeof exitCode === 'number' && Number.isInteger(exitCode)
       && exitCode >= -2147483648 && exitCode <= 4294967295) ? exitCode : undefined,
@@ -670,6 +670,20 @@ export interface CollectCloseContextOptions {
   readonly skipOracle?: boolean
   readonly skipDiagnostics?: boolean
   readonly readDiagnostics?: () => DiagnosticsSummary
+}
+
+/** An empty process list after forced cleanup is not a normal application exit. */
+export function assertCleanAppExit(
+  exitCode: number | null,
+  result: { forced: boolean; quitElapsedMs: number; survivingProcessNames?: string[] },
+  context: CollectCloseContextOptions,
+): void {
+  if (!result.forced && exitCode === 0) return
+  throw new PackagedSmokeFailureError(result.forced ? 'forced-cleanup' : 'nonzero-exit', {
+    quitElapsedMs: result.quitElapsedMs,
+    ...(result.forced ? { survivingProcessNames: result.survivingProcessNames } : { exitCode }),
+    ...collectBestEffortCloseContext(context),
+  })
 }
 
 export function collectBestEffortCloseContext(

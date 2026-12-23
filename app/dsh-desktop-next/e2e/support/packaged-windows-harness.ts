@@ -9,11 +9,11 @@ import { assertSandboxIsolation, buildIsolatedSandboxEnv, type GoldenSandbox } f
 import { attachRuntimeOracle, type RuntimeOracle, type RuntimeOracleOptions } from './runtime-oracle.ts'
 import {
   PackagedSmokeFailureError,
+  assertCleanAppExit,
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
-  collectBestEffortCloseContext,
-  sanitizeSurvivingProcessNames,
   packagedDiagnostics,
+  sanitizeSurvivingProcessNames,
   type HostExitSummary,
 } from './packaged-smoke-diagnostics.ts'
 
@@ -387,32 +387,12 @@ export async function launchPackagedWindowsApp(
         sessionOracle.detach()
         const closeResult = await closeApp()
         const readDiagnostics = () => diagnostics.read(closeOptions.allowedDiagnosticPatterns)
-        if (closeResult.forced) {
-          const extra = collectBestEffortCloseContext({
-            oracle: sessionOracle,
-            skipOracle: closeOptions.skipOracleAssert,
-            skipDiagnostics: closeOptions.skipDiagnosticsAssert,
-            readDiagnostics,
-          })
-          throw new PackagedSmokeFailureError('forced-cleanup', {
-            quitElapsedMs: closeResult.quitElapsedMs,
-            survivingProcessNames: closeResult.survivingProcessNames,
-            ...extra,
-          })
-        }
-        if (child.exitCode !== 0) {
-          const extra = collectBestEffortCloseContext({
-            oracle: sessionOracle,
-            skipOracle: closeOptions.skipOracleAssert,
-            skipDiagnostics: closeOptions.skipDiagnosticsAssert,
-            readDiagnostics,
-          })
-          throw new PackagedSmokeFailureError('nonzero-exit', {
-            exitCode: child.exitCode,
-            quitElapsedMs: closeResult.quitElapsedMs,
-            ...extra,
-          })
-        }
+        assertCleanAppExit(child.exitCode, closeResult, {
+          oracle: sessionOracle,
+          skipOracle: closeOptions.skipOracleAssert,
+          skipDiagnostics: closeOptions.skipDiagnosticsAssert,
+          readDiagnostics,
+        })
         if (!closeOptions.skipOracleAssert) {
           assertSanitizedRuntimeOracle(sessionOracle, undefined, closeResult.quitElapsedMs)
         }

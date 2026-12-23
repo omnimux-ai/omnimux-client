@@ -22,6 +22,7 @@ import {
 } from './runtime-oracle.ts'
 import {
   PackagedSmokeFailureError,
+  assertCleanAppExit,
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
   collectBestEffortCloseContext,
@@ -489,7 +490,8 @@ export async function launchPackagedMacApp(
       }
 
       let leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 8_000)
-      if (leftover.length > 0) {
+      const forced = leftover.length > 0
+      if (forced) {
         for (const pid of trackedPids) {
           if (isPidAlive(pid)) {
             try {
@@ -506,19 +508,20 @@ export async function launchPackagedMacApp(
 
       mounted.dispose()
       const readDiagnostics = () => diagnostics.read(closeOptions.allowedDiagnosticPatterns)
+      const context = {
+        oracle,
+        skipOracle: closeOptions.skipOracleAssert,
+        skipDiagnostics: closeOptions.skipDiagnosticsAssert,
+        readDiagnostics,
+      }
       if (leftover.length > 0) {
-        const extra = collectBestEffortCloseContext({
-          oracle,
-          skipOracle: closeOptions.skipOracleAssert,
-          skipDiagnostics: closeOptions.skipDiagnosticsAssert,
-          readDiagnostics,
-        })
         throw new PackagedSmokeFailureError('orphan-processes', {
           quitElapsedMs,
           orphanProcessNames: sanitizeSurvivingProcessNames(leftover),
-          ...extra,
+          ...collectBestEffortCloseContext(context),
         })
       }
+      assertCleanAppExit(child.exitCode, { forced, quitElapsedMs }, context)
 
       if (!closeOptions.skipOracleAssert) {
         assertSanitizedRuntimeOracle(oracle, `packaged session ${sandbox.name}`, quitElapsedMs)

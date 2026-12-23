@@ -9,6 +9,7 @@ import {
 } from '../../e2e/support/packaged-profile-smoke.ts'
 import {
   PackagedSmokeFailureError,
+  assertCleanAppExit,
   assertCleanHostExit,
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
@@ -425,6 +426,20 @@ describe('packaged smoke diagnostics', () => {
 })
 
 describe('installed Host shutdown evidence', () => {
+  it('rejects forced cleanup even when the final process inventory is empty', () => {
+    const readDiagnostics = vi.fn(() => ({ logsDir: '', logFiles: [], errors: [], totalEntries: 2, warnCount: 0 }))
+    const verify = (forced: boolean, exitCode: number | null) => assertCleanAppExit(
+      exitCode, { forced, quitElapsedMs: 400 }, { readDiagnostics },
+    )
+    verify(false, 0)
+    expect(readDiagnostics).not.toHaveBeenCalled()
+    expect(() => verify(true, 0)).toThrow('forced-cleanup')
+    expect(() => verify(true, null)).toThrow('forced-cleanup')
+    expect(() => verify(false, 2)).toThrow('nonzero-exit')
+    expect(() => verify(false, null)).toThrow('nonzero-exit')
+    expect(readDiagnostics).toHaveBeenCalledTimes(4)
+  })
+
   it('checks acknowledgements in actual log history independently of diagnostic severity', () => {
     const home = mkdtempSync(join(tmpdir(), 'host-receipt-'))
     try {
@@ -487,6 +502,9 @@ describe('installed Host shutdown evidence', () => {
       exitCode: null, signal: 'SIGTERM', expected: true, acknowledged: false, escalated: true,
       startMs: 10, disposeMs: 20, termMs: 40, closeMs: 50,
     })
+    const interrupted = summarizeHostExit(log.slice(0, 7), 32)
+    expect(interrupted).toEqual({ startMs: 10, disposeMs: 20, escalated: true, termMs: 40 })
+    expect(() => assertCleanHostExit(interrupted)).toThrow('host-shutdown')
     expect(summarizeHostExit(log, 33)).toBeUndefined()
     const polluted = { exitCode: 'private', signal: 'private', expected: 'private', acknowledged: {} }
     expect(summarizeHostExit([launch, row(2, 'host.process', 'spawn'), row(3, 'host.process', 'exit', polluted)], 32))
