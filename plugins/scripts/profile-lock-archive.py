@@ -1,18 +1,430 @@
 #!/usr/bin/env python3
 """Bounded, non-executing archive inspection and cooperative profile locks."""
 import contextlib
+import datetime
 import fcntl
 import gzip
 import hashlib
 import json
+import math
 import os
 import pathlib
+import re
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unicodedata
+
+SHA_40_RE = re.compile(r"^[0-9a-f]{40}$")
+SYNC_SOURCE_FILENAME = ".materialize-source.json"
+MAX_SYNC_SOURCE_BYTES = 256 * 1024
+WAIT_LOG_INTERVAL_SECONDS = 30.0
+
+
+class ActiveUpgradeLockError(ValueError):
+    """Raised only when operation.lock is valid JSON owned by a live PID."""
+
+
+def _parse_wait_seconds(raw: str) -> float:
+    try:
+        value = float(raw)
+    except ValueError as error:
+        raise ValueError(f"invalid --wait seconds: {raw}") from error
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"invalid --wait seconds: {raw}")
+    return value
+
+
+def _poll_interval_seconds() -> float:
+    raw = os.environ.get("OMNIMUX_LOCK_POLL_MS", "1000")
+    try:
+        ms = float(raw)
+    except ValueError:
+        return 1.0
+    if not math.isfinite(ms):
+        return 1.0
+    return max(0.01, min(ms / 1000.0, 5.0))
+
+
+def _parse_lock_cli_args(args: list[str]) -> tuple[float, list[str]]:
+    wait_seconds = 0.0
+    rest: list[str] = []
+    idx = 0
+    while idx < len(args):
+        token = args[idx]
+        if token == "--wait":
+            if idx + 1 >= len(args):
+                raise ValueError("--wait requires a non-negative number of seconds")
+            wait_seconds = _parse_wait_seconds(args[idx + 1])
+            idx += 2
+            continue
+        if token.startswith("--wait="):
+            wait_seconds = _parse_wait_seconds(token.split("=", 1)[1])
+            idx += 1
+            continue
+        rest.append(token)
+        idx += 1
+    return wait_seconds, rest
+
+
+def _assert_no_symlink_under(root_dir: pathlib.Path, rel_parts: tuple[str, ...], label: str) -> pathlib.Path:
+    current = root_dir
+    for idx, part in enumerate(rel_parts):
+        current = current / part
+        info = current.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            raise ValueError(f"{label} contains symlink component: {current}")
+        is_last = idx == len(rel_parts) - 1
+        if is_last:
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError(f"{label} is not a regular non-symlink file: {current}")
+        elif not stat.S_ISDIR(info.st_mode):
+            raise ValueError(f"{label} ancestor is not a directory: {current}")
+    return current
+
+
+def _read_regular_file_bytes(path: pathlib.Path, label: str, max_bytes: int | None = None) -> tuple[str, bytes]:
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"{label} is not a regular non-symlink file: {path}")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode):
+            raise ValueError(f"{label} changed during read: {path}")
+        if max_bytes is not None and opened.st_size > max_bytes:
+            raise ValueError(f"{label} exceeds size limit: {path}")
+        digest = hashlib.sha256()
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if max_bytes is not None and total > max_bytes:
+                raise ValueError(f"{label} exceeds size limit: {path}")
+            digest.update(chunk)
+            chunks.append(chunk)
+        return digest.hexdigest(), b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _sha256_regular_file(path: pathlib.Path, label: str) -> str:
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"{label} is not a regular non-symlink file: {path}")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode):
+            raise ValueError(f"{label} changed during read: {path}")
+        digest = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+        return digest.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def _fsync_dir(path: pathlib.Path) -> None:
+    dir_fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def _is_inside_dir(root_real: str, target_real: str) -> bool:
+    try:
+        rel = os.path.relpath(target_real, root_real)
+    except ValueError:
+        return False
+    return rel not in ("", ".") and rel != ".." and not rel.startswith(f"..{os.sep}") and not os.path.isabs(rel)
+
+
+def _resolve_installed_package_dir(profile_real: pathlib.Path, name: str) -> pathlib.Path | None:
+    modules_dir = profile_real / "node_modules"
+    try:
+        modules_info = modules_dir.lstat()
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(modules_info.st_mode) or not stat.S_ISDIR(modules_info.st_mode):
+        return None
+    modules_real = os.path.realpath(modules_dir)
+    if not _is_inside_dir(str(profile_real), modules_real):
+        return None
+    installed_path = modules_dir / name
+    if not installed_path.exists() and not installed_path.is_symlink():
+        return None
+    installed_real = os.path.realpath(installed_path)
+    if not _is_inside_dir(modules_real, installed_real):
+        return None
+    pkg_dir = pathlib.Path(installed_real)
+    return pkg_dir if pkg_dir.is_dir() else None
+
+
+def _sha_covers(repo_root: str | None, target_sha: str, recorded_sha: object) -> bool:
+    if not isinstance(recorded_sha, str) or not SHA_40_RE.match(recorded_sha):
+        return False
+    if not SHA_40_RE.match(target_sha):
+        return False
+    if recorded_sha == target_sha:
+        return True
+    if not repo_root:
+        return False
+    probe = subprocess.run(
+        ["git", "-C", repo_root, "merge-base", "--is-ancestor", target_sha, recorded_sha],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return probe.returncode == 0
+
+
+def _read_sync_source(snapshots_dir: pathlib.Path) -> dict | None:
+    source_file = snapshots_dir / SYNC_SOURCE_FILENAME
+    try:
+        info = source_file.lstat()
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_size > MAX_SYNC_SOURCE_BYTES:
+        return None
+    fd = os.open(source_file, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or opened.st_size > MAX_SYNC_SOURCE_BYTES:
+            return None
+        raw = os.read(fd, MAX_SYNC_SOURCE_BYTES + 1)
+        if len(raw) > MAX_SYNC_SOURCE_BYTES:
+            return None
+        parsed = strict_json(raw)
+    except (ValueError, OSError):
+        return None
+    finally:
+        os.close(fd)
+    if not isinstance(parsed, dict) or parsed.get("schemaVersion") != 1:
+        return None
+    if not isinstance(parsed.get("plugins"), dict):
+        return None
+    return parsed
+
+
+def _check_sync_source(request: dict) -> dict:
+    if request.get("allowUnmerged"):
+        return {"covered": False, "reason": "allow-unmerged"}
+    source_sha = request.get("sourceSha")
+    if not isinstance(source_sha, str) or not SHA_40_RE.match(source_sha):
+        return {"covered": False, "reason": "invalid-source-sha"}
+    repo_root = request.get("repoRoot") if isinstance(request.get("repoRoot"), str) else None
+    profiles = request.get("profiles")
+    if not isinstance(profiles, list) or not profiles:
+        return {"covered": False, "reason": "no-profiles"}
+
+    for item in profiles:
+        if not isinstance(item, dict) or not isinstance(item.get("profile"), str):
+            return {"covered": False, "reason": "invalid-profile-entry"}
+        profile_real = pathlib.Path(os.path.realpath(item["profile"]))
+        snapshots_dir = profile_real / ".materialize-snapshots"
+        try:
+            snap_info = snapshots_dir.lstat()
+        except FileNotFoundError:
+            return {"covered": False, "reason": f"missing-snapshots:{profile_real}"}
+        if stat.S_ISLNK(snap_info.st_mode) or not stat.S_ISDIR(snap_info.st_mode):
+            return {"covered": False, "reason": f"unsafe-snapshots:{profile_real}"}
+        record = _read_sync_source(snapshots_dir)
+        if record is None:
+            return {"covered": False, "reason": f"missing-provenance:{profile_real}"}
+
+        plugins = item.get("plugins")
+        if not isinstance(plugins, list) or not plugins:
+            return {"covered": False, "reason": "no-plugins"}
+        recorded_plugins = record["plugins"]
+        for name in plugins:
+            if not isinstance(name, str) or not name or "/" in name or "\\" in name or name in (".", ".."):
+                return {"covered": False, "reason": f"invalid-plugin:{name}"}
+            entry = recorded_plugins.get(name)
+            if not isinstance(entry, dict):
+                return {"covered": False, "reason": f"missing-plugin-record:{name}"}
+            if not _sha_covers(repo_root, source_sha, entry.get("sourceSha")):
+                return {"covered": False, "reason": f"stale-plugin:{name}"}
+            installed_dir = _resolve_installed_package_dir(profile_real, name)
+            if installed_dir is None:
+                return {"covered": False, "reason": f"missing-installed-dir:{name}"}
+            installed_pkg = installed_dir / "package.json"
+            try:
+                snap_pkg = _assert_no_symlink_under(snapshots_dir, ("plugins", name, "package.json"), f"snapshot pkg {name}")
+                if _sha256_regular_file(snap_pkg, f"snapshot pkg {name}") != entry.get("pkgSha256"):
+                    return {"covered": False, "reason": f"snapshot-pkg-drift:{name}"}
+                if _sha256_regular_file(installed_pkg, f"installed pkg {name}") != entry.get("installedPkgSha256"):
+                    return {"covered": False, "reason": f"installed-pkg-drift:{name}"}
+                entry_rel = entry.get("entry")
+                if not isinstance(entry_rel, str) or not entry_rel:
+                    return {"covered": False, "reason": f"missing-entry-record:{name}"}
+                installed_entry = pathlib.Path(os.path.realpath(installed_dir / entry_rel))
+                if not _is_inside_dir(str(installed_dir), str(installed_entry)):
+                    return {"covered": False, "reason": f"entry-escape:{name}"}
+                if _sha256_regular_file(installed_entry, f"installed entry {name}") != entry.get("entrySha256"):
+                    return {"covered": False, "reason": f"installed-entry-drift:{name}"}
+                client_sha = entry.get("clientSha256")
+                client_candidate = installed_dir / "lib" / "client.js"
+                if isinstance(client_sha, str) and client_sha:
+                    client_file = pathlib.Path(os.path.realpath(client_candidate))
+                    if not _is_inside_dir(str(installed_dir), str(client_file)):
+                        return {"covered": False, "reason": f"client-escape:{name}"}
+                    if _sha256_regular_file(client_file, f"installed client {name}") != client_sha:
+                        return {"covered": False, "reason": f"installed-client-drift:{name}"}
+                elif client_candidate.exists() or client_candidate.is_symlink():
+                    return {"covered": False, "reason": f"unexpected-client-bundle:{name}"}
+            except (ValueError, OSError):
+                return {"covered": False, "reason": f"artifact-unverified:{name}"}
+
+        if item.get("fullScope"):
+            if not _sha_covers(repo_root, source_sha, record.get("dshUiKitSha")):
+                return {"covered": False, "reason": "stale-dsh-ui-kit"}
+            if not _sha_covers(repo_root, source_sha, record.get("presetsSha")):
+                return {"covered": False, "reason": "stale-presets"}
+            kit_index_sha = record.get("dshUiKitIndexSha256")
+            if not isinstance(kit_index_sha, str) or not kit_index_sha:
+                return {"covered": False, "reason": "missing-dsh-ui-kit-digest"}
+            try:
+                kit_index = _assert_no_symlink_under(snapshots_dir, ("plugins", "dsh-ui-kit", "lib", "index.js"), "dsh-ui-kit index")
+                if _sha256_regular_file(kit_index, "dsh-ui-kit index") != kit_index_sha:
+                    return {"covered": False, "reason": "dsh-ui-kit-drift"}
+            except (ValueError, OSError):
+                return {"covered": False, "reason": "dsh-ui-kit-unverified"}
+
+    return {"covered": True, "sourceSha": source_sha}
+
+
+def _record_sync_source(request: dict) -> dict:
+    if request.get("allowUnmerged"):
+        return {"recorded": 0, "reason": "allow-unmerged"}
+    source_sha = request.get("sourceSha")
+    if not isinstance(source_sha, str) or not SHA_40_RE.match(source_sha):
+        return {"recorded": 0, "reason": "invalid-source-sha"}
+    profiles = request.get("profiles")
+    if not isinstance(profiles, list):
+        return {"recorded": 0, "reason": "invalid-profiles"}
+
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    recorded_count = 0
+    for item in profiles:
+        if not isinstance(item, dict) or not isinstance(item.get("profile"), str):
+            continue
+        profile_real = pathlib.Path(os.path.realpath(item["profile"]))
+        snapshots_dir = profile_real / ".materialize-snapshots"
+        try:
+            snap_info = snapshots_dir.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(snap_info.st_mode) or not stat.S_ISDIR(snap_info.st_mode):
+            raise ValueError(f"unsafe snapshots directory: {snapshots_dir}")
+        source_file = snapshots_dir / SYNC_SOURCE_FILENAME
+        if source_file.is_symlink():
+            raise ValueError(f"unsafe sync source symlink: {source_file}")
+
+        existing = _read_sync_source(snapshots_dir)
+        record = {
+            "schemaVersion": 1,
+            "updatedAt": now_iso,
+            "plugins": dict(existing["plugins"]) if existing else {},
+        }
+        if existing and isinstance(existing.get("dshUiKitSha"), str):
+            record["dshUiKitSha"] = existing["dshUiKitSha"]
+        if existing and isinstance(existing.get("dshUiKitIndexSha256"), str):
+            record["dshUiKitIndexSha256"] = existing["dshUiKitIndexSha256"]
+        if existing and isinstance(existing.get("presetsSha"), str):
+            record["presetsSha"] = existing["presetsSha"]
+
+        changed = False
+        for name in item.get("plugins") or []:
+            if not isinstance(name, str) or not name or "/" in name or "\\" in name or name in (".", ".."):
+                continue
+            installed_dir = _resolve_installed_package_dir(profile_real, name)
+            if installed_dir is None:
+                continue
+            installed_pkg = installed_dir / "package.json"
+            try:
+                snap_pkg = _assert_no_symlink_under(snapshots_dir, ("plugins", name, "package.json"), f"snapshot pkg {name}")
+                pkg_sha = _sha256_regular_file(snap_pkg, f"snapshot pkg {name}")
+                installed_pkg_sha, installed_pkg_bytes = _read_regular_file_bytes(installed_pkg, f"installed pkg {name}", MAX_SYNC_SOURCE_BYTES)
+                pkg_data = strict_json(installed_pkg_bytes)
+                entry_rel = pkg_data.get("main") if isinstance(pkg_data, dict) and isinstance(pkg_data.get("main"), str) else "index.js"
+                installed_entry = pathlib.Path(os.path.realpath(installed_dir / entry_rel))
+                if not _is_inside_dir(str(installed_dir), str(installed_entry)):
+                    continue
+                entry_sha = _sha256_regular_file(installed_entry, f"installed entry {name}")
+                client_sha = None
+                client_candidate = installed_dir / "lib" / "client.js"
+                if client_candidate.exists() or client_candidate.is_symlink():
+                    client_real = pathlib.Path(os.path.realpath(client_candidate))
+                    if not _is_inside_dir(str(installed_dir), str(client_real)):
+                        continue
+                    client_sha = _sha256_regular_file(client_real, f"installed client {name}")
+            except (ValueError, OSError):
+                continue
+
+            plugin_record = {
+                "sourceSha": source_sha,
+                "pkgSha256": pkg_sha,
+                "installedPkgSha256": installed_pkg_sha,
+                "entry": entry_rel,
+                "entrySha256": entry_sha,
+                "syncedAt": now_iso,
+            }
+            if client_sha:
+                plugin_record["clientSha256"] = client_sha
+            record["plugins"][name] = plugin_record
+            changed = True
+
+        if item.get("fullScope"):
+            try:
+                kit_index = _assert_no_symlink_under(snapshots_dir, ("plugins", "dsh-ui-kit", "lib", "index.js"), "dsh-ui-kit index")
+                record["dshUiKitIndexSha256"] = _sha256_regular_file(kit_index, "dsh-ui-kit index")
+                record["dshUiKitSha"] = source_sha
+                record["presetsSha"] = source_sha
+                changed = True
+            except (ValueError, OSError):
+                pass
+
+        if not changed:
+            continue
+
+        payload = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        fd, tmp_name = tempfile.mkstemp(prefix=".materialize-source.tmp.", dir=str(snapshots_dir))
+        try:
+            os.fchmod(fd, 0o600)
+            offset = 0
+            while offset < len(payload):
+                offset += os.write(fd, payload[offset:])
+            os.fsync(fd)
+            os.close(fd)
+            fd = -1
+            try:
+                existing_info = source_file.lstat()
+            except FileNotFoundError:
+                existing_info = None
+            if existing_info is not None and (stat.S_ISLNK(existing_info.st_mode) or not stat.S_ISREG(existing_info.st_mode)):
+                raise ValueError(f"unsafe sync source target: {source_file}")
+            os.replace(tmp_name, source_file)
+            _fsync_dir(snapshots_dir)
+            recorded_count += 1
+        except BaseException:
+            if fd >= 0:
+                os.close(fd)
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
+            raise
+
+    return {"recorded": recorded_count, "sourceSha": source_sha}
 
 LIMITS = {"compressed": 128 << 20, "decoded": 544 << 20,
           "payload": 512 << 20, "file": 128 << 20,
@@ -705,46 +1117,134 @@ class ArchiveGuard:
             return
         except PermissionError:
             pass
-        raise ValueError(
+        raise ActiveUpgradeLockError(
             f"共享 Dev 正在执行升级事务 \"{record['operation']}\" (PID {pid}，锁文件 {lock_path})，禁止并发写入或重建 profile"
         )
 
     @staticmethod
-    def withProfileLocks(profiles: list, command: list) -> int:
+    def _close_fds(fds: list[int]) -> None:
+        for fd in fds:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+    @staticmethod
+    def _assert_upgrade_locks_clear(profiles: list[str], wait_seconds: float) -> None:
+        poll_s = _poll_interval_seconds()
+        deadline = time.monotonic() + wait_seconds
+        last_log = 0.0
+        while True:
+            try:
+                for profile in profiles:
+                    ArchiveGuard.assert_no_active_upgrade_lock(profile)
+                return
+            except ActiveUpgradeLockError as error:
+                remaining = deadline - time.monotonic()
+                if wait_seconds <= 0 or remaining <= 0:
+                    raise
+                now = time.monotonic()
+                if last_log == 0.0 or now - last_log >= WAIT_LOG_INTERVAL_SECONDS:
+                    print(f"⏳ 等待共享 Dev 锁释放（剩余上限 {int(remaining)}s）：{error}", file=sys.stderr, flush=True)
+                    last_log = now
+                time.sleep(min(poll_s, remaining))
+
+    @staticmethod
+    def withProfileLocks(profiles: list, command: list, wait_seconds: float = 0.0) -> int:
         """Exec a continuation with validated inherited flock descriptors."""
-        for profile in sorted(set(os.path.realpath(p) for p in profiles)):
-            ArchiveGuard.assert_no_active_upgrade_lock(profile)
+        unique_profiles = sorted(set(os.path.realpath(p) for p in profiles))
         inherited = json.loads(os.environ.get("OMNIMUX_PROFILE_LOCKS", "{}"))
-        locks = {}
-        for profile in sorted(set(os.path.realpath(p) for p in profiles)):
-            pathlib.Path(profile).mkdir(parents=True, exist_ok=True)
-            root = safe_path(profile)
-            lock = root / ".materialize.lock"
-            if str(root) in inherited:
-                fd = int(inherited[str(root)])
-                current = os.fstat(fd)
-                expected = lock.lstat()
-                if (current.st_dev, current.st_ino) != (expected.st_dev, expected.st_ino):
-                    raise ValueError("inherited lock inode mismatch")
-                # A separate open must conflict: an unlocked forged FD is not authority.
-                probe = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
-                try:
-                    try:
-                        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        pass
+        poll_s = _poll_interval_seconds()
+        deadline = time.monotonic() + wait_seconds
+        last_log = 0.0
+
+        while True:
+            try:
+                for profile in unique_profiles:
+                    ArchiveGuard.assert_no_active_upgrade_lock(profile)
+            except ActiveUpgradeLockError as error:
+                remaining = deadline - time.monotonic()
+                if wait_seconds <= 0 or remaining <= 0:
+                    raise
+                now = time.monotonic()
+                if last_log == 0.0 or now - last_log >= WAIT_LOG_INTERVAL_SECONDS:
+                    print(f"⏳ 等待共享 Dev 锁释放（剩余上限 {int(remaining)}s）：{error}", file=sys.stderr, flush=True)
+                    last_log = now
+                time.sleep(min(poll_s, remaining))
+                continue
+
+            locks = {}
+            newly_opened: list[int] = []
+            blocked_profile = None
+            try:
+                for profile in unique_profiles:
+                    pathlib.Path(profile).mkdir(parents=True, exist_ok=True)
+                    root = safe_path(profile)
+                    lock = root / ".materialize.lock"
+                    if str(root) in inherited:
+                        fd = int(inherited[str(root)])
+                        current = os.fstat(fd)
+                        expected = lock.lstat()
+                        if (current.st_dev, current.st_ino) != (expected.st_dev, expected.st_ino):
+                            raise ValueError("inherited lock inode mismatch")
+                        # A separate open must conflict: an unlocked forged FD is not authority.
+                        probe = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
+                        try:
+                            try:
+                                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            except BlockingIOError:
+                                pass
+                            else:
+                                raise ValueError("inherited FD does not hold lock")
+                        finally:
+                            os.close(probe)
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     else:
-                        raise ValueError("inherited FD does not hold lock")
-                finally:
-                    os.close(probe)
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            else:
-                fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            os.set_inheritable(fd, True)
-            locks[str(root)] = fd
-        env = dict(os.environ, OMNIMUX_PROFILE_LOCKS=json.dumps(locks))
-        return subprocess.call(command, env=env, pass_fds=tuple(locks.values()))
+                        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                        newly_opened.append(fd)
+                        try:
+                            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            blocked_profile = str(lock)
+                            break
+                    locks[str(root)] = fd
+            except BaseException:
+                ArchiveGuard._close_fds(newly_opened)
+                raise
+
+            if blocked_profile is not None:
+                ArchiveGuard._close_fds(newly_opened)
+                remaining = deadline - time.monotonic()
+                if wait_seconds <= 0 or remaining <= 0:
+                    raise ValueError(f"共享 Dev 正在执行同步事务（锁文件 {blocked_profile}），禁止并发写入")
+                now = time.monotonic()
+                if last_log == 0.0 or now - last_log >= WAIT_LOG_INTERVAL_SECONDS:
+                    print(f"⏳ 等待其他同步任务释放锁（剩余上限 {int(remaining)}s）：{blocked_profile}", file=sys.stderr, flush=True)
+                    last_log = now
+                time.sleep(min(poll_s, remaining))
+                continue
+
+            # Re-verify upgrade lock after acquiring profile flocks to close the TOCTOU window.
+            try:
+                for profile in unique_profiles:
+                    ArchiveGuard.assert_no_active_upgrade_lock(profile)
+            except ActiveUpgradeLockError as error:
+                ArchiveGuard._close_fds(newly_opened)
+                remaining = deadline - time.monotonic()
+                if wait_seconds <= 0 or remaining <= 0:
+                    raise
+                now = time.monotonic()
+                if last_log == 0.0 or now - last_log >= WAIT_LOG_INTERVAL_SECONDS:
+                    print(f"⏳ 等待共享 Dev 锁释放（剩余上限 {int(remaining)}s）：{error}", file=sys.stderr, flush=True)
+                    last_log = now
+                time.sleep(min(poll_s, remaining))
+                continue
+            except BaseException:
+                ArchiveGuard._close_fds(newly_opened)
+                raise
+
+            for fd in locks.values():
+                os.set_inheritable(fd, True)
+            env = dict(os.environ, OMNIMUX_PROFILE_LOCKS=json.dumps(locks))
+            return subprocess.call(command, env=env, pass_fds=tuple(locks.values()))
 
 
 def main() -> int:
@@ -753,10 +1253,10 @@ def main() -> int:
         raise ValueError("Python >=3.12 required")
     action = sys.argv[1]
     if action == "check-locks":
+        wait_seconds, raw_profiles = _parse_lock_cli_args(sys.argv[2:])
         inherited = json.loads(os.environ.get("OMNIMUX_PROFILE_LOCKS", "{}"))
-        profiles = [os.path.realpath(p) for p in sys.argv[2:]]
-        for profile in profiles:
-            ArchiveGuard.assert_no_active_upgrade_lock(profile)
+        profiles = [os.path.realpath(p) for p in raw_profiles]
+        ArchiveGuard._assert_upgrade_locks_clear(profiles, wait_seconds)
         if any(profile not in inherited for profile in profiles):
             return 10
         for profile in profiles:
@@ -780,8 +1280,15 @@ def main() -> int:
         return 0
     if action == "lock":
         split = sys.argv.index("--")
-        return ArchiveGuard.withProfileLocks(sys.argv[2:split], sys.argv[split + 1:])
+        wait_seconds, raw_profiles = _parse_lock_cli_args(sys.argv[2:split])
+        return ArchiveGuard.withProfileLocks(raw_profiles, sys.argv[split + 1:], wait_seconds=wait_seconds)
     request = strict_json(sys.stdin.buffer.read(2 << 20))
+    if action == "check-sync-source":
+        print(json.dumps(_check_sync_source(request)))
+        return 0
+    if action == "record-sync-source":
+        print(json.dumps(_record_sync_source(request)))
+        return 0
     if action == "json":
         print(json.dumps(strict_json(pathlib.Path(request["path"]).read_bytes())))
         return 0

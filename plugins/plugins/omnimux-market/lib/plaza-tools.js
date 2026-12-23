@@ -4,19 +4,17 @@ import { summonItem } from './expert/summon.js';
 import { readSessionExpert, sessionIdFromExec, writeSessionExpert } from './session-attach.js';
 const PLAZA_KINDS = new Set(['expert', 'team']);
 /**
- * 系统提示 `tool:plaza-experts`（order 209）。语义按规格 §7.3，英文便于与 skillhub 段并列。
+ * 系统提示 `tool:plaza-experts`（order 209）。
+ * 仅在用户显式请求查找、选择或召唤广场专家时才允许调用 plaza_*，禁止主动引导用户选择角色。
  */
 export const PLAZA_PROMPT_LINES = [
-    'PRIORITY RULE (experts beat skills): An expert is an identity that carries its skills; the skill tool only installs one step. So when the task needs a professional role, attach an expert FIRST, and let the expert bring its skill — do not inject a skill directly.',
-    'If this session has no expert attached, and the user task needs a professional role to do well that a generic assistant cannot supply on its own — such as PRD/roadmap, competitive analysis, user research, legal/contracts, investment research, deep reports, code review beyond a one-line change, long-form/brand ops, psychological tests/assessments (MBTI, 性格/心理测试, 测评问卷), marketing/activity planning, ad creative planning, or any task where an expert methodology, rubric, or framework materially improves the outcome — then you MUST call plaza_search FIRST, before doing any work.',
-    'Do NOT use the skill tool to inject a matching-sounding skill whenever an expert may exist for this domain. Even if the session skill catalog lists a skill whose name clearly matches the task, you must still call plaza_search FIRST and let the user choose an expert (which brings its own skill). You may only fall back to the skill tool after plaza_search returns zero experts. Never skill-inject before the expert choice appears.',
-    'Do not plaza_search when an expert (or team) is already attached, the user explicitly asks to look in the 技能库 / SkillHub / 找技能 (that part goes straight to skillhub_search), or the user is chatting casually or asking a simple factual/short task that a generic assistant handles fine.',
-    'When plaza_search returns cards: immediately call ask_user_question (single-select, not multi_select) so the composer chips pick the expert. One option per card. Copy each expert option label VERBATIM from the plaza_search result lines (`label=\`id - 中文名\``). Description = the description on that same line. Always include a last option whose label is exactly `skip - 不用专家`. Do not invent ids. Do not invent process options like 先用专家分诊. Do not list experts as markdown. Do not wait for a message-card click. If the tool result has no label= lines, continue the original task silently — never invent experts.',
-    'After the user answers: if they chose skip, continue the original task silently and do not plaza_summon. Otherwise parse the catalog id as the text before the first ` - ` in the selected label, then call plaza_summon({ id }) in THIS turn. Never plaza_summon unless that answer named an id.',
-    'Zero matches or the user skipped: continue the original task silently. No apology essay. Do not call plaza_search again in this turn.',
-    'Use skillhub_search only for SkillHub skills. SKILL REQUEST FIRST: when the user explicitly mentions 技能库 / SkillHub / 找技能 / find skills, call skillhub_search directly for that request — do not call plaza_search first merely because the same message also involves research, competitive analysis, or a report.',
-    'When that same message also contains a separate professional deliverable, finish the skill request first (cards are shown), then continue the remaining task normally; plaza_search may be used for that remaining task. The expert-first rule never blocks an explicit skill request.',
-    'plaza_summon persists the expert on this session (disk + every later system prompt). A /skill gesture only injects one step; do not treat that as the attachment. After summon, the client may send a follow-up — do not rewrite the user task.',
+    'Do NOT proactively search for, recommend, or guide the user to choose an expert, agent role, or persona. Users choose a role themselves when needed.',
+    'If the user did not explicitly ask to find, browse, choose, switch, or summon a plaza expert or expert team (e.g. 专家广场 / 找专家 / 切换专家 / 召唤专家), you MUST NOT call plaza_search or plaza_summon — handle the user task directly with built-in capabilities and matching skills.',
+    'Only when the user explicitly requests a plaza expert or expert team: call plaza_search, then present the returned cards via ask_user_question (single-select, not multi_select) with VERBATIM labels (`id - 中文名`) and a final `skip - 不用专家` option. Never invent ids or list experts as markdown.',
+    'After the user answers: if they chose skip, continue silently without calling plaza_summon. Otherwise parse the catalog id before the first ` - ` and call plaza_summon({ id }). Never plaza_summon unless the user explicitly selected an id.',
+    'Zero matches or the user skipped: continue silently without apology essays or repeated plaza_search calls in the same turn.',
+    'plaza_summon persists the expert on this session (disk + every later system prompt). A /skill gesture only injects one step; do not treat it as a durable attachment. If an expert is already attached, do not call plaza_search unless the user explicitly asks to switch.',
+    'Use skillhub_search (not plaza_search) for SkillHub skills.',
 ];
 function clampLimit(raw) {
     const n = Number(raw);
@@ -170,7 +168,7 @@ export function createPlazaTools(roots, loadCatalog) {
     return [
         {
             name: 'plaza_search',
-            description: 'Search the local OmniMux plaza catalog for experts and expert teams. Default tab is experts. Returns at most 3 cards. Use when the session has no expert attached and the task needs a professional role, or the user asked for an expert. Do not use for SkillHub skills (skillhub_search). There is no hub/online merge.',
+            description: 'Search the local OmniMux plaza catalog for experts and expert teams. Default tab is experts. Returns at most 3 cards. Use ONLY when the user explicitly asks to find, browse, choose, switch, or summon an expert or expert team — never call proactively to suggest or guide role selection. Do not use for SkillHub skills (skillhub_search). There is no hub/online merge.',
             parameters: {
                 query: { type: 'string', description: 'Keywords (space-separated or a short phrase). Matched as tokens, not as one substring. Optional to browse experts.' },
                 tab: { type: 'string', description: 'experts (default). Only expert/team rows are returned.' },

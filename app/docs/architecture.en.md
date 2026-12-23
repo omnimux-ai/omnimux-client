@@ -53,6 +53,8 @@ Platform differences live at the `ElectronPlatformStrategy` seam selected once d
 
 Product pages in Next use `dshDesktop.filePicker.open` to choose files or a directory. A user action from the trusted top-level page reaches the main process through the preload, and the operating system dialog is attached to that product window. Each window accepts one pending plugin selection at a time. Existing plugin import flows consume the paths, cancellation returns an empty list, and failures return an error code.
 
+Desktop sends picker results and trusted file drops to the current Host over internal IPC. Only requests from the desktop renderer can consume these selections for asset import. The importer verifies file identity before copying. The Host retains at most 256 selected paths for 15 minutes, with one use per selection. Web selections are scoped separately to the connection and session. Workflow checks project and asset records for managed canvas media.
+
 Browser sessions use the existing Host path; the legacy `dsh-plugin-desktop` shell has been retired and removed. Verify matching shell and plugin builds together, as an older shell without the bridge presents an update message for the affected path selectors.
 
 ## Profile and service boundaries

@@ -13,6 +13,7 @@ import {
   isTikTokShopCdnHost,
   isTikTokShopProductUrl,
 } from '../lib/host-kit.js'
+import { importDiagnosticCode } from './errors.js'
 
 export {
   TIKTOK_SHOP_CDN_SUFFIXES,
@@ -560,11 +561,8 @@ async function callSocialData(socialData, payload, signal) {
   })
   pending.catch((error) => {
     if (racedOut) {
-      const rawTag = typeof error?.code === 'string'
-        ? error.code
-        : (error instanceof Error ? error.name : 'unknown')
-      const safeTag = rawTag.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 48) || 'unknown'
-      console.warn('[omnimux-products] ignored late socialData error after abort:', `code=${safeTag}`)
+      const code = importDiagnosticCode(error) ?? 'unknown'
+      console.warn('[omnimux-products] ignored late socialData error after abort:', `code=${code}`)
     }
   })
   try {

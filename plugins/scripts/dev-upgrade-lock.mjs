@@ -187,12 +187,110 @@ export function assertNoActiveDevUpgradeLock(options = {}) {
   return result
 }
 
+const DEFAULT_WAIT_SECONDS = 900
+const WAIT_LOG_INTERVAL_MS = 30_000
+
+function defaultSyncSleep(ms) {
+  if (ms <= 0) return
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+function defaultAsyncSleep(ms) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, Math.max(0, ms)))
+}
+
+function parseWaitSecondsArg(raw) {
+  const text = String(raw ?? '')
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text)) {
+    return null
+  }
+  const value = Number(text)
+  if (!Number.isFinite(value) || !Number.isFinite(value * 1000) || value < 0) {
+    return null
+  }
+  return value
+}
+
+/**
+ * Synchronously wait for a live `active-lock` to clear up to `waitMs`.
+ * Unsafe or invalid locks return immediately (fail-closed, never waited on).
+ */
+export function waitForDevUpgradeLock({
+  devHome,
+  env = process.env,
+  isAlive = isProcessAlive,
+  waitMs = 0,
+  pollMs = 1000,
+  sleep = defaultSyncSleep,
+  onWait,
+  now = Date.now,
+  inspect = inspectDevUpgradeLock,
+} = {}) {
+  const boundedWaitMs = Number.isFinite(waitMs) && waitMs > 0 ? waitMs : 0
+  const boundedPollMs = Number.isFinite(pollMs) && pollMs > 0 ? pollMs : 1000
+  const deadline = now() + boundedWaitMs
+  let lastLogAt = 0
+  for (;;) {
+    const status = inspect({ devHome, env, isAlive })
+    if (!status.busy || status.reason !== 'active-lock') return status
+    const remaining = deadline - now()
+    if (boundedWaitMs <= 0 || remaining <= 0) return status
+    if (onWait && (lastLogAt === 0 || now() - lastLogAt >= WAIT_LOG_INTERVAL_MS)) {
+      onWait(status, remaining)
+      lastLogAt = now()
+    }
+    sleep(Math.min(boundedPollMs, remaining))
+  }
+}
+
+/**
+ * Asynchronously wait for a live `active-lock` to clear up to `waitMs`.
+ * Unsafe or invalid locks return immediately (fail-closed, never waited on).
+ */
+export async function waitForDevUpgradeLockAsync({
+  devHome,
+  env = process.env,
+  isAlive = isProcessAlive,
+  waitMs = 0,
+  pollMs = 1000,
+  sleep = defaultAsyncSleep,
+  onWait,
+  now = Date.now,
+  inspect = inspectDevUpgradeLock,
+} = {}) {
+  const boundedWaitMs = Number.isFinite(waitMs) && waitMs > 0 ? waitMs : 0
+  const boundedPollMs = Number.isFinite(pollMs) && pollMs > 0 ? pollMs : 1000
+  const deadline = now() + boundedWaitMs
+  let lastLogAt = 0
+  for (;;) {
+    const status = inspect({ devHome, env, isAlive })
+    if (!status.busy || status.reason !== 'active-lock') return status
+    const remaining = deadline - now()
+    if (boundedWaitMs <= 0 || remaining <= 0) return status
+    if (onWait && (lastLogAt === 0 || now() - lastLogAt >= WAIT_LOG_INTERVAL_MS)) {
+      onWait(status, remaining)
+      lastLogAt = now()
+    }
+    await sleep(Math.min(boundedPollMs, remaining))
+  }
+}
+
 const invokedPath = process.argv[1] ? resolve(process.argv[1]) : null
 if (invokedPath === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2)
   let devHome
+  let waitSeconds = 0
+  if (process.env.OMNIMUX_LOCK_WAIT_SECONDS) {
+    const envWait = parseWaitSecondsArg(process.env.OMNIMUX_LOCK_WAIT_SECONDS)
+    if (envWait === null) {
+      process.stderr.write(`✗ OMNIMUX_LOCK_WAIT_SECONDS 无效: ${process.env.OMNIMUX_LOCK_WAIT_SECONDS}\n`)
+      process.exit(2)
+    }
+    waitSeconds = envWait
+  }
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '--home') {
+    const token = args[i]
+    if (token === '--home') {
       const value = args[i + 1]
       if (!value) {
         process.stderr.write('✗ --home 缺少目录参数\n')
@@ -200,15 +298,48 @@ if (invokedPath === fileURLToPath(import.meta.url)) {
       }
       devHome = value
       i += 1
-    } else if (args[i] === '-h' || args[i] === '--help') {
-      process.stdout.write('Usage: dev-upgrade-lock.mjs [--home <dev-home-dir>]\n')
+    } else if (token === '--no-wait') {
+      waitSeconds = 0
+    } else if (token === '--wait') {
+      const next = args[i + 1]
+      if (next !== undefined && !next.startsWith('-')) {
+        const parsed = parseWaitSecondsArg(next)
+        if (parsed === null) {
+          process.stderr.write(`✗ --wait 秒数无效: ${next}\n`)
+          process.exit(2)
+        }
+        waitSeconds = parsed
+        i += 1
+      } else {
+        waitSeconds = DEFAULT_WAIT_SECONDS
+      }
+    } else if (token.startsWith('--wait=')) {
+      const parsed = parseWaitSecondsArg(token.slice('--wait='.length))
+      if (parsed === null) {
+        process.stderr.write(`✗ --wait 秒数无效: ${token}\n`)
+        process.exit(2)
+      }
+      waitSeconds = parsed
+    } else if (token === '-h' || token === '--help') {
+      process.stdout.write('Usage: dev-upgrade-lock.mjs [--home <dev-home-dir>] [--wait [seconds] | --no-wait]\n')
       process.exit(0)
     } else {
-      process.stderr.write(`✗ 未知参数: ${args[i]}\n`)
+      process.stderr.write(`✗ 未知参数: ${token}\n`)
       process.exit(2)
     }
   }
-  const status = inspectDevUpgradeLock({ devHome })
+  const pollMsRaw = Number(process.env.OMNIMUX_LOCK_POLL_MS || '1000')
+  const pollMs = Number.isFinite(pollMsRaw) && pollMsRaw > 0 ? Math.max(10, Math.min(pollMsRaw, 5000)) : 1000
+  const status = waitSeconds > 0
+    ? waitForDevUpgradeLock({
+      devHome,
+      waitMs: waitSeconds * 1000,
+      pollMs,
+      onWait: (busy, remaining) => {
+        process.stderr.write(`⏳ 等待共享 Dev 锁释放（剩余上限 ${Math.ceil(remaining / 1000)}s）：${busy.detail}\n`)
+      },
+    })
+    : inspectDevUpgradeLock({ devHome })
   if (status.busy) {
     process.stderr.write(`✗ 共享 Dev 正在执行升级事务: ${status.detail}\n`)
     process.exit(3)

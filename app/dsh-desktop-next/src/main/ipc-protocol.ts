@@ -23,7 +23,8 @@ import { APP_URL, IPC } from '../ipc.ts'
 import type { installDesktopShortcuts } from '../keyboard.ts'
 import { resolveDesktopLocale } from '../menu-locale.ts'
 import { createNativeFilePicker } from '../native-file-picker.ts'
-import { DESKTOP_FILE_PICKER_CHANNEL } from '../native-file-picker-contract.ts'
+import { DESKTOP_FILE_DROP_CHANNEL, DESKTOP_FILE_PICKER_CHANNEL } from '../native-file-picker-contract.ts'
+import { isDesktopSelection } from '../desktop-selected-files.ts'
 import type { NativeLocaleStore } from '../native-locale.ts'
 import type { createNativePermissions } from '../electron-permissions.ts'
 import { PLATFORM_IPC } from '../platform-ipc.ts'
@@ -393,11 +394,32 @@ export function registerDesktopProtocolAndIpc(deps: DesktopProtocolAndIpcDeps): 
     } catch {
       return { ok: false, error: 'picker-unavailable' }
     }
+    const reportSelectedFiles = deps.runtime.selectedFilesReporter()
+    const documentId = deps.getRendererDocumentId()
     const result = await openNativeFilePicker(owner, event.sender, request)
-    if (deps.getMainWindow() !== owner || deps.isQuitting() || deps.runtime.recoveryMode) {
+    if (deps.getMainWindow() !== owner || deps.getRendererDocumentId() !== documentId || deps.isQuitting() || deps.runtime.recoveryMode) {
       return { ok: false, error: 'picker-unavailable' }
     }
+    if (result.ok && isDesktopSelection(result.paths)) {
+      try {
+        await reportSelectedFiles?.(result.paths)
+        assertSender(event, owner, APP_URL)
+        if (deps.getMainWindow() !== owner || deps.getRendererDocumentId() !== documentId || deps.isQuitting() || deps.runtime.recoveryMode) {
+          return { ok: false, error: 'picker-unavailable' }
+        }
+      } catch {
+        return { ok: false, error: 'picker-unavailable' }
+      }
+    }
     return result
+  })
+  ipcMain.on(DESKTOP_FILE_DROP_CHANNEL, (event, documentId: unknown, paths: unknown) => {
+    if (!documentId || documentId !== deps.getRendererDocumentId() || deps.isQuitting() || deps.runtime.recoveryMode) return
+    try { assertSender(event, deps.getMainWindow(), APP_URL) } catch { return }
+    if (!isDesktopSelection(paths)) return
+    void deps.runtime.selectedFilesReporter()?.(paths).catch(() => {
+      // The eventual import request fails closed when a superseded Host cannot receive the selection.
+    })
   })
 
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['<all_urls>'] }, (details, callback) => {

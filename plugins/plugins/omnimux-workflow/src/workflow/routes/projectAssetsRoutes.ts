@@ -69,9 +69,12 @@ export function createProjectAssetsRoutes(
       const problem = jsonBodyProblem(req.body);
       if (problem) return problem;
       const body = req.body as IngestProjectAssetsPayload;
-      if (!Array.isArray(body.paths)) return { status: 400, body: { error: 'invalid-json' } };
+      if (!Array.isArray(body.paths) || body.paths.some(path => typeof path !== 'string')) {
+        return { status: 400, body: { error: 'invalid-json' } };
+      }
+      const selected = await req.importSelection?.prepare(body.paths);
       await prepareImport?.(ingestMatch[1] ?? '');
-      const assets = await store.ingest(ingestMatch[1] ?? '', body);
+      const assets = await store.ingest(ingestMatch[1] ?? '', body, selected && { selected, signal: req.signal });
       return { status: 200, body: { assets } };
     }
 

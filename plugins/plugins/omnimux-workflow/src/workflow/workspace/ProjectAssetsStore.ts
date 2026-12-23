@@ -17,7 +17,9 @@ import {
   statSync,
 } from 'node:fs';
 import { atomicWriteJsonSync } from '../../../lib/host-kit.js';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { canonicalProjectStorageRoot, withCanonicalProjectFile } from '../../projects/asyncFiles.ts';
+import type { SourceIdentity } from '../library/importSelection.ts';
 import { materialTypeFromFilename } from '../../shared/localMedia.ts';
 import {
   emptyProjectAssetsDocument,
@@ -75,11 +77,16 @@ export type PromoteToLibrary = (payload: {
   files: Array<{ real_path: string }>;
 }) => Promise<unknown>;
 
+interface VerifiedIngest {
+  selected: ReadonlyMap<string, SourceIdentity>;
+  signal?: AbortSignal;
+}
+
 export interface ProjectAssetsStore {
   get(workspaceId: string): ProjectAssetsDocument;
   save(workspaceId: string, payload: SaveProjectAssetsPayload): ProjectAssetsDocument;
   mkdir(workspaceId: string, payload: MkdirProjectAssetsPayload): ProjectAssetsDocument;
-  ingest(workspaceId: string, payload: IngestProjectAssetsPayload): Promise<ProjectAssetsDocument>;
+  ingest(workspaceId: string, payload: IngestProjectAssetsPayload, verified?: VerifiedIngest): Promise<ProjectAssetsDocument>;
   ingestAudio(workspaceId: string, source: Readable, signal: AbortSignal): Promise<AudioBytesResponse>;
   ingestMediaBytes(
     workspaceId: string,
@@ -437,7 +444,7 @@ export function createProjectAssetsStore(opts: {
     };
   }
 
-  async function ingest(workspaceId: string, payload: IngestProjectAssetsPayload): Promise<ProjectAssetsDocument> {
+  async function ingest(workspaceId: string, payload: IngestProjectAssetsPayload, verified?: VerifiedIngest): Promise<ProjectAssetsDocument> {
     const { current, filePath, projectRoot } = load(workspaceId);
     assertExpectedRev(current, payload.expectedRev);
     if (!Array.isArray(payload.paths)) {
@@ -458,7 +465,20 @@ export function createProjectAssetsStore(opts: {
       if (sourceCode) {
         throw new WorkflowStoreError(sourceCode, 'source path is invalid');
       }
-      const copied = await copyFileIntoImported({ projectRoot, sourceAbs: raw });
+      let copied;
+      if (verified) {
+        const expected = verified.selected.get(resolve(raw));
+        const canonical = expected && await canonicalProjectStorageRoot(raw);
+        copied = canonical && await withCanonicalProjectFile(canonical, verified.signal, async (handle, info) => {
+          if (info.dev !== BigInt(expected.dev) || info.ino !== BigInt(expected.ino)) return null;
+          return copyFileIntoImported({
+            projectRoot, sourceAbs: raw, source: { handle, size: info.size }, signal: verified.signal,
+          });
+        });
+        if (!copied) throw new WorkflowStoreError('path-denied', 'selected source file changed');
+      } else {
+        copied = await copyFileIntoImported({ projectRoot, sourceAbs: raw });
+      }
       if (seenRelative.has(copied.relativePath)) continue;
       seenRelative.add(copied.relativePath);
       const sha256 = await readMediaContentDigest(copied.destAbs).catch((error: unknown) => {

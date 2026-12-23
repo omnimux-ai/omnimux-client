@@ -5,6 +5,7 @@ OmniMux **创作资产库**（v0.2）：一条资产是有名字、类型、描�
 - **六类常驻**：角色 / 场景 / 风格包 / 道具 / 知识包 / 自定义（自定义 = 未选分类）。这是**本地**资产类型；
   云端清单的六个分类见下文，两者不是一套
 - **素材物化（2026-08-30）**：导入 copy 进 `$DSH_HOME/omnimux/assets/data/files/<id>/`。用户原文件不删、不改名。删资产记录可回收受管副本。合同：`docs/contracts/project-assets-contract.md`
+- **手动入库**时，创建和替换文件均须使用本次选择器或桌面拖放选中的文件。选择限用一次，15 分钟后需重选。文件夹按选择范围逐项检查，含符号链接、硬链接文件或受保护文件时拒绝整批。仅修改描述或创建空资产无需选文件。画布媒体由 Workflow 核对项目和资产登记，生成物按已登记的 ID 提升。
 - **入口**：侧栏「资产库」→ 一级页「+ 添加资产」弹窗。本轮不做导入资产包
 - **产物**：`assets_upload` 仍写入自有 artifacts 区；一级页不再作为主视图
 
@@ -25,7 +26,9 @@ OmniMux **创作资产库**（v0.2）：一条资产是有名字、类型、描�
 否则既有引用会被重拷、封面会被重置。`saveTypedAsset` / `attachFiles` 会发同一条
 `omnimux:assets:changed` 事件（op 分别为 `create` / `update`）。
 
-当前消费方：`omnimux-avatar`（形象建档与多视角目录归档）、`omnimux-browser`（`ingestDownloadedImage`）。
+Workflow 使用 Host 的 `assetImportSources` 记录文件选择并在导入前核对身份。画布转存通过 `workflowAssetSources` 核对登记媒体，不能消费其他入口的选择。
+
+当前消费方：`omnimux-workflow`（画布转存）、`omnimux-avatar`（形象建档与多视角目录归档）、`omnimux-browser`（`ingestDownloadedImage`）。
 
 ## 安装与验证
 

@@ -192,6 +192,35 @@ describe('omnimux-products security hardening regressions', () => {
     assert.equal(readFileSync(sentinel, 'utf8'), 'sentinel')
   })
 
+  it('keeps media writes inside real directories when the configured storage root has an alias', async () => {
+    const base = workDir()
+    const storage = join(base, 'storage')
+    const alias = join(base, 'alias')
+    mkdirSync(storage)
+    symlinkSync(storage, alias, 'junction')
+
+    for (const homeDir of [alias, join(alias, 'home')]) {
+      const paths = resolveProductsPaths({ homeDir })
+      let fetches = 0
+      const images = await persistProductImages({
+        images: ['https://cdn.example.com/image.png'],
+        paths,
+        fetcher: async () => {
+          fetches += 1
+          return new Response(PNG, { headers: { 'content-type': 'image/png' } })
+        },
+      })
+      const screenshots = await persistSiteScreenshots({
+        paths,
+        outcomes: [outcomeOf('desktop', true, { width: 1440, height: 900 }, PNG.length, null, PNG)],
+      })
+      assert.deepEqual(images, [])
+      assert.deepEqual(screenshots, [])
+      assert.equal(fetches, 0, 'invalid media storage must be rejected before fetching')
+      assert.deepEqual(readdirSync(storage), [], 'setup must not create directories through an alias')
+    }
+  })
+
   it('rejects mid-download media directory symlink swap (TOCTOU) before creating or publishing files', async () => {
     const base = workDir()
     const home = join(base, 'home')

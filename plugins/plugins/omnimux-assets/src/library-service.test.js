@@ -34,3 +34,37 @@ test('asset service writeTextFile enforces expectedEtag and never forces',async(
  await assert.rejects(()=>service.writeTextFile(asset.id,fileId,'',{content:'{"v":3}',expectedEtag:first.etag}),(e)=>e.code==='file-conflict');
  }finally{if(prior===undefined)delete process.env.DSH_HOME;else process.env.DSH_HOME=prior;rmSync(root,{recursive:true,force:true});}
 });
+
+test('Workflow promotions require registered media independently of pending picker selections', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'assets-workflow-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = join(base, 'profile')
+  try {
+    const media = join(base, 'selected.png')
+    writeFileSync(media, 'fixture')
+    const services = new Map()
+    apply({
+      provide: (name, service) => services.set(name, service),
+      get: name => services.get(name),
+      tools: { register() {} },
+      systemPrompt: { section() {} },
+    })
+    const imports = services.get('assetImportSources')
+    const library = services.get('assetLibrary')
+    const input = { name: 'Canvas asset', source: 'workflow-canvas', files: [{ real_path: media }] }
+    const session = { peer: {}, selectionScope: 'test' }
+    await imports.remember([media], session)
+    await assert.rejects(library.saveTypedAsset(input), { code: 'path-denied' })
+    assert.equal(library.listAssets().length, 0)
+    const [selected] = await imports.prepare([media], session)
+    const { dev, ino } = selected.tree
+    services.set('workflowAssetSources', { resolve: async paths => paths.map(path => ({ path, dev, ino })) })
+    const { asset } = await library.saveTypedAsset(input)
+    assert.equal(asset.files.length, 1)
+    assert.notEqual(asset.files[0].real_path, media)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    rmSync(base, { recursive: true, force: true })
+  }
+})

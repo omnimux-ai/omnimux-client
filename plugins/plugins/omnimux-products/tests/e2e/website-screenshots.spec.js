@@ -65,12 +65,7 @@ function workspace() {
 
 /** The landing page, read without touching the network. */
 function stubFetcher(html = LANDING_HTML) {
-  return async () => ({
-    ok: true,
-    status: 200,
-    headers: { get: () => '' },
-    text: async () => html,
-  })
+  return async () => new Response(html)
 }
 
 /**

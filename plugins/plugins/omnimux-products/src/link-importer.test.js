@@ -87,12 +87,7 @@ const PRODUCT_HTML = `<!doctype html>
  * @param {Record<string, string>} [headers]
  */
 function response(status, body, headers = {}) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    headers: { get: (name) => headers[String(name).toLowerCase()] ?? null },
-    text: async () => body,
-  }
+  return new Response(body || null, { status, headers })
 }
 
 /**
@@ -415,6 +410,61 @@ describe('link importer · importProductFromUrl', () => {
     assert.equal(calls[0].redirect, 'manual')
   })
 
+  it('rejects nonstandard ports before calling the Hub or local fetcher', async () => {
+    const calls = []
+    const hub = {
+      pageFetch: async (url) => { calls.push(url); return null },
+      socialData: async ({ url }) => { calls.push(url); return null },
+    }
+    const fetcher = async (url) => {
+      calls.push(url)
+      return response(200, PRODUCT_HTML)
+    }
+    for (const url of [
+      'https://shop.example.com:8443/p/aurora-mug',
+      'http://shop.example.com:443/p/aurora-mug',
+      'https://shop.tiktok.com:8443/view/product/1729400000000000001',
+    ]) {
+      await assert.rejects(importProductFromUrl({ url, kind: 'physical', hub, fetcher }), {
+        code: 'invalid-url',
+        message: /standard HTTP/,
+      })
+      assert.deepEqual(calls, [])
+    }
+
+    const result = await importProductFromUrl({ url: 'https://shop.example.com:443/p/aurora-mug', kind: 'physical', hub, fetcher })
+    assert.equal(result.name, 'Aurora Mug 350ml')
+    assert.deepEqual(calls, [PAGE_URL, PAGE_URL])
+  })
+
+  it('rejects a nonstandard port in a redirect before requesting its destination', async () => {
+    const target = 'https://shop.example.com:8443/p/aurora-mug'
+    const calls = []
+    const fetcher = async url => {
+      calls.push(String(url))
+      return String(url) === PAGE_URL ? Response.redirect(target, 302) : response(200, PRODUCT_HTML)
+    }
+    await assert.rejects(importProductFromUrl({ url: PAGE_URL, fetcher }), {
+      code: 'invalid-url',
+      message: /standard HTTP/,
+    })
+    assert.deepEqual(calls, [PAGE_URL])
+  })
+
+  it('refuses a page response without a readable stream', async () => {
+    let readWholeBody = false
+    const fetcher = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => {
+        readWholeBody = true
+        return PRODUCT_HTML
+      },
+    })
+    await assert.rejects(importProductFromUrl({ url: PAGE_URL, fetcher }), { code: 'link-import-empty' })
+    assert.equal(readWholeBody, false)
+  })
+
   it('follows a public redirect chain and parses the destination', async () => {
     const hop = 'https://shop.example.com/go'
     const final = 'https://shop.example.com/p/aurora-mug?v=2'
@@ -495,6 +545,14 @@ describe('link importer · importProductFromUrl', () => {
         },
       )
     }
+  })
+
+  it('returns a stable read failure without sending transport error text', async () => {
+    const fetcher = async () => { throw new Error('fixture_transport_detail') }
+    await assert.rejects(importProductFromUrl({ url: PAGE_URL, fetcher }), {
+      code: 'link-import-failed',
+      message: 'the page could not be read',
+    })
   })
 
   it('reports link-import-empty for an empty body and for a page with no product information', async () => {

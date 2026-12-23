@@ -2,7 +2,7 @@ import type { FetchLibraryDetail, LibraryAssetDetail, PromoteToLibrary } from '.
 
 interface AssetLibraryService {
   getAsset: (id: string) => LibraryAssetDetail | null;
-  saveTypedAsset: (input: { name: string; type?: string; files: Array<{ real_path: string }> }) => Promise<{ asset: unknown }>;
+  saveTypedAsset: (input: { name: string; type?: string; files: Array<{ real_path: string }>; source: 'workflow-canvas' }) => Promise<{ asset: unknown }>;
 }
 
 export function createLibraryServiceClient(getService: () => unknown): {
@@ -18,6 +18,6 @@ export function createLibraryServiceClient(getService: () => unknown): {
   }
   return {
     fetchLibraryDetail: async (id) => requireService().getAsset(id),
-    promoteToLibrary: async (input) => (await requireService().saveTypedAsset(input)).asset,
+    promoteToLibrary: async (input) => (await requireService().saveTypedAsset({ ...input, source: 'workflow-canvas' })).asset,
   };
 }

@@ -66,21 +66,22 @@ export function sniffRasterImageExt(buffer) {
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
     return 'jpg'
   }
+  // latin1 preserves each byte. ASCII decoding masks the high bit.
   if (buffer.length >= 6) {
-    const hdr6 = buffer.subarray(0, 6).toString('ascii')
+    const hdr6 = buffer.toString('latin1', 0, 6)
     if (hdr6 === 'GIF87a' || hdr6 === 'GIF89a') return 'gif'
   }
   if (
     buffer.length >= 12
-    && buffer.subarray(0, 4).toString('ascii') === 'RIFF'
-    && buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    && buffer.toString('latin1', 0, 4) === 'RIFF'
+    && buffer.toString('latin1', 8, 12) === 'WEBP'
   ) {
     return 'webp'
   }
   if (
     buffer.length >= 12
-    && buffer.subarray(4, 8).toString('ascii') === 'ftyp'
-    && ['avif', 'avis'].includes(buffer.subarray(8, 12).toString('ascii'))
+    && buffer.toString('latin1', 4, 8) === 'ftyp'
+    && ['avif', 'avis'].includes(buffer.toString('latin1', 8, 12))
   ) {
     return 'avif'
   }
@@ -155,8 +156,7 @@ async function readImageResponse(response, maxBytes) {
     return null
   }
   const mime = String(response.headers?.get?.('content-type') ?? '').split(';')[0].trim().toLowerCase()
-  const ext = PRODUCT_IMAGE_EXT[mime]
-  if (!ext) {
+  if (!Object.hasOwn(PRODUCT_IMAGE_EXT, mime)) {
     await cancelStream(response.body)
     return null
   }

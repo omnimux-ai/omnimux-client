@@ -47,7 +47,7 @@ describe('fetchPage', () => {
         resolveApiKey: async () => 'sk-from-credentials',
         fetcher: async (_url, init) => {
           assert.match(String(init.headers.authorization), /^Bearer sk-from-credentials$/)
-          return { ok: true, status: 200, text: async () => markdown }
+          return new Response(markdown, { status: 200 })
         },
       },
       { url: 'https://example.com' },
@@ -66,12 +66,7 @@ describe('fetchPage', () => {
         fetcher: async (url, init) => {
           seen.url = String(url)
           seen.init = init
-          return {
-            ok: true,
-            status: 200,
-            text: async () => markdown,
-            json: async () => { throw new Error('must not json() a 200 reader body') },
-          }
+          return new Response(markdown, { status: 200, headers: { 'content-type': 'text/plain' } })
         },
       },
       { url: 'https://example.com' },
@@ -92,16 +87,63 @@ describe('fetchPage', () => {
     })
   })
 
+  const readerLimit = 2 * 1024 * 1024
+  it('caps declared and streamed reader bytes and cancels each oversized response', async () => {
+    for (const { status, declared } of [
+      { status: 200, declared: String(readerLimit + 1) },
+      { status: 200, declared: '64' },
+      { status: 502 },
+    ]) {
+      let pulled = 0
+      let cancelled = false
+      const chunks = [Buffer.alloc(readerLimit, 0x61), Buffer.from('b')].values()
+      const body = new ReadableStream({
+        pull(controller) {
+          const chunk = chunks.next()
+          if (chunk.done) return controller.close()
+          pulled++
+          controller.enqueue(chunk.value)
+        },
+        cancel() { cancelled = true },
+      }, { highWaterMark: 0 })
+      const response = new Response(body, {
+        status,
+        headers: declared ? { 'content-length': declared } : undefined,
+      })
+      await assert.rejects(
+        fetchPage(
+          { env: {}, resolveApiKey: async () => 'reader-test-fixture', fetcher: async () => response },
+          { url: 'https://example.com' },
+        ),
+        { name: 'OmnimuxError', code: 'payload-too-large', status: 413 },
+      )
+      assert.equal(cancelled, true)
+      assert.equal(pulled, Number(declared) > readerLimit ? 0 : 2)
+    }
+  })
+
+  it('accepts the exact byte limit before clipping markdown', async () => {
+    const heading = 'Title: Sample Page\n\n'
+    const markdown = heading + 'a'.repeat(readerLimit - Buffer.byteLength(heading))
+    const result = await fetchPage(
+      {
+        env: {},
+        resolveApiKey: async () => 'reader-test-fixture',
+        fetcher: async () => new Response(markdown, { status: 200 }),
+      },
+      { url: 'https://example.com' },
+    )
+    assert.equal(result.title, 'Sample Page')
+    assert.equal(result.truncated, true)
+    assert.match(result.pageContent, /\[truncated\]$/)
+  })
+
   it('maps JSON invalid_request to omnimux-invalid-request', async () => {
     await assert.rejects(
       () => fetchPage(
         {
           env: { OMNIMUX_API_KEY: 'sk-test' },
-          fetcher: async () => ({
-            ok: false,
-            status: 500,
-            text: async () => JSON.stringify({ error: 'invalid_request' }),
-          }),
+          fetcher: async () => Response.json({ error: 'invalid_request' }, { status: 500 }),
         },
         { url: 'https://example.com' },
       ),
@@ -114,11 +156,7 @@ describe('fetchPage', () => {
       () => fetchPage(
         {
           env: { OMNIMUX_API_KEY: 'sk-test' },
-          fetcher: async () => ({
-            ok: false,
-            status: 401,
-            text: async () => JSON.stringify({ error: { message: 'Invalid token', type: 'invalid_request' } }),
-          }),
+          fetcher: async () => Response.json({ error: { message: 'Invalid token', type: 'invalid_request' } }, { status: 401 }),
         },
         { url: 'https://example.com' },
       ),
@@ -131,15 +169,25 @@ describe('fetchPage', () => {
       () => fetchPage(
         {
           env: { OMNIMUX_API_KEY: 'sk-test' },
-          fetcher: async () => ({
-            ok: false,
-            status: 401,
-            text: async () => JSON.stringify({ error: { message: 'Invalid token', type: 'invalid_request' } }),
-          }),
+          fetcher: async () => Response.json({ error: { message: 'Invalid token', type: 'invalid_request' } }, { status: 401 }),
         },
         { url: 'https://example.com' },
       ),
       (error) => error instanceof OmnimuxError && error.code === 'needs-omnimux' && error.status === 401 && error.retryable === false,
+    )
+  })
+
+  it('classifies a bodyless 401 by its HTTP status', async () => {
+    await assert.rejects(
+      fetchPage(
+        {
+          env: {},
+          resolveApiKey: async () => 'reader-test-fixture',
+          fetcher: async () => new Response(null, { status: 401 }),
+        },
+        { url: 'https://example.com' },
+      ),
+      { name: 'OmnimuxError', code: 'needs-omnimux', status: 401, retryable: false },
     )
   })
 
@@ -148,11 +196,7 @@ describe('fetchPage', () => {
       () => fetchPage(
         {
           env: { OMNIMUX_API_KEY: 'sk-test' },
-          fetcher: async () => ({
-            ok: false,
-            status: 402,
-            text: async () => JSON.stringify({ error: { message: 'Payment required' } }),
-          }),
+          fetcher: async () => Response.json({ error: { message: 'Payment required' } }, { status: 402 }),
         },
         { url: 'https://example.com' },
       ),
@@ -165,11 +209,7 @@ describe('fetchPage', () => {
       () => fetchPage(
         {
           env: { OMNIMUX_API_KEY: 'sk-test' },
-          fetcher: async () => ({
-            ok: false,
-            status: 403,
-            text: async () => JSON.stringify({ error: { code: 'insufficient_user_quota', message: '预扣费额度失败' } }),
-          }),
+          fetcher: async () => Response.json({ error: { code: 'insufficient_user_quota', message: '预扣费额度失败' } }, { status: 403 }),
         },
         { url: 'https://example.com' },
       ),
@@ -182,11 +222,7 @@ describe('fetchPage', () => {
       () => fetchPage(
         {
           env: { OMNIMUX_API_KEY: 'sk-test' },
-          fetcher: async () => ({
-            ok: false,
-            status: 403,
-            text: async () => JSON.stringify({ error: { message: '当前令牌无权访问分组 data-reader' } }),
-          }),
+          fetcher: async () => Response.json({ error: { message: '当前令牌无权访问分组 data-reader' } }, { status: 403 }),
         },
         { url: 'https://example.com' },
       ),
@@ -203,16 +239,12 @@ describe('fetchPage', () => {
       () => fetchPage(
         {
           env: { OMNIMUX_API_KEY: 'sk-test' },
-          fetcher: async () => ({
-            ok: false,
-            status: 503,
-            text: async () => JSON.stringify({
-              error: {
-                message: '当前分组 data-reader 下对于模型 jina-reader-v1 无可用渠道 (distributor)',
-                type: 'new_api_error',
-              },
-            }),
-          }),
+          fetcher: async () => Response.json({
+            error: {
+              message: '当前分组 data-reader 下对于模型 jina-reader-v1 无可用渠道 (distributor)',
+              type: 'new_api_error',
+            },
+          }, { status: 503 }),
         },
         { url: 'https://example.com' },
       ),
@@ -228,11 +260,7 @@ describe('fetchPage', () => {
       () => fetchPage(
         {
           env: { OMNIMUX_API_KEY: 'sk-test' },
-          fetcher: async () => ({
-            ok: false,
-            status: 503,
-            text: async () => JSON.stringify({ error: { message: 'upstream gateway timeout' } }),
-          }),
+          fetcher: async () => Response.json({ error: { message: 'upstream gateway timeout' } }, { status: 503 }),
         },
         { url: 'https://example.com' },
       ),

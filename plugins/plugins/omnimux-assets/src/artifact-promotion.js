@@ -1,8 +1,8 @@
-import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } from 'node:fs'
-import { basename, join, relative, resolve, sep } from 'node:path'
+import { basename, isAbsolute, resolve, sep } from 'node:path'
 import { AssetsError } from './mappings.js'
 import { NAME_MAX, clampUtf16Safe, sanitizePromotedAssetName } from './library.js'
-import { extOf, statStatus } from './scanner.js'
+import { openVerifiedSource, storagePath } from './import-sources.js'
+import { extOf } from './scanner.js'
 
 /**
  * Shared artifact promotion service used by both HTTP dispatcher routes and
@@ -12,7 +12,7 @@ import { extOf, statStatus } from './scanner.js'
  * @param {{
  *   artifacts?: ReturnType<typeof import('./artifacts.js').createArtifactStore>,
  *   library?: ReturnType<typeof import('./library.js').createLibraryStore>,
- *   paths?: { dir?: string, artifactsDir?: string },
+ *   paths?: { dir?: string, artifactsDir?: string, trustedRoot?: string },
  *   onAssetChanged?: ((op: string, asset: any) => void) | null,
  * }} deps
  */
@@ -63,26 +63,13 @@ export function createArtifactPromoter(deps = {}) {
     })
   }
 
-  function ensureRealSegment(cur, expectedType, notFoundMsg, deniedMsg) {
-    let st
-    try {
-      st = lstatSync(cur)
-    } catch {
-      throw new AssetsError('path-not-found', notFoundMsg)
-    }
-    if (st.isSymbolicLink()) throw new AssetsError('path-denied', deniedMsg)
-    if (expectedType === 'dir' && !st.isDirectory()) throw new AssetsError('path-denied', deniedMsg)
-    if (expectedType === 'file' && !st.isFile()) throw new AssetsError('path-not-found', notFoundMsg)
-    return st
-  }
-
   /**
    * Resolve, boundary-verify, and open a read-only FD pinned to the artifact's
    * exact verified inode so later copy cannot be tricked by path swaps.
    * @param {string} artifactId
-   * @returns {{ real_path: string, original_name: string, verified_fd: number, close: () => void }}
+   * @returns {Promise<{ real_path: string, original_name: string, file: import('node:fs/promises').FileHandle }>}
    */
-  function resolveAndOpenArtifactPromoteFile(artifactId) {
+  async function resolveAndOpenArtifactPromoteFile(artifactId) {
     const artifact = artifacts?.get?.(artifactId)
     if (!artifact) throw new AssetsError('artifact-not-found', 'artifact not found')
     const baseDir = paths?.dir ?? library?.paths?.dir
@@ -95,119 +82,12 @@ export function createArtifactPromoter(deps = {}) {
     const baseLexical = resolve(baseDir)
     const rootLexical = resolve(artifactsRootDir)
     const lexical = resolve(baseLexical, ref)
-    if (lexical === rootLexical || !lexical.startsWith(rootLexical + sep)) {
-      throw new AssetsError('path-denied', 'artifact path escapes artifacts root')
+    if (isAbsolute(ref) || ref.split(/[\\/]/).includes('..') || ref.includes('\0')
+      || !lexical.startsWith(rootLexical + sep) || !rootLexical.startsWith(baseLexical + sep)
+      || (trustedRoot && baseLexical !== resolve(trustedRoot) && !baseLexical.startsWith(resolve(trustedRoot) + sep))) {
+      throw new AssetsError('path-denied', 'artifact path escapes managed storage')
     }
-    const trustedLex = trustedRoot ? resolve(trustedRoot) : ''
-    const baseInsideTrusted = Boolean(trustedLex) && (baseLexical === trustedLex || baseLexical.startsWith(trustedLex + sep))
-    let trustedReal = ''
-    if (baseInsideTrusted) {
-      ensureRealSegment(trustedLex, 'dir', 'artifacts root does not exist', 'artifacts root must not traverse symbolic links')
-      let curBase = trustedLex
-      for (const seg of relative(trustedLex, baseLexical).split(sep).filter(Boolean)) {
-        curBase = join(curBase, seg)
-        ensureRealSegment(curBase, 'dir', 'artifacts root does not exist', 'artifacts root must not traverse symbolic links')
-      }
-      try {
-        trustedReal = realpathSync(trustedLex)
-      } catch {
-        throw new AssetsError('path-not-found', 'artifacts root does not exist')
-      }
-    } else {
-      ensureRealSegment(baseLexical, 'dir', 'artifacts root does not exist', 'artifacts root must not traverse symbolic links')
-    }
-    let baseReal
-    try {
-      baseReal = realpathSync(baseLexical)
-    } catch {
-      throw new AssetsError('path-not-found', 'artifacts root does not exist')
-    }
-    if (baseInsideTrusted) {
-      const expectedBaseReal = baseLexical === trustedLex ? trustedReal : join(trustedReal, relative(trustedLex, baseLexical))
-      if (baseReal !== expectedBaseReal) {
-        throw new AssetsError('path-denied', 'artifacts root escapes trusted storage root')
-      }
-    }
-    const rootInsideBase = rootLexical === baseLexical || rootLexical.startsWith(baseLexical + sep)
-    if (rootInsideBase) {
-      let curRoot = baseLexical
-      for (const seg of relative(baseLexical, rootLexical).split(sep).filter(Boolean)) {
-        curRoot = join(curRoot, seg)
-        ensureRealSegment(curRoot, 'dir', 'artifacts root does not exist', 'artifacts root must not traverse symbolic links')
-      }
-    }
-    ensureRealSegment(rootLexical, 'dir', 'artifacts root does not exist', 'artifacts root must be a real directory')
-    let rootReal
-    try {
-      rootReal = realpathSync(rootLexical)
-    } catch {
-      throw new AssetsError('path-not-found', 'artifacts root does not exist')
-    }
-    if (rootInsideBase && rootReal !== join(baseReal, relative(baseLexical, rootLexical))) {
-      throw new AssetsError('path-denied', 'artifacts root escapes vault')
-    }
-    const relFromRoot = relative(rootLexical, lexical)
-    const parts = relFromRoot.split(sep).filter(Boolean)
-    if (parts.length === 0) {
-      throw new AssetsError('path-denied', 'artifact path escapes artifacts root')
-    }
-    let cur = rootLexical
-    let leafStat = null
-    for (let i = 0; i < parts.length; i += 1) {
-      cur = join(cur, parts[i])
-      const isLeaf = i === parts.length - 1
-      const segStat = ensureRealSegment(
-        cur,
-        isLeaf ? 'file' : 'dir',
-        'artifact file does not exist',
-        isLeaf ? 'artifact file must not be a symbolic link' : 'artifact path must not traverse symbolic links',
-      )
-      if (isLeaf) leafStat = segStat
-    }
-    let realPath
-    try {
-      realPath = realpathSync(lexical)
-    } catch {
-      throw new AssetsError('path-not-found', 'artifact file does not exist')
-    }
-    if (realPath !== join(rootReal, relFromRoot) || (realPath !== rootReal && !realPath.startsWith(rootReal + sep))) {
-      throw new AssetsError('path-denied', 'artifact path escapes artifacts root')
-    }
-    if (statStatus(realPath, 'file') !== 'ok') {
-      throw new AssetsError('path-not-found', 'artifact file does not exist')
-    }
-    try {
-      accessSync(realPath, constants.R_OK)
-    } catch {
-      throw new AssetsError('path-denied', 'artifact file is not readable')
-    }
-
-    let verifiedFd
-    try {
-      verifiedFd = openSync(realPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
-    } catch (error) {
-      if (error?.code === 'ELOOP' || error?.code === 'EACCES' || error?.code === 'EPERM') {
-        throw new AssetsError('path-denied', 'artifact file cannot be opened safely')
-      }
-      throw new AssetsError('path-not-found', 'artifact file does not exist')
-    }
-    try {
-      const fdStat = fstatSync(verifiedFd)
-      if (!fdStat.isFile()) {
-        throw new AssetsError('path-not-found', 'artifact file does not exist')
-      }
-      if (leafStat && (fdStat.dev !== leafStat.dev || fdStat.ino !== leafStat.ino)) {
-        throw new AssetsError('path-denied', 'artifact file changed during verification')
-      }
-    } catch (error) {
-      try {
-        closeSync(verifiedFd)
-      } catch (closeErr) {
-        console.warn('[omnimux-assets] failed to close rejected artifact fd:', closeErr?.message || closeErr)
-      }
-      throw error
-    }
-
+    const realPath = storagePath(lexical)
     const fileBase = basename(realPath)
     const ext = extOf(fileBase)
     const clampStem = (raw) => {
@@ -232,21 +112,7 @@ export function createArtifactPromoter(deps = {}) {
     }
     const safeStem = clampStem(artifact.title) || clampStem(fileBase) || 'artifact'
     const originalName = ext ? `${safeStem}${ext}` : safeStem
-    let closed = false
-    return {
-      real_path: realPath,
-      original_name: originalName,
-      verified_fd: verifiedFd,
-      close: () => {
-        if (closed) return
-        closed = true
-        try {
-          closeSync(verifiedFd)
-        } catch (closeErr) {
-          console.warn('[omnimux-assets] failed to close verified artifact fd:', closeErr?.message || closeErr)
-        }
-      },
-    }
+    return { real_path: realPath, original_name: originalName, file: await openVerifiedSource(lexical) }
   }
 
   /**
@@ -270,7 +136,7 @@ export function createArtifactPromoter(deps = {}) {
       if (existing) {
         return { asset: existing, lrev: library.revision(), alreadyPromoted: true }
       }
-      const opened = resolveAndOpenArtifactPromoteFile(artifactId)
+      const opened = await resolveAndOpenArtifactPromoteFile(artifactId)
       try {
         const artifactTitle = artifacts?.get?.(artifactId)?.title
         const baseName = sanitizePromotedAssetName(
@@ -295,7 +161,7 @@ export function createArtifactPromoter(deps = {}) {
         const fallbackStem = clampUtf16Safe(baseName, Math.max(1, NAME_MAX - tail.length)).trimEnd() || firstCodePoint
         candidates.push(`${fallbackStem}${tail}`)
 
-        const verifiedFds = new Map([[opened.real_path, opened.verified_fd]])
+        const verifiedFds = new Map([[opened.real_path, opened.file.fd]])
         let asset = null
         for (const candidateName of candidates) {
           try {
@@ -327,7 +193,7 @@ export function createArtifactPromoter(deps = {}) {
         if (onAssetChanged) onAssetChanged('create', asset)
         return { asset, lrev: library.revision(), alreadyPromoted: false }
       } finally {
-        opened.close()
+        await opened.file.close()
       }
     })
   }

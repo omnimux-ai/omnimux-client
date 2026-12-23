@@ -15,7 +15,7 @@
  * Runner, launcher and sleep are injectable so tests never touch a real app.
  */
 import { spawnSync } from 'node:child_process'
-import { inspectDevUpgradeLock } from './dev-upgrade-lock.mjs'
+import { inspectDevUpgradeLock, waitForDevUpgradeLock } from './dev-upgrade-lock.mjs'
 import { launchApp } from './dev-launch-env.mjs'
 
 export const DESKTOP_APPS = Object.freeze({
@@ -117,7 +117,9 @@ function pollPids(run, bundle, done, wait) {
  *   launchWaitMs?: number,
  *   pollMs?: number,
  *   devHome?: string,
- *   inspectUpgradeLock?: () => { busy: boolean, detail?: string },
+ *   waitLockMs?: number,
+ *   waitLockPollMs?: number,
+ *   inspectUpgradeLock?: () => { busy: boolean, reason?: string, detail?: string },
  * }} RestartDeps
  */
 
@@ -132,7 +134,16 @@ export function restartDesktopApp(target, deps = {}) {
   if (!app) return { ok: false, status: 'invalid-target', detail: `unknown target: ${String(target)}` }
   if (target === 'dev') {
     const checkLock = deps.inspectUpgradeLock ?? (() => inspectDevUpgradeLock({ devHome: deps.devHome }))
-    const lock = checkLock()
+    const waitLockMs = Number.isFinite(deps.waitLockMs) && deps.waitLockMs > 0 ? deps.waitLockMs : 0
+    const lock = waitLockMs > 0
+      ? waitForDevUpgradeLock({
+        devHome: deps.devHome,
+        waitMs: waitLockMs,
+        pollMs: deps.waitLockPollMs,
+        sleep: deps.sleep,
+        inspect: checkLock,
+      })
+      : checkLock()
     if (lock.busy) {
       return { ok: false, status: 'dev-upgrade-in-progress', detail: lock.detail }
     }

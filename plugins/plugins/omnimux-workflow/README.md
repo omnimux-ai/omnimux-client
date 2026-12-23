@@ -84,6 +84,8 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 
 ## 本地存储
 
+项目上传、画布素材导入和旧版索引接口通过 Host 核对本次选中的文件，复制时核对打开文件的身份。选择仅能消费一次，超时或源文件被替换后需要重新选择。粘贴和直接上传媒体字节沿用各自的文件类型与大小限制。转存到资产库时，Workflow 核对项目或独立画布、素材登记与实际媒体格式。
+
 - `$DSH_HOME/omnimux/workflow/` 保存未绑定画布（`free/<canvasId>/canvas.json`）、执行记录、全局媒体与模板。
 - 绑定画布以项目目录内的 `.omnimux/canvases/<canvasId>.json` 为准。项目和资产索引位于 `.omnimux/`，项目文件保存在 `assets/` 和 `artifacts/` 等目录。分镜表可以引用 Host 全局媒体目录中的抽帧图片，单独复制项目目录可能缺少这些图片。默认项目库为系统视频目录下的 `OmniMux/Projects/`，也支持登记外部项目目录。默认库的 `.external-projects.json` 记录外部目录。
 

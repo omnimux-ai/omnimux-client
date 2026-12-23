@@ -97,22 +97,27 @@ test('renderInstall does not print install commands', () => {
   assert.doesNotMatch(text, /skillhub install|curl/)
 })
 
-test('plaza-experts prompt resolves explicit skill requests without dual-search MUST conflict', () => {
+test('plaza-experts prompt forbids proactive role guidance and keeps explicit summon flow', () => {
   const text = PLAZA_PROMPT_LINES.join(' ')
-  assert.match(text, /plaza_search FIRST/)
-  assert.match(text, /SKILL REQUEST FIRST/)
-  assert.doesNotMatch(text, /Do not call plaza_search and skillhub_search in the same user message/)
+  assert.match(text, /Do NOT proactively/)
+  assert.match(text, /MUST NOT call plaza_search or plaza_summon/)
   assert.match(text, /ask_user_question/)
   assert.match(text, /plaza_summon\(\{ id \}\)/)
   assert.match(text, /persists the expert/)
+  assert.doesNotMatch(text, /plaza_search FIRST/)
+  assert.doesNotMatch(text, /PRIORITY RULE/)
+  assert.doesNotMatch(text, /Do not call plaza_search and skillhub_search in the same user message/)
 })
 
 test('skillhub prompt scopes the one-sentence reply to browse-only requests', () => {
   const text = SKILLHUB_PROMPT_LINES.join(' ')
-  assert.match(text, /SKILL REQUEST FIRST/)
   assert.match(text, /ONLY asks to find, recommend, or browse skills/)
   assert.match(text, /continue that task normally/)
   assert.match(text, /the one-sentence limit does not apply/)
+  assert.match(text, /never proactively suggest or guide role selection/)
+  assert.match(text, /without calling plaza_search/)
+  assert.match(text, /Only call plaza_search when the user explicitly asks to find, browse, choose, switch, or summon/)
+  assert.doesNotMatch(text, /plaza_search may be used for that remainder/)
   assert.doesNotMatch(text, /Do not call plaza_search and skillhub_search in the same user message/)
 })
 

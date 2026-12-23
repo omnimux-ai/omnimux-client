@@ -49,24 +49,31 @@ function toolsFor(items: Item[], env = roots()) {
 
 test('PLAZA_PROMPT_LINES require composer chips and persist attachment', () => {
   const text = PLAZA_PROMPT_LINES.join(' ')
+  assert.match(text, /Do NOT proactively search for, recommend, or guide the user to choose an expert, agent role, or persona/)
+  assert.match(text, /If the user did not explicitly ask.*MUST NOT call plaza_search or plaza_summon/)
   assert.match(text, /plaza_search/)
-  assert.match(text, /SKILL REQUEST FIRST/)
-  assert.doesNotMatch(text, /Do not call plaza_search and skillhub_search in the same user message/)
   assert.match(text, /ask_user_question/)
   assert.match(text, /id - /)
   assert.match(text, /skip - 不用专家/)
   assert.match(text, /plaza_summon\(\{ id \}\)/)
   assert.match(text, /persists the expert/)
-  assert.match(text, /Copy each expert option label VERBATIM/)
+  assert.match(text, /VERBATIM labels/)
   assert.match(text, /skillhub_search/)
-  // 判别式触发：心理测试/测评/MBTI 这类任务也应触发，避免枚举过窄漏触发
-  assert.match(text, /psychological tests\/assessments/)
-  assert.match(text, /expert methodology, rubric, or framework materially improves the outcome/)
-  // 老板决策：「专家 > 技能」。优先分配专家身份（自带 skill），技能只在无专家时才兜底
-  assert.match(text, /PRIORITY RULE \(experts beat skills\)/)
-  assert.match(text, /Do NOT use the skill tool to inject a matching-sounding skill/)
-  assert.match(text, /fall back to the skill tool after plaza_search returns zero experts/)
+  assert.doesNotMatch(text, /PRIORITY RULE \(experts beat skills\)/)
+  assert.doesNotMatch(text, /MUST call plaza_search FIRST/)
+  assert.doesNotMatch(text, /Do NOT use the skill tool/)
+  assert.doesNotMatch(text, /fall back to the skill tool after plaza_search returns zero experts/)
+  assert.doesNotMatch(text, /psychological tests\/assessments/)
+  assert.doesNotMatch(text, /expert methodology, rubric, or framework materially improves the outcome/)
+  assert.doesNotMatch(text, /Do not call plaza_search and skillhub_search in the same user message/)
   assert.doesNotMatch(text, /Never plaza_summon unless the user clicked a card/)
+})
+
+test('plaza_search description forbids proactive role guidance', () => {
+  const { byName } = toolsFor([])
+  assert.match(byName.plaza_search.description, /ONLY when the user explicitly asks to find, browse, choose, switch, or summon/)
+  assert.match(byName.plaza_search.description, /never call proactively/)
+  assert.doesNotMatch(byName.plaza_search.description, /task needs a professional role/)
 })
 
 test('plaza_search has no hub parameter', () => {

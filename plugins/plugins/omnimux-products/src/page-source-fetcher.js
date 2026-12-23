@@ -1,4 +1,5 @@
-import { isPrivateHost } from './public-host.js'
+import { importDiagnosticCode } from './errors.js'
+import { isAllowedPublicPort, isPrivateHost } from './public-host.js'
 import { cleanText, extractMarkdownImages, isNoiseImageUrl, parseHtmlDocument } from './link-html-parser.js'
 
 export const DEFAULT_TIMEOUT_MS = 12000
@@ -27,15 +28,6 @@ const TRACKING_PARAMS = [
   /^_ga$/i,
   /^mc_(cid|eid)$/i,
 ]
-
-const SAFE_READ_ERROR_NAMES = new Set([
-  'AbortError',
-  'TimeoutError',
-  'TypeError',
-  'RangeError',
-  'LinkImportError',
-  'OmnimuxError',
-])
 
 export class LinkImportError extends Error {
   /**
@@ -69,15 +61,17 @@ function assertAllowedUrl(parsed, subject) {
   if (isPrivateHost(parsed.hostname)) {
     throw new LinkImportError('invalid-url', `${subject} points at a private host`)
   }
+  if (!isAllowedPublicPort(protocol, parsed.port)) {
+    throw new LinkImportError('invalid-url', `${subject} must use a standard HTTP(S) port`)
+  }
 }
 
 /**
  * Normalize a pasted link into the URL this module will fetch.
  *
- * A bare `example.com/p/1` is upgraded to https, then the hash, the tracking
- * params and any embedded credentials are dropped. Loopback / private hosts are
- * refused so this local-only route cannot be pointed at the machine's own
- * network.
+ * A bare `example.com/p/1` is upgraded to HTTPS, then the hash and tracking
+ * parameters are dropped. Embedded credentials, private hosts and
+ * nonstandard ports are refused.
  *
  * @param {unknown} raw
  * @returns {string}
@@ -161,47 +155,42 @@ function withTimeout(fetcher, url, init, timeoutMs, callerSignal) {
  * @returns {Promise<string>}
  */
 async function readCapped(response) {
-  if (!response) return ''
-  if (response.body && typeof response.body.getReader === 'function') {
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder('utf-8', { fatal: false })
-    let bytesRead = 0
-    let out = ''
-    let stoppedEarly = false
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (!value || value.byteLength === 0) continue
-        const remainingBytes = MAX_TEXT_BYTES - bytesRead
-        if (remainingBytes <= 0) {
-          stoppedEarly = true
-          break
-        }
-        const slice = value.byteLength > remainingBytes ? value.subarray(0, remainingBytes) : value
-        bytesRead += slice.byteLength
-        out += decoder.decode(slice, { stream: true })
-        if (out.length >= MAX_TEXT_CHARS || slice.byteLength < value.byteLength || bytesRead >= MAX_TEXT_BYTES) {
-          stoppedEarly = true
-          break
-        }
+  if (!response?.body?.getReader) return ''
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder('utf-8', { fatal: false })
+  let bytesRead = 0
+  let out = ''
+  let stoppedEarly = false
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value || value.byteLength === 0) continue
+      const remainingBytes = MAX_TEXT_BYTES - bytesRead
+      const slice = value.byteLength > remainingBytes ? value.subarray(0, remainingBytes) : value
+      bytesRead += slice.byteLength
+      out += decoder.decode(slice, { stream: true })
+      if (out.length >= MAX_TEXT_CHARS || slice.byteLength < value.byteLength || bytesRead >= MAX_TEXT_BYTES) {
+        stoppedEarly = true
+        break
       }
-      if (!stoppedEarly) out += decoder.decode()
-    } finally {
-      if (stoppedEarly) {
-        try {
-          await reader.cancel()
-        } catch (err) {
-          console.warn('[omnimux-products] capped text stream cancel failed:', err?.code || err?.name || 'error')
-        }
-      }
-      reader.releaseLock()
     }
-    return out.length > MAX_TEXT_CHARS ? out.slice(0, MAX_TEXT_CHARS) : out
+    if (!stoppedEarly) out += decoder.decode()
+  } finally {
+    if (stoppedEarly) await cancelPageBody(reader)
+    reader.releaseLock()
   }
-  if (typeof response.text !== 'function') return ''
-  const value = String((await response.text()) ?? '')
-  return value.length > MAX_TEXT_CHARS ? value.slice(0, MAX_TEXT_CHARS) : value
+  return out.slice(0, MAX_TEXT_CHARS)
+}
+
+/** @param {{ cancel: () => Promise<void> } | null | undefined} body */
+async function cancelPageBody(body) {
+  if (!body) return
+  try {
+    await body.cancel()
+  } catch (error) {
+    console.warn('[omnimux-products] page stream cancel failed:', importDiagnosticCode(error) ?? 'page-read-error')
+  }
 }
 
 /**
@@ -241,9 +230,7 @@ async function fetchPageDocument(input) {
       const status = Number(response?.status ?? 0)
       if (REDIRECT_STATUSES.has(status)) {
         const location = headerOf(response, 'location')
-        await response.body?.cancel().catch((error) => {
-          console.warn('[omnimux-products] redirect body cancel failed:', messageOf(error))
-        })
+        await cancelPageBody(response.body)
         throwIfAborted(input.signal)
         if (!location) {
           throw new LinkImportError('link-import-failed', `the page redirected with HTTP ${String(status)} but sent no target`)
@@ -255,6 +242,7 @@ async function fetchPageDocument(input) {
         continue
       }
       if (!response.ok) {
+        await cancelPageBody(response.body)
         throw new LinkImportError('link-import-failed', `the page responded HTTP ${String(status)}`)
       }
       const html = await readCapped(response)
@@ -265,37 +253,19 @@ async function fetchPageDocument(input) {
   } catch (error) {
     throwIfAborted(input.signal)
     if (error instanceof LinkImportError) throw error
-    throw new LinkImportError('link-import-failed', `the page could not be read: ${messageOf(error)}`)
+    throw new LinkImportError('link-import-failed', 'the page could not be read')
   }
   throw new LinkImportError('link-import-failed', 'the page redirected too many times')
 }
 
-/**
- * @param {unknown} error
- * @returns {string}
- */
-function messageOf(error) {
-  if (error instanceof Error) return error.message
-  return String(error ?? 'unknown error')
-}
-
-/**
- * Redact untrusted error messages (which may echo upstream bodies or URLs) into
- * an allowlisted failure code and HTTP status for diagnostics logging.
- * @param {unknown} error
- */
+/** @param {unknown} error */
 function summarizeHubReadError(error) {
-  const errObj = error && typeof error === 'object' ? /** @type {{ code?: unknown, name?: unknown, status?: unknown, statusCode?: unknown }} */ (error) : null
-  const rawCode = typeof errObj?.code === 'string' && /^[a-z0-9][a-z0-9._-]{0,47}$/i.test(errObj.code.trim())
-    ? errObj.code.trim()
-    : null
-  const rawName = typeof errObj?.name === 'string' && SAFE_READ_ERROR_NAMES.has(errObj.name)
-    ? errObj.name
-    : null
-  const code = rawCode || rawName || 'hub-read-error'
-  const rawStatus = Number(errObj?.status ?? errObj?.statusCode)
-  const status = Number.isInteger(rawStatus) && rawStatus >= 100 && rawStatus <= 599 ? rawStatus : null
-  return status !== null ? `code=${code} status=${status}` : `code=${code}`
+  const code = importDiagnosticCode(error) ?? 'hub-read-error'
+  const fields = /** @type {{ status?: unknown, statusCode?: unknown } | null} */ (error)
+  const status = fields?.status ?? fields?.statusCode
+  return typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599
+    ? `code=${code} status=${status}`
+    : `code=${code}`
 }
 
 /**
@@ -410,16 +380,18 @@ function pageFromMarkdown(hubPage) {
  * @throws {LinkImportError} neither read produced a page
  */
 export async function readPageSource(input) {
+  throwIfAborted(input.signal)
+  const url = normalizeImportUrl(input.url)
   const [hubSettled, fetchSettled] = await Promise.allSettled([
-    readViaHub({ hub: input.hub, url: input.url, signal: input.signal }),
-    readPageDocument(input),
+    readViaHub({ hub: input.hub, url, signal: input.signal }),
+    readPageDocument({ ...input, url }),
   ])
   throwIfAborted(input.signal)
   const hubPage = hubSettled.status === 'fulfilled' ? hubSettled.value : null
   const fetched = fetchSettled.status === 'fulfilled' ? fetchSettled.value : null
 
   if (fetched) {
-    const page = parseHtmlDocument(fetched.html, input.url)
+    const page = parseHtmlDocument(fetched.html, url)
     return {
       page,
       markdown: hubPage?.pageContent ?? '',
@@ -429,7 +401,7 @@ export async function readPageSource(input) {
   }
   if (hubPage) {
     const page = pageFromMarkdown(hubPage)
-    return { page, markdown: hubPage.pageContent, title: hubPage.title || page.title, finalUrl: input.url }
+    return { page, markdown: hubPage.pageContent, title: hubPage.title || page.title, finalUrl: url }
   }
   if (fetchSettled.status === 'rejected') throw fetchSettled.reason
   throw new LinkImportError('link-import-failed', 'the page could not be read')

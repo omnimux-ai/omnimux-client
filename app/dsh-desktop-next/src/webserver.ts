@@ -6,6 +6,7 @@ import { expireSurplusSessions, surplusSessionExpiries } from './browser-session
 import { decideDesktopBrowserAccess, nextBrowserAccess } from './desktop-browser-access.ts'
 import { requestRejection, wrapFallback, wrapRegistration, type ResponderWrappers, type WebFallback, type WebRegistration } from './upstream-family.ts'
 import type { Duplex } from 'node:stream'
+import { DesktopSelectedFiles, isDesktopSelection, type DesktopSelectedFile } from './desktop-selected-files.ts'
 
 const MARKET_ROUTE = '/api/community-market'
 const isMarketRoute = (path: string): boolean => path === MARKET_ROUTE || path.startsWith(`${MARKET_ROUTE}/`)
@@ -46,6 +47,23 @@ function upgradeRejectionResponse(status: number): string {
 export default class NextWebServer extends WebServer {
   static override Config = WebServer.Config
   private readonly browserSockets = new Set<Duplex>()
+  private readonly selectedFiles = new DesktopSelectedFiles()
+
+  /** The Desktop main process reports selections over child IPC. */
+  async rememberSelectedFiles(paths: unknown): Promise<void> {
+    if (!isDesktopSelection(paths)) throw new Error('Invalid Desktop file selection')
+    await this.selectedFiles.remember(paths)
+  }
+
+  /** Consume a selection only for requests from the native renderer in this Host generation. */
+  async takeSelectedFiles(
+    request: Parameters<WebRoute['handler']>[0],
+    paths: unknown,
+  ): Promise<readonly DesktopSelectedFile[] | null> {
+    const access = nextBrowserAccess()
+    if (!access || decideDesktopBrowserAccess(access, request) !== 'renderer' || !isDesktopSelection(paths)) return null
+    return this.selectedFiles.take(paths)
+  }
 
   /** Revoke existing browser streams as well as new requests; native streams stay alive. */
   setBrowserAccess(enabled: boolean): void {
