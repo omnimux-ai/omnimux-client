@@ -28,7 +28,8 @@ description: "面向移动 App 与软件产品的社媒短视频和启动图文�
 | [references/01-app-brief-and-paywall-truth.md](references/01-app-brief-and-paywall-truth.md) | 阶段 1：App 真源采集、2 秒视觉爽点、变现模式与付费墙承诺对齐 |
 | [references/02-benchmark-and-boost-audit.md](references/02-benchmark-and-boost-audit.md) | 阶段 2：2 至 4 条真实对标拆解、疑似投流低赞播比陷阱审计与创意模板检索 |
 | [references/03-modular-hooks-and-carousel-spec.md](references/03-modular-hooks-and-carousel-spec.md) | 阶段 3：三种模式规格、1 核多钩结构、延迟露出轮播与宣传册禁用钩子 |
-| [references/04-canvas-dag-and-ui-motion.md](references/04-canvas-dag-and-ui-motion.md) | 阶段 4：三档制作路线、画布 DAG 编排、真实 UI 像素保真与 `clip_motion_clip` 动效 |
+| [references/04-canvas-dag-and-ui-motion.md](references/04-canvas-dag-and-ui-motion.md) | 阶段 4：三档制作路线、四列拓扑规范、真实 UI 像素保真与 60fps UI 动效 |
+| [references/desktop-runtime-binding.md](references/desktop-runtime-binding.md) | 桌面端专用：阶段 1/2/4 的工作台工具调用映射（与纯方法论内核解耦） |
 | [references/05-clip-assembly-qa-and-growth.md](references/05-clip-assembly-qa-and-growth.md) | 阶段 5：Clip 多轨装配、三项客观质检、受控导出、可选发布与数据迭代 |
 | `schemas/app-social-video-plan.schema.json` | 编写 `<workDir>/app-social-video-plan.json` 的结构契约 |
 | `scripts/validate_app_social_plan.mjs` | 建画布与发起付费生成前必跑的零依赖生前校验脚本 |

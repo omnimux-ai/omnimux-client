@@ -24,6 +24,7 @@ description: 基于爆款参考视频或创作意图执行五维深度解构、�
 
 | 文件 | 何时读取 |
 | --- | --- |
+| [references/kernel-methodology.md](references/kernel-methodology.md) | 跨端共享内核：5 级参考证据等级、五维结构拆解、A/B/C/D 适配分级与原创合规矩阵 |
 | `references/01-deconstruct-and-brief.md` | 阶段一：参考视频五维解构、真实切点与词级时间线提取、商品真源核对 |
 | `references/02-route-and-asset-plan.md` | 阶段二至三：镜头分流（口播/空镜/代码动效/实拍）、Workflow 画布编排与生前确认 |
 | `references/03-clip-assembly-and-qa.md` | 阶段四至五：Clip 多轨装配、诊断清零、双帧视觉对照与确认导出 |

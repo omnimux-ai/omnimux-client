@@ -270,6 +270,7 @@ test('app-social-video: 技能包资产完备、长度合规、零中点与零�
     '03-modular-hooks-and-carousel-spec.md',
     '04-canvas-dag-and-ui-motion.md',
     '05-clip-assembly-qa-and-growth.md',
+    'desktop-runtime-binding.md',
   ])
 
   const allDocs = [skillMd, meta, ...refFiles.map((f) => readFileSync(join(SKILL_DIR, 'references', f), 'utf8'))]
