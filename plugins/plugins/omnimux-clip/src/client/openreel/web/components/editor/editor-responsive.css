@@ -7,8 +7,12 @@
 .editor-compact .editor-workspace { padding: 4px; gap: 4px; }
 .editor-compact .editor-panel,
 .editor-compact .editor-stage { border-radius: 8px; }
-.editor-compact button { min-height: 44px; }
-.editor-compact button { min-width: 44px; }
+@media (hover: none) and (pointer: coarse) {
+  .editor-compact button:where(:not(.workspace-track-badge):not([data-timeline-transition]):not(.workspace-timeline-marker-remove):not([data-testid="source-marker-tick"])) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 .editor-compact .workspace-chat-header { height: 48px; min-height: 48px; padding: 1px 8px 0; gap: 6px; }
 .editor-compact .workspace-chat-header .workspace-chat-actions { gap: 0; }
 .editor-compact .workspace-chat-header .workspace-chat-actions > button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
@@ -59,12 +63,70 @@
 .editor-compact [data-tour="preview"] > .border-t > .h-12 { height: 48px; padding: 0 4px; gap: 4px; overflow-x: auto; overflow-y: hidden; }
 .editor-compact [data-tour="preview"] > .border-t > .h-12 > * { flex-shrink: 0; }
 .editor-compact [data-tour="preview"] > .flex-1 { padding: 4px; }
-.editor-compact [data-preview-transport] { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 4px; flex-shrink: 0; }
-.editor-compact [data-preview-timecode] { min-width: 0; overflow: hidden; }
-.editor-compact [data-preview-timecode] input { width: 90px; }
-.editor-compact [data-preview-playback] { gap: 4px; margin: 0; }
-.editor-compact [data-preview-tools] { grid-column: 1 / -1; min-width: 0; flex-wrap: wrap; gap: 4px; }
-.editor-compact [data-preview-tools] > * { flex-shrink: 0; }
+.editor-compact .workspace-preview-controls [data-preview-transport] {
+  display: flex;
+  align-items: center;
+  height: auto;
+  min-height: 48px;
+  gap: 6px;
+  padding: 4px 10px 4px 14px;
+  flex-shrink: 0;
+}
+.editor-compact .workspace-preview-controls [data-preview-timecode] {
+  min-width: 0;
+  overflow: hidden;
+}
+.editor-compact .workspace-preview-controls [data-preview-timecode] input {
+  font-size: 14px;
+  width: calc(11ch + 0.6em);
+  min-width: 108px;
+}
+.editor-compact .workspace-preview-controls [data-preview-playback] {
+  gap: 4px;
+  margin: 0;
+  flex-shrink: 0;
+}
+.editor-compact .workspace-preview-controls [data-preview-tools] {
+  grid-column: auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.editor-compact .workspace-preview-controls [data-preview-tools] > * {
+  flex-shrink: 0;
+}
+@container preview-controls (max-width: 559px) {
+  .editor-compact .workspace-preview-controls [data-preview-transport] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    height: auto;
+    min-height: 76px;
+    padding: 6px 10px;
+    gap: 4px 8px;
+  }
+  .editor-compact .workspace-preview-controls [data-preview-timecode] {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .editor-compact .workspace-preview-controls [data-preview-timecode] input {
+    font-size: 13px;
+    width: calc(11ch + 0.6em);
+    min-width: 102px;
+  }
+  .editor-compact .workspace-preview-controls [data-preview-playback] {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: start;
+  }
+  .editor-compact .workspace-preview-controls [data-preview-tools] {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+    flex-wrap: nowrap;
+  }
+}
 .editor-compact .workspace-timeline-range-actions,
 .editor-compact .workspace-timeline-range-actions .workspace-timeline-range-summary { height: 44px; }
 .editor-compact .workspace-timeline-range-slider { --range-grip-width: 32px; }

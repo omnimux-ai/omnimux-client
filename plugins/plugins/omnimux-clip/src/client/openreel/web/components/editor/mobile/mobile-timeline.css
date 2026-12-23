@@ -33,7 +33,7 @@
 .editor-phone [data-phone-track] [data-timeline-clip][aria-pressed="true"] [data-timeline-trim="right"]::before { right: 28px; }
 .editor-phone [data-phone-track] .editor-touch-move { top: 0; opacity: 0; background: transparent; }
 .editor-phone [data-phone-track] .editor-touch-move:focus-visible { opacity: 1; background: #0b0c0e99; }
-.editor-phone [data-phone-track] [data-timeline-transition] { position: relative; width: 44px !important; height: 44px !important; margin-left: -22px !important; background: transparent !important; border: 0; color: #0b0c0e; }
+.editor-phone [data-phone-track] [data-timeline-transition] { position: relative; width: 44px !important; height: 44px !important; background: transparent !important; border: 0; color: #0b0c0e; }
 .editor-phone [data-phone-track] [data-timeline-transition]::before { content: ''; position: absolute; width: 20px; height: 20px; border-radius: 5px; background: #e8e9ec; }
 .editor-phone [data-phone-track] [data-timeline-transition] svg { position: relative; width: 12px; height: 12px; }
 .mobile-timeline-playhead { position: absolute; top: 22px; left: calc(50% - 1px); width: 2px; background: #fff; z-index: 50; pointer-events: none; }
