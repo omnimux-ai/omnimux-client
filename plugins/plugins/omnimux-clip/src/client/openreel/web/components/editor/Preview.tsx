@@ -5434,8 +5434,12 @@ export const Preview: React.FC = () => {
                     clipEndTime,
                   );
                 } else if (!isScrubbingRef.current) {
-                  setPlayheadPosition(0);
-                  startPositionRef.current = 0;
+                  const endPosition = resolvePlaybackEndPosition(
+                    actualEndTime,
+                    settings.frameRate,
+                  );
+                  setPlayheadPosition(endPosition);
+                  startPositionRef.current = endPosition;
                   pause();
                 }
                 return;
@@ -7080,7 +7084,16 @@ export const Preview: React.FC = () => {
       nativePlaybackActiveRef.current = false;
       const masterClock = getMasterClock();
       recordPlaybackEvent("effect-cleanup", masterClock.currentTime);
-      if (masterClock.isPlaying || masterClock.isPaused) {
+      if (masterClock.ended) {
+        if (!isScrubbingRef.current && actualEndTime > 0) {
+          const endPosition = resolvePlaybackEndPosition(
+            actualEndTime,
+            settings.frameRate,
+          );
+          setPlayheadPosition(endPosition);
+          startPositionRef.current = endPosition;
+        }
+      } else if (masterClock.isPlaying || masterClock.isPaused) {
         startPositionRef.current = masterClock.currentTime;
       }
       if (nativeCleanup) {

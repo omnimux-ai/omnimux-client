@@ -125,7 +125,7 @@ export async function executeNativeView(args: unknown, { assertCurrent = () => {
       assertMotionPlaybackSafe(project)
       const from = request.fromSec === undefined ? undefined : playbackTime(request.fromSec, 'fromSec', durationSec)
       if (from !== undefined || timeline.playbackState !== 'playing') {
-        const time = resolvePlaybackStart(from ?? timeline.playheadPosition, durationSec, resolvePlaybackLoop(timeline, durationSec))
+        const time = resolvePlaybackStart(from ?? timeline.playheadPosition, durationSec, resolvePlaybackLoop(timeline, durationSec), project.settings.frameRate)
         if (timeline.playbackState === 'playing' && time !== timeline.playheadPosition) {
           timeline.pause()
           // The Program monitor owns the live playback loop. Let the paused

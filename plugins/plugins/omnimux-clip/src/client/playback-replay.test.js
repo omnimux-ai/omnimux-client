@@ -244,6 +244,10 @@ describe('playback-loop end and restart helpers', () => {
     }
     assert.equal(resolvePlaybackEndPosition(0, 30), 0)
     assert.equal(resolvePlaybackStart(1, 0, null, 30), 0)
+    assert.equal(resolvePlaybackStart(Number.NaN, 8.7, null, 30), 0)
+    assert.equal(resolvePlaybackStart(-1, 8.7, null, 30), 0)
+    assert.equal(resolvePlaybackStart(Number.POSITIVE_INFINITY, 8.7, null, 30), 0)
+    assert.equal(resolvePlaybackStart(1.01, 8.7, { start: 1, end: 1 + 1 / 60 }, 30), 1)
   })
 })
 
@@ -254,9 +258,16 @@ describe('MasterTimelineClock natural completion and replay', () => {
       const clock = new MasterTimelineClock({ frameRate: 30 })
       const updates = []
       const states = []
+      const callOrder = []
       clock.subscribe({
-        onTimeUpdate: (time) => updates.push(time),
-        onStateChange: (state) => states.push(state),
+        onTimeUpdate: (time) => {
+          updates.push(time)
+          callOrder.push(`time:${time}`)
+        },
+        onStateChange: (state) => {
+          states.push(state)
+          callOrder.push(`state:${state}`)
+        },
       })
 
       clock.setDuration(8.7)
@@ -274,6 +285,7 @@ describe('MasterTimelineClock natural completion and replay', () => {
       assert.equal(typeof clock.setFrameRate, 'function')
       assert.equal(updates.at(-1), 8.7)
       assert.equal(states.at(-1), 'stopped')
+      assert.deepEqual(callOrder.slice(-2), ['time:8.7', 'state:stopped'])
 
       // Pressing Play after natural end rewinds to 0 and clears ended.
       await clock.play()
@@ -305,6 +317,52 @@ describe('MasterTimelineClock natural completion and replay', () => {
       assert.equal(clock.currentTime, 0)
       assert.equal(resolvePlaybackEndPosition(8.7, 30), 8.7 - 1 / 30)
       clock.dispose()
+    } finally {
+      env.restore()
+    }
+  })
+
+  it('clears ended on setDuration, pause, stop, seek, and dispose; ignores invalid fps and handles duration<=0', async () => {
+    const env = installFakeClockEnv()
+    try {
+      const clock = new MasterTimelineClock({ frameRate: 30 })
+      clock.setDuration(8.7)
+      clock.setFrameRate(Number.NaN)
+      clock.setFrameRate(-10)
+      clock.seek(8.6)
+      await clock.play()
+      env.setTime(0.2)
+      env.flushOneFrame()
+      assert.equal(clock.ended, true)
+
+      clock.setDuration(10)
+      assert.equal(clock.ended, false)
+
+      clock.seek(9.9)
+      await clock.play()
+      env.setTime(0.4)
+      env.flushOneFrame()
+      assert.equal(clock.ended, true)
+      clock.seek(2)
+      assert.equal(clock.ended, false)
+
+      await clock.play()
+      clock.pause()
+      assert.equal(clock.ended, false)
+
+      clock.stop()
+      assert.equal(clock.ended, false)
+
+      clock.setDuration(0)
+      await clock.play()
+      env.setTime(1.0)
+      env.flushOneFrame()
+      assert.equal(clock.isPlaying, false)
+      assert.equal(clock.ended, false)
+      assert.equal(clock.currentTime, 0)
+
+      clock.dispose()
+      assert.equal(clock.ended, false)
     } finally {
       env.restore()
     }
@@ -411,6 +469,69 @@ describe('PlaybackController and PlaybackBridge sibling paths', () => {
       env.restore()
     }
   })
+
+  it('PlaybackBridge parks playhead at endPosition on natural ended event, then rewinds on play()', async () => {
+    const env = installFakeClockEnv()
+    const origTimelineState = useTimelineStore.getState()
+    const origProjectState = useProjectStore.getState()
+    const origGetDuration = origProjectState.getTimelineDuration
+    try {
+      const controller = new PlaybackController({ frameRate: 30, enableAudio: false })
+      await controller.initialize({ renderFrame: async () => null }, {})
+      const project = makeProject(8.7, 30)
+      controller.setProject(project)
+
+      useProjectStore.setState({
+        project,
+        getTimelineDuration: () => 8.7,
+      })
+      useTimelineStore.setState({
+        loopEnabled: false,
+        loopStart: 0,
+        loopEnd: 0,
+        playbackState: 'paused',
+        playheadPosition: 8.1,
+        isScrubbing: false,
+      })
+
+      const bridge = new PlaybackBridge()
+      bridge.playbackController = controller
+      bridge.initialized = true
+      bridge.setupPlaybackEventSubscriptions()
+
+      await bridge.play()
+      controller.getMasterClock().seek(8.6)
+      // Simulate clock finishing naturally while Preview async frame work lags behind.
+      env.setTime(0.2)
+      env.flushOneFrame()
+
+      const expectedEnd = resolvePlaybackEndPosition(8.7, 30)
+      assert.equal(useTimelineStore.getState().playbackState, 'paused')
+      assert.equal(useTimelineStore.getState().playheadPosition, expectedEnd)
+
+      await bridge.play()
+      assert.equal(controller.getCurrentTime(), 0)
+      assert.equal(useTimelineStore.getState().playheadPosition, 0)
+      assert.equal(useTimelineStore.getState().playbackState, 'playing')
+
+      bridge.unsubscribePlaybackEvents?.()
+      controller.dispose()
+    } finally {
+      useTimelineStore.setState({
+        loopEnabled: origTimelineState.loopEnabled,
+        loopStart: origTimelineState.loopStart,
+        loopEnd: origTimelineState.loopEnd,
+        playbackState: origTimelineState.playbackState,
+        playheadPosition: origTimelineState.playheadPosition,
+        isScrubbing: origTimelineState.isScrubbing,
+      })
+      useProjectStore.setState({
+        project: origProjectState.project,
+        getTimelineDuration: origGetDuration,
+      })
+      env.restore()
+    }
+  })
 })
 
 describe('Preview and SourceMonitor replay wiring', () => {
@@ -428,6 +549,9 @@ describe('Preview and SourceMonitor replay wiring', () => {
     assert.match(previewSource, /if \(masterClock\.ended && !isScrubbingRef\.current\)/)
     const setFrameRateMatches = previewSource.match(/masterClock\.setFrameRate\(settings\.frameRate\)/g) ?? []
     assert.equal(setFrameRateMatches.length, 2, 'native and multi-track paths must both sync frameRate to masterClock')
+    assert.match(previewSource, /if \(masterClock\.ended\)\s*\{\s*if \(!isScrubbingRef\.current && actualEndTime > 0\)/)
+    const endPosCalls = previewSource.match(/resolvePlaybackEndPosition\(\s*actualEndTime,\s*settings\.frameRate,\s*\)/g) ?? []
+    assert.ok(endPosCalls.length >= 6, `expected >= 6 resolvePlaybackEndPosition calls in Preview.tsx, got ${endPosCalls.length}`)
   })
 
   it('wires SourceMonitor forward playback rewind before el.play()', () => {
@@ -439,5 +563,16 @@ describe('Preview and SourceMonitor replay wiring', () => {
     const rewindIdx = sourceMonitor.indexOf('resolvePlaybackStart(currentPos, duration, null, frameRate)')
     const playIdx = sourceMonitor.indexOf('el.play()')
     assert.ok(rewindIdx > -1 && playIdx > -1 && rewindIdx < playIdx, 'SourceMonitor must rewind before calling el.play()')
+  })
+
+  it('wires native-view play action with project frameRate', () => {
+    const nativeView = readFileSync(
+      join(directory, 'live/native-view.ts'),
+      'utf8',
+    )
+    assert.match(
+      nativeView,
+      /resolvePlaybackStart\(from \?\? timeline\.playheadPosition, durationSec, resolvePlaybackLoop\(timeline, durationSec\), project\.settings\.frameRate\)/,
+    )
   })
 })

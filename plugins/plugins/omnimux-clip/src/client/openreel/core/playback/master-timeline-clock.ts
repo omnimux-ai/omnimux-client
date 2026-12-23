@@ -103,6 +103,7 @@ export class MasterTimelineClock {
 
   setDuration(duration: number): void {
     this.duration = duration;
+    this.reachedEnd = false;
   }
 
   setFrameRate(frameRate: number): void {
@@ -236,8 +237,8 @@ export class MasterTimelineClock {
           this.pausedAt = this.duration;
           this.state = "stopped";
           this.stopUpdateLoop();
-          this.notifyStateChange();
           this.notifyTimeUpdate(this.duration);
+          this.notifyStateChange();
         } else {
           this.stop();
         }

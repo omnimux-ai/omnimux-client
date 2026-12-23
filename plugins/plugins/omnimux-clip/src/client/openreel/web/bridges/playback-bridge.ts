@@ -3,7 +3,12 @@ import type { PlaybackController, PlaybackEvent } from "@openreel/core";
 import { useTimelineStore, type PlaybackState } from "../stores/timeline-store";
 import { useEngineStore } from "../stores/engine-store";
 import { useProjectStore } from "../stores/project-store";
-import { resolvePlaybackLoop, resolvePlaybackStart, type PlaybackLoopRange } from "../utils/playback-loop";
+import {
+  resolvePlaybackEndPosition,
+  resolvePlaybackLoop,
+  resolvePlaybackStart,
+  type PlaybackLoopRange,
+} from "../utils/playback-loop";
 
 interface TrackAudibility {
   trackId: string;
@@ -136,6 +141,21 @@ export class PlaybackBridge {
         case "ended":
           // Handle playback end
           sharedPlaybackGate.setReason("playback", false);
+          if (
+            !timelineStore.isScrubbing &&
+            !this.playbackController?.getIsScrubbing()
+          ) {
+            const projectState = useProjectStore.getState();
+            const duration = projectState.getTimelineDuration();
+            if (duration > 0) {
+              timelineStore.setPlayheadPosition(
+                resolvePlaybackEndPosition(
+                  duration,
+                  projectState.project.settings.frameRate,
+                ),
+              );
+            }
+          }
           timelineStore.pause();
           break;
 
