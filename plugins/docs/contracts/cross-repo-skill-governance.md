@@ -6,7 +6,7 @@
 
 | 层级 | 内容 | 维护与消费方式 |
 | --- | --- | --- |
-| 共享知识内核层 | 领域方法论 `references/*.md`、输入输出 `schemas/*.schema.json`、零依赖校验脚本（`validate*.mjs`） | 按领域指定唯一真源主仓（`ssotRepo`），通过 `kernel-checksums.json` 记录 SHA-256，CI 离线自校验，跨仓对账使用 `--against` |
+| 共享知识内核层 | 领域方法论 `references/*.md`、输入输出 `schemas/*.schema.json`、零依赖校验脚本（`validate*.mjs`） | 按领域指定唯一真源主仓（`ssotRepo`），通过 `kernel-checksums.json` 记录 SHA-256；各仓 PR CI 运行离线自校验，跨仓双向 `--against` 对账由 `.github/workflows/skill-kernel-sync-audit.yml` 每日定时及手动触发巡检（维护唯一开放 `skill-kernel-drift` 告警 Issue 并在恢复后自动关闭，不阻塞双仓 PR 合并） |
 | 端侧薄运行时外壳 | `SKILL.md` 与端侧工具绑定（桌面端为工作台工具映射 + `domains.js` 自动域激活；网关为 `OMNIMUX.md`） | 各自保持端内闭环与自洽确认门控，禁止在运行时把网关通用方法论与桌面工具手册强行交由模型拼接 |
 | 宿主独占资产 | 桌面 Clip/工作台/元能力与 Headless JSON 抽取契约（22 项）；网关 CLI 中枢与托管接口入口（4 项） | 严禁跨仓混装 |
 

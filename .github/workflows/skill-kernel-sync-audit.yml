@@ -1,0 +1,123 @@
+name: Skill Kernel Sync Audit
+
+on:
+  schedule:
+    # 每日 03:00 UTC（11:00 Asia/Shanghai）巡检双仓共享技能内核双向 SHA-256 对齐状态；
+    # 不挂接 pull_request / merge_group，避免双仓同步 PR 互锁。
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      open_issue:
+        description: 'Open/update or auto-close the single skill-kernel-drift issue'
+        type: boolean
+        default: true
+      gateway_ref:
+        description: 'Ref (branch, tag, or SHA) of omnimux-ai/omnimux-gateway to compare against'
+        type: string
+        default: 'main'
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: skill-kernel-sync-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Audit cross-repo skill kernels
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout omnimux-client
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 1
+
+      - name: Checkout omnimux-gateway
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: omnimux-ai/omnimux-gateway
+          ref: ${{ inputs.gateway_ref || 'main' }}
+          path: .peer-gateway
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.3
+
+      - name: Run bidirectional kernel drift audit
+        id: audit
+        env:
+          GATEWAY_REF: ${{ inputs.gateway_ref || 'main' }}
+          SKILL_KERNEL_AUDIT_MD: ${{ runner.temp }}/skill-kernel-drift.md
+          SKILL_KERNEL_AUDIT_JSON: ${{ runner.temp }}/skill-kernel-drift.json
+          SKILL_KERNEL_AUDIT_GITHUB_OUTPUT: 'true'
+        run: node plugins/scripts/audit-skill-kernel-drift.mjs --gateway .peer-gateway --no-fail
+
+      - name: Upsert single skill-kernel-drift issue when drifted
+        if: >-
+          steps.audit.outputs.drifted == 'true' &&
+          (github.event_name == 'schedule' || inputs.open_issue == true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          ISSUE_TITLE: ${{ steps.audit.outputs.issue_title }}
+        run: |
+          gh label create "skill-kernel-drift" \
+            --repo "$REPO" \
+            --color B60205 \
+            --description "Cross-repo shared skill kernel drift detected between omnimux-client and omnimux-gateway" \
+            --force || true
+          EXISTING=$(gh issue list \
+            --repo "$REPO" \
+            --label "skill-kernel-drift" \
+            --state open \
+            --limit 1 \
+            --json number \
+            --jq '.[0].number // ""')
+          if [ -n "$EXISTING" ]; then
+            gh issue edit "$EXISTING" \
+              --repo "$REPO" \
+              --title "$ISSUE_TITLE" \
+              --body-file "$RUNNER_TEMP/skill-kernel-drift.md"
+          else
+            gh issue create \
+              --repo "$REPO" \
+              --label "skill-kernel-drift" \
+              --title "$ISSUE_TITLE" \
+              --body-file "$RUNNER_TEMP/skill-kernel-drift.md"
+          fi
+
+      - name: Close open skill-kernel-drift issue on recovery
+        if: >-
+          steps.audit.outputs.drifted == 'false' &&
+          (github.event_name == 'schedule' || inputs.open_issue == true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          CLIENT_SHA: ${{ steps.audit.outputs.client_sha }}
+          GATEWAY_SHA: ${{ steps.audit.outputs.gateway_sha }}
+        run: |
+          EXISTING=$(gh issue list \
+            --repo "$REPO" \
+            --label "skill-kernel-drift" \
+            --state open \
+            --limit 1 \
+            --json number \
+            --jq '.[0].number // ""')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" \
+              --repo "$REPO" \
+              --body "双向共享内核校验已恢复对齐（client: \`$CLIENT_SHA\`, gateway: \`$GATEWAY_SHA\`），自动关闭本告警 Issue。"
+            gh issue close "$EXISTING" \
+              --repo "$REPO" \
+              --reason completed
+          fi
+
+      - name: Fail workflow when drift is detected
+        if: steps.audit.outputs.drifted == 'true'
+        run: exit 1
