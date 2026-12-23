@@ -702,6 +702,8 @@ export function MediaConfigControls({ config, showModeSwitch = true, showModelSu
       if (event.key !== 'Escape') return;
       const panel = containerRef.current?.querySelector('[role="dialog"], [role="menu"]');
       if (!panel) return;
+      event.preventDefault();
+      event.stopPropagation();
       panel.parentElement?.querySelector('button')?.focus();
       setActivePopover(null);
     };

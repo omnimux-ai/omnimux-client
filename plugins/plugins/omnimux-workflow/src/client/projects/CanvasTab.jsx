@@ -226,6 +226,7 @@ export function CanvasTab({
       ref={hostRef}
       data-omnimux-canvas-tab=""
       data-canvas-workspace-id={mediaReturn.workspaceId}
+      data-canvas-session-id={sessionId || ''}
       className="omnimux-workflow-canvas-tab"
       data-visible={visible ? 'true' : 'false'}
     >
@@ -256,6 +257,7 @@ export function CanvasTab({
             onClose={onClose}
             t={t}
             locale={activeLocale}
+            sessionId={sessionId}
             workspaceId={targetWorkspaceId}
             focusGroupId={focusGroupId}
             clipNavigation={visible && clipNavigation && clipNavigation.sessionId === sessionId && clipNavigation.workspaceId === targetWorkspaceId

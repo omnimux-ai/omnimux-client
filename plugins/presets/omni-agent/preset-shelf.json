@@ -1,0 +1,639 @@
+{
+  "$schema": "omnimux.preset-shelf/v1",
+  "presetId": "omni-agent",
+  "name": "OmniMux",
+  "description": "Content e-commerce and cross-border creative & operations skills.",
+  "categories": [
+    {
+      "id": "创作视频",
+      "name": "创作视频"
+    },
+    {
+      "id": "创作图片",
+      "name": "创作图片"
+    },
+    {
+      "id": "分析洞察",
+      "name": "分析洞察"
+    },
+    {
+      "id": "文案运营",
+      "name": "文案运营"
+    }
+  ],
+  "targets": {
+    "omni-agent": {
+      "presetId": "omni-agent",
+      "name": "全域社媒操盘手",
+      "description": "全域社媒创作、选品调研、达人复盘与跨境电商运营"
+    },
+    "tiktok-agent": {
+      "presetId": "tiktok-agent",
+      "name": "TikTok 运营操盘手",
+      "description": "TikTok 短视频创作、电商图文、选品需求与社媒运营"
+    }
+  },
+  "entries": [
+    {
+      "slug": "replicate-viral-video",
+      "category": "创作视频",
+      "aliases": [
+        "爆款视频复刻",
+        "同款带货视频"
+      ],
+      "override": {
+        "id": "sk-tk-replicate-viral",
+        "cover": "catalog/covers/skills/skill-card-2.webp",
+        "coverIndex": 2,
+        "downloads": 0,
+        "isHot": false
+      }
+    },
+    {
+      "slug": "create-selling-video",
+      "category": "创作视频",
+      "aliases": [
+        "商品带货视频",
+        "一键带货视频",
+        "带货全流程"
+      ],
+      "override": {
+        "id": "sk-tk-create-selling-video",
+        "cover": "catalog/covers/skills/skill-card-3.webp",
+        "coverIndex": 3,
+        "downloads": 0,
+        "isHot": false
+      }
+    },
+    {
+      "slug": "video-hook-analysis",
+      "category": "创作视频",
+      "aliases": [
+        "视频拆解",
+        "黄金Hook",
+        "分镜脚本"
+      ],
+      "override": {
+        "id": "sk-tk-selling-hook-analysis",
+        "cover": "catalog/covers/skills/skill-card-4.webp",
+        "coverIndex": 4,
+        "downloads": 0,
+        "isHot": false
+      }
+    },
+    {
+      "slug": "reverse-video-prompt",
+      "category": "创作视频",
+      "aliases": [
+        "反推视频提示词",
+        "反推提示词",
+        "反推"
+      ],
+      "override": {
+        "id": "sk-tk-reverse-prompt",
+        "cover": "catalog/covers/skills/skill-card-6.webp",
+        "coverIndex": 6,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "omnimux-ecom-video-script",
+      "category": "创作视频",
+      "aliases": [
+        "带货短视频脚本",
+        "3秒钩子",
+        "跨境带货脚本"
+      ],
+      "override": {
+        "description": "提炼商品卖点，生成分镜、口播与时长脚本",
+        "summary": "提炼商品卖点，生成分镜、口播与时长脚本",
+        "cover": "catalog/covers/skills/skill-card-5.webp",
+        "coverIndex": 5,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "cinematic-motion-language",
+      "category": "创作视频",
+      "aliases": [
+        "电影级运镜语言",
+        "运镜语言",
+        "运动物理参数"
+      ],
+      "override": {
+        "id": "sk-omx-cinematic-motion",
+        "cover": "catalog/covers/skills/skill-card-7.webp",
+        "coverIndex": 7,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "global-ad-localizer",
+      "category": "创作视频",
+      "aliases": [
+        "多语言出海视频广告",
+        "出海本地化",
+        "多语言视频矩阵"
+      ],
+      "override": {
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "clip-export",
+      "category": "创作视频",
+      "aliases": [
+        "剪辑草稿导出",
+        "剪映草稿",
+        "CapCut草稿"
+      ],
+      "override": {
+        "cover": "catalog/covers/skills/skill-card-10.webp",
+        "coverIndex": 10,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "app-social-video",
+      "category": "创作视频",
+      "aliases": [
+        "App推广视频",
+        "软件短视频",
+        "SaaS演示视频",
+        "1核多钩"
+      ],
+      "override": {
+        "name": "App 社媒短视频",
+        "title": "App 社媒短视频",
+        "description": "App 竞品取证、2 秒爽点与 1 核多钩出片",
+        "summary": "App 竞品取证、2 秒爽点与 1 核多钩出片"
+      }
+    },
+    {
+      "slug": "ugc-ad-replicate",
+      "category": "创作视频",
+      "aliases": [
+        "UGC复刻",
+        "逐镜复刻",
+        "口播带货复刻"
+      ],
+      "override": {
+        "name": "UGC 逐镜复刻",
+        "title": "UGC 逐镜复刻",
+        "description": "统一母带配音、分镜生片与双帧对照复刻",
+        "summary": "统一母带配音、分镜生片与双帧对照复刻"
+      }
+    },
+    {
+      "slug": "short-drama-selling",
+      "category": "创作视频",
+      "aliases": [
+        "短剧带货",
+        "反转短剧",
+        "剧情广告"
+      ],
+      "override": {
+        "description": "用冲突反转短剧植入卖点，联动画布出片",
+        "summary": "用冲突反转短剧植入卖点，联动画布出片"
+      }
+    },
+    {
+      "slug": "clip-craft",
+      "category": "创作视频",
+      "aliases": [
+        "智能剪辑",
+        "时间轴剪辑",
+        "视频剪辑"
+      ],
+      "override": {
+        "description": "修整时间轴、自动切片、加字幕花字与导出",
+        "summary": "修整时间轴、自动切片、加字幕花字与导出"
+      }
+    },
+    {
+      "slug": "shoppable-carousel",
+      "category": "创作图片",
+      "aliases": [
+        "商品轮播图",
+        "电商轮播图"
+      ],
+      "override": {
+        "id": "sk-tk-shoppable-carousel",
+        "cover": "catalog/covers/skills/skill-card-7.webp",
+        "coverIndex": 7,
+        "downloads": 0,
+        "isNew": false
+      }
+    },
+    {
+      "slug": "replicate-carousel",
+      "category": "创作图片",
+      "aliases": [
+        "图文复刻",
+        "参考图文复刻"
+      ],
+      "override": {
+        "id": "sk-tk-replicate-carousel",
+        "cover": "catalog/covers/skills/skill-card-2.webp",
+        "coverIndex": 2,
+        "downloads": 0,
+        "isHot": false
+      }
+    },
+    {
+      "slug": "ecommerce-image",
+      "category": "创作图片",
+      "aliases": [
+        "电商商品套图",
+        "商品套图",
+        "白底主图"
+      ],
+      "override": {
+        "cover": "catalog/covers/skills/skill-card-3.webp",
+        "coverIndex": 3,
+        "downloads": 0,
+        "isNew": false
+      }
+    },
+    {
+      "slug": "omnimux-ecom-visual-qa",
+      "category": "创作图片",
+      "aliases": [
+        "9图视觉矩阵与质检",
+        "视觉矩阵",
+        "主图质检"
+      ],
+      "override": {
+        "name": "商详9图质检",
+        "title": "商详9图质检",
+        "titleZh": "商详9图质检",
+        "description": "规划 9 张商详套图，检查白底、占比与合规",
+        "summary": "规划 9 张商详套图，检查白底、占比与合规",
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "dynamic-poster",
+      "category": "创作图片",
+      "aliases": [
+        "动态海报",
+        "商业动态海报"
+      ],
+      "override": {
+        "cover": "catalog/covers/skills/skill-card-5.webp",
+        "coverIndex": 5,
+        "downloads": 0,
+        "isNew": false
+      }
+    },
+    {
+      "slug": "character-scene-storyboard",
+      "category": "创作图片",
+      "aliases": [
+        "角色场景分镜板",
+        "角色三视图",
+        "故事板"
+      ],
+      "override": {
+        "cover": "catalog/covers/skills/skill-card-6.webp",
+        "coverIndex": 6,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "viral-slideshow-replicate",
+      "category": "创作图片",
+      "aliases": [
+        "爆款图文",
+        "图文裂变",
+        "轮播裂变"
+      ],
+      "override": {
+        "description": "拆解爆款图文模板，批产反广告化多页笔记",
+        "summary": "拆解爆款图文模板，批产反广告化多页笔记"
+      }
+    },
+    {
+      "slug": "omnimux-ecom-market-research",
+      "category": "分析洞察",
+      "aliases": [
+        "类目市场与选品调研",
+        "选品调研",
+        "CR10",
+        "价格带波谷"
+      ],
+      "override": {
+        "description": "上传类目导出表，测算市场容量、集中度与价格机会",
+        "summary": "上传类目导出表，测算市场容量、集中度与价格机会",
+        "cover": "catalog/covers/skills/skill-card-2.webp",
+        "coverIndex": 2,
+        "downloads": 0,
+        "isNew": false
+      }
+    },
+    {
+      "slug": "omnimux-product-demand",
+      "category": "分析洞察",
+      "aliases": [
+        "社媒选品与需求验证",
+        "选品与需求",
+        "需求验证"
+      ],
+      "override": {
+        "description": "从社媒讨论与评价中，挖掘用户痛点与购买需求",
+        "summary": "从社媒讨论与评价中，挖掘用户痛点与购买需求",
+        "cover": "catalog/covers/skills/skill-card-3.webp",
+        "coverIndex": 3,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "omnimux-ecom-pricing-strategy",
+      "category": "分析洞察",
+      "aliases": [
+        "定价与单元经济核算",
+        "单元经济",
+        "盈亏价",
+        "券余量"
+      ],
+      "override": {
+        "description": "规划卖点与 SKU 组合，核算净利率与保本价",
+        "summary": "规划卖点与 SKU 组合，核算净利率与保本价",
+        "cover": "catalog/covers/skills/skill-card-4.webp",
+        "coverIndex": 4,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "omnimux-trend-discovery",
+      "category": "分析洞察",
+      "aliases": [
+        "细分赛道趋势挖掘",
+        "趋势Brief",
+        "趋势挖掘"
+      ],
+      "override": {
+        "description": "按关键词检索热门内容，提炼起量选题与钩子",
+        "summary": "按关键词检索热门内容，提炼起量选题与钩子",
+        "cover": "catalog/covers/skills/skill-card-5.webp",
+        "coverIndex": 5,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "omnimux-outlier-post-finder",
+      "category": "分析洞察",
+      "aliases": [
+        "账号爆款帖挖掘",
+        "异常高互动",
+        "爆款帖"
+      ],
+      "override": {
+        "description": "找出账号远超均值的爆款作品，提炼可复用模板",
+        "summary": "找出账号远超均值的爆款作品，提炼可复用模板",
+        "cover": "catalog/covers/skills/skill-card-6.webp",
+        "coverIndex": 6,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "omnimux-creator-teardown",
+      "category": "分析洞察",
+      "aliases": [
+        "达人主页深度拆解",
+        "达人复盘",
+        "博主拆解"
+      ],
+      "override": {
+        "description": "拆解博主或品牌账号的定位、选题与可复用打法",
+        "summary": "拆解博主或品牌账号的定位、选题与可复用打法",
+        "cover": "catalog/covers/skills/skill-card-7.webp",
+        "coverIndex": 7,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "omnimux-competitor-research",
+      "category": "分析洞察",
+      "aliases": [
+        "竞品账号横向对标",
+        "横向对标",
+        "竞品分析"
+      ],
+      "override": {
+        "description": "对比 2–5 个竞品账号，找出内容差异与突破口",
+        "summary": "对比 2–5 个竞品账号，找出内容差异与突破口",
+        "cover": "catalog/covers/skills/skill-card-9.webp",
+        "coverIndex": 9,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "omnimux-transcript-intelligence",
+      "category": "分析洞察",
+      "aliases": [
+        "视频口播结构拆解",
+        "口播转写",
+        "话术库"
+      ],
+      "override": {
+        "description": "转写视频口播内容，拆解开头钩子与带货话术",
+        "summary": "转写视频口播内容，拆解开头钩子与带货话术",
+        "cover": "catalog/covers/skills/skill-card-10.webp",
+        "coverIndex": 10,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "omnimux-social-listening",
+      "category": "分析洞察",
+      "aliases": [
+        "品牌与话题社媒聆听",
+        "社媒聆听",
+        "舆情监控"
+      ],
+      "override": {
+        "description": "汇总品牌或话题下的社媒真实讨论与情绪倾向",
+        "summary": "汇总品牌或话题下的社媒真实讨论与情绪倾向",
+        "cover": "catalog/covers/skills/skill-card-2.webp",
+        "coverIndex": 2,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "omnimux-social-data",
+      "category": "分析洞察",
+      "aliases": [
+        "社媒公开数据采集",
+        "公开数据取证",
+        "数据路由"
+      ],
+      "fallbackMeta": {
+        "id": "sk-omx-social-data",
+        "name": "采集社媒数据",
+        "title": "采集社媒数据",
+        "titleZh": "采集社媒数据",
+        "titleEn": "Social Data Router",
+        "description": "拉取主流社媒与 TikTok 店铺的公开数据",
+        "summary": "拉取主流社媒与 TikTok 店铺的公开数据",
+        "cover": "catalog/covers/skills/skill-card-3.webp",
+        "coverIndex": 3,
+        "downloads": 0,
+        "isHot": false,
+        "isNew": false
+      }
+    },
+    {
+      "slug": "omnimux-ecom-review-voc",
+      "category": "分析洞察",
+      "aliases": [
+        "评论 VOC 与差评归因",
+        "VOC",
+        "差评归因",
+        "售后话术"
+      ],
+      "override": {
+        "description": "归类差评原因并提炼好评卖点，生成售后回复话术",
+        "summary": "归类差评原因并提炼好评卖点，生成售后回复话术",
+        "cover": "catalog/covers/skills/skill-card-7.webp",
+        "coverIndex": 7,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "omnimux-ecom-listing-copy",
+      "category": "文案运营",
+      "aliases": [
+        "跨境多语商详文案",
+        "多语商详",
+        "七段式商详"
+      ],
+      "override": {
+        "description": "基于商品参数，生成多语言标题与完整详情页文案",
+        "summary": "基于商品参数，生成多语言标题与完整详情页文案",
+        "cover": "catalog/covers/skills/skill-card-5.webp",
+        "coverIndex": 5,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "ad-creative",
+      "category": "文案运营",
+      "aliases": [
+        "信息流广告创意文案",
+        "广告创意",
+        "信息流文案"
+      ],
+      "override": {
+        "titleEn": "Paid Ad Creative",
+        "cover": "catalog/covers/skills/skill-card-10.webp",
+        "coverIndex": 10,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "social-caption",
+      "category": "文案运营",
+      "aliases": [
+        "多平台原生配图文案",
+        "社媒文案",
+        "配图文案"
+      ],
+      "override": {
+        "id": "sk-omni-social-caption",
+        "cover": "catalog/covers/skills/skill-card-3.webp",
+        "coverIndex": 3,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "omnimux-content-repurposing",
+      "category": "文案运营",
+      "aliases": [
+        "多平台内容改写复用",
+        "内容改写",
+        "一鱼多吃"
+      ],
+      "override": {
+        "description": "将视频或长帖改写为短视频脚本与多平台文案",
+        "summary": "将视频或长帖改写为短视频脚本与多平台文案",
+        "cover": "catalog/covers/skills/skill-card-4.webp",
+        "coverIndex": 4,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "content-strategy",
+      "category": "文案运营",
+      "aliases": [
+        "社媒内容矩阵策略",
+        "内容策略",
+        "内容日历"
+      ],
+      "override": {
+        "id": "sk-omni-content-strategy",
+        "cover": "catalog/covers/skills/skill-card-2.webp",
+        "coverIndex": 2,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "tiktok-growth",
+      "category": "文案运营",
+      "aliases": [
+        "TikTok 算法与带货增长",
+        "橱窗合规",
+        "带货增长"
+      ],
+      "override": {
+        "name": "TikTok 增长指南",
+        "title": "TikTok 增长指南",
+        "titleZh": "TikTok 增长指南",
+        "description": "按 TikTok 节奏、安全区与橱窗规范规划内容",
+        "summary": "按 TikTok 节奏、安全区与橱窗规范规划内容",
+        "cover": "catalog/covers/skills/skill-card-4.webp",
+        "coverIndex": 4,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "omnimux-ecom-ads-diagnosis",
+      "category": "文案运营",
+      "aliases": [
+        "广告投放诊断优化",
+        "五层漏斗",
+        "投放诊断"
+      ],
+      "override": {
+        "description": "测算保本 ROAS 与 CPC 上限，定位投放瓶颈",
+        "summary": "测算保本 ROAS 与 CPC 上限，定位投放瓶颈",
+        "cover": "catalog/covers/skills/skill-card-6.webp",
+        "coverIndex": 6,
+        "downloads": 0
+      }
+    },
+    {
+      "slug": "omnimux-ecom-platform-rules",
+      "category": "文案运营",
+      "aliases": [
+        "多平台合规规则卡",
+        "合规规则卡",
+        "违禁词"
+      ],
+      "fallbackMeta": {
+        "id": "sk-omx-ecom-platform-rules",
+        "name": "平台合规自查",
+        "title": "平台合规自查",
+        "titleZh": "平台合规自查",
+        "titleEn": "Platform Compliance Rules",
+        "description": "核查主流电商平台违禁词、主图尺寸与审核红线",
+        "summary": "核查主流电商平台违禁词、主图尺寸与审核红线",
+        "cover": "catalog/covers/skills/skill-card-9.webp",
+        "coverIndex": 9,
+        "downloads": 0,
+        "isHot": false,
+        "isNew": false
+      }
+    }
+  ]
+}

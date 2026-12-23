@@ -11,6 +11,7 @@ import {
   renderStrokesToContext,
 } from './annotation-canvas.js';
 import { submitDirectMediaGeneration } from './direct-submit.js';
+import { formatDisplayTitle, getSafeDownloadUrl, getSafeExternalUrl } from './fullscreen-utils.js';
 import { canRetryGeneration, runGenerationTask } from './generation-runner.js';
 
 const ZOOM_PRESETS = Object.freeze([
@@ -27,29 +28,6 @@ function isEditableElement(target) {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
 }
 
-function getSafeExternalUrl(url) {
-  if (typeof url !== 'string' || !url.trim()) return '';
-  if (url.startsWith('/') || /^(?:https?:|blob:)/i.test(url)) return url;
-  return '';
-}
-
-function getSafeDownloadUrl(url) {
-  const ext = getSafeExternalUrl(url);
-  if (ext) return ext;
-  if (typeof url === 'string' && /^data:image\/(?:png|jpeg|webp|gif|bmp);base64,/i.test(url.trim())) {
-    return url.trim();
-  }
-  return '';
-}
-
-function formatDisplayTitle(rawTitle, fallback) {
-  if (typeof rawTitle !== 'string' || !rawTitle.trim()) return fallback;
-  const cleaned = rawTitle
-    .replace(/\s*\[(?:区域重绘|画面标注区域)[^\]]*\]?/g, '')
-    .trim();
-  return cleaned || fallback;
-}
-
 function FullscreenImagePreviewDialog({ t }) {
   const store = getGlobalMediaViewerStore();
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
@@ -60,11 +38,17 @@ function FullscreenImagePreviewDialog({ t }) {
 
   const restoreFocusRef = useRef(null);
   const closeBtnRef = useRef(null);
+  const stageRef = useRef(null);
   const imageRef = useRef(null);
   const canvasRef = useRef(null);
   const overlayRef = useRef(null);
   const zoomWrapRef = useRef(null);
   const pointerDraggedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const openEpochRef = useRef(0);
+  const strokesByIdRef = useRef({});
+  const toolModeRef = useRef('view');
+  const strokeItemIdRef = useRef(null);
 
   const [toolMode, setToolMode] = useState('view'); // view | annotate | comment
   const [drawKind, setDrawKind] = useState('freehand'); // freehand | rect
@@ -83,6 +67,15 @@ function FullscreenImagePreviewDialog({ t }) {
   const [stageRetryTick, setStageRetryTick] = useState(0);
   const [retryingIds, setRetryingIds] = useState(() => new Set());
   const [canvasRevision, setCanvasRevision] = useState(0);
+  strokesByIdRef.current = strokesById;
+  toolModeRef.current = toolMode;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const tr = useCallback((key, fallback) => {
     const val = typeof t === 'function' ? t(key) : '';
@@ -109,6 +102,7 @@ function FullscreenImagePreviewDialog({ t }) {
   // 打开时记录当前焦点并聚焦关闭按钮，关闭时恢复原焦点
   useEffect(() => {
     if (!fp.open) return undefined;
+    openEpochRef.current += 1;
     restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeBtnRef.current?.focus();
     setToolMode('view');
@@ -122,6 +116,7 @@ function FullscreenImagePreviewDialog({ t }) {
     setActiveStroke(null);
     setStageMediaError(false);
     return () => {
+      openEpochRef.current += 1;
       const target = restoreFocusRef.current;
       restoreFocusRef.current = null;
       if (target && typeof target.focus === 'function' && target.isConnected) {
@@ -142,16 +137,14 @@ function FullscreenImagePreviewDialog({ t }) {
   }, [store]);
 
   const setModeExclusive = useCallback((nextMode) => {
-    setToolMode((prev) => {
-      const resolved = prev === nextMode ? 'view' : nextMode;
-      store.setAnnotating(resolved === 'comment');
-      if (resolved !== 'comment' && activeItemId) {
-        store.cancelDraftAnnotation(activeItemId);
-        setDraftText('');
-      }
-      return resolved;
-    });
-  }, [store, activeItemId]);
+    const resolved = toolMode === nextMode ? 'view' : nextMode;
+    setToolMode(resolved);
+    store.setAnnotating(resolved === 'comment');
+    if (resolved !== 'comment' && activeItemId) {
+      store.cancelDraftAnnotation(activeItemId);
+      setDraftText('');
+    }
+  }, [toolMode, store, activeItemId]);
 
   const handleUndoStroke = useCallback(() => {
     if (!activeItemId) return;
@@ -209,6 +202,9 @@ function FullscreenImagePreviewDialog({ t }) {
         return;
       }
       if (event.key === 'Escape') {
+        if (overlayRef.current?.querySelector('.omx-fp-composer-dock [role="dialog"], .omx-fp-composer-dock [role="menu"]')) {
+          return;
+        }
         const hasDraft = annotations.some((a) => a.status === 'draft');
         event.preventDefault();
         event.stopPropagation();
@@ -248,8 +244,8 @@ function FullscreenImagePreviewDialog({ t }) {
         }
       }
     };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [fp.open, toolMode, zoomMenuOpen, openPinId, annotations, activeItemId, items, store, handleClose, handleUndoStroke]);
 
   // 同步重绘 Canvas 标注层
@@ -283,7 +279,7 @@ function FullscreenImagePreviewDialog({ t }) {
     const observer = new ResizeObserver(() => redrawCanvas());
     observer.observe(imageRef.current);
     return () => observer.disconnect();
-  }, [fp.open, activeItemId, redrawCanvas]);
+  }, [fp.open, activeItemId, activeItem?.status, activeItem?.url, redrawCanvas]);
 
   useEffect(() => {
     const onMouseUp = () => setIsDragging(false);
@@ -334,6 +330,14 @@ function FullscreenImagePreviewDialog({ t }) {
       return next;
     });
   }, [store]);
+
+  useEffect(() => {
+    if (!fp.open) return undefined;
+    const stage = stageRef.current;
+    if (!stage) return undefined;
+    stage.addEventListener('wheel', handleStageWheel, { passive: false });
+    return () => stage.removeEventListener('wheel', handleStageWheel);
+  }, [fp.open, handleStageWheel]);
 
   const handleStageMouseDown = useCallback((event) => {
     pointerDraggedRef.current = false;
@@ -400,6 +404,7 @@ function FullscreenImagePreviewDialog({ t }) {
       x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
       y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
     };
+    strokeItemIdRef.current = activeItemId;
     setActiveStroke({
       kind: drawKind,
       color: brushColor,
@@ -426,12 +431,14 @@ function FullscreenImagePreviewDialog({ t }) {
   }, [activeStroke]);
 
   const handleCanvasPointerUp = useCallback(() => {
-    if (!activeStroke || !activeItemId) return;
+    const targetItemId = strokeItemIdRef.current || activeItemId;
+    strokeItemIdRef.current = null;
+    if (!activeStroke || !targetItemId) return;
     const finished = activeStroke;
     setActiveStroke(null);
     setStrokesById((prev) => ({
       ...prev,
-      [activeItemId]: [...(prev[activeItemId] || []), finished],
+      [targetItemId]: [...(prev[targetItemId] || []), finished],
     }));
     setCanvasRevision((v) => v + 1);
   }, [activeStroke, activeItemId]);
@@ -483,17 +490,32 @@ function FullscreenImagePreviewDialog({ t }) {
 
   const handleDirectSubmit = useCallback(async (payload) => {
     const sessionId = fp.sessionId || activeItem?.sessionId || undefined;
+    const submittedItemId = activeItemId;
+    const submittedSet = new Set(submittedItemId ? (strokesByIdRef.current[submittedItemId] || []) : []);
+    const epoch = openEpochRef.current;
     const result = await submitDirectMediaGeneration({
       store,
       sessionId,
       payload,
       appendToFullscreen: true,
     });
-    if (result?.ok && activeItemId) {
-      setStrokesById((prev) => ({ ...prev, [activeItemId]: [] }));
+    if (!mountedRef.current || openEpochRef.current !== epoch) {
+      return result;
+    }
+    if (result?.ok && !result.allFailed && submittedItemId && submittedSet.size > 0) {
+      const currentList = strokesByIdRef.current[submittedItemId] || [];
+      const remaining = currentList.filter((stroke) => !submittedSet.has(stroke));
+      setStrokesById((prev) => {
+        const prevList = prev[submittedItemId] || [];
+        const nextList = prevList.filter((stroke) => !submittedSet.has(stroke));
+        if (nextList.length === prevList.length) return prev;
+        return { ...prev, [submittedItemId]: nextList };
+      });
       setCanvasRevision((v) => v + 1);
-      setToolMode('view');
-      store.setAnnotating(false);
+      if (remaining.length === 0 && toolModeRef.current === 'annotate') {
+        setToolMode('view');
+        store.setAnnotating(false);
+      }
     }
     return result;
   }, [store, fp.sessionId, activeItem?.sessionId, activeItemId]);
@@ -629,9 +651,9 @@ function FullscreenImagePreviewDialog({ t }) {
       </header>
 
       <div
+        ref={stageRef}
         className="omx-fp-stage"
         data-has-rail={hasRail ? 'true' : 'false'}
-        onWheel={handleStageWheel}
         onMouseDown={handleStageMouseDown}
         onMouseMove={handleStageMouseMove}
         onMouseUp={() => setIsDragging(false)}
@@ -968,7 +990,7 @@ function FullscreenImagePreviewDialog({ t }) {
             variant="fullscreen-preview"
             pinnedPreviewAsset={pinnedPreviewAsset}
             activeMediaIdOverride={activeItemId}
-            extraPromptHint={compositeResult.tainted ? compositeResult.fallbackHint : ''}
+            extraPromptHint={compositeResult.dataUrl ? '' : compositeResult.fallbackHint}
             onDirectSubmit={handleDirectSubmit}
             disabled={false}
             t={t}

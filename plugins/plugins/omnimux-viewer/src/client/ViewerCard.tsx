@@ -215,8 +215,8 @@ function Viewer({ value, injected, t }: { value: DisplayValue; injected: ViewerC
   }, [value.kind, value.image?.attachmentId, value.image?.mediaType, value.mediaType, value.path, effectiveSrc, label])
 
   if (failed || mediaLoadError) {
-    // Native controls are required here: this client bundle admits only react,
-    // relative files and type-only imports, so dsh-ui-kit cannot be imported.
+    // Native button is required here: this client bundle intentionally avoids
+    // importing dsh-ui-kit value dependencies.
     return <button // exempt-ui01 bundle-purity contract forbids the value import that dsh-ui-kit needs
       type="button" className={`${CSS}-retry`} onClick={handleRetryAll}>{t('state.loadFailed')}</button>
   }

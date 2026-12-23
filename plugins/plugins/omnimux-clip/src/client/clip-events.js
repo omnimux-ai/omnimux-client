@@ -61,6 +61,7 @@ export function isOpenClipEditorPayload(payload) {
   if (!isPlainObject(payload)) return false
   if (!OPEN_SOURCES.has(payload.source)) return false
   if (payload.nodeId != null && typeof payload.nodeId !== 'string') return false
+  if (payload.sessionId !== undefined && (typeof payload.sessionId !== 'string' || !payload.sessionId || payload.sessionId === 'default' || payload.sessionId === '__default__' || payload.sessionId.length > 160)) return false
   const { mediaReturn } = payload
   if (mediaReturn !== undefined) {
     if (payload.source !== 'canvas' || !isPlainObject(mediaReturn) || typeof mediaReturn.requestId !== 'string'
@@ -90,7 +91,10 @@ export function isSaveClipEditorPayload(payload) {
 /**
  * @param {unknown} payload
  */
-export const isCloseClipEditorPayload = isCanvasClipBinding
+export function isCloseClipEditorPayload(payload) {
+  if (!isCanvasClipBinding(payload)) return false
+  return payload.sessionId === undefined || (typeof payload.sessionId === 'string' && payload.sessionId.length > 0 && payload.sessionId !== 'default' && payload.sessionId !== '__default__' && payload.sessionId.length <= 160)
+}
 
 /**
  * @param {unknown} payload

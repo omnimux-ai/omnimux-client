@@ -191,6 +191,8 @@ export async function materializeAssetFile(asset) {
  *   sleep?: Function,
  * }} options
  */
+import { formatDisplayTitle } from './fullscreen-utils.js';
+
 export async function submitDirectMediaGeneration({
   store,
   sessionId,
@@ -250,7 +252,7 @@ export async function submitDirectMediaGeneration({
         type: kind === 'video' ? 'video' : 'image',
         prompt,
         aspectRatio: params?.aspectRatio || '1:1',
-        title: String(prompt || '').replace(/\s*\[(?:区域重绘|画面标注区域)[^\]]*\]?/g, '').trim().slice(0, 30),
+        title: formatDisplayTitle(String(prompt || ''), '').slice(0, 30),
         timestamp: Date.now(),
         requestKey: taskId,
         request,
@@ -266,7 +268,16 @@ export async function submitDirectMediaGeneration({
 
     const runnerDeps = { store, ...(fetchImpl ? { fetchImpl } : {}), ...(sleep ? { sleep } : {}) };
     await Promise.allSettled(taskIds.map((taskId) => runGenerationTask(taskId, runnerDeps)));
-    return { ok: true, taskIds };
+    const finalList = store.getSnapshot().mediaList || [];
+    let completedCount = 0;
+    let failedCount = 0;
+    for (const taskId of taskIds) {
+      const finalItem = finalList.find((m) => m.id === taskId);
+      if (finalItem?.status === 'completed') completedCount += 1;
+      else if (finalItem?.status === 'failed') failedCount += 1;
+    }
+    const allFailed = taskIds.length > 0 && failedCount === taskIds.length;
+    return { ok: true, taskIds, completedCount, failedCount, allFailed };
   } catch (err) {
     onRejected?.();
     console.error('[MediaViewer] Direct generate failed:', err);
@@ -281,7 +292,7 @@ export async function submitDirectMediaGeneration({
           status: 'failed',
           type: kind === 'video' ? 'video' : 'image',
           prompt,
-          title: String(prompt || '').replace(/\s*\[(?:区域重绘|画面标注区域)[^\]]*\]?/g, '').trim().slice(0, 30),
+          title: formatDisplayTitle(String(prompt || ''), '').slice(0, 30),
           aspectRatio: params?.aspectRatio || '1:1',
           requestReplayable: false,
           failure,

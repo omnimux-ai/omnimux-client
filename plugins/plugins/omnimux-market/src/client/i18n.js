@@ -631,7 +631,7 @@
       "skill.desc.tiktok-script-creation": "TikTok UGC 口播、达人种草、品牌广告与直播带货脚本生成。",
       "skill.name.bggg-data-amazon": "BGGG Amazon 评论采集",
       "skill.desc.bggg-data-amazon": "采集 Amazon US 公开评论并规范化为结构化数据集。",
-      "skill.desc.clip-craft": "OmniMux Clip 专业剪辑判断层。用于剪视频、修时间轴、加字幕花字、去黑场、自动切片和导出成片。",
+      "skill.desc.clip-craft": "修整时间轴、自动切片、加字幕花字与导出",
       "skill.desc.cinematic-ai-comic-director": "专业影视级 AI 漫剧导演。严格执行剧本创作、漫剧落地与影视镜头库自动匹配。",
       "skill.desc.ip-character-consistency-studio": "可持续复用的 AI IP 角色形象包制作，锁定角色多角度人设、表情、姿势与场景一致性。",
       "skill.desc.replicate-viral-video": "参考爆款视频结构，生成同款商品带货视频",

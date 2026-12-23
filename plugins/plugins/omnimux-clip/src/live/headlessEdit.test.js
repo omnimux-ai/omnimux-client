@@ -439,7 +439,7 @@ describe('omnimux-clip headless assembly & autoOpen (#559)', () => {
         description: 'Cross-session edit must not bypass live lease',
         operations: [{ type: 'add_track', trackType: 'video' }],
       }, { session: { id: 'chat-b' } }),
-      (err) => err instanceof ClipDomainError && err.code === 'EDITOR_OFFLINE',
+      (err) => err instanceof ClipDomainError && err.code === 'EDITOR_LEASE_ACTIVE' && err.details?.heldByOtherSession === true,
     )
     assert.equal(readFileSync(projectJsonPath(h.paths, 'live-proj'), 'utf8'), diskBefore)
 

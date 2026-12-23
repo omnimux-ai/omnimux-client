@@ -219,6 +219,7 @@ export function CanvasLoadingState({ t }) {
  *   onClose: () => void,
  *   t: (key: string) => string,
  *   locale?: string,
+ *   sessionId?: string,
  *   workspaceId?: string,
  *   focusGroupId?: string,
  *   onActivePageChange?: (workspaceId: string) => void,
@@ -230,7 +231,7 @@ export function CanvasLoadingState({ t }) {
  * }} props
  */
 export function CanvasBridge({
-  onClose, t, locale, workspaceId, focusGroupId, onActivePageChange, clipNavigation, onClipNavigationHandled,
+  onClose, t, locale, sessionId, workspaceId, focusGroupId, onActivePageChange, clipNavigation, onClipNavigationHandled,
   clipMediaFocus, existingWorkspaceOnly, registerMediaReturnCanvas,
 }) {
   useEffect(() => { injectWorkflowStyles() }, [])
@@ -241,7 +242,7 @@ export function CanvasBridge({
   // 切换共用（island 边界纯数据 + 回调，一律走 mountCanvas/updateCanvas，
   // 禁止因回调换引用卸岛）。
   const nextProps = {
-    onClose, locale, workspaceId, focusGroupId, onActivePageChange, clipNavigation, onClipNavigationHandled,
+    onClose, locale, sessionId, workspaceId, focusGroupId, onActivePageChange, clipNavigation, onClipNavigationHandled,
     clipMediaFocus, existingWorkspaceOnly, registerMediaReturnCanvas,
   }
   const propsRef = useRef(nextProps)
@@ -305,7 +306,7 @@ export function CanvasBridge({
         if (lifetimeRef.current === lifetime && !confirmed) setStatus('error')
       }).catch(error => lifetime.reportError(error))
     }
-  }, [locale, onClose, workspaceId, focusGroupId, onActivePageChange, clipNavigation, onClipNavigationHandled,
+  }, [locale, onClose, sessionId, workspaceId, focusGroupId, onActivePageChange, clipNavigation, onClipNavigationHandled,
     clipMediaFocus, existingWorkspaceOnly, registerMediaReturnCanvas])
 
   return (

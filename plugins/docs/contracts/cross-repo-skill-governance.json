@@ -1,0 +1,674 @@
+{
+  "$schema": "omnimux.cross-repo-skill-governance/v1",
+  "summary": {
+    "totalUniqueSkills": 77,
+    "sharedKernel": 38,
+    "desktopOnly": 22,
+    "headlessOnly": 10,
+    "gatewayOnly": 4,
+    "consolidate": 13,
+    "convergedTarget": 64
+  },
+  "skills": [
+    {
+      "slug": "replicate-viral-video",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "replicate-viral-video",
+      "presetCategory": "创作视频",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "ugc-ad-replicate",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "ugc-ad-replicate",
+      "presetCategory": "创作视频",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "app-social-video",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "app-social-video",
+      "presetCategory": "创作视频",
+      "kernelGlobs": [
+        "references/01-*.md",
+        "references/02-*.md",
+        "references/03-*.md",
+        "references/04-*.md",
+        "schemas/*.json",
+        "scripts/validate_*.mjs"
+      ]
+    },
+    {
+      "slug": "short-drama-selling",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "short-drama-selling",
+      "presetCategory": "创作视频",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "create-selling-video",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "create-selling-video",
+      "presetCategory": "创作视频",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "video-hook-analysis",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "video-hook-analysis",
+      "presetCategory": "创作视频",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-ecom-video-script",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-ecom-video-script",
+      "presetCategory": "创作视频",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "reverse-video-prompt",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "reverse-video-prompt",
+      "presetCategory": "创作视频",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "viral-slideshow-replicate",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "viral-slideshow-replicate",
+      "presetCategory": "创作图片",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "shoppable-carousel",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "shoppable-carousel",
+      "presetCategory": "创作图片",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-ecom-visual-qa",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-ecom-visual-qa",
+      "presetCategory": "创作图片",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "stickman-video-director",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "stickman-video-director",
+      "presetCategory": null,
+      "kernelGlobs": []
+    },
+    {
+      "slug": "global-ad-localizer",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "global-ad-localizer",
+      "presetCategory": "创作视频",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "ad-creative",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "ad-creative",
+      "presetCategory": "文案运营",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "content-strategy",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "content-strategy",
+      "presetCategory": "文案运营",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "social-caption",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "social-caption",
+      "presetCategory": "文案运营",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-content-repurposing",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-content-repurposing",
+      "presetCategory": "文案运营",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "tiktok-growth",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "tiktok-growth",
+      "presetCategory": "文案运营",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-ecom-platform-rules",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-ecom-platform-rules",
+      "presetCategory": "文案运营",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-ecom-listing-copy",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-ecom-listing-copy",
+      "presetCategory": "文案运营",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-ecom-market-research",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-ecom-market-research",
+      "presetCategory": "分析洞察",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-ecom-review-voc",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-ecom-review-voc",
+      "presetCategory": "分析洞察",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-ecom-pricing-strategy",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-ecom-pricing-strategy",
+      "presetCategory": "分析洞察",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-ecom-ads-diagnosis",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-ecom-ads-diagnosis",
+      "presetCategory": "文案运营",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-product-demand",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-product-demand",
+      "presetCategory": "分析洞察",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-trend-discovery",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-trend-discovery",
+      "presetCategory": "分析洞察",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-outlier-post-finder",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-outlier-post-finder",
+      "presetCategory": "分析洞察",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-creator-teardown",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-creator-teardown",
+      "presetCategory": "分析洞察",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-competitor-research",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-competitor-research",
+      "presetCategory": "分析洞察",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "omnimux-social-listening",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-social-listening",
+      "presetCategory": "分析洞察",
+      "kernelGlobs": []
+    },
+    {
+      "slug": "video-prompt-generation",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-gateway",
+      "canonicalSlug": "video-prompt-generation",
+      "presetCategory": null,
+      "kernelGlobs": []
+    },
+    {
+      "slug": "video-storyboard-planning",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-gateway",
+      "canonicalSlug": "video-storyboard-planning",
+      "presetCategory": null,
+      "kernelGlobs": []
+    },
+    {
+      "slug": "social-card",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-gateway",
+      "canonicalSlug": "social-card",
+      "presetCategory": null,
+      "kernelGlobs": []
+    },
+    {
+      "slug": "multi-angle-product-image",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-gateway",
+      "canonicalSlug": "multi-angle-product-image",
+      "presetCategory": null,
+      "kernelGlobs": []
+    },
+    {
+      "slug": "a-plus-content",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-gateway",
+      "canonicalSlug": "a-plus-content",
+      "presetCategory": null,
+      "kernelGlobs": []
+    },
+    {
+      "slug": "image-creation",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-gateway",
+      "canonicalSlug": "image-creation",
+      "presetCategory": null,
+      "kernelGlobs": []
+    },
+    {
+      "slug": "image-recreation",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-gateway",
+      "canonicalSlug": "image-recreation",
+      "presetCategory": null,
+      "kernelGlobs": []
+    },
+    {
+      "slug": "infographic",
+      "quadrant": "shared-kernel",
+      "ssotRepo": "omnimux-gateway",
+      "canonicalSlug": "infographic",
+      "presetCategory": null,
+      "kernelGlobs": []
+    },
+    {
+      "slug": "clip-craft",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "clip-craft",
+      "presetCategory": "创作视频",
+      "headlessOnly": false
+    },
+    {
+      "slug": "clip-motion-code",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "clip-motion-code",
+      "presetCategory": null,
+      "headlessOnly": false
+    },
+    {
+      "slug": "clip-recreate",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "clip-recreate",
+      "presetCategory": null,
+      "headlessOnly": false
+    },
+    {
+      "slug": "clip-export",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "clip-export",
+      "presetCategory": "创作视频",
+      "headlessOnly": false
+    },
+    {
+      "slug": "skill-creator",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "skill-creator",
+      "presetCategory": null,
+      "headlessOnly": false
+    },
+    {
+      "slug": "skill-finder",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "skill-finder",
+      "presetCategory": null,
+      "headlessOnly": false
+    },
+    {
+      "slug": "omnimux-social-data",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-social-data",
+      "presetCategory": "分析洞察",
+      "headlessOnly": false
+    },
+    {
+      "slug": "omnimux-ecom-brand-curator",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "omnimux-ecom-brand-curator",
+      "presetCategory": null,
+      "headlessOnly": false
+    },
+    {
+      "slug": "character-scene-storyboard",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "character-scene-storyboard",
+      "presetCategory": "创作图片",
+      "headlessOnly": false
+    },
+    {
+      "slug": "dynamic-poster",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "dynamic-poster",
+      "presetCategory": "创作图片",
+      "headlessOnly": false
+    },
+    {
+      "slug": "bggg-data-amazon",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "bggg-data-amazon",
+      "presetCategory": null,
+      "headlessOnly": false,
+      "role": "session-guide"
+    },
+    {
+      "slug": "hypit-setup",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "hypit-setup",
+      "presetCategory": null,
+      "headlessOnly": false,
+      "role": "session-guide"
+    },
+    {
+      "slug": "video-analyze",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "video-analyze",
+      "presetCategory": null,
+      "headlessOnly": true
+    },
+    {
+      "slug": "video-reverse-prompt",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "video-reverse-prompt",
+      "presetCategory": null,
+      "headlessOnly": true
+    },
+    {
+      "slug": "workflow-director-analyze",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "workflow-director-analyze",
+      "presetCategory": null,
+      "headlessOnly": true
+    },
+    {
+      "slug": "workflow-video-deconstruct",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "workflow-video-deconstruct",
+      "presetCategory": null,
+      "headlessOnly": true
+    },
+    {
+      "slug": "inspiration-deconstruct",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "inspiration-deconstruct",
+      "presetCategory": null,
+      "headlessOnly": true
+    },
+    {
+      "slug": "inspiration-translate",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "inspiration-translate",
+      "presetCategory": null,
+      "headlessOnly": true
+    },
+    {
+      "slug": "products-brand-strategy",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "products-brand-strategy",
+      "presetCategory": null,
+      "headlessOnly": true
+    },
+    {
+      "slug": "products-physical-import",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "products-physical-import",
+      "presetCategory": null,
+      "headlessOnly": true
+    },
+    {
+      "slug": "tiktok-selection-risk-audit",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "tiktok-selection-risk-audit",
+      "presetCategory": null,
+      "headlessOnly": true
+    },
+    {
+      "slug": "tiktok-selection-video-script",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "tiktok-selection-video-script",
+      "presetCategory": null,
+      "headlessOnly": true
+    },
+    {
+      "slug": "omnimux",
+      "quadrant": "gateway-only",
+      "ssotRepo": "omnimux-gateway",
+      "canonicalSlug": "omnimux",
+      "presetCategory": null
+    },
+    {
+      "slug": "omnimux-research",
+      "quadrant": "gateway-only",
+      "ssotRepo": "omnimux-gateway",
+      "canonicalSlug": "omnimux-research",
+      "presetCategory": null
+    },
+    {
+      "slug": "omnimux-influencer",
+      "quadrant": "gateway-only",
+      "ssotRepo": "omnimux-gateway",
+      "canonicalSlug": "omnimux-influencer",
+      "presetCategory": null
+    },
+    {
+      "slug": "omnimux-social",
+      "quadrant": "gateway-only",
+      "ssotRepo": "omnimux-gateway",
+      "canonicalSlug": "omnimux-social",
+      "presetCategory": null
+    },
+    {
+      "slug": "recreate-viral-video",
+      "quadrant": "consolidate",
+      "sourceRepo": "omnimux-gateway",
+      "ssotRepo": "omnimux-gateway",
+      "group": "G1",
+      "canonicalSlug": "replicate-viral-video",
+      "presetCategory": null,
+      "deprecatedTarget": "replicate-viral-video",
+      "status": "planned"
+    },
+    {
+      "slug": "ugc-commerce-video-skill",
+      "quadrant": "consolidate",
+      "sourceRepo": "omnimux-gateway",
+      "ssotRepo": "omnimux-gateway",
+      "group": "G2",
+      "canonicalSlug": "ugc-ad-replicate",
+      "presetCategory": null,
+      "deprecatedTarget": "ugc-ad-replicate",
+      "status": "planned"
+    },
+    {
+      "slug": "ugc-unboxing-hook",
+      "quadrant": "consolidate",
+      "sourceRepo": "omnimux-client",
+      "ssotRepo": "omnimux-client",
+      "group": "G2",
+      "canonicalSlug": "ugc-ad-replicate",
+      "presetCategory": null,
+      "deprecatedTarget": "ugc-ad-replicate",
+      "status": "retired"
+    },
+    {
+      "slug": "video-creation",
+      "quadrant": "consolidate",
+      "sourceRepo": "omnimux-gateway",
+      "ssotRepo": "omnimux-gateway",
+      "group": "G3",
+      "canonicalSlug": "create-selling-video",
+      "presetCategory": null,
+      "deprecatedTarget": "create-selling-video",
+      "status": "planned"
+    },
+    {
+      "slug": "video-analysis",
+      "quadrant": "consolidate",
+      "sourceRepo": "omnimux-gateway",
+      "ssotRepo": "omnimux-gateway",
+      "group": "G4",
+      "canonicalSlug": "video-hook-analysis",
+      "presetCategory": null,
+      "deprecatedTarget": "video-hook-analysis",
+      "status": "planned"
+    },
+    {
+      "slug": "omnimux-transcript-intelligence",
+      "quadrant": "consolidate",
+      "sourceRepo": "omnimux-client",
+      "ssotRepo": "omnimux-client",
+      "group": "G4",
+      "canonicalSlug": "video-hook-analysis",
+      "presetCategory": "分析洞察",
+      "deprecatedTarget": "video-hook-analysis",
+      "status": "planned"
+    },
+    {
+      "slug": "video-script-creation",
+      "quadrant": "consolidate",
+      "sourceRepo": "omnimux-gateway",
+      "ssotRepo": "omnimux-gateway",
+      "group": "G5",
+      "canonicalSlug": "omnimux-ecom-video-script",
+      "presetCategory": null,
+      "deprecatedTarget": "omnimux-ecom-video-script",
+      "status": "planned"
+    },
+    {
+      "slug": "cinematic-motion-language",
+      "quadrant": "consolidate",
+      "sourceRepo": "omnimux-client",
+      "ssotRepo": "omnimux-client",
+      "group": "G6",
+      "canonicalSlug": "video-prompt-generation",
+      "presetCategory": "创作视频",
+      "deprecatedTarget": "video-prompt-generation",
+      "status": "planned"
+    },
+    {
+      "slug": "video-storyboard",
+      "quadrant": "consolidate",
+      "sourceRepo": "omnimux-gateway",
+      "ssotRepo": "omnimux-gateway",
+      "group": "G7",
+      "canonicalSlug": "video-storyboard-planning",
+      "presetCategory": null,
+      "deprecatedTarget": "video-storyboard-planning",
+      "status": "planned"
+    },
+    {
+      "slug": "slideshow-creation",
+      "quadrant": "consolidate",
+      "sourceRepo": "omnimux-gateway",
+      "ssotRepo": "omnimux-gateway",
+      "group": "G8",
+      "canonicalSlug": "viral-slideshow-replicate",
+      "presetCategory": null,
+      "deprecatedTarget": "viral-slideshow-replicate",
+      "status": "planned"
+    },
+    {
+      "slug": "replicate-carousel",
+      "quadrant": "consolidate",
+      "sourceRepo": "omnimux-client",
+      "ssotRepo": "omnimux-client",
+      "group": "G8",
+      "canonicalSlug": "viral-slideshow-replicate",
+      "presetCategory": "创作图片",
+      "deprecatedTarget": "viral-slideshow-replicate",
+      "status": "planned"
+    },
+    {
+      "slug": "ecommerce-image",
+      "quadrant": "consolidate",
+      "sourceRepo": "omnimux-client",
+      "ssotRepo": "omnimux-client",
+      "group": "G9",
+      "canonicalSlug": "omnimux-ecom-visual-qa",
+      "presetCategory": "创作图片",
+      "deprecatedTarget": "omnimux-ecom-visual-qa",
+      "status": "planned"
+    },
+    {
+      "slug": "product-image-set",
+      "quadrant": "consolidate",
+      "sourceRepo": "omnimux-gateway",
+      "ssotRepo": "omnimux-gateway",
+      "group": "G9",
+      "canonicalSlug": "omnimux-ecom-visual-qa",
+      "presetCategory": null,
+      "deprecatedTarget": "omnimux-ecom-visual-qa",
+      "status": "planned"
+    }
+  ]
+}

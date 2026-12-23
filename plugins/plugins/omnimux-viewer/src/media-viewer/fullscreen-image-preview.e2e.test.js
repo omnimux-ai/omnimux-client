@@ -443,7 +443,7 @@ test('E2E: 全屏顶层预览命中、标注合成、打点评论与就地编辑
     };
 
     await waitFor('window.__fpReady && document.querySelector(".dshview-imageButton")', 'ViewerCard image button');
-    await evalJson('document.querySelector(".dshview-imageButton").click()');
+    await evalJson('(() => { const btn = document.querySelector(".dshview-imageButton"); btn.focus(); btn.click(); })()');
     await waitFor('document.querySelector(".omx-fp-overlay") && document.querySelector(".omx-mv-composer-outer--fullscreen") && document.querySelector(".omx-slot-card img")', 'fullscreen overlay and pinned slot');
 
     // 1. 顶层 Portal 与全视口命中验证（压过 nav-rail 1200、right-panel 40、sidebar-controller 100000）
@@ -487,6 +487,16 @@ test('E2E: 全屏顶层预览命中、标注合成、打点评论与就地编辑
       writeFileSync(join(SHOTS_DIR, 'e2e-dark-1440-menu.png'), Buffer.from(shot.data, 'base64'));
     }
     await evalJson('document.querySelector(".omx-fp-zoom-menu [role=menuitem]").click()');
+
+    // 2b. 打开输入框内嵌模型/参数浮层，验证 Escape 先关浮层而不关闭全屏预览
+    await evalJson(`(() => {
+      const btn = document.querySelector('.omx-fp-composer-dock .omx-media-config-controls button');
+      btn?.click();
+    })()`);
+    await waitFor('document.querySelector(".omx-fp-composer-dock [role=\\"dialog\\"], .omx-fp-composer-dock [role=\\"menu\\"]")', 'composer popover open');
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
+    await waitFor('!document.querySelector(".omx-fp-composer-dock [role=\\"dialog\\"], .omx-fp-composer-dock [role=\\"menu\\"]") && Boolean(document.querySelector(".omx-fp-overlay"))', 'Escape closes composer popover while keeping fullscreen open');
 
     // 3. 打点评论（添加评论 -> 点击画面 -> 输入回车 -> 验证 pin 与提示词同步）
     await evalJson(`(() => {
@@ -554,7 +564,17 @@ test('E2E: 全屏顶层预览命中、标注合成、打点评论与就地编辑
       const darkShot = await send('Page.captureScreenshot', { format: 'png' });
       writeFileSync(join(SHOTS_DIR, 'e2e-dark-1440-edited.png'), Buffer.from(darkShot.data, 'base64'));
 
+      await send('Emulation.setDeviceMetricsOverride', { width: 768, height: 900, deviceScaleFactor: 1, mobile: false });
+      await new Promise((r) => setTimeout(r, 100));
+      const tabletDarkOverflow = await evalJson('({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })');
+      assert.equal(tabletDarkOverflow.sw, tabletDarkOverflow.cw, '768x900 dark viewport must have zero horizontal overflow');
+
       await evalJson('document.body.removeAttribute("data-ds-dark-theme")');
+      await new Promise((r) => setTimeout(r, 80));
+      const tabletLightOverflow = await evalJson('({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })');
+      assert.equal(tabletLightOverflow.sw, tabletLightOverflow.cw, '768x900 light viewport must have zero horizontal overflow');
+
+      await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
       await new Promise((r) => setTimeout(r, 80));
       const lightShot = await send('Page.captureScreenshot', { format: 'png' });
       writeFileSync(join(SHOTS_DIR, 'e2e-light-1440.png'), Buffer.from(lightShot.data, 'base64'));
@@ -566,16 +586,28 @@ test('E2E: 全屏顶层预览命中、标注合成、打点评论与就地编辑
       const mobileShot = await send('Page.captureScreenshot', { format: 'png' });
       writeFileSync(join(SHOTS_DIR, 'e2e-light-390.png'), Buffer.from(mobileShot.data, 'base64'));
     } else {
+      await send('Emulation.setDeviceMetricsOverride', { width: 768, height: 900, deviceScaleFactor: 1, mobile: false });
+      await new Promise((r) => setTimeout(r, 100));
+      const tabletDarkOverflow = await evalJson('({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })');
+      assert.equal(tabletDarkOverflow.sw, tabletDarkOverflow.cw, '768x900 dark viewport must have zero horizontal overflow');
+
+      await evalJson('document.body.removeAttribute("data-ds-dark-theme")');
+      await new Promise((r) => setTimeout(r, 80));
+      const tabletLightOverflow = await evalJson('({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })');
+      assert.equal(tabletLightOverflow.sw, tabletLightOverflow.cw, '768x900 light viewport must have zero horizontal overflow');
+
       await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       await new Promise((r) => setTimeout(r, 120));
       const mobileOverflow = await evalJson('({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })');
       assert.equal(mobileOverflow.sw, mobileOverflow.cw, '390px mobile viewport must have zero horizontal overflow');
     }
 
-    // 6. Escape 关闭后焦点恢复
+    // 6. Escape 关闭后焦点恢复至原触发按钮
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
     await waitFor('!document.querySelector(".omx-fp-overlay")', 'fullscreen overlay closed on Escape');
+    const focusRestored = await evalJson('document.activeElement === document.querySelector(".dshview-imageButton")');
+    assert.equal(focusRestored, true, 'Closing fullscreen preview via Escape must restore focus to triggering button');
   } catch (err) {
     primaryErr = err;
     throw err;

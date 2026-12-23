@@ -99,7 +99,7 @@ function App({ active = true, canvasMode = false, managed = false }: { active?: 
     }
   }, [active, needsWelcome, navigate, params]);
   const { isChecking, showDialog, availableSaves, recover, dismiss, clearAll } =
-    useProjectRecovery(active && !canvasMode && (!managed || route === "welcome" || route === "new"));
+    useProjectRecovery(active && !canvasMode && !managed);
   const hasHandledNewRoute = useRef(false);
   const handledNewKey = useRef<string | null>(null);
   const newRequestId = useRef(0);

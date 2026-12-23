@@ -388,8 +388,8 @@ export function MediaViewerComposer({
           current.id === expectedId &&
           current.name === expectedName &&
           current.url === effectiveUrl &&
-          current.mime === activeItemMime &&
-          current.localPath === activeItemLocalPath &&
+          (current.mime || undefined) === (activeItemMime || undefined) &&
+          (current.localPath || undefined) === (activeItemLocalPath || undefined) &&
           current.markBadge === badgeText
         ) {
           // 状态未变化，不触发更新
@@ -408,15 +408,18 @@ export function MediaViewerComposer({
             const idx = list.findIndex((item) => item.isCanvasModel);
             if (idx < 0) return prev;
             const next = [...list];
-            next[idx] = {
+            const updated = {
               ...list[idx],
               id: expectedId,
               name: expectedName,
               url: effectiveUrl,
-              ...(activeItemMime ? { mime: activeItemMime } : {}),
-              ...(activeItemLocalPath ? { localPath: activeItemLocalPath } : {}),
               markBadge: badgeText,
             };
+            if (activeItemMime) updated.mime = activeItemMime;
+            else delete updated.mime;
+            if (activeItemLocalPath) updated.localPath = activeItemLocalPath;
+            else delete updated.localPath;
+            next[idx] = updated;
             return { ...prev, [key]: next };
           });
         }

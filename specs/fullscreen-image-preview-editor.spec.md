@@ -22,7 +22,7 @@
 
 ## 开源对标与方案决策
 
-- 决策级别：L2-Light
+- 决策级别：L2-Heavy
 - 决策类型：ux-paradigm
 - 决策边界：在不修改只读上游子模块 `app/deepseek-harness`、不新增跨包 `package.json` 导出或运行时依赖的前提下，统一对话与图像生成 Tab 的顶层全屏图片预览体验，复用现有 `MediaViewerComposer` 与 `MediaViewerStore` 完成就地编辑与版本对比闭环。
 
@@ -32,6 +32,7 @@
 - 固定版本：`22a53e17f6`
 - 证据引用：`app/deepseek-harness/packages/client/ui-primitives/src/client/ImageLightbox.tsx:56-72` 与 `app/deepseek-harness/packages/client/ui-primitives/src/client/ImageLightbox.module.css:1-54`
 - 证据等级：`source-read`
+- 许可证核验：上游只读子模块 `app/deepseek-harness`，仅观察 Portal 挂载与焦点恢复模式，未复制代码或视觉资产。
 - 借鉴点：使用 `createPortal(..., document.body)` 脱离祖先 transform/filter/z-index 堆叠上下文；打开时记录 `document.activeElement` 并在关闭时恢复焦点；`Escape` 逐级拦截与关闭。
 - 不采用及原因：上游 `ImageLightbox` 的 `z-index: 1000` 低于 OmniMux 桌面壳左轨与覆盖层（`1100–1200` 及 `100000`），且只读展示图片、不支持画布涂鸦、打点评论、版本缩略图与底部编辑输入框，因此不能直接套用，需要在 `omnimux-viewer` 内实现专用顶层全屏宿主。
 - 反面样本或已知限制：上游组件没有内置多图切换、缩放平移或编辑提交状态机。
@@ -42,8 +43,10 @@
 - 固定版本：`aa96bdd79`
 - 证据引用：`plugins/plugins/omnimux-viewer/src/media-viewer/MediaViewerTab.jsx:1060-1210`、`plugins/plugins/omnimux-viewer/src/media-viewer/MediaViewerComposer.jsx:90-140` 与 `plugins/packages/client-shared/src/media-viewer-store.js:113-220`
 - 证据等级：`source-read`
+- 许可证核验：本仓自有插件源码（`omnimux-client` 同一仓库），通过模块抽取复用而非复制第三方代码。
 - 借鉴点：复用既有 `MediaViewerStore`（评论打点、缩略图切换、跨图锁定缩放、`mediaList` 持久化）与 `MediaViewerComposer`（模型目录、渠道参数、参考图卡槽、提示词拼装与 `/omnimux/api/media/generate` 直连提交），保证工具卡/附件/尾卡/画布四处编辑语义一致。
 - 不采用及原因：不复制第二套模型选择器或生图表单，也不让全屏预览在未打开时预先挂载 `MediaViewerComposer`（避免冷启动无效拉取模型目录及破坏 `viewer-card` 离线验收入口）。
+- 反面样本或已知限制：既有的 `MediaViewerTab` 内嵌于右侧分栏，无法覆盖全视口；其 `materializeAssetFile` 仅接受带 `.file` 对象的本地上传或远端 URL，无法直接物化无 `.file` 的 `blob:` 预览图，且 `MediaViewerComposer` 切换原图若仅展开旧槽位对象容易残留上一张图的 `localPath`/`mime`。
 
 ### 备选方案与权衡
 

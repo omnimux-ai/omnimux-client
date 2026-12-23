@@ -93,10 +93,11 @@ export interface CanvasClipMediaReturn {
 }
 
 export async function openCanvasClipNode({
-  workspaceId, nodeId, expectedProjectId, readGraph, updateNode, ensurePersisted, stillCurrent, target, defaultTitle, mediaReturn,
+  workspaceId, nodeId, sessionId, expectedProjectId, readGraph, updateNode, ensurePersisted, stillCurrent, target, defaultTitle, mediaReturn,
 }: {
   workspaceId: string;
   nodeId: string;
+  sessionId?: string;
   expectedProjectId?: string;
   readGraph: () => CanvasClipGraph;
   updateNode: (id: string, patch: Record<string, unknown>) => void;
@@ -122,6 +123,7 @@ export async function openCanvasClipNode({
   const payload: OpenClipEditorPayload = {
     ...binding,
     source: 'canvas',
+    ...(sessionId ? { sessionId } : {}),
     nodeTitle: asString(data.title) || asString(data.label) || defaultTitle,
     ...(data.schema ? { draftSchema: data.schema } : {}),
     ...(Number.isSafeInteger(data.draftRevision) ? { draftRevision: data.draftRevision } : {}),

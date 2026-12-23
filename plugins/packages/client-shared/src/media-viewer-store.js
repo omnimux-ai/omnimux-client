@@ -255,16 +255,20 @@ export function createMediaViewerStore(initialState = {}) {
         if (released) return;
         released = true;
         const nextCount = Math.max(0, (state.fullscreenPreview?.hostCount || 0) - 1);
+        const shouldClose = nextCount === 0 && Boolean(state.fullscreenPreview?.open);
         state = {
           ...state,
           fullscreenPreview: {
             ...state.fullscreenPreview,
             hostCount: nextCount,
-            ...(nextCount === 0 && state.fullscreenPreview?.open
+            ...(shouldClose
               ? { open: false, items: [], activeId: null, source: '', sessionId: null }
               : {}),
           },
         };
+        if (shouldClose) {
+          notify();
+        }
       };
     },
 
@@ -319,12 +323,25 @@ export function createMediaViewerStore(initialState = {}) {
     closeFullscreenPreview() {
       const current = state.fullscreenPreview;
       if (!current?.open && !state.isAnnotating) return;
-      const activeId = current?.activeId;
+      const idsToClean = new Set();
+      if (current?.activeId) idsToClean.add(current.activeId);
+      if (Array.isArray(current?.items)) {
+        for (const item of current.items) {
+          if (item?.id) idsToClean.add(item.id);
+        }
+      }
       let nextAnnotations = state.annotationsByMediaId;
-      if (activeId && Array.isArray(nextAnnotations?.[activeId])) {
-        const filtered = nextAnnotations[activeId].filter((a) => a.status === 'saved');
-        if (filtered.length !== nextAnnotations[activeId].length) {
-          nextAnnotations = { ...nextAnnotations, [activeId]: filtered };
+      let annotationsChanged = false;
+      for (const id of idsToClean) {
+        const list = nextAnnotations?.[id];
+        if (!Array.isArray(list)) continue;
+        const filtered = list.filter((a) => a.status === 'saved');
+        if (filtered.length !== list.length) {
+          if (!annotationsChanged) {
+            nextAnnotations = { ...nextAnnotations };
+            annotationsChanged = true;
+          }
+          nextAnnotations[id] = filtered;
         }
       }
       state = {

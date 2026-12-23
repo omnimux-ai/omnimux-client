@@ -289,19 +289,22 @@ test('third-party git catalog skills stay hidden from / until installed, then di
   }
 })
 
-test('catalog provider exposes bundled community playbook ugc-unboxing-hook (#405)', async () => {
+test('catalog provider exposes remaining bundled-skills.json entries and drops retired ugc-unboxing-hook', async () => {
   const roots = env()
   const provider = createCatalogSkillProvider({ catalog: loadCatalog(), home: roots.home })
-  const candidate = await listedCandidate(provider, 'ugc-unboxing-hook')
-  validateCandidate(candidate, provider.name)
-  assert.equal(candidate.invocation.modelInvocable, false)
-  assert.equal(candidate.invocation.userInvocable, true)
-
-  const definition = await provider.get(candidate, { cwd: undefined })
-  assert.ok(definition, 'provider.get must resolve ugc-unboxing-hook SKILL.md')
-  validateDefinition(definition)
-  assert.equal(definition.name, 'ugc-unboxing-hook')
-  assert.match(definition.content, /products_get/)
-  assert.match(definition.content, /workflow_create/)
-  assert.match(definition.content, /clip_export/)
+  assert.equal(
+    (await provider.list({ cwd: undefined })).candidates.some((c) => c.name === 'ugc-unboxing-hook'),
+    false,
+    'retired ugc-unboxing-hook must no longer be exposed',
+  )
+  for (const slug of ['bggg-data-amazon', 'hypit-setup']) {
+    const candidate = await listedCandidate(provider, slug)
+    validateCandidate(candidate, provider.name)
+    assert.equal(candidate.invocation.modelInvocable, false)
+    assert.equal(candidate.invocation.userInvocable, true)
+    const definition = await provider.get(candidate, { cwd: undefined })
+    assert.ok(definition, `provider.get must resolve ${slug} SKILL.md`)
+    validateDefinition(definition)
+    assert.equal(definition.name, slug)
+  }
 })

@@ -31,16 +31,22 @@ describe('MediaViewerStore fullscreen preview state', () => {
     assert.equal(opened, true);
     assert.equal(store.getSnapshot().fullscreenPreview.open, true);
 
+    const events = [];
+    const unsubscribe = store.subscribe((next) => events.push(next.fullscreenPreview.open));
+
     // 重复调用卸载函数不得多减计数
     stopA();
     stopA();
     assert.equal(store.hasFullscreenHost(), true);
     assert.equal(store.getSnapshot().fullscreenPreview.open, true);
+    assert.equal(events.length, 0);
 
     stopB();
+    unsubscribe();
     assert.equal(store.hasFullscreenHost(), false);
     assert.equal(store.getSnapshot().fullscreenPreview.open, false);
     assert.equal(store.getSnapshot().fullscreenPreview.items.length, 0);
+    assert.deepEqual(events, [false]);
   });
 
   it('does not pollute mediaList on open and does not persist fullscreenPreview to localStorage', () => {
@@ -111,16 +117,21 @@ describe('MediaViewerStore fullscreen preview state', () => {
     assert.equal(store.getSnapshot().zoom, 160);
   });
 
-  it('cancels draft annotation on closeFullscreenPreview while keeping saved annotations', () => {
+  it('cancels draft annotations across all fullscreen items on closeFullscreenPreview while keeping saved annotations', () => {
     const store = createMediaViewerStore();
     store.registerFullscreenHost();
     store.openFullscreenPreview({
-      item: { id: 'pic-9', url: 'https://example.test/9.png' },
+      items: [
+        { id: 'pic-9', url: 'https://example.test/9.png' },
+        { id: 'pic-10', url: 'https://example.test/10.png' },
+      ],
+      activeId: 'pic-9',
     });
     store.setAnnotating(true);
     const savedDraft = store.addDraftAnnotation('pic-9', { xPercent: 20, yPercent: 30 });
     store.commitAnnotation('pic-9', savedDraft.id, '换颜色');
     store.addDraftAnnotation('pic-9', { xPercent: 60, yPercent: 70 });
+    store.setFullscreenActiveId('pic-10');
 
     store.closeFullscreenPreview();
     assert.equal(store.getSnapshot().isAnnotating, false);

@@ -114,6 +114,7 @@ export interface ClipMediaReturnRow {
 
 export interface OpenClipEditorPayload extends CanvasClipBinding {
   source: 'canvas';
+  sessionId?: string;
   nodeTitle?: string;
   draftSchema?: TimelineSchema;
   draftRevision?: number;
@@ -200,7 +201,11 @@ export function isSaveClipEditorPayload(payload: unknown): payload is SaveClipEd
   return true;
 }
 
-export const isCloseClipEditorPayload = isCanvasClipBinding;
+export function isCloseClipEditorPayload(payload: unknown): payload is CanvasClipBinding & { sessionId?: string } {
+  if (!isCanvasClipBinding(payload)) return false;
+  const { sessionId } = payload as unknown as Record<string, unknown>;
+  return sessionId === undefined || (typeof sessionId === 'string' && sessionId.length > 0 && sessionId.length <= 160);
+}
 
 export function isProgressClipEditorPayload(
   payload: unknown,

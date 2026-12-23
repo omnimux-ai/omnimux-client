@@ -204,7 +204,7 @@ function mountPanelHarness(presetBinding, tabsDomMetrics, { realLookup } = {}) {
   }
 }
 
-test('E2E 真实浏览器几何：360px/380px 技能面板 4 分类 Tab 零溢出且经真实 i18n 解析的 33 项技能零省略截断', () => {
+test('E2E 真实浏览器几何：360px/380px 技能面板 4 分类 Tab 零溢出且经真实 i18n 解析的 38 项技能零省略截断', () => {
   const zhLookup = loadRealZhLookup()
   const binding = SkillShelf.getPresetSkillBinding('omni-agent')
   assert.ok(binding, 'omni-agent 预设必须存在')
@@ -212,7 +212,7 @@ test('E2E 真实浏览器几何：360px/380px 技能面板 4 分类 Tab 零溢�
     binding.categories.map((c) => c.id),
     ['创作视频', '创作图片', '分析洞察', '文案运营'],
   )
-  assert.equal(binding.skills.length, 33)
+  assert.equal(binding.skills.length, 38)
 
   const tabsHtml = binding.tabs
     .map((tab, idx) => {
@@ -299,14 +299,14 @@ test('E2E 真实浏览器几何：360px/380px 技能面板 4 分类 Tab 零溢�
   })
 
   for (const [label, metrics] of [['380px', result.w380], ['360px', result.w360]]) {
-    assert.equal(metrics.rowCount, 33, `${label} 应完整渲染 33 项技能`)
+    assert.equal(metrics.rowCount, 38, `${label} 应完整渲染 38 项技能`)
     assert.equal(
       metrics.tabsOverflow,
       false,
       `${label} 下 4 分类 Tab 不应溢出（scroll=${metrics.tabsScrollWidth}, avail=${metrics.tabsAvail}）`,
     )
-    assert.deepEqual(metrics.truncatedNames, [], `${label} 下所有 33 项技能标题不得截断`)
-    assert.deepEqual(metrics.truncatedDescs, [], `${label} 下所有 33 项技能描述不得省略截断`)
+    assert.deepEqual(metrics.truncatedNames, [], `${label} 下所有 38 项技能标题不得截断`)
+    assert.deepEqual(metrics.truncatedDescs, [], `${label} 下所有 38 项技能描述不得省略截断`)
   }
   assert.equal(
     result.overflow.tabsOverflow,

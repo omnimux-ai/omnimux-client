@@ -49,6 +49,7 @@
       "description": "从商品或参考视频出发，直接生成带货视频",
       "summary": "从商品或参考视频出发，直接生成带货视频",
       "aliases": [
+        "商品带货视频",
         "一键带货视频",
         "带货全流程"
       ]
@@ -156,6 +157,75 @@
       ]
     },
     {
+      "id": "sk-omx-app-social-video",
+      "slug": "app-social-video",
+      "skill": "app-social-video",
+      "name": "App 社媒短视频",
+      "title": "App 社媒短视频",
+      "titleZh": "App 社媒短视频创作",
+      "titleEn": "App Social Promo Video",
+      "category": "创作视频",
+      "description": "App 竞品取证、2 秒爽点与 1 核多钩出片",
+      "summary": "App 竞品取证、2 秒爽点与 1 核多钩出片",
+      "aliases": [
+        "App推广视频",
+        "软件短视频",
+        "SaaS演示视频",
+        "1核多钩"
+      ]
+    },
+    {
+      "id": "sk-omx-ugc-ad-replicate",
+      "slug": "ugc-ad-replicate",
+      "skill": "ugc-ad-replicate",
+      "name": "UGC 逐镜复刻",
+      "title": "UGC 逐镜复刻",
+      "titleZh": "UGC 广告逐镜复刻",
+      "titleEn": "UGC Ad Shot-by-Shot Replicate",
+      "category": "创作视频",
+      "description": "统一母带配音、分镜生片与双帧对照复刻",
+      "summary": "统一母带配音、分镜生片与双帧对照复刻",
+      "aliases": [
+        "UGC复刻",
+        "逐镜复刻",
+        "口播带货复刻"
+      ]
+    },
+    {
+      "id": "sk-omx-short-drama-selling",
+      "slug": "short-drama-selling",
+      "skill": "short-drama-selling",
+      "name": "短剧带货创作",
+      "title": "短剧带货创作",
+      "titleZh": "短剧带货创作",
+      "titleEn": "Short-Drama Selling Video",
+      "category": "创作视频",
+      "description": "用冲突反转短剧植入卖点，联动画布出片",
+      "summary": "用冲突反转短剧植入卖点，联动画布出片",
+      "aliases": [
+        "短剧带货",
+        "反转短剧",
+        "剧情广告"
+      ]
+    },
+    {
+      "id": "sk-omx-clip-craft",
+      "slug": "clip-craft",
+      "skill": "clip-craft",
+      "name": "智能视频剪辑",
+      "title": "智能视频剪辑",
+      "titleZh": "智能视频剪辑",
+      "titleEn": "Clip Craft Editor",
+      "category": "创作视频",
+      "description": "修整时间轴、自动切片、加字幕花字与导出",
+      "summary": "修整时间轴、自动切片、加字幕花字与导出",
+      "aliases": [
+        "智能剪辑",
+        "时间轴剪辑",
+        "视频剪辑"
+      ]
+    },
+    {
       "id": "sk-tk-shoppable-carousel",
       "slug": "shoppable-carousel",
       "skill": "shoppable-carousel",
@@ -196,8 +266,8 @@
       "titleZh": "生成电商套图",
       "titleEn": "E-commerce Product Images",
       "category": "创作图片",
-      "description": "保留商品外观，一键生成主图、卖点与场景图",
-      "summary": "保留商品外观，一键生成主图、卖点与场景图",
+      "description": "基于商品图生成主图、卖点与场景图",
+      "summary": "基于商品图生成主图、卖点与场景图",
       "aliases": [
         "电商商品套图",
         "商品套图",
@@ -252,6 +322,23 @@
         "角色场景分镜板",
         "角色三视图",
         "故事板"
+      ]
+    },
+    {
+      "id": "sk-omx-viral-slideshow-replicate",
+      "slug": "viral-slideshow-replicate",
+      "skill": "viral-slideshow-replicate",
+      "name": "爆款图文裂变",
+      "title": "爆款图文裂变",
+      "titleZh": "爆款图文裂变",
+      "titleEn": "Viral Slideshow Replication",
+      "category": "创作图片",
+      "description": "拆解爆款图文模板，批产反广告化多页笔记",
+      "summary": "拆解爆款图文模板，批产反广告化多页笔记",
+      "aliases": [
+        "爆款图文",
+        "图文裂变",
+        "轮播裂变"
       ]
     },
     {
@@ -487,8 +574,8 @@
       "titleZh": "生成社媒配文",
       "titleEn": "Social Caption",
       "category": "文案运营",
-      "description": "一键生成适配各平台调性的高互动正文与标签",
-      "summary": "一键生成适配各平台调性的高互动正文与标签",
+      "description": "生成适配各平台调性的高互动正文与标签",
+      "summary": "生成适配各平台调性的高互动正文与标签",
       "aliases": [
         "多平台原生配图文案",
         "社媒文案",

@@ -38,14 +38,14 @@ test('tiktok-agent preset binding 只恢复两个创作分类，不额外立第�
   assert.ok(!ids.includes('搜索爆款视频'), '搜索爆款视频 分类不得出现在货架绑定里')
 })
 
-test('filterPresetSkills 按恢复后的分类归档：创作视频 7 款、创作图片 8 款', () => {
+test('filterPresetSkills 按恢复后的分类归档：创作视频 12 款、创作图片 7 款', () => {
   const binding = getPresetSkillBinding('tiktok-agent')
   const videoSkills = filterPresetSkills(binding.skills, '创作视频')
   const imageSkills = filterPresetSkills(binding.skills, '创作图片')
 
-  // Phase 2 清除 9 个空壳并收敛为真实随包与 SOP 技能：创作视频 8 款、创作图片 6 款
-  assert.equal(videoSkills.length, 8)
-  assert.equal(imageSkills.length, 6)
+  // Phase 2 清除 9 个空壳并收敛后，Phase 0 再从单真源补齐 5 款随包技能：创作视频 12 款、创作图片 7 款
+  assert.equal(videoSkills.length, 12)
+  assert.equal(imageSkills.length, 7)
   // 4 个首页快捷方式全部位于创作视频，且反推视频提示词并入创作视频
   for (const slug of ['replicate-viral-video', 'create-selling-video', 'video-hook-analysis', 'reverse-video-prompt']) {
     assert.ok(videoSkills.some((s) => s.slug === slug), `创作视频必须含 ${slug}`)
