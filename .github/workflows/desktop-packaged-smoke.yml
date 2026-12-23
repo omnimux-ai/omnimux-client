@@ -114,15 +114,23 @@ jobs:
         run: |
           $installers = @(Get-ChildItem -Path dsh-desktop-next/dist -File -Filter 'OmniMux-*-x64-Setup.exe')
           if ($installers.Count -ne 1) { throw 'Expected exactly one x64 NSIS installer' }
-          node --experimental-transform-types dsh-desktop-next/e2e/support/run-packaged-profile-smoke.ts `
-            --artifact $installers[0].FullName `
-            --windows-build-receipt (Join-Path $env:RUNNER_TEMP 'packaged-windows-build-receipt.json') `
-            --output (Join-Path $env:RUNNER_TEMP 'packaged-profile-smoke.json')
+          $reports = @('packaged-profile-smoke.json', 'packaged-profile-smoke-round-2.json', 'packaged-profile-smoke-round-3.json')
+          for ($round = 0; $round -lt $reports.Count; $round++) {
+            Write-Host "Windows packaged smoke round $($round + 1) of $($reports.Count)"
+            node --experimental-transform-types dsh-desktop-next/e2e/support/run-packaged-profile-smoke.ts `
+              --artifact $installers[0].FullName `
+              --windows-build-receipt (Join-Path $env:RUNNER_TEMP 'packaged-windows-build-receipt.json') `
+              --output (Join-Path $env:RUNNER_TEMP $reports[$round])
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Upload sanitized packaged smoke evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: packaged-win-x64-evidence
-          path: ${{ runner.temp }}/packaged-profile-smoke.json
+          path: |
+            ${{ runner.temp }}/packaged-profile-smoke.json
+            ${{ runner.temp }}/packaged-profile-smoke-round-2.json
+            ${{ runner.temp }}/packaged-profile-smoke-round-3.json
           if-no-files-found: ignore
           retention-days: 7

@@ -25,6 +25,7 @@ import { ScriptedGateway } from './scripted-gateway.ts'
 interface PackagedProfileSession {
   readonly page: Page
   readonly lastQuitElapsedMs?: number
+  readonly hostExit?: PackagedProfileAttemptTiming['hostExit']
   dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
   close(options?: { skipOracleAssert?: boolean; skipDiagnosticsAssert?: boolean }): Promise<void>
 }
@@ -117,6 +118,7 @@ export async function runPackagedProfileSmoke(
         for (const boot of ['first', 'restart'] as const) {
           let session: PackagedProfileSession | undefined
           let closeQuitElapsedMs: number | undefined
+          let hostExit: PackagedProfileAttemptTiming['hostExit']
           let stage = 'launch'
           const attemptStartedAt = Date.now()
           let stageStartedAt = attemptStartedAt
@@ -232,6 +234,7 @@ export async function runPackagedProfileSmoke(
             enterStage('shutdown')
             await session.close()
             closeQuitElapsedMs = session.lastQuitElapsedMs
+            hostExit = session.hostExit
             const quitElapsedMs = closeQuitElapsedMs
             session = undefined
             enterStage('scripted-gateway')
@@ -244,6 +247,7 @@ export async function runPackagedProfileSmoke(
             }
             finishCurrentStage()
             const passedAttempt: PackagedProfileAttemptTiming = {
+              hostExit,
               profile,
               boot,
               status: 'passed',
@@ -267,6 +271,7 @@ export async function runPackagedProfileSmoke(
             finishCurrentStage()
             const quitElapsedMs = closeQuitElapsedMs ?? session?.lastQuitElapsedMs ?? classifyPackagedSmokeError(error).quitElapsedMs
             const failedAttempt: PackagedProfileAttemptTiming = {
+              hostExit: hostExit ?? session?.hostExit,
               profile,
               boot,
               status: 'failed',

@@ -17,6 +17,7 @@ import {
   sanitizeSurvivingProcessNames,
   sanitizeUrlForDiagnostic,
   summarizeDiagnosticsErrors,
+  summarizeHostExit,
   summarizeGatewayRequests,
   summarizeRuntimeOracle,
 } from '../../e2e/support/packaged-smoke-diagnostics.ts'
@@ -414,5 +415,30 @@ describe('packaged smoke diagnostics', () => {
     expect(richFormatted).toBe(
       'orphan-processes exitCode=7 orphans=[omnimux,omnimux-helper-renderer] diagEvents=[hub:http.failed:error:403] oracle=[page:1(type-error);console:1(http-status-error);http5xx:1(GET:/v1/fail:500);http4xx:1(POST:/omnimux/workbench/viewport:403);net:1(GET:/api/pricing:timed-out)]',
     )
+  })
+})
+
+describe('installed Host shutdown evidence', () => {
+  it('selects the last Host in this launch and publishes only bounded timing and exit fields', () => {
+    const row = (sequence: number, source: string, event: string, fields = {}) => ({
+      runId: 'fixture-run', pid: 72, sequence, source, event, fields,
+      time: new Date(1000 + sequence * 10).toISOString(),
+    })
+    const launch = { ...row(1, 'electron', 'run.start'), pid: 32 }
+    const log = [
+      launch, row(2, 'host.process', 'spawn'), row(3, 'host.process', 'shutdown.request'),
+      row(4, 'host', 'shutdown.start'), row(5, 'host', 'shutdown.dispose'),
+      { ...row(6, 'host.process', 'shutdown.escalate', { signal: 'SIGKILL' }), pid: 71 },
+      row(7, 'host.process', 'shutdown.escalate', { signal: 'SIGTERM' }),
+      row(8, 'host.process', 'exit', { exitCode: null, signal: 'SIGTERM', expected: true, acknowledged: false, extra: 'private' }),
+      { ...row(9, 'host.process', 'exit', { exitCode: 0 }), runId: 'previous' },
+    ]
+    expect(summarizeHostExit([...log].reverse(), 32)).toEqual({
+      exitCode: null, signal: 'SIGTERM', expected: true, acknowledged: false,
+      startMs: 10, disposeMs: 20, termMs: 40, closeMs: 50,
+    })
+    expect(summarizeHostExit(log, 33)).toBeUndefined()
+    const polluted = { exitCode: 'private', signal: 'private', expected: 'private', acknowledged: {} }
+    expect(summarizeHostExit([launch, row(2, 'host.process', 'exit', polluted)], 32)).toEqual({})
   })
 })

@@ -147,7 +147,10 @@ export async function main(): Promise<void> {
     await dragResources?.stop()
     const running = await application.catch(() => undefined)
     try {
-      if (running) await shutdownProfile(running.ctx.get('hmr'), () => running.shutdown.shutdown(0), disconnected.signal)
+      if (running) await shutdownProfile(running.ctx.get('hmr'), () => {
+        hostLog({ source: 'host', event: 'shutdown.dispose' })
+        return running.shutdown.shutdown(0)
+      }, disconnected.signal)
       end()
     } catch (error) { end(error); throw error }
     await send({ type: 'shutdown-complete' })

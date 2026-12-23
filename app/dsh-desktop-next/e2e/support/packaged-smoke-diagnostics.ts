@@ -122,7 +122,54 @@ export interface PackagedSmokeFailureDetail {
   readonly cleanupCategory?: PackagedSmokeFailureCategory
 }
 
+export interface HostExitSummary {
+  readonly exitCode?: number | null
+  readonly signal?: 'SIGTERM' | 'SIGKILL' | null
+  readonly expected?: boolean
+  readonly acknowledged?: boolean
+  readonly startMs?: number
+  readonly disposeMs?: number
+  readonly completeMs?: number
+  readonly termMs?: number
+  readonly killMs?: number
+  readonly closeMs?: number
+}
+
+/** A restart reuses the log directory. Process and run identifiers stay local to the lookup. */
+export function summarizeHostExit(entries: DiagnosticsEntry[], mainPid: number): HostExitSummary | undefined {
+  const run = entries.findLast(e => e.source === 'electron' && e.event === 'run.start' && e.pid === mainPid)
+  if (typeof run?.runId !== 'string' || !run.runId) return
+  const ordered = entries.filter(e => e.runId === run.runId && Number.isSafeInteger(e.sequence))
+    .sort((a, b) => a.sequence! - b.sequence!)
+  const exit = ordered.findLast(e => e.source === 'host.process' && e.event === 'exit')
+  if (!exit || !Number.isSafeInteger(exit.pid)) return
+  const events = ordered.filter(e => e.pid === exit.pid && e.sequence! <= exit.sequence!)
+  const request = events.findLast(e => e.source === 'host.process' && e.event === 'shutdown.request')
+  function sinceRequest(source: string, event: string, signal?: string): number | undefined {
+    if (!request?.time) return
+    const entry = events.find(e => e.sequence! > request.sequence! && e.source === source && e.event === event
+      && (!signal || e.fields?.signal === signal))
+    const ms = Date.parse(entry?.time ?? '') - Date.parse(request.time)
+    return ms >= 0 && ms <= 60_000 ? ms : undefined
+  }
+  const { exitCode, signal, expected, acknowledged } = exit.fields ?? {}
+  return {
+    exitCode: exitCode === null || (typeof exitCode === 'number' && Number.isInteger(exitCode)
+      && exitCode >= -2147483648 && exitCode <= 4294967295) ? exitCode : undefined,
+    signal: signal === null || signal === 'SIGTERM' || signal === 'SIGKILL' ? signal : undefined,
+    expected: typeof expected === 'boolean' ? expected : undefined,
+    acknowledged: typeof acknowledged === 'boolean' ? acknowledged : undefined,
+    startMs: sinceRequest('host', 'shutdown.start'),
+    disposeMs: sinceRequest('host', 'shutdown.dispose'),
+    completeMs: sinceRequest('host', 'shutdown.complete'),
+    termMs: sinceRequest('host.process', 'shutdown.escalate', 'SIGTERM'),
+    killMs: sinceRequest('host.process', 'shutdown.escalate', 'SIGKILL'),
+    closeMs: sinceRequest('host.process', 'exit'),
+  }
+}
+
 export interface PackagedProfileAttemptTiming {
+  readonly hostExit?: HostExitSummary
   readonly profile: string
   readonly boot: 'first' | 'restart'
   readonly status: 'passed' | 'failed'

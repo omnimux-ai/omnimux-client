@@ -6,13 +6,15 @@ import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type Page } from 'playwright'
 import { installAndVerifyWindowsPayload } from '../../scripts/verify-win-installer.ts'
 import { assertSandboxIsolation, buildIsolatedSandboxEnv, type GoldenSandbox } from './electron-harness.ts'
-import { attachRuntimeOracle, readDiagnosticsSummary, type RuntimeOracle, type RuntimeOracleOptions } from './runtime-oracle.ts'
+import { attachRuntimeOracle, readDiagnosticsSummary, type DiagnosticsEntry, type RuntimeOracle, type RuntimeOracleOptions } from './runtime-oracle.ts'
 import {
   PackagedSmokeFailureError,
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
   collectBestEffortCloseContext,
   sanitizeSurvivingProcessNames,
+  summarizeHostExit,
+  type HostExitSummary,
 } from './packaged-smoke-diagnostics.ts'
 
 interface LaunchPackagedWindowsOptions {
@@ -26,6 +28,7 @@ interface LaunchPackagedWindowsOptions {
 interface PackagedWindowsSession {
   readonly page: Page
   readonly lastQuitElapsedMs?: number
+  readonly hostExit?: HostExitSummary
   dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
   close(options?: {
     skipOracleAssert?: boolean
@@ -360,8 +363,10 @@ export async function launchPackagedWindowsApp(
     ), undefined, { timeout: timeoutMs })
 
     let closed = false
+    let hostExit: HostExitSummary | undefined
     return {
       page: target,
+      get hostExit() { return hostExit },
       get lastQuitElapsedMs() {
         return lastQuitElapsedMs
       },
@@ -381,9 +386,19 @@ export async function launchPackagedWindowsApp(
         closed = true
         sessionOracle.detach()
         const closeResult = await closeApp()
-        const readDiagnostics = () => readDiagnosticsSummary(sandbox.desktopNextHome, {
-          allowedPatterns: closeOptions.allowedDiagnosticPatterns,
-        })
+        const readDiagnostics = () => {
+          const lifecycle: DiagnosticsEntry[] = []
+          const summary = readDiagnosticsSummary(sandbox.desktopNextHome, {
+            allowedPatterns: closeOptions.allowedDiagnosticPatterns,
+            onEntry(entry) {
+              if ((entry.source === 'electron' && entry.event === 'run.start')
+                || (entry.source === 'host' && typeof entry.event === 'string' && entry.event.startsWith('shutdown.'))
+                || entry.source === 'host.process') lifecycle.push(entry)
+            },
+          })
+          hostExit = summarizeHostExit(lifecycle, mainPid)
+          return summary
+        }
         if (closeResult.forced) {
           const extra = collectBestEffortCloseContext({
             oracle: sessionOracle,

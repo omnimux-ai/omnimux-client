@@ -376,7 +376,7 @@ export async function readTranscriptSampler(page: Page): Promise<TranscriptSampl
 
 export function readDiagnosticsSummary(
   desktopNextHome: string,
-  options: { allowedPatterns?: readonly RegExp[] } = {},
+  options: { allowedPatterns?: readonly RegExp[]; onEntry?: (entry: DiagnosticsEntry) => void } = {},
 ): DiagnosticsSummary {
   const logsDir = join(desktopNextHome, 'logs')
   if (!existsSync(logsDir)) {
@@ -406,6 +406,7 @@ export function readDiagnosticsSummary(
       } catch {
         continue
       }
+      options.onEntry?.(entry)
       if (entry.level === 'warn') warnCount += 1
 
       const combined = [entry.event ?? '', entry.message ?? '', typeof entry.error === 'string' ? entry.error : JSON.stringify(entry.error ?? '')]
