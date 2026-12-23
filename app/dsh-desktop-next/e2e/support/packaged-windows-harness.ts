@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -270,15 +270,23 @@ function buildWindowsSandboxEnv(sandbox: GoldenSandbox, options: LaunchPackagedW
   return Object.assign(env, overrides)
 }
 
-function readCdpPort(portFile: string): number | undefined {
-  if (!existsSync(portFile)) return undefined
-  const firstLine = readFileSync(portFile, 'utf8').split(/\r?\n/u, 1)[0]
-  if (firstLine === undefined || !/^\d+$/u.test(firstLine)) return undefined
+export function readCdpPort(portFile: string): number | undefined {
+  let text: string
+  try {
+    text = readFileSync(portFile, 'utf8')
+  } catch (error) {
+    // Chromium may still be creating the file. Use the existing launch deadline.
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'EBUSY') return undefined
+    throw new PackagedSmokeFailureError('launch-port-file', {}, error)
+  }
+  const firstLine = /^(\d+)\r?\n/u.exec(text)?.[1]
+  if (!firstLine) return undefined
   const port = Number(firstLine)
   return port > 0 && port <= 65535 ? port : undefined
 }
 
-async function waitForPage(
+export async function waitForPage(
   child: ChildProcess,
   spawnFailure: () => boolean,
   portFile: string,
@@ -288,10 +296,10 @@ async function waitForPage(
   const deadline = Date.now() + timeoutMs
   let browser: Browser | undefined
   while (Date.now() < deadline) {
-    if (spawnFailure()) throw new Error('Unable to spawn the installed Windows application')
-    if (hasExited(child)) throw new Error(`Installed Windows application exited before CDP was ready (${String(child.exitCode)})`)
-    const port = readCdpPort(portFile)
-    if (!browser && port !== undefined) {
+    if (spawnFailure()) throw new PackagedSmokeFailureError('launch-spawn')
+    if (hasExited(child)) throw new PackagedSmokeFailureError('launch-exit', { exitCode: child.exitCode })
+    const port = browser ? undefined : readCdpPort(portFile)
+    if (port !== undefined) {
       try {
         browser = await chromium.connectOverCDP(`http://127.0.0.1:${String(port)}`, { timeout: 1_000 })
         setBrowser(browser)
@@ -358,7 +366,7 @@ export async function launchPackagedWindowsApp(
 
   try {
     page = await waitForPage(child, () => spawnFailed, portFile, timeoutMs, value => { browser = value })
-    if (!browser || !mainPid) throw new Error('Installed Windows app has no owned CDP session')
+    if (!browser || !mainPid) throw new PackagedSmokeFailureError('launch-cdp')
     const target = page
     const sessionOracle = attachRuntimeOracle(target, options.oracleOptions)
     oracle = sessionOracle
@@ -412,13 +420,16 @@ export async function launchPackagedWindowsApp(
     }
   } catch (error) {
     oracle?.detach()
+    const failure = error instanceof PackagedSmokeFailureError || (error instanceof Error && error.name === 'TimeoutError')
+      ? error
+      : new PackagedSmokeFailureError(page ? 'launch-renderer' : 'launch-cdp', {}, error)
     if (mainPid && !spawnFailed) {
       try { await closeApp() } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], 'Windows packaged app launch and shutdown failed')
+        throw new AggregateError([failure, cleanupError], 'Windows packaged app launch and shutdown failed')
       }
     } else {
       installation.active = false
     }
-    throw error
+    throw failure
   }
 }

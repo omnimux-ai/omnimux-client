@@ -104,3 +104,11 @@ Windows 首次正常退出时，桌面程序返回成功，Host 却报告异常�
 - 属性用例：`app/dsh-desktop-next/tests/shared/packaged-smoke-diagnostics.spec.ts`
 - 撤回后失败：在 a96fe82fa 的逻辑上运行 `corepack yarn vitest run tests/shared/packaged-smoke-diagnostics.spec.ts`，两例本应拒绝的旧回执均通过，另有一例缺少清理回执，3 项失败、15 项通过。
 - 恢复后通过：相同命令及测试输入，18 项通过。进程号和运行标识仅在本地用于关联，不包含在安装包冒烟报告中。
+
+### Windows 启动时端口文件与进程状态
+
+- 输入范围：调试端口文件正在生成、暂时被写入方占用、只有未写完的数字、完整首行和不可读文件，以及应用未能启动或连接前退出。
+- 性质：只在原启动时限内等待文件生成和完整的首行，不重启应用。无法读取文件、进程启动失败或提前退出时保留错误分类，提前退出还记录退出码。公开报告不得包含路径和原始错误消息。
+- 属性用例：`app/dsh-desktop-next/tests/shared/packaged-windows-exit.spec.ts`
+- 撤回后失败：在 dfff18e8b 的启动逻辑上只导出测试入口，运行 `corepack yarn vitest run tests/shared/packaged-windows-exit.spec.ts`。端口文件忙直接抛错，不可读文件与进程失败缺少分类，3 项失败、5 项通过。
+- 恢复后通过：同一命令及测试输入，8 项通过。此前两次远端启动错误仅有 unknown 分类，无法据此反推为文件读取失败。

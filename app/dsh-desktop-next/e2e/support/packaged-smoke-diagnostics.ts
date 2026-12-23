@@ -14,6 +14,11 @@ const MAX_URL_PATH_SEGMENTS = 8
 const MAX_URL_PATH_LENGTH = 128
 
 export type PackagedSmokeFailureCategory =
+  | 'launch-spawn'
+  | 'launch-exit'
+  | 'launch-port-file'
+  | 'launch-cdp'
+  | 'launch-renderer'
   | 'forced-cleanup'
   | 'process-survived'
   | 'nonzero-exit'
