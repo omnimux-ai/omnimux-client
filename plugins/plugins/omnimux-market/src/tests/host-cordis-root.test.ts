@@ -190,6 +190,7 @@ test('real Cordis + dsh-system-prompt assembly keeps plaza and skillhub sections
   assert.doesNotMatch(plazaSearchTool?.description ?? '', /task needs a professional role/)
 
   assert.match(skillhubSection, /Only call plaza_search when the user explicitly asks/)
+  assert.match(skillhubSection, /find, browse, choose, switch, or summon/)
   assert.match(skillhubSection, /never proactively suggest or guide role selection/)
   assert.doesNotMatch(skillhubSection, /plaza_search may be used for that remainder/)
 })

@@ -2,7 +2,7 @@
 
 ## 假设
 
-`omnimux-market` 注册的全局系统提示段 `tool:plaza-experts`（`PLAZA_PROMPT_LINES`）、`plaza_search` 工具描述、`tool:skillhub`（`SKILLHUB_PROMPT_LINES`）的残留引导语，以及 `skill-finder/SKILL.md` 的顺带推荐条款，会在会话未挂载专家时强制或诱导 Agent 主动调用 `plaza_search` 并通过 `ask_user_question` 引导用户选择角色。将这些入口统一收敛为被动显式守卫（仅用户明确请求查找、浏览、选择、切换或召唤广场专家时才允许调用 `plaza_*`）后，Agent 在普通任务中不再主动引导用户选择角色，而是直接使用默认能力与匹配技能执行任务；同时用户通过顶部预设切换器、专家市场 UI 手动召唤或显式对话口令召唤专家的路径保持完整可用。
+`omnimux-market` 注册的全局系统提示段 `tool:plaza-experts`（`PLAZA_PROMPT_LINES`）、`plaza_search` 工具描述、`tool:skillhub`（`SKILLHUB_PROMPT_LINES`）的残留引导语，以及 `skill-finder/SKILL.md` 的顺带推荐条款，会在会话未挂载专家时强制或诱导 Agent 主动调用 `plaza_search` 并通过 `ask_user_question` 引导用户选择角色。将这些入口统一收敛为被动显式守卫（仅用户明确请求查找、浏览、选择、切换或召唤广场专家时才允许调用 `plaza_*`；三处英文提示统一使用 `find, browse, choose, switch, or summon` 显式触发词）后，Agent 在普通任务中不再主动引导用户选择角色，而是直接使用默认能力与匹配技能执行任务；同时用户通过顶部预设切换器、专家市场 UI 手动召唤或显式对话口令召唤专家的路径保持完整可用。
 
 ## 证伪方式
 
