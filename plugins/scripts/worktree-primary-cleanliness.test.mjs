@@ -1576,3 +1576,193 @@ esac
   assert.equal(badFlag.status, 1)
   assert.match(badFlag.stderr, /unknown flag for audit/)
 })
+
+test('remove skips reinstall when monorepo plugins/plugins snapshot matches runtime files despite unshipped tests and docs', (t) => {
+  const f = createFixture(t, { withContract: true })
+  const fakeHome = join(f.fixture, 'home')
+  const snapDir = join(fakeHome, '.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/omnimux-video')
+  const pkgJson = '{"name":"omnimux-video"}\n'
+  const indexJs = 'export const video = 1\n'
+  f.mergeFeature('mono-skip', {
+    'plugins/plugins/omnimux-video/package.json': pkgJson,
+    'plugins/plugins/omnimux-video/src/index.js': indexJs,
+    'plugins/plugins/omnimux-video/src/engine/demo.test.js': 'import test from "node:test"\n',
+    'plugins/plugins/omnimux-video/src/engine/demo.spec.js': 'import test from "node:test"\n',
+    'plugins/plugins/omnimux-video/README.md': '# omnimux-video\n',
+    'plugins/plugins/omnimux-video/scripts/run-tests.mjs': '// test runner\n',
+  })
+  mkdirSync(join(snapDir, 'src'), { recursive: true })
+  writeFileSync(join(snapDir, 'package.json'), pkgJson)
+  writeFileSync(join(snapDir, 'src/index.js'), indexJs)
+
+  const env = Object.assign({}, process.env, {
+    HOME: fakeHome,
+    PATH: `${f.bin}:${process.env.PATH}`,
+    OMNIMUX_SAG_INDEX: '0',
+    OMNIMUX_DEV_SNAPSHOT: undefined,
+  })
+  const result = spawnSync('/bin/bash', ['scripts/worktree.sh', 'remove', 'mono-skip', '--pr', '9401'], {
+    cwd: f.repo,
+    encoding: 'utf8',
+    env,
+  })
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stdout, /无需重复安装/)
+  assert.equal(existsSync(join(f.repo, 'sync_receipt.txt')), false, 'must not reinstall already-current monorepo snapshot')
+  assert.equal(existsSync(join(f.repo, '.worktrees/mono-skip')), false)
+})
+
+test('remove skips already-current monorepo plugins and syncs only stale ones', (t) => {
+  const f = createFixture(t, { withContract: true })
+  const fakeHome = join(f.fixture, 'home')
+  const videoSnap = join(fakeHome, '.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/omnimux-video')
+  const clipSnap = join(fakeHome, '.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/omnimux-clip')
+  const videoPkg = '{"name":"omnimux-video"}\n'
+  const clipPkg = '{"name":"omnimux-clip"}\n'
+  const videoSrc = 'export const video = 2\n'
+  const clipSkillNew = '# clip-recreate v2\n'
+  f.mergeFeature('mono-partial', {
+    'plugins/plugins/omnimux-video/package.json': videoPkg,
+    'plugins/plugins/omnimux-video/src/index.js': videoSrc,
+    'plugins/plugins/omnimux-clip/package.json': clipPkg,
+    'plugins/plugins/omnimux-clip/skills/clip-recreate/SKILL.md': clipSkillNew,
+  })
+  mkdirSync(join(videoSnap, 'src'), { recursive: true })
+  writeFileSync(join(videoSnap, 'package.json'), videoPkg)
+  writeFileSync(join(videoSnap, 'src/index.js'), videoSrc)
+  mkdirSync(join(clipSnap, 'skills/clip-recreate'), { recursive: true })
+  writeFileSync(join(clipSnap, 'package.json'), clipPkg)
+  writeFileSync(join(clipSnap, 'skills/clip-recreate/SKILL.md'), '# clip-recreate v1\n')
+
+  const env = Object.assign({}, process.env, {
+    HOME: fakeHome,
+    PATH: `${f.bin}:${process.env.PATH}`,
+    OMNIMUX_SAG_INDEX: '0',
+    OMNIMUX_DEV_SNAPSHOT: undefined,
+  })
+  const result = spawnSync('/bin/bash', ['scripts/worktree.sh', 'remove', 'mono-partial', '--pr', '9402'], {
+    cwd: f.repo,
+    encoding: 'utf8',
+    env,
+  })
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stdout, /omnimux-video.*跳过重复安装/)
+  assert.equal(readFileSync(join(f.repo, 'sync_receipt.txt'), 'utf8').trim(), 'SYNC_CALLED: omnimux-clip')
+})
+
+test('remove handles monorepo runtime renames and moves to non-runtime scripts accurately', (t) => {
+  // Subcase A1: runtime rename where snapshot still holds old.js -> must reinstall
+  const f1 = createFixture(t, { withContract: true })
+  const home1 = join(f1.fixture, 'home')
+  const snap1 = join(home1, '.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/omnimux')
+  mkdirSync(join(f1.repo, 'plugins/plugins/omnimux/src'), { recursive: true })
+  writeFileSync(join(f1.repo, 'plugins/plugins/omnimux/package.json'), '{"name":"omnimux"}\n')
+  writeFileSync(join(f1.repo, 'plugins/plugins/omnimux/src/old.js'), 'export const moved = 1\n')
+  f1.git('add', '.')
+  f1.git('commit', '-m', 'seed: omnimux old.js')
+  f1.git('push', 'origin', 'main')
+  const wt1 = join(f1.repo, '.worktrees/mono-rename-stale')
+  f1.git('worktree', 'add', '-b', 'agent/mono-rename-stale', wt1)
+  f1.git('-C', wt1, 'mv', 'plugins/plugins/omnimux/src/old.js', 'plugins/plugins/omnimux/src/new.js')
+  f1.git('-C', wt1, 'commit', '-m', 'refactor: rename old.js to new.js')
+  const head1 = f1.git('-C', wt1, 'rev-parse', 'HEAD')
+  f1.git('push', '--set-upstream', 'origin', 'agent/mono-rename-stale')
+  execFileSync('git', ['--git-dir', f1.remote, 'update-ref', 'refs/heads/main', head1], { encoding: 'utf8' })
+  writeFileSync(join(f1.bin, 'gh'), `#!/bin/sh\ncase "$*" in\n  *'--json state -q .state'*) echo 'MERGED' ;;\n  *) printf 'MERGED\\tagent/mono-rename-stale\\t${head1}\\tmain\\t${head1}\\n' ;;\nesac\n`, { mode: 0o755 })
+  mkdirSync(join(snap1, 'src'), { recursive: true })
+  writeFileSync(join(snap1, 'src/old.js'), 'export const moved = 1\n')
+  writeFileSync(join(snap1, 'src/new.js'), 'export const moved = 1\n')
+  const res1 = spawnSync('/bin/bash', ['scripts/worktree.sh', 'remove', 'mono-rename-stale', '--pr', '9403'], {
+    cwd: f1.repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { HOME: home1, PATH: `${f1.bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0', OMNIMUX_DEV_SNAPSHOT: undefined }),
+  })
+  assert.equal(res1.status, 0, `${res1.stdout}\n${res1.stderr}`)
+  assert.equal(readFileSync(join(f1.repo, 'sync_receipt.txt'), 'utf8').trim(), 'SYNC_CALLED: omnimux')
+
+  // Subcase A2: runtime rename where snapshot already removed old.js and matches new.js -> skip reinstall
+  const f2 = createFixture(t, { withContract: true })
+  const home2 = join(f2.fixture, 'home')
+  const snap2 = join(home2, '.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/omnimux')
+  mkdirSync(join(f2.repo, 'plugins/plugins/omnimux/src'), { recursive: true })
+  writeFileSync(join(f2.repo, 'plugins/plugins/omnimux/package.json'), '{"name":"omnimux"}\n')
+  writeFileSync(join(f2.repo, 'plugins/plugins/omnimux/src/old.js'), 'export const moved = 1\n')
+  f2.git('add', '.')
+  f2.git('commit', '-m', 'seed: omnimux old.js')
+  f2.git('push', 'origin', 'main')
+  const wt2 = join(f2.repo, '.worktrees/mono-rename-ok')
+  f2.git('worktree', 'add', '-b', 'agent/mono-rename-ok', wt2)
+  f2.git('-C', wt2, 'mv', 'plugins/plugins/omnimux/src/old.js', 'plugins/plugins/omnimux/src/new.js')
+  f2.git('-C', wt2, 'commit', '-m', 'refactor: rename old.js to new.js')
+  const head2 = f2.git('-C', wt2, 'rev-parse', 'HEAD')
+  f2.git('push', '--set-upstream', 'origin', 'agent/mono-rename-ok')
+  execFileSync('git', ['--git-dir', f2.remote, 'update-ref', 'refs/heads/main', head2], { encoding: 'utf8' })
+  writeFileSync(join(f2.bin, 'gh'), `#!/bin/sh\ncase "$*" in\n  *'--json state -q .state'*) echo 'MERGED' ;;\n  *) printf 'MERGED\\tagent/mono-rename-ok\\t${head2}\\tmain\\t${head2}\\n' ;;\nesac\n`, { mode: 0o755 })
+  mkdirSync(join(snap2, 'src'), { recursive: true })
+  writeFileSync(join(snap2, 'src/new.js'), 'export const moved = 1\n')
+  const res2 = spawnSync('/bin/bash', ['scripts/worktree.sh', 'remove', 'mono-rename-ok', '--pr', '9404'], {
+    cwd: f2.repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { HOME: home2, PATH: `${f2.bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0', OMNIMUX_DEV_SNAPSHOT: undefined }),
+  })
+  assert.equal(res2.status, 0, `${res2.stdout}\n${res2.stderr}`)
+  assert.match(res2.stdout, /无需重复安装/)
+  assert.equal(existsSync(join(f2.repo, 'sync_receipt.txt')), false, 'clean rename must skip reinstall')
+
+  // Subcase B: runtime file moved to scripts/run-tests.mjs while snapshot still keeps old runtime file -> must reinstall
+  const f3 = createFixture(t, { withContract: true })
+  const home3 = join(f3.fixture, 'home')
+  const snap3 = join(home3, '.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/omnimux')
+  mkdirSync(join(f3.repo, 'plugins/plugins/omnimux/src'), { recursive: true })
+  writeFileSync(join(f3.repo, 'plugins/plugins/omnimux/package.json'), '{"name":"omnimux"}\n')
+  writeFileSync(join(f3.repo, 'plugins/plugins/omnimux/src/panel.js'), 'export const panel = 1\n')
+  f3.git('add', '.')
+  f3.git('commit', '-m', 'seed: omnimux panel.js')
+  f3.git('push', 'origin', 'main')
+  const wt3 = join(f3.repo, '.worktrees/mono-move-test')
+  f3.git('worktree', 'add', '-b', 'agent/mono-move-test', wt3)
+  mkdirSync(join(wt3, 'plugins/plugins/omnimux/scripts'), { recursive: true })
+  f3.git('-C', wt3, 'mv', 'plugins/plugins/omnimux/src/panel.js', 'plugins/plugins/omnimux/scripts/run-tests.mjs')
+  f3.git('-C', wt3, 'commit', '-m', 'chore: move runtime panel to run-tests.mjs')
+  const head3 = f3.git('-C', wt3, 'rev-parse', 'HEAD')
+  f3.git('push', '--set-upstream', 'origin', 'agent/mono-move-test')
+  execFileSync('git', ['--git-dir', f3.remote, 'update-ref', 'refs/heads/main', head3], { encoding: 'utf8' })
+  writeFileSync(join(f3.bin, 'gh'), `#!/bin/sh\ncase "$*" in\n  *'--json state -q .state'*) echo 'MERGED' ;;\n  *) printf 'MERGED\\tagent/mono-move-test\\t${head3}\\tmain\\t${head3}\\n' ;;\nesac\n`, { mode: 0o755 })
+  mkdirSync(join(snap3, 'src'), { recursive: true })
+  writeFileSync(join(snap3, 'src/panel.js'), 'export const panel = 1\n')
+  const res3 = spawnSync('/bin/bash', ['scripts/worktree.sh', 'remove', 'mono-move-test', '--pr', '9405'], {
+    cwd: f3.repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { HOME: home3, PATH: `${f3.bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0', OMNIMUX_DEV_SNAPSHOT: undefined }),
+  })
+  assert.equal(res3.status, 0, `${res3.stdout}\n${res3.stderr}`)
+  assert.equal(readFileSync(join(f3.repo, 'sync_receipt.txt'), 'utf8').trim(), 'SYNC_CALLED: omnimux')
+})
+
+test('remove treats monorepo scripts/run-tests.mjs and *.spec.js changes as non-runtime', (t) => {
+  const f = createFixture(t, { withContract: true })
+  mkdirSync(join(f.repo, 'plugins/plugins/omnimux'), { recursive: true })
+  mkdirSync(join(f.repo, 'plugins/plugins/omnimux-video'), { recursive: true })
+  writeFileSync(join(f.repo, 'plugins/plugins/omnimux/package.json'), '{"name":"omnimux"}\n')
+  writeFileSync(join(f.repo, 'plugins/plugins/omnimux-video/package.json'), '{"name":"omnimux-video"}\n')
+  f.git('add', '.')
+  f.git('commit', '-m', 'seed: plugin manifests')
+  f.git('push', 'origin', 'main')
+
+  f.mergeFeature('mono-non-runtime', {
+    'plugins/plugins/omnimux/scripts/run-tests.mjs': '// runner only\n',
+    'plugins/plugins/omnimux-video/src/foo.spec.js': 'import test from "node:test"\n',
+  })
+  const result = spawnSync('/bin/bash', ['scripts/worktree.sh', 'remove', 'mono-non-runtime', '--pr', '9406'], {
+    cwd: f.repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, {
+      PATH: `${f.bin}:${process.env.PATH}`,
+      OMNIMUX_SAG_INDEX: '0',
+      OMNIMUX_DEV_SNAPSHOT: join(f.fixture, 'absent-dev'),
+    }),
+  })
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stdout, /只改了插件文档或测试文件，无需物化/)
+  assert.equal(existsSync(join(f.repo, 'sync_receipt.txt')), false)
+})

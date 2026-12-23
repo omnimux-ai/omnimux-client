@@ -1,5 +1,6 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { resolvePhysicalDir } from '#host-kit'
 import { loadCatalog } from './catalog.js'
 import { packageRoot, resolveHome, skillDir } from './paths.js'
 import { installItem, resolveLocalBundledSkillDir } from './install.js'
@@ -11,10 +12,18 @@ import { installItem, resolveLocalBundledSkillDir } from './install.js'
  */
 
 /**
+ * @typedef {Object} SkillResourceBase
+ * @property {'directory'} kind
+ * @property {string} path
+ */
+
+/**
  * @typedef {Object} SkillCandidate
  * @property {string} name
  * @property {string} description
  * @property {string} [whenToUse]
+ * @property {string} [path]
+ * @property {SkillResourceBase} [resourceBase]
  * @property {InvocationPolicy} invocation
  * @property {string} source
  * @property {number} rank
@@ -27,6 +36,8 @@ import { installItem, resolveLocalBundledSkillDir } from './install.js'
  * @property {string} name
  * @property {string} description
  * @property {string} content
+ * @property {string} path
+ * @property {SkillResourceBase} resourceBase
  * @property {InvocationPolicy} invocation
  * @property {string} source
  * @property {string} provider
@@ -55,18 +66,66 @@ function extractDescription(content) {
 }
 
 /**
+ * Resolve physical directory and file path for a skill markdown file.
+ * @param {string} rawFile
+ * @returns {{ path: string, resourceBase: SkillResourceBase }}
+ */
+function resolveSkillLocation(rawFile) {
+  const physDir = resolvePhysicalDir(dirname(rawFile))
+  const unpackedFile = join(physDir, basename(rawFile))
+  const resolvedPath = existsSync(unpackedFile) ? unpackedFile : rawFile
+  return {
+    path: resolvedPath,
+    resourceBase: { kind: 'directory', path: dirname(resolvedPath) },
+  }
+}
+
+/**
+ * Locate an already-present local or bundled skill markdown file without triggering JIT install.
+ * @param {string} name
+ * @param {{ home: string, packageRoot: string }} roots
+ * @returns {string}
+ */
+function resolveExistingSkillFile(name, { home, packageRoot: pkgRoot }) {
+  // 1. Local installed path
+  const localInstalled = join(skillDir(home, name), 'SKILL.md')
+  if (existsSync(localInstalled)) return localInstalled
+
+  // 2. Bundled package skills/experts (catalog/skills, plugin skills/, experts/*/skills, sibling omnimux-*/skills)
+  const resolvedLocalDir = resolveLocalBundledSkillDir(name, pkgRoot)
+  if (resolvedLocalDir) {
+    const md = join(resolvedLocalDir, 'SKILL.md')
+    if (existsSync(md)) return md
+  }
+
+  const bundledCandidates = [
+    join(pkgRoot, 'catalog', 'skills', `${name}.md`),
+    join(pkgRoot, 'catalog', 'experts', name, 'SKILL.md'),
+    join(pkgRoot, 'catalog', 'experts', name, 'agents', `${name}.md`),
+  ]
+  for (const candidate of bundledCandidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return ''
+}
+
+/**
  * 构造符合 DSH validateDefinition 契约的定义体。
- * source / provider 为必填字符串，缺失会让加载直接抛错。
+ * source / provider 为必填字符串，缺失会让加载直接抛错；
+ * path / resourceBase 指向真实物理目录以便模型按相对路径读取 references/ 与 scripts/。
  * @param {string} name
  * @param {string} content
- * @param {string} [desc] 正文 frontmatter 未解析出描述时的兜底
+ * @param {string | undefined} desc 正文 frontmatter 未解析出描述时的兜底
+ * @param {{ path: string, resourceBase: SkillResourceBase }} location
  * @returns {SkillDefinition}
  */
-function def(name, content, desc) {
+function def(name, content, desc, location) {
   return {
     name,
     description: desc || extractDescription(content) || name,
     content,
+    path: location.path,
+    resourceBase: location.resourceBase,
     invocation: { modelInvocable: false, userInvocable: true },
     source: 'omnimux-market',
     provider: PROVIDER_NAME,
@@ -86,38 +145,16 @@ export function resolveSkillDefinition(name, roots) {
   const pkgRoot = roots.packageRoot
   const catalog = roots.catalog || loadCatalog()
 
-  // 1. Local installed path
-  const localInstalled = join(skillDir(home, name), 'SKILL.md')
-  if (existsSync(localInstalled)) {
-    const content = readFileSync(localInstalled, 'utf8')
+  const existingFile = resolveExistingSkillFile(name, { home, packageRoot: pkgRoot })
+  if (existingFile) {
+    const location = resolveSkillLocation(existingFile)
+    const content = readFileSync(location.path, 'utf8')
     const desc = extractDescription(content) || name
-    return def(name, content, desc)
-  }
-
-  // 2. Bundled package skills/experts (catalog/skills, plugin skills/, experts/*/skills, sibling omnimux-*/skills)
-  const resolvedLocalDir = resolveLocalBundledSkillDir(name, pkgRoot)
-  if (resolvedLocalDir) {
-    const md = join(resolvedLocalDir, 'SKILL.md')
-    if (existsSync(md)) {
-      const content = readFileSync(md, 'utf8')
-      const desc = extractDescription(content) || name
-      return def(name, content, desc)
-    }
-  }
-  const bundledCandidates = [
-    join(pkgRoot, 'catalog', 'skills', `${name}.md`),
-    join(pkgRoot, 'catalog', 'experts', name, 'SKILL.md'),
-    join(pkgRoot, 'catalog', 'experts', name, 'agents', `${name}.md`),
-  ]
-  for (const candidate of bundledCandidates) {
-    if (existsSync(candidate)) {
-      const content = readFileSync(candidate, 'utf8')
-      const desc = extractDescription(content) || name
-      return def(name, content, desc)
-    }
+    return def(name, content, desc, location)
   }
 
   // 3. Catalog entry JIT install attempt
+  const localInstalled = join(skillDir(home, name), 'SKILL.md')
   const catalogItem = catalog.items.find(i => i.skill === name)
   if (catalogItem) {
     try {
@@ -129,8 +166,9 @@ export function resolveSkillDefinition(name, roots) {
         packageRoot: pkgRoot,
       })
       if (existsSync(localInstalled)) {
-        const content = readFileSync(localInstalled, 'utf8')
-        return def(name, content, catalogItem.summary || catalogItem.title)
+        const location = resolveSkillLocation(localInstalled)
+        const content = readFileSync(location.path, 'utf8')
+        return def(name, content, catalogItem.summary || catalogItem.title, location)
       }
     } catch {
       // ignore JIT install failure and proceed
@@ -169,6 +207,9 @@ export function createCatalogSkillProvider(opts = {}) {
         if (seen.has(item.skill)) continue
         seen.add(item.skill)
 
+        const existingFile = resolveExistingSkillFile(item.skill, { home, packageRoot: pkgRoot })
+        const location = existingFile ? resolveSkillLocation(existingFile) : null
+
         // DSH validateCandidate 硬性要求 source / rank / provider 三个字段，缺一即抛错并中止注册。
         // rank 取 900（最低优先级，低于 filesystem 的 100~500 与 bundled 的 600）：
         //   - 技能已本地安装 → filesystem 低 rank 胜出 → 保持 modelInvocable:true（模型可用，无回归）
@@ -177,6 +218,7 @@ export function createCatalogSkillProvider(opts = {}) {
           name: item.skill,
           description: item.summary || item.title || item.skill,
           whenToUse: item.summary || undefined,
+          ...(location ? { path: location.path, resourceBase: location.resourceBase } : {}),
           invocation: {
             modelInvocable: false, // 0 Token to LLM system prompt!
             userInvocable: true,   // Appears in / slash command menu!
@@ -201,12 +243,15 @@ export function createCatalogSkillProvider(opts = {}) {
             if (!existsSync(md)) continue
             seen.add(slug)
             seen.add(slug.toLowerCase())
-            const content = readFileSync(md, 'utf8')
+            const location = resolveSkillLocation(md)
+            const content = readFileSync(location.path, 'utf8')
             const desc = extractDescription(content) || String(entry?.notes || slug)
             candidates.push({
               name: slug,
               description: desc,
               whenToUse: desc,
+              path: location.path,
+              resourceBase: location.resourceBase,
               invocation: {
                 modelInvocable: false,
                 userInvocable: true,
@@ -234,12 +279,15 @@ export function createCatalogSkillProvider(opts = {}) {
               const key = ent.toLowerCase()
               if (seen.has(key)) continue
               seen.add(key)
-              const content = readFileSync(skillMd, 'utf8')
+              const location = resolveSkillLocation(skillMd)
+              const content = readFileSync(location.path, 'utf8')
               const desc = extractDescription(content) || ent
               candidates.push({
                 name: ent,
                 description: desc,
                 whenToUse: desc,
+                path: location.path,
+                resourceBase: location.resourceBase,
                 invocation: {
                   modelInvocable: false,
                   userInvocable: true,

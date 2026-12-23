@@ -1,10 +1,14 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { loadCatalog, parseCatalog } from './catalog.js'
-import { createCatalogSkillProvider, registerCatalogSkillProvider } from './catalog-provider.js'
+import {
+  createCatalogSkillProvider,
+  registerCatalogSkillProvider,
+  resolveSkillDefinition,
+} from './catalog-provider.js'
 
 function env() {
   const home = mkdtempSync(join(tmpdir(), 'omx-catprov-'))
@@ -189,6 +193,32 @@ test('registerCatalogSkillProvider no-ops when ctx.skills lacks registerProvider
 // validateDefinition 额外要求 content。这里把官方规则搬进单测，防止契约漂移静默回归。
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
+/** 目录技能子集镜像：上游 validateCandidate/validateDefinition 仅校验 path 类型，本测试额外收紧 resourceBase 契约。 */
+function validateResourceBase(resourceBase, subject) {
+  if (resourceBase === undefined) return
+  if (typeof resourceBase !== 'object' || resourceBase === null || Array.isArray(resourceBase)) {
+    throw new TypeError(`${subject} resourceBase must be an object`)
+  }
+  if (resourceBase.kind !== 'directory') {
+    throw new Error(`${subject} resourceBase.kind must be "directory", got "${resourceBase.kind}"`)
+  }
+  if (typeof resourceBase.path !== 'string' || resourceBase.path.length === 0) {
+    throw new Error(`${subject} resourceBase.path must be a non-empty string`)
+  }
+}
+
+/** 目录技能子集镜像：对应上游 renderResourceHint（@deepseek-ai/dsh-skill/lib/index.js）的 directory 分支与未定义回退。 */
+function renderResourceHint(skill) {
+  const base = skill.resourceBase
+  if (base === undefined) {
+    return `Resources for this skill are managed by provider "${skill.provider}".`
+  }
+  if (base.kind === 'directory') {
+    return `Base directory for this skill: ${base.path}`
+  }
+  return `Resources for this skill: ${base.kind}`
+}
+
 /** 镜像官方 validateCandidate。 */
 function validateCandidate(candidate, providerName) {
   if (typeof candidate.name !== 'string') throw new TypeError('non-string skill name')
@@ -202,6 +232,8 @@ function validateCandidate(candidate, providerName) {
   if (typeof candidate.rank !== 'number' || !Number.isFinite(candidate.rank)) throw new Error('invalid rank')
   if (typeof candidate.provider !== 'string') throw new TypeError('non-string provider')
   if (candidate.provider !== providerName) throw new Error('provider mismatch')
+  if (candidate.path !== undefined && typeof candidate.path !== 'string') throw new TypeError('non-string path')
+  validateResourceBase(candidate.resourceBase, `candidate "${candidate.name}"`)
 }
 
 /** 镜像官方 validateDefinition。 */
@@ -211,6 +243,8 @@ function validateDefinition(skill) {
   if (typeof skill.source !== 'string') throw new TypeError('source must be a string')
   if (typeof skill.provider !== 'string') throw new TypeError('provider must be a string')
   if (typeof skill.content !== 'string') throw new TypeError('content must be a string')
+  if (skill.path !== undefined && typeof skill.path !== 'string') throw new TypeError('path must be a string')
+  validateResourceBase(skill.resourceBase, `definition "${skill.name}"`)
   const p = skill.invocation
   if (typeof p.modelInvocable !== 'boolean' || typeof p.userInvocable !== 'boolean') throw new TypeError('bad invocation')
 }
@@ -302,9 +336,208 @@ test('catalog provider exposes remaining bundled-skills.json entries and drops r
     validateCandidate(candidate, provider.name)
     assert.equal(candidate.invocation.modelInvocable, false)
     assert.equal(candidate.invocation.userInvocable, true)
+    assert.deepEqual(candidate.resourceBase?.kind, 'directory')
+    assert.ok(candidate.path && existsSync(candidate.path), `candidate.path must exist for ${slug}`)
     const definition = await provider.get(candidate, { cwd: undefined })
     assert.ok(definition, `provider.get must resolve ${slug} SKILL.md`)
     validateDefinition(definition)
     assert.equal(definition.name, slug)
+    assert.deepEqual(definition.resourceBase, candidate.resourceBase)
+    assert.equal(definition.path, candidate.path)
+  }
+})
+
+test('catalog provider attaches physical path and resourceBase across all resolution branches', async () => {
+  const roots = env()
+  try {
+    // 1. Real bundled catalog skill with references/ and scripts/ (app-social-video)
+    const realProvider = createCatalogSkillProvider({ catalog: loadCatalog(), home: roots.home })
+    const appVideoCandidate = await listedCandidate(realProvider, 'app-social-video')
+    validateCandidate(appVideoCandidate, realProvider.name)
+    assert.equal(appVideoCandidate.resourceBase?.kind, 'directory', 'app-social-video candidate must expose directory resourceBase')
+    assert.ok(appVideoCandidate.path && existsSync(appVideoCandidate.path), 'app-social-video candidate path must exist')
+    const appVideoDef = await realProvider.get(appVideoCandidate, { cwd: undefined })
+    assert.ok(appVideoDef, 'provider.get must resolve app-social-video')
+    validateDefinition(appVideoDef)
+    assert.deepEqual(appVideoDef.resourceBase, appVideoCandidate.resourceBase)
+    assert.equal(appVideoDef.path, appVideoCandidate.path)
+    assert.ok(existsSync(join(appVideoDef.resourceBase.path, 'SKILL.md')))
+    assert.ok(existsSync(join(appVideoDef.resourceBase.path, 'references')))
+    const hint = renderResourceHint(appVideoDef)
+    assert.ok(hint.startsWith('Base directory for this skill: '), `unexpected hint: ${hint}`)
+    assert.ok(!hint.includes('Resources for this skill are managed by provider'))
+
+    // 2. Local installed skill under $DSH_HOME/skills/<slug>/SKILL.md (keeps frontmatter verbatim)
+    const localSlug = 'local-installed-fixture'
+    const localDir = join(roots.home, 'skills', localSlug)
+    const localContent = '---\ndescription: Local installed fixture\n---\n\nLocal body.'
+    mkdirSync(localDir, { recursive: true })
+    writeFileSync(join(localDir, 'SKILL.md'), localContent, 'utf8')
+    const fixtureProvider = createCatalogSkillProvider({
+      catalog: parseCatalog({ schema: 1, generated_at: '2026-12-23T00:00:00.000Z', items: [] }),
+      ...roots,
+    })
+    const localCandidate = await listedCandidate(fixtureProvider, localSlug)
+    validateCandidate(localCandidate, fixtureProvider.name)
+    assert.equal(localCandidate.path, join(localDir, 'SKILL.md'))
+    assert.deepEqual(localCandidate.resourceBase, { kind: 'directory', path: localDir })
+    const localDef = await fixtureProvider.get(localCandidate, { cwd: undefined })
+    validateDefinition(localDef)
+    assert.equal(localDef.path, join(localDir, 'SKILL.md'))
+    assert.deepEqual(localDef.resourceBase, { kind: 'directory', path: localDir })
+    assert.equal(localDef.content, localContent)
+
+    // 3. Legacy / expert single-file layouts
+    const legacyFixtures = [
+      ['legacy-md-fixture', join(roots.packageRoot, 'catalog', 'skills', 'legacy-md-fixture.md')],
+      ['expert-skill-fixture', join(roots.packageRoot, 'catalog', 'experts', 'expert-skill-fixture', 'SKILL.md')],
+      ['expert-agent-fixture', join(roots.packageRoot, 'catalog', 'experts', 'expert-agent-fixture', 'agents', 'expert-agent-fixture.md')],
+    ]
+    for (const [name, file] of legacyFixtures) {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, `---\ndescription: ${name}\n---\n\nBody for ${name}.`, 'utf8')
+      const resolved = resolveSkillDefinition(name, {
+        home: roots.home,
+        packageRoot: roots.packageRoot,
+        catalog: parseCatalog({ schema: 1, generated_at: '2026-12-23T00:00:00.000Z', items: [] }),
+      })
+      assert.ok(resolved, `expected ${name} to resolve`)
+      validateDefinition(resolved)
+      assert.equal(resolved.path, file)
+      assert.deepEqual(resolved.resourceBase, { kind: 'directory', path: dirname(file) })
+    }
+
+    // 4. Catalog JIT install branch (source.path differs from skill slug so branches 1/2 miss and installItem runs)
+    const jitSlug = 'jit-pack-fixture'
+    const jitSourceDir = join(roots.packageRoot, 'catalog', 'skills', 'jit-pack-source')
+    mkdirSync(jitSourceDir, { recursive: true })
+    writeFileSync(join(jitSourceDir, 'SKILL.md'), '---\ndescription: JIT fixture\n---\n\nJIT body.', 'utf8')
+    const jitCatalog = parseCatalog({
+      schema: 1,
+      generated_at: '2026-12-23T00:00:00.000Z',
+      items: [{
+        id: 'jit-pack-fixture',
+        tab: 'skills',
+        kind: 'skill',
+        title: 'JIT Pack Fixture',
+        summary: 'Installed on demand.',
+        category: 'fixture',
+        skill: jitSlug,
+        source: { type: 'bundled', path: 'catalog/skills/jit-pack-source' },
+      }],
+    })
+    const jitProvider = createCatalogSkillProvider({ catalog: jitCatalog, ...roots })
+    const jitCandidate = await listedCandidate(jitProvider, jitSlug)
+    assert.equal(jitCandidate.path, undefined, 'uninstalled JIT candidate has no local path yet')
+    assert.equal(jitCandidate.resourceBase, undefined, 'uninstalled JIT candidate has no local resourceBase yet')
+    const jitDef = await jitProvider.get(jitCandidate, { cwd: undefined })
+    assert.ok(jitDef, 'JIT install must return a skill definition')
+    validateDefinition(jitDef)
+    const expectedJitDir = join(roots.home, 'skills', jitSlug)
+    assert.equal(jitDef.path, join(expectedJitDir, 'SKILL.md'))
+    assert.deepEqual(jitDef.resourceBase, { kind: 'directory', path: expectedJitDir })
+  } finally {
+    rmSync(roots.home, { recursive: true, force: true })
+  }
+})
+
+test('catalog provider prefers app.asar.unpacked physical path and falls back cleanly', async () => {
+  const roots = env()
+  try {
+    const slug = 'asar-fixture'
+    const asarPkgRoot = join(roots.home, 'app.asar', 'node_modules', 'omnimux-market')
+    const unpackedPkgRoot = join(roots.home, 'app.asar.unpacked', 'node_modules', 'omnimux-market')
+    const asarSkillDir = join(asarPkgRoot, 'catalog', 'skills', slug)
+    const unpackedSkillDir = join(unpackedPkgRoot, 'catalog', 'skills', slug)
+    mkdirSync(asarSkillDir, { recursive: true })
+    writeFileSync(join(asarSkillDir, 'SKILL.md'), '---\ndescription: ASAR fixture\n---\n\nASAR body.', 'utf8')
+
+    const catalog = parseCatalog({
+      schema: 1,
+      generated_at: '2026-12-23T00:00:00.000Z',
+      items: [{
+        id: slug,
+        tab: 'skills',
+        kind: 'skill',
+        title: 'ASAR Fixture',
+        summary: 'ASAR rewrite test.',
+        category: 'fixture',
+        skill: slug,
+        source: { type: 'bundled', path: `catalog/skills/${slug}` },
+      }],
+    })
+
+    // Without .asar.unpacked sibling: falls back cleanly to original path.
+    const fallbackProvider = createCatalogSkillProvider({
+      catalog,
+      home: roots.home,
+      packageRoot: asarPkgRoot,
+    })
+    const fallbackCandidate = await listedCandidate(fallbackProvider, slug)
+    assert.equal(fallbackCandidate.path, join(asarSkillDir, 'SKILL.md'))
+    assert.deepEqual(fallbackCandidate.resourceBase, { kind: 'directory', path: asarSkillDir })
+    const fallbackDef = await fallbackProvider.get(fallbackCandidate, { cwd: undefined })
+    assert.equal(fallbackDef.path, join(asarSkillDir, 'SKILL.md'))
+    assert.deepEqual(fallbackDef.resourceBase, { kind: 'directory', path: asarSkillDir })
+
+    // With .asar.unpacked sibling: prefers physical unpacked directory and file.
+    mkdirSync(join(unpackedSkillDir, 'references'), { recursive: true })
+    writeFileSync(join(unpackedSkillDir, 'SKILL.md'), '---\ndescription: Unpacked fixture\n---\n\nUnpacked body.', 'utf8')
+    writeFileSync(join(unpackedSkillDir, 'references', 'guide.md'), '# Guide\n', 'utf8')
+    const unpackedProvider = createCatalogSkillProvider({
+      catalog,
+      home: roots.home,
+      packageRoot: asarPkgRoot,
+    })
+    const unpackedCandidate = await listedCandidate(unpackedProvider, slug)
+    assert.equal(unpackedCandidate.path, join(unpackedSkillDir, 'SKILL.md'))
+    assert.deepEqual(unpackedCandidate.resourceBase, { kind: 'directory', path: unpackedSkillDir })
+    const unpackedDef = await unpackedProvider.get(unpackedCandidate, { cwd: undefined })
+    assert.equal(unpackedDef.path, join(unpackedSkillDir, 'SKILL.md'))
+    assert.deepEqual(unpackedDef.resourceBase, { kind: 'directory', path: unpackedSkillDir })
+    assert.ok(unpackedDef.content.includes('Unpacked body.'))
+  } finally {
+    rmSync(roots.home, { recursive: true, force: true })
+  }
+})
+
+test('catalog provider omits path and resourceBase when definition is absent', async () => {
+  const roots = env()
+  try {
+    const provider = createCatalogSkillProvider({ catalog: catalogWithMissingDefinition(), ...roots })
+    const candidate = await listedCandidate(provider, 'missing-definition-fixture')
+    validateCandidate(candidate, provider.name)
+    assert.equal(candidate.path, undefined)
+    assert.equal(candidate.resourceBase, undefined)
+    assert.equal(await provider.get(candidate, { cwd: undefined }), undefined)
+  } finally {
+    rmSync(roots.home, { recursive: true, force: true })
+  }
+})
+
+test('real bundled catalog skills all resolve to existing physical resourceBase directories', async () => {
+  const roots = env()
+  try {
+    const catalog = loadCatalog()
+    const provider = createCatalogSkillProvider({ catalog, home: roots.home })
+    const { candidates } = await provider.list({ cwd: undefined })
+    let verifiedCount = 0
+    for (const item of catalog.items) {
+      if (!item.skill || item.source?.type !== 'bundled') continue
+      const candidate = candidates.find((c) => c.name === item.skill)
+      if (!candidate) continue
+      validateCandidate(candidate, provider.name)
+      const def = await provider.get(candidate, { cwd: undefined })
+      if (!def) continue
+      validateDefinition(def)
+      assert.equal(def.resourceBase?.kind, 'directory', `${item.skill} must return directory resourceBase`)
+      assert.ok(def.path && existsSync(def.path), `${item.skill} path must exist`)
+      assert.ok(existsSync(join(def.resourceBase.path, 'SKILL.md')), `${item.skill} SKILL.md must exist under resourceBase.path`)
+      assert.ok(renderResourceHint(def).startsWith('Base directory for this skill: '))
+      verifiedCount += 1
+    }
+    assert.ok(verifiedCount >= 16, `expected >=16 bundled catalog skills verified, got ${verifiedCount}`)
+  } finally {
+    rmSync(roots.home, { recursive: true, force: true })
   }
 })
