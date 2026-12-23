@@ -46,7 +46,7 @@ export class WebGPUEffectsProcessor {
 
   // Uniform buffers
   private effectsUniformBuffer: GPUBuffer | null = null;
-  private blurUniformBuffer: GPUBuffer | null = null;
+  private blurUniformBuffers: [GPUBuffer, GPUBuffer] | null = null;
   private dimensionsBuffer: GPUBuffer | null = null;
 
   // Intermediate textures for ping-pong rendering
@@ -181,12 +181,20 @@ export class WebGPUEffectsProcessor {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
-    // Blur uniform buffer (16 bytes)
-    this.blurUniformBuffer = this.device.createBuffer({
-      label: "Blur Uniform Buffer",
-      size: 16,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
+    // Separate horizontal and vertical blur uniform buffers (16 bytes each)
+    // because both compute passes share one commandEncoder before queue.submit().
+    this.blurUniformBuffers = [
+      this.device.createBuffer({
+        label: "Blur Uniform Buffer (Horizontal)",
+        size: 16,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      }),
+      this.device.createBuffer({
+        label: "Blur Uniform Buffer (Vertical)",
+        size: 16,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      }),
+    ];
 
     // Dimensions buffer (16 bytes)
     this.dimensionsBuffer = this.device.createBuffer({
@@ -392,10 +400,10 @@ export class WebGPUEffectsProcessor {
     if (params.radius < 0.5) return;
 
     // Horizontal pass
-    this.applyBlurPass(commandEncoder, params, 1, 0);
+    this.applyBlurPass(commandEncoder, params, 1, 0, 0);
 
     // Vertical pass
-    this.applyBlurPass(commandEncoder, params, 0, 1);
+    this.applyBlurPass(commandEncoder, params, 0, 1, 1);
   }
 
   private applyBlurPass(
@@ -403,7 +411,9 @@ export class WebGPUEffectsProcessor {
     params: BlurParams,
     dirX: number,
     dirY: number,
+    passIndex: 0 | 1,
   ): void {
+    const uniformBuffer = this.blurUniformBuffers![passIndex];
     const uniformData = createBlurUniformsBuffer(
       params.radius,
       params.sigma ?? params.radius / 3,
@@ -411,7 +421,7 @@ export class WebGPUEffectsProcessor {
       dirY,
     );
     this.device.queue.writeBuffer(
-      this.blurUniformBuffer!,
+      uniformBuffer,
       0,
       uniformData.buffer as ArrayBuffer,
     );
@@ -425,7 +435,7 @@ export class WebGPUEffectsProcessor {
       entries: [
         { binding: 0, resource: inputTexture.createView() },
         { binding: 1, resource: outputTexture.createView() },
-        { binding: 2, resource: { buffer: this.blurUniformBuffer! } },
+        { binding: 2, resource: { buffer: uniformBuffer } },
         { binding: 3, resource: { buffer: this.dimensionsBuffer! } },
       ],
     });
@@ -518,11 +528,14 @@ export class WebGPUEffectsProcessor {
 
     // Destroy buffers
     this.effectsUniformBuffer?.destroy();
-    this.blurUniformBuffer?.destroy();
+    if (this.blurUniformBuffers) {
+      this.blurUniformBuffers[0].destroy();
+      this.blurUniformBuffers[1].destroy();
+    }
     this.dimensionsBuffer?.destroy();
 
     this.effectsUniformBuffer = null;
-    this.blurUniformBuffer = null;
+    this.blurUniformBuffers = null;
     this.dimensionsBuffer = null;
     this.effectsChangeCallbacks = [];
     this.lastEffectsHash.clear();

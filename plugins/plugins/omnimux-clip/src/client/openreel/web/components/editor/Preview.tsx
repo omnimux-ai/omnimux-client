@@ -1,5 +1,7 @@
 import { selectVoiceOverPlaybackMuted, useVoiceOverStore } from "../../services/voiceover/voiceover-recorder";
 import { clipNeedsFrameProcessing, preparePreviewFrame, renderOverlayLayerWithEffects } from "./preview/frame-processing";
+import { PlaybackFrameCursor } from "./preview/playback-frame-cursor";
+import { syncRendererDimensions, type RendererSize } from "./preview/renderer-resize";
 import { inputTransformForClip } from "./preview/clip-input-transform";
 import { usePhoneEditor } from "../../hooks/usePhoneEditor";
 import { MobilePreviewTransport } from "./mobile/MobilePreviewTransport";
@@ -1087,6 +1089,7 @@ export const Preview: React.FC = () => {
     }, useProjectStore.getState().getMediaItem(clip.mediaId)), []);
 
   const rendererRef = useRef<Renderer | null>(null);
+  const rendererSizeRef = useRef<RendererSize | null>(null);
   const rendererInitializedRef = useRef<boolean>(false);
   const motionRendererRef = useRef<MotionRenderer | null>(null);
   const motionAssetBitmapCacheRef = useRef<PreviewBitmapCache>(createBitmapCache(0.2));
@@ -1584,6 +1587,8 @@ export const Preview: React.FC = () => {
       ),
     [settings.width, settings.height, playbackQuality, memoryPolicy.previewScale],
   );
+  const previewResRef = useRef(previewRes);
+  previewResRef.current = previewRes;
 
   const previewFrameSize = useMemo(
     () => fitPreviewFrame(videoAreaSize, { width: programWidth, height: settings.height }, zoomLevel, phone),
@@ -1866,10 +1871,12 @@ export const Preview: React.FC = () => {
         const canvas = canvasRef.current;
         if (!canvas) return;
 
+        const initWidth = previewResRef.current.width || canvas.width;
+        const initHeight = previewResRef.current.height || canvas.height;
         const renderer = await factory.createRenderer({
           canvas,
-          width: canvas.width,
-          height: canvas.height,
+          width: initWidth,
+          height: initHeight,
           preferredRenderer:
             hardwareAcceleration && !gpuUnavailable && isWebGPUSupported() ? "webgpu" : "canvas2d",
         });
@@ -1880,6 +1887,12 @@ export const Preview: React.FC = () => {
         ownedRenderer = renderer;
 
         rendererRef.current = renderer;
+        rendererSizeRef.current = syncRendererDimensions(
+          renderer,
+          { width: initWidth, height: initHeight },
+          previewResRef.current.width,
+          previewResRef.current.height,
+        );
         rendererInitializedRef.current = true;
         setRendererType(renderer.type);
         registerProgramRenderer(() => rendererRef.current);
@@ -1894,6 +1907,12 @@ export const Preview: React.FC = () => {
             .then((success) => {
               if (disposed) return;
               if (success) {
+                rendererSizeRef.current = syncRendererDimensions(
+                  renderer,
+                  null,
+                  previewResRef.current.width,
+                  previewResRef.current.height,
+                );
                 // Same canvas, new device: paint the frame under the playhead again (it went black with the old device).
                 setRendererType(renderer.type);
                 requestPausedFrameRef.current(useTimelineStore.getState().playheadPosition);
@@ -1923,6 +1942,7 @@ export const Preview: React.FC = () => {
       if (ownedRenderer) release(ownedRenderer);
       if (rendererRef.current === ownedRenderer) {
         rendererRef.current = null;
+        rendererSizeRef.current = null;
         rendererInitializedRef.current = false;
       }
     };
@@ -1934,15 +1954,12 @@ export const Preview: React.FC = () => {
    * Update preview at 60fps when dragging to resize
    */
   useEffect(() => {
-    if (rendererRef.current && canvasRef.current) {
-      const canvas = canvasRef.current;
-      if (
-        canvas.width !== previewRes.width ||
-        canvas.height !== previewRes.height
-      ) {
-        rendererRef.current.resize(previewRes.width, previewRes.height);
-      }
-    }
+    rendererSizeRef.current = syncRendererDimensions(
+      rendererRef.current,
+      rendererSizeRef.current,
+      previewRes.width,
+      previewRes.height,
+    );
   }, [previewRes.width, previewRes.height]);
 
   const rateRef = useRef(playbackRate);
@@ -5303,9 +5320,15 @@ export const Preview: React.FC = () => {
             canvas.height = previewRes.height;
           }
 
-          const sink = nativeSource
+          const rawSink = nativeSource
             ? new NativeCanvasSink(nativeSource, { width: canvas.width, quality: "preview" })
-            : new CanvasSink(webTrack as InputVideoTrack, { poolSize: 3 });
+            : new CanvasSink(webTrack as InputVideoTrack, { poolSize: 4 });
+          const sink = new PlaybackFrameCursor(rawSink);
+          const origDispose = input[Symbol.dispose]?.bind(input);
+          input[Symbol.dispose] = () => {
+            sink.dispose();
+            origDispose?.();
+          };
 
           const speedEngine = getSpeedEngine();
           const clipLocalTime = Math.max(0, timelinePosition - clip.startTime);
@@ -5705,10 +5728,12 @@ export const Preview: React.FC = () => {
           return null;
         }
         setDecoderLimitHit(decoderLimitActive(decoderRefusalsRef.current, governor));
-        const sink = new CanvasSink(videoTrack, {
-          poolSize: 3,
-          ...(sinkSize ?? {}),
-        });
+        const sink = new PlaybackFrameCursor(
+          new CanvasSink(videoTrack, {
+            poolSize: 4,
+            ...(sinkSize ?? {}),
+          }),
+        );
 
         // The decoder's frame pool lives in the renderer and no JS counter reports it: count it in the memory
         // governor for as long as this layer's decoder is open (released with the input).
@@ -5718,6 +5743,7 @@ export const Preview: React.FC = () => {
         );
         const trackedInput: { [Symbol.dispose]?: () => void } = {
           [Symbol.dispose]: () => {
+            sink.dispose();
             releaseDecoder();
             input[Symbol.dispose]?.();
           },
