@@ -655,7 +655,7 @@ function copyRebuildCandidate(
     assertPhysicalDirectory(currentSnapshots, 'materialize snapshot root')
     assertPhysicalTree(currentSnapshots)
     for (const entry of readdirSync(currentSnapshots, { withFileTypes: true })) {
-      if (entry.name === 'plugins') continue
+      if (entry.name === 'plugins' || entry.name === '.materialize-source.json') continue
       cpSync(join(currentSnapshots, entry.name), join(candidateSnapshots, entry.name), {
         recursive: entry.isDirectory(),
         dereference: false,

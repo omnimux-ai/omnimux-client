@@ -615,6 +615,8 @@ describe('managed OmniMux Profile rebuild', () => {
       writePackage(join(profileDir, '.materialize-snapshots', 'plugins'), 'dsh-ui-kit', 'newer-kit')
       const sentinel = join(profileDir, '.materialize-snapshots', 'receipts', 'keep.json')
       writeJson(sentinel, { keep: true })
+      const provenance = join(profileDir, '.materialize-snapshots', '.materialize-source.json')
+      writeJson(provenance, { schemaVersion: 1, plugins: {} })
       const result = await rebuildManagedProfile({
         profileDir, presetDir, ownedPackages: OWNED, packedFiles: fakePackedFiles, materialize: fakeMaterialize,
       })
@@ -622,6 +624,7 @@ describe('managed OmniMux Profile rebuild', () => {
       expect(readFileSync(join(managedSourcePath(profileDir, 'plugin-a'), 'index.js'), 'utf8')).toContain('newer-synced')
       expect(createRequire(join(profileDir, 'package.json'))('plugin-a')).toBe('newer-synced')
       expect(JSON.parse(readFileSync(sentinel, 'utf8'))).toEqual({ keep: true })
+      expect(existsSync(provenance)).toBe(false)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

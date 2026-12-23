@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -41,7 +41,7 @@ test('Agent cannot use the bulk App kill/restart shortcut', () => {
   assert.match(result.stderr, /Agent 严禁通过此批量命令强杀或重启/)
 })
 
-test('desktop Dev restart uses the installed Dev bundle explicitly', () => {
+test('desktop Dev restart uses the installed Dev bundle explicitly', async () => {
   const fixture = mkdtempSync(join(tmpdir(), 'omnimux-dev-restart-'))
   try {
     const trace = join(fixture, 'argv')
@@ -79,6 +79,46 @@ test('desktop Dev restart uses the installed Dev bundle explicitly', () => {
     })
     assert.equal(locked.status, 1)
     assert.match(locked.stderr, /升级|operation\.lock/u)
+
+    // --wait waits out a short-lived active lock holder and succeeds.
+    const holder = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 250)'], { stdio: 'ignore' })
+    writeFileSync(
+      join(lockDir, 'operation.lock'),
+      `${JSON.stringify({
+        id: '99999999-9999-4999-8999-999999999998',
+        pid: holder.pid,
+        operation: 'Dev profile upgrade',
+        createdAt: new Date().toISOString(),
+      })}\n`,
+    )
+    const waited = await new Promise((resolve) => {
+      let stdout = ''
+      let stderr = ''
+      const child = spawn(process.execPath, [script, 'restart', 'dev', '--wait', '3'], {
+        cwd: root,
+        env: { ...baseEnv, OMNIMUX_LOCK_POLL_MS: '50' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      child.stdout.on('data', (chunk) => { stdout += chunk })
+      child.stderr.on('data', (chunk) => { stderr += chunk })
+      child.on('exit', (status) => resolve({ status, stdout, stderr }))
+    })
+    assert.equal(waited.status, 0, waited.stderr)
+    await new Promise((resolve) => (holder.exitCode !== null ? resolve() : holder.once('exit', resolve)))
+
+    // Symlinked lock fails immediately even with --wait.
+    rmSync(join(lockDir, 'operation.lock'), { force: true })
+    const decoy = join(fixture, 'decoy.lock')
+    writeFileSync(decoy, '{"id":"d","pid":9999999,"operation":"op","createdAt":"now"}\n')
+    symlinkSync(decoy, join(lockDir, 'operation.lock'))
+    const startUnsafe = Date.now()
+    const unsafe = spawnSync(process.execPath, [script, 'restart', 'dev', '--wait', '5'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...baseEnv, OMNIMUX_LOCK_POLL_MS: '50' },
+    })
+    assert.equal(unsafe.status, 1)
+    assert.ok(Date.now() - startUnsafe < 1500, 'symlinked lock must fail immediately without waiting')
   } finally { rmSync(fixture, { recursive: true, force: true }) }
 })
 

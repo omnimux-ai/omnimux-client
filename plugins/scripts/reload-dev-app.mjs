@@ -26,7 +26,7 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { inspectDevUpgradeLock } from './dev-upgrade-lock.mjs';
+import { inspectDevUpgradeLock, waitForDevUpgradeLockAsync } from './dev-upgrade-lock.mjs';
 import { launchApp } from './dev-launch-env.mjs';
 
 export { devLaunchEnv } from './dev-launch-env.mjs';
@@ -170,12 +170,22 @@ function requestGracefulQuit(run) {
  * 受控重启开发版实例。目标不可核实或存在并发占用时不做任何破坏性动作，只报告结果。
  * @param {{ run?: Function, probePort?: Function, sleep?: Function, port?: number,
  *   quitTimeoutMs?: number, readyTimeoutMs?: number, pollMs?: number,
- *   devHome?: string, inspectUpgradeLock?: () => { busy: boolean, detail?: string } }} [opts]
+ *   devHome?: string, waitLockMs?: number, waitLockPollMs?: number,
+ *   inspectUpgradeLock?: () => { busy: boolean, reason?: string, detail?: string } }} [opts]
  * @returns {Promise<{ restarted: boolean, reason?: string, detail?: string, waitedMs?: number }>}
  */
 export async function restartDevApp(opts = {}) {
   const checkLock = opts.inspectUpgradeLock ?? (() => inspectDevUpgradeLock({ devHome: opts.devHome }));
-  const lock = checkLock();
+  const waitLockMs = Number.isFinite(opts.waitLockMs) && opts.waitLockMs > 0 ? opts.waitLockMs : 0;
+  const lock = waitLockMs > 0
+    ? await waitForDevUpgradeLockAsync({
+      devHome: opts.devHome,
+      waitMs: waitLockMs,
+      pollMs: opts.waitLockPollMs,
+      sleep: opts.sleep,
+      inspect: checkLock,
+    })
+    : checkLock();
   if (lock.busy) {
     return {
       restarted: false,

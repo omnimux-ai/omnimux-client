@@ -71,6 +71,7 @@
     "lib/child-lifecycle.test.mjs",
     "lib/git-doc-tree.mjs",
     "lib/git-fixture-repo.mjs",
+    "lib/lock-wait-fixture.mjs",
     "lib/governance-registry.mjs",
     "lib/governance-registry.test.mjs",
     "lib/model-brand-display.mjs",

@@ -39,6 +39,19 @@ done
 TARGET_SELECTION=()
 PLUGINS=()
 ALPHA_PLUGINS=()
+is_non_negative_number() {
+  node -e 'const s = String(process.argv[1] ?? ""); const v = Number(s); process.exit(/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(s) && Number.isFinite(v) && Number.isFinite(v * 1000) && v >= 0 ? 0 : 1)' "${1:-}" 2>/dev/null
+}
+DEFAULT_LOCK_WAIT_SECONDS=900
+LOCK_WAIT_SECONDS=0
+if [ -n "${OMNIMUX_LOCK_WAIT_SECONDS:-}" ]; then
+  if is_non_negative_number "$OMNIMUX_LOCK_WAIT_SECONDS"; then
+    LOCK_WAIT_SECONDS="$OMNIMUX_LOCK_WAIT_SECONDS"
+  else
+    echo "❌ sync-stable: OMNIMUX_LOCK_WAIT_SECONDS 必须是非负十进制数。" >&2
+    exit 1
+  fi
+fi
 if ! alpha_plugins_output="$(node "$SCRIPT_ROOT/plugin-lifecycle.mjs" list-alpha-plugins)"; then
   echo "✗ 无法读取 Alpha 插件生命周期注册表，拒绝物化。" >&2
   exit 1
@@ -109,7 +122,26 @@ while [ $# -gt 0 ]; do
       else
         shift
       fi ;;
-    --skip-build)
+    --skip-build|--force)
+      shift ;;
+    --no-wait)
+      LOCK_WAIT_SECONDS=0
+      shift ;;
+    --wait)
+      if [ $# -ge 2 ] && is_non_negative_number "$2"; then
+        LOCK_WAIT_SECONDS="$2"
+        shift 2
+      else
+        LOCK_WAIT_SECONDS="$DEFAULT_LOCK_WAIT_SECONDS"
+        shift
+      fi ;;
+    --wait=*)
+      _wait_val="${1#--wait=}"
+      if ! is_non_negative_number "$_wait_val"; then
+        echo "❌ sync-stable: --wait 秒数无效（当前: ${_wait_val}）。" >&2
+        exit 1
+      fi
+      LOCK_WAIT_SECONDS="$_wait_val"
       shift ;;
     --*)
       # 忽略其他不认识的参数
@@ -182,11 +214,15 @@ for home_candidate in "${TARGET_HOMES[@]}"; do
   fi
 done
 
+LOCK_WAIT_ARGS=()
+if node -e 'const v = Number(process.argv[1]); process.exit(Number.isFinite(v) && v > 0 ? 0 : 1)' "$LOCK_WAIT_SECONDS" 2>/dev/null; then
+  LOCK_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
+fi
 if [ "${#PROFILES[@]}" -gt 0 ]; then
   lock_status=0
-  python3 "$SCRIPT_ROOT/profile-lock-archive.py" check-locks "${PROFILES[@]}" || lock_status=$?
+  python3 "$SCRIPT_ROOT/profile-lock-archive.py" check-locks ${LOCK_WAIT_ARGS[@]+"${LOCK_WAIT_ARGS[@]}"} "${PROFILES[@]}" || lock_status=$?
   if [ "$lock_status" -eq 10 ]; then
-    exec python3 "$SCRIPT_ROOT/profile-lock-archive.py" lock "${PROFILES[@]}" -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+    exec python3 "$SCRIPT_ROOT/profile-lock-archive.py" lock ${LOCK_WAIT_ARGS[@]+"${LOCK_WAIT_ARGS[@]}"} "${PROFILES[@]}" -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
   elif [ "$lock_status" -ne 0 ]; then
     exit 4
   fi

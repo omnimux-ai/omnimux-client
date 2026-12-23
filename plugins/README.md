@@ -62,7 +62,7 @@ OmniMux 自行编写的插件代码采用 **[AGPL-3.0](LICENSE)**，另附 [NOTI
 
 1. 在任务工作树运行受影响插件的静态检查和测试，完成代码审查。在隔离测试环境从真实入口走完本次变更的用户流程，记录待合入版本、验收项与实际结果。纯开发文档按文档验证项检查。
 2. 本地验收通过后，Agent 跟进 GitHub 必需检查并通过 PR 合入 `main`。必验项失败时，自行修复并复测。
-3. 合入后快进本地 `main`，保留已有的未提交改动。涉及已安装插件时，从对齐最新 `origin/main` 的干净检出进入 `app/`，执行 `corepack yarn omnimux:sync <插件名>`。若更新涉及 DSH 基座或内置侧栏，先按下文[升级共享 Dev](#重建并升级共享-macos-dev)，旧版应用无法通过新版插件的身份预检。物化预检自行准备临时 `DSH_HOME`。需要重新加载宿主时执行 `corepack yarn omnimux:restart dev`。
+3. 合入后快进本地 `main`，保留已有的未提交改动。涉及已安装插件时，从对齐最新 `origin/main` 的干净检出进入 `app/`，执行 `corepack yarn omnimux:sync --isolated --wait <插件名>`（默认等待上限 `900s`，目标 Profile 已包含当前 `origin/main` 且物理文件指纹一致时自动跳过重复构建与物化；如需强刷加 `--force`）。若更新涉及 DSH 基座或内置侧栏，先按下文[升级共享 Dev](#重建并升级共享-macos-dev)，旧版应用无法通过新版插件的身份预检。物化预检自行准备临时 `DSH_HOME`。需要重新加载宿主时执行 `corepack yarn omnimux:restart dev --wait`。
 4. 桌面 Bot 核对运行中的 Dev 与物化产物的指纹，重走受影响流程并记录结果。负责合并的 Agent 在原任务中跟到复核通过，保留证据后清理任务工作树。
 
 保存验收证据后，在主检出运行 `bash plugins/scripts/worktree.sh remove <任务名> --pr <编号>` 清理已压缩合并的任务。`ship <任务名> --pr <编号>` 使用同一套合入核对，同步和物化成功后再清理。PR 查询使用 Git 配置的目标远端仓库，实际合入提交须位于远端目标分支的第一父提交链上。
