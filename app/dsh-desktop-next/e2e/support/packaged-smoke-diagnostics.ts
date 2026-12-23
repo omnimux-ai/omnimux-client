@@ -20,6 +20,7 @@ export type PackagedSmokeFailureCategory =
   | 'runtime-oracle'
   | 'diagnostics-empty'
   | 'diagnostics-errors'
+  | 'host-shutdown'
   | 'scripted-gateway-unexpected'
   | 'stage-assertion'
   | 'stage-timeout'
@@ -123,10 +124,12 @@ export interface PackagedSmokeFailureDetail {
 }
 
 export interface HostExitSummary {
+  readonly progress?: Record<string, number | boolean>[]
   readonly exitCode?: number | null
   readonly signal?: 'SIGTERM' | 'SIGKILL' | null
   readonly expected?: boolean
   readonly acknowledged?: boolean
+  readonly escalated: boolean
   readonly startMs?: number
   readonly disposeMs?: number
   readonly completeMs?: number
@@ -141,9 +144,11 @@ export function summarizeHostExit(entries: DiagnosticsEntry[], mainPid: number):
   if (typeof run?.runId !== 'string' || !run.runId) return
   const ordered = entries.filter(e => e.runId === run.runId && Number.isSafeInteger(e.sequence))
     .sort((a, b) => a.sequence! - b.sequence!)
-  const exit = ordered.findLast(e => e.source === 'host.process' && e.event === 'exit')
-  if (!exit || !Number.isSafeInteger(exit.pid)) return
-  const events = ordered.filter(e => e.pid === exit.pid && e.sequence! <= exit.sequence!)
+  const spawn = ordered.findLast(e => e.source === 'host.process' && e.event === 'spawn')
+  if (!spawn || !Number.isSafeInteger(spawn.pid)) return
+  const events = ordered.filter(e => e.pid === spawn.pid && e.sequence! > spawn.sequence!)
+  const exit = events.find(e => e.source === 'host.process' && e.event === 'exit')
+  if (!exit) return
   const request = events.findLast(e => e.source === 'host.process' && e.event === 'shutdown.request')
   function sinceRequest(source: string, event: string, signal?: string): number | undefined {
     if (!request?.time) return
@@ -153,18 +158,36 @@ export function summarizeHostExit(entries: DiagnosticsEntry[], mainPid: number):
     return ms >= 0 && ms <= 60_000 ? ms : undefined
   }
   const { exitCode, signal, expected, acknowledged } = exit.fields ?? {}
+  const progress = events.filter(e => e.source === 'host' && e.event === 'shutdown.progress').slice(-6).map(e => {
+    const result: Record<string, number | boolean> = {}
+    for (const key of ['ms', 'busy', 'root', 'pending', 'leaves', 'tcp', 'fs', 'tls', 'child', 'timer',
+      'web', 'storage', 'hub', 'bundled', 'auth', 'loader', 'shell', 'bridge']) {
+      const v = e.fields?.[key]
+      if (typeof v === 'boolean' || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 60000)) result[key] = v
+    }
+    return result
+  })
   return {
+    ...(progress.length ? { progress } : {}),
     exitCode: exitCode === null || (typeof exitCode === 'number' && Number.isInteger(exitCode)
       && exitCode >= -2147483648 && exitCode <= 4294967295) ? exitCode : undefined,
     signal: signal === null || signal === 'SIGTERM' || signal === 'SIGKILL' ? signal : undefined,
     expected: typeof expected === 'boolean' ? expected : undefined,
     acknowledged: typeof acknowledged === 'boolean' ? acknowledged : undefined,
+    escalated: events.some(e => e.source === 'host.process' && e.event === 'shutdown.escalate'),
     startMs: sinceRequest('host', 'shutdown.start'),
     disposeMs: sinceRequest('host', 'shutdown.dispose'),
     completeMs: sinceRequest('host', 'shutdown.complete'),
     termMs: sinceRequest('host.process', 'shutdown.escalate', 'SIGTERM'),
     killMs: sinceRequest('host.process', 'shutdown.escalate', 'SIGKILL'),
     closeMs: sinceRequest('host.process', 'exit'),
+  }
+}
+
+export function assertCleanHostExit(exit: HostExitSummary | undefined, quitElapsedMs: number): void {
+  if (!exit?.expected || !exit.acknowledged || exit.exitCode !== 0 || exit.signal !== null
+    || exit.escalated || exit.closeMs === undefined) {
+    throw new PackagedSmokeFailureError('host-shutdown', { quitElapsedMs })
   }
 }
 

@@ -9,6 +9,7 @@ import { assertSandboxIsolation, buildIsolatedSandboxEnv, type GoldenSandbox } f
 import { attachRuntimeOracle, readDiagnosticsSummary, type DiagnosticsEntry, type RuntimeOracle, type RuntimeOracleOptions } from './runtime-oracle.ts'
 import {
   PackagedSmokeFailureError,
+  assertCleanHostExit,
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
   collectBestEffortCloseContext,
@@ -434,6 +435,7 @@ export async function launchPackagedWindowsApp(
             emptyPredicate: summary => summary.totalEntries === 0,
             quitElapsedMs: closeResult.quitElapsedMs,
           })
+          assertCleanHostExit(hostExit, closeResult.quitElapsedMs)
         }
       },
     }

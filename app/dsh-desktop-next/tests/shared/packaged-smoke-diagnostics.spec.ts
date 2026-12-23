@@ -5,6 +5,7 @@ import {
 } from '../../e2e/support/packaged-profile-smoke.ts'
 import {
   PackagedSmokeFailureError,
+  assertCleanHostExit,
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
   classifyConsoleError,
@@ -419,6 +420,28 @@ describe('packaged smoke diagnostics', () => {
 })
 
 describe('installed Host shutdown evidence', () => {
+  it('requires an acknowledged clean exit without escalation even if Electron exited normally', () => {
+    const clean = { exitCode: 0, signal: null, expected: true, acknowledged: true, escalated: false, closeMs: 0 }
+    expect(() => assertCleanHostExit(clean, 50)).not.toThrow()
+    for (const delta of [{ exitCode: 1 }, { signal: 'SIGTERM' as const }, { expected: false },
+      { acknowledged: false }, { escalated: true }, { closeMs: undefined }]) {
+      expect(() => assertCleanHostExit({ ...clean, ...delta }, 50)).toThrow(PackagedSmokeFailureError)
+    }
+    expect(() => assertCleanHostExit(undefined, 50)).toThrow(PackagedSmokeFailureError)
+  })
+
+  it('does not credit the prior process when the latest Host has no exit record', () => {
+    const rows = [
+      { source: 'electron', event: 'run.start', pid: 32 },
+      { source: 'host.process', event: 'spawn', pid: 40 },
+      { source: 'host.process', event: 'shutdown.request', pid: 40 },
+      { source: 'host.process', event: 'exit', pid: 40, fields: { expected: true, acknowledged: true, signal: null, exitCode: 0 } },
+      { source: 'host.process', event: 'spawn', pid: 40 },
+    ].map((row, index) => ({ runId: 'one', sequence: index + 1, time: new Date(1000 + index).toISOString(), ...row }))
+    expect(summarizeHostExit(rows.slice(0, -1), 32)?.acknowledged).toBe(true)
+    expect(summarizeHostExit(rows, 32)).toBeUndefined()
+  })
+
   it('selects the last Host in this launch and publishes only bounded timing and exit fields', () => {
     const row = (sequence: number, source: string, event: string, fields = {}) => ({
       runId: 'fixture-run', pid: 72, sequence, source, event, fields,
@@ -434,11 +457,12 @@ describe('installed Host shutdown evidence', () => {
       { ...row(9, 'host.process', 'exit', { exitCode: 0 }), runId: 'previous' },
     ]
     expect(summarizeHostExit([...log].reverse(), 32)).toEqual({
-      exitCode: null, signal: 'SIGTERM', expected: true, acknowledged: false,
+      exitCode: null, signal: 'SIGTERM', expected: true, acknowledged: false, escalated: true,
       startMs: 10, disposeMs: 20, termMs: 40, closeMs: 50,
     })
     expect(summarizeHostExit(log, 33)).toBeUndefined()
     const polluted = { exitCode: 'private', signal: 'private', expected: 'private', acknowledged: {} }
-    expect(summarizeHostExit([launch, row(2, 'host.process', 'exit', polluted)], 32)).toEqual({})
+    expect(summarizeHostExit([launch, row(2, 'host.process', 'spawn'), row(3, 'host.process', 'exit', polluted)], 32))
+      .toEqual({ escalated: false })
   })
 })
