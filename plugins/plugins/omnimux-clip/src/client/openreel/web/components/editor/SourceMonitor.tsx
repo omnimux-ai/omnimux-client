@@ -7,6 +7,7 @@ import { useTimelineStore } from "../../stores/timeline-store";
 import { useSourceMonitorStore } from "../../stores/source-monitor-store";
 import { keyboardShortcuts } from "../../services/keyboard-shortcuts";
 import { formatFrameTimecode } from "../../utils/frame-timecode";
+import { resolvePlaybackStart } from "../../utils/playback-loop";
 import {
   clearSourceMarks,
   goToSourceMark,
@@ -250,6 +251,14 @@ export function SourceMonitor() {
       el?.pause();
       return;
     }
+    if (rate > 0) {
+      const currentPos = store.getState().position;
+      const startPos = resolvePlaybackStart(currentPos, duration, null, frameRate);
+      if (startPos !== currentPos) {
+        store.getState().setPosition(startPos);
+        if (el) el.currentTime = startPos;
+      }
+    }
     const nativeForward = !!el && rate > 0;
     if (el) {
       if (nativeForward) {
@@ -281,7 +290,7 @@ export function SourceMonitor() {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [rate, duration, mediaId]);
+  }, [rate, duration, frameRate, mediaId]);
 
   // Stopped: park the element on the source playhead.
   useEffect(() => {

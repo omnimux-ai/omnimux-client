@@ -3,7 +3,12 @@ import type { PlaybackController, PlaybackEvent } from "@openreel/core";
 import { useTimelineStore, type PlaybackState } from "../stores/timeline-store";
 import { useEngineStore } from "../stores/engine-store";
 import { useProjectStore } from "../stores/project-store";
-import { resolvePlaybackLoop, resolvePlaybackStart, type PlaybackLoopRange } from "../utils/playback-loop";
+import {
+  resolvePlaybackEndPosition,
+  resolvePlaybackLoop,
+  resolvePlaybackStart,
+  type PlaybackLoopRange,
+} from "../utils/playback-loop";
 
 interface TrackAudibility {
   trackId: string;
@@ -71,8 +76,9 @@ export class PlaybackBridge {
     const wasPlaying = clock.isPlaying;
     const currentTime = wasPlaying ? clock.currentTime : state.playheadPosition;
     clock.setLoop(Boolean(loop), loop?.start ?? 0, loop?.end ?? 0);
+    const frameRate = useProjectStore.getState().project.settings.frameRate;
     if (state.playbackState === "playing" && !state.isScrubbing) {
-      const position = loop ? resolvePlaybackStart(currentTime, duration, loop) : currentTime;
+      const position = loop ? resolvePlaybackStart(currentTime, duration, loop, frameRate) : currentTime;
       if (wasPlaying || position !== state.playheadPosition) {
         // Reanchor the elapsed clock when changing a loop so disabling it
         // continues from the visible frame rather than the original raw time.
@@ -135,6 +141,21 @@ export class PlaybackBridge {
         case "ended":
           // Handle playback end
           sharedPlaybackGate.setReason("playback", false);
+          if (
+            !timelineStore.isScrubbing &&
+            !this.playbackController?.getIsScrubbing()
+          ) {
+            const projectState = useProjectStore.getState();
+            const duration = projectState.getTimelineDuration();
+            if (duration > 0) {
+              timelineStore.setPlayheadPosition(
+                resolvePlaybackEndPosition(
+                  duration,
+                  projectState.project.settings.frameRate,
+                ),
+              );
+            }
+          }
           timelineStore.pause();
           break;
 
@@ -195,6 +216,7 @@ export class PlaybackBridge {
             timelineStore.playheadPosition,
             duration,
             resolvePlaybackLoop(timelineStore, duration),
+            project.settings.frameRate,
           ) : timelineStore.playheadPosition;
 
           this.isUpdatingProject = true;
@@ -272,8 +294,9 @@ export class PlaybackBridge {
       const state = useTimelineStore.getState();
       const duration = useProjectStore.getState().getTimelineDuration();
       const loop = resolvePlaybackLoop(state, duration);
-      const position = resolvePlaybackStart(state.playheadPosition, duration, loop);
-      if (loop && position !== state.playheadPosition) await this.seek(position);
+      const frameRate = useProjectStore.getState().project.settings.frameRate;
+      const position = resolvePlaybackStart(state.playheadPosition, duration, loop, frameRate);
+      if (position !== state.playheadPosition) await this.seek(position);
       await this.playbackController.play();
     }
     useTimelineStore.getState().play();
@@ -312,10 +335,13 @@ export class PlaybackBridge {
    * Toggle between play and pause
    */
   async togglePlayback(): Promise<void> {
-    if (this.playbackController) {
-      await this.playbackController.togglePlayback();
+    const isPlaying = this.playbackController
+      ? this.playbackController.getState() === "playing"
+      : useTimelineStore.getState().playbackState === "playing";
+    if (isPlaying) {
+      this.pause();
     } else {
-      useTimelineStore.getState().togglePlayback();
+      await this.play();
     }
   }
 

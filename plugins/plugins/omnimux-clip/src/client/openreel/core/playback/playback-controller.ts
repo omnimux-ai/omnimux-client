@@ -136,20 +136,37 @@ export class PlaybackController {
     const previousState = this.state;
 
     if (clockState === "stopped") {
+      const endedNaturally = this.masterClock.ended;
+      const eventTime = endedNaturally ? this.masterClock.currentTime : 0;
       this.state = "stopped";
       this.stopAudioPlayback();
 
       if (previousState !== "stopped") {
-        this.emitEvent({
-          type: "stop",
-          time: 0,
-          state: this.state,
-        });
-        this.emitEvent({
-          type: "statechange",
-          time: 0,
-          state: this.state,
-        });
+        if (endedNaturally) {
+          // Emit statechange before ended so listeners translating ended into
+          // paused win cleanly over the stopped state transition.
+          this.emitEvent({
+            type: "statechange",
+            time: eventTime,
+            state: this.state,
+          });
+          this.emitEvent({
+            type: "ended",
+            time: eventTime,
+            state: this.state,
+          });
+        } else {
+          this.emitEvent({
+            type: "stop",
+            time: eventTime,
+            state: this.state,
+          });
+          this.emitEvent({
+            type: "statechange",
+            time: eventTime,
+            state: this.state,
+          });
+        }
       }
     }
   }
@@ -176,6 +193,7 @@ export class PlaybackController {
     this.project = project;
     this.state = "stopped";
     this.masterClock.setDuration(project.timeline.duration);
+    this.masterClock.setFrameRate(project.settings.frameRate);
     this.pruneAudioBuffers(project);
   }
 
@@ -224,7 +242,19 @@ export class PlaybackController {
     if (this.state === "playing") return;
 
     const duration = this.project.timeline.duration;
-    if (this.masterClock.currentTime >= duration) {
+    const rawFrameRate = this.project.settings.frameRate;
+    const safeFrameRate =
+      Number.isFinite(rawFrameRate) && rawFrameRate > 0
+        ? Math.min(240, rawFrameRate)
+        : 30;
+    const frameStep = 1 / safeFrameRate;
+    const endTolerance =
+      duration > 0 ? Math.min(frameStep, duration) + 1e-6 : 0;
+    if (
+      duration > 0 &&
+      (this.masterClock.ended ||
+        this.masterClock.currentTime >= duration - endTolerance)
+    ) {
       this.masterClock.seek(0);
     }
 
