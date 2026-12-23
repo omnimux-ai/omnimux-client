@@ -12,6 +12,7 @@ import {
 } from './media-detector.ts';
 import { Button } from 'dsh-ui-kit';
 import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store';
+import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 import type { ConversationAttachment, DraftFileUpload } from './types.ts';
 import { PromptSlotChips } from './PromptSlotChips.tsx';
 import { usePromptSlotEnhancer } from './usePromptSlotEnhancer.ts';
@@ -390,6 +391,31 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
     }
   }, [omnimuxAttachments, nativeAttachments, preview]);
 
+  const tryOpenFullscreenImage = useCallback((target: PreviewTarget | null, source = 'attachment'): boolean => {
+    if (!target || target.mediaKind !== 'image' || !target.src) return false;
+    const hasSideMeta = Boolean(
+      (target.details && target.details.length > 0)
+      || target.textContent
+      || (target.fileList && target.fileList.length > 0)
+      || target.audioSrc,
+    );
+    if (hasSideMeta) return false;
+    const mvStore = getGlobalMediaViewerStore();
+    if (typeof mvStore.hasFullscreenHost !== 'function' || !mvStore.hasFullscreenHost()) return false;
+    return mvStore.openFullscreenPreview({
+      item: {
+        id: target.attachmentId ? `att-${target.attachmentId}` : `att-src-${target.src}`,
+        url: target.src,
+        type: 'image',
+        status: 'completed',
+        title: target.alt || '图片',
+        ...(currentSessionId ? { sessionId: currentSessionId } : {}),
+      },
+      source,
+      sessionId: currentSessionId || null,
+    });
+  }, [currentSessionId]);
+
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const handleExternalPreview = (event: Event) => {
@@ -398,11 +424,14 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
       if (detail.sessionId && currentSessionId && detail.sessionId !== currentSessionId) {
         return;
       }
+      if (tryOpenFullscreenImage(detail.target, 'chat-attachment')) {
+        return;
+      }
       setPreview(detail.target);
     };
     window.addEventListener(PREVIEW_ATTACHMENT_EVENT, handleExternalPreview);
     return () => window.removeEventListener(PREVIEW_ATTACHMENT_EVENT, handleExternalPreview);
-  }, [currentSessionId]);
+  }, [currentSessionId, tryOpenFullscreenImage]);
 
   const handleClosePopover = useCallback((reason?: LinkPopoverCloseReason) => {
     setLinkPopover(null);
@@ -420,8 +449,10 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
 
   const handleOpenOmnimux = useCallback((attachment: ConversationAttachment) => {
     const target = resolveAttachmentPreviewTarget(attachment, 'draft');
-    if (target) setPreview(target);
-  }, []);
+    if (!target) return;
+    if (tryOpenFullscreenImage(target, 'composer-attachment')) return;
+    setPreview(target);
+  }, [tryOpenFullscreenImage]);
 
   const handleOpenNative = useCallback((attachment: NativeComposerAttachment) => {
     const normalized = normalizeAttachmentPreviewUrl(attachment.previewUrl);
@@ -434,14 +465,16 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
         previewUrl: normalized,
         duration: attachment.duration,
       }) === 'video';
-    setPreview({
+    const target: PreviewTarget = {
       src: normalized,
       alt: resolveNativeTitle(attachment),
       mediaKind: isVideo ? 'video' : 'image',
       attachmentId: attachment.id,
       source: 'draft',
-    });
-  }, []);
+    };
+    if (tryOpenFullscreenImage(target, 'composer-native-attachment')) return;
+    setPreview(target);
+  }, [tryOpenFullscreenImage]);
 
   const handleRemoveNative = useCallback((id: string) => {
     if (typeof nativeOnRemove === 'function') {

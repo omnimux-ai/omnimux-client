@@ -710,7 +710,7 @@ test('assistantMessageMediaEnhancer: property invariant across media counts, typ
           assert.deepEqual(
             openCalls,
             [{ tabId: 'omnimux:media-viewer', focus: 'split' }],
-            `Turn ${seq} (${triggerMode}) must open media-viewer in split focus`,
+            `Turn ${seq} (${triggerMode}) must open media-viewer in split focus when no fullscreen host is mounted`,
           );
           assert.equal(doc.documentElement.hasAttribute('data-omnimux-conversation-collapsed'), false);
           assert.deepEqual(collapseCalls, []);
@@ -722,6 +722,67 @@ test('assistantMessageMediaEnhancer: property invariant across media counts, typ
         }
       }
     }
+  }
+});
+
+test('image tail opens fullscreen preview when host is mounted while canvas pill and video stay split', async () => {
+  const store = getGlobalMediaViewerStore();
+  const unregister = store.registerFullscreenHost();
+  try {
+    const dom = new JSDOM(`
+      <!DOCTYPE html>
+      <html>
+        <body>
+          <div class="flowItem" data-chat-turn="901" data-chat-flow-kind="tool" hidden>
+            <img src="http://example.com/turn901-a.png" alt="A" />
+            <img src="http://example.com/turn901-b.png" alt="B" />
+          </div>
+          <div class="flowItem" data-chat-turn="901" data-chat-flow-kind="assistant-step">
+            <div class="bubble"><p>两张图片已生成</p></div>
+          </div>
+          <div class="flowItem" data-chat-turn="902" data-chat-flow-kind="tool" hidden>
+            <video src="http://example.com/turn902-v.mp4" title="V"></video>
+          </div>
+          <div class="flowItem" data-chat-turn="902" data-chat-flow-kind="assistant-step">
+            <div class="bubble"><p>视频已生成</p></div>
+          </div>
+        </body>
+      </html>
+    `);
+    const doc = dom.window.document;
+    const openCalls: any[] = [];
+    (dom.window as any).__omnimuxWorkbench = {
+      openWorkbench: async (opts: any) => {
+        openCalls.push(opts);
+        return true;
+      },
+    };
+
+    enhanceTurnMedia('901', Array.from(doc.querySelectorAll<HTMLElement>('[data-chat-turn="901"]')), doc);
+    enhanceTurnMedia('902', Array.from(doc.querySelectorAll<HTMLElement>('[data-chat-turn="902"]')), doc);
+
+    const imageMain = doc.querySelector('[data-omx-media-turn="901"] .omx-chat-media-tail__main') as HTMLElement;
+    const imagePill = doc.querySelector('[data-omx-media-turn="901"] .omx-chat-media-tail__canvas-btn') as HTMLElement;
+    const videoCard = doc.querySelector('[data-omx-media-turn="902"] .omx-chat-media-tail__card') as HTMLElement;
+
+    imageMain.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(openCalls.length, 0, 'Clicking image tail main stage must open fullscreen instead of sidebar');
+    assert.equal(store.getSnapshot().fullscreenPreview.open, true);
+    assert.equal(store.getSnapshot().fullscreenPreview.items.length, 2);
+
+    store.closeFullscreenPreview();
+    imagePill.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(openCalls, [{ tabId: 'omnimux:media-viewer', focus: 'split' }]);
+    assert.equal(store.getSnapshot().fullscreenPreview.open, false);
+
+    openCalls.length = 0;
+    videoCard.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(openCalls, [{ tabId: 'omnimux:media-viewer', focus: 'split' }]);
+  } finally {
+    unregister();
   }
 });
 

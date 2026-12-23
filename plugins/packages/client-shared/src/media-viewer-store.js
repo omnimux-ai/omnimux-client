@@ -129,6 +129,15 @@ export function createMediaViewerStore(initialState = {}) {
     generationTasks: initialState.generationTasks || [],
     isAnnotating: Boolean(initialState.isAnnotating),  // 是否处于打点评论状态
     annotationsByMediaId: initialAnnotations, // mediaId -> AnnotationItem[]
+    fullscreenPreview: {
+      open: false,
+      items: [],
+      activeId: null,
+      source: '',
+      sessionId: null,
+      hostCount: 0,
+      ...(initialState.fullscreenPreview || {}),
+    },
   };
 
   const listeners = new Set();
@@ -204,17 +213,198 @@ export function createMediaViewerStore(initialState = {}) {
 
     updateMedia(id, patch) {
       if (!id) return null;
-      const idx = state.mediaList.findIndex((m) => m.id === id);
-      if (idx < 0) return null;
-      const nextList = [...state.mediaList];
       const definedPatch = Object.fromEntries(Object.entries(patch || {}).filter(([, v]) => v !== undefined));
-      nextList[idx] = { ...nextList[idx], ...definedPatch };
+      const idx = state.mediaList.findIndex((m) => m.id === id);
+      const fpItems = state.fullscreenPreview?.items || [];
+      const fpIdx = fpItems.findIndex((m) => m && m.id === id);
+      if (idx < 0 && fpIdx < 0) return null;
+      let nextList = state.mediaList;
+      let updated = null;
+      if (idx >= 0) {
+        nextList = [...state.mediaList];
+        updated = { ...nextList[idx], ...definedPatch };
+        nextList[idx] = updated;
+      }
+      let nextFullscreen = state.fullscreenPreview;
+      if (fpIdx >= 0) {
+        const nextFpItems = [...fpItems];
+        const fpUpdated = { ...nextFpItems[fpIdx], ...definedPatch };
+        nextFpItems[fpIdx] = fpUpdated;
+        nextFullscreen = { ...state.fullscreenPreview, items: nextFpItems };
+        if (!updated) updated = fpUpdated;
+      }
       state = {
         ...state,
         mediaList: nextList,
+        fullscreenPreview: nextFullscreen,
       };
       notify();
-      return nextList[idx];
+      return updated;
+    },
+
+    registerFullscreenHost() {
+      state = {
+        ...state,
+        fullscreenPreview: {
+          ...state.fullscreenPreview,
+          hostCount: (state.fullscreenPreview?.hostCount || 0) + 1,
+        },
+      };
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const nextCount = Math.max(0, (state.fullscreenPreview?.hostCount || 0) - 1);
+        const shouldClose = nextCount === 0 && Boolean(state.fullscreenPreview?.open);
+        state = {
+          ...state,
+          fullscreenPreview: {
+            ...state.fullscreenPreview,
+            hostCount: nextCount,
+            ...(shouldClose
+              ? { open: false, items: [], activeId: null, source: '', sessionId: null }
+              : {}),
+          },
+        };
+        if (shouldClose) {
+          notify();
+        }
+      };
+    },
+
+    hasFullscreenHost() {
+      return (state.fullscreenPreview?.hostCount || 0) > 0;
+    },
+
+    openFullscreenPreview(payload = {}) {
+      const rawList = Array.isArray(payload.items) && payload.items.length > 0
+        ? payload.items
+        : (payload.item ? [payload.item] : []);
+      const normalized = [];
+      const seen = new Set();
+      for (const raw of rawList) {
+        if (!raw || typeof raw !== 'object') continue;
+        const url = typeof raw.url === 'string' ? raw.url.trim() : '';
+        const status = raw.status || 'completed';
+        if (!url && status !== 'generating' && status !== 'failed') continue;
+        const id = raw.id || (url ? `fp_${url}` : `fp_${Date.now()}_${normalized.length}`);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        normalized.push({
+          ...raw,
+          id,
+          url,
+          type: raw.type || 'image',
+          status,
+          title: raw.title || raw.name || '',
+          timestamp: raw.timestamp || Date.now(),
+        });
+      }
+      if (normalized.length === 0) return false;
+      const requestedId = payload.activeId || payload.item?.id;
+      const activeId = (requestedId && normalized.some((item) => item.id === requestedId))
+        ? requestedId
+        : normalized[0].id;
+      state = {
+        ...state,
+        fullscreenPreview: {
+          ...state.fullscreenPreview,
+          open: true,
+          items: normalized,
+          activeId,
+          source: typeof payload.source === 'string' ? payload.source : '',
+          sessionId: payload.sessionId ?? (composerSessionId && composerSessionId !== 'default' ? composerSessionId : null),
+        },
+      };
+      notify();
+      return true;
+    },
+
+    closeFullscreenPreview() {
+      const current = state.fullscreenPreview;
+      if (!current?.open && !state.isAnnotating) return;
+      const idsToClean = new Set();
+      if (current?.activeId) idsToClean.add(current.activeId);
+      if (Array.isArray(current?.items)) {
+        for (const item of current.items) {
+          if (item?.id) idsToClean.add(item.id);
+        }
+      }
+      let nextAnnotations = state.annotationsByMediaId;
+      let annotationsChanged = false;
+      for (const id of idsToClean) {
+        const list = nextAnnotations?.[id];
+        if (!Array.isArray(list)) continue;
+        const filtered = list.filter((a) => a.status === 'saved');
+        if (filtered.length !== list.length) {
+          if (!annotationsChanged) {
+            nextAnnotations = { ...nextAnnotations };
+            annotationsChanged = true;
+          }
+          nextAnnotations[id] = filtered;
+        }
+      }
+      state = {
+        ...state,
+        isAnnotating: false,
+        annotationsByMediaId: nextAnnotations,
+        fullscreenPreview: {
+          ...current,
+          open: false,
+          items: [],
+          activeId: null,
+          source: '',
+          sessionId: null,
+        },
+      };
+      notify();
+    },
+
+    setFullscreenActiveId(id) {
+      const current = state.fullscreenPreview;
+      if (!current?.open || !id || current.activeId === id) return;
+      if (!current.items.some((item) => item.id === id)) return;
+      state = {
+        ...state,
+        fullscreenPreview: {
+          ...current,
+          activeId: id,
+        },
+      };
+      notify();
+    },
+
+    appendFullscreenItem(item, { activate = true } = {}) {
+      if (!item || typeof item !== 'object') return null;
+      const current = state.fullscreenPreview;
+      if (!current?.open) return null;
+      const id = item.id || `fp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const entry = {
+        type: 'image',
+        status: 'completed',
+        url: '',
+        title: '',
+        timestamp: Date.now(),
+        ...item,
+        id,
+      };
+      const existingIdx = current.items.findIndex((it) => it.id === id);
+      const nextItems = [...current.items];
+      if (existingIdx >= 0) {
+        nextItems[existingIdx] = { ...nextItems[existingIdx], ...entry };
+      } else {
+        nextItems.push(entry);
+      }
+      state = {
+        ...state,
+        fullscreenPreview: {
+          ...current,
+          items: nextItems,
+          activeId: activate ? id : (current.activeId || id),
+        },
+      };
+      notify();
+      return existingIdx >= 0 ? nextItems[existingIdx] : entry;
     },
 
     getMediaList(targetSessionId) {

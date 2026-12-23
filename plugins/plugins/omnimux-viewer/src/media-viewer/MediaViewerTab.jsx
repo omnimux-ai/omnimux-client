@@ -10,7 +10,7 @@ import { syncImageCanvasStage } from './image-canvas-stage.js';
 
 import { serializeReferenceAssets, isAllowedReferenceUrl } from './media-slot.js';
 import { runGenerationTask, resumePendingGenerations, canRetryGeneration } from './generation-runner.js';
-import { describeGenerationFailure } from './generation-failure.js';
+import { materializeAssetFile, submitDirectMediaGeneration } from './direct-submit.js';
 import { isElementShown } from './prefill-claim.js';
 import { injectFlowAlignmentStyles } from './flow-alignment-styles.js';
 import { injectHighlightsLineageStyles } from './highlights-styles.js';
@@ -21,155 +21,7 @@ import { SessionHighlightsGallery } from './SessionHighlightsGallery.jsx';
 import { MediaLineageDrawer } from './MediaLineageDrawer.jsx';
 
 export const MEDIA_VIEWER_TAB_ID = 'omnimux:media-viewer';
-export { serializeReferenceAssets, isAllowedReferenceUrl };
-
-/**
- * 本地 File 预物化：对包含本地 file 且 url 为 blob: 或空的素材，使用 FileReader 异步转换为标准 Base64 Data URL 后再提交，
- * 确保经过 serializeReferenceAssets 时不被静默 drop，后端可稳定接收有效素材数据
- * @param {object} asset
- * @returns {Promise<object>}
- */
-const MAX_MATERIALIZE_FILE_SIZE = 5 * 1024 * 1024; // 5MB
-
-export async function materializeAssetFile(asset) {
-  if (!asset || typeof asset !== 'object') return asset;
-  const normalizeImageDataUrl = (rawUrl, fallbackMime, fallbackName) => {
-    if (typeof rawUrl !== 'string') return rawUrl;
-    if (!/^data:(?:application\/octet-stream)?;base64,/i.test(rawUrl)) return rawUrl;
-    let mime = typeof fallbackMime === 'string' ? fallbackMime.trim().toLowerCase() : '';
-    if (!mime && typeof fallbackName === 'string') {
-      const m = /\.([a-z0-9]+)(?:$|\?|#)/i.exec(fallbackName);
-      const ext = m ? `.${m[1].toLowerCase()}` : '';
-      const extMap = {
-        '.png': 'image/png',
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg',
-        '.webp': 'image/webp',
-        '.gif': 'image/gif',
-        '.bmp': 'image/bmp',
-        '.heic': 'image/heic',
-        '.heif': 'image/heif',
-        '.avif': 'image/avif',
-        '.tif': 'image/tiff',
-        '.tiff': 'image/tiff',
-      };
-      mime = extMap[ext] || '';
-    }
-    if (!/^image\/(?:png|jpeg|webp|gif|bmp|heic|heif|avif|tiff)$/i.test(mime)) return rawUrl;
-    return rawUrl.replace(/^data:(?:application\/octet-stream)?;base64,/i, `data:${mime};base64,`);
-  };
-  const isSafeLocalPath = (p) => {
-    if (typeof p !== 'string') return false;
-    const t = p.trim();
-    if (!t || /\0/.test(t) || /^(?:\/\/|\\\\)/.test(t)) return false;
-    return /^(?:\/(?!\/)|[A-Za-z]:[/\\])/.test(t);
-  };
-  const isBlobOrEmpty = !asset.url ||
-    (typeof asset.url === 'string' && asset.url.startsWith('blob:')) ||
-    (typeof asset.path === 'string' && asset.path.startsWith('blob:'));
-  // 仅对图片（asset.type === 'image'）且文件体积在合理阈值（≤5MB）内的素材执行 Base64 转换
-  const isEligible = asset.type === 'image' &&
-    (!asset.file?.size || asset.file.size <= MAX_MATERIALIZE_FILE_SIZE);
-  if (asset.file && isBlobOrEmpty && asset.type === 'image' && !isEligible) {
-    throw new Error('本地图片超过 5MB，请压缩后重试或先上传到资产库');
-  }
-  if (asset.file && isBlobOrEmpty && isEligible) {
-    try {
-      if (typeof FileReader !== 'undefined') {
-        const fileObj = (typeof Blob !== 'undefined' && asset.file instanceof Blob)
-          ? asset.file
-          : asset.file;
-        const rawDataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result);
-          reader.onerror = (err) => reject(err);
-          reader.readAsDataURL(fileObj);
-        });
-        const dataUrl = normalizeImageDataUrl(
-          rawDataUrl,
-          asset.mime || asset.file?.type,
-          asset.filename || asset.name || asset.title || asset.file?.name,
-        );
-        if (typeof dataUrl === 'string' && isAllowedReferenceUrl(dataUrl)) {
-          return {
-            ...asset,
-            url: dataUrl,
-            path: dataUrl,
-          };
-        }
-        throw new Error('本地图片格式暂不支持，请转换为 PNG/JPEG/WebP/GIF/BMP 后重试');
-      } else {
-        throw new Error('当前运行环境不支持本地图片解析，请先上传到资产库');
-      }
-    } catch (err) {
-      console.warn('[MediaViewerTab] Failed to materialize local file to base64 Data URL:', err);
-      if (err?.message === '本地图片格式暂不支持，请转换为 PNG/JPEG/WebP/GIF/BMP 后重试') {
-        throw err;
-      }
-      if (err?.message === '当前运行环境不支持本地图片解析，请先上传到资产库') {
-        throw err;
-      }
-      throw new Error('本地图片读取失败，请重试或先上传到资产库');
-    }
-  }
-  const urlStr = String(asset.url || asset.path || '');
-  const isLocalOriginUrl = urlStr.startsWith('/') ||
-    (typeof window !== 'undefined' && urlStr.startsWith(window.location?.origin || 'http://127.0.0.1:45120')) ||
-    urlStr.includes('/omnimux/assets/library/preview');
-  const isBackendStreamUrl = urlStr.startsWith('/omnimux-workflow/api/local-file?') ||
-    urlStr.startsWith('/api/local-file?') ||
-    urlStr.startsWith('/omnimux-viewer/asset?');
-
-  // 若为站内同源相对地址或本地预览地址（排除桌面 local-file 流式直通地址），由前端浏览器读取 Blob 并转 Base64；超 5MB 且带安全磁盘路径时升级流式直通
-  if (asset.type === 'image' && isLocalOriginUrl && !isBackendStreamUrl && !urlStr.startsWith('data:') && !urlStr.startsWith('blob:')) {
-    try {
-      if (typeof fetch === 'function' && typeof FileReader !== 'undefined') {
-        const resp = await fetch(urlStr);
-        if (!resp.ok) throw new Error('参考图片读取失败，请重新选择素材');
-        if (resp.ok) {
-          const blob = await resp.blob();
-          if (blob.size > MAX_MATERIALIZE_FILE_SIZE) {
-            if (isSafeLocalPath(asset.localPath)) {
-              const streamUrl = `/omnimux-workflow/api/local-file?path=${encodeURIComponent(asset.localPath.trim())}`;
-              return {
-                ...asset,
-                url: streamUrl,
-                path: streamUrl,
-              };
-            }
-            throw new Error('本地图片超过 5MB，请压缩后重试或先上传到资产库');
-          }
-          if (blob.size <= MAX_MATERIALIZE_FILE_SIZE) {
-            const rawDataUrl = await new Promise((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(reader.result);
-              reader.onerror = (err) => reject(err);
-              reader.readAsDataURL(blob);
-            });
-            const dataUrl = normalizeImageDataUrl(
-              rawDataUrl,
-              asset.mime || blob.type,
-              asset.filename || asset.name || asset.title,
-            );
-            if (typeof dataUrl === 'string' && isAllowedReferenceUrl(dataUrl)) {
-              return {
-                ...asset,
-                url: dataUrl,
-                path: dataUrl,
-              };
-            }
-          }
-        }
-      }
-      throw new Error('参考图片读取失败，请重新选择素材');
-    } catch (err) {
-      console.warn('[MediaViewerTab] Failed to materialize local asset URL to base64 Data URL:', err);
-      throw err;
-    }
-  }
-
-  return asset;
-}
+export { serializeReferenceAssets, isAllowedReferenceUrl, materializeAssetFile };
 
 /**
  * 失败任务卡（Issue #3011 文案白名单）：
@@ -463,91 +315,26 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleDirectSubmit = async ({ prompt, kind, operation, activeOperation, model, channel, params, assets, annotations, onAccepted, onRejected }) => {
-    // 张数（仅图像）：一次提交产出 batchCount 条同组任务记录与独立请求；
-    // 同 groupId 让时间线/缩略图栏把它们归并为同一批次。
-    const batchCount = kind === 'image'
-      ? Math.max(1, Math.min(4, Number.parseInt(params?.batch, 10) || 1))
-      : 1;
-    const groupId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const taskIds = Array.from({ length: batchCount }, (_, i) => `${groupId}:${i}`);
+  const handleDirectSubmit = async (payload) => submitDirectMediaGeneration({
+    store,
+    sessionId,
+    payload,
+    appendToFullscreen: false,
+  });
 
-    try {
-      const materializedAssets = Array.isArray(assets)
-        ? await Promise.all(assets.map(materializeAssetFile))
-        : assets;
-      // 传入 activeOperation：serializeReferenceAssets 会按当前契约 inputs 自愈真实槽位名，
-      // 消除 reference_image 与 reference_images 这类单复数不匹配导致的槽位错绑。
-      const serializedReferences = serializeReferenceAssets(materializedAssets, activeOperation);
-
-      // 提交所需参数随 media 项持久化，供失败重试与刷新续传复用
-      const request = {
-        prompt,
-        kind,
-        operation,
-        model,
-        channel,
-        aspectRatio: params?.aspectRatio,
-        resolution: params?.resolution,
-        duration: params?.duration,
-        sound: params?.hasSound,
-        sessionId,
-        references: serializedReferences,
-        annotations,
-      };
-
-      for (const taskId of taskIds) {
-        store.addMedia({
-          id: taskId,
-          sessionId,
-          groupId,
-          status: 'generating',
-          type: kind === 'video' ? 'video' : 'image',
-          prompt,
-          aspectRatio: params?.aspectRatio || '1:1',
-          title: prompt.slice(0, 30),
-          timestamp: Date.now(),
-          requestKey: taskId,
-          request,
-        });
-      }
-      store.setActiveId(taskIds[0]);
-      store.setGenerating(true, { prompt, model, status: 'running' });
-      onAccepted?.();
-
-      // 渠道选择与容灾唯一拥有者在服务端（resolveExecutionPlan + execute 分组容灾）；
-      // 客户端透传用户选择的渠道，不自行换道或按错误文本正则重试。
-      // 失败任务留在原位（status:'failed' + failure），不切走 activeId、不弹 toast。
-      await Promise.allSettled(taskIds.map((taskId) => runGenerationTask(taskId, { store })));
-    } catch (err) {
-      // 素材预物化等提交前置步骤失败：所有任务原位标失败，不切走不弹 toast
-      onRejected?.();
-      console.error('[MediaViewer] Direct generate failed:', err);
-      for (const taskId of taskIds) {
-        const item = (store.getSnapshot().mediaList || []).find((m) => m.id === taskId);
-        const failure = { ...describeGenerationFailure({ error: err?.message }), retryable: false };
-        if (!item) {
-          // 原素材仍在输入框：复用既有失败出口，不以缺素材的请求重放。
-          store.addMedia({
-            id: taskId, sessionId, groupId, status: 'failed',
-            type: kind === 'video' ? 'video' : 'image',
-            prompt, title: prompt.slice(0, 30),
-            aspectRatio: params?.aspectRatio || '1:1',
-            requestReplayable: false, failure,
-          });
-        } else if (item.status === 'generating') {
-          store.updateMedia(taskId, { status: 'failed', resuming: false, failure });
-        }
-      }
-      store.setActiveId(taskIds[0]);
-    } finally {
-      // 安全并发任务管理：仅当当前会话中没有其他正在生成的任务时才复位生成状态
-      const currentList = store.getSnapshot().mediaList || [];
-      if (!currentList.some((m) => m.status === 'generating')) {
-        store.setGenerating(false);
-      }
-    }
-  };
+  const handleOpenFullscreen = useCallback(() => {
+    if (!activeItem || activeItem.type === 'video' || !activeItem.url) return;
+    if (activeItem.status === 'generating' || activeItem.status === 'failed') return;
+    const imageItems = thumbnailsList.filter(
+      (item) => item && item.type !== 'video' && item.url && item.status !== 'generating' && item.status !== 'failed',
+    );
+    store.openFullscreenPreview({
+      items: imageItems.length > 0 ? imageItems : [activeItem],
+      activeId: activeItem.id,
+      source: 'media-viewer-tab',
+      sessionId: sessionId || null,
+    });
+  }, [activeItem, thumbnailsList, store, sessionId]);
 
   // 缩放平移与跨图记忆锁定引擎
   const [zoomScale, setZoomScale] = useState(1.0);
@@ -855,6 +642,22 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                 </button>
               ) : null}
               {lineageToggleButton}
+              <button // exempt-ui01: 全屏预览图标按钮
+                type="button"
+                className="omx-mv-btn omx-mv-btn--icon"
+                title={trText('mediaViewer.fullscreen.enter', '全屏预览')}
+                aria-label={trText('mediaViewer.fullscreen.enter', '全屏预览')}
+                disabled={!activeItem?.url || activeItem?.type === 'video' || activeItem?.status === 'generating' || activeItem?.status === 'failed'}
+                onClick={handleOpenFullscreen}
+                data-omx-fullscreen-preview="true"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polyline points="15 3 21 3 21 9" />
+                  <polyline points="9 21 3 21 3 15" />
+                  <line x1="21" y1="3" x2="14" y2="10" />
+                  <line x1="3" y1="21" x2="10" y2="14" />
+                </svg>
+              </button>
               <button // exempt-ui01: 外部打开按钮
                 type="button"
                 className="omx-mv-btn omx-mv-btn--icon"

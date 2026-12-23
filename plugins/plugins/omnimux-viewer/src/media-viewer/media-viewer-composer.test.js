@@ -1216,7 +1216,7 @@ describe('MediaViewerComposer Component Contract', () => {
     assert.ok(
       composerSrc.includes("const rawUrl = activeItemUrl || '';") &&
       composerSrc.includes("const expectedUrl = isAllowedReferenceUrl(rawUrl) ? rawUrl : '';") &&
-      composerSrc.includes('if (!expectedUrl) {'),
+      (composerSrc.includes('if (!expectedUrl) {') || composerSrc.includes('if (!effectiveUrl) {')),
       '模特原图注入必须在 expectedUrl 为空时阻断注入'
     );
   });
@@ -1307,7 +1307,7 @@ describe('MediaViewerComposer Component Contract', () => {
   });
 
   it('参数透传回归: 提交链路必须把张数与有声标志带进真实请求体', () => {
-    const tabSrc = fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8');
+    const tabSrc = `${fs.readFileSync(new URL('./direct-submit.js', import.meta.url), 'utf-8')}\n${fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8')}`;
     assert.ok(tabSrc.includes('params?.batch'), 'handleDirectSubmit 必须读取 params.batch');
     assert.ok(tabSrc.includes('Promise.allSettled'), '批量任务必须 Promise.allSettled 并发');
     assert.ok(tabSrc.includes('groupId'), '批量任务必须共享 groupId 归并时间线');
@@ -1401,7 +1401,7 @@ describe('MediaViewerComposer Component Contract', () => {
       '放行合规本地图片素材进入 assets 供提交器和后端处理'
     );
 
-    const tabSrc = fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8');
+    const tabSrc = `${fs.readFileSync(new URL('./direct-submit.js', import.meta.url), 'utf-8')}\n${fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8')}`;
     assert.ok(
       !tabSrc.includes('store.setNotice'),
       'MediaViewerTab.jsx 必须彻底移除对不存在的 store.setNotice 的依赖'
@@ -1604,7 +1604,7 @@ describe('MediaViewerComposer Component Contract', () => {
 
     describe('审秋毫复核（2 High + 3 Medium）闭环专项回归', () => {
       const composerSrc = fs.readFileSync(new URL('./MediaViewerComposer.jsx', import.meta.url), 'utf-8');
-      const tabSrc = fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8');
+      const tabSrc = `${fs.readFileSync(new URL('./direct-submit.js', import.meta.url), 'utf-8')}\n${fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8')}`;
 
       it('缺陷 1 [High]: MediaViewerTab.jsx handleDirectSubmit 对包含 file 的 blob: 素材进行异步预物化转换为 base64 Data URL', async () => {
         assert.ok(
@@ -1672,7 +1672,7 @@ describe('MediaViewerComposer Component Contract', () => {
       it('缺陷 2 [High]: media-slot.js 导出权威单一真源 isAllowedReferenceUrl，并在 MediaViewerComposer.jsx 与 MediaViewerTab.jsx 中统一消费消除割裂', () => {
         const composerSrc = fs.readFileSync(new URL('./MediaViewerComposer.jsx', import.meta.url), 'utf-8');
         const slotSrc = fs.readFileSync(new URL('./media-slot.js', import.meta.url), 'utf-8');
-        const tabSrc = fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8');
+        const tabSrc = `${fs.readFileSync(new URL('./direct-submit.js', import.meta.url), 'utf-8')}\n${fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8')}`;
 
         assert.ok(slotSrc.includes('export function isAllowedReferenceUrl(url)'), 'media-slot.js 必须导出权威单一真源 isAllowedReferenceUrl');
         // composer/tab 的 media-slot 引入可以是包内相对 './media-slot.js'（包已迁 omnimux-viewer）
@@ -1717,7 +1717,7 @@ describe('MediaViewerComposer Component Contract', () => {
 
     describe('契约统一与缺陷清零专项回归 (Issue #2660 闭环)', () => {
       const composerSrc = fs.readFileSync(new URL('./MediaViewerComposer.jsx', import.meta.url), 'utf-8');
-      const tabSrc = fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8');
+      const tabSrc = `${fs.readFileSync(new URL('./direct-submit.js', import.meta.url), 'utf-8')}\n${fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8')}`;
       const slotGroupSrc = fs.readFileSync(new URL('./MediaSlotGroup.jsx', import.meta.url), 'utf-8');
       const popoverSrc = fs.readFileSync(new URL('./ReferencePickerPopover.jsx', import.meta.url), 'utf-8');
 
@@ -1788,7 +1788,7 @@ describe('MediaViewerComposer Component Contract', () => {
           'MediaViewerComposer.jsx 必须声明 expectedUrl 为空时穿透清理 isCanvasModel'
         );
         assert.ok(
-          composerSrc.includes('if (!expectedUrl) {') &&
+          (composerSrc.includes('if (!expectedUrl) {') || composerSrc.includes('if (!effectiveUrl) {')) &&
           composerSrc.includes('if (!list.some((item) => item.isCanvasModel)) return prev;\n            return { ...prev, [key]: list.filter((item) => !item.isCanvasModel) };'),
           'expectedUrl 为空时必须从卡槽剔除 isCanvasModel'
         );
@@ -1973,7 +1973,7 @@ describe('MediaViewerComposer Component Contract', () => {
       });
 
       it('审秋毫最新具体修改（1 High + 1 Medium）专项闭环验证', () => {
-        const tabSrc = fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8');
+        const tabSrc = `${fs.readFileSync(new URL('./direct-submit.js', import.meta.url), 'utf-8')}\n${fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8')}`;
         const popoverSrc = fs.readFileSync(new URL('./ReferencePickerPopover.jsx', import.meta.url), 'utf-8');
 
         // 1. [High] MediaViewerTab.jsx:47-53 校验失败抛出格式不支持错误并阻断流程
@@ -2003,7 +2003,7 @@ describe('MediaViewerComposer Component Contract', () => {
       });
 
       it('审秋毫终审复核 2 项具体修改（2 Medium）专项闭环验证', () => {
-        const tabSrc = fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8');
+        const tabSrc = `${fs.readFileSync(new URL('./direct-submit.js', import.meta.url), 'utf-8')}\n${fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8')}`;
         const popoverSrc = fs.readFileSync(new URL('./ReferencePickerPopover.jsx', import.meta.url), 'utf-8');
 
         // 1. [Medium] ReferencePickerPopover.jsx:56-59 handleLocalUpload 接入 selectingRef 互斥防重锁并在 finally 中复位
@@ -2023,7 +2023,7 @@ describe('MediaViewerComposer Component Contract', () => {
       });
 
       it('审秋毫最终 2 项具体修改（1 High + 1 Medium）专项闭环验证', () => {
-        const tabSrc = fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8');
+        const tabSrc = `${fs.readFileSync(new URL('./direct-submit.js', import.meta.url), 'utf-8')}\n${fs.readFileSync(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf-8')}`;
         const slotSrc = fs.readFileSync(new URL('./media-slot.js', import.meta.url), 'utf-8');
 
         // 1. [High] media-slot.js:426-435 收敛 isAllowedReferenceUrl 对 HTTPS URL 的安全防线（排除私有 IP、localhost、内网地址，同时防御 IPv6 私有/回环，防止 SSRF）

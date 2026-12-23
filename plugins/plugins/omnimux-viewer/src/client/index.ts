@@ -28,6 +28,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import { ViewerCard, type ViewerCardInjected } from './ViewerCard.tsx'
 import { mountMediaViewerTab } from '../media-viewer/mount.js'
+import { mountFullscreenPreviewHost } from '../media-viewer/fullscreen-host.js'
 import { en, zh, type ViewerKey } from './locales.ts'
 import { TOOLVIEW_REGISTRATIONS } from './registration.ts'
 import { installViewerStyles } from './styles.ts'
@@ -143,6 +144,7 @@ export const name = 'omnimux-viewer'
  */
 export function apply(ctx: ClientContext): void {
   mountMediaViewerTab(ctx as unknown as Parameters<typeof mountMediaViewerTab>[0])
+  mountFullscreenPreviewHost(ctx as unknown as Parameters<typeof mountFullscreenPreviewHost>[0])
 
   installViewerStyles(ctx)
 

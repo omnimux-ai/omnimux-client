@@ -34,6 +34,16 @@ export type ViewerKey =
   | 'mediaViewer.meta.sourceChat' | 'mediaViewer.meta.sourceLocal'
   | 'mediaViewer.meta.type' | 'mediaViewer.meta.dimensions' | 'mediaViewer.meta.turn'
   | 'mediaViewer.share.export' | 'mediaViewer.share.empty'
+  | 'mediaViewer.fullscreen.dialog' | 'mediaViewer.fullscreen.enter'
+  | 'mediaViewer.fullscreen.fitWindow' | 'mediaViewer.fullscreen.zoom'
+  | 'mediaViewer.fullscreen.openOriginal' | 'mediaViewer.fullscreen.download'
+  | 'mediaViewer.fullscreen.openInTab' | 'mediaViewer.fullscreen.versions'
+  | 'mediaViewer.fullscreen.reload' | 'mediaViewer.fullscreen.toolbar'
+  | 'mediaViewer.fullscreen.annotate' | 'mediaViewer.fullscreen.addComment'
+  | 'mediaViewer.fullscreen.commentPlaceholder' | 'mediaViewer.fullscreen.commitComment'
+  | 'mediaViewer.fullscreen.clearComments' | 'mediaViewer.fullscreen.brush'
+  | 'mediaViewer.fullscreen.rect' | 'mediaViewer.fullscreen.undo'
+  | 'mediaViewer.fullscreen.clear' | 'mediaViewer.fullscreen.resetView'
 
 /** Simplified Chinese copy. */
 export const zh: Record<ViewerKey, string> = {
@@ -106,6 +116,26 @@ export const zh: Record<ViewerKey, string> = {
   'mediaViewer.meta.turn': '轮次',
   'mediaViewer.share.export': '导出分享页',
   'mediaViewer.share.empty': '当前会话暂无素材',
+  'mediaViewer.fullscreen.dialog': '全屏图片预览',
+  'mediaViewer.fullscreen.enter': '全屏预览',
+  'mediaViewer.fullscreen.fitWindow': '适应窗口',
+  'mediaViewer.fullscreen.zoom': '缩放比例',
+  'mediaViewer.fullscreen.openOriginal': '打开',
+  'mediaViewer.fullscreen.download': '下载原图',
+  'mediaViewer.fullscreen.openInTab': '在图像生成面板打开',
+  'mediaViewer.fullscreen.versions': '版本与图集',
+  'mediaViewer.fullscreen.reload': '重新加载',
+  'mediaViewer.fullscreen.toolbar': '图片编辑工具',
+  'mediaViewer.fullscreen.annotate': '标注',
+  'mediaViewer.fullscreen.addComment': '添加评论',
+  'mediaViewer.fullscreen.commentPlaceholder': '添加评论',
+  'mediaViewer.fullscreen.commitComment': '保存评论',
+  'mediaViewer.fullscreen.clearComments': '清空评论',
+  'mediaViewer.fullscreen.brush': '画笔',
+  'mediaViewer.fullscreen.rect': '框选',
+  'mediaViewer.fullscreen.undo': '撤销',
+  'mediaViewer.fullscreen.clear': '清空',
+  'mediaViewer.fullscreen.resetView': '还原视角',
 }
 
 /** English copy. */
@@ -179,4 +209,24 @@ export const en: Record<ViewerKey, string> = {
   'mediaViewer.meta.turn': 'Turn',
   'mediaViewer.share.export': 'Export share page',
   'mediaViewer.share.empty': 'No media assets in this session yet',
+  'mediaViewer.fullscreen.dialog': 'Fullscreen image preview',
+  'mediaViewer.fullscreen.enter': 'Fullscreen preview',
+  'mediaViewer.fullscreen.fitWindow': 'Fit window',
+  'mediaViewer.fullscreen.zoom': 'Zoom level',
+  'mediaViewer.fullscreen.openOriginal': 'Open',
+  'mediaViewer.fullscreen.download': 'Download image',
+  'mediaViewer.fullscreen.openInTab': 'Open in Image Generation',
+  'mediaViewer.fullscreen.versions': 'Versions and gallery',
+  'mediaViewer.fullscreen.reload': 'Reload',
+  'mediaViewer.fullscreen.toolbar': 'Image edit tools',
+  'mediaViewer.fullscreen.annotate': 'Annotate',
+  'mediaViewer.fullscreen.addComment': 'Add comment',
+  'mediaViewer.fullscreen.commentPlaceholder': 'Add a comment',
+  'mediaViewer.fullscreen.commitComment': 'Save comment',
+  'mediaViewer.fullscreen.clearComments': 'Clear comments',
+  'mediaViewer.fullscreen.brush': 'Brush',
+  'mediaViewer.fullscreen.rect': 'Box',
+  'mediaViewer.fullscreen.undo': 'Undo',
+  'mediaViewer.fullscreen.clear': 'Clear',
+  'mediaViewer.fullscreen.resetView': 'Reset view',
 }
