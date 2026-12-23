@@ -12,6 +12,7 @@ import {
   assertCleanAppExit,
   assertSanitizedDiagnostics,
   assertSanitizedRuntimeOracle,
+  classifyPackagedSmokeError,
   existingPackagedRuns,
   failPackagedLaunch,
   packagedDiagnostics,
@@ -168,8 +169,20 @@ export async function stopOwnedWindowsApp(
   page?: Page,
   onQuitElapsed?: (elapsedMs: number) => void,
 ): Promise<StopOwnedWindowsResult> {
+  const startedAt = Date.now()
+  let quitElapsedMs: number | undefined
+  const targets: string[] = []
+  function inventory() {
+    try { return ownedWindowsProcesses(appPath, tracked) } catch (error) {
+      throw new PackagedSmokeFailureError('process-inventory', {}, error)
+    }
+  }
+  function forceStop(pid: number, name: string) {
+    targets.push(name)
+    killOwnedWindowsTree(pid)
+  }
   try {
-    ownedWindowsProcesses(appPath, tracked)
+    inventory()
     const quitStartedAt = Date.now()
 
     if (!hasExited(child) && page && !page.isClosed()) {
@@ -177,14 +190,14 @@ export async function stopOwnedWindowsApp(
       void page.evaluate(() => window.desktopNext?.command({ type: 'quit' })).catch(() => {})
       await waitForMainExit(child, QUIT_GRACE_MS)
     }
-    const quitElapsedMs = Math.max(0, Date.now() - quitStartedAt)
+    quitElapsedMs = Math.max(0, Date.now() - quitStartedAt)
     onQuitElapsed?.(quitElapsedMs)
 
     // Retain descendants which are already reparented after the app exits.
-    let remaining = ownedWindowsProcesses(appPath, tracked)
+    let remaining = inventory()
     if (hasExited(child) && remaining.length > 0) {
       await delay(1_000)
-      remaining = ownedWindowsProcesses(appPath, tracked)
+      remaining = inventory()
     }
     if (remaining.length === 0 && hasExited(child)) {
       return { forced: false, quitElapsedMs, survivingProcessNames: [] }
@@ -192,18 +205,15 @@ export async function stopOwnedWindowsApp(
 
     // A helper can exit between the grace-period scan and the pre-kill inventory.
     // Count every termination attempt, even if the target exits before taskkill runs.
-    const targets: string[] = []
     if (child.pid && !hasExited(child)) {
-      targets.push('omnimux')
-      killOwnedWindowsTree(child.pid)
+      forceStop(child.pid, 'omnimux')
       await waitForMainExit(child, 3_000)
     }
-    for (const entry of ownedWindowsProcesses(appPath, tracked)) {
-      targets.push(entry.path ?? 'unknown')
-      killOwnedWindowsTree(entry.pid)
+    for (const entry of inventory()) {
+      forceStop(entry.pid, entry.path ?? 'unknown')
     }
     const survivingProcessNames = sanitizeSurvivingProcessNames(targets)
-    const stillRemaining = ownedWindowsProcesses(appPath, tracked)
+    const stillRemaining = inventory()
     if (!hasExited(child) || stillRemaining.length > 0) {
       const remainingNames = sanitizeSurvivingProcessNames(stillRemaining.map(entry => entry.path ?? 'unknown'))
       throw new PackagedSmokeFailureError('process-survived', {
@@ -216,10 +226,16 @@ export async function stopOwnedWindowsApp(
   } catch (error) {
     if (child.pid && !hasExited(child)) {
       // A live ChildProcess handle identifies the launch root when process inventory fails.
-      killOwnedWindowsTree(child.pid)
+      forceStop(child.pid, 'omnimux')
       await waitForMainExit(child, 3_000)
     }
-    throw error
+    const detail = classifyPackagedSmokeError(error)
+    throw new PackagedSmokeFailureError(detail.category, {
+      ...detail,
+      exitCode: child.exitCode,
+      quitElapsedMs: quitElapsedMs ?? Math.max(0, Date.now() - startedAt),
+      forcedProcessNames: sanitizeSurvivingProcessNames(targets),
+    }, error)
   } finally {
     const closing = browser?.close().catch(() => {})
     if (closing) await Promise.race([closing, delay(2_000, undefined, { ref: false })])

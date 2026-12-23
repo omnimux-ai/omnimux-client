@@ -68,7 +68,9 @@ it('retains a main process termination even when its entire tree disappears', as
 it('rejects a surviving helper and missing process inventories', async () => {
   const { child } = fixture([[main, helper], [helper], [helper], [helper], [helper]])
   await expect(stopOwnedWindowsApp(child, app, new Map())).rejects.toThrow('process-survived')
-  await expect(stopOwnedWindowsApp(child, app, new Map())).rejects.toThrow('Unable to inventory')
+  await expect(stopOwnedWindowsApp(child, app, new Map())).rejects.toMatchObject({
+    detail: { category: 'process-inventory', forcedProcessNames: [], exitCode: 0 },
+  })
 })
 
 it('does not target a new process reusing a helper PID', async () => {
@@ -139,5 +141,28 @@ it.each([0, 7])('records the main exit code %i even when a helper survives clean
   Object.assign(child, { exitCode })
   await expect(stopOwnedWindowsApp(child, app, new Map())).rejects.toMatchObject({
     detail: { category: 'process-survived', survivingProcessNames: ['conhost'], exitCode },
+  })
+})
+
+it.each([false, true])('reports a forced stop on failed initial Windows inventory (launch=%s)', async launching => {
+  const { child, killed } = fixture([], true)
+  const stop = () => stopOwnedWindowsApp(child, app, new Map())
+  const failure = launching
+    ? await failPackagedLaunch(new PackagedSmokeFailureError('launch-cdp'), child, {}, stop).catch(classifyPackagedSmokeError)
+    : await stop().catch(classifyPackagedSmokeError)
+  expect(killed).toEqual([main.pid])
+  expect(failure).toMatchObject({
+    ...(launching ? { category: 'launch-cdp', cleanupCategory: 'process-inventory' } : { category: 'process-inventory' }),
+    forcedProcessNames: ['omnimux'], exitCode: 1, quitElapsedMs: expect.any(Number),
+  })
+  expect(JSON.stringify(failure)).not.toContain('inventory owned')
+})
+
+it('retains prior termination attempts when the final Windows inventory is unavailable', async () => {
+  const { child, killed } = fixture([[main, helper], [helper], [helper], [helper]])
+  const failure = await stopOwnedWindowsApp(child, app, new Map()).catch(classifyPackagedSmokeError)
+  expect(killed).toEqual([helper.pid])
+  expect(failure).toMatchObject({
+    category: 'process-inventory', forcedProcessNames: ['conhost'], exitCode: 0, quitElapsedMs: expect.any(Number),
   })
 })

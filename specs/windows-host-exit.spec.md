@@ -136,3 +136,11 @@ Windows 首次正常退出时，桌面程序返回成功，Host 却报告异常�
 - 属性用例：`app/dsh-desktop-next/tests/shared/packaged-windows-exit.spec.ts`
 - 撤回后失败：在 2b81e04b5 运行 `corepack yarn vitest run tests/shared/packaged-windows-exit.spec.ts`，两次残留报告都缺少主进程退出码，2 项失败、10 项通过。
 - 恢复后通过：相同清单和命令，12 项通过。macOS 两个残留分支也保留退出码，未在原生机器上强制制造残留。
+
+### Windows 进程清点本身失败
+
+- 输入范围：首次清点时主进程仍在运行或已结束，启动失败也需清理，或已尝试终止辅助进程而末次清点失败。
+- 性质：清点失败始终拒绝通过。报告以 `process-inventory` 标明失败原因，`forcedProcessNames` 仅记录尝试终止的进程类型，空数组表示未尝试。保留退出码和耗时，启动阶段有原始失败时同时保留启动分类。进程号、路径和原始命令输出不进入报告。
+- 属性用例：`app/dsh-desktop-next/tests/shared/packaged-windows-exit.spec.ts`
+- 撤回后失败：在 12f9ba817 上运行 `corepack yarn vitest run tests/shared/packaged-windows-exit.spec.ts`，首次清点及最终清点错误均报告 unknown，3 项失败、12 项通过。
+- 恢复后通过：固定模拟进程清单和命令返回，Windows 退出测试 15 项及脱敏报告测试 22 项通过。未中断真实机器的系统清点工具。

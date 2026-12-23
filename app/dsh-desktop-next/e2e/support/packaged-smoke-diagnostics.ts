@@ -20,6 +20,7 @@ export type PackagedSmokeFailureCategory =
   | 'launch-cdp'
   | 'launch-renderer'
   | 'forced-cleanup'
+  | 'process-inventory'
   | 'process-survived'
   | 'nonzero-exit'
   | 'orphan-processes'
@@ -121,6 +122,7 @@ export interface PackagedSmokeFailureDetail {
   readonly category: PackagedSmokeFailureCategory
   readonly exitCode?: number | null
   readonly quitElapsedMs?: number
+  readonly forcedProcessNames?: string[]
   readonly survivingProcessNames?: string[]
   readonly orphanProcessNames?: string[]
   readonly diagnosticsTotalEntries?: number
@@ -627,6 +629,7 @@ export function classifyPackagedSmokeError(error: unknown, depth = 0): PackagedS
       return {
         exitCode: secondary.exitCode,
         quitElapsedMs: secondary.quitElapsedMs,
+        forcedProcessNames: secondary.forcedProcessNames,
         survivingProcessNames: secondary.survivingProcessNames,
         orphanProcessNames: secondary.orphanProcessNames,
         ...primary,
@@ -654,6 +657,9 @@ export function formatSanitizedFailureSummary(detail: PackagedSmokeFailureDetail
   }
   if (detail.quitElapsedMs !== undefined) {
     parts.push(`quitElapsedMs=${String(Math.round(detail.quitElapsedMs))}`)
+  }
+  if (detail.forcedProcessNames?.length) {
+    parts.push(`forced=[${detail.forcedProcessNames.join(',')}]`)
   }
   if (detail.survivingProcessNames && detail.survivingProcessNames.length > 0) {
     parts.push(`procs=[${detail.survivingProcessNames.join(',')}]`)
