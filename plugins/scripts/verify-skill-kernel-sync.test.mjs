@@ -16,7 +16,7 @@ afterEach(() => {
 test('verify-skill-kernel-sync: repository kernel-checksums.json passes offline verification', () => {
   const res = verifyLocalChecksums()
   assert.equal(res.ok, true, res.errors.join('\n'))
-  assert.ok(res.checkedFiles >= 9, `expected >= 9 tracked kernel files, got ${res.checkedFiles}`)
+  assert.ok(res.checkedFiles >= 43, `expected >= 43 tracked kernel files, got ${res.checkedFiles}`)
 })
 
 test('verify-skill-kernel-sync: detects local hash drift, missing files, unsafe paths, and cross-repo drift', () => {

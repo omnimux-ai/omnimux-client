@@ -10,7 +10,7 @@
       "version": "0.1.15",
       "path": "plugins/plugins/omnimux",
       "spec": "link:../../plugins/plugins/omnimux",
-      "contentHash": "sha256:8c635441108f65a90dac2f7ba8787afc0ac10d79ee68b4c6d1d7d81bde7575b1"
+      "contentHash": "sha256:6366dd219a043504f5f673576487b3b69321500fdc1548128d26371dcfa615de"
     },
     {
       "name": "omnimux-analytics",
@@ -66,7 +66,7 @@
       "version": "0.2.13-omni.9",
       "path": "plugins/plugins/omnimux-market",
       "spec": "link:../../plugins/plugins/omnimux-market",
-      "contentHash": "sha256:383cf8da6e8afdda7fad9b9d41d5fad015394fabbd3d1a6c34fc96211220ae6a"
+      "contentHash": "sha256:584bdb978d2466c975414a10ff48c42f9b6e1d50abe02f23e66750b9ea00d162"
     },
     {
       "name": "omnimux-products",

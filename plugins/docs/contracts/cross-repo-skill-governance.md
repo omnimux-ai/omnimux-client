@@ -25,7 +25,7 @@
 | --- | --- | --- |
 | **Phase 0** | 当前已实现 | 固化 77 项四象限登记表；落地 `preset-shelf.json` + `generate-preset-skills.mjs`（补齐 `app-social-video`、`ugc-ad-replicate`、`viral-slideshow-replicate`、`short-drama-selling`、`clip-craft` 共 38 项默认预设）；更新 `skill-finder/SKILL.md`；下线冗余 `ugc-unboxing-hook`；补齐 `domains.js` 工具域映射 |
 | **Phase 1** | 当前已实现 | 落地跨仓 `kernel-checksums.json` + `verify-skill-kernel-sync.mjs`；完成样板 A（`app-social-video` 桌面真源 → 网关 CLI 薄壳）与样板 B（G1 `replicate-viral-video` ↔ `recreate-viral-video` 共享内核合并对齐） |
-| **Phase 2** | Wave 2A 已实现 / Wave 2B 规划中 | Wave 2A 完成 G2–G9 剩余重叠项的共享方法论内核与 `canonicalId`/`replacedBy` 对齐、`verify-skill-kernel-sync.mjs` 的 `localRoot` 白名单与路径加固、以及 `omnimux-ecom-platform-rules` 与 1D 调研方法论反哺 `omnimux-research/references/`；Wave 2B 规划引入网关独占的 5 个通用视觉内核（`social-card`、`multi-angle-product-image`、`a-plus-content`、`image-recreation`、`infographic`） |
+| **Phase 2** | 当前已实现 | Wave 2A 完成 G2–G9 剩余重叠项的共享方法论内核与 `canonicalId`/`replacedBy` 对齐、`verify-skill-kernel-sync.mjs` 的 `localRoot` 白名单与路径加固、以及 `omnimux-ecom-platform-rules` 与 1D 调研方法论反哺 `omnimux-research/references/`；Wave 2B 引入网关独占的 5 个通用视觉内核（`social-card` 纯文本内核、`multi-angle-product-image`、`a-plus-content`、`image-recreation`、`infographic`），双仓共 15 个共享内核（43 份文件）通过 SHA-256 双向对账 |
 
 ## 4. 四象限规模对账
 
