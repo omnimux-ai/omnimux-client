@@ -1,6 +1,6 @@
 ---
 name: replicate-viral-video
-description: 基于爆款参考视频或创作意图执行五维深度解构、切点与词级对齐、多模态素材生成或工作流画布编排，并在 OmniMux Clip 中装配为可微调与可套拍的成片工程（Viral Video Replication）。
+description: 基于爆款参考视频或创作意图执行五维深度解构、11 类制作方式分流、换主体动作适配、切点与词级对齐、多模态素材生成或工作流画布编排，并在 OmniMux Clip 中装配为可微调与可套拍的成片工程（Viral Video Replication）。
 ---
 
 # 爆款视频全链路复刻（Viral Video Replication）
@@ -13,7 +13,7 @@ description: 基于爆款参考视频或创作意图执行五维深度解构、�
 
 | 技能 | 定位与分工 |
 | --- | --- |
-| `replicate-viral-video`（本技能） | 顶层爆款复刻总协调：拆解参考视频、制定分镜复刻计划、分流各镜头制作路线并交付 Clip 成片 |
+| `replicate-viral-video`（本技能） | 顶层爆款复刻总协调：拆解参考视频、判定 11 类制作方式、规划生成单元并交付 Clip 成片 |
 | `ugc-ad-replicate` | 真人口播带货与数字人对口型专项：统一母带配音、角色三视图锁定与单镜上限重拍 |
 | `clip-recreate` | `omnimux-clip` 底层时间轴重建、OpenReel 图形/包装模板与 `omnimux.replication-recipe/v0.1` 配方标准 |
 | `clip-motion-code` | 数据图表、UI 交互演示与 Three.js 轻 3D 等代码级满屏动效镜头渲染与热替换 |
@@ -25,10 +25,11 @@ description: 基于爆款参考视频或创作意图执行五维深度解构、�
 | 文件 | 何时读取 |
 | --- | --- |
 | [references/kernel-methodology.md](references/kernel-methodology.md) | 跨端共享内核：5 级参考证据等级、五维结构拆解、A/B/C/D 适配分级与原创合规矩阵 |
-| `references/01-deconstruct-and-brief.md` | 阶段一：参考视频五维解构、真实切点与词级时间线提取、商品真源核对 |
-| `references/02-route-and-asset-plan.md` | 阶段二至三：镜头分流（口播/空镜/代码动效/实拍）、Workflow 画布编排与生前确认 |
-| `references/03-clip-assembly-and-qa.md` | 阶段四至五：Clip 多轨装配、诊断清零、双帧视觉对照与确认导出 |
-| `references/04-batch-and-recipes.md` | 收尾复用：沉淀复刻配方、资产库入库与多商品批量套拍队列 |
+| [references/01-deconstruct-and-brief.md](references/01-deconstruct-and-brief.md) | 阶段一：五维解构、11 类制作方式判定、包装层台词锚点、换主体动作适配 `adapt` 与真源核对 |
+| [references/02-route-and-asset-plan.md](references/02-route-and-asset-plan.md) | 阶段二至三：6 路由分流（含 `video_depth` 动作驱动与静图推拉）、首帧重绘、`generationUnits` 合批与生前确认 |
+| [references/03-clip-assembly-and-qa.md](references/03-clip-assembly-and-qa.md) | 阶段四至五：Clip 多轨装配、1.0x 自然裁切与接力接缝控制、诊断清零与双帧对照导出 |
+| [references/04-batch-and-recipes.md](references/04-batch-and-recipes.md) | 收尾复用：沉淀复刻配方、资产库入库与多商品批量套拍队列 |
+| [references/05-model-prompt-lint.md](references/05-model-prompt-lint.md) | 阶段二预检：关键帧去字卫生、Seedance/Kling/Veo/Runway 提示词方言规则与离散蒙太奇防护 |
 | `schemas/video-replication-plan.schema.json` | 编写 `<work_dir>/video-replication-plan.json` 时的字段结构契约 |
 | `scripts/validate_video_replication_plan.mjs` | 生图/生视频前强制执行的零依赖 CLI 预检门禁 |
 
@@ -38,26 +39,27 @@ description: 基于爆款参考视频或创作意图执行五维深度解构、�
 
 | 阶段 | 已注册工具 | 核心用途与约束 |
 | --- | --- | --- |
-| 参考与真源读取 | `inspiration_get`, `inspiration_search`, `video_analyze`, `video_process`, `video_reverse_prompt`, `omnimux_speech_to_text`, `products_get`, `products_read_media`, `assets_list`, `assets_search`, `assets_get` | `video_process` 仅通过其子能力完成 `media_metadata`、`video_scene_detect`、`video_thumbnail_extract`、`video_trim` 与 `audio_extract`；口播词级时间戳传 `response_format: "verbose_json"` |
-| 模型与素材生成 | `omnimux_models_list`, `omnimux_image_submit`, `omnimux_video_submit`, `omnimux_audio_voices`, `omnimux_audio_submit` | 视频参考生片须先核对模型 `totalMaxDurationSec`，超限先裁切再传 `operation: "video_multi_ref"` |
+| 参考与真源读取 | `inspiration_get`, `inspiration_search`, `video_analyze`, `video_process`, `video_depth`, `video_reverse_prompt`, `omnimux_speech_to_text`, `products_get`, `products_read_media`, `assets_list`, `assets_search`, `assets_get` | `video_process` 仅通过其子能力完成 `media_metadata`、`video_scene_detect`、`video_thumbnail_extract`、`video_trim` 与 `audio_extract`；大幅动作背景杂乱时用 `video_depth` 生成深度图驱动；口播词级时间戳传 `response_format: "verbose_json"` |
+| 模型与素材生成 | `omnimux_models_list`, `omnimux_image_submit`, `omnimux_video_submit`, `omnimux_audio_voices`, `omnimux_audio_submit` | 模型上限以 `omnimux_models_list` 返回的 `totalMaxDurationSec` 为准；换主体先用 `omnimux_image_submit` 重绘无字幕首帧再送视频模型 |
 | 画布编排（可选） | `workflow_create`, `workflow_node_add`, `workflow_node_update`, `workflow_connect`, `workflow_run`, `workflow_snapshot` | 多镜头依赖拓扑与并发批次调度时在无限画布落地 |
 | 剪辑、动效与配方 | `clip_list`, `clip_create`, `clip_get`, `clip_templates`, `clip_edit`, `clip_motion_clip`, `clip_look_media`, `clip_note_media`, `clip_analyze`, `clip_diagnostics`, `clip_snapshot`, `clip_export`, `clip_recipes`, `clip_recipe_save`, `clip_recipe_export`, `clip_recipe_batch` | `clip_export` 必须经诊断清零、双帧核验并传 `confirm: true`；成品入库用 `assets_create` |
 
 ## 4. 五阶段标准复刻闭环
 
-1. **参考解构与真源建档**：读取 `references/01-deconstruct-and-brief.md`，提取参考片结构、真实切点与逐字脚本，向 `products_get` / `assets_get` 对齐目标商品与品牌事实，形成 Brief 与分镜映射。
-2. **计划落盘与生前门禁**：按 `schemas/video-replication-plan.schema.json` 落盘 `<work_dir>/video-replication-plan.json`，执行预检脚本直至退出码为 `0`：
+1. **参考解构与真源建档**：读取 `references/01-deconstruct-and-brief.md`，提取真实切点、逐字脚本与 11 类制作方式，分离嵌入真实像素与模型参考图，记录包装叠加层 `overlayAnchors`，并在涉及 `swaps` 替换主体时逐镜核查 `adapt` 动作物理成立性。
+2. **计划落盘与生前门禁**：按 `schemas/video-replication-plan.schema.json` 落盘 `<work_dir>/video-replication-plan.json`（含 `targetModel`、可选 `swaps`/`adapt`、6 路由与可选 `generationUnits`），执行预检脚本直至退出码为 `0`：
    ```bash
    node <skill_dir>/scripts/validate_video_replication_plan.mjs --plan <work_dir>/video-replication-plan.json
    ```
-   随后按 `references/02-route-and-asset-plan.md` 向用户汇总呈现复刻结构、替换内容、参考图与费用范围，获确认后再生成付费素材。
-3. **分路由生片与素材核验**：按镜头类型路由（`talking-head` / `b-roll` / `motion-code` / `product-real`）并发生成或经画布执行；素材落盘后抽关键帧校验外观与商品一致性。
-4. **Clip 多轨原子装配**：读取 `references/03-clip-assembly-and-qa.md`，在 `omnimux-clip` 铺入镜头、统一音频、词级字幕与图形模板，按需要以影子草稿预演再原子提交。
-5. **诊断清零、双帧对照与交付**：执行 `clip_diagnostics` 清零阻塞项，抽取 3–6 个关键时刻用 `video_process`（`video_thumbnail_extract`）与 `clip_snapshot` 并排对照；仅在用户明确要求导出时执行 `clip_export(confirm: true)`，并按 `references/04-batch-and-recipes.md` 沉淀配方与资产。
+   随后按 `references/02-route-and-asset-plan.md` 与 `references/05-model-prompt-lint.md` 向用户汇总呈现复刻结构、替换与动作适配、干净首帧与参考图以及费用范围，获确认后再生成付费素材。
+3. **分路由生片与素材核验**：按 `talking-head`、`b-roll`、`motion-drive`（含 `video_depth`）、`still-motion`、`motion-code`、`product-real` 六类路由并发生成或经画布执行；素材落盘后抽关键帧校验外观、商品与 `adapt` 瞬间动作一致性。
+4. **Clip 多轨原子装配**：读取 `references/03-clip-assembly-and-qa.md`，在 `omnimux-clip` 铺入镜头（非首尾帧超 `1.35` 倍长片段按 `1.0x` 原速自然裁切，接力接缝裁去前尾约 6 帧与后首 1 帧）、统一音频、词级字幕与按台词锚定的图形模板。
+5. **诊断清零、双帧对照与交付**：执行 `clip_diagnostics` 清零阻塞项，抽取 3 至 6 个关键时刻用 `video_process`（`video_thumbnail_extract`）与 `clip_snapshot` 并排对照；仅在用户明确要求导出时执行 `clip_export(confirm: true)`，并按 `references/04-batch-and-recipes.md` 沉淀配方与资产。
 
 ## 5. 硬红线
 
 - 严禁未经 `validate_video_replication_plan.mjs` 返回 `0` 批量发起付费视频/图片生成。
+- 严禁在声明 `swaps` 换主体时跳过 `adapt` 动作核查，或把未重绘原主体帧、带烧录字幕/贴纸的源帧直接送入视频模型。
 - 严禁把参考视频原片直接混入最终工程冒充复刻成片，或保留未核实原案例品牌宣称。
-- 严禁凭文字印象臆测切点秒数、BPM 或台词时长；必须以 `video_process`、`omnimux_speech_to_text` 与 `clip_analyze` 实测为准。
+- 严禁凭文字印象臆测切点秒数、BPM、台词时长或模型上限；必须以 `video_process`、`omnimux_speech_to_text`、`clip_analyze` 与 `omnimux_models_list` 实测为准。
 - 严禁在 `clip_diagnostics` 仍有 `error` 或未做 `clip_snapshot` 对照前宣称成片可交付。

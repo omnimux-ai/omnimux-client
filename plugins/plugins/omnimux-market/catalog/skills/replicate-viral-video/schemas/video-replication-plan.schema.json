@@ -6,6 +6,7 @@
   "required": ["schemaVersion", "source", "targetProduct", "shots", "qaCheckpointsSec"],
   "properties": {
     "schemaVersion": { "type": "integer", "const": 1 },
+    "targetModel": { "type": "string", "minLength": 1 },
     "source": {
       "type": "object",
       "required": ["referenceKind", "durationSec", "aspectRatio"],
@@ -26,6 +27,31 @@
         "forbiddenClaims": { "type": "array", "items": { "type": "string" } }
       }
     },
+    "swaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to"],
+        "properties": {
+          "from": { "type": "string", "minLength": 1 },
+          "to": { "type": "string", "minLength": 1 },
+          "image": { "type": "string" }
+        }
+      }
+    },
+    "adapt": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["adaptedAction"],
+        "properties": {
+          "atSec": { "type": "number", "minimum": 0 },
+          "sourceAction": { "type": "string" },
+          "reason": { "type": "string" },
+          "adaptedAction": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "shots": {
       "type": "array",
       "minItems": 1,
@@ -36,11 +62,68 @@
           "id": { "type": "string", "minLength": 1 },
           "startSec": { "type": "number", "minimum": 0 },
           "endSec": { "type": "number", "exclusiveMinimum": 0 },
-          "route": { "type": "string", "enum": ["talking-head", "b-roll", "motion-code", "product-real"] },
+          "route": { "type": "string", "enum": ["talking-head", "b-roll", "motion-drive", "still-motion", "motion-code", "product-real"] },
+          "productionClass": {
+            "type": "string",
+            "enum": [
+              "live-action",
+              "ai-video",
+              "avatar",
+              "cg-3d",
+              "anim-2d",
+              "stop-motion",
+              "film-footage",
+              "code-render",
+              "screen-capture",
+              "still-motion",
+              "static-hold"
+            ]
+          },
+          "sceneId": { "type": "string" },
+          "characterIds": { "type": "array", "items": { "type": "string" } },
           "prompt": { "type": "string" },
           "speechText": { "type": "string" },
           "references": { "type": "array", "items": { "type": "string" } },
-          "forbidMouthMovement": { "type": "boolean" }
+          "forbidMouthMovement": { "type": "boolean" },
+          "usesSourceReference": { "type": "boolean" },
+          "sourceFrameClean": { "type": "boolean" },
+          "redrawnFirstFrame": { "type": "string" },
+          "usesDepthDrive": { "type": "boolean" },
+          "bookend": { "type": "boolean" },
+          "overlayAnchors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["kind", "text"],
+              "properties": {
+                "kind": { "type": "string", "enum": ["subtitle", "huazi", "title", "sticker", "badge"] },
+                "text": { "type": "string", "minLength": 1 },
+                "anchorLine": { "type": "string" },
+                "persistent": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "generationUnits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "shotIds", "strategy", "prompt"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "shotIds": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+          "strategy": { "type": "string", "enum": ["remix", "edit", "keyframes", "frames", "text", "motion-drive"] },
+          "model": { "type": "string", "minLength": 1 },
+          "prompt": { "type": "string", "minLength": 1 },
+          "refImageCount": { "type": "integer", "minimum": 0 },
+          "refVideoCount": { "type": "integer", "minimum": 0 },
+          "maxRefImages": { "type": "integer", "minimum": 0 },
+          "maxRefVideoSec": { "type": "number", "exclusiveMinimum": 0 },
+          "maxHardcutSec": { "type": "number", "exclusiveMinimum": 0 },
+          "redrawnFramesReady": { "type": "boolean" },
+          "sourceClipClean": { "type": "boolean" }
         }
       }
     },

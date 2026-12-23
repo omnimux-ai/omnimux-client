@@ -77,6 +77,240 @@ test('validate_video_replication_plan accepts valid plan and blocks placeholders
   assert.equal(cliOk.status, 0, cliOk.stderr)
 })
 
+test('validate_video_replication_plan enforces swaps/adapt, clean/redrawn refs, motion-drive/still-motion, generationUnits, and model prompt lint', async () => {
+  const script = validatorPath('replicate-viral-video', 'validate_video_replication_plan.mjs')
+  const mod = await import(pathToFileURL(script).href) as {
+    validateVideoReplicationPlan: (plan: unknown) => { ok: boolean; errors: Array<{ code: string }>; warnings: Array<{ code: string }> }
+    lintPromptForModel: (text: string, options?: Record<string, unknown>) => { errors: Array<{ code: string }>; warnings: Array<{ code: string }> }
+  }
+
+  const validUpgraded = {
+    schemaVersion: 1,
+    targetModel: 'seedance-2.5',
+    source: { referenceKind: 'local-video', durationSec: 12, aspectRatio: '9:16' },
+    targetProduct: {
+      name: 'Insulated Tumbler',
+      confirmedFacts: ['600ml stainless steel'],
+      forbiddenClaims: ['OldBrand'],
+    },
+    swaps: [{ from: 'Old Mug', to: 'Insulated Tumbler', image: 'assets/tumbler.png' }],
+    adapt: [{ atSec: 2.0, sourceAction: 'pop flip lid', reason: 'new tumbler uses screw cap', adaptedAction: 'twist screw cap open gently with right hand' }],
+    shots: [
+      {
+        id: 's1',
+        startSec: 0,
+        endSec: 4,
+        route: 'b-roll',
+        productionClass: 'ai-video',
+        sceneId: 'kitchen',
+        characterIds: ['host'],
+        usesSourceReference: true,
+        sourceFrameClean: true,
+        redrawnFirstFrame: 'redrawn/s1.png',
+        forbidMouthMovement: true,
+        prompt: 'Hand holding insulated tumbler, mouth closed, no talking.',
+      },
+      {
+        id: 's2',
+        startSec: 4,
+        endSec: 8,
+        route: 'motion-drive',
+        productionClass: 'live-action',
+        sceneId: 'studio',
+        characterIds: ['dancer'],
+        usesDepthDrive: true,
+        sourceFrameClean: true,
+        prompt: 'Follow depth motion with full body turn.',
+      },
+      {
+        id: 's3',
+        startSec: 8,
+        endSec: 12,
+        route: 'still-motion',
+        productionClass: 'still-motion',
+        prompt: '',
+      },
+    ],
+    generationUnits: [
+      {
+        id: 'G1',
+        shotIds: ['s1'],
+        strategy: 'frames',
+        model: 'seedance-2.5',
+        prompt: '@图片1 defines the insulated tumbler. Slow dolly in.',
+        refImageCount: 1,
+        maxRefImages: 4,
+        redrawnFramesReady: true,
+        sourceClipClean: true,
+      },
+      {
+        id: 'G2',
+        shotIds: ['s2'],
+        strategy: 'motion-drive',
+        model: 'kling-4.0',
+        prompt: '@Image1 defines dancer. @Video1 supplies depth motion.',
+        refImageCount: 1,
+        refVideoCount: 1,
+        maxRefVideoSec: 10,
+        sourceClipClean: true,
+      },
+    ],
+    qaCheckpointsSec: [1, 6, 11],
+  }
+  const okRes = mod.validateVideoReplicationPlan(validUpgraded)
+  assert.equal(okRes.ok, true, JSON.stringify(okRes.errors))
+  assert.equal(okRes.warnings.length, 0, JSON.stringify(okRes.warnings))
+
+  // Empty adapt array is accepted when all swapped actions still hold physically
+  const okEmptyAdapt = { ...validUpgraded, adapt: [] }
+  assert.equal(mod.validateVideoReplicationPlan(okEmptyAdapt).ok, true)
+
+  // Broken swaps/adapt/unredrawn/overlay/motion-drive/unit invariants
+  const broken = {
+    schemaVersion: 1,
+    targetModel: 'seedance-2.0',
+    source: { referenceKind: 'local-video', durationSec: 12, aspectRatio: '9:16' },
+    targetProduct: { name: 'Tumbler', confirmedFacts: [], forbiddenClaims: ['OldBrand'] },
+    swaps: [{ from: 'Old Mug', to: 'OldBrand clone {{todo}}' }],
+    shots: [
+      {
+        id: 's1',
+        startSec: 0,
+        endSec: 4,
+        route: 'b-roll',
+        productionClass: 'screen-capture',
+        usesSourceReference: true,
+        sourceFrameClean: false,
+        forbidMouthMovement: true,
+        characterIds: ['a'],
+        sceneId: 'sc1',
+        prompt: 'Lens holds tumbler.',
+      },
+      {
+        id: 's2',
+        startSec: 4,
+        endSec: 8,
+        route: 'motion-drive',
+        characterIds: ['b'],
+        sceneId: 'sc2',
+        prompt: 'Dance turn.',
+      },
+      {
+        id: 's3',
+        startSec: 8,
+        endSec: 12,
+        route: 'b-roll',
+        characterIds: ['c'],
+        sceneId: 'sc3',
+        forbidMouthMovement: true,
+        prompt: 'Product macro.',
+      },
+    ],
+    generationUnits: [
+      {
+        id: 'G1',
+        shotIds: ['s1', 's2', 's3'],
+        strategy: 'keyframes',
+        prompt: '镜头1（3s）：展示 @图片3。镜头2：转场。',
+        refImageCount: 2,
+        maxRefImages: 1,
+        maxHardcutSec: 8,
+        redrawnFramesReady: false,
+      },
+      {
+        id: 'G2',
+        shotIds: ['s2', 's1', 'missing-shot'],
+        strategy: 'remix',
+        prompt: 'Repeat clip',
+        maxRefVideoSec: 5,
+        sourceClipClean: false,
+      },
+    ],
+    qaCheckpointsSec: [1, 6, 11],
+  }
+  const badRes = mod.validateVideoReplicationPlan(broken)
+  assert.equal(badRes.ok, false)
+  const errCodes = new Set(badRes.errors.map((e) => e.code))
+  const warnCodes = new Set(badRes.warnings.map((w) => w.code))
+  for (const expected of [
+    'missing-swap-adapt-check',
+    'unresolved-placeholder',
+    'forbidden-claim-leak',
+    'unclean-reference-overlay',
+    'stale-unredrawn-source-frame',
+    'motion-drive-missing-driver',
+    'unknown-unit-shot',
+    'duplicate-shot-in-units',
+    'unordered-unit-shots',
+    'unit-ref-images-exceeded',
+    'unit-ref-video-duration-exceeded',
+    'prompt-ref-index-out-of-bounds',
+    'prompt-shot-count-mismatch',
+    'prompt-seedance20-forbid-seconds',
+  ]) {
+    assert.equal(errCodes.has(expected), true, `expected error code ${expected}, got ${[...errCodes].join(',')}`)
+  }
+  for (const expectedWarn of [
+    'real-material-routed-to-ai',
+    'unit-hardcut-duration-exceeded',
+    'discontinuous-montage-pool-risk',
+  ]) {
+    assert.equal(warnCodes.has(expectedWarn), true, `expected warning code ${expectedWarn}, got ${[...warnCodes].join(',')}`)
+  }
+
+  // adapt bounds, forbidden claim leak, and unmapped timestamp
+  const badAdapt = {
+    ...validUpgraded,
+    adapt: [
+      { atSec: 99, adaptedAction: 'Use OldBrand grip' },
+      { atSec: 10, adaptedAction: 'Hold firmly' },
+    ],
+  }
+  const adaptRes = mod.validateVideoReplicationPlan(badAdapt)
+  const adaptErrs = new Set(adaptRes.errors.map((e) => e.code))
+  const adaptWarns = new Set(adaptRes.warnings.map((w) => w.code))
+  assert.equal(adaptErrs.has('adapt-time-out-of-range'), true)
+  assert.equal(adaptErrs.has('forbidden-claim-leak'), true)
+  assert.equal(adaptWarns.has('adapt-time-unmapped'), true)
+
+  // Short unit unstable warning
+  const shortPlan = {
+    schemaVersion: 1,
+    source: { referenceKind: 'local-video', durationSec: 1.0, aspectRatio: '9:16' },
+    targetProduct: { name: 'Mini', confirmedFacts: [], forbiddenClaims: [] },
+    shots: [{ id: 's1', startSec: 0, endSec: 1.0, route: 'b-roll', prompt: 'Quick flash shot.' }],
+    generationUnits: [{ id: 'G1', shotIds: ['s1'], strategy: 'text', prompt: 'Quick flash shot.' }],
+    qaCheckpointsSec: [0.1, 0.5, 0.9],
+  }
+  assert.equal(mod.validateVideoReplicationPlan(shortPlan).warnings.some((w) => w.code === 'short-unit-unstable'), true)
+
+  // Direct lintPromptForModel checks
+  const s25Remix = mod.lintPromptForModel('@图片1 替换原瓶子', { model: 'seedance-2.5', strategy: 'remix', refImageCount: 1 })
+  assert.equal(s25Remix.warnings.some((w) => w.code === 'prompt-seedance-edit-trigger-word'), true)
+  const s25Edit = mod.lintPromptForModel('@图片1 替换原瓶子', { model: 'seedance-2.5', strategy: 'edit', refImageCount: 1 })
+  assert.equal(s25Edit.warnings.some((w) => w.code === 'prompt-seedance-edit-trigger-word'), false)
+  const s25Len = mod.lintPromptForModel('中'.repeat(505), { model: 'seedance-2.5' })
+  assert.equal(s25Len.warnings.some((w) => w.code === 'prompt-model-length-exceeded'), true)
+
+  const klingRes = mod.lintPromptForModel('Masterpiece 8k product reveal', { model: 'kling-4.0' })
+  assert.equal(klingRes.warnings.some((w) => w.code === 'prompt-abstract-quality-buzzword'), true)
+
+  const veoCjkBody = mod.lintPromptForModel('镜头缓慢推近桌面的不锈钢保温杯并停留三秒', { model: 'veo-3.1' })
+  assert.equal(veoCjkBody.warnings.some((w) => w.code === 'prompt-model-prefers-english'), true)
+  const veoQuotedCjk = mod.lintPromptForModel('Medium close-up presenter says "这个保温杯能保冷一整天" while smiling.', { model: 'veo-3.1' })
+  assert.equal(veoQuotedCjk.warnings.some((w) => w.code === 'prompt-model-prefers-english'), false)
+
+  // CLI exit codes
+  const dir = mkdtempSync(join(tmpdir(), 'omx-vid-p1-'))
+  tempDirs.push(dir)
+  const okPath = join(dir, 'ok.json')
+  const badPath = join(dir, 'bad.json')
+  writeFileSync(okPath, JSON.stringify(validUpgraded), 'utf8')
+  writeFileSync(badPath, JSON.stringify(broken), 'utf8')
+  assert.equal(runCli(script, ['--plan', okPath]).status, 0)
+  assert.equal(runCli(script, ['--plan', badPath]).status, 1)
+})
+
 test('validate_carousel_plan enforces contiguous pages, separated roles, placeholders, and risky claims', async () => {
   const script = validatorPath('shoppable-carousel', 'validate_carousel_plan.mjs')
   const mod = await import(pathToFileURL(script).href) as {
