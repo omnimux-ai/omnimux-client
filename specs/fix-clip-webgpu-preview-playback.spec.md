@@ -26,7 +26,7 @@
 - `WebGPUEffectsProcessor.applyBlurPass`：同一 `commandEncoder` 中横向 `(1, 0)` 与纵向 `(0, 1)` 模糊 pass 共用同一个 `blurUniformBuffer`，已一并拆分为 `blurUniformBuffers: [GPUBuffer, GPUBuffer]`。
 - `MotionGpuCompositor.addLayer` / `finish`：逐层独立 `encoder` 并立即 `device.queue.submit()`，不存在同提交内 buffer 覆盖问题，保持不变。
 - `WebGPURenderer.renderFrameBufferToScreen`：每帧仅一次 present pass 绘制，不存在多层覆盖。
-- `Preview.tsx` 的 `startPlaybackForClip` 与 `initClipResources`：均已将 `CanvasSink` 包裹为 `PlaybackFrameCursor`（`poolSize: 4`）并在 `input[Symbol.dispose]` 中先调用 `sink.dispose()`；`NativeCanvasSink` 无 `canvases()` 方法，自动直通保留桌面原生解码语义。
+- `Preview.tsx` 的 `startPlaybackForClip` 通过 `PlaybackFrameCursor` 包装 `rawSink`（`NativeCanvasSink` 无 `canvases()` 方法，自动直通保留桌面原生解码语义）；`initClipResources` 对原生路径直接返回 `NativeCanvasSink`，仅对 MediaBunny `CanvasSink` 分支包裹 `PlaybackFrameCursor`（`poolSize: 4`），并在 `input[Symbol.dispose]` 中先调用 `sink.dispose()`。
 - 导出引擎 `VideoEngine.composeFrameOnce` 使用 Canvas2D 合成且 `ExportFrameDecoder` 已使用顺序前向游标，不受上述三类问题影响。
 
 ## 回归验证
@@ -37,7 +37,7 @@
 - 性质：同一提交内每一层 draw 调用在 `queue.submit()` 时均读取各自独立的变换矩阵与不透明度，横向模糊 pass 读取 `(1, 0)`、纵向模糊 pass 读取 `(0, 1)`，且 `destroy()` / `dispose()` 释放全部已分配 uniform buffer。
 - 属性用例：`plugins/plugins/omnimux-clip/src/client/webgpu-preview-playback.test.js`
 - 撤回后失败：撤回 `webgpu-renderer-impl.ts` 与 `webgpu-effects-processor.ts` 修复后运行 `node --test plugins/plugins/omnimux-clip/src/client/webgpu-preview-playback.test.js`，断言失败：`layer 0 matrix[0] expected 1, got 0.20200000703334808`，且模糊兄弟用例失败：`horizontal and vertical blur passes must not share one uniform buffer`。
-- 恢复后通过：恢复修复后运行同一命令，7/7 用例通过（0 失败，退出码 0）。在真实 Chromium Metal WebGPU 下复测竖屏 4 层模板，修复后输出与 Canvas2D 参考帧 `meanAbs = 0.132`（`>16` 像素占比 `0.129%`）。
+- 恢复后通过：恢复修复后运行同一命令，9/9 用例通过（0 失败，退出码 0）。在真实 Chromium Metal WebGPU 下复测竖屏 4 层模板，修复后输出与 Canvas2D 参考帧 `meanAbs = 0.132`（`>16` 像素占比 `0.129%`）。
 
 ### 预览画布尺寸变更时 WebGPU Renderer resize 死代码
 
@@ -45,7 +45,7 @@
 - 性质：`syncRendererDimensions` 按 renderer 自身跟踪尺寸与目标尺寸比对，仅在尺寸真实变化或未知时调用 `renderer.resize()`；`WebGPURenderer.resize()` 在尺寸未变化时不销毁重建 framebuffer，在尺寸变化时销毁旧缓冲并按新尺寸重建。
 - 属性用例：`plugins/plugins/omnimux-clip/src/client/webgpu-preview-playback.test.js`
 - 撤回后失败：撤回 `webgpu-renderer-impl.ts`（`resize` 同尺寸保护）后运行 `node --test plugins/plugins/omnimux-clip/src/client/webgpu-preview-playback.test.js`，断言 `renderer.frameBuffers[0]` 应复用原实例失败（旧缓冲 `id: 1` 被销毁并重建为 `id: 3`）；`syncRendererDimensions` 对照旧逻辑 `canvas.width !== targetWidth` 在 DOM 先更新场景下永不触发 `resize`。
-- 恢复后通过：恢复修复后运行同一命令，7/7 用例通过（0 失败，退出码 0）；Chromium 中从 `1920×1080` 初始化再经 `syncRendererDimensions` 切换至 `1080×1920` 后，与直接 `1080×1920` 初始化像素误差完全一致（`meanAbs = 0.132`）。
+- 恢复后通过：恢复修复后运行同一命令，9/9 用例通过（0 失败，退出码 0）；Chromium 中从 `1920×1080` 初始化再经 `syncRendererDimensions` 切换至 `1080×1920` 后，与直接 `1080×1920` 初始化像素误差完全一致（`meanAbs = 0.132`）。补充覆盖 `endFrame()` 异步 `mapAsync` 挂起期间调用 `resize()` 延迟生效、不破坏读回缓冲的回归用例。
 
 ### 多轨实时播放逐帧回溯关键帧重解码
 
@@ -53,4 +53,4 @@
 - 性质：正向播放时与参考 `sink.getCanvas(t)` 返回完全一致的帧时间戳且仅打开 1 个前向迭代器（`getCanvas` 调用 0 次）；前向大跳、反向跳帧、抛错及 `dispose()` 均能正确关闭旧迭代器并维持结果一致。
 - 属性用例：`plugins/plugins/omnimux-clip/src/client/webgpu-preview-playback.test.js`
 - 撤回后失败：该缺陷为 `Preview.tsx` 直接调用 `CanvasSink.getCanvas()` 引发的重解码放大，已由独立模块 `PlaybackFrameCursor` 的单迭代器契约锁定（`canvasesCalls === 1 && getCanvasCalls === 0`）；在真实 Chromium MediaBunny 对单关键帧 5.017s 竖屏视频（101 帧，0.9x）基准对照中，直接 `getCanvas()` 耗时 `2853.4 ms`，`PlaybackFrameCursor` 耗时 `199.3 ms`（提速 `14.32x`，0 null，0 时间戳差异），双关键帧小窗视频（81 帧）从 `1238.0 ms` 降至 `57.5 ms`（提速 `21.53x`，0 null，0 时间戳差异）。
-- 恢复后通过：运行 `node --test plugins/plugins/omnimux-clip/src/client/webgpu-preview-playback.test.js`，7/7 用例通过（0 失败，退出码 0）。
+- 恢复后通过：运行 `node --test plugins/plugins/omnimux-clip/src/client/webgpu-preview-playback.test.js`，9/9 用例通过（0 失败，退出码 0）。补充覆盖首帧前重复查询复用 `canvases(0)`、帧内反向回退不调 `getCanvas()`、越界反向回退先关迭代器再调 `getCanvas()` 及 `dispose()` 竞态返回 `null` 的回归用例。

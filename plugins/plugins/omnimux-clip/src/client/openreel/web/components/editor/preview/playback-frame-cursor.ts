@@ -34,6 +34,7 @@ export class PlaybackFrameCursor {
   private nextFrame: PlaybackWrappedCanvas | null = null;
   private done = false;
   private disposed = false;
+  private openedFromZero = false;
   private lastRequestedTime: number | null = null;
   private tail: Promise<void> = Promise.resolve();
 
@@ -64,6 +65,7 @@ export class PlaybackFrameCursor {
     this.currentFrame = null;
     this.nextFrame = null;
     this.done = false;
+    this.openedFromZero = false;
     if (iterator?.return) {
       void Promise.resolve(iterator.return()).catch(() => undefined);
     }
@@ -71,7 +73,9 @@ export class PlaybackFrameCursor {
 
   private canServe(timestamp: number): boolean {
     if (!this.iterator || !this.currentFrame) return false;
-    if (timestamp < this.currentFrame.timestamp - TIMESTAMP_EPSILON) return false;
+    if (timestamp < this.currentFrame.timestamp - TIMESTAMP_EPSILON) {
+      return this.openedFromZero && timestamp >= 0;
+    }
     const gap = timestamp - this.currentFrame.timestamp;
     return (
       gap <= this.forwardWindowSec ||
@@ -83,8 +87,10 @@ export class PlaybackFrameCursor {
     if (this.disposed) return null;
 
     if (!this.sink.canvases) {
+      const frame = await this.sink.getCanvas(timestamp);
+      if (this.disposed) return null;
       this.lastRequestedTime = timestamp;
-      return this.sink.getCanvas(timestamp);
+      return frame;
     }
 
     const isReverseStep =
@@ -92,18 +98,29 @@ export class PlaybackFrameCursor {
       timestamp < this.lastRequestedTime - REVERSE_EPSILON;
 
     if (isReverseStep) {
-      if (this.currentFrame && timestamp < this.currentFrame.timestamp - REVERSE_EPSILON) {
-        this.closeIterator();
+      if (
+        this.iterator &&
+        this.currentFrame &&
+        timestamp >= this.currentFrame.timestamp - TIMESTAMP_EPSILON &&
+        (this.nextFrame ? timestamp < this.nextFrame.timestamp - TIMESTAMP_EPSILON : this.done)
+      ) {
+        this.lastRequestedTime = timestamp;
+        return this.currentFrame;
       }
+      this.closeIterator();
+      const frame = await this.sink.getCanvas(timestamp);
+      if (this.disposed) return null;
       this.lastRequestedTime = timestamp;
-      return this.sink.getCanvas(timestamp);
+      return frame;
     }
 
     try {
       if (!this.canServe(timestamp)) {
         this.closeIterator();
         if (this.disposed) return null;
-        this.iterator = this.sink.canvases(Math.max(0, timestamp))[Symbol.asyncIterator]();
+        const start = Math.max(0, timestamp);
+        this.openedFromZero = start === 0;
+        this.iterator = this.sink.canvases(start)[Symbol.asyncIterator]();
         const first = await this.iterator.next();
         if (this.disposed) {
           this.closeIterator();

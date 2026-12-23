@@ -30,6 +30,8 @@ export class WebGPURenderer implements Renderer {
   private deviceRecreationInProgress = false;
   private recreation: Promise<boolean> | null = null;
   private isDestroyed = false;
+  private frameInFlight = false;
+  private pendingResize: { width: number; height: number } | null = null;
   private _config: RendererConfig;
 
   // Double buffering
@@ -611,6 +613,8 @@ export class WebGPURenderer implements Renderer {
     this.layers = [];
     this.frameCacheHits = 0;
     this.frameCacheMisses = 0;
+    this.frameInFlight = false;
+    this.pendingResize = null;
   }
 
   beginFrame(): void {
@@ -631,89 +635,110 @@ export class WebGPURenderer implements Renderer {
     }
 
     const startTime = performance.now();
-    const currentTexture = this.context.getCurrentTexture();
-    const commandEncoder = this.device.createCommandEncoder({
-      label: "Frame Command Encoder",
-    });
+    const width = this.width;
+    const height = this.height;
+    this.frameInFlight = true;
+    try {
+      const currentTexture = this.context.getCurrentTexture();
+      const commandEncoder = this.device.createCommandEncoder({
+        label: "Frame Command Encoder",
+      });
 
-    // First pass: render to frame buffer (for double-buffering)
-    const frameBuffer = this.frameBuffers[this.currentFrameBuffer];
-    const frameRenderPass = commandEncoder.beginRenderPass({
-      label: "Frame Buffer Render Pass",
-      colorAttachments: [
-        {
-          view: frameBuffer.createView(),
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: "clear",
-          storeOp: "store",
-        },
-      ],
-    });
-    this.renderLayersToPass(frameRenderPass);
-    frameRenderPass.end();
+      // First pass: render to frame buffer (for double-buffering)
+      const frameBuffer = this.frameBuffers[this.currentFrameBuffer];
+      const frameRenderPass = commandEncoder.beginRenderPass({
+        label: "Frame Buffer Render Pass",
+        colorAttachments: [
+          {
+            view: frameBuffer.createView(),
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
+      });
+      this.renderLayersToPass(frameRenderPass);
+      frameRenderPass.end();
 
-    // Second pass: copy frame buffer to swap chain texture
-    const presentRenderPass = commandEncoder.beginRenderPass({
-      label: "Present Render Pass",
-      colorAttachments: [
-        {
-          view: currentTexture.createView(),
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: "clear",
-          storeOp: "store",
-        },
-      ],
-    });
-    this.renderFrameBufferToScreen(presentRenderPass);
-    presentRenderPass.end();
+      // Second pass: copy frame buffer to swap chain texture
+      const presentRenderPass = commandEncoder.beginRenderPass({
+        label: "Present Render Pass",
+        colorAttachments: [
+          {
+            view: currentTexture.createView(),
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
+      });
+      this.renderFrameBufferToScreen(presentRenderPass);
+      presentRenderPass.end();
 
-    // Submit commands and wait for completion
-    const commandBuffer = commandEncoder.finish();
-    this.device.queue.submit([commandBuffer]);
+      // Submit commands and wait for completion
+      const commandBuffer = commandEncoder.finish();
+      this.device.queue.submit([commandBuffer]);
 
-    // Use mapAsync to ensure GPU work is done
-    // Create a staging buffer to read back the frame from the frame buffer (not swap chain)
-    const bytesPerRow = Math.ceil((this.width * 4) / 256) * 256;
-    const buffer = this.device.createBuffer({
-      size: bytesPerRow * this.height,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
+      // Use mapAsync to ensure GPU work is done
+      // Create a staging buffer to read back the frame from the frame buffer (not swap chain)
+      const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
+      const buffer = this.device.createBuffer({
+        size: bytesPerRow * height,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
 
-    const copyEncoder = this.device.createCommandEncoder();
-    copyEncoder.copyTextureToBuffer(
-      { texture: frameBuffer },
-      { buffer, bytesPerRow },
-      { width: this.width, height: this.height },
-    );
-    this.device.queue.submit([copyEncoder.finish()]);
+      let mapped = false;
+      try {
+        const copyEncoder = this.device.createCommandEncoder();
+        copyEncoder.copyTextureToBuffer(
+          { texture: frameBuffer },
+          { buffer, bytesPerRow },
+          { width, height },
+        );
+        this.device.queue.submit([copyEncoder.finish()]);
 
-    await buffer.mapAsync(1); // GPUMapMode.READ = 1
-    const arrayBuffer = buffer.getMappedRange();
-    const srcData = new Uint8ClampedArray(arrayBuffer);
+        await buffer.mapAsync(1); // GPUMapMode.READ = 1
+        mapped = true;
+        const arrayBuffer = buffer.getMappedRange();
+        const srcData = new Uint8ClampedArray(arrayBuffer);
 
-    // Copy data accounting for potential padding in bytesPerRow
-    const dstData = new Uint8ClampedArray(this.width * this.height * 4);
-    const srcBytesPerRow = bytesPerRow;
-    const dstBytesPerRow = this.width * 4;
+        // Copy data accounting for potential padding in bytesPerRow
+        const dstData = new Uint8ClampedArray(width * height * 4);
+        const srcBytesPerRow = bytesPerRow;
+        const dstBytesPerRow = width * 4;
 
-    for (let y = 0; y < this.height; y++) {
-      const srcOffset = y * srcBytesPerRow;
-      const dstOffset = y * dstBytesPerRow;
-      dstData.set(
-        srcData.subarray(srcOffset, srcOffset + dstBytesPerRow),
-        dstOffset,
-      );
+        for (let y = 0; y < height; y++) {
+          const srcOffset = y * srcBytesPerRow;
+          const dstOffset = y * dstBytesPerRow;
+          dstData.set(
+            srcData.subarray(srcOffset, srcOffset + dstBytesPerRow),
+            dstOffset,
+          );
+        }
+
+        const imageData = new ImageData(dstData, width, height);
+        this.lastRenderTime = performance.now() - startTime;
+
+        return createImageBitmap(imageData, {
+          premultiplyAlpha: "premultiply",
+        });
+      } finally {
+        if (mapped) buffer.unmap();
+        buffer.destroy();
+      }
+    } finally {
+      this.frameInFlight = false;
+      const next = this.pendingResize;
+      this.pendingResize = null;
+      if (
+        next &&
+        !this.isDestroyed &&
+        !this.isDeviceLost &&
+        (next.width !== this.width || next.height !== this.height)
+      ) {
+        this.applyResize(next.width, next.height);
+      }
     }
-
-    buffer.unmap();
-    buffer.destroy();
-
-    const imageData = new ImageData(dstData, this.width, this.height);
-    this.lastRenderTime = performance.now() - startTime;
-
-    return createImageBitmap(imageData, {
-      premultiplyAlpha: "premultiply",
-    });
   }
 
   private renderLayersToPass(renderPass: GPURenderPassEncoder): void {
@@ -1033,7 +1058,18 @@ export class WebGPURenderer implements Renderer {
 
   resize(width: number, height: number): void {
     if (!(width > 0) || !(height > 0)) return;
+    if (this.frameInFlight) {
+      this.pendingResize =
+        this.width === width && this.height === height
+          ? null
+          : { width, height };
+      return;
+    }
     if (this.width === width && this.height === height) return;
+    this.applyResize(width, height);
+  }
+
+  private applyResize(width: number, height: number): void {
     this.width = width;
     this.height = height;
     this.canvas.width = width;

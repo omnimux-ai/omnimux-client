@@ -483,6 +483,59 @@ describe('syncRendererDimensions and WebGPURenderer.resize', () => {
       restore()
     }
   })
+
+  it('defers resize while endFrame() is suspended at mapAsync and applies it once readback settles', async () => {
+    const restore = installWebGpuGlobals()
+    try {
+      const gpu = createDeferredSubmitGpuDevice()
+      const renderer = createInitializedRenderer(1920, 1080, gpu)
+      const initialBuffers = [...renderer.frameBuffers]
+
+      let releaseMapAsync
+      let enteredMapAsync
+      const mapEntered = new Promise((resolve) => {
+        enteredMapAsync = resolve
+      })
+      const originalCreateBuffer = gpu.device.createBuffer
+      gpu.device.createBuffer = (desc) => {
+        const buf = originalCreateBuffer(desc)
+        if ((desc?.usage ?? 0) & globalThis.GPUBufferUsage.MAP_READ) {
+          buf.mapAsync = () => {
+            enteredMapAsync()
+            return new Promise((resolve) => {
+              releaseMapAsync = resolve
+            })
+          }
+        }
+        return buf
+      }
+
+      renderer.beginFrame()
+      const framePromise = renderer.endFrame()
+      await mapEntered
+
+      // Resize during in-flight readback must not destroy active frameBuffers
+      renderer.resize(1080, 1920)
+      assert.equal(initialBuffers[0].destroyed, false)
+      assert.equal(initialBuffers[1].destroyed, false)
+      assert.equal(renderer.frameBuffers[0], initialBuffers[0])
+      assert.deepEqual(renderer.frameBuffers[0].size, { width: 1920, height: 1080 })
+
+      releaseMapAsync()
+      const bitmap = await framePromise
+      assert.equal(bitmap.width, 1920)
+      assert.equal(bitmap.height, 1080)
+
+      // Pending resize takes effect right after endFrame() settles
+      assert.equal(initialBuffers[0].destroyed, true)
+      assert.equal(initialBuffers[1].destroyed, true)
+      assert.deepEqual(renderer.frameBuffers[0].size, { width: 1080, height: 1920 })
+
+      renderer.destroy()
+    } finally {
+      restore()
+    }
+  })
 })
 
 describe('PlaybackFrameCursor sequential decode parity', () => {
@@ -657,5 +710,102 @@ describe('PlaybackFrameCursor sequential decode parity', () => {
     assert.equal(recovered?.timestamp, 0.5)
     cursor.dispose()
     assert.equal(closed, 2)
+  })
+
+  it('reuses currentFrame on in-window reverse steps, closes iterator before out-of-window reverse getCanvas, and caches pre-first-frame canvases(0)', async () => {
+    const events = []
+    const timestamps = [0.2, 0.4, 0.6]
+    let canvasesCalls = 0
+    let getCanvasCalls = 0
+    let closedIterators = 0
+    let resolvePendingGet = null
+
+    const sink = {
+      async getCanvas(t) {
+        getCanvasCalls++
+        events.push(`getCanvas:${t}`)
+        if (t === 0.55) {
+          return new Promise((resolve) => {
+            resolvePendingGet = () => resolve({ canvas: { id: 0.4 }, timestamp: 0.4, duration: 0.2 })
+          })
+        }
+        let match = null
+        for (const ts of timestamps) {
+          if (ts <= t + 1e-8) match = ts
+          else break
+        }
+        return match === null ? null : { canvas: { id: match }, timestamp: match, duration: 0.2 }
+      },
+      canvases(start = 0) {
+        canvasesCalls++
+        events.push(`canvases:${start}`)
+        let idx = timestamps.findIndex((ts) => ts >= start)
+        if (idx === -1) idx = Math.max(0, timestamps.length - 1)
+        else if (idx > 0 && timestamps[idx] > start) idx -= 1
+        let closed = false
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              async next() {
+                if (closed || idx >= timestamps.length) return { value: undefined, done: true }
+                const ts = timestamps[idx++]
+                return { value: { canvas: { id: ts }, timestamp: ts, duration: 0.2 }, done: false }
+              },
+              async return() {
+                if (!closed) {
+                  closed = true
+                  closedIterators++
+                  events.push('close')
+                }
+                return { value: undefined, done: true }
+              },
+            }
+          },
+        }
+      },
+    }
+
+    const cursor = new PlaybackFrameCursor(sink)
+    // Repeated queries before the first frame reuse the single canvases(0) iterator
+    assert.equal(await cursor.getCanvas(0.0), null)
+    assert.equal(await cursor.getCanvas(0.05), null)
+    assert.equal(await cursor.getCanvas(0.1), null)
+    assert.equal(canvasesCalls, 1)
+    assert.equal(closedIterators, 0)
+
+    // Advance onto [0.2, 0.4), then reverse inside the same frame interval
+    assert.equal((await cursor.getCanvas(0.3))?.timestamp, 0.2)
+    assert.equal((await cursor.getCanvas(0.22))?.timestamp, 0.2)
+    assert.equal(getCanvasCalls, 0)
+    assert.equal(closedIterators, 0)
+
+    // Reverse step before currentFrame.timestamp closes the active iterator BEFORE calling getCanvas
+    events.length = 0
+    assert.equal(await cursor.getCanvas(0.05), null)
+    assert.deepEqual(events, ['close', 'getCanvas:0.05'])
+    assert.equal(closedIterators, 1)
+    assert.equal(getCanvasCalls, 1)
+
+    // Returning null if disposed while reverse getCanvas is awaiting
+    assert.equal((await cursor.getCanvas(0.65))?.timestamp, 0.6)
+    const pendingReverse = cursor.getCanvas(0.55)
+    await new Promise((resolve) => setImmediate(resolve))
+    cursor.dispose()
+    resolvePendingGet()
+    assert.equal(await pendingReverse, null)
+
+    // Also guard pass-through sinks without canvases() when disposed mid-await
+    let releaseNative
+    const nativeCursor = new PlaybackFrameCursor({
+      getCanvas: () =>
+        new Promise((resolve) => {
+          releaseNative = () => resolve({ canvas: { id: 1 }, timestamp: 1, duration: 0.2 })
+        }),
+    })
+    const pendingNative = nativeCursor.getCanvas(1)
+    await new Promise((resolve) => setImmediate(resolve))
+    nativeCursor.dispose()
+    releaseNative()
+    assert.equal(await pendingNative, null)
   })
 })
