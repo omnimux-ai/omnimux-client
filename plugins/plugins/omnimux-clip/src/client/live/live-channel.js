@@ -1,4 +1,5 @@
 import { isClipRevision, isClipToken } from '../../errors.js'
+import { isCanvasClipBinding } from '../clip-events.js'
 import { CANVAS_TAB, STUDIO_TAB, assertProjectId } from './editor-session.js'
 import { LiveClipError, liveError, requestClip } from './persistence.js'
 import {
@@ -20,6 +21,7 @@ const bindingMatches = (left, right) => left?.workspaceId === right?.workspaceId
 export function createLiveChannel({ session, storage, native, execute, window, stage, getBetterSidebar, presence = agentPresenceStore }) {
   const pending = new Map()
   const inFlight = new Set()
+  const handledQueuedOpens = new Set()
   const handlers = new Map()
   let catalogRegistration = null
   let events
@@ -359,27 +361,35 @@ export function createLiveChannel({ session, storage, native, execute, window, s
     }
   }
 
-  async function openQueued({ requestId, sessionId, view } = {}) {
+  async function openQueued({ requestId, sessionId, presentation, view } = {}) {
     const clip = view?.clip
-    if (!TOKEN.test(requestId ?? '') || typeof sessionId !== 'string' || !sessionId || sessionId === 'default'
+    if (!TOKEN.test(requestId ?? '')
+      || typeof sessionId !== 'string' || !sessionId || sessionId.length > 160 || sessionId === 'default' || sessionId === '__default__'
       || !['canvas', 'standalone'].includes(clip?.mode)) return
+    if (clip.sessionId !== undefined && clip.sessionId !== sessionId) return
+    if (handledQueuedOpens.has(requestId)) return
     try {
       assertProjectId(clip.projectId)
-      if (clip.mode === 'canvas' && (!clip.workspaceId || !clip.nodeId || view.workspaceId !== clip.workspaceId)) return
-      if (sessionId === activeSessionId() && window.document.visibilityState !== 'hidden') {
+      if (clip.mode === 'canvas' && (!isCanvasClipBinding(clip) || view.workspaceId !== clip.workspaceId)) return
+      if (handledQueuedOpens.size >= 64) {
+        const oldest = handledQueuedOpens.values().next().value
+        if (oldest !== undefined) handledQueuedOpens.delete(oldest)
+      }
+      handledQueuedOpens.add(requestId)
+      if (presentation !== 'background' && sessionId === activeSessionId() && window.document.visibilityState !== 'hidden') {
         await open({ requestId, sessionId, view })
         return
       }
+      const sidebar = getBetterSidebar?.()
       if (clip.mode === 'standalone') {
         const tabId = `omnimux-clip:studio:${clip.projectId}`
         storage.rememberStudioProject?.(JSON.stringify([sessionId, tabId]), clip.projectId)
         storage.rememberQueuedStudioProject?.(sessionId, clip.projectId)
-        const sidebar = getBetterSidebar?.()
         if (typeof sidebar?.openTab === 'function') {
           sidebar.openTab({
             id: tabId,
             type: STUDIO_TAB,
-            title: clip.title || '视频剪辑',
+            title: clip.title || 'Clip',
             meta: { clip: { ...clip, requestId, sessionId } },
             reveal: false,
           }, { sessionId })
@@ -394,6 +404,15 @@ export function createLiveChannel({ session, storage, native, execute, window, s
         queued: true,
         ...(clip.title ? { nodeTitle: clip.title } : {}),
       })
+      if (typeof sidebar?.openTab === 'function') {
+        sidebar.openTab({
+          id: `${CANVAS_TAB}:${clip.workspaceId}`,
+          type: CANVAS_TAB,
+          title: clip.title || 'Canvas',
+          meta: { workspaceId: clip.workspaceId },
+          reveal: false,
+        }, { sessionId })
+      }
     } catch (error) {
       console.warn('[Clip] Could not queue the background project open.', error.code)
     }

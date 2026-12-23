@@ -236,7 +236,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
         if (typeof rawOwner !== 'string' || rawOwner === 'default' || rawOwner.length > 160) {
           throw ClipDomainError.invalidJson('ownerSessionId must be a valid session token.')
         }
-        if (validSessionId && rawOwner !== validSessionId) {
+        if (!validSessionId || rawOwner !== validSessionId) {
           throw new ClipDomainError('WINDOW_UNAUTHORIZED', 'ownerSessionId must match the active conversation.')
         }
         ownerSessionId = rawOwner

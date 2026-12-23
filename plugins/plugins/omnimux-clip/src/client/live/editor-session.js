@@ -112,14 +112,18 @@ export function createEditorSession({ storage, native, workbench, document, onEr
       const key = JSON.stringify([sessionId, tabInstanceId])
       const request = entry.getStudioRequest()
       let saved = studioProjects.get(key)
-      if (request?.projectId && ID.test(request.projectId) && (!saved || (request.key && request.key !== saved.requestKey))) {
-        saved = { projectId: request.projectId, requestKey: request.key,
-          mediaReturnId: request.mediaReturn === true && ID.test(request.key) ? request.key : undefined }
+      if (request?.projectId && ID.test(request.projectId) && (!saved || (request.key && request.key !== saved.consumedRequestKey))) {
+        saved = {
+          projectId: request.projectId,
+          consumedRequestKey: request.key,
+          mediaReturnId: request.mediaReturn === true && ID.test(request.key) ? request.key : undefined,
+        }
         studioProjects.set(key, saved)
+        storage.clearQueuedStudioProject?.(sessionId, request.projectId)
       }
       if (!saved) {
         const remembered = storage.studioProject?.(key) ?? storage.consumeQueuedStudioProject?.(sessionId) ?? undefined
-        saved = { projectId: remembered }
+        saved = { projectId: remembered, consumedRequestKey: request?.key }
         studioProjects.set(key, saved)
       }
       return { ...shared, projectId: saved.projectId, studioKey: key, mediaReturnId: saved.mediaReturnId }
@@ -780,15 +784,17 @@ export function createEditorSession({ storage, native, workbench, document, onEr
   function selectStudioProject(projectId) {
     const site = readSite()
     if (!site || site.mode !== 'standalone' || !site.studioKey) return false
+    const consumedRequestKey = studioProjects.get(site.studioKey)?.consumedRequestKey ?? site.entry.getStudioRequest?.()?.key
     if (projectId === null || projectId === undefined || projectId === '') {
-      studioProjects.set(site.studioKey, { projectId: undefined })
+      studioProjects.set(site.studioKey, { projectId: undefined, consumedRequestKey })
       storage.forgetStudioProject?.(site.studioKey)
       reconcile()
       return true
     }
     const cleanId = assertProjectId(projectId)
-    studioProjects.set(site.studioKey, { projectId: cleanId, requestKey: `select:${cleanId}:${Date.now()}` })
+    studioProjects.set(site.studioKey, { projectId: cleanId, consumedRequestKey })
     storage.rememberStudioProject?.(site.studioKey, cleanId)
+    storage.clearQueuedStudioProject?.(site.sessionId, cleanId)
     reconcile()
     return true
   }

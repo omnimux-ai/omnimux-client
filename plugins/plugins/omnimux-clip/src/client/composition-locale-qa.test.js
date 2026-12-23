@@ -351,6 +351,18 @@ test('session isolation: switching active conversation hides Session A canvas ed
     assert.equal(hostB.contains(editor), false)
     assert.equal(fixture.unmounts, 0)
 
+    // P1 #5: triggering standaloneOpen via stage.set(true) while on Session B must NEVER expose or portal Session A into hostB
+    await act(async () => {
+      stage.set(true)
+    })
+    assert.equal(hostB.contains(editor), false)
+    assert.equal(document.querySelector('.omnimux-clip-stage').dataset.visible, 'false')
+    assert.equal(document.querySelector('.omnimux-clip-stage').style.display, 'none')
+    assert.equal(fixture.unmounts, 0)
+    await act(async () => {
+      stage.set(false)
+    })
+
     await act(async () => {
       currentSid = 'sess-a'
       listeners.forEach((fn) => fn())

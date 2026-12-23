@@ -6,6 +6,7 @@ const TAB_IDS = { canvas: 'omnimux-workflow:canvas', standalone: 'omnimux-clip:s
 const CLAIM_TTL_MS = 8000
 const RESULT_TTL_MS = 10 * 60_000
 const PENDING_OPEN_TTL_MS = 30 * 60_000
+const MAX_PENDING_OPENS = 128
 
 export function readCanvasBinding(projectId, value) {
   const { workspaceId, nodeId } = value ?? {}
@@ -395,7 +396,7 @@ export function createClipCommandBroker({
     if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_:-]{0,127}$/.test(id)) {
       throw ClipDomainError.invalidJson('requestId is not a valid Clip request ID.')
     }
-    const hash = fingerprint([options.operation, options.selector, options.args, options.baseRevision, options.baseRevisionEpoch])
+    const hash = fingerprint([options.operation, options.selector, options.args, options.baseRevision, options.baseRevisionEpoch, options.presentation ?? null])
     return { id, hash, previous: findExisting(id, options.sessionId, hash) }
   }
 
@@ -489,19 +490,26 @@ export function createClipCommandBroker({
     if (!allWindows.length) {
       throw new ClipDomainError('EDITOR_OFFLINE', 'No authenticated window is connected.')
     }
+    const presentation = options.presentation === 'background' ? 'background' : 'foreground'
     const createdAt = now()
     const entry = {
       requestId: record.id,
       sessionId: options.sessionId,
       projectId: target.projectId,
       mode: target.mode,
+      presentation,
       ...(target.binding ? { binding: target.binding } : {}),
       ...(target.title ? { title: safeClipLabel(target.title, target.projectId) } : {}),
       ...(isClipRevision(target.revision) ? { revision: target.revision } : {}),
       createdAt,
       expiresAt: createdAt + PENDING_OPEN_TTL_MS,
     }
-    pendingOpens.set(`${options.sessionId}:${target.projectId}`, entry)
+    const pendingKey = `${options.sessionId}:${target.projectId}`
+    if (pendingOpens.size >= MAX_PENDING_OPENS && !pendingOpens.has(pendingKey)) {
+      const oldestKey = pendingOpens.keys().next().value
+      if (oldestKey !== undefined) pendingOpens.delete(oldestKey)
+    }
+    pendingOpens.set(pendingKey, entry)
     const clip = {
       ...target.binding,
       projectId: target.projectId,
@@ -513,9 +521,12 @@ export function createClipCommandBroker({
     const payload = {
       requestId: record.id,
       sessionId: options.sessionId,
+      presentation,
       view: { clip, ...(target.binding ? { workspaceId: target.binding.workspaceId } : {}) },
     }
-    for (const window of allWindows) {
+    const sessionWindows = allWindows.filter((window) => window.getViewport?.()?.sessionId === options.sessionId)
+    const targets = sessionWindows.length > 0 ? sessionWindows : [allWindows[allWindows.length - 1]]
+    for (const window of targets) {
       try {
         window.send('omnimux:clip:open-queued', payload)
       } catch (error) {
@@ -550,6 +561,7 @@ export function createClipCommandBroker({
       opens.push({
         requestId: entry.requestId,
         sessionId: entry.sessionId,
+        presentation: entry.presentation ?? 'foreground',
         view: {
           clip: {
             ...entry.binding,
@@ -571,7 +583,7 @@ export function createClipCommandBroker({
     if (presentation !== 'foreground' && presentation !== 'background') {
       throw ClipDomainError.invalidJson('presentation must be foreground or background.')
     }
-    const { id, hash, previous } = requestIdentity({ ...options, operation: 'clip_open' })
+    const { id, hash, previous } = requestIdentity({ ...options, operation: 'clip_open', presentation })
     if (previous) return wait(previous, options.signal)
     const target = options.resolveTarget()
     const context = scope(options.sessionId, { ...target, windowInstanceId: options.selector.windowInstanceId })

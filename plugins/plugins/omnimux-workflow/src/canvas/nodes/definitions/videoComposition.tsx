@@ -58,9 +58,16 @@ function subscribeClipStage(listener: () => void): () => void {
     __omnimuxClipStageStore?: { subscribe?: (cb: () => void) => () => void };
     __omnimuxWorkbench?: { subscribe?: (cb: () => void) => () => void };
   };
-  const stopStage = win.__omnimuxClipStageStore?.subscribe?.(listener);
+  let stopStage = win.__omnimuxClipStageStore?.subscribe?.(listener);
   const stopWb = win.__omnimuxWorkbench?.subscribe?.(listener);
+  const onStageReady = () => {
+    stopStage?.();
+    stopStage = win.__omnimuxClipStageStore?.subscribe?.(listener);
+    listener();
+  };
+  window.addEventListener('omnimux:clip:stage-ready', onStageReady);
   return () => {
+    window.removeEventListener('omnimux:clip:stage-ready', onStageReady);
     stopStage?.();
     stopWb?.();
   };

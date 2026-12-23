@@ -225,6 +225,85 @@ test('live-channel + editor-session: background open-queued never calls wb.open 
   assert.equal(stage.getSnapshot('sess-a'), false)
   assert.equal(stage.getSessionSnapshot('sess-b')?.projectId, 'clip_node_2')
   assert.equal(stage.getSessionSnapshot('sess-b')?.queued, true)
+  assert.equal(openedTabs.some(item => item.seed.type === 'omnimux-workflow:canvas' && item.scope.sessionId === 'sess-b' && item.seed.reveal === false), true)
+
+  // P1 #4: explicit presentation='background' on the ACTIVE visible session must NEVER call wb.open
+  listeners.get('omnimux:clip:open-queued')({
+    payload: {
+      requestId: 'req-bg-active',
+      sessionId: 'sess-a',
+      presentation: 'background',
+      view: { clip: { mode: 'standalone', projectId: 'proj-a-bg', title: 'BG Active', sessionId: 'sess-a' } },
+    },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(wbOpenCalls, 0, 'explicit background open-queued on active session must NEVER call wb.open')
+  assert.equal(openedTabs.some(item => item.seed.meta?.clip?.projectId === 'proj-a-bg' && item.seed.reveal === false), true)
+})
+
+test('editor-session: selectStudioProject and new project do not snap back on tabs opened with meta.clip', async (t) => {
+  const localStorage = makeStorage()
+  const sessionStorage = makeStorage()
+  const win = {
+    document: { visibilityState: 'visible' },
+    localStorage,
+    sessionStorage,
+    setInterval,
+    clearInterval,
+    __omnimuxWorkbench: {
+      getCurrentSessionId: () => 'sess-a',
+      getActiveSurface: () => ({ sessionId: 'sess-a', tabId: 'omnimux-clip:studio', instanceId: 'tab-req', panelOpen: true }),
+    },
+  }
+  const storage = createClipPersistence(win)
+  storage.readHost = async (id) => ({ project: { id, name: id }, revision: 1 })
+  storage.readLocal = async () => null
+  storage.writeLocal = async () => {}
+  storage.writeHost = async (record) => ({ revision: record.revision })
+  let activeId = null
+  const native = {
+    projectId: () => activeId,
+    capture: () => (activeId ? { project: { id: activeId, name: activeId }, fingerprint: activeId, media: {} } : null),
+    suspend() {},
+    welcome: async () => { activeId = null },
+    load: async (record) => { activeId = record.project.id },
+    subscribe: () => () => {},
+    subscribeContext: () => () => {},
+    isEditorReady: () => Boolean(activeId),
+  }
+  const session = createEditorSession({
+    storage,
+    native,
+    document: win.document,
+    workbench: () => win.__omnimuxWorkbench,
+  })
+  t.after(() => session.dispose())
+
+  // Tab keeps returning static meta.clip requestId='req-1' for proj-a
+  const detach = session.add({
+    id: 'entry-req',
+    tabId: 'omnimux-clip:studio',
+    mode: 'standalone',
+    sessionId: 'sess-a',
+    tabInstanceId: 'tab-req',
+    isVisible: () => true,
+    getStudioRequest: () => ({ projectId: 'proj-a', key: 'req-1' }),
+  })
+  t.after(detach)
+  await session.getWaiting()
+  assert.equal(session.getSnapshot().projectId, 'proj-a')
+
+  // Switching to proj-b must stick and NOT snap back to proj-a
+  assert.equal(session.selectStudioProject('proj-b'), true)
+  await session.getWaiting()
+  assert.equal(session.getSnapshot().projectId, 'proj-b')
+  assert.equal(storage.studioProject(JSON.stringify(['sess-a', 'tab-req'])), 'proj-b')
+
+  // Triggering "New clip project" (null) must stay on welcome and NOT snap back to proj-a
+  assert.equal(session.selectStudioProject(null), true)
+  await session.getWaiting()
+  assert.equal(session.getSnapshot().phase, 'welcome')
+  assert.equal(session.getSnapshot().projectId, undefined)
 })
 
 test('Studio registration & OpenReel App source contracts enforce multi-tab isolation and cut global autosave', () => {

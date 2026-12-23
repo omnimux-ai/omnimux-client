@@ -41,23 +41,31 @@ function ChevronDownIcon() {
 function useClipProjectList(runtime, { enabled, scope, sessionId }) {
   const [projects, setProjects] = useState([])
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState(false)
+  const requestSeqRef = useRef(0)
   const refresh = useCallback(async () => {
     if (!enabled || typeof runtime?.listProjects !== 'function') return
+    const seq = ++requestSeqRef.current
     setLoading(true)
+    setError(false)
     try {
       const response = await runtime.listProjects({ scope, limit: 50 })
+      if (seq !== requestSeqRef.current) return
       const rows = Array.isArray(response?.projects) ? response.projects : []
       setProjects(rows)
-    } catch {
+    } catch (err) {
+      if (seq !== requestSeqRef.current) return
+      console.debug('[Clip] Could not list projects.', err?.code ?? err?.message ?? err)
       setProjects([])
+      setError(true)
     } finally {
-      setLoading(false)
+      if (seq === requestSeqRef.current) setLoading(false)
     }
   }, [enabled, runtime, scope, sessionId])
   useEffect(() => {
     void refresh()
   }, [refresh])
-  return { projects, loading, refresh }
+  return { projects, loading, error, refresh }
 }
 
 function ScopeFilter({ scope, onChange, t }) {
@@ -87,7 +95,7 @@ function ProjectSwitcher({ t, runtime, sessionId, currentProjectId, label, disab
   const [open, setOpen] = useState(false)
   const [scope, setScope] = useState('session')
   const wrapRef = useRef(null)
-  const { projects, loading } = useClipProjectList(runtime, { enabled: open, scope, sessionId })
+  const { projects, loading, error, refresh } = useClipProjectList(runtime, { enabled: open, scope, sessionId })
 
   useEffect(() => {
     if (!open) return undefined
@@ -125,10 +133,16 @@ function ProjectSwitcher({ t, runtime, sessionId, currentProjectId, label, disab
         <ChevronDownIcon />
       </button>
       {open && (
-        <div className="openreel-studio-switcher-menu" role="listbox" aria-label={t('tab.switchProject')}>
+        <div className="openreel-studio-switcher-menu" aria-label={t('tab.switchProject')}>
           <ScopeFilter scope={scope} onChange={setScope} t={t} />
-          <div className="openreel-studio-switcher-list">
-            {!loading && projects.length === 0 && (
+          <div className="openreel-studio-switcher-list" role="listbox" aria-label={t('tab.switchProject')}>
+            {!loading && error && (
+              <div className="openreel-studio-switcher-empty" role="alert">
+                <span>{t('tab.loadFailed')}</span>
+                <Button type="button" variant="secondary" onClick={() => void refresh()}>{t('tab.retry')}</Button>
+              </div>
+            )}
+            {!loading && !error && projects.length === 0 && (
               <div className="openreel-studio-switcher-empty">
                 <span>{t('tab.noProjects')}</span>
                 {scope === 'session' && <span>{t('tab.emptyHint')}</span>}
@@ -169,7 +183,7 @@ function StudioCreateForm({ t, runtime, sessionId, onCreated, onWelcome, onSelec
   const [preset, setPreset] = useState('1920x1080')
   const [fps, setFps] = useState('30')
   const [scope, setScope] = useState('session')
-  const { projects, loading } = useClipProjectList(runtime, { enabled: true, scope, sessionId })
+  const { projects, loading, error, refresh } = useClipProjectList(runtime, { enabled: true, scope, sessionId })
   const submit = (event) => {
     event.preventDefault()
     const [width, height] = preset.split('x').map(Number)
@@ -206,7 +220,12 @@ function StudioCreateForm({ t, runtime, sessionId, onCreated, onWelcome, onSelec
           <strong>{t('tab.openExisting')}</strong>
           <ScopeFilter scope={scope} onChange={setScope} t={t} />
         </div>
-        {!loading && projects.length === 0 ? (
+        {!loading && error ? (
+          <div className="openreel-studio-switcher-empty" role="alert">
+            <span>{t('tab.loadFailed')}</span>
+            <Button type="button" variant="secondary" onClick={() => void refresh()}>{t('tab.retry')}</Button>
+          </div>
+        ) : !loading && projects.length === 0 ? (
           <div className="openreel-studio-switcher-empty">
             <span>{t('tab.noProjects')}</span>
             {scope === 'session' && <span>{t('tab.emptyHint')}</span>}
@@ -240,7 +259,7 @@ export function OpenReelStudioTab({ t, store, scope, tab, sessionId: propSession
   const root = useRef(null)
   const [showWelcome, setShowWelcome] = useState(false)
   const clip = tab?.meta?.clip
-  const matchesSession = !clip?.sessionId || !sessionId || clip.sessionId === sessionId
+  const matchesSession = Boolean(!clip?.sessionId || (sessionId && clip.sessionId === sessionId))
   const view = useEditorSeat(runtime, {
     mode: 'standalone', root, sessionId, tabInstanceId: tab?.id,
     isVisible: () => visible && root.current?.isConnected && root.current.dataset.visible === 'true',

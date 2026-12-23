@@ -103,6 +103,9 @@ export function ClipStage({ t, stage, locale, runtime }) {
   if (activeSession) lastSession.current = activeSession
   const session = activeSession ?? lastSession.current
   const isCanvasMode = session?.source === 'canvas'
+  // Scope canvas portal visibility strictly to activeSession so a global standaloneOpen
+  // event on another session can never expose Session A's editor or unmount its Portal.
+  const effectiveOpen = isCanvasMode ? Boolean(activeSession) : open
 
   const [everOpened, setEverOpened] = useState(false)
   const [canvasHost, setCanvasHost] = useState(null)
@@ -120,11 +123,11 @@ export function ClipStage({ t, stage, locale, runtime }) {
   })
 
   useEffect(() => {
-    if (open) setEverOpened(true)
-  }, [open])
+    if (effectiveOpen) setEverOpened(true)
+  }, [effectiveOpen])
 
   const stageRef = useRef(null)
-  const visible = open && (!isCanvasMode || canvasHostVisible)
+  const visible = effectiveOpen && (!isCanvasMode || canvasHostVisible)
   const { mode: uiMode } = useClipUiMode()
   const view = useEditorSeat(runtime, {
     mode: 'canvas', root: stageRef, sessionId: currentSessionId,
@@ -171,9 +174,9 @@ export function ClipStage({ t, stage, locale, runtime }) {
   useLayoutEffect(() => {
     if (!open) return undefined
 
-    const findBoundCanvasHost = () => findCanvasHost(document, session?.workspaceId, currentSessionId)
+    const findBoundCanvasHost = () => findCanvasHost(document, activeSession?.workspaceId, currentSessionId)
     const update = () => {
-      if (session?.source === 'canvas') {
+      if (activeSession?.source === 'canvas') {
         const host = findBoundCanvasHost()
         setCanvasHostVisible(Boolean(host))
         setCanvasHost((previous) => {
@@ -182,11 +185,11 @@ export function ClipStage({ t, stage, locale, runtime }) {
           const matchesPrevSession = !currentSessionId || currentSessionId === 'default'
             || !previous?.hasAttribute('data-canvas-session-id')
             || previous.dataset.canvasSessionId === currentSessionId
-          return previous?.isConnected && previous.dataset.canvasWorkspaceId === session.workspaceId && matchesPrevSession ? previous : null
+          return previous?.isConnected && previous.dataset.canvasWorkspaceId === activeSession.workspaceId && matchesPrevSession ? previous : null
         })
         return
       }
-      setCanvasHost(null)
+      if (!isCanvasMode) setCanvasHost(null)
 
       const read = stage?.readBox?.()
       const usableRead = read && read.width >= 50 && read.height >= 50 ? read : null
@@ -200,7 +203,8 @@ export function ClipStage({ t, stage, locale, runtime }) {
     update()
 
     let retryTimer = 0
-    if (session?.source === 'canvas' && !findBoundCanvasHost()) {
+    let bodyObserver = null
+    if (activeSession?.source === 'canvas' && !findBoundCanvasHost()) {
       let attempts = 0
       const retry = () => {
         attempts += 1
@@ -210,6 +214,16 @@ export function ClipStage({ t, stage, locale, runtime }) {
         }
       }
       retryTimer = window.setTimeout(retry, 50)
+      if (typeof MutationObserver === 'function' && document.body) {
+        bodyObserver = new MutationObserver(() => {
+          if (findBoundCanvasHost()) {
+            update()
+            bodyObserver?.disconnect()
+            bodyObserver = null
+          }
+        })
+        bodyObserver.observe(document.body, { childList: true, subtree: true })
+      }
     }
 
     const targets = [
@@ -234,11 +248,12 @@ export function ClipStage({ t, stage, locale, runtime }) {
     window.addEventListener('resize', update)
     return () => {
       if (retryTimer) window.clearTimeout(retryTimer)
+      bodyObserver?.disconnect()
       observer?.disconnect()
       canvasObserver?.disconnect()
       window.removeEventListener('resize', update)
     }
-  }, [isCanvasMode, open, stage, session, currentSessionId])
+  }, [isCanvasMode, open, stage, activeSession, currentSessionId])
 
   if (!stage) return null
   if (!open && !everOpened) return null
@@ -261,10 +276,10 @@ export function ClipStage({ t, stage, locale, runtime }) {
       data-clip-node-id={activeSession?.nodeId}
       data-clip-project-id={activeSession?.projectId}
       style={isCanvasMode ? {
-        display: open ? undefined : 'none',
+        display: effectiveOpen ? undefined : 'none',
         '--clip-header-pad-left': `${headerPadLeft}px`,
       } : {
-        display: open ? undefined : 'none',
+        display: effectiveOpen ? undefined : 'none',
         '--stage-top': `${box.top}px`,
         '--stage-left': `${box.left}px`,
         '--stage-width': `${box.width}px`,

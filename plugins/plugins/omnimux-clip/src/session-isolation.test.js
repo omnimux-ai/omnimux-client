@@ -86,6 +86,15 @@ test('projectStore: persists ownerSessionId, excludes it on canvas bindings, and
     () => store.create('proj-bad', createNativeProject('proj-bad', 'Bad'), { ownerSessionId: 'default' }),
     (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
   )
+
+  // P1 #1: scope: 'session' without a valid sessionId fails closed
+  const missingSessionList = store.list({ scope: 'session' })
+  assert.equal(missingSessionList.scope, 'session')
+  assert.equal(missingSessionList.projects.length, 0)
+  assert.equal(missingSessionList.otherProjectsCount, 4)
+  const defaultSessionList = store.list({ sessionId: 'default', scope: 'session' })
+  assert.equal(defaultSessionList.projects.length, 0)
+  assert.equal(defaultSessionList.otherProjectsCount, 4)
 })
 
 test('command-broker & tools: clip_create stamps owner, clip_list defaults to session, clip_edit guards EDITOR_LEASE_ACTIVE', async (t) => {
@@ -171,13 +180,39 @@ test('command-broker & tools: clip_create stamps owner, clip_list defaults to se
   assert.equal(sent.some(e => e.type === 'omnimux:clip:open'), false)
   assert.equal(sent.some(e => e.type === 'omnimux:clip:open-queued' && e.payload.sessionId === 'sess-b'), true)
 
+  // P1 #4: reusing requestId with different presentation throws REQUEST_ID_CONFLICT
+  await assert.rejects(
+    () => byName.get('clip_open').execute({
+      projectId: createdB.projectId,
+      requestId: 'req-open-b',
+      presentation: 'background',
+    }, { session: { id: 'sess-b' } }),
+    (err) => err.code === 'REQUEST_ID_CONFLICT',
+  )
+
   // Switching window to sess-b and consuming pending opens delivers it once
   const winB = makeWindow('win-b', 'sess-b', sent)
   const consumed = broker.consumePendingOpens(winB)
   assert.equal(consumed.sessionId, 'sess-b')
   assert.equal(consumed.opens.length, 1)
   assert.equal(consumed.opens[0].view.clip.projectId, createdB.projectId)
+  assert.equal(consumed.opens[0].presentation, 'foreground')
   assert.equal(broker.consumePendingOpens(winB).opens.length, 0)
+
+  // P2 #9: pendingOpens stays bounded (evicts oldest beyond 128)
+  for (let i = 0; i < 140; i++) {
+    store.create(`proj_cap_${i}`, createNativeProject(`proj_cap_${i}`, `Cap ${i}`), { ownerSessionId: 'sess-cap' })
+    await byName.get('clip_open').execute({
+      projectId: `proj_cap_${i}`,
+      requestId: `req-cap-${i}`,
+      presentation: 'background',
+    }, { session: { id: 'sess-cap' } })
+  }
+  const winCap = makeWindow('win-cap', 'sess-cap', sent)
+  const capConsumed = broker.consumePendingOpens(winCap)
+  assert.equal(capConsumed.opens.length, 128)
+  assert.equal(capConsumed.opens[0].view.clip.projectId, 'proj_cap_12')
+  winCap.kill()
 
   // When no windows are alive at all, clip_open fails loudly with EDITOR_OFFLINE
   winA.kill()
@@ -252,6 +287,33 @@ test('http/routes: GET /projects?scope=session, PUT ownerSessionId guard, and PO
   })
   assert.equal(listAll.status, 200)
   assert.equal(listAll.body.projects.length, 2)
+
+  // P1 #1: GET /projects?scope=session without registered viewport fails closed
+  const winNoViewport = makeWindow('win-empty', null)
+  const listNoViewport = await dispatcher.dispatch({
+    method: 'GET',
+    url: '/omnimux-clip/api/projects?scope=session',
+    window: winNoViewport,
+  })
+  assert.equal(listNoViewport.status, 200)
+  assert.equal(listNoViewport.body.scope, 'session')
+  assert.equal(listNoViewport.body.projects.length, 0)
+  assert.equal(listNoViewport.body.otherProjectsCount, 2)
+
+  // P1 #3: viewport-less PUT with spoofed ownerSessionId rejects with 403 WINDOW_UNAUTHORIZED
+  const putNoViewportSpoof = await dispatcher.dispatch({
+    method: 'PUT',
+    url: '/omnimux-clip/api/projects/proj-spoof-2',
+    window: winNoViewport,
+    body: {
+      project: createNativeProject('proj-spoof-2', 'Spoof 2'),
+      expectedRevision: 0,
+      revision: 1,
+      ownerSessionId: 'sess-a',
+    },
+  })
+  assert.equal(putNoViewportSpoof.status, 403)
+  assert.equal(putNoViewportSpoof.body.error, 'WINDOW_UNAUTHORIZED')
 
   // Queue an open for sess-c via broker, then consume over HTTP
   const winC = makeWindow('win-c', 'sess-c')

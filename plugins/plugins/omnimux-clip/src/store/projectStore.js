@@ -309,7 +309,16 @@ export function createProjectStore(deps) {
       }
     }
     const sorted = projects.sort((a, b) => b.updatedAt - a.updatedAt)
-    const filterBySession = effectiveScope === 'session' && Boolean(validSessionId)
+    if (effectiveScope === 'session' && !validSessionId) {
+      return {
+        projects: [],
+        scope: effectiveScope,
+        otherProjectsCount: sorted.length,
+        unavailableProjects: unavailableProjects.slice(0, limit),
+        unavailableCount: unavailableProjects.length,
+      }
+    }
+    const filterBySession = effectiveScope === 'session'
     const matched = filterBySession ? sorted.filter((row) => row.ownerSessionId === validSessionId) : sorted
     const otherProjectsCount = filterBySession ? sorted.length - matched.length : 0
     return {

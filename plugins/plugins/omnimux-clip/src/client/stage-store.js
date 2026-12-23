@@ -323,8 +323,13 @@ export function createStageStore(getStage) {
   try {
     if (typeof window !== 'undefined') {
       window.__omnimuxClipStageStore = store
+      if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('omnimux:clip:stage-ready'))
+      }
     }
-  } catch {}
+  } catch (error) {
+    console.debug('[Clip] Could not publish stage store global.', error?.name)
+  }
 
   return store
 }

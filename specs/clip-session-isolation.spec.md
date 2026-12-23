@@ -67,7 +67,7 @@
 - [x] #1128 隔离工作树内完成全部 Phase 1 + Phase 2 代码与文档同步
 - [x] 前端高保真 HTML 演示在真实浏览器检查（亮/暗主题、打开态下拉、窄屏）
 - [x] `omnimux-clip` 与 `omnimux-workflow` 单测、类型检查与 `build:all` 全绿
-- [x] `session-isolation.e2e.test.js` 通过（含双向证伪）
+- [x] `session-isolation.e2e.test.js` 通过（构建产物与 CSS 契约校验；交互态另有 HTML 演示与 React/JSDOM 会话切换用例验证）
 - [x] `test:agent-tools`、`verify:stages`、`verify-anti-slop`、`verify-dsw-tokens`、`verify-tracked-media`、`bundle-lock`、`workspace-check` 全绿
 - [ ] 独立评审 PASS 留痕并完成合并与 Dev 同步复核
 
@@ -117,5 +117,5 @@
 ### 证伪条件与最小验证
 
 - 推翻条件：同工作区会话 A 打开画布节点后切到会话 B 时 B 仍可见 A 的剪辑器或 `editing` 徽章；后台 `clip_open` 仍触发 `wb.open` 抢焦点；或 `clip_list` 默认泄漏他会话工程。
-- 最小实验：通过高保真 HTML 演示 + `session-isolation.test.js` + `composition-locale-qa.test.js`（真实 React/JSDOM 会话切换）+ `session-isolation.e2e.test.js` + `test:agent-tools` 验证双向断言。
+- 最小实验：通过高保真 HTML 演示 + `session-isolation.test.js` + `composition-locale-qa.test.js`（真实 React/JSDOM 会话切换）+ `session-isolation.e2e.test.js`（构建产物与 CSS 契约校验）+ `test:agent-tools` 验证双向断言。
 - 原创与许可证声明：全部为本仓原创实现，仅复用宿主既有 `dsh-better-sidebar` 公开接口，未复制第三方代码或视觉资产。

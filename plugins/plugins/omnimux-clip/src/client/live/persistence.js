@@ -214,11 +214,27 @@ export function createClipPersistence(window) {
         const map = JSON.parse(raw)
         const item = map?.[sessionId]
         if (!item || typeof item.projectId !== 'string' || !item.projectId) return null
+        const updatedAt = Number(item.updatedAt) || 0
         delete map[sessionId]
         window.localStorage?.setItem?.(QUEUED_STUDIO_KEY, JSON.stringify(map))
+        if (updatedAt > 0 && Date.now() - updatedAt > 30 * 60_000) return null
         return item.projectId
       } catch {
         return null
+      }
+    },
+    clearQueuedStudioProject(sessionId, projectId) {
+      if (!sessionId) return
+      try {
+        const raw = window.localStorage?.getItem?.(QUEUED_STUDIO_KEY)
+        if (!raw) return
+        const map = JSON.parse(raw)
+        const item = map?.[sessionId]
+        if (!item || (projectId && item.projectId !== projectId)) return
+        delete map[sessionId]
+        window.localStorage?.setItem?.(QUEUED_STUDIO_KEY, JSON.stringify(map))
+      } catch (error) {
+        console.debug('[Clip] Could not clear queued Studio project.', error?.name)
       }
     },
     listProjects: ({ scope = 'session', limit = 50 } = {}) => {

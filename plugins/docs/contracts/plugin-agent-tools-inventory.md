@@ -230,7 +230,7 @@ superseded_by: null
 
 | 当前 Agent 行为 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 列出保存工程与无法读取的条目（默认 `scope: "session"` 按当前会话过滤，传 `scope: "all"` 查全部及历史无归属工程） | `GET /omnimux-clip/api/projects` | `clip_list` | L1 | `Implemented` | 否 |
+| 列出保存工程与无法读取的条目（工具默认 `scope: "session"` 按当前会话过滤，传 `scope: "all"` 查全部及历史无归属工程；HTTP 接口缺省 `scope: "all"` 兼容既有调用方） | `GET /omnimux-clip/api/projects` | `clip_list` | L1 | `Implemented` | 否 |
 | 查询内置与资产库可用图形模板、包装模板、文字动效预设与内置调色风格（`kind: "look"`） | `GET /omnimux-clip/api/templates` | `clip_templates` | L2 | `Implemented` | 否 |
 | 列出、读取或校验资产库中的复刻配方 | `GET /omnimux-clip/api/recipes` / `GET /omnimux-clip/api/recipes/:assetId` / `POST /omnimux-clip/api/recipes/validate` | `clip_recipes` | L2 | `Implemented` | 否 |
 | 新建复刻配方，或凭 etag 更新已有配方 | `POST /omnimux-clip/api/recipes` / `PUT /omnimux-clip/api/recipes/:assetId` | `clip_recipe_save` | L1 | `Implemented` | 否（乐观锁 etag，不覆盖冲突） |
