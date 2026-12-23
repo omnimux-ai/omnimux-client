@@ -276,6 +276,8 @@
     "verify-picker-dialog.mjs",
     "verify-plugin-load.test.mjs",
     "verify-preset-skills-materialization.test.mjs",
+    "generate-preset-skills.mjs",
+    "generate-preset-skills.test.mjs",
     "verify-pricing-points-integrity.test.mjs",
     "verify-profile-dependency-snapshots.mjs",
     "verify-profile-dependency-snapshots.test.mjs",

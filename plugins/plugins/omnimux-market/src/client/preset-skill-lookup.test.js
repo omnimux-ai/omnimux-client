@@ -183,7 +183,7 @@ describe('恢复的创作视频 / 创作图片分类与 15 款技能', () => {
     const bySlug = new Map(binding.skills.map((s) => [String(s.slug || s.skill), s]))
     for (const category of RESTORED_CATEGORIES) {
       const inCategory = binding.skills.filter((s) => s.category === category.id)
-      assert.equal(inCategory.length, category.skills.length, `${category.id} 应恰好 ${category.skills.length} 款技能，实际 ${inCategory.length}`)
+      assert.ok(inCategory.length >= category.skills.length, `${category.id} 至少包含原恢复的 ${category.skills.length} 款技能，实际 ${inCategory.length}`)
       for (const expected of category.skills) {
         const hit = bySlug.get(expected.slug)
         assert.ok(hit, `${expected.slug} 必须在 tiktok-agent 货架上`)
@@ -249,6 +249,21 @@ describe('恢复的创作视频 / 创作图片分类与 15 款技能', () => {
       assert.equal(fake.bundled, false)
       assert.equal(fake.installed, false)
       assert.equal(fake.available, false)
+    }
+  })
+
+  it('Phase 0 补齐的 5 款随包技能均可从默认预设绑定解析且不伪造 installed', () => {
+    for (const slug of ['app-social-video', 'ugc-ad-replicate', 'viral-slideshow-replicate', 'short-drama-selling', 'clip-craft']) {
+      assert.equal(BUNDLED_SKILL_SLUGS.has(slug), true, `${slug} 必须属于真实随包集合 BUNDLED_SKILL_SLUGS`)
+      const hit = findPresetSkill(slug)
+      assert.ok(hit, `${slug} 必须可从默认预设绑定解析`)
+      assert.equal(hit.bundled, true)
+      assert.equal(hit.available, true)
+      assert.equal(hit.installed, false)
+      assert.ok(
+        hit.presetId === 'tiktok-agent' || hit.presetId === 'omni-agent',
+        `${slug} 应来自默认社媒预设，实际 ${hit.presetId}`,
+      )
     }
   })
 })
