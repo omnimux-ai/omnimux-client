@@ -417,6 +417,7 @@ describe('OmniMux Tool Domain Taxonomy & Pure Helpers', () => {
     assert.deepEqual(resolveDomainsForVirtualReferences('plain text without unified refs'), [])
 
     assert.deepEqual(resolveDomainsForSkill('  Clip-Craft '), ['clip', 'media_gen'])
+    assert.deepEqual(resolveDomainsForSkill('app-social-video'), ['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen', 'social_data', 'analytics'])
     assert.deepEqual(resolveDomainsForSkill('global-ad-localizer'), ['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen', 'social_data'])
     assert.deepEqual(resolveDomainsForSkill('ugc-ad-en'), ['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen'])
     assert.deepEqual(resolveDomainsForSkill('viral-slideshow-v2'), ['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen'])

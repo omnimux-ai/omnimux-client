@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { verifySkillHygiene } from './verify-skill-hygiene.mjs'
+import { collectRegisteredRuntimeTools, verifySkillHygiene } from './verify-skill-hygiene.mjs'
 
 const PLUGINS_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -64,6 +64,10 @@ test('real repository passes verifySkillHygiene with zero violations', () => {
   assert.ok(result.stats.builtinExpertSkillRefCount >= 18, `expected >= 18 expert refs, got ${result.stats.builtinExpertSkillRefCount}`)
   assert.ok(result.stats.registeredToolCount >= 100, `expected >= 100 registered tools, got ${result.stats.registeredToolCount}`)
   assert.ok(result.stats.toolCheckedSkillCount >= 24, `expected >= 24 tool-checked skills, got ${result.stats.toolCheckedSkillCount}`)
+
+  const registeredTools = collectRegisteredRuntimeTools(join(PLUGINS_ROOT, 'plugins'))
+  assert.equal(registeredTools.has('omnimux_activate_tools'), true, 'must detect ACTIVATE_TOOLS_NAME constant')
+  assert.equal(registeredTools.has('omnimux_page_fetch'), true, 'must detect const toolName = omnimux_page_fetch')
 })
 
 test('rejects product plugin duplicating upstream DSH Cordis skill via disk or relative manifest path', (t) => {

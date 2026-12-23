@@ -1,0 +1,24 @@
+display-name-zh: App 社媒短视频创作
+version: 1.0.0
+tag-en: "Video Creation / App Social Promo"
+tag-cn: "视频创作 / App 社媒短视频"
+complete-tags-en:
+  - "Video Creation"
+  - "App Growth"
+  - "Social Short Video"
+  - "AIGC Creation"
+complete-tags-cn:
+  - "视频创作"
+  - "App 增长"
+  - "社媒短视频"
+  - "AIGC 创作"
+summary-en: "Craft mobile app promo videos and launch carousels with evidence-backed teardowns, 2-second visual payoff, 1-demo multi-hook matrix, and Clip assembly."
+summary-cn: "面向移动 App 与软件产品，串联竞品取证、2 秒视觉爽点、1 核多钩矩阵与 Clip 动效出片"
+desc-en: "First-party OmniMux workflow for mobile app and SaaS short-form social videos (social-video, evergreen-paid) and delayed-entry photo carousels (launch-carousel). Combines 2-second visual payoff locking, monetization-to-promise anti-backlash alignment, evidence-first competitor teardown with paid-boost trap checks, a zero-dependency pre-generation validator, real-UI-fidelity canvas DAG orchestration with 60fps clip_motion_clip demos, and Clip multi-track QA and controlled export."
+desc-cn: "面向移动 App 与 SaaS 产品的一方内置社媒内容创作工作流，覆盖社媒自然流/矩阵短视频（social-video）、常青买量视频（evergreen-paid）与延迟露出图文轮播（launch-carousel）。串联 2 秒视觉爽点锁定、变现模式与宣称对齐、竞品取证与低赞播比疑似投流陷阱审计、零依赖生前校验脚本、真实界面像素保真、60fps 代码动效与画布 DAG 编排，以及 Clip 多轨客观质检和受控导出。"
+cover: ""
+author-en: "OmniMux Team"
+author-cn: "OmniMux 团队"
+origin: first-party
+license: MIT
+owner: omnimux-market
