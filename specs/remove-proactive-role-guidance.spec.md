@@ -56,14 +56,14 @@
 ## 旧标准变更
 
 - `plugins/plugins/omnimux-market/src/tests/plaza-tools.test.ts` :: `PLAZA_PROMPT_LINES require composer chips and persist attachment`
-  - 原断言：断言 `PLAZA_PROMPT_LINES` 包含 `PRIORITY RULE (experts beat skills)`、`Do NOT use the skill tool to inject a matching-sounding skill`、`fall back to the skill tool after plaza_search returns zero experts`、`psychological tests/assessments` 与 `expert methodology, rubric, or framework materially improves the outcome` 以及 `SKILL REQUEST FIRST`。
-  - 变更理由：本次需求明确要求移除 Agent 默认主动引导选择角色的机制，原“专家优先强制先调 `plaza_search` 并禁止调 `skill`”规则被被动显式守卫取代。
-  - 新期望证据：断言包含 `Do NOT proactively search for, recommend, or guide the user to choose an expert, agent role, or persona`、未显式请求时 `MUST NOT call plaza_search or plaza_summon` 以及保留显式请求后的 `ask_user_question`、`id - `、`skip - 不用专家`、`plaza_summon({ id })`、`persists the expert`、`skillhub_search`，且明确断言不再包含上述主动引导与专家优先旧条款。
+  - 原断言：断言 `PLAZA_PROMPT_LINES` 包含 `PRIORITY RULE (experts beat skills)`、`Do NOT use the skill tool to inject a matching-sounding skill`、`fall back to the skill tool after plaza_search returns zero experts`、`psychological tests/assessments` 与 `expert methodology, rubric, or framework materially improves the outcome` 以及 `SKILL REQUEST FIRST`；并断言 `Copy each expert option label VERBATIM` 与不包含 `Never plaza_summon unless the user clicked a card`。
+  - 变更理由：本次需求明确要求移除 Agent 默认主动引导选择角色的机制，原“专家优先强制先调 `plaza_search` 并禁止调 `skill`”规则被被动显式守卫取代；提示词中的 `VERBATIM` 措辞同步精简为 `VERBATIM labels`。
+  - 新期望证据：断言包含 `Do NOT proactively search for, recommend, or guide the user to choose an expert, agent role, or persona`、未显式请求时 `MUST NOT call plaza_search or plaza_summon` 以及保留显式请求后的 `ask_user_question`、`id - `、`skip - 不用专家`、`plaza_summon({ id })`、`persists the expert`、`VERBATIM labels`、`skillhub_search`，并保留不包含 `Never plaza_summon unless the user clicked a card` 以及上述主动引导与专家优先旧条款的负向断言。
 
 - `plugins/plugins/omnimux-market/src/tests/host.test.ts` :: `plaza-experts prompt resolves explicit skill requests without dual-search MUST conflict`
   - 原断言：断言 `PLAZA_PROMPT_LINES` 包含 `/plaza_search FIRST/` 与 `/SKILL REQUEST FIRST/`。
-  - 变更理由：不再强制或默认先调用 `plaza_search`，改为仅用户显式要求广场专家时才可调用。
-  - 新期望证据：断言包含 `/Do NOT proactively/`、`/MUST NOT call plaza_search or plaza_summon/`、`/ask_user_question/`、`/plaza_summon\(\{ id \}\)/`、`/persists the expert/`，且不包含 `/plaza_search FIRST/`、`/PRIORITY RULE/`、`/Do not call plaza_search and skillhub_search in the same user message/`。
+  - 变更理由：不再强制或默认先调用 `plaza_search`，改为仅用户显式要求广场专家时才可调用；同步将用例重命名为 `plaza-experts prompt forbids proactive role guidance and keeps explicit summon flow` 以准确反映新语义。
+  - 新期望证据：重命名后的用例断言包含 `/Do NOT proactively/`、`/MUST NOT call plaza_search or plaza_summon/`、`/ask_user_question/`、`/plaza_summon\(\{ id \}\)/`、`/persists the expert/`，且不包含 `/plaza_search FIRST/`、`/PRIORITY RULE/`、`/Do not call plaza_search and skillhub_search in the same user message/`。
 
 - `plugins/plugins/omnimux-market/src/tests/host.test.ts` :: `skillhub prompt scopes the one-sentence reply to browse-only requests`
   - 原断言：断言 `SKILLHUB_PROMPT_LINES` 包含 `/SKILL REQUEST FIRST/`（该句同时带有 `; plaza_search may be used for that remainder` 引导）。

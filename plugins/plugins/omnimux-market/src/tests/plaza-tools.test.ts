@@ -57,6 +57,7 @@ test('PLAZA_PROMPT_LINES require composer chips and persist attachment', () => {
   assert.match(text, /skip - 不用专家/)
   assert.match(text, /plaza_summon\(\{ id \}\)/)
   assert.match(text, /persists the expert/)
+  assert.match(text, /VERBATIM labels/)
   assert.match(text, /skillhub_search/)
   assert.doesNotMatch(text, /PRIORITY RULE \(experts beat skills\)/)
   assert.doesNotMatch(text, /MUST call plaza_search FIRST/)
@@ -65,11 +66,12 @@ test('PLAZA_PROMPT_LINES require composer chips and persist attachment', () => {
   assert.doesNotMatch(text, /psychological tests\/assessments/)
   assert.doesNotMatch(text, /expert methodology, rubric, or framework materially improves the outcome/)
   assert.doesNotMatch(text, /Do not call plaza_search and skillhub_search in the same user message/)
+  assert.doesNotMatch(text, /Never plaza_summon unless the user clicked a card/)
 })
 
 test('plaza_search description forbids proactive role guidance', () => {
   const { byName } = toolsFor([])
-  assert.match(byName.plaza_search.description, /ONLY when the user explicitly asks/)
+  assert.match(byName.plaza_search.description, /ONLY when the user explicitly asks to find, browse, choose, switch, or summon/)
   assert.match(byName.plaza_search.description, /never call proactively/)
   assert.doesNotMatch(byName.plaza_search.description, /task needs a professional role/)
 })

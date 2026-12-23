@@ -140,38 +140,54 @@ test('real Cordis + dsh-system-prompt assembly keeps plaza and skillhub sections
   const tempHome = mkdtempSync(join(tmpdir(), 'omnimux-market-prompt-assembly-'))
   const prevDshHome = process.env.DSH_HOME
   process.env.DSH_HOME = tempHome
-  const root = new Context()
-  const sessionDataFiber = root.plugin(PersistedSessionDataService)
-  await sessionDataFiber
-  const projectionFiber = root.plugin(SessionProjectionRegistry)
-  const systemPromptFiber = root.plugin(SystemPrompt)
-  await projectionFiber
-  await systemPromptFiber
-  const provide = root.provide.bind(root) as (name: string, value: unknown) => void
-  provide('tools', { register: () => () => {} })
-  provide('skills', { registerProvider: () => () => {} })
-
-  const pluginCtx = root.extend({ baseUrl: pathToFileURL(`${join(tempHome, 'plugin-root')}/`).href })
-  const marketFiber = pluginCtx.plugin(marketHost as unknown as Parameters<Context['plugin']>[0], {})
-  await marketFiber
+  let sessionDataFiber: { dispose: () => Promise<void> | void } | undefined
+  let projectionFiber: { dispose: () => Promise<void> | void } | undefined
+  let systemPromptFiber: { dispose: () => Promise<void> | void } | undefined
+  let marketFiber: { dispose: () => Promise<void> | void } | undefined
 
   t.after(async () => {
-    await marketFiber.dispose()
-    await systemPromptFiber.dispose()
-    await projectionFiber.dispose()
-    await sessionDataFiber.dispose()
+    await marketFiber?.dispose()
+    await systemPromptFiber?.dispose()
+    await projectionFiber?.dispose()
+    await sessionDataFiber?.dispose()
     if (prevDshHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = prevDshHome
     rmSync(tempHome, { recursive: true, force: true })
   })
 
+  const root = new Context()
+  sessionDataFiber = root.plugin(PersistedSessionDataService)
+  await sessionDataFiber
+  projectionFiber = root.plugin(SessionProjectionRegistry)
+  systemPromptFiber = root.plugin(SystemPrompt)
+  await projectionFiber
+  await systemPromptFiber
+  const registeredTools: Array<{ name?: string; description?: string }> = []
+  const provide = root.provide.bind(root) as (name: string, value: unknown) => void
+  provide('tools', {
+    register: (tool: { name?: string; description?: string }) => {
+      registeredTools.push(tool)
+      return () => {}
+    },
+  })
+  provide('skills', { registerProvider: () => () => {} })
+
+  const pluginCtx = root.extend({ baseUrl: pathToFileURL(`${join(tempHome, 'plugin-root')}/`).href })
+  marketFiber = pluginCtx.plugin(marketHost as unknown as Parameters<Context['plugin']>[0], {})
+  await marketFiber
+
   const assembled = await root.systemPrompt.assemble({} as never)
   const plazaSection = assembled.sections.find((s) => s.name === 'tool:plaza-experts')?.text ?? ''
   const skillhubSection = assembled.sections.find((s) => s.name === 'tool:skillhub')?.text ?? ''
+  const plazaSearchTool = registeredTools.find((tool) => tool.name === 'plaza_search')
 
   assert.match(plazaSection, /Do NOT proactively search for, recommend, or guide the user to choose an expert, agent role, or persona/)
   assert.match(plazaSection, /MUST NOT call plaza_search or plaza_summon/)
   assert.doesNotMatch(plazaSection, /PRIORITY RULE|MUST call plaza_search FIRST|Do NOT use the skill tool/)
+
+  assert.match(plazaSearchTool?.description ?? '', /ONLY when the user explicitly asks to find, browse, choose, switch, or summon/)
+  assert.match(plazaSearchTool?.description ?? '', /never call proactively/)
+  assert.doesNotMatch(plazaSearchTool?.description ?? '', /task needs a professional role/)
 
   assert.match(skillhubSection, /Only call plaza_search when the user explicitly asks/)
   assert.match(skillhubSection, /never proactively suggest or guide role selection/)
