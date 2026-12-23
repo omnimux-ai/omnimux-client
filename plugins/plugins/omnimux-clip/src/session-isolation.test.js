@@ -335,3 +335,86 @@ test('http/routes: GET /projects?scope=session, PUT ownerSessionId guard, and PO
   assert.equal(consumed.body.opens.length, 1)
   assert.equal(consumed.body.opens[0].view.clip.projectId, 'proj-b')
 })
+
+test('command-broker: unpinned mid-flight session switch degrades clip_open to queued; pinned windowInstanceId still fails EDITOR_NOT_VISIBLE (#1137)', async (t) => {
+  const sent = []
+  const win = makeWindow('win-switch', 'sess-a', sent)
+  const broker = createClipCommandBroker({
+    pollMs: 10,
+    getHubEvents: () => ({
+      getWindows: (sid) => (win.getViewport()?.sessionId === sid ? [win] : []),
+      getAllWindows: () => (win.isAlive() ? [win] : []),
+    }),
+  })
+  t.after(() => broker.dispose())
+
+  // Unpinned clip_open starts while window is on sess-a, then viewport switches to sess-b.
+  const unpinnedPromise = broker.open({
+    sessionId: 'sess-a',
+    selector: { projectId: 'proj-switch' },
+    presentation: 'foreground',
+    requestId: 'req-switch-unpinned',
+    timeoutMs: 2000,
+    resolveTarget: () => ({ projectId: 'proj-switch', mode: 'standalone', title: 'Switch Video', revision: 1 }),
+  })
+  assert.equal(sent.at(-1).type, 'omnimux:clip:open')
+  win.setViewport({ ...win.getViewport(), sessionId: 'sess-b' })
+  const unpinnedResult = await unpinnedPromise
+  assert.equal(unpinnedResult.status, 'queued')
+  assert.equal(unpinnedResult.visible, false)
+  assert.equal(unpinnedResult.sessionId, 'sess-a')
+  assert.equal(unpinnedResult.projectId, 'proj-switch')
+  assert.equal(
+    sent.some(e => e.type === 'omnimux:clip:open-queued' && e.payload.requestId === 'req-switch-unpinned' && e.payload.sessionId === 'sess-a'),
+    true,
+  )
+
+  // Returning to sess-a consumes the queued open once.
+  win.setViewport({ ...win.getViewport(), sessionId: 'sess-a' })
+  const consumed = broker.consumePendingOpens(win)
+  assert.equal(consumed.opens.length, 1)
+  assert.equal(consumed.opens[0].requestId, 'req-switch-unpinned')
+  assert.equal(consumed.opens[0].view.clip.projectId, 'proj-switch')
+  assert.equal(broker.consumePendingOpens(win).opens.length, 0)
+
+  // Pinned windowInstanceId must still fail loudly with EDITOR_NOT_VISIBLE.
+  const pinnedPromise = broker.open({
+    sessionId: 'sess-a',
+    selector: { projectId: 'proj-switch-pinned', windowInstanceId: 'win-switch' },
+    presentation: 'foreground',
+    requestId: 'req-switch-pinned',
+    timeoutMs: 2000,
+    resolveTarget: () => ({ projectId: 'proj-switch-pinned', mode: 'standalone', title: 'Pinned Video', revision: 1 }),
+  })
+  win.setViewport({ ...win.getViewport(), sessionId: 'sess-b' })
+  await assert.rejects(
+    () => pinnedPromise,
+    (err) => err instanceof ClipDomainError && err.code === 'EDITOR_NOT_VISIBLE',
+  )
+
+  // Unpinned mid-flight session switch with no alive windows left fails cleanly with EDITOR_OFFLINE.
+  win.setViewport({ ...win.getViewport(), sessionId: 'sess-a' })
+  let noAliveWindows = false
+  const offlineBroker = createClipCommandBroker({
+    pollMs: 10,
+    getHubEvents: () => ({
+      getWindows: (sid) => (!noAliveWindows && win.getViewport()?.sessionId === sid ? [win] : []),
+      getAllWindows: () => (!noAliveWindows && win.isAlive() ? [win] : []),
+    }),
+  })
+  t.after(() => offlineBroker.dispose())
+  const offlineSwitchPromise = offlineBroker.open({
+    sessionId: 'sess-a',
+    selector: { projectId: 'proj-switch-offline' },
+    presentation: 'foreground',
+    requestId: 'req-switch-offline',
+    timeoutMs: 2000,
+    resolveTarget: () => ({ projectId: 'proj-switch-offline', mode: 'standalone', title: 'Offline Video', revision: 1 }),
+  })
+  noAliveWindows = true
+  win.setViewport({ ...win.getViewport(), sessionId: 'sess-b' })
+  await assert.rejects(
+    () => offlineSwitchPromise,
+    (err) => err instanceof ClipDomainError && err.code === 'EDITOR_OFFLINE',
+  )
+})

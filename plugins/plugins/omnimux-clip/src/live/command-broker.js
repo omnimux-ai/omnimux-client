@@ -352,6 +352,14 @@ export function createClipCommandBroker({
         return
       }
       if (record.window.getViewport().sessionId !== record.sessionId) {
+        if (!record.explicitWindow) {
+          try {
+            queuePendingOpen(record, record.openOptions ?? { sessionId: record.sessionId, presentation: 'foreground' }, record.target)
+          } catch (error) {
+            expire(record, error)
+          }
+          return
+        }
         expire(record, new ClipDomainError('EDITOR_NOT_VISIBLE', 'The Clip window switched to another conversation.'))
         return
       }
@@ -607,6 +615,8 @@ export function createClipCommandBroker({
     const [window] = scoped
     record.window = window
     record.target = target
+    record.explicitWindow = Boolean(options.selector.windowInstanceId)
+    record.openOptions = { sessionId: options.sessionId, presentation }
     monitor(record)
     const clip = { ...target.binding, projectId: target.projectId, mode: target.mode }
     try {

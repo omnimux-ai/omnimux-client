@@ -10,6 +10,7 @@ import {
   getWorkbenchLayout,
   getWorkbenchService,
   getWorkbenchSessions,
+  getWorkbenchSidebarRight,
   getWorkbenchWorkspaces,
   hasMountedSessionFeed,
   hostDocument,
@@ -324,7 +325,7 @@ async function waitForFullscreenEnterControl(doc, maxWaitMs, isStillCurrent) {
  * Open a workbench tab in the right panel. Never claims a product stage.
  * @param {{ tabId?: string, id?: string, title?: string, path?: string,
  *   meta?: object, extra?: object, sessionId?: string, cwd?: string,
- *   timeoutMs?: number, preserveLayout?: boolean, focus?: string }} [opts]
+ *   timeoutMs?: number, preserveLayout?: boolean, reveal?: boolean, focus?: string }} [opts]
  * @returns {Promise<boolean>}
  */
 export async function openWorkbench(opts = {}) {
@@ -458,6 +459,22 @@ export async function openWorkbench(opts = {}) {
     }
     closeDetails()
     releaseCurrentProductStage()
+
+    if (opts.reveal !== false) {
+      try {
+        const nativeSidebarRight = getWorkbenchSidebarRight()
+        // dsh-better-sidebar focuses an existing tab via dedupeKey instead of
+        // calling sidebarRight.openTab, and DSH planFocusTab leaves a collapsed
+        // sidebar closed. Expand explicitly when reveal is not suppressed.
+        if (typeof nativeSidebarRight?.isExpanded === 'function'
+          && !nativeSidebarRight.isExpanded()
+          && typeof nativeSidebarRight.toggleExpanded === 'function') {
+          nativeSidebarRight.toggleExpanded()
+        }
+      } catch (error) {
+        console.debug('[omnimux-workbench] sidebarRight expand failed', error)
+      }
+    }
 
     if (opts.preserveLayout) {
       requestRailActivationSync()
