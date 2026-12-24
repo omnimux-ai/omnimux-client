@@ -7,6 +7,26 @@
   "properties": {
     "schemaVersion": { "type": "integer", "const": 1 },
     "targetModel": { "type": "string", "minLength": 1 },
+    "forensicsRef": { "type": "string", "minLength": 1 },
+    "audioPlan": {
+      "type": "object",
+      "properties": {
+        "voiceTrack": { "type": "string" },
+        "bgmTrack": { "type": "string" },
+        "sfxEvents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["atSec", "kind"],
+            "properties": {
+              "atSec": { "type": "number", "minimum": 0 },
+              "kind": { "type": "string", "minLength": 1 },
+              "note": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
     "source": {
       "type": "object",
       "required": ["referenceKind", "durationSec", "aspectRatio"],
@@ -90,6 +110,36 @@
           "redrawnFirstFrame": { "type": "string" },
           "usesDepthDrive": { "type": "boolean" },
           "bookend": { "type": "boolean" },
+          "sameClipAs": { "type": "string", "minLength": 1 },
+          "imageReviewDecision": { "type": "string", "enum": ["confirm", "override", "unconfirmed"] },
+          "imageReviewReason": { "type": "string", "minLength": 1 },
+          "transitionIn": {
+            "type": "string",
+            "enum": [
+              "cut",
+              "hard-cut",
+              "jump",
+              "fade",
+              "dissolve",
+              "wipe",
+              "zoom",
+              "flash",
+              "black-flash",
+              "white-flash",
+              "blur",
+              "slide",
+              "match-cut"
+            ]
+          },
+          "stillMotionParams": {
+            "type": "object",
+            "properties": {
+              "zoomPerSecond": { "type": "number" },
+              "panX": { "type": "number" },
+              "panY": { "type": "number" },
+              "easing": { "type": "string", "enum": ["linear", "ease-in", "ease-out", "ease-in-out"] }
+            }
+          },
           "overlayAnchors": {
             "type": "array",
             "items": {

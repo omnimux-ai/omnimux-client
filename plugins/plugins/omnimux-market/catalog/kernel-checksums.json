@@ -43,11 +43,11 @@
         },
         "schemas/video-replication-plan.schema.json": {
           "localPath": "schemas/video-replication-plan.schema.json",
-          "sha256": "0d6a6c29b3e2ec96142408a7a4a7a0cecce18c8fa93446bc9b99a744f8557070"
+          "sha256": "a37c7f0749f56563db5ea1971896ea30f971d111f40e3ac042af832d7ffce0e0"
         },
         "validator": {
           "localPath": "scripts/validate_video_replication_plan.mjs",
-          "sha256": "65665ed2dc893f782399c4cd4f37f46032d0432fced040a6501bcea1ba2f35d9"
+          "sha256": "bfd66de0a1e99169ac2fcc22c425cb1423fccbf375f28ab23634f916bc717dd3"
         }
       }
     },

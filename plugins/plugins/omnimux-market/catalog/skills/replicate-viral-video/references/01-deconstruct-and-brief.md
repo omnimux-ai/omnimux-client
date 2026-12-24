@@ -5,7 +5,8 @@
 ## 1. 读取参考视频与灵感条目
 
 - **已有灵感条目**：调用 `inspiration_get` 读取 5D 结构化拆解、封面与关联媒体。
-- **本地视频或附件**：先调 `video_process` 执行 `media_metadata`（获取真实分辨率、帧率、总时长与音频轨信息）和 `video_scene_detect`（默认自适应检测器返回 `shots[]` 与含 `cut`/`jump`/`fade`/`dissolve` 类型的 `cuts[]`，可过滤 1 至 2 帧闪光并捕获等亮度换色；开启 `extractFrames` 或 `extractShotFrames` 提取代表帧）；若需宏观视听节奏和镜头描述，再调用 `video_analyze`。
+- **本地视频或附件**：先调 `video_process` 执行 `media_metadata`、`video_forensics`（确定性容器/转码/AIGC/24→30 重复帧/11 类转场/叠加框/复用镜 `sameClipAs`/光线色板与制作方式启发式）、`audio_analyze`（纯 JS 人声/歌唱/BPM/调性/24 频段底噪跳变/音效候选与来源概率；混音人声可靠性低时按需调 `audio_stems` 分轨）与 `video_scene_detect`（默认自适应检测器返回 `shots[]` 与 `cuts[]`）；长片或密剪片加调 `video_survey`（`overview`/`zoom`/`pack_ir`）；再将 `forensics` 与 `audio_analysis` 传入 `video_analyze` 做防幻觉融合（细则见 [06-forensics-review-and-memory.md](06-forensics-review-and-memory.md)）。
+- **记忆预检**：动手前先调 `replication_memory.mjs lookup` 检查该原片哈希是否有用户历史纠偏、重复 `>= 2` 次的误判模式与长期偏好。
 - **提取口播逐字稿与节奏**：调用 `omnimux_speech_to_text` 并显式传 `response_format: "verbose_json"`，拿到词级时间戳与句间停顿；若需要先抽离音轨或裁剪超长参考片段，先使用 `video_process` 的 `audio_extract` 或 `video_trim`。
 - **观察未上轨素材**：优先使用 `clip_look_media` 生成带时间戳网格拼图，并用 `clip_note_media` 记下 SHA-256 视觉笔记与可用窗口，避免反复拉取原始大图。
 

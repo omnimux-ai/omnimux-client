@@ -620,3 +620,236 @@ test('validate_carousel_replication blocks missing-ref disguised replication and
   const cliOk = runCli(script, ['--plan', pFile, '--reference-manifest', rFile])
   assert.equal(cliOk.status, 0, cliOk.stderr)
 })
+
+test('Phase 3C validate_video_replication_plan enforces sameClipAs, imageReviewDecision, transitionIn, and expanded model dialects', async () => {
+  const script = validatorPath('replicate-viral-video', 'validate_video_replication_plan.mjs')
+  const mod = await import(pathToFileURL(script).href) as {
+    validateVideoReplicationPlan: (plan: unknown) => { ok: boolean; errors: Array<{ code: string }>; warnings: Array<{ code: string }> }
+    lintPromptForModel: (text: string, options?: Record<string, unknown>) => { errors: Array<{ code: string }>; warnings: Array<{ code: string }> }
+  }
+
+  const validPhase3C = {
+    schemaVersion: 1,
+    targetModel: 'kling-4.0',
+    forensicsRef: 'forensics.json',
+    audioPlan: {
+      voiceTrack: 'voice.wav',
+      bgmTrack: 'bgm.wav',
+      sfxEvents: [{ atSec: 2.1, kind: 'pop', note: 'cap open' }],
+    },
+    source: { referenceKind: 'local-video', durationSec: 12, aspectRatio: '9:16' },
+    targetProduct: { name: 'Tumbler', confirmedFacts: ['double-wall'], forbiddenClaims: ['OldBrand'] },
+    shots: [
+      {
+        id: 's1',
+        startSec: 0,
+        endSec: 4,
+        route: 'b-roll',
+        productionClass: 'ai-video',
+        imageReviewDecision: 'override',
+        imageReviewReason: 'Visible hand distortion and text warping at 1.4s.',
+        transitionIn: 'cut',
+        forbidMouthMovement: true,
+        prompt: '[Asset Roles]\n@Image1: tumbler\n@Image2: hand\n@Image3: desk\nHand lifts tumbler cleanly.',
+      },
+      {
+        id: 's2',
+        startSec: 4,
+        endSec: 8,
+        route: 'still-motion',
+        transitionIn: 'dissolve',
+        stillMotionParams: { zoomPerSecond: 0.04, panX: 0, panY: -0.01, easing: 'ease-out' },
+      },
+      {
+        id: 's3',
+        startSec: 8,
+        endSec: 12,
+        route: 'b-roll',
+        sameClipAs: 's1',
+        transitionIn: 'flash',
+      },
+    ],
+    generationUnits: [
+      {
+        id: 'G1',
+        shotIds: ['s1'],
+        strategy: 'frames',
+        model: 'kling-4.0',
+        refImageCount: 3,
+        prompt: '[Asset Roles]\n@Image1: tumbler\n@Image2: hand\n@Image3: desk\nSlow dolly in on tumbler.',
+      },
+    ],
+    qaCheckpointsSec: [1, 6, 11],
+  }
+  const okRes = mod.validateVideoReplicationPlan(validPhase3C)
+  assert.equal(okRes.ok, true, JSON.stringify(okRes.errors))
+  assert.equal(okRes.warnings.length, 0, JSON.stringify(okRes.warnings))
+
+  const badPhase3C = {
+    schemaVersion: 1,
+    source: { referenceKind: 'local-video', durationSec: 16, aspectRatio: '9:16' },
+    targetProduct: { name: 'Tumbler', confirmedFacts: [], forbiddenClaims: [] },
+    shots: [
+      { id: 's1', startSec: 0, endSec: 4, route: 'b-roll', sameClipAs: 's1', imageReviewDecision: 'override', transitionIn: 'bogus', stillMotionParams: { zoomPerSecond: Number.NaN, easing: 'bounce' }, prompt: 'Shot 1.' },
+      { id: 's2', startSec: 4, endSec: 8, route: 'b-roll', sameClipAs: 's3', imageReviewDecision: 'unconfirmed', prompt: 'Shot 2.' },
+      { id: 's3', startSec: 8, endSec: 12, route: 'b-roll', sameClipAs: 's1', prompt: 'Shot 3.' },
+      { id: 's4', startSec: 12, endSec: 16, route: 'b-roll', sameClipAs: 'missing', prompt: 'Shot 4.' },
+    ],
+    generationUnits: [
+      { id: 'G1', shotIds: ['s3'], strategy: 'frames', prompt: 'Should reject reused shot.' },
+    ],
+    qaCheckpointsSec: [1, 6, 15],
+  }
+  const badRes = mod.validateVideoReplicationPlan(badPhase3C)
+  const errCodes = new Set(badRes.errors.map((e) => e.code))
+  const warnCodes = new Set(badRes.warnings.map((w) => w.code))
+  for (const code of [
+    'same-clip-self-ref',
+    'same-clip-forward-ref',
+    'same-clip-chain',
+    'same-clip-unknown-target',
+    'reused-shot-in-generation-unit',
+    'override-missing-reason',
+    'invalid-transition-in',
+    'invalid-still-motion-params',
+  ]) {
+    assert.equal(errCodes.has(code), true, `expected error ${code}, got ${[...errCodes].join(',')}`)
+  }
+  assert.equal(warnCodes.has('unconfirmed-class-on-ai-route'), true)
+
+  // Expanded model dialect checks
+  assert.equal(
+    mod.lintPromptForModel('a'.repeat(2050), { model: 'minimax-h3' }).warnings.some((w) => w.code === 'prompt-model-length-exceeded'),
+    true,
+  )
+  assert.equal(
+    mod.lintPromptForModel('a'.repeat(2050), { model: 'hailuo-02' }).warnings.some((w) => w.code === 'prompt-model-length-exceeded'),
+    true,
+  )
+  assert.equal(
+    mod.lintPromptForModel('镜头缓慢推近桌面的保温杯并停留三秒', { model: 'sora-2' }).warnings.some((w) => w.code === 'prompt-model-prefers-english'),
+    true,
+  )
+  assert.equal(
+    mod.lintPromptForModel('8k masterpiece bottle reveal', { model: 'sora-2' }).warnings.some((w) => w.code === 'prompt-abstract-quality-buzzword'),
+    true,
+  )
+  assert.equal(
+    mod.lintPromptForModel('a'.repeat(1250), { model: 'vidu-q2' }).warnings.some((w) => w.code === 'prompt-model-length-exceeded'),
+    true,
+  )
+  assert.equal(
+    mod.lintPromptForModel('a'.repeat(1250), { model: 'pixverse-v4' }).warnings.some((w) => w.code === 'prompt-model-length-exceeded'),
+    true,
+  )
+  assert.equal(
+    mod.lintPromptForModel('8k masterpiece ' + 'a'.repeat(1250), { model: 'wan-2.1' }).warnings.filter((w) => w.code === 'prompt-model-length-exceeded' || w.code === 'prompt-abstract-quality-buzzword').length,
+    2,
+  )
+  assert.equal(
+    mod.lintPromptForModel('@Image1 tumbler, @Image2 hand, @Image3 desk.', { model: 'kling-4.0', refImageCount: 3 }).warnings.some((w) => w.code === 'prompt-kling-missing-asset-roles'),
+    true,
+  )
+})
+
+test('Phase 3C replication_state manages idempotent resume, reused clips, user media gating, and blocks original footage', async () => {
+  const script = validatorPath('replicate-viral-video', 'replication_state.mjs')
+  const { readFileSync } = await import('node:fs')
+  const dir = mkdtempSync(join(tmpdir(), 'omx-rep-state-'))
+  tempDirs.push(dir)
+
+  const refVideo = join(dir, 'source.mp4')
+  const gen1 = join(dir, 'gen-s1.mp4')
+  const user2 = join(dir, 'user-s2.mp4')
+  const emptyFile = join(dir, 'empty.mp4')
+  writeFileSync(refVideo, 'ref-source-bytes')
+  writeFileSync(gen1, 'generated-clip-bytes')
+  writeFileSync(user2, 'user-recording-bytes')
+  writeFileSync(emptyFile, '')
+
+  const planPath = join(dir, 'plan.json')
+  writeFileSync(planPath, JSON.stringify({
+    schemaVersion: 1,
+    source: { referenceKind: 'local-video', localPath: refVideo, durationSec: 9, aspectRatio: '9:16' },
+    targetProduct: { name: 'Bottle', confirmedFacts: [], forbiddenClaims: [] },
+    shots: [
+      { id: 's1', startSec: 0, endSec: 3, route: 'b-roll', prompt: 'Shot 1.' },
+      { id: 's2', startSec: 3, endSec: 6, route: 'product-real', productionClass: 'screen-capture' },
+      { id: 's3', startSec: 6, endSec: 9, route: 'b-roll', sameClipAs: 's1' },
+    ],
+    qaCheckpointsSec: [1, 4, 8],
+  }), 'utf8')
+
+  const init1 = runCli(script, ['init', '--plan', planPath, '--state-dir', dir])
+  assert.equal(init1.status, 0, init1.stderr)
+  const next1 = JSON.parse(runCli(script, ['next', '--state-dir', dir]).stdout)
+  assert.deepEqual(next1.pendingGeneration, ['s1'])
+  assert.deepEqual(next1.blockedNeedUserMedia, ['s2'])
+  assert.equal(next1.reused[0].id, 's3')
+  assert.equal(next1.reused[0].ready, false)
+
+  // Missing, empty, and original reference footage must fail closed
+  assert.equal(runCli(script, ['record-generated', '--state-dir', dir, '--shot', 's1', '--file', join(dir, 'missing.mp4')]).status, 1)
+  assert.equal(runCli(script, ['record-generated', '--state-dir', dir, '--shot', 's1', '--file', emptyFile]).status, 1)
+  assert.equal(runCli(script, ['record-generated', '--state-dir', dir, '--shot', 's1', '--file', refVideo]).status, 1)
+
+  // Record valid generated clip & verify reused shot links automatically
+  assert.equal(runCli(script, ['record-generated', '--state-dir', dir, '--shot', 's1', '--file', gen1]).status, 0)
+  // Idempotent init preserves generated entry
+  assert.equal(runCli(script, ['init', '--plan', planPath, '--state-dir', dir]).status, 0)
+  const next2 = JSON.parse(runCli(script, ['next', '--state-dir', dir]).stdout)
+  assert.deepEqual(next2.pendingGeneration, [])
+  assert.deepEqual(next2.blockedNeedUserMedia, ['s2'])
+  assert.equal(next2.reused[0].ready, true)
+
+  // Record user clip unlocks blocked shot and updates user-clips.json + status.md
+  assert.equal(runCli(script, ['record-user-clip', '--state-dir', dir, '--shot', 's2', '--file', user2, '--note', 'user screen cap']).status, 0)
+  const next3 = JSON.parse(runCli(script, ['next', '--state-dir', dir]).stdout)
+  assert.deepEqual(next3.ready.sort(), ['s1', 's2', 's3'])
+  const statusMd = readFileSync(join(dir, 'status.md'), 'utf8')
+  assert.match(statusMd, /user_provided/)
+  assert.match(statusMd, /reuses s1/)
+
+  // --reset clears completed progress
+  assert.equal(runCli(script, ['init', '--plan', planPath, '--state-dir', dir, '--reset']).status, 0)
+  const nextReset = JSON.parse(runCli(script, ['next', '--state-dir', dir]).stdout)
+  assert.deepEqual(nextReset.pendingGeneration, ['s1'])
+})
+
+test('Phase 3C replication_memory enforces user confirmation guard, class validation, pattern lookup, and eval export', async () => {
+  const script = validatorPath('replicate-viral-video', 'replication_memory.mjs')
+  const { readFileSync } = await import('node:fs')
+  const memDir = mkdtempSync(join(tmpdir(), 'omx-rep-mem-'))
+  tempDirs.push(memDir)
+
+  // Writes without --confirmed-by-user MUST fail closed
+  const denyCorr = runCli(script, ['correct', '--memory-dir', memDir, '--source-hash', 'abc', '--from', 'ai-video', '--label', 'stop-motion', '--note', 'guess'])
+  assert.equal(denyCorr.status, 1)
+  assert.match(denyCorr.stderr, /user-confirmation-required/)
+  const denyPref = runCli(script, ['prefs', '--memory-dir', memDir, '--key', 'targetModel', '--value', 'kling-4.0'])
+  assert.equal(denyPref.status, 1)
+  assert.match(denyPref.stderr, /user-confirmation-required/)
+
+  // Invalid production class rejected
+  const badClass = runCli(script, ['correct', '--memory-dir', memDir, '--confirmed-by-user', '--label', 'invalid-class'])
+  assert.equal(badClass.status, 1)
+  assert.match(badClass.stderr, /invalid-production-class/)
+
+  // Record 2 recurring corrections + preference
+  assert.equal(runCli(script, ['correct', '--memory-dir', memDir, '--confirmed-by-user', '--source-hash', 'hash-1', '--from', 'ai-video', '--label', 'stop-motion', '--shots', '2,4', '--note', 'real stop motion']).status, 0)
+  assert.equal(runCli(script, ['correct', '--memory-dir', memDir, '--confirmed-by-user', '--source-hash', 'hash-2', '--from', 'ai-video', '--label', 'stop-motion', '--shots', 'all', '--note', 'clay animation']).status, 0)
+  assert.equal(runCli(script, ['prefs', '--memory-dir', memDir, '--confirmed-by-user', '--key', 'targetModel', '--value', 'kling-4.0', '--note', 'Keep replies concise']).status, 0)
+
+  const lookupRes = JSON.parse(runCli(script, ['lookup', '--memory-dir', memDir, '--source-hash', 'hash-1', '--from', 'ai-video']).stdout)
+  assert.equal(lookupRes.exactCorrections.length, 1)
+  assert.equal(lookupRes.exactCorrections[0].label, 'stop-motion')
+  assert.equal(lookupRes.recurringPatterns.length, 1)
+  assert.equal(lookupRes.recurringPatterns[0].count, 2)
+  assert.equal(lookupRes.prefs.settings.targetModel, 'kling-4.0')
+
+  const yamlDest = join(memDir, 'user_labels.yaml')
+  assert.equal(runCli(script, ['export-eval', '--memory-dir', memDir, '--format', 'yaml', '--dest', yamlDest]).status, 0)
+  const yamlText = readFileSync(yamlDest, 'utf8')
+  assert.match(yamlText, /samples:/)
+  assert.match(yamlText, /label: "stop-motion"/)
+})

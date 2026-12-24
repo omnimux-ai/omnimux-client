@@ -28,7 +28,9 @@ description: 对本地短视频做五维结构化拆解（核心目标 / 影响�
 | `narrative` | 是 | `vehicle` 叙事载体、`persona` 人物原型、`performance_style` 表演风格、`vocal_dna`（tone/pacing/keywords）、`structure`（hook/body/cta） |
 | `visual` | 是 | `environment` 场景、`cinematography` 镜头语言、`character_sheet` 角色设定卡，可选 `color_palette` |
 | `replication` | 是 | `formula` 抽象公式、`soul` 必须复刻的灵魂数组、`shell` 可替换变量数组（`variable` / `meaning`；注明必须保留的真实录屏/截图与常驻角标/花字触发关系） |
-| `shots` | 是 | 分镜数组：`index`、`time_range`、`start_seconds`、`end_seconds`、`shot_type`、`description`、`action`、`script`、`prompt` |
+| `shots` | 是 | 分镜数组：`index`、`time_range`、`start_seconds`、`end_seconds`、`shot_type`、`description`、`action`、`script`、`prompt` 及可选取证字段（见下） |
+| `forensics_fusion` | 否 | 确定性取证融合摘要：`transcoded`、`aigc_declared`、`cadence_24_to_30`、`audio_summary`、`visual_review_mode` |
+| `uncertainties` | 否 | 不确定项与反方证据清单数组（待确认镜头、转码局限、音频来源待核） |
 
 ## 分镜写法
 
@@ -38,6 +40,16 @@ description: 对本地短视频做五维结构化拆解（核心目标 / 影响�
 - `prompt` 用英文标签描述该拍画面（角色设定卡 + 场景 + 光线 + 构图），可直接喂图像生成模型。
 - `script` 写该拍对应的口播/字幕文案；若视频无人声，写画面传达的信息点。
 - 时间码用秒或一位小数，例如 `0-2.5s`；`start_seconds`/`end_seconds` 与 `time_range` 一致。
+- 可选取证融合字段：`production_class`（11 类之一）、`production_confidence`（0 到 1）、`unconfirmed`、`counter_evidence`、`transition_in`、`same_clip_as`、`lighting`、`color_grade`、`performance_emotion`。
+
+## 取证融合与防幻觉规则
+
+1. **平台转码禁用噪声推断**：上下文标明 `transcoded=true` 且无 `aigc_declared` 与 `cadence_24_to_30` 时，二次压缩已抹除传感器噪声，禁止凭“画面干净无噪点”断定实拍或 AI；保留低置信度（`<= 0.7`）并标 `unconfirmed: true`。
+2. **硬证据优先级**：存在 `aigc_declared=true` 或规律 `cadence_24_to_30=true` 时，不得仅凭“看着很真”改判为实拍。
+3. **单镜头判 AI 先写反方证据**：只有一个连续镜头且无 AIGC 标识与 24→30 重复帧时，若找不到明确破绽（形变、纹理闪烁、物理错误、文字乱码），置信度不超过 `0.7` 并标 `unconfirmed: true`，在 `counter_evidence` 写出实拍或定格动画反方可能。
+4. **影视片段与混剪区分**：画面嵌在黑边内或带台标/演员布光特征时优先评估 `film-footage`，不要混作作者自拍 `live-action`。
+5. **无看图模型降级**：未获视觉帧输入时禁止推翻确定性取证标签，必须在 `uncertainties` 明确声明未做视觉复核。
+6. **音频取证 caveat**：`audio_analyze` 提示混音人声可靠性为中/低或音乐来源 `unconfirmed` 时，原样写入 `uncertainties`，不臆测具体曲源或台词。
 
 ## 质量自检（输出前静默完成）
 

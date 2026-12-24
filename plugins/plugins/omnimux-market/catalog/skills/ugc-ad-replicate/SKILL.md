@@ -9,7 +9,7 @@ description: "UGC 广告逐镜复刻专家。打通「三轮确认门控 -> 统�
 
 ## 工具面与输入契约
 
-- 视频理解与本地预处理优先使用 `omnimux-video`：`video_analyze`、`video_reverse_prompt`、`video_depth`、`video_process`（子能力含 `media_metadata`、`video_scene_detect`、`video_split`、`video_unit_split`、`video_retime`、`video_compare`、`video_thumbnail_extract`、`audio_extract`、`audio_prepare`、`video_trim`、`video_merge`、`video_export`）。
+- 视频理解与预处理用 `omnimux-video`：`video_analyze`（支持可选 `forensics`/`audio_analysis` 防幻觉融合）、`video_reverse_prompt`、`video_depth`、`video_process`（21 项子能力：含 `media_metadata`、`video_forensics`、`video_survey`、`video_clean_region`、`video_drive_prep`、`audio_analyze`、`audio_stems`、`video_scene_detect`、`video_split`、`video_unit_split`、`video_retime`、`video_compare`、`video_thumbnail_extract`、`audio_extract`、`audio_prepare`、`video_trim`、`video_merge`、`video_export`）。
 - 若输入为 `@inspiration/...` 或 `@asset/...` 虚拟引用，可直接作为 `video_analyze` / `video_reverse_prompt` 的 `video` 入参；若需读取商品卖点或灵感元信息，先调用 `products_get`、`inspiration_get`、`assets_list` / `assets_get`。
 - 禁止使用任何中点符号或臆造不存在的工具名；真实语音、图像、视频与工作流工具统一走 Hub 已注册工具面（`omnimux_audio_voices`、`omnimux_audio_submit`、`omnimux_speech_to_text`、`omnimux_image_submit`、`omnimux_video_submit`、`workflow_create`、`workflow_node_add`、`workflow_connect`、`workflow_run`、`assets_create`）与 Clip 工具面（`clip_list`、`clip_create`、`clip_get`、`clip_edit`、`clip_snapshot`、`clip_diagnostics`、`clip_export`）。
 
@@ -18,9 +18,8 @@ description: "UGC 广告逐镜复刻专家。打通「三轮确认门控 -> 统�
 ## 第一轮门控：参考拆解与目标对齐
 
 1. **提取视听结构与真实切点**：
-   - 调用 `video_analyze` 获取五维拆解与结构化分镜列表；
-   - 调用 `video_process`（`capability: "media_metadata"` 与 `"video_scene_detect"`）提取原片画幅、帧率、精确时长与真实转场切点；按需要用 `video_split` 切分单镜并使用 `audio_extract` 抽离原片音频；
-   - 对含口播的视频调用 `omnimux_speech_to_text` 提取原片脚本、语速与停连结构。
+   - 先调 `video_process`（`media_metadata`、`video_forensics`、`audio_analyze` 与 `video_scene_detect`；混音人声可靠性低时按需调 `audio_stems` 分轨）取得确定性取证，再传入 `video_analyze` 做五维拆解与防幻觉融合（转码视频禁用噪声推断、单镜头 AI 必附反方证据）；
+   - 对含口播的视频调 `omnimux_speech_to_text` 提取逐词脚本、语速与停连结构。
 2. **输出分镜、素材边界与动作适配表**：
    - 明确列出每镜时间码、底层制作方式、景别、类别（`Talking Head 出镜口播` / `Silent B-roll 产品空镜` / `动作驱动` / `静图推拉`）与卖点映射；
    - 分开列出必须由用户提供的**嵌入真实素材**（录屏、授权实拍、截图）与喂给模型的**参考图**，并将原片烧录字幕/花字与口播台词分开记录（后续按台词语义锚定重排，不硬套旧秒数）；
@@ -58,9 +57,9 @@ description: "UGC 广告逐镜复刻专家。打通「三轮确认门控 -> 统�
   - 路由至数字人对口型通道（如 `minimax-h3-video`），同时传入本镜锁定的人物定妆参考图与第二轮切出的本镜驱动音频切片。
 - **产品演示与无声空镜（B-roll / 动作驱动 / 静图推拉）**：
   - 静图推拉镜头直接用高清商品图进 Clip 做关键帧推拉，无需调视频模型；
-  - 涉及大幅度全身动作且原背景杂乱、新旧场景差异大时，先调用 `video_depth` 生成深度图驱动（提示注意深度驱动不保留微表情）；
-  - 常规参考视频驱动先用 `video_reverse_prompt` 逆向 I2V 运镜与动作提示词（按需传 `identity_mode` 与 `duration`）；送入 `omnimux_video_submit` 传 `operation: "video_multi_ref"` 与 `references: [{ type: "video", role: "reference", pathOrUrl }]` 前，先确认单段与累计时长不超过模型 `totalMaxDurationSec`（超限先用 `video_process` 的 `video_trim` 裁切），且参考片段已无烧录字幕干扰；
-  - 纯参考图/文生 B-roll 时，提示词**必须显式禁止张嘴说话、禁止口型变化及任何口播旁白**，避免后期配音出现无效口型穿帮；首帧模式下只写运动与运镜，不重复描写图中已有外貌。
+  - 动作驱动先调 `video_clean_region` 擦字并用 `video_drive_prep` 切段/严格拼接（缺段必败不混原片），背景杂乱时加用 `video_depth`（会丢微表情）；
+  - 参考视频先用 `video_reverse_prompt` 逆向 I2V 提示词；送入 `omnimux_video_submit` 前核对 `totalMaxDurationSec`（超限先 `video_trim`）并确保无烧录字幕；
+  - 纯参考图/文生 B-roll 须显式禁止张嘴说话与口型变化；首帧模式只写运动与运镜。
 
 ### 2. 自动视觉抽检与有上限重拍（Visual QC）
 
@@ -78,5 +77,5 @@ description: "UGC 广告逐镜复刻专家。打通「三轮确认门控 -> 统�
   2. 通过 `clip_edit` 将全部达标镜头视频按锁定时间码依次上主轨：需精确匹配时长或去接力接缝时先调 `video_process`（`video_retime`，非首尾帧超 `1.35` 倍长自动 `1.0x` 原速裁切，接力链设 `seamTrimTailFrames: 6` 与后段 `seamTrimHeadFrames: 1`）；在音频轨铺入**完整统一的母带配音**（严禁混入 B-roll 杂音），同时按 `omnimux_speech_to_text` 返回的词级时间戳导入动态字幕并对齐花字；
   3. 必跑 `clip_diagnostics` 检查黑场缝隙、轨道重叠、素材越界与缺失引用，直至清零阻断项。
 - **双帧与动态对比验收（第三轮门控 #3）**：
-  - 挑选开场钩子、核心卖点特写与结尾 CTA 等 3 至 6 个关键时间点，用 `video_process`（`video_thumbnail_extract`）抽取原片对应帧，再用 `clip_snapshot` 截取复刻工程同时间点画面帧做并排视觉对照；需核查节奏与口型动态时可加调 `video_process`（`video_compare`）产出并排对比审看视频；
-  - 向用户展示对照结果、字幕同步检查与剩余微调点；仅当用户明确要求导出成片或已确认定稿时，执行 `clip_export`（显式传 `confirm: true`）输出最终成片。
+  - 选 3 至 6 个关键时间点用 `video_thumbnail_extract` 与 `clip_snapshot` 并排对照；需核查节奏与差异时加调 `video_compare`（`scoreDiff` / `reveal_slowmo`）；
+  - 长片断点续跑、复用镜（`sameClipAs`）与用户纠偏记忆协同 `replicate-viral-video` 随附脚本（仅用户明确确认才写记忆）；仅用户要求定稿时调 `clip_export(confirm: true)`。

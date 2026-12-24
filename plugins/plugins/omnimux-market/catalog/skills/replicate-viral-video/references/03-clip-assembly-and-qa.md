@@ -19,7 +19,7 @@
 2. **双帧对照验收**：挑选 3 至 6 个关键时间点（覆盖开场钩子、核心卖点/动作适配 `atSec`、字幕高亮、结尾 CTA）：
    - 用 `video_process(capability: "video_thumbnail_extract")` 抽取参考原片对应时刻帧；
    - 用 `clip_snapshot` 截取复刻工程同时间点合成帧（若工程未打开按需要设置或提示打开）；
-   - 需要检查动态节奏、动作同步或转场错位时，额外调用 `video_process`（`video_compare`，支持 `side_by_side` 与 `top_bottom`）导出原片与复刻片对比 QA 视频（仅供内部审看，勿混入最终交付）；
+   - 需要检查动态节奏、动作同步或转场错位时，额外调用 `video_process`（`video_compare`，支持 `side_by_side`、`top_bottom`、`scoreDiff` 逐帧/逐段量化评分、`worstFrameDest` 最差帧导出与 `mode: "reveal_slowmo"` 慢放揭秘，仅供内部审看，勿混入最终交付）；
    - 逐一对比文字可读性（避开平台底部 12% 至 18% 遮挡区）、人物头肩完整无裁切、商品外观保真、动作适配时刻是否穿帮与整体色调一致。
 3. **诚实交付与导出**：
    - 汇报时明确列出已还原项、基于技术或素材原因调整的差异项与剩余可手调入口，提示用户可在右侧 OpenReel 时间轴直接修改图形模板参数与字幕；

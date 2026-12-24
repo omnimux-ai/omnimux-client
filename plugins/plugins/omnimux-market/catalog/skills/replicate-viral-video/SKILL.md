@@ -29,9 +29,12 @@ description: 基于爆款参考视频或创作意图执行五维深度解构、1
 | [references/02-route-and-asset-plan.md](references/02-route-and-asset-plan.md) | 阶段二至三：6 路由分流（含 `video_depth` 动作驱动与静图推拉）、首帧重绘、`generationUnits` 合批与生前确认 |
 | [references/03-clip-assembly-and-qa.md](references/03-clip-assembly-and-qa.md) | 阶段四至五：Clip 多轨装配、1.0x 自然裁切与接力接缝控制、诊断清零与双帧对照导出 |
 | [references/04-batch-and-recipes.md](references/04-batch-and-recipes.md) | 收尾复用：沉淀复刻配方、资产库入库与多商品批量套拍队列 |
-| [references/05-model-prompt-lint.md](references/05-model-prompt-lint.md) | 阶段二预检：关键帧去字卫生、Seedance/Kling/Veo/Runway 提示词方言规则与离散蒙太奇防护 |
+| [references/05-model-prompt-lint.md](references/05-model-prompt-lint.md) | 阶段二预检：关键帧去字卫生、Seedance/Kling/MiniMax/Sora/Vidu/PixVerse/Wan/Veo/Runway 方言规则与离散蒙太奇防护 |
+| [references/06-forensics-review-and-memory.md](references/06-forensics-review-and-memory.md) | 确定性取证、看图复核融合防幻觉、断点续跑状态机 `replication_state.mjs` 与用户纠偏记忆 `replication_memory.mjs` |
 | `schemas/video-replication-plan.schema.json` | 编写 `<work_dir>/video-replication-plan.json` 时的字段结构契约 |
 | `scripts/validate_video_replication_plan.mjs` | 生图/生视频前强制执行的零依赖 CLI 预检门禁 |
+| `scripts/replication_state.mjs` | 零依赖异步断点续跑、复用镜关联与用户素材状态机（维护 `status.md`） |
+| `scripts/replication_memory.mjs` | 仅用户确认可写的纠偏/偏好存储与评测集导出脚本 |
 
 ## 3. OmniMux 已注册工具映射
 
@@ -39,26 +42,27 @@ description: 基于爆款参考视频或创作意图执行五维深度解构、1
 
 | 阶段 | 已注册工具 | 核心用途与约束 |
 | --- | --- | --- |
-| 参考与真源读取 | `inspiration_get`, `inspiration_search`, `video_analyze`, `video_process`, `video_depth`, `video_reverse_prompt`, `omnimux_speech_to_text`, `products_get`, `products_read_media`, `assets_list`, `assets_search`, `assets_get` | `video_process` 子能力覆盖 `media_metadata`、`video_scene_detect`（自适应 `shots[]`/`cuts[]`）、`video_unit_split`、`video_retime`、`video_compare`、`video_thumbnail_extract`、`video_trim` 与 `audio_extract`；大幅动作背景杂乱时用 `video_depth` 生成深度图驱动；口播词级时间戳传 `response_format: "verbose_json"` |
+| 参考与真源读取 | `inspiration_get`, `inspiration_search`, `video_analyze`, `video_process`, `video_depth`, `video_reverse_prompt`, `omnimux_speech_to_text`, `products_get`, `products_read_media`, `assets_list`, `assets_search`, `assets_get` | `video_process` 覆盖 21 项子能力（新增 `video_forensics`、`video_survey`、`video_clean_region`、`video_drive_prep`、`audio_analyze`、`audio_stems`）；`video_analyze` 可选融合 `forensics`/`audio_analysis`；大幅动作背景杂乱用 `video_depth` |
 | 模型与素材生成 | `omnimux_models_list`, `omnimux_image_submit`, `omnimux_video_submit`, `omnimux_audio_voices`, `omnimux_audio_submit` | 模型上限以 `omnimux_models_list` 返回的 `totalMaxDurationSec` 为准；换主体先用 `omnimux_image_submit` 重绘无字幕首帧再送视频模型 |
 | 画布编排（可选） | `workflow_create`, `workflow_node_add`, `workflow_node_update`, `workflow_connect`, `workflow_run`, `workflow_snapshot` | 多镜头依赖拓扑与并发批次调度时在无限画布落地 |
 | 剪辑、动效与配方 | `clip_list`, `clip_create`, `clip_get`, `clip_templates`, `clip_edit`, `clip_motion_clip`, `clip_look_media`, `clip_note_media`, `clip_analyze`, `clip_diagnostics`, `clip_snapshot`, `clip_export`, `clip_recipes`, `clip_recipe_save`, `clip_recipe_export`, `clip_recipe_batch` | `clip_export` 必须经诊断清零、双帧核验并传 `confirm: true`；成品入库用 `assets_create` |
 
 ## 4. 五阶段标准复刻闭环
 
-1. **参考解构与真源建档**：读取 `references/01-deconstruct-and-brief.md`，提取真实切点、逐字脚本与 11 类制作方式，分离嵌入真实像素与模型参考图，记录包装叠加层 `overlayAnchors`，并在涉及 `swaps` 替换主体时逐镜核查 `adapt` 动作物理成立性。
-2. **计划落盘与生前门禁**：按 `schemas/video-replication-plan.schema.json` 落盘 `<work_dir>/video-replication-plan.json`（含 `targetModel`、可选 `swaps`/`adapt`、6 路由与可选 `generationUnits`），执行预检脚本直至退出码为 `0`：
+1. **参考解构与取证建档**：先调 `video_process`（`video_forensics` / `audio_analyze` / 按需 `video_survey` 与 `audio_stems`）获取确定性取证，再结合 `video_analyze`（可传 `forensics` 与 `audio_analysis` 融合防幻觉）与 `references/01-deconstruct-and-brief.md`、`references/06-forensics-review-and-memory.md` 完成 11 类判定、复用镜 `sameClipAs`、`overlayAnchors` 与 `swaps`/`adapt` 核查；先查 `replication_memory.mjs lookup` 确认历史用户纠偏与偏好。
+2. **计划落盘与生前门禁**：按 `schemas/video-replication-plan.schema.json` 落盘 `<work_dir>/video-replication-plan.json`（含 `targetModel`、可选 `forensicsRef`/`audioPlan`/`swaps`/`adapt`/`sameClipAs`/`imageReviewDecision`/`transitionIn`/`stillMotionParams` 与 `generationUnits`），执行预检脚本直至退出码为 `0`：
    ```bash
    node <skill_dir>/scripts/validate_video_replication_plan.mjs --plan <work_dir>/video-replication-plan.json
    ```
-   随后按 `references/02-route-and-asset-plan.md` 与 `references/05-model-prompt-lint.md` 向用户汇总呈现复刻结构、替换与动作适配、干净首帧与参考图以及费用范围，获确认后再生成付费素材。
-3. **分路由生片与素材核验**：按 `talking-head`、`b-roll`、`motion-drive`（含 `video_depth`）、`still-motion`（可走 `video_retime` 本地 Ken Burns 推拉）、`motion-code`、`product-real` 六类路由并发生成或经画布执行；多镜合批返回视频先走 `video_process`（`video_unit_split`）按像素硬切拆回单镜，再抽关键帧校验外观、商品与 `adapt` 瞬间动作一致性。
-4. **Clip 多轨原子装配**：读取 `references/03-clip-assembly-and-qa.md`，需要帧精确变速、自然裁切或接力接缝去劣化时先调 `video_process`（`video_retime`，支持 `bookend: false`、`seamTrimHeadFrames`/`seamTrimTailFrames`、`smooth`/`warp`）；再在 `omnimux-clip` 铺入镜头、统一音频、词级字幕与按台词锚定的图形模板。
-5. **诊断清零、对照验收与交付**：执行 `clip_diagnostics` 清零阻塞项，抽取 3 至 6 个关键时刻用 `video_process`（`video_thumbnail_extract`）与 `clip_snapshot` 做静态双帧对照，需要动态节奏对照时调 `video_process`（`video_compare`）导出左右/上下对比 QA 视频；仅在用户明确要求导出时执行 `clip_export(confirm: true)`，并按 `references/04-batch-and-recipes.md` 沉淀配方与资产。
+   随后运行 `replication_state.mjs init` 初始化 `state.json` 与 `status.md`，按 `references/02-route-and-asset-plan.md` 与 `references/05-model-prompt-lint.md` 汇总呈现结构、动作适配、参考素材与费用范围，获确认后再生成付费素材。
+3. **分路由生片与断点登记**：生成前用 `video_clean_region` 清除字幕/水印，动作驱动用 `video_drive_prep(prepare)`（完成后 `join` 严格物化拼接）；按六路由并发生成，多镜合批先走 `video_unit_split` 回切，逐镜抽关键帧校验并调 `replication_state.mjs record-generated`（用户真实素材调 `record-user-clip`）。
+4. **Clip 多轨原子装配**：读取 `references/03-clip-assembly-and-qa.md`，需帧精确变速、自然裁切或接力去接缝时先调 `video_retime`（`bookend: false`、`seamTrimHeadFrames`/`seamTrimTailFrames`、`smooth`/`warp`），再在 `omnimux-clip` 铺入镜头、统一音频、词级字幕与按台词锚定的图形模板。
+5. **诊断清零、量化对照与记忆**：执行 `clip_diagnostics` 清零阻塞项，抽取 3 至 6 个关键时刻用 `video_thumbnail_extract` 与 `clip_snapshot` 双帧对照，并用 `video_compare`（支持 `scoreDiff` 与 `reveal_slowmo`）检查动态差异；仅用户明确要求导出时执行 `clip_export(confirm: true)`，仅在用户明确纠偏/表达偏好时带 `--confirmed-by-user` 调 `replication_memory.mjs`。
 
 ## 5. 硬红线
 
-- 严禁未经 `validate_video_replication_plan.mjs` 返回 `0` 批量发起付费视频/图片生成。
+- 严禁未经 `validate_video_replication_plan.mjs` 返回 `0` 批量发起付费视频/图片生成，或将 `sameClipAs` 复用镜排入 `generationUnits` 重复计费。
+- 严禁在无用户确认（`--confirmed-by-user`）时向 `replication_memory.mjs` 写入 Agent 猜测的纠偏或偏好。
 - 严禁在声明 `swaps` 换主体时跳过 `adapt` 动作核查，或把未重绘原主体帧、带烧录字幕/贴纸的源帧直接送入视频模型。
 - 严禁把参考视频原片直接混入最终工程冒充复刻成片，或保留未核实原案例品牌宣称。
 - 严禁凭文字印象臆测切点秒数、BPM、台词时长或模型上限；必须以 `video_process`、`omnimux_speech_to_text`、`clip_analyze` 与 `omnimux_models_list` 实测为准。

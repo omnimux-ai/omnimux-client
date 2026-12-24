@@ -16,13 +16,13 @@ disable-model-invocation: true
 ## 五步复刻闭环
 
 ### 1. 读取参考与品牌真源
-- 已有 `omnimux-inspiration` 条目先调 `inspiration_get`；有本地参考视频先用 `omnimux-video` 调 `media_metadata`、`video_analyze` 与 `video_scene_detect`（开启 `extractFrames` 取真实切点与关键帧）。需要逐词字幕与口播节奏时，调用 `omnimux_speech_to_text` 并设 `response_format: "verbose_json"` 提取词级时间戳；绝不凭文字描述臆测切点或节奏秒数。
+- 已有 `omnimux-inspiration` 条目先调 `inspiration_get`；有本地参考视频先用 `omnimux-video` 调 `media_metadata`、`video_forensics`、`audio_analyze`、`video_scene_detect`（按需加调 `video_survey` 与 `audio_stems`），再传入 `video_analyze`（可融合 `forensics`/`audio_analysis` 防幻觉）。需逐词字幕时调 `omnimux_speech_to_text`（`verbose_json`），绝不臆测切点秒数。
 - 查询用户指定的商品（`products_get`）与风格或素材资产（`assets_search` / `assets_get`），固定品牌色、字体、产品图与真实卖点；绝不沿用参考片的第三方品牌数据、口号或未核实宣称。
 
 ### 2. 输出精简 MotionSpec
 动手装配前先给出一张简明分镜映射表：
 - 每镜起止秒数、时长与底层制作方式（来自真实切点或 `clip_analyze(mode: "beats" | "highlights")` 分析出的真实重拍与高光点；静图推拉标为本地关键帧重建，免调视频模型）
-- 保留项（开场钩子节奏、镜头运动方向、转场与停留时长、字幕动态风格）
+- 保留项（钩子节奏、运镜方向、转场 `transitionIn` 与停留时长、复用镜 `sameClipAs` 免重复生成、字幕风格）
 - 替换项与动作适配（用户的画面、录屏、文案、品牌色、配音与背景乐；换商品/换装后逐镜核查触碰主体的物理动作是否成立并写明改写）
 - 包装层台词锚点（将原片花字、标题与贴纸对齐到语义台词，不死套原片秒数；常驻角标整片铺一次）
 - 实现手段（实拍或生成素材 / 静图关键帧推拉 / GraphicTemplate / EditingTemplate / `import_subtitles` + `set_caption_style` / `sync_clips_to_beats` / `set_audio_ducking` / `set_keyframes` + `set_text_animation`）
@@ -30,7 +30,7 @@ disable-model-invocation: true
 ### 3. 盘点模板并补齐缺口素材
 - 调用 `clip_templates` 检索内置与受管资产库模板，只使用真实返回的 `templateId` 与参数 `id`。
 - 配音与画面遵循协同制片规范：口播优先经 `omnimux_audio_submit` 一次生成统一母带音频，并用 `omnimux_speech_to_text` 提取词级时间戳反锁镜头时长；出镜对口型镜头路由 `minimax-h3-video` 等数字人模型（不确定现役型号或线路时先调 `omnimux_models_list` 核查，锁定人物参考图 + 对应时间窗音频切片），无声 B-roll 先用 `video_reverse_prompt` 逆向提示词并显式禁止人物张嘴口播后再调 `omnimux_video_submit` 生成。
-- **严禁将含烧录字幕/贴纸或仍含未替换旧主体的原片帧直接送入视频模型**：换主体先用 `omnimux_image_submit` 重绘无字幕干净首帧；大幅全身动作且原背景杂乱时，先调用 `video_depth` 生成深度图驱动（注意深度图会丢失面部微表情）。
+- **严禁将含字幕/贴纸或旧主体的原片帧送入视频模型**：先用 `video_clean_region` 擦字并经 `omnimux_image_submit` 重绘首帧；大幅动作先走 `video_drive_prep` 切段/严格拼接（缺段报错不混原片），背景杂乱加用 `video_depth`（会丢微表情）。
 - 需把参考视频片段送入支持视频参考的模型生成时，先用 `video_process`（`media_metadata`）确认时长，若超过目标模型 `totalMaxDurationSec` 上限先走 `video_trim` 裁切，再在 `omnimux_video_submit` 传 `operation: "video_multi_ref"` 与 `references: [{ type: "video", role: "reference", pathOrUrl }]`。
 - 生成素材落盘后先经 `video_process`（`video_thumbnail_extract` / `media_metadata`）完成关键帧抽检与外观一致性质检（必要时有上限重拍），拿到有效句柄再进 Clip，不拿未完成任务 ID 占位。
 
@@ -46,7 +46,7 @@ disable-model-invocation: true
 
 ### 5. 双帧对照与诚实交付
 - 必跑 `clip_diagnostics`，清零时间轴黑场缝隙、片段重叠、片段越界与缺失素材问题。
-- 选 3 至 6 个关键停留点（开场钩子、核心揭示、字幕高亮、结尾 CTA）：用 `video_thumbnail_extract` 抽原片对应帧，再用 `clip_snapshot` 截复刻工程对应帧并逐一核对文字可读性、人物无遮挡、品牌色一致与节奏对齐；需检查动态节奏时可加跑 `video_process`（`video_compare`）导出左右对比审看视频。
+- 选 3 至 6 个关键点用 `video_thumbnail_extract` 与 `clip_snapshot` 核对；需定量检查节奏与差异时加调 `video_compare`（`scoreDiff` / `reveal_slowmo`）。
 - 仅在用户明确要求成片时执行 `clip_export`（传 `confirm: true`）。汇报时分开列出已还原项与剩余差异，并提示用户可直接在右侧 OpenReel 时间轴微调图形模板参数。
 
 ## 复刻配方（可复用的 MotionSpec）

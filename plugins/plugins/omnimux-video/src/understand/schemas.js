@@ -6,6 +6,20 @@
  * so downstream code consumes typed fields instead of regex-parsing Markdown.
  */
 
+const PRODUCTION_CLASS_ENUM = Object.freeze([
+  'live-action',
+  'ai-video',
+  'avatar',
+  'cg-3d',
+  'anim-2d',
+  'stop-motion',
+  'film-footage',
+  'code-render',
+  'screen-capture',
+  'still-motion',
+  'static-hold',
+])
+
 /** Strict JSON Schema for `video-analyze`. */
 export const VIDEO_ANALYZE_SCHEMA = Object.freeze({
   type: 'object',
@@ -13,6 +27,18 @@ export const VIDEO_ANALYZE_SCHEMA = Object.freeze({
   additionalProperties: false,
   properties: {
     summary: { type: 'string', minLength: 1 },
+    forensics_fusion: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        transcoded: { type: 'boolean' },
+        aigc_declared: { type: 'boolean' },
+        cadence_24_to_30: { type: 'boolean' },
+        audio_summary: { type: 'string' },
+        visual_review_mode: { type: 'string', enum: ['multimodal', 'no_visual_model'] },
+      },
+    },
+    uncertainties: { type: 'array', items: { type: 'string' } },
     goal: {
       type: 'object',
       required: ['primary_goal', 'core_style', 'emotional_tone', 'evidence', 'virality_factors'],
@@ -131,6 +157,15 @@ export const VIDEO_ANALYZE_SCHEMA = Object.freeze({
           action: { type: 'string' },
           script: { type: 'string' },
           prompt: { type: 'string' },
+          production_class: { type: 'string', enum: PRODUCTION_CLASS_ENUM },
+          production_confidence: { type: 'number' },
+          unconfirmed: { type: 'boolean' },
+          counter_evidence: { type: 'string' },
+          transition_in: { type: 'string' },
+          same_clip_as: { type: 'integer' },
+          lighting: { type: 'string' },
+          color_grade: { type: 'string' },
+          performance_emotion: { type: 'string' },
         },
       },
     },
@@ -299,6 +334,43 @@ export function renderAnalyzeMarkdown(data) {
     }),
   ].filter(Boolean)
   blocks.push(section('V. 核心复刻策略 (Core Replication Strategy)', replicationLines.join('\n')))
+
+  const fusion = data?.forensics_fusion && typeof data.forensics_fusion === 'object' ? data.forensics_fusion : null
+  const uncertainties = list(data?.uncertainties, (item) => text(item))
+  const shotFusionNotes = shots.flatMap((shot) => {
+    const bits = []
+    if (text(shot?.production_class)) {
+      const conf = typeof shot?.production_confidence === 'number' && Number.isFinite(shot.production_confidence)
+        ? ` (${Math.round(shot.production_confidence * 100)}%)`
+        : ''
+      bits.push(`类别=${text(shot.production_class)}${conf}${shot?.unconfirmed === true ? ' [待确认]' : ''}`)
+    }
+    if (text(shot?.transition_in)) bits.push(`入场转场=${text(shot.transition_in)}`)
+    if (Number.isInteger(shot?.same_clip_as)) bits.push(`复用镜头=#${shot.same_clip_as}`)
+    if (text(shot?.lighting)) bits.push(`布光=${text(shot.lighting)}`)
+    if (text(shot?.color_grade)) bits.push(`调色=${text(shot.color_grade)}`)
+    if (text(shot?.performance_emotion)) bits.push(`情绪表演=${text(shot.performance_emotion)}`)
+    if (text(shot?.counter_evidence)) bits.push(`反方证据=${text(shot.counter_evidence)}`)
+    return bits.length ? [`- 镜头 ${shot?.index ?? '?'}: ${bits.join('，')}`] : []
+  })
+  if (fusion || uncertainties.length || shotFusionNotes.length) {
+    const fusionLines = []
+    if (fusion) {
+      if (typeof fusion.transcoded === 'boolean') fusionLines.push(`- **平台转码**: ${fusion.transcoded ? '是（噪声类线索不可靠）' : '否'}`)
+      if (typeof fusion.aigc_declared === 'boolean') fusionLines.push(`- **AIGC 声明标识**: ${fusion.aigc_declared ? '是' : '否'}`)
+      if (typeof fusion.cadence_24_to_30 === 'boolean') fusionLines.push(`- **24→30 重复帧节奏**: ${fusion.cadence_24_to_30 ? '检出' : '未检出'}`)
+      if (text(fusion.visual_review_mode)) fusionLines.push(`- **视觉复核模式**: ${text(fusion.visual_review_mode)}`)
+      if (text(fusion.audio_summary)) fusionLines.push(`- **音频取证摘要**: ${text(fusion.audio_summary)}`)
+    }
+    if (shotFusionNotes.length) {
+      fusionLines.push('### 镜头取证融合', ...shotFusionNotes)
+    }
+    if (uncertainties.length) {
+      fusionLines.push('### 不确定项', ...uncertainties.map((item) => `- ${item}`))
+    }
+    blocks.push(section('取证融合与不确定项', fusionLines.join('\n')))
+  }
+
   return blocks.filter(Boolean).join('\n\n')
 }
 
