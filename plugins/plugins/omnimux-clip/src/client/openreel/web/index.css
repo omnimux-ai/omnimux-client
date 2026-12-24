@@ -68,10 +68,12 @@
     --accent-glow: rgba(16, 185, 129, 0.35);
 
     /* clip palette */
-    --c-video: #6a9bd8;
-    --c-text: #e8a44a;
-    --c-audio: #8cc79a;
-    --c-music: #14b8a6;
+    --c-video: #2b5fa8;
+    --c-text: #6547b5;
+    --c-audio: #1f6b4e;
+    --c-music: #8a6116;
+    --c-audio-waveform: #86efac;
+    --c-music-waveform: #fde68a;
   }
 
   /* dark theme — cinematic, near-black like reference */
@@ -106,6 +108,14 @@
     --accent-soft: oklch(0.7 0.15 162 / 0.2);
     --accent-fg: oklch(0.99 0 0);
     --accent-glow: oklch(0.7 0.15 162 / 0.45);
+
+    /* clip palette */
+    --c-video: #2c5287;
+    --c-text: #5a3fa0;
+    --c-audio: #1d5a43;
+    --c-music: #5a4719;
+    --c-audio-waveform: #62d6a6;
+    --c-music-waveform: #e8be62;
   }
 
   [data-density="compact"] {

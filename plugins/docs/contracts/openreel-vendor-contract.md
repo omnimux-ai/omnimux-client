@@ -65,10 +65,18 @@ Clip 路由保存在编辑器内部。构建脚本将导入的样式限定在 `.
 
 ### 3.5 时间轴 Agent 存在感最小接缝 (`presence/`)
 
-状态管理、覆盖层与主题样式全部位于 `openreel/` 外部目录 `src/client/presence/`（`agentPresenceStore.js`、`AgentTimelineOverlay.tsx`、`agent-presence.css`，仅消费 allowlist 语义 `--dsw-alias-brand-primary` Token 并以 `inset` 轮廓兼容 `overflow-hidden`），并通过 `OpenReelStudioTab.jsx` 与 `ClipStage.jsx` 在 `simple-mode.css` 之后加载。`live-channel.js` 在执行 `clip_edit` / `clip_view` / `clip_analyze` / `clip_export`（显式排除只读 `clip_get`）期间按 `requestId` 激活并在失败、释放租约或卸载时立即清理；`openreel/web/components/editor/` 仅维护 5 处最小声明式接缝：
+状态管理、覆盖层与主题样式全部位于 `openreel/` 外部目录 `src/client/presence/`（`agentPresenceStore.js`、`AgentTimelineOverlay.tsx`、`agent-presence.css`，仅消费 allowlist 语义 `--dsw-alias-brand-primary` Token 并以 `inset` 轮廓兼容 `overflow-hidden`），并通过 `OpenReelStudioTab.jsx` 与 `ClipStage.jsx` 在 `theme/apple-hig.css` 之后加载。`live-channel.js` 在执行 `clip_edit` / `clip_view` / `clip_analyze` / `clip_export`（显式排除只读 `clip_get`）期间按 `requestId` 激活并在失败、释放租约或卸载时立即清理；`openreel/web/components/editor/` 仅维护 5 处最小声明式接缝：
 
 1. **轨道扫描覆盖层 (`Timeline.tsx`)**：在 `<BeatMarkerOverlay />` 之后挂载非阻塞 `<AgentTimelineOverlay pixelsPerSecond={pixelsPerSecond} totalHeight={totalTracksHeight} originX={timelineInset} projectId={project.id} />`。
 2. **四类片段节点属性 (`timeline/ClipComponent.tsx`、`timeline/TextClipComponent.tsx`、`timeline/GraphicClipComponent.tsx`、`timeline/ShapeClipComponent.tsx`)**：订阅 `useAgentClipPresence(...)` 并在根节点挂载 `data-agent-presence={agentPresence ?? undefined}`。
+
+### 3.6 Apple HIG 视觉精修接缝 (`theme/apple-hig.css`)
+
+桌面与紧凑分屏的 Apple HIG 胶囊控件语法、中性面层差、光学居中与渐进披露样式全部置于 `openreel/` 外部作用域样式表 `src/client/theme/apple-hig.css`（并在 `OpenReelStudioTab.jsx` 与 `ClipStage.jsx` 中置于 `simple-mode.css` 之后、`agent-presence.css` 之前，由 `apple-hig-clip.test.js` 与 `apple-hig-clip.e2e.test.js` 守护；零裸色字面量、零 `backdrop-filter`、零 `transition: all`）。`openreel/web/components/editor/` 仅维护以下最小声明式接缝：
+
+1. **底栏 3 列胶囊 Dock (`EditorInterface.tsx`、`editor-responsive.css`)**：移除 4 列网格留空，增加 `.editor-workspace-tabs-track` 3 列居中轨道与 `Film` / `FolderOpen` / `SlidersHorizontal` 图标及 `data-active` 状态。
+2. **顶栏与播放光学居中 (`Toolbar.tsx`、`PreviewTransportControls.tsx`)**：移除 `.workspace-project-meta` 中点分隔符；主播放键新增 `data-play-state` 以便仅在暂停态对播放三角形做 `+1.5px` 光学右移。
+3. **时间轴缩放组、入出点双行、标尺刻度、标记带、转场浮标与片段标题条 (`Timeline.tsx`、`timeline/TimelineRange.tsx`、`timeline/TimeRuler.tsx`、`timeline/MarkerIndicator.tsx`、`timeline/TransitionHandle.tsx`、`timeline/ClipComponent.tsx`、`timeline/Playhead.tsx`、`timeline/RenderStatusBar.tsx`)**：缩放滑块包入 `.workspace-timeline-zoom-group` 配 `ZoomOut` / `ZoomIn`；入出点拆为两行非折行读数并去除 `· Out`；标尺增加 `data-ruler-tick` 主/次刻度线；章节标记传递 `--marker-color` 与 `data-marker-strip-pill` / `data-marker-guide` 呈 Tonal 风格与 `1px` 柔弱对齐线；转场把手新增 `data-has-transition` / `data-transition-active` 并采用圆形渐进披露；图片片段标题条改用 `var(--c-text)`；播放头增加 `.workspace-playhead-cap` / `.workspace-playhead-line`；渲染状态分段增加圆角。
 
 ## 4. 验收
 

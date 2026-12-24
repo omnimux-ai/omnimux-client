@@ -65,18 +65,18 @@
      不再写死 border-white/25 —— 浅色主题下白线会消失在浅底上。 */
   --accent-divider: color-mix(in srgb, var(--accent-fg, #ffffff) 28%, transparent);
   --bg: var(--dsw-alias-bg-base, oklch(0.12 0.005 240));
-  --bg-1: var(--dsw-alias-bg-layer-1, var(--bg));
-  --bg-2: var(--dsw-alias-bg-layer-2, var(--bg-1));
+  --bg-1: var(--dsw-alias-card-fill, var(--dsw-alias-bg-layer-1, var(--bg)));
+  --bg-2: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2, var(--bg-1)));
   --bg-3: var(--dsw-alias-interactive-bg-hover, var(--bg-2));
-  --bg-elev: var(--dsw-alias-bg-layer-1, var(--bg));
-  --border: var(--dsw-alias-border-l2, oklch(0.26 0.008 240));
+  --bg-elev: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2, var(--bg-1)));
+  --border: var(--dsw-alias-border-l1, oklch(0.26 0.008 240));
   --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--bg-1));
   --selected: var(--dsw-alias-interactive-bg-active, var(--accent-soft));
-  --track-bg: var(--bg);
-  --tl-bg: var(--bg-1);
+  --track-bg: var(--dsw-specific-sidebar-fill, var(--dsw-alias-card-fill, var(--bg)));
+  --tl-bg: var(--dsw-alias-bg-base, var(--bg));
   --control-bg: var(--bg-2);
   --text-button-bg: var(--bg-2);
-  --border-strong: var(--dsw-alias-border-l3, oklch(0.34 0.01 240));
+  --border-strong: var(--dsw-alias-border-l2, oklch(0.34 0.01 240));
   --fg: var(--dsw-alias-label-primary, oklch(0.97 0.003 240));
   --fg-2: var(--dsw-alias-label-secondary, oklch(0.78 0.008 240));
   --fg-3: var(--dsw-alias-label-tertiary, oklch(0.6 0.012 240));

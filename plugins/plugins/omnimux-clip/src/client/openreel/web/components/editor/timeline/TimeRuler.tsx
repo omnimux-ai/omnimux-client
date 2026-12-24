@@ -260,17 +260,26 @@ export const TimeRuler: React.FC<TimeRulerProps> = ({
       style={{ cursor: isDragging ? "grabbing" : "pointer", touchAction: "none" }}
     >
       <TimelineRange duration={rangeDuration} frameRate={frameRate} pixelsPerSecond={safePixelsPerSecond} />
-      {ticks.map((tick) =>
-        tick.showLabel && tick.time >= 0 ? (
-          <span
-            key={`tick-${tick.time}`}
-            className="absolute top-[4px] text-[10px] font-medium text-fg-muted whitespace-nowrap pointer-events-none"
-            style={{ left: `${tick.time * safePixelsPerSecond + (phone ? -12 : 6)}px` }}
-          >
-            {phone ? `${Math.floor(tick.time / 60)}:${String(Math.floor(tick.time % 60)).padStart(2, "0")}` : formatTimecode(Math.max(0, tick.time), frameRate)}
-          </span>
-        ) : null,
-      )}
+      {ticks.map((tick) => (
+        <React.Fragment key={`tick-${tick.time}`}>
+          {tick.time >= 0 && (
+            <span
+              aria-hidden="true"
+              data-ruler-tick={tick.isMajor ? "major" : "minor"}
+              className="workspace-ruler-tick"
+              style={{ left: `${tick.time * safePixelsPerSecond}px` }}
+            />
+          )}
+          {tick.showLabel && tick.time >= 0 ? (
+            <span
+              className="absolute top-[4px] text-[10px] font-medium text-fg-muted whitespace-nowrap pointer-events-none"
+              style={{ left: `${tick.time * safePixelsPerSecond + (phone ? -12 : 6)}px` }}
+            >
+              {phone ? `${Math.floor(tick.time / 60)}:${String(Math.floor(tick.time % 60)).padStart(2, "0")}` : formatTimecode(Math.max(0, tick.time), frameRate)}
+            </span>
+          ) : null}
+        </React.Fragment>
+      ))}
 
       {markers?.map((marker) => (
         <MarkerIndicator

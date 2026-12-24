@@ -322,7 +322,11 @@ export const Toolbar: React.FC<{ canvasMode?: boolean }> = ({ canvasMode: isCanv
         <Input aria-label={t("Project name")} value={projectNameDraft} onChange={(e) => setProjectNameDraft(e.target.value)}
           onBlur={commitProjectName}
           onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); else if (e.key === "Escape") { cancelProjectNameCommit.current = true; setProjectNameDraft(project.name); e.currentTarget.blur(); } }} />
-        <span className="workspace-project-meta" data-clip-pro-only="true">{project.settings.width}×{project.settings.height} · {project.settings.frameRate} fps</span>
+        <span className="workspace-project-meta" data-clip-pro-only="true">
+          <span>{project.settings.width}×{project.settings.height}</span>
+          <span className="workspace-project-meta-sep" aria-hidden="true" />
+          <span>{project.settings.frameRate} fps</span>
+        </span>
         <WorkspaceSaveStatus />
       </div>
       <div className="workspace-actions">
