@@ -318,10 +318,11 @@ test('quality gate retains existing verdict and uploads only explicit failure re
   const job = workflow.jobs['static-and-tests']
   assert.equal(job.name, 'Static L0 QA & Tests', 'required check name must not change')
   assert.equal(job.if, '${{ always() }}')
-  assert.deepEqual(job.needs, ['gates', 'plugin-tests', 'full-scan', 'leak-gate'])
+  assert.deepEqual(job.needs, ['gates', 'script-regressions', 'plugin-tests', 'full-scan', 'leak-gate'])
   const requireUpstream = job.steps.find(step => step.name === 'Require upstream jobs')
   assert.equal(requireUpstream.if, undefined, 'upstream failures must fail the aggregate job')
   assert.match(requireUpstream.run, /^test "\$GATES" = success$/m)
+  assert.match(requireUpstream.run, /^test "\$SCRIPT_REGRESSIONS" = success$/m)
   assert.match(requireUpstream.run, /^test "\$LEAK_GATE" = success$/m,
     'the leak gate must be enforced through the existing required check')
   assert.match(requireUpstream.run, /^test "\$PLUGIN_TESTS" = success$/m)
@@ -331,7 +332,7 @@ test('quality gate retains existing verdict and uploads only explicit failure re
   assert.equal(report.with.path, '.workbuddy/evidence/auto-qa-report.json')
   const download = job.steps.find(step => step.name === 'Download L0 report')
   assert.equal(download.with.name, report.with.name)
-  assert.ok(job.steps.some(step => step.run === 'corepack pnpm install --frozen-lockfile --ignore-scripts'), 'ci-verdict imports pngjs transitively')
+  assert.equal(job.steps.some(step => /pnpm install/.test(step.run || '')), false, 'ci-verdict imports only Node built-ins and zero-dep helpers')
   const verdict = job.steps.find(step => step.name === 'Evaluate CI verdict')
   assert.equal(verdict.if, '${{ always() }}')
   assert.equal(verdict.env.CI_STATUS, '${{ job.status }}')

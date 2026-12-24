@@ -49,9 +49,9 @@ export function deriveImpactMatrix(changedFiles = []) {
   }
 }
 
-/** Reuse the strict diff reader; dynamic import keeps pure consumers dependency-free. */
+/** Reuse the zero-dependency git diff reader so verdict aggregation needs no npm install. */
 export async function impactFilesFromGit(root = process.cwd(), base = 'origin/main') {
-  const { changedFilesFromGit } = await import('./auto-qa-gate.mjs')
+  const { changedFilesFromGit } = await import('./lib/git-changed-files.mjs')
   return changedFilesFromGit(root, base, { strict: true })
     .map(file => relative(root, file).replaceAll('\\', '/'))
 }
