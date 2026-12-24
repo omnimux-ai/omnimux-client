@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluatePr, main, parseArgs, summarizeChecks, waitForPr } from './pr-wait.mjs'
+import { evaluatePr, main, normalizeRequiredChecks, parseArgs, summarizeChecks, waitForPr } from './pr-wait.mjs'
 
 function pr(overrides = {}) {
   return { number: 12, state: 'OPEN', statusCheckRollup: [], ...overrides }
@@ -83,11 +83,74 @@ test('waitForPr caps sleep at the remaining timeout budget', async () => {
 
 test('parseArgs requires a PR, a supported condition, and positive timings', () => {
   assert.deepEqual(parseArgs(['--pr', '12', '--until', 'checks']).until, 'checks')
+  assert.equal(parseArgs(['--pr', '12', '--until', 'checks']).required, false)
+  assert.equal(parseArgs(['--pr', '12', '--until', 'checks', '--required']).required, true)
   assert.throws(() => parseArgs([]), /--pr is required/)
   assert.throws(() => parseArgs(['--pr', '12']), /--until is required/)
   assert.throws(() => parseArgs(['--pr', '0', '--until', 'checks']), /positive integer/)
   assert.throws(() => parseArgs(['--pr', '12', '--until', 'done']), /checks or merged/)
   assert.throws(() => parseArgs(['--pr', '12', '--until', 'checks', '--nope']), /unknown argument/)
+})
+
+test('normalizeRequiredChecks maps gh pr checks buckets to rollup entries', () => {
+  const normalized = normalizeRequiredChecks([
+    { name: 'CI', bucket: 'pass', state: 'SUCCESS' },
+    { name: 'Skipped', bucket: 'skipping', state: 'SKIPPED' },
+    { name: 'Cancelled', bucket: 'cancel', state: 'CANCELLED' },
+    { name: 'Failed', bucket: 'fail', state: 'FAILURE' },
+    { name: 'CustomFail', bucket: 'fail', state: 'UNKNOWN' },
+    { name: 'Running', bucket: 'pending', state: 'IN_PROGRESS' },
+  ])
+  assert.deepEqual(normalized.map(item => item.conclusion), ['SUCCESS', 'SKIPPED', 'CANCELLED', 'FAILURE', 'FAILURE', 'PENDING'])
+})
+
+test('waitForPr with --required ignores pending/failing non-required checks and fails on required failures', async () => {
+  let now = 0
+  const passed = await waitForPr(
+    { pr: '12', until: 'checks', required: true, repo: 'owner/repo', intervalMs: 1000, timeoutMs: 10_000 },
+    {
+      now: () => now,
+      sleep: async ms => { now += ms },
+      query: () => pr({ statusCheckRollup: checks('IN_PROGRESS', 'FAILURE') }),
+      queryRequiredChecks: () => [
+        { name: 'Static L0 QA & Tests', bucket: 'pass', state: 'SUCCESS' },
+        { name: 'Desktop app check', bucket: 'pass', state: 'SUCCESS' },
+      ],
+      log: () => {},
+    },
+  )
+  assert.equal(passed.ok, true)
+  assert.equal(passed.status, 'pass')
+  assert.equal(passed.polls, 1)
+
+  const failed = await waitForPr(
+    { pr: '12', until: 'checks', required: true, repo: 'owner/repo', intervalMs: 1000, timeoutMs: 10_000 },
+    {
+      now: () => now,
+      sleep: async ms => { now += ms },
+      query: () => pr({ statusCheckRollup: checks('SUCCESS') }),
+      queryRequiredChecks: () => [
+        { name: 'Static L0 QA & Tests', bucket: 'fail', state: 'FAILURE' },
+      ],
+      log: () => {},
+    },
+  )
+  assert.equal(failed.ok, false)
+  assert.equal(failed.status, 'fail')
+  assert.match(failed.reason, /FAILURE/)
+
+  const pending = await waitForPr(
+    { pr: '12', until: 'checks', required: true, repo: 'owner/repo', intervalMs: 1000, timeoutMs: 1000 },
+    {
+      now: () => now,
+      sleep: async ms => { now += ms },
+      query: () => pr({ statusCheckRollup: checks('SUCCESS') }),
+      queryRequiredChecks: () => [],
+      log: () => {},
+    },
+  )
+  assert.equal(pending.ok, false)
+  assert.equal(pending.status, 'timeout')
 })
 
 test('main emits clean JSON and maps pass/fail/timeout to exit codes', async () => {

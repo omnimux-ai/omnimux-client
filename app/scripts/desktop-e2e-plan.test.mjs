@@ -8,10 +8,32 @@ const crash = '09-host-crash-restart.spec.ts'
 const known = [onboarding, crash, 'non-executable-name (example).spec.ts']
 const full = { lane: 'full', specs: [] }
 
-test('skips only recognized documentation-only changes', () => {
-  assert.deepEqual(routeGoldenChanges(['README.md', 'docs/guides/desktop.md'], known), { lane: 'skip', specs: [] })
-  for (const path of ['docs/example.yml', 'specs/issue-521.spec.md', 'plugins/plugins/omnimux/skills/example/SKILL.md']) {
-    assert.deepEqual(routeGoldenChanges(['README.md', path], known), full)
+test('skips recognized docs, specs, demos, non-desktop workflows, governance scripts, and plugin unit tests', () => {
+  assert.deepEqual(routeGoldenChanges([
+    'README.md',
+    'AGENTS.md',
+    'LESSONS.md',
+    'docs/guides/desktop.md',
+    'specs/issue-521.spec.md',
+    'app/docs/desktop-acceptance.md',
+    'plugins/docs/contracts/example.md',
+    'plugins/plugins/omnimux/README.md',
+    'ui-demo/preview.html',
+    '.github/workflows/quality-gate.yml',
+    'scripts/prepush-check.mjs',
+    'plugins/scripts/pr-wait.mjs',
+    'plugins/scripts/governance-manifest.json',
+    'plugins/scripts/lib/git-changed-files.mjs',
+    'plugins/plugins/omnimux/src/client/sample.test.js',
+  ], known), { lane: 'skip', specs: [] })
+  for (const path of [
+    'docs/example.yml',
+    'plugins/plugins/omnimux/skills/example/SKILL.md',
+    'scripts/prepare-local-plugins.mjs',
+    'plugins/scripts/build-all.mjs',
+    'plugins/scripts/omnimux.mjs',
+  ]) {
+    assert.deepEqual(routeGoldenChanges(['README.md', path], known), full, path)
   }
 })
 

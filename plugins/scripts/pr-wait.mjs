@@ -31,6 +31,7 @@ export function parseArgs(argv) {
     repo: DEFAULT_REPO,
     intervalMs: DEFAULT_INTERVAL_SECONDS * 1000,
     timeoutMs: DEFAULT_TIMEOUT_SECONDS * 1000,
+    required: false,
     json: false,
   }
   for (let i = 0; i < argv.length; i += 1) {
@@ -48,6 +49,7 @@ export function parseArgs(argv) {
     } else if (arg === '--repo') options.repo = next()
     else if (arg === '--interval') options.intervalMs = positiveInteger(next(), '--interval') * 1000
     else if (arg === '--timeout') options.timeoutMs = positiveInteger(next(), '--timeout') * 1000
+    else if (arg === '--required') options.required = true
     else if (arg === '--json') options.json = true
     else throw new Error(`unknown argument: ${arg}`)
   }
@@ -112,13 +114,45 @@ export function queryPr(prNumber, repo) {
   return JSON.parse(result.stdout)
 }
 
+/** Convert `gh pr checks --required --json` entries into statusCheckRollup shape. */
+export function normalizeRequiredChecks(entries) {
+  if (!Array.isArray(entries)) return []
+  return entries.map(entry => {
+    const bucket = String(entry?.bucket || '').toLowerCase()
+    const rawState = String(entry?.state || '').toUpperCase()
+    if (bucket === 'pass') return { __typename: 'CheckRun', name: entry?.name, status: 'COMPLETED', conclusion: 'SUCCESS' }
+    if (bucket === 'skipping') return { __typename: 'CheckRun', name: entry?.name, status: 'COMPLETED', conclusion: 'SKIPPED' }
+    if (bucket === 'cancel') return { __typename: 'CheckRun', name: entry?.name, status: 'COMPLETED', conclusion: 'CANCELLED' }
+    if (bucket === 'fail') {
+      const conclusion = FAILURE_STATES.has(rawState) ? rawState : 'FAILURE'
+      return { __typename: 'CheckRun', name: entry?.name, status: 'COMPLETED', conclusion }
+    }
+    return { __typename: 'CheckRun', name: entry?.name, status: 'IN_PROGRESS', conclusion: 'PENDING' }
+  })
+}
+
+export function queryRequiredChecks(prNumber, repo) {
+  const result = spawnSync('gh', [
+    'pr', 'checks', String(prNumber), '--repo', repo, '--required', '--json', 'name,bucket,state,workflow',
+  ], { encoding: 'utf8', timeout: 60_000 })
+  if (result.error) throw result.error
+  const stdout = String(result.stdout || '').trim()
+  const stderr = String(result.stderr || '').trim()
+  if (result.status !== 0) {
+    if (/no (?:required )?checks reported/i.test(`${stdout}\n${stderr}`)) return []
+    throw new Error(stderr || stdout || 'gh pr checks --required failed')
+  }
+  return stdout ? JSON.parse(stdout) : []
+}
+
 /**
  * Poll one PR until the requested condition settles.
- * @param {{pr: string, until: 'checks'|'merged', repo: string, intervalMs: number, timeoutMs: number}} options
- * @param {{query?: Function, sleep?: Function, now?: Function, log?: Function}} deps
+ * @param {{pr: string, until: 'checks'|'merged', repo: string, intervalMs: number, timeoutMs: number, required?: boolean}} options
+ * @param {{query?: Function, queryRequiredChecks?: Function, sleep?: Function, now?: Function, log?: Function}} deps
  */
 export async function waitForPr(options, deps = {}) {
   const query = deps.query || queryPr
+  const queryRequired = deps.queryRequiredChecks || queryRequiredChecks
   const sleep = deps.sleep || (ms => new Promise(resolvePromise => setTimeout(resolvePromise, ms)))
   const now = deps.now || (() => Date.now())
   const log = deps.log || (() => {})
@@ -129,7 +163,11 @@ export async function waitForPr(options, deps = {}) {
   for (;;) {
     polls += 1
     const pr = await query(options.pr, options.repo)
-    const verdict = evaluatePr(pr, options.until)
+    const state = String(pr?.state || '').toUpperCase()
+    const evalPr = (options.required && options.until === 'checks' && state !== 'MERGED' && state !== 'CLOSED')
+      ? { ...pr, statusCheckRollup: normalizeRequiredChecks(await queryRequired(options.pr, options.repo)) }
+      : pr
+    const verdict = evaluatePr(evalPr, options.until)
     if (verdict.reason !== lastReason) {
       log(`[pr-wait] #${options.pr} ${verdict.status}: ${verdict.reason} (poll ${polls})`)
       lastReason = verdict.reason
