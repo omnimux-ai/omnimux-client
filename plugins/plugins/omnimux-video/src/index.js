@@ -15,9 +15,8 @@ export const inject = ['tools']
 export { Config }
 
 const PROCESS_DESCRIPTION =
-  'Local ffmpeg video processing. capability selects one of 15 operations; input carries its fields; dest is output file (single) or dir (multi). ' +
-  'Inputs: local abs paths or http(s) URLs. Multi-source → video_merge / video_export / slideshow_export / video_compare. ' +
-  'Subtitles → video_export. Probe → media_metadata. Depth → video_depth. Understanding → video_analyze / video_reverse_prompt.'
+  'Local ffmpeg video processing (17 capabilities; input holds fields; dest is file or dir). ' +
+  'Inputs: abs paths or http(s) URLs. Forensics/survey/cuts/compare/retime/export/depth.'
 
 const DEPTH_DESCRIPTION =
   'Generate a grayscale monocular depth-map video (Depth Anything V2 Small ONNX). ' +
@@ -248,33 +247,32 @@ export function apply(ctx, config = {}) {
         type: 'string',
         enum: SLUGS,
         required: true,
-        description: 'Which video operation to run: ' + SLUGS.join(', '),
+        description: 'Operation slug.',
       },
       input: {
         type: 'object',
         required: true,
         additionalProperties: true,
         description:
-          'Capability-specific fields (values = local absolute paths or http(s) URLs). ' +
-          'media_metadata: { mediaUrl }. video_trim: { videoUrl, startSeconds?, durationSeconds?|endSeconds?, keepAudio?, precise? }. ' +
-          'video_merge: { videoUrls[], keepAudio? }. video_split: { videoUrl, segments:[{startSeconds?, durationSeconds?|endSeconds?}] }. ' +
-          'audio_extract: { videoUrl, startSeconds?, durationSeconds?, outputFormat?, audioBitrate? }. ' +
-          'audio_prepare: { audioUrl, durationSeconds?, outputFormat?, audioBitrate?, sampleRate?, channels? }. ' +
-          'video_thumbnail_extract: { videoUrl, timeSeconds?, width?, height?, maxEdge?, fit? }. ' +
-          'video_inline_analysis_prepare: { videoUrl, maxRequestBytes?, maxSourceBytes?, preserveTimeline?, keepAudio? } (explicit preserveTimeline verifies full duration; keepAudio retains optional AAC audio; budget failure rejects). ' +
-          'video_scene_detect: { videoUrl, threshold?, detector?: auto|adaptive|ffmpeg, extractFrames?, extractShotFrames?, minShotSeconds?, detectDissolves?, detectFades?, detectJumpCuts? }. ' +
-          'video_unit_split: { videoUrl, shots[]|shotCount, trimToSeconds?, keepAudio?, fallback?: proportional|none }. ' +
-          'video_retime: { videoUrl|imageUrl, targetDurationSeconds|targetFrames, mode?: smooth|even|trim|warp|still_motion, bookend?, seamTrimHeadFrames?, seamTrimTailFrames?, refVideoUrl?, zoomPerSecond? }. ' +
-          'video_compare: { originalUrl, remakeUrl, layout?: side_by_side|top_bottom, audioSource?: original|remake|none, durationMode?: shortest|longest, showLabels? }. ' +
-          'slideshow_export: { imageUrls[], durationPerImage?, aspectRatio?, resolution?, transitionType?, frameRate?, audioUrl?, audioVolume? }. ' +
-          'video_export: { clips:[{url,type?,duration?,start?,volume?}], resolution?, aspectRatio?, width?, height?, frameRate?, subtitles?, timeline? }. ' +
-          'video_depth: { videoUrl, mode?: fast|quality, maxEdge?, invert?, sideBySide?, keepAudio?, startSeconds?, durationSeconds?, provider?, fps? }.',
+          'media_metadata:{mediaUrl,mediaKind?}. video_trim:{videoUrl,startSeconds?,durationSeconds?|endSeconds?,keepAudio?,precise?}. ' +
+          'video_merge:{videoUrls[],keepAudio?}. video_split:{videoUrl,segments[]}. ' +
+          'audio_extract:{videoUrl,outputFormat?,startSeconds?,durationSeconds?}. audio_prepare:{audioUrl,outputFormat?,sampleRate?,channels?}. ' +
+          'video_thumbnail_extract:{videoUrl,timeSeconds?,width?,height?,maxEdge?,fit?}. ' +
+          'video_inline_analysis_prepare:{videoUrl,maxRequestBytes?,preserveTimeline?,keepAudio?}. ' +
+          'video_scene_detect:{videoUrl,detector?,threshold?,classifyTransitions?,extractFrames?,extractShotFrames?}. ' +
+          'video_unit_split:{videoUrl,shots[]|shotCount,trimToSeconds?,keepAudio?,fallback?}. ' +
+          'video_retime:{videoUrl|imageUrl,targetDurationSeconds|targetFrames,mode?,bookend?,seamTrimHeadFrames?,seamTrimTailFrames?,refVideoUrl?,zoomPerSecond?}. ' +
+          'video_compare:{originalUrl,remakeUrl?,mode?:compare|reveal_slowmo,layout?,scoreDiff?,worstFrameDest?,revealStartSeconds?,revealEndSeconds?}. ' +
+          'video_forensics:{videoUrl,maxAnalysisSeconds?,rhythmStepSeconds?,detectOverlays?,classifyTransitions?}. ' +
+          'video_survey:{videoUrl,mode?:overview|zoom|pack_ir,maxTiles?,startSeconds?,endSeconds?,frameCount?,forensics?,analysisData?}. ' +
+          'slideshow_export:{imageUrls[],durationPerImage?,aspectRatio?,resolution?,transitionType?,audioUrl?}. ' +
+          'video_export:{clips[],resolution?,aspectRatio?,subtitles?,timeline?}. ' +
+          'video_depth:{videoUrl,mode?,maxEdge?,invert?,sideBySide?,keepAudio?,provider?,fps?}.',
       },
       dest: {
         type: 'string',
         required: true,
-        description:
-          'Output file path (single-output capabilities) or directory (multi-output: video_split segments / video_scene_detect frames). media_metadata ignores dest.',
+        description: 'Output file (single) or dir (multi); ignored when destKind=none.',
       },
     }, { additionalProperties: false }),
     output: jsonOut,

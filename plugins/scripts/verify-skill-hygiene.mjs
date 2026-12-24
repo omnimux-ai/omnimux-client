@@ -63,6 +63,8 @@ export const NON_TOOL_IDENTIFIERS = new Set([
   'video_unit_split',
   'video_retime',
   'video_compare',
+  'video_forensics',
+  'video_survey',
   'video_export',
 ])
 

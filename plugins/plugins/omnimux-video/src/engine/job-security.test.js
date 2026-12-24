@@ -13,6 +13,8 @@ import * as split from './capabilities/split.js'
 import * as unitSplit from './capabilities/unit-split.js'
 import * as retime from './capabilities/retime.js'
 import * as compare from './capabilities/compare.js'
+import * as forensics from './capabilities/forensics.js'
+import * as survey from './capabilities/survey.js'
 import * as audio from './capabilities/audio.js'
 import * as scene from './capabilities/scene.js'
 import * as thumb from './capabilities/thumb.js'
@@ -292,6 +294,31 @@ describe('omnimux-video materializeInput, FFmpeg protocol whitelist, and capabil
         }),
         /exceeded 4 byte limit/i,
       )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('blocks unsafe URLs across video_forensics, video_survey, and reveal_slowmo before spawning', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-p3a-sec-'))
+    try {
+      let spawned = 0
+      const makeCtx = () => ({
+        dest: dir,
+        tmpDir: dir,
+        addFile() {},
+        materialize: (u, l) => materializeInput(u, dir, l),
+        runFprobe: async () => { spawned += 1; return '{}' },
+        runFfmpeg: async () => { spawned += 1; return { code: 0, stdout: '', stderr: '' } },
+        runFfmpegRaw: async () => { spawned += 1; return { code: 0, stdout: Buffer.alloc(0), stderr: '' } },
+      })
+
+      await assert.rejects(() => forensics.execute({ videoUrl: 'http://127.0.0.1/v.mp4' }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => survey.execute({ videoUrl: 'http://169.254.169.254/v.mp4', mode: 'overview' }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => survey.execute({ videoUrl: 'file:///etc/passwd', mode: 'pack_ir' }, makeCtx()), /unsupported media URI scheme/i)
+      await assert.rejects(() => survey.execute({ videoUrl: 'http://127.0.0.1/v.mp4', mode: 'zoom', startSeconds: 0, endSeconds: 2 }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => compare.execute({ originalUrl: 'http://127.0.0.1/v.mp4', mode: 'reveal_slowmo', revealStartSeconds: 1, revealEndSeconds: 2 }, makeCtx()), /not public|not allowed/i)
+      assert.equal(spawned, 0, 'no Phase 3A capability may spawn ffprobe/ffmpeg on unsafe URLs')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

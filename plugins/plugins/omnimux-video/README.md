@@ -1,6 +1,6 @@
 # omnimux-video
 
-自包含的本地 ffmpeg 视频处理插件（OmniMux 插件套件成员）。通过 `video_process` 工具和一个 neutral seam `videoProcess` 暴露 15 项视频后处理能力：剪辑、合并、拆分、多镜像素回切、重定时/本地静图推拉、并排对比、音频提取/重编码、缩略图、压缩、自适应分镜检测、图文成片、字幕烧录导出、**黑白深度图视频**。
+自包含的本地 ffmpeg 视频处理插件（OmniMux 插件套件成员）。通过 `video_process` 工具和一个 neutral seam `videoProcess` 暴露 17 项视频后处理能力：剪辑、合并、拆分、多镜像素回切、重定时/本地静图推拉、并排对比/差值评分/慢放揭秘、音频提取/重编码、缩略图、压缩、自适应分镜与 11 类转场检测、确定性画面取证、自适应视觉调研与 `VIDEO.md` 分层拆片包、图文成片、字幕烧录导出、**黑白深度图视频**。
 
 无 Docker、无 Gxgen 引擎、无云端、无 HTTP 桥接——纯本地 `ffmpeg` / `ffprobe` / ONNX Runtime 子进程，装好即用。
 
@@ -40,22 +40,24 @@ pip install onnxruntime opencv-python
 
 ffmpeg 缺失不会阻止插件加载；工具/seam 调用时会抛 `ffmpeg-missing` 并给出安装指引。
 
-## 15 个能力 slug
+## 17 个能力 slug
 
 | slug | destKind | 默认超时 | 输入要点 |
 |---|---|---|---|
-| `media_metadata` | none | 120s | `mediaUrl` / `videoUrl` / `audioUrl`，`mediaKind?` |
+| `media_metadata` | none | 120s | `mediaUrl` / `videoUrl` / `audioUrl`，`mediaKind?`；含帧率、`nb_frames`、音频轨、`format_tags` 与 `forensic_tags`（平台转码/AIGC/设备标签） |
 | `video_trim` | single | 600s | `videoUrl` + `startSeconds` / `durationSeconds` / `endSeconds` |
 | `video_merge` | single | 900s | `videoUrls[]`（≥2） |
 | `video_split` | multi | 900s | `videoUrl` + `segments[]` |
 | `video_unit_split` | multi | 900s | `videoUrl` + `shots[]` / `shotCount`（像素硬切检测 + DP 归组 + 边缘毛刺裁剪，支持 `fallback`） |
 | `video_retime` | single | 900s | `videoUrl` 或 `imageUrl` + `targetDurationSeconds` / `targetFrames`（`smooth` / `even` / `trim` / `warp` / `still_motion` + `seamTrimHeadFrames` / `seamTrimTailFrames`） |
-| `video_compare` | single | 900s | `originalUrl` + `remakeUrl`（`side_by_side` / `top_bottom`、`audioSource`、`durationMode`、`drawtext` 缺失自动降级） |
+| `video_compare` | single | 900s | `originalUrl` + `remakeUrl`（`side_by_side` / `top_bottom`、`scoreDiff?` / `worstFrameDest?`）；或 `mode: "reveal_slowmo"` 导出局部慢放揭秘短片 |
+| `video_forensics` | none | 300s | `videoUrl` + `maxAnalysisSeconds?` / `rhythmStepSeconds?` / `detectOverlays?` / `classifyTransitions?`（去黑边、24→30 重复帧、空间/打光/调色、推拉估算、常驻叠加框、`sameClipAs`、11 类转场与启发式制作方式判定） |
+| `video_survey` | multi | 300s | `videoUrl` + `mode?: overview\|zoom\|pack_ir`（自适应总览接触表、区间放大接触表、`VIDEO.md` + `video/timeline.md` + `video/rhythm.md` + `video/forensics.json` 分层 IR） |
 | `audio_extract` | single | 600s | `videoUrl` + `outputFormat mp3\|m4a` |
 | `audio_prepare` | single | 300s | `audioUrl` + 重编码参数 |
 | `video_thumbnail_extract` | single | 180s | `videoUrl` + 时间/尺寸 |
 | `video_inline_analysis_prepare` | single | 600s | `videoUrl` + 体积上限（crf+scale 递减逼近）；显式 `preserveTimeline: true, keepAudio: true` 保留完整时间轴及可选 AAC 音轨，核验前后时长，超预算失败；默认仍为旧前 100 秒无声预览 |
-| `video_scene_detect` | multi | 300s | `videoUrl` + `threshold` / `detector?: auto\|adaptive\|ffmpeg` / `extractShotFrames?`（自适应检测覆盖等亮度换色、跳剪、淡入淡出、叠化及闪光过滤） |
+| `video_scene_detect` | multi | 300s | `videoUrl` + `threshold` / `detector?: auto\|adaptive\|ffmpeg` / `classifyTransitions?` / `extractShotFrames?`（自适应检测覆盖等亮度换色、跳剪、淡入淡出、叠化及闪光过滤；可选 11 类转场跨度与方向） |
 | `slideshow_export` | single | 1200s | `imageUrls[]` + 转场/背景乐 |
 | `video_export` | single | 1200s | `clips[]` + `subtitles` / 分辨率 / 画幅 |
 | `video_depth` | single | 1800s | `videoUrl` + `mode? fast\|quality` / `maxEdge?` / `invert?` / `sideBySide?` / `keepAudio?` |
@@ -116,7 +118,7 @@ Config.video = {
 | 码 | 含义 |
 |---|---|
 | `ffmpeg-missing` | 未找到 ffmpeg / ffprobe（含 brew 指引） |
-| `unknown-capability` | slug 不在 15 项清单内，message 附清单 |
+| `unknown-capability` | slug 不在 17 项清单内，message 附清单 |
 | `video-unit-split-failed` | `video_unit_split` 在 `fallback: "none"` 且切点不足，或解码帧数少于目标镜数 |
 | `video-invalid-input` | 主输入字段缺失 / 非法 |
 | `video-ffmpeg-failed` | ffmpeg / ffprobe 非零退出，附截断 stderr 尾部 |

@@ -671,7 +671,7 @@ export function detectAdaptiveCuts(
       pixDiff[i] = meanAbsGrayDiff(gray, prevGray) / 255
       const thr = Math.max(6.0, 0.35 * Math.min(stats.std, prevStd))
       let chgCount = 0
-      if (stats.std < FLAT_STD || prevStd < FLAT_STD) {
+      if (stats.std < FLAT_STD || prevStd < FLAT_STD || histDist[i] > 0.55) {
         for (let p = 0; p < pxCount * 3; p += 3) {
           const dr = Math.abs(rgb[p] - prevRgb[p])
           const dg = Math.abs(rgb[p + 1] - prevRgb[p + 1])

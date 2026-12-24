@@ -1,11 +1,15 @@
+import { mkdir } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { VideoError } from '../../errors.js'
 import { resolveInputPath } from '../remote-media.js'
-import { probeVideoStream } from '../frame-analysis.js'
+import { computeThumbDims, decodeSmallFrames, probeVideoStream } from '../frame-analysis.js'
+import { scoreFramePairsDiff } from '../forensics-math.js'
 
 export const slug = 'video_compare'
 export const timeoutMs = 900_000
 export const destKind = 'single'
 
+const VALID_MODES = new Set(['compare', 'reveal_slowmo'])
 const VALID_LAYOUTS = new Set(['side_by_side', 'top_bottom'])
 const VALID_AUDIO_SOURCES = new Set(['original', 'remake', 'none'])
 const VALID_DURATION_MODES = new Set(['shortest', 'longest'])
@@ -15,10 +19,48 @@ function even(n) {
   return v % 2 === 0 ? v : v + 1
 }
 
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v
+}
+
 export function validate(input) {
+  const mode = input?.mode ?? 'compare'
+  if (!VALID_MODES.has(mode)) {
+    throw new VideoError('video-invalid-input', 'mode must be "compare" or "reveal_slowmo"')
+  }
   if (!String(input?.originalUrl || '').trim()) {
     throw new VideoError('video-invalid-input', 'video_compare requires originalUrl')
   }
+
+  if (mode === 'reveal_slowmo') {
+    const start = Number(input?.revealStartSeconds)
+    const end = Number(input?.revealEndSeconds)
+    if (!Number.isFinite(start) || start < 0 || !Number.isFinite(end) || end <= start) {
+      throw new VideoError('video-invalid-input', 'reveal_slowmo requires 0 <= revealStartSeconds < revealEndSeconds')
+    }
+    if (end - start > 10) {
+      throw new VideoError('video-invalid-input', 'reveal_slowmo span (revealEndSeconds - revealStartSeconds) must be <= 10s')
+    }
+    for (const [key, min, max] of [
+      ['leadInSeconds', 0, 10],
+      ['reactionSeconds', 0, 10],
+      ['frameHoldSeconds', 0.05, 1.0],
+      ['freezeSeconds', 0, 5],
+      ['zoomFactor', 1.0, 2.5],
+      ['focusX', 0, 1],
+      ['focusY', 0, 1],
+      ['fps', 1, 60],
+    ]) {
+      if (input?.[key] !== undefined && input?.[key] !== null) {
+        const v = Number(input[key])
+        if (!Number.isFinite(v) || v < min || v > max) {
+          throw new VideoError('video-invalid-input', `${key} must be finite in [${min}, ${max}]`)
+        }
+      }
+    }
+    return
+  }
+
   if (!String(input?.remakeUrl || '').trim()) {
     throw new VideoError('video-invalid-input', 'video_compare requires remakeUrl')
   }
@@ -54,6 +96,12 @@ export function validate(input) {
       throw new VideoError('video-invalid-input', 'maxDurationSeconds must be finite > 0')
     }
   }
+  if (input?.segmentSeconds !== undefined && input?.segmentSeconds !== null) {
+    const v = Number(input.segmentSeconds)
+    if (!Number.isFinite(v) || v < 0.25 || v > 30) {
+      throw new VideoError('video-invalid-input', 'segmentSeconds must be finite in [0.25, 30]')
+    }
+  }
 }
 
 /** Strip control chars/newlines and cap length for overlay labels. */
@@ -65,8 +113,7 @@ export function sanitizeCompareLabel(label, fallback) {
 
 /**
  * Escape label text for FFmpeg `drawtext=text='...':expansion=none` inside a single-quoted
- * filtergraph literal (`av_get_token` does not treat `\` as escaping `'`, so quotes must close,
- * insert `\'`, and reopen with extra backslash escaping for option parsing).
+ * filtergraph literal.
  */
 export function escapeDrawtextText(text) {
   return String(text)
@@ -138,10 +185,156 @@ export function buildCompareArgs(originalPath, remakePath, {
 }
 
 /**
- * Execute comparison video export (side_by_side or top_bottom) with drawtext fallback.
+ * Pure argv for building a reveal slow-motion clip:
+ * 1x lead-in -> zoomed slowed reveal (frameHoldSeconds per source frame) -> peak freeze -> 1x reaction.
+ */
+export function buildRevealSlowmoArgs(originalPath, {
+  width,
+  height,
+  srcFps,
+  fps,
+  duration,
+  revealStartSeconds,
+  revealEndSeconds,
+  leadInSeconds = 1.0,
+  reactionSeconds = 1.0,
+  frameHoldSeconds = 0.2,
+  freezeSeconds = 0.8,
+  zoomFactor = 1.25,
+  focusX = 0.5,
+  focusY = 0.5,
+  dest,
+}) {
+  const safeDur = duration > 0 ? duration : revealEndSeconds + reactionSeconds
+  const leadStart = Math.max(0, revealStartSeconds - leadInSeconds)
+  const leadEnd = revealStartSeconds
+  const reactStart = revealEndSeconds
+  const reactEnd = Math.min(safeDur, revealEndSeconds + reactionSeconds)
+  const slowFactor = Math.max(1, srcFps * frameHoldSeconds)
+
+  const outW = even(width)
+  const outH = even(height)
+  const cropW = even(Math.max(16, Math.round(outW / zoomFactor)))
+  const cropH = even(Math.max(16, Math.round(outH / zoomFactor)))
+  const cropX = Math.round(clamp(focusX * outW - cropW / 2, 0, Math.max(0, outW - cropW)))
+  const cropY = Math.round(clamp(focusY * outH - cropH / 2, 0, Math.max(0, outH - cropH)))
+  const zoomFilter = zoomFactor > 1.01
+    ? `crop=${cropW}:${cropH}:${cropX}:${cropY},scale=${outW}:${outH}:flags=bicubic,`
+    : ''
+
+  const chains = []
+  const concatInputs = []
+  let idx = 0
+
+  const addLead = leadEnd - leadStart > 0.05
+  if (addLead) {
+    chains.push(`[0:v]trim=start=${leadStart.toFixed(3)}:end=${leadEnd.toFixed(3)},setpts=PTS-STARTPTS,scale=${outW}:${outH},setsar=1,fps=${fps}[s${idx}]`)
+    concatInputs.push(`[s${idx}]`)
+    idx += 1
+  }
+
+  // Slowed zoomed reveal section
+  chains.push(`[0:v]trim=start=${revealStartSeconds.toFixed(3)}:end=${revealEndSeconds.toFixed(3)},setpts=${slowFactor.toFixed(4)}*(PTS-STARTPTS),scale=${outW}:${outH},${zoomFilter}setsar=1,fps=${fps}[s${idx}]`)
+  concatInputs.push(`[s${idx}]`)
+  idx += 1
+
+  if (freezeSeconds > 0.05) {
+    const freezeAt = Math.max(0, revealEndSeconds - 1 / Math.max(1, srcFps))
+    chains.push(`[0:v]trim=start=${freezeAt.toFixed(3)}:end=${revealEndSeconds.toFixed(3)},setpts=PTS-STARTPTS,scale=${outW}:${outH},${zoomFilter}setsar=1,tpad=stop_mode=clone:stop_duration=${freezeSeconds.toFixed(3)},trim=duration=${freezeSeconds.toFixed(3)},fps=${fps}[s${idx}]`)
+    concatInputs.push(`[s${idx}]`)
+    idx += 1
+  }
+
+  const addReact = reactEnd - reactStart > 0.05
+  if (addReact) {
+    chains.push(`[0:v]trim=start=${reactStart.toFixed(3)}:end=${reactEnd.toFixed(3)},setpts=PTS-STARTPTS,scale=${outW}:${outH},setsar=1,fps=${fps}[s${idx}]`)
+    concatInputs.push(`[s${idx}]`)
+    idx += 1
+  }
+
+  chains.push(`${concatInputs.join('')}concat=n=${concatInputs.length}:v=1:a=0[v]`)
+
+  return [
+    '-i', String(originalPath),
+    '-filter_complex', chains.join(';'),
+    '-map', '[v]',
+    '-an',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p',
+    '-movflags', '+faststart',
+    String(dest),
+  ]
+}
+
+async function executeRevealSlowmo(input, ctx) {
+  const localOrig = await resolveInputPath(input.originalUrl, 'compare-reveal-src', ctx)
+  const info = await probeVideoStream(localOrig, ctx)
+  const srcFps = info.fps > 0 ? info.fps : 30
+  const fps = input.fps !== undefined && input.fps !== null ? Number(input.fps) : Math.min(srcFps, 30)
+  const width = even(info.width > 0 ? info.width : 720)
+  const height = even(info.height > 0 ? info.height : 1280)
+  const revealStartSeconds = Number(input.revealStartSeconds)
+  const revealEndSeconds = info.duration > 0
+    ? Math.min(Number(input.revealEndSeconds), info.duration)
+    : Number(input.revealEndSeconds)
+  if (revealEndSeconds <= revealStartSeconds) {
+    throw new VideoError('video-invalid-input', 'reveal_slowmo revealStartSeconds exceeds video duration')
+  }
+  const leadInSeconds = Number(input.leadInSeconds ?? 1.0)
+  const reactionSeconds = Number(input.reactionSeconds ?? 1.0)
+  const frameHoldSeconds = Number(input.frameHoldSeconds ?? 0.2)
+  const freezeSeconds = Number(input.freezeSeconds ?? 0.8)
+  const zoomFactor = Number(input.zoomFactor ?? 1.25)
+  const focusX = Number(input.focusX ?? 0.5)
+  const focusY = Number(input.focusY ?? 0.5)
+
+  ctx.addFile(ctx.dest)
+  await ctx.runFfmpeg(buildRevealSlowmoArgs(localOrig, {
+    width,
+    height,
+    srcFps,
+    fps,
+    duration: info.duration,
+    revealStartSeconds,
+    revealEndSeconds,
+    leadInSeconds,
+    reactionSeconds,
+    frameHoldSeconds,
+    freezeSeconds,
+    zoomFactor,
+    focusX,
+    focusY,
+    dest: ctx.dest,
+  }))
+
+  const round3 = (v) => Math.round(v * 1000) / 1000
+  const slowedDur = (revealEndSeconds - revealStartSeconds) * Math.max(1, srcFps * frameHoldSeconds)
+  const estimatedTotal = Math.min(revealStartSeconds, leadInSeconds) + slowedDur + freezeSeconds + Math.min(Math.max(0, (info.duration || revealEndSeconds) - revealEndSeconds), reactionSeconds)
+
+  return {
+    files: [{ path: ctx.dest, kind: 'video', meta: { mode: 'reveal_slowmo', width, height, fps: round3(fps) } }],
+    result: {
+      mode: 'reveal_slowmo',
+      revealStartSeconds: round3(revealStartSeconds),
+      revealEndSeconds: round3(revealEndSeconds),
+      frameHoldSeconds: round3(frameHoldSeconds),
+      freezeSeconds: round3(freezeSeconds),
+      zoomFactor: round3(zoomFactor),
+      estimatedDurationSeconds: round3(estimatedTotal),
+      degraded: [],
+    },
+  }
+}
+
+/**
+ * Execute comparison video export (side_by_side or top_bottom) with drawtext fallback,
+ * optional visual diff scoring + worst-frame extraction, or reveal_slowmo mode.
  */
 export async function execute(input, ctx) {
   validate(input)
+  if ((input.mode ?? 'compare') === 'reveal_slowmo') {
+    return executeRevealSlowmo(input, ctx)
+  }
+
   const localOrig = await resolveInputPath(input.originalUrl, 'compare-original', ctx)
   const localRemake = await resolveInputPath(input.remakeUrl, 'compare-remake', ctx)
   const origInfo = await probeVideoStream(localOrig, ctx)
@@ -222,8 +415,66 @@ export async function execute(input, ctx) {
   }
 
   const round3 = (v) => Math.round(v * 1000) / 1000
+  const files = [{ path: ctx.dest, kind: 'video', meta: { layout, durationSeconds: round3(outDur) } }]
+  let diffScore = null
+
+  if (input.scoreDiff === true && typeof ctx.runFfmpegRaw === 'function') {
+    const analysisFps = Math.min(origInfo.fps > 0 ? origInfo.fps : 12, 12)
+    const dims = computeThumbDims(origInfo.width || width, origInfo.height || height, 96, 'width')
+    const scoreDur = origDur > 0 && remakeDur > 0 ? Math.min(origDur, remakeDur, 120) : Math.min(outDur || 120, 120)
+    const maxFrames = Math.max(4, Math.min(1440, Math.ceil(scoreDur * analysisFps)))
+    try {
+      const origGray = await decodeSmallFrames(localOrig, {
+        width: dims.width,
+        height: dims.height,
+        fps: analysisFps,
+        durationSeconds: scoreDur > 0 ? scoreDur : undefined,
+        maxFrames,
+        pixFmt: 'gray',
+      }, ctx)
+      const remakeGray = await decodeSmallFrames(localRemake, {
+        width: dims.width,
+        height: dims.height,
+        fps: analysisFps,
+        durationSeconds: scoreDur > 0 ? scoreDur : undefined,
+        maxFrames,
+        pixFmt: 'gray',
+      }, ctx)
+      diffScore = scoreFramePairsDiff(origGray, remakeGray, dims.width, dims.height, analysisFps, {
+        segmentSeconds: Number(input.segmentSeconds ?? 2.0),
+        shots: Array.isArray(input.shots) ? input.shots : undefined,
+      })
+
+      const worstFrameDest = typeof input.worstFrameDest === 'string' ? input.worstFrameDest.trim() : ''
+      if (worstFrameDest) {
+        await mkdir(dirname(worstFrameDest), { recursive: true })
+        ctx.addFile(worstFrameDest)
+        const worstTime = diffScore.worstTimeSeconds
+        const stackFilter = layout === 'top_bottom' ? 'vstack=inputs=2' : 'hstack=inputs=2'
+        const scaleA = layout === 'top_bottom' ? `scale=${width}:-2` : `scale=-2:${height}`
+        const fc = `[0:v]${scaleA},setsar=1[a];[1:v]${scaleA},setsar=1[b];[a][b]${stackFilter}[v]`
+        await ctx.runFfmpeg([
+          '-ss', String(worstTime), '-i', localOrig,
+          '-ss', String(worstTime), '-i', localRemake,
+          '-filter_complex', fc, '-map', '[v]', '-frames:v', '1', '-q:v', '2',
+          worstFrameDest,
+        ])
+        files.push({
+          path: worstFrameDest,
+          kind: 'image',
+          meta: { role: 'worst-frame-diff', timeSeconds: worstTime, similarity: diffScore.minSimilarity },
+        })
+      }
+    } catch (error) {
+      if (error instanceof VideoError && (error.code === 'video-canceled' || error.code === 'video-timeout')) {
+        throw error
+      }
+      degraded.push('diff-score-failed')
+    }
+  }
+
   return {
-    files: [{ path: ctx.dest, kind: 'video', meta: { layout, durationSeconds: round3(outDur) } }],
+    files,
     result: {
       layout,
       audioSource,
@@ -232,6 +483,7 @@ export async function execute(input, ctx) {
       remakeDurationSeconds: round3(remakeDur),
       durationSeconds: round3(outDur),
       labelsApplied,
+      ...(diffScore ? { diffScore } : {}),
       degraded,
     },
   }
