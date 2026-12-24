@@ -918,8 +918,10 @@ dev_snapshot_path_matches() {
     [ -f "${dest}" ] || return 1
     git -C "${ROOT}" show "${target_ref}:${repo_path}" 2>/dev/null | cmp -s - "${dest}" || return 1
   else
-    # 目标提交里已删除的文件，开发版里也不该还在。
-    [ -e "${dest}" ] && return 1
+    # 目标提交里已删除的文件，开发版里也不该还在（含悬空软链）。
+    if [ -e "${dest}" ] || [ -L "${dest}" ]; then
+      return 1
+    fi
   fi
   return 0
 }
@@ -950,13 +952,16 @@ dev_plugin_matches_range() {
       new_path=""
       case "${status}" in
         R[0-9]*)
+          [ -n "${field1}" ] && [ -n "${field2}" ] || return 1
           old_path="${field1}"
           new_path="${field2}"
           ;;
         C[0-9]*)
+          [ -n "${field1}" ] && [ -n "${field2}" ] || return 1
           new_path="${field2}"
           ;;
         *)
+          [ -n "${field1}" ] || return 1
           new_path="${field1}"
           ;;
       esac
