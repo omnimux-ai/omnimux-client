@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -1230,20 +1230,31 @@ test('local-agents hardening: catalog retry delays, cancel keepalive withholding
   writeFileSync(join(homeDir, '.qoder', '.auth', 'user'), '{"user":"u1"}', 'utf8')
   assert.equal(await probeSignIn(qoderBin, signedInFor(ENGINES['local-qoder'], qoderBin, { platform: 'darwin' }), { home: homeDir }), true)
 
-  // 2. Codex custom provider TOML auth skip
+  // 2. Codex custom provider TOML auth skip (async + O_NOFOLLOW)
   mkdirSync(join(homeDir, '.codex'), { recursive: true })
+  const codexCfg = join(homeDir, '.codex', 'config.toml')
   writeFileSync(
-    join(homeDir, '.codex', 'config.toml'),
+    codexCfg,
     'model_provider = "custom"\n[model_providers.custom]\nrequires_openai_auth = false\n',
     'utf8',
   )
-  assert.equal(codexConfigSkipsOpenAiAuth(homeDir, 'darwin', {}, false), true)
+  assert.equal(await codexConfigSkipsOpenAiAuth(homeDir, 'darwin', {}, false), true)
   writeFileSync(
-    join(homeDir, '.codex', 'config.toml'),
+    codexCfg,
     'model_provider = "custom"\n[model_providers.custom]\nrequires_openai_auth = true\n',
     'utf8',
   )
-  assert.equal(codexConfigSkipsOpenAiAuth(homeDir, 'darwin', {}, false), false)
+  assert.equal(await codexConfigSkipsOpenAiAuth(homeDir, 'darwin', {}, false), false)
+  // Symlinked config.toml must be rejected (O_NOFOLLOW)
+  const realCfg = join(homeDir, 'real-codex-config.toml')
+  writeFileSync(
+    realCfg,
+    'model_provider = "custom"\n[model_providers.custom]\nrequires_openai_auth = false\n',
+    'utf8',
+  )
+  rmSync(codexCfg)
+  symlinkSync(realCfg, codexCfg)
+  assert.equal(await codexConfigSkipsOpenAiAuth(homeDir, 'darwin', {}, false), false)
 
   // 3. ClaudeEngine & CodexEngine & AcpEngine hasPendingCancel
   const ce = new ClaudeEngine(ENGINES['local-claude-code'], '/bin/true')
@@ -1251,6 +1262,19 @@ test('local-agents hardening: catalog retry delays, cancel keepalive withholding
   assert.equal(ce.hasPendingCancel(fakeClaudeSess), false)
   fakeClaudeSess.pendingCancel = true
   assert.equal(ce.hasPendingCancel(fakeClaudeSess), true)
+
+  // Failed interrupt write on ClaudeEngine.cancel() must not leak cancelledPrompts or pendingCancel
+  const failChild = join(homeDir, 'claude-fail-pipe.sh')
+  writeFileSync(failChild, '#!/bin/sh\nsleep 0.05\n', { mode: 0o755 })
+  const ceFail = new ClaudeEngine(ENGINES['local-claude-code'], failChild)
+  const started = await ceFail.open({ cwd: homeDir })
+  started.turnActive = true
+  started.write = () => false
+  assert.equal(started.cancel(), false)
+  assert.equal(started.cancelledPrompts, 0)
+  assert.equal(started.pendingCancel, false)
+  assert.equal(ceFail.hasPendingCancel(started), false)
+  started.close()
 
   const cx = new CodexEngine(ENGINES['local-codex-cli'], '/bin/true')
   const fakeThread = { pendingInterrupt: undefined, interruptFailed: false, pendingStartAborted: false, cancelWhenStarted: false, compactionCancel: undefined }

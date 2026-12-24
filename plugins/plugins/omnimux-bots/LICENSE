@@ -12,9 +12,9 @@ Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476
 SHA-256: b8f8000aaad93abe2a8edb9907ff6d3aa1d9922d125aebeeec9cdd0b142293a3
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
-src/vendor/coordination-db.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 through upstream range f45bf59c9..e818174f1 (2026-12-02: updated file header comment, omitted DS Bot host-coupled install(rt) and unused isFatalCorruptError, and updated corrupt-DB warning prefix from 'ds-bot:' to 'omnimux-bots:'; 2026-12-12/2026-12-13: orphan-wait reconciliation, detached-work recovery, atomic reserved task session binding, runtime receipt verification, and uncertain-tool hold/caller-notice updates; 2026-12-24: exactSeq + activeDelivery.exactSeq preservation across beginDeliveryAttempt/rotateDeliveryKey/reconcileDeliveryStatus, scopedTargetSessionId ack isolation and scoped-note watermark capping, listInbox filters, and secretWaitTargetOf + orphan secret wait sweep).
+src/vendor/coordination-db.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 through upstream range f45bf59c9..e818174f1 (2026-12-02: updated file header comment, omitted DS Bot host-coupled install(rt) and unused isFatalCorruptError, and updated corrupt-DB warning prefix from 'ds-bot:' to 'omnimux-bots:'; 2026-12-12/2026-12-13: orphan-wait reconciliation, detached-work recovery, atomic reserved task session binding, runtime receipt verification, and uncertain-tool hold/caller-notice updates; 2026-12-24: exactSeq + activeDelivery.exactSeq preservation across beginDeliveryAttempt/rotateDeliveryKey/reconcileDeliveryStatus, scopedTargetSessionId ack isolation and scoped-note watermark capping, listInbox filters, and secretWaitTargetOf + orphan secret wait sweep restricted to explicit-ID waits with sibling settled at or after wait creation).
 Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/coordination-db.js
-SHA-256: 5f1d1558bd9adb50aa342a8978adf1d9c0f0b5e3dce64a00f708dd2bf811a9a2
+SHA-256: ceea05d077ffe7b3fac9e3554ba01171f9d01f44390052adf56da1e37d384a2f
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
 src/vendor/mentions.js is the unmodified DS Bot v0.4.3 implementation of group @mention and reference span parsing.

@@ -3,7 +3,8 @@
  * bounded probe execution, and cross-platform command launcher.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { constants as fsConstants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { open as fspOpen } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, dirname, extname, isAbsolute, join, normalize, posix, win32 } from 'node:path'
 import { ENGINES, isInjectedGitConfigEnvKey } from './engines.js'
@@ -860,7 +861,7 @@ function parseTomlDocument(text) {
   return entries
 }
 
-export function codexConfigSkipsOpenAiAuth(home, platform = process.platform, fileEnv = {}, isolated = false) {
+export async function codexConfigSkipsOpenAiAuth(home, platform = process.platform, fileEnv = {}, isolated = false) {
   const codexHome = envValue(fileEnv, 'CODEX_HOME', platform)
   let dir
   if (codexHome !== '') {
@@ -871,18 +872,29 @@ export function codexConfigSkipsOpenAiAuth(home, platform = process.platform, fi
     dir = join(home, '.codex')
   }
   const file = join(dir, 'config.toml')
-  let stat
-  try {
-    stat = statSync(file)
-  } catch {
-    return false
-  }
-  if (!stat.isFile() || stat.size > CODEX_CONFIG_MAX_BYTES) return false
+  const flags = fsConstants.O_RDONLY
+    | (fsConstants.O_NOFOLLOW ?? 0)
+    | (platform === 'win32' ? 0 : (fsConstants.O_NONBLOCK ?? 0))
+  let fh
   let text
   try {
-    text = readFileSync(file, 'utf8')
-  } catch {
+    fh = await fspOpen(file, flags)
+    const stat = await fh.stat()
+    if (!stat.isFile() || stat.size > CODEX_CONFIG_MAX_BYTES) return false
+    const buf = Buffer.allocUnsafe(CODEX_CONFIG_MAX_BYTES + 1)
+    let offset = 0
+    while (offset < buf.length) {
+      const { bytesRead } = await fh.read(buf, offset, buf.length - offset, null)
+      if (bytesRead === 0) break
+      offset += bytesRead
+    }
+    if (offset > CODEX_CONFIG_MAX_BYTES) return false
+    text = buf.subarray(0, offset).toString('utf8')
+  } catch (err) {
+    debug('codex config read skipped', err)
     return false
+  } finally {
+    await fh?.close().catch(err => debug('codex config close skipped', err))
   }
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1)
   const entries = parseTomlDocument(text)
@@ -970,7 +982,7 @@ export async function probeSignIn(executable, check, {
       else if (res.code === 1 && !check.fallback) classified = false
     }
     if (classified === false) {
-      if (check.codexCustomProvider === true && codexConfigSkipsOpenAiAuth(home, platform, fileEnv, isIsolated)) {
+      if (check.codexCustomProvider === true && await codexConfigSkipsOpenAiAuth(home, platform, fileEnv, isIsolated)) {
         return null
       }
       return false
@@ -981,7 +993,7 @@ export async function probeSignIn(executable, check, {
       if (fbResult !== null) return fbResult
     }
     if (!res.timedOut && res.code === 1) {
-      if (check.codexCustomProvider === true && codexConfigSkipsOpenAiAuth(home, platform, fileEnv, isIsolated)) {
+      if (check.codexCustomProvider === true && await codexConfigSkipsOpenAiAuth(home, platform, fileEnv, isIsolated)) {
         return null
       }
       return false

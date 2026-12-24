@@ -65,7 +65,7 @@
 - 性质：缺省 `'unavailable'` / `'busy'` 保持向后兼容映射；携带 `observation-aborted` 或 `delegated-work-wait` 原因时分别映射至本地化键 `'observationAborted'` 与 `'delegatedWorkWait'` 并渲染完整中英文提示。
 - 属性用例：`plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js`
 - 撤回后失败：仅撤回 `commands.jsx` 中 `details?.reason` 分支后运行 `node --test --test-name-pattern="S7 DS Bot" --test-timeout=60000 plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js`，`errorKey('unavailable', { reason: 'observation-aborted' })` 返回 `'unavailable'`，断言预期 `'observationAborted'` 失败。
-- 恢复后通过：恢复 `commands.jsx` 后运行同一命令，全部测试通过（退出码 0）；同时 `plugins/plugins/omnimux-bots/src/client/store.test.js` 经 `registerBotRoutes` 验证真实 Host->HTTP->Client 链路通过。
+- 恢复后通过：恢复 `commands.jsx` 后运行同一命令，全部测试通过（退出码 0）；同时 `plugins/plugins/omnimux-bots/src/client/ds-bot-sync-store.test.js` 经 `registerBotRoutes` 验证真实 Host->HTTP->Client 链路通过。
 
 ### 协调数据库 `exactSeq` 精确回执与孤儿等待清理
 
@@ -86,21 +86,21 @@
 - 输入范围：成员回合在派发前抛出异常、`agent/inbox/discarded` 丢弃未认领房间投递及已停止成员守卫。
 - 性质：`finally` 清理必然释放 `activeSpeakers` 与 `coordDb` 工单占用，避免群聊永久卡死；丢弃事件仅结算匹配且未受停止守卫阻塞的等待者。
 - 原回归：`plugins/plugins/omnimux-bots/src/host/groups-runtime-modules.test.js`
-- 覆盖边界：覆盖群运行时模块化夹具下的状态机不变量，真实多模型并行并发节奏依赖真实网关响应时序。
+- 覆盖边界：覆盖群运行时模块化夹具下的状态机不变量（本次新增群回合错误收尾与 `agent/inbox/discarded` 用例位于 `plugins/plugins/omnimux-bots/src/host/ds-bot-sync-groups.test.js`），真实多模型并行并发节奏依赖真实网关响应时序。
 
 ### 会话冷观测合并与 `SESSION_QUERY_ABORTED` 归类
 
 - 输入范围：并发冷 `observeSession` 调用（含独立 `AbortSignal` 与 `SESSION_QUERY_ABORTED` 抛出），验证 `delivery.js` `queryDeliveryStatus` 与 `readSessionEvidence` 错误映射。
 - 性质：同一冷会话的并发观测合并为单飞查询并隔离取消信号；`SESSION_QUERY_ABORTED` 稳定抛出 `'unavailable'` 且附带 `details: { reason: 'observation-aborted' }`。
 - 原回归：`plugins/plugins/omnimux-bots/src/host/delivery.test.js`
-- 覆盖边界：通过桩 `sessionQuery` 验证单飞合并与 `details.reason` 契约，真实 DSH 磁盘日志与长超时行为需在真实运行时复核。
+- 覆盖边界：通过桩 `sessionQuery` 验证单飞合并与 `details.reason` 契约（本次新增独立 `queryDeliveryStatus` 与 `readSessionEvidence` 冷观测用例位于 `plugins/plugins/omnimux-bots/src/host/ds-bot-sync-delivery.test.js`），真实 DSH 磁盘日志与长超时行为需在真实运行时复核。
 
 ### 异步 `send-admissions.jsonl` 持久化与启动淘汰竞态防护
 
 - 输入范围：冷启动已落盘超过 `6144`（`SEND_ADMISSIONS_COMPACT_THRESHOLD`）条历史记录时，`ensureLoaded()` 尚未落定前并发调用 `recordSendAttempt`，以及损坏行容错与预步骤丢失提示词恢复。
 - 性质：异步 `send-admissions.jsonl` 在启动淘汰期间仍保留最新实时写入记录并成功落盘（Host 主线程零同步 I/O），损坏行自动回退冷扫。
 - 原回归：`plugins/plugins/omnimux-bots/src/host/bot-tasks-modules.test.js`
-- 覆盖边界：通过临时目录与受控异步时序验证启动淘汰与持久化，真实宿主高频发送压力需在集成运行时观察。
+- 覆盖边界：通过临时目录与受控异步时序验证启动淘汰与持久化（本次新增异步 `send-admissions.jsonl` 与预步骤丢失提示词恢复用例位于 `plugins/plugins/omnimux-bots/src/host/ds-bot-sync-bot-tasks.test.js`），真实宿主高频发送压力需在集成运行时观察。
 
 ### 审批谱系隔离与子代理 `ownerSessionId` 驳回守卫
 
@@ -128,7 +128,7 @@
 - 输入范围：单聊会话仅存在 `waiting-work` 委派等待时的 `startSwitch(..., { manual: true })`、带 `exactSeq` 的卡片回复与相邻未读收件消息、以及未提交前台任务中止/失败。
 - 性质：单聊纯委派等待拒绝换段并抛出 `code === 'busy'` 且 `details.reason === 'delegated-work-wait'`；调度器精确按 `exactSeq` 确认不吞并相邻消息。
 - 原回归：`plugins/plugins/omnimux-bots/src/host/parts-modules.test.js`
-- 覆盖边界：同时配合 `plugins/plugins/omnimux-bots/src/host/scheduler-modules.test.js` 验证换段与调度确定性状态机，未涵盖进程外部崩溃后的硬重启恢复。
+- 覆盖边界：同时配合 `plugins/plugins/omnimux-bots/src/host/scheduler-modules.test.js` 验证换段与调度确定性状态机（本次新增单聊纯委派等待与空分组删除用例位于 `plugins/plugins/omnimux-bots/src/host/ds-bot-sync-parts-roster.test.js`），未涵盖进程外部崩溃后的硬重启恢复。
 
 ### 本地 CLI 取消防保活、目录重试阶梯与登录探测
 
@@ -139,7 +139,52 @@
 
 ## 旧标准变更
 
-- `plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` :: `BotInspector and BotTree show live M2-M6 controls (no M1 placeholders)`
+- `plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` :: `5-tab BotInspector switches tabs, renders M4/M5 live controls and M6 placeholder, protects Main Bot deletion, and deletes via ConfirmModal`
   - 原断言：`assert.match(h.container.textContent, /内置模型/)`。
   - 变更理由：S7 同步上游 `#4219` 将引擎标签「内置模型 / Built-in Model」更名为「模型 API / Model API」，与前端模型选择器分组词表一致。
   - 新期望证据：`assert.match(h.container.textContent, /模型 API/)` 通过实测。
+
+- `plugins/plugins/omnimux-bots/src/host/privacy.test.js` :: `HTTP-only private flag: omitted from AI tool schemas, rejected in tool execute, accepted via HTTP`
+  - 原断言：`assert.equal(h.tools.size, 28)`。
+  - 变更理由：S6 新增仅主 Bot 可用的空分组清理工具 `omnimux_bot_delete_section`，插件工具总数由 `28` 增至 `29`。
+  - 新期望证据：`assert.equal(h.tools.size, 29)` 通过实测。
+
+- `plugins/plugins/omnimux-bots/src/host/scheduler-modules.test.js` :: `scheduler-dispatch and scheduler-events wire delivery metadata, stripped turns, and listeners cleanly`
+  - 原断言：`assert.equal(listeners.size, 3)`。
+  - 变更理由：S3 同步上游事件监听以处理 `agent/inbox/discarded`，`scheduler-events` 注册监听器数量由 `3` 增至 `4`。
+  - 新期望证据：`assert.equal(listeners.size, 4)` 通过实测。
+
+- `plugins/plugins/omnimux-bots/src/host/bot-tasks-modules.test.js` :: `bot-tasks.js preserves exact 4-export surface, helper identity, and 22-key service API`
+  - 原用例名及断言：验证 `bot-tasks` 服务导出键数为 `22`。
+  - 变更理由：S3 新增预步丢失提示恢复相关 3 个服务方法（`clearLostUserPrompt`、`hasLostUserPrompts`、`recoverLostPrompts`），导出键数由 `22` 增至 `25`。
+  - 新期望证据：更名后用例 `bot-tasks.js preserves exact 4-export surface, helper identity, and 25-key service API` 验证 25 个键通过实测。
+
+- `plugins/plugins/omnimux-bots/src/host/bot-tasks-modules.test.js` :: `bot-tasks lifecycle, handoff, and events honor runtime.disposed and register cleanup listeners cleanly`
+  - 原断言：`assert.equal(listeners.size, 4)`。
+  - 变更理由：S3 注册 `agent/inbox/claimed` 监听用于检测预步丢失提示，监听数由 `4` 增至 `5`。
+  - 新期望证据：`assert.equal(listeners.size, 5)` 通过实测。
+
+- `plugins/plugins/omnimux-bots/src/host/groups-runtime-modules.test.js` :: `groups-turns registers lifecycle listeners, skips startup parent wake while adopting, and honors runtime.disposed`
+  - 原断言：`assert.equal(listeners.size, 3)`。
+  - 变更理由：S2 在 `groups-turns` 注册 `agent/inbox/discarded` 监听并返回 `offDiscarded`，监听数由 `3` 增至 `4`。
+  - 新期望证据：`assert.equal(typeof groupTurns.offDiscarded, 'function')` 与 `assert.equal(listeners.size, 4)` 通过实测。
+
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `5 M1 tools enforce when gating, execute double-checks, approval requests, and output.render`
+  - 原断言：未检查 `isConcurrencySafe` 且工具总数 `28`。
+  - 变更理由：S6 同步只读工具 `isConcurrencySafe` 标注与新增主 Bot `omnimux_bot_delete_section`（共 `29` 个工具）。
+  - 新期望证据：`tools.test.js` 扩展校验 29 个工具及只读并发白名单并全部通过。
+
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 28 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots`
+  - 原用例名及断言：验证 `defs.length === 28`。
+  - 变更理由：S6 新增第 29 项工具 `omnimux_bot_delete_section`，同步更新 `dsh.manifest.json` 与工具清单契约。
+  - 新期望证据：更名后用例 `all 29 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots` 断言 `defs.length === 29` 通过实测。
+
+- `plugins/plugins/omnimux-bots/src/vendor/m4-vendor.test.js` :: `memory-copy uses OmniMux Bots branding, omnimux_bot_* tool names, and zero middle dots`
+  - 原用例名及断言：未覆盖 PR `#4183` 新增跨源去重与 profile-drift prompt 段落。
+  - 变更理由：S1 同步 `memory-copy.js` 的跨源指令去重与整理提示段（保持零中点与 OmniMux Bots 品牌词）。
+  - 新期望证据：更名后用例 `memory-copy uses OmniMux Bots branding, omnimux_bot_* tool names, #4183 prompt sections, and zero middle dots` 通过实测。
+
+- `plugins/plugins/omnimux-bots/src/vendor/m4-vendor.test.js` :: `memory-tidy-planner selects bounded entries, parses tidy JSON, and plans merge/retire/move/about mutations`
+  - 原断言：基于旧阈值与未排序候选集的整理选择断言。
+  - 变更理由：S1 同步上游 `memory-tidy-planner.js` 新常量（`TIDY_ENTRIES_MIN = 4`、`PROFILE_SHARE_MAX = 2`）与未审优先排序逻辑。
+  - 新期望证据：更新后用例验证新阈值、配额与排序不变量全部通过实测。

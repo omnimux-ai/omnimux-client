@@ -5608,20 +5608,20 @@ test('S7 DS Bot v0.4.15 UI polish: inline role tag, section tray, BotFormModal h
   })
   await h.mount()
 
-  // Inline role tag renders beside mainBadge / privateBadge while preserving idle subtitle fallback
+  // Inline role tag renders beside mainBadge / privateBadge without echoing bot.role in idle subtitle
   const mainRow = h.container.querySelector('.omx-bot-session[data-bot-id="bot-main"]')
   assert.ok(mainRow)
   const mainTop = mainRow.querySelector('.omx-bot-row-top')
   assert.ok(mainTop?.querySelector('.omx-bot-main-badge'))
   assert.equal(mainTop?.querySelector('.omx-bot-role-tag')?.textContent, '主编')
-  assert.equal(mainRow.querySelector('.omx-bot-row-sub')?.textContent, '主编')
+  assert.equal(mainRow.querySelector('.omx-bot-row-sub'), null)
 
   const privRow = h.container.querySelector('.omx-bot-session[data-bot-id="bot-priv"]')
   assert.ok(privRow)
   const privTop = privRow.querySelector('.omx-bot-row-top')
   assert.ok(privTop?.querySelector('.omx-bot-private-badge'))
   assert.equal(privTop?.querySelector('.omx-bot-role-tag')?.textContent, '法务审核')
-  assert.equal(privRow.querySelector('.omx-bot-row-sub')?.textContent, '法务审核')
+  assert.equal(privRow.querySelector('.omx-bot-row-sub'), null)
 
   // Section block tray exposes data-color and data-collapsed
   const sectionBlock = h.container.querySelector('.omx-bot-section-block')

@@ -174,13 +174,11 @@ export class ClaudeEngine {
       compact: () => handle.send('/compact'),
       cancel: () => {
         clearTimeout(handle.graceTimer)
-        if (handle.turnActive) {
+        const wasActive = handle.turnActive
+        const ok = handle.write({ type: 'control_request', request: { subtype: 'interrupt' } })
+        if (wasActive && ok) {
           handle.pendingCancel = true
           handle.cancelledPrompts += 1
-        }
-        const ok = handle.write({ type: 'control_request', request: { subtype: 'interrupt' } })
-        if (!ok) {
-          handle.pendingCancel = false
         }
         return ok
       },

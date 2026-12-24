@@ -174,6 +174,7 @@ export function createApprovalsService(ctx, {
           tool: entry.toolName,
           reason: entry.reason,
           sessionId: entry.sessionId,
+          ...(entry.ownerSessionId !== undefined ? { ownerSessionId: entry.ownerSessionId } : {}),
           botId: entry.botId,
           ...(entry.taskId !== undefined ? { taskId: entry.taskId, ...(entry.taskTitle ? { taskTitle: entry.taskTitle } : {}) } : {}),
           ...(entry.roomId !== undefined ? { roomId: entry.roomId } : {}),
@@ -396,8 +397,12 @@ export function createApprovalsService(ctx, {
           ...(rejectionReason ? { rejectionReason } : {}),
         })
         onStateChanged?.()
-        if (rejectionReason && canNotifyRejection(meta.sessionId, meta.botId, meta.taskId, meta.roomId, { requireOwner: false })) {
-          onApprovalRejected?.({ approval: approvalView, reason: rejectionReason })
+        if (rejectionReason && canNotifyRejection(meta.ownerSessionId ?? meta.sessionId, meta.botId, meta.taskId, meta.roomId, { requireOwner: meta.ownerSessionId !== undefined })) {
+          onApprovalRejected?.({
+            approval: approvalView,
+            reason: rejectionReason,
+            ...(meta.ownerSessionId !== undefined ? { ownerSessionId: meta.ownerSessionId } : {}),
+          })
         }
         return {
           approvalId: key,

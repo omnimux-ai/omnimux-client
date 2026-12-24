@@ -227,7 +227,15 @@ export function installExtraFolders(ctx, { getState, ownerOf, getTeamDir, getDat
     if (outcome === 'allowed-once') {
       const postOwner = sessionId !== undefined ? ownerOf?.(sessionId) : undefined
       if (sessionId !== undefined && typeof ownerOf === 'function'
-        && (!sameOwner(initialOwner, postOwner) || postOwner?.blocked || postOwner?.archived || postOwner?.switching || isSwitchingSession(sessionId))) {
+        && (!sameOwner(initialOwner, postOwner)
+          || postOwner?.bot?.private === true
+          || postOwner?.bot?.private !== initialOwner?.bot?.private
+          || isLocalSession?.(sessionId, postOwner?.bot) !== isLocalSession?.(sessionId, initialOwner?.bot)
+          || postOwner?.bot?.model !== initialOwner?.bot?.model
+          || postOwner?.blocked
+          || postOwner?.archived
+          || postOwner?.switching
+          || isSwitchingSession(sessionId))) {
         throw new BotError('forbidden', 'Bot session ownership changed during folder approval.')
       }
       if (await realBeyond(path) !== canonicalPath) {

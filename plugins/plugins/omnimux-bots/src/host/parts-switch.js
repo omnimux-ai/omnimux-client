@@ -404,7 +404,8 @@ async function heldBack({ keys: rawFilterKeys, retryStalled = false } = {}) {
         await registry?.archiveSession?.(oldId, { stopActivity: true })
         completedIds.push(oldId)
         heldFailureStats.delete(oldId)
-      } catch {
+      } catch (error) {
+        rt.warn?.('omnimux-bots: held part switch cleanup failed for %s: %s', oldId, error)
         const now = Date.now()
         const stat = heldFailureStats.get(oldId) ?? { attempts: 0, firstAt: now }
         stat.attempts += 1
@@ -432,7 +433,9 @@ async function heldBack({ keys: rawFilterKeys, retryStalled = false } = {}) {
       const delay = HELD_RETRY_MS[Math.min(maxAttempts - 1, HELD_RETRY_MS.length - 1)]
       heldRetryTimer = setTimeout(() => {
         heldRetryTimer = undefined
-        void heldBack().catch(() => {})
+        void heldBack().catch((error) => {
+          rt.warn?.('omnimux-bots: held part switch retry failed: %s', error)
+        })
       }, delay)
       heldRetryTimer.unref?.()
     }

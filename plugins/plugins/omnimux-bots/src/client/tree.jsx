@@ -289,7 +289,7 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
     ? t('sidebarPendingCount', { count: displayUrgent })
     : (liveStatus === 'running'
         ? (runningCount > 1 ? t('sidebarRunningTasks', { count: runningCount }) : t('running'))
-        : (activity?.lastMessagePreview || bot.role || ''))
+        : (activity?.lastMessagePreview || ''))
   const timeLabel = formatCompactRelativeTime(activity?.lastActivityAt, t)
 
   const avatar = <BotAvatar bot={bot} size={SIDEBAR_AVATAR_SIZE} />

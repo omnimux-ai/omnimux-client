@@ -1007,4 +1007,26 @@ test('recordDirectDeliveryAttempt excludes notes from batch key backfill and sec
   db.reconcileOrphanWaits({ pendingSecretTargetIds: [] })
   assert.equal(db.getWork(fgLive.workId).status, 'idle')
   assert.equal(db.listWaits({ kind: 'secret', status: 'open' }).length, 0)
+
+  // Legacy name-keyed secret waits (hasExplicitId: false) must never be cancelled by sibling waits
+  const legacyOld = db.createWork({ botId: 'a', kind: 'task' }).work
+  db.addWait({ workId: legacyOld.workId, kind: 'secret', targetId: 'secret:SHARED_TOKEN', waitId: 'wt_leg_old', meta: { hasExplicitId: false } })
+  const legacyNew = db.ensureForegroundWork({ botId: 'c', sessionId: 's-fg-c' }).work
+  db.addWait({ workId: legacyNew.workId, kind: 'secret', targetId: 'secret:SHARED_TOKEN', waitId: 'wt_leg_new', meta: { hasExplicitId: false } })
+  db.parkWaiting(legacyNew.workId)
+  db.resolveWait({ waitId: 'wt_leg_old', status: 'cancelled', wake: false })
+  db.reconcileOrphanWaits()
+  assert.equal(db.getWork(legacyNew.workId).status, 'waiting')
+  assert.deepEqual(db.listWaits({ kind: 'secret', status: 'open', targetId: 'secret:SHARED_TOKEN' }).map(wt => wt.waitId), ['wt_leg_new'])
+
+  // A newer explicit-ID open wait created strictly after an older sibling settled must not be cancelled
+  const expOld = db.createWork({ botId: 'a', kind: 'task' }).work
+  db.addWait({ workId: expOld.workId, kind: 'secret', targetId: 'secret:exp-reuse', waitId: 'wt_exp_old', now: 1_000 })
+  db.resolveWait({ waitId: 'wt_exp_old', status: 'resolved', wake: false, now: 1_010 })
+  const expNew = db.ensureForegroundWork({ botId: 'd', sessionId: 's-fg-d' }).work
+  db.addWait({ workId: expNew.workId, kind: 'secret', targetId: 'secret:exp-reuse', waitId: 'wt_exp_new', now: 1_020 })
+  db.parkWaiting(expNew.workId)
+  db.reconcileOrphanWaits()
+  assert.equal(db.getWork(expNew.workId).status, 'waiting')
+  assert.deepEqual(db.listWaits({ kind: 'secret', status: 'open', targetId: 'secret:exp-reuse' }).map(wt => wt.waitId), ['wt_exp_new'])
 })

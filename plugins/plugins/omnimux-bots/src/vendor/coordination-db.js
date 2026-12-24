@@ -16,7 +16,7 @@
 // - Synced incremental delivery tracking & isolation updates from DS Bot (`f45bf59c9..e818174f1`, PRs #3996, #4067, #4145):
 //   `exactSeq` + `activeDelivery.exactSeq` preservation across `beginDeliveryAttempt` / `rotateDeliveryKey` (`reissueDeliveryAttempt` alias) / `reconcileDeliveryStatus`,
 //   `scopedTargetSessionId` ack isolation and scoped-note watermark capping (`capConsumedWatermark`),
-//   `kind` / `targetSessionId` / `forSessionId` filters in `listInbox`, and `secretWaitTargetOf` + orphan secret wait sweep in `reconcileOrphanWaits` / `importLegacyState`.
+//   `kind` / `targetSessionId` / `forSessionId` filters in `listInbox`, and `secretWaitTargetOf` + orphan secret wait sweep in `reconcileOrphanWaits` / `importLegacyState` (restricted to explicit-ID waits with sibling settled at or after wait creation).
 //
 // SQLite coordination ledger for OmniMux Bots (adapted from DS Bot): works, calls, inbox, waits, and ready.
 //
@@ -1741,10 +1741,14 @@ export function openCoordinationDb({
       : db.prepare(`
           SELECT 1 FROM waits
           WHERE kind = 'secret' AND status = 'open'
+            AND COALESCE(json_extract(waits.meta_json, '$.hasExplicitId'), 1) != 0
             AND EXISTS (
               SELECT 1 FROM waits sibling
-              WHERE sibling.kind = 'secret' AND sibling.target_id = waits.target_id
+              WHERE sibling.kind = 'secret'
+                AND sibling.target_id = waits.target_id
+                AND sibling.wait_id != waits.wait_id
                 AND sibling.status IN ('resolved', 'cancelled')
+                AND COALESCE(sibling.resolved_at, sibling.updated_at) >= waits.created_at
             )
           LIMIT 1
         `).get() !== undefined
@@ -1775,10 +1779,14 @@ export function openCoordinationDb({
         : db.prepare(`
             SELECT wait_id, work_id FROM waits
             WHERE kind = 'secret' AND status = 'open'
+              AND COALESCE(json_extract(waits.meta_json, '$.hasExplicitId'), 1) != 0
               AND EXISTS (
                 SELECT 1 FROM waits sibling
-                WHERE sibling.kind = 'secret' AND sibling.target_id = waits.target_id
+                WHERE sibling.kind = 'secret'
+                  AND sibling.target_id = waits.target_id
+                  AND sibling.wait_id != waits.wait_id
                   AND sibling.status IN ('resolved', 'cancelled')
+                  AND COALESCE(sibling.resolved_at, sibling.updated_at) >= waits.created_at
               )
           `).all()
       if (orphanSecretWaits.length > 0) {
@@ -3625,7 +3633,7 @@ export function openCoordinationDb({
             workId: wId,
             kind: 'secret',
             targetId: secretTargetId,
-            meta: { migratedFrom: 'state.secretRequests', name: req.name ?? null },
+            meta: { migratedFrom: 'state.secretRequests', name: req.name ?? null, hasExplicitId: hasExplicitReqId },
           })
           if (wRes.created) imported.waits += 1
           else skipped.waits += 1
