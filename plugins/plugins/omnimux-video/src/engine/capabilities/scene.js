@@ -7,7 +7,9 @@ import {
   decodeSmallFrames,
   detectAdaptiveCuts,
   probeVideoStream,
+  rgbToGray,
 } from '../frame-analysis.js'
+import { classifyTransitionSpan, detectContentCropBox } from '../forensics-math.js'
 
 export const slug = 'video_scene_detect'
 export const timeoutMs = 300_000
@@ -54,7 +56,6 @@ export function parseSceneTimestamps(stderr) {
     const v = Number(m[1])
     if (Number.isFinite(v)) times.push(v)
   }
-  // dedupe + sort ascending
   const uniq = [...new Set(times.map((t) => Math.round(t * 100) / 100))].sort((a, b) => a - b)
   return uniq
 }
@@ -85,6 +86,17 @@ function buildScenesFromTimes(starts) {
     start,
     ...(i + 1 < starts.length ? { end: starts[i + 1] } : {}),
   }))
+}
+
+function computeFrameLuma(grayFrames) {
+  const luma = new Float32Array(grayFrames.length)
+  for (let i = 0; i < grayFrames.length; i += 1) {
+    const g = grayFrames[i]
+    let sum = 0
+    for (let p = 0; p < g.length; p += 1) sum += g[p]
+    luma[i] = g.length > 0 ? sum / g.length : 0
+  }
+  return luma
 }
 
 async function extractFramesAt(videoUrl, times, nameFn, ctx) {
@@ -118,9 +130,8 @@ async function runLegacySceneDetect(input, videoUrl, ctx, degraded = []) {
  * `ctx.runFfmpegRaw` and `ctx.runFprobe` are available; falls back cleanly to
  * the legacy ffmpeg `scene` filter approximation for `detector: "ffmpeg"`,
  * videos exceeding `maxAdaptiveDurationSeconds`, or minimal mock contexts.
- *
- * @param {object} input
- * @param {{ dest: string, runFfmpeg: (args: string[], opts?: { loglevel?: string }) => Promise<{ stderr: string }>, runFfmpegRaw?: (args: string[], opts?: object) => Promise<{ stdout: Buffer }>, runFprobe?: (args: string[]) => Promise<string>, addFile: (path: string) => void }} ctx
+ * When `input.classifyTransitions === true`, classifies every detected cut across
+ * 11 transition types with exact start/end span and optional direction/via.
  */
 export async function execute(input, ctx) {
   validate(input)
@@ -168,14 +179,36 @@ export async function execute(input, ctx) {
     detectJumpCuts: input?.detectJumpCuts !== false,
   })
 
-  const cutTimes = cuts.map((c) => c.time)
+  let outCuts = cuts
+  let outShots = shots
+  let contentCropBox = null
+  if (input?.classifyTransitions === true && frames.length >= 4) {
+    const grayFrames = frames.map((rgb) => rgbToGray(rgb, width, height))
+    const luma = computeFrameLuma(grayFrames)
+    contentCropBox = detectContentCropBox(grayFrames, width, height, cuts.length, frames)
+    outCuts = cuts.map((cut) => {
+      const transition = classifyTransitionSpan(grayFrames, luma, width, height, cut.frame, cut.kind, analysisFps, contentCropBox)
+      return {
+        ...cut,
+        kind: transition.type,
+        transition,
+      }
+    })
+    outShots = shots.map((shot, idx) => {
+      if (idx === 0) return shot
+      const tr = outCuts[idx - 1]?.transition
+      return tr ? { ...shot, transitionIn: tr.type, transition: tr } : shot
+    })
+  }
+
+  const cutTimes = outCuts.map((c) => c.time)
   const scenes = buildScenesFromTimes(cutTimes)
   const files = []
   if (input?.extractFrames !== false) {
     files.push(...await extractFramesAt(videoUrl, cutTimes, frameFilename, ctx))
   }
   if (input?.extractShotFrames === true) {
-    const shotTimes = shots.map((s) => s.start)
+    const shotTimes = outShots.map((s) => s.start)
     files.push(...await extractFramesAt(videoUrl, shotTimes, shotStartFilename, ctx))
   }
 
@@ -186,13 +219,14 @@ export async function execute(input, ctx) {
     result: {
       scenes,
       count: scenes.length,
-      cuts,
-      shots,
-      shotCount: shots.length,
+      cuts: outCuts,
+      shots: outShots,
+      shotCount: outShots.length,
       detector: 'adaptive',
       fps: round3(analysisFps),
       duration: round3(info.duration || frames.length / analysisFps),
       frameCount: frames.length,
+      ...(contentCropBox ? { contentCropBox } : {}),
       degraded: [],
     },
   }

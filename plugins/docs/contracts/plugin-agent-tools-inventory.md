@@ -305,7 +305,7 @@ superseded_by: null
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 执行 FFmpeg 基础转码、切片、多镜像素切分、重定时（含本地静图推拉与运动曲线 DTW）、并排对比视频与自适应切点检测（共 15 项子能力） | 内部处理引擎 | `video_process` | L1 | `Implemented` | 否 |
+| 执行 FFmpeg 基础转码、切片、多镜像素切分、重定时（含本地静图推拉与运动曲线 DTW）、并排对比/像素差评分/慢放揭秘、自适应切点与 11 类转场检测、确定性画面取证及分层 `VIDEO.md` 视觉调研（共 17 项子能力） | 内部处理引擎 | `video_process` | L1 | `Implemented` | 否 |
 | 提取视频关键帧并生成深度图序列 | 深度预估管线 | `video_depth` | L2 | `Implemented` | 否 |
 | 分析视频场景、镜头运镜与色彩 | AI 视频分析服务 | `video_analyze` | L2 | `Implemented` | 否 |
 | 逆向拆解视频生成结构化提示词 | 提示词工程管线 | `video_reverse_prompt` | L2 | `Implemented` | 否 |

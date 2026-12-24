@@ -556,6 +556,40 @@ function frameReturns(grayFrames, i, span = 4) {
   return best === Number.POSITIVE_INFINITY ? 1.0 : best
 }
 
+function meanAbsRgbDiff(a, b) {
+  const n = a.length
+  if (n === 0) return 0
+  let sum = 0
+  for (let i = 0; i < n; i += 3) {
+    const dr = Math.abs(a[i] - b[i])
+    const dg = Math.abs(a[i + 1] - b[i + 1])
+    const db = Math.abs(a[i + 2] - b[i + 2])
+    sum += dr >= dg && dr >= db ? dr : dg >= db ? dg : db
+  }
+  return sum / (n / 3)
+}
+
+function rgbFrameReturns(rgbFrames, i, span = 4) {
+  const n = rgbFrames.length
+  if (i < 1 || i + 1 >= n) return 1.0
+  const cur = rgbFrames[i]
+  const first = meanAbsRgbDiff(cur, rgbFrames[i - 1]) + 1e-6
+  let best = Number.POSITIVE_INFINITY
+  for (let j = Math.max(0, i - 3); j < i; j += 1) {
+    const before = rgbFrames[j]
+    const jump = meanAbsRgbDiff(cur, before) + 1e-6
+    if (jump < 0.2 * first) continue
+    let minLater = Number.POSITIVE_INFINITY
+    for (let k = i + 1; k < Math.min(n, i + 1 + span); k += 1) {
+      const d = meanAbsRgbDiff(rgbFrames[k], before)
+      if (d < minLater) minLater = d
+    }
+    const ratio = minLater / jump
+    if (ratio < best) best = ratio
+  }
+  return best === Number.POSITIVE_INFINITY ? 1.0 : best
+}
+
 function isBriefFlash(grayFrames, luma, i) {
   const n = grayFrames.length
   if (i + 2 >= n) return false
@@ -650,6 +684,8 @@ export function detectAdaptiveCuts(
   const histDist = new Float32Array(n)
   const pixDiff = new Float32Array(n)
   const changed = new Float32Array(n)
+  const rgbChanged = new Float32Array(n)
+  const isFlatPair = new Uint8Array(n)
   const luma = new Float32Array(n)
   const lumaStd = new Float32Array(n)
   const score = new Float32Array(n)
@@ -670,8 +706,10 @@ export function detectAdaptiveCuts(
       histDist[i] = bhattacharyyaDistance(prevHist, hist)
       pixDiff[i] = meanAbsGrayDiff(gray, prevGray) / 255
       const thr = Math.max(6.0, 0.35 * Math.min(stats.std, prevStd))
+      const flatPair = stats.std < FLAT_STD || prevStd < FLAT_STD
+      isFlatPair[i] = flatPair ? 1 : 0
       let chgCount = 0
-      if (stats.std < FLAT_STD || prevStd < FLAT_STD) {
+      if (flatPair) {
         for (let p = 0; p < pxCount * 3; p += 3) {
           const dr = Math.abs(rgb[p] - prevRgb[p])
           const dg = Math.abs(rgb[p + 1] - prevRgb[p + 1])
@@ -679,12 +717,25 @@ export function detectAdaptiveCuts(
           const mx = dr >= dg && dr >= db ? dr : dg >= db ? dg : db
           if (mx > thr) chgCount += 1
         }
+        changed[i] = pxCount > 0 ? chgCount / pxCount : 0
+        rgbChanged[i] = changed[i]
       } else {
         for (let p = 0; p < pxCount; p += 1) {
           if (Math.abs(gray[p] - prevGray[p]) > thr) chgCount += 1
         }
+        changed[i] = pxCount > 0 ? chgCount / pxCount : 0
+        if (histDist[i] > 0.55) {
+          let rgbCnt = 0
+          for (let p = 0; p < pxCount * 3; p += 3) {
+            const dr = Math.abs(rgb[p] - prevRgb[p])
+            const dg = Math.abs(rgb[p + 1] - prevRgb[p + 1])
+            const db = Math.abs(rgb[p + 2] - prevRgb[p + 2])
+            const mx = dr >= dg && dr >= db ? dr : dg >= db ? dg : db
+            if (mx > thr) rgbCnt += 1
+          }
+          rgbChanged[i] = pxCount > 0 ? rgbCnt / pxCount : 0
+        }
       }
-      changed[i] = pxCount > 0 ? chgCount / pxCount : 0
       score[i] = 0.6 * histDist[i] + 0.4 * Math.min(1, pixDiff[i] * 4.0)
     }
     prevHist = hist
@@ -696,15 +747,29 @@ export function detectAdaptiveCuts(
   const radius = Math.max(4, Math.round(safeFps * 0.5))
   const baseScore = computeLocalMedian(score, radius)
   const baseChanged = computeLocalMedian(changed, radius)
+  const baseHist = computeLocalMedian(histDist, radius)
   /** @type {Map<number, { kind: string, score: number }>} */
   const boundaries = new Map()
 
   for (let i = 1; i < n; i += 1) {
+    // Only promote non-flat frames to the RGB channel-diff path on a sharp, isolated histogram spike
+    // (prevents textured cross-hue dissolves from emitting spurious hard cuts on every frame).
+    let usedRgbSpike = false
+    let effChanged = changed[i]
+    if (!isFlatPair[i] && histDist[i] > 0.55 && rgbChanged[i] > 0.45 && baseHist[i] < 0.08 && histDist[i] > baseHist[i] * 5 + 0.35) {
+      let prevQuiet = true
+      if (i >= 2 && histDist[i - 1] > 0.15) prevQuiet = false
+      if (i + 1 < n && histDist[i + 1] > 0.15) prevQuiet = false
+      if (prevQuiet) {
+        effChanged = rgbChanged[i]
+        usedRgbSpike = true
+      }
+    }
     const s = score[i]
-    const strong = s > threshold && s > baseScore[i] * 2.5 + 0.06 && changed[i] > 0.25
-    const relative = changed[i] > 0.45 && changed[i] > baseChanged[i] * 3 + 0.2 && s > baseScore[i] * 4 + 0.03
+    const strong = s > threshold && s > baseScore[i] * 2.5 + 0.06 && effChanged > 0.25
+    const relative = effChanged > 0.45 && effChanged > baseChanged[i] * 3 + 0.2 && s > baseScore[i] * 4 + 0.03
     let stillSwap = false
-    if (s > threshold && histDist[i] > 0.25 && changed[i] > 0.18 && baseChanged[i] < 0.01 && s > baseScore[i] * 5 + 0.1 && i >= 3) {
+    if (s > threshold && histDist[i] > 0.25 && effChanged > 0.18 && baseChanged[i] < 0.01 && s > baseScore[i] * 5 + 0.1 && i >= 3) {
       let maxPrevDiff = 0
       for (let j = i - 3; j < i; j += 1) if (pixDiff[j] > maxPrevDiff) maxPrevDiff = pixDiff[j]
       stillSwap = maxPrevDiff < 1e-3
@@ -712,10 +777,11 @@ export function detectAdaptiveCuts(
     const jump = detectJumpCuts && isJumpCut(grayFrames, changed, pixDiff, i)
     if (strong || relative || stillSwap || jump) {
       if (isBriefFlash(grayFrames, luma, i) || isBackToBefore(grayFrames, i)) continue
-      const sameTake = jump && histDist[i] < 0.4 && changed[i] < 0.5
+      if (usedRgbSpike && rgbFrameReturns(rgbFrames, i) < 0.5) continue
+      const sameTake = jump && histDist[i] < 0.4 && effChanged < 0.5
       boundaries.set(i, {
         kind: sameTake ? 'jump' : 'cut',
-        score: Math.max(s, changed[i]),
+        score: Math.max(s, effChanged),
       })
     }
   }

@@ -37,7 +37,9 @@ test('probe: validate requires a media url (mediaUrl/videoUrl/audioUrl)', () => 
 
 test('probe: mediaKind selects the stream', () => {
   assert.deepEqual(probe.buildProbeArgs({ mediaUrl: '/a.mp4' }), [
-    '-show_entries', 'stream=width,height,duration,codec_type,codec_name:format=duration,size,bit_rate', '-of', 'json', '/a.mp4',
+    '-show_entries',
+    'stream=width,height,duration,codec_type,codec_name,r_frame_rate,avg_frame_rate,nb_frames,sample_rate,channels:stream_tags=handler_name,encoder,rotate:format=duration,size,bit_rate,format_name:format_tags',
+    '-of', 'json', '/a.mp4',
   ])
   const video = probe.buildProbeArgs({ mediaUrl: '/a.mp4', mediaKind: 'video' })
   assert.deepEqual(video.slice(0, 2), ['-select_streams', 'v:0'])
@@ -954,10 +956,10 @@ test('depth: execute 走 uv 时使用托管运行时并回传运行方式', asyn
 // registry
 // ---------------------------------------------------------------------------
 
-test('registry: exactly 15 slugs', async () => {
+test('registry: exactly 17 slugs', async () => {
   const { SLUGS } = await import('./video.js')
-  assert.equal(SLUGS.length, 15)
-  for (const s of ['media_metadata', 'video_trim', 'video_merge', 'video_split', 'video_unit_split', 'video_retime', 'video_compare', 'audio_extract', 'audio_prepare', 'video_thumbnail_extract', 'video_inline_analysis_prepare', 'video_scene_detect', 'slideshow_export', 'video_export', 'video_depth']) {
+  assert.equal(SLUGS.length, 17)
+  for (const s of ['media_metadata', 'video_trim', 'video_merge', 'video_split', 'video_unit_split', 'video_retime', 'video_compare', 'video_forensics', 'video_survey', 'audio_extract', 'audio_prepare', 'video_thumbnail_extract', 'video_inline_analysis_prepare', 'video_scene_detect', 'slideshow_export', 'video_export', 'video_depth']) {
     assert.ok(SLUGS.includes(s), `missing ${s}`)
   }
 })

@@ -9,6 +9,8 @@ import * as scene from './scene.js'
 import * as unitSplit from './unit-split.js'
 import * as retime from './retime.js'
 import * as compare from './compare.js'
+import * as forensics from './forensics.js'
+import * as survey from './survey.js'
 import * as slideshow from './slideshow.js'
 import * as videoExport from './export.js'
 import * as depth from './depth.js'
@@ -30,6 +32,8 @@ export const CAPABILITIES = {
   video_unit_split: unitSplit,
   video_retime: retime,
   video_compare: compare,
+  video_forensics: forensics,
+  video_survey: survey,
   slideshow_export: slideshow,
   video_export: videoExport,
   video_depth: depth,
