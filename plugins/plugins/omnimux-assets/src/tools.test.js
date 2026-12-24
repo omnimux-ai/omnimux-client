@@ -486,4 +486,26 @@ test('assets_search browses cloud-only material/hook videos without query or loc
   assert.deepEqual(localOnly.assets, [])
   assert.equal(localOnly.cloud_assets, undefined)
   assert.equal(localOnly.cloud_total, undefined)
+
+  const subCatOnly = await searchTool.execute({
+    sub_category: 'hook',
+    media_type: 'video',
+    limit: 3,
+  })
+  assert.deepEqual(subCatOnly.assets, [])
+  assert.equal(subCatOnly.cloud_assets.length, 3)
+
+  // Missing catalog triggers explicit cloud_error when cloud-only filters or facets are requested.
+  const brokenCatalog = join(tmp, 'empty-catalog')
+  mkdirSync(brokenCatalog, { recursive: true })
+  const brokenRegistered = new Map()
+  apply({
+    tools: { register: (tool) => brokenRegistered.set(tool.name, tool) },
+    systemPrompt: { section() {} },
+  }, { catalogDir: brokenCatalog })
+  const brokenSearch = brokenRegistered.get('assets_search')
+  const brokenRes = await brokenSearch.execute({ sub_category: 'hook', media_type: 'video' })
+  assert.deepEqual(brokenRes.assets, [])
+  assert.equal(brokenRes.cloud_total, 0)
+  assert.ok(brokenRes.cloud_error && brokenRes.cloud_error.length > 0)
 })

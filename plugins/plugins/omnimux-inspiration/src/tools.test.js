@@ -149,6 +149,13 @@ describe('inspiration tools registration', () => {
       const linked = await searchTool.execute({ query: 'cal', include_cloud: true })
       assert.equal(linked.cloud_items[0].local_id, created.id)
 
+      const favoriteTool = registered.get('inspiration_favorite')
+      await favoriteTool.execute({ id: created.id, is_favorite: true })
+      const favOnly = await searchTool.execute({ query: 'cal', is_favorite: true, include_cloud: false })
+      assert.equal(favOnly.count, 1)
+      assert.equal(favOnly.items[0].id, created.id)
+      assert.equal(favOnly.items[0].is_favorite, true)
+
       const skipCloud = await searchTool.execute({ query: 'nonexistent', include_cloud: false })
       assert.equal(skipCloud.cloud_items, undefined)
       assert.equal(listCalls.length, 2)

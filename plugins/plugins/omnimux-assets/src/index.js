@@ -348,7 +348,8 @@ export function apply(ctx, config) {
       const offset = Math.max(0, Number(args.offset) || 0)
       const includeFacets = args.include_facets === true
       const isCloudOnlyCategory = Boolean(type && type !== 'all' && !LOCAL_ASSET_TYPES.has(type))
-      const localAssets = isCloudOnlyCategory
+      const hasCloudOnlyFilter = isCloudOnlyCategory || Boolean(subCategory) || Boolean(mediaType)
+      const localAssets = hasCloudOnlyFilter
         ? []
         : library.list({ query, ...(type && type !== 'all' ? { type } : {}) })
       let cloudAssets = []
@@ -358,7 +359,7 @@ export function apply(ctx, config) {
       let cloudError = ''
       const wantCloud = args.include_cloud !== false
         && typeof cloud?.search === 'function'
-        && (args.include_cloud === true || isCloudOnlyCategory || Boolean(subCategory) || Boolean(mediaType) || includeFacets || localAssets.length === 0)
+        && (args.include_cloud === true || hasCloudOnlyFilter || includeFacets || localAssets.length === 0)
       if (wantCloud) {
         cloudSearched = true
         try {
@@ -377,7 +378,7 @@ export function apply(ctx, config) {
           cloudFacets = cloudRes?.facets
         } catch (error) {
           console.debug?.('[omnimux-assets] cloud search failed:', error?.message || error)
-          if (args.include_cloud === true || isCloudOnlyCategory) {
+          if (args.include_cloud === true || hasCloudOnlyFilter || includeFacets) {
             cloudError = error instanceof Error ? error.message : String(error)
           }
         }

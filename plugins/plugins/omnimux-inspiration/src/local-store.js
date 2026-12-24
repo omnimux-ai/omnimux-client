@@ -108,6 +108,12 @@ export function isSafeItemId(value) {
   return typeof value === 'string' && SAFE_ITEM_ID_RE.test(value)
 }
 
+function normalizeCloudId(value) {
+  if (typeof value === 'string') return value.trim()
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value)
+  return ''
+}
+
 /**
  * Normalize an incoming record into the persisted row shape.
  * @param {Partial<LocalInspirationRecord> & { title?: string }} record
@@ -119,9 +125,7 @@ function buildRow(record, identity = {}) {
   const canonical = record.source_url ? getCanonicalItemKey(record.source_url) : null
   const requestedId = identity.id || record.id
   const safeId = isSafeItemId(requestedId) ? requestedId : `insp_${randomUUID().slice(0, 8)}`
-  const cloudId = typeof record.cloud_id === 'string'
-    ? record.cloud_id.trim()
-    : (typeof record.cloud_id === 'number' && Number.isSafeInteger(record.cloud_id) && record.cloud_id > 0 ? String(record.cloud_id) : '')
+  const cloudId = normalizeCloudId(record.cloud_id)
   return {
     id: safeId,
     ...(cloudId ? { cloud_id: cloudId } : {}),
@@ -705,9 +709,7 @@ export function createLocalStore(opts = {}) {
      * @param {string | number} cloudId
      */
     findByCloudId(cloudId) {
-      const needle = typeof cloudId === 'string'
-        ? cloudId.trim()
-        : (typeof cloudId === 'number' && Number.isSafeInteger(cloudId) && cloudId > 0 ? String(cloudId) : '')
+      const needle = normalizeCloudId(cloudId)
       if (!needle) return null
       const items = readAll()
       return items.find((item) => typeof item.cloud_id === 'string' && item.cloud_id.trim() === needle) || null
@@ -749,7 +751,7 @@ export function createLocalStore(opts = {}) {
         if (existing) return existing
       }
       if (record.cloud_id && !opts.allowDuplicate) {
-        const needle = String(record.cloud_id).trim()
+        const needle = normalizeCloudId(record.cloud_id)
         const existingByCloud = needle ? items.find((item) => typeof item.cloud_id === 'string' && item.cloud_id.trim() === needle) : null
         if (existingByCloud) return existingByCloud
       }

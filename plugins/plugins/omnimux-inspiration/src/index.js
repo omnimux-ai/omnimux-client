@@ -580,7 +580,7 @@ export function apply(ctx) {
   // Register Agent-facing Tools
   ctx.tools.register({
     name: 'inspiration_search',
-    description: 'Search local and cloud inspiration items by keyword, platform, type, category, country, traffic_type, views_min, duration_max, tag, sort, or favorites. Set include_cloud=true to always query cloud catalog alongside local records.',
+    description: 'Search local and cloud inspiration items by keyword, platform (local only), type, category, country, traffic_type, views_min, duration_max, tag, sort, or favorites. Set include_cloud=true to always query cloud catalog alongside local records.',
     parameters: objectParams({
       query: { type: 'string', description: 'Search term for title, content, hook or tags' },
       platform: {
@@ -615,7 +615,7 @@ export function apply(ctx) {
         traffic_type: args.traffic_type,
         views_min: args.views_min,
         duration_max: args.duration_max,
-        is_favorite: args.is_favorite ? '1' : undefined,
+        is_favorite: args.is_favorite ? true : undefined,
         page,
         page_size: pageSize,
       })
@@ -678,6 +678,11 @@ export function apply(ctx) {
             const rawId = row?.id != null ? String(row.id).trim() : ''
             const mediaUrls = Array.isArray(row?.media_urls) ? row.media_urls : []
             const mediaKeys = Array.isArray(row?.media_keys) ? row.media_keys : []
+            const mediaItems = Array.isArray(row?.media_items) ? row.media_items : []
+            const hasCloudMedia = mediaUrls.length > 0
+              || mediaKeys.length > 0
+              || mediaItems.length > 0
+              || Boolean(row?.video_url || row?.video_key)
             return {
               id: rawId,
               cloud_id: rawId,
@@ -692,7 +697,7 @@ export function apply(ctx) {
               tags: Array.isArray(row?.tags) ? row.tags : [],
               views: typeof row?.views === 'number' ? row.views : (Number(row?.stats?.views) || 0),
               duration: typeof row?.duration === 'number' ? row.duration : null,
-              has_cloud_media: mediaUrls.length > 0 || mediaKeys.length > 0,
+              has_cloud_media: hasCloudMedia,
               cover_url: row?.cover_url || '',
               media_urls: mediaUrls,
               content: row?.content || '',
