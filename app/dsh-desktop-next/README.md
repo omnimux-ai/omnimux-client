@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-OmniMux's sole active desktop product shell, built on the DeepSeek Harness version pinned in `dsh-version.json` (currently **0.3.0-rc.4**; see [desktop architecture](../docs/architecture.en.md) and [app/AGENTS.md](../AGENTS.md)). The main window loads the official published `@deepseek-ai/dsh-web-frontend`, sharing the official Web application, plugin manager, and basic Desktop presentation. Next adds the system tray, desktop preferences and tools, Profiles, recovery, Agents Anywhere remote control, Community Market, and dshmarket.
+OmniMux's sole active desktop product shell, built on the DeepSeek Harness version pinned in `../../dsh-version.json` (currently **0.3.0-rc.4**; see [desktop architecture](../docs/architecture.en.md) and [app/AGENTS.md](../AGENTS.md)). The main window loads the official published `@deepseek-ai/dsh-web-frontend`, sharing the official Web application, plugin manager, and basic Desktop presentation. Next adds the system tray, desktop preferences and tools, Profiles, recovery, Agents Anywhere remote control, Community Market, and dshmarket.
 
 ## Development and verification
 
@@ -16,7 +16,7 @@ corepack yarn dev
 
 `corepack yarn check` (legacy alias: `check:next`) builds Market and Next, runs typechecks, unit tests, official-frontend and sandboxed-preload checks, and a real Host smoke in a temporary home. It never opens a graphical application. The smoke uses an offline local fixture plugin to exercise pnpm, Market toggles and removal through the official plugin manager, authentication, profile switching, and recovery boot, then cleans up its processes and files. An additional real-runtime smoke exercises the native-only HTTP/WebSocket gate, browser access changes, corrupt manifests, isolated safe mode, global-patch repair, and process teardown.
 
-`corepack yarn dev` (legacy alias: `dev:next`) explicitly launches the graphical application. Use `corepack yarn start` (legacy alias: `start:next`) with an existing build. Both development runs and release payloads follow `scripts/runtime-file-policy.ts`, excluding upstream Office skills and native preview packages (LibreOffice). An uncached Electron binary is downloaded on first use. To additionally exercise the real Electron executable in Node mode, build first and run:
+`corepack yarn dev` (legacy alias: `dev:next`) explicitly launches the graphical application. Use `corepack yarn start` (legacy alias: `start:next`) with an existing build. Development runs disable `office-kit` and `skill-office` via `cordis.patch.yml` (and skip Office skill copying in `primary-runtime.ts`), while release payloads apply `scripts/runtime-file-policy.ts` to exclude upstream Office skills and native preview packages (LibreOffice). An uncached Electron binary is downloaded on first use. To additionally exercise the real Electron executable in Node mode, build first and run:
 
 ```sh
 corepack yarn workspace dsh-desktop-next verify:host:electron

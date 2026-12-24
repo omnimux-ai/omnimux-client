@@ -11,7 +11,7 @@ OmniMux 的 DeepSeek Harness 插件市场：一个插件、四个 tab——**技
 
 | Tab | 数据来源 | 能做什么 |
 | --- | --- | --- |
-| 技能 | 本地原生目录 `catalog/skills/`（378 条，共享知识内核通过 `kernel-checksums.json` 校验，`catalog-provider.js` 绑定物理 `resourceBase` 与 `path`）与 [SkillHub](https://skillhub.cn) 公开 API | 关键词 / 分类搜索，卡片点开详情（概述、版本历史、TRACE 评测），zip 安装、指定版本、卸载 |
+| 技能 | `catalog/index.json` 技能索引（378 条：`330` `git`、`30` `bundled`、`18` `plugin`；本地 `catalog/skills/` 含 29 个内置目录，共享知识内核通过 `kernel-checksums.json` 校验，`catalog-provider.js` 绑定物理 `resourceBase` 与 `path`）与 [SkillHub](https://skillhub.cn) 公开 API | 关键词 / 分类搜索，卡片点开详情（概述、版本历史、TRACE 评测），zip 安装、指定版本、卸载 |
 | 插件 | SkillHub 的 DSH 插件目录（GitHub MIT 开源插件） | 分类浏览、仓库详情；在桌面端点击插件卡片直接跳转至 DSH 内置插件详情页，同时保留 install-plan 校验 pinned commit 后的安装与重启能力 |
 | 专家 | 本地静态目录 `catalog/`（106 条：专家与专家团） | 分类 / 关键词过滤；仅在用户显式需求触发或点击卡片时 **召唤**（未安装先装进 skills 目录，把 `/技能名` 手势写入当前输入框）；不主动引导切换角色预设（默认单预设 `omni-agent`） |
 | 连接器 | 本地静态目录 `catalog/`（12 条） | 点卡片切换 **安装 / 卸载**；MCP 连接器写入 profile 的 `cordis.patch.yml` 托管段（见下） |

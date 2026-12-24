@@ -301,6 +301,7 @@ function lintDocument(file) {
  * @param {{ docsRoot?: string, checkCriticalFiles?: boolean }} [options]
  */
 export async function run(options = {}) {
+  const isCliDefault = Object.keys(options).length === 0
   const activeDocsRoot = options.docsRoot ?? docsRoot
   const checkCritical = options.checkCriticalFiles ?? (options.docsRoot === undefined)
   errorCount = 0
@@ -311,7 +312,7 @@ export async function run(options = {}) {
 
   const allFiles = getAllFiles(activeDocsRoot)
 
-  console.log(`📁 扫描目录: docs/ (共计发现 ${allFiles.length} 个文档/资源文件)\n`)
+  console.log(`📁 扫描目录: ${path.basename(activeDocsRoot)}/ (共计发现 ${allFiles.length} 个文档/资源文件)\n`)
 
   for (const file of allFiles) {
     lintDocument(file)
@@ -333,11 +334,11 @@ export async function run(options = {}) {
 
   if (errorCount > 0) {
     console.error('DocLint 检查未通过；请处理上述错误，警告仍需单独审阅。')
-    if (options.docsRoot === undefined) process.exit(1)
+    if (isCliDefault) process.exit(1)
     return 1
   } else {
     console.log('DocLint 已实现的检查项未发现错误；不代表全部文档符合治理规范，警告仍需单独审阅。')
-    if (options.docsRoot === undefined) process.exit(0)
+    if (isCliDefault) process.exit(0)
     return 0
   }
 }

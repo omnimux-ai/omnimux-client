@@ -16,7 +16,7 @@ This log records upstream synchronization decisions between OmniMux (`app/`) and
 ## 2026-12-23 — Post-RC.4 local runtime patches (DP-012 / DP-013)
 
 - **#1115 (`DP-012`)**: Extended `app/patches/dsh@0.3.0-rc.4.patch` to pass `options.cancelPendingHttpOnShutdown` into `disposeProxy()` after Host plugin teardown so dangling HTTP requests do not stall desktop shutdown or update handoff. Verified with `cd app && corepack yarn workspace dsh-desktop-next vitest run tests/shared/system-proxy-egress.spec.ts tests/shared/packaged-windows-exit.spec.ts`.
-- **#1115 / #1121 (`DP-013`)**: Extended `app/patches/dsh-http-proxy@0.3.0-rc.4.patch` to install the bundled `undici` 8 dispatcher on both proxied and direct policies, raise default `connectTimeout` and `keepAliveTimeout` to `30_000` ms (overridable via `DispatcherOptions`), preserve per-dispatch `allowH2: false`, and call `direct.destroy()` when `cancelPending === true`. Registered in [desktop-patches.md](../../../docs/desktop-patches.md). Verified with `cd app && corepack yarn workspace dsh-desktop-next vitest run tests/shared/system-proxy-egress.spec.ts`.
+- **#1115 / #1121 (`DP-013`)**: Extended `app/patches/dsh-http-proxy@0.3.0-rc.4.patch` to install the bundled `undici` 8 dispatcher on both proxied and direct policies, raise default `connectTimeout` and `keepAliveTimeout` to `30_000` ms (overridable via `DispatcherOptions`), preserve per-dispatch `allowH2: false`, and call `direct.destroy()` / `agent.destroy()` when `cancelPending === true`. Registered in [desktop-patches.md](../../../docs/desktop-patches.md). Verified with `cd app && corepack yarn workspace dsh-desktop-next vitest run tests/shared/system-proxy-egress.spec.ts`.
 
 ## 2026-12-15 — DSH 0.3.0-rc.2 integration baseline
 

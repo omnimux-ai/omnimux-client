@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-OmniMux 唯一活跃的桌面产品壳，基于 `dsh-version.json` 锁定的 DeepSeek Harness 版本（当前为 **0.3.0-rc.4**，详见 [桌面架构](../docs/architecture.md) 与 [app/AGENTS.md](../AGENTS.md)）。主窗口直接加载官方发布的 `@deepseek-ai/dsh-web-frontend`，复用官方 Web 应用、插件管理器和基本桌面样式；Next 添加系统托盘、桌面设置和工具、Profile、恢复、Agents Anywhere 手机远控、社区市场和 dshmarket。
+OmniMux 唯一活跃的桌面产品壳，基于 `../../dsh-version.json` 锁定的 DeepSeek Harness 版本（当前为 **0.3.0-rc.4**，详见 [桌面架构](../docs/architecture.md) 与 [app/AGENTS.md](../AGENTS.md)）。主窗口直接加载官方发布的 `@deepseek-ai/dsh-web-frontend`，复用官方 Web 应用、插件管理器和基本桌面样式；Next 添加系统托盘、桌面设置和工具、Profile、恢复、Agents Anywhere 手机远控、社区市场和 dshmarket。
 
 ## 开发与验证
 
@@ -16,7 +16,7 @@ corepack yarn dev
 
 `corepack yarn check`（历史兼容别名：`check:next`）构建市场与 Next，执行类型检查、单元测试、官方前端与沙箱 preload 检查，以及临时目录中的真实 Host 检查，不打开图形应用。后者使用离线本地测试插件验证 pnpm、通过官方插件管理器完成的市场开关与卸载、鉴权、Profile 切换和恢复后启动，并清理测试进程与文件。额外的真实运行时检查覆盖原生 HTTP/WebSocket 访问限制、浏览器访问切换、损坏清单、独立安全模式、全局补丁修复与进程退出。
 
-`corepack yarn dev`（历史兼容别名：`dev:next`）是显式的图形启动命令；已有构建可用 `corepack yarn start`（兼容别名：`start:next`）启动。开发运行与发布载荷均遵循 `scripts/runtime-file-policy.ts`，默认排除上游 Office 技能与原生预览包（LibreOffice）。Electron 二进制尚未缓存时会下载。需要额外检查真实 Electron Node 模式时，先完成构建，再运行：
+`corepack yarn dev`（历史兼容别名：`dev:next`）是显式的图形启动命令；已有构建可用 `corepack yarn start`（兼容别名：`start:next`）启动。开发运行通过 `cordis.patch.yml` 禁用 `office-kit` 与 `skill-office`（并由 `primary-runtime.ts` 跳过 Office 技能拷贝），发布载荷则由 `scripts/runtime-file-policy.ts` 排除上游 Office 技能与原生预览包（LibreOffice）。Electron 二进制尚未缓存时会下载。需要额外检查真实 Electron Node 模式时，先完成构建，再运行：
 
 ```sh
 corepack yarn workspace dsh-desktop-next verify:host:electron
