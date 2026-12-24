@@ -161,6 +161,11 @@ import { sharedPlaybackGate } from "../../../core/playback/playback-gate";
 import { getSeekAnchorService } from "./preview/seek-anchor-service";
 import { createScrubVideoReleaser } from "./preview/scrub-video-release";
 import { createBitmapCache, followBitmapBudget, type PreviewBitmapCache } from "./preview/bitmap-cache";
+import {
+  planNativeCompositingPass,
+  selectStartupImagePreloadOrder,
+  shouldContinueStartupImagePreload,
+} from "./preview/native-layer-order";
 import { APPROXIMATION_DELAY_MS, APPROXIMATION_MAX_DISTANCE, PresentedFrameTracker, isPlainVideoClip } from "./preview/seek-approximation";
 import { LatestPreviewFrames, type PreviewFrameRequest, type PreviewFrameState } from "./preview/latest-preview-frames";
 import {
@@ -4045,6 +4050,10 @@ export const Preview: React.FC = () => {
       const tracks = timelineTracks;
       // The video element draws display-referred pixels; ACES mode renders every frame through the float compositor.
       if (isAcesProject()) return { canUse: false, clips: [] };
+      // Adjustment layers composite across track ranges and must use renderFrameDirectly.
+      if ((project.adjustmentLayers?.length ?? 0) > 0) {
+        return { canUse: false, clips: [] };
+      }
       if (
         tracks.some(
           (track) =>
@@ -4174,6 +4183,7 @@ export const Preview: React.FC = () => {
       getResolvedClipAudioEffects,
       clipMasksById,
       mediaClipHasAudio,
+      project.adjustmentLayers,
     ],
   );
 
@@ -4213,45 +4223,359 @@ export const Preview: React.FC = () => {
       const lastGoodCopyGate = new IntervalGate(500);
 
       const imageBitmapCache = nativeImageBitmapCacheRef.current;
-      // The cache is byte-budgeted, so a still can be evicted while its clip is still on screen:
-      // a miss in the draw loop re-decodes it in the background (drawn from the next frame).
-      const imageReloads = new Set<string>();
-      const reloadNativeImage = (clipId: string) => {
-        if (imageReloads.has(clipId) || imageBitmapCache.has(clipId)) return;
-        const clipMedia = imageClips.find((entry) => entry.clip.id === clipId);
-        const item = clipMedia ? getMediaItem(clipMedia.clip.mediaId) : undefined;
-        if (item?.type !== "image" || !item.blob) return;
-        imageReloads.add(clipId);
-        createMediaImageBitmap(item)
-          .then((bitmap) => {
-            if (!isCurrentPlayback()) bitmap.close();
-            else {
-              imageBitmapCache.set(clipId, bitmap);
-              nativeImageVersionRef.current.set(clipId, mediaImageVersion(item));
-            }
-          })
-          .catch(() => {})
-          .finally(() => imageReloads.delete(clipId));
-      };
-      for (const { clip } of imageClips) {
-        const mediaItem = getMediaItem(clip.mediaId);
-        if (imageBitmapCache.has(clip.id)) {
-          // RAW Source Settings can change while paused (or undone); a still developed with other settings is stale.
-          const stale = !!mediaItem && (nativeImageVersionRef.current.get(clip.id) ?? "") !== mediaImageVersion(mediaItem);
-          if (!stale) continue;
-          imageBitmapCache.delete(clip.id);
+      const inFlightImageDecodes = new Map<string, Promise<ImageBitmap | null>>();
+      const findNativeImageEntry = (clipId: string) => {
+        for (const track of timelineTracksRef.current) {
+          const found = track.clips.find((c) => c.id === clipId);
+          if (found) return found;
         }
-        if (mediaItem?.type === "image" && mediaItem.blob) {
+        return imageClips.find((entry) => entry.clip.id === clipId)?.clip ?? null;
+      };
+      const ensureNativeImageBitmap = async (
+        clipId: string,
+      ): Promise<{ bitmap: ImageBitmap; transient: boolean } | null> => {
+        const clip = findNativeImageEntry(clipId);
+        const item = clip ? getMediaItem(clip.mediaId) : undefined;
+        if (item?.type !== "image" || !item.blob) return null;
+        const version = mediaImageVersion(item);
+        const cached = imageBitmapCache.get(clipId);
+        if (cached) {
+          if ((nativeImageVersionRef.current.get(clipId) ?? "") === version) {
+            return { bitmap: cached, transient: false };
+          }
+          imageBitmapCache.delete(clipId);
+        }
+        let pending = inFlightImageDecodes.get(clipId);
+        if (!pending) {
+          pending = createMediaImageBitmap(item)
+            .catch((error) => {
+              console.warn(`Failed to decode image bitmap for ${clipId}:`, error);
+              return null;
+            })
+            .finally(() => {
+              inFlightImageDecodes.delete(clipId);
+            });
+          inFlightImageDecodes.set(clipId, pending);
+        }
+        const decoded = await pending;
+        if (!decoded) return null;
+        if (!isCurrentPlayback()) {
+          // Only close when this caller owns an uncached bitmap.
+          if (imageBitmapCache.peek(clipId) !== decoded) {
+            try {
+              decoded.close();
+            } catch {
+              // Already closed.
+            }
+          }
+          return null;
+        }
+        const existing = imageBitmapCache.get(clipId);
+        if (existing && (nativeImageVersionRef.current.get(clipId) ?? "") === version) {
+          if (existing !== decoded) {
+            try {
+              decoded.close();
+            } catch {
+              // Already closed.
+            }
+          }
+          return { bitmap: existing, transient: false };
+        }
+        const stored = imageBitmapCache.set(clipId, decoded);
+        if (stored) {
+          nativeImageVersionRef.current.set(clipId, version);
+          return { bitmap: decoded, transient: false };
+        }
+        // Oversized bitmap was rejected by ByteBudgetCache; let the current frame draw it and close after.
+        return { bitmap: decoded, transient: true };
+      };
+      const startupOrderedImages = selectStartupImagePreloadOrder(
+        imageClips,
+        startPosition,
+      );
+      for (const { clip } of startupOrderedImages) {
+        if (
+          !shouldContinueStartupImagePreload(
+            clip,
+            startPosition,
+            imageBitmapCache.byteLength,
+            imageBitmapCache.maxBytes,
+          )
+        ) {
+          continue;
+        }
+        const resolved = await ensureNativeImageBitmap(clip.id);
+        if (resolved?.transient) {
           try {
-            const bitmap = await createMediaImageBitmap(mediaItem);
-            if (!isCurrentPlayback()) { bitmap.close(); return () => {}; }
-            imageBitmapCache.set(clip.id, bitmap);
-            nativeImageVersionRef.current.set(clip.id, mediaImageVersion(mediaItem));
-          } catch (error) {
-            console.warn(`Failed to cache image bitmap for ${clip.id}:`, error);
+            resolved.bitmap.close();
+          } catch {
+            // Already closed.
           }
         }
+        if (!isCurrentPlayback()) return () => {};
       }
+      const computeNativeImageTransform = (
+        imgClip: (typeof timelineTracks)[0]["clips"][0],
+        currentPlayhead: number,
+        canvasWidth: number,
+        canvasHeight: number,
+      ): ClipTransform => {
+        const imgClipLocalTime = currentPlayhead - imgClip.startTime;
+        let imgTransform = scaleTransformPositionForPreview(
+          getAnimatedTransform(
+            (imgClip.transform as ClipTransform) || DEFAULT_TRANSFORM,
+            imgClip.keyframes,
+            imgClipLocalTime,
+          ),
+          previewRes.scale,
+        );
+        if (imgClip.emphasisAnimation && imgClip.emphasisAnimation.type !== "none") {
+          const emphasisState = applyEmphasisAnimation(
+            imgClip.emphasisAnimation,
+            imgClipLocalTime,
+          );
+          imgTransform = {
+            ...imgTransform,
+            opacity: imgTransform.opacity * emphasisState.opacity,
+            scale: {
+              x: imgTransform.scale.x * emphasisState.scale * emphasisState.scaleX,
+              y: imgTransform.scale.y * emphasisState.scale * emphasisState.scaleY,
+            },
+            position: {
+              x: imgTransform.position.x + emphasisState.offsetX * canvasWidth,
+              y: imgTransform.position.y + emphasisState.offsetY * canvasHeight,
+            },
+            rotation: imgTransform.rotation + emphasisState.rotation,
+          };
+        }
+        return imgTransform;
+      };
+      const warmUpcomingNativeImages = (currentPlayhead: number) => {
+        if (imageBitmapCache.byteLength >= imageBitmapCache.maxBytes * 0.75) return;
+        for (const track of timelineTracksRef.current) {
+          if (track.hidden) continue;
+          for (const clip of track.clips) {
+            if (getMediaItem(clip.mediaId)?.type !== "image") continue;
+            if (clip.startTime <= currentPlayhead || clip.startTime > currentPlayhead + 1.5) continue;
+            if (imageBitmapCache.peek(clip.id) || inFlightImageDecodes.has(clip.id)) continue;
+            void ensureNativeImageBitmap(clip.id).then((resolved) => {
+              if (resolved?.transient) {
+                try {
+                  resolved.bitmap.close();
+                } catch {
+                  // Already closed.
+                }
+              }
+            });
+            if (imageBitmapCache.byteLength >= imageBitmapCache.maxBytes * 0.75) return;
+          }
+        }
+      };
+      const paintNativeFrame = async ({
+        currentPlayhead,
+        videoFrame,
+        videoClipId = null,
+        videoTransform,
+        videoCssFilter,
+        blendedTransition,
+        transitionTrackIndex = null,
+      }: {
+        currentPlayhead: number;
+        videoFrame?: PreviewFrameSource;
+        videoClipId?: string | null;
+        videoTransform?: ClipTransform;
+        videoCssFilter?: string;
+        blendedTransition?: HTMLCanvasElement | OffscreenCanvas | ImageBitmap;
+        transitionTrackIndex?: number | null;
+      }): Promise<boolean> => {
+        const tracks = timelineTracksRef.current;
+        const activeShapeClips = getActiveShapeClips(
+          allShapeClipsRef.current,
+          currentPlayhead,
+        );
+        const activeTextClips = getActiveTextClips(
+          allTextClipsRef.current,
+          currentPlayhead,
+        );
+        const steps = planNativeCompositingPass({
+          tracks,
+          time: currentPlayhead,
+          activeVideoClipId: videoClipId,
+          transitionTrackIndex,
+          isImageClip: (clip) => getMediaItem(clip.mediaId)?.type === "image",
+          shapeClips: activeShapeClips,
+          textClips: activeTextClips,
+          hasMotionOnTrack: (track) =>
+            hasActiveMotionInstances(currentPlayhead, track.id),
+        });
+        const imageSteps = steps.filter(
+          (step): step is Extract<typeof step, { kind: "image" }> =>
+            step.kind === "image",
+        );
+        const resolvedEntries = await Promise.all(
+          imageSteps.map(async (step) => ({
+            clipId: step.clip.id,
+            resolved: await ensureNativeImageBitmap(step.clip.id),
+          })),
+        );
+        const resolvedImages = new Map<
+          string,
+          { bitmap: ImageBitmap; transient: boolean } | null
+        >();
+        for (const entry of resolvedEntries) {
+          resolvedImages.set(entry.clipId, entry.resolved);
+        }
+        const closeTransientImages = () => {
+          for (const resolved of resolvedImages.values()) {
+            if (resolved?.transient) {
+              try {
+                resolved.bitmap.close();
+              } catch {
+                // Already closed.
+              }
+            }
+          }
+        };
+        if (!isActive || !nativePlaybackActiveRef.current) {
+          closeTransientImages();
+          return false;
+        }
+
+        const needsSubject = hasBehindSubjectText(activeTextClips);
+        let subjectFrame: ImageBitmap | null = null;
+        const subjectStreamId = needsSubject
+          ? getBehindSubjectStreamId(tracks, currentPlayhead, getMediaItem)
+          : undefined;
+        try {
+          for (const step of steps) {
+            if (!isActive || !nativePlaybackActiveRef.current) return false;
+            if (step.kind === "transition") {
+              if (blendedTransition) {
+                ctx.drawImage(blendedTransition, 0, 0, canvas.width, canvas.height);
+                if (needsSubject) {
+                  subjectFrame?.close();
+                  subjectFrame = await captureSubjectFrame(
+                    ctx,
+                    canvas.width,
+                    canvas.height,
+                  );
+                }
+              }
+              continue;
+            }
+            if (step.kind === "video") {
+              if (videoFrame && videoTransform) {
+                drawFrameWithTransform(
+                  ctx,
+                  videoFrame,
+                  videoTransform,
+                  canvas.width,
+                  canvas.height,
+                  videoCssFilter,
+                );
+                if (needsSubject) {
+                  subjectFrame?.close();
+                  subjectFrame = await captureSubjectFrame(
+                    ctx,
+                    canvas.width,
+                    canvas.height,
+                  );
+                }
+              }
+              continue;
+            }
+            if (step.kind === "image") {
+              const resolved = resolvedImages.get(step.clip.id);
+              if (resolved) {
+                const imgTransform = computeNativeImageTransform(
+                  step.clip,
+                  currentPlayhead,
+                  canvas.width,
+                  canvas.height,
+                );
+                drawFrameWithTransform(
+                  ctx,
+                  resolved.bitmap,
+                  imgTransform,
+                  canvas.width,
+                  canvas.height,
+                );
+                if (needsSubject) {
+                  subjectFrame?.close();
+                  subjectFrame = await captureSubjectFrame(
+                    ctx,
+                    canvas.width,
+                    canvas.height,
+                  );
+                }
+              }
+              continue;
+            }
+            if (step.kind === "shapes") {
+              for (const shapeClip of step.clips) {
+                await renderShapeClipWithEffects(
+                  ctx,
+                  shapeClip,
+                  canvas.width,
+                  canvas.height,
+                  currentPlayhead,
+                );
+              }
+              continue;
+            }
+            if (step.kind === "motion") {
+              await renderMotionInstancesForTrack(
+                ctx,
+                step.track,
+                currentPlayhead,
+                canvas.width,
+                canvas.height,
+              );
+              continue;
+            }
+            if (step.kind === "texts") {
+              for (const textClip of step.clips) {
+                await renderTextClipWithSubjectMask(
+                  ctx,
+                  textClip,
+                  canvas.width,
+                  canvas.height,
+                  currentPlayhead,
+                  subjectFrame,
+                  true,
+                  subjectStreamId,
+                );
+              }
+            }
+          }
+
+          if ((project.particleEffects?.length ?? 0) > 0) {
+            withDisplaySpace(ctx, canvas.width, getPreviewSequencePar(), (layoutWidth) => {
+              drawProjectParticles(ctx, project, currentPlayhead, layoutWidth, canvas.height);
+            });
+          }
+
+          const activeSubtitles = getActiveSubtitles(
+            allSubtitles,
+            currentPlayhead,
+          );
+          for (const subtitle of activeSubtitles) {
+            renderSubtitleToCanvas(
+              ctx,
+              subtitle,
+              canvas.width,
+              canvas.height,
+              currentPlayhead,
+            );
+          }
+
+          warmUpcomingNativeImages(currentPlayhead);
+          return true;
+        } finally {
+          subjectFrame?.close();
+          closeTransientImages();
+        }
+      };
 
       if (!isCurrentPlayback()) return () => {};
       preDecodeAllAudioBuffers().catch((error) => {
@@ -4642,55 +4966,21 @@ export const Preview: React.FC = () => {
                   canvas.width,
                   canvas.height,
                 );
-                ctx.drawImage(blended, 0, 0, canvas.width, canvas.height);
-              }
-
-              const activeShapeClipsTr = getActiveShapeClips(
-                allShapeClipsRef.current,
-                currentPlayhead,
-              );
-              const activeTextClipsTr = getActiveTextClips(
-                allTextClipsRef.current,
-                currentPlayhead,
-              );
-              if (
-                activeShapeClipsTr.length > 0 ||
-                activeTextClipsTr.length > 0
-              ) {
-                const transitionSubjectFrame = hasBehindSubjectText(
-                  activeTextClipsTr,
-                )
-                  ? await captureSubjectFrame(ctx, canvas.width, canvas.height)
-                  : null;
-                try {
-                  await renderOverlayClipsInTrackOrder(
-                    ctx,
-                    timelineTracksRef.current,
-                    activeShapeClipsTr,
-                    activeTextClipsTr,
-                    currentPlayhead,
-                    canvas.width,
-                    canvas.height,
-                    "all",
-                    transitionSubjectFrame,
-                  );
-                } finally {
-                  transitionSubjectFrame?.close();
-                }
-              }
-
-              const activeSubtitlesTr = getActiveSubtitles(
-                allSubtitles,
-                currentPlayhead,
-              );
-              for (const subtitle of activeSubtitlesTr) {
-                renderSubtitleToCanvas(
-                  ctx,
-                  subtitle,
-                  canvas.width,
-                  canvas.height,
-                  currentPlayhead,
+                const transitionTrackIndex = timelineTracksRef.current.findIndex(
+                  (track) =>
+                    !track.hidden &&
+                    track.clips.some((c) => c.id === transitionInfo.clipA.id),
                 );
+                const painted = await paintNativeFrame({
+                  currentPlayhead,
+                  blendedTransition: blended,
+                  transitionTrackIndex:
+                    transitionTrackIndex >= 0 ? transitionTrackIndex : null,
+                });
+                if (!painted) return;
+              } else {
+                const painted = await paintNativeFrame({ currentPlayhead });
+                if (!painted) return;
               }
 
               const nowTransition = performance.now();
@@ -4719,84 +5009,8 @@ export const Preview: React.FC = () => {
             canvas.height,
           );
 
-          const sortedImageClipsNoVideo = [...imageClips].sort(
-            (a, b) => b.trackIndex - a.trackIndex,
-          );
-          for (const { clip: imgClip } of sortedImageClipsNoVideo) {
-            if (
-              currentPlayhead >= imgClip.startTime &&
-              currentPlayhead < imgClip.startTime + imgClip.duration
-            ) {
-              const bitmap = imageBitmapCache.get(imgClip.id);
-              if (!bitmap) reloadNativeImage(imgClip.id);
-              if (bitmap) {
-                const latestImgClip = (() => {
-                  for (const track of timelineTracksRef.current) {
-                    const found = track.clips.find((c) => c.id === imgClip.id);
-                    if (found) return found;
-                  }
-                  return imgClip;
-                })();
-                const imgClipLocalTime = currentPlayhead - imgClip.startTime;
-                const imgTransform = scaleTransformPositionForPreview(
-                  getAnimatedTransform(
-                    (latestImgClip.transform as ClipTransform) ||
-                      DEFAULT_TRANSFORM,
-                    latestImgClip.keyframes,
-                    imgClipLocalTime,
-                  ),
-                  previewRes.scale,
-                );
-                drawFrameWithTransform(
-                  ctx,
-                  bitmap,
-                  imgTransform,
-                  canvas.width,
-                  canvas.height,
-                );
-              }
-            }
-          }
-
-          const activeShapeClipsNoVideo = getActiveShapeClips(
-            allShapeClipsRef.current,
-            currentPlayhead,
-          );
-          const activeTextClipsNoVideo = getActiveTextClips(
-            allTextClipsRef.current,
-            currentPlayhead,
-          );
-
-          if (
-            activeShapeClipsNoVideo.length > 0 ||
-            activeTextClipsNoVideo.length > 0 ||
-            hasActiveMotionInstances(currentPlayhead)
-          ) {
-            await renderOverlayClipsInTrackOrder(
-              ctx,
-              timelineTracksRef.current,
-              activeShapeClipsNoVideo,
-              activeTextClipsNoVideo,
-              currentPlayhead,
-              canvas.width,
-              canvas.height,
-              "all",
-            );
-          }
-
-          const activeSubtitlesNoVideo = getActiveSubtitles(
-            allSubtitles,
-            currentPlayhead,
-          );
-          for (const subtitle of activeSubtitlesNoVideo) {
-            renderSubtitleToCanvas(
-              ctx,
-              subtitle,
-              canvas.width,
-              canvas.height,
-              currentPlayhead,
-            );
-          }
+          const paintedNoVideo = await paintNativeFrame({ currentPlayhead });
+          if (!paintedNoVideo) return;
 
           const nowNoClip = performance.now();
           if (nowNoClip - lastPlayheadUpdateRef.current >= editingFrameDuration) {
@@ -4902,10 +5116,20 @@ export const Preview: React.FC = () => {
           if (latestClip.stabilization?.enabled) return null;
           const bg = getBackgroundRemovalEngine();
           if (bg?.isInitialized() && bg.getSettings(clip.id).enabled) return null;
-          for (const { clip: imgClip } of imageClips) {
-            if (currentPlayhead >= imgClip.startTime && currentPlayhead < imgClip.startTime + imgClip.duration) return null;
+          for (const track of timelineTracksRef.current) {
+            if (track.hidden) continue;
+            for (const trackClip of track.clips) {
+              if (
+                getMediaItem(trackClip.mediaId)?.type === "image" &&
+                currentPlayhead >= trackClip.startTime &&
+                currentPlayhead < trackClip.startTime + trackClip.duration
+              ) {
+                return null;
+              }
+            }
           }
           if (
+            (project.particleEffects?.length ?? 0) > 0 ||
             getActiveShapeClips(allShapeClipsRef.current, currentPlayhead).length > 0 ||
             getActiveTextClips(allTextClipsRef.current, currentPlayhead).length > 0 ||
             hasActiveMotionInstances(currentPlayhead) ||
@@ -4945,56 +5169,6 @@ export const Preview: React.FC = () => {
             canvas.height,
           );
         }
-
-        // Sort by track index descending (higher index = background = render first)
-        const sortedImageClips = [...imageClips].sort(
-          (a, b) => b.trackIndex - a.trackIndex,
-        );
-        for (const { clip: imgClip } of sortedImageClips) {
-          if (
-            currentPlayhead >= imgClip.startTime &&
-            currentPlayhead < imgClip.startTime + imgClip.duration
-          ) {
-            const bitmap = imageBitmapCache.get(imgClip.id);
-            if (!bitmap) reloadNativeImage(imgClip.id);
-            if (bitmap) {
-              const latestImgClip = (() => {
-                for (const track of timelineTracksRef.current) {
-                  const found = track.clips.find((c) => c.id === imgClip.id);
-                  if (found) return found;
-                }
-                return imgClip;
-              })();
-              const imgClipLocalTime = currentPlayhead - imgClip.startTime;
-              const imgTransform = scaleTransformPositionForPreview(
-                getAnimatedTransform(
-                  (latestImgClip.transform as ClipTransform) ||
-                    DEFAULT_TRANSFORM,
-                  latestImgClip.keyframes,
-                  imgClipLocalTime,
-                ),
-                previewRes.scale,
-              );
-              drawFrameWithTransform(
-                ctx,
-                bitmap,
-                imgTransform,
-                canvas.width,
-                canvas.height,
-              );
-            }
-          }
-        }
-
-        const allShapeClipsData = allShapeClipsRef.current;
-        const activeShapeClips = getActiveShapeClips(
-          allShapeClipsData,
-          currentPlayhead,
-        );
-        const activeTextClips = getActiveTextClips(
-          allTextClipsRef.current,
-          currentPlayhead,
-        );
 
         const bgEngine = getBackgroundRemovalEngine();
         const hasBgRemoval = bgEngine?.isInitialized() && bgEngine.getSettings(clip.id).enabled;
@@ -5040,54 +5214,19 @@ export const Preview: React.FC = () => {
 
         const nativeCssFilter =
           videoFrame === video ? clipCssFilterOnly(clip.id, clip) : null;
-        drawFrameWithTransform(
-          ctx,
-          videoFrame,
-          finalTransform,
-          canvas.width,
-          canvas.height,
-          nativeCssFilter ?? undefined,
-        );
-        if (videoFrame !== video && videoFrame instanceof ImageBitmap) {
-          videoFrame.close();
-        }
-        const subjectFrame = hasBehindSubjectText(activeTextClips)
-          ? await captureSubjectFrame(ctx, canvas.width, canvas.height)
-          : null;
-
-        // Use CPU canvas2D for all overlays - more reliable than GPU compositing
-        // Render all text/graphics overlays (they're above the video since backgrounds are separate)
-        if (
-          activeShapeClips.length > 0 ||
-          activeTextClips.length > 0 ||
-          hasActiveMotionInstances(currentPlayhead)
-        ) {
-          await renderOverlayClipsInTrackOrder(
-            ctx,
-            timelineTracksRef.current,
-            activeShapeClips,
-            activeTextClips,
+        try {
+          const painted = await paintNativeFrame({
             currentPlayhead,
-            canvas.width,
-            canvas.height,
-            "all",
-            subjectFrame,
-          );
-        }
-        subjectFrame?.close();
-
-        const activeSubtitles = getActiveSubtitles(
-          allSubtitles,
-          currentPlayhead,
-        );
-        for (const subtitle of activeSubtitles) {
-          renderSubtitleToCanvas(
-            ctx,
-            subtitle,
-            canvas.width,
-            canvas.height,
-            currentPlayhead,
-          );
+            videoFrame,
+            videoClipId: latestClip.id,
+            videoTransform: finalTransform,
+            videoCssFilter: nativeCssFilter ?? undefined,
+          });
+          if (!painted) return;
+        } finally {
+          if (videoFrame !== video && videoFrame instanceof ImageBitmap) {
+            videoFrame.close();
+          }
         }
 
         // The last-good copy is only a fallback for a failed decode: a full canvas readback every painted
@@ -5172,6 +5311,7 @@ export const Preview: React.FC = () => {
       preDecodeAllAudioBuffers,
       releaseVideoElement,
       hasActiveMotionInstances,
+      renderMotionInstancesForTrack,
       renderOverlayClipsInTrackOrder,
       fillPreviewBackground,
       setPlayheadPosition,
@@ -6157,9 +6297,12 @@ export const Preview: React.FC = () => {
           }
 
           // Echo / Posterize Time pick other frames of the clip: the engine renderer (export's) decodes them.
-          const hasActiveCompound = isAcesProject() || activeClips.some(
-            ({ clip }) => getCompoundClipId(clip) !== null || clipHasTemporalEffects(clip),
-          );
+          const hasActiveCompound =
+            isAcesProject() ||
+            (project.adjustmentLayers?.length ?? 0) > 0 ||
+            activeClips.some(
+              ({ clip }) => getCompoundClipId(clip) !== null || clipHasTemporalEffects(clip),
+            );
           // Anamorphic / interlaced footage is conformed by the engine renderer, never the raw video-element draw.
           const hasActiveConformClip = activeClips.some(({ clip }) => {
             const media = getMediaItem(clip.mediaId);
@@ -6832,6 +6975,12 @@ export const Preview: React.FC = () => {
 
             for (const frame of validFrames) {
               frame.cleanup();
+            }
+
+            if ((project.particleEffects?.length ?? 0) > 0) {
+              withDisplaySpace(ctx, canvas.width, getPreviewSequencePar(), (layoutWidth) => {
+                drawProjectParticles(ctx, project, currentPlayhead, layoutWidth, canvas.height);
+              });
             }
 
             const activeSubtitles = getActiveSubtitles(
