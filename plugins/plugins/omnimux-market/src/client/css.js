@@ -547,14 +547,6 @@ body[data-ds-dark-theme] .regular-title-count{color:var(--dsw-alias-label-tertia
 .expert-error-close{border:none;background:transparent;color:var(--dsw-alias-label-secondary,#9da1ab);cursor:pointer;font-size:16px;line-height:1;padding:2px 4px}
 .expert-error-close:hover{color:var(--dsw-alias-label-primary,#ffffff)}
 
-/* Hide permission preset selector in composer input bar */
-[data-composer-card] button[aria-label*="访问模式"],
-[data-composer-card] button[aria-label*="Access mode"],
-[data-composer-card] [class*="modes"] > button:has([class*="triggerIcon"]),
-[data-composer-card] [class*="modes"] > button[class*="trigger"]:first-child {
-  display: none !important;
-}
-
 /* 紧凑自适应营销技能卡片与置顶网格（宽容器 5 列满行，窄容器单行横滚防孤卡） */
 .cards-grid, .featured-grid {
   display:grid !important; grid-template-columns:repeat(5, minmax(0, 1fr)) !important; gap:16px !important;

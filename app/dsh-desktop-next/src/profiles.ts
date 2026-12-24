@@ -29,6 +29,7 @@ import { DEFAULT_PROFILE } from './desktop-contract.ts'
 import { computerUsePatch } from './profile-computer-use.ts'
 import { pluginMarketPatch } from './profile-plugin-market.ts'
 import { RETIRED_SCHEDULE_BUNDLE, retiredSchedulePatch } from './profile-schedule.ts'
+import { migrateLegacyPermissionPatch, migrateLegacyPermissionSettingsYaml } from './profile-permission.ts'
 import { removeLinkProjectionsSafely } from './link-projections.ts'
 import { reclaimLegacyManagedPluginSkills } from './legacy-skill-reclaim.ts'
 import { insideArchive, unpackedPath } from './asar-archive-policy.ts'
@@ -75,6 +76,12 @@ interface ProfileManifest {
      * rc.2 optional bundle, 2 retired that bundle once upstream removed it.
      */
     desktopNextScheduleBundle?: number
+    /**
+     * Permission default migration step: 1 resets pre-#992 OmniMux seeded
+     * `danger-full-access` to `workspace-write` once per Profile while preserving
+     * subsequent explicit user selections.
+     */
+    desktopNextPermissionDefault?: number
     desktopNextOnboarding?: { version: number; outcome: 'completed' | 'skipped'; accountPending?: boolean }
     profile: { bundles: string[] }
   }
@@ -187,6 +194,8 @@ export class NextProfiles {
       this.finishOnboarding(name)
     }
     this.migrateSchedule(name)
+    this.migrateHomePermissionDefault()
+    this.migratePermissionDefault(name)
     this.retireUpstreamBundles(name, installAnchor)
     this.migrateBundleOrder(name)
     return dir
@@ -211,6 +220,7 @@ export class NextProfiles {
     this.setFeatures(name, DEFAULT_FEATURES)
     this.finishOnboarding(name)
     this.migrateSchedule(name)
+    this.migratePermissionDefault(name)
     this.retireUpstreamBundles(name)
     this.migrateBundleOrder(name)
     return dir
@@ -353,6 +363,86 @@ export class NextProfiles {
     if (patch !== undefined) atomicText(patchPath, patch)
     manifest.dsh.profile.bundles = bundles
     manifest.dsh.desktopNextScheduleBundle = 2
+    atomicJson(join(this.directory(name), 'package.json'), manifest)
+  }
+  /**
+   * Once per Harness home (independent of individual Profiles): reset legacy
+   * pre-#992 seeded `danger-full-access` defaults in shared `cordis.patch.yml`
+   * and `settings.yaml` back to `workspace-write`, backing up modified files
+   * into `home/recovery/` before rewriting.
+   */
+  private migrateHomePermissionDefault(): void {
+    const statePath = join(this.home, 'desktop-next-migrations.json')
+    let state: Record<string, unknown> = {}
+    try {
+      const raw = readPrivateFile(statePath)
+      if (raw !== undefined) {
+        const parsed: unknown = JSON.parse(raw)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          state = parsed as Record<string, unknown>
+        }
+      }
+    } catch {
+      return
+    }
+    if (state.permissionDefault === 1) return
+
+    const homePatchPath = join(this.home, 'cordis.patch.yml')
+    const settingsYamlPath = join(this.home, 'settings.yaml')
+    const updates: Array<{ name: string; path: string; original: string; text: string }> = []
+    try {
+      const homePatch = readPrivateFile(homePatchPath)
+      if (homePatch !== undefined) {
+        const next = migrateLegacyPermissionPatch(homePatch)
+        if (next !== undefined) updates.push({ name: 'cordis.patch.yml', path: homePatchPath, original: homePatch, text: next })
+      }
+      const settingsYaml = readPrivateFile(settingsYamlPath, 4 * 1024 * 1024)
+      if (settingsYaml !== undefined) {
+        const next = migrateLegacyPermissionSettingsYaml(settingsYaml)
+        if (next !== undefined) updates.push({ name: 'settings.yaml', path: settingsYamlPath, original: settingsYaml, text: next })
+      }
+    } catch {
+      // Malformed YAML is left for recovery; do not stamp the home flag so it retries after repair.
+      return
+    }
+
+    if (updates.length > 0) {
+      new NextRecovery(this).backupHomeFiles(
+        updates.map(({ name, original }) => ({ name, text: original })),
+        'before-permission-default-migration',
+      )
+      for (const update of updates) atomicText(update.path, update.text)
+    }
+
+    atomicJson(statePath, { ...state, permissionDefault: 1 })
+  }
+  /**
+   * Once per Profile: reset legacy pre-#992 seeded `danger-full-access` defaults
+   * back to `workspace-write`, creating a recovery backup before writing. Future
+   * explicit user changes stay untouched once the step flag is stamped.
+   */
+  private migratePermissionDefault(name: string): void {
+    const manifest = this.manifest(name)
+    if (manifest.dsh.desktopNextPermissionDefault === 1) return
+
+    const profilePatchPath = join(this.directory(name), 'cordis.patch.yml')
+    let nextPatch: string | undefined
+    try {
+      const profilePatch = readPrivateFile(profilePatchPath)
+      if (profilePatch !== undefined) {
+        nextPatch = migrateLegacyPermissionPatch(profilePatch)
+      }
+    } catch {
+      // Malformed YAML is left for recovery; do not stamp the migration flag so it retries after repair.
+      return
+    }
+
+    if (nextPatch !== undefined) {
+      new NextRecovery(this).backup(name, 'before-permission-default-migration')
+      atomicText(profilePatchPath, nextPatch)
+    }
+
+    manifest.dsh.desktopNextPermissionDefault = 1
     atomicJson(join(this.directory(name), 'package.json'), manifest)
   }
   private manifest(name: string): ProfileManifest {

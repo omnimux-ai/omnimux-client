@@ -1054,6 +1054,17 @@ const en: Record<DictKey, string> = {
   'paste.noWorkspace': 'Workspace is not ready to save pasted media',
   'paste.uploadFailed': 'Failed to save pasted media. Please try again',
   'paste.useShortcut': 'Use the paste shortcut to paste from the system clipboard',
+  'drop.overlayHint': 'Drop files to create nodes',
+  'drop.overlayHintCount': 'Drop to create {count} nodes',
+  'drop.unsupported': 'Unsupported file format. Supported: image, video, audio, text, JSON, or table',
+  'drop.partialUnsupported': 'Skipped unsupported files',
+  'drop.textTooLarge': 'Text file exceeds size limit and was skipped',
+  'drop.mediaTooLarge': 'Media file exceeds the 100 MB limit and was skipped',
+  'drop.tableTooLarge': 'Table file exceeds size or row/column limit and was skipped',
+  'drop.tableInvalid': 'Table file could not be parsed',
+  'drop.emptyFile': 'Dropped file is empty and was skipped',
+  'drop.noWorkspace': 'Workspace is not ready to save dropped files',
+  'drop.uploadFailed': 'Failed to save dropped files. Please try again',
 };
 
 export default en;

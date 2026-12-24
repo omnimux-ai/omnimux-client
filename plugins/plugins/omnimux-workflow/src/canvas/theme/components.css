@@ -12962,3 +12962,56 @@ body:has(.wf-voice-picker-modal) > .wf-custom-select-dropdown .wf-custom-select-
     transition: none;
   }
 }
+
+/* 画布级外部文件拖入反馈层（纯语义 Token，实底提示胶囊，避让底部 Toolbar Dock） */
+.wf-canvas-drop-overlay {
+  position: absolute;
+  inset: 12px;
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 84px;
+  border: 2px dashed var(--wb-node-ring);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--wb-node-ring) 6%, transparent);
+  pointer-events: none;
+}
+
+.wf-canvas-drop-overlay__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 10px 18px;
+  border-radius: 9999px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border));
+  background: var(--dsw-alias-bg-layer-1, var(--wb-surface));
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  box-shadow: var(--wb-shadow-pop);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 640px) {
+  .wf-canvas-drop-overlay {
+    inset: 8px;
+    padding-bottom: 76px;
+  }
+
+  .wf-canvas-drop-overlay__badge {
+    padding: 8px 14px;
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wf-canvas-drop-overlay,
+  .wf-canvas-drop-overlay__badge {
+    transition: none;
+  }
+}

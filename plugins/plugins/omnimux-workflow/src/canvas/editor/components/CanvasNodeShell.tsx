@@ -159,28 +159,33 @@ export const CanvasNodeShell: React.FC<CanvasNodeShellProps> = ({
     [onMouseLeave],
   );
 
+  const acceptsFileDrop = Boolean(onFileDrop || onFilesDrop || onDrop || onDragOver);
+
   const handleDragOver = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
+      if (!acceptsFileDrop) return;
       e.preventDefault();
       e.stopPropagation();
       setIsDraggingOver(true);
       onDragOver?.(e);
     },
-    [onDragOver],
+    [acceptsFileDrop, onDragOver],
   );
 
   const handleDragLeave = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
+      if (!acceptsFileDrop) return;
       e.preventDefault();
       e.stopPropagation();
       setIsDraggingOver(false);
       onDragLeave?.(e);
     },
-    [onDragLeave],
+    [acceptsFileDrop, onDragLeave],
   );
 
   const handleDrop = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
+      if (!acceptsFileDrop) return;
       e.preventDefault();
       e.stopPropagation();
       setIsDraggingOver(false);
@@ -194,7 +199,7 @@ export const CanvasNodeShell: React.FC<CanvasNodeShellProps> = ({
       }
       onDrop?.(e);
     },
-    [onDrop, onFileDrop, onFilesDrop],
+    [acceptsFileDrop, onDrop, onFileDrop, onFilesDrop],
   );
 
   const floatingPillContent = !isMultiSelected
@@ -252,6 +257,7 @@ export const CanvasNodeShell: React.FC<CanvasNodeShellProps> = ({
           ...cardStyle,
         }}
         data-node-type={dataNodeType}
+        data-accepts-file-drop={acceptsFileDrop ? 'true' : undefined}
         onClick={onCardClick}
         onDoubleClick={onCardDoubleClick}
         onDragOver={handleDragOver}

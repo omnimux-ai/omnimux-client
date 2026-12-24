@@ -164,12 +164,14 @@ export function saveWorkspaceTable(
   workspaceId: string,
   tableId: string,
   payload: SaveWorkspaceTablePayload,
+  signal?: AbortSignal,
 ): Promise<ApiResult<WorkspaceTableResponse>> {
   return request<WorkspaceTableResponse>(
     WORKFLOW_API_ROUTES.workspaceTable(encodeURIComponent(workspaceId), encodeURIComponent(tableId)),
     {
       method: 'PUT',
       body: payload,
+      ...(signal ? { signal } : {}),
     },
   );
 }

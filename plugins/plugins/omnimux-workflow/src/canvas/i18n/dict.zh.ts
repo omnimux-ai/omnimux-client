@@ -1079,6 +1079,17 @@ const zh = {
   'paste.noWorkspace': '工作区尚未就绪，暂无法保存粘贴的媒体',
   'paste.uploadFailed': '粘贴媒体保存失败，请重试',
   'paste.useShortcut': '请使用快捷键粘贴系统剪贴板中的内容',
+  'drop.overlayHint': '松开以添加文件节点',
+  'drop.overlayHintCount': '松开以添加 {count} 个文件节点',
+  'drop.unsupported': '暂不支持该文件格式，支持图片、视频、音频、文本、JSON 或表格',
+  'drop.partialUnsupported': '部分不支持的内容已跳过',
+  'drop.textTooLarge': '文本文件超过大小上限，已跳过',
+  'drop.mediaTooLarge': '媒体文件超过 100 MB 上限，已跳过',
+  'drop.tableTooLarge': '表格文件超过大小或行列上限，已跳过',
+  'drop.tableInvalid': '表格文件内容无效，无法解析',
+  'drop.emptyFile': '拖入的文件内容为空，已跳过',
+  'drop.noWorkspace': '工作区尚未就绪，暂无法保存拖入的文件',
+  'drop.uploadFailed': '拖入文件保存失败，请重试',
 } as const;
 
 export type DictKey = keyof typeof zh;
