@@ -93,6 +93,8 @@ function LocalAgentsPanelContent({
 
   const envFieldId = useId()
   const mountedRef = useRef(true)
+  const openProfileBtnRef = useRef(null)
+  const openCustomBtnRef = useRef(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -197,11 +199,14 @@ function LocalAgentsPanelContent({
     }
   }
 
-  function closeProfileForm() {
+  function closeProfileForm({ restoreFocus = false } = {}) {
     setProfileFormOpen(false)
     setProfName('')
     setProfDir('')
     setProfEnvText('')
+    if (restoreFocus) {
+      requestAnimationFrame(() => openProfileBtnRef.current?.focus?.())
+    }
   }
 
   async function handleAddCustom(event) {
@@ -220,11 +225,14 @@ function LocalAgentsPanelContent({
     }
   }
 
-  function closeCustomForm() {
+  function closeCustomForm({ restoreFocus = false } = {}) {
     setCustomFormOpen(false)
     setCustomName('')
     setCustomCommand('')
     setCustomArgs('')
+    if (restoreFocus) {
+      requestAnimationFrame(() => openCustomBtnRef.current?.focus?.())
+    }
   }
 
   async function handleConfirmDelete() {
@@ -339,6 +347,7 @@ function LocalAgentsPanelContent({
           {profiles.length > 0 && <span className="omx-bot-section-count">{profiles.length}</span>}
           {!profileFormOpen && !readOnly && (
             <Button
+              ref={openProfileBtnRef}
               size="xs"
               variant="outline"
               leadingIcon={<IconPlusOutline16 size={12} />}
@@ -395,7 +404,7 @@ function LocalAgentsPanelContent({
             if (event.key === 'Escape' && !isImeComposing(event)) {
               event.preventDefault()
               event.stopPropagation()
-              closeProfileForm()
+              closeProfileForm({ restoreFocus: true })
             }
           }}
         >
@@ -442,7 +451,7 @@ function LocalAgentsPanelContent({
               size="sm"
               variant="ghost"
               disabled={busyKey === 'add-profile'}
-              onClick={closeProfileForm}
+              onClick={() => closeProfileForm({ restoreFocus: true })}
             >
               {labelText('cancel', 'Cancel')}
             </Button>
@@ -468,6 +477,7 @@ function LocalAgentsPanelContent({
           {customList.length > 0 && <span className="omx-bot-section-count">{customList.length}</span>}
           {!customFormOpen && !readOnly && (
             <Button
+              ref={openCustomBtnRef}
               size="xs"
               variant="outline"
               leadingIcon={<IconPlusOutline16 size={12} />}
@@ -513,7 +523,7 @@ function LocalAgentsPanelContent({
             if (event.key === 'Escape' && !isImeComposing(event)) {
               event.preventDefault()
               event.stopPropagation()
-              closeCustomForm()
+              closeCustomForm({ restoreFocus: true })
             }
           }}
         >
@@ -547,7 +557,7 @@ function LocalAgentsPanelContent({
               size="sm"
               variant="ghost"
               disabled={busyKey === 'add-custom'}
-              onClick={closeCustomForm}
+              onClick={() => closeCustomForm({ restoreFocus: true })}
             >
               {labelText('cancel', 'Cancel')}
             </Button>

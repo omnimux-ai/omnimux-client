@@ -119,9 +119,28 @@ export function GroupDrawer({
   const mountedRef = useRef(true)
   const inFlightRef = useRef(null)
   const patchQueueRef = useRef(null)
+  const pendingPatchCountRef = useRef(0)
   const roomIdRef = useRef(room?.id)
+  const roomRef = useRef(room)
   const armedCancelTimerRef = useRef(null)
+  const skipBlurCommitRef = useRef(null)
+  const extraDirsRef = useRef(extraDirs)
+  extraDirsRef.current = extraDirs
   roomIdRef.current = room?.id
+  roomRef.current = room
+
+  function resetSettingsFromRoom(targetRoom) {
+    if (!targetRoom) return
+    setName(targetRoom.name ?? '')
+    setMembers([...(targetRoom.members ?? [])])
+    setAdmin(targetRoom.admin ?? '')
+    setReplyMode(targetRoom.mode ?? 'everyone')
+    setPermission(targetRoom.permission && targetRoom.permission !== 'default' ? targetRoom.permission : '')
+    setWorkDir(targetRoom.workDir ?? '')
+    setExtraDirs([...(targetRoom.extraDirs ?? [])])
+    setSectionId(targetRoom.sectionId ?? '')
+    setNotice(targetRoom.notice ?? '')
+  }
 
   function clearArmedCancel() {
     if (armedCancelTimerRef.current !== null) {
@@ -147,18 +166,16 @@ export function GroupDrawer({
     clearArmedCancel()
   }, [room?.id])
 
+  useEffect(() => {
+    if (!open || activeTab !== 'tasks') {
+      clearArmedCancel()
+    }
+  }, [open, activeTab])
+
   const syncStamp = room ? `${room.id}:${room.name ?? ''}:${room.mode ?? ''}:${room.admin ?? ''}:${room.permission ?? ''}:${room.workDir ?? ''}:${room.sectionId ?? ''}:${room.notice ?? ''}:${(room.members ?? []).join(',')}:${(room.extraDirs ?? []).join(',')}` : ''
   if (room && lastSyncedRoom !== syncStamp) {
     setLastSyncedRoom(syncStamp)
-    setName(room.name ?? '')
-    setMembers([...(room.members ?? [])])
-    setAdmin(room.admin ?? '')
-    setReplyMode(room.mode ?? 'everyone')
-    setPermission(room.permission && room.permission !== 'default' ? room.permission : '')
-    setWorkDir(room.workDir ?? '')
-    setExtraDirs([...(room.extraDirs ?? [])])
-    setSectionId(room.sectionId ?? '')
-    setNotice(room.notice ?? '')
+    resetSettingsFromRoom(room)
     if (lastSyncedRoom.split(':')[0] !== room.id) {
       setGoalTitleDraft('')
       setGoalBriefDraft('')
@@ -246,16 +263,25 @@ export function GroupDrawer({
   function savePatch(patch) {
     if (readOnly || !botsClient?.updateGroup) return Promise.resolve(undefined)
     const targetRoomId = room.id
-    setActionError(undefined)
+    pendingPatchCountRef.current += 1
     const execute = async () => {
       try {
-        return await botsClient.updateGroup(targetRoomId, patch)
+        const res = await botsClient.updateGroup(targetRoomId, patch)
+        if (mountedRef.current && roomIdRef.current === targetRoomId) {
+          setActionError(undefined)
+        }
+        return res
       } catch (cause) {
+        console.debug?.('omnimux-bots: group auto-save failed', cause?.code ?? cause?.message)
         if (mountedRef.current && roomIdRef.current === targetRoomId) {
           setActionError(cause?.code ?? 'internal')
-          setLastSyncedRoom('')
+          if (pendingPatchCountRef.current <= 1 && roomRef.current) {
+            resetSettingsFromRoom(roomRef.current)
+          }
         }
         return undefined
+      } finally {
+        pendingPatchCountRef.current = Math.max(0, pendingPatchCountRef.current - 1)
       }
     }
     const next = patchQueueRef.current ? patchQueueRef.current.then(execute) : execute()
@@ -284,12 +310,16 @@ export function GroupDrawer({
     if (next.length >= 2 && next.length <= 12) {
       void savePatch({
         members: next,
-        ...(nextAdmin !== admin ? { admin: nextAdmin || null } : {}),
+        ...(nextAdmin !== (room.admin ?? '') ? { admin: nextAdmin || null } : {}),
       })
     }
   }
 
   function commitGroupName() {
+    if (skipBlurCommitRef.current === 'name') {
+      skipBlurCommitRef.current = null
+      return
+    }
     if (readOnly) return
     const trimmed = name.trim()
     if (!trimmed) {
@@ -302,6 +332,10 @@ export function GroupDrawer({
   }
 
   function commitGroupWorkDir() {
+    if (skipBlurCommitRef.current === 'workDir') {
+      skipBlurCommitRef.current = null
+      return
+    }
     if (readOnly) return
     const trimmed = workDir.trim()
     if (trimmed !== (room.workDir ?? '')) {
@@ -310,6 +344,10 @@ export function GroupDrawer({
   }
 
   function commitGroupNotice() {
+    if (skipBlurCommitRef.current === 'notice') {
+      skipBlurCommitRef.current = null
+      return
+    }
     if (readOnly) return
     const trimmed = notice.trim()
     if (trimmed !== (room.notice ?? '').trim()) {
@@ -319,8 +357,10 @@ export function GroupDrawer({
 
   function addExtraDir(rawPath) {
     const clean = String(rawPath ?? extraDirInput).trim()
-    if (!clean || extraDirs.includes(clean) || extraDirs.length >= MAX_EXTRA_DIRS) return
-    const nextDirs = [...extraDirs, clean]
+    const latest = Array.isArray(extraDirsRef.current) ? extraDirsRef.current : []
+    if (!clean || latest.includes(clean) || latest.length >= MAX_EXTRA_DIRS) return
+    const nextDirs = [...latest, clean]
+    extraDirsRef.current = nextDirs
     setExtraDirs(nextDirs)
     if (rawPath === undefined) setExtraDirInput('')
     void savePatch({ extra_dirs: nextDirs })
@@ -521,6 +561,8 @@ export function GroupDrawer({
               commitGroupName()
             } else if (event.key === 'Escape') {
               event.preventDefault()
+              event.stopPropagation()
+              skipBlurCommitRef.current = 'name'
               setName(room.name ?? '')
               event.currentTarget?.blur?.()
             }
@@ -627,6 +669,8 @@ export function GroupDrawer({
                   commitGroupWorkDir()
                 } else if (event.key === 'Escape') {
                   event.preventDefault()
+                  event.stopPropagation()
+                  skipBlurCommitRef.current = 'workDir'
                   setWorkDir(room.workDir ?? '')
                   event.currentTarget?.blur?.()
                 }
@@ -747,6 +791,8 @@ export function GroupDrawer({
                 commitGroupNotice()
               } else if (event.key === 'Escape') {
                 event.preventDefault()
+                event.stopPropagation()
+                skipBlurCommitRef.current = 'notice'
                 setNotice(room.notice ?? '')
                 event.currentTarget?.blur?.()
               }
@@ -784,7 +830,11 @@ export function GroupDrawer({
           const statusVariant = isPaused ? 'warning' : (isSettled ? 'neutral' : 'brand')
           const statusLabel = isPaused
             ? t('pauseReasonPaused')
-            : (isSettled ? t('stopped') : t(workStatusLabelKey(item.status)))
+            : (isSettled
+                ? (item.status === 'done'
+                    ? t('taskStatusDone')
+                    : (item.status === 'failed' ? t('failed') : t('stopped')))
+                : t(workStatusLabelKey(item.status)))
           return <div key={item.workId ?? item.id} className="omx-room-delegation-row" data-settled={isSettled ? 'true' : undefined}>
             <div className="omx-task-meta">
               {item.ref && <Badge size="sm" variant="neutral">{`#${item.ref}`}</Badge>}

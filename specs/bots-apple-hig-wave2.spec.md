@@ -61,9 +61,9 @@
 
 ## 回归验证
 
-- `corepack pnpm --dir plugins run build:all`：15/15 插件构建通过（总耗时 4.49s）。
-- `corepack pnpm --dir plugins --filter omnimux-bots test`：**818/818 通过**（0 fail，0 cancelled，0 skipped，18.37s），含新建 `src/client/apple-hig-wave2.e2e.test.js`（6/6）与更新的 4 条基线 UI 用例。
-- 静态与契约门禁全绿：`bundle-lock.mjs --check`、`workspace-check.mjs --check`、`check:package-files`、`check:boundaries`、`verify:product-baseline`、`verify:silent-catch:diff`（0 新增确证静默吞错；1 条已有 UI 显式告警 catch SC3 提示）、`verify:no-cycles`、`verify:tools`、`test:agent-tools`（236 工具条目一致，未改工具清单）、`verify:licenses`（15 包 0 警告）、`lint:i18n`、`verify:dsw-tokens`、`verify:stages`、`guard:popover`、`test:ui`（0 违规拦截，2 条无关存量插件 UI08 建议）。
+- `corepack pnpm --dir plugins run build:all`：15/15 插件构建通过（总耗时 4.74s）。
+- `corepack pnpm --dir plugins --filter omnimux-bots test`：**818/818 通过**（0 fail，0 cancelled，0 skipped，20.13s），含新建 `src/client/apple-hig-wave2.e2e.test.js`（6/6，含真实 `parseInput` 与全部 6 处 `Escape` 零写入回归）与更新的 4 条基线 UI 用例。
+- 静态与契约门禁全绿：`bundle-lock.mjs --check`、`workspace-check.mjs --check`、`check:package-files`、`check:boundaries`、`verify:product-baseline`、`verify:silent-catch:diff`（0 新增确证静默吞错，0 警告）、`verify:no-cycles`、`verify:tools`、`test:agent-tools`（236 工具条目一致，未改工具清单）、`verify:licenses`（15 包 0 警告）、`lint:i18n`、`verify:dsw-tokens`、`verify:stages`、`guard:popover`、`test:ui`（0 违规拦截，2 条无关存量插件 UI08 建议）。
 - 离线演示：`copy-lint.mjs --kind workspace` 为 `0 FAIL, 0 WARN, 0 WAIVED`；`ego-browser` 独立 TaskSpace 完成亮/暗 `1440x900` 与窄屏 `390x844` 渲染检查（无横向溢出、无中点分隔符），截图存放在仓外本地证据目录，未入 Git。
 - 尚未验证项：桌面 Dev 真实窗口人工交互与真实模型/网关端到端调用（合入后按规则执行隔离 Dev 同步与冒烟检查）。
 

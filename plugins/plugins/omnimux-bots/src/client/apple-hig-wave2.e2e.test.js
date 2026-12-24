@@ -12,6 +12,7 @@ import { runInThisContext } from 'node:vm'
 import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
+import { parseInput } from '../host/state.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../..')
@@ -349,17 +350,22 @@ test('Wave 2: Wave 1 minor convergence (SidebarContextMenu ArrowRight/aria-expan
   assert.equal(h.doc.activeElement, waitBtn)
 
   // 4. MemoryPanel moveMenu Escape guards IME
+  const memView = {
+    keys: { own: 'bot:b1', team: 'team' },
+    places: [
+      { kind: 'bot', key: 'bot:b1', name: 'Lead' },
+      { kind: 'bot', key: 'bot:b2', name: 'Dev' },
+      { kind: 'group', key: 'group:r1', name: 'Group' },
+    ],
+    summaries: { own: '', team: '' },
+    always: { own: [], team: [] },
+    counts: { own: 1, team: 0 },
+    entries: [{ id: 'e1', text: 'Keep tone concise', scope: 'own', always: false, pinned: false, updatedAt: Date.now() }],
+  }
   const memClient = {
     subscribe: () => () => {},
     getSnapshot: () => ({ readOnly: false }),
-    readMemory: async () => ({
-      owner: { botId: 'b1' },
-      keys: { own: 'own' },
-      places: { own: '/mem' },
-      entries: [{ id: 'e1', text: 'Keep tone concise', scope: 'own', pinned: false, updatedAt: Date.now() }],
-      summary: { text: '' },
-      config: { enabled: true },
-    }),
+    readMemoryView: async () => memView,
   }
   await h.act(async () => {
     h.root.render(h.React.createElement(h.ui.MemoryPanel, {
@@ -372,27 +378,26 @@ test('Wave 2: Wave 1 minor convergence (SidebarContextMenu ArrowRight/aria-expan
   })
   await h.flush(40)
   const entriesTab = [...h.container.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('条目'))
-  if (entriesTab) {
-    await h.act(async () => { entriesTab.click() })
-    await h.flush(30)
-  }
-  const moveTrigger = [...h.container.querySelectorAll('button')].find(el => el.getAttribute('aria-haspopup') === 'menu')
-  if (moveTrigger) {
-    await h.act(async () => { moveTrigger.click() })
-    await h.flush()
-    const memMenu = h.doc.querySelector('[role="menu"]')
-    assert.ok(memMenu)
-    await h.act(async () => {
-      h.dispatchKey(memMenu, 'Escape', { isComposing: true, keyCode: 229 })
-    })
-    await h.flush()
-    assert.ok(h.doc.querySelector('[role="menu"]'))
-    await h.act(async () => {
-      h.dispatchKey(memMenu, 'Escape')
-    })
-    await h.flush()
-    assert.equal(h.doc.querySelector('[role="menu"]'), null)
-  }
+  assert.ok(entriesTab)
+  await h.act(async () => { entriesTab.click() })
+  await h.flush(30)
+  const moveTrigger = h.container.querySelector('button[aria-label="移动至"]')
+  assert.ok(moveTrigger)
+  await h.act(async () => { moveTrigger.click() })
+  await h.flush()
+  const memMenu = h.doc.body.querySelector('.omx-mem-move-menu')
+  assert.ok(memMenu)
+  await h.act(async () => {
+    h.dispatchKey(memMenu, 'Escape', { isComposing: true, keyCode: 229 })
+  })
+  await h.flush()
+  assert.ok(h.doc.body.querySelector('.omx-mem-move-menu'))
+  await h.act(async () => {
+    h.dispatchKey(memMenu, 'Escape')
+  })
+  await h.flush()
+  assert.equal(h.doc.body.querySelector('.omx-mem-move-menu'), null)
+  assert.equal(h.doc.activeElement, moveTrigger)
 })
 
 test('Wave 2: PermissionPicker partitions safe/danger presets, disables never for private bots, and handles roving keys + IME Escape', async t => {
@@ -450,6 +455,19 @@ test('Wave 2: PermissionPicker partitions safe/danger presets, disables never fo
   await h.flush()
   assert.equal(h.doc.querySelector('.omx-perm-menu'), null)
   assert.equal(h.doc.activeElement, trigger)
+
+  // Reopen via ArrowUp -> focuses last enabled item (review, since danger-full-access is disabled)
+  await h.act(async () => {
+    trigger.focus()
+    h.dispatchKey(trigger, 'ArrowUp')
+  })
+  await h.flush()
+  assert.equal(h.doc.activeElement?.getAttribute?.('data-value'), 'review')
+
+  // Tab closes menu
+  await h.act(async () => { h.dispatchKey(h.doc.querySelector('.omx-perm-menu'), 'Tab') })
+  await h.flush()
+  assert.equal(h.doc.querySelector('.omx-perm-menu'), null)
 
   // Reopen and pick ask
   await h.act(async () => { trigger.click() })
@@ -543,6 +561,51 @@ test('Wave 2: BotInspector Settings supports inline edits and stages cross-engin
   await h.flush()
   assert.equal(calls.at(-1)?.role, 'Tech Lead')
 
+  // Inline Escape reverts draft and triggers ZERO updateBot calls even with synchronous blur()
+  const callsBeforeEsc = calls.length
+  await h.act(async () => {
+    nameInput.focus()
+    h.setInputValue(nameInput, '误改名称')
+    h.dispatchKey(nameInput, 'Escape')
+    nameInput.blur()
+  })
+  await h.flush()
+  assert.equal(calls.length, callsBeforeEsc)
+  assert.equal(nameInput.value, '主架构师')
+
+  await h.act(async () => {
+    roleInput.focus()
+    h.setInputValue(roleInput, '误改角色')
+    h.dispatchKey(roleInput, 'Escape')
+    roleInput.blur()
+  })
+  await h.flush()
+  assert.equal(calls.length, callsBeforeEsc)
+  assert.equal(roleInput.value, 'Tech Lead')
+
+  const workDirInput = h.container.querySelector('input[placeholder="输入本地目录绝对路径"]')
+  assert.ok(workDirInput)
+  await h.act(async () => {
+    workDirInput.focus()
+    h.setInputValue(workDirInput, '/wrong/dir')
+    h.dispatchKey(workDirInput, 'Escape')
+    workDirInput.blur()
+  })
+  await h.flush()
+  assert.equal(calls.length, callsBeforeEsc)
+  assert.equal(workDirInput.value, '/projects/alpha')
+
+  // Clearing role inline sends empty string '' (NOT null) and passes real host Zod parseInput
+  await h.act(async () => {
+    h.setInputValue(roleInput, '')
+    roleInput.focus()
+    roleInput.blur()
+  })
+  await h.flush()
+  const clearRoleCall = calls.at(-1)
+  assert.equal(clearRoleCall?.role, '')
+  assert.equal(parseInput({ ...clearRoleCall, requestId: 'req-clear-role-1' }).role, '')
+
   // Inline extraDirs add & remove
   const extraInput = h.container.querySelector('input[aria-label="附加可读目录"], .omx-bot-dir-input input[aria-label="附加可读目录"]')
   assert.ok(extraInput)
@@ -593,15 +656,17 @@ test('Wave 2: BotInspector Settings supports inline edits and stages cross-engin
 
 test('Wave 2: GroupDrawer auto-save, min-member guard, privacy-filtered delegations timeline, and 2-click armed task cancel', async t => {
   const h = mountDom(t)
-  // Unit check delegationsForRoom privacy filtering + dedup + ordering
+  // Unit check delegationsForRoom privacy filtering + higher-priority private deletion + dedup + ordering
   const deduped = h.ui.delegationsForRoom({
     works: [
       { workId: 'w-act', ref: 'W1', roomId: 'room-1', visibility: 'room', privacyScoped: false, fromBotId: 'b1', toBotId: 'b2', status: 'running', updatedAt: 100 },
       { workId: 'w-priv', ref: 'W2', roomId: 'room-1', visibility: 'private', fromBotId: 'b1', toBotId: 'b2', status: 'running', updatedAt: 200 },
       { workId: 'w-scoped', ref: 'W3', roomId: 'room-1', visibility: 'room', privacyScoped: true, fromBotId: 'b1', toBotId: 'b2', status: 'running', updatedAt: 300 },
+      { workId: 'w-escalate', ref: 'W5', roomId: 'room-1', fromBotId: 'b1', toBotId: 'b2', status: 'running', updatedAt: 350 },
     ],
     pausedWorks: [
       { id: 'w-act', ref: 'W1', roomId: 'room-1', visibility: 'room', privacyScoped: false, from: 'b1', to: 'b2', reason: 'no_progress', at: 150 },
+      { id: 'w-escalate', ref: 'W5', roomId: 'room-1', visibility: 'private', privacyScoped: true, from: 'b1', to: 'b2', reason: 'no_progress', at: 360 },
     ],
     recentStoppedWorks: [
       { workId: 'w-act', ref: 'W1', roomId: 'room-1', status: 'stopped', updatedAt: 50 },
@@ -694,6 +759,44 @@ test('Wave 2: GroupDrawer auto-save, min-member guard, privacy-filtered delegati
   await h.flush()
   assert.deepEqual(patches.at(-1), { roomId: 'room-1', patch: { permission: 'read-only' } })
 
+  // Escape on GroupDrawer inline name, workDir, and notice reverts draft and triggers ZERO PATCH calls
+  const patchesBeforeEsc = patches.length
+  const gNameInput = h.container.querySelector('.omx-room-drawer input[maxlength="60"]')
+  assert.ok(gNameInput)
+  await h.act(async () => {
+    gNameInput.focus()
+    h.setInputValue(gNameInput, '误改群名')
+    h.dispatchKey(gNameInput, 'Escape')
+    gNameInput.blur()
+  })
+  await h.flush()
+  assert.equal(patches.length, patchesBeforeEsc)
+  assert.equal(gNameInput.value, '发布群')
+
+  const gDirInput = h.container.querySelector('.omx-room-drawer input[placeholder="输入本地目录绝对路径"]')
+  assert.ok(gDirInput)
+  await h.act(async () => {
+    gDirInput.focus()
+    h.setInputValue(gDirInput, '/wrong/room')
+    h.dispatchKey(gDirInput, 'Escape')
+    gDirInput.blur()
+  })
+  await h.flush()
+  assert.equal(patches.length, patchesBeforeEsc)
+  assert.equal(gDirInput.value, '/projects/room')
+
+  const gNoticeInput = h.container.querySelector('.omx-room-drawer textarea[placeholder="置顶给全员看的规则、目标或背景说明（选填）"]')
+  assert.ok(gNoticeInput)
+  await h.act(async () => {
+    gNoticeInput.focus()
+    h.setInputValue(gNoticeInput, '误改公告')
+    h.dispatchKey(gNoticeInput, 'Escape')
+    gNoticeInput.blur()
+  })
+  await h.flush()
+  assert.equal(patches.length, patchesBeforeEsc)
+  assert.equal(gNoticeInput.value, '初始公告')
+
   // Switch to tasks tab: privacy filter + 5-settled pagination + openSession + 2-click armed cancel
   await h.act(async () => { renderDrawer('tasks') })
   await h.flush()
@@ -728,7 +831,15 @@ test('Wave 2: GroupDrawer auto-save, min-member guard, privacy-filtered delegati
   assert.equal(taskCancels.length, 0)
   const confirmCancelBtn = [...h.container.querySelectorAll('.omx-task-card button')].find(b => b.textContent.trim() === '确认取消')
   assert.ok(confirmCancelBtn)
-  // Switching room disarms cancel
+  // Switching away from tasks tab disarms cancel
+  await h.act(async () => { renderDrawer('todos') })
+  await h.flush()
+  await h.act(async () => { renderDrawer('tasks') })
+  await h.flush()
+  assert.equal([...h.container.querySelectorAll('.omx-task-card button')].find(b => b.textContent.trim() === '确认取消'), undefined)
+  // Re-arm and confirm room switch disarms cancel
+  await h.act(async () => { [...h.container.querySelectorAll('.omx-task-card button')].find(b => b.textContent.trim() === '取消任务').click() })
+  await h.flush()
   await h.act(async () => { renderDrawer('tasks', { ...room, id: 'room-2' }) })
   await h.flush()
   assert.equal([...h.container.querySelectorAll('.omx-task-card button')].find(b => b.textContent.trim() === '确认取消'), undefined)
@@ -740,6 +851,19 @@ test('Wave 2: GroupDrawer auto-save, min-member guard, privacy-filtered delegati
   await h.act(async () => { [...h.container.querySelectorAll('.omx-task-card button')].find(b => b.textContent.trim() === '确认取消').click() })
   await h.flush()
   assert.deepEqual(taskCancels, [{ roomId: 'room-1', body: { action: 'cancel', id: 'gt-1', bot: 'b2' } }])
+
+  // Failed auto-save rolls back local draft to persisted room snapshot
+  client.updateGroup = async () => { throw Object.assign(new Error('denied'), { code: 'forbidden' }) }
+  await h.act(async () => { renderDrawer('settings', room) })
+  await h.flush()
+  const rollbackName = h.container.querySelector('.omx-room-drawer input[maxlength="60"]')
+  await h.act(async () => {
+    h.setInputValue(rollbackName, '失败群名')
+    h.dispatchKey(rollbackName, 'Enter')
+  })
+  await h.flush(30)
+  assert.equal(rollbackName.value, '发布群')
+  assert.ok(h.container.querySelector('[role="alert"]'))
 })
 
 test('Wave 2: LocalAgentsPanel collapses add forms by default, honors IME Escape and Cancel, and resets on readOnly', async t => {
@@ -773,10 +897,23 @@ test('Wave 2: LocalAgentsPanel collapses add forms by default, honors IME Escape
   await h.flush()
   assert.ok(h.container.querySelector('input[aria-label="Profile 名称"]'))
 
-  // Normal Escape collapses form
+  // Normal Escape collapses form and restores focus to trigger
   await h.act(async () => { h.dispatchKey(profInput, 'Escape') })
-  await h.flush()
+  await h.flush(30)
   assert.equal(h.container.querySelector('input[aria-label="Profile 名称"]'), null)
+  assert.equal(h.doc.activeElement?.textContent?.includes('新建 Profile'), true)
+
+  // Reopen and click Cancel button -> collapses and restores focus
+  await h.act(async () => {
+    [...h.container.querySelectorAll('button')].find(b => b.textContent.includes('新建 Profile')).click()
+  })
+  await h.flush()
+  const cancelProfBtn = [...h.container.querySelectorAll('form button')].find(b => b.textContent.trim() === '取消')
+  assert.ok(cancelProfBtn)
+  await h.act(async () => { cancelProfBtn.click() })
+  await h.flush(30)
+  assert.equal(h.container.querySelector('input[aria-label="Profile 名称"]'), null)
+  assert.equal(h.doc.activeElement?.textContent?.includes('新建 Profile'), true)
 
   // Open both forms then switch to readOnly -> both collapse
   await h.act(async () => {

@@ -165,6 +165,7 @@ export function PermissionPicker({
   const [pos, setPos] = useState({ left: 16, top: 64, minWidth: 260 })
   const triggerRef = useRef(null)
   const menuRef = useRef(null)
+  const openEdgeRef = useRef('first')
 
   const normalizedValue = value && value !== 'default' ? value : ''
   const rawOptions = Array.isArray(options) && options.length > 0
@@ -199,7 +200,15 @@ export function PermissionPicker({
 
   useEffect(() => {
     if (!open) return undefined
-    focusFirstFocusable(menuRef.current)
+    if (openEdgeRef.current === 'last') {
+      const items = menuRef.current?.querySelectorAll?.('[role="menuitem"]:not(:disabled)')
+      const last = items?.length ? items[items.length - 1] : undefined
+      if (last?.focus) last.focus()
+      else focusFirstFocusable(menuRef.current)
+    } else {
+      focusFirstFocusable(menuRef.current)
+    }
+    openEdgeRef.current = 'first'
     return undefined
   }, [open])
 
@@ -211,11 +220,17 @@ export function PermissionPicker({
         event.stopPropagation()
         setOpen(false)
         triggerRef.current?.focus?.()
+      } else if (event.key === 'Tab') {
+        setOpen(false)
       }
     }
     const onPointerDown = event => {
       const target = event?.target
       if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    const onScroll = event => {
+      if (menuRef.current?.contains(event?.target)) return
       setOpen(false)
     }
     const onResize = () => {
@@ -228,10 +243,12 @@ export function PermissionPicker({
     }
     document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', onResize)
     return () => {
       document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', onResize)
     }
   }, [open])
@@ -250,6 +267,7 @@ export function PermissionPicker({
     if (disabled || isImeComposing(event)) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
+      openEdgeRef.current = event.key === 'ArrowUp' ? 'last' : 'first'
       setOpen(true)
     }
   }

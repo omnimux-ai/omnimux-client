@@ -992,9 +992,13 @@ export function delegationsForRoom(snapshot, roomId) {
   if (!roomId) return empty
   const byId = new Map()
   const upsert = (entry, priority) => {
-    if (!entry || entry.roomId !== roomId || isPrivateDelegation(entry)) return
+    if (!entry || entry.roomId !== roomId) return
     const key = entry.workId ?? entry.id
     if (!key) return
+    if (isPrivateDelegation(entry)) {
+      byId.delete(key)
+      return
+    }
     const existing = byId.get(key)
     if (!existing || priority >= existing.priority) {
       const prev = existing?.item ?? {}

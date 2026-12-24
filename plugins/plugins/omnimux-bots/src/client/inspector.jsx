@@ -82,6 +82,14 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const scopeKeyRef = useRef(scopeKey)
   const scopeVersionRef = useRef(0)
   const taskInFlightRef = useRef(null)
+  const skipBlurCommitRef = useRef(null)
+  const extraDirsRef = useRef([])
+  extraDirsRef.current = Array.isArray(match?.bot?.extraDirs) ? match.bot.extraDirs : []
+  const lastBotModelRef = useRef(match?.bot?.model)
+  if (lastBotModelRef.current !== match?.bot?.model) {
+    lastBotModelRef.current = match?.bot?.model
+    if (stagedModelSwitch !== null) setStagedModelSwitch(null)
+  }
 
   if (scopeKeyRef.current !== scopeKey) {
     scopeKeyRef.current = scopeKey
@@ -851,6 +859,10 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
         }
 
         const commitInlineName = () => {
+          if (skipBlurCommitRef.current === 'name') {
+            skipBlurCommitRef.current = null
+            return
+          }
           if (busy || readOnly) return
           const trimmed = nameDraft.trim()
           if (!trimmed) {
@@ -863,14 +875,22 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
         }
 
         const commitInlineRole = () => {
+          if (skipBlurCommitRef.current === 'role') {
+            skipBlurCommitRef.current = null
+            return
+          }
           if (busy || readOnly) return
           const trimmed = roleDraft.trim()
           if (trimmed !== (bot.role ?? '')) {
-            void submit({ action: 'updateBot', botId: bot.id, role: trimmed || null })
+            void submit({ action: 'updateBot', botId: bot.id, role: trimmed })
           }
         }
 
         const commitInlineWorkDir = () => {
+          if (skipBlurCommitRef.current === 'workDir') {
+            skipBlurCommitRef.current = null
+            return
+          }
           if (busy || readOnly) return
           const trimmed = workDirDraft.trim()
           if (isPrivate && !trimmed) {
@@ -885,11 +905,13 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
         const currentExtraDirs = Array.isArray(bot.extraDirs) ? bot.extraDirs : []
         const extraDirsDisabled = busy || readOnly || isPrivate || isLocalModel
 
-        const addExtraDirValue = rawPath => {
+        const addExtraDirValue = (rawPath, baseDirs = extraDirsRef.current) => {
           if (extraDirsDisabled) return
           const clean = String(rawPath ?? '').trim()
-          if (!clean || currentExtraDirs.includes(clean) || currentExtraDirs.length >= MAX_EXTRA_DIRS) return
-          const nextDirs = [...currentExtraDirs, clean]
+          const latest = Array.isArray(baseDirs) ? baseDirs : []
+          if (!clean || latest.includes(clean) || latest.length >= MAX_EXTRA_DIRS) return
+          const nextDirs = [...latest, clean]
+          extraDirsRef.current = nextDirs
           setExtraDirInput('')
           void submit({ action: 'updateBot', botId: bot.id, extraDirs: nextDirs })
         }
@@ -912,6 +934,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
                     commitInlineName()
                   } else if (event.key === 'Escape') {
                     event.preventDefault()
+                    event.stopPropagation()
+                    skipBlurCommitRef.current = 'name'
                     setNameDraft(bot.name ?? '')
                     event.currentTarget?.blur?.()
                   }
@@ -932,6 +956,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
                     commitInlineRole()
                   } else if (event.key === 'Escape') {
                     event.preventDefault()
+                    event.stopPropagation()
+                    skipBlurCommitRef.current = 'role'
                     setRoleDraft(bot.role ?? '')
                     event.currentTarget?.blur?.()
                   }
@@ -1096,6 +1122,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
                       commitInlineWorkDir()
                     } else if (event.key === 'Escape') {
                       event.preventDefault()
+                      event.stopPropagation()
+                      skipBlurCommitRef.current = 'workDir'
                       setWorkDirDraft(bot.workDir ?? '')
                       event.currentTarget?.blur?.()
                     }
