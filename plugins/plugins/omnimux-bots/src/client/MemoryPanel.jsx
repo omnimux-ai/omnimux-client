@@ -12,6 +12,7 @@ import {
   IconPinOutlineRegular, IconSparkleRegular, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { errorKey } from './commands.jsx'
+import { focusFirstFocusable, stepMenuFocus } from './a11y-helpers.js'
 
 const SUMMARY_POLL_MS = 1500
 const CONFIRM_RESET_MS = 3000
@@ -444,15 +445,22 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
     return () => clearInterval(timer)
   }, [view?.summarizing, targetKey, loadView])
 
+  const moveMenuOpen = moveMenu !== null
   useEffect(() => {
-    if (!moveMenu) return undefined
+    if (!moveMenuOpen) return undefined
+    focusFirstFocusable(moveMenuRef.current)
     const updatePos = () => {
       if (moveTriggerRef.current) {
         setMoveMenu(prev => (prev ? { ...prev, pos: computeMoveMenuPos(moveTriggerRef.current) } : null))
       }
     }
     const onKeyDown = event => {
-      if (event.key === 'Escape') setMoveMenu(null)
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setMoveMenu(null)
+        moveTriggerRef.current?.focus?.()
+      }
     }
     const onPointerDown = event => {
       const target = event.target
@@ -473,7 +481,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('scroll', onScroll, true)
     }
-  }, [moveMenu !== null])
+  }, [moveMenuOpen])
 
   const rawEntries = Array.isArray(view?.entries) ? view.entries : []
   const entries = useMemo(
@@ -1393,6 +1401,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
         role="menu"
         aria-label={t('memMoveMenuLabel')}
         style={moveMenuStyle}
+        onKeyDown={event => stepMenuFocus(moveMenuRef.current, event, '[role="menuitem"]:not(:disabled)')}
       >
         {moveMenu.groups.map(group => (
           <div key={group.heading} className="omx-mem-move-group">

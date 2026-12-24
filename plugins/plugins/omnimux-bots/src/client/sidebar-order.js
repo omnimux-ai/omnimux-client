@@ -1,18 +1,21 @@
 /**
  * Order entries inside a single unified `Bots` bucket (custom section or ungrouped):
- * Main Bot(s) first, then group chats, then remaining Bots, preserving order within each tier.
+ * Main Bot(s) first, then pinned Bots, then group chats, then remaining Bots, preserving order within each tier.
  * @param {{ bots?: Array<object>, rooms?: Array<object>, mainBotIds?: Array<string> }} [input]
  * @returns {Array<{ kind: 'bot', bot: object, isMain: boolean } | { kind: 'group', room: object }>}
  */
 export function orderUnifiedSidebarEntries({ bots = [], rooms = [], mainBotIds = [] } = {}) {
   const mainSet = new Set(Array.isArray(mainBotIds) ? mainBotIds : [])
   const mainBots = []
+  const pinnedBots = []
   const otherBots = []
 
   for (const bot of Array.isArray(bots) ? bots : []) {
     if (!bot) continue
     if (mainSet.has(bot.id)) {
       mainBots.push({ kind: 'bot', bot, isMain: true })
+    } else if (bot.pinned === true) {
+      pinnedBots.push({ kind: 'bot', bot, isMain: false })
     } else {
       otherBots.push({ kind: 'bot', bot, isMain: false })
     }
@@ -24,7 +27,7 @@ export function orderUnifiedSidebarEntries({ bots = [], rooms = [], mainBotIds =
     groupEntries.push({ kind: 'group', room })
   }
 
-  return [...mainBots, ...groupEntries, ...otherBots]
+  return [...mainBots, ...pinnedBots, ...groupEntries, ...otherBots]
 }
 
 /**

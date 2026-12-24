@@ -5,6 +5,7 @@ import {
   IconPaperPlaneOutlineRegular, IconStopFillRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { ApprovalRejectEditor } from './AttentionInbox.jsx'
+import { focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
 import { TaskReportModal, errorKey } from './commands.jsx'
 import {
   approvalsForChat,
@@ -210,6 +211,12 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
   }, [])
 
   useEffect(() => {
+    if (!popoverOpen) return undefined
+    focusFirstFocusable(popoverRef.current)
+    return undefined
+  }, [popoverOpen])
+
+  useEffect(() => {
     if (!popoverOpen) {
       setRejectingId(null)
       return
@@ -217,7 +224,12 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
     const updatePos = () => setPopoverPos(computePopoverPosition(triggerRef.current))
     updatePos()
     const onKeyDown = event => {
-      if (event.key !== 'Escape' || reportTask) return
+      if (reportTask) return
+      if (event.key === 'Tab') {
+        trapDialogFocus(popoverRef.current, event)
+        return
+      }
+      if (event.key !== 'Escape' || isImeComposing(event)) return
       event.preventDefault()
       event.stopPropagation()
       if (rejectingId !== null) {
@@ -400,10 +412,13 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
             {readOnly && <Badge size="sm" variant="neutral">{t('readonly')}</Badge>}
           </div>
           <IconButton
-            size="xs"
+            size="sm"
             variant="ghost"
             aria-label={t('close')}
-            onClick={() => setPopoverOpen(false)}
+            onClick={() => {
+              setPopoverOpen(false)
+              triggerRef.current?.focus?.()
+            }}
           >
             <IconCloseOutline16 size={14} />
           </IconButton>
@@ -630,6 +645,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
   const mountedRef = useRef(true)
   const pillRef = useRef(null)
   const dockPopoverRef = useRef(null)
+  const dockOpenedByClickRef = useRef(false)
   const hoverOpenTimerRef = useRef(null)
   const hoverCloseTimerRef = useRef(null)
   const scopeKeyRef = useRef(scopeKey)
@@ -647,7 +663,9 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
     }
   }
 
-  function openDock() {
+  function openDock({ byClick = false } = {}) {
+    if (!dockOpen) dockOpenedByClickRef.current = byClick
+    else if (byClick) dockOpenedByClickRef.current = true
     setDockPos(computeDockPopoverPosition(pillRef.current, dockPopoverRef.current))
     setDockOpen(true)
   }
@@ -660,7 +678,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
     if (dockOpen || hoverOpenTimerRef.current !== null) return
     hoverOpenTimerRef.current = setTimeout(() => {
       hoverOpenTimerRef.current = null
-      openDock()
+      openDock({ byClick: false })
     }, 150)
   }
 
@@ -708,8 +726,15 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
   }, [])
 
   useEffect(() => {
+    if (dockOpen && dockOpenedByClickRef.current) {
+      focusFirstFocusable(dockPopoverRef.current)
+    }
+  }, [dockOpen])
+
+  useEffect(() => {
     if (!hasWorkerDock) {
       clearHoverTimers()
+      dockOpenedByClickRef.current = false
       if (dockOpen) setDockOpen(false)
       return undefined
     }
@@ -720,12 +745,29 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
       ? window.requestAnimationFrame(updatePos)
       : null
     const onKeyDown = event => {
-      if (event.key !== 'Escape') return
+      const doc = dockPopoverRef.current?.ownerDocument ?? document
+      const active = doc?.activeElement
+      if (event.key === 'Tab') {
+        if (dockOpenedByClickRef.current || dockPopoverRef.current?.contains(active)) {
+          trapDialogFocus(dockPopoverRef.current, event)
+        }
+        return
+      }
+      if (event.key !== 'Escape' || isImeComposing(event)) return
       event.preventDefault()
       event.stopPropagation()
+      const activeOutsideFocused = Boolean(
+        active
+        && !dockPopoverRef.current?.contains(active)
+        && active !== pillRef.current
+        && active !== doc?.body
+        && active !== doc?.documentElement,
+      )
+      const shouldRestore = dockOpenedByClickRef.current || !activeOutsideFocused
       clearHoverTimers()
+      dockOpenedByClickRef.current = false
       setDockOpen(false)
-      pillRef.current?.focus?.()
+      if (shouldRestore) pillRef.current?.focus?.()
     }
     const onPointerDown = event => {
       const target = event.target
@@ -830,8 +872,17 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
         onMouseLeave={scheduleHoverClose}
         onClick={() => {
           clearHoverTimers()
-          if (dockOpen) setDockOpen(false)
-          else openDock()
+          if (dockOpen && !dockOpenedByClickRef.current) {
+            dockOpenedByClickRef.current = true
+            focusFirstFocusable(dockPopoverRef.current)
+            return
+          }
+          if (dockOpen) {
+            dockOpenedByClickRef.current = false
+            setDockOpen(false)
+          } else {
+            openDock({ byClick: true })
+          }
         }}
       >
         <span>{t('workerDockTitle')}</span>
@@ -865,7 +916,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
             {readOnly && <Badge size="sm" variant="neutral">{t('readonly')}</Badge>}
           </div>
           <IconButton
-            size="xs"
+            size="sm"
             variant="ghost"
             aria-label={t('close')}
             onClick={() => {
@@ -953,7 +1004,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
               <div className="omx-task-meta">
                 {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
                 <span className="omx-task-name">
-                  {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
+                  {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' → ')}
                 </span>
                 <Badge size="sm" variant="default">{t(workStatusLabelKey(work.status))}</Badge>
                 {askKey && <Badge size="sm" variant={work.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}

@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button, ComposerCard, createPortalSafe } from 'dsh-ui-kit'
 import { BotAvatar } from './avatar-art.jsx'
+import { isImeComposing } from './a11y-helpers.js'
 
 const ADDRESS_BEFORE_RE = /[a-z0-9_./]/i
 const COMPOSER_TEXT_MIN_HEIGHT_PX = 36
@@ -242,6 +243,7 @@ export function MentionInput({
         return
       }
       if (event.key === 'Enter' || event.key === 'Tab') {
+        if (isImeComposing(event)) return
         event.preventDefault()
         insertMentionCandidate(filteredCandidates[clampedIndex])
         return
@@ -252,7 +254,7 @@ export function MentionInput({
         return
       }
     }
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing) {
+    if (event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)) {
       event.preventDefault()
       handleSendClick()
     }
@@ -310,6 +312,7 @@ export function MentionInput({
         aria-autocomplete="list"
         aria-expanded={pickerOpen}
         aria-controls={pickerOpen ? listboxId : undefined}
+        aria-activedescendant={pickerOpen ? `${listboxId}-opt-${clampedIndex}` : undefined}
         onChange={event => {
           const nextVal = event.target.value
           const nextCursor = typeof event.target.selectionStart === 'number' ? event.target.selectionStart : nextVal.length
@@ -341,6 +344,7 @@ export function MentionInput({
           const selected = index === clampedIndex
           return <Button
             key={candidate.id}
+            id={`${listboxId}-opt-${index}`}
             size="sm"
             variant="ghost"
             role="option"
@@ -349,7 +353,6 @@ export function MentionInput({
             data-active={selected || undefined}
             onMouseDown={event => {
               event.preventDefault()
-              insertMentionCandidate(candidate)
             }}
             onClick={() => insertMentionCandidate(candidate)}
           >

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Badge, Button, IconButton, IconCloseOutline16, InputField, createPortalSafe } from 'dsh-ui-kit'
+import { Badge, Button, IconButton, IconCloseOutline16, InputField, Tabs, createPortalSafe } from 'dsh-ui-kit'
+import { focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
 import { errorKey } from './commands.jsx'
 import { pauseReasonLabelKey, resolveApprovalReason } from './store.js'
 
@@ -72,7 +73,7 @@ export function ApprovalRejectEditor({ t, disabled = false, loading = false, onC
         disabled={disabled || loading}
         onChange={event => setReason(event.target.value)}
         onKeyDown={event => {
-          if (event.key === 'Enter' && !event.isComposing) {
+          if (event.key === 'Enter' && !isImeComposing(event)) {
             event.preventDefault()
             if (!disabled && !loading) onConfirm?.(reason.trim())
           }
@@ -162,8 +163,18 @@ export function AttentionInbox({
 
   useEffect(() => {
     if (!open) return undefined
+    focusFirstFocusable(popoverRef.current)
+    return undefined
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return undefined
     const onKeyDown = event => {
-      if (event.key !== 'Escape') return
+      if (event.key === 'Tab') {
+        trapDialogFocus(popoverRef.current, event)
+        return
+      }
+      if (event.key !== 'Escape' || isImeComposing(event)) return
       event.preventDefault()
       event.stopPropagation()
       if (rejectingKey !== null) {
@@ -255,7 +266,7 @@ export function AttentionInbox({
           {readOnly && <Badge size="sm" variant="neutral">{t('readonly')}</Badge>}
         </div>
         <IconButton
-          size="xs"
+          size="sm"
           variant="ghost"
           aria-label={t('close')}
           onClick={() => {
@@ -267,21 +278,19 @@ export function AttentionInbox({
         </IconButton>
       </div>
 
-      <div className="omx-attention-filters" role="tablist" aria-label={t('attentionTitle')}>
-        {filterTabs.map(tab => (
-          <Button
-            key={tab.id}
-            size="xs"
-            role="tab"
-            variant={filter === tab.id ? 'secondary' : 'ghost'}
-            className="omx-attention-filter-btn"
-            aria-selected={filter === tab.id}
-            onClick={() => setFilter(tab.id)}
-          >
-            <span>{tab.label}</span>
-            {tab.count > 0 && <Badge size="sm" variant="neutral">{tab.count}</Badge>}
-          </Button>
-        ))}
+      <div className="omx-attention-filters">
+        <Tabs
+          variant="pill"
+          size="sm"
+          aria-label={t('attentionTitle')}
+          activeId={filter}
+          onChange={setFilter}
+          items={filterTabs.map(tab => ({
+            id: tab.id,
+            label: tab.label,
+            badge: tab.count > 0 ? tab.count : undefined,
+          }))}
+        />
       </div>
 
       {actionError && <p className="omx-task-error" role="alert">{t(errorKey(actionError))}</p>}
@@ -306,7 +315,7 @@ export function AttentionInbox({
                   <p className="omx-task-desc">{resolveApprovalReason(item.raw, activeLang)}</p>
                   <div className="omx-task-actions">
                     <Button
-                      size="xs"
+                      size="sm"
                       variant="primary"
                       disabled={readOnly || item.answerable === false || busyKey !== undefined || !botsClient?.resolveApproval}
                       loading={busyKey === `approve:${item.id}`}
@@ -319,7 +328,7 @@ export function AttentionInbox({
                         if (el) rejectTriggerRefs.current.set(item.key, el)
                         else rejectTriggerRefs.current.delete(item.key)
                       }}
-                      size="xs"
+                      size="sm"
                       variant={isRejecting ? 'secondary' : 'outline'}
                       aria-expanded={isRejecting}
                       disabled={readOnly || item.answerable === false || busyKey !== undefined || !botsClient?.resolveApproval}
@@ -328,7 +337,7 @@ export function AttentionInbox({
                       {t('reject')}
                     </Button>
                     {canJump && (
-                      <Button size="xs" variant="ghost" onClick={() => handleNavigate(item)}>
+                      <Button size="sm" variant="ghost" onClick={() => handleNavigate(item)}>
                         {t('openTaskSession')}
                       </Button>
                     )}
@@ -354,7 +363,7 @@ export function AttentionInbox({
 
             const fromLabel = item.fromName ?? (item.fromBotId ? botsById?.get?.(item.fromBotId)?.name ?? item.fromBotId : '')
             const toLabel = item.toName ?? (item.toBotId ? botsById?.get?.(item.toBotId)?.name ?? item.toBotId : '')
-            const participants = [fromLabel, toLabel].filter(Boolean).join(' -> ')
+            const participants = [fromLabel, toLabel].filter(Boolean).join(' → ')
             const canJump = Boolean(item.roomId || item.sessionId || (item.botId && botsById?.get?.(item.botId)?.sessionId))
             return (
               <div key={item.key} className="omx-pause-card" data-attention-kind="paused" role="group" aria-label={t(pauseReasonLabelKey(item.pauseReason))}>
@@ -366,7 +375,7 @@ export function AttentionInbox({
                 {(item.question || item.goal) && <p className="omx-task-sub">{item.question || item.goal}</p>}
                 <div className="omx-task-actions">
                   <Button
-                    size="xs"
+                    size="sm"
                     variant="primary"
                     disabled={readOnly || busyKey !== undefined || !botsClient?.resumeWork}
                     loading={busyKey === `resume:${item.id}`}
@@ -375,7 +384,7 @@ export function AttentionInbox({
                     {t('resumeWork')}
                   </Button>
                   <Button
-                    size="xs"
+                    size="sm"
                     variant="outline"
                     disabled={readOnly || busyKey !== undefined || !botsClient?.cancelWork}
                     loading={busyKey === `cancel:${item.id}`}
@@ -384,7 +393,7 @@ export function AttentionInbox({
                     {t('cancelWork')}
                   </Button>
                   {canJump && (
-                    <Button size="xs" variant="ghost" onClick={() => handleNavigate(item)}>
+                    <Button size="sm" variant="ghost" onClick={() => handleNavigate(item)}>
                       {t('openTaskSession')}
                     </Button>
                   )}

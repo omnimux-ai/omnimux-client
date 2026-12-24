@@ -1,0 +1,844 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniMux Bots Wave 1 交互改造前后对比演示</title>
+<style>
+:root {
+  --dsw-alias-bg-base: rgb(255, 255, 255);
+  --dsw-alias-card-fill: rgb(250, 250, 250);
+  --dsw-alias-card-fill-hover: rgb(245, 245, 245);
+  --dsw-alias-bg-module-platform: rgb(245, 246, 247);
+  --dsw-specific-sidebar-fill: rgb(249, 250, 251);
+  --dsw-specific-menu: rgb(248, 249, 250);
+  --dsw-alias-bg-layer-1: rgb(255, 255, 255);
+  --dsw-alias-bg-layer-2: rgb(255, 255, 255);
+  --dsw-alias-bg-layer-3: rgb(255, 255, 255);
+  --dsw-alias-border-l1: rgba(0, 0, 0, 0.05);
+  --dsw-alias-border-l2: rgba(0, 0, 0, 0.10);
+  --dsw-alias-border-l3: rgba(0, 0, 0, 0.14);
+  --dsw-alias-label-primary: rgb(15, 17, 21);
+  --dsw-alias-label-secondary: rgb(78, 84, 95);
+  --dsw-alias-label-tertiary: rgb(96, 103, 114);
+  --dsw-alias-state-business-primary: rgb(37, 99, 235);
+  --dsw-alias-state-business-tertiary: rgb(228, 237, 253);
+  --dsw-alias-state-warn-primary: rgb(217, 119, 6);
+  --dsw-alias-state-warn-label: rgb(146, 64, 14);
+  --dsw-alias-state-warn-tertiary: rgb(254, 245, 231);
+  --dsw-alias-state-success-primary: rgb(21, 128, 61);
+  --dsw-alias-state-success-tertiary: rgb(230, 250, 237);
+  --dsw-alias-state-error-primary: rgb(185, 28, 28);
+  --dsw-alias-interactive-bg-hover-danger: rgb(254, 242, 242);
+  --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+  --omnimux-accent-solid: rgb(79, 70, 229);
+  --omnimux-accent-hover: rgb(67, 56, 202);
+  --omnimux-accent-on-solid: rgb(255, 255, 255);
+  --omnimux-accent-container: rgba(79, 70, 229, 0.11);
+  --omnimux-accent-on-container: rgb(67, 56, 202);
+  --omnimux-accent-ring: rgba(79, 70, 229, 0.75);
+  --omnimux-motion-dur-fast: 140ms;
+  --omnimux-motion-dur-press: 90ms;
+  --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --omnimux-motion-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --dsw-elevation-panel: 0 10px 30px rgba(15, 17, 21, 0.12), 0 0 0 1px var(--dsw-alias-border-l2);
+  --dsw-elevation-soft: 0 2px 10px rgba(15, 17, 21, 0.05);
+  --sec-blue: rgb(37, 99, 235);
+  --sec-green: rgb(21, 128, 61);
+  --sec-amber: rgb(217, 119, 6);
+  --sec-rose: rgb(225, 29, 72);
+  --sec-violet: rgb(124, 58, 237);
+}
+
+html[data-theme="dark"] {
+  --dsw-alias-bg-base: rgb(21, 21, 23);
+  --dsw-alias-card-fill: rgb(33, 33, 35);
+  --dsw-alias-card-fill-hover: rgb(41, 41, 41);
+  --dsw-alias-bg-module-platform: rgb(53, 54, 56);
+  --dsw-specific-sidebar-fill: rgb(27, 27, 28);
+  --dsw-specific-menu: rgb(48, 49, 54);
+  --dsw-alias-bg-layer-1: rgb(35, 35, 36);
+  --dsw-alias-bg-layer-2: rgb(44, 44, 46);
+  --dsw-alias-bg-layer-3: rgb(53, 54, 56);
+  --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+  --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+  --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+  --dsw-alias-label-primary: rgb(249, 250, 251);
+  --dsw-alias-label-secondary: rgb(207, 211, 214);
+  --dsw-alias-label-tertiary: rgb(173, 178, 184);
+  --dsw-alias-state-business-primary: rgb(140, 194, 255);
+  --dsw-alias-state-business-tertiary: rgba(59, 130, 246, 0.20);
+  --dsw-alias-state-warn-primary: rgb(247, 173, 49);
+  --dsw-alias-state-warn-label: rgb(251, 191, 36);
+  --dsw-alias-state-warn-tertiary: rgba(245, 158, 11, 0.18);
+  --dsw-alias-state-success-primary: rgb(78, 209, 126);
+  --dsw-alias-state-success-tertiary: rgba(34, 197, 94, 0.18);
+  --dsw-alias-state-error-primary: rgb(248, 113, 113);
+  --dsw-alias-interactive-bg-hover-danger: rgba(239, 68, 68, 0.18);
+  --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+  --omnimux-accent-solid: rgb(176, 178, 255);
+  --omnimux-accent-hover: rgb(196, 197, 255);
+  --omnimux-accent-on-solid: rgb(11, 13, 18);
+  --omnimux-accent-container: rgba(176, 178, 255, 0.17);
+  --omnimux-accent-on-container: rgb(206, 206, 255);
+  --omnimux-accent-ring: rgba(176, 178, 255, 0.68);
+  --dsw-elevation-panel: 0 12px 34px rgba(0, 0, 0, 0.48), 0 0 0 1px var(--dsw-alias-border-l2);
+  --dsw-elevation-soft: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --sec-blue: rgb(96, 165, 250);
+  --sec-green: rgb(74, 222, 128);
+  --sec-amber: rgb(251, 191, 36);
+  --sec-rose: rgb(251, 113, 133);
+  --sec-violet: rgb(167, 139, 250);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+button, input { font: inherit; color: inherit; }
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  background: var(--dsw-specific-menu);
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+.topbar-title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.topbar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--dsw-alias-bg-module-platform);
+}
+.seg button {
+  min-height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out), color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+}
+.seg button[aria-pressed="true"], .seg button[aria-selected="true"] {
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-elevation-soft);
+}
+html[data-theme="dark"] .seg button[aria-pressed="true"],
+html[data-theme="dark"] .seg button[aria-selected="true"] {
+  background: var(--dsw-alias-bg-layer-3);
+}
+.seg button:focus-visible, .btn:focus-visible, .row-btn:focus-visible, .ctx-item:focus-visible, .swatch:focus-visible, .inline-input:focus-visible {
+  outline: 2px solid var(--omnimux-accent-ring);
+  outline-offset: 2px;
+}
+
+.page {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px 20px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+.section-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.section-heading h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.section-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (max-width: 820px) {
+  .compare-grid { grid-template-columns: minmax(0, 1fr); }
+  .topbar { padding: 10px 14px; }
+  .page { padding: 16px 14px 40px; }
+}
+
+.frame {
+  border-radius: 16px;
+  background: var(--dsw-alias-card-fill);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.frame-before {
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+.frame-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.frame-sub {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.sidebar-mock {
+  border-radius: 12px;
+  padding: 10px;
+  background: var(--dsw-specific-sidebar-fill);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.sidebar-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-right: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.count {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  min-width: 28px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  corner-shape: round;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-primary);
+  transition: transform var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out), background var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+  white-space: nowrap;
+}
+.btn:active { transform: scale(0.96); }
+.btn-xs-old { min-height: 24px; min-width: 24px; padding: 0 8px; font-size: 12px; }
+.btn-primary {
+  background: var(--omnimux-accent-solid);
+  color: var(--omnimux-accent-on-solid);
+}
+.btn-primary:hover { background: var(--omnimux-accent-hover); }
+.btn-outline {
+  background: transparent;
+  border-color: var(--dsw-alias-border-l2);
+}
+.btn-ghost { background: transparent; padding: 0 8px; color: var(--dsw-alias-label-secondary); }
+.btn-ghost:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.btn-danger {
+  background: var(--dsw-alias-state-error-primary);
+  color: rgb(255, 255, 255);
+}
+html[data-theme="dark"] .btn-danger { color: rgb(15, 17, 21); }
+.btn-icon { width: 28px; height: 28px; padding: 0; }
+.btn-icon-old { width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0; }
+
+.sec-tray {
+  border-radius: 12px;
+  padding: 6px;
+  background: var(--dsw-alias-bg-module-platform);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sec-tray-old {
+  border-radius: 8px;
+  padding: 4px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+.sec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+.sec-head:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.sec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  corner-shape: round;
+  flex: none;
+  background: var(--sec-blue);
+}
+.sec-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pile {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  margin-right: 4px;
+}
+.pile-face {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  corner-shape: round;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgb(255, 255, 255);
+  border: 1.5px solid var(--dsw-alias-bg-module-platform);
+  margin-left: -5px;
+}
+.pile-face:first-child { margin-left: 0; }
+.pile-a { background: var(--sec-blue); }
+.pile-b { background: var(--sec-green); }
+.pile-c { background: var(--sec-violet); }
+.pile-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dsw-alias-state-warn-primary);
+  margin-left: 4px;
+  flex: none;
+}
+
+.row-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+}
+.row-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.row-btn[data-active="true"] {
+  background: var(--omnimux-accent-container);
+}
+.row-btn[data-drop="before"] {
+  box-shadow: inset 0 2px 0 var(--omnimux-accent-solid);
+}
+.avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgb(255, 255, 255);
+  flex: none;
+}
+.av-green { background: var(--sec-green); }
+.av-blue { background: var(--sec-blue); }
+.av-amber { background: var(--sec-amber); }
+.row-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.row-name {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-sub {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-time {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.role-tag {
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
+.swatches {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 2px;
+}
+.swatch {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  corner-shape: round;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+}
+.swatch::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+.swatch[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--dsw-alias-bg-base), 0 0 0 4px var(--omnimux-accent-solid);
+}
+.sw-blue { background: var(--sec-blue); }
+.sw-green { background: var(--sec-green); }
+.sw-amber { background: var(--sec-amber); }
+.sw-rose { background: var(--sec-rose); }
+.sw-violet { background: var(--sec-violet); }
+
+.ctx-stage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+}
+.ctx-menu {
+  min-width: 204px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--dsw-specific-menu);
+  box-shadow: var(--dsw-elevation-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ctx-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.ctx-item:hover, .ctx-item[data-active="true"] {
+  background: var(--omnimux-accent-container);
+  color: var(--omnimux-accent-on-container);
+}
+.ctx-item-danger { color: var(--dsw-alias-state-error-primary); }
+.ctx-item-danger:hover {
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+  color: var(--dsw-alias-state-error-primary);
+}
+.ctx-kbd {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.ctx-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--dsw-alias-border-l2);
+}
+
+.inline-input {
+  width: 100%;
+  min-height: 28px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.popover-card {
+  border-radius: 14px;
+  padding: 14px;
+  background: var(--dsw-specific-menu);
+  box-shadow: var(--dsw-elevation-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.approval-card {
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--dsw-alias-card-fill);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.approval-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.approval-desc {
+  margin: 0;
+  font-size: 14px;
+  color: var(--dsw-alias-label-primary);
+}
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.reject-editor {
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--dsw-alias-bg-module-platform);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seg button, .btn, .row-btn { transition: none; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <h1 class="topbar-title">OmniMux Bots Wave 1 交互改造对比</h1>
+  <div class="topbar-controls">
+    <div class="seg" role="group" aria-label="主题切换">
+      <button type="button" id="theme-light" aria-pressed="true">浅色</button>
+      <button type="button" id="theme-dark" aria-pressed="false">深色</button>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+  <section class="section-block">
+    <div class="section-heading">
+      <h2>1. 侧栏面层差、热区与折叠摘要</h2>
+      <p class="section-note">浅色下使用 card-fill 与 module-platform 区分层次，控件抬升至 28px，色点扩展至 40px 热区。</p>
+    </div>
+    <div class="compare-grid">
+      <div class="frame frame-before">
+        <div class="frame-head">
+          <span>改前</span>
+          <span class="frame-sub">白叠白边框与 24px 控件</span>
+        </div>
+        <div class="sidebar-mock">
+          <div class="sidebar-header">
+            <span class="sidebar-title">团队 <span class="count">3</span></span>
+            <button type="button" class="btn btn-icon-old" aria-label="新建分组">+</button>
+            <button type="button" class="btn btn-icon-old" aria-label="团队设置">S</button>
+          </div>
+          <div class="sec-tray-old">
+            <button type="button" class="sec-head" style="min-height:24px" aria-expanded="false">
+              <span class="sec-dot"></span>
+              <span class="sec-name">内容运营</span>
+              <span class="count">3</span>
+            </button>
+          </div>
+          <p class="section-note">折叠后看不到成员与待处理状态，且色点热区只有 24px。</p>
+        </div>
+      </div>
+
+      <div class="frame">
+        <div class="frame-head">
+          <span>改后</span>
+          <span class="frame-sub">柔色托盘、28px 按钮与折叠头像叠堆</span>
+        </div>
+        <div class="sidebar-mock">
+          <div class="sidebar-header">
+            <span class="sidebar-title">团队 <span class="count">3</span></span>
+            <button type="button" class="btn btn-icon" aria-label="新建分组" title="新建分组">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke-linecap="round"/></svg>
+            </button>
+            <button type="button" class="btn btn-icon" aria-label="团队设置" title="团队设置">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+          <div class="sec-tray">
+            <button type="button" class="sec-head" id="demo-collapse-toggle" aria-expanded="false">
+              <span class="sec-dot" id="demo-sec-dot"></span>
+              <span class="sec-name" id="demo-sec-title">内容运营</span>
+              <span class="pile" aria-label="3 位成员有待处理事项">
+                <span class="pile-face pile-a">主</span>
+                <span class="pile-face pile-b">剪</span>
+                <span class="pile-face pile-c">法</span>
+              </span>
+              <span class="pile-dot" aria-hidden="true"></span>
+              <span class="count">3</span>
+            </button>
+          </div>
+          <div class="swatches" role="group" aria-label="分组色点 40px 扩展热区演示">
+            <button type="button" class="swatch sw-blue" data-c="var(--sec-blue)" aria-label="蓝色" aria-pressed="true"></button>
+            <button type="button" class="swatch sw-green" data-c="var(--sec-green)" aria-label="绿色" aria-pressed="false"></button>
+            <button type="button" class="swatch sw-amber" data-c="var(--sec-amber)" aria-label="琥珀" aria-pressed="false"></button>
+            <button type="button" class="swatch sw-rose" data-c="var(--sec-rose)" aria-label="玫瑰" aria-pressed="false"></button>
+            <button type="button" class="swatch sw-violet" data-c="var(--sec-violet)" aria-label="紫罗兰" aria-pressed="false"></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section-block">
+    <div class="section-heading">
+      <h2>2. 右键菜单、级联分组与 F2 行内重命名</h2>
+      <p class="section-note">吸收上游 DS Bot 侧栏直操范式，高频操作直接在原位完成，删除继续保留安全确认框。</p>
+    </div>
+    <div class="compare-grid">
+      <div class="frame">
+        <div class="frame-head">
+          <span>侧栏行与 F2 行内重命名</span>
+          <span class="frame-sub">支持拖拽指示线与 Alt+方向键</span>
+        </div>
+        <div class="sidebar-mock">
+          <div class="sec-tray">
+            <div class="sec-head" style="cursor:default">
+              <span class="sec-dot"></span>
+              <input type="text" class="inline-input" aria-label="重命名分组" value="新品发布组">
+            </div>
+            <button type="button" class="row-btn" data-active="true">
+              <span class="avatar av-green">主</span>
+              <span class="row-copy">
+                <span class="row-top"><span class="row-name">主助理</span><span class="role-tag">主编</span></span>
+                <span class="row-sub">已置顶</span>
+              </span>
+              <span class="row-time">刚刚</span>
+            </button>
+            <button type="button" class="row-btn" data-drop="before">
+              <span class="avatar av-blue">剪</span>
+              <span class="row-copy">
+                <span class="row-top"><span class="row-name">剪辑专员</span><span class="role-tag">分镜</span></span>
+                <span class="row-sub">拖放插入位置预览</span>
+              </span>
+              <span class="row-time">2 分钟前</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="frame">
+        <div class="frame-head">
+          <span>L2 高不透明右键菜单与级联子菜单</span>
+          <span class="frame-sub">支持方向键、Esc 与焦点回还</span>
+        </div>
+        <div class="ctx-stage">
+          <div class="ctx-menu" role="menu" aria-label="Bot 右键菜单">
+            <button type="button" class="ctx-item" role="menuitem"><span>置顶</span></button>
+            <button type="button" class="ctx-item" role="menuitem" data-active="true" id="toggle-submenu"><span>移至分组</span><span aria-hidden="true">›</span></button>
+            <button type="button" class="ctx-item" role="menuitem"><span>新建任务</span></button>
+            <button type="button" class="ctx-item" role="menuitem"><span>设为主要 Bot</span></button>
+            <button type="button" class="ctx-item" role="menuitem"><span>复制 Bot ID</span></button>
+            <div class="ctx-sep" role="separator"></div>
+            <button type="button" class="ctx-item ctx-item-danger" role="menuitem"><span>删除 Bot</span></button>
+          </div>
+          <div class="ctx-menu" role="menu" aria-label="移至分组子菜单" id="demo-submenu">
+            <button type="button" class="ctx-item" role="menuitemcheckbox" aria-checked="true"><span>新品发布组</span><span>✓</span></button>
+            <button type="button" class="ctx-item" role="menuitemcheckbox" aria-checked="false"><span>内容运营</span></button>
+            <div class="ctx-sep" role="separator"></div>
+            <button type="button" class="ctx-item" role="menuitemcheckbox" aria-checked="false"><span>未分组</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section-block">
+    <div class="section-heading">
+      <h2>3. 待处理中心分段 Tabs 与群审批驳回编辑器</h2>
+      <p class="section-note">使用统一分段组件、L2 浮层背板、焦点环与中文输入法防误提交。</p>
+    </div>
+    <div class="compare-grid">
+      <div class="frame">
+        <div class="frame-head">
+          <span>待处理中心</span>
+          <span class="frame-sub">标准 Tabs 键盘切换与焦点锁定</span>
+        </div>
+        <div class="popover-card" role="dialog" aria-label="待处理">
+          <div class="seg" role="tablist" aria-label="待处理筛选">
+            <button type="button" role="tab" aria-selected="true">全部 2</button>
+            <button type="button" role="tab" aria-selected="false">审批 1</button>
+            <button type="button" role="tab" aria-selected="false">待确认 1</button>
+          </div>
+          <div class="approval-card">
+            <div class="approval-meta">
+              <span>合规顾问</span>
+              <span class="role-tag">bash</span>
+            </div>
+            <p class="approval-desc">允许合规顾问执行只读目录检查吗？</p>
+            <div class="approval-actions">
+              <button type="button" class="btn btn-primary">仅允许本次</button>
+              <button type="button" class="btn btn-outline">驳回</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="frame">
+        <div class="frame-head">
+          <span>群审批驳回理由</span>
+          <span class="frame-sub">与待处理中心和检视器一致</span>
+        </div>
+        <div class="approval-card">
+          <div class="approval-meta">
+            <span>主助理 → 剪辑专员</span>
+            <span class="role-tag">write_file</span>
+          </div>
+          <p class="approval-desc">允许剪辑专员写入导出目录吗？</p>
+          <div class="reject-editor">
+            <div class="chip-row">
+              <button type="button" class="btn btn-outline" aria-pressed="true">超出目录范围</button>
+              <button type="button" class="btn btn-outline" aria-pressed="false">先给方案再执行</button>
+            </div>
+            <input type="text" class="inline-input" aria-label="驳回原因" placeholder="可选填写驳回原因">
+            <div class="approval-actions">
+              <button type="button" class="btn btn-danger">确认驳回</button>
+              <button type="button" class="btn btn-ghost">取消</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const root = document.documentElement;
+const lightBtn = document.getElementById('theme-light');
+const darkBtn = document.getElementById('theme-dark');
+function setTheme(theme) {
+  root.setAttribute('data-theme', theme);
+  lightBtn.setAttribute('aria-pressed', String(theme === 'light'));
+  darkBtn.setAttribute('aria-pressed', String(theme === 'dark'));
+}
+lightBtn.addEventListener('click', () => setTheme('light'));
+darkBtn.addEventListener('click', () => setTheme('dark'));
+
+document.querySelectorAll('.swatch').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.swatch').forEach(other => other.setAttribute('aria-pressed', String(other === btn)));
+    document.getElementById('demo-sec-dot').style.background = btn.getAttribute('data-c');
+  });
+});
+
+document.querySelectorAll('[role="tab"]').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('[role="tab"]').forEach(other => other.setAttribute('aria-selected', String(other === tab)));
+  });
+});
+
+document.getElementById('toggle-submenu').addEventListener('click', () => {
+  const sub = document.getElementById('demo-submenu');
+  sub.hidden = !sub.hidden;
+});
+</script>
+</body>
+</html>
