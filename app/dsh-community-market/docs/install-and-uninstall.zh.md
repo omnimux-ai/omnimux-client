@@ -33,7 +33,7 @@ Market 安装不会创建自己的 receipt、checkpoint、重试、清理或回�
 目录条目只有满足以下条件才能进入自动安装 preview：
 
 - 条目能标准化出且只标准化出一个合法 npm package name；
-- package 不是 `dsh-plugin-desktop` 或 `dsh-community-market`；
+- package 不是 Desktop 产品包（`dsh-desktop-next`、历史 `dsh-plugin-desktop` / `dsh-plugin-desktop-beta`）或 `dsh-community-market`；
 - npm `latest` 对同一 package 返回精确稳定版本；以及
 - npm manifest 声明安全的相对 DSH bundle patch 路径。
 
@@ -73,8 +73,8 @@ Renderer 永远不会提交版本或 registry；Host 从管理器的版本列表
 | 管理器报告变更失败或被取消 | 报告错误并附带管理器保留的有界 pnpm 输出；管理器已恢复它快照过的 Profile 文件 |
 | 管理器安装的 bundle 与已校验 package 不一致 | 报告错误供诊断；已安装的依赖仍显示在“已安装”视图中 |
 | 更新的目标版本安装失败 | 管理器重新安装被移除的版本；弹窗说明是否已恢复，并显示 pnpm 输出 |
+| 用户确认后 Renderer 关闭 | Host 持有的 package 操作继续，仅可能丢失响应 |
 
 package 运行失败时，Host 把管理器保留的有界 pnpm 输出写入 Desktop 日志，并返回给本地失败弹窗。弹窗显示已验证 package 对应的命令，也可以打开 DSH 终端，但不会粘贴、执行或静默重试该命令。
-| 用户确认后 Renderer 关闭 | Host 持有的 package 操作继续，仅可能丢失响应 |
 
 修改成功后，Host 运行 HMR 时改动会实时生效。管理器报告 `restart-required` 时，完成提示会说明改动在下次重启后生效；Market 永远不会重启 Desktop。

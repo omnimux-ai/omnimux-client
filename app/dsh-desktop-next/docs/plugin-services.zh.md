@@ -18,7 +18,8 @@ flowchart LR
   subgraph Host["Host Cordis generation"]
     Profiles["公开 service<br/>ctx.desktopProfiles"]
     Pnpm["公开 service<br/>ctx.desktopPnpm"]
-    Internal["Desktop 内部桥接<br/>desktopPermissions、desktopActions"]
+    Permissions["公开 service<br/>ctx.desktopPermissions"]
+    Internal["Desktop 内部桥接<br/>desktopActions"]
     Upstream["上游 Host service<br/>profileContext、pluginManager、webServer"]
     Plugin["Host 插件"]
   end
@@ -29,9 +30,11 @@ flowchart LR
 
   Launcher -->|"在 Loader entry 消费前提供"| Profiles
   Launcher -->|"构造包运行器"| Pnpm
+  Native -->|"公开 IPC 契约"| Permissions
   Native -->|"IPC 内部桥接"| Internal
   Plugin --> Profiles
   Plugin --> Pnpm
+  Plugin --> Permissions
   Upstream <-->|"loopback HTTP 与 WebSocket"| Client
 ```
 
@@ -96,7 +99,7 @@ export interface DesktopPnpm {
 | --- | --- | --- |
 | `desktopProfiles` | 作用于 generation 的 Host service（`current: { name, dir }`）。 | 公开；通过 `inject: ['desktopProfiles']` 使用。 |
 | `desktopPnpm` | 作用于 generation 的 Host service（`run`、`runPlugin`）。 | 公开；通过 `inject: ['desktopPnpm']` 使用。 |
-| `desktopPermissions` | Electron 主进程内 Host 权限询问桥。 | Desktop 内部实现，请勿依赖或拦截。 |
+| `desktopPermissions` | 经 `dsh-desktop-next/permissions` 导出的公开 Cordis 服务（`microphone`/`screen`/`accessibility` 的 `query`/`request`/`openSettings`）。 | 公开（面向原生客户端与 Host 插件）；通过 `inject: ['desktopPermissions']` 使用。 |
 | `desktopActions` | 供原生适配触发 `terminal` / `restart` 的桥接能力。 | Desktop 内部实现，非第三方兼容 contract。 |
 | Electron `BrowserWindow`、preload 桥、`ELECTRON_RUN_AS_NODE`、状态文件格式 | Launcher 与原生壳内部细节。 | 私有实现，随时可能调整。 |
 
@@ -207,4 +210,4 @@ corepack yarn workspace dsh-desktop-next verify:host
 
 ## 稳定性边界
 
-`dsh-desktop-next` 对第三方插件支持的 Host contract 为 `ctx.desktopProfiles.current`、`ctx.desktopPnpm.run()` 与 `ctx.desktopPnpm.runPlugin()`；内部桥接（`desktopPermissions`、`desktopActions`）、Electron 窗口对象、状态文件格式与 preload 均属内部实现细节。跨环境插件的非 Desktop fallback 须保持显式、生命周期内且 headless-safe。
+`dsh-desktop-next` 对第三方插件支持的公开契约为 `ctx.desktopProfiles.current`、`ctx.desktopPnpm.run()`、`ctx.desktopPnpm.runPlugin()` 与 `ctx.desktopPermissions`（`dsh-desktop-next/permissions`）；内部桥接（`desktopActions`）、Electron 窗口对象、状态文件格式与 preload 均属内部实现细节。跨环境插件的非 Desktop fallback 须保持显式、生命周期内且 headless-safe。

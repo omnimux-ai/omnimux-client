@@ -16,7 +16,7 @@ No. Both OmniMux Desktop and upstream DSH Desktop are independent open-source pr
 
 ## Which operating systems are supported?
 
-Current release installers support Windows x64 and macOS arm64 / x64 (Apple Silicon and Intel are packaged separately; no universal merged build is offered). Linux x64 AppImage and deb artifacts are built by CI but have not shipped with any published release yet; until you see Linux artifacts in the release notes, cross-platform compatibility code in the source tree does not imply that an installer has been released for that platform. Linux arm64 artifacts are not offered.
+Current release installers support Windows x64 and macOS arm64 / x64 (Apple Silicon and Intel are packaged separately; no universal merged build is offered). Linux packages are not currently built by CI or shipped with published releases. Linux arm64 artifacts are not offered.
 
 ## Do I need to install Node.js, pnpm, or DSH?
 
@@ -26,9 +26,9 @@ No. The installer includes Electron, Node.js, pnpm, and pinned DSH dependencies.
 
 No separate Node.js or Harness core download is required. The installer is larger because it contains the runtime and pinned dependencies, trading download size for a more deterministic first launch and dependency set. Cloud models, update checks, and new-version downloads still require network access.
 
-## Does DSH Desktop modify official Harness?
+## Does OmniMux Desktop modify official Harness?
 
-No. The repository pins an unmodified official Harness checkout. Compatibility mode runs the upstream default Web client below an independent overlay frame. Extended and enhanced modes each install their own Desktop-owned root registration through the plugin/profile composition boundary while retaining the official slot occupants. None of these modes edits upstream source.
+The `app/deepseek-harness` submodule stays pinned to an upstream commit and receives documented desktop compatibility patches under `app/patches/` at install time (see [desktop-patches.md](../../docs/desktop-patches.md)). `dsh-desktop-next` composes the upstream default Web client through Cordis plugins and slots without editing submodule source files on feature branches.
 
 ## Is data stored locally?
 
@@ -36,7 +36,7 @@ The Desktop Host, profiles, and DSH home live on the local machine. Whether cont
 
 ## Can I install DSH plugins?
 
-Yes. DSH Desktop uses the official Harness plugin system. Open DSH Terminal from the tray and run `dsh plugin add`, `dsh plugin remove`, or `dsh plugin update`. These commands default to the active profile, and Desktop must be restarted after plugin changes.
+Yes. OmniMux Desktop uses the official Harness plugin system. Open DSH Terminal from the tray and run `dsh plugin add`, `dsh plugin remove`, or `dsh plugin update`. These commands default to the active profile, and Desktop must be restarted after plugin changes.
 
 ## Does the Desktop profile automatically sync with an existing web profile?
 
@@ -48,7 +48,7 @@ This is an intentional installer-size tradeoff. Upstream DSH's `@deepseek-ai/dsh
 
 ## How are updates installed?
 
-Packaged applications check for stable releases in the background but never install silently. A newer version requires confirmation. Before downloading, a native save dialog lets you choose the installer's directory and filename; cancelling it does not start a download. macOS downloads and opens a DMG; Windows downloads and starts an NSIS installer. After the upgrade and next launch, the app asks whether to delete or keep the installer. Network and download failures leave the current installation intact.
+Packaged applications check the Ed25519-signed `https://dl.omnimux.ai/api/desktop/v2/<channel>.json` (and `.sig`) in the background but never install silently. A newer version requires confirmation; the app downloads it into a private staging directory with SHA-256 verification (no manual Save dialog or DMG drag). Clicking **Install and Restart** verifies signatures and atomically replaces the macOS `.app` bundle before relaunching, or launches the Windows NSIS installer with visible progress (`--updated --force-run`) and cleans up staged files afterward. Packaged Linux builds notify only. Network and download failures leave the current installation intact.
 
 ## How do I configure BYOK (Bring Your Own Keys) providers?
 

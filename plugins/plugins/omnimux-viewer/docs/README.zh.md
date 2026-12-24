@@ -1,8 +1,8 @@
 # 文档
 
-> [English](README.md) · **中文**
+> [English](README.md) | **中文**
 
-本插件的开发规范与配方。对**每一次改动**都成立的三条约束在 [AGENTS.md](../AGENTS.md)；这里的内容按分支到达。
+本插件的开发规范与配方。工作区级插件约束在 [plugins/AGENTS.md](../../../AGENTS.md)，上游来源说明在 [VENDOR.md](../VENDOR.md)；这里的内容按分支到达。
 
 | 你正在 | 读 |
 | --- | --- |

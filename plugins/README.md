@@ -8,13 +8,13 @@
 
 **OmniMux 是属于你的本地 AI 内容电商团队——面向内容电商与品牌增长的一站式桌面 Agent 工作台，让商品卖点与视觉资产贯穿每一次出片。** 本目录（`plugins/`）是 `omnimux-client` 仓库中的产品插件工作区。
 
-围绕「商品与资产 → 灵感拆解 → 画布编排与多模态生成 → 时间轴剪辑 → 复盘」工作流，本目录包含执行中枢（`omnimux`），以及商品库（`omnimux-products`）、创作资产库（`omnimux-assets`）、灵感库（`omnimux-inspiration`）、无限画布（`omnimux-workflow`）、视频剪辑工坊（`omnimux-clip`）、视频拆解与本地处理（`omnimux-video`）、浏览器伴侣（`omnimux-browser`）、技能与插件市场（`omnimux-market`），以及社媒运营与本地看板（`omnimux-social`）、遥测与上游分析工具（`omnimux-analytics`）。
+围绕「商品与资产 → 灵感拆解 → 画布编排与多模态生成 → 时间轴剪辑 → 复盘」工作流，本目录包含执行中枢（`omnimux`）、9 个 `preview` 业务插件（商品库 `omnimux-products`、创作资产库 `omnimux-assets`、灵感库 `omnimux-inspiration`、无限画布 `omnimux-workflow`、视频剪辑工坊 `omnimux-clip`、视频拆解与本地处理 `omnimux-video`、浏览器伴侣 `omnimux-browser`、全能媒体预览 `omnimux-viewer`、技能与插件市场 `omnimux-market`），以及 5 个 `beta` 插件（`omnimux-bots`、`omnimux-influencer`、`omnimux-social`、`omnimux-tiktok-selection` 与无头遥测 `omnimux-analytics`）；共享包位于 `plugins/packages/`（`dsh-ui-kit`、`client-shared`、`generation-capabilities`、`host-kit`）。
 
 各插件当前发布档位以 [`app/config/plugin-tiers.json`](../app/config/plugin-tiers.json) 和 [插件生命周期清单](plugins/omnimux/src/plugin-lifecycle.json) 为准，分层流转与版本治理规则见 [插件分层与治理规范](../docs/plugin-lifecycle.md)。不承诺保证爆款、保证销量、防封号或尚未实现的国内平台（抖音/小红书/视频号/快手/B站）自动分发。
 
 ## 工程结构与能力状态
 
-执行中枢负责身份、凭证、模型路由与媒体执行；领域插件管理各自的素材、灵感、画布和剪辑职责。结构与术语见 CONTEXT.md，调用边界见中枢合同。
+执行中枢负责身份、凭证、模型路由与媒体执行；领域插件管理各自的素材、灵感、画布和剪辑职责。结构与子系统索引见 [子系统索引](../docs/subsystems.md)，中枢规则见 [plugins/omnimux/AGENTS.md](plugins/omnimux/AGENTS.md)，契约目录见 [docs/contracts/](docs/contracts/)。
 
 已有账号、发布、运营分析等插件保留其技术职责，但不因存在源码而成为当前对外承诺。安装阶段以[插件生命周期清单](plugins/omnimux/src/plugin-lifecycle.json)为准，真实可用性以能力记录及当前验收为准，不维护第二份正式可用徽章或素材数量表。
 
@@ -24,12 +24,11 @@
 
 | 需要了解什么 | 入口 |
 | --- | --- |
-| 当前产品方向与宣传边界 | 产品定位：属于你的内容电商团队 |
-| 角色视频制作的目标与验收 | 角色生成与视频复刻指南 |
-| 开发文档与适用合同 | 文档导航、[智能体约束](AGENTS.md) |
-| 灵感库合集整理与能力状态 | [灵感插件说明](plugins/omnimux-inspiration/README.md#本地灵感合集)、能力记录 |
-| 中枢接口目录快照 | 接口面板，不是部署状态或上游能力真源 |
-| 软件使用与商业授权 | [许可原文](LICENSE)、商业授权说明，不等于生成免费 |
+| 仓库子系统与主文档索引 | [子系统索引](../docs/subsystems.md) |
+| 开发约束与验证矩阵 | [插件工作区规则](AGENTS.md)、[中枢规则](plugins/omnimux/AGENTS.md) |
+| Agent 工具与接口契约 | [Agent 工具契约清单](docs/contracts/plugin-agent-tools-inventory.md)、`pnpm --dir plugins run hub:interfaces` |
+| 灵感库合集整理 | [灵感插件说明](plugins/omnimux-inspiration/README.md#本地灵感合集) |
+| 软件使用与许可条款 | [许可原文](LICENSE)、[NOTICE](NOTICE)（商业授权联系 `hello@omnimux.ai`） |
 | 第三方来源与许可 | [致谢与第三方声明](ACKNOWLEDGEMENTS.md) |
 
 ## 💼 许可
@@ -43,7 +42,7 @@ OmniMux 自行编写的插件代码采用 **[AGPL-3.0](LICENSE)**，另附 [NOTI
 | 修改后对外提供服务或分发，但不公开修改 | ❌ | ✅ |
 | 移除 `Powered by OmniMux` 署名，以自有品牌发布 | ❌ | ✅ |
 
-从上游 fork 或引入的代码保留原许可（多为 MIT），见 CONTRIBUTING.md 第 4 节与 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)。2026-10-28 之前发布的版本按其发布时的许可证授权。许可不等于生成免费，详见 COMMERCIAL.md。
+从上游 fork 或引入的代码保留原许可（多为 MIT），见 [CONTRIBUTING.md](../CONTRIBUTING.md#license--code-of-conduct) 与 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)。2026-10-28 之前发布的版本按其发布时的许可证授权。许可不等于生成免费，商业授权请联系 `hello@omnimux.ai`。
 
 公开源码（AGPL-3.0）发布在本仓 [omnimux-ai/omnimux-client](https://github.com/omnimux-ai/omnimux-client)（桌面壳 + 产品插件）；配套服务端源码见独立公开仓 [omnimux-ai/omnimux-gateway](https://github.com/omnimux-ai/omnimux-gateway)。
 
@@ -165,7 +164,7 @@ OmniMux 的构建与演进站在了开源巨人的肩膀上，我们对以下直
 ## 📄 许可与商业授权 (License & Commercial)
 
 * **许可**：OmniMux 自行编写的代码采用 **[AGPL-3.0](LICENSE)**，附 [NOTICE](NOTICE) 中的第 7 条署名要求。可以免费使用、修改、自行部署，包括商业用途；修改后对外提供服务或分发时须公开对应源码，并保留署名。
-* **商业授权**：不想公开修改、需要移除 OmniMux 品牌，或公司政策不接受 AGPL 时，请联系 `hello@omnimux.ai` 或查阅 **COMMERCIAL.md**。
+* **商业授权**：不想公开修改、需要移除 OmniMux 品牌，或公司政策不接受 AGPL 时，请联系 `hello@omnimux.ai`。
 
 ---
 

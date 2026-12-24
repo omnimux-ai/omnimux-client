@@ -1,4 +1,4 @@
-# Why DSH Desktop Exists
+# Why OmniMux Desktop Exists
 
 ## The problem
 
@@ -28,7 +28,7 @@ The plugin boundary also tells us what not to expose. Third-party plugins can on
 The current Desktop product provides:
 
 - Native windows, a tray, and single-instance lifecycle on macOS and Windows.
-- Compatibility, extended, and enhanced presentation modes. Compatibility preserves the upstream client below an independent Desktop frame; extended uses its own Desktop layout/sidebar registration to host official occupants in an inverted L; enhanced retains a separate root registration with compact internal captions. Desktop frames provide capability-gated native materials and drag regions.
+- The `dsh-desktop-next` shell composing the unmodified upstream `@deepseek-ai/dsh-web-frontend` interface inside native desktop chrome with capability-gated macOS transparency (the retired compatibility/extended/enhanced window-mode switcher is no longer exposed).
 - Multiple profile selection. Desktop exposes the active profile identity for the current generation, and switching takes effect through an orderly restart.
 - A bundled terminal and pinned pnpm environment. They apply only to processes created by Desktop and do not modify the user's global PATH.
 - A controlled set of extension interfaces for plugin developers (see [plugin development](plugin-development.en.md)).
@@ -40,7 +40,7 @@ The current Desktop product provides:
 - Override the upstream layout, sidebar, or conversation composition in compatibility mode.
 - Copy records into a separate “Desktop database”; official profiles share the DSH home for sessions and settings by default.
 - Give third-party plugins an undefined private Electron API.
-- Present roadmap items such as a plugin marketplace, mobile remote control, or Channels as shipped features.
+- Present unshipped roadmap items (such as standalone Channels) as shipped features.
 
 ## Who should read this
 

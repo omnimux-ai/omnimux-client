@@ -1,12 +1,12 @@
-# DSH Desktop repository rules
+# app/ — OmniMux Desktop shell rules
 
-This repository owns the desktop product around an unmodified DeepSeek Harness checkout. **It is the shipping OmniMux desktop line**: `/Applications/OmniMux.app` and released builds come from here.
+This `app/` subtree owns the desktop product around a pinned DeepSeek Harness checkout. **It is the shipping OmniMux desktop line**: `/Applications/OmniMux.app` and released builds come from here.
 
 ## Prerequisites and setup
 
-- Use Node.js `^22.19.0` or `>=24.0.0` and the root Yarn `4.18.0` release through Corepack.
-- Initialize the pinned upstream checkout with `git submodule update --init --recursive`.
-- Install root dependencies with `corepack yarn install --immutable`.
+- Use Node.js `^24.22.3` and Yarn `4.18.0` through Corepack inside `app/`.
+- Initialize the pinned upstream checkout from the repository root with `git submodule update --init --recursive`.
+- Install desktop workspace dependencies inside `app/` with `corepack yarn install --immutable`.
 
 ## Build, run, and verify
 
@@ -23,7 +23,7 @@ This repository owns the desktop product around an unmodified DeepSeek Harness c
 
 ## OmniMux plugin ops (this repo is the day-to-day entry)
 
-This fork is the **main ops entry** for OmniMux plugin develop / browser QA / sync-to-app / release. Plugin source lives in this repository's `plugins/` directory; the desktop shell (`app/`) and product plugins (`plugins/`) are developed and released together from this single repository (single ops entry; no per-plugin deploy lanes).
+This subtree is the **main ops entry** for OmniMux plugin develop / browser QA / sync-to-app / release. Plugin source lives in this repository's `plugins/` directory; the desktop shell (`app/`) and product plugins (`plugins/`) are developed and released together from this single repository (single ops entry; no per-plugin deploy lanes).
 
 | Command | Purpose |
 | --- | --- |
@@ -37,13 +37,13 @@ This fork is the **main ops entry** for OmniMux plugin develop / browser QA / sy
 
 MUST NOT hand-`rsync`/`cp` into any profile. Use `omnimux:sync` and, when a reload is needed, `omnimux:restart dev` for shared Dev verification after merge. Packaging uses `package:dir` / `package:dev` / `dist:*` directly (local plugins are bundled automatically).
 For a shared macOS Dev rebuild with NAS recovery, use the [Dev upgrade procedure](../plugins/README.md#重建并升级共享-macos-dev).
-**Packaging Pre-requisite Rule**: Before `yarn package:dir` / `package:dev` / `dist:*`, build product plugins (`corepack pnpm --dir ../plugins run build:all` if needed — `dsh-desktop-next` packaging invokes `prepare-local-plugins.mjs` automatically and no longer uses legacy `stage-preset-profile` / `omnimux:stage`) and run `corepack yarn install --immutable` at the repo root when `node_modules` may be stale: a hollow tree (declared `@deepseek-ai/*` missing from workspace `node_modules`) fails `tsc --emitDeclarationOnly` and makes electron-builder abort on missing production deps such as `@deepseek-ai/dsh-api-session-controller`.
+**Packaging Pre-requisite Rule**: Before `yarn package:dir` / `package:dev` / `dist:*`, build product plugins (`corepack pnpm --dir ../plugins run build:all` if needed — `dsh-desktop-next` packaging invokes `prepare-local-plugins.mjs` automatically and no longer uses legacy `stage-preset-profile` / `omnimux:stage`) and run `corepack yarn install --immutable` inside `app/` when `node_modules` may be stale: a hollow tree (declared `@deepseek-ai/*` missing from workspace `node_modules`) fails `tsc --emitDeclarationOnly` and makes electron-builder abort on missing production deps such as `@deepseek-ai/dsh-api-session-controller`.
 
 - `deepseek-harness/` is a pinned upstream Git submodule. Never edit files inside it from a desktop feature branch.
 - `dsh-desktop-next/` owns the OmniMux Desktop shell, Profiles and recovery, and adapters for the existing AA bridge and Community Market. Keep its upstream reference and published runtime versions aligned; do not fork the official main frontend. Its product identity lives in `src/product-identity.ts` and must keep the shipped appId and `.omnimux` home so an upgrade stays one application.
 - `dsh-community-fabric/` owns the community interoperability RFC. Until schemas and a reviewed reference adapter exist, it remains a private documentation scaffold and must not declare loadable DSH or package entry points.
 - `dsh-community-market/` owns the active Community Market host/client workspace package (`lib/index.js`, `lib/client.js`, `./contracts`), built and tested alongside `dsh-desktop-next`.
-- The outer repository and all owned packages use the root Yarn release with `nodeLinker: node-modules`.
+- The `app/` desktop workspace and all owned packages inside it use Yarn `4.18.0` with `nodeLinker: node-modules` (the repository root uses pnpm for `plugins/`).
 - The upstream submodule keeps its own pnpm workspace. Run upstream commands through the root `upstream:*` scripts, whose Yarn portable-shell commands enter the submodule before invoking Corepack.
 - Compatibility mode must run the upstream default client without overrides. Advanced presentation belongs to desktop-owned client plugins and may replace documented slots or services through profile composition.
 - Keep graphical application launch explicit. Builds, typechecks, unit tests, and Loader smokes must remain headless-safe.
@@ -54,19 +54,19 @@ For a shared macOS Dev rebuild with NAS recovery, use the [Dev upgrade procedure
 
 This desktop product is one part of the OmniMux client: the whole client ships as this single repository, which contains the desktop shell (`app/`) and the preset OmniMux product plugins (`plugins/`), and talks to the OmniMux Go gateway over `OMNIMUX_BASE_URL`. The DeepSeek Harness upstream is a pinned submodule under `app/deepseek-harness`; never edit it from a feature branch.
 
-- **Public source publication.** This repository carries installers and GitHub Releases. Public source publication is handled by the unified gateway-side publisher as a release-time snapshot — never hand-copy files into a snapshot or widen an export scan allowlist to get a run through.
+- **Public repository.** `omnimux-client` is already the public unified client repository (`app/` and `plugins/`), carrying desktop source, installers, and GitHub Releases; follow the public-repo boundaries in root [../AGENTS.md](../AGENTS.md) and never commit secrets, internal endpoints, or local operator paths.
 
 ## Upstream sync contract
 
-This fork syncs with upstream weekly. Before any merge from `origin/main`, follow the four-tier merge decision ladder (auto-merge / template-resolve / user-confirm / reject) and record every decision in the sync decision log. A merge without a log entry is not done.
+This desktop subtree syncs with upstream weekly. Before any merge from `origin/main`, follow the four-tier merge decision ladder (auto-merge / template-resolve / user-confirm / reject) and record every decision in the sync decision log. A merge without a log entry is not done.
 
 ## Release & R2 Distribution SOP
 
 Distribution assets (macOS arm64/x64 DMGs & Windows x64 NSIS) are hosted in Cloudflare R2 bucket `omnimux-dist` via `https://dl.omnimux.ai`.
 
 - macOS artifact standard: **separate arm64 and x64 DMGs** (`OmniMux-<version>-arm64.dmg` / `OmniMux-<version>-x64.dmg`), each built, signed, notarized, and stapled independently. No universal build is produced.
-- macOS release builds run on a local Mac with the Developer ID keychain: wrap ephemeral release/dev builds with `bash plugins/scripts/worktree.sh run-build <release-build-<ver>|dev-build-<ver>> -- ...` (export final `.dmg`/`.app` outputs outside the worktree before exit so `run-build` auto-removes the clean worktree on success) and run `corepack yarn release:mac:arm64` and `corepack yarn release:mac:x64`, then attach the resulting DMGs to the GitHub Release with `gh release upload v<version> ...`; `.github/workflows/release.yml` builds only the Windows installer.
-- Windows artifact standard: **x64 NSIS Installer** (`OmniMux-<version>-x64-Setup.exe`). Supports silent install `/S` for auto-update and **website / CDN** distribution via `yarn dist:win` (unsigned).
+- macOS release builds run on a local Mac with the Developer ID keychain: wrap ephemeral release/dev builds with `bash plugins/scripts/worktree.sh run-build <release-build-<ver>|dev-build-<ver>> -- ...` (export final `.dmg`/`.app` outputs outside the worktree before exit so `run-build` auto-removes the clean worktree on success) and run `corepack yarn release:mac:arm64` and `corepack yarn release:mac:x64` (or `corepack yarn release:mac:all`), then attach the resulting DMGs to the GitHub Release with `gh release upload v<version> ...`; `.github/workflows/release.yml` builds only the Windows installer.
+- Windows artifact standard: **x64 NSIS Installer** (`OmniMux-<version>-x64-Setup.exe`). In-app auto-updates launch the installer with `--updated --force-run` and show extraction progress (`SetSilent normal` in `dsh-desktop-next/build/installer.nsh`); website / CDN distribution builds use `yarn dist:win` (unsigned).
 - **Current Windows policy**: website-first, Microsoft Store paused (zero extra signing budget). Paid Authenticode / Store resubmission remains optional and only after an explicit paid-signing decision.
 - **Public download page**: primary CTAs MUST point at `https://dl.omnimux.ai/` (not Store, not legacy `dshdesktop.cn`).
 - **Forward-only CDN**: `r2-publish.yml` and `r2-dist-sync.mjs upload` run `verify-version-advance.mjs` first; a candidate version equal to or older than the live `version-<channel>.json` is rejected. Rollback is a forward-fix with a higher version, never a latest re-point to an older build.

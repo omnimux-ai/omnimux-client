@@ -1,6 +1,6 @@
 # Upstream Sync Decision Log
 
-This log records upstream synchronization decisions between OmniMux (`app/`) and upstream `deepseek-ai/deepseek-harness` / `anywhere-labs/dsh-desktop`, following the four-tier merge decision ladder (`auto-merge` / `template-resolve` / `user-confirm` / `reject`) declared in [app/AGENTS.md](../../AGENTS.md).
+This log records upstream synchronization decisions between OmniMux (`app/`) and upstream `deepseek-ai/deepseek-harness` / `anywhere-labs/deepseek-harness-desktop`, following the four-tier merge decision ladder (`auto-merge` / `template-resolve` / `user-confirm` / `reject`) declared in [app/AGENTS.md](../../AGENTS.md).
 
 ---
 

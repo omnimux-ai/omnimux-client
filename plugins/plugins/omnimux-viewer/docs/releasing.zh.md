@@ -1,6 +1,8 @@
 # 发版
 
-> [English](releasing.md) · **中文** · [文档索引](README.zh.md)
+> [English](releasing.md) | **中文** | [文档索引](README.zh.md)
+
+> **原上游历史说明**：本页记录独立 `Crosery/dsh-viewer` 仓库的发版流程；在 `omnimux-client` 单仓内，`omnimux-viewer` 随单仓发布与 R2 插件索引流水线一起分发。
 
 ## 发一个版本
 

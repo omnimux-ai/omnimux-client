@@ -15,11 +15,11 @@ Installed plugins and their dependency trees run locally with the user's permiss
 - Provider commands, scripts, HTML, headers, credentials, and package-manager argv are never accepted from catalog data.
 - Automatic installation requires one valid npm package identity and a valid `dsh.bundle.patch` declaration in the official npm `latest` manifest.
 - Source-provided versions and verification claims are not installation authority.
-- Market package changes use only `desktopPnpm.run(argv)` and run one at a time.
-- The Renderer submits source/item identities for install or an opaque Desktop `bundleId` for uninstall; it never chooses an arbitrary package name at execution time.
-- Installed inventory comes from current Profile direct dependencies, so packages installed by other markets or the DSH CLI are visible. Removable direct dependencies offer uninstall only; Market exposes no enable or disable operation.
-- Market creates no install receipt, install-specific snapshot, retry, cleanup, or rollback. Recovery is owned by Desktop's unified three-slot healthy-start checkpoints.
-- A successful mutation may issue a short-lived one-shot restart grant. Restart remains an explicit user action.
+- Market package changes delegate exclusively to the official upstream `pluginManager` (`installBundle`, `setBundleEnabled`, `removeBundle`, `listBundles`, `listVersions`, `updateBundle`), never arbitrary `desktopPnpm` commands.
+- The Renderer submits source/item identities for install, or a package name validated against `pluginManager.listBundles()` for enable, disable, update, or uninstall; it never chooses an arbitrary package name at execution time.
+- Installed inventory comes from the official plugin manager's bundle list reduced to community plugins, so packages installed by other markets or the DSH CLI are visible and support enable, disable, update, and uninstall.
+- Market creates no install receipt, install-specific snapshot, retry, cleanup, or rollback. Recovery is owned by Desktop's unified healthy-start checkpoints and the manager's own restoration on failed installs/updates.
+- Changes apply live where the Host runs HMR; when the manager reports `restart-required`, the completion notice informs the user instead of issuing a restart grant or restarting automatically.
 - **Open DSH Terminal** carries an empty body and only opens Desktop's terminal; it never pastes or executes a displayed command.
 
 These rules constrain authority and identity. They do not make a third-party plugin safe.

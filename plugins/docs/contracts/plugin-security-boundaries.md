@@ -56,6 +56,6 @@ updated: "2026-12-24"
 
 ## 已知存量差距与收敛方向
 
-- **共享 SSRF 模块已抽离，历史手写路径待持续收敛**：核心 SSRF、IPv6 严格白名单、DNS IP 固定与 `allowSyntheticProxy` 受控代理例外已收敛至共享模块 `plugins/packages/host-kit/src/ssrf.js`，并由 `omnimux`、`omnimux-assets`、`omnimux-social` 与 `omnimux-video` 等消费；`plugins/plugins/omnimux-inspiration/src/downloader.js`、`plugins/plugins/omnimux-inspiration/src/scraper-fallback.js`、`plugins/plugins/omnimux-workflow/src/workflow/videoExtraction/urlGuard.ts`、`plugins/plugins/omnimux/src/media/stt-audio.js` 及 `app/dsh-desktop-next/src/upstream-family/file-actions.ts` 已完成单点安全补齐，但部分历史路径仍保留本地手写校验或固定连接工具，后续应继续收敛至共享模块。
+- **共享 SSRF 模块已抽离，历史手写路径待持续收敛**：核心 SSRF、IPv6 严格白名单、DNS IP 固定与 `allowSyntheticProxy` 受控代理例外已收敛至共享模块 `plugins/packages/host-kit/src/ssrf.js`，并由 `omnimux`（含 `source-loader.js` 及其上层 `media/stt-audio.js`）、`omnimux-assets`、`omnimux-social` 与 `omnimux-video` 等消费；`plugins/plugins/omnimux-inspiration/src/downloader.js`、`plugins/plugins/omnimux-inspiration/src/scraper-fallback.js`、`plugins/plugins/omnimux-workflow/src/workflow/videoExtraction/urlGuard.ts` 及 `app/dsh-desktop-next/src/upstream-family/file-actions.ts` 已完成单点安全补齐，但部分历史路径仍保留本地手写校验或固定连接工具，后续应继续收敛至共享模块。
 - **静态门禁**：`node scripts/workspace-check.mjs --check` 读取 Git 索引，拒绝指向仓外的已跟踪软链和真实操作者家目录路径（macOS、Linux、Windows）。新增文件或改动在暂存后纳入检查。
 - **路由检查范围**：门禁检查插件 `src/` 中直接调用 `webServer.register` 的生产源码。路由对象需明确给出 `auth`（三种固定策略或同步策略回调），并把可能覆盖它的展开写在前面。浏览器配对使用路由工厂，门禁同时核对工厂实际返回的描述对象。回调授权条件、路由别名与处理器中的 `connection.requestRejection` 由评审和回归测试核对。

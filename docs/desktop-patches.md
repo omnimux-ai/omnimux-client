@@ -1,6 +1,6 @@
 # 桌面补丁登记（Desktop Patches）
 
-本文件是 OmniMux 客户端桌面壳本地补丁的唯一登记表。每次升级 dsh（`dsh-version.json` 的 commit 变化）或升级桌面壳后，先运行：
+本文件登记由 `scripts/desktop-patch-audit.mjs` 持续审计的 OmniMux 桌面壳本地补丁（`DP-xxx`）。`app/patches/` 中其余上游继承或专项补丁清单以 `app/package.json` 的 `resolutions` 与 [upstream-sync-log.md](../app/docs/contracts/upstream-sync-log.md) 为准。每次升级 dsh（`dsh-version.json` 的 commit 变化）或升级桌面壳后，先运行：
 
 ```bash
 node scripts/desktop-patch-audit.mjs
@@ -34,7 +34,7 @@ node scripts/desktop-patch-audit.mjs
 
 > 已退役记录：
 > - `DP-003`（`plugins/plugins/omnimux/src/client/conversation-box.js` 的收起态 conversation header `padding-left: !important`）已随 `DSH 0.2.2-rc.5`（`9c2670d3bce5275e0d1610272958121af87787bb`）正式退役——上游 `AppFrame` 与 `ConversationRoot` 已原生发布并消费 `--dsh-frame-leading-clearance`（macOS 窗口态 `160px` / 全屏态 `84px`）。
-> - `DP-006`（`app/patches/dsh-skill-filesystem@0.2.1-rc.3.patch`，隔离 `0.2.1-rc.3` 技能目录权限错误）已随旧版桌面壳 `app/dsh-plugin-desktop/` 与 `0.2.1-rc.3` 运行时物理移除而正式退役；`dsh-desktop-next`（`0.2.2-rc.5`）的等价修复继续由 `DP-005` 承担。
+> - `DP-006`（`app/patches/dsh-skill-filesystem@0.2.1-rc.3.patch`，隔离 `0.2.1-rc.3` 技能目录权限错误）已随旧版桌面壳 `app/dsh-plugin-desktop/` 与 `0.2.1-rc.3` 运行时物理移除而正式退役；`dsh-desktop-next`（当前 `0.3.0-rc.4`）的等价修复继续由 `DP-005` 承担。
 
 ## 升级流程
 

@@ -15,11 +15,11 @@
 - 不接受目录数据提供的命令、脚本、HTML、header、凭据或 package-manager argv。
 - 自动安装要求唯一合法的 npm package 身份，并要求 npm 官方 `latest` manifest 声明合法的 `dsh.bundle.patch`。
 - 来源提供的版本和验证结论不构成安装权限。
-- Market package 修改只使用 `desktopPnpm.run(argv)`，同一时间只执行一个。
-- Renderer 在安装时提交来源/条目身份，在卸载时提交 Desktop 返回的不透明 `bundleId`；执行时不能自行选择任意 package name。
-- 已安装清单来自当前 Profile 的直接依赖，因此其他市场或 DSH CLI 安装的 package 也会显示。可移除的直接依赖只提供卸载；Market 不暴露启用或禁用操作。
-- Market 不创建安装 receipt、安装专用快照、重试、清理或回滚。恢复统一由 Desktop 的三个健康启动 checkpoint 槽位负责。
-- 修改成功后可以签发短时、一次性重启许可，但重启始终需要用户明确操作。
+- Market package 修改仅委托给官方上游 `pluginManager`（`installBundle`、`setBundleEnabled`、`removeBundle`、`listBundles`、`listVersions`、`updateBundle`），不执行任意 `desktopPnpm` 命令。
+- Renderer 在安装时提交来源/条目身份，在启用、停用、更新或卸载时提交经 `pluginManager.listBundles()` 校验的 package name；执行时不能自行选择任意 package name。
+- 已安装清单来自官方插件管理器的 bundle 列表（仅保留社区插件），因此其他市场或 DSH CLI 安装的插件同样可见，并支持启用、停用、更新和卸载。
+- Market 不创建安装 receipt、安装专用快照、重试、清理或回滚。恢复由 Desktop 的健康启动 checkpoint 与管理器自身在安装/更新失败时的恢复逻辑负责。
+- Host 运行 HMR 时变更实时生效；管理器报告 `restart-required` 时仅在完成提示中说明，不签发重启许可也不会自动重启。
 - **打开 DSH 终端**使用空 body，只负责打开 Desktop 终端，不会粘贴或执行界面中的命令。
 
 这些规则限制操作权限和 package 身份，但不能让第三方插件变得安全。

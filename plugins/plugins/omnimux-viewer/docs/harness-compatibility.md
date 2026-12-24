@@ -1,10 +1,12 @@
 # Harness compatibility
 
-> **English** · [中文](harness-compatibility.zh.md) · [Docs index](README.md)
+> **English** | [中文](harness-compatibility.zh.md) | [Docs index](README.md)
 
 ## What this plugin supports
 
-Built and tested against the newest **coherent** harness train: `next`, currently `0.1.1-rc.2`. "Coherent" is the operative word — a train counts only when every package this plugin needs is published on it.
+Inside `omnimux-client`, this plugin targets the pinned DSH `0.3.0-rc.4` baseline. Current `package.json` `peerDependencies` cover `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.1-rc.0 <0.1.2-0 || >=0.2.1-rc.3 <0.3.0-0 || >=0.2.2-rc.5 <0.3.0-0 || >=0.2.3-alpha.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0` (with `@deepseek-ai/cordis` `^4.0.2 || ~4.2.0-alpha.1 || ~4.2.0-alpha.4` and `@deepseek-ai/schemastery` `^3.18.5 || ^3.20.0-alpha.1`).
+
+The notes below preserve the original upstream `0.1.x` / `0.2.x` transition rationale. "Coherent" is the operative word — a train counts only when every package this plugin needs is published on it.
 
 The peer range now admits **two** generations at once. This plugin's own range is `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.1-rc.0 <0.1.2-0 || >=0.2.1-rc.3 <0.3.0-0` — the original per-tuple branches are kept verbatim and one `>=0.2.1-rc.3 <0.3.0-0` branch is appended. The second branch is written as its own tuple because npm does not open `includePrerelease`: a single `>=0.1.5-rc.3 <0.3.0-0` range silently excludes `0.2.1-rc.3` (see "The prerelease trap" below). The 0.2.x runtime work has since landed in the same source: the settings section is the plugin's own `Config` projected by the harness's settings service (the helpers the 0.1.x generation exported are gone), and durable reads go through the session-scoped service. The peer range says "the host may be either", and both are exercised.
 
@@ -31,7 +33,7 @@ The harness is on a prerelease train, so getting this wrong means every user hit
 
 ## When the drift job opens an issue
 
-`.github/workflows/harness-compat.yml` runs weekly against the `next` and `alpha` tags: it repoints every harness devDependency at whatever that tag resolves to, installs, typechecks and tests. A failure is the signal, not an accident, so it opens an issue labelled `upstream-drift`.
+(Upstream's standalone `.github/workflows/harness-compat.yml` workflow is not present in this monorepo; compatibility is gated by `omnimux-client` workspace checks.)
 
 Work it in this order:
 

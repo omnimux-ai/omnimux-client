@@ -5,7 +5,7 @@ type: "contract"
 status: "living"
 authority: "L1"
 date: "2026-11-21"
-updated: "2026-11-29"
+updated: "2026-12-24"
 ---
 
 # OpenReel 剪辑工坊引入契约
@@ -24,7 +24,7 @@ Clip 路由保存在编辑器内部。构建脚本将导入的样式限定在 `.
 
 画布合成通过宿主预约版本化 MP4，用浏览器支持的编码选项保留 seek 和 truncate，再上传原始字节。宿主校验并保存成片后按固定画布绑定提交下游。手工和 Agent 共用导出世代与任务顺序。手工导出可显式取消上传和 Host 任务，退出 Portal 后已预约的任务可继续。旧 `/save-export` 继续服务兼容调用。独立剪辑工坊提供各编码器支持的文件导出选项。[阶段 2 的 MP4 契约](clip-live-control.md#mp4-与画布提交)
 
-供应商请求、密钥和模型路由由执行中心负责。OmniMux 宿主禁用上游浏览器剪辑对话、自备密钥直连、第三方生成提交与轮询，以及外部协作邀请和房间。旧设置迁移移除连接字段，旧生成占位素材按 Host `mediaResolver` 恢复，缺少源文件时在画布模式优先通过薄注入打开 OmniMux 画布同步与重连面板（`CanvasRelinkDialog.tsx`，复用 `dsh-ui-kit` 与语义 Token），替换缩短素材时由 `media-slice.ts` 收敛引用片段的入出点；`media-import-service.ts` 在 `mediabunny` 已读出音频轨数且本地/内存无快探测时跳过冷拉取远端 `ffmpeg-core.wasm` 的二次音轨计数；`separate-audio.ts` 通过 `extract-audio-stream.ts` 优先使用 `mediabunny` 对容器切片流式探测并无损重封装抽轨（含 `edts` 负起始时间戳归一化与 `MediaBunnyEngine`/`clipVault.js` `audio/mp4` 支持），避免冷拉取 `ffmpeg-core.wasm` 与同步阻塞全长波形生成；`ffmpeg-fallback.ts` 为核心文件下载实施 20s 单次超时保护，`audio-engine.ts`、`load-audio-buffer.ts` 与 `native-analyze.ts` 优先走 `decodeAudioBufferStreaming`；`clip-slice.ts` 与 `ClipContextMenu.tsx` 暴露响应式 `separatingClipIds`、接入 `backgroundTasks` 并在分离期间禁用菜单项与展示简体中文状态/报错；`store-helpers.ts`（`syncOverlayEnginesFromProject`）与 `native-export.ts` 通过 `src/client/live/speed-sync.ts`（`syncSpeedEngineForProject`）在工程载入、撤销/重做及渲染导出前统一回填 `speedKeyframes`、`freezeFrames` 与 `pitchCorrection`，修复变速曲线在重载与导出时的丢失问题。独立工坊继续保留本地目录重连回退。现有本地编辑、浏览器端媒体处理和宿主 Clip 工具继续通过原入口工作。
+供应商请求、密钥和模型路由由执行中心负责。OmniMux 宿主禁用上游浏览器剪辑对话、自备密钥直连、第三方生成提交与轮询，以及外部协作邀请和房间。旧设置迁移移除连接字段，旧生成占位素材按 Host `mediaResolver` 恢复，缺少源文件时在画布模式优先通过薄注入打开 OmniMux 画布同步与重连面板（`CanvasRelinkDialog.tsx`，复用 `dsh-ui-kit` 与语义 Token），替换缩短素材时由 `media-slice.ts` 收敛引用片段的入出点；`media-import-service.ts` 在 `mediabunny` 已读出音频轨数且本地/内存无快探测时跳过冷拉取远端 `ffmpeg-core.wasm` 的二次音轨计数；`separate-audio.ts` 通过 `extract-audio-stream.ts` 优先使用 `mediabunny` 对容器切片流式探测并无损重封装抽轨（含 `edts` 负起始时间戳归一化与 `MediaBunnyEngine`/`clipVault.js` `audio/mp4` 支持），避免冷拉取 `ffmpeg-core.wasm` 与同步阻塞全长波形生成；`ffmpeg-fallback.ts` 为核心文件下载实施 20s 单次超时保护，`audio-engine.ts`、`load-audio-buffer.ts` 与 `native-analyze.ts` 优先走 `decodeAudioBufferStreaming`；`clip-slice.ts` 与 `ClipContextMenu.tsx` 暴露响应式 `separatingClipIds`、接入 `backgroundTasks` 并在分离期间禁用菜单项与展示简体中文状态/报错；`store-helpers.ts`（`syncOverlayEnginesFromProject`）与 `native-export.ts` 通过 `src/client/live/speed-sync.ts`（`syncSpeedEngineForProject`）在工程载入、撤销/重做及渲染导出前统一回填 `speedKeyframes`、`freezeFrames` 与 `pitchCorrection`，修复变速曲线在重载与导出时的丢失问题。独立工坊继续保留本地目录重连回退。现有本地编辑、浏览器端媒体处理和宿主 Clip 工具继续通过原入口工作。近期局部兼容性补丁还包括：紧凑预览工具条裁切与标记防重叠（`#1124`，`Timeline.tsx`、`MarkerIndicator.tsx`、`marker-layout.ts`、`editor-responsive.css`）、WebGPU 多层预览覆盖/缩放与顺序播放解码（`#1127`，`webgpu-renderer-impl.ts`、`playback-frame-cursor.ts`、`renderer-resize.ts`）、播完后重播自动回到起点（`#1144`，`master-timeline-clock.ts`、`playback-controller.ts`、`playback-bridge.ts`、`playback-loop.ts`），以及原生播放按精确轨道顺序合成与图像租约管理（`#1170`，`Preview.tsx`、`bitmap-cache.ts`、`native-image-lease.ts`、`native-layer-order.ts`）。
 
 ## 3. Vendor 根
 
@@ -39,7 +39,7 @@ Clip 路由保存在编辑器内部。构建脚本将导入的样式限定在 `.
 1. **布局壳层 (`EditorInterface.tsx`、`tour/useTour.ts`)**：订阅 `useClipUiMode()`，在 `!compact && isSimple` 时将左抽屉四项导航横置于 38px 顶部栏并支持折叠、无选区自动折叠右侧属性栏、隐藏底栏 (`data-clip-pro-only="true"`)，同时向 `registerSimpleModeStores` 注册实时 store 以便从 `pro` 切回 `simple` 时收敛状态（切模式不卸载 `<OpenReelApp />`）；`tour/useTour.ts` (`shouldAutoStartTour`) 在 `uiMode === "simple"` 时跳过自动弹出被动引导弹窗。
 2. **顶栏 (`Toolbar.tsx`)**：外置 `<ClipDrawerToggle />`，给仅专业菜单/切换器/规格/队列/备份打上 `data-clip-pro-only="true"` 与 `.openreel-toolbar-brand-block`，并在右段 `<EditorExportControl>` 前接入 `<ClipModeToggle />`（严格保持画布导出与纯文本退出按钮契约）。
 3. **左侧导航 (`EditorActionRail.tsx`)**：按 `SIMPLE_RAIL_SECTIONS` 为四项核心分区（`media` / `text` / `recipes` / `versions`）渲染 `.clip-rail-label` 并加 `data-clip-section`，其余分区打 `data-clip-pro-only="true"`。
-4. **预览监看 (`Preview.tsx`、`PreviewTransportControls.tsx`、`preview/ProgramMonitorOverlays.tsx`)**：隐藏扩展头部栏、技术信息条、逐帧/出入点、循环钮与虚假色叠加触发器 (`data-clip-pro-only="true"`)。
+4. **预览监看 (`Preview.tsx`、`PreviewTransportControls.tsx`、`preview/ProgramMonitorOverlays.tsx`)**：隐藏扩展头部栏、技术信息条、逐帧/出入点、循环钮与虚假色叠加触发器 (`data-clip-pro-only="true"`)，并通过 `useClipUiMode()` 在 `ProOnlyDroppedFrameIndicator` 中仅于专业模式渲染掉帧指示。
 5. **时间轴、素材与属性 (`Timeline.tsx`、`timeline/TrackHeader.tsx`、`AssetsPanel.tsx`、`InspectorPanel.tsx`、`inspector/shell/InspectorClipHeader.tsx`)**：时间轴保留 6 项核心操作并将扩展工具/序列Tab/声道表标记为 `data-clip-pro-only`；轨道头隐藏常驻轨道名称（保留右键重命名输入框与行 `aria-label`），为视频轨与音频轨统一提供图标化显隐/静音及带安全确认的删除按钮；素材面板在 `missingAssetsCount === 0` 时折叠顶部排序/代理/序列区、存在断链时继续透出重连；属性面板接入 `<SimpleInspectorCloseButton />` 与 `<SimpleInspectorFooter />`。
 
 上游同步核对命令：`corepack pnpm --dir plugins --filter omnimux-clip test`、`corepack pnpm --dir plugins run verify:dsw-tokens`、`node scripts/workspace-check.mjs --check`。

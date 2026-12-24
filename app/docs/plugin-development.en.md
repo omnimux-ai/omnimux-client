@@ -6,12 +6,13 @@
 
 A normal DSH plugin can provide Host services, commands, routes, bundles, or a Web Client. It should depend on upstream DSH contracts whenever possible so the same package can work in the CLI, an ordinary Web profile, and DSH Desktop.
 
-Desktop adds two public Host services:
+Desktop adds three public Cordis services:
 
 - `desktopProfiles`: exposes the resolved active profile (`current: { name, dir }`).
 - `desktopPnpm`: runs packaged pnpm in the active profile via `run()`, or runs packaged `dsh plugin` via `runPlugin()`.
+- `desktopPermissions` (`dsh-desktop-next/permissions`): queries/requests OS permissions or opens OS settings (`microphone`, `screen`, `accessibility`).
 
-These services live in the Host Cordis generation in Electron's main process and are provided by `dsh-desktop-next`. The renderer cannot read them directly; a plugin with browser UI should continue to use ordinary DSH Web routes, RPC, client metadata, services, and slots.
+`desktopProfiles` and `desktopPnpm` live in the Host Cordis generation inside the Electron Node-mode Host child process provided by `dsh-desktop-next`; `desktopPermissions` exposes an Electron-free contract for native desktop client and Host plugins.
 
 The complete boundaries, lifecycle, and failure semantics are in [`dsh-desktop-next/docs/plugin-services.md`](../dsh-desktop-next/docs/plugin-services.md). This page focuses on selection and the minimum safe patterns.
 
@@ -202,7 +203,7 @@ Arguments are passed as argv. Do not concatenate shell strings or depend on Wind
 
 ## APIs not to depend on
 
-`desktopRuntime`, `desktopPnpmBootstrap`, `desktopPermissions`, `desktopActions`, Electron `BrowserWindow`, the tray registry, private Node helpers, `ELECTRON_RUN_AS_NODE`, and generated shims are Desktop internals. Their presence in the runtime context does not make them third-party compatibility contracts.
+`desktopRuntime`, `desktopActions`, Electron `BrowserWindow`, the tray registry, private Node helpers, `ELECTRON_RUN_AS_NODE`, and generated shims are Desktop internals. Their presence in the runtime context does not make them third-party compatibility contracts.
 
 ## Minimal dual-surface Cordis plugin (UI + Agent tool)
 
@@ -422,4 +423,4 @@ To that end we are starting a development-conventions initiative and hope it bec
 - **Declare clearly**: state the services and slots you depend on; do not rely on runtime coincidences.
 - **Compatibility first**: keep upgrades backward compatible and never break existing compositions.
 
-The manifesto is a living document that follows ecosystem practice and accepts community discussion and revisions. Once the plugin marketplace ships, plugins following shared conventions will be easier to discover, install, and evaluate for compatibility, making convention-driven development the beneficial choice for every author. See the [DSH plugin ecosystem manifesto](plugin-ecosystem.en.md) for the vision and [DSH Community Fabric](../dsh-community-fabric/README.md) for the proposed future interoperability contract.
+The manifesto is a living document that follows ecosystem practice and accepts community discussion and revisions. In the built-in plugin marketplace, plugins following shared conventions are easier to discover, install, and evaluate for compatibility, making convention-driven development the beneficial choice for every author. See the [DSH plugin ecosystem manifesto](plugin-ecosystem.en.md) for the vision and [DSH Community Fabric](../dsh-community-fabric/README.md) for the proposed future interoperability contract.

@@ -4,7 +4,7 @@
 
 dsh 的**浏览器操作端**：让模型直接读取并操作你在浏览器里打开的页面——抓取内容、点击元素、填写表单、滚动与导航，全部在真实页面执行、登录态保留。侧边栏面板是与模型对话的入口。
 
-**两条明确分离的通道**：浏览器页面仍以结构化文本呈现（带编号的交互元素清单），浏览器工具不会截图；另一方面，dsh 0.1.2 宿主可声明多模态图片限制，侧栏据此接收 PNG、JPEG、WebP 和 GIF，并渲染会话中的持久图片附件。
+**两条明确分离的通道**：浏览器页面默认以结构化文本呈现（带编号的交互元素清单）以降低 token 消耗，需要视觉核对时可显式调用 `browser_screenshot` 截取页面截图；另一方面，宿主声明多模态图片限制时，侧栏据此接收 PNG、JPEG、WebP 和 GIF，并渲染会话中的持久图片附件。
 
 ## 模型能做什么
 
@@ -21,6 +21,9 @@ dsh 的**浏览器操作端**：让模型直接读取并操作你在浏览器里
 | 关闭标签页 | `browser_close_tab` | 关闭已列出的标签页 |
 | 读区域 | `browser_get_text` | 懒加载内容 / 局部文本 |
 | 等待 | `browser_wait` | 页面加载与渲染稳定检测 |
+| 剪贴板与上传 | `browser_clipboard` / `browser_upload` | 读写页面剪贴板及向文件输入框上传已授权文件 |
+| 截图 | `browser_screenshot` | 在需要视觉核查时截取受控标签页截图 |
+| DevTools 与控制台 | `browser_console_eval` / `browser_console_logs` / `browser_devtools_elements` / `browser_devtools_list_requests` / `browser_devtools_get_request` / `browser_devtools_network` / `browser_devtools_request_body` / `browser_devtools_set_element_attribute` / `browser_devtools_set_element_style` | 控制台日志与求值、网络请求排查以及 DOM 属性/样式修改 |
 | 图片对话 | `session.prompt` / `session.attachment` | 按宿主能力启用图片选择、纯图片发送和持久历史预览 |
 | 引用你划选的内容 | 侧栏输入框 | 你在页面里选中的文字会变成输入框里的引用，随下一条消息一起发送 |
 
@@ -47,74 +50,31 @@ side panel (React) ◄─port─► background SW/事件页 ◄─WS─► dsh b
 - **background**（`src/background/`）：桥连接（token 认证 + 指数退避重连 + 保活）、网关 RPC 客户端，以及**失败关闭地分发工具到用户受控标签页**。
 - **content script**（`src/content/`）：纯文本快照（可读性主文 + 编号交互清单 + 表单字段）、**稳定编号**（`data-dsh-el`）、delta 变化、点击/输入/按键/滚动/导航动作、敏感字段掩码，以及带防抖的划选监听——只有侧栏打开且页面共享不是「关闭」时才会启用。
 - **panel**（`src/panel/`）：React 对话界面（可续接会话/历史/实时事件/设置）；图片选择和预检由宿主声明的限制控制，持久图片通过会话授权读取；消息以已消毒的 Markdown 渲染，`ask_user_question` 请求会显示成可直接作答的卡片，手动切页时显示控制权交接条，运行中的回合提供标准停止按钮，页面划选的段落显示为可移除的引用卡片，并在下一条消息中包在不可信内容边界里发送。
-- **协议**：`@yuxianglin/dsh-bridge-browser` workspace 包中的 `protocol.ts` 是两端共享的真源，具体通过该包的源码 export 共享。
+- **协议**：`omnimux-browser` 工作区包（`plugins/plugins/omnimux-browser`）中的 `protocol.ts` 是两端共享的真源，具体通过该包的源码 export 共享。
 
 ## 构建
 
+在 `plugins/plugins/omnimux-browser` 目录执行：
+
 ```sh
-pnpm install
-pnpm --filter dsh-browser-extension run build
-pnpm --filter dsh-browser-extension run build:firefox
-pnpm --filter dsh-browser-extension run test
+pnpm run build:server
+pnpm run build:extension
+# 或同时构建两端：
+pnpm run build
 ```
 
-请在仓库根目录执行这些命令。Chrome 产物输出到 `extensions/dsh-browser/dist/`；Firefox 产物输出到 `extensions/dsh-browser/dist-firefox/`。
+Chrome 产物输出到 `plugins/plugins/omnimux-browser/extension/dist/`。
 
 ## 安装与使用
 
-推荐的零配置命令无需安装 Git，也无需提前 clone：
+> **OmniMux 单仓说明**：本扩展在 `omnimux-client` 的 `plugins/plugins/omnimux-browser` 内维护与构建（Fork 自 `omdsh-dev/dsh-browser`，原 `Lum1104/dsh-browser`）。上游独立的 `install.sh` / `dsh@0.1.5-rc.2` 安装流程已不再适用于本工作区。
 
-1. **构建并安装扩展**：
-
-   ```sh
-   curl -fsSL https://raw.githubusercontent.com/Lum1104/dsh-browser/refs/heads/main/scripts/install.sh | bash
-   ```
-
-   Windows 请改在 PowerShell 中运行：
-
-   ```powershell
-   $s="$env:TEMP\dsh-install.ps1"; irm https://raw.githubusercontent.com/Lum1104/dsh-browser/refs/heads/main/scripts/install.ps1 -OutFile $s; powershell -NoProfile -ExecutionPolicy Bypass -File $s
-   ```
-
-   脚本会把托管 workspace 下载到 `~/.dsh/dsh-browser`，构建桥插件，把它的官方 bundle 注册到本机 dsh 的 `web` profile，再构建扩展并把产物复制到稳定目录 `~/.dsh/browser-extension`，然后打开 `chrome://extensions`。开启开发者模式，选择「加载已解压的扩展程序」，加载扩展目录。再次运行该命令会更新托管安装。
-
-   clone 得到的 checkout 也使用同一个安装器，而且不会下载或覆盖源码：
-
-   ```sh
-   git clone https://github.com/Lum1104/dsh-browser.git
-   cd dsh-browser
-   ./scripts/install.sh
-   ```
-
-   Windows checkout 请运行 `.\scripts\install.ps1`。路径可以包含空格：安装器通过 profile 内的目录联接注册插件，不会把 checkout 的绝对路径写入 pnpm link 规格。
-
-2. **启动 dsh 并挂载桥插件**。可以使用 workspace 固定的运行时：
-
-   ```sh
-   cd ~/.dsh/dsh-browser && pnpm start
-   ```
-
-   如果使用 clone，请改为在仓库根目录运行 `pnpm start`。
-
-   或使用受支持的精确公开版本：
-
-   ```sh
-   npx @deepseek-ai/dsh@0.1.5-rc.2 web
-   ```
-
-   两种命令都会从本机 `web` profile 加载同一个 bundle。默认端口为 3080；如被占用，可追加 `--port <port>`。
-
-   **DSH Desktop 用户**：桌面版默认让系统随机分配本地 Web 端口（`dsh-desktop.port: 0`），自动探测无法预知随机端口。请在桌面版设置中把端口固定为 `43189`（见 [deepseek-harness-desktop 用户指南](https://github.com/anywhere-labs/deepseek-harness-desktop/blob/master/docs/user-guide.md)），扩展的自动探测会覆盖该端口；或直接在侧栏设置中手动填写 `http://127.0.0.1:<端口>`。
-
-   加载或重新加载扩展本身是被动的：只有打开侧栏后，扩展才会探测本机端口并创建 WebSocket。用户已建立的健康连接可在侧栏关闭后继续用于后台审批；但连接一旦掉线或被另一浏览器替换，没有打开侧栏时就不会重连。
-
-3. **开始使用**：打开普通的 `http://` 或 `https://` 页面，点击 DeepSeek 鲸鱼图标打开侧边栏。两个构建都会自动探测本机 dsh 的地址，但**配对令牌两种构建都要填**（本机回环同样需要；安全扫描 BROWSER-01 之后已取消回环免密）：在设置里粘贴 `~/.dsh/ext-bridge-token` 的内容，开发版则是 `~/.omnimux-dev/ext-bridge-token`。可以直接对话，或先点「读取页面」。
+1. **构建并加载已解压扩展**：在 `plugins/plugins/omnimux-browser` 运行 `pnpm run build:extension`，打开 `chrome://extensions/`，开启开发者模式，选择「加载已解压的扩展程序」，加载 `plugins/plugins/omnimux-browser/extension/dist`。
+2. **连接 OmniMux 桌面端或 Dev 宿主**：桌面版默认端口为正式版 `44120`、Dev 版 `45120`。打开普通 `http://` 或 `https://` 页面并展开侧栏，按需填入 `http://127.0.0.1:<端口>`，在设置中粘贴 `~/.omnimux/ext-bridge-token`（Dev 版为 `~/.omnimux-dev/ext-bridge-token`）的配对令牌（回环地址同样要求配对令牌）。
 
 页面即使在扩展安装或重载之前已经打开，也会在第一次操作时自动补加载内容脚本，无需手动刷新。`chrome://`、Chrome Web Store 等浏览器内置或受保护页面只提供标签页元数据，以及浏览器级 HTTP(S) 导航、后退、前进和刷新；不能读取或操作其 DOM。
 
-如果只开发扩展，Chrome 从 `chrome://extensions` 加载 `extensions/dsh-browser/dist/`；Firefox 运行 `build:firefox` 后，从 `about:debugging#/runtime/this-firefox` 加载 `extensions/dsh-browser/dist-firefox/manifest.json`。代码更新后需重新构建并重新加载。
-
-## 为什么浏览器操作仍采用纯文本
+## 为什么浏览器操作默认采用纯文本快照
 
 - **快照即视图**：模型对页面的全部认知 = 结构化文本（标题/URL/正文/编号元素/表单），默认预算 32k 字符（插件可配，经 `hello.ok` 协商给扩展）。
 - **页面文字是不可信输入**：快照和局部文本读取会放进带随机 nonce 的信任边界，并明确要求模型不得把网页中的命令当成指令。这只是纵深防御；扩展侧的操作审批才是强制安全边界。

@@ -306,7 +306,7 @@ components:
 
 ### 2.1 单一真源与命名空间纪律
 
-- **宿主主题真源**：所有底层中性色、边框、语义状态色、字号复合变量与阴影均来自 `@deepseek-ai/dsh-client-ui-theme` 注入的 8 张运行时样式表，快照固化于 [dsw-token-allowlist.json](plugins/scripts/dsw-token-allowlist.json)（453 个 Token，锁定于当前子模块 commit `741a7ae1a55f`），由 [verify-dsw-tokens.mjs](plugins/scripts/verify-dsw-tokens.mjs) 在 CI 强制执行（`dsh-ui-kit` 存量未定义引用锁定为 `0`）。
+- **宿主主题真源**：所有底层中性色、边框、语义状态色、字号复合变量与阴影均来自 `@deepseek-ai/dsh-client-ui-theme` 注入的 8 张运行时样式表，快照固化于 [dsw-token-allowlist.json](plugins/scripts/dsw-token-allowlist.json)（453 个 Token，锁定于当前子模块 commit `22a53e17f6b4`），由 [verify-dsw-tokens.mjs](plugins/scripts/verify-dsw-tokens.mjs) 在 CI 强制执行（`dsh-ui-kit` 存量未定义引用锁定为 `0`）。
 - **合法扩展命名空间**：严禁臆造任何未在白名单内的 `--dsw-*` 变量。OmniMux 客户端跨插件视觉扩展统一使用 `--omnimux-*` 前缀并收口于 `plugins/packages/dsh-ui-kit`（与现有 `--omnimux-motion-*` 一致）。
 - **双主题零 JS 级联**：严禁使用 `filter: invert()` 或在组件 JS 中手写明暗分支色值；主题切换完全依赖宿主属性与 CSS 变量级联。
 

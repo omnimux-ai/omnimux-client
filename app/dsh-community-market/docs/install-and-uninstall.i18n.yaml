@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record. Both languages carry equal authority.
 # Update both files and record their Git blob hashes after editing either side.
-install-and-uninstall.md: 172ed69db548ff62bb78805ac3bdef082b7c55a0
-install-and-uninstall.zh.md: f8062e0092e77697b64e44df4506d8222b909c1c
+install-and-uninstall.md: 889b02ec4f303c7dc8022471e1802d39421b89a1
+install-and-uninstall.zh.md: 80a9ac9e617c8306626ab4532f5562b1e344ef24

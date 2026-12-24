@@ -128,8 +128,14 @@ const SUBDIR_NAMING_RULES = {
 const FORBIDDEN_TERMS = [
   {
     regex: /(?<![\w\d])(?:API\s*)?网关(?![\w\d])/g,
-    desc: '违禁词："网关" (执行中枢规范要求使用"执行中枢 (Hub)"，见 docs/contracts/hub.md)',
-    exemptFiles: ['docs/contracts/hub.md']
+    desc: '违禁词："网关" (执行中枢规范要求使用"执行中枢 (Hub)"，见 plugins/omnimux/AGENTS.md)',
+    // 以下跨仓契约中的「网关」专指上游服务端仓库 omnimux-gateway，非客户端执行中枢别名。
+    exemptFiles: [
+      'docs/contracts/canvas-generation.md',
+      'docs/contracts/cross-repo-skill-governance.md',
+      'docs/contracts/plugin-agent-tools-inventory.md',
+      'docs/contracts/session-share-og-contract.md'
+    ]
   }
 ]
 

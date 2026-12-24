@@ -1,10 +1,12 @@
 # Harness 版本兼容
 
-> [English](harness-compatibility.md) · **中文** · [文档索引](README.zh.md)
+> [English](harness-compatibility.md) | **中文** | [文档索引](README.zh.md)
 
 ## 本插件支持到哪
 
-构建与测试针对当前唯一**完整**的 harness 序列：`next`，目前是 `0.1.1-rc.2`。「完整」是关键词——一条序列只有在本插件需要的每个包都发布到它上面时才算数。
+在 `omnimux-client` 单仓中，本插件面向锁定的 DSH `0.3.0-rc.4` 基线。当前 `package.json` 的 `peerDependencies` 覆盖 `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.1-rc.0 <0.1.2-0 || >=0.2.1-rc.3 <0.3.0-0 || >=0.2.2-rc.5 <0.3.0-0 || >=0.2.3-alpha.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0`（`@deepseek-ai/cordis` 为 `^4.0.2 || ~4.2.0-alpha.1 || ~4.2.0-alpha.4`，`@deepseek-ai/schemastery` 为 `^3.18.5 || ^3.20.0-alpha.1`）。
+
+以下保留原上游 `0.1.x` / `0.2.x` 世代兼容演进说明。「完整」是关键词——一条序列只有在本插件需要的每个包都发布到它上面时才算数。
 
 peer 范围现在**同时容纳两代**。本插件自己的范围是 `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.1-rc.0 <0.1.2-0 || >=0.2.1-rc.3 <0.3.0-0`——原有各 tuple 分支逐字保留，只在末尾追加一条 `>=0.2.1-rc.3 <0.3.0-0`。第二个分支必须按元组单独写：npm 不开 `includePrerelease`，单写 `>=0.1.5-rc.3 <0.3.0-0` 会静默排除 `0.2.1-rc.3`（见下面「预发布陷阱」）。0.2.x 上的运行时改造已在同一份源码里落地：配置席就是插件自己的 `Config`，由 harness 的设置服务投影（0.1.x 导出的那两个 helper 已经没了）；持久读取走会话作用域的服务。这条范围说的是「宿主可以是两代之一」，两代都跑过。
 
@@ -31,7 +33,7 @@ harness 正处在预发布序列上，这里写错就意味着每个用户都撞
 
 ## 漂移 job 开了 issue 之后
 
-`.github/workflows/harness-compat.yml` 每周对 `next` 和 `alpha` 两条 tag 跑一遍：把所有 harness devDependency 重新指向该 tag 当前解析到的版本，安装、typecheck、测试。**失败就是信号本身**，不是意外，所以它会开一个带 `upstream-drift` 标签的 issue。
+（原上游独立的 `.github/workflows/harness-compat.yml` 不在本单仓中；兼容性由 `omnimux-client` 工作区门禁验证。）
 
 按这个顺序处理：
 

@@ -1,6 +1,6 @@
 # omnimux-tiktok-selection
 
-OmniMux 系列 TikTok 跟爆选品插件（Tier-1 独立工作台应用）。
+OmniMux 系列 TikTok 跟爆选品插件（Tier-1 独立工作台应用，[Beta 内测档位](../../../app/config/plugin-tiers.json)）。
 
 ## 功能概览
 

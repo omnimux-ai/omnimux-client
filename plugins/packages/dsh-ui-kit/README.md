@@ -21,9 +21,14 @@ DeepSeek Harness 插件共用 UI 包。扩容结构性组件与原子控件：Bu
 
 ## 安装
 
-```bash
-# 在本仓 plugins/<plugin>/ 下（与现有插件的 package.json 写法一致）
-pnpm add dsh-ui-kit@file:../../packages/dsh-ui-kit
+在仓内 `plugins/plugins/<plugin>/package.json` 声明 semver 范围（由仓库根 pnpm workspace 本地解析，且兼容 npm 发布校验；禁止在可发布插件中写 `file:`、`link:` 或 `workspace:` 说明符）：
+
+```json
+{
+  "dependencies": {
+    "dsh-ui-kit": "^0.1.4"
+  }
+}
 ```
 
 peer：`react`、`react-dom`、`@deepseek-ai/dsh-client-ui-primitives`（与宿主 ModuleLoader 共享，零冗余打包）。
@@ -75,10 +80,10 @@ import { PageHeader } from 'dsh-ui-kit'
 | `tabs` | `{ items, activeId, onChange }` | 顶部三段式分段器（嵌入式 Tabs） |
 | `actions` | `ReactNode` | 右侧自定义操作区域（如主行动点按钮） |
 | `onRefresh` | `() => void | Promise<void>` | 刷新回调（自动渲染 IconButton + IconRefreshOutline16） |
-| `refreshing` | `boolean` | 刷新旋转态（自动切换为 IconLoadingOutline16 并禁用） |
-| `refreshTitle` | `string` | 刷新按钮 Tooltip（默认 'Refresh'） |
+| `refreshing` | `boolean` | 刷新旋转态（对 `IconRefreshOutline16` 应用旋转动画、设置 `aria-busy` 并禁用） |
+| `refreshTitle` | `string` | 刷新按钮 Tooltip（按语言默认为 `'Refresh'` / `'刷新'`） |
 | `onClose` | `() => void` | 关闭回调（自动渲染 IconButton + IconCloseOutline16） |
-| `closeTitle` | `string` | 关闭按钮 Tooltip（默认 'Close'） |
+| `closeTitle` | `string` | 关闭按钮 Tooltip（按语言默认为 `'Close'` / `'关闭'`） |
 | `surface` | `'transparent' \| 'glass'` | 可选材质，`'glass'` 启用 L1 光学磨砂（自动带 `data-omnimux-surface="l1-glass"` 与 reduced-transparency 降级） |
 
 ---
@@ -107,7 +112,8 @@ import { Tabs } from 'dsh-ui-kit'
 | `items` | `PageHeaderTabItem[]` | **必填** | 选项列表（含 id, label, badge, disabled） |
 | `activeId` | `string` | **必填** | 当前选中的 Tab ID |
 | `onChange` | `(id: string) => void` | **必填** | 切换选中项回调 |
-| `size` | `'default' | 'sm'` | `'default'` | 高度规格（default 32px，sm 28px） |
+| `variant` | `'underline' \| 'pill'` | `'underline'` | 风格变体（下划线或胶囊滑块） |
+| `size` | `'default' \| 'sm'` | `'default'` | 高度规格（`pill`: 32px / 28px；`underline`: 44px / 36px） |
 
 ---
 
@@ -386,7 +392,12 @@ pnpm build
 node --test src/kit-export.test.js
 ```
 
-产物：`lib/index.js` + `lib/index.d.ts`。CSS Modules 在构建期哈希为 `dshUk-<file>-<local>`，运行时注入 `<style data-dsh-ui-kit>`，消费方无需再配 CSS loader。
+产物：`lib/index.js`、`lib/social-card.js`、`lib/picker-dialog.js`、`lib/picker-primitives.js`（均含对应 `.d.ts` 与 `.js.map`）。CSS Modules 在构建期哈希为 `dshUk-<file>-<local>`，运行时注入 `<style data-dsh-ui-kit>`，消费方无需再配 CSS loader。
+
+## 其余导出组件与子路径
+
+- **顶层组件与工具**（`src/index.ts`）：`Table` / `TableHeader` / `TableBody` / `TableRow` / `TableHead` / `TableCell` / `DataTable`、`Drawer` / `DrawerPortal`、`CopyButton`、`SelectableTile`、`Divider`、`Badge`、`EmptyState`、`StageContainer`、兼容 `Icon*` 导出，以及 `copyToClipboard` / `focusFirstDescendant` / `trapFocus` / `createPortalSafe` / `resolvePortalContainer`。
+- **额外子路径**：`dsh-ui-kit/model-brands`（模型品牌展示辅助）与 `dsh-ui-kit/release-channel`（发布渠道判定）。
 
 ## 原生文件选择
 

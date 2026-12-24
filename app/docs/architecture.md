@@ -1,10 +1,10 @@
-# DSH Desktop 架构
+# OmniMux Desktop 架构
 
 ## 总览
 
-DSH Desktop 是一个薄的 Electron 宿主。它在 Electron main 进程中启动官方 DSH Host，Host 再通过 HTTP/WebSocket Web carrier 提供普通 Web UI；carrier 默认只监听回环地址，也可在用户明确确认风险后向局域网开放。Desktop 没有另造一条 renderer IPC 插件系统，也不把 Electron API 暴露给页面。
+OmniMux Desktop（`app/dsh-desktop-next`）是一个薄的 Electron 宿主。它通过 `src/host-process.ts`（`DesktopHostProcess`）在独立 Electron Node 模式子进程中启动官方 DSH Host，再经回环 HTTP/WebSocket 与 `dsh-app://app`、`dsh-app://shell` 协议承载 Web 界面与原生恢复/引导页；Host 默认只监听回环地址，也可在用户明确开启后提供局域网 HTTPS/WSS 入口。Desktop 没有另造一条 renderer IPC 插件系统，也不把原始 Electron API 暴露给页面。
 
-普通退出时，桌面在五秒上限内为 Host 留出 4.5 秒。先等待配置重载和插件清理 3.9 秒，必要时依次发送 SIGTERM 和 SIGKILL，各等待 300 毫秒。更新交接保持独立的十秒清理期限，必须收到清理确认且进程成功退出。
+普通退出时，桌面在五秒上限内为 Host 留出 4.5 秒。先等待配置重载和插件清理 3.9 秒，必要时依次发送 SIGTERM 和 SIGKILL，各等待 300 毫秒。更新交接保持独立的十秒优雅清理期限（整体关停预算 22 秒），必须收到清理确认且进程成功退出。
 
 项目草稿仍由 DSH 按会话写入 localStorage。产品主页面的 preload 每 1.5 秒最多合并发送一次可信输入通知，空闲时不轮询。主进程核对主窗口、顶层页面和当前文档标识后，请求 Electron 提前写入该会话分区的待存数据。通知不含输入内容。写盘是异步的，刚输入就强制终止进程时，最后一次修改仍可能丢失。
 
@@ -41,15 +41,13 @@ flowchart LR
 - **Web Client**：官方 Web UI 和第三方浏览器界面。它通过共享 Web carrier 工作，不直接调用 Electron。
 - **Native runtime**：Electron BrowserWindow、系统托盘、文件/网络/安装器适配。`desktopRuntime` 只供 Desktop 自有 row 使用。
 
-兼容模式的 Client face 会校验环境，并且只通过 overlay slot 加入一条独立的 36 像素 Desktop frame；官方 layout、root、sidebar 与 conversation 作为完全无关的内容 viewport 从它下方开始。扩展窗口会禁用官方 root layout，安装自己独立注册的 Desktop layout/sidebar surface，并在倒 L 材质 frame 中继续承载官方 sidebar、conversation 与 details occupant。增强模式保留独立 root registration 与最初的紧凑内部 caption 几何。macOS 与 Windows 会按系统能力使用原生材质，同时不改变上游 occupant slot 的所有权。
+`dsh-desktop-next` 在原生桌面壳之上直接承载上游 `@deepseek-ai/dsh-web-frontend` 基础界面，按系统能力提供 macOS 透明材质等原生增强（旧版 `dsh-plugin-desktop` 的兼容/扩展/增强三种窗口模式切换已下线，`windowModes: false`）。
 
-Desktop 级确认、警告、错误与结果不会进入 Web Client 组件树。`DesktopDialogWindow` 会创建独立、沙箱化的模态 `BrowserWindow`，应用共享的空白 utility frame，并在可能时以当前 generation 窗口为 parent，只接受一次有界本地结果。恢复模式与新增 Profile 是使用同一套无标题 frame 的独立 Desktop-owned 窗口。恢复页面本身使用 shadcn，先展示原因，再提供四个工作流 Tab；破坏性恢复操作会把确认交回 `DesktopDialogWindow`。
+Desktop 级确认、警告与错误使用原生系统对话框（`src/main/dialogs.ts`）。恢复助手运行于独立的 `dsh-app://shell/index.html` 窗口（`src/native-ui/recovery/App.tsx`），先展示进入原因，再提供 **快速恢复**、**插件**、**回滚**、**Profile**、**数据目录** 与 **诊断** 六个工作流 Tab。
 
-### 原生 Shell generation 与平台 adapter
+### 运行时与主进程模块边界
 
-`ElectronRuntime` 负责协调 Host 与原生桌面环境，但不直接拥有窗口和托盘的细节。每次启动由一个 `ElectronShellGeneration` module 完整拥有 `BrowserWindow`、`Tray`、相关 Electron listener、导航限制、外链处理和缩放快捷键。释放 generation 必须通过其幂等 `release()` interface 完成，调用方不能跨 generation 缓存或单独销毁这些资源。
-
-平台差异集中在启动时选择一次的 `ElectronPlatformStrategy` seam。Windows、macOS 与 Linux adapter 声明目录选择、Shell 模式切换和更新下载能力，并负责各自的菜单、Dock 图标与原生材质操作。新的平台分支应进入对应 adapter；generation 与 runtime 中只保留各平台共享的生命周期流程。
+`NextDesktopRuntime` 负责协调 Host 子进程、窗口生命周期、托盘、更新与关停状态，主进程职责拆分为 `src/main/{windows,dialogs,ipc-protocol,shutdown,commands,update-install}.ts`，与 Host 子进程的通信收敛在 `src/host-process.ts` 和 `src/desktop-contract.ts`。平台差异通过 `src/native-desktop.ts` 与相应系统能力检测收敛，不在业务插件中直接调用 Electron。
 
 ### 插件的原生文件选择
 
@@ -65,7 +63,7 @@ profile 的名字和绝对目录由 `desktopProfiles.current` 提供，不能从
 
 `desktopPnpm.run()` 直接跑内置 pnpm；`runPlugin()` 通过打包的 DSH CLI 维持 profile 初始化、相对 source 和 bundle reconcile。两者都属于当前 generation，并由 subprocess service 管理完整进程树。
 
-Launcher 私有的 `desktopRuntime`、`desktopPnpmBootstrap`、`desktopPermissions`、`desktopActions`、Electron executable、Node helper 和 ABI 环境不是第三方 API。当前桌面端由 `dsh-desktop-next` 承载并向同进程 Host 插件提供 `desktopProfiles` 与 `desktopPnpm` 服务契约。
+Launcher 私有的 `desktopRuntime`、`desktopActions`、Electron executable、Node helper 和 ABI 环境不是第三方 API。当前桌面端由 `dsh-desktop-next` 承载，向插件公开 `desktopProfiles`、`desktopPnpm` 与 `desktopPermissions`（`dsh-desktop-next/permissions`）三个服务契约。
 
 ## 打包与运行时闭包
 
@@ -105,11 +103,11 @@ OmniMux 使用 `ai.omnimux.desktop`，通过 `app/dsh-desktop-next/src/omnimux-u
 
 Host 收到桌面关停请求时，在配置热重载队列里等待已提交的操作，然后在同一事务内执行 DSH 清理。若主进程在排队时断开，立即启动有时限的清理。更新仍要求进程正常退出并明确返回清理完成确认。
 
-普通启动会 seed `omnimux` Profile。Dev 使用 `~/.omnimux-dev` 和端口 `45120`；正式环境使用 `~/.omnimux` 和端口 `44120`。Safe Mode 使用临时 Home 和桌面状态目录，跳过产品 seed。退出后恢复普通 Profile 选择；下一次普通启动清理临时环境。
+全新安装默认 seed `desktop` Profile（包含随包 OmniMux 产品 bundle）；若检测到历史 `<home>/profiles/omnimux/package.json`，则自动沿用并持久化为当前 Profile。Dev 使用 `~/.omnimux-dev` 和端口 `45120`；正式环境使用 `~/.omnimux` 和端口 `44120`。Safe Mode 使用临时 Home 和桌面状态目录，跳过产品 seed。退出后恢复普通 Profile 选择；下一次普通启动清理临时环境。
 
 新 Profile 沿用随包 `@deepseek-ai/dsh-base` 默认会话权限 `workspace-write`。[`profiles.ts`](../dsh-desktop-next/src/profiles.ts) 通过 [`profile-permission.ts`](../dsh-desktop-next/src/profile-permission.ts) 分别执行两项一次性迁移：`NextProfiles.ensure()` 调用 `migrateHomePermissionDefault()`（状态标记 `desktop-next-migrations.json` 的 `permissionDefault: 1`，写入前经 `NextRecovery.backupHomeFiles()` 备份），将 `home/cordis.patch.yml` 顶层非 `insert` 条目与未导入的 `settings.yaml` 中旧版 `danger-full-access` 迁回 `workspace-write`；`NextProfiles.ensure()` 与 `create()` 调用 `migratePermissionDefault(name)`（状态标记 Profile `package.json` 的 `desktopNextPermissionDefault: 1`，写入前经 `NextRecovery.backup()` 备份），仅迁移对应 Profile 的 `cordis.patch.yml`。自定义 `presets` 表缺少 `workspace-write` 时跳过迁移；对应标记置位后用户再次显式选择 `danger-full-access` 不会被覆盖。
 
 ## 维护者深入阅读
 
-- [Desktop service contract](../dsh-desktop-next/docs/plugin-services.md)
-- [Package README](../dsh-desktop-next/README.md)
+- [Desktop service contract](../dsh-desktop-next/docs/plugin-services.zh.md)
+- [Package README](../dsh-desktop-next/README.zh.md)

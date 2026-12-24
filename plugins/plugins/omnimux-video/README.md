@@ -52,7 +52,7 @@ ffmpeg 缺失不会阻止插件加载；工具/seam 调用时会抛 `ffmpeg-miss
 | `video_retime` | single | 900s | `videoUrl` 或 `imageUrl` + `targetDurationSeconds` / `targetFrames`（`smooth` / `even` / `trim` / `warp` / `still_motion` + `seamTrimHeadFrames` / `seamTrimTailFrames`） |
 | `video_compare` | single | 900s | `originalUrl` + `remakeUrl`（`side_by_side` / `top_bottom`、`scoreDiff?` / `worstFrameDest?`）；或 `mode: "reveal_slowmo"` 导出局部慢放揭秘短片 |
 | `video_forensics` | none | 300s | `videoUrl` + `maxAnalysisSeconds?` / `rhythmStepSeconds?` / `detectOverlays?` / `classifyTransitions?`（去黑边、24→30 重复帧、空间/打光/调色、推拉估算、常驻叠加框、`sameClipAs`、11 类转场与启发式制作方式判定） |
-| `video_survey` | multi | 300s | `videoUrl` + `mode?: overview\|zoom\|pack_ir`（自适应总览接触表、区间放大接触表、`VIDEO.md` + `video/timeline.md` + `video/rhythm.md` + `video/forensics.json` 分层 IR） |
+| `video_survey` | multi | 300s | `videoUrl` + `mode?: overview\|zoom\|pack_ir` / `forensics?` / `analysisData?`（自适应总览接触表、区间放大接触表、`VIDEO.md` + `video/timeline.md` + `video/rhythm.md` + `video/forensics.json` 分层 IR） |
 | `video_clean_region` | single | 600s | `videoUrl` 或 `imageUrl` + `regions?: auto\|[]` / `method?: auto\|delogo\|blur` / `padFraction?` / `timePadSeconds?` / `subtitleHoldSeconds?` / `previewDest?`（自动/手动字幕水印擦除） |
 | `video_drive_prep` | multi | 900s | `mode?: prepare\|join`（`prepare` 擦除叠加框后按切点/拍点低谷切分并产 `drive-manifest.json`；`join` 严格物化并对齐拼接，任一段缺失报错且绝不混用原片） |
 | `audio_extract` | single | 600s | `videoUrl` + `outputFormat mp3\|m4a` |
@@ -110,10 +110,16 @@ Config.video = {
   maxConcurrent: 2,     // 并发子进程上限，超出排队
   pythonPath: '',       // 空 = python3；深度估计引擎解释器
   modelsDir: '',        // 空 = $DSH_HOME/models/depth 或 ~/.dsh/models/depth
+  depthMode: 'fast',    // 'fast' | 'quality'
+}
+Config.understand = {
+  defaultModel: '',     // 空 = 交由 Hub 解析默认模型
+  maxTokens: 8000,      // 正数上限
 }
 ```
 
-- 环境变量 `OMNIMUX_VIDEO_FFMPEG_PATH` 非空则覆盖 `Config.video.ffmpegPath`。
+- 环境变量 `OMNIMUX_FFMPEG_PATH` / `OMNIMUX_VIDEO_FFMPEG_PATH`（兼容 `DSH_VIDEO_FFMPEG_PATH` / `FFMPEG_PATH`）非空则覆盖 `Config.video.ffmpegPath`。
+- 环境变量 `OMNIMUX_VIDEO_DEPTH_MODE` 覆盖 `Config.video.depthMode`。
 - 环境变量 `OMNIMUX_VIDEO_PYTHON_PATH` / `OMNIMUX_VIDEO_MODELS_DIR` 覆盖 python / 深度模型目录。
 - 环境变量 `OMNIMUX_STEMS_MODELS_DIR` / `OMNIMUX_STEMS_MODEL_URL` 覆盖 `audio_stems` 的 ONNX 模型缓存目录与下载源（默认仅允许 `https://`，仍强制校验 SHA-256；权重不随包分发，详见下文）。
 - `maxConcurrent` 必须是 `整数 >= 1`，否则 Config validate 报 issue。
@@ -142,6 +148,10 @@ Config.video = {
 | `video-ffmpeg-failed` | ffmpeg / ffprobe 非零退出，附截断 stderr 尾部 |
 | `video-depth-failed` | 深度估计 Python/ONNX 推理失败 |
 | `video-depth-deps-missing` | 系统 Python 候选与 uv 托管运行时都不可用（显式配置时只试配置值、不回退）；message 列出已尝试解释器，hint 给出 `pip install onnxruntime opencv-python`、`OMNIMUX_VIDEO_PYTHON_PATH`、`OMNIMUX_UV_PATH` / `UV_PATH` 三条处理路径 |
+| `video-analyze-failed` | `video_analyze` 执行失败、无实时结构化输出或渲染结果为空 |
+| `video-reverse-failed` | `video_reverse_prompt` 执行失败、无实时结构化输出或结果为空 |
+| `video-understand-unsupported` | 上游 Hub 报告当前模型或渠道不支持视频理解 |
+| `needs-provider` | 缺少 Hub `headlessSkill` 接缝或模型渠道（透传 Hub 原始前置错误码） |
 | `audio-stems-failed` | `audio_stems` Python/ONNX 推理失败或输出缺失 |
 | `audio-stems-deps-missing` | `audio_stems` 找不到可用 `numpy + onnxruntime` 运行时（含 `uv` 回退失败） |
 | `video-incompatible-streams` | merge 各路视频流编码/尺寸/pix_fmt 不一致（fail-fast，提示先统一转码） |
@@ -164,13 +174,13 @@ Config.video = {
 
 除 `video_process` 与 `video_depth` 外，本插件还注册两个 AI 视频理解工具，均通过 Hub `headlessSkill` 执行随包技能并强制 JSON Schema 输出（契约见 [无头技能执行契约](../../docs/contracts/headless-skill-execution.md) 与 [工具契约清单](../../docs/contracts/plugin-agent-tools-inventory.md)）：
 
-- **`video_analyze`**：调用内置 `video-analyze` 技能，对本地短视频绝对路径产出结构化五维拆解（`goal` / `hook` / `impact` / `narrative` / `visual` / `replication` 及 `shots` 分镜数组）；可选 `dest` 同步写出 Markdown 报告。
-- **`video_reverse_prompt`**：调用内置 `video-reverse-prompt` 技能，将本地参考视频反推为静默/无口播 I2V 生成提示词（`prompt`、`appendix`、`beats`、`counts`、`assumptions`）。`identityMode` 支持 `A`（锁参考图）、`B`（匿名）、`C`（仅复刻结构）；可选 `dest` 与 `appendix_dest` 写出纯文本产物，不直接调用 `videoGenerate`。
+- **`video_analyze`**：调用内置 `video-analyze` 技能，接受本地绝对路径、`data:video` URI 或虚拟引用（如 `@inspiration/insp_xxxx.mp4`、`@asset/xxxx`），产出结构化五维拆解（`goal` / `hook` / `impact` / `narrative` / `visual` / `replication` 及 `shots` 分镜数组）；支持可选传入 `forensics`（`video_forensics` JSON）与 `audio_analysis`（`audio_analyze` JSON）做确定性取证融合（`#1166`，写入 `forensics_fusion`），可选 `dest` 同步写出 Markdown 报告。
+- **`video_reverse_prompt`**：调用内置 `video-reverse-prompt` 技能，接受本地绝对路径、`data:video` URI 或虚拟引用（如 `@inspiration/insp_xxxx.mp4`、`@asset/xxxx`），将参考视频反推为静默/无口播 I2V 生成提示词（`prompt`、`appendix`、`beats`、`counts`、`assumptions`）。`identityMode` 支持 `A`（锁参考图）、`B`（匿名）、`C`（仅复刻结构）；可选 `dest` 与 `appendix_dest` 写出纯文本产物，不直接调用 `videoGenerate`。
 
 ## 开发
 
 ```sh
-cd plugins/omnimux-video
+cd plugins/plugins/omnimux-video
 node --test                 # L1 单测（纯 mock 参数构造 + 真 ffmpeg 冒烟）
 OMNIMUX_VIDEO_SKIP_FFMPEG=1 node --test   # 跳过需要真二进制/网络的冒烟
 ```

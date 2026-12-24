@@ -6,14 +6,15 @@
 
 一个普通 DSH 插件可以提供 Host service、命令、路由、bundle 或 Web Client。它应该尽量只依赖官方 DSH contract，因此可以在命令行、普通 Web profile 和 DSH Desktop 中复用。
 
-Desktop 另外提供两个公开的 Host service：
+Desktop 另外提供三个公开的 Cordis 服务：
 
 - `desktopProfiles`：读取当前已解析好的 profile（`current: { name, dir }`）。
 - `desktopPnpm`：在当前 profile 中通过 `run()` 执行打包 pnpm，或通过 `runPlugin()` 按官方 `dsh plugin` 语义管理插件。
+- `desktopPermissions`（`dsh-desktop-next/permissions`）：查询、请求系统权限或打开系统权限设置（`microphone`、`screen`、`accessibility`）。
 
-它们属于 Electron main 进程中的 Host Cordis generation，由 `dsh-desktop-next` 在运行时注入。Renderer 不能直接读取它们；有浏览器界面的插件仍应使用普通 DSH Web routes、RPC、client metadata、service 和 slot。
+`desktopProfiles` 与 `desktopPnpm` 属于 Electron Node 模式 Host 子进程中的 Host Cordis generation，由 `dsh-desktop-next` 在运行时注入；`desktopPermissions` 同时提供面向原生桌面客户端与 Host 的无 Electron 类型契约。
 
-完整边界与生命周期语义见 [`dsh-desktop-next/docs/plugin-services.md`](../dsh-desktop-next/docs/plugin-services.md)。下面只给出选择方式和最小原则。
+完整边界与生命周期语义见 [`dsh-desktop-next/docs/plugin-services.zh.md`](../dsh-desktop-next/docs/plugin-services.zh.md)。下面只给出选择方式和最小原则。
 
 ## Desktop 专用插件
 
@@ -202,7 +203,7 @@ desktopPnpm.runPlugin(['update'], invokingDir, signal)
 
 ## 不要依赖的接口
 
-`desktopRuntime`、`desktopPnpmBootstrap`、`desktopPermissions`、`desktopActions`、Electron `BrowserWindow`、托盘注册表、private Node helper、`ELECTRON_RUN_AS_NODE` 和生成的 shim 都是 Desktop 内部实现。即使它们出现在运行时上下文中，也不属于第三方兼容 contract。
+`desktopRuntime`、`desktopActions`、Electron `BrowserWindow`、托盘注册表、private Node helper、`ELECTRON_RUN_AS_NODE` 和生成的 shim 都是 Desktop 内部实现。即使它们出现在运行时上下文中，也不属于第三方兼容 contract。
 
 ## 最小双面 Cordis 插件示例（UI 与 Agent 工具同源）
 
@@ -407,7 +408,7 @@ export function apply(ctx) {
 - package operation 的取消、非零退出、spawn failure 和 generation teardown。
 - 插件变更后重新启动，bundle 能进入下一次 Loader 组合。
 
-开发者可以先阅读 [架构说明](architecture.md)，再使用包级 [service contract](../dsh-desktop-next/docs/plugin-services.md)。
+开发者可以先阅读 [架构说明](architecture.md)，再使用包级 [service contract](../dsh-desktop-next/docs/plugin-services.zh.md)。
 
 ## 生态愿景：保持插件生态可组合
 
@@ -421,4 +422,4 @@ DSH 的插件生态正在快速增长。插件越多，它们能否协同工作�
 - **声明清晰**：明确声明依赖的 service 和 slot，不依赖运行时巧合。
 - **兼容优先**：升级保持向后兼容，不破坏已有组合。
 
-倡议是活文档，随生态实践更新，接受社区讨论和修订。插件市场上线后，遵循共同约定的插件将更容易被发现、安装和判断兼容性，让"按规范开发"成为对每个作者都有利的选择。完整愿景见 [DSH 插件生态倡议书](plugin-ecosystem.md)；未来互操作 contract 的讨论见 [DSH Community Fabric](../dsh-community-fabric/README.zh.md)。
+倡议是活文档，随生态实践更新，接受社区讨论和修订。在已内置的插件市场中，遵循共同约定的插件更容易被发现、安装和判断兼容性，让"按规范开发"成为对每个作者都有利的选择。完整愿景见 [DSH 插件生态倡议书](plugin-ecosystem.md)；未来互操作 contract 的讨论见 [DSH Community Fabric](../dsh-community-fabric/README.zh.md)。

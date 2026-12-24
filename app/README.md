@@ -89,7 +89,7 @@
 | 查看插件市场的产品与安全设计 | [DSH Community Market](dsh-community-market/README.zh.md) |
 | 了解桌面插件可以使用的能力 | [桌面插件接口说明](dsh-desktop-next/docs/plugin-services.zh.md) |
 | 了解桌面应用如何工作 | [架构说明](docs/architecture.md) |
-| 查阅包级构建与发布细节 | [`dsh-desktop-next/README.md`](dsh-desktop-next/README.md) |
+| 查阅包级构建与发布细节 | [`dsh-desktop-next/README.zh.md`](dsh-desktop-next/README.zh.md) |
 
 ## 主要功能
 
@@ -124,7 +124,7 @@ Web 服务默认仅监听本机回环地址。开启“用浏览器打开”后�
 
 > **危险：** 向局域网开放不提供鉴权；所有与你处于同一局域网的人都能直接打开 DSH 并操作你的电脑。请只在完全信任的网络中谨慎开启。
 
-自动更新的固定版本检查请求会在 `X-DSH-Desktop-Version` header 中携带当前安装版本，并在 `X-DSH-Desktop-Installation-Id` header 中携带一个由本机生成并持久保存的随机 UUID；它不是从硬件信息推导出的标识。安装包下载请求及其下载重定向不会携带这些 header。
+自动更新检查请求带 Ed25519 签名的 Manifest v2，并在 `X-OmniMux-Version`、`X-OmniMux-Channel` header 中携带当前安装版本与通道，在 `X-OmniMux-Installation-Id` header 中携带一个由本机生成并持久保存的随机 UUID；它不是从硬件信息推导出的标识。安装包下载请求及其下载重定向不会携带这些 header。
 
 ## 插件生态
 
@@ -136,7 +136,7 @@ OmniMux Desktop 没有修改上游 DeepSeek Harness 源码，也不是一个固�
 
 ### 给开发者
 
-与许多其他项目不同，这个项目本身就是一个 DSH [插件](docs/plugin-development.md)：桌面壳与第三方插件使用相同的插件组合机制。Desktop 的插件能力已经可以使用。我们提供了 Desktop 服务，让插件开发者能够把插件与桌面能力集成起来：例如查看和切换工作配置，或在当前配置中安装、更新和移除插件。完整用法见[桌面插件接口说明](dsh-desktop-next/docs/plugin-services.zh.md)。为什么选择这样的边界、哪些能力不会暴露给第三方插件，见[为什么做 Desktop](docs/why-desktop.md)和[插件开发指南](docs/plugin-development.md)。
+与许多其他项目不同，这个项目本身就是一个 DSH [插件](docs/plugin-development.md)：桌面壳与第三方插件使用相同的插件组合机制。Desktop 的插件能力已经可以使用。我们提供了 Desktop 服务，让插件开发者能够把插件与桌面能力集成起来：例如读取当前工作配置（`desktopProfiles.current`）、在当前配置中安装、更新和移除插件（`desktopPnpm`），或查询与请求系统权限（`desktopPermissions`）。完整用法见[桌面插件接口说明](dsh-desktop-next/docs/plugin-services.zh.md)。为什么选择这样的边界、哪些能力不会暴露给第三方插件，见[为什么做 Desktop](docs/why-desktop.md)和[插件开发指南](docs/plugin-development.md)。
 
 ## 与 DeepSeek Harness 及 DSH Desktop 的关系
 
@@ -170,15 +170,16 @@ OmniMux Desktop 是基于 [DeepSeek Harness](https://github.com/deepseek-ai/deep
 
 ## 开发
 
-桌面端代码位于 `dsh-desktop-next/`，外层仓库使用 Yarn，固定的 `deepseek-harness/` 子模块继续使用自己的 pnpm workspace。从仓库根目录执行：
+桌面端代码位于 `app/dsh-desktop-next/`，`app/` 工作区使用 Yarn 4，仓库根使用 pnpm（管理 `plugins/`），固定的 `app/deepseek-harness/` 子模块继续使用自己的 pnpm workspace。先在仓库根目录初始化子模块（如需本地重建插件再跑 `corepack pnpm --dir plugins run build:all`），再进入 `app/` 运行 Yarn 命令：
 
 ```sh
 git submodule update --init --recursive
+cd app
 corepack yarn install --immutable
 corepack yarn dev
 ```
 
-headless 检查使用 `corepack yarn check`；完整的构建、测试和发布边界见[架构说明](docs/architecture.md)和包级 [`README`](dsh-desktop-next/README.md)。如何参与贡献见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+headless 检查使用 `corepack yarn check`；完整的构建、测试和发布边界见[架构说明](docs/architecture.md)和包级 [`README`](dsh-desktop-next/README.zh.md)。如何参与贡献见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ### macOS 麦克风权限
 

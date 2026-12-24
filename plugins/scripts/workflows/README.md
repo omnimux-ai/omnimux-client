@@ -1,8 +1,6 @@
-# 电商批量出片 · 固化工作流脚本
+# 电商批量出片固化工作流脚本
 
 本目录存放**配方生成与编排的固化脚本**，运行在 OmniMux（DeepSeek Harness）的 `workflow` 工具里。
-
-上游设计：[执行层优先路线](../../docs/specs/2026-09-20-execution-first-route.md)｜[配方库 PRD](../../docs/specs/2026-09-20-omnimux-recipes-prd.md)
 
 **要跑的话，直接看 [`OMNIMUX-PROMPT.md`](./OMNIMUX-PROMPT.md)（可复制指令）。** 本文件讲清设计与约束。
 
@@ -55,7 +53,7 @@
 
 ### ⚠️ 关键约束二：执行侧读不到项目仓（macOS 隐私授权）
 
-**实测结论**：OmniMux app 读不了 `~/Desktop/Project/dsh-plugin/...`，`read` 工具与 `bash` 都会
+**实测结论**：OmniMux app 读不了项目仓目录（如 `<repo>/...`），`read` 工具与 `bash` 都会
 `EPERM: operation not permitted`。但同一个会话里它可以正常读自己的会话工作区、`$DSH_HOME`、`/tmp`。
 
 也就是说，授权是**按目录**给的，不是整个 `~/Desktop`。项目仓不在已授权范围内。
@@ -73,6 +71,7 @@ PostgreSQL 的 `pg_read_file`，因为 postgres 跑在系统级权限下）—�
 **所以加了「物化」这一步**：
 
 ```bash
+# 在 plugins/ 目录执行（仓库根目录需加 plugins/ 前缀）
 node scripts/workflows/stage-to-dsh-home.mjs          # 把运行期产物复制到 $DSH_HOME/omnimux/recipes
 node scripts/workflows/stage-to-dsh-home.mjs --verify # 校验暂存区与仓库是否一致
 ```
@@ -153,7 +152,7 @@ args                         // 工具参数里的 args 对象
 - `persona.verticals[].domains` / `excludeDomains`：本垂类相关领域，以及要剔除的其余领域。
 - 候选池 = 形式命中(methodHint) **减去** 领域冲突项。
 
-为什么是减法而不是加法：112 个手法里 **94 个是行业中立的**，只有 18 个锁定行业。加法匹配会把候选池挖空，减法只剔除明确错配的。
+为什么是减法而不是加法：112 个手法快照里 **90 个是行业中立的**，只有 22 个锁定行业（其中 `creative` 类 94 个）。加法匹配会把候选池挖空，减法只剔除明确错配的。
 
 **tag 打标已证伪**：曾尝试用 `metadata.json` 的 tags 打领域标签，结果 `wellness` 把 `ugc-skeptic-convert`、`saas` 把 `phone-mockup-page`、`fashion` 把 `mirror-tryon-haul-beat-cut` 这些**通用手法误锁成行业专属**，导致跨垂类不可用。故改为只依据 id 命名。
 
@@ -165,7 +164,7 @@ args                         // 工具参数里的 args 对象
 | `tool` | 12 | ❌ | `script-to-video`、`ugc-script-planner`、`dtc-multi-format-ad-playbook` |
 | `generic` | 6 | ❌ | `cinematic`、`ecommerce`、`static-image` |
 
-`catalog/skills/` 下的 140 个子目录里，只有 112 个带 `metadata.json` 的是真手法；另 28 个是团队/工具/运营类 skill。而这 112 个里又混了工具类与占位类，所以真实可用的创意手法是 **94 个**。
+（历史快照来源：生成 `pools/method.json` 时 `catalog/skills/` 下的 140 个子目录里，只有 112 个带 `metadata.json` 的是真手法；另 28 个是团队/工具/运营类 skill。而这 112 个里又混了工具类与占位类，所以真实可用的创意手法是 **94 个**。当前 `plugins/plugins/omnimux-market/catalog/skills/` 已收敛至 29 个内置技能目录。）
 
 ### 4.3 `region` 是市场适配，不是错配
 
@@ -188,18 +187,19 @@ args                         // 工具参数里的 args 对象
 ## 五、目录结构
 
 ```
-scripts/workflows/
+plugins/scripts/workflows/
 ├── README.md                  本文件：设计与约束
 ├── OMNIMUX-PROMPT.md          ⭐ 可复制的执行指令（要跑就看这个）
 ├── RUN-IN-OMNIMUX.md          执行侧操作手册（背景与排障）
 ├── batch-shoot.v0.js.txt          一体化脚本：读池子 → 算配方 → 扇出
 ├── batch-shoot.v1.js.txt          扇出版脚本：接收配方 → 扇出  ← 执行侧用这个
-├── prepare-args.mjs           本地配方预生成器：跑 v0 dry-run，产出 args.json
+├── prepare-args.mjs           本地配方预生成器：跑 v0 dry-run，产出 args.json / args-dry.json
 ├── stage-to-dsh-home.mjs      物化：把运行期产物复制到 $DSH_HOME（执行侧才读得到）
-├── verify-batch-shoot.mjs     本地校验器：41 项检查，不需要 DSH 运行时
+├── verify-batch-shoot.mjs     本地校验器：44 项检查，不需要 DSH 运行时
+├── evaluation/                评测脚本与评分卡模板
 ├── out/                       生成物（args.json 等，不入库）
 └── pools/
-    ├── method.json            手法池：112 条（94 creative / 12 tool / 6 generic）
+    ├── method.json            手法池：112 条（94 creative / 12 tool / 6 generic；90 行业中立 / 22 锁定）
     ├── persona.json           人设池：9 垂类 × 10 身份，含领域声明
     ├── hook.json              Hook 池：15 个开场类型
     └── format.json            形态池：10 个 operation，其中 6 个为画面形态
@@ -210,10 +210,11 @@ scripts/workflows/
 ## 六、本地校验
 
 ```bash
+# 在 plugins/ 目录执行（仓库根目录需加 plugins/ 前缀）；先跑 prepare-args.mjs 生成 out/args*.json 供 [8] 校验
 node scripts/workflows/verify-batch-shoot.mjs
 ```
 
-当前 **41 项全绿**，覆盖：
+共 **44 项检查**，覆盖：
 
 | 段落 | 覆盖内容 |
 | :--- | :--- |
@@ -224,6 +225,7 @@ node scripts/workflows/verify-batch-shoot.mjs
 | [5] full | 每配方一个子代理、输出全解析、指纹随产物 |
 | [6] 异常兜底 | 未知角色拒绝、池子缺失 fail loud、**超容量 fail loud** |
 | [7] v1 扇出版 | 正文边界、无随机源、指纹透传、dryRun 不扇出、空配方/重复指纹 fail loud、**agent() 选项白名单（静态 + 运行时双检）**、**每次调用都带 label** |
+| [8] 参数生成器与 dry-run 产物 | 校验 `prepare-args.mjs` 产出的 `out/args.json` 与 `out/args-dry.json` |
 
 **不调用真实模型**，仅验证编排逻辑。
 
