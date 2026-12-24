@@ -12,6 +12,35 @@ import {
   inlineContentWidth,
   releaseInlineComposerGeometry,
 } from '@omnimux/client-shared/composer-geometry'
+import {
+  MODEL_COMPACT_ATTR,
+  MODEL_TRIGGER_LABEL_VAR,
+  MODEL_COMPACT_ENTER_FREE_PX,
+  MODEL_COMPACT_EXIT_FREE_PX,
+  resolveModelTriggerLabel,
+  syncModelTriggerLocale,
+  estimateModelExpandedWidth,
+  findModelTriggerButton,
+  measureRowRequiredWidth,
+  resolveModelButtonCompact,
+  syncModelButtonCompact,
+  resetModelButtonCompactState,
+} from './composer-model-button.js'
+
+export {
+  MODEL_COMPACT_ATTR,
+  MODEL_TRIGGER_LABEL_VAR,
+  MODEL_COMPACT_ENTER_FREE_PX,
+  MODEL_COMPACT_EXIT_FREE_PX,
+  resolveModelTriggerLabel,
+  syncModelTriggerLocale,
+  estimateModelExpandedWidth,
+  findModelTriggerButton,
+  measureRowRequiredWidth,
+  resolveModelButtonCompact,
+  syncModelButtonCompact,
+  resetModelButtonCompactState,
+}
 
 export const COMPOSER_COMPACT_DENSITY = Object.freeze({ full: 'full', short: 'short', icon: 'icon' })
 export const COMPOSER_COMPACT_FULL_MIN_PX = 560
@@ -195,13 +224,15 @@ export function applyComposerDensity(doc = hostDocument(), changedCards = null) 
   } else {
     root.setAttribute(COMPOSER_COMPACT_ATTR, composerDensityForWidth(width))
   }
+  syncModelButtonCompact(doc, changedCards, COMPOSER_COMPACT_SHORT_MIN_PX)
   syncHeroWorkspaceRowToCard(doc)
 }
 
 /** Restore temporarily widened inline cards and remove inline density markers. */
-export function resetInlineComposerWidths() {
+export function resetInlineComposerWidths(doc = hostDocument()) {
   for (const [card, saved] of inlineCardOverrides) restoreInlineCard(card, saved)
   inlineCardOverrides.clear()
   for (const card of inlineDensityCards) card.removeAttribute(INLINE_DENSITY)
   inlineDensityCards.clear()
+  resetModelButtonCompactState(doc)
 }

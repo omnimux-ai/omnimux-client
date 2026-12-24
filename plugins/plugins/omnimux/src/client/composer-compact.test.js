@@ -276,22 +276,44 @@ test('ensureComposerCompactChrome injects the style id and the CSS fragments', (
   assert.doesNotMatch(style.textContent, /\[data-composer-card\]\{\s*width:100%!important/)
   assert.doesNotMatch(style.textContent, /\[data-composer-seat\] > \*/)
   assert.match(style.textContent, /\[class\*="headline"\]:has\(> \[class\*="previewBadge"\]\[data-omnimux-hide\]\)\{\s*grid-template-columns:auto auto;/)
-  // All densities: the text-model seat is a 28px icon. Require the model
-  // label discriminator so another trailing menu cannot satisfy the assertion.
+  // Loose state shows icon + localized "模型" pill via ::after while keeping native
+  // triggerLabel / triggerEffort / chevron hidden; compact states collapse to 28px icon.
   for (const name of ['triggerLabel', 'triggerEffort', 'chevron']) {
     const selector = `[data-composer-card] [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"]) [class*="${name}"]`
     const rules = style.textContent.match(/[^{}]+\{[^{}]*\}/g) || []
     assert.ok(rules.some((rule) => rule.split('{')[0].split(',').some((part) => part.trim() === selector)
-      && /display:none!important/.test(rule)), `${name} must be hidden by the unconditional model rule`)
+      && /display:none!important/.test(rule)), `${name} must be hidden by the model rule`)
   }
-  const modelIconRule = style.textContent.match(
+  const modelLooseRule = style.textContent.match(
     /\[data-composer-card\] \[class\*="trailing"\] button\[aria-haspopup='menu'\]:has\(\[class\*="triggerLabel"\]\)\{([^}]*)\}/,
   )?.[1]
-  assert.ok(modelIconRule, 'narrow-density model trigger sizing rule should be present')
-  assert.match(modelIconRule, /width:28px/)
-  assert.match(modelIconRule, /height:28px/)
-  assert.match(modelIconRule, /max-width:28px/)
-  assert.match(modelIconRule, /padding:0/)
+  assert.ok(modelLooseRule, 'loose-state model trigger sizing rule should be present')
+  assert.match(modelLooseRule, /width:auto/)
+  assert.match(modelLooseRule, /height:28px/)
+  assert.match(modelLooseRule, /padding:0 8px/)
+  assert.match(modelLooseRule, /gap:4px/)
+
+  const modelLooseLabelAfter = style.textContent.match(
+    /\[data-composer-card\] \[class\*="trailing"\] button\[aria-haspopup='menu'\]:has\(\[class\*="triggerLabel"\]\)::after\{([^}]*)\}/,
+  )?.[1]
+  assert.ok(modelLooseLabelAfter, 'loose-state model label ::after rule should be present')
+  assert.match(modelLooseLabelAfter, /content:var\(--omnimux-model-trigger-label, "模型"\)/)
+
+  const modelCompactRule = style.textContent.match(
+    /\[data-composer-card\]\[data-omnimux-model-compact="true"\] \[class\*="trailing"\] button\[aria-haspopup='menu'\]:has\(\[class\*="triggerLabel"\]\),\s*html\[data-omnimux-composer-density='icon'\] \[data-composer-card\] \[class\*="trailing"\] button\[aria-haspopup='menu'\]:has\(\[class\*="triggerLabel"\]\)\{([^}]*)\}/,
+  )?.[1]
+  assert.ok(modelCompactRule, 'compact-state model trigger 28px rule should be present')
+  assert.match(modelCompactRule, /width:28px!important/)
+  assert.match(modelCompactRule, /height:28px!important/)
+  assert.match(modelCompactRule, /max-width:28px!important/)
+  assert.match(modelCompactRule, /padding:0!important/)
+
+  const modelCompactAfter = style.textContent.match(
+    /\[data-composer-card\]\[data-omnimux-model-compact="true"\] \[class\*="trailing"\] button\[aria-haspopup='menu'\]:has\(\[class\*="triggerLabel"\]\)::after,\s*html\[data-omnimux-composer-density='icon'\] \[data-composer-card\] \[class\*="trailing"\] button\[aria-haspopup='menu'\]:has\(\[class\*="triggerLabel"\]\)::after\{([^}]*)\}/,
+  )?.[1]
+  assert.ok(modelCompactAfter, 'compact-state model ::after hide rule should be present')
+  assert.match(modelCompactAfter, /display:none!important/)
+  assert.match(modelCompactAfter, /content:none!important/)
 
   assert.match(
     style.textContent,
@@ -526,6 +548,7 @@ test('resetComposerCompactForTests removes the style tag and the attr', () => {
   resetComposerCompactForTests()
   assert.equal(doc.getElementById(COMPOSER_COMPACT_STYLE_ID), null)
   assert.equal(doc.documentElement.hasAttribute(COMPOSER_COMPACT_ATTR), false)
+  assert.equal(doc.documentElement.style.getPropertyValue('--omnimux-model-trigger-label'), '')
 })
 
 test('model name adapts with max-width and single-row lock prevents toolbar wrapping (Issue 2192)', () => {
