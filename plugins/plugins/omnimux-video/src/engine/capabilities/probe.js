@@ -30,7 +30,7 @@ const AIGC_VALUE_PATTERNS = [
   { name: 'jimeng', re: /\bjimeng\b/i },
   { name: 'kling', re: /\bkling\b/i },
   { name: 'kuaishou_ai', re: /\bkuaishou_ai\b/i },
-  { name: 'veo', re: /\b(?:google\s+)?veo[-_\s]?[234]?\b/i },
+  { name: 'veo', re: /\b(?:google[-_\s]+veo|veo[-_\s]?[234])\b/i },
   { name: 'sora', re: /\b(?:openai\s+sora|sora[-_\s]?2|sora[-_]video)\b/i },
   { name: 'runway', re: /\b(?:runwayml|runway[-_\s]?gen[-_\s]?\d)\b/i },
   { name: 'minimax', re: /\bminimax\b/i },

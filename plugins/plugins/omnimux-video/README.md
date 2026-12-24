@@ -1,6 +1,6 @@
 # omnimux-video
 
-自包含的本地 ffmpeg 视频处理插件（OmniMux 插件套件成员）。通过 `video_process` 工具和一个 neutral seam `videoProcess` 暴露 17 项视频后处理能力：剪辑、合并、拆分、多镜像素回切、重定时/本地静图推拉、并排对比/差值评分/慢放揭秘、音频提取/重编码、缩略图、压缩、自适应分镜与 11 类转场检测、确定性画面取证、自适应视觉调研与 `VIDEO.md` 分层拆片包、图文成片、字幕烧录导出、**黑白深度图视频**；另提供 `video_depth`、`video_analyze`（结构化五维拆解）与 `video_reverse_prompt`（参考视频反推提示词）工具，合计注册 4 个 Agent 工具。
+自包含的本地 ffmpeg 视频处理插件（OmniMux 插件套件成员）。通过 `video_process` 工具和一个 neutral seam `videoProcess` 暴露 21 项音视频后处理能力：剪辑、合并、拆分、多镜像素回切、重定时/本地静图推拉、并排对比/差值评分/慢放揭秘、叠加层清除、动作驱动分段与严格拼接、音频提取/重编码/纯 JS 取证/可选 ONNX 人声伴奏分离、缩略图、压缩、自适应分镜与 11 类转场检测、确定性画面取证、自适应视觉调研与 `VIDEO.md` 分层拆片包、图文成片、字幕烧录导出、**黑白深度图视频**；另提供 `video_depth`、`video_analyze`（结构化五维拆解）与 `video_reverse_prompt`（参考视频反推提示词）工具，合计注册 4 个 Agent 工具。
 
 无 Docker、无 Gxgen 引擎、无云端、无 HTTP 桥接——纯本地 `ffmpeg` / `ffprobe` / ONNX Runtime 子进程，装好即用。
 
@@ -40,7 +40,7 @@ pip install onnxruntime opencv-python
 
 ffmpeg 缺失不会阻止插件加载；工具/seam 调用时会抛 `ffmpeg-missing` 并给出安装指引。
 
-## 17 个能力 slug
+## 21 个能力 slug
 
 | slug | destKind | 默认超时 | 输入要点 |
 |---|---|---|---|
@@ -53,8 +53,12 @@ ffmpeg 缺失不会阻止插件加载；工具/seam 调用时会抛 `ffmpeg-miss
 | `video_compare` | single | 900s | `originalUrl` + `remakeUrl`（`side_by_side` / `top_bottom`、`scoreDiff?` / `worstFrameDest?`）；或 `mode: "reveal_slowmo"` 导出局部慢放揭秘短片 |
 | `video_forensics` | none | 300s | `videoUrl` + `maxAnalysisSeconds?` / `rhythmStepSeconds?` / `detectOverlays?` / `classifyTransitions?`（去黑边、24→30 重复帧、空间/打光/调色、推拉估算、常驻叠加框、`sameClipAs`、11 类转场与启发式制作方式判定） |
 | `video_survey` | multi | 300s | `videoUrl` + `mode?: overview\|zoom\|pack_ir`（自适应总览接触表、区间放大接触表、`VIDEO.md` + `video/timeline.md` + `video/rhythm.md` + `video/forensics.json` 分层 IR） |
+| `video_clean_region` | single | 600s | `videoUrl` 或 `imageUrl` + `regions?: auto\|[]` / `method?: auto\|delogo\|blur` / `padFraction?` / `timePadSeconds?` / `subtitleHoldSeconds?` / `previewDest?`（自动/手动字幕水印擦除） |
+| `video_drive_prep` | multi | 900s | `mode?: prepare\|join`（`prepare` 擦除叠加框后按切点/拍点低谷切分并产 `drive-manifest.json`；`join` 严格物化并对齐拼接，任一段缺失报错且绝不混用原片） |
 | `audio_extract` | single | 600s | `videoUrl` + `outputFormat mp3\|m4a` |
 | `audio_prepare` | single | 300s | `audioUrl` + 重编码参数 |
+| `audio_analyze` | none | 300s | `mediaUrl` / `videoUrl` / `audioUrl` + `cuts?` / `sampleRate?` / `maxSeconds?` / `aigcDeclared?` / `platformMusicTag?`（纯 JS STFT/HPSS、人声/唱说、BPM/拍点/调性/段落、24 频段底噪跳变、非拍点音效与 `soundSources`） |
+| `audio_stems` | multi | 900s | `mediaUrl` / `videoUrl` / `audioUrl` + `modelPath?` / `threads?`（可选 `uv` 托管 `numpy+onnxruntime` 运行 `UVR-MDX-NET-Inst_HQ_3.onnx` 分离 `original.wav`/`vocals.wav`/`music.wav`；无音轨视频跳过 Python/uv 探测，模型源与缓存目录仅走 env/config） |
 | `video_thumbnail_extract` | single | 180s | `videoUrl` + 时间/尺寸 |
 | `video_inline_analysis_prepare` | single | 600s | `videoUrl` + 体积上限（crf+scale 递减逼近）；显式 `preserveTimeline: true, keepAudio: true` 保留完整时间轴及可选 AAC 音轨，核验前后时长，超预算失败；默认仍为旧前 100 秒无声预览 |
 | `video_scene_detect` | multi | 300s | `videoUrl` + `threshold` / `detector?: auto\|adaptive\|ffmpeg` / `classifyTransitions?` / `extractShotFrames?`（自适应检测覆盖等亮度换色、跳剪、淡入淡出、叠化及闪光过滤；可选 11 类转场跨度与方向） |
@@ -110,20 +114,36 @@ Config.video = {
 ```
 
 - 环境变量 `OMNIMUX_VIDEO_FFMPEG_PATH` 非空则覆盖 `Config.video.ffmpegPath`。
-- 环境变量 `OMNIMUX_VIDEO_PYTHON_PATH` / `OMNIMUX_VIDEO_MODELS_DIR` 覆盖 python / 模型目录。
+- 环境变量 `OMNIMUX_VIDEO_PYTHON_PATH` / `OMNIMUX_VIDEO_MODELS_DIR` 覆盖 python / 深度模型目录。
+- 环境变量 `OMNIMUX_STEMS_MODELS_DIR` / `OMNIMUX_STEMS_MODEL_URL` 覆盖 `audio_stems` 的 ONNX 模型缓存目录与下载源（默认仅允许 `https://`，仍强制校验 SHA-256；权重不随包分发，详见下文）。
 - `maxConcurrent` 必须是 `整数 >= 1`，否则 Config validate 报 issue。
+
+## 可选运行期模型权重说明（不随包分发）
+
+本插件不捆绑或重新分发任何第三方 ONNX 模型权重。仅在用户显式调用对应可选能力时，运行期按需下载至用户本地缓存目录：
+
+1. **Depth Anything V2 Small (ONNX)** — 用于 `video_depth`
+   - 来源：https://huggingface.co/onnx-community/depth-anything-v2-small
+   - 许可：Apache-2.0（详见上游模型卡片）。
+2. **UVR-MDX-NET-Inst_HQ_3.onnx** — 用于 `audio_stems`
+   - 来源：https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Inst_HQ_3.onnx
+   - SHA-256：`317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc`
+   - 说明：上游 `TRvlvr/model_repo` 未声明标准 SPDX LICENSE，`Anjok07/ultimatevocalremovergui` 标注为 `NOASSERTION`。运行期经 HTTPS 流式下载（带超时、字节上限与防降级重定向校验）并校验 SHA-256 后原子落盘；可通过 `--model`（本地文件）或环境变量 `OMNIMUX_STEMS_MODEL_URL` 覆盖源。
 
 ## 错误码
 
 | 码 | 含义 |
 |---|---|
 | `ffmpeg-missing` | 未找到 ffmpeg / ffprobe（含 brew 指引） |
-| `unknown-capability` | slug 不在 17 项清单内，message 附清单 |
+| `unknown-capability` | slug 不在 21 项清单内，message 附清单 |
 | `video-unit-split-failed` | `video_unit_split` 在 `fallback: "none"` 且切点不足，或解码帧数少于目标镜数 |
+| `video-drive-segment-missing` | `video_drive_prep(join)` 存在缺失、空文件或无有效视频流的驱动段（fail-closed，绝不混入原片） |
 | `video-invalid-input` | 主输入字段缺失 / 非法 |
 | `video-ffmpeg-failed` | ffmpeg / ffprobe 非零退出，附截断 stderr 尾部 |
 | `video-depth-failed` | 深度估计 Python/ONNX 推理失败 |
 | `video-depth-deps-missing` | 系统 Python 候选与 uv 托管运行时都不可用（显式配置时只试配置值、不回退）；message 列出已尝试解释器，hint 给出 `pip install onnxruntime opencv-python`、`OMNIMUX_VIDEO_PYTHON_PATH`、`OMNIMUX_UV_PATH` / `UV_PATH` 三条处理路径 |
+| `audio-stems-failed` | `audio_stems` Python/ONNX 推理失败或输出缺失 |
+| `audio-stems-deps-missing` | `audio_stems` 找不到可用 `numpy + onnxruntime` 运行时（含 `uv` 回退失败） |
 | `video-incompatible-streams` | merge 各路视频流编码/尺寸/pix_fmt 不一致（fail-fast，提示先统一转码） |
 | `video-canceled` | 调用方 signal abort，进程已杀、半成品清理 |
 | `video-timeout` | 超过能力默认超时，已杀进程、半成品清理 |

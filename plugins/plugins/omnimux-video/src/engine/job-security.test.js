@@ -15,7 +15,11 @@ import * as retime from './capabilities/retime.js'
 import * as compare from './capabilities/compare.js'
 import * as forensics from './capabilities/forensics.js'
 import * as survey from './capabilities/survey.js'
+import * as cleanRegion from './capabilities/clean-region.js'
+import * as drivePrep from './capabilities/drive-prep.js'
 import * as audio from './capabilities/audio.js'
+import * as audioAnalyze from './capabilities/audio-analyze.js'
+import * as audioStems from './capabilities/audio-stems.js'
 import * as scene from './capabilities/scene.js'
 import * as thumb from './capabilities/thumb.js'
 import * as inline from './capabilities/inline.js'
@@ -321,6 +325,34 @@ describe('omnimux-video materializeInput, FFmpeg protocol whitelist, and capabil
       await assert.rejects(() => compare.execute({ originalUrl: 'http://127.0.0.1/a.mp4', remakeUrl: '/local/b.mp4', scoreDiff: true, worstFrameDest: join(dir, 'w.jpg') }, makeCtx()), /not public|not allowed/i)
       await assert.rejects(() => scene.execute({ videoUrl: 'http://127.0.0.1/v.mp4', classifyTransitions: true }, makeCtx()), /not public|not allowed/i)
       assert.equal(spawned, 0, 'no Phase 3A capability may spawn ffprobe/ffmpeg on unsafe URLs')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('blocks unsafe URLs across video_clean_region, video_drive_prep (prepare+join), audio_analyze, and audio_stems before spawning', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-p3b-sec-'))
+    try {
+      let spawned = 0
+      const makeCtx = () => ({
+        dest: dir,
+        tmpDir: dir,
+        addFile() {},
+        materialize: (u, l) => materializeInput(u, dir, l),
+        runFprobe: async () => { spawned += 1; return '{}' },
+        runFfmpeg: async () => { spawned += 1; return { code: 0, stdout: '', stderr: '' } },
+        runFfmpegRaw: async () => { spawned += 1; return { code: 0, stdout: Buffer.alloc(0), stderr: '' } },
+        runStemsRuntimeProbe: async () => { spawned += 1 },
+        runUvProbe: async () => { spawned += 1 },
+      })
+
+      await assert.rejects(() => cleanRegion.execute({ videoUrl: 'http://127.0.0.1/v.mp4' }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => cleanRegion.execute({ imageUrl: 'file:///etc/passwd', regions: [{ bbox: [0.1, 0.1, 0.2, 0.2] }] }, makeCtx()), /unsupported media URI scheme/i)
+      await assert.rejects(() => drivePrep.execute({ mode: 'prepare', videoUrl: 'http://169.254.169.254/v.mp4' }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => drivePrep.execute({ mode: 'join', segments: [{ videoUrl: '/local/a.mp4' }, { videoUrl: 'http://127.0.0.1/b.mp4' }] }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => audioAnalyze.execute({ mediaUrl: 'http://127.0.0.1/a.mp3' }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => audioStems.execute({ mediaUrl: 'http://127.0.0.1/a.mp3' }, makeCtx()), /not public|not allowed/i)
+      assert.equal(spawned, 0, 'no Phase 3B capability may spawn ffprobe/ffmpeg/python/uv on unsafe URLs')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
