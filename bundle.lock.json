@@ -45,7 +45,7 @@
       "version": "0.1.7",
       "path": "plugins/plugins/omnimux-clip",
       "spec": "link:../../plugins/plugins/omnimux-clip",
-      "contentHash": "sha256:8713407cde8dc6b16bcf3ab91b6880399dffe9a9aad022f7f02eba76b0e188b9"
+      "contentHash": "sha256:c94cc41e539b05ca46cf2c6c02be4ae3a77d44108f1a03049025d7b60241ca4b"
     },
     {
       "name": "omnimux-influencer",

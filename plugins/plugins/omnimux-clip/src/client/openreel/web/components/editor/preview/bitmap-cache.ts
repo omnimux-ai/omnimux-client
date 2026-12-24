@@ -20,9 +20,17 @@ export function bitmapCacheBudget(share: number, totalImageBytes = getMediaMemor
   return Math.max(MIN_BITMAP_CACHE_BYTES, Math.floor(totalImageBytes * share));
 }
 
-export function createBitmapCache(share: number): PreviewBitmapCache {
+export interface CreateBitmapCacheOptions {
+  isPinned?: (key: string, value: ImageBitmap) => boolean;
+}
+
+export function createBitmapCache(
+  share: number,
+  options?: CreateBitmapCacheOptions,
+): PreviewBitmapCache {
   return new ByteBudgetCache<string, ImageBitmap>(bitmapCacheBudget(share), {
     sizeOf: bitmapByteSize,
+    isPinned: options?.isPinned,
     // A rejected bitmap (bigger than the whole budget) still belongs to the caller that is about to
     // draw it, so it is not closed here; the garbage collector reclaims it.
     dispose: (bitmap, _key, reason) => {
