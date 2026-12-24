@@ -80,6 +80,7 @@ export function RenderStatusBar({
           left: segment.start * pixelsPerSecond,
           width: Math.max(1, (segment.end - segment.start) * pixelsPerSecond),
           background: LEVEL_COLOR[level],
+          borderRadius: 1.5,
         };
         return (
           <div

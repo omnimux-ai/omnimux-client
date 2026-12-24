@@ -82,8 +82,15 @@ export function TimelineRangeActions({
             aria-label={t("Preview range controls")}
             title={t("Set preview In and Out points")}
           >
-            <span>
-              {t("In")} {inTime} {t("· Out")} {outTime}
+            <span className="workspace-timeline-range-lines">
+              <span className="workspace-timeline-range-row">
+                <span className="workspace-timeline-range-key">{t("In")}</span>
+                <time className="workspace-timeline-range-time">{inTime}</time>
+              </span>
+              <span className="workspace-timeline-range-row">
+                <span className="workspace-timeline-range-key">{t("Out")}</span>
+                <time className="workspace-timeline-range-time">{outTime}</time>
+              </span>
             </span>
           </Button>
         </PopoverTrigger>

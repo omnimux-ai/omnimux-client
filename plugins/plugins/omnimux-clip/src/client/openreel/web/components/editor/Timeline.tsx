@@ -1480,8 +1480,16 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
           </PopoverContent>
         </ShadcnPopover>
         <div className="contents" data-clip-pro-only="true"><RenderCacheControls /></div>
-        <div className="workspace-timeline-summary" data-clip-pro-only="true">{tracks.length} {clipT("tracks ·")} {project.timeline.duration > 0 ? clipT("{0} clips", [tracks.reduce((sum, track) => sum + track.clips.length, 0) + (project.textClips?.length ?? 0) + (project.shapeClips?.length ?? 0) + (project.svgClips?.length ?? 0) + (project.stickerClips?.length ?? 0)]) : clipT("empty")}</div>
-        <Slider aria-label={clipT("Timeline zoom")} className="workspace-timeline-zoom" min={ZOOM_PRESETS.MIN} max={ZOOM_PRESETS.MAX} value={[pixelsPerSecond]} onValueChange={([value]) => setZoom(value)} />
+        <div className="workspace-timeline-summary" data-clip-pro-only="true">{tracks.length} {clipT("tracks")} {project.timeline.duration > 0 ? clipT("{0} clips", [tracks.reduce((sum, track) => sum + track.clips.length, 0) + (project.textClips?.length ?? 0) + (project.shapeClips?.length ?? 0) + (project.svgClips?.length ?? 0) + (project.stickerClips?.length ?? 0)]) : clipT("empty")}</div>
+        <div className="workspace-timeline-zoom-group">
+          <TLTool onClick={zoomOut} title={clipT("Zoom out")}>
+            <ZoomOut size={14} aria-hidden />
+          </TLTool>
+          <Slider aria-label={clipT("Timeline zoom")} className="workspace-timeline-zoom" min={ZOOM_PRESETS.MIN} max={ZOOM_PRESETS.MAX} value={[pixelsPerSecond]} onValueChange={([value]) => setZoom(value)} />
+          <TLTool onClick={zoomIn} title={clipT("Zoom in")}>
+            <ZoomIn size={14} aria-hidden />
+          </TLTool>
+        </div>
       </div>
   );
 

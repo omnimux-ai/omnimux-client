@@ -150,6 +150,8 @@ export const TransitionHandle: React.FC<TransitionHandleProps> = ({
             aria-label={ariaLabel}
             aria-pressed={isSelected}
             data-transition-id={transition?.id}
+            data-has-transition={transition ? "true" : undefined}
+            data-transition-active={isActive ? "true" : undefined}
             data-timeline-transition
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
@@ -168,7 +170,7 @@ export const TransitionHandle: React.FC<TransitionHandleProps> = ({
                 setOpen(true);
               }
             }}
-            className={`${trimToolActive ? "pointer-events-none" : "pointer-events-auto"} flex items-center justify-center rounded-[3px] p-0 border transition-colors ${isActive ? "border-accent bg-accent/20 text-fg" : "border-border-strong bg-bg-2 text-fg-muted hover:border-accent"}`}
+            className={`${trimToolActive ? "pointer-events-none" : "pointer-events-auto"} flex items-center justify-center ${transition ? "rounded-[6px]" : "rounded-full"} p-0 border transition-colors ${isActive ? "border-accent bg-accent/20 text-fg" : "border-border-strong bg-bg-2 text-fg-muted hover:border-accent"}`}
             style={{
               width: BADGE_SIZE,
               height: transition ? 34 : 18,

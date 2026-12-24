@@ -277,6 +277,7 @@ export const MarkerIndicator: React.FC<MarkerIndicatorProps> = ({
       <div
         className="pointer-events-none absolute top-0 bottom-0 z-20"
         style={{ left: `${x}px` }}
+        data-marker-guide=""
         data-marker-guide-id={marker.id}
         data-selected={selected || undefined}
         aria-hidden="true"
@@ -285,14 +286,14 @@ export const MarkerIndicator: React.FC<MarkerIndicatorProps> = ({
           <div
             data-testid="marker-range-band"
             className="pointer-events-none absolute inset-y-0 left-0"
-            style={{ width: `${width}px`, backgroundColor: marker.color, opacity: selected ? 0.22 : 0.12 }}
+            style={{ width: `${width}px`, backgroundColor: marker.color, opacity: selected ? 0.2 : 0.1 }}
           />
         )}
         <div
-          className="h-full w-0.5 transition-opacity"
+          className="h-full w-px transition-opacity"
           style={{
             backgroundColor: marker.color,
-            opacity: selected ? 1 : 0.6,
+            opacity: selected ? 0.85 : 0.22,
           }}
         />
       </div>
@@ -313,7 +314,7 @@ export const MarkerIndicator: React.FC<MarkerIndicatorProps> = ({
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div
-            className={`workspace-timeline-marker-pill absolute flex cursor-pointer items-center gap-1 rounded text-[10px] font-medium whitespace-nowrap shadow-sm transition-opacity ${isCompact ? "justify-center px-0" : "px-1.5"}`}
+            className={`workspace-timeline-marker-pill absolute flex cursor-pointer items-center gap-1 rounded text-[10px] font-medium whitespace-nowrap transition-opacity ${isCompact ? "justify-center px-0" : "px-1.5"}`}
             style={{
               left: `${pillLeft}px`,
               top: `${pillTop}px`,
@@ -322,11 +323,10 @@ export const MarkerIndicator: React.FC<MarkerIndicatorProps> = ({
               maxWidth: expandPill ? "none" : `${pillMaxWidth}px`,
               overflow: expandPill ? "visible" : "hidden",
               zIndex: expandPill ? 40 : 10,
-              backgroundColor: marker.color,
-              color: "#fff",
+              "--marker-color": marker.color,
               opacity: resolvedComment ? 0.65 : 1,
-              outline: selected ? "1px solid var(--fg, #fff)" : undefined,
-            }}
+            } as React.CSSProperties}
+            data-marker-strip-pill=""
             data-marker-id={marker.id}
             data-selected={selected || undefined}
             title={tooltip || marker.label}

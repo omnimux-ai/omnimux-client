@@ -38,25 +38,25 @@ export const Playhead: React.FC<PlayheadProps> = ({
     >
       {/* pentagon handle at the top */}
       <div
-        className="absolute"
+        className="workspace-playhead-cap absolute"
         style={{
           top: 0,
-          left: -7,
-          width: 15,
-          height: 13,
+          left: -6,
+          width: 13,
+          height: 12,
           background: "var(--accent)",
           borderRadius: "3px 3px 0 0",
-          clipPath: "polygon(0 0,100% 0,100% 65%,50% 100%,0 65%)",
+          clipPath: "polygon(0 0,100% 0,100% 62%,50% 100%,0 62%)",
         }}
       />
       {/* vertical line */}
       <div
-        className="absolute"
+        className="workspace-playhead-line absolute"
         style={{
           top: 0,
           bottom: 0,
           left: 0,
-          width: "2px",
+          width: "1.5px",
           background: "var(--accent)",
         }}
       />

@@ -5,6 +5,7 @@ import "./reference-workspace.css";
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { Button, Button as ShadcnButton, Dialog, DialogContent, DialogTitle, ScrollArea } from "@openreel/ui";
 
+import { Film, FolderOpen, SlidersHorizontal } from "@/icons/lucide-compat";
 import { BackgroundTasksIndicator } from "./BackgroundTasksPanel";
 import { Toolbar } from "./Toolbar";
 import { EditorActionRail } from "./EditorActionRail";
@@ -704,14 +705,31 @@ function EditorWorkspace({ canvasMode, rootRef, compact, phone, compactPanel, se
       {phone && <React.Suspense fallback={<div style={{ height: 66, flexShrink: 0 }} role="status" aria-label={t("Loading mobile tools")}/>}><MobileEditorTools onPanel={openCompactPanel}/></React.Suspense>}
       {compact && !phone && (
         <nav aria-label={t("Editor workspace")} className="editor-workspace-tabs">
-          {([
-            ["timeline", "Timeline"], ["media", "Media"], ["inspector", "Edit"],
-          ] as const).map(([panel, label]) => (
-            <ShadcnButton variant="ghost" size="sm" key={panel} type="button" aria-controls={`editor-panel-${panel}`} aria-pressed={compactPanel === panel}
-              onClick={() => openCompactPanel(panel)} className={compactPanel === panel ? "text-accent bg-accent/10" : "text-fg-muted"}>
-              {t(label)}
-            </ShadcnButton>
-          ))}
+          <div className="editor-workspace-tabs-track">
+            {([
+              ["timeline", "Timeline", Film],
+              ["media", "Media", FolderOpen],
+              ["inspector", "Edit", SlidersHorizontal],
+            ] as const).map(([panel, label, Icon]) => {
+              const active = compactPanel === panel;
+              return (
+                <ShadcnButton
+                  variant="ghost"
+                  size="sm"
+                  key={panel}
+                  type="button"
+                  aria-controls={`editor-panel-${panel}`}
+                  aria-pressed={active}
+                  data-active={active ? "true" : undefined}
+                  onClick={() => openCompactPanel(panel)}
+                  className={active ? "text-accent bg-accent/10" : "text-fg-muted"}
+                >
+                  <Icon size={14} aria-hidden="true" />
+                  <span>{t(label)}</span>
+                </ShadcnButton>
+              );
+            })}
+          </div>
         </nav>
       )}
 
