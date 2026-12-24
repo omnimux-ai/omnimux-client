@@ -1,7 +1,19 @@
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { VideoError } from '../../errors.js'
-import { runControlled, truncateTail } from '../ffmpeg.js'
+import { runControlled } from '../ffmpeg.js'
+import {
+  PYTHON_CANDIDATES,
+  UV_BIN_ENV_KEYS,
+  UV_DEFAULT_PYTHON_VERSION,
+  buildPythonImportCheckCode,
+  buildUvRunArgs,
+  clearUvCache,
+  createPythonRuntimeResolver,
+  extractMissingModules,
+  probeUv,
+  resolveUvCandidates,
+} from '../python-runtime.js'
 
 export const slug = 'video_depth'
 export const timeoutMs = 1_800_000 // 30 minutes
@@ -20,43 +32,24 @@ export const DEPTH_PYTHON_MODULES = ['numpy', 'cv2', 'onnxruntime']
  * first; the configured value (Config.video.pythonPath / env) always wins and
  * never falls through to these.
  */
-export const DEPTH_PYTHON_CANDIDATES = [
-  'python3.16',
-  'python3.15',
-  'python3.14',
-  'python3.13',
-  'python3.12',
-  'python3.11',
-  'python3.10',
-  'python3',
-]
+export const DEPTH_PYTHON_CANDIDATES = PYTHON_CANDIDATES
 
 /** uv-managed fallback: the desktop app ships uv, so users need no Python install. */
-export const UV_DEPTH_PYTHON_VERSION = '3.11'
+export const UV_DEPTH_PYTHON_VERSION = UV_DEFAULT_PYTHON_VERSION
 // Pin opencv to a version with published macOS/Windows/Linux wheels: newer 5.x
 // releases fall back to a source build (cmake) and blow the first-run budget.
 export const UV_DEPTH_PACKAGES = ['numpy', 'opencv-python-headless==4.10.0.84', 'onnxruntime']
-export const UV_BIN_ENV_KEYS = ['OMNIMUX_UV_PATH', 'UV_PATH']
+export { UV_BIN_ENV_KEYS, clearUvCache, resolveUvCandidates, probeUv }
 
-const depthPythonCache = new Map()
-const depthUvCache = { checked: false, bin: null }
+const DEPTH_DEPS_HINT =
+  'Install them with `pip install onnxruntime opencv-python`, point Config.video.pythonPath / OMNIMUX_VIDEO_PYTHON_PATH at an interpreter that already has them, or make uv available (OMNIMUX_UV_PATH / UV_PATH) so the plugin can provision them itself.'
 
-/** Test/verification helper: forget the probed uv binary. */
-export function clearUvCache() {
-  depthUvCache.checked = false
-  depthUvCache.bin = null
-}
-
-/** Explicit uv path env wins, otherwise rely on PATH lookup. */
-export function resolveUvCandidates() {
-  const candidates = []
-  for (const key of UV_BIN_ENV_KEYS) {
-    const value = String(process.env[key] || '').trim()
-    if (value && !candidates.includes(value)) candidates.push(value)
-  }
-  if (!candidates.includes('uv')) candidates.push('uv')
-  return candidates
-}
+const depthRuntime = createPythonRuntimeResolver({
+  label: 'video_depth',
+  modules: DEPTH_PYTHON_MODULES,
+  errorCode: 'video-depth-deps-missing',
+  installHint: DEPTH_DEPS_HINT,
+})
 
 /** `uv run --with ... python depth_engine.py <engine args>` */
 export function buildUvDepthArgs({ scriptPath, input, inputPath, outputPath, modelsDir, mode = 'fast' }) {
@@ -67,257 +60,28 @@ export function buildUvDepthArgs({ scriptPath, input, inputPath, outputPath, mod
     modelsDir,
     mode,
   }).slice(1)
-  const withArgs = []
-  for (const pkg of UV_DEPTH_PACKAGES) withArgs.push('--with', pkg)
-  return [
-    'run',
-    '--no-project',
-    '--python',
-    UV_DEPTH_PYTHON_VERSION,
-    ...withArgs,
-    'python',
+  return buildUvRunArgs({
+    pythonVersion: UV_DEPTH_PYTHON_VERSION,
+    packages: UV_DEPTH_PACKAGES,
     scriptPath,
-    ...engineArgs,
-  ]
+    engineArgs,
+  })
 }
 
-/**
- * Probe for a usable uv binary. Returns null when neither the configured env
- * path nor PATH has a working uv (caller then reports the Python error).
- */
-export async function probeUv({ signal, procs, runProbe } = {}) {
-  if (depthUvCache.checked && depthUvCache.bin) return depthUvCache.bin
-  let lastError = null
-  for (const bin of resolveUvCandidates()) {
-    try {
-      if (typeof runProbe === 'function') {
-        await runProbe(bin, ['--version'])
-      } else {
-        await runControlled({
-          cmd: bin,
-          args: ['--version'],
-          timeoutMs: 15_000,
-          signal,
-          procs,
-          failCode: 'uv-missing',
-          cancelCode: 'video-canceled',
-          timeoutCode: 'video-timeout',
-        })
-      }
-      depthUvCache.checked = true
-      depthUvCache.bin = bin
-      return bin
-    } catch (error) {
-      if (error instanceof VideoError && error.code === 'video-canceled') throw error
-      lastError = error
-    }
-  }
-  depthUvCache.checked = false
-  depthUvCache.bin = null
-  return null
-}
-
-/**
- * Resolve how to run the depth engine:
- * explicit python config → system python discovery → uv-managed python.
- * Explicit config never falls through to uv (fail loud on the configured value).
- */
-export async function resolveDepthRuntime({
-  configured = '',
-  signal,
-  procs,
-  runProbe,
-  runUvProbe,
-  useUv = true,
-} = {}) {
-  const explicit = String(configured || '').trim()
-  if (explicit) {
-    const bin = await selectDepthPython({ configured: explicit, signal, procs, runProbe })
-    return { kind: 'python', bin }
-  }
-
-  let pythonError = null
-  try {
-    const bin = await selectDepthPython({ configured: '', signal, procs, runProbe })
-    return { kind: 'python', bin }
-  } catch (error) {
-    if (
-      error instanceof VideoError &&
-      (error.code === 'video-canceled' || error.code === 'video-timeout')
-    ) {
-      throw error
-    }
-    pythonError = error
-  }
-
-  if (useUv) {
-    const uv = await probeUv({ signal, procs, runProbe: runUvProbe })
-    if (uv) return { kind: 'uv', bin: uv }
-  }
-  throw pythonError
-}
-
-/** Test/verification helper: forget which interpreter auto-discovery picked. */
-export function clearDepthPythonCache() {
-  depthPythonCache.clear()
-}
-
-/** `configured` (explicit) → single candidate; otherwise the discovery chain. */
-export function resolveDepthPythonCandidates(configured = '') {
-  const explicit = String(configured || '').trim()
-  return explicit ? [explicit] : DEPTH_PYTHON_CANDIDATES.slice()
-}
-
-const DEPTH_DEPS_HINT =
-  'Install them with `pip install onnxruntime opencv-python`, point Config.video.pythonPath / OMNIMUX_VIDEO_PYTHON_PATH at an interpreter that already has them, or make uv available (OMNIMUX_UV_PATH / UV_PATH) so the plugin can provision them itself.'
+export const resolveDepthRuntime = depthRuntime.resolveRuntime
+export const clearDepthPythonCache = depthRuntime.clearCache
+export const resolveDepthPythonCandidates = depthRuntime.resolveCandidates
+export const ensureDepthPython = depthRuntime.ensurePython
+export const selectDepthPython = depthRuntime.selectPython
 
 /** `import a; import b` probe so missing deps fail before any model work starts. */
 export function buildDepthRuntimeCheckCode(modules = DEPTH_PYTHON_MODULES) {
-  return modules.map((name) => `import ${name}`).join('; ')
+  return buildPythonImportCheckCode(modules)
 }
 
 /** Extract `No module named 'x'` names from a Python traceback tail. */
 export function missingDepthModules(stderrTail) {
-  const names = []
-  const re = /No module named '([^']+)'/g
-  const text = String(stderrTail || '')
-  let match
-  while ((match = re.exec(text)) !== null) {
-    if (match[1] && !names.includes(match[1])) names.push(match[1])
-  }
-  return names
-}
-
-/**
- * Probe one interpreter; throws an actionable `video-depth-deps-missing` when
- * its modules are missing or it cannot be started. Never lets a raw traceback
- * become the user-facing error.
- *
- * @param {{
- *   pythonBin: string,
- *   signal?: AbortSignal,
- *   procs?: Set<unknown>,
- *   runProbe?: (pythonBin: string, args: string[]) => Promise<unknown>,
- * }} input
- */
-async function probeDepthPython({ pythonBin, signal, procs, runProbe }) {
-  const probe =
-    runProbe ??
-    ((bin, args) =>
-      runControlled({
-        cmd: bin,
-        args,
-        timeoutMs: 20_000,
-        signal,
-        procs,
-        failCode: 'video-depth-deps-missing',
-        cancelCode: 'video-canceled',
-        timeoutCode: 'video-timeout',
-      }))
-  try {
-    await probe(pythonBin, ['-c', buildDepthRuntimeCheckCode()])
-    return
-  } catch (error) {
-    if (
-      error instanceof VideoError &&
-      (error.code === 'video-canceled' || error.code === 'video-timeout')
-    ) {
-      throw error
-    }
-    const detail = truncateTail(String(error?.stderrTail || error?.message || error), 600)
-    const missing = missingDepthModules(detail)
-    if (missing.length > 0) {
-      throw new VideoError(
-        'video-depth-deps-missing',
-        `video_depth requires Python packages that '${pythonBin}' cannot import: ${missing.join(', ')}. ${DEPTH_DEPS_HINT}`,
-        { hint: DEPTH_DEPS_HINT, stderrTail: detail },
-      )
-    }
-    const unusable = /ENOENT|not found|failed to run/i.test(detail)
-    throw new VideoError(
-      'video-depth-deps-missing',
-      unusable
-        ? `video_depth cannot start Python interpreter '${pythonBin}'. Set Config.video.pythonPath / OMNIMUX_VIDEO_PYTHON_PATH to a usable python3. ${DEPTH_DEPS_HINT}`
-        : `video_depth Python runtime check failed for '${pythonBin}'. ${DEPTH_DEPS_HINT}`,
-      { hint: DEPTH_DEPS_HINT, stderrTail: detail },
-    )
-  }
-}
-
-/**
- * Single-interpreter check kept for callers/tests that already know the binary.
- * `runProbe` here receives only the argv (legacy signature).
- */
-export async function ensureDepthPython({ pythonBin, signal, procs, runProbe }) {
-  await probeDepthPython({
-    pythonBin,
-    signal,
-    procs,
-    runProbe: runProbe ? (bin, args) => runProbe(args) : undefined,
-  })
-}
-
-/**
- * Pick the interpreter that can run the depth engine.
- *
- * - Explicit config/env → only that binary, failure is loud (no silent fallback).
- * - Otherwise probe the shared candidate chain and cache the first usable one
- *   per configured value so repeated depth calls do not re-probe.
- * @param {{
- *   configured?: string,
- *   signal?: AbortSignal,
- *   procs?: Set<unknown>,
- *   runProbe?: (pythonBin: string, args: string[]) => Promise<unknown>,
- *   useCache?: boolean,
- * }} input
- * @returns {Promise<string>} usable python binary
- */
-export async function selectDepthPython({
-  configured = '',
-  signal,
-  procs,
-  runProbe,
-  useCache = true,
-} = {}) {
-  const explicit = String(configured || '').trim()
-  const cacheKey = explicit || '__auto__'
-  if (useCache) {
-    const cached = depthPythonCache.get(cacheKey)
-    if (cached) return cached
-  }
-
-  const candidates = resolveDepthPythonCandidates(explicit)
-  const failures = []
-  for (const pythonBin of candidates) {
-    try {
-      await probeDepthPython({ pythonBin, signal, procs, runProbe })
-      if (useCache) depthPythonCache.set(cacheKey, pythonBin)
-      return pythonBin
-    } catch (error) {
-      // Only an explicit cancel stops the chain. A single interpreter timing out
-      // (cold start, Gatekeeper scan, broken install) must not hide a usable
-      // lower-priority candidate.
-      const canceled =
-        (error instanceof VideoError && error.code === 'video-canceled') || signal?.aborted === true
-      if (canceled) throw error
-      failures.push({
-        pythonBin,
-        detail: truncateTail(String(error?.stderrTail || error?.message || error), 300),
-      })
-    }
-  }
-
-  const tried = candidates.join(' / ')
-  const explicitHint = 'Fix or clear Config.video.pythonPath / OMNIMUX_VIDEO_PYTHON_PATH so the plugin can use a discovered interpreter or the uv fallback.'
-  const hint = explicit ? explicitHint : DEPTH_DEPS_HINT
-  const reason = explicit
-    ? `video_depth configured python '${explicit}' cannot run the depth engine (${DEPTH_PYTHON_MODULES.join(', ')})`
-    : `video_depth found no Python interpreter with ${DEPTH_PYTHON_MODULES.join(', ')}; tried: ${tried}`
-  throw new VideoError('video-depth-deps-missing', `${reason}. ${hint}`, {
-    hint,
-    tried: candidates,
-    stderrTail: failures[0]?.detail || '',
-  })
+  return extractMissingModules(stderrTail)
 }
 
 export function validate(input) {

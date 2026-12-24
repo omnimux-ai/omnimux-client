@@ -15,8 +15,8 @@ export const inject = ['tools']
 export { Config }
 
 const PROCESS_DESCRIPTION =
-  'Local ffmpeg video processing (17 capabilities; input holds fields; dest is file or dir). ' +
-  'Inputs: abs paths or http(s) URLs. Forensics/survey/cuts/compare/retime/export/depth.'
+  'Local ffmpeg/audio processing (21 capabilities; input holds fields; dest is file or dir). ' +
+  'Inputs: abs paths or http(s) URLs. Forensics/survey/clean/drive/audio/stems/cuts/compare/retime/export/depth.'
 
 const DEPTH_DESCRIPTION =
   'Generate a grayscale monocular depth-map video (Depth Anything V2 Small ONNX). ' +
@@ -257,6 +257,7 @@ export function apply(ctx, config = {}) {
           'media_metadata:{mediaUrl,mediaKind?}. video_trim:{videoUrl,startSeconds?,durationSeconds?|endSeconds?,keepAudio?,precise?}. ' +
           'video_merge:{videoUrls[],keepAudio?}. video_split:{videoUrl,segments[]}. ' +
           'audio_extract:{videoUrl,outputFormat?,startSeconds?,durationSeconds?}. audio_prepare:{audioUrl,outputFormat?,sampleRate?,channels?}. ' +
+          'audio_analyze:{mediaUrl,cuts?,sampleRate?,maxSeconds?,aigcDeclared?,platformMusicTag?}. audio_stems:{mediaUrl,modelPath?,threads?}. ' +
           'video_thumbnail_extract:{videoUrl,timeSeconds?,width?,height?,maxEdge?,fit?}. ' +
           'video_inline_analysis_prepare:{videoUrl,maxRequestBytes?,preserveTimeline?,keepAudio?}. ' +
           'video_scene_detect:{videoUrl,detector?,threshold?,classifyTransitions?,extractFrames?,extractShotFrames?}. ' +
@@ -265,6 +266,8 @@ export function apply(ctx, config = {}) {
           'video_compare:{originalUrl,remakeUrl?,mode?:compare|reveal_slowmo,layout?,scoreDiff?,worstFrameDest?,revealStartSeconds?,revealEndSeconds?}. ' +
           'video_forensics:{videoUrl,maxAnalysisSeconds?,rhythmStepSeconds?,detectOverlays?,classifyTransitions?}. ' +
           'video_survey:{videoUrl,mode?:overview|zoom|pack_ir,maxTiles?,startSeconds?,endSeconds?,frameCount?,forensics?,analysisData?}. ' +
+          'video_clean_region:{videoUrl|imageUrl,regions?:auto|[],method?:auto|delogo|blur,padFraction?,keepAudio?,previewDest?}. ' +
+          'video_drive_prep:{mode?:prepare|join,videoUrl?,regions?,minSegmentSeconds?,maxSegmentSeconds?,beats?,shotCuts?,segments[]?,shotBoundaries[]?,keepAudio?}. ' +
           'slideshow_export:{imageUrls[],durationPerImage?,aspectRatio?,resolution?,transitionType?,audioUrl?}. ' +
           'video_export:{clips[],resolution?,aspectRatio?,subtitles?,timeline?}. ' +
           'video_depth:{videoUrl,mode?,maxEdge?,invert?,sideBySide?,keepAudio?,provider?,fps?}.',
