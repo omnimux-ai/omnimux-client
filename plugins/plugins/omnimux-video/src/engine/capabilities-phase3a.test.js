@@ -31,12 +31,18 @@ test('probe: classifyContainerForensics detects transcode, AIGC, C2PA, and camer
   assert.ok(aigc.aigc_markers.includes('c2pa'))
 
   const cam = probe.classifyContainerForensics({
-    format: { tags: { 'com.apple.quicktime.make': 'Apple', 'com.apple.quicktime.model': 'iPhone 16 Pro' } },
+    format: { tags: { 'com.apple.quicktime.make': 'Apple', 'com.apple.quicktime.model': 'iPhone 16 Pro', major_brand: 'isom', title: 'Milan fashion runway' } },
   })
   assert.equal(cam.transcoded, false)
   assert.equal(cam.aigc_declared, false)
   assert.equal(cam.device_make, 'Apple')
   assert.equal(cam.device_model, 'iPhone 16 Pro')
+  assert.equal(cam.encoder, null)
+
+  const negAigc = probe.classifyContainerForensics({
+    format: { tags: { aigc: '{"Label":"0","ContentProducer":"none"}' } },
+  })
+  assert.equal(negAigc.aigc_declared, false)
 })
 
 test('probe: execute returns lossless extended fields while preserving legacy keys', async () => {
@@ -79,10 +85,27 @@ test('scene: classifyTransitions attaches transition metadata while defaulting t
   assert.equal(isLosslessJson(classified), true)
 })
 
-test('compare: validate reveal_slowmo params and buildRevealSlowmoArgs', () => {
+test('compare: validate reveal_slowmo params and buildRevealSlowmoArgs', async () => {
   assert.throws(() => compare.validate({ mode: 'reveal_slowmo', originalUrl: '/a.mp4', revealStartSeconds: 3, revealEndSeconds: 2 }), VideoError)
   assert.throws(() => compare.validate({ mode: 'reveal_slowmo', originalUrl: '/a.mp4', revealStartSeconds: 0, revealEndSeconds: 12 }), VideoError)
   compare.validate({ mode: 'reveal_slowmo', originalUrl: '/a.mp4', revealStartSeconds: 1, revealEndSeconds: 2 })
+
+  await assert.rejects(
+    () => compare.execute({
+      originalUrl: '/a.mp4',
+      remakeUrl: '/b.mp4',
+      scoreDiff: true,
+      worstFrameDest: '/tmp/same.mp4',
+    }, {
+      dest: '/tmp/same.mp4',
+      tmpDir: '/tmp',
+      addFile() {},
+      materialize: async (u) => u,
+      runFprobe: async () => JSON.stringify({ streams: [{ codec_type: 'video', width: 64, height: 64, r_frame_rate: '10/1', duration: '1.0' }] }),
+      runFfmpeg: async () => ({ stderr: '' }),
+    }),
+    /worstFrameDest must differ from dest/i,
+  )
 
   const args = compare.buildRevealSlowmoArgs('/a.mp4', {
     width: 720, height: 1280, srcFps: 30, fps: 30, duration: 6,
@@ -100,6 +123,20 @@ test('forensics & survey: validation, pack_ir deterministic files, and lossless 
   assert.throws(() => survey.validate({ videoUrl: '/a.mp4', mode: 'zoom', startSeconds: 2, endSeconds: 1 }), VideoError)
   assert.throws(() => survey.validate({ videoUrl: '/a.mp4', mode: 'zoom', startSeconds: 0, endSeconds: 20 }), VideoError)
   assert.throws(() => survey.validate({ videoUrl: '/a.mp4', mode: 'overview', maxTiles: 2 }), VideoError)
+
+  assert.throws(() => compare.validate({ mode: 'reveal_slowmo', originalUrl: '/a.mp4', revealStartSeconds: null, revealEndSeconds: 2 }), VideoError)
+  assert.throws(() => compare.validate({ originalUrl: '/a.mp4', remakeUrl: '/b.mp4', worstFrameDest: 'file:///tmp/x.jpg' }), VideoError)
+  assert.throws(() => compare.validate({ originalUrl: '/a.mp4', remakeUrl: '/b.mp4', worstFrameDest: '-bad.jpg' }), VideoError)
+  assert.throws(() => compare.validate({ originalUrl: '/a.mp4', remakeUrl: '/b.mp4', worstFrameDest: 'relative/worst.jpg' }), VideoError)
+  assert.throws(() => survey.validate({ videoUrl: '/a.mp4', mode: 'pack_ir', forensics: [] }), VideoError)
+  assert.throws(() => survey.validate({ videoUrl: '/a.mp4', mode: 'pack_ir', maxAnalysisSeconds: 0 }), VideoError)
+  assert.throws(() => survey.validate({ videoUrl: '/a.mp4', mode: 'zoom', startSeconds: '', endSeconds: 2 }), VideoError)
+
+  const grid16x9 = survey.chooseSheetGrid(48, 1280, 720)
+  assert.ok(grid16x9.tileW >= 240, `expected 16:9 48-tile width >= 240, got ${grid16x9.tileW}`)
+  assert.ok(grid16x9.cols * grid16x9.tileW <= 1568 && grid16x9.rows * grid16x9.tileH <= 1568)
+  const grid9x16 = survey.chooseSheetGrid(12, 720, 1280)
+  assert.ok(grid9x16.cols * grid9x16.tileW <= 1568 && grid9x16.rows * grid9x16.tileH <= 1568)
 
   const dir = await mkdtemp(join(tmpdir(), 'omnimux-survey-ir-'))
   try {

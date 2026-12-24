@@ -1,5 +1,5 @@
-import { mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { mkdir, unlink } from 'node:fs/promises'
+import { dirname, isAbsolute, resolve } from 'node:path'
 import { VideoError } from '../../errors.js'
 import { resolveInputPath } from '../remote-media.js'
 import { computeThumbDims, decodeSmallFrames, probeVideoStream } from '../frame-analysis.js'
@@ -23,6 +23,38 @@ function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v
 }
 
+function requireFiniteNumber(val, key, min, max) {
+  if (val === null || val === undefined || val === '' || typeof val === 'boolean') {
+    throw new VideoError('video-invalid-input', `${key} must be a finite number in [${min}, ${max}]`)
+  }
+  const n = Number(val)
+  if (!Number.isFinite(n) || n < min || n > max) {
+    throw new VideoError('video-invalid-input', `${key} must be finite in [${min}, ${max}]`)
+  }
+  return n
+}
+
+function validateSafeLocalDestPath(rawPath, key) {
+  if (typeof rawPath !== 'string') {
+    throw new VideoError('video-invalid-input', `${key} must be a non-empty string path`)
+  }
+  const trimmed = rawPath.trim()
+  // eslint-disable-next-line no-control-regex
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new VideoError('video-invalid-input', `${key} contains invalid control characters or is empty`)
+  }
+  if (trimmed.startsWith('-')) {
+    throw new VideoError('video-invalid-input', `${key} must not start with '-'`)
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^[a-z]:[\\/]/i.test(trimmed)) {
+    throw new VideoError('video-invalid-input', `${key} must be a local file path, not a URI or protocol`)
+  }
+  if (!isAbsolute(trimmed)) {
+    throw new VideoError('video-invalid-input', `${key} must be an absolute local path`)
+  }
+  return trimmed
+}
+
 export function validate(input) {
   const mode = input?.mode ?? 'compare'
   if (!VALID_MODES.has(mode)) {
@@ -33,9 +65,9 @@ export function validate(input) {
   }
 
   if (mode === 'reveal_slowmo') {
-    const start = Number(input?.revealStartSeconds)
-    const end = Number(input?.revealEndSeconds)
-    if (!Number.isFinite(start) || start < 0 || !Number.isFinite(end) || end <= start) {
+    const start = requireFiniteNumber(input?.revealStartSeconds, 'revealStartSeconds', 0, 86400)
+    const end = requireFiniteNumber(input?.revealEndSeconds, 'revealEndSeconds', 0.001, 86400)
+    if (end <= start) {
       throw new VideoError('video-invalid-input', 'reveal_slowmo requires 0 <= revealStartSeconds < revealEndSeconds')
     }
     if (end - start > 10) {
@@ -52,10 +84,7 @@ export function validate(input) {
       ['fps', 1, 60],
     ]) {
       if (input?.[key] !== undefined && input?.[key] !== null) {
-        const v = Number(input[key])
-        if (!Number.isFinite(v) || v < min || v > max) {
-          throw new VideoError('video-invalid-input', `${key} must be finite in [${min}, ${max}]`)
-        }
+        requireFiniteNumber(input[key], key, min, max)
       }
     }
     return
@@ -63,6 +92,9 @@ export function validate(input) {
 
   if (!String(input?.remakeUrl || '').trim()) {
     throw new VideoError('video-invalid-input', 'video_compare requires remakeUrl')
+  }
+  if (input?.worstFrameDest !== undefined && input?.worstFrameDest !== null && input?.worstFrameDest !== '') {
+    validateSafeLocalDestPath(input.worstFrameDest, 'worstFrameDest')
   }
   const layout = input?.layout ?? 'side_by_side'
   if (!VALID_LAYOUTS.has(layout)) {
@@ -239,7 +271,8 @@ export function buildRevealSlowmoArgs(originalPath, {
   idx += 1
 
   if (freezeSeconds > 0.05) {
-    const freezeAt = Math.max(0, revealEndSeconds - 1 / Math.max(1, srcFps))
+    // Use a generous window before revealEndSeconds so VFR clips still yield a freeze frame.
+    const freezeAt = Math.max(revealStartSeconds, revealEndSeconds - Math.max(0.15, 2 / Math.max(1, srcFps)))
     chains.push(`[0:v]trim=start=${freezeAt.toFixed(3)}:end=${revealEndSeconds.toFixed(3)},setpts=PTS-STARTPTS,scale=${outW}:${outH},${zoomFilter}setsar=1,tpad=stop_mode=clone:stop_duration=${freezeSeconds.toFixed(3)},trim=duration=${freezeSeconds.toFixed(3)},fps=${fps}[s${idx}]`)
     concatInputs.push(`[s${idx}]`)
     idx += 1
@@ -418,6 +451,13 @@ export async function execute(input, ctx) {
   const files = [{ path: ctx.dest, kind: 'video', meta: { layout, durationSeconds: round3(outDur) } }]
   let diffScore = null
 
+  const worstFrameDestRaw = typeof input.worstFrameDest === 'string' && input.worstFrameDest.trim()
+    ? validateSafeLocalDestPath(input.worstFrameDest, 'worstFrameDest')
+    : ''
+  if (worstFrameDestRaw && resolve(worstFrameDestRaw) === resolve(ctx.dest)) {
+    throw new VideoError('video-invalid-input', 'worstFrameDest must differ from dest')
+  }
+
   if (input.scoreDiff === true && typeof ctx.runFfmpegRaw === 'function') {
     const analysisFps = Math.min(origInfo.fps > 0 ? origInfo.fps : 12, 12)
     const dims = computeThumbDims(origInfo.width || width, origInfo.height || height, 96, 'width')
@@ -444,32 +484,40 @@ export async function execute(input, ctx) {
         segmentSeconds: Number(input.segmentSeconds ?? 2.0),
         shots: Array.isArray(input.shots) ? input.shots : undefined,
       })
-
-      const worstFrameDest = typeof input.worstFrameDest === 'string' ? input.worstFrameDest.trim() : ''
-      if (worstFrameDest) {
-        await mkdir(dirname(worstFrameDest), { recursive: true })
-        ctx.addFile(worstFrameDest)
-        const worstTime = diffScore.worstTimeSeconds
-        const stackFilter = layout === 'top_bottom' ? 'vstack=inputs=2' : 'hstack=inputs=2'
-        const scaleA = layout === 'top_bottom' ? `scale=${width}:-2` : `scale=-2:${height}`
-        const fc = `[0:v]${scaleA},setsar=1[a];[1:v]${scaleA},setsar=1[b];[a][b]${stackFilter}[v]`
-        await ctx.runFfmpeg([
-          '-ss', String(worstTime), '-i', localOrig,
-          '-ss', String(worstTime), '-i', localRemake,
-          '-filter_complex', fc, '-map', '[v]', '-frames:v', '1', '-q:v', '2',
-          worstFrameDest,
-        ])
-        files.push({
-          path: worstFrameDest,
-          kind: 'image',
-          meta: { role: 'worst-frame-diff', timeSeconds: worstTime, similarity: diffScore.minSimilarity },
-        })
-      }
     } catch (error) {
       if (error instanceof VideoError && (error.code === 'video-canceled' || error.code === 'video-timeout')) {
         throw error
       }
+      diffScore = null
       degraded.push('diff-score-failed')
+    }
+
+    if (diffScore && worstFrameDestRaw) {
+      await mkdir(dirname(worstFrameDestRaw), { recursive: true })
+      ctx.addFile(worstFrameDestRaw)
+      const worstTime = diffScore.worstTimeSeconds
+      const stackFilter = layout === 'top_bottom' ? 'vstack=inputs=2' : 'hstack=inputs=2'
+      const scaleA = layout === 'top_bottom' ? `scale=${width}:-2` : `scale=-2:${height}`
+      const fc = `[0:v]${scaleA},setsar=1[a];[1:v]${scaleA},setsar=1[b];[a][b]${stackFilter}[v]`
+      try {
+        await ctx.runFfmpeg([
+          '-ss', String(worstTime), '-i', localOrig,
+          '-ss', String(worstTime), '-i', localRemake,
+          '-filter_complex', fc, '-map', '[v]', '-frames:v', '1', '-q:v', '2',
+          worstFrameDestRaw,
+        ])
+        files.push({
+          path: worstFrameDestRaw,
+          kind: 'image',
+          meta: { role: 'worst-frame-diff', timeSeconds: worstTime, similarity: diffScore.minSimilarity },
+        })
+      } catch (error) {
+        await unlink(worstFrameDestRaw).catch(() => {})
+        if (error instanceof VideoError && (error.code === 'video-canceled' || error.code === 'video-timeout')) {
+          throw error
+        }
+        degraded.push('worst-frame-extract-failed')
+      }
     }
   }
 

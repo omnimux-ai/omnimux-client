@@ -5,7 +5,6 @@ import {
   computeThumbDims,
   decodeSmallFrames,
   detectAdaptiveCuts,
-  probeVideoStream,
   rgbToGray,
 } from '../frame-analysis.js'
 import {
@@ -54,7 +53,7 @@ function chooseTimelineFps(srcFps, durationSec, frameBytes) {
   const cap = Math.min(safeMaxFrames, 3600)
   if (durationSec <= 0) return { fps: baseFps, maxFrames: cap, degraded: false }
   if (durationSec * baseFps <= cap) return { fps: baseFps, maxFrames: cap, degraded: false }
-  const adjusted = Math.max(2, Math.floor((cap / durationSec) * 10) / 10)
+  const adjusted = Math.max(0.5, Math.floor((cap / durationSec) * 10) / 10)
   return { fps: adjusted, maxFrames: cap, degraded: true }
 }
 
@@ -84,7 +83,16 @@ export async function execute(input, ctx) {
 
   const probeOut = await probe.execute({ mediaUrl: videoUrl }, ctx)
   const container = probeOut.result
-  const streamInfo = await probeVideoStream(videoUrl, ctx)
+  const streamInfo = {
+    width: container.width || 0,
+    height: container.height || 0,
+    fps: container.fps > 0 ? container.fps : 30,
+    duration: container.duration || 0,
+    nbFrames: container.nb_frames > 0
+      ? container.nb_frames
+      : (container.duration > 0 ? Math.max(1, Math.round(container.duration * (container.fps > 0 ? container.fps : 30))) : 0),
+    hasAudio: Boolean(container.has_audio),
+  }
   const maxSeconds = Number(input.maxAnalysisSeconds ?? DEFAULT_MAX_ANALYSIS_SECONDS)
   const analysisDuration = streamInfo.duration > 0 ? Math.min(streamInfo.duration, maxSeconds) : maxSeconds
   if (streamInfo.duration > maxSeconds) degraded.push('duration-capped')
@@ -160,9 +168,12 @@ export async function execute(input, ctx) {
       ? computeSpatialForensics(rgbFrames[midIdx], grayFrames[midIdx], width, height, contentCropBox)
       : null
     const motion = estimateStillMotionParams(shotGray, width, height, tlPlan.fps, contentCropBox)
-    const shotCadence = cadence.is24To30Cadence ? cadence : detectDuplicateCadence(shotGray, tlPlan.fps)
+    const shotCadence = detectDuplicateCadence(shotGray, tlPlan.fps)
+    const mergedCadence = !shotCadence.staticShot && cadence.is24To30Cadence
+      ? { ...shotCadence, is24To30Cadence: true, period: cadence.period, regularity: cadence.regularity }
+      : shotCadence
     const prediction = classifyProductionClassHeuristic(
-      { spatial: spatial || {}, cadence: shotCadence, motion },
+      { spatial: spatial || {}, cadence: mergedCadence, motion },
       container.forensic_tags,
     )
     const dup = shotLinks[shot.index] || null

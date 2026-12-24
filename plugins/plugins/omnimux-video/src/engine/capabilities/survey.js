@@ -21,6 +21,17 @@ export const destKind = 'multi'
 const VALID_MODES = new Set(['overview', 'zoom', 'pack_ir'])
 const SHEET_MAX_SIDE = 1568
 
+function requireNumIn(val, key, min, max) {
+  if (val === null || val === undefined || val === '' || typeof val === 'boolean') {
+    throw new VideoError('video-invalid-input', `${key} must be finite in [${min}, ${max}]`)
+  }
+  const v = Number(val)
+  if (!Number.isFinite(v) || v < min || v > max) {
+    throw new VideoError('video-invalid-input', `${key} must be finite in [${min}, ${max}]`)
+  }
+  return v
+}
+
 export function validate(input) {
   if (!String(input?.videoUrl || '').trim()) {
     throw new VideoError('video-invalid-input', 'video_survey requires videoUrl')
@@ -35,10 +46,16 @@ export function validate(input) {
       throw new VideoError('video-invalid-input', 'maxTiles must be an integer in [4, 120]')
     }
   }
+  if (mode === 'pack_ir' && input?.maxAnalysisSeconds !== undefined && input?.maxAnalysisSeconds !== null) {
+    requireNumIn(input.maxAnalysisSeconds, 'maxAnalysisSeconds', 1, 600)
+  }
+  if (mode === 'pack_ir' && input?.forensics !== undefined && input?.forensics !== null && (typeof input.forensics !== 'object' || Array.isArray(input.forensics))) {
+    throw new VideoError('video-invalid-input', 'forensics must be a plain object')
+  }
   if (mode === 'zoom') {
-    const start = Number(input?.startSeconds)
-    const end = Number(input?.endSeconds)
-    if (!Number.isFinite(start) || start < 0 || !Number.isFinite(end) || end <= start) {
+    const start = requireNumIn(input?.startSeconds, 'startSeconds', 0, 86400)
+    const end = requireNumIn(input?.endSeconds, 'endSeconds', 0.001, 86400)
+    if (end <= start) {
       throw new VideoError('video-invalid-input', 'zoom mode requires 0 <= startSeconds < endSeconds')
     }
     if (end - start > 15) {
@@ -103,7 +120,12 @@ function pickAdaptiveTimestamps(durationSec, maxTiles, changeValues, stepSeconds
   return [...targets].sort((a, b) => a - b).slice(0, maxTiles)
 }
 
-function chooseSheetGrid(tileCount, srcW, srcH) {
+function floorEven(n) {
+  const v = Math.max(16, Math.floor(n))
+  return v % 2 === 0 ? v : v - 1
+}
+
+export function chooseSheetGrid(tileCount, srcW, srcH) {
   const aspect = srcH > 0 ? srcW / srcH : 16 / 9
   let bestCols = 1
   let bestScore = Number.POSITIVE_INFINITY
@@ -114,9 +136,10 @@ function chooseSheetGrid(tileCount, srcW, srcH) {
     if (score < bestScore) { bestScore = score; bestCols = cols }
   }
   const rows = Math.ceil(tileCount / bestCols)
-  const rawTileW = Math.floor(SHEET_MAX_SIDE / Math.max(bestCols, rows * aspect))
-  const tileW = even(Math.max(96, Math.min(384, rawTileW)))
-  const tileH = even(Math.max(96, Math.min(384, Math.round(tileW / Math.max(0.25, aspect)))))
+  // Constrain width <= SHEET_MAX_SIDE (cols * tileW) and height <= SHEET_MAX_SIDE (rows * tileW / aspect).
+  const rawTileW = Math.floor(SHEET_MAX_SIDE / Math.max(bestCols, rows / Math.max(0.25, aspect)))
+  const tileW = floorEven(Math.max(96, Math.min(384, rawTileW)))
+  const tileH = floorEven(Math.max(96, Math.min(384, Math.floor(tileW / Math.max(0.25, aspect)))))
   return { cols: bestCols, rows, tileW, tileH }
 }
 
@@ -153,6 +176,12 @@ async function renderContactSheet({ videoUrl, timestamps, destPath, srcW, srcH, 
     throw new VideoError('video-ffmpeg-failed', 'video_survey could not extract any preview frames')
   }
 
+  const finalGrid = framePaths.length === timestamps.length
+    ? { cols, rows, tileW, tileH }
+    : chooseSheetGrid(framePaths.length, srcW, srcH)
+  const outCols = finalGrid.cols
+  const outRows = finalGrid.rows
+
   const buildTileArgs = (withLabels) => {
     const args = []
     for (const fp of framePaths) args.push('-i', fp)
@@ -169,8 +198,8 @@ async function renderContactSheet({ videoUrl, timestamps, destPath, srcW, srcH, 
     const fc = framePaths.length === 1
       ? `${labels[0]};[t0]scale=${tileW}:${tileH},format=yuvj420p[sheet]`
       : `${labels.join(';')};${outs.join('')}xstack=inputs=${framePaths.length}:layout=${Array.from({ length: framePaths.length }, (_, i) => {
-        const c = i % cols
-        const r = Math.floor(i / cols)
+        const c = i % outCols
+        const r = Math.floor(i / outCols)
         return `${c * tileW}_${r * tileH}`
       }).join('|')},format=yuvj420p[sheet]`
     args.push('-filter_complex', fc, '-map', '[sheet]', '-frames:v', '1', '-q:v', '2', destPath)
@@ -189,7 +218,7 @@ async function renderContactSheet({ videoUrl, timestamps, destPath, srcW, srcH, 
     if (!degraded.includes('drawtext-missing')) degraded.push('drawtext-missing')
     await ctx.runFfmpeg(buildTileArgs(false))
   }
-  return { cols, rows, tileW, tileH, labelsApplied, usedTimestamps }
+  return { cols: outCols, rows: outRows, tileW, tileH, labelsApplied, usedTimestamps }
 }
 
 async function runOverview(input, videoUrl, ctx) {
@@ -199,20 +228,26 @@ async function runOverview(input, videoUrl, ctx) {
   const analysisFps = Math.min(info.fps > 0 ? info.fps : 10, 10)
   const { width, height } = computeThumbDims(info.width, info.height, 96, 'width')
   const frameCap = Math.min(2400, Math.floor((DEFAULT_MAX_RAW_STDOUT_BYTES * 0.5) / Math.max(1, width * height * 3)))
+  const degraded = []
+  const maxFrames = Math.max(8, frameCap)
   const rgbFrames = await decodeSmallFrames(videoUrl, {
     width,
     height,
     fps: analysisFps,
-    maxFrames: Math.max(8, frameCap),
+    maxFrames,
     pixFmt: 'rgb24',
   }, ctx)
+  const decodedDur = rgbFrames.length / Math.max(1, analysisFps)
+  if (duration > decodedDur + 0.5 && rgbFrames.length >= maxFrames) {
+    degraded.push('overview-frame-budget-cap')
+  }
+  const effectiveDuration = rgbFrames.length >= maxFrames ? Math.min(duration, decodedDur) : duration
   const grayFrames = rgbFrames.map((rgb) => rgbToGray(rgb, width, height))
   const { cuts, shots } = detectAdaptiveCuts(rgbFrames, width, height, analysisFps)
   const rhythm = computeRhythmCurve(grayFrames, width, height, analysisFps, 0.25)
-  const timestamps = pickAdaptiveTimestamps(duration, maxTiles, rhythm.values, rhythm.stepSeconds, cuts.map((c) => c.time), info.fps || analysisFps)
+  const timestamps = pickAdaptiveTimestamps(effectiveDuration, maxTiles, rhythm.values, rhythm.stepSeconds, cuts.map((c) => c.time), info.fps || analysisFps)
 
   const perSheet = 48
-  const degraded = []
   const sheets = []
   const files = []
   for (let offset = 0, sheetIdx = 1; offset < timestamps.length; offset += perSheet, sheetIdx += 1) {
@@ -367,7 +402,7 @@ function buildRhythmMd(forensic) {
 }
 
 async function runPackIr(input, videoUrl, ctx) {
-  const forensic = input.forensics && typeof input.forensics === 'object'
+  const forensic = input.forensics && typeof input.forensics === 'object' && !Array.isArray(input.forensics)
     ? input.forensics
     : (await forensics.execute({ videoUrl, maxAnalysisSeconds: input.maxAnalysisSeconds }, ctx)).result
 
@@ -385,7 +420,7 @@ async function runPackIr(input, videoUrl, ctx) {
   if ((forensic.summary?.unconfirmedShots || 0) > 0) alerts.push(`共 ${forensic.summary.unconfirmedShots} 个镜头制作方式待确认。`)
   if ((forensic.summary?.duplicateShotCount || 0) > 0) alerts.push(`发现 ${forensic.summary.duplicateShotCount} 个复用镜头（sameClipAs），建议只生成一次。`)
   if (input.audioSummary && typeof input.audioSummary === 'string' && input.audioSummary.trim()) {
-    alerts.push(`音频摘要：${input.audioSummary.trim()}`)
+    alerts.push(`音频摘要：${input.audioSummary.replace(/[\r\n]+/g, ' ').trim()}`)
   }
 
   const videoMd = [

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { rgbToGray } from './frame-analysis.js'
+import { detectAdaptiveCuts, rgbToGray } from './frame-analysis.js'
 import {
   classifyProductionClassHeuristic,
   classifyTransitionSpan,
@@ -241,6 +241,119 @@ test('classifyTransitionSpan distinguishes flash, fade, dissolve, wipe, and blur
   ]
   const spinRes = classifyTransitionSpan(spinSeq, avg(spinSeq), sw, sh, 6, 'cut', fps)
   assert.equal(spinRes.type, 'spin')
+
+  // Slide (horizontal translation, sharp)
+  const slideSeq = [
+    ...Array(4).fill(makeGray(sw, sh, (x, y) => rotTex(x, y))),
+    ...Array.from({ length: 5 }, (_, i) => makeGray(sw, sh, (x, y) => rotTex(x - (i + 1) * 3, y))),
+    ...Array(4).fill(makeGray(sw, sh, (x, y) => rotTex(x - 15, y))),
+  ]
+  const slideRes = classifyTransitionSpan(slideSeq, avg(slideSeq), sw, sh, 6, 'cut', fps)
+  assert.equal(slideRes.type, 'slide')
+  assert.equal(slideRes.direction, 'right')
+
+  // Whip (horizontal translation + strong motion-blur sharpness dip on high-frequency texture)
+  const sharpTex = (tx, ty) => Math.sin(tx * 0.25) * 45 + Math.cos(ty * 0.31) * 45 + (((Math.floor(tx / 2) + Math.floor(ty / 2)) % 2 === 0) ? 25 : -25) + 128
+  const whipMid = (shift) => makeGray(sw, sh, (x, y) => {
+    let sum = 0
+    for (let dx = -5; dx <= 5; dx += 1) sum += sharpTex(x - shift + dx, y)
+    return sum / 11
+  })
+  const whipSeq = [
+    ...Array(5).fill(makeGray(sw, sh, (x, y) => sharpTex(x, y))),
+    ...Array.from({ length: 5 }, (_, i) => whipMid((i + 1) * 4)),
+    ...Array(5).fill(makeGray(sw, sh, (x, y) => sharpTex(x - 20, y))),
+  ]
+  const whipRes = classifyTransitionSpan(whipSeq, avg(whipSeq), sw, sh, 7, 'cut', fps)
+  assert.equal(whipRes.type, 'whip')
+  assert.equal(whipRes.direction, 'right')
+
+  // Zoom (isotropic scale burst)
+  const makeZoom = (scale) => makeGray(sw, sh, (x, y) => rotTex((x - sw / 2) / scale + sw / 2, (y - sh / 2) / scale + sh / 2))
+  const zoomSeq = [
+    ...Array(4).fill(makeZoom(1.0)),
+    ...Array.from({ length: 6 }, (_, i) => makeZoom(1.0 + (i + 1) * 0.08)),
+    ...Array(4).fill(makeZoom(1.48)),
+  ]
+  const zoomRes = classifyTransitionSpan(zoomSeq, avg(zoomSeq), sw, sh, 6, 'cut', fps)
+  assert.equal(zoomRes.type, 'zoom')
+
+  // Shake (alternating high-amplitude horizontal jitter)
+  const offsets = [0, 0, 0, 0, 4, -4, 4, -4, 4, 0, 0, 0, 0]
+  const shakeSeq = offsets.map((dx) => makeGray(sw, sh, (x, y) => rotTex(x + dx, y)))
+  const shakeRes = classifyTransitionSpan(shakeSeq, avg(shakeSeq), sw, sh, 6, 'cut', fps)
+  assert.equal(shakeRes.type, 'shake')
+
+  // Glitch (alternating spike frame that jumps away and snaps back)
+  const glitchSeq = [
+    ...Array(5).fill(texA),
+    texB,
+    texA,
+    texB,
+    texA,
+    ...Array(5).fill(texB),
+  ]
+  const glitchRes = classifyTransitionSpan(glitchSeq, avg(glitchSeq), w, h, 7, 'cut', fps)
+  assert.equal(glitchRes.type, 'glitch')
+
+  // Fade through white (rawKind === 'fade' must report via: 'white')
+  const whiteFade = [
+    ...Array(4).fill(texA),
+    makeGray(w, h, () => 245),
+    makeGray(w, h, () => 252),
+    ...Array(4).fill(texB),
+  ]
+  const whiteRes = classifyTransitionSpan(whiteFade, avg(whiteFade), w, h, 5, 'fade', fps)
+  assert.equal(whiteRes.type, 'fade')
+  assert.equal(whiteRes.via, 'white')
+})
+
+test('detectAdaptiveCuts rejects textured cross-hue dissolves and 1-frame equal-luma hue strobes', () => {
+  const w = 48; const h = 48
+  const blueTex = makeRgb(w, h, (x, y) => [20 + (x % 4) * 8, 90 + (y % 4) * 6, 180 + (x % 3) * 10])
+  const redTex = makeRgb(w, h, (x, y) => [170 + (x % 4) * 8, 60 + (y % 4) * 6, 40 + (x % 3) * 10])
+  // Textured cross-hue dissolve over 8 frames
+  const dissolveFrames = [
+    ...Array(10).fill(blueTex),
+    ...Array.from({ length: 8 }, (_, i) => {
+      const a = (i + 1) / 9
+      return blueTex.map((v, p) => Math.round(v * (1 - a) + redTex[p] * a))
+    }),
+    ...Array(10).fill(redTex),
+  ]
+  const disRes = detectAdaptiveCuts(dissolveFrames, w, h, 10, { detectDissolves: false })
+  const hardCuts = disRes.cuts.filter((c) => c.kind === 'cut')
+  assert.equal(hardCuts.length, 0, `expected zero false hard cuts in cross-hue dissolve, got ${JSON.stringify(hardCuts)}`)
+
+  // 1-frame equal-luma hue strobe
+  const strobeFrames = [...Array(10).fill(blueTex), redTex, ...Array(10).fill(blueTex)]
+  const strobeRes = detectAdaptiveCuts(strobeFrames, w, h, 10)
+  assert.equal(strobeRes.cuts.length, 0, `expected 1-frame equal-luma strobe suppressed, got ${JSON.stringify(strobeRes.cuts)}`)
+})
+
+test('detectPersistentOverlays drops pillarbox sidebars and detectSameClipDuplicates matches solid colors', () => {
+  const w = 96; const h = 64
+  const scenes = [
+    (x, y) => ((x + y) % 2 === 0 ? [30, 100, 220] : [50, 120, 230]),
+    (x, y) => ((x * 2 + y) % 3 === 0 ? [220, 60, 40] : [190, 40, 30]),
+    (x, y) => ((x + y * 3) % 4 === 0 ? [40, 190, 90] : [30, 160, 70]),
+  ]
+  const rgbFrames = []
+  for (let i = 0; i < 30; i += 1) {
+    const sc = scenes[Math.floor(i / 10)]
+    rgbFrames.push(makeRgb(w, h, (x, y) => (x < 18 || x >= 78 ? [0, 0, 0] : sc(x, y))))
+  }
+  const grayFrames = rgbFrames.map((r) => rgbToGray(r, w, h))
+  assert.deepEqual(detectPersistentOverlays(rgbFrames, grayFrames, w, h, [10, 20]), [])
+
+  const solidBlue = makeRgb(32, 32, () => [20, 80, 220])
+  const solidRed = makeRgb(32, 32, () => [220, 40, 40])
+  const dups = detectSameClipDuplicates(
+    [...Array(5).fill(solidBlue), ...Array(5).fill(solidRed), ...Array(5).fill(solidBlue)],
+    32, 32,
+    [{ index: 1, startFrame: 0, endFrame: 5 }, { index: 2, startFrame: 5, endFrame: 10 }, { index: 3, startFrame: 10, endFrame: 15 }],
+  )
+  assert.equal(dups.shotLinks[3]?.sameClipAs, 1)
 })
 
 test('classifyProductionClassHeuristic invalidates noise cues on transcoded videos', () => {
@@ -256,7 +369,15 @@ test('classifyProductionClassHeuristic invalidates noise cues on transcoded vide
     { transcoded: true, aigc_declared: true },
   )
   assert.equal(aigc.label, 'ai-video')
+  assert.equal(aigc.unconfirmed, false, `expected high-evidence ai-video to confirm, got ${JSON.stringify(aigc)}`)
   assert.ok(aigc.evidence.includes('container_aigc_metadata_declared'))
+
+  const staticHold = classifyProductionClassHeuristic(
+    { spatial: { noiseSigma: 0.2, litFlat: 0.05, palette95: 300 }, cadence: { staticShot: true }, motion: { isStillMotion: false } },
+    {},
+  )
+  assert.equal(staticHold.label, 'static-hold')
+  assert.equal(staticHold.unconfirmed, false, `expected static-hold to confirm, got ${JSON.stringify(staticHold)}`)
 })
 
 test('scoreFramePairsDiff scores identical frames at 1.0 and locates altered worst segment', () => {
@@ -271,4 +392,5 @@ test('scoreFramePairsDiff scores identical frames at 1.0 and locates altered wor
   assert.ok(diff.worstFrameIndex >= 10)
   assert.equal(diff.lowestSegments[0].id, 2)
   assert.equal(diff.lowestSegments[0].advice, 'brightness_mismatch')
+  assert.equal(diff.segments[0].advice, 'aligned')
 })

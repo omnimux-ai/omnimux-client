@@ -318,6 +318,8 @@ describe('omnimux-video materializeInput, FFmpeg protocol whitelist, and capabil
       await assert.rejects(() => survey.execute({ videoUrl: 'file:///etc/passwd', mode: 'pack_ir' }, makeCtx()), /unsupported media URI scheme/i)
       await assert.rejects(() => survey.execute({ videoUrl: 'http://127.0.0.1/v.mp4', mode: 'zoom', startSeconds: 0, endSeconds: 2 }, makeCtx()), /not public|not allowed/i)
       await assert.rejects(() => compare.execute({ originalUrl: 'http://127.0.0.1/v.mp4', mode: 'reveal_slowmo', revealStartSeconds: 1, revealEndSeconds: 2 }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => compare.execute({ originalUrl: 'http://127.0.0.1/a.mp4', remakeUrl: '/local/b.mp4', scoreDiff: true, worstFrameDest: join(dir, 'w.jpg') }, makeCtx()), /not public|not allowed/i)
+      await assert.rejects(() => scene.execute({ videoUrl: 'http://127.0.0.1/v.mp4', classifyTransitions: true }, makeCtx()), /not public|not allowed/i)
       assert.equal(spawned, 0, 'no Phase 3A capability may spawn ffprobe/ffmpeg on unsafe URLs')
     } finally {
       rmSync(dir, { recursive: true, force: true })

@@ -695,9 +695,10 @@ export function estimateStillMotionParams(grayFrames, width, height, fps, cropBo
   }
 
   const c = resolveCrop(width, height, cropBox)
-  const stride = Math.max(1, Math.floor((n - 1) / 16))
+  // Keep stride short (<= ~0.25s) so pan motion stays inside the +-6px patch search radius.
+  const stride = Math.max(1, Math.min(Math.floor((n - 1) / 16) || 1, Math.max(1, Math.round(safeFps * 0.25))))
   const fits = []
-  for (let i = 0; i + stride < n && fits.length < 16; i += stride) {
+  for (let i = 0; i + stride < n && fits.length < 24; i += stride) {
     const fit = fitPairSimilarity(grayFrames[i], grayFrames[i + stride], width, height, cropBox, 6)
     if (!fit) continue
     const dt = stride / safeFps
@@ -937,13 +938,20 @@ export function detectPersistentOverlays(rgbFrames, grayFrames, width, height, c
     }
   }
 
-  // Filter out completely flat black letterbox rows/cols so bars don't show up as overlays.
+  // Filter out completely flat black letterbox rows and pillarbox columns so bars don't show up as overlays.
   const midGray = grayFrames[n >> 1]
   for (let r = 0; r < gridRows; r += 1) {
     let rowSum = 0
     for (let col = 0; col < gridCols; col += 1) rowSum += cellMean(midGray, col, r)
     if (rowSum / gridCols < 10) {
       for (let col = 0; col < gridCols; col += 1) stableMask[r * gridCols + col] = 0
+    }
+  }
+  for (let col = 0; col < gridCols; col += 1) {
+    let colSum = 0
+    for (let r = 0; r < gridRows; r += 1) colSum += cellMean(midGray, col, r)
+    if (colSum / gridRows < 10) {
+      for (let r = 0; r < gridRows; r += 1) stableMask[r * gridCols + col] = 0
     }
   }
 
@@ -1038,11 +1046,18 @@ export function detectSameClipDuplicates(rgbFrames, width, height, shots) {
   const groups = new Map()
   /** @type {Map<number, number>} */
   const minSim = new Map()
+  const isFlatVec = (vec) => {
+    let s = 0
+    for (let k = 0; k < vec.length; k += 1) s += vec[k] * vec[k]
+    return s < 1e-6
+  }
   for (let j = 1; j < sigs.length; j += 1) {
     for (let i = 0; i < j; i += 1) {
-      const sim = dotVec(sigs[i].struct, sigs[j].struct)
+      const bothFlat = isFlatVec(sigs[i].struct) && isFlatVec(sigs[j].struct)
       const hDist = bhattacharyyaDistance(sigs[i].hist, sigs[j].hist)
-      if (sim >= 0.90 && hDist <= 0.18) {
+      const sim = bothFlat ? (1 - hDist) : dotVec(sigs[i].struct, sigs[j].struct)
+      const matched = bothFlat ? hDist <= 0.08 : (sim >= 0.90 && hDist <= 0.18)
+      if (matched) {
         const canonical = shotLinks[sigs[i].index]?.sameClipAs ?? sigs[i].index
         const rounded = round3(sim)
         shotLinks[sigs[j].index] = { sameClipAs: canonical, similarity: rounded }
@@ -1193,6 +1208,46 @@ export function classifyTransitionSpan(grayFrames, luma, width, height, boundary
     if (luma[f] < minLuma) minLuma = luma[f]
   }
   const endLuma = 0.5 * (luma[startFrame] + luma[endFrame])
+
+  // Check alternating frame-to-frame glitch spikes around boundary before short-span exit,
+  // because monotonic u-curve expansion stops at the first snap-back frame.
+  const gLo = Math.max(1, b - 3)
+  const gHi = Math.min(n - 2, b + 3)
+  let glitchFirst = -1
+  let glitchLast = -1
+  let glitchSpikes = 0
+  for (let f = gLo; f <= gHi; f += 1) {
+    const d1 = frameMad(grayFrames[f], grayFrames[f - 1], c)
+    const d2 = frameMad(grayFrames[f + 1], grayFrames[f - 1], c)
+    if (d1 > 20 && d2 < d1 * 0.55) {
+      if (glitchFirst === -1) glitchFirst = f - 1
+      glitchLast = f + 1
+      glitchSpikes += 1
+    }
+  }
+  if (glitchSpikes >= 2) {
+    // Distinguish rigid camera-shake reversal (high global-translation inlier fit) from non-rigid glitch swaps.
+    const shakeFits = []
+    for (let f = gLo; f < gHi; f += 1) {
+      const fit = fitPairSimilarity(grayFrames[f], grayFrames[f + 1], width, height, c, 6)
+      if (fit) shakeFits.push(fit)
+    }
+    let signFlips = 0
+    for (let i = 1; i < shakeFits.length; i += 1) {
+      if (shakeFits[i].tx * shakeFits[i - 1].tx < -0.5 || shakeFits[i].ty * shakeFits[i - 1].ty < -0.5) signFlips += 1
+    }
+    const meanInlier = shakeFits.length > 0 ? shakeFits.reduce((s, f) => s + f.inlierRatio, 0) / shakeFits.length : 0
+    const isShake = shakeFits.length >= 2 && meanInlier >= 0.65 && signFlips >= Math.max(2, Math.floor(shakeFits.length * 0.5)) && shakeFits.some((f) => f.meanFlowPx > 2.0)
+    return {
+      type: isShake ? 'shake' : 'glitch',
+      start: round3(glitchFirst / safeFps),
+      end: round3(glitchLast / safeFps),
+      duration: round3((glitchLast - glitchFirst) / safeFps),
+      startFrame: glitchFirst,
+      endFrame: glitchLast,
+    }
+  }
+
   if (duration < 0.20) {
     if (maxLuma > 238 && maxLuma - endLuma > 55) {
       return {
@@ -1217,6 +1272,7 @@ export function classifyTransitionSpan(grayFrames, luma, width, height, boundary
 
   // 1. Fade through dark/white plateau
   if (rawKind === 'fade' || (minLuma < 14 && endLuma - minLuma > 35)) {
+    const viaWhite = maxLuma > 235 && maxLuma - endLuma > 35 && !(minLuma < 14 && endLuma - minLuma > 35)
     return {
       type: 'fade',
       start: round3(startFrame / safeFps),
@@ -1224,7 +1280,7 @@ export function classifyTransitionSpan(grayFrames, luma, width, height, boundary
       duration: round3(duration),
       startFrame,
       endFrame,
-      via: 'black',
+      via: viaWhite ? 'white' : 'black',
     }
   }
   if (maxLuma > 238 && maxLuma - endLuma > 55) {
@@ -1299,7 +1355,69 @@ export function classifyTransitionSpan(grayFrames, luma, width, height, boundary
   }
   const sharpnessDip = sEnd > 40 && minSharp < sEnd * 0.38
 
-  // 4. Linear dissolve residual check
+  // 4. Global motion inside transition span -> shake, spin, zoom, whip, slide
+  // Evaluated before dissolve residual so smooth zoom/pan/spin aren't swallowed as dissolves.
+  const fits = []
+  for (let f = startFrame; f < endFrame; f += 1) {
+    const fit = fitPairSimilarity(grayFrames[f], grayFrames[f + 1], width, height, c, 6)
+    if (fit) fits.push(fit)
+  }
+  if (fits.length >= 2) {
+    const meanTx = fits.reduce((s, f) => s + f.tx, 0) / fits.length
+    const meanTy = fits.reduce((s, f) => s + f.ty, 0) / fits.length
+    const meanAlpha = fits.reduce((s, f) => s + f.alpha, 0) / fits.length
+    const meanBeta = fits.reduce((s, f) => s + (f.beta || 0), 0) / fits.length
+    const meanInlier = fits.reduce((s, f) => s + f.inlierRatio, 0) / fits.length
+    let signFlips = 0
+    for (let i = 1; i < fits.length; i += 1) {
+      if (fits[i].tx * fits[i - 1].tx < -0.5 || fits[i].ty * fits[i - 1].ty < -0.5) signFlips += 1
+    }
+    if (signFlips >= Math.max(2, Math.floor(fits.length * 0.5)) && fits.some((f) => f.meanFlowPx > 2.0)) {
+      return {
+        type: 'shake',
+        start: round3(startFrame / safeFps),
+        end: round3(endFrame / safeFps),
+        duration: round3(duration),
+        startFrame,
+        endFrame,
+      }
+    }
+    if (meanInlier >= 0.65 && Math.abs(meanBeta) > 0.045 && Math.abs(meanBeta) >= Math.abs(meanAlpha) * 1.2) {
+      return {
+        type: 'spin',
+        start: round3(startFrame / safeFps),
+        end: round3(endFrame / safeFps),
+        duration: round3(duration),
+        startFrame,
+        endFrame,
+      }
+    }
+    if (meanInlier >= 0.65 && Math.abs(meanAlpha) > 0.035 && Math.abs(meanAlpha) * Math.max(c.width, c.height) * 0.4 > Math.hypot(meanTx, meanTy)) {
+      return {
+        type: 'zoom',
+        start: round3(startFrame / safeFps),
+        end: round3(endFrame / safeFps),
+        duration: round3(duration),
+        startFrame,
+        endFrame,
+      }
+    }
+    if (meanInlier >= 0.65 && Math.hypot(meanTx, meanTy) > 1.8) {
+      const horiz = Math.abs(meanTx) >= Math.abs(meanTy)
+      const direction = horiz ? (meanTx < 0 ? 'left' : 'right') : (meanTy < 0 ? 'up' : 'down')
+      return {
+        type: sharpnessDip ? 'whip' : 'slide',
+        start: round3(startFrame / safeFps),
+        end: round3(endFrame / safeFps),
+        duration: round3(duration),
+        startFrame,
+        endFrame,
+        direction,
+      }
+    }
+  }
+
+  // 5. Linear dissolve residual check
   const midF = grayFrames[Math.floor((startFrame + endFrame) / 2)]
   let dSum = 0; let nSum = 0; let absSum = 0
   for (let y = c.y; y < c.y + c.height; y += 1) {
@@ -1325,7 +1443,7 @@ export function classifyTransitionSpan(grayFrames, luma, width, height, boundary
     }
     dissolveResid = rSum / absSum
   }
-  if (rawKind === 'dissolve' || (dissolveResid < 0.28 && !sharpnessDip)) {
+  if (dissolveResid < 0.28 && !sharpnessDip) {
     return {
       type: 'dissolve',
       start: round3(startFrame / safeFps),
@@ -1333,66 +1451,6 @@ export function classifyTransitionSpan(grayFrames, luma, width, height, boundary
       duration: round3(duration),
       startFrame,
       endFrame,
-    }
-  }
-
-  // 5. Global motion inside transition span -> slide, whip, zoom, shake, spin
-  const fits = []
-  for (let f = startFrame; f < endFrame; f += 1) {
-    const fit = fitPairSimilarity(grayFrames[f], grayFrames[f + 1], width, height, c, 6)
-    if (fit) fits.push(fit)
-  }
-  if (fits.length >= 2) {
-    const meanTx = fits.reduce((s, f) => s + f.tx, 0) / fits.length
-    const meanTy = fits.reduce((s, f) => s + f.ty, 0) / fits.length
-    const absZoom = fits.reduce((s, f) => s + Math.abs(f.alpha), 0) / fits.length
-    const absSpin = fits.reduce((s, f) => s + Math.abs(f.beta || 0), 0) / fits.length
-    let signFlips = 0
-    for (let i = 1; i < fits.length; i += 1) {
-      if (fits[i].tx * fits[i - 1].tx < -0.5 || fits[i].ty * fits[i - 1].ty < -0.5) signFlips += 1
-    }
-    if (signFlips >= Math.max(2, Math.floor(fits.length * 0.5)) && fits.some((f) => f.meanFlowPx > 2.0)) {
-      return {
-        type: 'shake',
-        start: round3(startFrame / safeFps),
-        end: round3(endFrame / safeFps),
-        duration: round3(duration),
-        startFrame,
-        endFrame,
-      }
-    }
-    if (absSpin > 0.045 && absSpin >= absZoom * 1.2) {
-      return {
-        type: 'spin',
-        start: round3(startFrame / safeFps),
-        end: round3(endFrame / safeFps),
-        duration: round3(duration),
-        startFrame,
-        endFrame,
-      }
-    }
-    if (absZoom > 0.035 && absZoom * Math.max(c.width, c.height) * 0.4 > Math.hypot(meanTx, meanTy)) {
-      return {
-        type: 'zoom',
-        start: round3(startFrame / safeFps),
-        end: round3(endFrame / safeFps),
-        duration: round3(duration),
-        startFrame,
-        endFrame,
-      }
-    }
-    if (Math.hypot(meanTx, meanTy) > 1.8) {
-      const horiz = Math.abs(meanTx) >= Math.abs(meanTy)
-      const direction = horiz ? (meanTx < 0 ? 'left' : 'right') : (meanTy < 0 ? 'up' : 'down')
-      return {
-        type: sharpnessDip ? 'whip' : 'slide',
-        start: round3(startFrame / safeFps),
-        end: round3(endFrame / safeFps),
-        duration: round3(duration),
-        startFrame,
-        endFrame,
-        direction,
-      }
     }
   }
 
@@ -1455,17 +1513,17 @@ export function classifyProductionClassHeuristic(shotMetrics, containerForensics
   const hasDevice = Boolean(containerForensics?.device_make || containerForensics?.device_model)
 
   const scores = {
-    'live-action': 0.15,
-    'ai-video': 0.15,
-    avatar: 0.04,
-    'cg-3d': 0.08,
-    'anim-2d': 0.04,
-    'stop-motion': 0.03,
-    'film-footage': 0.04,
-    'code-render': 0.08,
-    'screen-capture': 0.06,
-    'still-motion': 0.06,
-    'static-hold': 0.06,
+    'live-action': 0.06,
+    'ai-video': 0.06,
+    avatar: 0.015,
+    'cg-3d': 0.03,
+    'anim-2d': 0.015,
+    'stop-motion': 0.01,
+    'film-footage': 0.015,
+    'code-render': 0.025,
+    'screen-capture': 0.02,
+    'still-motion': 0.02,
+    'static-hold': 0.02,
   }
   const evidence = []
 
@@ -1527,7 +1585,7 @@ export function classifyProductionClassHeuristic(shotMetrics, containerForensics
 
   const top = entries[0]
   const runnerUp = entries[1]
-  const unconfirmed = top.prob < 0.65
+  const unconfirmed = top.prob < 0.55
     || (transcoded && !aigcDeclared && !cad.is24To30Cadence && ['live-action', 'ai-video'].includes(top.label))
 
   return {
@@ -1648,11 +1706,14 @@ export function scoreFramePairsDiff(origGray, remakeGray, width, height, fps, op
     const len = r.endFrame - r.startFrame
     const meanL = lSum / len
     const meanSt = stSum / len
-    const advice = meanL > 0.14
-      ? 'brightness_mismatch'
-      : meanSt > 0.45
-        ? 'framing_or_layout_drift'
-        : 'motion_or_timing_offset'
+    const meanSim = sSum / len
+    const advice = meanSim >= 0.95
+      ? 'aligned'
+      : meanL > 0.14
+        ? 'brightness_mismatch'
+        : meanSt > 0.45
+          ? 'framing_or_layout_drift'
+          : 'motion_or_timing_offset'
     return {
       id: r.id,
       startSeconds: round3(r.startFrame / safeFps),
