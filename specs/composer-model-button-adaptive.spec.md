@@ -74,3 +74,9 @@
 - 撤回后失败：仅将 `composer-model-button.js` 中的 `isHiddenInRow(modelBtn, row, win)` 撤回为 `isHiddenByStyle(modelBtn, win)` 后运行 `node --test plugins/plugins/omnimux/src/client/composer-model-button.test.js`（退出码 1，7 pass / 1 fail），用例 `isolates multiple composer cards and skips hidden model triggers (local CLI Bot chats)` 报 `AssertionError: wrapper-hidden model trigger D (CLI Bot chat) must be skipped`（actual `true`，expected `false`）。
 - 恢复后通过：恢复 `isHiddenInRow(modelBtn, row, win)` 后运行同一命令，退出码为 0（8 pass / 0 fail）。
 
+## 旧标准变更
+
+- `plugins/plugins/omnimux/src/client/composer-compact.test.js` :: `ensureComposerCompactChrome injects the style id and the CSS fragments`
+  - 原断言：要求 `[data-composer-card] [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"])` 在所有密度下无条件锁定 `width:28px` / `height:28px` / `max-width:28px` / `padding:0`。
+  - 变更理由：按 Issue #1157 新需求，宽松状态下模型切换按钮须改为「图标 + 模型」文字胶囊，仅在卡片窄于 460px、快捷内联 `icon` 档或底栏真实净余空间 `< 24px` 时切换为 28×28 图标按钮。
+  - 新期望证据：改为校验宽松态 `width:auto` / `padding:0 8px` / `gap:4px` / `::after` 渲染 `var(--omnimux-model-trigger-label, "模型")`，以及紧凑态（`data-omnimux-model-compact="true"` 与 `density='icon'`）下收敛 `width:28px!important` 并隐藏 `::after`；配套 `composer-model-button.test.js`（8/8）与真实 Chromium 7 组状态验证通过。
