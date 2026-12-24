@@ -85,3 +85,21 @@
   - 原断言：原 `describe` 下断言 `HUB_CSS` 仍包含隐藏 `ContextMeter` token 环形进度条的规则。
   - 变更理由：随外层 `describe` 更名归属调整，断言本体未削弱，完整保留全部 3 条正则校验（`上下文已用`、`context used`、`.JdJrwG_root`）。
   - 新期望证据：新用例 `HUB_CSS still contains defensive rules to hide ContextMeter token usage progress ring in composer` 保持同等严格断言并通过。
+
+## 回归验证
+
+### 全局权限迁移跨 Profile 幂等与空补丁跳过
+
+- 输入范围：包含 `permission.defaultPreset: danger-full-access` 的 `home/cordis.patch.yml` 与 `home/settings.yaml`（含大于 1 MiB 且小于 4 MiB 的 `settings.yaml`）、空/纯注释 `cordis.patch.yml`，以及在迁移完成后再次修改全局配置并调用 `create('work')` 与 `ensure('other')` 的多 Profile 序列。
+- 性质：共享全局文件仅在 `home/desktop-next-migrations.json` 未置位时迁移一次且修改前备份原始全文到 `home/recovery/home-*/`；空或纯注释 YAML 补丁不抛错且正常推进标记；迁移后用户显式改回的 `danger-full-access` 不被其他 Profile 覆盖。
+- 属性用例：`app/dsh-desktop-next/tests/profile-permission.spec.ts`
+- 撤回后失败：临时撤回 `profiles.ts` 的 `if (state.permissionDefault === 1) return` 守卫与 `profile-permission.ts` 的 `if (document.contents === null) return undefined` 空文档分支，运行 `corepack yarn workspace dsh-desktop-next test tests/profile-permission.spec.ts`，3 条用例失败（空/纯注释 patch 抛错导致 `desktopNextPermissionDefault` 为 `undefined`；多 Profile 复核时全局配置被再次改写，断言 `expected '- id: permission...' to be '- id: permission...'` 失败；`3 failed | 5 passed (8)`）。
+- 恢复后通过：恢复两处修复后运行同一命令，8/8 用例全部通过（`Test Files 1 passed (1), Tests 8 passed (8)`），退出码为 0。
+
+### 德语高风险标签与过期提示属主清理
+
+- 输入范围：全局输入框权限按钮的德语 `aria-label`（`Zugriffsmodus, aktuell: Voller Zugriff`）及从 OmniMux 写入的 `title` 切换至上游自带 `title`（例如 `auto` 模式描述）的状态序列。
+- 性质：缺少 `M8 4.5V10` 路径签名时德语标签 `Voller Zugriff` 仍正确标记 `data-omnimux-permission-risk="high"`；上游自带 `title` 时保留上游描述并移除过期的 `data-omnimux-perm-title` 属主标记。
+- 属性用例：`plugins/plugins/omnimux/src/client/composer-compact.test.js`
+- 撤回后失败：临时撤回 `composer-density-layout.js` 中的 `Voller Zugriff` 分支及 `else if (ownedTitle !== null)` 属主清理分支，运行 `node --test plugins/plugins/omnimux/src/client/composer-compact.test.js`，用例 `syncPermissionTriggerChrome fills missing title, preserves upstream title, toggles high-risk attr, and skips PlanChip` 在德语高风险断言处失败（`AssertionError: null !== 'high'`，`26 pass, 1 fail`）。
+- 恢复后通过：恢复两处修复后运行同一命令，27/27 用例全部通过，退出码为 0。
