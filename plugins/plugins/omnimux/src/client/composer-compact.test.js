@@ -15,6 +15,7 @@ import {
   resetComposerCompactForTests,
   syncHeroWorkspaceRowToCard,
   syncInlineComposerWidths,
+  syncPermissionTriggerChrome,
 } from './composer-compact.js'
 
 const previousWindow = globalThis.window
@@ -766,6 +767,102 @@ test('placeMentionMenu: 搜索过滤时候选索引与全量列表错位修复�
   // 必须精确匹配到「夜景视频」的缩略图 (night.mp4)，严禁错配为全量 0 号的 wave.png
   assert.equal(filteredRow.getAttribute('data-omnimux-thumb'), 'true')
   assert.equal(filteredRow.style.props['--omnimux-thumb'], 'url("https://img/night.mp4")')
+})
+
+test('COMPOSER_COMPACT_CSS orders permission icon button after Skills and scopes 28x28 chrome away from PlanChip', () => {
+  const { doc } = setupDoc()
+  const style = ensureComposerCompactChrome(doc)
+  const css = style.textContent
+
+  assert.match(css, /\[data-composer-card\] \[class\*="tools"\] > button\[class\*="add"\]\{\s*order:0;/)
+  assert.match(css, /\[data-composer-card\] \[class\*="tools"\] > \[data-slot="conversation\.input\.left"\],\s*\[data-composer-card\] \[class\*="tools"\] > \[data-slot-name="conversation\.input\.left"\]\{\s*order:1;/)
+  assert.match(css, /\[data-composer-card\] \[class\*="tools"\] > \[class\*="modes"\]\{\s*order:2;/)
+
+  const permBaseRule = css.match(
+    /\[data-composer-card\] \[data-slot="conversation\.input\.permission"\] button\{([^}]*)\}/,
+  )?.[1]
+  assert.ok(permBaseRule, 'permission slot button base rule must exist')
+  assert.match(permBaseRule, /height:28px!important/)
+  assert.match(permBaseRule, /min-width:28px!important/)
+  assert.match(permBaseRule, /border-radius:9999px!important/)
+  assert.match(permBaseRule, /corner-shape:round!important/)
+  assert.doesNotMatch(permBaseRule, /transition:\s*all/)
+
+  const permIconRule = css.match(
+    /\[data-composer-card\] \[data-slot="conversation\.input\.permission"\] button:has\(\[class\*="triggerIcon"\]\)\{([^}]*)\}/,
+  )?.[1]
+  assert.ok(permIconRule, 'permission icon-only rule must exist')
+  assert.match(permIconRule, /width:28px!important/)
+  assert.match(permIconRule, /max-width:28px!important/)
+  assert.match(permIconRule, /padding:0!important/)
+
+  assert.match(
+    css,
+    /\[data-slot="conversation\.input\.permission"\] button\[data-omnimux-permission-risk="high"\]\{[\s\S]*?color:var\(--dsw-alias-state-error-primary\)!important;/,
+  )
+  assert.match(
+    css,
+    /\[data-slot="conversation\.input\.permission"\] button\[data-omnimux-permission-risk="high"\]:hover:not\(:disabled\)[\s\S]*?background:var\(--dsw-alias-interactive-bg-hover-danger\)!important;/,
+  )
+  assert.doesNotMatch(
+    css,
+    /\[class\*="modes"\]\s*>\s*button\s*\{/,
+    'must never apply icon-only rules broadly to non-menu buttons like PlanChip',
+  )
+})
+
+test('syncPermissionTriggerChrome fills missing title, preserves upstream title, toggles high-risk attr, and skips PlanChip', () => {
+  function makeBtn({ ariaLabel = null, title = null, fullAccessGlyph = false } = {}) {
+    const attrs = new Map()
+    if (ariaLabel !== null) attrs.set('aria-label', ariaLabel)
+    if (title !== null) attrs.set('title', title)
+    return {
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      removeAttribute: (k) => attrs.delete(k),
+      querySelector: (sel) => (sel.includes('M8 4.5V10') && fullAccessGlyph ? {} : null),
+      attrs,
+    }
+  }
+
+  const permBtn = makeBtn({ ariaLabel: '访问模式，当前：工作区内修改' })
+  const autoBtn = makeBtn({ ariaLabel: '访问模式，当前：自动审查', title: '无沙箱运行；实验性审查' })
+  const planBtn = makeBtn({ ariaLabel: '退出计划模式' })
+  const fakeDoc = {
+    querySelectorAll(sel) {
+      assert.match(sel, /conversation\.input\.permission/)
+      return [permBtn, autoBtn]
+    },
+  }
+
+  syncPermissionTriggerChrome(fakeDoc)
+  assert.equal(permBtn.getAttribute('title'), '访问模式，当前：工作区内修改')
+  assert.equal(permBtn.getAttribute('data-omnimux-perm-title'), '访问模式，当前：工作区内修改')
+  assert.equal(permBtn.getAttribute('data-omnimux-permission-risk'), null)
+  assert.equal(autoBtn.getAttribute('title'), '无沙箱运行；实验性审查')
+  assert.equal(autoBtn.getAttribute('data-omnimux-perm-title'), null)
+  assert.equal(planBtn.getAttribute('title'), null)
+
+  // Mode switches to Full access: owned title updates and risk attr turns high.
+  permBtn.setAttribute('aria-label', '访问模式，当前：完全权限')
+  const origQuery = permBtn.querySelector
+  permBtn.querySelector = (sel) => (sel.includes('M8 4.5V10') ? {} : null)
+  syncPermissionTriggerChrome(fakeDoc)
+  assert.equal(permBtn.getAttribute('title'), '访问模式，当前：完全权限')
+  assert.equal(permBtn.getAttribute('data-omnimux-permission-risk'), 'high')
+
+  // Mode switches back to Read Only: risk attr clears and title updates.
+  permBtn.setAttribute('aria-label', '访问模式，当前：仅可查看')
+  permBtn.querySelector = origQuery
+  syncPermissionTriggerChrome(fakeDoc)
+  assert.equal(permBtn.getAttribute('title'), '访问模式，当前：仅可查看')
+  assert.equal(permBtn.getAttribute('data-omnimux-permission-risk'), null)
+
+  // Removing aria-label cleans up owned title.
+  permBtn.removeAttribute('aria-label')
+  syncPermissionTriggerChrome(fakeDoc)
+  assert.equal(permBtn.getAttribute('title'), null)
+  assert.equal(permBtn.getAttribute('data-omnimux-perm-title'), null)
 })
 
 test('installComposerCompactObserver: 统一改用 schedulePlaceMentionMenu 异步调度，避免同步重排', () => {

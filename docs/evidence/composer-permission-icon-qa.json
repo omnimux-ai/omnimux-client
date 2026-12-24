@@ -1,0 +1,85 @@
+{
+  "issue": 1154,
+  "feature": "composer-permission-icon",
+  "environment": {
+    "mode": "ui",
+    "taskPluginsInstalled": true,
+    "taskPluginsCount": 15,
+    "seededWorkspace": "ws_qa_media",
+    "realModelRequest": false,
+    "note": "Worktree ui mode copies the local Dev settings.yaml permission key when present, so initial state opened in danger-full-access (validating the high-risk tint) before switching to workspace-write and read-only. Fresh install default (workspace-write) is verified by vendored @deepseek-ai/dsh-base cordis.patch.yml and unit tests."
+  },
+  "checks": [
+    {
+      "name": "permission-button-visible-after-skills",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "add=(550.5,320,28x28), skill=(584.5,320,60x28), perm=(650.5,320,28x28), labelDisplay=none, chevronDisplay=none, overflowX=false"
+    },
+    {
+      "name": "hide-rules-removed-in-both-plugins",
+      "pass": true,
+      "evidence": "hubStillHidesPerm=false, anyStyleHidesPerm=false, compactHasOrder2=true"
+    },
+    {
+      "name": "danger-full-access-initial-risk-chrome",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "aria=访问模式，当前：完全权限, title=访问模式，当前：完全权限, risk=high, color=rgb(242, 90, 90)"
+    },
+    {
+      "name": "menu-open-and-mode-switches",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "menuItems=[仅可查看,工作区内修改,完全权限], switched to workspace-write (risk=null, title synced), switched to read-only (risk=null, title synced)"
+    },
+    {
+      "name": "risk-confirmation-dialog-gate",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "dialogTitle=确认启用完全权限？, enableDisabledBeforeAck=true, cancel keeps read-only"
+    },
+    {
+      "name": "skill-picker-mutual-exclusion",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "clicking skill trigger while permission menu is open sets menuOpen=false and skillPopOpen=true"
+    },
+    {
+      "name": "active-skill-chip-coexistence",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "skill=(584.5..644.5), activeChip=(644.5..780.5), perm=(786.5..814.5,28x28), overlap=false"
+    },
+    {
+      "name": "light-theme-menu",
+      "viewport": "1440x900",
+      "theme": "light",
+      "pass": true,
+      "evidence": "perm color=rgb(15, 17, 21), menuRect=(650.5,206,144x110), visually verified opaque surface with active checkmark"
+    },
+    {
+      "name": "narrow-390px-menu",
+      "viewport": "390x844",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "add=(76,788,28x28), skill=(110,788,28x28), perm=(144,788,28x28), menuRect=(144,674,144x110), overflowX=false"
+    },
+    {
+      "name": "compact-820px-layout",
+      "viewport": "820x844",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "add=(100.5,788,28x28), skill=(134.5,788,60x28), perm=(200.5,788,28x28), overflowX=false"
+    }
+  ],
+  "notVerified": [
+    "Settings -> 会话偏好 -> 会话默认权限 row was not opened past the launcher menu in this worktree pass; tracked for post-merge Dev verification."
+  ]
+}

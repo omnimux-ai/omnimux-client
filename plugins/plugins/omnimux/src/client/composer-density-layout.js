@@ -178,14 +178,61 @@ export function syncInlineComposerWidths(doc = hostDocument(), changedCards = nu
   }
 }
 
+const PERMISSION_TRIGGER_SELECTOR = [
+  '[data-composer-card] [data-slot="conversation.input.permission"] button',
+  '[data-composer-card] [class*="modes"] button[aria-haspopup="menu"]',
+].join(', ')
+const PERMISSION_TITLE_OWNER_ATTR = 'data-omnimux-perm-title'
+const PERMISSION_RISK_ATTR = 'data-omnimux-permission-risk'
+const FULL_ACCESS_PATH_FRAGMENT = 'M8 4.5V10'
+const FULL_ACCESS_LABEL_RE = /完全权限|Full access|フルアクセス|Acceso completo|Accès complet|Vollzugriff|Полный доступ|Acesso total/i
+
+/**
+ * Keep the native permission menu trigger tooltip and high-risk semantic state
+ * in sync without overwriting upstream descriptions (e.g. Auto review).
+ * Strictly scoped to menu-popup buttons so PlanChip stays untouched.
+ * @param {Document | undefined} [doc]
+ */
+export function syncPermissionTriggerChrome(doc = hostDocument()) {
+  if (!doc || typeof doc.querySelectorAll !== 'function') return
+  const buttons = doc.querySelectorAll(PERMISSION_TRIGGER_SELECTOR)
+  for (const btn of buttons) {
+    if (!btn || typeof btn.getAttribute !== 'function') continue
+    const ariaLabel = (btn.getAttribute('aria-label') || '').trim()
+    const currentTitle = btn.getAttribute('title')
+    const ownedTitle = btn.getAttribute(PERMISSION_TITLE_OWNER_ATTR)
+    const ownsTitle = ownedTitle !== null && currentTitle === ownedTitle
+    if (ariaLabel) {
+      if (currentTitle === null || currentTitle === '' || ownsTitle) {
+        if (currentTitle !== ariaLabel) btn.setAttribute('title', ariaLabel)
+        if (ownedTitle !== ariaLabel) btn.setAttribute(PERMISSION_TITLE_OWNER_ATTR, ariaLabel)
+      }
+    } else if (ownsTitle) {
+      btn.removeAttribute('title')
+      btn.removeAttribute(PERMISSION_TITLE_OWNER_ATTR)
+    }
+    const hasFullAccessGlyph = typeof btn.querySelector === 'function'
+      && btn.querySelector(`svg path[d*="${FULL_ACCESS_PATH_FRAGMENT}"]`) !== null
+    const isHighRisk = hasFullAccessGlyph || (ariaLabel !== '' && FULL_ACCESS_LABEL_RE.test(ariaLabel))
+    const currentRisk = btn.getAttribute(PERMISSION_RISK_ATTR)
+    if (isHighRisk) {
+      if (currentRisk !== 'high') btn.setAttribute(PERMISSION_RISK_ATTR, 'high')
+    } else if (currentRisk !== null) {
+      btn.removeAttribute(PERMISSION_RISK_ATTR)
+    }
+  }
+}
+
 /**
  * Write the density attribute on `<html>` based on the current probe width.
- * Also keeps the hero seats row docked to the composer card.
+ * Also keeps the hero seats row docked to the composer card and refreshes
+ * permission trigger chrome.
  * @param {Document | undefined} [doc]
  * @param {Set<Element> | null} [changedCards]
  */
 export function applyComposerDensity(doc = hostDocument(), changedCards = null) {
   syncInlineComposerWidths(doc, changedCards)
+  syncPermissionTriggerChrome(doc)
   const root = doc?.documentElement
   if (!root || typeof root.setAttribute !== 'function') return
   const target = findComposerTarget(doc)
