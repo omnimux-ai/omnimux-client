@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
+import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { JSDOM } from 'jsdom'
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const repo = resolve(here, '../../../..')
+const require = createRequire(import.meta.url)
+
+async function loadClipContextChip() {
+  const output = await build({
+    entryPoints: [join(here, 'ClipContextChip.jsx')],
+    bundle: true,
+    write: false,
+    format: 'cjs',
+    platform: 'node',
+    jsx: 'automatic',
+    nodePaths: [resolve(repo, 'plugins/omnimux/node_modules')],
+    external: ['react', 'react-dom', 'dsh-ui-kit', '@deepseek-ai/dsh-client-ui-primitives'],
+    loader: { '.jsx': 'jsx', '.js': 'jsx', '.ts': 'ts', '.tsx': 'tsx' },
+  })
+  const dshStub = {
+    Button: ({ children, role, onClick, disabled, variant: _v, size: _s, staticScale: _ss, ...rest }) => (
+      React.createElement('button', { type: 'button', role, disabled, onClick, ...rest }, children)
+    ),
+  }
+  const primitivesStub = {
+    IconSparkleMedium: () => React.createElement('span', { 'data-icon': 'sparkle' }),
+  }
+  const mod = { exports: {} }
+  const customRequire = (id) => {
+    if (id === 'dsh-ui-kit') return dshStub
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitivesStub
+    return require(id)
+  }
+  new Function('require', 'module', 'exports', output.outputFiles[0].text)(customRequire, mod, mod.exports)
+  return mod.exports.ClipContextChip
+}
+
+describe('ClipContextChip unified attachment rail card', () => {
+  it('mounts ClipContextChip inside AttachmentTrayRail and consolidates compact card & opaque popover CSS', () => {
+    const traySource = readFileSync(join(here, 'AttachmentTray.tsx'), 'utf8')
+    const stylesJsSource = readFileSync(join(here, '../styles.js'), 'utf8')
+    const dockStylesSource = readFileSync(join(here, 'dockStyles.ts'), 'utf8')
+    const cssSource = readFileSync(join(here, 'styles.css'), 'utf8')
+
+    // Clip card must render inside AttachmentTrayRail (inside .omx-attachment-dock -> .omx-attachment-tray)
+    const railStart = traySource.indexOf('const AttachmentTrayRail')
+    const railEnd = traySource.indexOf('const SHOW_MANUAL_LINK_BUTTON')
+    const railSection = traySource.slice(railStart, railEnd)
+    assert.match(railSection, /<ClipContextChip/)
+    assert.match(traySource, /const hasRailContent = hasClip \|\| hasOmnimux \|\| hasNative;/)
+
+    const returnStart = traySource.indexOf('return (\n    <>')
+    const dockStart = traySource.indexOf('className="omx-attachment-dock"', returnStart)
+    assert.ok(dockStart > returnStart)
+    assert.doesNotMatch(traySource.slice(returnStart, dockStart), /<ClipContextChip/)
+
+    // Legacy full-width rules in client/styles.js must be removed while focus ring stays intact
+    assert.match(stylesJsSource, /\[data-composer-card\]\[data-omnimux-clip-focus\]:focus-within/)
+    assert.doesNotMatch(stylesJsSource, /\.omx-clip-context-chip/)
+
+    // Both dockStyles.ts and styles.css define the unified 40px / 110-165px card and opaque L2 popover
+    for (const sheet of [dockStylesSource, cssSource]) {
+      assert.match(sheet, /\.omx-att-card--file\s*\{[^}]*height:\s*40px;[^}]*min-width:\s*110px;[^}]*max-width:\s*165px;[^}]*border-radius:\s*8px;/)
+      assert.match(sheet, /\.omx-clip-context-chip\s*\{[^}]*padding:\s*0;/)
+      assert.match(sheet, /\.omx-clip-context-popover\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2\);/)
+      const popoverMatch = sheet.match(/\.omx-clip-context-popover\s*\{[^}]*\}/)
+      assert.ok(popoverMatch, 'popover rule must exist')
+      assert.doesNotMatch(popoverMatch[0], /backdrop-filter/)
+      assert.doesNotMatch(sheet, /\u00b7/)
+    }
+  })
+
+  it('keeps resting card compact without empty placeholder, toggles popover, closes on Escape/outside/dismiss/null', async () => {
+    const ClipContextChip = await loadClipContextChip()
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div><button id="outside">outside</button></body></html>', {
+      url: 'http://127.0.0.1/',
+    })
+    const prevWin = globalThis.window
+    const prevDoc = globalThis.document
+    const prevNode = globalThis.Node
+    const prevHTMLElement = globalThis.HTMLElement
+    const prevCustomEvent = globalThis.CustomEvent
+    const prevActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT
+    globalThis.window = dom.window
+    globalThis.document = dom.window.document
+    globalThis.Node = dom.window.Node
+    globalThis.HTMLElement = dom.window.HTMLElement
+    globalThis.CustomEvent = dom.window.CustomEvent
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+    const dismissed = []
+    const anchor = dom.window.document.createElement('span')
+    const bridge = {
+      dismiss: (a) => dismissed.push(a),
+      togglePin: () => false,
+    }
+    const baseClip = {
+      mode: 'studio',
+      title: 'Spring Opening 27s Cut',
+      playheadSec: 12.4,
+      durationSec: 139.1,
+      selectedClips: [],
+    }
+    let root
+    try {
+      const container = dom.window.document.getElementById('root')
+      root = createRoot(container)
+      await act(async () => {
+        root.render(React.createElement(ClipContextChip, {
+          bridge,
+          anchor,
+          clip: baseClip,
+          pinned: false,
+        }))
+      })
+
+      const card = container.querySelector('.omx-att-card.omx-att-card--file.omx-clip-context-chip')
+      assert.ok(card, 'card must share omx-att-card--file footprint classes')
+      assert.equal(card.textContent.includes('未选中片段'), false, 'must omit empty selection placeholder')
+      assert.equal(card.textContent.includes('独立剪辑'), false, 'must avoid mode echo when project title exists')
+      assert.match(card.textContent, /Spring Opening 27s Cut/)
+      assert.match(card.textContent, /00:12\.4 \/ 02:19\.1/)
+      assert.equal(dom.window.document.querySelector('.omx-clip-context-popover'), null)
+
+      const trigger = card.querySelector('.omx-clip-context-trigger')
+      assert.equal(trigger.getAttribute('aria-expanded'), 'false')
+
+      // Click opens portaled L2 popover
+      await act(async () => { trigger.click() })
+      let popover = dom.window.document.body.querySelector('.omx-clip-context-popover')
+      assert.ok(popover, 'popover must render in document.body on click')
+      assert.equal(trigger.getAttribute('aria-expanded'), 'true')
+      assert.equal(popover.textContent.includes('未选中片段'), false, 'popover must omit empty selection placeholder')
+      assert.match(popover.textContent, /独立剪辑/)
+
+      // Escape closes popover
+      await act(async () => {
+        dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      assert.equal(dom.window.document.body.querySelector('.omx-clip-context-popover'), null)
+      assert.equal(trigger.getAttribute('aria-expanded'), 'false')
+
+      // Reopen then close via outside pointerdown
+      await act(async () => { trigger.click() })
+      assert.ok(dom.window.document.body.querySelector('.omx-clip-context-popover'))
+      await act(async () => {
+        const outside = dom.window.document.getElementById('outside')
+        outside.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
+      })
+      assert.equal(dom.window.document.body.querySelector('.omx-clip-context-popover'), null)
+
+      // Reopen then dismiss via corner remove button without toggling trigger
+      await act(async () => { trigger.click() })
+      const removeBtn = card.querySelector('.omx-att-card__remove-btn')
+      assert.ok(removeBtn)
+      await act(async () => { removeBtn.click() })
+      assert.deepEqual(dismissed, [anchor])
+      assert.equal(dom.window.document.body.querySelector('.omx-clip-context-popover'), null)
+
+      // Reopen then clear clip to null -> popover closes automatically
+      await act(async () => { trigger.click() })
+      assert.ok(dom.window.document.body.querySelector('.omx-clip-context-popover'))
+      await act(async () => {
+        root.render(React.createElement(ClipContextChip, {
+          bridge,
+          anchor,
+          clip: null,
+          pinned: false,
+        }))
+      })
+      assert.equal(dom.window.document.body.querySelector('.omx-clip-context-popover'), null)
+      assert.equal(container.querySelector('.omx-clip-context-chip'), null)
+    } finally {
+      if (root) await act(async () => { root.unmount() })
+      globalThis.window = prevWin
+      globalThis.document = prevDoc
+      globalThis.Node = prevNode
+      globalThis.HTMLElement = prevHTMLElement
+      globalThis.CustomEvent = prevCustomEvent
+      globalThis.IS_REACT_ACT_ENVIRONMENT = prevActEnv
+      dom.window.close()
+    }
+  })
+})

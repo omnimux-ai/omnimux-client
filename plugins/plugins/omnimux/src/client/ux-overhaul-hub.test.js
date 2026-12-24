@@ -298,11 +298,14 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       })
       const text = container.textContent || ''
       assert.match(text, /Demo Cut/)
+      assert.match(text, /00:01\.5 \/ 00:10\.0/)
+      assert.ok(!text.includes('未选中片段'))
       assert.ok(!text.includes('·'))
       assert.ok(!text.includes('r42'))
       assert.ok(!text.includes('proj_secret_99'))
+      assert.equal(dom.window.document.querySelector('.omx-clip-context-popover'), null)
 
-      // Interactive P3-B pointer controls: In/Out pills, togglePin and @ mention insertion
+      // Interactive P3-B pointer controls inside click-opened popover: In/Out pills, togglePin and @ mention insertion
       const pins = []
       const inserted = []
       let isPinned = false
@@ -338,15 +341,24 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
           onInsertMention: (ref, label) => inserted.push({ ref, label }),
         }))
       })
-      assert.match(container.textContent || '', /出入点 00:01\.5–00:05\.5/)
-      const pinBtn = container.querySelector('.omx-clip-context-pin')
+      const card = container.querySelector('.omx-att-card.omx-att-card--file.omx-clip-context-chip')
+      assert.ok(card)
+      const trigger = container.querySelector('.omx-clip-context-trigger')
+      assert.ok(trigger)
+      await act(async () => { trigger.click() })
+
+      const popover = dom.window.document.querySelector('.omx-clip-context-popover')
+      assert.ok(popover)
+      assert.match(popover.textContent || '', /出入点 00:01\.5–00:05\.5/)
+      const pinBtn = popover.querySelector('.omx-clip-context-pin')
       assert.ok(pinBtn)
       assert.equal(pinBtn.textContent, '锁定指针')
       await act(async () => { pinBtn.click() })
       assert.equal(pins.length, 1)
       assert.equal(pinBtn.textContent, '恢复跟随')
-      assert.equal(container.querySelector('.omx-clip-context-badge'), null)
-      const pills = [...container.querySelectorAll('.omx-clip-context-pill')]
+      assert.equal(card.classList.contains('is-pinned'), true)
+      assert.equal(popover.querySelector('.omx-clip-context-badge'), null)
+      const pills = [...popover.querySelectorAll('.omx-clip-context-pill')]
       assert.equal(pills.length, 3)
       await act(async () => { pills[1].click() })
       assert.deepEqual(inserted, [{ ref: 'clip:range', label: '出入点' }])

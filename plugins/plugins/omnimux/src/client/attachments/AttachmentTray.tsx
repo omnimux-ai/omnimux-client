@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AttachmentCard } from './AttachmentCard.tsx';
 import { ClipContextChip } from './ClipContextChip.jsx';
 import type { createClipComposer } from './clipComposer.js';
@@ -111,6 +111,11 @@ export { focusEditorElement };
 
 interface AttachmentTrayRailProps {
   label: string;
+  clipComposer?: ReturnType<typeof createClipComposer>;
+  clipAnchor?: HTMLElement | null;
+  clip?: any;
+  clipPinned?: boolean;
+  onInsertClipMention?: (ref: string, label: string) => boolean;
   omnimuxAttachments: readonly ConversationAttachment[];
   nativeAttachments: readonly NativeComposerAttachment[];
   onRemoveOmnimux: (id: string) => void;
@@ -125,6 +130,11 @@ interface AttachmentTrayRailProps {
 const AttachmentTrayRail: React.FC<AttachmentTrayRailProps> = (props) => {
   const {
     label,
+    clipComposer,
+    clipAnchor,
+    clip,
+    clipPinned,
+    onInsertClipMention,
     omnimuxAttachments,
     nativeAttachments,
     onRemoveOmnimux,
@@ -138,6 +148,16 @@ const AttachmentTrayRail: React.FC<AttachmentTrayRailProps> = (props) => {
 
   return (
     <div className="omx-attachment-tray" role="list" aria-label={label}>
+      {clipComposer && clip && (
+        <ClipContextChip
+          bridge={clipComposer}
+          anchor={clipAnchor}
+          clip={clip}
+          pinned={clipPinned}
+          t={t}
+          onInsertMention={onInsertClipMention}
+        />
+      )}
       {omnimuxAttachments.map((att) => {
         const previewTarget = resolveAttachmentPreviewTarget(att, 'draft');
         const thumbMode = resolveMediaThumbMode(att);
@@ -242,6 +262,22 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
   const [linkPopover, setLinkPopover] = useState<{ kind: LinkKind; anchor: HTMLElement } | null>(null);
   const inputState = props.useInput?.(value => value);
   const composerAnchorRef = useRef<HTMLSpanElement | null>(null);
+  const clipSessionId = resolveComposerSessionId(props.session, props.sessionId, undefined);
+  const [clipAnchor, setClipAnchor] = useState<HTMLSpanElement | null>(null);
+  useLayoutEffect(() => (
+    props.clipComposer && clipAnchor ? props.clipComposer.register(clipAnchor, clipSessionId) : undefined
+  ), [props.clipComposer, clipAnchor, clipSessionId]);
+  const clipSubscribe = useCallback(
+    (notify: () => void) => (props.clipComposer ? props.clipComposer.subscribe(notify) : () => {}),
+    [props.clipComposer],
+  );
+  const clipGetSnapshot = useCallback(
+    () => (props.clipComposer ? props.clipComposer.getSnapshot() : null),
+    [props.clipComposer],
+  );
+  const clipSnapshot = useSyncExternalStore(clipSubscribe, clipGetSnapshot, clipGetSnapshot);
+  const activeClip = clipSnapshot && clipAnchor && clipSnapshot.anchor === clipAnchor ? clipSnapshot.clip : null;
+  const clipPinned = Boolean(activeClip && (clipSnapshot?.pinned === true || activeClip.frozen === true));
   const addLink = useLinkReference(inputState, currentSessionId, props.insertLinkReference, () => {
     focusEditorElement(composerAnchorRef.current?.closest('[data-composer-card]') ?? null);
   });
@@ -520,9 +556,10 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
     [store, currentSessionId],
   );
 
+  const hasClip = Boolean(props.clipComposer && activeClip);
   const hasOmnimux = Boolean(omnimuxAttachments && omnimuxAttachments.length > 0);
   const hasNative = nativeAttachments.length > 0;
-  const hasRailContent = hasOmnimux || hasNative;
+  const hasRailContent = hasClip || hasOmnimux || hasNative;
 
   const railLabel = translate(props.t, 'attachments.rail', '会话关联附件导轨');
   const dropTitle = canAcceptDrop
@@ -557,12 +594,7 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
     <>
       {/* 聚焦仅返回此托盘所属的输入框，不跨会话查找。 */}
       <span ref={composerAnchorRef} hidden aria-hidden="true" data-omx-composer-anchor="true" />
-      {props.clipComposer && <ClipContextChip
-        bridge={props.clipComposer}
-        t={props.t}
-        sessionId={resolveComposerSessionId(props.session, props.sessionId, undefined)}
-        onInsertMention={props.insertLinkReference ? insertClipMention : undefined}
-      />}
+      {props.clipComposer && <span ref={setClipAnchor} hidden aria-hidden="true" />}
       <DropOverlay active={dragActive} title={dropTitle} description={dropDesc} disabled={!canAcceptDrop} />
       {commentError && <div role="alert">{commentError}<Button onClick={retryComments}>重试评论附件</Button></div>}
       {linkPopover && <VideoLinkPopover
@@ -603,6 +635,11 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
           {hasRailContent && (
             <AttachmentTrayRail
               label={railLabel}
+              clipComposer={props.clipComposer}
+              clipAnchor={clipAnchor}
+              clip={activeClip}
+              clipPinned={clipPinned}
+              onInsertClipMention={props.insertLinkReference ? insertClipMention : undefined}
               omnimuxAttachments={omnimuxAttachments}
               nativeAttachments={nativeAttachments}
               onRemoveOmnimux={handleRemoveOmnimux}
