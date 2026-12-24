@@ -15,10 +15,10 @@
   - `planNativeCompositingPass` 复用 `getVisibleTrackRenderOrder`，严格按轨道索引从大到小输出 `transition`、`video`、`image`、`shapes`、`motion`、`texts` 合成步骤，保证与暂停态预览一致。
   - `selectStartupImagePreloadOrder` 与 `shouldContinueStartupImagePreload` 按「当前时刻可见片段 > 即将出现片段 > 已过去片段」排序预载，可见片段必载，非可见片段仅在缓存占用低于 `maxBytes * 0.75` 时预载。
 - 更新 `Preview.tsx`：
-  - `startNativeVideoPlayback` 使用 `ensureNativeImageBitmap`（带版本校验、并发去重、超时/取消关闭及超大位图 `transient` 临时绘制后关闭），在 `paintNativeFrame` 绘制前并行补齐当前帧所需活动图片位图，彻底消除缺命中丢元素。
-  - `drawFrame` 的转场、间隙与视频帧三条分支统一走 `paintNativeFrame`，支持图片 `emphasisAnimation`、精确轨道交错的 `shapes` / `motion` / `texts` / `behind-subject` 主体帧、`particleEffects` 与字幕，并在 `warmUpcomingNativeImages` 中按 `75%` 预算线预热未来 `1.5s` 内图片。
+  - `startNativeVideoPlayback` 使用 `NativeImageLeaseManager` 与 `createBitmapCache(0.4, { isPinned })`（按 `(clipId, version)` 并发去重、插入前 pin 保护活动帧位图不被驱逐、超大位图绕过缓存并按引用计数共享释放、后台 `warmUpcoming` 单队列顺序预热且每次 `await` 前后复检 `75%` 预算线），避免缺命中丢元素、共享超大位图 use-after-close 与同帧活动位图被中途驱逐。
+  - `drawFrame` 的转场、间隙与视频帧三条分支统一走 `paintNativeFrame`，支持图片 `emphasisAnimation`、精确轨道交错的 `shapes` / `motion` / `texts` / `behind-subject` 主体帧（每次重绘前先将 `subjectFrame` 置空再 `await captureSubjectFrame`）、`particleEffects` 与字幕，并在 `warmUpcomingNativeImages` 中按时间顺序预热未来 `1.5s` 内图片。
   - `frameGate` 实时扫描 `timelineTracksRef.current` 上的活动图片并检查 `project.particleEffects`。
-  - `canUseNativeVideoPlayback`（含依赖项 `project.adjustmentLayers`）与 `processMultiTrackFrame` 将包含 `adjustmentLayers` 的工程交由 `renderFrameDirectly` 渲染，并在多轨播放分支补绘 `project.particleEffects`。
+  - `canUseNativeVideoPlayback`（含依赖项 `project.adjustmentLayers`）与 `processMultiTrackFrame` 将包含 `adjustmentLayers` 的工程交由 `renderFrameDirectly` 渲染，并在多轨播放正常与转场两个分支均补绘 `project.particleEffects`。
 - 不新增任何提示条或 Toast（遵循 `Show, Don't Tell`）。
 
 ## 回归验证
@@ -42,7 +42,15 @@
 ### 缺陷 3：`Preview.tsx` 图片强调动画、调整图层与粒子效果接线回归
 
 - 输入范围：`Preview.tsx` 源码中 `canUseNativeVideoPlayback`、`startNativeVideoPlayback` 与 `processMultiTrackFrame` 三处播放路径。
-- 性质：`Preview.tsx` 必须通过 `planNativeCompositingPass`、`selectStartupImagePreloadOrder`、`shouldContinueStartupImagePreload`、`ensureNativeImageBitmap` 与 `paintNativeFrame` 完成合成；对图片片段应用 `emphasisAnimation`；在存在 `project.adjustmentLayers` 时回退 `renderFrameDirectly`；在原生与多轨两条播放路径均调用 `drawProjectParticles`。
+- 性质：`Preview.tsx` 必须通过 `planNativeCompositingPass`、`NativeImageLeaseManager`、`nativeImagePinnedCountsRef`、`isPinned`、`selectStartupImagePreloadOrder`、`shouldContinueStartupImagePreload`、`acquireNativeImageLease` 与 `paintNativeFrame` 完成合成；在每次异步 `captureSubjectFrame` 前清空 `subjectFrame = null`；对图片片段应用 `emphasisAnimation`；在存在 `project.adjustmentLayers` 时回退 `renderFrameDirectly`；在原生、多轨正常与多轨转场三条播放路径均调用 `drawProjectParticles`。
 - 属性用例：`plugins/plugins/omnimux-clip/src/client/native-playback-layers.test.js`
 - 撤回后失败：撤回 `Preview.tsx` 至 `origin/main` 后运行 `node --test plugins/plugins/omnimux-clip/src/client/native-playback-layers.test.js` 退出码 `1`，报 `AssertionError: The input did not match the regular expression /from "\.\/preview\/native-layer-order"/`。
-- 恢复后通过：恢复 `Preview.tsx` 后重跑同一命令退出码 `0`，4/4 用例全部通过。
+- 恢复后通过：恢复 `Preview.tsx` 后重跑同一命令退出码 `0`，8/8 用例全部通过。
+
+### 缺陷 4：原生播放并发解码下的位图租约与驱逐生命周期回归
+
+- 输入范围：接入真实 `createBitmapCache(0.4, { isPinned })`（下限 `192 MB`）与 `NativeImageLeaseManager`，覆盖：① 单个超大位图（`10000x6000`，`240 MB > 192 MB`）在 `warmUpcoming` 与 `acquire` 并发等待且 `warmUpcoming` 先完成时的释放时序与后续预热跳过；② 单帧 `Promise.all` 并发请求 25 张 `1080x1920` 活动位图（总计 `207 MB > 192 MB`）；③ 持有 12 个活动租约期间并发触发 20 个 `warmUpcoming` 候选；④ 同 `clipId` 下慢速 `v1` 解码晚于快速 `v2` 解码完成。
+- 性质：共享超大位图仅在最后一个租约 `release()` 时关闭一次，重复 `release()` 幂等，已知超大 `(clipId, version)` 在后续 `warmUpcoming` 中跳过不重解；活动帧租约持有期间零驱逐、零提前关闭，全部释放后 `pinnedCounts` 归零且 `cache.byteLength <= cache.maxBytes`；`warmUpcoming` 严格串行（最大并发度 `1`）并在达到 `75%` 预算后停止；迟到 `v1` 不得覆盖已缓存 `v2` 且仅在自身租约释放时关闭。
+- 属性用例：`plugins/plugins/omnimux-clip/src/client/native-playback-layers.test.js`
+- 撤回后失败：移除 `addPin` 的计数写入并把 `transientRefCounts.set(bitmap, waiters)` 降级为固定计数 `1` 后运行 `node --test plugins/plugins/omnimux-clip/src/client/native-playback-layers.test.js`，退出码 `1`，`6` 通过 `2` 失败，分别报 `warmUpcoming completing first must not close the bitmap while frame holds a lease`（`1 !== 0`）与 `no active bitmap may be evicted or closed while frame leases are held`（`1 !== 0`）。
+- 恢复后通过：恢复 `NativeImageLeaseManager` 完整实现后重跑同一命令退出码 `0`，8/8 用例全部通过。

@@ -19,6 +19,7 @@ const built = await build({
         shouldContinueStartupImagePreload,
       } from './openreel/web/components/editor/preview/native-layer-order.ts';
       export { createBitmapCache } from './openreel/web/components/editor/preview/bitmap-cache.ts';
+      export { NativeImageLeaseManager } from './openreel/web/components/editor/preview/native-image-lease.ts';
     `,
     resolveDir: directory,
     loader: 'ts',
@@ -64,7 +65,64 @@ const {
   selectStartupImagePreloadOrder,
   shouldContinueStartupImagePreload,
   createBitmapCache,
+  NativeImageLeaseManager,
 } = testModule.exports
+
+function createDeferred() {
+  let resolve
+  const promise = new Promise((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
+function createFakeBitmap(width, height, onClose) {
+  let closeCount = 0
+  return {
+    width,
+    height,
+    get closed() {
+      return closeCount > 0
+    },
+    get closeCount() {
+      return closeCount
+    },
+    close() {
+      closeCount += 1
+      onClose?.(closeCount)
+    },
+  }
+}
+
+function createLeaseFixture() {
+  const versionMap = new Map()
+  const pinnedCounts = new Map()
+  const cache = createBitmapCache(0.4, {
+    isPinned: (key) => (pinnedCounts.get(key) ?? 0) > 0,
+  })
+  let active = true
+  const manager = new NativeImageLeaseManager({
+    cache,
+    versionMap,
+    pinnedCounts,
+    isActive: () => active,
+  })
+  return {
+    cache,
+    versionMap,
+    pinnedCounts,
+    manager,
+    setActive(next) {
+      active = next
+    },
+  }
+}
+
+async function flushMicrotasks(turns = 12) {
+  for (let i = 0; i < turns; i++) {
+    await Promise.resolve()
+  }
+}
 
 describe('native playback layer compositing order', () => {
   it('property: interleaves foreground images, video, background images, and overlays in exact descending track order', () => {
@@ -238,22 +296,197 @@ describe('startup image bitmap preload budget and eviction safety', () => {
   })
 })
 
+describe('native image bitmap lease and pinning lifetime', () => {
+  it('shares oversized transient bitmaps across warmUpcoming and acquire without use-after-close, and skips known oversized keys on subsequent warmups', async () => {
+    const { cache, manager } = createLeaseFixture()
+    const oversizedDeferred = createDeferred()
+    let decodeCalls = 0
+    let closeCalls = 0
+    const oversizedBitmap = createFakeBitmap(10000, 6000, () => {
+      closeCalls += 1
+    })
+    assert.ok(10000 * 6000 * 4 > cache.maxBytes, 'fixture bitmap must exceed cache.maxBytes')
+
+    const candidate = {
+      clipId: 'img-oversized',
+      version: 'v1',
+      decode: () => {
+        decodeCalls += 1
+        return oversizedDeferred.promise
+      },
+    }
+
+    manager.warmUpcoming([candidate])
+    await flushMicrotasks(4)
+    assert.equal(decodeCalls, 1)
+
+    const frameLeasePromise = manager.acquire('img-oversized', 'v1', candidate.decode)
+    oversizedDeferred.resolve(oversizedBitmap)
+    const frameLease = await frameLeasePromise
+    await flushMicrotasks()
+
+    assert.ok(frameLease, 'active frame must receive oversized lease')
+    assert.equal(frameLease.bitmap, oversizedBitmap)
+    assert.equal(closeCalls, 0, 'warmUpcoming completing first must not close the bitmap while frame holds a lease')
+    assert.equal(cache.has('img-oversized'), false, 'oversized bitmap must bypass ByteBudgetCache')
+
+    frameLease.release()
+    assert.equal(closeCalls, 1, 'bitmap must close exactly once when final lease releases')
+
+    frameLease.release()
+    assert.equal(closeCalls, 1, 'duplicate release must be idempotent')
+
+    manager.warmUpcoming([candidate])
+    await flushMicrotasks()
+    assert.equal(decodeCalls, 1, 'known oversized (clipId, version) must be skipped by warmUpcoming')
+  })
+
+  it('pins all active bitmaps in a same-frame Promise.all exceeding maxBytes and trims back within budget after release', async () => {
+    const { cache, pinnedCounts, manager } = createLeaseFixture()
+    const totalClips = 25
+    const closedIds = []
+    const leases = await Promise.all(
+      Array.from({ length: totalClips }, (_, i) => {
+        const clipId = `img-active-${i}`
+        return manager.acquire(clipId, 'v1', async () =>
+          createFakeBitmap(1080, 1920, () => {
+            closedIds.push(clipId)
+          }),
+        )
+      }),
+    )
+
+    assert.equal(leases.length, totalClips)
+    assert.ok(totalClips * 1080 * 1920 * 4 > cache.maxBytes, 'frame total must exceed cache.maxBytes')
+    assert.equal(closedIds.length, 0, 'no active bitmap may be evicted or closed while frame leases are held')
+    for (const lease of leases) {
+      assert.ok(lease && !lease.bitmap.closed, 'every active bitmap must remain open during drawing')
+    }
+
+    for (const lease of leases) {
+      lease.release()
+    }
+    assert.equal(pinnedCounts.size, 0, 'all pins must be released after frame finishes')
+    assert.ok(cache.byteLength <= cache.maxBytes, `cache must trim back within budget (${cache.byteLength} <= ${cache.maxBytes})`)
+  })
+
+  it('runs warmUpcoming sequentially with active leases pinned and stops at 75% budget', async () => {
+    const { cache, pinnedCounts, manager } = createLeaseFixture()
+    const activeClosed = []
+    const activeLeases = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => {
+        const clipId = `img-hold-${i}`
+        return manager.acquire(clipId, 'v1', async () =>
+          createFakeBitmap(1080, 1920, () => {
+            activeClosed.push(clipId)
+          }),
+        )
+      }),
+    )
+
+    let inFlightCount = 0
+    let maxConcurrency = 0
+    let warmDecoded = 0
+    const pendingDeferreds = []
+    const candidates = Array.from({ length: 20 }, (_, i) => ({
+      clipId: `img-warm-${i}`,
+      version: 'v1',
+      decode: () => {
+        warmDecoded += 1
+        inFlightCount += 1
+        maxConcurrency = Math.max(maxConcurrency, inFlightCount)
+        const d = createDeferred()
+        pendingDeferreds.push(() => {
+          inFlightCount -= 1
+          d.resolve(createFakeBitmap(1080, 1920))
+        })
+        return d.promise
+      },
+    }))
+
+    manager.warmUpcoming(candidates)
+    for (let step = 0; step < 30; step++) {
+      await flushMicrotasks(6)
+      const finishNext = pendingDeferreds.shift()
+      if (!finishNext) break
+      finishNext()
+    }
+    await flushMicrotasks(12)
+
+    assert.equal(maxConcurrency, 1, 'warmUpcoming must decode strictly one candidate at a time')
+    assert.equal(activeClosed.length, 0, 'warmUpcoming must never evict or close pinned active bitmaps')
+    assert.ok(warmDecoded < candidates.length, 'warmUpcoming must stop once cache hits 75% budget')
+    assert.ok(cache.byteLength >= cache.maxBytes * 0.75, 'warmup should stop after reaching the 75% threshold')
+
+    for (const lease of activeLeases) {
+      lease.release()
+    }
+    assert.equal(pinnedCounts.size, 0)
+  })
+
+  it('keys in-flight decodes by (clipId, version) so a slow stale v1 cannot overwrite a newer v2', async () => {
+    const { cache, versionMap, manager } = createLeaseFixture()
+    const v1Deferred = createDeferred()
+    const v2Deferred = createDeferred()
+    let v1Closed = 0
+    let v2Closed = 0
+    const v1Bitmap = createFakeBitmap(1080, 1920, () => {
+      v1Closed += 1
+    })
+    const v2Bitmap = createFakeBitmap(1080, 1920, () => {
+      v2Closed += 1
+    })
+
+    const v1Promise = manager.acquire('img-ver', 'v1', () => v1Deferred.promise)
+    const v2Promise = manager.acquire('img-ver', 'v2', () => v2Deferred.promise)
+
+    v2Deferred.resolve(v2Bitmap)
+    const v2Lease = await v2Promise
+    assert.ok(v2Lease)
+    assert.equal(v2Lease.bitmap, v2Bitmap)
+    assert.equal(versionMap.get('img-ver'), 'v2')
+    assert.equal(cache.peek('img-ver'), v2Bitmap)
+
+    v1Deferred.resolve(v1Bitmap)
+    const v1Lease = await v1Promise
+    assert.ok(v1Lease)
+    assert.equal(v1Lease.bitmap, v1Bitmap)
+    assert.equal(versionMap.get('img-ver'), 'v2', 'slow v1 settlement must not overwrite cached v2 version')
+    assert.equal(cache.peek('img-ver'), v2Bitmap, 'slow v1 settlement must not replace cached v2 bitmap')
+    assert.equal(v1Closed, 0, 'v1 transient bitmap stays open until its lease releases')
+
+    v1Lease.release()
+    assert.equal(v1Closed, 1, 'v1 transient bitmap closes when its lease releases')
+    assert.equal(v2Closed, 0, 'cached v2 bitmap remains open')
+
+    v2Lease.release()
+    assert.equal(v2Closed, 0)
+  })
+})
+
 describe('Preview playback layer compositing wiring', () => {
-  it('wires native layer planner, preload budget, image emphasisAnimation, adjustmentLayers, and particles', () => {
+  it('wires native layer planner, lease manager with isPinned, preload budget, image emphasisAnimation, adjustmentLayers, and particles', () => {
     const previewSource = readFileSync(
       join(directory, 'openreel/web/components/editor/Preview.tsx'),
       'utf8',
     )
     assert.match(previewSource, /from "\.\/preview\/native-layer-order"/)
+    assert.match(previewSource, /from "\.\/preview\/native-image-lease"/)
+    assert.match(previewSource, /const nativeImagePinnedCountsRef = useRef<Map<string, number>>\(new Map\(\)\);/)
+    assert.match(previewSource, /isPinned: \(key\) => \(nativeImagePinnedCountsRef\.current\.get\(key\) \?\? 0\) > 0/)
+    assert.match(previewSource, /new NativeImageLeaseManager\(/)
+    assert.match(previewSource, /imageLeaseManager\.warmUpcoming\(upcoming\)/)
     assert.match(previewSource, /if \(\(project\.adjustmentLayers\?\.length \?\? 0\) > 0\)\s*\{\s*return \{ canUse: false, clips: \[\] \};\s*\}/)
     assert.match(previewSource, /selectStartupImagePreloadOrder\(\s*imageClips,\s*startPosition,\s*\)/)
     assert.match(previewSource, /shouldContinueStartupImagePreload\(/)
-    assert.match(previewSource, /const ensureNativeImageBitmap = async/)
+    assert.match(previewSource, /const acquireNativeImageLease = \(/)
     assert.match(previewSource, /const paintNativeFrame = async/)
     assert.match(previewSource, /planNativeCompositingPass\(\{/)
     assert.match(previewSource, /imgClip\.emphasisAnimation && imgClip\.emphasisAnimation\.type !== "none"/)
+    const subjectResetMatches = previewSource.match(/subjectFrame\?\.close\(\);\s*subjectFrame = null;/g) ?? []
+    assert.equal(subjectResetMatches.length, 3, 'paintNativeFrame must clear subjectFrame before each async captureSubjectFrame await')
     const particleMatches = previewSource.match(/drawProjectParticles\(ctx, project, currentPlayhead, layoutWidth, canvas\.height\)/g) ?? []
-    assert.equal(particleMatches.length, 2, 'native and multi-track playback must both render project particle effects')
+    assert.equal(particleMatches.length, 3, 'native, multi-track normal, and multi-track transition playback must all render project particle effects')
     assert.match(previewSource, /\(project\.adjustmentLayers\?\.length \?\? 0\) > 0 \|\|/)
   })
 })

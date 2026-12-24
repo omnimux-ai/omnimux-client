@@ -161,6 +161,7 @@ import { sharedPlaybackGate } from "../../../core/playback/playback-gate";
 import { getSeekAnchorService } from "./preview/seek-anchor-service";
 import { createScrubVideoReleaser } from "./preview/scrub-video-release";
 import { createBitmapCache, followBitmapBudget, type PreviewBitmapCache } from "./preview/bitmap-cache";
+import { NativeImageLeaseManager, type NativeImageLease } from "./preview/native-image-lease";
 import {
   planNativeCompositingPass,
   selectStartupImagePreloadOrder,
@@ -907,7 +908,12 @@ export const Preview: React.FC = () => {
   const nativeVideoCacheRef = useRef<
     Map<string, { video: HTMLVideoElement; url: string }>
   >(new Map());
-  const nativeImageBitmapCacheRef = useRef<PreviewBitmapCache>(createBitmapCache(0.4));
+  const nativeImagePinnedCountsRef = useRef<Map<string, number>>(new Map());
+  const nativeImageBitmapCacheRef = useRef<PreviewBitmapCache>(
+    createBitmapCache(0.4, {
+      isPinned: (key) => (nativeImagePinnedCountsRef.current.get(key) ?? 0) > 0,
+    }),
+  );
   /** RAW settings identity each cached native-playback still was developed with (stale pixels are dropped on the next play). */
   const nativeImageVersionRef = useRef<Map<string, string>>(new Map());
 
@@ -4223,7 +4229,12 @@ export const Preview: React.FC = () => {
       const lastGoodCopyGate = new IntervalGate(500);
 
       const imageBitmapCache = nativeImageBitmapCacheRef.current;
-      const inFlightImageDecodes = new Map<string, Promise<ImageBitmap | null>>();
+      const imageLeaseManager = new NativeImageLeaseManager({
+        cache: imageBitmapCache,
+        versionMap: nativeImageVersionRef.current,
+        pinnedCounts: nativeImagePinnedCountsRef.current,
+        isActive: isCurrentPlayback,
+      });
       const findNativeImageEntry = (clipId: string) => {
         for (const track of timelineTracksRef.current) {
           const found = track.clips.find((c) => c.id === clipId);
@@ -4231,88 +4242,58 @@ export const Preview: React.FC = () => {
         }
         return imageClips.find((entry) => entry.clip.id === clipId)?.clip ?? null;
       };
-      const ensureNativeImageBitmap = async (
+      const acquireNativeImageLease = (
         clipId: string,
-      ): Promise<{ bitmap: ImageBitmap; transient: boolean } | null> => {
+        preferRetainOnRelease = true,
+      ): Promise<NativeImageLease | null> => {
         const clip = findNativeImageEntry(clipId);
         const item = clip ? getMediaItem(clip.mediaId) : undefined;
-        if (item?.type !== "image" || !item.blob) return null;
+        if (item?.type !== "image" || !item.blob) return Promise.resolve(null);
         const version = mediaImageVersion(item);
-        const cached = imageBitmapCache.get(clipId);
-        if (cached) {
-          if ((nativeImageVersionRef.current.get(clipId) ?? "") === version) {
-            return { bitmap: cached, transient: false };
-          }
-          imageBitmapCache.delete(clipId);
-        }
-        let pending = inFlightImageDecodes.get(clipId);
-        if (!pending) {
-          pending = createMediaImageBitmap(item)
-            .catch((error) => {
-              console.warn(`Failed to decode image bitmap for ${clipId}:`, error);
-              return null;
-            })
-            .finally(() => {
-              inFlightImageDecodes.delete(clipId);
-            });
-          inFlightImageDecodes.set(clipId, pending);
-        }
-        const decoded = await pending;
-        if (!decoded) return null;
-        if (!isCurrentPlayback()) {
-          // Only close when this caller owns an uncached bitmap.
-          if (imageBitmapCache.peek(clipId) !== decoded) {
-            try {
-              decoded.close();
-            } catch {
-              // Already closed.
-            }
-          }
-          return null;
-        }
-        const existing = imageBitmapCache.get(clipId);
-        if (existing && (nativeImageVersionRef.current.get(clipId) ?? "") === version) {
-          if (existing !== decoded) {
-            try {
-              decoded.close();
-            } catch {
-              // Already closed.
-            }
-          }
-          return { bitmap: existing, transient: false };
-        }
-        const stored = imageBitmapCache.set(clipId, decoded);
-        if (stored) {
-          nativeImageVersionRef.current.set(clipId, version);
-          return { bitmap: decoded, transient: false };
-        }
-        // Oversized bitmap was rejected by ByteBudgetCache; let the current frame draw it and close after.
-        return { bitmap: decoded, transient: true };
+        return imageLeaseManager.acquire(
+          clipId,
+          version,
+          () => createMediaImageBitmap(item),
+          { preferRetainOnRelease },
+        );
       };
       const startupOrderedImages = selectStartupImagePreloadOrder(
         imageClips,
         startPosition,
       );
-      for (const { clip } of startupOrderedImages) {
-        if (
-          !shouldContinueStartupImagePreload(
-            clip,
-            startPosition,
-            imageBitmapCache.byteLength,
-            imageBitmapCache.maxBytes,
-          )
-        ) {
-          continue;
-        }
-        const resolved = await ensureNativeImageBitmap(clip.id);
-        if (resolved?.transient) {
-          try {
-            resolved.bitmap.close();
-          } catch {
-            // Already closed.
+      const startupActiveLeases: NativeImageLease[] = [];
+      try {
+        for (const { clip } of startupOrderedImages) {
+          if (
+            !shouldContinueStartupImagePreload(
+              clip,
+              startPosition,
+              imageBitmapCache.byteLength,
+              imageBitmapCache.maxBytes,
+            )
+          ) {
+            continue;
+          }
+          const isActiveAtStart =
+            startPosition >= clip.startTime &&
+            startPosition < clip.startTime + clip.duration;
+          const lease = await acquireNativeImageLease(clip.id, isActiveAtStart);
+          if (!isCurrentPlayback()) {
+            lease?.release();
+            imageLeaseManager.dispose();
+            return () => {};
+          }
+          if (!lease) continue;
+          if (isActiveAtStart) {
+            startupActiveLeases.push(lease);
+          } else {
+            lease.release();
           }
         }
-        if (!isCurrentPlayback()) return () => {};
+      } finally {
+        for (const lease of startupActiveLeases) {
+          lease.release();
+        }
       }
       const computeNativeImageTransform = (
         imgClip: (typeof timelineTracks)[0]["clips"][0],
@@ -4352,24 +4333,29 @@ export const Preview: React.FC = () => {
       };
       const warmUpcomingNativeImages = (currentPlayhead: number) => {
         if (imageBitmapCache.byteLength >= imageBitmapCache.maxBytes * 0.75) return;
+        const upcoming: Array<{
+          startTime: number;
+          clipId: string;
+          version: string;
+          decode: () => Promise<ImageBitmap | null>;
+        }> = [];
         for (const track of timelineTracksRef.current) {
           if (track.hidden) continue;
           for (const clip of track.clips) {
-            if (getMediaItem(clip.mediaId)?.type !== "image") continue;
+            const item = getMediaItem(clip.mediaId);
+            if (item?.type !== "image" || !item.blob) continue;
             if (clip.startTime <= currentPlayhead || clip.startTime > currentPlayhead + 1.5) continue;
-            if (imageBitmapCache.peek(clip.id) || inFlightImageDecodes.has(clip.id)) continue;
-            void ensureNativeImageBitmap(clip.id).then((resolved) => {
-              if (resolved?.transient) {
-                try {
-                  resolved.bitmap.close();
-                } catch {
-                  // Already closed.
-                }
-              }
+            const mediaItem = item;
+            upcoming.push({
+              startTime: clip.startTime,
+              clipId: clip.id,
+              version: mediaImageVersion(mediaItem),
+              decode: () => createMediaImageBitmap(mediaItem),
             });
-            if (imageBitmapCache.byteLength >= imageBitmapCache.maxBytes * 0.75) return;
           }
         }
+        upcoming.sort((a, b) => a.startTime - b.startTime);
+        imageLeaseManager.warmUpcoming(upcoming);
       };
       const paintNativeFrame = async ({
         currentPlayhead,
@@ -4415,31 +4401,19 @@ export const Preview: React.FC = () => {
         const resolvedEntries = await Promise.all(
           imageSteps.map(async (step) => ({
             clipId: step.clip.id,
-            resolved: await ensureNativeImageBitmap(step.clip.id),
+            lease: await acquireNativeImageLease(step.clip.id, true),
           })),
         );
-        const resolvedImages = new Map<
-          string,
-          { bitmap: ImageBitmap; transient: boolean } | null
-        >();
+        const resolvedImages = new Map<string, NativeImageLease | null>();
         for (const entry of resolvedEntries) {
-          resolvedImages.set(entry.clipId, entry.resolved);
+          resolvedImages.set(entry.clipId, entry.lease);
         }
-        const closeTransientImages = () => {
-          for (const resolved of resolvedImages.values()) {
-            if (resolved?.transient) {
-              try {
-                resolved.bitmap.close();
-              } catch {
-                // Already closed.
-              }
-            }
+        const releaseActiveLeases = () => {
+          for (const lease of resolvedImages.values()) {
+            lease?.release();
           }
+          resolvedImages.clear();
         };
-        if (!isActive || !nativePlaybackActiveRef.current) {
-          closeTransientImages();
-          return false;
-        }
 
         const needsSubject = hasBehindSubjectText(activeTextClips);
         let subjectFrame: ImageBitmap | null = null;
@@ -4447,6 +4421,9 @@ export const Preview: React.FC = () => {
           ? getBehindSubjectStreamId(tracks, currentPlayhead, getMediaItem)
           : undefined;
         try {
+          if (!isActive || !nativePlaybackActiveRef.current) {
+            return false;
+          }
           for (const step of steps) {
             if (!isActive || !nativePlaybackActiveRef.current) return false;
             if (step.kind === "transition") {
@@ -4454,6 +4431,7 @@ export const Preview: React.FC = () => {
                 ctx.drawImage(blendedTransition, 0, 0, canvas.width, canvas.height);
                 if (needsSubject) {
                   subjectFrame?.close();
+                  subjectFrame = null;
                   subjectFrame = await captureSubjectFrame(
                     ctx,
                     canvas.width,
@@ -4475,6 +4453,7 @@ export const Preview: React.FC = () => {
                 );
                 if (needsSubject) {
                   subjectFrame?.close();
+                  subjectFrame = null;
                   subjectFrame = await captureSubjectFrame(
                     ctx,
                     canvas.width,
@@ -4485,8 +4464,8 @@ export const Preview: React.FC = () => {
               continue;
             }
             if (step.kind === "image") {
-              const resolved = resolvedImages.get(step.clip.id);
-              if (resolved) {
+              const lease = resolvedImages.get(step.clip.id);
+              if (lease) {
                 const imgTransform = computeNativeImageTransform(
                   step.clip,
                   currentPlayhead,
@@ -4495,13 +4474,14 @@ export const Preview: React.FC = () => {
                 );
                 drawFrameWithTransform(
                   ctx,
-                  resolved.bitmap,
+                  lease.bitmap,
                   imgTransform,
                   canvas.width,
                   canvas.height,
                 );
                 if (needsSubject) {
                   subjectFrame?.close();
+                  subjectFrame = null;
                   subjectFrame = await captureSubjectFrame(
                     ctx,
                     canvas.width,
@@ -4573,7 +4553,7 @@ export const Preview: React.FC = () => {
           return true;
         } finally {
           subjectFrame?.close();
-          closeTransientImages();
+          releaseActiveLeases();
         }
       };
 
@@ -5246,6 +5226,7 @@ export const Preview: React.FC = () => {
       const cleanup = (preserveCaches = false) => {
         isActive = false;
         nativePlaybackActiveRef.current = false;
+        imageLeaseManager.dispose();
         if (rafId) cancelAnimationFrame(rafId);
         frameTokens.dispose();
 
@@ -5262,6 +5243,7 @@ export const Preview: React.FC = () => {
 
         if (!preserveCaches) {
           imageBitmapCache.clear();
+          nativeImageVersionRef.current.clear();
         }
 
         videoElementRef.current = null;
@@ -6523,6 +6505,11 @@ export const Preview: React.FC = () => {
                     }
                   } finally {
                     transitionSubjectFrame?.close();
+                  }
+                  if ((project.particleEffects?.length ?? 0) > 0) {
+                    withDisplaySpace(ctx, canvas.width, getPreviewSequencePar(), (layoutWidth) => {
+                      drawProjectParticles(ctx, project, currentPlayhead, layoutWidth, canvas.height);
+                    });
                   }
                   const activeSubtitlesTr = getActiveSubtitles(
                     allSubtitlesRef.current,
