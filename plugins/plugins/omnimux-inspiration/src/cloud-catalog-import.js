@@ -305,9 +305,15 @@ export async function localizeFromCloudCatalog(args) {
   const effectiveSourceUrl = args.rawUrl || resolvedUrl
   const platform = args.platform
     || asText(item.source_platform || item.platform)
-    || (typeof args.detectPlatformFromUrl === 'function'
-      ? args.detectPlatformFromUrl(effectiveSourceUrl)
-      : detectPlatformFromUrl(effectiveSourceUrl))
+    || (effectiveSourceUrl
+      ? (typeof args.detectPlatformFromUrl === 'function'
+          ? args.detectPlatformFromUrl(effectiveSourceUrl)
+          : detectPlatformFromUrl(effectiveSourceUrl))
+      : '')
+  const cloudTags = Array.isArray(item.tags)
+    ? item.tags.map((tag) => (typeof tag === 'string' ? tag.trim() : '')).filter(Boolean)
+    : []
+  const mergedTags = [...new Set([...(Array.isArray(args.customTags) ? args.customTags : []), ...cloudTags])]
   const title = firstText([item.title, item.caption, item.content])
   const text = firstText([item.content, item.caption, item.body, item.text])
   const meta = {
@@ -316,6 +322,10 @@ export async function localizeFromCloudCatalog(args) {
     content_shape: asText(item.content_shape),
     favicon_url: firstPublicHttpUrl([item.favicon_url, item.favicon]),
     text,
+    category: asText(item.category),
+    country_code: asText(item.country_code),
+    views: typeof item.views === 'number' && Number.isFinite(item.views) ? item.views : undefined,
+    traffic_type: asText(item.traffic_type),
     cover_url: coverUrl,
     video_url: mediaAssets.find((entry) => entry.type === 'video')?.url || '',
     images: mediaAssets.filter((entry) => entry.type === 'image').map((entry) => entry.url),
@@ -361,7 +371,7 @@ export async function localizeFromCloudCatalog(args) {
     }
   }
 
-  const scopedArgs = { ...args, platform, rawUrl: effectiveSourceUrl }
+  const scopedArgs = { ...args, platform, rawUrl: effectiveSourceUrl, customTags: mergedTags }
   try {
     if (args.signal?.aborted) throw createAbortError()
     const analysis = await maybeAnalyze(scopedArgs, media, meta)

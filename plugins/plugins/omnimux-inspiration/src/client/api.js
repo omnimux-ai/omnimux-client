@@ -352,12 +352,13 @@ export async function ensureLocalInspiration(row, options = {}) {
   if (signal?.aborted) throw Object.assign(new Error('操作已取消'), { name: 'AbortError' })
   let response = row?.is_local !== false && row?.id ? await getLocalInspiration(row.id) : null
   if (!response?.ok) {
-    if (!row?.source_url) throw new Error('该内容尚未保存本地，且缺少原帖链接')
+    const sourceUrl = typeof row?.source_url === 'string' ? row.source_url.trim() : ''
     const cloudId = row?.is_local === false && row?.id != null && String(row.id).trim() !== ''
       ? String(row.id).trim()
       : ''
+    if (!sourceUrl && !cloudId) throw new Error('该内容尚未保存本地，且缺少原帖链接或云端标识')
     response = await authGuard(() => importLocalInspiration({
-      url: row.source_url,
+      ...(sourceUrl ? { url: sourceUrl } : {}),
       ...(cloudId ? { cloud_id: cloudId } : {}),
       tags: Array.isArray(row.tags) ? row.tags : [],
       auto_analyze: false,

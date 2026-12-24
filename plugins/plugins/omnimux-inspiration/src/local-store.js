@@ -27,6 +27,7 @@ import { SHARE_STATUS_IDLE } from './share-status.js'
 /**
  * @typedef {Object} LocalInspirationRecord
  * @property {string} id
+ * @property {string} [cloud_id]
  * @property {string} title
  * @property {string} [type] video | image | link
  * @property {string} [source_platform] tiktok | instagram | youtube | x
@@ -107,6 +108,12 @@ export function isSafeItemId(value) {
   return typeof value === 'string' && SAFE_ITEM_ID_RE.test(value)
 }
 
+function normalizeCloudId(value) {
+  if (typeof value === 'string') return value.trim()
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value)
+  return ''
+}
+
 /**
  * Normalize an incoming record into the persisted row shape.
  * @param {Partial<LocalInspirationRecord> & { title?: string }} record
@@ -118,8 +125,10 @@ function buildRow(record, identity = {}) {
   const canonical = record.source_url ? getCanonicalItemKey(record.source_url) : null
   const requestedId = identity.id || record.id
   const safeId = isSafeItemId(requestedId) ? requestedId : `insp_${randomUUID().slice(0, 8)}`
+  const cloudId = normalizeCloudId(record.cloud_id)
   return {
     id: safeId,
+    ...(cloudId ? { cloud_id: cloudId } : {}),
     title: record.title || 'Untitled',
     type: record.type || 'video',
     source_platform: record.source_platform || canonical?.platform,
@@ -696,6 +705,17 @@ export function createLocalStore(opts = {}) {
     },
 
     /**
+     * Find existing item by persisted cloud catalog ID.
+     * @param {string | number} cloudId
+     */
+    findByCloudId(cloudId) {
+      const needle = normalizeCloudId(cloudId)
+      if (!needle) return null
+      const items = readAll()
+      return items.find((item) => typeof item.cloud_id === 'string' && item.cloud_id.trim() === needle) || null
+    },
+
+    /**
      * Find the first inspiration item whose `local_paths.video*` matches `filename`.
      * @param {string} filename
      * @returns {{ item: LocalInspirationRecord, path: string } | null}
@@ -730,6 +750,11 @@ export function createLocalStore(opts = {}) {
         const existing = items.find((item) => item.source_url && isSameSocialContent(item.source_url, record.source_url))
         if (existing) return existing
       }
+      if (record.cloud_id && !opts.allowDuplicate) {
+        const needle = normalizeCloudId(record.cloud_id)
+        const existingByCloud = needle ? items.find((item) => typeof item.cloud_id === 'string' && item.cloud_id.trim() === needle) : null
+        if (existingByCloud) return existingByCloud
+      }
       if (record.id && items.some((item) => item.id === record.id)) {
         throw new InspirationError('item-id-conflict', '该灵感已存在', 409)
       }
@@ -757,6 +782,7 @@ export function createLocalStore(opts = {}) {
         const previous = items[index]
         const row = buildRow({
           ...record,
+          cloud_id: record.cloud_id || previous.cloud_id,
           is_favorite: record.is_favorite ?? previous.is_favorite,
           favorited_at: record.favorited_at ?? previous.favorited_at,
           tags: Array.isArray(record.tags) && record.tags.length > 0 ? record.tags : (previous.tags || []),

@@ -11,6 +11,7 @@ import { parseSocialMeta } from './http-handlers.js'
 import { formatPlatformName } from './client/feed-helpers.js'
 import { en, zh } from './client/locales.js'
 import { resolveSocialDataModel } from '../../omnimux/src/official/social-data.js'
+import { resolveInspirationLocalVideo } from './resolve-local-video.js'
 
 const X_VIDEO_ENVELOPE = {
   platform: 'x',
@@ -1379,5 +1380,112 @@ describe('TikTok photo carousel & cloud catalog localization (#454)', () => {
       assert.match(String(res.body.data.local_paths?.video || ''), /\.mp4$/)
       assert.match(String(res.body.data.local_paths?.cover || ''), /\.jpe?g$/)
     }
+  })
+
+  it('localizes cloud_id-only R2 video without source_url, deduplicates idempotently, and handles errors cleanly', async () => {
+    const MP4_BYTES = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 0x00, 0x00, 0x00, 0x00])
+    let mediaFetches = 0
+    const catalog = {
+      getItem: async (id) => {
+        if (String(id) === '2977') {
+          return {
+            id: 2977,
+            type: 'video',
+            title: 'R2 Hook Video',
+            content: 'Sample app demo',
+            source_platform: 'tiktok',
+            source_url: '',
+            category: 'digital',
+            country_code: 'US',
+            views: 120000,
+            traffic_type: 'organic',
+            tags: ['app', 'hook'],
+            media_keys: ['/omnimux/inspiration/media/r2/publications/genviral/videos/2977/video.mp4'],
+          }
+        }
+        return null
+      },
+      fetchMedia: async () => {
+        mediaFetches += 1
+        return new Response(MP4_BYTES, { status: 200, headers: { 'Content-Type': 'video/mp4' } })
+      },
+    }
+    const store = createLocalStore({ paths })
+    const dispatcher = createLocalInspirationDispatcher({
+      resolver: offlineResolver,
+      localStore: store,
+      inspirationCatalog: () => catalog,
+    })
+
+    const first = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/inspiration/local/import-url',
+      body: { cloud_id: 2977, auto_analyze: false, return_existing: true, tags: ['selected'] },
+    })
+    assert.equal(first.status, 200)
+    assert.equal(first.body.data.cloud_id, '2977')
+    assert.equal(first.body.data.source_url, '')
+    assert.equal(first.body.data.category, 'digital')
+    assert.equal(first.body.data.country_code, 'US')
+    assert.equal(first.body.data.views, 120000)
+    assert.equal(first.body.data.traffic_type, 'organic')
+    assert.deepEqual(first.body.data.tags, ['selected', 'app', 'hook'])
+    assert.equal(mediaFetches, 1)
+
+    const resolved = resolveInspirationLocalVideo({ store, paths }, `@inspiration/${first.body.data.id}`)
+    assert.ok(resolved?.path?.endsWith('.mp4'))
+
+    const second = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/inspiration/local/import-url',
+      body: { cloud_id: '2977', auto_analyze: false, return_existing: true },
+    })
+    assert.equal(second.status, 200)
+    assert.equal(second.body.existing, true)
+    assert.equal(second.body.data.id, first.body.data.id)
+    assert.equal(mediaFetches, 1)
+
+    const missing = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/inspiration/local/import-url',
+      body: { cloud_id: 'missing_999', auto_analyze: false },
+    })
+    assert.equal(missing.status, 404)
+
+    const invalidId = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/inspiration/local/import-url',
+      body: { cloud_id: '../bad', auto_analyze: false },
+    })
+    assert.equal(invalidId.status, 400)
+    assert.equal(invalidId.body.error, 'invalid cloud_id')
+
+    const noCatalogDispatcher = createLocalInspirationDispatcher({
+      resolver: offlineResolver,
+      localStore: createLocalStore({ paths }),
+      inspirationCatalog: () => undefined,
+    })
+    const unavailable = await noCatalogDispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/inspiration/local/import-url',
+      body: { cloud_id: '2978', auto_analyze: false },
+    })
+    assert.equal(unavailable.status, 503)
+
+    const authDispatcher = createLocalInspirationDispatcher({
+      resolver: offlineResolver,
+      localStore: createLocalStore({ paths }),
+      inspirationCatalog: () => ({
+        getItem: async () => { throw Object.assign(new Error('sign in required'), { code: 'needs-omnimux', status: 401 }) },
+        fetchMedia: async () => new Response(MP4_BYTES, { status: 200 }),
+      }),
+    })
+    const unauthorized = await authDispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/inspiration/local/import-url',
+      body: { cloud_id: '2979', auto_analyze: false },
+    })
+    assert.equal(unauthorized.status, 401)
+    assert.equal(unauthorized.body.code, 'needs-omnimux')
   })
 })

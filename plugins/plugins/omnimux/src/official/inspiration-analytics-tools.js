@@ -34,16 +34,25 @@ import {
 export function registerInspirationAndAnalyticsTools(tool, { client, identity }) {
   tool(
     'omnimux_inspiration_list',
-    'List inspiration items. Requires OmniMux sign-in. Filters: type, tag, tags, q, is_favorite, sort, page, page_size.',
+    'List cloud inspiration items. Requires OmniMux sign-in. Filters: type, tag, tags, q, is_favorite, sort (hot/new/views/fav), page, page_size, country, category, duration_min, duration_max, views_min, views_max, traffic_type, posted_after, posted_before.',
     {
       type: { type: 'string' },
       tag: { type: 'string' },
       tags: { type: 'string' },
       q: { type: 'string' },
       is_favorite: { type: 'boolean' },
-      sort: { type: 'string', enum: ['hot', 'new', 'fav'] },
+      sort: { type: 'string', enum: ['hot', 'new', 'views', 'fav'] },
       page: { type: 'number' },
       page_size: { type: 'number' },
+      country: { type: 'string' },
+      category: { type: 'string' },
+      duration_min: { type: 'number' },
+      duration_max: { type: 'number' },
+      views_min: { type: 'number' },
+      views_max: { type: 'number' },
+      traffic_type: { type: 'string' },
+      posted_after: { type: 'string' },
+      posted_before: { type: 'string' },
     },
     (args) => listInspirations(client, args),
   )

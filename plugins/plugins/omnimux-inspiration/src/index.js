@@ -580,7 +580,7 @@ export function apply(ctx) {
   // Register Agent-facing Tools
   ctx.tools.register({
     name: 'inspiration_search',
-    description: 'Search local and cloud inspiration items by keyword, platform, tag, or favorites.',
+    description: 'Search local and cloud inspiration items by keyword, platform (local only), type, category, country, traffic_type, views_min, duration_max, tag, sort, or favorites. Set include_cloud=true to always query cloud catalog alongside local records.',
     parameters: objectParams({
       query: { type: 'string', description: 'Search term for title, content, hook or tags' },
       platform: {
@@ -589,22 +589,40 @@ export function apply(ctx) {
       },
       type: { type: 'string', description: 'video | image | link' },
       tag: { type: 'string', description: 'Filter by specific tag' },
+      category: { type: 'string', description: 'Optional category filter (e.g. digital)' },
+      country: { type: 'string', description: 'Optional country code filter (e.g. US)' },
+      sort: { type: 'string', enum: ['hot', 'new', 'views', 'fav'], description: 'Sort mode (default new)' },
+      traffic_type: { type: 'string', description: 'Optional traffic filter (ad | organic)' },
+      views_min: { type: 'number', description: 'Optional minimum view count filter' },
+      duration_max: { type: 'number', description: 'Optional maximum duration in seconds' },
       is_favorite: { type: 'boolean', description: 'Only return favorite items' },
-      limit: { type: 'number', description: 'Max items to return (default 20)' },
+      include_cloud: { type: 'boolean', description: 'Whether to also search the cloud catalog (defaults to true when local results are empty or cloud filters are provided)' },
+      page: { type: 'number', description: 'Page number (default 1)' },
+      limit: { type: 'number', description: 'Max items to return per page (default 20)' },
     }),
     output: jsonOut,
-    async execute(args) {
+    async execute(args, exec) {
+      const page = Math.max(1, Number(args.page) || 1)
+      const pageSize = Math.max(1, Math.min(100, Number(args.limit) || 20))
       const listRes = store.list({
         q: args.query,
         platform: args.platform,
         type: args.type,
         tag: args.tag,
-        is_favorite: args.is_favorite ? '1' : undefined,
-        limit: args.limit || 20,
+        category: args.category,
+        country: args.country,
+        sort: args.sort,
+        traffic_type: args.traffic_type,
+        views_min: args.views_min,
+        duration_max: args.duration_max,
+        is_favorite: args.is_favorite ? true : undefined,
+        page,
+        page_size: pageSize,
       })
       const items = Array.isArray(listRes?.items) ? listRes.items : []
       const mapped = items.map((item) => ({
         id: item.id,
+        ...(item.cloud_id ? { cloud_id: item.cloud_id } : {}),
         title: item.title,
         platform: item.source_platform,
         type: item.type,
@@ -626,10 +644,86 @@ export function apply(ctx) {
           ? item.media_items.length
           : (Array.isArray(item.media_urls) ? item.media_urls.length : 0),
       }))
+      const catalog = typeof ctx.get === 'function' ? ctx.get('inspirationCatalog') : undefined
+      const hasCloudFilters = Boolean(args.category || args.country || args.traffic_type || args.views_min != null || args.duration_max != null)
+      const wantCloud = args.include_cloud !== false
+        && typeof catalog?.listItems === 'function'
+        && (args.include_cloud === true || hasCloudFilters || mapped.length === 0)
+      /** @type {Record<string, unknown>} */
+      const extraCloud = {}
+      if (wantCloud) {
+        try {
+          const cloudRes = await catalog.listItems({
+            q: args.query,
+            type: args.type,
+            tag: args.tag,
+            is_favorite: args.is_favorite ? true : undefined,
+            category: args.category,
+            country: args.country,
+            sort: args.sort,
+            traffic_type: args.traffic_type,
+            views_min: args.views_min,
+            duration_max: args.duration_max,
+            page,
+            page_size: pageSize,
+          }, { signal: exec?.signal })
+          const localByCloudId = new Map()
+          for (const localRow of store.readAll()) {
+            if (typeof localRow?.cloud_id === 'string' && localRow.cloud_id.trim()) {
+              localByCloudId.set(localRow.cloud_id.trim(), localRow.id)
+            }
+          }
+          const cloudRows = Array.isArray(cloudRes?.items) ? cloudRes.items : []
+          const cloudItems = cloudRows.map((row) => {
+            const rawId = row?.id != null ? String(row.id).trim() : ''
+            const mediaUrls = Array.isArray(row?.media_urls) ? row.media_urls : []
+            const mediaKeys = Array.isArray(row?.media_keys) ? row.media_keys : []
+            const mediaItems = Array.isArray(row?.media_items) ? row.media_items : []
+            const hasCloudMedia = mediaUrls.length > 0
+              || mediaKeys.length > 0
+              || mediaItems.length > 0
+              || Boolean(row?.video_url || row?.video_key)
+            return {
+              id: rawId,
+              cloud_id: rawId,
+              is_local: false,
+              title: row?.title || '',
+              platform: row?.source_platform || row?.platform || '',
+              type: row?.type || '',
+              url: row?.source_url || '',
+              category: row?.category || '',
+              country_code: row?.country_code || '',
+              traffic_type: row?.traffic_type || '',
+              tags: Array.isArray(row?.tags) ? row.tags : [],
+              views: typeof row?.views === 'number' ? row.views : (Number(row?.stats?.views) || 0),
+              duration: typeof row?.duration === 'number' ? row.duration : null,
+              has_cloud_media: hasCloudMedia,
+              cover_url: row?.cover_url || '',
+              media_urls: mediaUrls,
+              content: row?.content || '',
+              author: row?.author || null,
+              posted_at: row?.posted_at || row?.published_at || null,
+              local_id: rawId ? (localByCloudId.get(rawId) || null) : null,
+            }
+          })
+          extraCloud.cloud_items = cloudItems
+          extraCloud.cloud_count = cloudItems.length
+          extraCloud.cloud_total = Number(cloudRes?.total) || cloudItems.length
+        } catch (err) {
+          console.debug?.('[omnimux-inspiration] cloud search failed:', err?.message || err)
+          extraCloud.cloud_error = formatErrorMessage(err)
+          if (args.include_cloud === true) {
+            extraCloud.cloud_items = []
+            extraCloud.cloud_count = 0
+            extraCloud.cloud_total = 0
+          }
+        }
+      }
       return sanitizeLosslessJson({
         count: mapped.length,
         items: mapped,
         inspirations: mapped,
+        ...extraCloud,
       }, { undefinedProperty: 'null', nullishFallback: {} })
     },
   })
@@ -650,25 +744,37 @@ export function apply(ctx) {
 
   ctx.tools.register({
     name: 'inspiration_create',
-    description: 'Save a social media video URL to the local inspiration library with automatic media download. For instant video breakdown and shots analysis, use video_analyze.',
+    description: 'Save a social media video URL or localize a cloud inspiration item (by cloud_id) into the local inspiration library with automatic media download. Use @inspiration/<id> with video_analyze, video_process, or clip_edit for instant breakdown and editing.',
     parameters: objectParams({
       url: {
         type: 'string',
-        required: true,
         description: 'Social URL or share text (TikTok, Instagram, YouTube, X, Douyin, Xiaohongshu, Kuaishou, Bilibili, WeChat Channels)',
+      },
+      cloud_id: {
+        type: 'string',
+        description: 'Cloud inspiration catalog ID to localize directly from OmniMux R2 media without needing a public post URL',
       },
       tags: { type: 'array', items: { type: 'string' }, description: 'Custom tags' },
       auto_analyze: { type: 'boolean', description: 'Run AI five-dimension deconstruction (default true)' },
+      return_existing: { type: 'boolean', description: 'Return the existing local record if already saved (defaults to true when cloud_id is provided)' },
     }),
     output: jsonOut,
     async execute(args, exec) {
+      const url = typeof args.url === 'string' ? args.url.trim() : ''
+      const cloudId = typeof args.cloud_id === 'number' && Number.isSafeInteger(args.cloud_id) && args.cloud_id > 0
+        ? String(args.cloud_id)
+        : (typeof args.cloud_id === 'string' ? args.cloud_id.trim() : '')
+      if (!url && !cloudId) throw new Error('url or cloud_id is required')
+      const returnExisting = args.return_existing !== undefined ? Boolean(args.return_existing) : Boolean(cloudId)
       const result = await dispatcher.dispatch({
         method: 'POST',
         url: '/omnimux/inspiration/local/import-url',
         body: {
-          url: args.url,
+          ...(url ? { url } : {}),
+          ...(cloudId ? { cloud_id: cloudId } : {}),
           tags: args.tags || [],
           auto_analyze: args.auto_analyze !== false,
+          return_existing: returnExisting,
         },
         signal: exec?.signal,
       })

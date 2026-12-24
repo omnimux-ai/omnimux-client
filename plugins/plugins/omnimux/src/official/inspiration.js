@@ -563,6 +563,24 @@ export function normalizeCloudMediaKey(raw) {
 export function createInspirationCatalogApi({ client }) {
   return {
     /**
+     * @param {Record<string, unknown>} [query]
+     * @param {{ signal?: AbortSignal }} [opts]
+     */
+    async listItems(query = {}, opts = {}) {
+      const raw = await client.withPat(
+        `${API}/inspirations${listQueryString(query)}`,
+        opts?.signal ? { signal: opts.signal } : {},
+      )
+      const data = responseData(rewriteMediaUrlsForHost(raw))
+      const items = Array.isArray(data.items) ? data.items : []
+      return {
+        items,
+        total: Number(data.total) || items.length,
+        page: Number(data.page) || Number(query?.page) || 1,
+        page_size: Number(data.size ?? data.page_size) || Number(query?.page_size) || 20,
+      }
+    },
+    /**
      * @param {string | number} id
      * @param {{ signal?: AbortSignal }} [opts]
      */

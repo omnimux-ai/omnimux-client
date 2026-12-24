@@ -60,8 +60,27 @@ test('ensuring a cloud post reuses its complete saved record through the import 
   } finally { globalThis.fetch = original }
 })
 
+test('cloud records without source_url localize by cloud_id without inventing a URL', async () => {
+  const original = globalThis.fetch, calls = []
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, ...options })
+    return { ok: true, status: 200, json: async () => ({ data: { id: 'insp_r2_1', cloud_id: 'cloud_r2_1', import_status: 'ready' } }) }
+  }
+  try {
+    const result = await ensureLocalInspiration({ is_local: false, id: 'cloud_r2_1' })
+    assert.equal(result.id, 'insp_r2_1')
+    assert.equal(result.is_local, true)
+    assert.equal(calls.length, 1)
+    const sent = JSON.parse(calls[0].body)
+    assert.equal(sent.cloud_id, 'cloud_r2_1')
+    assert.equal(sent.url, undefined)
+    assert.equal(sent.auto_analyze, false)
+    assert.equal(sent.return_existing, true)
+  } finally { globalThis.fetch = original }
+})
+
 test('localization never invents a source URL or a local identity', async () => {
-  await assert.rejects(ensureLocalInspiration({ is_local: false, id: 'cloud' }), /缺少原帖链接/)
+  await assert.rejects(ensureLocalInspiration({ is_local: false }), /缺少原帖链接或云端标识/)
   const original = globalThis.fetch
   globalThis.fetch = async () => ({ ok: false, status: 502, json: async () => ({ error: '来源暂不可访问' }) })
   try { await assert.rejects(ensureLocalInspiration({ is_local: false, source_url: 'https://x.com/a/status/1' }), /来源暂不可访问/) }

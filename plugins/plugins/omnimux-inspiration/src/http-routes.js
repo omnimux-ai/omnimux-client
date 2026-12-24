@@ -847,7 +847,7 @@ function pipeRange(opts) {
  *   analyzeInspiration?: Function,
  *   rivalDispatcher?: { owns: (pathname: string) => boolean, dispatch: Function },
  *   inspirationShare?: () => { publishLocal: Function } | undefined,
- *   inspirationCatalog?: () => { getItem: Function, fetchMedia: Function } | undefined,
+ *   inspirationCatalog?: () => { listItems?: Function, getItem: Function, fetchMedia: Function } | undefined,
  * }} deps
  */
 export function createLocalInspirationDispatcher(deps) {

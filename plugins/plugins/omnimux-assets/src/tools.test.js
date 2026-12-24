@@ -426,3 +426,86 @@ test('assets_create({ artifact_id }) promotes artifacts idempotently, emits one 
     (err) => err?.code === 'artifact-not-found',
   )
 })
+
+test('assets_search browses cloud-only material/hook videos without query or local leakage', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'assets-cloud-hooks-test-'))
+  const catalogDir = makeTempCatalog(tmp)
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  t.after(() => {
+    if (prevHome !== undefined) process.env.DSH_HOME = prevHome
+    else delete process.env.DSH_HOME
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const registered = new Map()
+  apply({
+    tools: { register: (tool) => registered.set(tool.name, tool) },
+    systemPrompt: { section() {} },
+  }, { catalogDir })
+
+  const createTool = registered.get('assets_create')
+  const searchTool = registered.get('assets_search')
+  assert.ok(createTool && searchTool)
+
+  // Seed an unrelated local character so cloud-only category filtering cannot leak it.
+  await createTool.execute({ name: 'Local Char', type: 'character', description: 'local only' })
+
+  assert.notEqual(searchTool.parameters.properties.query.required, true)
+  const page1 = await searchTool.execute({
+    type: 'material',
+    sub_category: 'hook',
+    media_type: 'video',
+    include_cloud: true,
+    limit: 5,
+    offset: 0,
+    include_facets: true,
+  })
+  assert.deepEqual(page1.assets, [])
+  assert.equal(page1.cloud_assets.length, 5)
+  assert.ok(page1.cloud_total > 100)
+  assert.ok(page1.cloud_assets.every((row) => row.category === 'material' && row.sub_category === 'hook' && row.media_type === 'video'))
+  assert.ok(Array.isArray(page1.cloud_facets?.categories) && page1.cloud_facets.categories.some((c) => c.id === 'material'))
+  assert.ok(Array.isArray(page1.cloud_facets?.subCategories) && page1.cloud_facets.subCategories.some((c) => c.id === 'hook'))
+
+  const page2 = await searchTool.execute({
+    type: 'material',
+    sub_category: 'hook',
+    media_type: 'video',
+    include_cloud: true,
+    limit: 5,
+    offset: 5,
+  })
+  assert.equal(page2.cloud_assets.length, 5)
+  assert.notEqual(page2.cloud_assets[0].id, page1.cloud_assets[0].id)
+
+  const localOnly = await searchTool.execute({
+    query: 'definitely-missing-local',
+    include_cloud: false,
+  })
+  assert.deepEqual(localOnly.assets, [])
+  assert.equal(localOnly.cloud_assets, undefined)
+  assert.equal(localOnly.cloud_total, undefined)
+
+  const subCatOnly = await searchTool.execute({
+    sub_category: 'hook',
+    media_type: 'video',
+    limit: 3,
+  })
+  assert.deepEqual(subCatOnly.assets, [])
+  assert.equal(subCatOnly.cloud_assets.length, 3)
+
+  // Missing catalog triggers explicit cloud_error when cloud-only filters or facets are requested.
+  const brokenCatalog = join(tmp, 'empty-catalog')
+  mkdirSync(brokenCatalog, { recursive: true })
+  const brokenRegistered = new Map()
+  apply({
+    tools: { register: (tool) => brokenRegistered.set(tool.name, tool) },
+    systemPrompt: { section() {} },
+  }, { catalogDir: brokenCatalog })
+  const brokenSearch = brokenRegistered.get('assets_search')
+  const brokenRes = await brokenSearch.execute({ sub_category: 'hook', media_type: 'video' })
+  assert.deepEqual(brokenRes.assets, [])
+  assert.equal(brokenRes.cloud_total, 0)
+  assert.ok(brokenRes.cloud_error && brokenRes.cloud_error.length > 0)
+})

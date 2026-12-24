@@ -310,8 +310,8 @@ export async function maybeAnalyze(args, media, meta) {
       return runHeadlessVideoDeconstruct({
         headlessSkill,
         item: {
-          id: args.upgradeId || args.rawUrl || 'import',
-          title: meta.title || args.rawUrl,
+          id: args.upgradeId || args.rawUrl || args.cloudId || 'import',
+          title: meta.title || args.rawUrl || (args.cloudId ? `cloud:${args.cloudId}` : 'Untitled'),
           content: meta.text || '',
           tags: args.customTags,
           source_platform: args.platform,
@@ -320,7 +320,7 @@ export async function maybeAnalyze(args, media, meta) {
         },
         videoPath: media.localVideoPath,
         mediaIndex: videoIndex,
-        targetId: `${args.upgradeId || args.rawUrl || 'import'}:media:${videoIndex}`,
+        targetId: `${args.upgradeId || args.rawUrl || args.cloudId || 'import'}:media:${videoIndex}`,
         signal: args.signal,
         formatErrorMessage: args.formatErrorMessage,
       })
@@ -329,7 +329,7 @@ export async function maybeAnalyze(args, media, meta) {
   const analyze = args.analyzeInspiration || analyzeInspirationVideo
   const analysisResult = await analyze({
     videoPath: media.localVideoPath,
-    title: meta.title || args.rawUrl,
+    title: meta.title || args.rawUrl || (args.cloudId ? `cloud:${args.cloudId}` : 'Untitled'),
     content: meta.text,
     tags: args.customTags,
     platform: args.platform,
@@ -399,13 +399,18 @@ export function buildImportRecord(args, meta, media, analysis = {}) {
         : type === 'image' ? 'photo' : meta.text ? 'text' : 'link'
   /** @type {Record<string, any>} */
   const record = {
-    title: meta.title || args.rawUrl,
+    ...(args.cloudId ? { cloud_id: args.cloudId } : {}),
+    title: meta.title || args.rawUrl || (args.cloudId ? `cloud:${args.cloudId}` : 'Untitled'),
     content: meta.text,
     excerpt: meta.excerpt || '',
     favicon_url: meta.favicon_url || '',
     type,
     source_platform: args.platform,
-    source_url: args.rawUrl,
+    source_url: args.rawUrl || '',
+    ...(meta.category ? { category: meta.category } : {}),
+    ...(meta.country_code ? { country_code: meta.country_code } : {}),
+    ...(typeof meta.views === 'number' && Number.isFinite(meta.views) ? { views: meta.views } : {}),
+    ...(meta.traffic_type ? { traffic_type: meta.traffic_type } : {}),
     cover_url,
     media_items: media.mediaItems || [],
     media_urls: (media.mediaItems || []).filter((item) => item.type === 'video').map((item) => item.url),
