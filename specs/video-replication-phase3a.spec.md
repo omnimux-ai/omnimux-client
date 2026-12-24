@@ -104,16 +104,16 @@ Phase 1（#1139 / #1140）与 Phase 2（#1141 / #1142）已建立爆款复刻规
 
 ### 交叉色相叠化与等亮度 1 帧色闪防误报（评审 P1 #1）
 
-- 输入范围：带纹理的等亮度蓝色到红色 8 帧交叉叠化序列（`std >= 8.0`），以及 1 帧等亮度色闪（`blue -> red -> blue`）。
+- 输入范围：30fps 带纹理等亮度蓝色到红色 6 帧交叉叠化序列（`std = 12`），以及 1 帧等亮度色闪（`blue -> red -> blue`）。
 - 性质：`detectAdaptiveCuts` 仅在孤立直方图突变且通过 RGB `rgbFrameReturns` 回退校验时升级到 RGB 通道差分支，平滑交叉色相叠化不得产生伪硬切，1 帧等亮度色闪必须被抑制。
-- 属性用例：`plugins/plugins/omnimux-video/src/engine/frame-analysis-phase3a.test.js` (`detectAdaptiveCuts rejects textured cross-hue dissolves and 1-frame equal-luma hue strobes`)
-- 修复前证据：旧提交 `99ca90879` 直接使用 `|| histDist[i] > 0.55`，独立评审在跨色相叠化序列复现出 5 个伪硬切（`frames 13, 14, 15, 16, 18`），且 1 帧等亮度色闪未被抑制。
-- 修复后通过：新增邻域孤立尖峰门控与 `rgbFrameReturns` 后 `frame-analysis-phase3a.test.js` 全部通过（0 伪硬切、色闪已抑制）。
+- 属性用例：`plugins/plugins/omnimux-video/src/engine/frame-analysis-phase3a.test.js`
+- 撤回后失败：将 `plugins/plugins/omnimux-video/src/engine/frame-analysis.js` 临时恢复为 `99ca90879` 版本并运行 `node --test plugins/plugins/omnimux-video/src/engine/frame-analysis-phase3a.test.js`，退出码 1，报 `AssertionError [ERR_ASSERTION]: expected zero false hard cuts in cross-hue dissolve, got [{"frame":15,"time":0.5,"kind":"cut","score":1}]`（`fail 1`）。
+- 恢复后通过：恢复当前 `frame-analysis.js` 后运行同一命令，退出码 0（`pass 11, fail 0`）。
 
 ### 接触表 16:9 网格尺寸与 `worstFrameDest` 安全边界（评审 P1 #2/#3）
 
 - 输入范围：`chooseSheetGrid(48, 1280, 720)`、`chooseSheetGrid(12, 720, 1280)`；以及 `compare.validate` 传入 `file://`、`-bad.jpg`、相对路径、与 `dest` 冲突的 `worstFrameDest`。
 - 性质：总宽高 `cols * tileW <= 1568` 且 `rows * tileH <= 1568`（16:9 48 格单格宽度 `>= 240`）；非法或与 `dest` 冲突的 `worstFrameDest` 必须在 spawn 前被拒止，提取失败时主动清理且不与 `diffScore` 混报 `'diff-score-failed'`。
-- 属性用例：`plugins/plugins/omnimux-video/src/engine/capabilities-phase3a.test.js` 与 `plugins/plugins/omnimux-video/src/engine/job-security.test.js`
-- 修复前证据：旧提交 `99ca90879` 使用 `rows * aspect` 导致 16:9 48 格压缩到 `96x96`；`worstFrameDest` 无路径校验且失败路径未 `unlink`。
-- 修复后通过：修正为 `rows / aspect` 向下取偶并补齐路径校验、冲突检查与独立异常清理后，单测、安全测试与真实 FFmpeg 冒烟全部通过。
+- 属性用例：`plugins/plugins/omnimux-video/src/engine/capabilities-phase3a.test.js`
+- 撤回后失败：将 `plugins/plugins/omnimux-video/src/engine/capabilities/survey.js` 中的 `rows / Math.max(0.25, aspect)` 临时改回 `rows * Math.max(0.25, aspect)` 并运行 `node --test plugins/plugins/omnimux-video/src/engine/capabilities-phase3a.test.js`，退出码 1，报 `AssertionError [ERR_ASSERTION]: expected 16:9 48-tile width >= 240, got 96`（`fail 1`）。
+- 恢复后通过：恢复当前 `survey.js` 后运行同一命令，退出码 0（`pass 16, fail 0`）。

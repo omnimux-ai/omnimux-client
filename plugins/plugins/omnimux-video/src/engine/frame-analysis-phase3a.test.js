@@ -310,24 +310,24 @@ test('classifyTransitionSpan distinguishes flash, fade, dissolve, wipe, and blur
 
 test('detectAdaptiveCuts rejects textured cross-hue dissolves and 1-frame equal-luma hue strobes', () => {
   const w = 48; const h = 48
-  const blueTex = makeRgb(w, h, (x, y) => [20 + (x % 4) * 8, 90 + (y % 4) * 6, 180 + (x % 3) * 10])
-  const redTex = makeRgb(w, h, (x, y) => [170 + (x % 4) * 8, 60 + (y % 4) * 6, 40 + (x % 3) * 10])
-  // Textured cross-hue dissolve over 8 frames
+  const blueTex = makeRgb(w, h, (x) => { const d = (x % 6 < 3 ? 12 : -12); return [30 + d, 108 + d, 220 + d] })
+  const redTex = makeRgb(w, h, (x) => { const d = (x % 6 < 3 ? 12 : -12); return [215 + d, 65 + d, 35 + d] })
+  // 30fps textured cross-hue dissolve over 6 frames (fails on pre-fix `|| histDist[i] > 0.55`)
   const dissolveFrames = [
-    ...Array(10).fill(blueTex),
-    ...Array.from({ length: 8 }, (_, i) => {
-      const a = (i + 1) / 9
+    ...Array(15).fill(blueTex),
+    ...Array.from({ length: 6 }, (_, i) => {
+      const a = (i + 1) / 7
       return blueTex.map((v, p) => Math.round(v * (1 - a) + redTex[p] * a))
     }),
-    ...Array(10).fill(redTex),
+    ...Array(15).fill(redTex),
   ]
-  const disRes = detectAdaptiveCuts(dissolveFrames, w, h, 10, { detectDissolves: false })
+  const disRes = detectAdaptiveCuts(dissolveFrames, w, h, 30, { detectDissolves: false })
   const hardCuts = disRes.cuts.filter((c) => c.kind === 'cut')
   assert.equal(hardCuts.length, 0, `expected zero false hard cuts in cross-hue dissolve, got ${JSON.stringify(hardCuts)}`)
 
   // 1-frame equal-luma hue strobe
-  const strobeFrames = [...Array(10).fill(blueTex), redTex, ...Array(10).fill(blueTex)]
-  const strobeRes = detectAdaptiveCuts(strobeFrames, w, h, 10)
+  const strobeFrames = [...Array(15).fill(blueTex), redTex, ...Array(15).fill(blueTex)]
+  const strobeRes = detectAdaptiveCuts(strobeFrames, w, h, 30)
   assert.equal(strobeRes.cuts.length, 0, `expected 1-frame equal-luma strobe suppressed, got ${JSON.stringify(strobeRes.cuts)}`)
 })
 
