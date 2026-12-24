@@ -604,25 +604,29 @@ function fitPairSimilarity(prev, cur, width, height, cropBox, radius = 6) {
   }
   if (samples.length < 4) return null
 
-  // Linear fit: dx = tx + alpha * px, dy = ty + alpha * py (alpha = scale - 1)
+  // Linear fit: dx = tx + alpha * px - beta * py, dy = ty + beta * px + alpha * py (alpha = s*cos-1, beta = s*sin)
   const solve = (pts) => {
-    let sxx = 0; let sx = 0; let sy = 0; let sdx = 0; let sdy = 0; let sDot = 0
+    let sxx = 0; let sx = 0; let sy = 0; let sdx = 0; let sdy = 0; let sDot = 0; let sCross = 0
     const n = pts.length
     for (const p of pts) {
       sxx += p.px * p.px + p.py * p.py
       sx += p.px; sy += p.py
       sdx += p.dx; sdy += p.dy
       sDot += p.px * p.dx + p.py * p.dy
+      sCross += p.px * p.dy - p.py * p.dx
     }
     const meanPx = sx / n; const meanPy = sy / n
     const meanDx = sdx / n; const meanDy = sdy / n
     const centeredDen = sxx - n * (meanPx * meanPx + meanPy * meanPy)
     const centeredNum = sDot - n * (meanPx * meanDx + meanPy * meanDy)
+    const centeredCross = sCross - n * (meanPx * meanDy - meanPy * meanDx)
     const alpha = centeredDen > 1e-3 ? centeredNum / centeredDen : 0
+    const beta = centeredDen > 1e-3 ? centeredCross / centeredDen : 0
     return {
-      tx: meanDx - alpha * meanPx,
-      ty: meanDy - alpha * meanPy,
+      tx: meanDx - alpha * meanPx + beta * meanPy,
+      ty: meanDy - beta * meanPx - alpha * meanPy,
       alpha,
+      beta,
     }
   }
 
@@ -631,7 +635,10 @@ function fitPairSimilarity(prev, cur, width, height, cropBox, radius = 6) {
   for (let pass = 0; pass < 2; pass += 1) {
     const scored = samples.map((p) => ({
       p,
-      err: Math.hypot(p.dx - (fit.tx + fit.alpha * p.px), p.dy - (fit.ty + fit.alpha * p.py)),
+      err: Math.hypot(
+        p.dx - (fit.tx + fit.alpha * p.px - fit.beta * p.py),
+        p.dy - (fit.ty + fit.beta * p.px + fit.alpha * p.py),
+      ),
     })).sort((a, b) => a.err - b.err)
     const keep = scored.slice(0, Math.max(4, Math.ceil(scored.length * 0.75))).map((s) => s.p)
     fit = solve(keep)
@@ -641,7 +648,10 @@ function fitPairSimilarity(prev, cur, width, height, cropBox, radius = 6) {
   let magSum = 0
   let errSum = 0
   for (const p of samples) {
-    const err = Math.hypot(p.dx - (fit.tx + fit.alpha * p.px), p.dy - (fit.ty + fit.alpha * p.py))
+    const err = Math.hypot(
+      p.dx - (fit.tx + fit.alpha * p.px - fit.beta * p.py),
+      p.dy - (fit.ty + fit.beta * p.px + fit.alpha * p.py),
+    )
     if (err < 0.85) inliers += 1
     errSum += err
     magSum += p.mag
@@ -651,6 +661,7 @@ function fitPairSimilarity(prev, cur, width, height, cropBox, radius = 6) {
     tx: fit.tx,
     ty: fit.ty,
     alpha: fit.alpha,
+    beta: fit.beta,
     inlierRatio: inliers / samples.length,
     meanFlowPx: magSum / samples.length,
     meanResidPx: errSum / samples.length,
@@ -1335,6 +1346,7 @@ export function classifyTransitionSpan(grayFrames, luma, width, height, boundary
     const meanTx = fits.reduce((s, f) => s + f.tx, 0) / fits.length
     const meanTy = fits.reduce((s, f) => s + f.ty, 0) / fits.length
     const absZoom = fits.reduce((s, f) => s + Math.abs(f.alpha), 0) / fits.length
+    const absSpin = fits.reduce((s, f) => s + Math.abs(f.beta || 0), 0) / fits.length
     let signFlips = 0
     for (let i = 1; i < fits.length; i += 1) {
       if (fits[i].tx * fits[i - 1].tx < -0.5 || fits[i].ty * fits[i - 1].ty < -0.5) signFlips += 1
@@ -1342,6 +1354,16 @@ export function classifyTransitionSpan(grayFrames, luma, width, height, boundary
     if (signFlips >= Math.max(2, Math.floor(fits.length * 0.5)) && fits.some((f) => f.meanFlowPx > 2.0)) {
       return {
         type: 'shake',
+        start: round3(startFrame / safeFps),
+        end: round3(endFrame / safeFps),
+        duration: round3(duration),
+        startFrame,
+        endFrame,
+      }
+    }
+    if (absSpin > 0.045 && absSpin >= absZoom * 1.2) {
+      return {
+        type: 'spin',
         start: round3(startFrame / safeFps),
         end: round3(endFrame / safeFps),
         duration: round3(duration),

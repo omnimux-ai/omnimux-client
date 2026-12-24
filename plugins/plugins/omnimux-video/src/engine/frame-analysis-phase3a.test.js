@@ -225,6 +225,22 @@ test('classifyTransitionSpan distinguishes flash, fade, dissolve, wipe, and blur
   for (let i = 0; i < 6; i += 1) blurSeq.push(texB)
   const blurRes = classifyTransitionSpan(blurSeq, avg(blurSeq), w, h, 8, 'cut', fps)
   assert.equal(blurRes.type, 'blur')
+
+  // Spin (rotating textured pattern)
+  const sw = 96; const sh = 72
+  const rotTex = (tx, ty) => Math.sin(tx * 0.25) * 55 + Math.cos(ty * 0.31) * 55 + Math.sin((tx + ty) * 0.17) * 45 + 128
+  const makeRot = (rad) => makeGray(sw, sh, (x, y) => {
+    const px = x - sw / 2; const py = y - sh / 2
+    const c = Math.cos(rad); const s = Math.sin(rad)
+    return rotTex(px * c + py * s + sw / 2, -px * s + py * c + sh / 2)
+  })
+  const spinSeq = [
+    ...Array(4).fill(makeRot(0)),
+    ...Array.from({ length: 6 }, (_, i) => makeRot((i + 1) * 0.085)),
+    ...Array(4).fill(makeRot(6 * 0.085)),
+  ]
+  const spinRes = classifyTransitionSpan(spinSeq, avg(spinSeq), sw, sh, 6, 'cut', fps)
+  assert.equal(spinRes.type, 'spin')
 })
 
 test('classifyProductionClassHeuristic invalidates noise cues on transcoded videos', () => {
