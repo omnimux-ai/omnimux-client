@@ -14,6 +14,7 @@
     "dsh-version": "node scripts/dsh-version.mjs",
     "dsh-version:check": "node scripts/dsh-version.mjs --check",
     "audit:desktop-patches": "node scripts/desktop-patch-audit.mjs",
+    "prepush:check": "node scripts/prepush-check.mjs",
     "plugins:build": "pnpm --dir plugins run build:all",
     "plugins:verify": "node scripts/verify-plugin-builds.mjs",
     "plugins:prepare": "node scripts/prepare-local-plugins.mjs"

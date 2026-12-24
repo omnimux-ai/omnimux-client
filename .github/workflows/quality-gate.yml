@@ -13,8 +13,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# 结构（Issue #3845）：gates / plugin-tests 矩阵 / full-scan 并行，
-# static-and-tests 聚合为唯一 required check「Static L0 QA & Tests」。
+# 结构（Issue #3845 / #1172）：gates / script-regressions / plugin-tests 矩阵 / full-scan / leak-gate 并行，
+# static-and-tests 零依赖聚合为唯一 required check「Static L0 QA & Tests」。
 defaults:
   run:
     working-directory: plugins
@@ -36,10 +36,18 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 24.22.3
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Ensure qa:pass label exists
         if: ${{ github.event_name == 'pull_request' }}
@@ -59,12 +67,6 @@ jobs:
           if (!result.ok) throw new Error(result.errors.join('; '));
           JS
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11.7.0
-          run_install: false
-
       # 真实工作区安装：QA_DEPS 临时目录方案无法解析 file: 工作区依赖
       # （packages/dsh-ui-kit），且与锁文件漂移；prepare 脚本产物均已入库，
       # --ignore-scripts 安全且避开 prepare=build 全量重编。
@@ -78,6 +80,8 @@ jobs:
         run: |
           node --check scripts/auto-qa-scan.mjs
           node --check scripts/auto-qa-gate.mjs
+          node --check scripts/lib/git-changed-files.mjs
+          node --check ../scripts/prepush-check.mjs
           node --check scripts/auto-pipeline.mjs
           node --check scripts/pipeline-state.mjs
           node --check scripts/ci-verdict.mjs
@@ -245,78 +249,21 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/.workbuddy/evidence"
           node scripts/auto-qa-gate.mjs . --diff --base "$QA_BASE" --json --output "$GITHUB_WORKSPACE/.workbuddy/evidence/auto-qa-report.json"
 
-      - name: Setup Python for isolated pnpm helper
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-
-      - name: Test isolated pnpm unit suite
-        run: |
-          set -euo pipefail
-          export HOME="$RUNNER_TEMP/isolated-pnpm-home"
-          export TMPDIR="$RUNNER_TEMP/isolated-pnpm-tmp"
-          export COREPACK_HOME="$RUNNER_TEMP/isolated-pnpm-corepack"
-          export XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache" XDG_STATE_HOME="$HOME/state"
-          export npm_config_userconfig="$HOME/empty-user.npmrc" npm_config_globalconfig="$HOME/empty-global.npmrc"
-          export npm_config_cache="$HOME/npm-cache" npm_config_store_dir="$HOME/store" npm_config_global_dir="$HOME/global"
-          export COREPACK_DEFAULT_TO_LATEST=0 COREPACK_ENABLE_AUTO_PIN=0
-          export npm_config_manage_package_manager_versions=false npm_config_verify_deps_before_run=false
-          unset NODE_OPTIONS NODE_PATH PNPM_HOME NPM_CONFIG_USERCONFIG NPM_CONFIG_GLOBALCONFIG
-          mkdir -p "$HOME" "$TMPDIR" "$COREPACK_HOME"
-          printf '' > "$npm_config_userconfig"
-          printf '' > "$npm_config_globalconfig"
-          corepack prepare pnpm@11.7.0 --activate
-          export COREPACK_ENABLE_NETWORK=0
-          test "$(corepack pnpm --version)" = 11.7.0
-          corepack pnpm --config.verify-deps-before-run=false test:isolated-pnpm
-
       - name: Verify protected session prefill handoff
         run: node --test plugins/omnimux/src/client/session-prefill/*.test.js
-
-      # [client-port] Omitted from the imported Quality Gate workflow: the
-      # "prepare public evidence data repository", "verify public evidence core",
-      # "verify public application composition in a registered task root" and
-      # "retain/clean owned evidence repository" steps assume the repository root
-      # IS the plugin repository (scripts/ at workspace root, git worktree add at
-      # workspace root) and exercise desktop-app composition evidence. In
-      # omnimux-client the plugin tree is plugins/ and the desktop app has its own
-      # ci.yml, so these repo-root-specific steps do not apply here.
-      # Per-step rationale is listed in the PR description (no silent skip).
-
-      - name: Run worktree gate regressions
-        env:
-          GIT_CONFIG_COUNT: '1'
-          GIT_CONFIG_KEY_0: safe.bareRepository
-          GIT_CONFIG_VALUE_0: explicit
-        run: |
-          set -euo pipefail
-          worktrees="$GITHUB_WORKSPACE/.worktrees"
-          mkdir -p "$worktrees"
-          task_root="$(mktemp -d "$worktrees/ci-gates.XXXXXX")"
-          git -C "$GITHUB_WORKSPACE" worktree add --detach "$task_root" HEAD
-          trap 'git -C "$GITHUB_WORKSPACE" worktree remove "$task_root"' EXIT
-          cd "$task_root/plugins"
-          test -f ../.git
-          test "$(git config --get safe.bareRepository)" = explicit
-          git --version
-          node --version
-          printf 'Running in a linked worktree with safe.bareRepository=explicit\n'
-          node --test scripts/guard-worktree.test.mjs scripts/git-wt.test.mjs scripts/worktree-sag-index.test.mjs
 
       - name: Run regression tests
         run: |
           node --test ../app/scripts/verify-desktop-acceptance.test.mjs
-          node --test scripts/host-runtime-layout.test.mjs scripts/test-env-bootstrap.test.mjs scripts/test-env-bootstrap-fresh.test.mjs scripts/test-env-bootstrap-inputs.test.mjs scripts/test-env-bootstrap-observability.test.mjs
-          node --test scripts/sync-repeat-install.test.mjs scripts/sync-retired-prune.test.mjs scripts/sync-targets.test.mjs
+          node --test ../scripts/prepush-check.test.mjs
+          node --test scripts/pr-wait.test.mjs
           node --test scripts/video-param-normalization.test.mjs
           node --test scripts/windows-build-portability.test.mjs
           node --test scripts/input-capability.test.mjs
           node --test scripts/replicate-cta.test.mjs
-          node --test scripts/test-dx-pipeline.mjs scripts/worktree-delivery.test.mjs scripts/worktree-primary-cleanliness.test.mjs scripts/worktree-primary-rescue.test.mjs scripts/clean-tmp.test.mjs scripts/dev-launch-env.test.mjs scripts/omnimux-paths.test.mjs scripts/dev-app-unlock.test.mjs scripts/app-restart.test.mjs scripts/dev-upgrade-lock.test.mjs scripts/run-workspace-tests.test.mjs scripts/style-dom-probe.test.mjs scripts/style-dom-probe-retry.test.mjs
+          node --test scripts/run-workspace-tests.test.mjs scripts/style-dom-probe.test.mjs scripts/style-dom-probe-retry.test.mjs
           node --test scripts/auto-qa-scan.test.mjs
           node --test scripts/test-authoring-inspection.test.mjs scripts/test-change-review.test.mjs scripts/review-packet.test.mjs
-          node --test scripts/impact-matrix.test.mjs scripts/authorization.test.mjs scripts/qa-label.test.mjs scripts/ci-verdict.test.mjs scripts/auto-pipeline.test.mjs scripts/auto-pipeline-docs.test.mjs scripts/auto-pipeline-qa.test.mjs scripts/check-tracked-artifacts.test.mjs scripts/live-runtime-proof.test.mjs scripts/ego-browser-page.test.mjs scripts/live-page-preparation.test.mjs scripts/ego-live-qa.test.mjs scripts/repair-inspiration-covers.test.mjs scripts/import-gxgen-inspirations.test.mjs
-          node --test scripts/sync-bypass.test.mjs scripts/resolve-omnimux-profile.test.mjs scripts/sync-plugin-scope.test.mjs scripts/verify-cross-plugin-model-alignment.test.mjs scripts/verify-auto-serving.test.mjs scripts/verify-profile-preflight.test.mjs scripts/test-agent-tools.test.mjs
           node --test scripts/verify-skill-bilingual.test.mjs scripts/verify-skill-hygiene.test.mjs scripts/verify-global-skills.test.mjs scripts/verify-skill-quality.test.mjs scripts/generate-featured-skills.test.mjs
           node scripts/verify-skill-bilingual.mjs
           node scripts/verify-skill-hygiene.mjs
@@ -387,6 +334,90 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # 并行拆分重型脚本/sync/worktree 回归（Issue #1172），压低 gates 临界路径耗时。
+  script-regressions:
+    name: Script & sync regressions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Setup Python for isolated pnpm helper
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install workspace dependencies
+        run: corepack pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build all plugin bundles
+        run: node scripts/build-all.mjs
+
+      - name: Test isolated pnpm unit suite
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/isolated-pnpm-home"
+          export TMPDIR="$RUNNER_TEMP/isolated-pnpm-tmp"
+          export COREPACK_HOME="$RUNNER_TEMP/isolated-pnpm-corepack"
+          export XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache" XDG_STATE_HOME="$HOME/state"
+          export npm_config_userconfig="$HOME/empty-user.npmrc" npm_config_globalconfig="$HOME/empty-global.npmrc"
+          export npm_config_cache="$HOME/npm-cache" npm_config_store_dir="$HOME/store" npm_config_global_dir="$HOME/global"
+          export COREPACK_DEFAULT_TO_LATEST=0 COREPACK_ENABLE_AUTO_PIN=0
+          export npm_config_manage_package_manager_versions=false npm_config_verify_deps_before_run=false
+          unset NODE_OPTIONS NODE_PATH PNPM_HOME NPM_CONFIG_USERCONFIG NPM_CONFIG_GLOBALCONFIG
+          mkdir -p "$HOME" "$TMPDIR" "$COREPACK_HOME"
+          printf '' > "$npm_config_userconfig"
+          printf '' > "$npm_config_globalconfig"
+          corepack prepare pnpm@11.7.0 --activate
+          export COREPACK_ENABLE_NETWORK=0
+          test "$(corepack pnpm --version)" = 11.7.0
+          corepack pnpm --config.verify-deps-before-run=false test:isolated-pnpm
+
+      - name: Run worktree gate regressions
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: safe.bareRepository
+          GIT_CONFIG_VALUE_0: explicit
+        run: |
+          set -euo pipefail
+          worktrees="$GITHUB_WORKSPACE/.worktrees"
+          mkdir -p "$worktrees"
+          task_root="$(mktemp -d "$worktrees/ci-gates.XXXXXX")"
+          git -C "$GITHUB_WORKSPACE" worktree add --detach "$task_root" HEAD
+          trap 'git -C "$GITHUB_WORKSPACE" worktree remove "$task_root"' EXIT
+          cd "$task_root/plugins"
+          test -f ../.git
+          test "$(git config --get safe.bareRepository)" = explicit
+          git --version
+          node --version
+          printf 'Running in a linked worktree with safe.bareRepository=explicit\n'
+          node --test scripts/guard-worktree.test.mjs scripts/git-wt.test.mjs scripts/worktree-sag-index.test.mjs
+
+      - name: Run sync & pipeline regression tests
+        run: |
+          node --test scripts/host-runtime-layout.test.mjs scripts/test-env-bootstrap.test.mjs scripts/test-env-bootstrap-fresh.test.mjs scripts/test-env-bootstrap-inputs.test.mjs scripts/test-env-bootstrap-observability.test.mjs
+          node --test scripts/sync-repeat-install.test.mjs scripts/sync-retired-prune.test.mjs scripts/sync-targets.test.mjs
+          node --test scripts/test-dx-pipeline.mjs scripts/worktree-delivery.test.mjs scripts/worktree-primary-cleanliness.test.mjs scripts/worktree-primary-rescue.test.mjs scripts/clean-tmp.test.mjs scripts/dev-launch-env.test.mjs scripts/omnimux-paths.test.mjs scripts/dev-app-unlock.test.mjs scripts/app-restart.test.mjs scripts/dev-upgrade-lock.test.mjs
+          node --test scripts/impact-matrix.test.mjs scripts/authorization.test.mjs scripts/qa-label.test.mjs scripts/ci-verdict.test.mjs scripts/auto-pipeline.test.mjs scripts/auto-pipeline-docs.test.mjs scripts/auto-pipeline-qa.test.mjs scripts/check-tracked-artifacts.test.mjs scripts/live-runtime-proof.test.mjs scripts/ego-browser-page.test.mjs scripts/live-page-preparation.test.mjs scripts/ego-live-qa.test.mjs scripts/repair-inspiration-covers.test.mjs scripts/import-gxgen-inspirations.test.mjs
+          node --test scripts/sync-bypass.test.mjs scripts/resolve-omnimux-profile.test.mjs scripts/sync-plugin-scope.test.mjs scripts/verify-cross-plugin-model-alignment.test.mjs scripts/verify-auto-serving.test.mjs scripts/verify-profile-preflight.test.mjs scripts/test-agent-tools.test.mjs
+
   # 每个插件的测试在合并前必须全绿：run-workspace-tests 按包 scripts.test 执行并 TAP 汇总。
   # 分片表在 run-workspace-tests.mjs 的 TEST_SHARDS，rest 兜底收所有未列包；
   # run-workspace-tests.test.mjs 断言矩阵与分片表一致、分片不重不漏。
@@ -398,23 +429,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [hub, inspiration, workflow-market, rest]
+        shard: [hub, workflow, market-inspiration, rest]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24.22.3
-
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
           version: 11.7.0
           run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -430,6 +463,7 @@ jobs:
       # 同 QA job：build-all 只跑 build-client，director.js 需显式构建，
       # 否则 workflow 单测里的 bundleCache.test.mjs 会因缺产物而红。
       - name: Rebuild omnimux-workflow host + canvas + director bundles from src
+        if: matrix.shard == 'workflow'
         run: |
           node plugins/omnimux-workflow/scripts/build-host.mjs
           node plugins/omnimux-workflow/scripts/build-canvas.mjs
@@ -480,16 +514,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24.22.3
-
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
           version: 11.7.0
           run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Install workspace dependencies
         run: corepack pnpm install --frozen-lockfile --ignore-scripts
@@ -597,7 +633,7 @@ jobs:
 
   static-and-tests:
     name: Static L0 QA & Tests
-    needs: [gates, plugin-tests, full-scan, leak-gate]
+    needs: [gates, script-regressions, plugin-tests, full-scan, leak-gate]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     env:
@@ -617,27 +653,19 @@ jobs:
         with:
           node-version: 24.22.3
 
-      # ci-verdict 经 impact-matrix → auto-qa-gate 传递依赖 pngjs，需要工作区依赖。
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11.7.0
-          run_install: false
-
-      - name: Install workspace dependencies
-        run: corepack pnpm install --frozen-lockfile --ignore-scripts
-
       # full-scan 只在 merge_group 运行，其余事件为 skipped；其他 job 必须 success。
       - name: Require upstream jobs
         env:
           GATES: ${{ needs.gates.result }}
+          SCRIPT_REGRESSIONS: ${{ needs.script-regressions.result }}
           PLUGIN_TESTS: ${{ needs.plugin-tests.result }}
           FULL_SCAN: ${{ needs.full-scan.result }}
           LEAK_GATE: ${{ needs.leak-gate.result }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          echo "gates=$GATES plugin-tests=$PLUGIN_TESTS full-scan=$FULL_SCAN leak-gate=$LEAK_GATE event=$EVENT_NAME"
+          echo "gates=$GATES script-regressions=$SCRIPT_REGRESSIONS plugin-tests=$PLUGIN_TESTS full-scan=$FULL_SCAN leak-gate=$LEAK_GATE event=$EVENT_NAME"
           test "$GATES" = success
+          test "$SCRIPT_REGRESSIONS" = success
           test "$PLUGIN_TESTS" = success
           test "$LEAK_GATE" = success
           test "$FULL_SCAN" = success || { test "$EVENT_NAME" != merge_group && test "$FULL_SCAN" = skipped; }

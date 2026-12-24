@@ -42,12 +42,13 @@ const PROXY_VARIABLES = [
 
 /**
  * Packages pinned to their own CI job, balanced by measured duration (merge_group run
- * 40513342576: omnimux 126s, inspiration 95s, workflow 60s + market 43s). Everything else is `rest`.
+ * 51541802730: omnimux 164s, omnimux-workflow 226s, omnimux-market 85s + omnimux-inspiration 123s).
+ * Everything else runs in `rest` (~185s total across 15 packages).
  */
 export const TEST_SHARDS = Object.freeze({
   hub: Object.freeze(['omnimux']),
-  inspiration: Object.freeze(['omnimux-inspiration']),
-  'workflow-market': Object.freeze(['omnimux-workflow', 'omnimux-market']),
+  workflow: Object.freeze(['omnimux-workflow']),
+  'market-inspiration': Object.freeze(['omnimux-market', 'omnimux-inspiration']),
 })
 export const REST_SHARD = 'rest'
 export const SHARD_NAMES = Object.freeze([...Object.keys(TEST_SHARDS), REST_SHARD])

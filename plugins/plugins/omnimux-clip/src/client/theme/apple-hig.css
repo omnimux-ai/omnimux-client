@@ -1,0 +1,889 @@
+/**
+ * OmniMux Clip Apple HIG & DESIGN.md v3.0 polish layer.
+ * Strictly scoped under .openreel-studio-root / .omnimux-clip-stage.
+ * Zero bare color literals, zero backdrop-filter, zero transition: all.
+ */
+
+.openreel-studio-root {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  --clip-hig-raised-bg: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-base, var(--bg-2)));
+  --clip-hig-raised-shadow: var(--dsw-elevation-soft, var(--dsw-shadow-lv1));
+  --clip-hig-track-bg: var(--dsw-alias-bg-module-platform, var(--bg-2));
+  --clip-hig-hairline: var(--dsw-alias-border-l1, var(--border));
+  --clip-hig-hairline-strong: var(--dsw-alias-border-l2, var(--border-strong));
+  --clip-hig-accent-soft: var(--omnimux-accent-container, var(--accent-soft));
+  --clip-hig-accent-text: var(--omnimux-accent-on-container, var(--dsw-alias-brand-primary, var(--accent)));
+  --clip-hig-accent-ring: var(--omnimux-accent-ring, var(--dsw-alias-brand-primary, var(--accent)));
+  --clip-hig-mono: 'SF Mono', 'OmniMux Clip Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+}
+
+.openreel-studio-root[data-theme="light"] {
+  --clip-hig-raised-bg: var(--dsw-alias-bg-base, var(--bg-1));
+}
+
+/* ── Topbar (Apple desktop chrome: pill controls, zero box noise) ─────────── */
+
+.openreel-studio-root .workspace-topbar {
+  height: 46px;
+  min-height: 46px;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--clip-hig-hairline);
+}
+
+.openreel-studio-root .workspace-topbar .workspace-project {
+  order: 0;
+  justify-content: flex-start;
+}
+
+.openreel-studio-root .workspace-topbar .workspace-actions {
+  order: 0;
+  width: auto;
+  justify-content: flex-end;
+}
+
+.openreel-studio-root .clip-drawer-toggle {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  background: transparent;
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .clip-drawer-toggle:hover {
+  color: var(--dsw-alias-label-primary, var(--fg));
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+}
+
+.openreel-studio-root .clip-drawer-toggle:active {
+  transform: scale(var(--omnimux-motion-press-scale, 0.96));
+}
+
+.openreel-studio-root .clip-drawer-toggle[aria-pressed="true"] {
+  color: var(--clip-hig-accent-text);
+  background: var(--clip-hig-accent-soft);
+}
+
+.openreel-studio-root .workspace-project {
+  gap: 10px;
+  padding: 0 4px;
+}
+
+.openreel-studio-root .workspace-project input {
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--dsw-alias-label-primary, var(--fg));
+  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .workspace-project input:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+}
+
+.openreel-studio-root .workspace-project input:focus-visible {
+  outline: 2px solid var(--clip-hig-accent-ring);
+  outline-offset: 0;
+  background: var(--clip-hig-track-bg);
+}
+
+.openreel-studio-root .workspace-project-meta {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary, var(--fg-3));
+  font-variant-numeric: tabular-nums;
+  gap: 8px;
+}
+
+.openreel-studio-root .workspace-project-meta .workspace-project-meta-sep {
+  display: inline-block;
+  width: 6px;
+}
+
+.openreel-studio-root .workspace-saved {
+  gap: 4px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary, var(--fg-3));
+}
+
+.openreel-studio-root .workspace-actions,
+.openreel-studio-root .openreel-toolbar-right {
+  gap: 6px;
+}
+
+.openreel-studio-root .clip-ui-mode-toggle {
+  height: 28px;
+  padding: 2px;
+  gap: 2px;
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--clip-hig-track-bg);
+}
+
+.openreel-studio-root .clip-ui-mode-toggle button {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  background: transparent;
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    box-shadow var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .clip-ui-mode-toggle button:hover {
+  color: var(--dsw-alias-label-primary, var(--fg));
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+}
+
+.openreel-studio-root .clip-ui-mode-toggle button[aria-pressed="true"] {
+  background: var(--clip-hig-raised-bg);
+  color: var(--dsw-alias-label-primary, var(--fg));
+  border: 0;
+  box-shadow: var(--clip-hig-raised-shadow), inset 0 0.5px 0 var(--dsw-alias-border-l2, var(--border));
+  font-weight: 600;
+}
+
+.openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit,
+.openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-export-recipe {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 11px 0 9px;
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--clip-hig-track-bg);
+  color: var(--dsw-alias-label-primary, var(--fg));
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: none;
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit:hover:not(:disabled),
+.openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-export-recipe:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+}
+
+.openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit:active:not(:disabled),
+.openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-export-recipe:active:not(:disabled) {
+  transform: scale(var(--omnimux-motion-press-scale, 0.96));
+}
+
+.openreel-studio-root .workspace-share {
+  height: 28px;
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--clip-hig-track-bg);
+  color: var(--dsw-alias-label-primary, var(--fg));
+  font-size: 12px;
+}
+
+.openreel-studio-root .workspace-export {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 12px 0 10px;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 12px;
+  font-weight: 600;
+  gap: 5px;
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .workspace-export:active:not(:disabled) {
+  transform: scale(var(--omnimux-motion-press-scale, 0.96));
+}
+
+.openreel-studio-root .workspace-export svg {
+  width: 14px;
+  height: 14px;
+}
+
+@container clip-stage (width < 560px) {
+  .openreel-studio-root .workspace-topbar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .openreel-studio-root .editor-shell .workspace-topbar .workspace-saved {
+    display: none;
+  }
+  .openreel-studio-root .workspace-topbar .workspace-export {
+    height: 28px;
+    min-height: 28px;
+    padding: 0 10px 0 8px;
+    font-size: 12px;
+  }
+  .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit,
+  .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-export-recipe {
+    width: 28px;
+    min-width: 28px;
+    min-height: 28px;
+    height: 28px;
+    padding: 0;
+  }
+  .openreel-studio-root .clip-ui-mode-toggle button {
+    padding: 0 8px;
+  }
+}
+
+/* ── Preview Monitor & Transport Controls ─────────────────────────────────── */
+
+.openreel-studio-root .workspace-preview-frame {
+  outline: 1px solid var(--dsw-alias-border-l2, var(--border));
+  outline-offset: 0;
+}
+
+.openreel-studio-root .workspace-preview-controls {
+  background: var(--bg-1);
+  border-top: 1px solid var(--clip-hig-hairline);
+}
+
+.openreel-studio-root .workspace-preview-scrub-row {
+  height: 16px;
+  padding: 0 14px;
+}
+
+.openreel-studio-root .workspace-preview-scrub > span:first-child {
+  height: 3px;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--dsw-alias-border-l2, var(--bg-3));
+  transition: height var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .workspace-preview-scrub:hover > span:first-child {
+  height: 4px;
+}
+
+.openreel-studio-root .workspace-preview-scrub [role="slider"] {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  corner-shape: round;
+  border: 2px solid var(--accent);
+  background: var(--dsw-alias-bg-base, var(--fg));
+  box-shadow: var(--dsw-elevation-soft, var(--dsw-shadow-lv1));
+}
+
+.openreel-studio-root .workspace-preview-controls [data-preview-timecode] > div {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--clip-hig-track-bg);
+  font-family: var(--clip-hig-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.openreel-studio-root .workspace-preview-controls [data-preview-timecode] input {
+  width: calc(11ch + 0.45em);
+  min-width: calc(11ch + 0.45em);
+  height: 24px;
+  padding: 0 1px;
+  border: 0;
+  border-radius: 4px;
+  font-family: var(--clip-hig-mono);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 24px;
+  color: var(--dsw-alias-label-primary, var(--fg));
+  font-variant-numeric: tabular-nums;
+}
+
+.openreel-studio-root .workspace-preview-controls [data-preview-timecode] > div > span {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  font-variant-numeric: tabular-nums;
+}
+
+.openreel-studio-root .workspace-preview-controls [data-preview-playback] {
+  gap: 4px;
+}
+
+.openreel-studio-root .workspace-preview-controls [data-preview-playback] button,
+.openreel-studio-root .workspace-preview-controls [data-preview-tools] button {
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .workspace-preview-controls [data-preview-playback] button:hover:not(:disabled),
+.openreel-studio-root .workspace-preview-controls [data-preview-tools] button:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+  color: var(--dsw-alias-label-primary, var(--fg));
+}
+
+.openreel-studio-root .workspace-preview-controls [data-preview-playback] button:active:not(:disabled),
+.openreel-studio-root .workspace-preview-controls [data-preview-tools] button:active:not(:disabled) {
+  transform: scale(var(--omnimux-motion-press-scale, 0.96));
+}
+
+.openreel-studio-root .workspace-preview-controls [data-preview-tools] button[data-preview-muted="true"] {
+  color: var(--dsw-alias-state-error-primary, var(--status-error));
+  background: var(--dsw-alias-interactive-bg-hover-danger, var(--hover));
+}
+
+.openreel-studio-root .workspace-preview-controls [data-preview-playback] [data-preview-main-play] {
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  corner-shape: round;
+  margin: 0 4px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  box-shadow: var(--dsw-elevation-soft, var(--dsw-shadow-lv1));
+}
+
+.openreel-studio-root .workspace-preview-controls [data-preview-playback] [data-preview-main-play]:hover:not(:disabled) {
+  background: var(--accent-strong);
+  color: var(--accent-fg);
+}
+
+.openreel-studio-root .workspace-preview-controls [data-preview-playback] [data-preview-main-play][data-play-state="paused"] svg {
+  transform: translateX(1.5px);
+}
+
+/* ── Timeline Toolbar & Bounded Zoom Slider ───────────────────────────────── */
+
+.openreel-studio-root .workspace-timeline-toolbar {
+  gap: 4px;
+  padding: 0 10px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--clip-hig-hairline);
+}
+
+.openreel-studio-root .workspace-timeline-toolbar > button {
+  border-radius: 7px;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .workspace-timeline-toolbar > button:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+  color: var(--dsw-alias-label-primary, var(--fg));
+}
+
+.openreel-studio-root .workspace-timeline-toolbar > button:active:not(:disabled) {
+  transform: scale(var(--omnimux-motion-press-scale, 0.96));
+}
+
+.openreel-studio-root .workspace-timeline-toolbar > button.text-accent,
+.openreel-studio-root .workspace-timeline-toolbar > button[aria-pressed="true"] {
+  background: var(--clip-hig-accent-soft);
+  color: var(--clip-hig-accent-text);
+}
+
+.openreel-studio-root .workspace-toolbar-divider {
+  height: 14px;
+  margin: 0 4px;
+  background: var(--clip-hig-hairline-strong);
+}
+
+.openreel-studio-root .workspace-timeline-toolbar .workspace-timeline-track-trigger {
+  width: auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  gap: 4px;
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--clip-hig-track-bg);
+  color: var(--dsw-alias-label-primary, var(--fg));
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.openreel-studio-root .workspace-timeline-toolbar .workspace-timeline-track-trigger:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+}
+
+.openreel-studio-root .workspace-timeline-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 12px;
+  flex: 0 0 auto;
+}
+
+.openreel-studio-root[data-clip-ui-mode="simple"] .workspace-timeline-zoom-group {
+  margin-left: auto;
+}
+
+@container clip-stage (max-width: 1100px) {
+  .openreel-studio-root .workspace-timeline-zoom-group {
+    margin-left: auto;
+  }
+}
+
+.openreel-studio-root .workspace-timeline-zoom-group > button {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+}
+
+/* Higher specificity overrides Tailwind important `.openreel-studio-root .w-full`. */
+.openreel-studio-root .workspace-timeline-toolbar .workspace-timeline-zoom {
+  width: 116px;
+  max-width: 132px;
+  min-width: 56px;
+  margin: 0 4px;
+  flex: 0 0 auto;
+}
+
+.openreel-studio-root .workspace-timeline-toolbar .workspace-timeline-zoom > span:first-child {
+  height: 4px;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--dsw-alias-border-l2, var(--border));
+}
+
+.openreel-studio-root .workspace-timeline-toolbar .workspace-timeline-zoom > span:first-child > span {
+  background: var(--dsw-alias-label-tertiary, var(--fg-muted));
+}
+
+.openreel-studio-root .workspace-timeline-toolbar .workspace-timeline-zoom [role="slider"] {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--dsw-alias-label-primary, var(--fg));
+  border: 0;
+  box-shadow: var(--dsw-elevation-soft, var(--dsw-shadow-lv1));
+}
+
+@container clip-stage (max-width: 480px) {
+  .openreel-studio-root .workspace-timeline-toolbar {
+    gap: 2px;
+    padding: 0 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .openreel-studio-root .workspace-timeline-zoom-group > button {
+    display: none;
+  }
+  .openreel-studio-root .workspace-timeline-toolbar .workspace-timeline-zoom {
+    width: 64px;
+    min-width: 48px;
+  }
+}
+
+/* ── Two-Line Structured In/Out Range Summary ─────────────────────────────── */
+
+.openreel-studio-root .workspace-timeline-range-actions .workspace-timeline-range-summary {
+  padding: 2px 6px;
+  border-radius: 0;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--clip-hig-mono);
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  overflow: hidden;
+}
+
+.openreel-studio-root .workspace-timeline-range-lines {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  gap: 2px;
+}
+
+.openreel-studio-root .workspace-timeline-range-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+  font-size: 9.5px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.openreel-studio-root .workspace-timeline-range-key {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif;
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-tertiary, var(--fg-3));
+  flex: none;
+}
+
+.openreel-studio-root .workspace-timeline-range-time {
+  font-family: var(--clip-hig-mono);
+  font-size: 9.5px;
+  letter-spacing: -0.02em;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+/* ── Ruler Ticks & Playhead ───────────────────────────────────────────────── */
+
+.openreel-studio-root .workspace-time-ruler {
+  font-family: var(--clip-hig-mono);
+  font-variant-numeric: tabular-nums;
+  border-bottom-color: var(--clip-hig-hairline);
+}
+
+.openreel-studio-root .workspace-ruler-tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  pointer-events: none;
+  background: var(--dsw-alias-border-l2, var(--border));
+}
+
+.openreel-studio-root .workspace-ruler-tick[data-ruler-tick="major"] {
+  height: 8px;
+  background: var(--dsw-alias-border-l3, var(--border-strong));
+}
+
+.openreel-studio-root .workspace-ruler-tick[data-ruler-tick="minor"] {
+  height: 4px;
+}
+
+.openreel-studio-root .workspace-playhead-cap {
+  box-shadow: var(--dsw-elevation-soft, var(--dsw-shadow-lv1));
+}
+
+.openreel-studio-root .workspace-playhead-line {
+  width: 1.5px;
+  box-shadow: 0 0 4px var(--dsw-alias-border-l3, var(--border-strong));
+}
+
+/* ── Tonal Chapter Marker Pills & Subtle Vertical Guides ──────────────────── */
+
+.openreel-studio-root .workspace-timeline-marker-strip {
+  background: var(--bg-1);
+  border-bottom-color: var(--clip-hig-hairline);
+}
+
+.openreel-studio-root .workspace-timeline-marker-strip-header {
+  align-items: flex-start;
+  padding: 5px 8px;
+  border-right-color: var(--clip-hig-hairline);
+  color: var(--dsw-alias-label-tertiary, var(--fg-3));
+  font-size: 10.5px;
+}
+
+.openreel-studio-root .workspace-timeline-marker-pill[data-marker-strip-pill] {
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--marker-color, var(--accent)) 18%, var(--bg-2));
+  border: 1px solid color-mix(in srgb, var(--marker-color, var(--accent)) 42%, transparent);
+  box-shadow: inset 2.5px 0 0 var(--marker-color, var(--accent));
+  color: var(--dsw-alias-label-primary, var(--fg));
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .workspace-timeline-marker-pill[data-marker-strip-pill] > svg {
+  color: var(--marker-color, var(--accent));
+}
+
+.openreel-studio-root .workspace-timeline-marker-pill[data-marker-strip-pill]:hover,
+.openreel-studio-root .workspace-timeline-marker-pill[data-marker-strip-pill][data-selected="true"] {
+  background: color-mix(in srgb, var(--marker-color, var(--accent)) 30%, var(--bg-2));
+  border-color: var(--marker-color, var(--accent));
+  outline: 0;
+}
+
+.openreel-studio-root [data-marker-guide] > div:last-child {
+  width: 1px;
+  opacity: 0.22;
+}
+
+.openreel-studio-root [data-marker-guide][data-selected="true"] > div:last-child {
+  opacity: 0.85;
+}
+
+/* ── Track Headers (semantic rail tint + compact badges) ──────────────────── */
+
+.openreel-studio-root .workspace-track-header {
+  border-bottom-color: var(--clip-hig-hairline);
+}
+
+.openreel-studio-root .workspace-track-header::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--dsw-alias-border-l3, var(--border-strong));
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.openreel-studio-root .workspace-track-header[data-header-audio="true"]::before {
+  background: var(--c-audio-waveform, var(--accent));
+}
+
+.openreel-studio-root .workspace-track-header:not([data-header-audio="true"])::before {
+  background: var(--c-video, var(--accent));
+}
+
+.openreel-studio-root .workspace-track-badge {
+  border-radius: 5px;
+  font-family: var(--clip-hig-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+}
+
+.openreel-studio-root .workspace-track-header[data-header-audio="true"] .workspace-track-badge:not([data-track-targeted="true"]) {
+  background: color-mix(in srgb, var(--c-audio-waveform, var(--accent)) 16%, var(--bg-2));
+  color: var(--dsw-alias-label-primary, var(--fg));
+}
+
+.openreel-studio-root .workspace-track-header:not([data-header-audio="true"]) .workspace-track-badge:not([data-track-targeted="true"]) {
+  background: color-mix(in srgb, var(--c-video, var(--accent)) 18%, var(--bg-2));
+  color: var(--dsw-alias-label-primary, var(--fg));
+}
+
+/* ── Clips (consistent 6px radius, 1px cut gap, soft top highlight) ────────── */
+
+.openreel-studio-root [data-timeline-clip] {
+  --timeline-clip-inset: 1px;
+  border-radius: 6px;
+  box-shadow: inset 0 0.5px 0 var(--dsw-alias-border-l3, var(--border-strong));
+}
+
+.openreel-studio-root [data-timeline-clip][data-clip-kind="image"] {
+  border-color: color-mix(in srgb, var(--c-text) 78%, transparent);
+}
+
+/* ── Transition Handles: circular pills + progressive disclosure ──────────── */
+
+.openreel-studio-root [data-timeline-transition] {
+  border-radius: 9999px;
+  corner-shape: round;
+  transition:
+    opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root [data-timeline-transition]:not([data-has-transition="true"]):not([data-transition-active="true"]) {
+  opacity: 0;
+}
+.openreel-studio-root [data-track-lane]:hover [data-timeline-transition]:not([data-has-transition="true"]):not([data-transition-active="true"]) {
+  opacity: 0.58;
+}
+.openreel-studio-root [data-track-lane]:hover [data-timeline-transition]:hover,
+.openreel-studio-root [data-timeline-transition]:focus-visible {
+  opacity: 1;
+  border-color: var(--accent);
+  background: var(--clip-hig-accent-soft);
+  color: var(--clip-hig-accent-text);
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .openreel-studio-root [data-timeline-transition]:not([data-has-transition="true"]):not([data-transition-active="true"]) {
+    opacity: 0.7;
+  }
+}
+
+.openreel-studio-root [data-timeline-transition][data-has-transition="true"],
+.openreel-studio-root [data-timeline-transition][data-transition-active="true"] {
+  opacity: 1;
+  border-color: var(--accent);
+  background: var(--clip-hig-accent-soft);
+  color: var(--clip-hig-accent-text);
+}
+
+.openreel-studio-root [data-timeline-transition][data-has-transition="true"] {
+  border-radius: 6px;
+  corner-shape: superellipse(1.5);
+  background: var(--dsw-specific-menu, var(--bg-2));
+  border-color: var(--accent);
+  color: var(--dsw-alias-label-primary, var(--fg));
+  box-shadow: var(--dsw-elevation-soft, var(--dsw-shadow-lv1));
+}
+
+/* ── Bottom Compact Navigation Dock (centered 3-column pill segmented control) */
+
+.openreel-studio-root .editor-workspace-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 4px 12px max(4px, env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--clip-hig-hairline);
+  background: var(--bg-1);
+}
+
+.openreel-studio-root .editor-workspace-tabs-track {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: center;
+  width: 100%;
+  max-width: 360px;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--clip-hig-track-bg);
+}
+
+@container clip-stage (max-width: 420px) {
+  .openreel-studio-root .editor-workspace-tabs-track {
+    max-width: 100%;
+  }
+}
+
+.openreel-studio-root .editor-workspace-tabs-track > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  min-height: 30px;
+  min-width: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    box-shadow var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .editor-workspace-tabs-track > button svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.openreel-studio-root .editor-workspace-tabs-track > button:hover {
+  color: var(--dsw-alias-label-primary, var(--fg));
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+}
+
+.openreel-studio-root .editor-workspace-tabs-track > button:active {
+  transform: scale(var(--omnimux-motion-press-scale, 0.96));
+}
+
+.openreel-studio-root .editor-workspace-tabs-track > button[aria-pressed="true"],
+.openreel-studio-root .editor-workspace-tabs-track > button[data-active="true"] {
+  background: var(--clip-hig-raised-bg);
+  color: var(--dsw-alias-label-primary, var(--fg));
+  font-weight: 600;
+  box-shadow: var(--clip-hig-raised-shadow), inset 0 0.5px 0 var(--dsw-alias-border-l2, var(--border));
+}
+
+.openreel-studio-root .editor-workspace-tabs-track > button:focus-visible {
+  outline: 2px solid var(--clip-hig-accent-ring);
+  outline-offset: 1px;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .openreel-studio-root .editor-compact .workspace-timeline-zoom-group > button {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
+  .openreel-studio-root .editor-compact .editor-workspace-tabs-track > button {
+    min-height: 44px;
+    height: 44px;
+  }
+}
+
+/* ── Reduced Motion Fallbacks ─────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .openreel-studio-root .clip-drawer-toggle,
+  .openreel-studio-root .workspace-project input,
+  .openreel-studio-root .clip-ui-mode-toggle button,
+  .openreel-studio-root .omnimux-clip-ai-edit,
+  .openreel-studio-root .omnimux-clip-export-recipe,
+  .openreel-studio-root .workspace-export,
+  .openreel-studio-root .workspace-preview-scrub > span:first-child,
+  .openreel-studio-root .workspace-preview-controls [data-preview-playback] button,
+  .openreel-studio-root .workspace-preview-controls [data-preview-tools] button,
+  .openreel-studio-root .workspace-timeline-toolbar > button,
+  .openreel-studio-root .workspace-timeline-marker-pill[data-marker-strip-pill],
+  .openreel-studio-root [data-timeline-transition],
+  .openreel-studio-root .editor-workspace-tabs-track > button {
+    transition: none;
+  }
+
+  .openreel-studio-root .clip-drawer-toggle:active,
+  .openreel-studio-root .omnimux-clip-ai-edit:active:not(:disabled),
+  .openreel-studio-root .omnimux-clip-export-recipe:active:not(:disabled),
+  .openreel-studio-root .workspace-export:active:not(:disabled),
+  .openreel-studio-root .workspace-preview-controls [data-preview-playback] button:active:not(:disabled),
+  .openreel-studio-root .workspace-preview-controls [data-preview-tools] button:active:not(:disabled),
+  .openreel-studio-root .workspace-timeline-toolbar > button:active:not(:disabled),
+  .openreel-studio-root .editor-workspace-tabs-track > button:active {
+    transform: none;
+  }
+}

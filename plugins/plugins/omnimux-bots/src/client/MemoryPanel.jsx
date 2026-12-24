@@ -12,7 +12,7 @@ import {
   IconPinOutlineRegular, IconSparkleRegular, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { errorKey } from './commands.jsx'
-import { focusFirstFocusable, stepMenuFocus } from './a11y-helpers.js'
+import { focusFirstFocusable, isImeComposing, stepMenuFocus } from './a11y-helpers.js'
 
 const SUMMARY_POLL_MS = 1500
 const CONFIRM_RESET_MS = 3000
@@ -455,7 +455,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
       }
     }
     const onKeyDown = event => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !isImeComposing(event)) {
         event.preventDefault()
         event.stopPropagation()
         setMoveMenu(null)

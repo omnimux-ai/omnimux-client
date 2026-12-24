@@ -1143,7 +1143,7 @@ const ClipComponentImpl: React.FC<ClipComponentProps> = ({
         } ${
           isSelected ? clipStyle.selectedText : clipStyle.text
         }`}
-        style={isAudio ? undefined : { background: "var(--c-video)", left: 0, right: 0, top: 0, padding: "var(--timeline-video-label-padding, 1px 5px)", height: "var(--timeline-video-label-height, 17px)" }}
+        style={isAudio ? undefined : { background: isImage ? "var(--c-text)" : "var(--c-video)", left: 0, right: 0, top: 0, padding: "var(--timeline-video-label-padding, 1px 5px)", height: "var(--timeline-video-label-height, 17px)" }}
       >
         <span className="min-w-0 truncate">
         {clipName}

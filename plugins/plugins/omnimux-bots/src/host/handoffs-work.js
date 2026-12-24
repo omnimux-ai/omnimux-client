@@ -70,6 +70,12 @@ export function recentStoppedWorksFromDb(db, { limit = 20 } = {}) {
       sessionId: work.sessionId ?? null,
       status: 'stopped',
       ...(cancelCause ? { cancelCause } : {}),
+      ...(work.roomId ? { roomId: work.roomId } : {}),
+      ...(work.visibility ? { visibility: work.visibility } : {}),
+      ...(typeof work.privacyScoped === 'boolean' ? { privacyScoped: work.privacyScoped } : {}),
+      ...(work.title ? { title: work.title } : {}),
+      ...(work.createdAt !== undefined ? { createdAt: work.createdAt } : {}),
+      ...(work.finishedAt !== undefined && work.finishedAt !== null ? { endedAt: work.finishedAt } : {}),
       rootWorkId: work.rootWorkId ?? work.workId,
       updatedAt: work.updatedAt ?? work.createdAt,
     })
@@ -875,6 +881,8 @@ export function createHandoffsWork({
         ...(detail.question ? { question: headOf(detail.question, 200) } : {}),
         ...(detail.count !== undefined ? { bounces: detail.count } : {}),
         ...(work.roomId ? { roomId: work.roomId } : {}),
+        ...(work.visibility ? { visibility: work.visibility } : {}),
+        ...(typeof work.privacyScoped === 'boolean' ? { privacyScoped: work.privacyScoped } : {}),
         at: typeof detail.at === 'number' ? detail.at : (work.updatedAt ?? work.createdAt),
       })
     }
@@ -901,6 +909,12 @@ export function createHandoffsWork({
         rootWorkId: work.rootWorkId ?? work.workId,
         ...(work.pauseReason ? { pauseReason: work.pauseReason } : {}),
         ...(askState ? { askState } : {}),
+        ...(work.roomId ? { roomId: work.roomId } : {}),
+        ...(work.visibility ? { visibility: work.visibility } : {}),
+        ...(typeof work.privacyScoped === 'boolean' ? { privacyScoped: work.privacyScoped } : {}),
+        ...(work.title ? { title: work.title } : {}),
+        ...(work.createdAt !== undefined ? { createdAt: work.createdAt } : {}),
+        ...(work.finishedAt !== undefined && work.finishedAt !== null ? { endedAt: work.finishedAt } : {}),
         updatedAt: work.updatedAt ?? work.createdAt,
       })
     }

@@ -196,3 +196,20 @@ test('workflow passes event-specific diff context and always evaluates failures'
   assert.doesNotMatch(workflow, /OMNIMUX_ALLOW_L0_UI_PASS|--allow-l0-fallback|--require-browser|--browser-report/)
   assert.match(workflow, /syncQaPassLabel\(\{ prNumber: process\.env\.PR_NUMBER, pass: false \}\)/)
 })
+
+test('verdict aggregation runtime imports only Node built-ins and local zero-dep modules', () => {
+  const files = ['ci-verdict.mjs', 'impact-matrix.mjs', 'lib/git-changed-files.mjs', 'qa-label.mjs']
+  for (const rel of files) {
+    const source = readFileSync(new URL(`./${rel}`, import.meta.url), 'utf8')
+    for (const match of source.matchAll(/(?:from\s+|import\s*\(\s*)['"]([^'"]+)['"]/g)) {
+      const specifier = match[1]
+      assert.ok(
+        specifier.startsWith('node:') || specifier.startsWith('./'),
+        `${rel} must stay free of third-party package imports, found ${specifier}`,
+      )
+    }
+  }
+  const impactSource = readFileSync(new URL('./impact-matrix.mjs', import.meta.url), 'utf8')
+  assert.match(impactSource, /import\('\.\/lib\/git-changed-files\.mjs'\)/)
+  assert.doesNotMatch(impactSource, /auto-qa-gate\.mjs/)
+})

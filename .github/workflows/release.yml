@@ -64,7 +64,30 @@ env:
 # relative paths (`scripts/*.mjs`, `dsh-desktop-next/dist/*`) resolve inside the
 # desktop package, exactly as they did in the archived single-app repository.
 jobs:
+  plan:
+    name: Plan release preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6
+        with:
+          node-version: 24.22.3
+      - name: Decide whether packaging preflight is required
+        id: plan
+        env:
+          RELEASE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          RELEASE_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node app/scripts/release-preflight-plan.mjs
+
   build-win:
+    needs: plan
+    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.run == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -129,7 +152,8 @@ jobs:
           retention-days: 14
 
   preflight-mac:
-    if: ${{ github.event_name == 'pull_request' }}
+    needs: plan
+    if: ${{ github.event_name == 'pull_request' && needs.plan.outputs.run == 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeoutMinutes }}
     strategy:
