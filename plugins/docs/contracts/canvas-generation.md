@@ -1,3 +1,13 @@
+---
+title: "画布生成契约"
+id: "contract-canvas-generation"
+type: "contract"
+status: "living"
+authority: "L1"
+date: "2026-11-24"
+updated: "2026-12-24"
+---
+
 # 画布生成契约
 
 本页是客户端画布的选择、素材、执行和恢复规则。网关负责发布账号可用的模型、组、组价、协议及能力。执行中枢是客户端读取目录、处理协议和提交任务的唯一入口。画布和 Agent 通过同一份目录和执行规则工作。[网关模型契约](https://github.com/omnimux-ai/omnimux-gateway/blob/main/docs/model-governance/CONTRACT.md) · [中枢开发指令](../../plugins/omnimux/AGENTS.md) · [Agent 工具契约](plugin-agent-tools-inventory.md#36-omnimux-workflow工作流无限画布)

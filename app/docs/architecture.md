@@ -107,6 +107,8 @@ Host 收到桌面关停请求时，在配置热重载队列里等待已提交的
 
 普通启动会 seed `omnimux` Profile。Dev 使用 `~/.omnimux-dev` 和端口 `45120`；正式环境使用 `~/.omnimux` 和端口 `44120`。Safe Mode 使用临时 Home 和桌面状态目录，跳过产品 seed。退出后恢复普通 Profile 选择；下一次普通启动清理临时环境。
 
+新 Profile 沿用随包 `@deepseek-ai/dsh-base` 默认会话权限 `workspace-write`。[`profiles.ts`](../dsh-desktop-next/src/profiles.ts) 通过 [`profile-permission.ts`](../dsh-desktop-next/src/profile-permission.ts) 分别执行两项一次性迁移：`NextProfiles.ensure()` 调用 `migrateHomePermissionDefault()`（状态标记 `desktop-next-migrations.json` 的 `permissionDefault: 1`，写入前经 `NextRecovery.backupHomeFiles()` 备份），将 `home/cordis.patch.yml` 顶层非 `insert` 条目与未导入的 `settings.yaml` 中旧版 `danger-full-access` 迁回 `workspace-write`；`NextProfiles.ensure()` 与 `create()` 调用 `migratePermissionDefault(name)`（状态标记 Profile `package.json` 的 `desktopNextPermissionDefault: 1`，写入前经 `NextRecovery.backup()` 备份），仅迁移对应 Profile 的 `cordis.patch.yml`。自定义 `presets` 表缺少 `workspace-write` 时跳过迁移；对应标记置位后用户再次显式选择 `danger-full-access` 不会被覆盖。
+
 ## 维护者深入阅读
 
 - [Desktop service contract](../dsh-desktop-next/docs/plugin-services.md)

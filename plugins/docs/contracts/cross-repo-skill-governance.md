@@ -1,3 +1,13 @@
+---
+title: "跨仓 Skill 资产分层治理契约"
+id: "contract-cross-repo-skill-governance"
+type: "contract"
+status: "living"
+authority: "L1"
+date: "2026-12-23"
+updated: "2026-12-24"
+---
+
 # 跨仓 Skill 资产分层治理契约
 
 本文档定义 `omnimux-client`（桌面工作台）与 `omnimux-gateway`（外部 Agent CLI / MCP）之间 Skill 资产的单一真源分层、隔离红线与收敛路线。机器可读登记表见 [cross-repo-skill-governance.json](cross-repo-skill-governance.json)。

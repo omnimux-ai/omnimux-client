@@ -13,6 +13,11 @@ This log records upstream synchronization decisions between OmniMux (`app/`) and
 - Rebuild Better Sidebar 0.34.0-alpha.4 from `168ac3443194e1e65f6e84fa17e489455cdd1b95` and the Agents Anywhere bridge from `c331148fa022776c21f89ee3368240889a2a8d87` against RC.4.
 - Update three existing scanner records to the exact RC.4 patch names for the plugin manager, conversation, and model settings. Retain their fingerprint and content predicates. See the [upgrade checks](../../../specs/dsh-030-rc4.spec.md).
 
+## 2026-12-23 — Post-RC.4 local runtime patches (DP-012 / DP-013)
+
+- **#1115 (`DP-012`)**: Extended `app/patches/dsh@0.3.0-rc.4.patch` to pass `options.cancelPendingHttpOnShutdown` into `disposeProxy()` after Host plugin teardown so dangling HTTP requests do not stall desktop shutdown or update handoff. Verified with `cd app && corepack yarn workspace dsh-desktop-next vitest run tests/shared/system-proxy-egress.spec.ts tests/shared/packaged-windows-exit.spec.ts`.
+- **#1115 / #1121 (`DP-013`)**: Extended `app/patches/dsh-http-proxy@0.3.0-rc.4.patch` to install the bundled `undici` 8 dispatcher on both proxied and direct policies, raise default `connectTimeout` and `keepAliveTimeout` to `30_000` ms (overridable via `DispatcherOptions`), preserve per-dispatch `allowH2: false`, and call `direct.destroy()` / `agent.destroy()` when `cancelPending === true`. Registered in [desktop-patches.md](../../../docs/desktop-patches.md). Verified with `cd app && corepack yarn workspace dsh-desktop-next vitest run tests/shared/system-proxy-egress.spec.ts`.
+
 ## 2026-12-15 — DSH 0.3.0-rc.2 integration baseline
 
 - Pin the [official release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2) at `3c8592f5417a5cb74e52832ac656260f3a3b58ee`. Rebuild the runtime from this tag (444 archives, down from 446). The standalone CUA bundle and client rewind package are retired. Update both workspaces, the patch set and the Bots release checks together.

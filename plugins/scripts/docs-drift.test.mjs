@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { parse } from 'yaml'
+import { run as runDocLint } from './doc-lint.mjs'
 import { REPO_ROOT, readRepoFile, runNodeCli, withFixtureRepo } from './lib/git-fixture-repo.mjs'
 
 const inventory = 'plugins/docs/contracts/plugin-agent-tools-inventory.md'
@@ -124,3 +128,37 @@ test('tool names passed as literals to a definition factory count as registratio
   assert.match(changed.stderr, /新增 登记为 Implemented 但未注册 browser_preexisting/)
   assert.match(changed.stdout, /新增 2 项，存量 0 项/)
 }))
+
+test('Markdown gate checks broken links added in plugin and preset READMEs', () => withDocsFixture(({ write, commit, check }) => {
+  write(`${plugin}/README.md`, '# Example plugin\n')
+  write('plugins/presets/README.md', '# Presets\n')
+  const base = commit('add clean plugin and preset READMEs')
+  write(`${plugin}/README.md`, '[Missing contract](../../docs/contracts/nope.md)\n')
+  write('plugins/presets/README.md', '[Missing preset doc](../docs/nope-preset.md)\n')
+  const head = commit('introduce broken links in plugin and preset READMEs')
+  const broken = check('doc-lint.mjs', base, head)
+  assert.equal(broken.status, 1)
+  assert.match(broken.stderr, /新增 plugins\/plugins\/example\/README\.md → plugins\/docs\/contracts\/nope\.md/)
+  assert.match(broken.stderr, /新增 plugins\/presets\/README\.md → plugins\/docs\/nope-preset\.md/)
+  assert.match(broken.stdout, /新增 2 项，存量 1 项/)
+}))
+
+test('full doc-lint allows companion JSON in contracts/ and still flags missing Markdown frontmatter', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'doc-lint-full-'))
+  try {
+    mkdirSync(join(dir, 'contracts'), { recursive: true })
+    mkdirSync(join(dir, 'evidence'), { recursive: true })
+    writeFileSync(join(dir, 'contracts', 'registry.json'), '{}\n')
+    writeFileSync(join(dir, 'evidence', 'report-1.json'), '{}\n')
+    writeFileSync(
+      join(dir, 'contracts', 'valid.md'),
+      '---\ntitle: "Valid"\nid: "valid"\ntype: "contract"\nstatus: "living"\nauthority: "L1"\ndate: "2026-12-24"\n---\n\n# Valid\n',
+    )
+    assert.equal(await runDocLint({ docsRoot: dir, checkCriticalFiles: false }), 0)
+
+    writeFileSync(join(dir, 'contracts', 'missing-fm.md'), '# Missing Frontmatter\n')
+    assert.equal(await runDocLint({ docsRoot: dir, checkCriticalFiles: false }), 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

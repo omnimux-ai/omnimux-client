@@ -27,8 +27,8 @@ This fork is the **main ops entry** for OmniMux plugin develop / browser QA / sy
 
 | Command | Purpose |
 | --- | --- |
-| `yarn omnimux:sync [plugin…]` | Build then materialize into `~/.omnimux-dev/profiles/omnimux` (`--prod` targets `~/.omnimux`) (**does not restart App**) |
-| `yarn omnimux:restart dev` | Reload the Dev app after syncing the merged build |
+| `yarn omnimux:sync --isolated --wait [plugin…]` | Build then materialize into `~/.omnimux-dev/profiles/omnimux` (`--prod` targets `~/.omnimux`), queueing on active locks and skipping unchanged source SHA unless `--force` (**does not restart App**) |
+| `yarn omnimux:restart dev --wait` | Reload the Dev app after syncing the merged build, waiting on active operation locks |
 | `yarn omnimux:profile upgrade-dev --app <app> --recovery-dir <batch>` | Rebuild the shared macOS Dev Profile and install a frozen Dev App with NAS recovery |
 | `yarn omnimux:doctor` | Compliance check (prod must not link, etc.) |
 | `yarn omnimux:path` | Print resolved product/plugin paths |

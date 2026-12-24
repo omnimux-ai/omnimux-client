@@ -1,3 +1,13 @@
+---
+title: "本机 CLI 接入"
+id: "contract-local-agent-connection"
+type: "contract"
+status: "living"
+authority: "L1"
+date: "2026-11-24"
+updated: "2026-12-24"
+---
+
 # 本机 CLI 接入
 
 ## CLI 启动

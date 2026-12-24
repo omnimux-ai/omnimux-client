@@ -61,4 +61,8 @@ Clip sends live commands through the target window and confirms them through its
 
 The host half embeds overlay config in the Web index (`window.__OMNIMUX_BRAND__`). The browser half covers official whale / wordmark / tab title / favicon without detaching React nodes. Empty-session hero mark prefers the official `conversation.hero.brand.mark` slot (`priority: -10`); `coverHeroFish` remains the DOM fallback. Config fields (all optional): `productName`, `logoSvg`, `wordmarkText`, `replaceHeroMark`, `hidePreviewBadge`, `rewriteWelcome`, `heroHeadline`, `heroHeadlineFit`, `heroHeadlineMaxPx`, `heroHeadlineMinPx`. Brand defaults are existing configuration, not the current public positioning; read the Config source rather than restoring an old social-team tagline from this document.
 
+### Composer session permission icon button
+
+`src/client/composer-compact.js` and `src/client/composer-density-layout.js` reuse the upstream `conversation.input.permission` slot (`PermissionSelect`) and present it as a compact `28x28` icon button immediately to the right of the Skills button (default `workspace-write`, matching `@deepseek-ai/dsh-base` and the one-time desktop migration in `app/dsh-desktop-next/src/profile-permission.ts`). When the button lacks a native `title`, `syncPermissionTriggerChrome` mirrors `aria-label` to `title` without overwriting upstream `auto` descriptions. The high-risk `danger-full-access` state applies semantic danger styling (`--dsw-alias-state-error-primary` / `--dsw-alias-interactive-bg-hover-danger`) and continues to reuse the upstream `RiskConfirmation` dialog, while keeping `PlanChip` isolated.
+
 Do not export a `sk-` as `OMNIMUX_ACCESS_TOKEN`. Do not split chrome into a sibling plugin.

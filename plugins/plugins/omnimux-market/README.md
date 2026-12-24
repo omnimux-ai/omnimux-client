@@ -11,10 +11,10 @@ OmniMux 的 DeepSeek Harness 插件市场：一个插件、四个 tab——**技
 
 | Tab | 数据来源 | 能做什么 |
 | --- | --- | --- |
-| 技能 | [SkillHub](https://skillhub.cn) 公开 API | 关键词 / 分类搜索，卡片点开详情（概述、版本历史、TRACE 评测），zip 安装、指定版本、卸载 |
-| 插件 | SkillHub 的 DSH 插件目录（GitHub MIT 开源插件） | 分类浏览、仓库详情，install-plan 校验 pinned commit 后在宿主进程执行安装，进度条 + 一键重启 |
-| 专家 | 本地静态目录 `catalog/`（105 条：专家 + 专家团） | 分类 / 关键词过滤；点卡片即 **召唤**：未安装先装进 skills 目录，把 `/技能名` 手势写进当前输入框；空白会话自动切换专家模式预设 |
-| 连接器 | 本地静态目录 `catalog/`（18 条） | 点卡片切换 **安装 / 卸载**；MCP 连接器写入 profile 的 `cordis.patch.yml` 托管段（见下） |
+| 技能 | `catalog/index.json` 技能索引（378 条：`330` `git`、`30` `bundled`、`18` `plugin`；本地 `catalog/skills/` 含 29 个内置目录，共享知识内核通过 `kernel-checksums.json` 校验，`catalog-provider.js` 绑定物理 `resourceBase` 与 `path`）与 [SkillHub](https://skillhub.cn) 公开 API | 关键词 / 分类搜索，卡片点开详情（概述、版本历史、TRACE 评测），zip 安装、指定版本、卸载 |
+| 插件 | SkillHub 的 DSH 插件目录（GitHub MIT 开源插件） | 分类浏览、仓库详情；在桌面端点击插件卡片直接跳转至 DSH 内置插件详情页，同时保留 install-plan 校验 pinned commit 后的安装与重启能力 |
+| 专家 | 本地静态目录 `catalog/`（106 条：专家与专家团） | 分类 / 关键词过滤；仅在用户显式需求触发或点击卡片时 **召唤**（未安装先装进 skills 目录，把 `/技能名` 手势写入当前输入框）；不主动引导切换角色预设（默认单预设 `omni-agent`） |
+| 连接器 | 本地静态目录 `catalog/`（12 条） | 点卡片切换 **安装 / 卸载**；MCP 连接器写入 profile 的 `cordis.patch.yml` 托管段（见下） |
 
 对话流内同样可用技能搜索卡片与详情抽屉；界面跟随 Harness 中英文。
 
@@ -39,15 +39,15 @@ dsh plugin --profile omnimux add omnimux-market
 
 ```sh
 cd <omnimux-client 检出目录>/app
-yarn omnimux:sync omnimux-market
-yarn omnimux:restart
+corepack yarn omnimux:sync --isolated --wait omnimux-market
+corepack yarn omnimux:restart dev --wait
 ```
 
 安装后重启 Host 并强制刷新浏览器。本地开发见下文「开发」。
 
 ## 目录数据来源
 
-`catalog/`（`index.json` + 技能包 + 头像）来自 [infometa/workbuddyskills](https://github.com/infometa/workbuddyskills) 的同步漏斗：omnimux-gallery 的 `scripts/sync-workbuddyskills.mjs` 抓取上游仓库、按 schema=1 校验后产出。当前 omnimux-market 直接复用 gallery 的产出，漏斗脚本随 gallery 下线时一并迁入本插件。
+`catalog/`（`index.json`、`skills/`、`preset-skills.json`、`kernel-checksums.json` 与头像）由本仓与预设货架真源 `plugins/presets/omni-agent/preset-shelf.json` 共同治理，受 [跨仓 Skill 资产分层治理契约](../../docs/contracts/cross-repo-skill-governance.md)、`plugins/scripts/generate-preset-skills.mjs --check` 与 `plugins/scripts/verify-skill-kernel-sync.mjs` 约束。历史来源背景包含已停用的 `omnimux-gallery` 同步流程。
 
 ## 配置
 
@@ -65,7 +65,7 @@ node --test lib/tests/*.test.js   # 宿主 + 客户端逻辑
 node --test src/expert/*.test.js  # 专家 / 连接器目录、装卸、召唤
 ```
 
-源码 `src/`，构建产物 `lib/`（由 `prepare` 生成，不进版本库）。客户端按标准 ES 模块拆分在 `src/client/*.js`（入口 `src/client/apply.js`，跨模块共享可变态集中在 `src/client/runtime-state.js`），`npm run build` 通过 `scripts/concat-client.mjs` 调用 `esbuild` 打包成单个 ModuleLoader 文件 `lib/client.js`（宿主只认这一份）。合入前在隔离 worktree 完成相关自动化/静态检查与独立评审，通过 required CI/MQ；合入后才从 `main` 物化 Dev。Host（`src/*.ts`）变更需重新加载目标 Host，Client 物化后刷新指定页面，再在 45120 使用 ego-browser 与共享探针验收。不存在合入前独立运行环境；详见[插件 QA](../../docs/contracts/plugin-qa.md)。
+源码 `src/`，构建产物 `lib/`（由 `prepare` 生成，不进版本库）。客户端按标准 ES 模块拆分在 `src/client/*.js`（入口 `src/client/apply.js`，跨模块共享可变态集中在 `src/client/runtime-state.js`），`npm run build` 通过 `scripts/concat-client.mjs` 调用 `esbuild` 打包成单个 ModuleLoader 文件 `lib/client.js`（宿主只认这一份）。合入前在隔离工作树完成相关自动化/静态检查、隔离浏览器验收与独立评审，通过必需 CI 与合并队列；合入后从 `main` 物化 Dev，重新加载目标 Host 或刷新指定页面并复核运行版本。详见 [插件验证规范](../../AGENTS.md#verification) 与 [本地开发与交付](../../README.md#本地开发与交付)。
 
 ## 安全
 

@@ -1,6 +1,6 @@
 # omnimux-video
 
-自包含的本地 ffmpeg 视频处理插件（OmniMux 插件套件成员）。通过 `video_process` 工具和一个 neutral seam `videoProcess` 暴露 21 项音视频后处理能力：剪辑、合并、拆分、多镜像素回切、重定时/本地静图推拉、并排对比/差值评分/慢放揭秘、叠加层清除、动作驱动分段与严格拼接、音频提取/重编码/纯 JS 取证/可选 ONNX 人声伴奏分离、缩略图、压缩、自适应分镜与 11 类转场检测、确定性画面取证、自适应视觉调研与 `VIDEO.md` 分层拆片包、图文成片、字幕烧录导出、**黑白深度图视频**。
+自包含的本地 ffmpeg 视频处理插件（OmniMux 插件套件成员）。通过 `video_process` 工具和一个 neutral seam `videoProcess` 暴露 21 项音视频后处理能力：剪辑、合并、拆分、多镜像素回切、重定时/本地静图推拉、并排对比/差值评分/慢放揭秘、叠加层清除、动作驱动分段与严格拼接、音频提取/重编码/纯 JS 取证/可选 ONNX 人声伴奏分离、缩略图、压缩、自适应分镜与 11 类转场检测、确定性画面取证、自适应视觉调研与 `VIDEO.md` 分层拆片包、图文成片、字幕烧录导出、**黑白深度图视频**；另提供 `video_depth`、`video_analyze`（结构化五维拆解）与 `video_reverse_prompt`（参考视频反推提示词）工具，合计注册 4 个 Agent 工具。
 
 无 Docker、无 Gxgen 引擎、无云端、无 HTTP 桥接——纯本地 `ffmpeg` / `ffprobe` / ONNX Runtime 子进程，装好即用。
 
@@ -159,6 +159,13 @@ Config.video = {
 ## scene_detect 说明
 
 `video_scene_detect` 默认（`detector: "auto"`）使用纯 Node.js 自适应检测器（基于 FFmpeg rawvideo 缩略帧流），支持等亮度纯色换色切点、固定机位跳剪、黑/白场淡入淡出、线性叠化与 1 至 2 帧闪光误报过滤，并返回 `shots[]`、`cuts[]` 与向后兼容的 `scenes[]`。传入 `detector: "ffmpeg"` 或视频超过 `maxAdaptiveDurationSeconds`（默认 300s）时自动走既有 FFmpeg `select='gt(scene,TH)'` 近似检测器并在 `degraded` 中标记。`returnBase64` 参数仍被忽略。
+
+## 视频理解工具（`video_analyze` / `video_reverse_prompt`）
+
+除 `video_process` 与 `video_depth` 外，本插件还注册两个 AI 视频理解工具，均通过 Hub `headlessSkill` 执行随包技能并强制 JSON Schema 输出（契约见 [无头技能执行契约](../../docs/contracts/headless-skill-execution.md) 与 [工具契约清单](../../docs/contracts/plugin-agent-tools-inventory.md)）：
+
+- **`video_analyze`**：调用内置 `video-analyze` 技能，对本地短视频绝对路径产出结构化五维拆解（`goal` / `hook` / `impact` / `narrative` / `visual` / `replication` 及 `shots` 分镜数组）；可选 `dest` 同步写出 Markdown 报告。
+- **`video_reverse_prompt`**：调用内置 `video-reverse-prompt` 技能，将本地参考视频反推为静默/无口播 I2V 生成提示词（`prompt`、`appendix`、`beats`、`counts`、`assumptions`）。`identityMode` 支持 `A`（锁参考图）、`B`（匿名）、`C`（仅复刻结构）；可选 `dest` 与 `appendix_dest` 写出纯文本产物，不直接调用 `videoGenerate`。
 
 ## 开发
 

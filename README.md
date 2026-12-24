@@ -366,7 +366,7 @@ omnimux-client/
 │   └── docs/                # User guide, FAQ, and desktop architecture docs
 ├── plugins/                 # Product plugin workspace (root pnpm workspace)
 │   ├── packages/            # Shared UI kit (dsh-ui-kit) and shared contracts
-│   ├── plugins/             # Execution Hub and 12 domain plugins
+│   ├── plugins/             # Execution Hub and 14 domain plugins
 │   └── docs/contracts/      # Agent tool inventory, canvas generation, and clip contracts
 ├── docs/                    # Repository documentation & subsystem index
 └── scripts/                 # Workspace consistency checks and build helpers
@@ -413,8 +413,9 @@ Release maturity and promotion rules are tracked in [`app/config/plugin-tiers.js
 | **Inspiration Library & Browser Companion** | `Preview` | Post import, original copy & translation preservation, per-object breakdown, local collections, and Chrome hover capture |
 | **Infinite Canvas, Clip & Video Studio** | `Preview` | Visual DAG orchestration, subgraph/checkpoint execution, multi-track timeline editing, AI Edit bridge, video breakdown & local FFmpeg processing (`omnimux-video`), and local MP4 export |
 | **Plugin & Skill Market** | `Preview` | 120+ built-in skills, 100+ experts, plugins, and 12 MCP connectors |
-| **Telemetry and analytics tools** | `Beta` | `omnimux-analytics` records usage events and exposes two Agent tools for upstream metrics. The local dashboard belongs to Social Ops (Alpha). |
-| **Local Dev R&D Experiments** | `Alpha` | `omnimux-influencer`, `omnimux-social`, and `omnimux-tiktok-selection` remain local Dev-only (`private: true`, excluded from release bundles, market index, and npm) |
+| **Opt-in Beta Plugins** | `Beta` | `omnimux-bots`, `omnimux-influencer`, `omnimux-social`, and `omnimux-tiktok-selection` ship in release bundles disabled by default and can be toggled manually via their `(Beta)` label in Plugins (not listed in the online market or published to npm) |
+| **Telemetry and analytics tools** | `Beta` | `omnimux-analytics` ships hidden by default (`listedByDefault: false`), exposing upstream metric tools under runtime gates |
+| **Local Dev R&D Experiments** | `Alpha` | `tiers.alpha` is reserved for local Dev-only experiments (currently empty; excluded from release bundles, market index, and npm) |
 | **Upcoming Direction** | `Planned` | Team asset & knowledge collaboration, broader commerce connectors, and performance-linked production feedback loops |
 
 > **Scope notice:** OmniMux does not currently provide automated publishing to domestic Chinese social platforms (Douyin, Xiaohongshu, WeChat Channels, Kuaishou, Bilibili), nor does it guarantee viral reach, ad conversions, or account standing.

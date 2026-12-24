@@ -5,6 +5,7 @@ type: "contract"
 status: "living"
 authority: "L1"
 date: "2026-11-27"
+updated: "2026-12-24"
 ---
 
 # 插件与宿主运行时安全边界契约
@@ -25,6 +26,7 @@ date: "2026-11-27"
   3. 对域名执行带超时上限的 fail-closed DNS 解析，并将**已校验的 IP 直接固定到 Socket 连接**（`http(s).request` 自定义 `lookup` + TLS `servername` SNI，`agent: false`），杜绝先验 DNS 再调用无固定 `fetch` 的 TTL=0 DNS 重绑定（TOCTOU）窗口。
   4. 禁用自动跳转（`redirect: 'manual'`），限制最大跳数（默认 ≤ 5 跳），每跳重新执行语法 + DNS + IP 固定校验；跨源重定向必须剥离 `Cookie` 与 `Authorization` 头。
   5. 同时校验 `Content-Length` 与流式读取字节上限，超限中止流并返回 `413`。
+  6. **透明代理 Fake-IP 受控例外（`allowSyntheticProxy`）**：本机启用透明 TUN / Fake-IP 代理时，仅允许通过共享模块 `plugins/packages/host-kit/src/ssrf.js` 的 `allowSyntheticProxy` 回调，对**源码编译期固化的已审查公网域名**放行解析为规范 IPv4 `198.18.0.0/15`（RFC 2544），并继续执行逐跳 DNS IP 固定与 TLS SNI 校验。严禁放行字面量 `198.18.x.x` URL、动态配置域名（如用户自定义 `OMNIMUX_SITE_URL`）、多租户通配域名（如 `*.workers.dev`、`*.bytednsdoc.com`）、IPv4-mapped IPv6（`::ffff:198.18.*`）以及混有非代理私有地址的 DNS 混合应答。
 
 ## 3. 本地文件与受管配置路径边界
 
@@ -54,6 +56,6 @@ date: "2026-11-27"
 
 ## 已知存量差距与收敛方向
 
-- **已完成单点补齐、待抽共享模块**：`plugins/plugins/omnimux-inspiration/src/downloader.js`、`plugins/plugins/omnimux-inspiration/src/scraper-fallback.js`、`plugins/plugins/omnimux-workflow/src/workflow/videoExtraction/urlGuard.ts`、`plugins/plugins/omnimux/src/media/stt-audio.js` 及 `app/dsh-desktop-next/src/upstream-family/file-actions.ts` 均已补齐 `2000::/3` IPv6 严格白名单、DNS 预检、Socket 级 IP 固定连接、重定向敏感请求头剥离或内容魔数校验；但多个插件与桌面壳仍存在重复手写的 SSRF/IPv6/固定连接工具，后续应抽为共享安全模块并消除重复实现。
+- **共享 SSRF 模块已抽离，历史手写路径待持续收敛**：核心 SSRF、IPv6 严格白名单、DNS IP 固定与 `allowSyntheticProxy` 受控代理例外已收敛至共享模块 `plugins/packages/host-kit/src/ssrf.js`，并由 `omnimux`、`omnimux-assets`、`omnimux-social` 与 `omnimux-video` 等消费；`plugins/plugins/omnimux-inspiration/src/downloader.js`、`plugins/plugins/omnimux-inspiration/src/scraper-fallback.js`、`plugins/plugins/omnimux-workflow/src/workflow/videoExtraction/urlGuard.ts`、`plugins/plugins/omnimux/src/media/stt-audio.js` 及 `app/dsh-desktop-next/src/upstream-family/file-actions.ts` 已完成单点安全补齐，但部分历史路径仍保留本地手写校验或固定连接工具，后续应继续收敛至共享模块。
 - **静态门禁**：`node scripts/workspace-check.mjs --check` 读取 Git 索引，拒绝指向仓外的已跟踪软链和真实操作者家目录路径（macOS、Linux、Windows）。新增文件或改动在暂存后纳入检查。
 - **路由检查范围**：门禁检查插件 `src/` 中直接调用 `webServer.register` 的生产源码。路由对象需明确给出 `auth`（三种固定策略或同步策略回调），并把可能覆盖它的展开写在前面。浏览器配对使用路由工厂，门禁同时核对工厂实际返回的描述对象。回调授权条件、路由别名与处理器中的 `connection.requestRejection` 由评审和回归测试核对。
