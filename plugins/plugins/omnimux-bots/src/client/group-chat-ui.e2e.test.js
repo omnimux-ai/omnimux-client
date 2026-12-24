@@ -1532,7 +1532,7 @@ test('M4 GroupDrawer MemoryPanel handles group add/history-undo, 390px narrow dr
 
   // Verify styles.css enforces opaque background on .omx-mem-move-menu (guard:popover)
   const stylesCss = readFileSync(join(here, 'styles.css'), 'utf8')
-  assert.match(stylesCss, /\.omx-mem-move-menu\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2\)/s)
+  assert.match(stylesCss, /\.omx-mem-move-menu\s*\{[^}]*background:\s*var\(--dsw-specific-menu,\s*var\(--dsw-alias-bg-layer-2\)\)/s)
 })
 
 test('Wave 1: GroupChatView renders [PASS] and [Stopped] as quiet inline event rows without boxed cards or raw sentinel tokens', async t => {

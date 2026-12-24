@@ -111,6 +111,7 @@ export function BotFormModal({
   open = true,
   mode = 'create',
   bot,
+  defaultSectionId = '',
   isMain = false,
   hasOtherMain = false,
   hasAnyBot = false,
@@ -165,7 +166,7 @@ export function BotFormModal({
   const [avatarTab, setAvatarTab] = useState('variant')
   // Compared at submit time so an avatar changed elsewhere while this dialog is open is never overwritten by a stale value.
   const initialAvatarShape = useRef(isEdit ? encodeAvatarShape(resolveAvatarDna(bot)) : undefined)
-  const [sectionChoice, setSectionChoice] = useState(isEdit ? (bot.sectionId ?? '') : '')
+  const [sectionChoice, setSectionChoice] = useState(isEdit ? (bot.sectionId ?? '') : (defaultSectionId ?? ''))
   const [newSectionName, setNewSectionName] = useState('')
   const [main, setMain] = useState(isEdit ? Boolean(isMain) : !hasAnyBot)
   const [brief, setBrief] = useState('')

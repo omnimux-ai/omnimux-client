@@ -1723,7 +1723,7 @@ test('TaskHeaderBar and TaskActionDock render nothing for project sessions, port
 
   // 11. Opaque popover CSS rule verification
   const css = readFileSync(join(here, 'styles.css'), 'utf8')
-  assert.match(css, /\.omx-task-popover\s*\{[\s\S]*background:\s*var\(--dsw-alias-bg-layer-2\)/)
+  assert.match(css, /\.omx-task-popover\s*\{[\s\S]*background:\s*var\(--dsw-specific-menu,\s*var\(--dsw-alias-bg-layer-2\)\)/)
   assert.equal(h.dom.window.document.body.textContent.includes('·'), false)
 })
 

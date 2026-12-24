@@ -7,6 +7,7 @@ import {
   MarkdownText, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { mentionSpans, speakerOf } from '../vendor/mentions.js'
+import { ApprovalRejectEditor } from './AttentionInbox.jsx'
 import { BotAvatar } from './avatar-art.jsx'
 import { errorKey } from './commands.jsx'
 import { GroupDrawer } from './GroupDrawer.jsx'
@@ -422,6 +423,8 @@ export function GroupChatView({
   const [roomSessionLease, setRoomSessionLease] = useState(null)
   const [connectionFailed, setConnectionFailed] = useState(false)
   const [connectionAttempt, setConnectionAttempt] = useState(0)
+  const [rejectingApprovalId, setRejectingApprovalId] = useState(null)
+  const rejectTriggerRefs = useRef(new Map())
 
   const scrollRef = useRef(null)
   const conversationHostRef = useRef(null)
@@ -444,6 +447,7 @@ export function GroupChatView({
     setActionError(undefined)
     setBusyKey(undefined)
     setNoticeExpanded(false)
+    setRejectingApprovalId(null)
     if (!targetRoomId) {
       setRows([])
       setHasMore(false)
@@ -816,35 +820,69 @@ export function GroupChatView({
           />)}
         </div>}
 
-        {roomApprovals.map(entry => (
-          <div key={entry.id} className="omx-approval-card">
-            <div className="omx-task-meta">
-              {entry.botId && <span className="omx-task-name">{botById.get(entry.botId)?.name ?? entry.botId}</span>}
-              {entry.toolName && <span className="omx-bot-caption">{entry.toolName}</span>}
+        {roomApprovals.map(entry => {
+          const isRejecting = rejectingApprovalId === entry.id
+          return (
+            <div
+              key={entry.id}
+              className="omx-approval-card"
+              onKeyDown={event => {
+                if (isRejecting && event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setRejectingApprovalId(null)
+                  rejectTriggerRefs.current.get(entry.id)?.focus?.()
+                }
+              }}
+            >
+              <div className="omx-task-meta">
+                {entry.botId && <span className="omx-task-name">{botById.get(entry.botId)?.name ?? entry.botId}</span>}
+                {entry.toolName && <span className="omx-bot-caption">{entry.toolName}</span>}
+              </div>
+              <p className="omx-task-desc">{resolveApprovalReason(entry, activeLang)}</p>
+              <div className="omx-task-actions">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={readOnly || entry.answerable === false || busyKey !== undefined}
+                  loading={busyKey === `approve:${entry.id}`}
+                  onClick={() => void runGuarded(`approve:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'allowed-once'))}
+                >
+                  {t('allowOnce')}
+                </Button>
+                <Button
+                  ref={el => {
+                    if (el) rejectTriggerRefs.current.set(entry.id, el)
+                    else rejectTriggerRefs.current.delete(entry.id)
+                  }}
+                  size="sm"
+                  variant={isRejecting ? 'secondary' : 'outline'}
+                  aria-expanded={isRejecting}
+                  disabled={readOnly || entry.answerable === false || busyKey !== undefined}
+                  loading={busyKey === `reject:${entry.id}`}
+                  onClick={() => setRejectingApprovalId(prev => (prev === entry.id ? null : entry.id))}
+                >
+                  {t('reject')}
+                </Button>
+              </div>
+              {isRejecting && (
+                <ApprovalRejectEditor
+                  t={t}
+                  disabled={readOnly || entry.answerable === false}
+                  loading={busyKey === `reject:${entry.id}`}
+                  onCancel={() => {
+                    setRejectingApprovalId(null)
+                    rejectTriggerRefs.current.get(entry.id)?.focus?.()
+                  }}
+                  onConfirm={reason => void runGuarded(`reject:${entry.id}`, async () => {
+                    await botsClient.resolveApproval(entry.id, 'rejected', reason ? { reason } : undefined)
+                    setRejectingApprovalId(null)
+                  })}
+                />
+              )}
             </div>
-            <p className="omx-task-desc">{resolveApprovalReason(entry, activeLang)}</p>
-            <div className="omx-task-actions">
-              <Button
-                size="xs"
-                variant="primary"
-                disabled={readOnly || entry.answerable === false || busyKey !== undefined}
-                loading={busyKey === `approve:${entry.id}`}
-                onClick={() => void runGuarded(`approve:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'allowed-once'))}
-              >
-                {t('allowOnce')}
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={readOnly || entry.answerable === false || busyKey !== undefined}
-                loading={busyKey === `reject:${entry.id}`}
-                onClick={() => void runGuarded(`reject:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'rejected'))}
-              >
-                {t('reject')}
-              </Button>
-            </div>
-          </div>
-        ))}
+          )
+        })}
 
         {roomPaused.map(work => (
           <div key={work.id} className="omx-pause-card" role="group" aria-label={t(pauseReasonLabelKey(work.reason))}>
@@ -857,7 +895,7 @@ export function GroupChatView({
             {(work.question || work.goal) && <p className="omx-task-sub">{work.question || work.goal}</p>}
             <div className="omx-task-actions">
               <Button
-                size="xs"
+                size="sm"
                 variant="primary"
                 disabled={readOnly || busyKey !== undefined}
                 loading={busyKey === `resume:${work.id}`}
@@ -866,7 +904,7 @@ export function GroupChatView({
                 {t(work.reason === 'room_delivery_unknown' ? 'roomDeliveryReview' : 'resumeWork')}
               </Button>
               <Button
-                size="xs"
+                size="sm"
                 variant="outline"
                 disabled={readOnly || busyKey !== undefined}
                 loading={busyKey === `cancel:${work.id}`}
