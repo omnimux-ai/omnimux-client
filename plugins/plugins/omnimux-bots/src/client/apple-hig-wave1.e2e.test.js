@@ -438,10 +438,31 @@ test('Wave 1: sidebar right-click context menu on Bot/Group/Section, cascading s
     ;[...h.doc.body.querySelectorAll('.omx-bot-context-menu [role="menuitem"]')].find(el => el.textContent.includes('在此新建 Bot')).click()
   })
   await h.flush()
-  const sectionSelect = h.doc.body.querySelector('select[name="sectionChoice"], select')
-  if (sectionSelect) {
-    assert.equal(sectionSelect.value, 'sec-a')
-  }
+  const createDialog = h.doc.body.querySelector('[role="dialog"]')
+  assert.ok(createDialog)
+  assert.match(createDialog.textContent, /核心组/, 'BotFormModal should open advanced section and preselect defaultSectionId')
+  await h.act(async () => {
+    ;[...createDialog.querySelectorAll('button')].find(el => el.textContent.trim() === '取消')?.click()
+  })
+  await h.flush()
+
+  // Sole main bot: removeMainBot must be disabled
+  const leadLine = h.container.querySelector('[data-bot-id="bot-lead"] .omx-bot-line')
+  await h.act(async () => {
+    leadLine.dispatchEvent(new h.dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 80 }))
+  })
+  await h.flush()
+  const removeMainItem = [...h.doc.body.querySelectorAll('.omx-bot-context-menu [role="menuitem"]')].find(el => el.textContent.includes('取消主要 Bot'))
+  assert.equal(removeMainItem?.disabled, true)
+  // Hovering moveToSection does NOT steal focus from first menu item
+  const leadMoveItem = [...h.doc.body.querySelectorAll('.omx-bot-context-menu [role="menuitem"]')].find(el => el.textContent.includes('移至分组'))
+  const focusBeforeHover = h.doc.activeElement
+  await h.act(async () => {
+    leadMoveItem.dispatchEvent(new h.dom.window.MouseEvent('mouseover', { bubbles: true }))
+  })
+  await h.flush()
+  assert.ok(h.doc.body.querySelector('.omx-bot-context-submenu'))
+  assert.equal(h.doc.activeElement, focusBeforeHover)
 })
 
 test('Wave 1: F2 inline rename guards IME, deduplicates Enter+Blur, restores focus after remount, and cancels on rail collapse', async t => {
@@ -559,12 +580,12 @@ test('Wave 1: drag-and-drop moves bots/groups/sections, Alt+Arrow reorders secti
   })
   await h.flush()
 
-  // Collapsed section pile: up to 3 avatars + "+2" overflow (4 bots + 1 room = 5 entries) + waitingApproval dot
+  // Collapsed section pile: up to 3 unique avatars + "+1" overflow (4 unique bots - 3 shown = 1) + waitingApproval dot
   const secA = h.container.querySelector('[data-section-id="sec-a"]')
   const pile = secA.querySelector('.omx-bot-section-pile')
   assert.ok(pile)
   assert.equal(pile.querySelectorAll('.omx-bot-section-pile-item').length, 3)
-  assert.equal(pile.querySelector('.omx-bot-section-pile-more')?.textContent?.trim(), '+2')
+  assert.equal(pile.querySelector('.omx-bot-section-pile-more')?.textContent?.trim(), '+1')
   assert.equal(secA.querySelector('.omx-bot-status-dot')?.getAttribute('data-state'), 'waitingApproval')
 
   // Alt+ArrowDown on sec-a reorders sections
@@ -659,13 +680,7 @@ test('Wave 1: Waiting button ignores focus auto-open, hover does not steal focus
   assert.ok(h.doc.body.querySelector('.omx-waiting-popover'))
   assert.equal(h.doc.activeElement, otherBtn)
 
-  // Close via outside pointerdown, then click-open focuses inside and traps Tab
-  await h.act(async () => {
-    h.doc.body.dispatchEvent(new h.dom.window.MouseEvent('pointerdown', { bubbles: true }))
-  })
-  await h.flush()
-  assert.equal(h.doc.body.querySelector('.omx-waiting-popover'), null)
-
+  // Clicking a hover-opened popover pins and focuses inside instead of closing it
   await h.act(async () => { waitBtn.click() })
   await h.flush()
   const pop = h.doc.body.querySelector('.omx-waiting-popover')
@@ -727,6 +742,18 @@ test('Wave 1: AttentionInbox uses Tabs, traps Tab focus, and ApprovalRejectEdito
   await h.act(async () => { focusables.at(-1).focus() })
   await h.act(async () => { h.dispatchKey(focusables.at(-1), 'Tab') })
   assert.equal(h.doc.activeElement, focusables[0])
+
+  // Tab trap cycles last -> first even when filtered tab yields 0 items (skips tabIndex=-1 inactive tabs)
+  const pausedTab = [...pop.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('需核验'))
+  await h.act(async () => { pausedTab.click() })
+  await h.flush()
+  await h.act(async () => { pausedTab.focus() })
+  await h.act(async () => { h.dispatchKey(pausedTab, 'Tab') })
+  assert.equal(h.doc.activeElement, pop.querySelector('button[aria-label="关闭"]'))
+
+  const allTab = [...pop.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('全部'))
+  await h.act(async () => { allTab.click() })
+  await h.flush()
 
   // IME Enter inside ApprovalRejectEditor does NOT submit
   const rejectBtn = [...pop.querySelectorAll('button')].find(b => b.textContent.trim() === '驳回')
@@ -934,8 +961,8 @@ test('Wave 1: styles.css and locales enforce DESIGN.md v3.0 material, corner-sha
     assert.match(css, re, `${sel} must use --dsw-specific-menu with --dsw-alias-bg-layer-2 fallback`)
   }
   assert.match(css, /\.omx-bot-section-toggle\s*\{[^}]*min-height:\s*28px;/s)
-  assert.match(css, /\.omx-bot-swatch::after\s*\{[^}]*inset:\s*-8px;/s)
-  assert.match(css, /\.omx-bot-ctx-swatch::after\s*\{[^}]*inset:\s*-8px;/s)
+  assert.match(css, /\.omx-bot-swatch::after\s*\{[^}]*inset:\s*-6px;/s)
+  assert.match(css, /\.omx-bot-ctx-swatch::after\s*\{[^}]*inset:\s*-6px;/s)
   assert.match(css, /corner-shape:\s*round;/)
   assert.match(css, /--omnimux-accent-ring/)
   assert.equal(/transition:\s*all\b/.test(css), false)

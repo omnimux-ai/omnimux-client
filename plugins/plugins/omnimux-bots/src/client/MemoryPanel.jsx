@@ -445,8 +445,9 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
     return () => clearInterval(timer)
   }, [view?.summarizing, targetKey, loadView])
 
+  const moveMenuOpen = moveMenu !== null
   useEffect(() => {
-    if (!moveMenu) return undefined
+    if (!moveMenuOpen) return undefined
     focusFirstFocusable(moveMenuRef.current)
     const updatePos = () => {
       if (moveTriggerRef.current) {
@@ -456,6 +457,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
     const onKeyDown = event => {
       if (event.key === 'Escape') {
         event.preventDefault()
+        event.stopPropagation()
         setMoveMenu(null)
         moveTriggerRef.current?.focus?.()
       }
@@ -479,7 +481,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('scroll', onScroll, true)
     }
-  }, [moveMenu !== null])
+  }, [moveMenuOpen])
 
   const rawEntries = Array.isArray(view?.entries) ? view.entries : []
   const entries = useMemo(

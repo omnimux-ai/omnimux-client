@@ -171,7 +171,8 @@ export function BotFormModal({
   const [main, setMain] = useState(isEdit ? Boolean(isMain) : !hasAnyBot)
   const [brief, setBrief] = useState('')
   const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(
-    isEdit && (bot?.extraDirs?.length || bot?.effort || bot?.agentPreset || bot?.permission || bot?.sectionId),
+    (isEdit && (bot?.extraDirs?.length || bot?.effort || bot?.agentPreset || bot?.permission || bot?.sectionId))
+    || (!isEdit && Boolean(defaultSectionId)),
   ))
   const canPickNativeFolder = hasDesktopFilePicker()
 

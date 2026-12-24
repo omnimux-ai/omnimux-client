@@ -174,7 +174,7 @@ export function AttentionInbox({
         trapDialogFocus(popoverRef.current, event)
         return
       }
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || isImeComposing(event)) return
       event.preventDefault()
       event.stopPropagation()
       if (rejectingKey !== null) {

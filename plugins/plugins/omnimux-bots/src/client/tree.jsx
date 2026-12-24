@@ -12,6 +12,7 @@ import { AttentionInbox } from './AttentionInbox.jsx'
 import { BotFormModal, CommandError, CreateDialog, DeleteBotConfirmModal, DeleteGroupConfirmModal, GroupFormModal, SectionFormModal, useBotCommand } from './commands.jsx'
 import { SidebarContextMenu } from './SidebarContextMenu.jsx'
 import { focusFirstFocusable, isImeComposing, stepMenuFocus, trapDialogFocus } from './a11y-helpers.js'
+import { SECTION_NAME_MAX } from '../protocol.js'
 import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
 import { createBotsScrollWheelHandler, formatGroupSubtitle, orderUnifiedSidebarEntries } from './sidebar-order.js'
 import {
@@ -383,6 +384,11 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
         onClick={event => {
           event.stopPropagation()
           cancelWaitClose()
+          if (waitOpen && !waitOpenedByClickRef.current) {
+            waitOpenedByClickRef.current = true
+            focusFirstFocusable(waitPopRef.current)
+            return
+          }
           if (!waitOpen) {
             waitOpenedByClickRef.current = true
             setWaitPos(computeWaitingPopoverPosition(waitBtnRef.current, waitPopRef.current))
@@ -549,6 +555,7 @@ export function BotTree({
   const renameEscapeRef = useRef(false)
   const renameSubmittingRef = useRef(false)
   const copyTimerRef = useRef(null)
+  const mountedRef = useRef(true)
   const contentId = useId()
   const { busy: cmdBusy, error: cmdError, errorDetails: cmdErrorDetails, dismissError, submit } = useBotCommand(run)
 
@@ -614,6 +621,7 @@ export function BotTree({
       setCreateMenuOpen(false)
       setContextMenu(null)
       setRenamingSectionId(null)
+      setRenamingValue('')
       setDragPayload(null)
       setDropTarget(null)
     }
@@ -622,8 +630,12 @@ export function BotTree({
     }
   }, [wide, readOnly, phase])
 
-  useEffect(() => () => {
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    }
   }, [])
 
   useEffect(() => {
@@ -731,7 +743,9 @@ export function BotTree({
     if (!idValue) return
     const writePromise = navigator?.clipboard?.writeText?.(idValue)
     if (writePromise && typeof writePromise.then === 'function') {
-      void writePromise.then(() => showCopyToast(t('copiedId'))).catch(err => {
+      void writePromise.then(() => {
+        if (mountedRef.current) showCopyToast(t('copiedId'))
+      }).catch(err => {
         console.debug?.('omnimux-bots: clipboard copy failed', err?.message)
       })
       return
@@ -1177,22 +1191,17 @@ export function BotTree({
         for (const b of secBots) {
           if (seenBotIds.has(b.id)) continue
           seenBotIds.add(b.id)
-          pileBots.push(b)
-          if (pileBots.length >= 3) break
+          if (pileBots.length < 3) pileBots.push(b)
         }
-        if (pileBots.length < 3) {
-          for (const r of secRooms) {
-            for (const memberId of r.members ?? []) {
-              const memberBot = botsById.get(memberId)
-              if (!memberBot || seenBotIds.has(memberBot.id)) continue
-              seenBotIds.add(memberBot.id)
-              pileBots.push(memberBot)
-              if (pileBots.length >= 3) break
-            }
-            if (pileBots.length >= 3) break
+        for (const r of secRooms) {
+          for (const memberId of r.members ?? []) {
+            const memberBot = botsById.get(memberId)
+            if (!memberBot || seenBotIds.has(memberBot.id)) continue
+            seenBotIds.add(memberBot.id)
+            if (pileBots.length < 3) pileBots.push(memberBot)
           }
         }
-        const extraPileCount = Math.max(0, secEntries.length - pileBots.length)
+        const extraPileCount = Math.max(0, seenBotIds.size - pileBots.length)
         const secHasPending = secBots.some(b => {
           const st = botStatus(statuses?.get?.(b.sessionId))
           return st === 'waitingApproval'
@@ -1238,6 +1247,7 @@ export function BotTree({
                   ref={renameInputRef}
                   className="omx-bot-section-rename-input"
                   aria-label={t('inlineRenameLabel')}
+                  maxLength={SECTION_NAME_MAX}
                   value={renamingValue}
                   onChange={event => setRenamingValue(event.target.value)}
                   onKeyDown={event => {
@@ -1398,6 +1408,8 @@ export function BotTree({
       menu={contextMenu}
       sections={sortedSections}
       readOnly={readOnly}
+      canDeleteGroup={typeof botsClient?.deleteGroup === 'function'}
+      canRemoveMain={mainBotIds.length > 1}
       onClose={() => setContextMenu(null)}
       onTogglePin={bot => {
         void submit({ action: 'setFlags', botId: bot.id, pinned: !bot.pinned })

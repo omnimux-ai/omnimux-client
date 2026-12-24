@@ -7,6 +7,7 @@ import {
   MarkdownText, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { mentionSpans, speakerOf } from '../vendor/mentions.js'
+import { isImeComposing } from './a11y-helpers.js'
 import { ApprovalRejectEditor } from './AttentionInbox.jsx'
 import { BotAvatar } from './avatar-art.jsx'
 import { errorKey } from './commands.jsx'
@@ -635,6 +636,14 @@ export function GroupChatView({
     [copyLabel, copiedLabel, footnotesLabel],
   )
 
+  const roomApprovals = room ? approvalsForRoom(snapshot, room.id) : []
+
+  useEffect(() => {
+    if (rejectingApprovalId && !roomApprovals.some(entry => entry.id === rejectingApprovalId)) {
+      setRejectingApprovalId(null)
+    }
+  }, [roomApprovals, rejectingApprovalId])
+
   if (!room) {
     return <div className="omx-room-stage" data-panel-id="omnimux-bots:room">
       <div className="omx-room-empty-guard">
@@ -652,7 +661,6 @@ export function GroupChatView({
 
   const activeSpeakers = activeSpeakersForRoom(snapshot, room.id)
   const activeSpeakerIds = new Set(activeSpeakers.map(s => s.botId))
-  const roomApprovals = approvalsForRoom(snapshot, room.id)
   const roomPaused = pausedWorksForRoom(snapshot, room.id)
   const relayFailures = snapshot?.relayFailures?.filter(entry => entry.roomId === room.id) ?? []
   const sendFailure = failures[0]
@@ -822,12 +830,13 @@ export function GroupChatView({
 
         {roomApprovals.map(entry => {
           const isRejecting = rejectingApprovalId === entry.id
+          const targetRoomId = room.id
           return (
             <div
               key={entry.id}
               className="omx-approval-card"
               onKeyDown={event => {
-                if (isRejecting && event.key === 'Escape') {
+                if (isRejecting && event.key === 'Escape' && !isImeComposing(event)) {
                   event.preventDefault()
                   event.stopPropagation()
                   setRejectingApprovalId(null)
@@ -844,7 +853,7 @@ export function GroupChatView({
                 <Button
                   size="sm"
                   variant="primary"
-                  disabled={readOnly || entry.answerable === false || busyKey !== undefined}
+                  disabled={readOnly || entry.answerable === false || busyKey !== undefined || !botsClient?.resolveApproval}
                   loading={busyKey === `approve:${entry.id}`}
                   onClick={() => void runGuarded(`approve:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'allowed-once'))}
                 >
@@ -858,7 +867,7 @@ export function GroupChatView({
                   size="sm"
                   variant={isRejecting ? 'secondary' : 'outline'}
                   aria-expanded={isRejecting}
-                  disabled={readOnly || entry.answerable === false || busyKey !== undefined}
+                  disabled={readOnly || entry.answerable === false || busyKey !== undefined || !botsClient?.resolveApproval}
                   loading={busyKey === `reject:${entry.id}`}
                   onClick={() => setRejectingApprovalId(prev => (prev === entry.id ? null : entry.id))}
                 >
@@ -876,7 +885,9 @@ export function GroupChatView({
                   }}
                   onConfirm={reason => void runGuarded(`reject:${entry.id}`, async () => {
                     await botsClient.resolveApproval(entry.id, 'rejected', reason ? { reason } : undefined)
-                    setRejectingApprovalId(null)
+                    if (mountedRef.current && roomIdRef.current === targetRoomId) {
+                      setRejectingApprovalId(null)
+                    }
                   })}
                 />
               )}

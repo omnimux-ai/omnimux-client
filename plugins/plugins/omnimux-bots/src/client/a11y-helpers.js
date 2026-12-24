@@ -22,6 +22,7 @@ export function isImeComposing(event) {
 
 function isElementVisible(el) {
   if (!el || el.hasAttribute?.('disabled') || el.getAttribute?.('aria-hidden') === 'true') return false
+  if (el.getAttribute?.('tabindex') === '-1' || (typeof el.tabIndex === 'number' && el.tabIndex < 0)) return false
   if (el.closest?.('[hidden]')) return false
   return true
 }

@@ -55,6 +55,8 @@ export function SidebarContextMenu({
   menu,
   sections = [],
   readOnly = false,
+  canDeleteGroup = true,
+  canRemoveMain = true,
   onClose,
   onTogglePin,
   onMoveBotToSection,
@@ -75,11 +77,13 @@ export function SidebarContextMenu({
   const menuRef = useRef(null)
   const submenuRef = useRef(null)
   const moveTriggerRef = useRef(null)
+  const submenuFocusRequestedRef = useRef(false)
   const [submenuOpen, setSubmenuOpen] = useState(false)
   const [pos, setPos] = useState(() => clampMenuPosition(menu?.x ?? 24, menu?.y ?? 24))
   const [subPos, setSubPos] = useState({ left: 224, top: 64 })
 
   useEffect(() => {
+    submenuFocusRequestedRef.current = false
     setSubmenuOpen(false)
   }, [menu?.kind, menu?.id, menu?.x, menu?.y])
 
@@ -143,7 +147,10 @@ export function SidebarContextMenu({
   }, [menu, submenuOpen, onClose])
 
   useEffect(() => {
-    if (submenuOpen) focusFirstFocusable(submenuRef.current)
+    if (submenuOpen && submenuFocusRequestedRef.current) {
+      submenuFocusRequestedRef.current = false
+      focusFirstFocusable(submenuRef.current)
+    }
   }, [submenuOpen])
 
   if (!menu) return null
@@ -155,8 +162,9 @@ export function SidebarContextMenu({
   }
 
   function handleMenuKeyDown(event) {
-    if (event.key === 'ArrowRight' && moveTriggerRef.current && document.activeElement === moveTriggerRef.current) {
+    if (event.key === 'ArrowRight' && !readOnly && moveTriggerRef.current && document.activeElement === moveTriggerRef.current) {
       event.preventDefault()
+      submenuFocusRequestedRef.current = true
       setSubmenuOpen(true)
       return
     }
@@ -187,7 +195,7 @@ export function SidebarContextMenu({
     ? (menu.bot?.sectionId ?? '')
     : (menu.kind === 'group' ? (menu.room?.sectionId ?? '') : '')
 
-  const showSubmenu = submenuOpen && (menu.kind === 'bot' || menu.kind === 'group')
+  const showSubmenu = !readOnly && submenuOpen && (menu.kind === 'bot' || menu.kind === 'group')
 
   const menuLabel = menu.kind === 'bot'
     ? (menu.bot?.name || t('bots'))
@@ -229,8 +237,17 @@ export function SidebarContextMenu({
               aria-expanded={submenuOpen}
               className="omx-bot-ctx-item"
               disabled={readOnly}
-              onMouseEnter={() => setSubmenuOpen(true)}
-              onClick={() => setSubmenuOpen(prev => !prev)}
+              onMouseEnter={() => {
+                if (!readOnly) {
+                  submenuFocusRequestedRef.current = false
+                  setSubmenuOpen(true)
+                }
+              }}
+              onClick={() => {
+                if (readOnly) return
+                submenuFocusRequestedRef.current = !submenuOpen
+                setSubmenuOpen(prev => !prev)
+              }}
             >
               <span>{t('moveToSection')}</span>
               <IconChevronRightOutlineRegular size={12} aria-hidden="true" />
@@ -257,7 +274,7 @@ export function SidebarContextMenu({
                 variant="ghost"
                 role="menuitem"
                 className="omx-bot-ctx-item"
-                disabled={readOnly}
+                disabled={readOnly || (menu.isMain && !canRemoveMain)}
                 onMouseEnter={() => setSubmenuOpen(false)}
                 onClick={() => {
                   onToggleMain?.(menu.bot, !menu.isMain)
@@ -328,8 +345,17 @@ export function SidebarContextMenu({
               aria-expanded={submenuOpen}
               className="omx-bot-ctx-item"
               disabled={readOnly}
-              onMouseEnter={() => setSubmenuOpen(true)}
-              onClick={() => setSubmenuOpen(prev => !prev)}
+              onMouseEnter={() => {
+                if (!readOnly) {
+                  submenuFocusRequestedRef.current = false
+                  setSubmenuOpen(true)
+                }
+              }}
+              onClick={() => {
+                if (readOnly) return
+                submenuFocusRequestedRef.current = !submenuOpen
+                setSubmenuOpen(prev => !prev)
+              }}
             >
               <span>{t('moveToSection')}</span>
               <IconChevronRightOutlineRegular size={12} aria-hidden="true" />
@@ -355,7 +381,7 @@ export function SidebarContextMenu({
               variant="ghost"
               role="menuitem"
               className="omx-bot-ctx-item omx-bot-ctx-danger"
-              disabled={readOnly}
+              disabled={readOnly || !canDeleteGroup}
               onMouseEnter={() => setSubmenuOpen(false)}
               onClick={() => {
                 onDeleteGroup?.(menu.room)
