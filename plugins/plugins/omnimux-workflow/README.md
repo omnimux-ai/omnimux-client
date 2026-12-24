@@ -81,10 +81,11 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 2. 打开或新建本地项目，从项目会话进入「画布」页签。首次打开时，`CanvasBridge` 按构建哈希加载 `/omnimux-workflow/canvas.js`。
 3. 画布内：左侧工具栏添加素材节点（文本/图片/视频/音频）→ 选中节点展开配置面板（prompt + 模型）→ 悬停节点出现锚点拖线（类型校验 + 环检测）→ 更改自动保存（1s 防抖 + 乐观锁）
 4. 画布顶部执行控制条：**▶ 执行全部**（拓扑分层 + maxParallel 节流并行）/ **⏸ 暂停 / ▶ 恢复 / ✕ 取消**，进度 `completed/total` 实时更新；节点卡片显示执行徽标（运行中转圈 + 下游边流动动画 / 完成绿 / 失败红 + 错误信息），节点面板内可**单节点执行**（subset 子图：该节点 + 上游闭包）
+5. **外部文件直接拖入建节点**：支持将图片（`.png/.jpg/.jpeg/.webp/.gif/.bmp/.avif/.heic/.heif/.tif/.tiff`）、视频（`.mp4/.webm/.mov/.mkv/.avi/.m4v`）、音频（`.mp3/.wav/.m4a/.aac/.flac/.ogg/.opus`）、文本与字幕（`.txt/.md/.markdown/.srt`，≤ 256 KiB / 200,000 字符）、JSON 文档（`.json`）以及表格（`.htable/.csv/.tsv`，≤ 2 MiB、≤ 5,000 行、≤ 100 列）直接拖入 `<ReactFlow>` 画布区域自动创建就绪节点。单文件按松手坐标居中，多文件按最多 3 列网格无重叠排布，整批作为单步 `Cmd/Ctrl+Z` 撤销事务提交。文件夹、`.svg`、损坏表格、空文件及超限文件会被显式拒收并告警；监听收敛在画布区域内，不劫持分屏对话区、弹窗、`AssetsDrawer` 或可填充 `MaterialNode`。
 
 ## 本地存储
 
-项目上传、画布素材导入和旧版索引接口通过 Host 核对本次选中的文件，复制时核对打开文件的身份。选择仅能消费一次，超时或源文件被替换后需要重新选择。粘贴和直接上传媒体字节沿用各自的文件类型与大小限制。转存到资产库时，Workflow 核对项目或独立画布、素材登记与实际媒体格式。
+项目上传、画布素材导入和旧版索引接口通过 Host 核对本次选中的文件，复制时核对打开文件的身份。选择仅能消费一次，超时或源文件被替换后需要重新选择。粘贴和直接上传媒体字节沿用各自的文件类型与大小限制。转存到资产库时，Workflow 核对项目或独立画布、素材登记与实际媒体格式。画布拖入文件时，具备合法原生路径且在白名单内的媒体走零拷贝 `LocalFileDraft`，浏览器无路径文件以及 `.tif/.tiff/.heif` 走魔数校验上传 `POST /omnimux-workflow/api/workspaces/:id/assets/media-bytes`（≤ 100 MiB，零 `blob:` URL 持久化）；表格文件先经 `PUT /omnimux-workflow/api/workspaces/:id/tables/:tableId` 原子落盘再写入缓存与 `TableNode`（失败不生成孤儿节点）。
 
 - `$DSH_HOME/omnimux/workflow/` 保存未绑定画布（`free/<canvasId>/canvas.json`）、执行记录、全局媒体与模板。
 - 绑定画布以项目目录内的 `.omnimux/canvases/<canvasId>.json` 为准。项目和资产索引位于 `.omnimux/`，项目文件保存在 `assets/` 和 `artifacts/` 等目录。分镜表可以引用 Host 全局媒体目录中的抽帧图片，单独复制项目目录可能缺少这些图片。默认项目库为系统视频目录下的 `OmniMux/Projects/`，也支持登记外部项目目录。默认库的 `.external-projects.json` 记录外部目录。

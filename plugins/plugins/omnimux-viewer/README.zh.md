@@ -200,7 +200,9 @@ npm test              # 66 个用例
 
 ## Harness 版本兼容
 
-构建与测试针对**当前唯一完整**的 harness 序列：`next` = `0.1.1-rc.2`。peer 范围现在按代写明预发布分支——本插件是 `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.1-rc.0 <0.1.2-0 || >=0.2.1-rc.3 <0.3.0-0`——因为单写一个宽范围会把 `major.minor.patch` 元组没有带标签比较符的预发布静默排除。第二个分支表示「宿主可以是 0.2.x」，而 0.2.x 的运行时改造已经落地：配置席就是插件自己的 `Config`，由 harness 的设置服务投影；持久读取走会话作用域的服务。两代宿主由同一份源码覆盖。
+当前 `package.json` 的 `peerDependencies` 已覆盖 `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.1-rc.0 <0.1.2-0 || >=0.2.1-rc.3 <0.3.0-0 || >=0.2.2-rc.5 <0.3.0-0 || >=0.2.3-alpha.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0`（包含当前仓库锁定的 DSH `0.3.0-rc.4` 基线）。以下保留原上游 `0.1.x` / `0.2.x` 演进背景说明。
+
+最初针对 `0.1.1-rc.2` 构建与验证时，peer 范围按代写明预发布分支，避免单个宽范围静默排除无标签比较符的预发布版本。`0.2.x` 分支对应配置席迁入插件自身的 `Config` 以及持久读取走会话作用域服务；`0.3.x` 分支扩展支持仓库当前活跃基线。
 
 **不声明支持 `0.1.2-alpha.2`。** 那条序列发布不完整（`@deepseek-ai/dsh-client-runtime` 在该 tag 上没有构建，整体装不上），并且从 `@deepseek-ai/dsh-settings` 移除了 `installSettingsSection` 与 `settingsNamespace`，当时没有 `0.2.1-rc.3` 后来引入的替代机制。声明支持只会让用户拿到 `ERESOLVE` 或运行时崩溃，所以它不在范围内。`.github/workflows/harness-compat.yml` 每周对 `next` 和 `alpha` 两条 tag 重跑类型检查与测试，上游一动就自动开 issue——范围按证据放宽，不靠乐观。
 
@@ -220,3 +222,11 @@ npm test              # 66 个用例
 - **素材详情抽屉（`素材详情`）**：展示客观文件元信息（名称、来源、类型、实测尺寸、所属轮次）与外部打开/下载操作，并基于真实会话 `tool/call`、`tool/result` 记录与生成请求快照按实呈现参数、提示词（支持内联复制）与输入参考图（保持 `object-fit: contain` 无裁切预览），无生成记录时收拢为单行轻提示，不伪造默认值。
 - **定位到对话（`定位到对话`）**：通过 `__omnimuxWorkbench.ensureConversationVisible()` 展开对话列，按素材与轮次关联滚动并脉冲高亮对应消息。
 - **脱敏只读分享页与去重 OG 导出（`导出分享页`）**：自动脱敏令牌与本机路径，仅放行公开 `https://` 资产，去重输出 `og:*` 与 `twitter:*` 元信息（单一规范 `og:image`）并导出零脚本 CSP 静态只读 HTML。云端 `omnimux-gateway` 托管接口仍属规划能力，详见[会话分享与去重 OG 契约](../../docs/contracts/session-share-og-contract.md)。
+
+## 全屏顶层图片预览与就地编辑闭环
+
+`src/media-viewer/FullscreenImagePreview.jsx` 通过 `createPortal(..., document.body)` 挂载顶层预览宿主（`z-index: 2147482500`，非图片 `AttachmentPreviewModal` 同步提层至 `z-index: 2147482400`），避免被对话消息流、左侧导航栏或右侧工作台裁剪遮挡：
+
+- **四大统一入口**：`ViewerCard` 工具卡图片（`display_file` / `read_image`）、聊天纯图片附件（`AttachmentTray`）、对话生图尾卡（`assistant-media-tail`，悬浮「画布」按钮与视频项仍走 `focus: 'split'`）以及「图像生成」Tab 工具栏（`MediaViewerTab`）。
+- **图下快捷工具条**：提供「标注」（Canvas 画笔自由涂鸦与矩形框选、3 色笔刷、撤销/清空，提交前合成到参考图，跨域污点画布自动降级为原图并附归一化坐标提示）与「添加评论」（打点编号评论并同步提示词）。
+- **底部就地编辑与版本对比**：复用 `MediaViewerComposer`（`variant="fullscreen-preview"`，隐藏左侧图像/视频模式轨）与共享 `src/media-viewer/direct-submit.js`（支持 `blob:` 预览图物化提交）；生成结果留在全屏内并通过左侧 1:1 版本缩略图条对比切换，经跨包 `Symbol.for('omnimux.mediaViewer.store')` 同步回会话 `mediaList`。关闭态返回 `null`，零空闲目录请求。

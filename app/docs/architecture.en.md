@@ -105,6 +105,8 @@ When the desktop requests shutdown, the Host queues DSH disposal behind pending 
 
 Normal startup seeds the `omnimux` Profile. Dev uses `~/.omnimux-dev` and port `45120`; production uses `~/.omnimux` and port `44120`. Safe Mode selects disposable home and desktop-state directories and skips product seeding. Leaving Safe Mode restores normal Profile selection; the next normal launch removes the temporary environment.
 
+New profiles inherit the default session permission `workspace-write` from bundled `@deepseek-ai/dsh-base`. `NextProfiles.ensure()` and `create()` run a one-time migration via [`profile-permission.ts`](../dsh-desktop-next/src/profile-permission.ts) (tracked by `desktopNextPermissionDefault: 1`, backed up first through [`recovery.ts`](../dsh-desktop-next/src/recovery.ts)) that rewrites legacy seeded `permission.defaultPreset: danger-full-access` in top-level non-`insert` `cordis.patch.yml` entries and unimported `settings.yaml` files back to `workspace-write`. Custom `presets` tables omitting `workspace-write` are skipped, and explicit user selections of `danger-full-access` after migration are preserved.
+
 ## Maintainer reading
 
 - [Desktop service contract](../dsh-desktop-next/docs/plugin-services.md)
