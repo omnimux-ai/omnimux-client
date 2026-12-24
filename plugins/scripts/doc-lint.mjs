@@ -39,6 +39,8 @@ function inDocScope(file) {
   return /\.md$/i.test(file) && (
     /^(?:(?:app|plugins)\/)?(?:AGENTS|README)(?:\.[^.\/]+)?\.md$/i.test(file)
     || /^(?:(?:app|plugins)\/)?docs\//.test(file)
+    || /^plugins\/(?:plugins|packages)\/[^/]+\/README(?:\.[^./]+)?\.md$/i.test(file)
+    || /^plugins\/presets\/README(?:\.[^./]+)?\.md$/i.test(file)
   )
 }
 
@@ -115,9 +117,9 @@ const VALID_AUTHORITY = ['L0', 'L1', 'L2', 'L3', 'L4']
 const SUBDIR_NAMING_RULES = {
   decisions: /^\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md$/,
   specs: /^(\d{4}-\d{2}-\d{2}-[a-z0-9-]+|README)\.(md|html)$/,
-  evidence: /^(\d{4}-\d{2}-\d{2}-[a-z0-9-]+|README)\.md$/,
+  evidence: /^(?:(\d{4}-\d{2}-\d{2}-[a-z0-9-]+|README)\.md|[a-z0-9-]+\.json)$/,
   logs: /^(\d{4}-\d{2}-\d{2}-[a-z0-9-]+|README)\.md$/,
-  contracts: /^[a-z0-9-]+\.md$/,
+  contracts: /^[a-z0-9-]+\.(md|json)$/,
   references: /^[a-z0-9-]+\.md$/,
   archive: /^(\d{4}-\d{2}-\d{2}-[a-z0-9-]+|README)\.md$/
 }
@@ -296,24 +298,32 @@ function lintDocument(file) {
 
 /**
  * 主执行函数
+ * @param {{ docsRoot?: string, checkCriticalFiles?: boolean }} [options]
  */
-export async function run() {
+export async function run(options = {}) {
+  const isCliDefault = Object.keys(options).length === 0
+  const activeDocsRoot = options.docsRoot ?? docsRoot
+  const checkCritical = options.checkCriticalFiles ?? (options.docsRoot === undefined)
+  errorCount = 0
+  warningCount = 0
   console.log('╔═══════════════════════════════════════════════════════════════╗')
   console.log('║       OmniMux 文档工程实践管理规范 (DocLint) 自动化门禁       ║')
   console.log('╚═══════════════════════════════════════════════════════════════╝\n')
 
-  const allFiles = getAllFiles(docsRoot)
+  const allFiles = getAllFiles(activeDocsRoot)
 
-  console.log(`📁 扫描目录: docs/ (共计发现 ${allFiles.length} 个文档/资源文件)\n`)
+  console.log(`📁 扫描目录: ${path.basename(activeDocsRoot)}/ (共计发现 ${allFiles.length} 个文档/资源文件)\n`)
 
   for (const file of allFiles) {
     lintDocument(file)
   }
 
-  for (const file of criticalFiles) {
-    const fullPath = path.join(repoRoot, file)
-    if (!fs.existsSync(fullPath)) {
-      logError(fullPath, `缺少文档入口: ${file}`)
+  if (checkCritical) {
+    for (const file of criticalFiles) {
+      const fullPath = path.join(repoRoot, file)
+      if (!fs.existsSync(fullPath)) {
+        logError(fullPath, `缺少文档入口: ${file}`)
+      }
     }
   }
 
@@ -324,10 +334,12 @@ export async function run() {
 
   if (errorCount > 0) {
     console.error('DocLint 检查未通过；请处理上述错误，警告仍需单独审阅。')
-    process.exit(1)
+    if (isCliDefault) process.exit(1)
+    return 1
   } else {
     console.log('DocLint 已实现的检查项未发现错误；不代表全部文档符合治理规范，警告仍需单独审阅。')
-    process.exit(0)
+    if (isCliDefault) process.exit(0)
+    return 0
   }
 }
 

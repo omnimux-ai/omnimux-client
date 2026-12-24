@@ -30,6 +30,14 @@ OmniMux 统一社媒运营插件，覆盖 10 大主流平台（TikTok、X、YouT
 - **HTTP 路由**：`GET /omnimux/social/data/capabilities`、`GET /omnimux/social/data/transport-matrix`、`POST /omnimux/social/data/collect-profile`、`POST /omnimux/social/data/collect-post`、`GET /omnimux/social/runtime/sessions`、`POST /omnimux/social/runtime/sessions/release`、`GET /omnimux/social/runtime/diagnostics`、`GET /omnimux/social/progress/stream`、`GET /omnimux/social/progress/tasks`、`POST /omnimux/social/progress/clear`、`POST /omnimux/social/risk/preset`
 - **Agent 工具**：`social_data_collect`（`action: 'capabilities' | 'collect_profile' | 'collect_post' | 'transport_matrix'`）、`social_runtime_manage`（含 `release_sessions`、`diagnostics`）、`social_risk_manage`（含 `apply_preset`）
 
+## 本地自动化引擎与自动运营工作台（`AutoOps`）
+
+`src/automation/` 在本地进程内实现零 LLM 消耗的脚本调度与执行内核，并与 `SocialDispatcher` 的 `createAutomationActions` 同源挂载到 HTTP 路由、Agent 工具与 `omnimuxSocial` Cordis Seam：
+
+- **调度与执行内核**：自建分片定时器 `PlanScheduler`（支持 `daily`、`weekly`、`once`、指定日期与 IANA 时区转换；启动对账清理孤儿任务且不补跑历史积压；连续 3 次整批全败自动熔断暂停）与按设备串行队列 `RunExecutor`（自动重试 0 到 3 次，单次运行人工重跑上限 5 次，超限报 `48000`）。首个内置脚本 `tiktok.warmup`（TikTok 自动养号）覆盖推荐流浏览、关键词视频检索、主页检索与概率互动。
+- **租约隔离与合规边界**：`IosDeviceDriver` 新增 `purpose: 'automation'` 租约，禁止抢占 `ui` 投屏与 `publish` 任务，且持有期间拒绝 Agent 批量操作与切入维护模式。命中验证码或登录拦截（错误码 `20115` / `20133`）立即挂起为 `needs_human_auth` 等待人工接管（绝不绕过验证码）；非英文关键词或评论文本报 `20008`。
+- **双面接口与第 7 页签**：工作台顶栏扩展为 7 页签，在 `内容发布` 与 `数据分析` 之间新增 `自动运营`（含 `脚本库`、`定时计划`、`执行记录` 三子视图、词库弹窗、养号配置抽屉与诊断抽屉）。新增 `/omnimux/social/automation/*` REST 路由与 4 个 Agent 工具（`social_auto_scripts`、`social_auto_plans`、`social_auto_runs`、`social_auto_dicts`，插件总工具数 15），强制执行设备与账号级 `agent_usable=false` 拦截以及非 `dry_run` 操作的 `confirm: true` 守卫。
+
 ## 本地开发与验证
 
 ```bash

@@ -19,6 +19,7 @@ export function mountBotTeamTools(ctx, {
   extraFolders,
   getTeamDir,
   getDataRoots,
+  botMemoryEntryCount,
 } = {}) {
   if (typeof ctx.tools?.register !== 'function') {
     return { definitions: [], close() {} }
@@ -70,6 +71,7 @@ export function mountBotTeamTools(ctx, {
       bot: { type: 'string', description: 'Optional Bot id or exact name to inspect.' },
       include_hidden: { type: 'boolean', description: 'Include hidden Bots when true.' },
     },
+    isConcurrencySafe: () => true,
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: String(value) }],
@@ -94,15 +96,24 @@ export function mountBotTeamTools(ctx, {
         ...filtered.map(b => formatBotLine(b, owner.bot.id, state)),
       ]
       const sections = state.sections ?? []
-      if (sections.length > 0) {
-        lines.push('', `Sections: ${sections.map(s => `"${s.name}" (${s.id})`).join(', ')}`)
-      }
       const rooms = Object.values(state.rooms ?? {}).filter(
         r => roster.isMain(owner.bot.id) || (r.members ?? []).includes(owner.bot.id),
       )
       lines.push('', rooms.length > 0
         ? `Group chats:\n${rooms.map(r => `- "${r.name}" (id: ${r.id})`).join('\n')}`
         : 'Group chats: none.')
+      if (roster.isMain(owner.bot.id) && !(typeof args?.bot === 'string' && args.bot.trim() !== '')) {
+        if (sections.length > 0) {
+          const counts = roster.sectionEntryCounts?.(state) ?? new Map()
+          lines.push('', 'Sidebar sections:')
+          for (const section of sections) {
+            const count = counts.get(section.id) ?? 0
+            lines.push(`- "${section.name}" [${section.id}] — ${count} ${count === 1 ? 'entry' : 'entries'}${count === 0 ? ' (empty)' : ''}`)
+          }
+        }
+      } else if (sections.length > 0) {
+        lines.push('', `Sections: ${sections.map(s => `"${s.name}" (${s.id})`).join(', ')}`)
+      }
       return lines.join('\n')
     },
   })
@@ -113,7 +124,7 @@ export function mountBotTeamTools(ctx, {
     parameters: {
       name: { type: 'string', required: true, description: 'Short display name for the new Bot.' },
       role: { type: 'string', required: true, description: 'Two-to-four character role label.' },
-      instructions: { type: 'string', required: true, description: 'What this Bot is responsible for.' },
+      instructions: { type: 'string', required: true, description: 'What this Bot is responsible for. Keep concise without repeating project AGENTS.md.' },
       brief: { type: 'string', description: 'Optional initial context sent to the new Bot.' },
       model: { type: 'string', description: 'Optional provider/model ref or model id.' },
       effort: { type: 'string', description: 'Optional reasoning effort level.' },
@@ -183,7 +194,7 @@ export function mountBotTeamTools(ctx, {
       bot_id: { type: 'string', description: 'Bot id or exact name to update; omit to update yourself.' },
       name: { type: 'string', description: 'New display name.' },
       role: { type: 'string', description: 'New role label.' },
-      instructions: { type: 'string', description: 'Replacement instructions.' },
+      instructions: { type: 'string', description: 'Replacement instructions. Keep concise without repeating project AGENTS.md.' },
       color: { type: 'string', description: 'Avatar color id.' },
       model: { type: 'string', description: 'New provider/model ref or model id.' },
       effort: { type: 'string', description: 'Thinking level id, or empty string for default.' },
@@ -235,6 +246,10 @@ export function mountBotTeamTools(ctx, {
         })
       }
 
+      const roleBefore = target.role ?? ''
+      const instructionsBefore = target.instructions ?? ''
+      const workDirBefore = target.workDir ?? ''
+
       const updated = await roster.updateBot({
         botId: target.id,
         ...(args.name !== undefined ? { name: args.name } : {}),
@@ -249,7 +264,18 @@ export function mountBotTeamTools(ctx, {
         ...(typeof args.avatar === 'string' && args.avatar.trim() !== '' ? { avatar: args.avatar } : {}),
       }, { actor: owner.bot.id })
 
-      return `Updated ${updated.name} (${updated.id}).`
+      const profileChanged = (updated.role ?? '') !== roleBefore
+        || (updated.instructions ?? '') !== instructionsBefore
+        || (updated.workDir ?? '') !== workDirBefore
+      const canNoteMemory = profileChanged
+        && (target.id === owner.bot.id || target.private !== true)
+        && typeof botMemoryEntryCount === 'function'
+      const memCount = canNoteMemory ? await botMemoryEntryCount(updated.id) : 0
+      const memNote = memCount > 0
+        ? `\nMemory note: ${updated.name} still has ${memCount} private memory ${memCount === 1 ? 'entry' : 'entries'} from before this change; memory tidy will audit them against the new profile.`
+        : ''
+
+      return `Updated ${updated.name} (${updated.id}).${memNote}`
     },
   })
 
@@ -288,6 +314,7 @@ export function mountBotTeamTools(ctx, {
     description: 'Query available provider/model options, local CLI engines, image capability, and reasoning levels.',
     parameters: {
     },
+    isConcurrencySafe: () => true,
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: String(value) }],
@@ -310,12 +337,44 @@ export function mountBotTeamTools(ctx, {
     },
   })
 
+  const deleteSectionTool = defineTool({
+    name: 'omnimux_bot_delete_section',
+    description: 'Main Bot only. Delete one empty sidebar section by its exact id from the Sidebar sections list in omnimux_bot_list. It never moves or deletes entries; use the sidebar menu to ungroup a section that still has entries.',
+    parameters: {
+      section_id: { type: 'string', required: true, description: 'Exact section id in brackets after its name in the Sidebar sections list.' },
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    async execute(args, exec) {
+      const owner = resolveOwner(exec?.agent)
+      if (!owner) throw new BotError('stale', 'Only active team Bot sessions can call omnimux_bot_delete_section.')
+      if (!roster.isMain(owner.bot.id)) {
+        throw new BotError('forbidden', 'Only a Main Bot can delete sidebar sections.')
+      }
+      try {
+        const deleted = await roster.deleteEmptySection(args?.section_id, { actorId: owner.bot.id })
+        return `Deleted empty sidebar section "${deleted.name}" [${deleted.id}].`
+      } catch (error) {
+        if (error?.code === 'SECTION_UNKNOWN') return error.message
+        if (error?.code === 'SECTION_FORBIDDEN') throw new BotError('forbidden', error.message)
+        if (error?.code === 'SECTION_NOT_EMPTY') {
+          const count = error.count ?? roster.sectionEntryCounts?.().get(args?.section_id) ?? 0
+          return `Not deleted: section [${args?.section_id}] still has ${count} ${count === 1 ? 'entry' : 'entries'}. Move its entries out first, or use the sidebar menu's Ungroup section to dissolve it.`
+        }
+        throw error
+      }
+    },
+  })
+
   const entries = [
     { def: listTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
     { def: createTool, when: ({ agent }) => isMainCaller(agent) },
     { def: updateTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
     { def: stopTool, when: ({ agent }) => isMainCaller(agent) },
     { def: listModelsTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
+    { def: deleteSectionTool, when: ({ agent }) => isMainCaller(agent) },
   ]
   const definitions = entries.map(entry => entry.def)
   const disposers = entries.map(entry => registerBotTool(ctx.tools, entry.def, entry.when))

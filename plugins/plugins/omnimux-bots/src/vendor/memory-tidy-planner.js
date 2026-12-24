@@ -3,9 +3,13 @@
 // Apache-2.0 §4(b) modification notice (2026-12-03):
 // - Extracted pure tidy budget selection, draft topic allocation, parseTidy, and planTidyMutations from ds-bot/src/host/memory-tidy.js.
 // - Omitted all node:fs, node:crypto, scheduler timers, and host runtime installTidy wiring (handled in host/memory-tidy.js).
+// Apache-2.0 §4(b) modification notice (2026-12-24):
+// - Synced DS Bot PR #4183 (`f45bf59c9..e818174f1`, commit `be39743d4`): lowered `TIDY_ENTRIES_MIN` from 8 to 4,
+//   added `PROFILE_SHARE_MAX = 2` / `PROFILE_AUDIT_SKIP_MAX = 5_000` / `entryAuditKey`, and added unseen-first `skipKeys` ordering in `selectTidyEntries`.
 //
 // Pure memory tidy planner: selects bounded open/pinned entries and computes draft file mutations
 // without performing filesystem or runtime I/O.
+import { createHash } from 'node:crypto'
 import {
   HEADING,
   MAIN,
@@ -21,8 +25,10 @@ import {
   removeLink,
 } from './memory-entries.js'
 
-export const TIDY_ENTRIES_MIN = 8
+export const TIDY_ENTRIES_MIN = 4
 export const TIDY_SHARE_MAX = 5
+export const PROFILE_SHARE_MAX = 2
+export const PROFILE_AUDIT_SKIP_MAX = 5_000
 export const TIDY_NOTE_MAX = 120
 export const TIDY_ITEMS_SHOWN = 20
 export const TIDY_CHARS_MIN = 4_000
@@ -30,27 +36,39 @@ export const TIDY_CHARS_DEFAULT = 24_000
 export const TIDY_CHARS_MAX = 32_000
 export const PINNED_CONTEXT_MAX = 4_000
 
+export const entryAuditKey = (entry) => {
+  const rawLine = entry?.file?.lines?.[entry.line] ?? entry?.text ?? ''
+  return `${entryId(entry)}:${createHash('sha256').update(String(rawLine)).digest('hex').slice(0, 12)}`
+}
+
 export const isEmptyTopicLines = lines => lines.every(line => line.trim() === '' || HEADING.test(line) || /^>\s/.test(line))
 
 // Prioritizes MEMORY.md first, then largest topics whole so duplicates and contradictions
-// within the same topic stay visible together inside the pass budget.
-export function selectTidyEntries(open, budget) {
-  const main = []
-  const byTopic = new Map()
-  for (const entry of open) {
-    const topic = entry.file.topic
-    if (topic === undefined) main.push(entry)
-    else {
-      let bucket = byTopic.get(topic)
-      if (bucket === undefined) {
-        bucket = []
-        byTopic.set(topic, bucket)
+// within the same topic stay visible together inside the pass budget. When `skipKeys` is
+// supplied (multi-pass profile audits), unseen entries are prioritized first so omitted
+// or modified entries are guaranteed to be inspected on subsequent passes.
+export function selectTidyEntries(open, budget, skipKeys, keyOf = entryAuditKey) {
+  const bucket = (list) => {
+    const main = []
+    const byTopic = new Map()
+    for (const entry of list) {
+      const topic = entry.file.topic
+      if (topic === undefined) main.push(entry)
+      else {
+        let group = byTopic.get(topic)
+        if (group === undefined) {
+          group = []
+          byTopic.set(topic, group)
+        }
+        group.push(entry)
       }
-      bucket.push(entry)
     }
+    const orderedTopics = [...byTopic.values()].sort((a, b) => b.length - a.length)
+    return [...main, ...orderedTopics.flat()]
   }
-  const orderedTopics = [...byTopic.values()].sort((a, b) => b.length - a.length)
-  const ordered = [...main, ...orderedTopics.flat()]
+  const ordered = skipKeys && skipKeys.size > 0
+    ? [...bucket(open.filter(entry => !skipKeys.has(keyOf(entry)))), ...bucket(open.filter(entry => skipKeys.has(keyOf(entry))))]
+    : bucket(open)
   const selected = []
   let used = 0
   for (const entry of ordered) {

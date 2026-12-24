@@ -156,6 +156,11 @@ export function createLedgerService({
   const activeMerges = new Map()
   const importers = new Map()
   const uncertainBooks = new Set()
+  const unpersisted = new WeakSet()
+  const persistedGen = new Map()
+  const bumpPersistedGen = (book) => {
+    persistedGen.set(book, (persistedGen.get(book) ?? 0) + 1)
+  }
   let closed = false
 
   function enqueueWrite(book, write, onFailure, preserveBook = false) {
@@ -401,6 +406,7 @@ export function createLedgerService({
       const imported = importers.get(prefix)?.(book)
       if (imported !== undefined && imported.length > 0) {
         records = imported
+        let importedPersisted = false
         if (canWrite) {
           try {
             mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -412,9 +418,14 @@ export function createLedgerService({
             size = writtenStat?.size ?? -1
             ino = writtenStat?.ino ?? 0
             dev = writtenStat?.dev ?? 0
+            importedPersisted = true
+            bumpPersistedGen(book)
           } catch (error) {
             warn('omnimux-bots: ledger import write failed', error)
           }
+        }
+        if (!importedPersisted) {
+          for (const record of records) unpersisted.add(record)
         }
       }
     }
@@ -458,6 +469,7 @@ export function createLedgerService({
     }
     if (Number.isInteger(entryRecord.seq)) entry.bySeq.set(entryRecord.seq, entryRecord)
     if (entry.view !== undefined) note(entry.view, entryRecord, entry.records.length - 1)
+    unpersisted.add(entryRecord)
     if (!writes()) return entryRecord
 
     let addedBytes = 0
@@ -471,6 +483,8 @@ export function createLedgerService({
       await mkdir(dir, { recursive: true, mode: 0o700 })
       await appendFile(pathOf(book), line, { encoding: 'utf8', mode: 0o600 })
       try { chmodSync(pathOf(book), 0o600) } catch {}
+      unpersisted.delete(entryRecord)
+      bumpPersistedGen(book)
     }, (error) => {
       warn('omnimux-bots: ledger append failed', error)
       if (books.get(book) !== entry) return
@@ -608,6 +622,7 @@ export function createLedgerService({
             roomRowsInOrder(book, entry.records)
             entry.view = undefined
           }
+          bumpPersistedGen(book)
           touch(book, entry)
         }
 
@@ -693,7 +708,10 @@ export function createLedgerService({
     added.sort((a, b) => a.seq - b.seq)
     entry.records = [...added, ...entry.records]
     entry.view = undefined
-    for (const record of added) entry.bySeq.set(record.seq, record)
+    for (const record of added) {
+      entry.bySeq.set(record.seq, record)
+      unpersisted.add(record)
+    }
     if (!writes()) return added.length
 
     const included = new Set(entry.records)
@@ -713,6 +731,8 @@ export function createLedgerService({
       await writeFile(temp, snapshot, { encoding: 'utf8', mode: 0o600 })
       await replaceFile(temp, pathOf(book))
       try { chmodSync(pathOf(book), 0o600) } catch {}
+      for (const record of added) unpersisted.delete(record)
+      bumpPersistedGen(book)
     })
     const current = run.catch((error) => {
       warn('omnimux-bots: ledger prepend failed', error)
@@ -811,6 +831,7 @@ export function createLedgerService({
           throw error
         }
         if ((dropGen.get(book) ?? 0) !== gen) return false
+        bumpPersistedGen(book)
         const records = appendedAfter.length > 0 ? [...merged, ...appendedAfter] : merged
         const nextBytes = Buffer.byteLength(snapshot)
         const live = books.get(book)
@@ -861,6 +882,7 @@ export function createLedgerService({
 
   function drop(book) {
     dropGen.set(book, (dropGen.get(book) ?? 0) + 1)
+    persistedGen.delete(book)
     const prev = books.get(book)
     if (prev !== undefined) {
       books.delete(book)
@@ -989,6 +1011,30 @@ export function createLedgerService({
     mergeRecords,
     flush,
     written: book => lastWrite.get(book) ?? Promise.resolve(),
+    isPersisted: (book, record) => {
+      if (!record || typeof record !== 'object') return false
+      // Known-unpersisted records (in-flight append/prepend, read-only import)
+      // answer from memory without opening the book.
+      if (unpersisted.has(record)) return false
+      if (uncertainBooks.has(book)) return false
+      const entry = open(book)
+      if (entry.readError) return false
+      if (Number.isInteger(record.seq)) return entry.bySeq.get(record.seq) === record
+      return entry.records.includes(record)
+    },
+    // Reuse one `open(book)` result across a single synchronous scan so each
+    // record check is O(1) in memory (`unpersisted` + `bySeq` identity check).
+    persistedSnapshot: (book) => {
+      if (uncertainBooks.has(book)) return () => false
+      const entry = open(book)
+      const usable = !entry.readError
+      return (record) => {
+        if (!usable || !record || typeof record !== 'object' || unpersisted.has(record)) return false
+        if (Number.isInteger(record.seq)) return entry.bySeq.get(record.seq) === record
+        return entry.records.includes(record)
+      }
+    },
+    persistedGen: book => persistedGen.get(book) ?? 0,
     drop,
     deleteBook: drop,
     records: book => open(book).records,

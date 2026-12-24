@@ -32,6 +32,81 @@ export const FOLDER_NOTE_INSTRUCTIONS = [
 ].join('\n')
 
 export const TERMINAL_WORK_STATUSES = new Set(['done', 'failed', 'stopped', 'cancelled'])
+export const HELD_RETRY_MS = Object.freeze([5_000, 15_000, 60_000, 300_000])
+export const HELD_RETRY_MAX_ATTEMPTS = HELD_RETRY_MS.length + 1
+export const HELD_RETRY_MAX_AGE_MS = 15 * 60_000
+
+export const isSwitchingStalled = owner => owner?.stalled === true
+export const isCleanupOnlySwitching = owner => owner?.archiveOnly === true || owner?.orphanOnly === true
+
+/**
+ * Combine base live-activity signals (`running-jobs`, `running-subagents`, `pending-question`,
+ * `pending-view`, `active-goal`) with `coordDb` open wait inspection (`waiting-work`,
+ * `hasDelegatedWorkWait`) while filtering out wedged `room_work` rows with no open waits
+ * and no unread inbox work (#3996, #4000).
+ */
+export function inspectActiveWorkSignals({ agent, baseSignals, coordDb, locateSessionOwner } = {}) {
+  const reasons = [...(Array.isArray(baseSignals?.reasons) ? baseSignals.reasons : [])]
+  let hasLiveActivity = Boolean(baseSignals?.liveActivity ?? baseSignals?.hasLiveActivity)
+  let hasDelegatedWorkWait = false
+  const id = agent?.id ?? agent?.session?.id
+
+  if (id && coordDb && !coordDb.isClosed?.()) {
+    const works = []
+    const seenIds = new Set()
+    const addWork = (w) => {
+      if (w && !seenIds.has(w.workId) && !TERMINAL_WORK_STATUSES.has(w.status)) {
+        seenIds.add(w.workId)
+        works.push(w)
+      }
+    }
+    const owner = locateSessionOwner?.(id)
+    if (owner?.botId !== undefined && owner?.roomId === undefined) {
+      addWork(coordDb.getForegroundWork?.(owner.botId))
+    }
+    addWork(coordDb.getWorkBySessionId?.(id))
+    if (typeof coordDb.listWorks === 'function') {
+      for (const w of coordDb.listWorks({ activeOnly: true, limit: 50 })) {
+        if (w?.sessionId === id) addWork(w)
+      }
+    }
+
+    for (const work of works) {
+      if (typeof coordDb.listWaits === 'function') {
+        const openRequired = coordDb.listWaits({ workId: work.workId, status: 'open', limit: 20 })
+          .filter(w => w.required !== false)
+        if (openRequired.length > 0) {
+          if (!reasons.includes('waiting-work')) reasons.push('waiting-work')
+          hasLiveActivity = true
+          if (openRequired.some(w => w.kind === 'call')) {
+            hasDelegatedWorkWait = true
+            break
+          }
+        }
+      }
+    }
+    if (!reasons.includes('waiting-work') && works.some((work) => {
+      if (work.status !== 'waiting') return false
+      if (work.kind === 'room_work' && typeof coordDb.listWaits === 'function') {
+        const hasOpenWaits = coordDb.listWaits({ workId: work.workId, status: 'open', limit: 1 }).length > 0
+        const hasUnread = typeof coordDb.listInbox === 'function'
+          && coordDb.listInbox(work.workId, { unreadOnly: true, includeNotes: false, limit: 1 }).length > 0
+        if (!hasOpenWaits && !hasUnread) return false
+      }
+      return true
+    })) {
+      reasons.push('waiting-work')
+      hasLiveActivity = true
+    }
+  }
+
+  return {
+    reasons,
+    liveActivity: hasLiveActivity,
+    hasLiveActivity,
+    hasDelegatedWorkWait,
+  }
+}
 
 export function isOverflowFailure(err) {
   if (err?.code === 'CONTEXT_WINDOW_EXCEEDED' || err?.failure?.code === 'CONTEXT_WINDOW_EXCEEDED') return true

@@ -140,7 +140,9 @@ The same record covers successful `read` redirection without an error row, neste
 
 ## Harness compatibility
 
-Built and tested against the newest **coherent** harness train, `next` = `0.1.1-rc.2`. The peer ranges now carry an explicit prerelease branch per generation — this plugin's own is `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.1-rc.0 <0.1.2-0 || >=0.2.1-rc.3 <0.3.0-0` — because a single broad range silently excludes prereleases whose `major.minor.patch` tuple has no tagged comparator. The second branch says the host may be 0.2.x, and the 0.2.x runtime work has since landed: the settings section is the plugin's own `Config` projected by the harness's settings service, and durable reads go through the session-scoped service. Both generations are exercised by the same source.
+Current `package.json` `peerDependencies` cover `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.1-rc.0 <0.1.2-0 || >=0.2.1-rc.3 <0.3.0-0 || >=0.2.2-rc.5 <0.3.0-0 || >=0.2.3-alpha.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0` (including the repository's pinned DSH `0.3.0-rc.4` baseline). Historical background below describes the original upstream `0.1.x` / `0.2.x` transition.
+
+Built and tested originally against `0.1.1-rc.2`, the peer ranges carry an explicit prerelease branch per generation because a single broad range silently excludes prereleases whose `major.minor.patch` tuple has no tagged comparator. The `0.2.x` branch reflects moving settings onto the plugin's own `Config` projected by the harness's settings service and durable reads onto the session-scoped service; the `0.3.x` branch extends support to the active repository baseline.
 
 `0.1.2-alpha.2` is deliberately **not** claimed. That train is published incomplete (`@deepseek-ai/dsh-client-runtime` has no build on it, so it cannot install as a set) and it drops `installSettingsSection` and `settingsNamespace` from `@deepseek-ai/dsh-settings` without the replacement mechanism that `0.2.1-rc.3` later introduced. Claiming support would hand users an `ERESOLVE` or a runtime crash, so it stays outside the range. A scheduled CI job (`.github/workflows/harness-compat.yml`) re-tests against the `next` and `alpha` tags weekly and opens an issue the moment upstream moves — so the range widens on evidence, not optimism.
 
@@ -160,6 +162,14 @@ The right-hand workbench (`MediaViewerTab`) supports switching between single-as
 - **Asset Detail Drawer (`素材详情`)**: Presents factual asset metadata (`Name`, `Source`, `Type`, measured `Dimensions`, `Turn`) alongside external open/download controls and real generation lineage (`Prompt`, `Parameters`, `Input References`) resolved from session `tool/call` / `tool/result` records, exposing `Reuse prompt` (`复用提示词`), inline `Copy prompt` (`复制提示词`), `View in chat` (`定位到对话`), and `Open in canvas` (`在画布查看`) while collapsing unrecorded generation metadata cleanly.
 - **View in Chat (`定位到对话`)**: Restores visibility of the conversation pane via `__omnimuxWorkbench.ensureConversationVisible()`, scrolls the originating turn or media tail card into view, and applies a focus outline pulse.
 - **Sanitized Read-Only Share Export (`导出分享页`)**: Redacts tokens and local OS paths, admits only non-private `https://` asset URLs, emits deduplicated Open Graph (`og:*` / `twitter:*`) metadata with a single canonical `og:image`, and downloads a CSP-hardened read-only HTML archive. Server-side hosted sharing (`omnimux-gateway`) is tracked as planned in [session-share-og-contract.md](../../docs/contracts/session-share-og-contract.md).
+
+## Top-Level Fullscreen Image Preview & In-Place Editing
+
+`src/media-viewer/FullscreenImagePreview.jsx` mounts a top-level preview host via `createPortal(..., document.body)` (`z-index: 2147482500`; non-image `AttachmentPreviewModal` is raised to `z-index: 2147482400`) so previews are never clipped by the conversation scroll container, left navigation rail, or right workbench:
+
+- **Four unified entry points**: `ViewerCard` (`display_file` / `read_image`), pure-image chat attachments (`AttachmentTray`), `assistant-media-tail` generated image cards (keeping the hover **Canvas** button and video items on `focus: 'split'`), and the **Image Generation** tab toolbar (`MediaViewerTab`).
+- **Below-image quick toolbar**: Provides **Annotate** (Canvas freehand brush and rectangle box, 3 colors, undo/clear, composited onto the reference image before submit; tainted cross-origin canvases degrade to the original image with normalized coordinate hints) and **Add comment** (pinned numbered comments synced into the prompt via `MediaViewerStore`).
+- **In-place edit composer & version strip**: Reuses `MediaViewerComposer` (`variant="fullscreen-preview"`, hiding the left image/video mode rail) and shared `src/media-viewer/direct-submit.js` (materializing `blob:` preview URLs for editing submission). Generated results stay inside the fullscreen overlay with a left 1:1 version thumbnail strip and sync back into the session `mediaList` through the cross-package `Symbol.for('omnimux.mediaViewer.store')` store. Closed overlays render `null` with zero idle catalog requests.
 
 ## License
 

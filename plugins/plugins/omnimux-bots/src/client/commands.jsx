@@ -59,14 +59,20 @@ export function useBotCommand(run) {
   }
 }
 
-export function errorKey(code) {
-  if (code === 'busy') return 'busy'
+export function errorKey(code, details) {
+  if (code === 'busy') {
+    if (details?.reason === 'delegated-work-wait') return 'delegatedWorkWait'
+    return 'busy'
+  }
   if (code === 'workspace-not-found') return 'workspaceMissing'
   if (code === 'forbidden') return 'forbidden'
   if (code === 'readonly') return 'readonly'
   if (code === 'conflict') return 'conflict'
   if (code === 'limit') return 'limit'
-  if (code === 'unavailable') return 'unavailable'
+  if (code === 'unavailable') {
+    if (details?.reason === 'observation-aborted') return 'observationAborted'
+    return 'unavailable'
+  }
   if (code === 'memory/empty') return 'memoryEmpty'
   if (code === 'memory/refused') return 'memoryRefused'
   if (code === 'memory/denied') return 'memoryDenied'
@@ -87,8 +93,8 @@ export function errorKey(code) {
   return 'failedAction'
 }
 
-export function CommandError({ t, code, dismiss }) {
-  return code ? <Toast text={t(errorKey(code))} onDone={dismiss} /> : null
+export function CommandError({ t, code, details, dismiss }) {
+  return code ? <Toast text={t(errorKey(code, details))} onDone={dismiss} /> : null
 }
 
 function normalizeWorkspaces(workspaces = []) {
@@ -194,7 +200,7 @@ export function BotFormModal({
     return () => { cancelled = true }
   }, [open, readCatalogs])
 
-  const { busy, error, dismissError, submit } = useBotCommand(async payload => {
+  const { busy, error, errorDetails, dismissError, submit } = useBotCommand(async payload => {
     const res = await run(payload.primary)
     if (payload.setMain) {
       await run(payload.setMain)
@@ -474,6 +480,18 @@ export function BotFormModal({
         />
       </div>
 
+      <div className="omx-bot-field">
+        <label className="omx-bot-field-label" htmlFor={instructionsField}>{t('instructions')}</label>
+        <textarea
+          id={instructionsField}
+          value={instructions}
+          maxLength={32000}
+          placeholder={t('instructionsPlaceholder')}
+          disabled={busy}
+          onChange={event => setInstructions(event.target.value)}
+        />
+      </div>
+
       {!isEdit && <div className="omx-bot-field">
         <label className="omx-bot-field-label" htmlFor={workspaceField}>{t('workspace')}</label>
         <DropdownSelect
@@ -513,18 +531,6 @@ export function BotFormModal({
           )}
         </div>
       </div>}
-
-      <div className="omx-bot-field">
-        <label className="omx-bot-field-label" htmlFor={instructionsField}>{t('instructions')}</label>
-        <textarea
-          id={instructionsField}
-          value={instructions}
-          maxLength={32000}
-          placeholder={t('instructionsPlaceholder')}
-          disabled={busy}
-          onChange={event => setInstructions(event.target.value)}
-        />
-      </div>
 
       {loadingCatalogs && <p className="omx-bot-caption" role="status">{t('catalogsLoading')}</p>}
 
@@ -732,13 +738,13 @@ export function BotFormModal({
         </div>}
       </div>
 
-      <CommandError t={t} code={error} dismiss={dismissError} />
+      <CommandError t={t} code={error} details={errorDetails} dismiss={dismissError} />
     </form>
   </ModalDialog>
 }
 
 export function DeleteBotConfirmModal({ open, bot, run, t, onClose, onDeleted }) {
-  const { busy, error, dismissError, submit } = useBotCommand(run)
+  const { busy, error, errorDetails, dismissError, submit } = useBotCommand(run)
   if (!bot) return null
   return <>
     <ConfirmModal
@@ -754,7 +760,7 @@ export function DeleteBotConfirmModal({ open, bot, run, t, onClose, onDeleted })
         void submit({ action: 'deleteBot', botId: bot.id }, result => onDeleted?.(result))
       }}
     />
-    <CommandError t={t} code={error} dismiss={dismissError} />
+    <CommandError t={t} code={error} details={errorDetails} dismiss={dismissError} />
   </>
 }
 
@@ -763,7 +769,7 @@ export function SectionFormModal({ open = true, mode = 'create', section, run, t
   const formId = useId()
   const [name, setName] = useState(isRename ? (section.name ?? '') : '')
   const [color, setColor] = useState(isRename ? (section.color ?? 'blue') : 'blue')
-  const { busy, error, dismissError, submit } = useBotCommand(run)
+  const { busy, error, errorDetails, dismissError, submit } = useBotCommand(run)
   const canSave = name.trim() !== ''
   const close = () => { if (!busy) onClose() }
 
@@ -817,7 +823,7 @@ export function SectionFormModal({ open = true, mode = 'create', section, run, t
           ))}
         </div>
       </div>
-      <CommandError t={t} code={error} dismiss={dismissError} />
+      <CommandError t={t} code={error} details={errorDetails} dismiss={dismissError} />
     </form>
   </ModalDialog>
 }
@@ -826,7 +832,7 @@ export function CreateDialog({ target, t, hasAnyBot = false, bots = [], rooms = 
   const formId = useId()
   const [name, setName] = useState('')
   const [brief, setBrief] = useState('')
-  const { busy, error, dismissError, submit } = useBotCommand(run)
+  const { busy, error, errorDetails, dismissError, submit } = useBotCommand(run)
 
   if (target?.botId === undefined) {
     return <BotFormModal
@@ -873,7 +879,7 @@ export function CreateDialog({ target, t, hasAnyBot = false, bots = [], rooms = 
         <span className="omx-bot-field-label">{t('brief')}</span>
         <textarea value={brief} maxLength={6000} disabled={busy} onChange={event => setBrief(event.target.value)} />
       </label>
-      <CommandError t={t} code={error} dismiss={dismissError} />
+      <CommandError t={t} code={error} details={errorDetails} dismiss={dismissError} />
     </form>
   </ModalDialog>
 }
@@ -882,6 +888,7 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
   const [loading, setLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [errorCode, setErrorCode] = useState()
+  const [errorDetails, setErrorDetails] = useState()
   const [content, setContent] = useState('')
   const [totalLength, setTotalLength] = useState(0)
   const [hasMore, setHasMore] = useState(false)
@@ -892,6 +899,7 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
     let cancelled = false
     setLoading(true)
     setErrorCode(undefined)
+    setErrorDetails(undefined)
     setContent('')
     setTotalLength(0)
     setHasMore(false)
@@ -903,7 +911,10 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
       setHasMore(Boolean(page.hasMore))
       if (page.status) setStatus(page.status)
     }).catch(cause => {
-      if (!cancelled) setErrorCode(cause?.code ?? 'internal')
+      if (!cancelled) {
+        setErrorCode(cause?.code ?? 'internal')
+        setErrorDetails(cause?.details)
+      }
     }).finally(() => {
       if (!cancelled) setLoading(false)
     })
@@ -914,6 +925,7 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
     if (!task?.id || typeof readTaskReport !== 'function' || loadingMore) return
     setLoadingMore(true)
     setErrorCode(undefined)
+    setErrorDetails(undefined)
     try {
       const page = await readTaskReport(task.id, { botId, offset: content.length, limit: 8000 })
       if (!page) return
@@ -922,6 +934,7 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
       setHasMore(Boolean(page.hasMore))
     } catch (cause) {
       setErrorCode(cause?.code ?? 'internal')
+      setErrorDetails(cause?.details)
     } finally {
       setLoadingMore(false)
     }
@@ -954,7 +967,7 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
         </span>}
       </div>
       {loading && <p className="omx-bot-caption" role="status">{t('reportLoading')}</p>}
-      {errorCode && <p className="omx-task-error" role="alert">{t(errorKey(errorCode))}</p>}
+      {errorCode && <p className="omx-task-error" role="alert">{t(errorKey(errorCode, errorDetails))}</p>}
       {!loading && !errorCode && <pre className="omx-report-pre">{content}</pre>}
     </div>
   </ModalDialog>
@@ -1023,7 +1036,7 @@ export function GroupFormModal({
     return () => { cancelled = true }
   }, [open, readCatalogs])
 
-  const { busy, error, dismissError, submit } = useBotCommand(async payload => {
+  const { busy, error, errorDetails, dismissError, submit } = useBotCommand(async payload => {
     if (isEdit) return updateGroup(room.id, payload)
     return createGroup(payload)
   })
@@ -1271,13 +1284,13 @@ export function GroupFormModal({
         />
       </div>
 
-      <CommandError t={t} code={error} dismiss={dismissError} />
+      <CommandError t={t} code={error} details={errorDetails} dismiss={dismissError} />
     </form>
   </ModalDialog>
 }
 
 export function DeleteGroupConfirmModal({ open, room, deleteGroup, t, onClose, onDeleted }) {
-  const { busy, error, dismissError, submit } = useBotCommand(() => deleteGroup(room.id))
+  const { busy, error, errorDetails, dismissError, submit } = useBotCommand(() => deleteGroup(room.id))
   if (!room) return null
   return <>
     <ConfirmModal
@@ -1293,6 +1306,6 @@ export function DeleteGroupConfirmModal({ open, room, deleteGroup, t, onClose, o
         void submit(undefined, result => onDeleted?.(result))
       }}
     />
-    <CommandError t={t} code={error} dismiss={dismissError} />
+    <CommandError t={t} code={error} details={errorDetails} dismiss={dismissError} />
   </>
 }

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-23T01:57:45.782Z",
+  "updatedAt": "2026-12-24T05:10:33.780Z",
   "topology": {
     "tiers": [
       {
@@ -483,7 +483,7 @@
           },
           {
             "name": "inspirationCatalog",
-            "interfaceDoc": "ctx.get('inspirationCatalog').getItem(id, opts?) / .fetchMedia(keyOrPath, opts?)"
+            "interfaceDoc": "ctx.get('inspirationCatalog').listItems(query?, opts?) / .getItem(id, opts?) / .fetchMedia(keyOrPath, opts?)"
           }
         ],
         "seamsConsumed": [],
@@ -1471,7 +1471,7 @@
           },
           {
             "name": "inspiration_create",
-            "summary": "Create and crawl inspiration from social media URLs (TikTok, Instagram, YouTube, X), download media and trigger AI analysis."
+            "summary": "Create inspiration from social media URLs or localize cloud inspiration items by cloud_id, download media and trigger optional AI analysis."
           },
           {
             "name": "inspiration_update",

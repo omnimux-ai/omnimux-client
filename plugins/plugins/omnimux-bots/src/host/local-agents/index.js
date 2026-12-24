@@ -23,6 +23,7 @@ import {
   ensureProfileDir,
   isLocalAgentRoute as isLocalRouteSyntax,
   signInFor,
+  signedInFor,
   splitProfileRoute,
   validateCustom,
   validateProfile,
@@ -122,6 +123,7 @@ export function installLocalAgents(rt, opts = {}) {
   const homeDir = opts.homeDir ?? homedir()
   const profilesRoot = opts.profilesRoot ?? join(rt.home ?? homeDir, 'cli-profiles')
   const env = opts.env ?? process.env
+  const platform = opts.platform ?? process.platform
   const searchDirsOpt = opts.searchDirs
   const now = typeof opts.now === 'function' ? opts.now : Date.now
   const modelCacheTtlMs = typeof opts.modelCacheTtlMs === 'number' && opts.modelCacheTtlMs > 0
@@ -290,6 +292,7 @@ export function installLocalAgents(rt, opts = {}) {
     onCatalogModelsChanged: (route) => {
       rt.llmBridge?.()?.notifyModelsUpdated?.(route)
     },
+    platform,
     ...(opts.spawnChild ? { spawnChild: opts.spawnChild } : {}),
   })
 
@@ -374,6 +377,7 @@ export function installLocalAgents(rt, opts = {}) {
         profiles: sec.profiles,
         env,
         home: homeDir,
+        platform,
         ...(Array.isArray(searchDirsOpt) ? { searchDirs: searchDirsOpt } : {}),
       })
 
@@ -381,21 +385,25 @@ export function installLocalAgents(rt, opts = {}) {
       const detectedBuiltIn = await mapBounded(builtInEntries, PROBE_CONCURRENCY, async (spec) => {
         const hit = scanRes.found.get(spec.id)
         const prev = probeCache.get(spec.id)
+        const signInSpec = signedInFor(spec, hit?.executable, { platform })
         let version = prev?.version
-        let signedIn = prev?.signedIn ?? null
+        let signedIn = signInSpec !== undefined ? (prev?.signedIn ?? null) : null
         if (probe && hit?.executable) {
           version = await probeVersion(hit.executable, {
             signal,
             runCommand: opts.runCommand ?? runProbeCommand,
           })
-          if (spec.signedIn) {
-            signedIn = await probeSignIn(hit.executable, spec.signedIn, {
+          if (signInSpec) {
+            signedIn = await probeSignIn(hit.executable, signInSpec, {
               extraEnv: spec.env ?? {},
               isolated: false,
               home: homeDir,
+              platform,
               signal,
               runCommand: opts.runCommand ?? runProbeCommand,
             })
+          } else {
+            signedIn = null
           }
           probeCache.set(spec.id, { version, signedIn, probedAt: Date.now() })
         }
@@ -409,7 +417,8 @@ export function installLocalAgents(rt, opts = {}) {
           ...(hit?.executable ? { executable: hit.executable } : {}),
           ...(version ? { version } : {}),
           signedIn,
-          signIn: spec.signIn,
+          signInCheckable: signInSpec !== undefined,
+          signIn: signInFor(spec, hit?.executable, { platform }),
           supportsProfiles: spec.supportsProfiles === true,
         }
       })
@@ -438,13 +447,15 @@ export function installLocalAgents(rt, opts = {}) {
         const baseSpec = ENGINES[prof.baseRoute]
         const hit = scanRes.detectedProfiles.get(prof.route)
         const prev = probeCache.get(prof.route)
-        let signedIn = prev?.signedIn ?? null
-        if (probe && hit?.executable && baseSpec?.signedIn) {
+        const baseSignInSpec = baseSpec ? signedInFor(baseSpec, hit?.executable, { platform }) : undefined
+        let signedIn = baseSignInSpec !== undefined ? (prev?.signedIn ?? null) : null
+        if (probe && hit?.executable && baseSignInSpec) {
           const extra = { [prof.profileEnv]: prof.configDir, ...(prof.env ?? {}) }
-          signedIn = await probeSignIn(hit.executable, baseSpec.signedIn, {
+          signedIn = await probeSignIn(hit.executable, baseSignInSpec, {
             extraEnv: extra,
             isolated: true,
             home: homeDir,
+            platform,
             signal,
             runCommand: opts.runCommand ?? runProbeCommand,
           })
@@ -456,7 +467,10 @@ export function installLocalAgents(rt, opts = {}) {
           available: Boolean(hit?.executable),
           ...(hit?.executable ? { executable: hit.executable } : {}),
           signedIn,
-          signIn: baseSpec ? signInFor(baseSpec, { configDir: prof.configDir, profileEnv: prof.profileEnv }) : '',
+          signInCheckable: baseSignInSpec !== undefined,
+          signIn: baseSpec
+            ? signInFor(baseSpec, { executable: hit?.executable, configDir: prof.configDir, profileEnv: prof.profileEnv, platform })
+            : '',
         }
       })
 
@@ -747,11 +761,17 @@ export function installLocalAgents(rt, opts = {}) {
       const detail = typeof args?.detail === 'string' && args.detail.trim() !== '' ? args.detail.trim() : undefined
       const agent = exec?.agent
       const sessionId = agent?.id ?? agent?.session?.id
+      const decisionCallId = exec?.rootCallId ?? exec?.callId
       if (!sessionId || !isLocalAgentSession(sessionId)) {
         return JSON.stringify({ decision: 'deny', error: 'Not a local CLI Bot session.' })
       }
+      if (exec?.signal?.aborted) {
+        adapter.recordApprovalDecision?.(sessionId, decisionCallId, 'deny')
+        return JSON.stringify({ decision: 'deny', outcome: 'aborted', error: 'Approval request aborted.' })
+      }
       const approval = ctx?.get?.('approval')
       if (!approval || typeof approval.request !== 'function' || !agent?.session) {
+        adapter.recordApprovalDecision?.(sessionId, decisionCallId, 'deny')
         return JSON.stringify({ decision: 'deny', error: 'Approval service is unavailable.' })
       }
       const reason = detail ? `${action}\n${detail}` : action
@@ -759,6 +779,7 @@ export function installLocalAgents(rt, opts = {}) {
         agent,
         toolName: 'omnimux_bot_approve_cli_action',
         ...(exec?.callId !== undefined ? { callId: exec.callId } : {}),
+        ...(exec?.rootCallId !== undefined && exec?.rootCallId !== exec?.callId ? { rootCallId: exec.rootCallId } : {}),
         reason,
         displayReason: {
           en: `Allow local CLI action: ${action}`,
@@ -766,8 +787,10 @@ export function installLocalAgents(rt, opts = {}) {
         },
         ...(exec?.signal ? { signal: exec.signal } : {}),
       })
+      const decision = outcome === 'allowed-once' ? 'allow' : 'deny'
+      adapter.recordApprovalDecision?.(sessionId, decisionCallId, decision)
       return JSON.stringify({
-        decision: outcome === 'allowed-once' ? 'allow' : 'deny',
+        decision,
         outcome,
       })
     },
@@ -783,6 +806,7 @@ export function installLocalAgents(rt, opts = {}) {
     let bot
     let system
     let prompt
+    let promptForRoute
     let signal
     let route
     if (systemOrOpts && typeof systemOrOpts === 'object' && !Array.isArray(systemOrOpts)) {
@@ -790,6 +814,7 @@ export function installLocalAgents(rt, opts = {}) {
       bot = sessionId ? rt.ownerOf?.(sessionId)?.bot : undefined
       system = systemOrOpts.system
       prompt = systemOrOpts.prompt
+      promptForRoute = systemOrOpts.promptForRoute
       signal = systemOrOpts.signal
       route = systemOrOpts.route
     } else {
@@ -797,6 +822,7 @@ export function installLocalAgents(rt, opts = {}) {
       sessionId = tagArg?.sessionId ?? bot?.sessionId
       system = systemOrOpts
       prompt = promptArg
+      promptForRoute = tagArg?.promptForRoute
       signal = tagArg?.signal
       route = tagArg?.route
     }
@@ -811,7 +837,15 @@ export function installLocalAgents(rt, opts = {}) {
     const cwd = (sessionId && rt.ownerOf?.(sessionId)?.bot)
       ? rt.workDirOf?.({ botId: rt.ownerOf(sessionId).bot.id, roomId: rt.ownerOf(sessionId).room?.id })
       : (bot ? rt.workDirOf?.({ botId: bot.id }) : process.cwd())
-    return adapter.ask(sessionId ?? bot?.id, { route: resolvedRoute, cwd, system, prompt, signal, sessionId })
+    return adapter.ask(sessionId ?? bot?.id, {
+      route: resolvedRoute,
+      cwd,
+      system,
+      prompt,
+      ...(typeof promptForRoute === 'function' ? { promptForRoute } : {}),
+      signal,
+      sessionId,
+    })
   }
 
   return Object.freeze({
@@ -843,6 +877,7 @@ export function installLocalAgents(rt, opts = {}) {
     localAgentAsk,
     localAgentCompact: (sessionId, signal) => adapter.compact(sessionId, signal),
     localAgentNote: (sessionId, prompt, signal) => adapter.note(sessionId, prompt, signal),
+    hasWarmLocalAgentSession: sessionId => adapter.hasWarmSession(sessionId),
     notifyLocalAgentToolsChanged: sessionId => adapter.notifyToolsChanged(sessionId),
     forgetLocalAgentSession: async (sessionId) => {
       adapter.forgetSession(sessionId)

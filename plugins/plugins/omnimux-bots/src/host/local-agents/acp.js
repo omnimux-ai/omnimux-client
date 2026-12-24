@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { EventQueue, JsonRpcPeer, wireProcess } from '../../vendor/local-agents/jsonrpc.js'
 import { MCP_SERVER_NAME, acpModeCandidates, isMetaToolCall, sortEfforts } from './engines.js'
@@ -19,6 +20,27 @@ const CONTROL_TIMEOUT_MS = 15_000
 const CANCEL_ACK_TIMEOUT_MS = 3_000
 const CHANGE_KINDS = new Set(['edit', 'delete', 'move', 'execute'])
 const AUTH_ERROR_RE = /not signed in|not logged in|login required|unauthorized|authentication/i
+const AUTH_CODE_RE = /^(?:auth[-_]failed|unauthorized|unauthenticated|authentication[-_]failed|not[-_]logged[-_]in|local[-_]agent[-_]signin)$/i
+const TIMEOUT_ERROR_RE = /timed out|timeout/i
+const EMPTY_MODEL_CATALOG = Symbol('empty model catalog')
+export const DEFAULT_CATALOG_RETRY_DELAYS_MS = Object.freeze([500, 1_500])
+
+function isModelAuthError(error) {
+  const upstream = [error, error?.data, error?.data?.error]
+  return upstream.some(info => AUTH_ERROR_RE.test(String(info?.message ?? info?.detail ?? '')) || AUTH_CODE_RE.test(info?.code ?? ''))
+}
+
+function normalizeCatalogRetryDelays(catalogRetryDelaysMs, catalogRetryDelayMs) {
+  if (Array.isArray(catalogRetryDelaysMs)) {
+    return catalogRetryDelaysMs.map(ms => (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : 0))
+  }
+  if (catalogRetryDelayMs !== undefined) {
+    return [typeof catalogRetryDelayMs === 'number' && Number.isFinite(catalogRetryDelayMs) && catalogRetryDelayMs >= 0 ? catalogRetryDelayMs : 0]
+  }
+  return [...DEFAULT_CATALOG_RETRY_DELAYS_MS]
+}
+
+const openingClosed = name => Object.assign(new Error(`${name} session closed while opening`), { code: 'LOCAL_AGENT_EXIT' })
 const OWN_NAME_RE = new RegExp(`^(?:mcp__${MCP_SERVER_NAME}__|mcp_${MCP_SERVER_NAME}_|${MCP_SERVER_NAME}(?:__|:|/))`, 'i')
 
 let extractedStdioPath
@@ -192,12 +214,13 @@ class AcpWorker {
     this.isProbe = deps.isProbe === true
     this.sessions = new Map()
     this.caps = { mcpMode: undefined, close: false, image: true }
-    this.catalog = deps.sharedCatalog ?? { models: [], updatedAt: 0 }
+    this.catalog = deps.sharedCatalog ?? { models: [], updatedAt: 0, hasModelConfig: false }
     this.writeEpoch = 0
     this.child = undefined
     this.peer = undefined
     this.initPromise = undefined
     this.lastCwd = deps.cwd
+    this.retired = false
   }
 
   invalidateEpoch() {
@@ -341,6 +364,9 @@ class AcpWorker {
     }
     if (sub === 'config_option_update') {
       if (Array.isArray(update.configOptions)) {
+        if (update.configOptions.some(o => o?.category === 'model' || o?.id === 'model')) {
+          this.catalog.hasModelConfig = true
+        }
         const models = normalizeAcpModels(update.configOptions)
         if (models.length > 0) this.catalog.models = models
         const modeOpt = update.configOptions.find(o => o?.category === 'mode' || o?.id === 'mode')
@@ -439,8 +465,11 @@ class AcpWorker {
     resumeOnly = false,
     mcp,
     extraEnv,
+    signal,
   } = {}) {
+    signal?.throwIfAborted?.()
     const peer = await this.ensurePeer(cwd, extraEnv)
+    signal?.throwIfAborted?.()
     const ladder = mcp?.url && mcp?.token
       ? (this.caps.mcpMode === 'http'
         ? ['http', 'stdio', 'none']
@@ -451,31 +480,33 @@ class AcpWorker {
     let resumed = false
     let lastErr
     for (const mcpMode of ladder) {
+      signal?.throwIfAborted?.()
       const mcpServers = this.buildMcpServers(mcpMode, mcp)
       try {
         if (resumeId) {
           try {
-            opened = await peer.request('session/load', { cwd, mcpServers, sessionId: resumeId }, { timeout: INIT_TIMEOUT_MS })
+            opened = await peer.request('session/load', { cwd, mcpServers, sessionId: resumeId }, { timeout: INIT_TIMEOUT_MS, signal })
             opened = { ...(opened ?? {}), sessionId: opened?.sessionId ?? resumeId }
             resumed = true
           } catch (loadErr) {
-            if (resumeOnly) throw loadErr
-            opened = await peer.request('session/new', { cwd, mcpServers }, { timeout: START_TIMEOUT_MS })
+            if (resumeOnly || signal?.aborted) throw loadErr
+            opened = await peer.request('session/new', { cwd, mcpServers }, { timeout: START_TIMEOUT_MS, signal })
             resumed = false
           }
         } else {
-          opened = await peer.request('session/new', { cwd, mcpServers }, { timeout: START_TIMEOUT_MS })
+          opened = await peer.request('session/new', { cwd, mcpServers }, { timeout: START_TIMEOUT_MS, signal })
           resumed = false
         }
         if (mcpMode !== 'none' && mcp?.url) this.caps.mcpMode = mcpMode
         break
       } catch (err) {
         lastErr = err
+        if (signal?.aborted) throw err
         const msg = String(err?.message ?? '')
         if (AUTH_ERROR_RE.test(msg)) {
           throw Object.assign(new Error(msg), { code: 'LOCAL_AGENT_SIGNIN' })
         }
-        if (/timed out/i.test(msg)) throw err
+        if (TIMEOUT_ERROR_RE.test(msg)) throw err
         if (resumeOnly && resumeId) {
           throw Object.assign(new Error(msg || 'ACP session could not load'), { code: 'LOCAL_AGENT_SESSION_LOST' })
         }
@@ -486,6 +517,9 @@ class AcpWorker {
     }
 
     const sessionId = opened.sessionId
+    if (Array.isArray(opened.configOptions) && opened.configOptions.some(o => o?.category === 'model' || o?.id === 'model')) {
+      this.catalog.hasModelConfig = true
+    }
     const normalized = normalizeAcpModels(opened.configOptions, opened.models)
     if (normalized.length > 0) this.catalog.models = normalized
 
@@ -497,10 +531,11 @@ class AcpWorker {
 
     const applyConfigOption = async (configId, value, legacyMethod, legacyParams) => {
       try {
-        await peer.request('session/set_config_option', { sessionId, configId, value }, { timeout: CONTROL_TIMEOUT_MS })
+        await peer.request('session/set_config_option', { sessionId, configId, value }, { timeout: CONTROL_TIMEOUT_MS, signal })
       } catch (err) {
-        if (legacyMethod) {
-          await peer.request(legacyMethod, { sessionId, ...legacyParams }, { timeout: CONTROL_TIMEOUT_MS })
+        if (signal?.aborted) throw err
+        if (legacyMethod && !(configId === 'model' && (this.catalog.hasModelConfig || isModelAuthError(err) || TIMEOUT_ERROR_RE.test(String(err?.message ?? err))))) {
+          await peer.request(legacyMethod, { sessionId, ...legacyParams }, { timeout: CONTROL_TIMEOUT_MS, signal })
         } else {
           throw err
         }
@@ -540,20 +575,39 @@ class AcpWorker {
       }
     }
 
-    if (mode || requiredPreset) {
-      desiredMode = requiredPreset ?? mode
-      strictMode = Boolean(requiredPreset || mode === 'read-only')
-      await holdMode()
-    }
-    if (model && model !== 'default') {
-      try {
-        await applyConfigOption('model', model, 'session/set_model', { modelId: model })
-      } catch (err) {
-        throw Object.assign(new Error(err?.message || `ACP agent refused model ${model}`), { code: 'LOCAL_AGENT_MODEL' })
+    try {
+      if (mode || requiredPreset) {
+        desiredMode = requiredPreset ?? mode
+        strictMode = Boolean(requiredPreset || mode === 'read-only')
+        await holdMode()
       }
-    }
-    if (effort) {
-      await applyConfigOption('thought_level', effort, null, null).catch(() => {})
+      if (model && model !== 'default') {
+        try {
+          await applyConfigOption('model', model, 'session/set_model', { modelId: model })
+        } catch (err) {
+          if (signal?.aborted || this.retired || this.peer === undefined || err?.code === 'LOCAL_AGENT_EXIT') throw err
+          if (isModelAuthError(err)) {
+            throw Object.assign(new Error(err?.message ?? 'Authentication required'), { code: 'LOCAL_AGENT_SIGNIN' })
+          }
+          if (TIMEOUT_ERROR_RE.test(String(err?.message ?? err))) {
+            throw Object.assign(new Error(`${this.spec.name} timed out while switching to model ${model}: ${err?.message ?? err}`), { code: 'LOCAL_AGENT_BUSY' })
+          }
+          const hasModelOption = Array.isArray(opened.configOptions) && opened.configOptions.some(o => o?.category === 'model' || o?.id === 'model')
+          const hasModels = Array.isArray(opened.models?.availableModels) && opened.models.availableModels.length > 0
+          if (!hasModelOption && !hasModels) {
+            throw Object.assign(new Error(`${this.spec.name} model catalog is temporarily unavailable.`), { code: 'LOCAL_AGENT_BUSY', [EMPTY_MODEL_CATALOG]: true })
+          }
+          throw Object.assign(new Error(err?.message || `ACP agent refused model ${model}`), { code: 'LOCAL_AGENT_MODEL' })
+        }
+      }
+      if (effort) {
+        await applyConfigOption('thought_level', effort, null, null).catch(() => {})
+      }
+    } catch (err) {
+      if (this.caps.close && this.peer === peer) {
+        await peer.request('session/close', { sessionId }, { timeout: CONTROL_TIMEOUT_MS }).catch(() => {})
+      }
+      throw err
     }
 
     let priorPromptDone = Promise.resolve()
@@ -565,6 +619,8 @@ class AcpWorker {
       turnActive: false,
       sawOutput: false,
       hasCompact: false,
+      pendingPrompt: undefined,
+      promptTurn: undefined,
       toolCalls: new Map(),
       openToolCalls: new Set(),
       queue,
@@ -579,16 +635,21 @@ class AcpWorker {
           }
         }
       },
-      send: async (promptBlocks) => {
+      send: async (promptBlocks, { onBeforeSend } = {}) => {
         await priorPromptDone
         await holdMode()
         sess.turnActive = true
         sess.sawOutput = false
         sess.modeDrift = undefined
+        const turnState = { cancelled: false }
+        sess.promptTurn = turnState
         let resolvePrompt
         priorPromptDone = new Promise((r) => { resolvePrompt = r })
         try {
-          const res = await peer.request('session/prompt', { sessionId, prompt: promptBlocks }, { timeout: 0 })
+          onBeforeSend?.()
+          const req = peer.request('session/prompt', { sessionId, prompt: promptBlocks }, { timeout: 0 })
+          sess.pendingPrompt = req
+          const res = await req
           sess.turnActive = false
           if (sess.modeDrift) {
             queue.push({ type: 'error', message: `Mode drifted to ${sess.modeDrift}`, code: 'LOCAL_AGENT_MODE' })
@@ -600,6 +661,8 @@ class AcpWorker {
           debug('acp session/prompt failed', err)
           queue.push({ type: 'error', message: err?.message ?? String(err), code: err?.code })
         } finally {
+          if (sess.promptTurn === turnState) sess.promptTurn = undefined
+          sess.pendingPrompt = undefined
           resolvePrompt()
         }
       },
@@ -610,6 +673,7 @@ class AcpWorker {
         await sess.send([{ type: 'text', text: '/compact' }])
       },
       cancel: async () => {
+        if (sess.promptTurn) sess.promptTurn.cancelled = true
         peer.notify('session/cancel', { sessionId })
         await Promise.race([
           priorPromptDone,
@@ -651,6 +715,7 @@ class AcpWorker {
   }
 
   dispose() {
+    this.retired = true
     if (this.child) {
       terminateChild(this.child)
       this.child = undefined
@@ -666,13 +731,19 @@ export class AcpEngine {
     this.spec = spec
     this.executable = executable
     this.deps = deps
-    this.sharedCatalog = { models: [], updatedAt: 0 }
+    this.catalogRetryDelaysMs = normalizeCatalogRetryDelays(deps.catalogRetryDelaysMs, deps.catalogRetryDelayMs)
+    this.sharedCatalog = { models: [], updatedAt: 0, hasModelConfig: false }
     this.workers = new Map()
     this.primary = undefined
+    this.retired = false
   }
 
   listModels() {
     return this.sharedCatalog.models.map(m => ({ ...m }))
+  }
+
+  hasPendingCancel(session) {
+    return session?.pendingPrompt !== undefined && session.promptTurn?.cancelled === true
   }
 
   invalidateEpoch() {
@@ -699,9 +770,42 @@ export class AcpEngine {
     return worker
   }
 
-  open(options = {}) {
-    const worker = this.workerFor(options.cwd, false)
-    return worker.open(options)
+  async open(options = {}) {
+    const canRetry = this.spec.cwdPerProcess === true && options.resumeOnly !== true
+    if (!canRetry) {
+      const worker = this.workerFor(options.cwd, false)
+      return worker.open(options)
+    }
+    const signal = options.signal
+    let activeWorker
+    const abortDedicatedWorker = () => {
+      if (activeWorker !== undefined && !activeWorker.retired) {
+        const key = options.cwd || ''
+        if (this.workers.get(key) === activeWorker) this.workers.delete(key)
+        activeWorker.dispose()
+      }
+    }
+    signal?.addEventListener('abort', abortDedicatedWorker, { once: true })
+    try {
+      for (let attempt = 0; ; attempt += 1) {
+        signal?.throwIfAborted?.()
+        if (this.retired) throw openingClosed(this.spec.name)
+        const worker = this.workerFor(options.cwd, false)
+        activeWorker = worker
+        try {
+          return await worker.open(options)
+        } catch (error) {
+          if (error?.[EMPTY_MODEL_CATALOG] !== true) throw error
+          const key = options.cwd || ''
+          if (this.workers.get(key) === worker) this.workers.delete(key)
+          worker.dispose()
+          if (attempt >= this.catalogRetryDelaysMs.length) throw error
+          await delay(this.catalogRetryDelaysMs[attempt], undefined, { signal })
+        }
+      }
+    } finally {
+      signal?.removeEventListener('abort', abortDedicatedWorker)
+    }
   }
 
   async probeModels(cwd, extraEnv = {}) {
@@ -717,6 +821,7 @@ export class AcpEngine {
   }
 
   dispose() {
+    this.retired = true
     this.primary?.dispose()
     this.primary = undefined
     for (const w of this.workers.values()) w.dispose()

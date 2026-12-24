@@ -2597,3 +2597,49 @@ test('sweepSilentWorks hashes overly long stallKey so stallNotified passes state
   assert.ok(res[0].stallKey.length <= 240)
   assert.equal(typeof stallNotified.get(res[0].stallKey), 'number')
 })
+
+test('scheduler dispatches card-receipt answer rows with exactSeq separately without swallowing adjacent inbox messages', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-exactseq-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createSchedulerHarness(root, {
+    bots: {
+      'bot-a': { id: 'bot-a', name: 'Alpha', sessionId: 'fg-a', tasks: [] },
+    },
+  })
+  t.after(() => h.scheduler.close())
+  const db = h.scheduler.coordDb
+  const work = db.createWork({
+    workId: 'w_exact',
+    workRef: 'W10',
+    botId: 'bot-a',
+    kind: 'task',
+    originKind: 'bot',
+    logicalAddress: 'foreground:bot-a',
+    sessionId: 'fg-a',
+    status: 'idle',
+    title: 'ExactSeq',
+  }).work
+  const reqMsg = db.receiveMessage({
+    workId: work.workId,
+    kind: 'request',
+    senderBotId: 'user',
+    bodyPreview: 'first request',
+    wake: true,
+  }).message
+  const receiptMsg = db.receiveMessage({
+    workId: work.workId,
+    kind: 'answer',
+    senderBotId: 'system',
+    bodyPreview: 'secret approved',
+    payload: { role: 'secret', callId: 'call-secret-1' },
+    wake: true,
+  }).message
+  await h.scheduler.kickScheduler({ workId: work.workId })
+  // Card receipt dispatches separately with exactSeq so the earlier non-receipt message stays unread for the next turn.
+  assert.equal(h.prompts.length, 1)
+  assert.equal(db.getWork(work.workId).meta?.activeDelivery?.exactSeq, receiptMsg.seq)
+  assert.equal(h.scheduler.activeClaims.get('fg-a')?.exactSeq, receiptMsg.seq)
+  assert.match(h.prompts[0].content[0].text, /secret approved/)
+  assert.doesNotMatch(h.prompts[0].content[0].text, /first request/)
+  assert.equal(db.listInbox(work.workId, { unreadOnly: true }).some(row => row.seq === reqMsg.seq), true)
+})

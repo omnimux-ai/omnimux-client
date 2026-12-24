@@ -4,7 +4,7 @@ OmniMux **创作资产库**（v0.2）：一条资产是有名字、类型、描�
 
 - **六类常驻**：角色 / 场景 / 风格包 / 道具 / 知识包 / 自定义（自定义 = 未选分类）。这是**本地**资产类型；
   云端清单的六个分类见下文，两者不是一套
-- **素材物化（2026-08-30）**：导入 copy 进 `$DSH_HOME/omnimux/assets/data/files/<id>/`。用户原文件不删、不改名。删资产记录可回收受管副本。合同：`docs/contracts/project-assets-contract.md`
+- **素材物化（2026-08-30）**：导入 copy 进 `$DSH_HOME/omnimux/assets/data/files/<id>/`。用户原文件不删、不改名。删资产记录可回收受管副本。安全边界详见 [插件安全边界契约](../../docs/contracts/plugin-security-boundaries.md)。
 - **手动入库**时，创建和替换文件均须使用本次选择器或桌面拖放选中的文件。选择限用一次，15 分钟后需重选。文件夹按选择范围逐项检查，含符号链接、硬链接文件或受保护文件时拒绝整批。仅修改描述或创建空资产无需选文件。画布媒体由 Workflow 核对项目和资产登记，生成物按已登记的 ID 提升。
 - **入口**：侧栏「资产库」→ 一级页「+ 添加资产」弹窗。本轮不做导入资产包
 - **产物**：`assets_upload` 仍写入自有 artifacts 区；一级页不再作为主视图
@@ -36,8 +36,8 @@ Workflow 使用 Host 的 `assetImportSources` 记录文件选择并在导入前�
 
 ```sh
 cd <omnimux-client 检出目录>/app
-corepack yarn omnimux:sync omnimux-assets
-corepack yarn omnimux:restart
+corepack yarn omnimux:sync --isolated --wait omnimux-assets
+corepack yarn omnimux:restart dev --wait
 ```
 
 开发：
@@ -56,33 +56,20 @@ npm run build:cloud-catalog   # 重扫本地素材库 → cloud-catalog/ 静态�
 每个逻辑页最多异步读取三个原始分片，保留短尾和完整素材字段。角色维度先筛选再排序。搜索和省略
 `shuffle_seed` 的调用沿用原顺序。
 
-随包目录 `cloud-catalog/`（随插件提交，`package.json` 的 `files` 已列入）：
+随包目录 `cloud-catalog/`（随插件提交，`package.json` 的 `files` 已列入）当前共包含 **6,375 条**内置项（在线目录运行时优先从 Gateway 快照同步），以 `cloud-catalog/manifest.json` 为准：
 
-```
-cloud-catalog/
-├── manifest.json                              # categories / totalAssets / pageSize / sourceRoot
-├── index.json                                 # id → 行（Host 用它解析媒体与收藏到本地）
-├── all/page-NNNN.json                         # 跨分类全量：116 片，2782 条，按导航顺序拼
-├── character/{female,male,lifestyle,business}/page-NNNN.json
-├── scene/{nature,indoor,city,travel,creative,workplace}/page-NNNN.json
-├── prop/object/page-NNNN.json
-├── material/{hook,green-screen,clothing,pet,portrait,graphic-design,illustration,anime,concept-art}/page-NNNN.json
-├── style/{live-action,anime-2d,render-3d,photography,traditional-art,video-tone}/page-NNNN.json
-└── audio/{voiceover,sfx,bgm}/page-NNNN.json
-```
+| 一级分类 | 内置条数 |
+| --- | :---: |
+| 角色 `character` | 423 |
+| 场景 `scene` | 3,396 |
+| 道具 `prop` | 940 |
+| 素材 `material` | 848 |
+| 风格 `style` | 151 |
+| 声音 `audio` | 617 |
 
-## 分类体系（六大一级 + 29 个二级）
+角色数字人支持 **10 维精准筛选**（类型、地区、性别、年龄、体型、姓名、行业、场景、姿势、服装风格），其中「地区 / Region」由 `#1103` 新增。目录分片与结构由 `npm run build:cloud-catalog` 生成，具体子分类与条数直接读取 `cloud-catalog/manifest.json`，本页不再重复维护易过期的静态子分类明细表。
 
-| 一级 | 二级（条数） |
-| --- | --- |
-| 角色 `character` | 女性角色 185 · 男性角色 144 · 生活居家 254 · 职场商务 43（多维归属，见下） |
-| 场景 `scene` | 自然山水 70 · 城市街景 24 · 生活室内 19 · 出行车载 15 · 极境奇观 6 · 商务办公 5 |
-| 道具 `prop` | 实物道具 125 |
-| 素材 `material` | 钩子 705 · 绿幕 150 · 服饰穿搭 128 · 萌宠动物 127 · 人像写真 127 · 平面设计 62 · 概念艺术 44 · 商业插画 33 · 动漫分镜 22 |
-| 风格 `style` | 真人影视 35 · 2D 动漫 35 · 3D 动画 35 · 调性氛围 35 · 胶片摄影 7 · 国风传统 4 |
-| 声音 `audio` | 配音 527 · 背景音 108 · 音效 5 |
-
-全库 2782 条，与各大类分片出自同一次构建。三条重构原则：
+### 随包目录早期分类演进说明（历史构建注记，条数以 `manifest.json` 为准）
 
 - **场景按画面里的地方分，不按采集批次分**。旧的两个架子（`ambience` 场景氛围 14 / `environment` 实景环境
   125）说的是「怎么收来的」，14 条氛围视频和 125 条 Loomi 实景本来是同一类东西——可拍摄的环境。两个批次标签
@@ -199,10 +186,16 @@ omnimux/assets/
 
 ## Agent tools
 
-- `assets_list`：优先 `scope=assets`（可选 `type`）；旧 `mappings` / `mapping_files` / `artifacts` 仍可用
-- `assets_search`：按名称 / 描述 / 标签 / handle 检索
-- `assets_get`：按 id 或 handle 取一条（含描述与当前可见路径）
-- `assets_upload`：上报产物到自有目录；**不会自动变成某类资产**
+本插件共注册 8 个 Agent 工具，完整契约见 [插件 Agent 工具契约清单](../../docs/contracts/plugin-agent-tools-inventory.md)：
+
+- `assets_list`：列出全部或按类目过滤本地资产（优先 `scope=assets`，兼容旧 `mappings` / `mapping_files` / `artifacts`）
+- `assets_search`：检索本地与云端资产（`query` 可省略以支持空词浏览）；支持 `include_cloud`、`sub_category`、`media_type`、`limit`、`offset`、`include_facets` 并返回 `cloud_total` / `cloud_facets`。查询非本地分类（如 `material`）时自动隔离无关本地角色资产并透传 `cloud_error`（例如未登录时的 `needs-omnimux`）
+- `assets_cloud_save`：按公共素材 ID、可选修订和变体核验用途权限并保存至本地库
+- `assets_get`：按 id 或 handle 取一条资产详情与当前可见文件
+- `assets_create`：新建本地创作资产
+- `assets_update`：更新本地资产元数据与文件引用
+- `assets_delete`：删除本地资产记录（受引用守卫保护，永不删除用户原文件）
+- `assets_upload`：上报产物到自有 artifacts 目录；不会自动变成某类资产
 
 引用句：`@角色/林晓`
 

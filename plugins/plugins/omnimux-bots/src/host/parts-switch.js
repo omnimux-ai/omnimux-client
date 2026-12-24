@@ -1,13 +1,20 @@
 import { randomUUID } from 'node:crypto'
 import { pushThreadPart, successorOfMovedPart } from '../vendor/threads.js'
-import { BOTS_SOURCE_KIND, deliverPrompt, textOf } from './delivery.js'
+import { BOTS_SOURCE_KIND, deliverPrompt, serviceOf, textOf } from './delivery.js'
+import { BotError } from './state.js'
 import {
   FOLDER_NOTE_INSTRUCTIONS,
   HANDOFF_NOTE_INSTRUCTIONS,
+  HELD_RETRY_MAX_AGE_MS,
+  HELD_RETRY_MAX_ATTEMPTS,
+  HELD_RETRY_MS,
   TERMINAL_WORK_STATUSES,
   acceptPartialNote,
   estimateTokensSimple,
   findMissingRequiredSections,
+  inspectActiveWorkSignals,
+  isCleanupOnlySwitching,
+  isSwitchingStalled,
   movePendingCardsOnDraft,
   normalizeNoteHeadings,
   serializeMessagesForAux,
@@ -47,6 +54,9 @@ export function createPartsSwitch({
   const freshPartSizes = new Map()
   const noteCooldowns = new Map()
   const activeContextChecks = new Set()
+  const heldFailureStats = new Map()
+  let heldRetryTimer
+  let heldBackInFlight = null
 
 async function draftHandoffNote(agent, signal, { folder = false } = {}) {
   const sess = agent.session
@@ -129,6 +139,25 @@ async function startSwitch(agent, options = {}) {
   const initialRoom = owner.roomId !== undefined ? rt.roomOf?.(owner.roomId) : undefined
   if (!initialBot && !initialRoom) return false
 
+  if (options.manual === true && !options.force) {
+    const coordDb = typeof rt.existingCoordDb === 'function' ? rt.existingCoordDb() : rt.coordDb
+    const signals = inspectActiveWorkSignals({
+      agent,
+      baseSignals: detectActiveWork(agent),
+      coordDb,
+      locateSessionOwner,
+    })
+    if (initialRoom === undefined && signals.hasDelegatedWorkWait
+      && signals.reasons.length === 1 && signals.reasons[0] === 'waiting-work') {
+      throw new BotError('busy', 'Wait for the delegated work to finish before starting a new part', {
+        details: { reason: 'delegated-work-wait' },
+      })
+    }
+    if (signals.hasLiveActivity || (initialRoom !== undefined && rt.roomActive?.(initialRoom.id) === true)) {
+      throw new BotError('busy', 'Wait for the current turn to finish before starting a new part')
+    }
+  }
+
   const job = {
     sessionId: agent.id,
     botId: initialBot?.id,
@@ -177,7 +206,7 @@ async function startSwitch(agent, options = {}) {
       noteCooldowns.set(agent.id, { count, until: Date.now() + cooldown })
       if (job.carry.length > 0) {
         restoreParkedMessages(agent, job.carry.splice(0))
-        if (job.resume && typeof ctx.sessions?.flush === 'function') {
+        if (job.resume && typeof serviceOf(ctx, 'sessions')?.flush === 'function') {
           await deliverPrompt(ctx, {
             sessionId: agent.id,
             requestId: `pause-note:${randomUUID()}`,
@@ -327,7 +356,7 @@ async function startSwitch(agent, options = {}) {
     await commitPartSwitchState((draft) => {
       if (draft.switching) delete draft.switching[agent.id]
     })
-    await ctx.workspaceRegistry?.archiveSession?.(agent.id, { stopActivity: true }).catch(() => {})
+    await serviceOf(ctx, 'workspaceRegistry')?.archiveSession?.(agent.id, { stopActivity: true }).catch(() => {})
     return true
   })()
 
@@ -339,27 +368,86 @@ async function startSwitch(agent, options = {}) {
   }
 }
 
-async function heldBack() {
+async function heldBack({ keys: rawFilterKeys, retryStalled = false } = {}) {
   if (isReadOnly()) return
-  const pendingEntries = Object.entries(rt.state.switching ?? {})
-  if (pendingEntries.length === 0) return
-
-  const completedIds = []
-  for (const [oldId, info] of pendingEntries) {
-    if (!info?.next) {
-      completedIds.push(oldId)
-      continue
-    }
-    await rt.moveSilentNotes?.(oldId, info.next).catch(() => {})
-    await rt.moveSchedules?.(oldId, info.next).catch(() => {})
-    await ctx.workspaceRegistry?.archiveSession?.(oldId, { stopActivity: true }).catch(() => {})
-    completedIds.push(oldId)
+  const filterKeys = rawFilterKeys == null
+    ? undefined
+    : (rawFilterKeys instanceof Set
+        ? rawFilterKeys
+        : new Set(Array.isArray(rawFilterKeys) ? rawFilterKeys : [rawFilterKeys]))
+  if (heldBackInFlight !== null && !retryStalled && filterKeys === undefined) {
+    return heldBackInFlight
   }
-  if (completedIds.length > 0) {
-    await commitPartSwitchState((draft) => {
-      if (!draft.switching) return { __skipSave: true }
-      for (const id of completedIds) delete draft.switching[id]
-    })
+  const run = (async () => {
+    const pendingEntries = Object.entries(rt.state.switching ?? {})
+    if (pendingEntries.length === 0) return
+
+    const registry = serviceOf(ctx, 'workspaceRegistry')
+    const completedIds = []
+    const newlyStalledIds = []
+    let hasRetryableRemaining = false
+
+    for (const [oldId, info] of pendingEntries) {
+      if (filterKeys !== undefined && !filterKeys.has(oldId)) continue
+      if (!retryStalled && isSwitchingStalled(info)) continue
+      if (!info || isCleanupOnlySwitching(info) || !info.next) {
+        if (info?.archiveOnly === true) {
+          await registry?.archiveSession?.(oldId, { stopActivity: true }).catch(() => {})
+        }
+        completedIds.push(oldId)
+        heldFailureStats.delete(oldId)
+        continue
+      }
+      try {
+        await rt.moveSilentNotes?.(oldId, info.next)
+        await rt.moveSchedules?.(oldId, info.next)
+        await registry?.archiveSession?.(oldId, { stopActivity: true })
+        completedIds.push(oldId)
+        heldFailureStats.delete(oldId)
+      } catch (error) {
+        rt.warn?.('omnimux-bots: held part switch cleanup failed for %s: %s', oldId, error)
+        const now = Date.now()
+        const stat = heldFailureStats.get(oldId) ?? { attempts: 0, firstAt: now }
+        stat.attempts += 1
+        heldFailureStats.set(oldId, stat)
+        if (stat.attempts >= HELD_RETRY_MAX_ATTEMPTS || now - stat.firstAt >= HELD_RETRY_MAX_AGE_MS) {
+          newlyStalledIds.push(oldId)
+        } else {
+          hasRetryableRemaining = true
+        }
+      }
+    }
+
+    if (completedIds.length > 0 || newlyStalledIds.length > 0) {
+      await commitPartSwitchState((draft) => {
+        if (!draft.switching) return { __skipSave: true }
+        for (const id of completedIds) delete draft.switching[id]
+        for (const id of newlyStalledIds) {
+          if (draft.switching[id]) draft.switching[id] = { ...draft.switching[id], stalled: true }
+        }
+      })
+    }
+
+    if (hasRetryableRemaining && heldRetryTimer === undefined) {
+      const maxAttempts = Math.max(1, ...[...heldFailureStats.values()].map(s => s.attempts))
+      const delay = HELD_RETRY_MS[Math.min(maxAttempts - 1, HELD_RETRY_MS.length - 1)]
+      heldRetryTimer = setTimeout(() => {
+        heldRetryTimer = undefined
+        void heldBack().catch((error) => {
+          rt.warn?.('omnimux-bots: held part switch retry failed: %s', error)
+        })
+      }, delay)
+      heldRetryTimer.unref?.()
+    }
+  })()
+
+  if (!retryStalled && filterKeys === undefined) {
+    heldBackInFlight = run
+  }
+  try {
+    return await run
+  } finally {
+    if (heldBackInFlight === run) heldBackInFlight = null
   }
 }
 
@@ -383,7 +471,15 @@ async function checkContext(agent) {
     }
     if (activeSwitches.has(agent.id) || agent.status !== 'idle') return
     const isHard = (tokensOf(agent.session) ?? tokens) >= lines.hard || outcome.overflow
-    if (!isHard && detectActiveWork(agent).liveActivity) return
+    if (!isHard && (noteCooldowns.get(agent.id)?.until ?? 0) > Date.now()) return
+    const coordDb = typeof rt.existingCoordDb === 'function' ? rt.existingCoordDb() : rt.coordDb
+    const signals = inspectActiveWorkSignals({
+      agent,
+      baseSignals: detectActiveWork(agent),
+      coordDb,
+      locateSessionOwner,
+    })
+    if (!isHard && signals.liveActivity) return
     await startSwitch(agent, { hard: isHard, ...(outcome.overflow ? { overflow: true } : {}), idle: true })
   } finally {
     activeContextChecks.delete(agent.id)
@@ -412,7 +508,7 @@ async function finishEngineSwitchHandoff({
   await rt.moveSilentNotes?.(oldSessionId, newSessionId).catch(() => {})
   await rt.moveSchedules?.(oldSessionId, newSessionId).catch(() => {})
 
-  const oldSess = ctx.sessions?.get?.(oldSessionId)
+  const oldSess = serviceOf(ctx, 'sessions')?.get?.(oldSessionId)
   const oldTokens = oldSess ? workingSizeOf(oldSess) : undefined
   const lines = oldSess ? await resolveLinesForSession(oldSess).catch(() => undefined) : undefined
   const parts = partsOfThread(bot.id, newSessionId)
@@ -440,7 +536,7 @@ async function finishEngineSwitchHandoff({
     }).catch(err => rt.warn('omnimux-bots: engine switch handoff delivery skipped for %s: %s', newSessionId, err))
   }
 
-  await ctx.workspaceRegistry?.archiveSession?.(oldSessionId, { stopActivity: true }).catch(() => {})
+  await serviceOf(ctx, 'workspaceRegistry')?.archiveSession?.(oldSessionId, { stopActivity: true }).catch(() => {})
   return true
 }
 
@@ -451,6 +547,11 @@ async function finishEngineSwitchHandoff({
   function forgetSwitchSession(sessionId) {
     freshPartSizes.delete(sessionId)
     noteCooldowns.delete(sessionId)
+    heldFailureStats.delete(sessionId)
+    if (heldFailureStats.size === 0 && heldRetryTimer !== undefined) {
+      clearTimeout(heldRetryTimer)
+      heldRetryTimer = undefined
+    }
   }
 
   return {

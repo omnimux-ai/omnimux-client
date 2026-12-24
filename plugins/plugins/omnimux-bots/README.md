@@ -93,7 +93,14 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 ## 本地 CLI 智能体与 MCP 审批桥
 
-`omnimux-bots` 支持以本地 CLI（Claude Code、Codex CLI、22 个内置 ACP CLI 及自定义 `local-acp-<id>`）和隔离 Profile 运行 Bot。插件启动零子进程探测，运行期以 `cleanEnv()` 剥离宿主密钥与 `OMNIMUX_*`/`DSH_*` 环境变量，经回环 Streamable HTTP/stdio MCP（服务名 `omnimux_bots`）复用 `omnimux_bot_*` 工具并通过第 28 号工具 `omnimux_bot_approve_cli_action` 桥接权限审批；用户可经团队设置面板或插件详情页管理本地 CLI 与隔离 Profile。
+`omnimux-bots` 支持以模型 API（Model API）或本地 CLI（Claude Code、Codex CLI、22 个内置 ACP CLI 及自定义 `local-acp-<id>`）和隔离 Profile 运行 Bot。插件启动零子进程探测，运行期以 `cleanEnv()` 剥离宿主密钥与 `OMNIMUX_*`/`DSH_*` 环境变量，经回环 Streamable HTTP/stdio MCP（服务名 `omnimux_bots`）复用 `omnimux_bot_*` 工具并通过 `omnimux_bot_approve_cli_action` 桥接权限审批（附带 `admissionEpoch`、`bindingEpoch` 与请求体超时防护，未确认停止时抑制暖保活）；用户可经团队设置面板或插件详情页管理本地 CLI 与隔离 Profile。
+
+## DS Bot v0.4.15 同步增强
+
+- **只读并发与空分组清理**：为经核验的只读工具（`omnimux_bot_list`、`omnimux_bot_list_models`、`omnimux_bot_task_list`、`omnimux_bot_task_read`、`omnimux_bot_group_read`、`omnimux_bot_read_own_chat`、`omnimux_bot_recall` 及 `show`/`list` 类子动作）启用 `isConcurrencySafe`；主 Bot 可通过 `omnimux_bot_list` 检视空白分组并调用第 29 项工具 `omnimux_bot_delete_section` 按事务安全删除计数为 `0` 的空分组（不影响已有 UI 解组删除语义）。
+- **投递精确序号与异步准入索引**：协调数据库引入 `exactSeq`、`scopedTargetSessionId` 与 `secretWaitTargetOf` 孤儿等待清理；冷会话观测经 `inFlightColdObservations` 单飞合并并将 `SESSION_QUERY_ABORTED` 归类为 `unavailable`；新鲜发送跳过冷扫并通过异步 `send-admissions.jsonl` 持久化准入索引（Host 主线程零同步文件 I/O）。
+- **群账本热点、审批 TOCTOU 与记忆整理**：群账本通过 `persistedSnapshot` 与增量 WeakMap 缓存消除重复全表扫描，错误回合在 `finally` 中释放占用并结算未认领的 `agent/inbox/discarded` 投递；审批与额外目录在异步 I/O 前后复查 `sameGrantContext` 与隐私隔离不变量；记忆模块结合指令与有界脱敏的 `AGENTS.md`（跳过团队仓噪声与跨模型回退噪声）执行多轮整理。
+- **侧栏与新建表单精修**：侧栏行内展示 `bot.role` 短标并采用分组色块托盘；新建 Bot 弹窗按身份、指令、目录与模型分组排列，并将引擎标签统称为「模型 API / Model API」。
 
 ## 验证
 
@@ -103,4 +110,4 @@ corepack pnpm --filter omnimux-bots test
 node ui-demo/bots-projects/build.mjs --verify-vendor
 ```
 
-[实施规格与验收项](../../../specs/bots-projects-demo.spec.md) | [M6 本地 CLI 规格](../../../specs/bots-m6-local-cli.spec.md)
+[实施规格与验收项](../../../specs/bots-projects-demo.spec.md) | [M6 本地 CLI 规格](../../../specs/bots-m6-local-cli.spec.md) | [DS Bot v0.4.15 同步规格](../../../specs/bots-ds-bot-v0.4.15-sync.spec.md)

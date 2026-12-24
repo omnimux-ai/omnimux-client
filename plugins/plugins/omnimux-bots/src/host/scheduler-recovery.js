@@ -9,6 +9,7 @@ import {
   TASK_FOLLOW_UP_DELIVERY_PREFIX,
   queryDeliveryStatus,
   readSessionEvidence,
+  serviceOf,
   wakeSingleQueuedInput,
 } from './delivery.js'
 import { canonicalDir } from './scheduler-infra.js'
@@ -80,13 +81,23 @@ export function createSchedulerRecovery({
   }
 
   function bindActiveDelivery(work, sessionId) {
+    const activeDelivery = work.meta?.activeDelivery && typeof work.meta.activeDelivery === 'object'
+      && work.meta.activeDelivery.idempotencyKey === work.activeDeliveryKey
+      ? work.meta.activeDelivery
+      : undefined
+    const nonConsumingDelivery = activeDelivery?.consumesInbox === false
+    const exactSeq = nonConsumingDelivery ? null : (Number.isInteger(activeDelivery?.exactSeq) ? activeDelivery.exactSeq : null)
     const claimRecord = {
       workId: work.workId,
       claimToken: work.claimToken,
       claimedRevision: work.claimedRevision ?? work.revision,
-      claimedInboxSeq: work.claimedInboxSeq ?? work.lastDeliveredSeq ?? 0,
+      claimedInboxSeq: exactSeq !== null ? (work.lastConsumedSeq ?? 0) : (work.claimedInboxSeq ?? work.lastDeliveredSeq ?? 0),
       deliveryKey: work.activeDeliveryKey,
-      throughSeq: work.lastDeliveredSeq ?? work.claimedInboxSeq ?? 0,
+      throughSeq: nonConsumingDelivery || exactSeq !== null
+        ? 0
+        : (Number.isInteger(activeDelivery?.throughSeq) ? activeDelivery.throughSeq : (work.lastDeliveredSeq ?? work.claimedInboxSeq ?? 0)),
+      exactSeq,
+      ...(activeDelivery?.consumesInbox !== undefined ? { consumesInbox: activeDelivery.consumesInbox === true } : {}),
       logicalAddress: work.logicalAddress,
     }
     activeClaims.set(sessionId, claimRecord)
@@ -172,14 +183,15 @@ export function createSchedulerRecovery({
 
     let resolved
     try {
-      const live = ctx.agents?.get?.(sessionId)
-      resolved = live ? { agent: live } : await ctx.sessionController?.resolveAgent?.(sessionId)
+      const agentsSvc = serviceOf(ctx, 'agents')
+      const live = agentsSvc?.get?.(sessionId)
+      resolved = live ? { agent: live } : await serviceOf(ctx, 'sessionController')?.resolveAgent?.(sessionId)
     } catch (error) {
       resolved = { error }
     }
     if (!current()) return
     const { agent, error } = resolved ?? {}
-    if (!available() || agent?.session?.header?.id !== sessionId || agent !== ctx.agents?.get?.(sessionId)) {
+    if (!available() || agent?.session?.header?.id !== sessionId || agent !== serviceOf(ctx, 'agents')?.get?.(sessionId)) {
       // DSH resolution does not enqueue or wake. Only these resolution failures
       // justify one more attempt, and only after checking the original queue.
       const retryable = available() && ['gateway/internal', 'session/writer-held'].includes(error?.code)
@@ -209,7 +221,7 @@ export function createSchedulerRecovery({
         holdParkedDelivery(work, sessionId)
         return
       }
-      const running = receipt.status === 'running' && agent.status === 'running' && ctx.agents?.get?.(sessionId) === agent
+      const running = receipt.status === 'running' && agent.status === 'running' && serviceOf(ctx, 'agents')?.get?.(sessionId) === agent
       const terminal = receipt.consumed && ['completed', 'failed'].includes(receipt.status)
       if (!running && !terminal && !hasUncertainTools(work, receipt)) {
         holdParkedDelivery(work, sessionId)
@@ -266,9 +278,9 @@ export function createSchedulerRecovery({
     const sessionId = work.pauseDetail?.sessionId ?? work.sessionId
     const unavailable = () => new BotError('unknown-delivery', 'The original queued delivery cannot be resumed safely.')
     if (!sessionId || (!key && !Number.isInteger(activeTurn)) || isStopped() || inputBlocked?.(sessionId)) throw unavailable()
-    const agent = ctx.agents?.get?.(sessionId) ?? (await ctx.sessionController?.resolveAgent?.(sessionId))?.agent
+    const agent = serviceOf(ctx, 'agents')?.get?.(sessionId) ?? (await serviceOf(ctx, 'sessionController')?.resolveAgent?.(sessionId))?.agent
     const proof = await queryDeliveryStatus(ctx, sessionId, key ? { idempotencyKey: key } : { turn: activeTurn }, { dshHome })
-    if (!isCurrentDelivery(work) || !agent || agent !== ctx.agents?.get?.(sessionId) || agent.status !== 'idle' ||
+    if (!isCurrentDelivery(work) || !agent || agent !== serviceOf(ctx, 'agents')?.get?.(sessionId) || agent.status !== 'idle' ||
         inputBlocked?.(sessionId) || hasLiveActivity(sessionId, workId, proof.status === 'queued' ? proof.messageId : undefined) ||
         hasCanonicalWorkspaceConflict(work)) throw unavailable()
     const completed = hasUncertainTools(work, proof) || (proof.consumed && !proof.interruptedTools?.length
@@ -301,11 +313,11 @@ export function createSchedulerRecovery({
   }
 
   function hasNativeActivity(sessionId, expectedQueuedId) {
-    const agent = ctx.agents?.get?.(sessionId)
+    const agent = serviceOf(ctx, 'agents')?.get?.(sessionId)
     const pending = item => !expectedQueuedId || item?.id !== expectedQueuedId
     if (agent?.status === 'running' || agent?.inbox?.nextStep?.some(pending) || agent?.inbox?.nextTurn?.some(pending)
       || waitsForApproval?.(sessionId) === true || runningJobsCount(sessionId) > 0) return true
-    const subagents = ctx.get?.('subagents')
+    const subagents = serviceOf(ctx, 'subagents')
     if (!agent || !subagents?.capacityOf) return false
     try {
       return subagents.capacityOf(agent)?.running > 0
@@ -330,8 +342,10 @@ export function createSchedulerRecovery({
     }
     const claim = activeClaims.get(sessionId)
     const turn = liveTurns.get(sessionId)
-    const agent = ctx.agents?.get?.(sessionId)
-    const session = agent?.session ?? ctx.sessions?.get?.(sessionId)
+    const agentsSvc = serviceOf(ctx, 'agents')
+    const sessionsSvc = serviceOf(ctx, 'sessions')
+    const agent = agentsSvc?.get?.(sessionId)
+    const session = agent?.session ?? sessionsSvc?.get?.(sessionId)
     if (claim && (claim.delivering || claim.workId !== workId || claim.deliveryKey !== key || claim.claimToken !== work.claimToken)) return
     if (turn && (!claim || turn.info?.coordWorkId !== workId || turn.turn !== work.activeTurn
       || (turn.info.idempotencyKey ?? turn.info.rpcId) !== key)) return
@@ -339,11 +353,11 @@ export function createSchedulerRecovery({
     const canCheck = () => isCurrentDelivery(work) && !recoveringSessions.has(sessionId)
       && activeClaims.get(sessionId) === claim && liveTurns.get(sessionId) === turn
       && activeWorkClaims.get(workId) === (claim ? sessionId : undefined)
-      && ctx.agents?.get?.(sessionId) === agent && (!agent || agent.status === 'idle')
-      && (agent?.session ?? ctx.sessions?.get?.(sessionId)) === session
+      && agentsSvc?.get?.(sessionId) === agent && (!agent || agent.status === 'idle')
+      && (agent?.session ?? sessionsSvc?.get?.(sessionId)) === session
       && !isTaskFinishing?.(sessionId) && !hasNativeActivity(sessionId)
       && (detachedReply || (!inputBlocked?.(sessionId)
-        && (resolveLogicalSession?.(work.logicalAddress) ?? sessionId) === sessionId))
+        && (resolveLogicalSession?.(work.logicalAddress) || sessionId) === sessionId))
     if (!canCheck()) return
     const check = { requested: false }
     let retryAfterTimeout = false
@@ -531,7 +545,7 @@ export function createSchedulerRecovery({
     // 3. Repair stale barriers before reconciling interrupted owners with their cold logs.
     coordDb.reconcileOrphanWaits()
     const liveTaskSessions = new Set()
-    for (const agent of ctx.agents?.list?.() ?? []) {
+    for (const agent of serviceOf(ctx, 'agents')?.list?.() ?? []) {
       if (agent?.status === 'running' && agent.id) liveTaskSessions.add(agent.id)
     }
 
@@ -816,15 +830,15 @@ export function createSchedulerRecovery({
 
     if (typeof sessionId === 'string' && sessionId !== '') {
       strippedEmptyTurns.delete(sessionId)
-      const jobsSvc = ctx.get?.('jobs')
+      const jobsSvc = serviceOf(ctx, 'jobs')
       if (typeof jobsSvc?.list === 'function' && typeof jobsSvc?.kill === 'function') {
         for (const job of jobsSvc.list(sessionId) ?? []) {
           try { jobsSvc.kill(job.id, sessionId, reason) } catch {}
         }
       }
-      const agent = ctx.agents?.get?.(sessionId)
-        ?? (typeof ctx.sessionController?.resolveAgent === 'function'
-          ? (await ctx.sessionController.resolveAgent(sessionId).catch(() => undefined))?.agent
+      const agent = serviceOf(ctx, 'agents')?.get?.(sessionId)
+        ?? (typeof serviceOf(ctx, 'sessionController')?.resolveAgent === 'function'
+          ? (await serviceOf(ctx, 'sessionController').resolveAgent(sessionId).catch(() => undefined))?.agent
           : undefined)
       if (agent) {
         if (agent.status === 'running') {

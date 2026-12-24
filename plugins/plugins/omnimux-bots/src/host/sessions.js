@@ -1,11 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { serviceOf } from './delivery.js'
 import { isFolder } from './folders.js'
 import { BotError } from './state.js'
 
 const NATIVE_DELIVERY_TIMEOUT_MS = 15_000
 
+const nonEmptySessionId = sessionId => typeof sessionId === 'string' && sessionId !== ''
+
 export function assertSession(header, sessionId, { allowSeeded = false } = {}) {
-  if (header?.id !== sessionId || header.origin === 'subagent' || (!allowSeeded && header.isSeeded)) {
+  if (!nonEmptySessionId(sessionId) || header?.id !== sessionId || header.origin === 'subagent' || (!allowSeeded && header.isSeeded)) {
     throw new BotError('unavailable', 'The native Bot session identity could not be verified.')
   }
 }
@@ -13,16 +16,18 @@ export function assertSession(header, sessionId, { allowSeeded = false } = {}) {
 // The pinned controller returns synchronously. An unattached session has
 // no running turn to cancel, even when its inbox still exists on disk.
 export async function cancelNativeSession(ctx, sessionId) {
+  if (!nonEmptySessionId(sessionId)) return
   try {
-    await ctx.sessionController.cancel({ sessionId })
+    await serviceOf(ctx, 'sessionController')?.cancel({ sessionId })
   } catch (error) {
     if (error?.code !== 'session/not-found') throw error
   }
 }
 
 export async function observe(ctx, sessionId, signal, projectionMode = 'none') {
+  if (!nonEmptySessionId(sessionId)) return undefined
   try {
-    return await ctx.sessionQuery.observeSession(sessionId, { projectionMode, signal })
+    return await serviceOf(ctx, 'sessionQuery')?.observeSession(sessionId, { projectionMode, signal })
   } catch (cause) {
     if (cause?.code === 'SESSION_QUERY_SESSION_NOT_FOUND') return undefined
     throw cause
@@ -31,6 +36,9 @@ export async function observe(ctx, sessionId, signal, projectionMode = 'none') {
 
 /** Read the pinned driver's inbox projection without attaching a cold Agent. */
 export async function hasPendingNativeInput(ctx, sessionId, signal, { allowSeeded = false } = {}) {
+  if (!nonEmptySessionId(sessionId)) {
+    throw new BotError('unavailable', 'The native Bot session identity could not be verified.')
+  }
   const observed = await observe(ctx, sessionId, signal, 'all')
   try {
     assertSession(observed?.header, sessionId, { allowSeeded })
@@ -45,8 +53,9 @@ export async function hasPendingNativeInput(ctx, sessionId, signal, { allowSeede
 }
 
 export async function resolveWorkspace(ctx, workspaceId) {
-  const workspace = ctx.workspaceRegistry.get(workspaceId)
-  if (!workspace || await workspace.status() !== 'ok' || ctx.workspaceRegistry.get(workspaceId) !== workspace) {
+  const registry = serviceOf(ctx, 'workspaceRegistry')
+  const workspace = registry?.get(workspaceId)
+  if (!workspace || await workspace.status() !== 'ok' || registry.get(workspaceId) !== workspace) {
     throw new BotError('workspace-not-found', 'The selected workspace directory is unavailable.')
   }
   return workspace
@@ -54,7 +63,7 @@ export async function resolveWorkspace(ctx, workspaceId) {
 
 /** A false barrier means no persistence listener acknowledged the write. */
 export async function flushNativeSession(ctx, session) {
-  if (!await ctx.sessions.flush(session)) {
+  if (!await serviceOf(ctx, 'sessions')?.flush(session)) {
     throw new BotError('unavailable', 'The Bot session could not be flushed to storage.')
   }
 }
@@ -65,8 +74,11 @@ export async function flushNativeSession(ctx, session) {
 const pendingAttachments = new WeakMap()
 
 export async function resolveSessionAgent(ctx, sessionId, isCurrent) {
-  const controller = ctx.sessionController
-  if (ctx.agents?.get?.(sessionId)) return controller.resolveAgent(sessionId)
+  if (!nonEmptySessionId(sessionId)) {
+    throw new BotError('unavailable', 'The native Bot session identity could not be verified.')
+  }
+  const controller = serviceOf(ctx, 'sessionController')
+  if (serviceOf(ctx, 'agents')?.get?.(sessionId)) return controller.resolveAgent(sessionId)
   let pending = pendingAttachments.get(ctx)
   const previous = pending?.get(sessionId)
   if (previous && !previous()) {
@@ -107,6 +119,9 @@ export async function waitForSignal(signal, run, disposeLate) {
 }
 
 export async function provisionSession(ctx, { sessionId, workspaceId, cwd: explicitCwd, title, agentPreset, allowSeeded = false }, signal) {
+  if (!nonEmptySessionId(sessionId)) {
+    throw new BotError('unavailable', 'The native Bot session identity could not be verified.')
+  }
   // Only reads and attachment are interruptible here. Keep native creation
   // serialized so a retry cannot provision the same reservation twice.
   let targetPath = explicitCwd
@@ -121,6 +136,9 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
   } else {
     throw new BotError('workspace-not-found', 'A workspace or working directory is required.')
   }
+  const controller = serviceOf(ctx, 'sessionController')
+  const registry = serviceOf(ctx, 'workspaceRegistry')
+  const sessionsSvc = serviceOf(ctx, 'sessions')
   let alreadyTitled = false
   // The reservation predates the native write. A cold exact-ID read lets a retry
   // recover a partial create without asking create() to reuse a blank Session.
@@ -151,10 +169,10 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
     signal?.throwIfAborted()
     // A working directory gives the Agent its project context without enrolling
     // it as a candidate for native Workspace blank-session reuse.
-    if (workspaceId !== undefined && ctx.workspaceRegistry.get(workspaceId) !== workspace) {
+    if (workspaceId !== undefined && registry?.get(workspaceId) !== workspace) {
       throw new BotError('workspace-not-found', 'The selected workspace directory is unavailable.')
     }
-    const created = await ctx.sessionController.create({
+    const created = await controller.create({
       sessionId,
       cwd: targetPath,
       ...(agentPreset ? { agentPreset } : {}),
@@ -163,16 +181,17 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
       throw new BotError('conflict', 'The native host returned an unexpected Bot session identity.')
     }
   }
-  const session = ctx.sessions.get(sessionId)
+  const session = sessionsSvc?.get(sessionId)
   assertSession(session?.header, sessionId, { allowSeeded })
   if (session.header.cwd !== targetPath) {
     throw new BotError('conflict', 'The Bot session directory could not be verified.')
   }
-  if (!alreadyTitled) await ctx.sessionController.rename({ sessionId, title })
+  if (!alreadyTitled) await controller.rename({ sessionId, title })
   await flushNativeSession(ctx, session)
 }
 
-function hasMatchingAdmission(observed, cutoff, requestId, text, sourceKinds) {
+function hasMatchingAdmission(observed, cutoff, requestIds, text, sourceKinds) {
+  const wanted = requestIds instanceof Set ? requestIds : new Set([requestIds])
   const seen = new Set()
   for (let i = 0; i < cutoff; i++) {
     const event = observed.events[i]
@@ -181,7 +200,7 @@ function hasMatchingAdmission(observed, cutoff, requestId, text, sourceKinds) {
     for (const message of messages) {
       if (seen.has(message.id)) continue
       seen.add(message.id)
-      if (i < observed.inheritedEventCount || !sourceKinds.includes(message?.source?.kind) || message?.source?.rpcId !== requestId) continue
+      if (i < observed.inheritedEventCount || !sourceKinds.includes(message?.source?.kind) || !wanted.has(message?.source?.rpcId)) continue
       const [part] = message.content
       return message.content.length === 1 && part.type === 'text' && part.text === text
     }
@@ -190,7 +209,9 @@ function hasMatchingAdmission(observed, cutoff, requestId, text, sourceKinds) {
 }
 
 /** Recover first acceptance of one operation from its original native Session. */
-async function findAdmission(ctx, sessionId, requestId, text, signal, { allowSeeded, sourceKinds }) {
+async function findAdmission(ctx, sessionId, requestId, text, signal, { allowSeeded, sourceKinds, aliasRequestIds }) {
+  if (!nonEmptySessionId(sessionId)) return false
+  const requestIds = new Set([requestId, ...(Array.isArray(aliasRequestIds) ? aliasRequestIds : [])].filter(Boolean))
   const observed = await waitForSignal(signal, () => observe(ctx, sessionId, signal), result => result?.[Symbol.dispose]())
   if (!observed) return false
   let session
@@ -198,11 +219,11 @@ async function findAdmission(ctx, sessionId, requestId, text, signal, { allowSee
     signal.throwIfAborted()
     assertSession(observed.header, sessionId, { allowSeeded })
     const live = observed.source === 'live'
-    session = live ? ctx.sessions.get(sessionId) : undefined
+    session = live ? serviceOf(ctx, 'sessions')?.get(sessionId) : undefined
     // Do not flush a replacement instance for proof read from the old writer.
     if (live && session?.header !== observed.header) return false
     const cutoff = live ? observed.events.length : observed.persistedEventCount
-    if (!Number.isSafeInteger(cutoff) || !hasMatchingAdmission(observed, cutoff, requestId, text, sourceKinds)) return false
+    if (!Number.isSafeInteger(cutoff) || !hasMatchingAdmission(observed, cutoff, requestIds, text, sourceKinds)) return false
   } finally {
     observed[Symbol.dispose]()
   }
@@ -248,9 +269,12 @@ async function admitNative(ctx, current, run) {
 
 /** Native acceptance and durable acknowledgement are separate operations. */
 export async function deliver(ctx, {
-  sessionId, requestId, text, recover, allowSeeded = false, sourceKinds = ['user'], admit,
+  sessionId, requestId, aliasRequestIds, text, recover, allowSeeded = false, sourceKinds = ['user'], admit,
   timeoutMs = NATIVE_DELIVERY_TIMEOUT_MS,
 }) {
+  if (!nonEmptySessionId(sessionId)) {
+    throw new BotError('unknown-delivery', 'The original Bot session has no verified delivery acknowledgement.')
+  }
   // A client disconnect cannot cancel a reserved delivery. Bound the native
   // waiting stages together, leaving a timed-out request for receipt recovery.
   const controller = new AbortController()
@@ -258,13 +282,13 @@ export async function deliver(ctx, {
   const timeout = timeoutMs === null ? undefined : setTimeout(() => controller.abort(
     new DOMException('The native Bot delivery was not confirmed before the deadline.', 'TimeoutError'),
   ), timeoutMs)
-  const evidence = { allowSeeded, sourceKinds }
+  const evidence = { allowSeeded, sourceKinds, aliasRequestIds }
   try {
     if (!recover) {
       try {
         const submit = () => {
           if (admit) return admit(signal)
-          return ctx.sessionController.prompt({
+          return serviceOf(ctx, 'sessionController').prompt({
             sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }],
           }, signal)
         }

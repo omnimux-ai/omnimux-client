@@ -444,3 +444,74 @@ test('durable room append rolls back a short write or failed fsync before retryi
     await reopened.close()
   }
 })
+
+test('ledger.persistedSnapshot opens once and verifies records in O(1) while rejecting unpersisted, non-member, and uncertain rows', async t => {
+  const dshHome = mkdtempSync(join(tmpdir(), 'omx-ledger-snap-'))
+  t.after(() => rmSync(dshHome, { recursive: true, force: true }))
+
+  let readOnly = false
+  let roChecks = 0
+  const ledger = createLedgerService({
+    dshHome,
+    isReadOnly: () => {
+      roChecks += 1
+      return readOnly
+    },
+  })
+  t.after(() => ledger.close())
+
+  const book = 'group-snap'
+  const confirmed = []
+  for (let i = 1; i <= 200; i += 1) {
+    confirmed.push(ledger.append(book, { seq: i, text: `row-${i}` }))
+  }
+  await ledger.flush(book)
+  const genAfterFlush = ledger.persistedGen(book)
+  assert.ok(genAfterFlush >= 200)
+
+  const pending = ledger.append(book, { seq: 201, text: 'in-flight' })
+  roChecks = 0
+  assert.equal(ledger.isPersisted(book, pending), false, 'known-unpersisted record short-circuits without open(book)')
+  assert.equal(roChecks, 0)
+
+  const beforeWrite = ledger.persistedSnapshot(book)
+  assert.equal(roChecks, 1, 'persistedSnapshot opens book once')
+  assert.equal(confirmed.every(rec => beforeWrite(rec)), true)
+  assert.equal(beforeWrite(pending), false)
+  assert.equal(beforeWrite({ seq: 1, text: 'row-1' }), false, 'same seq with different object identity is rejected')
+  assert.equal(beforeWrite(null), false)
+  assert.equal(beforeWrite({ text: 'no-seq' }), false)
+  assert.equal(roChecks, 1, 'per-record checks must not re-open the book')
+
+  await ledger.flush(book)
+  assert.ok(ledger.persistedGen(book) > genAfterFlush)
+  const afterWrite = ledger.persistedSnapshot(book)
+  assert.equal(afterWrite(pending), true)
+
+  // Read-only importer records stay unpersisted until written to disk.
+  readOnly = true
+  ledger.importer('pair-', () => [{ seq: 1, text: 'imported-ro' }])
+  const importedEntry = ledger.open('pair-ro')
+  const roSnap = ledger.persistedSnapshot('pair-ro')
+  assert.equal(roSnap(importedEntry.records[0]), false)
+
+  // Failed tail repair marks book uncertain so persistedSnapshot returns false.
+  readOnly = false
+  const tornBook = 'group-snap-uncertain'
+  mkdirSync(ledger.dir, { recursive: true })
+  writeFileSync(ledger.pathOf(tornBook), `${JSON.stringify({ seq: 1, text: 'ok' })}\n{"seq":2`)
+  t.mock.method(fs, 'fsyncSync', () => {
+    throw Object.assign(new Error('disk error'), { code: 'EIO' })
+  })
+  try {
+    ledger.records(tornBook)
+  } finally {
+    t.mock.restoreAll()
+  }
+  const uncertainSnap = ledger.persistedSnapshot(tornBook)
+  assert.equal(uncertainSnap({ seq: 1, text: 'ok' }), false)
+
+  await ledger.drop(book)
+  await ledger.flush()
+  assert.equal(ledger.persistedGen(book), 0)
+})

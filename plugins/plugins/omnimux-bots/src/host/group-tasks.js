@@ -430,6 +430,7 @@ export function createGroupTasksService(ctx, {
       bot: { type: 'string', description: 'Target member id or name when admin cancels a member task.' },
       group: { type: 'string', description: 'Optional group id or name; must match your current group session.' },
     },
+    isConcurrencySafe: args => args?.action === 'show',
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: String(value) }],
@@ -472,6 +473,7 @@ export function createGroupTasksService(ctx, {
       id: { type: 'string', description: 'To-do id or prefix for check or remove.' },
       done: { type: 'boolean', description: 'Completion state for check (defaults to true).' },
     },
+    isConcurrencySafe: args => args?.action === 'list',
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: String(value) }],

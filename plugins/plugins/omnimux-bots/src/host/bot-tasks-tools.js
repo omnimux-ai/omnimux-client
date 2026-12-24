@@ -135,6 +135,7 @@ export function createBotTaskTools({
     description: 'List active and recent background tasks in this chat with id, title, status, and start timestamp.',
     parameters: {
     },
+    isConcurrencySafe: () => true,
     output: textOutput,
     async execute(_args, exec) {
       if (isTaskCaller(exec?.agent)) {
@@ -158,6 +159,7 @@ export function createBotTaskTools({
       offset: { type: 'number', description: 'Optional character offset (default 0).' },
       limit: { type: 'number', description: 'Optional max characters per page (default 8000, max 16000).' },
     },
+    isConcurrencySafe: () => true,
     output: textOutput,
     async execute(args, exec) {
       if (isTaskCaller(exec?.agent)) {

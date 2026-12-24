@@ -5,6 +5,7 @@ import {
   headOf,
   isContextOnlySource,
   isWakingMessage,
+  serviceOf,
   textOf,
 } from './delivery.js'
 import {
@@ -171,19 +172,27 @@ export function createSchedulerEvents({
       if (!isStopped()) {
         const currentTurn = turnEntry?.turn
         if (src?.coordWorkId && Number.isInteger(src.coordNoteSeq)) {
-          try { coordDb.ackInboxSeq(src.coordWorkId, src.coordNoteSeq, { turn: currentTurn }) } catch {}
+          try { coordDb.ackInboxSeq(src.coordWorkId, src.coordNoteSeq, { turn: currentTurn }) } catch (err) {
+            ctx?.logger?.warn?.('omnimux-bots: failed to ack coordNoteSeq', err)
+          }
         }
         if (src?.coordWorkId && Number.isInteger(src.coordExactSeq)) {
-          try { coordDb.ackInboxSeq(src.coordWorkId, src.coordExactSeq, { turn: currentTurn }) } catch {}
+          try { coordDb.ackInboxSeq(src.coordWorkId, src.coordExactSeq, { turn: currentTurn }) } catch (err) {
+            ctx?.logger?.warn?.('omnimux-bots: failed to ack coordExactSeq', err)
+          }
         }
         if (src?.coordWorkId && Array.isArray(src.coordDeliveredSeqs)) {
           for (const seq of src.coordDeliveredSeqs) {
             if (Number.isInteger(seq)) {
-              try { coordDb.ackInboxSeq(src.coordWorkId, seq, { turn: currentTurn }) } catch {}
+              try { coordDb.ackInboxSeq(src.coordWorkId, seq, { turn: currentTurn }) } catch (err) {
+                ctx?.logger?.warn?.('omnimux-bots: failed to ack delivered seq', err)
+              }
             }
           }
         } else if (src?.coordWorkId && Number.isInteger(src.coordThroughSeq) && src.coordThroughSeq > 0) {
-          try { coordDb.ackInbox(src.coordWorkId, src.coordThroughSeq, { turn: currentTurn }) } catch {}
+          try { coordDb.ackInbox(src.coordWorkId, src.coordThroughSeq, { turn: currentTurn, includeNotes: false }) } catch (err) {
+            ctx?.logger?.warn?.('omnimux-bots: failed to ack coordThroughSeq', err)
+          }
         }
       }
       const pendingAck = pendingFallbackNoteAcks.get(sessionId)
@@ -207,7 +216,7 @@ export function createSchedulerEvents({
     if (event.type === 'turn/end') {
       const turnEntry = liveTurns.get(sessionId)
       const eventTurn = event.data?.turn
-      const currentSession = ctx.sessions?.get?.(sessionId)
+      const currentSession = serviceOf(ctx, 'sessions')?.get?.(sessionId)
       if (currentSession && currentSession !== session) return
       // Receipt recovery can already have dispatched a newer revision. Do
       // not remove its claim, tool state or deferred acknowledgements.
@@ -268,7 +277,7 @@ export function createSchedulerEvents({
         || (active.deliveryKey && turnEntry?.info?.idempotencyKey === active.deliveryKey)
         || (turnEntry?.info === undefined && ((turnEntry?.texts?.length ?? 0) > 0 || (turnEntry?.tools.count ?? 0) > 0)),
       )
-      const liveAgent = ctx.agents?.get?.(sessionId)
+      const liveAgent = serviceOf(ctx, 'agents')?.get?.(sessionId)
       const activeMsgPendingInInbox = Boolean(
         liveAgent?.inbox && (
           (liveAgent.inbox.nextStep ?? []).some(m =>
@@ -306,7 +315,13 @@ export function createSchedulerEvents({
 
       if (!work || TERMINAL_WORK_STATUSES.has(work.status)) return
 
-      const ackDeliveredForActive = () => {
+      const ackDeliveredForActive = (turn) => {
+        if (Number.isInteger(active.exactSeq)) {
+          try { coordDb.ackInboxSeq(active.workId, active.exactSeq, Number.isInteger(turn) ? { turn } : undefined) } catch (err) {
+            ctx?.logger?.warn?.('omnimux-bots: failed to ack exactSeq during yield', err)
+          }
+          return undefined
+        }
         if (!Array.isArray(active.deliveredSeqs)) return active.throughSeq
         const hasUnreadInterleavedNote = coordDb.listInbox(active.workId, { unreadOnly: true, includeNotes: true })
           .some(m => m.kind === 'note' && m.seq <= (active.throughSeq ?? 0))
@@ -337,7 +352,7 @@ export function createSchedulerEvents({
             nextStatus: undefined,
             expectedRevision: active.claimedRevision,
             expectedInboxSeq: active.claimedInboxSeq,
-            ackThroughSeq: ranForActive ? ackDeliveredForActive() : undefined,
+            ackThroughSeq: ranForActive ? ackDeliveredForActive(turnEntry?.turn) : undefined,
             releaseOnConflict: true,
           })
         }
@@ -380,7 +395,33 @@ export function createSchedulerEvents({
         return
       }
 
+      // If a turn failed or aborted BEFORE `user/message` was logged (`!ranForActive`),
+      // retire the unconsumed pending delivery via `reconcileReceipt` so unread inbox rows
+      // are never marked read and can be re-dispatched with a fresh delivery key.
+      // Only foreground re-queues on `!activeMsgPendingInInbox` aborts; delegated tasks
+      // settle `'stopped'` unless their input was returned to inbox.
+      if (!ranForActive && !active.forceSettle && (failed || reason?.kind === 'aborted')
+        && (work.kind === 'foreground' || (failed && work.kind === 'task' && work.originKind === 'bot'))) {
+        if (reason?.kind === 'aborted' && isTaskFinishing?.(sessionId)) return
+        const res = reconcileReceipt({
+          workId: work.workId,
+          autoSettle: work.kind !== 'foreground',
+          resumePending: true,
+          deliveryStatus: {
+            status: failed ? 'failed' : 'aborted',
+            consumed: false,
+            ...(key ? { idempotencyKey: key } : {}),
+            ...(failure !== undefined ? { error: failure } : {}),
+          },
+        })
+        applyDeliveryEffects(res)
+        if (res.settled) emitWorkSettled({ outcome: res.work.status, ...res })
+        queueMicrotask(() => { void kickScheduler() })
+        return
+      }
+
       if (isYielded || work.kind === 'foreground') {
+        const ackBound = ranForActive ? ackDeliveredForActive(turnEntry?.turn) : undefined
         if (active.claimToken) {
           coordDb.yieldWork({
             workId: active.workId,
@@ -388,10 +429,9 @@ export function createSchedulerEvents({
             nextStatus: isYielded ? 'waiting' : 'idle',
             expectedRevision: active.claimedRevision,
             expectedInboxSeq: active.claimedInboxSeq,
-            ackThroughSeq: ackDeliveredForActive(),
+            ackThroughSeq: ackBound,
           })
         } else {
-          ackDeliveredForActive()
           if (isYielded && work.kind !== 'foreground') {
             try { coordDb.parkWaiting(active.workId) } catch {}
           }
@@ -431,6 +471,7 @@ export function createSchedulerEvents({
       const hasJobs = runningJobsCount(sessionId) > 0
       const hasApproval = waitsForApproval?.(sessionId) === true
       if (openReqWaits.length > 0 || hasJobs || hasApproval) {
+        const ackBound = ranForActive ? ackDeliveredForActive(turnEntry?.turn) : undefined
         if (active.claimToken) {
           coordDb.yieldWork({
             workId: active.workId,
@@ -438,11 +479,13 @@ export function createSchedulerEvents({
             nextStatus: 'waiting',
             expectedRevision: active.claimedRevision,
             expectedInboxSeq: active.claimedInboxSeq,
-            ackThroughSeq: ackDeliveredForActive(),
+            ackThroughSeq: ackBound,
           })
         } else {
-          ackDeliveredForActive()
-          try { coordDb.parkWaiting(active.workId) } catch {}
+          if (ranForActive) ackDeliveredForActive(turnEntry?.turn)
+          try { coordDb.parkWaiting(active.workId) } catch (err) {
+            ctx?.logger?.warn?.('omnimux-bots: failed to park waiting work', err)
+          }
         }
         queueMicrotask(() => { void kickScheduler() })
         return
@@ -463,7 +506,7 @@ export function createSchedulerEvents({
           expectedRevision: active.claimedRevision,
           expectedInboxSeq: active.claimedInboxSeq,
         }),
-        ackThroughSeq: ackDeliveredForActive(),
+        ackThroughSeq: ackDeliveredForActive(turnEntry?.turn),
         summary: rawText,
         prepareResult: prepareAnswer,
       })
@@ -554,11 +597,61 @@ export function createSchedulerEvents({
     })
     : () => {}
 
-  const offSessionEvent = typeof ctx.on === 'function'
+  const offSessionEventRaw = typeof ctx.on === 'function'
     ? ctx.on('session/event', (session, event) => {
       handleSessionEvent(session, event)
     })
     : () => {}
+
+  // Retire uncommitted pending non-room Bot deliveries when an inbox item is discarded
+  // before `user/message` / turn execution, so works never remain wedged in `running`.
+  const offDiscarded = typeof ctx.on === 'function'
+    ? ctx.on('agent/inbox/discarded', ({ agent, message } = {}) => {
+      if (isStopped()) return
+      const src = message?.source
+      if (src?.kind !== BOTS_SOURCE_KIND || typeof src.roomId === 'string') return
+      const discardSid = agent?.id ?? agent?.session?.id
+      const msgKey = src.idempotencyKey ?? src.rpcId
+      if (typeof discardSid !== 'string' || discardSid === '' || !src.coordWorkId || !msgKey) return
+      if (isTaskFinishing?.(discardSid)) return
+      if (activeClaims.get(discardSid)?.delivering === true) return
+      queueMicrotask(() => {
+        if (isStopped() || !coordDb || coordDb.isClosed?.()) return
+        const liveAgent = serviceOf(ctx, 'agents')?.get?.(discardSid)
+        const stillInInbox = Boolean(
+          liveAgent?.inbox && (
+            (liveAgent.inbox.nextStep ?? []).some(m => m?.id === message.id || m?.source?.idempotencyKey === msgKey || m?.source?.rpcId === msgKey)
+            || (liveAgent.inbox.nextTurn ?? []).some(m => m?.id === message.id || m?.source?.idempotencyKey === msgKey || m?.source?.rpcId === msgKey)
+          ),
+        )
+        if (stillInInbox) return
+        const work = coordDb.getWork(src.coordWorkId)
+        if (!work || TERMINAL_WORK_STATUSES.has(work.status)) return
+        if (work.kind === 'room_work' && work.originKind === 'group') return
+        if (work.sessionId !== discardSid || work.activeDeliveryKey !== msgKey || work.activeTurn != null) return
+        const claim = activeClaims.get(discardSid)
+        if (claim && claim.workId === work.workId && claim.deliveryKey === msgKey) {
+          activeClaims.delete(discardSid)
+          if (activeWorkClaims.get(work.workId) === discardSid) activeWorkClaims.delete(work.workId)
+        }
+        pendingDeliveryMeta.delete(msgKey)
+        const res = reconcileReceipt({
+          workId: work.workId,
+          deliveryStatus: { status: 'aborted', consumed: false, idempotencyKey: msgKey },
+          autoSettle: work.kind !== 'foreground',
+          resumePending: true,
+        })
+        applyDeliveryEffects(res)
+        if (res.settled) emitWorkSettled({ outcome: res.work.status, ...res })
+        void kickScheduler()
+      })
+    })
+    : () => {}
+
+  const offSessionEvent = () => {
+    offSessionEventRaw()
+    offDiscarded()
+  }
 
   // DSH emits session/event turn/end inside AgentLoop.turn() before kick() transitions
   // agent.status to 'idle', so microtask kicks from turn/end can still observe

@@ -3,11 +3,14 @@ import { foregroundAddress } from '../vendor/threads.js'
 import { BotError } from './state.js'
 import {
   BOTS_SOURCE_KIND,
+  DISPATCH_ACTIVATION_TIMEOUT_MS,
+  DISPATCH_FLUSH_TIMEOUT_MS,
   deliverPrompt,
   detectSupersededRevisionWarning,
   listWorkInbox,
   queryDeliveryStatus,
   readSessionEvidence,
+  serviceOf,
   targetRevisionOf,
   textOf,
 } from './delivery.js'
@@ -16,6 +19,33 @@ import {
   canonicalDir,
   enforceSecureDbPermissions,
 } from './scheduler-infra.js'
+
+const CARD_RECEIPT_ROLES = new Set(['secret', 'connector', 'mail', 'answer'])
+
+function isCardReceiptInboxMessage(msg) {
+  return CARD_RECEIPT_ROLES.has(msg?.payload?.role)
+    && ((typeof msg.payload.callId === 'string' && msg.payload.callId !== '')
+      || (typeof msg.payload.rootCallId === 'string' && msg.payload.rootCallId !== ''))
+}
+
+function partitionInboxParts(unreadMessages) {
+  const parts = []
+  let batch = []
+  const flushBatch = () => {
+    if (batch.length > 0) parts.push({ messages: batch.splice(0), receipt: false })
+  }
+  for (const msg of unreadMessages) {
+    if (isCardReceiptInboxMessage(msg)) {
+      flushBatch()
+      parts.push({ messages: [msg], receipt: true })
+    } else {
+      batch.push(msg)
+    }
+  }
+  flushBatch()
+  if (parts.length === 0) parts.push({ messages: [], receipt: false })
+  return parts
+}
 
 export function createSchedulerDispatch({
   ctx,
@@ -106,7 +136,7 @@ export function createSchedulerDispatch({
     for (const sid of [...activeClaims.keys()]) {
       if (pruneStaleActiveClaim(sid) !== undefined) busy.add(sid)
     }
-    for (const agent of ctx.agents?.list?.() ?? []) {
+    for (const agent of serviceOf(ctx, 'agents')?.list?.() ?? []) {
       if (agent?.status === 'running' && agent.id) busy.add(agent.id)
     }
     for (const sid of liveTurns.keys()) busy.add(sid)
@@ -149,10 +179,21 @@ export function createSchedulerDispatch({
       })
       return 'yielded'
     }
+    const inboxParts = partitionInboxParts(unreadMessages)
+    const isPartialDelivery = inboxParts.length > 1
+    const selectedPart = isPartialDelivery
+      ? (inboxParts.find(part => part.receipt) ?? inboxParts[0])
+      : inboxParts[0]
+    const partMessages = selectedPart.messages
+    const exactSeq = isPartialDelivery && partMessages.length === 1 && Number.isInteger(partMessages[0]?.seq)
+      ? partMessages[0].seq
+      : null
+
     const explicitSessionId = work.kind === 'foreground'
-      ? unreadMessages.find(m => typeof m.payload?.sessionId === 'string' && m.payload.sessionId !== '')?.payload?.sessionId
+      ? (partMessages.find(m => typeof m.payload?.sessionId === 'string' && m.payload.sessionId !== '')?.payload?.sessionId
+        ?? (isPartialDelivery ? undefined : unreadMessages.find(m => typeof m.payload?.sessionId === 'string' && m.payload.sessionId !== '')?.payload?.sessionId))
       : undefined
-    let sessionId = explicitSessionId ?? resolveLogicalSession?.(work.logicalAddress) ?? work.sessionId
+    let sessionId = explicitSessionId || resolveLogicalSession?.(work.logicalAddress) || work.sessionId
     if (work.apiMeta?.origin === 'bot-handoff' && sessionId === chatOf?.(work.botId)) {
       sessionId = undefined
     }
@@ -167,7 +208,7 @@ export function createSchedulerDispatch({
           || Boolean(work.apiMeta?.taskId)
           || Boolean(bot?.tasks?.some(t => t?.workId === work.workId || t?.id === work.workId))
         const liveFgSid = !ownsDedicatedTask && !work.roomId
-          ? (resolveLogicalSession?.(foregroundAddress(work.botId)) ?? chatOf?.(work.botId))
+          ? (resolveLogicalSession?.(foregroundAddress(work.botId)) || chatOf?.(work.botId))
           : undefined
         if (liveFgSid && !inputBlocked?.(liveFgSid)) {
           sessionId = liveFgSid
@@ -202,7 +243,7 @@ export function createSchedulerDispatch({
       return 'settled'
     }
 
-    const liveAgent = ctx.agents?.get?.(sessionId)
+    const liveAgent = serviceOf(ctx, 'agents')?.get?.(sessionId)
     if (pruneStaleActiveClaim(sessionId) !== undefined || liveAgent?.status === 'running' || liveTurns.has(sessionId)) {
       coordDb.requeueInterruptedWork(work.workId, { reason: 'session_busy' })
       return 'deferred'
@@ -216,12 +257,14 @@ export function createSchedulerDispatch({
       coordDb.rebindSession(work.workId, sessionId)
     }
 
-    const deliveredSeqs = unreadMessages.map(m => m?.seq).filter(Number.isInteger)
-    const throughSeq = deliveredSeqs.reduce((max, seq) => (seq > max ? seq : max), 0)
+    const deliveredSeqs = partMessages.map(m => m?.seq).filter(Number.isInteger)
+    const throughSeq = exactSeq !== null ? 0 : deliveredSeqs.reduce((max, seq) => (seq > max ? seq : max), 0)
+    const effectiveClaimedInboxSeq = exactSeq !== null ? (work.lastConsumedSeq ?? 0) : claimedInboxSeq
     const { deliveryKey, work: attempt } = coordDb.beginDeliveryAttempt({
       workId: work.workId,
       claimToken,
       throughSeq,
+      ...(exactSeq !== null ? { exactSeq } : {}),
       sessionId,
     })
 
@@ -231,9 +274,10 @@ export function createSchedulerDispatch({
       workId: work.workId,
       claimToken,
       claimedRevision,
-      claimedInboxSeq,
+      claimedInboxSeq: effectiveClaimedInboxSeq,
       deliveryKey,
       throughSeq,
+      exactSeq,
       deliveredSeqs,
       logicalAddress: work.logicalAddress,
       delivering: true,
@@ -241,8 +285,8 @@ export function createSchedulerDispatch({
     activeClaims.set(sessionId, claimRecord)
     activeWorkClaims.set(work.workId, sessionId)
 
-    const body = formatInboxBatch(work, unreadMessages)
-    const lastMsg = unreadMessages.at(-1)
+    const body = formatInboxBatch(work, partMessages)
+    const lastMsg = partMessages.at(-1)
     const msgPayload = lastMsg?.payload ?? {}
     const extraSource = msgPayload.source && typeof msgPayload.source === 'object' ? msgPayload.source : {}
     const resolvedRole = msgPayload.role
@@ -250,6 +294,8 @@ export function createSchedulerDispatch({
       ?? msgPayload.workMeta?.role
       ?? (lastMsg?.kind === 'ask' ? 'ask_back' : lastMsg?.kind === 'answer' ? 'answer' : lastMsg?.kind === 'result' ? 'reply' : 'request')
     const exchangeId = msgPayload.exchangeId ?? deliveryKey
+    const resolvedCallId = typeof msgPayload.callId === 'string' && msgPayload.callId !== '' ? msgPayload.callId : undefined
+    const resolvedRootCallId = typeof msgPayload.rootCallId === 'string' && msgPayload.rootCallId !== '' ? msgPayload.rootCallId : undefined
     const sourceMeta = {
       ...extraSource,
       kind: BOTS_SOURCE_KIND,
@@ -258,9 +304,11 @@ export function createSchedulerDispatch({
       exchangeId,
       idempotencyKey: deliveryKey,
       coordWorkId: work.workId,
-      coordThroughSeq: throughSeq,
-      coordDeliveredSeqs: deliveredSeqs,
+      ...(exactSeq !== null ? { coordExactSeq: exactSeq } : { coordThroughSeq: throughSeq }),
+      coordDeliveredSeqs: exactSeq !== null ? [exactSeq] : deliveredSeqs,
       coordRevision: claimedRevision,
+      ...(resolvedCallId !== undefined ? { callId: resolvedCallId } : {}),
+      ...(resolvedRootCallId !== undefined ? { rootCallId: resolvedRootCallId } : {}),
       ...(work.kind !== 'foreground' ? { work: work.workId } : (typeof msgPayload.work === 'string' ? { work: msgPayload.work } : {})),
       ...(work.workRef ? { workRef: work.workRef } : {}),
       ...(msgPayload.replyTo ? { replyTo: msgPayload.replyTo } : {}),
@@ -275,6 +323,8 @@ export function createSchedulerDispatch({
         sessionId,
         requestId: deliveryKey,
         signal,
+        activationTimeoutMs: DISPATCH_ACTIVATION_TIMEOUT_MS,
+        flushTimeoutMs: DISPATCH_FLUSH_TIMEOUT_MS,
         canSend: () => !isStopped() && activeClaims.get(sessionId) === claimRecord &&
           coordDb.getWork(work.workId)?.activeDeliveryKey === deliveryKey,
         text: body || '(continue work)',
@@ -602,7 +652,7 @@ export function createSchedulerDispatch({
 
   function runningJobsCount(sessionId) {
     try {
-      const list = ctx.get?.('jobs')?.list?.(sessionId)
+      const list = serviceOf(ctx, 'jobs')?.list?.(sessionId)
       if (!Array.isArray(list)) return 0
       return list.filter(j => j && !['completed', 'failed', 'killed', 'exited', 'done', 'stopped'].includes(j.status)).length
     } catch {

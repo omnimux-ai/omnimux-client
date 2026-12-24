@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { ACTIVE_TASK_STATUSES, foregroundAddress, roomMemberAddress, taskAddress } from '../vendor/threads.js'
-import { BOTS_SOURCE_KIND, TASK_FOLLOW_UP_DELIVERY_PREFIX, deliverPrompt, headOf } from './delivery.js'
+import { BOTS_SOURCE_KIND, TASK_FOLLOW_UP_DELIVERY_PREFIX, deliverPrompt, headOf, serviceOf } from './delivery.js'
 import { checkDirectoryOverlap, cleanWorkDir, within } from './folders.js'
 import { canonicalDir } from './scheduler.js'
 import { cancelNativeSession, deliver, provisionSession } from './sessions.js'
@@ -58,20 +58,28 @@ export function createBotTaskLifecycle({
   runningJobs,
   callerScopeOf,
   shouldForkTask,
+  sendAdmissions,
+  inspectBurnedPrompt,
+  noteReissuedPrompt,
+  resolveReissuedRpcId,
+  collectReissuedSourceIds,
+  clearLostUserPrompt,
+  recoverLostPrompts,
   currentSessionBind,
   reconcileSettledWork,
 }) {
   async function openTaskSession(bot, fromSessionId, baseTask, { workDir, fork, binding } = {}) {
     let sessionId
     let forked = false
+    const controller = serviceOf(ctx, 'sessionController')
 
-    if (fork && typeof ctx.sessionController?.fork === 'function') {
+    if (fork && typeof controller?.fork === 'function') {
       try {
-        const res = await ctx.sessionController.fork({ sessionId: fromSessionId })
+        const res = await controller.fork({ sessionId: fromSessionId })
         if (typeof res?.sessionId === 'string' && res.sessionId !== '') {
           sessionId = res.sessionId
           forked = true
-          await ctx.sessionController?.rename?.({ sessionId, title: baseTask.title }).catch(() => {})
+          await controller?.rename?.({ sessionId, title: baseTask.title }).catch(() => {})
         }
       } catch (error) {
         if (error?.code !== 'session/fork-unavailable' && error?.code !== 'session/not-found') {
@@ -162,7 +170,7 @@ export function createBotTaskLifecycle({
     guard?.()
     const extraDirs = extraFolders?.extraDirsOfSession?.(sessionId) ?? bot.extraDirs ?? []
     if (extraDirs.length > 0 && bot.private !== true) {
-      const session = ctx.sessions?.get?.(sessionId) ?? ctx.agents?.get?.(sessionId)?.session
+      const session = serviceOf(ctx, 'sessions')?.get?.(sessionId) ?? serviceOf(ctx, 'agents')?.get?.(sessionId)?.session
       const roots = extraFolders?.syncWritableRoots?.(session, extraDirs)
       if (guard && !isLocalCliBot(bot) && roots?.length !== extraDirs.length) {
         throw new BotError('unavailable', 'The writable roots could not be applied to the background session.')
@@ -381,7 +389,7 @@ export function createBotTaskLifecycle({
           rooms: state.rooms,
           privateArchives: state.privateArchives,
           excludeBotId: bot.id,
-          resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+          resolveWorkspacePath: id => serviceOf(ctx, 'workspaceRegistry')?.get?.(id)?.path,
         })
         if (exec !== undefined && typeof extraFolders?.approveFolder === 'function') {
           await extraFolders.approveFolder(exec, {
@@ -510,7 +518,7 @@ export function createBotTaskLifecycle({
     return { ...task, sessionId, forked }
   }
 
-  function admitTaskFollowUp(task, { text, steer, deliveryKey, signal }) {
+  function admitTaskFollowUp(task, { text, steer, deliveryKey, promptRequestId = deliveryKey, signal }) {
     const role = 'task-followup'
     const workId = taskWorkIdOf(task)
     let reviseSeq
@@ -519,12 +527,12 @@ export function createBotTaskLifecycle({
         coordDb().rebindSession(workId, task.sessionId)
         const received = coordDb().receiveMessage({
           workId, kind: 'revise', bodyPreview: oneLine(text, 200), payload: { text, role },
-          dshIdempotencyKey: deliveryKey, wake: false,
+          dshIdempotencyKey: promptRequestId, wake: false,
         })
         if (!received.accepted) throw new BotError('stale', 'This Bot work has already ended.')
         reviseSeq = received.message.seq
         scheduler.recordDirectDeliveryAttempt({
-          workId, idempotencyKey: deliveryKey, sessionId: task.sessionId,
+          workId, idempotencyKey: promptRequestId, sessionId: task.sessionId,
           meta: { coordWorkId: workId, coordExactSeq: reviseSeq, role },
         })
       })
@@ -532,9 +540,9 @@ export function createBotTaskLifecycle({
     // Preserve steer vs. queue and the coordination metadata. `deliver` checks
     // the matching native event and flushes its original writer before success.
     return deliverPrompt(ctx, {
-      sessionId: task.sessionId, requestId: deliveryKey, text, mode: steer ? 'steer' : 'queue', flush: false, signal,
+      sessionId: task.sessionId, requestId: promptRequestId, text, mode: steer ? 'steer' : 'queue', flush: false, signal,
       source: {
-        kind: BOTS_SOURCE_KIND, form: 'relay', role, taskId: task.id, idempotencyKey: deliveryKey,
+        kind: BOTS_SOURCE_KIND, form: 'relay', role, taskId: task.id, idempotencyKey: promptRequestId,
         coordWorkId: workId,
         ...(Number.isInteger(reviseSeq) ? { coordExactSeq: reviseSeq } : {}),
       },
@@ -549,9 +557,9 @@ export function createBotTaskLifecycle({
 
   async function interruptRunningTurn(sessionId, task) {
     if (!sessionId || !task) return { interrupted: false, token: null }
-    const direct = ctx.agents?.get?.(sessionId)
+    const direct = serviceOf(ctx, 'agents')?.get?.(sessionId)
     const resolved = direct
-      ?? (await ctx.sessionController?.resolveAgent?.(sessionId)
+      ?? (await serviceOf(ctx, 'sessionController')?.resolveAgent?.(sessionId)
         ?.catch(err => {
           warn('omnimux-bots: resolveAgent before turn interrupt failed', err)
           return undefined
@@ -703,6 +711,7 @@ export function createBotTaskLifecycle({
 
       delivering.add(taskId)
       try {
+        await sendAdmissions?.ensureLoaded?.()
         if (!recover) {
           await commitState({ ...state, operations: { ...state.operations, [key]: operation } })
         }
@@ -713,11 +722,36 @@ export function createBotTaskLifecycle({
           interruptToken = intRes.token
           interruptedTurn = intRes.interrupted
         }
+        const activeKey = resolveReissuedRpcId?.(bot.id, operation.sessionId, deliveryKey) ?? deliveryKey
+        const burned = recover && inspectBurnedPrompt
+          ? await inspectBurnedPrompt(operation.sessionId, activeKey, {
+              checkCold: true,
+              freshAttempt: false,
+              ownerKey: bot.id,
+            })
+          : { burned: false }
+        const reissued = burned?.burned === true
+        const promptRequestId = reissued
+          ? `${deliveryKey}:r:${randomUUID().slice(0, 8)}`
+          : activeKey
+        const effectiveRecover = reissued ? false : recover
+        const aliasRequestIds = collectReissuedSourceIds?.(bot.id, operation.sessionId, promptRequestId) ?? [deliveryKey]
+        void sendAdmissions?.recordSendAttempt?.({
+          ownerKey: bot.id,
+          sessionId: operation.sessionId,
+          requestId: deliveryKey,
+          ...(promptRequestId !== deliveryKey ? { promptRequestId } : {}),
+        })
+        if (reissued) {
+          noteReissuedPrompt?.(bot.id, operation.sessionId, activeKey, promptRequestId)
+        }
+        clearLostUserPrompt?.(operation.sessionId, { unlessRpcId: promptRequestId })
         try {
           await deliver(ctx, {
-            sessionId: operation.sessionId, requestId: deliveryKey, text: cleanText, recover,
+            sessionId: operation.sessionId, requestId: promptRequestId, aliasRequestIds,
+            text: cleanText, recover: effectiveRecover,
             allowSeeded: true, sourceKinds: ['user', BOTS_SOURCE_KIND],
-            admit: signal => admitTaskFollowUp(task, { text: cleanText, steer: effectiveSteer, deliveryKey, signal }),
+            admit: signal => admitTaskFollowUp(task, { text: cleanText, steer: effectiveSteer, deliveryKey, promptRequestId, signal }),
             timeoutMs: deliveryTimeoutMs,
           })
         } catch (error) {
@@ -755,8 +789,8 @@ export function createBotTaskLifecycle({
 
   async function cancelTaskSession(sessionId) {
     try {
-      const agent = ctx.agents?.get?.(sessionId)
-        ?? (await ctx.sessionController?.resolveAgent?.(sessionId).catch(() => undefined))?.agent
+      const agent = serviceOf(ctx, 'agents')?.get?.(sessionId)
+        ?? (await serviceOf(ctx, 'sessionController')?.resolveAgent?.(sessionId).catch(() => undefined))?.agent
       if (typeof agent?.cancel === 'function') {
         if (agent.status === 'running' || agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length) {
           await agent.cancel({ kind: 'hook', reason: 'omnimux-bots/task-stopped' }, { keepInbox: false })
@@ -798,7 +832,7 @@ export function createBotTaskLifecycle({
         }
         return
       }
-      const jobsSvc = ctx.get?.('jobs')
+      const jobsSvc = serviceOf(ctx, 'jobs')
       if (typeof jobsSvc?.kill === 'function') {
         for (const job of runningJobs(sessionId)) {
           try { jobsSvc.kill(job.id, sessionId, reason) } catch {}

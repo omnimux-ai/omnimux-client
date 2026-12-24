@@ -1,0 +1,908 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniMux Bots DS Bot v0.4.15 界面同步前后对比演示</title>
+<style>
+:root {
+  --dsw-static-amber-100: rgb(254, 245, 231);
+  --dsw-static-amber-400: rgb(247, 173, 49);
+  --dsw-static-amber-500: rgb(245, 158, 11);
+  --dsw-static-amber-600: rgb(146, 64, 14);
+  --dsw-static-amber-900: rgb(39, 36, 31);
+  --dsw-static-blue-100: rgb(219, 234, 254);
+  --dsw-static-blue-400: rgb(96, 165, 250);
+  --dsw-static-blue-500: rgb(59, 130, 246);
+  --dsw-static-blue-600: rgb(29, 78, 216);
+  --dsw-static-deepseek-50: rgb(237, 243, 254);
+  --dsw-static-deepseek-100: rgb(228, 237, 253);
+  --dsw-static-deepseek-400: rgb(122, 170, 255);
+  --dsw-static-deepseek-500: rgb(37, 99, 235);
+  --dsw-static-deepseek-800: rgb(52, 65, 91);
+  --dsw-static-green-100: rgb(230, 250, 237);
+  --dsw-static-green-400: rgb(78, 209, 126);
+  --dsw-static-green-500: rgb(21, 128, 61);
+  --dsw-static-green-700: rgb(21, 128, 61);
+  --dsw-static-green-900: rgb(20, 48, 32);
+  --dsw-static-neutral-00: rgb(255, 255, 255);
+  --dsw-static-neutral-50: rgb(250, 250, 250);
+  --dsw-static-neutral-100: rgb(245, 245, 245);
+  --dsw-static-neutral-300: rgb(212, 212, 212);
+  --dsw-static-neutral-500: rgb(105, 108, 114);
+  --dsw-static-neutral-700: rgb(60, 60, 61);
+  --dsw-static-neutral-850: rgb(33, 33, 35);
+  --dsw-static-neutral-900: rgb(15, 15, 15);
+  --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
+  --dsw-static-neutral-bluish-50: rgb(248, 249, 251);
+  --dsw-static-neutral-bluish-60: rgb(242, 244, 247);
+  --dsw-static-neutral-bluish-100: rgb(235, 238, 242);
+  --dsw-static-neutral-bluish-400: rgb(118, 124, 134);
+  --dsw-static-neutral-bluish-600: rgb(82, 88, 96);
+  --dsw-static-neutral-bluish-700: rgb(64, 70, 78);
+  --dsw-static-neutral-bluish-750: rgb(67, 69, 74);
+  --dsw-static-neutral-bluish-800: rgb(53, 54, 56);
+  --dsw-static-neutral-bluish-850: rgb(44, 44, 46);
+  --dsw-static-neutral-bluish-900: rgb(27, 27, 28);
+  --dsw-static-neutral-bluish-950: rgb(21, 21, 23);
+  --dsw-static-neutral-bluish-1000: rgb(15, 17, 21);
+  --dsw-static-red-400: rgb(242, 90, 90);
+  --dsw-static-red-500: rgb(239, 68, 68);
+  --dsw-static-red-600: rgb(185, 28, 28);
+  --dsw-static-violet-400: rgb(167, 139, 250);
+  --dsw-static-violet-600: rgb(124, 58, 237);
+
+  --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-card-fill: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-100);
+  --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-00);
+  --dsw-specific-menu: rgb(252, 252, 253);
+  --dsw-alias-bg-module-platform: rgba(38, 49, 72, 0.06);
+  --dsw-alias-bg-multi-select: var(--dsw-static-neutral-bluish-100);
+  --dsw-alias-border-l1: rgba(0, 0, 0, 0.06);
+  --dsw-alias-border-l2: rgba(0, 0, 0, 0.11);
+  --dsw-alias-border-l3: rgba(0, 0, 0, 0.16);
+  --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-700);
+  --dsw-alias-label-tertiary: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-label-on-color: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-brand-primary: var(--dsw-static-blue-600);
+  --dsw-alias-button-primary-fill: var(--dsw-static-blue-600);
+  --dsw-alias-button-primary-text: var(--dsw-static-neutral-00);
+  --dsw-alias-state-business-primary: var(--dsw-static-blue-600);
+  --dsw-alias-state-business-tertiary: var(--dsw-static-deepseek-100);
+  --dsw-alias-state-warn-primary: var(--dsw-static-amber-500);
+  --dsw-alias-state-warn-label: var(--dsw-static-amber-600);
+  --dsw-alias-state-warn-tertiary: var(--dsw-static-amber-100);
+  --dsw-alias-state-success-primary: var(--dsw-static-green-500);
+  --dsw-alias-state-success-label: var(--dsw-static-green-700);
+  --dsw-alias-state-success-tertiary: var(--dsw-static-green-100);
+  --dsw-alias-state-error-primary: var(--dsw-static-red-600);
+  --dsw-alias-interactive-bg-hover-danger: rgba(239, 68, 68, 0.12);
+  --dsw-radius-xs: 6px;
+  --dsw-radius-sm: 8px;
+  --dsw-radius-md: 12px;
+  --dsw-radius-lg: 16px;
+  --dsw-elevation-panel: 0 12px 32px rgba(15, 23, 42, 0.10);
+  --omx-state-running: color-mix(in hsl, var(--dsw-static-green-500) 40%, var(--dsw-static-violet-600));
+  --omx-avatar-green-bg: rgb(21, 128, 61);
+  --omx-avatar-green-ink: rgb(255, 255, 255);
+  --omx-avatar-amber-bg: rgb(245, 158, 11);
+  --omx-avatar-amber-ink: rgb(15, 17, 21);
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) {
+    --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-950);
+    --dsw-alias-card-fill: var(--dsw-static-neutral-bluish-900);
+    --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-900);
+    --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-850);
+    --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-800);
+    --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-950);
+    --dsw-specific-menu: rgb(38, 39, 43);
+    --dsw-alias-bg-module-platform: rgba(255, 255, 255, 0.08);
+    --dsw-alias-bg-multi-select: var(--dsw-static-neutral-bluish-800);
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+    --dsw-alias-border-l3: rgba(255, 255, 255, 0.2);
+    --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-50);
+    --dsw-alias-label-secondary: rgb(198, 203, 211);
+    --dsw-alias-label-tertiary: rgb(164, 170, 181);
+    --dsw-alias-brand-primary: var(--dsw-static-blue-400);
+    --dsw-alias-button-primary-fill: var(--dsw-static-blue-400);
+    --dsw-alias-button-primary-text: var(--dsw-static-neutral-bluish-1000);
+    --dsw-alias-state-business-primary: rgb(147, 197, 253);
+    --dsw-alias-state-business-tertiary: var(--dsw-static-deepseek-800);
+    --dsw-alias-state-warn-primary: var(--dsw-static-amber-400);
+    --dsw-alias-state-warn-label: rgb(252, 211, 77);
+    --dsw-alias-state-warn-tertiary: var(--dsw-static-amber-900);
+    --dsw-alias-state-success-primary: var(--dsw-static-green-400);
+    --dsw-alias-state-success-label: rgb(134, 239, 172);
+    --dsw-alias-state-success-tertiary: var(--dsw-static-green-900);
+    --dsw-alias-state-error-primary: rgb(252, 165, 165);
+    --dsw-alias-interactive-bg-hover-danger: rgba(242, 90, 90, 0.22);
+    --dsw-elevation-panel: 0 12px 32px rgba(0, 0, 0, 0.45);
+    --omx-avatar-green-bg: rgb(74, 222, 128);
+    --omx-avatar-green-ink: rgb(15, 17, 21);
+  }
+}
+
+html[data-theme="dark"],
+body[data-ds-dark-theme] {
+  --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-950);
+  --dsw-alias-card-fill: var(--dsw-static-neutral-bluish-900);
+  --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-900);
+  --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-800);
+  --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-950);
+  --dsw-specific-menu: rgb(38, 39, 43);
+  --dsw-alias-bg-module-platform: rgba(255, 255, 255, 0.08);
+  --dsw-alias-bg-multi-select: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+  --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+  --dsw-alias-border-l3: rgba(255, 255, 255, 0.2);
+  --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-label-secondary: rgb(198, 203, 211);
+  --dsw-alias-label-tertiary: rgb(164, 170, 181);
+  --dsw-alias-brand-primary: var(--dsw-static-blue-400);
+  --dsw-alias-button-primary-fill: var(--dsw-static-blue-400);
+  --dsw-alias-button-primary-text: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-state-business-primary: rgb(147, 197, 253);
+  --dsw-alias-state-business-tertiary: var(--dsw-static-deepseek-800);
+  --dsw-alias-state-warn-primary: var(--dsw-static-amber-400);
+  --dsw-alias-state-warn-label: rgb(252, 211, 77);
+  --dsw-alias-state-warn-tertiary: var(--dsw-static-amber-900);
+  --dsw-alias-state-success-primary: var(--dsw-static-green-400);
+  --dsw-alias-state-success-label: rgb(134, 239, 172);
+  --dsw-alias-state-success-tertiary: var(--dsw-static-green-900);
+  --dsw-alias-state-error-primary: rgb(252, 165, 165);
+  --dsw-alias-interactive-bg-hover-danger: rgba(242, 90, 90, 0.22);
+  --dsw-elevation-panel: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --omx-avatar-green-bg: rgb(74, 222, 128);
+  --omx-avatar-green-ink: rgb(15, 17, 21);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, textarea, select { font: inherit; color: inherit; }
+
+.demo-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--dsw-alias-bg-layer-2);
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+.demo-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.demo-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.demo-meta-note {
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+.demo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.demo-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 9999px;
+  background: var(--dsw-alias-bg-module-platform);
+  gap: 2px;
+}
+.demo-seg button {
+  min-height: 36px;
+  padding: 4px 14px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+}
+.demo-seg button[aria-pressed="true"] {
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 1px 2px var(--dsw-alias-border-l2);
+}
+.demo-main {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 20px 16px 40px;
+  display: grid;
+  gap: 28px;
+}
+.demo-viewport {
+  margin: 0 auto;
+  width: 100%;
+  transition: max-width 180ms ease;
+}
+.demo-viewport[data-width="390"] {
+  max-width: 390px;
+  padding: 12px;
+  border-radius: var(--dsw-radius-lg);
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+}
+.demo-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.demo-section-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.demo-section-meta {
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+.demo-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (max-width: 820px) {
+  .demo-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.demo-viewport[data-width="390"] .demo-compare {
+  grid-template-columns: minmax(0, 1fr);
+}
+.demo-pane {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  padding: 14px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-card-fill);
+  min-width: 0;
+}
+.demo-pane-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+.demo-pane-heading {
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+/* Sidebar Preview */
+.omx-sidebar-shell {
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-specific-sidebar-fill);
+  display: grid;
+  gap: 4px;
+}
+.omx-bot-section-block {
+  margin-top: 4px;
+}
+.omx-bot-section-block-after {
+  --omnimux-bots-tint: var(--dsw-static-blue-500);
+  margin-top: 6px;
+  padding: 4px;
+  border-radius: var(--dsw-radius-sm);
+  background: color-mix(in srgb, var(--omnimux-bots-tint, var(--dsw-alias-bg-module-platform)) 6%, var(--dsw-alias-bg-module-platform));
+}
+.omx-bot-section-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.omx-bot-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: start;
+}
+.omx-bot-section-toggle:hover {
+  background: var(--dsw-alias-bg-module-platform);
+}
+.omx-bot-section-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--omnimux-bots-tint, var(--omx-state-running));
+}
+.omx-bot-section-count {
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.omx-bot-session {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+.omx-bot-session:hover {
+  background: var(--dsw-alias-bg-module-platform);
+}
+.omx-bot-session[aria-current="page"] {
+  background: var(--dsw-alias-bg-multi-select);
+}
+.omx-avatar-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--omx-avatar-green-bg);
+  color: var(--omx-avatar-green-ink);
+  font-weight: 600;
+  font-size: 13px;
+}
+.omx-avatar-badge.is-amber {
+  background: var(--omx-avatar-amber-bg);
+  color: var(--omx-avatar-amber-ink);
+}
+.omx-bot-row-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.omx-bot-row-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  line-height: 18px;
+}
+.omx-bot-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+.omx-bot-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  flex: none;
+}
+.omx-bot-badge.is-main {
+  background: var(--dsw-alias-state-business-tertiary);
+  color: var(--dsw-alias-state-business-primary);
+}
+.omx-bot-badge.is-private {
+  background: var(--dsw-alias-state-warn-tertiary);
+  color: var(--dsw-alias-state-warn-label);
+}
+.omx-bot-role-tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 88px;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+}
+.omx-bot-row-time {
+  margin-inline-start: auto;
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.omx-bot-row-sub {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.omx-bot-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--omx-state-running);
+}
+
+/* Modal Preview */
+.omx-modal-card {
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-specific-menu);
+  box-shadow: var(--dsw-elevation-panel);
+  overflow: hidden;
+}
+.omx-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+}
+.omx-modal-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.omx-modal-body {
+  padding: 14px 16px;
+  display: grid;
+  gap: 12px;
+}
+.omx-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 520px) {
+  .omx-form-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.demo-viewport[data-width="390"] .omx-form-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.omx-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.omx-field-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+.omx-input, .omx-select-btn, .omx-textarea {
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: var(--dsw-radius-sm);
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+}
+.omx-textarea {
+  min-height: 66px;
+  resize: vertical;
+}
+.omx-select-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: start;
+  cursor: pointer;
+}
+.omx-popover-menu {
+  margin-top: 4px;
+  padding: 6px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--dsw-elevation-panel);
+  display: grid;
+  gap: 4px;
+}
+.omx-popover-menu[hidden] {
+  display: none;
+}
+.omx-menu-group {
+  padding: 2px 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-tertiary);
+}
+.omx-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--dsw-radius-xs);
+  font-size: 14px;
+}
+.omx-menu-item.is-selected {
+  background: var(--dsw-alias-bg-multi-select);
+}
+.omx-menu-meta {
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+.omx-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.omx-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: transparent;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+}
+.omx-btn-primary {
+  border-color: transparent;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-button-primary-text);
+}
+
+/* Error Toast & Status Copy Cards */
+.omx-toast-row {
+  display: grid;
+  gap: 10px;
+}
+.omx-toast-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-specific-menu);
+  box-shadow: var(--dsw-elevation-panel);
+}
+.omx-toast-code {
+  font-size: 13px;
+  color: var(--dsw-alias-state-error-primary);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+</style>
+</head>
+<body>
+<header class="demo-topbar">
+  <div class="demo-brand">
+    <h1 class="demo-title">OmniMux Bots UI 同步对比演示</h1>
+    <span class="demo-meta-note">同步基线 v0.4.15</span>
+  </div>
+  <div class="demo-controls">
+    <div class="demo-seg" role="group" aria-label="主题切换">
+      <button type="button" id="theme-light" aria-pressed="true">浅色</button>
+      <button type="button" id="theme-dark" aria-pressed="false">深色</button>
+    </div>
+    <div class="demo-seg" role="group" aria-label="视口宽度">
+      <button type="button" id="vp-desktop" aria-pressed="true">桌面宽屏</button>
+      <button type="button" id="vp-narrow" aria-pressed="false">窄屏视图</button>
+    </div>
+  </div>
+</header>
+
+<main class="demo-main">
+  <div class="demo-viewport" id="demo-viewport" data-width="desktop">
+    <section>
+      <div class="demo-section-head">
+        <h2 class="demo-section-title">1. 侧栏角色短标与分组托盘精修 (#4173 / #4170)</h2>
+        <span class="demo-section-meta">角色标签紧邻主助理与隐私徽章；分组块采用柔和色块托盘</span>
+      </div>
+      <div class="demo-compare">
+        <div class="demo-pane">
+          <div class="demo-pane-label">
+            <span class="demo-pane-heading">改前</span>
+            <span>无行内角色标签，分组无托盘底色</span>
+          </div>
+          <div class="omx-sidebar-shell">
+            <div class="omx-bot-section-block">
+              <div class="omx-bot-section-head">
+                <button type="button" class="omx-bot-section-toggle" aria-expanded="true" aria-label="折叠内容线">
+                  <span class="omx-bot-section-dot"></span>
+                  <span>内容线</span>
+                  <span class="omx-bot-section-count">2</span>
+                </button>
+              </div>
+              <button type="button" class="omx-bot-session" aria-current="page" aria-label="主助理">
+                <span class="omx-avatar-badge">主</span>
+                <span class="omx-bot-row-body">
+                  <span class="omx-bot-row-top">
+                    <span class="omx-bot-row-name">主助理</span>
+                    <span class="omx-bot-badge is-main">主 Bot</span>
+                    <span class="omx-bot-row-time">刚刚</span>
+                  </span>
+                  <span class="omx-bot-row-sub">统筹项目分工</span>
+                </span>
+              </button>
+              <button type="button" class="omx-bot-session" aria-label="合规顾问">
+                <span class="omx-avatar-badge is-amber">审</span>
+                <span class="omx-bot-row-body">
+                  <span class="omx-bot-row-top">
+                    <span class="omx-bot-row-name">合规顾问</span>
+                    <span class="omx-bot-badge is-private">隐私</span>
+                    <span class="omx-bot-row-time">3 分钟前</span>
+                  </span>
+                  <span class="omx-bot-row-sub">正在核对素材边界</span>
+                </span>
+                <span class="omx-bot-status-dot" role="img" aria-label="执行中"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="demo-pane">
+          <div class="demo-pane-label">
+            <span class="demo-pane-heading">改后</span>
+            <span>行内 role 标签与柔和分组托盘</span>
+          </div>
+          <div class="omx-sidebar-shell">
+            <div class="omx-bot-section-block omx-bot-section-block-after" id="after-section" data-collapsed="false">
+              <div class="omx-bot-section-head">
+                <button type="button" class="omx-bot-section-toggle" id="after-sec-toggle" aria-expanded="true" aria-label="折叠内容线">
+                  <span class="omx-bot-section-dot"></span>
+                  <span>内容线</span>
+                  <span class="omx-bot-section-count">2</span>
+                </button>
+              </div>
+              <div id="after-sec-body">
+                <button type="button" class="omx-bot-session" aria-current="page" aria-label="主助理 主编">
+                  <span class="omx-avatar-badge">主</span>
+                  <span class="omx-bot-row-body">
+                    <span class="omx-bot-row-top">
+                      <span class="omx-bot-row-name">主助理</span>
+                      <span class="omx-bot-badge is-main">主 Bot</span>
+                      <span class="omx-bot-role-tag">主编</span>
+                      <span class="omx-bot-row-time">刚刚</span>
+                    </span>
+                    <span class="omx-bot-row-sub">统筹项目分工</span>
+                  </span>
+                </button>
+                <button type="button" class="omx-bot-session" aria-label="合规顾问 法务审核">
+                  <span class="omx-avatar-badge is-amber">审</span>
+                  <span class="omx-bot-row-body">
+                    <span class="omx-bot-row-top">
+                      <span class="omx-bot-row-name">合规顾问</span>
+                      <span class="omx-bot-badge is-private">隐私</span>
+                      <span class="omx-bot-role-tag">法务审核</span>
+                      <span class="omx-bot-row-time">3 分钟前</span>
+                    </span>
+                    <span class="omx-bot-row-sub">正在核对素材边界</span>
+                  </span>
+                  <span class="omx-bot-status-dot" role="img" aria-label="执行中"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="demo-section-head">
+        <h2 class="demo-section-title">2. 新建成员弹窗层级与「模型 API」文案 (#4219)</h2>
+        <span class="demo-section-meta">形象与名称角色在先，职责指令与目录紧随其后，选择器区分云端「模型 API」与本地 CLI</span>
+      </div>
+      <div class="demo-compare">
+        <div class="demo-pane">
+          <div class="demo-pane-label">
+            <span class="demo-pane-heading">改前</span>
+            <span>旧字段顺序与「内置模型」命名</span>
+          </div>
+          <div class="omx-modal-card">
+            <div class="omx-modal-head">
+              <h3 class="omx-modal-title">新建成员</h3>
+              <button type="button" class="omx-btn">关闭</button>
+            </div>
+            <div class="omx-modal-body">
+              <div class="omx-form-grid">
+                <label class="omx-field">
+                  <span class="omx-field-label">成员名称</span>
+                  <input class="omx-input" value="剪辑助手" readonly>
+                </label>
+                <label class="omx-field">
+                  <span class="omx-field-label">角色短标</span>
+                  <input class="omx-input" value="编导" readonly>
+                </label>
+              </div>
+              <div class="omx-field">
+                <span class="omx-field-label">工作目录</span>
+                <button type="button" class="omx-select-btn" aria-label="选择工作目录"><span>团队工作区</span><span>▾</span></button>
+              </div>
+              <label class="omx-field">
+                <span class="omx-field-label">角色指令</span>
+                <textarea class="omx-textarea" readonly>负责视频分镜拆解与字幕校对</textarea>
+              </label>
+              <label class="omx-field">
+                <span class="omx-field-label">运行引擎</span>
+                <input class="omx-input" value="内置模型" readonly>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="demo-pane">
+          <div class="demo-pane-label">
+            <span class="demo-pane-heading">改后</span>
+            <span>优化字段层级与「模型 API」</span>
+          </div>
+          <div class="omx-modal-card">
+            <div class="omx-modal-head">
+              <h3 class="omx-modal-title">新建成员</h3>
+              <button type="button" class="omx-btn">关闭</button>
+            </div>
+            <div class="omx-modal-body">
+              <div class="omx-form-grid">
+                <label class="omx-field">
+                  <span class="omx-field-label">成员名称</span>
+                  <input class="omx-input" value="剪辑助手" readonly>
+                </label>
+                <label class="omx-field">
+                  <span class="omx-field-label">角色短标</span>
+                  <input class="omx-input" value="编导" readonly>
+                </label>
+              </div>
+              <label class="omx-field">
+                <span class="omx-field-label">角色指令</span>
+                <textarea class="omx-textarea" readonly>负责视频分镜拆解与字幕校对</textarea>
+              </label>
+              <div class="omx-field">
+                <span class="omx-field-label">工作目录</span>
+                <button type="button" class="omx-select-btn" aria-label="选择工作目录"><span>团队工作区</span><span>▾</span></button>
+              </div>
+              <div class="omx-field">
+                <span class="omx-field-label">模型</span>
+                <button type="button" class="omx-select-btn" id="model-picker-toggle" aria-expanded="true" aria-label="选择模型">
+                  <span>DeepSeek Chat</span><span>模型 API ▾</span>
+                </button>
+                <div class="omx-popover-menu" id="model-picker-menu">
+                  <div class="omx-menu-group">模型 API</div>
+                  <div class="omx-menu-item is-selected">
+                    <span>DeepSeek Chat</span>
+                    <span class="omx-menu-meta">云端直连</span>
+                  </div>
+                  <div class="omx-menu-group">本地 CLI</div>
+                  <div class="omx-menu-item">
+                    <span>Claude Code</span>
+                    <span class="omx-menu-meta">默认配置</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="omx-modal-foot">
+              <button type="button" class="omx-btn">取消</button>
+              <button type="button" class="omx-btn omx-btn-primary">保存创建</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="demo-section-head">
+        <h2 class="demo-section-title">3. 错误提示本地化 (#4193 / #3996)</h2>
+        <span class="demo-section-meta">会话观测中止与单聊委派等待阻断提示均走标准 Toast 浮层，无中点分隔符</span>
+      </div>
+      <div class="demo-pane">
+        <div class="omx-toast-row">
+          <div class="omx-toast-item">
+            <span>读取会话历史超时，请重试。</span>
+            <span class="omx-toast-code">unavailable</span>
+          </div>
+          <div class="omx-toast-item">
+            <span>请等已委派的任务完成后再换到新的一段。</span>
+            <span class="omx-toast-code">busy</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+const root = document.documentElement
+const viewport = document.getElementById('demo-viewport')
+const lightBtn = document.getElementById('theme-light')
+const darkBtn = document.getElementById('theme-dark')
+const deskBtn = document.getElementById('vp-desktop')
+const narrowBtn = document.getElementById('vp-narrow')
+
+function setTheme(theme) {
+  root.setAttribute('data-theme', theme)
+  if (theme === 'dark') document.body.setAttribute('data-ds-dark-theme', 'true')
+  else document.body.removeAttribute('data-ds-dark-theme')
+  lightBtn.setAttribute('aria-pressed', String(theme === 'light'))
+  darkBtn.setAttribute('aria-pressed', String(theme === 'dark'))
+}
+function setWidth(w) {
+  viewport.setAttribute('data-width', w)
+  deskBtn.setAttribute('aria-pressed', String(w === 'desktop'))
+  narrowBtn.setAttribute('aria-pressed', String(w === '390'))
+}
+if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+  setTheme('dark')
+}
+lightBtn.addEventListener('click', () => setTheme('light'))
+darkBtn.addEventListener('click', () => setTheme('dark'))
+deskBtn.addEventListener('click', () => setWidth('desktop'))
+narrowBtn.addEventListener('click', () => setWidth('390'))
+
+const secToggle = document.getElementById('after-sec-toggle')
+const secBody = document.getElementById('after-sec-body')
+const secBlock = document.getElementById('after-section')
+secToggle.addEventListener('click', () => {
+  const next = secToggle.getAttribute('aria-expanded') !== 'true'
+  secToggle.setAttribute('aria-expanded', String(next))
+  secBody.hidden = !next
+  secBlock.setAttribute('data-collapsed', String(!next))
+})
+
+const modelToggle = document.getElementById('model-picker-toggle')
+const modelMenu = document.getElementById('model-picker-menu')
+modelToggle.addEventListener('click', () => {
+  const next = modelToggle.getAttribute('aria-expanded') !== 'true'
+  modelToggle.setAttribute('aria-expanded', String(next))
+  modelMenu.hidden = !next
+})
+</script>
+</body>
+</html>

@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import { ACTIVE_TASK_STATUSES } from '../vendor/threads.js'
 import { inferCancelCause, normalizeCancelCause } from '../protocol.js'
-import { deliverPrompt, isWakingMessage, readSessionEvidence, textOf } from './delivery.js'
+import { createBotUserMessage, deliverPrompt, isWakingMessage, readSessionEvidence, serviceOf, textOf } from './delivery.js'
 import { workSignalsForWork } from './handoffs-work.js'
 import { BotError } from './state.js'
 import {
@@ -54,7 +55,146 @@ export function createBotTaskEvents({
   markStrippedEmptySession,
   moveForegroundToBackground,
   mustIsolateHiddenWork,
+  sendAdmissions,
+  noteReissuedPrompt,
+  collectReissuedSourceIds,
 }) {
+  const MAX_LOST_USER_PROMPTS = 64
+  const MAX_AUTO_REPLAYED_RPC_IDS = 512
+  const claimedUserBySession = new Map()
+  const lostUserPrompts = new Map()
+  const lostPromptRecovery = new Map()
+  const lostPromptEpoch = new Map()
+  const replayingLostRpcIds = new Map()
+  const replayingLostTurnSessions = new Set()
+  const autoReplayedRpcIds = new Set()
+
+  function rememberAutoReplayedRpcId(rpcId) {
+    if (typeof rpcId !== 'string' || rpcId === '') return
+    autoReplayedRpcIds.delete(rpcId)
+    autoReplayedRpcIds.add(rpcId)
+    while (autoReplayedRpcIds.size > MAX_AUTO_REPLAYED_RPC_IDS) {
+      autoReplayedRpcIds.delete(autoReplayedRpcIds.values().next().value)
+    }
+  }
+
+  function bumpLostPromptEpoch(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId === '') return
+    if (lostPromptRecovery.has(sessionId)) {
+      lostPromptEpoch.set(sessionId, (lostPromptEpoch.get(sessionId) ?? 0) + 1)
+    } else {
+      lostPromptEpoch.delete(sessionId)
+    }
+  }
+
+  function clearReplayingLostRpcIds(sessionId) {
+    for (const [rpcId, sid] of replayingLostRpcIds) {
+      if (sid === sessionId) replayingLostRpcIds.delete(rpcId)
+    }
+  }
+
+  function dropLostUserPrompt(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId === '') return
+    lostUserPrompts.delete(sessionId)
+    clearReplayingLostRpcIds(sessionId)
+    bumpLostPromptEpoch(sessionId)
+  }
+
+  function rememberLostUserPrompt(sessionId, items) {
+    if (typeof sessionId !== 'string' || sessionId === '' || !Array.isArray(items) || items.length === 0) return
+    lostUserPrompts.delete(sessionId)
+    lostUserPrompts.set(sessionId, items)
+    while (lostUserPrompts.size > MAX_LOST_USER_PROMPTS) {
+      lostUserPrompts.delete(lostUserPrompts.keys().next().value)
+    }
+    bumpLostPromptEpoch(sessionId)
+  }
+
+  function clearLostUserPrompt(sessionId, { unlessRpcId } = {}) {
+    if (typeof sessionId !== 'string' || sessionId === '') return
+    if (unlessRpcId !== undefined) {
+      const existing = lostUserPrompts.get(sessionId)
+      if (existing?.some(item => item.rpcId === unlessRpcId)) return
+    }
+    dropLostUserPrompt(sessionId)
+  }
+
+  async function withLostPromptRecovery(sessionId, fn) {
+    const key = typeof sessionId === 'string' && sessionId !== '' ? sessionId : ''
+    const previous = lostPromptRecovery.get(key) ?? Promise.resolve()
+    const run = previous.catch(() => {}).then(() => fn())
+    lostPromptRecovery.set(key, run)
+    try {
+      return await run
+    } finally {
+      if (lostPromptRecovery.get(key) === run) {
+        lostPromptRecovery.delete(key)
+        lostPromptEpoch.delete(key)
+      }
+    }
+  }
+
+  async function recoverLostPrompts(sessionId, { botId, auto = false } = {}) {
+    if (typeof sessionId !== 'string' || sessionId === '') return false
+    if (!lostUserPrompts.has(sessionId) && !lostPromptRecovery.has(sessionId)) return false
+    let replayedAny = false
+    await withLostPromptRecovery(sessionId, async () => {
+      const lost = lostUserPrompts.get(sessionId)
+      if (!Array.isArray(lost) || lost.length === 0) return
+      const epoch = lostPromptEpoch.get(sessionId) ?? 0
+      lostUserPrompts.delete(sessionId)
+      const stillHeld = () => !runtime.disposed
+        && !isUnavailable()
+        && (lostPromptEpoch.get(sessionId) ?? 0) === epoch
+        && (!botId || botOf?.(botId)?.sessionId === sessionId)
+      const replayRpcIds = new Set()
+      const dispatchedReplayRpcIds = new Set()
+      let nextIndex = 0
+      let keptPartialTail = false
+      try {
+        if (!stillHeld()) return
+        const agentsSvc = serviceOf(ctx, 'agents')
+        const controller = serviceOf(ctx, 'sessionController')
+        const agent = agentsSvc?.get?.(sessionId) ?? (await controller?.resolveAgent?.(sessionId))?.agent
+        if (!agent || !stillHeld() || typeof agent.followup !== 'function') return
+        for (; nextIndex < lost.length; nextIndex += 1) {
+          if (!stillHeld()) break
+          const item = lost[nextIndex]
+          const freshRpcId = randomUUID()
+          replayRpcIds.add(freshRpcId)
+          replayingLostRpcIds.set(freshRpcId, sessionId)
+          if (auto) rememberAutoReplayedRpcId(freshRpcId)
+          await Promise.resolve(agent.followup(createBotUserMessage({
+            content: item.content,
+            source: { kind: 'user', rpcId: freshRpcId },
+          })))
+          dispatchedReplayRpcIds.add(freshRpcId)
+          replayedAny = true
+          if (typeof item.rpcId === 'string' && item.rpcId !== '') {
+            noteReissuedPrompt?.(botId, sessionId, item.rpcId, freshRpcId)
+            void sendAdmissions?.recordSendAttempt?.({
+              ownerKey: botId ?? sessionId,
+              sessionId,
+              requestId: item.rpcId,
+              promptRequestId: freshRpcId,
+            })
+          }
+        }
+      } catch (error) {
+        const remaining = lost.slice(nextIndex).map(item => (auto ? { ...item, autoReplayed: true } : item))
+        if (remaining.length > 0 && !lostUserPrompts.has(sessionId) && stillHeld()) {
+          rememberLostUserPrompt(sessionId, remaining)
+          keptPartialTail = true
+        }
+        throw error
+      } finally {
+        for (const rpcId of replayRpcIds) {
+          if (!keptPartialTail || !dispatchedReplayRpcIds.has(rpcId)) replayingLostRpcIds.delete(rpcId)
+        }
+      }
+    })
+    return replayedAny
+  }
   const offInboxInserted = typeof ctx.on === 'function'
     ? ctx.on('agent/inbox/inserted', ({ agent, message } = {}) => {
       const id = agent?.id ?? agent?.session?.id
@@ -103,15 +243,71 @@ export function createBotTaskEvents({
     })
     : () => {}
 
-  const offInboxClaimed = typeof ctx.on === 'function'
+  const offInboxClaimedRaw = typeof ctx.on === 'function'
     ? ctx.on('agent/inbox/claimed', ({ agent, message } = {}) => {
       const id = agent?.id ?? agent?.session?.id
-      if (id && message?.id && pendingAutoHandoffMsgs.get(id)?.has(message.id)) {
+      if (!id || !message) return
+      if (message.id && pendingAutoHandoffMsgs.get(id)?.has(message.id)) {
         addSessionMsgId(claimedAutoHandoffMsgs, id, message.id)
         addSessionMsgId(pendingStripAutoHandoffMsgs, id, message.id)
       }
+      const source = message.source
+      if (source?.kind === 'user' && Array.isArray(message.content) && message.content.length > 0) {
+        const owner = ownerOf?.(id)
+        if (!owner?.foreground || owner.blocked || !owner.bot) return
+        const rpcId = typeof source.rpcId === 'string' && source.rpcId !== '' ? source.rpcId : undefined
+        if (
+          source.handoff === true
+          || source.principal !== undefined
+          || (rpcId !== undefined && (rpcId.startsWith('im:') || rpcId.startsWith('api:')))
+        ) return
+        let list = claimedUserBySession.get(id)
+        if (!list) {
+          if (claimedUserBySession.size >= 200) claimedUserBySession.delete(claimedUserBySession.keys().next().value)
+          list = []
+          claimedUserBySession.set(id, list)
+        }
+        const autoReplayed = rpcId !== undefined && autoReplayedRpcIds.delete(rpcId)
+        if (rpcId === undefined || !list.some(item => item.rpcId === rpcId)) {
+          list.push({
+            rpcId,
+            ...(autoReplayed ? { autoReplayed: true } : {}),
+            content: message.content.map(block => (block !== null && typeof block === 'object' ? { ...block } : block)),
+          })
+        }
+      }
     })
     : () => {}
+
+  const offInboxDiscarded = typeof ctx.on === 'function'
+    ? ctx.on('agent/inbox/discarded', ({ agent, message } = {}) => {
+      const id = agent?.id ?? agent?.session?.id
+      if (!id || !message) return
+      if (message?.source?.kind === 'user') {
+        if (typeof message.source?.rpcId === 'string') autoReplayedRpcIds.delete(message.source.rpcId)
+        if (claimedUserBySession.has(id)) {
+          const list = claimedUserBySession.get(id)
+          const rpcId = message.source?.rpcId
+          const next = rpcId !== undefined
+            ? list.filter(item => item.rpcId !== rpcId)
+            : list.slice(1)
+          if (next.length === 0) claimedUserBySession.delete(id)
+          else claimedUserBySession.set(id, next)
+        }
+      }
+      const owner = ownerOf?.(id)
+      if (!owner?.bot || !handoffing.has(owner.bot.id)) {
+        deleteSessionMsgId(pendingAutoHandoffMsgs, id, message.id)
+        deleteSessionMsgId(claimedAutoHandoffMsgs, id, message.id)
+        deleteSessionMsgId(pendingStripAutoHandoffMsgs, id, message.id)
+      }
+    })
+    : () => {}
+
+  const offInboxClaimed = () => {
+    offInboxClaimedRaw()
+    offInboxDiscarded()
+  }
 
   // Prepend so intercepted auto fg-handoff messages are tracked before scheduler's
   // pre-step short-circuits (e.g. fallbackYieldedSessions), while still delegating via
@@ -179,7 +375,28 @@ export function createBotTaskEvents({
         strippedEmptyTurnSessions.delete(id)
         return
       }
+      if (event?.type === 'user/message') {
+        const src = event.data?.source
+        if (src?.kind === 'user') {
+          const list = claimedUserBySession.get(id)
+          if (Array.isArray(list) && list.length > 0) {
+            const next = src.rpcId !== undefined
+              ? list.filter(item => item.rpcId !== src.rpcId)
+              : list.slice(1)
+            if (next.length === 0) claimedUserBySession.delete(id)
+            else claimedUserBySession.set(id, next)
+          }
+          if (typeof src.rpcId === 'string' && src.rpcId !== '' && replayingLostRpcIds.delete(src.rpcId)) {
+            replayingLostTurnSessions.add(id)
+          } else {
+            dropLostUserPrompt(id)
+          }
+        }
+        return
+      }
       if (event?.type === 'turn/start') {
+        claimedUserBySession.delete(id)
+        replayingLostTurnSessions.delete(id)
         const steerTok = steeringInterrupts.get(id)
         if (steerTok && steerTok.delivered && !delivering.has(steerTok.taskId)) {
           steeringInterrupts.delete(id)
@@ -214,10 +431,35 @@ export function createBotTaskEvents({
         return
       }
       if (event?.type !== 'turn/end') return
-      const currentSession = ctx.sessions?.get?.(id)
+      const currentSession = serviceOf(ctx, 'sessions')?.get?.(id)
       const currentTurn = scheduler?.liveTurnEntry?.(id)?.turn
       if ((currentSession && currentSession !== session)
           || (Number.isInteger(currentTurn) && Number.isInteger(event.data?.turn) && currentTurn !== event.data.turn)) return
+      const claimedUser = claimedUserBySession.get(id) ?? []
+      claimedUserBySession.delete(id)
+      const replayingLostTurn = replayingLostTurnSessions.delete(id)
+      const reason = event.data?.reason
+      if (reason?.kind === 'error' || reason?.kind === 'blocked') {
+        if (claimedUser.length > 0) {
+          rememberLostUserPrompt(id, claimedUser)
+          const errCode = reason?.error?.code ?? reason?.failure?.code
+          const pausedError = errCode === 'AUTH' || errCode === 'HTTP_401' || errCode === 'HTTP_403'
+            || errCode === 'RATE_LIMIT' || errCode === 'QUOTA' || errCode === 'BUDGET'
+            || errCode === 'CONTEXT_WINDOW_EXCEEDED' || errCode === 'REQUEST_TOO_LARGE' || errCode === 'paused'
+          if (reason?.kind === 'error' && !pausedError && claimedUser.some(item => item.autoReplayed !== true)) {
+            const owner = ownerOf?.(id)
+            if (owner?.foreground && owner.bot && !owner.blocked && !owner.archived && !isUnavailable()) {
+              queueMicrotask(() => {
+                if (runtime.disposed || isUnavailable() || ownerOf?.(id)?.blocked || (lostUserPrompts.get(id)?.length ?? 0) === 0) return
+                void recoverLostPrompts(id, { botId: owner.bot.id, auto: true })
+                  .catch(err => warn('omnimux-bots: recovering lost prompt failed', err))
+              })
+            }
+          }
+        }
+      } else if (reason?.kind === 'completed' || reason?.kind === 'yielded') {
+        if (!replayingLostTurn) dropLostUserPrompt(id)
+      }
       pendingStripAutoHandoffMsgs.delete(id)
       const strippedMark = strippedEmptyTurnSessions.get(id)
       if (strippedMark !== undefined) strippedEmptyTurnSessions.delete(id)
@@ -232,7 +474,6 @@ export function createBotTaskEvents({
         deferredSettledBySession.delete(id)
         return
       }
-      const reason = event.data?.reason
       if (reason?.kind === 'aborted' && reason.reason?.kind === 'disposed') return
       if (reason?.kind === 'aborted' && !stopPendingSessions?.has(id)) {
         const steerTok = steeringInterrupts.get(id)
@@ -301,7 +542,7 @@ export function createBotTaskEvents({
         sid && (
           (turnEndDepth.get(sid) ?? 0) > 0
           || scheduler?.isLiveTurn?.(sid)
-          || (scheduler?.activeClaims?.has(sid) && ctx.agents?.get?.(sid)?.status === 'running')
+          || (scheduler?.activeClaims?.has(sid) && serviceOf(ctx, 'agents')?.get?.(sid)?.status === 'running')
         )
       ) {
         let list = deferredSettledBySession.get(sid)
@@ -381,6 +622,7 @@ export function createBotTaskEvents({
         await Promise.allSettled([...pendingReconciles])
       }
     }
+    await sendAdmissions?.flush?.()
   }
 
   async function handleTaskTurnEnd(bot, task, reason, { strippedEmptyTurn = false } = {}) {
@@ -623,7 +865,7 @@ export function createBotTaskEvents({
             continue
           }
         }
-        const liveAgent = ctx.agents?.get?.(sid)
+        const liveAgent = serviceOf(ctx, 'agents')?.get?.(sid)
         if (liveAgent?.status === 'running') continue
         // Preserve idle waiting_work tasks that have no active coordDb work record (e.g. manual M1 tasks).
         if (!dbWork && task.status === 'waiting_work') continue
@@ -701,6 +943,7 @@ export function createBotTaskEvents({
   return {
     offInboxInserted,
     offInboxClaimed,
+    offInboxDiscarded,
     offAutoHandoffPreStep,
     offTaskTurnEnd,
     reconcileSettledWork,
@@ -710,5 +953,17 @@ export function createBotTaskEvents({
     reconcileTasksAfterRestart,
     tasksView,
     readTaskReportContent,
+    recoverLostPrompts,
+    clearLostUserPrompt,
+    hasLostUserPrompts: sessionId => (lostUserPrompts.get(sessionId)?.length ?? 0) > 0,
+    clearLostPromptState() {
+      claimedUserBySession.clear()
+      lostUserPrompts.clear()
+      lostPromptRecovery.clear()
+      lostPromptEpoch.clear()
+      replayingLostRpcIds.clear()
+      replayingLostTurnSessions.clear()
+      autoReplayedRpcIds.clear()
+    },
   }
 }

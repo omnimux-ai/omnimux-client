@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { roomVisible } from '../vendor/room-message.js'
 import { cancelNativeSession } from './sessions.js'
 import { BotError } from './state.js'
@@ -25,6 +26,8 @@ export function createGroupRecovery({
   runtime,
   activeSpeakers,
   sessionWaiters,
+  stoppedRoomTurns = new Set(),
+  cleanRoomViewCache = new Map(),
   roomProbes,
   startupWakes,
   groupTasks,
@@ -49,6 +52,15 @@ export function createGroupRecovery({
   scheduleGroupParentWake,
   enqueueRoomWork,
 }) {
+  function sameRoomLog(a, b) {
+    if (a === b) return true
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i] !== b[i] && !isDeepStrictEqual(a[i], b[i])) return false
+    }
+    return true
+  }
+
   // Include intents durable in the ledger but not yet checkpointed in SQLite.
   // The post-commit recovery callbacks must see the stop before they can run.
   async function stopPendingInvitations(roomId, botIds, reason) {
@@ -84,7 +96,16 @@ export function createGroupRecovery({
 
   async function stopMemberExecution(roomId, botId, reason, by) {
     const key = `${roomId}:${botId}`
+    cleanRoomViewCache.delete(roomId)
     const active = activeSpeakers.get(key)
+    if (active?.deliveryKey) stoppedRoomTurns.add(active.deliveryKey)
+    if (writableCoordDb()) {
+      for (const w of coordDb().listWorks({ roomId, kind: 'room_work', activeOnly: true, limit: -1 })) {
+        if (w.originKind === 'group' && w.botId === botId && w.activeDeliveryKey) {
+          stoppedRoomTurns.add(w.activeDeliveryKey)
+        }
+      }
+    }
     let settlement
     if (active) {
       active.abortController?.abort?.()
@@ -115,6 +136,7 @@ export function createGroupRecovery({
   }
 
   async function stopMembers(roomId, botIds, reason, { by = 'user', all = false } = {}) {
+    cleanRoomViewCache.delete(roomId)
     const failures = []
     try {
       await stopPendingInvitations(roomId, botIds, reason)
@@ -239,6 +261,7 @@ export function createGroupRecovery({
 
   async function onBotDeleted(deletedBotId, touchedRoomIds = []) {
     for (const roomId of touchedRoomIds) {
+      cleanRoomViewCache.delete(roomId)
       const key = `${roomId}:${deletedBotId}`
       const active = activeSpeakers.get(key)
       if (active) {
@@ -415,7 +438,7 @@ export function createGroupRecovery({
             deferred.add(roomId)
             return { __skipSave: true }
           }
-          if (target.seq === before && JSON.stringify(previous) === JSON.stringify(target.log)) return { __skipSave: true }
+          if (target.seq === before && sameRoomLog(previous, target.log)) return { __skipSave: true }
         })
       } catch (error) {
         blocked.add(roomId)
@@ -507,26 +530,84 @@ export function createGroupRecovery({
 
   function roomRowsView() {
     const stateObj = getState()
-    return Object.values(stateObj.rooms ?? {}).map(room => {
+    const rooms = Object.values(stateObj.rooms ?? {})
+    const activeIds = new Set()
+    const out = rooms.map(room => {
+      activeIds.add(room.id)
       const bookRows = ledger?.records?.(groupBook(room.id))
       const rows = Array.isArray(bookRows) && bookRows.length > 0 ? bookRows : (room.log ?? [])
       const last = rows.at(-1) ?? null
-      return {
+      const activeSpeakersList = listActiveRoomSpeakers(room.id)
+      const stopInProgress = isMemberStopping(room.id)
+        || (room.members ?? []).some(id => isMemberStopping(room.id, id))
+        || Boolean(room.stoppedAt)
+        || runtime.disposed
+      const cached = cleanRoomViewCache.get(room.id)
+      const goalStatus = room.goal?.status ?? null
+      const memberCount = (room.members ?? []).length
+      const mode = room.mode ?? 'admin'
+      const admin = room.admin ?? null
+      if (
+        !stopInProgress
+        && cached !== undefined
+        && cached.roomRef === room
+        && cached.seq === (room.seq ?? 0)
+        && cached.name === room.name
+        && cached.goalStatus === goalStatus
+        && cached.memberCount === memberCount
+        && cached.mode === mode
+        && cached.admin === admin
+        && cached.ledgerRef === rows
+        && cached.ledgerLen === rows.length
+        && cached.lastRow === last
+      ) {
+        return {
+          ...cached.baseView,
+          members: [...cached.baseView.members],
+          activeSpeakers: activeSpeakersList,
+        }
+      }
+      const baseView = {
         id: room.id,
         name: room.name,
         avatar: room.avatar ?? null,
         sectionId: room.sectionId ?? null,
-        admin: room.admin ?? null,
-        mode: room.mode ?? 'admin',
-        memberCount: (room.members ?? []).length,
+        admin,
+        mode,
+        memberCount,
         members: [...(room.members ?? [])],
         seq: room.seq ?? 0,
         lastRow: last,
-        activeSpeakers: listActiveRoomSpeakers(room.id),
-        goalStatus: room.goal?.status ?? null,
+        goalStatus,
         createdAt: room.createdAt ?? null,
       }
+      if (stopInProgress) {
+        cleanRoomViewCache.delete(room.id)
+      } else {
+        cleanRoomViewCache.set(room.id, {
+          roomRef: room,
+          seq: room.seq ?? 0,
+          name: room.name,
+          goalStatus,
+          memberCount,
+          mode,
+          admin,
+          ledgerRef: rows,
+          ledgerLen: rows.length,
+          lastRow: last,
+          baseView,
+        })
+      }
+      return {
+        ...baseView,
+        members: [...baseView.members],
+        activeSpeakers: activeSpeakersList,
+      }
     })
+    for (const id of cleanRoomViewCache.keys()) {
+      if (!activeIds.has(id)) cleanRoomViewCache.delete(id)
+    }
+    return out
   }
 
   return {

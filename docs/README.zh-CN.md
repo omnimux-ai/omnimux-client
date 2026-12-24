@@ -366,7 +366,7 @@ omnimux-client/
 │   └── docs/                # 使用手册、FAQ 与桌面架构文档
 ├── plugins/                 # 产品插件工作区（仓库根单一 pnpm workspace）
 │   ├── packages/            # 共享 UI 套件（dsh-ui-kit）与公共契约包
-│   ├── plugins/             # 执行中枢与 12 个业务领域插件
+│   ├── plugins/             # 执行中枢与 14 个业务领域插件
 │   └── docs/contracts/      # Agent 工具清单、画布生成与剪辑联动契约
 ├── docs/                    # 仓库级文档与子系统索引
 └── scripts/                 # 工作区一致性检查与构建脚本

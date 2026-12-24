@@ -8,7 +8,7 @@
 dsh plugin --profile omnimux add ./plugins/omnimux-inspiration
 ```
 
-安装后重启宿主，从侧栏打开灵感。登录由执行中枢的个人资料入口处理。页面位置遵循[设置与页面入口合同](../../docs/contracts/settings-ui.md)。
+安装后重启宿主，从侧栏打开灵感。登录由执行中枢的个人资料入口处理。插件边界与规范见[插件规则](../../AGENTS.md)。
 
 ## 内容卡片
 
@@ -83,12 +83,17 @@ OMNIMUX_INSPIRATION_SOCIAL_FALLBACK=off
 
 附件逐项下载并按原顺序保存；真实照片全部保存后可记为就绪，仅正文备用结果仍标记降级。任何必要附件失败都会使该次导入失败并清理本次文件。
 
+## 云端灵感检索与按 `cloud_id` 本地化
+
+- `inspiration_search` 支持 `include_cloud`、`category`、`country`、`sort`（含 `views`）、`traffic_type`、`views_min`、`duration_max` 并关联 `local_id`；上游未登录等错误通过 `cloud_error` 显式透传（不静默吞没）。
+- 对于无公开原帖 `source_url` 的云端 R2 条目，`inspiration_create`、`/import-url` 与前端 `ensureLocalInspiration` 均支持仅凭 `cloud_id` 幂等下载并持久化，随后经 `@inspiration/<id>` 解析到本地文件供 `video_analyze`、`video_process` 或 `clip_edit` 消费；同时传入 `url` 与 `cloud_id` 时保留原有非鉴权回退语义。
+
 ## 账号监控
 
-当同宿主存在就绪的 `omnimux-social` 插件（`omnimuxSocial` Cordis Seam，非 `production` 发布渠道）时，账号监控与单帖导入优先通过社媒运营插件的隔离浏览器只读采集接口获取 TikTok、X、YouTube、Instagram、抖音与小红书公开资料及作品，不消耗云端日额度；若 `omnimux-social` 未加载或不可用，则自动平滑回退到执行中枢 `omnimux_social_data` 与公开元数据解析。
+当同宿主存在已启用且就绪的 `omnimux-social` 插件（`ctx.get('omnimuxSocial')` 就绪）时，账号监控与单帖导入优先通过社媒运营插件的隔离浏览器只读采集接口获取 TikTok、X、YouTube、Instagram、抖音与小红书公开资料及作品，不消耗云端日额度；若 `omnimux-social` 未加载或不可用，则自动平滑回退到执行中枢 `omnimux_social_data` 与公开元数据解析。
 
 Host 启动时会恢复失去执行者的账号监控记录。仅手动刷新账号可从错误态重试，自动刷新账号按已有计划或退避后再采集。启动恢复本身不发起采集或扣除额度。[账号调度器](src/rival/rival-refresh.js)
 
 ## 验证边界
 
-本次帖子详情改动具有离线检查及隔离浏览器链路证据；隔离浏览器中的模型与正式会话附件依赖桩不构成真实模型调用或完整 App 宿主验收。真实模型输出质量、当前账户模型配置和完整宿主中的交接仍未在本任务验收，能力等级不提升。当前状态见[能力矩阵](../../docs/capabilities.md)，验收规则见[插件质量合同](../../docs/contracts/plugin-qa.md)。
+本次帖子详情改动具有离线检查及隔离浏览器链路证据；隔离浏览器中的模型与正式会话附件依赖桩不构成真实模型调用或完整 App 宿主验收。真实模型输出质量、当前账户模型配置和完整宿主中的交接仍未在本任务验收，能力等级不提升。当前状态见[插件工作区说明](../../README.md#工程结构与能力状态)，验收规则见[插件验证规范](../../AGENTS.md#verification)。
