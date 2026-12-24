@@ -1577,6 +1577,54 @@ esac
   assert.match(badFlag.stderr, /unknown flag for audit/)
 })
 
+function buildIsolatedHomeEnv(bin, fakeHome, extraEnv = {}) {
+  const env = Object.assign({}, process.env, {
+    HOME: fakeHome,
+    PATH: `${bin}:${process.env.PATH}`,
+    OMNIMUX_SAG_INDEX: '0',
+  }, extraEnv)
+  delete env.OMNIMUX_DEV_SNAPSHOT
+  return env
+}
+
+function prepareMonorepoBranch(t, { name, pr, seedFiles, mutate, snapshotFiles, symlinkFiles = [], extraEnv = {} }) {
+  const f = createFixture(t, { withContract: true })
+  const fakeHome = join(f.fixture, 'home')
+  const snapDir = join(fakeHome, '.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/omnimux')
+  for (const [relPath, content] of Object.entries(seedFiles)) {
+    const abs = join(f.repo, relPath)
+    mkdirSync(dirname(abs), { recursive: true })
+    writeFileSync(abs, content)
+  }
+  f.git('add', '.')
+  f.git('commit', '-m', `seed: ${name}`)
+  f.git('push', 'origin', 'main')
+  const wt = join(f.repo, `.worktrees/${name}`)
+  f.git('worktree', 'add', '-b', `agent/${name}`, wt)
+  mutate(wt, f.git)
+  const head = f.git('-C', wt, 'rev-parse', 'HEAD')
+  f.git('push', '--set-upstream', 'origin', `agent/${name}`)
+  execFileSync('git', ['--git-dir', f.remote, 'update-ref', 'refs/heads/main', head], { encoding: 'utf8' })
+  writeFileSync(join(f.bin, 'gh'), `#!/bin/sh\ncase "$*" in\n  *'--json state -q .state'*) echo 'MERGED' ;;\n  *) printf 'MERGED\\tagent/${name}\\t${head}\\tmain\\t${head}\\n' ;;\nesac\n`, { mode: 0o755 })
+  mkdirSync(snapDir, { recursive: true })
+  for (const [relPath, content] of Object.entries(snapshotFiles)) {
+    const abs = join(snapDir, relPath)
+    mkdirSync(dirname(abs), { recursive: true })
+    writeFileSync(abs, content)
+  }
+  for (const linkSpec of symlinkFiles) {
+    const abs = join(snapDir, linkSpec.relPath)
+    mkdirSync(dirname(abs), { recursive: true })
+    symlinkSync(linkSpec.target, abs)
+  }
+  const run = (overrideEnv = {}) => spawnSync('/bin/bash', ['scripts/worktree.sh', 'remove', name, '--pr', String(pr)], {
+    cwd: f.repo,
+    encoding: 'utf8',
+    env: buildIsolatedHomeEnv(f.bin, fakeHome, Object.assign({}, extraEnv, overrideEnv)),
+  })
+  return { f, fakeHome, snapDir, run }
+}
+
 test('remove skips reinstall when monorepo plugins/plugins snapshot matches runtime files despite unshipped tests and docs', (t) => {
   const f = createFixture(t, { withContract: true })
   const fakeHome = join(f.fixture, 'home')
@@ -1595,12 +1643,7 @@ test('remove skips reinstall when monorepo plugins/plugins snapshot matches runt
   writeFileSync(join(snapDir, 'package.json'), pkgJson)
   writeFileSync(join(snapDir, 'src/index.js'), indexJs)
 
-  const env = Object.assign({}, process.env, {
-    HOME: fakeHome,
-    PATH: `${f.bin}:${process.env.PATH}`,
-    OMNIMUX_SAG_INDEX: '0',
-    OMNIMUX_DEV_SNAPSHOT: undefined,
-  })
+  const env = buildIsolatedHomeEnv(f.bin, fakeHome)
   const result = spawnSync('/bin/bash', ['scripts/worktree.sh', 'remove', 'mono-skip', '--pr', '9401'], {
     cwd: f.repo,
     encoding: 'utf8',
@@ -1634,12 +1677,7 @@ test('remove skips already-current monorepo plugins and syncs only stale ones', 
   writeFileSync(join(clipSnap, 'package.json'), clipPkg)
   writeFileSync(join(clipSnap, 'skills/clip-recreate/SKILL.md'), '# clip-recreate v1\n')
 
-  const env = Object.assign({}, process.env, {
-    HOME: fakeHome,
-    PATH: `${f.bin}:${process.env.PATH}`,
-    OMNIMUX_SAG_INDEX: '0',
-    OMNIMUX_DEV_SNAPSHOT: undefined,
-  })
+  const env = buildIsolatedHomeEnv(f.bin, fakeHome)
   const result = spawnSync('/bin/bash', ['scripts/worktree.sh', 'remove', 'mono-partial', '--pr', '9402'], {
     cwd: f.repo,
     encoding: 'utf8',
@@ -1675,7 +1713,7 @@ test('remove handles monorepo runtime renames and moves to non-runtime scripts a
   const res1 = spawnSync('/bin/bash', ['scripts/worktree.sh', 'remove', 'mono-rename-stale', '--pr', '9403'], {
     cwd: f1.repo,
     encoding: 'utf8',
-    env: Object.assign({}, process.env, { HOME: home1, PATH: `${f1.bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0', OMNIMUX_DEV_SNAPSHOT: undefined }),
+    env: buildIsolatedHomeEnv(f1.bin, home1),
   })
   assert.equal(res1.status, 0, `${res1.stdout}\n${res1.stderr}`)
   assert.equal(readFileSync(join(f1.repo, 'sync_receipt.txt'), 'utf8').trim(), 'SYNC_CALLED: omnimux')
@@ -1703,7 +1741,7 @@ test('remove handles monorepo runtime renames and moves to non-runtime scripts a
   const res2 = spawnSync('/bin/bash', ['scripts/worktree.sh', 'remove', 'mono-rename-ok', '--pr', '9404'], {
     cwd: f2.repo,
     encoding: 'utf8',
-    env: Object.assign({}, process.env, { HOME: home2, PATH: `${f2.bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0', OMNIMUX_DEV_SNAPSHOT: undefined }),
+    env: buildIsolatedHomeEnv(f2.bin, home2),
   })
   assert.equal(res2.status, 0, `${res2.stdout}\n${res2.stderr}`)
   assert.match(res2.stdout, /无需重复安装/)
@@ -1733,7 +1771,7 @@ test('remove handles monorepo runtime renames and moves to non-runtime scripts a
   const res3 = spawnSync('/bin/bash', ['scripts/worktree.sh', 'remove', 'mono-move-test', '--pr', '9405'], {
     cwd: f3.repo,
     encoding: 'utf8',
-    env: Object.assign({}, process.env, { HOME: home3, PATH: `${f3.bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0', OMNIMUX_DEV_SNAPSHOT: undefined }),
+    env: buildIsolatedHomeEnv(f3.bin, home3),
   })
   assert.equal(res3.status, 0, `${res3.stdout}\n${res3.stderr}`)
   assert.equal(readFileSync(join(f3.repo, 'sync_receipt.txt'), 'utf8').trim(), 'SYNC_CALLED: omnimux')
@@ -1765,4 +1803,236 @@ test('remove treats monorepo scripts/run-tests.mjs and *.spec.js changes as non-
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
   assert.match(result.stdout, /只改了插件文档或测试文件，无需物化/)
   assert.equal(existsSync(join(f.repo, 'sync_receipt.txt')), false)
+})
+
+test('remove treats dangling symlink left in Dev snapshot for deleted runtime file as stale', (t) => {
+  const stale = prepareMonorepoBranch(t, {
+    name: 'mono-dangling-stale',
+    pr: 9407,
+    seedFiles: {
+      'plugins/plugins/omnimux/package.json': '{"name":"omnimux"}\n',
+      'plugins/plugins/omnimux/src/legacy.js': 'export const legacy = 1\n',
+    },
+    mutate: (wt, git) => {
+      git('-C', wt, 'rm', 'plugins/plugins/omnimux/src/legacy.js')
+      git('-C', wt, 'commit', '-m', 'chore: remove legacy.js')
+    },
+    snapshotFiles: {},
+    symlinkFiles: [
+      { relPath: 'src/legacy.js', target: '/nonexistent/omnimux-deleted-target' },
+    ],
+  })
+  const staleRes = stale.run()
+  assert.equal(staleRes.status, 0, `${staleRes.stdout}\n${staleRes.stderr}`)
+  assert.equal(readFileSync(join(stale.f.repo, 'sync_receipt.txt'), 'utf8').trim(), 'SYNC_CALLED: omnimux')
+
+  const clean = prepareMonorepoBranch(t, {
+    name: 'mono-dangling-clean',
+    pr: 9408,
+    seedFiles: {
+      'plugins/plugins/omnimux/package.json': '{"name":"omnimux"}\n',
+      'plugins/plugins/omnimux/src/legacy.js': 'export const legacy = 1\n',
+    },
+    mutate: (wt, git) => {
+      git('-C', wt, 'rm', 'plugins/plugins/omnimux/src/legacy.js')
+      git('-C', wt, 'commit', '-m', 'chore: remove legacy.js')
+    },
+    snapshotFiles: {},
+  })
+  const cleanRes = clean.run()
+  assert.equal(cleanRes.status, 0, `${cleanRes.stdout}\n${cleanRes.stderr}`)
+  assert.match(cleanRes.stdout, /无需重复安装/)
+  assert.equal(existsSync(join(clean.f.repo, 'sync_receipt.txt')), false)
+})
+
+test('remove fails closed on truncated R/C diff-tree lines and validates valid C100 copy destination', (t) => {
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  const writeGitShim = (binDir) => {
+    writeFileSync(
+      join(binDir, 'git'),
+      `#!/bin/sh\nif [ "\${1:-}" = "-C" ] && [ "\${3:-}" = "diff-tree" ] && [ -n "\${MOCK_DIFF_TREE_OUT:-}" ]; then\n  printf '%b' "\${MOCK_DIFF_TREE_OUT}"\n  exit 0\nfi\nexec '${realGit}' "$@"\n`,
+      { mode: 0o755 },
+    )
+  }
+
+  const truncR = prepareMonorepoBranch(t, {
+    name: 'mono-trunc-r',
+    pr: 9409,
+    seedFiles: {
+      'plugins/plugins/omnimux/package.json': '{"name":"omnimux"}\n',
+      'plugins/plugins/omnimux/src/old.js': 'export const a = 1\n',
+    },
+    mutate: (wt, git) => {
+      git('-C', wt, 'mv', 'plugins/plugins/omnimux/src/old.js', 'plugins/plugins/omnimux/src/new.js')
+      git('-C', wt, 'commit', '-m', 'refactor: rename')
+    },
+    snapshotFiles: {
+      'src/new.js': 'export const a = 1\n',
+    },
+  })
+  writeGitShim(truncR.f.bin)
+  const truncRRes = truncR.run({ MOCK_DIFF_TREE_OUT: 'R100\\tplugins/plugins/omnimux/src/old.js\\n' })
+  assert.equal(truncRRes.status, 0, `${truncRRes.stdout}\n${truncRRes.stderr}`)
+  assert.equal(readFileSync(join(truncR.f.repo, 'sync_receipt.txt'), 'utf8').trim(), 'SYNC_CALLED: omnimux')
+
+  const truncC = prepareMonorepoBranch(t, {
+    name: 'mono-trunc-c',
+    pr: 9410,
+    seedFiles: {
+      'plugins/plugins/omnimux/package.json': '{"name":"omnimux"}\n',
+      'plugins/plugins/omnimux/src/orig.js': 'export const a = 1\n',
+    },
+    mutate: (wt, git) => {
+      writeFileSync(join(wt, 'plugins/plugins/omnimux/src/copied.js'), 'export const a = 1\n')
+      git('-C', wt, 'add', '.')
+      git('-C', wt, 'commit', '-m', 'feat: copy orig.js')
+    },
+    snapshotFiles: {
+      'src/orig.js': 'export const a = 1\n',
+      'src/copied.js': 'export const a = 1\n',
+    },
+  })
+  writeGitShim(truncC.f.bin)
+  const truncCRes = truncC.run({ MOCK_DIFF_TREE_OUT: 'C100\\tplugins/plugins/omnimux/src/orig.js\\n' })
+  assert.equal(truncCRes.status, 0, `${truncCRes.stdout}\n${truncCRes.stderr}`)
+  assert.equal(readFileSync(join(truncC.f.repo, 'sync_receipt.txt'), 'utf8').trim(), 'SYNC_CALLED: omnimux')
+
+  const copyStale = prepareMonorepoBranch(t, {
+    name: 'mono-copy-stale',
+    pr: 9411,
+    seedFiles: {
+      'plugins/plugins/omnimux/package.json': '{"name":"omnimux"}\n',
+      'plugins/plugins/omnimux/src/orig.js': 'export const a = 1\n',
+    },
+    mutate: (wt, git) => {
+      writeFileSync(join(wt, 'plugins/plugins/omnimux/src/copied.js'), 'export const a = 1\n')
+      git('-C', wt, 'add', '.')
+      git('-C', wt, 'commit', '-m', 'feat: copy orig.js')
+    },
+    snapshotFiles: {
+      'src/orig.js': 'export const a = 1\n',
+    },
+  })
+  writeGitShim(copyStale.f.bin)
+  const copyStaleRes = copyStale.run({ MOCK_DIFF_TREE_OUT: 'C100\\tplugins/plugins/omnimux/src/orig.js\\tplugins/plugins/omnimux/src/copied.js\\n' })
+  assert.equal(copyStaleRes.status, 0, `${copyStaleRes.stdout}\n${copyStaleRes.stderr}`)
+  assert.equal(readFileSync(join(copyStale.f.repo, 'sync_receipt.txt'), 'utf8').trim(), 'SYNC_CALLED: omnimux')
+
+  const copyOk = prepareMonorepoBranch(t, {
+    name: 'mono-copy-ok',
+    pr: 9412,
+    seedFiles: {
+      'plugins/plugins/omnimux/package.json': '{"name":"omnimux"}\n',
+      'plugins/plugins/omnimux/src/orig.js': 'export const a = 1\n',
+    },
+    mutate: (wt, git) => {
+      writeFileSync(join(wt, 'plugins/plugins/omnimux/src/copied.js'), 'export const a = 1\n')
+      git('-C', wt, 'add', '.')
+      git('-C', wt, 'commit', '-m', 'feat: copy orig.js')
+    },
+    snapshotFiles: {
+      'src/orig.js': 'export const a = 1\n',
+      'src/copied.js': 'export const a = 1\n',
+    },
+  })
+  writeGitShim(copyOk.f.bin)
+  const copyOkRes = copyOk.run({ MOCK_DIFF_TREE_OUT: 'C100\\tplugins/plugins/omnimux/src/orig.js\\tplugins/plugins/omnimux/src/copied.js\\n' })
+  assert.equal(copyOkRes.status, 0, `${copyOkRes.stdout}\n${copyOkRes.stderr}`)
+  assert.match(copyOkRes.stdout, /无需重复安装/)
+  assert.equal(existsSync(join(copyOk.f.repo, 'sync_receipt.txt')), false)
+})
+
+test('remove handles non-runtime to runtime rename and multi-commit monorepo range', (t) => {
+  const revMissing = prepareMonorepoBranch(t, {
+    name: 'mono-rev-move-stale',
+    pr: 9413,
+    seedFiles: {
+      'plugins/plugins/omnimux/package.json': '{"name":"omnimux"}\n',
+      'plugins/plugins/omnimux/scripts/run-tests.mjs': 'export const panel = 2\n',
+    },
+    mutate: (wt, git) => {
+      mkdirSync(join(wt, 'plugins/plugins/omnimux/src'), { recursive: true })
+      git('-C', wt, 'mv', 'plugins/plugins/omnimux/scripts/run-tests.mjs', 'plugins/plugins/omnimux/src/panel.js')
+      git('-C', wt, 'commit', '-m', 'feat: promote run-tests.mjs to runtime panel.js')
+    },
+    snapshotFiles: {},
+  })
+  const revMissingRes = revMissing.run()
+  assert.equal(revMissingRes.status, 0, `${revMissingRes.stdout}\n${revMissingRes.stderr}`)
+  assert.equal(readFileSync(join(revMissing.f.repo, 'sync_receipt.txt'), 'utf8').trim(), 'SYNC_CALLED: omnimux')
+
+  const revOk = prepareMonorepoBranch(t, {
+    name: 'mono-rev-move-ok',
+    pr: 9414,
+    seedFiles: {
+      'plugins/plugins/omnimux/package.json': '{"name":"omnimux"}\n',
+      'plugins/plugins/omnimux/scripts/run-tests.mjs': 'export const panel = 2\n',
+    },
+    mutate: (wt, git) => {
+      mkdirSync(join(wt, 'plugins/plugins/omnimux/src'), { recursive: true })
+      git('-C', wt, 'mv', 'plugins/plugins/omnimux/scripts/run-tests.mjs', 'plugins/plugins/omnimux/src/panel.js')
+      git('-C', wt, 'commit', '-m', 'feat: promote run-tests.mjs to runtime panel.js')
+    },
+    snapshotFiles: {
+      'src/panel.js': 'export const panel = 2\n',
+    },
+  })
+  const revOkRes = revOk.run()
+  assert.equal(revOkRes.status, 0, `${revOkRes.stdout}\n${revOkRes.stderr}`)
+  assert.match(revOkRes.stdout, /无需重复安装/)
+  assert.equal(existsSync(join(revOk.f.repo, 'sync_receipt.txt')), false)
+
+  const multiStale = prepareMonorepoBranch(t, {
+    name: 'mono-multi-stale',
+    pr: 9415,
+    seedFiles: {
+      'plugins/plugins/omnimux/package.json': '{"name":"omnimux"}\n',
+      'plugins/plugins/omnimux/src/index.js': 'export const v = 1\n',
+    },
+    mutate: (wt, git) => {
+      writeFileSync(join(wt, 'plugins/plugins/omnimux/src/index.js'), 'export const v = 2\n')
+      writeFileSync(join(wt, 'plugins/plugins/omnimux/src/temp.js'), 'export const temp = 1\n')
+      git('-C', wt, 'add', '.')
+      git('-C', wt, 'commit', '-m', 'feat: add temp.js and bump v2')
+      git('-C', wt, 'rm', 'plugins/plugins/omnimux/src/temp.js')
+      mkdirSync(join(wt, 'plugins/plugins/omnimux/docs'), { recursive: true })
+      writeFileSync(join(wt, 'plugins/plugins/omnimux/docs/note.md'), '# note\n')
+      git('-C', wt, 'add', '.')
+      git('-C', wt, 'commit', '-m', 'chore: remove temp.js and add docs')
+    },
+    snapshotFiles: {
+      'src/index.js': 'export const v = 2\n',
+      'src/temp.js': 'export const temp = 1\n',
+    },
+  })
+  const multiStaleRes = multiStale.run()
+  assert.equal(multiStaleRes.status, 0, `${multiStaleRes.stdout}\n${multiStaleRes.stderr}`)
+  assert.equal(readFileSync(join(multiStale.f.repo, 'sync_receipt.txt'), 'utf8').trim(), 'SYNC_CALLED: omnimux')
+
+  const multiOk = prepareMonorepoBranch(t, {
+    name: 'mono-multi-ok',
+    pr: 9416,
+    seedFiles: {
+      'plugins/plugins/omnimux/package.json': '{"name":"omnimux"}\n',
+      'plugins/plugins/omnimux/src/index.js': 'export const v = 1\n',
+    },
+    mutate: (wt, git) => {
+      writeFileSync(join(wt, 'plugins/plugins/omnimux/src/index.js'), 'export const v = 2\n')
+      writeFileSync(join(wt, 'plugins/plugins/omnimux/src/temp.js'), 'export const temp = 1\n')
+      git('-C', wt, 'add', '.')
+      git('-C', wt, 'commit', '-m', 'feat: add temp.js and bump v2')
+      git('-C', wt, 'rm', 'plugins/plugins/omnimux/src/temp.js')
+      mkdirSync(join(wt, 'plugins/plugins/omnimux/docs'), { recursive: true })
+      writeFileSync(join(wt, 'plugins/plugins/omnimux/docs/note.md'), '# note\n')
+      git('-C', wt, 'add', '.')
+      git('-C', wt, 'commit', '-m', 'chore: remove temp.js and add docs')
+    },
+    snapshotFiles: {
+      'src/index.js': 'export const v = 2\n',
+    },
+  })
+  const multiOkRes = multiOk.run()
+  assert.equal(multiOkRes.status, 0, `${multiOkRes.stdout}\n${multiOkRes.stderr}`)
+  assert.match(multiOkRes.stdout, /无需重复安装/)
+  assert.equal(existsSync(join(multiOk.f.repo, 'sync_receipt.txt')), false)
 })
