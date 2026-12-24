@@ -234,7 +234,7 @@
     padding: 0 8px;
     gap: 6px;
   }
-  .openreel-studio-root.omnimux-clip-stage .workspace-topbar .workspace-saved {
+  .openreel-studio-root .editor-shell .workspace-topbar .workspace-saved {
     display: none;
   }
   .openreel-studio-root .workspace-topbar .workspace-export {
@@ -243,8 +243,8 @@
     padding: 0 10px 0 8px;
     font-size: 12px;
   }
-  .openreel-studio-root .editor-shell .omnimux-clip-ai-edit,
-  .openreel-studio-root .editor-shell .omnimux-clip-export-recipe {
+  .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit,
+  .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-export-recipe {
     width: 28px;
     min-width: 28px;
     min-height: 28px;

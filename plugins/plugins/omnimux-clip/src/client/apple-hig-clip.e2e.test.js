@@ -37,10 +37,15 @@ function extractInjectedCss(bundleText, stylesheetRelPath) {
   return literal.slice(1, -1).replace(/\\([\\`$])/g, '$1')
 }
 
-function buildMarkup({ id, width, theme, compact = true }) {
+function buildMarkup({ id, width, theme, compact = true, nesting = 'standalone' }) {
   const headerW = compact ? 108 : 169
+  const wrapperOpen = nesting === 'canvas'
+    ? `<div id="${id}" class="omnimux-clip-stage" data-clip-mode="canvas" data-clip-ui-mode="simple" data-visible="true" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
+    <div class="omnimux-clip-stage-body openreel-studio-root" data-clip-ui-mode="simple" data-clip-editing="true" data-theme="${theme}" style="height:100%;width:100%;">`
+    : `<div id="${id}" class="openreel-studio-root omnimux-clip-studio-entry" data-clip-mode="standalone" data-clip-ui-mode="simple" data-clip-editing="true" data-theme="${theme}" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
+    <div class="openreel-studio-body omnimux-clip-stage" style="height:100%;width:100%;">`
   return `
-  <div id="${id}" class="openreel-studio-root omnimux-clip-stage" data-clip-mode="standalone" data-clip-ui-mode="simple" data-clip-editing="true" data-theme="${theme}" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
+  ${wrapperOpen}
     <div class="editor-shell ${compact ? 'editor-compact' : ''} flex flex-col" style="height:100%;width:100%;">
       <header class="workspace-topbar flex items-center border-b border-border shrink-0">
         <button type="button" class="clip-drawer-toggle" aria-label="Toggle library sidebar">S</button>
@@ -167,6 +172,7 @@ function buildMarkup({ id, width, theme, compact = true }) {
         </div>
       </nav>` : ''}
     </div>
+    </div>
   </div>`
 }
 
@@ -224,20 +230,22 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
   const styles = [probeReset, hostVars, ...extracted, CLIP_CSS].join('\n')
 
   const html = [
-    buildMarkup({ id: 'dark-1440', width: 1440, theme: 'dark', compact: false }),
-    buildMarkup({ id: 'dark-760', width: 760, theme: 'dark', compact: true }),
-    buildMarkup({ id: 'light-760', width: 760, theme: 'light', compact: true }),
-    buildMarkup({ id: 'dark-390', width: 390, theme: 'dark', compact: true }),
+    buildMarkup({ id: 'dark-1440', width: 1440, theme: 'dark', compact: false, nesting: 'standalone' }),
+    buildMarkup({ id: 'dark-760', width: 760, theme: 'dark', compact: true, nesting: 'standalone' }),
+    buildMarkup({ id: 'light-760', width: 760, theme: 'light', compact: true, nesting: 'canvas' }),
+    buildMarkup({ id: 'dark-390', width: 390, theme: 'dark', compact: true, nesting: 'standalone' }),
+    buildMarkup({ id: 'canvas-390', width: 390, theme: 'dark', compact: true, nesting: 'canvas' }),
   ].join('\n')
 
   const measured = runStyleDomProbe({
     name: 'clip-apple-hig',
-    viewportHeight: 2800,
+    viewportHeight: 3500,
     styles,
     html,
     measure: () => {
       const inspect = (id) => {
         const root = document.getElementById(id)
+        const themeRoot = root.classList.contains('openreel-studio-root') ? root : root.querySelector('.openreel-studio-root')
         const topbar = root.querySelector('.workspace-topbar')
         const preview = root.querySelector('[data-tour="preview"]')
         const rootRect = root.getBoundingClientRect()
@@ -254,6 +262,8 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
         const zoom = root.querySelector('.workspace-timeline-zoom')
         const exportBtn = root.querySelector('.workspace-export')
         const exportRect = exportBtn.getBoundingClientRect()
+        const aiEditBtn = root.querySelector('.omnimux-clip-ai-edit')
+        const aiEditW = aiEditBtn ? aiEditBtn.getBoundingClientRect().width : 0
         const savedEl = root.querySelector('.workspace-saved')
         const savedDisplay = savedEl ? getComputedStyle(savedEl).display : 'none'
         const modeToggle = root.querySelector('.clip-ui-mode-toggle')
@@ -267,12 +277,13 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
         const guideLine = root.querySelector('[data-marker-guide] > div')
         const firstClip = root.querySelector('[data-timeline-clip]')
         return {
-          rootBg: getComputedStyle(root).backgroundColor,
+          rootBg: getComputedStyle(themeRoot).backgroundColor,
           panelBg: getComputedStyle(topbar).backgroundColor,
           topbarH: topbarRect.height,
           exportBottomOverflow: exportRect.bottom - topbarRect.bottom,
           topbarPreviewOverlap: topbarRect.bottom - previewRect.top,
           exportRightOverflow: exportRect.right - rootRect.right,
+          aiEditW,
           savedDisplay,
           scrollOverflow: root.scrollWidth > root.clientWidth + 1,
           tabCount: tabs.length,
@@ -302,11 +313,12 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
         dark760: inspect('dark-760'),
         light760: inspect('light-760'),
         dark390: inspect('dark-390'),
+        canvas390: inspect('canvas-390'),
       }
     },
   })
 
-  for (const key of ['dark1440', 'dark760', 'light760', 'dark390']) {
+  for (const key of ['dark1440', 'dark760', 'light760', 'dark390', 'canvas390']) {
     const m = measured[key]
     assert.ok(m.topbarH <= 50, `${key} topbar wrapped or bloated: ${m.topbarH}px`)
     assert.ok(m.exportBottomOverflow <= 1, `${key} export button overflows topbar bottom by ${m.exportBottomOverflow}px`)
@@ -336,8 +348,11 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
   assert.notEqual(measured.light760.rootBg, measured.light760.panelBg, 'Light theme root and panel must have distinct tonal surfaces')
 
   // Compact bottom dock renders 3 balanced columns with zero empty 4th column
-  assert.equal(measured.dark390.savedDisplay, 'none', 'dark390 must hide .workspace-saved so project title stays legible')
-  for (const key of ['dark760', 'light760', 'dark390']) {
+  assert.equal(measured.dark390.savedDisplay, 'none', 'dark390 standalone must hide .workspace-saved so project title stays legible')
+  assert.ok(measured.dark390.aiEditW <= 29, `dark390 standalone AI edit button must stay 28px, got ${measured.dark390.aiEditW}px`)
+  assert.equal(measured.canvas390.savedDisplay, 'none', 'canvas390 portal must hide .workspace-saved so project title stays legible')
+  assert.ok(measured.canvas390.aiEditW <= 29, `canvas390 portal AI edit button must stay 28px, got ${measured.canvas390.aiEditW}px`)
+  for (const key of ['dark760', 'light760', 'dark390', 'canvas390']) {
     const m = measured[key]
     assert.equal(m.tabCount, 3, `${key} expected 3 bottom workspace tabs`)
     assert.equal(m.trackGridCols.split(' ').length, 3, `${key} expected 3 grid columns, got ${m.trackGridCols}`)
