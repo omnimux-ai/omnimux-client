@@ -1,12 +1,12 @@
-# DSH NEXT
+# OmniMux Desktop 壳（`dsh-desktop-next`）
 
 [English](README.md) | 中文
 
-OmniMux 唯一活跃的桌面产品壳，基于 `../../dsh-version.json` 锁定的 DeepSeek Harness 版本（当前为 **0.3.0-rc.4**，详见 [桌面架构](../docs/architecture.md) 与 [app/AGENTS.md](../AGENTS.md)）。主窗口直接加载官方发布的 `@deepseek-ai/dsh-web-frontend`，复用官方 Web 应用、插件管理器和基本桌面样式；Next 添加系统托盘、桌面设置和工具、Profile、恢复、Agents Anywhere 手机远控、社区市场和 dshmarket。
+OmniMux 唯一活跃的桌面产品壳（源自上游 DSH Desktop Next），基于 `../../dsh-version.json` 锁定的 DeepSeek Harness 版本（当前为 **0.3.0-rc.4**，详见 [桌面架构](../docs/architecture.md) 与 [app/AGENTS.md](../AGENTS.md)）。主窗口直接加载官方发布的 `@deepseek-ai/dsh-web-frontend`，复用官方 Web 应用、插件管理器和基本桌面样式；Next 添加系统托盘、桌面设置和工具、Profile、恢复、Agents Anywhere 手机远控、社区市场和 dshmarket。
 
 ## 开发与验证
 
-在 `app/` 目录执行，使用 Node.js `^22.19.0` 或 `>=24.0.0`，以及 Corepack 提供的 Yarn 4.18.0（需先在仓库根目录执行 `git submodule update --init --recursive`）：
+在 `app/` 目录执行，使用 Node.js `^24.22.3`，以及 Corepack 提供的 Yarn 4.18.0（需先在仓库根目录执行 `git submodule update --init --recursive`）：
 
 ```sh
 corepack yarn install --immutable
@@ -24,7 +24,7 @@ corepack yarn workspace dsh-desktop-next verify:host:electron
 
 此检查不打开 Electron 窗口。主窗口呈现、原生对话框和真实手机连接仍需手动验收。
 
-CI 还会在 Linux 中运行 `xvfb-run --auto-servernum corepack yarn workspace dsh-desktop-next verify:protocol --no-sandbox`。此独立测试使用真实 Electron 渲染进程、自定义协议和临时 Host，在关闭普通浏览器访问时验证市场源操作，并拒绝其他页面来源的请求。它不属于跨平台的 `check:next` 命令；关闭沙箱的参数仅用于这个隔离的 CI 进程。
+在带 Xvfb 的 Linux 环境下，还可额外运行 `xvfb-run --auto-servernum corepack yarn workspace dsh-desktop-next verify:protocol --no-sandbox`。此独立测试使用真实 Electron 渲染进程、自定义协议和临时 Host，在关闭普通浏览器访问时验证市场源操作，并拒绝其他页面来源的请求。它不属于跨平台的 `check:next` 命令；关闭沙箱的参数仅用于这个隔离进程。
 
 同一 Linux/Xvfb 环境中的 `verify:sidebar-browser --no-sandbox` 使用同时返回 `frame-ancestors 'none'` 和 `X-Frame-Options: DENY` 的本地测试页，验证 iframe 被拦截、凭租约挂载的真实访客页成功加载、访客自身的安全设置、应用 Cookie 与 preload 隔离、原生历史、伪造租约被拒、工作区分区隔离，以及释放后的清理。跨平台的 `verify:window-controls` 则通过模拟原生接口检查官方工具栏、分栏缩放、弹窗遮挡、标签切换与关闭，并验证普通 Web 客户端仍使用 iframe。
 
@@ -42,21 +42,21 @@ corepack yarn workspace dsh-desktop-next verify:upstream-wizard
 
 ## 应用图标资源
 
-`build/app-icon.icon` 是可编辑的 Icon Composer 工程，保留最终 NEXT 徽标布局和 System Dark 背景。在安装了 Xcode 27 和 Icon Composer 的 Mac 上，从仓库根目录运行 `corepack yarn icons:export --channel next`，可更新 `build/app-icon.png`、Windows 使用的 `build/app-icon.ico`、原生编译生成的 `build/app-icon.icns` 和开发运行的 Dock 图标 `build/app-icon-mac.png`。这些文件需与 `build/app-icon.resources.json` 一起提交；`corepack yarn icons:check` 可在任何系统中无界面验证。
+`build/app-icon.icon` 是可编辑的 Icon Composer 工程，包含 **OmniMux Ghost** 图标资源。在安装了 Xcode 26 或更新版本与 Icon Composer 的 Mac 上，从 `app/` 目录运行 `corepack yarn icons:export --channel next`，可更新 `build/app-icon.png`、Windows 使用的 `build/app-icon.ico`、原生编译生成的 `build/app-icon.icns` 和开发运行的 Dock 图标 `build/app-icon-mac.png`。这些文件需与 `build/app-icon.resources.json` 一起提交；`corepack yarn icons:check` 可在任何系统中无界面验证。
 
-Next 的 macOS 打包与 Stable、Beta 一样，直接使用分层 `.icon` 源工程编译 `Assets.car`。PNG Dock 图标仅用于未打包的开发运行；Windows 和 Linux 窗口分别使用 ICO 与 PNG 导出资源。
+OmniMux 的 macOS 打包直接使用分层 `.icon` 源工程编译 `Assets.car`。PNG Dock 图标仅用于未打包的开发运行；Windows 和 Linux 窗口分别使用 ICO 与 PNG 导出资源。
 
 ## 使用
 
-在官方主界面中打开 **设置 → 桌面设置**。顶部提示插件市场和远程控制设置已移至插件页面；点击“前往插件页面”会关闭设置弹窗，并在同一主窗口打开插件页。托盘的 **设置…** 和 `CmdOrCtrl+,` 会唤起主窗口，打开同一个官方设置弹窗，不再创建独立设置窗口。恢复和 Profile 工具保留现有窗口。Host 启动失败时，设置快捷入口会打开恢复助手。切换 Profile 会先保存选择，等待原 Host 退出后完整重启应用；更改端口仅重启 Host，两者都会中断当前任务。浏览器和局域网访问开关即时生效，无需重启。
+在官方主界面中打开 **设置 → 桌面设置**。托盘的 **设置…** 和 `CmdOrCtrl+,` 会唤起主窗口，打开同一个官方设置弹窗，不再创建独立设置窗口。恢复和 Profile 工具保留现有窗口。Host 启动失败时，设置快捷入口会打开恢复助手。切换 Profile 会先保存选择，等待原 Host 退出后完整重启应用；更改端口仅重启 Host，两者都会中断当前任务。浏览器和局域网访问开关即时生效，无需重启。
 
 - **托盘与后台运行：** 沿用原桌面版的常用项顺序：打开主窗口、重新加载界面、退出并重启、打开 DSH 终端、导出诊断、进入／退出安全模式、Profile 选择与新建。另保留桌面设置和恢复助手入口；原生菜单跟随应用内语言。开启后台运行且托盘可用时，关闭主窗口不会停止 Host 和远控连接；明确退出或重启应用时，先隐藏已有窗口，再等待 HTTPS 入口与 Host 清理完成，最后退出或重新启动应用；仅重启 Host 时保留主窗口。系统托盘不可用时，关闭主窗口会退出应用，避免留下无法重新打开的进程。
 - **侧边栏浏览器：** 桌面应用复用官方浏览器工具栏，由隔离的 Electron `WebContentsView` 承载网页。GitHub 等禁止 iframe 嵌入的网站按顶层页面加载，保留 CSP 与 `X-Frame-Options`。前进、后退与地址栏跟随真实导航。视图跟随分栏尺寸和缩放，避让调整宽度的拖动区域，在弹窗或其他分栏遮挡时隐藏，并随标签关闭或渲染器退出而释放。每个标签使用临时会话，不含应用 preload、应用 Cookie、Node 接口、下载或自动授权。普通 Web 客户端继续使用官方 iframe。
 - **桌面设置：** 后台运行、macOS 透明材质、本机和局域网访问、日志级别，以及用户回合完成／失败时的独立通知开关。后台任务不发送通知。沿用原桌面版的分组卡片、Profile 选择和通知开关；开关与材质即时保存。官方设置顶部提供终端和重启菜单，包含重新加载界面、重启应用和重启到恢复模式。与原桌面版保持一致，Windows 不提供材质选项，始终使用不透明窗口；旧的 Acrylic 或 Mica 偏好按关闭读取。通知还需系统授权，仅在主窗口未聚焦时显示。成功通知以本轮用户消息为标题、AI 最后一条可见回复为正文，过长内容会截断；失败通知显示通用状态，子代理和自动回合不发送通知。
-- **Profile：** 首次启动默认初始化 `omnimux` Profile（隔离安全模式使用临时目录并跳过产品 seed）。已有的选择继续保留，不会重命名或覆盖已有目录。支持新建、切换、打开目录或移除未使用的 Profile。托盘的新建入口直接聚焦名称，创建后可切换；损坏的清单或缺少必需运行时 bundle 的 Profile 标为不可用，切换当前 Profile 不会重复重启。移除操作将文件移入恢复备份目录，当前 Profile 不可移除。Profile 分别保存插件依赖、激活列表和补丁；会话、设置和凭据仍按上游规则在同一个 OmniMux home 内共享，不提供账号或数据隔离。
+- **Profile：** 全新安装默认初始化 `desktop` Profile（包含随包 OmniMux 产品 bundle；隔离安全模式使用临时目录并跳过产品 seed）。若存在历史 `omnimux` Profile 目录则自动沿用并保留。支持新建、切换、打开目录或移除未使用的 Profile。托盘的新建入口直接聚焦名称，创建后可切换；损坏的清单或缺少必需运行时 bundle 的 Profile 标为不可用，切换当前 Profile 不会重复重启。移除操作将文件移入恢复备份目录，当前 Profile 不可移除。Profile 分别保存插件依赖、激活列表和补丁；会话、设置和凭据仍按上游规则在同一个 OmniMux home 内共享，不提供账号或数据隔离。
 - **首次引导**　正常首次启动会初始化桌面 Profile 并打开主窗口。尚未配置模型来源时，首屏提供「登录 OmniMux」「本地 Agent」「使用自己的 Key」和「跳过」。已有 OmniMux 会话可直接继续。点击登录后，OmniMux 弹窗会引导用户在浏览器完成授权，成功后进入工作台。跳过只关闭本次引导，已有渠道配置时不显示引导。六页桌面设置可从「桌面设置 → 通用 → 设置向导」重新打开。完成或跳过后，按相同条件进入主窗口的 OmniMux 引导。
 - **插件市场：** 新 Profile 默认不启用插件市场。官方**插件**页顶部的开关可启用或停用上次在当前页面选择的市场；没有选择记录时默认启用 `dsh-community-market`。也可直接选择 `dsh-community-market` 或 `dshmarket`。选项复用旧版桌面的名称、说明和仓库链接。选择一个市场时，官方插件管理器会在同一次操作中停用另一个，并保留已安装的插件。社区市场保留侧边栏入口；dshmarket 保留**设置 → 插件市场**入口。社区市场沿用发现、来源管理、安装预览、确认安装、启用/停用开关和卸载流程。包操作通过官方插件管理器执行，无需重启即可生效；macOS 和 Windows 也支持市场中的终端入口。
-- **手机远控：** 在**插件**页顶部通过独立开关启用 `@agents-anywhere/dsh-bridge-next`（默认关闭）。开关左侧的齿轮打开现有手机连接弹窗，也可从侧边栏进入；启用后齿轮才可使用。AA 使用默认状态目录（`~/.agents-anywhere/dsh-bridge-next`），与 Stable/Beta 及其他 Next Profile 共享登录、设备绑定和 Connector 设置。启用状态仍按 Profile 保存；切换 Profile 会停止旧 Host 和其中的远控连接。旧版 Next 生成的逐 Profile 状态目录覆盖会在下次 Host 启动时移除。原状态目录保留，不自动合并凭据；只在旧隔离目录中登录过的用户可能需要重新登录。多个版本同时运行时，仍受 AA 的共享状态所有权检查约束。
+- **手机远控：** 在**插件**页顶部通过独立开关启用 `@agents-anywhere/dsh-bridge-next`（默认关闭）。开关左侧的齿轮打开现有手机连接弹窗，也可从侧边栏进入；启用后齿轮才可使用。AA 使用默认状态目录（`~/.agents-anywhere/dsh-bridge-next`），在各 Profile（及本机其他 DSH Desktop 版本）间共享登录、设备绑定和 Connector 设置。启用状态仍按 Profile 保存；切换 Profile 会停止旧 Host 和其中的远控连接。旧版 Next 生成的逐 Profile 状态目录覆盖会在下次 Host 启动时移除。原状态目录保留，不自动合并凭据；只在旧隔离目录中登录过的用户可能需要重新登录。多个版本同时运行时，仍受 AA 的共享状态所有权检查约束。
 - **桌面工具：** 打开数据、Profile 和日志目录，刷新界面，打开开发者工具，导出诊断，以及打开 macOS/Windows 终端。终端提供当前安装的 `dsh`、`pnpm` 和基于 Electron 的 `node`；应用处于安全模式时，终端仍选择原 Profile。
 
 市场、远程控制和 Computer Use 位于普通插件列表上方，并与列表的内容宽度对齐。远程控制和 Computer Use 上下排列，设置齿轮位于各自开关左侧。两个市场和远控 bundle 不再重复显示为普通插件卡片。开关仍调用官方管理器，选择保存在当前 Profile 中；已有 Profile 如果同时开启了两个市场，会提示用户选择其中一个。两个市场安装的 bundle 插件仍在普通列表中管理，可继续启用、停用和卸载。dshmarket 自己的插件停用逻辑保持原样。旧 `desktop-next.features.json` 中的选择只迁移一次到 `package.json`，以后启动遵循官方管理器的设置。
@@ -67,13 +67,13 @@ Next 的 macOS 打包与 Stable、Beta 一样，直接使用分层 `.icon` 源�
 
 ### 浏览器与局域网访问
 
-浏览器访问默认关闭。启用本机访问后可获得经过认证的本机登录链接；启用局域网访问后，另设 HTTPS/WSS 入口，Host 仍只绑定 `127.0.0.1`。端口默认为 `0`，由系统自动分配。访问开关无需重启 Host。关闭浏览器访问也会断开已有的浏览器 WebSocket，而原生窗口连接和正在运行的任务继续保留。更改端口需要重启 Host；局域网地址在启动时读取，切换网络后需要重启。
+浏览器访问默认关闭。启用本机访问后可获得经过认证的本机登录链接；启用局域网访问后，另设 HTTPS/WSS 入口，Host 仍只绑定 `127.0.0.1`。正式版 Host 端口默认为 `44120`（Dev 版为 `45120`），冲突时自动顺延；`lanPort`（与安全模式）默认为 `0`，由系统分配。访问开关无需重启 Host。关闭浏览器访问也会断开已有的浏览器 WebSocket，而原生窗口连接和正在运行的任务继续保留。更改端口需要重启 Host；局域网地址在启动时读取，切换网络后需要重启。
 
 设置页显示完整的本机登录地址，并为每个局域网地址单独显示一条 HTTPS 登录地址，包含浏览器登录 `token`。每行可以打开或复制该行的完整地址。登录链接通过校验发送方的原生 IPC 单独读取，不进入通用运行状态或诊断导出。设置页还可导出本机的公共 CA 证书。在其他设备上信任该证书前，请核对 SHA-256 指纹。登录链接可授予访问权限，只应与可信设备共享。CA 私钥由系统安全存储加密；安全存储或可用局域网地址缺失时，HTTPS 入口保持关闭，界面显示原因。原生窗口的访问凭据不会进入登录链接，局域网入口也会移除这类凭据。
 
 ### 原生权限与 Computer Use
 
-Computer Use 旁的齿轮，以及**设置 → 桌面设置 → 授权设置**，都使用应用内授权弹窗，复用官方 Modal、Button 和 StateDot 组件。弹窗显示屏幕录制、macOS 辅助功能和麦克风的权限状态。打开弹窗时只查询权限；用户点击按钮后才请求系统授权或打开对应的系统隐私设置。macOS 系统设置中的权限变更可能需要重启应用。macOS 对屏幕录制和辅助功能没有“尚未询问”状态：两者在授权出现前都显示为未授权并保持可请求，屏幕录制的请求就是首次截屏尝试触发的系统弹窗；弹窗会说明开启屏幕录制后 macOS 会要求重新打开应用，以及系统设置中仍显示开启的辅助功能条目属于更早一次构建的签名，需要移除后重新添加。Windows 麦克风限制提供隐私设置入口；平台不支持的状态查询返回 `unknown`，不假定已经授权。
+Computer Use 旁的齿轮，以及**设置 → 桌面设置 → 通用 → 系统权限**，都使用应用内授权弹窗，复用官方 Modal、Button 和 StateDot 组件。弹窗显示屏幕录制、macOS 辅助功能和麦克风的权限状态。打开弹窗时只查询权限；用户点击按钮后才请求系统授权或打开对应的系统隐私设置。macOS 系统设置中的权限变更可能需要重启应用。macOS 对屏幕录制和辅助功能没有“尚未询问”状态：两者在授权出现前都显示为未授权并保持可请求，屏幕录制的请求就是首次截屏尝试触发的系统弹窗；弹窗会说明开启屏幕录制后 macOS 会要求重新打开应用，以及系统设置中仍显示开启的辅助功能条目属于更早一次构建的签名，需要移除后重新添加。Windows 麦克风限制提供隐私设置入口；平台不支持的状态查询返回 `unknown`，不假定已经授权。
 
 Next 向原生客户端插件和 Host 插件提供 Cordis 服务 `desktopPermissions`。从 `dsh-desktop-next/permissions` 导入类型，并注入 `desktopPermissions`；普通浏览器客户端没有此服务。方法为 `query(permission)`、`request(permission)` 和 `openSettings(permission)`，权限名称包括 `microphone`、`screen`、`accessibility`。结果包含 `status`、`canRequest` 和 `canOpenSettings`。
 
@@ -139,7 +139,7 @@ corepack yarn workspace dsh-desktop-next verify:host --computer-use
               └─ Agents Anywhere bridge
 ```
 
-alpha.1 的无端口管道方案已被 alpha.2 的 WebServer 方案替代。本包使用真正的上游 WebServer，不实现模拟 HTTP 路由层。Host 仅绑定 `127.0.0.1`，默认由系统分配端口，以便与其他版本并行运行；可选的独立 TLS 入口负责局域网访问。主进程保管 Host cookie 和每次启动新生成的原生访问凭据。关闭浏览器访问时，普通 HTTP 和 WebSocket 请求都会被拒绝。Electron 保持在 44.7.0，以兼容上游原生模块。转发到 Host 前，主进程只为自有主窗口中来源为 `dsh-app://app` 的主 frame 请求附加原生访问凭据，并从其他目标及重定向请求中移除该标记；原生 fetch 可以不带 HTTP `Origin` 头。市场请求还需通过 Host 认证，写请求继续校验转换后的本机 HTTP 来源。
+alpha.1 的无端口管道方案已被 alpha.2 的 WebServer 方案替代。本包使用真正的上游 WebServer，不实现模拟 HTTP 路由层。Host 仅绑定 `127.0.0.1`，默认端口 `44120`（Dev 版为 `45120`），冲突时自动顺延（`lanPort` 默认为 `0`）；可选的独立 TLS 入口负责局域网访问。主进程保管 Host cookie 和每次启动新生成的原生访问凭据。关闭浏览器访问时，普通 HTTP 和 WebSocket 请求都会被拒绝。Electron 固定在 `44.11.5`，以兼容上游原生模块。转发到 Host 前，主进程只为自有主窗口中来源为 `dsh-app://app` 的主 frame 请求附加原生访问凭据，并从其他目标及重定向请求中移除该标记；原生 fetch 可以不带 HTTP `Origin` 头。市场请求还需通过 Host 认证，写请求继续校验转换后的本机 HTTP 来源。
 
 主界面使用官方前端产物，不复制聊天、设置或插件管理页面。macOS 窗口材质、平台标记、Windows 标题栏菜单与主题同步参考官方实现。主窗口与 shell 窗口中的可编辑区域显示官方的右键编辑菜单：撤销、重做、剪切、复制、粘贴和全选，不带快捷键标注，可用状态由 Chromium 提供，选中的只读文本只提供“复制”，Windows 文案跟随当前应用语言。Windows 原生窗口按钮是例外：按钮背景保持透明，只有图标颜色跟随主题，因此始终透出下方页面实际绘制的底色，包括官方全窗口的引导页与登录页。Next 通过官方的 `settings.section` 槽位添加“桌面”分区，通过 `settings.action` 添加顶部快捷操作。桌面分区使用本包自带的 `DesktopSettingsSection`、顶部操作与样式；恢复与 Profile 窗口使用本包自带的原生 React 页面、窗口标题区与基础组件，并通过状态与操作适配器按能力隐藏未支持的功能。应用 preload 同样安装官方的 `__DSH_HOST_PATHS__` 桥接（基于 Electron 的 `webUtils`）：拖入、选择或粘贴的、带有真实路径的文件和文件夹会以 `@path` 引用进入输入框而不是上传；官方输入框只有在该桥接存在时才接受拖入的文件夹。经过发送者校验的窄 IPC 接口只提供预定义的原生操作，普通浏览器不会获得原生 Desktop 接口。在主窗口添加工作区会直接打开系统文件夹对话框（macOS 为 Finder，Windows 为资源管理器），与上游桌面端一致：Next 启动时把采样到的局域网地址作为可信来源交给 Host，以便开启局域网访问时无需重启 Host，而上游的自适应目录选择器据此挂载应用内目录浏览面板，因此 Next 的客户端 bundle 在桌面窗口里用基于 preload 桥接的无界面驱动遮蔽该占位。通过本机或局域网访问的普通浏览器仍使用 Host 挂载的面板。
 
@@ -149,7 +149,7 @@ Next 是正式的 Profile bundle，因此上游插件管理器重新组合配置
 
 ## 当前边界
 
-打包入口和 Next 自动更新客户端已接入；发布仍需生成并验证对应平台的安装包，再配置线上 Next 渠道。不迁移 Stable/Beta 数据。我们自己的增强／扩展窗口模式继续留待后续迁移。更新服务尚未发布 Next 时会显示暂时不可用，不会安装 Stable/Beta 包。增强窗口模式仍隐藏。Node/Electron 的无图形检查不代表跨平台安装包和视觉验收完成。
+`dsh-desktop-next` 通过 `dl.omnimux.ai` 的 `stable` 与 `beta` Manifest v2 更新通道分发已签名的 macOS（`arm64` / `x64`）与未签名的 Windows（`x64`）安装包。Linux 安装包当前未构建或发布，旧版兼容/扩展/增强窗口模式切换已不再暴露。Node/Electron 的无图形检查不代表跨平台安装包和视觉验收完成。
 
 ## 打包与更新
 
@@ -167,13 +167,13 @@ corepack yarn dist:win
 
 `release:mac:all` 只运行一次共享的 AA、market、check 和插件准备，再从隔离的 `.desktop-build/targets/<arch>` 目录构建 arm64 与 x64。使用钥匙串现有身份时并行构建。导入 PKCS#12 证书时串行完成应用签名，因为 Electron Builder 会暂时修改钥匙串搜索列表。两个已签名的应用并行公证，各自生成 ULFO（LZFSE）DMG。用 `DSH_MAC_RELEASE_OUTPUT_ROOT` 为候选构建指定独立产物目录。用 `DSH_DESKTOP_PACKAGING_RUN_DIR` 将阶段计时保存在 `events.jsonl`，双架构汇总保存在 `summary.json`。
 
-打包复用 Beta 的目录构建、macOS universal DMG、签名公证预检和 Windows x64 NSIS 流程；Windows 安装包遵循现有未签名构建策略。与上游桌面端一样，应用归档为 `app.asar`；原生模块、可执行文件、嵌套 bundle、随包 pnpm、AA 桥接的 Connector 工程、Node shim 和图标资源解包在归档旁，因为 Electron 的归档视图只服务自己的 `fs` 和 `dlopen`，子进程、shell 和 `nativeImage` 看不到它。Host、终端里的 `dsh` 命令和恢复助手的插件 CLI 都以 Electron 的 Node 模式从归档运行；Host 通过上游的模块钩子把 LibreOffice 引擎解析到解包副本，并通过 Next 自己的钩子把 agent preset 包的清单解析到解包副本，因为创造模式 preset 把该包的 `skills/` 作为 `skill-filesystem` 的自定义根目录挂载，Host 的文件系统服务用 `bigint` stat 列目录，而 Electron 的归档视图对归档内条目给不出 bigint 结果，并通过另一个 Next 钩子把 computer use 驱动的平台包解析到解包副本，因为驱动会把该包里的库路径交给系统加载器，而系统加载器不读取归档，并通过第三个 Next 钩子把徽章技能包解析到解包副本，因为该技能要模型从它宣告的目录取 `dsh-badge.png`，而 shell 和 Host 的文件系统服务都读不到归档内的文件，解包副本发出的模块请求按归档副本解析，所以它的依赖仍是共享实例；AA 桥接通过 Profile 覆盖层拿到解包后的 Connector 与 uv 路径，Profile 不再建立指向应用的文件系统链接，因为链接无法进入归档。打包后的 Host 保留 Electron 的归档视图，所以工作区里名为 `*.asar` 的文件会被当作归档读取，与上游桌面端一致。两个归档 fuse 与上游发布一样保持关闭。有一个文件出于兼容性留在归档之外：`Contents/Resources/app/package.json`，它是归档内清单的逐字节副本，作为 extra resource 复制进包，因为 2.0.14-next 到 2.0.17-next 随包发布的更新器校验下载的磁盘镜像时会在这个归档前的位置读取清单，缺失即拒绝整个镜像。Electron 先装载 `app.asar` 再找 `app`，所以这个副本不会改变启动的应用；`afterPack` 钩子、最终产物检查和 `verify-mac-release.ts` 要求 macOS 包带有它、与归档内清单及本次发布版本一致，且该目录不得再有其他内容。Windows 不带 `app` 目录，因为其更新器只读取安装器的版本资源。所有入口仅构建产物，不发布、不启动 GUI；正式发布仍须先通过 AA 最新构建和仓库检查。
+打包生成独立的 macOS `arm64` 与 `x64` DMG（不发布 universal 合并包）、签名公证预检和 Windows `x64` NSIS 安装包；Windows 安装包遵循现有未签名构建策略。与上游桌面端一样，应用归档为 `app.asar`；原生模块、可执行文件、嵌套 bundle、随包 pnpm、AA 桥接的 Connector 工程、Node shim 和图标资源解包在归档旁，因为 Electron 的归档视图只服务自己的 `fs` 和 `dlopen`，子进程、shell 和 `nativeImage` 看不到它。Host、终端里的 `dsh` 命令和恢复助手的插件 CLI 都以 Electron 的 Node 模式从归档运行；Host 通过上游的模块钩子把 LibreOffice 引擎解析到解包副本，并通过 Next 自己的钩子把 agent preset 包的清单解析到解包副本，因为创造模式 preset 把该包的 `skills/` 作为 `skill-filesystem` 的自定义根目录挂载，Host 的文件系统服务用 `bigint` stat 列目录，而 Electron 的归档视图对归档内条目给不出 bigint 结果，并通过另一个 Next 钩子把 computer use 驱动的平台包解析到解包副本，因为驱动会把该包里的库路径交给系统加载器，而系统加载器不读取归档，并通过第三个 Next 钩子把徽章技能包解析到解包副本，因为该技能要模型从它宣告的目录取 `dsh-badge.png`，而 shell 和 Host 的文件系统服务都读不到归档内的文件，解包副本发出的模块请求按归档副本解析，所以它的依赖仍是共享实例；AA 桥接通过 Profile 覆盖层拿到解包后的 Connector 与 uv 路径，Profile 不再建立指向应用的文件系统链接，因为链接无法进入归档。打包后的 Host 保留 Electron 的归档视图，所以工作区里名为 `*.asar` 的文件会被当作归档读取，与上游桌面端一致。两个归档 fuse 与上游发布一样保持关闭。有一个文件出于兼容性留在归档之外：`Contents/Resources/app/package.json`，它是归档内清单的逐字节副本，作为 extra resource 复制进包，因为 2.0.14-next 到 2.0.17-next 随包发布的更新器校验下载的磁盘镜像时会在这个归档前的位置读取清单，缺失即拒绝整个镜像。Electron 先装载 `app.asar` 再找 `app`，所以这个副本不会改变启动的应用；`afterPack` 钩子、最终产物检查和 `verify-mac-release.ts` 要求 macOS 包带有它、与归档内清单及本次发布版本一致，且该目录不得再有其他内容。Windows 不带 `app` 目录，因为其更新器只读取安装器的版本资源。所有入口仅构建产物，不发布、不启动 GUI；正式发布仍须先通过 AA 最新构建和仓库检查。
 
-归档遵循上游桌面端的文件策略，而且载荷有两个彼此独立的来源，就像上游桌面端先准备 dsh 目录树、再交给 electron-builder 归档一样。每次运行 electron-builder 之前，`scripts/prepare-payload.ts` 都会物化 `.desktop-build/payload/`：壳文件；按 electron-builder 的方式转换过的应用清单，其中已套用来自 `DSH_NEXT_BUILD_VERSION` 的演练版本并移除仅构建使用的字段；以及按 Node 的解析方式从已安装目录树复制出的生产依赖闭包，复制时套用文件策略（source map、TypeScript 声明、构建缓存、包管理器元数据、其他平台的 LibreOffice 引擎和 node-pty 预构建文件），嵌套的 `node_modules` 保持安装器放置的位置，链接进来的 `dsh-community-market` 工作区按其发布文件列表复制，每个依赖的清单也按 electron-builder 的方式清理。随后准备步骤在载荷根目录封存 `desktop-runtime.json`：Next、dsh、Electron 与 pnpm 版本，平台及载荷所含原生文件的架构（macOS 为两种 Darwin CPU，Windows 为 x64），每个直接依赖的共享包记录，以及每个文件的字节数、SHA-256、可执行位和 Mach-O 标记；描述文件写入后立即对照准备好的目录树校验。electron-builder 通过两个文件集把该目录原样归档，即载荷本身和它的根 `node_modules`（否则 electron-builder 会把后者排除在外）；它在 `beforeBuild` 中放弃自己的依赖收集，并按配置的模式解包原生模块、可执行文件和需经 shell 执行的文件。`afterPack` 钩子把组装好的归档及其解包文件当作这份安装的第二个副本打开：检查每个打包清单声明的依赖闭包都能解析，拒绝策略要求省略的任何条目以及留在归档内的原生代码或需经 shell 执行的文件，并要求归档逐字节内嵌准备步骤封存的描述文件、且与其清单完全一致，不一致时指出第一个有差异的文件。universal macOS 构建会对每个 CPU 各执行一次钩子，再对合并后的应用执行一次；三份归档都来自同一棵准备好的目录树，所以 universal 构建直接保留一份归档而不合并两份（`mergeASARs: false`）。合并只会改写一类载荷文件：@electron/universal 会解析应用里的每一个 `Info.plist`，包括解包文件中嵌套 bundle 的，注入归档完整性信息后重新序列化；这样的文件只有在准备树中的原件仍与其记录一致、且两者解析后除 `ElectronAsarIntegrity` 外内容完全相同时才被接受，构建日志会列出它们。所有产物构建完成后，再以同样的容忍规则加上代码签名容忍，把最终应用与归档内的描述文件比对，因为 electron-builder 在此之后才签名解包的 Mach-O 文件和嵌套 bundle，签名本身由 `verify-mac-release.ts` 验证；随后用打包好的 Electron 以 Node 模式从归档导入壳模块，并用私有数据目录从归档启动真实 Host，期间启用社区市场并执行一次诊断导出以运行其 worker 线程，若 Host 向普通浏览器暴露应用则判定失败。安装版启动时从归档内读取描述文件，并与自身版本、已安装的 `@deepseek-ai/dsh`、平台和 CPU 比对；不一致时打开恢复助手而不进入工作区。
+归档遵循上游桌面端的文件策略，而且载荷有两个彼此独立的来源，就像上游桌面端先准备 dsh 目录树、再交给 electron-builder 归档一样。每次运行 electron-builder 之前，`scripts/prepare-payload.ts` 都会物化 `.desktop-build/payload/`：壳文件；按 electron-builder 的方式转换过的应用清单，其中已套用来自 `DSH_NEXT_BUILD_VERSION` 的演练版本并移除仅构建使用的字段；以及按 Node 的解析方式从已安装目录树复制出的生产依赖闭包，复制时套用文件策略（source map、TypeScript 声明、构建缓存、包管理器元数据、其他平台的 LibreOffice 引擎和 node-pty 预构建文件），嵌套的 `node_modules` 保持安装器放置的位置，链接进来的 `dsh-community-market` 工作区按其发布文件列表复制，每个依赖的清单也按 electron-builder 的方式清理。随后准备步骤在载荷根目录封存 `desktop-runtime.json`：Next、dsh、Electron 与 pnpm 版本，平台及载荷所含原生文件的架构（macOS 按目标架构为 `arm64` / `x64`，Windows 为 `x64`），每个直接依赖的共享包记录，以及每个文件的字节数、SHA-256、可执行位和 Mach-O 标记；描述文件写入后立即对照准备好的目录树校验。electron-builder 通过两个文件集把该目录原样归档，即载荷本身和它的根 `node_modules`（否则 electron-builder 会把后者排除在外）；它在 `beforeBuild` 中放弃自己的依赖收集，并按配置的模式解包原生模块、可执行文件和需经 shell 执行的文件。`afterPack` 钩子把组装好的归档及其解包文件当作这份安装的第二个副本打开：检查每个打包清单声明的依赖闭包都能解析，拒绝策略要求省略的任何条目以及留在归档内的原生代码或需经 shell 执行的文件，并要求归档逐字节内嵌准备步骤封存的描述文件、且与其清单完全一致，不一致时指出第一个有差异的文件。所有产物构建完成后，再以同样的容忍规则加上代码签名容忍，把最终应用与归档内的描述文件比对，因为 electron-builder 在此之后才签名解包的 Mach-O 文件和嵌套 bundle，签名本身由 `verify-mac-release.ts` 验证；随后用打包好的 Electron 以 Node 模式从归档导入壳模块，并用私有数据目录从归档启动真实 Host，期间启用社区市场并执行一次诊断导出以运行其 worker 线程，若 Host 向普通浏览器暴露应用则判定失败。安装版启动时从归档内读取描述文件，并与自身版本、已安装的 `@deepseek-ai/dsh`、平台和 CPU 比对；不一致时打开恢复助手而不进入工作区。
 
-与上游桌面端一样，安装包在归档之外携带 primary runtime，位于 `Contents/Resources/runtime`（Windows 为 `resources/runtime`）：上游锁文件固定的独立 Python 3.12 及 numpy、pandas、python-docx、python-pptx、openpyxl、Pillow、lxml、XlsxWriter，独立 Node，随包 pnpm，以及每份载荷旁的 Office 技能资源。macOS 发布包是一个 universal 应用，因此每个 CPU 各带一份载荷，`runtime/arm64/primary-runtime` 和 `runtime/x64/primary-runtime`，各自带有自己的 `office-skills`；安装版壳按自身运行的 CPU 选择载荷并交给 Host。Windows 只带 `runtime/x64`。每次运行 electron-builder 之前，`scripts/prepare-runtime.ts` 把上游锁文件（`deepseek-harness/scripts/primary-runtime/lock.json`）固定的压缩包和 wheel 下载到 `.desktop-build/downloads`，在 `.desktop-build/runtime/<cpu>` 下组装每份载荷并按上游方式裁剪 NumPy 与 pandas 的测试套件，写入记录产品版本和载荷摘要的 `runtime.json`，校验整棵树（清单的平台、CPU 和版本，Node 与 pnpm 入口，所声明 CPU 的 thin Mach-O 解释器，Office 检查器和技能），再执行本机能运行的载荷：本机 CPU 的那份，以及 Apple Silicon 主机装有 Rosetta 时的 Intel 那份。electron-builder 把这棵树作为 extra resources 原样复制；`afterPack` 钩子和最终产物检查会再次校验，`verify-mac-release.ts` 则在挂载的镜像中运行本机载荷。`dev` 和 `start` 脚本在每次开发启动前准备同一棵树，与上游桌面端的 `dev.ts` 一致；`corepack yarn workspace dsh-desktop-next prepare:runtime` 可单独执行这一步。只有 `.desktop-build/runtime/<cpu>/primary-runtime` 存在时 Host 才挂载 Office 技能，因此无头 Host 检查可以在没有载荷时启动；打包后的 Host 则要求载荷存在，缺失即失败。
+与上游桌面端一样，安装包在归档之外携带 primary runtime，位于 `Contents/Resources/runtime`（Windows 为 `resources/runtime`）：上游锁文件固定的独立 Python 3.12 及 numpy、pandas、python-docx、python-pptx、openpyxl、Pillow、lxml、XlsxWriter，独立 Node 与随包 pnpm。每份 macOS 单架构 DMG 携带对应架构的 `runtime/<cpu>/primary-runtime`（本产品线不随包分发或挂载 `office-skills`）；Windows 只带 `runtime/x64`。每次运行 electron-builder 之前，`scripts/prepare-runtime.ts` 把上游锁文件（`deepseek-harness/scripts/primary-runtime/lock.json`）固定的压缩包和 wheel 下载到 `.desktop-build/downloads`，在 `.desktop-build/runtime/<cpu>` 下组装载荷并按上游方式裁剪 NumPy 与 pandas 的测试套件，写入记录产品版本和载荷摘要的 `runtime.json`，校验整棵树（清单的平台、CPU 和版本，Node 与 pnpm 入口，所声明 CPU 的 thin Mach-O 解释器），再执行本机能运行的载荷。electron-builder 把这棵树作为 extra resources 原样复制；`afterPack` 钩子和最终产物检查会再次校验，`verify-mac-release.ts` 则在挂载的镜像中运行本机载荷。`dev` 和 `start` 脚本在每次开发启动前准备同一棵树，与上游桌面端的 `dev.ts` 一致；`corepack yarn workspace dsh-desktop-next prepare:runtime` 可单独执行这一步。Office 技能在本产品线中被排除（`scripts/upstream-family.ts` 中 `OFFICE_SKILLS_IN_PACKAGE = true`，由 `cordis.patch.yml` 禁用并在 `src/host/workspace-dependencies.ts` 跳过挂载）。
 
-Host 挂载 `load_workspace_dependencies` 工具，首次使用时把本 CPU 的载荷安装到 `<home>/dsh-runtimes/dsh-next-primary-runtime`（Next 自己的目录，因为 Next 与官方桌面端共用 `~/.dsh`，而该工具会替换清单不同的安装）。本产品线不发 Office 技能、Office 预览、语音输入和 Agents Anywhere 的 Python 运行时：`scripts/runtime-file-policy.ts` 把它们的包列为未用功能，`cordis.patch.yml` 禁用会加载它们的行，`scripts/prepare-payload.ts` 即使官方清单把它们列为必需依赖也会跳过，同时将其从打包根 `package.json` 中移除（由 `scripts/packaged-payload.ts` 审计），避免插件管理器把未随包分发的可选组合包显示为异常，并逐条打印被跳过的依赖边、记录到载荷旁的 `.desktop-build/payload-skipped-features.json`；目标 OS/CPU 不匹配的必需包仍会让构建失败。
+Host 挂载 `load_workspace_dependencies` 工具，首次使用时把本 CPU 的载荷安装到 `<home>/dsh-runtimes/dsh-next-primary-runtime`（OmniMux 使用独立的 `~/.omnimux` 数据目录，不与 `~/.dsh` 共用）。本产品线不发 Office 技能、Office 预览、语音输入和 Agents Anywhere 的 Python 运行时：`scripts/runtime-file-policy.ts` 把它们的包列为未用功能，`cordis.patch.yml` 禁用会加载它们的行，`scripts/prepare-payload.ts` 即使官方清单把它们列为必需依赖也会跳过，同时将其从打包根 `package.json` 中移除（由 `scripts/packaged-payload.ts` 审计），避免插件管理器把未随包分发的可选组合包显示为异常，并逐条打印被跳过的依赖边、记录到载荷旁的 `.desktop-build/payload-skipped-features.json`；目标 OS/CPU 不匹配的必需包仍会让构建失败。
 
 `preflight:mac-signing` 在发布准备前验证实际使用的 Developer ID 私钥。探针对 `/usr/bin/true` 的副本签名并检查叶证书有效期，期间不请求时间戳。发布构建要求使用同一叶证书并取得安全时间戳。应用组装后，先签 `primary-runtime` 中的所有 Mach-O，以及 `app.asar.unpacked` 中独立的单架构 Mach-O。Node 保留 JIT 权限，x64 Node 额外允许未签名的可执行内存。Python 和动态库无附加权限。解包的独立可执行文件沿用 Builder 的继承权限。Builder 只跳过已经预签并验证的解包文件，继续为嵌套 bundle 和应用签名。
 
@@ -181,7 +181,7 @@ Host 挂载 `load_workspace_dependencies` 工具，首次使用时把本 CPU 的
 
 macOS 和 Windows 打包时，Builder 将锁文件固定版本的 Electron 包自带的校验和清单传给 `@electron/get`，校验新下载和缓存恢复的 ZIP。Windows Next NSIS 安装包默认用 7-Zip 等级 3，沿用安装时的 BCJ 过滤器及未签名策略。Windows 发布 CI 缓存 pnpm store、Yarn 归档、Electron ZIP 和 Builder 工具集。PR 工作流把实际由 NSIS 安装器解出的应用文件和打包输入逐一比对，并校验安装器生成的卸载程序及图标。
 
-桌面设置和托盘均可检查更新。安装版启动后延迟检查，之后每 6 小时检查一次；只有用户点击下载才下载。托盘显示字节数或百分比，完成后点击“安装并重启”。安装前先隐藏窗口并停止 Host。macOS 校验 Next 身份、版本和签名团队，将已下载 DMG 中的应用封装为本地 ZIP，交给 Electron 的 Squirrel.Mac 原生更新器验证和替换；不会改写应用目录或降低签名要求。身份和版本校验读取挂载镜像中的 `Contents/Resources/app/package.json`，归档后的发布版正是为这一步保留了归档内清单的副本。Windows 校验 Next 安装器身份和版本，交接给 NSIS 静默更新并重新启动。开发运行只允许检查，不替换源码或 Electron 开发运行时。
+桌面设置和托盘均可检查更新。安装版启动约 30 秒后检查，此后每 6 小时检查一次（带 ±20% 抖动）；只有用户点击下载才下载。托盘显示字节数或百分比，完成后点击“安装并重启”。安装前先隐藏窗口并停止 Host。macOS 由 `src/omnimux-updater/installer.ts` 挂载已下载的 DMG，校验 `CFBundleIdentifier`（`ai.omnimux.desktop`）、`Contents/Resources/app/package.json`、深度 `codesign` 与 `TeamIdentifier`，通过 `ditto` 暂存并拉起分离的 `/bin/sh` 原子替换脚本（`OMNIMUX_MAC_UPDATE_SCRIPT`）备份替换 `.app` 后以 `--updated` 重启（不使用 Squirrel.Mac）。Windows 校验安装器身份和版本后以 `--updated --force-run` 启动 NSIS（`build/installer.nsh` 中 `SetSilent normal` 保留解压进度窗）。开发运行只允许检查，不替换源码或 Electron 开发运行时。
 
 OmniMux 独立更新引擎（`src/omnimux-updater/`）轮询 `https://dl.omnimux.ai/api/desktop/v2/<channel>.json` 与同路径 `.sig` Ed25519 原始字节签名信封，使用内置生产验签公钥（`src/product-identity.ts` 中的 `k1`）强制验签并禁用历史无签名回退，按 Range 分片并发下载固化路径 `https://dl.omnimux.ai/releases/v<version>/...` 并执行 SHA-256 强制校验。完整契约见 [稳定版更新与隔离恢复](../docs/architecture.md#稳定版更新与隔离恢复)。
 

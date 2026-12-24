@@ -1,10 +1,12 @@
-# DSH Desktop Architecture
+# OmniMux Desktop Architecture
 
 ## Overview
 
-DSH Desktop is a thin Electron host. It starts the official DSH Host in Electron's main process; the Host exposes the ordinary Web UI over an HTTP/WebSocket Web carrier. The carrier listens on loopback by default and can be exposed to the LAN only after the user explicitly acknowledges the risk. Desktop does not create a second renderer IPC plugin system and does not expose raw Electron APIs to the page.
+OmniMux Desktop (`app/dsh-desktop-next`) is a thin Electron host. It launches the official DSH Host in an Electron Node-mode child process via `src/host-process.ts` (`DesktopHostProcess`), serving the Web interface and native shell pages over loopback HTTP/WebSocket plus the `dsh-app://app` and `dsh-app://shell` protocols. The Host listens on loopback by default and exposes a LAN HTTPS/WSS edge only after explicit user opt-in. Desktop does not create a second renderer IPC plugin system and does not expose raw Electron APIs to the page.
 
-On ordinary quit, the shell reserves 4.5 seconds of its five-second limit for the Host. It allows 3.9 seconds for configuration reloads and plugin cleanup, then waits up to 300 milliseconds each after SIGTERM and SIGKILL if needed. Update handoff keeps its separate ten-second grace period and requires both a cleanup acknowledgement and a successful exit.
+On ordinary quit, the shell reserves 4.5 seconds of its five-second limit for the Host. It allows 3.9 seconds for configuration reloads and plugin cleanup, then waits up to 300 milliseconds each after SIGTERM and SIGKILL if needed. Update handoff keeps a ten-second graceful cleanup window (22-second total shutdown budget) and requires both a cleanup acknowledgement and a successful exit.
+
+Project drafts continue to be written per session to `localStorage` by DSH. The product preload coalesces trusted input notifications at most once every 1.5 seconds (no polling when idle). After checking the main window, top-level frame, and current document token, the main process asks Electron to flush pending storage for that session partition. Notifications carry no input content. Flushing is asynchronous, so force-quitting immediately after typing may still lose the latest edit.
 
 ```mermaid
 flowchart LR
@@ -39,15 +41,13 @@ Every profile or mode switch disposes the current generation before starting the
 - **Web Client** contains the official Web UI and third-party browser contributions. It works over the shared Web carrier and does not call Electron directly.
 - **Native runtime** adapts Electron BrowserWindow, the tray, filesystem/network operations, and installers. `desktopRuntime` is for Desktop-owned rows only.
 
-Compatibility mode validates its environment and adds only an independent 36-pixel Desktop frame through the overlay slot; the official layout, root, sidebar, and conversation remain an unrelated content viewport below it. Extended mode disables the official root layout and installs its own Desktop layout/sidebar registration, which continues to host the official sidebar, conversation, and details occupants inside an inverted-L material frame. Enhanced mode keeps a separate root registration and its original compact internal-caption geometry. macOS and Windows apply capability-gated native materials without changing the ownership of upstream occupant slots.
+`dsh-desktop-next` composes the unmodified upstream `@deepseek-ai/dsh-web-frontend` Web interface inside native desktop chrome with capability-gated macOS transparency (the retired compatibility/extended/enhanced window-mode switcher from legacy `dsh-plugin-desktop` is removed, with `windowModes: false`).
 
-Desktop-level confirmations, warnings, errors, and results do not enter the Web Client tree. `DesktopDialogWindow` creates a separate sandboxed modal `BrowserWindow`, applies the shared empty utility frame, parents it to the active generation window when possible, and accepts only one bounded local response. Recovery and Profile creation are separate Desktop-owned windows using the same title-free frame. Recovery itself is a shadcn page with reason-first presentation and four workflow tabs; destructive recovery actions delegate their confirmation back to `DesktopDialogWindow`.
+Desktop-level confirmations, warnings, and errors use native OS dialogs (`src/main/dialogs.ts`). The Recovery Assistant runs in an independent `dsh-app://shell/index.html` window (`src/native-ui/recovery/App.tsx`), showing why it opened followed by six workflow tabs: **Quick recovery**, **Plugins**, **Rollback**, **Profiles**, **Data directory**, and **Diagnostics**.
 
-### Native shell generation and platform adapters
+### Runtime and main-process module boundaries
 
-`ElectronRuntime` coordinates the Host and native desktop environment without directly owning window and tray details. Each start creates one `ElectronShellGeneration` module that completely owns its `BrowserWindow`, `Tray`, related Electron listeners, navigation restrictions, external-link handling, and zoom shortcuts. A generation must be disposed through its idempotent `release()` interface; callers must not cache or destroy those resources separately across generations.
-
-Platform differences live at the `ElectronPlatformStrategy` seam selected once during startup. The Windows, macOS, and Linux adapters declare directory-picking, shell-mode, and update-download capabilities and own their platform-specific menu, Dock icon, and native-material operations. New platform branches belong in the corresponding adapter; the generation and runtime retain only the lifecycle shared across platforms.
+`NextDesktopRuntime` coordinates the Host child process, window lifecycle, tray, updates, and shutdown state. Main-process responsibilities are split across `src/main/{windows,dialogs,ipc-protocol,shutdown,commands,update-install}.ts`, while Host child-process messaging is centralized in `src/host-process.ts` and `src/desktop-contract.ts`. Platform differences live behind `src/native-desktop.ts` and capability checks rather than leaking Electron directly into product plugins.
 
 ### Native file selection for plugins
 
@@ -63,7 +63,7 @@ The profile name and absolute directory come from `desktopProfiles.current`; the
 
 `desktopPnpm.run()` runs bundled pnpm directly. `runPlugin()` uses packaged DSH CLI semantics so profile initialization, relative sources, and bundle reconciliation remain authoritative. Both operations belong to the current generation and use the subprocess service for complete process-tree ownership.
 
-The launcher-private `desktopRuntime`, `desktopPnpmBootstrap`, `desktopPermissions`, `desktopActions`, Electron executable, Node helpers, and ABI environment are not third-party APIs. The active shell `dsh-desktop-next` exposes the Host `desktopProfiles` and `desktopPnpm` boundaries.
+The launcher-private `desktopRuntime`, `desktopActions`, Electron executable, Node helpers, and ABI environment are not third-party APIs. The active shell `dsh-desktop-next` exposes three public plugin service contracts: `desktopProfiles`, `desktopPnpm`, and `desktopPermissions` (`dsh-desktop-next/permissions`).
 
 ## Packaging and runtime closure
 
@@ -103,7 +103,7 @@ Transient transport errors during the first read of a Range-enabled download als
 
 When the desktop requests shutdown, the Host queues DSH disposal behind pending configuration reloads and runs it inside the same exclusive transaction. If the parent disconnects while waiting, bounded disposal starts immediately. Updates still require both a clean exit and an explicit shutdown acknowledgement.
 
-Normal startup seeds the `omnimux` Profile. Dev uses `~/.omnimux-dev` and port `45120`; production uses `~/.omnimux` and port `44120`. Safe Mode selects disposable home and desktop-state directories and skips product seeding. Leaving Safe Mode restores normal Profile selection; the next normal launch removes the temporary environment.
+Fresh installations seed the `desktop` Profile (including bundled OmniMux product bundles). If a legacy `<home>/profiles/omnimux/package.json` directory is present, it is adopted automatically and persisted as the active Profile. Dev uses `~/.omnimux-dev` and port `45120`; production uses `~/.omnimux` and port `44120`. Safe Mode selects disposable home and desktop-state directories and skips product seeding. Leaving Safe Mode restores normal Profile selection; the next normal launch removes the temporary environment.
 
 New profiles inherit the default session permission `workspace-write` from bundled `@deepseek-ai/dsh-base`. [`profiles.ts`](../dsh-desktop-next/src/profiles.ts) runs two separate one-time migrations through [`profile-permission.ts`](../dsh-desktop-next/src/profile-permission.ts): `NextProfiles.ensure()` invokes `migrateHomePermissionDefault()` (tracked by `permissionDefault: 1` in `desktop-next-migrations.json`, backed up via `NextRecovery.backupHomeFiles()`) to rewrite legacy `danger-full-access` in top-level non-`insert` entries of `home/cordis.patch.yml` and unimported `settings.yaml` back to `workspace-write`; both `NextProfiles.ensure()` and `create()` invoke `migratePermissionDefault(name)` (tracked by `desktopNextPermissionDefault: 1` in profile `package.json`, backed up via `NextRecovery.backup()`) to migrate only that profile's `cordis.patch.yml`. Custom `presets` tables omitting `workspace-write` are skipped, and explicit user selections of `danger-full-access` after each flag is stamped are preserved.
 

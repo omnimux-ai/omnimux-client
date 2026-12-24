@@ -1,6 +1,6 @@
 # omnimux-analytics
 
-OmniMux 产品插件用量埋点。**一个 host 端 hook 插件**，观察 DSH 全局工具执行管线，把所有产品插件（omnimux-video / omnimux / omnimux-social / omnimux-assets / omnimux-workflow / omnimux-market）的工具调用、会话启动上报到 **OmniMux 同款 Umami 实例**（`analytics.omnimux.ai`），在同一个后台管理。
+OmniMux 产品插件用量埋点（[Beta 内测档位](../../../app/config/plugin-tiers.json)）。**一个 host 端 hook 插件**，观察 DSH 全局工具执行管线，按工具名前缀将全部 15 个活跃产品插件的工具调用与会话启动上报到 **OmniMux 同款 Umami 实例**（`analytics.omnimux.ai`），在同一个后台管理。
 
 无需改动任何被统计插件：新插件上线后自动被覆盖（按工具名前缀归属，未匹配的落 `other` 不丢数据）。
 
@@ -51,20 +51,36 @@ OmniMux 产品插件用量埋点。**一个 host 端 hook 插件**，观察 DSH 
 | `trackSessions` | `true` | 是否上报会话启动 |
 | `trackSubCalls` | `false` | 是否上报 Code Mode 子派发（默认跳过，避免噪声） |
 | `toolEventName` / `sessionEventName` / `loadEventName` | `tool-call` / `session-start` / `plugin-load` | 事件名 |
-| `pluginMap` | 见 `src/config.js` | 工具名前缀 → 插件 id（最长前缀优先；`null` 删除某前缀）。默认覆盖 8 个产品插件 |
+| `pluginMap` | 见 `src/config.js` | 工具名前缀 → 插件 id（最长前缀优先；`null` 删除某前缀）。默认 20 个前缀，覆盖 15 个活跃插件 |
 
 单个上报队列最多有四个请求在途。发送未完成时，新事件留在有容量限制的等待区。立即模式会在有可用批次后继续发送，超过等待区容量时丢弃最旧的待发事件。
 
 ### 默认归属映射
 
+以 `src/config.js` 的 `DEFAULT_PLUGIN_MAP` 为准（20 个前缀，15 个活跃插件）：
+
 | 前缀 | 插件 |
 |---|---|
-| `video_` | omnimux-video |
+| `analytics_` | omnimux-analytics |
 | `assets_` | omnimux-assets |
-| `plaza_` | omnimux-market |
-| `workflow_` | omnimux-workflow |
-| `skillhub`（含 `skillhub_*`） | omnimux-market |
+| `browser_` | omnimux-browser |
+| `canvas_` | omnimux-workflow |
+| `clip_` | omnimux-clip |
+| `connector_` | omnimux-market |
+| `display_file` | omnimux-viewer |
+| `influencer_` | omnimux-influencer |
+| `inspiration_` | omnimux-inspiration |
 | `omnimux_` | omnimux |
+| `omnimux_bot_` | omnimux-bots |
+| `plaza_` | omnimux-market |
+| `plugin_` | omnimux-market |
+| `products_` | omnimux-products |
+| `skillhub`（含 `skillhub_*`） | omnimux-market |
+| `social_` | omnimux-social |
+| `tiktok_selection_` | omnimux-tiktok-selection |
+| `video_` | omnimux-video |
+| `workbench_` | omnimux |
+| `workflow_` | omnimux-workflow |
 
 ## 上报协议
 
@@ -100,7 +116,7 @@ node scripts/contract-probe.mjs            # 手动执行，需联网；CI 不�
 
 ```sh
 pnpm --filter omnimux-analytics test
-node plugins/omnimux-analytics/scripts/contract-probe.mjs   # 手动，联网
+node plugins/plugins/omnimux-analytics/scripts/contract-probe.mjs   # 手动，联网
 ```
 
 合入 `main` 后按[本地开发与交付](../../README.md#本地开发与交付)在桌面工作区运行 `corepack yarn omnimux:sync omnimux-analytics`。核对 Dev 加载的插件版本后，验证页面事件和 Agent 工具。
@@ -118,4 +134,4 @@ Umami 后台（`https://analytics.omnimux.ai`）→ 选择为该插件建的 Sit
 
 按 `data.plugin` 过滤即可对比各插件的使用情况；按 `data.stage` 过滤即可看各功能页面的打开次数与停留时长。
 
-**数据口径（务必先读）**：`stage-open` / `stage-close` 只覆盖 **claim 产品舞台的「舞台型」一级页面**。按 workbench-split 合同，资产 / 产品 / 账号 / 灵感 / 发布 / 分析 等一级页面以 workbench Tab 承载且**不得 claim 产品舞台**，因此**不计入**这两类事件（也不产生停留时长）。请把它们读作「舞台型一级页面使用率」，**不要**当作全站页面覆盖率；workbench Tab 的打开统计需另立事件，本插件暂无。离开页面（关闭标签页 / 导航）时会补报最后一段停留时长；切到后台**不算**离开，时间仍计入同一次访问。
+**数据口径（务必先读）**：`stage-open` / `stage-close` 只覆盖 **claim 产品舞台的「舞台型」一级页面**。按 workbench-split 合同，资产 / 产品 / 灵感 / 分析 等一级页面以 workbench Tab 承载且**不得 claim 产品舞台**，因此**不计入**这两类事件（也不产生停留时长）。请把它们读作「舞台型一级页面使用率」，**不要**当作全站页面覆盖率；workbench Tab 的打开统计需另立事件，本插件暂无。离开页面（关闭标签页 / 导航）时会补报最后一段停留时长；切到后台**不算**离开，时间仍计入同一次访问。

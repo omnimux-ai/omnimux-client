@@ -9,26 +9,32 @@ OmniMux **创作资产库**（v0.2）：一条资产是有名字、类型、描�
 - **入口**：侧栏「资产库」→ 一级页「+ 添加资产」弹窗。本轮不做导入资产包
 - **产物**：`assets_upload` 仍写入自有 artifacts 区；一级页不再作为主视图
 
-一级页入口：侧栏「资产库」行（新会话下方）。页面以 `shell.overlay` 覆盖会话列，顶栏 chrome `12px 20px 12px`。
+一级页入口：侧栏「资产库」行（新会话下方）。页面通过 `betterSidebar.registerTab` 注册 `omnimux-assets:library`（「资产库」）与 `ASSET_HUB_TAB_ID`（「素材工作台」）两个工作台页签，顶栏 chrome `12px 20px 12px`。
 
-## 对外 Seam：`ctx.get('assetLibrary')`
+## 对外 Seam：`ctx.get('assetLibrary')` 与 `ctx.get('assetImportSources')`
 
-领域插件写入资产库的唯一合法通道，持有与页面同一个活跃 `LibraryStore` 实例：
+领域插件写入与读取资产库的唯一合法通道，持有与页面同一个活跃 `LibraryStore` 实例（完整方法见 `src/index.js`）：
 
 | 方法 | 语义 |
 |---|---|
+| `getAsset(id)` | 读取单条资产视图 |
+| `listAssets(filter)` | 列出资产（支持过滤） |
+| `resolveLocalVideo(ref)` | 解析本地视频引用路径 |
+| `resolveCloudMedia(id, which?, variant?, revision?)` | 等待网关缓存就绪后解析公共/云端素材媒体引用 |
+| `readTextFile(assetId, fileId, subPath)` | 读取受管文本文档 |
+| `writeTextFile(assetId, fileId, subPath, { content, expectedEtag })` | 带 `expectedEtag` 乐观锁写入受管文本文档（不透传 `force`） |
 | `ingestDownloadedImage(input)` | 浏览器抓取的图片字节入库（既有，行为未变） |
 | `saveTypedAsset({ name, type, description, tags, files, source })` | 新建一条带分类的资产；`files` 为本地绝对路径数组，首项即封面 |
 | `attachFiles({ assetId, files, targetFileId? })` | **追加**文件引用，不改封面；可选目标必须是本资产已受管目录编号，文件写入原目录、不新增根引用。同名同内容幂等，异内容明确冲突，真实祖先外跳拒绝 |
-| `findBySource(source)` | 按 `source` 幂等查询，返回资产或 `null` |
+| `findBySource(source, opts?)` | 按 `source` 幂等查询，返回资产或 `null` |
 
 `update()` 仍保持「整组替换 files」语义不变；需要后续追加请用 `attachFiles`（或 store 的 `appendFiles`），
 否则既有引用会被重拷、封面会被重置。`saveTypedAsset` / `attachFiles` 会发同一条
 `omnimux:assets:changed` 事件（op 分别为 `create` / `update`）。
 
-Workflow 使用 Host 的 `assetImportSources` 记录文件选择并在导入前核对身份。画布转存通过 `workflowAssetSources` 核对登记媒体，不能消费其他入口的选择。
+Workflow 使用 Host 的 `assetImportSources`（`ctx.provide('assetImportSources', importSources)`）记录文件选择并在导入前核对身份。画布转存通过 `workflowAssetSources` 核对登记媒体，不能消费其他入口的选择。
 
-当前消费方：`omnimux-workflow`（画布转存）、`omnimux-avatar`（形象建档与多视角目录归档）、`omnimux-browser`（`ingestDownloadedImage`）。
+当前消费方：`omnimux-workflow`（画布转存）、`omnimux-influencer`（形象建档与多视角目录归档，接替已退役的 `omnimux-avatar`）、`omnimux-browser`（`ingestDownloadedImage`）、`omnimux-clip` 与 `omnimux-video`（素材与配方解析）。
 
 ## 安装与验证
 
@@ -108,10 +114,7 @@ npm run build:cloud-catalog   # 重扫本地素材库 → cloud-catalog/ 静态�
 `attribution_required` / `source_url`，源站署名信息完整保留；标签固定三枚（源分类 + 媒体类型 + 图库），
 媒体类型随行而非随架子，所以同一架子下视频行标「视频」、图片行标「图片」。
 
-角色的二级分类是**多维**的：`sub_category` 是主架（性别），`sub_categories` 是完整归属表，所以同一位数字人
-可以同时落在「女性角色」和「职场商务」下；分片子目录与计数都按归属表算，这也是架子总数之和大于 329 的原因
-（女性 185 + 男性 144 + 生活居家 254 + 职场商务 43）。名字里读不出性别或场景线索的行不会被猜进任何一个
-架子，只出现在「全部」。Loomi 的 632 条一条都不进角色：角色只收 Pippit 那 329 套实景数字人。
+早期初始构建时（历史口径），角色仅含 Pippit 329 套实景数字人（女性 185 + 男性 144 + 生活居家 254 + 职场商务 43，因 `sub_categories` 多维归属合计大于 329）；当前随包 `cloud-catalog/manifest.json` 已扩展至 **423 条角色**与 **617 条声音**（总计 **6,375 条**，各子分类实时计数以 `manifest.json` 为准）。名字里读不出性别或场景线索的行不会被猜进任何一个架子，只出现在「全部」。Loomi 的 632 条不进角色。
 
 一级栏最左是跨六个分类的「全部」，默认选中，它自己不展开二级栏；其余大类按数据开二级栏：清单里有非空
 子分类就展开（角色 / 场景 / 道具 / 素材 / 风格 / 声音），首个 Tab 固定是「全部」并带该大类总数。
@@ -137,6 +140,10 @@ Host 侧由 `src/cloud-catalog.js`、`src/gateway-catalog.js` 和 `src/http-rout
 | `GET /omnimux/assets/cloud/{category}[/{sub}]/page-NNNN.json` | 读取指定分片，支持 `all` 和 `?version=`，版本变化时返回 409 |
 | `GET /omnimux/assets/cloud/index` | 返回当前版本的完整索引 |
 | `GET /omnimux/assets/cloud/search?q=&category=&sub_category=` | 在同一索引检索，`category=all` 匹配全部行 |
+| `GET /omnimux/assets/cloud/filter?dims=&limit=&offset=` | 按多维标签（如 `dims=1female`）筛选并分页 |
+| `GET /omnimux/assets/cloud/resolve` | 解析托管公共素材修订、变体与用途授权 |
+| `GET /omnimux/assets/cloud/style-prompt` | 获取指定风格条目的提示词 |
+| `GET /omnimux/assets/cloud/share` | 查询或校验公共素材分享元数据 |
 | `GET /omnimux/assets/cloud/media?id=&which=media\|cover` | 按素材 ID 查找预览，支持选择 `variant` 和校验 `revision` |
 | `POST /omnimux/assets/cloud/save` | 按 ID、可选 `variant` 和 `revision` 保存副本 |
 

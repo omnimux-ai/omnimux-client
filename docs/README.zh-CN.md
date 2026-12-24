@@ -53,10 +53,10 @@
 
 ---
 
-**OmniMux** 面向内容电商、跨境带货与品牌增长团队，解决 AI 出片中“提示词反复重写、人物与商品走样、云端工具割裂”的痛点。它将**产品库、内置 6,380+ 云端与本地创作资产库、灵感拆解、多模态无限画布与多轨时间轴剪辑工坊**整合进同一个基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 构建的本地桌面应用，让创作者与 AI Agent 在同一份实时工程中协同作业。
+**OmniMux** 面向内容电商、跨境带货与品牌增长团队，解决 AI 出片中“提示词反复重写、人物与商品走样、云端工具割裂”的痛点。它将**产品库、内置 6,370+ 云端与本地创作资产库、灵感拆解、多模态无限画布与多轨时间轴剪辑工坊**整合进同一个基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 构建的本地桌面应用，让创作者与 AI Agent 在同一份实时工程中协同作业。
 
 - 🛍️ **不再每次重述商品卖点** — 粘贴商品落地页自动解析卖点与本地媒体路径，沉淀可复用角色/场景/风格包，对话与画布随时 `@产品` 直通出片。
-- ☁️ **内置 6,380+ 云端商业资产，开箱即用** — 应用内直连 350+ 多维筛选数字人、3,390+ 实景素材、940 款电商道具、700+ 前三秒爆款钩子、150+ 视觉风格包与 610+ 配音/背景音，支持实时试听预览、一键保存到本地资产库或直接附入对话与画布。
+- ☁️ **内置 6,370+ 云端商业资产，开箱即用** — 应用内直连 350+ 多维筛选数字人、3,390+ 实景素材、940 款电商道具、690+ 前三秒爆款钩子、150+ 视觉风格包与 610+ 配音/背景音，支持实时试听预览、一键保存到本地资产库或直接附入对话与画布。
 - 🔍 **把参考视频变成结构化脚本** — 用 Chrome 浏览器伴侣悬停采集素材，在灵感库保留原文与译文，按整帖或单条视频拆解钩子并一键送入新会话。
 - 🧩 **无限画布与多轨时间轴，人机双向协同** — 在 DAG 画布串联生图、生视频、对口型、配音与配乐节点，进入内置多轨剪辑工坊精剪并本地导出 MP4。
 - 🔑 **零命令行开箱即用，本地优先 + BYOK** — 提供 macOS 与 Windows 原生安装包，内置运行环境与核心插件；同时支持官方统一通道与自带 API Key（BYOK）。
@@ -203,24 +203,24 @@
 
 <a id="cloud-assets"></a>
 
-## ☁️ 内置 6,380+ 云端商业资产库
+## ☁️ 内置 6,370+ 云端商业资产库
 
-OmniMux 在 **创作资产中心 → 公共/云端资产（`omnimux-assets`）** 中内置了 **6,382 条开箱即用的云端资产目录**。创作者与 Agent 可直接在客户端内按多维条件检索、实时预览视频与配音、一键保存到本地资产库，或直接附入会话与工作流画布节点，免去到处找素材与人物底图的成本。
+OmniMux 在 **创作资产中心 → 公共/云端资产（`omnimux-assets`）** 中内置了 **6,375 条开箱即用的云端资产目录**。创作者与 Agent 可直接在客户端内按多维条件检索、实时预览视频与配音、一键保存到本地资产库，或直接附入会话与工作流画布节点，免去到处找素材与人物底图的成本。
 
 | 资产大类 | 内置数量 | 细分覆盖与核心亮点 |
 | --- | :---: | --- |
 | **角色与数字人** | **423** | **353 位数字人**支持 **10 维精准筛选**（类型、地区、性别、年龄、体型、姓名、行业、场景、姿势、服装风格），另含流行网梗（25）、奇幻世界（25）与动物拟人（20） |
 | **实景拍摄场景** | **3,396** | 休闲娱乐（1,051）、自然山水（538）、城市街景（511）、出行车载（504）、生活室内（449）、商务办公（343） |
 | **电商实物道具** | **940** | 图书文具（488）、3C 数码（172）、咖啡饮品（124）、美妆个护（114）、乐器潮玩（42） |
-| **视频钩子与素材** | **855** | **705 条前三秒吸睛钩子** + **150 条动态绿幕素材**，开场即用 |
+| **视频钩子与素材** | **848** | **698 条前三秒吸睛钩子** + **150 条动态绿幕素材**，开场即用 |
 | **声音、配音与配乐** | **617** | **509 条多音色配音**、**103 首背景音乐（BGM）**与 **5 条音效（SFX）**，支持悬停实时试听 |
 | **视觉风格包** | **151** | 真人影视（35）、2D 动漫（35）、3D 动画（35）、调性氛围（35）、胶片摄影（7）、国风传统（4） |
 
 <p align="center">
-  <img src="readme/ui/omnimux-cloud-digital-humans.jpg" width="100%" alt="OmniMux 内置云端数字人资产 — 353+ 数字人支持 10 维筛选、视频实时试看、一键保存至本地与直发对话">
+  <img src="readme/ui/omnimux-cloud-digital-humans.jpg" width="100%" alt="OmniMux 内置云端数字人资产 — 353 数字人支持 10 维筛选、视频实时试看、一键保存至本地与直发对话">
 </p>
 <p align="center">
-  <sub><strong>内置云端数字人（Public → Characters）：</strong> 支持按 10 维属性精准筛选 353+ 真人口播数字人，悬停播放试看、一键保存至本地资产库或直发 Agent 对话。</sub>
+  <sub><strong>内置云端数字人（Public → Characters）：</strong> 支持按 10 维属性精准筛选 353 位真人口播数字人，悬停播放试看、一键保存至本地资产库或直发 Agent 对话。</sub>
 </p>
 
 <table width="100%">
@@ -250,7 +250,7 @@ OmniMux 在 **创作资产中心 → 公共/云端资产（`omnimux-assets`）**
 | 模块 | 你可以直接做什么 | Agent 如何协同 |
 | --- | --- | --- |
 | **产品库**（`omnimux-products`） | 粘贴落地页自动解析卖点、受众与价格，查看桌面/移动双端预览；媒体仅保存只读路径引用（永不移动或误删原图） | 通过 `@产品` 读取结构化商品档案，确保脚本、钩子与画面提示词不偏离核心卖点 |
-| **创作资产中心**（`omnimux-assets`） | 直接浏览 **6,380+ 内置云端资产**（数字人、场景、道具、前三秒钩子、风格包、配音/BGM）并一键存至本地，同时按 **角色 / 场景 / 风格包 / 道具 / 知识包 / 自定义** 六类管理自有本地多视角资产 | 同时检索云端与本地资产库，按需保存并向分镜和生成节点注入 `@资产` 参考图 |
+| **创作资产中心**（`omnimux-assets`） | 直接浏览 **6,370+ 内置云端资产**（数字人、场景、道具、前三秒钩子、风格包、配音/BGM）并一键存至本地，同时按 **角色 / 场景 / 风格包 / 道具 / 知识包 / 自定义** 六类管理自有本地多视角资产 | 同时检索云端与本地资产库，按需保存并向分镜和生成节点注入 `@资产` 参考图 |
 | **灵感库与浏览器伴侣**（`omnimux-inspiration`、`omnimux-browser`） | 通过 Chrome Manifest V3 扩展经本机鉴权 WebSocket 桥悬停采集素材；整理本地合集并保留原文与独立译文 | 按整帖、正文或单条视频拆解钩子与节奏，一键将选定片段与笔记挂入新会话 |
 | **工作流无限画布**（`omnimux-workflow`） | 在 DAG 节点画布串联提示词、参考图、首尾帧视频、对口型与配乐节点；支持全图 / 子图 / 单节点运行与断点恢复 | 读取画布快照、增删改节点与连线、切换有效模型线路并追踪异步生成任务 |
 | **视频剪辑工坊**（`omnimux-clip`） | 三栏多轨非线性时间轴、实时合成帧查看，基于 WebCodecs/WebGPU 本地导出 MP4 | 通过顶栏 **AI 剪辑** 获取当前工程、版本、播放头与选段，执行批量剪辑、一步撤销与显式导出确认 |
@@ -285,7 +285,7 @@ OmniMux 在 **创作资产中心 → 公共/云端资产（`omnimux-assets`）**
 
 OmniMux 基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 构建，方便内容团队与开发者按需扩展：
 
-- **内置插件与技能市场（`omnimux-market`）**：内置 **120+ 内容电商与营销技能**（UGC 口播、产品实拍、参考视频复刻、静态广告图、图文轮播、脚本策划）、**100+ 专家角色预设** 与 **12 个 MCP 连接器**，应用内一键检索启用。
+- **内置插件与技能市场（`omnimux-market`）**：内置 **370+ 目录技能与套装**（378 项条目，覆盖 UGC 口播、产品实拍、参考视频复刻、静态广告图、图文轮播、脚本策划）、**100+ 专家角色预设** 与 **12 个 MCP 连接器**，应用内一键检索启用。
 - **标准 `SKILL.md` 扩展**：支持把团队常用出片 SOP 封装为标准 `SKILL.md` 技能目录 — 详见 [`plugins/plugins/omnimux-market/README.md`](../plugins/plugins/omnimux-market/README.md) 与 [`plugins/docs/contracts/plugin-agent-tools-inventory.md`](../plugins/docs/contracts/plugin-agent-tools-inventory.md)。
 - **可组合 Cordis 插件体系**：各工作台模块均基于共享 UI 套件（`plugins/packages/dsh-ui-kit`）与执行中枢 Seam 接口解耦开发 — 详见 [插件开发文档](../app/docs/plugin-development.md)。
 - **原生桌面与移动协同**：自动托管本地运行时、首次配置向导与系统托盘控制；内置 **Agents Anywhere** 手机远程连接，可在 iOS / Android 随时查看出片进度并追发指令。
@@ -376,7 +376,7 @@ omnimux-client/
 
 ### 从源码构建
 
-环境要求：**Node.js `^22.19 || >=24`** 与 **Corepack**（自动接管 pnpm 与 Yarn 4）。
+环境要求：**Node.js `^24.22.3`**（用于完整单仓与桌面壳 `app/` 构建；单独开发 `plugins/` 支持 `^22.19.0 || >=24.0.0`）与 **Corepack**（自动接管 `pnpm@11.7.0` 与 `yarn@4.18.0`）。
 
 ```bash
 git clone https://github.com/omnimux-ai/omnimux-client.git && cd omnimux-client
@@ -409,10 +409,10 @@ cd app && corepack yarn install --immutable && corepack yarn dev
 | --- | --- | --- |
 | **原生桌面客户端** | `Released` | macOS（Apple Silicon / Intel）与 Windows（x64）安装包、首次配置向导、自动更新与手机远程协同 |
 | **执行中枢与模型路由** | `Preview` | 账号登录、官方通道与 BYOK 自定义端点、多模态统一执行与长任务恢复 |
-| **产品库与创作资产库** | `Preview` | 商品链接解析建档、`@产品` 引用、六类本地创作资产与 6,380+ 内置云端资产（数字人、场景、道具、钩子、风格与配音） |
+| **产品库与创作资产库** | `Preview` | 商品链接解析建档、`@产品` 引用、六类本地创作资产与 6,370+ 内置云端资产（数字人、场景、道具、钩子、风格与配音） |
 | **灵感库与浏览器伴侣** | `Preview` | 社媒导入、原文与译文保留、按对象拆解、本地合集与 Chrome 悬停采集 |
-| **无限画布、剪辑与视频处理** | `Preview` | DAG 节点编排、子图/断点执行、多轨时间轴剪辑、AI 剪辑联动、视频拆解与本地 FFmpeg 处理（`omnimux-video`）及 MP4 本地导出 |
-| **插件与技能市场** | `Preview` | 内置 120+ 技能、100+ 专家角色、插件与 12 个 MCP 连接器 |
+| **无限画布、剪辑、视频与媒体预览** | `Preview` | DAG 节点编排、子图/断点执行、多轨时间轴剪辑、AI 剪辑联动、视频拆解与本地 FFmpeg 处理（`omnimux-video`）、内建媒体预览（`omnimux-viewer`）及 MP4 本地导出 |
+| **插件与技能市场** | `Preview` | 内置 370+ 目录技能与套装（378 项）、100+ 专家角色、插件与 12 个 MCP 连接器 |
 | **内测功能插件（手动开启）** | `Beta` | `omnimux-bots`、`omnimux-influencer`、`omnimux-social` 与 `omnimux-tiktok-selection` 随正式版打包但默认关闭，可在插件中心按名称里的「内测版 / Beta」标识手动开关（不上架在线市场、不发布 npm） |
 | **遥测和分析工具** | `Beta` | `omnimux-analytics` 随包但不默认列出（`listedByDefault: false`），提供上游指标查询并受运行时门禁限制 |
 | **本地研发内测插件** | `Alpha` | `tiers.alpha` 预留给仅限本地 Dev 研发测试的插件（当前为空；不打入发布版、不上架市场、不发布 npm） |
@@ -482,7 +482,7 @@ OmniMux 自研代码采用 **[AGPL-3.0](../LICENSE)** 许可（附 [NOTICE](../N
 OmniMux 的构建离不开全球开源社区的卓越工作。我们在保留原作者署名与原始开源许可证的前提下，基于以下核心开源基座与项目构建 OmniMux：
 
 - **底层运行时与插件基座**：感谢 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DeepSeek AI 团队，MIT）提供核心 Agent 运行时、会话循环与工具宿主，以及 [Cordis](https://github.com/cordiverse/cordis)（MIT）与 [Koishi.js](https://koishi.chat/) 社区在插件化架构上的长期积累。OmniMux 内置固定版本的 DeepSeek Harness 运行时（`0.3.0-rc.4`）并应用[桌面兼容补丁](desktop-patches.md)。
-- **桌面壳与核心工作台模块**：特别感谢 [Anywhere Labs / DSH Desktop](https://github.com/anywhere-labs/deepseek-harness-desktop)（桌面端底座，MIT）、[Augani / OpenReel Video](https://github.com/Augani/openreel-video)（多轨时间轴剪辑内核，MIT）、[@cocofhu / SkillHub](https://github.com/cocofhu/skillhub)（插件与技能市场底座，MIT）、[Yuxiang Lin / dsh-browser](https://github.com/omdsh-dev/dsh-browser)（浏览器伴侣，MIT）、[BeefTV Director](https://github.com/glanderness/BeefTV)（MIT 锁定基线 `5e2ad602`）、[Quaternius](https://quaternius.itch.io/universal-base-characters)（CC0 1.0 3D 角色模型），以及 [Crosery / dsh-viewer](https://github.com/Crosery/dsh-viewer)（媒体渲染器历史归属，MIT）。
+- **桌面壳与核心工作台模块**：特别感谢 [Anywhere Labs / DSH Desktop](https://github.com/anywhere-labs/deepseek-harness-desktop)（桌面端底座，MIT）、[Augani / OpenReel Video](https://github.com/Augani/openreel-video)（多轨时间轴剪辑内核，MIT）、[@cocofhu / SkillHub](https://github.com/cocofhu/skillhub)（插件与技能市场底座，MIT）、[Yuxiang Lin / dsh-browser](https://github.com/omdsh-dev/dsh-browser)（浏览器伴侣，MIT）、[BeefTV Director](https://github.com/glanderness/BeefTV)（MIT 锁定基线 `5e2ad602`）、[Quaternius](https://quaternius.itch.io/universal-base-characters)（CC0 1.0 3D 角色模型），以及 [Crosery / dsh-viewer](https://github.com/Crosery/dsh-viewer)（内建文件与媒体预览插件 `omnimux-viewer`，MIT）。
 - **核心开源库与社区贡献**：感谢 [React Flow](https://github.com/xyflow/xyflow)、[Dagre](https://github.com/dagrejs/dagre)、[Umami](https://github.com/umami-software/umami) 等开源项目，以及所有参与测试、反馈、贡献技能和代码的社区成员。
 
 完整的第三方组件清单、上游锁定版本与原始许可证文本见 [NOTICE](../NOTICE)、[`plugins/ACKNOWLEDGEMENTS.md`](../plugins/ACKNOWLEDGEMENTS.md) 及 [`app/dsh-desktop-next/THIRD_PARTY_NOTICES.md`](../app/dsh-desktop-next/THIRD_PARTY_NOTICES.md)。

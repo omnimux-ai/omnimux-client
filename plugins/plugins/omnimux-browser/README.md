@@ -2,7 +2,7 @@
 
 [English](README.md) | [中文](README.zh.md)
 
-OmniMux browser companion plugin and Chrome extension, forked from [Lum1104/dsh-browser](https://github.com/Lum1104/dsh-browser), under the MIT license.
+OmniMux browser companion plugin and Chrome extension, forked from [omdsh-dev/dsh-browser](https://github.com/omdsh-dev/dsh-browser) (formerly `Lum1104/dsh-browser`), under the MIT license.
 
 ## Architecture
 
@@ -19,7 +19,9 @@ Both model selectors in extension settings read the same live model directory as
 - `tsconfig.json`, `tsdown.config.ts`: server compilation and bundling.
 - `src/index.ts`: plugin entry and host integration.
 - `src/server.ts`: WebSocket sessions and connection registry.
-- `src/tools.ts`: browser tool definitions.
+- `src/tools.ts`: core browser tool definitions (17 tools).
+- `src/screenshot-tools.ts`: `browser_screenshot` tool definition.
+- `src/devtools-tools.ts`: console and DevTools inspection tools (9 tools).
 - `src/protocol.ts`: shared protocol frames.
 - `src/client.js`: host web-client helper.
 - `lib/`: compiled server output.
@@ -27,7 +29,7 @@ Both model selectors in extension settings read the same live model directory as
 
 ## Development
 
-Run the following from `plugins/omnimux-browser` after installing the workspace dependencies:
+Run the following from `plugins/plugins/omnimux-browser` after installing the workspace dependencies:
 
 ```sh
 pnpm run build:server
@@ -36,7 +38,7 @@ pnpm run build:extension
 pnpm run build
 ```
 
-For an isolated extension preview, open `chrome://extensions/`, enable developer mode, choose **Load unpacked**, and select this checkout's `plugins/omnimux-browser/extension/dist`. Rebuild after source changes and reload that extension card. This does not update another installed copy automatically.
+For an isolated extension preview, open `chrome://extensions/`, enable developer mode, choose **Load unpacked**, and select this checkout's `plugins/plugins/omnimux-browser/extension/dist`. Rebuild after source changes and reload that extension card. This does not update another installed copy automatically.
 
 A separately installed distribution may use `~/.dsh/browser-extension` or `~/.omnimux-dev/browser-extension`; do not confuse it with the current checkout's output or overwrite it during isolated development.
 

@@ -29,6 +29,8 @@ The hub is the only place OmniMux talks to providers. Root [AGENTS.md](../../AGE
 
 ## Verify
 
+Run from `plugins/` (or add `--dir plugins` from repository root):
+
 | Change | Command |
 | --- | --- |
 | Any hub source | `pnpm --filter omnimux test` + `pnpm check:boundaries` |

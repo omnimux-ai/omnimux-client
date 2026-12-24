@@ -10,11 +10,12 @@ explicit peers for the current Desktop runtime (including the emitted
 
 ## Release-time updates
 
-Desktop development and packaging commands such as `yarn dev` and
-`yarn package:dev` run `yarn aa:prepare-release`.
-By default, preparation resolves GitHub `main` once, fetches that exact commit into
+Desktop development and packaging commands such as `yarn dev`, `yarn package:dir`, and `yarn dist:*` run `yarn aa:prepare-release`.
+By default (when `DSH_AA_USE_VENDORED=1` is not set), preparation resolves GitHub `main` once, fetches that exact commit into
 an isolated temporary checkout, and builds `dsh-bridge-next` with the Connector
-sources from the same commit. It never changes an adjacent AA checkout.
+sources from the same commit. Commands such as `yarn package:dev`, `yarn release:mac:*`,
+and release CI set `DSH_AA_USE_VENDORED=1` to pin to the committed artifact in
+`provenance.json`. It never changes an adjacent AA checkout.
 Each development launch checks GitHub once before starting Desktop; it does
 not poll or update the running application. Direct workspace commands use the
 installed pin; PR CI continues to validate the committed pin without querying

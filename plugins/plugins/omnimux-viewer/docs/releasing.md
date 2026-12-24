@@ -1,6 +1,8 @@
 # Releasing
 
-> **English** · [中文](releasing.zh.md) · [Docs index](README.md)
+> **English** | [中文](releasing.zh.md) | [Docs index](README.md)
+
+> **Historical upstream note:** This page describes the standalone `Crosery/dsh-viewer` release workflow. Inside `omnimux-client`, `omnimux-viewer` is released with the monorepo release and R2 plugin index pipelines.
 
 ## Cut a release
 

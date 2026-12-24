@@ -19,7 +19,7 @@ Please include:
 
 - **Local-first workspace & credentials:** OmniMux stores profiles, local API keys, sessions, and creative assets locally under `~/.omnimux` and isolates its runtime data from any existing `~/.dsh` directory. Never commit or attach API keys, cookies, tokens, raw diagnostic dumps, or personal data in public issues or pull requests.
 - **Third-party plugins & MCP servers:** Installed third-party plugins and MCP connectors execute with your local user permissions; listing in a catalog is not a security audit.
-- **Unmodified upstream runtime:** OmniMux runs a pinned, unmodified [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) runtime (`app/deepseek-harness`). Vulnerabilities originating exclusively in upstream DeepSeek Harness should also be reported through the upstream project's security process.
+- **Pinned upstream runtime with documented compatibility patches:** OmniMux tracks a pinned [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) commit (`22a53e17f6b4c38096bfa655da76c46f2f9887b3`, `0.3.0-rc.4`) in `app/deepseek-harness` and applies documented desktop compatibility patches (`app/patches/` and [docs/desktop-patches.md](docs/desktop-patches.md)) at install time. Vulnerabilities originating in upstream DeepSeek Harness should also be reported through the upstream project's security process.
 
 ## Response Process
 

@@ -63,11 +63,11 @@
 
   <rect x="484" y="222" width="202" height="40" rx="8" fill="#F8F9FC" stroke="#CBD5E1" stroke-width="1"/>
   <text x="498" y="240" fill="#121213" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5" font-weight="700">技能市场 Market</text>
-  <text x="498" y="255" fill="#64748B" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10.5">120+ 技能 · 100+ 专家 · 连接器</text>
+  <text x="498" y="255" fill="#64748B" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10.5">370+ 技能 | 100+ 专家 | 连接器</text>
 
   <rect x="698" y="222" width="206" height="40" rx="8" fill="#FAF5FF" stroke="#D8B4FE" stroke-width="1" stroke-dasharray="4 3"/>
-  <text x="712" y="240" fill="#581C87" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5" font-weight="700">发布与复盘（Beta）</text>
-  <text x="712" y="255" fill="#7E22CE" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10.5">海外账号 · 排期分发 · 数据看板</text>
+  <text x="712" y="240" fill="#581C87" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5" font-weight="700">社媒与 Beta 套件</text>
+  <text x="712" y="255" fill="#7E22CE" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10.5">社媒运营 / Bot 团队 / 角色工作台</text>
 
   <!-- Connector 2 -> 3 -->
   <line x1="480" y1="274" x2="480" y2="304" stroke="#94A3B8" stroke-width="2"/>

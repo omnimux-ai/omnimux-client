@@ -17,16 +17,18 @@ DSH 的核心是插件。如果你写插件，请先阅读：
 - [插件开发](docs/plugin-development.md)：如何编写普通 DSH 插件和 Desktop 插件。
 - [DSH 插件生态倡议书](docs/plugin-ecosystem.md)：开放、可组合、可持续的生态愿景，以及组合优先、声明清晰、兼容优先三条原则。
 - [DSH Community Fabric Draft](dsh-community-fabric/README.zh.md)：参与 Manifest、Capability、Host Descriptor 和事件 contract 的公开讨论。
-- [Community Market 设计](dsh-community-market/docs/market-shell.zh.md)：未来市场如何发现插件，以及为什么收录不等于安全审核。
+- [Community Market 设计](dsh-community-market/docs/market-shell.zh.md)：内置插件市场如何发现插件，以及为什么收录不等于安全审核。
 
-遵循倡议书的插件更容易与其他插件共存，也会在未来上线时更容易在插件市场中被发现和信任。
+遵循倡议书的插件更容易与其他插件共存，也更容易在插件市场中被发现和信任。
 
 ## 开发者：贡献代码
 
 ### 开发环境
 
+在仓库根目录执行 `git submodule update --init --recursive`，再进入 `app/` 目录运行 Yarn 命令：
+
 ```sh
-git submodule update --init --recursive
+cd app
 corepack yarn install --immutable
 corepack yarn check   # 完整 headless gate：构建、类型检查、测试与冒烟
 corepack yarn dev     # 有图形环境时启动应用
@@ -35,19 +37,15 @@ corepack yarn dev     # 有图形环境时启动应用
 ### 仓库边界（开始前务必了解）
 
 - `deepseek-harness/` 是固定版本的上游子模块，**桌面开发不修改其中的任何文件**；上游内容更新走独立的 pin 提交。
-- 桌面代码位于 `dsh-desktop-next/`；`dsh-community-fabric/` 保存社区标准 Draft，`dsh-community-market/` 保存市场壳设计。两个社区 package 当前都只有文档、尚不可加载，三个自有 package 共用外层 Yarn workspace。
+- 桌面代码位于 `dsh-desktop-next/`；`dsh-community-market/` 是已交付并内置的插件市场 Host/Client 工作区包，`dsh-community-fabric/` 保存仅文档化的社区标准 Draft。三个自有 package 共用 `app/` Yarn workspace。
 - 构建、类型检查、单元测试和冒烟检查必须保持 headless-safe。
 
 ### 提交与 PR
 
-与桌面版必要功能无关的 PR，以及其他插件收录相关的 PR，我们可能不会接受。
-
-目前我们接受与桌面版必要功能相关的 PR（如问题修复、新功能等），非常欢迎各位开发者提出此类 PR。
-
 - 提交信息使用 conventional commits 风格（例如 `fix(desktop): ...`、`docs: ...`）。
 - 提交前运行 `yarn check` 并保证全绿。
 - 变更生产依赖后，运行 `yarn workspace dsh-desktop-next verify:notices` 刷新第三方许可清单，并提交更新后的 `dsh-desktop-next/THIRD_PARTY_NOTICES.md`。
-- 文档改动请中英同步，并更新 `README.i18n.yaml` 的双语 hash 记录。
+- 文档改动请中英同步，并更新对应 `*.i18n.yaml` 双语 hash 记录（校验命令：`corepack yarn check:bilingual-docs`）。
 - PR 描述说明改动内容、动机和验证方式；CI 通过后再合并。
 
 ## 联系与合作

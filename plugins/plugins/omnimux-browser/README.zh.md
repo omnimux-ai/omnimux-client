@@ -19,7 +19,9 @@ OmniMux 浏览器伴侣插件与 Chrome 扩展，Fork 自 [omdsh-dev/dsh-browser
 - `tsconfig.json`、`tsdown.config.ts`：服务端编译与打包。
 - `src/index.ts`：插件入口与宿主集成。
 - `src/server.ts`：WebSocket 会话与连接注册表。
-- `src/tools.ts`：浏览器工具定义。
+- `src/tools.ts`：核心浏览器工具定义（17 个）。
+- `src/screenshot-tools.ts`：`browser_screenshot` 截图工具定义。
+- `src/devtools-tools.ts`：控制台与 DevTools 调试工具定义（9 个）。
 - `src/protocol.ts`：共享协议帧。
 - `src/client.js`：宿主网页客户端辅助脚本。
 - `lib/`：服务端编译产物。
@@ -27,7 +29,7 @@ OmniMux 浏览器伴侣插件与 Chrome 扩展，Fork 自 [omdsh-dev/dsh-browser
 
 ## 开发
 
-安装工作区依赖后，在 `plugins/omnimux-browser` 目录执行：
+安装工作区依赖后，在 `plugins/plugins/omnimux-browser` 目录执行：
 
 ```sh
 pnpm run build:server
@@ -36,7 +38,7 @@ pnpm run build:extension
 pnpm run build
 ```
 
-隔离预览扩展时，打开 `chrome://extensions/`，启用开发者模式，选择「加载已解压的扩展程序」，加载当前检出的 `plugins/omnimux-browser/extension/dist`。源码变更后重新构建，再刷新该扩展卡片。这不会自动更新另一份已安装副本。
+隔离预览扩展时，打开 `chrome://extensions/`，启用开发者模式，选择「加载已解压的扩展程序」，加载当前检出的 `plugins/plugins/omnimux-browser/extension/dist`。源码变更后重新构建，再刷新该扩展卡片。这不会自动更新另一份已安装副本。
 
 另行安装的分发副本可能位于 `~/.dsh/browser-extension` 或 `~/.omnimux-dev/browser-extension`；不要将其与当前检出产物混淆，也不要在隔离开发时覆盖它。
 

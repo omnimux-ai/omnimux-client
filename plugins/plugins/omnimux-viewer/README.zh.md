@@ -6,7 +6,7 @@
 
 **万物皆可渲染。** 一个 `display_file` 工具，把图片、视频、音频、PDF、Office 文档和本地网页直接渲染进 DeepSeek Harness 的对话流——是真的能看、能播、能拖进度条，不是一个文件名加一个字节数。
 
-[English](README.md) · [中文](README.zh.md) · MIT
+[English](README.md) | [中文](README.zh.md) | MIT
 
 </div>
 
@@ -84,7 +84,7 @@ dsh 出厂只有 `read_image`：它存在的目的是把图片塞进**模型上�
 
 一个卡片可能从两个地方拿到字节，优先级如下。
 
-**签名资源路由**（`/crosery/dsh-viewer/asset`）——Host 直接流式吐字节。这是唯一能承载视频/音频/PDF/网页的通道，也是唯一支持 Range 请求的通道，而 Range 正是 `<video>` 能出现进度条、Safari 肯开始播放的前提。
+**签名资源路由**（`/omnimux-viewer/asset`）——Host 直接流式吐字节。这是唯一能承载视频/音频/PDF/网页的通道，也是唯一支持 Range 请求的通道，而 Range 正是 `<video>` 能出现进度条、Safari 肯开始播放的前提。
 
 **持久化附件**——`ctx.attachments` 那条老通道。只有图片，但它在两种情况下不可替代：文件系统后端不暴露本地路径（远程 workspace）时，以及渲染出厂 `read_image` 结果时（那份结果只有附件，没有 URL）。
 
@@ -153,7 +153,7 @@ dsh 出厂只有 `read_image`：它存在的目的是把图片塞进**模型上�
 | `feedModel` | `true` | 图片只上屏，永不进模型上下文——图给人看而不是给模型看时更省 token |
 | `supersedeReadImage` | `true` | 出厂 `read_image` 重新对模型可见（于是又可能出现同一张图进两次上下文） |
 
-改 `$DSH_HOME/settings.yaml` 即可，热重载，不需要重启。也可以在 `cordis.patch.yml` 里钉死；注意 patch **整行替换 `config`**，要重述每一个键。
+在设置界面（或当前 profile 的 `cordis.patch.yml`）修改配置；`$DSH_HOME/settings.yaml` 仅适用于早期 0.1.x 世代。注意 patch **整行替换 `config`**，要重述每一个键。
 
 ## 装到 profile
 
@@ -170,7 +170,7 @@ dsh plugin --profile web add omnimux-viewer     # 或本地开发：link:
 ```sh
 npm run typecheck     # 两个 program 分开检查
 npm run build         # 两份 .d.ts + 两个 bundle
-npm test              # 66 个用例
+npm test              # 宿主机与客户端测试
 ```
 
 以下为原上游保留的历史实测记录（`dsh 0.1.1-rc.2`，Node 26.7.0，claude-sonnet-5 路由，headless Chrome 驱动），不代表当前 OmniMux 检出的验收。冷启动耗时也仅属历史测量，不构成性能保证；新版本须重新执行相关测试与浏览器旅程：
@@ -204,7 +204,7 @@ npm test              # 66 个用例
 
 最初针对 `0.1.1-rc.2` 构建与验证时，peer 范围按代写明预发布分支，避免单个宽范围静默排除无标签比较符的预发布版本。`0.2.x` 分支对应配置席迁入插件自身的 `Config` 以及持久读取走会话作用域服务；`0.3.x` 分支扩展支持仓库当前活跃基线。
 
-**不声明支持 `0.1.2-alpha.2`。** 那条序列发布不完整（`@deepseek-ai/dsh-client-runtime` 在该 tag 上没有构建，整体装不上），并且从 `@deepseek-ai/dsh-settings` 移除了 `installSettingsSection` 与 `settingsNamespace`，当时没有 `0.2.1-rc.3` 后来引入的替代机制。声明支持只会让用户拿到 `ERESOLVE` 或运行时崩溃，所以它不在范围内。`.github/workflows/harness-compat.yml` 每周对 `next` 和 `alpha` 两条 tag 重跑类型检查与测试，上游一动就自动开 issue——范围按证据放宽，不靠乐观。
+**不声明支持 `0.1.2-alpha.2`。** 那条序列发布不完整（`@deepseek-ai/dsh-client-runtime` 在该 tag 上没有构建，整体装不上），并且从 `@deepseek-ai/dsh-settings` 移除了 `installSettingsSection` 与 `settingsNamespace`，当时没有 `0.2.1-rc.3` 后来引入的替代机制。声明支持只会让用户拿到 `ERESOLVE` 或运行时崩溃，所以它不在范围内。（原上游的 `.github/workflows/harness-compat.yml` 不在本单仓中，兼容性由 `omnimux-client` 工作区门禁验证。）
 
 ## 已知限制
 

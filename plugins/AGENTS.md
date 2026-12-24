@@ -33,7 +33,7 @@ Out-of-tree OmniMux product plugins for official DeepSeek Harness. This director
 - **Official DSH is read-only.** Product source stays here, never in `deepseek-harness/packages/` or upstream PRs; no `apps/desktop/` in the official clone. MUST NOT modify official DSH source, submodules, copies, or packages, including via patch/apply/reset scripts; use plugin/shell/config seams. Pin/RC changes follow harness-pin and the RC skill with its full report.
 - **Packaging.** Install through packaged `dsh plugin`; keep `@deepseek-ai/dsh-base`, `@deepseek-ai/dsh-web-app`, and `omnimux`. Configuration uses official Settings seats; app pages use workbench Tabs; libraries never `claimProductStage`.
 - **User-facing config.** Bind `configForms` scope on `plugins.item` / `plugins.detail.section`; model options come from the live `/omnimux/model-catalog`.
-- **Licenses.** AGPL-3.0; no third-party (A)GPL (§4). `omnimux-clip` vendors the full MIT OpenReel GUI and pipeline; no headless or parallel editor (vendor contract).
+- **Licenses.** AGPL-3.0; no third-party (A)GPL ([LICENSE](LICENSE)). `omnimux-clip` vendors the full MIT OpenReel GUI and pipeline; no headless or parallel editor (vendor contract).
 - **Public source publication.** Shipped desktop and plugin source lives in this repository (`omnimux-client`); the server gateway source lives in the public repo `omnimux-ai/omnimux-gateway`. There is no separate aggregate snapshot repository — never hand-copy shipped source elsewhere or widen an export scan allowlist to make a publish run pass.
 - **Release publishing.** After the version-bump PR merges and release authorization is granted, run `node scripts/release-check.mjs` from `plugins/` before dispatching the [npm publishing workflow](../.github/workflows/publish.yml) (Trusted Publishing / OIDC). Never publish/delete from a local npm/pnpm CLI or bypass-2FA token.
 - **Fix data at its source.** Never mask data or state inconsistencies in UI/DOM/CSS or with client blacklists (`LEGACY_*_IDS`, `HIDDEN_*_LIST`, `EXCLUDED_*`); filter only by `manifest.json` or schema whitelists (UI guidelines §1).
@@ -56,16 +56,16 @@ The current MVP boundary and its admission and consent rules are owned by mvp-sc
 | `pnpm hub:interfaces` | Generate the Hub interface panel from the current checkout | A deployed service |
 | `plugins/omnimux/` | Hub implementation; [hub rules](plugins/omnimux/AGENTS.md) | Domain-private storage |
 | `plugins/omnimux-*/` | Each business domain; nested `AGENTS.md` where present | Hub chrome, keys, provider routing |
-| `.agents/skills/` | Repo development skills; check symlink vs in-tree before editing, change only in-repo files | External shared skill sources |
+| `../.agents/skills/` | Repo development skills; check symlink vs in-tree before editing, change only in-repo files | External shared skill sources |
 | `plugins/*/skills/`, `plugins/omnimux-market/catalog/`, `presets/` | Product-distributed skills and expert workflows | Global agent configuration |
 | `scripts/`, [package.json](package.json) | Build, worktree, and verification entrypoints | A second deployment system |
-| Shipping shell fork (path in dev pipeline) | `yarn omnimux:*` operations | Plugin source; retired `omnimux-desktop` is read-only |
+| `../app/` (`dsh-desktop-next`) | Desktop shell & `yarn omnimux:*` ops | Plugin source (`packages/` owns shared UI/host kits) |
 
 Each layer declares one call surface in its contract or nested `AGENTS.md`; before adding code, fix which layer owns it and never add a parallel entry that bypasses the declared surface.
 
 ## Verification
 
-Select the minimal sufficient checks for the changed surfaces using plugin QA · minimal command selection; never default to `pnpm test:all` / `pnpm verify:all` unless the user asks, CI is being diagnosed, or the change is irreducibly cross-cutting. Do not add tests that only restate a reversible low-impact edit.
+Run the `pnpm`/`scripts/` commands below from `plugins/` (or prefix `--dir plugins` / `plugins/` from repo root). Select the minimal sufficient checks for the changed surfaces; never default to `pnpm test:all` / `pnpm verify:all` unless the user asks, CI is being diagnosed, or the change is irreducibly cross-cutting. Do not add tests that only restate a reversible low-impact edit.
 
 | Change | Required local evidence |
 | --- | --- |

@@ -16,7 +16,7 @@ OmniMux Desktop 是面向内容电商卖家与创作者的原生桌面工作台�
 
 ## 支持哪些操作系统？
 
-当前正式安装包支持 Windows x64 和 macOS arm64 / x64（Apple Silicon 与 Intel 分别单独打包，已不再提供 universal 合并包）。Linux x64 的 AppImage 与 deb 已由 CI 构建，但尚未随任何已发布版本一同发出；在发布说明中看到 Linux 产物之前，不要根据源码中存在跨平台兼容代码推断已经发布了对应安装包。Linux 暂不提供 arm64 产物。
+当前正式安装包支持 Windows x64 和 macOS arm64 / x64（Apple Silicon 与 Intel 分别单独打包，已不再提供 universal 合并包）。Linux 安装包当前未由 CI 构建，也尚未随已发布版本提供；Linux 暂不提供 arm64 产物。
 
 ## 需要安装 Node.js、pnpm 或 DSH 吗？
 
@@ -26,9 +26,9 @@ OmniMux Desktop 是面向内容电商卖家与创作者的原生桌面工作台�
 
 不需要另行下载 Node.js 或 Harness 核心。安装包较大，是因为运行时和固定版本依赖已经包含在内，以换取更确定的首次启动和版本组合。使用云端模型、检查更新或下载新版本时仍然需要网络。
 
-## DSH Desktop 会修改官方 Harness 吗？
+## OmniMux Desktop 会修改官方 Harness 吗？
 
-不会。仓库固定一个未修改的官方 Harness 上游版本。兼容模式在独立 overlay frame 下运行上游默认 Web client；扩展窗口与增强模式分别通过插件/profile composition 边界安装各自的 Desktop root registration，并继续承载官方 slot occupant。所有模式都不会直接修改上游源码。
+`app/deepseek-harness` 子模块保持固定上游提交，并在安装依赖时通过 `app/patches/` 应用已登记的桌面兼容补丁（见 [desktop-patches.md](../../docs/desktop-patches.md)）。`dsh-desktop-next` 通过 Cordis 插件与槽位组合运行上游默认 Web 客户端，不在业务分支直接修改子模块源码。
 
 ## 数据是否保存在本地？
 
@@ -36,7 +36,7 @@ Desktop Host、profile 和 DSH home 位于本机。是否向外部服务发送�
 
 ## 可以安装 DSH 插件吗？
 
-可以。DSH Desktop 使用官方 Harness 插件体系。可以从托盘打开 DSH Terminal，然后运行 `dsh plugin add`、`dsh plugin remove` 和 `dsh plugin update`；命令默认作用于当前激活的 profile，插件变更后需要重启 Desktop。
+可以。OmniMux Desktop 使用官方 Harness 插件体系。可以从托盘打开 DSH Terminal，然后运行 `dsh plugin add`、`dsh plugin remove` 和 `dsh plugin update`；命令默认作用于当前激活的 profile，插件变更后需要重启 Desktop。
 
 ## Desktop profile 和已有 web profile 会自动同步吗？
 
@@ -48,7 +48,7 @@ Desktop Host、profile 和 DSH home 位于本机。是否向外部服务发送�
 
 ## 应用如何更新？
 
-打包后的应用会在后台检查稳定版本，但不会静默安装。发现新版本后先征得用户确认；下载前可以在原生保存对话框中选择安装包的目录和文件名，取消保存不会开始下载。macOS 下载并打开 DMG，Windows 下载并启动 NSIS 安装程序。升级完成并重新启动后，应用会询问是否删除或保留安装包。网络或下载失败不会破坏当前安装。
+打包后的应用会在后台检查带 Ed25519 签名的 `https://dl.omnimux.ai/api/desktop/v2/<channel>.json`（及 `.sig`），但不会静默安装。发现新版本后先征得用户确认，应用在内部私有暂存目录完成下载与 SHA-256 校验（无需手动另存 DMG）。点击 **安装并重启** 后，macOS 校验签名并原子替换 `.app` 后自动重启，Windows 以可见进度模式启动 NSIS 安装程序（`--updated --force-run`）并自动重启清理暂存文件。打包后的 Linux 构建仅提示新版本。网络或下载失败不会破坏当前安装。
 
 ## 如何配置自带密钥（BYOK）模型供应商？
 

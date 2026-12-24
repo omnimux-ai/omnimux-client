@@ -124,7 +124,7 @@ The Web service listens on the local loopback interface by default. When **Open 
 
 > **Danger:** LAN exposure has no authentication. Anyone on the same local network can open DSH and directly operate your computer. Enable it only on a fully trusted network and with great care.
 
-The automatic updater's fixed version-check request sends the installed version in the `X-DSH-Desktop-Version` header and a locally generated, persistently stored random UUID in the `X-DSH-Desktop-Installation-Id` header; the value is not derived from hardware information. Package download requests and their download redirects do not receive these headers.
+The automatic updater's Ed25519-signed Manifest v2 check sends the installed version and channel in `X-OmniMux-Version` and `X-OmniMux-Channel`, and a locally generated, persistently stored random UUID in `X-OmniMux-Installation-Id`; the value is not derived from hardware information. Package download requests and their download redirects do not receive these headers.
 
 ## Plugin Ecosystem
 
@@ -136,7 +136,7 @@ We want the plugin ecosystem to work like a phone app store: every plugin is bui
 
 ### For developers
 
-Unlike many other projects, this project itself is a DSH [plugin](docs/plugin-development.en.md): the desktop shell uses the same plugin composition mechanism as third-party plugins. Desktop plugin capabilities are now available. We provide Desktop services so plugin developers can integrate their plugins with desktop capabilities: for example, viewing and switching work profiles, or installing, updating, and removing plugins in the active profile. See the [Desktop plugin API](dsh-desktop-next/docs/plugin-services.md) for complete usage details. See [Why Desktop](docs/why-desktop.en.md) and [Plugin development](docs/plugin-development.en.md) for the reasoning and the third-party boundary.
+Unlike many other projects, this project itself is a DSH [plugin](docs/plugin-development.en.md): the desktop shell uses the same plugin composition mechanism as third-party plugins. Desktop plugin capabilities are now available. We provide Desktop services so plugin developers can integrate their plugins with desktop capabilities: for example, reading the active work profile (`desktopProfiles.current`), installing, updating, and removing plugins in the active profile (`desktopPnpm`), or querying and requesting OS permissions (`desktopPermissions`). See the [Desktop plugin API](dsh-desktop-next/docs/plugin-services.md) for complete usage details. See [Why Desktop](docs/why-desktop.en.md) and [Plugin development](docs/plugin-development.en.md) for the reasoning and the third-party boundary.
 
 ## Relationship to DeepSeek Harness and DSH Desktop
 
@@ -170,10 +170,11 @@ Also, and you.
 
 ## Development
 
-Desktop source lives in `dsh-desktop-next/`. The outer repository uses Yarn, while the pinned `deepseek-harness/` submodule keeps its own pnpm workspace. From the repository root:
+Desktop source lives in `app/dsh-desktop-next/`. The `app/` workspace uses Yarn 4, the repository root uses pnpm (for `plugins/`), and the pinned `app/deepseek-harness/` submodule keeps its own pnpm workspace. Initialize the submodule from the repository root (and run `corepack pnpm --dir plugins run build:all` if rebuilding plugins), then enter `app/`:
 
 ```sh
 git submodule update --init --recursive
+cd app
 corepack yarn install --immutable
 corepack yarn dev
 ```

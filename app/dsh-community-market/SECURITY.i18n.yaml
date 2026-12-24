@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record. Both languages carry equal authority.
 # Update both files and record their Git blob hashes after editing either side.
-SECURITY.md: b07a2075293011b6bd6527223851509a8abe68b8
-SECURITY.zh.md: 2358b41d27114e1e113e459fc751ab0345532ad0
+SECURITY.md: 4c62ac373c24cadabdefb4b56ba6f705560825d1
+SECURITY.zh.md: 31077780df66b6bc9065fd7b0b8b50a8ad4e5b3d
