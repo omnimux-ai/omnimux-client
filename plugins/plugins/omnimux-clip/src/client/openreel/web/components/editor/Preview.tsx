@@ -141,6 +141,7 @@ import { displayLayoutWidth, normalizeSequencePar, snapshotInDisplaySpace, withD
 import { snapCanvasPosition } from "./preview/canvas-snapping";
 import { textSelectionLayout } from "./preview/text-selection-layout";
 import { previewFrameSize as fitPreviewFrame, previewViewportSize } from "./preview/preview-frame-layout";
+import { beginClipFullscreenTransition } from "../../../../live/fullscreen-guard.js";
 import { PreviewTransformControls } from "./preview/PreviewTransformControls";
 import { TextInPlaceEditor } from "./preview/TextInPlaceEditor";
 import { MaskPenButton } from "./preview/MaskPenButton";
@@ -1128,6 +1129,7 @@ export const Preview: React.FC = () => {
   const [gpuUnavailable, setGpuUnavailable] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const fullscreenPendingRef = useRef(false);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [showCompositionGrid, setShowCompositionGrid] = useState(false);
   const [showSafeMargins, setShowSafeMargins] = useState(false);
@@ -8728,27 +8730,51 @@ export const Preview: React.FC = () => {
 
   const handleFullscreen = useCallback(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || fullscreenPendingRef.current) return;
 
-    if (!document.fullscreenElement) {
+    if (document.fullscreenElement !== container) {
+      fullscreenPendingRef.current = true;
+      const finishTransition = beginClipFullscreenTransition("enter", container);
       setZoomLevel(1);
-      container
-        .requestFullscreen()
-        .then(() => {
-          setIsFullscreen(true);
-        })
-        .catch((err) => {
-          console.error("Error entering fullscreen:", err);
-        });
+      try {
+        Promise.resolve(container.requestFullscreen())
+          .then(() => {
+            setIsFullscreen(document.fullscreenElement === container);
+            finishTransition(true);
+          })
+          .catch((err) => {
+            finishTransition(false);
+            console.error("Error entering fullscreen:", err);
+          })
+          .finally(() => {
+            fullscreenPendingRef.current = false;
+          });
+      } catch (err) {
+        finishTransition(false);
+        fullscreenPendingRef.current = false;
+        console.error("Error entering fullscreen:", err);
+      }
     } else {
-      document
-        .exitFullscreen()
-        .then(() => {
-          setIsFullscreen(false);
-        })
-        .catch((err) => {
-          console.error("Error exiting fullscreen:", err);
-        });
+      fullscreenPendingRef.current = true;
+      const finishTransition = beginClipFullscreenTransition("exit", container);
+      try {
+        Promise.resolve(document.exitFullscreen())
+          .then(() => {
+            setIsFullscreen(document.fullscreenElement === container);
+            finishTransition(true);
+          })
+          .catch((err) => {
+            finishTransition(false);
+            console.error("Error exiting fullscreen:", err);
+          })
+          .finally(() => {
+            fullscreenPendingRef.current = false;
+          });
+      } catch (err) {
+        finishTransition(false);
+        fullscreenPendingRef.current = false;
+        console.error("Error exiting fullscreen:", err);
+      }
     }
   }, []);
 
@@ -8759,7 +8785,7 @@ export const Preview: React.FC = () => {
 
   useEffect(() => {
     const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+      setIsFullscreen(document.fullscreenElement === containerRef.current);
     };
 
     document.addEventListener("fullscreenchange", handleFullscreenChange);

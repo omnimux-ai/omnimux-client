@@ -1,5 +1,10 @@
 import { isClipRevision } from '../../errors.js'
 import { LiveClipError, fromHost, syncDisposition } from './persistence.js'
+import {
+  isClipEntryFullscreenPreserved,
+  subscribeClipFullscreenGuard,
+  syncClipFullscreenState,
+} from './fullscreen-guard.js'
 
 export const STUDIO_TAB = 'omnimux-clip:studio'
 export const CANVAS_TAB = 'omnimux-workflow:canvas'
@@ -29,7 +34,7 @@ function matchesAtSite(left, right) {
 }
 
 /** Serializes ownership and writes for the two native entry points in this renderer. */
-export function createEditorSession({ storage, native, workbench, document, onError, onVisibility, onRelease, debounce = 1500 }) {
+export function createEditorSession({ storage, native, workbench, document, onError, onVisibility, onRelease, debounce = 1500, fullscreenGraceMs }) {
   const entries = new Map()
   const listeners = new Set()
   const studioProjects = new Map()
@@ -89,14 +94,42 @@ export function createEditorSession({ storage, native, workbench, document, onEr
     return result
   }
 
+  function findFullscreenOwnerEntryId(node) {
+    for (const entry of entries.values()) {
+      if (entry.containsNode?.(node)) return entry.id
+    }
+    return null
+  }
+
+  function syncFullscreen() {
+    if (disposed) return
+    syncClipFullscreenState(document, {
+      findOwnerEntryId: findFullscreenOwnerEntryId,
+      hasEntryId: (id) => entries.has(id),
+      ...(fullscreenGraceMs !== undefined ? { graceMs: fullscreenGraceMs } : {}),
+    })
+  }
+
+  function isVisibilityPreserved() {
+    return Boolean(
+      document?.visibilityState === 'hidden'
+      && current
+      && !current.token.signal.aborted
+      && isClipEntryFullscreenPreserved(document, current.site.entry),
+    )
+  }
+
   function readSite() {
-    if (disposed || document?.visibilityState === 'hidden') return null
+    if (disposed) return null
+    syncFullscreen()
+    const documentHidden = document?.visibilityState === 'hidden'
     const surface = workbench()?.getActiveSurface?.()
     if (!surface?.panelOpen || !surface.instanceId || !surface.sessionId || surface.sessionId === 'default') return null
     const { tabId, instanceId: tabInstanceId, sessionId } = surface
     for (const entry of entries.values()) {
       if (entry.tabId !== tabId || !entry.isVisible() || (entry.tabInstanceId && entry.tabInstanceId !== tabInstanceId)) continue
       if (entry.sessionId && entry.sessionId !== sessionId) continue
+      if (documentHidden && !isClipEntryFullscreenPreserved(document, entry)) continue
       const shared = { entry, sessionId, tabInstanceId, mode: entry.mode }
       if (entry.mode === 'canvas') {
         const canvas = entry.getCanvas()
@@ -781,6 +814,7 @@ export function createEditorSession({ storage, native, workbench, document, onEr
   }
 
   const unsubscribe = native.subscribe(projectChanged)
+  const unsubscribeFullscreen = subscribeClipFullscreenGuard(document, () => reconcile())
   function selectStudioProject(projectId) {
     const site = readSite()
     if (!site || site.mode !== 'standalone' || !site.studioKey) return false
@@ -816,6 +850,8 @@ export function createEditorSession({ storage, native, workbench, document, onEr
     getOwner: () => current,
     getWaiting: () => work,
     reconcile,
+    syncFullscreen,
+    isVisibilityPreserved,
     save,
     selectStudioProject,
     inspectMediaReconcile,
@@ -854,6 +890,7 @@ export function createEditorSession({ storage, native, workbench, document, onEr
       entries.clear()
       retainedCanvases.clear()
       unsubscribe()
+      unsubscribeFullscreen()
       cancelSave()
       listeners.clear()
     },

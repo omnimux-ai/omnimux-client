@@ -22,9 +22,16 @@ export function createClipRuntime(window, stage, { getBetterSidebar } = {}) {
   const stopSession = session.subscribe(() => channel.changed())
   const refresh = () => {
     session.reconcile()
-    channel.changed({ immediate: true })
+    if (!session.isVisibilityPreserved?.()) {
+      channel.changed({ immediate: true })
+    }
+  }
+  const onFullscreenChange = () => {
+    session.syncFullscreen?.()
+    session.reconcile()
   }
   window.document.addEventListener('visibilitychange', refresh)
+  window.document.addEventListener('fullscreenchange', onFullscreenChange)
   const online = () => channel.changed({ immediate: true })
   window.addEventListener('online', online)
   const stopWorkbench = window.__omnimuxWorkbench?.subscribe?.(session.reconcile)
@@ -48,6 +55,7 @@ export function createClipRuntime(window, stage, { getBetterSidebar } = {}) {
     dispose() {
       mediaHandoff.dispose()
       window.document.removeEventListener('visibilitychange', refresh)
+      window.document.removeEventListener('fullscreenchange', onFullscreenChange)
       window.removeEventListener('online', online)
       stopStage()
       stopSession()
