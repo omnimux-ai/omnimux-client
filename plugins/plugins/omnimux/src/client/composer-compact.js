@@ -30,6 +30,7 @@ import {
   findComposerTarget,
   syncHeroWorkspaceRowToCard,
   syncInlineComposerWidths,
+  syncPermissionTriggerChrome,
   applyComposerDensity,
   resetInlineComposerWidths,
 } from './composer-density-layout.js'
@@ -53,6 +54,7 @@ export {
   composerDensityForWidth,
   syncHeroWorkspaceRowToCard,
   syncInlineComposerWidths,
+  syncPermissionTriggerChrome,
   applyComposerDensity,
   schedulePlaceMentionMenu,
   cancelScheduledPlaceMentionMenu,
@@ -431,6 +433,91 @@ html[data-omnimux-composer-density='icon'] [data-composer-card] > [class*="row"]
   align-items:center;
   flex-shrink:1;
 }
+/* Order composer toolbar: + (0) -> left slots incl. Skills (1) -> modes / permission icon (2). */
+[data-composer-card] [class*="tools"] > button[class*="add"]{
+  order:0;
+}
+[data-composer-card] [class*="tools"] > [data-slot="conversation.input.left"],
+[data-composer-card] [class*="tools"] > [data-slot-name="conversation.input.left"]{
+  order:1;
+}
+[data-composer-card] [class*="tools"] > [data-slot="conversation.input.left"]:empty{
+  display:none!important;
+}
+[data-composer-card] [class*="tools"] > [class*="modes"]{
+  order:2;
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  flex:0 0 auto;
+}
+/* Compact 28x28 icon trigger strictly scoped to the permission slot so PlanChip stays untouched. */
+[data-composer-card] [data-slot="conversation.input.permission"] button{
+  display:inline-flex!important;
+  align-items:center!important;
+  justify-content:center!important;
+  height:28px!important;
+  min-width:28px!important;
+  border:0!important;
+  box-shadow:none!important;
+  border-radius:9999px!important;
+  corner-shape:round!important;
+  background:transparent!important;
+  color:var(--dsw-alias-label-secondary)!important;
+  flex:0 0 auto!important;
+  box-sizing:border-box!important;
+  cursor:pointer!important;
+  outline:none!important;
+  transition:background-color var(--omnimux-motion-dur-fast,140ms) var(--omnimux-motion-ease-out,cubic-bezier(0.16,1,0.3,1)),color var(--omnimux-motion-dur-fast,140ms) var(--omnimux-motion-ease-out,cubic-bezier(0.16,1,0.3,1)),transform var(--omnimux-motion-dur-press,90ms) var(--omnimux-motion-ease-out,cubic-bezier(0.16,1,0.3,1))!important;
+}
+[data-composer-card] [data-slot="conversation.input.permission"] button:has([class*="triggerIcon"]){
+  width:28px!important;
+  max-width:28px!important;
+  padding:0!important;
+  gap:0!important;
+}
+[data-composer-card] [data-slot="conversation.input.permission"] button:has([class*="triggerIcon"]) [class*="triggerLabel"],
+[data-composer-card] [data-slot="conversation.input.permission"] button:has([class*="triggerIcon"]) [class*="chevron"]{
+  display:none!important;
+}
+[data-composer-card] [data-slot="conversation.input.permission"] button [class*="triggerIcon"]{
+  display:inline-flex!important;
+  align-items:center!important;
+  justify-content:center!important;
+  margin:0!important;
+  flex:0 0 auto!important;
+}
+[data-composer-card] [data-slot="conversation.input.permission"] button [class*="triggerIcon"] svg{
+  width:15px!important;
+  height:15px!important;
+  display:block!important;
+}
+[data-composer-card] [data-slot="conversation.input.permission"] button:hover:not(:disabled),
+[data-composer-card] [data-slot="conversation.input.permission"] button[aria-expanded="true"],
+[data-composer-card] [data-slot="conversation.input.permission"] button:has([class*="chevronOpen"]){
+  background:var(--dsw-alias-interactive-bg-hover)!important;
+  color:var(--dsw-alias-label-primary)!important;
+}
+[data-composer-card] [data-slot="conversation.input.permission"] button:active:not(:disabled){
+  transform:scale(var(--omnimux-motion-press-scale,0.96))!important;
+}
+[data-composer-card] [data-slot="conversation.input.permission"] button:focus-visible{
+  box-shadow:0 0 0 2px var(--omnimux-accent-ring,var(--dsw-alias-state-business-primary))!important;
+}
+[data-composer-card] [data-slot="conversation.input.permission"] button:disabled{
+  color:var(--dsw-alias-label-dimmed)!important;
+  opacity:0.45!important;
+  cursor:default!important;
+}
+[data-composer-card] [data-slot="conversation.input.permission"] button[data-omnimux-permission-risk="high"]{
+  color:var(--dsw-alias-state-error-primary)!important;
+}
+[data-composer-card] [data-slot="conversation.input.permission"] button[data-omnimux-permission-risk="high"]:hover:not(:disabled),
+[data-composer-card] [data-slot="conversation.input.permission"] button[data-omnimux-permission-risk="high"][aria-expanded="true"],
+[data-composer-card] [data-slot="conversation.input.permission"] button[data-omnimux-permission-risk="high"]:has([class*="chevronOpen"]){
+  background:var(--dsw-alias-interactive-bg-hover-danger)!important;
+  color:var(--dsw-alias-state-error-primary)!important;
+}
 [data-composer-card] [class*="trailing"]{
   flex-shrink:0;
   display:inline-flex;
@@ -551,8 +638,17 @@ function observeComposerToolbars(doc) {
     const row = card.querySelector?.(':scope > [class*="row"]:has(> [class*="tools"])')
     if (!row) continue
     const observer = typeof MutationObserver === 'function'
-      ? new MutationObserver(() => scheduleComposerDensity(doc, card)) : null
-    observer?.observe(row, { childList: true, characterData: true, subtree: true })
+      ? new MutationObserver(() => {
+        syncPermissionTriggerChrome(doc)
+        scheduleComposerDensity(doc, card)
+      }) : null
+    observer?.observe(row, {
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['aria-label', 'title'],
+      subtree: true,
+    })
     const resize = typeof globalThis.ResizeObserver === 'function'
       ? new globalThis.ResizeObserver(() => scheduleComposerDensity(doc, card)) : null
     const seat = card.closest?.('[data-composer-seat]')
@@ -646,11 +742,13 @@ export function installComposerCompactObserver(doc = hostDocument()) {
     observeComposerTarget(doc, target)
   }
   observeComposerToolbars(doc)
+  syncPermissionTriggerChrome(doc)
 
   // 持续监听挂载变动：无论切换会话还是 React 重新渲染 Card，保持自愈重新绑定（Issue #2302）
   if (typeof MutationObserver !== 'undefined') {
     composerMountObserver = new MutationObserver(() => {
       observeComposerToolbars(doc)
+      syncPermissionTriggerChrome(doc)
       const next = findComposerTarget(doc)
       schedulePlaceMentionMenu(doc)
       if (next && (next !== observedTarget || !observedTarget?.isConnected)) {

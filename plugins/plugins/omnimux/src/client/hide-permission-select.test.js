@@ -1,32 +1,51 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { HUB_CSS } from './styles.js'
 
-describe('hide-permission-select in composer', () => {
-  it('HUB_CSS contains rules to hide the permission preset selector in input bar', () => {
-    assert.match(
+const MARKET_CSS = readFileSync(
+  new URL('../../../omnimux-market/src/client/css.js', import.meta.url),
+  'utf8',
+)
+
+describe('permission-select visibility in composer', () => {
+  it('HUB_CSS does not hide the permission preset selector in input bar', () => {
+    assert.doesNotMatch(
       HUB_CSS,
       /button\[aria-label\*="访问模式"\]/,
-      'HUB_CSS should hide button by aria-label 访问模式',
+      'HUB_CSS must not hide button by aria-label 访问模式',
     )
-    assert.match(
+    assert.doesNotMatch(
       HUB_CSS,
       /button\[aria-label\*="Access mode"\]/,
-      'HUB_CSS should hide button by aria-label Access mode',
+      'HUB_CSS must not hide button by aria-label Access mode',
     )
-    assert.match(
+    assert.doesNotMatch(
       HUB_CSS,
-      /\[data-composer-card\]/,
-      'HUB_CSS selector should be scoped under data-composer-card',
-    )
-    assert.match(
-      HUB_CSS,
-      /display:\s*none\s*!important/,
-      'HUB_CSS should use display: none !important',
+      /\[class\*="modes"\]\s*>\s*button/,
+      'HUB_CSS must not hide modes toolbar buttons',
     )
   })
 
-  it('HUB_CSS contains defensive rules to hide ContextMeter token usage progress ring in composer', () => {
+  it('omnimux-market CSS does not hide the permission preset selector in input bar', () => {
+    assert.doesNotMatch(
+      MARKET_CSS,
+      /button\[aria-label\*="访问模式"\]/,
+      'omnimux-market CSS must not hide button by aria-label 访问模式',
+    )
+    assert.doesNotMatch(
+      MARKET_CSS,
+      /button\[aria-label\*="Access mode"\]/,
+      'omnimux-market CSS must not hide button by aria-label Access mode',
+    )
+    assert.doesNotMatch(
+      MARKET_CSS,
+      /\[class\*="modes"\]\s*>\s*button/,
+      'omnimux-market CSS must not hide modes toolbar buttons',
+    )
+  })
+
+  it('HUB_CSS still contains defensive rules to hide ContextMeter token usage progress ring in composer', () => {
     assert.match(
       HUB_CSS,
       /button\[aria-label\*="上下文已用"\]/,

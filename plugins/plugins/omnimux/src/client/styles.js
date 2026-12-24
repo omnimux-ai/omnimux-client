@@ -1990,14 +1990,6 @@ button[aria-label*="context used"] {
   display: none !important;
 }
 
-/* ── Hide permission preset selector in composer input bar ── */
-[data-composer-card] button[aria-label*="访问模式"],
-[data-composer-card] button[aria-label*="Access mode"],
-[data-composer-card] [class*="modes"] > button:has([class*="triggerIcon"]),
-[data-composer-card] [class*="modes"] > button[class*="trigger"]:first-child {
-  display: none !important;
-}
-
 /* ── 官方「更多」菜单：Alpha 内测标识（Issue #3823） ──
    行内容由 MenuItemButton 的 children 渲染进 .itemLabel（单行省略）。
    Alpha 行用一个撑满的 inline-flex 包裹：文案可省略、标识 flex:none 不被吞掉。 */
