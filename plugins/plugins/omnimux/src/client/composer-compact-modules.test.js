@@ -8,6 +8,12 @@ import {
   COMPOSER_COMPACT_SHORT_MIN_PX,
   COMPOSER_COMPACT_CONVERSATION_MIN_PX,
   COMPOSER_WORKSPACE_MAX_WIDTH_PX,
+  MODEL_COMPACT_ATTR,
+  MODEL_TRIGGER_LABEL_VAR,
+  MODEL_COMPACT_ENTER_FREE_PX,
+  MODEL_COMPACT_EXIT_FREE_PX,
+  resolveModelButtonCompact,
+  syncModelButtonCompact,
   applyComposerDensity,
   cancelScheduledPlaceMentionMenu,
   captureComposerSelection,
@@ -26,6 +32,12 @@ import {
   COMPOSER_COMPACT_SHORT_MIN_PX as LAYOUT_SHORT_MIN_PX,
   COMPOSER_COMPACT_CONVERSATION_MIN_PX as LAYOUT_CONVERSATION_MIN_PX,
   COMPOSER_WORKSPACE_MAX_WIDTH_PX as LAYOUT_WORKSPACE_MAX_WIDTH_PX,
+  MODEL_COMPACT_ATTR as LAYOUT_MODEL_COMPACT_ATTR,
+  MODEL_TRIGGER_LABEL_VAR as LAYOUT_MODEL_TRIGGER_LABEL_VAR,
+  MODEL_COMPACT_ENTER_FREE_PX as LAYOUT_MODEL_ENTER_FREE_PX,
+  MODEL_COMPACT_EXIT_FREE_PX as LAYOUT_MODEL_EXIT_FREE_PX,
+  resolveModelButtonCompact as layoutResolveModelButtonCompact,
+  syncModelButtonCompact as layoutSyncModelButtonCompact,
   applyComposerDensity as layoutApplyComposerDensity,
   composerDensityForWidth as layoutComposerDensityForWidth,
   findComposerTarget,
@@ -90,6 +102,12 @@ describe('composer-compact extracted modules', () => {
     assert.strictEqual(syncHeroWorkspaceRowToCard, layoutSyncHeroWorkspaceRowToCard)
     assert.strictEqual(syncInlineComposerWidths, layoutSyncInlineComposerWidths)
     assert.strictEqual(applyComposerDensity, layoutApplyComposerDensity)
+    assert.equal(MODEL_COMPACT_ATTR, LAYOUT_MODEL_COMPACT_ATTR)
+    assert.equal(MODEL_TRIGGER_LABEL_VAR, LAYOUT_MODEL_TRIGGER_LABEL_VAR)
+    assert.equal(MODEL_COMPACT_ENTER_FREE_PX, LAYOUT_MODEL_ENTER_FREE_PX)
+    assert.equal(MODEL_COMPACT_EXIT_FREE_PX, LAYOUT_MODEL_EXIT_FREE_PX)
+    assert.strictEqual(resolveModelButtonCompact, layoutResolveModelButtonCompact)
+    assert.strictEqual(syncModelButtonCompact, layoutSyncModelButtonCompact)
 
     assert.strictEqual(schedulePlaceMentionMenu, mentionSchedulePlaceMentionMenu)
     assert.strictEqual(cancelScheduledPlaceMentionMenu, mentionCancelScheduledPlaceMentionMenu)

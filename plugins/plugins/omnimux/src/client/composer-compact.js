@@ -5,9 +5,10 @@
  * and `[class*=...]` substring matches because official CSS modules are hashed.
  *
  * Three density levels are driven by the live width of the composer card:
- *   full  (>= 560px) — everything shown
- *   short (>= 460px) — effort hidden; model seat already collapses to a box glyph
- *   icon  (<  460px) — toolbar icons only; model seat stays the same box glyph
+ *   full  (>= 560px) — everything shown; model seat shows icon + "模型" text
+ *   short (>= 460px) — effort hidden; model seat stays icon + "模型" text while
+ *                      row free space stays comfortable, else collapses to 28px icon
+ *   icon  (<  460px) — toolbar icons only; model seat collapses to 28px icon
  *
  * Also owns the empty-state anchor (logo+tagline mid, input pinned to the
  * bottom, Codex-style) and the conversation-column min-width guard.
@@ -26,6 +27,18 @@ import {
   COMPOSER_WORKSPACE_MAX_WIDTH_PX,
   hostWindow,
   hostDocument,
+  MODEL_COMPACT_ATTR,
+  MODEL_TRIGGER_LABEL_VAR,
+  MODEL_COMPACT_ENTER_FREE_PX,
+  MODEL_COMPACT_EXIT_FREE_PX,
+  resolveModelTriggerLabel,
+  syncModelTriggerLocale,
+  estimateModelExpandedWidth,
+  findModelTriggerButton,
+  measureRowRequiredWidth,
+  resolveModelButtonCompact,
+  syncModelButtonCompact,
+  resetModelButtonCompactState,
   composerDensityForWidth,
   findComposerTarget,
   syncHeroWorkspaceRowToCard,
@@ -51,6 +64,18 @@ export {
   COMPOSER_COMPACT_SHORT_MIN_PX,
   COMPOSER_COMPACT_CONVERSATION_MIN_PX,
   COMPOSER_WORKSPACE_MAX_WIDTH_PX,
+  MODEL_COMPACT_ATTR,
+  MODEL_TRIGGER_LABEL_VAR,
+  MODEL_COMPACT_ENTER_FREE_PX,
+  MODEL_COMPACT_EXIT_FREE_PX,
+  resolveModelTriggerLabel,
+  syncModelTriggerLocale,
+  estimateModelExpandedWidth,
+  findModelTriggerButton,
+  measureRowRequiredWidth,
+  resolveModelButtonCompact,
+  syncModelButtonCompact,
+  resetModelButtonCompactState,
   composerDensityForWidth,
   syncHeroWorkspaceRowToCard,
   syncInlineComposerWidths,
@@ -274,8 +299,8 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
   white-space:nowrap;
 }
 
-/* (B3) density: short — non-model triggers still truncate; model seat uses the
-   shared glyph rule below (same as icon). */
+/* (B3) density: short — non-model triggers truncate; model seat remains icon +
+   localized "模型" text unless row net free space drops below 24px (Scheme D). */
 html[data-omnimux-composer-density='short'] [data-composer-card] [class*="triggerLabel"]{
   max-width:88px;
   overflow:hidden;
@@ -292,12 +317,13 @@ html[data-omnimux-composer-density='icon'] [data-composer-card] [class*="trigger
   display:none;
 }
 /*
- * Model seat (conversation.input.model): official ModelSelect has no triggerIcon —
- * only triggerLabel + optional triggerEffort + chevron. Keep a 28px glyph
- * (3-layer box) at every density so a long name never squeezes the row.
- * Selector is scoped to trailing + aria-haspopup=menu so the ContextMeter
- * (dialog) and left-side Permission/Plan chips stay untouched.
- * title/aria-label remain on the button for hover + a11y.
+ * Model seat (conversation.input.model): display a 14px 3D layer glyph + fixed
+ * localized "模型" / "Model" label when the composer has comfortable room, and
+ * collapse to a 28px icon-only button when cardWidth < 460px, inline density is
+ * icon, or true toolbar free space drops below threshold (data-omnimux-model-compact).
+ * Native triggerLabel / triggerEffort / chevron stay hidden while title and
+ * aria-label retain the selected model name and reasoning effort.
+ * triggerIcon stays visible in both states so sprite health checks pass.
  */
 /* Model seat (conversation.input.model) 3D 立体模型层图标数据源，声明于卡片根部以供所有子级继承；同时声明容器查询上下文（Issue #2302） */
 [data-composer-card]{
@@ -328,21 +354,52 @@ html[data-omnimux-composer-density='icon'] [data-composer-card] [class*="trigger
   }
 }
 [data-composer-card] [class*="trailing"] button[aria-haspopup='menu']:hover:not(:disabled){
-  background:var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.08))!important;
+  background:var(--dsw-alias-interactive-bg-hover)!important;
+  color:var(--dsw-alias-label-primary)!important;
 }
+/* 宽松态：图标 + 固定短文案胶囊（对齐左侧技能按钮度量，不受上游 row[data-model-compact] 误触发影响） */
 [data-composer-card] [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"]){
-  width:28px;
+  box-sizing:border-box;
+  width:auto;
   height:28px;
   min-width:28px;
-  max-width:28px;
-  padding:0;
+  max-width:220px;
+  padding:0 8px;
+  border-radius:24px;
   justify-content:center;
-  gap:0;
+  align-items:center;
+  gap:4px;
+  color:var(--dsw-alias-label-secondary);
+  font-size:13px;
+  font-weight:500;
+  line-height:20px;
 }
 [data-composer-card] [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"]) [class*="triggerLabel"],
 [data-composer-card] [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"]) [class*="triggerEffort"],
 [data-composer-card] [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"]) [class*="chevron"]{
   display:none!important;
+}
+[data-composer-card] [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"])::after{
+  content:var(--omnimux-model-trigger-label, "模型");
+  display:inline-block;
+  white-space:nowrap;
+  line-height:20px;
+}
+/* 紧凑态：卡片窄于 460px 或底栏净余空间不足时切换为 28×28 纯图标按钮 */
+[data-composer-card][data-omnimux-model-compact="true"] [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"]),
+html[data-omnimux-composer-density='icon'] [data-composer-card] [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"]){
+  width:28px!important;
+  height:28px!important;
+  min-width:28px!important;
+  max-width:28px!important;
+  padding:0!important;
+  justify-content:center!important;
+  gap:0!important;
+}
+[data-composer-card][data-omnimux-model-compact="true"] [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"])::after,
+html[data-omnimux-composer-density='icon'] [data-composer-card] [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"])::after{
+  display:none!important;
+  content:none!important;
 }
 [data-composer-card] [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"])::before{
   content:'';
@@ -386,7 +443,7 @@ html[data-omnimux-composer-density='icon'] [data-composer-card] [class*="trigger
   display:none!important;
   content:none!important;
 }
-/* 原生 triggerIcon 在 28px 紧凑圆形/圆角按钮中居中居正 */
+/* 原生 triggerIcon 在宽松胶囊与紧凑按钮中保持零外边距居中 */
 [data-composer-card] [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"]) [class*="triggerIcon"]{
   margin:0!important;
   flex-shrink:0!important;
@@ -574,6 +631,10 @@ html[data-omnimux-composer-density='icon'] [data-composer-card] > [class*="row"]
   [class*="trailing"] button[aria-haspopup='menu'] [class*="chevron"]{
     display:none!important;
   }
+  [class*="trailing"] button[aria-haspopup='menu']:has([class*="triggerLabel"])::after{
+    display:none!important;
+    content:none!important;
+  }
   [class*="tools"] .sh-picker-trigger{
     width:28px!important;
     min-width:28px!important;
@@ -593,6 +654,8 @@ let composerResizeObserver = null
 let composerResizeListener = null
 /** @type {MutationObserver | null} */
 let composerMountObserver = null
+/** @type {MutationObserver | null} */
+let composerLangObserver = null
 /** @type {MutationObserver | null} */
 const composerContentObservers = new Map()
 let pendingInlineCards = new Set()
@@ -646,7 +709,7 @@ function observeComposerToolbars(doc) {
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['aria-label', 'title'],
+      attributeFilter: ['hidden', 'aria-label', 'title'],
       subtree: true,
     })
     const resize = typeof globalThis.ResizeObserver === 'function'
@@ -761,6 +824,12 @@ export function installComposerCompactObserver(doc = hostDocument()) {
     })
     const root = doc.body || doc.documentElement
     if (root) composerMountObserver.observe(root, { childList: true, subtree: true })
+    if (doc.documentElement) {
+      composerLangObserver = new MutationObserver(() => {
+        scheduleComposerDensity(doc)
+      })
+      composerLangObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['lang'] })
+    }
   }
 
   // 视口 resize 监听常驻作为兜底保障（包括无 RO 环境或视口跳变）
@@ -795,6 +864,10 @@ export function uninstallComposerCompactObserver() {
     try { composerMountObserver.disconnect() } catch { /* ignore */ }
     composerMountObserver = null
   }
+  if (composerLangObserver) {
+    composerLangObserver.disconnect()
+    composerLangObserver = null
+  }
   for (const entry of composerContentObservers.values()) {
     entry.observer?.disconnect()
     entry.resize?.disconnect()
@@ -816,10 +889,12 @@ export function resetComposerCompactForTests() {
   if (root && typeof root.removeAttribute === 'function') {
     root.removeAttribute(COMPOSER_COMPACT_ATTR)
   }
+  resetInlineComposerWidths(doc)
   if (root?.style?.removeProperty) {
     try {
       root.style.removeProperty('--omnimux-composer-card-width')
       root.style.removeProperty('--omnimux-composer-card-offset')
+      root.style.removeProperty(MODEL_TRIGGER_LABEL_VAR)
     } catch { /* ignore */ }
   }
   const style = doc?.getElementById?.(COMPOSER_COMPACT_STYLE_ID)

@@ -57,3 +57,22 @@ test('E2E: 左侧工具栏具备弹性收缩能力，右侧操作区声明 flex-
     /\[data-composer-card\] \[class\*="trailing"\]\{\s*flex-shrink:0;\s*display:inline-flex;\s*align-items:center;\s*\}/
   )
 })
+
+test('E2E: 宽松态显示「模型」文字胶囊，紧凑态（窄卡或底栏拥挤）切为 28px 图标', () => {
+  assert.match(
+    COMPOSER_COMPACT_CSS,
+    /\[data-composer-card\] \[class\*="trailing"\] button\[aria-haspopup='menu'\]:has\(\[class\*="triggerLabel"\]\)\{[^}]*width:auto;[^}]*padding:0 8px;/
+  )
+  assert.match(
+    COMPOSER_COMPACT_CSS,
+    /\[data-composer-card\] \[class\*="trailing"\] button\[aria-haspopup='menu'\]:has\(\[class\*="triggerLabel"\]\)::after\{[^}]*content:var\(--omnimux-model-trigger-label, "模型"\);/
+  )
+  assert.match(
+    COMPOSER_COMPACT_CSS,
+    /\[data-composer-card\]\[data-omnimux-model-compact="true"\] \[class\*="trailing"\] button\[aria-haspopup='menu'\]:has\(\[class\*="triggerLabel"\]\)/
+  )
+  assert.match(
+    COMPOSER_COMPACT_CSS,
+    /@container composer-card \(max-width: 459px\)\{[\s\S]*?\[class\*="trailing"\] button\[aria-haspopup='menu'\]:has\(\[class\*="triggerLabel"\]\)::after\{\s*display:none!important;\s*content:none!important;/
+  )
+})
