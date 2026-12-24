@@ -16,10 +16,148 @@ import {
   isSilentBotSource,
   isSnapshotContextSource,
 } from '../vendor/context-messages.js'
+import { BotError } from './state.js'
 
 export const BOTS_SOURCE_KIND = SOURCE_KIND
 export const HANDOFF_ACK = 'Handed off cleanly; ready for the next step.'
 export const TASK_FOLLOW_UP_DELIVERY_PREFIX = 'task-follow-up:'
+export const DISPATCH_ACTIVATION_TIMEOUT_MS = 30_000
+export const DISPATCH_FLUSH_TIMEOUT_MS = 10_000
+export const SESSION_OBSERVATION_ABORT_MESSAGE = 'Reading session history timed out. Try again.'
+
+export function serviceOf(ctx, name) {
+  if (!ctx || typeof ctx !== 'object') return undefined
+  const readDirect = () => {
+    try {
+      return ctx[name]
+    } catch {
+      return undefined
+    }
+  }
+  try {
+    const found = ctx.get?.(name)
+    if (found !== undefined) return found
+  } catch {
+    return readDirect()
+  }
+  return readDirect()
+}
+
+export function isSessionObservationAbort(error) {
+  let current = error
+  for (let depth = 0; current && typeof current === 'object' && depth < 4; depth += 1) {
+    if (current.code === 'SESSION_QUERY_ABORTED') return true
+    if (typeof current.message === 'string' && /^session observation was aborted$/i.test(current.message.trim())) return true
+    current = current.cause
+  }
+  return false
+}
+
+export function classifySessionError(error) {
+  if (isSessionObservationAbort(error)) return 'unavailable'
+  return typeof error?.code === 'string' && error.code !== '' ? error.code : undefined
+}
+
+export function positiveTimeoutMs(value, fallback) {
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? Math.max(1, n) : fallback
+}
+
+export function dispatchStageTimeout(stage, sessionId, timeoutMs) {
+  return Object.assign(
+    new Error(`Dispatch ${stage} for ${sessionId} did not finish within ${timeoutMs}ms`),
+    { code: 'coordination/dispatch-timeout', stage, sessionId, timeoutMs },
+  )
+}
+
+/**
+ * Bound an async dispatch stage by `timeoutMs` without leaking unhandled rejections
+ * or cancelling background work when `degradeOnTimeout` is enabled.
+ */
+export function boundedDispatchStage(work, stage, sessionId, timeoutMs, options = {}) {
+  const {
+    degradeOnTimeout = false,
+    signal,
+    onTimeout,
+    onLateRejection,
+  } = options
+
+  let workPromise
+  if (typeof work === 'function') {
+    try {
+      workPromise = Promise.resolve(work())
+    } catch (error) {
+      return Promise.reject(error)
+    }
+  } else {
+    workPromise = Promise.resolve(work)
+  }
+
+  if ((!Number.isFinite(timeoutMs) || timeoutMs <= 0) && !signal) {
+    return workPromise
+  }
+
+  let settled = false
+  let timedOut = false
+  let timer
+  let onAbort
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      if (timer !== undefined) clearTimeout(timer)
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort)
+    }
+    if (signal) {
+      if (signal.aborted) {
+        settled = true
+        reject(signal.reason instanceof Error ? signal.reason : new Error('Aborted'))
+        return
+      }
+      onAbort = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(signal.reason instanceof Error ? signal.reason : new Error('Aborted'))
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        timedOut = true
+        cleanup()
+        try { onTimeout?.({ stage, sessionId, timeoutMs }) } catch (err) {
+          options.warn?.('omnimux-bots: dispatch timeout hook failed', err)
+        }
+        if (degradeOnTimeout) resolve(undefined)
+        else reject(dispatchStageTimeout(stage, sessionId, timeoutMs))
+      }, timeoutMs)
+      timer.unref?.()
+    }
+
+    workPromise.then(
+      (value) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(value)
+      },
+      (error) => {
+        if (settled) {
+          if (timedOut) {
+            try { onLateRejection?.(error, { stage, sessionId, timeoutMs }) } catch (err) {
+              options.warn?.('omnimux-bots: dispatch late rejection hook failed', err)
+            }
+          }
+          return
+        }
+        settled = true
+        cleanup()
+        reject(error)
+      },
+    )
+  })
+}
 
 export {
   CLOCK_SOURCE_KINDS,
@@ -192,6 +330,7 @@ export const isCorruptSessionError = (error) => (
 export function createTurnToolTracker() {
   let currentToolCalls = 0
   const openTools = new Map()
+  const openToolTimes = new Map()
   const explicitInterruptedTools = []
 
   const collectInterruptedTools = () => [...explicitInterruptedTools, ...openTools.values()]
@@ -204,23 +343,36 @@ export function createTurnToolTracker() {
     if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
       currentToolCalls += 1
       const callId = event.type === 'tool/ptc-dispatch-start' ? dispatchKey(event.data) : directKey(event.data?.callId)
-      openTools.set(callId ?? Symbol(), String(event.data?.name ?? 'tool'))
+      const key = callId ?? Symbol()
+      openTools.set(key, String(event.data?.name ?? 'tool'))
+      openToolTimes.set(key, Number.isFinite(event.time) ? event.time : Date.now())
     } else if (event.type === 'tool/result' || event.type === 'tool/ptc-dispatch') {
+      if (event.surfaceOp === 'replace' || event.surfaceOp?.op === 'replace') return
       const callId = event.type === 'tool/ptc-dispatch'
         ? dispatchKey(event.data)
-        : directKey(event.data?.message?.source?.callId ?? event.data?.callId)
+        : directKey(event.data?.message?.toolCallId ?? event.data?.message?.source?.callId ?? event.data?.callId)
       const toolName = (callId !== undefined ? openTools.get(callId) : undefined)
         ?? event.data?.message?.source?.toolName
         ?? event.data?.name
         ?? 'tool'
-      if (callId !== undefined) openTools.delete(callId)
+      if (callId !== undefined) {
+        openTools.delete(callId)
+        openToolTimes.delete(callId)
+      }
       const errCode = event.data?.error?.code
       if (typeof errCode === 'string' && INTERRUPTED_TOOL_ERROR_CODES.has(errCode)) {
         explicitInterruptedTools.push(String(toolName))
       }
     }
   }
-  return { observe, get count() { return currentToolCalls }, interrupted: collectInterruptedTools }
+  const activeTool = () => {
+    const entries = [...openTools.entries()]
+    if (entries.length === 0) return undefined
+    const [key, name] = entries[entries.length - 1]
+    const since = openToolTimes.get(key)
+    return { name, ...(Number.isFinite(since) ? { since } : {}) }
+  }
+  return { observe, get count() { return currentToolCalls }, interrupted: collectInterruptedTools, activeTool }
 }
 
 /**
@@ -531,11 +683,141 @@ export function hasPersistedSessionFileOnDisk(dshHome, sessionId, { sessionPersi
   return false
 }
 
+// Single-flight coalescing for cold `sessionQuery.observeSession` reads, scoped per
+// `sessionQuery` service instance so concurrent cold misses share one parse while honoring
+// each caller's independent AbortSignal.
+const coldObservationsByQuery = new WeakMap() // sessionQuery -> Map<sessionId, flight>
+
+function abortedObservationResult(signal) {
+  return {
+    status: 'error',
+    error: Object.assign(new Error('session observation was aborted'), {
+      code: 'SESSION_QUERY_ABORTED',
+      cause: signal?.reason,
+    }),
+  }
+}
+
+function liveSessionEvents(ctx, sessionId) {
+  const agentsSvc = serviceOf(ctx, 'agents')
+  const sessionsSvc = serviceOf(ctx, 'sessions')
+  const liveAgent = agentsSvc?.get?.(sessionId)
+  const liveSession = liveAgent?.session ?? sessionsSvc?.get?.(sessionId)
+  if (typeof liveSession?.snapshotEvents === 'function') {
+    return {
+      liveAgent,
+      liveSession,
+      events: liveSession.snapshotEvents(),
+      inheritedEventCount: liveSession.inheritedEventCount ?? 0,
+      live: true,
+    }
+  }
+  if (Array.isArray(liveSession?.events)) {
+    return {
+      liveAgent,
+      liveSession,
+      events: liveSession.events,
+      inheritedEventCount: liveSession.inheritedEventCount ?? 0,
+      live: true,
+    }
+  }
+  return { liveAgent, liveSession, events: undefined, inheritedEventCount: 0, live: false }
+}
+
+function awaitColdObservationFlight(ctx, flightsMap, sessionId, flight, signal) {
+  if (signal?.aborted) return Promise.resolve(abortedObservationResult(signal))
+  flight.waiters += 1
+  return new Promise((resolve) => {
+    let settled = false
+    let onAbort
+    const release = () => {
+      if (settled) return
+      settled = true
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort)
+      flight.waiters -= 1
+      if (flight.waiters <= 0 && !flight.done) {
+        flight.done = true
+        if (flightsMap.get(sessionId) === flight) flightsMap.delete(sessionId)
+        try { flight.controller.abort(signal?.reason) } catch (err) {
+          serviceOf(ctx, 'logger')?.warn?.('omnimux-bots: aborting cold observation failed', err)
+        }
+      }
+    }
+    onAbort = signal ? () => {
+      release()
+      resolve(abortedObservationResult(signal))
+    } : null
+    if (signal && onAbort) signal.addEventListener('abort', onAbort, { once: true })
+    flight.promise.then((result) => {
+      if (settled) return
+      release()
+      resolve(result)
+    })
+  })
+}
+
+async function observeColdSessionCoalesced(ctx, sessionQuery, sessionId, signal) {
+  if (signal?.aborted) return abortedObservationResult(signal)
+  let flightsMap = coldObservationsByQuery.get(sessionQuery)
+  if (flightsMap === undefined) {
+    flightsMap = new Map()
+    coldObservationsByQuery.set(sessionQuery, flightsMap)
+  }
+  let flight = flightsMap.get(sessionId)
+  if (flight === undefined || flight.query !== sessionQuery || flight.done) {
+    const controller = new AbortController()
+    flight = { query: sessionQuery, controller, waiters: 0, done: false, promise: null }
+    flightsMap.set(sessionId, flight)
+    const currentFlight = flight
+    currentFlight.promise = (async () => {
+      let obs
+      try {
+        obs = await sessionQuery.observeSession(sessionId, { projectionMode: 'none', signal: controller.signal })
+        const events = Array.isArray(obs?.events)
+          ? [...obs.events]
+          : (Array.isArray(obs?.records) ? obs.records.map(r => r.event) : [])
+        const source = obs?.source === 'prepared' ? 'persisted' : (obs?.source === 'live' ? 'live' : 'unknown')
+        return {
+          status: 'ok',
+          events,
+          inheritedEventCount: obs?.inheritedEventCount ?? 0,
+          source,
+          rawSource: obs?.source,
+        }
+      } catch (error) {
+        return { status: 'error', error }
+      } finally {
+        currentFlight.done = true
+        if (flightsMap.get(sessionId) === currentFlight) {
+          flightsMap.delete(sessionId)
+        }
+        try { obs?.[Symbol.dispose]?.() } catch (err) {
+          serviceOf(ctx, 'logger')?.warn?.('omnimux-bots: disposing cold observation failed', err)
+        }
+      }
+    })()
+  }
+  const shared = await awaitColdObservationFlight(ctx, flightsMap, sessionId, flight, signal)
+  if (shared.status === 'ok' || (shared.status === 'error' && isNotFoundSessionError(shared.error))) {
+    const newer = liveSessionEvents(ctx, sessionId)
+    if (Array.isArray(newer.events)) {
+      return {
+        status: 'ok',
+        events: [...newer.events],
+        inheritedEventCount: newer.inheritedEventCount,
+        source: 'live',
+        rawSource: 'live',
+      }
+    }
+  }
+  return shared
+}
+
 export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home, liveStatus, signal } = {}) {
   if (typeof sessionId !== 'string' || sessionId === '') {
     return { status: 'not_found', consumed: false, toolCalls: 0, interruptedTools: [] }
   }
-  const persistenceRoot = ctx.get?.('sessionPersistence')?.root
+  const persistenceRoot = serviceOf(ctx, 'sessionPersistence')?.root
   const failUnreadable = (error) => {
     throw Object.assign(
       new Error(`Persisted session log for ${sessionId} exists on disk but could not be read/indexed`),
@@ -549,9 +831,11 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
     return { status: 'not_found', consumed: false, toolCalls: 0, interruptedTools: [] }
   }
 
-  const liveAgent = ctx.agents?.get?.(sessionId) ?? ctx.get?.('agents')?.get?.(sessionId)
+  const agentsSvc = serviceOf(ctx, 'agents')
+  const sessionsSvc = serviceOf(ctx, 'sessions')
+  const liveAgent = agentsSvc?.get?.(sessionId)
   const effectiveLiveStatus = liveStatus ?? (liveAgent ? liveAgent.status : 'idle')
-  const liveSession = liveAgent?.session ?? ctx.sessions?.get?.(sessionId)
+  const liveSession = liveAgent?.session ?? sessionsSvc?.get?.(sessionId)
   const inspect = async (events, inheritedEventCount, live) => {
     const receipt = inspectDeliveryStatusFromEvents(events, query, {
       inheritedEventCount, liveStatus: effectiveLiveStatus, liveInbox: liveAgent?.inbox,
@@ -559,7 +843,7 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
     // The live cut can include turn/end before the JSONL writer drains it.
     // Flush the exact session after taking the cut, never a replacement.
     if (live && receipt.consumed && ['completed', 'failed'].includes(receipt.status)) {
-      if (!liveSession || await ctx.sessions?.flush?.(liveSession) !== true) {
+      if (!liveSession || await sessionsSvc?.flush?.(liveSession) !== true) {
         throw Object.assign(new Error('Could not confirm persistence of the original turn.'), { code: 'session/flush_unconfirmed' })
       }
       signal?.throwIfAborted?.()
@@ -573,7 +857,7 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
     return inspect(liveSession.events, liveSession.inheritedEventCount ?? 0, true)
   }
 
-  const sessionQuery = ctx.sessionQuery ?? ctx.get?.('sessionQuery')
+  const sessionQuery = serviceOf(ctx, 'sessionQuery')
   if (typeof sessionQuery?.observeSession === 'function') {
     let obs
     try {
@@ -586,18 +870,25 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
     } catch (error) {
       if (isCorruptSessionError(error)) failUnreadable(error)
       if (isNotFoundSessionError(error)) return handleNotFound(error)
+      if (isSessionObservationAbort(error)) {
+        throw new BotError('unavailable', SESSION_OBSERVATION_ABORT_MESSAGE, {
+          details: { reason: 'observation-aborted' },
+          cause: error,
+        })
+      }
       throw error
     } finally {
       obs?.[Symbol.dispose]?.()
     }
   }
 
-  if (typeof ctx.sessionController?.page === 'function') {
+  const sessionController = serviceOf(ctx, 'sessionController')
+  if (typeof sessionController?.page === 'function') {
     const pages = []
     let beforeSeq
     try {
       for (let i = 0; i < 20; i += 1) {
-        const page = await ctx.sessionController.page({
+        const page = await sessionController.page({
           sessionId,
           address: { kind: 'session', sessionId },
           ...(beforeSeq !== undefined ? { beforeSeq } : {}),
@@ -623,15 +914,24 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
 
 export async function readSessionEvidence(ctx, sessionId, signal) {
   if (typeof sessionId !== 'string' || sessionId === '') return { status: 'not_found', events: [] }
-  const liveSession = ctx.agents?.get?.(sessionId)?.session ?? ctx.sessions?.get?.(sessionId)
-  const liveEvents = typeof liveSession?.snapshotEvents === 'function'
-    ? liveSession.snapshotEvents()
-    : (Array.isArray(liveSession?.events) ? liveSession.events : undefined)
+  const { liveSession, events: liveEvents, inheritedEventCount } = liveSessionEvents(ctx, sessionId)
   if (Array.isArray(liveEvents)) {
-    return { status: 'ok', events: liveEvents, inheritedEventCount: liveSession?.inheritedEventCount ?? 0 }
+    return { status: 'ok', events: liveEvents, inheritedEventCount }
   }
-  const sessionQuery = ctx.sessionQuery ?? ctx.get?.('sessionQuery')
+  const sessionQuery = serviceOf(ctx, 'sessionQuery')
   if (typeof sessionQuery?.observeSession === 'function') {
+    if (liveSession === undefined) {
+      const shared = await observeColdSessionCoalesced(ctx, sessionQuery, sessionId, signal)
+      if (shared.status === 'ok') {
+        return {
+          status: 'ok',
+          events: [...shared.events],
+          inheritedEventCount: shared.inheritedEventCount ?? 0,
+        }
+      }
+      if (isNotFoundSessionError(shared.error)) return { status: 'not_found', events: [] }
+      return { status: 'error', error: shared.error }
+    }
     let obs
     try {
       obs = await sessionQuery.observeSession(sessionId, { projectionMode: 'none', signal })
@@ -664,15 +964,29 @@ export async function deliverPrompt(ctx, {
   signal,
   canSend,
   flush = true,
+  activationTimeoutMs,
+  flushTimeoutMs,
 } = {}) {
   signal?.throwIfAborted?.()
+  if (typeof sessionId !== 'string' || sessionId === '') {
+    throw new BotError('invalid', 'Delivery sessionId must be a non-empty string.')
+  }
   const parts = Array.isArray(content) && content.length > 0
     ? content
     : [{ type: 'text', text: String(text ?? '') }]
-  const liveAgent = ctx.agents?.get?.(sessionId)
+  const agentsSvc = serviceOf(ctx, 'agents')
+  const sessionController = serviceOf(ctx, 'sessionController')
+  const sessionsSvc = serviceOf(ctx, 'sessions')
+  const liveAgent = agentsSvc?.get?.(sessionId)
   const resolved = liveAgent
     ? { agent: liveAgent }
-    : await ctx.sessionController?.resolveAgent?.(sessionId)
+    : await boundedDispatchStage(
+      () => sessionController?.resolveAgent?.(sessionId),
+      'session activation',
+      sessionId,
+      activationTimeoutMs,
+      { signal },
+    )
   const agent = resolved?.agent
 
   // Resolving a cold driver may outlive the claim or the startup deadline.
@@ -697,15 +1011,21 @@ export async function deliverPrompt(ctx, {
     else agent.followup(msg, { idempotencyKey: requestId })
     receipt = { accepted: true, messageId: msg.id, mode, via: 'agent' }
   } else {
-    await ctx.sessionController.prompt({ sessionId, requestId, mode, content: parts }, signal)
+    await sessionController.prompt({ sessionId, requestId, mode, content: parts }, signal)
     receipt = { accepted: true, mode, via: 'controller' }
   }
 
   if (!flush) return receipt
   try {
-    const session = canDirectInbox ? agent.session : ctx.sessions?.get?.(sessionId)
+    const session = canDirectInbox ? agent.session : sessionsSvc?.get?.(sessionId)
     // The pinned SessionStore returns false when no durability listener ran.
-    const confirmed = session && await ctx.sessions?.flush?.(session) === true
+    const confirmed = session && await boundedDispatchStage(
+      () => sessionsSvc?.flush?.(session),
+      'flush',
+      sessionId,
+      flushTimeoutMs,
+      { signal },
+    ) === true
     return confirmed ? receipt : { ...receipt, durabilityUnconfirmed: true }
   } catch (cause) {
     // The inbox may already be executing this input. Preserve its acceptance
@@ -720,7 +1040,8 @@ export async function deliverPrompt(ctx, {
 // resolveAgent attaches an idle driver without waking its restored inbox.
 // Re-arm only that exact queued item, with its original identity and key.
 export async function wakeSingleQueuedInput(ctx, sessionId, key, expectedId, beforeWake) {
-  const agent = ctx.agents?.get?.(sessionId)
+  if (typeof sessionId !== 'string' || sessionId === '') return false
+  const agent = serviceOf(ctx, 'agents')?.get?.(sessionId)
   if (agent?.status !== 'idle' || agent.session?.header?.id !== sessionId) return false
   const { inbox } = agent
   // A wake appends the message, then consumes all steering plus the first
@@ -734,5 +1055,5 @@ export async function wakeSingleQueuedInput(ctx, sessionId, key, expectedId, bef
   if (!item?.id || (expectedId && item.id !== expectedId) || typeof send !== 'function') return false
   if ((beforeWake && !beforeWake()) || !inbox.remove?.(item.id)) return false
   send.call(agent, item)
-  return await ctx.sessions?.flush?.(agent.session) === true
+  return await serviceOf(ctx, 'sessions')?.flush?.(agent.session) === true
 }

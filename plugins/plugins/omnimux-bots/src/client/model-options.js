@@ -55,6 +55,9 @@ export function buildModelOptions(models, currentModel, t) {
 
     if (item.selectable === false && item.needsKey) metaParts.push(t('modelNeedsKey'))
     else if (isLocal && item.localInstalled === false) metaParts.push(t('localCliMissing'))
+    else if (item.selectable === false && (item.unavailable === true || item.reason === 'unavailable')) {
+      metaParts.push(t('presetBroken'))
+    }
 
     opts.push({
       value: refStr,
@@ -74,7 +77,7 @@ export function buildModelOptions(models, currentModel, t) {
       value: currentModel,
       label: currentModel,
       group: isLocal ? localGroup : cloudGroup,
-      meta: isLocal ? t('localCliMissing') : undefined,
+      meta: isLocal ? t('localCliMissing') : t('presetBroken'),
       searchText: currentModel,
     })
   }

@@ -3200,3 +3200,357 @@ test('handleTaskTurnEnd skips side-chat failure alert when deliverTaskResultToPa
   await h.botTasks.flushSettled()
   assert.equal(alerts.length, alertsBeforeChild)
 })
+
+test('deliverToTask skips cold sessionQuery observation on fresh sends via async send-admissions.jsonl and reissues burned requestId', async t => {
+  const { readFile } = await import('node:fs/promises')
+  const root = mkdtempSync(join(tmpdir(), 'omx-send-adm-live-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const dshHome = join(root, 'dsh')
+  const teamDir = join(root, 'team')
+  mkdirSync(dshHome, { recursive: true })
+  mkdirSync(teamDir, { recursive: true })
+
+  let observeCount = 0
+  let currentSession
+  const handlers = new Map()
+  const prompts = []
+  const agents = new Map()
+  const sessions = new Map()
+
+  const state = {
+    bots: {
+      'bot-1': {
+        id: 'bot-1',
+        name: 'Alpha',
+        sessionId: 'sess-fg',
+        workDir: teamDir,
+        tasks: [],
+      },
+    },
+    operations: {},
+  }
+  const { createBotTasksService } = await import('./bot-tasks.js')
+  let failNextPrompt = false
+  const ctx = {
+    on(ev, fn) {
+      const set = handlers.get(ev) ?? new Set()
+      handlers.set(ev, set)
+      set.add(fn)
+      return () => set.delete(fn)
+    },
+    get(name) {
+      if (name === 'agents') return { get: id => agents.get(id), list: () => [...agents.values()] }
+      if (name === 'sessions') return { get: id => sessions.get(id), flush: async () => true }
+      if (name === 'sessionQuery') return {
+        async observeSession(id) {
+          observeCount += 1
+          const events = currentSession?.id === id ? currentSession.events : []
+          return {
+            header: { id, cwd: teamDir },
+            source: 'prepared',
+            inheritedEventCount: 0,
+            persistedEventCount: events.length,
+            events,
+            [Symbol.dispose]() {},
+          }
+        },
+      }
+      if (name === 'sessionController') return {
+        async create({ sessionId, cwd }) {
+          const sid = sessionId ?? 'sess-task-new'
+          const sess = { id: sid, header: { id: sid, cwd: cwd ?? teamDir }, events: [] }
+          sessions.set(sid, sess)
+          currentSession = sess
+          return { sessionId: sid }
+        },
+        async resolveAgent(id) {
+          if (!agents.has(id)) {
+            const sess = sessions.get(id) ?? { id, header: { id, cwd: teamDir }, events: [] }
+            sessions.set(id, sess)
+            agents.set(id, { id, session: sess, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, cancel() {} })
+          }
+          return { agent: agents.get(id) }
+        },
+        async prompt(input) {
+          prompts.push(input)
+          if (failNextPrompt) {
+            failNextPrompt = false
+            throw new Error('dropped before ack')
+          }
+          if (currentSession?.id === input.sessionId) {
+            currentSession.events.push({
+              type: 'user/message',
+              data: { source: { kind: 'user', rpcId: input.requestId }, content: input.content },
+            })
+          }
+          return { accepted: true }
+        },
+      }
+      return undefined
+    },
+  }
+
+  const svc = createBotTasksService(ctx, {
+    dshHome,
+    getState: () => state,
+    commitState: async next => Object.assign(state, next),
+    runWithStateLock: fn => fn(),
+    botOf: id => state.bots[id],
+    ownerOf: sid => {
+      for (const bot of Object.values(state.bots)) {
+        for (const task of bot.tasks ?? []) {
+          if (task.sessionId === sid) return { bot, task }
+        }
+      }
+      return undefined
+    },
+    resolveBotModel: () => 'gpt',
+    resolveBotWorkDir: () => teamDir,
+    teamDirOf: () => teamDir,
+    isUnavailable: () => false,
+    isPrivateLocked: () => false,
+    onStateChanged: () => {},
+    warn: () => {},
+  })
+  t.after(() => svc.close())
+
+  await ctx.get('sessionController').create({ sessionId: 'sess-t1', cwd: teamDir })
+  state.bots['bot-1'].tasks.push({
+    id: 't1',
+    title: 'Task 1',
+    sessionId: 'sess-t1',
+    status: 'running',
+    origin: 'task',
+    segments: [],
+  })
+
+  // Unload live session: a fresh send records in send-admissions.jsonl; simulate dropped ack on attempt 1,
+  // then a cold retry detects the burned prompt via cold observation and reissues a fresh requestId.
+  sessions.delete('sess-t1')
+  agents.delete('sess-t1')
+  failNextPrompt = true
+  await assert.rejects(
+    () => svc.deliverToTask('t1', { text: 'fresh follow-up', requestId: 'req-fresh-1' }),
+    err => err?.code === 'unknown-delivery',
+  )
+  assert.equal(prompts.length, 1)
+  const firstRequestId = prompts[0].requestId
+  assert.ok(firstRequestId.startsWith('task-follow-up:'))
+
+  await svc.flushSettled()
+  const admRaw = await readFile(join(dshHome, 'omnimux', 'bots', 'send-admissions.jsonl'), 'utf8')
+  assert.match(admRaw, new RegExp(firstRequestId))
+
+  const beforeRetryObserve = observeCount
+  // Now simulate pre-step burned event for firstRequestId in cold session and verify retry reissues a fresh rpcId
+  currentSession = {
+    id: 'sess-t1',
+    events: [
+      { type: 'turn/start', data: { turn: 1 } },
+      { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 0, inserted: [{ id: 'm-1', source: { kind: 'user', rpcId: firstRequestId }, content: [{ type: 'text', text: 'fresh follow-up' }] }] } },
+      { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] } },
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { message: 'Network burned' } } } },
+    ],
+  }
+  sessions.delete('sess-t1')
+  agents.delete('sess-t1')
+  await svc.deliverToTask('t1', { text: 'fresh follow-up', requestId: 'req-fresh-1' })
+  assert.ok(observeCount > beforeRetryObserve)
+  assert.equal(prompts.length, 2)
+  assert.notEqual(prompts[1].requestId, firstRequestId)
+})
+
+test('createBotTasksService exposes and runs lost pre-step user prompt recovery end-to-end across non-paused/paused turns and close()', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-lost-e2e-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const dshHome = join(root, 'dsh')
+  const teamDir = join(root, 'team')
+  mkdirSync(dshHome, { recursive: true })
+  mkdirSync(teamDir, { recursive: true })
+
+  const handlers = new Map()
+  const followups = []
+  let blocked = false
+  const fgSession = { id: 'sess-fg', header: { id: 'sess-fg', cwd: teamDir }, events: [] }
+  const fgAgent = {
+    id: 'sess-fg',
+    session: fgSession,
+    status: 'idle',
+    inbox: { nextTurn: [], nextStep: [] },
+    cancel() {},
+    async followup(msg) { followups.push(msg) },
+  }
+  const state = {
+    bots: {
+      'bot-1': { id: 'bot-1', name: 'Alpha', sessionId: 'sess-fg', workDir: teamDir, tasks: [] },
+    },
+    operations: {},
+  }
+  const emit = (ev, ...args) => {
+    for (const fn of handlers.get(ev) ?? []) fn(...args)
+  }
+
+  const { createBotTasksService } = await import('./bot-tasks.js')
+  const ctx = {
+    on(ev, fn) {
+      const set = handlers.get(ev) ?? new Set()
+      handlers.set(ev, set)
+      set.add(fn)
+      return () => set.delete(fn)
+    },
+    get(name) {
+      if (name === 'agents') return { get: id => (id === 'sess-fg' ? fgAgent : undefined), list: () => [fgAgent] }
+      if (name === 'sessions') return { get: id => (id === 'sess-fg' ? fgSession : undefined), flush: async () => true }
+      return undefined
+    },
+  }
+  const svc = createBotTasksService(ctx, {
+    dshHome,
+    getState: () => state,
+    commitState: async next => Object.assign(state, next),
+    runWithStateLock: fn => fn(),
+    botOf: id => state.bots[id],
+    ownerOf: sid => (sid === 'sess-fg' ? { foreground: true, blocked, bot: state.bots['bot-1'] } : undefined),
+    resolveBotModel: () => 'gpt',
+    resolveBotWorkDir: () => teamDir,
+    teamDirOf: () => teamDir,
+    isUnavailable: () => false,
+    isPrivateLocked: () => false,
+    onStateChanged: () => {},
+    warn: () => {},
+  })
+
+  // 1. Non-paused transient turn error captures lost user prompt and auto-recovers via microtask
+  emit('agent/inbox/claimed', {
+    agent: fgAgent,
+    message: { id: 'm-1', source: { kind: 'user', rpcId: 'rpc-auto-1' }, content: [{ type: 'text', text: 'auto recover me' }] },
+  })
+  emit('session/event', fgSession, { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { message: 'transient' } } } })
+  assert.equal(svc.hasLostUserPrompts('sess-fg'), true)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(followups.length, 1)
+  assert.equal(followups[0].content[0].text, 'auto recover me')
+  assert.notEqual(followups[0].source.rpcId, 'rpc-auto-1')
+  assert.equal(svc.hasLostUserPrompts('sess-fg'), false)
+
+  // 2. Paused AUTH error holds lost prompt until explicit recoverLostPrompts() after unblocking
+  emit('agent/inbox/claimed', {
+    agent: fgAgent,
+    message: { id: 'm-2', source: { kind: 'user', rpcId: 'rpc-auth-2' }, content: [{ type: 'text', text: 'paused prompt' }] },
+  })
+  blocked = true
+  emit('session/event', fgSession, { type: 'turn/end', data: { turn: 2, reason: { kind: 'error', error: { code: 'AUTH', message: '401' } } } })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(svc.hasLostUserPrompts('sess-fg'), true)
+  assert.equal(followups.length, 1)
+
+  blocked = false
+  assert.equal(await svc.recoverLostPrompts('sess-fg', { botId: 'bot-1' }), true)
+  assert.equal(followups.length, 2)
+  assert.equal(followups[1].content[0].text, 'paused prompt')
+  assert.equal(svc.hasLostUserPrompts('sess-fg'), false)
+
+  // 3. clearLostUserPrompt & close() clear lost prompt state cleanly
+  emit('agent/inbox/claimed', {
+    agent: fgAgent,
+    message: { id: 'm-3', source: { kind: 'user', rpcId: 'rpc-clear-3' }, content: [{ type: 'text', text: 'to clear' }] },
+  })
+  emit('session/event', fgSession, { type: 'turn/end', data: { turn: 3, reason: { kind: 'blocked', error: { code: 'AUTH' } } } })
+  assert.equal(svc.hasLostUserPrompts('sess-fg'), true)
+  svc.clearLostUserPrompt('sess-fg', { unlessRpcId: 'rpc-clear-3' })
+  assert.equal(svc.hasLostUserPrompts('sess-fg'), true)
+  svc.clearLostUserPrompt('sess-fg', { unlessRpcId: 'rpc-other' })
+  assert.equal(svc.hasLostUserPrompts('sess-fg'), false)
+
+  emit('agent/inbox/claimed', {
+    agent: fgAgent,
+    message: { id: 'm-4', source: { kind: 'user', rpcId: 'rpc-close-4' }, content: [{ type: 'text', text: 'clear on close' }] },
+  })
+  emit('session/event', fgSession, { type: 'turn/end', data: { turn: 4, reason: { kind: 'blocked', error: { code: 'AUTH' } } } })
+  assert.equal(svc.hasLostUserPrompts('sess-fg'), true)
+  svc.close()
+  assert.equal(svc.hasLostUserPrompts('sess-fg'), false)
+})
+
+test('lost pre-step auto-recovery fires at most once on consecutive non-paused failures without looping', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-lost-bounded-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const dshHome = join(root, 'dsh')
+  const teamDir = join(root, 'team')
+  mkdirSync(dshHome, { recursive: true })
+  mkdirSync(teamDir, { recursive: true })
+
+  const handlers = new Map()
+  const followups = []
+  const fgSession = { id: 'sess-fg', header: { id: 'sess-fg', cwd: teamDir }, events: [] }
+  const fgAgent = {
+    id: 'sess-fg',
+    session: fgSession,
+    status: 'idle',
+    inbox: { nextTurn: [], nextStep: [] },
+    cancel() {},
+    async followup(msg) { followups.push(msg) },
+  }
+  const state = {
+    bots: {
+      'bot-1': { id: 'bot-1', name: 'Alpha', sessionId: 'sess-fg', workDir: teamDir, tasks: [] },
+    },
+    operations: {},
+  }
+  const emit = (ev, ...args) => {
+    for (const fn of handlers.get(ev) ?? []) fn(...args)
+  }
+
+  const { createBotTasksService } = await import('./bot-tasks.js')
+  const ctx = {
+    on(ev, fn) {
+      const set = handlers.get(ev) ?? new Set()
+      handlers.set(ev, set)
+      set.add(fn)
+      return () => set.delete(fn)
+    },
+    get(name) {
+      if (name === 'agents') return { get: id => (id === 'sess-fg' ? fgAgent : undefined), list: () => [fgAgent] }
+      if (name === 'sessions') return { get: id => (id === 'sess-fg' ? fgSession : undefined), flush: async () => true }
+      return undefined
+    },
+  }
+  const svc = createBotTasksService(ctx, {
+    dshHome,
+    getState: () => state,
+    commitState: async next => Object.assign(state, next),
+    runWithStateLock: fn => fn(),
+    botOf: id => state.bots[id],
+    ownerOf: sid => (sid === 'sess-fg' ? { foreground: true, blocked: false, bot: state.bots['bot-1'] } : undefined),
+    resolveBotModel: () => 'gpt',
+    resolveBotWorkDir: () => teamDir,
+    teamDirOf: () => teamDir,
+    isUnavailable: () => false,
+    isPrivateLocked: () => false,
+    onStateChanged: () => {},
+    warn: () => {},
+  })
+  t.after(() => svc.close())
+
+  // Failure 1 (non-paused SERVER error): auto-replays once
+  emit('agent/inbox/claimed', {
+    agent: fgAgent,
+    message: { id: 'm-persist', source: { kind: 'user', rpcId: 'rpc-persist-1' }, content: [{ type: 'text', text: 'persistent failure prompt' }] },
+  })
+  emit('session/event', fgSession, { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { code: 'SERVER', message: '502' } } } })
+  await new Promise(resolve => setTimeout(resolve, 25))
+  assert.equal(followups.length, 1)
+  assert.equal(svc.hasLostUserPrompts('sess-fg'), false)
+
+  // Failure 2 on the auto-replayed prompt (another non-paused SERVER error): must NOT auto-replay a 2nd time
+  emit('agent/inbox/claimed', { agent: fgAgent, message: followups[0] })
+  emit('session/event', fgSession, { type: 'turn/end', data: { turn: 2, reason: { kind: 'error', error: { code: 'SERVER', message: '502' } } } })
+  await new Promise(resolve => setTimeout(resolve, 35))
+  assert.equal(followups.length, 1)
+  assert.equal(svc.hasLostUserPrompts('sess-fg'), true)
+
+  // Manual explicit recovery still works afterwards
+  assert.equal(await svc.recoverLostPrompts('sess-fg', { botId: 'bot-1' }), true)
+  assert.equal(followups.length, 2)
+  assert.equal(svc.hasLostUserPrompts('sess-fg'), false)
+})

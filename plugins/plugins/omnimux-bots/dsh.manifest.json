@@ -115,6 +115,13 @@
         "requiresAuth": true
       },
       {
+        "name": "omnimux_bot_delete_section",
+        "summary": "仅主 Bot 可用：按精确 ID 删除一个不含条目的空白侧栏分组",
+        "category": "bot",
+        "isWriteOperation": true,
+        "requiresAuth": true
+      },
+      {
         "name": "omnimux_bot_group_create",
         "summary": "仅主 Bot 可用：新建 2 至 12 名非隐私成员的群聊并设置管理员、回复策略与目录",
         "category": "bot",

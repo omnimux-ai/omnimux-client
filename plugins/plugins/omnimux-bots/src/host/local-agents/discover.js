@@ -5,7 +5,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, dirname, extname, isAbsolute, join, normalize } from 'node:path'
+import { delimiter, dirname, extname, isAbsolute, join, normalize, posix, win32 } from 'node:path'
 import { ENGINES, isInjectedGitConfigEnvKey } from './engines.js'
 
 const SEARCH_TTL_MS = 60_000
@@ -445,6 +445,486 @@ function platformAppDataDir(platform = process.platform, env = process.env, home
   return env.XDG_CONFIG_HOME || join(home, '.config')
 }
 
+const CODEX_CONFIG_MAX_BYTES = 256 * 1024
+const CODEX_BUILTIN_PROVIDERS = new Set(['oss', 'ollama', 'lmstudio'])
+
+const isAbsoluteFor = (value, platform) => (platform === 'win32' ? win32.isAbsolute(value) : (posix.isAbsolute(value) || isAbsolute(value)))
+
+function findEnvKey(env, upperName) {
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === upperName) return key
+  }
+  return undefined
+}
+
+function rawEnvValue(env, name, platform) {
+  if (env === undefined || env === null || name === undefined) return ''
+  const key = platform === 'win32' ? findEnvKey(env, name.toUpperCase()) : name
+  return key === undefined ? '' : String(env[key] ?? '')
+}
+
+const envValue = (env, name, platform) => rawEnvValue(env, name, platform).trim()
+
+function isTomlBareKeyChar(ch) {
+  return typeof ch === 'string' && /[A-Za-z0-9_-]/u.test(ch)
+}
+
+function decodeTomlEscape(text, index) {
+  const next = text[index + 1]
+  switch (next) {
+    case 'b': return { value: '\b', end: index + 2 }
+    case 't': return { value: '\t', end: index + 2 }
+    case 'n': return { value: '\n', end: index + 2 }
+    case 'f': return { value: '\f', end: index + 2 }
+    case 'r': return { value: '\r', end: index + 2 }
+    case 'e': return { value: '\x1b', end: index + 2 }
+    case '"': return { value: '"', end: index + 2 }
+    case '\\': return { value: '\\', end: index + 2 }
+    case 'x': {
+      const hex = text.slice(index + 2, index + 4)
+      if (hex.length !== 2 || !/^[0-9A-Fa-f]{2}$/u.test(hex)) return undefined
+      return { value: String.fromCodePoint(Number.parseInt(hex, 16)), end: index + 4 }
+    }
+    case 'u':
+    case 'U': {
+      const length = next === 'u' ? 4 : 8
+      const hex = text.slice(index + 2, index + 2 + length)
+      if (hex.length !== length || !/^[0-9A-Fa-f]+$/u.test(hex)) return undefined
+      const codePoint = Number.parseInt(hex, 16)
+      if (codePoint > 0x10FFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) return undefined
+      return { value: String.fromCodePoint(codePoint), end: index + 2 + length }
+    }
+    default: return undefined
+  }
+}
+
+function parseTomlStringAt(text, start) {
+  const len = text.length
+  const quote = text[start]
+  if (quote === '"' && text.startsWith('"""', start)) {
+    let i = start + 3
+    if (text[i] === '\r' && text[i + 1] === '\n') i += 2
+    else if (text[i] === '\n') i += 1
+    let out = ''
+    while (i < len) {
+      if (text[i] === '"') {
+        let run = 0
+        while (text[i + run] === '"') run += 1
+        if (run >= 3) {
+          if (run > 5) return undefined
+          return { value: out + '"'.repeat(run - 3), end: i + run }
+        }
+        out += '"'.repeat(run)
+        i += run
+        continue
+      }
+      if (text[i] === '\\') {
+        if (text[i + 1] === undefined) return undefined
+        let look = i + 1
+        while (look < len && (text[look] === ' ' || text[look] === '\t')) look += 1
+        if (look < len && (text[look] === '\n' || (text[look] === '\r' && text[look + 1] === '\n'))) {
+          i = text[look] === '\r' ? look + 2 : look + 1
+          while (i < len) {
+            const ch = text[i]
+            if (ch === ' ' || ch === '\t' || ch === '\n') { i += 1; continue }
+            if (ch === '\r') {
+              if (text[i + 1] !== '\n') return undefined
+              i += 2
+              continue
+            }
+            break
+          }
+          continue
+        }
+        const decoded = decodeTomlEscape(text, i)
+        if (decoded === undefined) return undefined
+        out += decoded.value
+        i = decoded.end
+        continue
+      }
+      if (text[i] === '\r') {
+        if (text[i + 1] !== '\n') return undefined
+        out += '\n'
+        i += 2
+        continue
+      }
+      out += text[i]
+      i += 1
+    }
+    return undefined
+  }
+  if (quote === "'" && text.startsWith("'''", start)) {
+    let i = start + 3
+    if (text[i] === '\r' && text[i + 1] === '\n') i += 2
+    else if (text[i] === '\n') i += 1
+    let out = ''
+    while (i < len) {
+      if (text[i] === "'") {
+        let run = 0
+        while (text[i + run] === "'") run += 1
+        if (run >= 3) {
+          if (run > 5) return undefined
+          return { value: out + "'".repeat(run - 3), end: i + run }
+        }
+        out += "'".repeat(run)
+        i += run
+        continue
+      }
+      if (text[i] === '\r') {
+        if (text[i + 1] !== '\n') return undefined
+        out += '\n'
+        i += 2
+        continue
+      }
+      out += text[i]
+      i += 1
+    }
+    return undefined
+  }
+  if (quote === '"') {
+    let i = start + 1
+    let out = ''
+    while (i < len) {
+      const ch = text[i]
+      if (ch === '\n' || ch === '\r') return undefined
+      if (ch === '"') return { value: out, end: i + 1 }
+      if (ch === '\\') {
+        const decoded = decodeTomlEscape(text, i)
+        if (decoded === undefined) return undefined
+        out += decoded.value
+        i = decoded.end
+        continue
+      }
+      out += ch
+      i += 1
+    }
+    return undefined
+  }
+  if (quote === "'") {
+    const end = text.indexOf("'", start + 1)
+    if (end === -1) return undefined
+    const value = text.slice(start + 1, end)
+    if (value.includes('\n') || value.includes('\r')) return undefined
+    return { value, end: end + 1 }
+  }
+  return undefined
+}
+
+function parseTomlKeyPath(text, start) {
+  const len = text.length
+  let i = start
+  const path = []
+  while (true) {
+    while (i < len && (text[i] === ' ' || text[i] === '\t')) i += 1
+    if (i >= len) return undefined
+    if (text[i] === '"' || text[i] === "'") {
+      const parsed = parseTomlStringAt(text, i)
+      if (parsed === undefined) return undefined
+      path.push(parsed.value)
+      i = parsed.end
+    } else {
+      let end = i
+      while (end < len && isTomlBareKeyChar(text[end])) end += 1
+      if (end === i) return undefined
+      path.push(text.slice(i, end))
+      i = end
+    }
+    while (i < len && (text[i] === ' ' || text[i] === '\t')) i += 1
+    if (text[i] === '.') { i += 1; continue }
+    return { path, end: i }
+  }
+}
+
+function skipTomlInlineTrivia(text, start) {
+  const len = text.length
+  let i = start
+  while (i < len) {
+    const ch = text[i]
+    if (ch === ' ' || ch === '\t' || ch === '\n') { i += 1; continue }
+    if (ch === '\r') {
+      if (text[i + 1] !== '\n') return undefined
+      i += 2
+      continue
+    }
+    if (ch === '#') {
+      while (i < len && text[i] !== '\n' && text[i] !== '\r') i += 1
+      continue
+    }
+    break
+  }
+  return i
+}
+
+const TOML_INLINE_NUMBER = /^(?:[+-]?(?:\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?|inf|nan)|0x[0-9A-Fa-f_]+|0o[0-7_]+|0b[01_]+)$/u
+
+function parseTomlInlineScalarAt(text, start) {
+  const len = text.length
+  let i = start
+  if (text[i] === '"' || text[i] === "'") {
+    const parsed = parseTomlStringAt(text, i)
+    return parsed === undefined ? undefined : { value: parsed.value, end: parsed.end }
+  }
+  if (text[i] === '[') {
+    let depth = 0
+    while (i < len) {
+      const ch = text[i]
+      if (ch === '#') { while (i < len && text[i] !== '\n' && text[i] !== '\r') i += 1; continue }
+      if (ch === '"' || ch === "'") {
+        const parsed = parseTomlStringAt(text, i)
+        if (parsed === undefined) return undefined
+        i = parsed.end
+        continue
+      }
+      if (ch === '[') { depth += 1; i += 1; continue }
+      if (ch === ']') {
+        if (depth <= 0) return undefined
+        depth -= 1
+        i += 1
+        if (depth === 0) return { value: undefined, end: i }
+        continue
+      }
+      if (ch === '\r') {
+        if (text[i + 1] !== '\n') return undefined
+        i += 2
+        continue
+      }
+      i += 1
+    }
+    return undefined
+  }
+  for (const word of ['true', 'false']) {
+    if (text.startsWith(word, i) && !isTomlBareKeyChar(text[i + word.length])) {
+      return { value: word === 'true', end: i + word.length }
+    }
+  }
+  let end = i
+  while (end < len) {
+    const ch = text[end]
+    if (ch === ',' || ch === '}' || ch === '#' || ch === '\n' || ch === '\r') break
+    end += 1
+  }
+  const raw = text.slice(i, end).trimEnd()
+  if (raw === '' || !TOML_INLINE_NUMBER.test(raw)) return undefined
+  return { value: undefined, end: i + raw.length }
+}
+
+function parseTomlInlineTableAt(text, start) {
+  const len = text.length
+  let i = skipTomlInlineTrivia(text, start + 1)
+  if (i === undefined || i >= len) return undefined
+  const entries = []
+  if (text[i] === '}') return { entries, end: i + 1 }
+  while (true) {
+    if (i >= len) return undefined
+    const key = parseTomlKeyPath(text, i)
+    if (key === undefined) return undefined
+    i = skipTomlInlineTrivia(text, key.end)
+    if (i === undefined || i >= len || text[i] !== '=') return undefined
+    i = skipTomlInlineTrivia(text, i + 1)
+    if (i === undefined || i >= len) return undefined
+    if (text[i] === '{') {
+      const nested = parseTomlInlineTableAt(text, i)
+      if (nested === undefined) return undefined
+      entries.push({ path: [...key.path] })
+      for (const entry of nested.entries) entries.push({ path: [...key.path, ...entry.path], value: entry.value })
+      i = nested.end
+    } else {
+      const parsed = parseTomlInlineScalarAt(text, i)
+      if (parsed === undefined) return undefined
+      entries.push({ path: [...key.path], value: parsed.value })
+      i = parsed.end
+    }
+    i = skipTomlInlineTrivia(text, i)
+    if (i === undefined || i >= len) return undefined
+    if (text[i] === '}') return { entries, end: i + 1 }
+    if (text[i] !== ',') return undefined
+    i = skipTomlInlineTrivia(text, i + 1)
+    if (i === undefined || i >= len) return undefined
+    if (text[i] === '}') return { entries, end: i + 1 }
+  }
+}
+
+function parseTomlValue(text, start) {
+  const len = text.length
+  let i = start
+  while (i < len && (text[i] === ' ' || text[i] === '\t')) i += 1
+  if (i >= len) return undefined
+  if (text[i] === '{') {
+    const inline = parseTomlInlineTableAt(text, i)
+    return inline === undefined ? undefined : { value: undefined, end: inline.end, inlineEntries: inline.entries }
+  }
+  if (text[i] === '"' || text[i] === "'") {
+    const parsed = parseTomlStringAt(text, i)
+    return parsed === undefined ? undefined : { value: parsed.value, end: parsed.end }
+  }
+  for (const word of ['true', 'false']) {
+    if (text.startsWith(word, i) && !isTomlBareKeyChar(text[i + word.length])) {
+      return { value: word === 'true', end: i + word.length }
+    }
+  }
+  let depth = 0
+  let end = i
+  while (end < len) {
+    const ch = text[end]
+    if (ch === '#') { while (end < len && text[end] !== '\n' && text[end] !== '\r') end += 1; continue }
+    if (ch === '"' || ch === "'") {
+      const parsed = parseTomlStringAt(text, end)
+      if (parsed === undefined) return undefined
+      end = parsed.end
+      continue
+    }
+    if (ch === '[' || ch === '{') { depth += 1; end += 1; continue }
+    if (ch === ']' || ch === '}') {
+      if (depth <= 0) return undefined
+      depth -= 1
+      end += 1
+      continue
+    }
+    if ((ch === '\n' || ch === '\r') && depth === 0) break
+    end += 1
+  }
+  if (depth !== 0) return undefined
+  if (end === i && (i >= len || text[i] === '\n' || text[i] === '\r')) return undefined
+  return { value: undefined, end }
+}
+
+function skipTomlLineTail(text, start) {
+  const len = text.length
+  let i = start
+  while (i < len && (text[i] === ' ' || text[i] === '\t')) i += 1
+  if (text[i] === '#') while (i < len && text[i] !== '\n' && text[i] !== '\r') i += 1
+  if (i >= len) return i
+  if (text[i] === '\r') {
+    i += 1
+    if (text[i] === '\n') i += 1
+    return i
+  }
+  return text[i] === '\n' ? i + 1 : undefined
+}
+
+function parseTomlDocument(text) {
+  const len = text.length
+  const entries = []
+  let currentTable = []
+  let i = 0
+  while (i < len) {
+    while (i < len) {
+      const ch = text[i]
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') { i += 1; continue }
+      if (ch === '#') { while (i < len && text[i] !== '\n' && text[i] !== '\r') i += 1; continue }
+      break
+    }
+    if (i >= len) break
+    if (text[i] === '[') {
+      const arrayTable = text[i + 1] === '['
+      i += arrayTable ? 2 : 1
+      const key = parseTomlKeyPath(text, i)
+      if (key === undefined) return undefined
+      i = key.end
+      while (i < len && (text[i] === ' ' || text[i] === '\t')) i += 1
+      if (arrayTable) {
+        if (text[i] !== ']' || text[i + 1] !== ']') return undefined
+        i += 2
+      } else {
+        if (text[i] !== ']') return undefined
+        i += 1
+      }
+      const next = skipTomlLineTail(text, i)
+      if (next === undefined) return undefined
+      i = next
+      currentTable = key.path
+      entries.push({ table: key.path })
+      continue
+    }
+    const key = parseTomlKeyPath(text, i)
+    if (key === undefined) return undefined
+    i = key.end
+    while (i < len && (text[i] === ' ' || text[i] === '\t')) i += 1
+    if (text[i] !== '=') return undefined
+    i += 1
+    const parsed = parseTomlValue(text, i)
+    if (parsed === undefined) return undefined
+    const next = skipTomlLineTail(text, parsed.end)
+    if (next === undefined) return undefined
+    i = next
+    const basePath = [...currentTable, ...key.path]
+    if (parsed.inlineEntries !== undefined) {
+      entries.push({ path: basePath })
+      for (const entry of parsed.inlineEntries) {
+        entries.push({ path: [...basePath, ...entry.path], value: entry.value })
+      }
+    } else {
+      entries.push({ path: basePath, value: parsed.value })
+    }
+  }
+  return entries
+}
+
+export function codexConfigSkipsOpenAiAuth(home, platform = process.platform, fileEnv = {}, isolated = false) {
+  const codexHome = envValue(fileEnv, 'CODEX_HOME', platform)
+  let dir
+  if (codexHome !== '') {
+    if (!isAbsoluteFor(codexHome, platform)) return false
+    dir = codexHome
+  } else {
+    if (isolated === true || typeof home !== 'string' || home === '') return false
+    dir = join(home, '.codex')
+  }
+  const file = join(dir, 'config.toml')
+  let stat
+  try {
+    stat = statSync(file)
+  } catch {
+    return false
+  }
+  if (!stat.isFile() || stat.size > CODEX_CONFIG_MAX_BYTES) return false
+  let text
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch {
+    return false
+  }
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1)
+  const entries = parseTomlDocument(text)
+  if (entries === undefined) return false
+
+  let topProvider
+  let selectedProfile
+  const profileProviders = new Map()
+  const providerRequiresAuth = new Map()
+  const providerTables = new Set()
+  for (const entry of entries) {
+    if (entry.table !== undefined) {
+      if (entry.table[0] === 'model_providers' && entry.table.length >= 2) providerTables.add(entry.table[1])
+      continue
+    }
+    const path = entry.path
+    if (path[0] === 'model_providers' && path.length >= 2) providerTables.add(path[1])
+    if (path.length === 1 && path[0] === 'model_provider' && typeof entry.value === 'string') {
+      topProvider = entry.value
+    } else if (path.length === 1 && path[0] === 'profile' && typeof entry.value === 'string') {
+      selectedProfile = entry.value
+    } else if (path.length === 3 && path[0] === 'profiles' && path[2] === 'model_provider' && typeof entry.value === 'string') {
+      profileProviders.set(path[1], entry.value)
+    } else if (path.length === 3 && path[0] === 'model_providers' && path[2] === 'requires_openai_auth' && typeof entry.value === 'boolean') {
+      providerRequiresAuth.set(path[1], entry.value)
+    }
+  }
+
+  let provider = ''
+  if (typeof selectedProfile === 'string' && selectedProfile.trim() !== '') {
+    const profileProvider = profileProviders.get(selectedProfile)
+    if (typeof profileProvider === 'string' && profileProvider.trim() !== '') provider = profileProvider
+  }
+  if (provider === '' && typeof topProvider === 'string' && topProvider.trim() !== '') provider = topProvider
+  if (provider === '') provider = 'openai'
+  const requiresOpenAiAuth = providerRequiresAuth.get(provider)
+  if (provider === 'openai') return requiresOpenAiAuth === false
+  if (requiresOpenAiAuth === true) return false
+  if (CODEX_BUILTIN_PROVIDERS.has(provider)) return true
+  return providerTables.has(provider)
+}
+
 export async function probeSignIn(executable, check, {
   extraEnv = {},
   isolated = false,
@@ -452,13 +932,17 @@ export async function probeSignIn(executable, check, {
   signal,
   platform = process.platform,
   home = homedir(),
+  env = process.env,
   runCommand = runProbeCommand,
 } = {}) {
   if (!check || typeof check !== 'object') return null
 
+  const isIsolated = isolated === true || Boolean(extraEnv?.CODEX_HOME || extraEnv?.CLAUDE_CONFIG_DIR)
+  const fileEnv = isIsolated ? (extraEnv ?? {}) : { ...env, ...(extraEnv ?? {}) }
+
   const evalFallback = async (fb) => {
     if (!fb) return null
-    return probeSignIn(executable, fb, { extraEnv, isolated, timeoutMs, signal, platform, home, runCommand })
+    return probeSignIn(executable, fb, { extraEnv, isolated, timeoutMs, signal, platform, home, env, runCommand })
   }
 
   if (Array.isArray(check.args) && executable) {
@@ -469,22 +953,39 @@ export async function probeSignIn(executable, check, {
       platform,
     })
     const combined = `${res.stdout}\n${res.stderr}`.trim()
+    let classified = null
     if (check.jsonFlag && combined) {
       try {
         const parsed = JSON.parse(res.stdout.trim() || combined)
-        if (typeof parsed?.[check.jsonFlag] === 'boolean') return parsed[check.jsonFlag]
+        if (typeof parsed?.[check.jsonFlag] === 'boolean') classified = parsed[check.jsonFlag]
       } catch (err) {
         debug('probe auth non-json output', err)
       }
     }
-    if (check.okPattern) {
-      if (check.okPattern.test(combined)) return true
-      if (/not logged in|not signed in|logged out|unauthenticated/i.test(combined)) return false
-    } else if (!res.timedOut && res.code !== null) {
-      if (res.code === 0) return true
-      if (res.code === 1 && !check.fallback) return false
+    if (classified === null && check.okPattern) {
+      if (check.okPattern.test(combined)) classified = true
+      else if (/not logged in|not signed in|logged out|unauthenticated/i.test(combined)) classified = false
+    } else if (classified === null && !res.timedOut && res.code !== null) {
+      if (res.code === 0) classified = true
+      else if (res.code === 1 && !check.fallback) classified = false
     }
-    if (check.fallback) return evalFallback(check.fallback)
+    if (classified === false) {
+      if (check.codexCustomProvider === true && codexConfigSkipsOpenAiAuth(home, platform, fileEnv, isIsolated)) {
+        return null
+      }
+      return false
+    }
+    if (classified !== null) return classified
+    if (check.fallback) {
+      const fbResult = await evalFallback(check.fallback)
+      if (fbResult !== null) return fbResult
+    }
+    if (!res.timedOut && res.code === 1) {
+      if (check.codexCustomProvider === true && codexConfigSkipsOpenAiAuth(home, platform, fileEnv, isIsolated)) {
+        return null
+      }
+      return false
+    }
     return null
   }
 
@@ -527,7 +1028,7 @@ export async function probeSignIn(executable, check, {
         return true
       }
     }
-    return check.fallback ? evalFallback(check.fallback) : false
+    return check.fallback ? evalFallback(check.fallback) : null
   }
 
   if (check.type === 'appDataFile' || check.type === 'platformFile') {
@@ -541,7 +1042,7 @@ export async function probeSignIn(executable, check, {
       if (Array.isArray(check.tomlKeys)) return readTomlHasTopLevelKey(targetPath, check.tomlKeys)
       return true
     }
-    return check.fallback ? evalFallback(check.fallback) : false
+    return check.fallback ? evalFallback(check.fallback) : null
   }
 
   return check.fallback ? evalFallback(check.fallback) : null
@@ -570,17 +1071,18 @@ export function scanBuiltInEngines({
   custom = [],
   profiles = [],
   finder = findExecutable,
+  platform = process.platform,
   env = process.env,
   home = homedir(),
   searchDirs,
 } = {}) {
-  const dirs = Array.isArray(searchDirs) ? searchDirs : refreshSearchDirs({ env, home })
+  const dirs = Array.isArray(searchDirs) ? searchDirs : refreshSearchDirs({ platform, env, home })
   const found = new Map()
   for (const spec of Object.values(ENGINES)) {
     const candidates = Array.isArray(spec.cmds) ? spec.cmds : [spec.cmd]
     let exe
     for (const cmd of candidates) {
-      exe = finder(cmd, { env, home, searchDirs: dirs })
+      exe = finder(cmd, { platform, env, home, searchDirs: dirs })
       if (exe) {
         try {
           exe = realpathSync(exe)
@@ -606,7 +1108,7 @@ export function scanBuiltInEngines({
   const detectedCustom = new Map()
   for (const entry of custom) {
     if (!entry?.id || !entry?.command) continue
-    const exe = finder(entry.command, { env, home, searchDirs: dirs })
+    const exe = finder(entry.command, { platform, env, home, searchDirs: dirs })
     if (exe) {
       detectedCustom.set(entry.route ?? `local-acp-${entry.id}`, {
         spec: {

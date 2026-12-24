@@ -647,10 +647,13 @@ test('BotTree renders Bots and Groups side-by-side, creates Group via modal, and
   assert.equal([...treeStack.children].filter(el => el.tagName === 'SECTION').length, 1)
   const sectionBlock = h.container.querySelector('.omx-bot-section-block')
   assert.ok(sectionBlock)
+  assert.equal(sectionBlock.getAttribute('data-color'), null)
+  assert.equal(sectionBlock.getAttribute('data-collapsed'), 'false')
   assert.equal(sectionBlock.querySelector('[data-row-kind="group"]')?.getAttribute('data-room-id'), 'room-1')
   const ungroupedFirst = [...h.container.querySelectorAll('.omx-bots-scroll > [data-row-kind]')][0]
   assert.equal(ungroupedFirst?.getAttribute('data-row-kind'), 'bot')
   assert.match(ungroupedFirst?.textContent ?? '', /主编/)
+  assert.equal(ungroupedFirst?.querySelector('.omx-bot-role-tag')?.textContent, 'Lead')
   assert.equal(h.container.textContent.includes('\u00b7'), false)
 
   // Open unified + menu and click New group to open GroupFormModal

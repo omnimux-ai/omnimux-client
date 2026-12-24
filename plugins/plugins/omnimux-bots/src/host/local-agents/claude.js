@@ -131,6 +131,8 @@ export class ClaudeEngine {
       turnActive: false,
       compacting: false,
       inHook: false,
+      pendingCancel: false,
+      cancelledPrompts: 0,
       pendingToolUses: new Set(),
       pendingPermissions: new Map(),
       sawAssistantText: false,
@@ -152,7 +154,7 @@ export class ClaudeEngine {
           return false
         }
       },
-      send: (text, images = []) => {
+      send: (text, images = [], { onBeforeSend } = {}) => {
         const content = [{ type: 'text', text }]
         for (const img of images) {
           content.push({
@@ -165,17 +167,28 @@ export class ClaudeEngine {
         handle.sawStreamEvent = false
         handle.stopReason = undefined
         clearTimeout(handle.graceTimer)
+        onBeforeSend?.()
         return handle.write({ type: 'user', message: { role: 'user', content } })
       },
       steer: (text, images = []) => handle.send(text, images),
       compact: () => handle.send('/compact'),
       cancel: () => {
         clearTimeout(handle.graceTimer)
-        return handle.write({ type: 'control_request', request: { subtype: 'interrupt' } })
+        if (handle.turnActive) {
+          handle.pendingCancel = true
+          handle.cancelledPrompts += 1
+        }
+        const ok = handle.write({ type: 'control_request', request: { subtype: 'interrupt' } })
+        if (!ok) {
+          handle.pendingCancel = false
+        }
+        return ok
       },
       close: () => {
         if (handle.closed) return
         handle.closed = true
+        handle.pendingCancel = false
+        handle.cancelledPrompts = 0
         clearTimeout(handle.graceTimer)
         process.removeListener('exit', onProcessExit)
         cleanupPromptDir()
@@ -373,6 +386,8 @@ export class ClaudeEngine {
       if (msg.type === 'result') {
         clearTimeout(handle.graceTimer)
         handle.turnActive = false
+        handle.pendingCancel = false
+        handle.cancelledPrompts = 0
         const usageMap = msg.modelUsage && typeof msg.modelUsage === 'object' ? msg.modelUsage : undefined
         const modelEntry = usageMap?.[handle.model] ?? (usageMap ? Object.values(usageMap)[0] : undefined)
         if (typeof modelEntry?.contextWindow === 'number' && modelEntry.contextWindow > 0) {
@@ -403,6 +418,8 @@ export class ClaudeEngine {
       const wasActive = handle.turnActive
       handle.closed = true
       handle.turnActive = false
+      handle.pendingCancel = false
+      handle.cancelledPrompts = 0
       process.removeListener('exit', onProcessExit)
       cleanupPromptDir()
       this.sessions.delete(handle)
@@ -421,6 +438,10 @@ export class ClaudeEngine {
     })
 
     return handle
+  }
+
+  hasPendingCancel(session) {
+    return session !== undefined && (Boolean(session.pendingCancel) || (session.cancelledPrompts ?? 0) > 0)
   }
 
   dispose() {

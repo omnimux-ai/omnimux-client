@@ -55,7 +55,24 @@ export function createRosterService(ctx, {
   warn = (msg, err) => ctx.logger?.warn?.(msg, err),
 } = {}) {
   const heldNames = new Set()
+  const botUpdateHooks = new Set()
   const resolveWorkspacePath = id => ctx.workspaceRegistry?.get?.(id)?.path
+
+  function onBotUpdate(fn) {
+    if (typeof fn !== 'function') return () => {}
+    botUpdateHooks.add(fn)
+    return () => { botUpdateHooks.delete(fn) }
+  }
+
+  function notifyBotUpdate(nextBot, prevBot) {
+    for (const fn of [...botUpdateHooks]) {
+      try {
+        fn(nextBot, prevBot)
+      } catch (err) {
+        warn('omnimux-bots: onBotUpdate listener failed', err)
+      }
+    }
+  }
 
   const splitProvider = (ref) => {
     const raw = typeof ref === 'string' ? ref.trim() : ''
@@ -72,7 +89,7 @@ export function createRosterService(ctx, {
   }
   const engineLabelFor = (ref) => {
     const prov = splitProvider(ref)
-    if (!prov || !isLocalRef(ref)) return 'built-in model'
+    if (!prov || !isLocalRef(ref)) return 'Model API'
     const label = localAgents?.labelFor?.(prov)
     return label ? `${label} (${ref})` : ref
   }
@@ -811,6 +828,7 @@ export function createRosterService(ctx, {
           }
         }
       }
+      notifyBotUpdate(updatedBot, latestTarget)
       return updatedBot
     }
 
@@ -1097,6 +1115,18 @@ export function createRosterService(ctx, {
     return sec
   }
 
+  function sectionEntryCounts(state = getState()) {
+    const counts = new Map()
+    const primaryMainId = Array.isArray(state.mainBotIds) ? state.mainBotIds[0] : undefined
+    const add = (entry) => {
+      if (!entry || entry.sectionId === undefined || (primaryMainId && entry.id === primaryMainId)) return
+      counts.set(entry.sectionId, (counts.get(entry.sectionId) ?? 0) + 1)
+    }
+    for (const entry of Object.values(state.bots ?? {})) add(entry)
+    for (const entry of Object.values(state.rooms ?? {})) add(entry)
+    return counts
+  }
+
   async function deleteSection(id) {
     const state = getState()
     const sections = state.sections ?? []
@@ -1109,6 +1139,41 @@ export function createRosterService(ctx, {
     }
     await commitState({ ...state, sections: nextSections, bots: nextBots, rooms: nextRooms })
     return { deletedSectionId: id }
+  }
+
+  async function deleteEmptySection(id, options = {}) {
+    const assertAuthorized = () => {
+      if (Object.hasOwn(options, 'actorId') && !isMain(options.actorId)) {
+        const error = new Error('Only a Main Bot can delete sidebar sections.')
+        error.code = 'SECTION_FORBIDDEN'
+        throw error
+      }
+    }
+    const checkPreconditions = () => {
+      assertAuthorized()
+      const currentState = getState()
+      const found = (currentState.sections ?? []).find(sec => sec.id === id)
+      if (found === undefined) {
+        const error = new Error('Unknown section id. Call omnimux_bot_list again for the current sidebar sections.')
+        error.code = 'SECTION_UNKNOWN'
+        throw error
+      }
+      const count = sectionEntryCounts(currentState).get(id) ?? 0
+      if (count !== 0) {
+        const error = new Error('Section is not empty')
+        error.code = 'SECTION_NOT_EMPTY'
+        error.count = count
+        throw error
+      }
+      return { currentState, found }
+    }
+
+    const { currentState, found } = checkPreconditions()
+    const nextSections = (currentState.sections ?? [])
+      .filter(sec => sec.id !== id)
+      .map((sec, idx) => ({ ...sec, order: idx }))
+    await commitState({ ...currentState, sections: nextSections })
+    return { id, name: found.name }
   }
 
   async function reorderSections(ids) {
@@ -1144,6 +1209,7 @@ export function createRosterService(ctx, {
       else throw new BotError('not-found', `Unknown section "${sectionId}".`)
     }
     await commitState({ ...state, bots: { ...state.bots, [botId]: nextBot } })
+    notifyBotUpdate(nextBot, bot)
     return nextBot
   }
 
@@ -1161,7 +1227,10 @@ export function createRosterService(ctx, {
     stopBot,
     saveSection,
     deleteSection,
+    deleteEmptySection,
+    sectionEntryCounts,
     reorderSections,
     setFlags,
+    onBotUpdate,
   })
 }

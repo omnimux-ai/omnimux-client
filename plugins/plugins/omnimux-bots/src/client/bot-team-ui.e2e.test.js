@@ -1115,7 +1115,7 @@ test('5-tab BotInspector switches tabs, renders M4/M5 live controls and M6 place
   assert.match(h.container.textContent, /隐私隔离/)
   assert.match(h.container.textContent, /团队设置/)
   assert.match(h.container.textContent, /本地智能体/)
-  assert.match(h.container.textContent, /内置模型/)
+  assert.match(h.container.textContent, /模型 API/)
   assert.match(h.container.textContent, /配置本地智能体/)
 
   // Error key coverage check
@@ -1123,6 +1123,8 @@ test('5-tab BotInspector switches tabs, renders M4/M5 live controls and M6 place
   assert.equal(h.ui.errorKey('conflict'), 'conflict')
   assert.equal(h.ui.errorKey('limit'), 'limit')
   assert.equal(h.ui.errorKey('unavailable'), 'unavailable')
+  assert.equal(h.ui.errorKey('unavailable', { reason: 'observation-aborted' }), 'observationAborted')
+  assert.equal(h.ui.errorKey('busy', { reason: 'delegated-work-wait' }), 'delegatedWorkWait')
   assert.equal(h.ui.errorKey('memory/refused'), 'memoryRefused')
   assert.equal(h.ui.errorKey('memory/denied'), 'memoryDenied')
   assert.equal(h.ui.errorKey('memory/no-match'), 'memoryNoMatch')
@@ -1178,6 +1180,8 @@ test('styles.css uses allowlisted dsw tokens, zero middle dots, zero bare hex/rg
     assert.match(css, new RegExp(`\\.${selector}\\s*\\{[^}]*grid-template-columns:\\s*minmax\\(0,\\s*1fr\\)`, 's'))
   }
   assert.match(css, /\.omx-bot-inspector\s*\{[^}]*box-sizing:\s*border-box/s)
+  assert.match(css, /\.omx-bot-role-tag\s*\{[^}]*var\(--dsw-alias-bg-module-platform\)/s)
+  assert.match(css, /\.omx-bot-section-block\[data-color\]\s*\{/)
   const orangeRule = css.match(/\[data-color='orange'\]\s*\{([^}]+)\}/)?.[1] ?? ''
   const tangerineRule = css.match(/\[data-color='tangerine'\]\s*\{([^}]+)\}/)?.[1] ?? ''
   assert.ok(orangeRule && tangerineRule && orangeRule !== tangerineRule)
@@ -5564,4 +5568,99 @@ test('real Chromium: blue-family avatars, running dot, busy chip keep dark/light
   assert.equal(res.insp4at320.tabCount, 4)
   assert.ok(res.insp4at320.tabsScrollWidth <= res.insp4at320.tabsClientWidth + 2, '4 default tabs must fit without horizontal clipping at 320px')
   assert.equal(res.insp5at300.tabCount, 5)
+})
+
+test('S7 DS Bot v0.4.15 UI polish: inline role tag, section tray, BotFormModal hierarchy, Model API rename, and localized error details', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-main',
+          name: '主助理',
+          role: '主编',
+          sectionId: 'sec-edit',
+          sessionId: 's-main',
+          workDir: '/projects/launch',
+          segments: [],
+          tasks: [],
+        },
+        {
+          id: 'bot-priv',
+          name: '合规官',
+          role: '法务审核',
+          private: true,
+          sectionId: 'sec-edit',
+          sessionId: 's-priv',
+          workDir: '/private/legal',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-main'],
+      sections: [{ id: 'sec-edit', name: '编辑部', order: 0, color: 'blue', collapsed: false }],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-main', 's-priv'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+
+  // Inline role tag renders beside mainBadge / privateBadge while preserving idle subtitle fallback
+  const mainRow = h.container.querySelector('.omx-bot-session[data-bot-id="bot-main"]')
+  assert.ok(mainRow)
+  const mainTop = mainRow.querySelector('.omx-bot-row-top')
+  assert.ok(mainTop?.querySelector('.omx-bot-main-badge'))
+  assert.equal(mainTop?.querySelector('.omx-bot-role-tag')?.textContent, '主编')
+  assert.equal(mainRow.querySelector('.omx-bot-row-sub')?.textContent, '主编')
+
+  const privRow = h.container.querySelector('.omx-bot-session[data-bot-id="bot-priv"]')
+  assert.ok(privRow)
+  const privTop = privRow.querySelector('.omx-bot-row-top')
+  assert.ok(privTop?.querySelector('.omx-bot-private-badge'))
+  assert.equal(privTop?.querySelector('.omx-bot-role-tag')?.textContent, '法务审核')
+  assert.equal(privRow.querySelector('.omx-bot-row-sub')?.textContent, '法务审核')
+
+  // Section block tray exposes data-color and data-collapsed
+  const sectionBlock = h.container.querySelector('.omx-bot-section-block')
+  assert.equal(sectionBlock?.getAttribute('data-color'), 'blue')
+  assert.equal(sectionBlock?.getAttribute('data-collapsed'), 'false')
+
+  // BotFormModal places instructions ahead of workspace/model for clearer identity hierarchy
+  await h.act(async () => { h.container.querySelector('button[aria-label="新建"]').click() })
+  await h.flush()
+  await h.act(async () => { h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="新建 Bot"]').click() })
+  await h.flush()
+  const dialog = h.dom.window.document.querySelector('[role="dialog"].omx-bot-form-dialog')
+  assert.ok(dialog)
+  const instructionsEl = dialog.querySelector('textarea[placeholder="说明职责分工、输出标准或协作边界"]')
+  const workspaceEl = dialog.querySelector('[aria-label="工作目录"]')
+  const modelEl = dialog.querySelector('[aria-label="模型"]')
+  assert.ok(instructionsEl && workspaceEl && modelEl)
+  assert.equal(
+    Boolean(instructionsEl.compareDocumentPosition(workspaceEl) & h.dom.window.Node.DOCUMENT_POSITION_FOLLOWING),
+    true,
+    'instructions should precede workspace selector in BotFormModal',
+  )
+  assert.equal(
+    Boolean(workspaceEl.compareDocumentPosition(modelEl) & h.dom.window.Node.DOCUMENT_POSITION_FOLLOWING),
+    true,
+    'workspace selector should precede model selector in BotFormModal',
+  )
+  await h.act(async () => { dialog.querySelector('button[aria-label="关闭"]').click() })
+  await h.flush()
+
+  // Locale & errorKey alignment checks (zero middots)
+  assert.equal(h.ui.zh.engineBuiltIn, '模型 API')
+  assert.equal(h.ui.en.engineBuiltIn, 'Model API')
+  assert.equal(h.ui.zh.observationAborted, '读取会话历史超时，请重试。')
+  assert.equal(h.ui.en.observationAborted, 'Reading session history timed out. Try again.')
+  assert.equal(h.ui.zh.delegatedWorkWait, '请等已委派的任务完成后再换到新的一段。')
+  assert.equal(h.ui.en.delegatedWorkWait, 'Wait for the delegated work to finish before starting a new part.')
+  assert.equal(h.ui.errorKey('unavailable', { reason: 'observation-aborted' }), 'observationAborted')
+  assert.equal(h.ui.errorKey('busy', { reason: 'delegated-work-wait' }), 'delegatedWorkWait')
+  assert.equal(h.ui.zh.observationAborted.includes('·'), false)
+  assert.equal(h.ui.zh.delegatedWorkWait.includes('·'), false)
 })

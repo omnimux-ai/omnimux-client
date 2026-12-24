@@ -454,3 +454,44 @@ test('cleanAvatarInput normalizes strings and objects and drops legacy image pay
   assert.deepEqual(cleanAvatarInput({ shape: 'g1:cloud.none.cape.wink', image: 'data:image/png;base64,AAAA' }), { shape: 'g1:cloud.none.cape.wink' })
   assert.throws(() => cleanAvatarInput(undefined), { code: 'invalid' })
 })
+
+test('sectionEntryCounts, deleteEmptySection, UI deleteSection compatibility, and onBotUpdate hooks work cleanly', async t => {
+  const f = makeRosterFixture(t)
+  const updates = []
+  const off = f.roster.onBotUpdate((next, prev) => updates.push({ id: next.id, role: next.role, prevRole: prev?.role }))
+
+  const main = await f.roster.createBot({ name: 'Chief', workspaceId: 'ws-team', main: true, role: 'Lead' })
+  const helper = await f.roster.createBot({ name: 'Helper', workspaceId: 'ws-team', role: 'Dev' })
+
+  const secOccupied = await f.roster.saveSection({ name: 'Core', items: [helper.id] })
+  const secEmpty = await f.roster.saveSection({ name: 'Scratch' })
+
+  const counts = f.roster.sectionEntryCounts()
+  assert.equal(counts.get(secOccupied.id), 1)
+  assert.equal(counts.get(secEmpty.id), undefined)
+
+  await assert.rejects(
+    () => f.roster.deleteEmptySection(secEmpty.id, { actorId: helper.id }),
+    { code: 'SECTION_FORBIDDEN' },
+  )
+  await assert.rejects(
+    () => f.roster.deleteEmptySection(secOccupied.id, { actorId: main.id }),
+    { code: 'SECTION_NOT_EMPTY', count: 1 },
+  )
+  await assert.rejects(
+    () => f.roster.deleteEmptySection('sec-missing', { actorId: main.id }),
+    { code: 'SECTION_UNKNOWN' },
+  )
+
+  const deleted = await f.roster.deleteEmptySection(secEmpty.id, { actorId: main.id })
+  assert.equal(deleted.id, secEmpty.id)
+  assert.equal(deleted.name, 'Scratch')
+
+  // UI deleteSection still works on non-empty sections and unassigns members
+  await f.roster.deleteSection(secOccupied.id)
+  assert.equal(f.getState().bots[helper.id].sectionId, undefined)
+
+  await f.roster.updateBot({ botId: helper.id, role: 'QA' })
+  assert.deepEqual(updates, [{ id: helper.id, role: 'QA', prevRole: 'Dev' }])
+  off()
+})

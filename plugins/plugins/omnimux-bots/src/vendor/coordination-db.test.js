@@ -18,6 +18,7 @@ import {
   SCHEMA_VERSION,
   computeProgressSignature,
   openCoordinationDb,
+  secretWaitTargetOf,
 } from './coordination-db.js'
 
 const tempDirs = []
@@ -803,4 +804,207 @@ test('binding uses the verified session directory to serialize writers', t => {
   assert.equal(db.claimReady({ workId, respectWorkspaceLock: true }), undefined)
   db.stopWork(writer.workId)
   assert.equal(db.claimReady({ workId, respectWorkspaceLock: true }).work.workId, workId)
+})
+
+test('exactSeq + rotateDeliveryKey/reissueDeliveryAttempt preserve exact-row ack and never sweep unread plain rows', (t) => {
+  const { db, path: dbPath } = makeDb(t)
+  const work = db.createWork({ workId: 'w-exact-rotate', botId: 'botA', kind: 'task', sessionId: 'sess-exact-rotate' }).work
+  const msg1 = db.receiveMessage({ workId: work.workId, kind: 'request', bodyPreview: 'plain 1', wake: true }).message
+  assert.equal(msg1.seq, 1)
+  const claim1 = db.claimReady({ workId: work.workId })
+  db.beginDeliveryAttempt({ workId: work.workId, claimToken: claim1.claimToken, throughSeq: 1, sessionId: 'sess-exact-rotate' })
+  db.reconcileDeliveryStatus({ workId: work.workId, deliveryStatus: { status: 'not_found', consumed: false } })
+  assert.equal(db.getWork(work.workId).lastDeliveredSeq, 1)
+  assert.equal(db.getWork(work.workId).lastConsumedSeq, 0)
+
+  const msg2 = db.receiveMessage({
+    workId: work.workId,
+    kind: 'request',
+    bodyPreview: 'card receipt',
+    payload: { role: 'approval', callId: 'call-1', text: 'approved' },
+    wake: true,
+  }).message
+  assert.equal(msg2.seq, 2)
+
+  const claim2 = db.claimReady({ workId: work.workId })
+  const { deliveryKey: key1 } = db.beginDeliveryAttempt({
+    workId: work.workId,
+    claimToken: claim2.claimToken,
+    throughSeq: 0,
+    exactSeq: 2,
+    sessionId: 'sess-exact-rotate',
+  })
+  assert.equal(db.listInbox(work.workId).find(r => r.seq === 2)?.dshIdempotencyKey, key1)
+  assert.equal(db.getWork(work.workId).meta?.activeDelivery?.exactSeq, 2)
+
+  const rotated = db.rotateDeliveryKey({
+    workId: work.workId,
+    claimToken: claim2.claimToken,
+    expectedDeliveryKey: key1,
+    nextDeliveryKey: 'coord:w-exact-rotate:rotated-key2',
+  })
+  assert.equal(rotated.rotated, true)
+  assert.equal(rotated.work.meta?.activeDelivery?.exactSeq, 2)
+  assert.equal(
+    db.listInbox(work.workId).find(r => r.seq === 2)?.dshIdempotencyKey,
+    'coord:w-exact-rotate:rotated-key2',
+  )
+
+  const rec1 = db.reconcileDeliveryStatus({
+    workId: work.workId,
+    deliveryStatus: { status: 'completed', consumed: true, idempotencyKey: 'coord:w-exact-rotate:rotated-key2' },
+    autoSettle: true,
+  })
+  assert.equal(rec1.action, 'requeue')
+  const rows1 = db.listInbox(work.workId)
+  assert.notEqual(rows1.find(r => r.seq === 2)?.readAt, null)
+  assert.equal(rows1.find(r => r.seq === 1)?.readAt, null)
+  assert.equal(db.getWork(work.workId).lastConsumedSeq, 0)
+
+  // Stale inbox.dsh_idempotency_key still resolves via activeDelivery.exactSeq
+  const work2 = db.createWork({ workId: 'w-exact-stale-key', botId: 'botA', kind: 'task', sessionId: 'sess-exact-stale' }).work
+  db.receiveMessage({ workId: work2.workId, kind: 'request', bodyPreview: 'plain 1', wake: true })
+  const c2a = db.claimReady({ workId: work2.workId })
+  db.beginDeliveryAttempt({ workId: work2.workId, claimToken: c2a.claimToken, throughSeq: 1, sessionId: 'sess-exact-stale' })
+  db.reconcileDeliveryStatus({ workId: work2.workId, deliveryStatus: { status: 'not_found', consumed: false } })
+  db.receiveMessage({ workId: work2.workId, kind: 'request', bodyPreview: 'receipt 2', wake: true })
+  const c2b = db.claimReady({ workId: work2.workId })
+  const { deliveryKey: key2 } = db.beginDeliveryAttempt({
+    workId: work2.workId,
+    claimToken: c2b.claimToken,
+    throughSeq: 0,
+    exactSeq: 2,
+    sessionId: 'sess-exact-stale',
+  })
+  const rawDb = new DatabaseSync(dbPath)
+  try {
+    rawDb.prepare('UPDATE inbox SET dsh_idempotency_key = ? WHERE work_id = ? AND seq = 2').run('stale-old-key', work2.workId)
+  } finally {
+    rawDb.close()
+  }
+  const rec2 = db.reconcileDeliveryStatus({
+    workId: work2.workId,
+    deliveryStatus: { status: 'completed', consumed: true, idempotencyKey: key2 },
+    autoSettle: true,
+  })
+  assert.equal(rec2.action, 'requeue')
+  const rows2 = db.listInbox(work2.workId)
+  assert.notEqual(rows2.find(r => r.seq === 2)?.readAt, null)
+  assert.equal(rows2.find(r => r.seq === 1)?.readAt, null)
+  assert.equal(db.getWork(work2.workId).lastConsumedSeq, 0)
+  assert.equal(typeof db.reissueDeliveryAttempt, 'function')
+})
+
+test('scopedTargetSessionId isolates note acks and prevents watermarks from crossing unread scoped notes', (t) => {
+  const { db } = makeDb(t)
+  const fg = db.ensureForegroundWork({ botId: 'botA', sessionId: 'sess-fg-wm' }).work
+
+  const scoped = db.receiveMessage({
+    workId: fg.workId,
+    kind: 'note',
+    dedupKey: 'scoped-k1',
+    dshIdempotencyKey: 'shared-dm-key',
+    bodyPreview: 'Group cancellation notice',
+    payload: { renderedText: 'Group cancellation notice', targetSessionId: 'sess-group-1' },
+    wake: false,
+  }).message
+  const plain = db.receiveMessage({
+    workId: fg.workId,
+    kind: 'revise',
+    dedupKey: 'plain-k1',
+    dshIdempotencyKey: 'shared-dm-key',
+    bodyPreview: 'Plain DM follow-up',
+    wake: false,
+  }).message
+  db.recordDirectDeliveryAttempt({ workId: fg.workId, idempotencyKey: 'shared-dm-key', sessionId: 'sess-fg-wm' })
+
+  const recPlain = db.reconcileDeliveryStatus({
+    workId: fg.workId,
+    deliveryStatus: { status: 'completed', consumed: true, idempotencyKey: 'shared-dm-key' },
+  })
+  assert.equal(recPlain.action, 'yielded')
+  const afterPlain = db.listInbox(fg.workId)
+  assert.equal(afterPlain.find(r => r.seq === scoped.seq).readAt, null)
+  assert.notEqual(afterPlain.find(r => r.seq === plain.seq).readAt, null)
+  assert.equal(db.getWork(fg.workId).lastConsumedSeq, 0)
+
+  // Wrong targetSessionId leaves scoped note unread.
+  db.reconcileDeliveryStatus({
+    workId: fg.workId,
+    targetSessionId: 'sess-group-other',
+    deliveryStatus: { status: 'completed', consumed: true, idempotencyKey: 'shared-dm-key' },
+  })
+  assert.equal(db.listInbox(fg.workId).find(r => r.seq === scoped.seq).readAt, null)
+
+  // Matching targetSessionId acks the scoped note and unlocks contiguous watermark.
+  db.reconcileDeliveryStatus({
+    workId: fg.workId,
+    targetSessionId: 'sess-group-1',
+    deliveryStatus: { status: 'completed', consumed: true, idempotencyKey: 'shared-dm-key' },
+  })
+  assert.notEqual(db.listInbox(fg.workId).find(r => r.seq === scoped.seq).readAt, null)
+  assert.equal(db.getWork(fg.workId).lastConsumedSeq, plain.seq)
+
+  // Range ackInbox and exact ackInboxSeq stay below an earlier unread scoped note.
+  const scoped2 = db.receiveMessage({
+    workId: fg.workId,
+    kind: 'note',
+    dedupKey: 'scoped-k2',
+    bodyPreview: 'Scoped 2',
+    payload: { renderedText: 'Scoped 2', targetSessionId: 'sess-group-2' },
+    wake: false,
+  }).message
+  const later = db.receiveMessage({
+    workId: fg.workId,
+    kind: 'request',
+    dedupKey: 'later-req',
+    bodyPreview: 'Later req',
+    wake: false,
+  }).message
+  db.ackInbox(fg.workId, later.seq)
+  assert.equal(db.listInbox(fg.workId).find(r => r.seq === scoped2.seq).readAt, null)
+  assert.notEqual(db.listInbox(fg.workId).find(r => r.seq === later.seq).readAt, null)
+  assert.equal(db.getWork(fg.workId).lastConsumedSeq, plain.seq)
+
+  assert.equal(db.listInbox(fg.workId, { targetSessionId: 'sess-group-2' }).map(r => r.seq).includes(scoped2.seq), true)
+  assert.equal(db.listInbox(fg.workId, { forSessionId: 'sess-fg-wm' }).some(r => r.seq === scoped2.seq), false)
+  assert.equal(db.listInbox(fg.workId, { kind: 'note', unreadOnly: true }).length, 1)
+
+  db.ackInboxSeq(fg.workId, scoped2.seq)
+  assert.equal(db.getWork(fg.workId).lastConsumedSeq, later.seq)
+})
+
+test('recordDirectDeliveryAttempt excludes notes from batch key backfill and secretWaitTargetOf sweeps orphan waits', (t) => {
+  const { db } = makeDb(t)
+  const w = db.createWork({ workId: 'w-dir-no-note', botId: 'botA', kind: 'task', sessionId: 's-dir' }).work
+  const note = db.receiveMessage({ workId: w.workId, kind: 'note', bodyPreview: 'silent', wake: false }).message
+  const req = db.receiveMessage({ workId: w.workId, kind: 'request', bodyPreview: 'wake', wake: true }).message
+  db.recordDirectDeliveryAttempt({ workId: w.workId, idempotencyKey: 'batch-k1', sessionId: 's-dir', throughSeq: req.seq })
+  const rows = db.listInbox(w.workId)
+  assert.equal(rows.find(r => r.seq === note.seq)?.dshIdempotencyKey, null)
+  assert.equal(rows.find(r => r.seq === req.seq)?.dshIdempotencyKey, 'batch-k1')
+
+  assert.deepEqual(secretWaitTargetOf('req-1'), { key: 'req-1', targetId: 'secret:req-1', hasExplicitId: true })
+  assert.deepEqual(secretWaitTargetOf({ id: 'id-1', name: 'TOKEN' }), { key: 'id-1', targetId: 'secret:id-1', hasExplicitId: true })
+  assert.deepEqual(secretWaitTargetOf({ name: 'LEGACY' }), { key: 'LEGACY', targetId: 'secret:LEGACY', hasExplicitId: false })
+  assert.equal(secretWaitTargetOf({}), undefined)
+
+  const task = db.createWork({ botId: 'a', kind: 'task' }).work
+  db.addWait({ workId: task.workId, kind: 'secret', targetId: 'secret:old', waitId: 'wt_old' })
+  const fg = db.ensureForegroundWork({ botId: 'a', sessionId: 's-fg' }).work
+  db.addWait({ workId: fg.workId, kind: 'secret', targetId: 'secret:old', waitId: 'wt_old_fg' })
+  db.parkWaiting(fg.workId)
+  const fgLive = db.ensureForegroundWork({ botId: 'b', sessionId: 's-fg-b' }).work
+  db.addWait({ workId: fgLive.workId, kind: 'secret', targetId: 'secret:live', waitId: 'wt_live' })
+  db.parkWaiting(fgLive.workId)
+
+  db.resolveWait({ waitId: 'wt_old', status: 'cancelled', wake: false })
+  db.reconcileOrphanWaits()
+  assert.equal(db.getWork(fg.workId).status, 'idle')
+  assert.equal(db.getWork(fgLive.workId).status, 'waiting')
+  assert.deepEqual(db.listWaits({ kind: 'secret', status: 'open' }).map(wt => wt.targetId), ['secret:live'])
+
+  db.reconcileOrphanWaits({ pendingSecretTargetIds: [] })
+  assert.equal(db.getWork(fgLive.workId).status, 'idle')
+  assert.equal(db.listWaits({ kind: 'secret', status: 'open' }).length, 0)
 })

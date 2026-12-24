@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { EventQueue, JsonRpcPeer } from './jsonrpc.js'
 import { lineSplitter } from './lines.js'
-import { LoopbackMcp, flattenSchema } from './mcp.js'
+import { DEFAULT_BODY_TIMEOUT_MS, LoopbackMcp, flattenSchema } from './mcp.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = resolve(HERE, '../../..')
@@ -198,4 +199,151 @@ test('mcp-stdio subprocess bridges initialize, tools/list, tools/call, and notif
   child.stdin.end()
   const code = await new Promise(resolveExit => child.once('exit', resolveExit))
   assert.equal(code, 0)
+})
+
+test('LoopbackMcp enforces bodyTimeoutMs (408), detach/rebind bindingEpoch, and admissionEpoch gating', async () => {
+  assert.equal(DEFAULT_BODY_TIMEOUT_MS, 30_000)
+  const called = []
+  const mcp = new LoopbackMcp(
+    () => [{ name: 'omnimux_bot_list', description: 'List bots', parameters: { type: 'object', properties: {} } }],
+    async ({ name, arguments: args, admissionEpoch }) => {
+      called.push({ name, args, admissionEpoch })
+      return { text: `ok:${name}:${admissionEpoch}`, isError: false }
+    },
+    { bodyTimeoutMs: 60 },
+  )
+  openServers.push(mcp)
+  const url = await mcp.listen()
+  const parsedUrl = new URL(url)
+
+  // 1. Slow/incomplete POST body hits bodyTimeoutMs and returns 408
+  const timeoutRes = await new Promise((resolveReq, rejectReq) => {
+    const req = httpRequest({
+      hostname: parsedUrl.hostname,
+      port: parsedUrl.port,
+      path: '/mcp',
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${mcp.token}`,
+        'content-type': 'application/json',
+        'transfer-encoding': 'chunked',
+      },
+    })
+    req.on('response', (res) => {
+      let body = ''
+      res.setEncoding('utf8')
+      res.on('data', chunk => { body += chunk })
+      res.on('end', () => resolveReq({ status: res.statusCode, body }))
+    })
+    req.on('error', rejectReq)
+    req.write('{"jsonrpc":"2.0"')
+  })
+  assert.equal(timeoutRes.status, 408)
+
+  // 2. Pre-cancel streaming POST tools/call is refused by admissionEpoch even after openAdmission()
+  const slowMcp = new LoopbackMcp(
+    () => [{ name: 'omnimux_bot_list', description: 'List bots', parameters: { type: 'object', properties: {} } }],
+    async ({ name, admissionEpoch }) => {
+      called.push({ name, admissionEpoch })
+      return { text: `ran:${name}`, isError: false }
+    },
+  )
+  openServers.push(slowMcp)
+  const slowUrl = new URL(await slowMcp.listen())
+
+  let sawChunkResolve
+  const sawChunk = new Promise((r) => { sawChunkResolve = r })
+  slowMcp.server.once('request', srvReq => srvReq.once('data', () => sawChunkResolve()))
+
+  const stalePayload = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 501,
+    method: 'tools/call',
+    params: { name: 'omnimux_bot_list', arguments: {} },
+  })
+  const splitAt = Math.floor(stalePayload.length / 2)
+  const staleReq = httpRequest({
+    hostname: slowUrl.hostname,
+    port: slowUrl.port,
+    path: '/mcp',
+    method: 'POST',
+    agent: false,
+    headers: {
+      authorization: `Bearer ${slowMcp.token}`,
+      'content-type': 'application/json',
+      'transfer-encoding': 'chunked',
+    },
+  })
+  const staleResponse = new Promise((resolveReq, rejectReq) => {
+    staleReq.on('response', (res) => {
+      let body = ''
+      res.setEncoding('utf8')
+      res.on('data', chunk => { body += chunk })
+      res.on('end', () => resolveReq({ status: res.statusCode, body }))
+    })
+    staleReq.on('error', rejectReq)
+  })
+  staleReq.write(stalePayload.slice(0, splitAt))
+  await sawChunk
+
+  slowMcp.closeAdmission('turn stopped by user')
+  assert.ok(slowMcp.admissionError(0)?.isError)
+  slowMcp.openAdmission()
+  staleReq.end(stalePayload.slice(splitAt))
+  const staleResult = await staleResponse
+  assert.equal(staleResult.status, 200)
+  assert.match(staleResult.body, /belongs to the cancelled turn/)
+  assert.equal(called.length, 0)
+
+  // 3. detach() / rebind() bindingEpoch rejects requests started before detach/rebind
+  let detachChunkResolve
+  const detachChunk = new Promise((r) => { detachChunkResolve = r })
+  slowMcp.server.once('request', srvReq => srvReq.once('data', () => detachChunkResolve()))
+  const detachReq = httpRequest({
+    hostname: slowUrl.hostname,
+    port: slowUrl.port,
+    path: '/mcp',
+    method: 'POST',
+    agent: false,
+    headers: {
+      authorization: `Bearer ${slowMcp.token}`,
+      'content-type': 'application/json',
+      'transfer-encoding': 'chunked',
+    },
+  })
+  const detachResponse = new Promise((resolveReq, rejectReq) => {
+    detachReq.on('response', (res) => {
+      let body = ''
+      res.setEncoding('utf8')
+      res.on('data', chunk => { body += chunk })
+      res.on('end', () => resolveReq({ status: res.statusCode, body }))
+    })
+    detachReq.on('error', rejectReq)
+  })
+  detachReq.write(stalePayload.slice(0, splitAt))
+  await detachChunk
+  slowMcp.detach()
+  assert.equal(slowMcp.detached, true)
+  slowMcp.rebind(
+    () => [{ name: 'omnimux_bot_list', description: 'List bots', parameters: { type: 'object', properties: {} } }],
+    async ({ name, admissionEpoch }) => {
+      called.push({ name, admissionEpoch })
+      return { text: `rebound:${name}`, isError: false }
+    },
+  )
+  assert.equal(slowMcp.detached, false)
+  detachReq.end(stalePayload.slice(splitAt))
+  const detachResult = await detachResponse
+  assert.match(detachResult.body, /session state changed/)
+  assert.equal(called.length, 0)
+
+  // Fresh request after rebind succeeds and uses current admissionEpoch
+  const freshRes = await fetch(slowUrl.href, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${slowMcp.token}`, 'content-type': 'application/json' },
+    body: stalePayload,
+  })
+  const freshBody = await freshRes.text()
+  assert.match(freshBody, /rebound:omnimux_bot_list/)
+  assert.equal(called.length, 1)
 })

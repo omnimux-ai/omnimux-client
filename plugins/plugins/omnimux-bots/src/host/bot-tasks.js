@@ -1,12 +1,15 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { taskAddress } from '../vendor/threads.js'
-import { readSessionEvidence } from './delivery.js'
+import { readSessionEvidence, serviceOf } from './delivery.js'
 import {
   FORK_CONTEXT_RATIO_LIMIT,
   FORK_EVENT_COUNT_LIMIT,
+  MAX_REISSUED_RPC_IDS,
   TEXT_KEPT,
+  createSendAdmissionsIndex,
   extractContextOccupancy,
+  promptBurnedInEvents,
 } from './bot-tasks-helpers.js'
 import { createBotTaskLifecycle } from './bot-tasks-lifecycle.js'
 import { createBotTaskHandoff } from './bot-tasks-handoff.js'
@@ -42,8 +45,12 @@ export function createBotTasksService(ctx, {
   steeringInterrupts = new Map(),
   warn = () => {},
 } = {}) {
-  const botsDir = join(dshHome, 'omnimux', 'bots')
-  const reportsDir = join(botsDir, 'task-reports')
+  const botsDir = typeof dshHome === 'string' && dshHome !== '' ? join(dshHome, 'omnimux', 'bots') : ''
+  const reportsDir = botsDir ? join(botsDir, 'task-reports') : ''
+  const sendAdmissions = createSendAdmissionsIndex({
+    path: botsDir ? join(botsDir, 'send-admissions.jsonl') : undefined,
+    warn,
+  })
   const settling = new Set()
   const stopPendingSessions = new Set()
   const delivering = new Set()
@@ -59,9 +66,113 @@ export function createBotTasksService(ctx, {
   const replacedIds = new Set()
   const skipInterceptIds = new Set()
   const startCallMemo = new Map()
+  const reissuedRpcIds = new Map()
   const followUpToolRequests = new WeakMap()
   let localStateChain = Promise.resolve()
   const runtime = { disposed: false }
+
+  function noteReissuedPrompt(ownerKey, sid, fromRpcId, toRpcId) {
+    const scope = ownerKey ?? (typeof sid === 'string' && sid !== '' ? sid : undefined)
+    if (!scope || typeof fromRpcId !== 'string' || fromRpcId === ''
+      || typeof toRpcId !== 'string' || toRpcId === '' || fromRpcId === toRpcId) return
+    let map = reissuedRpcIds.get(scope)
+    if (map === undefined) {
+      map = new Map()
+      reissuedRpcIds.set(scope, map)
+    }
+    map.delete(fromRpcId)
+    map.set(fromRpcId, toRpcId)
+    while (map.size > MAX_REISSUED_RPC_IDS) {
+      map.delete(map.keys().next().value)
+    }
+  }
+
+  function resolveReissuedRpcId(ownerKey, sid, requestId) {
+    const durable = ownerKey ? sendAdmissions.resolveReissuedRpcId(ownerKey, requestId) : requestId
+    if (durable && durable !== requestId) return durable
+    const scopes = []
+    if (ownerKey) scopes.push(ownerKey)
+    if (typeof sid === 'string' && sid !== '' && sid !== ownerKey) scopes.push(sid)
+    let current = requestId
+    const seen = new Set()
+    while (current !== undefined && !seen.has(current)) {
+      seen.add(current)
+      let next
+      for (const scope of scopes) {
+        next = reissuedRpcIds.get(scope)?.get(current)
+        if (next !== undefined) break
+      }
+      if (next === undefined) break
+      current = next
+    }
+    return current
+  }
+
+  function collectReissuedSourceIds(ownerKey, sid, rpcId) {
+    const seen = new Set()
+    const ids = []
+    const pushUnique = (id) => {
+      if (typeof id === 'string' && id !== '' && !seen.has(id)) {
+        seen.add(id)
+        ids.push(id)
+      }
+    }
+    if (ownerKey) {
+      for (const id of sendAdmissions.collectReissuedSourceIds(ownerKey, rpcId)) pushUnique(id)
+    }
+    const scopes = []
+    if (ownerKey) scopes.push(ownerKey)
+    if (typeof sid === 'string' && sid !== '' && sid !== ownerKey) scopes.push(sid)
+    const reverse = new Map()
+    for (const scope of scopes) {
+      const map = reissuedRpcIds.get(scope)
+      if (!map) continue
+      for (const [from, to] of map) {
+        if (typeof from === 'string' && from !== '' && typeof to === 'string' && to !== '') reverse.set(to, from)
+      }
+    }
+    let current = rpcId
+    const walkSeen = new Set()
+    while (typeof current === 'string' && current !== '' && !walkSeen.has(current)) {
+      walkSeen.add(current)
+      pushUnique(current)
+      current = reverse.get(current)
+    }
+    return ids
+  }
+
+  async function inspectBurnedPrompt(sid, requestId, { checkCold = false, freshAttempt = false, ownerKey } = {}) {
+    if (typeof sid !== 'string' || sid === '' || typeof requestId !== 'string' || requestId === '') {
+      return { burned: false }
+    }
+    const agent = serviceOf(ctx, 'agents')?.get?.(sid)
+    if (agent !== undefined) {
+      for (const list of [agent.inbox?.nextStep ?? [], agent.inbox?.nextTurn ?? []]) {
+        if (list.some(msg => msg?.id === requestId || msg?.source?.rpcId === requestId || msg?.source?.idempotencyKey === requestId)) {
+          return { burned: false }
+        }
+      }
+    }
+    const session = agent?.session ?? serviceOf(ctx, 'sessions')?.get?.(sid)
+    if (session !== undefined) {
+      const events = typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : session.events
+      return promptBurnedInEvents(events, requestId, { running: agent?.status === 'running' })
+    }
+    if (!checkCold) return { burned: false }
+    if (freshAttempt === true && !requestId.startsWith('im:') && !requestId.startsWith('api:')) {
+      const healthy = await sendAdmissions.ensureLoaded()
+      if (healthy && ownerKey && !sendAdmissions.hasRecorded(ownerKey, requestId)) {
+        return { burned: false }
+      }
+    }
+    try {
+      const read = await readSessionEvidence(ctx, sid, AbortSignal.timeout(15_000))
+      if (read?.status !== 'ok') return { burned: false }
+      return promptBurnedInEvents(read.events, requestId, { running: false })
+    } catch {
+      return { burned: false }
+    }
+  }
 
   function addSessionMsgId(map, sessionId, msgId) {
     let set = map.get(sessionId)
@@ -194,7 +305,7 @@ export function createBotTasksService(ctx, {
 
   function runningJobs(sessionId) {
     try {
-      const list = ctx.get?.('jobs')?.list?.(sessionId)
+      const list = serviceOf(ctx, 'jobs')?.list?.(sessionId)
       if (!Array.isArray(list)) return []
       return list.filter(j => j && !['completed', 'failed', 'killed', 'exited', 'done', 'stopped'].includes(j.status))
     } catch {
@@ -215,7 +326,7 @@ export function createBotTasksService(ctx, {
     if (!id || isTaskCaller(agent)) return undefined
     const owner = ownerOf?.(id)
     if (!owner || owner.blocked || !owner.bot) return undefined
-    const live = ctx.agents?.get?.(id)
+    const live = serviceOf(ctx, 'agents')?.get?.(id)
     if (live && live !== agent) return undefined
     if (owner.groupMember && owner.room) {
       return { bot: owner.bot, roomId: owner.room.id, sessionId: id }
@@ -227,10 +338,10 @@ export function createBotTasksService(ctx, {
   }
 
   async function resolveContextWindow(bot, sessionId) {
-    const session = ctx.sessions?.get?.(sessionId) ?? ctx.agents?.get?.(sessionId)?.session
+    const session = serviceOf(ctx, 'sessions')?.get?.(sessionId) ?? serviceOf(ctx, 'agents')?.get?.(sessionId)?.session
     const reqCtxWindow = session?.requestContext?.()?.contextWindow
     if (typeof reqCtxWindow === 'number' && reqCtxWindow > 0) return reqCtxWindow
-    const bridge = ctx.get?.('omnimuxBotLlmBridge')
+    const bridge = serviceOf(ctx, 'omnimuxBotLlmBridge')
     const modelRef = bot?.appliedModel ?? bot?.model
     if (typeof bridge?.listSelectableModels === 'function' && modelRef) {
       try {
@@ -247,7 +358,7 @@ export function createBotTasksService(ctx, {
     if (resolvedDir !== undefined && resolvedDir !== null && resolvedDir !== (bot.workDir ?? getTeamDir?.())) {
       return { fork: false, events: [] }
     }
-    if (typeof ctx.sessionController?.fork !== 'function') {
+    if (typeof serviceOf(ctx, 'sessionController')?.fork !== 'function') {
       return { fork: false, events: [] }
     }
     const evidence = await readSessionEvidence(ctx, fromSessionId)
@@ -318,6 +429,13 @@ export function createBotTasksService(ctx, {
     runningJobs,
     callerScopeOf,
     shouldForkTask,
+    sendAdmissions,
+    inspectBurnedPrompt,
+    noteReissuedPrompt,
+    resolveReissuedRpcId,
+    collectReissuedSourceIds,
+    clearLostUserPrompt: (...args) => events?.clearLostUserPrompt?.(...args),
+    recoverLostPrompts: (...args) => events?.recoverLostPrompts?.(...args),
     currentSessionBind: (...args) => handoff.currentSessionBind(...args),
     reconcileSettledWork: (...args) => events.reconcileSettledWork(...args),
   })
@@ -406,6 +524,9 @@ export function createBotTasksService(ctx, {
     markStrippedEmptySession,
     moveForegroundToBackground,
     mustIsolateHiddenWork,
+    sendAdmissions,
+    noteReissuedPrompt,
+    collectReissuedSourceIds,
   })
 
   const {
@@ -419,6 +540,10 @@ export function createBotTasksService(ctx, {
     reconcileTasksAfterRestart,
     tasksView,
     readTaskReportContent,
+    recoverLostPrompts,
+    clearLostUserPrompt,
+    hasLostUserPrompts,
+    clearLostPromptState,
   } = events
 
   const { definitions, disposers } = createBotTaskTools({
@@ -463,7 +588,10 @@ export function createBotTasksService(ctx, {
     replacedIds.clear()
     skipInterceptIds.clear()
     startCallMemo.clear()
+    reissuedRpcIds.clear()
     stopPendingSessions.clear()
+    clearLostPromptState()
+    sendAdmissions.dispose()
   }
 
   return {
@@ -485,6 +613,9 @@ export function createBotTasksService(ctx, {
     flushSettled,
     tasksView,
     readTaskReportContent,
+    recoverLostPrompts,
+    clearLostUserPrompt,
+    hasLostUserPrompts,
     taskBySession,
     runningJobs,
     isTaskSession: sid => buildTaskOwnersMap().has(sid),

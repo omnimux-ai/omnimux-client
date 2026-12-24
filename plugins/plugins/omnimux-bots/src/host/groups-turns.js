@@ -48,6 +48,7 @@ export function createGroupTurns({
   activeSpeakers,
   roomQueues,
   sessionWaiters,
+  stoppedRoomTurns = new Set(),
   wakingParents,
   roomProbes,
   startupWakes,
@@ -122,17 +123,19 @@ export function createGroupTurns({
           if (chunk) waiter.chunks.push(chunk)
         } else if (kind === 'turn/end' || kind === 'turn/error' || kind === 'turn/cancelled') {
           const reasonKind = event.data?.reason?.kind
-          if (reasonKind === 'interrupted' || (reasonKind === 'aborted' && !isExplicitRoomStop(event.data?.reason?.reason?.kind))) {
+          const stoppedByTurnGuard = Boolean(waiter.key && stoppedRoomTurns.delete(waiter.key))
+          if (!stoppedByTurnGuard && (reasonKind === 'interrupted' || (reasonKind === 'aborted' && !isExplicitRoomStop(event.data?.reason?.reason?.kind)))) {
             return waiter.hold()
           }
           sessionWaiters.delete(sid)
-          const status = kind === 'turn/cancelled' || reasonKind === 'aborted'
+          const status = stoppedByTurnGuard || kind === 'turn/cancelled' || reasonKind === 'aborted'
             ? 'stopped'
             : (kind === 'turn/error' || reasonKind === 'error' || reasonKind === 'blocked' ? 'failed' : 'done')
           await waiter.settle({
             status,
-            text: waiter.chunks.join('') || (typeof event.text === 'string' ? event.text : ''),
-            error: event.error ?? event.data?.reason?.error ?? undefined,
+            text: stoppedByTurnGuard ? '' : (waiter.chunks.join('') || (typeof event.text === 'string' ? event.text : '')),
+            error: stoppedByTurnGuard ? 'Stopped' : (event.error ?? event.data?.reason?.error ?? undefined),
+            ...(stoppedByTurnGuard ? { stoppedByRequest: true } : {}),
           })
         }
       } catch (error) {
@@ -162,6 +165,73 @@ export function createGroupTurns({
         void waiter.wake().catch(error => warn('Group queue wake failed', error))
       }
     })
+  })
+  const offDiscarded = ctx.on?.('agent/inbox/discarded', ({ agent, message } = {}) => {
+    if (runtime.disposed) return
+    const src = message?.source
+    if (src?.kind !== BOTS_SOURCE_KIND || typeof src.roomId !== 'string' || typeof src.botId !== 'string') return
+    const discardSid = agent?.id ?? agent?.session?.id
+    const msgKey = src.idempotencyKey ?? src.rpcId
+    const waiter = discardSid !== undefined ? sessionWaiters.get(discardSid) : undefined
+    const matchesWaiter = waiter !== undefined
+      && waiter.botId === src.botId
+      && waiter.roomId === src.roomId
+      && (
+        (msgKey !== undefined && waiter.key === msgKey)
+        || (src.coordWorkId !== undefined && waiter.workId === src.coordWorkId)
+      )
+    if (matchesWaiter) {
+      if (waiter.isMoving?.() || waiter.bound === true || waiter.claimedTurn !== undefined) return
+      const stoppedByGuard = Boolean(msgKey && stoppedRoomTurns.delete(msgKey))
+      sessionWaiters.delete(discardSid)
+      if (waiter.recheck) {
+        void waiter.recheck().catch(error => warn('Discarded group recovery recheck failed', error))
+      } else {
+        void waiter.settle({
+          status: 'stopped',
+          text: waiter.chunks?.join('') ?? '',
+          error: 'Discarded from inbox',
+          stoppedByRequest: stoppedByGuard || isMemberStopping(src.roomId, src.botId),
+        }).catch(error => warn('Discarded group waiter settlement failed', error))
+      }
+      return
+    }
+    if (waiter !== undefined && waiter.botId === src.botId && waiter.roomId === src.roomId && waiter.isMoving?.()) {
+      return
+    }
+    if (src.coordWorkId && writableCoordDb() && discardSid !== undefined) {
+      const db = coordDb()
+      const work = db.getWork(src.coordWorkId)
+      if (
+        work
+        && work.kind === 'room_work'
+        && work.originKind === 'group'
+        && work.roomId === src.roomId
+        && work.botId === src.botId
+        && work.sessionId === discardSid
+        && !TERMINAL_STATUSES.has(work.status)
+        && (!msgKey || !work.activeDeliveryKey || work.activeDeliveryKey === msgKey)
+      ) {
+        const stoppedByGuard = Boolean(msgKey && stoppedRoomTurns.delete(msgKey))
+        const active = activeSpeakers.get(`${src.roomId}:${src.botId}`)
+        if (active && active.workId === work.workId && active.settle) {
+          void active.settle({
+            status: 'stopped',
+            text: '',
+            error: 'Discarded from inbox',
+            stoppedByRequest: stoppedByGuard || isMemberStopping(src.roomId, src.botId),
+          }).catch(error => warn('Discarded active group turn settlement failed', error))
+          return
+        }
+        const stopped = db.stopWork(work.workId, { reason: 'Discarded from inbox', by: 'system' })
+        for (const pId of stopped?.wokenParents ?? []) {
+          const pw = db.getWork(pId)
+          if (pw?.kind === 'room_work' && pw.originKind === 'group') void scheduleGroupParentWake(pId)
+          else void scheduler?.kickScheduler?.({ workId: pId })
+        }
+        void roomReports()?.settleRoomReports?.(src.roomId)?.catch?.(err => warn('Discarded group report settlement failed', err))
+      }
+    }
   })
 
   // A caller may get a progress response before the turn ends. Keep the
@@ -340,6 +410,12 @@ export function createGroupTurns({
 
     progress.workId = workId
     progress.sessionId = activeMemberSessionId
+    let settleTurnPromise
+    const settledPromise = new Promise((resolve) => {
+      settleTurnPromise = resolve
+    })
+    let jobTimer
+    const clearJobTimer = () => clearTimeout(jobTimer)
     const turnState = {
       roomId,
       reportId: opening?.reportId,
@@ -352,112 +428,117 @@ export function createGroupTurns({
       abortController,
       settled: false,
       mediaFallbackTried: false,
+      deliveryKey,
+      completion: settledPromise,
     }
     activeSpeakers.set(activeKey, turnState)
     emitRoomEvent({ type: 'room-speaker', roomId, botId, status: 'working', callId, workId })
-    if (!recovery) await groupGoals()?.goalTaskWorking?.(roomId, botId)?.catch?.(() => {})
-    if (!isCurrent() || abortController.signal.aborted) return { status: 'stopped', text: '' }
+    let handedOff = false
+    try {
+      if (!recovery) await groupGoals()?.goalTaskWorking?.(roomId, botId)?.catch?.(() => {})
+      if (!isCurrent() || abortController.signal.aborted) return { status: 'stopped', text: '' }
 
-    const mediaParts = Array.isArray(contentParts) ? contentParts.filter(p => p && typeof p === 'object') : []
-    const nonImageParts = mediaParts.filter(p => p.type !== 'image')
-    const hasImageMedia = mediaParts.some(p => p.type === 'image')
-    const attachmentNames = normalizeRoomFiles(files).map(f => f.name).filter(Boolean)
-    const fallbackNote = attachmentNames.length > 0
-      ? `\n\n[User attached file(s)/image(s): ${attachmentNames.join(', ')}]`
-      : '\n\n[User attached image/file omitted for text-only model compatibility.]'
-    const fallbackText = `${promptText}${fallbackNote}`
+      const mediaParts = Array.isArray(contentParts) ? contentParts.filter(p => p && typeof p === 'object') : []
+      const nonImageParts = mediaParts.filter(p => p.type !== 'image')
+      const hasImageMedia = mediaParts.some(p => p.type === 'image')
+      const attachmentNames = normalizeRoomFiles(files).map(f => f.name).filter(Boolean)
+      const fallbackNote = attachmentNames.length > 0
+        ? `\n\n[User attached file(s)/image(s): ${attachmentNames.join(', ')}]`
+        : '\n\n[User attached image/file omitted for text-only model compatibility.]'
+      const fallbackText = `${promptText}${fallbackNote}`
 
-    let initialMediaMode = mediaParts.length > 0 ? 'all' : 'none'
-    if (hasImageMedia) {
-      // An ordered post also holds the room queue until this preparation
-      // returns. A model catalog lookup may outlive a successful stop.
-      const { signal } = abortController
-      const interrupted = Promise.withResolvers()
-      signal.addEventListener('abort', interrupted.resolve, { once: true })
-      let supportsImages
-      try {
-        supportsImages = await Promise.race([
-          runtimeConfig?.sessionSupportsImages?.(activeMemberSessionId, bot.model).catch?.(() => undefined),
-          interrupted.promise,
-        ])
-      } finally {
-        signal.removeEventListener('abort', interrupted.resolve)
-      }
-      if (supportsImages === false) {
-        initialMediaMode = nonImageParts.length > 0 ? 'non-image' : 'none'
-        turnState.mediaFallbackTried = nonImageParts.length === 0
-      }
-    }
-
-    if (!isCurrent() || abortController.signal.aborted) return { status: 'stopped', text: '' }
-    let settleTurnPromise
-    const settledPromise = new Promise((resolve) => {
-      settleTurnPromise = resolve
-    })
-
-    turnState.completion = settledPromise
-    let dispatchMemberPrompt
-
-    const retryTextOnlyFallback = async () => {
-      turnState.mediaFallbackTried = true
-      const poisonedSid = activeMemberSessionId
-      sessionWaiters.delete(poisonedSid)
-      const freshRoom = findRoom(getState(), roomId) ?? latestRoomSnap
-      const nextSid = await ensureMemberSession(freshRoom, bot, { forceRotateFrom: poisonedSid })
-      if (!isCurrent() || turnState.settled || abortController.signal.aborted) return
-      activeMemberSessionId = nextSid
-      turnState.sessionId = nextSid
-      deliveryKey += '-fallback'
-      if (workId) coordDb().recordDirectDeliveryAttempt({ workId, idempotencyKey: deliveryKey, sessionId: nextSid })
-      dispatchMemberPrompt({ mediaMode: 'none', targetSessionId: nextSid, reqKey: deliveryKey })
-    }
-
-    // Bound both a silent producer and the gap between job/settled and
-    // delivery of its notice. A slow answer is subject only to the total cap.
-    let jobTimer
-    let jobDeadline
-    const clearJobTimer = () => clearTimeout(jobTimer)
-    if (jobLimits) abortController.signal.addEventListener('abort', clearJobTimer, { once: true })
-    const waitForJob = deadline => {
-      if (jobDeadline === deadline) return
-      clearJobTimer()
-      jobDeadline = deadline
-      const expire = () => {
-        if (!runtime.disposed && !turnState.settled && sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) {
-          return finalizeTurn({ status: 'stopped', stoppedByJob: true, error: 'Background job reply timed out' })
+      let initialMediaMode = mediaParts.length > 0 ? 'all' : 'none'
+      if (hasImageMedia) {
+        // An ordered post also holds the room queue until this preparation
+        // returns. A model catalog lookup may outlive a successful stop.
+        const { signal } = abortController
+        const interrupted = Promise.withResolvers()
+        signal.addEventListener('abort', interrupted.resolve, { once: true })
+        let supportsImages
+        try {
+          supportsImages = await Promise.race([
+            Promise.resolve().then(() => runtimeConfig?.sessionSupportsImages?.(activeMemberSessionId, bot.model)).catch(() => undefined),
+            interrupted.promise,
+          ])
+        } finally {
+          signal.removeEventListener('abort', interrupted.resolve)
+        }
+        if (supportsImages === false) {
+          initialMediaMode = nonImageParts.length > 0 ? 'non-image' : 'none'
+          turnState.mediaFallbackTried = nonImageParts.length === 0
         }
       }
-      const remaining = deadline - Date.now()
-      if (remaining <= 0) return expire()
-      jobTimer = setTimeout(expire, remaining)
-      jobTimer.unref?.()
-    }
 
-    const replyKey = () => digest(['room-reply', workId, deliveryKey])
-    const logReply = (entry, stoppedByRequest = false) => mutateRoom(roomId, async target => {
-      if (!isCurrent() && !stoppedByRequest) return { __skipSave: true }
-      const postKey = replyKey()
-      const existing = ledger?.findByPostKey(groupBook(roomId), postKey)
-      if (existing && existing.seq > (target.seq ?? 0)) await reconcileLedger(target)
-      return existing ?? appendRoomRow(target, {
-        ...entry, postKey, ...(forReport ? { replyForReportId: report.id } : {}),
+      if (!isCurrent() || abortController.signal.aborted) return { status: 'stopped', text: '' }
+      let dispatchMemberPrompt
+      let wakePending = false
+      let earlyResult
+
+      const retryTextOnlyFallback = async () => {
+        turnState.mediaFallbackTried = true
+        const poisonedSid = activeMemberSessionId
+        sessionWaiters.delete(poisonedSid)
+        const freshRoom = findRoom(getState(), roomId) ?? latestRoomSnap
+        const nextSid = await ensureMemberSession(freshRoom, bot, { forceRotateFrom: poisonedSid })
+        if (!isCurrent() || turnState.settled || abortController.signal.aborted) {
+          if (!turnState.settled) {
+            await finalizeTurn({ status: 'stopped', error: 'Stopped during media fallback', stoppedByRequest: true })
+          }
+          return
+        }
+        activeMemberSessionId = nextSid
+        turnState.sessionId = nextSid
+        deliveryKey += '-fallback'
+        turnState.deliveryKey = deliveryKey
+        if (workId) coordDb().recordDirectDeliveryAttempt({ workId, idempotencyKey: deliveryKey, sessionId: nextSid })
+        dispatchMemberPrompt({ mediaMode: 'none', targetSessionId: nextSid, reqKey: deliveryKey })
+      }
+
+      // Bound both a silent producer and the gap between job/settled and
+      // delivery of its notice. A slow answer is subject only to the total cap.
+      let jobDeadline
+      if (jobLimits) abortController.signal.addEventListener('abort', clearJobTimer, { once: true })
+      const waitForJob = deadline => {
+        if (jobDeadline === deadline) return
+        clearJobTimer()
+        jobDeadline = deadline
+        const expire = () => {
+          if (!runtime.disposed && !turnState.settled && sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) {
+            return finalizeTurn({ status: 'stopped', stoppedByJob: true, error: 'Background job reply timed out' })
+          }
+        }
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) return expire()
+        jobTimer = setTimeout(expire, remaining)
+        jobTimer.unref?.()
+      }
+
+      const replyKey = () => digest(['room-reply', workId, deliveryKey])
+      const logReply = (entry, stoppedByRequest = false) => mutateRoom(roomId, async target => {
+        if (!isCurrent() && !stoppedByRequest) return { __skipSave: true }
+        const postKey = replyKey()
+        const existing = ledger?.findByPostKey(groupBook(roomId), postKey)
+        if (existing && existing.seq > (target.seq ?? 0)) await reconcileLedger(target)
+        return existing ?? appendRoomRow(target, {
+          ...entry, postKey, ...(forReport ? { replyForReportId: report.id } : {}),
+        })
       })
-    })
 
-    const commitTurn = async ({ status = 'done', text = '', error, stoppedByRequest = false, stoppedByJob = false } = {}) => {
-      if (turnState.settled || runtime.disposed) return
-      if (!isCurrent() && status !== 'stopped') {
-        status = 'stopped'
-        text = ''
-      }
-      if (status === 'failed' && mediaParts.length > 0 && !turnState.mediaFallbackTried && isUnsupportedMediaError(error)) {
-        await retryTextOnlyFallback()
-        return
-      }
-      clearJobTimer()
-      turnState.settled = true
-      if (activeSpeakers.get(activeKey) === turnState) activeSpeakers.delete(activeKey)
-      if (sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) sessionWaiters.delete(activeMemberSessionId)
+      const commitTurn = async ({ status = 'done', text = '', error, stoppedByRequest = false, stoppedByJob = false } = {}) => {
+        if (turnState.settled || runtime.disposed) return
+        if (!isCurrent() && status !== 'stopped') {
+          status = 'stopped'
+          text = ''
+        }
+        if (status === 'failed' && mediaParts.length > 0 && !turnState.mediaFallbackTried && isUnsupportedMediaError(error)) {
+          await retryTextOnlyFallback()
+          return
+        }
+        clearJobTimer()
+        turnState.settled = true
+        stoppedRoomTurns.delete(deliveryKey)
+        if (activeSpeakers.get(activeKey) === turnState) activeSpeakers.delete(activeKey)
+        if (sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) sessionWaiters.delete(activeMemberSessionId)
 
       const parsed = parseBotText(text)
       const currentRoom = findRoom(getState(), roomId)
@@ -642,6 +723,7 @@ export function createGroupTurns({
     const holdTurn = () => {
       clearJobTimer()
       turnState.settled = true
+      stoppedRoomTurns.delete(deliveryKey)
       if (activeSpeakers.get(activeKey) === turnState) activeSpeakers.delete(activeKey)
       if (sessionWaiters.get(activeMemberSessionId)?.workId === workId) sessionWaiters.delete(activeMemberSessionId)
       settleTurnPromise({ status: 'needs_verification', workId, callId })
@@ -650,8 +732,6 @@ export function createGroupTurns({
 
     // The driver may finish synchronously while the wake's flush is still
     // pending. A live result cannot replace that durability confirmation.
-    let wakePending = false
-    let earlyResult
     const finalizeTurn = async result => {
       if (wakePending && !result.stoppedByRequest) {
         earlyResult ??= result
@@ -709,6 +789,7 @@ export function createGroupTurns({
         waitForJob,
         bound: false,
         chunks: [],
+        isMoving: () => wakePending,
         wake: recovery ? () => roomProbes(roomId, wake) : wake,
         hold: holdTurn,
         settle: finalizeTurn,
@@ -817,11 +898,42 @@ export function createGroupTurns({
         return roomProbes(roomId, checkTurn)
       }
       await checkTurn()
+      handedOff = true
       return { status: turnState.settled ? coordDb().getWork(workId).status : 'running' }
     }
     dispatchMemberPrompt({ mediaMode: initialMediaMode, targetSessionId: activeMemberSessionId, reqKey: deliveryKey })
 
-    return settledPromise
+    handedOff = true
+    return await settledPromise
+    } finally {
+      if (!handedOff && !turnState.settled) {
+        clearJobTimer()
+        turnState.settled = true
+        stoppedRoomTurns.delete(deliveryKey)
+        if (activeSpeakers.get(activeKey) === turnState) activeSpeakers.delete(activeKey)
+        if (sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) sessionWaiters.delete(activeMemberSessionId)
+        const stopped = !isCurrent() || abortController.signal.aborted
+        if (workId && writableCoordDb()) {
+          const db = coordDb()
+          const currentWork = db.getWork(workId)
+          if (currentWork && !TERMINAL_STATUSES.has(currentWork.status)) {
+            if (stopped) {
+              const res = db.stopWork(workId, { reason: 'Group member stopped', by: 'user' })
+              for (const pId of res?.wokenParents ?? []) {
+                const pw = db.getWork(pId)
+                if (pw?.kind === 'room_work' && pw.originKind === 'group') void scheduleGroupParentWake(pId)
+                else void scheduler?.kickScheduler?.({ workId: pId })
+              }
+            } else {
+              suspendDelivery(workId)
+            }
+          }
+        }
+        emitRoomEvent({ type: 'room-speaker', roomId, botId, status: stopped ? 'stopped' : 'failed', callId, workId })
+        void roomReports()?.settleRoomReports?.(roomId)?.catch?.(err => warn('omnimux-bots: settling room reports failed', err))
+        settleTurnPromise({ status: stopped ? 'stopped' : 'failed', text: '', workId, callId })
+      }
+    }
   }
 
   // Only calls created with the atomic attempt marker can prove no handoff
@@ -953,6 +1065,7 @@ export function createGroupTurns({
     offTurnEvents,
     offClaim,
     offIdle,
+    offDiscarded,
     runMemberTurn,
     failUnsentCall,
     scheduleGroupParentWake,

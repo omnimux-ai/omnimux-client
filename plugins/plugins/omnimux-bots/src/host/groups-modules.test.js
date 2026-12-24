@@ -40,6 +40,7 @@ const EXPECTED_SERVICE_KEYS = [
   'readRelayReceipt',
   'readRoomHistory',
   'recheckRoomWork',
+  'resolveGroupSession',
   'roomBySessionId',
   'roomRowsView',
   'roomSessionForMemberSession',
@@ -198,4 +199,155 @@ test('groups-tools wires 5 single-source group tools with role gating and confir
 
   for (const off of disposers) off()
   assert.equal(registered.size, 0)
+})
+
+test('resolveGroupSession and roomSessionForMemberSession map own sessions, archived parts, member sessions, and segments while keeping roomBySessionId strict', () => {
+  const stateObj = {
+    bots: {
+      a: { id: 'a', name: 'Alpha', sessionId: 'bot-a-chat' },
+      b: { id: 'b', name: 'Beta', sessionId: 'bot-b-chat' },
+    },
+    rooms: {
+      'r-1': {
+        id: 'r-1',
+        name: 'Crew',
+        members: ['a', 'b'],
+        sessionId: 'room-1-p2',
+        parts: [{ sessionId: 'room-1-old', endedAt: 10 }],
+        sessions: { a: 'gs-a', b: 'gs-b' },
+        segments: { a: [{ sessionId: 'gs-a-old', endedAt: 20 }] },
+      },
+    },
+  }
+
+  const validators = groupHelpers.createGroupValidators({
+    ctx: {},
+    getState: () => stateObj,
+  })
+
+  // roomBySessionId stays strict to the current relay session (for roomRelay pre-step guard).
+  assert.equal(validators.roomBySessionId('room-1-p2')?.id, 'r-1')
+  assert.equal(validators.roomBySessionId('room-1-old'), undefined)
+  assert.equal(validators.roomBySessionId('gs-a'), undefined)
+
+  // roomSessionForMemberSession resolves own session, archived parts, member sessions, and segments.
+  assert.equal(validators.roomSessionForMemberSession('room-1-p2'), 'room-1-p2')
+  assert.equal(validators.roomSessionForMemberSession('room-1-old'), 'room-1-p2')
+  assert.equal(validators.roomSessionForMemberSession('gs-a'), 'room-1-p2')
+  assert.equal(validators.roomSessionForMemberSession('gs-a-old'), 'room-1-p2')
+  assert.equal(validators.roomSessionForMemberSession('bot-a-chat'), undefined)
+
+  // resolveGroupSession maps every room-owned session and archived part/segment accurately.
+  assert.deepEqual(validators.resolveGroupSession('room-1-p2'), {
+    sessionId: 'room-1-p2',
+    botId: null,
+    roomId: 'r-1',
+    roomName: 'Crew',
+    roomSessionId: 'room-1-p2',
+  })
+  assert.deepEqual(validators.resolveGroupSession('room-1-old'), {
+    sessionId: 'room-1-old',
+    botId: null,
+    roomId: 'r-1',
+    roomName: 'Crew',
+    roomSessionId: 'room-1-p2',
+  })
+  assert.deepEqual(validators.resolveGroupSession('gs-a'), {
+    sessionId: 'gs-a',
+    botId: 'a',
+    roomId: 'r-1',
+    roomName: 'Crew',
+    roomSessionId: 'room-1-p2',
+  })
+  assert.deepEqual(validators.resolveGroupSession('gs-a-old'), {
+    sessionId: 'gs-a-old',
+    botId: 'a',
+    roomId: 'r-1',
+    roomName: 'Crew',
+    roomSessionId: 'room-1-p2',
+  })
+  assert.deepEqual(validators.resolveGroupSession('r-1'), {
+    sessionId: 'r-1',
+    botId: null,
+    roomId: 'r-1',
+    roomName: 'Crew',
+    roomSessionId: 'room-1-p2',
+  })
+  assert.equal(validators.resolveGroupSession('bot-a-chat'), undefined)
+  assert.equal(validators.resolveGroupSession('nope'), undefined)
+})
+
+test('buildMemberPrompt incremental WeakMap cache slices trailing rows before next openingPost across appends and fallback arrays', () => {
+  const history = []
+  for (let seq = 1; seq <= 80; seq += 1) {
+    history.push({
+      seq,
+      from: seq === 10 || seq === 60 ? 'user' : 'a',
+      fromName: seq === 10 || seq === 60 ? 'User' : 'Alpha',
+      text: `msg-${seq}`,
+      ...(seq === 10 || seq === 60 ? { openingPost: true } : {}),
+    })
+  }
+  const stateObj = {
+    bots: {
+      a: { id: 'a', name: 'Alpha' },
+      b: { id: 'b', name: 'Beta' },
+    },
+    rooms: {
+      'r-hist': {
+        id: 'r-hist',
+        name: 'History',
+        members: ['a', 'b'],
+        seen: { b: 10 },
+        seq: 80,
+        log: history,
+      },
+    },
+  }
+  const validators = groupHelpers.createGroupValidators({
+    ctx: {},
+    getState: () => stateObj,
+    ledger: { records: () => history },
+  })
+
+  // Bounded by next openingPost (seq 60) and trailing 30 rows before it (30..59).
+  const first = validators.buildMemberPrompt(stateObj.rooms['r-hist'], stateObj.bots.b, {
+    triggerText: 'respond',
+    throughSeq: 10,
+  })
+  assert.equal(first.latestSeq, 59)
+  assert.match(first.text, /\[#30 Alpha\]: msg-30/)
+  assert.match(first.text, /\[#59 Alpha\]: msg-59/)
+  assert.doesNotMatch(first.text, /\[#60 /)
+
+  // Append more rows after seq 80 and query without throughSeq -> incremental cache resumes.
+  history.push({ seq: 81, from: 'a', fromName: 'Alpha', text: 'msg-81' })
+  stateObj.rooms['r-hist'].seen.b = 78
+  const second = validators.buildMemberPrompt(stateObj.rooms['r-hist'], stateObj.bots.b, {
+    triggerText: 'latest',
+  })
+  assert.equal(second.latestSeq, 81)
+  assert.match(second.text, /\[#79 Alpha\]: msg-79/)
+  assert.match(second.text, /\[#81 Alpha\]: msg-81/)
+  assert.doesNotMatch(second.text, /\[#78 /)
+
+  // Non-monotonic fallback still works cleanly.
+  const unsorted = [
+    { seq: 5, from: 'a', fromName: 'Alpha', text: 'five' },
+    { seq: 3, from: 'a', fromName: 'Alpha', text: 'three' },
+    { seq: 8, from: 'user', fromName: 'User', text: 'eight', openingPost: true },
+  ]
+  const fallbackValidators = groupHelpers.createGroupValidators({
+    ctx: {},
+    getState: () => stateObj,
+    ledger: { records: () => unsorted },
+  })
+  stateObj.rooms['r-hist'].seen.b = 2
+  const fallback = fallbackValidators.buildMemberPrompt(stateObj.rooms['r-hist'], stateObj.bots.b, {
+    triggerText: 'check',
+    throughSeq: 2,
+  })
+  assert.match(fallback.text, /\[#5 Alpha\]: five/)
+  assert.match(fallback.text, /\[#3 Alpha\]: three/)
+  assert.doesNotMatch(fallback.text, /\[#8 /)
 })

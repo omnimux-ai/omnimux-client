@@ -14,10 +14,16 @@ import { MCP_SERVER_NAME, bareToolName, signInFor } from './engines.js'
 
 const DEFAULT_CONTEXT_WINDOW = 200_000
 const APPROVAL_TOOL_NAME = 'omnimux_bot_approve_cli_action'
+const IDLE_CLOSE_MS = 10 * 60_000
+const IDLE_SESSION_CLOSE_MS = 45 * 60_000
 const QUOTA_RE = /usage limit|rate limit|quota exceeded|too many requests|credit balance|billing|insufficient quota|\b429\b/i
 const CONTEXT_WINDOW_RE = /context window|prompt is too long|maximum context length|token limit exceeded|context_length_exceeded/i
 const SIGNIN_RE = /not logged in|not signed in|login required|unauthorized|authentication required|invalid api key|missing api key/i
 const SESSION_LOST_RE = /no conversation found|session not found|thread not found|session expired/i
+
+function hasUnackedCancel(live) {
+  return Boolean(live?.handle && live.engine?.hasPendingCancel?.(live.handle) === true)
+}
 
 function debug(msg, err) {
   if (process.env.OMNIMUX_DEBUG_LOCAL_AGENTS) {
@@ -232,6 +238,79 @@ export function createLocalAgentAdapter(deps = {}) {
   const sharedEngines = new Map() // route -> ClaudeEngine | AcpEngine (Codex always per-session!)
   const liveSessions = new Map()  // dshSessionId -> LiveSessionState
   const ephemeralCodex = new Set()
+  const approvalDecisions = new Map() // dshSessionId -> Map<callId, 'allow' | 'deny'>
+  const idleCloseMs = deps.idleCloseMs ?? IDLE_CLOSE_MS
+  const idleSessionCloseMs = deps.idleSessionCloseMs ?? deps.idleCloseMs ?? IDLE_SESSION_CLOSE_MS
+  const setClockTimeout = deps.setTimeout ?? setTimeout
+  const clearClockTimeout = deps.clearTimeout ?? clearTimeout
+  const platform = deps.platform ?? process.platform
+
+  function recordApprovalDecision(sessionId, callId, decision) {
+    if (!sessionId || !callId) return
+    const key = String(sessionId)
+    let sessionDecisions = approvalDecisions.get(key)
+    if (!sessionDecisions) {
+      sessionDecisions = new Map()
+      approvalDecisions.set(key, sessionDecisions)
+    }
+    sessionDecisions.set(String(callId), decision === 'allow' ? 'allow' : 'deny')
+  }
+
+  function approvalEvidence(sessionId, callId) {
+    if (!sessionId || !callId) return undefined
+    return approvalDecisions.get(String(sessionId))?.get(String(callId))
+  }
+
+  function gateLoopbackCalls(live, reason) {
+    live?.mcp?.closeAdmission?.(reason)
+  }
+
+  function openLoopbackCalls(live) {
+    live?.mcp?.openAdmission?.()
+  }
+
+  function loopbackGateError(live, epoch) {
+    return live?.mcp?.admissionError?.(epoch)
+  }
+
+  function engineInUse(engine, exceptLive) {
+    if (!engine) return false
+    for (const other of liveSessions.values()) {
+      if (other !== exceptLive && !other.dead && other.engine === engine) return true
+    }
+    return false
+  }
+
+  function attachIdleScheduler(live) {
+    let timer
+    const scheduleIdle = () => {
+      clearClockTimeout(timer)
+      timer = undefined
+      if (live.dead) return
+      const deadlineMs = !live.turnInFlight && !hasUnackedCancel(live)
+        ? idleSessionCloseMs
+        : idleCloseMs
+      if (!(deadlineMs > 0)) return
+      timer = setClockTimeout(() => {
+        timer = undefined
+        if (live.dead) return
+        if (live.turnInFlight) {
+          scheduleIdle()
+          return
+        }
+        closeLiveSession(live)
+        if (liveSessions.get(live.dshSessionId) === live) {
+          liveSessions.delete(live.dshSessionId)
+        }
+      }, deadlineMs)
+      timer.unref?.()
+    }
+    live.clearIdle = () => {
+      clearClockTimeout(timer)
+      timer = undefined
+    }
+    live.scheduleIdle = scheduleIdle
+  }
 
   function getEngineDeps() {
     return {
@@ -327,18 +406,43 @@ export function createLocalAgentAdapter(deps = {}) {
     live.turnInFlight = false
   }
 
-  function closeLiveSession(live) {
-    if (!live) return
-    settlePendingWaitersFailClosed(live, 'Local CLI session closed.')
-    try { live.handle?.close?.() } catch (err) { debug('handle close skipped', err) }
-    try { live.mcp?.close?.() } catch (err) { debug('mcp close skipped', err) }
-    if (live.codexEngine) {
-      try { live.codexEngine.dispose() } catch (err) { debug('codex dispose skipped', err) }
-      ephemeralCodex.delete(live.codexEngine)
-      live.codexEngine = undefined
+  function closeLiveSession(live, { releaseMcp = true } = {}) {
+    if (!live || live.closing) return
+    live.closing = true
+    try {
+      live.dead = true
+      live.clearIdle?.()
+      gateLoopbackCalls(live, 'Local CLI session closed.')
+      settlePendingWaitersFailClosed(live, 'Local CLI session closed.')
+      approvalDecisions.delete(live.dshSessionId)
+      try { live.handle?.close?.() } catch (err) { debug('handle close skipped', err) }
+      if (live.mcp) {
+        if (releaseMcp) {
+          try { live.mcp.close?.() } catch (err) { debug('mcp close skipped', err) }
+          live.mcp = undefined
+        } else {
+          try { live.mcp.detach?.() } catch (err) { debug('mcp detach skipped', err) }
+        }
+      }
+      if (live.codexEngine) {
+        try { live.codexEngine.dispose() } catch (err) { debug('codex dispose skipped', err) }
+        ephemeralCodex.delete(live.codexEngine)
+        live.codexEngine = undefined
+      }
+      if (live.engine && !engineInUse(live.engine, live)) {
+        if (live.kind === 'acp' && live.spec?.cwdPerProcess === true && typeof live.engine.dispose === 'function') {
+          const currentShared = sharedEngines.get(live.route)
+          if (currentShared === live.engine) {
+            sharedEngines.delete(live.route)
+          }
+          try { live.engine.dispose() } catch (err) { debug('acp engine dispose skipped', err) }
+        }
+      }
+      live.engine = undefined
+      live.handle = undefined
+    } finally {
+      live.closing = false
     }
-    live.handle = undefined
-    live.mcp = undefined
   }
 
   function buildTurnText({ messages, nonSystem, firstTurn, resumed, sentCount, systemText, pendingContext, includeSystemInPrompt }) {
@@ -428,15 +532,19 @@ export function createLocalAgentAdapter(deps = {}) {
       const awaited = await raceNextWithAbort(live.handle.queue, signal)
       if (awaited.aborted) {
         yield* flushOpenBlock()
+        gateLoopbackCalls(live, 'Turn aborted.')
+        approvalDecisions.delete(live.dshSessionId)
         try { await live.handle?.cancel?.() } catch (err) { debug('cancel on abort failed', err) }
         settlePendingWaitersFailClosed(live, 'Turn aborted.')
         rollbackIfPreAnswer()
+        live.scheduleIdle?.()
         yield { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'Turn aborted.' } } }
         return
       }
       const ev = awaited.value
       if (!ev) continue
       live.lastActivityAt = Date.now()
+      live.scheduleIdle?.()
 
       if (ev.type === 'init') {
         if (ev.sessionId) {
@@ -553,6 +661,7 @@ export function createLocalAgentAdapter(deps = {}) {
       if (ev.type === 'done') {
         yield* flushOpenBlock()
         live.turnInFlight = false
+        live.scheduleIdle?.()
         if (emitUsage && usageAcc) yield { type: 'usage', usage: usageAcc }
         yield { type: 'finish', reason: { kind: 'stop' } }
         return
@@ -563,12 +672,14 @@ export function createLocalAgentAdapter(deps = {}) {
         live.turnInFlight = false
         settlePendingWaitersFailClosed(live, ev.message ?? 'Local CLI error')
         rollbackIfPreAnswer()
-        const signInHint = signInFor(live.spec, live.profile)
+        const signInHint = signInFor(live.spec, live.executable, { platform })
         const failure = ev.resumeMissing
           ? { code: 'LOCAL_AGENT_SESSION_LOST', message: ev.message || 'Local CLI session could not resume.' }
           : normalizeFailure(ev, signInHint)
         if (failure.code === 'LOCAL_AGENT_SESSION_LOST') {
           closeLiveSession(live)
+        } else {
+          live.scheduleIdle?.()
         }
         yield { type: 'finish', reason: { kind: 'error', failure } }
         return
@@ -725,7 +836,7 @@ export function createLocalAgentAdapter(deps = {}) {
 
     async *stream(options) {
       const meta = resolveRouteMeta?.(options?.provider)
-      const signInCmd = signInFor(meta?.spec, meta?.profile)
+      const signInCmd = signInFor(meta?.spec, meta?.executable, { platform })
       if (!meta || !meta.executable) {
         const name = meta?.spec?.name ?? options?.provider ?? 'Local CLI'
         yield {
@@ -779,9 +890,11 @@ export function createLocalAgentAdapter(deps = {}) {
           profile: meta.profile,
           cwd: resolveCwdForSession?.(sessionId) ?? process.cwd(),
           cliSessionId: undefined,
+          engine: undefined,
           handle: undefined,
           codexEngine: undefined,
           mcp: undefined,
+          dead: false,
           pendingWaiters: new Map(),
           sentCount: 0,
           promptHash: undefined,
@@ -792,6 +905,7 @@ export function createLocalAgentAdapter(deps = {}) {
           resumeChecked: false,
           contextState: { used: undefined, size: undefined, compactions: 0, stale: false },
         }
+        attachIdleScheduler(live)
         liveSessions.set(sessionId, live)
       }
       live.latestTools = options.tools
@@ -806,6 +920,7 @@ export function createLocalAgentAdapter(deps = {}) {
 
       let settledAnyTool = false
       if (live.pendingWaiters.size > 0) {
+        const sessionDecisions = approvalDecisions.get(sessionId)
         for (const tMsg of trailingTools) {
           const callId = tMsg.toolCallId ?? tMsg.source?.callId
           if (!callId || !live.pendingWaiters.has(callId)) continue
@@ -816,8 +931,11 @@ export function createLocalAgentAdapter(deps = {}) {
           if (waiter.kind === 'mcp') {
             waiter.resolve({ text: toolText, isError: tMsg.isError === true })
           } else if (waiter.kind === 'permission') {
+            const evidence = sessionDecisions?.get(callId)
+            sessionDecisions?.delete(callId)
             const approved = tMsg.isError !== true
               && strictAllowDecision(toolText)
+              && (evidence === undefined || evidence === 'allow')
               && (!waiter.changes || !isReadOnlySession?.(sessionId))
             waiter.reply(approved ? waiter.allowOnceOptionId : (waiter.denyOptionId ?? null))
           }
@@ -850,31 +968,40 @@ export function createLocalAgentAdapter(deps = {}) {
           const firstOpen = !live.handle
 
           if (firstOpen) {
+            live.dead = false
             const persisted = getPersistedCliSession?.(sessionId)
             const persistedCliId = persisted && persisted.route === options.provider ? persisted.cliSessionId : undefined
             const mcpTools = allowedMcpTools(live)
             if (mcpTools.length > 0 || typeof toolsForSession === 'function') {
-              live.mcp = new LoopbackMcp(
-                () => allowedMcpTools(live),
-                ({ name, arguments: toolArgs }) => {
-                  const list = allowedMcpTools(live)
-                  const bare = bareToolName(name)
-                  const matched = list.find(t => t.name === name || bareToolName(t.name) === bare)
-                  if (!matched || matched.name === APPROVAL_TOOL_NAME) {
-                    return Promise.resolve({ isError: true, text: `Tool "${String(name ?? '')}" is not available in this Bot session.` })
-                  }
-                  const callId = `omb_mcp_${randomUUID()}`
-                  return new Promise((resolveCall) => {
-                    live.pendingWaiters.set(callId, { kind: 'mcp', resolve: resolveCall })
-                    live.handle?.queue?.push({ type: 'mcp_call', callId, name: matched.name, arguments: toolArgs ?? {} })
-                  })
-                },
-                { serverName: MCP_SERVER_NAME },
-              )
-              await live.mcp.listen()
+              const handleMcpCall = ({ name, arguments: toolArgs, admissionEpoch }) => {
+                const gated = loopbackGateError(live, admissionEpoch)
+                if (gated !== undefined) return Promise.resolve(gated)
+                const list = allowedMcpTools(live)
+                const bare = bareToolName(name)
+                const matched = list.find(t => t.name === name || bareToolName(t.name) === bare)
+                if (!matched || matched.name === APPROVAL_TOOL_NAME) {
+                  return Promise.resolve({ isError: true, text: `Tool "${String(name ?? '')}" is not available in this Bot session.` })
+                }
+                const callId = `omb_mcp_${randomUUID()}`
+                return new Promise((resolveCall) => {
+                  live.pendingWaiters.set(callId, { kind: 'mcp', resolve: resolveCall })
+                  live.handle?.queue?.push({ type: 'mcp_call', callId, name: matched.name, arguments: toolArgs ?? {} })
+                })
+              }
+              if (live.mcp && !live.mcp.closed) {
+                live.mcp.rebind(() => allowedMcpTools(live), handleMcpCall)
+              } else {
+                live.mcp = new LoopbackMcp(
+                  () => allowedMcpTools(live),
+                  handleMcpCall,
+                  { serverName: MCP_SERVER_NAME },
+                )
+                await live.mcp.listen()
+              }
             }
 
             const engine = getOrCreateRouteEngine(meta)
+            live.engine = engine
             if (meta.spec.kind === 'codex') live.codexEngine = engine
 
             const mcpCreds = live.mcp ? { url: live.mcp.url, token: live.mcp.token } : undefined
@@ -907,6 +1034,7 @@ export function createLocalAgentAdapter(deps = {}) {
                 effort: options.reasoningEffort,
                 mode,
                 requiredPreset: mode === 'read-only' ? 'read-only' : undefined,
+                ...(options?.signal ? { signal: options.signal } : {}),
                 ...(persistedCliId ? { resumeId: persistedCliId, resumeOnly: true } : {}),
                 mcp: mcpCreds,
                 extraEnv,
@@ -914,6 +1042,7 @@ export function createLocalAgentAdapter(deps = {}) {
               live.cliSessionId = live.handle.id
               await savePersistedCliSession?.(sessionId, { route: live.route, kind: 'acp', cliSessionId: live.cliSessionId })
             }
+            live.scheduleIdle?.()
           }
 
           let includeSystemInPrompt = false
@@ -963,20 +1092,20 @@ export function createLocalAgentAdapter(deps = {}) {
               }
               return
             }
-            live.handle.send(bodyText, images)
+            live.handle.send(bodyText, images, { onBeforeSend: () => openLoopbackCalls(live) })
           } else if (live.kind === 'codex') {
             const input = [
               { type: 'text', text: bodyText },
               ...images.map(img => ({ type: 'image', url: `data:${img.mimeType};base64,${img.data}` })),
             ]
-            await live.handle.send(input, { effort: options.reasoningEffort })
+            await live.handle.send(input, { effort: options.reasoningEffort, onBeforeSend: () => openLoopbackCalls(live) })
           } else {
             const blocks = [
               { type: 'text', text: bodyText },
               ...images.map(img => ({ type: 'image', mimeType: img.mimeType, data: img.data })),
             ]
             // Intentionally kick off `session/prompt` without awaiting completion before consuming events
-            void live.handle.send(blocks)
+            void live.handle.send(blocks, { onBeforeSend: () => openLoopbackCalls(live) })
           }
         }
 
@@ -1000,10 +1129,13 @@ export function createLocalAgentAdapter(deps = {}) {
       const route = opts.route
       const meta = resolveRouteMeta?.(route)
       const cwd = opts.cwd ?? resolveCwdForSession?.(opts.sessionId ?? sessionOrBot) ?? process.cwd()
+      const effectivePrompt = typeof opts.promptForRoute === 'function'
+        ? opts.promptForRoute(route)
+        : opts.prompt
       const res = await runOneShotAsk(meta, {
         cwd,
         system: opts.system,
-        prompt: opts.prompt,
+        prompt: effectivePrompt,
         mode: 'read-only',
         signal: opts.signal,
       })
@@ -1084,6 +1216,14 @@ export function createLocalAgentAdapter(deps = {}) {
         lastActivityAt: live.lastActivityAt ?? 0,
       }
     },
+
+    hasWarmSession(sessionId) {
+      const live = liveSessions.get(String(sessionId))
+      return Boolean(live && !live.dead && live.handle && !live.handle.closed && !hasUnackedCancel(live))
+    },
+
+    recordApprovalDecision,
+    approvalEvidence,
 
     forgetSession(sessionId) {
       const live = liveSessions.get(sessionId)

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { serviceOf } from './delivery.js'
 import { BotError } from './state.js'
 
 const OUTCOMES = Object.freeze({
@@ -8,6 +9,7 @@ const OUTCOMES = Object.freeze({
   rejected: 'rejected',
 })
 const TERMINAL_WORK_STATUSES = new Set(['done', 'failed', 'stopped'])
+const own = (table, key) => (table != null && typeof table === 'object' && Object.hasOwn(table, key) ? table[key] : undefined)
 
 function cleanDisplayReason(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
@@ -30,6 +32,7 @@ const sessionOf = agent => agent?.session?.id ?? agent?.id
 
 export function createApprovalsService(ctx, {
   ownerOf,
+  getState,
   getCoordDb,
   getReadOnly,
   isHiddenSession,
@@ -39,6 +42,12 @@ export function createApprovalsService(ctx, {
   warn = () => {},
 } = {}) {
   const pending = new Map()
+
+  const isSwitching = (sessionId) => {
+    if (typeof sessionId !== 'string' || sessionId === '') return false
+    if (ownerOf?.(sessionId)?.switching === true) return true
+    return own(getState?.()?.switching, sessionId) !== undefined
+  }
 
   const writableCoordDb = () => {
     const db = getCoordDb?.()
@@ -52,22 +61,71 @@ export function createApprovalsService(ctx, {
   function resolveOwner(agent) {
     const sessionId = sessionOf(agent)
     if (!sessionId) return undefined
-    const owner = ownerOf?.(sessionId)
-    if (!owner || owner.blocked || !owner.bot) return undefined
+    let ownerSessionId = sessionId
+    let owner = ownerOf?.(sessionId)
+    if (!owner && agent?.session?.header?.origin === 'subagent') {
+      const agentsSvc = serviceOf(ctx, 'agents')
+      const seen = new Set([sessionId])
+      let parentId = agent.session.header.parentSession
+      while (typeof parentId === 'string' && parentId !== '' && !seen.has(parentId) && seen.size < 16) {
+        seen.add(parentId)
+        const parentOwner = ownerOf?.(parentId)
+        if (parentOwner) {
+          owner = parentOwner
+          ownerSessionId = parentId
+          break
+        }
+        const parentAgent = agentsSvc?.get?.(parentId)
+        if (parentAgent?.session?.header?.origin !== 'subagent') break
+        parentId = parentAgent.session.header.parentSession
+      }
+    }
+    if (!owner || owner.blocked || owner.archived || owner.switching || isSwitching(sessionId) || isSwitching(ownerSessionId) || !owner.bot) {
+      return undefined
+    }
     const hidden = typeof isHiddenSession === 'function'
-      ? isHiddenSession(sessionId, owner)
+      ? isHiddenSession(ownerSessionId, owner)
       : Boolean((owner.task && !owner.foreground) || owner.groupMember)
     if (!hidden) return undefined
     return {
       sessionId,
+      ownerSessionId,
       botId: owner.bot.id,
       ...(owner.task ? { taskId: owner.task.id, taskTitle: owner.task.title } : {}),
       ...(owner.room ? { roomId: owner.room.id } : (owner.task?.roomId ? { roomId: owner.task.roomId } : {})),
     }
   }
 
+  function isActiveOwner(owner) {
+    if (!owner || owner.blocked || owner.archived || owner.switching || !owner.botId) return false
+    const sid = owner.ownerSessionId ?? owner.sessionId
+    if (typeof sid !== 'string' || sid === '' || isSwitching(owner.sessionId) || isSwitching(sid)) return false
+    if (typeof ownerOf !== 'function') return true
+    const current = ownerOf(sid)
+    if (!current || current.blocked || current.archived || current.switching || current.bot?.id !== owner.botId) {
+      return false
+    }
+    const curRoomId = current.room?.id ?? current.task?.roomId
+    if (curRoomId !== owner.roomId) return false
+    if (current.task?.id !== owner.taskId) return false
+    return true
+  }
+
+  function canNotifyRejection(sessionId, botId, taskId, roomId, { requireOwner = true } = {}) {
+    if (typeof sessionId !== 'string' || sessionId === '') return false
+    if (isSwitching(sessionId)) return false
+    if (typeof ownerOf !== 'function') return true
+    const current = ownerOf(sessionId)
+    if (!current) return !requireOwner
+    if (current.blocked || current.archived || current.switching) return false
+    if (botId !== undefined && current.bot?.id !== botId) return false
+    if (taskId !== undefined && current.task?.id !== taskId) return false
+    if (roomId !== undefined && (current.room?.id ?? current.task?.roomId) !== roomId) return false
+    return true
+  }
+
   function toView(entry) {
-    const { resolve: _r, cancel: _c, coordWait: _cw, isAborted: _a, ...rest } = entry
+    const { resolve: _r, cancel: _c, coordWait: _cw, isAborted: _a, ownerSessionId: _os, archived: _ar, ...rest } = entry
     return {
       ...rest,
       answerable: typeof entry.resolve === 'function',
@@ -75,18 +133,24 @@ export function createApprovalsService(ctx, {
   }
 
   function coordWorkOf(owner) {
+    if (!isActiveOwner(owner)) return undefined
     const db = writableCoordDb()
     if (!db) return undefined
     try {
       if (owner.taskId !== undefined) {
         const byTask = db.getWork(`task:${owner.taskId}`) ?? db.getWork(owner.taskId)
-        if (byTask && !TERMINAL_WORK_STATUSES.has(byTask.status)) return byTask
+        if (byTask && !TERMINAL_WORK_STATUSES.has(byTask.status) && byTask.botId === owner.botId) return byTask
       }
-      const bySid = db.getWorkBySessionId(owner.sessionId)
-      if (bySid && !TERMINAL_WORK_STATUSES.has(bySid.status)) return bySid
+      for (const sid of new Set([owner.sessionId, owner.ownerSessionId].filter(Boolean))) {
+        const bySid = db.getWorkBySessionId(sid)
+        if (bySid && !TERMINAL_WORK_STATUSES.has(bySid.status) && bySid.botId === owner.botId
+          && (owner.roomId === undefined || bySid.roomId === owner.roomId)) {
+          return bySid
+        }
+      }
       if (owner.roomId !== undefined && owner.botId !== undefined) {
         const byAddr = db.getWorkByLogicalAddress(`room:${owner.roomId}:${owner.botId}`)
-        if (byAddr && !TERMINAL_WORK_STATUSES.has(byAddr.status)) return byAddr
+        if (byAddr && !TERMINAL_WORK_STATUSES.has(byAddr.status) && byAddr.botId === owner.botId) return byAddr
       }
     } catch {}
     return undefined
@@ -178,6 +242,7 @@ export function createApprovalsService(ctx, {
       const entry = {
         id,
         sessionId: owner.sessionId,
+        ownerSessionId: owner.ownerSessionId,
         botId: owner.botId,
         ...(owner.taskId !== undefined ? { taskId: owner.taskId, ...(owner.taskTitle ? { taskTitle: owner.taskTitle } : {}) } : {}),
         ...(owner.roomId !== undefined ? { roomId: owner.roomId } : {}),
@@ -207,8 +272,12 @@ export function createApprovalsService(ctx, {
           })
           onStateChanged?.()
           resolve(outcome)
-          if (effectiveReason) {
-            onApprovalRejected?.({ approval: view, reason: effectiveReason })
+          if (effectiveReason && canNotifyRejection(entry.ownerSessionId ?? entry.sessionId, entry.botId, entry.taskId, entry.roomId, { requireOwner: true })) {
+            onApprovalRejected?.({
+              approval: view,
+              reason: effectiveReason,
+              ...(entry.ownerSessionId !== undefined ? { ownerSessionId: entry.ownerSessionId } : {}),
+            })
           }
           return true
         }
@@ -327,7 +396,7 @@ export function createApprovalsService(ctx, {
           ...(rejectionReason ? { rejectionReason } : {}),
         })
         onStateChanged?.()
-        if (rejectionReason) {
+        if (rejectionReason && canNotifyRejection(meta.sessionId, meta.botId, meta.taskId, meta.roomId, { requireOwner: false })) {
           onApprovalRejected?.({ approval: approvalView, reason: rejectionReason })
         }
         return {

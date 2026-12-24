@@ -232,6 +232,7 @@ export function createGroupTools({
       query: { type: 'string', description: 'Keyword query across the group ledger.' },
       limit: { type: 'integer', description: 'Maximum rows to return (default 40).' },
     },
+    isConcurrencySafe: () => true,
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],

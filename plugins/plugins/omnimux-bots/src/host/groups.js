@@ -60,6 +60,8 @@ export function createGroupsService(ctx, {
   const memberStops = new Map() // roomId or roomId:botId -> current stop record
   const roomSessionInflight = new Map() // roomId -> Promise
   const sessionWaiters = new Map() // sessionId -> { roomId, botId, workId, callId, chunks, settle }
+  const stoppedRoomTurns = new Set()
+  const cleanRoomViewCache = new Map()
   const wakingParents = new Set()
   let localLock = Promise.resolve()
   const runtime = {
@@ -220,6 +222,7 @@ export function createGroupsService(ctx, {
     resolveRoomTargetLocation,
     roomBySessionId,
     roomSessionForMemberSession,
+    resolveGroupSession,
     buildMemberPrompt,
   } = createGroupValidators({
     ctx,
@@ -275,6 +278,7 @@ export function createGroupsService(ctx, {
     offTurnEvents,
     offClaim,
     offIdle,
+    offDiscarded,
     runMemberTurn,
     failUnsentCall,
     scheduleGroupParentWake,
@@ -296,6 +300,7 @@ export function createGroupsService(ctx, {
     activeSpeakers,
     roomQueues,
     sessionWaiters,
+    stoppedRoomTurns,
     wakingParents,
     roomProbes,
     startupWakes,
@@ -335,6 +340,8 @@ export function createGroupsService(ctx, {
     runtime,
     activeSpeakers,
     sessionWaiters,
+    stoppedRoomTurns,
+    cleanRoomViewCache,
     roomProbes,
     startupWakes,
     groupTasks,
@@ -459,6 +466,7 @@ export function createGroupsService(ctx, {
     ensureRoomSession,
     roomBySessionId,
     roomSessionForMemberSession,
+    resolveGroupSession,
     callInGroup,
     stopRoomMember,
     stopRoomWork,
@@ -480,6 +488,7 @@ export function createGroupsService(ctx, {
       offTurnEvents()
       offClaim?.()
       offIdle?.()
+      offDiscarded?.()
       for (const active of activeSpeakers.values()) {
         active.abortController?.abort?.()
       }
@@ -489,6 +498,8 @@ export function createGroupsService(ctx, {
       memberReads.clear()
       activeSpeakers.clear()
       sessionWaiters.clear()
+      stoppedRoomTurns.clear()
+      cleanRoomViewCache.clear()
       for (const off of disposers.splice(0)) {
         try { off() } catch { /* ignore */ }
       }

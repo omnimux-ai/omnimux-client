@@ -299,7 +299,13 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
   const privateBadge = bot.private === true
     ? <Badge variant="warning" size="sm" className="omx-bot-private-badge">{t('privacyBadge')}</Badge>
     : null
-  const rowBadges = (mainBadge || privateBadge) ? <>{mainBadge}{privateBadge}</> : null
+  const roleLabel = typeof bot.role === 'string' ? bot.role.trim() : ''
+  const roleTag = roleLabel
+    ? <span className="omx-bot-role-tag" title={roleLabel}>{roleLabel}</span>
+    : null
+  const rowBadges = (mainBadge || privateBadge || roleTag)
+    ? <>{mainBadge}{privateBadge}{roleTag}</>
+    : null
 
   return <div data-row-kind="bot" data-bot-id={bot.id}>
     <div className="omx-bot-line">
@@ -493,7 +499,7 @@ export function BotTree({
   const attentionBtnRef = useRef(null)
   const botsScrollRef = useRef(null)
   const contentId = useId()
-  const { busy: cmdBusy, error: cmdError, dismissError, submit } = useBotCommand(run)
+  const { busy: cmdBusy, error: cmdError, errorDetails: cmdErrorDetails, dismissError, submit } = useBotCommand(run)
 
   const visibleBots = useMemo(
     () => bots.filter(bot => bot.sessionId && !bot.hidden),
@@ -803,7 +809,12 @@ export function BotTree({
         const secEntries = orderUnifiedSidebarEntries({ bots: secBots, rooms: secRooms, mainBotIds })
         const isCollapsed = normalizedQuery ? false : (collapsedMap[sec.id] ?? Boolean(sec.collapsed))
         const SecChevron = isCollapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular
-        return <div key={sec.id} className="omx-bot-section-block">
+        return <div
+          key={sec.id}
+          className="omx-bot-section-block"
+          data-color={sec.color || undefined}
+          data-collapsed={isCollapsed ? 'true' : 'false'}
+        >
           <div className="omx-bot-section-head">
             <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button"
               className="omx-bot-section-toggle"
@@ -902,7 +913,7 @@ export function BotTree({
       t={t}
     />
 
-    <CommandError t={t} code={cmdError} dismiss={dismissError} />
+    <CommandError t={t} code={cmdError} details={cmdErrorDetails} dismiss={dismissError} />
 
     {form?.kind === 'createBot' && <BotFormModal
       open

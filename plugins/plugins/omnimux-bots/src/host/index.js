@@ -316,6 +316,7 @@ async function mountRuntime(ctx, domain, options = {}) {
   // of approvals and still auto-approves covered extraDirs escalations first.
   const approvals = createApprovalsService(ctx, {
     ownerOf: sessionId => owned.get(sessionId),
+    getState: () => state,
     getCoordDb: () => services.scheduler?.coordDb,
     getReadOnly: () => services.scheduler?.isReadOnly?.() === true,
     onApprovalEvent: (payload) => {
@@ -324,10 +325,10 @@ async function mountRuntime(ctx, domain, options = {}) {
         void services.roomReports?.settleRoomReports?.(payload.approval.roomId)?.catch?.(() => {})
       }
     },
-    onApprovalRejected: ({ approval, reason } = {}) => {
+    onApprovalRejected: ({ approval, reason, ownerSessionId } = {}) => {
       const sid = approval?.sessionId
       if (!sid || !reason || closing || quarantined || services.scheduler?.isReadOnly?.()) return
-      const owner = owned.get(sid)
+      const owner = owned.get(ownerSessionId ?? approval?.ownerSessionId ?? sid)
       if (!owner || owner.blocked) return
       if (!ctx.agents?.get?.(sid) && typeof ctx.sessionController?.resolveAgent !== 'function' && typeof ctx.sessionController?.prompt !== 'function') {
         return
@@ -837,6 +838,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     },
     saveSection: input => serialize(() => roster.saveSection(input)),
     deleteSection: id => serialize(() => roster.deleteSection(id)),
+    deleteEmptySection: (id, opts) => serialize(() => roster.deleteEmptySection(id, opts)),
     reorderSections: ids => serialize(() => roster.reorderSections(ids)),
     setFlags: (botId, input) => serialize(() => roster.setFlags(botId, input)),
   })
@@ -848,6 +850,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     extraFolders,
     getTeamDir,
     getDataRoots,
+    botMemoryEntryCount: botId => m4Rt.botMemoryEntryCount?.(botId) ?? 0,
   })
   scopes = mountBotAgentScopes(ctx, sessionId => owned.get(sessionId), actions.run, {
     isMain: botId => roster.isMain(botId),
