@@ -638,8 +638,17 @@ function observeComposerToolbars(doc) {
     const row = card.querySelector?.(':scope > [class*="row"]:has(> [class*="tools"])')
     if (!row) continue
     const observer = typeof MutationObserver === 'function'
-      ? new MutationObserver(() => scheduleComposerDensity(doc, card)) : null
-    observer?.observe(row, { childList: true, characterData: true, subtree: true })
+      ? new MutationObserver(() => {
+        syncPermissionTriggerChrome(doc)
+        scheduleComposerDensity(doc, card)
+      }) : null
+    observer?.observe(row, {
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['aria-label', 'title'],
+      subtree: true,
+    })
     const resize = typeof globalThis.ResizeObserver === 'function'
       ? new globalThis.ResizeObserver(() => scheduleComposerDensity(doc, card)) : null
     const seat = card.closest?.('[data-composer-seat]')

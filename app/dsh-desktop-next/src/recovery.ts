@@ -213,6 +213,25 @@ export class NextRecovery {
     atomicText(path, '[]\n')
   }
 
+  backupHomeFiles(entries: ReadonlyArray<{ name: string; text: string }>, reason: string): string {
+    privateDirectory(this.directory)
+    const target = join(this.directory, `home-${Date.now()}-${randomUUID()}`)
+    privateDirectory(target)
+    const files: Record<string, { sha256: string }> = {}
+    for (const entry of entries) {
+      atomicText(join(target, entry.name), entry.text)
+      files[entry.name] = { sha256: digest(entry.text) }
+    }
+    atomicJson(join(target, 'snapshot.json'), {
+      version: 1,
+      scope: 'home',
+      created: new Date().toISOString(),
+      reason,
+      files,
+    })
+    return target
+  }
+
   removeProfile(name: string, active: string): void {
     if (name === active || name === DEFAULT_PROFILE) throw new Error('The active and default Profiles cannot be removed')
     const source = this.profiles.directory(name)

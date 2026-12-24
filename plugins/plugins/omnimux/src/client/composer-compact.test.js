@@ -858,7 +858,30 @@ test('syncPermissionTriggerChrome fills missing title, preserves upstream title,
   assert.equal(permBtn.getAttribute('title'), '访问模式，当前：仅可查看')
   assert.equal(permBtn.getAttribute('data-omnimux-permission-risk'), null)
 
-  // Removing aria-label cleans up owned title.
+  // German upstream full-access label fallback (`Voller Zugriff`) marks high risk.
+  permBtn.setAttribute('aria-label', 'Zugriffsmodus, aktuell: Voller Zugriff')
+  syncPermissionTriggerChrome(fakeDoc)
+  assert.equal(permBtn.getAttribute('data-omnimux-permission-risk'), 'high')
+
+  // Switching from OmniMux-owned title to upstream-provided title preserves upstream title and clears stale owner attr.
+  permBtn.setAttribute('aria-label', '访问模式，当前：自动审查')
+  permBtn.setAttribute('title', '无沙箱运行；实验性审查')
+  syncPermissionTriggerChrome(fakeDoc)
+  assert.equal(permBtn.getAttribute('title'), '无沙箱运行；实验性审查')
+  assert.equal(permBtn.getAttribute('data-omnimux-perm-title'), null)
+
+  // Removing aria-label cleans up only when OmniMux still owns title.
+  permBtn.removeAttribute('aria-label')
+  syncPermissionTriggerChrome(fakeDoc)
+  assert.equal(permBtn.getAttribute('title'), '无沙箱运行；实验性审查')
+  assert.equal(permBtn.getAttribute('data-omnimux-perm-title'), null)
+
+  // When OmniMux owns title again, removing aria-label cleans up both title and owner attr.
+  permBtn.removeAttribute('title')
+  permBtn.setAttribute('aria-label', '访问模式，当前：工作区内修改')
+  syncPermissionTriggerChrome(fakeDoc)
+  assert.equal(permBtn.getAttribute('title'), '访问模式，当前：工作区内修改')
+  assert.equal(permBtn.getAttribute('data-omnimux-perm-title'), '访问模式，当前：工作区内修改')
   permBtn.removeAttribute('aria-label')
   syncPermissionTriggerChrome(fakeDoc)
   assert.equal(permBtn.getAttribute('title'), null)

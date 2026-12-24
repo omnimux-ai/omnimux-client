@@ -216,7 +216,6 @@
 
     .stage[data-width="compact"] .composer-card { max-width: 480px; }
     .stage[data-width="narrow"] .composer-card { max-width: 358px; }
-    .stage[data-width="narrow"] .composer-card { max-width: 358px; }
 
     .composer-input {
       min-height: 36px;
@@ -560,7 +559,7 @@
       border: 0;
     }
     .btn-ghost { background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-primary); }
-    .btn-danger { background: var(--dsw-alias-state-error-primary); color: #ffffff; }
+    .btn-danger { background: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-label-on-color); }
     .btn-danger:disabled { opacity: 0.45; cursor: default; }
 
     .toggle-row {
@@ -686,7 +685,7 @@
                 </div>
               </div>
               <div class="composer-modes">
-                <button type="button" class="perm-btn" id="perm-btn" aria-haspopup="menu" aria-expanded="false" aria-label="访问模式，当前：工作区内修改" title="访问模式，当前：工作区内修改"></button>
+                <button type="button" class="perm-btn" id="perm-btn" aria-expanded="false" aria-label="访问模式，当前：工作区内修改" title="访问模式，当前：工作区内修改"></button>
               </div>
             </div>
             <div class="composer-trailing">

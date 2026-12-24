@@ -63,10 +63,25 @@
 
 1. 上游 `@deepseek-ai/dsh-client-ui-permission-presets` 在桌面 Web 组合中已挂载 `conversation.input.permission` 槽位（外层带 `data-slot="conversation.input.permission"` 锚点，内部 `<button>` 带 `aria-label` 与 `[class*="triggerIcon"]` 盾牌 SVG，但不输出 `aria-haspopup="menu"`），在新建空会话（hero）与进行中会话均可渲染并响应切换。
 2. 通过 `COMPOSER_COMPACT_CSS` 在 `[data-composer-card] [class*="tools"]` 内设置 Flex `order`（`add` 为 `0`，`conversation.input.left` 为 `1`，`modes` 为 `2`）可将权限按钮视觉排在「技能」右侧，同时保持 `<Menu>` 的 `portal` 浮层定位正常、通过限定 `[data-slot="conversation.input.permission"] button` 不干扰 `PlanChip`（位于 `conversation.input.plan`）且不破坏 `inlineContentWidth` 测量。
-3. 新安装由随包 `@deepseek-ai/dsh-base` 默认 `workspace-write` + `ask`；存量旧 Profile 中由 PR #992 之前版本种下的 `danger-full-access` 可通过 `package.json` 的 `desktopNextPermissionDefault: 1` 一次性迁移重置为 `workspace-write`，并在写入前通过 `NextRecovery` 创建恢复备份，之后永不覆盖用户的显式选择。
+3. 新安装由随包 `@deepseek-ai/dsh-base` 默认 `workspace-write` + `ask`；存量旧 Profile 中由 PR #992 之前版本种下的 `danger-full-access` 可通过 `package.json` 的 `desktopNextPermissionDefault: 1`（per-profile `cordis.patch.yml`）与 `home/desktop-next-migrations.json` 的 `permissionDefault: 1`（共享 `home/cordis.patch.yml` 与 `home/settings.yaml`，仅在 `ensure()` 触发）一次性迁移重置为 `workspace-write`，并在写入前分别通过 `NextRecovery.backup` 与 `NextRecovery.backupHomeFiles` 创建恢复备份，之后永不覆盖用户的显式选择。
 
 ## 证伪方式
 
 1. 在 `omnimux` 与 `omnimux-market` 两份 CSS 共同加载后，若 `button[aria-label*="访问模式"]` 仍命中 `display: none`，或计算顺序中权限按钮 `left` 小于等于 `技能` 按钮 `right`、宽高非 `28x28`、显示了文字标签或箭头、在 `390px` 下溢出裁切、悬停无 `title` 或覆盖了 `auto` 描述、`PlanChip` 被误压缩、切换 `完全权限` 未弹 `RiskConfirmation` 或未出现高风险语义着色，则判定 UI 假设不成立。
 2. 若执行 `NextProfiles.ensure()` 后：① 遗留 `danger-full-access` 未迁回 `workspace-write` 且未备份；② 迁移完成后用户再显式设为 `danger-full-access` 并重启 `ensure()` 时被再次覆盖；③ 自定义 `presets` 缺少 `workspace-write` 时被破坏性重写；④ 损坏 YAML 导致启动崩溃或误写入迁移标记，则判定迁移假设不成立。
 3. 可执行验证：上述 `node --test` 单测与 E2E、插件静态门禁、`dsh-desktop-next` Vitest 单测及隔离真实浏览器实测。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux/src/client/hide-permission-select.test.js` :: `hide-permission-select in composer`
+  - 原断言：外层 `describe` 命名为 `hide-permission-select in composer`，断言隐藏输入框权限选择器。
+  - 变更理由：Issue #1154 明确要求在全局输入框「技能」按钮右侧重新展示会话权限图标按钮，原有隐藏契约已由「保持可见且不误伤 ContextMeter 隐藏」替代。
+  - 新期望证据：外层 `describe` 改为 `permission-select visibility in composer`，分别断言 `HUB_CSS` 与 `omnimux-market` CSS 均不再隐藏权限选择器，且由 `composer-permission-icon.e2e.test.js` 覆盖实际布局与交互。
+- `plugins/plugins/omnimux/src/client/hide-permission-select.test.js` :: `HUB_CSS contains rules to hide the permission preset selector in input bar`
+  - 原断言：断言 `HUB_CSS` 包含隐藏 `button[aria-label*="访问模式"]`、`button[aria-label*="Access mode"]` 与 `[data-composer-card] ... display: none !important` 的规则。
+  - 变更理由：移除 `omnimux` 与 `omnimux-market` 中两处重复的权限选择器隐藏规则是本次需求的核心功能目标。
+  - 新期望证据：改为 `HUB_CSS does not hide the permission preset selector in input bar` 与 `omnimux-market CSS does not hide the permission preset selector in input bar`，双向断言两份样式表均不再命中上述隐藏规则。
+- `plugins/plugins/omnimux/src/client/hide-permission-select.test.js` :: `HUB_CSS contains defensive rules to hide ContextMeter token usage progress ring in composer`
+  - 原断言：原 `describe` 下断言 `HUB_CSS` 仍包含隐藏 `ContextMeter` token 环形进度条的规则。
+  - 变更理由：随外层 `describe` 更名归属调整，断言本体未削弱，完整保留全部 3 条正则校验（`上下文已用`、`context used`、`.JdJrwG_root`）。
+  - 新期望证据：新用例 `HUB_CSS still contains defensive rules to hide ContextMeter token usage progress ring in composer` 保持同等严格断言并通过。

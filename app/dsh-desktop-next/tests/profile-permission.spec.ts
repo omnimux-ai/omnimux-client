@@ -66,6 +66,59 @@ describe('profile-permission migration helpers', () => {
     expect(migrateLegacyPermissionPatch(insertRow)).toBeUndefined()
     expect(migrateLegacyPermissionPatch(unrelated)).toBeUndefined()
     expect(migrateLegacyPermissionPatch(customWithoutWorkspaceWrite)).toBeUndefined()
+    expect(migrateLegacyPermissionPatch('')).toBeUndefined()
+    expect(migrateLegacyPermissionPatch('# comment only\n')).toBeUndefined()
+  })
+
+  it('skips rewriting when a later permission row overrides presets without workspace-write or sets workspace-write to null', () => {
+    const multiRowOverride = [
+      '- id: permission',
+      '  config:',
+      '    defaultPreset: danger-full-access',
+      '- id: permission',
+      '  config:',
+      '    presets:',
+      '      custom-only:',
+      '        sandbox: read-only',
+      '        approval: ask',
+      '',
+    ].join('\n')
+    const nullWorkspaceWrite = [
+      '- id: permission',
+      '  config:',
+      '    defaultPreset: danger-full-access',
+      '    presets:',
+      '      workspace-write: null',
+      '',
+    ].join('\n')
+    const wholesaleReplace = [
+      '- id: permission',
+      '  config:',
+      '    defaultPreset: danger-full-access',
+      '    presets:',
+      '      workspace-write:',
+      '        sandbox: workspace-write',
+      '        approval: ask',
+      '- id: permission',
+      '  config:',
+      '    presets:',
+      '      custom-only:',
+      '        sandbox: read-only',
+      '        approval: ask',
+      '',
+    ].join('\n')
+
+    expect(migrateLegacyPermissionPatch(multiRowOverride)).toBeUndefined()
+    expect(migrateLegacyPermissionPatch(nullWorkspaceWrite)).toBeUndefined()
+    expect(migrateLegacyPermissionPatch(wholesaleReplace)).toBeUndefined()
+    expect(migrateLegacyPermissionSettingsYaml([
+      'permission:',
+      '  defaultPreset: danger-full-access',
+      '  presets:',
+      '    custom-only:',
+      '      sandbox: read-only',
+      '',
+    ].join('\n'))).toBeUndefined()
   })
 
   it('rewrites legacy settings.yaml permission.defaultPreset and ignores other values', () => {
@@ -133,7 +186,7 @@ describe('NextProfiles one-time legacy permission default migration', () => {
     expect(readFileSync(patchPath, 'utf8')).toContain('defaultPreset: danger-full-access')
   })
 
-  it('migrates unimported home/settings.yaml and leaves malformed cordis.patch.yml unstamped', () => {
+  it('migrates home/cordis.patch.yml and home/settings.yaml once with home backup and preserves later edits across profiles', () => {
     const home = tempHome()
     const profiles = new NextProfiles(home)
     const dir = join(home, 'profiles', 'omnimux')
@@ -148,10 +201,52 @@ describe('NextProfiles one-time legacy permission default migration', () => {
         },
       },
     }, null, 2))
+    const otherDir = join(home, 'profiles', 'other')
+    mkdirSync(otherDir, { recursive: true })
+    writeFileSync(join(otherDir, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-other',
+      private: true,
+      dependencies: {},
+      dsh: {
+        profile: {
+          bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'],
+        },
+      },
+    }, null, 2))
+    const homePatchPath = join(home, 'cordis.patch.yml')
     const settingsPath = join(home, 'settings.yaml')
-    writeFileSync(settingsPath, 'permission:\n  defaultPreset: danger-full-access\n')
+    const originalPatch = '- id: permission\n  config:\n    defaultPreset: danger-full-access\n'
+    const originalSettings = 'permission:\n  defaultPreset: danger-full-access\n'
+    writeFileSync(homePatchPath, originalPatch)
+    writeFileSync(settingsPath, originalSettings)
+
     profiles.ensure('omnimux')
+    expect(readFileSync(homePatchPath, 'utf8')).toContain('defaultPreset: workspace-write')
     expect(readFileSync(settingsPath, 'utf8')).toContain('defaultPreset: workspace-write')
+
+    // Verify home-level backup preserves pre-migration contents.
+    const recoveryDir = join(home, 'recovery')
+    expect(existsSync(recoveryDir)).toBe(true)
+    const homeBackupName = readdirSync(recoveryDir).find(entry => entry.startsWith('home-'))
+    expect(homeBackupName).toBeDefined()
+    const homeBackupDir = join(recoveryDir, homeBackupName!)
+    expect(readFileSync(join(homeBackupDir, 'cordis.patch.yml'), 'utf8')).toBe(originalPatch)
+    expect(readFileSync(join(homeBackupDir, 'settings.yaml'), 'utf8')).toBe(originalSettings)
+    const homeSnapshot = JSON.parse(readFileSync(join(homeBackupDir, 'snapshot.json'), 'utf8')) as {
+      scope: string
+      reason: string
+    }
+    expect(homeSnapshot.scope).toBe('home')
+    expect(homeSnapshot.reason).toBe('before-permission-default-migration')
+
+    // User later explicitly opts back into danger-full-access at home scope:
+    // creating a new profile or ensuring another unmigrated profile must preserve it.
+    writeFileSync(homePatchPath, originalPatch)
+    writeFileSync(settingsPath, originalSettings)
+    profiles.create('work')
+    profiles.ensure('other')
+    expect(readFileSync(homePatchPath, 'utf8')).toBe(originalPatch)
+    expect(readFileSync(settingsPath, 'utf8')).toBe(originalSettings)
 
     // Malformed YAML case
     const badHome = tempHome()
@@ -174,5 +269,31 @@ describe('NextProfiles one-time legacy permission default migration', () => {
       dsh: { desktopNextPermissionDefault?: number }
     }
     expect(badManifest.dsh.desktopNextPermissionDefault).toBeUndefined()
+  })
+
+  it('migrates settings.yaml larger than 1 MiB (up to 4 MiB) and skips empty comment-only cordis.patch.yml', () => {
+    const home = tempHome()
+    const dir = join(home, 'profiles', 'omnimux')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-omnimux',
+      private: true,
+      dependencies: {},
+      dsh: {
+        profile: {
+          bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'],
+        },
+      },
+    }, null, 2))
+    writeFileSync(join(dir, 'cordis.patch.yml'), '# empty profile patch\n')
+    const settingsPath = join(home, 'settings.yaml')
+    const pad = `# ${'x'.repeat(1024)}\n`.repeat(1200)
+    writeFileSync(settingsPath, `${pad}permission:\n  defaultPreset: danger-full-access\n`)
+    new NextProfiles(home).ensure('omnimux')
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+      dsh: { desktopNextPermissionDefault?: number }
+    }
+    expect(manifest.dsh.desktopNextPermissionDefault).toBe(1)
+    expect(readFileSync(settingsPath, 'utf8')).toContain('defaultPreset: workspace-write')
   })
 })

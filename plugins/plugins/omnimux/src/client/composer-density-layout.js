@@ -185,7 +185,7 @@ const PERMISSION_TRIGGER_SELECTOR = [
 const PERMISSION_TITLE_OWNER_ATTR = 'data-omnimux-perm-title'
 const PERMISSION_RISK_ATTR = 'data-omnimux-permission-risk'
 const FULL_ACCESS_PATH_FRAGMENT = 'M8 4.5V10'
-const FULL_ACCESS_LABEL_RE = /完全权限|Full access|フルアクセス|Acceso completo|Accès complet|Vollzugriff|Полный доступ|Acesso total/i
+const FULL_ACCESS_LABEL_RE = /完全权限|Full access|フルアクセス|Acceso completo|Accès complet|Voller Zugriff|Vollzugriff|Полный доступ|Acesso total/i
 
 /**
  * Keep the native permission menu trigger tooltip and high-risk semantic state
@@ -206,6 +206,8 @@ export function syncPermissionTriggerChrome(doc = hostDocument()) {
       if (currentTitle === null || currentTitle === '' || ownsTitle) {
         if (currentTitle !== ariaLabel) btn.setAttribute('title', ariaLabel)
         if (ownedTitle !== ariaLabel) btn.setAttribute(PERMISSION_TITLE_OWNER_ATTR, ariaLabel)
+      } else if (ownedTitle !== null) {
+        btn.removeAttribute(PERMISSION_TITLE_OWNER_ATTR)
       }
     } else if (ownsTitle) {
       btn.removeAttribute('title')
