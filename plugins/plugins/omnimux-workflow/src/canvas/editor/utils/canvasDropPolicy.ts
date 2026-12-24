@@ -46,7 +46,7 @@ const BLOCKING_DROP_SELECTOR = [
   '.wf-text-stage-overlay[data-visible="true"]',
   '.wf-shortcuts-overlay',
   '.wf-director-panel',
-  '.wf-assets-drawer',
+  '.wf-assets-drawer-root',
   '.wf-picker-dropzone',
   '[data-accepts-file-drop="true"]',
 ].join(', ');

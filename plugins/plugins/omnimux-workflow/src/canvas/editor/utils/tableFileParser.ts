@@ -149,12 +149,18 @@ function parseHtableJson(rawText: string, fallbackTitle: string): TableFileParse
   }
 
   if (!isPlainRecord(parsed)) return { ok: false, reason: 'invalid' };
-  if (parsed.version !== undefined && parsed.version !== 1) {
+  if (parsed.version !== 1) {
+    return { ok: false, reason: 'invalid' };
+  }
+  if (!Array.isArray(parsed.columns) || parsed.columns.length === 0) {
+    return { ok: false, reason: 'invalid' };
+  }
+  if (parsed.rows !== undefined && !Array.isArray(parsed.rows)) {
     return { ok: false, reason: 'invalid' };
   }
 
-  const rawColumns = Array.isArray(parsed.columns) ? parsed.columns : [];
-  const rawRows = Array.isArray(parsed.rows) ? parsed.rows : [];
+  const rawColumns = parsed.columns;
+  const rawRows = parsed.rows ?? [];
   if (rawColumns.length > MAX_DROPPED_TABLE_COLS || rawRows.length > MAX_DROPPED_TABLE_ROWS) {
     return { ok: false, reason: 'tooLarge' };
   }
@@ -172,7 +178,7 @@ function parseHtableJson(rawText: string, fallbackTitle: string): TableFileParse
   }
 
   const validated = HTableDocumentSchema.safeParse(migrated);
-  if (!validated.success) {
+  if (!validated.success || validated.data.columns.length === 0) {
     return { ok: false, reason: 'invalid' };
   }
 

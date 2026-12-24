@@ -156,6 +156,12 @@ export function useCanvasFileDrop(options: UseCanvasFileDropOptions): CanvasFile
         return false;
       }
 
+      for (const item of items) {
+        if (item.kind === 'table') {
+          tableDocumentCache.seedSaved(item.tableId, item.tablePath, item.contentRev, item.document);
+        }
+      }
+
       const first = createdNodes[0];
       if (first) {
         setSelectedElement('node', first.id);
@@ -330,10 +336,12 @@ export function useCanvasFileDrop(options: UseCanvasFileDropOptions): CanvasFile
                 continue;
               }
               const tableId = createGeneratedTableId();
-              const res = await saveWorkspaceTable(workspaceId, tableId, {
-                expectedRev: 0,
-                document: parsed.document,
-              });
+              const res = await saveWorkspaceTable(
+                workspaceId,
+                tableId,
+                { expectedRev: 0, document: parsed.document },
+                controller.signal,
+              );
               if (controller.signal.aborted || !importGuard.isCurrent(ticket)) return;
               if (!res.ok || !res.body.table) {
                 console.warn('[useCanvasFileDrop] Failed saving dropped table:', res.body?.error || res.status);
@@ -341,12 +349,6 @@ export function useCanvasFileDrop(options: UseCanvasFileDropOptions): CanvasFile
                 continue;
               }
               const savedTable = res.body.table;
-              tableDocumentCache.seedSaved(
-                savedTable.tableId,
-                savedTable.tablePath,
-                savedTable.contentRev,
-                savedTable.document,
-              );
               resolvedItems.push({
                 kind: 'table',
                 tableId: savedTable.tableId,
@@ -439,6 +441,7 @@ export function useCanvasFileDrop(options: UseCanvasFileDropOptions): CanvasFile
       e.dataTransfer.dropEffect = 'copy';
     }
     if (!isExternalFileDrag(e.dataTransfer) || isDropTargetBlocked(e.target)) return;
+    if (dragDepthRef.current === 0) dragDepthRef.current = 1;
     setIsFileDragOver(true);
     setDragFileCount(countDraggedFileItems(e.dataTransfer));
   }, []);
@@ -473,7 +476,7 @@ export function useCanvasFileDrop(options: UseCanvasFileDropOptions): CanvasFile
       }
     } catch (error) {
       console.error('Failed to parse dropped asset', error);
-      return;
+      if (!isExternalFileDrag(e.dataTransfer)) return;
     }
 
     // 2. Yield to modals, side drawers, and nodes that own their own file drop.

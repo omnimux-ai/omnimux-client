@@ -119,6 +119,7 @@ const PNG_BYTES = new Uint8Array([
   0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89,
 ]);
 const TIFF_BYTES = new Uint8Array([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00]);
+const HEIF_BYTES = Buffer.from('\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic', 'latin1');
 const WAV_BYTES = (() => {
   const b = new Uint8Array(44);
   b.set([0x52, 0x49, 0x46, 0x46], 0);
@@ -153,6 +154,7 @@ async function startFixtureServer() {
   let uploadRequests = 0;
   let tableSaveRequests = 0;
   let delayNextUploadMs = 0;
+  let delayNextTableSaveMs = 0;
 
   const readJsonBody = async (req) => {
     const chunks = [];
@@ -176,6 +178,11 @@ async function startFixtureServer() {
     }
     if (method === 'PUT' && pathname.includes('/tables/')) {
       tableSaveRequests += 1;
+      if (delayNextTableSaveMs > 0) {
+        const wait = delayNextTableSaveMs;
+        delayNextTableSaveMs = 0;
+        await new Promise((r) => setTimeout(r, wait));
+      }
     }
 
     const ac = new AbortController();
@@ -185,7 +192,16 @@ async function startFixtureServer() {
 
     if (await mediaBytesRoute.handle(req, res)) return;
 
-    const reqBody = method === 'PUT' || method === 'POST' ? await readJsonBody(req) : undefined;
+    let reqBody;
+    if (method === 'PUT' || method === 'POST') {
+      try {
+        reqBody = await readJsonBody(req);
+      } catch (err) {
+        if (ac.signal.aborted || res.destroyed || err?.code === 'ECONNRESET') return;
+        throw err;
+      }
+    }
+    if (ac.signal.aborted || res.destroyed) return;
     const dispatchReq = {
       url: req.url || pathname,
       method,
@@ -243,6 +259,7 @@ async function startFixtureServer() {
     getUploadCount: () => uploadRequests,
     getTableSaveCount: () => tableSaveRequests,
     setDelayNextUploadMs: (ms) => { delayNextUploadMs = ms; },
+    setDelayNextTableSaveMs: (ms) => { delayNextTableSaveMs = ms; },
     close: () => new Promise((resolve) => {
       server.closeAllConnections?.();
       server.close(resolve);
@@ -320,8 +337,12 @@ describe('E2E: 无限画布拖入全支持格式文件自动创建节点', () =>
     };
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
+    const recordedTableSignals = [];
     globalThis.fetch = (input, init = {}) => {
       const target = typeof input === 'string' && input.startsWith('/') ? `${srv.baseUrl}${input}` : input;
+      if (typeof target === 'string' && target.includes('/tables/') && init.method === 'PUT') {
+        recordedTableSignals.push(init.signal ?? null);
+      }
       const headers = new Headers(init.headers || {});
       if (!headers.has('origin')) headers.set('origin', srv.baseUrl);
       return prevFetch(target, { ...init, headers });
@@ -399,18 +420,21 @@ describe('E2E: 无限画布拖入全支持格式文件自动创建节点', () =>
         assert.equal(readNodeInputSource(n).availability, 'ready');
       }
 
-      // 3. 浏览器无路径媒体（PNG / TIFF / MP4 / WAV）+ 文本（.md / .srt）+ 表格（.csv / .tsv / .htable）
+      // 3. 浏览器无路径媒体（PNG / TIFF / HEIF / MP4 / WAV）+ 文本（.md / .srt）+ inline JSON + 表格（.csv / .tsv / .htable）+ 伪造 .htable 拒收
       delete globalThis.__DSH_HOST_PATHS__;
       const browserFiles = [
         new File([PNG_BYTES], 'upload.png', { type: 'image/png' }),
         new File([TIFF_BYTES], 'scan.tiff', { type: 'image/tiff' }),
+        new File([HEIF_BYTES], 'photo.heif', { type: 'image/heif' }),
         new File([MP4_BYTES], 'clip.mp4', { type: 'video/mp4' }),
         new File([WAV_BYTES], 'voice.wav', { type: 'audio/wav' }),
         new File(['# 分镜稿\n开场镜头'], 'script.md', { type: 'text/markdown' }),
         new File(['1\n00:00:00,000 --> 00:00:02,000\n你好世界'], 'caption.srt', { type: 'application/x-subrip' }),
+        new File([JSON.stringify({ prompt: '浏览器内联文档', duration: 4 })], 'inline-doc.json', { type: 'application/json' }),
         new File(['镜号,画面\n1,推镜进入咖啡馆\n'], 'shots.csv', { type: 'text/csv' }),
         new File(['字段\t值\n时长\t5\n'], 'meta.tsv', { type: 'text/tab-separated-values' }),
         new File([JSON.stringify({ version: 1, title: '导入表', columns: [{ id: 'c1', title: '文案', type: 'text' }], rows: [{ id: 'r1', cells: { c1: '第一条' } }] })], 'board.htable', { type: 'application/json' }),
+        new File(['{"hello":"world"}'], 'fake.htable', { type: 'application/json' }),
       ];
       await act(async () => {
         controller.handleDrop({
@@ -419,9 +443,13 @@ describe('E2E: 无限画布拖入全支持格式文件自动创建节点', () =>
           stopPropagation: () => {},
         });
       });
-      await waitFor(() => useCanvasStore.getState().nodes.length === 11);
-      assert.equal(srv.getUploadCount(), 4);
+      await waitFor(() => useCanvasStore.getState().nodes.length === 13);
+      assert.equal(srv.getUploadCount(), 5);
       assert.equal(srv.getTableSaveCount(), 3);
+      assert.equal(useCanvasStore.getState().nodes.some((n) => n.data?.label === 'fake'), false, 'arbitrary JSON renamed to .htable must be rejected');
+      const inlineDoc = useCanvasStore.getState().nodes.find((n) => n.data?.label === 'inline-doc');
+      assert.equal(inlineDoc?.data?.materialType, 'document');
+      assert.equal(readNodeInputSource(inlineDoc).availability, 'ready');
 
       const allNodes = useCanvasStore.getState().nodes;
       const sanitized = sanitizeNodes(allNodes, { workspaceId: srv.wsId });
@@ -489,6 +517,25 @@ describe('E2E: 无限画布拖入全支持格式文件自动创建节点', () =>
       });
       await new Promise((r) => setTimeout(r, 240));
       assert.equal(useCanvasStore.getState().nodes.length, beforeSwitchCount, 'aborted drop must not pollute new workspace');
+
+      // 6. 切换 workspaceId 中止在途 PUT /tables/:tableId（验证 AbortSignal 真正触发且无残留节点）
+      const tableSignalsBefore = recordedTableSignals.length;
+      srv.setDelayNextTableSaveMs(180);
+      const lateCsv = new File(['列1,列2\n值1,值2\n'], 'late-table.csv', { type: 'text/csv' });
+      await act(async () => {
+        controller.handleDrop({
+          ...makeDropEvent(dom, { files: [lateCsv], target: paneEl }),
+          preventDefault: () => {},
+          stopPropagation: () => {},
+        });
+        await waitFor(() => recordedTableSignals.length === tableSignalsBefore + 1);
+        currentWsSetter('ws_drop_third');
+      });
+      const abortedTableSignal = recordedTableSignals[tableSignalsBefore];
+      assert.ok(abortedTableSignal, 'saveWorkspaceTable must receive AbortSignal');
+      assert.equal(abortedTableSignal.aborted, true, 'in-flight table PUT signal must abort on workspace switch');
+      await new Promise((r) => setTimeout(r, 240));
+      assert.equal(useCanvasStore.getState().nodes.length, beforeSwitchCount, 'aborted table drop must not add node');
     } finally {
       for (const id of testTimers) {
         prevClearTimeout(id);

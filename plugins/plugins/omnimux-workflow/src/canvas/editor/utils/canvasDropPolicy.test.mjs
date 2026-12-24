@@ -42,7 +42,8 @@ test('isExternalFileDrag & countDraggedFileItems: distinguishes OS files from in
 test('isDropTargetBlocked: blocks modals, drawers, picker dropzones, and droppable MaterialNodes', () => {
   const makeTarget = (match) => ({ closest: (sel) => sel.split(',').some((part) => part.trim() === match) });
   assert.equal(isDropTargetBlocked(makeTarget('.wf-modal-overlay'), false), true);
-  assert.equal(isDropTargetBlocked(makeTarget('.wf-assets-drawer'), false), true);
+  assert.equal(isDropTargetBlocked(makeTarget('.wf-assets-drawer-root'), false), true);
+  assert.equal(isDropTargetBlocked(makeTarget('.wf-assets-drawer'), false), false);
   assert.equal(isDropTargetBlocked(makeTarget('.wf-picker-dropzone'), false), true);
   assert.equal(isDropTargetBlocked(makeTarget('[data-accepts-file-drop="true"]'), false), true);
   assert.equal(isDropTargetBlocked(makeTarget('.react-flow__pane'), false), false);

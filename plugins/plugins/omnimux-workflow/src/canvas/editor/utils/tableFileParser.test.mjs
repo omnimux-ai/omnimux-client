@@ -83,6 +83,10 @@ test('parseTableFileContent: .htable valid migration, malformed rejection, and e
   assert.deepEqual(parseTableFileContent('{broken', 'bad.htable'), { ok: false, reason: 'invalid' });
   assert.deepEqual(parseTableFileContent('[]', 'array.htable'), { ok: false, reason: 'invalid' });
   assert.deepEqual(parseTableFileContent('{"version":2}', 'v2.htable'), { ok: false, reason: 'invalid' });
+  assert.deepEqual(parseTableFileContent('{}', 'empty-obj.htable'), { ok: false, reason: 'invalid' });
+  assert.deepEqual(parseTableFileContent('{"hello":"world"}', 'random.htable'), { ok: false, reason: 'invalid' });
+  assert.deepEqual(parseTableFileContent('{"version":1,"columns":[],"rows":[{"id":"r1","cells":{}}]}', 'zero-cols.htable'), { ok: false, reason: 'invalid' });
+  assert.deepEqual(parseTableFileContent('{"version":1,"columns":[{"id":"c1","title":"a","type":"text"}],"rows":"bad"}', 'bad-rows.htable'), { ok: false, reason: 'invalid' });
 });
 
 test('parseTableFileContent: rejects row and column overflow', () => {

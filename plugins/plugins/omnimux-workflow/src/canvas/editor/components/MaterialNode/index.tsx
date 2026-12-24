@@ -424,6 +424,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     if (!canAcceptDrop) return;
+    if (!isExternalFileDrag(e.dataTransfer)) {
+      setIsDraggingOver(false);
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     setIsDraggingOver(false);
