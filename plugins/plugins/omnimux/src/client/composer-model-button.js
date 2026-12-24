@@ -139,6 +139,15 @@ function isHiddenByStyle(node, win) {
     || css.position === 'fixed'
 }
 
+function isHiddenInRow(node, row, win) {
+  let cursor = node
+  while (cursor && cursor !== row) {
+    if (isHiddenByStyle(cursor, win)) return true
+    cursor = cursor.parentElement
+  }
+  return Boolean(row && isHiddenByStyle(row, win))
+}
+
 /**
  * Locate the official model trigger button inside a composer control row.
  * @param {Element | null | undefined} row
@@ -285,7 +294,7 @@ export function syncModelButtonCompact(doc, changedCards = null, hardMinWidthPx 
 
     const row = card.querySelector?.(COMPOSER_ROW_SELECTOR)
     const modelBtn = findModelTriggerButton(row)
-    if (!row || !modelBtn || isHiddenByStyle(modelBtn, win)) {
+    if (!row || !modelBtn || isHiddenInRow(modelBtn, row, win)) {
       setCardCompactAttr(card, false)
       continue
     }

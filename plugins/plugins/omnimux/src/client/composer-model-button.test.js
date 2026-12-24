@@ -53,6 +53,7 @@ function createCardFixture({
   chipLabelMaxWidth = '130px',
   modelRectWidth = 60,
   modelDisplay = 'inline-flex',
+  modelRootDisplay = 'block',
   inlineDensity = null,
   emptyModes = true,
   lang = 'zh-CN',
@@ -72,10 +73,12 @@ function createCardFixture({
           <div class="b_standardControls">
             <div data-slot="conversation.input.right"></div>
             <div data-slot="conversation.input.model">
-              <button type="button" aria-haspopup="menu" class="m_trigger">
-                <svg class="m_triggerIcon"></svg>
-                <span class="m_triggerLabel">Claude Sonnet</span>
-              </button>
+              <div class="m_root">
+                <button type="button" aria-haspopup="menu" class="m_trigger">
+                  <svg class="m_triggerIcon"></svg>
+                  <span class="m_triggerLabel">Claude Sonnet</span>
+                </button>
+              </div>
             </div>
           </div>
           <button type="button" class="b_primary">↑</button>
@@ -100,6 +103,7 @@ function createCardFixture({
   const std = doc.querySelector('.b_standardControls')
   const rightSlot = doc.querySelector('[data-slot="conversation.input.right"]')
   const modelWrap = doc.querySelector('[data-slot="conversation.input.model"]')
+  const modelRoot = doc.querySelector('.m_root')
   const modelBtn = doc.querySelector('.m_trigger')
   const primary = doc.querySelector('.b_primary')
 
@@ -130,6 +134,7 @@ function createCardFixture({
     [std, { display: 'flex', flexDirection: 'row', columnGap: '12px', paddingLeft: '0px', paddingRight: '0px', borderLeftWidth: '0px', borderRightWidth: '0px' }],
     [rightSlot, { display: 'flex', flexDirection: 'row', columnGap: '0px', paddingLeft: '0px', paddingRight: '0px', borderLeftWidth: '0px', borderRightWidth: '0px' }],
     [modelWrap, { display: 'flex', flexDirection: 'row', columnGap: '0px', paddingLeft: '0px', paddingRight: '0px', borderLeftWidth: '0px', borderRightWidth: '0px' }],
+    [modelRoot, { display: modelRootDisplay, paddingLeft: '0px', paddingRight: '0px', borderLeftWidth: '0px', borderRightWidth: '0px' }],
     [modelBtn, { display: modelDisplay, fontSize: '13px', fontWeight: '500', maxWidth: '220px' }],
   ])
   if (chip) styles.set(chip, { display: 'flex', flexDirection: 'row', columnGap: '6px', paddingLeft: '10px', paddingRight: '8px', borderLeftWidth: '1px', borderRightWidth: '1px' })
@@ -274,20 +279,23 @@ describe('DOM measurement, flex-distortion immunity, and locale sync', () => {
     const a = createCardFixture({ cardWidth: 800, rowWidth: 800, skillBtnWidth: 58 })
     const b = createCardFixture({ cardWidth: 450, rowWidth: 450, skillBtnWidth: 58 })
     const c = createCardFixture({ cardWidth: 420, rowWidth: 420, modelDisplay: 'none' })
+    const d = createCardFixture({ cardWidth: 420, rowWidth: 420, modelRootDisplay: 'none' })
     const doc = a.doc
-    doc.body.append(b.card, c.card)
-    // Adopt computed style proxies for the two extra cards into doc.defaultView
+    doc.body.append(b.card, c.card, d.card)
+    // Adopt computed style proxies for the extra cards into doc.defaultView
     const origGet = a.win.getComputedStyle.bind(a.win)
     a.win.getComputedStyle = (node) => {
       if (b.card.contains(node)) return b.win.getComputedStyle(node)
       if (c.card.contains(node)) return c.win.getComputedStyle(node)
+      if (d.card.contains(node)) return d.win.getComputedStyle(node)
       return origGet(node)
     }
 
     syncModelButtonCompact(doc)
     assert.equal(a.card.hasAttribute(MODEL_COMPACT_ATTR), false, 'wide card A must stay loose')
     assert.equal(b.card.getAttribute(MODEL_COMPACT_ATTR), 'true', 'narrow card B must collapse')
-    assert.equal(c.card.hasAttribute(MODEL_COMPACT_ATTR), false, 'hidden model trigger C must be skipped')
+    assert.equal(c.card.hasAttribute(MODEL_COMPACT_ATTR), false, 'hidden model button C must be skipped')
+    assert.equal(d.card.hasAttribute(MODEL_COMPACT_ATTR), false, 'wrapper-hidden model trigger D (CLI Bot chat) must be skipped')
     resetModelButtonCompactState(doc)
   })
 

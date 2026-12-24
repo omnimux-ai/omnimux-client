@@ -367,7 +367,6 @@ html[data-omnimux-composer-density='icon'] [data-composer-card] [class*="trigger
   justify-content:center;
   align-items:center;
   gap:4px;
-  flex-shrink:0;
   color:var(--dsw-alias-label-secondary);
   font-size:13px;
   font-weight:500;
@@ -774,7 +773,7 @@ export function uninstallComposerCompactObserver() {
     composerMountObserver = null
   }
   if (composerLangObserver) {
-    try { composerLangObserver.disconnect() } catch { /* ignore */ }
+    composerLangObserver.disconnect()
     composerLangObserver = null
   }
   for (const entry of composerContentObservers.values()) {
