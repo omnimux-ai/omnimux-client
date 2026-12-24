@@ -1207,7 +1207,7 @@ export function classifyTransitionSpan(grayFrames, luma, width, height, boundary
     if (luma[f] > maxLuma) maxLuma = luma[f]
     if (luma[f] < minLuma) minLuma = luma[f]
   }
-  const endLuma = 0.5 * (luma[startFrame] + luma[endFrame])
+  const endLuma = 0.5 * (luma[Math.max(0, startFrame - 1)] + luma[Math.min(n - 1, endFrame + 1)])
 
   // Check alternating frame-to-frame glitch spikes around boundary before short-span exit,
   // because monotonic u-curve expansion stops at the first snap-back frame.

@@ -94,7 +94,7 @@
       "version": "0.1.6",
       "path": "plugins/plugins/omnimux-video",
       "spec": "link:../../plugins/plugins/omnimux-video",
-      "contentHash": "sha256:9680f3f7fc35cc325897099aa2258223152573529275264b3aa1382c9638c459"
+      "contentHash": "sha256:ba183eac319dff8636b7463f8b9d6619bcc334c51aef81d59b820a9a651df028"
     },
     {
       "name": "omnimux-viewer",
