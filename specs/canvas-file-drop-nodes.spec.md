@@ -62,3 +62,29 @@ Related Issue: `#1152`
 5. **AC-5（节点协同、隔离与内部拖拽兼容）**：外部文件拖拽经过空白画布或非接收节点（`VideoCompositionNode`、`DirectorNode`、`ComfyPageNode`、`TableNode`、`GroupNode`）时显示画布虚线框与底部实底单行胶囊并在松手时新建节点；经过可填充 `MaterialNode` 或弹窗/侧栏时隐藏画布覆盖层让渡事件；绝不挂 `window` 级 `drop`/`dragover`；既有 `omnimux-asset` 与 `omnimux-canvas-node` 拖拽保持原行为。
 6. **AC-6（拒收与取消）**：文件夹、`.svg`（`image/svg+xml`）、未知格式、空文本/空 CSV、损坏表格及超限文件被跳过/拒收并弹出清晰告警；混合批次跳过非法项仍提交合法项；切换 `workspaceId` 或卸载时中止在途请求，迟到回执不污染新画布。
 7. **AC-7（视觉与双语门禁）**：新增 `.wf-canvas-drop-overlay` 100% 消费既有语义 Token（零裸 Hex/rgba、零 `backdrop-filter`、零 `transition: all`），覆盖亮/暗双主题、窄屏（`390px`/`640px`）与 `prefers-reduced-motion`，中英文 `drop.*` 文案无中点 `·`。
+
+## 回归验证
+
+### AssetsDrawer 阻塞选择器
+
+- 输入范围：外部文件拖过已打开的 `AssetsDrawer` 根节点 `.wf-assets-drawer-root`、空白画布 `.react-flow__pane` 及弹窗等阻塞容器。
+- 性质：`isDropTargetBlocked` 必须拦截 `.wf-assets-drawer-root` 防止画布拖入反馈层叠压在抽屉上方，且不匹配不存在的 `.wf-assets-drawer`。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/utils/canvasDropPolicy.test.mjs`
+- 撤回后失败：将 `BLOCKING_DROP_SELECTOR` 撤回为 `.wf-assets-drawer` 后运行 `node --import ./test-setup.mjs --test src/canvas/editor/utils/canvasDropPolicy.test.mjs`，`isDropTargetBlocked` 断言失败（`AssertionError: Expected values to be strictly equal: false !== true`，退出码 1）。
+- 恢复后通过：恢复为 `.wf-assets-drawer-root` 后重跑同一命令，全部用例通过（退出码 0）。
+
+### 写表请求取消与延迟注缓存
+
+- 输入范围：在 `PUT /omnimux-workflow/api/workspaces/:wsId/tables/:tableId` 尚未返回时切换 `workspaceId` 或卸载画布。
+- 性质：`saveWorkspaceTable` 必须透传 `AbortSignal` 使在途写表请求收到中止信号，且新工作区不新增节点、不提前写入 `tableDocumentCache`。
+- 属性用例：`plugins/plugins/omnimux-workflow/tests/canvas-file-drop-nodes.e2e.test.mjs`
+- 撤回后失败：撤回 `apiClient.ts` 中 `...(signal ? { signal } : {})` 透传后运行 `node --import ./test-setup.mjs --test tests/canvas-file-drop-nodes.e2e.test.mjs`，断言失败（`AssertionError: saveWorkspaceTable must receive AbortSignal`，退出码 1）。
+- 恢复后通过：恢复透传并延迟 `seedSaved` 至 `applyCanvasInputMutation` 成功后重跑同一命令，断言 `abortedTableSignal.aborted === true` 且节点数不变，全部通过（退出码 0）。
+
+### 非法 `.htable` JSON 拒收
+
+- 输入范围：重命名为 `.htable` 的 `{}`、`{"hello":"world"}`、`columns: []` 以及非数组 `rows` 的 JSON 文本。
+- 性质：`parseTableFileContent` 必须要求 `version === 1`、非空 `columns` 数组与合法 `rows` 类型，否则返回 `{ ok: false, reason: 'invalid' }`。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/utils/tableFileParser.test.mjs`
+- 撤回后失败：撤回 `parseHtableJson` 中 `version` 与 `columns`/`rows` 校验后运行 `node --import ./test-setup.mjs --test src/canvas/editor/utils/tableFileParser.test.mjs`，`{}` 被错误接受为 1 列空表（`actual: { ok: true, document: { title: 'empty-obj', ... } }`，退出码 1）。
+- 恢复后通过：恢复严格校验后重跑同一命令（连同 `canvasDropPolicy.test.mjs` 与 `canvas-file-drop-nodes.e2e.test.mjs` 共 11/11 通过，退出码 0）。
