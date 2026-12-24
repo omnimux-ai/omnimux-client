@@ -263,6 +263,19 @@
   outline-offset: 0;
 }
 
+.openreel-studio-root [data-tour="preview"]:fullscreen {
+  background: var(--screen-bg, var(--stage-bg));
+}
+
+.openreel-studio-root [data-tour="preview"]:fullscreen .workspace-preview-area {
+  padding: 0 !important;
+  background: var(--screen-bg, var(--stage-bg)) !important;
+}
+
+.openreel-studio-root [data-tour="preview"]:fullscreen .workspace-preview-frame {
+  outline: none;
+}
+
 .openreel-studio-root .workspace-preview-controls {
   background: var(--bg-1);
   border-top: 1px solid var(--clip-hig-hairline);

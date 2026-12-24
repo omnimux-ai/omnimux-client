@@ -22,6 +22,7 @@ export function useEditorSeat(runtime, options) {
     mode: options.mode,
     isVisible: () => latest.current.isVisible(),
     isEditorMounted: () => latest.current.root?.current?.querySelector('.editor-shell .editor-workspace')?.getClientRects().length > 0,
+    containsNode: node => Boolean(node && latest.current.root?.current?.contains?.(node)),
     get tabInstanceId() { return latest.current.tabInstanceId },
     get sessionId() { return latest.current.sessionId },
     getCanvas: () => latest.current.canvas?.(),
