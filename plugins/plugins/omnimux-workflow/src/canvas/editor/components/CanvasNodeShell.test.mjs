@@ -37,6 +37,21 @@ test('CanvasNodeShell 契约：统一包裹类名、反缩放、四角标与连�
   assert.match(shellSrc, /renderConfigPanel/);
 });
 
+test('CanvasNodeShell 契约：仅在注册拖拽回调时拦截事件并标注 data-accepts-file-drop', () => {
+  assert.match(shellSrc, /const acceptsFileDrop = Boolean\(onFileDrop \|\| onFilesDrop \|\| onDrop \|\| onDragOver\)/);
+  assert.match(shellSrc, /data-accepts-file-drop=\{acceptsFileDrop \? 'true' : undefined\}/);
+  const handlers = [
+    shellSrc.indexOf('const handleDragOver'),
+    shellSrc.indexOf('const handleDragLeave'),
+    shellSrc.indexOf('const handleDrop'),
+  ];
+  for (const start of handlers) {
+    assert.ok(start >= 0, '缺少拖拽事件处理器');
+    const block = shellSrc.slice(start, start + 260);
+    assert.match(block, /if \(!acceptsFileDrop\) return;/);
+  }
+});
+
 test('FloatingTopPill 契约：支持声明式 actions 数组与反向缩放', () => {
   assert.match(pillSrc, /export interface FloatingPillAction/);
   assert.match(pillSrc, /wf-floating-top-pill nodrag nowheel/);

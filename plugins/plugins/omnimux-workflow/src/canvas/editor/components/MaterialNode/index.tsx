@@ -82,6 +82,7 @@ import { toast } from '../../../ui';
 import type { ApiUpstream, CapabilityCatalog, NodeExecutionApiStatus } from '../../../../shared/api';
 import { draftFromRealPath, nativePathOf } from '../../utils/localFileDraft.ts';
 import { CANVAS_CLIPBOARD_MIME } from '../../utils/canvasPastePolicy.ts';
+import { isExternalFileDrag } from '../../utils/canvasDropPolicy.ts';
 import { planImportNodeFill } from '../../utils/resourcePickerPolicy.ts';
 import { useDocumentHydration } from '../../hooks/useDocumentHydration.ts';
 import { resolveModelInputCapability } from '../../../../shared/validation/modelCompatibilityEvaluator.ts';
@@ -415,7 +416,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const canAcceptDrop = kind === 'import' || isEmptyImageNode || isEmptyMediaNode;
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
-    if (!canAcceptDrop) return;
+    if (!canAcceptDrop || !isExternalFileDrag(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
     setIsDraggingOver(true);
@@ -423,6 +424,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     if (!canAcceptDrop) return;
+    if (!isExternalFileDrag(e.dataTransfer)) {
+      setIsDraggingOver(false);
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     setIsDraggingOver(false);
@@ -430,7 +435,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
 
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
-      if (!canAcceptDrop) return;
+      const hasDroppedFiles = (e.dataTransfer?.files?.length ?? 0) > 0 || isExternalFileDrag(e.dataTransfer);
+      if (!canAcceptDrop || !hasDroppedFiles) return;
       e.preventDefault();
       e.stopPropagation();
       setIsDraggingOver(false);
@@ -1655,6 +1661,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           height: nodeHeight,
           position: 'relative',
         }}
+        data-accepts-file-drop={canAcceptDrop ? 'true' : undefined}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
