@@ -27,11 +27,14 @@ Ordinary users can start with the [user guide](user-guide.en.md) and never need 
 | [Fabric community-feedback disposition](../dsh-community-fabric/docs/research/community-issue-23-review.md) | Which Issue #23 proposals were adopted, split into focused RFCs, deferred, or kept out of portable core |
 | [Fabric framework and plugin-needs research](../dsh-community-fabric/docs/research/mature-plugin-frameworks.md) | Mature Koishi, Chrome, and VS Code patterns plus requirements observed in real DSH plugins |
 | [VS Code extension-model research](../dsh-community-fabric/docs/research/vscode-extension-model.md) | Implemented declaration, Provider, UI, placement, and lifecycle patterns, with concrete constraints for the Fabric RFC |
-| [Community Market design](../dsh-community-market/README.md) | The proposed market shell, extensible catalog sources, user selection, install confirmation, and safety boundary |
-| [Market catalog provider contract](../dsh-community-market/docs/catalog-provider-contract.md) | Schemas, query parameters, multi-source behavior, and adapter rules for the implementation team |
+| [Community Market design](../dsh-community-market/README.md) | The built-in market shell, extensible catalog sources, user selection, install confirmation, and safety boundary |
+| [Market catalog provider contract](../dsh-community-market/docs/catalog-provider-contract.md) | Schemas, query parameters, multi-source behavior, and adapter rules |
 | [Architecture](architecture.en.md) | Electron, Host, the Web carrier, profiles, and packaging |
-| [Desktop service reference](../dsh-desktop-next/docs/plugin-services.md) | Stable `desktopProfiles` and `desktopPnpm` contracts with TypeScript examples |
+| [Desktop service reference](../dsh-desktop-next/docs/plugin-services.md) | Stable `desktopProfiles`, `desktopPnpm`, and `desktopPermissions` contracts with TypeScript examples |
 | [Package reference](../dsh-desktop-next/README.md) | Detailed build, runtime, release, and limitation notes |
+| [Release preflight](../../AGENTS.md#release-preflight) | Clean-environment builds for Windows installer, macOS DMGs, and plugin market index |
+
+Changes to packaging inputs or workflows trigger the [packaging workflow](../../.github/workflows/release.yml) for the Windows x64 installer and macOS `mac-smoke` preflight (release DMGs for arm64/x64 are built locally). The [distribution workflow](../../.github/workflows/r2-publish.yml) installs from the Yarn lockfile in a clean runner, generates the index, and verifies every package name and version against market descriptions, plugin tiers, and package manifests.
 
 ## How the README files are organized
 
@@ -41,10 +44,10 @@ The outer repository has two formal product READMEs plus one legacy compatibilit
 - [`README.en.md`](../README.en.md): the English product entry point with the same product scope.
 - [`README.zh.md`](../README.zh.md): a legacy Chinese-path compatibility page with no independent content.
 
-`README.i18n.yaml` records the bilingual blob hashes for those two formal entry points; it is not a user guide. `dsh-desktop-next/README.md` and `dsh-desktop-next/README.zh.md` maintain the more technical package reference for the desktop shell. `dsh-desktop-next/docs/` contains the Desktop plugin service API contract rather than marketing copy. `.agents/notes/implemented/` contains dated maintainer decision records and does not replace user documentation.
+`README.i18n.yaml` records the bilingual blob hashes for those two formal entry points; it is not a user guide. `dsh-desktop-next/README.md` and `dsh-desktop-next/README.zh.md` maintain the more technical package reference for the desktop shell. `dsh-desktop-next/docs/` contains the Desktop plugin service API contract rather than marketing copy. Upstream sync decisions live in [upstream-sync-log.md](contracts/upstream-sync-log.md), and feature specs live under repository-root `specs/`.
 
 `deepseek-harness/` is the pinned upstream submodule. Its README and `docs/` belong to the upstream project, not to the Desktop product, and are excluded from the outer documentation inventory.
 
 ## Status convention
 
-These pages distinguish shipped behavior, platform limits, and roadmap items. Compatibility mode keeps the upstream default Web client below an independent Desktop frame; extended mode installs its own Desktop layout/sidebar registration and hosts official occupants in an inverted L; enhanced mode retains a separate root registration with compact internal captions. Desktop frames provide capability-gated native materials. The plugin marketplace now has a documentation scaffold in [`dsh-community-market`](../dsh-community-market/README.md), but no usable page or installer; mobile remote control and Channels also remain separate roadmap items and are not implied to be part of the current installer.
+These pages distinguish shipped behavior, platform limits, and roadmap items. `dsh-desktop-next` composes the unmodified upstream `@deepseek-ai/dsh-web-frontend` Web interface inside native desktop chrome with capability-gated macOS transparency (the retired compatibility/extended/enhanced window-mode switcher is no longer exposed). Both the plugin marketplace ([`dsh-community-market`](../dsh-community-market/README.md)) and mobile remote control (`@agents-anywhere/dsh-bridge-next`) ship as built-in optional bundles (disabled by default per profile and toggleable in Plugins).

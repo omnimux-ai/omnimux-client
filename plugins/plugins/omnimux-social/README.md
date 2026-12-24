@@ -1,6 +1,6 @@
 # omnimux-social
 
-OmniMux 统一社媒运营插件，覆盖 10 大主流平台（TikTok、X、YouTube、Instagram、Facebook、抖音、小红书、快手、微信视频号、哔哩哔哩），将社媒账号矩阵管理、浏览器交互登录自动导入与自动关窗、以及基于本地 loopback 隔离世界 CDP 的后台发布工作流收敛到同一工作区中。
+OmniMux 统一社媒运营插件（[Beta 内测档位](../../../app/config/plugin-tiers.json)），覆盖 10 大主流平台（TikTok、X、YouTube、Instagram、Facebook、抖音、小红书、快手、微信视频号、哔哩哔哩），将社媒账号矩阵管理、浏览器交互登录自动导入与自动关窗、以及基于本地 loopback 隔离世界 CDP 的后台发布工作流收敛到同一工作区中。
 
 ## 核心设计原则
 

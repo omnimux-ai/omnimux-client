@@ -27,11 +27,11 @@
 | [Fabric 社区意见处置记录](../dsh-community-fabric/docs/research/community-issue-23-review.zh.md) | Issue #23 中哪些建议已采纳、拆成独立 RFC、延期或不进入可移植核心 |
 | [Fabric 框架与插件需求调研](../dsh-community-fabric/docs/research/mature-plugin-frameworks.zh.md) | Koishi、Chrome、VS Code 的成熟模式，以及真实 DSH 插件的功能需求 |
 | [VS Code 扩展模型调研](../dsh-community-fabric/docs/research/vscode-extension-model.zh.md) | VS Code 已实现的声明、Provider、UI、运行位置和生命周期模式，以及它们对 Fabric RFC 的具体约束 |
-| [Community Market 设计](../dsh-community-market/README.zh.md) | 规划中的插件市场壳、可扩展目录来源、用户选择、安装确认和安全边界 |
-| [Market 目录提供方合同](../dsh-community-market/docs/catalog-provider-contract.zh.md) | 面向后续实现团队的 Schema、query 参数、多来源和适配器规范 |
+| [Community Market 设计](../dsh-community-market/README.zh.md) | 已内置的插件市场壳、可扩展目录来源、用户选择、安装确认和安全边界 |
+| [Market 目录提供方合同](../dsh-community-market/docs/catalog-provider-contract.zh.md) | 面向外部目录与适配器的 Schema、query 参数、多来源规范 |
 | [架构说明](architecture.md) | Electron、Host、Web carrier、profile 和打包之间的关系 |
-| [Desktop service 参考](../dsh-desktop-next/docs/plugin-services.md) | `desktopProfiles`、`desktopPnpm` 的稳定 contract 和 TypeScript 示例 |
-| [包级参考](../dsh-desktop-next/README.md) | 完整的构建、运行、发布和已知限制 |
+| [Desktop service 参考](../dsh-desktop-next/docs/plugin-services.zh.md) | `desktopProfiles`、`desktopPnpm` 与 `desktopPermissions` 的稳定 contract 和 TypeScript 示例 |
+| [包级参考](../dsh-desktop-next/README.zh.md) | 完整的构建、运行、发布和已知限制 |
 | [发布链路预演](../../AGENTS.md#release-preflight) | 独立环境构建 Windows 安装器、macOS DMG 和市场索引 |
 
 打包输入或工作流变动会启动 [打包检查](../../.github/workflows/release.yml)，分别构建 Windows x64 安装器和两种架构的未签名 macOS DMG。[分发检查](../../.github/workflows/r2-publish.yml) 在自己的干净 Runner 中按 Yarn 锁文件安装、生成索引，再根据市场描述、插件档位和包清单核对每个包名和版本。索引预演允许尚未发布的 npm 版本。正式分发仍检查 npm 上的版本是否可安装。
@@ -44,10 +44,10 @@
 - [`README.en.md`](../README.en.md)：英文产品入口，与中文 README 保持同一产品范围。
 - [`README.zh.md`](../README.zh.md)：旧中文路径的兼容页，不维护独立内容。
 
-`README.i18n.yaml` 只记录这两个正式入口的双语 hash，不是用户指南。`dsh-desktop-next/README.md` 和 `dsh-desktop-next/README.zh.md` 是桌面壳随源码维护的包级参考；它们比根 README 更技术化。`dsh-desktop-next/docs/` 保存 Desktop 插件服务 API 合同，不是营销页。`.agents/notes/implemented/` 是日期化的维护者决策记录，适合追溯取舍，不替代用户文档。
+`README.i18n.yaml` 只记录这两个正式入口的双语 hash，不是用户指南。`dsh-desktop-next/README.md` 和 `dsh-desktop-next/README.zh.md` 是桌面壳随源码维护的包级参考；它们比根 README 更技术化。`dsh-desktop-next/docs/` 保存 Desktop 插件服务 API 合同，不是营销页。上游同步记录见 [upstream-sync-log.md](contracts/upstream-sync-log.md)，功能规格位于仓库根目录 `specs/`。
 
 `deepseek-harness/` 是固定版本的官方上游子模块。它自己的 README 和 `docs/` 属于上游项目，不能当作 Desktop 文档，也不在本仓库的产品文档统计中。
 
 ## 状态约定
 
-文档会明确区分已实现能力、平台限制和 roadmap。Desktop 的兼容模式在独立 Desktop frame 下保留上游默认 Web 客户端；扩展窗口安装自己独立注册的 Desktop layout/sidebar surface，并在倒 L 中承载官方 occupant；增强模式保留独立 root registration 与紧凑内部 caption。Desktop frame 会按系统能力提供原生材质。插件市场已建立 [`dsh-community-market`](../dsh-community-market/README.zh.md) 文档初始化工程，但尚无可用页面或安装器；手机远程和 Channels 也仍是独立 roadmap，不代表当前安装包已经提供这些产品入口。
+文档会明确区分已实现能力、平台限制和 roadmap。`dsh-desktop-next` 在原生桌面壳上运行未经改动的上游 `@deepseek-ai/dsh-web-frontend` Web 界面，并通过系统能力提供 macOS 透明材质等原生增强（不再提供旧版兼容/扩展/增强三种窗口模式切换）。插件市场 [`dsh-community-market`](../dsh-community-market/README.zh.md) 与手机远程控制（`@agents-anywhere/dsh-bridge-next`）均已作为内置可选组件随包分发（新 Profile 默认关闭，可在插件页手动启用）。

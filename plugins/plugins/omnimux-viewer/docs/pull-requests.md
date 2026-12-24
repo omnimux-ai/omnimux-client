@@ -1,6 +1,8 @@
 # Pull requests
 
-> **English** · [中文](pull-requests.zh.md) · [Docs index](README.md)
+> **English** | [中文](pull-requests.zh.md) | [Docs index](README.md)
+
+> **Historical upstream note:** The CI jobs and review workflow below describe the original standalone `Crosery/dsh-viewer` repository; inside `omnimux-client`, PRs follow root `AGENTS.md` and monorepo CI workflows.
 
 ## Before you open one
 
@@ -53,4 +55,4 @@ If a check fails it names what to change. Push a fix to the same branch.
 
 The `claude` job reports; it never pushes commits. Its tool allowlist is read-only by design, and merging stays a human decision.
 
-Reviewers weigh, in order: does it do what the description claims, does it keep the [three always-on constraints](../AGENTS.md), and are the new tests capable of failing when the behaviour breaks.
+Reviewers weigh, in order: does it do what the description claims, does it keep the [workspace plugin rules](../../../AGENTS.md), and are the new tests capable of failing when the behaviour breaks.

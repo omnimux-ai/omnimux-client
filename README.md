@@ -53,10 +53,10 @@
 
 ---
 
-**OmniMux** is an open-source AI video editor and AI video generator built for **e-commerce product videos, UGC video ads, and short-form video** across TikTok, Reels, and Shorts. Instead of scattered prompts, inconsistent characters/products, and cloud-locked web tools, it unifies your **Product Library, 6,380+ Built-in Cloud & Local Assets, Inspiration Teardown, Infinite Multimodal Canvas, and Multi-Track Clip Studio** into one local-first desktop app on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), where creators and AI Agents edit the exact same live workspace.
+**OmniMux** is an open-source AI video editor and AI video generator built for **e-commerce product videos, UGC video ads, and short-form video** across TikTok, Reels, and Shorts. Instead of scattered prompts, inconsistent characters/products, and cloud-locked web tools, it unifies your **Product Library, 6,370+ Built-in Cloud & Local Assets, Inspiration Teardown, Infinite Multimodal Canvas, and Multi-Track Clip Studio** into one local-first desktop app on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), where creators and AI Agents edit the exact same live workspace.
 
 - 🛍️ **Stop re-briefing your product every prompt** — Paste an e-commerce or SaaS landing page to extract selling points and local media refs, save reusable characters/scenes/styles, and mention `@Product` in any chat or canvas.
-- ☁️ **6,380+ built-in cloud assets & digital humans out of the box** — Browse 350+ multi-filter digital humans, 3,390+ real-world scenes, 940 product props, 700+ first-3-second viral hooks, 150+ visual style packs, and 610+ voiceover/BGM tracks inside the Asset Center — audition live, save locally in one click, or attach straight into chat and workflows.
+- ☁️ **6,370+ built-in cloud assets & digital humans out of the box** — Browse 350+ multi-filter digital humans, 3,390+ real-world scenes, 940 product props, 690+ first-3-second viral hooks, 150+ visual style packs, and 610+ voiceover/BGM tracks inside the Asset Center — audition live, save locally in one click, or attach straight into chat and workflows.
 - 🔍 **Turn viral short-form & reference videos into briefs** — Capture posts via the Chrome companion, preserve original copy & translations, break down hooks clip-by-clip, and send selected segments straight into a new session.
 - 🧩 **Co-edit AI video workflows, lip-sync & timelines with your Agent** — Wire image, video generation, lip-sync, voiceover, and music nodes on a DAG canvas, then refine pacing in the built-in multi-track video editor and export MP4 locally.
 - 🔑 **Zero-CLI desktop app with local-first storage & BYOK** — Native macOS and Windows installers bundle the runtime and plugins. Use the unified OmniMux route or bring your own API keys (BYOK) locally.
@@ -203,24 +203,24 @@ Real vertical e-commerce video formats built around product briefs, reusable vis
 
 <a id="cloud-assets"></a>
 
-## ☁️ 6,380+ Built-in Cloud Assets
+## ☁️ 6,370+ Built-in Cloud Assets
 
-OmniMux ships with a **6,382-item built-in public cloud asset catalog** directly inside **Asset Center → Public** (`omnimux-assets`). Creators and Agents can search, filter across multi-dimensional attributes, audition clips and voices live, save any item to the local Asset Library in one click, or attach it straight into chat and Workflow Canvas nodes without sourcing materials from scratch.
+OmniMux ships with a **6,375-item built-in public cloud asset catalog** directly inside **Asset Center → Public** (`omnimux-assets`). Creators and Agents can search, filter across multi-dimensional attributes, audition clips and voices live, save any item to the local Asset Library in one click, or attach it straight into chat and Workflow Canvas nodes without sourcing materials from scratch.
 
 | Category | Built-in Items | Sub-Categories & Key Highlights |
 | --- | :---: | --- |
 | **Characters & Digital Humans** | **423** | **353 Digital Humans** filterable across **10 dimensions** (Type, Region, Gender, Age, Figure, Name, Industry, Scene, Pose, Outfit Style), plus Meme (25), Fantasy (25), and Animal (20) characters |
 | **Real-World Scenes** | **3,396** | Leisure (1,051), Nature (538), City Streets (511), Travel & Car (504), Indoor Living (449), and Workplace (343) environments |
 | **Product & Commerce Props** | **940** | Books & Stationery (488), 3C Digital (172), Food & Drinks (124), Beauty & Care (114), and Instruments & Toys (42) |
-| **Hooks & Video Materials** | **855** | **705 First-3-Second Viral Hooks** and **150 Dynamic Green-Screen Clips** ready for drop-in openings |
+| **Hooks & Video Materials** | **848** | **698 First-3-Second Viral Hooks** and **150 Dynamic Green-Screen Clips** ready for drop-in openings |
 | **Audio, Voices & BGM** | **617** | **509 Voiceovers**, **103 BGM Tracks**, and **5 SFX** with instant hover audition |
 | **Visual Style Packs** | **151** | Live Action (35), 2D Anime (35), 3D Render (35), Mood & Tone (35), Photography (7), and Traditional Art (4) |
 
 <p align="center">
-  <img src="docs/readme/ui/omnimux-cloud-digital-humans.jpg" width="100%" alt="OmniMux Built-in Cloud Digital Humans — 353+ digital humans with 10-dimension filters, live video audition, one-click save to local, and attach to chat">
+  <img src="docs/readme/ui/omnimux-cloud-digital-humans.jpg" width="100%" alt="OmniMux Built-in Cloud Digital Humans — 353 digital humans with 10-dimension filters, live video audition, one-click save to local, and attach to chat">
 </p>
 <p align="center">
-  <sub><strong>Built-in Digital Humans (Public → Characters):</strong> Filter 353+ realistic speaking avatars across 10 attributes, audition on hover, save to local library, or send straight to Agent chat.</sub>
+  <sub><strong>Built-in Digital Humans (Public → Characters):</strong> Filter 353 realistic speaking avatars across 10 attributes, audition on hover, save to local library, or send straight to Agent chat.</sub>
 </p>
 
 <table width="100%">
@@ -250,7 +250,7 @@ Every core OmniMux module ships with a **dual surface**: a visual interface for 
 | Module | What you can do directly | How your Agent collaborates |
 | --- | --- | --- |
 | **Product Library** (`omnimux-products`) | Paste landing pages to parse selling points, audience & pricing; preview desktop/mobile captures; bind local media via read-only path refs (never moves or deletes originals) | Read structured product profiles via `@Product` so hooks, scripts, and visual prompts stay factually consistent |
-| **Creative Asset Center** (`omnimux-assets`) | Browse **6,380+ built-in cloud assets** (Digital Humans, Scenes, Props, Hooks, Styles, Audio) with one-click local save, and organize your own local **Characters, Scenes, Style Packs, Props, Knowledge Packs, and Custom** refs | Search both cloud and local libraries, save selected cloud assets locally, and inject pinned `@Asset` references into storyboards and generation nodes |
+| **Creative Asset Center** (`omnimux-assets`) | Browse **6,370+ built-in cloud assets** (Digital Humans, Scenes, Props, Hooks, Styles, Audio) with one-click local save, and organize your own local **Characters, Scenes, Style Packs, Props, Knowledge Packs, and Custom** refs | Search both cloud and local libraries, save selected cloud assets locally, and inject pinned `@Asset` references into storyboards and generation nodes |
 | **Inspiration & Browser Companion** (`omnimux-inspiration`, `omnimux-browser`) | Hover-capture media with the Chrome MV3 extension over a local authenticated WebSocket bridge; organize local collections with original copy + translations | Break down whole posts, copy, or single clips into structured hooks and attach selected segments into a new session |
 | **Infinite Workflow Canvas** (`omnimux-workflow`) | Drag and wire prompt, reference image, first/last-frame video, lip-sync, and music nodes on a DAG canvas; run full graphs, subgraphs, or single nodes with checkpoint recovery | Inspect live canvas snapshots, add/update/connect nodes, switch verified model lines, and monitor long-running jobs |
 | **Clip Studio** (`omnimux-clip`) | Edit on a three-pane multi-track timeline, inspect real composited frames, and export MP4 locally via WebCodecs/WebGPU | Receive active project, revision, playhead, and selection via **AI Edit**; apply batched timeline edits with single-step undo and explicit export confirmation |
@@ -285,7 +285,7 @@ Organize reusable **Characters, Scenes, Style Packs, and Props** locally in the 
 
 OmniMux is built on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and designed to be extended by creators, growth teams, and plugin developers:
 
-- **Built-in Skill & Expert Market (`omnimux-market`)**: Ships with **120+ curated content-commerce Skills** (UGC hooks, product shoots, video recreation, static ads, carousels, scripts), **100+ Expert presets**, and **12 MCP connectors** ready to browse and install inside the app.
+- **Built-in Skill & Expert Market (`omnimux-market`)**: Ships with **370+ catalog skills & suites** (378 entries covering UGC hooks, product shoots, video recreation, static ads, carousels, scripts), **100+ Expert presets**, and **12 MCP connectors** ready to browse and install inside the app.
 - **Standard `SKILL.md` Authoring**: Package repeatable creative playbooks or team SOPs as standard `SKILL.md` directories — see [`plugins/plugins/omnimux-market/README.md`](plugins/plugins/omnimux-market/README.md) and [`plugins/docs/contracts/plugin-agent-tools-inventory.md`](plugins/docs/contracts/plugin-agent-tools-inventory.md).
 - **Composable Cordis Plugins**: Every workbench module (`omnimux-workflow`, `omnimux-clip`, `omnimux-products`, etc.) is a modular plugin consuming shared UI primitives (`plugins/packages/dsh-ui-kit`) and Hub seams — see [Plugin Development](app/docs/plugin-development.en.md).
 - **Native Desktop & Mobile Remote**: Managed local runtime, first-run Setup Wizard, system tray controls, and built-in **Agents Anywhere** support to monitor renders and send follow-ups from iOS or Android.
@@ -336,7 +336,7 @@ OmniMux builds the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-ha
 ```text
 +-----------------------------------------------------------------------+
 |                       OmniMux Desktop (Electron)                      |
-|   Native Window | System Tray | Setup Wizard | Managed Local Runtime  |
+|   Native Window | System Tray | Setup Wizard | Managed Local Runtime | Mobile Remote   |
 +-----------------------------------+-----------------------------------+
                                     |
                     Local Runtime & Cordis Composition
@@ -376,7 +376,7 @@ omnimux-client/
 
 ### Build from Source
 
-Prerequisites: **Node.js `^22.19 || >=24`** and **Corepack** (manages pnpm and Yarn 4 automatically).
+Prerequisites: **Node.js `^24.22.3`** for full monorepo / desktop shell (`app/`) builds (`plugins/` standalone supports `^22.19.0 || >=24.0.0`) and **Corepack** (manages `pnpm@11.7.0` and `yarn@4.18.0` automatically).
 
 ```bash
 git clone https://github.com/omnimux-ai/omnimux-client.git && cd omnimux-client
@@ -409,10 +409,10 @@ Release maturity and promotion rules are tracked in [`app/config/plugin-tiers.js
 | --- | --- | --- |
 | **Native Desktop App** | `Released` | macOS (Apple Silicon & Intel) and Windows (x64) installers, Setup Wizard, auto-updates, and mobile remote control |
 | **Execution Hub & Model Routing** | `Preview` | Account login, official route & BYOK endpoints, unified multimodal generation, and timeout recovery |
-| **Product & Creative Asset Libraries** | `Preview` | Landing-page parsing, `@Product` mentions, six local asset types, and 6,380+ built-in cloud assets (digital humans, scenes, props, hooks, styles & audio) |
+| **Product & Creative Asset Libraries** | `Preview` | Landing-page parsing, `@Product` mentions, six local asset types, and 6,370+ built-in cloud assets (digital humans, scenes, props, hooks, styles & audio) |
 | **Inspiration Library & Browser Companion** | `Preview` | Post import, original copy & translation preservation, per-object breakdown, local collections, and Chrome hover capture |
-| **Infinite Canvas, Clip & Video Studio** | `Preview` | Visual DAG orchestration, subgraph/checkpoint execution, multi-track timeline editing, AI Edit bridge, video breakdown & local FFmpeg processing (`omnimux-video`), and local MP4 export |
-| **Plugin & Skill Market** | `Preview` | 120+ built-in skills, 100+ experts, plugins, and 12 MCP connectors |
+| **Infinite Canvas, Clip, Video & Viewer** | `Preview` | Visual DAG orchestration, subgraph/checkpoint execution, multi-track timeline editing, AI Edit bridge, video breakdown & local FFmpeg processing (`omnimux-video`), in-tree media viewer (`omnimux-viewer`), and local MP4 export |
+| **Plugin & Skill Market** | `Preview` | 370+ catalog skills & suites (378 entries), 100+ experts, plugins, and 12 MCP connectors |
 | **Opt-in Beta Plugins** | `Beta` | `omnimux-bots`, `omnimux-influencer`, `omnimux-social`, and `omnimux-tiktok-selection` ship in release bundles disabled by default and can be toggled manually via their `(Beta)` label in Plugins (not listed in the online market or published to npm) |
 | **Telemetry and analytics tools** | `Beta` | `omnimux-analytics` ships hidden by default (`listedByDefault: false`), exposing upstream metric tools under runtime gates |
 | **Local Dev R&D Experiments** | `Alpha` | `tiers.alpha` is reserved for local Dev-only experiments (currently empty; excluded from release bundles, market index, and npm) |
@@ -482,7 +482,7 @@ Code authored by the OmniMux project is licensed under **[AGPL-3.0](LICENSE)** w
 OmniMux is built with the help of the global open-source community. Every third-party component retains its original license and copyright notices:
 
 - **Core Runtime & Plugin Foundation**: [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (MIT, by the DeepSeek AI team) for the Agent runtime, session loop, and tool host, alongside [Cordis](https://github.com/cordiverse/cordis) (MIT) and the [Koishi.js](https://koishi.chat/) community. OmniMux bundles the DeepSeek Harness runtime (`0.3.0-rc.4`) with [desktop compatibility patches](docs/desktop-patches.md).
-- **Desktop Shell & Workbench Subsystems**: [Anywhere Labs / DSH Desktop](https://github.com/anywhere-labs/deepseek-harness-desktop) (desktop shell foundation, MIT), [Augani / OpenReel Video](https://github.com/Augani/openreel-video) (multi-track NLE engine, MIT), [@cocofhu / SkillHub](https://github.com/cocofhu/skillhub) (plugin & skill market base, MIT), [Yuxiang Lin / dsh-browser](https://github.com/omdsh-dev/dsh-browser) (browser companion, MIT), [BeefTV Director](https://github.com/glanderness/BeefTV) (pinned MIT revision `5e2ad602`), [Quaternius](https://quaternius.itch.io/universal-base-characters) (CC0 1.0 3D actor models), and [Crosery / dsh-viewer](https://github.com/Crosery/dsh-viewer) (historical media-renderer attribution, MIT).
+- **Desktop Shell & Workbench Subsystems**: [Anywhere Labs / DSH Desktop](https://github.com/anywhere-labs/deepseek-harness-desktop) (desktop shell foundation, MIT), [Augani / OpenReel Video](https://github.com/Augani/openreel-video) (multi-track NLE engine, MIT), [@cocofhu / SkillHub](https://github.com/cocofhu/skillhub) (plugin & skill market base, MIT), [Yuxiang Lin / dsh-browser](https://github.com/omdsh-dev/dsh-browser) (browser companion, MIT), [BeefTV Director](https://github.com/glanderness/BeefTV) (pinned MIT revision `5e2ad602`), [Quaternius](https://quaternius.itch.io/universal-base-characters) (CC0 1.0 3D actor models), and [Crosery / dsh-viewer](https://github.com/Crosery/dsh-viewer) (in-tree file & media viewer `omnimux-viewer`, MIT).
 - **Key Open-Source Libraries**: [React Flow](https://github.com/xyflow/xyflow), [Dagre](https://github.com/dagrejs/dagre), [Umami](https://github.com/umami-software/umami), and every community contributor who builds skills, reports bugs, or improves OmniMux.
 
 For full provenance, pinned revisions, and third-party license texts, see [NOTICE](NOTICE), [`plugins/ACKNOWLEDGEMENTS.md`](plugins/ACKNOWLEDGEMENTS.md), and [`app/dsh-desktop-next/THIRD_PARTY_NOTICES.md`](app/dsh-desktop-next/THIRD_PARTY_NOTICES.md).
@@ -503,7 +503,7 @@ For full provenance, pinned revisions, and third-party license texts, see [NOTIC
 <details>
 <summary>🇨🇳 中文简介与搜索索引（查看完整中文文档：docs/README.zh-CN.md）</summary>
 
-**OmniMux** 是一款开源本地优先的 **AI 电商带货与 UGC 短视频工作台**（macOS / Windows），基于 DeepSeek Harness 构建，将商品库、6,380+ 云端与本地数字人/场景/道具/前 3 秒钩子资产库、Chrome 爆款灵感拆解、多模态无限工作流画布、对口型与多轨视频剪辑工坊整合在同一客户端中，支持官方统一路由与 BYOK 自定义模型密钥。完整安装说明、案例展示与开发文档请参阅 [简体中文 README](docs/README.zh-CN.md)。
+**OmniMux** 是一款开源本地优先的 **AI 电商带货与 UGC 短视频工作台**（macOS / Windows），基于 DeepSeek Harness 构建，将商品库、6,370+ 云端与本地数字人/场景/道具/前 3 秒钩子资产库、Chrome 爆款灵感拆解、多模态无限工作流画布、对口型与多轨视频剪辑工坊整合在同一客户端中，支持官方统一路由与 BYOK 自定义模型密钥。完整安装说明、案例展示与开发文档请参阅 [简体中文 README](docs/README.zh-CN.md)。
 
 </details>
 

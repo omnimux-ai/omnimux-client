@@ -18,11 +18,21 @@
       { "name": "assets_update", "summary": "更新已有资产的名称、分类、描述、标签或托管文件", "category": "library", "isWriteOperation": true, "requiresAuth": false },
       { "name": "assets_delete", "summary": "删除指定资产并清理其托管文件副本", "category": "library", "isWriteOperation": true, "requiresAuth": false }
     ],
-    "seamsProvided": [],
+    "seamsProvided": [
+      {
+        "name": "assetLibrary",
+        "interfaceDoc": "ctx.get('assetLibrary').getAsset(id) / .listAssets(filter) / .resolveLocalVideo(ref) / .resolveCloudMedia(id, which, variant, revision) / .readTextFile(...) / .writeTextFile(...) / .ingestDownloadedImage(input) / .saveTypedAsset(input) / .attachFiles(input) / .findBySource(source, opts)"
+      },
+      {
+        "name": "assetImportSources",
+        "interfaceDoc": "ctx.get('assetImportSources')"
+      }
+    ],
     "seamsConsumed": ["identity"],
     "slots": [
       { "target": "sidebar.extra", "componentPath": "src/client/sidebar-entry.js" },
-      { "target": "shell.overlay", "componentPath": "src/client/AssetsStage.jsx" }
+      { "target": "betterSidebar", "tabId": "omnimux-assets:library", "componentPath": "src/client/AssetsStage.jsx" },
+      { "target": "betterSidebar", "tabId": "ASSET_HUB_TAB_ID", "componentPath": "src/asset-hub/AssetHubPanel.jsx" }
     ],
     "storageDomains": ["$DSH_HOME/omnimux/assets/"]
   },

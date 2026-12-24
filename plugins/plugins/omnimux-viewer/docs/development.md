@@ -1,8 +1,8 @@
 # Development
 
-> **English** · [中文](development.zh.md) · [Docs index](README.md)
+> **English** | [中文](development.zh.md) | [Docs index](README.md)
 
-The three always-on constraints live in [AGENTS.md](../AGENTS.md). This page is the recipes and invariants for changing code.
+Workspace-level plugin constraints live in [plugins/AGENTS.md](../../../AGENTS.md) (and fork notes in [VENDOR.md](../VENDOR.md)). This page covers code-change recipes and invariants; the OmniMux workbench gallery and fullscreen preview live in `src/media-viewer/` and consume `dsh-ui-kit` plus `--dsw-*` semantic tokens.
 
 ## What each half may do
 
@@ -10,7 +10,7 @@ The three always-on constraints live in [AGENTS.md](../AGENTS.md). This page is 
 | --- | --- | --- |
 | Has | `ctx.fs` `ctx.tools` `ctx.attachments` `ctx.webServer` `ctx.llm`, `node:` builtins | `ctx.slots` `ctx.locale` `ctx.sessions`, the DOM |
 | Owns | resolving paths, signing URLs, converting documents, committing attachments, deciding `inContext` | turning one settled tool block into a card |
-| Never | imports a UI or transport type | value-imports anything but react ([purity gate](../AGENTS.md)) |
+| Never | imports a UI or transport type | value-imports unbundled runtime deps ([plugins/AGENTS.md](../../../AGENTS.md)) |
 
 `src/contract.ts` is the only module both halves share, which is why it imports **neither `@deepseek-ai/schemastery` nor any `node:` builtin** — either would be inlined into the client bundle or break it outright. The host schema is built on top of it in `src/settings.ts`.
 

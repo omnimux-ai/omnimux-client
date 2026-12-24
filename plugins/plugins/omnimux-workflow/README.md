@@ -103,7 +103,7 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 
 ## 真实网关（M4：OmniMux 执行中枢接缝）
 
-生成的默认通道是 **OmniMuxSeamClient**（`src/workflow/seam/omnimuxGateway.ts`）：画布插件通过 cordis 依赖注入 `ctx.get('videoGenerate' | 'imageGenerate' | 'textComplete')` 消费执行中枢（hub）能力——**不 import hub 包、不自带 HTTP client、不落任何 provider key**（见[中枢边界](../omnimux/AGENTS.md#hard-bounds)）。
+生成的默认通道是 **OmniMuxSeamClient**（`src/workflow/seam/omnimuxGateway.ts`）：画布插件通过 cordis 依赖注入 `ctx.get('videoGenerate' | 'imageGenerate' | 'audioGenerate' | 'textComplete' | 'speechToText')` 消费执行中枢（hub）能力——**不 import hub 包、不自带 HTTP client、不落任何 provider key**（见[中枢边界](../omnimux/AGENTS.md#hard-bounds)）。
 
 视频本地处理通过 `videoProcess.execute`。分镜表抽帧不可用时保留文字，画面留空。提取路由按 URL 路径识别 MP4、WebM、MOV 和 M4V 直链，直接下载时保留查询参数，不标记社媒平台。社媒帖子解析通过 `socialData.fetch`。服务未挂载或缺少该方法时返回 `503 needs-provider`，不转发原链接。服务明确拒绝时停止下载，包括返回数据内的业务拒绝。Hub 的通用请求错误可能包含业务拒绝，无论 HTTP 状态如何均停止转发。只有 TikTok 分享短链缺少作品 ID、渠道明确可重试或底层连接错误可识别时，才尝试备用解析。成功响应中没有可用素材、未分类异常和取消操作均不触发备用请求。后台分析通过 `headlessSkill.run`。工作流向其他插件提供 `omnimux-workflow` 无界面执行接缝和 `workflowClip` 画布剪辑接缝。完整接缝列表见 [dsh.manifest.json](dsh.manifest.json)。
 
@@ -229,7 +229,6 @@ Host 与客户端共用 `src/shared/` 的纯模块。客户端通过 ModuleLoade
 ## 已知限制
 
 - **视频输入和参数**按[画布生成契约](../../docs/contracts/canvas-generation.md)判断。运行环境的实际分组覆盖以对应版本的测试线路验收为准。
-- **音频生成不可用**：hub 无 `audioGenerate` seam；音频生成节点在真实网关下报 `[omnimux:needs-provider]`，能力目录 audio 列表为空
 - **能力目录不代表真实执行历史**：目录来自 Hub 的本地合同投影；文档确认、适配就绪和真实执行证据分别记录。
 - **跨进程任务恢复**按[执行和恢复](../../docs/contracts/canvas-generation.md#执行和恢复)查询原任务。任务仍在运行时沿用原提交时刻计算的剩余等待窗口。上游确认原任务无法取回时，需要重新确认输入后再创建任务。
 - **Agent 修改范围**见[工具清单](../../docs/contracts/plugin-agent-tools-inventory.md#36-omnimux-workflow工作流无限画布)。结构修改和 UI 使用同一校验，破坏性操作按工具的确认字段执行。

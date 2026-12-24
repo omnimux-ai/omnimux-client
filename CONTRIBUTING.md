@@ -14,7 +14,7 @@ Do not edit files inside `app/deepseek-harness` in feature PRs; upstream harness
 
 ## Development Setup
 
-Prerequisites: **Node.js `^22.19 || >=24`** and **Corepack**.
+Prerequisites: **Node.js `^24.22.3`** for full monorepo / desktop shell (`app/`) development (`plugins/` standalone supports `^22.19.0 || >=24.0.0`) and **Corepack** (manages `pnpm@11.7.0` and `yarn@4.18.0`).
 
 ```bash
 git clone https://github.com/omnimux-ai/omnimux-client.git

@@ -1,6 +1,6 @@
 # OmniMux Always-On Behavior Contracts
 
-Living behavioral contracts dynamically assembled and injected into agent system prompts by `plugins/omnimux/src/agents/contracts-loader.js`.
+Living behavioral contracts dynamically assembled and injected into agent system prompts by `plugins/plugins/omnimux/src/agents/contracts-loader.js`.
 
 ## Active Contracts
 
@@ -11,6 +11,7 @@ Living behavioral contracts dynamically assembled and injected into agent system
 | `semantic-judgment.md` | `[orchestrator, video-producer, executor]` | Input roles (`source/edit`, `layout`, `style/design`, `character/scene`, `mood`), take/adapt/ignore/block/ask |
 | `timeline-discipline.md` | `[orchestrator, video-producer, planner, executor]` | Auto-asset registration, hunk-level patch, stage boundary isolation |
 | `batch-grouping.md` | `[orchestrator, video-producer]` | Multi-asset batch auto-grouping, grid presentation, clean ungrouping |
+| `virtual-reference.md` | (see file frontmatter) | Virtual media reference resolution rules (`@inspiration/`, `@asset/`) |
 
 ## Frontmatter Format
 

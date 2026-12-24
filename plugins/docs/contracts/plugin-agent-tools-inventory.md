@@ -5,7 +5,7 @@ type: "contract"
 status: "living"
 authority: "L1"
 date: "2026-08-30"
-updated: "2026-12-13"
+updated: "2026-12-24"
 authors: ["qi-huolin", "xu-qingchu", "gao-jianyuan", "lin-shen", "yan-guoguan"]
 subsystem: "global"
 tags: ["agent-tools", "dual-surface", "inventory", "verification", "governance"]
@@ -212,6 +212,7 @@ superseded_by: null
 | 移除画布上的指定节点及其相连边 | 节点选中按 Delete 键 | `workflow_node_remove` | L1 | `Implemented` | 否（可撤销画布编辑） |
 | 通过自连、重复边、节点存在、环及固定端口校验后保存供给边，重算当前槽位 | 鼠标拖拽连线 | `workflow_connect` | L1 | `Implemented` | 否 |
 | 按当前具名槽筛选并绑定已有素材或桌面本地文件，添加和替换各写入一次 | 具名卡槽「添加」、预览「替换」、系统文件选择或拖入 | — | UI-Only | `UI-Only` | 豁免（桌面文件选择与画布撤销） |
+| 将系统本地文件直接拖放到无限画布空白处自动创建对应节点（`#1153`） | 画布外部文件拖放（`useCanvasFileDrop.ts` / `canvasDropPolicy.ts` / `tableFileParser.ts`） | — | UI-Only | `UI-Only` | 豁免（交互导入入口，Agent 创建节点走 `workflow_node_add`） |
 | 引用本次分配的提示词素材。已绑定上游文本以卡片展示 | 提示词 `@` 菜单和预览卡片 | — | UI-Only | `UI-Only` | 豁免（界面交互。连线操作见 `workflow_connect` 和 `workflow_disconnect`） |
 | 断开指定两节点之间的供给边，按稳定顺序补自动卡槽并保留其余具名绑定 | 边右键删除 | `workflow_disconnect` | L1 | `Implemented` | 否（可撤销画布编辑） |
 | 暂停、恢复或取消正在运行的流程 | 控制台暂停/中止按钮 | `workflow_execution_control` | L2 | `Implemented` | 否 |
@@ -330,6 +331,7 @@ superseded_by: null
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 在 Web 界面就地渲染一个文件（图片/视频/音频/PDF/Office/HTML） | 图像生成 Tab / `display_file` 工具卡片 / `/omnimux-viewer/asset` | `display_file` | L2 | `Implemented` | 否 |
+| 全屏顶层图片预览、标注与就地编辑闭环（`#1133`） | `FullscreenImagePreview.jsx` / `annotation-canvas.js` / `direct-submit.js` | — | UI-Only | `UI-Only` | 豁免（顶层覆盖层交互） |
 
 ---
 

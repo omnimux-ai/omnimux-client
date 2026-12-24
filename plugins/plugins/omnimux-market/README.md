@@ -1,4 +1,4 @@
-# omnimux-market · 插件市场
+# omnimux-market (插件市场)
 
 OmniMux 的 DeepSeek Harness 插件市场：一个插件、四个 tab——**技能 / 插件 / 专家 / 连接器**。基于开源的 [@cocofhu/skillhub](https://github.com/cocofhu/skillhub) v0.2.13（MIT）二次开发，fork 改名而来。
 
@@ -11,7 +11,7 @@ OmniMux 的 DeepSeek Harness 插件市场：一个插件、四个 tab——**技
 
 | Tab | 数据来源 | 能做什么 |
 | --- | --- | --- |
-| 技能 | `catalog/index.json` 技能索引（378 条：`330` `git`、`30` `bundled`、`18` `plugin`；本地 `catalog/skills/` 含 29 个内置目录，共享知识内核通过 `kernel-checksums.json` 校验，`catalog-provider.js` 绑定物理 `resourceBase` 与 `path`）与 [SkillHub](https://skillhub.cn) 公开 API | 关键词 / 分类搜索，卡片点开详情（概述、版本历史、TRACE 评测），zip 安装、指定版本、卸载 |
+| 技能 | `catalog/index.json` 技能索引（378 条：`370` `skill` + `8` `suite`；本地 `catalog/skills/` 含 29 个目录，插件根目录 `skills/` 含 19 个随包技能目录，共享知识内核通过 `kernel-checksums.json` 校验，`catalog-provider.js` 绑定物理 `resourceBase` 与 `path`）与 [SkillHub](https://skillhub.cn) 公开 API | 关键词 / 分类搜索，卡片点开详情（概述、版本历史、TRACE 评测），zip 安装、指定版本、卸载 |
 | 插件 | SkillHub 的 DSH 插件目录（GitHub MIT 开源插件） | 分类浏览、仓库详情；在桌面端点击插件卡片直接跳转至 DSH 内置插件详情页，同时保留 install-plan 校验 pinned commit 后的安装与重启能力 |
 | 专家 | 本地静态目录 `catalog/`（106 条：专家与专家团） | 分类 / 关键词过滤；仅在用户显式需求触发或点击卡片时 **召唤**（未安装先装进 skills 目录，把 `/技能名` 手势写入当前输入框）；不主动引导切换角色预设（默认单预设 `omni-agent`） |
 | 连接器 | 本地静态目录 `catalog/`（12 条） | 点卡片切换 **安装 / 卸载**；MCP 连接器写入 profile 的 `cordis.patch.yml` 托管段（见下） |
@@ -58,12 +58,13 @@ corepack yarn omnimux:restart dev --wait
 ## 开发
 
 ```sh
-cd plugins/omnimux-market
+cd plugins/plugins/omnimux-market
 pnpm install
 pnpm run build
-node --test lib/tests/*.test.js   # 宿主 + 客户端逻辑
-node --test src/expert/*.test.js  # 专家 / 连接器目录、装卸、召唤
+pnpm test
 ```
+
+本插件共注册 15 个 Agent 工具（SkillHub、Plaza 专家、插件与 MCP 连接器四个域），详见[工具契约清单](../../docs/contracts/plugin-agent-tools-inventory.md#38-omnimux-market插件技能专家连接器广场)。
 
 源码 `src/`，构建产物 `lib/`（由 `prepare` 生成，不进版本库）。客户端按标准 ES 模块拆分在 `src/client/*.js`（入口 `src/client/apply.js`，跨模块共享可变态集中在 `src/client/runtime-state.js`），`npm run build` 通过 `scripts/concat-client.mjs` 调用 `esbuild` 打包成单个 ModuleLoader 文件 `lib/client.js`（宿主只认这一份）。合入前在隔离工作树完成相关自动化/静态检查、隔离浏览器验收与独立评审，通过必需 CI 与合并队列；合入后从 `main` 物化 Dev，重新加载目标 Host 或刷新指定页面并复核运行版本。详见 [插件验证规范](../../AGENTS.md#verification) 与 [本地开发与交付](../../README.md#本地开发与交付)。
 

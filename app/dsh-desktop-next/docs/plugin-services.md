@@ -18,7 +18,8 @@ flowchart LR
   subgraph Host["Host Cordis generation"]
     Profiles["Public service<br/>ctx.desktopProfiles"]
     Pnpm["Public service<br/>ctx.desktopPnpm"]
-    Internal["Desktop-internal bridges<br/>desktopPermissions, desktopActions"]
+    Permissions["Public service<br/>ctx.desktopPermissions"]
+    Internal["Desktop-internal bridges<br/>desktopActions"]
     Upstream["Upstream Host services<br/>profileContext, pluginManager, webServer"]
     Plugin["Host plugin"]
   end
@@ -29,9 +30,11 @@ flowchart LR
 
   Launcher -->|"provide before Loader entries"| Profiles
   Launcher -->|"configure package runner"| Pnpm
+  Native -->|"public IPC contract"| Permissions
   Native -->|"IPC bridges (internal)"| Internal
   Plugin --> Profiles
   Plugin --> Pnpm
+  Plugin --> Permissions
   Upstream <-->|"loopback HTTP and WebSocket"| Client
 ```
 
@@ -96,7 +99,7 @@ Behavioral guarantees and caller responsibilities:
 | --- | --- | --- |
 | `desktopProfiles` | Generation-scoped Host service (`current: { name, dir }`). | Public; inject `'desktopProfiles'`. |
 | `desktopPnpm` | Generation-scoped Host service (`run`, `runPlugin`). | Public; inject `'desktopPnpm'`. |
-| `desktopPermissions` | IPC host permission bridge when spawned under Electron. | Desktop-internal. Do not inject or depend on its protocol. |
+| `desktopPermissions` | Public Cordis service exported via `dsh-desktop-next/permissions` (`query`/`request`/`openSettings` for `microphone`/`screen`/`accessibility`). | Public for native client & Host plugins; inject `'desktopPermissions'`. |
 | `desktopActions` | Electron action bridge (`terminal`, `restart`) for Host adapters. | Desktop-internal. Not a third-party compatibility contract. |
 | Electron `BrowserWindow`, preload bridges, `ELECTRON_RUN_AS_NODE`, state files | Launcher and shell runtime internals. | Private internals; may change without notice. |
 
@@ -207,4 +210,4 @@ corepack yarn workspace dsh-desktop-next verify:host
 
 ## Stability boundary
 
-The supported Host surface in `dsh-desktop-next` consists of `ctx.desktopProfiles.current`, `ctx.desktopPnpm.run()`, and `ctx.desktopPnpm.runPlugin()`. Internal Host bridges (`desktopPermissions`, `desktopActions`), Electron windows, state-file formats, and preload bridges remain internal implementation details. Keep non-Desktop fallbacks explicit and headless-safe.
+The supported surface in `dsh-desktop-next` consists of `ctx.desktopProfiles.current`, `ctx.desktopPnpm.run()`, `ctx.desktopPnpm.runPlugin()`, and `ctx.desktopPermissions` (`dsh-desktop-next/permissions`). Internal Host bridges (`desktopActions`), Electron windows, state-file formats, and preload bridges remain internal implementation details. Keep non-Desktop fallbacks explicit and headless-safe.

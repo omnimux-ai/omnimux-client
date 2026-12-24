@@ -5,7 +5,7 @@
 安装：
 
 ```sh
-dsh plugin --profile omnimux add ./plugins/omnimux-inspiration
+dsh plugin --profile omnimux add ./plugins/plugins/omnimux-inspiration
 ```
 
 安装后重启宿主，从侧栏打开灵感。登录由执行中枢的个人资料入口处理。插件边界与规范见[插件规则](../../AGENTS.md)。
@@ -24,7 +24,7 @@ dsh plugin --profile omnimux add ./plugins/omnimux-inspiration
 
 点击合集在原内容区查看成员并返回。合集详情页头提供返回、加入会话与重命名，滚动时吸附在工具栏下方；成员卡按封面优先排列（封面 4:5、标题两行、平台/时长/加入时间一行），导入失败或 AI 拆解失败只在卡片上显示状态胶囊，具体原因在详情中查看。移出只解除归属，灵感回到根层；创建、加入、改名和移出支持最近操作撤销，过期或后续冲突会明确提示。合集关系保存在现有本地库，刷新或重开后保留；导入、编辑、分析及重新导入保留归属，真实删除清理成员引用，空合集保留。
 
-悬停在合集卡上（或键盘聚焦操作按钮）时，封面底部显示「查看」与「加入会话」。查看进入合集内容；加入会话会打开当前会话栏，并把带来源标注的合集名称、合集 ID、成员条数与成员清单整理为一个 Markdown 文件（`{合集名} · 灵感库合集.md`），通过官方 composer 的原生附件轨挂到当前输入框（与图片附件并排），由用户自己提问并提交。输入框正文不会被写入或覆盖；同一合集重复点击不会重复添加，已存在时提示「该合集附件已在输入框中」。该操作不发送消息、不改动合集数据；合集为空、成员读取失败、没有活动会话或原生附件能力不可用时给出明确提示。
+悬停在合集卡上（或键盘聚焦操作按钮）时，封面底部显示「查看」与「加入会话」。查看进入合集内容；加入会话会打开当前会话栏，并把带来源标注的合集名称、合集 ID、成员条数与成员清单整理为一个 Markdown 文件（`{合集名}-灵感库合集.md`），通过官方 composer 的原生附件轨挂到当前输入框（与图片附件并排），由用户自己提问并提交。输入框正文不会被写入或覆盖；同一合集重复点击不会重复添加，已存在时提示「该合集附件已在输入框中」。该操作不发送消息、不改动合集数据；合集为空、成员读取失败、没有活动会话或原生附件能力不可用时给出明确提示。
 
 ## 帖子阅读与按对象分析
 
@@ -82,6 +82,13 @@ OMNIMUX_INSPIRATION_SOCIAL_FALLBACK=off
 媒体下载单独校验目标及每次重定向，只接受公开 `http(s)` 地址，拒绝本地、私有、链路本地地址以及 `.local`、`.internal` 和 `file:`。每份文件限时 60 秒、限量 512 MB。
 
 附件逐项下载并按原顺序保存；真实照片全部保存后可记为就绪，仅正文备用结果仍标记降级。任何必要附件失败都会使该次导入失败并清理本次文件。
+
+## Agent 工具（12 个）
+
+完整契约见 [插件 Agent 工具契约清单](../../docs/contracts/plugin-agent-tools-inventory.md#34-omnimux-inspiration灵感社区)：
+
+- 灵感库 CRUD 与检索：`inspiration_search`、`inspiration_get`、`inspiration_create`、`inspiration_update`、`inspiration_delete`（需 `confirm: true`）、`inspiration_favorite`
+- 对标账号工作台：`inspiration_rival_accounts`、`inspiration_rival_posts`、`inspiration_rival_post`、`inspiration_rival_posts_add_to_session`、`inspiration_rival_to_inspiration`、`inspiration_rival_refresh`
 
 ## 云端灵感检索与按 `cloud_id` 本地化
 

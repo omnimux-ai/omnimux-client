@@ -18,7 +18,7 @@
     "tools": [
       {
         "name": "video_process",
-        "summary": "执行本地 FFmpeg 视频剪辑/合并/拆分/转码等 11 项原子能力",
+        "summary": "执行本地 FFmpeg 视频剪辑/合并/拆分/转码等 21 项原子能力",
         "category": "video",
         "isWriteOperation": true,
         "requiresAuth": false

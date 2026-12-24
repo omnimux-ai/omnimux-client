@@ -43,7 +43,7 @@ const ADAPTER_ID = 'market.example-provider-v1'
 const ENDPOINT = 'https://catalog.example.org/api/plugins'
 const ORIGIN = new URL(ENDPOINT).origin
 const DEFAULT_PAGE_LIMIT = 50
-const MAX_PAGE_LIMIT = 100
+const MAX_PAGE_LIMIT = 200
 
 interface RawPlugin {
   readonly id: string

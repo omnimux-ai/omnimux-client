@@ -1,6 +1,8 @@
 # Pull Request 规范
 
-> [English](pull-requests.md) · **中文** · [文档索引](README.zh.md)
+> [English](pull-requests.md) | **中文** | [文档索引](README.zh.md)
+
+> **原上游历史说明**：以下 CI 任务与评审流程对应独立 `Crosery/dsh-viewer` 仓库；在 `omnimux-client` 单仓内请遵循根目录 `AGENTS.md` 与单仓 CI 工作流。
 
 ## 开 PR 之前
 
@@ -53,4 +55,4 @@ happens at all.
 
 `claude` 那个 job 只报告，**不推提交**——工具白名单是只读的，合并权始终在人。
 
-评审关注的顺序：它是否做了描述里声明的事、是否守住了[三条常驻约束](../AGENTS.md)、新增的测试在行为坏掉时是否真的会红。
+评审关注的顺序：它是否做了描述里声明的事、是否守住了[工作区插件规则](../../../AGENTS.md)、新增的测试在行为坏掉时是否真的会红。

@@ -5,7 +5,7 @@ type: "contract"
 status: "living"
 authority: "L1"
 date: "2026-11-23"
-updated: "2026-11-25"
+updated: "2026-12-24"
 ---
 
 # 后台无头技能执行契约
@@ -68,8 +68,10 @@ interface HeadlessSkillRunRequest<T = Record<string, unknown>> {
    *   模型未声明更低档位时不下发字段，行为等同 `inherit`，绝不猜造档位值。
    */
   reasoning?: 'inherit' | 'minimal'
-  /** 可选模型覆盖、工作目录、最大输出与超时控制 */
+  /** 可选模型覆盖、会话标识、工作目录、最大输出与超时控制 */
   model?: string
+  toolModel?: string
+  sessionId?: unknown
   cwd?: string
   maxTokens?: number
   timeoutMs?: number
@@ -107,6 +109,7 @@ interface HeadlessSkillRunResult<T = Record<string, unknown>> {
 
 - `headless-skill-invalid-request`：缺少 `skillName`、`input` 或合法 `outputSchema`
 - `headless-skill-not-found`：`ctx.skills` 中不存在目标技能或技能正文为空
+- `headless-skill-empty-response`：模型返回空响应或非实时响应
 - `headless-skill-schema-invalid`：初始输出与自动修复重试均未通过 JSON Schema 校验
 - `headless-skill-stale-input`：任务完成时 `verifyFingerprint()` 返回 `false`，拒绝写入陈旧结果
 - `headless-skill-cancelled`：任务被 `cancel(jobId)` 或调用方 `AbortSignal` 取消
@@ -126,15 +129,15 @@ Hub 通过 `hubEvents.emit({ type: 'omnimux:headless-skill', payload })` 推送�
 
 1. 只有显式声明 `reasoning: 'minimal'` 的调用才可能降档；不传该字段的调用完全不受影响。
 2. 档位只从模型已声明的能力里选：先读 `llm-pi-ai` 配置中该模型的 `reasoningEfforts`，再与适配器在 `prepareCall` 里公布的 `efforts` 取交集；交集为空就不下发，路由保持自己的默认档位。
-5. 带任何媒体引用（图片、视频、音频、文档）的请求拒绝 `minimal`，直接报 `omnimux-invalid-request`：修复重试不重传媒体，降档首轮会让模型在没有素材时补字段。
-3. 官方直连轨（`completeTextViaChat`）把声明的档位映射成该 provider 自己的线值写入 `reasoning_effort`；未声明就不加字段，绝不按协议方言自行推测。
-4. 修复重试固定使用 `minimal`：它只把已写出的答案整形到 Schema，不重新理解素材，且重试请求不带媒体，降档不会削弱判定质量。
+3. 带任何媒体引用（图片、视频、音频、文档）的请求拒绝 `minimal`，直接报 `omnimux-invalid-request`：修复重试不重传媒体，降档首轮会让模型在没有素材时补字段。
+4. 官方直连轨（`completeTextViaChat`）把声明的档位映射成该 provider 自己的线值写入 `reasoning_effort`；未声明就不加字段，绝不按协议方言自行推测。
+5. 修复重试固定使用 `minimal`：它只把已写出的答案整形到 Schema，不重新理解素材，且重试请求不带媒体，降档不会削弱判定质量。
 
 ## 边界门禁
 
 `plugins/scripts/verify-plugin-boundaries.mjs` 强制校验非 Hub 插件：
 
-1. 不得直接访问 `ctx.llm` 或 `llm.stream`（仅显式豁免 `omnimux-browser/src/text-session-model.ts` 的只读会话模型目录查询）；
+1. 不得直接访问 `ctx.llm` 或 `llm.stream`（仅在 `DIRECT_LLM_ACCESS_ALLOWLIST` 中显式豁免 `omnimux-browser/src/text-session-model.ts` 与 `omnimux-viewer/src/display-file.ts` 的只读模型目录/能力查询）；
 2. 不得对 `ctx.tools.get` / `ctx.tools.executable` 取得的工具定义直接调用 `execute`——那会绕过工具管线的前置策略、守卫与结果审计。跨插件读取一律消费 Hub 接缝：账号 `omnimuxAccounts`、分析 `omnimuxAnalytics`、网页读取 `pageFetch`、社媒数据 `socialData`、文本生成 `textComplete` 与 `headlessSkill`；确需走审批/写入管线的调用通过 `ctx.tools.execute` 批次契约派发。
 
 新增业务后台 AI 能力必须走 `headlessSkill` 接缝。
@@ -144,6 +147,6 @@ Hub 通过 `hubEvents.emit({ type: 'omnimux:headless-skill', payload })` 推送�
 在全仓审计中发现以下既有实现不符合本契约，已建立独立 Issue 分阶段迁入 `headlessSkill`，期间禁止在旧路径上继续复制同款模式：
 
 - [#211](https://github.com/omnimux-ai/omnimux-client/issues/211)：`omnimux-inspiration` — **已迁移**（Skill 真源 `inspiration-deconstruct` / `inspiration-translate` + JSON Schema + Hub `transport.js` 视频准备 + `hubEvents` 实时推送与取消；旧 `analyzer.js` 仅保留历史数据只读兼容）
-- [#212](https://github.com/omnimux-ai/omnimux-client/issues/212)：`omnimux-products`（硬编码提示词与 `yaml-mini.js` 文本解析）
-- [#213](https://github.com/omnimux-ai/omnimux-client/issues/213)：`omnimux-video`（私有提示词文件加载与非结构化 Markdown 输出）
-- [#214](https://github.com/omnimux-ai/omnimux-client/issues/214)：`omnimux-workflow`（重复视频预处理、重复 Markdown 表格解析与导演助手硬编码提示词）
+- [#212](https://github.com/omnimux-ai/omnimux-client/issues/212)：`omnimux-products` — **已迁移**（Skill 真源 `products-brand-strategy` / `products-physical-import` + Hub `headlessSkill`；旧私有解析模块 `yaml-mini.js` 已移除）
+- [#213](https://github.com/omnimux-ai/omnimux-client/issues/213)：`omnimux-video` — **已迁移**（Skill 真源 `video-analyze` / `video-reverse-prompt` + JSON Schema + Hub `headlessSkill`）
+- [#214](https://github.com/omnimux-ai/omnimux-client/issues/214)：`omnimux-workflow` — **已迁移**（Skill 真源 `workflow-video-deconstruct` / `workflow-director-analyze` + Hub `headlessSkill`）

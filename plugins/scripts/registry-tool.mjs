@@ -103,13 +103,13 @@ export function compileRegistryContent(manifests) {
           tierId: 'tier-1-app',
           name: '官方一级商业应用',
           rootDirectory: 'plugins/omnimux-*',
-          description: 'OmniMux 核心一级功能矩阵：市场、工作流、资产库、商品库、账号池与灵感社区'
+          description: 'OmniMux 核心一级功能矩阵：市场、工作流、资产库、商品库、灵感社区与社媒工作台'
         },
         {
           tierId: 'tier-2-vertical',
           name: '垂直业务套件',
-          rootDirectory: 'plugins/dsh-*',
-          description: '垂直生产力套件：短剧全流程制作与本地 FFmpeg 视频重度处理'
+          rootDirectory: 'plugins/omnimux-video',
+          description: '垂直生产力套件：本地 FFmpeg 视频处理与视频理解计算引擎'
         }
       ],
       summary: {

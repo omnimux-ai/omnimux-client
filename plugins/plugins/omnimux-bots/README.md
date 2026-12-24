@@ -4,7 +4,7 @@
 
 ## 装载
 
-[Beta 内测插件](../../../app/config/plugin-tiers.json)随正式桌面安装包打包但全新 Profile 默认关闭，声明 `"private": true`，不上架在线市场索引、不发布 npm。用户可在插件中心找到 `Bots（内测版）` / `Bots (Beta)` 手动开启或关闭；本地研发也可在 `app/` 运行 `corepack yarn omnimux:sync omnimux omnimux-bots`，再运行 `corepack yarn omnimux:restart dev` 在 Dev 环境启用。
+[Beta 内测插件](../../../app/config/plugin-tiers.json)随正式桌面安装包打包但全新 Profile 默认关闭，声明 `"private": true`，不上架在线市场索引、不发布 npm。用户可在插件中心找到 `Bots（内测版）` / `Bots (Beta)` 手动开启或关闭；本地研发也可在 `app/` 运行 `corepack yarn omnimux:sync --isolated --wait omnimux omnimux-bots`，再运行 `corepack yarn omnimux:restart dev --wait` 在 Dev 环境启用。
 
 Bot Host 和侧栏组合要求当前捆绑的 DSH `0.3.0-rc.4` 源提交 `22a53e1`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
 
@@ -89,7 +89,7 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 - **侧聊失败主对话告警**：后台任务或委派发生未恢复的失败或暂停（`needs_verification` / `paused`）且未自动回报父对话时，经 `sha256` 幂等键与新鲜度复查后向所属 Bot 主对话发送单次告警；重启后仍保留去重记录，避免重复刷屏。
 - **防空头承诺与过期修订告警**：团队规则禁止无唤醒源的“稍后更新”承诺及纯致谢唤醒循环；当针对已过期修订号回复或派发未读消息且存在来自其他成员的新修订时，自动附带 `superseded` 告警提示。
 - **有界单次沉默巡检**：调度器周期检查运行中且无待审批、无活跃 Shell 作业及无近期本地 CLI 输出的后台任务；超过静默阈值（默认 30 分钟）后向主对话发送唯一一次只读巡检提醒，不自动终止任务。
-- **后台工作栏、回合级打断与侧栏治理**：输入区上方常驻紧凑「后台工作栏」胶囊（分别计数运行中工作与待审批数，150ms 悬停或点击向上弹出不透明明细卡片直达跳转或停止，同时保留待审批/暂停卡片直接展示在输入区上方），进入后台任务会话标题栏显示「后台任务」标记与「返回主对话」入口；`tasks/:taskId/send` 与 `omnimux_bot_task_send` 支持 `mode: queue | steer | interrupt`，其中 `interrupt` 仅取消当前活跃回合（保留收件箱与运行中 Shell 作业）并吸收 `aborted` 结束事件；权限选项解析真实默认预设名（`跟随默认权限（<name>）`）；侧栏支持按 Bot/任务/群名实时过滤、保留选定历史任务的超 3 条终态自动折叠，以及悬停/聚焦显示含类型、单号、耗时与跳转入口的等待明细浮层。
+- **后台工作栏、回合级打断与侧栏治理**：输入区上方常驻紧凑「后台工作栏」胶囊（分别计数运行中工作与待审批数，150ms 悬停或点击向上弹出不透明明细卡片直达跳转或停止，同时保留待审批/暂停卡片直接展示在输入区上方），进入后台任务会话标题栏显示「后台任务」标记与「返回主对话」入口；`tasks/:taskId/send` 与 `omnimux_bot_task_send` 支持 `mode: queue | steer | interrupt`，其中 `interrupt` 仅取消当前活跃回合（保留收件箱与运行中 Shell 作业）并吸收 `aborted` 结束事件；权限选项解析真实默认预设名（`跟随默认权限（<name>）`）；侧栏支持按 Bot/任务/群名实时过滤、保留选定历史任务的超 3 条终态自动折叠，以及悬停/点击显示含类型、单号、耗时与跳转入口的等待明细浮层（Wave 1 已移除 `onFocus` 自动弹出）。
 
 ## 本地 CLI 智能体与 MCP 审批桥
 
@@ -101,6 +101,10 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 - **投递精确序号与异步准入索引**：协调数据库引入 `exactSeq`、`scopedTargetSessionId` 与 `secretWaitTargetOf` 孤儿等待清理；冷会话观测经 `inFlightColdObservations` 单飞合并并将 `SESSION_QUERY_ABORTED` 归类为 `unavailable`；新鲜发送跳过冷扫并通过异步 `send-admissions.jsonl` 持久化准入索引（Host 主线程零同步文件 I/O）。
 - **群账本热点、审批 TOCTOU 与记忆整理**：群账本通过 `persistedSnapshot` 与增量 WeakMap 缓存消除重复全表扫描，错误回合在 `finally` 中释放占用并结算未认领的 `agent/inbox/discarded` 投递；审批与额外目录在异步 I/O 前后复查 `sameGrantContext` 与隐私隔离不变量；记忆模块结合指令与有界脱敏的 `AGENTS.md`（跳过团队仓噪声与跨模型回退噪声）执行多轮整理。
 - **侧栏与新建表单精修**：侧栏行内展示 `bot.role` 短标并采用分组色块托盘；新建 Bot 弹窗按身份、指令、目录与模型分组排列，并将引擎标签统称为「模型 API / Model API」。
+
+## Apple HIG 与侧栏直操（Wave 1）
+
+`#1168` 补齐了面向 Apple HIG 与 `DESIGN.md` v3.0 的基础组件与侧栏直操交互：侧栏 Bot、分组与区段支持右键上下文菜单与级联子菜单（含内联配色与 `ConfirmModal` 安全确认）、`F2` 行内重命名（IME 组合输入守卫与 `Enter`/`Blur` 去重）、`TaskHeaderBar` 等待明细浮层改为仅悬停/点击触发（移除 `onFocus`），并保持语义 `--dsw-*` Token 消费。详见 [Wave 1 规格](../../../specs/bots-apple-hig-wave1.spec.md)。
 
 ## 验证
 

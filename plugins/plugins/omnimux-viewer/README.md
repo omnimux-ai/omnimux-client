@@ -6,7 +6,7 @@
 
 **Everything renders.** One `display_file` tool that puts images, video, audio, PDF, Office documents and local web pages inline in the [DeepSeek Harness](https://github.com/deepseek-ai) web UI — with a real player, not a filename and a byte count.
 
-[English](README.md) · [中文](README.zh.md) · MIT
+[English](README.md) | [中文](README.zh.md) | MIT
 
 </div>
 
@@ -67,7 +67,7 @@ Without it, every other format still works and a document card says exactly what
 
 Two channels, in priority order.
 
-**A signed HTTP route** (`/crosery/dsh-viewer/asset`) streams from the host. It is the only channel that can carry video, audio, PDF or HTML, and the only one that supports range requests — which is what makes a `<video>` seekable at all.
+**A signed HTTP route** (`/omnimux-viewer/asset`) streams from the host. It is the only channel that can carry video, audio, PDF or HTML, and the only one that supports range requests — which is what makes a `<video>` seekable at all.
 
 **The durable attachment store** is the fallback. Images only, but it is irreplaceable in two cases: a filesystem backend that exposes no local path (a remote workspace), and rendering a shipped `read_image` result, which has an attachment and no URL.
 
@@ -97,7 +97,7 @@ Every default is the behaviour the plugin exists to provide; each flag gives one
 | `feedModel` | `true` | images are shown only, never added to model context |
 | `supersedeReadImage` | `true` | the shipped `read_image` becomes visible to the model again |
 
-Edit `$DSH_HOME/settings.yaml` — hot-reloaded, no restart.
+Edit the active profile configuration via the settings UI (or `cordis.patch.yml`); `$DSH_HOME/settings.yaml` only applied to the legacy 0.1.x generation.
 
 ## Design notes
 
@@ -115,7 +115,7 @@ Edit `$DSH_HOME/settings.yaml` — hot-reloaded, no restart.
 npm install
 npm run typecheck   # host and client are separate programs — see below
 npm run build       # two .d.ts trees + two bundles
-npm test            # 66 cases
+npm test            # host & client tests
 ```
 
 Two tsconfigs are required, not fastidiousness: both halves augment the same `@deepseek-ai/cordis` `Context`, and `sessions` is `SessionStore` on the host but `ISessions` in the browser. One program seeing both augmentations silently resolves the wrong one, because `skipLibCheck` hides the conflict.
@@ -144,7 +144,7 @@ Current `package.json` `peerDependencies` cover `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.
 
 Built and tested originally against `0.1.1-rc.2`, the peer ranges carry an explicit prerelease branch per generation because a single broad range silently excludes prereleases whose `major.minor.patch` tuple has no tagged comparator. The `0.2.x` branch reflects moving settings onto the plugin's own `Config` projected by the harness's settings service and durable reads onto the session-scoped service; the `0.3.x` branch extends support to the active repository baseline.
 
-`0.1.2-alpha.2` is deliberately **not** claimed. That train is published incomplete (`@deepseek-ai/dsh-client-runtime` has no build on it, so it cannot install as a set) and it drops `installSettingsSection` and `settingsNamespace` from `@deepseek-ai/dsh-settings` without the replacement mechanism that `0.2.1-rc.3` later introduced. Claiming support would hand users an `ERESOLVE` or a runtime crash, so it stays outside the range. A scheduled CI job (`.github/workflows/harness-compat.yml`) re-tests against the `next` and `alpha` tags weekly and opens an issue the moment upstream moves — so the range widens on evidence, not optimism.
+`0.1.2-alpha.2` is deliberately **not** claimed. That train is published incomplete (`@deepseek-ai/dsh-client-runtime` has no build on it, so it cannot install as a set) and it drops `installSettingsSection` and `settingsNamespace` from `@deepseek-ai/dsh-settings` without the replacement mechanism that `0.2.1-rc.3` later introduced. Claiming support would hand users an `ERESOLVE` or a runtime crash, so it stays outside the range. (Upstream's historical `.github/workflows/harness-compat.yml` workflow is not part of this monorepo; compatibility is gated by `omnimux-client` workspace checks.)
 
 ## Known limitations
 

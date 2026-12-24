@@ -1,8 +1,8 @@
 # Docs
 
-> **English** · [中文](README.zh.md)
+> **English** | [中文](README.zh.md)
 
-Conventions and recipes for working on this plugin. The three constraints that apply to *every* change live in [AGENTS.md](../AGENTS.md); everything here is reached by branch.
+Conventions and recipes for working on this plugin. Workspace-level plugin constraints live in [plugins/AGENTS.md](../../../AGENTS.md) and fork origin notes live in [VENDOR.md](../VENDOR.md); everything here is reached by branch.
 
 | You are | Read |
 | --- | --- |

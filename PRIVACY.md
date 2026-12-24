@@ -27,10 +27,10 @@ This policy does not govern third-party forks, modified builds, third-party dist
 
 ## 2. Summary
 
-- **Local-first by default:** Your product library, local creative assets, inspiration collections, workflow canvases, clip timelines, profiles, settings, sessions, logs, and crash files stay on your device under `~/.omnimux` (and OS application data under `OmniMux`). OmniMux does not read or write your existing `~/.dsh` directory.
-- **Version checks:** Packaged macOS and Windows builds check `https://dl.omnimux.ai/api/desktop/version-stable.json` for updates and send a locally generated, pseudonymous random installation UUID (`X-DSH-Desktop-Installation-Id`), the installed version (`X-DSH-Desktop-Version`), and the release channel (`X-DSH-Desktop-Channel`). Version checks require no account and do not attach prompts, files, workspace paths, sessions, or API keys.
+- **Local-first by default:** Your product library, local creative assets, inspiration collections, workflow canvases, clip timelines, profiles, settings, sessions, logs, and crash files stay on your device under `~/.omnimux` (and Electron user data under `~/.omnimux/electron-user-data`, with OS app-data holding only the data-directory pointer). OmniMux does not read or write your existing `~/.dsh` directory.
+- **Version checks:** Packaged builds check the signed release manifest `https://dl.omnimux.ai/api/desktop/v2/<channel>.json` (and its Ed25519 signature `.sig`) for updates and send a locally generated, pseudonymous random installation UUID (`X-OmniMux-Installation-Id`), the installed version (`X-OmniMux-Version`), and the release channel (`X-OmniMux-Channel`). Packaged Linux builds run this check for notifications only (auto-install is macOS/Windows only). Version checks require no account and do not attach prompts, files, workspace paths, sessions, or API keys.
 - **Downloads:** Installer downloads from `https://dl.omnimux.ai` or GitHub Releases do not include the desktop installation UUID, though standard network metadata (such as IP address and request timestamp) is received by hosting/CDN infrastructure.
-- **Diagnostic exports:** Diagnostic ZIP archives are generated locally only when you explicitly invoke **Export Diagnostics…** and are never uploaded automatically.
+- **Diagnostic exports:** Diagnostic JSON reports (`omnimux-diagnostics-*.json`) are generated locally only when you explicitly invoke **Export Diagnostics…** (or the Recovery Assistant) and are never uploaded automatically.
 - **External AI & platform services:** Cloud model requests (Official Route or BYOK), built-in cloud asset fetches, browser companion capture, plugin installations, and international social publishing send data only to the services you sign in to, configure, or explicitly invoke.
 
 ---
@@ -39,22 +39,23 @@ This policy does not govern third-party forks, modified builds, third-party dist
 
 ### 3.1 When version checks occur
 
-Packaged macOS and Windows builds request the stable release metadata endpoint about 60 seconds after startup and about every 6 hours after each completed check, or when you manually select **Check for Updates…**:
+Packaged builds (macOS, Windows, and Linux) request the Ed25519-signed release manifest about 30 seconds after startup and about every 6 hours thereafter (±20% jitter, with exponential backoff on failure starting at 10 minutes), or when you manually select **Check for Updates…**:
 
 ```text
-GET https://dl.omnimux.ai/api/desktop/version-stable.json
+GET https://dl.omnimux.ai/api/desktop/v2/<channel>.json
+GET https://dl.omnimux.ai/api/desktop/v2/<channel>.json.sig
 ```
 
-Development runs, unpackaged launches, and Linux builds do not run this packaged automatic-update check.
+Development runs and unpackaged launches do not run this packaged automatic-update check. Packaged Linux builds notify when a newer version is available, while automatic download-and-install runs on macOS and Windows.
 
 ### 3.2 What the request contains
 
 The client explicitly sets:
 
 - `Accept: application/json`
-- `X-DSH-Desktop-Installation-Id: <random UUID v4>`
-- `X-DSH-Desktop-Version: <canonical installed stable version>`
-- `X-DSH-Desktop-Channel: <release channel, e.g. stable>`
+- `X-OmniMux-Installation-Id: <random UUID v4>`
+- `X-OmniMux-Version: <canonical installed version>`
+- `X-OmniMux-Channel: <release channel, e.g. stable or beta>`
 
 No query parameters or request body are added. As with any HTTPS request, the distribution CDN and network infrastructure also receive standard connection metadata (IP address, request time, TLS metadata, and standard request headers). The version checker does not intentionally send prompts, model responses, file contents, workspace paths, profile names, session history, credentials, MAC addresses, or hardware serial numbers.
 
@@ -63,9 +64,7 @@ No query parameters or request body are added. As with any HTTPS request, the di
 The installation UUID:
 
 - Is generated locally as a cryptographically random UUID v4 when no valid persistent value exists in Electron's user-data directory;
-- Is stored in `identity/installation-id` under the application user-data directory:
-  - macOS: `~/Library/Application Support/OmniMux/identity/installation-id`
-  - Windows: `%APPDATA%\OmniMux\identity\installation-id`
+- Is stored in `identity/installation-id` under Electron's OmniMux user-data directory (`~/.omnimux/electron-user-data/identity/installation-id`, or `%USERPROFILE%\.omnimux\electron-user-data\identity\installation-id` on Windows);
 - Does not encode a username, hostname, MAC address, disk serial number, or hardware identifier;
 - Identifies one application user-data directory rather than a physical machine; and
 - Persists until removed or corrupted. Deleting the file causes a fresh UUID to be generated on the next launch and does not disable future update checks.
@@ -74,7 +73,7 @@ Version-check data is used solely to serve update notices, produce deduplicated 
 
 ### 3.4 Installer downloads and website visits
 
-When you download installers from `https://dl.omnimux.ai` or visit `https://omnimux.ai`, hosting and CDN providers receive ordinary network metadata (IP address, request time, requested path, and standard browser/client headers) to deliver files, prevent abuse, and maintain reliability. Installer download requests do not attach `X-DSH-Desktop-Installation-Id`.
+When you download installers from `https://dl.omnimux.ai` or visit `https://omnimux.ai`, hosting and CDN providers receive ordinary network metadata (IP address, request time, requested path, and standard browser/client headers) to deliver files, prevent abuse, and maintain reliability. Installer download requests do not attach `X-OmniMux-Installation-Id`.
 
 ---
 
@@ -82,7 +81,7 @@ When you download installers from `https://dl.omnimux.ai` or visit `https://omni
 
 - **Local workspace and state:** By default, OmniMux stores runtime profiles, credentials, sessions, products, assets, workflows, and clip projects locally under `~/.omnimux` and window/desktop state under the OS `OmniMux` user-data directory.
 - **Logs and crash dumps:** Local application logs and Crashpad `.dmp` files remain on your machine and are not uploaded automatically.
-- **Manual diagnostic export:** When you choose **Export Diagnostics…** (or run `--export-diagnostics`), OmniMux creates a local `diagnostics-*.zip` containing recent logs, Crashpad dumps, active-run metadata, and `system-info.txt`. Recognized credentials are masked in logs, but local paths, workspace/session IDs, and crash-time memory fragments may still appear. Always review an archive before sharing it and never attach raw dumps to public issues.
+- **Manual diagnostic export:** When you choose **Export Diagnostics…** (or export from the Recovery Assistant), OmniMux writes a local `omnimux-diagnostics-<timestamp>.json` report containing sanitized app/runtime/renderer state, recent logs, pending operations, and a Crashpad minidump metadata inventory (without embedding raw `.dmp` files). Recognized credentials are masked, but local paths or workspace/session IDs may still appear. Always review a report before sharing it publicly.
 
 ---
 
@@ -97,7 +96,7 @@ When you download installers from `https://dl.omnimux.ai` or visit `https://omni
 
 If you configure your own API keys or custom endpoints (BYOK), model credentials are stored locally and requests go directly to the endpoints you configure under those providers' own terms and privacy policies.
 
-Upstream DeepSeek Harness also maintains a separate `.anonymous-user-id` in its data directory. When you invoke the upstream default DeepSeek adapter, it may send that identifier in the `x-deepseek-harness-user-id` header to your configured DeepSeek or compatible `baseURL`. It is separate from `X-DSH-Desktop-Installation-Id`.
+Upstream DeepSeek Harness also maintains a separate `.anonymous-user-id` in its data directory. When you invoke the upstream default DeepSeek adapter, it may send that identifier in the `x-deepseek-harness-user-id` header to your configured DeepSeek or compatible `baseURL`. It is separate from `X-OmniMux-Installation-Id`.
 
 ### 5.3 Browser companion, capture, MCP connectors, and social publishing
 
@@ -119,7 +118,7 @@ Upstream DeepSeek Harness also maintains a separate `.anonymous-user-id` in its 
 
 ## 6. Browser and LAN Access
 
-Opening OmniMux in a local browser accesses your local Host over `127.0.0.1` by default and does not upload session contents to OmniMux servers. If you explicitly enable LAN access (available only in compatibility mode), devices on your local network can reach the local Host and execute tools with your local permissions; LAN HTTP is not end-to-end encrypted. Enable LAN access only temporarily on a fully trusted network and turn it off afterwards.
+Opening OmniMux in a local browser accesses your local Host over `127.0.0.1` by default and does not upload session contents to OmniMux servers. If you explicitly enable LAN access, devices on your local network connect over a local HTTPS/WSS edge backed by an installation-generated local CA certificate (`omnimux-ca.crt`) and login-link session authentication (`dsh-auth-*` signed session cookies). Anyone holding a valid login link can access the local Host and execute tools with your local permissions; share login links only with trusted devices, enable LAN access only temporarily on a trusted network, and turn it off afterwards.
 
 ---
 
@@ -128,7 +127,7 @@ Opening OmniMux in a local browser accesses your local Host over `127.0.0.1` by 
 - **No sale of personal data:** We do not sell personal data or provide installation identifiers to third parties for advertising profiles.
 - **Service providers and cross-border routing:** Infrastructure, CDN, hosting, and model providers (such as Cloudflare, GitHub, npm, or third-party AI providers you choose) may process data in different jurisdictions according to routing and your configuration.
 - **Retention:** Local files remain under your control on your device. Server-side request logs (including IP addresses and update-check metadata) are retained only for the shortest period reasonably necessary to deliver updates, protect service security, prevent abuse, and diagnose failures, after which they are deleted or irreversibly aggregated unless law requires otherwise.
-- **Security:** Official endpoints use HTTPS, local installation-ID storage uses restricted file permissions (`0700`/`0600` on POSIX), and diagnostic exports require explicit confirmation. No security measure is absolute; third-party plugins, shared diagnostic archives, and unauthenticated LAN access can cross local boundaries.
+- **Security:** Official endpoints use HTTPS, local installation-ID storage uses restricted file permissions (`0700`/`0600` on POSIX), and diagnostic exports require explicit confirmation. No security measure is absolute; third-party plugins, shared diagnostic reports, and shared LAN login links or LAN access on untrusted networks can cross local boundaries.
 - **Your choices and rights:** Depending on applicable law, you may request access, correction, deletion, or restriction of personal data held by official OmniMux services by contacting [hello@omnimux.ai](mailto:hello@omnimux.ai). We cannot remotely delete files stored on your device; you may remove `~/.omnimux` or the OS `OmniMux` user-data directory locally while the application is closed.
 - **Children:** OmniMux is designed for adult creators, commerce operators, and developers, and is not directed to children. Minors should use it only under a guardian's supervision.
 - **Changes to this policy:** Material changes to data categories, purposes, official endpoints, or user choices will be published in this repository with an updated effective date.

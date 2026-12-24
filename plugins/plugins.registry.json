@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-24T05:10:33.780Z",
+  "updatedAt": "2026-12-24T08:57:23.613Z",
   "topology": {
     "tiers": [
       {
@@ -13,19 +13,19 @@
         "tierId": "tier-1-app",
         "name": "官方一级商业应用",
         "rootDirectory": "plugins/omnimux-*",
-        "description": "OmniMux 核心一级功能矩阵：市场、工作流、资产库、商品库、账号池与灵感社区"
+        "description": "OmniMux 核心一级功能矩阵：市场、工作流、资产库、商品库、灵感社区与社媒工作台"
       },
       {
         "tierId": "tier-2-vertical",
         "name": "垂直业务套件",
-        "rootDirectory": "plugins/dsh-*",
-        "description": "垂直生产力套件：短剧全流程制作与本地 FFmpeg 视频重度处理"
+        "rootDirectory": "plugins/omnimux-video",
+        "description": "垂直生产力套件：本地 FFmpeg 视频处理与视频理解计算引擎"
       }
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 235,
-      "totalSeams": 17
+      "totalTools": 236,
+      "totalSeams": 19
     }
   },
   "plugins": [
@@ -631,7 +631,16 @@
             "requiresAuth": false
           }
         ],
-        "seamsProvided": [],
+        "seamsProvided": [
+          {
+            "name": "assetLibrary",
+            "interfaceDoc": "ctx.get('assetLibrary').getAsset(id) / .listAssets(filter) / .resolveLocalVideo(ref) / .resolveCloudMedia(id, which, variant, revision) / .readTextFile(...) / .writeTextFile(...) / .ingestDownloadedImage(input) / .saveTypedAsset(input) / .attachFiles(input) / .findBySource(source, opts)"
+          },
+          {
+            "name": "assetImportSources",
+            "interfaceDoc": "ctx.get('assetImportSources')"
+          }
+        ],
         "seamsConsumed": [
           "identity"
         ],
@@ -641,8 +650,14 @@
             "componentPath": "src/client/sidebar-entry.js"
           },
           {
-            "target": "shell.overlay",
+            "target": "betterSidebar",
+            "tabId": "omnimux-assets:library",
             "componentPath": "src/client/AssetsStage.jsx"
+          },
+          {
+            "target": "betterSidebar",
+            "tabId": "ASSET_HUB_TAB_ID",
+            "componentPath": "src/asset-hub/AssetHubPanel.jsx"
           }
         ],
         "storageDomains": [
@@ -775,6 +790,13 @@
             "summary": "查询可用于 Bot 的模型清单、本地 CLI 引擎与思考强度",
             "category": "bot",
             "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_delete_section",
+            "summary": "仅主 Bot 可用：按精确 ID 删除一个不含条目的空白侧栏分组",
+            "category": "bot",
+            "isWriteOperation": true,
             "requiresAuth": true
           },
           {
@@ -2559,7 +2581,7 @@
         "tools": [
           {
             "name": "video_process",
-            "summary": "执行本地 FFmpeg 视频剪辑/合并/拆分/转码等 11 项原子能力",
+            "summary": "执行本地 FFmpeg 视频剪辑/合并/拆分/转码等 21 项原子能力",
             "category": "video",
             "isWriteOperation": true,
             "requiresAuth": false
