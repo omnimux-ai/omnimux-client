@@ -9,7 +9,7 @@
 
 1. **非必需重型检查阻塞入队**：`main` 分支仅要求 5 项必需检查，但 `plugins/scripts/pr-wait.mjs` 及常规 `gh pr checks --watch` 等待全量状态；`Desktop Golden E2E`（17–25m）对纯文档、治理脚本和插件单测也走 `full` 轨道（近 57 次运行 33 次取消）；`Release`（最高 27.6m）在插件 `package.json` 仅改非打包字段时仍触发三平台打包预演。
 2. **Quality Gate 临界路径串行过重与分片失衡**：`Static gates & regression` 中位 386s（最慢 493s），其中 `Run regression tests` 独占 194–245s；`plugin-tests` 分片 `workflow-market` 已膨胀到 311s（`omnimux-workflow` 226s + `omnimux-market` 85s），而 `inspiration` 仅 123s；聚合 job `Static L0 QA & Tests` 仅因 `ci-verdict.mjs` 传递依赖 `pngjs` 仍重新安装工作区（41–47s）；`ci.yml`、`quality-gate.yml` 与 `desktop-e2e.yml` 未启用 pnpm/yarn 缓存。
-3. **同 SHA 自取消与冗余 `push: main`**：`quality-gate.yml` 监听 `edited/labeled/unlabeled` 导致更新 PR 正文打断同 SHA 在途检查；`ci.yml` 与 `desktop-e2e.yml` 仍在 `push: main` 重跑与 `merge_group` 相同的代码树。
+3. **同 SHA 自取消与冗余 `push: main`**：`quality-gate.yml` 监听 `edited/labeled/unlabeled`（PR #665 为防修改标题/标签绕过一坑一测试门禁而保留），推送后立即 `gh pr edit` 会打断同 SHA 在途检查，故在 `AGENTS.md` 固化先改标题正文再推提交的操作顺序；同时 `ci.yml` 与 `desktop-e2e.yml` 仍在 `push: main` 重跑与 `merge_group` 相同的代码树，可安全移除。
 4. **首推静态门禁漏跑**：近期 `CI` 失败 5/6 为漏刷 `bundle.lock.json`，`Quality Gate` PR 失败 6/7 为本地秒级可检的声明/回归/边界门禁。
 
 收敛上述 4 项后，单轮 `Quality Gate` 临界路径预期从 6.4–8.2m 下降至约 3.5–4.5m，常规 PR 不再因非必需工作流干等 10–28m，且本地 `corepack pnpm prepush:check` 可提前拦截大多数首推失败。

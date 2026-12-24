@@ -85,6 +85,10 @@ test('parseArgs requires a PR, a supported condition, and positive timings', () 
   assert.deepEqual(parseArgs(['--pr', '12', '--until', 'checks']).until, 'checks')
   assert.equal(parseArgs(['--pr', '12', '--until', 'checks']).required, false)
   assert.equal(parseArgs(['--pr', '12', '--until', 'checks', '--required']).required, true)
+  assert.deepEqual(
+    parseArgs(['--pr', '12', '--until', 'checks', '--required', '--required-context', 'CI', '--required-context', 'Static L0 QA & Tests']).requiredContexts,
+    ['CI', 'Static L0 QA & Tests'],
+  )
   assert.throws(() => parseArgs([]), /--pr is required/)
   assert.throws(() => parseArgs(['--pr', '12']), /--until is required/)
   assert.throws(() => parseArgs(['--pr', '0', '--until', 'checks']), /positive integer/)
@@ -92,7 +96,7 @@ test('parseArgs requires a PR, a supported condition, and positive timings', () 
   assert.throws(() => parseArgs(['--pr', '12', '--until', 'checks', '--nope']), /unknown argument/)
 })
 
-test('normalizeRequiredChecks maps gh pr checks buckets to rollup entries', () => {
+test('normalizeRequiredChecks maps buckets, keeps most severe duplicate, and marks missing expected contexts pending', () => {
   const normalized = normalizeRequiredChecks([
     { name: 'CI', bucket: 'pass', state: 'SUCCESS' },
     { name: 'Skipped', bucket: 'skipping', state: 'SKIPPED' },
@@ -100,22 +104,55 @@ test('normalizeRequiredChecks maps gh pr checks buckets to rollup entries', () =
     { name: 'Failed', bucket: 'fail', state: 'FAILURE' },
     { name: 'CustomFail', bucket: 'fail', state: 'UNKNOWN' },
     { name: 'Running', bucket: 'pending', state: 'IN_PROGRESS' },
-  ])
-  assert.deepEqual(normalized.map(item => item.conclusion), ['SUCCESS', 'SKIPPED', 'CANCELLED', 'FAILURE', 'FAILURE', 'PENDING'])
+    { name: 'DupCheck', bucket: 'pass', state: 'SUCCESS' },
+    { name: 'DupCheck', bucket: 'fail', state: 'FAILURE' },
+  ], ['CI', 'Static L0 QA & Tests'])
+  const byName = new Map(normalized.map(item => [item.name, item.conclusion]))
+  assert.equal(byName.get('CI'), 'SUCCESS')
+  assert.equal(byName.get('Skipped'), 'SKIPPED')
+  assert.equal(byName.get('Cancelled'), 'CANCELLED')
+  assert.equal(byName.get('Failed'), 'FAILURE')
+  assert.equal(byName.get('CustomFail'), 'FAILURE')
+  assert.equal(byName.get('Running'), 'PENDING')
+  assert.equal(byName.get('DupCheck'), 'FAILURE')
+  assert.equal(byName.get('Static L0 QA & Tests'), 'PENDING')
 })
 
-test('waitForPr with --required ignores pending/failing non-required checks and fails on required failures', async () => {
+test('waitForPr with --required waits for missing expected contexts, ignores non-required failures, and fails closed when contexts are missing', async () => {
+  const expected = [
+    'Plugins build and typecheck',
+    'Desktop app check',
+    'Privacy scan',
+    'Workspace metadata and local plugins',
+    'Static L0 QA & Tests',
+  ]
+  const fourOfFive = expected.slice(0, 4).map(name => ({ name, bucket: 'pass', state: 'SUCCESS' }))
+  const fiveOfFive = expected.map(name => ({ name, bucket: 'pass', state: 'SUCCESS' }))
+
   let now = 0
+  const missingAgg = await waitForPr(
+    { pr: '12', until: 'checks', required: true, repo: 'owner/repo', intervalMs: 1000, timeoutMs: 1000 },
+    {
+      now: () => now,
+      sleep: async ms => { now += ms },
+      query: () => pr({ baseRefName: 'main', statusCheckRollup: checks('SUCCESS') }),
+      queryRequiredContexts: () => expected,
+      queryRequiredChecks: () => fourOfFive,
+      log: () => {},
+    },
+  )
+  assert.equal(missingAgg.ok, false)
+  assert.equal(missingAgg.status, 'timeout')
+
+  now = 0
   const passed = await waitForPr(
     { pr: '12', until: 'checks', required: true, repo: 'owner/repo', intervalMs: 1000, timeoutMs: 10_000 },
     {
       now: () => now,
       sleep: async ms => { now += ms },
-      query: () => pr({ statusCheckRollup: checks('IN_PROGRESS', 'FAILURE') }),
-      queryRequiredChecks: () => [
-        { name: 'Static L0 QA & Tests', bucket: 'pass', state: 'SUCCESS' },
-        { name: 'Desktop app check', bucket: 'pass', state: 'SUCCESS' },
-      ],
+      query: () => pr({ baseRefName: 'main', statusCheckRollup: checks('IN_PROGRESS', 'FAILURE') }),
+      queryRequiredContexts: () => expected,
+      queryRequiredChecks: () => fiveOfFive,
       log: () => {},
     },
   )
@@ -128,10 +165,9 @@ test('waitForPr with --required ignores pending/failing non-required checks and 
     {
       now: () => now,
       sleep: async ms => { now += ms },
-      query: () => pr({ statusCheckRollup: checks('SUCCESS') }),
-      queryRequiredChecks: () => [
-        { name: 'Static L0 QA & Tests', bucket: 'fail', state: 'FAILURE' },
-      ],
+      query: () => pr({ baseRefName: 'main', statusCheckRollup: checks('SUCCESS') }),
+      queryRequiredContexts: () => ['Static L0 QA & Tests'],
+      queryRequiredChecks: () => [{ name: 'Static L0 QA & Tests', bucket: 'fail', state: 'FAILURE' }],
       log: () => {},
     },
   )
@@ -139,18 +175,37 @@ test('waitForPr with --required ignores pending/failing non-required checks and 
   assert.equal(failed.status, 'fail')
   assert.match(failed.reason, /FAILURE/)
 
-  const pending = await waitForPr(
-    { pr: '12', until: 'checks', required: true, repo: 'owner/repo', intervalMs: 1000, timeoutMs: 1000 },
+  const mergeResponses = [
+    pr({ baseRefName: 'main', statusCheckRollup: checks('FAILURE', 'CANCELLED') }),
+    { state: 'MERGED', baseRefName: 'main', mergedAt: 'now', mergeCommit: { oid: 'abc' } },
+  ]
+  const merged = await waitForPr(
+    { pr: '12', until: 'merged', required: true, repo: 'owner/repo', intervalMs: 1000, timeoutMs: 10_000 },
     {
       now: () => now,
       sleep: async ms => { now += ms },
-      query: () => pr({ statusCheckRollup: checks('SUCCESS') }),
-      queryRequiredChecks: () => [],
+      query: () => mergeResponses.shift(),
+      queryRequiredContexts: () => ['Static L0 QA & Tests'],
+      queryRequiredChecks: () => [{ name: 'Static L0 QA & Tests', bucket: 'pass', state: 'SUCCESS' }],
       log: () => {},
     },
   )
-  assert.equal(pending.ok, false)
-  assert.equal(pending.status, 'timeout')
+  assert.equal(merged.ok, true)
+  assert.equal(merged.status, 'pass')
+  assert.equal(merged.polls, 2)
+
+  await assert.rejects(
+    () => waitForPr(
+      { pr: '12', until: 'checks', required: true, repo: 'owner/repo', intervalMs: 1000, timeoutMs: 1000 },
+      {
+        query: () => pr({ baseRefName: 'main' }),
+        queryRequiredContexts: () => [],
+        queryRequiredChecks: () => [],
+        log: () => {},
+      },
+    ),
+    /empty/,
+  )
 })
 
 test('main emits clean JSON and maps pass/fail/timeout to exit codes', async () => {

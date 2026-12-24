@@ -23,10 +23,16 @@ export const PACKAGING_MANIFEST_KEYS = Object.freeze([
   'main',
   'module',
   'exports',
+  'browser',
+  'imports',
+  'sideEffects',
   'files',
   'dependencies',
+  'devDependencies',
   'optionalDependencies',
   'peerDependencies',
+  'peerDependenciesMeta',
+  'dependenciesMeta',
   'bundledDependencies',
   'bundleDependencies',
   'bin',
@@ -36,6 +42,18 @@ export const PACKAGING_MANIFEST_KEYS = Object.freeze([
   'dsh',
   'cordis',
   'type',
+])
+
+export const PACKAGING_SCRIPT_KEYS = Object.freeze([
+  'build',
+  'prebuild',
+  'postbuild',
+  'prepare',
+  'prepack',
+  'postpack',
+  'install',
+  'preinstall',
+  'postinstall',
 ])
 
 const NON_PLUGIN_RELEASE_TRIGGER_PATTERNS = Object.freeze([
@@ -97,6 +115,18 @@ export function hasPackagingManifestChange(beforeText, afterText) {
     if (hasBefore && JSON.stringify(canonicalize(before[key])) !== JSON.stringify(canonicalize(after[key]))) {
       return true
     }
+  }
+  const hasBeforeScripts = Object.hasOwn(before, 'scripts')
+  const hasAfterScripts = Object.hasOwn(after, 'scripts')
+  if (hasBeforeScripts && (!before.scripts || typeof before.scripts !== 'object' || Array.isArray(before.scripts))) return true
+  if (hasAfterScripts && (!after.scripts || typeof after.scripts !== 'object' || Array.isArray(after.scripts))) return true
+  const beforeScripts = hasBeforeScripts ? before.scripts : {}
+  const afterScripts = hasAfterScripts ? after.scripts : {}
+  for (const key of PACKAGING_SCRIPT_KEYS) {
+    const had = Object.hasOwn(beforeScripts, key)
+    const has = Object.hasOwn(afterScripts, key)
+    if (had !== has) return true
+    if (had && beforeScripts[key] !== afterScripts[key]) return true
   }
   return false
 }

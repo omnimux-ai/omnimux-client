@@ -30,6 +30,8 @@ test('skips recognized docs, specs, demos, non-desktop workflows, governance scr
     'docs/example.yml',
     'plugins/plugins/omnimux/skills/example/SKILL.md',
     'scripts/prepare-local-plugins.mjs',
+    'scripts/verify-plugin-builds.mjs',
+    'scripts/desktop-plugin-specs.mjs',
     'plugins/scripts/build-all.mjs',
     'plugins/scripts/omnimux.mjs',
   ]) {

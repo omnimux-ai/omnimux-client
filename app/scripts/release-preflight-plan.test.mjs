@@ -19,8 +19,7 @@ const baseManifest = JSON.stringify({
 test('skips release preflight when plugin package.json only edits non-packaging fields', () => {
   const updated = JSON.stringify({
     ...JSON.parse(baseManifest),
-    scripts: { test: 'node --test src/*.test.js && node --test src/client/*.test.js' },
-    devDependencies: { typescript: '5.9.0' },
+    scripts: { test: 'node --test src/*.test.js && node --test src/client/*.test.js', lint: 'eslint .' },
     description: 'Bots plugin updated',
   })
   assert.equal(hasPackagingManifestChange(baseManifest, updated), false)
@@ -42,10 +41,16 @@ test('runs release preflight when packaging-relevant plugin manifest fields chan
     { version: '0.1.1' },
     { files: ['lib', 'assets', 'package.json'] },
     { dependencies: { 'dsh-ui-kit': 'workspace:*', lodash: '4.17.21' } },
+    { devDependencies: { typescript: '5.9.0' } },
+    { browser: { './lib/node.js': false } },
+    { imports: { '#internal': './lib/internal.js' } },
+    { sideEffects: false },
     { exports: { '.': './lib/index.js', './client': './lib/client.js' } },
     { dsh: { bundle: { patch: './cordis.patch.yml' } } },
     { optionalDependencies: { fsevents: '2.3.3' } },
     { main: 'dist/index.js' },
+    { scripts: { test: 'node --test src/*.test.js', build: 'node scripts/build.mjs' } },
+    { scripts: { test: 'node --test src/*.test.js', prepare: 'node scripts/prepare.mjs' } },
   ]) {
     const updated = JSON.stringify({ ...JSON.parse(baseManifest), ...patch })
     const plan = evaluateReleasePreflight(

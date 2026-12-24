@@ -23,8 +23,8 @@ const NON_E2E_INPUT_PATH = new RegExp([
   /^ui-demo\//.source,
   // Workflows unrelated to the Desktop Golden E2E runtime
   /^\.github\/workflows\/(?:quality-gate|lessons-review-digest|publish|r2-publish|skill-kernel-sync-audit)\.yml$/.source,
-  // Root governance scripts and tests (prepare-local-plugins.mjs affects staging)
-  /^scripts\/(?!prepare-local-plugins\.mjs$)[^/]+\.(?:mjs|js|test\.mjs)$/.source,
+  // Root governance scripts and tests (staging/build helpers stay routed to full)
+  /^scripts\/(?!prepare-local-plugins\.mjs$|verify-plugin-builds\.mjs$|desktop-plugin-specs\.mjs$)[^/]+\.(?:mjs|js|test\.mjs)$/.source,
   // Plugin governance scripts and unit tests (build-all/omnimux/app-restart stay routed to full)
   /^plugins\/scripts\/(?!build-all\.mjs$|omnimux\.mjs$|app-restart\.mjs$)[^/]+\.(?:mjs|js|sh|py|json)$/.source,
   /^plugins\/scripts\/lib\/git-changed-files\.mjs$/.source,
