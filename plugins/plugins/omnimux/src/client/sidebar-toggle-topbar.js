@@ -750,27 +750,61 @@ function restoreOriginalToggle(doc) {
 
 const RIGHTBAR_CHROME_STYLES_ID = 'omnimux-rightbar-chrome-styles'
 const RIGHTBAR_CHROME_STYLES = `
-/* 1. 修复创作画布等 Tab 标题文字被关闭按钮“x”遮挡及官方 mask-image 遮罩虚化截断 */
+/* 1. 限制右侧栏 Tab 标题最大宽度并单行省略截断，避免长网页/长文件名无限撑宽，同时保留短标题清晰显示（取消官方对短标题也虚化的 mask-image） */
 [data-dockkit-strip] [data-dockkit-tab-title],
-[class*="_tabTitle"] {
+[data-dockkit-float-title] [data-dockkit-tab-title] {
+  display: block !important;
+  flex: 0 1 auto !important;
   width: auto !important;
-  min-width: max-content !important;
-  max-width: 200px !important;
-  margin-right: 6px !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  margin-right: 0 !important;
   padding-right: 0 !important;
   mask-image: none !important;
   -webkit-mask-image: none !important;
-  overflow: visible !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
   white-space: nowrap !important;
 }
 
-/* 2. 确保 Tab 容器留足右侧关闭按钮空间与最小呼吸留白 */
+/* 1b. 标题改为 block 以启用原生省略号后，标题内前置图标改用 inline-block 与文本同行居中对齐（覆盖宿主 svg { display: block } 并补齐原 flex gap: 5px） */
+[data-dockkit-strip] [data-dockkit-tab-title] svg,
+[data-dockkit-float-title] [data-dockkit-tab-title] svg {
+  display: inline-block !important;
+  vertical-align: -0.22em !important;
+  margin-right: 5px !important;
+}
+
+/* 1c. 终端等标题内的前置徽章与重命名输入框保持同行对齐并受最大宽度约束 */
+[data-dockkit-strip] [data-dockkit-tab-title] [class*="_badge"],
+[data-dockkit-float-title] [data-dockkit-tab-title] [class*="_badge"] {
+  margin-right: 5px !important;
+  vertical-align: middle !important;
+}
+[data-dockkit-strip] [data-dockkit-tab-title] input,
+[data-dockkit-float-title] [data-dockkit-tab-title] input {
+  vertical-align: middle !important;
+  max-width: calc(100% - 24px) !important;
+}
+
+/* 2. 限制右侧栏 Tab 胶囊最大宽度（200px）并留足右侧关闭按钮空间，窄栏时允许收缩至 80px 后横向滚动 */
 [data-dockkit-tab],
 [data-dockkit-strip] [role="tab"],
-[class*="_tab_"] {
-  min-width: max-content !important;
+[data-dockkit-strip] [class*="_tab_"] {
+  box-sizing: border-box !important;
+  min-width: 80px !important;
+  max-width: 200px !important;
   padding-right: 28px !important;
   position: relative !important;
+}
+
+/* 2b. 无内嵌关闭按钮的静默单标签与浮窗标题对称留白并同样受最大宽度约束 */
+[data-dockkit-tab][data-dockkit-tab-quiet],
+[data-dockkit-float-title] {
+  box-sizing: border-box !important;
+  min-width: 0 !important;
+  max-width: 200px !important;
+  padding-right: 10px !important;
 }
 
 /* 3. 关闭按钮绝对定位居右并垂直居中，绝不压在标题字上 */
@@ -939,6 +973,29 @@ html:not([data-fullscreen])[data-omnimux-nav-rail-active="1"][data-omnimux-nav-v
 }
 `
 
+/**
+ * Mirror full tab title text into the native `title` tooltip only when truncated.
+ * Skips rename inputs so an active editor does not show a stale hover tooltip.
+ * @param {Element | null | undefined} titleEl
+ */
+export function syncTabTitleTooltip(titleEl) {
+  if (!titleEl) return
+  if (typeof titleEl.querySelector === 'function' && titleEl.querySelector('input')) {
+    safeDom(() => titleEl.removeAttribute('title'))
+    return
+  }
+  const scrollWidth = Number(titleEl.scrollWidth) || 0
+  const clientWidth = Number(titleEl.clientWidth) || 0
+  if (scrollWidth > clientWidth + 1) {
+    const fullText = String(titleEl.textContent || '').replace(/\s+/g, ' ').trim()
+    if (fullText && titleEl.getAttribute('title') !== fullText) {
+      safeDom(() => titleEl.setAttribute('title', fullText))
+    }
+  } else if (titleEl.hasAttribute?.('title')) {
+    safeDom(() => titleEl.removeAttribute('title'))
+  }
+}
+
 function ensureRightbarChromeStyles(doc) {
   if (!doc) return
   let style = doc.getElementById(RIGHTBAR_CHROME_STYLES_ID)
@@ -1064,6 +1121,8 @@ export function installSidebarToggleTopbar(doc = typeof document !== 'undefined'
   let widthObserver = null
   /** @type {((this: Window, ev: UIEvent) => void) | null} */
   let resizeListener = null
+  /** @type {((ev: Event) => void) | null} */
+  let tabTooltipListener = null
 
   /** @type {number | any} */
   let pendingSchedule = null
@@ -1458,6 +1517,18 @@ export function installSidebarToggleTopbar(doc = typeof document !== 'undefined'
       win.addEventListener('resize', resizeListener)
     }
   })
+  safeDom(() => {
+    if (typeof doc.addEventListener === 'function') {
+      tabTooltipListener = (event) => {
+        const target = event?.target
+        if (!target || typeof target.closest !== 'function') return
+        const titleEl = target.closest('[data-dockkit-tab-title]')
+          || target.closest('[data-dockkit-tab], [data-dockkit-float-title]')?.querySelector?.('[data-dockkit-tab-title]')
+        if (titleEl) syncTabTitleTooltip(titleEl)
+      }
+      doc.addEventListener('mouseover', tabTooltipListener)
+    }
+  })
 
   return () => {
     // 先停自愈链与一次性观察，避免 teardown 后仍有排队中的 sync。
@@ -1499,6 +1570,10 @@ export function installSidebarToggleTopbar(doc = typeof document !== 'undefined'
     if (resizeListener) {
       safeDom(() => doc.defaultView?.removeEventListener?.('resize', resizeListener))
       resizeListener = null
+    }
+    if (tabTooltipListener) {
+      safeDom(() => doc.removeEventListener?.('mouseover', tabTooltipListener))
+      tabTooltipListener = null
     }
     setExplicitLeftCollapseIntent(null)
     setBusinessForcedLeftCollapse(false)
