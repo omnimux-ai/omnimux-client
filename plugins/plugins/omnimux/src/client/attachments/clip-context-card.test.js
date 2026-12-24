@@ -66,10 +66,21 @@ describe('ClipContextChip unified attachment rail card', () => {
     assert.match(stylesJsSource, /\[data-composer-card\]\[data-omnimux-clip-focus\]:focus-within/)
     assert.doesNotMatch(stylesJsSource, /\.omx-clip-context-chip/)
 
-    // Both dockStyles.ts and styles.css define the unified 40px / 110-165px card and opaque L2 popover
+    // Both dockStyles.ts and styles.css define the unified 40px / 110-165px card,
+    // place .omx-clip-context-* overrides strictly after .omx-att-card__file-ext,
+    // scope inner overrides and popover buttons to beat base file-card and Button.module.css rules,
+    // and keep the L2 popover opaque with zero backdrop-filter.
     for (const sheet of [dockStylesSource, cssSource]) {
       assert.match(sheet, /\.omx-att-card--file\s*\{[^}]*height:\s*40px;[^}]*min-width:\s*110px;[^}]*max-width:\s*165px;[^}]*border-radius:\s*8px;/)
+      const fileExtIndex = sheet.indexOf('.omx-att-card__file-ext')
+      const clipChipIndex = sheet.indexOf('.omx-clip-context-chip')
+      assert.ok(fileExtIndex >= 0 && clipChipIndex > fileExtIndex, '.omx-clip-context-chip must follow .omx-att-card__file-ext')
       assert.match(sheet, /\.omx-clip-context-chip\s*\{[^}]*padding:\s*0;/)
+      assert.match(sheet, /\.omx-clip-context-chip\s+\.omx-clip-context-icon\s*\{[^}]*color:\s*var\(--dsw-alias-brand-primary\);/)
+      assert.match(sheet, /\.omx-clip-context-chip\s+\.omx-clip-context-title\s*\{[^}]*max-width:\s*100%;/)
+      assert.match(sheet, /\.omx-clip-context-chip\s+\.omx-clip-context-sub\s*\{[^}]*font-size:\s*10px;[^}]*text-transform:\s*none;/)
+      assert.match(sheet, /\.omx-clip-context-popover\s+button\.omx-clip-context-pin:not\(:disabled\)/)
+      assert.match(sheet, /\.omx-clip-context-popover\s+button\.omx-clip-context-pill:not\(:disabled\)/)
       assert.match(sheet, /\.omx-clip-context-popover\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2\);/)
       const popoverMatch = sheet.match(/\.omx-clip-context-popover\s*\{[^}]*\}/)
       assert.ok(popoverMatch, 'popover rule must exist')
@@ -97,6 +108,7 @@ describe('ClipContextChip unified attachment rail card', () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
     const dismissed = []
+    const inserted = []
     const anchor = dom.window.document.createElement('span')
     const bridge = {
       dismiss: (a) => dismissed.push(a),
@@ -119,6 +131,7 @@ describe('ClipContextChip unified attachment rail card', () => {
           anchor,
           clip: baseClip,
           pinned: false,
+          onInsertMention: (ref, label) => inserted.push({ ref, label }),
         }))
       })
 
@@ -141,12 +154,19 @@ describe('ClipContextChip unified attachment rail card', () => {
       assert.equal(popover.textContent.includes('未选中片段'), false, 'popover must omit empty selection placeholder')
       assert.match(popover.textContent, /独立剪辑/)
 
-      // Escape closes popover
+      // Controlled-mode @ mention insertion inside popover
+      const playheadPill = popover.querySelector('.omx-clip-context-pill')
+      assert.ok(playheadPill, 'playhead pill must be clickable in controlled mode')
+      await act(async () => { playheadPill.click() })
+      assert.deepEqual(inserted, [{ ref: 'clip:playhead', label: '播放头' }])
+
+      // Escape closes popover and restores focus to card trigger
       await act(async () => {
         dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       })
       assert.equal(dom.window.document.body.querySelector('.omx-clip-context-popover'), null)
       assert.equal(trigger.getAttribute('aria-expanded'), 'false')
+      assert.equal(dom.window.document.activeElement, trigger, 'Escape must return focus to card trigger')
 
       // Reopen then close via outside pointerdown
       await act(async () => { trigger.click() })

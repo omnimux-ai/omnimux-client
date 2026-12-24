@@ -16,6 +16,9 @@ function tr(t, key, fallback) {
   return !value || value === key ? fallback : value
 }
 
+const NOOP_SUBSCRIBE = () => () => {}
+const NULL_SNAPSHOT = () => null
+
 const CloseIcon = () => (
   <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
     <path d="M18 6L6 18M6 6l12 12" />
@@ -31,8 +34,8 @@ export function ClipContextChip(props) {
     return bridge.register(internalAnchor, sessionId)
   }, [controlled, internalAnchor, bridge, sessionId])
 
-  const subscribe = controlled || !bridge ? () => () => {} : bridge.subscribe
-  const getSnapshot = controlled || !bridge ? () => null : bridge.getSnapshot
+  const subscribe = controlled || !bridge ? NOOP_SUBSCRIBE : bridge.subscribe
+  const getSnapshot = controlled || !bridge ? NULL_SNAPSHOT : bridge.getSnapshot
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 
   const activeAnchor = controlled ? props.anchor : internalAnchor
@@ -76,7 +79,11 @@ export function ClipContextChip(props) {
         ? Math.max(margin, rect.top - gap - Math.min(popHeight, maxHeight))
         : Math.max(margin, Math.min(window.innerHeight - margin - Math.min(popHeight, maxHeight), rect.bottom + gap))
       const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin))
-      setPopoverPos({ left, top, width, maxHeight })
+      setPopoverPos((prev) => (
+        prev.left === left && prev.top === top && prev.width === width && prev.maxHeight === maxHeight
+          ? prev
+          : { left, top, width, maxHeight }
+      ))
     }
     reposition()
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(reposition) : null
@@ -161,7 +168,7 @@ export function ClipContextChip(props) {
       className="omx-clip-context-popover"
       role="dialog"
       aria-label={dialogLabel}
-      style={{
+      style={/* exempt-ui02: 动态视口锚定坐标 */ {
         position: 'fixed',
         left: `${popoverPos.left}px`,
         top: `${popoverPos.top}px`,
