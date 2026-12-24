@@ -32,6 +32,28 @@ const VALID_PRODUCTION_CLASSES = new Set([
 ])
 const VALID_UNIT_STRATEGIES = new Set(['remix', 'edit', 'keyframes', 'frames', 'text', 'motion-drive'])
 const VALID_OVERLAY_KINDS = new Set(['subtitle', 'huazi', 'title', 'sticker', 'badge'])
+const VALID_REVIEW_DECISIONS = new Set(['confirm', 'override', 'unconfirmed'])
+const VALID_TRANSITIONS = new Set([
+  'start',
+  'cut',
+  'hard-cut',
+  'jump',
+  'fade',
+  'dissolve',
+  'wipe',
+  'zoom',
+  'flash',
+  'black-flash',
+  'white-flash',
+  'blur',
+  'slide',
+  'match-cut',
+  'shake',
+  'spin',
+  'whip',
+  'glitch',
+])
+const VALID_EASINGS = new Set(['linear', 'ease-in', 'ease-out', 'ease-in-out'])
 const AI_GENERATION_ROUTES = new Set(['talking-head', 'b-roll', 'motion-drive'])
 const PROMPT_OPTIONAL_ROUTES = new Set(['product-real', 'still-motion'])
 const REAL_MATERIAL_CLASSES = new Set(['screen-capture', 'film-footage'])
@@ -73,6 +95,10 @@ const SEEDANCE_20_RE = /^seedance[-_]?2[._-]0(?:\b|[-_])/i
 const SEEDANCE_EDIT_TRIGGER_RE = /编辑视频|增加|加上|删除|去掉|修改|替换|改成|换成|延长|延续|续写/
 const SEEDANCE20_SECONDS_RE = /镜头\s*\d+\s*[（(]\s*\d|从\s*\d+(?:\.\d+)?\s*秒起/
 const KLING_BUZZWORD_RE = /\b(?:premium look|masterpiece|8k|best quality|cinematic masterpiece)\b/i
+const KLING_ASSET_ROLES_RE = /(?:\[\s*asset\s+roles\s*\]|参考图分工|素材职责|角色映射|\basset\s+roles\s*:)/i
+const MINIMAX_HAILUO_RE = /^(?:minimax|hailuo)/i
+const SORA_RE = /^sora/i
+const VIDU_PIXVERSE_WAN_RE = /^(?:vidu|pixverse|wan)/i
 const CJK_RE = /[\u3400-\u9fff]/g
 
 function isRecord(v) {
@@ -311,10 +337,51 @@ export function lintPromptForModel(text, options = {}) {
         'Replace abstract quality adjectives with concrete lighting direction, texture, lens behavior, and physical motion.',
       ))
     }
+    if (refImageCount !== undefined && refImageCount >= 3 && !KLING_ASSET_ROLES_RE.test(body)) {
+      warnings.push(makeProblem(
+        'prompt-kling-missing-asset-roles',
+        at,
+        `Kling prompt attaches ${refImageCount} reference images without an [Asset Roles] mapping section`,
+        'Add an [Asset Roles] section explicitly stating what each reference image controls (subject, outfit, scene, or prop).',
+      ))
+    }
   }
 
-  // Veo / Runway English body preference (exempt quoted dialogue)
-  if (/^(?:veo|runway)/i.test(model)) {
+  // MiniMax / Hailuo length check
+  if (MINIMAX_HAILUO_RE.test(model) && body.trim().length > 2000) {
+    warnings.push(makeProblem(
+      'prompt-model-length-exceeded',
+      at,
+      `prompt has ${body.trim().length} characters, exceeding MiniMax/Hailuo guidance of 2000 characters`,
+      'Trim redundant static descriptors so camera, motion, and subject instructions stay within 2000 characters.',
+    ))
+  }
+
+  // Vidu / PixVerse / Wan length and buzzword check
+  if (VIDU_PIXVERSE_WAN_RE.test(model)) {
+    if (body.trim().length > 1200) {
+      warnings.push(makeProblem(
+        'prompt-model-length-exceeded',
+        at,
+        `prompt has ${body.trim().length} characters, exceeding ${options.model} guidance of 1200 characters`,
+        'Focus on concrete subject motion and framing within 1200 characters.',
+      ))
+    }
+    if (/^wan/i.test(model)) {
+      const buzzHit = body.match(KLING_BUZZWORD_RE)
+      if (buzzHit) {
+        warnings.push(makeProblem(
+          'prompt-abstract-quality-buzzword',
+          at,
+          `Wan prompt contains abstract quality buzzword "${buzzHit[0]}"`,
+          'Replace abstract quality adjectives with concrete lighting, texture, and physical camera motion.',
+        ))
+      }
+    }
+  }
+
+  // Veo / Runway / Sora English body preference (exempt quoted dialogue)
+  if (/^(?:veo|runway|sora)/i.test(model)) {
     const stripped = stripQuotedDialogue(body)
     const strippedCjk = countCjk(stripped)
     const strippedLen = stripped.replace(/\s+/g, '').length
@@ -325,6 +392,17 @@ export function lintPromptForModel(text, options = {}) {
         `model "${options.model}" performs better with English visual prompts (quoted dialogue may remain in source language)`,
         'Translate visual, camera, and action descriptions to concise English while keeping spoken dialogue in quotes.',
       ))
+    }
+    if (SORA_RE.test(model)) {
+      const buzzHit = body.match(KLING_BUZZWORD_RE)
+      if (buzzHit) {
+        warnings.push(makeProblem(
+          'prompt-abstract-quality-buzzword',
+          at,
+          `Sora prompt contains abstract quality buzzword "${buzzHit[0]}"`,
+          'Describe observable lens optics, lighting quality, and physical motion instead of abstract buzzwords.',
+        ))
+      }
     }
   }
 
@@ -353,6 +431,36 @@ export function validateVideoReplicationPlan(plan) {
   }
 
   const targetModel = nonEmptyString(plan.targetModel) ? plan.targetModel.trim() : ''
+
+  if (plan.forensicsRef !== undefined && !nonEmptyString(plan.forensicsRef)) {
+    errors.push(makeProblem('invalid-forensics-ref', 'forensicsRef', 'forensicsRef must be a non-empty string when provided', 'Provide the path or ID of the video_forensics JSON output.'))
+  }
+  if (plan.audioPlan !== undefined) {
+    if (!isRecord(plan.audioPlan)) {
+      errors.push(makeProblem('invalid-audio-plan', 'audioPlan', 'audioPlan must be an object when provided', 'Provide an object with optional voiceTrack, bgmTrack, and sfxEvents.'))
+    } else {
+      for (const trackKey of ['voiceTrack', 'bgmTrack']) {
+        if (plan.audioPlan[trackKey] !== undefined && typeof plan.audioPlan[trackKey] !== 'string') {
+          errors.push(makeProblem('invalid-audio-plan', `audioPlan.${trackKey}`, `audioPlan.${trackKey} must be a string`, `Set audioPlan.${trackKey} to a string path or omit it.`))
+        }
+      }
+      if (plan.audioPlan.sfxEvents !== undefined) {
+        if (!Array.isArray(plan.audioPlan.sfxEvents)) {
+          errors.push(makeProblem('invalid-audio-plan', 'audioPlan.sfxEvents', 'audioPlan.sfxEvents must be an array', 'Provide an array of { atSec, kind, note? } objects.'))
+        } else {
+          for (let i = 0; i < plan.audioPlan.sfxEvents.length; i += 1) {
+            const ev = plan.audioPlan.sfxEvents[i]
+            const evAt = `audioPlan.sfxEvents[${i}]`
+            if (!isRecord(ev) || typeof ev.atSec !== 'number' || !Number.isFinite(ev.atSec) || ev.atSec < 0 || !nonEmptyString(ev.kind)) {
+              errors.push(makeProblem('invalid-audio-plan', evAt, 'each sfxEvent requires finite atSec >= 0 and non-empty kind', 'Provide { "atSec": 1.2, "kind": "whoosh" }.'))
+            } else if (ev.note !== undefined && typeof ev.note !== 'string') {
+              errors.push(makeProblem('invalid-audio-plan', `${evAt}.note`, 'sfxEvent note must be a string', 'Set note to a string or omit it.'))
+            }
+          }
+        }
+      }
+    }
+  }
 
   // Source validation
   const src = plan.source
@@ -467,8 +575,38 @@ export function validateVideoReplicationPlan(plan) {
 
       const promptText = typeof s.prompt === 'string' ? s.prompt : ''
       const speechText = typeof s.speechText === 'string' ? s.speechText : ''
-      if (!PROMPT_OPTIONAL_ROUTES.has(s.route) && !nonEmptyString(promptText)) {
-        errors.push(makeProblem('missing-shot-prompt', `${at}.prompt`, `${s.route || 'generated'} shot requires a non-empty prompt`, 'Write the generation or scene prompt for this shot.'))
+      const isReusedShot = nonEmptyString(s.sameClipAs)
+      if (!PROMPT_OPTIONAL_ROUTES.has(s.route) && !isReusedShot && !nonEmptyString(promptText)) {
+        errors.push(makeProblem('missing-shot-prompt', `${at}.prompt`, `${s.route || 'generated'} shot requires a non-empty prompt`, 'Write the generation or scene prompt for this shot, or set sameClipAs to reuse an earlier clip.'))
+      }
+
+      if (s.imageReviewDecision !== undefined) {
+        if (!VALID_REVIEW_DECISIONS.has(s.imageReviewDecision)) {
+          errors.push(makeProblem('invalid-image-review-decision', `${at}.imageReviewDecision`, `invalid imageReviewDecision ${JSON.stringify(s.imageReviewDecision)}`, 'Use one of: confirm, override, unconfirmed.'))
+        } else if (s.imageReviewDecision === 'override' && !nonEmptyString(s.imageReviewReason)) {
+          errors.push(makeProblem('override-missing-reason', `${at}.imageReviewReason`, 'imageReviewDecision "override" requires a non-empty imageReviewReason', 'Document visual or forensic evidence justifying why the deterministic label was overridden.'))
+        } else if (s.imageReviewDecision === 'unconfirmed' && AI_GENERATION_ROUTES.has(s.route)) {
+          warnings.push(makeProblem('unconfirmed-class-on-ai-route', `${at}.route`, `shot with unconfirmed imageReviewDecision is routed to AI generation (${s.route})`, 'Confirm whether the shot is live-action, stop-motion, film-footage, or screen-capture before spending generation credits.'))
+        }
+      }
+
+      if (s.transitionIn !== undefined && !VALID_TRANSITIONS.has(s.transitionIn)) {
+        errors.push(makeProblem('invalid-transition-in', `${at}.transitionIn`, `invalid transitionIn ${JSON.stringify(s.transitionIn)}`, `Use one of: ${[...VALID_TRANSITIONS].join(', ')}.`))
+      }
+
+      if (s.stillMotionParams !== undefined) {
+        if (!isRecord(s.stillMotionParams)) {
+          errors.push(makeProblem('invalid-still-motion-params', `${at}.stillMotionParams`, 'stillMotionParams must be an object', 'Provide numeric zoomPerSecond/panX/panY and optional easing.'))
+        } else {
+          for (const k of ['zoomPerSecond', 'panX', 'panY']) {
+            if (s.stillMotionParams[k] !== undefined && (typeof s.stillMotionParams[k] !== 'number' || !Number.isFinite(s.stillMotionParams[k]))) {
+              errors.push(makeProblem('invalid-still-motion-params', `${at}.stillMotionParams.${k}`, `${k} must be a finite number`, `Set ${k} to a finite number.`))
+            }
+          }
+          if (s.stillMotionParams.easing !== undefined && !VALID_EASINGS.has(s.stillMotionParams.easing)) {
+            errors.push(makeProblem('invalid-still-motion-params', `${at}.stillMotionParams.easing`, `invalid easing ${JSON.stringify(s.stillMotionParams.easing)}`, `Use one of: ${[...VALID_EASINGS].join(', ')}.`))
+          }
+        }
       }
 
       if (UNRESOLVED_PLACEHOLDER_RE.test(promptText) || UNRESOLVED_PLACEHOLDER_RE.test(speechText)) {
@@ -484,11 +622,11 @@ export function validateVideoReplicationPlan(plan) {
         }
       }
 
-      if (s.route === 'talking-head' && !nonEmptyString(speechText)) {
+      if (s.route === 'talking-head' && !isReusedShot && !nonEmptyString(speechText)) {
         errors.push(makeProblem('talking-head-missing-speech', `${at}.speechText`, 'talking-head shot requires non-empty speechText for word-level alignment', 'Populate speechText with the exact spoken lines for this segment.'))
       }
 
-      if (s.route === 'motion-drive') {
+      if (s.route === 'motion-drive' && !isReusedShot) {
         const hasDriverRef = Array.isArray(s.references) && s.references.some(nonEmptyString)
         if (!hasDriverRef && s.usesDepthDrive !== true) {
           errors.push(makeProblem('motion-drive-missing-driver', at, 'motion-drive shot requires a clean reference clip in references or usesDepthDrive: true', 'Attach an overlay-free driver video reference or generate a depth map via video_depth and set usesDepthDrive: true.'))
@@ -549,6 +687,34 @@ export function validateVideoReplicationPlan(plan) {
 
       checkForbiddenClaims(promptText, forbiddenClaims, `${at}.prompt`, errors)
       checkForbiddenClaims(speechText, forbiddenClaims, `${at}.speechText`, errors)
+    }
+  }
+
+  // Validate sameClipAs reuse invariants after shot IDs and indices are collected
+  const reusedShotIds = new Set()
+  for (const { shot: s, at } of validShots) {
+    if (s.sameClipAs === undefined) continue
+    if (!nonEmptyString(s.sameClipAs)) {
+      errors.push(makeProblem('same-clip-unknown-target', `${at}.sameClipAs`, 'sameClipAs must be a non-empty shot ID', 'Set sameClipAs to an earlier shot ID in shots[].'))
+      continue
+    }
+    const targetId = s.sameClipAs.trim()
+    reusedShotIds.add(s.id)
+    if (targetId === s.id) {
+      errors.push(makeProblem('same-clip-self-ref', `${at}.sameClipAs`, `shot "${s.id}" cannot reuse itself via sameClipAs`, 'Point sameClipAs to an earlier non-reused shot ID.'))
+      continue
+    }
+    if (!shotById.has(targetId)) {
+      errors.push(makeProblem('same-clip-unknown-target', `${at}.sameClipAs`, `shot "${s.id}" references unknown sameClipAs target "${targetId}"`, 'Use an existing earlier shot ID declared in shots[].'))
+      continue
+    }
+    if (shotOrder.get(targetId) >= shotOrder.get(s.id)) {
+      errors.push(makeProblem('same-clip-forward-ref', `${at}.sameClipAs`, `shot "${s.id}" must reference a strictly earlier shot than "${targetId}"`, 'Order shots chronologically and point sameClipAs to an earlier shot ID.'))
+      continue
+    }
+    const targetShot = shotById.get(targetId)
+    if (nonEmptyString(targetShot?.sameClipAs)) {
+      errors.push(makeProblem('same-clip-chain', `${at}.sameClipAs`, `shot "${s.id}" chains through reused shot "${targetId}"`, 'Point sameClipAs directly to the original root shot ID.'))
     }
   }
 
@@ -644,6 +810,9 @@ export function validateVideoReplicationPlan(plan) {
             if (!nonEmptyString(sid) || !shotById.has(sid)) {
               errors.push(makeProblem('unknown-unit-shot', `${at}.shotIds`, `unit references unknown shotId ${JSON.stringify(sid)}`, 'Use only valid IDs declared in top-level shots[].'))
               continue
+            }
+            if (reusedShotIds.has(sid)) {
+              errors.push(makeProblem('reused-shot-in-generation-unit', `${at}.shotIds`, `reused shot "${sid}" (sameClipAs) must not be scheduled in generationUnits`, 'Remove reused shots from generationUnits so they are not generated and billed twice.'))
             }
             if (assignedShots.has(sid)) {
               errors.push(makeProblem('duplicate-shot-in-units', `${at}.shotIds`, `shot "${sid}" is already assigned to unit "${assignedShots.get(sid)}"`, 'Assign each shot to at most one generation unit.'))

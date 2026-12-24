@@ -7,11 +7,32 @@
   "properties": {
     "schemaVersion": { "type": "integer", "const": 1 },
     "targetModel": { "type": "string", "minLength": 1 },
+    "forensicsRef": { "type": "string", "minLength": 1 },
+    "audioPlan": {
+      "type": "object",
+      "properties": {
+        "voiceTrack": { "type": "string" },
+        "bgmTrack": { "type": "string" },
+        "sfxEvents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["atSec", "kind"],
+            "properties": {
+              "atSec": { "type": "number", "minimum": 0 },
+              "kind": { "type": "string", "minLength": 1 },
+              "note": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
     "source": {
       "type": "object",
       "required": ["referenceKind", "durationSec", "aspectRatio"],
       "properties": {
         "referenceKind": { "type": "string", "enum": ["inspiration", "local-video", "url"] },
+        "localPath": { "type": "string", "minLength": 1 },
         "durationSec": { "type": "number", "exclusiveMinimum": 0 },
         "aspectRatio": { "type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"] },
         "lengthOverrideConfirmed": { "type": "boolean" }
@@ -90,6 +111,41 @@
           "redrawnFirstFrame": { "type": "string" },
           "usesDepthDrive": { "type": "boolean" },
           "bookend": { "type": "boolean" },
+          "sameClipAs": { "type": "string", "minLength": 1 },
+          "imageReviewDecision": { "type": "string", "enum": ["confirm", "override", "unconfirmed"] },
+          "imageReviewReason": { "type": "string", "minLength": 1 },
+          "transitionIn": {
+            "type": "string",
+            "enum": [
+              "start",
+              "cut",
+              "hard-cut",
+              "jump",
+              "fade",
+              "dissolve",
+              "wipe",
+              "zoom",
+              "flash",
+              "black-flash",
+              "white-flash",
+              "blur",
+              "slide",
+              "match-cut",
+              "shake",
+              "spin",
+              "whip",
+              "glitch"
+            ]
+          },
+          "stillMotionParams": {
+            "type": "object",
+            "properties": {
+              "zoomPerSecond": { "type": "number" },
+              "panX": { "type": "number" },
+              "panY": { "type": "number" },
+              "easing": { "type": "string", "enum": ["linear", "ease-in", "ease-out", "ease-in-out"] }
+            }
+          },
           "overlayAnchors": {
             "type": "array",
             "items": {

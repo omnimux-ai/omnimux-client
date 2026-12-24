@@ -4,7 +4,7 @@
 
 ## 1. 关键帧与参考视频通用铁律
 
-1. **先擦字幕再送参考**：送入 I2V、首尾帧或全能参考的源帧与参考视频片段，必须先清除原片烧录字幕、花字、贴纸与水印（对应计划中 `sourceFrameClean: true` / `sourceClipClean: true`），否则模型会把旧文字学进新画面并输出乱码。文字与角标统一留到 Clip 时间轴用原生字幕与图形模板叠加。
+1. **先擦字幕再送参考**：送入 I2V、首尾帧或全能参考的源帧与参考视频片段，必须先经 `video_clean_region`（`auto`/`delogo`/`boxblur`）或 `video_drive_prep` 清除原片烧录字幕、花字、贴纸与水印（对应计划中 `sourceFrameClean: true` / `sourceClipClean: true`），否则模型会把旧文字学进新画面并输出乱码。文字与角标统一留到 Clip 时间轴用原生字幕与图形模板叠加。
 2. **换主体必先重绘首帧**：声明 `swaps` 替换商品、服装或人物后，禁止把仍显示原主体的原片首帧直接送入 I2V 或首尾帧模式（会被校验脚本以 `stale-unredrawn-source-frame` 阻断）。先调用 `omnimux_image_submit` 合成换好新主体的清晰首帧，记入 `redrawnFirstFrame` / `redrawnFramesReady: true`；跨镜复现同一角色时，将首镜定妆帧作为后续镜头基准参考图锁住五官与服装。
 3. **首帧模式只写运动与运镜**：首帧已锁定的画面静态元素（人物外貌、服装颜色、背景陈设）不要大段重复描写，否则模型会削弱动作幅度；正文集中描述可见动作顺序、微表情变化、物理终点与镜头运动。
 4. **画幅与清晰度匹配**：首尾帧尺寸比例必须与目标输出一致，分辨率不低于输出规格；避免选用淡入淡出、转场残影或手脸运动模糊的帧作首帧。首尾帧两帧构图差异过大时拆成两段生成，避免模型强行插出畸变变形。
@@ -21,8 +21,10 @@
 | 多镜编号数量对齐 | `prompt-shot-count-mismatch`（error） | 多镜生成单元（`shotIds.length > 1`）中出现了镜头编号且最大编号不等于 `shotIds.length`，或单镜出现编号 `> 1`；按当前单元实际镜头数重写 |
 | Seedance 2.5 长度与触发词 | `prompt-model-length-exceeded` / `prompt-seedance-edit-trigger-word`（warn） | 兼容网关 ID `seedance-2-5*` 与 `seedance-2.5*`；中文超过 500 字建议精简静态描述；在参考生片模式（含 `frames`/`keyframes`/`remix`，非 `edit`）下出现「编辑视频 / 增加 / 加上 / 删除 / 去掉 / 修改 / 替换 / 改成 / 换成 / 延长 / 延续 / 续写」容易误触发编辑或续写任务，改用正面描述目标画面 |
 | Seedance 2.0 禁写单镜秒数 | `prompt-seedance20-forbid-seconds`（error） | 兼容网关 ID `seedance-2-0*` 与 `seedance-2.0*`；出现「镜头1（3s）」或「从 2 秒起」等精确秒数指令会导致不稳定；改为仅用顺序镜头标记（镜头1、镜头2） |
-| Kling 系列抽象质量词 | `prompt-abstract-quality-buzzword`（warn） | 出现 `premium look`、`masterpiece`、`8k`、`best quality` 等空词；替换为具体光线方向、材质质感与物理运镜描述，多素材建议用 `[Asset Roles]` 分段说明每个参考图的职责 |
-| Veo / Runway 英文正文偏好 | `prompt-model-prefers-english`（warn） | 去除引号台词后剩余正文中文占比过高；画面与运镜描述改用简洁英文，保留台词原文在引号内 |
+| Kling 系列抽象质量词与多图分工 | `prompt-abstract-quality-buzzword` / `prompt-kling-missing-asset-roles`（warn） | 出现 `premium look`、`masterpiece`、`8k`、`best quality` 等空词时替换为具体光线与物理运镜；`refImageCount >= 3` 时需添加 `[Asset Roles]` / `参考图分工` / `素材职责` 分段明确各图职责 |
+| MiniMax / Hailuo 长度上限 | `prompt-model-length-exceeded`（warn） | 总字符超过 2000 时精简静态重复描写 |
+| Vidu / PixVerse / Wan 长度与空词 | `prompt-model-length-exceeded` / `prompt-abstract-quality-buzzword`（warn） | 总字符超过 1200 时聚焦主体动作与构图；`wan*` 同样禁抽象质量空词 |
+| Veo / Runway / Sora 英文正文偏好与空词 | `prompt-model-prefers-english` / `prompt-abstract-quality-buzzword`（warn） | 去除引号台词后剩余正文中文占比过高时改用简洁英文，保留台词原文在引号内；`sora*` 同样禁抽象质量空词 |
 
 ## 3. 生成单元与离散蒙太奇防护
 

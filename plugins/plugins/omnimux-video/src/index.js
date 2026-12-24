@@ -423,6 +423,14 @@ export function apply(ctx, config = {}) {
         type: 'string',
         description: 'Optional extra instructions appended to the user text.',
       },
+      forensics: {
+        type: 'object',
+        description: 'Optional video_forensics JSON.',
+      },
+      audio_analysis: {
+        type: 'object',
+        description: 'Optional audio_analyze JSON.',
+      },
     }),
     output: jsonOut,
     async execute(args, exec) {
@@ -432,6 +440,8 @@ export function apply(ctx, config = {}) {
         model: args.model,
         maxTokens: args.max_tokens,
         notes: args.notes,
+        forensics: args.forensics,
+        audioAnalysis: args.audio_analysis,
         signal: exec?.signal,
         headlessSkill: getHeadlessSkill(),
         inspirationLibrary: getInspirationLibrary(),
