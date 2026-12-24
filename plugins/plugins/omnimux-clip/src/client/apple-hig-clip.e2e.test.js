@@ -37,12 +37,12 @@ function extractInjectedCss(bundleText, stylesheetRelPath) {
   return literal.slice(1, -1).replace(/\\([\\`$])/g, '$1')
 }
 
-function buildMarkup({ id, width, theme, compact = true, nesting = 'standalone' }) {
+function buildMarkup({ id, width, theme, compact = true, nesting = 'standalone', uiMode = 'simple' }) {
   const headerW = compact ? 108 : 169
   const wrapperOpen = nesting === 'canvas'
-    ? `<div id="${id}" class="omnimux-clip-stage" data-clip-mode="canvas" data-clip-ui-mode="simple" data-visible="true" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
-    <div class="omnimux-clip-stage-body openreel-studio-root" data-clip-ui-mode="simple" data-clip-editing="true" data-theme="${theme}" style="height:100%;width:100%;">`
-    : `<div id="${id}" class="openreel-studio-root omnimux-clip-studio-entry" data-clip-mode="standalone" data-clip-ui-mode="simple" data-clip-editing="true" data-theme="${theme}" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
+    ? `<div id="${id}" class="omnimux-clip-stage" data-clip-mode="canvas" data-clip-ui-mode="${uiMode}" data-visible="true" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
+    <div class="omnimux-clip-stage-body openreel-studio-root" data-clip-ui-mode="${uiMode}" data-clip-editing="true" data-theme="${theme}" style="height:100%;width:100%;">`
+    : `<div id="${id}" class="openreel-studio-root omnimux-clip-studio-entry" data-clip-mode="standalone" data-clip-ui-mode="${uiMode}" data-clip-editing="true" data-theme="${theme}" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
     <div class="openreel-studio-body omnimux-clip-stage" style="height:100%;width:100%;">`
   return `
   ${wrapperOpen}
@@ -101,6 +101,7 @@ function buildMarkup({ id, width, theme, compact = true, nesting = 'standalone' 
           <button type="button" disabled>D</button>
           <span class="workspace-toolbar-divider"></span>
           <button type="button" class="workspace-timeline-track-trigger">+ 轨道</button>
+          <div class="workspace-timeline-summary" data-clip-pro-only="true">5 轨道 10 个片段</div>
           <div class="workspace-timeline-zoom-group">
             <button type="button" aria-label="Zoom out">-</button>
             <div class="workspace-timeline-zoom w-full" role="presentation"><span><span></span></span><span role="slider"></span></div>
@@ -188,6 +189,7 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
     'theme/track-header.css',
     'simple-mode/simple-mode.css',
     'theme/apple-hig.css',
+    'presence/agent-presence.css',
   ]
   const extracted = sheetOrder.map((rel) => extractInjectedCss(bundle, rel))
   const hostVars = `
@@ -230,16 +232,17 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
   const styles = [probeReset, hostVars, ...extracted, CLIP_CSS].join('\n')
 
   const html = [
-    buildMarkup({ id: 'dark-1440', width: 1440, theme: 'dark', compact: false, nesting: 'standalone' }),
-    buildMarkup({ id: 'dark-760', width: 760, theme: 'dark', compact: true, nesting: 'standalone' }),
-    buildMarkup({ id: 'light-760', width: 760, theme: 'light', compact: true, nesting: 'canvas' }),
-    buildMarkup({ id: 'dark-390', width: 390, theme: 'dark', compact: true, nesting: 'standalone' }),
-    buildMarkup({ id: 'canvas-390', width: 390, theme: 'dark', compact: true, nesting: 'canvas' }),
+    buildMarkup({ id: 'dark-1440', width: 1440, theme: 'dark', compact: false, nesting: 'standalone', uiMode: 'simple' }),
+    buildMarkup({ id: 'pro-1440', width: 1440, theme: 'dark', compact: false, nesting: 'standalone', uiMode: 'pro' }),
+    buildMarkup({ id: 'dark-760', width: 760, theme: 'dark', compact: true, nesting: 'standalone', uiMode: 'simple' }),
+    buildMarkup({ id: 'light-760', width: 760, theme: 'light', compact: true, nesting: 'canvas', uiMode: 'simple' }),
+    buildMarkup({ id: 'dark-390', width: 390, theme: 'dark', compact: true, nesting: 'standalone', uiMode: 'simple' }),
+    buildMarkup({ id: 'canvas-390', width: 390, theme: 'dark', compact: true, nesting: 'canvas', uiMode: 'simple' }),
   ].join('\n')
 
   const measured = runStyleDomProbe({
     name: 'clip-apple-hig',
-    viewportHeight: 3500,
+    viewportHeight: 4200,
     styles,
     html,
     measure: () => {
@@ -260,10 +263,14 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
         }))
         const rangeBtn = root.querySelector('.workspace-timeline-range-summary')
         const zoom = root.querySelector('.workspace-timeline-zoom')
+        const zoomGroup = root.querySelector('.workspace-timeline-zoom-group')
+        const summary = root.querySelector('.workspace-timeline-summary')
         const exportBtn = root.querySelector('.workspace-export')
         const exportRect = exportBtn.getBoundingClientRect()
         const aiEditBtn = root.querySelector('.omnimux-clip-ai-edit')
-        const aiEditW = aiEditBtn ? aiEditBtn.getBoundingClientRect().width : 0
+        const aiEditRect = aiEditBtn ? aiEditBtn.getBoundingClientRect() : { width: 0, height: 0 }
+        const recipeBtn = root.querySelector('.omnimux-clip-export-recipe')
+        const recipeH = recipeBtn ? recipeBtn.getBoundingClientRect().height : 0
         const savedEl = root.querySelector('.workspace-saved')
         const savedDisplay = savedEl ? getComputedStyle(savedEl).display : 'none'
         const modeToggle = root.querySelector('.clip-ui-mode-toggle')
@@ -276,6 +283,10 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
         const markerPill = root.querySelector('[data-marker-strip-pill]')
         const guideLine = root.querySelector('[data-marker-guide] > div')
         const firstClip = root.querySelector('[data-timeline-clip]')
+        const summaryToZoomGap = summary && zoomGroup && getComputedStyle(summary).display !== 'none'
+          ? zoomGroup.getBoundingClientRect().left - summary.getBoundingClientRect().right
+          : null
+        const zoomRightInset = rootRect.right - zoomGroup.getBoundingClientRect().right
         return {
           rootBg: getComputedStyle(themeRoot).backgroundColor,
           panelBg: getComputedStyle(topbar).backgroundColor,
@@ -283,7 +294,11 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
           exportBottomOverflow: exportRect.bottom - topbarRect.bottom,
           topbarPreviewOverlap: topbarRect.bottom - previewRect.top,
           exportRightOverflow: exportRect.right - rootRect.right,
-          aiEditW,
+          aiEditW: aiEditRect.width,
+          aiEditH: aiEditRect.height,
+          exportRecipeH: recipeH,
+          summaryToZoomGap,
+          zoomRightInset,
           savedDisplay,
           scrollOverflow: root.scrollWidth > root.clientWidth + 1,
           tabCount: tabs.length,
@@ -310,6 +325,7 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
       }
       return {
         dark1440: inspect('dark-1440'),
+        pro1440: inspect('pro-1440'),
         dark760: inspect('dark-760'),
         light760: inspect('light-760'),
         dark390: inspect('dark-390'),
@@ -318,12 +334,14 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
     },
   })
 
-  for (const key of ['dark1440', 'dark760', 'light760', 'dark390', 'canvas390']) {
+  for (const key of ['dark1440', 'pro1440', 'dark760', 'light760', 'dark390', 'canvas390']) {
     const m = measured[key]
     assert.ok(m.topbarH <= 50, `${key} topbar wrapped or bloated: ${m.topbarH}px`)
     assert.ok(m.exportBottomOverflow <= 1, `${key} export button overflows topbar bottom by ${m.exportBottomOverflow}px`)
     assert.ok(m.topbarPreviewOverlap <= 1, `${key} topbar overlaps preview by ${m.topbarPreviewOverlap}px`)
     assert.ok(m.exportRightOverflow <= 1, `${key} export button overflows root right by ${m.exportRightOverflow}px`)
+    assert.equal(Math.round(m.aiEditH), 28, `${key} AI edit button must match 28px pill height, got ${m.aiEditH}px`)
+    assert.equal(Math.round(m.exportRecipeH), 28, `${key} export recipe button must match 28px pill height, got ${m.exportRecipeH}px`)
     assert.equal(m.scrollOverflow, false, `${key} has horizontal overflow`)
     assert.equal(m.rangeBtnOverflow, false, `${key} In/Out range summary overflows`)
     for (const row of m.rangeRows) {
@@ -343,6 +361,11 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
     assert.ok(m.markerBottom <= m.firstClipTop + 0.5, `${key} marker pill overlaps first track clip`)
     assert.ok(m.guideWidth <= 1.2, `${key} marker guide line too thick: ${m.guideWidth}px`)
   }
+
+  // Pro wide mode keeps summary immediately beside zoom group (no double margin-left: auto split)
+  assert.notEqual(measured.pro1440.summaryToZoomGap, null, 'pro1440 must show .workspace-timeline-summary')
+  assert.ok(measured.pro1440.summaryToZoomGap <= 24, `pro1440 summary-to-zoom gap too large: ${measured.pro1440.summaryToZoomGap}px`)
+  assert.ok(measured.dark1440.zoomRightInset <= 24, `dark1440 simple-mode zoom group must sit flush right, inset=${measured.dark1440.zoomRightInset}px`)
 
   // Light theme must visually separate root canvas and panel surface (no white-on-white)
   assert.notEqual(measured.light760.rootBg, measured.light760.panelBg, 'Light theme root and panel must have distinct tonal surfaces')

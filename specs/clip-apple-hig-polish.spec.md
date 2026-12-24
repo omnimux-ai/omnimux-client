@@ -1,7 +1,7 @@
 # 规格：OmniMux Clip Apple HIG 与 DESIGN.md v3.0 视觉及交互精修
 
 - 关联契约：[DESIGN.md](../DESIGN.md)（v3.0.0）、[openreel-vendor-contract.md](../plugins/docs/contracts/openreel-vendor-contract.md)、[ui-copy-naming.md](../plugins/docs/contracts/ui-copy-naming.md)
-- 改动边界：仅覆盖 `plugins/plugins/omnimux-clip/src/client/`（新增 `theme/apple-hig.css`，调整 `theme/dsw-map.css`、双入口样式加载顺序、11 处最小声明式 OpenReel vendor 接缝及新增静态与 Chromium 几何 E2E）、`plugins/docs/contracts/openreel-vendor-contract.md` 与本规格；不改动 `app/`、`app/deepseek-harness`、Host 协议、工具契约或 npm 依赖。
+- 改动边界：仅覆盖 `plugins/plugins/omnimux-clip/src/client/`（新增 `theme/apple-hig.css`，调整 `theme/dsw-map.css`、双入口样式加载顺序、13 处最小声明式 OpenReel vendor 接缝、`openreel/web/index.css` 双主题片段色板及新增静态与 Chromium 几何 E2E）、`plugins/docs/contracts/openreel-vendor-contract.md` 与本规格；不改动 `app/`、`app/deepseek-harness`、Host 协议、工具契约或 npm 依赖。
 
 ## 假设
 
@@ -48,7 +48,7 @@
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
 | 方案 A（基于现状最小改动）：仅修底栏 `repeat(3)` 与 `TimelineRange` 换行 | 改动面最小，风险极低 | 保留缩放滑块占满工具栏、实心蓝标记抢焦、常驻 18 个方框转场按钮、图片片段蓝头紫身、浅色白叠白与多框噪音 | 深/浅主题与密集多轨时间轴的视觉层级和可用性缺陷依然存在 | 放弃 |
-| 方案 B（推荐方案）：外置 `theme/apple-hig.css` + `dsw-map.css` 面层校准 + 11 处最小声明式接缝 | 一次性收敛 Apple HIG 排版、圆角、渐进披露、光学居中、双主题层次与全部几何缺陷，且与上游 OpenReel 同步成本低 | 涉及多处 CSS 优先级与既有测试正则边界核对，需补齐静态与真实 Chromium 几何回归 | 若未按契约顺序注入样式或误改受守护选择器，会触发 `openreel-css-bundle` 或 `compact-layout-markers` 失败 | 采用 |
+| 方案 B（推荐方案）：外置 `theme/apple-hig.css` + `dsw-map.css` 面层校准 + 13 处最小声明式接缝与双主题色板同步 | 一次性收敛 Apple HIG 排版、圆角、渐进披露、光学居中、双主题层次与全部几何缺陷，且与上游 OpenReel 同步成本低 | 涉及多处 CSS 优先级与既有测试正则边界核对，需补齐静态与真实 Chromium 几何回归 | 若未按契约顺序注入样式或误改受守护选择器，会触发 `openreel-css-bundle` 或 `compact-layout-markers` 失败 | 采用 |
 
 ### 证伪条件与最小验证
 

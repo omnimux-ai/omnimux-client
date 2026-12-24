@@ -1460,7 +1460,7 @@
   .workspace-timeline-summary {
     display: none;
   }
-  .workspace-timeline-toolbar > .workspace-timeline-zoom {
+  .workspace-timeline-toolbar > .workspace-timeline-zoom-group {
     margin-left: auto;
   }
 }

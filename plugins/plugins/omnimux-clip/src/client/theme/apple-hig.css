@@ -165,8 +165,8 @@
   font-weight: 600;
 }
 
-.openreel-studio-root .omnimux-clip-ai-edit,
-.openreel-studio-root .omnimux-clip-export-recipe {
+.openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit,
+.openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-export-recipe {
   height: 28px;
   min-height: 28px;
   padding: 0 11px 0 9px;
@@ -184,13 +184,13 @@
     transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
-.openreel-studio-root .omnimux-clip-ai-edit:hover:not(:disabled),
-.openreel-studio-root .omnimux-clip-export-recipe:hover:not(:disabled) {
+.openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit:hover:not(:disabled),
+.openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-export-recipe:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover, var(--hover));
 }
 
-.openreel-studio-root .omnimux-clip-ai-edit:active:not(:disabled),
-.openreel-studio-root .omnimux-clip-export-recipe:active:not(:disabled) {
+.openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit:active:not(:disabled),
+.openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-export-recipe:active:not(:disabled) {
   transform: scale(var(--omnimux-motion-press-scale, 0.96));
 }
 
@@ -449,8 +449,18 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
+  margin-left: 12px;
   flex: 0 0 auto;
+}
+
+.openreel-studio-root[data-clip-ui-mode="simple"] .workspace-timeline-zoom-group {
+  margin-left: auto;
+}
+
+@container clip-stage (max-width: 1100px) {
+  .openreel-studio-root .workspace-timeline-zoom-group {
+    margin-left: auto;
+  }
 }
 
 .openreel-studio-root .workspace-timeline-zoom-group > button {
@@ -701,14 +711,6 @@
   border-color: color-mix(in srgb, var(--c-text) 78%, transparent);
 }
 
-.openreel-studio-root [data-timeline-clip][data-clip-kind="image"] > .workspace-clip-label {
-  background: color-mix(in srgb, var(--c-text) 82%, transparent);
-}
-
-.openreel-studio-root [data-timeline-clip][aria-pressed="true"]:not([data-timeline-interacting="true"]):not([data-applying-effect="true"]) {
-  box-shadow: 0 0 0 2px var(--accent), inset 0 0.5px 0 var(--dsw-alias-border-l3, var(--border-strong));
-}
-
 /* ── Transition Handles: circular pills + progressive disclosure ──────────── */
 
 .openreel-studio-root [data-timeline-transition] {
@@ -842,6 +844,19 @@
 .openreel-studio-root .editor-workspace-tabs-track > button:focus-visible {
   outline: 2px solid var(--clip-hig-accent-ring);
   outline-offset: 1px;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .openreel-studio-root .editor-compact .workspace-timeline-zoom-group > button {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
+  .openreel-studio-root .editor-compact .editor-workspace-tabs-track > button {
+    min-height: 44px;
+    height: 44px;
+  }
 }
 
 /* ── Reduced Motion Fallbacks ─────────────────────────────────────────────── */
