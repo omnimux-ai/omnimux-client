@@ -131,6 +131,29 @@ const STYLES = `
   /* Mirror ui-sidebar-right inner wrapper */
   ._tabTitle_sr { display: contents; }
 
+  /* Mirror TerminalTitle badge and input */
+  ._badge_t {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    padding: 0 4px;
+    font-size: 11px;
+    line-height: 16px;
+  }
+  ._title_t {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  ._name_t {
+    width: 120px;
+    min-width: 48px;
+    max-width: 100%;
+    padding: 0 4px;
+    box-sizing: border-box;
+  }
+
   /* Unrelated sibling component whose class contains _tab_ outside dockkit */
   .SegmentedTabs_tab_xyz {
     padding: 0 12px;
@@ -138,10 +161,13 @@ const STYLES = `
   }
 `
 
-function renderTab({ id, label, icon = '', quiet = false, withInput = false }) {
+function renderTab({ id, label, icon = '', quiet = false, withInput = false, badge = '', isTerminal = false }) {
+  const badgeHtml = badge ? `<span class="_badge_t">${badge}</span>` : ''
   const inner = withInput
-    ? `${icon}<input value="${label}" />`
-    : `${icon}${label}`
+    ? `${icon}${badgeHtml}<input class="_name_t" value="${label}" />`
+    : isTerminal
+      ? `${icon}${badgeHtml}<span class="_title_t">${label}</span>`
+      : `${icon}${badgeHtml}${label}`
   const close = quiet
     ? ''
     : `<button type="button" class="_tabClose_dk" data-dockkit-tab-close="${id}" aria-label="关闭">${CLOSE_SVG}</button>`
@@ -164,7 +190,8 @@ const FIXTURE_HTML = `
         ${renderTab({ id: 'short-assets', label: '资产库' })}
         ${renderTab({ id: 'short-canvas', label: '创作画布' })}
         ${renderTab({ id: 'short-files', label: '文件', icon: FOLDER_SVG })}
-        ${renderTab({ id: 'rename-term', label: '终端', icon: FOLDER_SVG, withInput: true })}
+        ${renderTab({ id: 'long-term', label: 'very-long-terminal-session-name-here', icon: FOLDER_SVG, badge: 'Agent', isTerminal: true })}
+        ${renderTab({ id: 'rename-term', label: '终端', icon: FOLDER_SVG, badge: 'Agent', withInput: true })}
       </div>
       <button type="button" class="_addTab_dk" data-dockkit-add-tab="wide" aria-label="新建">${PLUS_SVG}</button>
       <div class="_stripFill_dk"></div>
@@ -272,7 +299,12 @@ test('e2e: right-sidebar tab caps at 200px with ellipsis, single-line icon, no s
         });
 
         longTitle.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-        const renameTitle = document.querySelector('[data-dockkit-tab="rename-term"] [data-dockkit-tab-title]');
+        const longTermTab = document.querySelector('[data-dockkit-tab="long-term"]');
+        const longTermTitle = longTermTab.querySelector('[data-dockkit-tab-title]');
+        longTermTitle.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        const renameTab = document.querySelector('[data-dockkit-tab="rename-term"]');
+        const renameTitle = renameTab.querySelector('[data-dockkit-tab-title]');
+        const renameInput = renameTitle.querySelector('input');
         renameTitle.setAttribute('title', 'stale');
         renameTitle.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
 
@@ -304,11 +336,24 @@ test('e2e: right-sidebar tab caps at 200px with ellipsis, single-line icon, no s
             overflowX: getComputedStyle(longTitle).overflowX,
             innerDisplay: getComputedStyle(longInner).display,
             svgDisplay: getComputedStyle(longSvg).display,
+            boxSizing: getComputedStyle(longTab).boxSizing,
             tooltip: longTitle.getAttribute('title'),
           },
           shorts,
-          renameTooltip: renameTitle.getAttribute('title'),
+          longTerm: {
+            width: rect(longTermTab).width,
+            tooltip: longTermTitle.getAttribute('title'),
+          },
+          rename: {
+            tooltip: renameTitle.getAttribute('title'),
+            titleDisplay: getComputedStyle(renameTitle).display,
+            titleRight: rect(renameTitle).right,
+            inputRight: rect(renameInput).right,
+            scrollW: renameTitle.scrollWidth,
+            clientW: renameTitle.clientWidth,
+          },
           contentBoxLongWidth: rect(cbTab).width,
+          contentBoxSizing: getComputedStyle(cbTab).boxSizing,
           narrow: {
             tabs: narrowTabs,
             stripRight: rect(narrowStrip).right,
@@ -318,10 +363,12 @@ test('e2e: right-sidebar tab caps at 200px with ellipsis, single-line icon, no s
           },
           quiet: {
             width: rect(quietTab).width,
+            boxSizing: getComputedStyle(quietTab).boxSizing,
             paddingRight: getComputedStyle(quietTab).paddingRight,
           },
           float: {
             width: rect(floatTitle).width,
+            boxSizing: getComputedStyle(floatTitle).boxSizing,
             paddingRight: getComputedStyle(floatTitle).paddingRight,
             headerRight: rect(floatHeader).right,
             dockRight: rect(floatDock).right,
@@ -370,12 +417,19 @@ test('e2e: right-sidebar tab caps at 200px with ellipsis, single-line icon, no s
     assert.equal(s.tooltip, null, `${s.id} must not set tooltip when untruncated`)
   }
 
-  // 5. Tooltip sets full text on truncated tab, clears on rename input, and unbinds on cleanup
+  // 5. Tooltip sets full text on truncated tab, excludes terminal badge text, clears on rename input, and unbinds on cleanup
   assert.equal(result.long.tooltip, LONG_DOUYIN_TITLE)
-  assert.equal(result.renameTooltip, null)
+  assert.ok(result.longTerm.width <= 200, `terminal tab width should be <= 200px, got ${result.longTerm.width}`)
+  assert.equal(result.longTerm.tooltip, 'very-long-terminal-session-name-here')
+  assert.equal(result.rename.tooltip, null)
+  assert.equal(result.rename.titleDisplay, 'flex')
+  assert.ok(result.rename.inputRight <= result.rename.titleRight + 0.5, `rename input (${result.rename.inputRight}) clipped past title (${result.rename.titleRight})`)
+  assert.ok(result.rename.scrollW <= result.rename.clientW + 1, `rename title overflows (${result.rename.scrollW} > ${result.rename.clientW})`)
   assert.equal(result.tooltipAfterCleanup, null)
 
-  // 6. Content-box reset container still caps tab at <= 200px
+  // 6. Content-box reset container still enforces border-box and caps tab at <= 200px
+  assert.equal(result.long.boxSizing, 'border-box')
+  assert.equal(result.contentBoxSizing, 'border-box')
   assert.ok(result.contentBoxLongWidth <= 200, `content-box tab should still cap at 200px, got ${result.contentBoxLongWidth}`)
 
   // 7. Narrow 390px pane shrinks tabs into [80, 200], scrolls strip, and keeps chrome inside strip
@@ -384,9 +438,11 @@ test('e2e: right-sidebar tab caps at 200px with ellipsis, single-line icon, no s
   assert.ok(result.narrow.addRight <= result.narrow.stripRight, 'narrow + button must stay inside strip')
   assert.ok(result.narrow.splitRight <= result.narrow.stripRight, 'narrow split button must stay inside strip')
 
-  // 8. Quiet lone tab & float header cap at 200px with symmetric 10px padding-right
+  // 8. Quiet lone tab & float header enforce border-box and cap at 200px with symmetric 10px padding-right
+  assert.equal(result.quiet.boxSizing, 'border-box')
   assert.ok(result.quiet.width <= 200, `quiet tab width should be <= 200px, got ${result.quiet.width}`)
   assert.equal(result.quiet.paddingRight, '10px')
+  assert.equal(result.float.boxSizing, 'border-box')
   assert.ok(result.float.width <= 200, `float title width should be <= 200px, got ${result.float.width}`)
   assert.equal(result.float.paddingRight, '10px')
   assert.ok(result.float.dockRight <= result.float.headerRight, 'float dock button must stay inside header')

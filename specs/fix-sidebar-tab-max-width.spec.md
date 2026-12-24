@@ -24,8 +24,8 @@
 - `[data-dockkit-tab]` 设为 `box-sizing: border-box !important`、`min-width: 80px !important`、`max-width: 200px !important`、`padding-right: 28px !important`。
 - `[data-dockkit-tab][data-dockkit-tab-quiet]` 与 `[data-dockkit-float-title]` 设为 `min-width: 0 !important`、`max-width: 200px !important`、`padding-right: 10px !important`，保持无关闭按钮时的对称留白与最大宽度。
 - `[data-dockkit-tab-title]` 改为 `display: block !important`、`min-width: 0 !important`、`max-width: 100% !important`、`overflow: hidden !important`、`text-overflow: ellipsis !important`、`white-space: nowrap !important`，继续保留 `mask-image: none !important` 以防短标题被渐变遮罩虚化。
-- 由于宿主 Tailwind preflight 含 `svg { display: block }`，使用后代选择器 `[data-dockkit-tab-title] svg` 显式设为 `display: inline-block !important` 并居中对齐，补齐原 flex `gap: 5px`；同步约束终端等前置徽章与重命名输入框的同行对齐与最大宽度。
-- 新增导出辅助函数 `syncTabTitleTooltip(titleEl)` 并在 `installSidebarToggleTopbar` 中注册 `mouseover` 事件委托：仅当 `scrollWidth > clientWidth + 1` 且内部不含重命名 `<input>` 时将完整文本写入 `title` 属性，否则移除 `title` 属性，并在卸载时注销监听。
+- 由于宿主 Tailwind preflight 含 `svg { display: block }`，使用后代选择器 `[data-dockkit-tab-title] svg` 显式设为 `display: inline-block !important` 并居中对齐，补齐原 flex `gap: 5px`；终端重命名态 `[data-dockkit-tab-title]:has(input)` 恢复 `display: flex !important; align-items: center !important; gap: 5px !important`，前置图标与徽章设为 `flex: none`，`<input>` 设为 `flex: 1 1 0; min-width: 48px; max-width: 100%`，避免徽章与输入框叠加时右侧被裁切。
+- 新增导出辅助函数 `syncTabTitleTooltip(titleEl)` 并在 `installSidebarToggleTopbar` 中注册 `mouseover` 事件委托：仅当 `scrollWidth > clientWidth + 1` 且内部不含重命名 `<input>` 时写入完整文本到 `title` 属性（优先取 `[class*="_title_"]` 避免拼接终端前置徽章文本），文本为空或未截断时移除 `title` 属性，并在卸载时注销监听。
 
 ## 假设
 
@@ -42,8 +42,8 @@
 
 ### 右侧栏标签页最大宽度限制与选择器隔离
 
-- 输入范围：四层 DOM 结构下的长网页标题浏览器标签、短中文/带图标标签（`资产库`、`创作画布`、`文件`）、带重命名 `<input>` 的终端标签、`content-box` 重置容器、`390px` 窄栏多长标签、静默单标签、浮窗长标题及 `dockkit` 之外的 `.SegmentedTabs_tab_xyz`。
-- 性质：带关闭按钮标签宽度收敛在 `[80px, 200px]` 且 `box-sizing: border-box`、单行原生省略号截断、前置 `<svg>` 在宿主 `svg { display: block }` 下保持 `inline-block` 单行对齐、标题不压住关闭按钮、短标题不截断且无 `mask-image` 虚化、仅截断态在 `mouseover` 写入完整 `title`（重命名 `<input>` 清除 `title`）、静默单标签与浮窗标题上限 `200px` 且 `padding-right: 10px`、`dockkit` 之外的 `[class*="_tab_"]` 不受影响。
+- 输入范围：四层 DOM 结构下的长网页标题浏览器标签、短中文/带图标标签（`资产库`、`创作画布`、`文件`）、带 `Agent` 徽章的超长终端标签与带徽章重命名 `<input>` 终端标签、`content-box` 重置容器、`390px` 窄栏多长标签、静默单标签、浮窗长标题及 `dockkit` 之外的 `.SegmentedTabs_tab_xyz`。
+- 性质：带关闭按钮标签宽度收敛在 `[80px, 200px]` 且 `box-sizing: border-box`、单行原生省略号截断、前置 `<svg>` 在宿主 `svg { display: block }` 下保持 `inline-block` 单行对齐、标题不压住关闭按钮、短标题不截断且无 `mask-image` 虚化、仅截断态在 `mouseover` 写入完整 `title`（终端标签排除前置徽章文本、重命名 `<input>` 清除 `title` 且输入框右侧不溢出）、静默单标签与浮窗标题上限 `200px` 且 `padding-right: 10px`、`dockkit` 之外的 `[class*="_tab_"]` 不受影响。
 - 属性用例：`plugins/plugins/omnimux/src/client/sidebar-tab-max-width.e2e.test.js`
 - 撤回后失败：临时撤回 `plugins/plugins/omnimux/src/client/sidebar-toggle-topbar.js` 至 `origin/main` 后运行 `node --test plugins/plugins/omnimux/src/client/sidebar-tab-max-width.e2e.test.js`，退出码 `1`，`0` 通过 `1` 失败，业务断言报 `long browser tab width should be ~200px, got 618.3`。
 - 恢复后通过：恢复修改后运行同一命令退出码 `0`，`1/1` 用例全部通过。

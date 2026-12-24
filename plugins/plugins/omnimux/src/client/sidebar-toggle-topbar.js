@@ -775,16 +775,32 @@ const RIGHTBAR_CHROME_STYLES = `
   margin-right: 5px !important;
 }
 
-/* 1c. 终端等标题内的前置徽章与重命名输入框保持同行对齐并受最大宽度约束 */
+/* 1c. 终端等标题内的前置徽章保持同行对齐；重命名编辑态恢复 flex 布局避免徽章+输入框右侧被裁切 */
 [data-dockkit-strip] [data-dockkit-tab-title] [class*="_badge"],
 [data-dockkit-float-title] [data-dockkit-tab-title] [class*="_badge"] {
   margin-right: 5px !important;
   vertical-align: middle !important;
 }
+[data-dockkit-strip] [data-dockkit-tab-title]:has(input),
+[data-dockkit-float-title] [data-dockkit-tab-title]:has(input) {
+  display: flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+}
+[data-dockkit-strip] [data-dockkit-tab-title]:has(input) svg,
+[data-dockkit-float-title] [data-dockkit-tab-title]:has(input) svg,
+[data-dockkit-strip] [data-dockkit-tab-title]:has(input) [class*="_badge"],
+[data-dockkit-float-title] [data-dockkit-tab-title]:has(input) [class*="_badge"] {
+  flex: none !important;
+  margin-right: 0 !important;
+}
 [data-dockkit-strip] [data-dockkit-tab-title] input,
 [data-dockkit-float-title] [data-dockkit-tab-title] input {
+  flex: 1 1 0 !important;
+  width: auto !important;
+  min-width: 48px !important;
+  max-width: 100% !important;
   vertical-align: middle !important;
-  max-width: calc(100% - 24px) !important;
 }
 
 /* 2. 限制右侧栏 Tab 胶囊最大宽度（200px）并留足右侧关闭按钮空间，窄栏时允许收缩至 80px 后横向滚动 */
@@ -987,9 +1003,17 @@ export function syncTabTitleTooltip(titleEl) {
   const scrollWidth = Number(titleEl.scrollWidth) || 0
   const clientWidth = Number(titleEl.clientWidth) || 0
   if (scrollWidth > clientWidth + 1) {
-    const fullText = String(titleEl.textContent || '').replace(/\s+/g, ' ').trim()
-    if (fullText && titleEl.getAttribute('title') !== fullText) {
-      safeDom(() => titleEl.setAttribute('title', fullText))
+    const labelNode = typeof titleEl.querySelector === 'function'
+      ? titleEl.querySelector('[class*="_title_"]')
+      : null
+    const rawText = labelNode ? labelNode.textContent : titleEl.textContent
+    const fullText = String(rawText || '').replace(/\s+/g, ' ').trim()
+    if (fullText) {
+      if (titleEl.getAttribute('title') !== fullText) {
+        safeDom(() => titleEl.setAttribute('title', fullText))
+      }
+    } else if (titleEl.hasAttribute?.('title')) {
+      safeDom(() => titleEl.removeAttribute('title'))
     }
   } else if (titleEl.hasAttribute?.('title')) {
     safeDom(() => titleEl.removeAttribute('title'))
@@ -1520,7 +1544,10 @@ export function installSidebarToggleTopbar(doc = typeof document !== 'undefined'
   safeDom(() => {
     if (typeof doc.addEventListener === 'function') {
       tabTooltipListener = (event) => {
-        const target = event?.target
+        const rawTarget = event?.target
+        const target = rawTarget && typeof rawTarget.closest === 'function'
+          ? rawTarget
+          : rawTarget?.parentElement
         if (!target || typeof target.closest !== 'function') return
         const titleEl = target.closest('[data-dockkit-tab-title]')
           || target.closest('[data-dockkit-tab], [data-dockkit-float-title]')?.querySelector?.('[data-dockkit-tab-title]')

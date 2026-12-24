@@ -2688,18 +2688,23 @@ describe('generated sidebar chrome states', () => {
     assert.match(css, /\[data-dockkit-strip\]\s+\[class\*="_tab_"\]/)
     assert.match(css, /min-width:\s*80px\s*!important/)
     assert.match(css, /max-width:\s*200px\s*!important/)
+    assert.match(css, /\[data-dockkit-strip\]\s+\[data-dockkit-tab-title\]:has\(input\)/)
     assert.match(css, /\[data-dockkit-tab\]\[data-dockkit-tab-quiet\],\s*\n\[data-dockkit-float-title\]\s*\{[\s\S]*?max-width:\s*200px\s*!important;[\s\S]*?padding-right:\s*10px\s*!important;/)
     doc.defaultView.close()
   })
 
   it('syncTabTitleTooltip sets title only when truncated, skips rename input, and unbinds mouseover on cleanup', () => {
-    const createStubTitle = ({ textContent, scrollWidth, clientWidth, hasInput = false, initialTitle = null }) => {
+    const createStubTitle = ({ textContent, titleText = null, scrollWidth, clientWidth, hasInput = false, initialTitle = null }) => {
       const attrs = new Map(initialTitle === null ? [] : [['title', initialTitle]])
       return {
         textContent,
         scrollWidth,
         clientWidth,
-        querySelector: (selector) => (selector === 'input' && hasInput ? {} : null),
+        querySelector: (selector) => {
+          if (selector === 'input' && hasInput) return {}
+          if (selector === '[class*="_title_"]' && titleText !== null) return { textContent: titleText }
+          return null
+        },
         getAttribute: (name) => attrs.get(name) ?? null,
         setAttribute: (name, value) => { attrs.set(name, String(value)) },
         removeAttribute: (name) => { attrs.delete(name) },
@@ -2708,11 +2713,19 @@ describe('generated sidebar chrome states', () => {
     }
 
     const longEl = createStubTitle({ textContent: '  超长   网页标题 - 抖音  ', scrollWidth: 420, clientWidth: 150 })
+    const termEl = createStubTitle({ textContent: 'Agentvery-long-terminal-session-name-here', titleText: 'very-long-terminal-session-name-here', scrollWidth: 320, clientWidth: 120 })
+    const emptyEl = createStubTitle({ textContent: '   ', scrollWidth: 200, clientWidth: 100, initialTitle: '旧空提示' })
     const shortEl = createStubTitle({ textContent: '资产库', scrollWidth: 48, clientWidth: 48, initialTitle: '旧提示' })
     const renameEl = createStubTitle({ textContent: '终端', scrollWidth: 300, clientWidth: 120, hasInput: true, initialTitle: '旧输入提示' })
 
     syncTabTitleTooltip(longEl)
     assert.equal(longEl.getAttribute('title'), '超长 网页标题 - 抖音')
+
+    syncTabTitleTooltip(termEl)
+    assert.equal(termEl.getAttribute('title'), 'very-long-terminal-session-name-here')
+
+    syncTabTitleTooltip(emptyEl)
+    assert.equal(emptyEl.hasAttribute('title'), false)
 
     syncTabTitleTooltip(shortEl)
     assert.equal(shortEl.hasAttribute('title'), false)
