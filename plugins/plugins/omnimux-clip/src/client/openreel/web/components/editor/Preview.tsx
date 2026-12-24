@@ -8732,37 +8732,49 @@ export const Preview: React.FC = () => {
     const container = containerRef.current;
     if (!container || fullscreenPendingRef.current) return;
 
-    if (!document.fullscreenElement) {
+    if (document.fullscreenElement !== container) {
       fullscreenPendingRef.current = true;
       const finishTransition = beginClipFullscreenTransition("enter", container);
       setZoomLevel(1);
-      Promise.resolve(container.requestFullscreen())
-        .then(() => {
-          setIsFullscreen(document.fullscreenElement === container);
-          finishTransition(true);
-        })
-        .catch((err) => {
-          finishTransition(false);
-          console.error("Error entering fullscreen:", err);
-        })
-        .finally(() => {
-          fullscreenPendingRef.current = false;
-        });
+      try {
+        Promise.resolve(container.requestFullscreen())
+          .then(() => {
+            setIsFullscreen(document.fullscreenElement === container);
+            finishTransition(true);
+          })
+          .catch((err) => {
+            finishTransition(false);
+            console.error("Error entering fullscreen:", err);
+          })
+          .finally(() => {
+            fullscreenPendingRef.current = false;
+          });
+      } catch (err) {
+        finishTransition(false);
+        fullscreenPendingRef.current = false;
+        console.error("Error entering fullscreen:", err);
+      }
     } else {
       fullscreenPendingRef.current = true;
       const finishTransition = beginClipFullscreenTransition("exit", container);
-      Promise.resolve(document.exitFullscreen())
-        .then(() => {
-          setIsFullscreen(false);
-          finishTransition(true);
-        })
-        .catch((err) => {
-          finishTransition(false);
-          console.error("Error exiting fullscreen:", err);
-        })
-        .finally(() => {
-          fullscreenPendingRef.current = false;
-        });
+      try {
+        Promise.resolve(document.exitFullscreen())
+          .then(() => {
+            setIsFullscreen(document.fullscreenElement === container);
+            finishTransition(true);
+          })
+          .catch((err) => {
+            finishTransition(false);
+            console.error("Error exiting fullscreen:", err);
+          })
+          .finally(() => {
+            fullscreenPendingRef.current = false;
+          });
+      } catch (err) {
+        finishTransition(false);
+        fullscreenPendingRef.current = false;
+        console.error("Error exiting fullscreen:", err);
+      }
     }
   }, []);
 

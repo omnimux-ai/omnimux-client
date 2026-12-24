@@ -102,8 +102,10 @@ export function createEditorSession({ storage, native, workbench, document, onEr
   }
 
   function syncFullscreen() {
+    if (disposed) return
     syncClipFullscreenState(document, {
       findOwnerEntryId: findFullscreenOwnerEntryId,
+      hasEntryId: (id) => entries.has(id),
       ...(fullscreenGraceMs !== undefined ? { graceMs: fullscreenGraceMs } : {}),
     })
   }
@@ -118,8 +120,8 @@ export function createEditorSession({ storage, native, workbench, document, onEr
   }
 
   function readSite() {
-    syncFullscreen()
     if (disposed) return null
+    syncFullscreen()
     const documentHidden = document?.visibilityState === 'hidden'
     const surface = workbench()?.getActiveSurface?.()
     if (!surface?.panelOpen || !surface.instanceId || !surface.sessionId || surface.sessionId === 'default') return null

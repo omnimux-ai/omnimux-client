@@ -153,7 +153,7 @@ export function beginClipFullscreenTransition(
   if (kind === 'exit') {
     openExitGrace(doc, state, { target, graceMs })
     return (succeeded) => {
-      if (!succeeded && state.exitGraceTarget === target) {
+      if (!succeeded && state.exitGraceTarget === target && doc.fullscreenElement) {
         clearExitGrace(state)
         notifyListeners(state)
       }
@@ -171,7 +171,7 @@ export function beginClipFullscreenTransition(
  */
 export function syncClipFullscreenState(
   doc,
-  { findOwnerEntryId, graceMs = DEFAULT_FULLSCREEN_TRANSITION_GRACE_MS } = {},
+  { findOwnerEntryId, hasEntryId, graceMs = DEFAULT_FULLSCREEN_TRANSITION_GRACE_MS } = {},
 ) {
   if (!doc || typeof doc !== 'object') return
   const state = trackers.get(doc)
@@ -188,7 +188,7 @@ export function syncClipFullscreenState(
     return
   }
 
-  if (tracker.holdingEntryId) {
+  if (tracker.holdingEntryId && (!fsEl || !hasEntryId || hasEntryId(tracker.holdingEntryId))) {
     const previousOwnerId = tracker.holdingEntryId
     tracker.holdingEntryId = null
     if (!fsEl) {

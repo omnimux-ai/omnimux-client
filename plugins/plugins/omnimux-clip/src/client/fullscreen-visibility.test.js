@@ -269,6 +269,83 @@ test('exit grace expires and releases a hidden editor when no exit visibility cy
   assert.equal(h.releaseCalls(), 1)
 })
 
+test('rejected exitFullscreen racing with native Escape keeps exit grace active until Space settles', async (t) => {
+  const h = createHarness(t, { mode: 'standalone' })
+  await h.session.getWaiting()
+  const owner = h.session.getOwner()
+
+  h.doc.fullscreenElement = h.previewContainer
+  h.session.syncFullscreen()
+  h.session.reconcile()
+
+  // User clicks Exit Full Screen while exitFullscreen() is still pending
+  const finishExit = beginClipFullscreenTransition('exit', h.previewContainer)
+  // Native Escape clears fullscreenElement and macOS starts Space exit animation
+  h.doc.fullscreenElement = null
+  h.session.syncFullscreen()
+  h.doc.visibilityState = 'hidden'
+  h.session.reconcile()
+
+  // Superseded exitFullscreen() promise now rejects because fullscreen is already gone
+  finishExit(false)
+  await h.session.getWaiting()
+  assert.equal(h.session.getSnapshot().phase, 'editing')
+  assert.equal(owner.token.signal.aborted, false)
+  assert.equal(h.session.isVisibilityPreserved(), true)
+  assert.equal(h.suspendCalls(), 0)
+
+  // Once Space exit completes, normal hidden freezing resumes
+  h.doc.visibilityState = 'visible'
+  h.session.reconcile()
+  assert.equal(h.session.isVisibilityPreserved(), false)
+  h.doc.visibilityState = 'hidden'
+  h.session.reconcile()
+  await h.session.getWaiting()
+  assert.equal(owner.token.signal.aborted, true)
+  assert.equal(h.suspendCalls(), 1)
+  assert.equal(h.session.getSnapshot().phase, 'hidden')
+})
+
+test('disposed sibling session does not clear holding fullscreen ownership for an active session', async (t) => {
+  const h = createHarness(t, { mode: 'standalone' })
+  await h.session.getWaiting()
+  const owner = h.session.getOwner()
+
+  h.doc.fullscreenElement = h.previewContainer
+  h.session.syncFullscreen()
+  h.session.reconcile()
+
+  const sibling = createEditorSession({
+    storage: {
+      readLocal: async () => undefined,
+      writeLocal: async () => {},
+      readHost: async () => undefined,
+      writeHost: async () => ({ revision: 1 }),
+    },
+    native: {
+      projectId: () => undefined,
+      capture: () => null,
+      suspend: () => {},
+      welcome: () => {},
+      load: async () => {},
+      subscribe: () => () => {},
+    },
+    document: h.doc,
+    workbench: () => ({ getActiveSurface: () => null }),
+  })
+  sibling.dispose()
+  sibling.syncFullscreen()
+
+  // Active session must still transition through exit grace on native Escape
+  h.doc.fullscreenElement = null
+  h.session.syncFullscreen()
+  h.doc.visibilityState = 'hidden'
+  h.session.reconcile()
+  assert.equal(h.session.getSnapshot().phase, 'editing')
+  assert.equal(owner.token.signal.aborted, false)
+  assert.equal(h.suspendCalls(), 0)
+})
+
 test('rejected requestFullscreen clears pending guard immediately', async (t) => {
   const h = createHarness(t, { mode: 'standalone' })
   await h.session.getWaiting()
@@ -341,6 +418,7 @@ test('wiring contract: EditorSeat, runtime, Preview, and apple-hig.css keep full
   assert.match(runtimeSource, /session\.isVisibilityPreserved\?\.\(\)/)
 
   const previewSource = readFileSync(resolve(clientDir, 'openreel/web/components/editor/Preview.tsx'), 'utf8')
+  assert.match(previewSource, /if \(document\.fullscreenElement !== container\)/)
   assert.match(previewSource, /beginClipFullscreenTransition\("enter", container\)/)
   assert.match(previewSource, /beginClipFullscreenTransition\("exit", container\)/)
   assert.match(previewSource, /fullscreenPendingRef/)
