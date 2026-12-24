@@ -50,6 +50,7 @@ import {
   setExplicitLeftCollapseIntent,
   syncLeftCollapsedHtmlAttr,
   syncNativeRightbarControls,
+  syncTabTitleTooltip,
   syncTopbarTabClearance,
 } from './sidebar-toggle-topbar.js'
 import { PRODUCT_STAGE_CHROME } from './conversation-box.js'
@@ -2666,5 +2667,93 @@ describe('generated sidebar chrome states', () => {
       assert.equal(getExplicitLeftCollapseIntent(), null)
       doc.defaultView.close()
     }
+  })
+
+  it('caps right-sidebar tab width with ellipsis, scopes dockkit selectors, and preserves quiet/float padding', () => {
+    const doc = setup()
+    syncNativeRightbarControls(doc)
+    const css = doc.getElementById('omnimux-rightbar-chrome-styles')?.textContent || ''
+
+    assert.doesNotMatch(css, /min-width:\s*max-content/)
+    assert.doesNotMatch(css, /overflow:\s*visible/)
+    assert.doesNotMatch(css, /^\s*\[class\*="_tabTitle"\]/m)
+    assert.doesNotMatch(css, /^\s*\[class\*="_tab_"\]/m)
+
+    assert.match(css, /\[data-dockkit-strip\]\s+\[data-dockkit-tab-title\],\s*\n\[data-dockkit-float-title\]\s+\[data-dockkit-tab-title\]/)
+    assert.match(css, /display:\s*block\s*!important/)
+    assert.match(css, /overflow:\s*hidden\s*!important/)
+    assert.match(css, /text-overflow:\s*ellipsis\s*!important/)
+    assert.match(css, /\[data-dockkit-strip\]\s+\[data-dockkit-tab-title\]\s+svg/)
+    assert.match(css, /display:\s*inline-block\s*!important/)
+    assert.match(css, /\[data-dockkit-strip\]\s+\[class\*="_tab_"\]/)
+    assert.match(css, /min-width:\s*80px\s*!important/)
+    assert.match(css, /max-width:\s*200px\s*!important/)
+    assert.match(css, /\[data-dockkit-strip\]\s+\[data-dockkit-tab-title\]:has\(input\)/)
+    assert.match(css, /\[data-dockkit-tab\]\[data-dockkit-tab-quiet\],\s*\n\[data-dockkit-float-title\]\s*\{[\s\S]*?max-width:\s*200px\s*!important;[\s\S]*?padding-right:\s*10px\s*!important;/)
+    doc.defaultView.close()
+  })
+
+  it('syncTabTitleTooltip sets title only when truncated, skips rename input, and unbinds mouseover on cleanup', () => {
+    const createStubTitle = ({ textContent, titleText = null, scrollWidth, clientWidth, hasInput = false, initialTitle = null }) => {
+      const attrs = new Map(initialTitle === null ? [] : [['title', initialTitle]])
+      return {
+        textContent,
+        scrollWidth,
+        clientWidth,
+        querySelector: (selector) => {
+          if (selector === 'input' && hasInput) return {}
+          if (selector === '[class*="_title_"]' && titleText !== null) return { textContent: titleText }
+          return null
+        },
+        getAttribute: (name) => attrs.get(name) ?? null,
+        setAttribute: (name, value) => { attrs.set(name, String(value)) },
+        removeAttribute: (name) => { attrs.delete(name) },
+        hasAttribute: (name) => attrs.has(name),
+      }
+    }
+
+    const longEl = createStubTitle({ textContent: '  超长   网页标题 - 抖音  ', scrollWidth: 420, clientWidth: 150 })
+    const termEl = createStubTitle({ textContent: 'Agentvery-long-terminal-session-name-here', titleText: 'very-long-terminal-session-name-here', scrollWidth: 320, clientWidth: 120 })
+    const emptyEl = createStubTitle({ textContent: '   ', scrollWidth: 200, clientWidth: 100, initialTitle: '旧空提示' })
+    const shortEl = createStubTitle({ textContent: '资产库', scrollWidth: 48, clientWidth: 48, initialTitle: '旧提示' })
+    const renameEl = createStubTitle({ textContent: '终端', scrollWidth: 300, clientWidth: 120, hasInput: true, initialTitle: '旧输入提示' })
+
+    syncTabTitleTooltip(longEl)
+    assert.equal(longEl.getAttribute('title'), '超长 网页标题 - 抖音')
+
+    syncTabTitleTooltip(termEl)
+    assert.equal(termEl.getAttribute('title'), 'very-long-terminal-session-name-here')
+
+    syncTabTitleTooltip(emptyEl)
+    assert.equal(emptyEl.hasAttribute('title'), false)
+
+    syncTabTitleTooltip(shortEl)
+    assert.equal(shortEl.hasAttribute('title'), false)
+
+    syncTabTitleTooltip(renameEl)
+    assert.equal(renameEl.hasAttribute('title'), false)
+
+    longEl.scrollWidth = 120
+    syncTabTitleTooltip(longEl)
+    assert.equal(longEl.hasAttribute('title'), false)
+
+    const doc = setup(`<!doctype html><html><body>
+      <div class="frame_abc" data-sidebar-collapsed><div class="sidebarCol_x"></div></div>
+      <div class="tabBar_n" data-dsh-better-sidebar><div class="tabList_m"></div></div>
+    </body></html>`)
+    const added = []
+    const removed = []
+    doc.addEventListener = (type, listener) => {
+      if (type === 'mouseover') added.push(listener)
+    }
+    doc.removeEventListener = (type, listener) => {
+      if (type === 'mouseover') removed.push(listener)
+    }
+    const cleanup = installSidebarToggleTopbar(doc)
+    assert.equal(added.length, 1)
+    cleanup()
+    assert.equal(removed.length, 1)
+    assert.equal(removed[0], added[0])
+    doc.defaultView.close()
   })
 })
