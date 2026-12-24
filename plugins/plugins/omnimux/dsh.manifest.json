@@ -76,7 +76,7 @@
       { "name": "pageFetch", "interfaceDoc": "ctx.get('pageFetch').fetch({ url }) → { mode, model, url, title, pageContent }" },
       { "name": "omnimuxAccounts", "interfaceDoc": "ctx.get('omnimuxAccounts').list({ provider }) → { accounts }; .seats() → { billing_mode, seats_purchased, seats_occupied, seats_vacant, seats_cap, vacant_seats }" },
       { "name": "omnimuxAnalytics", "interfaceDoc": "ctx.get('omnimuxAnalytics').dailyMetrics({ fromDate, toDate, platform, timezone, account_ids }) / .posts({ post_id, platform, sortBy, sortOrder, page, limit })" },
-      { "name": "inspirationCatalog", "interfaceDoc": "ctx.get('inspirationCatalog').getItem(id, opts?) / .fetchMedia(keyOrPath, opts?)" }
+      { "name": "inspirationCatalog", "interfaceDoc": "ctx.get('inspirationCatalog').listItems(query?, opts?) / .getItem(id, opts?) / .fetchMedia(keyOrPath, opts?)" }
     ],
     "seamsConsumed": [],
     "slots": [

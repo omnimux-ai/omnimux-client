@@ -92,11 +92,14 @@ export function sweepStaleImports(store, liveIds = activeJobs) {
 function parseImportBody(ctx) {
   const body = ctx.req.body || {}
   const rawUrl = extractUrlFromShareText(String(body.url || ''))
-  const rawCloudId = typeof body.cloud_id === 'string' ? body.cloud_id.trim() : ''
+  const rawCloudId = typeof body.cloud_id === 'number' && Number.isSafeInteger(body.cloud_id) && body.cloud_id > 0
+    ? String(body.cloud_id)
+    : (typeof body.cloud_id === 'string' ? body.cloud_id.trim() : '')
   return {
     rawUrl,
+    rawCloudId,
     cloudId: SAFE_CLOUD_ID_RE.test(rawCloudId) ? rawCloudId : '',
-    platform: body.platform || ctx.detectPlatformFromUrl(rawUrl),
+    platform: body.platform || (rawUrl ? ctx.detectPlatformFromUrl(rawUrl) : ''),
     autoAnalyze: body.auto_analyze !== false,
     customTags: Array.isArray(body.tags) ? body.tags : [],
     force: Boolean(body.force),
@@ -122,7 +125,8 @@ function parseImportBody(ctx) {
  */
 function buildImportPlaceholder(args) {
   return {
-    title: args.rawUrl,
+    ...(args.cloudId ? { cloud_id: args.cloudId } : {}),
+    title: args.rawUrl || (args.cloudId ? `cloud:${args.cloudId}` : 'Untitled'),
     type: 'video',
     source_platform: args.platform,
     source_url: args.rawUrl,
@@ -152,7 +156,9 @@ function buildImportPlaceholder(args) {
 async function startBackgroundImport(ctx, placeholder) {
   const id = String(placeholder.id)
   const rawUrl = String(placeholder.source_url || '')
-  const canonicalKey = getCanonicalItemKey(rawUrl).key || normalizeUrl(rawUrl) || rawUrl
+  const canonicalKey = rawUrl
+    ? (getCanonicalItemKey(rawUrl).key || normalizeUrl(rawUrl) || rawUrl)
+    : (placeholder.cloud_id ? `cloud:${placeholder.cloud_id}` : id)
 
   activeJobs.add(id)
   importLocks.add(canonicalKey)
@@ -350,8 +356,11 @@ export async function handleImportUrl(ctx) {
 async function importUrl(ctx) {
   if (ctx.signal?.aborted) throw createAbortError()
   const parsed = parseImportBody(ctx)
-  if (!parsed.rawUrl) return fail(400, 'url is required')
-  const existing = ctx.store.findByUrl(parsed.rawUrl)
+  if (!parsed.rawUrl && !parsed.cloudId) {
+    return fail(400, parsed.rawCloudId ? 'invalid cloud_id' : 'url is required')
+  }
+  const existing = (parsed.rawUrl ? ctx.store.findByUrl(parsed.rawUrl) : null)
+    || (parsed.cloudId && typeof ctx.store.findByCloudId === 'function' ? ctx.store.findByCloudId(parsed.cloudId) : null)
   if (parsed.background) return beginBackgroundImport({ ...ctx, ...parsed, upgradeId: '' }, existing, parsed)
   // Only a record that already holds a video is a true duplicate. A degraded
   // record is re-resolved so a later-available direct link can upgrade it.
@@ -359,7 +368,8 @@ async function importUrl(ctx) {
     return duplicateBody(existing, parsed.returnExisting)
   }
   const upgradeId = existing ? existing.id : ''
-  return withImportLock(parsed.rawUrl, () => runImport({ ...ctx, ...parsed, upgradeId }))
+  const lockTarget = parsed.rawUrl || `cloud:${parsed.cloudId}`
+  return withImportLock(lockTarget, () => runImport({ ...ctx, ...parsed, upgradeId }))
 }
 
 /**
@@ -408,8 +418,10 @@ async function beginBackgroundImport(ctx, existing, parsed) {
   return startBackgroundImport({ ...ctx, upgradeId: String(placeholder.id) }, placeholder)
 }
 
-async function withImportLock(rawUrl, work) {
-  const canonicalKey = getCanonicalItemKey(rawUrl).key || normalizeUrl(rawUrl) || rawUrl
+async function withImportLock(rawKey, work) {
+  const canonicalKey = rawKey.startsWith('cloud:')
+    ? rawKey
+    : (getCanonicalItemKey(rawKey).key || normalizeUrl(rawKey) || rawKey)
   if (importLocks.has(canonicalKey)) {
     return fail(429, '该灵感正在解析导入中，请勿重复提交')
   }
@@ -426,6 +438,15 @@ async function runImport(args) {
   if (args.cloudId) {
     const localized = await localizeFromCloudCatalog(args)
     if (localized) return localized
+    if (!args.rawUrl) {
+      const catalog = typeof args.inspirationCatalog === 'function'
+        ? args.inspirationCatalog()
+        : args.inspirationCatalog
+      if (!catalog || typeof catalog.getItem !== 'function' || typeof catalog.fetchMedia !== 'function') {
+        return fail(503, '云端灵感目录服务未就绪，请检查 omnimux 执行中枢插件')
+      }
+      return fail(404, `未从云端灵感库找到可本地化的条目: ${args.cloudId}`)
+    }
   }
   if (!args.socialFetcher) {
     return fail(500, '未注入 OmniMux 社媒解析能力 (socialFetcher 未就绪)')

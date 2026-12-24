@@ -25,7 +25,7 @@
       },
       {
         "name": "inspiration_create",
-        "summary": "Create and crawl inspiration from social media URLs (TikTok, Instagram, YouTube, X), download media and trigger AI analysis."
+        "summary": "Create inspiration from social media URLs or localize cloud inspiration items by cloud_id, download media and trigger optional AI analysis."
       },
       {
         "name": "inspiration_update",

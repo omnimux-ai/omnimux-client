@@ -92,7 +92,7 @@ superseded_by: null
 | 社媒发布媒体文件预签名 | 发布中心上传 | `omnimux_publish_presign` | L2 | `Implemented` | 否 |
 | 向指定社媒平台创建发布任务（支持 TikTok 草稿上传与直发；透传 `tiktok_options`、`title`、`description`、`photo_cover_index`、`is_aigc`） | 发布中心一键发布 / 上传到草稿箱 | `omnimux_publish_create` | L1 | `Implemented` | 否 |
 | 查询社媒发布任务状态与流水（兼容 `sent_to_inbox` / `SEND_TO_USER_INBOX` 草稿送达态） | 发布中心状态卡片 / 手动同步 | `omnimux_publish_get` | L1 | `Implemented` | 否 |
-| 灵感社区列表多维查询 | 灵感社区一级页瀑布流 | `omnimux_inspiration_list` | L1 | `Implemented` | 否 |
+| 灵感社区列表多维查询（透传 17 个筛选键与 `sort: views`） | 灵感社区一级页瀑布流 | `omnimux_inspiration_list` | L1 | `Implemented` | 否 |
 | 获取单条灵感详情与 5D 拆解 | 灵感详情弹窗 | `omnimux_inspiration_get` | L1 | `Implemented` | 否 |
 | 采集/新建灵感记录 | URL 抓取导入弹窗 | `omnimux_inspiration_create` | L1 | `Implemented` | 否 |
 | 更新灵感元数据与标签 | 灵感详情编辑 | `omnimux_inspiration_update` | L1 | `Implemented` | 否 |
@@ -135,7 +135,7 @@ superseded_by: null
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 列出全部或按类目过滤资产 | 一级 Stage 资产网格 | `assets_list` | L1 | `Implemented` | 否 |
-| 跨类目模糊搜索资产与标签 | 顶部搜索栏 | `assets_search` | L1 | `Implemented` | 否 |
+| 跨类目检索本地与云端资产（支持空词浏览、`sub_category`、`media_type`、`limit`、`offset` 与 `include_facets`） | 顶部搜索栏 / 公共资产库 | `assets_search` | L1 | `Implemented` | 否 |
 | 按公共素材 ID、可选修订和变体查询用途权限并导入本地库 | 公共资产库「加入本地资产」 / `POST /omnimux/assets/cloud/save` | `assets_cloud_save` | L1 | `Implemented` | 否 |
 | 获取单个资产详情与本地物理文件 | 资产详情抽屉 | `assets_get` | L1 | `Implemented` | 否 |
 | 上传/导入物理文件到资产库 | 资产导入弹窗 | `assets_upload` | L2 | `Implemented` | 否 |
@@ -172,9 +172,9 @@ superseded_by: null
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 模糊搜索与标签过滤灵感 | 灵感社区一级页瀑布流 | `inspiration_search` | L1 | `Implemented` | 否 |
+| 检索本地与云端灵感（支持 `include_cloud`、`category`、`country`、`sort`、`traffic_type`、`views_min`、`duration_max` 与本地关联 `local_id`） | 灵感社区一级页瀑布流 | `inspiration_search` | L1 | `Implemented` | 否 |
 | 获取指定灵感 5D 结构化拆解详情 | 灵感详情模态框 | `inspiration_get` | L1 | `Implemented` | 否 |
-| 从社媒链接或分享文案抓取并入库新灵感（支持 TikTok、Instagram、YouTube、X、抖音、小红书、快手、哔哩哔哩与微信视频号） | 采集导入弹窗 | `inspiration_create` | L1 | `Implemented` | 否 |
+| 从社媒链接或分享文案抓取，或按 `cloud_id` 本地化云端 R2 灵感并入库 | 采集导入弹窗 | `inspiration_create` | L1 | `Implemented` | 否 |
 | 更新灵感笔记、标签与结构化字段 | 灵感编辑面板 | `inspiration_update` | L1 | `Implemented` | 否 |
 | 删除指定灵感条目及其本地缓存 | 灵感卡片删除操作 | `inspiration_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
 | 收藏/取消收藏灵感条目 | 卡片爱心图标点赞 | `inspiration_favorite` | L2 | `Implemented` | 否 |

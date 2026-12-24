@@ -14,6 +14,7 @@ import {
   rewriteMediaUrlsForHost,
   toShareResult,
 } from './inspiration.js'
+import { registerInspirationAndAnalyticsTools } from './inspiration-analytics-tools.js'
 
 describe('inspiration query + rewrite', () => {
   it('encodes list filters and skips empties', () => {
@@ -648,5 +649,117 @@ describe('createCategoryCache', () => {
     assert.deepEqual(held.data, [{ name: 'digital', count: 1 }])
     const retried = await cache.refresh(async () => [{ name: 'digital', count: 2 }])
     assert.deepEqual(retried, [{ name: 'digital', count: 2 }])
+  })
+})
+
+describe('cloud inspiration catalog listItems and omnimux_inspiration_list schema', () => {
+  it('exposes listItems on inspirationCatalog with rewritten media URLs, pagination, and signal forwarding', async () => {
+    const calls = []
+    const signal = new AbortController().signal
+    const api = createInspirationCatalogApi({
+      client: {
+        withPat: async (path, opts) => {
+          calls.push({ path, opts })
+          return {
+            success: true,
+            data: {
+              total: 313,
+              page: 2,
+              size: 10,
+              items: [{
+                id: 2977,
+                type: 'video',
+                cover_url: '/api/inspiration/v1/media/covers/2977.jpg',
+                media_urls: ['https://omnimux.ai/api/inspiration/v1/media/r2/publications/genviral/videos/2977/video.mp4'],
+              }],
+            },
+          }
+        },
+        withPatRaw: async () => ({ ok: true, status: 200 }),
+      },
+    })
+
+    assert.equal(typeof api.listItems, 'function')
+    const res = await api.listItems({
+      q: 'cal',
+      category: 'digital',
+      country: 'US',
+      sort: 'views',
+      traffic_type: 'organic',
+      views_min: 10000,
+      duration_max: 60,
+      page: 2,
+      page_size: 10,
+    }, { signal })
+
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].opts.signal, signal)
+    const parsed = new URL(calls[0].path, 'http://127.0.0.1')
+    assert.equal(parsed.pathname, '/api/inspiration/v1/inspirations')
+    assert.equal(parsed.searchParams.get('q'), 'cal')
+    assert.equal(parsed.searchParams.get('category'), 'digital')
+    assert.equal(parsed.searchParams.get('country'), 'US')
+    assert.equal(parsed.searchParams.get('sort'), 'views')
+    assert.equal(parsed.searchParams.get('traffic_type'), 'organic')
+    assert.equal(parsed.searchParams.get('views_min'), '10000')
+    assert.equal(parsed.searchParams.get('duration_max'), '60')
+    assert.equal(parsed.searchParams.get('page'), '2')
+    assert.equal(parsed.searchParams.get('page_size'), '10')
+    assert.equal(res.total, 313)
+    assert.equal(res.page, 2)
+    assert.equal(res.page_size, 10)
+    assert.equal(res.items[0].cover_url, '/omnimux/inspiration/media/covers/2977.jpg')
+    assert.equal(res.items[0].media_urls[0], '/omnimux/inspiration/media/r2/publications/genviral/videos/2977/video.mp4')
+  })
+
+  it('registers all 17 list filters and views sort on omnimux_inspiration_list', async () => {
+    const tools = new Map()
+    const seen = []
+    registerInspirationAndAnalyticsTools(
+      (name, description, fields, run) => tools.set(name, { name, description, fields, run }),
+      {
+        client: {
+          withPat: async (path) => {
+            seen.push(path)
+            return { success: true, data: { total: 0, items: [] } }
+          },
+        },
+      },
+    )
+
+    const listTool = tools.get('omnimux_inspiration_list')
+    assert.ok(listTool)
+    const expectedKeys = [
+      'type', 'tag', 'tags', 'q', 'is_favorite', 'sort', 'page', 'page_size',
+      'country', 'category', 'duration_min', 'duration_max', 'views_min', 'views_max',
+      'traffic_type', 'posted_after', 'posted_before',
+    ]
+    for (const key of expectedKeys) {
+      assert.ok(Object.hasOwn(listTool.fields, key), `missing filter param ${key}`)
+    }
+    assert.deepEqual(listTool.fields.sort.enum, ['hot', 'new', 'views', 'fav'])
+
+    await listTool.run({
+      category: 'digital',
+      country: 'US',
+      sort: 'views',
+      views_min: 50000,
+      duration_min: 5,
+      duration_max: 45,
+      traffic_type: 'organic',
+      posted_after: '2026-01-01',
+      posted_before: '2026-12-31',
+    })
+    assert.equal(seen.length, 1)
+    const parsed = new URL(seen[0], 'http://127.0.0.1')
+    assert.equal(parsed.searchParams.get('category'), 'digital')
+    assert.equal(parsed.searchParams.get('country'), 'US')
+    assert.equal(parsed.searchParams.get('sort'), 'views')
+    assert.equal(parsed.searchParams.get('views_min'), '50000')
+    assert.equal(parsed.searchParams.get('duration_min'), '5')
+    assert.equal(parsed.searchParams.get('duration_max'), '45')
+    assert.equal(parsed.searchParams.get('traffic_type'), 'organic')
+    assert.equal(parsed.searchParams.get('posted_after'), '2026-01-01')
+    assert.equal(parsed.searchParams.get('posted_before'), '2026-12-31')
   })
 })

@@ -4,7 +4,7 @@ import { createImportSources } from './import-sources.js'
 import { createArtifactPromoter } from './artifact-promotion.js'
 import { createArtifactStore } from './artifacts.js'
 import { createCloudCatalog } from './cloud-catalog.js'
-import { createLibraryStore } from './library.js'
+import { ASSET_TYPES, createLibraryStore } from './library.js'
 import { createTextVersionStore } from './text-versions.js'
 import { createMappingStore, AssetsError } from './mappings.js'
 import { resolveAssetsPaths } from './paths.js'
@@ -19,6 +19,8 @@ export { formatAssetUri, isAssetUri, parseAssetUri, resolveAssetUri, toAssetUri,
 
 export const name = 'omnimux-assets'
 export const inject = ['tools', 'systemPrompt']
+
+const LOCAL_ASSET_TYPES = new Set(ASSET_TYPES)
 
 const ASSETS_PROMPT = `This workspace may use the OmniMux creative asset library (omnimux-assets).
 Prefer assets_list with scope "assets" (optional type: character/scene/style/prop/knowledge/custom) and assets_search by name/description/tags.
@@ -325,28 +327,68 @@ export function apply(ctx, config) {
   ctx.tools.register({
     name: 'assets_search',
     description:
-      'Search creative assets by name, description, handle, or tags. Searches local assets first; when local matches are empty or include_cloud=true, also searches the cloud/public asset catalog.',
+      'Search local and cloud creative assets by keyword, category, sub_category (e.g. hook, green-screen), media_type (video/image/audio), tags, or facets. Supports empty query when browsing cloud categories.',
     parameters: objectParams({
-      query: { type: 'string', required: true, description: 'Case-insensitive substring' },
-      type: { type: 'string', description: 'Optional asset type filter' },
-      include_cloud: { type: 'boolean', description: 'Whether to also search cloud assets (defaults to true when local search returns no matches)' },
+      query: { type: 'string', description: 'Optional case-insensitive substring (empty string browses the selected category/sub_category)' },
+      type: { type: 'string', description: 'Optional category filter (local: character/scene/style/prop/knowledge/custom; cloud also supports material/audio/all)' },
+      sub_category: { type: 'string', description: 'Optional cloud sub-category shelf (e.g. hook, green-screen, female, male, bgm, voiceover)' },
+      media_type: { type: 'string', enum: ['image', 'video', 'audio', 'other'], description: 'Optional cloud media type filter' },
+      include_cloud: { type: 'boolean', description: 'Whether to also search cloud assets (defaults to true when local matches are empty or cloud-only filters are set)' },
+      limit: { type: 'number', description: 'Max cloud items to return (1-50, default 10)' },
+      offset: { type: 'number', description: 'Cloud result offset for pagination (default 0)' },
+      include_facets: { type: 'boolean', description: 'Include cloud category and subCategory counts in cloud_facets' },
     }),
     output: jsonOut,
     async execute(args) {
       const query = typeof args.query === 'string' ? args.query : ''
       const type = typeof args.type === 'string' && args.type.trim() !== '' ? args.type.trim() : ''
-      const localAssets = library.list({ query, ...(type ? { type } : {}) })
+      const subCategory = typeof args.sub_category === 'string' && args.sub_category.trim() !== '' ? args.sub_category.trim() : ''
+      const mediaType = typeof args.media_type === 'string' && args.media_type.trim() !== '' ? args.media_type.trim() : ''
+      const limit = Math.min(50, Math.max(1, Number(args.limit) || 10))
+      const offset = Math.max(0, Number(args.offset) || 0)
+      const includeFacets = args.include_facets === true
+      const isCloudOnlyCategory = Boolean(type && type !== 'all' && !LOCAL_ASSET_TYPES.has(type))
+      const localAssets = isCloudOnlyCategory
+        ? []
+        : library.list({ query, ...(type && type !== 'all' ? { type } : {}) })
       let cloudAssets = []
-      if (args.include_cloud === true || (localAssets.length === 0 && typeof cloud?.search === 'function')) {
+      let cloudTotal = 0
+      let cloudFacets
+      let cloudSearched = false
+      let cloudError = ''
+      const wantCloud = args.include_cloud !== false
+        && typeof cloud?.search === 'function'
+        && (args.include_cloud === true || isCloudOnlyCategory || Boolean(subCategory) || Boolean(mediaType) || includeFacets || localAssets.length === 0)
+      if (wantCloud) {
+        cloudSearched = true
         try {
           await cloud.readyGatewayCache()
-          const cloudRes = cloud.search({ q: query, category: type || undefined, limit: 10 })
-          cloudAssets = cloudRes?.items || []
-        } catch {
-          // ignore cloud search error
+          const cloudRes = cloud.search({
+            q: query,
+            category: type || undefined,
+            subCategory: subCategory || undefined,
+            mediaType: mediaType || undefined,
+            includeFacets,
+            limit,
+            offset,
+          })
+          cloudAssets = Array.isArray(cloudRes?.items) ? cloudRes.items : []
+          cloudTotal = Number(cloudRes?.total) || 0
+          cloudFacets = cloudRes?.facets
+        } catch (error) {
+          console.debug?.('[omnimux-assets] cloud search failed:', error?.message || error)
+          if (args.include_cloud === true || isCloudOnlyCategory) {
+            cloudError = error instanceof Error ? error.message : String(error)
+          }
         }
       }
-      return { assets: localAssets, ...(cloudAssets.length > 0 ? { cloud_assets: cloudAssets } : {}) }
+      return {
+        assets: localAssets,
+        ...(cloudAssets.length > 0 ? { cloud_assets: cloudAssets } : {}),
+        ...(cloudSearched ? { cloud_total: cloudTotal } : {}),
+        ...(cloudFacets ? { cloud_facets: cloudFacets } : {}),
+        ...(cloudError ? { cloud_error: cloudError } : {}),
+      }
     },
   })
 
