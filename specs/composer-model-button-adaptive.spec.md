@@ -63,3 +63,14 @@
 2. **三入口紧凑态与上游隔离**：仅在 `[data-composer-card][data-omnimux-model-compact="true"]`、`html[data-omnimux-composer-density='icon']` 与 `@container composer-card (max-width: 459px)` 下收敛为 `28×28` 图标并隐藏 `::after`，显式覆盖上游假阳性 `row[data-model-compact]` 影响。
 3. **隐藏按钮跳过**：本地 CLI Bot 单聊中官方模型位被 CSS 设为 `display: none`，`syncModelButtonCompact` 检测到 `display === 'none'` 时跳过并移除紧凑属性。
 4. **生命周期清理**：卸载或测试重置时断开 `<html lang>` 观察器，移除卡片 `data-omnimux-model-compact`、根变量 `--omnimux-model-trigger-label`，并清空展开宽缓存与托管卡片集合。
+
+## 回归验证
+
+### 本地 CLI Bot 父容器隐藏模型位
+
+- 输入范围：同一文档并存多张输入框卡片，其中卡片 D 宽 420px，官方模型按钮本身为 `display: inline-flex`，但其父包装层 `.m_root`（对应真实宿主 `[data-slot="conversation.input.model"] > *`）被设 `display: none`。
+- 性质：`syncModelButtonCompact` 遇到自身或任意行内祖先被隐藏的模型位时必须跳过，不得写入 `data-omnimux-model-compact`；可见宽卡与可见窄卡仍各自独立判定。
+- 属性用例：`plugins/plugins/omnimux/src/client/composer-model-button.test.js`
+- 撤回后失败：仅将 `composer-model-button.js` 中的 `isHiddenInRow(modelBtn, row, win)` 撤回为 `isHiddenByStyle(modelBtn, win)` 后运行 `node --test plugins/plugins/omnimux/src/client/composer-model-button.test.js`（退出码 1，7 pass / 1 fail），用例 `isolates multiple composer cards and skips hidden model triggers (local CLI Bot chats)` 报 `AssertionError: wrapper-hidden model trigger D (CLI Bot chat) must be skipped`（actual `true`，expected `false`）。
+- 恢复后通过：恢复 `isHiddenInRow(modelBtn, row, win)` 后运行同一命令，退出码为 0（8 pass / 0 fail）。
+
