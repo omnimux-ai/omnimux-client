@@ -723,20 +723,18 @@
     transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .openreel-studio-root [data-timeline-transition]:not([data-has-transition="true"]):not([data-transition-active="true"]) {
-    opacity: 0;
-  }
-  .openreel-studio-root [data-track-lane]:hover [data-timeline-transition]:not([data-has-transition="true"]):not([data-transition-active="true"]) {
-    opacity: 0.58;
-  }
-  .openreel-studio-root [data-track-lane]:hover [data-timeline-transition]:hover,
-  .openreel-studio-root [data-timeline-transition]:focus-visible {
-    opacity: 1;
-    border-color: var(--accent);
-    background: var(--clip-hig-accent-soft);
-    color: var(--clip-hig-accent-text);
-  }
+.openreel-studio-root [data-timeline-transition]:not([data-has-transition="true"]):not([data-transition-active="true"]) {
+  opacity: 0;
+}
+.openreel-studio-root [data-track-lane]:hover [data-timeline-transition]:not([data-has-transition="true"]):not([data-transition-active="true"]) {
+  opacity: 0.58;
+}
+.openreel-studio-root [data-track-lane]:hover [data-timeline-transition]:hover,
+.openreel-studio-root [data-timeline-transition]:focus-visible {
+  opacity: 1;
+  border-color: var(--accent);
+  background: var(--clip-hig-accent-soft);
+  color: var(--clip-hig-accent-text);
 }
 
 @media (hover: none) and (pointer: coarse) {

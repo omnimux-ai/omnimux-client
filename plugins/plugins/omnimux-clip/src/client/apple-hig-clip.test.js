@@ -128,3 +128,34 @@ test('dsw-map.css upgrades light-mode surfaces to card-fill and module-platform 
     assert.equal(allowlist.has(token), true, `Unknown DSW token in dsw-map.css: ${token}`)
   }
 })
+
+test('apple-hig.css hides idle transition handles by default without gating on hover:hover, restoring 0.7 on coarse touch', () => {
+  const rawCss = readFileSync(APPLE_CSS_PATH, 'utf8')
+  const ast = postcss.parse(rawCss, { from: APPLE_CSS_PATH })
+  let defaultHidden = false
+  let hoverHoverWrapped = false
+  let coarseTouchVisible = false
+
+  ast.walkRules((rule) => {
+    const isIdleTx = rule.selectors.some((sel) =>
+      sel.includes('[data-timeline-transition]:not([data-has-transition="true"]):not([data-transition-active="true"])')
+      && !sel.includes(':hover'),
+    )
+    if (!isIdleTx) return
+    const hasOpacityZero = rule.nodes.some((n) => n.type === 'decl' && n.prop === 'opacity' && n.value.trim() === '0')
+    const hasOpacityCoarse = rule.nodes.some((n) => n.type === 'decl' && n.prop === 'opacity' && n.value.trim() === '0.7')
+    const parent = rule.parent
+    if (parent && parent.type === 'atrule' && parent.name === 'media') {
+      if (/hover\s*:\s*hover/i.test(parent.params) && hasOpacityZero) hoverHoverWrapped = true
+      if (/hover\s*:\s*none/i.test(parent.params) && /pointer\s*:\s*coarse/i.test(parent.params) && hasOpacityCoarse) {
+        coarseTouchVisible = true
+      }
+    } else if (hasOpacityZero) {
+      defaultHidden = true
+    }
+  })
+
+  assert.equal(hoverHoverWrapped, false, 'idle transition handle hiding must not be gated inside @media (hover: hover)')
+  assert.equal(defaultHidden, true, 'idle transition handles must default to opacity: 0 for desktop and headless Chromium')
+  assert.equal(coarseTouchVisible, true, 'coarse touch devices must keep idle transition handles visible at opacity: 0.7')
+})

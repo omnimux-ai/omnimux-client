@@ -55,3 +55,37 @@
 - 推翻条件：任一新增或既有单测、Chromium DOM 几何 E2E、静态 Token/浮层/文案/文档/媒体门禁失败，或前后对比实拍截图出现对比度不足、溢出裁切或白叠白。
 - 最小实验：先在仓外目录交付自包含交互 HTML 前后对比演示并用 `copy-lint.mjs` + 浏览器截图目视核验，再提取真实打包 `lib/client.js` 注入样式在 Chromium 核查深/浅双主题及 `1440px`/`760px`/`390px` 视口，并跑 `omnimux-clip` 构建、全套单测/E2E 与仓库门禁。
 - 原创与许可证声明：本任务全部新增样式、接缝代码、规格与测试均为本仓原创编写（AGPL-3.0），未复制任何第三方代码、图标或视觉资产；复用本仓已包含的 Lucide 图标与语义 CSS 变量。
+
+## 回归验证
+
+### 窄屏 390px 双入口嵌套与已保存提示隐藏
+
+- 输入范围：独立工坊（`.openreel-studio-root > .omnimux-clip-stage`）与画布 Portal（`.omnimux-clip-stage > .openreel-studio-root`）在 `390px` 宽度、`data-clip-ui-mode="simple"` 下的顶栏 DOM。
+- 性质：两种真实 DOM 嵌套均命中窄屏隐藏规则，`.workspace-saved` 计算样式为 `none`，AI 剪辑按钮宽 `28px`（`<= 29px`）。
+- 属性用例：`plugins/plugins/omnimux-clip/src/client/apple-hig-clip.e2e.test.js`
+- 撤回后失败：撤回 `.openreel-studio-root .editor-shell .workspace-topbar .workspace-saved` 为 `.openreel-studio-root.omnimux-clip-stage .workspace-topbar .workspace-saved` 后运行 `corepack pnpm --filter omnimux-clip build && node --test plugins/plugins/omnimux-clip/src/client/apple-hig-clip.e2e.test.js`，退出码 1，`AssertionError [ERR_ASSERTION]: dark390 standalone must hide .workspace-saved so project title stays legible`（`actual: 'flex', expected: 'none'`）。
+- 恢复后通过：恢复修复版后运行同一命令，退出码 0，独立与画布 390px 用例全部通过。
+
+### 专业宽屏时间轴工具栏双重自动左边距
+
+- 输入范围：`1440px` 宽屏、`data-clip-ui-mode="pro"` 与 `data-clip-ui-mode="simple"` 下的时间轴工具栏（`.workspace-timeline-summary` 与 `.workspace-timeline-zoom-group`）。
+- 性质：专业宽屏下 `.workspace-timeline-summary` 与 `.workspace-timeline-zoom-group` 间距 `<= 24px`；简易宽屏下缩放组贴右边缘（`zoomRightInset <= 24px`）。
+- 属性用例：`plugins/plugins/omnimux-clip/src/client/apple-hig-clip.e2e.test.js`
+- 撤回后失败：撤回 `.workspace-timeline-zoom-group` 的 `margin-left: 12px` 为 `margin-left: auto` 后运行 `corepack pnpm --filter omnimux-clip build && node --test plugins/plugins/omnimux-clip/src/client/apple-hig-clip.e2e.test.js`，退出码 1，`AssertionError [ERR_ASSERTION]: pro1440 summary-to-zoom gap too large: 470.46875px`（`actual: false, expected: true`）。
+- 恢复后通过：恢复修复版后运行同一命令，退出码 0，专业与简易宽屏工具栏对齐断言全部通过。
+
+### 顶栏 AI 剪辑与存为配方按钮 28px 高度对齐
+
+- 输入范围：`1440px`（简易/专业）、`760px`（暗/亮双主题）与 `390px`（独立/画布）共 6 组顶栏胶囊实例。
+- 性质：`.omnimux-clip-ai-edit` 与 `.omnimux-clip-export-recipe` 在全部宽度与双入口下渲染高度均为 `28px`，不被后注入 `styles.js` 覆盖为 `30px`。
+- 属性用例：`plugins/plugins/omnimux-clip/src/client/apple-hig-clip.e2e.test.js`
+- 撤回后失败：撤回基础选择器特异性为 `.openreel-studio-root .omnimux-clip-ai-edit` 后运行 `corepack pnpm --filter omnimux-clip build && node --test plugins/plugins/omnimux-clip/src/client/apple-hig-clip.e2e.test.js`，退出码 1，`AssertionError [ERR_ASSERTION]: dark1440 AI edit button must match 28px pill height, got 30px`（`actual: 30, expected: 28`）。
+- 恢复后通过：恢复修复版后运行同一命令，退出码 0，6 组实例按钮高度全部为 `28px`。
+
+### 静息转场按钮默认隐藏（无头桌面端兼容）
+
+- 输入范围：`apple-hig.css` 中 `[data-timeline-transition]:not([data-has-transition="true"]):not([data-transition-active="true"])` 的静息隐藏与触控设备 `@media (hover: none) and (pointer: coarse)` 规则。
+- 性质：静息隐藏不依赖 `@media (hover: hover)`（使无物理鼠标的 Linux / 无头 Chromium 默认 `opacity: 0`），且触控粗指针设备保留 `opacity: 0.7`。
+- 属性用例：`plugins/plugins/omnimux-clip/src/client/apple-hig-clip.test.js`
+- 撤回后失败：保留 `@media (hover: hover) and (pointer: fine)` 外壳时运行 `node --test plugins/plugins/omnimux-clip/src/client/apple-hig-clip.test.js`，退出码 1，`AssertionError [ERR_ASSERTION]: idle transition handle hiding must not be gated inside @media (hover: hover)`（另见远端 Ubuntu CI 首轮 `dark1440 idle transition handle must stay hidden on desktop fine pointer '1' !== '0'`）。
+- 恢复后通过：移除 `@media (hover: hover) and (pointer: fine)` 外壳后运行同一命令及 `apple-hig-clip.e2e.test.js`，退出码 0，静息默认隐藏与触控 `0.7` 规则全部通过。
