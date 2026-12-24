@@ -187,6 +187,25 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
   box-sizing:border-box!important;
 }
 
+/* 底部统计与上下文计量已由 OmniMux 隐藏，收起空 dock 避免残留 26px（min-height:22px + padding-top:4px）空白带。 */
+[data-composer-seat] [data-composer-dock]{
+  display:none!important;
+}
+/* 输入框底部间距与左右 --dsh-composer-side-clearance 保持一致（活跃会话、无引导页 Hero 及分栏吸底态）。 */
+[data-composer-seat] div:has(> [data-composer-card]){
+  padding-bottom:var(--dsh-composer-side-clearance, 16px)!important;
+}
+/* 宽屏欢迎页（starter-host 展示下方引导卡片）输入框位于顶部而非贴底，保持原生 0 底部内边距。 */
+[data-omnimux-starter-host] [data-composer-seat] div:has(> [data-composer-card]){
+  padding-bottom:0!important;
+}
+html[data-omnimux-split-compact] [data-omnimux-starter-host]:not([data-omnimux-dock-open]) [data-composer-seat] div:has(> [data-composer-card]),
+html:is([data-omnimux-composer-density='short'], [data-omnimux-composer-density='icon']) [data-omnimux-starter-host]:not([data-omnimux-dock-open]) [data-composer-seat] div:has(> [data-composer-card]),
+html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="true"]) .dshDesktopFrame:not([data-rightbar-collapsed="true"]) [data-omnimux-starter-host]:not([data-omnimux-dock-open]) [data-composer-seat] div:has(> [data-composer-card]),
+html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="true"]) [class*="frame"]:not([data-rightbar-collapsed="true"]) [data-omnimux-starter-host]:not([data-omnimux-dock-open]) [data-composer-seat] div:has(> [data-composer-card]){
+  padding-bottom:var(--dsh-composer-side-clearance, 16px)!important;
+}
+
 /* 迎宾打招呼头部样式 */
 .omnimux-welcome-header{
   display:flex;
@@ -248,7 +267,7 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
   width:100%;
   align-self:stretch;
   justify-content:flex-end;
-  padding-bottom:8px;
+  padding-bottom:0;
 }
 /* First child of composerHero = HeroShell (logo + tagline): eat the leftover
    space and centre within it. */

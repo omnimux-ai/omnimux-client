@@ -929,3 +929,38 @@ test('installComposerCompactObserver: 统一改用 schedulePlaceMentionMenu 异�
     else delete globalThis.requestAnimationFrame
   }
 })
+
+test('COMPOSER_COMPACT_CSS collapses empty dock and aligns bottom clearance with side clearance', () => {
+  const { doc } = setupDoc()
+  const style = ensureComposerCompactChrome(doc)
+  const css = style.textContent
+
+  assert.match(
+    css,
+    /\[data-composer-seat\] \[data-composer-dock\]\{\s*display:none!important;\s*\}/,
+  )
+  assert.match(
+    css,
+    /\[data-composer-seat\] div:has\(> \[data-composer-card\]\)\{\s*padding-bottom:var\(--dsh-composer-side-clearance, 16px\)!important;\s*\}/,
+  )
+  assert.match(
+    css,
+    /\[data-omnimux-starter-host\] \[data-composer-seat\] div:has\(> \[data-composer-card\]\)\{\s*padding-bottom:0!important;\s*\}/,
+  )
+  assert.match(
+    css,
+    /html\[data-omnimux-split-compact\] \[data-omnimux-starter-host\]:not\(\[data-omnimux-dock-open\]\) \[data-composer-seat\] div:has\(> \[data-composer-card\]\)[\s\S]*?padding-bottom:var\(--dsh-composer-side-clearance, 16px\)!important;/,
+  )
+  assert.match(
+    css,
+    /html\[data-omnimux-rightbar-open="true"\]:not\(\[data-omnimux-rightbar-fullscreen="true"\]\) \.dshDesktopFrame:not\(\[data-rightbar-collapsed="true"\]\) \[data-omnimux-starter-host\]:not\(\[data-omnimux-dock-open\]\) \[data-composer-seat\] div:has\(> \[data-composer-card\]\)/,
+  )
+  assert.match(
+    css,
+    /html\[data-omnimux-rightbar-open="true"\]:not\(\[data-omnimux-rightbar-fullscreen="true"\]\) \[class\*="frame"\]:not\(\[data-rightbar-collapsed="true"\]\) \[data-omnimux-starter-host\]:not\(\[data-omnimux-dock-open\]\) \[data-composer-seat\] div:has\(> \[data-composer-card\]\)/,
+  )
+  assert.match(
+    css,
+    /\[data-phase='hero'\] \[class\*="composerHero"\]\{[^}]*padding-bottom:0;/,
+  )
+})
